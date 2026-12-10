@@ -236,6 +236,60 @@ fn a_guide_dragged_out_of_a_ruler_is_the_selection() {
     assert_eq!(selected(&h), [3]);
 }
 
+/// A guide dragged out of a ruler through the control channel's `ui.drag`, one pointer step per frame, on a platform
+/// that reports the mouse buttons (macOS): the platform never saw the injected press and reports the button up, and the
+/// guide still follows the drag to its release and drops there.
+#[test]
+fn a_guide_dragged_out_of_a_ruler_across_many_frames_drops_where_released() {
+    let ctx = egui::Context::default();
+    ctx.set_embed_viewports(true);
+    let system = std::sync::Arc::new(craft_window_sdk::system::FakeSystem::new());
+    system.set_buttons_held(Some(craft_window_sdk::system::HeldButtons::NONE));
+    let shell = craft_host::target::ShellInfo::default().window(craft_host::target::WindowInfo::new(craft_host::target::WindowKind::Main));
+    craft_ui_widgets::install(&ctx, craft_ui_widgets::InstallSpec::new(shell, system)).unwrap();
+    crate::panel_docking::note_runtime(&ctx);
+    crate::cursors::install(&ctx);
+    let mut app = DesignApp::new(designcraft_engine::Session::new(), crate::Services::default());
+    app.run("file.new", json!({})).unwrap();
+    for (orientation, position) in [("vertical", 200.0), ("vertical", 300.0), ("horizontal", 400.0)] {
+        app.run("guide.add", json!({"orientation": orientation, "position": position})).unwrap();
+    }
+    let mut h = Harness::builder().with_context(ctx).with_size(vec2(1440.0, 900.0)).build_ui_state(
+        |ui, app: &mut DesignApp| {
+            let ctx = ui.ctx().clone();
+            app.logic(&ctx);
+            app.ui(ui);
+        },
+        app,
+    );
+    // Each frame's input through the app's input hook, as eframe runs it in the shipping window.
+    let frame = |h: &mut Harness<'static, DesignApp>| {
+        let ctx = h.ctx.clone();
+        let mut raw = h.input_mut().clone();
+        h.state_mut().raw_input_hook(&ctx, &mut raw);
+        *h.input_mut() = raw;
+        h.step();
+    };
+    for _ in 0..4 {
+        frame(&mut h);
+    }
+    let rect = h.state().canvas_rect.unwrap();
+    let ruler = pos2(rect.min.x + 200.0, rect.min.y - RULER / 2.0);
+    let dest = screen_of(&h, 250.0, 500.0);
+    let start = 500.0 - f64::from(dest.y - ruler.y) * pt_per_px(&h);
+    let params = json!({"x": ruler.x, "y": ruler.y, "toX": dest.x, "toY": dest.y, "steps": 30});
+    let (req, _) = crate::control::ControlRequest::new("ui.drag", params);
+    let ctx = h.ctx.clone();
+    let _ = crate::control::handle(h.state_mut(), &ctx, &req);
+    for _ in 0..40 {
+        frame(&mut h);
+    }
+    assert!(h.state().control_synthetic.is_empty(), "the whole drag ran");
+    let p = positions(&h);
+    assert_eq!(p.len(), 4, "one guide added on the page: {p:?}");
+    assert!((p[3] - 500.0).abs() < (p[3] - start).abs(), "dropped nearer the release (500) than the press ({start}): {p:?}");
+}
+
 #[test]
 fn dragging_one_of_several_selected_guides_previews_them_all() {
     let mut h = with_guides();
