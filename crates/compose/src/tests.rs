@@ -15523,3 +15523,69 @@ fn rotated_frame_custom_jump_wrap_uses_frame_local_bounds() {
     assert!(!col1.is_empty(), "text must jump to col 1");
     assert!(col1[0].baseline < 25.0, "jumped text must start near top of col 1: {:?}", col1[0]);
 }
+
+/// Diagnostic only (not for merging): how a pointed Hebrew drop cap and the same letter in body
+/// text are shaped and placed with the fonts in DC_PROBE_FONTS (paths, comma-separated) and the
+/// families in DC_PROBE_FAMILIES.
+#[test]
+fn zz_probe_hebrew_drop_cap() {
+    let db = designcraft_fonts::FontDb::global();
+    let paths = std::env::var("DC_PROBE_FONTS").unwrap_or_else(|_| "/System/Library/Fonts/ArialHB.ttc".into());
+    for p in paths.split(',') {
+        match std::fs::read(p) {
+            Ok(b) => eprintln!("loaded {p}: {} faces", db.add_font(b)),
+            Err(e) => eprintln!("can't read {p}: {e}"),
+        }
+    }
+    let families = std::env::var("DC_PROBE_FAMILIES").unwrap_or_else(|_| "Arial Hebrew,Arial Hebrew Scholar".into());
+    let first = "\u{5D1}\u{5BC}\u{5B0}";
+    let rest = "רֵאשִׁית בָּרָא אֱלֹהִים אֵת הַשָּׁמַיִם וְאֵת הָאָרֶץ. וְהָאָרֶץ הָיְתָה תֹהוּ וָבֹהוּ וְחֹשֶׁךְ עַל־פְּנֵי תְהוֹם וְרוּחַ אֱלֹהִים מְרַחֶפֶת עַל־פְּנֵי הַמָּיִם.";
+    let text = format!("{first}{rest}");
+    let ink = |g: &PlacedGlyph| {
+        let b = designcraft_geom::Shape::bounding_box(&*db.outline(&g.face, g.gid));
+        (g.x + b.x0 * g.sx, g.x + b.x1 * g.sx, g.y + b.y0 * g.sy, g.y + b.y1 * g.sy)
+    };
+    for family in families.split(',') {
+        let face = db.face(family, "Regular");
+        let tables: Vec<String> =
+            face.skrifa().map(|f| f.table_directory.table_records().iter().map(|r| r.tag().to_string()).collect()).unwrap_or_default();
+        eprintln!("\n### {family}: resolved to {:?} / {:?}, upem {}, tables {tables:?}", face.family, face.style, face.upem);
+        for (dname, dir, drop) in [
+            ("rtl drop cap", designcraft_doc::TextDirection::RightToLeft, true),
+            ("rtl no drop cap", designcraft_doc::TextDirection::RightToLeft, false),
+            ("ltr drop cap", designcraft_doc::TextDirection::LeftToRight, true),
+        ] {
+            let para = ParaAttrs {
+                direction: Some(dir),
+                world_ready: Some(true),
+                align: Some(Align::Right),
+                ..drop_cap(if drop { 3 } else { 0 }, if drop { 1 } else { 0 })
+            };
+            let (mut d, sid, _) = drop_doc_in(&text, Rect::new(0.0, 0.0, 150.0, 1000.0), para);
+            d.story_mut(sid).unwrap().format_chars(0..text.len(), |f| f.over.font_family = Some(family.into()));
+            let cs = compose_story(&d, sid, &ComposeOptions::default());
+            let lines = all_lines(&cs);
+            eprintln!("== {dname}");
+            for g in lines[0].glyphs.iter().filter(|g| g.byte < first.len()) {
+                let (x0, x1, y0, y1) = ink(g);
+                eprintln!(
+                    "  first b{} gid{} gdef-mark {} x {:.2} adv {:.2} dx {:.2} y {:.2} sx {:.4} ink x[{x0:.2},{x1:.2}] y[{y0:.2},{y1:.2}]",
+                    g.byte,
+                    g.gid,
+                    g.face.glyph_is_mark(g.gid),
+                    g.x,
+                    g.adv,
+                    g.dx,
+                    g.y,
+                    g.sx
+                );
+            }
+            for (i, l) in lines.iter().enumerate().take(5) {
+                let xs: Vec<_> = l.glyphs.iter().filter(|g| g.byte >= first.len() && g.visible).map(ink).collect();
+                let minx = xs.iter().map(|v| v.0).fold(f64::INFINITY, f64::min);
+                let maxx = xs.iter().map(|v| v.1).fold(f64::NEG_INFINITY, f64::max);
+                eprintln!("  line {i} baseline {:.2} text ink x[{minx:.2},{maxx:.2}]", l.baseline);
+            }
+        }
+    }
+}
