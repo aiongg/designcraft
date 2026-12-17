@@ -297,6 +297,7 @@ impl DesignApp {
             ctx.request_repaint();
             return;
         }
+        crate::test_open_dialog::tick(self, &ctx);
         crate::control::object_style_witness::begin(&ctx, self.ui.dialog.as_ref().is_some_and(|dialog| dialog.id == crate::object_style_dialog::ID));
         self.settle_live_preview();
         // Input consumers run once, in the live first UI pass, before layout. Hidden logic ticks
