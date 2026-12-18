@@ -3,17 +3,21 @@
 
 use crate::{DesignApp, panels};
 
+/// The prefix of a panel icon from the theme's icon catalog (`craft_behavior::IconId`), which follows the icon pack;
+/// any other icon names a drawing of [`crate::icons`].
+pub const CATALOG_ICON: &str = "catalog:";
+
 /// (id, label, icon) of the Properties · Pages · Layers group of the default dock.
 pub const DOCK_TABS: &[(&str, &str, &str)] =
-    &[("properties", "Properties", "panel-properties"), ("pages", "Pages", "panel-pages"), ("layers", "Layers", "panel-layers")];
+    &[("properties", "Properties", "catalog:adjustments"), ("pages", "Pages", "panel-pages"), ("layers", "Layers", "catalog:layers")];
 
 /// (id, label, icon) of the other dock panels, which start in the iconic column.
 pub const ICON_PANELS: &[(&str, &str, &str)] = &[
     ("stroke", "Stroke", "panel-stroke"),
     ("swatches", "Swatches", "panel-swatches"),
-    ("color", "Color", "panel-color"),
+    ("color", "Color", "catalog:palette"),
     ("gradient", "Gradient", "tool-gradient"),
-    ("effects", "Effects", "panel-effects"),
+    ("effects", "Effects", "catalog:fx"),
     ("paragraphStyles", "Paragraph Styles", "panel-pstyles"),
     ("characterStyles", "Character Styles", "panel-cstyles"),
     ("objectStyles", "Object Styles", "frame-dashed"),
@@ -28,7 +32,7 @@ pub const ICON_PANELS: &[(&str, &str, &str)] = &[
     ("align", "Align", "panel-align"),
     ("pathfinder", "Pathfinder", "tool-scissors"),
     ("flexLayout", "Flex Layout", "panel-flex"),
-    ("links", "Links", "panel-links"),
+    ("links", "Links", "catalog:link"),
     ("info", "Info", "panel-info"),
     ("preflight", "Preflight", "panel-preflight"),
     ("separations", "Separations Preview", "panel-separations"),

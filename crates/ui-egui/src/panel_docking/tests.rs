@@ -1399,9 +1399,9 @@ fn a_canvas_click_leaves_an_open_flyout_open() {
     assert!(!saved.dock_auto_collapse, "the older key is not read");
 }
 
-/// Iconic columns paint DesignCraft's own panel icons: the dock reads each panel's artwork from its spec (the legacy
-/// `DockContent::paint_icon`), and the artwork draws shapes in the colour it is given; a panel without an icon, the
-/// canvas, paints nothing.
+/// Iconic columns paint each panel's icon from its spec (the legacy `DockContent::paint_icon`): DesignCraft's own
+/// artwork draws shapes in the colour it is given, a catalog icon names the theme's icon, and a panel without an icon,
+/// the canvas, paints nothing.
 #[test]
 fn panel_icons_are_painted_in_code() {
     use super::PanelSpecs as _;
@@ -1423,6 +1423,9 @@ fn panel_icons_are_painted_in_code() {
     let (painted, shapes) = paint("pages");
     assert!(painted && shapes > 0, "{painted} {shapes}");
     assert_eq!(paint(CANVAS), (false, 0));
+    // Links takes its icon from the theme's icon catalog, so it follows the icon pack.
+    let links = specs.spec(&"links".to_string()).icon.map(|icon| icon.source);
+    assert_eq!(links, Some(craft_ui::primitives::IconSource::Svg(craft_behavior::IconId::new("link"))));
 }
 
 /// Every docking label in DesignCraft's wording is translated in the shared catalog's languages.

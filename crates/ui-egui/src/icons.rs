@@ -68,18 +68,6 @@ impl Pen<'_> {
     }
 }
 
-/// A chain link's outline: the points `r` from the segment `a`–`b` (a stadium), for `Pen::closed`.
-fn chain_link(a: (f32, f32), b: (f32, f32), r: f32) -> Vec<(f32, f32)> {
-    let along = (b.1 - a.1).atan2(b.0 - a.0);
-    let half = |(cx, cy): (f32, f32), from: f32| {
-        (0..=8).map(move |i| {
-            let t = from + i as f32 / 8.0 * std::f32::consts::PI;
-            (cx + r * t.cos(), cy + r * t.sin())
-        })
-    };
-    half(b, along - std::f32::consts::FRAC_PI_2).chain(half(a, along + std::f32::consts::FRAC_PI_2)).collect()
-}
-
 fn arrow(pen: &Pen, hollow: bool) {
     let pts = [(5.0, 2.5), (5.0, 16.0), (8.4, 12.8), (10.8, 18.0), (13.0, 17.0), (10.6, 11.9), (15.0, 11.6)];
     if hollow {
@@ -242,14 +230,6 @@ fn paint_tools(pen: &mut Pen, name: &str) -> bool {
             pen.line(&[(12.5, 12.5), (17.5, 17.5)]);
         }
         // ---- panel icons
-        "panel-properties" => {
-            pen.line(&[(3.0, 5.0), (17.0, 5.0)]);
-            pen.line(&[(3.0, 10.0), (17.0, 10.0)]);
-            pen.line(&[(3.0, 15.0), (17.0, 15.0)]);
-            pen.fcircle(7.0, 5.0, 1.6);
-            pen.fcircle(13.0, 10.0, 1.6);
-            pen.fcircle(9.0, 15.0, 1.6);
-        }
         "panel-pages" => {
             pen.rect(3.0, 3.0, 9.0, 11.0);
             pen.rect(11.0, 3.0, 17.0, 11.0);
@@ -263,16 +243,6 @@ fn paint_tools(pen: &mut Pen, name: &str) -> bool {
             pen.rect(4.5, 7.0, 13.5, 16.0);
             pen.circle(9.0, 11.5, 2.0);
         }
-        "panel-layers" => {
-            pen.closed(&[(10.0, 3.0), (18.0, 7.0), (10.0, 11.0), (2.0, 7.0)]);
-            pen.line(&[(2.0, 10.5), (10.0, 14.5), (18.0, 10.5)]);
-            pen.line(&[(2.0, 14.0), (10.0, 18.0), (18.0, 14.0)]);
-        }
-        "panel-links" => {
-            // Two chain links on the diagonal, each one's end through the other's opening.
-            pen.closed(&chain_link((5.75, 14.25), (9.25, 10.75), 2.4));
-            pen.closed(&chain_link((10.75, 9.25), (14.25, 5.75), 2.4));
-        }
         "panel-stroke" => {
             pen.w = 0.8;
             pen.line(&[(3.0, 5.0), (17.0, 5.0)]);
@@ -282,15 +252,12 @@ fn paint_tools(pen: &mut Pen, name: &str) -> bool {
             pen.line(&[(3.0, 15.0), (17.0, 15.0)]);
         }
         "panel-swatches" => {
-            pen.frect(3.0, 3.0, 9.0, 9.0);
-            pen.rect(11.0, 3.0, 17.0, 9.0);
-            pen.rect(3.0, 11.0, 9.0, 17.0);
-            pen.frect(11.0, 11.0, 17.0, 17.0);
-        }
-        "panel-color" => {
-            pen.circle(7.5, 8.0, 4.5);
-            pen.circle(12.5, 8.0, 4.5);
-            pen.circle(10.0, 12.5, 4.5);
+            // Six chips in two rows of three, from the faintest at the top left to the full colour at the bottom right.
+            for (k, alpha) in [0.35, 0.48, 0.61, 0.74, 0.87, 1.0].into_iter().enumerate() {
+                let (x, y) = (2.0 + (k % 3) as f32 * 5.75, 4.75 + (k / 3) as f32 * 5.75);
+                let chip = Pen { p: pen.p, r: pen.r, c: pen.c.gamma_multiply(alpha), w: pen.w };
+                chip.frect(x, y, x + 4.5, y + 4.5);
+            }
         }
         "panel-gradient" => {
             for i in 0..7 {
@@ -298,7 +265,6 @@ fn paint_tools(pen: &mut Pen, name: &str) -> bool {
                 pc.frect(3.0 + i as f32 * 2.0, 5.0, 5.0 + i as f32 * 2.0, 15.0);
             }
         }
-        "panel-effects" => pen.text(10.0, 10.0, "fx", 11.0),
         "panel-character" => pen.text(10.0, 10.5, "A", 15.0),
         "panel-special-characters" => {
             // A pilcrow over a baseline with a middle dot and a tab chevron: the marks the panel lists.
@@ -1728,9 +1694,8 @@ mod tests {
     /// column. One entry per panel — duplicates stay in, so
     /// `sidebar_panel_icons_are_pairwise_distinct` catches a reused shape.
     fn registered_panel_icons() -> Vec<&'static str> {
-        let mut names: Vec<&'static str> = crate::dock::DOCK_TABS.iter().map(|p| p.2).collect();
-        names.extend(crate::dock::ICON_PANELS.iter().map(|p| p.2));
-        names
+        let drawn = |p: &&(&str, &str, &'static str)| !p.2.starts_with(crate::dock::CATALOG_ICON);
+        crate::dock::DOCK_TABS.iter().chain(crate::dock::ICON_PANELS).filter(drawn).map(|p| p.2).collect()
     }
 
     /// Minimum number of pixels (on the 40×40 supersampled grid) by which two

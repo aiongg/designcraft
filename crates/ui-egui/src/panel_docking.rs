@@ -1116,9 +1116,10 @@ impl PanelSpecs<String> for Specs {
             .float_size(floating_size(panel))
             .heights(heights)
             .flyout_height(FlyoutHeight::Content);
-        match panel_artwork(panel) {
-            Some(artwork) => spec.icon(craft_ui::primitives::IconSpec::glyph(artwork)),
-            None => spec,
+        match (catalog_icon(panel), panel_artwork(panel)) {
+            (Some(icon), _) => spec.icon(craft_ui::primitives::IconSpec::svg(icon)),
+            (None, Some(artwork)) => spec.icon(craft_ui::primitives::IconSpec::glyph(artwork)),
+            (None, None) => spec,
         }
     }
 
@@ -1137,10 +1138,21 @@ impl craft_ui::primitives::Glyph for PanelArtwork {
     }
 }
 
-/// The artwork of a dock panel's icon.
+/// The icon of a dock panel that takes it from the theme's icon catalog.
+fn catalog_icon(panel: &str) -> Option<craft_behavior::IconId> {
+    let icon = crate::dock::all_panels().find(|p| p.0 == panel)?.2;
+    icon.strip_prefix(crate::dock::CATALOG_ICON).map(craft_behavior::IconId::new)
+}
+
+/// The artwork of a dock panel's icon drawn by [`crate::icons`].
 fn panel_artwork(panel: &str) -> Option<&'static PanelArtwork> {
     static ART: std::sync::OnceLock<Vec<(&'static str, PanelArtwork)>> = std::sync::OnceLock::new();
-    let art = ART.get_or_init(|| crate::dock::all_panels().map(|(id, _, icon)| (*id, PanelArtwork(icon))).collect());
+    let art = ART.get_or_init(|| {
+        crate::dock::all_panels()
+            .filter(|(_, _, icon)| !icon.starts_with(crate::dock::CATALOG_ICON))
+            .map(|(id, _, icon)| (*id, PanelArtwork(icon)))
+            .collect()
+    });
     art.iter().find(|(id, _)| *id == panel).map(|(_, artwork)| artwork)
 }
 
