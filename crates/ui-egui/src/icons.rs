@@ -66,6 +66,18 @@ impl Pen<'_> {
     fn text(&self, x: f32, y: f32, t: &str, size: f32) {
         self.p.text(self.pt(x, y), egui::Align2::CENTER_CENTER, t, crate::theme::semibold(size * self.s()), self.c);
     }
+    /// [`text`](Self::text), returning the inked box of its first glyph in screen points, so marks can line up with
+    /// the glyph itself rather than with the font's line box.
+    fn text_ink(&self, x: f32, y: f32, t: &str, size: f32) -> Option<Rect> {
+        let galley = self.p.layout_no_wrap(t.to_owned(), crate::theme::semibold(size * self.s()), self.c);
+        let at = egui::Align2::CENTER_CENTER.anchor_size(self.pt(x, y), galley.size()).min;
+        let ink = galley.rows.first().and_then(|row| {
+            let g = row.glyphs.first()?;
+            Some(Rect::from_min_size(at + row.pos.to_vec2() + g.pos.to_vec2() + g.uv_rect.offset, g.uv_rect.size))
+        });
+        self.p.galley(at, galley, self.c);
+        ink
+    }
 }
 
 fn arrow(pen: &Pen, hollow: bool) {
@@ -296,10 +308,15 @@ fn paint_tools(pen: &mut Pen, name: &str) -> bool {
         "panel-typography" => pen.text(10.0, 10.5, "OT", 11.5),
         "panel-paragraph" => pen.text(10.0, 10.5, "¶", 15.0),
         "panel-pstyles" => {
-            pen.text(8.0, 10.0, "¶", 13.0);
-            pen.line(&[(13.0, 6.0), (18.0, 6.0)]);
-            pen.line(&[(13.0, 10.0), (18.0, 10.0)]);
-            pen.line(&[(13.0, 14.0), (18.0, 14.0)]);
+            // The Paragraph icon's pilcrow, with three lines from its top to its bottom.
+            if let Some(ink) = pen.text_ink(7.0, 10.5, "¶", 15.0) {
+                let stroke = egui::Stroke::new(pen.w * pen.s(), pen.c);
+                let (x0, x1) = (ink.right() + 1.5 * pen.s(), pen.pt(18.0, 0.0).x);
+                let (top, bottom) = (ink.top() + stroke.width / 2.0, ink.bottom() - stroke.width / 2.0);
+                for y in [top, (top + bottom) / 2.0, bottom] {
+                    pen.p.line_segment([pos2(x0, y), pos2(x1, y)], stroke);
+                }
+            }
         }
         "panel-cstyles" => {
             pen.text(8.0, 10.0, "A", 13.0);
