@@ -195,10 +195,8 @@ def c08(c):
     doc1(c)
     r = rect(c, (100, 100, 200, 200), fill="[Black]")
     c.x("selection.set", {"ids": [r]})
-    cid = next((k for k, v in c.run.commands.items() if "color picker" in str(v.get("label", "")).lower()), None)
-    if not cid:
-        c.blocked("no Color Picker command in engine.commands")
-    c.ui("ui.menu.invoke", {"command": cid})
+    # Double-clicking the Fill box opens the picker as the colorPicker dialog.
+    c.ui("ui.dialog.open", {"id": "colorPicker", "fields": {"target": "fill"}})
     c.ui("ui.text", {"text": "3366cc"})
     d = c.ui("ui.inspect", {}).get("dialog") or {}
     c.ev("dialog after typing", d)

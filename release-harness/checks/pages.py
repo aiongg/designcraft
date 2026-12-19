@@ -320,8 +320,7 @@ def p11(c):
 def p12(c):
     c.new_doc(pages=1, facingPages=False)
     f = c.frame("Columns " * 80, rect=(72, 72, 500, 400))
-    c.x("selection.set", {"ids": [f["id"]]})
-    c.x("frame.options", {"columns": 2, "gutter": 24, "inset": 18}) if c.has_cmd("frame.options") else None
+    c.x("object.textFrameOptions", {"ids": [f["id"]], "columns": 2, "gutter": 24, "inset": 18})
     c.x("edit.deselectAll")
     c.ui("ui.set", {"frameEdges": True, "screenMode": "normal", "fit": "page"})
     c.shot("frame-edges-on")
@@ -330,34 +329,38 @@ def p12(c):
     c.ui("ui.set", {"frameEdges": True})
 
 
-@check("P13", SEC, "Status bar says why a guide can't be grabbed (Lock Guides on)", window=True,
+@check("P13", SEC, "Status bar says why a guide can't be grabbed", window=True,
        notes=["Status bar says why a ruler guide can't be grabbed", "Guide or its layer is locked",
               "Guide is on a parent page", "Lock Guides is on"],
-       part="press on a locked guide, a guide on a locked layer and a parent-page guide; the status bar names each cause")
+       part="press on a single locked guide and on a parent-page guide; the status bar names each cause")
 def p13(c):
     c.new_doc(pages=1, facingPages=False)
     c.x("guide.add", {"orientation": "vertical", "position": 200})
-    menu = c.ui("ui.menu.list", {})
-    lock = None
-    for it in (find_key(menu, "items") or menu if isinstance(menu, list) else []):
-        if isinstance(it, dict) and str(it.get("label", "")).strip(" .…") == "Lock Guides":
-            lock = it.get("command") or it.get("id")
-    if not lock:
-        lock = next((k for k, v in c.run.commands.items() if str(v.get("label", "")).strip(" .…") == "Lock Guides"), None)
-    if not lock:
-        c.blocked("no Lock Guides command found in ui.menu.list or engine.commands")
-    c.ui("ui.menu.invoke", {"command": lock})
+    layer = c.inspect()["layers"][0]["id"]
     c.ui("ui.tool.select", {"tool": "selection"})
-    c.ui("ui.pointer", {"events": [{"kind": "down", "x": 200, "y": 300}, {"kind": "drag", "x": 260, "y": 300},
-                                   {"kind": "up", "x": 260, "y": 300}]})
-    ui = c.ui("ui.inspect", {}).get("ui") or {}
-    msgs = [v for v in _strings(ui) if "guide" in v.lower()]
-    c.ev("status texts naming guides", msgs)
-    gl = c.x("guide.list", {})
-    c.ev("guide after the drag", gl)
-    c.ui("ui.menu.invoke", {"command": lock})
-    c.expect(gl and abs(gl[0]["position"] - 200) < 0.01, "the locked guide did not move")
-    c.expect(any("lock" in m.lower() for m in msgs), "the status bar says Lock Guides is on", msgs)
+
+    def press():
+        c.ui("ui.pointer", {"events": [{"kind": "down", "x": 200, "y": 300}, {"kind": "drag", "x": 260, "y": 300},
+                                       {"kind": "up", "x": 260, "y": 300}]})
+        ui = c.ui("ui.inspect", {}).get("ui") or {}
+        pos = c.x("guide.list", {})[0]["position"]
+        return [v for v in _strings(ui) if "guide" in v.lower()], pos
+
+    c.ui("ui.menu.invoke", {"command": "view.lockGuides"})
+    try:
+        m1, p1 = press()
+    finally:
+        c.ui("ui.menu.invoke", {"command": "view.lockGuides"})
+    c.x("layer.set", {"id": layer, "lockGuides": True})
+    try:
+        m2, p2 = press()
+    finally:
+        c.x("layer.set", {"id": layer, "lockGuides": False})
+    c.ev("Lock Guides on: status texts, guide position", [m1, p1])
+    c.ev("layer locks guides: status texts, guide position", [m2, p2])
+    c.expect(abs(p1 - 200) < 0.01 and abs(p2 - 200) < 0.01, "the guide did not move")
+    c.expect(any("lock guides" in m.lower() for m in m1), "the status bar names Lock Guides", m1)
+    c.expect(any("layer" in m.lower() for m in m2), "the status bar names the locked layer", m2)
 
 
 def _strings(v):

@@ -233,3 +233,170 @@ def make_book(c, folder, specs, facing=True):
     for p in paths:
         c.x("book.add", {"path": p})
     return book, paths
+
+
+# -- writers --------------------------------------------------------------------
+
+def write_png_gray(path, w, h, value, icc=None):
+    """8-bit greyscale PNG; value(x, y) -> 0..255."""
+    rows = bytearray()
+    for y in range(h):
+        rows.append(0)
+        rows.extend(value(x, y) for x in range(w))
+    _png(path, w, h, 0, bytes(rows), icc)
+
+
+def write_png_rgb_icc(path, w, h, pixel, icc):
+    rows = bytearray()
+    for y in range(h):
+        rows.append(0)
+        for x in range(w):
+            rows.extend(pixel(x, y)[:3])
+    _png(path, w, h, 2, bytes(rows), icc)
+
+
+def _png(path, w, h, ctype, raw, icc=None):
+    def chunk(tag, data):
+        return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", zlib.crc32(tag + data) & 0xFFFFFFFF)
+    out = b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, ctype, 0, 0, 0))
+    if icc:
+        out += chunk(b"iCCP", b"profile\0\0" + zlib.compress(icc))
+    out += chunk(b"IDAT", zlib.compress(raw, 6)) + chunk(b"IEND", b"")
+    with open(path, "wb") as f:
+        f.write(out)
+
+
+def stream_after(raw, pos):
+    """The bytes of the first stream after byte offset pos (None if none)."""
+    m = re.compile(rb"stream\r?\n").search(raw, pos)
+    if not m:
+        return None
+    end = raw.find(b"endstream", m.end())
+    return raw[m.end():end]
+
+
+def image_streams(path):
+    """(dict text, raw stream bytes) of every image XObject written as a plain object."""
+    with open(path, "rb") as f:
+        raw = f.read()
+    out = []
+    for m in re.finditer(rb"/Subtype\s*/Image", raw):
+        d = _enclosing_dict(raw.decode("latin-1"), m.start())
+        out.append((d, stream_after(raw, m.start())))
+    return out
+
+
+def icc_profiles(path):
+    """Decompressed ICC profile streams in a PDF: [(n components, bytes)]."""
+    with open(path, "rb") as f:
+        raw = f.read()
+    t = raw.decode("latin-1")
+    out = []
+    for m in re.finditer(r"/N\s+(\d)", t):
+        d = _enclosing_dict(t, m.start())
+        if not d or "/Length" not in d:
+            continue
+        s = stream_after(raw, m.start())
+        try:
+            s = zlib.decompress(s) if "FlateDecode" in d else s
+        except zlib.error:
+            continue
+        if s and s[36:40] == b"acsp":
+            out.append((int(m.group(1)), s))
+    return out
+
+
+def pdf_objects(raw):
+    """{number: body bytes} of plain `N 0 obj ... endobj` objects, and the trailer dict text."""
+    objs = {int(m.group(1)): m.group(2)
+            for m in re.finditer(rb"(\d+) 0 obj\s*(.*?)\s*endobj", raw, re.S)}
+    tm = list(re.finditer(rb"trailer\s*(<<.*?>>)\s*startxref", raw, re.S))
+    trailer = tm[-1].group(1) if tm else None
+    return objs, trailer
+
+
+def pdf_write(path, objs, trailer):
+    """Write objects with a fresh xref; a stream's direct /Length is set to its data length."""
+    out = bytearray(b"%PDF-1.6\n%\xe2\xe3\xcf\xd3\n")
+    offs = {}
+    for n in sorted(objs):
+        body = objs[n]
+        m = re.search(rb"stream\r?\n", body)
+        if m:
+            data = body[m.end():]
+            data = data[:data.rfind(b"endstream")].rstrip(b"\r\n")
+            head = re.sub(rb"/Length\s+\d+(?!\s+\d+\s+R)", b"/Length %d" % len(data), body[:m.start()], count=1)
+            body = head + b"stream\n" + data + b"\nendstream"
+        offs[n] = len(out)
+        out += b"%d 0 obj\n" % n + body + b"\nendobj\n"
+    size = max(objs) + 1
+    x = len(out)
+    out += b"xref\n0 %d\n0000000000 65535 f \n" % size
+    for n in range(1, size):
+        out += (b"%010d 00000 n \n" % offs[n]) if n in offs else b"0000000000 65535 f \n"
+    tr = re.sub(rb"/Size\s+\d+", b"/Size %d" % size, trailer)
+    tr = re.sub(rb"/Prev\s+\d+", b"", tr)
+    out += b"trailer\n" + tr + b"\nstartxref\n%d\n%%%%EOF\n" % x
+    with open(path, "wb") as f:
+        f.write(bytes(out))
+
+
+def cli_path():
+    """The designcraft-cli the run was given (run.py --cli), for its validate-pdf subcommand."""
+    import sys
+    a = sys.argv
+    if "--cli" in a and a.index("--cli") + 1 < len(a):
+        return os.path.expanduser(a[a.index("--cli") + 1])
+    return None
+
+
+def validate_pdf(c, path, standard="x4"):
+    import json
+    import subprocess
+    cli = cli_path()
+    if not cli:
+        c.blocked("validate-pdf needs designcraft-cli: run with --cli")
+    r = subprocess.run([cli, "validate-pdf", "--standard", standard, path], capture_output=True, text=True, timeout=300)
+    try:
+        return json.loads(r.stdout)
+    except ValueError:
+        c.blocked(f"validate-pdf gave no JSON: {r.stdout[:200]} {r.stderr[:200]}")
+
+
+def pdf_write_objstm(path, objs, trailer, packed):
+    """Write objs with the numbers in `packed` inside one object stream, and a cross-reference
+    stream (PDF 1.5) so readers find them."""
+    loose = {n: b for n, b in objs.items() if n not in packed}
+    heads, data = [], b""
+    for n in packed:
+        heads.append(b"%d %d" % (n, len(data)))
+        data += objs[n] + b"\n"
+    head = b" ".join(heads) + b"\n"
+    stm = max(objs) + 1
+    body = head + data
+    comp = zlib.compress(body)
+    loose[stm] = (b"<</Type/ObjStm/N %d/First %d/Filter/FlateDecode/Length %d>>stream\n" % (len(packed), len(head), len(comp))
+                  + comp + b"\nendstream")
+    out = bytearray(b"%PDF-1.6\n%\xe2\xe3\xcf\xd3\n")
+    offs = {}
+    for n in sorted(loose):
+        offs[n] = len(out)
+        out += b"%d 0 obj\n" % n + loose[n] + b"\nendobj\n"
+    xref = stm + 1
+    offs[xref] = len(out)
+    rows = b""
+    for n in range(xref + 1):
+        if n in offs:
+            rows += struct.pack(">BIH", 1, offs[n], 0)
+        elif n in packed:
+            rows += struct.pack(">BIH", 2, stm, packed.index(n) if isinstance(packed, list) else list(packed).index(n))
+        else:
+            rows += struct.pack(">BIH", 0, 0, 65535)
+    tr = re.sub(rb"/Size\s+\d+", b"", trailer)[2:-2]
+    tr = re.sub(rb"/Prev\s+\d+", b"", tr)
+    zrows = zlib.compress(rows)
+    out += (b"%d 0 obj\n<</Type/XRef/Size %d/W[1 4 2]/Filter/FlateDecode/Length %d" % (xref, xref + 1, len(zrows))
+            + tr + b">>stream\n" + zrows + b"\nendstream\nendobj\n")
+    out += b"startxref\n%d\n%%%%EOF\n" % offs[xref]
+    with open(path, "wb") as f:
+        f.write(bytes(out))
