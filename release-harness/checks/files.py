@@ -651,7 +651,7 @@ def f11(c):
         cur = c.ui("ui.inspect").get("currentPage")
     c.ev("currentPage", cur)
     c.expect(r.get("pages", 0) >= 4, "the merge made several pages", r.get("pages"))
-    c.expect(cur in (0, 1), "the view is on the first page, not a middle or last one", cur)
+    c.eq(cur, 0, "the view is on the first page (0-based), not a middle or last one")
     c.shot("merged-view")
 
 
