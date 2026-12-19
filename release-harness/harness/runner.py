@@ -467,9 +467,42 @@ def write_report(run, path_md, meta):
             lines.append("")
     with open(path_md, "w") as f:
         f.write("\n".join(lines))
+    write_review(res, os.path.join(os.path.dirname(path_md), "review"))
     with open(os.path.splitext(path_md)[0] + ".json", "w") as f:
         json.dump({"meta": meta, "counts": count, "results": res}, f, indent=1, ensure_ascii=False)
     return count
+
+
+def write_review(res, folder):
+    """Copy each part check's images into one folder, named <check id>-<file>, with an
+    index.md saying what a person should look for."""
+    import shutil
+    rows = []
+    for r in res:
+        if r["kind"] != "part" or r["status"] not in ("pass", "fail"):
+            continue
+        imgs = [f for f in r["files"] if f.lower().endswith((".png", ".jpg", ".jpeg", ".pdf"))]
+        names = []
+        for f in imgs:
+            os.makedirs(folder, exist_ok=True)
+            name = f"{r['id']}-{os.path.basename(f)}"
+            shutil.copyfile(f, os.path.join(folder, name))
+            names.append(name)
+        rows.append((r, names))
+    if not rows:
+        return
+    os.makedirs(folder, exist_ok=True)
+    lines = ["# Images to look at", "",
+             "One entry per scripted check that leaves something for a person. Files are in this folder.", ""]
+    for r, names in rows:
+        lines.append(f"## {r['id']} ({r['status']}): {r['title']}")
+        if r["notes"]:
+            lines.append(f"- Release notes: {' | '.join(r['notes'])}")
+        lines.append(f"- Look for: {r['manualPart']}")
+        lines.append(f"- Files: {', '.join(names) if names else 'none (check by hand in the app)'}")
+        lines.append("")
+    with open(os.path.join(folder, "index.md"), "w") as f:
+        f.write("\n".join(lines))
 
 
 # -- coverage ---------------------------------------------------------------
