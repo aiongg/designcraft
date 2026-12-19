@@ -558,8 +558,9 @@ def u31(c):
         c.blocked("no Transform W field rect (Properties not showing Transform)")
     c.ui("ui.click", {"x": w[0] + w[2] / 2, "y": w[1] + w[3] / 2})
     settle(0.4)
-    c.ui("ui.key", {"key": "A", "cmd": True})
-    c.ui("ui.text", {"text": "１００ｍｍ"})
+    # ui.text goes to the document unless egui reports a focused text edit; ui.key's text goes
+    # through the keyboard route to whatever widget the click focused.
+    c.ui("ui.key", {"key": "A", "cmd": True, "text": "１００ｍｍ"})
     c.ui("ui.key", {"key": "Enter"})
     settle()
     b = c.item(f["id"])["bounds"]

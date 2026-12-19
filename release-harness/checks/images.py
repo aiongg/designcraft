@@ -310,9 +310,13 @@ def i06(c):
     before = {it["id"] for it in c.inspect()["spreads"][0]["items"]}
     c.ui("ui.pointer", {"events": [{"kind": "down", "x": 50, "y": 50}, {"kind": "drag", "x": 200, "y": 200},
                                    {"kind": "drag", "x": 400, "y": 400}]})
+    # Plain arrows make the grid 2 x 2 (Right adds a column, Up a row); Cmd + arrows then widen the gaps
+    # (crates/tools/src/nav.rs).
+    c.ui("ui.key", {"key": "ArrowRight"})
+    c.ui("ui.key", {"key": "ArrowUp"})
     for _ in range(4):
         c.ui("ui.key", {"key": "ArrowRight", "cmd": True})
-        c.ui("ui.key", {"key": "ArrowDown", "cmd": True})
+        c.ui("ui.key", {"key": "ArrowUp", "cmd": True})
     c.ui("ui.pointer", {"events": [{"kind": "drag", "x": 401, "y": 401}, {"kind": "up", "x": 401, "y": 401}]})
     new = [it for it in c.inspect()["spreads"][0]["items"] if it["id"] not in before]
     bs = sorted((it["bounds"] for it in new), key=lambda b: (round(b[1]), b[0]))
@@ -325,7 +329,7 @@ def i06(c):
     vgap = min((b2[1] - b1[3]) for b1 in bs for b2 in bs if b2[1] > b1[3] - 0.1 and abs(b1[0] - b2[0]) < 1) if len(ys) > 1 else None
     c.ev("horizontal / vertical gap", [hgap, vgap])
     c.expect(hgap is not None and hgap > 6.5, "Cmd+Right widened the horizontal gap past the 6 pt default")
-    c.expect(vgap is not None and vgap > 6.5, "Cmd+Down widened the vertical gap")
+    c.expect(vgap is not None and vgap > 6.5, "Cmd+Up widened the vertical gap")
 
 
 manual("I07", SEC, "A single image dropped without a position loads the place cursor",

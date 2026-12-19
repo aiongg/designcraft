@@ -94,6 +94,18 @@ def _ft_setup(c):
     return g["id"]
 
 
+def _rotate_press(c, corner=(300, 100)):
+    """A point in the rotate zone outside `corner` (top-right): 12 screen px out along the diagonal.
+    The zone lies between the handle's 6.5 px hit and 18 px (crates/tools/src/select.rs rotate_zone),
+    so the distance in points depends on the zoom."""
+    try:
+        zoom = ((c.ui("ui.inspect", {}) or {}).get("view") or {}).get("zoom") or 1.0
+    except Exception:  # --window-headless has no view; its pointer works at zoom 1
+        zoom = 1.0
+    d = 12 / 2 ** 0.5 / zoom
+    return (corner[0] + d, corner[1] - d)
+
+
 def _undo_back(c, iid, b0, what):
     c.x("edit.undo")
     c.expect(close(bounds(c, iid), b0), f"one undo restores the frame after {what}", bounds(c, iid))
@@ -126,7 +138,7 @@ def o01(c):
     c.expect(any(t.get("scaleX", 100) < 0 or t.get("scaleY", 100) < 0 or abs(abs(t.get("rotation", 0)) - 180) < 1
                  for t in (info, ct)), "it is reflected (frame or picture transform)")
     _undo_back(c, g, b0, "a reflect")
-    drag(c, (308, 92), (330, 175))
+    drag(c, _rotate_press(c), (330, 175))
     info = c.x("transform.info", {"ids": [g]})
     c.ev("after a drag just outside a corner", info)
     c.expect(abs(info.get("rotation", 0)) > 1, "a drag outside a corner rotates")
@@ -152,7 +164,7 @@ def o02(c):
     c.ev("aspect before / after a Shift corner drag", [r0, r1])
     c.expect(b != b0 and abs(r0 - r1) < 0.02, "Shift keeps the aspect ratio")
     _undo_back(c, g, b0, "a Shift scale")
-    drag(c, (308, 92), (318, 160), mods={"shift": True})
+    drag(c, _rotate_press(c), (330, 200), mods={"shift": True})
     rot = c.x("transform.info", {"ids": [g]}).get("rotation", 0)
     c.ev("rotation after a Shift rotate", rot)
     c.expect(abs(rot) > 1 and abs(rot / 45 - round(rot / 45)) < 0.01, "Shift snaps the rotation to a multiple of 45°")

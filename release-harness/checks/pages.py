@@ -332,35 +332,33 @@ def p12(c):
 @check("P13", SEC, "Status bar says why a guide can't be grabbed", window=True,
        notes=["Status bar says why a ruler guide can't be grabbed", "Guide or its layer is locked",
               "Guide is on a parent page", "Lock Guides is on"],
-       part="press on a single locked guide and on a parent-page guide; the status bar names each cause")
+       part="the status bar text isn't in ui.inspect (DesignApp.ui.status is serde-skipped): look at the two "
+            "screenshots, the status bar names Lock Guides and then the locked layer; by hand, press on a single "
+            "locked guide and on a parent-page guide")
 def p13(c):
     c.new_doc(pages=1, facingPages=False)
     c.x("guide.add", {"orientation": "vertical", "position": 200})
     layer = c.inspect()["layers"][0]["id"]
     c.ui("ui.tool.select", {"tool": "selection"})
 
-    def press():
+    def press(name):
         c.ui("ui.pointer", {"events": [{"kind": "down", "x": 200, "y": 300}, {"kind": "drag", "x": 260, "y": 300},
                                        {"kind": "up", "x": 260, "y": 300}]})
-        ui = c.ui("ui.inspect", {}).get("ui") or {}
-        pos = c.x("guide.list", {})[0]["position"]
-        return [v for v in _strings(ui) if "guide" in v.lower()], pos
+        c.shot(name)
+        return c.x("guide.list", {})[0]["position"]
 
     c.ui("ui.menu.invoke", {"command": "view.lockGuides"})
     try:
-        m1, p1 = press()
+        p1 = press("lock-guides-status")
     finally:
         c.ui("ui.menu.invoke", {"command": "view.lockGuides"})
     c.x("layer.set", {"id": layer, "lockGuides": True})
     try:
-        m2, p2 = press()
+        p2 = press("layer-locks-guides-status")
     finally:
         c.x("layer.set", {"id": layer, "lockGuides": False})
-    c.ev("Lock Guides on: status texts, guide position", [m1, p1])
-    c.ev("layer locks guides: status texts, guide position", [m2, p2])
+    c.ev("guide position after a drag with Lock Guides on / with the layer locking guides", [p1, p2])
     c.expect(abs(p1 - 200) < 0.01 and abs(p2 - 200) < 0.01, "the guide did not move")
-    c.expect(any("lock guides" in m.lower() for m in m1), "the status bar names Lock Guides", m1)
-    c.expect(any("layer" in m.lower() for m in m2), "the status bar names the locked layer", m2)
 
 
 def _strings(v):

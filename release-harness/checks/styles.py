@@ -39,11 +39,12 @@ def s02(c):
        notes="Pressing it while editing text applies the style", window=True)
 def s03(c):
     c.new_doc()
-    c.x("style.paragraph.create", {"name": "Head", "chars": {"size": 30}, "shortcut": "Cmd+Alt+1"})
+    # The chord the app's own test presses (menus/tests.rs a_paragraph_style_shortcut_applies_the_style_at_the_caret).
+    c.x("style.paragraph.create", {"name": "Head", "chars": {"size": 30}, "shortcut": "Cmd+Alt+Shift+7"})
     f = c.frame("Plain text here")
     c.ui("ui.tool.select", {"tool": "type"})
     c.select_text(f["story"], 3, 3)
-    c.ui("ui.key", {"key": "1", "cmd": True, "alt": True})
+    c.ui("ui.key", {"key": "7", "cmd": True, "alt": True, "shift": True})
     a = c.attrs()
     c.eq(find_key(a, "paragraphStyle") or find_key(a, "paraStyle"), "Head", "paragraph style at the caret")
 

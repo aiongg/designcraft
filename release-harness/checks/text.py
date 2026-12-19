@@ -242,16 +242,18 @@ def t10(c):
     c.expect(a == 14 and b == 22, "each run rises 2 from its own value", [a, b])
 
 
-@check("T11", SEC, "Alt+Up raises leading in the window", notes="Alt+Up and Alt+Down change leading", items=[1], window=True)
+@check("T11", SEC, "Alt+Up and Alt+Down step the leading in the window", notes="Alt+Up and Alt+Down change leading", items=[1], window=True)
 def t11(c):
     doc1(c)
     f = c.frame("Hello leading", rect=(36, 36, 300, 200))
     c.ui("ui.tool.select", {"tool": "type"})
     select_all(c, f)
     c.x("type.char", {"attrs": {"leading": {"kind": "points", "value": 14}}})
+    # Alt+Up tightens the lines and Alt+Down opens them, 2 pt a press, as in InDesign
+    # (crates/tools/src/text.rs: Up -> type.leadingStep -2).
     c.ui("ui.key", {"key": "ArrowUp", "alt": True})
     time.sleep(0.5)
-    c.eq(lead(c), 16, "leading after Alt+Up")
+    c.eq(lead(c), 12, "leading after Alt+Up")
     c.ui("ui.key", {"key": "ArrowDown", "alt": True})
     time.sleep(0.5)
     c.eq(lead(c), 14, "leading after Alt+Down")
@@ -824,7 +826,7 @@ def t75(c):
     pid = (p or {}).get("id")
     if pid is None:
         c.blocked(f"path.create returned no id: {p}")
-    c.x("type.onPath", {"ids": [pid], "text": "Hidden marks on a path ."})
+    c.x("type.onPath", {"id": pid, "text": "Hidden marks on a path ."})
     cid = hidden_chars_cmd(c)
     c.ui("ui.menu.invoke", {"command": cid})
     time.sleep(1)
