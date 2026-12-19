@@ -102,7 +102,7 @@ class Ctx:
         return self.s.mode == "headless"
 
     def need_window(self):
-        if self.headless:
+        if self.headless and not self.run.window_headless:
             raise Blocked("needs the app window (headless dry run)")
 
     def fx(self, name):
@@ -132,7 +132,50 @@ class Ctx:
                 raise Blocked(f"command {cid} is not in engine.commands")
 
     # -- calls --------------------------------------------------------------
+    def canvas_xf(self, spread=0):
+        """Spread -> canvas offset (dx, dy) as the canvas lays spreads out: stacked top to
+        bottom 72 pt apart, spines at x = 0 (crates/tools/src/layout.rs). Unrotated views only."""
+        spreads = self.inspect().get("spreads") or []
+        y = 0.0
+        for i, sp in enumerate(spreads):
+            pages = sp.get("pages") or []
+            bs = [p["bounds"] for p in pages]
+            x0, y0 = min(b[0] for b in bs), min(b[1] for b in bs)
+            x1, y1 = max(b[2] for b in bs), max(b[3] for b in bs)
+            right = [p["bounds"][0] for p in pages if p.get("side") == "right"]
+            if right:
+                spine = right[0]
+            elif pages and all(p.get("side") == "left" for p in pages):
+                spine = x1
+            else:
+                spine = (x0 + x1) / 2
+            if i == spread:
+                return -spine, y - y0
+            y += (y1 - y0) + 72.0
+        raise Blocked(f"spread {spread} not in document.inspect")
+
+    def _to_canvas(self, params):
+        """ui.pointer takes canvas points; checks give spread points (optional `spread` per event)."""
+        p = dict(params or {})
+        cache = {}
+        evs = []
+        for e in p.get("events") or []:
+            e = dict(e)
+            sp = e.pop("spread", 0)
+            if e.get("space") not in ("screen", "canvas"):
+                if sp not in cache:
+                    cache[sp] = self.canvas_xf(sp)
+                dx, dy = cache[sp]
+                e["x"], e["y"] = e["x"] + dx, e["y"] + dy
+            if e.get("space") == "canvas":
+                e.pop("space")
+            evs.append(e)
+        p["events"] = evs
+        return p
+
     def call(self, method, params=None, timeout=120):
+        if method == "ui.pointer":
+            params = self._to_canvas(params)
         try:
             return self.s.call(method, params, timeout=timeout)
         except NeedsWindow as e:
@@ -186,7 +229,8 @@ class Ctx:
             return None, str(e)
 
     def ui(self, method, params=None, timeout=120):
-        self.need_window()
+        if method != "ui.pointer":
+            self.need_window()
         return self.call(method, params, timeout)
 
     # -- document helpers ---------------------------------------------------
@@ -347,6 +391,7 @@ class Run:
         self.commands = {}
         self.opened = 0
         self.results = []
+        self.window_headless = False   # debugging: try window checks headless (ui.pointer/key map to MCP tools)
 
     def load_commands(self):
         try:
@@ -374,7 +419,7 @@ class Run:
     def run_check(self, chk):
         if chk.kind == "manual":
             return self._record(chk, "manual", chk.reason, [], [], 0)
-        if chk.window and self.session is not None and self.session.mode == "headless":
+        if chk.window and self.session is not None and self.session.mode == "headless" and not self.window_headless:
             return self._record(chk, "blocked", "needs the app window (headless dry run)", [], [], 0)
         c = Ctx(self, chk)
         t0 = time.time()

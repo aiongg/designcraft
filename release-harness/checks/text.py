@@ -820,7 +820,7 @@ def t74(c):
        part="look at the screenshot: the marks sit along the path")
 def t75(c):
     doc1(c)
-    p = c.x("path.create", {"points": [[60, 300], [200, 150], [400, 300]]})
+    p = c.x("path.create", {"anchors": [{"p": [60, 300]}, {"p": [200, 150]}, {"p": [400, 300]}]})
     pid = (p or {}).get("id")
     if pid is None:
         c.blocked(f"path.create returned no id: {p}")

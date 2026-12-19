@@ -85,7 +85,7 @@ Rules:
 - A check that fails because of the app is a finding. Don't loosen a pass condition to make it pass.
 - An error that names an unknown or invalid parameter or command is blocked (a harness bug), not fail.
 - Window checks (`window=True`) use the control channel only: `ui.menu.invoke`, `ui.key`,
-  `ui.pointer`, `ui.inspect`, `ui.dialog.*`, `ui.screenshot`. No OS mouse.
+  `ui.pointer`, `ui.inspect`, `ui.dialog.*`, `ui.screenshot`. No OS mouse. Give `ui.pointer` events in spread points (optional `spread` per event); the context maps them to the canvas. Queued input (keys, text, clicks, menu invocations) is settled by the app session before the call returns.
 - Theme changes: the test instance shares the suite theme store with the owner's own window, and
   DesignCraft's own choice (`scope: "app"`) lives there too. The session refuses every theme
   command and `ui.set` theme key unless the run passes `--allow-theme`, and refuses any without

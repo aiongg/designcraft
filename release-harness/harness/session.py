@@ -35,6 +35,8 @@ _SUITE_COMMANDS = {
     "window.brightness", "window.appearanceApplyMine",
 }
 _SUITE_UI_SET_KEYS = {"brightness", "theme", "appearanceMode", "contrast", "motion"}
+# Control methods whose input egui consumes in later frames.
+_QUEUED_INPUT = {"ui.key", "ui.text", "ui.ime", "ui.click", "ui.drag", "ui.move", "ui.paste", "ui.menu.invoke"}
 
 # DesignCraft's own theme choice (scope "app") also lives in the suite store the owner's
 # window reads, so any theme change shows there. Off unless the run passes --allow-theme.
@@ -134,7 +136,17 @@ class AppSession:
             if "closing the connection" in str(err):
                 self._close()
             raise RemoteError(str(err))
+        if method in _QUEUED_INPUT:
+            self._settle()
         return reply.get("result")
+
+    def _settle(self):
+        """Key, text and egui pointer input is queued for later frames. A window macOS doesn't
+        repaint on its own (in the background) only runs a frame when a request arrives, so
+        send a few cheap requests to let the queue drain before the check reads state."""
+        for _ in range(4):
+            time.sleep(0.12)
+            self.call("ui.docking", timeout=30)
 
     def close(self):
         self._close()

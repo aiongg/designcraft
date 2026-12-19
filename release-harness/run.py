@@ -39,6 +39,8 @@ def main():
     ap.add_argument("--notes", help="release notes file for --coverage")
     ap.add_argument("--allow-theme", action="store_true",
                     help="let theme checks change DesignCraft's own theme choice (the owner's window shows it too)")
+    ap.add_argument("--window-headless", action="store_true",
+                    help="debugging: run window checks in the headless session too (ui.pointer, ui.key, ui.tool.select work there)")
     ap.add_argument("--keep-open", action="store_true", help="leave the started app running")
     a = ap.parse_args()
 
@@ -105,6 +107,7 @@ def main():
         phases = [("app", start_app, sel, restart)]
 
     run = runner.Run(None, out, fx)
+    run.window_headless = a.window_headless
     try:
         for name, opener, checks_, restarter in phases:
             if not any(c.kind != "manual" for c in checks_):

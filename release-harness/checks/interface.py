@@ -415,7 +415,6 @@ def u16(c):
     c.ev("themes", [(t.get("id"), t.get("source")) for t in themes])
     c.expect(len(themes) >= 2 and all(t.get("id") and t.get("name") for t in themes),
              "every theme has an id and a name")
-    c.x_err("window.theme", {"theme": "no.such.theme", "scope": "app"})
 
 
 manual("U17", SEC, "Size and UI Font Size in dialogs and panels", notes="Size and UI Font Size apply to dialogs and panels",

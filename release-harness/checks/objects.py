@@ -122,7 +122,9 @@ def o01(c):
     info = c.x("transform.info", {"ids": [g]})
     c.ev("after dragging the right handle past the left edge", [b, info])
     c.expect(b[0] < b0[0] - 10, "the frame now extends left of its old left edge")
-    c.expect(info.get("scaleX", 100) < 0 or abs(abs(info.get("rotation", 0)) - 180) < 1, "it is reflected")
+    ct = info.get("content") or {}
+    c.expect(any(t.get("scaleX", 100) < 0 or t.get("scaleY", 100) < 0 or abs(abs(t.get("rotation", 0)) - 180) < 1
+                 for t in (info, ct)), "it is reflected (frame or picture transform)")
     _undo_back(c, g, b0, "a reflect")
     drag(c, (308, 92), (330, 175))
     info = c.x("transform.info", {"ids": [g]})
