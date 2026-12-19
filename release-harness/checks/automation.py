@@ -98,7 +98,7 @@ def a04(c):
 def a05(c):
     p = os.path.join(REPO, "docs", "user", "guides", "scripting.md")
     if not os.path.exists(p):
-        c.fail(f"no {os.path.relpath(p, REPO)} in this checkout")
+        c.blocked(f"no {os.path.relpath(p, REPO)} beside release-harness/ (extract the RC commit's docs/ there)")
     with open(p, encoding="utf-8") as fh:
         t = fh.read()
     c.ev("headings", re.findall(r"^#+ .*", t, re.M)[:10])
@@ -112,7 +112,7 @@ def a05(c):
 def a06(c):
     p = os.path.join(REPO, "docs", "user", "reference", "commands.md")
     if not os.path.exists(p):
-        c.fail("no docs/user/reference/commands.md in this checkout")
+        c.blocked("no docs/user/reference/commands.md beside release-harness/ (extract the RC commit's docs/ there)")
     with open(p, encoding="utf-8") as fh:
         t = fh.read()
     heads = set(re.findall(r"^#+\s+`?([A-Za-z0-9_.]+)`?\s*$", t, re.M))
