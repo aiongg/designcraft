@@ -213,6 +213,8 @@ a.unit:hover { outline: 2px solid var(--ink); outline-offset: 1px; }
 .stat { display: inline-flex; align-items: center; gap: 6px; font-size: .84rem; font-weight: 600; white-space: nowrap; }
 .chip { display: inline-flex; align-items: center; gap: 5px; font-size: .76rem; padding: 1px 7px; border-radius: 999px; background: var(--chip); color: var(--ink); white-space: nowrap; font-weight: 500; }
 .chip.plan { background: none; border: 1px solid var(--axis); }
+a.chip.work { color: var(--link); text-decoration: underline; }
+a.chip.work:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 .id { font-variant-numeric: tabular-nums; color: var(--ink-2); font-size: .82rem; font-weight: 500; }
 .more { margin-top: 12px; font: inherit; color: var(--link); background: none; border: 1px solid var(--axis); border-radius: 8px; padding: 7px 14px; cursor: pointer; }
 

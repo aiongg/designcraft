@@ -64,12 +64,26 @@ function legend(c) {
   return `<ul class="legend">${STATUSES.filter((s) => !c || c[s] || s !== 'unclear').map((s) =>
     `<li>${sw('s-' + s)}<span><b>${STATUS[s].label}</b>${c ? ` ${fmt(c[s])}` : ''}</span></li>`).join('')}</ul>`;
 }
-function planBadges(id) {
+const WORK_STATES = ['building', 'in review', 'ready for hand test', 'merged'];
+function workOf(id) {
+  const p = (S.plan && S.plan.features && S.plan.features[id]) || (S.plan && S.plan[id]);
+  return p && typeof p === 'object' && p.pr && WORK_STATES.includes(p.work) ? p : null;
+}
+// Features with a PR that is not merged yet.
+function inProgress(fs) { return fs.filter((f) => { const w = workOf(f.id); return w && w.work !== 'merged'; }).length; }
+// asLink is false inside a row that is already a link (links may not nest).
+function planBadges(id, asLink = false) {
   const p = (S.plan && S.plan.features && S.plan.features[id]) || (S.plan && S.plan[id]);
   if (!p || typeof p !== 'object') return '';
   let h = '';
   if (p.priority != null && p.priority !== '') h += `<span class="chip plan">Priority ${esc(p.priority)}</span>`;
   if (p.milestone) h += `<span class="chip plan">${esc(p.milestone)}</span>`;
+  const w = workOf(id);
+  if (w) {
+    const n = Number(w.pr), t = `${esc(w.work)} · PR #${n}`;
+    h += asLink ? `<a class="chip plan work" href="https://github.com/storytold/designcraft/pull/${n}" target="_blank" rel="noopener">${t}</a>`
+      : `<span class="chip plan work">${t}</span>`;
+  }
   return h;
 }
 function itemLink(it) {
@@ -282,7 +296,7 @@ function areaChart(tier, sort) {
   const list = rows.map(({ a, c }) => {
     const href = `#/area/${a.key}`;
     if (!c.n) return `<li><a class="arow empty" href="${href}"><span class="nm">${esc(a.short)}</span><span class="bar"></span><span class="fg">—</span></a></li>`;
-    return `<li><a class="arow" href="${href}"><span class="nm">${esc(a.short)}</span>${bar(c, { name: a.short })}<span class="fg"><b>${pct(c.present, c.n)}%</b> of ${fmt(c.n)}</span></a></li>`;
+    return `<li><a class="arow" href="${href}"><span class="nm">${esc(a.short)}</span>${bar(c, { name: a.short })}<span class="fg"><b>${pct(c.present, c.n)}%</b> of ${fmt(c.n)}${inProgress(a.features) ? ` · ${inProgress(a.features)} in progress` : ''}</span></a></li>`;
   }).join('');
   const table = `<details class="tbl"><summary>Show the numbers as a table</summary><div class="scroll-x"><table>
     <thead><tr><th>Area</th><th class="n">Features</th>${STATUSES.map((s) => `<th class="n">${STATUS[s].label}</th>`).join('')}</tr></thead>
@@ -305,6 +319,7 @@ function areaFacts(a) {
   const au = (S.data.meta && S.data.meta.audit && S.data.meta.audit[a.key]) || null;
   return `<dl class="kv">
     <dt>Open issues and PRs</dt><dd><a href="#/issues?area=${a.key}">${fmt(gap)} add features, ${fmt(fid)} fix behaviour</a></dd>
+    ${inProgress(a.features) ? `<dt>Work in progress</dt><dd>${inProgress(a.features)} in progress</dd>` : ''}
     <dt>Missing, no issue</dt><dd><a href="#/features?area=${a.key}&status=missing&issue=none">${plural(noIssue, 'feature')}</a></dd>
     <dt>To check in the app</dt><dd><a href="#/features?area=${a.key}&rt=1">${plural(rt, 'feature')}</a></dd>
     ${au && au.audited ? `<dt>Blind re-check</dt><dd>${fmt(au.audited - au.differ)} of ${plural(au.audited, 'grade')} held</dd>` : ''}
@@ -402,7 +417,7 @@ function viewFeature(f) {
     ${stat(f.status).replace('class="stat"', 'class="stat" title="' + esc(STATUS[f.status].long) + '"')}
     ${TIER[f.tier] ? `<span class="chip">${TIER[f.tier].long}</span>` : ''}
     ${f.needs_runtime_check ? '<span class="chip">Needs a check in the running app</span>' : ''}
-    ${planBadges(f.id)}
+    ${planBadges(f.id, true)}
   </div>
   <div class="fd-grid">
     <section class="panel">
