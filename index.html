@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<meta name="referrer" content="no-referrer">
+<title>DesignCraft feature tracker</title>
+<link rel="stylesheet" href="app.css">
+<script>try{var t=localStorage.getItem('dc-theme');if(t==='light'||t==='dark')document.documentElement.dataset.theme=t}catch(e){}</script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="top">
+  <div class="top-in">
+    <a class="brand" href="#/">
+      <svg class="mark" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="8" height="8" rx="1.5" class="m1"/><rect x="13" y="3" width="8" height="8" rx="1.5" class="m2"/><rect x="3" y="13" width="8" height="8" rx="1.5" class="m2"/><rect x="13" y="13" width="8" height="8" rx="1.5" class="m3"/></svg>
+      <span>DesignCraft <span class="brand-sub">feature tracker</span></span>
+    </a>
+    <nav class="nav" aria-label="Sections">
+      <a href="#/" data-nav="overview">Overview</a>
+      <a href="#/features" data-nav="features">Features</a>
+      <a href="#/issues" data-nav="issues">Issues</a>
+      <a href="#/method" data-nav="method">Method</a>
+    </nav>
+    <form class="search" role="search" id="search">
+      <label class="sr" for="q">Search features</label>
+      <input id="q" type="search" placeholder="Search features" autocomplete="off" enterkeyhint="search">
+    </form>
+    <button class="theme" id="theme" type="button" aria-label="Colour theme: automatic">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 4a8 8 0 0 1 0 16z" fill="currentColor"/></svg>
+    </button>
+  </div>
+</header>
+<main id="main" tabindex="-1"><p class="loading">Loading the feature catalogue…</p></main>
+<footer class="foot" id="foot"></footer>
+<div id="tip" class="tip" role="tooltip" hidden></div>
+<div id="live" class="sr" aria-live="polite"></div>
+<script src="app.js"></script>
+</body>
+</html>
