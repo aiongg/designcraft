@@ -109,7 +109,7 @@ def _engine(run, cmd, params=None):
     return run.session.call("engine.execute", {"command": cmd, "params": params or {}})
 
 
-@fixture("pages3.pdf")
+@fixture("pages3-marked.pdf")
 def _pages3(path, run):
     """Three pages, each with a black box in a different place (so renders tell them apart)."""
     _engine(run, "file.new", {"facingPages": False})
@@ -208,7 +208,7 @@ def i01(c):
        notes="Object > Placed PDF Page changes the page or artboard of a placed PDF", items=[120, 121, 122])
 def i02(c):
     doc1(c)
-    g, asset = graphic(c, (36, 36, 336, 436), c.fx("pages3.pdf"), pdfPage=1)
+    g, asset = graphic(c, (36, 36, 336, 436), c.fx("pages3-marked.pdf"), pdfPage=1)
     i1 = c.x("object.pdfPageInfo", {"id": g})
     b1 = c.item(g).get("bounds")
     r1 = c.render("page1")

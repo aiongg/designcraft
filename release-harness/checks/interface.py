@@ -493,8 +493,8 @@ def u20(c):
 
 
 manual("U21", SEC, "Preferences › Quick Apply page",
-       notes="The list choices move to their own Preferences › Quick Apply page <!-- pending: merge -->",
-       reason="Preferences layout; open Preferences and find the Quick Apply page after UI Scaling (pending merge)")
+       notes="The list choices move to their own Preferences › Quick Apply page",
+       reason="Preferences layout; open Preferences and find the Quick Apply page after UI Scaling")
 
 
 manual("U22", SEC, "Copy and paste between Craft apps", notes=["Copy and paste between Craft apps", "Objects, gradients, images, text and tables"],
