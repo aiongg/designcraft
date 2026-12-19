@@ -353,9 +353,11 @@ manual("U12", SEC, "Special Characters panel inserts the character", notes="Inse
 
 # -- Shared Craft look ------------------------------------------------------------------
 
-@check("U13", SEC, "Interface colours come from the suite themes", window=True,
-       notes="Colours come from Craft suite themes")
-def u13(c):
+manual("U13", SEC, "Interface colours come from the suite themes",
+       notes="Colours come from Craft suite themes", reason="covered by the owner's Preferences › Appearance hand check (owner decision: no theme changes from the harness)")
+
+
+def u13(c):  # not registered: needs --allow-theme, which the owner ruled out
     own = OwnTheme(c)
     try:
         a = own.before
@@ -382,10 +384,11 @@ manual("U14", SEC, "Whole UI on the Craft UI framework", notes="Everything uses 
        reason="a code-structure change; look over the panels and dialogs for any that look out of place")
 
 
-@check("U15", SEC, "Preferences › Appearance: DesignCraft's own choice over the suite's", window=True,
-       notes=["Preferences › Appearance, shared with every Craft app", "Apply to DesignCraft or All Apps"],
-       part="Preferences › Interface › Appearance: the Apply to row offers DesignCraft and All Apps (All Apps is not scripted: it would change the owner's apps)")
-def u15(c):
+manual("U15", SEC, "Preferences › Appearance: DesignCraft's own choice over the suite's",
+       notes=["Preferences › Appearance, shared with every Craft app", "Apply to DesignCraft or All Apps"], reason="covered by the owner's Preferences › Appearance hand check (owner decision: no theme changes from the harness)")
+
+
+def u15(c):  # not registered: needs --allow-theme, which the owner ruled out
     own = OwnTheme(c)
     try:
         a = own.before
@@ -419,10 +422,11 @@ manual("U17", SEC, "Size and UI Font Size in dialogs and panels", notes="Size an
        reason="Size is a suite setting the test instance shares with the owner's apps; change it by hand and look at a dialog and a panel")
 
 
-@check("U18", SEC, "An Appearance menu pick changes DesignCraft only", window=True,
-       notes="Appearance menu picks change DesignCraft only",
-       part="the menu's rows are built at run time and are not in ui.menu.list: the check sends a row's command as the menu builds it; pick one from Window › Appearance by hand")
-def u18(c):
+manual("U18", SEC, "An Appearance menu pick changes DesignCraft only",
+       notes="Appearance menu picks change DesignCraft only", reason="covered by the owner's Preferences › Appearance hand check (owner decision: no theme changes from the harness)")
+
+
+def u18(c):  # not registered: needs --allow-theme, which the owner ruled out
     own = OwnTheme(c)
     try:
         a = own.before
