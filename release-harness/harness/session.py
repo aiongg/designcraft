@@ -36,6 +36,10 @@ _SUITE_COMMANDS = {
 }
 _SUITE_UI_SET_KEYS = {"brightness", "theme", "appearanceMode", "contrast", "motion"}
 
+# DesignCraft's own theme choice (scope "app") also lives in the suite store the owner's
+# window reads, so any theme change shows there. Off unless the run passes --allow-theme.
+ALLOW_THEME = False
+
 
 def guard(method, params):
     """Refuse requests that would change the suite-wide theme store, which the
@@ -46,8 +50,13 @@ def guard(method, params):
         inner = params.get("params") or {}
         if cmd in _SUITE_COMMANDS and inner.get("scope") != "app":
             raise Refused(f"{cmd} without scope \"app\" would change every Craft app's theme")
-    if method == "ui.set" and _SUITE_UI_SET_KEYS & set(params) and params.get("scope") != "app":
-        raise Refused("ui.set with a theme key needs scope \"app\"")
+        if cmd in _SUITE_COMMANDS and not ALLOW_THEME:
+            raise Refused(f"{cmd} changes the theme the owner's own DesignCraft window shows; run with --allow-theme")
+    if method == "ui.set" and _SUITE_UI_SET_KEYS & set(params):
+        if params.get("scope") != "app":
+            raise Refused("ui.set with a theme key needs scope \"app\"")
+        if not ALLOW_THEME:
+            raise Refused("ui.set theme keys change the owner's own DesignCraft window; run with --allow-theme")
 
 
 class AppSession:

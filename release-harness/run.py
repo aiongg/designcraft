@@ -37,9 +37,14 @@ def main():
     ap.add_argument("--list", action="store_true")
     ap.add_argument("--coverage", action="store_true", help="write coverage.md and exit")
     ap.add_argument("--notes", help="release notes file for --coverage")
+    ap.add_argument("--allow-theme", action="store_true",
+                    help="let theme checks change DesignCraft's own theme choice (the owner's window shows it too)")
     ap.add_argument("--keep-open", action="store_true", help="leave the started app running")
     a = ap.parse_args()
 
+    if a.allow_theme:
+        import harness.session as _hs
+        _hs.ALLOW_THEME = True
     if a.coverage:
         dest = os.path.join(HERE, "coverage.md")
         unmapped = runner.write_coverage(dest, a.notes)

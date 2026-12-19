@@ -86,7 +86,10 @@ Rules:
 - An error that names an unknown or invalid parameter or command is blocked (a harness bug), not fail.
 - Window checks (`window=True`) use the control channel only: `ui.menu.invoke`, `ui.key`,
   `ui.pointer`, `ui.inspect`, `ui.dialog.*`, `ui.screenshot`. No OS mouse.
-- Never change the suite-wide theme: theme commands need `scope: "app"` (the session refuses others).
+- Theme changes: the test instance shares the suite theme store with the owner's own window, and
+  DesignCraft's own choice (`scope: "app"`) lives there too. The session refuses every theme
+  command and `ui.set` theme key unless the run passes `--allow-theme`, and refuses any without
+  `scope: "app"` always. A theme check without `--allow-theme` is blocked.
 - Facts about output shapes: `document.inspect` has `paragraphStyles`, `characterStyles`,
   `swatches` (names), `spreads[].items[]` (`id`, `kind`, `bounds`, `fill`, `stroke`, `story`),
   `stories[]` (`id`, `frames`, `length`, `lines` count, `overset`), `selection`, `settings`.
