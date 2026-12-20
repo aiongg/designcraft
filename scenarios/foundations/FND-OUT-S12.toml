@@ -1,11 +1,10 @@
 id = "FND-OUT-S12"
 title = "Print, Export PDF and Export Images send section numbering unless the preference is on; a refused range keeps the dialog open with the engine's message and announces it"
 features = []
-observed_by = ["ui", "a11y", "export"]
+observed_by = ["ui", "a11y", "export", "document"]
 setup = "out-sections"
-# PR 2. The Export PDF and Print dialogs ask for a file or a printer after OK, which the runner cannot answer (native dialogs); the
-# Print dialog's refusal comes before any job, so it is scripted. The engine side of every number reading is S11.
-# verify: the dialog ids are print, pdfExport, exportImages; the Print dialog's range field is `range` = "range" with `pages`.
+# PR 2. The Print dialog's refusal comes before any job; the Export PDF dialog asks for a file first (answered as a native
+# dialog). The engine side of every number reading is S11.
 
 [[step]]
 dialog_open = "print"
@@ -26,7 +25,8 @@ wait_until = { query = "announcements", contains = "SecZ:1", frames = 30 }
 note = "verify: the refusal is announced in a polite live region"
 [[step]]
 dialog_cancel = true
-# Export Images seeds its range from the selected pages in the same numbering: the Pages panel selection is the source and has no setter (see the report), so the engine call stands in.
+# Export Images seeds its range from the pages selected in the Pages panel, in the numbering it sends: FND-OUT-S13 selects pages
+# across section starts with a Shift-click and reads the seeded box. Here the engine call shows the same numbering.
 [[step]]
 cmd = "file.exportPng"
 params = { path = "$out/out-s12.png", pageNumbering = "section", pages = "ii-iii" }
@@ -35,6 +35,46 @@ save = "png"
 cmd = "file.exportPng"
 params = { path = "$out/out-s12b.png", pageNumbering = "absolute", pages = "ii-iii" }
 expect_error = "page"
+# Apply Parent and Move Pages take positions whatever the numbering: position 10 is the page named 1 of the last section.
+[[step]]
+request = { method = "ui.set", params = { page = 10, panel = "Pages" } }
+[[step]]
+menu = "Layout › Pages › Apply Parent to Pages"
+[[step]]
+expect = { query = "ui.inspect", path = "/dialog/fields/pages", equals = "10" }
+note = "seeded with the current page's position, not its name 1"
+[[step]]
+dialog_set = { field = "pages", value = "SecA:1" }
+[[step]]
+dialog_confirm = true
+expect_error = "SecA:1"
+note = "a section name is not a position: refused, the dialog stays open"
+[[step]]
+dialog_set = { field = "pages", value = "10" }
+[[step]]
+dialog_set = { field = "parent", value = "[None]" }
+[[step]]
+dialog_confirm = true
+save = "ap"
+[[step]]
+expect = { saved = "ap", path = "/applied", equals = 1 }
+note = "10 is accepted as a position; the section numbering has no page named 10"
+[[step]]
+expect = { query = "document", path = "/spreads/9/pages/0/parent", equals = "$null" }
+note = "the parent left position 10"
+[[step]]
+snapshot = { name = "before", query = "document" }
+[[step]]
+menu = "Layout › Pages › Move Pages"
+[[step]]
+dialog_set = { field = "from", value = 9 }
+[[step]]
+dialog_set = { field = "to", value = 0 }
+[[step]]
+dialog_confirm = true
+[[step]]
+expect = { query = "document", path = "/spreads/0/items/0/story", same = "before/spreads/9/items/0/story" }
+note = "the form's From is the 0-based position: position 10's page (text Position 10) is now first"
 # With the preference on, "3" is the third page and names do not resolve.
 [[step]]
 cmd = "prefs.set"
@@ -65,5 +105,25 @@ params = { path = "$out/out-s12.designcraft" }
 cmd = "book.exportPdf"
 params = { pageNumbering = "section", pages = "1" }
 expect_error = "book page ranges are positions; `pageNumbering` section isn't available"
+# The Export PDF dialog: a refused range keeps the dialog open with the engine's text, and no file is written. Last,
+# so the checks above run whatever this one finds.
 [[step]]
-person = "In the Export Images dialog with two pages selected in the Pages panel across a section boundary, the range box is seeded in the same numbering the dialog sends, and Apply Parent and Move Pages still take absolute positions. The Export PDF dialog refusal (a range such as SecZ:1) keeps the dialog open with the engine's text."
+cmd = "prefs.set"
+params = { absolutePageNumbers = false }
+[[step]]
+dialog_open = "pdfExport"
+[[step]]
+dialog_set = { field = "pages", value = "SecZ:1" }
+[[step]]
+dialog_confirm = true
+[[step]]
+expect = { query = "native_dialogs", path = "/0/kind", equals = "save" }
+[[step]]
+native_answer = { path = "$out/out-s12-refused.pdf" }
+[[step]]
+expect = { query = "ui.inspect", path = "/dialog/id", equals = "pdfExport" }
+note = "the refusal keeps the Export PDF dialog open"
+[[step]]
+expect = { query = "ui.inspect", path = "/dialog/fields/status", contains = "SecZ:1" }
+[[step]]
+expect = { query = "file", params = { path = "$out/out-s12-refused.pdf" }, path = "/exists", equals = false }

@@ -1,11 +1,9 @@
 id = "FND-OUT-S13"
 title = "A repeated page name resolves to the first match at or after the range start; a single reference to the first in document order"
 features = []
-observed_by = ["document"]
+observed_by = ["document", "ui"]
 setup = "out-repeat"
 # PR 2. Pages: positions 1-3 are named 1-3, positions 4-5 are 10-11, positions 6-8 are 1-3 again.
-# Only the resolve half is scripted. The seeded range text (Export Images, from a page selection that spans a section boundary) needs the
-# Pages panel selection, which has no setter: that half is a person step.
 
 [[step]]
 snapshot = { name = "firstpage", query = "file.exportPdf", params = { pages = "1", created = 1700000000 } }
@@ -27,5 +25,38 @@ expect = { query = "file.exportPdf", params = { pageNumbering = "section", pages
 snapshot = { name = "second", query = "file.exportPdf", params = { pages = "6", created = 1700000000 } }
 [[step]]
 expect = { query = "file.exportPdf", params = { pageNumbering = "section", pages = "+6", created = 1700000000 }, path = "/base64", same = "second" }
+# The seeded range: positions 3-6 are selected in the Pages panel (the current page, position 6, is the anchor of a
+# Shift-click on position 3, whose name "3" is the first "Page 3" button), then File > Export Images seeds its range box
+# from that selection in the numbering the dialog sends.
 [[step]]
-person = "Select pages 3 to 6 in the Pages panel (across the boundary and including the repeated name), open File > Export Images: the range box reads a text that breaks runs at section starts and uses +n for a page whose name would resolve elsewhere; typing that text back in selects exactly those pages. Repeat with the absolute-numbers preference on."
+request = { method = "ui.set", params = { page = 6, panel = "Pages" } }
+[[step]]
+click_label = { role = "Button", name = "Page 3" }
+mods = ["shift"]
+[[step]]
+menu = "File › Export Images"
+[[step]]
+expect = { query = "ui.inspect", path = "/dialog/fields/pages", contains = "10-11", save = "sec" }
+note = "positions 4-5 (10, 11) form one run; positions 3 and 6 are in other sections, so no run crosses a section start"
+[[step]]
+expect = { saved = "sec", path = "/dialog/fields/pages", contains = "+6" }
+note = "position 6 is named 1, which alone resolves to position 1, so it is written +6"
+[[step]]
+expect = { saved = "sec", path = "/dialog/fields/pages", not_contains = "3-" }
+# Typing the seeded text back in names exactly positions 3-6.
+[[step]]
+snapshot = { name = "three6", query = "file.exportPdf", params = { pages = "3-6", created = 1700000000 } }
+[[step]]
+expect = { query = "file.exportPdf", params = { pageNumbering = "section", pages = "$sec/dialog/fields/pages", created = 1700000000 }, path = "/base64", same = "three6" }
+[[step]]
+dialog_cancel = true
+# With the absolute-numbers preference on, the same selection seeds positions, which resolve to the same pages.
+[[step]]
+cmd = "prefs.set"
+params = { absolutePageNumbers = true }
+[[step]]
+menu = "File › Export Images"
+[[step]]
+expect = { query = "ui.inspect", path = "/dialog/fields/pages", not_contains = "+", save = "abs" }
+[[step]]
+expect = { query = "file.exportPdf", params = { pageNumbering = "absolute", pages = "$abs/dialog/fields/pages", created = 1700000000 }, path = "/base64", same = "three6" }

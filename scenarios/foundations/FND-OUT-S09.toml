@@ -56,7 +56,8 @@ screenshot = "the Export PDF dialog showing Custom"
 dialog_cancel = true
 # Package uses the same table.
 [[step]]
-dialog_open = "package"
+menu = "File › Package"
+note = "the menu runs the dialog's opener, which records the active document the dialog packages (dialog_open does not)"
 [[step]]
 screenshot = "the Package dialog's preset select"
 [[step]]
@@ -86,9 +87,34 @@ snapshot = { name = "o4", query = "a11y", find = { role = "ListBoxOption", name 
 expect = { query = "a11y", find = { role = "ListBoxOption", name = "$p/presets/5/name" }, path = "/bounds/1", greater = "o4" }
 [[step]]
 snapshot = { name = "o5", query = "a11y", find = { role = "ListBoxOption", name = "$p/presets/5/name" } }
+# Choosing a preset in the Package dialog packages a PDF with that preset's options: the packaged PDF is the
+# size of a command export with the same preset (the created stamp is the only difference and has a fixed
+# length) and not the size of another preset's export. The dialog's preset values equal the engine table (above).
 [[step]]
-key = "Escape"
+click_label = { role = "ListBoxOption", name = "$p/presets/4/name" }
 [[step]]
-person = "Choose one preset in the Package dialog: the options match what File > Export PDF shows for it. (The list of six presets and Custom last is scripted above.)"
+expect = { query = "ui.inspect", path = "/dialog/fields/pdfPreset", equals = "$p/presets/4/name" }
+[[step]]
+dialog_confirm = true
+[[step]]
+expect = { query = "native_dialogs", path = "/0/kind", equals = "save" }
+[[step]]
+native_answer = { path = "$out/out-s09-pkg" }
+[[step]]
+expect = { query = "file", params = { path = "$out/out-s09-pkg" }, path = "/entries", contains = "Untitled-1.pdf" }
+[[step]]
+cmd = "file.exportPdf"
+params = { preset = "$p/presets/4/name", path = "$out/out-s09-same.pdf" }
+[[step]]
+snapshot = { name = "same", query = "file", params = { path = "$out/out-s09-same.pdf" } }
+[[step]]
+cmd = "file.exportPdf"
+params = { preset = "$p/presets/0/name", path = "$out/out-s09-other.pdf" }
+[[step]]
+snapshot = { name = "other", query = "file", params = { path = "$out/out-s09-other.pdf" } }
+[[step]]
+expect = { query = "file", params = { path = "$out/out-s09-pkg/Untitled-1.pdf" }, path = "/size", same = "same" }
+[[step]]
+expect = { query = "file", params = { path = "$out/out-s09-pkg/Untitled-1.pdf" }, path = "/size", changed = "other" }
 [[step]]
 dialog_cancel = true

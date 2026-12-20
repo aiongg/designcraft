@@ -3,7 +3,7 @@ title = "file.exportPdf with useDocumentSettings equals the explicit settings, m
 features = []
 observed_by = ["export"]
 setup = "out-stored"
-# Equal base64 strings are equal files (no path, fixed created). Packaged copy not scripted (see the last step).
+# Equal base64 strings are equal files (no path, fixed created).
 
 [[step]]
 snapshot = { name = "stored", query = "file.exportPdf", params = { useDocumentSettings = true, created = 1700000000 } }
@@ -57,5 +57,21 @@ cmd = "file.open"
 params = { path = "$out/out-s04-copy.designcraft" }
 [[step]]
 expect = { query = "document.outputSettings", params = { kind = "pdfExport" }, path = "/settings/standard", equals = "x4" }
+# The packaged copy (File > Package) keeps the stored settings.
 [[step]]
-person = "Not scripted: the packaged copy (File > Package) keeps the stored settings. Open the package's document and read Document Output Settings."
+cmd = "file.package"
+params = { dir = "$out/out-s04-pkg", pdf = false, idml = false }
+save = "pkg"
+[[step]]
+expect = { query = "file", params = { path = "$out/out-s04-pkg" }, path = "/entries", contains = "out-s04-copy.designcraft" }
+[[step]]
+cmd = "document.outputSettings"
+params = { kind = "pdfExport", clear = true }
+[[step]]
+expect = { query = "document.outputSettings", params = { kind = "pdfExport" }, path = "/settings", exists = false }
+note = "cleared in the open document, so the next read comes from the packaged file"
+[[step]]
+cmd = "file.open"
+params = { path = "$out/out-s04-pkg/out-s04-copy.designcraft" }
+[[step]]
+expect = { query = "document.outputSettings", params = { kind = "pdfExport" }, path = "/settings/standard", equals = "x4" }

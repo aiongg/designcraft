@@ -1,9 +1,9 @@
 id = "FND-OUT-S10"
 title = "Existing exports are unchanged: the default calls give what they gave before, and the commands' help names the new parameters"
 features = []
-observed_by = ["export", "document"]
+observed_by = ["export", "document", "person"]
 setup = "out-doc"
-# "Equal to the build before this package" needs that build; the scripted checks show the default path does not read stored settings or presets and that the help text names the new parameters.
+# "Equal to the build before this package" needs that build (the person step, folded into FND-INTER-S16); the scripted checks show the default path does not read stored settings or presets and that the help text names the new parameters.
 
 [[step]]
 snapshot = { name = "plain", query = "file.exportPdf", params = { created = 1700000000 } }
@@ -29,7 +29,55 @@ params = { printer = "Office", dryRun = true }
 cmd = "file.package"
 params = { dir = "$out/out-s10-pkg", pdf = false }
 note = "verify: Package needs a saved document; if it refuses, save first with file.saveAs"
-# The help text of each changed command names the new params: the control protocol rejects a key a command's params doc doesn't name,
-# so the new keys being accepted is the check (S07, S04, S05, S08 use them). Reading the text itself has no scripted filter on engine.commands.
+# The params help of each changed command names the new parameters. An unknown key's refusal lists the names the
+# command's params doc gives ("the command takes: …"), so each name in that refusal is a name in the help text.
 [[step]]
-person = "Read the params help of file.exportPdf, file.print, book.exportPdf and file.package (engine.commands): each names preset and useDocumentSettings (book.exportPdf: preset only, with the useDocumentSettings refusal), and PR 2 adds pageNumbering. An older build opening a file with stored output settings ignores them and drops them at the next save: needs an older build."
+cmd = "file.exportPdf"
+params = { zzOutS10 = 1 }
+expect_error = "preset"
+[[step]]
+cmd = "file.exportPdf"
+params = { zzOutS10 = 1 }
+expect_error = "useDocumentSettings"
+[[step]]
+cmd = "file.exportPdf"
+params = { zzOutS10 = 1 }
+expect_error = "pageNumbering"
+[[step]]
+cmd = "file.print"
+params = { zzOutS10 = 1 }
+expect_error = "preset"
+[[step]]
+cmd = "file.print"
+params = { zzOutS10 = 1 }
+expect_error = "useDocumentSettings"
+[[step]]
+cmd = "file.print"
+params = { zzOutS10 = 1 }
+expect_error = "pageNumbering"
+[[step]]
+cmd = "book.exportPdf"
+params = { zzOutS10 = 1 }
+expect_error = "preset"
+[[step]]
+cmd = "book.exportPdf"
+params = { zzOutS10 = 1 }
+expect_error = "pageNumbering"
+[[step]]
+cmd = "book.exportPdf"
+params = { zzOutS10 = 1 }
+expect_error = "useDocumentSettings"
+note = "named as refused (the refusal itself is S08's)"
+# file.package takes the new keys inside `pdf`, which is not checked key by key, so its help text is read from
+# engine.commands by position. The id check fails first when the registry order moves; then find the new position.
+[[step]]
+expect = { query = "engine.commands", path = "/340/id", equals = "file.package" }
+[[step]]
+expect = { query = "engine.commands", path = "/340/params", contains = "preset?" }
+[[step]]
+expect = { query = "engine.commands", path = "/340/params", contains = "useDocumentSettings?" }
+[[step]]
+expect = { query = "engine.commands", path = "/340/params", contains = "pageNumbering?" }
+# An older build opening a file with stored output settings ignores them and drops them at the next save.
+[[step]]
+person = "Same check as FND-INTER-S16: an older build opening a file saved with stored output settings ignores them and drops them at the next save."
