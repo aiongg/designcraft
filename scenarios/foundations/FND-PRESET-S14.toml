@@ -19,10 +19,12 @@ focus_label = { role = "TreeItem", name_contains = "Letter, built-in" }
 [[step]]
 key = "ArrowDown"
 [[step]]
-expect = { query = "a11y", find = { role = "TreeItem", name_contains = "Legal", selected = true }, exists = true }
-[[step]]
-note = "arrows move the selection and the keyboard focus (request_focus), not only the highlight"
+note = "arrows move the keyboard focus (request_focus), not only the highlight; Space or a click selects (craft-libs preset browser key rule, spec updated 20 Dec)"
 expect = { query = "a11y", find = { role = "TreeItem", name_contains = "Legal", focused = true }, exists = true }
+[[step]]
+key = "Space"
+[[step]]
+expect = { query = "a11y", find = { role = "TreeItem", name_contains = "Legal", selected = true }, exists = true }
 [[step]]
 key = "ArrowDown"
 repeat = 2
