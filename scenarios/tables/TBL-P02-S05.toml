@@ -16,6 +16,8 @@ expect = { query = "selection", path = "/cells/range", equals = { r0 = 2, c0 = 0
 # Without Alt the drop onto a header row is refused.
 [[step]]
 pointer = { events = [ { kind = "down", x = 212, y = 147, space = "canvas" }, { kind = "drag", x = 212, y = 120, space = "canvas" }, { kind = "drag", x = 212, y = 87, space = "canvas" }, { kind = "up", x = 212, y = 87, space = "canvas" } ] }
+expect_error = "header and footer rows must stay first and last"
+note = "the drop is refused: the pointer request reports why"
 [[step]]
 expect = { query = "table.get", params = { story = "$t/story", table = "$t/table", cells = false }, path = "/headerRows", equals = 2 }
 [[step]]
