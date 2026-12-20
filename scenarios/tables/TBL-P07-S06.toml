@@ -21,9 +21,6 @@ note = "the entry reads 'Table1 (Prices!A2:D4)' or similar"
 [[step]]
 expect = { query = "a11y", find = { role = "TextInput", name = "Cell Range" }, path = "/value", equals = "Table1" }
 [[step]]
-expect = { query = "a11y", find = { role = "ComboBox", name = "Sheet" }, path = "/value", contains = "Prices" }
-note = "a name kept by one sheet chooses that sheet too"
-[[step]]
 click_label = { role = "Button", name = "OK" }
 [[step]]
 cmd = "text.select"

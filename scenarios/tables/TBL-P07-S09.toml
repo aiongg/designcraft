@@ -56,10 +56,11 @@ as = "prices.xlsx"
 note = "the placed file is replaced on disk by the changed version"
 [[step]]
 request = { method = "ui.menu.invoke", params = { command = "links.update", params = { story = "$frame/story" } } }
+save = "u"
 note = "Update Link through the menu command, so that the warnings reach the status line"
 [[step]]
-expect = { query = "a11y", find = { name_contains = "were replaced by the file's text" }, exists = true }
-note = "verify: where the warning shows (status line or an alert); expected text: 'prices.xlsx: edits made to story N in the layout were replaced by the file's text'"
+expect = { saved = "u", path = "/warnings", contains = "were replaced by the file's text" }
+note = "the update result carries the warning: prices.xlsx: edits made to story N in the layout were replaced by the file's text"
 [[step]]
 cmd = "text.select"
 params = { story = "$frame/story", anchor = 0, focus = 0 }

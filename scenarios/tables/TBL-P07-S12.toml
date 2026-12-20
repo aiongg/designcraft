@@ -31,7 +31,7 @@ note = "verify: the picker's value; Formatted Table is the default"
 [[step]]
 click_label = { role = "Button", name = "OK" }
 [[step]]
-expect = { query = "table.get", params = { story = "$t/story", table = "$t/table", rows = [1, 1], cols = [1, 1] }, path = "/cells/0/text", contains = "Apple\t2026-01-15\t€1.50\t3.142\t00123" }
+expect = { query = "table.get", params = { story = "$t/story", table = "$t/table" }, path = "/cells/3/text", contains = "Apple\t2026-01-15\t€1.50\t3.142\t00123" }
 note = "tabbed text in the cell whatever the Table picker says; fills and the picture do not come"
 [[step]]
 expect = { query = "table.get", params = { story = "$t/story", table = "$t/table" }, path = "/cells", length = 4 }
