@@ -266,7 +266,8 @@ function viewOverview(q) {
       </div>
       <div id="area-chart"></div>
     </section>
-  </div>`;
+  </div>
+  ${notPlanned(d)}`;
   const state = { tier: q.get('tier') || 'all', sort: q.get('sort') || 'present' };
   const draw = () => {
     main.querySelectorAll('[data-tier]').forEach((b) => b.setAttribute('aria-pressed', b.dataset.tier === state.tier));
@@ -277,6 +278,15 @@ function viewOverview(q) {
   main.querySelectorAll('[data-tier]').forEach((b) => b.addEventListener('click', () => { state.tier = b.dataset.tier; draw(); }));
   $('#sort').addEventListener('change', (e) => { state.sort = e.target.value; draw(); });
   draw();
+}
+
+function notPlanned(d) {
+  const np = d.not_planned || [];
+  if (!np.length) return '';
+  return `<details class="tbl np"><summary>Not planned (${fmt(np.length)})</summary>
+    <p class="note">Decided against; not counted in the totals above.</p>
+    <div class="scroll-x"><table><thead><tr><th>Feature</th><th>Name</th><th>Reason</th></tr></thead><tbody>${np.map((f) =>
+      `<tr><td>${esc(f.id)}</td><td>${esc(f.name)}</td><td>${esc(f.reason)}</td></tr>`).join('')}</tbody></table></div></details>`;
 }
 
 function areaChart(tier, sort) {
