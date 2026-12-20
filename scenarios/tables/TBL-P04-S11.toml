@@ -11,7 +11,9 @@ params = { name = "Sky", gradient = { kind = "linear", stops = [ { location = 0,
 [[step]]
 request = { method = "ui.set", params = { panel = "swatches" } }
 [[step]]
-request = { method = "ui.set", params = { panel = "gradient" } }
+cmd = "window.panel.float"
+params = { panel = "swatches", rect = [900, 300, 300, 420] }
+note = "the docked Swatches list is one row tall in the headless window; floated, every row is reachable"
 [[step]]
 select = { rows = [1, 2], cols = [0, 1] }
 [[step]]
@@ -33,6 +35,12 @@ expect = { query = "table.getCellStroke", params = { story = "$t/story", table =
 [[step]]
 expect = { query = "table.getCellStroke", params = { story = "$t/story", table = "$t/table", rows = [1, 1], cols = [2, 2] }, path = "/fill", not_equals = "Sky" }
 [[step]]
+request = { method = "ui.set", params = { panel = "gradient" } }
+[[step]]
+cmd = "window.panel.float"
+params = { panel = "gradient" }
+note = "floated windows open at the same place: the Gradient window covers Swatches, which is done with"
+[[step]]
 cmd = "object.gradient"
 params = { cells = true, angle = 90 }
 note = "the Gradient panel's angle 90"
@@ -44,6 +52,9 @@ expect = { query = "table.get", params = { story = "$t/story", table = "$t/table
 expect = { query = "table.get", params = { story = "$t/story", table = "$t/table" }, path = "/cells", not_contains = { row = 1, col = 2, gradientAngle = 90 } }
 [[step]]
 expect = { query = "table.get", params = { story = "$t/story", table = "$t/table" }, path = "/cells", not_contains = { row = 4, col = 2, gradientAngle = 90 } }
+[[step]]
+click_label = { name_contains = "Stroke (X)" }
+note = "the Stroke well in front: the panel then names its controls as unavailable for cells"
 [[step]]
 expect = { query = "a11y", find = { name_contains = "unavailable for cells" }, exists = true, note = "the Stroke side of the Gradient panel says why it is disabled" }
 [[step]]
