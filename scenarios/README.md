@@ -47,6 +47,12 @@ Optional fields:
 - `differs_live = "reason"`: the result could differ between the in-process host and a live
   window (real clipboard, real key or IME path, OS windows, a screen reader). The report lists
   these.
+- `roots = { read = ["$out/in"], write = ["$out/out"] }`: the scenario's requests run as an
+  agent's, confined to these automation roots as `designcraft-cli mcp --automation-read-root …
+  --automation-write-root …` confines them, so a path outside them is refused ("automation path
+  rejected"). A list not given is `["$out"]`; `roots = {}` confines both to `$out`. Folders under
+  `$out` are made first. Without `roots` the requests are the person's own and unconfined. A live
+  window's agent folders are its own settings: there the scenario is not scriptable.
 
 Order of preference for what a step observes: the document (engine queries), then the
 accessibility tree, then a screenshot for a person. Prefer relational checks (`changed`, `same`,
@@ -89,7 +95,7 @@ Actions:
 - `text = "Intro"`: typed text.
 - `tool = "type"`: select a tool.
 - `click = [x, y]` (screen points; add `shift`, `alt`, `cmd`, `ctrl`, `button`, `count` to the
-  step: the modifier flags are held from the press, as `mods`), `drag = { x, y, toX, toY }`
+  step, or `mods = ["cmd", "shift"]`: the modifier flags are held from the press, as `mods`), `drag = { x, y, toX, toY }`
   (`mods` and `modsAt = [{ step, mods }]` inside change them during the drag), `pointer = {
   events = [ … ] }`: pointer input. `click = { x, y,
   space = "canvas" }` and `drag = { …, space = "canvas" }` take canvas coordinates (the document
@@ -140,6 +146,22 @@ Actions:
 - `drag_cell = { from = { …cell… }, to = { …cell… } | by = [dx, dy], mods?, modsAt? }`: a real drag
   (`ui.drag`) from a cell point to another cell's point or by an offset.
 - A `pointer` event may name `cell = { …cell… }` instead of `x`, `y`.
+- `fs = "<op>"` with `params`: a file action inside the run's output folder (`$out`), for files the
+  app must find changed, missing or hostile. Paths are absolute (`"$out/…"`) or relative to `$out`;
+  `..` is resolved by name and the folders on the way are followed through their links, and a
+  result outside `$out` is refused ("outside the output folder"), as is `$out` itself. Each returns
+  `{path}` (for `save`).
+  - `remove {path}`: a file, link, FIFO or folder with everything in it. A link is removed, not
+    its target.
+  - `move {from, to}`, `copy {from, to}`: a file or a folder (copied whole; links inside it stay
+    links). Missing folders of `to` are made.
+  - `mkdir {path}`: with its parents.
+  - `write {path, text}` or `write {path, base64}`: a text file, or any bytes (standard or URL-safe
+    base64): the fixture writer for binary inputs. Overwrites; makes missing folders.
+  - `symlink {path, to}`: a link whose text is `to` (relative to the link's folder or absolute). It
+    may lead nowhere or to another link, but only to a place inside `$out`.
+  - `mkfifo {path}`, `chmod {path, mode = "000"}` (octal): for hostile inputs.
+  - `symlink`, `mkfifo` and `chmod` work on unix only; elsewhere the scenario is not scriptable.
 - `fixture = "prices.xlsx"` with `save = "x"`: write a generated input file into
   `$out/fixtures/` and save `{path}` (`path = "$x/path"`). See *Fixtures*.
 - `fixture = "prices-v2.xlsx"` with `as = "prices.xlsx"`: the fixture is written under that file
@@ -151,11 +173,24 @@ Actions:
 - `snapshot = { name, query, params? }`: keep a query's result for later `changed` / `same` /
   `greater` / `less` checks.
 - `expect = { query, params?, find?, path?, <checks> }`: see below.
+- `wait_until = { query, params?, find?, path?, <checks>, frames = 120 }`: an `expect` tried again
+  after each frame until it holds, at most `frames` tries (each try runs the query, which itself
+  takes a few frames). `seconds = 5` instead keeps trying for that much real time, for work that
+  runs on another thread (the links worker). It fails with the last value seen.
 
 Any action step may also carry:
 - `save = "name"`: keep its result. Later steps use it as `"$name"` or `"$name/json/pointer"`
   anywhere in their values (`story = "$frame/story"`). `"$out"` and `"$out/…"` are the run's
-  output folder: export there (`params = { path = "$out/book.epub" }`).
+  output folder: export there (`params = { path = "$out/book.epub" }`). A saved null stays null.
+- `"$null"` is JSON null (TOML has none), in params and in checks (`equals = "$null"` holds for a
+  key that is present and null; `exists = false` also holds for a missing one).
+- A segment `{$name/pointer}` of a JSON pointer is taken from a saved value (a string or a
+  number): `path = "/states/{$item/id}"` in an expectation, or `"$doc/pages/{$sel/page}/bounds"`.
+- `mods = ["cmd", "shift", "alt", "ctrl"]`: modifier keys held for the action (`cmd` is the
+  platform's command key, Ctrl off macOS). It is a list of its own because `cmd = …` is the
+  engine-command action. `click`, `click_label`, `click_in`, `click_cell`, `drag` and `drag_cell`
+  send them with their pointer input (on top of the `shift`, `alt`, `ctrl` flags); `focus_label`
+  and `hover_label` hold them on every frame of the action (in-process only).
 - `expect_error = "text"`: the action must fail with an error containing that text.
 - `note = "…"`: ignored by the runner.
 
@@ -185,6 +220,12 @@ Any action step may also carry:
   the first matching node, or null), `announcements` (live-region messages since the last read;
   reading clears them, and the setup's are cleared before the steps), `cursor` (`{icon,
   tooltip}`), `clipboard` (the texts the app copied, oldest first).
+- `file` with `params = { path }`: what is at a path inside `$out` (the same confinement as `fs`;
+  a link is described, not followed): `exists`, `kind` (`file`, `dir`, `symlink`, `fifo`, `other`),
+  `size` and `sha256` (files), `text` (a UTF-8 file up to 16 MiB, else null), `entries` (a folder's
+  names, sorted), `target` and `dangling` (a link), `mode` (unix permissions, octal). A missing
+  path gives `{exists: false}`. "Unchanged on disk" is a `snapshot` of it and `path = "/sha256",
+  same = "before"`.
 - Export readers, run by the runner on a file: `zip_entry` with `params = { path, entry? }` (an
   entry's text; `entry` may be the end of the name, `"chapter-1.xhtml"`; without it, the list of
   entry names) and `pdf_text` with `params = { path, page? }` (the text by `pdftotext -layout`,
@@ -201,9 +242,27 @@ Any action step may also carry:
   a misspelt path can't pass. To assert absence, use `exists = false`.
 - `exists = true | false`: the path holds a non-null value.
 - `length = n`: of an array, string or object.
-- `changed = "snap"`, `same = "snap"`: against the same path in a snapshot.
+- `changed = "snap"`, `same = "snap"`: against the same path in a snapshot. Wherever a check takes
+  a snapshot name, `"snap/pointer"` takes that place in the snapshot instead of the same path.
 - `greater`, `less`: a number, or a snapshot name; by more than that same 0.00001.
+- `inside`, `overlaps`, `outside`: rect relations, against a snapshot name or a literal rect (or a
+  `"$saved"` one). A rect is an array `[x, y, w, h]` (as `table.layout`, `file.inspectPdf` and the
+  probe give them) or an object `{x0, y0, x1, y1}` (as `cell_rect`), `{x, y, w, h}` or `{x, y,
+  width, height}`; `corners = true` reads arrays as `[x0, y0, x1, y1]` (accessibility `bounds`).
+  `inside` lets edges touch; `overlaps` needs shared area, or a rule (zero width or height) running
+  through the other's inside; `outside` is not `overlaps`, so rects that only touch are outside.
+- `order = [a, b, …]`: each element is in the array, in this order (others may come between);
+  `in_a_row = [a, b, …]`: in this order with nothing between. Elements match as in `contains`
+  (strings exactly, objects by the keys given): panel row order, a copy right after its original.
 - `error = "text"`: the query itself must fail with that text.
+
+## Between scenarios
+
+In-process, each scenario gets a new app: its session, preferences (the window's prefs.json is
+neither read nor written), panels and clipboard start fresh. The engine's colour settings
+(`color.settings`) are process-wide, so the runner reads them before the first scenario and puts
+them back before each later one. Against a live window the same colour settings are put back; the
+rest of the window's state carries over.
 
 ## Fixtures
 

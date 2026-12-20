@@ -2,9 +2,10 @@
 //! with offscreen wgpu, the window's control channel and its raw-input hook. Frames are stepped
 //! one at a time, so a request waits for its reply and for its queued input instead of sleeping.
 
-use crate::driver::{Driver, unwrap_reply};
+use crate::driver::{Driver, Held, Roots, unwrap_reply};
 use designcraft_engine::Session;
 use designcraft_engine::clipboard::OwnCopy;
+use designcraft_ui_egui::control::AgentScope;
 use designcraft_ui_egui::{ControlRequest, DesignApp, Services};
 use egui::accesskit::{Live, Role, Toggled};
 use egui_kittest::kittest::NodeT;
@@ -44,6 +45,8 @@ pub struct InProcess {
     /// Announcement texts not yet read, and the status node's parts on the last frame.
     announced: Vec<String>,
     status_parts: Vec<String>,
+    /// The agent scope requests are sent with (`Driver::set_roots`); `None`: the person's channel.
+    scope: Option<Arc<AgentScope>>,
 }
 
 impl InProcess {
@@ -112,7 +115,7 @@ impl InProcess {
             );
         harness.input_mut().max_texture_side = Some(8192);
         ready.store(true, Ordering::Relaxed);
-        let mut me = Self { harness, tx, clip, announced: vec![], status_parts: vec![] };
+        let mut me = Self { harness, tx, clip, announced: vec![], status_parts: vec![], scope: None };
         for _ in 0..6 {
             me.step();
         }
@@ -190,7 +193,13 @@ impl Driver for InProcess {
         if method == "ui.clipboard.set" {
             self.clip.borrow_mut().foreign = true;
         }
-        let (req, reply) = ControlRequest::new(method, params);
+        let (req, reply) = match &self.scope {
+            Some(scope) => {
+                let (tx, rx) = std::sync::mpsc::channel();
+                (ControlRequest::for_agent(method.to_string(), params, tx, scope.clone()), rx)
+            }
+            None => ControlRequest::new(method, params),
+        };
         self.tx.send(req).map_err(|e| e.to_string())?;
         let mut answer = None;
         for _ in 0..REPLY_FRAMES {
@@ -282,6 +291,31 @@ impl Driver for InProcess {
         });
         hit.ok_or_else(|| format!("no node {role} \"{name}\" to focus"))?.focus();
         self.settle()
+    }
+
+    fn hold(&mut self, mods: Held) -> Result<(), String> {
+        // egui keeps the modifier state between frames and changes it on this event.
+        let m =
+            egui::Modifiers { alt: mods.alt, ctrl: mods.ctrl, shift: mods.shift, mac_cmd: mods.cmd && cfg!(target_os = "macos"), command: mods.cmd };
+        self.harness.input_mut().events.push(egui::Event::ModifiersChanged(m));
+        self.step();
+        Ok(())
+    }
+
+    fn set_roots(&mut self, roots: Option<&Roots>) -> Result<(), String> {
+        self.scope = match roots {
+            None => None,
+            Some(r) => {
+                let read: Vec<&Path> = r.read.iter().map(|p| p.as_path()).collect();
+                let write: Vec<&Path> = r.write.iter().map(|p| p.as_path()).collect();
+                let folders = json!({"read_folder": r.read.first(), "write_folder": r.write.first()});
+                // Roots of neither kind grant nothing (never everything).
+                let roots = designcraft_engine::file_access::AutomationRoots::new(&read, &write)?
+                    .unwrap_or_else(designcraft_engine::file_access::AutomationRoots::none);
+                Some(Arc::new(AgentScope { roots, folders }))
+            }
+        };
+        Ok(())
     }
 
     fn screenshot(&mut self, path: &Path) -> Result<(), String> {

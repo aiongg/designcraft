@@ -11,6 +11,7 @@
 
 mod driver;
 mod exports;
+mod files;
 mod fixtures;
 mod format;
 mod inprocess;
@@ -119,6 +120,7 @@ fn main() {
     };
     let mut entries = Vec::new();
     let mut driver_name = "in-process";
+    let mut colour_settings = None;
     for s in &scenarios {
         let started = std::time::Instant::now();
         let mut fresh;
@@ -130,6 +132,11 @@ fn main() {
             }
         };
         driver_name = d.name();
+        if s.not_scriptable.is_none()
+            && let Err(e) = run::restore_process_state(d, &mut colour_settings)
+        {
+            eprintln!("{}: the colour settings could not be reset: {e}", s.id);
+        }
         // A panic in the app under test fails that scenario; the others still run and report.
         let o = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run::run(d, s, &setups, &a.out))).unwrap_or_else(|p| {
             let msg = p.downcast_ref::<&str>().map(|m| m.to_string()).or_else(|| p.downcast_ref::<String>().cloned()).unwrap_or_default();

@@ -15,6 +15,9 @@ pub struct Scenario {
     pub not_scriptable: Option<String>,
     pub differs_live: Option<String>,
     pub differs_later: Option<String>,
+    /// `roots = { read = [...], write = [...] }`: the automation roots the scenario's requests run
+    /// under (each list defaults to `["$out"]`).
+    pub roots: Option<Value>,
     pub file: PathBuf,
     /// Top-level keys the format doesn't know (a misspelt `[[steps]]` would otherwise load as no steps).
     pub unknown_keys: Vec<String>,
@@ -118,7 +121,8 @@ fn parse(f: &Path) -> Result<Scenario, String> {
         None => vec![],
         Some(_) => return Err(format!("{}: `step` must be a list of tables ([[step]])", f.display())),
     };
-    const KNOWN: [&str; 10] = ["id", "title", "features", "observed_by", "setup", "step", "not_scriptable", "differs_live", "differs_later", "note"];
+    const KNOWN: [&str; 11] =
+        ["id", "title", "features", "observed_by", "setup", "step", "not_scriptable", "differs_live", "differs_later", "note", "roots"];
     let unknown_keys = v.as_object().into_iter().flatten().map(|(k, _)| k.clone()).filter(|k| !KNOWN.contains(&k.as_str())).collect();
     Ok(Scenario {
         title: s("title").unwrap_or_default(),
@@ -129,6 +133,7 @@ fn parse(f: &Path) -> Result<Scenario, String> {
         not_scriptable: s("not_scriptable"),
         differs_live: s("differs_live"),
         differs_later: s("differs_later"),
+        roots: v.get("roots").cloned(),
         file: f.to_path_buf(),
         unknown_keys,
         id,

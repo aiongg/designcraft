@@ -1,6 +1,6 @@
 //! Runs one scenario's steps on a driver and checks its expectations.
 
-use crate::driver::{Driver, NOT_SCRIPTABLE};
+use crate::driver::{Driver, Held, NOT_SCRIPTABLE, Roots};
 use crate::format::{Scenario, Setups};
 use serde_json::{Map, Value, json};
 use std::path::{Path, PathBuf};
@@ -107,6 +107,8 @@ const ACTIONS: &[&str] = &[
     "hover",
     "hover_label",
     "fixture",
+    "fs",
+    "wait_until",
     "screenshot",
     "person",
     "expect",
@@ -119,6 +121,8 @@ struct Runner<'a> {
     setups: &'a Setups,
     /// `out` as an absolute path, for `$out` in step values.
     out_abs: PathBuf,
+    /// `out` with its links followed: the folder file actions are confined to.
+    out_real: PathBuf,
     id: String,
     vars: Map<String, Value>,
     snaps: Map<String, Value>,
@@ -139,13 +143,14 @@ pub fn run(d: &mut dyn Driver, s: &Scenario, setups: &Setups, out: &Path) -> Out
         };
     }
     let out_abs = std::path::absolute(out).unwrap_or_else(|_| out.to_path_buf());
-    let mut r = Runner { d, setups, out_abs, id: s.id.clone(), vars: Map::new(), snaps: Map::new(), shots: vec![], menus: None, depth: 0 };
+    let out_real = std::fs::canonicalize(&out_abs).unwrap_or_else(|_| out_abs.clone());
+    let mut r = Runner { d, setups, out_abs, out_real, id: s.id.clone(), vars: Map::new(), snaps: Map::new(), shots: vec![], menus: None, depth: 0 };
     let mut notes = Vec::new();
     let mut failure = None;
     let mut reason = None;
     let mut not_scriptable = false;
-    let mut result = Ok(());
-    if let Some(name) = &s.setup {
+    let mut result = r.apply_roots(s.roots.as_ref());
+    if let (Ok(()), Some(name)) = (&result, &s.setup) {
         result = r.run_setup(name);
     }
     if result.is_ok() && s.steps.is_empty() {
@@ -172,6 +177,13 @@ pub fn run(d: &mut dyn Driver, s: &Scenario, setups: &Setups, out: &Path) -> Out
             failure = Some(Failure { at, dump, step, expected: e.expected, actual: e.actual });
         }
     }
+    // The next scenario starts unconfined, with no key held.
+    let _ = r.d.hold(Held::default());
+    if s.roots.is_some()
+        && let Err(e) = r.d.set_roots(None)
+    {
+        notes.push(format!("automation roots not cleared: {e}"));
+    }
     let final_file = format!("shots/{}-final.png", s.id);
     let final_shot = match r.d.screenshot(&r.out_abs.join(&final_file)) {
         Ok(()) => Some(final_file),
@@ -190,6 +202,29 @@ pub fn run(d: &mut dyn Driver, s: &Scenario, setups: &Setups, out: &Path) -> Out
         Status::Met
     };
     Outcome { status, failure, reason, shots: r.shots, final_shot, notes }
+}
+
+/// Settings the process keeps across fresh apps, which a scenario may change: the colour settings
+/// (`color.settings`, process-wide in the engine). The first call records them; each later call
+/// puts them back. Preferences, the session and the UI state are the app's, new for each scenario
+/// in-process.
+pub fn restore_process_state(d: &mut dyn Driver, baseline: &mut Option<Value>) -> Result<(), String> {
+    match baseline {
+        None => {
+            let v = d.request("engine.execute", json!({"command": "color.settings", "params": {}}))?;
+            // The settings themselves, not what the reply derives from them.
+            let kept: Map<String, Value> = v
+                .as_object()
+                .into_iter()
+                .flatten()
+                .filter(|(k, v)| !matches!(k.as_str(), "preset" | "engine") && (v.is_string() || v.is_boolean() || v.is_number()))
+                .map(|(k, v)| (k.clone(), v.clone()))
+                .collect();
+            *baseline = Some(Value::Object(kept));
+            Ok(())
+        }
+        Some(b) => d.request("engine.execute", json!({"command": "color.settings", "params": b})).map(drop),
+    }
 }
 
 /// Problems a scenario has before it runs: an unknown setup, a step without exactly one known
@@ -214,6 +249,14 @@ pub fn check(s: &Scenario, setups: &Setups) -> Vec<String> {
             if actions.len() != 1 {
                 out.push(format!("{at}: needs exactly one action, has {actions:?}"));
             }
+            if let Some(op) = map.get("fs")
+                && !op.as_str().is_some_and(|op| crate::files::OPS.contains(&op))
+            {
+                out.push(format!("{at}: fs = {} is not one of {}", short(op, 40), crate::files::OPS.join(", ")));
+            }
+            if let Err(e) = step_mods(step) {
+                out.push(format!("{at}: {}", e.expected));
+            }
         }
     }
     let mut out = Vec::new();
@@ -231,6 +274,11 @@ pub fn check(s: &Scenario, setups: &Setups) -> Vec<String> {
     }
     for k in &s.unknown_keys {
         out.push(format!("unknown key `{k}`"));
+    }
+    if let Some(roots) = &s.roots
+        && roots.as_object().is_none_or(|o| o.keys().any(|k| k != "read" && k != "write"))
+    {
+        out.push(format!("roots = {} is not {{ read?, write? }}", short(roots, 80)));
     }
     steps(&s.steps, "step", setups, 0, &mut out);
     out.dedup();
@@ -277,6 +325,7 @@ impl Runner<'_> {
         let arg = step.get(action).cloned().unwrap_or(Value::Null);
         let result = match action {
             "expect" => return self.expect(&arg),
+            "wait_until" => return self.wait_until(&arg),
             "snapshot" => {
                 let name = arg.get("name").and_then(Value::as_str).ok_or_else(|| fail("snapshot.name", "none"))?.to_string();
                 let v = self.query(&arg)?;
@@ -352,14 +401,14 @@ impl Runner<'_> {
                 };
                 need_object(&p, "click = [x, y] or { x, y, … }", arg)?;
                 self.canvas_to_screen(&mut p, &[("x", "y")])?;
-                merge_mods(&mut p, step);
+                merge_mods(&mut p, step)?;
                 self.req("ui.click", p)
             }
             "drag" => {
                 let mut p = arg.clone();
                 need_object(&p, "drag = { x, y, toX, toY, … }", arg)?;
                 self.canvas_to_screen(&mut p, &[("x", "y"), ("toX", "toY")])?;
-                merge_mods(&mut p, step);
+                merge_mods(&mut p, step)?;
                 self.req("ui.drag", p)
             }
             "hover" => {
@@ -370,16 +419,20 @@ impl Runner<'_> {
                 self.canvas_to_screen(&mut p, &[("x", "y")])?;
                 self.hover(p)
             }
-            "hover_label" => {
-                let (x, y) = self.label_point(arg)?;
-                self.hover(json!({"x": x, "y": y}))
-            }
+            "hover_label" => self.holding(step, |r| {
+                let (x, y) = r.label_point(arg)?;
+                r.hover(json!({"x": x, "y": y}))
+            }),
             "fixture" => {
                 let name = arg.as_str().ok_or_else(|| fail("fixture = \"<name>\"", short(arg, 80)))?;
                 let as_name = step.get("as").and_then(Value::as_str);
                 let path =
                     crate::fixtures::write(name, as_name, &self.out_abs.join("fixtures")).map_err(|e| fail(format!("fixture {name} written"), e))?;
                 Ok(json!({"path": path.to_string_lossy()}))
+            }
+            "fs" => {
+                let op = arg.as_str().ok_or_else(|| fail(format!("fs = one of {}", crate::files::OPS.join(", ")), short(arg, 80)))?;
+                crate::files::action(op, &params(), &self.out_real).map_err(|e| from_err(&format!("fs {op}"), e))
             }
             "pointer" => {
                 // An event may name a table cell (`cell = { row, col, fx, fy, dx, dy, … }`, as in
@@ -454,9 +507,9 @@ impl Runner<'_> {
                 }
                 self.req("engine.execute", json!({"command": "table.select", "params": p}))
             }
-            "focus_label" => {
+            "focus_label" => self.holding(step, |r| {
                 let find = if arg.is_string() { json!({"name": arg}) } else { arg.clone() };
-                let nodes = self.d.a11y().map_err(|e| from_err("a11y", e))?;
+                let nodes = r.d.a11y().map_err(|e| from_err("a11y", e))?;
                 let node = find_node(&nodes, &find).ok_or_else(|| fail(format!("a node {}", short(&find, 120)), "none in the accessibility tree"))?;
                 let b: Vec<f32> = node
                     .get("bounds")
@@ -465,13 +518,13 @@ impl Runner<'_> {
                     .unwrap_or_default();
                 let bounds: [f32; 4] = b.try_into().map_err(|_| fail("bounds on the node", short(&node, 160)))?;
                 let text = |k: &str| node.get(k).and_then(Value::as_str).unwrap_or_default().to_string();
-                self.d.focus_node(&text("role"), &text("name"), bounds).map_err(|e| from_err("focus_label", e))?;
+                r.d.focus_node(&text("role"), &text("name"), bounds).map_err(|e| from_err("focus_label", e))?;
                 Ok(Value::Null)
-            }
+            }),
             "click_label" => {
                 let (x, y) = self.label_point(arg)?;
                 let mut p = json!({"x": x, "y": y});
-                merge_mods(&mut p, step);
+                merge_mods(&mut p, step)?;
                 self.req("ui.click", p)
             }
             "click_in" => {
@@ -487,11 +540,11 @@ impl Runner<'_> {
                 let (x, y) = (n(0) + (n(2) - n(0)) * f("fx"), n(1) + (n(3) - n(1)) * f("fy"));
                 if arg.get("space").and_then(Value::as_str) == Some("screen") {
                     let mut p = json!({"x": x, "y": y});
-                    merge_mods(&mut p, step);
+                    merge_mods(&mut p, step)?;
                     self.req("ui.click", p)
                 } else {
                     let mut p = json!({"events": [{"kind": "down", "x": x, "y": y}, {"kind": "up", "x": x, "y": y}]});
-                    merge_mods(&mut p, step);
+                    merge_mods(&mut p, step)?;
                     if let Some(o) = p.as_object_mut() {
                         o.remove("button");
                         o.remove("count");
@@ -506,11 +559,11 @@ impl Runner<'_> {
                 if arg.get("real").and_then(Value::as_bool) == Some(true) {
                     let mut p = json!({"x": x, "y": y, "space": "canvas"});
                     self.canvas_to_screen(&mut p, &[("x", "y")])?;
-                    merge_mods(&mut p, step);
+                    merge_mods(&mut p, step)?;
                     self.req("ui.click", p)
                 } else {
                     let mut p = json!({"events": [{"kind": "down", "x": x, "y": y}, {"kind": "up", "x": x, "y": y}]});
-                    merge_mods(&mut p, step);
+                    merge_mods(&mut p, step)?;
                     if let Some(o) = p.as_object_mut() {
                         o.remove("button");
                         o.remove("count");
@@ -543,7 +596,7 @@ impl Runner<'_> {
                     }
                 }
                 self.canvas_to_screen(&mut p, &[("x", "y"), ("toX", "toY")])?;
-                merge_mods(&mut p, step);
+                merge_mods(&mut p, step)?;
                 self.req("ui.drag", p)
             }
             other => Err(fail("a known action", other)),
@@ -724,6 +777,7 @@ impl Runner<'_> {
             "selection" => self.req("document.inspect", json!({}))?.get("selection").cloned().unwrap_or(Value::Null),
             "zip_entry" => crate::exports::zip_entry(&params).map_err(|e| from_err("zip_entry", e))?,
             "pdf_text" => crate::exports::pdf_text(&params).map_err(|e| from_err("pdf_text", e))?,
+            "file" => crate::files::read(&params, &self.out_real).map_err(|e| from_err("file", e))?,
             "document" => self.req("document.inspect", json!({}))?,
             "cell_rect" => {
                 let [x0, y0, x1, y1] = self.cell_rect(&params)?;
@@ -761,19 +815,25 @@ impl Runner<'_> {
         if let Some(name) = e.get("save").and_then(Value::as_str) {
             self.vars.insert(name.to_string(), v.clone());
         }
-        let path = e.get("path").and_then(Value::as_str).unwrap_or("");
+        // `{$name/pointer}` segments of the path are taken from saved values.
+        let path = self.expand_path(e.get("path").and_then(Value::as_str).unwrap_or(""))?;
+        let path = path.as_str();
         let actual = v.pointer(path).cloned();
         let shown = |a: &Option<Value>| a.as_ref().map_or("nothing at that path".to_string(), |a| short(a, 300));
         let at = if path.is_empty() { String::new() } else { format!("{path} ") };
+        // A snapshot by name: the same path in it, or `name/pointer` for another place in it.
         let snap = |name: &Value| -> Result<Option<Value>, StepError> {
             let n = name.as_str().ok_or_else(|| fail("a snapshot name", short(name, 60)))?;
+            let (n, ptr) = n.split_once('/').map_or((n, path.to_string()), |(n, p)| (n, format!("/{p}")));
             let s = self.snaps.get(n).ok_or_else(|| fail(format!("a snapshot named {n}"), "none taken"))?;
-            Ok(s.pointer(path).cloned())
+            Ok(s.pointer(&ptr).cloned())
         };
+        // `corners = true`: an array rect is `[x0, y0, x1, y1]` (accessibility bounds), not `[x, y, w, h]`.
+        let corners = e.get("corners").and_then(Value::as_bool).unwrap_or(false);
         let mut checked = false;
         for (k, want) in e.as_object().into_iter().flatten() {
             let ok = match k.as_str() {
-                "query" | "saved" | "save" | "params" | "path" | "find" | "note" => continue,
+                "query" | "saved" | "save" | "params" | "path" | "find" | "note" | "corners" => continue,
                 "equals" => actual.as_ref().is_some_and(|a| json_eq(a, want)),
                 "not_equals" => actual.as_ref().is_some_and(|a| !json_eq(a, want)),
                 "contains" => actual.as_ref().is_some_and(|a| contains(a, want)),
@@ -789,9 +849,22 @@ impl Runner<'_> {
                         _ => false,
                     }
                 }
+                "inside" | "overlaps" | "outside" => {
+                    let other = if want.is_string() { snap(want)? } else { Some(want.clone()) };
+                    match (actual.as_ref().and_then(|a| rect_of(a, corners)), other.as_ref().and_then(|o| rect_of(o, corners))) {
+                        (Some(a), Some(b)) => rect_relation(k, a, b),
+                        (_, None) => return Err(fail(format!("{k}: a rect [x, y, w, h] or {{x0, y0, x1, y1}}"), short(want, 120))),
+                        _ => false,
+                    }
+                }
+                "order" | "in_a_row" => match (actual.as_ref(), want) {
+                    (Some(Value::Array(items)), Value::Array(wanted)) => in_order(items, wanted, k == "in_a_row"),
+                    (_, Value::Array(_)) => false,
+                    _ => return Err(fail(format!("{k} = [a list of elements]"), short(want, 120))),
+                },
                 other => {
                     return Err(fail(
-                        "a known check (equals, not_equals, contains, not_contains, exists, length, changed, same, greater, less)",
+                        "a known check (equals, not_equals, contains, not_contains, exists, length, changed, same, greater, less, inside, overlaps, outside, order, in_a_row)",
                         other,
                     ));
                 }
@@ -799,7 +872,7 @@ impl Runner<'_> {
             checked = true;
             if !ok {
                 let want_shown = match k.as_str() {
-                    "changed" | "same" | "greater" | "less" if want.is_string() => {
+                    "changed" | "same" | "greater" | "less" | "inside" | "overlaps" | "outside" if want.is_string() => {
                         format!("{at}{k} {} ({})", want.as_str().unwrap_or_default(), shown(&snap(want)?))
                     }
                     _ => format!("{at}{k} {}", short(want, 300)),
@@ -820,16 +893,118 @@ impl Runner<'_> {
         Ok(())
     }
 
+    /// `{$name/pointer}` segments of a JSON pointer replaced by that saved value (a string or a
+    /// number), escaped as a pointer segment: `/states/{$item/id}`.
+    fn expand_path(&self, path: &str) -> Result<String, StepError> {
+        let mut out = String::new();
+        let mut rest = path;
+        while let Some(i) = rest.find("{$") {
+            out.push_str(&rest[..i]);
+            let after = &rest[i + 1..];
+            let end = after.find('}').ok_or_else(|| fail("a closing } in the path", path))?;
+            let key = match self.substitute(&Value::String(after[..end].to_string()))? {
+                Value::String(s) => s,
+                Value::Number(n) => n.to_string(),
+                other => return Err(fail(format!("a string or number for {{{}}} in the path", &after[..end]), short(&other, 80))),
+            };
+            out.push_str(&key.replace('~', "~0").replace('/', "~1"));
+            rest = &after[end + 1..];
+        }
+        out.push_str(rest);
+        Ok(out)
+    }
+
+    /// `wait_until = { query, path?, <checks>, frames?, seconds? }`: the expectation, tried again
+    /// after each frame until it holds; at most `frames` tries (default 120), or for `seconds` of
+    /// real time when given. Fails with the last value seen.
+    fn wait_until(&mut self, arg: &Value) -> Result<(), StepError> {
+        let mut e = arg.clone();
+        let o = e.as_object_mut().ok_or_else(|| fail("wait_until = { query, path?, <checks>, frames? }", short(arg, 120)))?;
+        let frames = match o.remove("frames") {
+            None => WAIT_FRAMES,
+            Some(v) => v.as_u64().filter(|n| *n > 0).ok_or_else(|| fail("frames = a positive whole number", short(&v, 40)))?,
+        };
+        let seconds = match o.remove("seconds") {
+            None => None,
+            Some(v) => Some(v.as_f64().filter(|s| *s > 0.0).ok_or_else(|| fail("seconds = a positive number", short(&v, 40)))?),
+        };
+        let started = std::time::Instant::now();
+        let mut tries = 0u64;
+        loop {
+            match self.expect(&e) {
+                Ok(()) => return Ok(()),
+                Err(err) if err.not_scriptable => return Err(err),
+                Err(err) => {
+                    tries += 1;
+                    let over = match seconds {
+                        Some(s) => started.elapsed().as_secs_f64() >= s,
+                        None => tries >= frames,
+                    };
+                    if over {
+                        let limit = seconds.map_or(format!("{frames} frames"), |s| format!("{s} s"));
+                        return Err(StepError {
+                            expected: format!("{} within {limit}", err.expected),
+                            actual: format!("{} (last seen, after {tries} tries)", err.actual),
+                            ..err
+                        });
+                    }
+                    self.d.wait(1.0 / 60.0);
+                }
+            }
+        }
+    }
+
+    /// Runs `f` with the step's `mods` held on every frame, for actions that send no pointer or key
+    /// event of their own to carry them (`focus_label`, `hover_label`).
+    fn holding(&mut self, step: &Value, f: impl FnOnce(&mut Self) -> Result<Value, StepError>) -> Result<Value, StepError> {
+        let m = step_mods(step)?;
+        let held = Held { shift: m.contains(&"shift"), alt: m.contains(&"alt"), cmd: m.contains(&"cmd"), ctrl: m.contains(&"ctrl") };
+        if !held.any() {
+            return f(self);
+        }
+        self.d.hold(held).map_err(|e| from_err("mods", e))?;
+        let r = f(self);
+        let _ = self.d.hold(Held::default());
+        r
+    }
+
+    /// The scenario's `roots = { read?, write? }`: its requests run as an agent's confined to those
+    /// folders, each list `["$out"]` when not given. Folders under `$out` are made first.
+    fn apply_roots(&mut self, roots: Option<&Value>) -> Result<(), Located> {
+        let Some(given) = roots else { return Ok(()) };
+        let located = |e: StepError| Box::new(("roots".to_string(), short(given, 160), e));
+        let v = self.substitute(given).map_err(located)?;
+        let mut lists = Vec::new();
+        for k in ["read", "write"] {
+            let list: Vec<PathBuf> = match v.get(k) {
+                None => vec![self.out_abs.clone()],
+                Some(Value::Array(a)) => a.iter().filter_map(Value::as_str).map(PathBuf::from).collect(),
+                Some(other) => return Err(located(fail(format!("roots.{k} = [folders]"), short(other, 80)))),
+            };
+            for p in list.iter().filter(|p| p.starts_with(&self.out_abs)) {
+                std::fs::create_dir_all(p).map_err(|e| located(fail(format!("{} made", p.display()), e.to_string())))?;
+            }
+            lists.push(list);
+        }
+        let write = lists.pop().unwrap_or_default();
+        let read = lists.pop().unwrap_or_default();
+        self.d.set_roots(Some(&Roots { read, write })).map_err(|e| located(from_err("roots", e)))
+    }
+
     /// `"$name"` and `"$name/json/pointer"` strings anywhere in the step become saved values.
     fn substitute(&self, v: &Value) -> Result<Value, StepError> {
         Ok(match v {
             // `$out` is the run's output folder: `"$out/book.epub"`.
             Value::String(s) if s == "$out" || s.starts_with("$out/") => Value::String(format!("{}{}", self.out_abs.display(), &s[4..])),
+            // TOML has no null: `"$null"` stands for JSON null.
+            Value::String(s) if s == NULL_TOKEN => Value::Null,
             Value::String(s) if s.starts_with('$') && s.len() > 1 => {
                 let rest = &s[1..];
                 let (name, ptr) = rest.find('/').map_or((rest, ""), |i| (&rest[..i], &rest[i..]));
+                let ptr = self.expand_path(ptr)?;
                 let base = self.vars.get(name).ok_or_else(|| fail(format!("a saved value ${name}"), "none saved"))?;
-                base.pointer(ptr).cloned().ok_or_else(|| fail(format!("{ptr} in ${name}"), short(base, 160)))?
+                // A saved null stays null.
+                base.pointer(&ptr).cloned().ok_or_else(|| fail(format!("{ptr} in ${name}"), short(base, 160)))?
             }
             Value::Array(a) => Value::Array(a.iter().map(|x| self.substitute(x)).collect::<Result<_, _>>()?),
             Value::Object(o) => {
@@ -843,6 +1018,12 @@ impl Runner<'_> {
         })
     }
 }
+
+/// The string that stands for JSON null in step values (TOML has no null).
+const NULL_TOKEN: &str = "$null";
+
+/// Tries a `wait_until` makes when it gives no `frames`.
+const WAIT_FRAMES: u64 = 120;
 
 /// Seconds a hover waits: egui shows a tooltip 0.5 s after the pointer comes to rest.
 const HOVER_WAIT_S: f32 = 1.0;
@@ -865,10 +1046,11 @@ fn need_object(p: &Value, expected: &str, arg: &Value) -> Result<(), StepError> 
 
 /// The step's `button` and `count`, and its modifier flags as `mods` (held from the press; a
 /// `mods` the action already gives keeps its own keys).
-fn merge_mods(p: &mut Value, step: &Value) {
+fn merge_mods(p: &mut Value, step: &Value) -> Result<(), StepError> {
+    let listed = step_mods(step)?;
     // A non-table value is rejected by the action or by the request; indexing it would panic.
     if !p.is_object() {
-        return;
+        return Ok(());
     }
     for k in ["button", "count"] {
         if let Some(v) = step.get(k) {
@@ -885,6 +1067,89 @@ fn merge_mods(p: &mut Value, step: &Value) {
             }
         }
     }
+    for k in listed {
+        if !p.get("mods").is_some_and(Value::is_object) {
+            p["mods"] = json!({});
+        }
+        if p["mods"].get(k).is_none() {
+            p["mods"][k] = json!(true);
+        }
+    }
+    Ok(())
+}
+
+/// The step's `mods = ["cmd", "shift", "alt", "ctrl"]`: modifier keys held for the action (`cmd`
+/// is the platform's command key). A field of its own, since `cmd = …` is the engine-command action.
+fn step_mods(step: &Value) -> Result<Vec<&'static str>, StepError> {
+    let Some(list) = step.get("mods") else { return Ok(vec![]) };
+    let names = list.as_array().ok_or_else(|| fail("mods = [\"cmd\", \"shift\", \"alt\", \"ctrl\"]", short(list, 80)))?;
+    names
+        .iter()
+        .map(|n| match n.as_str().map(str::to_lowercase).as_deref() {
+            Some("shift") => Ok("shift"),
+            Some("alt" | "option") => Ok("alt"),
+            Some("cmd" | "command") => Ok("cmd"),
+            Some("ctrl" | "control") => Ok("ctrl"),
+            _ => Err(fail("mods names: cmd, shift, alt, ctrl", short(n, 40))),
+        })
+        .collect()
+}
+
+/// A rect as `[x0, y0, x1, y1]` with x0 ≤ x1 and y0 ≤ y1: an array `[x, y, w, h]` (or `[x0, y0,
+/// x1, y1]` with `corners`), or an object `{x0, y0, x1, y1}`, `{x, y, w, h}` or `{x, y, width, height}`.
+fn rect_of(v: &Value, corners: bool) -> Option<[f64; 4]> {
+    let n = |k: &str| v.get(k).and_then(Value::as_f64);
+    let [x0, y0, x1, y1] = match v {
+        Value::Array(a) if a.len() == 4 => {
+            let a: Vec<f64> = a.iter().map(Value::as_f64).collect::<Option<_>>()?;
+            if corners { [a[0], a[1], a[2], a[3]] } else { [a[0], a[1], a[0] + a[2], a[1] + a[3]] }
+        }
+        Value::Object(_) => {
+            if let (Some(x0), Some(y0), Some(x1), Some(y1)) = (n("x0"), n("y0"), n("x1"), n("y1")) {
+                [x0, y0, x1, y1]
+            } else {
+                let (x, y) = (n("x")?, n("y")?);
+                let (w, h) = (n("w").or_else(|| n("width"))?, n("h").or_else(|| n("height"))?);
+                [x, y, x + w, y + h]
+            }
+        }
+        _ => return None,
+    };
+    Some([x0.min(x1), y0.min(y1), x0.max(x1), y0.max(y1)])
+}
+
+/// `inside`: `a` lies within `b` (edges may touch); `overlaps`: they share area, a rule (zero width
+/// or height) counting when it runs through the other's inside; `outside`: they don't overlap.
+fn rect_relation(kind: &str, a: [f64; 4], b: [f64; 4]) -> bool {
+    let t = NUM_TOLERANCE;
+    // Along one axis: a point (zero length) must lie strictly inside the other span.
+    let axis = |a0: f64, a1: f64, b0: f64, b1: f64| if a1 - a0 <= t { a0 > b0 + t && a0 < b1 - t } else { a0 < b1 - t && b0 < a1 - t };
+    let overlaps = axis(a[0], a[2], b[0], b[2]) && axis(a[1], a[3], b[1], b[3]);
+    match kind {
+        "inside" => a[0] >= b[0] - t && a[1] >= b[1] - t && a[2] <= b[2] + t && a[3] <= b[3] + t,
+        "overlaps" => overlaps,
+        _ => !overlaps,
+    }
+}
+
+/// Whether each of `wanted` is in `items` (an element matching as in `contains`), in that order;
+/// with `adjacent`, each right after the one before.
+fn in_order(items: &[Value], wanted: &[Value], adjacent: bool) -> bool {
+    let matches = |x: &Value, w: &Value| subset(x, w);
+    if wanted.is_empty() {
+        return true;
+    }
+    if adjacent {
+        return (0..items.len()).any(|start| wanted.iter().enumerate().all(|(j, w)| items.get(start + j).is_some_and(|x| matches(x, w))));
+    }
+    let mut from = 0;
+    for w in wanted {
+        match items[from..].iter().position(|x| matches(x, w)) {
+            Some(i) => from += i + 1,
+            None => return false,
+        }
+    }
+    true
 }
 
 /// `"Shift+Alt+ArrowRight"` to `ui.key` params. `Cmd` is the platform's command key (Ctrl off

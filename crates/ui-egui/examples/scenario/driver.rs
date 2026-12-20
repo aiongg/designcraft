@@ -3,7 +3,29 @@
 //! live window over the control port.
 
 use serde_json::Value;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+
+/// Modifier keys held during a step that sends no pointer or key event of its own (`focus_label`,
+/// `hover_label`); `cmd` is the platform's command key, as in `ui.click`'s `mods`.
+#[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
+pub struct Held {
+    pub shift: bool,
+    pub alt: bool,
+    pub cmd: bool,
+    pub ctrl: bool,
+}
+
+impl Held {
+    pub fn any(self) -> bool {
+        self.shift || self.alt || self.cmd || self.ctrl
+    }
+}
+
+/// Automation roots: the folders file commands may read from and write to.
+pub struct Roots {
+    pub read: Vec<PathBuf>,
+    pub write: Vec<PathBuf>,
+}
 
 /// The prefix of an observer error that marks a scenario as not scriptable on this driver rather
 /// than failed.
@@ -31,6 +53,11 @@ pub trait Driver {
     fn screenshot(&mut self, path: &Path) -> Result<(), String>;
     /// Lets `seconds` of app time pass with no input (a hover's tooltip delay).
     fn wait(&mut self, seconds: f32);
+    /// Holds these modifier keys on every frame from now on (`Held::default()` releases them).
+    fn hold(&mut self, mods: Held) -> Result<(), String>;
+    /// Sends the following requests as an agent confined to `roots`, as `designcraft-cli mcp`'s
+    /// roots confine it; `None` sends them on the person's own unconfined channel.
+    fn set_roots(&mut self, roots: Option<&Roots>) -> Result<(), String>;
 }
 
 /// Drives `designcraft --control PORT` over TCP. Only control requests and screenshots go through;
@@ -96,6 +123,15 @@ impl Driver for Live {
 
     fn wait(&mut self, seconds: f32) {
         std::thread::sleep(std::time::Duration::from_secs_f32(seconds));
+    }
+
+    fn hold(&mut self, mods: Held) -> Result<(), String> {
+        if mods.any() { Err(live_gap("held-modifier")) } else { Ok(()) }
+    }
+
+    fn set_roots(&mut self, roots: Option<&Roots>) -> Result<(), String> {
+        // The live window's agent folders are its own settings; the runner can't confine its channel.
+        if roots.is_some() { Err(format!("{NOT_SCRIPTABLE} (live): automation roots are set in the window's agent settings")) } else { Ok(()) }
     }
 }
 
