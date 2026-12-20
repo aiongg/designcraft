@@ -24,7 +24,9 @@ clipboard_set = "foreign text"
 caret = { story = "$t/story", table = "$t/table", row = 5, col = 0, at = "end" }
 [[step]]
 menu = "Table › Paste After"
-expect_error = "copy whole rows or columns first"
+note = "the menu path reports the refusal on the status line, not as an error reply"
+[[step]]
+expect = { query = "a11y", find = { name_contains = "copy whole rows or columns first" }, exists = true, note = "the status line says why nothing was pasted" }
 [[step]]
 expect = { query = "table.get", params = { story = "$t/story", table = "$t/table", cells = false }, path = "/rows", length = 9 }
 note = "nothing was pasted"
