@@ -239,13 +239,20 @@ impl Driver for InProcess {
 
     fn cursor(&mut self) -> Result<Value, String> {
         let icon = format!("{:?}", self.harness.output().platform_output.cursor_icon);
+        // The tooltip node's own text, or else its labelled descendants' (egui puts a text tooltip's
+        // label in a child node).
+        let text = |n: &egui_kittest::Node<'_>| n.accesskit_node().label().or_else(|| n.accesskit_node().value());
         let tooltip = self
             .harness
             .root()
             .children_recursive()
-            .map(|n| n.accesskit_node())
-            .find(|n| n.role() == Role::Tooltip && !n.is_hidden())
-            .and_then(|n| n.label().or_else(|| n.value()));
+            .find(|n| n.accesskit_node().role() == Role::Tooltip && !n.accesskit_node().is_hidden())
+            .and_then(|n| {
+                text(&n).or_else(|| {
+                    let parts: Vec<String> = n.children_recursive().filter_map(|c| text(&c)).collect();
+                    (!parts.is_empty()).then(|| parts.join(" "))
+                })
+            });
         Ok(json!({"icon": icon, "tooltip": tooltip}))
     }
 
