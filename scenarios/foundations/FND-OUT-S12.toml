@@ -3,8 +3,7 @@ title = "Print, Export PDF and Export Images send section numbering unless the p
 features = []
 observed_by = ["ui", "a11y", "export", "document"]
 setup = "out-sections"
-# PR 2. The Print dialog's refusal comes before any job; the Export PDF dialog asks for a file first (answered as a native
-# dialog). The engine side of every number reading is S11.
+# PR 2. The Print dialog's refusal comes before any job; the Export PDF dialog checks the range before it asks for a file. The engine side of every number reading is S11.
 
 [[step]]
 dialog_open = "print"
@@ -116,14 +115,18 @@ dialog_open = "pdfExport"
 dialog_set = { field = "pages", value = "SecZ:1" }
 [[step]]
 dialog_confirm = true
+expect_error = "SecZ:1"
+note = "the range is checked before the file prompt: the confirm returns the engine's refusal"
 [[step]]
-expect = { query = "native_dialogs", path = "/0/kind", equals = "save" }
-[[step]]
-native_answer = { path = "$out/out-s12-refused.pdf" }
+expect = { query = "native_dialogs", path = "/0/kind", exists = false }
+note = "no file prompt opened"
 [[step]]
 expect = { query = "ui.inspect", path = "/dialog/id", equals = "pdfExport" }
 note = "the refusal keeps the Export PDF dialog open"
 [[step]]
 expect = { query = "ui.inspect", path = "/dialog/fields/status", contains = "SecZ:1" }
+[[step]]
+wait_until = { query = "announcements", contains = "SecZ:1", frames = 30 }
+note = "the refusal is announced in a polite live region"
 [[step]]
 expect = { query = "file", params = { path = "$out/out-s12-refused.pdf" }, path = "/exists", equals = false }

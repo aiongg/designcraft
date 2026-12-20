@@ -82,11 +82,20 @@ dialog_cancel = true
 note = "no focus trap: Tab leaves the list into the buttons, and ends on Done"
 cmd = "app.managePresets"
 params = { kind = "document" }
+# A freshly opened manager has no focus: three Tabs reach Close, the Preset Type combo and the list.
 [[step]]
 key = "Tab"
 repeat = 3
 [[step]]
+expect = { query = "a11y", find = { role = "List", name = "Document Presets", focused = true }, exists = true }
+[[step]]
+key = "Tab"
+[[step]]
 expect = { query = "a11y", find = { role = "Button", focused = true }, exists = true }
+note = "one more Tab leaves the list into the buttons"
+[[step]]
+expect = { query = "tab_walk", order = [{ name = "Thumbnail size" }, { name = "New Group" }, { name = "New" }, { name = "Delete" }, { name = "New…" }, { name = "Edit…" }, { name = "Duplicate" }, { name = "Import…" }, { name = "Export…" }, { name = "Done" }] }
+note = "the walk from there runs through the buttons and ends on Done"
 [[step]]
 note = "an unreadable preset is not listed: not scripted (needs a damaged file in a config folder; see FND-PRESET-S08)"
 screenshot = "the manager with keyboard focus on a row"
