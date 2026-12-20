@@ -45,4 +45,4 @@ key = "Tab"
 expect = { query = "a11y", find = { name = "Show plate: Cyan" }, path = "/focused", equals = false, note = "Tab leaves the eye: no trap" }
 
 [[step]]
-person = "Look at one hidden and one shown eye in the panel: the shapes differ (open eye, crossed-out eye), not only the colour."
+person = "Same check as FND-INK-S01: a hidden and a shown eye differ in shape."

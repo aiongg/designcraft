@@ -39,8 +39,9 @@ expect = { saved = "gb", path = "/shown", contains = "Black" }
 [[step]]
 screenshot = "only Gold and Black shown"
 
+# item: screenshot-enough
 [[step]]
-person = "Gold and Black shown: a colour composite, the Gold square is gold (not grey), and the page differs from the all-inks and the single-plate images."
+person = "Gold and Black shown: the Gold square is gold (in colour, not grey), the Navy square is gone, and the 400% square is black."
 
 [[step]]
 cmd = "view.separations"
@@ -53,8 +54,9 @@ expect = { saved = "one", path = "/shown", length = 1 }
 [[step]]
 screenshot = "only Gold shown"
 
+# item: screenshot-enough
 [[step]]
-person = "One plate shown: grey film, black for 100%, as the single-plate look; the Gold square is grey."
+person = "Only Gold shown: the page is grey film, the Gold square a flat grey (black would be 100%) and the other squares gone."
 
 [[step]]
 cmd = "ink.separations"

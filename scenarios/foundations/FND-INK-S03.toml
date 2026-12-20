@@ -98,8 +98,9 @@ expect = { query = "a11y", find = { name = "No plates shown" }, path = "/name", 
 [[step]]
 screenshot = "every plate hidden"
 
+# item: screenshot-enough
 [[step]]
-person = "The page is paper white and the panel says No plates shown."
+person = "Every plate hidden: the page is paper white, no square shows. (The panel's No plates shown is scripted above.)"
 
 [[step]]
 cmd = "view.separations"

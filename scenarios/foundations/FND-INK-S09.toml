@@ -74,5 +74,6 @@ screenshot = "the aliased and the converted row"
 [[step]]
 expect = { query = "a11y", not_contains = { role = "TextInput", read_only = true } }
 note = "the density fields (the aliased and the converted row's included) are editable. verify: the fields are TextInput nodes and no other text field of the open window is read-only"
+
 [[step]]
-person = "The note on the aliased and the converted row is greyed. (The row texts and the editable density fields are scripted above.)"
+person = "Same check as FND-INK-S01: the aliased and the converted row's notes are muted text."

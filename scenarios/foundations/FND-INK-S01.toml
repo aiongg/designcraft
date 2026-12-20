@@ -3,12 +3,26 @@ title = "The eye hides one plate and shows it again without touching the documen
 features = ["PRE-005"]
 observed_by = ["ui", "a11y", "render"]
 setup = "ink-preview"
-# The page images are looked at: ui.render does not draw the Separations Preview.
+# ui.render does not draw the Separations Preview: the page with a plate hidden is looked at; the page shown again is compared with the first window image.
 # verify: window.panel takes the dock id `separations`; plate rows exist once the sheet is separated (give the frames time before the first a11y read).
 # verify: the eye is role ToggleButton and exposes its pressed state as `checked`.
 
 [[step]]
+note = "the setup's sheet is still separating; the plate rows and the page image belong to the finished sheet"
+wait_until = { query = "ui.inspect", path = "/separations/pending", equals = 0, seconds = 5 }
+
+[[step]]
+hover = { x = -184, y = 250, space = "canvas" }
+note = "the pointer over the 400% Rich square (page 72..172, 200..300): canvas x is 306 pt left of page x (the spread is centred on x = 0). Every process plate reads 100% there."
+
+[[step]]
 screenshot = "all inks shown"
+
+[[step]]
+request = { method = "ui.screenshot", params = { path = "$out/ink-s01-all.png" } }
+
+[[step]]
+snapshot = { name = "shot0", query = "file", params = { path = "$out/ink-s01-all.png" } }
 
 [[step]]
 snapshot = { name = "hist0", query = "document.history" }
@@ -40,14 +54,17 @@ expect = { query = "ui.inspect", path = "/separations/hidden", contains = "Magen
 expect = { query = "a11y", find = { name = "Show plate: Magenta" }, path = "/checked", equals = false }
 
 [[step]]
-hover = { x = 120, y = 120, space = "canvas" }
-note = "the pointer over the Gold square: the readout shows a percentage for every plate"
+expect = { query = "a11y", find = { name = "Show plate: Magenta" }, path = "/parent", exists = true, save = "magEye" }
+
+[[step]]
+expect = { query = "a11y", find = { role = "Label", parent = "$magEye/parent" }, path = "/name", equals = "100%", note = "the hidden plate still shows its percentage under the pointer (100% magenta in the Rich square)" }
 
 [[step]]
 screenshot = "Magenta hidden, pointer over the page"
 
+# item: screenshot-enough
 [[step]]
-person = "Magenta hidden: the page shows every plate except Magenta, each in its own colour. The Magenta row's name and percentage are muted, its eye is the crossed-out shape, and it still shows a percentage under the pointer."
+person = "Magenta hidden: the squares show no magenta (the 400% square is green-black, not black). The Magenta row's name and percentage are muted, and its eye is crossed out, a different shape from the open eyes. (Also stands for FND-INK-S05's eye shapes and FND-INK-S09's greyed Ink Manager notes: the same muted text style.)"
 
 [[step]]
 cmd = "view.separations"
@@ -64,7 +81,10 @@ expect = { query = "a11y", find = { name = "Show plate: Magenta" }, path = "/che
 screenshot = "Magenta shown again"
 
 [[step]]
-person = "The page equals the first (all inks) screenshot."
+request = { method = "ui.screenshot", params = { path = "$out/ink-s01-again.png" } }
+
+[[step]]
+expect = { query = "file", params = { path = "$out/ink-s01-again.png" }, path = "/sha256", same = "shot0", note = "the window, page included, is the all-inks image again, pixel for pixel (the pointer has stayed on the Rich square since)" }
 
 [[step]]
 expect = { query = "document.history", same = "hist0" }

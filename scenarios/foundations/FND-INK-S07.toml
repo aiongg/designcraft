@@ -40,10 +40,30 @@ expect = { query = "ink.list", path = "/inks/5/defaultNeutralDensity", less = 10
 cmd = "app.inkManager"
 
 [[step]]
-screenshot = "default densities as placeholders"
+expect = { query = "a11y", find = { role = "TextInput", name = "Neutral Density: Cyan" }, path = "/value", equals = "" }
+note = "every density field is empty: what it shows is its placeholder (the a11y tree does not carry the placeholder text)"
 
 [[step]]
-person = "The empty density fields show the default as a placeholder: Cyan 0.61, Magenta 0.76, Yellow 0.16, Black 1.70; Navy's is higher than Gold's."
+expect = { query = "a11y", find = { role = "TextInput", name = "Neutral Density: Magenta" }, path = "/value", equals = "" }
+
+[[step]]
+expect = { query = "a11y", find = { role = "TextInput", name = "Neutral Density: Yellow" }, path = "/value", equals = "" }
+
+[[step]]
+expect = { query = "a11y", find = { role = "TextInput", name = "Neutral Density: Black" }, path = "/value", equals = "" }
+
+[[step]]
+expect = { query = "a11y", find = { role = "TextInput", name = "Neutral Density: Gold" }, path = "/value", equals = "" }
+
+[[step]]
+expect = { query = "a11y", find = { role = "TextInput", name = "Neutral Density: Navy" }, path = "/value", equals = "" }
+
+[[step]]
+screenshot = "default densities as placeholders"
+
+# item: screenshot-enough
+[[step]]
+person = "The empty density fields show the defaults as placeholders: Cyan 0.61, Magenta 0.76, Yellow 0.16, Black 1.70, Gold 0.245, Navy 1.557. (The empty values and the defaults are scripted above.)"
 
 [[step]]
 dialog_set = { field = "rows", value = [{ print = true, density = "", toProcess = false }, { print = true, density = "", toProcess = false }, { print = true, density = "", toProcess = false }, { print = true, density = "", toProcess = false }, { print = true, density = "0", toProcess = false }, { print = true, density = "", toProcess = false }] }

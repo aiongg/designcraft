@@ -48,5 +48,6 @@ expect = { saved = "nok", path = "/overLimit/regions/0/x", equals = "$all/overLi
 [[step]]
 screenshot = "ink limit 280%, Black hidden"
 
+# item: screenshot-enough
 [[step]]
-person = "The over-limit area on the 400% square is still highlighted with Black hidden."
+person = "Black hidden: the 400% square (bottom left) is still red (over the ink limit), as in the screenshot before. (The engine's region is scripted above.)"
