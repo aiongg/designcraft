@@ -32,6 +32,22 @@ text = "Table caption"
 [[step]]
 expect = { query = "table.get", params = { story = "$t/story", table = "$t/table", cells = false }, path = "/caption/paragraphs/0/text", equals = "Table caption" }
 
+# Enter at the end of the After caption (3 + 13 characters): that is its outer end, so the new
+# paragraph is not part of the caption (spec: Enter at the outermost end of an after caption).
+[[step]]
+cmd = "text.select"
+params = { story = "$t/story", anchor = 16, focus = 16 }
+[[step]]
+snapshot = { name = "before", query = "document.inspect" }
+[[step]]
+key = "Enter"
+[[step]]
+expect = { query = "document.inspect", path = "/stories/0/paragraphs", greater = "before" }
+[[step]]
+expect = { query = "table.get", params = { story = "$t/story", table = "$t/table", cells = false }, path = "/caption/paragraphs", length = 1 }
+[[step]]
+expect = { query = "table.get", params = { story = "$t/story", table = "$t/table", cells = false }, path = "/caption/paragraphs/0/text", equals = "Table caption" }
+
 # Position Before Table: the text moves above the table.
 [[step]]
 caret = { story = "$t/story", table = "$t/table", row = 0, col = 0, at = "start" }
@@ -52,17 +68,3 @@ expect = { query = "table.get", params = { story = "$t/story", table = "$t/table
 [[step]]
 screenshot = "caption above the table"
 
-# Enter at the end of the caption (13 characters): the new paragraph is not part of the caption.
-[[step]]
-cmd = "text.select"
-params = { story = "$t/story", anchor = 13, focus = 13 }
-[[step]]
-snapshot = { name = "before", query = "document.inspect" }
-[[step]]
-key = "Enter"
-[[step]]
-expect = { query = "document.inspect", path = "/stories/0/paragraphs", greater = "before" }
-[[step]]
-expect = { query = "table.get", params = { story = "$t/story", table = "$t/table", cells = false }, path = "/caption/paragraphs", length = 1 }
-[[step]]
-expect = { query = "table.get", params = { story = "$t/story", table = "$t/table", cells = false }, path = "/caption/paragraphs/0/text", equals = "Table caption" }
