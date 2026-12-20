@@ -15,6 +15,7 @@ mod files;
 mod fixtures;
 mod format;
 mod inprocess;
+mod native;
 mod report;
 mod run;
 

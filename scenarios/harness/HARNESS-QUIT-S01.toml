@@ -1,0 +1,34 @@
+# Harness self-check: a close request reaches the app as the window's close button sends it, and the
+# runner's process goes on. With unsaved changes, Quit asks first and the window stays; with none,
+# the window closes.
+id = "HARNESS-QUIT-S01"
+title = "Quit with unsaved changes asks and keeps the window; Quit with none closes it"
+observed_by = ["ui"]
+
+[[step]]
+fs = "mkdir"
+params = { path = "$out/quit" }
+[[step]]
+cmd = "file.new"
+[[step]]
+cmd = "frame.create"
+params = { rect = [72, 72, 300, 200] }
+[[step]]
+expect = { query = "window", equals = { closeRequests = 0, closed = false } }
+[[step]]
+menu = "File › Quit DesignCraft"
+[[step]]
+expect = { query = "window", path = "/closeRequests", greater = 0 }
+[[step]]
+expect = { query = "window", path = "/closed", equals = false }
+[[step]]
+expect = { query = "ui.inspect", path = "/dialog/id", equals = "closeDocument" }
+
+[[step]]
+dialog_cancel = true
+[[step]]
+request = { method = "app.save", params = { path = "$out/quit/c.designcraft" } }
+[[step]]
+menu = "File › Quit DesignCraft"
+[[step]]
+expect = { query = "window", path = "/closed", equals = true }
