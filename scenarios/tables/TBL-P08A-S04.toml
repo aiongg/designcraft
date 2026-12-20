@@ -13,8 +13,7 @@ menu = "Table › Select › Select Table"
 expect = { query = "selection", path = "/cells/table", equals = "$i/table" }
 [[step]]
 menu = "Edit › Copy"
-[[step]]
-expect = { query = "clipboard", path = "/0", exists = true }
+note = "the system clipboard is not read: the app writes it only for real input, not control input (see TBL-P02-S06b); the paste below shows what was copied"
 [[step]]
 caret = { story = "$o/story", table = "$o/table", row = 1, col = 1, at = "end" }
 [[step]]
