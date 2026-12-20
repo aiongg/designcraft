@@ -34,7 +34,7 @@ expect_error = "bk-b"
 note = "verify: the update's own read names the file it cannot load"
 [[step]]
 expect = { query = "book.list", path = "/documents/0/status", equals = "available" }
-# Not allowed: a path outside the roots is refused; a member listed outside them reads Not allowed.
+# Not allowed: a path outside the roots is refused for the agent (book.list status refused).
 [[step]]
 cmd = "file.new"
 [[step]]
@@ -52,14 +52,14 @@ params = { path = "$out/bk-outside.dcbook", text = '''{"documents": ["bk-a.desig
 cmd = "book.open"
 params = { path = "$out/bk-outside.dcbook", discard = true }
 [[step]]
-expect = { query = "book.list", path = "/documents/1/status", equals = "refused", note = "book.rs documents the status words available|missing|refused|unreadable; the panel shows refused as Not allowed" }
+expect = { query = "book.list", path = "/documents/1/status", equals = "refused", note = "book.rs documents the status words available|missing|refused|unreadable; the panel acts as the person and is not confined by the roots" }
 [[step]]
 expect = { query = "book.list", path = "/blockedBy", equals = 1 }
 [[step]]
 cmd = "book.paginate"
 expect_error = "hostname"
 note = "verify: the refusal names the member"
-# Last: the panel lists with the person's own, unconfined request, so at this head the row of a path outside the roots
-# reads "Can't read" (the engine status for the agent is refused); kept as the spec's expectation (class b, see report).
+# The roots confine agent commands only. The window's panel acts as the person at the keyboard, so its row for a path
+# outside the roots reads "Can't read", not "Not allowed" (spec updated 20 Dec, BOOK lead's ruling).
 [[step]]
-expect = { query = "a11y", find = { role = "ListItem", name_contains = "hostname:" }, path = "/name", contains = "Not allowed" }
+expect = { query = "a11y", find = { role = "ListItem", name_contains = "hostname:" }, path = "/name", contains = "Can't read" }
