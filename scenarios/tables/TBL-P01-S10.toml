@@ -54,7 +54,7 @@ screenshot = "caption above the table"
 
 # Enter at the caption's outer end (the start of a Before caption): the new paragraph is not part of the caption. At its inner end (offset 13) Enter adds a caption paragraph.
 [[step]]
-expect = { query = "table.get", params = { story = "$t/story", table = "$t/table", cells = false }, path = "/caption/paragraphs/0/index", save = "cap2" }
+expect = { query = "table.get", params = { story = "$t/story", table = "$t/table", cells = false }, path = "/caption/paragraphs/0/index", equals = 0, save = "cap2" }
 [[step]]
 caret_paragraph = { story = "$t/story", index = "$cap2/caption/paragraphs/0/index", at = "start" }
 note = "the start of the first caption paragraph: the outer start of a Before caption"
