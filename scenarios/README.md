@@ -13,6 +13,8 @@ cargo run --release -p designcraft-ui-egui --example scenario -- scenarios/table
   window, and steps that read the accessibility tree, announcements, cursor or clipboard report
   "not scriptable (live)" until the control protocol has methods for them.
 - `--only` takes an id or a prefix and may repeat.
+- `--check` only loads the files: it lists each scenario with its problems (an unknown setup, a
+  step without exactly one known action) and runs nothing.
 - Output: `index.md`, `index.html`, `contact.html` (a thumbnail per scenario, failures first) and
   `shots/`. The exit code is 1 when a scenario failed.
 
@@ -26,7 +28,7 @@ id = "TBL-P05-S06"
 title = "Shift+arrows grow and shrink a cell selection around the starting cell"
 features = ["TBL-143"]            # feature ids, may be empty
 observed_by = ["document"]        # document, ui, render, export, a11y, person
-setup = "table-5x3"               # a named setup from _setups.toml in the same folder
+setup = "table-5x3"               # a named setup from the folder's _setups*.toml files
 
 [[step]]
 caret = { row = 1, col = 0, at = "end" }
@@ -49,7 +51,10 @@ accessibility tree, then a screenshot for a person. Prefer relational checks (`c
 
 ## Setups
 
-`_setups.toml` holds the named setups of its folder. Each is an array of step tables:
+`_setups.toml` and every `_setups.<name>.toml` of a folder hold its named setups (one file per
+package keeps parallel work apart: `_setups.P06.toml`). The runner merges them; a setup name
+defined in two files is an error that names both. No `_setups*` file is read as a scenario. Each
+setup is an array of step tables:
 
 ```toml
 [[table-5x3]]
@@ -81,7 +86,13 @@ Actions:
 - `text = "Intro"`: typed text.
 - `tool = "type"`: select a tool.
 - `click = [x, y]` (screen points; add `shift`, `alt`, `cmd`, `button`, `count` to the step),
-  `drag = { x, y, toX, toY }`, `pointer = { events = [ … ] }`: pointer input.
+  `drag = { x, y, toX, toY }`, `pointer = { events = [ … ] }`: pointer input. `click = { x, y,
+  space = "canvas" }` and `drag = { …, space = "canvas" }` take canvas coordinates (the document
+  points `ui.pointer` and `table.goToRow` use) and turn them into screen points through the view,
+  so real pointer input lands on the same spot of the page whatever the window layout.
+- `hover_label = "name"` or `{ role, name }`: move the real pointer to the middle of the first
+  accessibility node that matches and wait out the tooltip delay; the `cursor` observer then
+  reads the tooltip. `hover = [x, y]` (screen points) or `{ x, y, space = "canvas" }` hovers a point.
 - `paste = "text"`: what Cmd/Ctrl+V delivers.
 - `dialog_open = "id"`, `dialog_set = { field, value }`, `dialog_confirm = true`,
   `dialog_cancel = true`.
@@ -94,6 +105,8 @@ Actions:
   fraction of the rect, in document coordinates through the active tool (`ui.pointer`), or on
   screen with `space = "screen"`. The rect usually comes from a saved result
   (`rect = "$row/rowBounds"` after `table.goToRow`).
+- `fixture = "prices.xlsx"` with `save = "x"`: write a generated input file into
+  `$out/fixtures/` and save `{path}` (`path = "$x/path"`). See *Fixtures*.
 - `screenshot = "caption"`: a screenshot in the report.
 - `person = "what to look at"`: a screenshot the owner should judge; the scenario's status is
   `person` when everything scripted passed.
@@ -103,7 +116,8 @@ Actions:
 
 Any action step may also carry:
 - `save = "name"`: keep its result. Later steps use it as `"$name"` or `"$name/json/pointer"`
-  anywhere in their values (`story = "$frame/story"`).
+  anywhere in their values (`story = "$frame/story"`). `"$out"` and `"$out/…"` are the run's
+  output folder: export there (`params = { path = "$out/book.epub" }`).
 - `expect_error = "text"`: the action must fail with an error containing that text.
 - `note = "…"`: ignored by the runner.
 
@@ -120,17 +134,36 @@ Any action step may also carry:
   the first matching node, or null), `announcements` (live-region messages since the last read;
   reading clears them, and the setup's are cleared before the steps), `cursor` (`{icon,
   tooltip}`), `clipboard` (the texts the app copied, oldest first).
+- Export readers, run by the runner on a file: `zip_entry` with `params = { path, entry? }` (an
+  entry's text; `entry` may be the end of the name, `"chapter-1.xhtml"`; without it, the list of
+  entry names) and `pdf_text` with `params = { path, page? }` (the text by `pdftotext -layout`,
+  of one 1-based page if given; without poppler's pdftotext the scenario is not scriptable).
 
 `path` is a JSON pointer into the result (`/cells/3/text`); empty means the whole result. Checks
 (several may be given; all must hold):
-- `equals`, `not_equals`: numbers compare by value.
+- `equals`, `not_equals`: numbers compare by value, equal within 0.00001 (the engine stores many
+  values as f32: a tint of 0.2 reads back as 0.20000000298).
 - `contains`, `not_contains`: a substring of a string; for an array, an element that matches
   (objects match when they have the given keys with those values); for an object, those keys.
 - `exists = true | false`: the path holds a non-null value.
 - `length = n`: of an array, string or object.
 - `changed = "snap"`, `same = "snap"`: against the same path in a snapshot.
-- `greater`, `less`: a number, or a snapshot name.
+- `greater`, `less`: a number, or a snapshot name; by more than that same 0.00001.
 - `error = "text"`: the query itself must fail with that text.
+
+## Fixtures
+
+Input files are generated, never checked in (AGENTS.md rule 24): `fixtures.rs` in the runner
+writes them from its own data as raw OOXML and ODF XML (provenance: `ASSETS.md`). Its module
+comment shows each file's cells.
+
+- `prices.xlsx`: sheets `Sheet1` (three rows of text) and `Prices` (a merged title A1:B1, a header
+  row, then dates, € prices, long decimals, an ID column formatted as Text with `00123` as text
+  and 42 as a number, a bold cell with a yellow fill, a hidden row, the defined name `Table1`
+  over A2:D4, and a small PNG anchored at the empty cell G3).
+- `prices-v2.xlsx`: the same with one price changed and a row added (for Update Link).
+- `prices.ods`: the same data as an OpenDocument spreadsheet (no picture, no hidden row).
+- `table2x2.docx`: a paragraph and a 2 × 2 table.
 
 ## Statuses
 

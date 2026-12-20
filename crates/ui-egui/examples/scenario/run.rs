@@ -3,7 +3,7 @@
 use crate::driver::{Driver, NOT_SCRIPTABLE};
 use crate::format::{Scenario, Setups};
 use serde_json::{Map, Value, json};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Status {
@@ -89,6 +89,9 @@ const ACTIONS: &[&str] = &[
     "select",
     "click_label",
     "click_in",
+    "hover",
+    "hover_label",
+    "fixture",
     "screenshot",
     "person",
     "expect",
@@ -100,6 +103,8 @@ struct Runner<'a> {
     d: &'a mut dyn Driver,
     setups: &'a Setups,
     out: &'a Path,
+    /// `out` as an absolute path, for `$out` in step values.
+    out_abs: PathBuf,
     id: String,
     vars: Map<String, Value>,
     snaps: Map<String, Value>,
@@ -119,7 +124,8 @@ pub fn run(d: &mut dyn Driver, s: &Scenario, setups: &Setups, out: &Path) -> Out
             notes: vec![],
         };
     }
-    let mut r = Runner { d, setups, out, id: s.id.clone(), vars: Map::new(), snaps: Map::new(), shots: vec![], menus: None, depth: 0 };
+    let out_abs = std::path::absolute(out).unwrap_or_else(|_| out.to_path_buf());
+    let mut r = Runner { d, setups, out, out_abs, id: s.id.clone(), vars: Map::new(), snaps: Map::new(), shots: vec![], menus: None, depth: 0 };
     let mut notes = Vec::new();
     let mut failure = None;
     let mut reason = None;
@@ -133,7 +139,8 @@ pub fn run(d: &mut dyn Driver, s: &Scenario, setups: &Setups, out: &Path) -> Out
         let _ = r.d.announcements();
         result = r.run_steps(&s.steps, "step");
     }
-    if let Err((at, step, e)) = result {
+    if let Err(located) = result {
+        let (at, step, e) = *located;
         if e.not_scriptable {
             not_scriptable = true;
             reason = Some(e.actual);
@@ -168,18 +175,57 @@ pub fn run(d: &mut dyn Driver, s: &Scenario, setups: &Setups, out: &Path) -> Out
     Outcome { status, failure, reason, shots: r.shots, final_shot, notes }
 }
 
-type Located = (String, String, StepError);
+/// Problems a scenario has before it runs: an unknown setup, a step without exactly one known
+/// action, an unknown `use`. Empty when it would load and start.
+pub fn check(s: &Scenario, setups: &Setups) -> Vec<String> {
+    fn steps(list: &[Value], label: &str, setups: &Setups, depth: usize, out: &mut Vec<String>) {
+        for (i, step) in list.iter().enumerate() {
+            let at = format!("{label} {}", i + 1);
+            let Value::Object(map) = step else {
+                out.push(format!("{at}: not a table"));
+                continue;
+            };
+            if let Some(name) = map.get("use") {
+                match name.as_str().and_then(|n| setups.get(n).map(|st| (n, st))) {
+                    Some((n, st)) if depth < 8 => steps(st, &format!("setup {n} step"), setups, depth + 1, out),
+                    Some(_) => out.push(format!("{at}: setups nested more than 8 deep")),
+                    None => out.push(format!("{at}: no setup named {}", short(name, 60))),
+                }
+                continue;
+            }
+            let actions: Vec<&str> = ACTIONS.iter().copied().filter(|a| map.contains_key(*a)).collect();
+            if actions.len() != 1 {
+                out.push(format!("{at}: needs exactly one action, has {actions:?}"));
+            }
+        }
+    }
+    let mut out = Vec::new();
+    if s.not_scriptable.is_some() {
+        return out;
+    }
+    if let Some(name) = &s.setup {
+        match setups.get(name) {
+            Some(st) => steps(st, &format!("setup {name} step"), setups, 1, &mut out),
+            None => out.push(format!("no setup named {name}")),
+        }
+    }
+    steps(&s.steps, "step", setups, 0, &mut out);
+    out.dedup();
+    out
+}
+
+/// A failed step: where, the step, and why (boxed: results stay small).
+type Located = Box<(String, String, StepError)>;
 
 impl Runner<'_> {
     fn run_setup(&mut self, name: &str) -> Result<(), Located> {
-        let steps = self
-            .setups
-            .get(name)
-            .cloned()
-            .ok_or_else(|| (format!("setup {name}"), String::new(), fail(format!("a setup named `{name}` in _setups.toml"), "none")))?;
+        let steps =
+            self.setups.get(name).cloned().ok_or_else(|| {
+                Box::new((format!("setup {name}"), String::new(), fail(format!("a setup named `{name}` in a _setups file"), "none")))
+            })?;
         self.depth += 1;
         if self.depth > 8 {
-            return Err((format!("setup {name}"), String::new(), fail("setups nested at most 8 deep", "more")));
+            return Err(Box::new((format!("setup {name}"), String::new(), fail("setups nested at most 8 deep", "more"))));
         }
         let r = self.run_steps(&steps, &format!("setup {name} step"));
         self.depth -= 1;
@@ -193,7 +239,7 @@ impl Runner<'_> {
                 self.run_setup(name)?;
                 continue;
             }
-            self.step(step, &at).map_err(|e| (at.clone(), short(step, 240), e))?;
+            self.step(step, &at).map_err(|e| Box::new((at.clone(), short(step, 240), e)))?;
         }
         Ok(())
     }
@@ -280,10 +326,33 @@ impl Runner<'_> {
                     Value::Array(xy) => json!({"x": xy.first(), "y": xy.get(1)}),
                     _ => arg.clone(),
                 };
+                self.canvas_to_screen(&mut p, &[("x", "y")])?;
                 merge_mods(&mut p, step);
                 self.req("ui.click", p)
             }
-            "drag" => self.req("ui.drag", arg.clone()),
+            "drag" => {
+                let mut p = arg.clone();
+                self.canvas_to_screen(&mut p, &[("x", "y"), ("toX", "toY")])?;
+                merge_mods(&mut p, step);
+                self.req("ui.drag", p)
+            }
+            "hover" => {
+                let mut p = match arg {
+                    Value::Array(xy) => json!({"x": xy.first(), "y": xy.get(1)}),
+                    _ => arg.clone(),
+                };
+                self.canvas_to_screen(&mut p, &[("x", "y")])?;
+                self.hover(p)
+            }
+            "hover_label" => {
+                let (x, y) = self.label_point(arg)?;
+                self.hover(json!({"x": x, "y": y}))
+            }
+            "fixture" => {
+                let name = arg.as_str().ok_or_else(|| fail("fixture = \"<name>\"", short(arg, 80)))?;
+                let path = crate::fixtures::write(name, &self.out_abs.join("fixtures")).map_err(|e| fail(format!("fixture {name} written"), e))?;
+                Ok(json!({"path": path.to_string_lossy()}))
+            }
             "pointer" => self.req("ui.pointer", arg.clone()),
             "paste" => self.req("ui.paste", if arg.is_string() { json!({"text": arg}) } else { arg.clone() }),
             "dialog_open" => self.req("ui.dialog.open", if arg.is_string() { json!({"id": arg}) } else { arg.clone() }),
@@ -315,12 +384,8 @@ impl Runner<'_> {
                 self.req("engine.execute", json!({"command": "table.select", "params": p}))
             }
             "click_label" => {
-                let find = if arg.is_string() { json!({"name": arg}) } else { arg.clone() };
-                let nodes = self.d.a11y().map_err(|e| from_err("a11y", e))?;
-                let node = find_node(&nodes, &find).ok_or_else(|| fail(format!("a node {}", short(&find, 120)), "none in the accessibility tree"))?;
-                let b = node.get("bounds").and_then(Value::as_array).ok_or_else(|| fail("bounds on the node", short(&node, 160)))?;
-                let n = |i: usize| b.get(i).and_then(Value::as_f64).unwrap_or(0.0);
-                let mut p = json!({"x": (n(0) + n(2)) / 2.0, "y": (n(1) + n(3)) / 2.0});
+                let (x, y) = self.label_point(arg)?;
+                let mut p = json!({"x": x, "y": y});
                 merge_mods(&mut p, step);
                 self.req("ui.click", p)
             }
@@ -345,6 +410,56 @@ impl Runner<'_> {
             }
             other => Err(fail("a known action", other)),
         }
+    }
+
+    /// The middle of the first accessibility node matching `arg` (a name, or fields to match), in
+    /// screen points.
+    fn label_point(&mut self, arg: &Value) -> Result<(f64, f64), StepError> {
+        let find = if arg.is_string() { json!({"name": arg}) } else { arg.clone() };
+        let nodes = self.d.a11y().map_err(|e| from_err("a11y", e))?;
+        let node = find_node(&nodes, &find).ok_or_else(|| fail(format!("a node {}", short(&find, 120)), "none in the accessibility tree"))?;
+        let b = node.get("bounds").and_then(Value::as_array).ok_or_else(|| fail("bounds on the node", short(&node, 160)))?;
+        let n = |i: usize| b.get(i).and_then(Value::as_f64).unwrap_or(0.0);
+        Ok(((n(0) + n(2)) / 2.0, (n(1) + n(3)) / 2.0))
+    }
+
+    /// Moves the real pointer to `p` (`{x, y}`, screen points) and waits out egui's tooltip delay
+    /// (0.5 s after the pointer stops) with time to spare.
+    fn hover(&mut self, p: Value) -> Result<Value, StepError> {
+        self.req("ui.move", json!({"x": p.get("x"), "y": p.get("y")}))?;
+        self.d.wait(HOVER_WAIT_S);
+        Ok(Value::Null)
+    }
+
+    /// With `space = "canvas"`, turns each (x, y) key pair of `p` from canvas coordinates (the
+    /// document coordinates `ui.pointer` and `table.goToRow` use) into screen points through the
+    /// active view (`ui.inspect`'s `canvasRect` and `view`), so real pointer input lands on the
+    /// same spot of the page whatever the window layout. Removes `space`.
+    fn canvas_to_screen(&mut self, p: &mut Value, pairs: &[(&str, &str)]) -> Result<(), StepError> {
+        let Some(obj) = p.as_object_mut() else { return Ok(()) };
+        match obj.remove("space").as_ref().and_then(Value::as_str) {
+            None | Some("screen") => return Ok(()),
+            Some("canvas") => {}
+            Some(other) => return Err(fail("space = \"screen\" or \"canvas\"", other)),
+        }
+        let ui = self.req("ui.inspect", json!({}))?;
+        let rect = ui.get("canvasRect").and_then(Value::as_array).filter(|r| r.len() == 4).ok_or_else(|| fail("a canvas in ui.inspect", "none"))?;
+        let view = ui.get("view").filter(|v| v.is_object()).ok_or_else(|| fail("a view in ui.inspect", "none"))?;
+        if view.get("rotation").and_then(Value::as_u64).unwrap_or(0) % 4 != 0 {
+            return Err(fail("an unrotated view for canvas-space pointer input", short(view, 120)));
+        }
+        let zoom = view.get("zoom").and_then(Value::as_f64).ok_or_else(|| fail("view.zoom", short(view, 120)))?;
+        let origin = view.get("origin").ok_or_else(|| fail("view.origin", short(view, 120)))?;
+        let coord = |k: &str, i: usize| origin.get(k).or_else(|| origin.get(i)).and_then(Value::as_f64).unwrap_or(0.0);
+        let (ox, oy) = (coord("x", 0), coord("y", 1));
+        let (left, top) = (rect[0].as_f64().unwrap_or(0.0), rect[1].as_f64().unwrap_or(0.0));
+        for (kx, ky) in pairs {
+            if let (Some(x), Some(y)) = (obj.get(*kx).and_then(Value::as_f64), obj.get(*ky).and_then(Value::as_f64)) {
+                obj.insert(kx.to_string(), json!(left + (x - ox) * zoom));
+                obj.insert(ky.to_string(), json!(top + (y - oy) * zoom));
+            }
+        }
+        Ok(())
     }
 
     /// `Menu › Sub › Item` to the menu entry's command id and the params the entry carries.
@@ -402,6 +517,8 @@ impl Runner<'_> {
             "cursor" => self.d.cursor().map_err(|e| from_err("cursor", e))?,
             "clipboard" => json!(self.d.clipboard_out().map_err(|e| from_err("clipboard", e))?),
             "selection" => self.req("document.inspect", json!({}))?.get("selection").cloned().unwrap_or(Value::Null),
+            "zip_entry" => crate::exports::zip_entry(&params).map_err(|e| from_err("zip_entry", e))?,
+            "pdf_text" => crate::exports::pdf_text(&params).map_err(|e| from_err("pdf_text", e))?,
             "document" => self.req("document.inspect", json!({}))?,
             m if ["ui.", "document.", "engine.", "app.", "agent."].iter().any(|p| m.starts_with(p)) => self.req(m, params)?,
             cmd => self.req("engine.execute", json!({"command": cmd, "params": params}))?,
@@ -444,7 +561,7 @@ impl Runner<'_> {
                 "greater" | "less" => {
                     let bound = if want.is_string() { snap(want)?.and_then(|v| v.as_f64()) } else { want.as_f64() };
                     match (actual.as_ref().and_then(Value::as_f64), bound) {
-                        (Some(a), Some(b)) => (k == "greater" && a > b) || (k == "less" && a < b),
+                        (Some(a), Some(b)) => (k == "greater" && a - b > NUM_TOLERANCE) || (k == "less" && b - a > NUM_TOLERANCE),
                         _ => false,
                     }
                 }
@@ -482,6 +599,8 @@ impl Runner<'_> {
     /// `"$name"` and `"$name/json/pointer"` strings anywhere in the step become saved values.
     fn substitute(&self, v: &Value) -> Result<Value, StepError> {
         Ok(match v {
+            // `$out` is the run's output folder: `"$out/book.epub"`.
+            Value::String(s) if s == "$out" || s.starts_with("$out/") => Value::String(format!("{}{}", self.out_abs.display(), &s[4..])),
             Value::String(s) if s.starts_with('$') && s.len() > 1 => {
                 let rest = &s[1..];
                 let (name, ptr) = rest.find('/').map_or((rest, ""), |i| (&rest[..i], &rest[i..]));
@@ -500,6 +619,9 @@ impl Runner<'_> {
         })
     }
 }
+
+/// Seconds a hover waits: egui shows a tooltip 0.5 s after the pointer comes to rest.
+const HOVER_WAIT_S: f32 = 1.0;
 
 /// `story` and `table` of a caret or select step, when it names them.
 fn table_target(arg: &Value) -> Value {
@@ -555,10 +677,14 @@ fn find_node(nodes: &[Value], find: &Value) -> Option<Value> {
         .cloned()
 }
 
+/// How far apart two numbers may be and still compare equal: the engine stores many values as f32,
+/// so a tint of 0.2 reads back as 0.20000000298.
+const NUM_TOLERANCE: f64 = 1e-5;
+
 fn json_eq(a: &Value, b: &Value) -> bool {
     match (a, b) {
         (Value::Number(x), Value::Number(y)) => match (x.as_f64(), y.as_f64()) {
-            (Some(x), Some(y)) => (x - y).abs() <= 1e-9 * x.abs().max(y.abs()).max(1.0),
+            (Some(x), Some(y)) => (x - y).abs() <= NUM_TOLERANCE,
             _ => x == y,
         },
         (Value::Array(x), Value::Array(y)) => x.len() == y.len() && x.iter().zip(y).all(|(x, y)| json_eq(x, y)),

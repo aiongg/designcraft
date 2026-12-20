@@ -26,6 +26,8 @@ pub trait Driver {
     fn clipboard_out(&mut self) -> Result<Vec<String>, String>;
     /// The whole window as PNG.
     fn screenshot(&mut self, path: &Path) -> Result<(), String>;
+    /// Lets `seconds` of app time pass with no input (a hover's tooltip delay).
+    fn wait(&mut self, seconds: f32);
 }
 
 /// Drives `designcraft --control PORT` over TCP. Only control requests and screenshots go through;
@@ -83,6 +85,10 @@ impl Driver for Live {
 
     fn screenshot(&mut self, path: &Path) -> Result<(), String> {
         self.request("ui.screenshot", serde_json::json!({"path": path.to_string_lossy()})).map(drop)
+    }
+
+    fn wait(&mut self, seconds: f32) {
+        std::thread::sleep(std::time::Duration::from_secs_f32(seconds));
     }
 }
 

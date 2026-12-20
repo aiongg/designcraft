@@ -1,5 +1,5 @@
-//! Scenario files: one TOML file per acceptance id, plus `_setups.toml` with the named setups of
-//! its folder. The format is described in `scenarios/README.md`.
+//! Scenario files: one TOML file per acceptance id, plus `_setups.toml` and `_setups.*.toml` with
+//! the named setups of their folder. The format is described in `scenarios/README.md`.
 
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -30,8 +30,26 @@ impl Scenario {
 /// Named setups: each a list of steps.
 pub type Setups = BTreeMap<String, Vec<Value>>;
 
-/// The scenarios in `paths` (files, or folders whose `*.toml` files are read, `_setups.toml` as
-/// the setups), sorted by id, and every folder's setups.
+/// Whether `f` is a setups file: `_setups.toml` or `_setups.<anything>.toml`. These are never
+/// parsed as scenarios.
+fn is_setups(f: &Path) -> bool {
+    f.file_name().and_then(|n| n.to_str()).is_some_and(|n| n == "_setups.toml" || (n.starts_with("_setups.") && n.ends_with(".toml")))
+}
+
+/// The setups files of folder `dir`, sorted.
+fn setups_in(dir: &Path) -> Result<Vec<PathBuf>, String> {
+    let mut out: Vec<PathBuf> = std::fs::read_dir(dir)
+        .map_err(|e| format!("{}: {e}", dir.display()))?
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .filter(|f| f.is_file() && is_setups(f))
+        .collect();
+    out.sort();
+    Ok(out)
+}
+
+/// The scenarios in `paths` (files, or folders whose `*.toml` files are read), sorted by id, and
+/// the setups of every folder involved (`_setups.toml` and `_setups.*.toml`, merged; a setup name
+/// defined twice is an error).
 pub fn load(paths: &[PathBuf]) -> Result<(Vec<Scenario>, Setups), String> {
     let mut files = Vec::new();
     let mut setup_files = Vec::new();
@@ -40,25 +58,24 @@ pub fn load(paths: &[PathBuf]) -> Result<(Vec<Scenario>, Setups), String> {
             let mut entries: Vec<PathBuf> = std::fs::read_dir(p)
                 .map_err(|e| format!("{}: {e}", p.display()))?
                 .filter_map(|e| e.ok().map(|e| e.path()))
-                .filter(|f| f.extension().is_some_and(|x| x == "toml"))
+                .filter(|f| f.extension().is_some_and(|x| x == "toml") && !is_setups(f))
                 .collect();
             entries.sort();
-            for f in entries {
-                if f.file_name().is_some_and(|n| n == "_setups.toml") {
-                    setup_files.push(f);
-                } else {
-                    files.push(f);
-                }
-            }
+            files.extend(entries);
+            setup_files.extend(setups_in(p)?);
+        } else if is_setups(p) {
+            setup_files.push(p.clone());
         } else {
-            let setups = p.parent().map(|d| d.join("_setups.toml")).filter(|f| f.is_file());
-            setup_files.extend(setups);
+            let dir = p.parent().map(|d| if d.as_os_str().is_empty() { Path::new(".") } else { d }).unwrap_or(Path::new("."));
+            setup_files.extend(setups_in(dir)?);
             files.push(p.clone());
         }
     }
     setup_files.sort();
     setup_files.dedup();
+    files.dedup();
     let mut setups = Setups::new();
+    let mut origin: BTreeMap<String, PathBuf> = BTreeMap::new();
     for f in &setup_files {
         let v = read_toml(f)?;
         let Value::Object(map) = v else { return Err(format!("{}: not a table", f.display())) };
@@ -66,6 +83,10 @@ pub fn load(paths: &[PathBuf]) -> Result<(Vec<Scenario>, Setups), String> {
             let Value::Array(steps) = steps else {
                 return Err(format!("{}: setup `{name}` must be a list of steps ([[{name}]])", f.display()));
             };
+            if let Some(first) = origin.get(&name) {
+                return Err(format!("setup `{name}` is defined in both {} and {}", first.display(), f.display()));
+            }
+            origin.insert(name.clone(), f.clone());
             setups.insert(name, steps);
         }
     }

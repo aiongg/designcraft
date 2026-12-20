@@ -240,6 +240,14 @@ impl Driver for InProcess {
         Ok(self.clip.borrow().log.clone())
     }
 
+    fn wait(&mut self, seconds: f32) {
+        // Frames are 1/60 s of app time each (the harness's step_dt).
+        for _ in 0..(seconds * 60.0).ceil() as usize {
+            self.step();
+        }
+        let _ = self.harness.render();
+    }
+
     fn screenshot(&mut self, path: &Path) -> Result<(), String> {
         for _ in 0..3 {
             self.step();

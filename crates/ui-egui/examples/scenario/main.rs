@@ -4,11 +4,14 @@
 //! `cargo run --release -p designcraft-ui-egui --example scenario -- scenarios/tables --out DIR [--only TBL-P05] [--live PORT]`
 //!
 //! In-process by default: each scenario gets a fresh app in an offscreen `egui_kittest` harness.
+//! `--check` only loads the files and lists each scenario's problems (unknown setup or action).
 //! `--live PORT` drives a running `designcraft --control PORT` instead; it shares one window
 //! across scenarios, and the observers the control protocol lacks report "not scriptable (live)".
 //! Exits 1 when a scenario failed, 2 on a usage or file error.
 
 mod driver;
+mod exports;
+mod fixtures;
 mod format;
 mod inprocess;
 mod report;
@@ -22,16 +25,18 @@ struct Args {
     out: PathBuf,
     only: Vec<String>,
     live: Option<u16>,
+    check: bool,
 }
 
 fn args() -> Result<Args, String> {
-    let mut a = Args { paths: vec![], out: PathBuf::from("scenario-report"), only: vec![], live: None };
+    let mut a = Args { paths: vec![], out: PathBuf::from("scenario-report"), only: vec![], live: None, check: false };
     let mut it = std::env::args().skip(1);
     while let Some(x) = it.next() {
         match x.as_str() {
             "--out" => a.out = it.next().ok_or("--out needs a folder")?.into(),
             "--only" => a.only.push(it.next().ok_or("--only needs an id or prefix")?),
             "--live" => a.live = Some(it.next().and_then(|p| p.parse().ok()).ok_or("--live needs a port")?),
+            "--check" => a.check = true,
             "-h" | "--help" => return Err(String::new()),
             f if f.starts_with("--") => return Err(format!("unknown flag {f}")),
             p => a.paths.push(p.into()),
@@ -55,7 +60,7 @@ fn main() {
             if !e.is_empty() {
                 eprintln!("{e}");
             }
-            eprintln!("usage: scenario <scenario dir or files…> --out DIR [--only ID-PREFIX]… [--live PORT]");
+            eprintln!("usage: scenario <scenario dir or files…> --out DIR [--only ID-PREFIX]… [--live PORT] [--check]");
             std::process::exit(2);
         }
     };
@@ -68,6 +73,27 @@ fn main() {
     };
     if !a.only.is_empty() {
         scenarios.retain(|s| a.only.iter().any(|o| s.id.starts_with(o.as_str())));
+    }
+    if a.check {
+        // Load-check only: every file parsed above; list each scenario with its problems.
+        let mut bad = 0;
+        for s in &scenarios {
+            let problems = run::check(s, &setups);
+            let state = if s.not_scriptable.is_some() {
+                "not scriptable"
+            } else if problems.is_empty() {
+                "ok"
+            } else {
+                "problems"
+            };
+            println!("{} {state}", s.id);
+            for p in &problems {
+                println!("  {p}");
+            }
+            bad += usize::from(!problems.is_empty());
+        }
+        println!("{} scenarios, {} setups, {bad} with problems", scenarios.len(), setups.len());
+        std::process::exit(if bad > 0 { 1 } else { 0 });
     }
     if let Err(e) = std::fs::create_dir_all(a.out.join("shots")) {
         eprintln!("{}: {e}", a.out.display());
