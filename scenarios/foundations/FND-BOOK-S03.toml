@@ -3,9 +3,9 @@ title = "Quitting asks about the unsaved document first, then the book; Cancel a
 features = ["LNG-015"]
 observed_by = ["ui"]
 setup = "book-unsaved-panel"
-# PR #4635. app.quit (the command, as Cmd+Q) asks; the control method app.quit would quit without asking and is not used.
-# The final close is a window request the in-process host does not act on: the check is the order and wording of the
-# questions and that nothing is written (the book stays modified, the document stays dirty).
+# PR #4635. File › Quit DesignCraft asks as the window's close button does; the in-process host turns the close request
+# into the app's question and counts the window closed only when the app lets the close go (the `window` observer).
+# Nothing is written: the book stays modified until the last Don't Save.
 differs_live = "the app really closes on the last Don't Save"
 
 # An open member document with unsaved edits.
@@ -20,7 +20,7 @@ expect = { query = "book.list", path = "/documents/0/modified", equals = true }
 
 # Round 1: Cancel at the first question keeps everything.
 [[step]]
-cmd = "app.quit"
+menu = "File › Quit DesignCraft"
 [[step]]
 expect = { query = "a11y", find = { name_contains = "bk-a" }, exists = true, note = "verify: the first question names the document" }
 [[step]]
@@ -28,13 +28,15 @@ screenshot = "first question: the unsaved document"
 [[step]]
 click_label = { role = "Button", name = "Cancel" }
 [[step]]
+expect = { query = "window", path = "/closed", equals = false }
+[[step]]
 expect = { query = "a11y", find = { role = "Dialog" }, exists = false }
 [[step]]
 expect = { query = "book.list", path = "/modified", equals = true }
 
 # Round 2: Don't Save for the document, then the book's question comes second.
 [[step]]
-cmd = "app.quit"
+menu = "File › Quit DesignCraft"
 [[step]]
 click_label = { role = "Button", name = "Don't Save" }
 [[step]]
@@ -48,11 +50,13 @@ click_label = { role = "Button", name = "Cancel" }
 expect = { query = "book.list", path = "/modified", equals = true }
 # Don't Save on both: neither file is written.
 [[step]]
-cmd = "app.quit"
+menu = "File › Quit DesignCraft"
 [[step]]
 click_label = { role = "Button", name = "Don't Save" }
 [[step]]
 click_label = { role = "Button", name = "Don't Save" }
+[[step]]
+expect = { query = "window", path = "/closed", equals = true, note = "the app let the close go after the last answer" }
 [[step]]
 cmd = "book.close"
 params = { discard = true }

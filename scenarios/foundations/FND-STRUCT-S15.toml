@@ -39,8 +39,11 @@ save = "e"
 [[step]]
 expect = { query = "a11y", find = { name_contains = "<Article> (Element" }, exists = true }
 note = "structural rows are named \"Structure <Article> (Element n)\""
-# Tab order: from the tag list through Add Untagged Items, New Element, each Structure row and the move buttons, in visual order, with no trap.
-# verify: the buttons' names, the move buttons' order, and `$name/name` inside order (the rows' names carry an object number).
+# Tab order: from the tag list through Add Untagged Items, New Element, the Structure list and the move buttons, in visual order, with no trap.
+# The Structure list follows the WAI-ARIA tree/list keyboard model, which craft-contrib standards/accessibility.md
+# ("Design before building") requires: "follow that pattern's keyboard model and roles from the WAI-ARIA Authoring
+# Practices Guide". The list is one Tab stop (its selected row, Alpha) and the arrow keys move between its rows
+# (commit edc2356ba: "one Tab stop with the arrow keys moving between rows"); the arrow steps below reach the others.
 [[step]]
 expect = { query = "a11y", find = { name_contains = "Structure <Story> Bravo (Object" }, exists = true, save = "bravo" }
 [[step]]
@@ -48,10 +51,21 @@ expect = { query = "a11y", find = { name_contains = "Structure <Story> Alpha (Ob
 [[step]]
 focus_label = { name_contains = "Tag the selection <H6>" }
 [[step]]
-expect = { query = "tab_walk", params = { max = 80 }, order = [{ name = "Add Untagged Items" }, { name = "New Element" }, { name = "$bravo/name" }, { name = "$alpha/name" }, { name = "Move Up" }, { name = "Move Down" }, {}] }
-note = "the order follows the visual order (buttons, then the rows top to bottom, Bravo before Alpha because Alpha was moved down above, then the move buttons) and goes on past the move buttons"
+expect = { query = "tab_walk", params = { max = 80 }, order = [{ name = "Add Untagged Items" }, { name = "New Element" }, { name = "$alpha/name" }, { name = "Move Up" }, { name = "Move Down" }, {}] }
+note = "the order follows the visual order (buttons, then the Structure list at its selected row, then the move buttons) and goes on past the move buttons"
 [[step]]
 expect = { query = "a11y", order = [{ name = "Add Untagged Items" }, { name = "New Element" }, { name = "$bravo/name" }, { name = "$alpha/name" }, { name = "Move Up" }, { name = "Move Down" }] }
-note = "the same sequence in the tree, which lists the panel top to bottom"
+note = "the same sequence in the tree, which lists the panel top to bottom (Bravo before Alpha because Alpha was moved down above)"
+# Inside the list the arrow keys move focus row by row in visual order: Bravo, Charlie, Alpha.
+[[step]]
+focus_label = { name = "$alpha/name" }
+[[step]]
+key = "ArrowUp"
+[[step]]
+expect = { query = "a11y", find = { focused = true }, path = "/name", contains = "Structure <Story> Charlie (Object" }
+[[step]]
+key = "ArrowUp"
+[[step]]
+expect = { query = "a11y", find = { focused = true }, path = "/name", equals = "$bravo/name" }
 [[step]]
 person = "With a screen reader: moves and the tree are announced. (The Tab order and the focus on the pressed button are scripted above.)"

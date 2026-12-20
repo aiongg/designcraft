@@ -72,9 +72,14 @@ expect = { query = "anchored.list", length = 2 }
 [[step]]
 expect = { query = "story.marks", params = { story = "$frame/story" }, path = "/points/1/caption", equals = "$cap/ids/0" }
 
-# The live caption tracks the image: resizing the image changes its text.
+# The live caption tracks the image: resizing the image changes its text. story.get by frame id doesn't reach
+# an anchored frame either (Document::find walks spread items only, the #3965 gap), so the caption is read by
+# its story: document.inspect's second story, checked to be the one whose frame is the caption.
 [[step]]
-snapshot = { name = "cap_before", query = "story.get", params = { frame = "$cap/ids/0" } }
+expect = { query = "document", save = "doc", path = "/stories/1/frames/0", equals = "$cap/ids/0" }
+
+[[step]]
+snapshot = { name = "cap_before", query = "story.get", params = { story = "$doc/stories/1/id" } }
 
 [[step]]
 expect = { query = "anchored.list", save = "al", length = 2 }
@@ -82,12 +87,14 @@ expect = { query = "anchored.list", save = "al", length = 2 }
 [[step]]
 expect = { query = "story.marks", params = { story = "$frame/story" }, save = "mk", path = "/points/1/kind", equals = "object" }
 
+# content = true scales the picture with its frame, so its effective ppi changes; a frame-only resize crops
+# and leaves the picture's scale (and ppi) as it was (anchored.rs resize).
 [[step]]
 cmd = "anchored.resize"
-params = { story = "$frame/story", index = "$mk/points/1/index", from = [0, 0, "$al/1/size/0", "$al/1/size/1"], to = [0, 0, 20, 20] }
+params = { story = "$frame/story", index = "$mk/points/1/index", from = [0, 0, "$al/1/size/0", "$al/1/size/1"], to = [0, 0, 20, 20], content = true }
 
 [[step]]
-expect = { query = "story.get", params = { frame = "$cap/ids/0" }, path = "/text", changed = "cap_before" }
+expect = { query = "story.get", params = { story = "$doc/stories/1/id" }, path = "/text", changed = "cap_before" }
 
 [[step]]
 expect = { query = "story.marks", params = { story = "$frame/story" }, path = "/points/1/caption", equals = "$cap/ids/0" }

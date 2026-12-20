@@ -82,13 +82,18 @@ expect = { query = "style.list", path = "/paragraph", contains = "A/p" }
 expect = { query = "style.list", path = "/groups/paragraph", contains = "A/E" }
 [[step]]
 expect = { query = "find.find", params = { find = "Alpha", scope = "document", findFormat = { paraStyle = "A/p" } }, length = 1 }
-# Panel selection follows a rename. verify: a click on the group row selects it (the row's `selected` state); the dialog stands for the row menu's Rename Group….
+# Panel selection follows a rename. A click on the group row selects it and toggles it (spec S03: "Collapse and expand
+# "A" by click"; styles.rs group_events toggles on a single click), so "A" starts open and the click closes it. The dialog
+# stands for the row menu's Rename Group….
 [[step]]
 request = { method = "ui.set", params = { panel = "paragraphStyles" } }
 [[step]]
 click_label = { role = "TreeItem", name = "A" }
 [[step]]
 expect = { query = "a11y", find = { role = "TreeItem", name = "A" }, path = "/selected", equals = true }
+[[step]]
+expect = { query = "a11y", find = { role = "TreeItem", name = "A" }, path = "/expanded", equals = false }
+note = "the click collapsed the group"
 [[step]]
 dialog_open = { id = "styleGroupName", fields = { kind = "paragraph", group = "A", parent = "", name = "A" } }
 [[step]]
@@ -100,11 +105,7 @@ expect = { query = "a11y", find = { role = "TreeItem", name = "Z" }, path = "/se
 note = "the selection stays on the renamed row"
 [[step]]
 expect = { query = "a11y", find = { role = "TreeItem", name = "A" }, exists = false }
-# A collapsed group stays collapsed through a second rename.
-[[step]]
-focus_label = { role = "TreeItem", name = "Z" }
-[[step]]
-key = "Enter"
+# A collapsed group stays collapsed through a rename, and again through a second one.
 [[step]]
 expect = { query = "a11y", find = { role = "TreeItem", name = "Z" }, path = "/expanded", equals = false }
 [[step]]

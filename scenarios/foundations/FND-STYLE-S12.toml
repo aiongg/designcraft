@@ -6,16 +6,16 @@ setup = "sty-text"
 
 [[step]]
 cmd = "style.paragraph.create"
-params = { name = "A" }
+params = { name = "Ash" }
 [[step]]
 cmd = "style.paragraph.create"
-params = { name = "B" }
+params = { name = "Birch" }
 [[step]]
 cmd = "style.paragraph.create"
-params = { name = "C" }
+params = { name = "Cedar" }
 [[step]]
 cmd = "style.paragraph.create"
-params = { name = "D" }
+params = { name = "Dogwood" }
 [[step]]
 cmd = "style.character.create"
 params = { name = "Ch" }
@@ -24,76 +24,76 @@ cmd = "text.select"
 params = { story = "$frame/story", anchor = 0, focus = 5 }
 [[step]]
 cmd = "style.paragraph.apply"
-params = { name = "A" }
+params = { name = "Ash" }
 [[step]]
 cmd = "text.select"
 params = { story = "$frame/story", anchor = 6, focus = 10 }
 [[step]]
 cmd = "style.paragraph.apply"
-params = { name = "B" }
+params = { name = "Birch" }
 [[step]]
 cmd = "text.select"
 params = { story = "$frame/story", anchor = 11, focus = 16 }
 [[step]]
 cmd = "style.paragraph.apply"
-params = { name = "C" }
+params = { name = "Cedar" }
 # The dialog for three styles (the panel's Shift-click selection is not scripted).
 [[step]]
-dialog_open = { id = "deleteParagraphStyle", fields = { name = "A", names = ["A", "B", "C"] } }
+dialog_open = { id = "deleteParagraphStyle", fields = { name = "Ash", names = ["Ash", "Birch", "Cedar"] } }
 note = "what open_delete builds for several styles."
 [[step]]
 wait_until = { query = "a11y", find = { name_contains = "Delete 3 paragraph styles?" }, exists = true, frames = 30 }
 [[step]]
-dialog_set = { field = "replaceWith", value = "D" }
+dialog_set = { field = "replaceWith", value = "Dogwood" }
 [[step]]
 dialog_confirm = true
 [[step]]
-expect = { query = "style.list", path = "/paragraph", not_contains = "A" }
-note = "verify: a string-array contains matches an element equal to 'A' (not the substring of other names)."
+expect = { query = "style.list", path = "/paragraph", not_contains = "Ash" }
+note = "a string-array contains matches an element that holds the text as a substring (runner `contains`), so the style names are words no other style name holds: a single letter such as B is inside [Basic Paragraph]."
 [[step]]
-expect = { query = "find.find", params = { find = "Alpha", scope = "document", findFormat = { paraStyle = "D" } }, length = 1 }
+expect = { query = "find.find", params = { find = "Alpha", scope = "document", findFormat = { paraStyle = "Dogwood" } }, length = 1 }
 [[step]]
-expect = { query = "find.find", params = { find = "Gamma", scope = "document", findFormat = { paraStyle = "D" } }, length = 1 }
+expect = { query = "find.find", params = { find = "Gamma", scope = "document", findFormat = { paraStyle = "Dogwood" } }, length = 1 }
 # One Undo restores all three.
 [[step]]
 menu = "Edit › Undo"
 [[step]]
-expect = { query = "style.list", path = "/paragraph", contains = "A" }
+expect = { query = "style.list", path = "/paragraph", contains = "Ash" }
 [[step]]
-expect = { query = "style.list", path = "/paragraph", contains = "B" }
+expect = { query = "style.list", path = "/paragraph", contains = "Birch" }
 [[step]]
-expect = { query = "style.list", path = "/paragraph", contains = "C" }
+expect = { query = "style.list", path = "/paragraph", contains = "Cedar" }
 # A whole call is refused for a built-in or a missing name: nothing changes.
 [[step]]
 snapshot = { name = "before", query = "style.list" }
 [[step]]
 cmd = "style.delete"
-params = { kind = "paragraph", names = ["A", "[Basic Paragraph]"], replaceWith = "D" }
+params = { kind = "paragraph", names = ["Ash", "[Basic Paragraph]"], replaceWith = "Dogwood" }
 expect_error = "built in"
 [[step]]
 cmd = "style.delete"
-params = { kind = "paragraph", names = ["A", "NoSuchStyle"], replaceWith = "D" }
+params = { kind = "paragraph", names = ["Ash", "NoSuchStyle"], replaceWith = "Dogwood" }
 expect_error = "no paragraph style"
 [[step]]
 expect = { query = "style.list", path = "/paragraph", same = "before" }
 # A style named in `names` can't be another's replacement.
 [[step]]
 cmd = "style.delete"
-params = { kind = "paragraph", names = ["A", "B"], replaceWith = "A" }
+params = { kind = "paragraph", names = ["Ash", "Birch"], replaceWith = "Ash" }
 expect_error = "can't be the deleted style"
 note = "the spec says only that naming a deleted style as the replacement is refused; the command's message is `replaceWith` can't be the deleted style, and the refusal covers the whole call"
 [[step]]
 expect = { query = "style.list", path = "/paragraph", same = "before" }
-# Shift-click selects the range A to C in the panel; Delete asks once for all three. verify: the rows' roles, the dialog's text, and that a click on a row selects it.
+# Shift-click selects the range Ash to Cedar in the panel; Delete asks once for all three. verify: the rows' roles, the dialog's text, and that a click on a row selects it.
 [[step]]
 request = { method = "ui.set", params = { panel = "paragraphStyles" } }
 [[step]]
-click_label = { name = "A" }
+click_label = { name = "Ash" }
 [[step]]
-click_label = { name = "C" }
+click_label = { name = "Cedar" }
 shift = true
 [[step]]
-expect = { query = "a11y", find = { name = "B" }, path = "/selected", equals = true }
+expect = { query = "a11y", find = { name = "Birch" }, path = "/selected", equals = true }
 note = "the range holds the row between the two clicks"
 [[step]]
 key = "Delete"
@@ -102,7 +102,7 @@ wait_until = { query = "a11y", find = { name_contains = "Delete 3 paragraph styl
 [[step]]
 dialog_confirm = true
 [[step]]
-expect = { query = "style.list", path = "/paragraph", not_contains = "B" }
+expect = { query = "style.list", path = "/paragraph", not_contains = "Birch" }
 [[step]]
-expect = { query = "a11y", find = { name = "B" }, exists = false }
+expect = { query = "a11y", find = { name = "Birch" }, exists = false }
 note = "the deleted rows are gone from the panel, and with them their selection"

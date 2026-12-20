@@ -10,7 +10,9 @@ params = { askOpenMissing = true }
 save = "ws"
 [[step]]
 note = "the tagged file does not ask"
-request = { method = "app.open", params = { path = "$out/working.designcraft" } }
+menu = "File › Open"
+[[step]]
+native_answer = { path = "$out/working.designcraft" }
 [[step]]
 expect = { query = "ui.inspect", path = "/dialog", exists = false }
 [[step]]
@@ -18,7 +20,9 @@ cmd = "file.close"
 params = {}
 [[step]]
 note = "the untagged file asks for each model"
-request = { method = "app.open", params = { path = "$out/plain.designcraft" } }
+menu = "File › Open"
+[[step]]
+native_answer = { path = "$out/plain.designcraft" }
 [[step]]
 expect = { query = "ui.inspect", path = "/dialog/id", equals = "profileAlert" }
 [[step]]
@@ -43,7 +47,9 @@ cmd = "file.close"
 params = {}
 [[step]]
 note = "Assign the working space for CMYK, a chosen profile for RGB: one undo step"
-request = { method = "app.open", params = { path = "$out/plain.designcraft" } }
+menu = "File › Open"
+[[step]]
+native_answer = { path = "$out/plain.designcraft" }
 [[step]]
 dialog_set = { field = "choice.cmyk", value = "working" }
 [[step]]

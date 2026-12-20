@@ -98,7 +98,12 @@ expect = { query = "a11y", find = { role = "MenuItem", name = "Clipboard Content
 expect = { query = "a11y", find = { role = "MenuItem", name = "Clipboard Contents, Unformatted (^C)" }, exists = true }
 [[step]]
 key = "Escape"
-note = "closes the menu. verify: Escape closes only the menu, not the dialog"
+repeat = 2
+note = "the first Escape closes the Other submenu, the second the picker menu; the dialog stays"
+[[step]]
+expect = { query = "a11y", find = { role = "MenuItem", name = "Other" }, exists = false }
+[[step]]
+expect = { query = "ui.inspect", path = "/dialog/id", equals = "findChange" }
 [[step]]
 click_label = { role = "Button", name = "Insert Special Character for Find" }
 [[step]]

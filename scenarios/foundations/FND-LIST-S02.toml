@@ -53,7 +53,8 @@ expect = { query = "type.selectionAttrs", path = "/paragraphStyle", equals = "Ce
 expect = { query = "ui.inspect", path = "/listSelections/paragraphStyles", equals = ["Cedar"] }
 
 [[step]]
-click_label = "Cedar"
+note = "the row, not the panel header's label of the applied style (also named Cedar now)"
+click_label = { role = "TreeItem", name = "Cedar" }
 count = 2
 
 [[step]]

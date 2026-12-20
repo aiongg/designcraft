@@ -1,11 +1,12 @@
 # FND-LIST-S14 (WSP-078). The unarmed `P` runs the Pen tool shortcut (the Selection tool is active: the Type tool with a text selection takes bare letters) and no row selection changes;
 # the Alt+Cmd press on Caption arms the list (no style is applied, the selection stays); typed
 # letters select Caption, then Title, while the paragraph keeps Lede and the tool stays Selection; Escape
-# removes the caption without an announcement and shortcuts work again. Not scripted: the repeated
-# letter cycle, the one-second pause that restarts the prefix (timing) and 'rows inside closed groups
-# are not matched' (needs a folded group).
-# Status: scriptable. verify: `text` reaches type-ahead as a text event, the caption is an a11y node
-# whose name contains the string, and the announcement is delivered once on arming.
+# removes the caption without an announcement and shortcuts work again. A pause of 1 s between
+# `ca` and `ti` restarts the prefix. Not scripted: the repeated letter cycle and 'rows inside closed
+# groups are not matched' (needs a folded group).
+# Status: scriptable. The letters go as egui text events to the focused list (`type_text`; `text` is
+# ui.text, which types into the story). The caption is the list's Label node (the announcement's
+# live-region Status node has the same text), and the announcement is delivered once on arming.
 id = "FND-LIST-S14"
 title = "Select by name: typing letters selects a row only after arming; Escape stops it"
 features = ["WSP-078"]
@@ -58,19 +59,23 @@ expect = { query = "ui.inspect", path = "/listSelections/paragraphStyles", equal
 expect = { query = "type.selectionAttrs", path = "/paragraphStyle", equals = "Lede" }
 
 [[step]]
-expect = { query = "a11y", find = { name_contains = "Type a name to select it" }, path = "/name", exists = true }
+expect = { query = "a11y", find = { role = "Label", name_contains = "Type a name to select it" }, path = "/name", exists = true }
 
 [[step]]
 expect = { query = "announcements", in_a_row = ["Type a name to select it", "Esc stops."], note = "the runner splits a live region at \". \"" }
 
 [[step]]
-text = "ca"
+type_text = "ca"
 
 [[step]]
 expect = { query = "ui.inspect", path = "/listSelections/paragraphStyles", equals = ["Caption"] }
 
 [[step]]
-text = "ti"
+note = "a pause over a second restarts the prefix (spec); hover_label waits 1 s of app time, without it the letters join to 'cati'"
+hover_label = { role = "TreeItem", name = "Lede" }
+
+[[step]]
+type_text = "ti"
 
 [[step]]
 expect = { query = "ui.inspect", path = "/listSelections/paragraphStyles", equals = ["Title"] }
@@ -91,7 +96,7 @@ key = "Escape"
 expect = { query = "ui.inspect", path = "/listSelections/paragraphStyles", equals = ["Title"] }
 
 [[step]]
-expect = { query = "a11y", find = { name_contains = "Type a name to select it" }, exists = false }
+expect = { query = "a11y", find = { role = "Label", name_contains = "Type a name to select it" }, exists = false }
 
 [[step]]
 expect = { query = "announcements", length = 0 }

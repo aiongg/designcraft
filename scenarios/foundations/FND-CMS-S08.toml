@@ -5,14 +5,16 @@ observed_by = ["ui", "a11y", "document"]
 setup = "cms-files"
 # Not scripted: "the alert shows first when Import Warnings also exist" (needs an import that warns, and a
 # queue of two dialogs), `file.openBytes`, `file.openRecent` and book opens (they pass the same params).
-# verify: app.open runs the window's open path (askProfiles true); the alert's draft keys are choice.<model>.
+# Opens through File › Open and its native Open dialog, as a person does (app.open never asks about profiles); the alert's draft keys are choice.<model>.
 
 [[step]]
 cmd = "color.settings"
 params = { askOpenMismatch = true }
 save = "ws"
 [[step]]
-request = { method = "app.open", params = { path = "$out/press.designcraft" } }
+menu = "File › Open"
+[[step]]
+native_answer = { path = "$out/press.designcraft" }
 [[step]]
 expect = { query = "ui.inspect", path = "/dialog/id", equals = "profileAlert" }
 [[step]]
@@ -54,7 +56,9 @@ cmd = "file.close"
 params = {}
 [[step]]
 note = "Convert for CMYK, Discard for RGB: one color.assignProfiles, one undo step, the document is modified"
-request = { method = "app.open", params = { path = "$out/press.designcraft" } }
+menu = "File › Open"
+[[step]]
+native_answer = { path = "$out/press.designcraft" }
 [[step]]
 dialog_set = { field = "choice.cmyk", value = "convert" }
 [[step]]

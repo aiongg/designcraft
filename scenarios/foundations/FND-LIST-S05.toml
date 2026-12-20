@@ -55,10 +55,11 @@ expect = { query = "document.inspect", path = "/paragraphStyles", contains = "Bi
 screenshot = "after the undo"
 
 [[step]]
-click_label = "Cedar"
+note = "the row, not the panel header's label of the applied style (Cedar after the undo)"
+click_label = { role = "TreeItem", name = "Cedar" }
 
 [[step]]
-click_label = "Cedar"
+click_label = { role = "TreeItem", name = "Cedar" }
 button = "right"
 
 [[step]]

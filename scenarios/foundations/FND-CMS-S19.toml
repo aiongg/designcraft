@@ -25,8 +25,8 @@ params = { intent = "absolute" }
 [[step]]
 screenshot = "the same with Absolute Colorimetric"
 [[step]]
-note = "the proof with Absolute Colorimetric differs from Relative (a probe of the page; if the page render does not follow Proof Colors the step shows no change and the person step decides)"
-expect = { query = "ui.render", params = { page = 0, probe = [200, 72, 100, 100] }, path = "/mean", changed = "relative" }
+note = "Runner limit (owner ruling): ui.render renders the page without the view settings, so its probe never shows Proof Colors or the proof intent. The scripted check `expect = { query = \"ui.render\", params = { page = 0, probe = [200, 72, 100, 100] }, path = \"/mean\", changed = \"relative\" }` comes back when the runner can probe the canvas as displayed; until then a person compares the screenshots."
+person = "Compare the screenshots 'soft proof, Relative Colorimetric' and 'the same with Absolute Colorimetric': the CMYK rectangle's proof with Absolute Colorimetric differs visibly from the Relative one."
 [[step]]
 cmd = "color.settings"
 params = { intent = "relative" }

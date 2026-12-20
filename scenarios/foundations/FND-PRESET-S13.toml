@@ -32,6 +32,9 @@ expect = { query = "ui.inspect", path = "/dialog/fields/kind", equals = "exportJ
 note = "the current preset is selected. verify: the row's selected flag in the a11y tree"
 expect = { query = "a11y", find = { role = "TreeItem", name_contains = "Client", selected = true }, exists = true }
 [[step]]
+note = "opening on the current preset selects its row without keyboard focus; focus it so F2 reaches the list"
+focus_label = { role = "TreeItem", name_contains = "Client" }
+[[step]]
 note = "rename the selected preset in the manager (F2, new name, Enter)"
 key = "F2"
 [[step]]

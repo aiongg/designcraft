@@ -92,7 +92,10 @@ params = { path = "$out/alert.designcraft" }
 cmd = "file.close"
 params = {}
 [[step]]
-request = { method = "app.open", params = { path = "$out/alert.designcraft" } }
+note = "a person's open: app.open is the scripted open and never asks, so the alert needs File › Open and its native file dialog"
+menu = "File › Open"
+[[step]]
+native_answer = { path = "$out/alert.designcraft" }
 [[step]]
 expect = { query = "a11y", find = { role = "RadioGroup", name = "CMYK Profile" }, exists = true }
 [[step]]

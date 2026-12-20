@@ -1,9 +1,9 @@
 # FND-MARK-S03 (spec steps 7, 8). The link source is "beta" (bytes 9..13). The first drag moves the
 # anchor text to the start of paragraph 2; the second press is at the start of the last line, which is
 # where the moved text now starts (the selection after text.release is the moved range). The second
-# drop is the end of paragraph 1. Status: scriptable. The panel's destination column reads "Text anchor
-# “Target” on page N" (or "Missing text anchor: its text was deleted" when broken), added by MARK head
-# 6ad7de1e5: the a11y checks fail on a binary without it.
+# drop is the end of paragraph 1. Status: scriptable. The panel's row for the hyperlink is a button named
+# after it ("Target"); its tooltip and accessible description read "Text anchor “Target” on page N" (or
+# "Missing text anchor: its text was deleted" when broken), added by MARK head 6ad7de1e5.
 id = "FND-MARK-S03"
 title = "A hyperlink to an anchor stays resolved after the anchor's text is dragged twice"
 features = []
@@ -72,12 +72,12 @@ expect = { query = "story.get", params = { story = "$frame/story" }, path = "/te
 [[step]]
 menu = "Window \u203a Interactive \u203a Hyperlinks"
 
-# The destination column names the anchor (interactive.rs dest_text, MARK head 6ad7de1e5), and not as broken.
+# The row's description names the anchor (interactive.rs dest_text via name_button's tooltip), and not as broken.
 [[step]]
-expect = { query = "a11y", find = { name_contains = "Text anchor “Target”" }, path = "/name", exists = true }
+expect = { query = "a11y", find = { role = "Button", name = "Target" }, path = "/description", contains = "Text anchor “Target”" }
 
 [[step]]
-expect = { query = "a11y", find = { name_contains = "Missing text anchor" }, exists = false }
+expect = { query = "a11y", find = { role = "Button", name = "Target" }, path = "/description", not_contains = "Missing text anchor" }
 
 [[step]]
 screenshot = "Hyperlinks panel after the second drag"

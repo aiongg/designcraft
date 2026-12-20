@@ -6,7 +6,7 @@ setup = "book-saved-panel"
 # PR #4635 (amendment 2, issue #4290). The other session is played by writing the book file from this one (`fs = "write"`
 # over bk-guide.dcbook with other content) while the book in memory still holds the bytes it last read. A deleted book
 # file is played with `fs = "remove"`; the `file` reader checks what is on disk after each refusal and save.
-# verify: the confirm dialog is "Replace the Book File?" with Cancel focused.
+# The confirm is a native message box "Replace the Book File?" (Cancel, Replace); "Cancel focused" is a person check.
 differs_live = "two real windows on one file"
 
 # Headless: the file changed on disk.
@@ -29,15 +29,13 @@ expect = { query = "file", params = { path = "$out/bk-guide.dcbook" }, path = "/
 [[step]]
 click_label = { role = "Button", name = "Save Book" }
 [[step]]
-expect = { query = "a11y", find = { name_contains = "Replace the Book File?" }, exists = true }
+expect = { query = "native_dialogs", length = 1 }
 [[step]]
-expect = { query = "a11y", find = { role = "Button", name = "Cancel" }, path = "/focused", equals = true }
+expect = { query = "native_dialogs", path = "/0", contains = { kind = "message", title = "Replace the Book File?" } }
 [[step]]
-screenshot = "Replace the Book File?"
+native_answer = "Cancel"
 [[step]]
-key = "Escape"
-[[step]]
-expect = { query = "a11y", find = { role = "Dialog" }, exists = false }
+expect = { query = "native_dialogs", length = 0 }
 [[step]]
 expect = { query = "book.list", path = "/modified", equals = true }
 [[step]]
@@ -46,7 +44,7 @@ expect = { query = "file", params = { path = "$out/bk-guide.dcbook" }, path = "/
 [[step]]
 click_label = { role = "Button", name = "Save Book" }
 [[step]]
-click_label = { role = "Button", name = "Replace" }
+native_answer = "Replace"
 [[step]]
 expect = { query = "book.list", path = "/modified", equals = false }
 [[step]]

@@ -9,6 +9,10 @@ setup = "ink-preview"
 # verify: the plate button is a Button named "Plate: Gold"; the All Inks row's button is named "All Inks".
 
 [[step]]
+note = "the setup's sheet is still separating (a fast sheet first, then the full one); a plate button belongs to the sheet it was drawn for, so a click across the swap is dropped. Wait for the sheet first."
+wait_until = { query = "ui.inspect", path = "/separations/pending", equals = 0, seconds = 5 }
+
+[[step]]
 click_label = { role = "Button", name = "Plate: Gold" }
 
 [[step]]
