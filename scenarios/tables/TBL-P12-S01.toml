@@ -1,9 +1,10 @@
+# needs: #4622 (the Story Editor table header row; its `expanded` state)
 id = "TBL-P12-S01"
 title = "The Story Editor shows the text before, a table block with a header row and one field per cell, then the text after"
 features = ["TBL-135", "TBL-136"]
 observed_by = ["a11y"]
 setup = "p12-table"
-note = "Order on the screen is read from the nodes' top edges (bounds y). The icon, the triangle and the header's expanded state are not in the accessibility dump; an expanded block is told by its cell fields being there (TBL-P12-S04 reads the state with app.storyEditorTable)."
+note = "Order on the screen is read from the nodes' top edges (bounds y). The header row's `expanded` state tells the block is open; its cell fields being there agrees with it. The icon and the triangle's drawing are in the screenshot."
 
 [[step]]
 key = "Cmd+Y"
@@ -15,6 +16,8 @@ snapshot = { name = "before", query = "a11y", find = { role = "MultilineTextInpu
 expect = { query = "a11y", find = { role = "TreeItem", name = "Table: 3 rows, 3 columns" }, path = "/bounds/1", greater = "before", note = "the header row is below the text before" }
 [[step]]
 expect = { query = "a11y", find = { role = "Group", name = "Table: 3 rows, 3 columns" }, exists = true, note = "the block is a group named like its header" }
+[[step]]
+expect = { query = "a11y", find = { role = "TreeItem", name = "Table: 3 rows, 3 columns" }, path = "/expanded", equals = true, note = "a 9-cell table opens expanded" }
 [[step]]
 snapshot = { name = "header", query = "a11y", find = { role = "TreeItem", name = "Table: 3 rows, 3 columns" } }
 [[step]]
