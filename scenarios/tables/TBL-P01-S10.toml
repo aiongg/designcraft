@@ -3,7 +3,7 @@ title = "Caption: one paragraph after the table, typed text moves above with Pos
 features = ["TBL-063"]
 observed_by = ["document", "ui"]
 setup = "table-2x2-empty"
-note = "The story holds only the table, so the caption is the story's last paragraph (After) or first (Before). The caret goes into the caption with text.select / text.move, not a click. Before Table puts the caption at paragraph index 0."
+note = "text.select offsets 1 and 2 land inside the table and snap to the story start; offset 3 is the start of the caption paragraph (below the table). The story holds only the table, so the caption is the story's last paragraph (After) or first (Before). The caret goes into the caption with text.select / text.move, not a click. Before Table puts the caption at paragraph index 0."
 
 # After Table, 1 paragraph.
 [[step]]
@@ -26,7 +26,7 @@ expect = { query = "table.get", params = { story = "$t/story", table = "$t/table
 # Type the caption.
 [[step]]
 cmd = "text.select"
-params = { story = "$t/story", anchor = 2, focus = 2 }
+params = { story = "$t/story", anchor = 3, focus = 3 }
 [[step]]
 text = "Table caption"
 [[step]]
