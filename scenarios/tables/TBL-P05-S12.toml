@@ -21,8 +21,10 @@ save = "row"
 click_in = { rect = "$row/rowBounds", fx = 0.5, fy = 0.5 }
 [[step]]
 expect = { query = "selection", path = "/cells/range", equals = { r0 = 2, c0 = 1, r1 = 2, c1 = 1 } }
+# The app refuses typed text in a graphic cell and says why.
 [[step]]
 text = "q"
+expect_error = "a graphic cell holds no text"
 [[step]]
 expect = { query = "a11y", find = { name_contains = "graphic cell holds no text" }, exists = true, note = "the status bar's message" }
 [[step]]

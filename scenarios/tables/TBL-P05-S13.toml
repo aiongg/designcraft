@@ -13,6 +13,10 @@ snapshot = { name = "drained", query = "announcements", note = "reads (and so cl
 key = "ArrowRight"
 [[step]]
 expect = { query = "announcements", contains = "Row 2, column 2" }
+# ArrowRight put the caret at the start of "3"; from there Shift+ArrowRight would select that
+# character. At the end of the cell's text it takes in the next cell.
+[[step]]
+key = "End"
 [[step]]
 key = "Shift+ArrowRight"
 [[step]]
