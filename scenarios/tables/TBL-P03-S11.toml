@@ -1,0 +1,40 @@
+id = "TBL-P03-S11"
+title = "Overprint, a row maximum, Clip Contents and graphic clipping survive an IDML save and reopen"
+features = ["TBL-068", "TBL-071", "TBL-082", "TBL-085", "TBL-087"]
+observed_by = ["document", "export"]
+setup = "p03-graphic"
+differs_live = "app-level open of the saved package runs in-process"
+note = "verify: story and table ids are the same after reopening an IDML package. If not, find them again with table.get without params after text.select."
+
+# Non-default options on cell (1, 0), its row, and on the picture cell (4, 1).
+[[step]]
+cmd = "table.setCell"
+params = { story = "$t/story", table = "$t/table", row = 1, col = 0, fillOverprint = true, fill = "C=100 M=0 Y=0 K=0", clipText = true, stroke = { overprint = true, gapOverprint = true, type = "dashed", edges = "all" }, diagonal = { lines = "crossed", overprint = true, inFront = true }, rowOptions = { maxHeight = 40 } }
+[[step]]
+cmd = "table.setCell"
+params = { story = "$t/story", table = "$t/table", row = 4, col = 1, clipGraphic = false, graphicInsets = [2, 3, 4, 5] }
+[[step]]
+cmd = "file.exportIdml"
+params = { path = "$out/p03-s11.idml" }
+save = "idml"
+[[step]]
+cmd = "file.openIdml"
+params = { path = "$out/p03-s11.idml" }
+[[step]]
+expect = { query = "table.getCellOptions", params = { story = "$t/story", table = "$t/table", row = 1, col = 0 }, path = "/clipText", equals = true }
+[[step]]
+expect = { query = "table.getCellOptions", params = { story = "$t/story", table = "$t/table", row = 1, col = 0 }, path = "/fillOverprint", equals = true }
+[[step]]
+expect = { query = "table.getCellOptions", params = { story = "$t/story", table = "$t/table", row = 1, col = 0 }, path = "/maxHeight", equals = 40 }
+[[step]]
+expect = { query = "table.getCellStroke", params = { story = "$t/story", table = "$t/table", row = 1, col = 0, edges = "all" }, path = "/overprint", equals = true }
+[[step]]
+expect = { query = "table.getCellStroke", params = { story = "$t/story", table = "$t/table", row = 1, col = 0, edges = "all" }, path = "/gapOverprint", equals = true }
+[[step]]
+expect = { query = "table.getCellDiagonal", params = { story = "$t/story", table = "$t/table", row = 1, col = 0 }, path = "/overprint", equals = true }
+[[step]]
+expect = { query = "table.getCellOptions", params = { story = "$t/story", table = "$t/table", row = 4, col = 1 }, path = "/clipGraphic", equals = false }
+[[step]]
+expect = { query = "table.getCellOptions", params = { story = "$t/story", table = "$t/table", row = 4, col = 1 }, path = "/graphicInsets", equals = [2, 3, 4, 5] }
+[[step]]
+expect = { query = "table.getCellOptions", params = { story = "$t/story", table = "$t/table", row = 2, col = 2 }, path = "/clipText", equals = false, note = "other cells keep the defaults" }
