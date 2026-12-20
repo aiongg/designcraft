@@ -32,11 +32,11 @@ text = "Table caption"
 [[step]]
 expect = { query = "table.get", params = { story = "$t/story", table = "$t/table", cells = false }, path = "/caption/paragraphs/0/text", equals = "Table caption" }
 
-# Enter at the end of the After caption (3 + 13 characters): that is its outer end, so the new
+# Enter at the end of the After caption (offsets as above: the caption starts at select offset 3, so its end is 17): that is its outer end, so the new
 # paragraph is not part of the caption (spec: Enter at the outermost end of an after caption).
 [[step]]
 cmd = "text.select"
-params = { story = "$t/story", anchor = 16, focus = 16 }
+params = { story = "$t/story", anchor = 17, focus = 17 }
 [[step]]
 snapshot = { name = "before", query = "document.inspect" }
 [[step]]
