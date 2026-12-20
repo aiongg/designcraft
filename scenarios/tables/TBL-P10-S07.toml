@@ -19,8 +19,8 @@ params = { story = "$t/story", table = "$t/table", row = 3, col = 1, fill = "C=1
 expect = { query = "table.get", params = { story = "$t/story", table = "$t/table" }, path = "/options/spaceBefore", equals = 20 }
 # 1. Plain click: both stay, Note stays.
 [[step]]
-click_label = { role = "Button", name = "Data+" }
-note = "the row reads Data+ while the table has its own table option"
+click_label = { role = "Button", name_contains = "Data" }
+note = "the row is found by name_contains: it reads Data+ while the table has its own option (checked by TBL-P10-S07b)"
 [[step]]
 expect = { query = "table.get", params = { story = "$t/story", table = "$t/table" }, path = "/options/spaceBefore", equals = 20 }
 [[step]]
@@ -29,7 +29,7 @@ expect = { query = "table.get", params = { story = "$t/story", table = "$t/table
 expect = { query = "table.get", params = { story = "$t/story", table = "$t/table" }, path = "/cells/7/style", equals = "Note" }
 # 2. Alt-click: both go, Note stays.
 [[step]]
-click_label = { role = "Button", name = "Data+" }
+click_label = { role = "Button", name_contains = "Data" }
 alt = true
 [[step]]
 expect = { query = "table.get", params = { story = "$t/story", table = "$t/table" }, path = "/options/spaceBefore", not_equals = 20 }
@@ -48,7 +48,7 @@ cmd = "table.setCell"
 params = { story = "$t/story", table = "$t/table", row = 3, col = 1, fill = "C=100 M=0 Y=0 K=0" }
 # 3. Alt+Shift-click: both go and Note is replaced by the region style.
 [[step]]
-click_label = { role = "Button", name = "Data+" }
+click_label = { role = "Button", name_contains = "Data" }
 alt = true
 shift = true
 [[step]]
@@ -71,7 +71,7 @@ params = { story = "$t/story", table = "$t/table", spaceBefore = 20 }
 cmd = "table.setCell"
 params = { story = "$t/story", table = "$t/table", row = 3, col = 1, fill = "C=100 M=0 Y=0 K=0" }
 [[step]]
-click_label = { role = "Button", name = "Data+" }
+click_label = { role = "Button", name_contains = "Data" }
 button = "right"
 [[step]]
 click_label = "Apply \"Data\", Clear Cell Styles"
