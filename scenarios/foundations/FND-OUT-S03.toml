@@ -43,7 +43,11 @@ expect_error = "compression"
 cmd = "document.outputSettings"
 params = { kind = "print", settings = { duplex = "flip" } }
 expect_error = "duplex"
-note = "file.print refuses an unknown duplex. A non-number copies is read as 1 by file.print (print.rs `as_u64().unwrap_or(1)`), so it is not a refused value"
+[[step]]
+cmd = "document.outputSettings"
+params = { kind = "print", settings = { copies = "x" } }
+expect_error = "copies"
+note = "a non-number copies is refused, in file.print and when stored (ruling by the Wave 1 lead, 20 Dec)"
 [[step]]
 cmd = "document.outputSettings"
 params = { kind = "pdfExport", settings = "not an object" }
