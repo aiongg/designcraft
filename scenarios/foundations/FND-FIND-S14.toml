@@ -5,7 +5,7 @@ observed_by = ["ui", "a11y", "document"]
 setup = "fd-objs"
 # fd-objs (_setups.FIND.toml). The Find/Change dialog and its Object Format Options dialog are window UI; the commands behind the buttons
 # are covered by S12 and S13. verify: app.findChange opens the dialog, 'Object' is a clickable tab/segment by that name, and the
-# buttons' node names are the labels below. The final report notes a gap: Change Object Format Options has no General category.
+# buttons' node names are the labels below. Change Object Format Options has no General category: find.changeObjects can't apply an object style.
 
 [[step]]
 request = { method = "ui.menu.invoke", params = { command = "app.findChange" } }
@@ -32,4 +32,122 @@ expect = { query = "a11y", find = { role = "RadioGroup", name_contains = "Drop S
 [[step]]
 screenshot = "Find Object Format Options on Drop Shadow"
 [[step]]
-person = "Set Drop Shadow to On and a Stroke weight, press OK: the Find Object Format box shows only the touched settings. Do the same for Change (effect radios read On / Off / Leave). Cancel keeps the earlier criteria, Clear empties the box. Find Next selects the next matching object; Change and Change/Find are enabled only when an object is selected (and a Change Object Format is set); Change All changes every match in one Undo step. The dialog works with the keyboard alone; each three-way control is a radio group named for its category."
+note = "Find: Drop Shadow On and a Stroke weight; OK makes them the Find Object Format, and the box shows only those two"
+click_label = { role = "RadioButton", name = "On" }
+[[step]]
+click_label = { role = "ListItem", name = "Stroke" }
+[[step]]
+focus_label = { role = "SpinButton", name = "Weight:" }
+[[step]]
+type_text = "2"
+[[step]]
+key = "Tab"
+[[step]]
+click_label = { role = "Button", name = "OK" }
+[[step]]
+expect = { query = "a11y", find = { role = "Dialog", name = "Find Object Format Options" }, exists = false }
+[[step]]
+expect = { query = "ui.inspect", path = "/dialog/fields/objFind", length = 2 }
+[[step]]
+expect = { query = "ui.inspect", path = "/dialog/fields/objFind/effectsOn", equals = { dropShadow = true } }
+[[step]]
+expect = { query = "ui.inspect", path = "/dialog/fields/objFind/attrs", equals = { "stroke.weight" = 2 } }
+[[step]]
+expect = { query = "a11y", find = { name_contains = "Drop Shadow: On + Stroke \u203a Weight: 2 pt" }, exists = true }
+note = "the Find Object Format box's summary"
+[[step]]
+note = "Cancel keeps the earlier criteria"
+click_label = { role = "Button", name_contains = "Specify Attributes to Find" }
+[[step]]
+click_label = { role = "ListItem", name = "Drop Shadow" }
+[[step]]
+expect = { query = "a11y", find = { role = "RadioButton", name = "On" }, path = "/checked", equals = true }
+note = "the options open on what is set"
+[[step]]
+click_label = { role = "RadioButton", name = "Off" }
+[[step]]
+click_label = { role = "Button", name = "Cancel" }
+[[step]]
+expect = { query = "ui.inspect", path = "/dialog/fields/objFind/effectsOn/dropShadow", equals = true }
+[[step]]
+note = "Change: the effect radios read On / Off / Leave; Drop Shadow Off becomes the Change Object Format"
+click_label = { role = "Button", name_contains = "Specify Attributes to Change" }
+[[step]]
+click_label = { role = "ListItem", name = "Drop Shadow" }
+[[step]]
+expect = { query = "a11y", find = { role = "RadioGroup", name_contains = "Drop Shadow" }, exists = true }
+[[step]]
+expect = { query = "a11y", find = { role = "RadioButton", name = "Leave" }, path = "/checked", equals = true }
+[[step]]
+expect = { query = "a11y", find = { role = "RadioButton", name = "Ignore" }, exists = false }
+[[step]]
+click_label = { role = "RadioButton", name = "Off" }
+[[step]]
+click_label = { role = "Button", name = "OK" }
+[[step]]
+expect = { query = "ui.inspect", path = "/dialog/fields/objChange", equals = { effectsOn = { dropShadow = false } } }
+[[step]]
+note = "Clear empties the Find box (the first Clear is the Find box's)"
+click_label = { role = "Button", name = "Clear" }
+[[step]]
+expect = { query = "ui.inspect", path = "/dialog/fields/objFind", exists = false }
+[[step]]
+expect = { query = "a11y", find = { name_contains = "Drop Shadow: On" }, exists = false }
+[[step]]
+note = "Find: Drop Shadow On only, matched by o1, o2 and o3"
+click_label = { role = "Button", name_contains = "Specify Attributes to Find" }
+[[step]]
+click_label = { role = "ListItem", name = "Drop Shadow" }
+[[step]]
+click_label = { role = "RadioButton", name = "On" }
+[[step]]
+click_label = { role = "Button", name = "OK" }
+[[step]]
+cmd = "selection.set"
+params = { ids = [] }
+[[step]]
+note = "with nothing selected Change and Change/Find are off; Change All needs only the Change Object Format"
+expect = { query = "a11y", find = { role = "Button", name = "Change" }, path = "/enabled", equals = false }
+[[step]]
+expect = { query = "a11y", find = { role = "Button", name = "Change/Find" }, path = "/enabled", equals = false }
+[[step]]
+expect = { query = "a11y", find = { role = "Button", name = "Change All" }, path = "/enabled", equals = true }
+[[step]]
+click_label = { role = "Button", name = "Find Next" }
+[[step]]
+expect = { query = "document", path = "/selection/items", equals = ["$o1/id"] }
+[[step]]
+expect = { query = "a11y", find = { role = "Button", name = "Change" }, path = "/enabled", equals = true }
+[[step]]
+expect = { query = "a11y", find = { role = "Button", name = "Change/Find" }, path = "/enabled", equals = true }
+[[step]]
+click_label = { role = "Button", name = "Find Next" }
+[[step]]
+expect = { query = "document", path = "/selection/items", equals = ["$o2/id"] }
+note = "the next match"
+[[step]]
+note = "Change All: every match, one Undo step"
+click_label = { role = "Button", name = "Change All" }
+[[step]]
+expect = { query = "find.objects", params = { effectsOn = { dropShadow = true }, select = false }, path = "/ids", length = 0 }
+[[step]]
+cmd = "edit.undo"
+[[step]]
+expect = { query = "find.objects", params = { effectsOn = { dropShadow = true }, select = false }, path = "/ids", length = 3 }
+[[step]]
+note = "keyboard alone: Tab walks the Object page's buttons; Enter on Specify opens the options, whose Tab walk reaches Cancel and OK; Escape closes them"
+focus_label = { role = "Button", name_contains = "Specify Attributes to Find" }
+[[step]]
+expect = { query = "tab_walk", params = { max = 40 }, order = [{ role = "Button", name = "Specify Attributes to Change\u2026" }, { role = "Button", name = "Find Next" }, { role = "Button", name = "Change All" }] }
+[[step]]
+focus_label = { role = "Button", name_contains = "Specify Attributes to Find" }
+[[step]]
+key = "Enter"
+[[step]]
+expect = { query = "a11y", find = { role = "Dialog", name = "Find Object Format Options" }, exists = true }
+[[step]]
+expect = { query = "tab_walk", params = { max = 40 }, order = [{ role = "Button", name = "Cancel" }, { role = "Button", name = "OK" }] }
+[[step]]
+key = "Escape"
+[[step]]
+expect = { query = "a11y", find = { role = "Dialog", name = "Find Object Format Options" }, exists = false }

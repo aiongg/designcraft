@@ -76,5 +76,110 @@ key = "Escape"
 expect = { query = "a11y", find = { role = "Button", name = "Choose Glyph" }, path = "/focused", equals = true }
 [[step]]
 expect = { query = "a11y", find = { role = "Dialog", name = "Choose Glyph" }, exists = false }
+# The three ways to give Find Glyph its glyph, in Source Serif 4 Regular (Load Selected Glyph In Find sets the family and style).
 [[step]]
-person = "On the Glyph tab: a pick from the glyph grid fills the field with the character and its U+XXXX; typing, picking from the grid and entering a Glyph ID each find the same Q. (The Tab order, the popover opening and the focus after Escape are scripted above; the grid's cells are not named in the tree.)"
+cmd = "text.select"
+params = { story = "$f/story", anchor = 0, focus = 1 }
+[[step]]
+request = { method = "ui.menu.invoke", params = { command = "app.loadGlyphInFind" } }
+[[step]]
+expect = { query = "ui.inspect", path = "/dialog/fields/glyph/family", equals = "Source Serif 4" }
+[[step]]
+expect = { query = "ui.inspect", path = "/dialog/fields/glyph/style", equals = "Regular" }
+[[step]]
+note = "typing: Z, then Q; the field shows Q's Unicode value"
+focus_label = { role = "TextInput", name = "Glyph:" }
+[[step]]
+key = "Cmd+A"
+[[step]]
+type_text = "Z"
+[[step]]
+key = "Tab"
+[[step]]
+expect = { query = "ui.inspect", path = "/dialog/fields/glyph/char", equals = "Z" }
+[[step]]
+focus_label = { role = "TextInput", name = "Glyph:" }
+[[step]]
+key = "Cmd+A"
+[[step]]
+type_text = "Q"
+[[step]]
+key = "Tab"
+[[step]]
+expect = { query = "ui.inspect", path = "/dialog/fields/glyph/char", equals = "Q" }
+[[step]]
+expect = { query = "a11y", find = { name = "U+0051" }, exists = true }
+[[step]]
+cmd = "text.select"
+params = { story = "$f/story", anchor = 0, focus = 0 }
+[[step]]
+click_label = { role = "Button", name = "Find Next" }
+[[step]]
+expect = { query = "selection", path = "/text/anchor", equals = 0 }
+[[step]]
+expect = { query = "selection", path = "/text/focus", equals = 1 }
+[[step]]
+note = "a pick from the glyph grid: back to Z, then Q from the grid; the field gets the character and its U+0051"
+focus_label = { role = "TextInput", name = "Glyph:" }
+[[step]]
+key = "Cmd+A"
+[[step]]
+type_text = "Z"
+[[step]]
+key = "Tab"
+[[step]]
+expect = { query = "a11y", find = { name = "U+0051" }, exists = false }
+[[step]]
+click_label = { role = "Button", name = "Choose Glyph" }
+[[step]]
+click_label = { role = "GridCell", name = "Latin Capital Letter Q \u2014 U+0051" }
+[[step]]
+expect = { query = "a11y", find = { role = "Dialog", name = "Choose Glyph" }, exists = false }
+note = "a pick closes the chooser"
+[[step]]
+expect = { query = "ui.inspect", path = "/dialog/fields/glyph/char", equals = "Q" }
+[[step]]
+expect = { query = "a11y", find = { name = "U+0051" }, exists = true }
+[[step]]
+cmd = "text.select"
+params = { story = "$f/story", anchor = 0, focus = 0 }
+[[step]]
+click_label = { role = "Button", name = "Find Next" }
+[[step]]
+expect = { query = "selection", path = "/text/anchor", equals = 0 }
+[[step]]
+expect = { query = "selection", path = "/text/focus", equals = 1 }
+[[step]]
+note = "a Glyph ID: back to Z, ID set to Glyph ID, then 18 (Q in Source Serif 4 Regular's cmap); the Glyph field follows"
+focus_label = { role = "TextInput", name = "Glyph:" }
+[[step]]
+key = "Cmd+A"
+[[step]]
+type_text = "Z"
+[[step]]
+key = "Tab"
+[[step]]
+click_label = { role = "ComboBox", name = "ID:" }
+[[step]]
+click_label = "Glyph ID"
+[[step]]
+focus_label = { role = "TextInput", name = "Glyph ID:" }
+[[step]]
+key = "Cmd+A"
+[[step]]
+type_text = "18"
+[[step]]
+key = "Tab"
+[[step]]
+expect = { query = "ui.inspect", path = "/dialog/fields/glyph/gid", equals = 18 }
+[[step]]
+expect = { query = "ui.inspect", path = "/dialog/fields/glyph/char", equals = "Q" }
+[[step]]
+cmd = "text.select"
+params = { story = "$f/story", anchor = 0, focus = 0 }
+[[step]]
+click_label = { role = "Button", name = "Find Next" }
+[[step]]
+expect = { query = "selection", path = "/text/anchor", equals = 0 }
+[[step]]
+expect = { query = "selection", path = "/text/focus", equals = 1 }

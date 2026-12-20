@@ -3,8 +3,7 @@ title = "Load Selected Glyph In Find opens the Glyph tab with the selected chara
 features = ["TED-176"]
 observed_by = ["ui", "a11y"]
 setup = "fd-glyph"
-# The context-menu entry and the Glyphs panel's menu are window-only; the command behind the first (app.loadGlyphInFind, UI-only) is driven
-# through ui.menu.invoke. verify: the command id, the dialog's id in ui.inspect, and the refusal text for a bad selection.
+# The command behind both context-menu entries is app.loadGlyphInFind (UI-only).
 
 [[step]]
 cmd = "text.select"
@@ -35,5 +34,71 @@ params = { story = "$f/story", anchor = 0, focus = 3 }
 [[step]]
 request = { method = "ui.menu.invoke", params = { command = "app.loadGlyphInFind", params = {} } }
 expect_error = "one character"
+# The context menus. Canvas: a right-click on the first Q with the Type tool (the selection stays as it was).
 [[step]]
-person = "Right-click one selected character in a text frame and choose Load Selected Glyph In Find: Find/Change opens on the Glyph tab. With several characters, or a private-use marker (a page number), selected the entry is disabled. In the Glyphs panel right-click a cell (or press Shift+F10 or the Menu key on a focused cell) and choose Load Glyph In Find: the same, with the panel's family and style."
+key = "Escape"
+note = "closes Find/Change"
+[[step]]
+tool = "type"
+[[step]]
+cmd = "text.select"
+params = { story = "$f/story", anchor = 0, focus = 1 }
+[[step]]
+click = { x = 40, y = 46, space = "canvas" }
+button = "secondary"
+[[step]]
+expect = { query = "a11y", find = { role = "MenuItem", name = "Load Selected Glyph In Find" }, path = "/enabled", equals = true }
+[[step]]
+click_label = { role = "MenuItem", name = "Load Selected Glyph In Find" }
+[[step]]
+expect = { query = "ui.inspect", path = "/dialog/fields/mode", equals = "glyph" }
+[[step]]
+expect = { query = "ui.inspect", path = "/dialog/fields/glyph/char", equals = "Q" }
+[[step]]
+key = "Escape"
+[[step]]
+note = "several characters: the entry is disabled"
+cmd = "text.select"
+params = { story = "$f/story", anchor = 0, focus = 3 }
+[[step]]
+click = { x = 40, y = 46, space = "canvas" }
+button = "secondary"
+[[step]]
+expect = { query = "selection", path = "/text/focus", equals = 3 }
+note = "the right-click kept the selection"
+[[step]]
+expect = { query = "a11y", find = { role = "MenuItem", name = "Load Selected Glyph In Find" }, path = "/enabled", equals = false }
+[[step]]
+key = "Escape"
+[[step]]
+note = "a private-use marker (Current Page Number) selected alone: refused, so the entry is disabled (menus/state.rs uses the same test)"
+cmd = "text.select"
+params = { story = "$f/story", anchor = 5, focus = 5 }
+[[step]]
+request = { method = "ui.menu.invoke", params = { command = "app.insertCurrentPageNumber" } }
+[[step]]
+expect = { query = "story.get", params = { story = "$f/story" }, path = "/text", not_equals = "Q Q Q" }
+[[step]]
+cmd = "text.select"
+params = { story = "$f/story", anchor = 5, focus = 8 }
+[[step]]
+request = { method = "ui.menu.invoke", params = { command = "app.loadGlyphInFind", params = {} } }
+expect_error = "select one character"
+# The Glyphs panel: Shift+F10 on a focused cell opens its menu; Load Glyph In Find fills Find Glyph with the cell's character
+# and the panel's family and style.
+[[step]]
+request = { method = "ui.menu.invoke", params = { command = "window.panel", params = { panel = "glyphs" } } }
+[[step]]
+focus_label = { role = "GridCell", name = "Latin Capital Letter R \u2014 U+0052" }
+[[step]]
+key = "Shift+F10"
+[[step]]
+click_label = { role = "MenuItem", name = "Load Glyph In Find" }
+[[step]]
+expect = { query = "ui.inspect", path = "/dialog/fields/mode", equals = "glyph" }
+[[step]]
+expect = { query = "ui.inspect", path = "/dialog/fields/glyph/char", equals = "R" }
+[[step]]
+expect = { query = "ui.inspect", path = "/dialog/fields/glyph/family", exists = true }
+[[step]]
+expect = { query = "ui.inspect", path = "/dialog/fields/glyph/style", exists = true }

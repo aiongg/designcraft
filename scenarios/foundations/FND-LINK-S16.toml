@@ -15,5 +15,7 @@ cmd = "selection.set"
 params = { ids = ["$g1/id"] }
 
 [[step]]
-person = "Edit > Edit Original, Edit With > Other\u2026 and Reveal on the linked graphic: they open another application and the system's application chooser"
+# item: live
+# steps: 1) Place a JPEG over 48 KiB and select it. 2) Choose Edit › Edit Original, then Edit › Edit With › Other…, then Reveal in File Manager (Properties › Quick Actions). 3) Look at what opens.
+person = "Edit Original opens the file in its application, Edit With › Other… opens the system's application chooser, and Reveal shows the file in the file manager"
 

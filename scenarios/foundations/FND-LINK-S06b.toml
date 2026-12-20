@@ -44,5 +44,7 @@ note = "the preview (at most 1024 px) stays; the UI asks \"big.jpg is missing. U
 [[step]]
 cmd = "edit.undo"
 
-[[step]]
-person = "Not scripted: unlinking a missing graphic that has no preview fails with 'the file is missing and has no preview; relink it first'. The runner's links worker makes the preview as soon as a graphic is placed, so no scripted graphic is ever without one."
+# note: not a person check. Unlinking a missing graphic that has no preview fails with "<name>: the file is missing and has
+# no preview; relink it first" (engine cmd/links/unlink.rs, links.unlink). No scenario or person can reach a graphic without
+# a preview: placing one always makes it, and a saved document keeps it. Covered by reading the code; an engine test that
+# clears the asset's proxy is the place to guard it (none exists yet).
