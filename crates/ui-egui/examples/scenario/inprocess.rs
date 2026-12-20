@@ -28,6 +28,13 @@ struct Clip {
     text: Option<String>,
     own: Option<OwnCopy>,
     log: Vec<String>,
+    /// Another application copied (`ui.clipboard.set`): the system clipboard no longer holds a copy
+    /// made here. Until then it is taken to, as a person's Copy leaves it, because control's own
+    /// Copy never writes the system clipboard but the menu paths of Paste After and Paste Before
+    /// check it.
+    foreign: bool,
+    /// What the emulated system clipboard reports as this app's copy.
+    held: Option<OwnCopy>,
 }
 
 pub struct InProcess {
@@ -42,7 +49,7 @@ pub struct InProcess {
 impl InProcess {
     /// A fresh window with no document open, `width`×`height` points at 2×.
     pub fn new(width: f32, height: f32) -> Self {
-        let clip = Rc::new(RefCell::new(Clip::default()));
+        let clip = Rc::new(RefCell::new(Clip { held: Some(OwnCopy::Text(Arc::new(designcraft_doc::Story::new(designcraft_doc::StoryId(0))))), ..Default::default() }));
         let services = Services {
             write: Some(Box::new(|p: &str, b: &[u8]| std::fs::write(p, b).map_err(|e| e.to_string()))),
             read: Some(Box::new(|p: &str| std::fs::read(p).map_err(|e| e.to_string()))),
@@ -63,7 +70,10 @@ impl InProcess {
             })),
             clipboard_own: Some(Box::new({
                 let clip = clip.clone();
-                move || clip.borrow().own.clone()
+                move || {
+                    let c = clip.borrow();
+                    if c.foreign { None } else { c.own.clone().or_else(|| c.held.clone()) }
+                }
             })),
             ..Default::default()
         };
@@ -173,6 +183,9 @@ impl Driver for InProcess {
             let path = params.get("path").and_then(Value::as_str).ok_or("ui.screenshot needs `path` in-process")?;
             self.screenshot(Path::new(path))?;
             return Ok(json!({"path": path}));
+        }
+        if method == "ui.clipboard.set" {
+            self.clip.borrow_mut().foreign = true;
         }
         let (req, reply) = ControlRequest::new(method, params);
         self.tx.send(req).map_err(|e| e.to_string())?;

@@ -3,7 +3,7 @@ title = "A copy made in another app after copying rows makes Paste After refuse"
 features = ["TBL-043"]
 observed_by = ["document", "a11y"]
 setup = "p02-table"
-differs_live = "another application's copy is played through ui.clipboard.set, not made in a real application"
+differs_live = "another application's copy is played through ui.clipboard.set, and the runner's test clipboard stands in for the system clipboard the menu path reads"
 
 # Copy two whole rows and paste them: this works (9 rows).
 [[step]]
@@ -13,7 +13,7 @@ menu = "Edit › Copy"
 [[step]]
 caret = { story = "$t/story", table = "$t/table", row = 5, col = 0, at = "end" }
 [[step]]
-cmd = "table.pasteAfter"
+menu = "Table › Paste After"
 [[step]]
 expect = { query = "table.get", params = { story = "$t/story", table = "$t/table", cells = false }, path = "/rows", length = 9 }
 note = "the rows were pasted"
@@ -23,10 +23,10 @@ clipboard_set = "foreign text"
 [[step]]
 caret = { story = "$t/story", table = "$t/table", row = 5, col = 0, at = "end" }
 [[step]]
-expect = { query = "engine.commands", contains = { id = "table.pasteAfter", enabled = false }, note = "the stale row copy is gone" }
-[[step]]
-cmd = "table.pasteAfter"
+menu = "Table › Paste After"
 expect_error = "copy whole rows or columns first"
 [[step]]
 expect = { query = "table.get", params = { story = "$t/story", table = "$t/table", cells = false }, path = "/rows", length = 9 }
 note = "nothing was pasted"
+[[step]]
+expect = { query = "engine.commands", contains = { id = "table.pasteAfter", enabled = false }, note = "Paste After is disabled: the row copy is stale" }
