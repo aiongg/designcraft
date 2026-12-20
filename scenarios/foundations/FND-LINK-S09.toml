@@ -10,6 +10,11 @@ params = { path = "$out/art/b.png", x = 72, y = 72, width = 100 }
 save = "g1"
 
 [[step]]
+cmd = "links.unembed"
+params = { asset = "$g1/asset" }
+note = "an auto-embedded graphic (at most 48 KiB) is never missing; linking it to its file makes the missing-link behaviour testable"
+
+[[step]]
 cmd = "file.saveAs"
 params = { path = "$out/s09.designcraft" }
 
@@ -28,6 +33,11 @@ params = { from = "$out/art/c.png", to = "$out/hostile/dir\\b.png" }
 [[step]]
 fs = "remove"
 params = { path = "$out/art/b.png" }
+
+[[step]]
+cmd = "prefs.set"
+params = { findMissingLinks = "off" }
+note = "the search near the document on open would otherwise relink the removed file from the copy in $out/alt"
 
 [[step]]
 cmd = "file.close"

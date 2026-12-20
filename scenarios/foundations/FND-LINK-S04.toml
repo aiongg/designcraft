@@ -11,9 +11,19 @@ params = { path = "$out/art/a.png", x = 40, y = 72, width = 80 }
 save = "a"
 
 [[step]]
+cmd = "links.unembed"
+params = { asset = "$a/asset" }
+note = "an auto-embedded graphic (at most 48 KiB) is never missing; linking it to its file makes the missing-link behaviour testable"
+
+[[step]]
 cmd = "file.place"
 params = { path = "$out/art/b.png", x = 140, y = 72, width = 80 }
 save = "b"
+
+[[step]]
+cmd = "links.unembed"
+params = { asset = "$b/asset" }
+note = "an auto-embedded graphic (at most 48 KiB) is never missing; linking it to its file makes the missing-link behaviour testable"
 
 [[step]]
 cmd = "file.place"
@@ -21,14 +31,29 @@ params = { path = "$out/art/c.png", x = 240, y = 72, width = 80 }
 save = "c"
 
 [[step]]
+cmd = "links.unembed"
+params = { asset = "$c/asset" }
+note = "an auto-embedded graphic (at most 48 KiB) is never missing; linking it to its file makes the missing-link behaviour testable"
+
+[[step]]
 cmd = "file.place"
 params = { path = "$out/art/wide.png", x = 340, y = 72, width = 80 }
 save = "w"
 
 [[step]]
+cmd = "links.unembed"
+params = { asset = "$w/asset" }
+note = "an auto-embedded graphic (at most 48 KiB) is never missing; linking it to its file makes the missing-link behaviour testable"
+
+[[step]]
 cmd = "file.place"
 params = { path = "$out/art/tall.png", x = 440, y = 72, width = 80 }
 save = "t"
+
+[[step]]
+cmd = "links.unembed"
+params = { asset = "$t/asset" }
+note = "an auto-embedded graphic (at most 48 KiB) is never missing; linking it to its file makes the missing-link behaviour testable"
 
 [[step]]
 cmd = "links.searchChosenFolder"
@@ -99,6 +124,11 @@ params = { path = "$out/art/b.png" }
 [[step]]
 fs = "remove"
 params = { path = "$out/art/c.png" }
+
+[[step]]
+cmd = "prefs.set"
+params = { findMissingLinks = "off" }
+note = "the search near the document on open would otherwise relink the removed file from the copy in $out/alt"
 
 [[step]]
 cmd = "file.close"

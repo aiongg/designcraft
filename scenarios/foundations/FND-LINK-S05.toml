@@ -91,7 +91,7 @@ cmd = "links.relinkExtensionDialog"
 params = { asset = "$gx/asset" }
 
 [[step]]
-expect = { query = "a11y", find = { name = "New extension" }, path = "/focused", equals = true }
+expect = { query = "a11y", find = { role = "TextInput", name = "New extension" }, path = "/focused", equals = true }
 
 [[step]]
 expect = { query = "a11y", find = { name = "All graphics with the same extension" }, exists = true }

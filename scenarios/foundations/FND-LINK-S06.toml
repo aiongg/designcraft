@@ -16,13 +16,18 @@ params = { path = "$out/art/big2.jpg", x = 160, y = 72, width = 100 }
 save = "u2"
 
 [[step]]
-cmd = "file.place"
-params = { path = "$out/art/big.jpg", x = 280, y = 72, width = 100 }
+cmd = "transform.move"
+params = { ids = ["$u1/id"], dx = 240, dy = 0, copy = true }
 save = "u3"
+note = "a second placement of u1's graphic (each placement of a linked file reads it again, so placing the file twice makes two graphics)"
 
 [[step]]
-note = "u3 shares u1's asset (verify)"
-expect = { saved = "u3", path = "/asset", equals = "$u1/asset" }
+expect = { query = "links.list", length = 2 }
+note = "three placements, two graphics"
+
+[[step]]
+expect = { query = "links.list", path = "/0/uses", length = 2 }
+note = "verify: row 0 is u1's graphic with both of its placements"
 
 [[step]]
 note = "u2's file changes on disk: the document's own page overwrites it"
@@ -35,7 +40,7 @@ note = "waits for the links worker's check"
 
 [[step]]
 cmd = "links.unlink"
-params = { item = "$u3/id" }
+params = { item = "$u3/ids/0" }
 
 [[step]]
 expect = { query = "links.list", contains = { asset = "$u1/asset", storage = "linked" } }
@@ -78,9 +83,9 @@ cmd = "edit.undo"
 expect = { query = "links.list", contains = { asset = "$u2/asset", status = "modified" } }
 
 [[step]]
-note = "a linked text story: unlink matches Embed"
+note = "a linked text story: unlink matches Embed. No caret: a linked text file fills a whole story, so placing it at an insertion point would not link it"
 cmd = "frame.create"
-params = { rect = [40, 300, 300, 400], content = "text", text = "Linked story text." }
+params = { rect = [40, 300, 300, 400], content = "text", text = "Linked story text.", caret = false }
 save = "ts"
 
 [[step]]

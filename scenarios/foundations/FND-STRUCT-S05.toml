@@ -3,18 +3,23 @@ title = "Move Up, Down, In, Out, New Element and Delete Element reorder and nest
 features = ["ACC-019", "ACC-026"]
 observed_by = ["document", "ui", "a11y", "person"]
 setup = "st-abc"
+# The Structure rows and the move buttons lie below the visible part of the Tags panel, where a click does not reach them (the runner does not scroll a node into view): each is focused and pressed with Enter.
 # Keyboard focus staying on the pressed button needs a focus read; the a11y `focused` field is used (verify).
 
 [[step]]
-click_label = { name_contains = "Bravo" }
+focus_label = { role = "Link", name_contains = "Structure <Story> Bravo" }
+[[step]]
+key = "Enter"
 note = "verify: the row is a Link named \"Structure <Story> Bravo (Object n)\""
 [[step]]
-expect = { query = "a11y", find = { name_contains = "Bravo" }, path = "/selected", equals = true }
+expect = { query = "a11y", find = { role = "Link", name_contains = "Structure <Story> Bravo" }, path = "/selected", equals = true }
 [[step]]
 expect = { query = "a11y", find = { name = "Move In" }, path = "/enabled", equals = false }
 note = "the previous sibling A is a Story element: Move In is disabled"
 [[step]]
-click_label = "Move Up"
+focus_label = "Move Up"
+[[step]]
+key = "Enter"
 [[step]]
 expect = { query = "xml.structure", path = "/tree/0/text", equals = "Bravo" }
 [[step]]
@@ -37,25 +42,33 @@ expect = { saved = "x", path = "/text", contains = "Bravo" }
 cmd = "xml.structure"
 save = "s"
 [[step]]
-click_label = "Move Down"
+focus_label = "Move Down"
+[[step]]
+key = "Enter"
 [[step]]
 expect = { query = "xml.structure", path = "/tree/0/text", equals = "Alpha" }
 [[step]]
 expect = { query = "xml.structure", path = "/tree/1/text", equals = "Bravo" }
 [[step]]
-click_label = "Move Down"
+focus_label = "Move Down"
+[[step]]
+key = "Enter"
 [[step]]
 expect = { query = "xml.structure", path = "/tree/2/text", equals = "Bravo" }
 [[step]]
 expect = { query = "a11y", find = { name = "Move Down" }, path = "/enabled", equals = false }
 note = "disabled at the bottom"
 [[step]]
-click_label = "Move Up"
+focus_label = "Move Up"
+[[step]]
+key = "Enter"
 [[step]]
 expect = { query = "xml.structure", path = "/tree/1/text", equals = "Bravo" }
 # New Element wraps the selected row in an Article, one step deeper.
 [[step]]
-click_label = "New Element"
+focus_label = "New Element"
+[[step]]
+key = "Enter"
 [[step]]
 expect = { query = "xml.structure", path = "/tree/1/kind", equals = "element" }
 [[step]]
@@ -68,22 +81,32 @@ expect = { query = "xml.structure", path = "/tree/2/text", equals = "Bravo" }
 expect = { query = "announcements", contains = "Added element <Article>" }
 # Move In: Charlie moves into the Article (its previous sibling), at its end; then Move Out puts it after the Article.
 [[step]]
-click_label = { name_contains = "Charlie" }
+focus_label = { role = "Link", name_contains = "Structure <Story> Charlie" }
 [[step]]
-click_label = "Move In"
+key = "Enter"
+[[step]]
+focus_label = "Move In"
+[[step]]
+key = "Enter"
 [[step]]
 expect = { query = "xml.structure", path = "/tree/3/depth", equals = 1 }
 [[step]]
 expect = { query = "xml.structure", path = "/tree/3/text", equals = "Charlie" }
 [[step]]
-click_label = "Move Out"
+focus_label = "Move Out"
+[[step]]
+key = "Enter"
 [[step]]
 expect = { query = "xml.structure", path = "/tree/3/depth", equals = 0 }
 # Delete Element on the Article lifts Bravo into its place.
 [[step]]
-click_label = { name_contains = "<Article>" }
+focus_label = { role = "Link", name_contains = "Structure <Article>" }
 [[step]]
-click_label = "Delete Element"
+key = "Enter"
+[[step]]
+focus_label = "Delete Element"
+[[step]]
+key = "Enter"
 [[step]]
 expect = { query = "xml.structure", path = "/tree", length = 3 }
 [[step]]
@@ -105,9 +128,11 @@ params = { tag = "Story", ids = ["$late/id"] }
 [[step]]
 expect = { query = "xml.structure", path = "/tree/4/text", equals = "Top of page" }
 note = "verify: the late frame sits above the page content but lands after the stored order (last row); with the Article restored there are Alpha, Article, Bravo, Charlie, Top of page: index 4"
-# The keyboard: Move Up and Move Down on the Bravo row keep focus on the pressed button and keep the row selected.
+# The keyboard: Move Up and Move Down on the Charlie row (Bravo sits alone inside the restored Article, where both buttons are disabled and a disabled button cannot keep focus) keep focus on the pressed button and keep the row selected.
 [[step]]
-click_label = { name_contains = "Bravo" }
+focus_label = { role = "Link", name_contains = "Structure <Story> Charlie" }
+[[step]]
+key = "Enter"
 [[step]]
 focus_label = "Move Up"
 [[step]]
@@ -116,7 +141,7 @@ key = "Enter"
 expect = { query = "a11y", find = { name = "Move Up" }, path = "/focused", equals = true }
 note = "focus stays on the pressed button"
 [[step]]
-expect = { query = "a11y", find = { name_contains = "Bravo (Object" }, path = "/selected", equals = true }
+expect = { query = "a11y", find = { role = "Link", name_contains = "Structure <Story> Charlie (Object" }, path = "/selected", equals = true }
 note = "the moved row stays selected"
 [[step]]
 focus_label = "Move Down"

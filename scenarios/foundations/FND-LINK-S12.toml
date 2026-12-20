@@ -10,14 +10,29 @@ params = { path = "$out/art/b.png", x = 40, y = 72, width = 100 }
 save = "g0"
 
 [[step]]
+cmd = "links.unembed"
+params = { asset = "$g0/asset" }
+note = "an auto-embedded graphic (at most 48 KiB) is never missing; linking it to its file makes the missing-link behaviour testable"
+
+[[step]]
 cmd = "file.place"
 params = { path = "$out/art/c.png", x = 160, y = 72, width = 100 }
 save = "g1"
 
 [[step]]
+cmd = "links.unembed"
+params = { asset = "$g1/asset" }
+note = "an auto-embedded graphic (at most 48 KiB) is never missing; linking it to its file makes the missing-link behaviour testable"
+
+[[step]]
 cmd = "file.place"
 params = { path = "$out/art/wide.png", x = 280, y = 72, width = 100 }
 save = "g2"
+
+[[step]]
+cmd = "links.unembed"
+params = { asset = "$g2/asset" }
+note = "an auto-embedded graphic (at most 48 KiB) is never missing; linking it to its file makes the missing-link behaviour testable"
 
 [[step]]
 cmd = "file.saveAs"
@@ -28,11 +43,15 @@ fs = "move"
 params = { from = "$out/art", to = "$out/art-moved" }
 
 [[step]]
+cmd = "prefs.set"
+params = { findMissingLinks = "off" }
+note = "the search near the document on open would otherwise relink the removed file from the copy in $out/alt"
+
+[[step]]
 cmd = "file.close"
 
 [[step]]
-cmd = "app.open"
-params = { path = "$out/s12.designcraft" }
+request = { method = "app.open", params = { path = "$out/s12.designcraft" } }
 
 [[step]]
 cmd = "links.findMissingDialog"

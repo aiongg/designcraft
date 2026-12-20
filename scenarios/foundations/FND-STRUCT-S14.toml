@@ -47,6 +47,10 @@ cmd = "frame.create"
 params = { rect = [72, 200, 200, 260], content = "graphic" }
 save = "pic"
 [[step]]
+cmd = "file.place"
+params = { frame = "$pic/id", base64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGPYYqPxHwAE2AIYBVnQbwAAAABJRU5ErkJggg==", name = "pixel.png" }
+note = "an empty graphic frame is not a figure; a placed picture is"
+[[step]]
 cmd = "xml.addUntagged"
 save = "r"
 [[step]]

@@ -49,10 +49,10 @@ params = { style = "Lede", tag = "P" }
 [[step]]
 expect = { query = "xml.tags", path = "/tags", contains = { name = "P" } }
 [[step]]
-snapshot = { name = "tags", query = "xml.tags" }
+expect = { query = "xml.tags", path = "/presets", exists = true, save = "tags" }
 [[step]]
-expect = { query = "xml.tags", path = "/tags/1/color", equals = "$tags/presets/5/color" }
-note = "verify: P is the second document tag (after Story); the preset P is presets/5"
+expect = { query = "xml.tags", path = "/tags", contains = { name = "P", color = "$tags/presets/5/color" } }
+note = "the document tag P has the preset P's colour (presets/5); the document tags are in the order H1, Story, P, so the check does not rely on a position"
 # The XML nests the derived element.
 [[step]]
 cmd = "file.exportXml"

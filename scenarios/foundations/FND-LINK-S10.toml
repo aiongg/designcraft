@@ -1,4 +1,4 @@
-# One modified graphic. Missing graphics (counts, list of 10 then 'and k more', Find Missing Links…, Relink to Folder…, `ask` offering Search Near Document) are in S10b. verify: app.open runs the window's open path with the warning; file.close {discard} closes a modified document; `ui.inspect` has /dialog/id.
+# One modified graphic. Missing graphics (counts, list of 10 then 'and k more', Find Missing Links…, Relink to Folder…, `ask` offering Search Near Document) are in S10b. verify: app.open runs the window's open path with the warning; file.close closes a modified document; `ui.inspect` has /dialog/id.
 id = "FND-LINK-S10"
 title = "Missing or Modified Links opens once on open: counts in words, names listed, focus on Close, Escape closes, the check item stops it"
 features = ["GFX-058"]
@@ -27,8 +27,7 @@ params = { findMissingLinks = "off", checkLinksOnOpen = true }
 cmd = "file.close"
 
 [[step]]
-cmd = "app.open"
-params = { path = "$out/s10.designcraft" }
+request = { method = "app.open", params = { path = "$out/s10.designcraft" } }
 
 [[step]]
 wait_until = { query = "ui.inspect", path = "/dialog/id", equals = "linkWarning", seconds = 10 }
@@ -65,12 +64,15 @@ expect = { query = "links.list", contains = { name = "big.jpg", status = "modifi
 
 [[step]]
 cmd = "file.close"
-params = { discard = true }
+params = {}
 note = "Escape closes; it does not come back"
 
 [[step]]
-cmd = "app.open"
-params = { path = "$out/s10.designcraft" }
+request = { method = "app.open", params = { path = "$out/s10.designcraft" } }
+
+[[step]]
+wait_until = { query = "ui.inspect", path = "/dialog/id", equals = "linkWarning", seconds = 10 }
+note = "the warning opens after the links worker's check, so Escape must wait for it"
 
 [[step]]
 key = "Escape"
@@ -85,11 +87,10 @@ note = "check item off: no dialog on later opens"
 
 [[step]]
 cmd = "file.close"
-params = { discard = true }
+params = {}
 
 [[step]]
-cmd = "app.open"
-params = { path = "$out/s10.designcraft" }
+request = { method = "app.open", params = { path = "$out/s10.designcraft" } }
 
 [[step]]
 expect = { query = "ui.inspect", path = "/dialog", exists = false }

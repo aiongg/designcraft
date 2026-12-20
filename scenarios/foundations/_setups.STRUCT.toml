@@ -101,7 +101,7 @@ params = { rect = [72, 500, 200, 530] }
 save = "off"
 [[st-untagged]]
 cmd = "layer.set"
-params = { layer = "Guides only", printable = false }
+params = { id = "$lay/id", printable = false }
 [[st-untagged]]
 cmd = "frame.create"
 params = { rect = [250, 300, 330, 340] }

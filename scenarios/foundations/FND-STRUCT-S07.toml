@@ -13,7 +13,7 @@ cmd = "xml.newElement"
 params = { tag = "Section", parent = "$art/element" }
 save = "inner"
 [[step]]
-expect = { query = "xml.structure", path = "", save = "before" }
+snapshot = { name = "before", query = "xml.structure" }
 [[step]]
 snapshot = { name = "hist", query = "document.history.states" }
 note = "verify: document.history.states exposes the undo list"

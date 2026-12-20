@@ -23,12 +23,22 @@ params = { path = "$out/proj/links/b.png", x = 72, y = 72, width = 100 }
 save = "g1"
 
 [[step]]
+cmd = "links.unembed"
+params = { asset = "$g1/asset" }
+note = "an auto-embedded graphic (at most 48 KiB) is never missing; linking it to its file makes the missing-link behaviour testable"
+
+[[step]]
 cmd = "file.save"
 params = {}
 
 [[step]]
 fs = "copy"
 params = { from = "$out/proj", to = "$out/proj-copy" }
+
+[[step]]
+fs = "move"
+params = { from = "$out/proj-copy/links", to = "$out/proj-copy/found" }
+note = "the saved link is relative (links/b.png) and would be found directly next to the copy; moving the folder leaves only the search near the document"
 
 [[step]]
 fs = "remove"
@@ -42,8 +52,7 @@ params = { findMissingLinks = "auto" }
 cmd = "file.close"
 
 [[step]]
-cmd = "app.open"
-params = { path = "$out/proj-copy/doc.designcraft" }
+request = { method = "app.open", params = { path = "$out/proj-copy/doc.designcraft" } }
 
 [[step]]
 wait_until = { query = "document.inspect", path = "/dirty", equals = true, seconds = 10 }
@@ -55,6 +64,10 @@ expect = { query = "links.list", path = "/0/status", not_equals = "missing" }
 [[step]]
 expect = { query = "document.inspect", path = "/canUndo", equals = true }
 note = "undo step 'Find Missing Links'"
+
+[[step]]
+fs = "mkdir"
+params = { path = "$out/elsewhere" }
 
 [[step]]
 cmd = "links.findMissing"

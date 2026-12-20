@@ -14,14 +14,29 @@ params = { path = "$out/art/b.png", x = 72, y = 72, width = 100 }
 save = "g1"
 
 [[step]]
+cmd = "links.unembed"
+params = { asset = "$g1/asset" }
+note = "an auto-embedded graphic (at most 48 KiB) is never missing; linking it to its file makes the missing-link behaviour testable"
+
+[[step]]
 cmd = "file.place"
 params = { path = "$out/art/c.png", x = 200, y = 72, width = 100 }
 save = "g2"
 
 [[step]]
+cmd = "links.unembed"
+params = { asset = "$g2/asset" }
+note = "an auto-embedded graphic (at most 48 KiB) is never missing; linking it to its file makes the missing-link behaviour testable"
+
+[[step]]
 cmd = "file.place"
 params = { path = "$out/art/wide.png", x = 330, y = 72, width = 200 }
 save = "g3"
+
+[[step]]
+cmd = "links.unembed"
+params = { asset = "$g3/asset" }
+note = "an auto-embedded graphic (at most 48 KiB) is never missing; linking it to its file makes the missing-link behaviour testable"
 
 [[step]]
 cmd = "file.saveAs"
@@ -32,15 +47,16 @@ fs = "remove"
 params = { path = "$out/art" }
 
 [[step]]
+cmd = "prefs.set"
+params = { findMissingLinks = "off" }
+note = "the search near the document on open would otherwise relink the removed file from the copy in $out/alt"
+
+[[step]]
 cmd = "file.close"
 
 [[step]]
 cmd = "file.open"
 params = { path = "$out/s03.designcraft" }
-
-[[step]]
-cmd = "prefs.set"
-params = { findMissingLinks = "off" }
 
 [[step]]
 cmd = "links.searchChosenFolder"
@@ -77,6 +93,4 @@ expect = { query = "links.summary", path = "/missing", length = 2 }
 note = "without findOthers only the chosen graphic changes"
 
 [[step]]
-expect = { query = "announcements", contains = "other missing links" }
-note = "verify: status line 'Relinked b.png and 2 other missing links' is announced (UI path: menu Relink with the Link Options item on)"
-
+person = "Relink\u2026 (the system file picker) with Link Options \u203a Search for Missing Links in the Chosen Folder on: the status line reads 'Relinked b.png and 2 other missing links'. links.relink does not announce; only the Relink\u2026 route does (find_missing.rs relinked_status), and its file picker can't be scripted."

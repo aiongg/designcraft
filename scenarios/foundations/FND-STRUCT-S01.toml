@@ -33,7 +33,7 @@ expect = { query = "xml.tags", path = "/presets/0/used", equals = false }
 expect = { query = "xml.tags", path = "/presets/12/used", equals = false }
 # Each preset has its own colour.
 [[step]]
-snapshot = { name = "story", query = "xml.tags" }
+expect = { query = "xml.tags", path = "/presets", exists = true, save = "story" }
 [[step]]
 expect = { query = "xml.tags", path = "/presets/1/color", not_equals = "$story/presets/0/color" }
 note = "verify: not_equals accepts an array and a $ reference as the value"

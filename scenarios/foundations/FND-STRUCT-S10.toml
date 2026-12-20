@@ -17,7 +17,7 @@ params = { node = { element = "$art/element" }, name = "lang", value = "en" }
 cmd = "xml.moveElement"
 params = { node = { item = "$a/id" }, parent = "$art/element", index = 1 }
 [[step]]
-expect = { query = "xml.structure", path = "", save = "before" }
+expect = { query = "xml.structure", path = "", exists = true, save = "before" }
 [[step]]
 cmd = "file.saveAs"
 params = { path = "$out/struct-s10.designcraft" }

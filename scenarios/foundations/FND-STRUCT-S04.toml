@@ -8,7 +8,10 @@ setup = "st-untagged"
 # they are on a non-printing layer and would be skipped. If so, alt text is checked on the picture instead (see the last note).
 
 [[step]]
-click_label = "Add Untagged Items"
+focus_label = "Add Untagged Items"
+note = "the button is below the visible part of the Tags panel, where a click does not reach it; Enter on the focused button presses it"
+[[step]]
+key = "Enter"
 [[step]]
 expect = { query = "xml.structure", path = "/elements", contains = { tag = "Story" } }
 [[step]]
@@ -36,8 +39,11 @@ expect = { query = "xml.structure", path = "/elements", not_contains = { id = "$
 expect = { query = "xml.structure", path = "/elements", contains = { id = "$pre/id", tag = "P" } }
 # Page order: the P frame was first in the stored order (implicit before), the new rows follow; the lead story comes before the picture (top, left).
 [[step]]
-expect = { query = "xml.structure", path = "/tree/0/tag", equals = "Story" }
-note = "verify: implicit rows are ordered page, top, left; the new elements append after existing stored structure (none stored before)"
+expect = { query = "xml.structure", path = "/tree/0/tag", equals = "P" }
+note = "the frame tagged before stays first in the stored order; the new elements append after it"
+[[step]]
+expect = { query = "xml.structure", path = "/tree/1/tag", equals = "Story" }
+note = "the lead story comes before the picture (page, top, left)"
 [[step]]
 expect = { query = "xml.tags", path = "/tags", contains = { name = "Story" } }
 [[step]]
@@ -50,7 +56,9 @@ note = "verify: the live-region text reads \"Added 1 story and N figures\" (the 
 snapshot = { name = "before", query = "document.history.states" }
 note = "verify: document.history.states reports the undo list; a no-op leaves it equal"
 [[step]]
-click_label = "Add Untagged Items"
+focus_label = "Add Untagged Items"
+[[step]]
+key = "Enter"
 [[step]]
 expect = { query = "document.history.states", same = "before" }
 [[step]]
