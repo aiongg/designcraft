@@ -14,8 +14,8 @@ expect = { query = "ui.inspect", path = "/dialog/fields/kind", equals = "documen
 note = "verify: the title is the kind's label; the dialog node is named after it"
 expect = { query = "a11y", find = { name = "Document Presets" }, exists = true }
 [[step]]
-note = "verify: row role is ListItem and its name is '<name>, built-in, <summary>'"
-expect = { query = "a11y", find = { role = "ListItem", name_contains = "A4, built-in" }, exists = true }
+note = "verify: row role is TreeItem and its name is '<name>, built-in, <summary>'"
+expect = { query = "a11y", find = { role = "TreeItem", name_contains = "A4, built-in" }, exists = true }
 [[step]]
 note = "with no user presets the list holds only built-ins"
 expect = { query = "preset.list", params = { kind = "document" }, not_contains = { source = "user" } }

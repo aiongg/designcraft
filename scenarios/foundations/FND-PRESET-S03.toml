@@ -68,6 +68,9 @@ note = "UI: F2 starts the inline rename over the row; a refusal shows under the 
 cmd = "app.managePresets"
 params = { kind = "document", select = "Newsletter" }
 [[step]]
+note = "opening with select gives the row no keyboard focus; focus it so F2 reaches it"
+focus_label = { role = "TreeItem", name_contains = "Newsletter, " }
+[[step]]
 key = "F2"
 [[step]]
 text = "flyer 2024"

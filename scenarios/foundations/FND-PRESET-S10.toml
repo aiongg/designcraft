@@ -22,12 +22,14 @@ expect = { query = "preset.list", params = { kind = "testTravelling" }, contains
 note = "lookup without source returns the document entry before the user preset"
 expect = { query = "preset.get", params = { kind = "testTravelling", name = "Spec" }, path = "/source", equals = "document" }
 [[step]]
-note = "one undo step named 'Embed Preset'. verify: the Edit menu shows 'Undo Embed Preset'"
-menu = "Edit › Undo Embed Preset"
+note = "one undo step named 'Embed Preset' (the Edit menu item keeps its fixed label Undo)"
+expect = { query = "document.history", path = "/undo", contains = "Embed Preset" }
+[[step]]
+menu = "Edit › Undo"
 [[step]]
 expect = { query = "preset.list", params = { kind = "testTravelling" }, not_contains = { source = "document" } }
 [[step]]
-menu = "Edit › Redo Embed Preset"
+menu = "Edit › Redo"
 [[step]]
 expect = { query = "preset.list", params = { kind = "testTravelling" }, contains = { name = "Spec", source = "document" } }
 [[step]]
@@ -66,7 +68,9 @@ note = "Remove Embedded Preset is one undo step"
 cmd = "preset.unembed"
 params = { kind = "testTravelling", name = "Spec" }
 [[step]]
-menu = "Edit › Undo Remove Embedded Preset"
+expect = { query = "document.history", path = "/undo", contains = "Remove Embedded Preset" }
+[[step]]
+menu = "Edit › Undo"
 [[step]]
 note = "embedding replaces an entry of the same name"
 cmd = "preset.save"

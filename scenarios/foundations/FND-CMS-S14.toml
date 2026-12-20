@@ -82,7 +82,7 @@ cmd = "file.exportPdf"
 params = { path = "$out/doc1b.pdf" }
 save = "pdf1b"
 [[step]]
-expect = { saved = "pdf1b", path = "/warnings/0", contains = "images have their own rendering intent" }
+expect = { saved = "pdf1b", path = "/warnings/0", contains = "own rendering intent; it is used when colours are converted" }
 [[step]]
 note = "switching back and forth between documents with equal effective settings does not change the look (no cache rebuild is observable; the look is)"
 cmd = "file.activate"

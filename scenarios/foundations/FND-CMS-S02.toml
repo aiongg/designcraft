@@ -8,7 +8,7 @@ setup = "cms-reset"
 
 [[step]]
 cmd = "preset.save"
-params = { kind = "colorSettings", name = "Studio", settings = { cmykPolicy = "preserveNumbers", askOpenMismatch = true } }
+params = { kind = "colorSettings", name = "Studio", settings = { rgb = "sRGB IEC61966-2.1", cmyk = "Coated FOGRA39 (fitted, craft-cms)", intent = "relativeColorimetric", bpc = true, cmykPolicy = "preserveNumbers", askOpenMismatch = true } }
 [[step]]
 expect = { query = "preset.list", params = { kind = "colorSettings" }, save = "pl", path = "/0/source", equals = "builtIn" }
 [[step]]

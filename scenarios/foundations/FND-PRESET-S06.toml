@@ -49,7 +49,7 @@ params = { path = "$out/big.json", text = "{\"format\":\"document\",\"version\":
 [[step]]
 cmd = "preset.import"
 params = { kind = "document", path = "$out/big.json" }
-expect_error = "Document Presets"
+expect_error = "larger than a preset file may be"
 [[step]]
 note = "no preset changed"
 expect = { query = "preset.list", params = { kind = "document" }, same = "before" }

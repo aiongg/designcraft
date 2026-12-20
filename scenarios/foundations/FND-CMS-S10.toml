@@ -45,7 +45,7 @@ expect = { query = "color.documentProfiles", path = "/cmyk", exists = false }
 expect = { query = "color.documentProfiles", path = "/solidIntent", equals = "settings" }
 [[step]]
 note = "the first image keeps its named profile and its intent; the second has no setting of its own. verify: items come back in placement order"
-expect = { query = "document", save = "d" }
+expect = { query = "document", exists = true, save = "d" }
 [[step]]
 expect = { query = "object.imageColorSettings", params = { ids = ["$d/spreads/0/items/0/id"] }, path = "/graphics/0/profile", equals = "Adobe RGB (1998) compatible" }
 [[step]]

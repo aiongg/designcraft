@@ -32,7 +32,7 @@ expect = { query = "preset.get", params = { kind = "document", name = "Newslette
 [[step]]
 expect = { query = "preset.get", params = { kind = "document", name = "A4", source = "builtIn" }, path = "/source", equals = "builtIn" }
 [[step]]
-expect = { query = "preset.get", params = { kind = "document", name = "Missing" }, error = "no Document preset `Missing`" }
+expect = { query = "preset.get", params = { kind = "document", name = "Missing" }, error = "no document preset `Missing`" }
 [[step]]
 note = "the default: a user preset, a built-in, a missing name (refused), null clears"
 cmd = "preset.setDefault"

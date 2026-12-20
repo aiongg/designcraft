@@ -19,7 +19,7 @@ save = "plain"
 cmd = "file.saveAs"
 params = { path = "$out/defaults.designcraft" }
 [[step]]
-expect = { query = "zip_entry", params = { path = "$out/defaults.designcraft" }, save = "entries" }
+expect = { query = "zip_entry", params = { path = "$out/defaults.designcraft" }, exists = true, save = "entries" }
 [[step]]
 expect = { query = "zip_entry", params = { path = "$out/defaults.designcraft", entry = "document.json" }, not_contains = "colorProfiles" }
 [[step]]

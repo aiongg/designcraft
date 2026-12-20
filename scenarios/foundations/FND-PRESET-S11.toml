@@ -56,309 +56,314 @@ expect_error = "exists"
 [[step]]
 expect = { query = "preset.get", params = { kind = "document", name = "Cafe2" }, path = "/settings/width", equals = 140 }
 [[step]]
+note = "an export job needs at least one version: take the built-in job's settings"
+cmd = "preset.get"
+params = { kind = "exportJob", name = "Print + Screen" }
+save = "pj"
+[[step]]
 note = "the per-kind maximum: 100 export presets are saved, the 101st is refused and nothing changes (the document kind's 500 is not run here: it would take 500 steps)"
 cmd = "preset.save"
-params = { kind = "exportJob", name = "Export 001", settings = {} }
+params = { kind = "exportJob", name = "Export 001", settings = "$pj/settings" }
 [[step]]
 cmd = "preset.save"
-params = { kind = "exportJob", name = "Export 002", settings = {} }
+params = { kind = "exportJob", name = "Export 002", settings = "$pj/settings" }
 [[step]]
 cmd = "preset.save"
-params = { kind = "exportJob", name = "Export 003", settings = {} }
+params = { kind = "exportJob", name = "Export 003", settings = "$pj/settings" }
 [[step]]
 cmd = "preset.save"
-params = { kind = "exportJob", name = "Export 004", settings = {} }
+params = { kind = "exportJob", name = "Export 004", settings = "$pj/settings" }
 [[step]]
 cmd = "preset.save"
-params = { kind = "exportJob", name = "Export 005", settings = {} }
+params = { kind = "exportJob", name = "Export 005", settings = "$pj/settings" }
 [[step]]
 cmd = "preset.save"
-params = { kind = "exportJob", name = "Export 006", settings = {} }
+params = { kind = "exportJob", name = "Export 006", settings = "$pj/settings" }
 [[step]]
 cmd = "preset.save"
-params = { kind = "exportJob", name = "Export 007", settings = {} }
+params = { kind = "exportJob", name = "Export 007", settings = "$pj/settings" }
 [[step]]
 cmd = "preset.save"
-params = { kind = "exportJob", name = "Export 008", settings = {} }
+params = { kind = "exportJob", name = "Export 008", settings = "$pj/settings" }
 [[step]]
 cmd = "preset.save"
-params = { kind = "exportJob", name = "Export 009", settings = {} }
+params = { kind = "exportJob", name = "Export 009", settings = "$pj/settings" }
 [[step]]
 cmd = "preset.save"
-params = { kind = "exportJob", name = "Export 010", settings = {} }
+params = { kind = "exportJob", name = "Export 010", settings = "$pj/settings" }
 [[step]]
 cmd = "preset.save"
-params = { kind = "exportJob", name = "Export 011", settings = {} }
+params = { kind = "exportJob", name = "Export 011", settings = "$pj/settings" }
 [[step]]
 cmd = "preset.save"
-params = { kind = "exportJob", name = "Export 012", settings = {} }
+params = { kind = "exportJob", name = "Export 012", settings = "$pj/settings" }
 [[step]]
 cmd = "preset.save"
-params = { kind = "exportJob", name = "Export 013", settings = {} }
+params = { kind = "exportJob", name = "Export 013", settings = "$pj/settings" }
 [[step]]
 cmd = "preset.save"
-params = { kind = "exportJob", name = "Export 014", settings = {} }
+params = { kind = "exportJob", name = "Export 014", settings = "$pj/settings" }
 [[step]]
 cmd = "preset.save"
-params = { kind = "exportJob", name = "Export 015", settings = {} }
+params = { kind = "exportJob", name = "Export 015", settings = "$pj/settings" }
 [[step]]
 cmd = "preset.save"
-params = { kind = "exportJob", name = "Export 016", settings = {} }
+params = { kind = "exportJob", name = "Export 016", settings = "$pj/settings" }
 [[step]]
 cmd = "preset.save"
-params = { kind = "exportJob", name = "Export 017", settings = {} }
+params = { kind = "exportJob", name = "Export 017", settings = "$pj/settings" }
 [[step]]
 cmd = "preset.save"
-params = { kind = "exportJob", name = "Export 018", settings = {} }
+params = { kind = "exportJob", name = "Export 018", settings = "$pj/settings" }
 [[step]]
 cmd = "preset.save"
-params = { kind = "exportJob", name = "Export 019", settings = {} }
+params = { kind = "exportJob", name = "Export 019", settings = "$pj/settings" }
 [[step]]
 cmd = "preset.save"
-params = { kind = "exportJob", name = "Export 020", settings = {} }
+params = { kind = "exportJob", name = "Export 020", settings = "$pj/settings" }
 [[step]]
 cmd = "preset.save"
-params = { kind = "exportJob", name = "Export 021", settings = {} }
+params = { kind = "exportJob", name = "Export 021", settings = "$pj/settings" }
 [[step]]
 cmd = "preset.save"
-params = { kind = "exportJob", name = "Export 022", settings = {} }
+params = { kind = "exportJob", name = "Export 022", settings = "$pj/settings" }
 [[step]]
 cmd = "preset.save"
-params = { kind = "exportJob", name = "Export 023", settings = {} }
+params = { kind = "exportJob", name = "Export 023", settings = "$pj/settings" }
 [[step]]
 cmd = "preset.save"
-params = { kind = "exportJob", name = "Export 024", settings = {} }
+params = { kind = "exportJob", name = "Export 024", settings = "$pj/settings" }
 [[step]]
 cmd = "preset.save"
-params = { kind = "exportJob", name = "Export 025", settings = {} }
+params = { kind = "exportJob", name = "Export 025", settings = "$pj/settings" }
 [[step]]
 cmd = "preset.save"
-params = { kind = "exportJob", name = "Export 026", settings = {} }
+params = { kind = "exportJob", name = "Export 026", settings = "$pj/settings" }
 [[step]]
 cmd = "preset.save"
-params = { kind = "exportJob", name = "Export 027", settings = {} }
+params = { kind = "exportJob", name = "Export 027", settings = "$pj/settings" }
 [[step]]
 cmd = "preset.save"
-params = { kind = "exportJob", name = "Export 028", settings = {} }
+params = { kind = "exportJob", name = "Export 028", settings = "$pj/settings" }
 [[step]]
 cmd = "preset.save"
-params = { kind = "exportJob", name = "Export 029", settings = {} }
+params = { kind = "exportJob", name = "Export 029", settings = "$pj/settings" }
 [[step]]
 cmd = "preset.save"
-params = { kind = "exportJob", name = "Export 030", settings = {} }
+params = { kind = "exportJob", name = "Export 030", settings = "$pj/settings" }
 [[step]]
 cmd = "preset.save"
-params = { kind = "exportJob", name = "Export 031", settings = {} }
+params = { kind = "exportJob", name = "Export 031", settings = "$pj/settings" }
 [[step]]
 cmd = "preset.save"
-params = { kind = "exportJob", name = "Export 032", settings = {} }
+params = { kind = "exportJob", name = "Export 032", settings = "$pj/settings" }
 [[step]]
 cmd = "preset.save"
-params = { kind = "exportJob", name = "Export 033", settings = {} }
+params = { kind = "exportJob", name = "Export 033", settings = "$pj/settings" }
 [[step]]
 cmd = "preset.save"
-params = { kind = "exportJob", name = "Export 034", settings = {} }
+params = { kind = "exportJob", name = "Export 034", settings = "$pj/settings" }
 [[step]]
 cmd = "preset.save"
-params = { kind = "exportJob", name = "Export 035", settings = {} }
+params = { kind = "exportJob", name = "Export 035", settings = "$pj/settings" }
 [[step]]
 cmd = "preset.save"
-params = { kind = "exportJob", name = "Export 036", settings = {} }
+params = { kind = "exportJob", name = "Export 036", settings = "$pj/settings" }
 [[step]]
 cmd = "preset.save"
-params = { kind = "exportJob", name = "Export 037", settings = {} }
+params = { kind = "exportJob", name = "Export 037", settings = "$pj/settings" }
 [[step]]
 cmd = "preset.save"
-params = { kind = "exportJob", name = "Export 038", settings = {} }
+params = { kind = "exportJob", name = "Export 038", settings = "$pj/settings" }
 [[step]]
 cmd = "preset.save"
-params = { kind = "exportJob", name = "Export 039", settings = {} }
+params = { kind = "exportJob", name = "Export 039", settings = "$pj/settings" }
 [[step]]
 cmd = "preset.save"
-params = { kind = "exportJob", name = "Export 040", settings = {} }
+params = { kind = "exportJob", name = "Export 040", settings = "$pj/settings" }
 [[step]]
 cmd = "preset.save"
-params = { kind = "exportJob", name = "Export 041", settings = {} }
+params = { kind = "exportJob", name = "Export 041", settings = "$pj/settings" }
 [[step]]
 cmd = "preset.save"
-params = { kind = "exportJob", name = "Export 042", settings = {} }
+params = { kind = "exportJob", name = "Export 042", settings = "$pj/settings" }
 [[step]]
 cmd = "preset.save"
-params = { kind = "exportJob", name = "Export 043", settings = {} }
+params = { kind = "exportJob", name = "Export 043", settings = "$pj/settings" }
 [[step]]
 cmd = "preset.save"
-params = { kind = "exportJob", name = "Export 044", settings = {} }
+params = { kind = "exportJob", name = "Export 044", settings = "$pj/settings" }
 [[step]]
 cmd = "preset.save"
-params = { kind = "exportJob", name = "Export 045", settings = {} }
+params = { kind = "exportJob", name = "Export 045", settings = "$pj/settings" }
 [[step]]
 cmd = "preset.save"
-params = { kind = "exportJob", name = "Export 046", settings = {} }
+params = { kind = "exportJob", name = "Export 046", settings = "$pj/settings" }
 [[step]]
 cmd = "preset.save"
-params = { kind = "exportJob", name = "Export 047", settings = {} }
+params = { kind = "exportJob", name = "Export 047", settings = "$pj/settings" }
 [[step]]
 cmd = "preset.save"
-params = { kind = "exportJob", name = "Export 048", settings = {} }
+params = { kind = "exportJob", name = "Export 048", settings = "$pj/settings" }
 [[step]]
 cmd = "preset.save"
-params = { kind = "exportJob", name = "Export 049", settings = {} }
+params = { kind = "exportJob", name = "Export 049", settings = "$pj/settings" }
 [[step]]
 cmd = "preset.save"
-params = { kind = "exportJob", name = "Export 050", settings = {} }
+params = { kind = "exportJob", name = "Export 050", settings = "$pj/settings" }
 [[step]]
 cmd = "preset.save"
-params = { kind = "exportJob", name = "Export 051", settings = {} }
+params = { kind = "exportJob", name = "Export 051", settings = "$pj/settings" }
 [[step]]
 cmd = "preset.save"
-params = { kind = "exportJob", name = "Export 052", settings = {} }
+params = { kind = "exportJob", name = "Export 052", settings = "$pj/settings" }
 [[step]]
 cmd = "preset.save"
-params = { kind = "exportJob", name = "Export 053", settings = {} }
+params = { kind = "exportJob", name = "Export 053", settings = "$pj/settings" }
 [[step]]
 cmd = "preset.save"
-params = { kind = "exportJob", name = "Export 054", settings = {} }
+params = { kind = "exportJob", name = "Export 054", settings = "$pj/settings" }
 [[step]]
 cmd = "preset.save"
-params = { kind = "exportJob", name = "Export 055", settings = {} }
+params = { kind = "exportJob", name = "Export 055", settings = "$pj/settings" }
 [[step]]
 cmd = "preset.save"
-params = { kind = "exportJob", name = "Export 056", settings = {} }
+params = { kind = "exportJob", name = "Export 056", settings = "$pj/settings" }
 [[step]]
 cmd = "preset.save"
-params = { kind = "exportJob", name = "Export 057", settings = {} }
+params = { kind = "exportJob", name = "Export 057", settings = "$pj/settings" }
 [[step]]
 cmd = "preset.save"
-params = { kind = "exportJob", name = "Export 058", settings = {} }
+params = { kind = "exportJob", name = "Export 058", settings = "$pj/settings" }
 [[step]]
 cmd = "preset.save"
-params = { kind = "exportJob", name = "Export 059", settings = {} }
+params = { kind = "exportJob", name = "Export 059", settings = "$pj/settings" }
 [[step]]
 cmd = "preset.save"
-params = { kind = "exportJob", name = "Export 060", settings = {} }
+params = { kind = "exportJob", name = "Export 060", settings = "$pj/settings" }
 [[step]]
 cmd = "preset.save"
-params = { kind = "exportJob", name = "Export 061", settings = {} }
+params = { kind = "exportJob", name = "Export 061", settings = "$pj/settings" }
 [[step]]
 cmd = "preset.save"
-params = { kind = "exportJob", name = "Export 062", settings = {} }
+params = { kind = "exportJob", name = "Export 062", settings = "$pj/settings" }
 [[step]]
 cmd = "preset.save"
-params = { kind = "exportJob", name = "Export 063", settings = {} }
+params = { kind = "exportJob", name = "Export 063", settings = "$pj/settings" }
 [[step]]
 cmd = "preset.save"
-params = { kind = "exportJob", name = "Export 064", settings = {} }
+params = { kind = "exportJob", name = "Export 064", settings = "$pj/settings" }
 [[step]]
 cmd = "preset.save"
-params = { kind = "exportJob", name = "Export 065", settings = {} }
+params = { kind = "exportJob", name = "Export 065", settings = "$pj/settings" }
 [[step]]
 cmd = "preset.save"
-params = { kind = "exportJob", name = "Export 066", settings = {} }
+params = { kind = "exportJob", name = "Export 066", settings = "$pj/settings" }
 [[step]]
 cmd = "preset.save"
-params = { kind = "exportJob", name = "Export 067", settings = {} }
+params = { kind = "exportJob", name = "Export 067", settings = "$pj/settings" }
 [[step]]
 cmd = "preset.save"
-params = { kind = "exportJob", name = "Export 068", settings = {} }
+params = { kind = "exportJob", name = "Export 068", settings = "$pj/settings" }
 [[step]]
 cmd = "preset.save"
-params = { kind = "exportJob", name = "Export 069", settings = {} }
+params = { kind = "exportJob", name = "Export 069", settings = "$pj/settings" }
 [[step]]
 cmd = "preset.save"
-params = { kind = "exportJob", name = "Export 070", settings = {} }
+params = { kind = "exportJob", name = "Export 070", settings = "$pj/settings" }
 [[step]]
 cmd = "preset.save"
-params = { kind = "exportJob", name = "Export 071", settings = {} }
+params = { kind = "exportJob", name = "Export 071", settings = "$pj/settings" }
 [[step]]
 cmd = "preset.save"
-params = { kind = "exportJob", name = "Export 072", settings = {} }
+params = { kind = "exportJob", name = "Export 072", settings = "$pj/settings" }
 [[step]]
 cmd = "preset.save"
-params = { kind = "exportJob", name = "Export 073", settings = {} }
+params = { kind = "exportJob", name = "Export 073", settings = "$pj/settings" }
 [[step]]
 cmd = "preset.save"
-params = { kind = "exportJob", name = "Export 074", settings = {} }
+params = { kind = "exportJob", name = "Export 074", settings = "$pj/settings" }
 [[step]]
 cmd = "preset.save"
-params = { kind = "exportJob", name = "Export 075", settings = {} }
+params = { kind = "exportJob", name = "Export 075", settings = "$pj/settings" }
 [[step]]
 cmd = "preset.save"
-params = { kind = "exportJob", name = "Export 076", settings = {} }
+params = { kind = "exportJob", name = "Export 076", settings = "$pj/settings" }
 [[step]]
 cmd = "preset.save"
-params = { kind = "exportJob", name = "Export 077", settings = {} }
+params = { kind = "exportJob", name = "Export 077", settings = "$pj/settings" }
 [[step]]
 cmd = "preset.save"
-params = { kind = "exportJob", name = "Export 078", settings = {} }
+params = { kind = "exportJob", name = "Export 078", settings = "$pj/settings" }
 [[step]]
 cmd = "preset.save"
-params = { kind = "exportJob", name = "Export 079", settings = {} }
+params = { kind = "exportJob", name = "Export 079", settings = "$pj/settings" }
 [[step]]
 cmd = "preset.save"
-params = { kind = "exportJob", name = "Export 080", settings = {} }
+params = { kind = "exportJob", name = "Export 080", settings = "$pj/settings" }
 [[step]]
 cmd = "preset.save"
-params = { kind = "exportJob", name = "Export 081", settings = {} }
+params = { kind = "exportJob", name = "Export 081", settings = "$pj/settings" }
 [[step]]
 cmd = "preset.save"
-params = { kind = "exportJob", name = "Export 082", settings = {} }
+params = { kind = "exportJob", name = "Export 082", settings = "$pj/settings" }
 [[step]]
 cmd = "preset.save"
-params = { kind = "exportJob", name = "Export 083", settings = {} }
+params = { kind = "exportJob", name = "Export 083", settings = "$pj/settings" }
 [[step]]
 cmd = "preset.save"
-params = { kind = "exportJob", name = "Export 084", settings = {} }
+params = { kind = "exportJob", name = "Export 084", settings = "$pj/settings" }
 [[step]]
 cmd = "preset.save"
-params = { kind = "exportJob", name = "Export 085", settings = {} }
+params = { kind = "exportJob", name = "Export 085", settings = "$pj/settings" }
 [[step]]
 cmd = "preset.save"
-params = { kind = "exportJob", name = "Export 086", settings = {} }
+params = { kind = "exportJob", name = "Export 086", settings = "$pj/settings" }
 [[step]]
 cmd = "preset.save"
-params = { kind = "exportJob", name = "Export 087", settings = {} }
+params = { kind = "exportJob", name = "Export 087", settings = "$pj/settings" }
 [[step]]
 cmd = "preset.save"
-params = { kind = "exportJob", name = "Export 088", settings = {} }
+params = { kind = "exportJob", name = "Export 088", settings = "$pj/settings" }
 [[step]]
 cmd = "preset.save"
-params = { kind = "exportJob", name = "Export 089", settings = {} }
+params = { kind = "exportJob", name = "Export 089", settings = "$pj/settings" }
 [[step]]
 cmd = "preset.save"
-params = { kind = "exportJob", name = "Export 090", settings = {} }
+params = { kind = "exportJob", name = "Export 090", settings = "$pj/settings" }
 [[step]]
 cmd = "preset.save"
-params = { kind = "exportJob", name = "Export 091", settings = {} }
+params = { kind = "exportJob", name = "Export 091", settings = "$pj/settings" }
 [[step]]
 cmd = "preset.save"
-params = { kind = "exportJob", name = "Export 092", settings = {} }
+params = { kind = "exportJob", name = "Export 092", settings = "$pj/settings" }
 [[step]]
 cmd = "preset.save"
-params = { kind = "exportJob", name = "Export 093", settings = {} }
+params = { kind = "exportJob", name = "Export 093", settings = "$pj/settings" }
 [[step]]
 cmd = "preset.save"
-params = { kind = "exportJob", name = "Export 094", settings = {} }
+params = { kind = "exportJob", name = "Export 094", settings = "$pj/settings" }
 [[step]]
 cmd = "preset.save"
-params = { kind = "exportJob", name = "Export 095", settings = {} }
+params = { kind = "exportJob", name = "Export 095", settings = "$pj/settings" }
 [[step]]
 cmd = "preset.save"
-params = { kind = "exportJob", name = "Export 096", settings = {} }
+params = { kind = "exportJob", name = "Export 096", settings = "$pj/settings" }
 [[step]]
 cmd = "preset.save"
-params = { kind = "exportJob", name = "Export 097", settings = {} }
+params = { kind = "exportJob", name = "Export 097", settings = "$pj/settings" }
 [[step]]
 cmd = "preset.save"
-params = { kind = "exportJob", name = "Export 098", settings = {} }
+params = { kind = "exportJob", name = "Export 098", settings = "$pj/settings" }
 [[step]]
 cmd = "preset.save"
-params = { kind = "exportJob", name = "Export 099", settings = {} }
+params = { kind = "exportJob", name = "Export 099", settings = "$pj/settings" }
 [[step]]
 cmd = "preset.save"
-params = { kind = "exportJob", name = "Export 100", settings = {} }
+params = { kind = "exportJob", name = "Export 100", settings = "$pj/settings" }
 [[step]]
 cmd = "preset.save"
-params = { kind = "exportJob", name = "Export 101", settings = {} }
+params = { kind = "exportJob", name = "Export 101", settings = "$pj/settings" }
 expect_error = "at most 100"
 [[step]]
 expect = { query = "preset.get", params = { kind = "exportJob", name = "Export 101" }, error = "no " }

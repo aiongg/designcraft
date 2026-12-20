@@ -9,6 +9,9 @@ note = "UI: Delete on a selected user preset opens the confirmation (can't be un
 cmd = "app.managePresets"
 params = { kind = "document", select = "A" }
 [[step]]
+note = "opening with select gives the row no keyboard focus; focus it so Delete reaches it"
+focus_label = { role = "TreeItem", name_contains = "A, " }
+[[step]]
 key = "Delete"
 [[step]]
 expect = { query = "a11y", find = { name_contains = "can't be undone" }, exists = true }
@@ -20,7 +23,7 @@ click_label = { role = "Button", name = "Cancel" }
 expect = { query = "preset.list", params = { kind = "document" }, contains = { name = "A", source = "user" } }
 [[step]]
 note = "focus returns to the list after the confirmation (a row is focused). verify the focused flag"
-expect = { query = "a11y", find = { role = "ListItem", focused = true }, exists = true }
+expect = { query = "a11y", find = { role = "TreeItem", focused = true }, exists = true }
 [[step]]
 note = "a list holding a built-in or a missing name deletes nothing"
 cmd = "preset.delete"
@@ -51,6 +54,8 @@ expect = { query = "preset.list", params = { kind = "document" }, contains = { n
 note = "delete A through the confirmation (the Delete button of the confirmation row), B by command"
 cmd = "app.managePresets"
 params = { kind = "document", select = "A" }
+[[step]]
+focus_label = { role = "TreeItem", name_contains = "A, " }
 [[step]]
 key = "Delete"
 [[step]]

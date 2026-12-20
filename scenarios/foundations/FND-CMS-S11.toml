@@ -59,7 +59,7 @@ cmd = "edit.paste"
 [[step]]
 expect = { query = "document", path = "/spreads/0/items/3/fill", not_equals = "$srccol/swatch" }
 [[step]]
-expect = { query = "document", save = "d1" }
+expect = { query = "document", exists = true, save = "d1" }
 [[step]]
 note = "a second Convert paste lands on the same converted swatch (no duplicate for an equal converted colour)"
 cmd = "edit.paste"
