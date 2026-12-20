@@ -88,7 +88,7 @@ expect = { query = "document.preferences", path = "/grid/subdivisions", equals =
 [[step]]
 expect = { query = "document.preferences", path = "/marginColor", equals = [10, 200, 30] }
 [[step]]
-expect = { query = "document.inspect", path = "/pages/0/width", less = 600, note = "verify: the path of the first page's width; the A4 preset is 595 pt wide, Letter 612" }
+expect = { query = "document.inspect", path = "/settings/pageWidth", less = 600, note = "the A4 preset is 595 pt wide, Letter 612" }
 
 # A sample document and a file made before keep their own settings.
 [[step]]

@@ -1,5 +1,5 @@
 id = "FND-PREFS-S11"
-title = "Search lists matching pages (by name or control label); no match says so; Escape clears the text first, then cancels"
+title = "Search lists matching pages (by name or control label); no match says so; Escape in the search field cancels"
 features = ["WSP-134"]
 observed_by = ["ui", "a11y"]
 setup = "prefs-doc"
@@ -60,16 +60,13 @@ text = "guides"
 key = "ArrowDown"
 [[step]]
 expect = { query = "a11y", find = { role = "ListItem", name = "Guides & Pasteboard" }, path = "/selected", equals = true, note = "Down in the search field drives the page list; the field keeps the key focus (craft-libs preferences/page.rs show_body)" }
-# Escape clears typed text first, then cancels the dialog. The field has the typed text: back to it first.
+# Escape in the search field keeps the typed text and cancels the dialog (craft-libs page.rs: the field is
+# `keeps_on_escape`, text_field.rs: "the same Escape goes on to the enclosing scope").
 [[step]]
 focus_label = { name = "Search settings" }
 [[step]]
 key = "Escape"
 [[step]]
-expect = { query = "a11y", find = { role = "ListItem", name = "General" }, exists = true, note = "the first Escape cleared the text; the dialog is still open" }
-[[step]]
-key = "Escape"
-[[step]]
-expect = { query = "a11y", find = { role = "Dialog" }, exists = false, note = "the second Escape cancelled it" }
+expect = { query = "a11y", find = { role = "Dialog" }, exists = false, note = "one Escape in the search field cancelled the dialog" }
 [[step]]
 person = "Optional: type a page name in another interface language, if one is installed (e.g. Deutsch: 'Raster'), and read that the matching page is listed."

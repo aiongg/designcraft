@@ -56,12 +56,14 @@ dialog_confirm = true
 expect = { query = "document.preferences", path = "/grid/subdivisions", equals = 8 }
 [[step]]
 expect = { query = "prefs.set", path = "/scaleStrokes", equals = false }
-# No reset action on Dictionary, and it hides while a query is typed.
+# Dictionary resets Compose Using (its Reset Section key since the FND-DICT merge, parity/foundations/merge-log.md, the DICT entry); the user words
+# stay. The only page with nothing to reset is AI Agents, listed only with an agents link (step 36, person).
+# Reset Section hides while a query is typed.
 [[step]]
 cmd = "app.preferences"
 params = { section = "dictionary" }
 [[step]]
-expect = { query = "a11y", find = { role = "Button", name = "Reset Section" }, exists = false }
+expect = { query = "a11y", find = { role = "Button", name = "Reset Section" }, exists = true }
 [[step]]
 click_label = { role = "ListItem", name = "Grids" }
 [[step]]
