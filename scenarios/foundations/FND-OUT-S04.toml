@@ -22,7 +22,7 @@ expect = { query = "file.exportPdf", params = { created = 1700000000, marks = { 
 expect = { query = "file.exportPdf", params = { useDocumentSettings = true, created = 1700000000 }, path = "/base64", changed = "nocrop" }
 # null removes a key: the standard takes the command default (a null is read from a query).
 [[step]]
-expect = { query = "document.outputSettings", params = { kind = "print" }, path = "", save = "n" }
+expect = { query = "document.outputSettings", params = { kind = "print" }, path = "/settings", exists = false, save = "n" }
 [[step]]
 snapshot = { name = "nostd", query = "file.exportPdf", params = { useDocumentSettings = true, standard = "$n/settings", created = 1700000000 } }
 note = "a whole-string $ reference to a saved null stays null inside params"

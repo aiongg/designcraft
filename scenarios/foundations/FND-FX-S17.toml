@@ -33,7 +33,7 @@ params = {}
 cmd = "file.openIdml"
 params = { path = "$out/fx17.idml" }
 [[step]]
-expect = { query = "document", save = "doc" }
+expect = { query = "document", save = "doc", path = "/spreads/0/items/0/id", exists = true }
 [[step]]
 note = "the rectangle: Fill Multiply 40 %, Stroke 70 % with a shadow"
 expect = { query = "object.levels", params = { ids = ["$doc/spreads/0/items/0/id"] }, path = "/levels/2/opacity", equals = 0.4 }

@@ -68,14 +68,21 @@ params = { pages = 3, facingPages = false }
 cmd = "frame.create"
 params = { spread = 0, rect = [72, 72, 400, 140], content = "text", text = "Output page one", caret = false }
 [[step]]
+fs = "mkdir"
+params = { path = "$out/u1" }
+[[step]]
+fs = "mkdir"
+params = { path = "$out/u2" }
+[[step]]
+note = "the title comes from the file name, so both copies carry the same name in two folders"
 cmd = "file.saveAs"
-params = { path = "$out/out-s01-unset-a.designcraft" }
+params = { path = "$out/u1/out-s01-unset.designcraft" }
 [[step]]
 cmd = "file.saveACopy"
-params = { path = "$out/out-s01-unset-b.designcraft" }
+params = { path = "$out/u2/out-s01-unset.designcraft" }
 [[step]]
-snapshot = { name = "unset", query = "zip_entry", params = { path = "$out/out-s01-unset-a.designcraft", entry = "document.json" } }
+snapshot = { name = "unset", query = "zip_entry", params = { path = "$out/u1/out-s01-unset.designcraft", entry = "document.json" } }
 [[step]]
-expect = { query = "zip_entry", params = { path = "$out/out-s01-unset-b.designcraft", entry = "document.json" }, same = "unset" }
+expect = { query = "zip_entry", params = { path = "$out/u2/out-s01-unset.designcraft", entry = "document.json" }, same = "unset" }
 [[step]]
-expect = { query = "zip_entry", params = { path = "$out/out-s01-unset-a.designcraft", entry = "document.json" }, not_contains = "pdfExport" }
+expect = { query = "zip_entry", params = { path = "$out/u1/out-s01-unset.designcraft", entry = "document.json" }, not_contains = "pdfExport" }

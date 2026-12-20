@@ -28,8 +28,10 @@ snapshot = { name = "h", query = "document.history" }
 cmd = "edit.pasteInto"
 save = "pasted"
 [[step]]
-note = "the pasted graphic keeps the shadow. verify: the result of edit.pasteInto carries the new child's id in `ids`"
-expect = { query = "object.levels", params = { ids = ["$pasted/ids/0"], content = true }, path = "/levels/3/effects", contains = "dropShadow" }
+note = "the pasted graphic keeps the shadow. verify: edit.pasteInto returns the target frame, so the pasted child is read from the document (the target is item 4 of spread 0, its first child)"
+expect = { query = "document", save = "doc", path = "/spreads/0/items/4/children/0/id", exists = true }
+[[step]]
+expect = { query = "object.levels", params = { ids = ["$doc/spreads/0/items/4/children/0/id"] }, path = "/levels/3/effects", contains = "dropShadow" }
 [[step]]
 note = "neither frame's own levels gain a shadow"
 expect = { query = "object.levels", params = { ids = ["$target/id"] }, path = "/levels/0/effects", length = 0 }
@@ -43,7 +45,7 @@ screenshot = "the pasted graphic inside the target frame: its shadow is clipped 
 note = "Undo of the paste removes it"
 cmd = "edit.undo"
 [[step]]
-expect = { query = "document.history", same = "h" }
+expect = { query = "document.history", path = "/undo", same = "h" }
 [[step]]
 note = "copying the whole frame and pasting in place keeps both the frame's and the graphic's levels"
 cmd = "object.opacity"

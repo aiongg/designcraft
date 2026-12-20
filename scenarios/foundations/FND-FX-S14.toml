@@ -73,7 +73,8 @@ cmd = "file.open"
 params = { path = "$out/fx14.designcraft" }
 [[step]]
 cmd = "selection.set"
-params = { ids = ["$r/id"], note = "verify: ids survive the reopen" }
+params = { ids = ["$r/id"] }
+note = "verify: ids survive the reopen"
 [[step]]
 screenshot = "reopened, rectangle selected"
 [[step]]

@@ -3,7 +3,7 @@ title = "The page box and a range resolve each reference to the same page, +n in
 features = []
 observed_by = ["document", "ui"]
 setup = "out-sections"
-# The page box is the Go to Page dialog (id goToPage, field `page`); the current page is read from document.inspect /currentPage (0-based position).
+# The page box is the Go to Page dialog (id goToPage, field `page`); the current page is read from ui.inspect /currentPage (0-based position).
 # verify: /currentPage is the 0-based absolute page; if it is 1-based the equals values below shift by one.
 
 [[step]]
@@ -13,7 +13,7 @@ dialog_set = { field = "page", value = "SecA:3" }
 [[step]]
 dialog_confirm = true
 [[step]]
-expect = { query = "document.inspect", path = "/currentPage", equals = 6 }
+expect = { query = "ui.inspect", path = "/currentPage", equals = 6 }
 note = "SecA:3 is position 7 (index 6)"
 [[step]]
 snapshot = { name = "seca3", query = "file.exportPdf", params = { pages = "7", created = 1700000000 } }
@@ -27,7 +27,7 @@ dialog_set = { field = "page", value = "+7" }
 [[step]]
 dialog_confirm = true
 [[step]]
-expect = { query = "document.inspect", path = "/currentPage", equals = 6 }
+expect = { query = "ui.inspect", path = "/currentPage", equals = 6 }
 [[step]]
 expect = { query = "file.exportPdf", params = { pageNumbering = "section", pages = "+7", created = 1700000000 }, path = "/base64", same = "seca3" }
 # With the preference on, names do not resolve and numbers are positions.
@@ -48,4 +48,4 @@ dialog_set = { field = "page", value = "3" }
 [[step]]
 dialog_confirm = true
 [[step]]
-expect = { query = "document.inspect", path = "/currentPage", equals = 2 }
+expect = { query = "ui.inspect", path = "/currentPage", equals = 2 }

@@ -59,11 +59,11 @@ params = { opacity = 0.3 }
 [[step]]
 expect = { query = "object.levels", params = { ids = ["$a/id"] }, path = "/levels/3/opacity", equals = 0.3 }
 [[step]]
-expect = { query = "object.levels", params = { ids = ["$b/id"] }, path = "/levels/3/opacity", equals = 0.3, note = "verify: text.thread's result carries the new frame's id as `id`" }
+expect = { query = "object.levels", params = { ids = ["$b/to"] }, path = "/levels/3/opacity", equals = 0.3, note = "verify: text.thread's result carries the new frame's id as `id`" }
 [[step]]
 note = "one Undo per command"
 cmd = "edit.undo"
 [[step]]
-expect = { query = "object.levels", params = { ids = ["$b/id"] }, path = "/levels/3/opacity", equals = 1 }
+expect = { query = "object.levels", params = { ids = ["$b/to"] }, path = "/levels/3/opacity", equals = 1 }
 [[step]]
 expect = { query = "object.levels", params = { ids = ["$a/id"] }, path = "/levels/3/opacity", equals = 0.5 }

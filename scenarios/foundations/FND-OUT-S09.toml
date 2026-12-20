@@ -3,8 +3,8 @@ title = "The Export PDF dialog's preset select fills the same values as the engi
 features = []
 observed_by = ["ui", "export", "a11y"]
 setup = "out-doc"
-# The dialog's draft keys (preset, standard, marksCrop, marksBleed, flatten, colorConversion, destination) are read from `document.inspect` /dialog/fields.
-# verify: dialog_set on `preset` runs apply_pdf_preset (the select's change handler); if it only writes the field, pick the option with click_label instead.
+# The dialog's draft keys (preset, standard, marksCrop, marksBleed, flatten, colorConversion, destination) are read from `ui.inspect` /dialog/fields.
+# dialog_set on `preset` only writes the field; the preset values are applied by the select's change handler, so each preset is picked with click_label on the Preset select and then on its option.
 # The dialog's own export asks for a file name (a native save dialog): the equality of the file with a command export is checked in S07 by the table, not here.
 
 [[step]]
@@ -13,31 +13,42 @@ save = "p"
 [[step]]
 dialog_open = "pdfExport"
 [[step]]
-dialog_set = { field = "preset", value = "PDF/X-4" }
+click_label = { role = "ComboBox", name_contains = "Preset" }
 [[step]]
-expect = { query = "document.inspect", path = "/dialog/fields/standard", equals = "x4" }
+click_label = { name = "PDF/X-4" }
 [[step]]
-expect = { query = "document.inspect", path = "/dialog/fields/marksCrop", equals = "$p/presets/4/settings/marks/crop" }
+expect = { query = "ui.inspect", path = "/dialog/fields/standard", equals = "x4" }
 [[step]]
-dialog_set = { field = "preset", value = "Screen and Email" }
+expect = { query = "ui.inspect", path = "/dialog/fields/marksCrop", equals = "$p/presets/4/settings/marks/crop" }
 [[step]]
-expect = { query = "document.inspect", path = "/dialog/fields/colorConversion", equals = "destination" }
+click_label = { role = "ComboBox", name_contains = "Preset" }
 [[step]]
-expect = { query = "document.inspect", path = "/dialog/fields/destination", contains = "sRGB" }
+click_label = { name = "Screen and Email" }
+[[step]]
+expect = { query = "ui.inspect", path = "/dialog/fields/colorConversion", equals = "destination" }
+[[step]]
+expect = { query = "ui.inspect", path = "/dialog/fields/destination", contains = "sRGB" }
 # A non-Screen preset clears an sRGB destination.
 [[step]]
-dialog_set = { field = "preset", value = "Desktop Printing" }
+click_label = { role = "ComboBox", name_contains = "Preset" }
 [[step]]
-expect = { query = "document.inspect", path = "/dialog/fields/destination", not_contains = "sRGB" }
+click_label = { name = "Desktop Printing" }
 [[step]]
-dialog_set = { field = "preset", value = "PDF/X-1a:2003" }
+expect = { query = "ui.inspect", path = "/dialog/fields/destination", not_contains = "sRGB" }
 [[step]]
-expect = { query = "document.inspect", path = "/dialog/fields/flatten", equals = "high" }
+click_label = { role = "ComboBox", name_contains = "Preset" }
+[[step]]
+click_label = { name = "PDF/X-1a:2003" }
+[[step]]
+expect = { query = "ui.inspect", path = "/dialog/fields/flatten", equals = "high" }
 # Touching a field shows Custom, the last dialog-only entry.
 [[step]]
-dialog_set = { field = "marksCrop", value = false }
+note = "an automation write of a field is outside the dialog's draw, so the edit is made by clicking the control"
+focus_label = { role = "CheckBox", name = "Crop Marks" }
 [[step]]
-expect = { query = "document.inspect", path = "/dialog/fields/preset", equals = "Custom" }
+key = "Space"
+[[step]]
+expect = { query = "ui.inspect", path = "/dialog/fields/preset", equals = "Custom" }
 note = "verify: the select shows Custom once a field differs from the preset (it may be derived from the fields rather than stored in `preset`)"
 [[step]]
 screenshot = "the Export PDF dialog showing Custom"
@@ -49,10 +60,32 @@ dialog_open = "package"
 [[step]]
 screenshot = "the Package dialog's preset select"
 [[step]]
-click_label = { role = "ComboBox", name_contains = "Preset" }
+click_label = { role = "CheckBox", name = "Include PDF (Print)" }
 [[step]]
-expect = { query = "a11y", in_a_row = [{ name = "$p/presets/0/name" }, { name = "$p/presets/1/name" }, { name = "$p/presets/2/name" }, { name = "$p/presets/3/name" }, { name = "$p/presets/4/name" }, { name = "$p/presets/5/name" }, { name = "Custom" }] }
-note = "the select lists the six presets of file.pdfPresets in order, Custom last. verify: the select's name, that its options are nodes once it is open, and `$p/presets/n/name` inside in_a_row"
+click_label = { role = "ComboBox", name_contains = "PDF Preset" }
+[[step]]
+note = "the Package PDF Preset select (enabled once Include PDF (Print) is on) lists the six presets of file.pdfPresets in order; Custom is a dialog-only entry of the Export PDF dialog (`package_dialog.rs` lists `pdf_presets()`). in_a_row cannot be used: each option sits in its own container node, so a node lies between two options (runner limit); the order is checked by each option lying below the one before"
+snapshot = { name = "o0", query = "a11y", find = { role = "ListBoxOption", name = "$p/presets/0/name" } }
+[[step]]
+expect = { query = "a11y", find = { role = "ListBoxOption", name = "$p/presets/1/name" }, path = "/bounds/1", greater = "o0" }
+[[step]]
+snapshot = { name = "o1", query = "a11y", find = { role = "ListBoxOption", name = "$p/presets/1/name" } }
+[[step]]
+expect = { query = "a11y", find = { role = "ListBoxOption", name = "$p/presets/2/name" }, path = "/bounds/1", greater = "o1" }
+[[step]]
+snapshot = { name = "o2", query = "a11y", find = { role = "ListBoxOption", name = "$p/presets/2/name" } }
+[[step]]
+expect = { query = "a11y", find = { role = "ListBoxOption", name = "$p/presets/3/name" }, path = "/bounds/1", greater = "o2" }
+[[step]]
+snapshot = { name = "o3", query = "a11y", find = { role = "ListBoxOption", name = "$p/presets/3/name" } }
+[[step]]
+expect = { query = "a11y", find = { role = "ListBoxOption", name = "$p/presets/4/name" }, path = "/bounds/1", greater = "o3" }
+[[step]]
+snapshot = { name = "o4", query = "a11y", find = { role = "ListBoxOption", name = "$p/presets/4/name" } }
+[[step]]
+expect = { query = "a11y", find = { role = "ListBoxOption", name = "$p/presets/5/name" }, path = "/bounds/1", greater = "o4" }
+[[step]]
+snapshot = { name = "o5", query = "a11y", find = { role = "ListBoxOption", name = "$p/presets/5/name" } }
 [[step]]
 key = "Escape"
 [[step]]

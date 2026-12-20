@@ -36,20 +36,20 @@ expect = { query = "ui.render", params = { page = 0, probe = [110, 110, 80, 80] 
 [[step]]
 expect = { query = "ui.render", params = { page = 0, probe = [70, 120, 4, 40] }, path = "/mean", same = "stroke0" }
 [[step]]
-note = "the Opacity field shows 40 with the Fill row selected (the row click makes Fill the primary level)"
+note = "index = 2 picks the Effects panel field (the Properties panel has another Opacity spin button). The Opacity field shows 40 with the Fill row selected (the row click makes Fill the primary level)"
 click_label = { role = "ListItem", name_contains = "Fill:" }
 [[step]]
-expect = { query = "a11y", find = { name = "Opacity" }, path = "/value", contains = "40", note = "verify: the number field's value text" }
+expect = { query = "a11y", find = { role = "SpinButton", name = "Opacity", index = 2 }, path = "/value", contains = "40", note = "verify: the number field's value text" }
 [[step]]
 click_label = { role = "ListItem", name_contains = "Stroke:" }
 [[step]]
-expect = { query = "a11y", find = { name = "Opacity" }, path = "/value", contains = "100" }
+expect = { query = "a11y", find = { role = "SpinButton", name = "Opacity", index = 2 }, path = "/value", contains = "100" }
 [[step]]
 cmd = "edit.undo"
 [[step]]
 expect = { query = "object.levels", params = { ids = ["$r/id"] }, path = "/levels/2/opacity", equals = 1 }
 [[step]]
-expect = { query = "document.history", same = "h0" }
+expect = { query = "document.history", path = "/undo", same = "h0" }
 [[step]]
 expect = { query = "ui.render", params = { page = 0, probe = [110, 110, 80, 80] }, path = "/mean", same = "fill0" }
 [[step]]
