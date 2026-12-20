@@ -59,8 +59,8 @@ expect = { query = "table.get", params = { story = "$t/story", table = "$t/table
 [[step]]
 caret = { story = "$t/story", table = "$t/table", row = 2, col = 1, at = "end" }
 [[step]]
-key = "Cmd+Alt+Num9"
-note = "verify: key name `Num9`, see S01"
+key = "Cmd+Alt+9"
+note = "egui names the digit key `9`"
 [[step]]
 expect = { query = "ui.inspect", path = "/dialog/id", equals = "insertColumns" }
 [[step]]

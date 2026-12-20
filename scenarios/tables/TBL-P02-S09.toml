@@ -110,5 +110,5 @@ expect = { query = "table.get", params = { story = "$t/story", table = "$t/table
 [[step]]
 expect = { query = "table.get", params = { story = "$t/story", table = "$t/table" }, path = "/cells/21/text", equals = "Total" }
 [[step]]
-expect = { query = "table.get", params = { story = "$t/story", table = "$t/table" }, path = "/cells/3/text", not_equals = "B" }
-note = "the order changed"
+expect = { query = "table.get", params = { story = "$t/story", table = "$t/table" }, path = "/cells/3/text", not_equals = "2" }
+note = "the order changed: the smallest number, first when ascending, is no longer first"

@@ -23,7 +23,8 @@ caret = { story = "$t/story", table = "$t/table", row = 2, col = 0, at = "end" }
 click = { x = 72, y = 147, space = "canvas" }
 note = "as S05"
 [[step]]
-pointer = { events = [ { kind = "down", x = 212, y = 147, space = "canvas" }, { kind = "drag", x = 212, y = 120, space = "canvas" }, { kind = "drag", x = 212, y = 87, space = "canvas", mods = { alt = true } }, { kind = "up", x = 212, y = 87, space = "canvas", mods = { alt = true } } ] }
+drag = { x = 212, y = 147, toX = 212, toY = 87, space = "canvas", modsAt = [{ step = 1, mods = { alt = true } }] }
+note = "a real pointer drag: the announcement is made by the canvas input path, which ui.pointer events skip"
 [[step]]
 expect = { query = "announcements", contains = "Duplicated 1 row" }
 [[step]]

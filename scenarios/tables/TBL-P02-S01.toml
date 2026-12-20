@@ -53,8 +53,8 @@ expect = { query = "document.history", path = "/undo", not_contains = "Insert Ro
 [[step]]
 caret = { story = "$t/story", table = "$t/table", row = 2, col = 0, at = "end" }
 [[step]]
-key = "Cmd+Num9"
-note = "verify: egui's name for the digit 9 key is `Num9`; the checklist says Cmd+9. If this step fails on the key name, the menu path above already passed."
+key = "Cmd+9"
+note = "egui names the digit key `9`"
 [[step]]
 expect = { query = "ui.inspect", path = "/dialog/id", equals = "insertRows" }
 [[step]]
