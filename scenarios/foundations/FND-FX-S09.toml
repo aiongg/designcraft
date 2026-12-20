@@ -4,9 +4,9 @@ features = ["COL-154"]
 observed_by = ["ui", "render", "document"]
 setup = "fx-rect"
 # Amendment 2 (and the final report): the dialog opens on double-click or Enter of the row, not a single click on the
-# badge. Not scripted: switching the dialog's level select to Fill, typing Multiply 40 % and an Inner Glow, OK as one
-# `object.effects` call and its summary line "FILL: Multiply 40%; Inner Glow" need the dialog's pickers (a11y names
-# unconfirmed) -> person step. The same call's result is the engine form in S20.
+# badge. The level switch goes through the dialog's "Settings for:" combo box (ui.dialog.set on `level` would skip the
+# switch's bookkeeping); Mode and Opacity of the shown level are the dialog's `blend` and `opacity` fields.
+# The default drop shadow is 7 pt at 120 degrees (3.5 pt right, 6 pt down), size 5.
 
 [[step]]
 cmd = "window.panel"
@@ -40,4 +40,56 @@ dialog_cancel = true
 [[step]]
 expect = { query = "document.history", same = "h1", note = "Cancel changes nothing" }
 [[step]]
-person = "Check the render: the shadow follows the stroke's ring, not the fill. Set the Fill level to 0 % (Opacity on the Fill row): the object's own shadow is not cast. Then in the dialog switch Settings For to Fill, Multiply 40 % plus an Inner Glow, OK: one Undo reverts both levels."
+note = "the shadow follows the stroke's ring: with the Fill level at 0 % the ring's shadow shows right of the frame while the middle stays bare paper (an object shadow would fill it)"
+cmd = "object.opacity"
+params = { opacity = 0, level = "fill", ids = ["$r/id"] }
+[[step]]
+snapshot = { name = "paper", query = "ui.render", params = { page = 0, probe = [400, 600, 40, 40] } }
+[[step]]
+expect = { query = "ui.render", params = { page = 0, probe = [130, 110, 80, 80] }, path = "/mean", same = "paper" }
+[[step]]
+expect = { query = "ui.render", params = { page = 0, probe = [276, 90, 4, 120] }, path = "/coverage", greater = "paper" }
+[[step]]
+screenshot = "Fill level at 0 %: only the stroke ring and its shadow"
+[[step]]
+cmd = "edit.undo"
+[[step]]
+note = "one dialog session edits two levels: Inner Shadow on Stroke, then Settings for: Fill, Multiply 40 % and Inner Glow; OK"
+snapshot = { name = "lv0", query = "object.levels", params = { ids = ["$r/id"] } }
+[[step]]
+snapshot = { name = "h2", query = "document.history" }
+[[step]]
+click_label = { role = "ListItem", name_contains = "Stroke:" }
+count = 2
+[[step]]
+click_label = { role = "CheckBox", name = "Inner Shadow" }
+[[step]]
+click_label = { role = "ComboBox", name = "Settings for:" }
+[[step]]
+click_label = { role = "ListBoxOption", name = "Fill" }
+[[step]]
+expect = { query = "ui.inspect", path = "/dialog/fields/level", equals = "fill" }
+[[step]]
+dialog_set = { field = "blend", value = "Multiply" }
+[[step]]
+dialog_set = { field = "opacity", value = 0.4 }
+[[step]]
+click_label = { role = "CheckBox", name = "Inner Glow" }
+[[step]]
+expect = { query = "a11y", find = { role = "Label", name_contains = "FILL: Multiply 40%; Inner Glow" }, exists = true }
+[[step]]
+dialog_confirm = true
+[[step]]
+expect = { query = "object.levels", params = { ids = ["$r/id"] }, path = "/levels/1/effects", contains = "innerShadow" }
+[[step]]
+expect = { query = "object.levels", params = { ids = ["$r/id"] }, path = "/levels/2/blend", equals = "Multiply" }
+[[step]]
+expect = { query = "object.levels", params = { ids = ["$r/id"] }, path = "/levels/2/opacity", equals = 0.4 }
+[[step]]
+expect = { query = "object.levels", params = { ids = ["$r/id"] }, path = "/levels/2/effects", contains = "innerGlow" }
+[[step]]
+cmd = "edit.undo"
+[[step]]
+expect = { query = "object.levels", params = { ids = ["$r/id"] }, same = "lv0" }
+[[step]]
+expect = { query = "document.history", path = "/undo", same = "h2" }

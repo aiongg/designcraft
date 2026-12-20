@@ -3,11 +3,16 @@ title = "PDF and other exports of levels"
 features = ["COL-143", "COL-154"]
 observed_by = ["export", "render"]
 setup = "fx-all"
-# needs: #4690 (file.inspectPdf) and #4691. Not scriptable: the `/ca`, `/CA` and `/BM` entries of the transparency groups
-# (file.inspectPdf reads paths, overprint and clips, not the graphics-state parameters), the PDF/X flattening, PPTX
-# rasterising (no zip_entry on a .pptx slide is specified for it) and "byte-comparable exports of default documents"
-# (no file read/compare step). What is scripted: the exports succeed, the PDF page holds a path where the 40 % fill is,
-# and the PNG shows the page through the fill.
+# The exported files are read back by placing each into a new document at page size and probing it (ui.render):
+# the PNG, the PDF and the PDF/X-1a file, each through the app's own importer. In each, the 40 % fill is lighter than
+# the solid stroke and darker than the bare page, and the stroke's shadow shows right of the frame (x 276..280, past
+# the stroke's outer edge at 275); the PDF's and the PNG's fill match. Not scriptable: the `/ca`, `/CA` and `/BM`
+# entries of the transparency groups (file.inspectPdf reads paths, overprint and clips, not graphics-state
+# parameters; the rectangle sits in a transparency group it doesn't list), PPTX rasterising and byte-comparable
+# exports of default documents.
+# note: "PDF/X-1a has no live transparency" is a file-structure check, covered by the tests
+# x1a_export_flattens_transparency_into_inks (crates/pdf/src/x1a_tests.rs) and x1a_export_flattens_in_inks
+# (crates/engine/src/cmd/export/text_tests.rs); here the flattened file is checked to keep the look.
 
 [[step]]
 cmd = "object.opacity"
@@ -20,6 +25,10 @@ cmd = "object.opacity"
 params = { opacity = 0.5, level = "text", ids = ["$t/id"] }
 [[step]]
 snapshot = { name = "fill_png", query = "ui.render", params = { page = 0, probe = [110, 110, 80, 80] } }
+[[step]]
+snapshot = { name = "stroke0", query = "ui.render", params = { page = 0, probe = [70, 120, 4, 40] } }
+[[step]]
+snapshot = { name = "paper", query = "ui.render", params = { page = 0, probe = [400, 600, 40, 40] } }
 [[step]]
 cmd = "file.exportPdf"
 params = { path = "$out/fx18.pdf" }
@@ -34,6 +43,72 @@ params = { path = "$out/fx18.pptx" }
 [[step]]
 expect = { query = "zip_entry", params = { path = "$out/fx18.pptx" }, contains = "ppt/slides/slide1.xml" }
 [[step]]
+cmd = "file.exportPdf"
+params = { path = "$out/fx18-x1a.pdf", standard = "x1a" }
+[[step]]
 screenshot = "the document as exported"
 [[step]]
-person = "Open $out/fx18.pdf and fx18.png: the 40 % fill shows the page through it in both and the two match; the stroke's shadow is present. PDF/X-1a export flattens the object (no live transparency)."
+cmd = "file.new"
+[[step]]
+cmd = "frame.create"
+params = { rect = [0, 0, 612, 792] }
+save = "pdfpage"
+[[step]]
+cmd = "file.place"
+params = { frame = "$pdfpage/id", path = "$out/fx18.pdf" }
+[[step]]
+cmd = "object.fit"
+params = { mode = "fitContentToFrame", ids = ["$pdfpage/id"] }
+[[step]]
+screenshot = "fx18.pdf placed at page size"
+[[step]]
+expect = { query = "ui.render", params = { page = 0, probe = [110, 110, 80, 80] }, path = "/mean/0", greater = "stroke0" }
+[[step]]
+expect = { query = "ui.render", params = { page = 0, probe = [110, 110, 80, 80] }, path = "/mean/0", less = "paper" }
+[[step]]
+expect = { query = "ui.render", params = { page = 0, probe = [276, 90, 4, 120] }, path = "/coverage", greater = "paper" }
+[[step]]
+note = "the PDF's fill matches the page render the PNG export uses"
+expect = { query = "ui.render", params = { page = 0, probe = [110, 110, 80, 80] }, path = "/mean", same = "fill_png" }
+[[step]]
+cmd = "file.new"
+[[step]]
+cmd = "frame.create"
+params = { rect = [0, 0, 612, 792] }
+save = "pngpage"
+[[step]]
+cmd = "file.place"
+params = { frame = "$pngpage/id", path = "$out/fx18.png" }
+[[step]]
+cmd = "object.fit"
+params = { mode = "fitContentToFrame", ids = ["$pngpage/id"] }
+[[step]]
+screenshot = "fx18.png placed at page size"
+[[step]]
+expect = { query = "ui.render", params = { page = 0, probe = [110, 110, 80, 80] }, path = "/mean/0", greater = "stroke0" }
+[[step]]
+expect = { query = "ui.render", params = { page = 0, probe = [110, 110, 80, 80] }, path = "/mean/0", less = "paper" }
+[[step]]
+expect = { query = "ui.render", params = { page = 0, probe = [276, 90, 4, 120] }, path = "/coverage", greater = "paper" }
+[[step]]
+expect = { query = "ui.render", params = { page = 0, probe = [110, 110, 80, 80] }, path = "/mean", same = "fill_png" }
+[[step]]
+cmd = "file.new"
+[[step]]
+cmd = "frame.create"
+params = { rect = [0, 0, 612, 792] }
+save = "x1apage"
+[[step]]
+cmd = "file.place"
+params = { frame = "$x1apage/id", path = "$out/fx18-x1a.pdf" }
+[[step]]
+cmd = "object.fit"
+params = { mode = "fitContentToFrame", ids = ["$x1apage/id"] }
+[[step]]
+screenshot = "fx18-x1a.pdf (flattened) placed at page size"
+[[step]]
+expect = { query = "ui.render", params = { page = 0, probe = [110, 110, 80, 80] }, path = "/mean/0", greater = "stroke0" }
+[[step]]
+expect = { query = "ui.render", params = { page = 0, probe = [110, 110, 80, 80] }, path = "/mean/0", less = "paper" }
+[[step]]
+expect = { query = "ui.render", params = { page = 0, probe = [276, 90, 4, 120] }, path = "/coverage", greater = "paper" }

@@ -64,4 +64,8 @@ key = "Tab"
 [[step]]
 expect = { query = "a11y", find = { focused = true }, path = "/name", equals = "Drop Shadow", note = "verify" }
 [[step]]
-person = "Contrast: the row text reads at 4.5:1 or better and the controls at 3:1 in the light and the dark theme; the open and closed focus rings are visible."
+screenshot = "the Effects panel with keyboard focus on the Drop Shadow check box"
+# item: live
+# steps: 1) Select an object, open Window › Effects and Tab into the level list; then open Edit › Color Settings, Edit › Assign Profiles, Object › Image Color Settings, a file with a missing profile (its alert) and Preferences › Dictionary. 2) In each, look at text (4.5:1), controls (3:1), the focus ring on the focused control, and states (icon plus word, never colour alone). 3) Switch Preferences › Color Theme to the other light/dark theme and look again.
+[[step]]
+person = "In light and dark themes: text reads at 4.5:1, controls at 3:1, every focused control shows a focus ring, and no state is shown by colour alone (Effects level list, the colour-management dialogs and alert, the Dictionary rows)."

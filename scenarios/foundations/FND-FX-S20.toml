@@ -48,4 +48,23 @@ params = { opacity = 0.4, level = "fill", ids = ["$r/id"] }
 cmd = "file.exportPng"
 params = { path = "$out/fx20.png" }
 [[step]]
-person = "Open $out/fx20.png: the rectangle's fill is lighter than its solid stroke."
+note = "the PNG read back: placed at page size in a new document, the fill is lighter than the stroke ring"
+snapshot = { name = "paper", query = "ui.render", params = { page = 0, probe = [400, 600, 40, 40] } }
+[[step]]
+cmd = "file.new"
+[[step]]
+cmd = "frame.create"
+params = { rect = [0, 0, 612, 792] }
+save = "pngpage"
+[[step]]
+cmd = "file.place"
+params = { frame = "$pngpage/id", path = "$out/fx20.png" }
+[[step]]
+cmd = "object.fit"
+params = { mode = "fitContentToFrame", ids = ["$pngpage/id"] }
+[[step]]
+snapshot = { name = "stroke1", query = "ui.render", params = { page = 0, probe = [70, 120, 4, 40] } }
+[[step]]
+expect = { query = "ui.render", params = { page = 0, probe = [110, 110, 80, 80] }, path = "/mean/0", greater = "stroke1" }
+[[step]]
+expect = { query = "ui.render", params = { page = 0, probe = [110, 110, 80, 80] }, path = "/mean/0", less = "paper" }

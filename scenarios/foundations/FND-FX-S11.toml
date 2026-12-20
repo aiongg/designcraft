@@ -3,7 +3,7 @@ title = "A graphic's level travels with the graphic through Copy and Paste Into"
 features = ["COL-181"]
 observed_by = ["document", "render"]
 setup = "fx-all"
-# Mirrors the engine test paste_levels.rs. The clip of the pasted shadow is a person's look.
+# Mirrors the engine test paste_levels.rs. The clip of the pasted shadow is read with ui.render probes beside the target frame.
 
 [[step]]
 cmd = "frame.create"
@@ -42,6 +42,15 @@ expect = { query = "object.levels", params = { ids = ["$im/id"], content = true 
 [[step]]
 screenshot = "the pasted graphic inside the target frame: its shadow is clipped by the frame"
 [[step]]
+note = "the clip: the pasted graphic fills the target frame (450,260 - 550,360); the default shadow (7 pt at 120 degrees, size 5) would fall right of and below it, and those strips stay bare paper"
+snapshot = { name = "paper", query = "ui.render", params = { page = 0, probe = [560, 600, 20, 20] } }
+[[step]]
+expect = { query = "ui.render", params = { page = 0, probe = [455, 265, 90, 90] }, path = "/coverage", greater = "paper" }
+[[step]]
+expect = { query = "ui.render", params = { page = 0, probe = [551, 270, 10, 90] }, path = "/coverage", same = "paper" }
+[[step]]
+expect = { query = "ui.render", params = { page = 0, probe = [460, 361, 90, 10] }, path = "/coverage", same = "paper" }
+[[step]]
 note = "Undo of the paste removes it"
 cmd = "edit.undo"
 [[step]]
@@ -62,5 +71,3 @@ save = "copy2"
 expect = { query = "object.levels", params = { ids = ["$copy2/ids/0"] }, path = "/levels/0/opacity", equals = 0.7 }
 [[step]]
 expect = { query = "object.levels", params = { ids = ["$copy2/ids/0"] }, path = "/levels/3/effects", contains = "dropShadow" }
-[[step]]
-person = "Check the Paste Into screenshot: the shadow is cut off by the target frame's edge."

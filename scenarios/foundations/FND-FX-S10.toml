@@ -3,15 +3,29 @@ title = "Level effects follow painted coverage; open paths draw no inner effect;
 features = ["COL-154"]
 observed_by = ["render", "ui"]
 setup = "fx-rect"
-# needs: #4691 for pixel checks; the shapes of the glow and the shadow are a person's comparison.
+# The glow's and the shadow's shapes are read with ui.render probes: the glyph band changes, the rest of the text
+# frame (where a glow on the frame's rectangle would show along its inner edges) and the open line stay as they were.
+# The feather note is read per page, the level switched through the dialog's "Settings for:" combo box.
 
 [[step]]
 cmd = "frame.create"
 params = { rect = [300, 72, 500, 172], content = "text", text = "Glow on the glyphs" }
 save = "t"
 [[step]]
+snapshot = { name = "glyphs0", query = "ui.render", params = { page = 0, probe = [300, 74, 110, 12] } }
+[[step]]
+snapshot = { name = "frame0", query = "ui.render", params = { page = 0, probe = [300, 92, 200, 80] } }
+[[step]]
+snapshot = { name = "frametop0", query = "ui.render", params = { page = 0, probe = [430, 72, 70, 20] } }
+[[step]]
 cmd = "object.effects"
 params = { level = "text", effects = { innerGlow = { on = true } }, ids = ["$t/id"] }
+[[step]]
+expect = { query = "ui.render", params = { page = 0, probe = [300, 74, 110, 12] }, path = "/mean", changed = "glyphs0" }
+[[step]]
+expect = { query = "ui.render", params = { page = 0, probe = [300, 92, 200, 80] }, path = "/mean", same = "frame0" }
+[[step]]
+expect = { query = "ui.render", params = { page = 0, probe = [430, 72, 70, 20] }, path = "/mean", same = "frametop0" }
 [[step]]
 expect = { query = "object.levels", params = { ids = ["$t/id"] }, path = "/levels/3/effects", contains = "innerGlow" }
 [[step]]
@@ -19,10 +33,16 @@ cmd = "line.create"
 params = { a = [300, 250], b = [500, 250] }
 save = "ln"
 [[step]]
+snapshot = { name = "line0", query = "ui.render", params = { page = 0, probe = [296, 236, 208, 28] } }
+[[step]]
 cmd = "object.effects"
 params = { level = "stroke", effects = { innerShadow = { on = true } }, ids = ["$ln/id"] }
 [[step]]
 expect = { query = "object.levels", params = { ids = ["$ln/id"] }, path = "/levels/1/effects", contains = "innerShadow" }
+[[step]]
+expect = { query = "ui.render", params = { page = 0, probe = [296, 236, 208, 28] }, path = "/mean", same = "line0" }
+[[step]]
+expect = { query = "ui.render", params = { page = 0, probe = [296, 236, 208, 28] }, path = "/coverage", greater = 0 }
 [[step]]
 screenshot = "the text frame (inner glow on the glyph outlines) and the open line (no inner shadow drawn)"
 [[step]]
@@ -38,8 +58,39 @@ click_label = { role = "ListItem", name_contains = "Stroke:" }
 cmd = "effects.dialog"
 params = { page = "feather" }
 [[step]]
-expect = { query = "a11y", find = { name_contains = "feathers fade from the frame" }, exists = true, note = "verify: the note is a text node with the spec's sentence, in the dialog" }
+expect = { query = "a11y", find = { name_contains = "feathers fade from the frame" }, exists = true }
+[[step]]
+click_label = { role = "ListItem", name = "Directional Feather" }
+[[step]]
+expect = { query = "ui.inspect", path = "/dialog/fields/page", equals = "directionalFeather" }
+[[step]]
+expect = { query = "a11y", find = { name_contains = "feathers fade from the frame" }, exists = true }
+[[step]]
+click_label = { role = "ListItem", name = "Gradient Feather" }
+[[step]]
+expect = { query = "ui.inspect", path = "/dialog/fields/page", equals = "gradientFeather" }
+[[step]]
+expect = { query = "a11y", find = { name_contains = "feathers fade from the frame" }, exists = true }
+[[step]]
+note = "Settings for: Fill: the note goes on all three pages"
+click_label = { role = "ComboBox", name = "Settings for:" }
+[[step]]
+click_label = { role = "ListBoxOption", name = "Fill" }
+[[step]]
+expect = { query = "ui.inspect", path = "/dialog/fields/level", equals = "fill" }
+[[step]]
+expect = { query = "a11y", find = { name_contains = "feathers fade from the frame" }, exists = false }
+[[step]]
+click_label = { role = "ListItem", name = "Directional Feather" }
+[[step]]
+expect = { query = "ui.inspect", path = "/dialog/fields/page", equals = "directionalFeather" }
+[[step]]
+expect = { query = "a11y", find = { name_contains = "feathers fade from the frame" }, exists = false }
+[[step]]
+click_label = { role = "ListItem", name = "Basic Feather" }
+[[step]]
+expect = { query = "ui.inspect", path = "/dialog/fields/page", equals = "feather" }
+[[step]]
+expect = { query = "a11y", find = { name_contains = "feathers fade from the frame" }, exists = false }
 [[step]]
 dialog_cancel = true
-[[step]]
-person = "Inner glow follows the glyph outlines, not the frame rectangle; the open line has no inner effect; the three feather pages show the note only while Stroke or Text is the shown level (switch the dialog's Settings For to Fill to see it go)."

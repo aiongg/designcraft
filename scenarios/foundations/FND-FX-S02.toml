@@ -59,4 +59,15 @@ expect = { query = "object.levels", params = { ids = ["$r/id"] }, path = "/level
 [[step]]
 screenshot = "fill at 40 % inside a solid 6 pt stroke"
 [[step]]
-person = "Look at the screenshot: the fill is a tint of the page showing through while the stroke ring is solid black."
+note = "after Redo the fill is a tint (lighter than solid black, darker than the bare page); the stroke ring stays as solid as before and darker than the fill"
+snapshot = { name = "paper", query = "ui.render", params = { page = 0, probe = [400, 600, 40, 40] } }
+[[step]]
+snapshot = { name = "fill1", query = "ui.render", params = { page = 0, probe = [110, 110, 80, 80] } }
+[[step]]
+expect = { query = "ui.render", params = { page = 0, probe = [110, 110, 80, 80] }, path = "/mean/0", greater = "fill0" }
+[[step]]
+expect = { query = "ui.render", params = { page = 0, probe = [110, 110, 80, 80] }, path = "/mean/0", less = "paper" }
+[[step]]
+expect = { query = "ui.render", params = { page = 0, probe = [70, 120, 4, 40] }, path = "/mean", same = "stroke0" }
+[[step]]
+expect = { query = "ui.render", params = { page = 0, probe = [70, 120, 4, 40] }, path = "/mean/0", less = "fill1" }

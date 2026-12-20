@@ -4,7 +4,8 @@ features = ["COL-150"]
 observed_by = ["ui", "a11y", "document"]
 setup = "fx-three"
 # Final report: the Opacity field's "Mixed" reaches AccessKit as the placeholder, not as the value (the framework's
-# NumberField): the spec's "a11y value Mixed" is checked on the level row's name instead, the field by a person.
+# NumberField): the spec's "a11y value Mixed" is checked on the level row's name and the Blending combo box's value;
+# the field's placeholder is a person's look at the screenshot.
 
 [[step]]
 cmd = "object.opacity"
@@ -44,6 +45,11 @@ expect = { query = "a11y", find = { role = "ListItem", name_contains = "Fill:" }
 [[step]]
 click_label = { role = "ListItem", name_contains = "Fill:" }
 [[step]]
+expect = { query = "a11y", find = { role = "ComboBox", name = "Blending" }, path = "/value", equals = "Mixed" }
+[[step]]
+note = "index = 2 picks the Effects panel field (the Properties panel has another Opacity spin button): no number in it"
+expect = { query = "a11y", find = { role = "SpinButton", name = "Opacity", index = 2 }, path = "/value", equals = "" }
+[[step]]
 screenshot = "Fill row selected: the Opacity field is empty with the placeholder Mixed and Blending shows Mixed"
 [[step]]
 note = "two values 0.0004 apart are not mixed"
@@ -63,5 +69,6 @@ expect = { query = "object.levels", params = { ids = ["$a/id", "$b/id", "$c/id"]
 cmd = "edit.undo"
 [[step]]
 expect = { query = "object.levels", params = { ids = ["$a/id", "$b/id", "$c/id"] }, same = "differing" }
+# item: screenshot-enough
 [[step]]
-person = "In the Fill-row screenshot: the Opacity field shows the word Mixed as its placeholder and Blending shows Mixed."
+person = "In the Fill-row screenshot, the Effects panel's Opacity field shows the grey placeholder Mixed."
