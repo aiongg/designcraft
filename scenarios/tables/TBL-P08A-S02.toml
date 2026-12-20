@@ -3,7 +3,7 @@ title = "A fill set with the caret in the inner table changes only the inner tab
 features = ["TBL-013"]
 observed_by = ["document"]
 setup = "p08a-nested"
-note = "The Table panel sends table.setCell without story/table, so the selection picks the table. The panel's own display of values has no known a11y names and is left to a person."
+note = "The Table panel and the Control bar's table mode send table.setCell for the table of the selection (the bar adds story and table from its own read). The panel's own display of values is left to a person; the bar's is TBL-P13."
 
 [[step]]
 snapshot = { name = "outer_before", query = "table.get", params = { story = "$o/story", table = "$o/table" } }

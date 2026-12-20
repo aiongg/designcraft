@@ -1,0 +1,60 @@
+id = "TBL-P13-S16"
+title = "Screen reader: the announcement and the controls are heard in order, with values; the checks the accessibility tree allows run first"
+features = ["TBL-147"]
+observed_by = ["a11y", "person"]
+setup = "p13-table"
+differs_live = "a real screen reader on the Mac or Windows build"
+
+
+[[step]]
+snapshot = { name = "drained", query = "announcements" }
+[[step]]
+cmd = "table.select"
+params = { story = "$t/story", table = "$t/table", rows = [0, 0], cols = [0, 0] }
+[[step]]
+expect = { query = "announcements", contains = "Table controls" }
+note = "one announcement on entering the table"
+[[step]]
+expect = { query = "a11y", find = { role = "SpinButton", name = "Rows" }, path = "/value", contains = "3" }
+[[step]]
+expect = { query = "a11y", find = { role = "SpinButton", name = "Columns" }, path = "/value", contains = "4" }
+[[step]]
+expect = { query = "a11y", find = { role = "ComboBox", name = "Row Height Rule" }, exists = true }
+[[step]]
+expect = { query = "a11y", find = { role = "Button", name = "Align Top" }, exists = true }
+[[step]]
+expect = { query = "a11y", find = { role = "SpinButton", name = "Top Inset" }, exists = true }
+[[step]]
+expect = { query = "a11y", find = { role = "ComboBox", name = "Fill" }, exists = true }
+[[step]]
+key = "Cmd+6"
+[[step]]
+expect = { query = "tab_walk", params = { max = 60 }, order = [{ name = "Paragraph Formatting Controls" }, { name = "Table Formatting Controls" }, { name = "Rows" }, { name = "Columns" }, { name = "Row Height Rule" }, { name = "Row Height" }, { name = "Column Width" }, { name = "Align Top" }, { name = "Rotate Text 0°" }, { name = "Top Inset" }, { name = "Make all settings the same" }, { name = "Weight" }, { name = "Fill" }] }
+note = "the order a reader meets the controls in"
+[[step]]
+click_label = { name = "Rows" }
+[[step]]
+key = "Cmd+A"
+[[step]]
+text = "5"
+[[step]]
+key = "Enter"
+[[step]]
+expect = { query = "a11y", find = { role = "SpinButton", name = "Rows" }, path = "/value", contains = "5" }
+note = "the changed value is what a reader says after the commit"
+[[step]]
+snapshot = { name = "drained2", query = "announcements" }
+[[step]]
+cmd = "table.select"
+params = { story = "$t/story", table = "$t/table", rows = [1, 1], cols = [1, 1] }
+[[step]]
+expect = { query = "announcements", not_contains = "Table controls" }
+note = "no repeated announcement between cells of the table"
+[[step]]
+cmd = "text.select"
+params = { story = "$frame/story", anchor = 0, focus = 0 }
+[[step]]
+expect = { query = "announcements", contains = "Text controls" }
+note = "one announcement on leaving"
+[[step]]
+person = "With VoiceOver (Mac) or NVDA (Windows) running, in the sample document with a table: (1) select a cell: you hear \"Table controls\" once. (2) Press Cmd+6 (Ctrl+6), then Tab through the bar: each control is spoken with its name and value, in this order: A, ¶, Table Formatting Controls (on), Rows, Columns, Row Height Rule, Row Height, Column Width, Align Top to Justify Vertically (the active one on), Rotate Text 0° to 270°, Top Inset, Bottom Inset, Left Inset, Right Inset, Make all settings the same, Cell edges, Weight, Type, Stroke, Fill. Where cells differ you hear Mixed (selects) or an empty field (numbers). (3) Change Rows and press Enter: the new count is spoken. (4) Click another cell of the same table: nothing is announced. (5) Click text outside the table: \"Text controls\" once."

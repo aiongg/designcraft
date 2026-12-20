@@ -1,5 +1,5 @@
 id = "TBL-P01-S12"
-title = "Table panel has a Repeat Footer Rows checkbox and a Table Options button that opens the dialog"
+title = "Table panel has a Table Options button that opens the dialog; Repeat Footer Rows is on the dialog's Headers and Footers page, not in the panel"
 features = ["TBL-055", "TBL-061"]
 observed_by = ["a11y", "ui"]
 setup = "table-5x3"
@@ -23,7 +23,11 @@ params = { panel = "pages" }
 cmd = "window.panel.close"
 params = { panel = "links" }
 [[step]]
-expect = { query = "a11y", find = { name_contains = "Repeat Footer Rows" }, exists = true }
+expect = { query = "a11y", find = { name_contains = "Repeat Footer Rows" }, exists = false }
+note = "the redesigned panel holds counts, sizes, alignment, rotation and insets; the header and footer options moved to Table › Table Options › Headers and Footers…"
+[[step]]
+click_label = { name = "More" }
+note = "the Table Options button sits in the panel's More section, closed until opened"
 [[step]]
 expect = { query = "a11y", find = { role = "Button", name_contains = "Table Options" }, exists = true }
 [[step]]

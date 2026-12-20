@@ -20,7 +20,7 @@ expect = { query = "table.getCellOptions", params = { story = "$t/story", table 
 [[step]]
 cmd = "style.cell.apply"
 params = { story = "$t/story", table = "$t/table", name = "Roomy", row = 0, col = 0, clearOverrides = true }
-note = "stands in for Table panel > Cell Style menu > Apply \"Roomy\", Clearing Overrides, and Alt-click in the picker; both send this command. To drive the panel item, open the menu and use click_label with name_contains \"Clearing Overrides\" (not scripted: the menu button's accessible name is unknown)."
+note = "stands in for the Cell Styles panel menu > Apply \"Roomy\", Clearing Overrides (the cell style choice left the Table panel; the Cell Styles panel is its home); it sends this command."
 [[step]]
 expect = { query = "table.getCellOptions", params = { story = "$t/story", table = "$t/table", rows = [0, 0], cols = [0, 0] }, path = "/insets/0", equals = 9 }
 [[step]]

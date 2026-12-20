@@ -1,0 +1,75 @@
+# Setups for the TBL-P13 scenarios (Control bar table mode). Same format as _setups.toml.
+# Saved values: $frame (frame.create result: id, story), $t (table.insert result: story, table).
+# The Control bar is switched on, as the Advanced workspace has it; a scenario that needs the
+# Table panel opens it itself. Node names (bar and Table panel share them): the mode strip's
+# buttons are "Character Formatting Controls", "Paragraph Formatting Controls" and "Table
+# Formatting Controls"; the fields "Rows", "Columns", "Row Height", "Column Width", the select
+# "Row Height Rule", "Align Top" ... "Justify Vertically", "Rotate Text 0°" ... "Rotate Text
+# 270°", "Top Inset", "Bottom Inset", "Left Inset", "Right Inset", "Make all settings the same",
+# "Cell edges", "Weight", "Type", "Stroke", "Fill".
+
+# "Above" in a text frame, then a 3 rows x 4 columns table after it. The Type tool is active and
+# the caret is in the text above the table.
+#
+#        col 0   col 1   col 2   col 3
+# row 0  (empty cells)
+[[p13-table]]
+cmd = "file.new"
+[[p13-table]]
+cmd = "document.preferences"
+params = { horizontalUnits = "points", verticalUnits = "points" }
+[[p13-table]]
+cmd = "frame.create"
+params = { rect = [72, 72, 432, 400], content = "text", text = "Above" }
+save = "frame"
+[[p13-table]]
+tool = "type"
+[[p13-table]]
+cmd = "text.select"
+params = { story = "$frame/story", anchor = 5, focus = 5 }
+[[p13-table]]
+cmd = "table.insert"
+params = { rows = 3, cols = 4 }
+save = "t"
+[[p13-table]]
+request = { method = "ui.set", params = { controlBar = true } }
+[[p13-table]]
+cmd = "text.select"
+params = { story = "$frame/story", anchor = 0, focus = 0 }
+
+# p13-table with a second frame below holding a 3 x 4 table ($t2). The caret is in the text above
+# the first table.
+[[p13-two]]
+use = "p13-table"
+[[p13-two]]
+cmd = "frame.create"
+params = { rect = [72, 450, 432, 700], content = "text", text = "" }
+save = "frame2"
+[[p13-two]]
+cmd = "text.select"
+params = { story = "$frame2/story", anchor = 0, focus = 0 }
+[[p13-two]]
+cmd = "table.insert"
+params = { rows = 3, cols = 4 }
+save = "t2"
+[[p13-two]]
+cmd = "text.select"
+params = { story = "$frame/story", anchor = 0, focus = 0 }
+
+# A 2 x 2 table with a 3 x 3 table nested in its first cell. $o is the outer table, $i the inner.
+[[p13-nested]]
+use = "p08a-outer"
+[[p13-nested]]
+cmd = "document.preferences"
+params = { horizontalUnits = "points", verticalUnits = "points" }
+[[p13-nested]]
+caret = { story = "$o/story", table = "$o/table", row = 0, col = 0, at = "end" }
+[[p13-nested]]
+cmd = "table.insert"
+params = { rows = 3, cols = 3 }
+save = "i"
+[[p13-nested]]
+request = { method = "ui.set", params = { controlBar = true } }
+[[p13-nested]]
+cmd = "text.select"
+params = { story = "$frame/story", anchor = 0, focus = 0 }

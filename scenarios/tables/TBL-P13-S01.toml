@@ -1,0 +1,62 @@
+id = "TBL-P13-S01"
+title = "The Control bar follows the selection into and out of a table: text with the caret alone, table with cells selected, object for the frame"
+features = ["TBL-147"]
+observed_by = ["ui", "a11y"]
+setup = "p13-table"
+
+[[step]]
+expect = { query = "ui.inspect", path = "/controlBar/mode", equals = "text" }
+note = "the caret in the text above the table"
+[[step]]
+expect = { query = "a11y", find = { name = "Table Formatting Controls" }, exists = false }
+note = "outside a table the mode strip has A and ¶ only"
+[[step]]
+expect = { query = "a11y", find = { name = "Paragraph Formatting Controls" }, exists = true }
+[[step]]
+caret = { story = "$t/story", table = "$t/table", row = 1, col = 1, at = "end" }
+[[step]]
+expect = { query = "ui.inspect", path = "/controlBar/mode", equals = "text" }
+note = "the caret alone in a cell keeps the text controls"
+[[step]]
+expect = { query = "a11y", find = { name = "Table Formatting Controls" }, exists = true }
+[[step]]
+expect = { query = "a11y", find = { name = "Table Formatting Controls" }, path = "/checked", not_equals = true }
+[[step]]
+expect = { query = "a11y", find = { name = "Rows" }, exists = false }
+[[step]]
+screenshot = "Caret in a cell: the A and ¶ controls and the Table Formatting Controls button"
+[[step]]
+cmd = "table.select"
+params = { story = "$t/story", table = "$t/table", row = 1, col = 1 }
+[[step]]
+expect = { query = "ui.inspect", path = "/controlBar/mode", equals = "table" }
+[[step]]
+expect = { query = "a11y", find = { name = "Table Formatting Controls" }, path = "/checked", equals = true }
+[[step]]
+expect = { query = "a11y", find = { name = "Rows" }, path = "/value", contains = "3" }
+[[step]]
+expect = { query = "a11y", find = { name = "Columns" }, path = "/value", contains = "4" }
+[[step]]
+screenshot = "One cell selected: the table controls"
+[[step]]
+cmd = "text.select"
+params = { story = "$frame/story", anchor = 0, focus = 0 }
+[[step]]
+expect = { query = "ui.inspect", path = "/controlBar/mode", equals = "text" }
+[[step]]
+expect = { query = "a11y", find = { name = "Table Formatting Controls" }, exists = false }
+note = "back above the table: two mode buttons"
+[[step]]
+tool = "selection"
+[[step]]
+cmd = "selection.set"
+params = { ids = ["$frame/id"] }
+[[step]]
+expect = { query = "ui.inspect", path = "/controlBar/mode", equals = "object" }
+note = "the frame holds a table, and still shows the frame controls"
+[[step]]
+expect = { query = "a11y", find = { name = "Rows" }, exists = false }
+[[step]]
+expect = { query = "a11y", find = { name = "Table Formatting Controls" }, exists = false }
+[[step]]
+screenshot = "The frame selected as an object: the frame controls, no table fields"
