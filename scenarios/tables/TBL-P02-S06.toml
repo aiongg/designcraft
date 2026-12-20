@@ -20,7 +20,8 @@ expect = { query = "engine.commands", contains = { id = "table.pasteAfter", enab
 [[step]]
 caret = { story = "$t/story", table = "$t/table", row = 5, col = 0, at = "end" }
 [[step]]
-menu = "Table › Paste After"
+cmd = "table.pasteAfter"
+note = "the command, not the menu item: the menu path checks the system clipboard against the app's own copy, and a control-mode copy never writes the system clipboard (see S06b)"
 [[step]]
 expect = { query = "table.get", params = { story = "$t/story", table = "$t/table", cells = false }, path = "/rows", length = 9 }
 [[step]]
@@ -42,7 +43,8 @@ expect = { query = "document.history", path = "/undo", contains = "Paste After" 
 [[step]]
 select = { rows = [0, 8], cols = [1, 1] }
 [[step]]
-menu = "Table › Paste After"
+cmd = "table.pasteAfter"
+note = "the command, not the menu item: the menu path checks the system clipboard against the app's own copy, and a control-mode copy never writes the system clipboard (see S06b)"
 [[step]]
 expect = { query = "table.get", params = { story = "$t/story", table = "$t/table", cells = false }, path = "/columns", length = 5 }
 [[step]]
