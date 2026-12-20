@@ -1,0 +1,40 @@
+id = "TBL-P01-S12"
+title = "Table panel has a Table Options button that opens the dialog; Repeat Footer Rows is on the dialog's Headers and Footers page, not in the panel"
+features = ["TBL-055", "TBL-061"]
+observed_by = ["a11y", "ui"]
+setup = "table-5x3"
+
+[[step]]
+caret = { row = 1, col = 0, at = "end" }
+[[step]]
+menu = "Window › Type & Tables › Table"
+# The Table panel shares the right dock; with the other panels open its lower half is clipped, and
+# a click on a clipped button misses. Closing the others gives it the whole column.
+[[step]]
+cmd = "window.panel.close"
+params = { panel = "layers" }
+[[step]]
+cmd = "window.panel.close"
+params = { panel = "properties" }
+[[step]]
+cmd = "window.panel.close"
+params = { panel = "pages" }
+[[step]]
+cmd = "window.panel.close"
+params = { panel = "links" }
+[[step]]
+expect = { query = "a11y", find = { name_contains = "Repeat Footer Rows" }, exists = false }
+note = "the redesigned panel holds counts, sizes, alignment, rotation and insets; the header and footer options moved to Table › Table Options › Headers and Footers…"
+[[step]]
+click_label = { name = "More" }
+note = "the Table Options button sits in the panel's More section, closed until opened"
+[[step]]
+expect = { query = "a11y", find = { role = "Button", name_contains = "Table Options" }, exists = true }
+[[step]]
+screenshot = "Table panel"
+[[step]]
+click_label = { role = "Button", name_contains = "Table Options" }
+[[step]]
+expect = { query = "ui.inspect", path = "/dialog/id", equals = "tableOptions" }
+[[step]]
+expect = { query = "ui.inspect", path = "/dialog/fields/section", equals = "setup" }

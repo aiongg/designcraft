@@ -1,0 +1,54 @@
+id = "TBL-P13-S07"
+title = "Column width applies to every column of the range, clamps at 3 pt and is one undo step"
+features = ["TBL-147"]
+observed_by = ["document", "ui"]
+setup = "p13-table"
+
+
+[[step]]
+cmd = "table.setColumnWidth"
+params = { story = "$t/story", table = "$t/table", cols = [0, 1], width = 60 }
+[[step]]
+cmd = "table.setColumnWidth"
+params = { story = "$t/story", table = "$t/table", cols = [2, 2], width = 90 }
+[[step]]
+cmd = "table.select"
+params = { story = "$t/story", table = "$t/table", rows = [0, 2], cols = [1, 2] }
+[[step]]
+expect = { query = "a11y", find = { name = "Column Width" }, path = "/value", equals = "" }
+note = "columns 1 and 2 differ (60 pt, 90 pt): blank"
+[[step]]
+click_label = { name = "Column Width" }
+[[step]]
+key = "Cmd+A"
+[[step]]
+text = "72"
+[[step]]
+key = "Enter"
+[[step]]
+expect = { query = "table.get", params = { story = "$t/story", table = "$t/table", cells = false }, path = "/columns/1/width", equals = 72 }
+[[step]]
+expect = { query = "table.get", params = { story = "$t/story", table = "$t/table", cells = false }, path = "/columns/2/width", equals = 72 }
+[[step]]
+expect = { query = "table.get", params = { story = "$t/story", table = "$t/table", cells = false }, path = "/columns/0/width", equals = 60 }
+note = "the first column was outside the range"
+[[step]]
+expect = { query = "a11y", find = { name = "Column Width" }, path = "/value", contains = "72" }
+[[step]]
+cmd = "edit.undo"
+[[step]]
+expect = { query = "table.get", params = { story = "$t/story", table = "$t/table", cells = false }, path = "/columns/1/width", equals = 60 }
+[[step]]
+expect = { query = "table.get", params = { story = "$t/story", table = "$t/table", cells = false }, path = "/columns/2/width", equals = 90 }
+note = "one Undo restores both"
+[[step]]
+click_label = { name = "Column Width" }
+[[step]]
+key = "Cmd+A"
+[[step]]
+text = "1"
+[[step]]
+key = "Enter"
+[[step]]
+expect = { query = "table.get", params = { story = "$t/story", table = "$t/table", cells = false }, path = "/columns/1/width", equals = 3 }
+note = "1 pt is clamped to the 3 pt minimum"

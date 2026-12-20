@@ -1,0 +1,82 @@
+id = "TBL-P13-S13"
+title = "The bar and the Table panel agree after each edit made on either, and Undo steps back through them in reverse"
+features = ["TBL-147"]
+observed_by = ["ui", "document"]
+setup = "p13-table"
+
+
+[[step]]
+cmd = "table.select"
+params = { story = "$t/story", table = "$t/table", rows = [1, 1], cols = [1, 1] }
+[[step]]
+request = { method = "ui.set", params = { panel = "table" } }
+[[step]]
+expect = { query = "a11y", find = { name = "Rows" }, path = "/bounds/1", less = 200 }
+note = "with both open, the first node named Rows is the bar's, at the top of the window"
+[[step]]
+snapshot = { name = "history0", query = "document.history" }
+[[step]]
+click_label = { name = "Rows" }
+[[step]]
+key = "Cmd+A"
+[[step]]
+text = "4"
+[[step]]
+key = "Enter"
+[[step]]
+expect = { query = "table.get", params = { story = "$t/story", table = "$t/table", cells = false }, path = "/rows", length = 4 }
+[[step]]
+request = { method = "ui.set", params = { controlBar = false } }
+note = "the bar is hidden so that the first node named Rows, Column Width and Align Bottom is the panel's"
+[[step]]
+expect = { query = "a11y", find = { name = "Rows" }, path = "/value", contains = "4" }
+note = "the panel shows the bar's edit"
+[[step]]
+screenshot = "The Table panel after Rows was set to 4 in the bar"
+[[step]]
+click_label = { name = "Column Width" }
+[[step]]
+key = "Cmd+A"
+[[step]]
+text = "80"
+[[step]]
+key = "Enter"
+[[step]]
+expect = { query = "table.get", params = { story = "$t/story", table = "$t/table", cells = false }, path = "/columns/1/width", equals = 80 }
+[[step]]
+request = { method = "ui.set", params = { controlBar = true } }
+[[step]]
+expect = { query = "a11y", find = { name = "Column Width" }, path = "/value", contains = "80" }
+note = "the bar shows the panel's edit"
+[[step]]
+click_label = { name = "Align Bottom" }
+[[step]]
+expect = { query = "table.getCellOptions", params = { story = "$t/story", table = "$t/table", rows = [1, 1], cols = [1, 1] }, path = "/vj", equals = "bottom" }
+[[step]]
+request = { method = "ui.set", params = { controlBar = false } }
+[[step]]
+expect = { query = "a11y", find = { name = "Align Bottom" }, path = "/checked", equals = true }
+note = "the panel shows the bar's alignment"
+[[step]]
+screenshot = "The Table panel after Align Bottom in the bar"
+[[step]]
+request = { method = "ui.set", params = { controlBar = true } }
+[[step]]
+expect = { query = "document.history", path = "/undo", changed = "history0" }
+note = "three edits, three steps; the history labels are in the dump"
+[[step]]
+expect = { query = "document.history", path = "/undo", contains = "Cell Options" }
+note = "the alignment step's label"
+[[step]]
+cmd = "edit.undo"
+[[step]]
+expect = { query = "table.getCellOptions", params = { story = "$t/story", table = "$t/table", rows = [1, 1], cols = [1, 1] }, path = "/vj", not_equals = "bottom" }
+[[step]]
+cmd = "edit.undo"
+[[step]]
+expect = { query = "table.get", params = { story = "$t/story", table = "$t/table", cells = false }, path = "/columns/1/width", not_equals = 80 }
+[[step]]
+cmd = "edit.undo"
+[[step]]
+expect = { query = "table.get", params = { story = "$t/story", table = "$t/table", cells = false }, path = "/rows", length = 3 }
+note = "Undo steps back through them in reverse order"

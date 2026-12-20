@@ -1,0 +1,74 @@
+id = "TBL-P13-S11"
+title = "The Fill chip shows the cells' fill, blank when they differ; a pick fills every cell and leaves the tint; [None] clears"
+features = ["TBL-147"]
+observed_by = ["document", "ui"]
+setup = "p13-table"
+
+
+[[step]]
+cmd = "swatch.create"
+params = { name = "Warm", color = "#cc6633" }
+[[step]]
+cmd = "table.setCell"
+params = { story = "$t/story", table = "$t/table", row = 0, col = 0, fill = "[Black]", tint = 0.5 }
+[[step]]
+cmd = "table.setCell"
+params = { story = "$t/story", table = "$t/table", row = 1, col = 1, fill = "[Black]", tint = 0.3 }
+[[step]]
+cmd = "table.setCell"
+params = { story = "$t/story", table = "$t/table", row = 1, col = 1, fill = "[None]" }
+[[step]]
+cmd = "table.select"
+params = { story = "$t/story", table = "$t/table", rows = [0, 1], cols = [0, 1] }
+[[step]]
+expect = { query = "a11y", find = { role = "ComboBox", name = "Fill" }, path = "/value", contains = "Mixed" }
+note = "the fills differ: the chip has no swatch, its value text is the Mixed placeholder"
+[[step]]
+snapshot = { name = "options0", query = "table.getCellOptions", params = { story = "$t/story", table = "$t/table", rows = [0, 0], cols = [0, 0] } }
+[[step]]
+click_label = { role = "ComboBox", name = "Fill" }
+[[step]]
+expect = { query = "a11y", find = { name = "[None]" }, exists = true }
+note = "the list offers [None]"
+[[step]]
+key = "End"
+note = "Warm is the last swatch: below the visible part of the list, so the keyboard reaches it"
+[[step]]
+key = "Enter"
+[[step]]
+expect = { query = "table.getCellOptions", params = { story = "$t/story", table = "$t/table", rows = [0, 1], cols = [0, 1] }, path = "/fill", equals = "Warm" }
+[[step]]
+expect = { query = "a11y", find = { role = "ComboBox", name = "Fill" }, path = "/value", contains = "Warm" }
+[[step]]
+expect = { query = "table.getCellOptions", params = { story = "$t/story", table = "$t/table", rows = [0, 0], cols = [0, 0] }, path = "/fillTint", same = "options0/fillTint" }
+note = "the pick left the tint"
+[[step]]
+screenshot = "All four cells filled with Warm"
+[[step]]
+cmd = "edit.undo"
+[[step]]
+expect = { query = "table.getCellOptions", params = { story = "$t/story", table = "$t/table", rows = [0, 0], cols = [0, 0] }, path = "/fill", equals = "[Black]" }
+[[step]]
+expect = { query = "table.getCellOptions", params = { story = "$t/story", table = "$t/table", rows = [1, 1], cols = [1, 1] }, path = "/fill", equals = "[None]" }
+note = "Undo restores the original fills"
+[[step]]
+click_label = { role = "ComboBox", name = "Fill" }
+[[step]]
+click_label = "[None]"
+[[step]]
+expect = { query = "table.getCellOptions", params = { story = "$t/story", table = "$t/table", rows = [0, 1], cols = [0, 1] }, path = "/fill", equals = "[None]" }
+[[step]]
+expect = { query = "a11y", find = { role = "ComboBox", name = "Fill" }, path = "/value", contains = "None" }
+[[step]]
+cmd = "edit.undo"
+[[step]]
+cmd = "table.select"
+params = { story = "$t/story", table = "$t/table", rows = [0, 0], cols = [0, 0] }
+[[step]]
+expect = { query = "a11y", find = { role = "ComboBox", name = "Fill" }, path = "/value", contains = "Black" }
+[[step]]
+cmd = "table.select"
+params = { story = "$t/story", table = "$t/table", rows = [1, 1], cols = [1, 1] }
+[[step]]
+expect = { query = "a11y", find = { role = "ComboBox", name = "Fill" }, path = "/value", contains = "None" }
+note = "a cell without fill shows [None], not blank"

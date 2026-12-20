@@ -54,8 +54,8 @@ are not checked; the package it writes is), as is input it queues that would, an
 | `ui.pointer` | `{events:[{kind: down\|drag\|up\|move\|doubleclick, x, y, space?: "screen"\|"canvas", clicks?, mods?}], mods?}` | Drive the active tool through the same code path as the mouse; `clicks` on a `down` is the press count (3 = triple click); `mods` is `{shift?, alt?, cmd?, ctrl?, space?}`, and an event's own `mods` replace the request's for that event, so one request can change modifiers between events; an unknown key or non-boolean value is an error and runs no event; returns the selection, the tool and its cursor at the last event (e.g. `LoadedText`, `ThreadLink`, `Unthread`) |
 | `ui.key` / `ui.text` | `{key, shift?, alt?, cmd?}` / `{text}` | Synthetic keyboard input (typing into a text frame) |
 | `ui.ime` | `{preedit?, active?: [start, end], commit?}` | Input method events as the system IME sends them: marked text (shown in place, `active` is the clause being converted, in characters) and the committed text (typed as one `text.insert`) |
-| `ui.paste` | `{text}` or `{image}` | What Ctrl/Cmd+V delivers from the system clipboard: text into the text being edited, SVG markup (vector art copied in Illustrator, VectorCraft or Figma) as editable paths in the middle of the view, or an image (`image`: an image file as base64) as an embedded image in the selected empty frame or in the middle of the view (`edit.pasteImage`) |
-| `ui.clipboard.set` / `ui.clipboard.get` | `{text}` / — | The clipboard control requests use in place of the system clipboard, which they never read or write. `set` is another application's copy: Edit › Paste and the other Paste commands run afterwards by control read it, until a Copy or Cut under control replaces it. `get` returns `{text}`, the text of that last Copy or Cut or of `set`; `null` when it holds none. Until the first `set`, Paste under control takes the session's own copy as before |
+| `ui.paste` | `{text}`, `{text, html}` or `{image}` | What Ctrl/Cmd+V delivers from the system clipboard: text into the text being edited, another application's HTML beside its text (`html` with the `text` that application puts beside it: the copy goes on the control clipboard as `ui.clipboard.set` does, and the paste reads it as a system paste would, so a table pastes as a table at a caret outside table cells and `text` pastes anywhere else), SVG markup (vector art copied in Illustrator, VectorCraft or Figma) as editable paths in the middle of the view, or an image (`image`: an image file as base64) as an embedded image in the selected empty frame or in the middle of the view (`edit.pasteImage`) |
+| `ui.clipboard.set` / `ui.clipboard.get` | `{text, html?}` / — | The clipboard control requests use in place of the system clipboard, which they never read or write. `set` is another application's copy (`html` is the `text/html` flavour beside `text`; it is refused without `text`, as no paste reads it alone): Edit › Paste and the other Paste commands run afterwards by control read it, until a Copy or Cut under control replaces it. `get` returns `{text, html}`, the text of that last Copy or Cut or of `set` and the HTML flavour of `set`; each `null` when it holds none. Until the first `set`, Paste under control takes the session's own copy as before |
 | `ui.move` / `ui.click` / `ui.drag` | screen points, `button?: left\|right\|middle`, `count?: 1–255` (click/drag, default 1), `steps?: positive integer` (drag, default 8), `mods?: {shift?, alt?, cmd?, ctrl?}` (click/drag), `modsAt?: [{step, mods}]` (drag) | Real egui pointer input — reaches every widget, menu and panel. `mods` are held from the press; `modsAt` changes them from drag step `step` on (0 is the press, `steps` the last move before the release; steps must increase). Each change reaches egui as a modifier change ahead of that step's pointer event, and the modifiers are released after the gesture. An unknown key, a step past `steps` or steps that do not increase are errors and queue nothing |
 | `ui.set` | `{brightness?, theme?, appearanceMode?, contrast?, motion?, scope?, panel?, status?, rulers?, guides?, frameEdges?, baselineGrid?, documentGrid?, textThreads?, linkBadge?, screenMode?, zoom?, page?, fit?, controlBar?, controlBarDock?, closePanel?, dockExpanded?}` | UI state. Every key given applies; the reply carries the error of each one that fails, in order |
 | `ui.dialog.open` | `{id, fields?}` | Open a dialog by id (e.g. `paragraphStyleOptions` or `characterStyleOptions` with `{name, section}`, or `{new: true}` for a new style; `cellOptions` with `{tab: "rowsColumns"}` opens Cell Options on the target cells at that tab, with Diagonal Lines values under `diagonal`, and `diagonalLines` opens it at Diagonal Lines with those values at the top level; in `ui.dialog.set` on Cell Options, inset fields are `insetTop`…`insetRight` and `graphicInsetTop`…`graphicInsetRight`, and Diagonal Lines fields are `lines`, `inFront` and `diagonal.<key>`) |
@@ -64,8 +64,37 @@ are not checked; the package it writes is), as is input it queues that would, an
 | `ui.screenshot` | `{path?, inline?}` | PNG of the whole window, written to `path`; with `inline: true` and no `path`, in the reply as `pngBase64` |
 | `agent.folders` | — | The folders this channel's requests may open and save files in: `read_folder`, `write_folder` (on `--control`: `unrestricted: true`) |
 | `ui.render` | `{path?, page?, scale?, bleed?}` | Render a document page headlessly (PNG; base64 if no path); without a canvas, document mode defaults to page 0; parent editing mode requires an explicit 0-based `page` |
+| `ui.render` with `probe` | `{probe: [x, y, w, h], grid?: [rows, cols], page?, scale?}` | Pixel statistics of a rect on a page instead of an image (see [Pixel probe](#pixel-probe)) |
 | `app.open` / `app.save` / `app.export` | | Files |
 | `app.quit` | | Quit without asking about unsaved changes (the `app.quit` command, like ⌘Q, asks) |
+
+### Pixel probe
+
+`ui.render` with `probe` renders only the rect `[x, y, w, h]`, in points on the page (the coordinates `table.layout`
+gives cells), with printing items on white paper, as Preview shows them. It returns no image:
+
+- `width`, `height`: the rendered size in pixels (`scale` px/pt, default 4, kept within 0.05–16).
+- `coverage`: the share of pixels that are ink, 0 to 1. A pixel is ink when its darkest channel is below 240 of 255,
+  so a coloured paper swatch counts as ink.
+- `mean`: the mean colour of all pixels, `[r, g, b]` 0–255.
+- `ink`: the mean colour of the ink pixels only, or `null` when there are none.
+- `grid`: with `grid: [rows, cols]` (each 1–64), the same statistics for each part of the rect cut into equal parts,
+  as `grid[row][col]`, top-left first. A grid with more rows or columns than the rendered pixels is refused: give a
+  higher `scale`.
+
+Screen marks (frame edges, overset marks, guides) are drawn by the window, not the page renderer, so a probe never
+sees them. Use relations in checks (more coverage here than there, red above green), not exact values: antialiasing
+and colour management move them.
+
+```json
+{"method": "ui.render", "params": {"page": 0, "probe": [72, 100, 40, 20], "grid": [2, 1]}}
+→ {"width": 160, "height": 80, "coverage": 0.62, "mean": [131, 131, 131], "ink": [55, 55, 55],
+   "grid": [[{"coverage": 1.0, "mean": [40, 40, 40], "ink": [40, 40, 40]}],
+            [{"coverage": 0.24, "mean": [222, 222, 222], "ink": [118, 118, 118]}]]}
+```
+
+The headless backend of `designcraft-cli mcp --headless` answers `ui.render` with `probe` the same way; no MCP tool
+sends it yet.
 
 A window started with `--control`, or one that lets agents in, keeps its dialogs inside the main window, so `ui.click`,
 `ui.key` and `ui.screenshot` reach them. Otherwise dialogs open in OS windows of their own on the desktop.
@@ -79,6 +108,18 @@ selection.
 Data merge runs through `engine.execute` like any command: `data.source.select`, `data.fields`, `data.placeholder.add` /
 `.remove`, `data.options`, `data.preview` / `data.preview.stop`, `data.merge`. `data.merge` creates and activates a new
 merged document; the template stays as it was ([agents.md](agents.md#data-merge)).
+
+**Reading an exported PDF.** `file.inspectPdf {path, page?}` (through `engine.execute`) reads back what a PDF's pages
+paint, so a test can check an export without a viewer: each filled or stroked path with its bounds and whether that
+fill or stroke overprints (`/op`, `/OP`), each text-showing operator's position and whether its fill or stroke overprints,
+and each clip path. `clip` on a path or text is the area the active clips leave. Rects are `[x, y, w, h]` in points from
+the page's TrimBox corner, as `table.layout` gives them, so a test can compare the two: "a clip lies inside the cell's
+rect", "the strokes on the cell's edges overprint and the others don't". The PDF must lie inside the read folders.
+
+```json
+{"id": 2, "method": "engine.execute", "params": {"command": "file.inspectPdf", "params": {"path": "/work/out/table.pdf", "page": 0}}}
+{"id": 2, "ok": true, "result": {"pages": [{"page": 0, "size": [612, 792], "clips": [[0, 0, 612, 792], [36, 36, 60, 18.5]], "paths": [{"rect": [36, 36, 60, 0], "fill": false, "stroke": true, "overprintFill": false, "overprintStroke": true, "clip": [0, 0, 612, 792]}], "texts": [{"at": [40, 50.2], "fill": true, "stroke": false, "overprintFill": false, "overprintStroke": false, "clip": [36, 36, 60, 18.5]}], "truncated": false}]}}
+```
 
 Headless window screenshots (locked screen, hidden window): `cargo run -p designcraft-ui-egui --example ui_shot -- script.jsonl`, where each line is one of the requests above, `{"shot": "/abs/out.png"}` or `{"steps": n}` (renders the whole UI offscreen with wgpu).
 
