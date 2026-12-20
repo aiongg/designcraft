@@ -13,21 +13,21 @@ note = "Preferences opened through its UI command; if ui.menu.invoke refuses it,
 dialog_set = { field = "section", value = "clipboard" }
 note = "the section list's field is `section` (preferences.rs); the id is `clipboard`"
 [[step]]
-expect = { query = "a11y", find = { name = "Text and Formatting" }, path = "/checked", equals = true, note = "default selection; the radios' accessible names are the labels. Verify the node role/name if find returns null" }
+expect = { query = "a11y", find = { role = "RadioButton", name_contains = "Text and Formatting" }, path = "/checked", equals = true, note = "default selection; the radios' accessible names are the labels. Verify the node role/name if find returns null" }
 [[step]]
 click_label = "Text Only"
 [[step]]
-expect = { query = "a11y", find = { name = "Text Only" }, path = "/checked", equals = true }
+expect = { query = "a11y", find = { role = "RadioButton", name_contains = "Text Only" }, path = "/checked", equals = true }
 # Arrow keys move the choice (the radios are one group with arrow keys).
 [[step]]
 key = "ArrowUp"
 note = "focus is on the Text Only radio after the click; ArrowUp should select Text and Formatting"
 [[step]]
-expect = { query = "a11y", find = { name = "Text and Formatting" }, path = "/checked", equals = true }
+expect = { query = "a11y", find = { role = "RadioButton", name_contains = "Text and Formatting" }, path = "/checked", equals = true }
 [[step]]
 key = "ArrowDown"
 [[step]]
-expect = { query = "a11y", find = { name = "Text Only" }, path = "/checked", equals = true }
+expect = { query = "a11y", find = { role = "RadioButton", name_contains = "Text Only" }, path = "/checked", equals = true }
 [[step]]
 dialog_confirm = true
 [[step]]
