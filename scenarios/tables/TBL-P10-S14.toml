@@ -10,10 +10,10 @@ caret = { row = 2, col = 1, at = "end" }
 [[step]]
 request = { method = "ui.set", params = { panel = "cellStyles" } }
 [[step]]
-focus_label = { role = "Button", name = "Body" }
+focus_label = { role = "TreeItem", name = "Body" }
 note = "Tab-walking to the row is not scripted (no way to count the stops); the Focus action puts keyboard focus on the row without applying the style."
 [[step]]
-expect = { query = "a11y", find = { role = "Button", name = "Body" }, path = "/focused", equals = true }
+expect = { query = "a11y", find = { role = "TreeItem", name = "Body" }, path = "/focused", equals = true }
 [[step]]
 key = "Shift+F10"
 [[step]]
@@ -24,4 +24,4 @@ expect = { query = "a11y", find = { name = "Apply \"Body\", Clear Overrides" }, 
 key = "Escape"
 # Focus is back on the row.
 [[step]]
-expect = { query = "a11y", find = { role = "Button", name = "Body" }, path = "/focused", equals = true }
+expect = { query = "a11y", find = { role = "TreeItem", name = "Body" }, path = "/focused", equals = true }

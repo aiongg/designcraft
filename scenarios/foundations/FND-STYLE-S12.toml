@@ -42,7 +42,7 @@ params = { name = "C" }
 dialog_open = { id = "deleteParagraphStyle", fields = { name = "A", names = ["A", "B", "C"] } }
 note = "what open_delete builds for several styles."
 [[step]]
-expect = { query = "a11y", find = { name_contains = "Delete 3 paragraph styles?" }, exists = true }
+wait_until = { query = "a11y", find = { name_contains = "Delete 3 paragraph styles?" }, exists = true, frames = 30 }
 [[step]]
 dialog_set = { field = "replaceWith", value = "D" }
 [[step]]
@@ -51,9 +51,9 @@ dialog_confirm = true
 expect = { query = "style.list", path = "/paragraph", not_contains = "A" }
 note = "verify: a string-array contains matches an element equal to 'A' (not the substring of other names)."
 [[step]]
-expect = { query = "find.find", params = { find = "Alpha", scope = "document", findFormat = { paraStyle = "D" } }, path = "/matches", length = 1 }
+expect = { query = "find.find", params = { find = "Alpha", scope = "document", findFormat = { paraStyle = "D" } }, length = 1 }
 [[step]]
-expect = { query = "find.find", params = { find = "Gamma", scope = "document", findFormat = { paraStyle = "D" } }, path = "/matches", length = 1 }
+expect = { query = "find.find", params = { find = "Gamma", scope = "document", findFormat = { paraStyle = "D" } }, length = 1 }
 # One Undo restores all three.
 [[step]]
 menu = "Edit › Undo"
@@ -80,8 +80,8 @@ expect = { query = "style.list", path = "/paragraph", same = "before" }
 [[step]]
 cmd = "style.delete"
 params = { kind = "paragraph", names = ["A", "B"], replaceWith = "A" }
-expect_error = "can't replace another style"
-note = "the code finds `replaceWith` equal to a deleted style; the message depends on which check fires first (`can't be the deleted style` for A itself). Both refuse the call as a whole; if this fails on the text, read the actual message in the report."
+expect_error = "can't be the deleted style"
+note = "the spec says only that naming a deleted style as the replacement is refused; the command's message is `replaceWith` can't be the deleted style, and the refusal covers the whole call"
 [[step]]
 expect = { query = "style.list", path = "/paragraph", same = "before" }
 # Shift-click selects the range A to C in the panel; Delete asks once for all three. verify: the rows' roles, the dialog's text, and that a click on a row selects it.
@@ -98,7 +98,7 @@ note = "the range holds the row between the two clicks"
 [[step]]
 key = "Delete"
 [[step]]
-expect = { query = "a11y", find = { name_contains = "Delete 3 paragraph styles?" }, exists = true }
+wait_until = { query = "a11y", find = { name_contains = "Delete 3 paragraph styles?" }, exists = true, frames = 30 }
 [[step]]
 dialog_confirm = true
 [[step]]

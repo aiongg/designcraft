@@ -41,9 +41,9 @@ expect = { query = "style.list", path = "/paragraph", not_contains = "Big" }
 [[step]]
 expect = { query = "style.list", path = "/defaults/paragraph", equals = "Other" }
 [[step]]
-expect = { query = "find.find", params = { find = "Alpha", scope = "document", findFormat = { paraStyle = "Other" } }, path = "/matches", length = 1 }
+expect = { query = "find.find", params = { find = "Alpha", scope = "document", findFormat = { paraStyle = "Other" } }, length = 1 }
 [[step]]
-expect = { query = "find.find", params = { find = "Alpha", scope = "document", findFormat = { chars = { size = 14 } } }, path = "/matches", length = 1 }
+expect = { query = "find.find", params = { find = "Alpha", scope = "document", findFormat = { chars = { size = 14 } } }, length = 1 }
 # Object styles: no Preserve Formatting box, and preserveFormatting:false is refused.
 [[step]]
 cmd = "style.object.create"

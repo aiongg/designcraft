@@ -65,11 +65,11 @@ expect = { query = "style.list", path = "/groups/paragraph", not_contains = "G/S
 [[step]]
 expect = { query = "style.list", path = "/paragraph", not_contains = "G/a" }
 [[step]]
-expect = { query = "find.find", params = { find = "Alpha", scope = "document", findFormat = { paraStyle = "keep" } }, path = "/matches", length = 1 }
+expect = { query = "find.find", params = { find = "Alpha", scope = "document", findFormat = { paraStyle = "keep" } }, length = 1 }
 [[step]]
-expect = { query = "find.find", params = { find = "Beta", scope = "document", findFormat = { paraStyle = "[Basic Paragraph]" } }, path = "/matches", length = 1 }
+expect = { query = "find.find", params = { find = "Beta", scope = "document", findFormat = { paraStyle = "[Basic Paragraph]" } }, length = 1 }
 [[step]]
-expect = { query = "find.find", params = { find = "Gamma", scope = "document", findFormat = { paraStyle = "[Basic Paragraph]" } }, path = "/matches", length = 1 }
+expect = { query = "find.find", params = { find = "Gamma", scope = "document", findFormat = { paraStyle = "[Basic Paragraph]" } }, length = 1 }
 note = "verify: the second page's replacement with Apply to All reaches b and c; Preserve Formatting applies only when the replacement is the plain style, so the chosen [Basic Paragraph] stays a plain assignment."
 # One Undo restores the group, every style and every use.
 [[step]]
@@ -77,6 +77,6 @@ menu = "Edit › Undo"
 [[step]]
 expect = { query = "style.list", path = "/groups/paragraph", same = "before" }
 [[step]]
-expect = { query = "find.find", params = { find = "Gamma", scope = "document", findFormat = { paraStyle = "G/S/c" } }, path = "/matches", length = 1 }
+expect = { query = "find.find", params = { find = "Gamma", scope = "document", findFormat = { paraStyle = "G/S/c" } }, length = 1 }
 [[step]]
 person = "Delete Style Group… from the group row menu: Yes/No on the first page, then one page per style with its own replacement and an Apply to All box."

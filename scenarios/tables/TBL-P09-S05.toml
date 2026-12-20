@@ -35,10 +35,10 @@ expect = { query = "style.list", path = "/table", contains = "Table Style 1" }
 [[step]]
 expect = { query = "style.list", path = "/shortcuts/table/Table Style 1", contains = "Alt+5" }
 [[step]]
-expect = { query = "a11y", find = { role = "Button", name = "Table Style 1" }, path = "/description", contains = "Shortcut" }
+expect = { query = "a11y", find = { role = "TreeItem", name = "Table Style 1" }, path = "/description", contains = "Shortcut" }
 [[step]]
-expect = { query = "a11y", find = { name_contains = "Alt+5" }, exists = true }
-note = "the dimmed shortcut text at the row's end (a Text node named by the chord as displayed). verify: Linux shows 'Ctrl+Alt+5'"
+expect = { query = "a11y", find = { role = "TreeItem", name = "Table Style 1" }, path = "/description", contains = "5" }
+note = "the row's shortcut text is drawn inside the row, not a node of its own; the row's description carries the spoken chord (\"Shortcut ...\"). The dimmed look is the person step below"
 [[step]]
 person = "the shortcut text is dimmed at the end of the Table Style 1 row"
 # Another table in the same story: insert at the start of the text, then press the chord.

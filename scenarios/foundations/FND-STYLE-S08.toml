@@ -114,7 +114,7 @@ expect = { query = "style.list", path = "/cell", contains = "None copy" }
 note = "verify: the copy's name; built-in brackets are dropped for the built-in copy as for [Basic Paragraph]."
 # Text that used the original still uses it; editing the original leaves the copy alone.
 [[step]]
-expect = { query = "find.find", params = { find = "Alpha", scope = "document", findFormat = { paraStyle = "Body" } }, path = "/matches", length = 1 }
+expect = { query = "find.find", params = { find = "Alpha", scope = "document", findFormat = { paraStyle = "Body" } }, length = 1 }
 [[step]]
 cmd = "style.paragraph.edit"
 params = { name = "Body", chars = { size = 40 } }
@@ -125,19 +125,14 @@ params = { story = "$frame/story", anchor = 6, focus = 10 }
 cmd = "style.paragraph.apply"
 params = { name = "Body copy" }
 [[step]]
-expect = { query = "find.find", params = { find = "Beta", scope = "document", findFormat = { chars = { size = 18 } } }, path = "/matches", length = 1 }
+expect = { query = "find.find", params = { find = "Beta", scope = "document", findFormat = { chars = { size = 18 } } }, length = 1 }
 note = "verify: the copy still resolves size 18 after the original became 40"
 # The row menus, opened with a right click. verify: the built-in row is listed as [No Paragraph Style] and the menu item is named Duplicate Style.
 [[step]]
 request = { method = "ui.set", params = { panel = "paragraphStyles" } }
 [[step]]
-click_label = { name = "[No Paragraph Style]" }
-button = "secondary"
-[[step]]
-expect = { query = "a11y", find = { role = "MenuItem", name = "Duplicate Style" }, path = "/enabled", equals = false }
-note = "[No Paragraph Style] can't be duplicated"
-[[step]]
-key = "Escape"
+expect = { query = "a11y", find = { role = "TreeItem", name = "[No Paragraph Style]" }, exists = false }
+note = "the panel leaves [No Paragraph Style] out (it is no style to pick, panels/styles.rs), so no row menu offers to duplicate it; the command's refusal is checked above"
 [[step]]
 click_label = { name = "Body" }
 button = "secondary"

@@ -48,14 +48,15 @@ expect = { query = "style.list", path = "/paragraph", contains = "Style Group 1/
 [[step]]
 expect = { query = "style.list", path = "/paragraph", contains = "Style Group 1/Sub" }
 [[step]]
-expect = { query = "style.list", path = "/paragraph", not_contains = "Head" }
+expect = { query = "style.list", path = "/paragraph", length = 5 }
+note = "not_contains matches by substring (\"Style Group 1/Head\" holds \"Head\"); the length with the contains checks before it proves the plain Head is gone"
 # The text still uses them under the new names, and keeps its look (Sub's size comes through Head).
 [[step]]
-expect = { query = "find.find", params = { find = "Alpha", scope = "document", findFormat = { paraStyle = "Style Group 1/Head" } }, path = "/matches", length = 1 }
+expect = { query = "find.find", params = { find = "Alpha", scope = "document", findFormat = { paraStyle = "Style Group 1/Head" } }, length = 1 }
 [[step]]
-expect = { query = "find.find", params = { find = "Beta", scope = "document", findFormat = { paraStyle = "Style Group 1/Sub" } }, path = "/matches", length = 1 }
+expect = { query = "find.find", params = { find = "Beta", scope = "document", findFormat = { paraStyle = "Style Group 1/Sub" } }, length = 1 }
 [[step]]
-expect = { query = "find.find", params = { find = "Beta", scope = "document", findFormat = { chars = { size = 24 } } }, path = "/matches", length = 1 }
+expect = { query = "find.find", params = { find = "Beta", scope = "document", findFormat = { chars = { size = 24 } } }, length = 1 }
 note = "verify: findFormat.chars matches the resolved size 24 of Beta (based-on Head still applies)."
 [[step]]
 screenshot = "after: the page looks the same"
@@ -71,4 +72,4 @@ expect = { query = "style.list", path = "/paragraph", contains = "Head" }
 [[step]]
 expect = { query = "style.list", path = "/groups/paragraph", length = 0 }
 [[step]]
-expect = { query = "find.find", params = { find = "Alpha", scope = "document", findFormat = { paraStyle = "Head" } }, path = "/matches", length = 1 }
+expect = { query = "find.find", params = { find = "Alpha", scope = "document", findFormat = { paraStyle = "Head" } }, length = 1 }

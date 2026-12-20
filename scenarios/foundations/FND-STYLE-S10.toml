@@ -54,19 +54,19 @@ params = { name = "Big" }
 [[step]]
 screenshot = "before: frame, footnote and cell text in Big"
 [[step]]
-expect = { query = "find.find", params = { find = "Alpha", scope = "document", findFormat = { chars = { size = 30 } } }, path = "/matches", length = 1 }
+expect = { query = "find.find", params = { find = "Alpha", scope = "document", findFormat = { chars = { size = 30 } } }, length = 1 }
 [[step]]
-expect = { query = "find.find", params = { find = "Cell text", scope = "document", findFormat = { chars = { size = 30 } } }, path = "/matches", length = 1 }
+expect = { query = "find.find", params = { find = "Cell text", scope = "document", findFormat = { chars = { size = 30 } } }, length = 1 }
 # With Preserve Formatting (the default).
 [[step]]
 cmd = "style.delete"
 params = { kind = "paragraph", name = "Big", replaceWith = "[No Paragraph Style]" }
 [[step]]
-expect = { query = "find.find", params = { find = "Alpha", scope = "document", findFormat = { chars = { size = 30 } } }, path = "/matches", length = 1 }
+expect = { query = "find.find", params = { find = "Alpha", scope = "document", findFormat = { chars = { size = 30 } } }, length = 1 }
 [[step]]
-expect = { query = "find.find", params = { find = "Cell text", scope = "document", findFormat = { chars = { size = 30 } } }, path = "/matches", length = 1 }
+expect = { query = "find.find", params = { find = "Cell text", scope = "document", findFormat = { chars = { size = 30 } } }, length = 1 }
 [[step]]
-expect = { query = "find.find", params = { find = "Alpha", scope = "document", findFormat = { paraStyle = "[No Paragraph Style]" } }, path = "/matches", length = 1 }
+expect = { query = "find.find", params = { find = "Alpha", scope = "document", findFormat = { paraStyle = "[No Paragraph Style]" } }, length = 1 }
 [[step]]
 screenshot = "after Preserve Formatting: the look is unchanged"
 [[step]]
@@ -78,9 +78,9 @@ expect = { query = "style.list", path = "/paragraph", contains = "Big" }
 cmd = "style.delete"
 params = { kind = "paragraph", name = "Big", replaceWith = "[No Paragraph Style]", preserveFormatting = false }
 [[step]]
-expect = { query = "find.find", params = { find = "Alpha", scope = "document", findFormat = { chars = { size = 30 } } }, path = "/matches", length = 0 }
+expect = { query = "find.find", params = { find = "Alpha", scope = "document", findFormat = { chars = { size = 30 } } }, length = 0 }
 [[step]]
-expect = { query = "find.find", params = { find = "Cell text", scope = "document", findFormat = { chars = { size = 30 } } }, path = "/matches", length = 0 }
+expect = { query = "find.find", params = { find = "Cell text", scope = "document", findFormat = { chars = { size = 30 } } }, length = 0 }
 [[step]]
 screenshot = "after deleting without Preserve Formatting: the text shrinks"
 [[step]]
@@ -90,7 +90,8 @@ expect = { query = "style.list", path = "/paragraph", contains = "Big" }
 # A run in Red with its own local size override keeps its look and its own size wins.
 [[step]]
 cmd = "text.select"
-params = { story = "$frame/story", anchor = 6, focus = 10 }
+params = { story = "$frame/story", anchor = 9, focus = 13 }
+note = "Beta sits at bytes 9..13: the footnote anchor after Alpha counts 3"
 [[step]]
 cmd = "style.character.apply"
 params = { name = "Red" }
@@ -101,7 +102,7 @@ params = { attrs = { size = 40 } }
 cmd = "style.delete"
 params = { kind = "character", name = "Red", replaceWith = "[None]" }
 [[step]]
-expect = { query = "find.find", params = { find = "Beta", scope = "document", findFormat = { chars = { size = 40 } } }, path = "/matches", length = 1 }
+expect = { query = "find.find", params = { find = "Beta", scope = "document", findFormat = { chars = { size = 40 } } }, length = 1 }
 [[step]]
 menu = "Edit › Undo"
 [[step]]

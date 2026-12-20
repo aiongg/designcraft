@@ -51,10 +51,12 @@ note = "verify: style rows are named by their leaf name; the built-ins ([Basic P
 [[step]]
 expect = { query = "a11y", find = { name = "[Basic Paragraph]" }, exists = true }
 [[step]]
-snapshot = { name = "note", query = "a11y", find = { name = "Note" } }
+snapshot = { name = "list", query = "a11y", find = { role = "List", name = "Paragraph Styles" } }
 [[step]]
-expect = { query = "a11y", find = { role = "TreeItem", name = "A" }, path = "/parent", same = "note/parent" }
-note = "the group row sits in the same list as the root styles"
+expect = { query = "a11y", find = { role = "TreeItem", name = "A" }, path = "/bounds", inside = "list/bounds", corners = true }
+note = "the group row sits in the same list as the root styles. Every row has its own wrapper node under the List (a11y parent differs per row), so the relation is bounds inside the list's, with the order check above"
+[[step]]
+expect = { query = "a11y", find = { role = "TreeItem", name = "Note" }, path = "/bounds", inside = "list/bounds", corners = true }
 # Enter toggles the focused group row.
 [[step]]
 focus_label = { role = "TreeItem", name = "A" }
@@ -72,31 +74,31 @@ expect = { query = "a11y", find = { role = "TreeItem", name = "A" }, path = "/ex
 expect = { query = "a11y", find = { name = "Body" }, exists = true }
 # A click on the disclosure toggles too. verify: the disclosure is a Button named like the group.
 [[step]]
-click_label = { role = "Button", name = "A" }
+click_label = { role = "Button", name = "Collapse A" }
 [[step]]
 expect = { query = "a11y", find = { role = "TreeItem", name = "A" }, path = "/expanded", equals = false }
 [[step]]
-click_label = { role = "Button", name = "A" }
+click_label = { role = "Button", name = "Expand A" }
 [[step]]
 expect = { query = "a11y", find = { role = "TreeItem", name = "A" }, path = "/expanded", equals = true }
 # Cmd/Ctrl-click closes or opens the group with every descendant: B is closed with A, so a plain click opens A with B still closed.
 [[step]]
-click_label = { role = "Button", name = "A" }
+click_label = { role = "Button", name = "Collapse A" }
 mods = ["cmd"]
 [[step]]
 expect = { query = "a11y", find = { role = "TreeItem", name = "A" }, path = "/expanded", equals = false }
 [[step]]
-click_label = { role = "Button", name = "A" }
+click_label = { role = "Button", name = "Expand A" }
 [[step]]
 expect = { query = "a11y", find = { role = "TreeItem", name = "B" }, path = "/expanded", equals = false }
 note = "B was closed together with A"
 [[step]]
 expect = { query = "a11y", find = { name = "Heading" }, exists = false }
 [[step]]
-click_label = { role = "Button", name = "A" }
+click_label = { role = "Button", name = "Collapse A" }
 mods = ["cmd"]
 [[step]]
-click_label = { role = "Button", name = "A" }
+click_label = { role = "Button", name = "Expand A" }
 mods = ["cmd"]
 [[step]]
 expect = { query = "a11y", find = { role = "TreeItem", name = "B" }, path = "/expanded", equals = true }
@@ -105,7 +107,7 @@ note = "the first Cmd-click closes A with every descendant, the second opens the
 expect = { query = "a11y", find = { name = "Heading" }, exists = true }
 # Selecting a style inside a closed group opens its ancestors.
 [[step]]
-click_label = { role = "Button", name = "A" }
+click_label = { role = "Button", name = "Collapse A" }
 [[step]]
 expect = { query = "a11y", find = { role = "TreeItem", name = "A" }, path = "/expanded", equals = false }
 [[step]]

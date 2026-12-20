@@ -96,21 +96,21 @@ screenshot = "before the moves"
 cmd = "style.group"
 params = { kind = "paragraph", names = ["PBody"], group = "Outer/Inner" }
 [[step]]
-expect = { query = "find.find", params = { find = "Alpha", scope = "document", findFormat = { paraStyle = "Outer/Inner/PBody" } }, path = "/matches", length = 1 }
+expect = { query = "find.find", params = { find = "Alpha", scope = "document", findFormat = { paraStyle = "Outer/Inner/PBody" } }, length = 1 }
 [[step]]
 menu = "Edit › Undo"
 [[step]]
-expect = { query = "find.find", params = { find = "Alpha", scope = "document", findFormat = { paraStyle = "PBody" } }, path = "/matches", length = 1 }
+expect = { query = "find.find", params = { find = "Alpha", scope = "document", findFormat = { paraStyle = "PBody" } }, length = 1 }
 # Character.
 [[step]]
 cmd = "style.group"
 params = { kind = "character", names = ["Strong"], group = "Outer/Inner" }
 [[step]]
-expect = { query = "find.find", params = { find = "Alpha", scope = "document", findFormat = { charStyle = "Outer/Inner/Strong" } }, path = "/matches", length = 1 }
+expect = { query = "find.find", params = { find = "Alpha", scope = "document", findFormat = { charStyle = "Outer/Inner/Strong" } }, length = 1 }
 [[step]]
 menu = "Edit › Undo"
 [[step]]
-expect = { query = "find.find", params = { find = "Alpha", scope = "document", findFormat = { charStyle = "Strong" } }, path = "/matches", length = 1 }
+expect = { query = "find.find", params = { find = "Alpha", scope = "document", findFormat = { charStyle = "Strong" } }, length = 1 }
 # Cell.
 [[step]]
 cmd = "style.group"

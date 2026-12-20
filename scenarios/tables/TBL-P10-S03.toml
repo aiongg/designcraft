@@ -23,7 +23,7 @@ expect = { query = "table.get", params = { story = "$t/story", table = "$t/table
 [[step]]
 expect = { query = "table.getCellStroke", params = { story = "$t/story", table = "$t/table", rows = [2, 2], cols = [1, 1] }, path = "/fillTint", equals = 0.25 }
 [[step]]
-expect = { query = "a11y", find = { role = "Button", name = "Body+" }, exists = false }
+expect = { query = "a11y", find = { role = "TreeItem", name = "Body+" }, exists = false }
 [[step]]
 expect = { query = "a11y", find = { role = "Button", name = "Clear Overrides" }, path = "/enabled", equals = false }
 [[step]]
@@ -32,4 +32,4 @@ menu = "Edit › Undo"
 [[step]]
 expect = { query = "table.get", params = { story = "$t/story", table = "$t/table" }, path = "/cells/7/fill", equals = "C=100 M=0 Y=0 K=0" }
 [[step]]
-expect = { query = "a11y", find = { role = "Button", name = "Body+" }, exists = true }
+expect = { query = "a11y", find = { role = "TreeItem", name = "Body+" }, exists = true }

@@ -97,8 +97,8 @@ expect = { query = "a11y", find = { name_contains = "Incoming" }, exists = true 
 [[step]]
 expect = { query = "a11y", find = { name_contains = "Existing" }, exists = true }
 [[step]]
-expect = { query = "a11y", find = { name_contains = "Incoming" }, path = "/description", contains = "differs" }
-note = "verify: the first Incoming line is a differing one (Heading's size differs); otherwise read the screenshot."
+expect = { query = "a11y", find = { name = "Incoming Size 30" }, path = "/description", contains = "differs" }
+note = "comparison lines are named \"{side} {label} {value}\" (dialogs/style_forms.rs:1327); Heading's size differs: 30 incoming, 20 existing"
 [[step]]
 screenshot = "Load Styles dialog with Heading focused: the comparison pane"
 [[step]]
@@ -130,17 +130,18 @@ expect = { query = "style.list", path = "/groups/paragraph", contains = "Src/Sub
 expect = { query = "style.list", path = "/object", contains = "Frame" }
 # The redefined style takes the incoming size and its text follows; the kept one is unchanged.
 [[step]]
-expect = { query = "find.find", params = { find = "Alpha", scope = "document", findFormat = { chars = { size = 30 } } }, path = "/matches", length = 1 }
+expect = { query = "find.find", params = { find = "Alpha", scope = "document", findFormat = { chars = { size = 30 } } }, length = 1 }
 [[step]]
-expect = { query = "find.find", params = { find = "Gamma", scope = "document", findFormat = { chars = { size = 8 } } }, path = "/matches", length = 1 }
+expect = { query = "find.find", params = { find = "Gamma", scope = "document", findFormat = { chars = { size = 8 } } }, length = 1 }
 [[step]]
-expect = { query = "find.find", params = { find = "Beta", scope = "document", findFormat = { chars = { size = 10 } } }, path = "/matches", length = 1 }
+expect = { query = "find.find", params = { find = "Beta", scope = "document", findFormat = { chars = { size = 10 } } }, length = 1 }
 # One Undo reverts the whole load.
 [[step]]
 menu = "Edit › Undo"
 [[step]]
 expect = { query = "style.list", path = "/paragraph", not_contains = "Other 2" }
 [[step]]
-expect = { query = "style.list", path = "/object", not_contains = "Frame" }
+expect = { query = "style.list", path = "/object", length = 3 }
+note = "not_contains would match the built-ins [Basic Graphics Frame] and [Basic Text Frame] by substring; the three built-ins are all that is left"
 [[step]]
-expect = { query = "find.find", params = { find = "Alpha", scope = "document", findFormat = { chars = { size = 20 } } }, path = "/matches", length = 1 }
+expect = { query = "find.find", params = { find = "Alpha", scope = "document", findFormat = { chars = { size = 20 } } }, length = 1 }

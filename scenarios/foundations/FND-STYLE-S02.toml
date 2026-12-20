@@ -47,12 +47,14 @@ expect = { query = "style.list", path = "/groups/paragraph", not_contains = "Ext
 expect = { query = "style.list", path = "/groups/table", not_contains = "Extra" }
 [[step]]
 request = { method = "ui.set", params = { panel = "cellStyles" } }
-# Each panel lists its own groups as folder rows. verify: the panel ids and that a panel brought forward replaces the one before it in its dock.
+# Each panel lists its own groups as folder rows. Paragraph and Character Styles open in their own floating group, so a panel brought forward does not replace the one before it: each panel is closed after its checks, so the unscoped a11y finds read only the panel under test.
 [[step]]
 expect = { query = "a11y", find = { role = "TreeItem", name = "Body" }, exists = true }
 [[step]]
 expect = { query = "a11y", find = { role = "TreeItem", name = "Extra" }, exists = true }
 note = "Cell Styles shows its groups Body and Extra"
+[[step]]
+request = { method = "ui.menu.invoke", params = { command = "window.panel.close", params = { panel = "cellStyles" } } }
 [[step]]
 request = { method = "ui.set", params = { panel = "paragraphStyles" } }
 [[step]]
@@ -60,11 +62,15 @@ expect = { query = "a11y", find = { role = "TreeItem", name = "Body" }, exists =
 [[step]]
 expect = { query = "a11y", find = { role = "TreeItem", name = "Extra" }, exists = false }
 [[step]]
+request = { method = "ui.menu.invoke", params = { command = "window.panel.close", params = { panel = "paragraphStyles" } } }
+[[step]]
 request = { method = "ui.set", params = { panel = "characterStyles" } }
 [[step]]
 expect = { query = "a11y", find = { role = "TreeItem", name = "Body" }, exists = true }
 [[step]]
 expect = { query = "a11y", find = { role = "TreeItem", name = "Extra" }, exists = false }
+[[step]]
+request = { method = "ui.menu.invoke", params = { command = "window.panel.close", params = { panel = "characterStyles" } } }
 [[step]]
 request = { method = "ui.set", params = { panel = "objectStyles" } }
 [[step]]
@@ -72,8 +78,12 @@ expect = { query = "a11y", find = { role = "TreeItem", name = "Body" }, exists =
 [[step]]
 expect = { query = "a11y", find = { role = "TreeItem", name = "Extra" }, exists = false }
 [[step]]
+request = { method = "ui.menu.invoke", params = { command = "window.panel.close", params = { panel = "objectStyles" } } }
+[[step]]
 request = { method = "ui.set", params = { panel = "tableStyles" } }
 [[step]]
 expect = { query = "a11y", find = { role = "TreeItem", name = "Body" }, exists = true }
 [[step]]
 expect = { query = "a11y", find = { role = "TreeItem", name = "Extra" }, exists = false }
+[[step]]
+request = { method = "ui.menu.invoke", params = { command = "window.panel.close", params = { panel = "tableStyles" } } }

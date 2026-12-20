@@ -56,10 +56,10 @@ note = "the Cell Styles panel again: the table styles were sorted in the panel b
 expect = { query = "a11y", find = { name = "Sets" }, exists = true }
 note = "the group's Section heading. verify: its role/name"
 [[step]]
-expect = { query = "a11y", find = { role = "Button", name = "Mid" }, exists = true }
+expect = { query = "a11y", find = { role = "TreeItem", name = "Mid" }, exists = true }
 # Row order: ungrouped rows first (by name, case-insensitive), then the Sets section holding Mid.
 [[step]]
-expect = { query = "a11y", order = [{ role = "Button", name = "alpha" }, { role = "Button", name = "Light" }, { role = "Button", name = "Shaded" }, { role = "Button", name = "Zed" }, { name = "Sets" }, { role = "Button", name = "Mid" }] }
+expect = { query = "a11y", order = [{ role = "TreeItem", name = "alpha" }, { role = "TreeItem", name = "Light" }, { role = "TreeItem", name = "Shaded" }, { role = "TreeItem", name = "Zed" }, { name = "Sets" }, { role = "TreeItem", name = "Mid" }] }
 note = "verify: the panel lists ungrouped rows before the group's section, as the text style panels do (panels/styles.rs: root rows, then a Section per group)"
 [[step]]
 expect = { query = "a11y", find = { name = "Sets" }, path = "/expanded", equals = true }

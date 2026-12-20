@@ -9,7 +9,7 @@ request = { method = "ui.set", params = { panel = "tableStyles" } }
 [[step]]
 expect = { query = "table.get", params = { story = "$t/story", table = "$t/table", cells = false }, path = "/options/spaceBefore", not_equals = 14 }
 [[step]]
-click_label = { role = "Button", name = "[Basic Table]" }
+click_label = { role = "TreeItem", name = "[Basic Table]" }
 count = 2
 [[step]]
 expect = { query = "ui.inspect", path = "/dialog/id", equals = "tableStyleOptions" }

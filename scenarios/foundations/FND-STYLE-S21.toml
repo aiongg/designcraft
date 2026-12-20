@@ -48,8 +48,8 @@ key = "Escape"
 expect = { query = "ui.inspect", path = "/dialog", exists = false }
 note = "verify: Escape cancels the dialog; ui.inspect then has no dialog."
 [[step]]
-expect = { query = "a11y", find = { focused = true }, path = "/role", equals = "List" }
-note = "focus is back on the list as a whole. verify: the list node's role"
+wait_until = { query = "a11y", find = { focused = true, role = "TreeItem" }, path = "/name", equals = "G", frames = 30 }
+note = "focus returns to the row the menu was opened on (the group row G), a TreeItem of the list (Wave 1 lead, fix round 1)"
 # Duplicate Group from the menu.
 [[step]]
 key = "Shift+F10"
@@ -76,7 +76,7 @@ expect = { query = "ui.inspect", path = "/dialog/id", equals = "copyToGroup" }
 [[step]]
 key = "Escape"
 [[step]]
-expect = { query = "a11y", find = { focused = true }, path = "/role", equals = "List" }
-note = "focus is back on the list after the dialog closes"
+expect = { query = "a11y", find = { focused = true }, path = "/role", equals = "TreeItem" }
+note = "focus is back on a row of the list after the dialog closes (the row the menu was opened on)"
 [[step]]
 person = "Group deletes and load results are announced in the polite live region, and with a screen reader the group headers and the comparison pane read sensibly. (The Tab walk, the focus after a dialog closes and the menu items are scripted above.)"

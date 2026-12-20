@@ -27,7 +27,7 @@ request = { method = "app.save", params = { path = "$out/fnd-style-s16-source.de
 cmd = "file.new"
 [[step]]
 cmd = "style.load"
-params = { path = "$out/fnd-style-s16-source.designcraft", object = ["Frame"] }
+params = { path = "$out/fnd-style-s16-source.designcraft", object = ["Frame"], paragraph = [], character = [] }
 [[step]]
 expect = { query = "style.list", path = "/object", contains = "Frame" }
 [[step]]
@@ -45,24 +45,25 @@ cmd = "file.new"
 cmd = "style.load"
 params = { path = "$out/fnd-style-s16-source.designcraft" }
 [[step]]
-expect = { query = "style.list", path = "/object", not_contains = "Frame" }
+expect = { query = "style.list", path = "/object", length = 3 }
+note = "not_contains would match the built-ins [Basic Graphics Frame] and [Basic Text Frame] by substring; the three built-ins are all that is left"
 # describe, then a redefining load on the first target.
 [[step]]
 cmd = "file.new"
 [[step]]
 cmd = "style.load"
-params = { path = "$out/fnd-style-s16-source.designcraft", object = ["Frame"] }
+params = { path = "$out/fnd-style-s16-source.designcraft", object = ["Frame"], paragraph = [], character = [] }
 [[step]]
 cmd = "style.object.edit"
 params = { name = "Frame", fill = "[Black]" }
 [[step]]
-expect = { query = "style.load.list", params = { path = "$out/fnd-style-s16-source.designcraft", describe = true }, path = "/object/0/conflict", equals = true }
+expect = { query = "style.load.list", params = { path = "$out/fnd-style-s16-source.designcraft", describe = true }, path = "/object/2/conflict", equals = true }
 [[step]]
-expect = { query = "style.load.list", params = { path = "$out/fnd-style-s16-source.designcraft", describe = true }, path = "/object/0/incoming", exists = true }
-note = "verify: the listing has the object row first; `incoming`/`existing` list the differing attributes (fill here)."
+expect = { query = "style.load.list", params = { path = "$out/fnd-style-s16-source.designcraft", describe = true }, path = "/object/2/incoming", exists = true }
+note = "the listing sorts the two built-in frame styles first, so Frame is row 2; `incoming`/`existing` list the differing attributes (fill here)."
 [[step]]
 cmd = "style.load"
-params = { path = "$out/fnd-style-s16-source.designcraft", object = ["Frame"], conflicts = "redefine" }
+params = { path = "$out/fnd-style-s16-source.designcraft", object = ["Frame"], paragraph = [], character = [], conflicts = "redefine" }
 save = "redefined"
 [[step]]
 expect = { saved = "redefined", path = "/object/replaced", length = 1 }

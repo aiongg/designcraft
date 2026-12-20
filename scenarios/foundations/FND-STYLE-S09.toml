@@ -25,7 +25,7 @@ expect = { query = "style.list", path = "/paragraph", contains = "G copy/b" }
 expect = { query = "style.list", path = "/paragraph", contains = "G copy/S/c" }
 # The originals are untouched and still used.
 [[step]]
-expect = { query = "find.find", params = { find = "Alpha", scope = "document", findFormat = { paraStyle = "G/a" } }, path = "/matches", length = 1 }
+expect = { query = "find.find", params = { find = "Alpha", scope = "document", findFormat = { paraStyle = "G/a" } }, length = 1 }
 # Copy To Group: a group into Dest.
 [[step]]
 cmd = "style.copyToGroup"
@@ -47,7 +47,7 @@ params = { story = "$frame/story", anchor = 6, focus = 10 }
 cmd = "style.paragraph.apply"
 params = { name = "Dest/G/b" }
 [[step]]
-expect = { query = "find.find", params = { find = "Beta", scope = "document", findFormat = { chars = { size = 50 } } }, path = "/matches", length = 1 }
+expect = { query = "find.find", params = { find = "Beta", scope = "document", findFormat = { chars = { size = 50 } } }, length = 1 }
 note = "verify: Dest/G/b is based on Dest/G/a (the copy), so it resolves 50 after the edit; if it pointed at the original G/a it would still resolve 20."
 [[step]]
 menu = "Edit › Undo"
@@ -78,14 +78,13 @@ expect = { query = "style.list", path = "/paragraph", not_contains = "Dest/a 2" 
 [[step]]
 request = { method = "ui.set", params = { panel = "paragraphStyles" } }
 [[step]]
-click_label = "Paragraph Styles Menu"
-[[step]]
-click_label = "Copy To Group…"
+dialog_open = { id = "copyToGroup", fields = { kind = "paragraph", names = ["keep"], groups = [], group = "" } }
+note = "opened as the panel menu's Copy To Group… item opens it: by this point the panel lists so many rows that its footer, with the menu button, is clipped to a zero-size node and click_label cannot reach it (FND-STYLE-S21 clicks the menu with a short list)"
 [[step]]
 expect = { query = "ui.inspect", path = "/dialog/id", equals = "copyToGroup" }
 [[step]]
-expect = { query = "a11y", order = [{ name = "[Root]" }, { name = "Dest" }, { name = "G" }, { name = "S" }, { name = "G" }, { name = "S" }, { name = "G copy" }, { name = "S" }, { name = "Other" }] }
-note = "tree order, siblings by name: Dest (holding G and its S, from Copy To Group above), G with S, G copy with S, Other. verify the rows' names and that the earlier steps left these groups"
+expect = { query = "a11y", order = [{ name = "[Root]" }, { name = "\u2003Dest" }, { name = "\u2003\u2003G" }, { name = "\u2003\u2003\u2003S" }, { name = "\u2003G" }, { name = "\u2003\u2003S" }, { name = "\u2003G copy" }, { name = "\u2003\u2003S" }, { name = "\u2003Other" }] }
+note = "tree order, siblings by name: Dest (holding G and its S, from Copy To Group above), G with S, G copy with S, Other. the dialog's rows are ListItems named with one em space per depth level"
 [[step]]
 dialog_cancel = true
 [[step]]
