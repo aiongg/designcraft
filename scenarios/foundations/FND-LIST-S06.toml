@@ -1,6 +1,6 @@
 # FND-LIST-S06 (WSP-077; amendment 2: a mixed swatch and group selection disables Delete).
 # Setup: Rose, Sage, Teal, Umber (the frame's fill, S4) and Violet are S1 to S5; Hues is the colour group G.
-# The plain click applies Rose; the Cmd and Shift clicks leave the frame's fill alone. One click on
+# The plain click applies Rose; the Cmd and Shift+Cmd clicks leave the frame's fill alone. One click on
 # 'Delete 3 Swatches' removes the three; one Undo returns all (the history is back to its earlier
 # state). Status: fully scriptable. verify: the footer's accessible name is the label ('Delete 3
 # Swatches'), the row of a swatch is found by its exact name (rows read 'Name, marks' when marked) and
@@ -24,7 +24,8 @@ mods = ["cmd"]
 
 [[step]]
 click_label = "Teal"
-shift = true
+mods = ["shift", "cmd"]
+note = "Shift+Cmd adds the anchor range to the selection; plain Shift would replace it (framework rule, spec S06 line 33; ruling 20 Dec)"
 
 [[step]]
 expect = { query = "document.inspect", path = "/spreads/0/items/0/fill", equals = "Rose" }

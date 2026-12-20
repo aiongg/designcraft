@@ -41,6 +41,7 @@ dialog_set = { field = "allToProcess", value = false }
 
 # The ink table is one Tab stop: Up/Down move between rows, Space flips the row's Print, Right enters the row's
 # density field, Tab leaves the table (spec INK S14, updated 20 Dec; product fix #4658 54fd0aed8).
+# Known gap: Enter on a focused checkbox toggles it instead of pressing OK (craft-libs#10172, same cause as CMS-S17).
 [[step]]
 key = "Space"
 
