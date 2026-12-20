@@ -1,0 +1,77 @@
+# Harness self-check: click_label and focus_label scroll a row below the fold of its list into view
+# before they use it. The Swatches panel shows the first rows only; the swatches made last are far
+# below its visible part.
+id = "HARNESS-SCROLL-S01"
+title = "Clicking a swatch row below the fold applies that swatch, not the last visible one"
+observed_by = ["document", "ui"]
+
+[[step]]
+cmd = "file.new"
+[[step]]
+cmd = "swatch.create"
+params = { name = "Far 01", color = "#cc4466" }
+[[step]]
+cmd = "swatch.create"
+params = { name = "Far 02", color = "#88aa88" }
+[[step]]
+cmd = "swatch.create"
+params = { name = "Far 03", color = "#2a8a8a" }
+[[step]]
+cmd = "swatch.create"
+params = { name = "Far 04", color = "#884422" }
+[[step]]
+cmd = "swatch.create"
+params = { name = "Far 05", color = "#7744aa" }
+[[step]]
+cmd = "swatch.create"
+params = { name = "Far 06", color = "#556b2f" }
+[[step]]
+cmd = "swatch.create"
+params = { name = "Far 07", color = "#123456" }
+[[step]]
+cmd = "swatch.create"
+params = { name = "Far 08", color = "#654321" }
+[[step]]
+cmd = "swatch.create"
+params = { name = "Far 09", color = "#abcdef" }
+[[step]]
+cmd = "swatch.create"
+params = { name = "Far 10", color = "#fedcba" }
+[[step]]
+cmd = "swatch.create"
+params = { name = "Far 11", color = "#a1b2c3" }
+[[step]]
+cmd = "swatch.create"
+params = { name = "Far 12", color = "#3c2b1a" }
+[[step]]
+cmd = "frame.create"
+params = { rect = [72, 72, 300, 200] }
+save = "obj"
+[[step]]
+cmd = "selection.set"
+params = { ids = ["$obj/id"] }
+[[step]]
+request = { method = "ui.set", params = { panel = "swatches" } }
+[[step]]
+snapshot = { name = "row", query = "a11y", find = { name = "Far 12" } }
+[[step]]
+screenshot = "before: Far 12 is below the visible rows"
+
+[[step]]
+click_label = "Far 12"
+[[step]]
+expect = { query = "document.inspect", path = "/spreads/0/items/0/fill", equals = "Far 12" }
+[[step]]
+expect = { query = "a11y", find = { name = "Far 12" }, path = "/bounds/1", less = "row" }
+[[step]]
+focus_label = "Far 01"
+[[step]]
+expect = { query = "a11y", find = { name = "Far 01" }, path = "/focused", equals = true }
+# The same list checks two a11y readers: the applied swatch's row is the list's current row, and
+# rows read in a row in the flat dump.
+[[step]]
+expect = { query = "a11y", find = { role = "TreeItem", name = "Far 12" }, path = "/current", equals = "Page" }
+[[step]]
+expect = { query = "a11y", find = { role = "TreeItem", name = "Far 11" }, path = "/current", equals = "$null" }
+[[step]]
+expect = { query = "a11y", in_a_row = [{ role = "TreeItem", name = "Far 10" }, { role = "TreeItem", name = "Far 11" }, { role = "TreeItem", name = "Far 12" }] }

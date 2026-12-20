@@ -92,7 +92,11 @@ Actions:
 - `key = "Shift+ArrowRight"`: a key with modifiers `Shift`, `Alt`, `Cmd` (Ctrl off macOS),
   `Ctrl`. Key names are egui's (`ArrowLeft`, `Home`, `PageUp`, `Tab`, `Backspace`, `Delete`,
   `Slash`, `A`). `repeat = n` presses it n times.
-- `text = "Intro"`: typed text.
+- `text = "Intro"`: typed text (`ui.text`: it goes to a focused text field, dialog or palette,
+  else into the story).
+- `type_text = "ro"`: letters typed into whatever has keyboard focus, as a person's typing reaches
+  it (egui text events): a list's type-ahead after `focus_label` on one of its rows, or a field
+  no `text` step reaches (in-process only).
 - `tool = "type"`: select a tool.
 - `click = [x, y]` (screen points; add `shift`, `alt`, `cmd`, `ctrl`, `button`, `count` to the
   step, or `mods = ["cmd", "shift"]`: the modifier flags are held from the press, as `mods`), `drag = { x, y, toX, toY }`
@@ -104,6 +108,10 @@ Actions:
 - `focus_label = "name"` or `{ role, name }`: give keyboard focus to the first accessibility node
   that matches, as a screen reader's Focus action does (in-process only; a live window reports
   not scriptable). Use it where a click would also select or act.
+- `click_label`, `focus_label` and `hover_label` first scroll a node that lies outside the visible
+  part of its list or panel into view (a screen reader's ScrollIntoView), as a person scrolls to a
+  row below the fold, then use its new place. When the point still isn't visible after that, the
+  step fails ("outside the visible part of its panel") instead of clicking whatever is drawn there.
 - `hover_label = "name"` or `{ role, name }`: move the real pointer to the middle of the first
   accessibility node that matches and wait out the tooltip delay; the `cursor` observer then
   reads the tooltip. `hover = [x, y]` (screen points) or `{ x, y, space = "canvas" }` hovers a point.
@@ -162,6 +170,10 @@ Actions:
     may lead nowhere or to another link, but only to a place inside `$out`.
   - `mkfifo {path}`, `chmod {path, mode = "000"}` (octal): for hostile inputs.
   - `symlink`, `mkfifo` and `chmod` work on unix only; elsewhere the scenario is not scriptable.
+- `native_answer = "Don't Save"`: answers the native dialog waiting (see *Native dialogs*): a
+  message box by a button's label (any letter case), a file dialog with `{ path = "…" }` (`{ paths
+  = [ … ] }` for one that takes several files) or `"Cancel"`. Fails when none waits, or with the
+  labels on offer when the box has no such button. Returns the dialog it answered.
 - `fixture = "prices.xlsx"` with `save = "x"`: write a generated input file into
   `$out/fixtures/` and save `{path}` (`path = "$x/path"`). See *Fixtures*.
 - `fixture = "prices-v2.xlsx"` with `as = "prices.xlsx"`: the fixture is written under that file
@@ -216,11 +228,12 @@ Any action step may also carry:
   (`path` and the checks as usual), without running anything: `expect = { saved = "r", path =
   "/warnings", contains = "…" }` after `save = "r"` on a `file.place`.
 - Observers: `a11y` (the accessibility tree: `role`, `name`, `value`, `description`, `enabled`,
-  `checked`, `selected`, `focused`, `bounds`, `expanded`, `read_only`, `parent`, `index`;
+  `checked`, `selected`, `current`, `focused`, `bounds`, `expanded`, `read_only`, `parent`, `index`;
   `find = { role, name, name_contains, … }` picks the first matching node, or null),
   `tab_walk` (see below), `announcements` (live-region messages since the last read;
   reading clears them, and the setup's are cleared before the steps), `cursor` (`{icon,
-  tooltip}`), `clipboard` (the texts the app copied, oldest first).
+  tooltip}`), `clipboard` (the texts the app copied, oldest first), `native_dialogs` (see *Native
+  dialogs*), `window` (`{closeRequests, closed}`, see *Quitting and closing the window*).
 - `file` with `params = { path }`: what is at a path inside `$out` (the same confinement as `fs`;
   a link is described, not followed): `exists`, `kind` (`file`, `dir`, `symlink`, `fifo`, `other`),
   `size` and `sha256` (files), `text` (a UTF-8 file up to 16 MiB, else null), `entries` (a folder's
@@ -230,6 +243,8 @@ Any action step may also carry:
 - The `a11y` node fields beyond the visible state:
   - `expanded`: true or false on a node that opens and closes (tree rows, collapsible sections
     and their disclosure buttons, combo boxes, menus), null elsewhere.
+  - `current`: the node's current-item mark as AccessKit names it (`"Page"`, `"Step"`, `"True"`,
+    …), null when unset. A list's current row (the style in use) is `"Page"`.
   - `read_only`: true or false on a role that can be read-only (text fields, combo boxes,
     checkboxes, lists), null elsewhere.
   - `parent`: the parent's position in the dump (the array index of the whole `a11y` result),
@@ -268,9 +283,41 @@ Any action step may also carry:
   `inside` lets edges touch; `overlaps` needs shared area, or a rule (zero width or height) running
   through the other's inside; `outside` is not `overlaps`, so rects that only touch are outside.
 - `order = [a, b, …]`: each element is in the array, in this order (others may come between);
-  `in_a_row = [a, b, …]`: in this order with nothing between. Elements match as in `contains`
+  `in_a_row = [a, b, …]`: in this order with nothing between (in an `a11y` dump, what lies inside a
+  matching node and unnamed `GenericContainer` nodes don't count as between, so a list's rows, each
+  wrapped in a container and with child nodes of its own, are in a row). Elements match as in `contains`
   (strings exactly, objects by the keys given): panel row order, a copy right after its original.
 - `error = "text"`: the query itself must fail with that text.
+
+## Native dialogs
+
+File dialogs (Open, Save, choose a folder) and message boxes (Replace File?, a Save / Don't Save /
+Cancel question) are OS windows in the app, not egui dialogs, so `ui.inspect`'s `dialog` and the
+accessibility tree never hold them. In-process none is shown and nothing blocks: what the app asks
+waits until a step answers it.
+
+- `expect = { query = "native_dialogs", … }` reads the waiting ones, oldest first: `{kind =
+  "message", level, title, description, buttons = [labels]}` or `{kind = "open" | "openMany" |
+  "folder" | "save", title, directory, fileName, filters = [{name, extensions}]}`. The first is the
+  one a window would show; usually it is the only one.
+- `native_answer` answers it; what the answer continues (the save, the open, the close) runs before
+  the next step.
+- A dialog left unanswered at the end of a scenario is named in the report's notes.
+- Only one waiting dialog can be answered at a time: with two waiting, `native_answer` fails.
+- A person's paths go through these dialogs: `menu = "File › Open"` then `native_answer = { path =
+  … }` opens a file as File › Open does, with the questions that open asks (missing profiles,
+  profile mismatch). The control method `app.open` is the scripted open: it never asks.
+- A live window shows them as OS windows: there `native_dialogs` and `native_answer` are not
+  scriptable.
+
+## Quitting and closing the window
+
+In-process, a close the app asks for (`menu = "File › Quit DesignCraft"`, the control method
+`app.quit`) reaches it on the next frame as the window's close button would, so its unsaved-changes
+question shows (`ui.inspect`'s `dialog`). The window counts as closed when the app lets a close go
+through (it answers no CancelClose); the runner's process and the app go on, so later steps can still
+read it. `expect = { query = "window", … }` reads `{closeRequests, closed}`: how often the app asked
+to close its window, and whether a close went through.
 
 ## Between scenarios
 

@@ -23,6 +23,8 @@ const REPLY_FRAMES: usize = 600;
 const DRAIN_FRAMES: usize = 20_000;
 /// Quiet frames after the last injected event before a request counts as settled.
 const QUIET_FRAMES: usize = 3;
+/// Frames a scroll into view may take to come to rest.
+const SCROLL_FRAMES: usize = 120;
 
 /// The test clipboard: what the app last copied, and every text it copied.
 #[derive(Default)]
@@ -48,6 +50,17 @@ pub struct InProcess {
     status_parts: Vec<String>,
     /// The agent scope requests are sent with (`Driver::set_roots`); `None`: the person's channel.
     scope: Option<Arc<AgentScope>>,
+    window: Window,
+}
+
+/// The window's close requests, as eframe would handle them: a `Close` viewport command becomes a
+/// close request on the next frame, and the window closes unless that frame answers `CancelClose`.
+#[derive(Default)]
+struct Window {
+    requests: u32,
+    /// Deliver a close request on the next frame.
+    deliver: bool,
+    closed: bool,
 }
 
 impl InProcess {
@@ -92,6 +105,7 @@ impl InProcess {
         let ctx = egui::Context::default();
         app.install_framework(&ctx);
         let ready = Arc::new(AtomicBool::new(false));
+
         let mut harness = egui_kittest::Harness::builder()
             .with_context(ctx)
             .with_size(egui::vec2(width, height))
@@ -116,7 +130,7 @@ impl InProcess {
             );
         harness.input_mut().max_texture_side = Some(8192);
         ready.store(true, Ordering::Relaxed);
-        let mut me = Self { harness, tx, clip, announced: vec![], status_parts: vec![], scope: None };
+        let mut me = Self { harness, tx, clip, announced: vec![], status_parts: vec![], scope: None, window: Window::default() };
         for _ in 0..6 {
             me.step();
         }
@@ -127,6 +141,10 @@ impl InProcess {
     /// does. Returns whether the hook injected any event.
     fn step(&mut self) -> bool {
         let mut raw = std::mem::take(self.harness.input_mut());
+        let delivering = std::mem::take(&mut self.window.deliver);
+        if delivering {
+            raw.viewports.entry(egui::ViewportId::ROOT).or_default().events.push(egui::ViewportEvent::Close);
+        }
         let before = raw.events.len();
         let ctx = self.harness.ctx.clone();
         self.harness.state_mut().raw_input_hook(&ctx, &mut raw);
@@ -134,7 +152,22 @@ impl InProcess {
         *self.harness.input_mut() = raw;
         self.harness.step();
         self.note_announcements();
+        self.note_close(delivering);
         injected
+    }
+
+    /// Reads the frame's viewport commands for the window's close requests (see [`Window`]).
+    fn note_close(&mut self, delivered: bool) {
+        let commands = self.harness.output().viewport_output.get(&egui::ViewportId::ROOT).map(|v| v.commands.as_slice()).unwrap_or_default();
+        let cancelled = commands.iter().any(|c| matches!(c, egui::ViewportCommand::CancelClose));
+        let close = commands.iter().any(|c| matches!(c, egui::ViewportCommand::Close));
+        if delivered && !cancelled {
+            self.window.closed = true;
+        }
+        if close {
+            self.window.requests += 1;
+            self.window.deliver = true;
+        }
     }
 
     /// Steps until the hook has had nothing to inject for a few frames, then renders once: frames
@@ -154,6 +187,53 @@ impl InProcess {
             }
         }
         Err(format!("queued input still running after {DRAIN_FRAMES} frames"))
+    }
+
+    /// The visible accessibility node with this role, name and bounds.
+    fn node_at(&self, role: &str, name: &str, bounds: [f32; 4]) -> Option<egui_kittest::Node<'_>> {
+        self.harness.root().children_recursive().find(|node| {
+            let n = node.accesskit_node();
+            if n.is_hidden() || n.bounding_box().is_none() || format!("{:?}", n.role()) != role || n.label().as_deref().unwrap_or_default() != name {
+                return false;
+            }
+            let r = node.rect();
+            [r.min.x, r.min.y, r.max.x, r.max.y] == bounds
+        })
+    }
+
+    /// The part of the egui widget behind node `id` (the node or its nearest ancestor that is one)
+    /// that the last frame left visible: its rect within its clip. A widget with an empty rect of
+    /// its own (a craft list row registers one) says nothing about where it is drawn: the widget
+    /// around it does.
+    fn visible_rect(&self, id: egui::accesskit::NodeId) -> Option<egui::Rect> {
+        let ctx = self.harness.ctx.clone();
+        let visible = |id: egui::accesskit::NodeId| {
+            ctx.viewport(|vp| {
+                vp.prev_pass
+                    .widgets
+                    .layers()
+                    .flat_map(|(_, ws)| ws.iter())
+                    .find(|w| w.id.accesskit_id() == id && w.rect.is_positive())
+                    .map(|w| w.interact_rect)
+            })
+        };
+        let start = self.harness.root().children_recursive().find(|n| n.accesskit_node().locate().0 == id)?;
+        let mut node = Some(start.accesskit_node());
+        while let Some(n) = node {
+            if let Some(rect) = visible(n.locate().0) {
+                return Some(rect);
+            }
+            node = n.parent();
+        }
+        None
+    }
+
+    /// Whether `point` of node `id`, with these accessibility bounds, is drawn where a click there
+    /// reaches it. A list reports a row scrolled out of view with its bounds cut to nothing at the
+    /// view's edge; an egui widget keeps its whole rect, clipped by the widget around it.
+    fn shown(&self, id: egui::accesskit::NodeId, bounds: [f32; 4], point: egui::Pos2) -> bool {
+        let cut = bounds[2] - bounds[0] < 1.0 || bounds[3] - bounds[1] < 1.0;
+        !cut && self.visible_rect(id).is_none_or(|v| v.contains(point))
     }
 
     /// The craft runtime keeps each announcement on one live status node for a short while
@@ -248,6 +328,7 @@ impl Driver for InProcess {
                 "enabled": !n.is_disabled(),
                 "checked": checked,
                 "selected": n.is_selected(),
+                "current": n.data().aria_current().map(|c| format!("{c:?}")),
                 "focused": n.is_focused(),
                 "bounds": bounds,
                 "expanded": n.data().is_expanded(),
@@ -295,16 +376,89 @@ impl Driver for InProcess {
     }
 
     fn focus_node(&mut self, role: &str, name: &str, bounds: [f32; 4]) -> Result<(), String> {
-        let hit = self.harness.root().children_recursive().find(|node| {
-            let n = node.accesskit_node();
-            if n.is_hidden() || n.bounding_box().is_none() || format!("{:?}", n.role()) != role || n.label().as_deref().unwrap_or_default() != name {
-                return false;
-            }
-            let r = node.rect();
-            [r.min.x, r.min.y, r.max.x, r.max.y] == bounds
-        });
-        hit.ok_or_else(|| format!("no node {role} \"{name}\" to focus"))?.focus();
+        self.node_at(role, name, bounds).ok_or_else(|| format!("no node {role} \"{name}\" to focus"))?.focus();
         self.settle()
+    }
+
+    fn reveal(&mut self, role: &str, name: &str, bounds: [f32; 4], frac: (f32, f32)) -> Result<[f32; 4], String> {
+        let point = |b: [f32; 4]| egui::pos2(b[0] + (b[2] - b[0]) * frac.0, b[1] + (b[3] - b[1]) * frac.1);
+        let node = self.node_at(role, name, bounds).ok_or_else(|| format!("no node {role} \"{name}\" to scroll into view"))?;
+        let (id, tree) = node.accesskit_node().locate();
+        if self.shown(id, bounds, point(bounds)) {
+            return Ok(bounds);
+        }
+        // To the node itself: egui answers it for a widget, a craft list for one of its rows.
+        self.harness.input_mut().events.push(egui::Event::AccessKitActionRequest(egui::accesskit::ActionRequest {
+            action: egui::accesskit::Action::ScrollIntoView,
+            target_node: id,
+            target_tree: tree,
+            data: None,
+        }));
+        self.settle()?;
+        // Found again by role and name: a list may give a row another node as it scrolls. A
+        // scroll may take a few frames: wait until the node stays put.
+        let place = |me: &Self| {
+            me.harness
+                .root()
+                .children_recursive()
+                .find(|n| {
+                    let a = n.accesskit_node();
+                    !a.is_hidden()
+                        && a.bounding_box().is_some()
+                        && format!("{:?}", a.role()) == role
+                        && a.label().as_deref().unwrap_or_default() == name
+                })
+                .map(|n| {
+                    let r = n.rect();
+                    (n.accesskit_node().locate().0, [r.min.x, r.min.y, r.max.x, r.max.y])
+                })
+        };
+        let mut last = place(self);
+        let mut still = 0;
+        for _ in 0..SCROLL_FRAMES {
+            self.step();
+            let now = place(self);
+            still = if now == last { still + 1 } else { 0 };
+            last = now;
+            if still >= QUIET_FRAMES {
+                break;
+            }
+        }
+        let _ = self.harness.render();
+        let (id, after) = last.ok_or_else(|| format!("{role} \"{name}\" is gone after scrolling it into view"))?;
+        if self.shown(id, after, point(after)) {
+            return Ok(after);
+        }
+        let p = point(after);
+        let visible =
+            self.visible_rect(id).map_or("unknown".to_string(), |v| format!("({:.0}, {:.0})–({:.0}, {:.0})", v.min.x, v.min.y, v.max.x, v.max.y));
+        Err(format!(
+            "{role} \"{name}\": the point to use ({:.0}, {:.0}) lies outside the visible part of its panel {visible}, even after scrolling it into view (bounds before {bounds:?}, after {after:?})",
+            p.x, p.y
+        ))
+    }
+
+    fn type_text(&mut self, text: &str) -> Result<(), String> {
+        self.harness.input_mut().events.push(egui::Event::Text(text.to_string()));
+        self.settle()
+    }
+
+    fn native_dialogs(&mut self) -> Result<Vec<Value>, String> {
+        Ok(self.harness.state().native_dialogs_waiting().iter().map(crate::native::describe).collect())
+    }
+
+    fn answer_native(&mut self, arg: &Value) -> Result<Value, String> {
+        let waiting = self.harness.state().native_dialogs_waiting();
+        let first = waiting.first().ok_or("no native dialog is waiting")?;
+        let answer = crate::native::answer(first, arg)?;
+        let described = crate::native::describe(first);
+        self.harness.state_mut().answer_native_dialog(answer)?;
+        self.settle()?;
+        Ok(described)
+    }
+
+    fn window(&mut self) -> Result<Value, String> {
+        Ok(json!({"closeRequests": self.window.requests, "closed": self.window.closed}))
     }
 
     fn hold(&mut self, mods: Held) -> Result<(), String> {

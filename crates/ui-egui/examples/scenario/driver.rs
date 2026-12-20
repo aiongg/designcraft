@@ -58,6 +58,21 @@ pub trait Driver {
     /// Sends the following requests as an agent confined to `roots`, as `designcraft-cli mcp`'s
     /// roots confine it; `None` sends them on the person's own unconfined channel.
     fn set_roots(&mut self, roots: Option<&Roots>) -> Result<(), String>;
+    /// Scrolls the node with this role, name and bounds into view when the point at fractions
+    /// `frac` of its bounds lies outside the visible part of its scroll area, as a screen reader's
+    /// ScrollIntoView action does. Returns the node's bounds afterwards; an error when the point
+    /// stays hidden.
+    fn reveal(&mut self, role: &str, name: &str, bounds: [f32; 4], frac: (f32, f32)) -> Result<[f32; 4], String>;
+    /// Types `text` into whatever has keyboard focus (egui text events), as a person's typing does.
+    fn type_text(&mut self, text: &str) -> Result<(), String>;
+    /// The native dialogs (file dialogs, message boxes) waiting for an answer, oldest first, as
+    /// `native::describe` gives them.
+    fn native_dialogs(&mut self) -> Result<Vec<Value>, String>;
+    /// Answers the waiting native dialog (`native::answer`); returns its description.
+    fn answer_native(&mut self, arg: &Value) -> Result<Value, String>;
+    /// `{closeRequests, closed}`: how often the app asked to close its window, and whether a close
+    /// went through (no CancelClose answered it). The runner's process never ends on it.
+    fn window(&mut self) -> Result<Value, String>;
 }
 
 /// Drives `designcraft --control PORT` over TCP. Only control requests and screenshots go through;
@@ -132,6 +147,26 @@ impl Driver for Live {
     fn set_roots(&mut self, roots: Option<&Roots>) -> Result<(), String> {
         // The live window's agent folders are its own settings; the runner can't confine its channel.
         if roots.is_some() { Err(format!("{NOT_SCRIPTABLE} (live): automation roots are set in the window's agent settings")) } else { Ok(()) }
+    }
+
+    fn reveal(&mut self, _role: &str, _name: &str, bounds: [f32; 4], _frac: (f32, f32)) -> Result<[f32; 4], String> {
+        Ok(bounds)
+    }
+
+    fn type_text(&mut self, _text: &str) -> Result<(), String> {
+        Err(live_gap("typing to the focused widget"))
+    }
+
+    fn native_dialogs(&mut self) -> Result<Vec<Value>, String> {
+        Err(format!("{NOT_SCRIPTABLE} (live): native dialogs are OS windows"))
+    }
+
+    fn answer_native(&mut self, _arg: &Value) -> Result<Value, String> {
+        Err(format!("{NOT_SCRIPTABLE} (live): native dialogs are OS windows"))
+    }
+
+    fn window(&mut self) -> Result<Value, String> {
+        Err(live_gap("window close observer"))
     }
 }
 

@@ -106,6 +106,8 @@ const ACTIONS: &[&str] = &[
     "drag_cell",
     "hover",
     "hover_label",
+    "type_text",
+    "native_answer",
     "fixture",
     "fs",
     "wait_until",
@@ -175,6 +177,13 @@ pub fn run(d: &mut dyn Driver, s: &Scenario, setups: &Setups, out: &Path) -> Out
                 Some(file)
             });
             failure = Some(Failure { at, dump, step, expected: e.expected, actual: e.actual });
+        }
+    }
+    // The in-process host never shows a native dialog, so one the scenario left unanswered would
+    // otherwise go unnoticed.
+    if let Ok(waiting) = r.d.native_dialogs() {
+        for w in waiting {
+            notes.push(format!("native dialog left unanswered: {}", short(&w, 200)));
         }
     }
     // The next scenario starts unconfined, with no key held.
@@ -393,6 +402,12 @@ impl Runner<'_> {
                 Ok(last)
             }
             "text" => self.req("ui.text", json!({"text": arg})),
+            "type_text" => {
+                let text = arg.as_str().ok_or_else(|| fail("type_text = \"letters\"", short(arg, 80)))?;
+                self.d.type_text(text).map_err(|e| from_err("type_text", e))?;
+                Ok(Value::Null)
+            }
+            "native_answer" => self.d.answer_native(arg).map_err(|e| from_err("native_answer", e)),
             "tool" => self.req("ui.tool.select", json!({"tool": arg})),
             "click" => {
                 let mut p = match arg {
@@ -518,6 +533,7 @@ impl Runner<'_> {
                     .unwrap_or_default();
                 let bounds: [f32; 4] = b.try_into().map_err(|_| fail("bounds on the node", short(&node, 160)))?;
                 let text = |k: &str| node.get(k).and_then(Value::as_str).unwrap_or_default().to_string();
+                let bounds = r.d.reveal(&text("role"), &text("name"), bounds, (0.5, 0.5)).map_err(|e| from_err("scroll into view", e))?;
                 r.d.focus_node(&text("role"), &text("name"), bounds).map_err(|e| from_err("focus_label", e))?;
                 Ok(Value::Null)
             }),
@@ -676,8 +692,13 @@ impl Runner<'_> {
         let (fx, fy) = (frac(&mut find, "fx"), frac(&mut find, "fy"));
         let nodes = self.d.a11y().map_err(|e| from_err("a11y", e))?;
         let node = find_node(&nodes, &find).ok_or_else(|| fail(format!("a node {}", short(&find, 120)), "none in the accessibility tree"))?;
-        let b = node.get("bounds").and_then(Value::as_array).ok_or_else(|| fail("bounds on the node", short(&node, 160)))?;
-        let n = |i: usize| b.get(i).and_then(Value::as_f64).unwrap_or(0.0);
+        let b: Vec<f32> =
+            node.get("bounds").and_then(Value::as_array).map(|b| b.iter().map(|v| v.as_f64().unwrap_or(0.0) as f32).collect()).unwrap_or_default();
+        let bounds: [f32; 4] = b.try_into().map_err(|_| fail("bounds on the node", short(&node, 160)))?;
+        // A row below the fold of its list is scrolled into view first, as a person scrolls to it.
+        let text = |k: &str| node.get(k).and_then(Value::as_str).unwrap_or_default().to_string();
+        let b = self.d.reveal(&text("role"), &text("name"), bounds, (fx as f32, fy as f32)).map_err(|e| from_err("scroll into view", e))?;
+        let n = |i: usize| f64::from(b[i]);
         Ok((n(0) + (n(2) - n(0)) * fx, n(1) + (n(3) - n(1)) * fy))
     }
 
@@ -792,6 +813,8 @@ impl Runner<'_> {
                 Value::Array(walk)
             }
             "announcements" => json!(self.d.announcements().map_err(|e| from_err("announcements", e))?),
+            "native_dialogs" => json!(self.d.native_dialogs().map_err(|e| from_err("native_dialogs", e))?),
+            "window" => self.d.window().map_err(|e| from_err("window", e))?,
             "cursor" => self.d.cursor().map_err(|e| from_err("cursor", e))?,
             "clipboard" => json!(self.d.clipboard_out().map_err(|e| from_err("clipboard", e))?),
             "selection" => self.req("document.inspect", json!({}))?.get("selection").cloned().unwrap_or(Value::Null),
@@ -1153,13 +1176,22 @@ fn rect_relation(kind: &str, a: [f64; 4], b: [f64; 4]) -> bool {
 }
 
 /// Whether each of `wanted` is in `items` (an element matching as in `contains`), in that order;
-/// with `adjacent`, each right after the one before.
+/// with `adjacent`, each right after the one before. In an accessibility dump (nodes with
+/// `role` and `parent`), what lies inside a matching node and unnamed `GenericContainer` nodes
+/// don't count as between: a list wraps each option in a container and gives a row child nodes.
 fn in_order(items: &[Value], wanted: &[Value], adjacent: bool) -> bool {
     let matches = |x: &Value, w: &Value| subset(x, w);
     if wanted.is_empty() {
         return true;
     }
     if adjacent {
+        let dump = items.iter().all(|x| x.get("role").is_some() && x.get("parent").is_some());
+        let wanted_at = |i: usize| wanted.iter().any(|w| matches(&items[i], w));
+        let parent = |i: usize| items[i].get("parent").and_then(Value::as_u64).map(|p| p as usize).filter(|p| *p < i);
+        let inside_wanted = |i: usize| std::iter::successors(parent(i), |p| parent(*p)).any(wanted_at);
+        let wrapper = |x: &Value| x.get("role").and_then(Value::as_str) == Some("GenericContainer") && x.get("name").is_none_or(Value::is_null);
+        let items: Vec<&Value> =
+            items.iter().enumerate().filter(|(i, x)| !dump || wanted_at(*i) || !(wrapper(x) || inside_wanted(*i))).map(|(_, x)| x).collect();
         return (0..items.len()).any(|start| wanted.iter().enumerate().all(|(j, w)| items.get(start + j).is_some_and(|x| matches(x, w))));
     }
     let mut from = 0;
