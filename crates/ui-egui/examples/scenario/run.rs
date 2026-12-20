@@ -389,7 +389,7 @@ impl Runner<'_> {
                 if !matches!(at, "start" | "end") {
                     return Err(fail("caret_paragraph.at = start | end", at));
                 }
-                let got = self.req("story.get", json!({"story": story}))?;
+                let got = self.req("engine.execute", json!({"command": "story.get", "params": {"story": story}}))?;
                 let text = got.get("text").and_then(Value::as_str).ok_or_else(|| fail("story.get text", short(&got, 120)))?;
                 let mut start = 0;
                 let mut para = None;
