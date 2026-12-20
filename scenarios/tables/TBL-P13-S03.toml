@@ -1,0 +1,80 @@
+id = "TBL-P13-S03"
+title = "Choosing a mode in a table holds for that table only; the Table button gives the caret table controls; the table mode is refused outside a table"
+features = ["TBL-147"]
+observed_by = ["ui", "a11y"]
+setup = "p13-two"
+note = "A is the saved text mode at the start (a fresh app)."
+
+[[step]]
+cmd = "table.select"
+params = { story = "$t/story", table = "$t/table", row = 0, col = 0 }
+[[step]]
+expect = { query = "ui.inspect", path = "/controlBar/mode", equals = "table" }
+[[step]]
+click_label = { name = "Paragraph Formatting Controls" }
+[[step]]
+expect = { query = "ui.inspect", path = "/controlBar/mode", equals = "text" }
+[[step]]
+expect = { query = "a11y", find = { name = "Paragraph Formatting Controls" }, path = "/checked", equals = true }
+note = "¶ chooses the paragraph controls for this table"
+[[step]]
+expect = { query = "a11y", find = { name = "Table Formatting Controls" }, path = "/checked", not_equals = true }
+[[step]]
+screenshot = "¶ chosen inside the table: the paragraph controls, the Table button off"
+[[step]]
+cmd = "table.select"
+params = { story = "$t/story", table = "$t/table", row = 1, col = 1 }
+[[step]]
+expect = { query = "ui.inspect", path = "/controlBar/mode", equals = "text" }
+note = "another cell of the same table: the choice holds"
+[[step]]
+expect = { query = "a11y", find = { name = "Paragraph Formatting Controls" }, path = "/checked", equals = true }
+[[step]]
+cmd = "text.select"
+params = { story = "$frame/story", anchor = 0, focus = 0 }
+[[step]]
+expect = { query = "ui.inspect", path = "/controlBar/mode", equals = "text" }
+[[step]]
+expect = { query = "a11y", find = { name = "Paragraph Formatting Controls" }, path = "/checked", equals = true }
+note = "outside the table the saved state shows: paragraph controls"
+[[step]]
+cmd = "table.select"
+params = { story = "$t/story", table = "$t/table", row = 0, col = 2 }
+[[step]]
+expect = { query = "ui.inspect", path = "/controlBar/mode", equals = "table" }
+note = "coming back into the table starts again from the cell selection"
+# The caret alone, then the Table button.
+[[step]]
+caret = { story = "$t/story", table = "$t/table", row = 0, col = 2, at = "end" }
+[[step]]
+expect = { query = "ui.inspect", path = "/controlBar/mode", equals = "text" }
+[[step]]
+click_label = { name = "Table Formatting Controls" }
+[[step]]
+expect = { query = "ui.inspect", path = "/controlBar/mode", equals = "table" }
+note = "the Table button gives the caret's cell the table controls"
+[[step]]
+expect = { query = "a11y", find = { name = "Rows" }, exists = true }
+[[step]]
+caret = { story = "$t/story", table = "$t/table", row = 2, col = 3, at = "end" }
+[[step]]
+expect = { query = "ui.inspect", path = "/controlBar/mode", equals = "table" }
+note = "the choice holds in the next cell"
+[[step]]
+screenshot = "Caret in a cell with the Table button chosen: the table controls"
+# A second table starts again.
+[[step]]
+caret = { story = "$t2/story", table = "$t2/table", row = 0, col = 0, at = "end" }
+[[step]]
+expect = { query = "ui.inspect", path = "/controlBar/mode", equals = "text" }
+note = "the second table starts from the rule: the caret alone shows text"
+# Outside every table the table mode is refused.
+[[step]]
+cmd = "text.select"
+params = { story = "$frame/story", anchor = 0, focus = 0 }
+[[step]]
+request = { method = "ui.menu.invoke", params = { command = "window.controlBarMode", params = { mode = "table" } } }
+expect_error = "table controls show only while"
+[[step]]
+expect = { query = "ui.inspect", path = "/controlBar/mode", equals = "text" }
+note = "the bar is unchanged"

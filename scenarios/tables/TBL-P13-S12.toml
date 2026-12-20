@@ -1,0 +1,75 @@
+id = "TBL-P13-S12"
+title = "Escape restores the shown value, Enter commits and keeps the focus, a value past the range is clamped, text is refused"
+features = ["TBL-147"]
+observed_by = ["ui", "document"]
+setup = "p13-table"
+
+
+[[step]]
+cmd = "table.setRowHeight"
+params = { story = "$t/story", table = "$t/table", rows = [0, 0], height = 24, mode = "atLeast" }
+[[step]]
+cmd = "table.select"
+params = { story = "$t/story", table = "$t/table", rows = [0, 0], cols = [0, 0] }
+[[step]]
+snapshot = { name = "history0", query = "document.history" }
+[[step]]
+click_label = { name = "Row Height" }
+[[step]]
+key = "Cmd+A"
+[[step]]
+text = "30"
+[[step]]
+key = "Escape"
+[[step]]
+expect = { query = "a11y", find = { name = "Row Height" }, path = "/value", contains = "24" }
+note = "Escape restores the shown value"
+[[step]]
+expect = { query = "document.history", path = "/undo", same = "history0" }
+[[step]]
+click_label = { name = "Row Height" }
+[[step]]
+key = "Cmd+A"
+[[step]]
+text = "30"
+[[step]]
+key = "Enter"
+[[step]]
+expect = { query = "table.get", params = { story = "$t/story", table = "$t/table", cells = false }, path = "/rows/0/height", equals = 30 }
+[[step]]
+expect = { query = "a11y", find = { name = "Row Height" }, path = "/focused", equals = true }
+note = "Enter leaves the focus in the field"
+[[step]]
+cmd = "edit.undo"
+[[step]]
+expect = { query = "table.get", params = { story = "$t/story", table = "$t/table", cells = false }, path = "/rows/0/height", equals = 24 }
+note = "the commit was one undo step"
+[[step]]
+click_label = { name = "Row Height" }
+[[step]]
+key = "Cmd+A"
+[[step]]
+text = "5000000"
+[[step]]
+key = "Enter"
+[[step]]
+expect = { query = "table.get", params = { story = "$t/story", table = "$t/table", cells = false }, path = "/rows/0/height", equals = 10000 }
+note = "clamped to the field's maximum"
+[[step]]
+expect = { query = "a11y", find = { name = "Row Height" }, path = "/value", contains = "10000" }
+[[step]]
+snapshot = { name = "history1", query = "document.history" }
+[[step]]
+click_label = { name = "Row Height" }
+[[step]]
+key = "Cmd+A"
+[[step]]
+text = "abc"
+[[step]]
+key = "Enter"
+[[step]]
+expect = { query = "document.history", path = "/undo", same = "history1" }
+note = "text runs no command"
+[[step]]
+expect = { query = "a11y", find = { name = "Row Height" }, path = "/value", contains = "10000" }
+note = "the field shows the value again"

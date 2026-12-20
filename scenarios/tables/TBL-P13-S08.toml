@@ -1,0 +1,80 @@
+id = "TBL-P13-S08"
+title = "Vertical alignment and rotation: none pressed when mixed, one press sets every cell of the range, Undo steps back; graphic cells cannot turn text"
+features = ["TBL-147"]
+observed_by = ["document", "ui", "render"]
+setup = "p13-table"
+
+
+[[step]]
+cmd = "table.setCell"
+params = { story = "$t/story", table = "$t/table", rows = [0, 1], cols = [0, 1], text = "Turn me around" }
+note = "text in the four cells, so the render has something to turn"
+[[step]]
+cmd = "table.setCell"
+params = { story = "$t/story", table = "$t/table", row = 0, col = 0, vj = "top" }
+[[step]]
+cmd = "table.setCell"
+params = { story = "$t/story", table = "$t/table", row = 0, col = 1, vj = "bottom" }
+[[step]]
+cmd = "table.select"
+params = { story = "$t/story", table = "$t/table", rows = [0, 1], cols = [0, 1] }
+[[step]]
+expect = { query = "a11y", find = { name = "Align Top" }, path = "/checked", not_equals = true }
+[[step]]
+expect = { query = "a11y", find = { name = "Align Center" }, path = "/checked", not_equals = true }
+[[step]]
+expect = { query = "a11y", find = { name = "Align Bottom" }, path = "/checked", not_equals = true }
+[[step]]
+expect = { query = "a11y", find = { name = "Justify Vertically" }, path = "/checked", not_equals = true }
+note = "rows 0-1 hold top and bottom: no alignment button is pressed"
+[[step]]
+expect = { query = "a11y", find = { name = "Rotate Text 0°" }, path = "/checked", equals = true }
+note = "all four cells are unturned: the 0° button is pressed"
+[[step]]
+screenshot = "Mixed alignment: no alignment button pressed"
+[[step]]
+click_label = { name = "Align Center" }
+[[step]]
+expect = { query = "table.getCellOptions", params = { story = "$t/story", table = "$t/table", rows = [0, 1], cols = [0, 1] }, path = "/vj", equals = "center" }
+note = "all four cells share the value"
+[[step]]
+expect = { query = "a11y", find = { name = "Align Center" }, path = "/checked", equals = true }
+[[step]]
+snapshot = { name = "cell_before", query = "cell_rect", params = { story = "$t/story", table = "$t/table", row = 0, col = 0 } }
+[[step]]
+click_label = { name = "Rotate Text 90°" }
+[[step]]
+expect = { query = "table.getCellOptions", params = { story = "$t/story", table = "$t/table", rows = [0, 1], cols = [0, 1] }, path = "/rotation", equals = 90 }
+[[step]]
+expect = { query = "a11y", find = { name = "Rotate Text 90°" }, path = "/checked", equals = true }
+[[step]]
+expect = { query = "cell_rect", params = { story = "$t/story", table = "$t/table", row = 0, col = 0 }, path = "/y1", greater = "cell_before/y1" }
+note = "the text turned a quarter: it runs down the cell, so the row grows taller to hold it"
+[[step]]
+screenshot = "Text turned 90 degrees in four cells; the text runs downward"
+[[step]]
+cmd = "edit.undo"
+[[step]]
+cmd = "edit.undo"
+[[step]]
+expect = { query = "table.getCellOptions", params = { story = "$t/story", table = "$t/table", rows = [0, 1], cols = [0, 1] }, path = "/rotation", equals = 0 }
+[[step]]
+expect = { query = "table.getCellOptions", params = { story = "$t/story", table = "$t/table", rows = [0, 1], cols = [0, 1] }, path = "/vj", equals = "$null" }
+note = "two Undos: the alignment is mixed again (null)"
+[[step]]
+cmd = "table.select"
+params = { story = "$t/story", table = "$t/table", row = 0, col = 1 }
+[[step]]
+expect = { query = "a11y", find = { name = "Align Bottom" }, path = "/checked", equals = true }
+# A graphic cell cannot turn text.
+[[step]]
+cmd = "table.placeGraphic"
+params = { story = "$t/story", table = "$t/table", row = 2, col = 2, name = "blue.png", embed = true, base64 = "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAAEUlEQVR4nGPQqDiBFTEMLQkAAtVaAcSRe60AAAAASUVORK5CYII=" }
+[[step]]
+cmd = "table.select"
+params = { story = "$t/story", table = "$t/table", row = 2, col = 2 }
+[[step]]
+expect = { query = "a11y", find = { name = "Rotate Text 90°" }, path = "/enabled", equals = false }
+note = "a graphic cell has no text rotation"
+[[step]]
+screenshot = "A graphic cell selected: the rotation buttons are disabled"
