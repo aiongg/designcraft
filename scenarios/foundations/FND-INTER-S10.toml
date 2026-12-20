@@ -43,6 +43,14 @@ params = { path = "$out/inter-s10-x4.pdf", standard = "x4" }
 save = "x4"
 [[step]]
 expect = { saved = "x4", path = "/warnings", contains = "button action" }
+[[step]]
+expect = { query = "file.inspectPdf", params = { path = "$out/inter-s10-x4.pdf" }, path = "/pages", length = 4 }
+[[step]]
+note = "the interactive export, which carries the viewer actions (read with craft-libs#10155)"
+cmd = "file.exportPdf"
+params = { path = "$out/inter-s10.pdf" }
+[[step]]
+expect = { query = "file.inspectPdf", params = { path = "$out/inter-s10.pdf" }, path = "/pages", length = 4 }
 # The View Zoom select of the Buttons and Forms panel lists the ten views. verify: selecting the button shows its action row selected, and the select is a ComboBox named View Zoom whose options are nodes once it is open.
 [[step]]
 cmd = "selection.set"
@@ -57,4 +65,11 @@ note = "ten options, in this order"
 [[step]]
 key = "Escape"
 [[step]]
-person = "In an interactive PDF in a viewer the four buttons act as viewer actions. (The View Zoom select's ten options are scripted above.)"
+# after #10155: assumes file.inspectPdf passes #10155's PageContent.annotations through as JSON (camelCase: subtype, rect, action {kind, name, dest {page}}); the four buttons are on page 2 (index 1).
+# after #10155: Go To Page 3: expect = { query = "file.inspectPdf", params = { path = "$out/inter-s10.pdf" }, path = "/pages/1/annotations", contains = { rect = [20, 20, 80, 30], action = { kind = "GoTo", dest = { page = 2 } } } }
+# after #10155: Previous View: expect = { query = "file.inspectPdf", params = { path = "$out/inter-s10.pdf" }, path = "/pages/1/annotations", contains = { rect = [20, 60, 80, 30], action = { kind = "Named", name = "GoBack" } } }
+# after #10155: Next View: expect = { query = "file.inspectPdf", params = { path = "$out/inter-s10.pdf" }, path = "/pages/1/annotations", contains = { rect = [20, 100, 80, 30], action = { kind = "Named", name = "GoForward" } } }
+# after #10155: View Zoom Fit Width: expect = { query = "file.inspectPdf", params = { path = "$out/inter-s10.pdf" }, path = "/pages/1/annotations", contains = { rect = [20, 140, 80, 30], action = { kind = "Named", name = "FitWidth" } } }
+# after #10155: PDF/X-4 keeps only a plain link for Go To Page: expect = { query = "file.inspectPdf", params = { path = "$out/inter-s10-x4.pdf" }, path = "/pages/1/annotations", contains = { subtype = "Link", action = { kind = "GoTo", dest = { page = 2 } } } }
+# after #10155: expect = { query = "file.inspectPdf", params = { path = "$out/inter-s10-x4.pdf" }, path = "/pages/1/annotations", not_contains = { action = { kind = "Named" } } }
+person = "Open inter-s10.pdf in a PDF viewer, page 2: Go To Page 3 goes to page 3, Previous View and Next View move through the view history, View Zoom fits the page width."

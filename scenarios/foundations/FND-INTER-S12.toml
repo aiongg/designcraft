@@ -79,5 +79,64 @@ click_label = { role = "ListBoxOption", name_contains = "On Roll Over" }
 expect = { query = "a11y", find = { role = "ListItem", name_contains = "not in PDF" }, exists = true }
 [[step]]
 expect = { query = "a11y", find = { name_contains = "Buttons act in interactive PDF export" }, exists = false }
+# Check actions for: Fixed Layout EPUB and HTML mark the row of every event (one row each) with text in the row's name (', not in EPUB'); Preview marks none.
 [[step]]
-person = "Choose Check actions for: Fixed Layout EPUB, HTML, then Preview, with each event chosen: the markers read '(not in EPUB)' / '(not in HTML)' on every row, and none for Preview. The marker is text, not only colour."
+click_label = { role = "ComboBox", name_contains = "Check actions" }
+[[step]]
+click_label = { role = "ListBoxOption", name_contains = "Fixed Layout EPUB" }
+[[step]]
+wait_until = { frames = 30, query = "a11y", find = { role = "ListItem", name_contains = "not in EPUB" }, exists = true }
+[[step]]
+click_label = { role = "ComboBox", name = "Event" }
+[[step]]
+click_label = { role = "ListBoxOption", name_contains = "On Release or Tap" }
+[[step]]
+wait_until = { frames = 30, query = "a11y", find = { role = "ListItem", name_contains = "not in EPUB" }, exists = true }
+[[step]]
+click_label = { role = "ComboBox", name = "Event" }
+[[step]]
+click_label = { role = "ListBoxOption", name_contains = "On Tap" }
+[[step]]
+wait_until = { frames = 30, query = "a11y", find = { role = "ListItem", name_contains = "not in EPUB" }, exists = true }
+[[step]]
+click_label = { role = "ComboBox", name_contains = "Check actions" }
+[[step]]
+click_label = { role = "ListBoxOption", name_contains = "HTML" }
+[[step]]
+wait_until = { frames = 30, query = "a11y", find = { role = "ListItem", name_contains = "not in HTML" }, exists = true }
+[[step]]
+click_label = { role = "ComboBox", name = "Event" }
+[[step]]
+click_label = { role = "ListBoxOption", name_contains = "On Release or Tap" }
+[[step]]
+wait_until = { frames = 30, query = "a11y", find = { role = "ListItem", name_contains = "not in HTML" }, exists = true }
+[[step]]
+click_label = { role = "ComboBox", name = "Event" }
+[[step]]
+click_label = { role = "ListBoxOption", name_contains = "On Roll Over" }
+[[step]]
+wait_until = { frames = 30, query = "a11y", find = { role = "ListItem", name_contains = "not in HTML" }, exists = true }
+[[step]]
+click_label = { role = "ComboBox", name_contains = "Check actions" }
+[[step]]
+click_label = { role = "ListBoxOption", name_contains = "Preview" }
+[[step]]
+expect = { query = "a11y", find = { role = "ListItem", name_contains = "Go To State" }, exists = true }
+[[step]]
+wait_until = { frames = 30, query = "a11y", find = { role = "ListItem", name_contains = "not in " }, exists = false }
+[[step]]
+click_label = { role = "ComboBox", name = "Event" }
+[[step]]
+click_label = { role = "ListBoxOption", name_contains = "On Release or Tap" }
+[[step]]
+expect = { query = "a11y", find = { role = "ListItem", name_contains = "Go To Page" }, exists = true }
+[[step]]
+wait_until = { frames = 30, query = "a11y", find = { role = "ListItem", name_contains = "not in " }, exists = false }
+[[step]]
+click_label = { role = "ComboBox", name = "Event" }
+[[step]]
+click_label = { role = "ListBoxOption", name_contains = "On Tap" }
+[[step]]
+expect = { query = "a11y", find = { role = "ListItem", name_contains = "Go To URL" }, exists = true }
+[[step]]
+wait_until = { frames = 30, query = "a11y", find = { role = "ListItem", name_contains = "not in " }, exists = false }

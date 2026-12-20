@@ -3,7 +3,8 @@ title = "Go To Destination: same-document anchor, another file's anchor, the anc
 features = ["INT-045"]
 observed_by = ["document", "export", "ui"]
 setup = "in-anchor-docs"
-# needs: a PDF annotation and named-destination reader for the export half (person step); file.inspectPdf (#4690) doesn't read them.
+# The PDF's actions and named destinations need craft-libs#10155 (annotations, actions and destinations in file.inspectPdf); until it lands the export half is a person step.
+# inter-s06-before.pdf is exported before the anchor is deleted, so the export half needs no re-run.
 
 [[step]]
 cmd = "button.addAction"
@@ -51,6 +52,26 @@ save = "pr2"
 [[step]]
 expect = { saved = "pr2", path = "/effects/0/goToPage/page", equals = 2 }
 [[step]]
+note = "a second text anchor named Intro is refused, so a name has one anchor in a document (a repeated name in the PDF keeps its earliest page; nothing in a document can make one)"
+cmd = "frame.create"
+params = { spread = 4, rect = [36, 36, 300, 200], content = "text", text = "Second intro." }
+save = "tf2"
+[[step]]
+cmd = "text.select"
+params = { story = "$tf2/story", anchor = 0, focus = 0 }
+[[step]]
+cmd = "anchor.create"
+params = { name = "Intro" }
+expect_error = "a text anchor named `Intro` is already in this document"
+[[step]]
+cmd = "selection.set"
+params = { ids = ["$r/id"] }
+[[step]]
+cmd = "file.exportPdf"
+params = { path = "$out/inter-s06-before.pdf" }
+[[step]]
+expect = { query = "file.inspectPdf", params = { path = "$out/inter-s06-before.pdf" }, path = "/pages", length = 5 }
+[[step]]
 note = "deleting the anchor makes the first action broken, reported by button.issues. verify: selecting the anchor mark (3 bytes, U+E00B) after the inserted 7 bytes and text.delete removes it"
 cmd = "text.select"
 params = { story = "$tf/story", anchor = 7, focus = 10 }
@@ -74,4 +95,11 @@ save = "pdf"
 expect = { saved = "pdf", path = "/warnings", contains = "missing" }
 note = "verify: the export's warning for a broken action says what it acts on is missing"
 [[step]]
-person = "Re-run without the deletion steps if needed, then open inter-s06.pdf: the same-document action targets page 3, the other is a remote jump naming inter-ref.designcraft and 'Ref', and the file has a named destination 'Intro'. Two anchors of one name resolve to the first."
+# after #10155: assumes file.inspectPdf passes #10155's PageContent.annotations (camelCase) per page and its Document as a top-level `document` (destinations [{name, dest {page}}]); $r is the only button on page 1, so it is annotation 0.
+# after #10155: same-document action -> page 3: expect = { query = "file.inspectPdf", params = { path = "$out/inter-s06-before.pdf" }, path = "/pages/0/annotations/0/action/dest/page", equals = 2 }
+# after #10155: expect = { query = "file.inspectPdf", params = { path = "$out/inter-s06-before.pdf" }, path = "/pages/0/annotations/0/action/kind", equals = "GoTo" }
+# after #10155: the other-document action follows it as a remote jump: expect = { query = "file.inspectPdf", params = { path = "$out/inter-s06-before.pdf" }, path = "/pages/0/annotations/0/action/next/0/kind", equals = "GoToR" }
+# after #10155: naming the other document's PDF: expect = { query = "file.inspectPdf", params = { path = "$out/inter-s06-before.pdf" }, path = "/pages/0/annotations/0/action/next/0/file", contains = "inter-ref" }
+# after #10155: and its anchor: expect = { query = "file.inspectPdf", params = { path = "$out/inter-s06-before.pdf" }, path = "/pages/0/annotations/0/action/next/0/dest/name", equals = "Ref" }
+# after #10155: named destination Intro on page 3: expect = { query = "file.inspectPdf", params = { path = "$out/inter-s06-before.pdf" }, path = "/document/destinations", contains = { name = "Intro", dest = { page = 2 } } }
+person = "Open inter-s06-before.pdf: the same-document action targets page 3, the other is a remote jump naming the other document (inter-ref) and 'Ref', and the file has a named destination 'Intro' on page 3."

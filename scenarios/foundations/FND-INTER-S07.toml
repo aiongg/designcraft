@@ -3,7 +3,7 @@ title = "Show/Hide targets: only buttons and fields qualify, the item can't targ
 features = ["INT-048"]
 observed_by = ["document", "ui", "render"]
 setup = "in-vis"
-# needs: #4691 (ui.render probe) to count pixels of B in print/non-interactive output; until then that part is a person step.
+# B gets a black fill before the drawing checks, so the page renderer and the PDF paint something where it is.
 
 [[step]]
 cmd = "button.addAction"
@@ -50,4 +50,19 @@ params = { ids = ["$b/id"], hidden = true }
 note = "verify: document.inspect lists the spread's items; B is among them"
 expect = { query = "document", path = "/spreads/0/items", length = 4 }
 [[step]]
-person = "Layout view: B is still drawn. Print preview or a non-interactive PDF (standard x4) also draws B. (With #4691, a ui.render probe over B's rectangle turns this into a pixel check.)"
+cmd = "object.fill"
+params = { swatch = "[Black]", ids = ["$b/id"] }
+[[step]]
+expect = { query = "button.list", path = "/1/hiddenUntilTriggered", equals = true }
+[[step]]
+note = "an empty part of the page beside B, for comparison"
+snapshot = { name = "blank", query = "ui.render", params = { page = 0, probe = [140, 80, 100, 40] } }
+[[step]]
+note = "the page renderer (Layout and Preview, as print draws it) paints B while it is Hidden Until Triggered"
+expect = { query = "ui.render", params = { page = 0, probe = [20, 80, 100, 40] }, path = "/coverage", greater = "blank" }
+[[step]]
+note = "a non-interactive PDF (standard x4) paints B's fill at B's rectangle"
+cmd = "file.exportPdf"
+params = { path = "$out/inter-s07-x4.pdf", standard = "x4" }
+[[step]]
+expect = { query = "file.inspectPdf", params = { path = "$out/inter-s07-x4.pdf" }, path = "/pages/0/paths", contains = { fill = true, rect = [20, 80, 100, 40] } }

@@ -46,7 +46,21 @@ expect_error = "`url` must start with http://, https:// or mailto:"
 note = "every refusal left the document as it was: still two actions"
 expect = { query = "button.list", path = "/0/events/0/actions", length = 2 }
 [[step]]
-note = "UI: the path field and Choose... set the same value. The file dialog is window-only."
+note = "UI: the path field and Choose... set the same value"
 request = { method = "ui.set", params = { panel = "buttons" } }
 [[step]]
-person = "In the panel, select the Open File row: the path text field shows the path, and Choose... opens a file dialog whose pick sets the same path value."
+note = "the first Open File row (docs/a.pdf): its path field shows the stored path"
+click_label = { role = "ListItem", name_contains = "Open File" }
+[[step]]
+expect = { query = "a11y", find = { role = "TextInput", value = "docs/a.pdf" }, exists = true }
+[[step]]
+note = "Choose... asks for a file; the pick becomes the action's path and the field shows it"
+click_label = { role = "Button", name_contains = "Choose" }
+[[step]]
+expect = { query = "native_dialogs", path = "/0/kind", equals = "open" }
+[[step]]
+native_answer = { path = "$out/picked.pdf" }
+[[step]]
+expect = { query = "button.list", path = "/0/events/0/actions/0/action/path", contains = "picked.pdf" }
+[[step]]
+expect = { query = "a11y", find = { role = "TextInput", value = "$out/picked.pdf" }, exists = true }
