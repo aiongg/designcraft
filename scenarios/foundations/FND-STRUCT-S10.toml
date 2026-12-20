@@ -63,4 +63,4 @@ cmd = "edit.paste"
 [[step]]
 expect = { query = "xml.structure", path = "/tree/5/text", equals = "Alpha" }
 [[step]]
-person = "Not scripted: opening a document saved before this package (page, top, left order) and an older build ignoring the new fields; a file with an element kind from a newer version needs a build that writes one."
+person = "Same check as FND-INTER-S16: a file saved by the previous build opens with its structure in page, top, left order, the previous build ignores the new structure fields, and a file with an element kind from a newer version opens."

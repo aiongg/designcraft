@@ -67,5 +67,10 @@ expect = { query = "a11y", find = { focused = true }, path = "/name", contains =
 key = "ArrowUp"
 [[step]]
 expect = { query = "a11y", find = { focused = true }, path = "/name", equals = "$bravo/name" }
+# Survivor of the screen-reader check: the reader's spoken output for FND-STRUCT-S05, FND-DICT-S20, FND-PRESET-S14 and
+# FND-STYLE-S21 too. Names, roles, states and the live-region texts are scripted in each scenario; what a person judges is
+# the real reader's speech.
+# item: live
+# steps: 1) Turn on the system screen reader, open a document with tagged frames, open the Tags panel, select a Structure row and press Move Down. 2) Open Preferences › Dictionary and Tab through the dictionary rows; open Manage Presets… (search the menus for it), walk the document presets and delete a preset. 3) In the Paragraph Styles panel, walk the group headers, delete a group, open the comparison pane.
 [[step]]
-person = "With a screen reader: moves and the tree are announced. (The Tab order and the focus on the pressed button are scripted above.)"
+person = "The screen reader speaks each row's name and state, and each move, delete and status message, in the Tags panel, Dictionary preferences, the Presets manager and the Paragraph Styles groups."

@@ -62,4 +62,4 @@ expect = { query = "a11y", find = { name = "Delete <story>" }, exists = true }
 [[step]]
 expect = { query = "a11y", order = [{ name = "Tag the selection <story>" }, { name = "Preset tags" }, { name = "Tag the selection <Story>" }, { name = "Tag the selection <Figure>" }, { name = "Tag the selection <Artifact>" }, { name = "Tag the selection <Article>" }, { name = "Tag the selection <Cell>" }, { name = "Tag the selection <P>" }, { name = "Tag the selection <H>" }, { name = "Tag the selection <H1>" }, { name = "Tag the selection <H2>" }, { name = "Tag the selection <H3>" }, { name = "Tag the selection <H4>" }, { name = "Tag the selection <H5>" }, { name = "Tag the selection <H6>" }] }
 [[step]]
-person = "Each preset row shows its own colour swatch. (The panel order and the missing Delete buttons are scripted above.)"
+person = "Same check as FND-STRUCT-S02: each preset row shows its own colour swatch."

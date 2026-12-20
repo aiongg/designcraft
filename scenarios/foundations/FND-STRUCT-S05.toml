@@ -150,5 +150,10 @@ focus_label = "Move Down"
 key = "Enter"
 [[step]]
 expect = { query = "a11y", find = { name = "Move Down" }, path = "/focused", equals = true }
+# The moved row keeps the selected row's bullet glyph, and only that row carries it.
 [[step]]
-person = "The moved row keeps its bullet marker, and a screen reader says each move."
+expect = { query = "a11y", find = { name_contains = "• Structure <Story> Charlie (Object" }, exists = true }
+[[step]]
+expect = { query = "a11y", find = { name_contains = "• Structure <Story> Alpha (Object" }, exists = false }
+[[step]]
+person = "Same check as FND-STRUCT-S15: a screen reader says each move."

@@ -3,7 +3,7 @@ title = "Preset rows tag frames in the preset colours; Untag removes the row; on
 features = ["ACC-017", "ACC-022", "ACC-023", "ACC-021"]
 observed_by = ["ui", "document", "render", "person"]
 setup = "st-new"
-# needs: #4691 for a pixel check of the frame outline colour (ui.render probe); until then a person step.
+# The frame outlines in tag colours and the panel swatches are drawn by the window, which the ui.render probe does not see: a screenshot for a person.
 
 [[step]]
 cmd = "frame.create"
@@ -81,6 +81,29 @@ expect = { query = "xml.structure", path = "/elements", not_contains = { tag = "
 cmd = "edit.undo"
 [[step]]
 expect = { query = "xml.structure", path = "/elements", length = 0 }
+# Redo brings the three taggings back, one each.
 [[step]]
-person = "Redo the three taggings and look at the page: the text frame is outlined in the Story colour, the picture in the Figure colour, the rectangle in grey (Artifact)."
-note = "verify: a tagging adds exactly one undo step each (ensure_tag runs inside the same edit)"
+cmd = "edit.redo"
+[[step]]
+expect = { query = "xml.structure", path = "/elements", contains = { tag = "Story" } }
+[[step]]
+cmd = "edit.redo"
+[[step]]
+expect = { query = "xml.structure", path = "/elements", contains = { tag = "Figure" } }
+[[step]]
+cmd = "edit.redo"
+[[step]]
+expect = { query = "xml.tags", path = "/tags", contains = { name = "Artifact" } }
+[[step]]
+expect = { query = "xml.structure", path = "/elements", length = 3 }
+# The frame outlines in tag colours are screen marks (the ui.render probe can't see them): shown with View › Structure › Show/Hide Tagged Frames, nothing selected.
+[[step]]
+cmd = "selection.set"
+params = { ids = [] }
+[[step]]
+menu = "View › Structure › Show/Hide Tagged Frames"
+[[step]]
+screenshot = "Show Tagged Frames on: the three tagged frames outlined in their tag colours; the Tags panel's swatches"
+# item: screenshot-enough
+[[step]]
+person = "In the last screenshot each frame is outlined in its tag's swatch colour as the first screenshot's Tags panel shows them (text frame Story blue, picture Figure orange, rectangle Artifact grey), and every preset swatch in either screenshot has its own colour."

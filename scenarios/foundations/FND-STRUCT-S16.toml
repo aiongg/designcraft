@@ -3,7 +3,8 @@ title = "Grouping a text frame with a rectangle keeps its text in the tagged PDF
 features = ["ACC-025"]
 observed_by = ["export", "person"]
 setup = "st-new"
-# PR #4665 head 3285935e5. needs: a PDF structure-tree reader (text in the tree as P vs an artifact): person step.
+# PR #4665 head 3285935e5. file.inspectPdf reads where the text is painted, not yet the tree or the artifact marking
+# (craft-libs#10155 adds both): P versus artifact is the person step.
 
 [[step]]
 cmd = "frame.create"
@@ -25,5 +26,13 @@ save = "pdf"
 expect = { saved = "pdf", path = "/pages", equals = 1 }
 [[step]]
 expect = { query = "pdf_text", params = { path = "$pdf/path" }, path = "", contains = "Grouped paragraph text" }
+[[step]]
+expect = { query = "file.inspectPdf", params = { path = "$pdf/path" }, path = "/pages/0/texts/0/at/1", greater = 72, less = 112 }
+note = "the grouped text is painted inside its frame"
+# after #10155: expect = { query = "file.inspectPdf", params = { path = "$pdf/path" }, path = "/pages/0/texts/0/artifact", equals = false }
+# after #10155: expect = { query = "file.inspectPdf", params = { path = "$pdf/path" }, path = "/pages/0/texts/0/mcid", exists = true }
+# after #10155: expect = { query = "file.inspectPdf", params = { path = "$pdf/path" }, path = "/structure/0/kids", contains = { kind = "element", standard = "P", page = 0 } }
+# Assumptions: the text is the page's only text; `/structure/0` is the top Document element and untagged text becomes
+# a P among its kids (as in FND-STRUCT-S11).
 [[step]]
 person = "Open struct-s16.pdf in a structure viewer: \"Grouped paragraph text\" is in the structure tree as a P (before the fix it was marked as an artifact and missing from the tree)."

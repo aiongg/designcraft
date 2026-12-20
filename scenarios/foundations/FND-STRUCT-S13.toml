@@ -3,7 +3,7 @@ title = "A tagged item inside a group stays inside the group's Figure in the PDF
 features = ["ACC-023", "ACC-019"]
 observed_by = ["export", "document", "person"]
 setup = "st-new"
-# needs: a PDF structure-tree reader for the PDF half (person step).
+# file.inspectPdf reads the painted content, not yet the tree (craft-libs#10155 adds it): the tree half is the person step.
 
 [[step]]
 cmd = "frame.create"
@@ -37,6 +37,14 @@ params = { path = "$out/struct-s13.pdf", tagged = true, created = 1700000000 }
 save = "pdf"
 [[step]]
 expect = { saved = "pdf", path = "/pages", equals = 1 }
+[[step]]
+expect = { query = "file.inspectPdf", params = { path = "$pdf/path" }, path = "/pages/0/texts/0/at/1", greater = 72, less = 112 }
+note = "the inner text is painted inside its frame"
+# after #10155: expect = { query = "file.inspectPdf", params = { path = "$pdf/path" }, path = "/structure/0/kids", contains = { kind = "element", standard = "Figure", alt = "A box with a caption" } }
+# after #10155: expect = { query = "file.inspectPdf", params = { path = "$pdf/path" }, path = "/structure/0/kids/0/kids", contains = { kind = "element", standard = "Sect" } }
+# after #10155: expect = { query = "file.inspectPdf", params = { path = "$pdf/path" }, path = "/pages/0/texts/0/artifact", equals = false }
+# Assumptions: `/structure/0` is the top Document element and the group's Figure is its first kid; the Story element of
+# the inner frame maps to Sect through the RoleMap and sits among the Figure's kids.
 # Add Untagged Items: the group is already represented by an element for its inner frame, so a second plan run tags nothing new for the inner frame; the group itself (untagged, a top-level item) becomes one Figure.
 [[step]]
 cmd = "xml.addUntagged"
