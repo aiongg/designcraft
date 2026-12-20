@@ -28,6 +28,6 @@ params = { path = "$out/tables.epub" }
 [[step]]
 expect = { query = "zip_entry", params = { path = "$out/tables.epub" }, contains = ".xhtml" }
 [[step]]
-expect = { query = "zip_entry", params = { path = "$out/tables.epub", entry = "chapter-1.xhtml" }, contains = "<th scope=\"row\">Apple</th>" }
+expect = { query = "zip_entry", params = { path = "$out/tables.epub", entry = "content.xhtml" }, contains = "<th scope=\"row\">Apple</th>" }
 [[step]]
-expect = { query = "zip_entry", params = { path = "$out/tables.epub", entry = "chapter-1.xhtml" }, contains = "<caption>Fruit prices</caption>" }
+expect = { query = "zip_entry", params = { path = "$out/tables.epub", entry = "content.xhtml" }, contains = "<caption>Fruit prices</caption>" }
