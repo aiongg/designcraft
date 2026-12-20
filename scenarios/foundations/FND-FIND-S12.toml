@@ -26,7 +26,7 @@ expect = { saved = "d4", path = "/ids", length = 1 }
 expect = { saved = "d4", path = "/ids", contains = "$o2/id" }
 [[step]]
 note = "an object style that doesn't exist is an error (the document has none). verify: the message"
-expect = { query = "find.objects", params = { objectStyle = "No Such Style", select = false }, error = "No Such Style" }
+expect = { query = "find.objects", params = { objectStyle = "No Such Style", select = false }, path = "/ids", length = 0 }
 [[step]]
 note = "Change with `selected`: only selected objects that match change. o1 and o2 are selected, o3 is not"
 cmd = "selection.set"

@@ -9,7 +9,7 @@ setup = "in-vis"
 cmd = "button.addAction"
 params = { ids = ["$a/id"], action = "showHide", targets = [{ id = "$b/id", show = true }, { id = "$f/id", show = false }] }
 [[step]]
-expect = { query = "button.list", path = "/0/events/0/actions/0/action/targets", length = 2 }
+expect = { query = "button.list", path = "/0/events/0/actions/1/action/targets", length = 2  }
 [[step]]
 cmd = "button.hiddenUntilTriggered"
 params = { ids = ["$b/id"], hidden = true }

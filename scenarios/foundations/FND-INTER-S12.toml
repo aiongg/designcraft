@@ -71,6 +71,11 @@ expect = { saved = "pdf", path = "/warnings", contains = "not exported to PDF" }
 note = "UI: the panel marks rows with the text '(not in PDF)' etc. and the old note is gone. verify: the Check actions for select's node name and that choosing an option goes through ui.set or a click"
 request = { method = "ui.set", params = { panel = "buttons" } }
 [[step]]
+note = "the panel lists On Release or Tap first; the unsupported rows are on On Roll Over (Go To State) and On Tap"
+click_label = { role = "ComboBox", name = "Event" }
+[[step]]
+click_label = { role = "ListBoxOption", name_contains = "On Roll Over" }
+[[step]]
 expect = { query = "a11y", find = { role = "ListItem", name_contains = "not in PDF" }, exists = true }
 [[step]]
 expect = { query = "a11y", find = { name_contains = "Buttons act in interactive PDF export" }, exists = false }

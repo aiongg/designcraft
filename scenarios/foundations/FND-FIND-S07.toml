@@ -45,9 +45,15 @@ cmd = "edit.undo"
 # The Change to picker on the GREP tab, with nothing in Find what (so no Found submenu): Case Modifiers.
 # verify: the dialog opens through app.findChange on its Text tab; the pickers are the buttons "Insert Special Character for Find|Change"; a submenu row opens by hovering it; labels are "<name> (<code>)"; ui.inspect lists the draft under /dialog/fields.
 [[step]]
+note = "Found is hidden only with a Find Format and an empty Find what (find_forms.rs allow_found), so the setup gives Find a character-style format"
+cmd = "style.character.create"
+params = { name = "Emph" }
+[[step]]
 request = { method = "ui.menu.invoke", params = { command = "app.findChange" } }
 [[step]]
 click_label = { role = "RadioButton", name = "GREP" }
+[[step]]
+dialog_set = { field = "findFormat", value = { charStyle = "Emph" } }
 [[step]]
 click_label = { role = "Button", name = "Insert Special Character for Change" }
 [[step]]
@@ -64,4 +70,4 @@ expect = { query = "a11y", find = { role = "MenuItem", name = "Lowercase Followi
 expect = { query = "a11y", find = { role = "MenuItem", name = "End Case Change (\\E)" }, exists = true }
 [[step]]
 expect = { query = "a11y", find = { role = "MenuItem", name = "Found" }, exists = false }
-note = "the Found submenu is not offered while Find what is empty; Case Modifiers still is"
+note = "the Found submenu is not offered while Find what is empty and Find has a format; Case Modifiers still is"

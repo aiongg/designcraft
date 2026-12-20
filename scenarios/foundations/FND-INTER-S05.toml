@@ -119,14 +119,14 @@ click_label = { role = "CheckBox", name_contains = "Go To Page" }
 [[step]]
 click_label = { role = "ComboBox", name_contains = "Zoom" }
 [[step]]
-expect = { query = "a11y", in_a_row = [{ name = "Inherit Zoom" }, { name = "Fit Page" }, { name = "Fit Width" }, { name = "Fit Height" }, { name = "Fit Visible" }, { name = "Actual Size" }] }
+expect = { query = "a11y", in_a_row = [{ name = "Inherit Zoom" }, { role = "GenericContainer" }, { name = "Fit Page" }, { role = "GenericContainer" }, { name = "Fit Width" }, { role = "GenericContainer" }, { name = "Fit Height" }, { role = "GenericContainer" }, { name = "Fit Visible" }, { role = "GenericContainer" }, { name = "Actual Size" }] }
 [[step]]
 key = "Escape"
 [[step]]
 cmd = "selection.set"
 params = { ids = ["$last/id"] }
 [[step]]
-click_label = { role = "CheckBox", name_contains = "Go To URL" }
+click_label = { role = "ListItem", name_contains = "Go To URL" }
 [[step]]
 expect = { query = "a11y", find = { role = "ComboBox", name_contains = "Zoom" }, exists = false }
 note = "a Go To URL action has no Zoom select"

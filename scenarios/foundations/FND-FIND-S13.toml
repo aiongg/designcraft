@@ -28,10 +28,13 @@ cmd = "find.changeObjects"
 params = { kind = "shape", change = { effectsOn = { basicFeather = true } } }
 expect_error = "give a feather width to turn Basic Feather on"
 [[step]]
-note = "an unknown kind among the criteria"
+note = "an unknown kind among the criteria. verify settled: kind is compared by name, as layer and objectStyle are"
 cmd = "find.changeObjects"
 params = { kind = "bogus", change = { opacity = 0.5 } }
-expect_error = "kind"
+save = "k"
+[[step]]
+note = "a kind, layer or object style that matches nothing selects nothing (find/objects.rs), so the request is a no-op, not an error"
+expect = { saved = "k", path = "/changed", equals = 0 }
 [[step]]
 note = "no refusal changed the document"
 expect = { query = "document", path = "/dirty", same = "doc0" }

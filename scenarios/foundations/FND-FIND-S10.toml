@@ -58,7 +58,7 @@ expect = { query = "a11y", find = { role = "Button", name = "Change All" }, path
 # Tab order on the Glyph tab: Font Family, Font Style, Glyph field, Choose Glyph, ID.
 # verify: the pickers' names and roles (read here and reused), the two fields' role TextInput, and `$name/name` inside order.
 [[step]]
-expect = { query = "a11y", find = { role = "ComboBox", name_contains = "Font Style" }, save = "sty" }
+expect = { query = "a11y", find = { role = "ComboBox", name_contains = "Font Style" }, exists = true, save = "sty" }
 [[step]]
 focus_label = { role = "ComboBox", name_contains = "Font Family" }
 [[step]]
@@ -68,13 +68,13 @@ note = "from Font Family the next stops are Font Style, the Glyph field, Choose 
 [[step]]
 click_label = { role = "Button", name = "Choose Glyph" }
 [[step]]
-expect = { query = "a11y", find = { role = "Button", name = "Choose Glyph" }, path = "/expanded", equals = true }
-note = "verify: the popover's opener reports it open"
+expect = { query = "a11y", find = { role = "Dialog", name = "Choose Glyph" }, exists = true }
+note = "verify settled: the popover is a Dialog node named Choose Glyph; its opener (an IconButton without a popup kind) carries no expanded state"
 [[step]]
 key = "Escape"
 [[step]]
 expect = { query = "a11y", find = { role = "Button", name = "Choose Glyph" }, path = "/focused", equals = true }
 [[step]]
-expect = { query = "a11y", find = { role = "Button", name = "Choose Glyph" }, path = "/expanded", equals = false }
+expect = { query = "a11y", find = { role = "Dialog", name = "Choose Glyph" }, exists = false }
 [[step]]
 person = "On the Glyph tab: a pick from the glyph grid fills the field with the character and its U+XXXX; typing, picking from the grid and entering a Glyph ID each find the same Q. (The Tab order, the popover opening and the focus after Escape are scripted above; the grid's cells are not named in the tree.)"

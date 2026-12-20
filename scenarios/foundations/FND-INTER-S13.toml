@@ -15,6 +15,10 @@ save = "t"
 cmd = "button.set"
 params = { ids = ["$t/id"], action = "url", url = "https://example.com/t" }
 [[step]]
+note = "frame.create selected $t; the actions go to the button $r"
+cmd = "selection.set"
+params = { ids = ["$r/id"] }
+[[step]]
 cmd = "button.addAction"
 params = { action = "page", page = 0 }
 [[step]]

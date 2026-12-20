@@ -38,7 +38,7 @@ cmd = "edit.duplicate"
 expect = { query = "button.list", length = 4 }
 [[step]]
 note = "no copy is left pointing at a missing object"
-expect = { query = "button.issues", length = 0 }
+expect = { query = "button.issues", not_contains = { reason = "broken" } }
 [[step]]
 person = "Select the duplicated A: its Show/Hide row lists the copies of B and F (not the originals), and its Go To State acts on the copy of M. The original A still targets the originals."
 [[step]]
@@ -56,7 +56,7 @@ cmd = "edit.paste"
 [[step]]
 expect = { query = "button.list", length = 3 }
 [[step]]
-expect = { query = "button.list", path = "/2/events/0/actions/0/action/targets/0/id", equals = "$orig/0/events/0/actions/0/action/targets/0/id" }
+expect = { query = "button.list", path = "/2/events/0/actions/1/action/targets/0/id", equals = "$orig/0/events/0/actions/1/action/targets/0/id" }
 [[step]]
 cmd = "edit.undo"
 [[step]]

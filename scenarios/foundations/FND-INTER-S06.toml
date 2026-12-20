@@ -59,6 +59,10 @@ cmd = "text.delete"
 [[step]]
 expect = { query = "button.issues", contains = { reason = "broken", action = "goToDestination" } }
 [[step]]
+note = "text.select and text.delete left a text caret as the selection; the Buttons section shows the selected button"
+cmd = "selection.set"
+params = { ids = ["$r/id"] }
+[[step]]
 request = { method = "ui.set", params = { panel = "buttons" } }
 [[step]]
 expect = { query = "a11y", find = { role = "ListItem", name_contains = "missing target" }, exists = true }

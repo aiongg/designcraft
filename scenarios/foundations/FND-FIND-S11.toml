@@ -15,7 +15,9 @@ request = { method = "ui.menu.invoke", params = { command = "app.loadGlyphInFind
 expect = { query = "ui.inspect", path = "/dialog/id", equals = "findChange" }
 [[step]]
 note = "the Glyph tab shows Find Glyph with the character and its family"
-expect = { query = "a11y", find = { name_contains = "Source Serif 4" }, exists = true }
+expect = { query = "ui.inspect", path = "/dialog/fields/glyph/family", equals = "Source Serif 4" }
+[[step]]
+expect = { query = "ui.inspect", path = "/dialog/fields/mode", equals = "glyph" }
 [[step]]
 note = "Find Next lands the selection on that character"
 cmd = "text.select"
@@ -27,11 +29,11 @@ save = "hit"
 [[step]]
 expect = { saved = "hit", path = "/start", equals = 0 }
 [[step]]
-note = "several characters: the entry is refused. verify: the error text and that the command is disabled rather than an error"
+note = "several characters: the entry is refused. verify settled: a ui.menu.invoke without `params` acts as choosing the item, which only shows the refusal in the status line; with `params = {}` the command runs and returns its refusal text"
 cmd = "text.select"
 params = { story = "$f/story", anchor = 0, focus = 3 }
 [[step]]
-request = { method = "ui.menu.invoke", params = { command = "app.loadGlyphInFind" } }
+request = { method = "ui.menu.invoke", params = { command = "app.loadGlyphInFind", params = {} } }
 expect_error = "one character"
 [[step]]
 person = "Right-click one selected character in a text frame and choose Load Selected Glyph In Find: Find/Change opens on the Glyph tab. With several characters, or a private-use marker (a page number), selected the entry is disabled. In the Glyphs panel right-click a cell (or press Shift+F10 or the Menu key on a focused cell) and choose Load Glyph In Find: the same, with the panel's family and style."

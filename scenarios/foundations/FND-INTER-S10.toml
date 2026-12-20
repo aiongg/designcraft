@@ -52,7 +52,7 @@ request = { method = "ui.set", params = { panel = "buttons" } }
 [[step]]
 click_label = { role = "ComboBox", name_contains = "View Zoom" }
 [[step]]
-expect = { query = "a11y", in_a_row = [{ name = "Actual Size" }, { name = "Fit Page" }, { name = "Fit Width" }, { name = "Fit Visible" }, { name = "Single Page" }, { name = "Single Page Continuous" }, { name = "Two-Up" }, { name = "Two-Up Continuous" }, { name = "Rotate Clockwise" }, { name = "Rotate Counterclockwise" }] }
+expect = { query = "a11y", in_a_row = [{ name = "Actual Size" }, { role = "GenericContainer" }, { name = "Fit Page" }, { role = "GenericContainer" }, { name = "Fit Width" }, { role = "GenericContainer" }, { name = "Fit Visible" }, { role = "GenericContainer" }, { name = "Single Page" }, { role = "GenericContainer" }, { name = "Single Page Continuous" }, { role = "GenericContainer" }, { name = "Two-Up" }, { role = "GenericContainer" }, { name = "Two-Up Continuous" }, { role = "GenericContainer" }, { name = "Rotate Clockwise" }, { role = "GenericContainer" }, { name = "Rotate Counterclockwise" }] }
 note = "ten options, in this order"
 [[step]]
 key = "Escape"

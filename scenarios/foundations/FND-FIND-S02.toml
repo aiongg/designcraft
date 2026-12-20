@@ -53,7 +53,16 @@ expect = { query = "a11y", find = { role = "MenuItem", name_contains = "Straight
 [[step]]
 expect = { query = "a11y", find = { role = "MenuItem", name_contains = "Straight Single Quotation Mark" }, path = "/name", contains = "^'" }
 [[step]]
+note = "Escape closes the open submenu, a second one the picker, so the tab click lands on the tab and not outside an open menu"
+key = "Escape"
+[[step]]
+key = "Escape"
+[[step]]
+expect = { query = "ui.inspect", path = "/dialog/id", equals = "findChange" }
+[[step]]
 click_label = { role = "RadioButton", name = "GREP" }
+[[step]]
+expect = { query = "ui.inspect", path = "/dialog/fields/mode", equals = "grep" }
 [[step]]
 click_label = { role = "Button", name = "Insert Special Character for Find" }
 [[step]]
