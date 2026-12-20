@@ -10,13 +10,13 @@ expect = { query = "table.get", params = { story = "$t/story", table = "$t/table
 [[step]]
 snapshot = { name = "orig", query = "table.get", params = { cells = false } }
 [[step]]
-hover = { x = 352, y = 282, space = "canvas" }
-note = "the lower-right corner of the table, from the geometry in _setups.P02.toml"
+hover_cell = { story = "$t/story", table = "$t/table", row = 6, col = 2, fx = 1, fy = 1 }
+note = "the lower-right corner of the table: the footer row's last cell, bottom right in table.layout"
 [[step]]
 expect = { query = "cursor", path = "/icon", equals = "ResizeNwSe" }
 # Plain drag: width 280 -> 340 (x1.21), height 210 -> 231 (x1.1).
 [[step]]
-drag = { x = 352, y = 282, toX = 412, toY = 303, space = "canvas" }
+drag_cell = { from = { story = "$t/story", table = "$t/table", row = 6, col = 2, fx = 1, fy = 1 }, by = [60, 21] }
 [[step]]
 expect = { query = "table.get", params = { story = "$t/story", table = "$t/table", cells = false }, path = "/columns/0/width", greater = "orig" }
 [[step]]
@@ -35,7 +35,7 @@ expect = { query = "document.history", path = "/undo", not_contains = "Resize Ta
 expect = { query = "table.get", params = { story = "$t/story", table = "$t/table", cells = false }, path = "/columns/0/width", same = "orig" }
 # Shift after the press keeps the proportions: both factors become the larger one (x1.21).
 [[step]]
-drag = { x = 352, y = 282, toX = 412, toY = 303, space = "canvas", modsAt = [{ step = 1, mods = { shift = true } }] }
+drag_cell = { from = { story = "$t/story", table = "$t/table", row = 6, col = 2, fx = 1, fy = 1 }, by = [60, 21], modsAt = [{ step = 1, mods = { shift = true } }] }
 [[step]]
 expect = { query = "table.get", params = { story = "$t/story", table = "$t/table", cells = false }, path = "/columns/0/width", same = "plain" }
 note = "the width factor is the same in both drags"

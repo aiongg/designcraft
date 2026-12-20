@@ -11,14 +11,9 @@ params = { story = "$t/story", table = "$t/table", row = 2, col = 1, name = "blu
 [[step]]
 expect = { query = "links.list", contains = { name = "blue.png" } }
 
-# A Type-tool click in the cell's middle: Go to Row gives the row's bounds on the spread, and the
-# table's three columns are equally wide, so the middle column's centre is the row's centre.
+# A Type-tool click in the graphic cell's drawn rect (table.layout): the columns need not be equal.
 [[step]]
-cmd = "table.goToRow"
-params = { story = "$t/story", table = "$t/table", row = 2 }
-save = "row"
-[[step]]
-click_in = { rect = "$row/rowBounds", fx = 0.5, fy = 0.5 }
+click_cell = { story = "$t/story", table = "$t/table", row = 2, col = 1 }
 [[step]]
 expect = { query = "selection", path = "/cells/range", equals = { r0 = 2, c0 = 1, r1 = 2, c1 = 1 } }
 # The app refuses typed text in a graphic cell and says why.

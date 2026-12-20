@@ -9,13 +9,13 @@ differs_live = "the real Alt key and pointer path; the cursor is the tool's answ
 [[step]]
 caret = { story = "$t/story", table = "$t/table", row = 2, col = 0, at = "end" }
 [[step]]
-click = { x = 72, y = 147, space = "canvas" }
-note = "verify: the start-edge selection strip is at x=72. If the selection is not the row, replace with `select = { rows = [2, 2], cols = [0, 2] }`."
+click_cell = { story = "$t/story", table = "$t/table", row = 2, col = 0, fx = 0, real = true }
+note = "a real click on the start edge of the first body row (the left edge of its drawn rect): the row selects"
 [[step]]
 expect = { query = "selection", path = "/cells/range", equals = { r0 = 2, c0 = 0, r1 = 2, c1 = 2 } }
 # Without Alt the drop onto a header row is refused.
 [[step]]
-pointer = { events = [ { kind = "down", x = 212, y = 147, space = "canvas" }, { kind = "drag", x = 212, y = 120, space = "canvas" }, { kind = "drag", x = 212, y = 87, space = "canvas" }, { kind = "up", x = 212, y = 87, space = "canvas" } ] }
+pointer = { events = [ { kind = "down", cell = { story = "$t/story", table = "$t/table", row = 2, col = 1 } }, { kind = "drag", cell = { story = "$t/story", table = "$t/table", row = 1, col = 1 } }, { kind = "drag", cell = { story = "$t/story", table = "$t/table", row = 0, col = 1 } }, { kind = "up", cell = { story = "$t/story", table = "$t/table", row = 0, col = 1 } } ] }
 expect_error = "header and footer rows must stay first and last"
 note = "the drop is refused: the pointer request reports why"
 [[step]]
@@ -29,22 +29,22 @@ expect = { query = "table.get", params = { story = "$t/story", table = "$t/table
 note = "the body row did not move"
 # With Alt pressed before the release it is a copy.
 [[step]]
-click = { x = 72, y = 147, space = "canvas" }
+click_cell = { story = "$t/story", table = "$t/table", row = 2, col = 0, fx = 0, real = true }
 [[step]]
 expect = { query = "selection", path = "/cells/range", equals = { r0 = 2, c0 = 0, r1 = 2, c1 = 2 } }
 [[step]]
-pointer = { events = [ { kind = "down", x = 212, y = 147, space = "canvas" }, { kind = "drag", x = 212, y = 120, space = "canvas" }, { kind = "drag", x = 212, y = 87, space = "canvas" } ] }
+pointer = { events = [ { kind = "down", cell = { story = "$t/story", table = "$t/table", row = 2, col = 1 } }, { kind = "drag", cell = { story = "$t/story", table = "$t/table", row = 1, col = 1 } }, { kind = "drag", cell = { story = "$t/story", table = "$t/table", row = 0, col = 1 } } ] }
 save = "noalt"
 [[step]]
 expect = { saved = "noalt", path = "/cursor", not_equals = "Copy", note = "no Alt yet" }
 note = "ui.pointer returns the tool's cursor at its last event, computed with that event's modifiers (the canvas asks the tool with egui's modifiers, which a pointer event's mods don't set)"
 [[step]]
-pointer = { events = [ { kind = "drag", x = 212, y = 87, space = "canvas", mods = { alt = true } } ] }
+pointer = { events = [ { kind = "drag", cell = { story = "$t/story", table = "$t/table", row = 0, col = 1 }, mods = { alt = true } } ] }
 save = "alt"
 [[step]]
 expect = { saved = "alt", path = "/cursor", equals = "Copy", note = "Alt held over a header row: the copy cursor" }
 [[step]]
-pointer = { events = [ { kind = "up", x = 212, y = 87, space = "canvas", mods = { alt = true } } ] }
+pointer = { events = [ { kind = "up", cell = { story = "$t/story", table = "$t/table", row = 0, col = 1 }, mods = { alt = true } } ] }
 [[step]]
 expect = { query = "table.get", params = { story = "$t/story", table = "$t/table", cells = false }, path = "/headerRows", equals = 3 }
 note = "the copy took the kind of the drop row"

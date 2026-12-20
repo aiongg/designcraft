@@ -92,6 +92,9 @@ const ACTIONS: &[&str] = &[
     "click_label",
     "focus_label",
     "click_in",
+    "click_cell",
+    "hover_cell",
+    "drag_cell",
     "hover",
     "hover_label",
     "fixture",
@@ -358,7 +361,24 @@ impl Runner<'_> {
                     crate::fixtures::write(name, as_name, &self.out_abs.join("fixtures")).map_err(|e| fail(format!("fixture {name} written"), e))?;
                 Ok(json!({"path": path.to_string_lossy()}))
             }
-            "pointer" => self.req("ui.pointer", arg.clone()),
+            "pointer" => {
+                // An event may name a table cell (`cell = { row, col, fx, fy, dx, dy, … }`, as in
+                // `click_cell`) instead of x and y.
+                let mut p = arg.clone();
+                if let Some(events) = p.get_mut("events").and_then(Value::as_array_mut) {
+                    for e in events {
+                        if let Some(at) = e.get("cell").cloned() {
+                            let (x, y) = self.cell_point(&at)?;
+                            e["x"] = json!(x);
+                            e["y"] = json!(y);
+                            if let Some(o) = e.as_object_mut() {
+                                o.remove("cell");
+                            }
+                        }
+                    }
+                }
+                self.req("ui.pointer", p)
+            }
             "clipboard_set" => self.req("ui.clipboard.set", if arg.is_string() { json!({"text": arg}) } else { arg.clone() }),
             "paste" => self.req("ui.paste", if arg.is_string() { json!({"text": arg}) } else { arg.clone() }),
             "dialog_open" => self.req("ui.dialog.open", if arg.is_string() { json!({"id": arg}) } else { arg.clone() }),
@@ -458,8 +478,113 @@ impl Runner<'_> {
                     self.req("ui.pointer", p)
                 }
             }
+            "click_cell" => {
+                // A click at a point of a table cell's drawn rect (`table.layout`): through the
+                // active tool in canvas space, or with `real = true` as real pointer input.
+                let (x, y) = self.cell_point(arg)?;
+                if arg.get("real").and_then(Value::as_bool) == Some(true) {
+                    let mut p = json!({"x": x, "y": y, "space": "canvas"});
+                    self.canvas_to_screen(&mut p, &[("x", "y")])?;
+                    merge_mods(&mut p, step);
+                    self.req("ui.click", p)
+                } else {
+                    let mut p = json!({"events": [{"kind": "down", "x": x, "y": y}, {"kind": "up", "x": x, "y": y}]});
+                    merge_mods(&mut p, step);
+                    if let Some(o) = p.as_object_mut() {
+                        o.remove("button");
+                        o.remove("count");
+                    }
+                    self.req("ui.pointer", p)
+                }
+            }
+            "hover_cell" => {
+                let (x, y) = self.cell_point(arg)?;
+                let mut p = json!({"x": x, "y": y, "space": "canvas"});
+                self.canvas_to_screen(&mut p, &[("x", "y")])?;
+                self.hover(p)
+            }
+            "drag_cell" => {
+                // A real drag from one cell point to another (`to = { … }`) or by an offset
+                // (`by = [dx, dy]`); `mods` and `modsAt` as in `drag`.
+                let from = arg.get("from").ok_or_else(|| fail("drag_cell.from = { row, col, … }", short(arg, 120)))?;
+                let (x, y) = self.cell_point(from)?;
+                let (tx, ty) = if let Some(to) = arg.get("to") {
+                    self.cell_point(to)?
+                } else {
+                    let by = arg.get("by").and_then(Value::as_array).filter(|b| b.len() == 2);
+                    let by = by.ok_or_else(|| fail("drag_cell.to = { … } or by = [dx, dy]", short(arg, 120)))?;
+                    (x + by[0].as_f64().unwrap_or(0.0), y + by[1].as_f64().unwrap_or(0.0))
+                };
+                let mut p = json!({"x": x, "y": y, "toX": tx, "toY": ty, "space": "canvas"});
+                for k in ["mods", "modsAt"] {
+                    if let Some(v) = arg.get(k) {
+                        p[k] = v.clone();
+                    }
+                }
+                self.canvas_to_screen(&mut p, &[("x", "y"), ("toX", "toY")])?;
+                merge_mods(&mut p, step);
+                self.req("ui.drag", p)
+            }
             other => Err(fail("a known action", other)),
         }
+    }
+
+    /// A point of a table cell's drawn rect on the spread, in canvas coordinates: `fx`, `fy`
+    /// (fractions of the rect, default 0.5) plus `dx`, `dy` (points). The cell is named as in
+    /// [`Self::cell_rect`]. `x_of = { … }` takes the x from another cell's point (the same fields).
+    fn cell_point(&mut self, arg: &Value) -> Result<(f64, f64), StepError> {
+        let [x0, y0, x1, y1] = self.cell_rect(arg)?;
+        let f = |k: &str| arg.get(k).and_then(Value::as_f64);
+        let mut x = x0 + (x1 - x0) * f("fx").unwrap_or(0.5) + f("dx").unwrap_or(0.0);
+        if let Some(other) = arg.get("x_of") {
+            x = self.cell_point(other)?.0;
+        }
+        Ok((x, y0 + (y1 - y0) * f("fy").unwrap_or(0.5) + f("dy").unwrap_or(0.0)))
+    }
+
+    /// A table cell's drawn rect `[x0, y0, x1, y1]` on the spread, in canvas coordinates, from
+    /// `table.layout`. `arg` names the cell: `row`, `col`; `story`, `table` (default: the table the
+    /// selection is in); `repeated` picks a repeated header or footer copy (default false); `frame`
+    /// and `nth` choose among several fragments of the same cell.
+    fn cell_rect(&mut self, arg: &Value) -> Result<[f64; 4], StepError> {
+        let layout = self.req("engine.execute", json!({"command": "table.layout", "params": table_target(arg)}))?;
+        let num = |k: &str| arg.get(k).and_then(Value::as_u64);
+        let (Some(row), Some(col)) = (num("row"), num("col")) else {
+            return Err(fail("a cell { row, col, … }", short(arg, 160)));
+        };
+        let repeated = arg.get("repeated").and_then(Value::as_bool).unwrap_or(false);
+        let frame = num("frame");
+        let nth = num("nth").unwrap_or(0) as usize;
+        let cell = layout
+            .get("cells")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter(|c| {
+                c.get("row").and_then(Value::as_u64) == Some(row)
+                    && c.get("col").and_then(Value::as_u64) == Some(col)
+                    && c.get("repeated").and_then(Value::as_bool).unwrap_or(false) == repeated
+                    && frame.is_none_or(|f| c.get("frame").and_then(Value::as_u64) == Some(f))
+            })
+            .nth(nth)
+            .ok_or_else(|| fail(format!("a drawn cell {}", short(arg, 160)), "none in table.layout"))?;
+        let r: Vec<f64> = cell.get("rect").and_then(Value::as_array).map(|a| a.iter().map(|v| v.as_f64().unwrap_or(0.0)).collect()).unwrap_or_default();
+        let page = cell.get("page").and_then(Value::as_u64).ok_or_else(|| fail("a cell on a page", short(cell, 200)))?;
+        if r.len() != 4 {
+            return Err(fail("a cell rect [x, y, w, h]", short(cell, 200)));
+        }
+        // The cell's rect is in its page's coordinates; the pointer takes the spread's.
+        let doc = self.req("document.inspect", json!({}))?;
+        let page_x = doc
+            .get("spreads")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .flat_map(|s| s.get("pages").and_then(Value::as_array).into_iter().flatten())
+            .find(|p| p.get("index").and_then(Value::as_u64) == Some(page))
+            .and_then(|p| p.get("bounds").and_then(Value::as_array).and_then(|b| b.first()).and_then(Value::as_f64))
+            .ok_or_else(|| fail(format!("page {page} in document.inspect"), "none"))?;
+        Ok([page_x + r[0], r[1], page_x + r[0] + r[2], r[1] + r[3]])
     }
 
     /// The middle of the first accessibility node matching `arg` (a name, or fields to match), in
@@ -570,6 +695,10 @@ impl Runner<'_> {
             "zip_entry" => crate::exports::zip_entry(&params).map_err(|e| from_err("zip_entry", e))?,
             "pdf_text" => crate::exports::pdf_text(&params).map_err(|e| from_err("pdf_text", e))?,
             "document" => self.req("document.inspect", json!({}))?,
+            "cell_rect" => {
+                let [x0, y0, x1, y1] = self.cell_rect(&params)?;
+                json!({"x0": x0, "y0": y0, "x1": x1, "y1": y1})
+            }
             m if ["ui.", "document.", "engine.", "app.", "agent."].iter().any(|p| m.starts_with(p)) => match self.req(m, params.clone()) {
                 // `document.history` and the like are engine queries, not control methods.
                 Err(e) if m.starts_with("document.") && e.actual.contains("unknown method") => {

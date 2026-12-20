@@ -120,6 +120,21 @@ Actions:
   fraction of the rect, in document coordinates through the active tool (`ui.pointer`), or on
   screen with `space = "screen"`. The rect usually comes from a saved result
   (`rect = "$row/rowBounds"` after `table.goToRow`).
+- `click_cell = { story?, table?, row, col, fx = 0.5, fy = 0.5, dx = 0, dy = 0 }`: press and release at
+  a point of a table cell's drawn rect, read from `table.layout` (so merged, unequal or threaded
+  cells are exact). `fx`, `fy` are fractions of the rect and `dx`, `dy` points on top of them
+  (`fy = 1` is the bottom edge, `fx = 0` the left edge). `story` and `table` default to the table the
+  selection is in. `repeated = true` picks the repeated copy of a header or footer cell, `frame`
+  (an id) and `nth` choose among the fragments of one cell. `x_of = { …cell… }` takes the x from
+  another cell's point (a click over a neighbour's cell at an inner table's row height). The click
+  goes through the active tool in canvas space; `real = true` sends real pointer input (`ui.click`),
+  so the canvas's own press handling runs. Page and spread offsets are handled: the rect is turned
+  into the spread's canvas coordinates.
+- `hover_cell = { …cell… }`: moves the real pointer to that point and waits out the tooltip delay
+  (as `hover`), so `cursor` reads the icon and tooltip there.
+- `drag_cell = { from = { …cell… }, to = { …cell… } | by = [dx, dy], mods?, modsAt? }`: a real drag
+  (`ui.drag`) from a cell point to another cell's point or by an offset.
+- A `pointer` event may name `cell = { …cell… }` instead of `x`, `y`.
 - `fixture = "prices.xlsx"` with `save = "x"`: write a generated input file into
   `$out/fixtures/` and save `{path}` (`path = "$x/path"`). See *Fixtures*.
 - `fixture = "prices-v2.xlsx"` with `as = "prices.xlsx"`: the fixture is written under that file
@@ -142,6 +157,10 @@ Any action step may also carry:
 ## Expectations
 
 `query` names what to read:
+- `cell_rect` with `params = { story?, table?, row, col, repeated?, frame?, nth? }`: the cell's
+  drawn rect on the spread as `{x0, y0, x1, y1}` (canvas coordinates), from `table.layout`. Take a
+  `snapshot` of one cell and compare another with `greater` / `less` on `/x1` and so on for
+  "inside", "past" and "wider than" relations.
 - `selection`: `document.inspect`'s `selection` (`text`: `{story, anchor, focus, frame, cell}`;
   `cells`: `{story, table, range: {r0, c0, r1, c1}}`).
 - `document`: all of `document.inspect`.

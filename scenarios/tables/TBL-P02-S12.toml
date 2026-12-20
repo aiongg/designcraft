@@ -8,7 +8,7 @@ differs_live = "a screen reader; announcements are read from the live region nod
 [[step]]
 snapshot = { name = "drained", query = "announcements" }
 [[step]]
-drag = { x = 212, y = 162, toX = 212, toY = 182, space = "canvas", modsAt = [{ step = 1, mods = { alt = true } }] }
+drag_cell = { from = { story = "$t/story", table = "$t/table", row = 2, col = 1, fy = 1 }, by = [0, 20], modsAt = [{ step = 1, mods = { alt = true } }] }
 note = "as S03"
 [[step]]
 expect = { query = "announcements", contains = "Added 1 row" }
@@ -20,10 +20,10 @@ snapshot = { name = "drained2", query = "announcements" }
 [[step]]
 caret = { story = "$t/story", table = "$t/table", row = 2, col = 0, at = "end" }
 [[step]]
-click = { x = 72, y = 147, space = "canvas" }
+click_cell = { story = "$t/story", table = "$t/table", row = 2, col = 0, fx = 0, real = true }
 note = "as S05"
 [[step]]
-drag = { x = 212, y = 147, toX = 212, toY = 87, space = "canvas", modsAt = [{ step = 1, mods = { alt = true } }] }
+drag_cell = { from = { story = "$t/story", table = "$t/table", row = 2, col = 1 }, to = { story = "$t/story", table = "$t/table", row = 0, col = 1 }, modsAt = [{ step = 1, mods = { alt = true } }] }
 note = "a real pointer drag: the announcement is made by the canvas input path, which ui.pointer events skip"
 [[step]]
 expect = { query = "announcements", contains = "Duplicated 1 row" }
@@ -32,7 +32,7 @@ cmd = "edit.undo"
 [[step]]
 snapshot = { name = "drained3", query = "announcements" }
 [[step]]
-drag = { x = 352, y = 282, toX = 412, toY = 303, space = "canvas" }
+drag_cell = { from = { story = "$t/story", table = "$t/table", row = 6, col = 2, fx = 1, fy = 1 }, by = [60, 21] }
 note = "as S08"
 [[step]]
 expect = { query = "announcements", contains = "Resized table" }

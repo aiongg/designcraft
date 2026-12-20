@@ -8,8 +8,8 @@ differs_live = "the real Alt key and pointer path"
 [[step]]
 expect = { query = "table.get", params = { story = "$t/story", table = "$t/table", cells = false }, path = "/rows", length = 7 }
 [[step]]
-drag = { x = 212, y = 282, toX = 212, toY = 82, space = "canvas", modsAt = [{ step = 1, mods = { alt = true } }] }
-note = "the table's bottom edge is y=282 (table.get row heights sum 210); Alt after the press"
+drag_cell = { from = { story = "$t/story", table = "$t/table", row = 6, col = 1, fy = 1 }, to = { story = "$t/story", table = "$t/table", row = 0, col = 1, fy = 0, dy = 10 }, modsAt = [{ step = 1, mods = { alt = true } }] }
+note = "from the table's bottom edge (the footer row's bottom in table.layout) up into the first header row; Alt after the press"
 [[step]]
 expect = { query = "table.get", params = { story = "$t/story", table = "$t/table", cells = false }, path = "/rows", length = 3 }
 [[step]]

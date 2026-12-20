@@ -3,27 +3,27 @@ title = "A click on the clipped part of the inner table puts the caret in the ou
 features = ["TBL-015"]
 observed_by = ["document"]
 setup = "p08a-nested"
-note = "No table.layout: the click point comes from the outer row's bounds on the spread (goToRow) as a fraction. The outer table is 300 pt wide, the container cell is its left half, and the inner table (400 pt column) runs past it, so 75 percent across the row is inside the neighbour cell and over the hidden part."
+note = "The click points come from table.layout: the hidden part is where the inner cell (0, 1) is drawn inside outer cell (0, 1). Nested tables in table.layout need the rollup (43b13bc73): on a head without it the layout steps fail, which is not a product bug."
 
 [[step]]
 cmd = "table.setColumnWidth"
 params = { story = "$i/story", table = "$i/table", cols = [1, 1], width = 400 }
 [[step]]
-cmd = "table.goToRow"
-params = { story = "$o/story", table = "$o/table", row = 1 }
-save = "row"
-[[step]]
 tool = "type"
+# Premise: the inner cell (0, 1) is drawn past the container cell, over outer cell (0, 1).
 [[step]]
-click_in = { rect = "$row/rowBounds", fx = 0.75, fy = 0.2 }
-note = "verify: fy 0.2 is inside the inner table's first row (the outer row is the inner table's height plus 10 pt insets each side); if the click lands under the inner table, raise the inner rows' height"
+snapshot = { name = "container", query = "cell_rect", params = { story = "$o/story", table = "$o/table", row = 0, col = 0 } }
+[[step]]
+expect = { query = "cell_rect", params = { story = "$i/story", table = "$i/table", row = 0, col = 1 }, path = "/x1", greater = "container" }
+# A click 10 pt inside outer cell (0, 1), at the height of the inner table's first row: over the hidden part.
+[[step]]
+click_cell = { story = "$i/story", table = "$i/table", row = 0, col = 1, fy = 0.5, x_of = { story = "$o/story", table = "$o/table", row = 0, col = 1, fx = 0, dx = 10 } }
 [[step]]
 expect = { query = "selection", path = "/text/cell", equals = { table = "$o/table", row = 0, col = 1 } }
 [[step]]
 expect = { query = "selection", path = "/text/cell/table", not_equals = "$i/table" }
 # A click in the visible part, over the inner table's first column, lands in the inner cell.
 [[step]]
-click_in = { rect = "$row/rowBounds", fx = 0.1, fy = 0.2 }
+click_cell = { story = "$i/story", table = "$i/table", row = 0, col = 0 }
 [[step]]
 expect = { query = "selection", path = "/text/cell/table", equals = "$i/table" }
-note = "fx 0.1 is 30 pt in, past the 10 pt inset and inside the first inner column (65 pt wide)"
