@@ -1,0 +1,596 @@
+//! Runs one scenario's steps on a driver and checks its expectations.
+
+use crate::driver::{Driver, NOT_SCRIPTABLE};
+use crate::format::{Scenario, Setups};
+use serde_json::{Map, Value, json};
+use std::path::Path;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Status {
+    Met,
+    Failed,
+    NotScriptable,
+    Person,
+}
+
+impl Status {
+    pub fn label(self) -> &'static str {
+        match self {
+            Status::Met => "met",
+            Status::Failed => "failed",
+            Status::NotScriptable => "not scriptable",
+            Status::Person => "person",
+        }
+    }
+}
+
+pub struct Failure {
+    /// Where: `setup <name> step n` or `step n`.
+    pub at: String,
+    /// The report-relative file holding the failed query's whole result.
+    pub dump: Option<String>,
+    pub step: String,
+    pub expected: String,
+    pub actual: String,
+}
+
+pub struct Shot {
+    /// Relative to the report folder.
+    pub file: String,
+    pub label: String,
+    /// What the owner should look at, for a person step.
+    pub person: Option<String>,
+}
+
+pub struct Outcome {
+    pub status: Status,
+    pub failure: Option<Failure>,
+    /// Why it is not scriptable.
+    pub reason: Option<String>,
+    pub shots: Vec<Shot>,
+    pub final_shot: Option<String>,
+    pub notes: Vec<String>,
+}
+
+/// Why a step didn't pass.
+struct StepError {
+    expected: String,
+    actual: String,
+    not_scriptable: bool,
+    /// The whole query result of a failed expectation, for `dumps/<id>.json`.
+    full: Option<Value>,
+}
+
+fn fail(expected: impl Into<String>, actual: impl Into<String>) -> StepError {
+    StepError { expected: expected.into(), actual: actual.into(), not_scriptable: false, full: None }
+}
+
+/// A driver or engine error as a step failure; an observer this driver lacks as not scriptable.
+fn from_err(what: &str, e: String) -> StepError {
+    StepError { not_scriptable: e.starts_with(NOT_SCRIPTABLE), expected: format!("{what} succeeds"), actual: e, full: None }
+}
+
+const ACTIONS: &[&str] = &[
+    "request",
+    "cmd",
+    "menu",
+    "key",
+    "text",
+    "tool",
+    "click",
+    "drag",
+    "pointer",
+    "paste",
+    "dialog_open",
+    "dialog_set",
+    "dialog_confirm",
+    "dialog_cancel",
+    "caret",
+    "select",
+    "click_label",
+    "click_in",
+    "screenshot",
+    "person",
+    "expect",
+    "snapshot",
+    "use",
+];
+
+struct Runner<'a> {
+    d: &'a mut dyn Driver,
+    setups: &'a Setups,
+    out: &'a Path,
+    id: String,
+    vars: Map<String, Value>,
+    snaps: Map<String, Value>,
+    shots: Vec<Shot>,
+    menus: Option<(Value, Value)>,
+    depth: usize,
+}
+
+pub fn run(d: &mut dyn Driver, s: &Scenario, setups: &Setups, out: &Path) -> Outcome {
+    if let Some(reason) = &s.not_scriptable {
+        return Outcome {
+            status: Status::NotScriptable,
+            failure: None,
+            reason: Some(reason.clone()),
+            shots: vec![],
+            final_shot: None,
+            notes: vec![],
+        };
+    }
+    let mut r = Runner { d, setups, out, id: s.id.clone(), vars: Map::new(), snaps: Map::new(), shots: vec![], menus: None, depth: 0 };
+    let mut notes = Vec::new();
+    let mut failure = None;
+    let mut reason = None;
+    let mut not_scriptable = false;
+    let mut result = Ok(());
+    if let Some(name) = &s.setup {
+        result = r.run_setup(name);
+    }
+    if result.is_ok() {
+        // Announcements the setup made are not the scenario's.
+        let _ = r.d.announcements();
+        result = r.run_steps(&s.steps, "step");
+    }
+    if let Err((at, step, e)) = result {
+        if e.not_scriptable {
+            not_scriptable = true;
+            reason = Some(e.actual);
+        } else {
+            let dump = e.full.and_then(|v| {
+                let file = format!("dumps/{}.json", s.id);
+                let text = serde_json::to_string_pretty(&v).ok()?;
+                std::fs::create_dir_all(out.join("dumps")).ok()?;
+                std::fs::write(out.join(&file), text).ok()?;
+                Some(file)
+            });
+            failure = Some(Failure { at, dump, step, expected: e.expected, actual: e.actual });
+        }
+    }
+    let final_file = format!("shots/{}-final.png", s.id);
+    let final_shot = match r.d.screenshot(&out.join(&final_file)) {
+        Ok(()) => Some(final_file),
+        Err(e) => {
+            notes.push(format!("final screenshot failed: {e}"));
+            None
+        }
+    };
+    let status = if not_scriptable {
+        Status::NotScriptable
+    } else if failure.is_some() {
+        Status::Failed
+    } else if r.shots.iter().any(|s| s.person.is_some()) {
+        Status::Person
+    } else {
+        Status::Met
+    };
+    Outcome { status, failure, reason, shots: r.shots, final_shot, notes }
+}
+
+type Located = (String, String, StepError);
+
+impl Runner<'_> {
+    fn run_setup(&mut self, name: &str) -> Result<(), Located> {
+        let steps = self
+            .setups
+            .get(name)
+            .cloned()
+            .ok_or_else(|| (format!("setup {name}"), String::new(), fail(format!("a setup named `{name}` in _setups.toml"), "none")))?;
+        self.depth += 1;
+        if self.depth > 8 {
+            return Err((format!("setup {name}"), String::new(), fail("setups nested at most 8 deep", "more")));
+        }
+        let r = self.run_steps(&steps, &format!("setup {name} step"));
+        self.depth -= 1;
+        r
+    }
+
+    fn run_steps(&mut self, steps: &[Value], label: &str) -> Result<(), Located> {
+        for (i, step) in steps.iter().enumerate() {
+            let at = format!("{label} {}", i + 1);
+            if let Some(name) = step.get("use").and_then(Value::as_str) {
+                self.run_setup(name)?;
+                continue;
+            }
+            self.step(step, &at).map_err(|e| (at.clone(), short(step, 240), e))?;
+        }
+        Ok(())
+    }
+
+    fn step(&mut self, raw: &Value, at: &str) -> Result<(), StepError> {
+        let Value::Object(map) = raw else { return Err(fail("a table", short(raw, 80))) };
+        let actions: Vec<&str> = ACTIONS.iter().copied().filter(|a| map.contains_key(*a)).collect();
+        let [action] = actions[..] else {
+            return Err(fail(format!("exactly one action ({})", ACTIONS.join(", ")), format!("{actions:?}")));
+        };
+        let step = self.substitute(raw)?;
+        let arg = step.get(action).cloned().unwrap_or(Value::Null);
+        let result = match action {
+            "expect" => return self.expect(&arg),
+            "snapshot" => {
+                let name = arg.get("name").and_then(Value::as_str).ok_or_else(|| fail("snapshot.name", "none"))?.to_string();
+                let v = self.query(&arg)?;
+                self.snaps.insert(name, v);
+                return Ok(());
+            }
+            "screenshot" | "person" => {
+                let n = self.shots.len() + 1;
+                let file = format!("shots/{}-{n:02}.png", self.id);
+                self.d.screenshot(&self.out.join(&file)).map_err(|e| from_err("screenshot", e))?;
+                let text = arg.as_str().unwrap_or_default().to_string();
+                let (label, person) = if action == "person" { (at.to_string(), Some(text)) } else { (text, None) };
+                self.shots.push(Shot { file, label, person });
+                return Ok(());
+            }
+            _ => self.action(action, &arg, &step),
+        };
+        match (result, step.get("expect_error").and_then(Value::as_str)) {
+            (Ok(v), None) => {
+                if let Some(name) = step.get("save").and_then(Value::as_str) {
+                    self.vars.insert(name.to_string(), v);
+                }
+                Ok(())
+            }
+            (Ok(v), Some(want)) => Err(fail(format!("an error containing \"{want}\""), format!("success: {}", short(&v, 200)))),
+            (Err(e), Some(want)) if e.actual.contains(want) => Ok(()),
+            (Err(e), Some(want)) => Err(fail(format!("an error containing \"{want}\""), e.actual)),
+            (Err(e), None) => Err(e),
+        }
+    }
+
+    fn req(&mut self, method: &str, params: Value) -> Result<Value, StepError> {
+        self.d.request(method, params).map_err(|e| from_err(method, e))
+    }
+
+    fn action(&mut self, action: &str, arg: &Value, step: &Value) -> Result<Value, StepError> {
+        let params = || step.get("params").cloned().unwrap_or_else(|| json!({}));
+        match action {
+            "request" => {
+                let m = arg.get("method").and_then(Value::as_str).ok_or_else(|| fail("request.method", "none"))?;
+                self.req(m, arg.get("params").cloned().unwrap_or_else(|| json!({})))
+            }
+            "cmd" => {
+                let id = arg.as_str().ok_or_else(|| fail("cmd = \"command.id\"", short(arg, 80)))?;
+                self.req("engine.execute", json!({"command": id, "params": params()}))
+            }
+            "menu" => {
+                let path = arg.as_str().ok_or_else(|| fail("menu = \"Menu › Item\"", short(arg, 80)))?;
+                let (id, menu_params) = self.resolve_menu(path)?;
+                let mut p = json!({"command": id});
+                if let Some(mp) = menu_params {
+                    p["params"] = mp;
+                }
+                self.req("ui.menu.invoke", p)
+            }
+            "key" => {
+                let combo = arg.as_str().ok_or_else(|| fail("key = \"Shift+ArrowRight\"", short(arg, 80)))?;
+                let p = parse_key(combo)?;
+                let times = step.get("repeat").and_then(Value::as_u64).unwrap_or(1);
+                let mut last = Value::Null;
+                for _ in 0..times {
+                    last = self.req("ui.key", p.clone())?;
+                }
+                Ok(last)
+            }
+            "text" => self.req("ui.text", json!({"text": arg})),
+            "tool" => self.req("ui.tool.select", json!({"tool": arg})),
+            "click" => {
+                let mut p = match arg {
+                    Value::Array(xy) => json!({"x": xy.first(), "y": xy.get(1)}),
+                    _ => arg.clone(),
+                };
+                merge_mods(&mut p, step);
+                self.req("ui.click", p)
+            }
+            "drag" => self.req("ui.drag", arg.clone()),
+            "pointer" => self.req("ui.pointer", arg.clone()),
+            "paste" => self.req("ui.paste", if arg.is_string() { json!({"text": arg}) } else { arg.clone() }),
+            "dialog_open" => self.req("ui.dialog.open", if arg.is_string() { json!({"id": arg}) } else { arg.clone() }),
+            "dialog_set" => self.req("ui.dialog.set", arg.clone()),
+            "dialog_confirm" => self.req("ui.dialog.confirm", json!({})),
+            "dialog_cancel" => self.req("ui.dialog.cancel", json!({})),
+            "caret" => {
+                // The caret in a cell: the cell selected, then the caret to its text's start or end.
+                let mut p = table_target(arg);
+                p["row"] = arg.get("row").cloned().unwrap_or(json!(0));
+                p["col"] = arg.get("col").cloned().unwrap_or(json!(0));
+                let at = arg.get("at").and_then(Value::as_str).unwrap_or("end");
+                let dir = match at {
+                    "start" => "storyStart",
+                    "end" => "storyEnd",
+                    other => return Err(fail("caret.at = start | end", other)),
+                };
+                let r = self.req("engine.execute", json!({"command": "table.select", "params": p}))?;
+                self.req("engine.execute", json!({"command": "text.move", "params": {"dir": dir}}))?;
+                Ok(r)
+            }
+            "select" => {
+                let mut p = table_target(arg);
+                for k in ["rows", "cols", "row", "col", "what"] {
+                    if let Some(v) = arg.get(k) {
+                        p[k] = v.clone();
+                    }
+                }
+                self.req("engine.execute", json!({"command": "table.select", "params": p}))
+            }
+            "click_label" => {
+                let find = if arg.is_string() { json!({"name": arg}) } else { arg.clone() };
+                let nodes = self.d.a11y().map_err(|e| from_err("a11y", e))?;
+                let node = find_node(&nodes, &find).ok_or_else(|| fail(format!("a node {}", short(&find, 120)), "none in the accessibility tree"))?;
+                let b = node.get("bounds").and_then(Value::as_array).ok_or_else(|| fail("bounds on the node", short(&node, 160)))?;
+                let n = |i: usize| b.get(i).and_then(Value::as_f64).unwrap_or(0.0);
+                let mut p = json!({"x": (n(0) + n(2)) / 2.0, "y": (n(1) + n(3)) / 2.0});
+                merge_mods(&mut p, step);
+                self.req("ui.click", p)
+            }
+            "click_in" => {
+                // A point inside a rect (`[x0, y0, x1, y1]`) at fractions `fx`, `fy` of its size:
+                // in canvas space (document coordinates, through the active tool) or on screen.
+                let r = arg
+                    .get("rect")
+                    .and_then(Value::as_array)
+                    .filter(|r| r.len() == 4)
+                    .ok_or_else(|| fail("click_in.rect = [x0, y0, x1, y1]", short(arg, 120)))?;
+                let n = |i: usize| r.get(i).and_then(Value::as_f64).unwrap_or(0.0);
+                let f = |k: &str| arg.get(k).and_then(Value::as_f64).unwrap_or(0.5);
+                let (x, y) = (n(0) + (n(2) - n(0)) * f("fx"), n(1) + (n(3) - n(1)) * f("fy"));
+                if arg.get("space").and_then(Value::as_str) == Some("screen") {
+                    let mut p = json!({"x": x, "y": y});
+                    merge_mods(&mut p, step);
+                    self.req("ui.click", p)
+                } else {
+                    self.req("ui.pointer", json!({"events": [{"kind": "down", "x": x, "y": y}, {"kind": "up", "x": x, "y": y}]}))
+                }
+            }
+            other => Err(fail("a known action", other)),
+        }
+    }
+
+    /// `Menu › Sub › Item` to the menu entry's command id and the params the entry carries.
+    fn resolve_menu(&mut self, path: &str) -> Result<(String, Option<Value>), StepError> {
+        if self.menus.is_none() {
+            let menus = self.req("ui.menu.list", json!({}))?;
+            let commands = self.req("engine.commands", json!({}))?;
+            self.menus = Some((menus, commands));
+        }
+        let Some((menus, commands)) = &self.menus else { unreachable!() };
+        let norm = |s: &str| s.trim().trim_end_matches('…').trim_end_matches("...").trim().to_lowercase();
+        let parts: Vec<String> = path.split(['›', '>']).map(norm).collect();
+        let Some((leaf, dirs)) = parts.split_last() else { return Err(fail("a menu path", path)) };
+        let label_of = |id: &str| {
+            commands
+                .as_array()
+                .and_then(|a| a.iter().find(|c| c.get("id").and_then(Value::as_str) == Some(id)))
+                .and_then(|c| c.get("label").and_then(Value::as_str))
+                .map(str::to_string)
+        };
+        for top in menus.as_array().into_iter().flatten() {
+            let (Some(name), Some(entries)) = (top.get(0).and_then(Value::as_str), top.get(1).and_then(Value::as_array)) else { continue };
+            let mut stack = vec![norm(name)];
+            for e in entries.iter().filter_map(Value::as_str) {
+                if let Some(sub) = e.strip_prefix('>') {
+                    stack.push(norm(sub));
+                } else if e == "<" {
+                    stack.pop();
+                } else if let Some((_, rest)) = e.split_once(':') {
+                    let mut it = rest.splitn(3, '|');
+                    let id = it.next().unwrap_or_default();
+                    let label = it.next().map(str::to_string).or_else(|| label_of(id)).unwrap_or_default();
+                    if stack == dirs && norm(&label) == *leaf {
+                        let params = it.next().and_then(|p| serde_json::from_str(p).ok());
+                        return Ok((id.to_string(), params));
+                    }
+                }
+            }
+        }
+        Err(fail(format!("a menu item {path}"), "no such item in the menus"))
+    }
+
+    fn query(&mut self, q: &Value) -> Result<Value, StepError> {
+        let name = q.get("query").and_then(Value::as_str).ok_or_else(|| fail("query = \"…\"", short(q, 120)))?;
+        let params = q.get("params").cloned().unwrap_or_else(|| json!({}));
+        let v = match name {
+            "a11y" => {
+                let nodes = self.d.a11y().map_err(|e| from_err("a11y", e))?;
+                match q.get("find") {
+                    Some(f) => find_node(&nodes, f).unwrap_or(Value::Null),
+                    None => Value::Array(nodes),
+                }
+            }
+            "announcements" => json!(self.d.announcements().map_err(|e| from_err("announcements", e))?),
+            "cursor" => self.d.cursor().map_err(|e| from_err("cursor", e))?,
+            "clipboard" => json!(self.d.clipboard_out().map_err(|e| from_err("clipboard", e))?),
+            "selection" => self.req("document.inspect", json!({}))?.get("selection").cloned().unwrap_or(Value::Null),
+            "document" => self.req("document.inspect", json!({}))?,
+            m if ["ui.", "document.", "engine.", "app.", "agent."].iter().any(|p| m.starts_with(p)) => self.req(m, params)?,
+            cmd => self.req("engine.execute", json!({"command": cmd, "params": params}))?,
+        };
+        Ok(v)
+    }
+
+    fn expect(&mut self, e: &Value) -> Result<(), StepError> {
+        // `error = "…"`: the query must fail with that text.
+        let want_error = e.get("error").map(|w| w.as_str().unwrap_or_default().to_string());
+        let v = match (self.query(e), want_error) {
+            (Ok(v), None) => v,
+            (Ok(v), Some(want)) => return Err(fail(format!("an error containing \"{want}\""), format!("success: {}", short(&v, 200)))),
+            (Err(err), Some(want)) if !err.not_scriptable => {
+                return if err.actual.contains(&want) { Ok(()) } else { Err(fail(format!("an error containing \"{want}\""), err.actual)) };
+            }
+            (Err(err), _) => return Err(err),
+        };
+        let path = e.get("path").and_then(Value::as_str).unwrap_or("");
+        let actual = v.pointer(path).cloned();
+        let shown = |a: &Option<Value>| a.as_ref().map_or("nothing at that path".to_string(), |a| short(a, 300));
+        let at = if path.is_empty() { String::new() } else { format!("{path} ") };
+        let snap = |name: &Value| -> Result<Option<Value>, StepError> {
+            let n = name.as_str().ok_or_else(|| fail("a snapshot name", short(name, 60)))?;
+            let s = self.snaps.get(n).ok_or_else(|| fail(format!("a snapshot named {n}"), "none taken"))?;
+            Ok(s.pointer(path).cloned())
+        };
+        let mut checked = false;
+        for (k, want) in e.as_object().into_iter().flatten() {
+            let ok = match k.as_str() {
+                "query" | "params" | "path" | "find" | "note" => continue,
+                "equals" => actual.as_ref().is_some_and(|a| json_eq(a, want)),
+                "not_equals" => !actual.as_ref().is_some_and(|a| json_eq(a, want)),
+                "contains" => actual.as_ref().is_some_and(|a| contains(a, want)),
+                "not_contains" => !actual.as_ref().is_some_and(|a| contains(a, want)),
+                "exists" => actual.as_ref().is_some_and(|a| !a.is_null()) == want.as_bool().unwrap_or(true),
+                "length" => actual.as_ref().and_then(length).map(|n| n as f64) == want.as_f64(),
+                "changed" => actual != snap(want)?,
+                "same" => actual == snap(want)?,
+                "greater" | "less" => {
+                    let bound = if want.is_string() { snap(want)?.and_then(|v| v.as_f64()) } else { want.as_f64() };
+                    match (actual.as_ref().and_then(Value::as_f64), bound) {
+                        (Some(a), Some(b)) => (k == "greater" && a > b) || (k == "less" && a < b),
+                        _ => false,
+                    }
+                }
+                other => {
+                    return Err(fail(
+                        "a known check (equals, not_equals, contains, not_contains, exists, length, changed, same, greater, less)",
+                        other,
+                    ));
+                }
+            };
+            checked = true;
+            if !ok {
+                let want_shown = match k.as_str() {
+                    "changed" | "same" | "greater" | "less" if want.is_string() => {
+                        format!("{at}{k} {} ({})", want.as_str().unwrap_or_default(), shown(&snap(want)?))
+                    }
+                    _ => format!("{at}{k} {}", short(want, 300)),
+                };
+                return Err(StepError { full: Some(v.clone()), ..fail(want_shown, shown(&actual)) });
+            }
+        }
+        if !checked {
+            return Err(fail("a check in expect", "none"));
+        }
+        Ok(())
+    }
+
+    /// `"$name"` and `"$name/json/pointer"` strings anywhere in the step become saved values.
+    fn substitute(&self, v: &Value) -> Result<Value, StepError> {
+        Ok(match v {
+            Value::String(s) if s.starts_with('$') && s.len() > 1 => {
+                let rest = &s[1..];
+                let (name, ptr) = rest.find('/').map_or((rest, ""), |i| (&rest[..i], &rest[i..]));
+                let base = self.vars.get(name).ok_or_else(|| fail(format!("a saved value ${name}"), "none saved"))?;
+                base.pointer(ptr).cloned().ok_or_else(|| fail(format!("{ptr} in ${name}"), short(base, 160)))?
+            }
+            Value::Array(a) => Value::Array(a.iter().map(|x| self.substitute(x)).collect::<Result<_, _>>()?),
+            Value::Object(o) => {
+                let mut m = Map::new();
+                for (k, x) in o {
+                    m.insert(k.clone(), self.substitute(x)?);
+                }
+                Value::Object(m)
+            }
+            other => other.clone(),
+        })
+    }
+}
+
+/// `story` and `table` of a caret or select step, when it names them.
+fn table_target(arg: &Value) -> Value {
+    let mut p = json!({});
+    for k in ["story", "table", "frame"] {
+        if let Some(v) = arg.get(k) {
+            p[k] = v.clone();
+        }
+    }
+    p
+}
+
+fn merge_mods(p: &mut Value, step: &Value) {
+    for k in ["shift", "alt", "cmd", "ctrl", "button", "count"] {
+        if let Some(v) = step.get(k) {
+            p[k] = v.clone();
+        }
+    }
+}
+
+/// `"Shift+Alt+ArrowRight"` to `ui.key` params. `Cmd` is the platform's command key (Ctrl off
+/// macOS).
+fn parse_key(combo: &str) -> Result<Value, StepError> {
+    let mut p = json!({});
+    let parts: Vec<&str> = if combo == "+" || combo.ends_with("++") { vec![combo.trim_end_matches('+'), "Plus"] } else { combo.split('+').collect() };
+    let Some((key, mods)) = parts.split_last() else { return Err(fail("a key", combo)) };
+    for m in mods.iter().filter(|m| !m.is_empty()) {
+        let k = match m.to_lowercase().as_str() {
+            "shift" => "shift",
+            "alt" | "option" | "opt" => "alt",
+            "cmd" | "command" => "cmd",
+            "ctrl" | "control" => "ctrl",
+            other => return Err(fail("Shift, Alt, Cmd or Ctrl", other)),
+        };
+        p[k] = json!(true);
+    }
+    p["key"] = json!(key);
+    Ok(p)
+}
+
+/// The first node whose fields match `find`: `role` and `name` exactly, `name_contains` as a
+/// substring, any other field by equality.
+fn find_node(nodes: &[Value], find: &Value) -> Option<Value> {
+    let f = find.as_object()?;
+    nodes
+        .iter()
+        .find(|n| {
+            f.iter().all(|(k, want)| match k.as_str() {
+                "name_contains" => n.get("name").and_then(Value::as_str).zip(want.as_str()).is_some_and(|(a, b)| a.contains(b)),
+                _ => n.get(k).is_some_and(|a| json_eq(a, want)),
+            })
+        })
+        .cloned()
+}
+
+fn json_eq(a: &Value, b: &Value) -> bool {
+    match (a, b) {
+        (Value::Number(x), Value::Number(y)) => match (x.as_f64(), y.as_f64()) {
+            (Some(x), Some(y)) => (x - y).abs() <= 1e-9 * x.abs().max(y.abs()).max(1.0),
+            _ => x == y,
+        },
+        (Value::Array(x), Value::Array(y)) => x.len() == y.len() && x.iter().zip(y).all(|(x, y)| json_eq(x, y)),
+        (Value::Object(x), Value::Object(y)) => x.len() == y.len() && x.iter().all(|(k, v)| y.get(k).is_some_and(|w| json_eq(v, w))),
+        _ => a == b,
+    }
+}
+
+/// Every key of `want` is in `a` with a matching value.
+fn subset(a: &Value, want: &Value) -> bool {
+    match (a, want) {
+        (Value::Object(x), Value::Object(y)) => y.iter().all(|(k, w)| x.get(k).is_some_and(|v| subset(v, w))),
+        _ => json_eq(a, want),
+    }
+}
+
+fn contains(a: &Value, want: &Value) -> bool {
+    match a {
+        Value::String(s) => want.as_str().is_some_and(|w| s.contains(w)),
+        Value::Array(items) => items.iter().any(|x| subset(x, want) || (x.is_string() && want.is_string() && contains(x, want))),
+        Value::Object(_) => subset(a, want),
+        _ => false,
+    }
+}
+
+fn length(v: &Value) -> Option<usize> {
+    match v {
+        Value::Array(a) => Some(a.len()),
+        Value::String(s) => Some(s.chars().count()),
+        Value::Object(o) => Some(o.len()),
+        _ => None,
+    }
+}
+
+/// A value on one line, cut at `max` characters.
+pub fn short(v: &Value, max: usize) -> String {
+    let s = match v {
+        Value::String(s) => format!("{s:?}"),
+        _ => v.to_string(),
+    };
+    if s.chars().count() > max { format!("{}…", s.chars().take(max).collect::<String>()) } else { s }
+}

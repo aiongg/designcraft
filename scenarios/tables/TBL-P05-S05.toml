@@ -1,0 +1,5 @@
+id = "TBL-P05-S05"
+title = "Page Up/Down in a second threaded frame go to that frame's first and last rows, never the repeated header"
+features = ["TBL-142"]
+observed_by = ["document"]
+not_scriptable = "needs table.layout (PR in progress): which rows each frame shows"
