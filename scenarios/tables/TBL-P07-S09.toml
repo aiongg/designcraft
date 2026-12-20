@@ -42,9 +42,12 @@ note = "the caret at the table's anchor (the story holds only the table), so tab
 [[step]]
 expect = { query = "table.get", path = "/cells", contains = { row = 2, col = 0, text = "Apple" } }
 [[step]]
+cmd = "table.get"
+params = { story = "$frame/story", cells = false }
+save = "t"
+[[step]]
 cmd = "table.setCell"
-params = { story = "$frame/story", table = 0, row = 2, col = 0, fill = "C=100 M=0 Y=0 K=0" }
-note = "verify: table id 0; use table.get's `table` if not"
+params = { story = "$frame/story", table = "$t/table", row = 2, col = 0, fill = "C=100 M=0 Y=0 K=0" }
 [[step]]
 expect = { query = "links.list", contains = { edited = true } }
 [[step]]

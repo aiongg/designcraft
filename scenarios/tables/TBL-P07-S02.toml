@@ -26,7 +26,7 @@ params = { story = "$frame/story", anchor = 0, focus = 0 }
 note = "the caret at the table's anchor (the story holds only the table), so table.get needs no ids"
 # One table.
 [[step]]
-expect = { query = "table.get", path = "/columns", greater = 4 }
+expect = { query = "table.get", path = "/columns/6", exists = true }
 note = "verify: columns is a number; the used range runs A:E plus the picture's column G"
 [[step]]
 expect = { query = "table.get", path = "/cells", contains = { row = 1, col = 0, text = "Item" } }

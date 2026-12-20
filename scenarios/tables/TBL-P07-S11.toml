@@ -19,17 +19,17 @@ caret = { story = "$t/story", table = "$t/table", row = 1, col = 1, at = "end" }
 request = { method = "ui.menu.invoke", params = { command = "app.placeDialog", params = { path = "$x/path" } } }
 note = "File > Place; the OS file picker can't be driven, so the command takes the fixture's path (what the picker returns)"
 [[step]]
-expect = { query = "table.get", params = { story = "$t/story", table = "$t/table", row = 1, col = 1 }, path = "/cells/0/text", contains = "A1\tB1" }
+expect = { query = "table.get", params = { story = "$t/story", table = "$t/table", rows = [1, 1], cols = [1, 1] }, path = "/cells/0/text", contains = "A1\tB1" }
 note = "the document's table came in as tab-separated lines (the cell's own text 'd' stays before it)"
 [[step]]
-expect = { query = "table.get", params = { story = "$t/story", table = "$t/table", row = 1, col = 1 }, path = "/cells/0/text", contains = "A2\tB2" }
+expect = { query = "table.get", params = { story = "$t/story", table = "$t/table", rows = [1, 1], cols = [1, 1] }, path = "/cells/0/text", contains = "A2\tB2" }
 [[step]]
-expect = { query = "table.get", params = { story = "$t/story", table = "$t/table", row = 1, col = 1 }, path = "/cells/0/text", contains = "Before the table." }
+expect = { query = "table.get", params = { story = "$t/story", table = "$t/table", rows = [1, 1], cols = [1, 1] }, path = "/cells/0/text", contains = "Before the table." }
 [[step]]
 expect = { query = "table.get", params = { story = "$t/story", table = "$t/table" }, path = "/cells", length = 4 }
 note = "still the 2 x 2 table: no table inside a cell"
 [[step]]
-expect = { query = "table.get", params = { story = "$t/story", table = "$t/table", row = 0, col = 0 }, path = "/cells/0/text", equals = "a" }
+expect = { query = "table.get", params = { story = "$t/story", table = "$t/table", rows = [0, 0], cols = [0, 0] }, path = "/cells/0/text", equals = "a" }
 note = "the other cells are untouched"
 [[step]]
 expect = { query = "document", path = "/items", same = "items0" }

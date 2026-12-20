@@ -21,7 +21,7 @@ note = "an empty Cell Range means the sheet's used range"
 [[step]]
 dialog_set = { field = "table", value = "tabbedText" }
 [[step]]
-expect = { query = "a11y", find = { name = "Cell Alignment" }, path = "/enabled", equals = false }
+expect = { query = "a11y", find = { role = "ComboBox", name = "Cell Alignment" }, path = "/enabled", equals = false }
 note = "Cell Alignment is disabled with Unformatted Tabbed Text"
 [[step]]
 click_label = { role = "Button", name = "OK" }

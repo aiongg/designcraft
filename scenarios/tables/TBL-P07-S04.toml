@@ -29,12 +29,12 @@ note = "stands in for choosing Prices in the Sheet picker. ui.dialog.set writes 
 dialog_set = { field = "range", value = "" }
 note = "an empty Cell Range means the sheet's used range"
 [[step]]
-expect = { query = "a11y", find = { name = "Table Style" }, path = "/enabled", equals = false }
+expect = { query = "a11y", find = { role = "ComboBox", name = "Table Style" }, path = "/enabled", equals = false }
 [[step]]
 dialog_set = { field = "table", value = "unformatted" }
 note = "stands in for choosing Unformatted Table in the Table picker"
 [[step]]
-expect = { query = "a11y", find = { name = "Table Style" }, path = "/enabled", equals = true }
+expect = { query = "a11y", find = { role = "ComboBox", name = "Table Style" }, path = "/enabled", equals = true }
 [[step]]
 dialog_set = { field = "tableStyle", value = "P07 Data" }
 [[step]]

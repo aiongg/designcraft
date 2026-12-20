@@ -51,9 +51,12 @@ expect = { query = "links.list", contains = { name = "prices.xlsx" } }
 note = "the spreadsheet is linked (verify the entry's name field)"
 # Change a fill in the layout.
 [[step]]
+cmd = "table.get"
+params = { story = "$frame/story", cells = false }
+save = "t"
+[[step]]
 cmd = "table.setCell"
-params = { story = "$frame/story", table = 0, row = 2, col = 0, fill = "C=100 M=0 Y=0 K=0" }
-note = "verify: table id 0; use table.get's `table` if not"
+params = { story = "$frame/story", table = "$t/table", row = 2, col = 0, fill = "C=100 M=0 Y=0 K=0" }
 [[step]]
 expect = { query = "links.list", contains = { edited = true } }
 # The spreadsheet changes: Pear's price and a Kiwi row.

@@ -19,9 +19,9 @@ note = "the picker button beside Cell Range (verify: its accessible name is 'Ran
 click_label = { name_contains = "Table1" }
 note = "the entry reads 'Table1 (Prices!A2:D4)' or similar"
 [[step]]
-expect = { query = "a11y", find = { name = "Cell Range" }, path = "/value", equals = "Table1" }
+expect = { query = "a11y", find = { role = "TextInput", name = "Cell Range" }, path = "/value", equals = "Table1" }
 [[step]]
-expect = { query = "a11y", find = { name = "Sheet" }, path = "/value", contains = "Prices" }
+expect = { query = "a11y", find = { role = "ComboBox", name = "Sheet" }, path = "/value", contains = "Prices" }
 note = "a name kept by one sheet chooses that sheet too"
 [[step]]
 click_label = { role = "Button", name = "OK" }
