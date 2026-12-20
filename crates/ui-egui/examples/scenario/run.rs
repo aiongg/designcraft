@@ -350,7 +350,9 @@ impl Runner<'_> {
             }
             "fixture" => {
                 let name = arg.as_str().ok_or_else(|| fail("fixture = \"<name>\"", short(arg, 80)))?;
-                let path = crate::fixtures::write(name, &self.out_abs.join("fixtures")).map_err(|e| fail(format!("fixture {name} written"), e))?;
+                let as_name = step.get("as").and_then(Value::as_str);
+                let path =
+                    crate::fixtures::write(name, as_name, &self.out_abs.join("fixtures")).map_err(|e| fail(format!("fixture {name} written"), e))?;
                 Ok(json!({"path": path.to_string_lossy()}))
             }
             "pointer" => self.req("ui.pointer", arg.clone()),
@@ -535,7 +537,12 @@ impl Runner<'_> {
     fn expect(&mut self, e: &Value) -> Result<(), StepError> {
         // `error = "…"`: the query must fail with that text.
         let want_error = e.get("error").map(|w| w.as_str().unwrap_or_default().to_string());
-        let v = match (self.query(e), want_error) {
+        // `saved = "name"`: check a result kept earlier with `save`, without running a query.
+        let queried = match e.get("saved").and_then(Value::as_str) {
+            Some(n) => self.vars.get(n).cloned().ok_or_else(|| fail(format!("a saved value {n}"), "none saved")),
+            None => self.query(e),
+        };
+        let v = match (queried, want_error) {
             (Ok(v), None) => v,
             (Ok(v), Some(want)) => return Err(fail(format!("an error containing \"{want}\""), format!("success: {}", short(&v, 200)))),
             (Err(err), Some(want)) if !err.not_scriptable => {
@@ -555,7 +562,7 @@ impl Runner<'_> {
         let mut checked = false;
         for (k, want) in e.as_object().into_iter().flatten() {
             let ok = match k.as_str() {
-                "query" | "params" | "path" | "find" | "note" => continue,
+                "query" | "saved" | "params" | "path" | "find" | "note" => continue,
                 "equals" => actual.as_ref().is_some_and(|a| json_eq(a, want)),
                 "not_equals" => !actual.as_ref().is_some_and(|a| json_eq(a, want)),
                 "contains" => actual.as_ref().is_some_and(|a| contains(a, want)),

@@ -1,0 +1,30 @@
+id = "TBL-P08A-S06"
+title = "An inner column wider than the outer cell is clipped on screen, in PNG export and in PDF"
+features = ["TBL-015"]
+observed_by = ["document", "export", "person"]
+setup = "p08a-nested"
+note = "The drawn clipping needs table.layout (cell rectangles on the page) to check by script. The data part is scripted; the pixels are a person step."
+
+[[step]]
+cmd = "table.setColumnWidth"
+params = { story = "$i/story", table = "$i/table", cols = [1, 1], width = 400 }
+[[step]]
+expect = { query = "table.get", params = { story = "$i/story", table = "$i/table", cells = false }, path = "/columns/1/width", equals = 400 }
+[[step]]
+expect = { query = "table.get", params = { story = "$o/story", table = "$o/table", cells = false }, path = "/columns/0/width", equals = 150 }
+note = "the outer column stays 150 pt: the inner table overflows it"
+[[step]]
+cmd = "table.setCell"
+params = { story = "$i/story", table = "$i/table", row = 0, col = 1, text = "HIDDENPART" }
+[[step]]
+screenshot = "inner table wider than its outer cell: the part past the cell must not show"
+[[step]]
+request = { method = "app.export", params = { path = "$out/p08a-clip.png", page = 0 } }
+[[step]]
+cmd = "file.exportPdf"
+params = { path = "$out/p08a-clip.pdf" }
+[[step]]
+expect = { query = "pdf_text", params = { path = "$out/p08a-clip.pdf", page = 1 }, contains = "orig" }
+note = "the visible inner cell's text is in the PDF. Whether clipped text stays in the PDF text layer is not asserted."
+[[step]]
+person = "Look at the screenshot, $out/p08a-clip.png and $out/p08a-clip.pdf: the inner table stops at the outer cell's right edge; nothing of it paints over outer cell (0,1) or beyond."

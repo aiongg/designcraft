@@ -1,0 +1,57 @@
+id = "TBL-P02-S03"
+title = "Alt-drag below a body row adds one row of about the drag, several copies past twice the height; releasing Alt makes it a resize"
+features = ["TBL-037"]
+observed_by = ["document", "ui"]
+setup = "p02-table"
+differs_live = "the real Alt key and pointer path"
+
+# Precondition: the geometry in _setups.P02.toml holds (first body row spans y 132..162, x from 72).
+[[step]]
+expect = { query = "table.goToRow", params = { story = "$t/story", table = "$t/table", row = 1 }, path = "/rowBounds/1", equals = 132 }
+note = "verify: expect runs goToRow as a query. If it errors, call it with cmd and check rowBounds by hand: [72, 132, 352, 162] is expected. A different y means the frame has a text inset: shift every y in this file."
+[[step]]
+expect = { query = "table.goToRow", params = { story = "$t/story", table = "$t/table", row = 1 }, path = "/rowBounds/0", equals = 72 }
+[[step]]
+expect = { query = "table.get", params = { story = "$t/story", table = "$t/table", cells = false }, path = "/rows", length = 7 }
+# Alt after the press, drag down 20 pt from the border under the first body row (y 162).
+[[step]]
+drag = { x = 212, y = 162, toX = 212, toY = 182, space = "canvas", modsAt = [{ step = 1, mods = { alt = true } }] }
+note = "assumes the border is hit at x=212, y=162; modsAt step 1 = after the press"
+[[step]]
+expect = { query = "table.get", params = { story = "$t/story", table = "$t/table", cells = false }, path = "/rows", length = 8 }
+[[step]]
+expect = { query = "table.get", params = { story = "$t/story", table = "$t/table", cells = false }, path = "/rows/3/height", greater = 15 }
+note = "about 20"
+[[step]]
+expect = { query = "table.get", params = { story = "$t/story", table = "$t/table", cells = false }, path = "/rows/3/height", less = 25 }
+[[step]]
+expect = { query = "table.get", params = { story = "$t/story", table = "$t/table", cells = false }, path = "/rows/2/height", equals = 30 }
+[[step]]
+expect = { query = "document.history", path = "/undo", contains = "Add or Remove Rows" }
+[[step]]
+cmd = "edit.undo"
+[[step]]
+expect = { query = "table.get", params = { story = "$t/story", table = "$t/table", cells = false }, path = "/rows", length = 7 }
+# Drag down past twice the row height (70 pt): several copies of the row.
+[[step]]
+drag = { x = 212, y = 162, toX = 212, toY = 232, space = "canvas", modsAt = [{ step = 1, mods = { alt = true } }] }
+[[step]]
+expect = { query = "table.get", params = { story = "$t/story", table = "$t/table", cells = false }, path = "/rows", length = 9 }
+note = "spec B2: round(70 / 30) = 2 copies; the relation is more than one new row"
+[[step]]
+cmd = "edit.undo"
+[[step]]
+expect = { query = "table.get", params = { story = "$t/story", table = "$t/table", cells = false }, path = "/rows", length = 7 }
+# Release Alt mid-drag: it becomes a plain resize of the row again.
+[[step]]
+pointer = { events = [ { kind = "down", x = 212, y = 162, space = "canvas" }, { kind = "drag", x = 212, y = 172, space = "canvas", mods = { alt = true } }, { kind = "drag", x = 212, y = 182, space = "canvas", mods = { alt = true } }, { kind = "drag", x = 212, y = 187, space = "canvas", mods = {} }, { kind = "up", x = 212, y = 187, space = "canvas", mods = {} } ] }
+note = "verify: ui.pointer takes `mods` per event and an empty object releases Alt"
+[[step]]
+expect = { query = "table.get", params = { story = "$t/story", table = "$t/table", cells = false }, path = "/rows", length = 7 }
+[[step]]
+expect = { query = "table.get", params = { story = "$t/story", table = "$t/table", cells = false }, path = "/rows/2/height", greater = 40 }
+note = "a plain resize by 25 pt"
+[[step]]
+cmd = "edit.undo"
+[[step]]
+expect = { query = "table.get", params = { story = "$t/story", table = "$t/table", cells = false }, path = "/rows/2/height", equals = 30 }

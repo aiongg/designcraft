@@ -28,8 +28,8 @@ use zip::write::SimpleFileOptions;
 /// The fixtures this module writes.
 pub const NAMES: &[&str] = &["prices.xlsx", "prices-v2.xlsx", "prices.ods", "table2x2.docx"];
 
-/// Writes fixture `name` into `dir` and returns its path.
-pub fn write(name: &str, dir: &Path) -> Result<PathBuf, String> {
+/// Writes fixture `name` into `dir` (as file `as_name` if given, overwriting) and returns its path.
+pub fn write(name: &str, as_name: Option<&str>, dir: &Path) -> Result<PathBuf, String> {
     let parts = match name {
         "prices.xlsx" => xlsx(false),
         "prices-v2.xlsx" => xlsx(true),
@@ -38,7 +38,7 @@ pub fn write(name: &str, dir: &Path) -> Result<PathBuf, String> {
         other => return Err(format!("no fixture named {other} (known: {})", NAMES.join(", "))),
     };
     std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-    let path = dir.join(name);
+    let path = dir.join(as_name.unwrap_or(name));
     let bytes = zip_parts(&parts).map_err(|e| format!("{name}: {e}"))?;
     std::fs::write(&path, bytes).map_err(|e| format!("{}: {e}", path.display()))?;
     Ok(path)

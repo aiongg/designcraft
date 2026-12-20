@@ -1,0 +1,37 @@
+id = "TBL-P02-S12"
+title = "Committed Alt-drag add, duplicate and corner resize are announced: Added 1 row, Duplicated 1 row, Resized table"
+features = ["TBL-037", "TBL-042", "TBL-047"]
+observed_by = ["a11y", "document"]
+setup = "p02-table"
+differs_live = "a screen reader; announcements are read from the live region node"
+
+[[step]]
+snapshot = { name = "drained", query = "announcements" }
+[[step]]
+drag = { x = 212, y = 162, toX = 212, toY = 182, space = "canvas", modsAt = [{ step = 1, mods = { alt = true } }] }
+note = "as S03"
+[[step]]
+expect = { query = "announcements", contains = "Added 1 row" }
+note = "verify: posted when the gesture commits"
+[[step]]
+cmd = "edit.undo"
+[[step]]
+snapshot = { name = "drained2", query = "announcements" }
+[[step]]
+caret = { story = "$t/story", table = "$t/table", row = 2, col = 0, at = "end" }
+[[step]]
+click = { x = 72, y = 147, space = "canvas" }
+note = "as S05"
+[[step]]
+pointer = { events = [ { kind = "down", x = 212, y = 147, space = "canvas" }, { kind = "drag", x = 212, y = 120, space = "canvas" }, { kind = "drag", x = 212, y = 87, space = "canvas", mods = { alt = true } }, { kind = "up", x = 212, y = 87, space = "canvas", mods = { alt = true } } ] }
+[[step]]
+expect = { query = "announcements", contains = "Duplicated 1 row" }
+[[step]]
+cmd = "edit.undo"
+[[step]]
+snapshot = { name = "drained3", query = "announcements" }
+[[step]]
+drag = { x = 352, y = 282, toX = 412, toY = 303, space = "canvas" }
+note = "as S08"
+[[step]]
+expect = { query = "announcements", contains = "Resized table" }

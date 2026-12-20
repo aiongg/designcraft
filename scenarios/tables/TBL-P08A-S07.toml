@@ -1,0 +1,29 @@
+id = "TBL-P08A-S07"
+title = "A click on the clipped part of the inner table puts the caret in the outer neighbour cell, not the hidden cell"
+features = ["TBL-015"]
+observed_by = ["document"]
+setup = "p08a-nested"
+note = "No table.layout: the click point comes from the outer row's bounds on the spread (goToRow) as a fraction. The outer table is 300 pt wide, the container cell is its left half, and the inner table (400 pt column) runs past it, so 75 percent across the row is inside the neighbour cell and over the hidden part."
+
+[[step]]
+cmd = "table.setColumnWidth"
+params = { story = "$i/story", table = "$i/table", cols = [1, 1], width = 400 }
+[[step]]
+cmd = "table.goToRow"
+params = { story = "$o/story", table = "$o/table", row = 1 }
+save = "row"
+[[step]]
+tool = "type"
+[[step]]
+click_in = { rect = "$row/rowBounds", fx = 0.75, fy = 0.2 }
+note = "verify: fy 0.2 is inside the inner table's first row (the outer row is the inner table's height plus 10 pt insets each side); if the click lands under the inner table, raise the inner rows' height"
+[[step]]
+expect = { query = "selection", path = "/text/cell", equals = { table = "$o/table", row = 0, col = 1 } }
+[[step]]
+expect = { query = "selection", path = "/text/cell/table", not_equals = "$i/table" }
+# A click in the visible part, over the inner table's first column, lands in the inner cell.
+[[step]]
+click_in = { rect = "$row/rowBounds", fx = 0.1, fy = 0.2 }
+[[step]]
+expect = { query = "selection", path = "/text/cell/table", equals = "$i/table" }
+note = "fx 0.1 is 30 pt in, past the 10 pt inset and inside the first inner column (65 pt wide)"

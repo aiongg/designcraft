@@ -109,6 +109,9 @@ Actions:
   (`rect = "$row/rowBounds"` after `table.goToRow`).
 - `fixture = "prices.xlsx"` with `save = "x"`: write a generated input file into
   `$out/fixtures/` and save `{path}` (`path = "$x/path"`). See *Fixtures*.
+- `fixture = "prices-v2.xlsx"` with `as = "prices.xlsx"`: the fixture is written under that file
+  name in `$out/fixtures/`, overwriting an earlier file of that name. Placing `prices.xlsx`, then
+  writing `prices-v2.xlsx` as `prices.xlsx`, changes a linked file on disk for Update Link.
 - `screenshot = "caption"`: a screenshot in the report.
 - `person = "what to look at"`: a screenshot the owner should judge; the scenario's status is
   `person` when everything scripted passed.
@@ -131,6 +134,12 @@ Any action step may also carry:
 - `document`: all of `document.inspect`.
 - A control method (`ui.inspect`, `document.inspect`, any `ui.*`, `engine.*`, `app.*`).
 - Any other name is an engine query run with `params` (`table.get`, `story.get`, `links.list`).
+  A name that is a command, not a registered query (`table.goToRow`, used for `rowBounds`), works
+  the same way: the runner runs it through `engine.execute`, so it has its effect (a `snapshot`
+  runs it too).
+- `saved = "name"` instead of `query`: checks the result kept earlier by a step's `save`
+  (`path` and the checks as usual), without running anything: `expect = { saved = "r", path =
+  "/warnings", contains = "…" }` after `save = "r"` on a `file.place`.
 - Observers: `a11y` (the accessibility tree: `role`, `name`, `value`, `description`, `enabled`,
   `checked`, `selected`, `focused`, `bounds`; `find = { role, name, name_contains, … }` picks
   the first matching node, or null), `announcements` (live-region messages since the last read;
