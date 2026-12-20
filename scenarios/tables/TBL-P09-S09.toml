@@ -53,6 +53,10 @@ expect = { query = "style.list", path = "/cell", contains = "Sets/Mid" }
 request = { method = "ui.set", params = { panel = "cellStyles" } }
 note = "the Cell Styles panel again: the table styles were sorted in the panel before"
 [[step]]
+cmd = "window.panel.float"
+params = { panel = "cellStyles", x = 300, y = 420, width = 300, height = 420 }
+note = "the default window is short: the Cell Styles list shows one row until it is taller; it floats over the empty page area below the table (as TBL-P03-S09 does for Swatches)"
+[[step]]
 expect = { query = "a11y", find = { name = "Sets" }, exists = true }
 note = "the group's Section heading. verify: its role/name"
 [[step]]
