@@ -13,7 +13,7 @@ click_label = { role = "Button", name = "Grid" }
 [[step]]
 expect = { query = "table.get", params = { story = "$t/story", table = "$t/table", cells = false }, path = "/style", equals = "Grid" }
 [[step]]
-expect = { query = "a11y", find = { role = "Button", name = "Grid" }, path = "/selected", equals = true }
+expect = { query = "a11y", find = { role = "Button", name = "Grid" }, path = "/checked", equals = true }
 [[step]]
 expect = { query = "a11y", find = { role = "Button", name = "Grid" }, path = "/description", contains = "Current style" }
 note = "the caption (a Text node above the rows) also names the style; its role is not known, so the current row's selected state and description stand in"

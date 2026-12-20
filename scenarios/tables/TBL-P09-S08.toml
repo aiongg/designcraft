@@ -20,10 +20,10 @@ expect = { query = "ui.inspect", path = "/dialog/id", equals = "deleteCellStyle"
 [[step]]
 expect = { query = "ui.inspect", path = "/dialog/fields/name", equals = "Shaded" }
 [[step]]
-expect = { query = "a11y", find = { name = "Preserve Formatting" }, path = "/enabled", equals = true }
+expect = { query = "a11y", find = { role = "CheckBox", name = "Preserve Formatting" }, path = "/enabled", equals = true }
 note = "replacement defaults to [None]"
 [[step]]
-expect = { query = "a11y", find = { name = "Preserve Formatting" }, path = "/checked", equals = true }
+expect = { query = "a11y", find = { role = "CheckBox", name = "Preserve Formatting" }, path = "/checked", equals = true }
 [[step]]
 dialog_confirm = true
 # Preserve Formatting on: the style is gone, the cells keep their look.
@@ -66,7 +66,7 @@ click_label = { role = "Button", name = "Delete Style" }
 [[step]]
 dialog_set = { field = "replaceWith", value = "Light" }
 [[step]]
-expect = { query = "a11y", find = { name = "Preserve Formatting" }, path = "/enabled", equals = false }
+expect = { query = "a11y", find = { role = "CheckBox", name = "Preserve Formatting" }, path = "/enabled", equals = false }
 [[step]]
 screenshot = "Delete Style with Light as replacement: Preserve Formatting disabled"
 [[step]]

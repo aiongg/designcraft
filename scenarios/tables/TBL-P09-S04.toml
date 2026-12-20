@@ -21,8 +21,8 @@ expect = { query = "ui.inspect", path = "/dialog/fields/name", equals = "Grid" }
 [[step]]
 expect = { query = "style.list", path = "/defaultTable", equals = "Ledger" }
 [[step]]
-expect = { query = "a11y", find = { role = "Button", name = "Ledger" }, path = "/description", contains = "Default style for new tables" }
-[[step]]
 dialog_cancel = true
+[[step]]
+expect = { query = "a11y", find = { role = "Button", name = "Ledger" }, path = "/description", contains = "Default style for new tables" }
 [[step]]
 expect = { query = "style.list", path = "/defaultTable", equals = "Ledger" }

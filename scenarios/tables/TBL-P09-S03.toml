@@ -22,12 +22,12 @@ expect = { query = "ui.inspect", path = "/dialog/id", equals = "tableStyleOption
 [[step]]
 expect = { query = "ui.inspect", path = "/dialog/fields/name", equals = "Grid" }
 [[step]]
+dialog_cancel = true
+[[step]]
 expect = { query = "a11y", find = { role = "Button", name = "Grid" }, path = "/description", contains = "Default style for new tables" }
 [[step]]
 expect = { query = "a11y", find = { role = "Button", name = "Ledger" }, path = "/description", not_contains = "Default style for new tables" }
-note = "if a row without a description reads as null, not_contains fails: then check exists = false of the description instead"
-[[step]]
-dialog_cancel = true
+note = "a11y reads the panel after the dialog closes: the panel is hidden behind the open dialog"
 [[step]]
 expect = { query = "style.list", path = "/defaultTable", equals = "Grid" }
 note = "Cancel leaves the default in place"

@@ -20,7 +20,7 @@ click_label = { role = "Button", name = "Delete Style" }
 [[step]]
 expect = { query = "ui.inspect", path = "/dialog/id", equals = "deleteTableStyle" }
 [[step]]
-expect = { query = "a11y", find = { name = "Preserve Formatting" }, path = "/enabled", equals = true }
+expect = { query = "a11y", find = { role = "CheckBox", name = "Preserve Formatting" }, path = "/enabled", equals = true }
 [[step]]
 dialog_set = { field = "preserveFormatting", value = false }
 [[step]]

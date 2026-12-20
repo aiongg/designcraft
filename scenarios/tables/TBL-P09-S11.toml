@@ -8,7 +8,7 @@ setup = "p09-tables"
 request = { method = "ui.set", params = { panel = "cellStyles" } }
 # Focus a row by clicking it ([None] is the first row), then Tab to the next ones.
 [[step]]
-click_label = { role = "Button", name = "[None]" }
+focus_label = { role = "Button", name = "[None]" }
 [[step]]
 key = "Tab"
 [[step]]
