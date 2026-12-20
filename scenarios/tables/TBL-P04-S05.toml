@@ -22,7 +22,7 @@ expect = { query = "ui.inspect", path = "/dialog/fields/rowStrokes/firstStroke/t
 [[step]]
 dialog_confirm = true
 [[step]]
-expect = { query = "table.get", params = { story = "$t/story", table = "$t/table", cells = false }, path = "/options/rowStrokes/firstStroke/type", contains = { kind = "dashed" }, note = "Dashed stored on the First run" }
+expect = { query = "table.get", params = { story = "$t/story", table = "$t/table", cells = false }, path = "/options/rowStrokes/firstStroke/kind", contains = { kind = "dashed" }, note = "Dashed stored on the First run" }
 [[step]]
 cmd = "text.select"
 params = { story = "$t/story", anchor = 0, focus = 0 }

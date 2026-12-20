@@ -22,11 +22,11 @@ screenshot = "before: Top alignment, lines at the cell top"
 [[step]]
 menu = "Table › Cell Options › Text…"
 [[step]]
-expect = { query = "a11y", find = { name = "Paragraph Spacing Limit" }, path = "/enabled", equals = false, note = "Top alignment" }
+expect = { query = "a11y", find = { role = "TextInput", name = "Paragraph Spacing Limit" }, path = "/enabled", equals = false, note = "Top alignment" }
 [[step]]
 dialog_set = { field = "vj", value = "justify" }
 [[step]]
-expect = { query = "a11y", find = { name = "Paragraph Spacing Limit" }, path = "/enabled", equals = true }
+expect = { query = "a11y", find = { role = "TextInput", name = "Paragraph Spacing Limit" }, path = "/enabled", equals = true }
 [[step]]
 dialog_confirm = true
 [[step]]

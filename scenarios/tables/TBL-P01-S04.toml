@@ -1,5 +1,5 @@
 id = "TBL-P01-S04"
-title = "Table Options opens one dialog with four pages; Body Rows and Columns grow the table; one Undo restores it"
+title = "Table Options opens one dialog with pages (Table Setup, Row Strokes, Column Strokes, Fills, Headers and Footers, Caption); Body Rows and Columns grow the table; one Undo restores it"
 features = ["TBL-061"]
 observed_by = ["document", "ui", "a11y"]
 setup = "table-5x3"
@@ -37,7 +37,7 @@ click_label = { name = "Table Setup" }
 [[step]]
 key = "ArrowDown"
 [[step]]
-expect = { query = "ui.inspect", path = "/dialog/fields/section", equals = "headers" }
+expect = { query = "ui.inspect", path = "/dialog/fields/section", equals = "rowStrokes", note = "the page after Table Setup" }
 [[step]]
 key = "ArrowUp"
 [[step]]
