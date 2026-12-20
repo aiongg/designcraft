@@ -547,7 +547,11 @@ impl Runner<'_> {
     /// selection is in); `repeated` picks a repeated header or footer copy (default false); `frame`
     /// and `nth` choose among several fragments of the same cell.
     fn cell_rect(&mut self, arg: &Value) -> Result<[f64; 4], StepError> {
-        let layout = self.req("engine.execute", json!({"command": "table.layout", "params": table_target(arg)}))?;
+        let mut target = table_target(arg);
+        if let Some(o) = target.as_object_mut() {
+            o.remove("frame");
+        }
+        let layout = self.req("engine.execute", json!({"command": "table.layout", "params": target}))?;
         let num = |k: &str| arg.get(k).and_then(Value::as_u64);
         let (Some(row), Some(col)) = (num("row"), num("col")) else {
             return Err(fail("a cell { row, col, … }", short(arg, 160)));
