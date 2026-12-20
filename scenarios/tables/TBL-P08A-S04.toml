@@ -8,7 +8,7 @@ differs_live = "copy and paste go through the in-process test clipboard"
 [[step]]
 caret = { story = "$i/story", table = "$i/table", row = 0, col = 0, at = "end" }
 [[step]]
-menu = "Table › Select › Table"
+menu = "Table › Select › Select Table"
 [[step]]
 expect = { query = "selection", path = "/cells/table", equals = "$i/table" }
 [[step]]

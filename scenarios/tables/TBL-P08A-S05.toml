@@ -9,7 +9,7 @@ differs_live = "copy, cut and paste go through the in-process test clipboard"
 [[step]]
 caret = { story = "$i/story", table = "$i/table", row = 0, col = 0, at = "end" }
 [[step]]
-menu = "Table › Select › Table"
+menu = "Table › Select › Select Table"
 [[step]]
 menu = "Edit › Copy"
 [[step]]
@@ -26,7 +26,7 @@ expect = { query = "table.get", params = { story = "$o/story", table = "$o/table
 [[step]]
 caret = { story = "$o/story", table = "$outer/cells/3/tables/0", row = 0, col = 0, at = "end" }
 [[step]]
-menu = "Table › Select › Table"
+menu = "Table › Select › Select Table"
 [[step]]
 expect = { query = "selection", path = "/cells/table", equals = "$outer/cells/3/tables/0" }
 [[step]]

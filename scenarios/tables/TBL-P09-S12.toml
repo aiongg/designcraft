@@ -9,11 +9,11 @@ setup = "p09-shaded"
 cmd = "style.cell.edit"
 params = { name = "Shaded", strokes = { left = { weight = 2 } } }
 [[step]]
-snapshot = { name = "top_before", query = "table.getCellStroke", params = { story = "$t/story", table = "$t/table", row = 2, col = 1, edges = "top" } }
+snapshot = { name = "top_before", query = "table.getCellStroke", params = { story = "$t/story", table = "$t/table", rows = [2, 2], cols = [1, 1], edges = "top" } }
 [[step]]
-snapshot = { name = "bottom_before", query = "table.getCellStroke", params = { story = "$t/story", table = "$t/table", row = 4, col = 1, edges = "bottom" } }
+snapshot = { name = "bottom_before", query = "table.getCellStroke", params = { story = "$t/story", table = "$t/table", rows = [4, 4], cols = [1, 1], edges = "bottom" } }
 [[step]]
-snapshot = { name = "left_before", query = "table.getCellStroke", params = { story = "$t/story", table = "$t/table", row = 1, col = 0, edges = "left" } }
+snapshot = { name = "left_before", query = "table.getCellStroke", params = { story = "$t/story", table = "$t/table", rows = [1, 1], cols = [0, 0], edges = "left" } }
 [[step]]
 request = { method = "ui.set", params = { panel = "cellStyles" } }
 [[step]]
@@ -35,10 +35,10 @@ note = "the stroke group's per-edge check box: the only control of that name in 
 [[step]]
 dialog_confirm = true
 [[step]]
-expect = { query = "table.getCellStroke", params = { story = "$t/story", table = "$t/table", row = 2, col = 1, edges = "top" }, path = "/weight", greater = "top_before" }
+expect = { query = "table.getCellStroke", params = { story = "$t/story", table = "$t/table", rows = [2, 2], cols = [1, 1], edges = "top" }, path = "/weight", greater = "top_before" }
 [[step]]
-expect = { query = "table.getCellStroke", params = { story = "$t/story", table = "$t/table", row = 4, col = 1, edges = "bottom" }, path = "/weight", same = "bottom_before" }
+expect = { query = "table.getCellStroke", params = { story = "$t/story", table = "$t/table", rows = [4, 4], cols = [1, 1], edges = "bottom" }, path = "/weight", same = "bottom_before" }
 note = "bottom was not edited (outer edge, so no neighbour shares it)"
 [[step]]
-expect = { query = "table.getCellStroke", params = { story = "$t/story", table = "$t/table", row = 1, col = 0, edges = "left" }, path = "/weight", same = "left_before" }
+expect = { query = "table.getCellStroke", params = { story = "$t/story", table = "$t/table", rows = [1, 1], cols = [0, 0], edges = "left" }, path = "/weight", same = "left_before" }
 note = "verify: an edge put on (Ignore) leaves the cells' existing stroke; if the cells lose it instead, report the expectation"

@@ -9,7 +9,7 @@ cmd = "table.setCell"
 params = { story = "$t/story", table = "$t/table", row = 3, col = 2, insets = 12 }
 note = "a hand-set value on one cell"
 [[step]]
-snapshot = { name = "tint_before", query = "table.getCellStroke", params = { story = "$t/story", table = "$t/table", row = 1, col = 0 } }
+snapshot = { name = "tint_before", query = "table.getCellStroke", params = { story = "$t/story", table = "$t/table", rows = [1, 1], cols = [0, 0] } }
 [[step]]
 request = { method = "ui.set", params = { panel = "cellStyles" } }
 [[step]]
@@ -32,7 +32,7 @@ expect = { query = "style.list", path = "/cell", not_contains = "Shaded" }
 [[step]]
 expect = { query = "table.get", params = { story = "$t/story", table = "$t/table" }, path = "/cells/3/style", not_equals = "Shaded" }
 [[step]]
-expect = { query = "table.getCellStroke", params = { story = "$t/story", table = "$t/table", row = 1, col = 0 }, path = "/fillTint", same = "tint_before" }
+expect = { query = "table.getCellStroke", params = { story = "$t/story", table = "$t/table", rows = [1, 1], cols = [0, 0] }, path = "/fillTint", same = "tint_before" }
 [[step]]
 expect = { query = "table.get", params = { story = "$t/story", table = "$t/table" }, path = "/cells/3/fill", equals = "[Black]" }
 # Undo, then repeat with Preserve Formatting off.
@@ -49,7 +49,7 @@ dialog_set = { field = "preserveFormatting", value = false }
 [[step]]
 dialog_confirm = true
 [[step]]
-expect = { query = "table.getCellStroke", params = { story = "$t/story", table = "$t/table", row = 1, col = 0 }, path = "/fillTint", changed = "tint_before" }
+expect = { query = "table.getCellStroke", params = { story = "$t/story", table = "$t/table", rows = [1, 1], cols = [0, 0] }, path = "/fillTint", changed = "tint_before" }
 [[step]]
 expect = { query = "table.get", params = { story = "$t/story", table = "$t/table" }, path = "/cells/3/fill", not_equals = "[Black]" }
 [[step]]

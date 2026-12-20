@@ -12,7 +12,7 @@ note = "the header cell takes the body's fill by hand"
 [[step]]
 caret = { row = 1, col = 0, at = "end" }
 [[step]]
-snapshot = { name = "head_before", query = "table.getCellStroke", params = { story = "$t/story", table = "$t/table", row = 0, col = 2 } }
+snapshot = { name = "head_before", query = "table.getCellStroke", params = { story = "$t/story", table = "$t/table", rows = [0, 0], cols = [2, 2] } }
 [[step]]
 request = { method = "ui.set", params = { panel = "tableStyles" } }
 [[step]]
@@ -29,10 +29,10 @@ dialog_confirm = true
 expect = { query = "style.list", path = "/table", not_contains = "Data" }
 # The hand-set header cell keeps the fill.
 [[step]]
-expect = { query = "table.getCellStroke", params = { story = "$t/story", table = "$t/table", row = 0, col = 0 }, path = "/fill", equals = "[Black]" }
+expect = { query = "table.getCellStroke", params = { story = "$t/story", table = "$t/table", rows = [0, 0], cols = [0, 0] }, path = "/fill", equals = "[Black]" }
 [[step]]
-expect = { query = "table.getCellStroke", params = { story = "$t/story", table = "$t/table", row = 0, col = 0 }, path = "/fillTint", equals = 0.25 }
+expect = { query = "table.getCellStroke", params = { story = "$t/story", table = "$t/table", rows = [0, 0], cols = [0, 0] }, path = "/fillTint", equals = 0.25 }
 # An untouched header cell lost the style's fill.
 [[step]]
-expect = { query = "table.getCellStroke", params = { story = "$t/story", table = "$t/table", row = 0, col = 2 }, path = "/fillTint", changed = "head_before" }
+expect = { query = "table.getCellStroke", params = { story = "$t/story", table = "$t/table", rows = [0, 0], cols = [2, 2] }, path = "/fillTint", changed = "head_before" }
 note = "verify: the style's tint goes back to the cell default"

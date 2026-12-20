@@ -26,10 +26,10 @@ expect = { query = "table.get", params = { story = "$o/story", table = "$o/table
 cmd = "table.setCell"
 params = { rows = [0, 1], cols = [0, 1], stroke = { weight = 3, color = "C=0 M=100 Y=0 K=0" } }
 [[step]]
-expect = { query = "table.getCellStroke", params = { story = "$i/story", table = "$i/table", row = 1, col = 1 }, path = "/weight", equals = 3 }
+expect = { query = "table.getCellStroke", params = { story = "$i/story", table = "$i/table", rows = [1, 1], cols = [1, 1] }, path = "/weight", equals = 3 }
 note = "verify: table.getCellStroke result field name (weight) and that it returns the cell's whole stroke"
 [[step]]
-expect = { query = "table.getCellStroke", params = { story = "$o/story", table = "$o/table", row = 1, col = 1 }, path = "/weight", not_equals = 3 }
+expect = { query = "table.getCellStroke", params = { story = "$o/story", table = "$o/table", rows = [1, 1], cols = [1, 1] }, path = "/weight", not_equals = 3 }
 # Caret in an outer cell: commands without a table act on the outer table.
 [[step]]
 caret = { story = "$o/story", table = "$o/table", row = 1, col = 1, at = "end" }

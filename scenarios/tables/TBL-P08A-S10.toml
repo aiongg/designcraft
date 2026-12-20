@@ -13,7 +13,9 @@ expect = { query = "table.get", params = { story = "$i/story", table = "$i/table
 caret = { story = "$o/story", table = "$o/table", row = 1, col = 0, at = "end" }
 [[step]]
 menu = "Table › Convert Table to Text"
-note = "verify: the menu item opens no dialog; if it opens one, confirm it with dialog_confirm"
+[[step]]
+dialog_confirm = true
+note = "Convert Table to Text opens its separators dialog (Tab, Paragraph defaults)"
 [[step]]
 expect = { query = "table.get", params = { story = "$o/story", table = "$o/table" }, error = "no table" }
 # The inner table survives with no container: depth 1, anchored in the story's own text.
