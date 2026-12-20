@@ -1,0 +1,5 @@
+id = "TBL-P01-S07"
+title = "Repeat Header / Footer modes (Every Text Column, Once per Frame, Skip First, Skip Last) show the header and footer where the mode says"
+features = ["TBL-055"]
+observed_by = ["document"]
+not_scriptable = "needs table.layout (where each row, and each repeated header or footer instance, is drawn: frame, page, column); the option values (repeatHeader, headerBreak, skipFirstHeader) can be set and read with table.options and table.get, but their effect on the layout cannot be observed"

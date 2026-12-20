@@ -1,0 +1,5 @@
+id = "TBL-P01-S08"
+title = "A repeated header row is locked: not-allowed pointer, tooltip and status message say to edit the row at the table's start"
+features = ["TBL-029"]
+observed_by = ["document", "ui"]
+not_scriptable = "needs table.layout (the screen position of a repeated header instance, the one that is not the first) to hover and click it"

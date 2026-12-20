@@ -1,0 +1,5 @@
+id = "TBL-P01-S13"
+title = "EPUB export: header column cells are th scope=row, the caption is inside <caption>, numbers match the page"
+features = ["TBL-058", "TBL-063", "TBL-060"]
+observed_by = ["export"]
+not_scriptable = "steps not written yet: export with file.exportEpub { path = \"$out/tables.epub\" } and read the chapter with zip_entry"
