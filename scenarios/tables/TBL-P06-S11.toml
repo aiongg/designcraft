@@ -5,17 +5,7 @@ observed_by = ["a11y"]
 setup = "p06-3x3"
 differs_live = "checks the live-region text and radio state in-process; a screen reader is not exercised, and 'one Tab stop' is not asserted"
 
-# Part 1: a refused paste is announced.
-[[step]]
-caret = { row = 0, col = 2, at = "start" }
-[[step]]
-snapshot = { name = "drained", query = "announcements", note = "reads (and so clears) what the caret step said" }
-[[step]]
-paste = "a\tb\nc\td"
-[[step]]
-expect = { query = "announcements", contains = "Insert rows or columns first" }
-
-# Part 2: the Paste radios in Preferences > Clipboard Handling.
+# Part 2 (runs first so a failing part 1 does not hide it): the Paste radios in Preferences > Clipboard Handling.
 [[step]]
 request = { method = "ui.menu.invoke", params = { command = "app.preferences" } }
 note = "Preferences opened through its UI command; if ui.menu.invoke refuses it, try dialog_open = \"preferences\""
@@ -48,3 +38,13 @@ cmd = "prefs.set"
 params = { clipboardPaste = "formatted" }
 [[step]]
 expect = { query = "prefs.set", params = {}, path = "/clipboardPaste", equals = "formatted" }
+
+# Part 1: a refused paste is announced.
+[[step]]
+caret = { row = 0, col = 2, at = "start" }
+[[step]]
+snapshot = { name = "drained", query = "announcements", note = "reads (and so clears) what the caret step said" }
+[[step]]
+paste = "a\tb\nc\td"
+[[step]]
+expect = { query = "announcements", contains = "Insert rows or columns first" }

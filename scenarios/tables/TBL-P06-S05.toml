@@ -3,7 +3,7 @@ title = "Cut empties the selected cells, keeps rows and columns, undoes in one s
 features = ["TBL-032", "TBL-034"]
 observed_by = ["document"]
 setup = "p06-3x3"
-differs_live = "the copied text is read from the in-process test clipboard; pasting into a real spreadsheet is not exercised"
+differs_live = "the copied text is the cut command's result, not read from the OS clipboard; pasting into a real spreadsheet is not exercised"
 
 [[step]]
 cmd = "table.setCell"
@@ -19,8 +19,11 @@ cmd = "table.setCell"
 params = { story = "$t/story", table = "$t/table", row = 2, col = 1, text = "s" }
 [[step]]
 select = { rows = [1, 2], cols = [0, 1] }
+# The cut runs as a query so that its result (the text a spreadsheet would receive: one value per
+# cell, TAB between columns, LF between rows) can be read; control-driven commands do not write the
+# test clipboard, so the `clipboard` observer stays empty.
 [[step]]
-menu = "Edit › Cut"
+expect = { query = "edit.cut", path = "/text", contains = "p\tq\nr\ts" }
 # Cut cells are empty.
 [[step]]
 expect = { query = "table.get", params = { story = "$t/story", table = "$t/table" }, path = "/cells/3/text", equals = "" }
@@ -37,9 +40,6 @@ expect = { query = "table.get", params = { story = "$t/story", table = "$t/table
 expect = { query = "table.get", params = { story = "$t/story", table = "$t/table" }, path = "/cells/5/text", equals = "old" }
 [[step]]
 expect = { query = "table.get", params = { story = "$t/story", table = "$t/table" }, path = "/cells/0/text", equals = "old" }
-# What a spreadsheet would receive: one value per cell, TAB between columns and LF between rows.
-[[step]]
-expect = { query = "clipboard", path = "/0", contains = "p\tq\nr\ts" }
 # One Undo brings all four back.
 [[step]]
 menu = "Edit › Undo"

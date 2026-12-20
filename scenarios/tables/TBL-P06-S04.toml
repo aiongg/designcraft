@@ -3,7 +3,7 @@ title = "Copied cells paste into another table with their texts and fills"
 features = ["TBL-010", "TBL-032"]
 observed_by = ["document"]
 setup = "p06-two-tables"
-differs_live = "the copy is read back from the in-process test clipboard, not the OS clipboard"
+differs_live = "the copy text is the copy command's result, not read from the OS clipboard"
 
 # Source: a 2 x 2 range with distinct texts and a fill.
 [[step]]
@@ -25,12 +25,10 @@ params = { story = "$t/story", table = "$t/table", rows = [0, 1], cols = [0, 1],
 snapshot = { name = "target_before", query = "table.get", params = { story = "$t2/story", table = "$t2/table" } }
 [[step]]
 select = { story = "$t/story", table = "$t/table", rows = [0, 1], cols = [0, 1] }
+# The copy runs as a query so that its text (TAB between columns, LF between rows) can be read;
+# control-driven commands do not write the test clipboard, so the `clipboard` observer stays empty.
 [[step]]
-menu = "Edit › Copy"
-note = "if Edit > Copy is disabled with a cell range, the branch's `has_selection_or_text` check is what to look at"
-# The copy puts the cells' text on the clipboard, TAB between columns, LF between rows.
-[[step]]
-expect = { query = "clipboard", path = "/0", contains = "S00\tS01" }
+expect = { query = "edit.copy", path = "/text", contains = "S00\tS01" }
 # Target: one cell of the second table.
 [[step]]
 select = { story = "$t2/story", table = "$t2/table", rows = [0, 0], cols = [0, 0] }
