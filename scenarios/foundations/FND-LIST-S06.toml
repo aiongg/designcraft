@@ -81,10 +81,10 @@ click_label = "Hues"
 mods = ["cmd"]
 
 [[step]]
-expect = { query = "a11y", find = { role = "Button", name_contains = "Delete" }, path = "/enabled", equals = false }
+expect = { query = "a11y", find = { role = "Button", name = "Delete 2 Swatches" }, path = "/enabled", equals = false }
 
 [[step]]
-expect = { query = "a11y", find = { role = "Button", name_contains = "Delete" }, path = "/description", contains = "Select swatches or color groups, not both" }
+expect = { query = "a11y", find = { role = "Button", name = "Delete 2 Swatches" }, path = "/description", contains = "Select swatches or color groups, not both" }
 
 [[step]]
 expect = { query = "document.inspect", path = "/swatches", contains = "Rose" }
