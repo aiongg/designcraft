@@ -21,20 +21,20 @@ save = "idml"
 cmd = "file.openIdml"
 params = { path = "$out/p03-s11.idml" }
 [[step]]
-expect = { query = "table.getCellOptions", params = { story = "$t/story", table = "$t/table", row = 1, col = 0 }, path = "/clipText", equals = true }
+expect = { query = "table.getCellOptions", params = { story = "$t/story", table = "$t/table", rows = [1, 1], cols = [0, 0] }, path = "/clipText", equals = true }
 [[step]]
-expect = { query = "table.getCellOptions", params = { story = "$t/story", table = "$t/table", row = 1, col = 0 }, path = "/fillOverprint", equals = true }
+expect = { query = "table.getCellOptions", params = { story = "$t/story", table = "$t/table", rows = [1, 1], cols = [0, 0] }, path = "/fillOverprint", equals = true }
 [[step]]
-expect = { query = "table.getCellOptions", params = { story = "$t/story", table = "$t/table", row = 1, col = 0 }, path = "/maxHeight", equals = 40 }
+expect = { query = "table.getCellOptions", params = { story = "$t/story", table = "$t/table", rows = [1, 1], cols = [0, 0] }, path = "/maxHeight", equals = 40 }
 [[step]]
-expect = { query = "table.getCellStroke", params = { story = "$t/story", table = "$t/table", row = 1, col = 0, edges = "all" }, path = "/overprint", equals = true }
+expect = { query = "table.getCellStroke", params = { story = "$t/story", table = "$t/table", rows = [1, 1], cols = [0, 0], edges = "all" }, path = "/overprint", equals = true }
 [[step]]
-expect = { query = "table.getCellStroke", params = { story = "$t/story", table = "$t/table", row = 1, col = 0, edges = "all" }, path = "/gapOverprint", equals = true }
+expect = { query = "table.getCellStroke", params = { story = "$t/story", table = "$t/table", rows = [1, 1], cols = [0, 0], edges = "all" }, path = "/gapOverprint", equals = true }
 [[step]]
-expect = { query = "table.getCellDiagonal", params = { story = "$t/story", table = "$t/table", row = 1, col = 0 }, path = "/overprint", equals = true }
+expect = { query = "table.getCellDiagonal", params = { story = "$t/story", table = "$t/table", rows = [1, 1], cols = [0, 0] }, path = "/overprint", equals = true }
 [[step]]
-expect = { query = "table.getCellOptions", params = { story = "$t/story", table = "$t/table", row = 4, col = 1 }, path = "/clipGraphic", equals = false }
+expect = { query = "table.getCellOptions", params = { story = "$t/story", table = "$t/table", rows = [4, 4], cols = [1, 1] }, path = "/clipGraphic", equals = false }
 [[step]]
-expect = { query = "table.getCellOptions", params = { story = "$t/story", table = "$t/table", row = 4, col = 1 }, path = "/graphicInsets", equals = [2, 3, 4, 5] }
+expect = { query = "table.getCellOptions", params = { story = "$t/story", table = "$t/table", rows = [4, 4], cols = [1, 1] }, path = "/graphicInsets", equals = [2, 3, 4, 5] }
 [[step]]
-expect = { query = "table.getCellOptions", params = { story = "$t/story", table = "$t/table", row = 2, col = 2 }, path = "/clipText", equals = false, note = "other cells keep the defaults" }
+expect = { query = "table.getCellOptions", params = { story = "$t/story", table = "$t/table", rows = [2, 2], cols = [2, 2] }, path = "/clipText", equals = false, note = "other cells keep the defaults" }

@@ -21,17 +21,17 @@ note = "Formatting Affects Container"
 [[step]]
 click_label = { name_contains = "Sky" }
 [[step]]
-expect = { query = "table.getCellStroke", params = { story = "$t/story", table = "$t/table", row = 1, col = 0 }, path = "/fill", equals = "Sky" }
+expect = { query = "table.getCellStroke", params = { story = "$t/story", table = "$t/table", rows = [1, 1], cols = [0, 0] }, path = "/fill", equals = "Sky" }
 [[step]]
-expect = { query = "table.getCellStroke", params = { story = "$t/story", table = "$t/table", row = 1, col = 1 }, path = "/fill", equals = "Sky" }
+expect = { query = "table.getCellStroke", params = { story = "$t/story", table = "$t/table", rows = [1, 1], cols = [1, 1] }, path = "/fill", equals = "Sky" }
 [[step]]
-expect = { query = "table.getCellStroke", params = { story = "$t/story", table = "$t/table", row = 2, col = 0 }, path = "/fill", equals = "Sky" }
+expect = { query = "table.getCellStroke", params = { story = "$t/story", table = "$t/table", rows = [2, 2], cols = [0, 0] }, path = "/fill", equals = "Sky" }
 [[step]]
-expect = { query = "table.getCellStroke", params = { story = "$t/story", table = "$t/table", row = 2, col = 1 }, path = "/fill", equals = "Sky" }
+expect = { query = "table.getCellStroke", params = { story = "$t/story", table = "$t/table", rows = [2, 2], cols = [1, 1] }, path = "/fill", equals = "Sky" }
 [[step]]
-expect = { query = "table.getCellStroke", params = { story = "$t/story", table = "$t/table", row = 4, col = 2 }, path = "/fill", not_equals = "Sky", note = "cells outside the selection are unchanged" }
+expect = { query = "table.getCellStroke", params = { story = "$t/story", table = "$t/table", rows = [4, 4], cols = [2, 2] }, path = "/fill", not_equals = "Sky", note = "cells outside the selection are unchanged" }
 [[step]]
-expect = { query = "table.getCellStroke", params = { story = "$t/story", table = "$t/table", row = 1, col = 2 }, path = "/fill", not_equals = "Sky" }
+expect = { query = "table.getCellStroke", params = { story = "$t/story", table = "$t/table", rows = [1, 1], cols = [2, 2] }, path = "/fill", not_equals = "Sky" }
 [[step]]
 cmd = "object.gradient"
 params = { cells = true, angle = 90 }

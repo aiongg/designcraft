@@ -36,9 +36,9 @@ dialog_set = { field = "overprint", value = true }
 [[step]]
 dialog_confirm = true
 [[step]]
-expect = { query = "table.getCellStroke", params = { story = "$t/story", table = "$t/table", row = 1, col = 0, edges = "all" }, path = "/overprint", equals = true }
+expect = { query = "table.getCellStroke", params = { story = "$t/story", table = "$t/table", rows = [1, 1], cols = [0, 0], edges = "all" }, path = "/overprint", equals = true }
 [[step]]
-expect = { query = "table.getCellStroke", params = { story = "$t/story", table = "$t/table", row = 3, col = 2, edges = "all" }, path = "/overprint", equals = false, note = "other cells unchanged" }
+expect = { query = "table.getCellStroke", params = { story = "$t/story", table = "$t/table", rows = [3, 3], cols = [2, 2], edges = "all" }, path = "/overprint", equals = false, note = "other cells unchanged" }
 [[step]]
 cmd = "file.exportPdf"
 params = { path = "$out/p03-s07.pdf" }

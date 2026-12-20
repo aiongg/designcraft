@@ -30,7 +30,7 @@ dialog_set = { field = "clipText", value = true }
 [[step]]
 dialog_confirm = true
 [[step]]
-expect = { query = "table.getCellOptions", params = { story = "$t/story", table = "$t/table", row = 1, col = 1 }, path = "/clipText", equals = true }
+expect = { query = "table.getCellOptions", params = { story = "$t/story", table = "$t/table", rows = [1, 1], cols = [1, 1] }, path = "/clipText", equals = true }
 [[step]]
 screenshot = "Clip Contents to Cell on: the word is cut at the cell edge"
 [[step]]

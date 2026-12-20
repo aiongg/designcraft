@@ -28,20 +28,20 @@ dialog_confirm = true
 expect = { query = "ui.inspect", path = "/dialog", exists = false, note = "OK closes the dialog" }
 # Both edits landed: the inset on the cell, the height on its row.
 [[step]]
-expect = { query = "table.getCellOptions", params = { story = "$t/story", table = "$t/table", row = 2, col = 1 }, path = "/insets/0", equals = 20 }
+expect = { query = "table.getCellOptions", params = { story = "$t/story", table = "$t/table", rows = [2, 2], cols = [1, 1] }, path = "/insets/0", equals = 20 }
 [[step]]
-expect = { query = "table.getCellOptions", params = { story = "$t/story", table = "$t/table", row = 2, col = 1 }, path = "/insets/1", not_equals = 20, note = "only the Top side was typed" }
+expect = { query = "table.getCellOptions", params = { story = "$t/story", table = "$t/table", rows = [2, 2], cols = [1, 1] }, path = "/insets/1", not_equals = 20, note = "only the Top side was typed" }
 [[step]]
-expect = { query = "table.getCellOptions", params = { story = "$t/story", table = "$t/table", row = 2, col = 1 }, path = "/rowHeight", equals = 50 }
+expect = { query = "table.getCellOptions", params = { story = "$t/story", table = "$t/table", rows = [2, 2], cols = [1, 1] }, path = "/rowHeight", equals = 50 }
 [[step]]
 expect = { query = "table.layout", params = { story = "$t/story", table = "$t/table" }, path = "/rows/2/rect/3", greater = 49.9, note = "the composed row is at least 50 pt" }
 # One Undo takes both back.
 [[step]]
 cmd = "edit.undo"
 [[step]]
-expect = { query = "table.getCellOptions", params = { story = "$t/story", table = "$t/table", row = 2, col = 1 }, path = "/insets/0", not_equals = 20 }
+expect = { query = "table.getCellOptions", params = { story = "$t/story", table = "$t/table", rows = [2, 2], cols = [1, 1] }, path = "/insets/0", not_equals = 20 }
 [[step]]
-expect = { query = "table.getCellOptions", params = { story = "$t/story", table = "$t/table", row = 2, col = 1 }, path = "/rowHeight", not_equals = 50 }
+expect = { query = "table.getCellOptions", params = { story = "$t/story", table = "$t/table", rows = [2, 2], cols = [1, 1] }, path = "/rowHeight", not_equals = 50 }
 [[step]]
 expect = { query = "table.layout", params = { story = "$t/story", table = "$t/table" }, path = "/rows/2/rect/3", less = 49.9 }
 [[step]]

@@ -20,11 +20,11 @@ dialog_set = { field = "diagonal.weight", value = 2 }
 [[step]]
 dialog_confirm = true
 [[step]]
-expect = { query = "table.getCellDiagonal", params = { story = "$t/story", table = "$t/table", row = 1, col = 0 }, path = "/lines", equals = "crossed" }
+expect = { query = "table.getCellDiagonal", params = { story = "$t/story", table = "$t/table", rows = [1, 1], cols = [0, 0] }, path = "/lines", equals = "crossed" }
 [[step]]
-expect = { query = "table.getCellDiagonal", params = { story = "$t/story", table = "$t/table", row = 1, col = 0 }, path = "/inFront", equals = false }
+expect = { query = "table.getCellDiagonal", params = { story = "$t/story", table = "$t/table", rows = [1, 1], cols = [0, 0] }, path = "/inFront", equals = false }
 [[step]]
-expect = { query = "table.getCellDiagonal", params = { story = "$t/story", table = "$t/table", row = 2, col = 0 }, path = "/lines", equals = "none" }
+expect = { query = "table.getCellDiagonal", params = { story = "$t/story", table = "$t/table", rows = [2, 2], cols = [0, 0] }, path = "/lines", equals = "none" }
 [[step]]
 screenshot = "crossed diagonals in the first body cell"
 [[step]]

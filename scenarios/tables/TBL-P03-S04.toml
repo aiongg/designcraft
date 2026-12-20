@@ -19,7 +19,7 @@ dialog_set = { field = "rotation", value = 90 }
 [[step]]
 dialog_confirm = true
 [[step]]
-expect = { query = "table.getCellOptions", params = { story = "$t/story", table = "$t/table", row = 1, col = 2 }, path = "/rotation", equals = 90 }
+expect = { query = "table.getCellOptions", params = { story = "$t/story", table = "$t/table", rows = [1, 1], cols = [2, 2] }, path = "/rotation", equals = 90 }
 [[step]]
 expect = { query = "table.layout", params = { story = "$t/story", table = "$t/table" }, path = "/rows/1/rect/3", greater = "row_before", note = "snapshot of the whole layout; compared at the same path" }
 [[step]]
@@ -35,7 +35,7 @@ dialog_set = { field = "rotation", value = 270 }
 [[step]]
 dialog_confirm = true
 [[step]]
-expect = { query = "table.getCellOptions", params = { story = "$t/story", table = "$t/table", row = 1, col = 2 }, path = "/rotation", equals = 270 }
+expect = { query = "table.getCellOptions", params = { story = "$t/story", table = "$t/table", rows = [1, 1], cols = [2, 2] }, path = "/rotation", equals = 270 }
 [[step]]
 expect = { query = "table.layout", params = { story = "$t/story", table = "$t/table" }, path = "/rows/1/rect/3", greater = "row_before" }
 [[step]]

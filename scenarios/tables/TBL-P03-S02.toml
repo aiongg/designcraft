@@ -18,7 +18,7 @@ dialog_set = { field = "maxHeight", value = 30 }
 [[step]]
 dialog_confirm = true
 [[step]]
-expect = { query = "table.getCellOptions", params = { story = "$t/story", table = "$t/table", row = 1, col = 2 }, path = "/maxHeight", equals = 30 }
+expect = { query = "table.getCellOptions", params = { story = "$t/story", table = "$t/table", rows = [1, 1], cols = [2, 2] }, path = "/maxHeight", equals = 30 }
 # The cell fits so far: nothing overset.
 [[step]]
 expect = { query = "table.get", params = { story = "$t/story", table = "$t/table", cells = false }, path = "/oversetCells", length = 0 }

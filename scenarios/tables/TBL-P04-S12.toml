@@ -17,7 +17,7 @@ params = { on = false }
 cmd = "table.setCell"
 params = { story = "$t/story", table = "$t/table", rows = [1, 2], cols = [0, 1], fill = "Sky" }
 [[step]]
-snapshot = { name = "gradient_before", query = "table.getCellStroke", params = { story = "$t/story", table = "$t/table", row = 1, col = 0 } }
+snapshot = { name = "gradient_before", query = "table.getCellStroke", params = { story = "$t/story", table = "$t/table", rows = [1, 1], cols = [0, 0] } }
 [[step]]
 expect = { query = "table.get", params = { story = "$t/story", table = "$t/table" }, path = "/cells/3/fill", equals = "Sky" }
 [[step]]
@@ -25,10 +25,10 @@ cmd = "object.gradient"
 params = { cells = true, stops = [ { location = 0, color = "#00aeef" }, { location = 100, color = "#ffffff" } ] }
 note = "the first stop becomes cyan"
 [[step]]
-expect = { query = "table.getCellStroke", params = { story = "$t/story", table = "$t/table", row = 1, col = 0 }, path = "/fill", changed = "gradient_before" }
+expect = { query = "table.getCellStroke", params = { story = "$t/story", table = "$t/table", rows = [1, 1], cols = [0, 0] }, path = "/fill", changed = "gradient_before" }
 [[step]]
-expect = { query = "table.getCellStroke", params = { story = "$t/story", table = "$t/table", row = 2, col = 1 }, path = "/fill", changed = "gradient_before", note = "every selected cell takes the edited gradient" }
+expect = { query = "table.getCellStroke", params = { story = "$t/story", table = "$t/table", rows = [2, 2], cols = [1, 1] }, path = "/fill", changed = "gradient_before", note = "every selected cell takes the edited gradient" }
 [[step]]
-expect = { query = "table.getCellStroke", params = { story = "$t/story", table = "$t/table", row = 4, col = 2 }, path = "/fill", not_equals = "Sky" }
+expect = { query = "table.getCellStroke", params = { story = "$t/story", table = "$t/table", rows = [4, 4], cols = [2, 2] }, path = "/fill", not_equals = "Sky" }
 [[step]]
 screenshot = "the cells with the edited gradient"

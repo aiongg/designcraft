@@ -14,7 +14,7 @@ params = { story = "$t/story", table = "$t/table", row = 4, height = 20, mode = 
 cmd = "table.placeGraphic"
 params = { story = "$t/story", table = "$t/table", row = 4, col = 1, base64 = "iVBORw0KGgoAAAANSUhEUgAAACgAAAAoCAIAAAADnC86AAAAMElEQVR42u3NQQkAAAgEsItjOnMayxKCn8H+S/W8iFgsFovFYrFYLBaLxWKxWHxnAZyRi/kyGq9GAAAAAElFTkSuQmCC", name = "blue.png", embed = true, fit = "fill" }
 [[step]]
-expect = { query = "table.getCellOptions", params = { story = "$t/story", table = "$t/table", row = 4, col = 1 }, path = "/clipGraphic", equals = true }
+expect = { query = "table.getCellOptions", params = { story = "$t/story", table = "$t/table", rows = [4, 4], cols = [1, 1] }, path = "/clipGraphic", equals = true }
 [[step]]
 expect = { query = "table.layout", params = { story = "$t/story", table = "$t/table" }, path = "/cells", contains = { row = 4, col = 1, clipped = true, overset = false }, note = "the image overhangs the content box and is cropped; Fill is not overset" }
 [[step]]

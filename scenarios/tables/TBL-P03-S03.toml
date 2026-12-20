@@ -30,7 +30,7 @@ expect = { query = "a11y", find = { name = "Paragraph Spacing Limit" }, path = "
 [[step]]
 dialog_confirm = true
 [[step]]
-expect = { query = "table.getCellOptions", params = { story = "$t/story", table = "$t/table", row = 1, col = 0 }, path = "/vj", equals = "justify" }
+expect = { query = "table.getCellOptions", params = { story = "$t/story", table = "$t/table", rows = [1, 1], cols = [0, 0] }, path = "/vj", equals = "justify" }
 [[step]]
 expect = { query = "table.layout", params = { story = "$t/story", table = "$t/table" }, path = "/cells", contains = { row = 1, col = 0, overset = false } }
 [[step]]
