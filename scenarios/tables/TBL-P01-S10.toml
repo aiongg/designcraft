@@ -21,13 +21,12 @@ expect = { query = "table.get", params = { story = "$t/story", table = "$t/table
 [[step]]
 expect = { query = "table.get", params = { story = "$t/story", table = "$t/table", cells = false }, path = "/caption/paragraphs/0/text", equals = "" }
 [[step]]
-expect = { query = "table.get", params = { story = "$t/story", table = "$t/table", cells = false }, path = "/caption/paragraphs/0/index", greater = 0, note = "below the table: not the story's first paragraph" }
+expect = { query = "table.get", params = { story = "$t/story", table = "$t/table", cells = false }, path = "/caption/paragraphs/0/index", greater = 0, save = "cap", note = "below the table: not the story's first paragraph" }
 
 # Type the caption.
 [[step]]
-cmd = "text.select"
-params = { story = "$t/story", anchor = 3, focus = 3 }
-note = "offset 3 is the start of the caption paragraph (below the table); storyEnd would land in a paragraph after the caption"
+caret_paragraph = { story = "$t/story", index = "$cap/caption/paragraphs/0/index", at = "start" }
+note = "the start of the caption paragraph, found by its index: the table anchor character is 3 bytes, so offset 3 would be the end of the anchor paragraph"
 [[step]]
 text = "Table caption"
 [[step]]
@@ -55,8 +54,10 @@ screenshot = "caption above the table"
 
 # Enter at the caption's outer end (the start of a Before caption): the new paragraph is not part of the caption. At its inner end (offset 13) Enter adds a caption paragraph.
 [[step]]
-cmd = "text.select"
-params = { story = "$t/story", anchor = 0, focus = 0 }
+expect = { query = "table.get", params = { story = "$t/story", table = "$t/table", cells = false }, path = "/caption/paragraphs/0/index", save = "cap2" }
+[[step]]
+caret_paragraph = { story = "$t/story", index = "$cap2/caption/paragraphs/0/index", at = "start" }
+note = "the start of the first caption paragraph: the outer start of a Before caption"
 [[step]]
 snapshot = { name = "before", query = "document.inspect" }
 [[step]]

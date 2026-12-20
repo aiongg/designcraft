@@ -109,6 +109,10 @@ Actions:
   `dialog_cancel = true`.
 - `caret = { row, col, at = "start" | "end" }`: the caret in a table cell (`story` and `table`
   optional; default: the table the selection is in).
+- `caret_paragraph = { story, index, at = "start" | "end" }`: the caret at the start or end of a
+  story paragraph, by index (`story.get`'s text split at "\n"; offsets are UTF-8 bytes, and a table
+  anchor counts 3). Read `index` from a query (`table.get`'s `/caption/paragraphs/0/index`) instead
+  of writing an offset.
 - `select = { rows = [a, b], cols = [a, b] }`: a cell selection (`table.select`).
 - `click_label = "OK"` or `{ role = "Button", name = "OK" }`: click the middle of the first
   accessibility node that matches.
@@ -147,6 +151,8 @@ Any action step may also carry:
   the same way: the runner runs it through `engine.execute`, so it has its effect (a `snapshot`
   runs it too). A `document.*` name the control protocol doesn't know (`document.history`) is
   run as an engine command in the same way.
+- `save = "name"` inside an `expect` keeps its whole query result for later `$name/pointer`
+  references (the way a step's `save` does).
 - `saved = "name"` instead of `query`: checks the result kept earlier by a step's `save`
   (`path` and the checks as usual), without running anything: `expect = { saved = "r", path =
   "/warnings", contains = "…" }` after `save = "r"` on a `file.place`.

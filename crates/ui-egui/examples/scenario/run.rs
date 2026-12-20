@@ -82,6 +82,7 @@ const ACTIONS: &[&str] = &[
     "pointer",
     "paste",
     "clipboard_set",
+    "caret_paragraph",
     "dialog_open",
     "dialog_set",
     "dialog_confirm",
@@ -379,6 +380,30 @@ impl Runner<'_> {
                 self.req("engine.execute", json!({"command": "text.move", "params": {"dir": dir}}))?;
                 Ok(r)
             }
+            "caret_paragraph" => {
+                // The caret at the start or end of a story paragraph, by its index: offsets come from
+                // the story's text (paragraphs are its "\n"-separated parts; offsets are UTF-8 bytes).
+                let story = arg.get("story").cloned().ok_or_else(|| fail("caret_paragraph.story", "none"))?;
+                let index = arg.get("index").and_then(Value::as_u64).ok_or_else(|| fail("caret_paragraph.index (a number)", short(arg, 120)))? as usize;
+                let at = arg.get("at").and_then(Value::as_str).unwrap_or("start");
+                if !matches!(at, "start" | "end") {
+                    return Err(fail("caret_paragraph.at = start | end", at));
+                }
+                let got = self.req("story.get", json!({"story": story}))?;
+                let text = got.get("text").and_then(Value::as_str).ok_or_else(|| fail("story.get text", short(&got, 120)))?;
+                let mut start = 0;
+                let mut para = None;
+                for (i, p) in text.split('\n').enumerate() {
+                    if i == index {
+                        para = Some(p);
+                        break;
+                    }
+                    start += p.len() + 1;
+                }
+                let para = para.ok_or_else(|| fail(format!("a paragraph {index}"), format!("{} paragraphs", text.split('\n').count())))?;
+                let at = if at == "start" { start } else { start + para.len() };
+                self.req("engine.execute", json!({"command": "text.select", "params": {"story": story, "anchor": at, "focus": at}}))
+            }
             "select" => {
                 let mut p = table_target(arg);
                 for k in ["rows", "cols", "row", "col", "what"] {
@@ -573,6 +598,10 @@ impl Runner<'_> {
             }
             (Err(err), _) => return Err(err),
         };
+        // `save = "name"` keeps the whole result for later `$name/pointer` references.
+        if let Some(name) = e.get("save").and_then(Value::as_str) {
+            self.vars.insert(name.to_string(), v.clone());
+        }
         let path = e.get("path").and_then(Value::as_str).unwrap_or("");
         let actual = v.pointer(path).cloned();
         let shown = |a: &Option<Value>| a.as_ref().map_or("nothing at that path".to_string(), |a| short(a, 300));
@@ -585,7 +614,7 @@ impl Runner<'_> {
         let mut checked = false;
         for (k, want) in e.as_object().into_iter().flatten() {
             let ok = match k.as_str() {
-                "query" | "saved" | "params" | "path" | "find" | "note" => continue,
+                "query" | "saved" | "save" | "params" | "path" | "find" | "note" => continue,
                 "equals" => actual.as_ref().is_some_and(|a| json_eq(a, want)),
                 "not_equals" => !actual.as_ref().is_some_and(|a| json_eq(a, want)),
                 "contains" => actual.as_ref().is_some_and(|a| contains(a, want)),
