@@ -463,7 +463,14 @@ impl Runner<'_> {
                     }
                     _ => format!("{at}{k} {}", short(want, 300)),
                 };
-                return Err(StepError { full: Some(v.clone()), ..fail(want_shown, shown(&actual)) });
+                // A list of objects without the wanted one: show the closest element, cut to the wanted keys.
+                let got = match (k.as_str(), actual.as_ref(), want) {
+                    ("contains", Some(Value::Array(items)), Value::Object(_)) => {
+                        closest(items, want).map_or_else(|| shown(&actual), |c| format!("closest element {}", short(&c, 300)))
+                    }
+                    _ => shown(&actual),
+                };
+                return Err(StepError { full: Some(v.clone()), ..fail(want_shown, got) });
             }
         }
         if !checked {
@@ -575,6 +582,14 @@ fn contains(a: &Value, want: &Value) -> bool {
         Value::Object(_) => subset(a, want),
         _ => false,
     }
+}
+
+/// The object in `items` that matches most of `want`'s keys (at least one), with only those keys.
+fn closest(items: &[Value], want: &Value) -> Option<Value> {
+    let keys = want.as_object()?;
+    let score = |x: &Value| keys.iter().filter(|(k, w)| x.get(k.as_str()).is_some_and(|v| subset(v, w))).count();
+    let best = items.iter().filter(|x| x.is_object()).max_by_key(|x| score(x)).filter(|x| score(x) > 0)?;
+    Some(Value::Object(keys.keys().filter_map(|k| best.get(k).map(|v| (k.clone(), v.clone()))).collect()))
 }
 
 fn length(v: &Value) -> Option<usize> {
