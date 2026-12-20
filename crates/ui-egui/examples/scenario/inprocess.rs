@@ -251,11 +251,11 @@ impl Driver for InProcess {
     fn focus_node(&mut self, role: &str, name: &str, bounds: [f32; 4]) -> Result<(), String> {
         let hit = self.harness.root().children_recursive().find(|node| {
             let n = node.accesskit_node();
+            if n.is_hidden() || n.bounding_box().is_none() || format!("{:?}", n.role()) != role || n.label().as_deref().unwrap_or_default() != name {
+                return false;
+            }
             let r = node.rect();
-            !n.is_hidden()
-                && format!("{:?}", n.role()) == role
-                && n.label().as_deref().unwrap_or_default() == name
-                && [r.min.x, r.min.y, r.max.x, r.max.y] == bounds
+            [r.min.x, r.min.y, r.max.x, r.max.y] == bounds
         });
         hit.ok_or_else(|| format!("no node {role} \"{name}\" to focus"))?.focus();
         self.settle()
