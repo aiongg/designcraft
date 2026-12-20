@@ -4,7 +4,7 @@ features = ["COL-221", "COL-222", "COL-223", "COL-224"]
 observed_by = ["a11y", "ui", "person"]
 setup = "cms-images"
 # Not scripted: the missing-profile status line and the "(missing)" placeholder (need a Ghost-tagged file, see
-# FND-CMS-S06b) and contrast ratios (a person judges the screenshots). verify: roles ComboBox, CheckBox, RadioGroup,
+# FND-CMS-S06b) and contrast ratios (the FND-FX-S15 person check). verify: roles ComboBox, CheckBox, RadioGroup,
 # RadioButton and the `focused`, `checked`, `enabled`, `description` node fields.
 
 [[step]]
@@ -14,6 +14,13 @@ menu = "Edit › Color Settings…"
 expect = { query = "a11y", find = { focused = true }, exists = true }
 [[step]]
 expect = { query = "a11y", find = { role = "ComboBox", name_contains = "RGB Policy:" }, path = "/value", equals = "Preserve Embedded Profiles" }
+[[step]]
+screenshot = "Color Settings"
+[[step]]
+note = "Tab order of Color Settings reads top to bottom: from OK, Tab goes through every enabled control in reading order"
+focus_label = { role = "Button", name = "OK" }
+[[step]]
+expect = { query = "tab_walk", order = [{ role = "ComboBox", name = "Settings:" }, { role = "Button", name = "Save Preset…" }, { role = "CheckBox", name = "Enable Color Management" }, { role = "ComboBox", name = "RGB:" }, { role = "ComboBox", name = "CMYK:" }, { role = "ComboBox", name = "RGB Policy:" }, { role = "ComboBox", name = "CMYK Policy:" }, { role = "CheckBox", name = "Ask When Opening" }, { role = "CheckBox", name = "Ask When Pasting" }, { role = "CheckBox", name = "Ask When Opening" }, { role = "ComboBox", name = "Intent:" }, { role = "CheckBox", name = "Use Black Point Compensation" }, { role = "Button", name = "Load Profile…" }, { role = "Button", name = "Cancel" }, { role = "Button", name = "OK" }] }
 [[step]]
 key = "Tab"
 repeat = 6
@@ -37,6 +44,13 @@ cmd = "file.activate"
 params = { index = 0 }
 [[step]]
 menu = "Edit › Assign Profiles…"
+[[step]]
+screenshot = "Assign Profiles"
+[[step]]
+note = "Tab order of Assign Profiles (the RGB group's radios, then the CMYK group's; the disabled profile pickers are skipped) reads top to bottom: from OK, Tab goes through every enabled control in reading order"
+focus_label = { role = "Button", name = "OK" }
+[[step]]
+expect = { query = "tab_walk", order = [{ role = "RadioButton", name = "Discard (use current working space)" }, { role = "RadioButton", name = "Discard (use current working space)" }, { role = "ComboBox", name = "Solid Color Intent:" }, { role = "ComboBox", name = "Default Image Intent:" }, { role = "ComboBox", name = "After-Blending Intent:" }, { role = "Button", name = "Cancel" }, { role = "Button", name = "OK" }] }
 [[step]]
 focus_label = { role = "RadioButton", name = "Discard (use current working space)" }
 [[step]]
@@ -75,6 +89,11 @@ expect = { query = "a11y", find = { role = "ComboBox", name_contains = "Renderin
 [[step]]
 expect = { query = "a11y", find = { role = "ComboBox", name_contains = "Rendering Intent:" }, path = "/description", contains = "Not available for grayscale, bitmap and indexed images" }
 [[step]]
+note = "Tab order of Image Color Settings (the disabled intent picker is skipped) reads top to bottom: from OK, Tab goes through every enabled control in reading order"
+focus_label = { role = "Button", name = "OK" }
+[[step]]
+expect = { query = "tab_walk", order = [{ role = "ComboBox", name = "Profile:" }, { role = "Button", name = "Cancel" }, { role = "Button", name = "OK" }] }
+[[step]]
 screenshot = "Image Color Settings for a grey image (contrast of the disabled picker and its text)"
 [[step]]
 dialog_cancel = true
@@ -103,10 +122,15 @@ expect = { query = "a11y", find = { role = "RadioButton", name = "Use the embedd
 [[step]]
 expect = { query = "a11y", find = { role = "Button", name = "Cancel" }, exists = false }
 [[step]]
+note = "Tab order of the profile alert reads top to bottom: from OK, Tab goes through every enabled control in reading order"
+focus_label = { role = "Button", name = "OK" }
+[[step]]
+expect = { query = "tab_walk", order = [{ role = "RadioButton", name = "Use the embedded profile" }, { role = "Button", name = "OK" }] }
+[[step]]
 screenshot = "the profile alert"
 [[step]]
 key = "Escape"
 [[step]]
 expect = { query = "ui.inspect", path = "/dialog", exists = false }
 [[step]]
-person = "Check contrast (4.5:1 for text, 3:1 for controls) and that colour never carries meaning alone in Color Settings, Assign Profiles, Image Color Settings and the alert; check that Tab order reads top to bottom in each."
+person = "Same check as FND-FX-S15: contrast and state not by colour alone in the screenshots of Color Settings, Assign Profiles, Image Color Settings and the profile alert."

@@ -4,7 +4,7 @@ features = ["WSP-134"]
 observed_by = ["ui", "a11y", "document"]
 setup = "prefs-doc"
 # PR 2 (#4634). The library calls it Reset Section (the spec: Reset Page). The Appearance group, the language and user
-# dictionary words are not reset: the person step at the end.
+# dictionary words are not reset; AI Agents (never listed in-process) has no reset: the person step at the end.
 # verify: Reset Section is a Button with that name; the page announces "<page> reset to defaults. Press OK to keep it."
 
 [[step]]
@@ -57,7 +57,7 @@ expect = { query = "document.preferences", path = "/grid/subdivisions", equals =
 [[step]]
 expect = { query = "prefs.set", path = "/scaleStrokes", equals = false }
 # Dictionary resets Compose Using (its Reset Section key since the FND-DICT merge, parity/foundations/merge-log.md, the DICT entry); the user words
-# stay. The only page with nothing to reset is AI Agents, listed only with an agents link (step 36, person).
+# stay. The only page with nothing to reset is AI Agents, listed only with an agents link (the person step at the end).
 # Reset Section hides while a query is typed.
 [[step]]
 cmd = "app.preferences"
@@ -76,6 +76,77 @@ text = "grid"
 expect = { query = "a11y", find = { role = "Button", name = "Reset Section" }, exists = false }
 [[step]]
 dialog_cancel = true
+# Reset Section on Interface sets the Panels group back and leaves the Appearance group (theme) alone, in the
+# draft and after OK.
+[[step]]
+cmd = "app.preferences"
+params = { section = "interface" }
+[[step]]
+snapshot = { name = "look0", query = "ui.inspect" }
+[[step]]
+dialog_set = { field = "toolsColumns", value = "double" }
+[[step]]
+click_label = { role = "ListItem", name = "Graphite" }
+[[step]]
+expect = { query = "ui.inspect", path = "/appearance/shown/theme", changed = "look0" }
+[[step]]
+snapshot = { name = "look1", query = "ui.inspect" }
+[[step]]
+click_label = { role = "Button", name = "Reset Section" }
+[[step]]
+expect = { query = "a11y", find = { role = "ComboBox", name = "Tools Panel:" }, path = "/value", equals = "Single Column" }
+[[step]]
+expect = { query = "ui.inspect", path = "/appearance/shown", same = "look1" }
+[[step]]
+dialog_confirm = true
+[[step]]
+expect = { query = "ui.inspect", path = "/appearance/shown", same = "look1" }
+# Reset Section on Dictionary sets Compose Using back and keeps the document's user words.
+[[step]]
+cmd = "app.preferences"
+params = { section = "dictionary" }
+[[step]]
+dialog_set = { field = "userWords", value = "zorblat" }
+[[step]]
+dialog_set = { field = "composeUsing", value = "document" }
+[[step]]
+click_label = { role = "Button", name = "Reset Section" }
+[[step]]
+expect = { query = "a11y", find = { role = "ComboBox", name = "Compose Using:" }, path = "/value", equals = "User Dictionary and Document" }
+[[step]]
+expect = { query = "a11y", find = { role = "MultilineTextInput", name = "Words, one per line:" }, path = "/value", contains = "zorblat" }
+[[step]]
+dialog_confirm = true
+[[step]]
+cmd = "app.preferences"
+params = { section = "dictionary" }
+[[step]]
+expect = { query = "a11y", find = { role = "MultilineTextInput", name = "Words, one per line:" }, path = "/value", contains = "zorblat" }
+[[step]]
+dialog_cancel = true
+# Reset Section on General and on Interface leaves the interface language alone (German here; the search field,
+# Reset Section and Mode keep their English names in this build).
+[[step]]
+cmd = "app.language"
+params = { lang = "de" }
+[[step]]
+cmd = "app.preferences"
+params = { section = "general" }
+[[step]]
+click_label = { role = "Button", name = "Reset Section" }
+[[step]]
+click_label = { role = "ListItem", name = "Oberfläche" }
+[[step]]
+click_label = { role = "Button", name = "Reset Section" }
+[[step]]
+expect = { query = "ui.inspect", path = "/ui/language", equals = "de" }
+[[step]]
+dialog_confirm = true
+[[step]]
+expect = { query = "ui.inspect", path = "/ui/language", equals = "de" }
+[[step]]
+cmd = "app.language"
+params = { lang = "" }
 # With no document open, Reset Section on a document page restores the factory defaults.
 [[step]]
 cmd = "file.close"
@@ -93,4 +164,6 @@ dialog_confirm = true
 [[step]]
 expect = { query = "prefs.documentDefaults", path = "/grid/subdivisions", equals = 8 }
 [[step]]
-person = "Check that Reset Section on Interface leaves the language, the Appearance (theme) group and, on Dictionary, the user words alone, and that AI Agents (when listed) offers no reset."
+# item: live
+# steps: 1) In DesignCraft open Preferences and pick AI Agents in the page list. 2) Look at the buttons at the bottom of the page.
+person = "AI Agents offers no Reset Section button (the page is listed only while the window takes agents, never in-process)."

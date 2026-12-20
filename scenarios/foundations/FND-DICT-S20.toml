@@ -39,5 +39,7 @@ screenshot = "Dictionary page with focus after three Tabs"
 expect = { query = "tab_walk", params = { max = 60 }, contains = { name = "Clients, ok" } }
 note = "Tab reaches the row and the walk comes back to where it began (no trap). verify: the row is a focus stop, not a part of the list that takes focus as a whole"
 [[step]]
-person = "State shown by icon and word, contrast; a real screen reader's speech of the rows and announcements. (The keyboard order with no trap is scripted above.)"
+person = "Same check as FND-STRUCT-S15: a screen reader speaks the dictionary rows and the page's announcements."
+[[step]]
+person = "Same check as FND-FX-S15: the dictionary rows' state shows by icon and word, not colour alone, with enough contrast."
 

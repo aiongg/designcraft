@@ -29,4 +29,7 @@ expect = { query = "prefs.set", same = "prefs0" }
 [[step]]
 cmd = "app.preferences"
 [[step]]
-person = "Preferences drawn over the Preview-mode document: the dialog is opaque, not see-through. (On macOS the owner checks the real window; issue #4117 closes only after that.)"
+screenshot = "Preferences over the Preview-mode document"
+[[step]]
+# item: screenshot-enough
+person = "Screenshot 'Preferences over the Preview-mode document': the dialog is opaque; the white page does not show through it. (Issue #4117 also needs the real macOS window.)"

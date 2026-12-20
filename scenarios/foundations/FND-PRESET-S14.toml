@@ -91,4 +91,4 @@ expect = { query = "a11y", find = { role = "Button", focused = true }, exists = 
 note = "an unreadable preset is not listed: not scripted (needs a damaged file in a config folder; see FND-PRESET-S08)"
 screenshot = "the manager with keyboard focus on a row"
 [[step]]
-person = "Read the list and the delete confirmation with a screen reader: row names (name, built-in, summary), the selected state, and that the status line is announced politely. A script checks names and roles only, not the reader's phrasing."
+person = "Same check as FND-STRUCT-S15: a screen reader reads the preset rows (name, built-in, summary), the selected state and the delete confirmation, and announces the status line politely."

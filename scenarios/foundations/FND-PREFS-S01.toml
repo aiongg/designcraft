@@ -4,7 +4,7 @@ features = ["WSP-134"]
 observed_by = ["ui", "a11y", "person"]
 setup = "prefs-doc"
 # PR 1 (#4637). The list is 19 pages here; AI Agents is a 20th while the window takes agents (it does not in-process; verify).
-# "same controls and values as the previous build" has no scripted baseline: the person step compares the opening page.
+# "same controls and values as the previous build" has no scripted baseline: the person step is the previous-build check of FND-INTER-S16.
 
 [[step]]
 cmd = "app.preferences"
@@ -142,4 +142,4 @@ click_label = { role = "ListItem", name = "Units & Increments" }
 [[step]]
 expect = { query = "a11y", find = { name = "Cursor Key:" }, path = "/name", equals = "Cursor Key:" }
 [[step]]
-person = "Open each page and compare its controls and values with the build before the move (same labels, same values for the same settings)."
+person = "Same check as FND-INTER-S16: in the previous build, each Preferences page shows the same controls and values as here."

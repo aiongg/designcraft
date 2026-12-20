@@ -109,8 +109,50 @@ params = { path = "$out/s06-single.pdf" }
 expect = { query = "pdf_text", params = { path = "$out/s06-single.pdf", page = 1 }, contains = "-" }
 
 [[step]]
+note = "Single-line Composer (spec FND-DICT 7): of the points that fit, the last one of the lowest rank. ex~tra~~ordi~~~nar~ily: ex- and extraordinar- are rank 1, extra- rank 2, extraordi- rank 3. At 50 pt the first line takes ex- (rank 1), the second tra- (rank 2) over a fitting traordi- (rank 3)."
+expect = { query = "pdf_text", params = { path = "$out/s06-single.pdf", page = 1 }, contains = "ex-\ntra-\n" }
+
+[[step]]
+expect = { query = "pdf_text", params = { path = "$out/s06-single.pdf", page = 1 }, not_contains = "ordi-" }
+
+[[step]]
 screenshot = "the ranked exception in a narrow column"
 
 [[step]]
-person = "rank order at line ends: widen the frame step by step (68, 80, 95 pt) and look which break each width takes: rank 1 `ex-`/`extra-` before rank 2 `extraordi-` before rank 3 `extraordinar-`; no script can judge 'otherwise comparable line quality'"
+note = "68 pt: extra- and extraordi- fit, the rank-1 ex- wins; the next line ends at the rank-1 traordinar-"
+cmd = "transform.set"
+params = { ids = ["$f/id"], width = 68, ref = 0 }
 
+[[step]]
+cmd = "file.exportPdf"
+params = { path = "$out/s06-w68.pdf" }
+
+[[step]]
+expect = { query = "pdf_text", params = { path = "$out/s06-w68.pdf", page = 1 }, contains = "ex-\ntraordinar-\n" }
+
+[[step]]
+expect = { query = "pdf_text", params = { path = "$out/s06-w68.pdf", page = 1 }, not_contains = "extra-" }
+
+[[step]]
+note = "80 pt: extraordinar- fits, the last rank-1 point"
+cmd = "transform.set"
+params = { ids = ["$f/id"], width = 80, ref = 0 }
+
+[[step]]
+cmd = "file.exportPdf"
+params = { path = "$out/s06-w80.pdf" }
+
+[[step]]
+expect = { query = "pdf_text", params = { path = "$out/s06-w80.pdf", page = 1 }, contains = "extraordinar-\nily" }
+
+[[step]]
+note = "95 pt: the word fits, nothing breaks"
+cmd = "transform.set"
+params = { ids = ["$f/id"], width = 95, ref = 0 }
+
+[[step]]
+cmd = "file.exportPdf"
+params = { path = "$out/s06-w95.pdf" }
+
+[[step]]
+expect = { query = "pdf_text", params = { path = "$out/s06-w95.pdf", page = 1 }, not_contains = "-" }

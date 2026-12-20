@@ -68,5 +68,19 @@ focus_label = { name = "Search settings" }
 key = "Escape"
 [[step]]
 expect = { query = "a11y", find = { role = "Dialog" }, exists = false, note = "one Escape in the search field cancelled the dialog" }
+# A page name in another interface language finds its page: Deutsch lists Grids as Raster.
 [[step]]
-person = "Optional: type a page name in another interface language, if one is installed (e.g. Deutsch: 'Raster'), and read that the matching page is listed."
+cmd = "app.language"
+params = { lang = "de" }
+[[step]]
+cmd = "app.preferences"
+[[step]]
+focus_label = { name = "Search settings" }
+[[step]]
+text = "Raster"
+[[step]]
+expect = { query = "a11y", find = { role = "ListItem", name = "Raster" }, exists = true }
+[[step]]
+expect = { query = "a11y", find = { role = "ListItem", name = "Allgemein" }, exists = false }
+[[step]]
+screenshot = "search 'Raster' in German"
