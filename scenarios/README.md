@@ -85,8 +85,10 @@ Actions:
   `Slash`, `A`). `repeat = n` presses it n times.
 - `text = "Intro"`: typed text.
 - `tool = "type"`: select a tool.
-- `click = [x, y]` (screen points; add `shift`, `alt`, `cmd`, `button`, `count` to the step),
-  `drag = { x, y, toX, toY }`, `pointer = { events = [ … ] }`: pointer input. `click = { x, y,
+- `click = [x, y]` (screen points; add `shift`, `alt`, `cmd`, `ctrl`, `button`, `count` to the
+  step: the modifier flags are held from the press, as `mods`), `drag = { x, y, toX, toY }`
+  (`mods` and `modsAt = [{ step, mods }]` inside change them during the drag), `pointer = {
+  events = [ … ] }`: pointer input. `click = { x, y,
   space = "canvas" }` and `drag = { …, space = "canvas" }` take canvas coordinates (the document
   points `ui.pointer` and `table.goToRow` use) and turn them into screen points through the view,
   so real pointer input lands on the same spot of the page whatever the window layout.

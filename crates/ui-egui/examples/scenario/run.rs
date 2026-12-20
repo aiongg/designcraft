@@ -405,7 +405,13 @@ impl Runner<'_> {
                     merge_mods(&mut p, step);
                     self.req("ui.click", p)
                 } else {
-                    self.req("ui.pointer", json!({"events": [{"kind": "down", "x": x, "y": y}, {"kind": "up", "x": x, "y": y}]}))
+                    let mut p = json!({"events": [{"kind": "down", "x": x, "y": y}, {"kind": "up", "x": x, "y": y}]});
+                    merge_mods(&mut p, step);
+                    if let Some(o) = p.as_object_mut() {
+                        o.remove("button");
+                        o.remove("count");
+                    }
+                    self.req("ui.pointer", p)
                 }
             }
             other => Err(fail("a known action", other)),
@@ -634,10 +640,22 @@ fn table_target(arg: &Value) -> Value {
     p
 }
 
+/// The step's `button` and `count`, and its modifier flags as `mods` (held from the press; a
+/// `mods` the action already gives keeps its own keys).
 fn merge_mods(p: &mut Value, step: &Value) {
-    for k in ["shift", "alt", "cmd", "ctrl", "button", "count"] {
+    for k in ["button", "count"] {
         if let Some(v) = step.get(k) {
             p[k] = v.clone();
+        }
+    }
+    for k in ["shift", "alt", "cmd", "ctrl"] {
+        if let Some(v) = step.get(k) {
+            if !p.get("mods").is_some_and(Value::is_object) {
+                p["mods"] = json!({});
+            }
+            if p["mods"].get(k).is_none() {
+                p["mods"][k] = v.clone();
+            }
         }
     }
 }
