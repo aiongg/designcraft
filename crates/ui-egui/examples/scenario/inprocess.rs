@@ -49,7 +49,10 @@ pub struct InProcess {
 impl InProcess {
     /// A fresh window with no document open, `width`×`height` points at 2×.
     pub fn new(width: f32, height: f32) -> Self {
-        let clip = Rc::new(RefCell::new(Clip { held: Some(OwnCopy::Text(Arc::new(designcraft_doc::Story::new(designcraft_doc::StoryId(0))))), ..Default::default() }));
+        let clip = Rc::new(RefCell::new(Clip {
+            held: Some(OwnCopy::Text(Arc::new(designcraft_doc::Story::new(designcraft_doc::StoryId(0))))),
+            ..Default::default()
+        }));
         let services = Services {
             write: Some(Box::new(|p: &str, b: &[u8]| std::fs::write(p, b).map_err(|e| e.to_string()))),
             read: Some(Box::new(|p: &str| std::fs::read(p).map_err(|e| e.to_string()))),
