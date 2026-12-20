@@ -21,7 +21,7 @@ note = "footer button 'Clear Overrides' (role Button). If both Table Styles and 
 [[step]]
 expect = { query = "table.get", params = { story = "$t/story", table = "$t/table" }, path = "/cells/7/fill", equals = "[Black]" }
 [[step]]
-expect = { query = "table.getCellStroke", params = { story = "$t/story", table = "$t/table", row = 2, col = 1 }, path = "/fillTint", equals = 0.25 }
+expect = { query = "table.getCellStroke", params = { story = "$t/story", table = "$t/table", rows = [2, 2], cols = [1, 1] }, path = "/fillTint", equals = 0.25 }
 [[step]]
 expect = { query = "a11y", find = { role = "Button", name = "Body+" }, exists = false }
 [[step]]

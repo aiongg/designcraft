@@ -23,12 +23,12 @@ expect = { query = "table.get", params = { story = "$t/story", table = "$t/table
 [[step]]
 expect = { query = "table.get", params = { story = "$t/story", table = "$t/table" }, path = "/cells/3/style", equals = "Head" }
 [[step]]
-expect = { query = "table.getCellStroke", params = { story = "$t/story", table = "$t/table", row = 1, col = 0 }, path = "/fillTint", equals = 0.75 }
+expect = { query = "table.getCellStroke", params = { story = "$t/story", table = "$t/table", rows = [1, 1], cols = [0, 0] }, path = "/fillTint", equals = 0.75 }
 [[step]]
 expect = { query = "table.get", params = { story = "$t/story", table = "$t/table" }, path = "/cells/11/style", equals = "Head" }
 [[step]]
-expect = { query = "table.getCellStroke", params = { story = "$t/story", table = "$t/table", row = 3, col = 2 }, path = "/fillTint", equals = 0.75 }
+expect = { query = "table.getCellStroke", params = { story = "$t/story", table = "$t/table", rows = [3, 3], cols = [2, 2] }, path = "/fillTint", equals = 0.75 }
 [[step]]
 expect = { query = "table.get", params = { story = "$t/story", table = "$t/table" }, path = "/cells/13/style", equals = "Head" }
 [[step]]
-expect = { query = "table.getCellStroke", params = { story = "$t/story", table = "$t/table", row = 4, col = 1 }, path = "/fillTint", equals = 0.75 }
+expect = { query = "table.getCellStroke", params = { story = "$t/story", table = "$t/table", rows = [4, 4], cols = [1, 1] }, path = "/fillTint", equals = 0.75 }

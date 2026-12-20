@@ -24,13 +24,13 @@ cmd = "style.cell.edit"
 params = { name = "Body", fill = "[Paper]", tint = 0.5 }
 # The unlinked cell keeps its look.
 [[step]]
-expect = { query = "table.getCellStroke", params = { story = "$t/story", table = "$t/table", row = 2, col = 1 }, path = "/fill", equals = "[Black]" }
+expect = { query = "table.getCellStroke", params = { story = "$t/story", table = "$t/table", rows = [2, 2], cols = [1, 1] }, path = "/fill", equals = "[Black]" }
 [[step]]
-expect = { query = "table.getCellStroke", params = { story = "$t/story", table = "$t/table", row = 2, col = 1 }, path = "/fillTint", equals = 0.25 }
+expect = { query = "table.getCellStroke", params = { story = "$t/story", table = "$t/table", rows = [2, 2], cols = [1, 1] }, path = "/fillTint", equals = 0.25 }
 # The other body cells change.
 [[step]]
-expect = { query = "table.getCellStroke", params = { story = "$t/story", table = "$t/table", row = 3, col = 1 }, path = "/fill", equals = "[Paper]" }
+expect = { query = "table.getCellStroke", params = { story = "$t/story", table = "$t/table", rows = [3, 3], cols = [1, 1] }, path = "/fill", equals = "[Paper]" }
 [[step]]
-expect = { query = "table.getCellStroke", params = { story = "$t/story", table = "$t/table", row = 1, col = 0 }, path = "/fillTint", equals = 0.5 }
+expect = { query = "table.getCellStroke", params = { story = "$t/story", table = "$t/table", rows = [1, 1], cols = [0, 0] }, path = "/fillTint", equals = 0.5 }
 [[step]]
 person = "Cell Styles panel caption for the unlinked cell reads [None]"

@@ -23,7 +23,7 @@ params = { name = "Body", fill = "[Paper]", tint = 0.5 }
 cmd = "table.setCell"
 params = { story = "$t/story", table = "$t/table", row = 2, col = 1, insets = 20 }
 [[step]]
-expect = { query = "table.getCellStroke", params = { story = "$t/story", table = "$t/table", row = 1, col = 1 }, path = "/fill", equals = "[Paper]" }
+expect = { query = "table.getCellStroke", params = { story = "$t/story", table = "$t/table", rows = [1, 1], cols = [1, 1] }, path = "/fill", equals = "[Paper]" }
 [[step]]
 cmd = "style.load.list"
 params = { path = "/tmp/claude-scenario-p10-A.designcraft" }
@@ -39,11 +39,11 @@ expect = { query = "a11y", find = { role = "CheckBox", name = "Body" }, exists =
 dialog_confirm = true
 # Body takes A's definition.
 [[step]]
-expect = { query = "table.getCellStroke", params = { story = "$t/story", table = "$t/table", row = 1, col = 1 }, path = "/fill", equals = "[Black]" }
+expect = { query = "table.getCellStroke", params = { story = "$t/story", table = "$t/table", rows = [1, 1], cols = [1, 1] }, path = "/fill", equals = "[Black]" }
 [[step]]
-expect = { query = "table.getCellStroke", params = { story = "$t/story", table = "$t/table", row = 1, col = 1 }, path = "/fillTint", equals = 0.25 }
+expect = { query = "table.getCellStroke", params = { story = "$t/story", table = "$t/table", rows = [1, 1], cols = [1, 1] }, path = "/fillTint", equals = 0.25 }
 [[step]]
-expect = { query = "table.getCellStroke", params = { story = "$t/story", table = "$t/table", row = 2, col = 1 }, path = "/fill", equals = "[Black]" }
+expect = { query = "table.getCellStroke", params = { story = "$t/story", table = "$t/table", rows = [2, 2], cols = [1, 1] }, path = "/fill", equals = "[Black]" }
 # The cell keeps its own inset.
 [[step]]
 expect = { query = "table.get", params = { story = "$t/story", table = "$t/table" }, path = "/cells/7/insets", equals = [20, 20, 20, 20] }

@@ -9,7 +9,7 @@ setup = "p10-body"
 cmd = "table.setCell"
 params = { story = "$t/story", table = "$t/table", row = 2, col = 1, fill = "C=100 M=0 Y=0 K=0" }
 [[step]]
-snapshot = { name = "tint_before", query = "table.getCellStroke", params = { story = "$t/story", table = "$t/table", row = 1, col = 0 } }
+snapshot = { name = "tint_before", query = "table.getCellStroke", params = { story = "$t/story", table = "$t/table", rows = [1, 1], cols = [0, 0] } }
 [[step]]
 cmd = "style.cell.edit"
 params = { name = "Body", insets = 10, tint = 0.5 }
@@ -26,11 +26,11 @@ expect = { query = "table.get", params = { story = "$t/story", table = "$t/table
 [[step]]
 expect = { query = "table.get", params = { story = "$t/story", table = "$t/table" }, path = "/cells/7/fill", equals = "C=100 M=0 Y=0 K=0" }
 [[step]]
-expect = { query = "table.getCellStroke", params = { story = "$t/story", table = "$t/table", row = 1, col = 0 }, path = "/fill", equals = "[Black]" }
+expect = { query = "table.getCellStroke", params = { story = "$t/story", table = "$t/table", rows = [1, 1], cols = [0, 0] }, path = "/fill", equals = "[Black]" }
 [[step]]
-expect = { query = "table.getCellStroke", params = { story = "$t/story", table = "$t/table", row = 1, col = 0 }, path = "/fillTint", greater = "tint_before" }
+expect = { query = "table.getCellStroke", params = { story = "$t/story", table = "$t/table", rows = [1, 1], cols = [0, 0] }, path = "/fillTint", greater = "tint_before" }
 [[step]]
-expect = { query = "table.getCellStroke", params = { story = "$t/story", table = "$t/table", row = 3, col = 1 }, path = "/fillTint", equals = 0.5 }
+expect = { query = "table.getCellStroke", params = { story = "$t/story", table = "$t/table", rows = [3, 3], cols = [1, 1] }, path = "/fillTint", equals = 0.5 }
 # The header row never had Body.
 [[step]]
 expect = { query = "table.get", params = { story = "$t/story", table = "$t/table" }, path = "/cells/0/insets", not_equals = [10, 10, 10, 10] }

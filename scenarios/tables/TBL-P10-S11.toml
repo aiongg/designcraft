@@ -14,7 +14,7 @@ cmd = "style.cell.edit"
 params = { name = "Body", fill = "[Paper]" }
 # The merged cell shows the new fill.
 [[step]]
-expect = { query = "table.getCellStroke", params = { story = "$t/story", table = "$t/table", row = 1, col = 0 }, path = "/fill", equals = "[Paper]" }
+expect = { query = "table.getCellStroke", params = { story = "$t/story", table = "$t/table", rows = [1, 1], cols = [0, 0] }, path = "/fill", equals = "[Paper]" }
 [[step]]
 cmd = "table.unmerge"
 params = { story = "$t/story", table = "$t/table", row = 1, col = 0 }
