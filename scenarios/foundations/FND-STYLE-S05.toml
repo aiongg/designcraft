@@ -1,7 +1,7 @@
 id = "FND-STYLE-S05"
 title = "Moving one style of each of the five kinds into a nested group renames every use, and Undo restores the old names"
 features = ["STY-030", "STY-031", "STY-032"]
-observed_by = ["document", "render"]
+observed_by = ["document", "render", "a11y"]
 setup = "sty-text"
 
 # One style of each kind, each in use.
@@ -92,11 +92,29 @@ params = { kind = "table", name = "Inner", parent = "Outer" }
 # Paragraph.
 [[step]]
 screenshot = "before the moves"
+# The page under both frames, cut into a grid: after each move it renders the same as before.
+[[step]]
+snapshot = { name = "page", query = "ui.render", params = { page = 0, probe = [72, 72, 360, 428], grid = [8, 8], scale = 1 } }
+[[step]]
+expect = { query = "ui.render", params = { page = 0, probe = [72, 72, 360, 428], grid = [8, 8], scale = 1 }, path = "/grid/0/0/mean/1", greater = "page/grid/0/0/mean/0" }
+note = "the probe sees the object style's Teal fill (green above red), so a lost fill would change it"
 [[step]]
 cmd = "style.group"
 params = { kind = "paragraph", names = ["PBody"], group = "Outer/Inner" }
 [[step]]
 expect = { query = "find.find", params = { find = "Alpha", scope = "document", findFormat = { paraStyle = "Outer/Inner/PBody" } }, length = 1 }
+[[step]]
+expect = { query = "ui.render", params = { page = 0, probe = [72, 72, 360, 428], grid = [8, 8], scale = 1 }, same = "page" }
+[[step]]
+request = { method = "ui.set", params = { panel = "paragraphStyles" } }
+[[step]]
+expect = { query = "a11y", order = [{ role = "TreeItem", name = "Outer" }, { role = "TreeItem", name = "Inner" }, { role = "TreeItem", name = "PBody" }] }
+note = "the panel lists PBody under Outer > Inner"
+[[step]]
+snapshot = { name = "innerToggle", query = "a11y", find = { role = "Button", name = "Collapse Inner" } }
+[[step]]
+expect = { query = "a11y", find = { role = "Button", name = "Collapse Outer" }, path = "/bounds/0", less = "innerToggle" }
+note = "Inner is drawn one step deeper than Outer"
 [[step]]
 menu = "Edit › Undo"
 [[step]]
@@ -108,6 +126,8 @@ params = { kind = "character", names = ["Strong"], group = "Outer/Inner" }
 [[step]]
 expect = { query = "find.find", params = { find = "Alpha", scope = "document", findFormat = { charStyle = "Outer/Inner/Strong" } }, length = 1 }
 [[step]]
+expect = { query = "ui.render", params = { page = 0, probe = [72, 72, 360, 428], grid = [8, 8], scale = 1 }, same = "page" }
+[[step]]
 menu = "Edit › Undo"
 [[step]]
 expect = { query = "find.find", params = { find = "Alpha", scope = "document", findFormat = { charStyle = "Strong" } }, length = 1 }
@@ -117,6 +137,8 @@ cmd = "style.group"
 params = { kind = "cell", names = ["Shaded"], group = "Outer/Inner" }
 [[step]]
 expect = { query = "table.get", params = { story = "$t/story", table = "$t/table" }, path = "/cells/0/style", equals = "Outer/Inner/Shaded" }
+[[step]]
+expect = { query = "ui.render", params = { page = 0, probe = [72, 72, 360, 428], grid = [8, 8], scale = 1 }, same = "page" }
 [[step]]
 menu = "Edit › Undo"
 [[step]]
@@ -128,6 +150,8 @@ params = { kind = "table", names = ["Grid"], group = "Outer/Inner" }
 [[step]]
 expect = { query = "table.get", params = { story = "$t/story", table = "$t/table", cells = false }, path = "/style", equals = "Outer/Inner/Grid" }
 [[step]]
+expect = { query = "ui.render", params = { page = 0, probe = [72, 72, 360, 428], grid = [8, 8], scale = 1 }, same = "page" }
+[[step]]
 menu = "Edit › Undo"
 [[step]]
 expect = { query = "table.get", params = { story = "$t/story", table = "$t/table", cells = false }, path = "/style", equals = "Grid" }
@@ -135,6 +159,8 @@ expect = { query = "table.get", params = { story = "$t/story", table = "$t/table
 [[step]]
 cmd = "style.group"
 params = { kind = "object", names = ["Box"], group = "Outer/Inner" }
+[[step]]
+expect = { query = "ui.render", params = { page = 0, probe = [72, 72, 360, 428], grid = [8, 8], scale = 1 }, same = "page" }
 [[step]]
 cmd = "style.object.edit"
 params = { name = "Outer/Inner/Box", fill = "[Black]" }
@@ -149,6 +175,4 @@ menu = "Edit › Undo"
 [[step]]
 expect = { query = "style.list", path = "/object", contains = "Box" }
 [[step]]
-screenshot = "after the Undos: the page is unchanged"
-[[step]]
-person = "Render check: the page after each move looks the same as before (paragraph size, run size, frame fill, table). The Paragraph Styles panel shows PBody under Outer > Inner after a move."
+expect = { query = "ui.render", params = { page = 0, probe = [72, 72, 360, 428], grid = [8, 8], scale = 1 }, same = "page" }

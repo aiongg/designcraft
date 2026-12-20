@@ -70,5 +70,24 @@ note = "both folder rows are listed, the group first and its subgroup after it. 
 [[step]]
 expect = { query = "a11y", find = { role = "TreeItem", name = "Style Group 1" }, path = "/expanded", equals = true }
 note = "the first match is the outer group; it is open, so the subgroup row is listed under it (groups start open)"
+# The indent: a row's bounds span the whole row, but each group row's disclosure button sits at the row's indent.
+# Collapsing the subgroup by keyboard gives its button another name, so the two buttons can be told apart.
 [[step]]
-person = "Redo both (Edit › Redo twice) and look at the Paragraph Styles panel: the nested group's row sits one indent step deeper than 'Style Group 1' and both rows show the folder glyph. (Row order and the open state are scripted above; a row's bounds span the whole row, so the indent is not in the accessibility tree.)"
+snapshot = { name = "outerToggle", query = "a11y", find = { role = "Button", name = "Collapse Style Group 1" } }
+[[step]]
+focus_label = { role = "TreeItem", name = "Style Group 1" }
+[[step]]
+key = "ArrowDown"
+[[step]]
+key = "ArrowLeft"
+[[step]]
+expect = { query = "a11y", find = { role = "Button", name = "Collapse Style Group 1" }, path = "/bounds/0", same = "outerToggle" }
+note = "the outer group stays open, its button where it was"
+[[step]]
+expect = { query = "a11y", find = { role = "Button", name = "Expand Style Group 1" }, path = "/bounds/0", greater = "outerToggle" }
+note = "the subgroup's disclosure button starts right of the outer group's: its row is indented one step deeper"
+[[step]]
+expect = { query = "style.list", path = "/groups/paragraph", length = 2 }
+# item: screenshot-enough
+[[step]]
+person = "Paragraph Styles panel: both group rows show the folder glyph. (Row order, the open state and the indent are scripted above.)"

@@ -1,7 +1,7 @@
 id = "FND-STYLE-S13"
 title = "Delete Style Group: Yes, a replacement page per style, Apply to All, cancel on any page changes nothing, a replacement inside the group is refused, one Undo restores"
 features = ["STY-036"]
-observed_by = ["ui", "document"]
+observed_by = ["ui", "document", "a11y"]
 setup = "sty-groups"
 # sty-groups: group G with a and b, subgroup G/S with c, all used; outside style "keep"; group Other.
 
@@ -78,5 +78,48 @@ menu = "Edit › Undo"
 expect = { query = "style.list", path = "/groups/paragraph", same = "before" }
 [[step]]
 expect = { query = "find.find", params = { find = "Gamma", scope = "document", findFormat = { paraStyle = "G/S/c" } }, length = 1 }
+# The dialog as the group row's menu opens it.
 [[step]]
-person = "Delete Style Group… from the group row menu: Yes/No on the first page, then one page per style with its own replacement and an Apply to All box."
+request = { method = "ui.set", params = { panel = "paragraphStyles" } }
+[[step]]
+focus_label = { role = "TreeItem", name = "G" }
+[[step]]
+key = "Shift+F10"
+[[step]]
+click_label = "Delete Style Group…"
+[[step]]
+expect = { query = "ui.inspect", path = "/dialog/id", equals = "deleteStyleGroup" }
+[[step]]
+expect = { query = "a11y", find = { role = "Label", name_contains = "Delete the group \"G\"" }, exists = true }
+[[step]]
+expect = { query = "a11y", find = { role = "Button", name = "No" }, exists = true }
+[[step]]
+click_label = { role = "Button", name = "Yes" }
+[[step]]
+expect = { query = "a11y", find = { role = "Label", name = "Delete the paragraph style \"G/a\"?" }, exists = true }
+note = "one page per style, the first style first"
+[[step]]
+expect = { query = "a11y", find = { role = "ComboBox", name_contains = "reassigned to" }, path = "/value", equals = "[No Paragraph Style]" }
+[[step]]
+expect = { query = "a11y", find = { role = "CheckBox", name = "Apply to All" }, path = "/checked", equals = false }
+[[step]]
+click_label = { role = "ComboBox", name_contains = "reassigned to" }
+[[step]]
+click_label = "keep"
+[[step]]
+expect = { query = "a11y", find = { role = "ComboBox", name_contains = "reassigned to" }, path = "/value", equals = "keep" }
+[[step]]
+click_label = { role = "Button", name = "OK" }
+[[step]]
+expect = { query = "a11y", find = { role = "Label", name = "Delete the paragraph style \"G/b\"?" }, exists = true }
+[[step]]
+expect = { query = "a11y", find = { role = "ComboBox", name_contains = "reassigned to" }, path = "/value", equals = "[No Paragraph Style]" }
+note = "the second page has its own replacement: the first page's choice doesn't carry over"
+[[step]]
+expect = { query = "a11y", find = { role = "CheckBox", name = "Apply to All" }, exists = true }
+[[step]]
+click_label = { role = "Button", name = "Cancel" }
+[[step]]
+expect = { query = "ui.inspect", path = "/dialog", exists = false }
+[[step]]
+expect = { query = "style.list", path = "/paragraph", same = "before" }

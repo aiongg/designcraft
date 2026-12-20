@@ -70,5 +70,43 @@ note = "verify: the read failure comes back as the confirm's error; an empty exp
 expect = { query = "ui.inspect", path = "/dialog/id", equals = "alert" }
 [[step]]
 dialog_cancel = true
+# The person's route in a new document: the panel menu's Load Paragraph Styles…, the file dialog, then OK.
 [[step]]
-person = "Dropping the saved file onto the window loads its styles with the same feedback. In a new document, Type > Paragraph Styles > Load Paragraph Styles... with a saved .designcraft file: the status bar says 'Loaded N styles' and the styles are in the panel; loading it again says 'No styles loaded: this document already has them'. Do this on Linux and in the web build (the #2367 reproduction, still open per the final report)."
+cmd = "file.new"
+[[step]]
+request = { method = "ui.set", params = { panel = "paragraphStyles" } }
+[[step]]
+click_label = "Paragraph Styles Menu"
+[[step]]
+click_label = "Load Paragraph Styles…"
+[[step]]
+native_answer = { path = "$out/fnd-style-s17-source.designcraft" }
+[[step]]
+expect = { query = "ui.inspect", path = "/dialog/id", equals = "loadStyles" }
+[[step]]
+click_label = { role = "Button", name = "OK" }
+[[step]]
+expect = { query = "announcements", path = "", contains = "Loaded 3 styles" }
+[[step]]
+expect = { query = "a11y", find = { name_contains = "Loaded 3 styles" }, exists = true }
+note = "the status bar shows it too"
+[[step]]
+expect = { query = "a11y", find = { role = "TreeItem", name = "S1" }, exists = true }
+[[step]]
+expect = { query = "a11y", find = { role = "TreeItem", name = "S3" }, exists = true }
+[[step]]
+click_label = "Paragraph Styles Menu"
+[[step]]
+click_label = "Load Paragraph Styles…"
+[[step]]
+native_answer = { path = "$out/fnd-style-s17-source.designcraft" }
+[[step]]
+click_label = { role = "Button", name = "OK" }
+[[step]]
+expect = { query = "announcements", path = "", contains = "No styles loaded: this document already has them" }
+[[step]]
+expect = { query = "a11y", find = { name_contains = "No styles loaded: this document already has them" }, exists = true }
+# item: live
+# steps: 1) On Linux, open a new document and drag the saved .designcraft file from the file manager onto the window. 2) Open Window › Paragraph Styles and read the status bar. 3) Repeat in the web build with Load Paragraph Styles… from the panel menu.
+[[step]]
+person = "Dropping a saved .designcraft file onto the window (Linux) and loading it in the web build: the styles appear in the panel and the status bar says 'Loaded N styles' (the #2367 reproduction). The in-process menu route is scripted above."

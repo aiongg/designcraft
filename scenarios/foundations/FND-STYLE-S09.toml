@@ -85,7 +85,15 @@ expect = { query = "ui.inspect", path = "/dialog/id", equals = "copyToGroup" }
 [[step]]
 expect = { query = "a11y", order = [{ name = "[Root]" }, { name = "\u2003Dest" }, { name = "\u2003\u2003G" }, { name = "\u2003\u2003\u2003S" }, { name = "\u2003G" }, { name = "\u2003\u2003S" }, { name = "\u2003G copy" }, { name = "\u2003\u2003S" }, { name = "\u2003Other" }] }
 note = "tree order, siblings by name: Dest (holding G and its S, from Copy To Group above), G with S, G copy with S, Other. the dialog's rows are ListItems named with one em space per depth level"
+# The indent is drawn as those em spaces, so the order check above covers it. OK runs the command on the picked row.
 [[step]]
-dialog_cancel = true
+click_label = { name = " Other" }
 [[step]]
-person = "Copy To Group… dialog from the group menu: each group is indented by its depth; OK runs the command. (The rows and their order are scripted above; the indent is drawn.)"
+click_label = { role = "Button", name = "OK" }
+[[step]]
+expect = { query = "ui.inspect", path = "/dialog", exists = false }
+[[step]]
+expect = { query = "style.list", path = "/paragraph", contains = "Other/keep" }
+[[step]]
+expect = { query = "style.list", path = "/paragraph", contains = "keep" }
+note = "a copy: the original stays at the root"

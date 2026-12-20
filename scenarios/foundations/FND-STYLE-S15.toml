@@ -99,10 +99,37 @@ expect = { query = "a11y", find = { name_contains = "Existing" }, exists = true 
 [[step]]
 expect = { query = "a11y", find = { name = "Incoming Size 30" }, path = "/description", contains = "differs" }
 note = "comparison lines are named \"{side} {label} {value}\" (dialogs/style_forms.rs:1327); Heading's size differs: 30 incoming, 20 existing"
+# Two columns, Incoming left of Existing, each with its line for the one setting Heading has.
+[[step]]
+snapshot = { name = "inHead", query = "a11y", find = { role = "Label", name = "Incoming" } }
+[[step]]
+snapshot = { name = "exHead", query = "a11y", find = { role = "Label", name = "Existing" } }
+[[step]]
+expect = { query = "a11y", find = { role = "Label", name = "Existing" }, path = "/bounds/0", greater = "inHead/bounds/2" }
+note = "the Existing column starts right of where the Incoming heading ends"
+[[step]]
+expect = { query = "a11y", find = { role = "Label", name = "Existing" }, path = "/bounds/1", same = "inHead" }
+note = "both headings on one row"
+[[step]]
+expect = { query = "a11y", find = { role = "Label", name = "Incoming Size 30" }, path = "/bounds/0", same = "inHead" }
+[[step]]
+expect = { query = "a11y", find = { role = "Label", name = "Incoming Size 30" }, path = "/bounds/1", greater = "inHead/bounds/3" }
+note = "the incoming line sits under the Incoming heading"
+[[step]]
+expect = { query = "a11y", find = { role = "Label", name = "Incoming Size 30" }, path = "/bounds/2", less = "exHead/bounds/0" }
+note = "and stays left of the Existing column"
+[[step]]
+expect = { query = "a11y", find = { role = "Label", name = "Existing Size 20" }, path = "/bounds/0", same = "exHead" }
+[[step]]
+expect = { query = "a11y", find = { role = "Label", name = "Existing Size 20" }, path = "/bounds/1", greater = "exHead/bounds/3" }
+[[step]]
+expect = { query = "a11y", find = { role = "Label", name = "Existing Size 20" }, path = "/description", contains = "differs" }
 [[step]]
 screenshot = "Load Styles dialog with Heading focused: the comparison pane"
+# Seen on the wave1-run3 build: the lines draw their accessible label ("Incoming Size 30") in bold, with no '≠ ' and no "Size: 30" text.
+# item: screenshot-enough
 [[step]]
-person = "Comparison pane: 'Incoming' and 'Existing' columns, one line per setting, differing lines start with '≠ ' and are drawn strongly."
+person = "Comparison pane: the 'Size' line in each column starts with '≠ ' and is bold. (Columns, lines and the 'differs' description are scripted above; the mark and the weight are drawn only.)"
 # A non-conflicting row.
 [[step]]
 focus_label = { role = "CheckBox", name = "Frame" }

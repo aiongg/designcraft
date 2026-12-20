@@ -78,5 +78,25 @@ key = "Escape"
 [[step]]
 expect = { query = "a11y", find = { focused = true }, path = "/role", equals = "TreeItem" }
 note = "focus is back on a row of the list after the dialog closes (the row the menu was opened on)"
+# A group delete is announced in the polite live region (load results: FND-STYLE-S17 reads "Loaded 3 styles" there).
 [[step]]
-person = "Group deletes and load results are announced in the polite live region, and with a screen reader the group headers and the comparison pane read sensibly. (The Tab walk, the focus after a dialog closes and the menu items are scripted above.)"
+focus_label = { role = "TreeItem", name = "G" }
+[[step]]
+key = "Shift+F10"
+[[step]]
+click_label = "Delete Style Group…"
+[[step]]
+click_label = { role = "Button", name = "Yes" }
+[[step]]
+click_label = { role = "CheckBox", name = "Apply to All" }
+[[step]]
+click_label = { role = "Button", name = "OK" }
+[[step]]
+expect = { query = "style.list", path = "/groups/paragraph", length = 3 }
+note = "G and G/S are gone; G copy, G copy/S and Other stay"
+[[step]]
+expect = { query = "style.list", path = "/paragraph", not_contains = "G/a" }
+[[step]]
+expect = { query = "announcements", contains = "Deleted the group \"G\"" }
+[[step]]
+person = "Same check as FND-STRUCT-S15: with a screen reader, the group rows and the Load Styles comparison pane read sensibly."

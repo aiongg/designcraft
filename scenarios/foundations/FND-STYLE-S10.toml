@@ -1,7 +1,7 @@
 id = "FND-STYLE-S10"
 title = "Delete Style with Preserve Formatting keeps the text's look in frames, table cells and footnotes; without it the text takes the plain style's look; Undo restores"
 features = ["STY-039"]
-observed_by = ["render", "document"]
+observed_by = ["render", "document", "a11y"]
 setup = "sty-text"
 
 [[step]]
@@ -53,6 +53,13 @@ cmd = "style.paragraph.apply"
 params = { name = "Big" }
 [[step]]
 screenshot = "before: frame, footnote and cell text in Big"
+# The look, probed on the page: the "Alpha" line, the footnote at the frame's foot and the first table row.
+[[step]]
+snapshot = { name = "alpha", query = "ui.render", params = { page = 0, probe = [72, 72, 180, 34] } }
+[[step]]
+snapshot = { name = "note", query = "ui.render", params = { page = 0, probe = [72, 255, 180, 45] } }
+[[step]]
+snapshot = { name = "cell", query = "ui.render", params = { page = 0, probe = [72, 320, 180, 36] } }
 [[step]]
 expect = { query = "find.find", params = { find = "Alpha", scope = "document", findFormat = { chars = { size = 30 } } }, length = 1 }
 [[step]]
@@ -70,6 +77,20 @@ expect = { query = "find.find", params = { find = "Alpha", scope = "document", f
 [[step]]
 screenshot = "after Preserve Formatting: the look is unchanged"
 [[step]]
+expect = { query = "ui.render", params = { page = 0, probe = [72, 72, 180, 34] }, same = "alpha" }
+[[step]]
+expect = { query = "ui.render", params = { page = 0, probe = [72, 255, 180, 45] }, same = "note" }
+[[step]]
+expect = { query = "ui.render", params = { page = 0, probe = [72, 320, 180, 36] }, same = "cell" }
+# The Paragraph Styles panel names the caret's paragraph (the table cell) by its style.
+[[step]]
+request = { method = "ui.set", params = { panel = "paragraphStyles" } }
+[[step]]
+expect = { query = "a11y", find = { role = "List", name = "Paragraph Styles" }, save = "plist", exists = true }
+[[step]]
+expect = { query = "a11y", find = { role = "Label", name_contains = "[No Paragraph Style]", parent = "$plist/parent" }, exists = true }
+note = "the label above the panel's list shows the paragraph style at the caret (a '+' after it marks the kept formatting as overrides)"
+[[step]]
 menu = "Edit › Undo"
 [[step]]
 expect = { query = "style.list", path = "/paragraph", contains = "Big" }
@@ -83,6 +104,22 @@ expect = { query = "find.find", params = { find = "Alpha", scope = "document", f
 expect = { query = "find.find", params = { find = "Cell text", scope = "document", findFormat = { chars = { size = 30 } } }, length = 0 }
 [[step]]
 screenshot = "after deleting without Preserve Formatting: the text shrinks"
+[[step]]
+expect = { query = "ui.render", params = { page = 0, probe = [72, 72, 180, 34] }, path = "/coverage", less = "alpha" }
+[[step]]
+expect = { query = "ui.render", params = { page = 0, probe = [72, 255, 180, 45] }, path = "/coverage", less = "note" }
+[[step]]
+expect = { query = "ui.render", params = { page = 0, probe = [72, 320, 180, 36] }, path = "/coverage", less = "cell" }
+[[step]]
+menu = "Edit › Undo"
+[[step]]
+expect = { query = "ui.render", params = { page = 0, probe = [72, 72, 180, 34] }, same = "alpha" }
+[[step]]
+expect = { query = "ui.render", params = { page = 0, probe = [72, 255, 180, 45] }, same = "note" }
+[[step]]
+expect = { query = "ui.render", params = { page = 0, probe = [72, 320, 180, 36] }, same = "cell" }
+[[step]]
+menu = "Edit › Redo"
 [[step]]
 menu = "Edit › Undo"
 [[step]]
@@ -107,5 +144,3 @@ expect = { query = "find.find", params = { find = "Beta", scope = "document", fi
 menu = "Edit › Undo"
 [[step]]
 expect = { query = "style.list", path = "/character", contains = "Red" }
-[[step]]
-person = "Render check, three parts: the frame, footnote and cell text look the same after the preserved delete and shrink without it; the paragraph panel shows [No Paragraph Style] on the affected text after the preserved delete."

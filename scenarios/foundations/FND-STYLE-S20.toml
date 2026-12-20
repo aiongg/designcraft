@@ -1,7 +1,7 @@
 id = "FND-STYLE-S20"
 title = "With no document every group command errors; with a document every junk call is refused with a message and no undo step"
 features = ["STY-030", "STY-031", "STY-036"]
-observed_by = ["document", "ui"]
+observed_by = ["document", "ui", "a11y"]
 
 # No document is open: a fresh app.
 [[step]]
@@ -23,6 +23,23 @@ expect_error = "no document open"
 [[step]]
 request = { method = "ui.menu.invoke", params = { command = "app.newStyleGroup", params = { kind = "paragraph" } } }
 expect_error = "no document open"
+# With no document the panels are not on screen, so their menus can't be opened; the commands behind the group items are disabled.
+[[step]]
+request = { method = "ui.set", params = { panel = "paragraphStyles" } }
+[[step]]
+expect = { query = "a11y", find = { role = "Button", name = "Paragraph Styles Menu" }, exists = false }
+[[step]]
+expect = { query = "engine.commands", contains = { id = "style.group.create", enabled = false } }
+[[step]]
+expect = { query = "engine.commands", contains = { id = "style.duplicate", enabled = false } }
+[[step]]
+expect = { query = "engine.commands", contains = { id = "style.copyToGroup", enabled = false } }
+[[step]]
+expect = { query = "engine.commands", contains = { id = "style.delete", enabled = false } }
+[[step]]
+expect = { query = "engine.commands", contains = { id = "style.group.delete", enabled = false } }
+[[step]]
+expect = { query = "engine.commands", contains = { id = "style.save", enabled = false } }
 # With a document: junk.
 [[step]]
 cmd = "file.new"
@@ -76,6 +93,3 @@ expect = { query = "style.list", path = "/paragraph", same = "before" }
 expect = { query = "style.list", path = "/groups/paragraph", same = "before" }
 [[step]]
 expect = { query = "document.history", path = "/undo", same = "undo_before" }
-[[step]]
-person = "With no document open the panel menus' group items (New Style Group, Duplicate, Delete, Save Styles) are disabled."
-note = "Disabled menu items with no document: the panel menu is not on screen without a document, so this is a person check."

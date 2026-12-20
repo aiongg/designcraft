@@ -8,6 +8,10 @@ roots = { read = ["$out"], write = ["$out/out"] }
 [[step]]
 cmd = "file.new"
 [[step]]
+cmd = "frame.create"
+params = { rect = [72, 72, 432, 300], content = "text", text = "Source page text" }
+note = "page content the saved styles file must not carry"
+[[step]]
 cmd = "swatch.create"
 params = { name = "Brand", color = "#aa3300" }
 [[step]]
@@ -73,5 +77,18 @@ expect = { query = "style.list", path = "/character", not_contains = "Em" }
 [[step]]
 expect = { query = "style.list", path = "/paragraph", contains = "[Basic Paragraph]" }
 [[step]]
-person = "Open the saved file as a document (File > Open): it has one empty page and no page content of the source."
-note = "Page content absence has no query for another file; opening it is a person check."
+request = { method = "app.open", params = { path = "$out/out/fnd-style-s18.designcraft" } }
+note = "File › Open's scripted form; opens the saved styles file as a document"
+[[step]]
+expect = { query = "document", path = "/title", equals = "fnd-style-s18.designcraft" }
+[[step]]
+expect = { query = "document", path = "/pageCount", equals = 1 }
+[[step]]
+expect = { query = "document", path = "/spreads/0/items", length = 0 }
+note = "none of the source's page content: its text frame stays behind"
+[[step]]
+expect = { query = "document", path = "/stories", length = 0 }
+[[step]]
+expect = { query = "document", path = "/parents/0/items", equals = 0 }
+[[step]]
+expect = { query = "document", path = "/paragraphStyles", contains = "G/Sub" }
