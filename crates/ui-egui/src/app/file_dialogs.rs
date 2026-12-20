@@ -702,6 +702,43 @@ fn save_dialog_start(suggested: &str) -> (Option<std::path::PathBuf>, String) {
     (folder, name)
 }
 
+/// For a host that shows no native dialogs (the scenario runner's in-process app): it never calls
+/// [`DesignApp::show_file_dialogs`], so what the app asks waits here until the host answers it.
+#[cfg(not(target_arch = "wasm32"))]
+impl DesignApp {
+    /// The file dialogs and message boxes asked for and not answered yet, oldest first: the first
+    /// is the one a window would show.
+    pub fn native_dialogs_waiting(&self) -> Vec<craft_dialogs::Request> {
+        self.asked.iter().map(|key| key.request.clone()).collect()
+    }
+
+    /// Answers the waiting dialog with `answer`, as the person's answer to the native one would;
+    /// what it continues runs on the next frame. Refused when none waits, or when several do (the
+    /// dialog queue answers everything it holds at once).
+    pub fn answer_native_dialog(&mut self, answer: craft_dialogs::Answer) -> Result<(), String> {
+        match self.asked.len() {
+            0 => return Err("no file dialog or message box is waiting".into()),
+            1 => {}
+            n => return Err(format!("{n} file dialogs or message boxes are waiting; only one can be answered at a time")),
+        }
+        struct Headless;
+        impl raw_window_handle::HasWindowHandle for Headless {
+            fn window_handle(&self) -> Result<raw_window_handle::WindowHandle<'_>, raw_window_handle::HandleError> {
+                Err(raw_window_handle::HandleError::Unavailable)
+            }
+        }
+        impl raw_window_handle::HasDisplayHandle for Headless {
+            fn display_handle(&self) -> Result<raw_window_handle::DisplayHandle<'_>, raw_window_handle::HandleError> {
+                Err(raw_window_handle::HandleError::Unavailable)
+            }
+        }
+        self.file_dialogs.set_override(Some(Box::new(move |_| answer.clone())));
+        self.file_dialogs.show_pending(None::<&Headless>);
+        self.file_dialogs.set_override(None);
+        Ok(())
+    }
+}
+
 #[cfg(test)]
 pub(crate) mod testing {
     use craft_dialogs::{Answer, Kind, MessageResult, Request};

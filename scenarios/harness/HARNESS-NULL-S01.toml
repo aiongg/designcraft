@@ -1,0 +1,26 @@
+# Harness self-check: "$null" is JSON null in params and checks; a saved null stays null through a
+# `$ref`; a path segment `{$name/pointer}` is taken from a saved value.
+id = "HARNESS-NULL-S01"
+title = "$null, saved nulls and dynamic path segments"
+observed_by = ["document"]
+
+[[step]]
+cmd = "file.new"
+[[step]]
+expect = { query = "document.inspect", path = "/spreads", exists = true, save = "doc" }
+# A button's accessibility value is present and null.
+[[step]]
+expect = { query = "a11y", find = { role = "Button", name = "Type Tool" }, path = "/value", equals = "$null", save = "node" }
+# A null value in ui.set is skipped (no change), so the request succeeds.
+[[step]]
+request = { method = "ui.set", params = { theme = "$null" } }
+# The saved null, passed on through a reference, is still null.
+[[step]]
+request = { method = "ui.set", params = { theme = "$node/value" } }
+[[step]]
+expect = { saved = "node", path = "/value", equals = "$node/value" }
+[[step]]
+expect = { saved = "node", path = "/value", exists = false }
+# A dynamic segment: the page index read from the document picks the spread.
+[[step]]
+expect = { saved = "doc", path = "/spreads/{$doc/spreads/0/pages/0/index}/pages", length = 1 }

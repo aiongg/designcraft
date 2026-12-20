@@ -1,0 +1,18 @@
+# Harness self-check: type_text sends typed letters to whatever has keyboard focus, here the
+# Swatches panel's Tint field given focus by focus_label.
+id = "HARNESS-TYPE-S01"
+title = "type_text types into the focused field"
+observed_by = ["ui"]
+
+[[step]]
+cmd = "file.new"
+[[step]]
+request = { method = "ui.set", params = { panel = "swatches" } }
+[[step]]
+focus_label = { role = "SpinButton", name = "Tint" }
+[[step]]
+snapshot = { name = "tint", query = "a11y", find = { focused = true } }
+[[step]]
+type_text = "7"
+[[step]]
+expect = { query = "a11y", find = { focused = true }, path = "/value", changed = "tint" }
