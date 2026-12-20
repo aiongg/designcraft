@@ -216,8 +216,9 @@ Any action step may also carry:
   (`path` and the checks as usual), without running anything: `expect = { saved = "r", path =
   "/warnings", contains = "…" }` after `save = "r"` on a `file.place`.
 - Observers: `a11y` (the accessibility tree: `role`, `name`, `value`, `description`, `enabled`,
-  `checked`, `selected`, `focused`, `bounds`; `find = { role, name, name_contains, … }` picks
-  the first matching node, or null), `announcements` (live-region messages since the last read;
+  `checked`, `selected`, `focused`, `bounds`, `expanded`, `read_only`, `parent`, `index`;
+  `find = { role, name, name_contains, … }` picks the first matching node, or null),
+  `tab_walk` (see below), `announcements` (live-region messages since the last read;
   reading clears them, and the setup's are cleared before the steps), `cursor` (`{icon,
   tooltip}`), `clipboard` (the texts the app copied, oldest first).
 - `file` with `params = { path }`: what is at a path inside `$out` (the same confinement as `fs`;
@@ -226,6 +227,21 @@ Any action step may also carry:
   names, sorted), `target` and `dangling` (a link), `mode` (unix permissions, octal). A missing
   path gives `{exists: false}`. "Unchanged on disk" is a `snapshot` of it and `path = "/sha256",
   same = "before"`.
+- The `a11y` node fields beyond the visible state:
+  - `expanded`: true or false on a node that opens and closes (tree rows, collapsible sections
+    and their disclosure buttons, combo boxes, menus), null elsewhere.
+  - `read_only`: true or false on a role that can be read-only (text fields, combo boxes,
+    checkboxes, lists), null elsewhere.
+  - `parent`: the parent's position in the dump (the array index of the whole `a11y` result),
+    null at the top. `index`: the node's position among its parent's children, from 0. Rows of
+    one list share `parent`, and a lower `index` comes first.
+  - A closed menu or combo box has no nodes: open it, then read its items.
+- `tab_walk` with `params = { key?, max? }` presses Tab (or `key`, such as `"Shift+Tab"`) and
+  records the focused node after each press as `{role, name}` (null when nothing has focus),
+  until focus comes back to the first node it reached or after `max` presses (default 60). It
+  moves focus, and on the canvas with the Type tool a Tab types a tab: start from the place
+  the walk should begin. The app's focus runtime, not egui, decides the order, so the walk is
+  the only reliable source for it. A walk of one node means Tab doesn't leave that node.
 - Export readers, run by the runner on a file: `zip_entry` with `params = { path, entry? }` (an
   entry's text; `entry` may be the end of the name, `"chapter-1.xhtml"`; without it, the list of
   entry names) and `pdf_text` with `params = { path, page? }` (the text by `pdftotext -layout`,

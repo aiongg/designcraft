@@ -11,6 +11,7 @@ use egui::accesskit::{Live, Role, Toggled};
 use egui_kittest::kittest::NodeT;
 use serde_json::{Value, json};
 use std::cell::RefCell;
+use std::collections::HashMap;
 use std::path::Path;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -216,11 +217,20 @@ impl Driver for InProcess {
 
     fn a11y(&mut self) -> Result<Vec<Value>, String> {
         let mut out = Vec::new();
+        // Dump position of each listed node, so a child can name its parent. A hidden node's
+        // descendants are hidden too, so a listed node's parent is listed (or is the root).
+        let mut listed: HashMap<u128, usize> = HashMap::new();
         for node in self.harness.root().children_recursive() {
             let n = node.accesskit_node();
             if n.is_hidden() {
                 continue;
             }
+            let (parent, index) = match n.parent_and_index() {
+                Some((p, i)) => (listed.get(&u128::from(p.id())).copied(), Some(i)),
+                None => (None, None),
+            };
+            listed.insert(u128::from(n.id()), out.len());
+            let read_only = n.is_read_only_supported().then(|| n.data().is_read_only());
             let bounds = n.bounding_box().map(|_| {
                 let r = node.rect();
                 json!([r.min.x, r.min.y, r.max.x, r.max.y])
@@ -240,6 +250,10 @@ impl Driver for InProcess {
                 "selected": n.is_selected(),
                 "focused": n.is_focused(),
                 "bounds": bounds,
+                "expanded": n.data().is_expanded(),
+                "read_only": read_only,
+                "parent": parent,
+                "index": index,
             }));
         }
         Ok(out)

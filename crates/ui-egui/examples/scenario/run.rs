@@ -771,6 +771,26 @@ impl Runner<'_> {
                     None => Value::Array(nodes),
                 }
             }
+            "tab_walk" => {
+                // The app's own focus runtime decides where Tab goes, so the walk presses the key and
+                // reads the focused node after each press, until focus comes back to the first one.
+                let p = parse_key(params.get("key").and_then(Value::as_str).unwrap_or("Tab"))?;
+                let max = params.get("max").and_then(Value::as_u64).unwrap_or(60);
+                let mut walk: Vec<Value> = Vec::new();
+                let mut first = None;
+                for _ in 0..max {
+                    self.req("ui.key", p.clone())?;
+                    let nodes = self.d.a11y().map_err(|e| from_err("a11y", e))?;
+                    let focused = nodes.iter().find(|n| n.get("focused") == Some(&Value::Bool(true)));
+                    let at = focused.map(|n| json!({"role": n.get("role"), "name": n.get("name"), "bounds": n.get("bounds")}));
+                    if at.is_some() && at == first {
+                        break;
+                    }
+                    first = first.or_else(|| at.clone());
+                    walk.push(focused.map_or(Value::Null, |n| json!({"role": n.get("role"), "name": n.get("name")})));
+                }
+                Value::Array(walk)
+            }
             "announcements" => json!(self.d.announcements().map_err(|e| from_err("announcements", e))?),
             "cursor" => self.d.cursor().map_err(|e| from_err("cursor", e))?,
             "clipboard" => json!(self.d.clipboard_out().map_err(|e| from_err("clipboard", e))?),
