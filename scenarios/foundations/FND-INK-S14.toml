@@ -39,15 +39,47 @@ expect = { query = "a11y", find = { name = "Convert to Process" }, path = "/enab
 [[step]]
 dialog_set = { field = "allToProcess", value = false }
 
+# The ink table is one Tab stop: Up/Down move between rows, Space flips the row's Print, Right enters the row's
+# density field, Tab leaves the table (spec INK S14, updated 20 Dec; product fix #4658 54fd0aed8).
+[[step]]
+key = "Space"
+
+[[step]]
+expect = { query = "ui.inspect", path = "/dialog/fields/rows/4/print", equals = false, note = "Space flips the focused row's Print" }
+
+[[step]]
+key = "Space"
+
+[[step]]
+expect = { query = "ui.inspect", path = "/dialog/fields/rows/4/print", equals = true }
+
+[[step]]
+expect = { query = "a11y", find = { name = "Reset Density" }, path = "/enabled", equals = false, note = "disabled while the row's density field is empty" }
+
+[[step]]
+key = "ArrowRight"
+
+[[step]]
+expect = { query = "a11y", find = { name = "Neutral Density: Gold" }, path = "/focused", equals = true, note = "Right enters the row's density field" }
+
+[[step]]
+type_text = "0.5"
+
+[[step]]
+expect = { query = "ui.inspect", path = "/dialog/fields/rows/4/density", contains = "0.5", note = "verify: the draft keeps the density as typed text" }
+
+[[step]]
+expect = { query = "a11y", find = { name = "Reset Density" }, path = "/enabled", equals = true }
+
 [[step]]
 key = "Tab"
 
 [[step]]
-screenshot = "focus after one Tab"
+screenshot = "focus after Tab leaves the ink table"
 
 [[step]]
-expect = { query = "tab_walk", params = { max = 60 }, order = [{ name = "Convert to Process" }, { name = "All Spots to Process" }, { name = "Reset Density" }, { name = "OK" }, { name = "Cancel" }] }
-note = "after a row's toggle and density field: the buttons in this order; the walk ends when focus comes back to where it began, so it is not trapped. verify: the controls' names and that the row fields come before Convert to Process"
+expect = { query = "tab_walk", params = { max = 60 }, order = [{ name = "All Spots to Process" }, { name = "Reset Density" }, { name = "OK" }] }
+note = "Tab leaves the table: the checkboxes, Reset Density, then the footer in platform order. The walk ends when focus comes back to where it began, so it is not trapped. verify: names; on this platform OK may come after Cancel"
 
 [[step]]
 dialog_set = { field = "rows", value = [{ print = true, density = "", toProcess = false }, { print = true, density = "", toProcess = false }, { print = true, density = "", toProcess = false }, { print = true, density = "", toProcess = false }, { print = false, density = "", toProcess = false }, { print = true, density = "", toProcess = false }] }
