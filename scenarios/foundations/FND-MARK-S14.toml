@@ -12,25 +12,25 @@ setup = "mark-cells"
 snapshot = { name = "hist", query = "document.history" }
 
 [[step]]
-expect = { query = "story.marks", params = { story = "$frame/story", table = "$t/table", row = 0 }, error = "story.marks: give table, row and col together" }
+expect = { query = "story.marks", params = { story = "$frame/story", table = "$t/table", row = 0 }, error = "give table, row and col together" }
 
 [[step]]
-expect = { query = "story.marks", params = { story = 999999 }, error = "story.marks: no story" }
+expect = { query = "story.marks", params = { story = 999999 }, error = "no story" }
 
 [[step]]
 expect = { query = "story.marks", params = { story = "5" }, error = "unsigned integer" }
 
 [[step]]
-expect = { query = "story.marks", params = { story = "$frame/story", table = "$t/table", row = 9, col = 9 }, error = "story.marks: no such cell" }
+expect = { query = "story.marks", params = { story = "$frame/story", table = "$t/table", row = 9, col = 9 }, error = "no such cell" }
 
 [[step]]
-expect = { query = "story.marks", params = { story = "$frame/story", table = 987654, row = 0, col = 0 }, error = "story.marks: no such cell" }
+expect = { query = "story.marks", params = { story = "$frame/story", table = 987654, row = 0, col = 0 }, error = "no such cell" }
 
 [[step]]
 cmd = "edit.deselectAll"
 
 [[step]]
-expect = { query = "story.marks", params = {}, error = "story.marks: no story" }
+expect = { query = "story.marks", params = {}, error = "no story" }
 
 [[step]]
 expect = { query = "document.history", path = "/undo", same = "hist" }

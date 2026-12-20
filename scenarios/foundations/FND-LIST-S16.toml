@@ -25,7 +25,7 @@ expect = { query = "ui.inspect", path = "/listSelections/paragraphStyles", equal
 request = { method = "ui.dialog.open", params = { id = "paragraphStyleOptions", fields = { name = "Alder" } } }
 
 [[step]]
-dialog_set = { field = "name", value = "Alder Two" }
+dialog_set = { field = "rename", value = "Alder Two" }
 
 [[step]]
 dialog_confirm = true

@@ -59,7 +59,7 @@ text = "guides"
 [[step]]
 key = "ArrowDown"
 [[step]]
-expect = { query = "a11y", find = { role = "ListItem", name = "Guides & Pasteboard" }, path = "/focused", equals = true, note = "verify: Down moves focus to the list's first row" }
+expect = { query = "a11y", find = { role = "ListItem", name = "Guides & Pasteboard" }, path = "/selected", equals = true, note = "Down in the search field drives the page list; the field keeps the key focus (craft-libs preferences/page.rs show_body)" }
 # Escape clears typed text first, then cancels the dialog. The field has the typed text: back to it first.
 [[step]]
 focus_label = { name = "Search settings" }

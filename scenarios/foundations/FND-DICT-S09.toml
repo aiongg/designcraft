@@ -79,7 +79,6 @@ note = "omitted when both"
 
 [[step]]
 cmd = "file.close"
-params = { discard = true }
 
 [[step]]
 cmd = "app.preferences"

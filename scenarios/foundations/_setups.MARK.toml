@@ -99,6 +99,14 @@ params = { topic = "Alpha > Beta" }
 cmd = "text.select"
 params = { story = "$frame/story", anchor = 32, focus = 34 }
 
+# note.new inserts at the selection's end and keeps the selected text, so "sh" is deleted first.
+[[mark-all]]
+cmd = "text.delete"
+
+[[mark-all]]
+cmd = "text.select"
+params = { story = "$frame/story", anchor = 32, focus = 32 }
+
 [[mark-all]]
 cmd = "note.new"
 params = { author = "Tester" }

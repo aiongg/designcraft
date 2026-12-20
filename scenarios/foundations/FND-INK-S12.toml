@@ -25,7 +25,7 @@ expect = { query = "zip_entry", params = { path = "$out/ink-s12.idml", entry = "
 expect = { query = "zip_entry", params = { path = "$out/ink-s12.idml", entry = "Graphic.xml" }, path = "", not_contains = "NeutralDensity=\"0.5\"", note = "not the old fixed value" }
 
 [[step]]
-expect = { saved = "exp", path = "/warnings", not_contains = "without a swatch" }
+expect = { saved = "exp", path = "/warnings", exists = false, note = "file.exportIdml leaves out `warnings` when there are none" }
 
 [[step]]
 cmd = "file.close"

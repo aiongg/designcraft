@@ -18,7 +18,7 @@ dialog_set = { field = "horizontalUnits", value = "inches" }
 click_label = { role = "ListItem", name = "Grids" }
 # Each page shows its draft value after the round trip.
 [[step]]
-expect = { query = "a11y", find = { name = "Subdivisions:" }, path = "/value", equals = "5", note = "verify: the number field exposes its value as text" }
+expect = { query = "a11y", find = { role = "TextInput", name = "Subdivisions:" }, path = "/value", equals = "5", note = "the TextInput, not its caption label (labelled_text in preferences.rs)" }
 [[step]]
 click_label = { role = "ListItem", name = "Units & Increments" }
 [[step]]

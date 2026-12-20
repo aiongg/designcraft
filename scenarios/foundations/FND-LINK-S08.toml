@@ -9,6 +9,11 @@ setup = "lk-doc"
 cmd = "file.new"
 
 [[step]]
+fs = "copy"
+params = { from = "$out/art/b.png", to = "$out/proj/links/b.png" }
+note = "makes $out/proj (Save As refuses a missing folder) and the file the next place step links"
+
+[[step]]
 cmd = "file.saveAs"
 params = { path = "$out/proj/doc.designcraft" }
 

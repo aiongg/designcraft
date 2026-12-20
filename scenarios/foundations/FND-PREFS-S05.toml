@@ -51,7 +51,7 @@ note = "verify: the draft keys are bg.color, marginColor, columnColor, pasteboar
 
 # Nothing opened and no undo step: no document exists.
 [[step]]
-expect = { query = "document.inspect", path = "/pages", exists = false, note = "verify: with no document open document.inspect has no pages" }
+expect = { query = "document.inspect", error = "no document open", note = "with no document open document.inspect refuses" }
 [[step]]
 expect = { query = "prefs.documentDefaults", path = "/grid/subdivisions", equals = 5 }
 [[step]]

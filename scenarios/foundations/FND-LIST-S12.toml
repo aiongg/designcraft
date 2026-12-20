@@ -13,32 +13,32 @@ snapshot = { name = "h0", query = "document.history" }
 [[step]]
 cmd = "layer.delete"
 params = { ids = ["$doc0/layers/0/id", "$l2/id", "$l3/id"] }
-expect_error = "layer.delete: a document needs at least one layer"
+expect_error = "a document needs at least one layer"
 
 [[step]]
 cmd = "layer.delete"
 params = { ids = ["$l2/id", "$l2/id", "x"] }
-expect_error = "layer.delete: no such layer"
+expect_error = "no such layer"
 
 [[step]]
 cmd = "layer.delete"
 params = { ids = [999999] }
-expect_error = "layer.delete: no such layer"
+expect_error = "no such layer"
 
 [[step]]
 cmd = "layer.delete"
 params = { id = "$l2/id", ids = ["$l3/id"] }
-expect_error = "layer.delete: give id or ids"
+expect_error = "give id or ids"
 
 [[step]]
 cmd = "layer.delete"
 params = {}
-expect_error = "layer.delete: give id or ids"
+expect_error = "give id or ids"
 
 [[step]]
 cmd = "layer.delete"
 params = { ids = [] }
-expect_error = "layer.delete: give id or ids"
+expect_error = "give id or ids"
 
 [[step]]
 expect = { query = "document.inspect", path = "/layers", length = 3 }

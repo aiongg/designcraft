@@ -8,7 +8,11 @@ setup = "ink-preview"
 # focus_label gives the eye keyboard focus as Tab would (the Tab order itself is the framework's).
 
 [[step]]
-focus_label = { role = "ToggleButton", name = "Show plate: Cyan" }
+note = "the plate rows appear once the sheet is separated; the eye is a Button with a toggled state (AccessKit has no toggle-button role)"
+wait_until = { query = "a11y", find = { role = "Button", name = "Show plate: Cyan" }, path = "/name", equals = "Show plate: Cyan", frames = 120 }
+
+[[step]]
+focus_label = { role = "Button", name = "Show plate: Cyan" }
 
 [[step]]
 expect = { query = "a11y", find = { name = "Show plate: Cyan" }, path = "/focused", equals = true }

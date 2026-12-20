@@ -37,7 +37,7 @@ cmd = "edit.undo"
 expect = { query = "ink.list", same = "before", note = "one undo step undid both" }
 
 [[step]]
-expect = { query = "document.history", same = "hist0" }
+expect = { query = "document.history", path = "/undo", same = "hist0", note = "the undone step sits on the redo list" }
 
 [[step]]
 cmd = "ink.options"

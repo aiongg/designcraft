@@ -16,10 +16,10 @@ click_label = { name_contains = "[Black]" }
 mods = ["cmd"]
 
 [[step]]
-expect = { query = "a11y", find = { role = "Button", name_contains = "Delete" }, path = "/enabled", equals = false }
+expect = { query = "a11y", find = { role = "Button", name = "Delete 2 Swatches" }, path = "/enabled", equals = false }
 
 [[step]]
-expect = { query = "a11y", find = { role = "Button", name_contains = "Delete" }, path = "/description", contains = "Special swatches can't be deleted" }
+expect = { query = "a11y", find = { role = "Button", name = "Delete 2 Swatches" }, path = "/description", contains = "Special swatches can't be deleted" }
 
 [[step]]
 snapshot = { name = "h0", query = "document.history" }
@@ -27,7 +27,7 @@ snapshot = { name = "h0", query = "document.history" }
 [[step]]
 cmd = "swatch.delete"
 params = { names = ["[Black]", "Rose"] }
-expect_error = "swatch.delete: special swatches can't be deleted"
+expect_error = "special swatches can't be deleted"
 
 [[step]]
 expect = { query = "document.inspect", path = "/swatches", contains = "Rose" }
@@ -35,17 +35,17 @@ expect = { query = "document.inspect", path = "/swatches", contains = "Rose" }
 [[step]]
 cmd = "swatch.delete"
 params = { names = [] }
-expect_error = "swatch.delete: give name or names"
+expect_error = "give name or names"
 
 [[step]]
 cmd = "swatch.delete"
 params = { name = "Rose", names = ["Sage"] }
-expect_error = "swatch.delete: give name or names"
+expect_error = "give name or names"
 
 [[step]]
 cmd = "swatch.delete"
 params = { names = [1] }
-expect_error = "swatch.delete: names must be strings"
+expect_error = "names must be strings"
 
 [[step]]
 expect = { query = "document.history", path = "/undo", same = "h0" }

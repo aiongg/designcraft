@@ -166,4 +166,4 @@ dialog_confirm = true
 expect = { query = "ink.list", path = "/inks/4/neutralDensity", equals = "$l/inks/4/defaultNeutralDensity", note = "the typed 0.123 went back to the default" }
 
 [[step]]
-expect = { query = "document.history", path = "/undo", length = 2, note = "only the 0.12349 entry and its reset ran; the refused entries ran nothing" }
+expect = { query = "document.history", path = "/undo", length = 11, note = "the setup's 9 steps, then only the 0.12349 entry and its reset ran; the refused entries ran nothing" }

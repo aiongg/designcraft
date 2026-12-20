@@ -19,10 +19,10 @@ dialog_set = { field = "grid.subdivisions", value = 5 }
 [[step]]
 click_label = { role = "Button", name = "Reset Section" }
 [[step]]
-expect = { query = "announcements", contains = "Grids reset to defaults. Press OK to keep it." }
+expect = { query = "announcements", in_a_row = ["Grids reset to defaults", "Press OK to keep it."], note = "the runner splits a live region's text at \". \" (inprocess.rs note_announcements)" }
 # Only Grids' fields went back to the factory value in the draft.
 [[step]]
-expect = { query = "a11y", find = { name = "Subdivisions:" }, path = "/value", equals = "8" }
+expect = { query = "a11y", find = { role = "TextInput", name = "Subdivisions:" }, path = "/value", equals = "8" }
 [[step]]
 click_label = { role = "ListItem", name = "General" }
 [[step]]

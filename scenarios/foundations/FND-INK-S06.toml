@@ -68,7 +68,7 @@ cmd = "edit.undo"
 expect = { query = "ink.list", path = "/inks/4/print", equals = true }
 
 [[step]]
-expect = { query = "document.history", same = "hist0", note = "the change was one undo step" }
+expect = { query = "document.history", path = "/undo", same = "hist0", note = "the change was one undo step" }
 
 [[step]]
 cmd = "app.inkManager"
@@ -104,7 +104,7 @@ cmd = "app.inkManager"
 dialog_confirm = true
 
 [[step]]
-expect = { query = "document.history", same = "hist0", note = "OK with no change runs no command" }
+expect = { query = "document.history", path = "/undo", same = "hist0", note = "OK with no change runs no command" }
 
 # A document that never changed an ink saves with no inks.inks key; one that changed an ink saves it.
 [[step]]

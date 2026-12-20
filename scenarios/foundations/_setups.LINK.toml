@@ -6,6 +6,15 @@
 # Missing, moved and hostile files are made with `fs` steps (remove, move, copy, mkfifo, symlink) inside $out.
 
 [[lk-art]]
+fs = "mkdir"
+params = { path = "$out/art" }
+note = "exports refuse a missing folder (engine io::write_target), and S03/S12 remove or move $out/art"
+
+[[lk-art]]
+fs = "mkdir"
+params = { path = "$out/alt" }
+
+[[lk-art]]
 cmd = "color.settings"
 params = { enabled = true }
 
