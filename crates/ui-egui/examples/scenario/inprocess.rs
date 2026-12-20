@@ -231,9 +231,21 @@ impl InProcess {
     /// Whether `point` of node `id`, with these accessibility bounds, is drawn where a click there
     /// reaches it. A list reports a row scrolled out of view with its bounds cut to nothing at the
     /// view's edge; an egui widget keeps its whole rect, clipped by the widget around it.
+    ///
+    /// A node with no thickness along one axis (the Stroke panel's proxy lines) is a line, not a
+    /// cut-off row: it counts as shown when its whole segment lies inside the visible rect, away
+    /// from the edge where a cut row sits. A node under 1 px along both axes is nothing.
     fn shown(&self, id: egui::accesskit::NodeId, bounds: [f32; 4], point: egui::Pos2) -> bool {
-        let cut = bounds[2] - bounds[0] < 1.0 || bounds[3] - bounds[1] < 1.0;
-        !cut && self.visible_rect(id).is_none_or(|v| v.contains(point))
+        let (w, h) = (bounds[2] - bounds[0], bounds[3] - bounds[1]);
+        if w >= 1.0 && h >= 1.0 {
+            return self.visible_rect(id).is_none_or(|v| v.contains(point));
+        }
+        let is_line = (w >= 1.0 && h >= 0.0) || (h >= 1.0 && w >= 0.0);
+        if !is_line {
+            return false;
+        }
+        let segment = egui::Rect::from_min_max(egui::pos2(bounds[0], bounds[1]), egui::pos2(bounds[2], bounds[3]));
+        self.visible_rect(id).is_some_and(|v| v.shrink(0.5).contains_rect(segment))
     }
 
     /// The craft runtime keeps each announcement on one live status node for a short while
