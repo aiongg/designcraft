@@ -3,7 +3,7 @@ title = "Alt-drag a whole body row onto a header row copies it as a header row (
 features = ["TBL-041", "TBL-042"]
 observed_by = ["document", "ui"]
 setup = "p02-table"
-differs_live = "the real Alt key, pointer path and cursor"
+differs_live = "the real Alt key and pointer path; the cursor is the tool's answer from the pointer request, not egui's icon in the window"
 
 # Whole first body row selected by a click on its start edge (x = 72, the table's left edge).
 [[step]]
@@ -34,13 +34,15 @@ click = { x = 72, y = 147, space = "canvas" }
 expect = { query = "selection", path = "/cells/range", equals = { r0 = 2, c0 = 0, r1 = 2, c1 = 2 } }
 [[step]]
 pointer = { events = [ { kind = "down", x = 212, y = 147, space = "canvas" }, { kind = "drag", x = 212, y = 120, space = "canvas" }, { kind = "drag", x = 212, y = 87, space = "canvas" } ] }
+save = "noalt"
 [[step]]
-expect = { query = "cursor", path = "/icon", not_equals = "Copy", note = "no Alt yet" }
-note = "verify: the cursor observer reads egui's icon of the last frame during a pointer-driven drag"
+expect = { saved = "noalt", path = "/cursor", not_equals = "Copy", note = "no Alt yet" }
+note = "ui.pointer returns the tool's cursor at its last event, computed with that event's modifiers (the canvas asks the tool with egui's modifiers, which a pointer event's mods don't set)"
 [[step]]
 pointer = { events = [ { kind = "drag", x = 212, y = 87, space = "canvas", mods = { alt = true } } ] }
+save = "alt"
 [[step]]
-expect = { query = "cursor", path = "/icon", equals = "Copy" }
+expect = { saved = "alt", path = "/cursor", equals = "Copy", note = "Alt held over a header row: the copy cursor" }
 [[step]]
 pointer = { events = [ { kind = "up", x = 212, y = 87, space = "canvas", mods = { alt = true } } ] }
 [[step]]

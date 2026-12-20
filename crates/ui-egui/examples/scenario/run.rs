@@ -81,6 +81,7 @@ const ACTIONS: &[&str] = &[
     "drag",
     "pointer",
     "paste",
+    "clipboard_set",
     "dialog_open",
     "dialog_set",
     "dialog_confirm",
@@ -357,6 +358,7 @@ impl Runner<'_> {
                 Ok(json!({"path": path.to_string_lossy()}))
             }
             "pointer" => self.req("ui.pointer", arg.clone()),
+            "clipboard_set" => self.req("ui.clipboard.set", if arg.is_string() { json!({"text": arg}) } else { arg.clone() }),
             "paste" => self.req("ui.paste", if arg.is_string() { json!({"text": arg}) } else { arg.clone() }),
             "dialog_open" => self.req("ui.dialog.open", if arg.is_string() { json!({"id": arg}) } else { arg.clone() }),
             "dialog_set" => self.req("ui.dialog.set", arg.clone()),

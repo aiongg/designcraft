@@ -102,6 +102,9 @@ Actions:
   accessibility node that matches and wait out the tooltip delay; the `cursor` observer then
   reads the tooltip. `hover = [x, y]` (screen points) or `{ x, y, space = "canvas" }` hovers a point.
 - `paste = "text"`: what Cmd/Ctrl+V delivers.
+- `clipboard_set = "text"`: another application's copy (`ui.clipboard.set`). Edit › Paste and the
+  other Paste commands run afterwards read it, until a Copy or Cut replaces it. What a Copy or Cut
+  under control wrote is read with `expect = { query = "ui.clipboard.get", path = "/text", … }`.
 - `dialog_open = "id"`, `dialog_set = { field, value }`, `dialog_confirm = true`,
   `dialog_cancel = true`.
 - `caret = { row, col, at = "start" | "end" }`: the caret in a table cell (`story` and `table`

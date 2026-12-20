@@ -3,13 +3,30 @@ title = "A copy made in another app after copying rows makes Paste After refuse"
 features = ["TBL-043"]
 observed_by = ["document", "a11y"]
 setup = "p02-table"
-not_scriptable = "needs a foreign clipboard (ui.clipboard.set, designcraft#4657, not merged)"
+differs_live = "another application's copy is played through ui.clipboard.set, not made in a real application"
 
-# Not run. Steps for when ui.clipboard.set (designcraft#4657) exists:
-#   select rows 2..3, Edit > Copy, caret in row 5, Table > Paste After (works, 9 rows);
-#   ui.clipboard.set text "foreign text" as another app's copy; Table > Paste After again;
-#   expect the command refused with "copy whole rows or columns first", rows still 9,
-#   and engine.commands table.pasteAfter enabled = false.
+# Copy two whole rows and paste them: this works (9 rows).
+[[step]]
+select = { rows = [2, 3], cols = [0, 2] }
+[[step]]
+menu = "Edit › Copy"
+[[step]]
+caret = { story = "$t/story", table = "$t/table", row = 5, col = 0, at = "end" }
+[[step]]
+cmd = "table.pasteAfter"
+[[step]]
+expect = { query = "table.get", params = { story = "$t/story", table = "$t/table", cells = false }, path = "/rows", length = 9 }
+note = "the rows were pasted"
+# Another application copies some text.
+[[step]]
+clipboard_set = "foreign text"
+[[step]]
+caret = { story = "$t/story", table = "$t/table", row = 5, col = 0, at = "end" }
+[[step]]
+expect = { query = "engine.commands", contains = { id = "table.pasteAfter", enabled = false }, note = "the stale row copy is gone" }
 [[step]]
 cmd = "table.pasteAfter"
 expect_error = "copy whole rows or columns first"
+[[step]]
+expect = { query = "table.get", params = { story = "$t/story", table = "$t/table", cells = false }, path = "/rows", length = 9 }
+note = "nothing was pasted"
