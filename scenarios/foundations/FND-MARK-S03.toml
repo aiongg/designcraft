@@ -1,13 +1,13 @@
 # FND-MARK-S03 (spec steps 7, 8). The link source is "beta" (bytes 9..13). The first drag moves the
 # anchor text to the start of paragraph 2; the second press is at the start of the last line, which is
 # where the moved text now starts (the selection after text.release is the moved range). The second
-# drop is the end of paragraph 1. Status: scriptable, plus a person step: at this head the panel's
-# destination column prints the destination object as text (dest_text in panels/interactive.rs has no
-# anchor case), so there is no 'resolved' indicator a script could read. verify: the menu path.
+# drop is the end of paragraph 1. Status: scriptable. The panel's destination column reads "Text anchor
+# “Target” on page N" (or "Missing text anchor: its text was deleted" when broken), added by MARK head
+# 6ad7de1e5: the a11y checks fail on a binary without it.
 id = "FND-MARK-S03"
 title = "A hyperlink to an anchor stays resolved after the anchor's text is dragged twice"
 features = []
-observed_by = ["document", "ui"]
+observed_by = ["document", "ui", "a11y"]
 setup = "mark-xref"
 
 [[step]]
@@ -72,9 +72,13 @@ expect = { query = "story.get", params = { story = "$frame/story" }, path = "/te
 [[step]]
 menu = "Window \u203a Interactive \u203a Hyperlinks"
 
+# The destination column names the anchor (interactive.rs dest_text, MARK head 6ad7de1e5), and not as broken.
 [[step]]
-screenshot = "Hyperlinks panel after the second drag"
+expect = { query = "a11y", find = { name_contains = "Text anchor “Target”" }, path = "/name", exists = true }
 
 [[step]]
-person = "The Hyperlinks panel lists the link with its destination named; check it is not shown as broken."
+expect = { query = "a11y", find = { name_contains = "Missing text anchor" }, exists = false }
+
+[[step]]
+screenshot = "Hyperlinks panel after the second drag"
 

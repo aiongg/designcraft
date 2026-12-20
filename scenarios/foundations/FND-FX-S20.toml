@@ -26,7 +26,7 @@ expect = { query = "object.levels", params = { ids = ["$r/id"] }, path = "/level
 note = "one undo step for both levels"
 cmd = "edit.undo"
 [[step]]
-expect = { query = "document.history", path = "/undo", same = "h0" }
+expect = { query = "document.history", same = "h0" }
 [[step]]
 note = "level with levels is refused, and so is the top-level effects form beside levels"
 snapshot = { name = "h1", query = "document.history" }
@@ -39,7 +39,7 @@ cmd = "object.clearEffects"
 params = { ids = ["$r/id"], level = "fill", levels = ["fill"] }
 expect_error = "give level or levels, not both"
 [[step]]
-expect = { query = "document.history", path = "/undo", same = "h1" }
+expect = { query = "document.history", same = "h1" }
 [[step]]
 note = "the exported PNG shows the result"
 cmd = "object.opacity"

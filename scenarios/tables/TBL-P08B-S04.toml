@@ -7,7 +7,7 @@ setup = "p08b-loaded"
 [[step]]
 snapshot = { name = "before", query = "document.inspect" }
 [[step]]
-drag_cell = { from = { row = 0, col = 0, fx = 0.2, fy = 0.2 }, by = [140, 90] }
+drag_cell = { from = { story = "$t/story", table = "$t/table", row = 0, col = 0, fx = 0.2, fy = 0.2 }, by = [140, 90] }
 note = "verify: a real drag (ui.drag) from a cell point; the drag threshold is passed at 140 x 90 pt."
 # A new frame on the page; nothing went into the cell.
 [[step]]
@@ -16,7 +16,7 @@ note = "the text frame and the new picture frame"
 [[step]]
 expect = { query = "anchored.list", params = { story = "$t/story" }, length = 0 }
 [[step]]
-caret = { row = 0, col = 0, at = "end" }
+caret = { story = "$t/story", table = "$t/table", row = 0, col = 0, at = "end" }
 [[step]]
 cmd = "table.insert"
 params = { rows = 1, cols = 1 }

@@ -11,7 +11,7 @@ params = { story = "$t/story", table = "$t/table", row = 1, col = 0, text = "Hel
 snapshot = { name = "row_before", query = "table.goToRow", params = { story = "$t/story", table = "$t/table", row = 2 } }
 note = "verify: goToRow rows are 1-based and the runner can run it as a query (as TBL-P08A-S01); row 2 is the second row"
 [[step]]
-click_cell = { row = 1, col = 0 }
+click_cell = { story = "$t/story", table = "$t/table", row = 1, col = 0 }
 [[step]]
 expect = { query = "anchored.list", params = { story = "$t/story" }, length = 1 }
 [[step]]

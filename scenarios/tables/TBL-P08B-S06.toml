@@ -17,7 +17,7 @@ params = { ids = ["$rect/id"] }
 [[step]]
 cmd = "edit.copy"
 [[step]]
-caret = { row = 1, col = 0, at = "end" }
+caret = { story = "$t/story", table = "$t/table", row = 1, col = 0, at = "end" }
 [[step]]
 cmd = "edit.paste"
 # Select it as the Selection tool's click does.

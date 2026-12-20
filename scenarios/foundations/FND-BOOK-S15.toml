@@ -4,7 +4,7 @@ features = ["LNG-003"]
 observed_by = ["document"]
 setup = "book-docs"
 # PR #4635. Documents a and b each get a paragraph style "Chapter Body" and a swatch "Brand" with different values.
-# b's styles and swatches are read by opening b: verify the paths document.inspect gives them (/styles, /swatches).
+# b's style and swatch values are read from IDML exports of b (Styles.xml, Graphic.xml) before and after the sync.
 
 [[step]]
 cmd = "file.new"
@@ -31,8 +31,14 @@ params = { name = "Brand", color = "#0000ff" }
 [[step]]
 cmd = "file.saveAs"
 params = { path = "$out/bk-b.designcraft" }
+# document.inspect lists only style and swatch names, so values are read from an IDML export of b.
 [[step]]
-snapshot = { name = "b_before", query = "document.inspect" }
+cmd = "file.exportIdml"
+params = { path = "$out/bk-b-before.idml" }
+[[step]]
+snapshot = { name = "styles_before", query = "zip_entry", params = { path = "$out/bk-b-before.idml", entry = "Styles.xml" } }
+[[step]]
+snapshot = { name = "graphic_before", query = "zip_entry", params = { path = "$out/bk-b-before.idml", entry = "Graphic.xml" } }
 [[step]]
 cmd = "file.close"
 params = {}
@@ -62,9 +68,14 @@ expect = { saved = "synced", path = "/categories", not_contains = "swatches" }
 cmd = "file.open"
 params = { path = "$out/bk-b.designcraft" }
 [[step]]
-expect = { query = "document.inspect", path = "/styles", changed = "b_before" }
+cmd = "file.exportIdml"
+params = { path = "$out/bk-b-after.idml" }
 [[step]]
-expect = { query = "document.inspect", path = "/swatches", same = "b_before" }
+expect = { query = "zip_entry", params = { path = "$out/bk-b-after.idml", entry = "Styles.xml" }, changed = "styles_before" }
+[[step]]
+expect = { query = "zip_entry", params = { path = "$out/bk-b-after.idml", entry = "Styles.xml" }, contains = "PointSize=\"20\"" }
+[[step]]
+expect = { query = "zip_entry", params = { path = "$out/bk-b-after.idml", entry = "Graphic.xml" }, same = "graphic_before" }
 [[step]]
 cmd = "file.close"
 params = {}

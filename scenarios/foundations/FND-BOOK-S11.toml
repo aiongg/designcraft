@@ -16,8 +16,7 @@ note = "creates $out/fixtures"
 cmd = "book.select"
 params = { documents = [1] }
 [[step]]
-cmd = "book.list"
-save = "old"
+snapshot = { name = "old", query = "book.list" }
 [[step]]
 snapshot = { name = "oldfile", query = "file", params = { path = "$out/bk-guide.dcbook" } }
 [[step]]

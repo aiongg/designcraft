@@ -17,7 +17,7 @@ params = { ids = ["$rect/id"] }
 [[step]]
 cmd = "edit.copy"
 [[step]]
-caret = { row = 0, col = 1, at = "end" }
+caret = { story = "$t/story", table = "$t/table", row = 0, col = 1, at = "end" }
 [[step]]
 cmd = "edit.paste"
 [[step]]
@@ -27,7 +27,9 @@ cmd = "table.select"
 params = { story = "$t/story", table = "$t/table", rows = [0, 1], cols = [0, 1] }
 [[step]]
 menu = "Table › Convert Table to Text"
-note = "verify: the menu opens a dialog for the separators; if so add dialog_confirm = true after this step. The command alone is table.convertToText {table}."
+note = "the menu opens the separators dialog (dialogs.rs convertTableToText); OK runs table.convertToText with its defaults"
+[[step]]
+dialog_confirm = true
 [[step]]
 expect = { query = "anchored.list", params = { story = "$t/story" }, length = 1 }
 [[step]]

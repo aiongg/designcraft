@@ -13,7 +13,10 @@ params = { index = 0 }
 cmd = "book.select"
 params = { documents = [1, 2] }
 [[step]]
-click_label = { role = "Button", name = "Remove" }
+# The action row lies below the panel's visible bottom (a click misses it: runner limit); Space on the focused button acts.
+focus_label = { role = "Button", name = "Remove" }
+[[step]]
+key = "Space"
 [[step]]
 expect = { query = "book.list", path = "/documents", length = 1 }
 [[step]]

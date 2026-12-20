@@ -1,5 +1,5 @@
 id = "FND-PREFS-S02"
-title = "OK applies in one prefs.set and one undoable document step; Cancel and Escape change nothing; a bad value keeps the dialog open"
+title = "OK applies in one prefs.set and one undoable document step; Cancel and Escape change nothing; a Grids spacing that is not a measure is skipped"
 features = ["WSP-134"]
 observed_by = ["ui", "document"]
 setup = "prefs-doc"
@@ -84,18 +84,18 @@ expect = { query = "a11y", find = { role = "Button", name = "Cancel" }, path = "
 [[step]]
 dialog_cancel = true
 
-# An invalid value keeps the dialog open with the message in the footer and changes nothing.
+# With a document open, OK skips a Grids spacing that is not a measure and changes nothing (dialogs.rs
+# preferences_document; the unit test in dialogs/preferences.rs states it). The refusal that keeps the dialog open is
+# the no-document path, which FND-PREFS-S09 covers with Cursor Key.
 [[step]]
 cmd = "app.preferences"
 [[step]]
 dialog_set = { field = "grid.horizontal", value = "wide" }
 [[step]]
 dialog_confirm = true
-expect_error = "is not a measurement"
-note = "verify: a Grids spacing that is not a measurement is refused with a document open (dialogs.rs preferences_document); if the document path skips it, use the no-document Cursor Key as FND-PREFS-S09 does"
 [[step]]
-expect = { query = "a11y", find = { role = "Dialog" }, exists = true }
+expect = { query = "a11y", find = { role = "Dialog" }, exists = false }
 [[step]]
 expect = { query = "document.preferences", same = "doc0" }
 [[step]]
-screenshot = "the dialog stays open with the refusal in the footer"
+screenshot = "the dialog closed and the grid unchanged"

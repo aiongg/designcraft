@@ -1,11 +1,10 @@
-# FND-MARK-S04 (spec steps 7, 8). Partly scriptable: the object ids, the object count and the live
-# caption text (it tracks the image's alt text) are read; the explicit caption link itself
-# (AnchoredObject.caption_id) is not exposed by any query: anchored.list lists {story, index, pos,
-# position, size} and story.marks lists the object's item id, neither lists caption_id. Missing
-# control method: caption id in anchored.list and story.marks (kind object). The scenario would
-# otherwise assert that the image's caption_id still equals $cap/ids/0 after each drag.
-# verify: live captions still refresh for items anchored in a story (refresh_live uses Document::find),
-# the first drop (420,200) reaches the end of the last line, and the press at (74,200) is on the
+# FND-MARK-S04 (spec steps 7, 8). Observed through story.marks: an anchored object's point carries its item
+# `id`, and the image's point carries `caption` (the linked caption frame's id; MARK head 6ad7de1e5 adds it, so the
+# `caption` checks fail on a binary without it). `object.altText` and the other `ids` commands do not reach
+# anchored objects (designcraft#3965, outside FND-MARK), so the caption link is checked by its id after each
+# drag and, for live tracking, by the caption text changing after `anchored.resize` of the image: the template
+# is "Photo: {ppi}" (the dimensions variable reads the picture's pixels, which a resize does not change).
+# verify: the first drop (420,200) reaches the end of the last line, and the press at (74,200) is on the
 # caption marker that starts the last paragraph.
 id = "FND-MARK-S04"
 title = "Dragging the image's text, then the caption's text, keeps both anchored objects and their ids"
@@ -47,11 +46,7 @@ expect = { query = "story.marks", params = { story = "$frame/story" }, path = "/
 expect = { query = "anchored.list", length = 2 }
 
 [[step]]
-cmd = "object.altText"
-params = { text = "Second alt", ids = ["$img/id"] }
-
-[[step]]
-expect = { query = "story.get", params = { frame = "$cap/ids/0" }, path = "/text", equals = "Photo: Second alt" }
+expect = { query = "story.marks", params = { story = "$frame/story" }, path = "/points/1/caption", equals = "$cap/ids/0" }
 
 [[step]]
 cmd = "text.select"
@@ -75,9 +70,27 @@ expect = { query = "story.marks", params = { story = "$frame/story" }, path = "/
 expect = { query = "anchored.list", length = 2 }
 
 [[step]]
-cmd = "object.altText"
-params = { text = "Third alt", ids = ["$img/id"] }
+expect = { query = "story.marks", params = { story = "$frame/story" }, path = "/points/1/caption", equals = "$cap/ids/0" }
+
+# The live caption tracks the image: resizing the image changes its text.
+[[step]]
+snapshot = { name = "cap_before", query = "story.get", params = { frame = "$cap/ids/0" } }
 
 [[step]]
-expect = { query = "story.get", params = { frame = "$cap/ids/0" }, path = "/text", equals = "Photo: Third alt" }
+expect = { query = "anchored.list", save = "al", length = 2 }
 
+[[step]]
+expect = { query = "story.marks", params = { story = "$frame/story" }, save = "mk", path = "/points/1/kind", equals = "object" }
+
+[[step]]
+cmd = "anchored.resize"
+params = { story = "$frame/story", index = "$mk/points/1/index", from = [0, 0, "$al/1/size/0", "$al/1/size/1"], to = [0, 0, 20, 20] }
+
+[[step]]
+expect = { query = "story.get", params = { frame = "$cap/ids/0" }, path = "/text", changed = "cap_before" }
+
+[[step]]
+expect = { query = "story.marks", params = { story = "$frame/story" }, path = "/points/1/caption", equals = "$cap/ids/0" }
+
+[[step]]
+expect = { query = "story.marks", params = { story = "$frame/story" }, path = "/points/1/id", equals = "$img/id" }

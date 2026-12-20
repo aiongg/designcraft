@@ -52,12 +52,14 @@ params = { path = "$out/bk-outside.dcbook", text = '''{"documents": ["bk-a.desig
 cmd = "book.open"
 params = { path = "$out/bk-outside.dcbook", discard = true }
 [[step]]
-expect = { query = "book.list", path = "/documents/1/status", equals = "notAllowed", note = "verify: the status name for a path the roots refuse" }
-[[step]]
-expect = { query = "a11y", find = { role = "ListItem", name_contains = "hostname:" }, path = "/name", contains = "Not allowed" }
+expect = { query = "book.list", path = "/documents/1/status", equals = "refused", note = "book.rs documents the status words available|missing|refused|unreadable; the panel shows refused as Not allowed" }
 [[step]]
 expect = { query = "book.list", path = "/blockedBy", equals = 1 }
 [[step]]
 cmd = "book.paginate"
 expect_error = "hostname"
 note = "verify: the refusal names the member"
+# Last: the panel lists with the person's own, unconfined request, so at this head the row of a path outside the roots
+# reads "Can't read" (the engine status for the agent is refused); kept as the spec's expectation (class b, see report).
+[[step]]
+expect = { query = "a11y", find = { role = "ListItem", name_contains = "hostname:" }, path = "/name", contains = "Not allowed" }

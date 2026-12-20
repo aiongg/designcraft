@@ -27,8 +27,7 @@ screenshot = "the Stroke row with its fx badge; the shadow follows the stroke ri
 snapshot = { name = "h1", query = "document.history" }
 [[step]]
 note = "double-click the row: the dialog opens on the Drop Shadow page of the Stroke level"
-click_label = { role = "ListItem", name_contains = "Stroke:" }
-count = 2
+click_label = { role = "ListItem", name_contains = "Stroke:", count = 2 }
 [[step]]
 expect = { query = "ui.inspect", path = "/dialog/id", equals = "effects" }
 [[step]]

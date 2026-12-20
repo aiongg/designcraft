@@ -71,21 +71,21 @@ params = { documents = [] }
 [[step]]
 focus_label = { role = "ListItem", name_contains = "bk-a:" }
 [[step]]
-expect = { query = "announcements" }
+snapshot = { name = "ann0", query = "announcements", note = "reading the live region clears what the earlier steps queued" }
 [[step]]
 key = "Space"
 [[step]]
 expect = { query = "book.list", path = "/selection", equals = [0] }
 [[step]]
 expect = { query = "announcements", contains = "1 of 3 documents selected" }
+# The list's arrow keys move the selection with the focus, so the focus goes to c with a screen reader's Focus action
+# (it selects nothing); Ctrl+Space then toggles that row and keeps a.
 [[step]]
-key = "ArrowDown"
-[[step]]
-key = "ArrowDown"
+focus_label = { role = "ListItem", name_contains = "bk-c:" }
 [[step]]
 key = "Ctrl+Space"
 [[step]]
-expect = { query = "book.list", path = "/selection", contains = 0, note = "verify: arrow keys move only the lead; Ctrl+Space toggles the row under it, keeping a" }
+expect = { query = "book.list", path = "/selection", contains = 0 }
 [[step]]
 expect = { query = "book.list", path = "/selection", length = 2 }
 # The selection is never written to the book file.

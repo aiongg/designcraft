@@ -40,7 +40,7 @@ expect = { query = "object.levels", path = "/levels/0/mixed/opacity", equals = f
 cmd = "window.panel"
 params = { panel = "effects" }
 [[step]]
-expect = { query = "a11y", find = { role = "ListItem", name_contains = "Fill:" }, path = "/name", contains = "Fill: Mixed" }
+expect = { query = "a11y", find = { role = "ListItem", name_contains = "Fill:" }, path = "/name", equals = "Fill: Mixed" }
 [[step]]
 click_label = { role = "ListItem", name_contains = "Fill:" }
 [[step]]

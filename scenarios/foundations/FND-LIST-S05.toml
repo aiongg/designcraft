@@ -1,12 +1,10 @@
-# FND-LIST-S05 (WSP-077). In the Paragraph Styles panel, Delete is the row menu's 'Delete Paragraph
-# Style...' (the panel's footer has no delete button); with two rows selected it is disabled and its
-# a11y description is the reason. In Object Styles the row menu's Duplicate Style and Delete Style are
-# disabled the same way. The panel menu's Delete command (the spec's 'panel menu') is not separate here.
-# Status: fully scriptable. verify: MenuItem roles and names, that the description holds the reason
-# text, that Escape closes the menu, and that `ui.set panel` accepts objectStyles (the control doc
-# lists only some panel names).
+# FND-LIST-S05 (WSP-077). Decision of the Wave 1 lead (DS-31.17): FND-STYLE enables deleting several styles, as
+# the FND-LIST spec says, so with two styles selected the row menu's Delete is enabled and deletes both in one
+# undo step. In the Paragraph Styles panel Delete is the row menu's 'Delete Paragraph Style...' (the footer has no
+# delete button); it opens the delete dialog. In Object Styles the row menu's Duplicate Style and Delete Style are
+# enabled the same way for several selected styles.
 id = "FND-LIST-S05"
-title = "Delete Style is disabled with a reason while several styles are selected"
+title = "Delete Style is enabled while several styles are selected and deletes them all in one undo step"
 features = ["WSP-077"]
 observed_by = ["ui", "a11y"]
 setup = "list-styles"
@@ -26,13 +24,35 @@ click_label = "Birch"
 button = "right"
 
 [[step]]
-expect = { query = "a11y", find = { role = "MenuItem", name_contains = "Delete Paragraph Style" }, path = "/enabled", equals = false }
+expect = { query = "a11y", find = { role = "MenuItem", name_contains = "Delete Paragraph Style" }, path = "/enabled", equals = true }
 
 [[step]]
-expect = { query = "a11y", find = { role = "MenuItem", name_contains = "Delete Paragraph Style" }, path = "/description", contains = "Select one style to delete it" }
+click_label = { role = "MenuItem", name_contains = "Delete Paragraph Style" }
 
 [[step]]
-key = "Escape"
+dialog_confirm = true
+
+[[step]]
+expect = { query = "document.inspect", path = "/paragraphStyles", not_contains = "Alder" }
+
+[[step]]
+expect = { query = "document.inspect", path = "/paragraphStyles", not_contains = "Birch" }
+
+[[step]]
+expect = { query = "document.inspect", path = "/paragraphStyles", contains = "Cedar" }
+
+# One undo brings both back.
+[[step]]
+menu = "Edit › Undo"
+
+[[step]]
+expect = { query = "document.inspect", path = "/paragraphStyles", contains = "Alder" }
+
+[[step]]
+expect = { query = "document.inspect", path = "/paragraphStyles", contains = "Birch" }
+
+[[step]]
+screenshot = "after the undo"
 
 [[step]]
 click_label = "Cedar"
@@ -70,13 +90,10 @@ click_label = "Slab"
 button = "right"
 
 [[step]]
-expect = { query = "a11y", find = { role = "MenuItem", name_contains = "Duplicate Style" }, path = "/enabled", equals = false }
+expect = { query = "a11y", find = { role = "MenuItem", name_contains = "Duplicate Style" }, path = "/enabled", equals = true }
 
 [[step]]
-expect = { query = "a11y", find = { role = "MenuItem", name_contains = "Delete Style" }, path = "/enabled", equals = false }
-
-[[step]]
-expect = { query = "a11y", find = { role = "MenuItem", name_contains = "Delete Style" }, path = "/description", contains = "Select one style to delete it" }
+expect = { query = "a11y", find = { role = "MenuItem", name_contains = "Delete Style" }, path = "/enabled", equals = true }
 
 [[step]]
 key = "Escape"

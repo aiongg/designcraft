@@ -54,8 +54,11 @@ expect_error = "exists"
 [[step]]
 expect = { query = "book.list", path = "/documents", length = 3 }
 # Converting a source that is open fails.
+# file.open of an IDML gives a document with no path, so the guard (a document whose own file is the source) needs a document saved as the source.
 [[step]]
-cmd = "file.open"
+cmd = "file.new"
+[[step]]
+cmd = "file.saveAs"
 params = { path = "$out/bk-x.idml" }
 [[step]]
 cmd = "book.add"
@@ -69,8 +72,7 @@ params = {}
 [[step]]
 cmd = "file.new"
 [[step]]
-cmd = "document.inspect"
-save = "active"
+snapshot = { name = "active", query = "document.inspect" }
 [[step]]
 cmd = "book.add"
 params = { path = "$out/bk-x.idml", convertTo = "$out/bk-x.designcraft", overwrite = true }

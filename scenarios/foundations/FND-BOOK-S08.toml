@@ -59,8 +59,12 @@ expect_error = "is missing or can't be read; replace or remove it before synchro
 cmd = "book.styleSource"
 params = { index = 0 }
 [[step]]
+fs = "write"
+params = { path = "$out/bk-deleted.dcbook", text = '''{"documents": ["bk-a.designcraft", "bk-b.designcraft", "bk-c.designcraft"], "styleSource": 0}''' }
+note = "a manifest whose members all exist now, so the refusal after the delete names bk-c, not bk-gone"
+[[step]]
 cmd = "book.open"
-params = { path = "$out/bk-missing.dcbook", discard = true }
+params = { path = "$out/bk-deleted.dcbook", discard = true }
 [[step]]
 fs = "remove"
 params = { path = "$out/bk-c.designcraft" }
@@ -75,4 +79,4 @@ cmd = "book.paginate"
 expect_error = "bk-c"
 note = "verify: the refusal names the deleted member by its file stem"
 [[step]]
-expect = { query = "file", params = { path = "$out/bk-missing.dcbook" }, path = "/exists", equals = true, note = "the manifest itself is untouched" }
+expect = { query = "file", params = { path = "$out/bk-deleted.dcbook" }, path = "/exists", equals = true, note = "the manifest itself is untouched" }

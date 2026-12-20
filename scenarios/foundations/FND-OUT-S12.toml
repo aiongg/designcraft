@@ -18,11 +18,11 @@ dialog_confirm = true
 expect_error = "SecZ:1"
 note = "verify: the confirm returns the engine's refusal and keeps the dialog open"
 [[step]]
-expect = { query = "ui.inspect", path = "/dialog/id", equals = "print" }
+expect = { query = "document.inspect", path = "/dialog/id", equals = "print" }
 [[step]]
-expect = { query = "ui.inspect", path = "/dialog/fields/status", contains = "SecZ:1" }
+expect = { query = "document.inspect", path = "/dialog/fields/status", contains = "SecZ:1" }
 [[step]]
-wait_until = { query = "announcements", contains = "SecZ:1", frames = 30 }
+expect = { query = "announcements", contains = "SecZ:1" }
 note = "verify: the refusal is announced in a polite live region"
 [[step]]
 dialog_cancel = true

@@ -126,7 +126,7 @@ params = { story = "$frame/story", anchor = 0, focus = 0 }
 
 
 # mark-caption: story "Fig" IMG " one" / CAP "Second": a 4x4 generated PNG anchored inline after
-# "Fig" (bytes 3..6) and its live caption (text frame, "Photo: First") anchored at the start of
+# "Fig" (bytes 3..6) and its live caption (text frame, "Photo: <ppi>") anchored at the start of
 # paragraph 2 (bytes 11..14), linked with anchored.linkCaption. Saved: $frame, $img (id), $cap (ids).
 # verify: object.caption works on an item that is anchored afterwards and the live caption still
 # reads its source from inside the story.
@@ -152,7 +152,7 @@ params = { text = "First", ids = ["$img/id"] }
 
 [[mark-caption]]
 cmd = "object.caption"
-params = { ids = ["$img/id"], text = "Photo: {altText}", live = true, position = "below" }
+params = { ids = ["$img/id"], text = "Photo: {ppi}", live = true, position = "below" }
 save = "cap"
 
 [[mark-caption]]

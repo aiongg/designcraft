@@ -71,8 +71,18 @@ expect = { query = "document.inspect", path = "/layers", length = 3 }
 [[step]]
 click_label = { role = "TreeItem", name = "L1" }
 
+# The single row's menu offers the merge for a row that is not the active layer. A right-click picks the row it
+# lands on and makes it active, so L2 is picked with a click and L1 made active by command; the right-click on the
+# already picked L2 then leaves both as they are.
 [[step]]
-click_label = { role = "TreeItem", name = "L1" }
+click_label = { role = "TreeItem", name = "L2" }
+
+[[step]]
+cmd = "layer.activate"
+params = { id = "$doc0/layers/0/id" }
+
+[[step]]
+click_label = { role = "TreeItem", name = "L2" }
 button = "right"
 
 [[step]]

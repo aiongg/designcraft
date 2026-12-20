@@ -5,11 +5,11 @@ observed_by = ["document", "person"]
 setup = "p08b-loaded"
 
 [[step]]
-click_cell = { row = 0, col = 1 }
+click_cell = { story = "$t/story", table = "$t/table", row = 0, col = 1 }
 note = "verify: the click goes through the place tool (place.drop with story, table, row, col); if the tool ignores a canvas click here, set real = true."
 # The cell is a graphic cell: the engine refuses a nested table there.
 [[step]]
-caret = { row = 0, col = 1, at = "end" }
+caret = { story = "$t/story", table = "$t/table", row = 0, col = 1, at = "end" }
 [[step]]
 cmd = "table.insert"
 params = { rows = 1, cols = 1 }
@@ -24,7 +24,7 @@ screenshot = "the image fitted inside the cell's insets"
 [[step]]
 menu = "Edit › Undo"
 [[step]]
-caret = { row = 0, col = 1, at = "end" }
+caret = { story = "$t/story", table = "$t/table", row = 0, col = 1, at = "end" }
 [[step]]
 cmd = "table.insert"
 params = { rows = 1, cols = 1 }

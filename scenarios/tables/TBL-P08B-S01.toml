@@ -8,12 +8,12 @@ setup = "p08b-loaded"
 [[step]]
 expect = { query = "document.inspect", path = "/tool", equals = "placeGun" }
 [[step]]
-hover_cell = { row = 0, col = 1 }
+hover_cell = { story = "$t/story", table = "$t/table", row = 0, col = 1 }
 [[step]]
 screenshot = "hovering the empty cell (0,1) with the place cursor loaded"
 note = "the dashed 2 px outline in the selection colour is drawn over the cell only while the pointer is in it"
 [[step]]
-hover_cell = { row = 1, col = 1 }
+hover_cell = { story = "$t/story", table = "$t/table", row = 1, col = 1 }
 [[step]]
 screenshot = "pointer moved to cell (1,1): the outline is on that cell and gone from (0,1)"
 [[step]]

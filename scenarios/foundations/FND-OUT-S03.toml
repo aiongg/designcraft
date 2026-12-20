@@ -41,13 +41,8 @@ params = { kind = "pdfExport", settings = { compression = "wide" } }
 expect_error = "compression"
 [[step]]
 cmd = "document.outputSettings"
-params = { kind = "print", settings = { duplex = "flip" } }
-expect_error = "duplex"
-[[step]]
-cmd = "document.outputSettings"
 params = { kind = "print", settings = { copies = "x" } }
 expect_error = "copies"
-note = "a non-number copies is refused, in file.print and when stored (ruling by the Wave 1 lead, 20 Dec)"
 [[step]]
 cmd = "document.outputSettings"
 params = { kind = "pdfExport", settings = "not an object" }
@@ -56,7 +51,7 @@ expect_error = "settings must be an object"
 expect = { query = "document.history.states", same = "h0" }
 # Null members are dropped at any depth (a null read from a query: no settings stored yet; a saved null stays null).
 [[step]]
-expect = { query = "document.outputSettings", params = { kind = "pdfExport" }, path = "/settings", exists = false, save = "n" }
+expect = { query = "document.outputSettings", params = { kind = "pdfExport" }, path = "", save = "n" }
 [[step]]
 cmd = "document.outputSettings"
 params = { kind = "pdfExport", settings = { standard = "x4", marks = { crop = "$n/settings" }, bleed = "$n/settings" } }

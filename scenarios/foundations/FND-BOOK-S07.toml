@@ -16,6 +16,10 @@ params = { path = "$out/bk-a.designcraft" }
 [[step]]
 cmd = "layout.section"
 params = { page = 1, startNumber = 1, style = "lowerRoman" }
+# A fifth page: b then starts at page 6, whatever the numbering model (the roman start alone leaves a's page count at 4).
+[[step]]
+cmd = "layout.pages.insert"
+params = { count = 1 }
 [[step]]
 cmd = "file.save"
 [[step]]
@@ -25,19 +29,23 @@ params = {}
 [[step]]
 expect = { query = "book.list", path = "/documents/0/firstName", equals = "i" }
 [[step]]
-expect = { query = "book.list", path = "/documents/0/lastName", equals = "iv" }
+expect = { query = "book.list", path = "/documents/0/lastName", equals = "v" }
 [[step]]
-expect = { query = "a11y", find = { role = "ListItem", name_contains = "bk-a:" }, path = "/name", contains = "i–iv" }
+expect = { query = "a11y", find = { role = "ListItem", name_contains = "bk-a:" }, path = "/name", contains = "i–v" }
 # The rows after it need an update; the expected first page continues from a's page count.
 [[step]]
 expect = { query = "book.list", path = "/documents/1/numberingCurrent", equals = false }
 [[step]]
-expect = { query = "book.list", path = "/documents/1/expectedFirstPage", equals = 5 }
+expect = { query = "book.list", path = "/documents/1/expectedFirstPage", equals = 6 }
 [[step]]
 expect = { query = "a11y", find = { role = "ListItem", name_contains = "bk-b:" }, path = "/name", contains = "Needs numbering update" }
 # Update Numbering clears it.
 [[step]]
-click_label = { role = "Button", name = "Update Numbering" }
+# The button row lies below the panel's visible bottom, where a click misses it (runner limit: no scroll into view); a focused button
+# acts on Space, as a screen reader's Focus then activation does.
+focus_label = { role = "Button", name = "Update Numbering" }
+[[step]]
+key = "Space"
 [[step]]
 expect = { query = "book.list", path = "/numberingNeedsUpdate", equals = false }
 [[step]]
