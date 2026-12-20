@@ -62,7 +62,7 @@ note = "verify: params of layout.pages.applyParent (pages as a range text, paren
 [[step]]
 cmd = "layout.pages.applyParent"
 params = { pages = "2,,3", parent = "A-Parent" }
-expect_error = "empty"
-note = "verify: the refusal names an empty part"
+expect_error = "bad page range"
+note = "the refusal names the bad range: invalid parameters for `layout.pages.applyParent`: bad page range `2,,3`"
 [[step]]
 person = "Not scripted: a 20,000-page document with 5,000 overlapping ranges (finishes with exactly the page count) and a prefix containing a dash: covered by the doc crate's hostile-input sweep."
