@@ -1,0 +1,77 @@
+id = "TBL-P13-S12b"
+title = "Refused text in Row Height and Top Inset restores the shown value in a document whose unit is picas"
+features = ["TBL-147"]
+observed_by = ["ui", "document"]
+setup = "p13-table-picas"
+
+# TBL-P13-S12 runs in points; this runs the refused-text revert in the units a new document has.
+
+# The document starts in picas, as a new document does: the fields spell lengths as 2p0, not 24.
+[[step]]
+expect = { query = "document.preferences", params = {}, path = "/horizontalUnits", equals = "picas" }
+[[step]]
+expect = { query = "document.preferences", params = {}, path = "/verticalUnits", equals = "picas" }
+
+# Row Height: 24 pt shows as 2p0 (format_measure: 2 picas, 0 points).
+[[step]]
+cmd = "table.setRowHeight"
+params = { story = "$t/story", table = "$t/table", rows = [0, 0], height = 24, mode = "atLeast" }
+[[step]]
+cmd = "table.select"
+params = { story = "$t/story", table = "$t/table", rows = [0, 0], cols = [0, 0] }
+[[step]]
+expect = { query = "a11y", find = { name = "Row Height" }, path = "/value", equals = "2p0" }
+note = "the field shows the height in picas"
+[[step]]
+snapshot = { name = "history0", query = "document.history" }
+[[step]]
+click_label = { name = "Row Height" }
+[[step]]
+key = "Cmd+A"
+[[step]]
+text = "abc"
+[[step]]
+key = "Enter"
+[[step]]
+expect = { query = "document.history", path = "/undo", same = "history0" }
+note = "text runs no command"
+[[step]]
+expect = { query = "table.get", params = { story = "$t/story", table = "$t/table", cells = false }, path = "/rows/0/height", equals = 24 }
+note = "the row keeps its height"
+[[step]]
+expect = { query = "a11y", find = { name = "Row Height" }, path = "/value", not_contains = "abc" }
+note = "the refused text is not left in the field"
+[[step]]
+expect = { query = "a11y", find = { name = "Row Height" }, path = "/value", equals = "2p0" }
+note = "the field shows the real height again, in picas"
+
+# Top Inset: 18 pt shows as 1p6 (1 pica, 6 points).
+[[step]]
+cmd = "table.setCell"
+params = { story = "$t/story", table = "$t/table", row = 0, col = 0, insets = [18, 4, 4, 4] }
+note = "top, left, bottom, right"
+[[step]]
+expect = { query = "a11y", find = { name = "Top Inset" }, path = "/value", equals = "1p6" }
+note = "the field shows the inset in picas"
+[[step]]
+snapshot = { name = "history1", query = "document.history" }
+[[step]]
+click_label = { name = "Top Inset" }
+[[step]]
+key = "Cmd+A"
+[[step]]
+text = "abc"
+[[step]]
+key = "Enter"
+[[step]]
+expect = { query = "document.history", path = "/undo", same = "history1" }
+note = "text runs no command"
+[[step]]
+expect = { query = "table.getCellOptions", params = { story = "$t/story", table = "$t/table", rows = [0, 0], cols = [0, 0] }, path = "/insets", equals = [18, 4, 4, 4] }
+note = "the insets keep their values"
+[[step]]
+expect = { query = "a11y", find = { name = "Top Inset" }, path = "/value", not_contains = "abc" }
+note = "the refused text is not left in the field"
+[[step]]
+expect = { query = "a11y", find = { name = "Top Inset" }, path = "/value", equals = "1p6" }
+note = "the field shows the real inset again, in picas"
