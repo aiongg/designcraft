@@ -8,6 +8,20 @@ setup = "table-5x3"
 caret = { row = 1, col = 0, at = "end" }
 [[step]]
 menu = "Window › Type & Tables › Table"
+# The Table panel shares the right dock; with the other panels open its lower half is clipped, and
+# a click on a clipped button misses. Closing the others gives it the whole column.
+[[step]]
+cmd = "window.panel.close"
+params = { panel = "layers" }
+[[step]]
+cmd = "window.panel.close"
+params = { panel = "properties" }
+[[step]]
+cmd = "window.panel.close"
+params = { panel = "pages" }
+[[step]]
+cmd = "window.panel.close"
+params = { panel = "links" }
 [[step]]
 expect = { query = "a11y", find = { name_contains = "Repeat Footer Rows" }, exists = true }
 [[step]]

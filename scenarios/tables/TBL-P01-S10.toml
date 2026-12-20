@@ -26,10 +26,7 @@ expect = { query = "table.get", params = { story = "$t/story", table = "$t/table
 # Type the caption.
 [[step]]
 cmd = "text.select"
-params = { story = "$t/story", anchor = 0, focus = 0 }
-[[step]]
-cmd = "text.move"
-params = { dir = "storyEnd" }
+params = { story = "$t/story", anchor = 2, focus = 2 }
 [[step]]
 text = "Table caption"
 [[step]]
