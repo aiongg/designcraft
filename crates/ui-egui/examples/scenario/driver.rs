@@ -24,6 +24,9 @@ pub trait Driver {
     fn cursor(&mut self) -> Result<Value, String>;
     /// The texts the app put on the clipboard, oldest first.
     fn clipboard_out(&mut self) -> Result<Vec<String>, String>;
+    /// Gives keyboard focus to the accessibility node with this role, name and bounds (the first
+    /// that matches), as a screen reader's Focus action does.
+    fn focus_node(&mut self, role: &str, name: &str, bounds: [f32; 4]) -> Result<(), String>;
     /// The whole window as PNG.
     fn screenshot(&mut self, path: &Path) -> Result<(), String>;
     /// Lets `seconds` of app time pass with no input (a hover's tooltip delay).
@@ -81,6 +84,10 @@ impl Driver for Live {
 
     fn clipboard_out(&mut self) -> Result<Vec<String>, String> {
         Err(live_gap("clipboard log"))
+    }
+
+    fn focus_node(&mut self, _role: &str, _name: &str, _bounds: [f32; 4]) -> Result<(), String> {
+        Err(live_gap("focus action"))
     }
 
     fn screenshot(&mut self, path: &Path) -> Result<(), String> {

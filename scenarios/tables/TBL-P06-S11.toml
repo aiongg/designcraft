@@ -3,6 +3,7 @@ title = "Preferences: the Paste radios switch with the keyboard, and a refused p
 features = ["TBL-007", "TBL-009"]
 observed_by = ["a11y"]
 setup = "p06-3x3"
+differs_later = "arrow keys will select radios once craft-libs adds arrow selection to RadioGroup (issue to come)"
 differs_live = "checks the live-region text and radio state in-process; a screen reader is not exercised, and 'one Tab stop' is not asserted"
 
 # Part 2 (runs first so a failing part 1 does not hide it): the Paste radios in Preferences > Clipboard Handling.
@@ -18,7 +19,7 @@ expect = { query = "a11y", find = { role = "RadioButton", name_contains = "Text 
 click_label = "Text Only"
 [[step]]
 expect = { query = "a11y", find = { role = "RadioButton", name_contains = "Text Only" }, path = "/checked", equals = true }
-# Arrow keys move the choice (the radios are one group with arrow keys).
+# Arrow keys move focus within the radio group; Space selects the focused radio.
 # A click does not move keyboard focus here: it stays on OK. Two Shift+Tab reach the radio group
 # (OK, Cancel, then the Paste radios as one stop).
 [[step]]
@@ -28,11 +29,16 @@ repeat = 2
 expect = { query = "a11y", find = { focused = true }, path = "/name", equals = "Text Only" }
 [[step]]
 key = "ArrowUp"
-note = "the focused radio is Text Only; ArrowUp should select Text and Formatting"
+note = "the focused radio is Text Only; ArrowUp moves focus to Text and Formatting"
+[[step]]
+key = "Space"
+note = "craft-libs' RadioGroup selects with Space or Enter, not arrows"
 [[step]]
 expect = { query = "a11y", find = { role = "RadioButton", name_contains = "Text and Formatting" }, path = "/checked", equals = true }
 [[step]]
 key = "ArrowDown"
+[[step]]
+key = "Space"
 [[step]]
 expect = { query = "a11y", find = { role = "RadioButton", name_contains = "Text Only" }, path = "/checked", equals = true }
 [[step]]

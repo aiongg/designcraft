@@ -41,6 +41,9 @@ expect = { query = "selection", path = "/cells/range", equals = { r0 = 1, c0 = 0
 Optional fields:
 - `not_scriptable = "reason"`: the scenario isn't run; the report lists it with the reason. Use
   it when the app lacks an observer the step needs, and name that observer.
+- `differs_later = "reason"`: the scenario is written for today's behaviour and the app is
+  expected to change it (a library adding a feature). The report marks its line and lists it in
+  "Expected to change later".
 - `differs_live = "reason"`: the result could differ between the in-process host and a live
   window (real clipboard, real key or IME path, OS windows, a screen reader). The report lists
   these.
@@ -92,6 +95,9 @@ Actions:
   space = "canvas" }` and `drag = { …, space = "canvas" }` take canvas coordinates (the document
   points `ui.pointer` and `table.goToRow` use) and turn them into screen points through the view,
   so real pointer input lands on the same spot of the page whatever the window layout.
+- `focus_label = "name"` or `{ role, name }`: give keyboard focus to the first accessibility node
+  that matches, as a screen reader's Focus action does (in-process only; a live window reports
+  not scriptable). Use it where a click would also select or act.
 - `hover_label = "name"` or `{ role, name }`: move the real pointer to the middle of the first
   accessibility node that matches and wait out the tooltip delay; the `cursor` observer then
   reads the tooltip. `hover = [x, y]` (screen points) or `{ x, y, space = "canvas" }` hovers a point.
@@ -136,7 +142,8 @@ Any action step may also carry:
 - Any other name is an engine query run with `params` (`table.get`, `story.get`, `links.list`).
   A name that is a command, not a registered query (`table.goToRow`, used for `rowBounds`), works
   the same way: the runner runs it through `engine.execute`, so it has its effect (a `snapshot`
-  runs it too).
+  runs it too). A `document.*` name the control protocol doesn't know (`document.history`) is
+  run as an engine command in the same way.
 - `saved = "name"` instead of `query`: checks the result kept earlier by a step's `save`
   (`path` and the checks as usual), without running anything: `expect = { saved = "r", path =
   "/warnings", contains = "…" }` after `save = "r"` on a `file.place`.

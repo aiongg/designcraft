@@ -88,6 +88,7 @@ const ACTIONS: &[&str] = &[
     "caret",
     "select",
     "click_label",
+    "focus_label",
     "click_in",
     "hover",
     "hover_label",
@@ -385,6 +386,20 @@ impl Runner<'_> {
                 }
                 self.req("engine.execute", json!({"command": "table.select", "params": p}))
             }
+            "focus_label" => {
+                let find = if arg.is_string() { json!({"name": arg}) } else { arg.clone() };
+                let nodes = self.d.a11y().map_err(|e| from_err("a11y", e))?;
+                let node = find_node(&nodes, &find).ok_or_else(|| fail(format!("a node {}", short(&find, 120)), "none in the accessibility tree"))?;
+                let b: Vec<f32> = node
+                    .get("bounds")
+                    .and_then(Value::as_array)
+                    .map(|b| b.iter().map(|v| v.as_f64().unwrap_or(0.0) as f32).collect())
+                    .unwrap_or_default();
+                let bounds: [f32; 4] = b.try_into().map_err(|_| fail("bounds on the node", short(&node, 160)))?;
+                let text = |k: &str| node.get(k).and_then(Value::as_str).unwrap_or_default().to_string();
+                self.d.focus_node(&text("role"), &text("name"), bounds).map_err(|e| from_err("focus_label", e))?;
+                Ok(Value::Null)
+            }
             "click_label" => {
                 let (x, y) = self.label_point(arg)?;
                 let mut p = json!({"x": x, "y": y});
@@ -528,7 +543,13 @@ impl Runner<'_> {
             "zip_entry" => crate::exports::zip_entry(&params).map_err(|e| from_err("zip_entry", e))?,
             "pdf_text" => crate::exports::pdf_text(&params).map_err(|e| from_err("pdf_text", e))?,
             "document" => self.req("document.inspect", json!({}))?,
-            m if ["ui.", "document.", "engine.", "app.", "agent."].iter().any(|p| m.starts_with(p)) => self.req(m, params)?,
+            m if ["ui.", "document.", "engine.", "app.", "agent."].iter().any(|p| m.starts_with(p)) => match self.req(m, params.clone()) {
+                // `document.history` and the like are engine queries, not control methods.
+                Err(e) if m.starts_with("document.") && e.actual.contains("unknown method") => {
+                    self.req("engine.execute", json!({"command": m, "params": params}))?
+                }
+                r => r?,
+            },
             cmd => self.req("engine.execute", json!({"command": cmd, "params": params}))?,
         };
         Ok(v)

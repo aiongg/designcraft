@@ -122,6 +122,13 @@ fn markdown(entries: &[Entry<'_>], meta: &Meta<'_>) -> String {
             let _ = writeln!(m, "- {}: {}", e.s.id, e.s.differs_live.as_deref().unwrap_or(""));
         }
     }
+    let later: Vec<_> = entries.iter().filter(|e| e.s.differs_later.is_some()).collect();
+    if !later.is_empty() {
+        let _ = writeln!(m, "\n## Expected to change later\n");
+        for e in later {
+            let _ = writeln!(m, "- {}: {}", e.s.id, e.s.differs_later.as_deref().unwrap_or(""));
+        }
+    }
     let notes: Vec<_> = entries.iter().filter(|e| !e.o.notes.is_empty()).collect();
     if !notes.is_empty() {
         let _ = writeln!(m, "\n## Runner notes\n");
@@ -142,6 +149,9 @@ fn tags(s: &Scenario) -> String {
     }
     if !s.observed_by.is_empty() {
         let _ = write!(t, " · observed by {}", s.observed_by.join(", "));
+    }
+    if s.differs_later.is_some() {
+        t.push_str(" · expected to change later");
     }
     if let Some(name) = s.file.file_name() {
         let _ = write!(t, " · {}", name.to_string_lossy());
@@ -255,6 +265,14 @@ fn html(entries: &[Entry<'_>], meta: &Meta<'_>) -> String {
         let _ = write!(h, "<h2>May differ in a live window</h2><ul>");
         for e in live {
             let _ = write!(h, "<li>{}: {}</li>", esc(&e.s.id), esc(e.s.differs_live.as_deref().unwrap_or("")));
+        }
+        let _ = write!(h, "</ul>");
+    }
+    let later: Vec<_> = entries.iter().filter(|e| e.s.differs_later.is_some()).collect();
+    if !later.is_empty() {
+        let _ = write!(h, "<h2>Expected to change later</h2><ul>");
+        for e in later {
+            let _ = write!(h, "<li>{}: {}</li>", esc(&e.s.id), esc(e.s.differs_later.as_deref().unwrap_or("")));
         }
         let _ = write!(h, "</ul>");
     }

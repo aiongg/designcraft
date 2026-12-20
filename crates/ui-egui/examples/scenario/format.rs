@@ -14,6 +14,7 @@ pub struct Scenario {
     pub steps: Vec<Value>,
     pub not_scriptable: Option<String>,
     pub differs_live: Option<String>,
+    pub differs_later: Option<String>,
     pub file: PathBuf,
 }
 
@@ -123,6 +124,7 @@ fn parse(f: &Path) -> Result<Scenario, String> {
         steps,
         not_scriptable: s("not_scriptable"),
         differs_live: s("differs_live"),
+        differs_later: s("differs_later"),
         file: f.to_path_buf(),
         id,
     })

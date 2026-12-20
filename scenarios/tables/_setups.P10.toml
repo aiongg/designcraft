@@ -22,7 +22,7 @@ cmd = "style.cell.create"
 params = { name = "Head", fill = "[Black]", tint = 0.75 }
 [[p10-data]]
 cmd = "style.table.create"
-params = { name = "Data", body = "Body", header = "Head" }
+params = { name = "Data", spaceBefore = 6, body = "Body", header = "Head" }
 
 # p10-data with Data applied to the whole table.
 [[p10-applied]]
