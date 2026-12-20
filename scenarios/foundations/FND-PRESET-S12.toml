@@ -1,0 +1,63 @@
+id = "FND-PRESET-S12"
+title = "preset.list orders built-ins, document entries, user presets; preset.get and the default (built-in or user, not missing, null clears); preset.kinds"
+features = ["DOC-005"]
+observed_by = ["document"]
+setup = "pr-two-presets"
+
+[[step]]
+note = "kinds carry label, travels flag and maximum"
+expect = { query = "preset.kinds", contains = { kind = "document", label = "Document Presets", travels = false, maxUser = 500 } }
+[[step]]
+expect = { query = "preset.kinds", contains = { kind = "exportJob", maxUser = 100 } }
+[[step]]
+note = "a user preset 'Archive' sorts before 'Flyer' and 'Newsletter' ignoring case; built-ins come first. 29 built-ins (entries 0..28)"
+cmd = "preset.save"
+params = { kind = "document", name = "archive", settings = { width = 200 } }
+[[step]]
+expect = { query = "preset.list", params = { kind = "document" }, path = "/0/source", equals = "builtIn" }
+[[step]]
+expect = { query = "preset.list", params = { kind = "document" }, path = "/29/name", equals = "archive" }
+[[step]]
+expect = { query = "preset.list", params = { kind = "document" }, path = "/30/name", equals = "Flyer" }
+[[step]]
+expect = { query = "preset.list", params = { kind = "document" }, path = "/31/name", equals = "Newsletter" }
+[[step]]
+note = "settings only when asked"
+expect = { query = "preset.list", params = { kind = "document", settings = true }, path = "/29/settings/width", equals = 200 }
+[[step]]
+expect = { query = "preset.list", params = { kind = "document" }, path = "/29/settings", exists = false }
+[[step]]
+note = "preset.get with and without source; a missing name"
+expect = { query = "preset.get", params = { kind = "document", name = "Newsletter" }, path = "/source", equals = "user" }
+[[step]]
+expect = { query = "preset.get", params = { kind = "document", name = "A4", source = "builtIn" }, path = "/source", equals = "builtIn" }
+[[step]]
+expect = { query = "preset.get", params = { kind = "document", name = "Missing" }, error = "no Document preset `Missing`" }
+[[step]]
+note = "the default: a user preset, a built-in, a missing name (refused), null clears"
+cmd = "preset.setDefault"
+params = { kind = "document", name = "Flyer" }
+[[step]]
+expect = { query = "preset.list", params = { kind = "document" }, contains = { name = "Flyer", isDefault = true } }
+[[step]]
+cmd = "preset.setDefault"
+params = { kind = "document", name = "A4" }
+[[step]]
+expect = { query = "preset.list", params = { kind = "document" }, contains = { name = "A4", isDefault = true } }
+[[step]]
+expect = { query = "preset.list", params = { kind = "document" }, not_contains = { name = "Flyer", isDefault = true } }
+[[step]]
+cmd = "preset.setDefault"
+params = { kind = "document", name = "Missing" }
+expect_error = "no "
+[[step]]
+note = "a missing `name` key is refused"
+cmd = "preset.setDefault"
+params = { kind = "document" }
+expect_error = "invalid parameters for `preset.setDefault`"
+[[step]]
+note = "name null clears the default"
+cmd = "preset.setDefault"
+params = { kind = "document", name = "$null" }
+[[step]]
+expect = { query = "preset.list", params = { kind = "document" }, not_contains = { isDefault = true } }

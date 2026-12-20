@@ -1,0 +1,154 @@
+id = "FND-STYLE-S05"
+title = "Moving one style of each of the five kinds into a nested group renames every use, and Undo restores the old names"
+features = ["STY-030", "STY-031", "STY-032"]
+observed_by = ["document", "render"]
+setup = "sty-text"
+
+# One style of each kind, each in use.
+[[step]]
+cmd = "swatch.create"
+params = { name = "Teal", color = "#008080" }
+[[step]]
+cmd = "style.paragraph.create"
+params = { name = "PBody" }
+[[step]]
+cmd = "style.character.create"
+params = { name = "Strong", chars = { size = 22 } }
+[[step]]
+cmd = "style.object.create"
+params = { name = "Box", fill = "Teal" }
+[[step]]
+cmd = "style.cell.create"
+params = { name = "Shaded" }
+[[step]]
+cmd = "style.table.create"
+params = { name = "Grid" }
+[[step]]
+cmd = "text.select"
+params = { story = "$frame/story", anchor = 0, focus = 5 }
+[[step]]
+cmd = "style.paragraph.apply"
+params = { name = "PBody" }
+[[step]]
+cmd = "style.character.apply"
+params = { name = "Strong" }
+[[step]]
+cmd = "style.object.apply"
+params = { name = "Box", ids = ["$frame/id"] }
+[[step]]
+cmd = "frame.create"
+params = { rect = [72, 320, 432, 500], content = "text", text = "" }
+save = "cells"
+[[step]]
+cmd = "text.select"
+params = { story = "$cells/story", anchor = 0, focus = 0 }
+[[step]]
+cmd = "table.insert"
+params = { rows = 2, cols = 2 }
+save = "t"
+[[step]]
+cmd = "style.cell.apply"
+params = { name = "Shaded", table = "$t/table" }
+[[step]]
+cmd = "style.table.apply"
+params = { name = "Grid", table = "$t/table" }
+[[step]]
+expect = { query = "table.get", params = { story = "$t/story", table = "$t/table" }, path = "/cells/0/style", equals = "Shaded" }
+[[step]]
+expect = { query = "table.get", params = { story = "$t/story", table = "$t/table", cells = false }, path = "/style", equals = "Grid" }
+
+# The groups, nested.
+[[step]]
+cmd = "style.group.create"
+params = { kind = "paragraph", name = "Outer" }
+[[step]]
+cmd = "style.group.create"
+params = { kind = "paragraph", name = "Inner", parent = "Outer" }
+[[step]]
+cmd = "style.group.create"
+params = { kind = "character", name = "Outer" }
+[[step]]
+cmd = "style.group.create"
+params = { kind = "character", name = "Inner", parent = "Outer" }
+[[step]]
+cmd = "style.group.create"
+params = { kind = "object", name = "Outer" }
+[[step]]
+cmd = "style.group.create"
+params = { kind = "object", name = "Inner", parent = "Outer" }
+[[step]]
+cmd = "style.group.create"
+params = { kind = "cell", name = "Outer" }
+[[step]]
+cmd = "style.group.create"
+params = { kind = "cell", name = "Inner", parent = "Outer" }
+[[step]]
+cmd = "style.group.create"
+params = { kind = "table", name = "Outer" }
+[[step]]
+cmd = "style.group.create"
+params = { kind = "table", name = "Inner", parent = "Outer" }
+
+# Paragraph.
+[[step]]
+screenshot = "before the moves"
+[[step]]
+cmd = "style.group"
+params = { kind = "paragraph", names = ["PBody"], group = "Outer/Inner" }
+[[step]]
+expect = { query = "find.find", params = { find = "Alpha", scope = "document", findFormat = { paraStyle = "Outer/Inner/PBody" } }, path = "/matches", length = 1 }
+[[step]]
+menu = "Edit › Undo"
+[[step]]
+expect = { query = "find.find", params = { find = "Alpha", scope = "document", findFormat = { paraStyle = "PBody" } }, path = "/matches", length = 1 }
+# Character.
+[[step]]
+cmd = "style.group"
+params = { kind = "character", names = ["Strong"], group = "Outer/Inner" }
+[[step]]
+expect = { query = "find.find", params = { find = "Alpha", scope = "document", findFormat = { charStyle = "Outer/Inner/Strong" } }, path = "/matches", length = 1 }
+[[step]]
+menu = "Edit › Undo"
+[[step]]
+expect = { query = "find.find", params = { find = "Alpha", scope = "document", findFormat = { charStyle = "Strong" } }, path = "/matches", length = 1 }
+# Cell.
+[[step]]
+cmd = "style.group"
+params = { kind = "cell", names = ["Shaded"], group = "Outer/Inner" }
+[[step]]
+expect = { query = "table.get", params = { story = "$t/story", table = "$t/table" }, path = "/cells/0/style", equals = "Outer/Inner/Shaded" }
+[[step]]
+menu = "Edit › Undo"
+[[step]]
+expect = { query = "table.get", params = { story = "$t/story", table = "$t/table" }, path = "/cells/0/style", equals = "Shaded" }
+# Table.
+[[step]]
+cmd = "style.group"
+params = { kind = "table", names = ["Grid"], group = "Outer/Inner" }
+[[step]]
+expect = { query = "table.get", params = { story = "$t/story", table = "$t/table", cells = false }, path = "/style", equals = "Outer/Inner/Grid" }
+[[step]]
+menu = "Edit › Undo"
+[[step]]
+expect = { query = "table.get", params = { story = "$t/story", table = "$t/table", cells = false }, path = "/style", equals = "Grid" }
+# Object: no query returns an item's object style, so the use is read through an edit: the edit finds the item only when it still names the style by its new path.
+[[step]]
+cmd = "style.group"
+params = { kind = "object", names = ["Box"], group = "Outer/Inner" }
+[[step]]
+cmd = "style.object.edit"
+params = { name = "Outer/Inner/Box", fill = "[Black]" }
+save = "edited"
+[[step]]
+expect = { saved = "edited", path = "/updated", greater = 0 }
+note = "verify: `updated` counts items that took the new fill; > 0 proves the frame's object style follows the rename."
+[[step]]
+menu = "Edit › Undo"
+[[step]]
+menu = "Edit › Undo"
+[[step]]
+expect = { query = "style.list", path = "/object", contains = "Box" }
+[[step]]
+screenshot = "after the Undos: the page is unchanged"
+[[step]]
+person = "Render check: the page after each move looks the same as before (paragraph size, run size, frame fill, table). The Paragraph Styles panel shows PBody under Outer > Inner after a move."

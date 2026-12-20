@@ -1,0 +1,77 @@
+id = "FND-INK-S14"
+title = "Ink Manager by keyboard: focus opens on the table, names, Enter means OK, Esc means Cancel, Convert to Process disabled where it must be"
+features = ["PRE-034"]
+observed_by = ["a11y", "ui"]
+setup = "ink-doc"
+# verify: the tree holds the dialog in-process (it is its own OS window in a real run); the arrow keys move the selection only when the table has focus.
+
+[[step]]
+cmd = "app.inkManager"
+
+[[step]]
+expect = { query = "a11y", find = { name = "Print plate: Cyan" }, path = "/name", equals = "Print plate: Cyan" }
+
+[[step]]
+expect = { query = "a11y", find = { name = "Neutral Density: Gold" }, path = "/name", equals = "Neutral Density: Gold" }
+
+[[step]]
+expect = { query = "ui.inspect", path = "/dialog/fields/selected", equals = 0, note = "focus opens on the first row" }
+
+[[step]]
+expect = { query = "a11y", find = { name = "Convert to Process" }, path = "/enabled", equals = false, note = "the first row is a process ink" }
+
+[[step]]
+key = "ArrowDown"
+repeat = 4
+
+[[step]]
+expect = { query = "ui.inspect", path = "/dialog/fields/selected", equals = 4 }
+
+[[step]]
+expect = { query = "a11y", find = { name = "Convert to Process" }, path = "/enabled", equals = true }
+
+[[step]]
+dialog_set = { field = "allToProcess", value = true }
+
+[[step]]
+expect = { query = "a11y", find = { name = "Convert to Process" }, path = "/enabled", equals = false, note = "disabled while All Spots to Process is on" }
+
+[[step]]
+dialog_set = { field = "allToProcess", value = false }
+
+[[step]]
+key = "Tab"
+
+[[step]]
+screenshot = "focus after one Tab"
+
+[[step]]
+expect = { query = "tab_walk", params = { max = 60 }, order = [{ name = "Convert to Process" }, { name = "All Spots to Process" }, { name = "Reset Density" }, { name = "OK" }, { name = "Cancel" }] }
+note = "after a row's toggle and density field: the buttons in this order; the walk ends when focus comes back to where it began, so it is not trapped. verify: the controls' names and that the row fields come before Convert to Process"
+
+[[step]]
+dialog_set = { field = "rows", value = [{ print = true, density = "", toProcess = false }, { print = true, density = "", toProcess = false }, { print = true, density = "", toProcess = false }, { print = true, density = "", toProcess = false }, { print = false, density = "", toProcess = false }, { print = true, density = "", toProcess = false }] }
+
+[[step]]
+key = "Enter"
+
+[[step]]
+expect = { query = "ui.inspect", path = "/dialog", exists = false, note = "Enter outside a field means OK" }
+
+[[step]]
+expect = { query = "ink.list", path = "/inks/4/print", equals = false }
+
+[[step]]
+cmd = "app.inkManager"
+
+[[step]]
+dialog_set = { field = "rows", value = [{ print = true, density = "", toProcess = false }, { print = true, density = "", toProcess = false }, { print = true, density = "", toProcess = false }, { print = true, density = "", toProcess = false }, { print = true, density = "", toProcess = false }, { print = false, density = "", toProcess = false }] }
+
+[[step]]
+key = "Escape"
+
+[[step]]
+expect = { query = "ui.inspect", path = "/dialog", exists = false }
+
+[[step]]
+expect = { query = "ink.list", path = "/inks/5/print", equals = true, note = "Esc means Cancel" }

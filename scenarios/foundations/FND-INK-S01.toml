@@ -1,0 +1,73 @@
+id = "FND-INK-S01"
+title = "The eye hides one plate and shows it again without touching the document"
+features = ["PRE-005"]
+observed_by = ["ui", "a11y", "render"]
+setup = "ink-preview"
+# The page images are looked at: ui.render does not draw the Separations Preview.
+# verify: window.panel takes the dock id `separations`; plate rows exist once the sheet is separated (give the frames time before the first a11y read).
+# verify: the eye is role ToggleButton and exposes its pressed state as `checked`.
+
+[[step]]
+screenshot = "all inks shown"
+
+[[step]]
+snapshot = { name = "hist0", query = "document.history" }
+
+[[step]]
+snapshot = { name = "dirty0", query = "ui.inspect" }
+
+[[step]]
+expect = { query = "a11y", find = { name = "Show plate: Magenta" }, path = "/checked", equals = true }
+
+[[step]]
+cmd = "view.separations"
+params = { toggle = "Magenta" }
+save = "t1"
+
+[[step]]
+expect = { saved = "t1", path = "/hidden", contains = "Magenta" }
+
+[[step]]
+expect = { saved = "t1", path = "/shown", not_contains = "Magenta" }
+
+[[step]]
+expect = { saved = "t1", path = "/shown", contains = "Cyan" }
+
+[[step]]
+expect = { query = "ui.inspect", path = "/separations/hidden", contains = "Magenta" }
+
+[[step]]
+expect = { query = "a11y", find = { name = "Show plate: Magenta" }, path = "/checked", equals = false }
+
+[[step]]
+hover = { x = 120, y = 120, space = "canvas" }
+note = "the pointer over the Gold square: the readout shows a percentage for every plate"
+
+[[step]]
+screenshot = "Magenta hidden, pointer over the page"
+
+[[step]]
+person = "Magenta hidden: the page shows every plate except Magenta, each in its own colour. The Magenta row's name and percentage are muted, its eye is the crossed-out shape, and it still shows a percentage under the pointer."
+
+[[step]]
+cmd = "view.separations"
+params = { toggle = "Magenta" }
+save = "t2"
+
+[[step]]
+expect = { saved = "t2", path = "/hidden", length = 0 }
+
+[[step]]
+expect = { query = "a11y", find = { name = "Show plate: Magenta" }, path = "/checked", equals = true }
+
+[[step]]
+screenshot = "Magenta shown again"
+
+[[step]]
+person = "The page equals the first (all inks) screenshot."
+
+[[step]]
+expect = { query = "document.history", same = "hist0" }
+
+[[step]]
+expect = { query = "ui.inspect", path = "/documents/0/dirty", same = "dirty0" }

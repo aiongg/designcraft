@@ -1,0 +1,80 @@
+id = "FND-FIND-S10"
+title = "Glyph search: only the Q in that family and style is found; Change All gives the change glyph's font and character to the matches only; errors for an unencoded glyph ID and a missing font"
+features = ["TED-086"]
+observed_by = ["document", "ui", "a11y"]
+setup = "fd-glyph"
+# fd-glyph (_setups.FIND.toml): "Q Q Q" in Source Serif 4 Regular, Source Sans 3 Regular and Source Serif 4 Bold.
+
+[[step]]
+note = "by character"
+expect = { query = "find.find", params = { glyph = { family = "Source Serif 4", style = "Regular", char = "Q" } }, length = 1 }
+[[step]]
+expect = { query = "find.find", params = { glyph = { family = "Source Serif 4", style = "Regular", char = "Q" } }, path = "/0/start", equals = 0 }
+[[step]]
+note = "by Unicode value: the same match"
+expect = { query = "find.find", params = { glyph = { family = "Source Serif 4", style = "Regular", unicode = "U+0051" } }, length = 1 }
+[[step]]
+note = "Change All: the match gets the change glyph's font and character; the others keep theirs"
+cmd = "find.change"
+params = { glyph = { family = "Source Serif 4", style = "Regular", char = "Q" }, changeGlyph = { family = "Source Sans 3", style = "Regular", char = "R" } }
+save = "r"
+[[step]]
+expect = { saved = "r", path = "/count", equals = 1 }
+[[step]]
+expect = { query = "story.get", params = { story = "$f/story" }, path = "/text", equals = "R Q Q" }
+[[step]]
+note = "the changed character is in the change glyph's family. verify: type.selectionAttrs reads the resolved family of the selection"
+cmd = "text.select"
+params = { story = "$f/story", anchor = 0, focus = 1 }
+[[step]]
+expect = { query = "type.selectionAttrs", path = "/chars/fontFamily", equals = "Source Sans 3" }
+[[step]]
+cmd = "text.select"
+params = { story = "$f/story", anchor = 4, focus = 5 }
+[[step]]
+expect = { query = "type.selectionAttrs", path = "/chars/fontFamily", equals = "Source Serif 4" }
+[[step]]
+cmd = "edit.undo"
+[[step]]
+expect = { query = "story.get", params = { story = "$f/story" }, path = "/text", equals = "Q Q Q" }
+[[step]]
+note = "a glyph ID without a Unicode value. verify: gid 0 (.notdef) has no Unicode value in Source Serif 4"
+expect = { query = "find.find", params = { glyph = { family = "Source Serif 4", style = "Regular", gid = 0 } }, error = "has no Unicode value in Source Serif 4 Regular; it can't be searched yet" }
+[[step]]
+note = "an unknown font: by glyph ID the font must exist"
+expect = { query = "find.find", params = { glyph = { family = "No Such Font", style = "Regular", gid = 5 } }, error = "font No Such Font Regular is not available" }
+[[step]]
+note = "Change needs a change glyph"
+cmd = "find.change"
+params = { glyph = { family = "Source Serif 4", style = "Regular", char = "Q" } }
+expect_error = "changeGlyph"
+[[step]]
+note = "UI: the Glyph tab; Change and Change All stay disabled until Change Glyph is complete. verify: app.findChange opens the dialog and the mode/tab select is reachable by name 'Glyph'"
+request = { method = "ui.menu.invoke", params = { command = "app.findChange" } }
+[[step]]
+click_label = "Glyph"
+[[step]]
+expect = { query = "a11y", find = { role = "Button", name = "Change All" }, path = "/enabled", equals = false }
+# Tab order on the Glyph tab: Font Family, Font Style, Glyph field, Choose Glyph, ID.
+# verify: the pickers' names and roles (read here and reused), the two fields' role TextInput, and `$name/name` inside order.
+[[step]]
+expect = { query = "a11y", find = { role = "ComboBox", name_contains = "Font Style" }, save = "sty" }
+[[step]]
+focus_label = { role = "ComboBox", name_contains = "Font Family" }
+[[step]]
+expect = { query = "tab_walk", params = { max = 30 }, order = [{ role = "ComboBox", name = "$sty/name" }, { role = "TextInput" }, { role = "Button", name = "Choose Glyph" }, { role = "TextInput" }] }
+note = "from Font Family the next stops are Font Style, the Glyph field, Choose Glyph and ID"
+# Choose Glyph opens the glyph grid popover; Escape closes it and focus returns to Choose Glyph.
+[[step]]
+click_label = { role = "Button", name = "Choose Glyph" }
+[[step]]
+expect = { query = "a11y", find = { role = "Button", name = "Choose Glyph" }, path = "/expanded", equals = true }
+note = "verify: the popover's opener reports it open"
+[[step]]
+key = "Escape"
+[[step]]
+expect = { query = "a11y", find = { role = "Button", name = "Choose Glyph" }, path = "/focused", equals = true }
+[[step]]
+expect = { query = "a11y", find = { role = "Button", name = "Choose Glyph" }, path = "/expanded", equals = false }
+[[step]]
+person = "On the Glyph tab: a pick from the glyph grid fills the field with the character and its U+XXXX; typing, picking from the grid and entering a Glyph ID each find the same Q. (The Tab order, the popover opening and the focus after Escape are scripted above; the grid's cells are not named in the tree.)"

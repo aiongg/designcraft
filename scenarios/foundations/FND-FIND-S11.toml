@@ -1,0 +1,37 @@
+id = "FND-FIND-S11"
+title = "Load Selected Glyph In Find opens the Glyph tab with the selected character and its font; it is unavailable for several characters and for a marker"
+features = ["TED-176"]
+observed_by = ["ui", "a11y"]
+setup = "fd-glyph"
+# The context-menu entry and the Glyphs panel's menu are window-only; the command behind the first (app.loadGlyphInFind, UI-only) is driven
+# through ui.menu.invoke. verify: the command id, the dialog's id in ui.inspect, and the refusal text for a bad selection.
+
+[[step]]
+cmd = "text.select"
+params = { story = "$f/story", anchor = 0, focus = 1 }
+[[step]]
+request = { method = "ui.menu.invoke", params = { command = "app.loadGlyphInFind" } }
+[[step]]
+expect = { query = "ui.inspect", path = "/dialog/id", equals = "findChange" }
+[[step]]
+note = "the Glyph tab shows Find Glyph with the character and its family"
+expect = { query = "a11y", find = { name_contains = "Source Serif 4" }, exists = true }
+[[step]]
+note = "Find Next lands the selection on that character"
+cmd = "text.select"
+params = { story = "$f/story", anchor = 0, focus = 0 }
+[[step]]
+cmd = "find.next"
+params = { glyph = { family = "Source Serif 4", style = "Regular", char = "Q" } }
+save = "hit"
+[[step]]
+expect = { saved = "hit", path = "/start", equals = 0 }
+[[step]]
+note = "several characters: the entry is refused. verify: the error text and that the command is disabled rather than an error"
+cmd = "text.select"
+params = { story = "$f/story", anchor = 0, focus = 3 }
+[[step]]
+request = { method = "ui.menu.invoke", params = { command = "app.loadGlyphInFind" } }
+expect_error = "one character"
+[[step]]
+person = "Right-click one selected character in a text frame and choose Load Selected Glyph In Find: Find/Change opens on the Glyph tab. With several characters, or a private-use marker (a page number), selected the entry is disabled. In the Glyphs panel right-click a cell (or press Shift+F10 or the Menu key on a focused cell) and choose Load Glyph In Find: the same, with the panel's family and style."

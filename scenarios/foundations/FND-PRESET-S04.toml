@@ -1,0 +1,68 @@
+id = "FND-PRESET-S04"
+title = "Delete asks first and removes only user presets; built-in or missing names delete nothing; reserved names are refused; deleting the default clears it"
+features = ["DOC-005"]
+observed_by = ["document", "ui"]
+setup = "pr-a-b"
+
+[[step]]
+note = "UI: Delete on a selected user preset opens the confirmation (can't be undone, export first); Cancel changes nothing. verify: Delete key opens it, buttons Delete and Cancel"
+cmd = "app.managePresets"
+params = { kind = "document", select = "A" }
+[[step]]
+key = "Delete"
+[[step]]
+expect = { query = "a11y", find = { name_contains = "can't be undone" }, exists = true }
+[[step]]
+expect = { query = "a11y", find = { name_contains = "Export" }, exists = true }
+[[step]]
+click_label = { role = "Button", name = "Cancel" }
+[[step]]
+expect = { query = "preset.list", params = { kind = "document" }, contains = { name = "A", source = "user" } }
+[[step]]
+note = "focus returns to the list after the confirmation (a row is focused). verify the focused flag"
+expect = { query = "a11y", find = { role = "ListItem", focused = true }, exists = true }
+[[step]]
+note = "a list holding a built-in or a missing name deletes nothing"
+cmd = "preset.delete"
+params = { kind = "document", names = ["A", "Letter"] }
+expect_error = "built-in"
+[[step]]
+cmd = "preset.delete"
+params = { kind = "document", names = ["A", "Nope"] }
+expect_error = "no "
+[[step]]
+expect = { query = "preset.list", params = { kind = "document" }, contains = { name = "A", source = "user" } }
+[[step]]
+note = "a user preset can't take a built-in's name or a [..] name"
+cmd = "preset.save"
+params = { kind = "document", name = "Letter", settings = {} }
+expect_error = "is a built-in preset"
+[[step]]
+cmd = "preset.save"
+params = { kind = "document", name = "[Default]", settings = {} }
+expect_error = "square brackets"
+[[step]]
+note = "deleting the default clears isDefault"
+cmd = "preset.setDefault"
+params = { kind = "document", name = "B" }
+[[step]]
+expect = { query = "preset.list", params = { kind = "document" }, contains = { name = "B", isDefault = true } }
+[[step]]
+note = "delete A through the confirmation (the Delete button of the confirmation row), B by command"
+cmd = "app.managePresets"
+params = { kind = "document", select = "A" }
+[[step]]
+key = "Delete"
+[[step]]
+click_label = { role = "Button", name = "Delete" }
+[[step]]
+expect = { query = "preset.list", params = { kind = "document" }, not_contains = { name = "A", source = "user" } }
+[[step]]
+cmd = "preset.delete"
+params = { kind = "document", names = ["B"] }
+[[step]]
+expect = { query = "preset.list", params = { kind = "document" }, not_contains = { name = "B" } }
+[[step]]
+expect = { query = "preset.list", params = { kind = "document" }, not_contains = { isDefault = true } }
+[[step]]
+screenshot = "manager after the deletions"

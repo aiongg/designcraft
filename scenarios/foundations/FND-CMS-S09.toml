@@ -1,0 +1,86 @@
+id = "FND-CMS-S09"
+title = "Missing-profile alert on open: only an untagged document asks; assign the working space or a profile; the default runs nothing"
+features = ["COL-222"]
+observed_by = ["ui", "document"]
+setup = "cms-files"
+
+[[step]]
+cmd = "color.settings"
+params = { askOpenMissing = true }
+save = "ws"
+[[step]]
+note = "the tagged file does not ask"
+request = { method = "app.open", params = { path = "$out/working.designcraft" } }
+[[step]]
+expect = { query = "ui.inspect", path = "/dialog", exists = false }
+[[step]]
+cmd = "file.close"
+params = {}
+[[step]]
+note = "the untagged file asks for each model"
+request = { method = "app.open", params = { path = "$out/plain.designcraft" } }
+[[step]]
+expect = { query = "ui.inspect", path = "/dialog/id", equals = "profileAlert" }
+[[step]]
+expect = { query = "a11y", find = { name = "The document has no RGB profile." }, exists = true }
+[[step]]
+expect = { query = "a11y", find = { name = "The document has no CMYK profile." }, exists = true }
+[[step]]
+expect = { query = "a11y", find = { role = "RadioButton", name = "Leave as is (use the working space)", checked = true }, exists = true }
+[[step]]
+expect = { query = "a11y", find = { role = "RadioButton", name = "Assign the working space" }, exists = true }
+[[step]]
+expect = { query = "a11y", find = { role = "RadioButton", name = "Assign profile:" }, exists = true }
+[[step]]
+note = "the default runs nothing and leaves the document unmodified"
+dialog_confirm = true
+[[step]]
+expect = { query = "document.history", path = "/undo", length = 0 }
+[[step]]
+expect = { query = "document", path = "/dirty", equals = false }
+[[step]]
+cmd = "file.close"
+params = {}
+[[step]]
+note = "Assign the working space for CMYK, a chosen profile for RGB: one undo step"
+request = { method = "app.open", params = { path = "$out/plain.designcraft" } }
+[[step]]
+dialog_set = { field = "choice.cmyk", value = "working" }
+[[step]]
+dialog_set = { field = "choice.rgb", value = "profile" }
+[[step]]
+dialog_set = { field = "profile.rgb", value = "Adobe RGB (1998) compatible" }
+[[step]]
+dialog_confirm = true
+[[step]]
+expect = { query = "color.documentProfiles", path = "/cmyk", equals = "$ws/cmyk" }
+[[step]]
+expect = { query = "color.documentProfiles", path = "/rgb", equals = "Adobe RGB (1998) compatible" }
+[[step]]
+expect = { query = "document.history", path = "/undo", contains = "Assign Profiles" }
+[[step]]
+cmd = "file.close"
+params = {}
+[[step]]
+note = "headless: kind 'missing' with no document profile"
+cmd = "file.open"
+params = { path = "$out/plain.designcraft", askProfiles = true }
+save = "asked"
+[[step]]
+expect = { saved = "asked", path = "/profileQuestions", contains = { model = "cmyk", kind = "missing" } }
+[[step]]
+cmd = "file.close"
+params = {}
+[[step]]
+cmd = "file.open"
+params = { path = "$out/working.designcraft", askProfiles = true }
+save = "tagged"
+[[step]]
+note = "a tagged file raises no question"
+expect = { saved = "tagged", path = "/profileQuestions", exists = false }
+[[step]]
+cmd = "file.close"
+params = {}
+[[step]]
+cmd = "color.settings"
+params = { askOpenMissing = false }

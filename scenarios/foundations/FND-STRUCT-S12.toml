@@ -1,0 +1,56 @@
+id = "FND-STRUCT-S12"
+title = "An Artifact-tagged picture and text frame are artifacts in the tagged PDF; untagging gives the picture a Figure again"
+features = ["ACC-021"]
+observed_by = ["export", "person"]
+setup = "st-new"
+# needs: a PDF structure-tree reader. The tree and the marking of the content (artifact or not) are read by the person step.
+
+[[step]]
+cmd = "frame.create"
+params = { rect = [72, 72, 200, 172], content = "graphic" }
+save = "pic"
+[[step]]
+cmd = "file.place"
+params = { frame = "$pic/id", base64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGPYYqPxHwAE2AIYBVnQbwAAAABJRU5ErkJggg==", name = "pixel.png" }
+[[step]]
+cmd = "frame.create"
+params = { rect = [72, 250, 400, 290], content = "text", text = "Decoration text", caret = false }
+save = "deco"
+[[step]]
+cmd = "frame.create"
+params = { rect = [72, 400, 130, 450] }
+save = "g1"
+[[step]]
+cmd = "frame.create"
+params = { rect = [140, 400, 200, 450] }
+save = "g2"
+[[step]]
+cmd = "object.group"
+params = { ids = ["$g1/id", "$g2/id"] }
+save = "grp"
+[[step]]
+cmd = "object.exportOptions"
+params = { ids = ["$grp/id"], artifact = true }
+[[step]]
+cmd = "xml.tag"
+params = { tag = "Artifact", ids = ["$pic/id", "$deco/id"] }
+[[step]]
+cmd = "file.exportPdf"
+params = { path = "$out/struct-s12-a.pdf", tagged = true, created = 1700000000 }
+save = "a"
+[[step]]
+expect = { saved = "a", path = "/pages", equals = 1 }
+[[step]]
+cmd = "selection.set"
+params = { ids = ["$pic/id"] }
+[[step]]
+click_label = "Untag Selection"
+[[step]]
+cmd = "file.exportPdf"
+params = { path = "$out/struct-s12-b.pdf", tagged = true, created = 1700000000 }
+save = "b"
+[[step]]
+expect = { saved = "b", path = "/bytes", not_equals = "$a/bytes" }
+note = "weak: the second file has a Figure for the picture and the first has none, so the sizes differ; the tree is the person step"
+[[step]]
+person = "Open struct-s12-a.pdf in a structure viewer: no Figure for the picture, the picture and the \"Decoration text\" are marked as artifacts, the grouped rectangles (artifact export option) are artifacts too. struct-s12-b.pdf: the picture now has a Figure."

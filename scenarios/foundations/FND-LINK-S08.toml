@@ -1,0 +1,62 @@
+# The `ask` and `off` runs repeat with prefs.set {findMissingLinks}; a same-size file with other content next to the link is not taken.
+id = "FND-LINK-S08"
+title = "Opening a copy of a project finds the moved links near the document (auto), asks (ask) or does nothing (off); same-size files with other bytes are not taken"
+features = ["GFX-057", "GFX-113"]
+observed_by = ["document", "ui"]
+setup = "lk-doc"
+
+[[step]]
+cmd = "file.new"
+
+[[step]]
+cmd = "file.saveAs"
+params = { path = "$out/proj/doc.designcraft" }
+
+[[step]]
+cmd = "file.place"
+params = { path = "$out/proj/links/b.png", x = 72, y = 72, width = 100 }
+save = "g1"
+
+[[step]]
+cmd = "file.save"
+params = {}
+
+[[step]]
+fs = "copy"
+params = { from = "$out/proj", to = "$out/proj-copy" }
+
+[[step]]
+fs = "remove"
+params = { path = "$out/proj/links" }
+
+[[step]]
+cmd = "prefs.set"
+params = { findMissingLinks = "auto" }
+
+[[step]]
+cmd = "file.close"
+
+[[step]]
+cmd = "app.open"
+params = { path = "$out/proj-copy/doc.designcraft" }
+
+[[step]]
+wait_until = { query = "document.inspect", path = "/dirty", equals = true, seconds = 10 }
+note = "waits for the background search; the status line reads 'Found 1 missing links near the document'"
+
+[[step]]
+expect = { query = "links.list", path = "/0/status", not_equals = "missing" }
+
+[[step]]
+expect = { query = "document.inspect", path = "/canUndo", equals = true }
+note = "undo step 'Find Missing Links'"
+
+[[step]]
+cmd = "links.findMissing"
+params = { dirs = ["$out/elsewhere"] }
+save = "fm"
+note = "CLI form: only these folders; returns relinked, notFound, failed, truncated"
+
+[[step]]
+expect = { saved = "fm", path = "/truncated", exists = true }
+

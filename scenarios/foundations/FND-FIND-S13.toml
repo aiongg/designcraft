@@ -1,0 +1,56 @@
+id = "FND-FIND-S13"
+title = "Bad find.changeObjects requests return errors that name the problem and change nothing; basicFeather false clears the feather"
+features = ["TED-087"]
+observed_by = ["document"]
+setup = "fd-objs"
+# fd-objs (_setups.FIND.toml). verify: the message text for each case; the spec names only the Basic Feather one.
+
+[[step]]
+snapshot = { name = "doc0", query = "document" }
+[[step]]
+note = "an unknown attrs root"
+cmd = "find.changeObjects"
+params = { kind = "shape", change = { attrs = { "text.size" = 12 } } }
+expect_error = "text.size"
+[[step]]
+note = "a path the field doesn't have"
+cmd = "find.changeObjects"
+params = { kind = "shape", change = { attrs = { "effects.dropShadow.nothing" = 1 } } }
+expect_error = "effects.dropShadow.nothing"
+[[step]]
+note = "a value the field cannot take"
+cmd = "find.changeObjects"
+params = { kind = "shape", change = { attrs = { "effects.dropShadow.distance" = "far" } } }
+expect_error = "effects.dropShadow.distance"
+[[step]]
+note = "Basic Feather on without a feather width"
+cmd = "find.changeObjects"
+params = { kind = "shape", change = { effectsOn = { basicFeather = true } } }
+expect_error = "give a feather width to turn Basic Feather on"
+[[step]]
+note = "an unknown kind among the criteria"
+cmd = "find.changeObjects"
+params = { kind = "bogus", change = { opacity = 0.5 } }
+expect_error = "kind"
+[[step]]
+note = "no refusal changed the document"
+expect = { query = "document", path = "/dirty", same = "doc0" }
+[[step]]
+note = "Basic Feather off sets the feather to 0"
+cmd = "find.changeObjects"
+params = { kind = "shape", change = { attrs = { "effects.feather" = 4 } } }
+[[step]]
+cmd = "find.objects"
+params = { effectsOn = { basicFeather = true }, select = false }
+save = "on"
+[[step]]
+expect = { saved = "on", path = "/ids", length = 4 }
+[[step]]
+cmd = "find.changeObjects"
+params = { kind = "shape", change = { effectsOn = { basicFeather = false } } }
+[[step]]
+cmd = "find.objects"
+params = { effectsOn = { basicFeather = true }, select = false }
+save = "gone"
+[[step]]
+expect = { saved = "gone", path = "/ids", length = 0 }

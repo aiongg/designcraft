@@ -1,0 +1,67 @@
+# FND-LIST-S02 (WSP-077). The text bytes 0..4 are selected, so a plain click applies the style to the
+# paragraph (read with type.selectionAttrs). Object Styles ('apply on a plain click only when an object
+# is selected') is not scripted: no query returns the object style of an item (document.inspect items
+# carry fill and stroke only). Missing observer: the applied object style in document.inspect items.
+# Status: scriptable for the paragraph styles; the Object Styles clause is not covered.
+# verify: the double-click dialog id (paragraphStyleOptions) and that count=2 on click_label opens it.
+id = "FND-LIST-S02"
+title = "A plain click applies a style; Shift and Cmd clicks only select; Alt-click applies and clears overrides; double-click opens its options"
+features = ["WSP-077"]
+observed_by = ["document", "ui"]
+setup = "list-styles"
+
+[[step]]
+request = { method = "ui.set", params = { panel = "paragraphStyles" } }
+
+[[step]]
+click_label = "Birch"
+
+[[step]]
+expect = { query = "type.selectionAttrs", path = "/paragraphStyle", equals = "Birch" }
+
+[[step]]
+expect = { query = "ui.inspect", path = "/listSelections/paragraphStyles", equals = ["Birch"] }
+
+[[step]]
+click_label = "Cedar"
+shift = true
+
+[[step]]
+expect = { query = "type.selectionAttrs", path = "/paragraphStyle", equals = "Birch" }
+
+[[step]]
+expect = { query = "ui.inspect", path = "/listSelections/paragraphStyles", equals = ["Birch", "Cedar"] }
+
+[[step]]
+click_label = "Alder"
+mods = ["cmd"]
+
+[[step]]
+expect = { query = "type.selectionAttrs", path = "/paragraphStyle", equals = "Birch" }
+
+[[step]]
+expect = { query = "ui.inspect", path = "/listSelections/paragraphStyles", contains = "Alder" }
+
+[[step]]
+click_label = "Cedar"
+alt = true
+
+[[step]]
+expect = { query = "type.selectionAttrs", path = "/paragraphStyle", equals = "Cedar" }
+
+[[step]]
+expect = { query = "ui.inspect", path = "/listSelections/paragraphStyles", equals = ["Cedar"] }
+
+[[step]]
+click_label = "Cedar"
+count = 2
+
+[[step]]
+expect = { query = "ui.inspect", path = "/dialog/id", equals = "paragraphStyleOptions" }
+
+[[step]]
+dialog_cancel = true
+
+[[step]]
+screenshot = "after the double-click and Cancel"
+

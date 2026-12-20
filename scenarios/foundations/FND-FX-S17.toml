@@ -1,0 +1,55 @@
+id = "FND-FX-S17"
+title = "IDML round trip keeps the fill, stroke, text and graphic levels and the group flags"
+features = ["COL-143", "COL-146", "COL-181"]
+observed_by = ["export", "document"]
+setup = "fx-all"
+# The imported document has new ids: items are found by their order in document.inspect (0 rectangle, 1 text frame,
+# 2 group, 3 image frame; verify). Not scriptable: the group's Isolate Blending and Knockout Group flags (no read, as
+# S12), a `ContentTransparencySetting` on a graphic frame without a setting on the graphic (needs a hand-made IDML
+# file: no file-writing step), "object style level elements are not read" (same).
+
+[[step]]
+cmd = "object.opacity"
+params = { opacity = 0.4, blend = "Multiply", level = "fill", ids = ["$r/id"] }
+[[step]]
+cmd = "object.effects"
+params = { level = "stroke", effects = { dropShadow = { on = true } }, opacity = 0.7, ids = ["$r/id"] }
+[[step]]
+cmd = "object.opacity"
+params = { opacity = 0.5, level = "text", ids = ["$t/id"] }
+[[step]]
+cmd = "object.effects"
+params = { level = "graphic", effects = { dropShadow = { on = true } }, opacity = 0.6, ids = ["$im/id"] }
+[[step]]
+cmd = "object.transparencyGroup"
+params = { isolate = true, knockout = true, ids = ["$grp/id"] }
+[[step]]
+cmd = "file.exportIdml"
+params = { path = "$out/fx17.idml" }
+[[step]]
+cmd = "file.close"
+params = {}
+[[step]]
+cmd = "file.openIdml"
+params = { path = "$out/fx17.idml" }
+[[step]]
+expect = { query = "document", save = "doc" }
+[[step]]
+note = "the rectangle: Fill Multiply 40 %, Stroke 70 % with a shadow"
+expect = { query = "object.levels", params = { ids = ["$doc/spreads/0/items/0/id"] }, path = "/levels/2/opacity", equals = 0.4 }
+[[step]]
+expect = { query = "object.levels", params = { ids = ["$doc/spreads/0/items/0/id"] }, path = "/levels/2/blend", equals = "Multiply" }
+[[step]]
+expect = { query = "object.levels", params = { ids = ["$doc/spreads/0/items/0/id"] }, path = "/levels/1/opacity", equals = 0.7 }
+[[step]]
+expect = { query = "object.levels", params = { ids = ["$doc/spreads/0/items/0/id"] }, path = "/levels/1/effects", contains = "dropShadow" }
+[[step]]
+note = "the text frame's content level"
+expect = { query = "object.levels", params = { ids = ["$doc/spreads/0/items/1/id"] }, path = "/levels/3/opacity", equals = 0.5 }
+[[step]]
+note = "the image's graphic level (frame with an image: object, stroke, fill, graphic)"
+expect = { query = "object.levels", params = { ids = ["$doc/spreads/0/items/3/id"] }, path = "/levels/3/opacity", equals = 0.6 }
+[[step]]
+expect = { query = "object.levels", params = { ids = ["$doc/spreads/0/items/3/id"] }, path = "/levels/3/effects", contains = "dropShadow" }
+[[step]]
+expect = { query = "object.levels", params = { ids = ["$doc/spreads/0/items/3/id"] }, path = "/levels/0/effects", length = 0 }

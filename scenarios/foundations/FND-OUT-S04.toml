@@ -1,0 +1,61 @@
+id = "FND-OUT-S04"
+title = "file.exportPdf with useDocumentSettings equals the explicit settings, merges members, takes null to the default, and nothing reads stored settings implicitly"
+features = []
+observed_by = ["export"]
+setup = "out-stored"
+# Equal base64 strings are equal files (no path, fixed created). Packaged copy not scripted (see the last step).
+
+[[step]]
+snapshot = { name = "stored", query = "file.exportPdf", params = { useDocumentSettings = true, created = 1700000000 } }
+[[step]]
+expect = { query = "file.exportPdf", params = { created = 1700000000, marks = { crop = true, bleed = true, weight = 0.5 }, standard = "x4", compression = { color = { downsample = "bicubic", ppi = 150 } } }, path = "/base64", same = "stored" }
+[[step]]
+snapshot = { name = "plain", query = "file.exportPdf", params = { created = 1700000000 } }
+[[step]]
+expect = { query = "file.exportPdf", params = { useDocumentSettings = true, created = 1700000000 }, path = "/base64", changed = "plain" }
+# An object member merges member by member: only the crop mark goes.
+[[step]]
+snapshot = { name = "nocrop", query = "file.exportPdf", params = { useDocumentSettings = true, marks = { crop = false }, created = 1700000000 } }
+[[step]]
+expect = { query = "file.exportPdf", params = { created = 1700000000, marks = { crop = false, bleed = true, weight = 0.5 }, standard = "x4", compression = { color = { downsample = "bicubic", ppi = 150 } } }, path = "/base64", same = "nocrop" }
+[[step]]
+expect = { query = "file.exportPdf", params = { useDocumentSettings = true, created = 1700000000 }, path = "/base64", changed = "nocrop" }
+# null removes a key: the standard takes the command default (a null is read from a query).
+[[step]]
+expect = { query = "document.outputSettings", params = { kind = "print" }, path = "", save = "n" }
+[[step]]
+snapshot = { name = "nostd", query = "file.exportPdf", params = { useDocumentSettings = true, standard = "$n/settings", created = 1700000000 } }
+note = "a whole-string $ reference to a saved null stays null inside params"
+[[step]]
+expect = { query = "file.exportPdf", params = { created = 1700000000, marks = { crop = true, bleed = true, weight = 0.5 }, compression = { color = { downsample = "bicubic", ppi = 150 } } }, path = "/base64", same = "nostd" }
+[[step]]
+expect = { query = "file.exportPdf", params = { useDocumentSettings = true, standard = "$null", created = 1700000000 }, path = "/base64", same = "nostd" }
+note = "a literal null removes the key the same way"
+# Nothing reads stored settings implicitly: the default export equals the default export of the same document without stored settings.
+[[step]]
+cmd = "document.outputSettings"
+params = { kind = "pdfExport", clear = true }
+[[step]]
+expect = { query = "file.exportPdf", params = { created = 1700000000 }, path = "/base64", same = "plain" }
+# useDocumentSettings on a document with nothing stored exports as it would without the parameter.
+[[step]]
+expect = { query = "file.exportPdf", params = { useDocumentSettings = true, created = 1700000000 }, path = "/base64", same = "plain" }
+# Stored settings survive Save As (re-store, save a copy and open it).
+[[step]]
+cmd = "document.outputSettings"
+params = { kind = "pdfExport", settings = { standard = "x4" } }
+[[step]]
+cmd = "file.saveACopy"
+params = { path = "$out/out-s04-copy.designcraft" }
+[[step]]
+cmd = "file.saveAs"
+params = { path = "$out/out-s04.designcraft" }
+[[step]]
+expect = { query = "document.outputSettings", params = { kind = "pdfExport" }, path = "/settings/standard", equals = "x4" }
+[[step]]
+cmd = "file.open"
+params = { path = "$out/out-s04-copy.designcraft" }
+[[step]]
+expect = { query = "document.outputSettings", params = { kind = "pdfExport" }, path = "/settings/standard", equals = "x4" }
+[[step]]
+person = "Not scripted: the packaged copy (File > Package) keeps the stored settings. Open the package's document and read Document Output Settings."

@@ -1,0 +1,42 @@
+id = "FND-FX-S09"
+title = "Level effects and the Effects dialog: the badge, the dialog's page and Cancel; the shadow follows the stroke"
+features = ["COL-154"]
+observed_by = ["ui", "render", "document"]
+setup = "fx-rect"
+# Amendment 2 (and the final report): the dialog opens on double-click or Enter of the row, not a single click on the
+# badge. Not scripted: switching the dialog's level select to Fill, typing Multiply 40 % and an Inner Glow, OK as one
+# `object.effects` call and its summary line "FILL: Multiply 40%; Inner Glow" need the dialog's pickers (a11y names
+# unconfirmed) -> person step. The same call's result is the engine form in S20.
+
+[[step]]
+cmd = "window.panel"
+params = { panel = "effects" }
+[[step]]
+note = "the fx menu's Drop Shadow on the Stroke level (the menu's command is object.effects with level stroke)"
+click_label = { role = "ListItem", name_contains = "Stroke:" }
+[[step]]
+cmd = "object.effects"
+params = { level = "stroke", effects = { dropShadow = { on = true } }, ids = ["$r/id"] }
+[[step]]
+expect = { query = "object.levels", params = { ids = ["$r/id"] }, path = "/levels/1/effects", contains = "dropShadow" }
+[[step]]
+expect = { query = "a11y", find = { role = "ListItem", name_contains = "Stroke:" }, path = "/name", equals = "Stroke: Normal 100%, effects applied", note = "verify: the translated form '{level}, effects applied'" }
+[[step]]
+screenshot = "the Stroke row with its fx badge; the shadow follows the stroke ring"
+[[step]]
+snapshot = { name = "h1", query = "document.history" }
+[[step]]
+note = "double-click the row: the dialog opens on the Drop Shadow page of the Stroke level"
+click_label = { role = "ListItem", name_contains = "Stroke:", count = 2 }
+[[step]]
+expect = { query = "ui.inspect", path = "/dialog/id", equals = "effects" }
+[[step]]
+expect = { query = "ui.inspect", path = "/dialog/fields/level", equals = "stroke" }
+[[step]]
+expect = { query = "ui.inspect", path = "/dialog/fields/page", equals = "dropShadow" }
+[[step]]
+dialog_cancel = true
+[[step]]
+expect = { query = "document.history", same = "h1", note = "Cancel changes nothing" }
+[[step]]
+person = "Check the render: the shadow follows the stroke's ring, not the fill. Set the Fill level to 0 % (Opacity on the Fill row): the object's own shadow is not cast. Then in the dialog switch Settings For to Fill, Multiply 40 % plus an Inner Glow, OK: one Undo reverts both levels."

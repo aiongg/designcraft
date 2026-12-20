@@ -1,0 +1,29 @@
+# Setups for the TBL-P08B scenarios (graphics, frames and anchored objects in table cells).
+# The picture is a generated 48 x 32 px solid colour PNG (the runner's own work, AGENTS.md rule 24).
+
+# A document with a text frame holding a 2 x 2 table (default widths), the Type tool active.
+# Saved values: $frame (id, story) and $t (story, table).
+[[p08b-table]]
+cmd = "file.new"
+[[p08b-table]]
+cmd = "frame.create"
+params = { rect = [72, 72, 432, 400], content = "text", text = "" }
+save = "frame"
+[[p08b-table]]
+tool = "type"
+[[p08b-table]]
+cmd = "text.select"
+params = { story = "$frame/story", anchor = 0, focus = 0 }
+[[p08b-table]]
+cmd = "table.insert"
+params = { rows = 2, cols = 2 }
+save = "t"
+
+# p08b-table with two copies of the picture loaded into the place cursor (the second shows the
+# queue stays loaded after the first click). place.load selects the place tool.
+[[p08b-loaded]]
+use = "p08b-table"
+[[p08b-loaded]]
+cmd = "place.load"
+params = { files = [{ base64 = "iVBORw0KGgoAAAANSUhEUgAAADAAAAAgCAIAAADbtmxLAAAAN0lEQVR4nO3OQQ0AMAgEMOQgDHVTORccjyYV0Op5p1R8ICQkJJQeCAkJCaUHQkJCQumBkJDQsg8h10RqCgzcSgAAAABJRU5ErkJggg==", name = "swatch-a.png" }, { base64 = "iVBORw0KGgoAAAANSUhEUgAAADAAAAAgCAIAAADbtmxLAAAAN0lEQVR4nO3OQQ0AMAgEMOQgDHVTORccjyYV0Op5p1R8ICQkJJQeCAkJCaUHQkJCQumBkJDQsg8h10RqCgzcSgAAAABJRU5ErkJggg==", name = "swatch-b.png" }] }
+save = "loaded"

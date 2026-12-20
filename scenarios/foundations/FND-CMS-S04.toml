@@ -1,0 +1,122 @@
+id = "FND-CMS-S04"
+title = "Assign Profiles keeps the numbers and changes the look; one undo step; survives save and reopen; Cancel runs nothing"
+features = ["COL-223"]
+observed_by = ["ui", "document", "render"]
+setup = "cms-two-rects"
+# needs: #4691 (ui.render probe) for the looks. Swatch numbers are read through the names of unnamed colours
+# (see _setups.CMS.toml.in): an unchanged fill name = unchanged numbers.
+
+[[step]]
+snapshot = { name = "look_a", query = "ui.render", params = { page = 0, probe = [72, 72, 100, 100] } }
+[[step]]
+snapshot = { name = "look_b", query = "ui.render", params = { page = 0, probe = [200, 72, 100, 100] } }
+[[step]]
+cmd = "color.settings"
+save = "ws"
+[[step]]
+menu = "Edit › Assign Profiles…"
+[[step]]
+expect = { query = "ui.inspect", path = "/dialog/id", equals = "assignProfiles" }
+[[step]]
+note = "two radio groups with three radios each; verify: group role RadioGroup, radios RadioButton. The group names are 'RGB Profile' and 'CMYK Profile'"
+expect = { query = "a11y", find = { role = "RadioGroup", name = "RGB Profile" }, exists = true }
+[[step]]
+expect = { query = "a11y", find = { role = "RadioGroup", name = "CMYK Profile" }, exists = true }
+[[step]]
+expect = { query = "a11y", find = { role = "RadioButton", name = "Discard (use current working space)" }, exists = true }
+[[step]]
+expect = { query = "a11y", find = { role = "RadioButton", name_contains = "Assign current working space:" }, exists = true }
+[[step]]
+expect = { query = "a11y", find = { role = "RadioButton", name = "Assign profile:" }, exists = true }
+[[step]]
+note = "the profile picker is enabled only when 'Assign profile:' is chosen"
+expect = { query = "a11y", find = { role = "ComboBox", name_contains = "Assign profile: RGB" }, path = "/enabled", equals = false }
+[[step]]
+note = "three intent pickers, each starting at 'Use Color Settings Intent'"
+expect = { query = "a11y", find = { role = "ComboBox", name_contains = "Solid Color Intent:" }, path = "/value", equals = "Use Color Settings Intent" }
+[[step]]
+expect = { query = "a11y", find = { role = "ComboBox", name_contains = "Default Image Intent:" }, path = "/value", equals = "Use Color Settings Intent" }
+[[step]]
+expect = { query = "a11y", find = { role = "ComboBox", name_contains = "After-Blending Intent:" }, path = "/value", equals = "Use Color Settings Intent" }
+[[step]]
+note = "Cancel runs nothing"
+dialog_set = { field = "rgbMode", value = "profile" }
+[[step]]
+dialog_cancel = true
+[[step]]
+expect = { query = "color.documentProfiles", path = "/rgb", exists = false }
+[[step]]
+note = "RGB: Assign profile Office RGB; CMYK: Assign current working space; Solid Color Intent: Absolute Colorimetric"
+menu = "Edit › Assign Profiles…"
+[[step]]
+dialog_set = { field = "rgbMode", value = "profile" }
+[[step]]
+dialog_set = { field = "rgbProfile", value = "Adobe RGB (1998) compatible" }
+[[step]]
+dialog_set = { field = "cmykMode", value = "working" }
+[[step]]
+dialog_set = { field = "solidIntent", value = "absolute" }
+[[step]]
+dialog_confirm = true
+[[step]]
+expect = { query = "color.documentProfiles", path = "/rgb", equals = "Adobe RGB (1998) compatible" }
+[[step]]
+expect = { query = "color.documentProfiles", path = "/rgbEffective", equals = "Adobe RGB (1998) compatible" }
+[[step]]
+expect = { query = "color.documentProfiles", path = "/cmyk", equals = "$ws/cmyk" }
+[[step]]
+expect = { query = "color.documentProfiles", path = "/solidIntent", equals = "absolute" }
+[[step]]
+note = "the numbers are unchanged (same fill names), the look is not, and the document is modified"
+expect = { query = "document", path = "/spreads/0/items/0/fill", equals = "$ca/swatch" }
+[[step]]
+expect = { query = "document", path = "/spreads/0/items/1/fill", equals = "$cb/swatch" }
+[[step]]
+expect = { query = "ui.render", params = { page = 0, probe = [72, 72, 100, 100] }, path = "/mean", changed = "look_a" }
+[[step]]
+expect = { query = "document", path = "/dirty", equals = true }
+[[step]]
+note = "one undo step named 'Assign Profiles'"
+expect = { query = "document.history", path = "/undo", contains = "Assign Profiles" }
+[[step]]
+cmd = "file.exportPng"
+params = { path = "$out/assigned.png" }
+[[step]]
+note = "a repeated identical call makes no undo step"
+snapshot = { name = "history", query = "document.history" }
+[[step]]
+cmd = "color.assignProfiles"
+params = { rgb = "Adobe RGB (1998) compatible", solidIntent = "absolute" }
+[[step]]
+expect = { query = "document.history", same = "history" }
+[[step]]
+note = "Undo restores tags, intents and the look; Redo reapplies"
+cmd = "edit.undo"
+[[step]]
+expect = { query = "color.documentProfiles", path = "/rgb", exists = false }
+[[step]]
+expect = { query = "color.documentProfiles", path = "/solidIntent", equals = "settings" }
+[[step]]
+expect = { query = "ui.render", params = { page = 0, probe = [72, 72, 100, 100] }, path = "/mean", same = "look_a" }
+[[step]]
+cmd = "edit.redo"
+[[step]]
+expect = { query = "color.documentProfiles", path = "/rgb", equals = "Adobe RGB (1998) compatible" }
+[[step]]
+note = "save, close, reopen: tags and intents are identical"
+cmd = "file.saveAs"
+params = { path = "$out/assigned.designcraft" }
+[[step]]
+cmd = "file.close"
+params = {}
+[[step]]
+cmd = "file.open"
+params = { path = "$out/assigned.designcraft" }
+[[step]]
+expect = { query = "color.documentProfiles", path = "/rgb", equals = "Adobe RGB (1998) compatible" }
+[[step]]
+expect = { query = "color.documentProfiles", path = "/solidIntent", equals = "absolute" }
+[[step]]
+expect = { query = "color.documentProfiles", path = "/cmyk", equals = "$ws/cmyk" }
+[[step]]
+screenshot = "the reopened document with its tags"

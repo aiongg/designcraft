@@ -1,0 +1,63 @@
+id = "FND-STRUCT-S08"
+title = "A tagged story shows derived paragraph rows for mapped styles and inline runs; they are not selectable; a style mapped to a preset takes its colour"
+features = ["ACC-025"]
+observed_by = ["ui", "document", "export", "a11y"]
+setup = "st-new"
+
+[[step]]
+cmd = "style.paragraph.create"
+params = { name = "Title" }
+note = "the paragraph style commands are style.paragraph.create {name} and style.paragraph.apply {name}"
+[[step]]
+cmd = "style.paragraph.create"
+params = { name = "Lede" }
+[[step]]
+cmd = "frame.create"
+params = { rect = [72, 72, 400, 300], content = "text", text = "Headline here\nSecond paragraph with an inline word", caret = false }
+save = "t"
+[[step]]
+cmd = "text.select"
+params = { story = "$t/story", anchor = 0, focus = 0 }
+note = "verify: caret in the first paragraph"
+[[step]]
+cmd = "style.paragraph.apply"
+params = { name = "Title" }
+[[step]]
+cmd = "xml.mapStyle"
+params = { style = "Title", tag = "H1" }
+[[step]]
+cmd = "xml.tag"
+params = { tag = "Story", ids = ["$t/id"] }
+[[step]]
+expect = { query = "xml.structure", path = "/tree/0/kind", equals = "story" }
+[[step]]
+expect = { query = "xml.structure", path = "/tree/1/kind", equals = "text" }
+[[step]]
+expect = { query = "xml.structure", path = "/tree/1/tag", equals = "H1" }
+[[step]]
+expect = { query = "xml.structure", path = "/tree/1/depth", equals = 1 }
+[[step]]
+expect = { query = "xml.structure", path = "/tree/1/text", contains = "Headline" }
+# Derived rows are muted text, not buttons.
+[[step]]
+expect = { query = "a11y", find = { name_contains = "<H1> Headline" }, path = "/role", not_equals = "Link" }
+note = "verify: the derived row is plain text, so no Link node carries it"
+# Mapping a second style to the preset P gives the preset colour.
+[[step]]
+cmd = "xml.mapStyle"
+params = { style = "Lede", tag = "P" }
+[[step]]
+expect = { query = "xml.tags", path = "/tags", contains = { name = "P" } }
+[[step]]
+snapshot = { name = "tags", query = "xml.tags" }
+[[step]]
+expect = { query = "xml.tags", path = "/tags/1/color", equals = "$tags/presets/5/color" }
+note = "verify: P is the second document tag (after Story); the preset P is presets/5"
+# The XML nests the derived element.
+[[step]]
+cmd = "file.exportXml"
+save = "x"
+[[step]]
+expect = { saved = "x", path = "/text", contains = "<H1>" }
+[[step]]
+screenshot = "the Structure section with the muted derived rows"

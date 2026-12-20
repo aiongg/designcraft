@@ -1,0 +1,37 @@
+# FND-MARK-S14 (Engine commands). The string story id fails with a parameter type error whose text is
+# "`story` must be an unsigned integer" (the spec allows either wording); the check looks for the
+# words 'unsigned integer'. Status: fully scriptable. verify: the exact message of the unknown story
+# id (spec: `story.marks: no story`).
+id = "FND-MARK-S14"
+title = "story.marks refuses incomplete, unknown and missing targets and changes nothing"
+features = []
+observed_by = ["document"]
+setup = "mark-cells"
+
+[[step]]
+snapshot = { name = "hist", query = "document.history" }
+
+[[step]]
+expect = { query = "story.marks", params = { story = "$frame/story", table = "$t/table", row = 0 }, error = "story.marks: give table, row and col together" }
+
+[[step]]
+expect = { query = "story.marks", params = { story = 999999 }, error = "story.marks: no story" }
+
+[[step]]
+expect = { query = "story.marks", params = { story = "5" }, error = "unsigned integer" }
+
+[[step]]
+expect = { query = "story.marks", params = { story = "$frame/story", table = "$t/table", row = 9, col = 9 }, error = "story.marks: no such cell" }
+
+[[step]]
+expect = { query = "story.marks", params = { story = "$frame/story", table = 987654, row = 0, col = 0 }, error = "story.marks: no such cell" }
+
+[[step]]
+cmd = "edit.deselectAll"
+
+[[step]]
+expect = { query = "story.marks", params = {}, error = "story.marks: no story" }
+
+[[step]]
+expect = { query = "document.history", path = "/undo", same = "hist" }
+

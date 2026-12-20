@@ -1,0 +1,106 @@
+# needs: #4691 (ui.render probe). verify: file.place {x, y, width} makes a 200x100 frame for the 200x100 px file; probe results hold `mean`; tall.png (100x200, fits 50x100) is the same rule and is left to the hand test.
+id = "FND-LINK-S02"
+title = "Relink keeps the old graphic's box with Relink Preserves Image Dimensions on and the scale with it off; auto-fit frames fit either way"
+features = ["GFX-119"]
+observed_by = ["document", "render"]
+setup = "lk-doc"
+
+[[step]]
+cmd = "prefs.set"
+params = { relinkPreservesDimensions = true }
+
+[[step]]
+cmd = "file.place"
+params = { path = "$out/art/b.png", x = 72, y = 72, width = 200 }
+save = "f1"
+
+[[step]]
+cmd = "file.place"
+params = { path = "$out/art/b.png", x = 320, y = 72, width = 200 }
+save = "f2"
+
+[[step]]
+cmd = "file.place"
+params = { path = "$out/art/b.png", x = 72, y = 250, width = 200 }
+save = "f3"
+
+[[step]]
+snapshot = { name = "white_top", query = "ui.render", params = { page = 0, probe = [72, 400, 200, 20] } }
+note = "blank page area, for the 'empty' reference"
+
+[[step]]
+snapshot = { name = "b_top", query = "ui.render", params = { page = 0, probe = [72, 72, 200, 20] } }
+note = "b.png fills its 200x100 box"
+
+[[step]]
+cmd = "links.relink"
+params = { item = "$f1/id", path = "$out/art/wide.png" }
+
+[[step]]
+note = "wide.png (4:1) fitted into a 200x100 box: 200x50, centred: the top 25 pt of the box are empty, the middle is the new colour"
+expect = { query = "ui.render", params = { page = 0, probe = [72, 72, 200, 20] }, path = "/mean", same = "white_top" }
+
+[[step]]
+expect = { query = "ui.render", params = { page = 0, probe = [72, 110, 200, 30] }, path = "/mean", changed = "white_top" }
+
+[[step]]
+cmd = "links.relink"
+params = { item = "$f2/id", path = "$out/art/c.png" }
+
+[[step]]
+note = "a same-ratio file fills the old box exactly"
+expect = { query = "ui.render", params = { page = 0, probe = [320, 72, 200, 20] }, path = "/mean", changed = "white_top" }
+
+[[step]]
+cmd = "edit.undo"
+
+[[step]]
+expect = { query = "ui.render", params = { page = 0, probe = [72, 72, 200, 20] }, path = "/mean", same = "white_top" }
+note = "the undone relink is the f2 one; f1 stays relinked (one Undo = one relink)"
+
+[[step]]
+cmd = "edit.undo"
+
+[[step]]
+expect = { query = "ui.render", params = { page = 0, probe = [72, 72, 200, 20] }, path = "/mean", same = "b_top" }
+note = "second Undo restores f1's size and transform together with its asset"
+
+[[step]]
+cmd = "prefs.set"
+params = { relinkPreservesDimensions = false }
+note = "preference off: the scale stays (b.png is 1 pt per px), the graphic is 400 pt wide and the frame crops it"
+
+[[step]]
+cmd = "links.relink"
+params = { item = "$f3/id", path = "$out/art/wide.png" }
+
+[[step]]
+expect = { query = "ui.render", params = { page = 0, probe = [72, 250, 200, 20] }, path = "/mean", changed = "white_top" }
+note = "the box is filled to its edge"
+
+[[step]]
+expect = { query = "ui.render", params = { page = 0, probe = [280, 250, 100, 100] }, path = "/mean", same = "white_top" }
+note = "cropped by the frame: nothing right of it"
+
+[[step]]
+note = "auto-fit frame: fitted whatever the preference"
+cmd = "object.fittingOptions"
+params = { ids = ["$f2/id"], autoFit = true, fitting = "fitProportionally" }
+
+[[step]]
+cmd = "links.relink"
+params = { item = "$f2/id", path = "$out/art/wide.png" }
+
+[[step]]
+expect = { query = "ui.render", params = { page = 0, probe = [320, 72, 200, 20] }, path = "/mean", same = "white_top" }
+
+[[step]]
+expect = { query = "ui.render", params = { page = 0, probe = [320, 110, 200, 30] }, path = "/mean", changed = "white_top" }
+
+[[step]]
+cmd = "prefs.set"
+params = { relinkPreservesDimensions = true }
+
+[[step]]
+person = "f1 (fitted inside its box, centred, not stretched), f3 (cropped by its frame) and f2 (auto-fit)"
+

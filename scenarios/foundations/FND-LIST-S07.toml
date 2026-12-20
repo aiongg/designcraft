@@ -1,0 +1,62 @@
+# FND-LIST-S07 (WSP-077). The default swatches are [None], [Paper], [Black] and [Registration]; [Black]
+# stands for 'a special swatch'. The failed calls add no undo step (history unchanged) and delete
+# nothing, not even the user swatch in the same call. Status: fully scriptable. verify: the row of
+# [Black] is found by name_contains and the footer's reason text.
+id = "FND-LIST-S07"
+title = "Special swatches block deletion in the footer and in swatch.delete; bad parameters change nothing"
+features = ["WSP-077"]
+observed_by = ["ui", "document"]
+setup = "list-swatches"
+
+[[step]]
+click_label = "Rose"
+
+[[step]]
+click_label = { name_contains = "[Black]" }
+mods = ["cmd"]
+
+[[step]]
+expect = { query = "a11y", find = { role = "Button", name_contains = "Delete" }, path = "/enabled", equals = false }
+
+[[step]]
+expect = { query = "a11y", find = { role = "Button", name_contains = "Delete" }, path = "/description", contains = "Special swatches can't be deleted" }
+
+[[step]]
+snapshot = { name = "h0", query = "document.history" }
+
+[[step]]
+cmd = "swatch.delete"
+params = { names = ["[Black]", "Rose"] }
+expect_error = "swatch.delete: special swatches can't be deleted"
+
+[[step]]
+expect = { query = "document.inspect", path = "/swatches", contains = "Rose" }
+
+[[step]]
+cmd = "swatch.delete"
+params = { names = [] }
+expect_error = "swatch.delete: give name or names"
+
+[[step]]
+cmd = "swatch.delete"
+params = { name = "Rose", names = ["Sage"] }
+expect_error = "swatch.delete: give name or names"
+
+[[step]]
+cmd = "swatch.delete"
+params = { names = [1] }
+expect_error = "swatch.delete: names must be strings"
+
+[[step]]
+expect = { query = "document.history", path = "/undo", same = "h0" }
+
+[[step]]
+expect = { query = "document.inspect", path = "/swatches", contains = "Sage" }
+
+[[step]]
+cmd = "swatch.delete"
+params = { names = ["No Such Swatch", "Sage"] }
+
+[[step]]
+expect = { query = "document.inspect", path = "/swatches", not_contains = "Sage" }
+

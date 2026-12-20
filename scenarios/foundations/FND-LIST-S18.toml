@@ -1,0 +1,23 @@
+# FND-LIST-S18 (Out of scope). The page thumbnails have no accessible names a script can find (they are
+# drawn thumbnails) and no `listSelections` entry, so page selection is judged by the owner. Missing
+# observer: the Pages panel's selected pages (a `pages` entry next to listSelections, or accessibility
+# nodes per thumbnail). Status: scripted setup plus a person step.
+id = "FND-LIST-S18"
+title = "Pages, Links and Library selection behave as before"
+features = ["WSP-077"]
+observed_by = ["ui"]
+setup = "list-s17"
+
+[[step]]
+cmd = "layout.pages.insert"
+params = { count = 5 }
+
+[[step]]
+request = { method = "ui.set", params = { panel = "pages" } }
+
+[[step]]
+screenshot = "Pages panel with six pages"
+
+[[step]]
+person = "Select a range of pages with Shift-click and a non-adjacent one with Cmd-click; try to delete all pages (the removal guard still applies). Open the Links and Library panels and select rows as before: nothing changed by this package."
+

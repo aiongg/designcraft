@@ -1,0 +1,64 @@
+id = "FND-STRUCT-S03"
+title = "A story threaded through two frames is tagged on both, shows one Story row and exports once; a frame threaded later is covered"
+features = ["ACC-022"]
+observed_by = ["document", "export"]
+setup = "st-new"
+
+[[step]]
+cmd = "frame.create"
+params = { rect = [72, 72, 300, 112], content = "text", text = "Threaded story text", caret = false }
+save = "f1"
+[[step]]
+cmd = "frame.create"
+params = { rect = [72, 300, 300, 340], content = "text", text = "", caret = false }
+save = "f2"
+[[step]]
+cmd = "text.thread"
+params = { from = "$f1/id", to = "$f2/id" }
+[[step]]
+cmd = "xml.tag"
+params = { tag = "Story", ids = ["$f1/id"] }
+[[step]]
+expect = { query = "xml.structure", path = "/elements", length = 1 }
+[[step]]
+expect = { query = "xml.structure", path = "/tree", length = 1 }
+[[step]]
+expect = { query = "xml.structure", path = "/tree/0/kind", equals = "story" }
+# Both frames carry the tag: Add Untagged Items finds nothing left.
+[[step]]
+cmd = "xml.addUntagged"
+[[step]]
+expect = { query = "xml.structure", path = "/tree", length = 1 }
+[[step]]
+cmd = "file.exportXml"
+save = "x"
+[[step]]
+expect = { saved = "x", path = "/text", contains = "Threaded story text" }
+[[step]]
+expect = { saved = "x", path = "/text", not_contains = "Threaded story textThreaded story text" }
+note = "verify: the story is written once; a second copy would show the text twice in the XML"
+# A third frame threaded to the second after tagging is covered by the same element.
+[[step]]
+cmd = "frame.create"
+params = { rect = [72, 500, 300, 540], content = "text", text = "", caret = false }
+save = "f3"
+[[step]]
+cmd = "text.thread"
+params = { from = "$f2/id", to = "$f3/id" }
+[[step]]
+expect = { query = "xml.structure", path = "/elements", length = 1 }
+[[step]]
+cmd = "xml.addUntagged"
+[[step]]
+expect = { query = "xml.structure", path = "/tree", length = 1 }
+note = "verify: the frame threaded later is covered by the element (the structure resolves by story), so Add Untagged Items adds nothing and the structure stays one row"
+# Undo restores each frame's tag: the two undos below undo the later threading, then the tagging.
+[[step]]
+cmd = "edit.undo"
+[[step]]
+cmd = "edit.undo"
+[[step]]
+cmd = "edit.undo"
+[[step]]
+expect = { query = "xml.structure", path = "/elements", length = 0 }
+note = "verify: the number of undo steps (thread, create frame, thread, tag): the last undo removes the tagging; the check is that no row remains"

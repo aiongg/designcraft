@@ -1,0 +1,78 @@
+id = "FND-BOOK-S08"
+title = "A missing member: ? and Missing on its row, the panel names it, Update Numbering and Synchronize refuse and write nothing"
+features = ["LNG-011"]
+observed_by = ["ui", "document"]
+setup = "book-docs"
+# PR #4635. The book is opened from a manifest (written with `fs = "write"`) that lists a file that does not exist; a
+# second part deletes a member's file after the book has read it (`fs = "remove"`). The unreadable row has its own
+# scenario (FND-BOOK-S08b).
+
+[[step]]
+fs = "write"
+params = { path = "$out/bk-missing.dcbook", text = '''{"documents": ["bk-a.designcraft", "bk-gone.designcraft", "bk-c.designcraft"], "styleSource": 0}''' }
+[[step]]
+request = { method = "ui.set", params = { panel = "book" } }
+[[step]]
+cmd = "book.open"
+params = { path = "$out/bk-missing.dcbook" }
+[[step]]
+expect = { query = "book.list", path = "/documents/1/status", equals = "missing" }
+[[step]]
+expect = { query = "book.list", path = "/documents/1/pages", exists = false }
+[[step]]
+expect = { query = "book.list", path = "/documents/1/expectedFirstPage", exists = false }
+[[step]]
+expect = { query = "book.list", path = "/documents/2/expectedFirstPage", exists = false }
+[[step]]
+expect = { query = "book.list", path = "/blockedBy", equals = 1 }
+[[step]]
+expect = { query = "a11y", find = { role = "ListItem", name_contains = "bk-gone:" }, path = "/name", contains = "Missing" }
+[[step]]
+expect = { query = "a11y", find = { role = "ListItem", name_contains = "bk-gone:" }, path = "/name", contains = "?" }
+[[step]]
+expect = { query = "a11y", find = { name = "bk-gone is missing or can't be read: replace or remove it before updating numbering." }, exists = true, note = "verify: the caption names the member by its file stem" }
+[[step]]
+screenshot = "the missing row and the caption"
+[[step]]
+snapshot = { name = "a0", query = "book.list" }
+[[step]]
+cmd = "book.paginate"
+expect_error = "is missing or can't be read; replace or remove it before updating numbering"
+[[step]]
+expect = { query = "book.list", path = "/documents/0", same = "a0" }
+[[step]]
+expect = { query = "book.list", path = "/documents/2", same = "a0" }
+# Synchronize from the style source a: the missing document is another one, the sync stops at it.
+[[step]]
+cmd = "book.syncStyles"
+expect_error = "bk-gone"
+note = "verify: the text of the refusal names the missing document"
+# With the missing document as the style source it refuses.
+[[step]]
+cmd = "book.styleSource"
+params = { index = 1 }
+[[step]]
+cmd = "book.syncStyles"
+expect_error = "is missing or can't be read; replace or remove it before synchronizing"
+# A member's file deleted after the book was opened: the row goes missing the same way.
+[[step]]
+cmd = "book.styleSource"
+params = { index = 0 }
+[[step]]
+cmd = "book.open"
+params = { path = "$out/bk-missing.dcbook", discard = true }
+[[step]]
+fs = "remove"
+params = { path = "$out/bk-c.designcraft" }
+[[step]]
+expect = { query = "file", params = { path = "$out/bk-c.designcraft" }, path = "/exists", equals = false }
+[[step]]
+expect = { query = "book.list", path = "/documents/2/status", equals = "missing" }
+[[step]]
+expect = { query = "book.list", path = "/blockedBy", greater = 0 }
+[[step]]
+cmd = "book.paginate"
+expect_error = "bk-c"
+note = "verify: the refusal names the deleted member by its file stem"
+[[step]]
+expect = { query = "file", params = { path = "$out/bk-missing.dcbook" }, path = "/exists", equals = true, note = "the manifest itself is untouched" }

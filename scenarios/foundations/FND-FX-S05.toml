@@ -1,0 +1,46 @@
+id = "FND-FX-S05"
+title = "The Text level covers decorations and anchored objects, not the frame's fill and stroke"
+features = ["COL-146"]
+observed_by = ["render", "document"]
+setup = "fx-rect"
+# The Text level is read back by object.levels; what is drawn lighter is a person's comparison (the underline and the
+# anchored object are thin and small; no probe rect is known without a layout read).
+
+[[step]]
+cmd = "frame.create"
+params = { rect = [300, 72, 500, 172], content = "text", text = "Underlined words and an anchor here" }
+save = "t"
+[[step]]
+cmd = "object.fill"
+params = { swatch = "[Black]", tint = 0.2, ids = ["$t/id"] }
+[[step]]
+cmd = "text.select"
+params = { story = "$t/story", anchor = 0, focus = 10 }
+[[step]]
+cmd = "type.underline"
+[[step]]
+cmd = "frame.create"
+params = { rect = [300, 200, 330, 230] }
+save = "anch"
+[[step]]
+cmd = "object.fill"
+params = { swatch = "[Black]", ids = ["$anch/id"] }
+[[step]]
+cmd = "text.select"
+params = { story = "$t/story", anchor = 20, focus = 20 }
+[[step]]
+cmd = "anchored.insert"
+params = { ids = ["$anch/id"], story = "$t/story", position = "inline" }
+[[step]]
+screenshot = "before: the text frame with an underline and an inline object"
+[[step]]
+cmd = "object.opacity"
+params = { opacity = 0.5, level = "text", ids = ["$t/id"] }
+[[step]]
+expect = { query = "object.levels", params = { ids = ["$t/id"] }, path = "/levels/3/opacity", equals = 0.5 }
+[[step]]
+expect = { query = "object.levels", params = { ids = ["$t/id"] }, path = "/levels/2/opacity", equals = 1 }
+[[step]]
+screenshot = "after: glyphs, underline and the inline object at 50 %, the frame's 20 % fill as before"
+[[step]]
+person = "Compare the two screenshots: the glyphs, the underline and the anchored square are lighter; the frame's tint and stroke look the same."

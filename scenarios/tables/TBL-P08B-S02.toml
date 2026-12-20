@@ -1,0 +1,37 @@
+id = "TBL-P08B-S02"
+title = "Clicking an empty cell with the loaded cursor makes the image the cell's graphic, keeps the cursor loaded, and one Undo removes it"
+features = ["TBL-094"]
+observed_by = ["document", "person"]
+setup = "p08b-loaded"
+
+[[step]]
+click_cell = { row = 0, col = 1 }
+note = "verify: the click goes through the place tool (place.drop with story, table, row, col); if the tool ignores a canvas click here, set real = true."
+# The cell is a graphic cell: the engine refuses a nested table there.
+[[step]]
+caret = { row = 0, col = 1, at = "end" }
+[[step]]
+cmd = "table.insert"
+params = { rows = 1, cols = 1 }
+expect_error = "this cell holds a graphic; convert it to a text cell first"
+note = "no table.get field reports a graphic, so the cell's state is read through the refusal that only a graphic cell gives (P08 spec, engine commands)"
+# The cursor stays loaded with the rest of the queue.
+[[step]]
+expect = { query = "document.inspect", path = "/tool", equals = "placeGun" }
+[[step]]
+screenshot = "the image fitted inside the cell's insets"
+# One Undo removes the graphic.
+[[step]]
+menu = "Edit › Undo"
+[[step]]
+caret = { row = 0, col = 1, at = "end" }
+[[step]]
+cmd = "table.insert"
+params = { rows = 1, cols = 1 }
+save = "nested"
+note = "after Undo the cell is a text cell again, so a nested table goes in"
+[[step]]
+expect = { saved = "nested", path = "/parent", exists = true }
+note = "verify: table.insert's result carries `parent` for a nested table (P08 spec, table.insert)"
+[[step]]
+person = "Click an empty cell again with the cursor loaded: the image sits inside the cell with the insets as margin, proportionally fitted."

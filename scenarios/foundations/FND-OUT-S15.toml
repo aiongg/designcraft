@@ -1,0 +1,51 @@
+id = "FND-OUT-S15"
+title = "The page box and a range resolve each reference to the same page, +n included; with the absolute preference names do not resolve"
+features = []
+observed_by = ["document", "ui"]
+setup = "out-sections"
+# The page box is the Go to Page dialog (id goToPage, field `page`); the current page is read from document.inspect /currentPage (0-based position).
+# verify: /currentPage is the 0-based absolute page; if it is 1-based the equals values below shift by one.
+
+[[step]]
+dialog_open = "goToPage"
+[[step]]
+dialog_set = { field = "page", value = "SecA:3" }
+[[step]]
+dialog_confirm = true
+[[step]]
+expect = { query = "document.inspect", path = "/currentPage", equals = 6 }
+note = "SecA:3 is position 7 (index 6)"
+[[step]]
+snapshot = { name = "seca3", query = "file.exportPdf", params = { pages = "7", created = 1700000000 } }
+[[step]]
+expect = { query = "file.exportPdf", params = { pageNumbering = "section", pages = "SecA:3", created = 1700000000 }, path = "/base64", same = "seca3" }
+note = "as a one-page range it is the same page"
+[[step]]
+dialog_open = "goToPage"
+[[step]]
+dialog_set = { field = "page", value = "+7" }
+[[step]]
+dialog_confirm = true
+[[step]]
+expect = { query = "document.inspect", path = "/currentPage", equals = 6 }
+[[step]]
+expect = { query = "file.exportPdf", params = { pageNumbering = "section", pages = "+7", created = 1700000000 }, path = "/base64", same = "seca3" }
+# With the preference on, names do not resolve and numbers are positions.
+[[step]]
+cmd = "prefs.set"
+params = { absolutePageNumbers = true }
+[[step]]
+dialog_open = "goToPage"
+[[step]]
+dialog_set = { field = "page", value = "SecA:3" }
+[[step]]
+dialog_confirm = true
+expect_error = "no page"
+[[step]]
+dialog_open = "goToPage"
+[[step]]
+dialog_set = { field = "page", value = "3" }
+[[step]]
+dialog_confirm = true
+[[step]]
+expect = { query = "document.inspect", path = "/currentPage", equals = 2 }

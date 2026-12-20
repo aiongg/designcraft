@@ -1,0 +1,74 @@
+id = "FND-PRESET-S15"
+title = "Headless reach: every manager action is a preset.* command; the old file.* commands see the same presets; user presets are not undo history"
+features = ["DOC-005"]
+observed_by = ["document", "export"]
+# The in-process app is the headless engine (control methods = designcraft-cli's commands), run confined to
+# the automation roots (`roots`), so a path outside $out is refused as in `designcraft-cli mcp`. Every other
+# path of this scenario lies under $out.
+roots = {}
+
+[[step]]
+expect = { query = "preset.kinds", contains = { kind = "document" } }
+[[step]]
+cmd = "preset.save"
+params = { kind = "document", name = "Via preset", settings = { width = 333 } }
+[[step]]
+note = "old commands see it"
+expect = { query = "file.presets", contains = { name = "Via preset", saved = true } }
+[[step]]
+cmd = "file.savePreset"
+params = { name = "Via file", width = 444, height = 500 }
+[[step]]
+expect = { query = "preset.list", params = { kind = "document" }, contains = { name = "Via file", source = "user" } }
+[[step]]
+cmd = "preset.duplicate"
+params = { kind = "document", name = "Via file" }
+save = "dup"
+[[step]]
+expect = { saved = "dup", path = "/name", equals = "Via file copy" }
+[[step]]
+cmd = "preset.export"
+params = { kind = "document", name = "Via file", path = "$out/Via file.json" }
+save = "ex"
+[[step]]
+cmd = "preset.export"
+params = { kind = "document", name = "A4", path = "$out/A4.json" }
+expect_error = "built-in presets can't be exported"
+[[step]]
+cmd = "preset.export"
+params = { kind = "document", name = "Via file" }
+save = "b64"
+[[step]]
+cmd = "file.deletePreset"
+params = { name = "Via file" }
+[[step]]
+cmd = "preset.import"
+params = { kind = "document", base64 = "$b64/base64", name = "$b64/fileName" }
+save = "imp"
+[[step]]
+expect = { saved = "imp", path = "/added", contains = "Via file" }
+[[step]]
+note = "paths outside the automation roots are refused, for export (write root) and import (read root)"
+cmd = "preset.export"
+params = { kind = "document", name = "Via file", path = "/tmp/outside-preset.json" }
+expect_error = "automation path rejected"
+[[step]]
+cmd = "preset.import"
+params = { kind = "document", path = "/etc/hostname" }
+expect_error = "automation path rejected"
+[[step]]
+note = "the export presets side"
+cmd = "file.new"
+[[step]]
+cmd = "file.saveExportPreset"
+params = { name = "Legacy job", job = { combine = true } }
+[[step]]
+expect = { query = "preset.list", params = { kind = "exportJob" }, contains = { name = "Legacy job", source = "user" } }
+[[step]]
+expect = { query = "file.exportPresets", path = "/presets", contains = { name = "Legacy job", builtIn = false } }
+[[step]]
+cmd = "file.deleteExportPreset"
+params = { name = "Legacy job" }
+[[step]]
+note = "user presets are not undo history: after saving a preset the document has nothing to undo"
+expect = { query = "document.inspect", path = "/canUndo", equals = false }

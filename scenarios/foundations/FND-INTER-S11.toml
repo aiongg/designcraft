@@ -1,0 +1,52 @@
+id = "FND-INTER-S11"
+title = "Open File accepts a relative or local absolute path only; URL, share and control-character paths and an ftp link are refused, leaving the document unchanged"
+features = ["INT-057"]
+observed_by = ["document", "ui"]
+setup = "in-rect"
+
+[[step]]
+cmd = "button.addAction"
+params = { action = "openFile", path = "docs/a.pdf" }
+[[step]]
+cmd = "button.addAction"
+params = { action = "openFile", path = "C:\\a.pdf" }
+[[step]]
+expect = { query = "button.list", path = "/0/events/0/actions", length = 2 }
+[[step]]
+cmd = "button.addAction"
+params = { action = "openFile", path = "\\\\host\\share\\x" }
+expect_error = "`path` must be a relative path or a local absolute path"
+[[step]]
+cmd = "button.addAction"
+params = { action = "openFile", path = "//host/x" }
+expect_error = "`path` must be a relative path or a local absolute path"
+[[step]]
+cmd = "button.addAction"
+params = { action = "openFile", path = "file:///etc/passwd" }
+expect_error = "`path` must be a relative path or a local absolute path"
+[[step]]
+cmd = "button.addAction"
+params = { action = "openFile", path = "javascript:x" }
+expect_error = "`path` must be a relative path or a local absolute path"
+[[step]]
+cmd = "button.addAction"
+params = { action = "openFile", path = "" }
+expect_error = "`path` must be a relative path or a local absolute path"
+[[step]]
+note = "a path with a control character (a newline)"
+cmd = "button.addAction"
+params = { action = "openFile", path = "a\nb.pdf" }
+expect_error = "`path` must be a relative path or a local absolute path"
+[[step]]
+note = "the unchanged URL message for ftp"
+cmd = "button.addAction"
+params = { action = "url", url = "ftp://x" }
+expect_error = "`url` must start with http://, https:// or mailto:"
+[[step]]
+note = "every refusal left the document as it was: still two actions"
+expect = { query = "button.list", path = "/0/events/0/actions", length = 2 }
+[[step]]
+note = "UI: the path field and Choose... set the same value. The file dialog is window-only."
+request = { method = "ui.set", params = { panel = "buttons" } }
+[[step]]
+person = "In the panel, select the Open File row: the path text field shows the path, and Choose... opens a file dialog whose pick sets the same path value."

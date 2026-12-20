@@ -1,0 +1,35 @@
+id = "FND-FIND-S14"
+title = "Object tab of Find/Change: attribute dialogs, summaries, Find Next, Change, Change/Find, Change All and Clear"
+features = ["TED-087", "TED-088"]
+observed_by = ["ui", "a11y", "document"]
+setup = "fd-objs"
+# fd-objs (_setups.FIND.toml). The Find/Change dialog and its Object Format Options dialog are window UI; the commands behind the buttons
+# are covered by S12 and S13. verify: app.findChange opens the dialog, 'Object' is a clickable tab/segment by that name, and the
+# buttons' node names are the labels below. The final report notes a gap: Change Object Format Options has no General category.
+
+[[step]]
+request = { method = "ui.menu.invoke", params = { command = "app.findChange" } }
+[[step]]
+click_label = "Object"
+[[step]]
+expect = { query = "a11y", find = { role = "Button", name_contains = "Specify Attributes to Find" }, exists = true }
+[[step]]
+expect = { query = "a11y", find = { role = "Button", name_contains = "Specify Attributes to Change" }, exists = true }
+[[step]]
+click_label = { role = "Button", name_contains = "Specify Attributes to Find" }
+[[step]]
+note = "the options dialog lists the categories as list items"
+expect = { query = "a11y", find = { role = "ListItem", name = "Drop Shadow" }, exists = true }
+[[step]]
+expect = { query = "a11y", find = { role = "ListItem", name = "Stroke Options" }, exists = true }
+[[step]]
+expect = { query = "a11y", find = { role = "ListItem", name = "General" }, exists = true }
+[[step]]
+click_label = { role = "ListItem", name = "Drop Shadow" }
+[[step]]
+note = "an effect category has a three-way radio group named for it (On / Off / Ignore for Find). verify: the group's role and name"
+expect = { query = "a11y", find = { role = "RadioGroup", name_contains = "Drop Shadow" }, exists = true }
+[[step]]
+screenshot = "Find Object Format Options on Drop Shadow"
+[[step]]
+person = "Set Drop Shadow to On and a Stroke weight, press OK: the Find Object Format box shows only the touched settings. Do the same for Change (effect radios read On / Off / Leave). Cancel keeps the earlier criteria, Clear empties the box. Find Next selects the next matching object; Change and Change/Find are enabled only when an object is selected (and a Change Object Format is set); Change All changes every match in one Undo step. The dialog works with the keyboard alone; each three-way control is a radio group named for its category."

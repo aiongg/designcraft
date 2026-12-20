@@ -1,0 +1,138 @@
+# verify: the Link Options check item is the UI command links.searchChosenFolder (its persistence after restart is not scripted); the dialog route (menu Relink to Folder, folder picker) is a system picker and is covered by the command with dir.
+id = "FND-LINK-S04"
+title = "Relink to Folder: with the check item on only missing graphics change; off, every graphic with a same-named file there changes; one undo step each"
+features = ["GFX-117"]
+observed_by = ["document", "ui"]
+setup = "lk-doc"
+
+[[step]]
+cmd = "file.place"
+params = { path = "$out/art/a.png", x = 40, y = 72, width = 80 }
+save = "a"
+
+[[step]]
+cmd = "file.place"
+params = { path = "$out/art/b.png", x = 140, y = 72, width = 80 }
+save = "b"
+
+[[step]]
+cmd = "file.place"
+params = { path = "$out/art/c.png", x = 240, y = 72, width = 80 }
+save = "c"
+
+[[step]]
+cmd = "file.place"
+params = { path = "$out/art/wide.png", x = 340, y = 72, width = 80 }
+save = "w"
+
+[[step]]
+cmd = "file.place"
+params = { path = "$out/art/tall.png", x = 440, y = 72, width = 80 }
+save = "t"
+
+[[step]]
+cmd = "links.searchChosenFolder"
+params = { on = true }
+save = "opt"
+note = "all five graphics are OK"
+
+[[step]]
+expect = { saved = "opt", path = "/on", equals = true }
+
+[[step]]
+cmd = "links.relinkFolder"
+params = { dir = "$out/alt", missingOnly = true }
+save = "r1"
+
+[[step]]
+expect = { saved = "r1", path = "/relinked", equals = 0 }
+note = "on: only missing graphics change; none is missing"
+
+[[step]]
+cmd = "links.relinkFolder"
+params = { dir = "$out/alt", missingOnly = false }
+save = "r2"
+
+[[step]]
+expect = { saved = "r2", path = "/relinked", equals = 5 }
+note = "off: all five with a same-named file there"
+
+[[step]]
+expect = { query = "links.list", contains = { path = "$out/alt/b.png" } }
+
+[[step]]
+cmd = "edit.undo"
+
+[[step]]
+expect = { query = "links.list", contains = { path = "$out/art/b.png" } }
+
+[[step]]
+note = "one undo step for all five"
+expect = { query = "links.list", path = "/4/path", contains = "/art/" }
+
+[[step]]
+note = "the same-folder check: relinking to the folder they already point at changes nothing"
+cmd = "links.relinkFolder"
+params = { dir = "$out/art", missingOnly = false }
+save = "r3"
+
+[[step]]
+expect = { saved = "r3", path = "/relinked", equals = 0 }
+
+[[step]]
+cmd = "links.searchChosenFolder"
+params = { on = false }
+save = "opt2"
+
+[[step]]
+expect = { saved = "opt2", path = "/on", equals = false }
+
+[[step]]
+cmd = "file.saveAs"
+params = { path = "$out/s04.designcraft" }
+note = "mix of two missing and three OK graphics"
+
+[[step]]
+fs = "remove"
+params = { path = "$out/art/b.png" }
+
+[[step]]
+fs = "remove"
+params = { path = "$out/art/c.png" }
+
+[[step]]
+cmd = "file.close"
+
+[[step]]
+cmd = "file.open"
+params = { path = "$out/s04.designcraft" }
+
+[[step]]
+wait_until = { query = "links.summary", path = "/missing", length = 2, seconds = 10 }
+
+[[step]]
+cmd = "links.searchChosenFolder"
+params = { on = true }
+
+[[step]]
+cmd = "links.relinkFolder"
+params = { dir = "$out/alt", missingOnly = true }
+save = "r4"
+
+[[step]]
+expect = { saved = "r4", path = "/relinked", equals = 2 }
+note = "on: only the two missing graphics change"
+
+[[step]]
+expect = { query = "links.list", contains = { path = "$out/art/a.png" } }
+note = "an OK graphic keeps its path"
+
+[[step]]
+expect = { query = "links.summary", path = "/missing", length = 0 }
+
+[[step]]
+cmd = "edit.undo"
+
+[[step]]
+expect = { query = "links.summary", path = "/missing", length = 2 }
+note = "one undo step for both"

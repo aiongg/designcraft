@@ -1,0 +1,66 @@
+id = "FND-CMS-S18"
+title = "Headless reach: every colour-management action is a command that reads back; the dialogs' choices are command params"
+features = []
+observed_by = ["document", "export"]
+setup = "cms-files"
+# The in-process app starts with the default working settings, as designcraft-cli does, and runs confined to the
+# automation roots (`roots`; every path below lies under $out). Not scripted: `designcraft-cli --export`.
+roots = {}
+
+[[step]]
+cmd = "color.settings"
+params = { cmykPolicy = "convert" }
+save = "set"
+[[step]]
+expect = { saved = "set", path = "/cmykPolicy", equals = "convert" }
+[[step]]
+expect = { query = "color.settings", path = "/engine", equals = "craft-cms" }
+[[step]]
+cmd = "file.open"
+params = { path = "$out/press.designcraft", askProfiles = true }
+save = "open"
+[[step]]
+expect = { saved = "open", path = "/colorProfiles/cmyk/document", equals = "DesignCraft Generic CMYK (SWOP-like)" }
+[[step]]
+cmd = "color.assignProfiles"
+params = { cmyk = "working", convert = true }
+[[step]]
+expect = { query = "color.documentProfiles", path = "/cmykEffective", exists = true }
+[[step]]
+note = "copy and paste within the document ask nothing (same profiles) and paste"
+cmd = "frame.create"
+params = { rect = [300, 300, 400, 400] }
+save = "fr"
+[[step]]
+cmd = "selection.set"
+params = { ids = ["$fr/id"] }
+[[step]]
+cmd = "edit.copy"
+[[step]]
+cmd = "edit.paste"
+params = { askProfiles = true }
+save = "paste"
+[[step]]
+expect = { saved = "paste", path = "/ids", exists = true }
+[[step]]
+cmd = "file.exportPdf"
+params = { path = "$out/headless.pdf" }
+[[step]]
+cmd = "file.exportPng"
+params = { path = "$out/headless.png" }
+[[step]]
+cmd = "color.settings"
+params = { cmykPolicy = "preserve" }
+[[step]]
+note = "paths outside the automation roots are refused: a profile to load, a document to open, an export"
+cmd = "color.loadProfile"
+params = { path = "/etc/hostname" }
+expect_error = "automation path rejected"
+[[step]]
+cmd = "file.open"
+params = { path = "/tmp/outside.designcraft" }
+expect_error = "automation path rejected"
+[[step]]
+cmd = "file.exportPdf"
+params = { path = "/tmp/outside.pdf" }
+expect_error = "automation path rejected"

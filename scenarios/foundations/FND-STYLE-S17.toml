@@ -1,0 +1,74 @@
+id = "FND-STYLE-S17"
+title = "Loading styles reports the result: a count, 'this document already has them', an alert for dropped shortcuts and for a file that can't be read; a .designcraft file loads into a new document"
+features = ["STY-037"]
+observed_by = ["ui", "a11y"]
+differs_live = "the dialog route and status line run in-process; dropping a file onto the window and the web build are not reachable (#2367 on Linux and in the browser is a person check)"
+# Source: S1, S2 and S3 (S3 has the shortcut Cmd+Alt+2). Target: a style T that already holds Cmd+Alt+2.
+
+[[step]]
+cmd = "file.new"
+[[step]]
+cmd = "style.paragraph.create"
+params = { name = "S1", chars = { size = 30 } }
+[[step]]
+cmd = "style.paragraph.create"
+params = { name = "S2", chars = { size = 31 } }
+[[step]]
+cmd = "style.paragraph.create"
+params = { name = "S3", chars = { size = 32 }, shortcut = "Cmd+Alt+2" }
+[[step]]
+request = { method = "app.save", params = { path = "$out/fnd-style-s17-source.designcraft" } }
+[[step]]
+cmd = "file.new"
+note = "the 'new document' of the #2367 report: styles loaded into a fresh document through the dialog route"
+[[step]]
+cmd = "style.paragraph.create"
+params = { name = "T", shortcut = "Cmd+Alt+2" }
+[[step]]
+cmd = "style.load.list"
+params = { path = "$out/fnd-style-s17-source.designcraft", describe = true }
+save = "list"
+[[step]]
+dialog_open = { id = "loadStyles", fields = { path = "$out/fnd-style-s17-source.designcraft", conflicts = "redefine", paragraph = "$list/paragraph", character = [], object = [], table = [], cell = [] } }
+[[step]]
+dialog_confirm = true
+[[step]]
+expect = { query = "style.list", path = "/paragraph", contains = "S1" }
+[[step]]
+expect = { query = "style.list", path = "/paragraph", contains = "S3" }
+[[step]]
+expect = { query = "announcements", path = "", contains = "Loaded 3 styles" }
+note = "verify: the polite live region carries 'Loaded {n} styles' (n = added+replaced+renamed over all kinds). If the observer returns objects, change the check to name_contains on the status bar via a11y."
+# The clashing shortcut is dropped and reported in an alert titled Load Styles.
+[[step]]
+expect = { query = "ui.inspect", path = "/dialog/id", equals = "alert" }
+[[step]]
+expect = { query = "ui.inspect", path = "/dialog/fields/title", equals = "Load Styles" }
+[[step]]
+dialog_cancel = true
+[[step]]
+expect = { query = "style.list", path = "/shortcuts/paragraph/S3", exists = false }
+# The identical file again: nothing changes.
+[[step]]
+cmd = "style.load.list"
+params = { path = "$out/fnd-style-s17-source.designcraft", describe = true }
+save = "list2"
+[[step]]
+dialog_open = { id = "loadStyles", fields = { path = "$out/fnd-style-s17-source.designcraft", conflicts = "redefine", paragraph = "$list2/paragraph", character = [], object = [], table = [], cell = [] } }
+[[step]]
+dialog_confirm = true
+[[step]]
+expect = { query = "announcements", path = "", contains = "No styles loaded: this document already has them" }
+# A file that can't be read: an alert with the message, not only a status line.
+[[step]]
+dialog_open = { id = "loadStyles", fields = { path = "$out/fnd-style-s17-missing.designcraft", conflicts = "redefine", paragraph = [{ name = "S1", on = true, conflict = false }], character = [], object = [], table = [], cell = [] } }
+[[step]]
+dialog_confirm = true
+expect_error = ""
+note = "verify: the read failure comes back as the confirm's error; an empty expected text matches any message."
+[[step]]
+expect = { query = "ui.inspect", path = "/dialog/id", equals = "alert" }
+[[step]]
+dialog_cancel = true
+[[step]]
+person = "Dropping the saved file onto the window loads its styles with the same feedback. In a new document, Type > Paragraph Styles > Load Paragraph Styles... with a saved .designcraft file: the status bar says 'Loaded N styles' and the styles are in the panel; loading it again says 'No styles loaded: this document already has them'. Do this on Linux and in the web build (the #2367 reproduction, still open per the final report)."

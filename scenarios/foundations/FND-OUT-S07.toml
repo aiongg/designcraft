@@ -1,0 +1,66 @@
+id = "FND-OUT-S07"
+title = "file.pdfPresets lists the six presets; preset names match without case; explicit keys override; bad preset calls are refused with the named messages"
+features = []
+observed_by = ["export", "document"]
+setup = "out-doc"
+# The "same bytes as the Export PDF dialog" claim is S09 (the dialog's own export needs a file picker): here the preset table is read and exports are compared with each other.
+
+[[step]]
+cmd = "file.pdfPresets"
+save = "p"
+[[step]]
+expect = { saved = "p", path = "/presets", length = 6 }
+[[step]]
+expect = { saved = "p", path = "/presets/0/name", equals = "Desktop Printing" }
+[[step]]
+expect = { saved = "p", path = "/presets/1/name", equals = "Commercial Printing" }
+[[step]]
+expect = { saved = "p", path = "/presets/2/name", equals = "Screen and Email" }
+[[step]]
+expect = { saved = "p", path = "/presets/3/name", equals = "PDF/X-1a:2003" }
+[[step]]
+expect = { saved = "p", path = "/presets/4/name", equals = "PDF/X-4" }
+[[step]]
+expect = { saved = "p", path = "/presets/5/name", equals = "PDF/A-2b" }
+# Screen and Email carries the sRGB destination, the others none; PDF/X-1a flattens at high.
+[[step]]
+expect = { saved = "p", path = "/presets/2/settings/output/destination", contains = "sRGB" }
+[[step]]
+expect = { saved = "p", path = "/presets/0/settings/output", exists = false }
+[[step]]
+expect = { saved = "p", path = "/presets/4/settings/output", exists = false }
+[[step]]
+expect = { saved = "p", path = "/presets/3/settings/flatten", equals = "high" }
+# Matching ignores case.
+[[step]]
+snapshot = { name = "screen", query = "file.exportPdf", params = { preset = "Screen and Email", created = 1700000000 } }
+[[step]]
+expect = { query = "file.exportPdf", params = { preset = "screen and email", created = 1700000000 }, path = "/base64", same = "screen" }
+[[step]]
+snapshot = { name = "plain", query = "file.exportPdf", params = { created = 1700000000 } }
+[[step]]
+expect = { query = "file.exportPdf", params = { preset = "Screen and Email", created = 1700000000 }, path = "/base64", changed = "plain" }
+[[step]]
+cmd = "file.exportPdf"
+params = { preset = "commercial printing", created = 1700000000 }
+[[step]]
+cmd = "file.exportPdf"
+params = { preset = "PDF/X-4", created = 1700000000 }
+# An explicit key overrides the preset's.
+[[step]]
+snapshot = { name = "x4", query = "file.exportPdf", params = { preset = "PDF/X-4", created = 1700000000 } }
+[[step]]
+expect = { query = "file.exportPdf", params = { preset = "PDF/X-4", standard = "none", created = 1700000000 }, path = "/base64", changed = "x4" }
+# Refusals.
+[[step]]
+cmd = "file.exportPdf"
+params = { preset = "Nonesuch" }
+expect_error = "unknown PDF preset `Nonesuch` (one of"
+[[step]]
+cmd = "file.exportPdf"
+params = { preset = 5 }
+expect_error = "`preset` must be a preset name"
+[[step]]
+cmd = "file.exportPdf"
+params = { preset = "PDF/X-4", useDocumentSettings = true }
+expect_error = "choose `preset` or `useDocumentSettings`, not both"

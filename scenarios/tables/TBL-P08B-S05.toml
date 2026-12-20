@@ -1,0 +1,43 @@
+id = "TBL-P08B-S05"
+title = "A copied rectangle frame pasted at a caret in a cell becomes an inline frame in that cell, and the row is at least as tall"
+features = ["TBL-095", "TBL-096"]
+observed_by = ["document", "person"]
+setup = "p08b-table"
+
+[[step]]
+cmd = "table.setCell"
+params = { story = "$t/story", table = "$t/table", row = 1, col = 0, text = "x" }
+[[step]]
+snapshot = { name = "row_before", query = "table.goToRow", params = { story = "$t/story", table = "$t/table", row = 2 } }
+[[step]]
+cmd = "frame.create"
+params = { rect = [400, 100, 460, 220] }
+save = "rect"
+[[step]]
+cmd = "selection.set"
+params = { ids = ["$rect/id"] }
+[[step]]
+cmd = "edit.copy"
+[[step]]
+caret = { row = 1, col = 0, at = "end" }
+[[step]]
+cmd = "edit.paste"
+[[step]]
+expect = { query = "anchored.list", params = { story = "$t/story" }, length = 1 }
+[[step]]
+expect = { query = "anchored.list", params = { story = "$t/story" }, path = "/0/table", equals = "$t/table" }
+[[step]]
+expect = { query = "anchored.list", params = { story = "$t/story" }, path = "/0/row", equals = 1 }
+[[step]]
+expect = { query = "anchored.list", params = { story = "$t/story" }, path = "/0/col", equals = 0 }
+[[step]]
+expect = { query = "anchored.list", params = { story = "$t/story" }, path = "/0/size/1", equals = 120 }
+note = "the pasted object keeps its 120 pt height"
+# The row grew to its height.
+[[step]]
+expect = { query = "table.goToRow", params = { story = "$t/story", table = "$t/table", row = 2 }, path = "/rowBounds/3", greater = "row_before" }
+# The caret follows the object, in the same cell.
+[[step]]
+expect = { query = "selection", path = "/text/cell", equals = { table = "$t/table", row = 1, col = 0 } }
+[[step]]
+screenshot = "the frame inline in cell (1,0), the row taller"

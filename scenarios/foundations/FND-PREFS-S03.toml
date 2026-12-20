@@ -1,0 +1,31 @@
+id = "FND-PREFS-S03"
+title = "Draft values stay when moving between pages and both apply on OK"
+features = ["WSP-134"]
+observed_by = ["ui"]
+setup = "prefs-doc"
+# PR 1 (#4637).
+
+[[step]]
+cmd = "app.preferences"
+params = { section = "grids" }
+[[step]]
+dialog_set = { field = "grid.subdivisions", value = 5 }
+[[step]]
+click_label = { role = "ListItem", name = "Units & Increments" }
+[[step]]
+dialog_set = { field = "horizontalUnits", value = "inches" }
+[[step]]
+click_label = { role = "ListItem", name = "Grids" }
+# Each page shows its draft value after the round trip.
+[[step]]
+expect = { query = "a11y", find = { name = "Subdivisions:" }, path = "/value", equals = "5", note = "verify: the number field exposes its value as text" }
+[[step]]
+click_label = { role = "ListItem", name = "Units & Increments" }
+[[step]]
+expect = { query = "a11y", find = { role = "ComboBox", name = "Horizontal:" }, path = "/value", equals = "Inches", note = "verify: the select exposes the label of the chosen unit" }
+[[step]]
+dialog_confirm = true
+[[step]]
+expect = { query = "document.preferences", path = "/grid/subdivisions", equals = 5 }
+[[step]]
+expect = { query = "document.preferences", path = "/horizontalUnits", equals = "inches" }

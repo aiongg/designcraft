@@ -1,0 +1,176 @@
+# Setups for FND-STRUCT (PR #4645 head 5393eb6a6; untagged-group fix #4665 head 3285935e5).
+# Every picture is our own 1x1 PNG (AGENTS.md rule 24). Setups open the Tags panel (verify: ui.set panel = "tags" opens it).
+# Frame ids are saved as $a, $b, $c ... Texts are our own words, so expectations read them back instead of constants chosen by the app.
+
+# A one-page document, no frames, no tags, Tags panel open.
+[[st-new]]
+cmd = "file.new"
+params = { pages = 1, facingPages = false }
+[[st-new]]
+request = { method = "ui.set", params = { panel = "tags" } }
+
+# Three text frames A, B, C top to bottom, each tagged Story (structure order = page order).
+[[st-abc]]
+use = "st-new"
+[[st-abc]]
+cmd = "frame.create"
+params = { rect = [72, 72, 400, 112], content = "text", text = "Alpha", caret = false }
+save = "a"
+[[st-abc]]
+cmd = "frame.create"
+params = { rect = [72, 200, 400, 240], content = "text", text = "Bravo", caret = false }
+save = "b"
+[[st-abc]]
+cmd = "frame.create"
+params = { rect = [72, 400, 400, 440], content = "text", text = "Charlie", caret = false }
+save = "c"
+[[st-abc]]
+cmd = "xml.tag"
+params = { tag = "Story", ids = ["$a/id", "$b/id", "$c/id"] }
+[[st-abc]]
+cmd = "selection.set"
+params = { ids = [] }
+
+# Text frame, picture, group of two rectangles, plain rectangle, all untagged, in that order down the page.
+[[st-mixed]]
+use = "st-new"
+[[st-mixed]]
+cmd = "frame.create"
+params = { rect = [72, 72, 300, 112], content = "text", text = "Lead story", caret = false }
+save = "t"
+[[st-mixed]]
+cmd = "frame.create"
+params = { rect = [320, 72, 400, 152], content = "graphic" }
+save = "img"
+[[st-mixed]]
+cmd = "file.place"
+params = { frame = "$img/id", base64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGPYYqPxHwAE2AIYBVnQbwAAAABJRU5ErkJggg==", name = "pixel.png" }
+[[st-mixed]]
+cmd = "frame.create"
+params = { rect = [72, 200, 120, 240] }
+save = "g1"
+[[st-mixed]]
+cmd = "frame.create"
+params = { rect = [130, 200, 180, 240] }
+save = "g2"
+[[st-mixed]]
+cmd = "object.group"
+params = { ids = ["$g1/id", "$g2/id"] }
+save = "grp"
+[[st-mixed]]
+cmd = "frame.create"
+params = { rect = [72, 300, 200, 340] }
+save = "rect"
+[[st-mixed]]
+cmd = "selection.set"
+params = { ids = [] }
+
+# st-mixed plus: one frame already tagged P, a frame with the artifact export option, a hidden frame, a frame on a
+# non-printing layer, a frame with alt text, and a parent-page item (verify: frame.create while a parent is edited
+# lands on the parent).
+[[st-untagged]]
+use = "st-mixed"
+[[st-untagged]]
+cmd = "frame.create"
+params = { rect = [72, 360, 200, 380], content = "text", text = "Already tagged", caret = false }
+save = "pre"
+[[st-untagged]]
+cmd = "xml.tag"
+params = { tag = "P", ids = ["$pre/id"] }
+[[st-untagged]]
+cmd = "frame.create"
+params = { rect = [72, 400, 200, 440] }
+save = "art"
+[[st-untagged]]
+cmd = "object.exportOptions"
+params = { ids = ["$art/id"], artifact = true }
+[[st-untagged]]
+cmd = "frame.create"
+params = { rect = [72, 450, 200, 480] }
+save = "hid"
+[[st-untagged]]
+cmd = "object.hide"
+params = { ids = ["$hid/id"] }
+[[st-untagged]]
+cmd = "layer.new"
+params = { name = "Guides only" }
+save = "lay"
+[[st-untagged]]
+cmd = "frame.create"
+params = { rect = [72, 500, 200, 530] }
+save = "off"
+[[st-untagged]]
+cmd = "layer.set"
+params = { layer = "Guides only", printable = false }
+[[st-untagged]]
+cmd = "frame.create"
+params = { rect = [250, 300, 330, 340] }
+save = "alt"
+[[st-untagged]]
+cmd = "object.exportOptions"
+params = { ids = ["$alt/id"], altText = "A decorative badge" }
+[[st-untagged]]
+cmd = "layout.parents.edit"
+params = { on = true, parent = "A-Parent" }
+[[st-untagged]]
+cmd = "frame.create"
+params = { rect = [72, 20, 200, 40], content = "text", text = "Running head", caret = false }
+save = "par"
+[[st-untagged]]
+cmd = "layout.parents.edit"
+params = { on = false }
+[[st-untagged]]
+cmd = "selection.set"
+params = { ids = [] }
+
+# Three pages. S1 (page 1, two paragraphs, the first in style Head mapped to H2), S2 (page 2), picture F on page 1 with alt text,
+# untagged U on page 3. Tagged Story/Story/Figure, then S2 is moved to the front: stored order S2, S1, F.
+[[st-pdf]]
+cmd = "file.new"
+params = { pages = 3, facingPages = false }
+[[st-pdf]]
+cmd = "style.paragraph.create"
+params = { name = "Head" }
+[[st-pdf]]
+cmd = "frame.create"
+params = { spread = 0, rect = [72, 72, 400, 200], content = "text", text = "Heading one\nBody of the first story", caret = false }
+save = "s1"
+[[st-pdf]]
+cmd = "text.select"
+params = { story = "$s1/story", anchor = 0, focus = 0 }
+[[st-pdf]]
+cmd = "style.paragraph.apply"
+params = { name = "Head" }
+[[st-pdf]]
+cmd = "xml.mapStyle"
+params = { style = "Head", tag = "H2" }
+[[st-pdf]]
+cmd = "frame.create"
+params = { spread = 1, rect = [72, 72, 400, 200], content = "text", text = "Second story text", caret = false }
+save = "s2"
+[[st-pdf]]
+cmd = "frame.create"
+params = { spread = 0, rect = [72, 300, 200, 400], content = "graphic" }
+save = "pic"
+[[st-pdf]]
+cmd = "file.place"
+params = { frame = "$pic/id", base64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGPYYqPxHwAE2AIYBVnQbwAAAABJRU5ErkJggg==", name = "pixel.png" }
+[[st-pdf]]
+cmd = "object.exportOptions"
+params = { ids = ["$pic/id"], altText = "A single dark pixel" }
+[[st-pdf]]
+cmd = "frame.create"
+params = { spread = 2, rect = [72, 72, 400, 200], content = "text", text = "Untagged third page text", caret = false }
+save = "u"
+[[st-pdf]]
+cmd = "xml.tag"
+params = { tag = "Story", ids = ["$s1/id", "$s2/id"] }
+[[st-pdf]]
+cmd = "xml.tag"
+params = { tag = "Figure", ids = ["$pic/id"] }
+[[st-pdf]]
+cmd = "xml.moveElement"
+params = { node = { item = "$s2/id" }, index = 0 }
+[[st-pdf]]
+cmd = "selection.set"
+params = { ids = [] }

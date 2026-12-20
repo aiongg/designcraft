@@ -1,0 +1,52 @@
+id = "FND-PRESET-S13"
+title = "Manage Presets… from Export Layouts and Versions: the manager opens on Export Presets with the current preset selected; Done returns with the list refreshed"
+features = ["DOC-005"]
+observed_by = ["ui"]
+setup = "pr-doc"
+
+[[step]]
+cmd = "preset.get"
+params = { kind = "exportJob", name = "Print + Screen" }
+save = "pj"
+[[step]]
+cmd = "preset.save"
+params = { kind = "exportJob", name = "Client", settings = "$pj/settings" }
+[[step]]
+cmd = "preset.save"
+params = { kind = "exportJob", name = "Spare", settings = "$pj/settings" }
+[[step]]
+note = "open Export Layouts and Versions on 'Client'. verify: dialog id exportBatch takes the preset from its draft field 'preset'"
+menu = "File › Export Layouts and Versions…"
+[[step]]
+expect = { query = "ui.inspect", path = "/dialog/id", equals = "exportBatch" }
+[[step]]
+dialog_set = { field = "preset", value = "Client" }
+[[step]]
+click_label = { role = "Button", name = "Manage Presets…" }
+[[step]]
+note = "OK of the export dialog opens the manager in its place (the host's one dialog slot)"
+expect = { query = "ui.inspect", path = "/dialog/id", equals = "presets" }
+[[step]]
+expect = { query = "ui.inspect", path = "/dialog/fields/kind", equals = "exportJob" }
+[[step]]
+note = "the current preset is selected. verify: the row's selected flag in the a11y tree"
+expect = { query = "a11y", find = { role = "ListItem", name_contains = "Client", selected = true }, exists = true }
+[[step]]
+note = "rename the selected preset in the manager (F2, new name, Enter)"
+key = "F2"
+[[step]]
+text = "Client 2"
+[[step]]
+key = "Enter"
+[[step]]
+expect = { query = "preset.list", params = { kind = "exportJob" }, contains = { name = "Client 2", source = "user" } }
+[[step]]
+click_label = { role = "Button", name = "Done" }
+[[step]]
+note = "Done returns to Export Layouts and Versions"
+expect = { query = "ui.inspect", path = "/dialog/id", equals = "exportBatch" }
+[[step]]
+note = "the preset picker offers the new name and not the old one. verify: the picker is a combo box whose options appear in the a11y tree only when open; here the draft's preset list is read through the dialog fields"
+expect = { query = "a11y", find = { role = "ComboBox", name_contains = "Preset" }, exists = true }
+[[step]]
+screenshot = "Export Layouts and Versions after Done: the preset row"

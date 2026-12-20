@@ -1,0 +1,76 @@
+id = "FND-FIND-S02"
+title = "A bare quote finds straight and curly marks of its kind; the caret, tilde and backslash forms find only the straight one"
+features = ["TED-067"]
+observed_by = ["document", "ui", "a11y"]
+setup = "fd-sample"
+# The story has two straight and two curly double quotes and two straight and two curly single quotes.
+# Not scripted: the spec's `[".]` set (its three members are not named in the spec).
+
+[[step]]
+note = "Text tab: any double quotation mark"
+expect = { query = "find.find", params = { find = "\"" }, length = 4 }
+[[step]]
+expect = { query = "find.find", params = { find = "'" }, length = 4 }
+[[step]]
+note = "GREP tab: the same"
+expect = { query = "find.find", params = { find = "\"", grep = true }, length = 4 }
+[[step]]
+expect = { query = "find.find", params = { find = "'", grep = true }, length = 4 }
+[[step]]
+note = "only the straight mark"
+expect = { query = "find.find", params = { find = "^\"" }, length = 2 }
+[[step]]
+expect = { query = "find.find", params = { find = "^'" }, length = 2 }
+[[step]]
+expect = { query = "find.find", params = { find = "~\"", grep = true }, length = 2 }
+[[step]]
+expect = { query = "find.find", params = { find = "~'", grep = true }, length = 2 }
+[[step]]
+note = "GREP `\\\"` is the straight mark only"
+expect = { query = "find.find", params = { find = "\\\"", grep = true }, length = 2 }
+# The Quotation Marks submenu on each tab: four entries, each with its code in the label.
+# verify: the dialog opens through app.findChange on its Text tab; the pickers are the buttons "Insert Special Character for Find|Change"; a submenu row opens by hovering it; labels are "<name> (<code>)"; ui.inspect lists the draft under /dialog/fields.
+[[step]]
+request = { method = "ui.menu.invoke", params = { command = "app.findChange" } }
+[[step]]
+click_label = { role = "Button", name = "Insert Special Character for Find" }
+[[step]]
+hover_label = { role = "MenuItem", name = "Quotation Marks" }
+[[step]]
+expect = { query = "a11y", find = { role = "MenuItem", name_contains = "Any Double Quotation Mark" }, exists = true }
+[[step]]
+expect = { query = "a11y", find = { role = "MenuItem", name_contains = "Any Double Quotation Mark" }, path = "/name", contains = "\"" }
+[[step]]
+expect = { query = "a11y", find = { role = "MenuItem", name_contains = "Any Single Quotation Mark" }, exists = true }
+[[step]]
+expect = { query = "a11y", find = { role = "MenuItem", name_contains = "Any Single Quotation Mark" }, path = "/name", contains = "'" }
+[[step]]
+expect = { query = "a11y", find = { role = "MenuItem", name_contains = "Straight Double Quotation Mark" }, exists = true }
+[[step]]
+expect = { query = "a11y", find = { role = "MenuItem", name_contains = "Straight Double Quotation Mark" }, path = "/name", contains = "^\"" }
+[[step]]
+expect = { query = "a11y", find = { role = "MenuItem", name_contains = "Straight Single Quotation Mark" }, exists = true }
+[[step]]
+expect = { query = "a11y", find = { role = "MenuItem", name_contains = "Straight Single Quotation Mark" }, path = "/name", contains = "^'" }
+[[step]]
+click_label = { role = "RadioButton", name = "GREP" }
+[[step]]
+click_label = { role = "Button", name = "Insert Special Character for Find" }
+[[step]]
+hover_label = { role = "MenuItem", name = "Quotation Marks" }
+[[step]]
+expect = { query = "a11y", find = { role = "MenuItem", name_contains = "Any Double Quotation Mark" }, exists = true }
+[[step]]
+expect = { query = "a11y", find = { role = "MenuItem", name_contains = "Any Double Quotation Mark" }, path = "/name", contains = "\"" }
+[[step]]
+expect = { query = "a11y", find = { role = "MenuItem", name_contains = "Any Single Quotation Mark" }, exists = true }
+[[step]]
+expect = { query = "a11y", find = { role = "MenuItem", name_contains = "Any Single Quotation Mark" }, path = "/name", contains = "'" }
+[[step]]
+expect = { query = "a11y", find = { role = "MenuItem", name_contains = "Straight Double Quotation Mark" }, exists = true }
+[[step]]
+expect = { query = "a11y", find = { role = "MenuItem", name_contains = "Straight Double Quotation Mark" }, path = "/name", contains = "~\"" }
+[[step]]
+expect = { query = "a11y", find = { role = "MenuItem", name_contains = "Straight Single Quotation Mark" }, exists = true }
+[[step]]
+expect = { query = "a11y", find = { role = "MenuItem", name_contains = "Straight Single Quotation Mark" }, path = "/name", contains = "~'" }

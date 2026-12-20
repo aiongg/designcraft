@@ -1,0 +1,62 @@
+id = "FND-FX-S02"
+title = "Fill at 40 % under a solid stroke: the fill lightens, the stroke does not; Undo and Redo"
+features = ["COL-143", "COL-154"]
+observed_by = ["ui", "render", "document"]
+setup = "fx-rect"
+# needs: #4691 (ui.render probe): the interior probe sits inside the fill, the edge probe inside the 6 pt stroke band
+# (the stroke is centred on x = 72, so 69..75). The brief's PNG export is the same render.
+
+[[step]]
+cmd = "window.panel"
+params = { panel = "effects" }
+[[step]]
+snapshot = { name = "fill0", query = "ui.render", params = { page = 0, probe = [110, 110, 80, 80] } }
+[[step]]
+snapshot = { name = "stroke0", query = "ui.render", params = { page = 0, probe = [70, 120, 4, 40] } }
+[[step]]
+snapshot = { name = "h0", query = "document.history" }
+[[step]]
+cmd = "object.opacity"
+params = { opacity = 0.4, level = "fill", ids = ["$r/id"] }
+[[step]]
+expect = { query = "object.levels", params = { ids = ["$r/id"] }, path = "/levels/2/opacity", equals = 0.4 }
+[[step]]
+expect = { query = "object.levels", params = { ids = ["$r/id"] }, path = "/levels/0/opacity", equals = 1 }
+[[step]]
+expect = { query = "object.levels", params = { ids = ["$r/id"] }, path = "/levels/1/opacity", equals = 1 }
+[[step]]
+expect = { query = "a11y", find = { role = "ListItem", name_contains = "Fill:" }, path = "/name", equals = "Fill: Normal 40%" }
+[[step]]
+expect = { query = "a11y", find = { role = "ListItem", name_contains = "Object:" }, path = "/name", equals = "Object: Normal 100%" }
+[[step]]
+expect = { query = "a11y", find = { role = "ListItem", name_contains = "Stroke:" }, path = "/name", equals = "Stroke: Normal 100%" }
+[[step]]
+note = "relations: the fill pixels are lighter, the stroke pixels the same"
+expect = { query = "ui.render", params = { page = 0, probe = [110, 110, 80, 80] }, path = "/mean/0", greater = "fill0" }
+[[step]]
+expect = { query = "ui.render", params = { page = 0, probe = [70, 120, 4, 40] }, path = "/mean", same = "stroke0" }
+[[step]]
+note = "the Opacity field shows 40 with the Fill row selected (the row click makes Fill the primary level)"
+click_label = { role = "ListItem", name_contains = "Fill:" }
+[[step]]
+expect = { query = "a11y", find = { name = "Opacity" }, path = "/value", contains = "40", note = "verify: the number field's value text" }
+[[step]]
+click_label = { role = "ListItem", name_contains = "Stroke:" }
+[[step]]
+expect = { query = "a11y", find = { name = "Opacity" }, path = "/value", contains = "100" }
+[[step]]
+cmd = "edit.undo"
+[[step]]
+expect = { query = "object.levels", params = { ids = ["$r/id"] }, path = "/levels/2/opacity", equals = 1 }
+[[step]]
+expect = { query = "document.history", same = "h0" }
+[[step]]
+expect = { query = "ui.render", params = { page = 0, probe = [110, 110, 80, 80] }, path = "/mean", same = "fill0" }
+[[step]]
+cmd = "edit.redo"
+[[step]]
+expect = { query = "object.levels", params = { ids = ["$r/id"] }, path = "/levels/2/opacity", equals = 0.4 }
+[[step]]
+screenshot = "fill at 40 % inside a solid 6 pt stroke"
+[[step]]
+person = "Look at the screenshot: the fill is a tint of the page showing through while the stroke ring is solid black."

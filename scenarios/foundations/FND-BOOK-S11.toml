@@ -1,0 +1,86 @@
+id = "FND-BOOK-S11"
+title = "Save Book As writes a new book that names the same files and leaves the old file; wrong names and existing files are refused"
+features = ["LNG-014"]
+observed_by = ["document", "ui"]
+setup = "book-saved-panel"
+# PR #4635. The subfolder is $out/fixtures, which exists once the runner has written a fixture (the first step makes it).
+# "The old book file is byte-identical" is a sha256 snapshot of it before Save Book As, compared after every step; the old
+# file is also reopened and lists the same documents.
+differs_live = "the Save Book As dialog's own overwrite question"
+
+[[step]]
+fixture = "table2x2.docx"
+save = "fx"
+note = "creates $out/fixtures"
+[[step]]
+cmd = "book.select"
+params = { documents = [1] }
+[[step]]
+cmd = "book.list"
+save = "old"
+[[step]]
+snapshot = { name = "oldfile", query = "file", params = { path = "$out/bk-guide.dcbook" } }
+[[step]]
+cmd = "book.saveAs"
+params = { path = "$out/fixtures/bk-moved.dcbook" }
+[[step]]
+expect = { query = "book.list", path = "/path", contains = "fixtures" }
+[[step]]
+expect = { query = "book.list", path = "/documents/0/file", same = "old" }
+[[step]]
+expect = { query = "book.list", path = "/documents/1/file", same = "old" }
+[[step]]
+expect = { query = "book.list", path = "/documents/2/file", same = "old" }
+[[step]]
+expect = { query = "book.list", path = "/selection", equals = [1] }
+[[step]]
+expect = { query = "book.list", path = "/modified", equals = false }
+# The old file is byte-identical, and the new one exists and names the same files.
+[[step]]
+expect = { query = "file", params = { path = "$out/bk-guide.dcbook" }, path = "/sha256", same = "oldfile" }
+[[step]]
+expect = { query = "file", params = { path = "$out/fixtures/bk-moved.dcbook" }, path = "/exists", equals = true }
+[[step]]
+expect = { query = "file", params = { path = "$out/fixtures/bk-moved.dcbook" }, path = "/text", contains = "bk-b" }
+# The wrong extension fails.
+[[step]]
+cmd = "book.saveAs"
+params = { path = "$out/bk-wrong.txt" }
+expect_error = "a book file name ends in .dcbook"
+# An existing file needs overwrite; the refusals wrote nothing.
+[[step]]
+cmd = "book.saveAs"
+params = { path = "$out/bk-guide.dcbook" }
+expect_error = "exists"
+[[step]]
+expect = { query = "file", params = { path = "$out/bk-guide.dcbook" }, path = "/sha256", same = "oldfile" }
+[[step]]
+expect = { query = "file", params = { path = "$out/bk-wrong.txt" }, path = "/exists", equals = false }
+[[step]]
+cmd = "book.saveAs"
+params = { path = "$out/bk-guide.dcbook", overwrite = true }
+[[step]]
+expect = { query = "book.list", path = "/path", contains = "bk-guide" }
+# The moved book reopens and every document opens.
+[[step]]
+cmd = "book.open"
+params = { path = "$out/fixtures/bk-moved.dcbook" }
+[[step]]
+cmd = "book.openDocument"
+params = { index = 0 }
+[[step]]
+cmd = "book.openDocument"
+params = { index = 1 }
+[[step]]
+cmd = "book.openDocument"
+params = { index = 2 }
+[[step]]
+expect = { query = "book.list", path = "/documents/2/open", equals = true }
+# The old file is as it was: it still lists the three documents. (After the overwrite above it was rewritten by the
+# book itself, which names the same files.)
+[[step]]
+cmd = "book.open"
+params = { path = "$out/bk-guide.dcbook" }
+save = "oldagain"
+[[step]]
+expect = { saved = "oldagain", path = "/documents", equals = 3 }

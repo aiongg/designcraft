@@ -1,0 +1,94 @@
+id = "FND-BOOK-S15"
+title = "Synchronize options: only the kinds turned on are copied, all kinds off is refused, and the options are saved with the book"
+features = ["LNG-003"]
+observed_by = ["document"]
+setup = "book-docs"
+# PR #4635. Documents a and b each get a paragraph style "Chapter Body" and a swatch "Brand" with different values.
+# b's styles and swatches are read by opening b: verify the paths document.inspect gives them (/styles, /swatches).
+
+[[step]]
+cmd = "file.new"
+[[step]]
+cmd = "style.paragraph.create"
+params = { name = "Chapter Body", chars = { size = 20 } }
+[[step]]
+cmd = "swatch.create"
+params = { name = "Brand", color = "#ff0000" }
+[[step]]
+cmd = "file.saveAs"
+params = { path = "$out/bk-a.designcraft" }
+[[step]]
+cmd = "file.close"
+params = {}
+[[step]]
+cmd = "file.new"
+[[step]]
+cmd = "style.paragraph.create"
+params = { name = "Chapter Body", chars = { size = 10 } }
+[[step]]
+cmd = "swatch.create"
+params = { name = "Brand", color = "#0000ff" }
+[[step]]
+cmd = "file.saveAs"
+params = { path = "$out/bk-b.designcraft" }
+[[step]]
+snapshot = { name = "b_before", query = "document.inspect" }
+[[step]]
+cmd = "file.close"
+params = {}
+[[step]]
+cmd = "book.new"
+params = { path = "$out/bk-sync.dcbook" }
+[[step]]
+cmd = "book.add"
+params = { paths = ["$out/bk-a.designcraft", "$out/bk-b.designcraft"] }
+[[step]]
+cmd = "book.save"
+[[step]]
+cmd = "book.syncOptions"
+params = { swatches = false }
+save = "opts"
+[[step]]
+expect = { saved = "opts", path = "/swatches", equals = false }
+[[step]]
+cmd = "book.syncStyles"
+save = "synced"
+[[step]]
+expect = { saved = "synced", path = "/categories", contains = "paragraphStyles" }
+[[step]]
+expect = { saved = "synced", path = "/categories", not_contains = "swatches" }
+# b has a's paragraph style now but still its own swatch.
+[[step]]
+cmd = "file.open"
+params = { path = "$out/bk-b.designcraft" }
+[[step]]
+expect = { query = "document.inspect", path = "/styles", changed = "b_before" }
+[[step]]
+expect = { query = "document.inspect", path = "/swatches", same = "b_before" }
+[[step]]
+cmd = "file.close"
+params = {}
+# The stored options are returned with no params.
+[[step]]
+expect = { query = "book.syncOptions", params = {}, path = "/swatches", equals = false }
+[[step]]
+expect = { query = "book.syncOptions", params = {}, path = "/paragraphStyles", equals = true }
+# Turning every kind off fails and leaves the options.
+[[step]]
+cmd = "book.syncOptions"
+params = { paragraphStyles = false, characterStyles = false, swatches = false }
+expect_error = "turn on at least one kind to synchronize"
+[[step]]
+expect = { query = "book.syncOptions", params = {}, path = "/paragraphStyles", equals = true }
+# The options are part of the unsaved change and are saved with the book.
+[[step]]
+expect = { query = "book.list", path = "/modified", equals = true }
+[[step]]
+cmd = "book.save"
+[[step]]
+cmd = "book.close"
+[[step]]
+cmd = "book.open"
+params = { path = "$out/bk-sync.dcbook" }
+[[step]]
+expect = { query = "book.syncOptions", params = {}, path = "/swatches", equals = false }

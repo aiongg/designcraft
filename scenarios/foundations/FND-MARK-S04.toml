@@ -1,0 +1,83 @@
+# FND-MARK-S04 (spec steps 7, 8). Partly scriptable: the object ids, the object count and the live
+# caption text (it tracks the image's alt text) are read; the explicit caption link itself
+# (AnchoredObject.caption_id) is not exposed by any query: anchored.list lists {story, index, pos,
+# position, size} and story.marks lists the object's item id, neither lists caption_id. Missing
+# control method: caption id in anchored.list and story.marks (kind object). The scenario would
+# otherwise assert that the image's caption_id still equals $cap/ids/0 after each drag.
+# verify: live captions still refresh for items anchored in a story (refresh_live uses Document::find),
+# the first drop (420,200) reaches the end of the last line, and the press at (74,200) is on the
+# caption marker that starts the last paragraph.
+id = "FND-MARK-S04"
+title = "Dragging the image's text, then the caption's text, keeps both anchored objects and their ids"
+features = []
+observed_by = ["document"]
+setup = "mark-caption"
+
+[[step]]
+snapshot = { name = "m0", query = "story.marks", params = { story = "$frame/story" } }
+
+[[step]]
+expect = { query = "anchored.list", length = 2 }
+
+[[step]]
+cmd = "text.select"
+params = { story = "$frame/story", anchor = 0, focus = 6 }
+
+[[step]]
+cmd = "text.placeCaret"
+params = { frame = "$frame/id", point = [74, 80] }
+
+[[step]]
+cmd = "text.release"
+params = { frame = "$frame/id", point = [420, 200], moved = true }
+
+[[step]]
+expect = { query = "story.get", params = { story = "$frame/story" }, path = "/text", equals = " one\n\ue00eSecondFig\ue00e" }
+
+[[step]]
+expect = { query = "story.marks", params = { story = "$frame/story" }, path = "/points", length = 2 }
+
+[[step]]
+expect = { query = "story.marks", params = { story = "$frame/story" }, path = "/points/0/id", equals = "$cap/ids/0" }
+
+[[step]]
+expect = { query = "story.marks", params = { story = "$frame/story" }, path = "/points/1/id", equals = "$img/id" }
+
+[[step]]
+expect = { query = "anchored.list", length = 2 }
+
+[[step]]
+cmd = "object.altText"
+params = { text = "Second alt", ids = ["$img/id"] }
+
+[[step]]
+expect = { query = "story.get", params = { frame = "$cap/ids/0" }, path = "/text", equals = "Photo: Second alt" }
+
+[[step]]
+cmd = "text.select"
+params = { story = "$frame/story", anchor = 5, focus = 8 }
+
+[[step]]
+cmd = "text.placeCaret"
+params = { frame = "$frame/id", point = [74, 200] }
+
+[[step]]
+cmd = "text.release"
+params = { frame = "$frame/id", point = [74, 80], moved = true }
+
+[[step]]
+expect = { query = "story.marks", params = { story = "$frame/story" }, path = "/points/0/id", equals = "$cap/ids/0" }
+
+[[step]]
+expect = { query = "story.marks", params = { story = "$frame/story" }, path = "/points/1/id", equals = "$img/id" }
+
+[[step]]
+expect = { query = "anchored.list", length = 2 }
+
+[[step]]
+cmd = "object.altText"
+params = { text = "Third alt", ids = ["$img/id"] }
+
+[[step]]
+expect = { query = "story.get", params = { frame = "$cap/ids/0" }, path = "/text", equals = "Photo: Third alt" }
+

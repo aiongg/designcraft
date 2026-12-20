@@ -1,0 +1,101 @@
+id = "FND-PREFS-S02"
+title = "OK applies in one prefs.set and one undoable document step; Cancel and Escape change nothing; a bad value keeps the dialog open"
+features = ["WSP-134"]
+observed_by = ["ui", "document"]
+setup = "prefs-doc"
+# PR 1 (#4637). The exact count of prefs.set calls is not observable from outside; the checks are the outcome:
+# application values stay after Undo, the document values go back in one Undo.
+differs_live = "Escape closing the dialog and the language preview use real key and window handling"
+
+# OK: an application key (General), a document key (Units) and a Grids key.
+[[step]]
+cmd = "app.preferences"
+[[step]]
+dialog_set = { field = "scaleStrokes", value = false }
+[[step]]
+dialog_set = { field = "horizontalUnits", value = "inches" }
+[[step]]
+dialog_set = { field = "grid.subdivisions", value = 5 }
+[[step]]
+dialog_confirm = true
+[[step]]
+expect = { query = "prefs.set", path = "/scaleStrokes", equals = false }
+[[step]]
+expect = { query = "document.preferences", path = "/horizontalUnits", equals = "inches" }
+[[step]]
+expect = { query = "document.preferences", path = "/grid/subdivisions", equals = 5 }
+# One undo step: both document values go back together; the application value stays.
+[[step]]
+cmd = "edit.undo"
+[[step]]
+expect = { query = "document.preferences", path = "/horizontalUnits", equals = "picas" }
+[[step]]
+expect = { query = "document.preferences", path = "/grid/subdivisions", equals = 8 }
+[[step]]
+expect = { query = "prefs.set", path = "/scaleStrokes", equals = false }
+
+# Cancel and Escape change nothing.
+[[step]]
+snapshot = { name = "prefs0", query = "prefs.set" }
+[[step]]
+snapshot = { name = "doc0", query = "document.preferences" }
+[[step]]
+cmd = "app.preferences"
+[[step]]
+dialog_set = { field = "scaleStrokes", value = true }
+[[step]]
+dialog_set = { field = "grid.subdivisions", value = 3 }
+[[step]]
+dialog_cancel = true
+[[step]]
+expect = { query = "prefs.set", same = "prefs0" }
+[[step]]
+expect = { query = "document.preferences", same = "doc0" }
+[[step]]
+cmd = "app.preferences"
+[[step]]
+dialog_set = { field = "scaleStrokes", value = true }
+[[step]]
+dialog_set = { field = "grid.subdivisions", value = 3 }
+[[step]]
+key = "Escape"
+[[step]]
+expect = { query = "a11y", find = { role = "Dialog" }, exists = false, note = "verify: the dialog is gone after Escape" }
+[[step]]
+expect = { query = "prefs.set", same = "prefs0" }
+[[step]]
+expect = { query = "document.preferences", same = "doc0" }
+
+# A language previewed in the dialog goes back on Cancel.
+[[step]]
+cmd = "app.preferences"
+[[step]]
+click_label = { role = "ComboBox", name = "Interface Language" }
+[[step]]
+click_label = "Deutsch"
+[[step]]
+expect = { query = "a11y", find = { role = "Button", name = "Abbrechen" }, path = "/name", equals = "Abbrechen", note = "verify: the form reads in German at once" }
+[[step]]
+click_label = { role = "Button", name = "Abbrechen" }
+[[step]]
+cmd = "app.preferences"
+[[step]]
+expect = { query = "a11y", find = { role = "Button", name = "Cancel" }, path = "/name", equals = "Cancel", note = "the interface language is back to the one the dialog opened with" }
+[[step]]
+dialog_cancel = true
+
+# An invalid value keeps the dialog open with the message in the footer and changes nothing.
+[[step]]
+cmd = "app.preferences"
+[[step]]
+dialog_set = { field = "grid.horizontal", value = "wide" }
+[[step]]
+dialog_confirm = true
+expect_error = "is not a measurement"
+note = "verify: a Grids spacing that is not a measurement is refused with a document open (dialogs.rs preferences_document); if the document path skips it, use the no-document Cursor Key as FND-PREFS-S09 does"
+[[step]]
+expect = { query = "a11y", find = { role = "Dialog" }, exists = true }
+[[step]]
+expect = { query = "document.preferences", same = "doc0" }
+[[step]]
+screenshot = "the dialog stays open with the refusal in the footer"

@@ -1,0 +1,57 @@
+id = "FND-LINK-S12"
+title = "Find Missing Links dialog: one row per missing graphic with its page; Search, Locate and Offline act on one row; one undo step each"
+features = ["GFX-068", "GFX-117"]
+observed_by = ["ui", "document"]
+setup = "lk-doc"
+
+[[step]]
+cmd = "file.place"
+params = { path = "$out/art/b.png", x = 40, y = 72, width = 100 }
+save = "g0"
+
+[[step]]
+cmd = "file.place"
+params = { path = "$out/art/c.png", x = 160, y = 72, width = 100 }
+save = "g1"
+
+[[step]]
+cmd = "file.place"
+params = { path = "$out/art/wide.png", x = 280, y = 72, width = 100 }
+save = "g2"
+
+[[step]]
+cmd = "file.saveAs"
+params = { path = "$out/s12.designcraft" }
+
+[[step]]
+fs = "move"
+params = { from = "$out/art", to = "$out/art-moved" }
+
+[[step]]
+cmd = "file.close"
+
+[[step]]
+cmd = "app.open"
+params = { path = "$out/s12.designcraft" }
+
+[[step]]
+cmd = "links.findMissingDialog"
+save = "d"
+
+[[step]]
+expect = { saved = "d", path = "/missing", equals = 3 }
+
+[[step]]
+expect = { query = "a11y", find = { role = "ListItem", name_contains = "Page 1" }, exists = true }
+note = "verify: row names"
+
+[[step]]
+click_label = { role = "Button", name = "Search" }
+note = "first row"
+
+[[step]]
+screenshot = "Search lists candidates for that row only"
+
+[[step]]
+person = "Search, Locate\u2026 and Leave Offline each act on their own row"
+

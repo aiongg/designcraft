@@ -1,0 +1,92 @@
+id = "FND-BOOK-S10"
+title = "Adding an interchange file converts it to a native copy through book.add; refusals name the problem and add nothing"
+features = ["LNG-004"]
+observed_by = ["ui", "document"]
+setup = "book-saved-panel"
+# PR #4635. The panel's own flow (the picker, the save dialog, Cancel reading "Not added: x.idml" in the status line,
+# and the native file in a mixed pick still being added) needs file dialogs the runner does not answer: not scripted;
+# the engine path it calls is.
+differs_live = "the Add Document picker and the save dialog for the converted name"
+
+# An IDML file of our own: a blank document saved with an .idml name.
+[[step]]
+cmd = "file.new"
+[[step]]
+cmd = "file.saveAs"
+params = { path = "$out/bk-x.idml" }
+[[step]]
+cmd = "file.close"
+params = {}
+[[step]]
+snapshot = { name = "before", query = "book.list" }
+# Without convertTo it fails and adds nothing.
+[[step]]
+cmd = "book.add"
+params = { path = "$out/bk-x.idml" }
+expect_error = "is an interchange file; pass"
+[[step]]
+expect = { query = "book.list", same = "before" }
+# A batch with an interchange file adds nothing, not even the native file in it.
+[[step]]
+cmd = "book.add"
+params = { paths = ["$out/bk-d.designcraft", "$out/bk-x.idml"] }
+expect_error = "bk-x.idml"
+[[step]]
+expect = { query = "book.list", path = "/documents", length = 3 }
+# convertTo with several paths fails.
+[[step]]
+cmd = "book.add"
+params = { paths = ["$out/bk-d.designcraft", "$out/bk-x.idml"], convertTo = "$out/bk-x.designcraft" }
+expect_error = "`convertTo` takes a single `path`"
+# Converting onto an existing file without overwrite fails.
+[[step]]
+cmd = "file.new"
+[[step]]
+cmd = "file.saveAs"
+params = { path = "$out/bk-x.designcraft" }
+[[step]]
+cmd = "file.close"
+params = {}
+[[step]]
+cmd = "book.add"
+params = { path = "$out/bk-x.idml", convertTo = "$out/bk-x.designcraft" }
+expect_error = "exists"
+[[step]]
+expect = { query = "book.list", path = "/documents", length = 3 }
+# Converting a source that is open fails.
+[[step]]
+cmd = "file.open"
+params = { path = "$out/bk-x.idml" }
+[[step]]
+cmd = "book.add"
+params = { path = "$out/bk-x.idml", convertTo = "$out/bk-x.designcraft", overwrite = true }
+expect_error = "first"
+note = "close <file> first"
+[[step]]
+cmd = "file.close"
+params = {}
+# Saving as a native copy adds it; the source is not modified and the active document does not change.
+[[step]]
+cmd = "file.new"
+[[step]]
+cmd = "document.inspect"
+save = "active"
+[[step]]
+cmd = "book.add"
+params = { path = "$out/bk-x.idml", convertTo = "$out/bk-x.designcraft", overwrite = true }
+save = "added"
+[[step]]
+expect = { saved = "added", path = "/added", equals = 1 }
+[[step]]
+expect = { saved = "added", path = "/convertedTo", contains = "bk-x.designcraft" }
+[[step]]
+expect = { query = "book.list", path = "/documents", length = 4 }
+[[step]]
+expect = { query = "book.list", path = "/documents/3/status", equals = "available" }
+[[step]]
+expect = { query = "document.inspect", same = "active", note = "verify: document.inspect of the active document is unchanged by the conversion" }
+# The native copy takes Update Numbering.
+[[step]]
+cmd = "book.paginate"
+[[step]]
+expect = { query = "a11y", find = { role = "ListItem", name_contains = "bk-x:" }, exists = true }

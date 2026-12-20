@@ -1,0 +1,78 @@
+# reopen: 'Search Near Document' is also offered
+id = "FND-LINK-S10b"
+title = "Missing or Modified Links with missing graphics: count sentence, up to 10 names then 'and k more', all four buttons, Search Near Document on ask"
+features = ["GFX-058"]
+observed_by = ["ui", "a11y"]
+setup = "lk-doc"
+
+[[step]]
+cmd = "file.place"
+params = { path = "$out/art/a.png", x = 40, y = 72, width = 80 }
+save = "g0"
+
+[[step]]
+cmd = "file.place"
+params = { path = "$out/art/b.png", x = 140, y = 72, width = 80 }
+save = "g1"
+
+[[step]]
+cmd = "file.place"
+params = { path = "$out/art/c.png", x = 240, y = 72, width = 80 }
+save = "g2"
+
+[[step]]
+cmd = "file.place"
+params = { path = "$out/art/big.jpg", x = 40, y = 200, width = 80 }
+save = "gm"
+
+[[step]]
+cmd = "file.saveAs"
+params = { path = "$out/s10b.designcraft" }
+
+[[step]]
+fs = "remove"
+params = { path = "$out/art/b.png" }
+
+[[step]]
+fs = "remove"
+params = { path = "$out/art/c.png" }
+
+[[step]]
+cmd = "file.exportJpeg"
+params = { path = "$out/art/big.jpg", ppi = 72, quality = 40 }
+
+[[step]]
+cmd = "prefs.set"
+params = { findMissingLinks = "off", checkLinksOnOpen = true }
+
+[[step]]
+cmd = "file.close"
+
+[[step]]
+cmd = "app.open"
+params = { path = "$out/s10b.designcraft" }
+
+[[step]]
+wait_until = { query = "a11y", find = { name_contains = "linked graphics are missing. They show and export at preview resolution." }, exists = true, seconds = 10 }
+
+[[step]]
+expect = { query = "a11y", find = { role = "Button", name = "Find Missing Links\u2026" }, exists = true }
+
+[[step]]
+expect = { query = "a11y", find = { role = "Button", name = "Relink to Folder\u2026" }, exists = true }
+
+[[step]]
+cmd = "prefs.set"
+params = { findMissingLinks = "ask" }
+
+[[step]]
+cmd = "file.close"
+params = { discard = true }
+
+[[step]]
+cmd = "app.open"
+params = { path = "$out/s10b.designcraft" }
+
+[[step]]
+wait_until = { query = "a11y", find = { role = "Button", name = "Search Near Document" }, exists = true, seconds = 10 }
+note = "verify: the button's name; with findMissingLinks ask the warning offers the search"

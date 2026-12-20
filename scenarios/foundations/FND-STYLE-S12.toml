@@ -1,0 +1,108 @@
+id = "FND-STYLE-S12"
+title = "Deleting several styles at once asks one question, deletes all in one undo step, and refuses a built-in, a missing name or a deleted replacement as a whole"
+features = ["STY-039"]
+observed_by = ["document", "ui", "a11y"]
+setup = "sty-text"
+
+[[step]]
+cmd = "style.paragraph.create"
+params = { name = "A" }
+[[step]]
+cmd = "style.paragraph.create"
+params = { name = "B" }
+[[step]]
+cmd = "style.paragraph.create"
+params = { name = "C" }
+[[step]]
+cmd = "style.paragraph.create"
+params = { name = "D" }
+[[step]]
+cmd = "style.character.create"
+params = { name = "Ch" }
+[[step]]
+cmd = "text.select"
+params = { story = "$frame/story", anchor = 0, focus = 5 }
+[[step]]
+cmd = "style.paragraph.apply"
+params = { name = "A" }
+[[step]]
+cmd = "text.select"
+params = { story = "$frame/story", anchor = 6, focus = 10 }
+[[step]]
+cmd = "style.paragraph.apply"
+params = { name = "B" }
+[[step]]
+cmd = "text.select"
+params = { story = "$frame/story", anchor = 11, focus = 16 }
+[[step]]
+cmd = "style.paragraph.apply"
+params = { name = "C" }
+# The dialog for three styles (the panel's Shift-click selection is not scripted).
+[[step]]
+dialog_open = { id = "deleteParagraphStyle", fields = { name = "A", names = ["A", "B", "C"] } }
+note = "what open_delete builds for several styles."
+[[step]]
+expect = { query = "a11y", find = { name_contains = "Delete 3 paragraph styles?" }, exists = true }
+[[step]]
+dialog_set = { field = "replaceWith", value = "D" }
+[[step]]
+dialog_confirm = true
+[[step]]
+expect = { query = "style.list", path = "/paragraph", not_contains = "A" }
+note = "verify: a string-array contains matches an element equal to 'A' (not the substring of other names)."
+[[step]]
+expect = { query = "find.find", params = { find = "Alpha", scope = "document", findFormat = { paraStyle = "D" } }, path = "/matches", length = 1 }
+[[step]]
+expect = { query = "find.find", params = { find = "Gamma", scope = "document", findFormat = { paraStyle = "D" } }, path = "/matches", length = 1 }
+# One Undo restores all three.
+[[step]]
+menu = "Edit › Undo"
+[[step]]
+expect = { query = "style.list", path = "/paragraph", contains = "A" }
+[[step]]
+expect = { query = "style.list", path = "/paragraph", contains = "B" }
+[[step]]
+expect = { query = "style.list", path = "/paragraph", contains = "C" }
+# A whole call is refused for a built-in or a missing name: nothing changes.
+[[step]]
+snapshot = { name = "before", query = "style.list" }
+[[step]]
+cmd = "style.delete"
+params = { kind = "paragraph", names = ["A", "[Basic Paragraph]"], replaceWith = "D" }
+expect_error = "built in"
+[[step]]
+cmd = "style.delete"
+params = { kind = "paragraph", names = ["A", "NoSuchStyle"], replaceWith = "D" }
+expect_error = "no paragraph style"
+[[step]]
+expect = { query = "style.list", path = "/paragraph", same = "before" }
+# A style named in `names` can't be another's replacement.
+[[step]]
+cmd = "style.delete"
+params = { kind = "paragraph", names = ["A", "B"], replaceWith = "A" }
+expect_error = "can't replace another style"
+note = "the code finds `replaceWith` equal to a deleted style; the message depends on which check fires first (`can't be the deleted style` for A itself). Both refuse the call as a whole; if this fails on the text, read the actual message in the report."
+[[step]]
+expect = { query = "style.list", path = "/paragraph", same = "before" }
+# Shift-click selects the range A to C in the panel; Delete asks once for all three. verify: the rows' roles, the dialog's text, and that a click on a row selects it.
+[[step]]
+request = { method = "ui.set", params = { panel = "paragraphStyles" } }
+[[step]]
+click_label = { name = "A" }
+[[step]]
+click_label = { name = "C" }
+shift = true
+[[step]]
+expect = { query = "a11y", find = { name = "B" }, path = "/selected", equals = true }
+note = "the range holds the row between the two clicks"
+[[step]]
+key = "Delete"
+[[step]]
+expect = { query = "a11y", find = { name_contains = "Delete 3 paragraph styles?" }, exists = true }
+[[step]]
+dialog_confirm = true
+[[step]]
+expect = { query = "style.list", path = "/paragraph", not_contains = "B" }
+[[step]]
+expect = { query = "a11y", find = { name = "B" }, exists = false }
+note = "the deleted rows are gone from the panel, and with them their selection"

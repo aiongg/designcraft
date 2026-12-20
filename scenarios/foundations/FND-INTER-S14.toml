@@ -1,0 +1,13 @@
+id = "FND-INTER-S14"
+title = "Hidden Until Triggered in a real PDF viewer: B is hidden at open and shown after clicking A; the plain PDF draws B"
+features = ["INT-048"]
+observed_by = ["person"]
+setup = "in-vis-set"
+not_scriptable = "needs a real PDF viewer: visibility and named actions are interpreted by the viewer, and no control method reads a PDF's optional-content or action dictionaries (file.inspectPdf, #4690, reads content streams only)"
+differs_live = "a real PDF viewer"
+
+[[step]]
+cmd = "file.exportPdf"
+params = { path = "$out/inter-s14.pdf" }
+[[step]]
+person = "Open inter-s14.pdf in a viewer that runs PDF actions: B is hidden at open and visible after clicking A. A PDF/X-4 export of the same document (standard x4) draws B."

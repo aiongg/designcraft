@@ -1,0 +1,53 @@
+id = "FND-INTER-S07"
+title = "Show/Hide targets: only buttons and fields qualify, the item can't target itself, Hidden Until Triggered refuses a plain object and stays drawn in print and a flat export"
+features = ["INT-048"]
+observed_by = ["document", "ui", "render"]
+setup = "in-vis"
+# needs: #4691 (ui.render probe) to count pixels of B in print/non-interactive output; until then that part is a person step.
+
+[[step]]
+cmd = "button.addAction"
+params = { ids = ["$a/id"], action = "showHide", targets = [{ id = "$b/id", show = true }, { id = "$f/id", show = false }] }
+[[step]]
+expect = { query = "button.list", path = "/0/events/0/actions/0/action/targets", length = 2 }
+[[step]]
+cmd = "button.hiddenUntilTriggered"
+params = { ids = ["$b/id"], hidden = true }
+[[step]]
+expect = { query = "button.list", path = "/1/hiddenUntilTriggered", equals = true }
+[[step]]
+note = "a plain rectangle is refused"
+cmd = "button.hiddenUntilTriggered"
+params = { ids = ["$rr/id"], hidden = true }
+expect_error = "not a button, form field or multi-state object"
+[[step]]
+note = "a plain rectangle as a target is refused"
+cmd = "button.addAction"
+params = { ids = ["$a/id"], action = "showHide", targets = [{ id = "$rr/id", show = true }] }
+expect_error = "is not a button or form field"
+[[step]]
+note = "A as its own target is dropped"
+cmd = "button.addAction"
+params = { ids = ["$a/id"], event = "rollOver", action = "showHide", targets = [{ id = "$a/id", show = true }, { id = "$b/id", show = false }] }
+[[step]]
+expect = { query = "button.list", path = "/0/events/1/actions/0/action/targets", length = 1 }
+[[step]]
+expect = { query = "button.list", path = "/0/events/1/actions/0/action/targets/0/id", equals = "$b/id" }
+[[step]]
+note = "one Undo reverses each change"
+cmd = "edit.undo"
+[[step]]
+expect = { query = "button.list", path = "/0/events", length = 1 }
+[[step]]
+cmd = "edit.undo"
+[[step]]
+expect = { query = "button.list", path = "/1/hiddenUntilTriggered", equals = false }
+[[step]]
+note = "B stays in the document layout while Hidden Until Triggered is on (re-apply it)"
+cmd = "button.hiddenUntilTriggered"
+params = { ids = ["$b/id"], hidden = true }
+[[step]]
+note = "verify: document.inspect lists the spread's items; B is among them"
+expect = { query = "document", path = "/spreads/0/items", length = 4 }
+[[step]]
+person = "Layout view: B is still drawn. Print preview or a non-interactive PDF (standard x4) also draws B. (With #4691, a ui.render probe over B's rectangle turns this into a pixel check.)"

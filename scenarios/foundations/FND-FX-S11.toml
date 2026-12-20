@@ -1,0 +1,64 @@
+id = "FND-FX-S11"
+title = "A graphic's level travels with the graphic through Copy and Paste Into"
+features = ["COL-181"]
+observed_by = ["document", "render"]
+setup = "fx-all"
+# Mirrors the engine test paste_levels.rs. The clip of the pasted shadow is a person's look.
+
+[[step]]
+cmd = "frame.create"
+params = { rect = [450, 260, 550, 360] }
+save = "target"
+[[step]]
+cmd = "selection.set"
+params = { ids = ["$im/id"], content = true }
+[[step]]
+cmd = "object.effects"
+params = { level = "graphic", effects = { dropShadow = { on = true } } }
+[[step]]
+expect = { query = "object.levels", params = { ids = ["$im/id"] }, path = "/levels/3/effects", contains = "dropShadow" }
+[[step]]
+cmd = "edit.copy"
+[[step]]
+cmd = "selection.set"
+params = { ids = ["$target/id"] }
+[[step]]
+snapshot = { name = "h", query = "document.history" }
+[[step]]
+cmd = "edit.pasteInto"
+save = "pasted"
+[[step]]
+note = "the pasted graphic keeps the shadow. verify: the result of edit.pasteInto carries the new child's id in `ids`"
+expect = { query = "object.levels", params = { ids = ["$pasted/ids/0"], content = true }, path = "/levels/3/effects", contains = "dropShadow" }
+[[step]]
+note = "neither frame's own levels gain a shadow"
+expect = { query = "object.levels", params = { ids = ["$target/id"] }, path = "/levels/0/effects", length = 0 }
+[[step]]
+expect = { query = "object.levels", params = { ids = ["$im/id"] }, path = "/levels/0/effects", length = 0 }
+[[step]]
+expect = { query = "object.levels", params = { ids = ["$im/id"], content = true }, path = "/levels/3/effects", contains = "dropShadow" }
+[[step]]
+screenshot = "the pasted graphic inside the target frame: its shadow is clipped by the frame"
+[[step]]
+note = "Undo of the paste removes it"
+cmd = "edit.undo"
+[[step]]
+expect = { query = "document.history", same = "h" }
+[[step]]
+note = "copying the whole frame and pasting in place keeps both the frame's and the graphic's levels"
+cmd = "object.opacity"
+params = { opacity = 0.7, ids = ["$im/id"] }
+[[step]]
+cmd = "selection.set"
+params = { ids = ["$im/id"] }
+[[step]]
+cmd = "edit.copy"
+[[step]]
+cmd = "edit.pasteInPlace"
+save = "copy2"
+[[step]]
+expect = { query = "object.levels", params = { ids = ["$copy2/ids/0"] }, path = "/levels/0/opacity", equals = 0.7 }
+[[step]]
+expect = { query = "object.levels", params = { ids = ["$copy2/ids/0"] }, path = "/levels/3/effects", contains = "dropShadow" }
+[[step]]
+person = "Check the Paste Into screenshot: the shadow is cut off by the target frame's edge."

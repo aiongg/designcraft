@@ -1,0 +1,60 @@
+id = "FND-STYLE-S11"
+title = "The Delete Style dialog names the kind in its prompt, starts at the plain style with Preserve Formatting on, disables it for other replacements, and re-bases the default and children"
+features = ["STY-039"]
+observed_by = ["ui", "document", "a11y"]
+setup = "sty-used"
+# Spec vs code: the prompt is the per-kind string "This style is in use. Text using it will be reassigned to:", not the generic "Uses will be reassigned to:".
+
+[[step]]
+cmd = "style.paragraph.create"
+params = { name = "Child", basedOn = "Big" }
+[[step]]
+cmd = "style.setDefault"
+params = { kind = "paragraph", name = "Big" }
+[[step]]
+dialog_open = { id = "deleteParagraphStyle", fields = { name = "Big" } }
+note = "what open_delete builds for one style (dialogs/style_forms.rs open_delete)."
+[[step]]
+expect = { query = "a11y", find = { name_contains = "This style is in use. Text using it will be reassigned to:" }, exists = true }
+# The default replacement starts as the kind's default and Preserve Formatting is shown.
+[[step]]
+expect = { query = "a11y", find = { role = "CheckBox", name = "Preserve Formatting" }, exists = true }
+[[step]]
+screenshot = "Delete Style dialog for Big"
+# Amendment 4 (20 Dec): the picker starts at the kind's no-style choice with Preserve Formatting on and enabled.
+[[step]]
+expect = { query = "ui.inspect", path = "/dialog/fields/replaceWith", equals = "[No Paragraph Style]" }
+note = "verify against the head under test: PR head 569b2eb03 predates Amendment 4 (commit 19d099aa3, in the hand-test fix batch) and its form writes [Basic Paragraph] when the field is absent. On that head this step fails; it passes once the fix batch is in. The draft key path (/dialog/fields/replaceWith) is also unconfirmed."
+[[step]]
+expect = { query = "a11y", find = { role = "CheckBox", name = "Preserve Formatting" }, path = "/enabled", equals = true }
+# Another replacement disables Preserve Formatting with its description.
+[[step]]
+dialog_set = { field = "replaceWith", value = "Other" }
+[[step]]
+expect = { query = "a11y", find = { role = "CheckBox", name = "Preserve Formatting" }, path = "/enabled", equals = false }
+[[step]]
+expect = { query = "a11y", find = { name_contains = "Applies only when replacing with" }, exists = true }
+[[step]]
+dialog_confirm = true
+[[step]]
+expect = { query = "style.list", path = "/paragraph", not_contains = "Big" }
+[[step]]
+expect = { query = "style.list", path = "/defaults/paragraph", equals = "Other" }
+[[step]]
+expect = { query = "find.find", params = { find = "Alpha", scope = "document", findFormat = { paraStyle = "Other" } }, path = "/matches", length = 1 }
+[[step]]
+expect = { query = "find.find", params = { find = "Alpha", scope = "document", findFormat = { chars = { size = 14 } } }, path = "/matches", length = 1 }
+# Object styles: no Preserve Formatting box, and preserveFormatting:false is refused.
+[[step]]
+cmd = "style.object.create"
+params = { name = "Box" }
+[[step]]
+cmd = "style.delete"
+params = { kind = "object", name = "Box", preserveFormatting = false }
+expect_error = "Preserve Formatting off is not available for object styles yet"
+[[step]]
+dialog_open = { id = "deleteObjectStyle", fields = { name = "Box" } }
+[[step]]
+expect = { query = "a11y", find = { role = "CheckBox", name = "Preserve Formatting" }, exists = false }
+[[step]]
+dialog_cancel = true

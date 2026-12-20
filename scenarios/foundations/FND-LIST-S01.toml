@@ -1,0 +1,79 @@
+# FND-LIST-S01 (WSP-077). The first plain click applies Alder, so the style snapshot is taken after
+# it and the modified clicks must leave it. The group row Trees between Cedar and Dogwood is selected
+# by the range but is no style, so `listSelections` leaves it out. Row names: a row reads as its
+# style name (the current style shows its name in the panel's summary line too, which is why Alder is
+# only clicked once). Not scripted: the '+' mark on the current style (a11y name of the current row).
+# Status: fully scriptable. verify: the exact-name match finds the row (not its cell or the summary)
+# and the first matching node is the row; the Cmd+A key is a Cmd+key chord ('A').
+id = "FND-LIST-S01"
+title = "Shift and Cmd clicks select ranges and toggles in the style panels without applying a style"
+features = ["WSP-077"]
+observed_by = ["ui", "a11y"]
+setup = "list-styles"
+
+[[step]]
+request = { method = "ui.set", params = { panel = "paragraphStyles" } }
+
+[[step]]
+click_label = "Alder"
+
+[[step]]
+snapshot = { name = "ps1", query = "type.selectionAttrs" }
+
+[[step]]
+click_label = "Dogwood"
+shift = true
+
+[[step]]
+expect = { query = "ui.inspect", path = "/listSelections/paragraphStyles", equals = ["Alder", "Birch", "Cedar", "Trees/Dogwood"] }
+
+[[step]]
+click_label = "Birch"
+mods = ["cmd"]
+
+[[step]]
+expect = { query = "ui.inspect", path = "/listSelections/paragraphStyles", equals = ["Alder", "Cedar", "Trees/Dogwood"] }
+
+[[step]]
+click_label = "Elm"
+mods = ["cmd"]
+
+[[step]]
+expect = { query = "ui.inspect", path = "/listSelections/paragraphStyles", equals = ["Alder", "Cedar", "Trees/Dogwood", "Trees/Elm"] }
+
+[[step]]
+expect = { query = "type.selectionAttrs", path = "/paragraphStyle", same = "ps1" }
+
+[[step]]
+expect = { query = "a11y", find = { name = "Cedar" }, path = "/selected", equals = true }
+
+[[step]]
+expect = { query = "a11y", find = { name = "Birch" }, path = "/selected", equals = false }
+
+[[step]]
+request = { method = "ui.set", params = { panel = "characterStyles" } }
+
+[[step]]
+click_label = "Fern"
+
+[[step]]
+snapshot = { name = "cs1", query = "type.selectionAttrs" }
+
+[[step]]
+key = "Shift+ArrowDown"
+
+[[step]]
+expect = { query = "ui.inspect", path = "/listSelections/characterStyles", contains = "Gorse" }
+
+[[step]]
+key = "Cmd+A"
+
+[[step]]
+expect = { query = "ui.inspect", path = "/listSelections/characterStyles", contains = "Juniper" }
+
+[[step]]
+expect = { query = "ui.inspect", path = "/listSelections/characterStyles", contains = "Fern" }
+
+[[step]]
+expect = { query = "type.selectionAttrs", path = "/characterStyle", same = "cs1" }
+

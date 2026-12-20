@@ -1,0 +1,125 @@
+id = "FND-FIND-S01"
+title = "Code characters: standard return, Japanese bullet, ideographic space, Han, and the two nonbreaking spaces are found on the Text and GREP tabs; each tab reads only its own form"
+features = ["TED-065", "TED-066", "TED-172", "TED-173", "TED-174"]
+observed_by = ["document", "ui", "a11y"]
+setup = "fd-sample"
+
+# The story is built in the fd-sample setup. The Text-tab code is ^X and the GREP form ~X; ^s is U+00A0 and ^S is U+202F on both tabs (20 Dec amendment).
+
+[[step]]
+note = "Japanese bullet: Text tab"
+expect = { query = "find.find", params = { find = "^5" }, length = 1 }
+[[step]]
+expect = { query = "find.find", params = { find = "^5" }, path = "/0/text", equals = "\u30fb" }
+[[step]]
+note = "Japanese bullet: GREP tab, same text"
+expect = { query = "find.find", params = { find = "~5", grep = true }, length = 1 }
+[[step]]
+expect = { query = "find.find", params = { find = "~5", grep = true }, path = "/0/text", equals = "\u30fb" }
+[[step]]
+note = "ideographic space: Text tab"
+expect = { query = "find.find", params = { find = "^(" }, length = 1 }
+[[step]]
+expect = { query = "find.find", params = { find = "^(" }, path = "/0/text", equals = "\u3000" }
+[[step]]
+note = "ideographic space: GREP tab, same text"
+expect = { query = "find.find", params = { find = "~(", grep = true }, length = 1 }
+[[step]]
+expect = { query = "find.find", params = { find = "~(", grep = true }, path = "/0/text", equals = "\u3000" }
+[[step]]
+note = "a Han character: Text tab"
+expect = { query = "find.find", params = { find = "^K" }, length = 1 }
+[[step]]
+expect = { query = "find.find", params = { find = "^K" }, path = "/0/text", equals = "\u6f22" }
+[[step]]
+note = "a Han character: GREP tab, same text"
+expect = { query = "find.find", params = { find = "~K", grep = true }, length = 1 }
+[[step]]
+expect = { query = "find.find", params = { find = "~K", grep = true }, path = "/0/text", equals = "\u6f22" }
+[[step]]
+note = "nonbreaking space: Text tab"
+expect = { query = "find.find", params = { find = "^s" }, length = 1 }
+[[step]]
+expect = { query = "find.find", params = { find = "^s" }, path = "/0/text", equals = "\u00a0" }
+[[step]]
+note = "nonbreaking space: GREP tab, same text"
+expect = { query = "find.find", params = { find = "~s", grep = true }, length = 1 }
+[[step]]
+expect = { query = "find.find", params = { find = "~s", grep = true }, path = "/0/text", equals = "\u00a0" }
+[[step]]
+note = "fixed-width nonbreaking space: Text tab"
+expect = { query = "find.find", params = { find = "^S" }, length = 1 }
+[[step]]
+expect = { query = "find.find", params = { find = "^S" }, path = "/0/text", equals = "\u202f" }
+[[step]]
+note = "fixed-width nonbreaking space: GREP tab, same text"
+expect = { query = "find.find", params = { find = "~S", grep = true }, length = 1 }
+[[step]]
+expect = { query = "find.find", params = { find = "~S", grep = true }, path = "/0/text", equals = "\u202f" }
+[[step]]
+note = "^b is the standard return: it finds the same places on both tabs (verify: its count equals ^p's)"
+expect = { query = "find.find", params = { find = "^b" }, path = "/0", exists = true }
+[[step]]
+expect = { query = "find.find", params = { find = "~b", grep = true }, path = "/0", exists = true }
+[[step]]
+note = "the Text tab reads `\\` and `~` as plain characters"
+expect = { query = "find.find", params = { find = "\\" }, length = 1 }
+[[step]]
+expect = { query = "find.find", params = { find = "~" }, length = 1 }
+[[step]]
+note = "GREP: `\\\\` is a literal backslash, `\\~` a literal tilde"
+expect = { query = "find.find", params = { find = "\\\\", grep = true }, length = 1 }
+[[step]]
+expect = { query = "find.find", params = { find = "\\~", grep = true }, length = 1 }
+[[step]]
+note = "on the GREP tab `^` is the paragraph-start anchor (two paragraphs). verify: empty matches are listed, one per paragraph"
+expect = { query = "find.find", params = { find = "^", grep = true }, length = 2 }
+# UI: the Find what picker lists the new codes with the code in the label, on each tab.
+# verify: the dialog opens through app.findChange on its Text tab; the pickers are the buttons "Insert Special Character for Find|Change"; a submenu row opens by hovering it; labels are "<name> (<code>)"; ui.inspect lists the draft under /dialog/fields.
+[[step]]
+request = { method = "ui.menu.invoke", params = { command = "app.findChange" } }
+[[step]]
+click_label = { role = "Button", name = "Insert Special Character for Find" }
+[[step]]
+hover_label = { role = "MenuItem", name = "Break Character" }
+[[step]]
+expect = { query = "a11y", find = { role = "MenuItem", name = "Standard Carriage Return (^b)" }, exists = true }
+[[step]]
+hover_label = { role = "MenuItem", name = "Symbols" }
+[[step]]
+expect = { query = "a11y", find = { role = "MenuItem", name = "Japanese Bullet (^5)" }, exists = true }
+[[step]]
+hover_label = { role = "MenuItem", name = "White Space" }
+[[step]]
+expect = { query = "a11y", find = { role = "MenuItem", name = "Nonbreaking Space (Fixed Width) (^S)" }, exists = true }
+[[step]]
+expect = { query = "a11y", find = { role = "MenuItem", name = "Ideographic Space (^()" }, exists = true }
+[[step]]
+hover_label = { role = "MenuItem", name = "Symbols" }
+[[step]]
+click_label = { role = "MenuItem", name = "Japanese Bullet (^5)" }
+[[step]]
+expect = { query = "ui.inspect", path = "/dialog/fields/find", equals = "^5" }
+# The GREP tab lists the same entries with ~ codes.
+[[step]]
+click_label = { role = "RadioButton", name = "GREP" }
+[[step]]
+click_label = { role = "Button", name = "Insert Special Character for Find" }
+[[step]]
+hover_label = { role = "MenuItem", name = "Break Character" }
+[[step]]
+expect = { query = "a11y", find = { role = "MenuItem", name = "Standard Carriage Return (~b)" }, exists = true }
+[[step]]
+hover_label = { role = "MenuItem", name = "Symbols" }
+[[step]]
+expect = { query = "a11y", find = { role = "MenuItem", name = "Japanese Bullet (~5)" }, exists = true }
+[[step]]
+hover_label = { role = "MenuItem", name = "White Space" }
+[[step]]
+expect = { query = "a11y", find = { role = "MenuItem", name = "Nonbreaking Space (Fixed Width) (~S)" }, exists = true }
+[[step]]
+expect = { query = "a11y", find = { role = "MenuItem", name = "Ideographic Space (~()" }, exists = true }
+[[step]]
+hover_label = { role = "MenuItem", name = "Symbols" }
+[[step]]
+click_label = { role = "MenuItem", name = "Japanese Bullet (~5)" }

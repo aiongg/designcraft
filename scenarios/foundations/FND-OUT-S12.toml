@@ -1,0 +1,69 @@
+id = "FND-OUT-S12"
+title = "Print, Export PDF and Export Images send section numbering unless the preference is on; a refused range keeps the dialog open with the engine's message and announces it"
+features = []
+observed_by = ["ui", "a11y", "export"]
+setup = "out-sections"
+# PR 2. The Export PDF and Print dialogs ask for a file or a printer after OK, which the runner cannot answer (native dialogs); the
+# Print dialog's refusal comes before any job, so it is scripted. The engine side of every number reading is S11.
+# verify: the dialog ids are print, pdfExport, exportImages; the Print dialog's range field is `range` = "range" with `pages`.
+
+[[step]]
+dialog_open = "print"
+[[step]]
+dialog_set = { field = "range", value = "range" }
+[[step]]
+dialog_set = { field = "pages", value = "SecZ:1" }
+[[step]]
+dialog_confirm = true
+expect_error = "SecZ:1"
+note = "verify: the confirm returns the engine's refusal and keeps the dialog open"
+[[step]]
+expect = { query = "document.inspect", path = "/dialog/id", equals = "print" }
+[[step]]
+expect = { query = "document.inspect", path = "/dialog/fields/status", contains = "SecZ:1" }
+[[step]]
+expect = { query = "announcements", contains = "SecZ:1" }
+note = "verify: the refusal is announced in a polite live region"
+[[step]]
+dialog_cancel = true
+# Export Images seeds its range from the selected pages in the same numbering: the Pages panel selection is the source and has no setter (see the report), so the engine call stands in.
+[[step]]
+cmd = "file.exportPng"
+params = { path = "$out/out-s12.png", pageNumbering = "section", pages = "ii-iii" }
+save = "png"
+[[step]]
+cmd = "file.exportPng"
+params = { path = "$out/out-s12b.png", pageNumbering = "absolute", pages = "ii-iii" }
+expect_error = "page"
+# With the preference on, "3" is the third page and names do not resolve.
+[[step]]
+cmd = "prefs.set"
+params = { absolutePageNumbers = true }
+[[step]]
+dialog_open = "print"
+[[step]]
+dialog_set = { field = "range", value = "range" }
+[[step]]
+dialog_set = { field = "pages", value = "ii" }
+[[step]]
+dialog_confirm = true
+expect_error = "ii"
+note = "with absolute numbers a page name is not a page: the dialog sends pageNumbering absolute and the engine refuses it"
+[[step]]
+dialog_cancel = true
+# A book export is always positions; section numbering is refused.
+[[step]]
+cmd = "file.saveAs"
+params = { path = "$out/out-s12.designcraft" }
+[[step]]
+cmd = "book.new"
+params = { path = "$out/out-s12.dcbook" }
+[[step]]
+cmd = "book.add"
+params = { path = "$out/out-s12.designcraft" }
+[[step]]
+cmd = "book.exportPdf"
+params = { pageNumbering = "section", pages = "1" }
+expect_error = "book page ranges are positions; `pageNumbering` section isn't available"
+[[step]]
+person = "In the Export Images dialog with two pages selected in the Pages panel across a section boundary, the range box is seeded in the same numbering the dialog sends, and Apply Parent and Move Pages still take absolute positions. The Export PDF dialog refusal (a range such as SecZ:1) keeps the dialog open with the engine's text."

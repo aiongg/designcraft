@@ -1,0 +1,110 @@
+id = "FND-STYLE-S10"
+title = "Delete Style with Preserve Formatting keeps the text's look in frames, table cells and footnotes; without it the text takes the plain style's look; Undo restores"
+features = ["STY-039"]
+observed_by = ["render", "document"]
+setup = "sty-text"
+
+[[step]]
+cmd = "style.paragraph.create"
+params = { name = "Big", chars = { size = 30 } }
+[[step]]
+cmd = "style.character.create"
+params = { name = "Red", chars = { size = 22 } }
+[[step]]
+cmd = "text.select"
+params = { story = "$frame/story", anchor = 0, focus = 5 }
+[[step]]
+cmd = "style.paragraph.apply"
+params = { name = "Big" }
+# A footnote paragraph using Big.
+[[step]]
+cmd = "text.select"
+params = { story = "$frame/story", anchor = 5, focus = 5 }
+[[step]]
+cmd = "footnote.insert"
+params = { text = "Note text" }
+note = "the caret moves into the new footnote's text, so the next apply reaches the footnote paragraph."
+[[step]]
+cmd = "style.paragraph.apply"
+params = { name = "Big" }
+note = "verify: with the caret in the footnote, apply targets the footnote paragraph (not the host story)."
+# A table cell paragraph using Big.
+[[step]]
+cmd = "frame.create"
+params = { rect = [72, 320, 432, 500], content = "text", text = "" }
+save = "cells"
+[[step]]
+cmd = "text.select"
+params = { story = "$cells/story", anchor = 0, focus = 0 }
+[[step]]
+cmd = "table.insert"
+params = { rows = 2, cols = 2 }
+save = "t"
+[[step]]
+cmd = "table.setCell"
+params = { story = "$t/story", table = "$t/table", row = 0, col = 0, text = "Cell text" }
+[[step]]
+cmd = "text.select"
+params = { story = "$t/story", anchor = 0, focus = 0 }
+[[step]]
+caret = { story = "$t/story", table = "$t/table", row = 0, col = 0, at = "end" }
+[[step]]
+cmd = "style.paragraph.apply"
+params = { name = "Big" }
+[[step]]
+screenshot = "before: frame, footnote and cell text in Big"
+[[step]]
+expect = { query = "find.find", params = { find = "Alpha", scope = "document", findFormat = { chars = { size = 30 } } }, path = "/matches", length = 1 }
+[[step]]
+expect = { query = "find.find", params = { find = "Cell text", scope = "document", findFormat = { chars = { size = 30 } } }, path = "/matches", length = 1 }
+# With Preserve Formatting (the default).
+[[step]]
+cmd = "style.delete"
+params = { kind = "paragraph", name = "Big", replaceWith = "[No Paragraph Style]" }
+[[step]]
+expect = { query = "find.find", params = { find = "Alpha", scope = "document", findFormat = { chars = { size = 30 } } }, path = "/matches", length = 1 }
+[[step]]
+expect = { query = "find.find", params = { find = "Cell text", scope = "document", findFormat = { chars = { size = 30 } } }, path = "/matches", length = 1 }
+[[step]]
+expect = { query = "find.find", params = { find = "Alpha", scope = "document", findFormat = { paraStyle = "[No Paragraph Style]" } }, path = "/matches", length = 1 }
+[[step]]
+screenshot = "after Preserve Formatting: the look is unchanged"
+[[step]]
+menu = "Edit › Undo"
+[[step]]
+expect = { query = "style.list", path = "/paragraph", contains = "Big" }
+# Without it.
+[[step]]
+cmd = "style.delete"
+params = { kind = "paragraph", name = "Big", replaceWith = "[No Paragraph Style]", preserveFormatting = false }
+[[step]]
+expect = { query = "find.find", params = { find = "Alpha", scope = "document", findFormat = { chars = { size = 30 } } }, path = "/matches", length = 0 }
+[[step]]
+expect = { query = "find.find", params = { find = "Cell text", scope = "document", findFormat = { chars = { size = 30 } } }, path = "/matches", length = 0 }
+[[step]]
+screenshot = "after deleting without Preserve Formatting: the text shrinks"
+[[step]]
+menu = "Edit › Undo"
+[[step]]
+expect = { query = "style.list", path = "/paragraph", contains = "Big" }
+# A run in Red with its own local size override keeps its look and its own size wins.
+[[step]]
+cmd = "text.select"
+params = { story = "$frame/story", anchor = 6, focus = 10 }
+[[step]]
+cmd = "style.character.apply"
+params = { name = "Red" }
+[[step]]
+cmd = "type.char"
+params = { attrs = { size = 40 } }
+[[step]]
+cmd = "style.delete"
+params = { kind = "character", name = "Red", replaceWith = "[None]" }
+[[step]]
+expect = { query = "find.find", params = { find = "Beta", scope = "document", findFormat = { chars = { size = 40 } } }, path = "/matches", length = 1 }
+[[step]]
+menu = "Edit › Undo"
+[[step]]
+expect = { query = "style.list", path = "/character", contains = "Red" }
+[[step]]
+person = "Render check, three parts: the frame, footnote and cell text look the same after the preserved delete and shrink without it; the paragraph panel shows [No Paragraph Style] on the affected text after the preserved delete."

@@ -1,0 +1,125 @@
+id = "FND-CMS-S11"
+title = "Paste between documents of different profiles: numbers kept or converted, asking pastes nothing, other applications never ask"
+features = ["COL-221"]
+observed_by = ["ui", "document"]
+setup = "cms-reset"
+# verify: the window's Cmd+V reaches edit.paste with askProfiles (control calls of edit.paste don't ask unless
+# they carry askProfiles). The clipboard of control requests is the session's own copy (edit.copy).
+
+[[step]]
+cmd = "file.new"
+[[step]]
+cmd = "color.assignProfiles"
+params = { cmyk = "DesignCraft Generic CMYK (SWOP-like)" }
+[[step]]
+cmd = "frame.create"
+params = { rect = [72, 72, 172, 172] }
+save = "src"
+[[step]]
+cmd = "object.color"
+params = { color = { c = 60, m = 10, y = 0, k = 0 }, ids = ["$src/id"] }
+save = "srccol"
+[[step]]
+cmd = "selection.set"
+params = { ids = ["$src/id"] }
+[[step]]
+cmd = "edit.copy"
+[[step]]
+note = "the target document B is untagged: its CMYK is the working space"
+cmd = "file.new"
+[[step]]
+note = "Preserve Embedded pastes the numbers unchanged (the swatch keeps its value-name)"
+cmd = "edit.paste"
+save = "p1"
+[[step]]
+expect = { query = "document", path = "/spreads/0/items/0/fill", equals = "$srccol/swatch" }
+[[step]]
+note = "paste is one undo step"
+expect = { query = "document.history", path = "/undo", length = 1 }
+[[step]]
+cmd = "color.settings"
+params = { cmykPolicy = "off" }
+[[step]]
+cmd = "edit.paste"
+[[step]]
+expect = { query = "document", path = "/spreads/0/items/1/fill", equals = "$srccol/swatch" }
+[[step]]
+cmd = "color.settings"
+params = { cmykPolicy = "preserveNumbers" }
+[[step]]
+cmd = "edit.paste"
+[[step]]
+expect = { query = "document", path = "/spreads/0/items/2/fill", equals = "$srccol/swatch" }
+[[step]]
+note = "Convert converts the copy before swatches merge: the pasted colour has other numbers and no equal duplicate appears"
+cmd = "color.settings"
+params = { cmykPolicy = "convert" }
+[[step]]
+cmd = "edit.paste"
+[[step]]
+expect = { query = "document", path = "/spreads/0/items/3/fill", not_equals = "$srccol/swatch" }
+[[step]]
+expect = { query = "document", save = "d1" }
+[[step]]
+note = "a second Convert paste lands on the same converted swatch (no duplicate for an equal converted colour)"
+cmd = "edit.paste"
+[[step]]
+expect = { query = "document", path = "/spreads/0/items/4/fill", equals = "$d1/spreads/0/items/3/fill" }
+[[step]]
+note = "asking on"
+cmd = "color.settings"
+params = { cmykPolicy = "preserve", askPasteMismatch = true }
+[[step]]
+note = "asking: the command alone returns the question and pastes nothing"
+snapshot = { name = "before_ask", query = "document" }
+[[step]]
+cmd = "edit.paste"
+params = { askProfiles = true }
+save = "asked"
+[[step]]
+expect = { saved = "asked", path = "/profileQuestion/cmyk/from", equals = "DesignCraft Generic CMYK (SWOP-like)" }
+[[step]]
+expect = { query = "document", path = "/spreads/0/items", same = "before_ask" }
+[[step]]
+cmd = "edit.pasteInPlace"
+params = { askProfiles = true }
+save = "asked2"
+[[step]]
+expect = { saved = "asked2", path = "/profileQuestion/cmyk", exists = true }
+[[step]]
+note = "the window: Cmd+V opens the Keep / Convert dialog with Cancel. verify the key reaches the asking path"
+key = "Cmd+V"
+[[step]]
+expect = { query = "ui.inspect", path = "/dialog/id", equals = "profileAlert" }
+[[step]]
+expect = { query = "a11y", find = { role = "RadioButton", name = "Keep the colour numbers" }, exists = true }
+[[step]]
+expect = { query = "a11y", find = { role = "RadioButton", name = "Convert the colours to the document's profile" }, exists = true }
+[[step]]
+expect = { query = "a11y", find = { role = "Button", name = "Cancel" }, exists = true }
+[[step]]
+click_label = { role = "Button", name = "Cancel" }
+[[step]]
+expect = { query = "document", path = "/spreads/0/items", same = "before_ask" }
+[[step]]
+key = "Cmd+V"
+[[step]]
+dialog_set = { field = "choice.cmyk", value = "convert" }
+[[step]]
+dialog_confirm = true
+[[step]]
+expect = { query = "document", path = "/spreads/0/items", changed = "before_ask" }
+[[step]]
+note = "content from another application carries no profile and is never asked about"
+clipboard_set = "plain words"
+[[step]]
+cmd = "frame.create"
+params = { rect = [300, 300, 400, 400], content = "text" }
+save = "tf"
+[[step]]
+cmd = "text.select"
+params = { story = "$tf/story", anchor = 0, focus = 0 }
+[[step]]
+paste = "plain words"
+[[step]]
+expect = { query = "ui.inspect", path = "/dialog", exists = false }

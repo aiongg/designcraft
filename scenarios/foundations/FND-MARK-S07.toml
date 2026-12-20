@@ -1,0 +1,57 @@
+# FND-MARK-S07 (spec step 9). The clipboard is the session's own (Cut then Paste under control).
+# The second paste goes in at the same offset, so the newer anchor is first in text order.
+# Status: fully scriptable.
+id = "FND-MARK-S07"
+title = "Cut and paste gives new anchors with distinct ids; the cross-reference shows its unresolved text"
+features = []
+observed_by = ["document"]
+setup = "mark-xref"
+
+[[step]]
+cmd = "text.select"
+params = { story = "$frame/story", anchor = 0, focus = 8 }
+
+[[step]]
+cmd = "edit.cut"
+
+[[step]]
+expect = { query = "xref.list", path = "/0/text", equals = "??" }
+
+[[step]]
+cmd = "text.select"
+params = { story = "$frame/story", anchor = 6, focus = 6 }
+
+[[step]]
+cmd = "edit.paste"
+
+[[step]]
+expect = { query = "anchor.list", length = 1, save = "p1" }
+
+[[step]]
+expect = { query = "anchor.list", path = "/0/id", not_equals = "$a/id" }
+
+[[step]]
+expect = { query = "xref.list", path = "/0/text", equals = "??" }
+
+[[step]]
+cmd = "text.select"
+params = { story = "$frame/story", anchor = 6, focus = 6 }
+
+[[step]]
+cmd = "edit.paste"
+
+[[step]]
+expect = { query = "anchor.list", length = 2 }
+
+[[step]]
+expect = { query = "anchor.list", path = "/0/id", not_equals = "$a/id" }
+
+[[step]]
+expect = { query = "anchor.list", path = "/1/id", not_equals = "$a/id" }
+
+[[step]]
+expect = { query = "anchor.list", path = "/0/id", not_equals = "$p1/0/id" }
+
+[[step]]
+expect = { query = "xref.list", path = "/0/text", equals = "??" }
+

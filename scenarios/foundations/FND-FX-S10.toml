@@ -1,0 +1,45 @@
+id = "FND-FX-S10"
+title = "Level effects follow painted coverage; open paths draw no inner effect; the feather note"
+features = ["COL-154"]
+observed_by = ["render", "ui"]
+setup = "fx-rect"
+# needs: #4691 for pixel checks; the shapes of the glow and the shadow are a person's comparison.
+
+[[step]]
+cmd = "frame.create"
+params = { rect = [300, 72, 500, 172], content = "text", text = "Glow on the glyphs" }
+save = "t"
+[[step]]
+cmd = "object.effects"
+params = { level = "text", effects = { innerGlow = { on = true } }, ids = ["$t/id"] }
+[[step]]
+expect = { query = "object.levels", params = { ids = ["$t/id"] }, path = "/levels/3/effects", contains = "innerGlow" }
+[[step]]
+cmd = "line.create"
+params = { a = [300, 250], b = [500, 250] }
+save = "ln"
+[[step]]
+cmd = "object.effects"
+params = { level = "stroke", effects = { innerShadow = { on = true } }, ids = ["$ln/id"] }
+[[step]]
+expect = { query = "object.levels", params = { ids = ["$ln/id"] }, path = "/levels/1/effects", contains = "innerShadow" }
+[[step]]
+screenshot = "the text frame (inner glow on the glyph outlines) and the open line (no inner shadow drawn)"
+[[step]]
+note = "the feather note on the Stroke level of the rectangle"
+cmd = "selection.set"
+params = { ids = ["$r/id"] }
+[[step]]
+cmd = "window.panel"
+params = { panel = "effects" }
+[[step]]
+click_label = { role = "ListItem", name_contains = "Stroke:" }
+[[step]]
+cmd = "effects.dialog"
+params = { page = "feather" }
+[[step]]
+expect = { query = "a11y", find = { name_contains = "feathers fade from the frame" }, exists = true, note = "verify: the note is a text node with the spec's sentence, in the dialog" }
+[[step]]
+dialog_cancel = true
+[[step]]
+person = "Inner glow follows the glyph outlines, not the frame rectangle; the open line has no inner effect; the three feather pages show the note only while Stroke or Text is the shown level (switch the dialog's Settings For to Fill to see it go)."

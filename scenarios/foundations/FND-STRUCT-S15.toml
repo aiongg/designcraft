@@ -1,0 +1,57 @@
+id = "FND-STRUCT-S15"
+title = "The Tags panel works by keyboard alone: Tab order follows the visual order, focus stays on the button pressed, rows are named and carry their selected state"
+features = ["ACC-017", "ACC-019"]
+observed_by = ["ui", "a11y", "person"]
+setup = "st-abc"
+# The rows' names, states, the focus after a move and the Tab order are read from the a11y tree and tab_walk. The real screen reader output is a person step.
+
+[[step]]
+expect = { query = "a11y", find = { name_contains = "Structure <Story> Alpha (Object" }, exists = true }
+[[step]]
+expect = { query = "a11y", find = { name_contains = "Structure <Story> Bravo (Object" }, exists = true }
+# Focus the first row (as Tab would) and activate it with Enter: it becomes selected.
+[[step]]
+focus_label = { name_contains = "Alpha (Object" }
+[[step]]
+key = "Enter"
+[[step]]
+expect = { query = "a11y", find = { name_contains = "Alpha (Object" }, path = "/selected", equals = true }
+[[step]]
+expect = { query = "a11y", find = { name_contains = "Bravo (Object" }, path = "/selected", equals = false }
+# Move Down by keyboard: focus stays on the button while it is enabled.
+[[step]]
+focus_label = "Move Down"
+[[step]]
+key = "Enter"
+[[step]]
+expect = { query = "a11y", find = { name = "Move Down" }, path = "/focused", equals = true }
+note = "verify: focus is on Move Down after the press (request_focus, not only a highlight)"
+[[step]]
+key = "Enter"
+[[step]]
+expect = { query = "xml.structure", path = "/tree/2/text", equals = "Alpha" }
+[[step]]
+expect = { query = "xml.structure", path = "/tree/0/text", equals = "Bravo" }
+[[step]]
+cmd = "xml.newElement"
+params = { tag = "Article" }
+save = "e"
+[[step]]
+expect = { query = "a11y", find = { name_contains = "<Article> (Element" }, exists = true }
+note = "structural rows are named \"Structure <Article> (Element n)\""
+# Tab order: from the tag list through Add Untagged Items, New Element, each Structure row and the move buttons, in visual order, with no trap.
+# verify: the buttons' names, the move buttons' order, and `$name/name` inside order (the rows' names carry an object number).
+[[step]]
+expect = { query = "a11y", find = { name_contains = "Structure <Story> Bravo (Object" }, save = "bravo" }
+[[step]]
+expect = { query = "a11y", find = { name_contains = "Structure <Story> Alpha (Object" }, save = "alpha" }
+[[step]]
+focus_label = { name_contains = "Tag the selection <H6>" }
+[[step]]
+expect = { query = "tab_walk", params = { max = 80 }, order = [{ name = "Add Untagged Items" }, { name = "New Element" }, { name = "$alpha/name" }, { name = "$bravo/name" }, { name = "Move Up" }, { name = "Move Down" }, {}] }
+note = "the order follows the visual order (buttons, then the rows top to bottom, then the move buttons) and goes on past the move buttons"
+[[step]]
+expect = { query = "a11y", order = [{ name = "Add Untagged Items" }, { name = "New Element" }, { name = "$alpha/name" }, { name = "$bravo/name" }, { name = "Move Up" }, { name = "Move Down" }] }
+note = "the same sequence in the tree, which lists the panel top to bottom"
+[[step]]
+person = "With a screen reader: moves and the tree are announced. (The Tab order and the focus on the pressed button are scripted above.)"

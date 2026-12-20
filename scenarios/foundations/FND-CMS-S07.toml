@@ -1,0 +1,115 @@
+id = "FND-CMS-S07"
+title = "Mismatch policies on open, silent: keep, drop, preserve numbers, convert; untagged and matching files untouched; reported in warnings and colorProfiles"
+features = ["COL-222"]
+observed_by = ["document", "ui"]
+setup = "cms-files"
+# The files: press.designcraft (RGB Office, CMYK Press: both differ from the working spaces), plain.designcraft
+# (untagged), working.designcraft (tagged with the working spaces). Not scripted: "an unresolved tag counts
+# as missing" (needs a Ghost-tagged file, see FND-CMS-S06b) and the warnings shown in Import Warnings.
+
+[[step]]
+cmd = "color.settings"
+save = "ws"
+[[step]]
+note = "Preserve Embedded keeps the tag and numbers; no undo step; not modified"
+cmd = "file.open"
+params = { path = "$out/press.designcraft" }
+save = "keep"
+[[step]]
+expect = { saved = "keep", path = "/colorProfiles/cmyk/action", equals = "kept" }
+[[step]]
+expect = { saved = "keep", path = "/colorProfiles/rgb/action", equals = "kept" }
+[[step]]
+expect = { query = "color.documentProfiles", path = "/cmyk", equals = "DesignCraft Generic CMYK (SWOP-like)" }
+[[step]]
+snapshot = { name = "stored_fill", query = "document" }
+[[step]]
+expect = { query = "document.history", path = "/undo", length = 0 }
+[[step]]
+expect = { query = "document", path = "/dirty", equals = false }
+[[step]]
+cmd = "file.close"
+params = {}
+[[step]]
+note = "Off drops the tag and keeps the numbers"
+cmd = "color.settings"
+params = { cmykPolicy = "off" }
+[[step]]
+cmd = "file.open"
+params = { path = "$out/press.designcraft" }
+save = "off"
+[[step]]
+expect = { saved = "off", path = "/colorProfiles/cmyk/action", equals = "dropped" }
+[[step]]
+expect = { query = "color.documentProfiles", path = "/cmyk", exists = false }
+[[step]]
+expect = { query = "document", path = "/spreads/0/items/0/fill", same = "stored_fill" }
+[[step]]
+cmd = "file.close"
+params = {}
+[[step]]
+note = "Preserve Numbers (Ignore Linked Profiles) drops it too"
+cmd = "color.settings"
+params = { cmykPolicy = "preserveNumbers" }
+[[step]]
+cmd = "file.open"
+params = { path = "$out/press.designcraft" }
+save = "pn"
+[[step]]
+expect = { saved = "pn", path = "/colorProfiles/cmyk/action", equals = "dropped" }
+[[step]]
+expect = { query = "document", path = "/spreads/0/items/0/fill", same = "stored_fill" }
+[[step]]
+cmd = "file.close"
+params = {}
+[[step]]
+note = "Convert converts that model's colours into the working space and tags with the working name. The other model (RGB, still Preserve Embedded) keeps its tag"
+cmd = "color.settings"
+params = { cmykPolicy = "convert" }
+[[step]]
+cmd = "file.open"
+params = { path = "$out/press.designcraft" }
+save = "conv"
+[[step]]
+expect = { saved = "conv", path = "/colorProfiles/cmyk/action", equals = "converted" }
+[[step]]
+expect = { saved = "conv", path = "/colorProfiles/rgb/action", equals = "kept" }
+[[step]]
+expect = { query = "color.documentProfiles", path = "/cmyk", equals = "$ws/cmyk" }
+[[step]]
+expect = { query = "color.documentProfiles", path = "/rgb", equals = "Adobe RGB (1998) compatible" }
+[[step]]
+note = "the unnamed colour took its new value's name; the change is reported; no undo step, but the document is modified"
+expect = { query = "document", path = "/spreads/0/items/0/fill", changed = "stored_fill" }
+[[step]]
+expect = { saved = "conv", path = "/warnings/0", contains = "CMYK: converted from DesignCraft Generic CMYK (SWOP-like) to" }
+[[step]]
+expect = { query = "document.history", path = "/undo", length = 0 }
+[[step]]
+expect = { query = "document", path = "/dirty", equals = true }
+[[step]]
+cmd = "file.close"
+params = {}
+[[step]]
+note = "an untagged file stays untagged under every policy, and a file tagged with the working space changes nothing"
+cmd = "file.open"
+params = { path = "$out/plain.designcraft" }
+save = "plain"
+[[step]]
+expect = { saved = "plain", path = "/colorProfiles/cmyk/action", equals = "none" }
+[[step]]
+expect = { query = "color.documentProfiles", path = "/cmyk", exists = false }
+[[step]]
+cmd = "file.close"
+params = {}
+[[step]]
+cmd = "file.open"
+params = { path = "$out/working.designcraft" }
+save = "same"
+[[step]]
+expect = { saved = "same", path = "/colorProfiles/cmyk/action", equals = "none" }
+[[step]]
+expect = { query = "document", path = "/dirty", equals = false }
+[[step]]
+cmd = "file.close"
+params = {}

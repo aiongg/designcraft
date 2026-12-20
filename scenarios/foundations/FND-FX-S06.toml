@@ -1,0 +1,67 @@
+id = "FND-FX-S06"
+title = "Mixed values across a selection: Mixed, a tolerance of 0.0005, one typed value sets all in one step"
+features = ["COL-150"]
+observed_by = ["ui", "a11y", "document"]
+setup = "fx-three"
+# Final report: the Opacity field's "Mixed" reaches AccessKit as the placeholder, not as the value (the framework's
+# NumberField): the spec's "a11y value Mixed" is checked on the level row's name instead, the field by a person.
+
+[[step]]
+cmd = "object.opacity"
+params = { opacity = 0.4, level = "fill", ids = ["$a/id", "$b/id"] }
+[[step]]
+cmd = "object.opacity"
+params = { opacity = 0.8, level = "fill", ids = ["$c/id"] }
+[[step]]
+cmd = "object.opacity"
+params = { blend = "Multiply", level = "fill", ids = ["$a/id", "$b/id"] }
+[[step]]
+cmd = "object.effects"
+params = { level = "fill", effects = { dropShadow = { on = true } }, ids = ["$a/id"] }
+[[step]]
+cmd = "selection.set"
+params = { ids = ["$a/id", "$b/id", "$c/id"] }
+[[step]]
+note = "null where the targets differ, with the matching mixed flags"
+expect = { query = "object.levels", path = "/levels/2/opacity", exists = false }
+[[step]]
+expect = { query = "object.levels", path = "/levels/2/mixed/opacity", equals = true }
+[[step]]
+expect = { query = "object.levels", path = "/levels/2/blend", exists = false }
+[[step]]
+expect = { query = "object.levels", path = "/levels/2/mixed/blend", equals = true }
+[[step]]
+expect = { query = "object.levels", path = "/levels/2/effects", exists = false }
+[[step]]
+expect = { query = "object.levels", path = "/levels/2/mixed/effects", equals = true }
+[[step]]
+expect = { query = "object.levels", path = "/levels/0/mixed/opacity", equals = false }
+[[step]]
+cmd = "window.panel"
+params = { panel = "effects" }
+[[step]]
+expect = { query = "a11y", find = { role = "ListItem", name_contains = "Fill:" }, path = "/name", equals = "Fill: Mixed" }
+[[step]]
+click_label = { role = "ListItem", name_contains = "Fill:" }
+[[step]]
+screenshot = "Fill row selected: the Opacity field is empty with the placeholder Mixed and Blending shows Mixed"
+[[step]]
+note = "two values 0.0004 apart are not mixed"
+cmd = "object.opacity"
+params = { opacity = 0.4004, level = "fill", ids = ["$b/id"] }
+[[step]]
+expect = { query = "object.levels", params = { ids = ["$a/id", "$b/id"] }, path = "/levels/2/mixed/opacity", equals = false }
+[[step]]
+snapshot = { name = "differing", query = "object.levels", params = { ids = ["$a/id", "$b/id", "$c/id"] } }
+[[step]]
+note = "typing 60 sets all three Fill levels in one step; one Undo restores the differing values"
+cmd = "object.opacity"
+params = { opacity = 0.6, level = "fill", ids = ["$a/id", "$b/id", "$c/id"] }
+[[step]]
+expect = { query = "object.levels", params = { ids = ["$a/id", "$b/id", "$c/id"] }, path = "/levels/2/opacity", equals = 0.6 }
+[[step]]
+cmd = "edit.undo"
+[[step]]
+expect = { query = "object.levels", params = { ids = ["$a/id", "$b/id", "$c/id"] }, same = "differing" }
+[[step]]
+person = "In the Fill-row screenshot: the Opacity field shows the word Mixed as its placeholder and Blending shows Mixed."

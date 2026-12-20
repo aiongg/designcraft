@@ -1,0 +1,51 @@
+id = "FND-FX-S20"
+title = "Every level action works through the commands; level and levels together are refused; levels merge in one undo step"
+features = ["COL-143", "COL-154"]
+observed_by = ["document", "export"]
+setup = "fx-rect"
+# In-process stands for designcraft-cli run; the control channel and MCP run the same engine commands (differs_live
+# for the MCP route: the runner does not start the MCP server).
+differs_live = "the MCP and CLI routes are not driven by the runner"
+
+[[step]]
+snapshot = { name = "h0", query = "document.history" }
+[[step]]
+cmd = "object.effects"
+params = { ids = ["$r/id"], levels = { fill = { opacity = 0.4, blend = "Multiply" }, stroke = { opacity = 0.7, effects = { dropShadow = { on = true } } } } }
+[[step]]
+expect = { query = "object.levels", params = { ids = ["$r/id"] }, path = "/count", equals = 1 }
+[[step]]
+expect = { query = "object.levels", params = { ids = ["$r/id"] }, path = "/available", equals = ["object", "stroke", "fill"] }
+[[step]]
+expect = { query = "object.levels", params = { ids = ["$r/id"] }, path = "/levels/2/opacity", equals = 0.4 }
+[[step]]
+expect = { query = "object.levels", params = { ids = ["$r/id"] }, path = "/levels/1/effects", contains = "dropShadow" }
+[[step]]
+expect = { query = "object.levels", params = { ids = ["$r/id"] }, path = "/levels/2/mixed/opacity", equals = false }
+[[step]]
+note = "one undo step for both levels"
+cmd = "edit.undo"
+[[step]]
+expect = { query = "document.history", same = "h0" }
+[[step]]
+note = "level with levels is refused, and so is the top-level effects form beside levels"
+snapshot = { name = "h1", query = "document.history" }
+[[step]]
+cmd = "object.effects"
+params = { ids = ["$r/id"], level = "fill", levels = { fill = { opacity = 0.4 } } }
+expect_error = "give level or levels, not both"
+[[step]]
+cmd = "object.clearEffects"
+params = { ids = ["$r/id"], level = "fill", levels = ["fill"] }
+expect_error = "give level or levels, not both"
+[[step]]
+expect = { query = "document.history", same = "h1" }
+[[step]]
+note = "the exported PNG shows the result"
+cmd = "object.opacity"
+params = { opacity = 0.4, level = "fill", ids = ["$r/id"] }
+[[step]]
+cmd = "file.exportPng"
+params = { path = "$out/fx20.png" }
+[[step]]
+person = "Open $out/fx20.png: the rectangle's fill is lighter than its solid stroke."

@@ -1,0 +1,62 @@
+id = "FND-BOOK-S07"
+title = "Page names and numbering state: roman names, the rows after say they need a numbering update, Update Numbering clears it"
+features = ["LNG-011"]
+observed_by = ["ui", "document"]
+setup = "book-saved-panel"
+# PR #4635 (issue #2690). a has 4 pages; the document itself is set to start at roman numerals.
+
+[[step]]
+cmd = "book.paginate"
+[[step]]
+expect = { query = "book.list", path = "/documents/1/numberingCurrent", equals = true }
+# Give a a roman start and save it.
+[[step]]
+cmd = "file.open"
+params = { path = "$out/bk-a.designcraft" }
+[[step]]
+cmd = "layout.section"
+params = { page = 1, startNumber = 1, style = "lowerRoman" }
+[[step]]
+cmd = "file.save"
+[[step]]
+cmd = "file.close"
+params = {}
+# book.list reads again a member whose file changed (length or modified time): no click is needed.
+[[step]]
+expect = { query = "book.list", path = "/documents/0/firstName", equals = "i" }
+[[step]]
+expect = { query = "book.list", path = "/documents/0/lastName", equals = "iv" }
+[[step]]
+expect = { query = "a11y", find = { role = "ListItem", name_contains = "bk-a:" }, path = "/name", contains = "i–iv" }
+# The rows after it need an update; the expected first page continues from a's page count.
+[[step]]
+expect = { query = "book.list", path = "/documents/1/numberingCurrent", equals = false }
+[[step]]
+expect = { query = "book.list", path = "/documents/1/expectedFirstPage", equals = 5 }
+[[step]]
+expect = { query = "a11y", find = { role = "ListItem", name_contains = "bk-b:" }, path = "/name", contains = "Needs numbering update" }
+# Update Numbering clears it.
+[[step]]
+click_label = { role = "Button", name = "Update Numbering" }
+[[step]]
+expect = { query = "book.list", path = "/numberingNeedsUpdate", equals = false }
+[[step]]
+expect = { query = "book.list", path = "/documents/1/numberingCurrent", equals = true }
+[[step]]
+expect = { query = "book.list", path = "/documents/2/numberingCurrent", equals = true }
+[[step]]
+expect = { query = "a11y", find = { role = "ListItem", name_contains = "bk-b:" }, path = "/name", not_contains = "Needs numbering update" }
+# A one-page document shows one name, not a range; no row reads backwards.
+[[step]]
+cmd = "book.add"
+params = { path = "$out/bk-d.designcraft" }
+[[step]]
+cmd = "book.paginate"
+[[step]]
+expect = { query = "book.list", path = "/documents/3/pages", equals = 1 }
+[[step]]
+expect = { query = "book.list", path = "/documents/3/firstName", exists = true }
+[[step]]
+expect = { query = "a11y", find = { role = "ListItem", name_contains = "bk-d:" }, path = "/name", contains = "pages " }
+[[step]]
+expect = { query = "a11y", find = { role = "ListItem", name_contains = "bk-d:" }, path = "/name", not_contains = "–" }

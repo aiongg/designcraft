@@ -1,0 +1,92 @@
+# FND-MARK-S12 (Engine commands). `designcraft-cli run --cmd` calls the same engine command that
+# `expect` runs here. Offsets follow the mark-all setup (anchor 5, cross-reference 9, footnote 18,
+# endnote 22, index marker 29, editorial note 32, anchored object 35). `to` is exclusive: the index
+# marker at 29 is outside from=18,to=29. Status: fully scriptable. verify: the exclusive `to`.
+id = "FND-MARK-S12"
+title = "story.marks lists a story's markers with kind, pos, index, id and target, in text order"
+features = []
+observed_by = ["document"]
+setup = "mark-all"
+
+[[step]]
+snapshot = { name = "hist", query = "document.history" }
+
+[[step]]
+expect = { query = "story.marks", params = { story = "$frame/story" }, path = "/points", length = 7 }
+
+[[step]]
+expect = { query = "story.marks", params = { story = "$frame/story" }, path = "/points/0/kind", equals = "anchor" }
+
+[[step]]
+expect = { query = "story.marks", params = { story = "$frame/story" }, path = "/points/1/kind", equals = "xref" }
+
+[[step]]
+expect = { query = "story.marks", params = { story = "$frame/story" }, path = "/points/2/kind", equals = "footnote" }
+
+[[step]]
+expect = { query = "story.marks", params = { story = "$frame/story" }, path = "/points/3/kind", equals = "endnote" }
+
+[[step]]
+expect = { query = "story.marks", params = { story = "$frame/story" }, path = "/points/4/kind", equals = "index" }
+
+[[step]]
+expect = { query = "story.marks", params = { story = "$frame/story" }, path = "/points/5/kind", equals = "editorial" }
+
+[[step]]
+expect = { query = "story.marks", params = { story = "$frame/story" }, path = "/points/6/kind", equals = "object" }
+
+[[step]]
+expect = { query = "story.marks", params = { story = "$frame/story" }, path = "/story", equals = "$frame/story" }
+
+[[step]]
+expect = { query = "story.marks", params = { story = "$frame/story" }, path = "/points/0/id", exists = true }
+
+[[step]]
+expect = { query = "story.marks", params = { story = "$frame/story" }, path = "/points/2/id", exists = true }
+
+[[step]]
+expect = { query = "story.marks", params = { story = "$frame/story" }, path = "/points/3/id", exists = true }
+
+[[step]]
+expect = { query = "story.marks", params = { story = "$frame/story" }, path = "/points/5/id", exists = true }
+
+[[step]]
+expect = { query = "story.marks", params = { story = "$frame/story" }, path = "/points/6/id", exists = true }
+
+[[step]]
+expect = { query = "story.marks", params = { story = "$frame/story" }, path = "/points/1/target", equals = "$a/id" }
+
+[[step]]
+expect = { query = "story.marks", params = { story = "$frame/story" }, path = "/points/4/id", exists = false }
+
+[[step]]
+expect = { query = "story.marks", params = { story = "$frame/story" }, path = "/points/0/pos", equals = 5 }
+
+[[step]]
+expect = { query = "story.marks", params = { story = "$frame/story" }, path = "/points/0/index", equals = 0 }
+
+[[step]]
+expect = { query = "story.marks", params = { story = "$frame/story", from = 18, to = 29 }, path = "/points", length = 2 }
+
+[[step]]
+expect = { query = "story.marks", params = { story = "$frame/story", from = 18, to = 29 }, path = "/points/0/kind", equals = "footnote" }
+
+[[step]]
+expect = { query = "story.marks", params = { story = "$frame/story", from = 0, to = 100000 }, path = "/points", length = 7 }
+
+[[step]]
+expect = { query = "story.marks", params = { story = "$frame/story", from = 100000 }, path = "/points", length = 0 }
+
+[[step]]
+cmd = "text.select"
+params = { story = "$frame/story", anchor = 0, focus = 0 }
+
+[[step]]
+expect = { query = "story.marks", params = {}, path = "/story", equals = "$frame/story" }
+
+[[step]]
+expect = { query = "story.marks", params = {}, path = "/points", length = 7 }
+
+[[step]]
+expect = { query = "document.history", path = "/undo", same = "hist" }
+

@@ -1,0 +1,74 @@
+# FND-LIST-S12 (WSP-077). Every refused call leaves the layer count and the undo history unchanged. A
+# duplicated id counts once (the first success deletes one layer). Status: fully scriptable.
+# verify: the exact messages (taken from the spec).
+id = "FND-LIST-S12"
+title = "layer.delete refuses bad ids and deletes two valid ones in one step"
+features = ["WSP-077"]
+observed_by = ["document"]
+setup = "list-layers"
+
+[[step]]
+snapshot = { name = "h0", query = "document.history" }
+
+[[step]]
+cmd = "layer.delete"
+params = { ids = ["$doc0/layers/0/id", "$l2/id", "$l3/id"] }
+expect_error = "layer.delete: a document needs at least one layer"
+
+[[step]]
+cmd = "layer.delete"
+params = { ids = ["$l2/id", "$l2/id", "x"] }
+expect_error = "layer.delete: no such layer"
+
+[[step]]
+cmd = "layer.delete"
+params = { ids = [999999] }
+expect_error = "layer.delete: no such layer"
+
+[[step]]
+cmd = "layer.delete"
+params = { id = "$l2/id", ids = ["$l3/id"] }
+expect_error = "layer.delete: give id or ids"
+
+[[step]]
+cmd = "layer.delete"
+params = {}
+expect_error = "layer.delete: give id or ids"
+
+[[step]]
+cmd = "layer.delete"
+params = { ids = [] }
+expect_error = "layer.delete: give id or ids"
+
+[[step]]
+expect = { query = "document.inspect", path = "/layers", length = 3 }
+
+[[step]]
+expect = { query = "document.history", path = "/undo", same = "h0" }
+
+[[step]]
+cmd = "layer.delete"
+params = { ids = ["$l2/id", "$l2/id"] }
+
+[[step]]
+expect = { query = "document.inspect", path = "/layers", length = 2 }
+
+[[step]]
+cmd = "edit.undo"
+
+[[step]]
+expect = { query = "document.inspect", path = "/layers", length = 3 }
+
+[[step]]
+cmd = "layer.delete"
+params = { ids = ["$l2/id", "$l3/id"] }
+
+[[step]]
+expect = { query = "document.inspect", path = "/layers", length = 1 }
+
+[[step]]
+cmd = "edit.undo"
+
+[[step]]
+expect = { query = "document.inspect", path = "/layers", length = 3 }
+

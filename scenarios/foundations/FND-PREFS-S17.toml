@@ -1,0 +1,13 @@
+id = "FND-PREFS-S17"
+title = "The command reference lists prefs.documentDefaults and prefs.set's documentDefaults; window.preferences stays out of the engine list; the parity row says partial (window)"
+features = ["WSP-134"]
+observed_by = ["document", "person"]
+# PR 2 (#4634). The generated docs and the parity checklist are files in the repository: no step reads them.
+# What the app can say is checked: the engine's command list.
+
+[[step]]
+expect = { query = "engine.commands", path = "", contains = { id = "prefs.documentDefaults" }, note = "verify: engine.commands entries carry the key `id`" }
+[[step]]
+expect = { query = "engine.commands", path = "", contains = { id = "prefs.set" } }
+[[step]]
+person = "In the PR 2 branch run `cargo xtask parity` and read docs/parity-checklist.md's Preferences row (Headless: partial (window)); read docs/user/reference/commands.md for prefs.documentDefaults and prefs.set's documentDefaults, and that window.preferences is not there (it is a window command)."

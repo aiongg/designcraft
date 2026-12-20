@@ -1,0 +1,141 @@
+id = "FND-INK-S03"
+title = "Isolating a plate, toggling, All Inks, hiding every plate, preview off and on, another spread"
+features = ["PRE-005", "PRE-008"]
+observed_by = ["ui", "render"]
+setup = "ink-preview"
+# The page images are looked at: ui.render does not draw the Separations Preview.
+# verify: window.panel takes the dock id `separations`; plate rows exist once the sheet is separated (give the frames time before the first a11y read).
+# Page 2 is empty, so it prints no plate. verify: view.nextSpread moves the view to page 2 and its sheet is ready (the preview keeps the previous sheet while one separates).
+# verify: the plate button is a Button named "Plate: Gold"; the All Inks row's button is named "All Inks".
+
+[[step]]
+click_label = { role = "Button", name = "Plate: Gold" }
+
+[[step]]
+expect = { query = "ui.inspect", path = "/separations/plate", equals = "Gold" }
+
+[[step]]
+cmd = "view.separations"
+params = { toggle = "Black" }
+save = "t"
+
+[[step]]
+expect = { saved = "t", path = "/shown", length = 2 }
+
+[[step]]
+expect = { saved = "t", path = "/shown", contains = "Gold" }
+
+[[step]]
+expect = { saved = "t", path = "/shown", contains = "Black" }
+
+[[step]]
+expect = { saved = "t", path = "/hidden", contains = "Cyan", note = "every other plate became hidden first" }
+
+[[step]]
+expect = { query = "ui.inspect", path = "/separations/plate", equals = "all", note = "no plate is isolated any more" }
+
+[[step]]
+click_label = { role = "Button", name = "All Inks" }
+
+[[step]]
+expect = { query = "ui.inspect", path = "/separations/hidden", length = 0 }
+
+[[step]]
+cmd = "view.separations"
+params = { plate = "Gold" }
+
+[[step]]
+cmd = "view.separations"
+params = { toggle = "Gold" }
+save = "self"
+note = "toggling the isolated plate itself hides every plate"
+
+[[step]]
+expect = { saved = "self", path = "/shown", length = 0 }
+
+[[step]]
+cmd = "view.separations"
+params = { plate = "all" }
+
+[[step]]
+cmd = "view.separations"
+params = { toggle = "Cyan" }
+
+[[step]]
+cmd = "view.separations"
+params = { toggle = "Magenta" }
+
+[[step]]
+cmd = "view.separations"
+params = { toggle = "Yellow" }
+
+[[step]]
+cmd = "view.separations"
+params = { toggle = "Black" }
+
+[[step]]
+cmd = "view.separations"
+params = { toggle = "Gold" }
+
+[[step]]
+cmd = "view.separations"
+params = { toggle = "Navy" }
+save = "none"
+
+[[step]]
+expect = { saved = "none", path = "/shown", length = 0 }
+
+[[step]]
+expect = { saved = "none", path = "/hidden", length = 6, note = "the state stays: it does not reset to all" }
+
+[[step]]
+expect = { query = "a11y", find = { name = "No plates shown" }, path = "/name", equals = "No plates shown" }
+
+[[step]]
+screenshot = "every plate hidden"
+
+[[step]]
+person = "The page is paper white and the panel says No plates shown."
+
+[[step]]
+cmd = "view.separations"
+params = { on = false }
+
+[[step]]
+cmd = "view.separations"
+params = { plate = "all" }
+save = "again"
+
+[[step]]
+expect = { saved = "again", path = "/hidden", length = 0, note = "turning the preview off and on starts with nothing hidden" }
+
+[[step]]
+cmd = "view.separations"
+params = { toggle = "Cyan" }
+
+[[step]]
+cmd = "view.nextSpread"
+
+[[step]]
+expect = { query = "ui.inspect", path = "/separations/hidden", contains = "Cyan", note = "hidden names carry to another spread; page 2 prints nothing, so the name is ignored there" }
+
+[[step]]
+cmd = "view.separations"
+params = { toggle = "Gold" }
+save = "w"
+
+[[step]]
+expect = { saved = "w", path = "/warning", contains = "this spread prints no" }
+
+[[step]]
+expect = { saved = "w", path = "/warning", contains = "Gold" }
+
+[[step]]
+cmd = "view.separations"
+params = { toggle = "Gold", plate = "Black" }
+expect_error = "give `toggle` alone"
+
+[[step]]
+cmd = "view.separations"
+params = { toggle = "Gold", hide = ["Cyan"] }
+expect_error = "give `toggle` alone"

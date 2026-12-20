@@ -1,0 +1,61 @@
+id = "FND-BOOK-S02"
+title = "Closing a book with unsaved changes asks Save, Don't Save or Cancel; a saved book closes without asking"
+features = ["LNG-015"]
+observed_by = ["ui", "a11y"]
+setup = "book-unsaved-panel"
+# PR #4635. verify: the question is a dialog titled "Save Changes to the Book?" with buttons Save, Don't Save, Cancel.
+
+# Cancel leaves the book open with the changes.
+[[step]]
+click_label = { role = "Button", name = "Close Book" }
+[[step]]
+expect = { query = "a11y", find = { name_contains = "Save Changes to the Book" }, exists = true }
+[[step]]
+expect = { query = "a11y", find = { role = "Button", name = "Don't Save" }, exists = true }
+[[step]]
+screenshot = "the question, with the book name in its text"
+[[step]]
+click_label = { role = "Button", name = "Cancel" }
+[[step]]
+expect = { query = "book.list", path = "/documents", length = 3 }
+[[step]]
+expect = { query = "book.list", path = "/modified", equals = true }
+# Don't Save closes it and the file lacks the changes.
+[[step]]
+click_label = { role = "Button", name = "Close Book" }
+[[step]]
+click_label = { role = "Button", name = "Don't Save" }
+[[step]]
+expect = { query = "a11y", find = { name = "No book open." }, exists = true }
+# After Close Book focus is on Open.
+[[step]]
+expect = { query = "a11y", find = { role = "Button", name = "Open…" }, path = "/focused", equals = true, note = "verify: focus lands on Open… on the next frame" }
+[[step]]
+cmd = "book.open"
+params = { path = "$out/bk-guide.dcbook" }
+save = "again"
+[[step]]
+expect = { saved = "again", path = "/documents", equals = 0 }
+# Save: writes first, then closes.
+[[step]]
+cmd = "book.add"
+params = { paths = ["$out/bk-a.designcraft", "$out/bk-b.designcraft", "$out/bk-c.designcraft"] }
+[[step]]
+click_label = { role = "Button", name = "Close Book" }
+[[step]]
+click_label = { role = "Button", name = "Save" }
+[[step]]
+expect = { query = "a11y", find = { name = "No book open." }, exists = true }
+[[step]]
+cmd = "book.open"
+params = { path = "$out/bk-guide.dcbook" }
+save = "saved"
+[[step]]
+expect = { saved = "saved", path = "/documents", equals = 3 }
+# A book with no unsaved changes closes without a prompt.
+[[step]]
+click_label = { role = "Button", name = "Close Book" }
+[[step]]
+expect = { query = "a11y", find = { name_contains = "Save Changes to the Book" }, exists = false }
+[[step]]
+expect = { query = "a11y", find = { name = "No book open." }, exists = true }

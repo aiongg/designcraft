@@ -1,0 +1,64 @@
+# needs: #4680 (user dictionaries, install and remove; not in the rollup: the commands don't exist at 9df77edf3)
+id = "FND-DICT-S12"
+title = "Missing dictionary marker, alert and relink"
+features = ["LAN-035", "LAN-036"]
+observed_by = ["ui", "a11y", "document"]
+setup = "dc-doc"
+not_scriptable = "the marker and alert after an app restart on the same settings folder need a restart step the runner lacks; the scripted part moves and removes the files in the running app"
+
+[[step]]
+cmd = "frame.create"
+params = { rect = [10, 10, 300, 60], content = "text", text = "alpha" }
+save = "a"
+
+[[step]]
+cmd = "file.exportText"
+params = { path = "$out/dicts/Lost1.txt", story = "$a/story" }
+
+[[step]]
+cmd = "frame.create"
+params = { rect = [10, 10, 300, 60], content = "text", text = "beta" }
+save = "b"
+
+[[step]]
+cmd = "file.exportText"
+params = { path = "$out/dicts/Lost2.txt", story = "$b/story" }
+
+[[step]]
+cmd = "dictionary.add"
+params = { language = "en-us", path = "$out/dicts/Lost1.txt" }
+
+[[step]]
+cmd = "dictionary.add"
+params = { language = "en-us", path = "$out/dicts/Lost2.txt" }
+
+[[step]]
+fs = "move"
+params = { from = "$out/dicts/Lost1.txt", to = "$out/dicts/Found1.txt" }
+
+[[step]]
+fs = "remove"
+params = { path = "$out/dicts/Lost2.txt" }
+
+[[step]]
+expect = { query = "dictionary.list", params = { language = "en-us" }, path = "/dictionaries", contains = { state = "missing" } }
+
+[[step]]
+cmd = "dictionary.relink"
+params = { language = "en-us", path = "$out/dicts/Lost1.txt", to = "$out/dicts/Found1.txt" }
+
+[[step]]
+cmd = "dictionary.relink"
+params = { language = "en-us", path = "$out/dicts/Lost2.txt", to = "$out/dicts/nothing.txt" }
+expect_error = ""
+
+[[step]]
+cmd = "dictionary.remove"
+params = { language = "en-us", path = "$out/dicts/Lost2.txt" }
+
+[[step]]
+cmd = "app.dictionaryPreferences"
+
+[[step]]
+expect = { query = "a11y", find = { role = "ListItem", name_contains = "missing" }, exists = true }
+

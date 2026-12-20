@@ -1,0 +1,64 @@
+id = "FND-BOOK-S03"
+title = "Quitting asks about the unsaved document first, then the book; Cancel at any prompt keeps the app running"
+features = ["LNG-015"]
+observed_by = ["ui"]
+setup = "book-unsaved-panel"
+# PR #4635. app.quit (the command, as Cmd+Q) asks; the control method app.quit would quit without asking and is not used.
+# The final close is a window request the in-process host does not act on: the check is the order and wording of the
+# questions and that nothing is written (the book stays modified, the document stays dirty).
+differs_live = "the app really closes on the last Don't Save"
+
+# An open member document with unsaved edits.
+[[step]]
+cmd = "book.openDocument"
+params = { index = 0 }
+[[step]]
+cmd = "frame.create"
+params = { rect = [72, 72, 300, 200], content = "text", text = "unsaved edit" }
+[[step]]
+expect = { query = "book.list", path = "/documents/0/modified", equals = true }
+
+# Round 1: Cancel at the first question keeps everything.
+[[step]]
+cmd = "app.quit"
+[[step]]
+expect = { query = "a11y", find = { name_contains = "bk-a" }, exists = true, note = "verify: the first question names the document" }
+[[step]]
+screenshot = "first question: the unsaved document"
+[[step]]
+click_label = { role = "Button", name = "Cancel" }
+[[step]]
+expect = { query = "a11y", find = { role = "Dialog" }, exists = false }
+[[step]]
+expect = { query = "book.list", path = "/modified", equals = true }
+
+# Round 2: Don't Save for the document, then the book's question comes second.
+[[step]]
+cmd = "app.quit"
+[[step]]
+click_label = { role = "Button", name = "Don't Save" }
+[[step]]
+expect = { query = "a11y", find = { name_contains = "bk-guide" }, exists = true, note = "verify: the second question names the book file" }
+[[step]]
+screenshot = "second question: the book"
+# Cancel at the book question keeps the book unsaved.
+[[step]]
+click_label = { role = "Button", name = "Cancel" }
+[[step]]
+expect = { query = "book.list", path = "/modified", equals = true }
+# Don't Save on both: neither file is written.
+[[step]]
+cmd = "app.quit"
+[[step]]
+click_label = { role = "Button", name = "Don't Save" }
+[[step]]
+click_label = { role = "Button", name = "Don't Save" }
+[[step]]
+cmd = "book.close"
+params = { discard = true }
+[[step]]
+cmd = "book.open"
+params = { path = "$out/bk-guide.dcbook" }
+save = "disk"
+[[step]]
+expect = { saved = "disk", path = "/documents", equals = 0, note = "the book file was not written" }

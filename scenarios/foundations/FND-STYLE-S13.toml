@@ -1,0 +1,82 @@
+id = "FND-STYLE-S13"
+title = "Delete Style Group: Yes, a replacement page per style, Apply to All, cancel on any page changes nothing, a replacement inside the group is refused, one Undo restores"
+features = ["STY-036"]
+observed_by = ["ui", "document"]
+setup = "sty-groups"
+# sty-groups: group G with a and b, subgroup G/S with c, all used; outside style "keep"; group Other.
+
+[[step]]
+snapshot = { name = "before", query = "style.list" }
+[[step]]
+request = { method = "ui.menu.invoke", params = { command = "app.deleteStyleGroup", params = { kind = "paragraph", group = "G" } } }
+[[step]]
+expect = { query = "ui.inspect", path = "/dialog/id", equals = "deleteStyleGroup" }
+[[step]]
+expect = { query = "a11y", find = { name_contains = "Delete the group" }, exists = true }
+note = "the confirmation page: Delete the group \"G\" and the 3 styles in it?"
+# Cancel on the confirmation: nothing changes.
+[[step]]
+dialog_cancel = true
+[[step]]
+expect = { query = "style.list", path = "/groups/paragraph", same = "before" }
+# Cancel on the second replacement page: nothing changes and no command runs.
+[[step]]
+request = { method = "ui.menu.invoke", params = { command = "app.deleteStyleGroup", params = { kind = "paragraph", group = "G" } } }
+[[step]]
+dialog_confirm = true
+note = "Yes: the first style's page"
+[[step]]
+dialog_set = { field = "replaceWith", value = "keep" }
+[[step]]
+dialog_confirm = true
+note = "OK on the first page: the second page"
+[[step]]
+dialog_cancel = true
+[[step]]
+expect = { query = "style.list", path = "/paragraph", same = "before" }
+[[step]]
+expect = { query = "style.list", path = "/groups/paragraph", same = "before" }
+# A replacement inside the group is refused by the command, nothing changes.
+[[step]]
+cmd = "style.group.delete"
+params = { kind = "paragraph", group = "G", replace = { "G/a" = "G/b" } }
+expect_error = "is deleted with the group"
+[[step]]
+expect = { query = "style.list", path = "/paragraph", same = "before" }
+# The full run: Yes, a replacement for the first page, Apply to All on the second.
+[[step]]
+request = { method = "ui.menu.invoke", params = { command = "app.deleteStyleGroup", params = { kind = "paragraph", group = "G" } } }
+[[step]]
+dialog_confirm = true
+[[step]]
+dialog_set = { field = "replaceWith", value = "keep" }
+[[step]]
+dialog_confirm = true
+[[step]]
+dialog_set = { field = "replaceWith", value = "[Basic Paragraph]" }
+[[step]]
+dialog_set = { field = "applyAll", value = true }
+[[step]]
+dialog_confirm = true
+[[step]]
+expect = { query = "style.list", path = "/groups/paragraph", not_contains = "G" }
+[[step]]
+expect = { query = "style.list", path = "/groups/paragraph", not_contains = "G/S" }
+[[step]]
+expect = { query = "style.list", path = "/paragraph", not_contains = "G/a" }
+[[step]]
+expect = { query = "find.find", params = { find = "Alpha", scope = "document", findFormat = { paraStyle = "keep" } }, path = "/matches", length = 1 }
+[[step]]
+expect = { query = "find.find", params = { find = "Beta", scope = "document", findFormat = { paraStyle = "[Basic Paragraph]" } }, path = "/matches", length = 1 }
+[[step]]
+expect = { query = "find.find", params = { find = "Gamma", scope = "document", findFormat = { paraStyle = "[Basic Paragraph]" } }, path = "/matches", length = 1 }
+note = "verify: the second page's replacement with Apply to All reaches b and c; Preserve Formatting applies only when the replacement is the plain style, so the chosen [Basic Paragraph] stays a plain assignment."
+# One Undo restores the group, every style and every use.
+[[step]]
+menu = "Edit › Undo"
+[[step]]
+expect = { query = "style.list", path = "/groups/paragraph", same = "before" }
+[[step]]
+expect = { query = "find.find", params = { find = "Gamma", scope = "document", findFormat = { paraStyle = "G/S/c" } }, path = "/matches", length = 1 }
+[[step]]
+person = "Delete Style Group… from the group row menu: Yes/No on the first page, then one page per style with its own replacement and an Apply to All box."

@@ -1,0 +1,99 @@
+# FND-LIST-S14 (WSP-078). The unarmed `V` runs the Selection tool shortcut and no row selection changes;
+# the Alt+Cmd press on Caption arms the list (no style is applied, the selection stays); typed
+# letters select Caption, then Title, while the paragraph keeps Lede and the tool stays Type; Escape
+# removes the caption without an announcement and shortcuts work again. Not scripted: the repeated
+# letter cycle, the one-second pause that restarts the prefix (timing) and 'rows inside closed groups
+# are not matched' (needs a folded group).
+# Status: scriptable. verify: `text` reaches type-ahead as a text event, the caption is an a11y node
+# whose name contains the string, and the announcement is delivered once on arming.
+id = "FND-LIST-S14"
+title = "Select by name: typing letters selects a row only after arming; Escape stops it"
+features = ["WSP-078"]
+observed_by = ["ui", "a11y"]
+setup = "list-names"
+
+[[step]]
+request = { method = "ui.set", params = { panel = "paragraphStyles" } }
+
+[[step]]
+click_label = "Lede Bold"
+
+[[step]]
+expect = { query = "type.selectionAttrs", path = "/paragraphStyle", equals = "Lede Bold" }
+
+[[step]]
+click_label = "Lede"
+
+[[step]]
+expect = { query = "type.selectionAttrs", path = "/paragraphStyle", equals = "Lede" }
+
+[[step]]
+expect = { query = "ui.inspect", path = "/listSelections/paragraphStyles", equals = ["Lede"] }
+
+[[step]]
+key = "V"
+
+[[step]]
+expect = { query = "ui.inspect", path = "/tool", equals = "selection" }
+
+[[step]]
+expect = { query = "ui.inspect", path = "/listSelections/paragraphStyles", equals = ["Lede"] }
+
+[[step]]
+tool = "type"
+
+[[step]]
+click_label = "Caption"
+mods = ["alt", "cmd"]
+
+[[step]]
+expect = { query = "ui.inspect", path = "/listSelections/paragraphStyles", equals = ["Lede"] }
+
+[[step]]
+expect = { query = "type.selectionAttrs", path = "/paragraphStyle", equals = "Lede" }
+
+[[step]]
+expect = { query = "a11y", find = { name_contains = "Type a name to select it" }, path = "/name", exists = true }
+
+[[step]]
+expect = { query = "announcements", contains = "Type a name to select it. Esc stops." }
+
+[[step]]
+text = "ca"
+
+[[step]]
+expect = { query = "ui.inspect", path = "/listSelections/paragraphStyles", equals = ["Caption"] }
+
+[[step]]
+text = "ti"
+
+[[step]]
+expect = { query = "ui.inspect", path = "/listSelections/paragraphStyles", equals = ["Title"] }
+
+[[step]]
+expect = { query = "type.selectionAttrs", path = "/paragraphStyle", equals = "Lede" }
+
+[[step]]
+expect = { query = "ui.inspect", path = "/tool", equals = "type" }
+
+[[step]]
+expect = { query = "announcements", exists = true }
+
+[[step]]
+key = "Escape"
+
+[[step]]
+expect = { query = "ui.inspect", path = "/listSelections/paragraphStyles", equals = ["Title"] }
+
+[[step]]
+expect = { query = "a11y", find = { name_contains = "Type a name to select it" }, exists = false }
+
+[[step]]
+expect = { query = "announcements", length = 0 }
+
+[[step]]
+key = "V"
+
+[[step]]
+expect = { query = "ui.inspect", path = "/tool", equals = "selection" }
+

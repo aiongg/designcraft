@@ -1,0 +1,383 @@
+id = "FND-PRESET-S11"
+title = "Preset names: limits, control and reserved characters, case-insensitive identity, per-kind maximum, replace:false, unknown kind; legacy file.* keep their spelling"
+features = ["DOC-005"]
+observed_by = ["document"]
+
+[[step]]
+note = "a name at the 100-character limit is saved"
+cmd = "preset.save"
+params = { kind = "document", name = "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx", settings = {} }
+[[step]]
+note = "101 characters, a control character, reserved file characters, leading and trailing dot, a device name: each refused with the name check's message (the crate's wording is not asserted)"
+cmd = "preset.save"
+params = { kind = "document", name = "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx", settings = {} }
+expect_error = "invalid parameters for `preset.save`"
+[[step]]
+cmd = "preset.save"
+params = { kind = "document", name = "bad\u0001name", settings = {} }
+expect_error = "invalid parameters for `preset.save`"
+[[step]]
+cmd = "preset.save"
+params = { kind = "document", name = "a/b", settings = {} }
+expect_error = "invalid parameters for `preset.save`"
+[[step]]
+cmd = "preset.save"
+params = { kind = "document", name = ".hidden", settings = {} }
+expect_error = "invalid parameters for `preset.save`"
+[[step]]
+cmd = "preset.save"
+params = { kind = "document", name = "trailing.", settings = {} }
+expect_error = "invalid parameters for `preset.save`"
+[[step]]
+cmd = "preset.save"
+params = { kind = "document", name = "CON", settings = {} }
+expect_error = "invalid parameters for `preset.save`"
+[[step]]
+note = "names differing only in case (here also non-ASCII) are the same preset: the second spelling replaces the first"
+cmd = "preset.save"
+params = { kind = "document", name = "Café", settings = { width = 120 } }
+[[step]]
+cmd = "preset.save"
+params = { kind = "document", name = "CAFÉ", settings = { width = 130 } }
+[[step]]
+expect = { query = "preset.list", params = { kind = "document" }, contains = { name = "CAFÉ", source = "user" } }
+[[step]]
+expect = { query = "preset.list", params = { kind = "document" }, not_contains = { name = "Café" } }
+[[step]]
+expect = { query = "preset.get", params = { kind = "document", name = "café" }, path = "/settings/width", equals = 130 }
+[[step]]
+note = "replace:false on an existing name refuses, and keeps the stored settings"
+cmd = "preset.save"
+params = { kind = "document", name = "Cafe2", settings = { width = 140 } }
+[[step]]
+cmd = "preset.save"
+params = { kind = "document", name = "CAFE2", settings = { width = 150 }, replace = false }
+expect_error = "exists"
+[[step]]
+expect = { query = "preset.get", params = { kind = "document", name = "Cafe2" }, path = "/settings/width", equals = 140 }
+[[step]]
+note = "the per-kind maximum: 100 export presets are saved, the 101st is refused and nothing changes (the document kind's 500 is not run here: it would take 500 steps)"
+cmd = "preset.save"
+params = { kind = "exportJob", name = "Export 001", settings = {} }
+[[step]]
+cmd = "preset.save"
+params = { kind = "exportJob", name = "Export 002", settings = {} }
+[[step]]
+cmd = "preset.save"
+params = { kind = "exportJob", name = "Export 003", settings = {} }
+[[step]]
+cmd = "preset.save"
+params = { kind = "exportJob", name = "Export 004", settings = {} }
+[[step]]
+cmd = "preset.save"
+params = { kind = "exportJob", name = "Export 005", settings = {} }
+[[step]]
+cmd = "preset.save"
+params = { kind = "exportJob", name = "Export 006", settings = {} }
+[[step]]
+cmd = "preset.save"
+params = { kind = "exportJob", name = "Export 007", settings = {} }
+[[step]]
+cmd = "preset.save"
+params = { kind = "exportJob", name = "Export 008", settings = {} }
+[[step]]
+cmd = "preset.save"
+params = { kind = "exportJob", name = "Export 009", settings = {} }
+[[step]]
+cmd = "preset.save"
+params = { kind = "exportJob", name = "Export 010", settings = {} }
+[[step]]
+cmd = "preset.save"
+params = { kind = "exportJob", name = "Export 011", settings = {} }
+[[step]]
+cmd = "preset.save"
+params = { kind = "exportJob", name = "Export 012", settings = {} }
+[[step]]
+cmd = "preset.save"
+params = { kind = "exportJob", name = "Export 013", settings = {} }
+[[step]]
+cmd = "preset.save"
+params = { kind = "exportJob", name = "Export 014", settings = {} }
+[[step]]
+cmd = "preset.save"
+params = { kind = "exportJob", name = "Export 015", settings = {} }
+[[step]]
+cmd = "preset.save"
+params = { kind = "exportJob", name = "Export 016", settings = {} }
+[[step]]
+cmd = "preset.save"
+params = { kind = "exportJob", name = "Export 017", settings = {} }
+[[step]]
+cmd = "preset.save"
+params = { kind = "exportJob", name = "Export 018", settings = {} }
+[[step]]
+cmd = "preset.save"
+params = { kind = "exportJob", name = "Export 019", settings = {} }
+[[step]]
+cmd = "preset.save"
+params = { kind = "exportJob", name = "Export 020", settings = {} }
+[[step]]
+cmd = "preset.save"
+params = { kind = "exportJob", name = "Export 021", settings = {} }
+[[step]]
+cmd = "preset.save"
+params = { kind = "exportJob", name = "Export 022", settings = {} }
+[[step]]
+cmd = "preset.save"
+params = { kind = "exportJob", name = "Export 023", settings = {} }
+[[step]]
+cmd = "preset.save"
+params = { kind = "exportJob", name = "Export 024", settings = {} }
+[[step]]
+cmd = "preset.save"
+params = { kind = "exportJob", name = "Export 025", settings = {} }
+[[step]]
+cmd = "preset.save"
+params = { kind = "exportJob", name = "Export 026", settings = {} }
+[[step]]
+cmd = "preset.save"
+params = { kind = "exportJob", name = "Export 027", settings = {} }
+[[step]]
+cmd = "preset.save"
+params = { kind = "exportJob", name = "Export 028", settings = {} }
+[[step]]
+cmd = "preset.save"
+params = { kind = "exportJob", name = "Export 029", settings = {} }
+[[step]]
+cmd = "preset.save"
+params = { kind = "exportJob", name = "Export 030", settings = {} }
+[[step]]
+cmd = "preset.save"
+params = { kind = "exportJob", name = "Export 031", settings = {} }
+[[step]]
+cmd = "preset.save"
+params = { kind = "exportJob", name = "Export 032", settings = {} }
+[[step]]
+cmd = "preset.save"
+params = { kind = "exportJob", name = "Export 033", settings = {} }
+[[step]]
+cmd = "preset.save"
+params = { kind = "exportJob", name = "Export 034", settings = {} }
+[[step]]
+cmd = "preset.save"
+params = { kind = "exportJob", name = "Export 035", settings = {} }
+[[step]]
+cmd = "preset.save"
+params = { kind = "exportJob", name = "Export 036", settings = {} }
+[[step]]
+cmd = "preset.save"
+params = { kind = "exportJob", name = "Export 037", settings = {} }
+[[step]]
+cmd = "preset.save"
+params = { kind = "exportJob", name = "Export 038", settings = {} }
+[[step]]
+cmd = "preset.save"
+params = { kind = "exportJob", name = "Export 039", settings = {} }
+[[step]]
+cmd = "preset.save"
+params = { kind = "exportJob", name = "Export 040", settings = {} }
+[[step]]
+cmd = "preset.save"
+params = { kind = "exportJob", name = "Export 041", settings = {} }
+[[step]]
+cmd = "preset.save"
+params = { kind = "exportJob", name = "Export 042", settings = {} }
+[[step]]
+cmd = "preset.save"
+params = { kind = "exportJob", name = "Export 043", settings = {} }
+[[step]]
+cmd = "preset.save"
+params = { kind = "exportJob", name = "Export 044", settings = {} }
+[[step]]
+cmd = "preset.save"
+params = { kind = "exportJob", name = "Export 045", settings = {} }
+[[step]]
+cmd = "preset.save"
+params = { kind = "exportJob", name = "Export 046", settings = {} }
+[[step]]
+cmd = "preset.save"
+params = { kind = "exportJob", name = "Export 047", settings = {} }
+[[step]]
+cmd = "preset.save"
+params = { kind = "exportJob", name = "Export 048", settings = {} }
+[[step]]
+cmd = "preset.save"
+params = { kind = "exportJob", name = "Export 049", settings = {} }
+[[step]]
+cmd = "preset.save"
+params = { kind = "exportJob", name = "Export 050", settings = {} }
+[[step]]
+cmd = "preset.save"
+params = { kind = "exportJob", name = "Export 051", settings = {} }
+[[step]]
+cmd = "preset.save"
+params = { kind = "exportJob", name = "Export 052", settings = {} }
+[[step]]
+cmd = "preset.save"
+params = { kind = "exportJob", name = "Export 053", settings = {} }
+[[step]]
+cmd = "preset.save"
+params = { kind = "exportJob", name = "Export 054", settings = {} }
+[[step]]
+cmd = "preset.save"
+params = { kind = "exportJob", name = "Export 055", settings = {} }
+[[step]]
+cmd = "preset.save"
+params = { kind = "exportJob", name = "Export 056", settings = {} }
+[[step]]
+cmd = "preset.save"
+params = { kind = "exportJob", name = "Export 057", settings = {} }
+[[step]]
+cmd = "preset.save"
+params = { kind = "exportJob", name = "Export 058", settings = {} }
+[[step]]
+cmd = "preset.save"
+params = { kind = "exportJob", name = "Export 059", settings = {} }
+[[step]]
+cmd = "preset.save"
+params = { kind = "exportJob", name = "Export 060", settings = {} }
+[[step]]
+cmd = "preset.save"
+params = { kind = "exportJob", name = "Export 061", settings = {} }
+[[step]]
+cmd = "preset.save"
+params = { kind = "exportJob", name = "Export 062", settings = {} }
+[[step]]
+cmd = "preset.save"
+params = { kind = "exportJob", name = "Export 063", settings = {} }
+[[step]]
+cmd = "preset.save"
+params = { kind = "exportJob", name = "Export 064", settings = {} }
+[[step]]
+cmd = "preset.save"
+params = { kind = "exportJob", name = "Export 065", settings = {} }
+[[step]]
+cmd = "preset.save"
+params = { kind = "exportJob", name = "Export 066", settings = {} }
+[[step]]
+cmd = "preset.save"
+params = { kind = "exportJob", name = "Export 067", settings = {} }
+[[step]]
+cmd = "preset.save"
+params = { kind = "exportJob", name = "Export 068", settings = {} }
+[[step]]
+cmd = "preset.save"
+params = { kind = "exportJob", name = "Export 069", settings = {} }
+[[step]]
+cmd = "preset.save"
+params = { kind = "exportJob", name = "Export 070", settings = {} }
+[[step]]
+cmd = "preset.save"
+params = { kind = "exportJob", name = "Export 071", settings = {} }
+[[step]]
+cmd = "preset.save"
+params = { kind = "exportJob", name = "Export 072", settings = {} }
+[[step]]
+cmd = "preset.save"
+params = { kind = "exportJob", name = "Export 073", settings = {} }
+[[step]]
+cmd = "preset.save"
+params = { kind = "exportJob", name = "Export 074", settings = {} }
+[[step]]
+cmd = "preset.save"
+params = { kind = "exportJob", name = "Export 075", settings = {} }
+[[step]]
+cmd = "preset.save"
+params = { kind = "exportJob", name = "Export 076", settings = {} }
+[[step]]
+cmd = "preset.save"
+params = { kind = "exportJob", name = "Export 077", settings = {} }
+[[step]]
+cmd = "preset.save"
+params = { kind = "exportJob", name = "Export 078", settings = {} }
+[[step]]
+cmd = "preset.save"
+params = { kind = "exportJob", name = "Export 079", settings = {} }
+[[step]]
+cmd = "preset.save"
+params = { kind = "exportJob", name = "Export 080", settings = {} }
+[[step]]
+cmd = "preset.save"
+params = { kind = "exportJob", name = "Export 081", settings = {} }
+[[step]]
+cmd = "preset.save"
+params = { kind = "exportJob", name = "Export 082", settings = {} }
+[[step]]
+cmd = "preset.save"
+params = { kind = "exportJob", name = "Export 083", settings = {} }
+[[step]]
+cmd = "preset.save"
+params = { kind = "exportJob", name = "Export 084", settings = {} }
+[[step]]
+cmd = "preset.save"
+params = { kind = "exportJob", name = "Export 085", settings = {} }
+[[step]]
+cmd = "preset.save"
+params = { kind = "exportJob", name = "Export 086", settings = {} }
+[[step]]
+cmd = "preset.save"
+params = { kind = "exportJob", name = "Export 087", settings = {} }
+[[step]]
+cmd = "preset.save"
+params = { kind = "exportJob", name = "Export 088", settings = {} }
+[[step]]
+cmd = "preset.save"
+params = { kind = "exportJob", name = "Export 089", settings = {} }
+[[step]]
+cmd = "preset.save"
+params = { kind = "exportJob", name = "Export 090", settings = {} }
+[[step]]
+cmd = "preset.save"
+params = { kind = "exportJob", name = "Export 091", settings = {} }
+[[step]]
+cmd = "preset.save"
+params = { kind = "exportJob", name = "Export 092", settings = {} }
+[[step]]
+cmd = "preset.save"
+params = { kind = "exportJob", name = "Export 093", settings = {} }
+[[step]]
+cmd = "preset.save"
+params = { kind = "exportJob", name = "Export 094", settings = {} }
+[[step]]
+cmd = "preset.save"
+params = { kind = "exportJob", name = "Export 095", settings = {} }
+[[step]]
+cmd = "preset.save"
+params = { kind = "exportJob", name = "Export 096", settings = {} }
+[[step]]
+cmd = "preset.save"
+params = { kind = "exportJob", name = "Export 097", settings = {} }
+[[step]]
+cmd = "preset.save"
+params = { kind = "exportJob", name = "Export 098", settings = {} }
+[[step]]
+cmd = "preset.save"
+params = { kind = "exportJob", name = "Export 099", settings = {} }
+[[step]]
+cmd = "preset.save"
+params = { kind = "exportJob", name = "Export 100", settings = {} }
+[[step]]
+cmd = "preset.save"
+params = { kind = "exportJob", name = "Export 101", settings = {} }
+expect_error = "at most 100"
+[[step]]
+expect = { query = "preset.get", params = { kind = "exportJob", name = "Export 101" }, error = "no " }
+[[step]]
+note = "unknown kind"
+cmd = "preset.list"
+params = { kind = "x" }
+expect_error = "unknown preset kind `x` (document, exportJob"
+[[step]]
+note = "legacy names: file.savePreset keeps a name the store refuses under the migration's spelling and finds it under either spelling (settled gap of 20 Dec)"
+cmd = "file.savePreset"
+params = { name = "Q4: Report", width = 500, height = 700 }
+save = "legacy"
+[[step]]
+expect = { saved = "legacy", path = "/name", equals = "Q4- Report" }
+[[step]]
+cmd = "preset.save"
+params = { kind = "document", name = "Q5: Report", settings = {} }
+expect_error = "invalid parameters for `preset.save`"
+[[step]]
+cmd = "file.new"
+params = { preset = "Q4: Report" }

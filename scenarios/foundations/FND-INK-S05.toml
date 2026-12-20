@@ -1,0 +1,44 @@
+id = "FND-INK-S05"
+title = "The eye works by keyboard: Space hides the plate, focus stays, All Inks has no eye, the two eyes differ in shape"
+features = ["PRE-005"]
+observed_by = ["a11y", "ui"]
+setup = "ink-preview"
+# The page images are looked at: ui.render does not draw the Separations Preview.
+# verify: window.panel takes the dock id `separations`; plate rows exist once the sheet is separated (give the frames time before the first a11y read).
+# focus_label gives the eye keyboard focus as Tab would (the Tab order itself is the framework's).
+
+[[step]]
+focus_label = { role = "ToggleButton", name = "Show plate: Cyan" }
+
+[[step]]
+expect = { query = "a11y", find = { name = "Show plate: Cyan" }, path = "/focused", equals = true }
+
+[[step]]
+key = "Space"
+
+[[step]]
+expect = { query = "ui.inspect", path = "/separations/hidden", contains = "Cyan" }
+
+[[step]]
+expect = { query = "a11y", find = { name = "Show plate: Cyan" }, path = "/checked", equals = false }
+
+[[step]]
+expect = { query = "a11y", find = { name = "Show plate: Cyan" }, path = "/focused", equals = true, note = "focus stays on the eye" }
+
+[[step]]
+expect = { query = "a11y", find = { name = "Show plate: All Inks" }, path = "", exists = false, note = "the All Inks row has no eye" }
+
+[[step]]
+key = "Space"
+
+[[step]]
+expect = { query = "a11y", find = { name = "Show plate: Cyan" }, path = "/checked", equals = true }
+
+[[step]]
+key = "Tab"
+
+[[step]]
+expect = { query = "a11y", find = { name = "Show plate: Cyan" }, path = "/focused", equals = false, note = "Tab leaves the eye: no trap" }
+
+[[step]]
+person = "Look at one hidden and one shown eye in the panel: the shapes differ (open eye, crossed-out eye), not only the colour."

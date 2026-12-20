@@ -1,0 +1,41 @@
+id = "FND-LINK-S07b"
+title = "A missing auto-embedded graphic is shown missing in the panel but export has no warning and Preflight reports nothing"
+features = ["GFX-056"]
+observed_by = ["document", "export"]
+setup = "lk-doc"
+
+[[step]]
+cmd = "file.place"
+params = { path = "$out/art/a.png", x = 40, y = 72, width = 60 }
+save = "s1"
+
+[[step]]
+cmd = "file.saveAs"
+params = { path = "$out/s07b.designcraft" }
+
+[[step]]
+fs = "remove"
+params = { path = "$out/art/a.png" }
+
+[[step]]
+cmd = "file.close"
+
+[[step]]
+cmd = "file.open"
+params = { path = "$out/s07b.designcraft" }
+
+[[step]]
+wait_until = { query = "links.list", contains = { name = "a.png", status = "missing" }, seconds = 10 }
+
+[[step]]
+expect = { query = "links.summary", path = "/missing", length = 0 }
+note = "an auto-embedded graphic isn't listed"
+
+[[step]]
+cmd = "file.exportPdf"
+params = { path = "$out/s07b.pdf" }
+save = "pdf"
+
+[[step]]
+expect = { saved = "pdf", path = "/warnings", length = 0 }
+

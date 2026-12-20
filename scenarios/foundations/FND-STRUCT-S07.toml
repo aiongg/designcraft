@@ -1,0 +1,62 @@
+id = "FND-STRUCT-S07"
+title = "Illegal moves and wraps are refused and leave the structure unchanged with no undo step"
+features = ["ACC-019"]
+observed_by = ["document"]
+setup = "st-abc"
+
+[[step]]
+cmd = "xml.newElement"
+params = { tag = "Article", wrap = [{ item = "$a/id" }, { item = "$b/id" }] }
+save = "art"
+[[step]]
+cmd = "xml.newElement"
+params = { tag = "Section", parent = "$art/element" }
+save = "inner"
+[[step]]
+expect = { query = "xml.structure", path = "", save = "before" }
+[[step]]
+snapshot = { name = "hist", query = "document.history.states" }
+note = "verify: document.history.states exposes the undo list"
+# The Article into its own child.
+[[step]]
+cmd = "xml.moveElement"
+params = { node = { element = "$art/element" }, parent = "$inner/element", index = 0 }
+expect_error = "can't move into itself"
+# An item into an Item (story) element.
+[[step]]
+cmd = "xml.moveElement"
+params = { node = { item = "$c/id" }, parent = "$a/id", index = 0 }
+expect_error = "no structure element"
+note = "verify: a story/frame element id is not a parent; the call names the frame id, so check_parent reports a missing element or one that holds a story"
+# Wrap a node and its own ancestor.
+[[step]]
+cmd = "xml.newElement"
+params = { wrap = [{ element = "$art/element" }, { element = "$inner/element" }], parent = "$inner/element" }
+expect_error = "can't hold the new element"
+# An unknown node.
+[[step]]
+cmd = "xml.moveElement"
+params = { node = { element = 999999 }, index = 0 }
+expect_error = "no structure element"
+[[step]]
+cmd = "xml.deleteElement"
+params = { node = { item = 999999 } }
+expect_error = "no structure element"
+# A derived paragraph child cannot be referenced: it has no element id (0 is the root).
+[[step]]
+cmd = "xml.moveElement"
+params = { node = { element = 0 }, index = 0 }
+expect_error = "no structure element"
+[[step]]
+expect = { query = "xml.structure", path = "", same = "before" }
+[[step]]
+expect = { query = "document.history.states", same = "hist" }
+# A frame deleted from the page leaves the structure without error.
+[[step]]
+cmd = "selection.set"
+params = { ids = ["$c/id"] }
+[[step]]
+key = "Delete"
+note = "verify: Delete with the frame selected and canvas focus removes it (no delete command exists)"
+[[step]]
+expect = { query = "xml.structure", path = "/tree", not_contains = { text = "Charlie" } }

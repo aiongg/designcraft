@@ -1,0 +1,27 @@
+# The picker starting folder is a system dialog: no control method reads it.
+id = "FND-LINK-S13"
+title = "Relink pickers start in the original link's folder, the last relink pick's folder or the document's folder"
+features = ["GFX-120"]
+observed_by = ["ui", "person"]
+setup = "lk-doc"
+not_scriptable = "the starting folder of the system file picker can't be read by a script (needs a picker observer); the preference values are checked in S14"
+
+[[step]]
+cmd = "prefs.set"
+params = { relinkFolder = "recent" }
+save = "p"
+
+[[step]]
+expect = { saved = "p", path = "/relinkFolder", equals = "recent" }
+
+[[step]]
+cmd = "prefs.set"
+params = { relinkFolder = "document" }
+
+[[step]]
+cmd = "prefs.set"
+params = { relinkFolder = "original" }
+
+[[step]]
+person = "the system file picker's starting folder for Relink\u2026, Relink to Folder\u2026 and Relink File Extension\u2026 (and Locate in the Find dialog) with each choice"
+

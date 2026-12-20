@@ -1,0 +1,87 @@
+id = "FND-INTER-S03"
+title = "Move, switch off, delete and bad indexes: the order after each step, an Undo for each, and errors that change nothing"
+features = ["INT-044"]
+observed_by = ["document", "ui"]
+setup = "in-abc"
+# A = goToPage, B = goToUrl, C = goToLastPage.
+
+[[step]]
+note = "Move Up on C: A,C,B"
+cmd = "button.moveAction"
+params = { id = "$r/id", event = "releaseOrTap", from = 2, to = 1 }
+[[step]]
+expect = { query = "button.list", path = "/0/events/0/actions/1/action/kind", equals = "goToLastPage" }
+[[step]]
+note = "Alt+Down on A: C,A,B"
+cmd = "button.moveAction"
+params = { id = "$r/id", event = "releaseOrTap", from = 0, to = 1 }
+[[step]]
+expect = { query = "button.list", path = "/0/events/0/actions/0/action/kind", equals = "goToLastPage" }
+[[step]]
+expect = { query = "button.list", path = "/0/events/0/actions/1/action/kind", equals = "goToPage" }
+[[step]]
+note = "uncheck B"
+cmd = "button.editAction"
+params = { id = "$r/id", event = "releaseOrTap", index = 2, enabled = false }
+[[step]]
+expect = { query = "button.list", path = "/0/events/0/actions/2/enabled", equals = false }
+[[step]]
+note = "Delete Selected Action on A (index 1): C,B"
+cmd = "button.removeAction"
+params = { id = "$r/id", event = "releaseOrTap", index = 1 }
+[[step]]
+expect = { query = "button.list", path = "/0/events/0/actions", length = 2 }
+[[step]]
+expect = { query = "button.list", path = "/0/events/0/actions/1/action/kind", equals = "goToUrl" }
+[[step]]
+note = "an Undo after each step restores the step before"
+cmd = "edit.undo"
+[[step]]
+expect = { query = "button.list", path = "/0/events/0/actions", length = 3 }
+[[step]]
+cmd = "edit.undo"
+[[step]]
+expect = { query = "button.list", path = "/0/events/0/actions/2/enabled", equals = true }
+[[step]]
+cmd = "edit.undo"
+[[step]]
+expect = { query = "button.list", path = "/0/events/0/actions/0/action/kind", equals = "goToPage" }
+[[step]]
+expect = { query = "button.list", path = "/0/events/0/actions/1/action/kind", equals = "goToLastPage" }
+[[step]]
+cmd = "edit.undo"
+[[step]]
+expect = { query = "button.list", path = "/0/events/0/actions/2/action/kind", equals = "goToLastPage" }
+[[step]]
+note = "`to` past the end puts the action last"
+cmd = "button.moveAction"
+params = { id = "$r/id", event = "releaseOrTap", from = 0, to = 99 }
+[[step]]
+expect = { query = "button.list", path = "/0/events/0/actions/2/action/kind", equals = "goToPage" }
+[[step]]
+note = "an index out of range is an error and changes nothing. verify: the message text ('has no action 9')"
+cmd = "button.editAction"
+params = { id = "$r/id", event = "releaseOrTap", index = 9, enabled = false }
+expect_error = "no action"
+[[step]]
+cmd = "button.removeAction"
+params = { id = "$r/id", event = "releaseOrTap", index = 9 }
+expect_error = "no action"
+[[step]]
+expect = { query = "button.list", path = "/0/events/0/actions", length = 3 }
+[[step]]
+note = "deleting the only action of an event removes the event; the roll-over event is added on its own and deleted"
+cmd = "button.addAction"
+params = { ids = ["$r/id"], event = "rollOver", action = "previousView" }
+[[step]]
+request = { method = "ui.set", params = { panel = "buttons" } }
+[[step]]
+expect = { query = "a11y", find = { name = "Event" }, path = "/value", contains = "On Release or Tap (3)" }
+[[step]]
+cmd = "button.removeAction"
+params = { id = "$r/id", event = "rollOver", index = 0 }
+[[step]]
+expect = { query = "button.list", path = "/0/events", length = 1 }
+[[step]]
+note = "the Event select no longer shows a count for roll over. verify: the select's value is the chosen event's label with its count; roll over is not the chosen event, so this checks the default event only"
+expect = { query = "a11y", find = { name = "Event" }, path = "/value", contains = "On Release or Tap (3)" }

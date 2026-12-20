@@ -1,0 +1,83 @@
+# FND-LIST-S05 (WSP-077). In the Paragraph Styles panel, Delete is the row menu's 'Delete Paragraph
+# Style...' (the panel's footer has no delete button); with two rows selected it is disabled and its
+# a11y description is the reason. In Object Styles the row menu's Duplicate Style and Delete Style are
+# disabled the same way. The panel menu's Delete command (the spec's 'panel menu') is not separate here.
+# Status: fully scriptable. verify: MenuItem roles and names, that the description holds the reason
+# text, that Escape closes the menu, and that `ui.set panel` accepts objectStyles (the control doc
+# lists only some panel names).
+id = "FND-LIST-S05"
+title = "Delete Style is disabled with a reason while several styles are selected"
+features = ["WSP-077"]
+observed_by = ["ui", "a11y"]
+setup = "list-styles"
+
+[[step]]
+request = { method = "ui.set", params = { panel = "paragraphStyles" } }
+
+[[step]]
+click_label = "Alder"
+
+[[step]]
+click_label = "Birch"
+shift = true
+
+[[step]]
+click_label = "Birch"
+button = "right"
+
+[[step]]
+expect = { query = "a11y", find = { role = "MenuItem", name_contains = "Delete Paragraph Style" }, path = "/enabled", equals = false }
+
+[[step]]
+expect = { query = "a11y", find = { role = "MenuItem", name_contains = "Delete Paragraph Style" }, path = "/description", contains = "Select one style to delete it" }
+
+[[step]]
+key = "Escape"
+
+[[step]]
+click_label = "Cedar"
+
+[[step]]
+click_label = "Cedar"
+button = "right"
+
+[[step]]
+expect = { query = "a11y", find = { role = "MenuItem", name_contains = "Delete Paragraph Style" }, path = "/enabled", equals = true }
+
+[[step]]
+key = "Escape"
+
+[[step]]
+request = { method = "ui.set", params = { panel = "objectStyles" } }
+
+[[step]]
+cmd = "style.object.create"
+params = { name = "Plate" }
+
+[[step]]
+cmd = "style.object.create"
+params = { name = "Slab" }
+
+[[step]]
+click_label = "Plate"
+
+[[step]]
+click_label = "Slab"
+mods = ["cmd"]
+
+[[step]]
+click_label = "Slab"
+button = "right"
+
+[[step]]
+expect = { query = "a11y", find = { role = "MenuItem", name_contains = "Duplicate Style" }, path = "/enabled", equals = false }
+
+[[step]]
+expect = { query = "a11y", find = { role = "MenuItem", name_contains = "Delete Style" }, path = "/enabled", equals = false }
+
+[[step]]
+expect = { query = "a11y", find = { role = "MenuItem", name_contains = "Delete Style" }, path = "/description", contains = "Select one style to delete it" }
+
+[[step]]
+key = "Escape"
+

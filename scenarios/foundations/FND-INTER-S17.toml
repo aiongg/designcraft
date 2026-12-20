@@ -1,0 +1,46 @@
+id = "FND-INTER-S17"
+title = "Malformed addAction and press requests return the spec's errors, never panic, and leave the document unchanged"
+features = ["INT-043"]
+observed_by = ["document"]
+setup = "in-rect"
+
+[[step]]
+snapshot = { name = "doc0", query = "document" }
+[[step]]
+cmd = "button.addAction"
+params = { action = 5 }
+expect_error = "unknown action"
+[[step]]
+cmd = "button.addAction"
+params = { action = "fly" }
+expect_error = "unknown action `fly`"
+[[step]]
+cmd = "button.addAction"
+params = { action = "url", url = "https://example.com", event = "hover" }
+expect_error = "unknown event `hover`"
+[[step]]
+cmd = "button.addAction"
+params = { action = "page" }
+expect_error = "`page` (0-based) required"
+[[step]]
+note = "nothing was added or marked as changed"
+expect = { query = "button.list", length = 0 }
+[[step]]
+expect = { query = "document", path = "/dirty", same = "doc0" }
+[[step]]
+note = "button.press needs a button; make one, then press it with an unknown event"
+cmd = "button.addAction"
+params = { action = "nextPage" }
+[[step]]
+snapshot = { name = "doc1", query = "document" }
+[[step]]
+cmd = "button.press"
+params = { id = "$r/id", event = "hover" }
+expect_error = "unknown event `hover`"
+[[step]]
+expect = { query = "document", path = "/dirty", same = "doc1" }
+[[step]]
+note = "one Undo takes back the one real edit: no extra step was pushed by the refused requests"
+cmd = "edit.undo"
+[[step]]
+expect = { query = "button.list", length = 0 }

@@ -1,0 +1,57 @@
+id = "FND-INK-S13"
+title = "A document with aliases and conversions keeps them; every ink prints with its default density"
+features = ["PRE-034"]
+observed_by = ["document", "ui"]
+setup = "ink-dups"
+# Not scripted: a file saved by the build before this package (no old file to open; it needs a fixture or the old build); File > Package's ink list (no control method reads that dialog).
+# Run instead: the same checks on a document made now, saved and reopened. The Swatches panel menu is a person step (a panel menu is not a menu-bar path).
+
+[[step]]
+expect = { query = "ink.list", save = "l", path = "/inks/0/name", equals = "Cyan" }
+
+[[step]]
+cmd = "ink.options"
+params = { ink = "METALLIC GOLD", alias = "Metallic Gold" }
+
+[[step]]
+cmd = "ink.options"
+params = { ink = "Rose", toProcess = true }
+
+[[step]]
+cmd = "file.saveAs"
+params = { path = "$out/ink-s13.designcraft" }
+
+[[step]]
+cmd = "file.close"
+params = {}
+
+[[step]]
+cmd = "file.open"
+params = { path = "$out/ink-s13.designcraft" }
+
+[[step]]
+expect = { query = "ink.list", path = "/inks/5/alias", equals = "Metallic Gold" }
+
+[[step]]
+expect = { query = "ink.list", path = "/inks/6/toProcess", equals = true }
+
+[[step]]
+expect = { query = "ink.list", path = "/inks/6/process", equals = true, note = "`process` keeps its meaning: prints as process" }
+
+[[step]]
+expect = { query = "ink.list", path = "/inks/4/print", equals = true }
+
+[[step]]
+expect = { query = "ink.list", path = "/inks/4/neutralDensity", equals = "$l/inks/4/defaultNeutralDensity" }
+
+[[step]]
+cmd = "app.inkManager"
+
+[[step]]
+screenshot = "Ink Manager of the reopened document"
+
+[[step]]
+dialog_cancel = true
+
+[[step]]
+person = "Open the Swatches panel menu: there is no ink submenu, and an Ink Manager… entry. File > Package lists the same inks as before."

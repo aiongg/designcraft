@@ -1,0 +1,50 @@
+id = "TBL-P08B-S06"
+title = "The frame pasted in a cell can be selected with handles, its Anchored Object Options apply, and Release puts it on the page"
+features = ["TBL-095", "TBL-096"]
+observed_by = ["document", "person"]
+setup = "p08b-table"
+
+[[step]]
+cmd = "table.setCell"
+params = { story = "$t/story", table = "$t/table", row = 1, col = 0, text = "x" }
+[[step]]
+cmd = "frame.create"
+params = { rect = [400, 100, 460, 220] }
+save = "rect"
+[[step]]
+cmd = "selection.set"
+params = { ids = ["$rect/id"] }
+[[step]]
+cmd = "edit.copy"
+[[step]]
+caret = { row = 1, col = 0, at = "end" }
+[[step]]
+cmd = "edit.paste"
+# Select it as the Selection tool's click does.
+[[step]]
+tool = "selection"
+[[step]]
+cmd = "anchored.select"
+params = { story = "$t/story", index = 0, table = "$t/table", row = 1, col = 0 }
+[[step]]
+expect = { query = "selection", path = "/anchored", exists = true }
+note = "verify: the selection JSON has `anchored` {story, index, cell} (doc/selection.rs). The real click on the frame with handles is the person step below."
+[[step]]
+snapshot = { name = "before_options", query = "anchored.list", params = { story = "$t/story" } }
+[[step]]
+cmd = "anchored.options"
+params = { story = "$t/story", index = 0, table = "$t/table", row = 1, col = 0, position = "aboveLine" }
+[[step]]
+expect = { query = "anchored.list", params = { story = "$t/story" }, path = "/0/position", changed = "before_options" }
+note = "verify: `changed` compares the same path in the snapshot; the snapshot is the whole list, so the path is compared as /0/position there too."
+# Release puts it on the page and out of the cell.
+[[step]]
+cmd = "anchored.release"
+params = { story = "$t/story", index = 0, table = "$t/table", row = 1, col = 0 }
+[[step]]
+expect = { query = "anchored.list", params = { story = "$t/story" }, length = 0 }
+[[step]]
+expect = { query = "document.inspect", path = "/spreads/0/items", length = 3 }
+note = "the text frame, the original rectangle, and the released copy"
+[[step]]
+person = "Click the pasted frame in the cell with the Selection tool: it is selected with handles. Object > Anchored Object > Options… opens for it, and Release moves it onto the page."

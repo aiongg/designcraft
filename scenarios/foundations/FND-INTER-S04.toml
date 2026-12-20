@@ -1,0 +1,60 @@
+id = "FND-INTER-S04"
+title = "Keyboard use of the action list: tab order, Space toggles, Alt+arrows move, focus lands on a row, row names, and a scripted delete is announced"
+features = ["INT-044"]
+observed_by = ["a11y", "ui"]
+setup = "in-abc"
+
+[[step]]
+request = { method = "ui.set", params = { panel = "buttons" } }
+[[step]]
+note = "row names read '{label}, {n} of {m}, {on|off}'. verify: the rows are ListItem nodes and the label is the action's name (Go To Page 1, Go To URL, Go To Last Page)"
+expect = { query = "a11y", find = { role = "ListItem", name_contains = "1 of 3, on" }, exists = true }
+[[step]]
+expect = { query = "a11y", find = { role = "ListItem", name_contains = "3 of 3, on" }, exists = true }
+[[step]]
+note = "focus the second row, as a screen reader's Focus does, then Space toggles it"
+focus_label = { role = "CheckBox", name_contains = "Go To URL" }
+[[step]]
+key = "Space"
+[[step]]
+expect = { query = "button.list", path = "/0/events/0/actions/1/enabled", equals = false }
+[[step]]
+expect = { query = "a11y", find = { role = "ListItem", name_contains = "2 of 3, off" }, exists = true }
+[[step]]
+note = "Alt+Up moves the focused row up; focus stays on the moved row"
+key = "Alt+ArrowUp"
+[[step]]
+expect = { query = "button.list", path = "/0/events/0/actions/0/action/kind", equals = "goToUrl" }
+[[step]]
+expect = { query = "a11y", find = { role = "ListItem", name_contains = "1 of 3, off" }, exists = true }
+[[step]]
+expect = { query = "a11y", find = { role = "CheckBox", name_contains = "Go To URL" }, path = "/focused", equals = true }
+[[step]]
+note = "a delete from a script while focus is elsewhere is announced"
+focus_label = { name = "Event" }
+[[step]]
+cmd = "button.removeAction"
+params = { id = "$r/id", event = "releaseOrTap", index = 0 }
+[[step]]
+expect = { query = "announcements", contains = "Action deleted" }
+# Tab order and the focus after a delete by the minus button. verify: the controls' names (Event, Add Action, Delete Selected Action) and that each row is one CheckBox stop.
+[[step]]
+focus_label = { name = "Event" }
+[[step]]
+expect = { query = "tab_walk", params = { max = 40 }, order = [{ role = "CheckBox" }, { role = "CheckBox" }, { name = "Add Action" }, { name = "Delete Selected Action" }, {}] }
+note = "from the Event select: the two remaining rows, Add Action, Delete Selected Action, and on to the settings (a stop after the minus button: no trap)"
+# Delete the first row with the minus button: focus lands on the row after it; deleting the last row leaves focus on Add Action, never on nothing.
+[[step]]
+focus_label = { role = "CheckBox" }
+[[step]]
+click_label = { name = "Delete Selected Action" }
+[[step]]
+expect = { query = "a11y", find = { focused = true }, path = "/role", equals = "CheckBox" }
+note = "focus is on the row that followed the deleted one"
+[[step]]
+focus_label = { role = "CheckBox" }
+[[step]]
+click_label = { name = "Delete Selected Action" }
+[[step]]
+expect = { query = "a11y", find = { focused = true }, path = "/name", equals = "Add Action" }
+note = "no row follows: focus goes to Add Action"

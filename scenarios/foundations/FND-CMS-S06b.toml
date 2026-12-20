@@ -1,0 +1,9 @@
+id = "FND-CMS-S06b"
+title = "A tag whose profile is missing: placeholder, missing list, status line; an embedded profile asset resolves on another machine; Package keeps it out of the links"
+features = ["COL-223"]
+observed_by = ["ui", "document"]
+not_scriptable = "needs a document file whose tag names a profile no machine has ('Ghost RGB') and one carrying embedded ICC bytes of a user profile. color.assignProfiles refuses unknown names, so the Ghost tag needs a hand-made .designcraft (a zip whose document.json names it), and the script has no generator for the native format (fs = \"write\" could place the bytes; ICC_WIDE is generated in wave1-fnd-fixtures.py). The embedded-asset half also needs a second process (or a profile unload) to open the saved file where the profile is unknown. Missing: a generator for a .designcraft with a chosen colorProfiles tag, and a way to unload a loaded profile."
+
+[[step]]
+note = "with the writer: write the ICC file, color.loadProfile {path}, color.assignProfiles {rgb: 'Fixture Wide RGB'} (an asset is embedded), save, then open a copy with the profile unloaded (a second process or color.settings reset) and read color.documentProfiles (rgbEffective, missing). For Ghost RGB, open a hand-edited .designcraft JSON whose colorProfiles.rgb.name is 'Ghost RGB': the status line says \"Profile Ghost RGB isn't available; using <working name>\" once per document, the Assign Profiles picker shows the placeholder \"Ghost RGB (missing)\", and file.package stores the asset without listing it in links.list or the Package preflight"
+cmd = "color.settings"

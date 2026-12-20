@@ -1,0 +1,51 @@
+# PR 1. The `installed` source needs installed files (#4680, S15).
+# a German word with an installed hyph_de.dic (source installed): S15 (needs #4680)
+id = "FND-DICT-S08"
+title = "Hyphenate preview: the field fills with ~ at the breaks composition would use; a short word comes back plain with source none"
+features = ["LAN-024"]
+observed_by = ["ui", "document"]
+setup = "dc-doc"
+
+[[step]]
+cmd = "dictionary.hyphenate"
+params = { word = "extraordinarily" }
+save = "h1"
+
+[[step]]
+expect = { saved = "h1", path = "/word", contains = "~" }
+
+[[step]]
+expect = { saved = "h1", path = "/source", not_equals = "none" }
+note = "verify: installed, patterns, dictionary or heuristic; English has bundled patterns"
+
+[[step]]
+cmd = "dictionary.hyphenate"
+params = { word = "cat" }
+save = "h2"
+
+[[step]]
+expect = { saved = "h2", path = "/source", equals = "none" }
+
+[[step]]
+expect = { saved = "h2", path = "/word", equals = "cat" }
+
+[[step]]
+menu = "Edit \u203a Spelling \u203a User Dictionary\u2026"
+
+[[step]]
+dialog_set = { field = "word", value = "extraordinarily" }
+
+[[step]]
+click_label = { role = "Button", name = "Hyphenate" }
+
+[[step]]
+expect = { query = "ui.inspect", path = "/dialog/fields/word", contains = "~" }
+note = "verify: ui.inspect exposes the draft"
+
+[[step]]
+expect = { query = "a11y", find = { name_contains = "~~ marks a second-choice break" }, exists = true }
+note = "the help line"
+
+[[step]]
+screenshot = "User Dictionary after Hyphenate"
+

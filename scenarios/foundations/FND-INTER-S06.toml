@@ -1,0 +1,73 @@
+id = "FND-INTER-S06"
+title = "Go To Destination: same-document anchor, another file's anchor, the anchor list, errors, and a broken target after the anchor is deleted"
+features = ["INT-045"]
+observed_by = ["document", "export", "ui"]
+setup = "in-anchor-docs"
+# needs: a PDF annotation and named-destination reader for the export half (person step); file.inspectPdf (#4690) doesn't read them.
+
+[[step]]
+cmd = "button.addAction"
+params = { ids = ["$r/id"], action = "destination", anchor = "$an/id" }
+[[step]]
+cmd = "button.addAction"
+params = { ids = ["$r/id"], action = "destination", document = "$out/inter-ref.designcraft", anchorName = "Ref" }
+[[step]]
+expect = { query = "button.list", path = "/0/events/0/actions/0/action/anchorName", equals = "Intro" }
+[[step]]
+expect = { query = "button.list", path = "/0/events/0/actions/1/action/anchorName", equals = "Ref" }
+[[step]]
+note = "the anchor select reads the chosen document's anchors through anchor.list {path}"
+expect = { query = "anchor.list", params = { path = "$out/inter-ref.designcraft" }, contains = { name = "Ref" } }
+[[step]]
+note = "a document with no anchors: the select shows 'No text anchors' (disabled)"
+expect = { query = "anchor.list", params = { path = "$out/inter-none.designcraft" }, length = 0 }
+[[step]]
+note = "press goes to page 3 (index 2); the other-document action is unsupported in the preview and skipped"
+cmd = "button.press"
+params = { id = "$r/id" }
+save = "pr"
+[[step]]
+expect = { saved = "pr", path = "/effects/0/goToPage/page", equals = 2 }
+[[step]]
+note = "a bad id is refused"
+cmd = "button.addAction"
+params = { ids = ["$r/id"], action = "destination", anchor = 987654 }
+expect_error = "no text anchor 987654"
+[[step]]
+expect = { query = "button.issues", length = 0 }
+[[step]]
+note = "moving the anchor's text keeps the action working: insert text before the anchor, then press again. verify: text.insert at the caret before the anchor mark"
+cmd = "text.select"
+params = { story = "$tf/story", anchor = 0, focus = 0 }
+[[step]]
+cmd = "text.insert"
+params = { text = "Moved. " }
+[[step]]
+cmd = "button.resetPreview"
+[[step]]
+cmd = "button.press"
+params = { id = "$r/id" }
+save = "pr2"
+[[step]]
+expect = { saved = "pr2", path = "/effects/0/goToPage/page", equals = 2 }
+[[step]]
+note = "deleting the anchor makes the first action broken, reported by button.issues. verify: selecting the anchor mark (3 bytes, U+E00B) after the inserted 7 bytes and text.delete removes it"
+cmd = "text.select"
+params = { story = "$tf/story", anchor = 7, focus = 10 }
+[[step]]
+cmd = "text.delete"
+[[step]]
+expect = { query = "button.issues", contains = { reason = "broken", action = "goToDestination" } }
+[[step]]
+request = { method = "ui.set", params = { panel = "buttons" } }
+[[step]]
+expect = { query = "a11y", find = { role = "ListItem", name_contains = "missing target" }, exists = true }
+[[step]]
+cmd = "file.exportPdf"
+params = { path = "$out/inter-s06.pdf" }
+save = "pdf"
+[[step]]
+expect = { saved = "pdf", path = "/warnings", contains = "missing" }
+note = "verify: the export's warning for a broken action says what it acts on is missing"
+[[step]]
+person = "Re-run without the deletion steps if needed, then open inter-s06.pdf: the same-document action targets page 3, the other is a remote jump naming inter-ref.designcraft and 'Ref', and the file has a named destination 'Intro'. Two anchors of one name resolve to the first."

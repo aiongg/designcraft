@@ -1,0 +1,78 @@
+id = "FND-INTER-S12"
+title = "Export target markers: unsupported actions are marked per target, button.actionKinds agrees, and exports warn once per issue"
+features = ["INT-062"]
+observed_by = ["document", "ui", "export"]
+setup = "in-rect"
+
+[[step]]
+note = "Go To State on On Roll Over, Go To Page on On Release or Tap, one action on On Tap"
+cmd = "frame.create"
+params = { rect = [300, 20, 360, 60] }
+save = "a"
+[[step]]
+cmd = "frame.create"
+params = { rect = [300, 70, 360, 110] }
+save = "b"
+[[step]]
+cmd = "selection.set"
+params = { ids = ["$a/id", "$b/id"] }
+[[step]]
+cmd = "states.create"
+params = {}
+save = "m"
+[[step]]
+cmd = "selection.set"
+params = { ids = ["$r/id"] }
+[[step]]
+cmd = "button.addAction"
+params = { event = "rollOver", action = "state", object = "$m/id", state = 1 }
+[[step]]
+cmd = "button.addAction"
+params = { event = "releaseOrTap", action = "page", page = 0 }
+[[step]]
+cmd = "button.addAction"
+params = { event = "tap", action = "url", url = "https://example.com" }
+[[step]]
+note = "Interactive PDF: Go To State and the On Tap row are unsupported, the page row is not. verify: the issue entries' event ids"
+expect = { query = "button.issues", params = { target = "pdf" }, length = 2 }
+[[step]]
+expect = { query = "button.issues", params = { target = "pdf" }, contains = { event = "tap" } }
+[[step]]
+expect = { query = "button.issues", params = { target = "pdf" }, contains = { event = "rollOver", reason = "unsupported" } }
+[[step]]
+note = "Fixed Layout EPUB and HTML mark every row"
+expect = { query = "button.issues", params = { target = "epubFixed" }, length = 3 }
+[[step]]
+expect = { query = "button.issues", params = { target = "html" }, length = 3 }
+[[step]]
+note = "Preview carries them all except what the preview can't run; the spec says none is marked. verify: the Go To URL on On Tap is a preview event; if the preview reports it, the count is nonzero and the spec's 'none' is the wrong reading"
+expect = { query = "button.issues", params = { target = "preview" }, length = 0 }
+[[step]]
+note = "button.actionKinds support matches the markers"
+expect = { query = "button.actionKinds", path = "/events/4/support/pdf", equals = true }
+[[step]]
+expect = { query = "button.actionKinds", path = "/events/2/support/pdf", equals = false }
+[[step]]
+expect = { query = "button.actionKinds", path = "/events/2/support/preview", equals = true }
+[[step]]
+note = "exports carry the warnings; file.exportFixedEpub returns them"
+cmd = "file.exportFixedEpub"
+params = { path = "$out/inter-s12.epub" }
+save = "epub"
+[[step]]
+expect = { saved = "epub", path = "/warnings", contains = "not exported to EPUB" }
+[[step]]
+cmd = "file.exportPdf"
+params = { path = "$out/inter-s12.pdf" }
+save = "pdf"
+[[step]]
+expect = { saved = "pdf", path = "/warnings", contains = "not exported to PDF" }
+[[step]]
+note = "UI: the panel marks rows with the text '(not in PDF)' etc. and the old note is gone. verify: the Check actions for select's node name and that choosing an option goes through ui.set or a click"
+request = { method = "ui.set", params = { panel = "buttons" } }
+[[step]]
+expect = { query = "a11y", find = { role = "ListItem", name_contains = "not in PDF" }, exists = true }
+[[step]]
+expect = { query = "a11y", find = { name_contains = "Buttons act in interactive PDF export" }, exists = false }
+[[step]]
+person = "Choose Check actions for: Fixed Layout EPUB, HTML, then Preview, with each event chosen: the markers read '(not in EPUB)' / '(not in HTML)' on every row, and none for Preview. The marker is text, not only colour."

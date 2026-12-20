@@ -1,0 +1,27 @@
+id = "TBL-P08B-S09"
+title = "Pasting a frame with the caret in a graphic cell is refused with 'this cell holds a graphic; convert it to a text cell first'"
+features = ["TBL-094", "TBL-095"]
+observed_by = ["document", "ui"]
+setup = "p08b-loaded"
+
+# Step 2 of the hand test makes the graphic cell; step 9 pastes into it.
+[[step]]
+click_cell = { row = 0, col = 1 }
+[[step]]
+cmd = "frame.create"
+params = { rect = [400, 100, 460, 220] }
+save = "rect"
+[[step]]
+cmd = "selection.set"
+params = { ids = ["$rect/id"] }
+[[step]]
+cmd = "edit.copy"
+[[step]]
+caret = { row = 0, col = 1, at = "end" }
+note = "verify: a caret can be placed in a graphic cell (it selects the cell); if this step fails the cell selection is the paste target instead and the caret step can be dropped."
+[[step]]
+cmd = "edit.paste"
+expect_error = "this cell holds a graphic; convert it to a text cell first"
+note = "verify: the refusal comes back as the command's error; if paste reports it only in the status line, read it with an a11y find on the status bar."
+[[step]]
+expect = { query = "anchored.list", params = { story = "$t/story" }, length = 0 }

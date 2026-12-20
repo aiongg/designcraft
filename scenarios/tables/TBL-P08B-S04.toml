@@ -1,0 +1,28 @@
+id = "TBL-P08B-S04"
+title = "Dragging with the loaded cursor from inside a cell still makes a new frame on the page"
+features = ["TBL-094"]
+observed_by = ["document"]
+setup = "p08b-loaded"
+
+[[step]]
+snapshot = { name = "before", query = "document.inspect" }
+[[step]]
+drag_cell = { from = { row = 0, col = 0, fx = 0.2, fy = 0.2 }, by = [140, 90] }
+note = "verify: a real drag (ui.drag) from a cell point; the drag threshold is passed at 140 x 90 pt."
+# A new frame on the page; nothing went into the cell.
+[[step]]
+expect = { query = "document.inspect", path = "/spreads/0/items", length = 2 }
+note = "the text frame and the new picture frame"
+[[step]]
+expect = { query = "anchored.list", params = { story = "$t/story" }, length = 0 }
+[[step]]
+caret = { row = 0, col = 0, at = "end" }
+[[step]]
+cmd = "table.insert"
+params = { rows = 1, cols = 1 }
+save = "nested"
+note = "cell (0,0) is still a text cell: a graphic cell would refuse"
+[[step]]
+expect = { saved = "nested", path = "/parent", exists = true }
+[[step]]
+screenshot = "the new frame on the page; the table cells unchanged"

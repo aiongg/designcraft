@@ -1,0 +1,26 @@
+id = "FND-PRESET-S09"
+title = "Headless: the CLI starts with no user presets, imports apply for the run only (the browser half is FND-PRESET-S09b)"
+features = ["DOC-005"]
+observed_by = ["document"]
+setup = "pr-two-presets"
+# The in-process app starts with an empty in-memory place, as designcraft-cli does. The setup's two
+# presets are saved on top, so this scenario first checks the fresh state through a second kind that the
+# setup leaves empty.
+
+[[step]]
+note = "no user export presets before anything is saved: results don't depend on the machine's presets"
+expect = { query = "preset.list", params = { kind = "exportJob" }, not_contains = { source = "user" } }
+[[step]]
+cmd = "preset.export"
+params = { kind = "document", name = "Flyer", path = "$out/Flyer.json" }
+[[step]]
+cmd = "preset.delete"
+params = { kind = "document", names = ["Flyer"] }
+[[step]]
+cmd = "preset.import"
+params = { kind = "document", path = "$out/Flyer.json" }
+save = "i"
+[[step]]
+expect = { saved = "i", path = "/added", contains = "Flyer" }
+[[step]]
+expect = { query = "preset.list", params = { kind = "document" }, contains = { name = "Flyer", source = "user" } }

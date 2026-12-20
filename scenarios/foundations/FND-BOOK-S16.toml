@@ -1,0 +1,81 @@
+id = "FND-BOOK-S16"
+title = "The manifest keeps what it does not know; a manifest without syncOptions opens with all three kinds; hostile manifests are refused or open with defaults"
+features = ["LNG-003"]
+observed_by = ["document", "export"]
+setup = "book-docs"
+# PR #4635. Manifests are written with `fs = "write"`. After Save Book the `file` reader checks that both unknown keys
+# (futureKey, syncOptions.futureKind) are still in the file text.
+# verify: serde's refusals (a string for documents or syncOptions, a float for styleSource) say "not a book".
+
+[[step]]
+fs = "write"
+params = { path = "$out/bk-future.dcbook", text = '''{"documents": ["bk-a.designcraft", "bk-b.designcraft"], "styleSource": 0, "futureKey": {"x": 1}, "syncOptions": {"swatches": false, "futureKind": true}}''' }
+[[step]]
+cmd = "book.open"
+params = { path = "$out/bk-future.dcbook" }
+[[step]]
+expect = { query = "book.list", path = "/documents", length = 2 }
+[[step]]
+expect = { query = "book.list", path = "/syncOptions/swatches", equals = false }
+[[step]]
+cmd = "book.styleSource"
+params = { index = 1 }
+[[step]]
+cmd = "book.save"
+[[step]]
+expect = { query = "file", params = { path = "$out/bk-future.dcbook" }, path = "/text", contains = "futureKey" }
+[[step]]
+expect = { query = "file", params = { path = "$out/bk-future.dcbook" }, path = "/text", contains = "futureKind" }
+[[step]]
+cmd = "book.close"
+[[step]]
+cmd = "book.open"
+params = { path = "$out/bk-future.dcbook" }
+[[step]]
+expect = { query = "book.list", path = "/styleSource", equals = 1 }
+[[step]]
+expect = { query = "book.list", path = "/syncOptions/swatches", equals = false }
+[[step]]
+fs = "write"
+params = { path = "$out/bk-nosync.dcbook", text = '''{"documents": ["bk-a.designcraft"]}''' }
+[[step]]
+cmd = "book.open"
+params = { path = "$out/bk-nosync.dcbook" }
+[[step]]
+expect = { query = "book.list", path = "/syncOptions", equals = { paragraphStyles = true, characterStyles = true, swatches = true } }
+# Hostile: documents is a string.
+[[step]]
+fs = "write"
+params = { path = "$out/bk-hostile0.dcbook", text = '''{"documents": "bk-a.designcraft"}''' }
+[[step]]
+cmd = "book.open"
+params = { path = "$out/bk-hostile0.dcbook", discard = true }
+expect_error = "not a book"
+# Hostile: syncOptions is a string.
+[[step]]
+fs = "write"
+params = { path = "$out/bk-hostile1.dcbook", text = '''{"documents": ["bk-a.designcraft"], "syncOptions": "all"}''' }
+[[step]]
+cmd = "book.open"
+params = { path = "$out/bk-hostile1.dcbook", discard = true }
+expect_error = "not a book"
+# Hostile: styleSource is a float.
+[[step]]
+fs = "write"
+params = { path = "$out/bk-hostile2.dcbook", text = '''{"documents": [], "styleSource": 1e300}''' }
+[[step]]
+cmd = "book.open"
+params = { path = "$out/bk-hostile2.dcbook", discard = true }
+expect_error = "not a book"
+# A huge styleSource index opens with a default (or is refused as a book): later book commands do not crash.
+[[step]]
+fs = "write"
+params = { path = "$out/bk-hostile3.dcbook", text = '''{"documents": ["bk-a.designcraft"], "styleSource": 18446744073709551615}''' }
+[[step]]
+cmd = "book.open"
+params = { path = "$out/bk-hostile3.dcbook", discard = true }
+[[step]]
+expect = { query = "book.list", path = "/documents", length = 1 }
+[[step]]
+cmd = "book.list"
+note = "the later commands (book.syncStyles, book.paginate, book.save) must not crash on it; their exact results are covered by the PR's manifest tests"

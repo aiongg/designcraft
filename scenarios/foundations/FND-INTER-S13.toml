@@ -1,0 +1,47 @@
+id = "FND-INTER-S13"
+title = "PDF export of event actions: a chained interactive file, a plain link in PDF/X-4, the left-out count, the disabled action absent"
+features = ["INT-043", "INT-062"]
+observed_by = ["export"]
+setup = "in-rect"
+# needs: a PDF object reader for /AA event dictionaries, action chains (/Next), optional-content layers and widget/link annotations.
+# file.inspectPdf (#4690) walks content streams (paths, text, clips), not annotation or action dictionaries, so the file structure is a person step.
+# What a script can check is the document state and the export warnings.
+
+[[step]]
+cmd = "frame.create"
+params = { rect = [300, 20, 360, 60] }
+save = "t"
+[[step]]
+cmd = "button.set"
+params = { ids = ["$t/id"], action = "url", url = "https://example.com/t" }
+[[step]]
+cmd = "button.addAction"
+params = { action = "page", page = 0 }
+[[step]]
+cmd = "button.addAction"
+params = { action = "url", url = "https://example.com" }
+[[step]]
+cmd = "button.addAction"
+params = { event = "rollOver", action = "showHide", targets = [{ id = "$t/id", show = true }] }
+[[step]]
+cmd = "button.addAction"
+params = { action = "lastPage" }
+[[step]]
+note = "the fourth action is switched off: it must not appear in the file"
+cmd = "button.editAction"
+params = { id = "$r/id", event = "releaseOrTap", index = 2, enabled = false }
+[[step]]
+cmd = "file.exportPdf"
+params = { path = "$out/inter-s13.pdf" }
+save = "pdf"
+[[step]]
+expect = { saved = "pdf", path = "/pages", equals = 1 }
+[[step]]
+note = "PDF/X-4: no event dictionaries; the two supported actions of On Release or Tap beyond the first, and the roll-over one, are left out and counted. verify: the warning wording"
+cmd = "file.exportPdf"
+params = { path = "$out/inter-s13-x4.pdf", standard = "x4" }
+save = "x4"
+[[step]]
+expect = { saved = "x4", path = "/warnings", contains = "button action" }
+[[step]]
+person = "Open inter-s13.pdf in a PDF object viewer: the button has event dictionaries with the second action chained after the first, a visibility action and an optional-content layer for the target, the button is written once (a widget, not a field plus a link), the page count reads 1, and the switched-off Go To Last Page is absent. inter-s13-x4.pdf has a plain link for the first enabled page or URL action and no event dictionaries."

@@ -1,0 +1,35 @@
+id = "FND-OUT-S10"
+title = "Existing exports are unchanged: the default calls give what they gave before, and the commands' help names the new parameters"
+features = []
+observed_by = ["export", "document"]
+setup = "out-doc"
+# "Equal to the build before this package" needs that build; the scripted checks show the default path does not read stored settings or presets and that the help text names the new parameters.
+
+[[step]]
+snapshot = { name = "plain", query = "file.exportPdf", params = { created = 1700000000 } }
+[[step]]
+cmd = "document.outputSettings"
+params = { kind = "pdfExport", settings = { standard = "x4" } }
+[[step]]
+expect = { query = "file.exportPdf", params = { created = 1700000000 }, path = "/base64", same = "plain" }
+note = "a call with none of preset, useDocumentSettings, pageNumbering reads nothing stored"
+[[step]]
+cmd = "file.exportPng"
+params = { path = "$out/out-s10.png" }
+[[step]]
+cmd = "file.exportJpeg"
+params = { path = "$out/out-s10.jpg" }
+[[step]]
+cmd = "file.exportPptx"
+params = { path = "$out/out-s10.pptx" }
+[[step]]
+cmd = "file.print"
+params = { printer = "Office", dryRun = true }
+[[step]]
+cmd = "file.package"
+params = { dir = "$out/out-s10-pkg", pdf = false }
+note = "verify: Package needs a saved document; if it refuses, save first with file.saveAs"
+# The help text of each changed command names the new params: the control protocol rejects a key a command's params doc doesn't name,
+# so the new keys being accepted is the check (S07, S04, S05, S08 use them). Reading the text itself has no scripted filter on engine.commands.
+[[step]]
+person = "Read the params help of file.exportPdf, file.print, book.exportPdf and file.package (engine.commands): each names preset and useDocumentSettings (book.exportPdf: preset only, with the useDocumentSettings refusal), and PR 2 adds pageNumbering. An older build opening a file with stored output settings ignores them and drops them at the next save: needs an older build."

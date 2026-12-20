@@ -1,0 +1,61 @@
+id = "FND-OUT-S09"
+title = "The Export PDF dialog's preset select fills the same values as the engine table; touching a field shows Custom; Package uses the same table"
+features = []
+observed_by = ["ui", "export", "a11y"]
+setup = "out-doc"
+# The dialog's draft keys (preset, standard, marksCrop, marksBleed, flatten, colorConversion, destination) are read from `document.inspect` /dialog/fields.
+# verify: dialog_set on `preset` runs apply_pdf_preset (the select's change handler); if it only writes the field, pick the option with click_label instead.
+# The dialog's own export asks for a file name (a native save dialog): the equality of the file with a command export is checked in S07 by the table, not here.
+
+[[step]]
+cmd = "file.pdfPresets"
+save = "p"
+[[step]]
+dialog_open = "pdfExport"
+[[step]]
+dialog_set = { field = "preset", value = "PDF/X-4" }
+[[step]]
+expect = { query = "document.inspect", path = "/dialog/fields/standard", equals = "x4" }
+[[step]]
+expect = { query = "document.inspect", path = "/dialog/fields/marksCrop", equals = "$p/presets/4/settings/marks/crop" }
+[[step]]
+dialog_set = { field = "preset", value = "Screen and Email" }
+[[step]]
+expect = { query = "document.inspect", path = "/dialog/fields/colorConversion", equals = "destination" }
+[[step]]
+expect = { query = "document.inspect", path = "/dialog/fields/destination", contains = "sRGB" }
+# A non-Screen preset clears an sRGB destination.
+[[step]]
+dialog_set = { field = "preset", value = "Desktop Printing" }
+[[step]]
+expect = { query = "document.inspect", path = "/dialog/fields/destination", not_contains = "sRGB" }
+[[step]]
+dialog_set = { field = "preset", value = "PDF/X-1a:2003" }
+[[step]]
+expect = { query = "document.inspect", path = "/dialog/fields/flatten", equals = "high" }
+# Touching a field shows Custom, the last dialog-only entry.
+[[step]]
+dialog_set = { field = "marksCrop", value = false }
+[[step]]
+expect = { query = "document.inspect", path = "/dialog/fields/preset", equals = "Custom" }
+note = "verify: the select shows Custom once a field differs from the preset (it may be derived from the fields rather than stored in `preset`)"
+[[step]]
+screenshot = "the Export PDF dialog showing Custom"
+[[step]]
+dialog_cancel = true
+# Package uses the same table.
+[[step]]
+dialog_open = "package"
+[[step]]
+screenshot = "the Package dialog's preset select"
+[[step]]
+click_label = { role = "ComboBox", name_contains = "Preset" }
+[[step]]
+expect = { query = "a11y", in_a_row = [{ name = "$p/presets/0/name" }, { name = "$p/presets/1/name" }, { name = "$p/presets/2/name" }, { name = "$p/presets/3/name" }, { name = "$p/presets/4/name" }, { name = "$p/presets/5/name" }, { name = "Custom" }] }
+note = "the select lists the six presets of file.pdfPresets in order, Custom last. verify: the select's name, that its options are nodes once it is open, and `$p/presets/n/name` inside in_a_row"
+[[step]]
+key = "Escape"
+[[step]]
+person = "Choose one preset in the Package dialog: the options match what File > Export PDF shows for it. (The list of six presets and Custom last is scripted above.)"
+[[step]]
+dialog_cancel = true

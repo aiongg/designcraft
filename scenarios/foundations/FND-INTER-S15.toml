@@ -1,0 +1,84 @@
+id = "FND-INTER-S15"
+title = "Duplicate and paste keep, remap or drop action targets; a paste into another document drops what it can't reach and counts it"
+features = ["INT-048", "INT-053"]
+observed_by = ["document", "ui"]
+setup = "in-vis-set"
+# $a (shows $b, hides $f) and $b are buttons; $f is a form field. A multi-state object M is added below and A gets a Go To State on it.
+# Missing control method: an id map from Duplicate (which copy is the copy of which original), so the remapping of a duplicated
+# selection is a person step. The same-document paste is checked by the target ids it keeps.
+# verify: the paste result's `droppedActions` key, the status-bar text, and that the pasted button is the last entry of button.list.
+
+[[step]]
+cmd = "frame.create"
+params = { rect = [300, 20, 360, 60] }
+save = "m1"
+[[step]]
+cmd = "frame.create"
+params = { rect = [300, 70, 360, 110] }
+save = "m2"
+[[step]]
+cmd = "selection.set"
+params = { ids = ["$m1/id", "$m2/id"] }
+[[step]]
+cmd = "states.create"
+params = {}
+save = "m"
+[[step]]
+cmd = "button.addAction"
+params = { ids = ["$a/id"], action = "state", object = "$m/id", state = 1 }
+[[step]]
+expect = { query = "button.list", save = "orig", length = 2 }
+[[step]]
+note = "duplicate A, B, F and M together"
+cmd = "selection.set"
+params = { ids = ["$a/id", "$b/id", "$f/id", "$m/id"] }
+[[step]]
+cmd = "edit.duplicate"
+[[step]]
+expect = { query = "button.list", length = 4 }
+[[step]]
+note = "no copy is left pointing at a missing object"
+expect = { query = "button.issues", length = 0 }
+[[step]]
+person = "Select the duplicated A: its Show/Hide row lists the copies of B and F (not the originals), and its Go To State acts on the copy of M. The original A still targets the originals."
+[[step]]
+cmd = "edit.undo"
+[[step]]
+expect = { query = "button.list", length = 2 }
+[[step]]
+note = "copy A alone and paste in the same document: the copy keeps the original targets"
+cmd = "selection.set"
+params = { ids = ["$a/id"] }
+[[step]]
+cmd = "edit.copy"
+[[step]]
+cmd = "edit.paste"
+[[step]]
+expect = { query = "button.list", length = 3 }
+[[step]]
+expect = { query = "button.list", path = "/2/events/0/actions/0/action/targets/0/id", equals = "$orig/0/events/0/actions/0/action/targets/0/id" }
+[[step]]
+cmd = "edit.undo"
+[[step]]
+expect = { query = "button.list", length = 2 }
+[[step]]
+note = "paste A alone into a second document: the targets it can't reach are removed, and an action with no targets left is removed"
+cmd = "selection.set"
+params = { ids = ["$a/id"] }
+[[step]]
+cmd = "edit.copy"
+[[step]]
+cmd = "file.new"
+params = { pages = 1, facingPages = false }
+[[step]]
+cmd = "edit.paste"
+save = "pasted"
+[[step]]
+expect = { saved = "pasted", path = "/droppedActions", greater = 0 }
+[[step]]
+note = "one Undo removes the paste. verify: whether a button whose every action was dropped stays a button (button.list length 1 with no events) or becomes a plain object; both are consistent with the spec, so only the undo is asserted"
+cmd = "edit.undo"
+[[step]]
+expect = { query = "button.list", length = 0 }
+[[step]]
+person = "Look at the status bar right after pasting into the second document (run the paste again with the keyboard): it shows the number of dropped actions. Also copy a button with a same-document Go To Destination into the second document from a saved and from an unsaved source: the saved one becomes a cross-document action naming the source file and anchor; the unsaved one is removed and counted."

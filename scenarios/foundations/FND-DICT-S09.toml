@@ -1,0 +1,95 @@
+# PR 1. The choice made visible: with user dictionaries loaded, User Dictionary alone, Document alone and both compose differently: S09b (needs #4680). In this build the dialog offers Document and 'User Dictionary and Document' (User Dictionary only when the document already has it). verify: file.close {discard}.
+id = "FND-DICT-S09"
+title = "Compose Using: default both, one undo step, saved only when not both; the control is disabled with no document"
+features = ["LAN-028"]
+observed_by = ["document", "ui"]
+setup = "dc-doc"
+
+[[step]]
+expect = { query = "document.preferences", path = "/composeUsing", equals = "both" }
+
+[[step]]
+cmd = "frame.create"
+params = { rect = [72, 72, 122, 400], content = "text", text = "extraordinarily extraordinarily" }
+save = "f"
+
+[[step]]
+cmd = "text.select"
+params = { story = "$f/story", anchor = 0, focus = 0 }
+
+[[step]]
+cmd = "type.para"
+params = { hyphenate = true, hyphLastWord = true }
+
+[[step]]
+cmd = "hyphenation.addException"
+params = { word = "exam~ple" }
+
+[[step]]
+cmd = "document.preferences"
+params = { composeUsing = "document" }
+
+[[step]]
+expect = { query = "document.preferences", path = "/composeUsing", equals = "document" }
+
+[[step]]
+cmd = "edit.undo"
+
+[[step]]
+expect = { query = "document.preferences", path = "/composeUsing", equals = "both" }
+note = "one undo step"
+
+[[step]]
+cmd = "app.preferences"
+
+[[step]]
+dialog_set = { field = "section", value = "dictionary" }
+
+[[step]]
+expect = { query = "a11y", find = { name_contains = "Compose Using" }, exists = true }
+
+[[step]]
+dialog_set = { field = "composeUsing", value = "document" }
+
+[[step]]
+dialog_confirm = true
+
+[[step]]
+expect = { query = "document.preferences", path = "/composeUsing", equals = "document" }
+
+[[step]]
+cmd = "file.saveAs"
+params = { path = "$out/s09-doc.designcraft" }
+
+[[step]]
+expect = { query = "zip_entry", params = { path = "$out/s09-doc.designcraft", entry = "document.json" }, contains = "composeUsing" }
+note = "verify: the saved JSON is the entry document.json"
+
+[[step]]
+cmd = "document.preferences"
+params = { composeUsing = "both" }
+
+[[step]]
+cmd = "file.saveAs"
+params = { path = "$out/s09-both.designcraft" }
+
+[[step]]
+expect = { query = "zip_entry", params = { path = "$out/s09-both.designcraft", entry = "document.json" }, not_contains = "composeUsing" }
+note = "omitted when both"
+
+[[step]]
+cmd = "file.close"
+params = { discard = true }
+
+[[step]]
+cmd = "app.preferences"
+
+[[step]]
+dialog_set = { field = "section", value = "dictionary" }
+
+[[step]]
+expect = { query = "a11y", find = { name = "Open a document to choose its word list" }, exists = true }
+
+[[step]]
+key = "Escape"
+

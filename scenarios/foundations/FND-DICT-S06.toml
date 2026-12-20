@@ -1,0 +1,116 @@
+# PR 1. Observed through the exported PDF text (pdf_text needs poppler's pdftotext). verify: the 50 pt column is narrower than the word at the default font, `hyphMinWord` and `composer` (`singleLine`) are type.para keys, a hyphen only appears where a word breaks, and the page's text is one frame.
+id = "FND-DICT-S06"
+title = "Tilde ranks and the literal tilde: entries are stored as typed; a no-tilde word is never hyphenated; a ranked entry breaks only at its tildes"
+features = ["LAN-024"]
+observed_by = ["render", "document"]
+setup = "dc-doc"
+
+[[step]]
+cmd = "frame.create"
+params = { rect = [72, 72, 122, 400], content = "text", text = "extraordinarily extraordinarily extraordinarily" }
+save = "f"
+
+[[step]]
+cmd = "text.select"
+params = { story = "$f/story", anchor = 0, focus = 0 }
+
+[[step]]
+cmd = "type.para"
+params = { hyphenate = true, hyphLastWord = true, hyphMinWord = 5 }
+
+[[step]]
+cmd = "hyphenation.addException"
+params = { word = "extraordinarily" }
+
+[[step]]
+expect = { query = "hyphenation.list", contains = "~extraordinarily" }
+
+[[step]]
+cmd = "file.exportPdf"
+params = { path = "$out/s06-never.pdf" }
+
+[[step]]
+expect = { query = "pdf_text", params = { path = "$out/s06-never.pdf", page = 1 }, not_contains = "-" }
+
+[[step]]
+cmd = "hyphenation.addException"
+params = { word = "ex~tra~~ordi~~~nar~ily" }
+note = "a leading ~ and a no-tilde entry are never hyphenated; a ranked entry replaces it and breaks only at its tildes"
+
+[[step]]
+expect = { query = "hyphenation.list", contains = "ex~tra~~ordi~~~nar~ily" }
+
+[[step]]
+cmd = "file.exportPdf"
+params = { path = "$out/s06-ranked.pdf" }
+
+[[step]]
+expect = { query = "pdf_text", params = { path = "$out/s06-ranked.pdf", page = 1 }, contains = "-" }
+
+[[step]]
+expect = { query = "pdf_text", params = { path = "$out/s06-ranked.pdf", page = 1 }, not_contains = "extr-" }
+
+[[step]]
+expect = { query = "pdf_text", params = { path = "$out/s06-ranked.pdf", page = 1 }, not_contains = "extrao-" }
+
+[[step]]
+expect = { query = "pdf_text", params = { path = "$out/s06-ranked.pdf", page = 1 }, not_contains = "extraor-" }
+
+[[step]]
+expect = { query = "pdf_text", params = { path = "$out/s06-ranked.pdf", page = 1 }, not_contains = "extraord-" }
+
+[[step]]
+expect = { query = "pdf_text", params = { path = "$out/s06-ranked.pdf", page = 1 }, not_contains = "extraordin-" }
+
+[[step]]
+expect = { query = "pdf_text", params = { path = "$out/s06-ranked.pdf", page = 1 }, not_contains = "extraordina-" }
+
+[[step]]
+expect = { query = "pdf_text", params = { path = "$out/s06-ranked.pdf", page = 1 }, not_contains = "extraordinar-" }
+
+[[step]]
+expect = { query = "pdf_text", params = { path = "$out/s06-ranked.pdf", page = 1 }, not_contains = "extraordinari-" }
+
+[[step]]
+cmd = "hyphenation.addException"
+params = { word = "a\\~b~c" }
+
+[[step]]
+expect = { query = "hyphenation.list", contains = "a\\~b~c" }
+
+[[step]]
+cmd = "hyphenation.addException"
+params = { word = "~never" }
+
+[[step]]
+expect = { query = "hyphenation.list", contains = "~never" }
+
+[[step]]
+cmd = "hyphenation.addException"
+params = { word = "plain" }
+
+[[step]]
+expect = { query = "hyphenation.list", contains = "~plain" }
+
+[[step]]
+cmd = "hyphenation.addException"
+params = { word = "x~" }
+note = "an entry ending in a tilde is stored as given (verify: accepted or refused with a message)"
+
+[[step]]
+cmd = "type.para"
+params = { composer = "singleLine" }
+
+[[step]]
+cmd = "file.exportPdf"
+params = { path = "$out/s06-single.pdf" }
+
+[[step]]
+expect = { query = "pdf_text", params = { path = "$out/s06-single.pdf", page = 1 }, contains = "-" }
+
+[[step]]
+screenshot = "the ranked exception in a narrow column"
+
+[[step]]
+person = "rank order at line ends: widen the frame step by step (68, 80, 95 pt) and look which break each width takes: rank 1 `ex-`/`extra-` before rank 2 `extraordi-` before rank 3 `extraordinar-`; no script can judge 'otherwise comparable line quality'"
+

@@ -1,0 +1,63 @@
+id = "FND-BOOK-S08b"
+title = "An unreadable member (a file that is not a document) reads Can't read, blocks Update Numbering and is named"
+features = ["LNG-011"]
+observed_by = ["ui", "document"]
+setup = "book-saved-panel"
+roots = { read = ["$out"], write = ["$out"] }
+# PR #4635. Extra scenario beside the spec's S08: a member that exists but does not load, made by overwriting b's file
+# with a PDF export. The Not allowed state (an automation root refusing the path) is played with the scenario's `roots`:
+# read and write are $out only, so a member path outside it is refused ("automation path rejected"). Every path in the
+# scenario is under $out.
+# verify: the setup's saves, book.new and book.add run under roots (all paths under $out).
+
+[[step]]
+cmd = "file.new"
+[[step]]
+cmd = "file.exportPdf"
+params = { path = "$out/bk-b.designcraft" }
+[[step]]
+cmd = "file.close"
+params = {}
+[[step]]
+expect = { query = "book.list", path = "/documents/1/status", equals = "unreadable" }
+[[step]]
+expect = { query = "book.list", path = "/documents/1/pages", exists = false }
+[[step]]
+expect = { query = "book.list", path = "/blockedBy", equals = 1 }
+[[step]]
+expect = { query = "book.list", path = "/documents/2/expectedFirstPage", exists = false }
+[[step]]
+expect = { query = "a11y", find = { role = "ListItem", name_contains = "bk-b:" }, path = "/name", contains = "Can't read" }
+[[step]]
+cmd = "book.paginate"
+expect_error = "bk-b"
+note = "verify: the update's own read names the file it cannot load"
+[[step]]
+expect = { query = "book.list", path = "/documents/0/status", equals = "available" }
+# Not allowed: a path outside the roots is refused; a member listed outside them reads Not allowed.
+[[step]]
+cmd = "file.new"
+[[step]]
+cmd = "file.saveAs"
+params = { path = "/tmp/never-written.designcraft" }
+expect_error = "automation path rejected"
+[[step]]
+cmd = "file.close"
+params = {}
+note = "a path outside the roots is refused by the command layer"
+[[step]]
+fs = "write"
+params = { path = "$out/bk-outside.dcbook", text = '''{"documents": ["bk-a.designcraft", "/etc/hostname"], "styleSource": 0}''' }
+[[step]]
+cmd = "book.open"
+params = { path = "$out/bk-outside.dcbook", discard = true }
+[[step]]
+expect = { query = "book.list", path = "/documents/1/status", equals = "notAllowed", note = "verify: the status name for a path the roots refuse" }
+[[step]]
+expect = { query = "a11y", find = { role = "ListItem", name_contains = "hostname:" }, path = "/name", contains = "Not allowed" }
+[[step]]
+expect = { query = "book.list", path = "/blockedBy", equals = 1 }
+[[step]]
+cmd = "book.paginate"
+expect_error = "hostname"
+note = "verify: the refusal names the member"

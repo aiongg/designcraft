@@ -1,0 +1,87 @@
+id = "FND-OUT-S11"
+title = "Section-aware page ranges: roman names, prefixed sections, section ends, bare section names, +n positions, backwards and unknown ranges refused"
+features = []
+observed_by = ["document", "export"]
+setup = "out-sections"
+# PR 2 (#4681, head 305f42557), spec as corrected on 20 Dec. Pages: positions 1-4 are i-iv, 5-9 are SecA:1-SecA:5, 10-12 are 1-3.
+# A range is checked by exporting it and comparing with the export of the positions it must mean (equal base64 = equal pages); a refused range is checked by its message.
+# verify: file.print dryRun needs a printer name ("Office"); `pages` in its result is the page count.
+
+[[step]]
+snapshot = { name = "front", query = "file.exportPdf", params = { pages = "2-4", created = 1700000000 } }
+[[step]]
+expect = { query = "file.exportPdf", params = { pageNumbering = "section", pages = "ii-iv", created = 1700000000 }, path = "/base64", same = "front" }
+[[step]]
+snapshot = { name = "seca", query = "file.exportPdf", params = { pages = "6-8", created = 1700000000 } }
+[[step]]
+expect = { query = "file.exportPdf", params = { pageNumbering = "section", pages = "SecA:2-SecA:4", created = 1700000000 }, path = "/base64", same = "seca" }
+# SecA:3- stops at the end of section A.
+[[step]]
+snapshot = { name = "secaend", query = "file.exportPdf", params = { pages = "7-9", created = 1700000000 } }
+[[step]]
+expect = { query = "file.exportPdf", params = { pageNumbering = "section", pages = "SecA:3-", created = 1700000000 }, path = "/base64", same = "secaend" }
+# A bare section name selects the whole section.
+[[step]]
+snapshot = { name = "wholeseca", query = "file.exportPdf", params = { pages = "5-9", created = 1700000000 } }
+[[step]]
+expect = { query = "file.exportPdf", params = { pageNumbering = "section", pages = "SecA", created = 1700000000 }, path = "/base64", same = "wholeseca" }
+# +1 and +4 are positions whatever the names.
+[[step]]
+snapshot = { name = "first", query = "file.exportPdf", params = { pages = "1", created = 1700000000 } }
+[[step]]
+expect = { query = "file.exportPdf", params = { pageNumbering = "section", pages = "+1", created = 1700000000 }, path = "/base64", same = "first" }
+[[step]]
+snapshot = { name = "fourth", query = "file.exportPdf", params = { pages = "4", created = 1700000000 } }
+[[step]]
+expect = { query = "file.exportPdf", params = { pageNumbering = "section", pages = "+4", created = 1700000000 }, path = "/base64", same = "fourth" }
+# "3" under section selects the page named 3 (the first one: front matter has no arabic names), under absolute the third page.
+[[step]]
+snapshot = { name = "third", query = "file.exportPdf", params = { pages = "3", created = 1700000000 } }
+[[step]]
+expect = { query = "file.exportPdf", params = { pageNumbering = "absolute", pages = "3", created = 1700000000 }, path = "/base64", same = "third" }
+[[step]]
+expect = { query = "file.exportPdf", params = { pageNumbering = "section", pages = "3", created = 1700000000 }, path = "/base64", changed = "third" }
+# Errors.
+[[step]]
+cmd = "file.exportPdf"
+params = { pageNumbering = "section", pages = "iv-ii" }
+expect_error = "range `iv-ii` runs backwards"
+[[step]]
+cmd = "file.exportPdf"
+params = { pageNumbering = "section", pages = "SecZ:1" }
+expect_error = "page `SecZ:1` does not exist"
+[[step]]
+cmd = "file.exportPdf"
+params = { pageNumbering = "section", pages = "0" }
+expect_error = "page"
+[[step]]
+cmd = "file.exportPdf"
+params = { pageNumbering = "section", pages = "+0" }
+expect_error = "page"
+[[step]]
+cmd = "file.exportPdf"
+params = { pageNumbering = "section", pages = "-" }
+expect_error = "page"
+# A lone "-" under absolute keeps its meaning: every page.
+[[step]]
+snapshot = { name = "all", query = "file.exportPdf", params = { created = 1700000000 } }
+[[step]]
+expect = { query = "file.exportPdf", params = { pageNumbering = "absolute", pages = "-", created = 1700000000 }, path = "/base64", same = "all" }
+# Pages come out in the order named, each once: "+2,+1,+2" is page 1 then 2 ... the sorted set (a PDF has its pages in document order).
+[[step]]
+snapshot = { name = "firsttwo", query = "file.exportPdf", params = { pages = "1-2", created = 1700000000 } }
+[[step]]
+expect = { query = "file.exportPdf", params = { pageNumbering = "section", pages = "+2,+1,+2", created = 1700000000 }, path = "/base64", same = "firsttwo" }
+note = "verify: the spec says \"pages come out in the order named, each once\"; the engine test round-trips to sorted, deduplicated pages, so the file may hold page 2 before page 1; if the base64 differs, compare the count instead"
+# The same through file.print dry runs.
+[[step]]
+cmd = "file.print"
+params = { printer = "Office", dryRun = true, pageNumbering = "section", pages = "ii-iv" }
+save = "pr"
+[[step]]
+expect = { saved = "pr", path = "/pages", equals = 3 }
+[[step]]
+cmd = "file.print"
+params = { printer = "Office", dryRun = true, pageNumbering = "absolute", pages = "ii-iv" }
+expect_error = "page"
+note = "page names are not positions"

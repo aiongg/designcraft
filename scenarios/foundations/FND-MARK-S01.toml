@@ -1,0 +1,62 @@
+# FND-MARK-S01 (spec steps 7, 8). The drag is text.placeCaret then text.release moved=true, the two
+# commands the Type tool sends. The anchored word is the anchor marker plus "Alpha" (bytes 0..8); it
+# lands at the start of paragraph 2. Spec: 'the anchor count equals the anchor character count' is
+# checked as story.marks listing 2 points, each with a payload id (id and target are only reported
+# when the payload exists). Status: fully scriptable.
+id = "FND-MARK-S01"
+title = "Dragging an anchored word into paragraph 2 keeps the anchor's id and the cross-reference resolved"
+features = []
+observed_by = ["document"]
+setup = "mark-xref"
+
+[[step]]
+snapshot = { name = "a0", query = "anchor.list" }
+
+[[step]]
+expect = { query = "xref.list", path = "/0/text", not_equals = "??" }
+
+[[step]]
+cmd = "text.select"
+params = { story = "$frame/story", anchor = 0, focus = 8 }
+
+[[step]]
+cmd = "text.placeCaret"
+params = { frame = "$frame/id", point = [74, 80] }
+
+[[step]]
+cmd = "text.release"
+params = { frame = "$frame/id", point = [74, 200], moved = true }
+
+[[step]]
+expect = { query = "story.get", params = { story = "$frame/story" }, path = "/text", equals = " beta\n\ue00bAlphaDelta epsilon\ue00c" }
+
+[[step]]
+expect = { query = "anchor.list", length = 1 }
+
+[[step]]
+expect = { query = "anchor.list", path = "/0/id", same = "a0" }
+
+[[step]]
+expect = { query = "anchor.list", path = "/0/pos", changed = "a0" }
+
+[[step]]
+expect = { query = "xref.list", path = "/0/text", not_equals = "??" }
+
+[[step]]
+expect = { query = "story.marks", params = { story = "$frame/story" }, path = "/points", length = 2 }
+
+[[step]]
+expect = { query = "story.marks", params = { story = "$frame/story" }, path = "/points/0/kind", equals = "anchor" }
+
+[[step]]
+expect = { query = "story.marks", params = { story = "$frame/story" }, path = "/points/0/id", equals = "$a/id" }
+
+[[step]]
+expect = { query = "story.marks", params = { story = "$frame/story" }, path = "/points/1/kind", equals = "xref" }
+
+[[step]]
+expect = { query = "story.marks", params = { story = "$frame/story" }, path = "/points/1/target", equals = "$a/id" }
+
+[[step]]
+screenshot = "after the drag"
+

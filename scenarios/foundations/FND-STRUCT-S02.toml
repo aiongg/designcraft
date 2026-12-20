@@ -1,0 +1,86 @@
+id = "FND-STRUCT-S02"
+title = "Preset rows tag frames in the preset colours; Untag removes the row; one Undo per command"
+features = ["ACC-017", "ACC-022", "ACC-023", "ACC-021"]
+observed_by = ["ui", "document", "render", "person"]
+setup = "st-new"
+# needs: #4691 for a pixel check of the frame outline colour (ui.render probe); until then a person step.
+
+[[step]]
+cmd = "frame.create"
+params = { rect = [72, 72, 300, 112], content = "text", text = "Lead story", caret = false }
+save = "t"
+[[step]]
+cmd = "frame.create"
+params = { rect = [320, 72, 400, 152], content = "graphic" }
+save = "img"
+[[step]]
+cmd = "file.place"
+params = { frame = "$img/id", base64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGPYYqPxHwAE2AIYBVnQbwAAAABJRU5ErkJggg==", name = "pixel.png" }
+[[step]]
+cmd = "frame.create"
+params = { rect = [72, 200, 200, 240] }
+save = "rect"
+[[step]]
+expect = { query = "xml.tags", path = "/tags", length = 0, save = "p0" }
+# Story on the text frame, through the panel row.
+[[step]]
+cmd = "selection.set"
+params = { ids = ["$t/id"] }
+[[step]]
+click_label = "Tag the selection <Story>"
+[[step]]
+expect = { query = "xml.tags", path = "/tags", contains = { name = "Story" } }
+[[step]]
+expect = { query = "xml.tags", path = "/tags/0/color", equals = "$p0/presets/0/color" }
+note = "verify: save on an expect keeps the whole result; the added tag takes the preset colour, not the user-tag cycle"
+[[step]]
+expect = { query = "xml.tags", path = "/presets/0/used", equals = true }
+[[step]]
+expect = { query = "xml.structure", path = "/elements", contains = { tag = "Story" } }
+[[step]]
+screenshot = "the text frame outlined in the Story colour"
+# Figure on the picture.
+[[step]]
+cmd = "selection.set"
+params = { ids = ["$img/id"] }
+[[step]]
+click_label = "Tag the selection <Figure>"
+[[step]]
+expect = { query = "xml.structure", path = "/elements", contains = { tag = "Figure" } }
+# Artifact on the rectangle.
+[[step]]
+cmd = "selection.set"
+params = { ids = ["$rect/id"] }
+[[step]]
+click_label = "Tag the selection <Artifact>"
+[[step]]
+expect = { query = "xml.tags", path = "/tags", contains = { name = "Artifact" } }
+# Untag after tagging again: Story is already set, so Untag Selection removes the row of the text frame.
+[[step]]
+cmd = "selection.set"
+params = { ids = ["$t/id"] }
+[[step]]
+click_label = "Untag Selection"
+[[step]]
+expect = { query = "xml.structure", path = "/elements", not_contains = { tag = "Story" } }
+# One Undo brings the row back.
+[[step]]
+cmd = "edit.undo"
+[[step]]
+expect = { query = "xml.structure", path = "/elements", contains = { tag = "Story" } }
+# Undo the other tagging commands, one each; the structure ends empty.
+[[step]]
+cmd = "edit.undo"
+[[step]]
+expect = { query = "xml.tags", path = "/tags", not_contains = { name = "Artifact" } }
+[[step]]
+cmd = "edit.undo"
+[[step]]
+expect = { query = "xml.structure", path = "/elements", not_contains = { tag = "Figure" } }
+[[step]]
+cmd = "edit.undo"
+[[step]]
+expect = { query = "xml.structure", path = "/elements", length = 0 }
+[[step]]
+person = "Redo the three taggings and look at the page: the text frame is outlined in the Story colour, the picture in the Figure colour, the rectangle in grey (Artifact)."
+note = "verify: a tagging adds exactly one undo step each (ensure_tag runs inside the same edit)"

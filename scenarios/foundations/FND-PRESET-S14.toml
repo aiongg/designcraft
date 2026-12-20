@@ -1,0 +1,89 @@
+id = "FND-PRESET-S14"
+title = "Manager keyboard use and accessibility: focus order, arrows, F2, Delete, Enter, Escape; roles, names and the live status line"
+features = ["DOC-005"]
+observed_by = ["ui", "a11y", "person"]
+setup = "pr-a-b"
+
+[[step]]
+note = "more than 20 presets: the document kind has 29 built-ins"
+cmd = "app.managePresets"
+params = { kind = "document", select = "Letter" }
+[[step]]
+note = "verify: the list is a List node; rows are ListItem nodes with selected state; the name starts with the visible name then ', built-in'"
+expect = { query = "a11y", find = { role = "List" }, exists = true }
+[[step]]
+expect = { query = "a11y", find = { role = "ListItem", name_contains = "Letter, built-in", selected = true }, exists = true }
+[[step]]
+key = "ArrowDown"
+[[step]]
+expect = { query = "a11y", find = { role = "ListItem", name_contains = "Legal", selected = true }, exists = true }
+[[step]]
+note = "arrows move the selection and the keyboard focus (request_focus), not only the highlight"
+expect = { query = "a11y", find = { role = "ListItem", name_contains = "Legal", focused = true }, exists = true }
+[[step]]
+key = "ArrowDown"
+repeat = 2
+[[step]]
+key = "ArrowUp"
+[[step]]
+key = "Shift+ArrowDown"
+[[step]]
+note = "verify: Shift+Down extends the selection to a second row (the pattern allows several rows)"
+expect = { query = "a11y", find = { role = "ListItem", selected = true }, exists = true }
+[[step]]
+key = "Home"
+[[step]]
+expect = { query = "a11y", find = { role = "ListItem", name_contains = "Letter, built-in", focused = true }, exists = true }
+[[step]]
+key = "End"
+[[step]]
+note = "the last row is a user preset (user presets come after the built-ins)"
+expect = { query = "a11y", find = { role = "ListItem", focused = true }, path = "/name", not_contains = "built-in" }
+[[step]]
+note = "Delete opens the confirmation; Escape cancels and focus returns to the row"
+key = "Delete"
+[[step]]
+expect = { query = "a11y", find = { name_contains = "can't be undone" }, exists = true }
+[[step]]
+key = "Escape"
+[[step]]
+expect = { query = "a11y", find = { name_contains = "can't be undone" }, exists = false }
+[[step]]
+expect = { query = "a11y", find = { role = "ListItem", focused = true }, exists = true }
+[[step]]
+note = "Backspace opens it too"
+key = "Backspace"
+[[step]]
+expect = { query = "a11y", find = { name_contains = "can't be undone" }, exists = true }
+[[step]]
+key = "Escape"
+[[step]]
+note = "F2 starts the rename; Escape cancels it and returns focus to the row"
+key = "F2"
+[[step]]
+key = "Escape"
+[[step]]
+expect = { query = "a11y", find = { role = "ListItem", focused = true }, exists = true }
+[[step]]
+note = "Enter runs Edit…; on a built-in it runs Edit a Copy… (New Document opens)"
+key = "Home"
+[[step]]
+key = "Enter"
+[[step]]
+expect = { query = "ui.inspect", path = "/dialog/id", equals = "newDocument" }
+[[step]]
+dialog_cancel = true
+[[step]]
+note = "no focus trap: Tab leaves the list into the buttons, and ends on Done"
+cmd = "app.managePresets"
+params = { kind = "document" }
+[[step]]
+key = "Tab"
+repeat = 3
+[[step]]
+expect = { query = "a11y", find = { role = "Button", focused = true }, exists = true }
+[[step]]
+note = "an unreadable preset is not listed: not scripted (needs a damaged file in a config folder; see FND-PRESET-S08)"
+screenshot = "the manager with keyboard focus on a row"
+[[step]]
+person = "Read the list and the delete confirmation with a screen reader: row names (name, built-in, summary), the selected state, and that the status line is announced politely. A script checks names and roles only, not the reader's phrasing."

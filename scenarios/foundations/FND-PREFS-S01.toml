@@ -1,0 +1,145 @@
+id = "FND-PREFS-S01"
+title = "The dialog keeps all its pages, in order, opening on General, and the list is one Tab stop"
+features = ["WSP-134"]
+observed_by = ["ui", "a11y", "person"]
+setup = "prefs-doc"
+# PR 1 (#4637). The list is 19 pages here; AI Agents is a 20th while the window takes agents (it does not in-process; verify).
+# "same controls and values as the previous build" has no scripted baseline: the person step compares the opening page.
+
+[[step]]
+cmd = "app.preferences"
+[[step]]
+expect = { query = "a11y", find = { role = "ListItem", name = "General" }, path = "/name", equals = "General" }
+[[step]]
+snapshot = { name = "y0", query = "a11y", find = { role = "ListItem", name = "General" } }
+[[step]]
+expect = { query = "a11y", find = { role = "ListItem", name = "Interface" }, path = "/name", equals = "Interface" }
+[[step]]
+snapshot = { name = "y1", query = "a11y", find = { role = "ListItem", name = "Interface" } }
+[[step]]
+expect = { query = "a11y", find = { role = "ListItem", name = "UI Scaling" }, path = "/name", equals = "UI Scaling" }
+[[step]]
+snapshot = { name = "y2", query = "a11y", find = { role = "ListItem", name = "UI Scaling" } }
+[[step]]
+expect = { query = "a11y", find = { role = "ListItem", name = "Quick Apply" }, path = "/name", equals = "Quick Apply" }
+[[step]]
+snapshot = { name = "y3", query = "a11y", find = { role = "ListItem", name = "Quick Apply" } }
+[[step]]
+expect = { query = "a11y", find = { role = "ListItem", name = "Type" }, path = "/name", equals = "Type" }
+[[step]]
+snapshot = { name = "y4", query = "a11y", find = { role = "ListItem", name = "Type" } }
+[[step]]
+expect = { query = "a11y", find = { role = "ListItem", name = "Advanced Type" }, path = "/name", equals = "Advanced Type" }
+[[step]]
+snapshot = { name = "y5", query = "a11y", find = { role = "ListItem", name = "Advanced Type" } }
+[[step]]
+expect = { query = "a11y", find = { role = "ListItem", name = "Composition" }, path = "/name", equals = "Composition" }
+[[step]]
+snapshot = { name = "y6", query = "a11y", find = { role = "ListItem", name = "Composition" } }
+[[step]]
+expect = { query = "a11y", find = { role = "ListItem", name = "Units & Increments" }, path = "/name", equals = "Units & Increments" }
+[[step]]
+snapshot = { name = "y7", query = "a11y", find = { role = "ListItem", name = "Units & Increments" } }
+[[step]]
+expect = { query = "a11y", find = { role = "ListItem", name = "Grids" }, path = "/name", equals = "Grids" }
+[[step]]
+snapshot = { name = "y8", query = "a11y", find = { role = "ListItem", name = "Grids" } }
+[[step]]
+expect = { query = "a11y", find = { role = "ListItem", name = "Guides & Pasteboard" }, path = "/name", equals = "Guides & Pasteboard" }
+[[step]]
+snapshot = { name = "y9", query = "a11y", find = { role = "ListItem", name = "Guides & Pasteboard" } }
+[[step]]
+expect = { query = "a11y", find = { role = "ListItem", name = "Dictionary" }, path = "/name", equals = "Dictionary" }
+[[step]]
+snapshot = { name = "y10", query = "a11y", find = { role = "ListItem", name = "Dictionary" } }
+[[step]]
+expect = { query = "a11y", find = { role = "ListItem", name = "Spelling" }, path = "/name", equals = "Spelling" }
+[[step]]
+snapshot = { name = "y11", query = "a11y", find = { role = "ListItem", name = "Spelling" } }
+[[step]]
+expect = { query = "a11y", find = { role = "ListItem", name = "Autocorrect" }, path = "/name", equals = "Autocorrect" }
+[[step]]
+snapshot = { name = "y12", query = "a11y", find = { role = "ListItem", name = "Autocorrect" } }
+[[step]]
+expect = { query = "a11y", find = { role = "ListItem", name = "Notes" }, path = "/name", equals = "Notes" }
+[[step]]
+snapshot = { name = "y13", query = "a11y", find = { role = "ListItem", name = "Notes" } }
+[[step]]
+expect = { query = "a11y", find = { role = "ListItem", name = "Track Changes" }, path = "/name", equals = "Track Changes" }
+[[step]]
+snapshot = { name = "y14", query = "a11y", find = { role = "ListItem", name = "Track Changes" } }
+[[step]]
+expect = { query = "a11y", find = { role = "ListItem", name = "Story Editor Display" }, path = "/name", equals = "Story Editor Display" }
+[[step]]
+snapshot = { name = "y15", query = "a11y", find = { role = "ListItem", name = "Story Editor Display" } }
+[[step]]
+expect = { query = "a11y", find = { role = "ListItem", name = "Display Performance" }, path = "/name", equals = "Display Performance" }
+[[step]]
+snapshot = { name = "y16", query = "a11y", find = { role = "ListItem", name = "Display Performance" } }
+[[step]]
+expect = { query = "a11y", find = { role = "ListItem", name = "Appearance of Black" }, path = "/name", equals = "Appearance of Black" }
+[[step]]
+snapshot = { name = "y17", query = "a11y", find = { role = "ListItem", name = "Appearance of Black" } }
+[[step]]
+expect = { query = "a11y", find = { role = "ListItem", name = "File Handling" }, path = "/name", equals = "File Handling" }
+[[step]]
+snapshot = { name = "y18", query = "a11y", find = { role = "ListItem", name = "File Handling" } }
+[[step]]
+expect = { query = "a11y", find = { role = "ListItem", name = "Interface" }, path = "/bounds/1", greater = "y0" }
+[[step]]
+expect = { query = "a11y", find = { role = "ListItem", name = "UI Scaling" }, path = "/bounds/1", greater = "y1" }
+[[step]]
+expect = { query = "a11y", find = { role = "ListItem", name = "Quick Apply" }, path = "/bounds/1", greater = "y2" }
+[[step]]
+expect = { query = "a11y", find = { role = "ListItem", name = "Type" }, path = "/bounds/1", greater = "y3" }
+[[step]]
+expect = { query = "a11y", find = { role = "ListItem", name = "Advanced Type" }, path = "/bounds/1", greater = "y4" }
+[[step]]
+expect = { query = "a11y", find = { role = "ListItem", name = "Composition" }, path = "/bounds/1", greater = "y5" }
+[[step]]
+expect = { query = "a11y", find = { role = "ListItem", name = "Units & Increments" }, path = "/bounds/1", greater = "y6" }
+[[step]]
+expect = { query = "a11y", find = { role = "ListItem", name = "Grids" }, path = "/bounds/1", greater = "y7" }
+[[step]]
+expect = { query = "a11y", find = { role = "ListItem", name = "Guides & Pasteboard" }, path = "/bounds/1", greater = "y8" }
+[[step]]
+expect = { query = "a11y", find = { role = "ListItem", name = "Dictionary" }, path = "/bounds/1", greater = "y9" }
+[[step]]
+expect = { query = "a11y", find = { role = "ListItem", name = "Spelling" }, path = "/bounds/1", greater = "y10" }
+[[step]]
+expect = { query = "a11y", find = { role = "ListItem", name = "Autocorrect" }, path = "/bounds/1", greater = "y11" }
+[[step]]
+expect = { query = "a11y", find = { role = "ListItem", name = "Notes" }, path = "/bounds/1", greater = "y12" }
+[[step]]
+expect = { query = "a11y", find = { role = "ListItem", name = "Track Changes" }, path = "/bounds/1", greater = "y13" }
+[[step]]
+expect = { query = "a11y", find = { role = "ListItem", name = "Story Editor Display" }, path = "/bounds/1", greater = "y14" }
+[[step]]
+expect = { query = "a11y", find = { role = "ListItem", name = "Display Performance" }, path = "/bounds/1", greater = "y15" }
+[[step]]
+expect = { query = "a11y", find = { role = "ListItem", name = "Appearance of Black" }, path = "/bounds/1", greater = "y16" }
+[[step]]
+expect = { query = "a11y", find = { role = "ListItem", name = "File Handling" }, path = "/bounds/1", greater = "y17" }
+# Opens on General.
+[[step]]
+expect = { query = "a11y", find = { role = "ListItem", name = "General" }, path = "/selected", equals = true }
+[[step]]
+expect = { query = "a11y", find = { name = "Interface Language" }, path = "/name", equals = "Interface Language", note = "verify: General's first control is the Interface Language select" }
+# One Tab stop: Tab from the list leaves it, so the next page's row is not focused.
+[[step]]
+focus_label = { role = "ListItem", name = "General" }
+[[step]]
+key = "Tab"
+[[step]]
+expect = { query = "a11y", find = { role = "ListItem", name = "Interface" }, path = "/focused", equals = false }
+# Each page's controls are reachable: step through the pages and read one control of each (a sample).
+[[step]]
+click_label = { role = "ListItem", name = "Grids" }
+[[step]]
+expect = { query = "a11y", find = { name = "Subdivisions:" }, path = "/name", equals = "Subdivisions:", note = "verify: control name and role on Grids" }
+[[step]]
+click_label = { role = "ListItem", name = "Units & Increments" }
+[[step]]
+expect = { query = "a11y", find = { name = "Cursor Key:" }, path = "/name", equals = "Cursor Key:" }
+[[step]]
+person = "Open each page and compare its controls and values with the build before the move (same labels, same values for the same settings)."

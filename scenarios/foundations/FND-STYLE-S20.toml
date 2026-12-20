@@ -1,0 +1,81 @@
+id = "FND-STYLE-S20"
+title = "With no document every group command errors; with a document every junk call is refused with a message and no undo step"
+features = ["STY-030", "STY-031", "STY-036"]
+observed_by = ["document", "ui"]
+
+# No document is open: a fresh app.
+[[step]]
+cmd = "style.group.create"
+params = { kind = "paragraph" }
+expect_error = "no document open"
+[[step]]
+cmd = "style.duplicate"
+params = { kind = "paragraph", name = "x" }
+expect_error = "no document open"
+[[step]]
+cmd = "style.delete"
+params = { kind = "paragraph", name = "x" }
+expect_error = "no document open"
+[[step]]
+cmd = "style.save"
+params = {}
+expect_error = "no document open"
+[[step]]
+request = { method = "ui.menu.invoke", params = { command = "app.newStyleGroup", params = { kind = "paragraph" } } }
+expect_error = "no document open"
+# With a document: junk.
+[[step]]
+cmd = "file.new"
+[[step]]
+cmd = "style.paragraph.create"
+params = { name = "x" }
+[[step]]
+snapshot = { name = "before", query = "style.list" }
+[[step]]
+snapshot = { name = "undo_before", query = "document.history" }
+[[step]]
+cmd = "style.group.create"
+params = { kind = "paragraph", name = "" }
+expect_error = "not a group name"
+[[step]]
+cmd = "style.group.create"
+params = { kind = "paragraph", name = "[x]" }
+expect_error = "not a group name"
+[[step]]
+cmd = "style.group.create"
+params = { kind = "paragraph", name = "a//b" }
+expect_error = "is a group name, without"
+[[step]]
+cmd = "style.group.create"
+params = { kind = "paragraph", parent = "a//b" }
+expect_error = "is not a group name"
+[[step]]
+cmd = "style.group.create"
+params = { kind = "paragraph", parent = "l1/l2/l3/l4/l5/l6/l7/l8/l9/l10/l11/l12/l13/l14/l15/l16/l17/l18/l19/l20/l21/l22/l23/l24/l25/l26/l27/l28/l29/l30/l31/l32/l33" }
+expect_error = "is not a group name"
+[[step]]
+cmd = "style.group.create"
+params = { kind = 5 }
+expect_error = "unknown kind"
+[[step]]
+cmd = "style.group.create"
+params = { kind = "paragraph", names = "x" }
+expect_error = "must be a list of names"
+[[step]]
+cmd = "style.group.create"
+params = { kind = "wibble" }
+expect_error = "unknown kind `wibble`"
+[[step]]
+cmd = "style.group"
+params = { kind = "paragraph", groups = ["Missing"], group = "Elsewhere" }
+expect_error = "no group `Missing`"
+# Nothing changed and no undo step was added.
+[[step]]
+expect = { query = "style.list", path = "/paragraph", same = "before" }
+[[step]]
+expect = { query = "style.list", path = "/groups/paragraph", same = "before" }
+[[step]]
+expect = { query = "document.history", path = "/undo", same = "undo_before" }
+[[step]]
+person = "With no document open the panel menus' group items (New Style Group, Duplicate, Delete, Save Styles) are disabled."
+note = "Disabled menu items with no document: the panel menu is not on screen without a document, so this is a person check."

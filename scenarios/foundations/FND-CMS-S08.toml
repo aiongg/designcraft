@@ -1,0 +1,109 @@
+id = "FND-CMS-S08"
+title = "Mismatch alert on open: one dialog with a section per model, OK only, each choice, Escape keeps the defaults; headless askProfiles and profiles"
+features = ["COL-222"]
+observed_by = ["ui", "a11y", "document"]
+setup = "cms-files"
+# Not scripted: "the alert shows first when Import Warnings also exist" (needs an import that warns, and a
+# queue of two dialogs), `file.openBytes`, `file.openRecent` and book opens (they pass the same params).
+# verify: app.open runs the window's open path (askProfiles true); the alert's draft keys are choice.<model>.
+
+[[step]]
+cmd = "color.settings"
+params = { askOpenMismatch = true }
+save = "ws"
+[[step]]
+request = { method = "app.open", params = { path = "$out/press.designcraft" } }
+[[step]]
+expect = { query = "ui.inspect", path = "/dialog/id", equals = "profileAlert" }
+[[step]]
+note = "both models mismatch: a section each, with the document's and the working profile named"
+expect = { query = "a11y", find = { name = "The document's CMYK profile doesn't match the working space." }, exists = true }
+[[step]]
+expect = { query = "a11y", find = { name = "The document's RGB profile doesn't match the working space." }, exists = true }
+[[step]]
+expect = { query = "a11y", find = { name = "Document: DesignCraft Generic CMYK (SWOP-like)" }, exists = true }
+[[step]]
+expect = { query = "a11y", find = { name_contains = "Working: " }, exists = true }
+[[step]]
+expect = { query = "a11y", find = { role = "RadioButton", name = "Use the embedded profile", checked = true }, exists = true }
+[[step]]
+expect = { query = "a11y", find = { role = "RadioButton", name = "Convert the document's colours to the working space" }, exists = true }
+[[step]]
+expect = { query = "a11y", find = { role = "RadioButton", name = "Discard the embedded profile (use the working space)" }, exists = true }
+[[step]]
+note = "OK only: no Cancel button"
+expect = { query = "a11y", find = { role = "Button", name = "OK" }, exists = true }
+[[step]]
+expect = { query = "a11y", find = { role = "Button", name = "Cancel" }, exists = false }
+[[step]]
+screenshot = "the profile alert, defaults"
+[[step]]
+note = "the document is already open under it, untouched"
+expect = { query = "color.documentProfiles", path = "/cmyk", equals = "DesignCraft Generic CMYK (SWOP-like)" }
+[[step]]
+note = "Escape keeps the defaults and runs nothing"
+key = "Escape"
+[[step]]
+expect = { query = "ui.inspect", path = "/dialog", exists = false }
+[[step]]
+expect = { query = "document.history", path = "/undo", length = 0 }
+[[step]]
+expect = { query = "document", path = "/dirty", equals = false }
+[[step]]
+cmd = "file.close"
+params = {}
+[[step]]
+note = "Convert for CMYK, Discard for RGB: one color.assignProfiles, one undo step, the document is modified"
+request = { method = "app.open", params = { path = "$out/press.designcraft" } }
+[[step]]
+dialog_set = { field = "choice.cmyk", value = "convert" }
+[[step]]
+dialog_set = { field = "choice.rgb", value = "discard" }
+[[step]]
+dialog_confirm = true
+[[step]]
+expect = { query = "color.documentProfiles", path = "/cmyk", equals = "$ws/cmyk" }
+[[step]]
+expect = { query = "color.documentProfiles", path = "/rgb", exists = false }
+[[step]]
+expect = { query = "document.history", path = "/undo", contains = "Assign Profiles" }
+[[step]]
+expect = { query = "document", path = "/dirty", equals = true }
+[[step]]
+cmd = "file.close"
+params = {}
+[[step]]
+note = "headless: askProfiles applies no policy and returns the questions"
+cmd = "color.settings"
+params = { cmykPolicy = "convert" }
+[[step]]
+cmd = "file.open"
+params = { path = "$out/press.designcraft", askProfiles = true }
+save = "asked"
+[[step]]
+expect = { saved = "asked", path = "/profileQuestions", contains = { model = "cmyk", kind = "mismatch", document = "DesignCraft Generic CMYK (SWOP-like)" } }
+[[step]]
+expect = { query = "color.documentProfiles", path = "/cmyk", equals = "DesignCraft Generic CMYK (SWOP-like)" }
+[[step]]
+cmd = "file.close"
+params = {}
+[[step]]
+note = "without askProfiles the policy applies silently (the Ask toggle does not matter)"
+cmd = "file.open"
+params = { path = "$out/press.designcraft" }
+save = "silent"
+[[step]]
+expect = { saved = "silent", path = "/colorProfiles/cmyk/action", equals = "converted" }
+[[step]]
+cmd = "file.close"
+params = {}
+[[step]]
+note = "an explicit profiles param overrides both"
+cmd = "file.open"
+params = { path = "$out/press.designcraft", askProfiles = true, profiles = { cmyk = "discard" } }
+save = "explicit"
+[[step]]
+expect = { saved = "explicit", path = "/colorProfiles/cmyk/action", equals = "dropped" }
+[[step]]
+cmd = "file.close"
+params = {}

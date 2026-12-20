@@ -1,0 +1,85 @@
+id = "FND-OUT-S03"
+title = "Per-job keys, unknown keys, values the command would refuse and non-objects are refused; nothing changes and no undo step is added; null members are dropped"
+features = []
+observed_by = ["document"]
+setup = "out-doc"
+
+[[step]]
+snapshot = { name = "h0", query = "document.history.states" }
+[[step]]
+cmd = "document.outputSettings"
+params = { kind = "pdfExport", settings = { pages = "1-2" } }
+expect_error = "`pages` is chosen per job and isn't stored"
+[[step]]
+cmd = "document.outputSettings"
+params = { kind = "pdfExport", settings = { path = "x.pdf" } }
+expect_error = "is chosen per job and isn't stored"
+[[step]]
+cmd = "document.outputSettings"
+params = { kind = "pdfExport", settings = { useDocumentSettings = true } }
+expect_error = "is chosen per job and isn't stored"
+[[step]]
+cmd = "document.outputSettings"
+params = { kind = "print", settings = { printer = "Office" } }
+expect_error = "is chosen per job and isn't stored"
+[[step]]
+cmd = "document.outputSettings"
+params = { kind = "pdfExport", settings = { sparkle = true } }
+expect_error = "unknown setting `sparkle` for pdfExport"
+[[step]]
+cmd = "document.outputSettings"
+params = { kind = "print", settings = { view = "fitPage" } }
+expect_error = "unknown setting `view` for print"
+# Values file.exportPdf / file.print refuse themselves.
+[[step]]
+cmd = "document.outputSettings"
+params = { kind = "pdfExport", settings = { standard = "x9" } }
+expect_error = "standard"
+[[step]]
+cmd = "document.outputSettings"
+params = { kind = "pdfExport", settings = { compression = "wide" } }
+expect_error = "compression"
+[[step]]
+cmd = "document.outputSettings"
+params = { kind = "print", settings = { copies = "x" } }
+expect_error = "copies"
+[[step]]
+cmd = "document.outputSettings"
+params = { kind = "pdfExport", settings = "not an object" }
+expect_error = "settings must be an object"
+[[step]]
+expect = { query = "document.history.states", same = "h0" }
+# Null members are dropped at any depth (a null read from a query: no settings stored yet; a saved null stays null).
+[[step]]
+expect = { query = "document.outputSettings", params = { kind = "pdfExport" }, path = "", save = "n" }
+[[step]]
+cmd = "document.outputSettings"
+params = { kind = "pdfExport", settings = { standard = "x4", marks = { crop = "$n/settings" }, bleed = "$n/settings" } }
+save = "set"
+note = "a whole-string $ reference to a saved null stays null"
+[[step]]
+expect = { saved = "set", path = "/settings/standard", equals = "x4" }
+[[step]]
+expect = { saved = "set", path = "/settings/bleed", exists = false }
+[[step]]
+expect = { saved = "set", path = "/settings/marks/crop", exists = false }
+# The same with a literal null.
+[[step]]
+cmd = "document.outputSettings"
+params = { kind = "pdfExport", settings = { standard = "x4", marks = { crop = "$null" }, bleed = "$null" } }
+save = "lit"
+[[step]]
+expect = { saved = "lit", path = "/settings/standard", equals = "x4" }
+[[step]]
+expect = { saved = "lit", path = "/settings/bleed", exists = false }
+[[step]]
+expect = { saved = "lit", path = "/settings/marks/crop", exists = false }
+# Values are stored as given: marks as a boolean and flatten as a string are not rewritten.
+[[step]]
+cmd = "document.outputSettings"
+params = { kind = "pdfExport", settings = { marks = true, flatten = "high" } }
+save = "given"
+[[step]]
+expect = { saved = "given", path = "/settings/marks", equals = true }
+[[step]]
+expect = { saved = "given", path = "/settings/flatten", equals = "high" }

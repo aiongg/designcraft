@@ -1,0 +1,97 @@
+# FND-LIST-S06 (WSP-077; amendment 2: a mixed swatch and group selection disables Delete).
+# Setup: Rose, Sage, Teal, Umber (the frame's fill, S4) and Violet are S1 to S5; Hues is the colour group G.
+# The plain click applies Rose; the Cmd and Shift clicks leave the frame's fill alone. One click on
+# 'Delete 3 Swatches' removes the three; one Undo returns all (the history is back to its earlier
+# state). Status: fully scriptable. verify: the footer's accessible name is the label ('Delete 3
+# Swatches'), the row of a swatch is found by its exact name (rows read 'Name, marks' when marked) and
+# the footer's description holds the reason; 'the fill or stroke in front stays the current row' is not
+# scripted (the current mark is drawn).
+id = "FND-LIST-S06"
+title = "Swatches: plain click applies, modified clicks only select, Delete removes all selected in one step"
+features = ["WSP-077"]
+observed_by = ["document", "ui"]
+setup = "list-swatches"
+
+[[step]]
+click_label = "Rose"
+
+[[step]]
+expect = { query = "document.inspect", path = "/spreads/0/items/0/fill", equals = "Rose" }
+
+[[step]]
+click_label = "Sage"
+mods = ["cmd"]
+
+[[step]]
+click_label = "Teal"
+shift = true
+
+[[step]]
+expect = { query = "document.inspect", path = "/spreads/0/items/0/fill", equals = "Rose" }
+
+[[step]]
+expect = { query = "ui.inspect", path = "/listSelections/swatches", equals = ["Rose", "Sage", "Teal"] }
+
+[[step]]
+expect = { query = "a11y", find = { role = "Button", name = "Delete 3 Swatches" }, path = "/enabled", equals = true }
+
+[[step]]
+snapshot = { name = "h0", query = "document.history" }
+
+[[step]]
+click_label = { role = "Button", name = "Delete 3 Swatches" }
+
+[[step]]
+expect = { query = "document.inspect", path = "/swatches", not_contains = "Rose" }
+
+[[step]]
+expect = { query = "document.inspect", path = "/swatches", not_contains = "Sage" }
+
+[[step]]
+expect = { query = "document.inspect", path = "/swatches", not_contains = "Teal" }
+
+[[step]]
+expect = { query = "document.inspect", path = "/swatches", contains = "Umber" }
+
+[[step]]
+cmd = "edit.undo"
+
+[[step]]
+expect = { query = "document.inspect", path = "/swatches", contains = "Rose" }
+
+[[step]]
+expect = { query = "document.inspect", path = "/swatches", contains = "Sage" }
+
+[[step]]
+expect = { query = "document.inspect", path = "/swatches", contains = "Teal" }
+
+[[step]]
+expect = { query = "document.history", path = "/undo", same = "h0" }
+
+[[step]]
+click_label = "Violet"
+
+[[step]]
+click_label = "Rose"
+mods = ["cmd"]
+
+[[step]]
+click_label = "Hues"
+mods = ["cmd"]
+
+[[step]]
+expect = { query = "a11y", find = { role = "Button", name_contains = "Delete" }, path = "/enabled", equals = false }
+
+[[step]]
+expect = { query = "a11y", find = { role = "Button", name_contains = "Delete" }, path = "/description", contains = "Select swatches or color groups, not both" }
+
+[[step]]
+expect = { query = "document.inspect", path = "/swatches", contains = "Rose" }
+
+[[step]]
+cmd = "swatch.delete"
+params = { names = ["Rose", "Sage", "Teal"] }
+
+[[step]]
+expect = { query = "document.inspect", path = "/swatches", not_contains = "Teal" }
+

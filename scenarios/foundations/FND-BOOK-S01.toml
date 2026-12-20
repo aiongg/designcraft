@@ -1,0 +1,82 @@
+id = "FND-BOOK-S01"
+title = "New book, add several documents, save, reopen: changes stay in memory until Save Book"
+features = ["LNG-004", "LNG-013", "LNG-003"]
+observed_by = ["ui", "document"]
+setup = "book-docs"
+# PR #4635. The Add Document file picker is not driven: book.add takes the three paths at once, as the picker's answer does.
+# The book file is read directly with the `file` reader after Save Book, and also by reopening it (book.close discard, then book.open).
+# verify: the manifest stores each document path so that its text contains the file name (bk-a, bk-b, bk-c).
+differs_live = "the real Add Document picker and File > Open dialog"
+
+[[step]]
+request = { method = "ui.set", params = { panel = "book" } }
+[[step]]
+cmd = "book.new"
+params = { path = "$out/bk-guide.dcbook" }
+[[step]]
+cmd = "book.add"
+params = { paths = ["$out/bk-a.designcraft", "$out/bk-b.designcraft", "$out/bk-c.designcraft"] }
+[[step]]
+expect = { query = "book.list", path = "/documents", length = 3 }
+[[step]]
+expect = { query = "book.list", path = "/documents/0/path", contains = "bk-a" }
+[[step]]
+expect = { query = "book.list", path = "/documents/1/path", contains = "bk-b" }
+[[step]]
+expect = { query = "book.list", path = "/documents/2/path", contains = "bk-c" }
+[[step]]
+expect = { query = "book.list", path = "/modified", equals = true }
+# The panel shows three rows and the unsaved marker as text.
+[[step]]
+expect = { query = "a11y", find = { name = "bk-guide · Unsaved changes" }, exists = true, note = "verify: the title is one text node with this name" }
+[[step]]
+expect = { query = "a11y", find = { role = "ListItem", name_contains = "bk-a:" }, exists = true }
+[[step]]
+expect = { query = "a11y", find = { role = "ListItem", name_contains = "bk-b:" }, exists = true }
+[[step]]
+expect = { query = "a11y", find = { role = "ListItem", name_contains = "bk-c:" }, exists = true }
+[[step]]
+screenshot = "three rows, title with the unsaved marker"
+# The file on disk does not list them yet: discard and reopen it.
+[[step]]
+cmd = "book.close"
+params = { discard = true }
+[[step]]
+cmd = "book.open"
+params = { path = "$out/bk-guide.dcbook" }
+save = "empty"
+[[step]]
+expect = { saved = "empty", path = "/documents", equals = 0 }
+# Again: add, save, close, open through File > Open (app.open).
+[[step]]
+cmd = "book.add"
+params = { paths = ["$out/bk-a.designcraft", "$out/bk-b.designcraft", "$out/bk-c.designcraft"] }
+[[step]]
+cmd = "book.save"
+[[step]]
+expect = { query = "book.list", path = "/modified", equals = false }
+# The file on disk now lists the three documents.
+[[step]]
+expect = { query = "file", params = { path = "$out/bk-guide.dcbook" }, path = "/text", contains = "bk-a" }
+[[step]]
+expect = { query = "file", params = { path = "$out/bk-guide.dcbook" }, path = "/text", contains = "bk-b" }
+[[step]]
+expect = { query = "file", params = { path = "$out/bk-guide.dcbook" }, path = "/text", contains = "bk-c" }
+[[step]]
+expect = { query = "a11y", find = { name = "bk-guide · Unsaved changes" }, exists = false }
+[[step]]
+expect = { query = "a11y", find = { name = "bk-guide" }, exists = true }
+[[step]]
+cmd = "book.close"
+[[step]]
+request = { method = "app.open", params = { path = "$out/bk-guide.dcbook" } }
+[[step]]
+expect = { query = "book.list", path = "/documents", length = 3 }
+[[step]]
+expect = { query = "book.list", path = "/documents/0/path", contains = "bk-a" }
+[[step]]
+expect = { query = "book.list", path = "/documents/2/path", contains = "bk-c" }
+[[step]]
+expect = { query = "book.list", path = "/selection", length = 0 }
+[[step]]
+expect = { query = "book.list", path = "/syncOptions", equals = { paragraphStyles = true, characterStyles = true, swatches = true } }

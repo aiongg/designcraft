@@ -1,0 +1,82 @@
+id = "FND-LINK-S03"
+title = "Relink one missing graphic and the others found with it relink in the same undo step; a same-named file with other bytes stays missing"
+features = ["GFX-068", "GFX-117"]
+observed_by = ["document", "ui", "a11y"]
+setup = "lk-doc"
+
+[[step]]
+fs = "copy"
+params = { from = "$out/art", to = "$out/moved" }
+
+[[step]]
+cmd = "file.place"
+params = { path = "$out/art/b.png", x = 72, y = 72, width = 100 }
+save = "g1"
+
+[[step]]
+cmd = "file.place"
+params = { path = "$out/art/c.png", x = 200, y = 72, width = 100 }
+save = "g2"
+
+[[step]]
+cmd = "file.place"
+params = { path = "$out/art/wide.png", x = 330, y = 72, width = 200 }
+save = "g3"
+
+[[step]]
+cmd = "file.saveAs"
+params = { path = "$out/s03.designcraft" }
+
+[[step]]
+fs = "remove"
+params = { path = "$out/art" }
+
+[[step]]
+cmd = "file.close"
+
+[[step]]
+cmd = "file.open"
+params = { path = "$out/s03.designcraft" }
+
+[[step]]
+cmd = "prefs.set"
+params = { findMissingLinks = "off" }
+
+[[step]]
+cmd = "links.searchChosenFolder"
+params = { on = true }
+
+[[step]]
+cmd = "links.relink"
+params = { asset = "$g1/asset", path = "$out/moved/b.png", findOthers = true }
+save = "r"
+
+[[step]]
+expect = { saved = "r", path = "/others/relinked", equals = 2 }
+
+[[step]]
+expect = { saved = "r", path = "/others/notFound", length = 0 }
+
+[[step]]
+expect = { query = "links.summary", path = "/missing", length = 0 }
+
+[[step]]
+cmd = "edit.undo"
+
+[[step]]
+expect = { query = "links.summary", path = "/missing", length = 3 }
+note = "one Undo makes all three missing again"
+
+[[step]]
+cmd = "links.relink"
+params = { asset = "$g1/asset", path = "$out/moved/b.png" }
+note = "same name, other bytes: replace $out/moved/c.png by a different file first; then c.png is in others.notFound and the status line adds '; 1 still missing'"
+
+[[step]]
+expect = { query = "links.summary", path = "/missing", length = 2 }
+note = "without findOthers only the chosen graphic changes"
+
+[[step]]
+expect = { query = "announcements", contains = "other missing links" }
+note = "verify: status line 'Relinked b.png and 2 other missing links' is announced (UI path: menu Relink with the Link Options item on)"
+
