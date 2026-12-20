@@ -10,6 +10,8 @@ cmd = "frame.create"
 params = { rect = [72, 72, 432, 400], content = "text" }
 save = "frame"
 [[step]]
+tool = "type"
+[[step]]
 cmd = "text.select"
 params = { story = "$frame/story", anchor = 0, focus = 0 }
 [[step]]
