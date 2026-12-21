@@ -1,0 +1,42 @@
+id = "TBL-P01-S12b"
+title = "Table panel with no table at the insertion point keeps its layout: every control disabled and blank, a readable hint and Create Table…"
+features = ["TBL-055"]
+observed_by = ["a11y", "ui"]
+setup = "p01-blank"
+
+[[step]]
+menu = "Window › Type & Tables › Table"
+# The panel shares the right dock; the others are closed so the whole panel is in view.
+[[step]]
+cmd = "window.panel.close"
+params = { panel = "layers" }
+[[step]]
+cmd = "window.panel.close"
+params = { panel = "properties" }
+[[step]]
+cmd = "window.panel.close"
+params = { panel = "pages" }
+[[step]]
+cmd = "window.panel.close"
+params = { panel = "links" }
+[[step]]
+expect = { query = "a11y", find = { name_contains = "Place the insertion point in a table" }, exists = true }
+note = "the hint"
+[[step]]
+expect = { query = "a11y", find = { role = "Button", name_contains = "Create Table" }, path = "/enabled", equals = true }
+[[step]]
+expect = { query = "a11y", find = { name = "Rows" }, path = "/enabled", equals = false }
+[[step]]
+expect = { query = "a11y", find = { name = "Columns" }, path = "/enabled", equals = false }
+[[step]]
+expect = { query = "a11y", find = { name = "Row Height" }, path = "/enabled", equals = false }
+[[step]]
+expect = { query = "a11y", find = { name = "Column Width" }, path = "/enabled", equals = false }
+[[step]]
+expect = { query = "a11y", find = { name = "Align Center" }, path = "/enabled", equals = false }
+[[step]]
+expect = { query = "a11y", find = { name = "Rotate Text 90°" }, path = "/enabled", equals = false }
+[[step]]
+expect = { query = "a11y", find = { name = "Top Inset" }, path = "/enabled", equals = false }
+[[step]]
+screenshot = "The Table panel with no table selected: controls greyed, the hint readable, Create Table… enabled"
