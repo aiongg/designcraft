@@ -1,6 +1,8 @@
 use super::*;
 use craft_keymap::{Binding, Key, Mods, Overrides, Platform, Policy};
-use craft_menu::{CommandRef, ItemKind, Standard};
+use craft_menu::{CommandRef, ItemKind, NativeMenu, Standard};
+use std::cell::RefCell;
+use std::rc::Rc;
 
 /// An app whose keymap is the Mac's, with its menu model built.
 fn mac_app() -> DesignApp {
@@ -161,4 +163,89 @@ fn the_mac_menu_shows_the_app_state() {
     apply_native_state(&mut app);
     assert_eq!(enabled(&app, "edit.undo"), Some(false), "Presentation runs no Undo");
     assert_eq!(enabled(&app, "view.zoomIn"), Some(true), "Presentation zooms");
+}
+
+/// A native menu bar in place of AppKit's: it keeps the menus it shows and reports a key equivalent the way AppKit's
+/// menu event handler does, through the driver's [`craft_menu::Dispatch::chosen`].
+#[derive(Clone, Default)]
+struct FakeBar {
+    shown: Rc<RefCell<Option<MenuBar>>>,
+    events: Rc<RefCell<Vec<craft_menu::Event>>>,
+    dispatch: Rc<RefCell<Option<craft_menu::Dispatch>>>,
+}
+
+impl craft_menu::Backend for FakeBar {
+    fn sync(&mut self, bar: &MenuBar) {
+        *self.shown.borrow_mut() = Some(bar.clone());
+    }
+    fn drain(&mut self) -> Vec<craft_menu::Event> {
+        std::mem::take(&mut *self.events.borrow_mut())
+    }
+    fn attach(&mut self, dispatch: craft_menu::Dispatch) {
+        *self.dispatch.borrow_mut() = Some(dispatch);
+    }
+    fn update_while_open(&self) -> bool {
+        true
+    }
+}
+
+impl FakeBar {
+    /// Presses the shortcut of `id`'s item with no menu open. False when the menus show the item disabled or without a
+    /// shortcut: AppKit then leaves the key to the window.
+    fn press(&self, id: &str) -> bool {
+        let shown = self.shown.borrow();
+        let Some(it) = shown.as_ref().and_then(|bar| item(bar, id)).filter(|it| it.enabled) else { return false };
+        let Some(chord) = it.shortcut else { return false };
+        let Some(dispatch) = self.dispatch.borrow().clone() else { return false };
+        let event = dispatch.chosen(&it.command, Some(&chord), it.layout_shortcut, true, chord.mods, it.alternate.as_ref());
+        self.events.borrow_mut().push(event);
+        true
+    }
+}
+
+/// One frame of the desktop window with the Mac menu bar, in `main.rs`'s order: eframe's raw-input hook with the menu's
+/// events, then in every pass the app's logic, the menu's clicks (first pass only), the app's ui and the menu's sync.
+fn mac_frame(app: &mut DesignApp, menu: &mut MacMenu, ctx: &egui::Context) {
+    let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1400.0, 900.0));
+    let mut input = egui::RawInput { screen_rect: Some(screen), ..Default::default() };
+    app.raw_input_hook(ctx, &mut input);
+    menu.before_input(ctx);
+    let mut out = ctx.run_ui(input, |ui| {
+        let ctx = ui.ctx().clone();
+        app.logic(&ctx);
+        if ctx.current_pass_index() == 0 {
+            menu.run_clicks(app, &ctx);
+        }
+        app.ui(ui);
+        menu.sync(app, &ctx);
+    });
+    out.textures_delta.clear();
+}
+
+/// With no menu open, a menu shortcut runs its command: AppKit takes the key as the item's key equivalent, and the
+/// driver hands it back to egui as the key press DesignCraft's keymap runs.
+#[test]
+fn a_key_equivalent_runs_its_command_with_no_menu_open() {
+    let ctx = crate::test_window::context();
+    let mut app = DesignApp::new(designcraft_engine::Session::new(), crate::Services::default());
+    app.run("file.new", serde_json::json!({})).unwrap();
+    let bar = FakeBar::default();
+    let mut menu = MacMenu::with_native(&mut app, &ctx, NativeMenu::new(Box::new(bar.clone())), None);
+    for _ in 0..3 {
+        mac_frame(&mut app, &mut menu, &ctx);
+    }
+    let items = |app: &DesignApp| app.session.active().map_or(0, |d| d.doc.spreads.iter().flat_map(|sp| &sp.items).count());
+    app.run("frame.create", serde_json::json!({"rect": [36, 36, 200, 200]})).unwrap();
+    mac_frame(&mut app, &mut menu, &ctx);
+    assert_eq!(items(&app), 1);
+    assert!(bar.press("edit.undo"), "Undo is enabled with no menu open");
+    mac_frame(&mut app, &mut menu, &ctx);
+    mac_frame(&mut app, &mut menu, &ctx);
+    assert_eq!(items(&app), 0, "the Undo shortcut undid the new frame");
+
+    let edges = app.ui.frame_edges;
+    assert!(bar.press("view.frameEdges"));
+    mac_frame(&mut app, &mut menu, &ctx);
+    mac_frame(&mut app, &mut menu, &ctx);
+    assert_ne!(app.ui.frame_edges, edges, "the Frame Edges shortcut toggled them");
 }

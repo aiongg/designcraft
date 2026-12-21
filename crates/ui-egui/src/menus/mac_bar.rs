@@ -87,7 +87,12 @@ impl MacMenu {
         let layout = laid_out(app);
         // The frame a menu opens on runs while it is open, and the state it applies shows in that menu.
         let options = MacOptions::default().update_while_open(true);
-        let mut native = craft_menu::mac::install_with(ctx, &layout.bar, options)?;
+        let native = craft_menu::mac::install_with(ctx, &layout.bar, options)?;
+        Some(MacMenu::with_native(app, ctx, native, stated))
+    }
+
+    /// The menu bar shown by `native`, with the model's state applied at `stated`.
+    fn with_native(app: &mut DesignApp, ctx: &egui::Context, mut native: NativeMenu, stated: Option<Revision>) -> MacMenu {
         native.set_modal_rules(modal_rules());
         // A click arrives between frames: note it, so the host keeps its order with synthetic input, and wake egui. The
         // click itself comes back from `take_clicks`.
@@ -97,13 +102,19 @@ impl MacMenu {
             false
         }));
         app.native_menu = true;
-        Some(MacMenu { native, stated })
+        MacMenu { native, stated }
     }
 
-    /// Before the frame's pass: reads the menu's events (key equivalents become egui key presses inside the driver) and
-    /// queues the clicks the gate allows as native actions, which run once synthetic input has settled.
-    pub fn poll(&mut self, app: &mut DesignApp, ctx: &egui::Context) {
+    /// From eframe's `raw_input_hook`, before the frame's input is taken: reads the menu's events. A key equivalent goes
+    /// into that input as the key press it was. DesignCraft's keymap reads keys in a frame's first pass only, so a key
+    /// equivalent read once a pass runs would reach a repeated pass and run nothing. A click waits for [`MacMenu::run_clicks`].
+    pub fn before_input(&mut self, ctx: &egui::Context) {
         self.native.poll(ctx);
+    }
+
+    /// In the frame's first pass: queues the clicks the gate allows as native actions, which run once synthetic input has
+    /// settled.
+    pub fn run_clicks(&mut self, app: &mut DesignApp, ctx: &egui::Context) {
         let mut clicks = self.native.take_clicks(ctx).into_iter();
         app.poll_native_actions(ctx, || clicks.next().map(|command| (command.id, command.params)));
     }

@@ -72,6 +72,11 @@ impl eframe::App for App {
     }
     fn raw_input_hook(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
         self.app.raw_input_hook(ctx, raw);
+        // Before the input is taken: the menu's key equivalents join this frame's input.
+        #[cfg(target_os = "macos")]
+        if let Some(m) = &mut self.menu {
+            m.before_input(ctx);
+        }
     }
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         self.startup.enter();
@@ -99,7 +104,7 @@ impl eframe::App for App {
             #[cfg(target_os = "macos")]
             {
                 if let Some(m) = &mut self.menu {
-                    m.poll(&mut self.app, ui.ctx());
+                    m.run_clicks(&mut self.app, ui.ctx());
                 }
                 // Noted for a start again after a graphics failure, which reopens them (`gpu::restart`).
                 self.startup.opening(apple_events::poll(&self.apple_events, &mut self.app, ui.ctx()));
