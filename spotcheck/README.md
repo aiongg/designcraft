@@ -1,8 +1,8 @@
-# Hand-test files for DesignCraft build 68401b5d8
+# Hand-test files for DesignCraft build 791e16d55
 
-Build: aiongg `handtest-all` 68401b5d8 (one build with Tables and Foundations).
+Build: aiongg `handtest-all` 791e16d55 (one build with Tables and Foundations).
 
-Open `spot-checks.html` first, in a browser. It lists 63 items. The first step of every item
+Open `spot-checks.html` first, in a browser. It lists 64 items. The first step of every item
 starts with one line: `Open: handtest-all.designcraft, page N`, `Open: spot-files/<file>`,
 `Open: nothing, the screenshot is the check`, or `New document`.
 
