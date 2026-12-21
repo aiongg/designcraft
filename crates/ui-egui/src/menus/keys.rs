@@ -4,26 +4,14 @@ use super::{DesignApp, ScreenMode, json};
 /// The command a paste event stands for besides plain Paste. egui-winit turns every ⌘+V chord into
 /// `Event::Paste` with the clipboard's text and drops the key press, and the keymap reads the chord
 /// from the frame's final modifiers, which miss a chord released within the frame; the modifiers
-/// held when it went down tell them apart. `None` when the chord is another one, or the native
-/// menu's accelerator takes it.
+/// held when it went down tell them apart. `None` when the chord is another one. The macOS menu
+/// bar hands its key equivalent back as a key press, not a paste, so the keymap runs it there.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn paste_chord_command(app: &DesignApp, modifiers: egui::Modifiers) -> Option<&'static str> {
     let id = "edit.pasteInPlace";
-    if app.native_menu && app.keymap.overrides().get(id).is_none() {
-        return None;
-    }
     let platform = app.keymap.platform();
     let held = craft_keymap::Mods::from_egui(&modifiers, platform);
     let pressed = craft_keymap::Chord::new(held, craft_keymap::Key::V);
-    // A shortcut the user set is the menu bar's key equivalent once the bar carries it.
-    let on_bar = app
-        .native_shortcuts
-        .get(id)
-        .and_then(|sc| craft_keymap::Binding::parse(sc).ok())
-        .is_some_and(|b| !b.trigger.is_double() && b.trigger.chord().is_some_and(|c| c.effective(platform) == pressed));
-    if app.native_menu && on_bar {
-        return None;
-    }
     let bound = app
         .keymap
         .bindings(&craft_keymap::CommandRef::new(id))
@@ -37,6 +25,10 @@ pub fn shortcuts(app: &mut DesignApp, ctx: &egui::Context) {
     app.sync_keymap();
     // Only a focused text field takes the keys: the canvas (or a button) having focus after a click
     // must not swallow tool shortcuts until Esc clears it.
+    #[cfg(target_os = "macos")]
+    if quit_key_through_dialog(app, ctx) {
+        return;
+    }
     if ctx.text_edit_focused() || keys_taken(app, ctx) {
         return;
     }
@@ -44,6 +36,44 @@ pub fn shortcuts(app: &mut DesignApp, ctx: &egui::Context) {
     let typing = app.session.wants_text() && app.ui.screen_mode != ScreenMode::Presentation;
     let keys = ctx.input_mut(|i| take_keys(app, i, typing));
     run_keys(app, ctx, keys, typing);
+}
+
+/// Whether a dialog alone has the keys: no Quick Apply, IME composition, context menu or menu search, no shortcut being
+/// recorded and no focused text field.
+#[cfg(any(target_os = "macos", test))]
+pub(super) fn dialog_alone_has_keys(dialog_open: bool, other_takes: bool, recording: bool, text_focused: bool) -> bool {
+    dialog_open && !other_takes && !recording && !text_focused
+}
+
+/// Takes the press of a key bound to Quit out of `events` and says whether there was one.
+#[cfg(any(target_os = "macos", test))]
+pub(super) fn take_quit_press(app: &DesignApp, events: &mut Vec<egui::Event>) -> bool {
+    let platform = app.keymap.platform();
+    let bindings = app.keymap.bindings(&craft_keymap::CommandRef::new("app.quit"));
+    let at = events.iter().position(|e| {
+        let egui::Event::Key { key, pressed: true, repeat: false, modifiers, .. } = e else { return false };
+        bindings.iter().any(|b| {
+            !b.trigger.is_double()
+                && b.trigger.chord().is_some_and(|c| craft_keymap::egui::matches(&c.effective(platform), *key, modifiers, platform))
+        })
+    });
+    at.map(|i| events.remove(i)).is_some()
+}
+
+/// macOS only: the menu hands ⌘Q back as a key press, which a dialog would take. Quit runs as the menu's click does, as
+/// the window's close button does, while a dialog alone has the keys. Returns whether it ran.
+#[cfg(target_os = "macos")]
+fn quit_key_through_dialog(app: &mut DesignApp, ctx: &egui::Context) -> bool {
+    let other =
+        app.ui.palette.is_some() || app.session.tool_composing() || crate::canvas::context_menu_open(ctx) || crate::chrome::search_had_focus(ctx);
+    if !dialog_alone_has_keys(app.ui.dialog.is_some(), other, app.shortcut_recording(), ctx.text_edit_focused()) {
+        return false;
+    }
+    if !ctx.input_mut(|i| take_quit_press(app, &mut i.events)) {
+        return false;
+    }
+    activate(app, "app.quit", &serde_json::Value::Null);
+    true
 }
 
 /// Keys that a floating panel in its own OS window left over (craft-ui's
@@ -117,24 +147,10 @@ fn take_keys(app: &mut DesignApp, input: &mut egui::InputState, typing: bool) ->
     let presentation = if app.ui.screen_mode == ScreenMode::Presentation { presentation_keys(app, input, typing) } else { Vec::new() };
     let contexts: &[&str] = if typing { &[crate::keys::TEXT_CONTEXT] } else { &[] };
     let active = craft_keymap::Active { panel: None, contexts, typing };
-    let native = &app.native_shortcuts;
-    // Presses the dispatcher leaves alone: Clear (the active tool deletes) and the keys the
-    // native menu's accelerators already handled. An item holds one key equivalent, its
-    // command's first shortcut in effect, and fires only for it exactly: the Plus key standing
-    // in for = never reaches it, and a command's other bindings run here.
-    // Copy, Cut and Paste stay too (the dispatcher's default): the canvas and text tools
-    // handle them, and Paste carries the text.
-    let accept = |hit: &craft_keymap::Hit| {
-        let c = &hit.command;
-        let on_bar = || {
-            c.params.is_null()
-                && crate::keys::panel_of(c).is_none()
-                && crate::keys::tool_of(c).is_none()
-                && native.get(&c.id).and_then(|sc| craft_keymap::Binding::parse(sc).ok()).is_some_and(|b| b.trigger == hit.trigger)
-        };
-        let leave = hit.exact && hit.cycle.is_empty() && (c.id == "edit.clear" || on_bar());
-        !leave
-    };
+    // Presses the dispatcher leaves alone: Clear (the active tool deletes). Copy, Cut and Paste
+    // stay too (the dispatcher's default): the canvas and text tools handle them, and Paste
+    // carries the text.
+    let accept = |hit: &craft_keymap::Hit| !(hit.exact && hit.cycle.is_empty() && hit.command.id == "edit.clear");
     let hits = app.key_dispatcher.dispatch_filtered(input, &app.keymap, &active, accept);
     let styles = style_keys(app, input, typing);
     let escape = input.events.iter().any(
@@ -162,8 +178,7 @@ fn style_keys(app: &mut DesignApp, input: &mut egui::InputState, typing: bool) -
     let keymap = &app.keymap;
     app.key_dispatcher.take_chords(input, platform, typing, |candidates| {
         let candidates: Vec<craft_keymap::Chord> = candidates.iter().map(|c| c.effective(platform)).collect();
-        // A chord an app command holds stays the command's, also where the dispatcher left its press (the native menu
-        // bar's key equivalents, Clear).
+        // A chord an app command holds stays the command's, also where the dispatcher left its press (Clear).
         if candidates.iter().any(|c| !keymap.holders(c).is_empty()) {
             return None;
         }

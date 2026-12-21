@@ -11,9 +11,10 @@ override preserves the usual platform paths (or `DesignCraftData` next to the ex
 
 Control pointer and key input is queued across native frames. After a drag, wait for both the
 expected document state and `document.inspect.canUndo` before testing undo; an object can appear
-in the preview before its undo entry is committed. On macOS, default shortcuts owned by the native
-menu (including Command-Z) are skipped by the egui shortcut handler. `ui.key` does not send a Cocoa
-menu event; use `ui.menu.invoke` for a menu-command test and test physical accelerators separately.
+in the preview before its undo entry is committed. On macOS the menu bar hands each key equivalent
+(Command-Z included) back to the window as the key press it was, so the egui shortcut handler runs it
+as on the other platforms (two exceptions: while a text field has the keys, an equivalent that isn't a text-editing chord runs as a menu click, and ⌘C, ⌘X and ⌘V arrive as egui Copy, Cut and Paste events). The equivalents the layout itself gives a shortcut to (Settings' ⌘, when the app has none, Hide and Minimize) are always menu clicks. `ui.key` reaches the same handler as a key press; `ui.key` does not open or click the
+menu bar; use `ui.menu.invoke` for a menu-command test.
 
 **Only requests are read.** Every line must be a JSON object with a string `method` (`id` and `params`
 are optional; blank lines are skipped). Anything else gets one error reply
