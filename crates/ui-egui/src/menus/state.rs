@@ -201,11 +201,8 @@ pub fn checked(app: &DesignApp, id: &str, params: &Value) -> Option<bool> {
             let vertical = params.get("vertical").and_then(Value::as_bool)?;
             // No story selected: a check row all the same, so the native menu bar builds it as one.
             let Some(st) = app.session.active() else { return Some(false) };
-            let sid = st
-                .selection
-                .text
-                .map(|t| t.story)
-                .or_else(|| st.selection.items.iter().find_map(|i| st.doc.item(*i)?.text_frame().map(|t| t.story)));
+            let sid =
+                st.selection.text.map(|t| t.story).or_else(|| st.selection.items.iter().find_map(|i| st.doc.item(*i)?.text_frame().map(|t| t.story)));
             sid.and_then(|sid| st.doc.story(sid)).is_some_and(|story| story.vertical == vertical)
         }
         // The rows that set a direction show the one the selection has.
