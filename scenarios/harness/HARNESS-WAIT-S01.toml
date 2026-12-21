@@ -1,0 +1,20 @@
+# Harness self-check: wait_until repeats its query each frame until the expectation holds. The
+# tooltip shows 0.5 s (30 frames) after the pointer comes to rest, so the first tries fail.
+id = "HARNESS-WAIT-S01"
+title = "wait_until waits for a tooltip to appear"
+observed_by = ["ui"]
+
+[[step]]
+cmd = "file.new"
+[[step]]
+request = { method = "ui.move", params = { x = 1, y = 1 } }
+[[step]]
+expect = { query = "cursor", path = "/tooltip", exists = false }
+[[step]]
+expect = { query = "a11y", find = { role = "Button", name = "Type Tool" }, path = "/bounds", exists = true, save = "node" }
+[[step]]
+request = { method = "ui.move", params = { x = "$node/bounds/0", y = "$node/bounds/1" } }
+[[step]]
+expect = { query = "cursor", path = "/tooltip", exists = false }
+[[step]]
+wait_until = { query = "cursor", path = "/tooltip", contains = "Type Tool", frames = 120 }

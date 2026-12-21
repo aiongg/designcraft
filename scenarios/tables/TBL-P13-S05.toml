@@ -1,0 +1,139 @@
+id = "TBL-P13-S05"
+title = "Rows and Columns add and remove tracks at the end, clamp at 1, ignore text and refuse past the cell limit"
+features = ["TBL-147"]
+observed_by = ["document", "ui"]
+setup = "p13-two"
+
+[[step]]
+cmd = "table.setCell"
+params = { story = "$t/story", table = "$t/table", row = 2, col = 3, text = "end" }
+[[step]]
+cmd = "table.select"
+params = { story = "$t/story", table = "$t/table", row = 1, col = 1 }
+[[step]]
+snapshot = { name = "history0", query = "document.history" }
+# Rows 5: two rows after the last one, one undo step.
+[[step]]
+click_label = { name = "Rows" }
+[[step]]
+key = "Cmd+A"
+[[step]]
+text = "5"
+[[step]]
+key = "Enter"
+[[step]]
+expect = { query = "table.get", params = { story = "$t/story", table = "$t/table", cells = false }, path = "/rows", length = 5 }
+[[step]]
+expect = { query = "table.get", params = { story = "$t/story", table = "$t/table" }, path = "/cells", contains = { row = 2, col = 3, text = "end" } }
+note = "the added rows come after the last row; the old last row keeps its text"
+[[step]]
+screenshot = "Rows 5 typed in the bar: the table has five rows"
+[[step]]
+cmd = "edit.undo"
+[[step]]
+expect = { query = "table.get", params = { story = "$t/story", table = "$t/table", cells = false }, path = "/rows", length = 3 }
+note = "one Undo removes both rows"
+[[step]]
+screenshot = "After one Undo: Rows is back to 3"
+[[step]]
+expect = { query = "document.history", path = "/undo", same = "history0" }
+# Rows 2: the last row goes with its text.
+[[step]]
+click_label = { name = "Rows" }
+[[step]]
+key = "Cmd+A"
+[[step]]
+text = "2"
+[[step]]
+key = "Enter"
+[[step]]
+expect = { query = "table.get", params = { story = "$t/story", table = "$t/table", cells = false }, path = "/rows", length = 2 }
+[[step]]
+expect = { query = "table.get", params = { story = "$t/story", table = "$t/table" }, path = "/cells", not_contains = { text = "end" } }
+[[step]]
+cmd = "edit.undo"
+[[step]]
+expect = { query = "table.get", params = { story = "$t/story", table = "$t/table" }, path = "/cells", contains = { row = 2, col = 3, text = "end" } }
+note = "one Undo restores the row and its text"
+# Columns 1.
+[[step]]
+click_label = { name = "Columns" }
+[[step]]
+key = "Cmd+A"
+[[step]]
+text = "1"
+[[step]]
+key = "Enter"
+[[step]]
+expect = { query = "table.get", params = { story = "$t/story", table = "$t/table", cells = false }, path = "/columns", length = 1 }
+# 0 is clamped to 1 in Rows; text is not a number.
+[[step]]
+click_label = { name = "Rows" }
+[[step]]
+key = "Cmd+A"
+[[step]]
+text = "0"
+[[step]]
+key = "Enter"
+[[step]]
+expect = { query = "table.get", params = { story = "$t/story", table = "$t/table", cells = false }, path = "/rows", length = 1 }
+note = "0 is clamped to 1: one row is left"
+[[step]]
+expect = { query = "a11y", find = { name = "Rows" }, path = "/value", contains = "1" }
+# The limits, on the second table.
+[[step]]
+cmd = "table.select"
+params = { story = "$t2/story", table = "$t2/table", row = 1, col = 1 }
+[[step]]
+click_label = { name = "Columns" }
+[[step]]
+key = "Cmd+A"
+[[step]]
+text = "1000"
+[[step]]
+key = "Enter"
+[[step]]
+expect = { query = "table.get", params = { story = "$t2/story", table = "$t2/table", cells = false }, path = "/columns", length = 1000 }
+[[step]]
+snapshot = { name = "history2", query = "document.history" }
+[[step]]
+click_label = { name = "Rows" }
+[[step]]
+key = "Cmd+A"
+[[step]]
+text = "300"
+[[step]]
+key = "Enter"
+[[step]]
+expect = { query = "table.get", params = { story = "$t2/story", table = "$t2/table", cells = false }, path = "/rows", length = 3 }
+note = "refused: 300 rows x 1000 columns is past 250000 cells"
+[[step]]
+expect = { query = "a11y", find = { name_contains = "a table holds at most 250000 cells" }, exists = true }
+note = "the status line"
+[[step]]
+expect = { query = "a11y", find = { name = "Rows" }, path = "/value", contains = "3" }
+[[step]]
+expect = { query = "document.history", path = "/undo", same = "history2" }
+note = "the refused edit leaves no undo step"
+[[step]]
+cmd = "edit.undo"
+[[step]]
+expect = { query = "table.get", params = { story = "$t2/story", table = "$t2/table", cells = false }, path = "/columns", length = 4 }
+note = "the one Undo reverts Columns 1000"
+# Text in a count field, last: the field is still the focus afterwards.
+[[step]]
+snapshot = { name = "history3", query = "document.history" }
+[[step]]
+click_label = { name = "Rows" }
+[[step]]
+key = "Cmd+A"
+[[step]]
+text = "x"
+[[step]]
+key = "Enter"
+[[step]]
+expect = { query = "document.history", path = "/undo", same = "history3" }
+note = "x runs no command"
+[[step]]
+expect = { query = "a11y", find = { name = "Rows" }, path = "/value", contains = "3" }
+note = "the field shows the real count"

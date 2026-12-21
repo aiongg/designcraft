@@ -1,0 +1,90 @@
+# Harness self-check: file actions (`fs`) stay inside $out, and the `file` reader sees what they did.
+id = "HARNESS-FS-S01"
+title = "fs actions write, copy, move, link and remove files under $out, and refuse paths outside it"
+observed_by = ["document"]
+
+[[step]]
+fs = "write"
+params = { path = "$out/fs/a.txt", text = "hello file" }
+save = "a"
+[[step]]
+expect = { query = "file", params = { path = "$a/path" }, path = "/text", contains = "hello" }
+[[step]]
+snapshot = { name = "a1", query = "file", params = { path = "$out/fs/a.txt" } }
+[[step]]
+fs = "copy"
+params = { from = "$out/fs/a.txt", to = "$out/fs/b.txt" }
+[[step]]
+expect = { query = "file", params = { path = "$out/fs/b.txt" }, path = "/sha256", same = "a1" }
+[[step]]
+fs = "write"
+params = { path = "$out/fs/a.txt", text = "hello file, longer" }
+[[step]]
+expect = { query = "file", params = { path = "$out/fs/a.txt" }, path = "/sha256", changed = "a1" }
+[[step]]
+expect = { query = "file", params = { path = "$out/fs/a.txt" }, path = "/size", greater = "a1" }
+# Base64 bytes: the two bytes 0xFF 0x00.
+[[step]]
+fs = "write"
+params = { path = "$out/fs/bin/two.bin", base64 = "/wA=" }
+[[step]]
+expect = { query = "file", params = { path = "$out/fs/bin/two.bin" }, path = "/size", equals = 2 }
+[[step]]
+expect = { query = "file", params = { path = "$out/fs/bin/two.bin" }, path = "/text", exists = false }
+[[step]]
+fs = "move"
+params = { from = "$out/fs/b.txt", to = "$out/fs/moved/b.txt" }
+[[step]]
+expect = { query = "file", params = { path = "$out/fs/b.txt" }, path = "/exists", equals = false }
+[[step]]
+expect = { query = "file", params = { path = "$out/fs/moved" }, path = "/entries", equals = ["b.txt"] }
+[[step]]
+fs = "mkdir"
+params = { path = "$out/fs/empty/deeper" }
+[[step]]
+expect = { query = "file", params = { path = "$out/fs/empty/deeper" }, path = "/kind", equals = "dir" }
+[[step]]
+fs = "symlink"
+params = { path = "$out/fs/link.txt", to = "a.txt" }
+[[step]]
+expect = { query = "file", params = { path = "$out/fs/link.txt" }, contains = { kind = "symlink", target = "a.txt", dangling = false } }
+[[step]]
+fs = "mkfifo"
+params = { path = "$out/fs/pipe" }
+[[step]]
+expect = { query = "file", params = { path = "$out/fs/pipe" }, path = "/kind", equals = "fifo" }
+[[step]]
+fs = "chmod"
+params = { path = "$out/fs/moved/b.txt", mode = "400" }
+[[step]]
+expect = { query = "file", params = { path = "$out/fs/moved/b.txt" }, path = "/mode", equals = "400" }
+# Removing the link leaves its target.
+[[step]]
+fs = "remove"
+params = { path = "$out/fs/link.txt" }
+[[step]]
+expect = { query = "file", params = { path = "$out/fs/a.txt" }, path = "/exists", equals = true }
+[[step]]
+fs = "remove"
+params = { path = "$out/fs/moved" }
+[[step]]
+expect = { query = "file", params = { path = "$out/fs/moved" }, path = "/exists", equals = false }
+# Outside $out: refused, by absolute path, by `..`, through a link target, and the folder itself.
+[[step]]
+fs = "write"
+params = { path = "/tmp/scenario-fs-outside.txt", text = "no" }
+expect_error = "outside the output folder"
+[[step]]
+fs = "write"
+params = { path = "$out/fs/../../escape.txt", text = "no" }
+expect_error = "outside the output folder"
+[[step]]
+fs = "symlink"
+params = { path = "$out/fs/out-link", to = "/etc" }
+expect_error = "leads outside the output folder"
+[[step]]
+fs = "remove"
+params = { path = "$out" }
+expect_error = "itself can't be removed"
+[[step]]
+expect = { query = "file", params = { path = "/etc/hostname" }, error = "outside the output folder" }

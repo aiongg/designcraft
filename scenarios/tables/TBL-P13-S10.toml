@@ -1,0 +1,123 @@
+id = "TBL-P13-S10"
+title = "The bar's edge proxy chooses the edges; weight, type and colour change only those edges; the Stroke panel's proxy shows the same lines"
+features = ["TBL-147"]
+observed_by = ["document", "ui"]
+setup = "p13-table"
+
+
+[[step]]
+cmd = "table.setCell"
+params = { story = "$t/story", table = "$t/table", rows = [0, 0], cols = [0, 1], stroke = { weight = 1, color = "[Black]", edges = ["top", "bottom", "left", "right", "innerHorizontal", "innerVertical"] } }
+note = "the first row starts with a 1 pt stroke on every edge"
+[[step]]
+cmd = "table.select"
+params = { story = "$t/story", table = "$t/table", rows = [0, 0], cols = [0, 1] }
+[[step]]
+expect = { query = "a11y", find = { role = "CheckBox", name = "Top" }, path = "/checked", equals = true }
+note = "all six lines are chosen at first (the shared default)"
+[[step]]
+screenshot = "First row selected: the bar's edge proxy with every line chosen"
+[[step]]
+click = [913, 58]
+count = 3
+note = "triple click on the proxy's top line: every line was chosen, so none is"
+[[step]]
+click_label = { role = "CheckBox", name = "Top", fx = 0.2 }
+note = "then the top line alone"
+[[step]]
+expect = { query = "a11y", find = { role = "CheckBox", name = "Top" }, path = "/checked", equals = true }
+[[step]]
+expect = { query = "a11y", find = { role = "CheckBox", name = "Bottom" }, path = "/checked", equals = false }
+[[step]]
+expect = { query = "a11y", find = { role = "CheckBox", name = "Left" }, path = "/checked", equals = false }
+[[step]]
+expect = { query = "a11y", find = { role = "CheckBox", name = "Right" }, path = "/checked", equals = false }
+[[step]]
+expect = { query = "a11y", find = { role = "CheckBox", name = "Inner Horizontal" }, path = "/checked", equals = false }
+[[step]]
+expect = { query = "a11y", find = { role = "CheckBox", name = "Inner Vertical" }, path = "/checked", equals = false }
+note = "only the top line is chosen"
+[[step]]
+click_label = { name = "Weight" }
+[[step]]
+key = "Cmd+A"
+[[step]]
+text = "3"
+[[step]]
+key = "Enter"
+[[step]]
+expect = { query = "table.getCellStroke", params = { story = "$t/story", table = "$t/table", rows = [0, 0], cols = [0, 0], edges = ["top"] }, path = "/weight", equals = 3 }
+[[step]]
+expect = { query = "table.getCellStroke", params = { story = "$t/story", table = "$t/table", rows = [0, 0], cols = [1, 1], edges = ["top"] }, path = "/weight", equals = 3 }
+note = "the top edges of both cells"
+[[step]]
+expect = { query = "table.getCellStroke", params = { story = "$t/story", table = "$t/table", rows = [0, 0], cols = [0, 0], edges = ["bottom"] }, path = "/weight", equals = 1 }
+note = "the bottom edge is unchanged"
+[[step]]
+screenshot = "Top edge only chosen, Weight 3: the top line is heavier, the others unchanged"
+[[step]]
+click_label = { role = "ComboBox", name = "Stroke" }
+[[step]]
+click_label = "[Black]"
+[[step]]
+click_label = { role = "ComboBox", name = "Type" }
+[[step]]
+click_label = "Dashed"
+[[step]]
+expect = { query = "table.getCellStroke", params = { story = "$t/story", table = "$t/table", rows = [0, 0], cols = [0, 0], edges = ["top"] }, path = "/type/kind", equals = "dashed" }
+[[step]]
+expect = { query = "table.getCellStroke", params = { story = "$t/story", table = "$t/table", rows = [0, 0], cols = [0, 0], edges = ["top"] }, path = "/color", equals = "[Black]" }
+[[step]]
+expect = { query = "table.getCellStroke", params = { story = "$t/story", table = "$t/table", rows = [0, 0], cols = [0, 0], edges = ["bottom"] }, path = "/type/kind", not_equals = "dashed" }
+note = "the bottom edge is still solid"
+[[step]]
+expect = { query = "table.getCellStroke", params = { story = "$t/story", table = "$t/table", rows = [0, 0], cols = [0, 0], edges = ["top"] }, path = "/weight", equals = 3 }
+note = "the type and colour commits left the weight as it was"
+# One undo step per commit.
+[[step]]
+cmd = "edit.undo"
+[[step]]
+expect = { query = "table.getCellStroke", params = { story = "$t/story", table = "$t/table", rows = [0, 0], cols = [0, 0], edges = ["top"] }, path = "/type/kind", not_equals = "dashed" }
+[[step]]
+expect = { query = "table.getCellStroke", params = { story = "$t/story", table = "$t/table", rows = [0, 0], cols = [0, 0], edges = ["top"] }, path = "/weight", equals = 3 }
+note = "one Undo took back the type only"
+# Top and bottom: weight reads blank where they differ.
+[[step]]
+click_label = { role = "CheckBox", name = "Bottom" }
+[[step]]
+expect = { query = "a11y", find = { name = "Weight" }, path = "/value", equals = "" }
+note = "top is 3 pt, bottom 1 pt"
+[[step]]
+click = [907, 58]
+count = 3
+note = "triple click: all lines, or none when all were chosen"
+[[step]]
+expect = { query = "a11y", find = { role = "CheckBox", name = "Inner Vertical" }, path = "/checked", equals = true }
+[[step]]
+screenshot = "Triple click on the proxy: every line chosen"
+[[step]]
+request = { method = "ui.set", params = { panel = "stroke" } }
+[[step]]
+expect = { query = "a11y", path = "", order = [{ role = "CheckBox", name = "Inner Vertical", checked = true }, { role = "CheckBox", name = "Inner Vertical", checked = true }] }
+note = "two proxies (the bar's and the Stroke panel's) show the line chosen: they share the edge choice"
+[[step]]
+screenshot = "The bar and the Stroke panel: both proxies show the same lines"
+[[step]]
+request = { method = "ui.set", params = { closePanel = "stroke" } }
+[[step]]
+click = [919, 58]
+count = 3
+[[step]]
+expect = { query = "a11y", find = { role = "CheckBox", name = "Inner Vertical" }, path = "/checked", equals = false }
+note = "all were chosen: the triple click chooses none"
+[[step]]
+expect = { query = "a11y", find = { name = "Weight" }, path = "/enabled", equals = false }
+[[step]]
+expect = { query = "a11y", find = { role = "ComboBox", name = "Type" }, path = "/enabled", equals = false }
+[[step]]
+expect = { query = "a11y", find = { role = "ComboBox", name = "Stroke" }, path = "/enabled", equals = false }
+[[step]]
+expect = { query = "a11y", find = { role = "ComboBox", name = "Fill" }, path = "/enabled", equals = true }
+note = "with no line chosen the stroke controls are disabled and Fill is not"
+[[step]]
+screenshot = "No line chosen: Weight, Type and Stroke disabled, Fill enabled"
