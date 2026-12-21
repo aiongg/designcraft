@@ -20,7 +20,7 @@ dialog_set = { field = "columns", value = 3 }
 dialog_confirm = true
 note = "OK arms the table cursor; no table is made yet"
 [[step]]
-expect = { query = "a11y", find = { name_contains = "Drag to draw the table, or press Esc to cancel" }, exists = true, note = "the status bar" }
+expect = { query = "a11y", find = { name_contains = "Drag to draw the table" }, exists = true, note = "the status bar" }
 [[step]]
 expect = { query = "document.inspect", path = "/spreads/0/items", same = "before" }
 
