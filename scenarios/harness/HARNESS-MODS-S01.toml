@@ -1,0 +1,30 @@
+# Harness self-check: a step's `mods` list holds those keys for its click (Shift adds to the selection).
+id = "HARNESS-MODS-S01"
+title = "mods = [\"shift\"] on a click adds a second frame to the selection"
+observed_by = ["document"]
+
+[[step]]
+cmd = "file.new"
+[[step]]
+cmd = "frame.create"
+params = { rect = [72, 72, 172, 172] }
+save = "a"
+[[step]]
+cmd = "frame.create"
+params = { rect = [272, 72, 372, 172] }
+save = "b"
+[[step]]
+tool = "selection"
+[[step]]
+click_in = { rect = [72, 72, 172, 172] }
+[[step]]
+click_in = { rect = [272, 72, 372, 172] }
+mods = ["shift"]
+[[step]]
+expect = { query = "selection", path = "/items", length = 2 }
+[[step]]
+hover_label = { role = "Button", name = "Type Tool" }
+mods = ["alt"]
+[[step]]
+focus_label = { role = "Button", name = "Type Tool" }
+mods = ["cmd"]
