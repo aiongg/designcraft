@@ -1,0 +1,99 @@
+id = "FND-STYLE-S09"
+title = "Duplicate Group and Copy To Group copy styles unlinked from the originals, repoint based-on and next style at the copies, and give no shortcuts"
+features = ["STY-015", "STY-033"]
+observed_by = ["document", "ui", "a11y"]
+setup = "sty-groups"
+# sty-groups: group G with a and b (b based on a, a's next style b) and G/S with c; group Other (used here as the second group "Dest" is made below).
+
+[[step]]
+cmd = "style.group.create"
+params = { kind = "paragraph", name = "Dest" }
+# Duplicate Group.
+[[step]]
+cmd = "style.duplicate"
+params = { kind = "paragraph", group = "G" }
+save = "dup"
+[[step]]
+expect = { saved = "dup", path = "/group", equals = "G copy" }
+[[step]]
+expect = { query = "style.list", path = "/groups/paragraph", contains = "G copy" }
+[[step]]
+expect = { query = "style.list", path = "/paragraph", contains = "G copy/a" }
+[[step]]
+expect = { query = "style.list", path = "/paragraph", contains = "G copy/b" }
+[[step]]
+expect = { query = "style.list", path = "/paragraph", contains = "G copy/S/c" }
+# The originals are untouched and still used.
+[[step]]
+expect = { query = "find.find", params = { find = "Alpha", scope = "document", findFormat = { paraStyle = "G/a" } }, length = 1 }
+# Copy To Group: a group into Dest.
+[[step]]
+cmd = "style.copyToGroup"
+params = { kind = "paragraph", groups = ["G"], group = "Dest" }
+[[step]]
+expect = { query = "style.list", path = "/paragraph", contains = "Dest/G/a" }
+[[step]]
+expect = { query = "style.list", path = "/paragraph", contains = "Dest/G/b" }
+[[step]]
+expect = { query = "style.list", path = "/paragraph", contains = "Dest/G/S/c" }
+# Inside the copies, based-on and next style point at the copies: editing the copied "a" changes the copied "b"'s resolved size, not the original b's.
+[[step]]
+cmd = "style.paragraph.edit"
+params = { name = "Dest/G/a", chars = { size = 50 } }
+[[step]]
+cmd = "text.select"
+params = { story = "$frame/story", anchor = 6, focus = 10 }
+[[step]]
+cmd = "style.paragraph.apply"
+params = { name = "Dest/G/b" }
+[[step]]
+expect = { query = "find.find", params = { find = "Beta", scope = "document", findFormat = { chars = { size = 50 } } }, length = 1 }
+note = "verify: Dest/G/b is based on Dest/G/a (the copy), so it resolves 50 after the edit; if it pointed at the original G/a it would still resolve 20."
+[[step]]
+menu = "Edit › Undo"
+[[step]]
+menu = "Edit › Undo"
+# Copy To Group on one style, twice into Dest: a "2" suffix on the second.
+[[step]]
+cmd = "style.copyToGroup"
+params = { kind = "paragraph", names = ["G/a"], group = "Dest" }
+save = "first"
+[[step]]
+cmd = "style.copyToGroup"
+params = { kind = "paragraph", names = ["G/a"], group = "Dest" }
+save = "second"
+[[step]]
+expect = { saved = "second", path = "/copied/G~1a", contains = " 2" }
+note = "verify: `copied` maps old name to new; the key contains a '/' (JSON pointer escape ~1). If the pointer fails, read /copied with `contains = \"2\"` instead."
+# No shortcuts on any copy.
+[[step]]
+expect = { query = "style.list", path = "/shortcuts/paragraph", length = 0 }
+# One command is one undo step.
+[[step]]
+menu = "Edit › Undo"
+[[step]]
+expect = { query = "style.list", path = "/paragraph", not_contains = "Dest/a 2" }
+# The Copy To Group dialog lists [Root] and every group, parents before their subgroups.
+# verify: the dialog id (copyToGroup) and that its list rows are named by the group's leaf; the indent is drawn, not named.
+[[step]]
+request = { method = "ui.set", params = { panel = "paragraphStyles" } }
+[[step]]
+dialog_open = { id = "copyToGroup", fields = { kind = "paragraph", names = ["keep"], groups = [], group = "" } }
+note = "opened as the panel menu's Copy To Group… item opens it: by this point the panel lists so many rows that its footer, with the menu button, is clipped to a zero-size node and click_label cannot reach it (FND-STYLE-S21 clicks the menu with a short list)"
+[[step]]
+expect = { query = "ui.inspect", path = "/dialog/id", equals = "copyToGroup" }
+[[step]]
+expect = { query = "a11y", order = [{ name = "[Root]" }, { name = "\u2003Dest" }, { name = "\u2003\u2003G" }, { name = "\u2003\u2003\u2003S" }, { name = "\u2003G" }, { name = "\u2003\u2003S" }, { name = "\u2003G copy" }, { name = "\u2003\u2003S" }, { name = "\u2003Other" }] }
+note = "tree order, siblings by name: Dest (holding G and its S, from Copy To Group above), G with S, G copy with S, Other. the dialog's rows are ListItems named with one em space per depth level"
+# The indent is drawn as those em spaces, so the order check above covers it. OK runs the command on the picked row.
+[[step]]
+click_label = { name = " Other" }
+[[step]]
+click_label = { role = "Button", name = "OK" }
+[[step]]
+expect = { query = "ui.inspect", path = "/dialog", exists = false }
+[[step]]
+expect = { query = "style.list", path = "/paragraph", contains = "Other/keep" }
+[[step]]
+expect = { query = "style.list", path = "/paragraph", contains = "keep" }
+note = "a copy: the original stays at the root"

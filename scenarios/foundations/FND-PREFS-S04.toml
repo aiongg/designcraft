@@ -1,0 +1,68 @@
+id = "FND-PREFS-S04"
+title = "Interface preferences go through window.preferences; out-of-range sizes clamp, wrong types and unknown keys fail"
+features = ["WSP-134"]
+observed_by = ["ui", "document"]
+setup = "prefs-doc"
+# PR 2 (#4634). A non-finite size cannot be written in JSON: TOML inf is sent (verify it becomes null), and a literal "$null" is sent beside it (the same refusal, the value is not a finite number).
+
+# A known starting state.
+[[step]]
+cmd = "window.preferences"
+params = { dynamicSpelling = true, storyEditorSize = 12, autoCollapseIconicPanels = false }
+[[step]]
+cmd = "app.preferences"
+[[step]]
+dialog_set = { field = "dynamicSpelling", value = false }
+[[step]]
+dialog_set = { field = "storyEditorSize", value = 36 }
+[[step]]
+dialog_set = { field = "autoCollapseIconicPanels", value = true }
+[[step]]
+dialog_confirm = true
+# {} reads all three and they took effect.
+[[step]]
+expect = { query = "window.preferences", params = {}, path = "/dynamicSpelling", equals = false }
+[[step]]
+expect = { query = "window.preferences", params = {}, path = "/storyEditorSize", equals = 36 }
+[[step]]
+expect = { query = "window.preferences", params = {}, path = "/autoCollapseIconicPanels", equals = true }
+# A size of 100 clamps to the top of the range.
+[[step]]
+cmd = "window.preferences"
+params = { storyEditorSize = 20 }
+[[step]]
+cmd = "window.preferences"
+params = { storyEditorSize = 100 }
+save = "big"
+[[step]]
+expect = { saved = "big", path = "/storyEditorSize", equals = 36 }
+# A wrong type or non-finite size fails and changes nothing.
+[[step]]
+snapshot = { name = "ui0", query = "window.preferences", params = {} }
+[[step]]
+cmd = "window.preferences"
+params = { storyEditorSize = "big" }
+expect_error = "window.preferences: storyEditorSize"
+[[step]]
+cmd = "window.preferences"
+params = { storyEditorSize = 0.5, dynamicSpelling = "yes" }
+expect_error = "window.preferences: dynamicSpelling"
+note = "a refused call with a good size first: verify that nothing was applied (the size loop validates all keys before applying)"
+[[step]]
+cmd = "window.preferences"
+params = { storyEditorSize = inf }
+expect_error = "storyEditorSize"
+note = "verify: TOML inf becomes null in the JSON request, which the command refuses as not finite; if the harness rejects it earlier, the PR's unit test covers the non-finite case"
+[[step]]
+cmd = "window.preferences"
+params = { storyEditorSize = "$null" }
+expect_error = "storyEditorSize"
+note = "a literal null where the size goes: the same refusal"
+[[step]]
+expect = { query = "window.preferences", params = {}, same = "ui0" }
+[[step]]
+cmd = "window.preferences"
+params = { bogus = 1 }
+expect_error = "unknown preference bogus"
+[[step]]
+expect = { query = "window.preferences", params = {}, same = "ui0" }

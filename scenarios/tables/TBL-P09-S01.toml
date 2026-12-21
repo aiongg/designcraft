@@ -7,16 +7,16 @@ setup = "p09-tables"
 [[step]]
 menu = "Window › Styles › Cell Styles"
 [[step]]
-expect = { query = "a11y", find = { role = "Button", name = "[None]" }, exists = true }
+expect = { query = "a11y", find = { role = "TreeItem", name = "[None]" }, exists = true }
 [[step]]
-expect = { query = "a11y", find = { role = "Button", name = "Shaded" }, exists = true }
+expect = { query = "a11y", find = { role = "TreeItem", name = "Shaded" }, exists = true }
 note = "rows are Buttons named by the style (table_styles.rs style_row); the Table panel's combos are not Buttons of those names"
 [[step]]
 menu = "Window › Styles › Table Styles"
 [[step]]
-expect = { query = "a11y", find = { role = "Button", name = "[Basic Table]" }, exists = true }
+expect = { query = "a11y", find = { role = "TreeItem", name = "[Basic Table]" }, exists = true }
 [[step]]
-expect = { query = "a11y", find = { role = "Button", name = "Grid" }, exists = true }
+expect = { query = "a11y", find = { role = "TreeItem", name = "Grid" }, exists = true }
 # Advanced workspace: both panels join the Table panel in one iconic group.
 [[step]]
 request = { method = "ui.menu.invoke", params = { command = "window.workspace", params = { name = "Advanced" } } }

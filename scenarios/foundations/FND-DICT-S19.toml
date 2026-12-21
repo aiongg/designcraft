@@ -1,0 +1,20 @@
+# needs: #4680 (user dictionaries, install and remove; not in the rollup: the commands don't exist at 9df77edf3)
+id = "FND-DICT-S19"
+title = "No settings folder and headless reach"
+features = []
+observed_by = ["ui", "document"]
+setup = "dc-doc"
+not_scriptable = "needs a host started with DESIGNCRAFT_NO_PREFS (or the web build) and an MCP session with automation roots; the runner hosts one app with one environment (proposed: a host option `env = { DESIGNCRAFT_NO_PREFS = 1 }` and `roots`)"
+
+[[step]]
+cmd = "dictionary.list"
+save = "l"
+
+[[step]]
+expect = { saved = "l", path = "/available", equals = false }
+
+[[step]]
+cmd = "dictionary.new"
+params = { language = "fr", path = "$out/dicts/x.txt" }
+expect_error = "User dictionaries need a settings folder; words can still be added to the document."
+

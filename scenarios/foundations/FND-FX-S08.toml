@@ -1,0 +1,30 @@
+id = "FND-FX-S08"
+title = "A level no target has is refused, with the document unchanged and no undo step"
+features = ["COL-154"]
+observed_by = ["document"]
+setup = "fx-all"
+
+[[step]]
+snapshot = { name = "h", query = "document.history" }
+[[step]]
+snapshot = { name = "r0", query = "object.levels", params = { ids = ["$r/id"] } }
+[[step]]
+cmd = "object.opacity"
+params = { level = "text", opacity = 0.5, ids = ["$r/id"] }
+expect_error = "the selection has no Text level"
+[[step]]
+cmd = "object.opacity"
+params = { level = "graphic", opacity = 0.5, ids = ["$r/id"] }
+expect_error = "the selection has no Graphic level"
+[[step]]
+cmd = "object.opacity"
+params = { level = "bogus", opacity = 0.5, ids = ["$r/id"] }
+expect_error = "unknown level `bogus`"
+[[step]]
+cmd = "object.opacity"
+params = { level = "fill", ids = ["$grp/id"] }
+expect_error = "the selection has no Fill level"
+[[step]]
+expect = { query = "object.levels", params = { ids = ["$r/id"] }, same = "r0" }
+[[step]]
+expect = { query = "document.history", same = "h" }

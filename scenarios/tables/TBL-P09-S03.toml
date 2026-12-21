@@ -13,7 +13,7 @@ request = { method = "ui.set", params = { panel = "tableStyles" } }
 [[step]]
 expect = { query = "style.list", path = "/defaultTable", not_equals = "Grid" }
 [[step]]
-click_label = { role = "Button", name = "Grid" }
+click_label = { role = "TreeItem", name = "Grid" }
 count = 2
 [[step]]
 expect = { query = "style.list", path = "/defaultTable", equals = "Grid" }
@@ -24,9 +24,9 @@ expect = { query = "ui.inspect", path = "/dialog/fields/name", equals = "Grid" }
 [[step]]
 dialog_cancel = true
 [[step]]
-expect = { query = "a11y", find = { role = "Button", name = "Grid" }, path = "/description", contains = "Default style for new tables" }
+expect = { query = "a11y", find = { role = "TreeItem", name = "Grid" }, path = "/description", contains = "Default style for new tables" }
 [[step]]
-expect = { query = "a11y", find = { role = "Button", name = "Ledger" }, path = "/description", not_contains = "Default style for new tables" }
+expect = { query = "a11y", find = { role = "TreeItem", name = "Ledger" }, path = "/description", not_contains = "Default style for new tables" }
 note = "a11y reads the panel after the dialog closes: the panel is hidden behind the open dialog"
 [[step]]
 expect = { query = "style.list", path = "/defaultTable", equals = "Grid" }

@@ -1,0 +1,53 @@
+id = "FND-INK-S04"
+title = "Hiding the Black plate does not change which areas exceed the ink limit"
+features = ["PRE-005"]
+observed_by = ["render", "ui"]
+setup = "ink-preview"
+# The page images are looked at: ui.render does not draw the Separations Preview.
+# verify: window.panel takes the dock id `separations`; plate rows exist once the sheet is separated (give the frames time before the first a11y read).
+# The highlight's pixels are looked at; the engine side (the limit counts every ink, shown or not) is read from ink.separations.
+
+[[step]]
+cmd = "view.separations"
+params = { inkLimit = 280 }
+save = "lim"
+
+[[step]]
+expect = { saved = "lim", path = "/inkLimit", equals = 280 }
+
+[[step]]
+cmd = "ink.separations"
+params = { dpi = 36, inkLimit = 280 }
+save = "all"
+
+[[step]]
+expect = { saved = "all", path = "/overLimit/regions/0/x", exists = true }
+
+[[step]]
+screenshot = "ink limit 280%, every plate shown"
+
+[[step]]
+cmd = "view.separations"
+params = { toggle = "Black" }
+save = "t"
+
+[[step]]
+expect = { saved = "t", path = "/hidden", contains = "Black" }
+
+[[step]]
+expect = { saved = "t", path = "/inkLimit", equals = 280 }
+
+[[step]]
+cmd = "ink.separations"
+params = { dpi = 36, inkLimit = 280, show = ["Cyan", "Magenta", "Yellow", "Gold", "Navy"] }
+save = "nok"
+
+[[step]]
+expect = { saved = "nok", path = "/overLimit/regions/0/x", equals = "$all/overLimit/regions/0/x", note = "the same region with Black not shown; verify: equals takes a $ reference" }
+
+[[step]]
+screenshot = "ink limit 280%, Black hidden"
+
+# item: screenshot-enough
+[[step]]
+person = "Black hidden: the 400% square (bottom left) is still red (over the ink limit), as in the screenshot before. (The engine's region is scripted above.)"

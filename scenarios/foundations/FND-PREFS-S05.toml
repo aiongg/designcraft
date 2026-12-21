@@ -1,0 +1,104 @@
+id = "FND-PREFS-S05"
+title = "With no document open, Preferences sets what new documents start with, including from a preset; open documents and files keep their own"
+features = ["WSP-136"]
+observed_by = ["document", "ui"]
+# PR 2 (#4634). No setup: the app starts with no document.
+# Not covered: an IDML import keeps its own settings (no IDML fixture with known settings here; see the report).
+
+# A saved document made before the defaults change: it must keep its own settings when opened later.
+[[step]]
+cmd = "file.new"
+[[step]]
+cmd = "file.saveAs"
+params = { path = "$out/prefs-s05-own.designcraft" }
+save = "own"
+[[step]]
+cmd = "file.close"
+params = {}
+[[step]]
+snapshot = { name = "factory", query = "prefs.documentDefaults" }
+
+[[step]]
+cmd = "app.preferences"
+params = { section = "grids" }
+[[step]]
+dialog_set = { field = "grid.subdivisions", value = 5 }
+[[step]]
+dialog_set = { field = "bg.color", value = [10, 120, 200] }
+[[step]]
+click_label = { role = "ListItem", name = "Guides & Pasteboard" }
+[[step]]
+dialog_set = { field = "marginColor", value = [10, 200, 30] }
+[[step]]
+dialog_set = { field = "columnColor", value = [200, 10, 30] }
+[[step]]
+dialog_set = { field = "pasteboard.h", value = "100 pt" }
+[[step]]
+click_label = { role = "ListItem", name = "Advanced Type" }
+[[step]]
+dialog_set = { field = "adv.superscriptSize", value = 50 }
+[[step]]
+click_label = { role = "ListItem", name = "Appearance of Black" }
+[[step]]
+dialog_set = { field = "overprintBlack", value = false }
+[[step]]
+click_label = { role = "ListItem", name = "Composition" }
+[[step]]
+dialog_set = { field = "glyphFallback", value = true }
+[[step]]
+dialog_confirm = true
+note = "verify: the draft keys are bg.color, marginColor, columnColor, pasteboard.h, adv.superscriptSize, overprintBlack, glyphFallback as dialogs.rs preferences_defaults reads them; colours are [r, g, b]"
+
+# Nothing opened and no undo step: no document exists.
+[[step]]
+expect = { query = "document.inspect", error = "no document open", note = "with no document open document.inspect refuses" }
+[[step]]
+expect = { query = "prefs.documentDefaults", path = "/grid/subdivisions", equals = 5 }
+[[step]]
+expect = { query = "prefs.documentDefaults", path = "/marginColor", equals = [10, 200, 30] }
+[[step]]
+expect = { query = "prefs.documentDefaults", path = "/baselineGrid/color", equals = [10, 120, 200] }
+[[step]]
+expect = { query = "prefs.documentDefaults", path = "/overprintBlack", equals = false }
+[[step]]
+expect = { query = "prefs.documentDefaults", path = "/glyphFallback", equals = true }
+[[step]]
+expect = { query = "prefs.documentDefaults", path = "/advancedType/superscriptSize", equals = 50 }
+[[step]]
+expect = { query = "prefs.documentDefaults", path = "/pasteboard/0", equals = 100, note = "verify: pasteboard is [h, v] in points" }
+
+# The new document and one from a preset carry them; page geometry comes from the preset.
+[[step]]
+cmd = "file.new"
+[[step]]
+expect = { query = "document.preferences", path = "/grid/subdivisions", equals = 5 }
+[[step]]
+expect = { query = "document.preferences", path = "/marginColor", equals = [10, 200, 30] }
+[[step]]
+expect = { query = "document.preferences", path = "/overprintBlack", equals = false }
+[[step]]
+expect = { query = "document.preferences", path = "/glyphFallback", equals = true }
+[[step]]
+expect = { query = "document.preferences", path = "/grid/subdivisions", not_equals = 8 }
+[[step]]
+cmd = "file.new"
+params = { preset = "A4" }
+[[step]]
+expect = { query = "document.preferences", path = "/grid/subdivisions", equals = 5 }
+[[step]]
+expect = { query = "document.preferences", path = "/marginColor", equals = [10, 200, 30] }
+[[step]]
+expect = { query = "document.inspect", path = "/settings/pageWidth", less = 600, note = "the A4 preset is 595 pt wide, Letter 612" }
+
+# A sample document and a file made before keep their own settings.
+[[step]]
+cmd = "file.newSample"
+[[step]]
+expect = { query = "document.preferences", path = "/grid/subdivisions", not_equals = 5, note = "verify: the sample has its own grid; if it carries the factory 8 this still differs from 5" }
+[[step]]
+cmd = "file.open"
+params = { path = "$own/path" }
+[[step]]
+expect = { query = "document.preferences", path = "/grid/subdivisions", equals = 8 }
+[[step]]
+expect = { query = "document.preferences", path = "/marginColor", equals = [255, 56, 255] }

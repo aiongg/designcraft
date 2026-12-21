@@ -1,0 +1,54 @@
+id = "FND-INK-S10"
+title = "Print and density follow a swatch rename; deleting the swatch removes them in the same undo step"
+features = ["PRE-034"]
+observed_by = ["document"]
+setup = "ink-doc"
+# verify: swatch.options {name, to} is the rename.
+
+[[step]]
+cmd = "ink.options"
+params = { ink = "Gold", print = false, neutralDensity = 0.9 }
+
+[[step]]
+cmd = "swatch.options"
+params = { name = "Gold", to = "Brass" }
+
+[[step]]
+expect = { query = "ink.list", path = "/inks/4/name", equals = "Brass" }
+
+[[step]]
+expect = { query = "ink.list", path = "/inks/4/print", equals = false }
+
+[[step]]
+expect = { query = "ink.list", path = "/inks/4/neutralDensity", equals = 0.9 }
+
+[[step]]
+cmd = "edit.undo"
+
+[[step]]
+expect = { query = "ink.list", path = "/inks/4/name", equals = "Gold" }
+
+[[step]]
+expect = { query = "ink.list", path = "/inks/4/print", equals = false }
+
+[[step]]
+cmd = "swatch.delete"
+params = { name = "Gold" }
+
+[[step]]
+expect = { query = "ink.list", path = "/inks", length = 5, note = "no Gold row and no settings-only row left behind" }
+
+[[step]]
+cmd = "edit.undo"
+
+[[step]]
+expect = { query = "ink.list", path = "/inks", length = 6 }
+
+[[step]]
+expect = { query = "ink.list", path = "/inks/4/name", equals = "Gold" }
+
+[[step]]
+expect = { query = "ink.list", path = "/inks/4/print", equals = false }
+
+[[step]]
+expect = { query = "ink.list", path = "/inks/4/neutralDensity", equals = 0.9 }

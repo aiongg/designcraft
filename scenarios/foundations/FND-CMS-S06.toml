@@ -1,0 +1,31 @@
+id = "FND-CMS-S06"
+title = "Assign Profiles refusals change nothing"
+features = ["COL-223"]
+observed_by = ["document"]
+setup = "cms-two-rects"
+# The unresolved-tag half (a file tagged 'Ghost RGB', an embedded user profile, Package) is FND-CMS-S06b.
+
+[[step]]
+snapshot = { name = "tags", query = "color.documentProfiles" }
+[[step]]
+snapshot = { name = "history", query = "document.history" }
+[[step]]
+cmd = "color.assignProfiles"
+params = { rgb = "nope" }
+expect_error = "unknown RGB profile `nope`"
+[[step]]
+cmd = "color.assignProfiles"
+params = { cmyk = "Adobe RGB (1998) compatible" }
+expect_error = "`Adobe RGB (1998) compatible` is not a CMYK profile"
+[[step]]
+cmd = "color.assignProfiles"
+params = { solidIntent = "bad" }
+expect_error = "unknown intent `bad`"
+[[step]]
+cmd = "color.assignProfiles"
+params = { rgb = "DesignCraft Generic CMYK (SWOP-like)" }
+expect_error = "is not an RGB profile"
+[[step]]
+expect = { query = "color.documentProfiles", same = "tags" }
+[[step]]
+expect = { query = "document.history", same = "history" }

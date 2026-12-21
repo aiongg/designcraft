@@ -1,0 +1,78 @@
+id = "FND-BOOK-S09"
+title = "Replace a document: it takes the position and style-source role, the book is marked changed, the same file changes nothing"
+features = ["LNG-018"]
+observed_by = ["ui", "document"]
+setup = "book-docs"
+# PR #4635. The Replace Document file picker is not driven: book.replace is its answer. The book starts from a manifest
+# with a missing second document (as FND-BOOK-S08). Focus returning to the replaced row's name button is not checked
+# (it follows the picker's answer in the panel only).
+differs_live = "the real Replace Document picker, and focus returning to the replaced row"
+
+[[step]]
+fs = "write"
+params = { path = "$out/bk-missing.dcbook", text = '''{"documents": ["bk-a.designcraft", "bk-gone.designcraft", "bk-c.designcraft"], "styleSource": 0}''' }
+[[step]]
+request = { method = "ui.set", params = { panel = "book" } }
+[[step]]
+cmd = "book.open"
+params = { path = "$out/bk-missing.dcbook" }
+# The button is enabled only with exactly one selected row.
+[[step]]
+cmd = "book.select"
+params = { documents = [1] }
+[[step]]
+expect = { query = "a11y", find = { role = "Button", name = "Replace Document…" }, path = "/enabled", equals = true }
+[[step]]
+cmd = "book.select"
+params = { documents = [0, 1] }
+[[step]]
+expect = { query = "a11y", find = { role = "Button", name = "Replace Document…" }, path = "/enabled", equals = false }
+[[step]]
+cmd = "book.select"
+params = { documents = [1] }
+# Make the missing document the style source, then replace it.
+[[step]]
+cmd = "book.styleSource"
+params = { index = 1 }
+[[step]]
+cmd = "book.replace"
+params = { index = 1, path = "$out/bk-d.designcraft" }
+save = "r"
+[[step]]
+expect = { saved = "r", path = "/replaced", equals = true }
+[[step]]
+expect = { query = "book.list", path = "/documents/1/path", contains = "bk-d" }
+[[step]]
+expect = { query = "book.list", path = "/documents/1/status", equals = "available" }
+[[step]]
+expect = { query = "book.list", path = "/styleSource", equals = 1 }
+[[step]]
+expect = { query = "book.list", path = "/selection", equals = [1] }
+[[step]]
+expect = { query = "book.list", path = "/modified", equals = true }
+[[step]]
+expect = { query = "book.list", path = "/numberingNeedsUpdate", equals = true }
+[[step]]
+expect = { query = "a11y", find = { name = "bk-missing · Unsaved changes" }, exists = true }
+[[step]]
+expect = { query = "a11y", find = { role = "ListItem", name_contains = "bk-d:" }, path = "/name", contains = "Needs numbering update" }
+[[step]]
+screenshot = "d in b's place, unsaved marker"
+# The same file: nothing changes.
+[[step]]
+snapshot = { name = "before", query = "book.list" }
+[[step]]
+cmd = "book.replace"
+params = { index = 1, path = "$out/bk-d.designcraft" }
+save = "same"
+[[step]]
+expect = { saved = "same", path = "/replaced", equals = false }
+[[step]]
+expect = { query = "book.list", same = "before" }
+# A bad index fails and the book is unchanged.
+[[step]]
+cmd = "book.replace"
+params = { index = 9, path = "$out/bk-a.designcraft" }
+expect_error = "no document 9"
+[[step]]
+expect = { query = "book.list", same = "before" }

@@ -1,0 +1,51 @@
+id = "TBL-P08B-S10"
+title = "An inline frame in a hidden part of a nested table is not drawn there, not in PDF export, and can't be clicked"
+features = ["TBL-015", "TBL-095"]
+observed_by = ["document", "render", "export", "person"]
+setup = "p08a-nested"
+# needs: #4691 (ui.render probe, to count pixels over the neighbour cell) and #4690 (file.inspectPdf, to read the PDF's clip) to automate the drawing checks; until then the pictures are person steps.
+
+# Inner column 0 is 90 pt wide and column 1 wider, so a frame at the start of inner cell (0,1) begins 90 pt in and runs past the container cell's 130 pt of room.
+[[step]]
+cmd = "table.setColumnWidth"
+params = { story = "$i/story", table = "$i/table", cols = [1, 1], width = 200 }
+[[step]]
+cmd = "table.setColumnWidth"
+params = { story = "$i/story", table = "$i/table", cols = [0, 0], width = 90 }
+[[step]]
+cmd = "frame.create"
+params = { rect = [400, 40, 500, 120] }
+save = "rect"
+[[step]]
+cmd = "anchored.insert"
+params = { ids = ["$rect/id"], story = "$i/story", table = "$i/table", row = 0, col = 1, position = "inline" }
+[[step]]
+expect = { query = "anchored.list", params = { story = "$o/story" }, path = "/0/table", equals = "$i/table" }
+note = "verify: anchored.list reaches objects in nested tables from the host story (reading order, recursively); `table` is the inner table id."
+[[step]]
+expect = { query = "anchored.list", params = { story = "$o/story" }, path = "/0/col", equals = 1 }
+[[step]]
+cmd = "table.goToRow"
+params = { story = "$o/story", table = "$o/table", row = 1 }
+save = "row"
+note = "outer row 0 holds the inner table (goToRow rows are 1-based, as in TBL-P08A-S07)"
+[[step]]
+tool = "selection"
+# A click over the visible part of the frame selects it.
+[[step]]
+click_in = { rect = "$row/rowBounds", fx = 0.4, fy = 0.3 }
+note = "verify: fx 0.4 of the 300 pt outer table is x = 120 pt in: past the 10 pt inset and 90 pt of column 0, so inside the frame's visible left part. The row height depends on the 80 pt frame; fy 0.3 is inside it."
+[[step]]
+expect = { query = "selection", path = "/anchored", exists = true }
+# A click over its hidden part (over the neighbour cell) does not.
+[[step]]
+click_in = { rect = "$row/rowBounds", fx = 0.65, fy = 0.3 }
+note = "x = 195 pt in: beyond the container cell's right edge (150 pt), over the outer neighbour cell"
+[[step]]
+expect = { query = "selection", path = "/anchored", exists = false }
+[[step]]
+request = { method = "app.export", params = { path = "$out/p08b-s10.png", page = 0 } }
+[[step]]
+screenshot = "nested table with the frame clipped at the container cell's edge"
+[[step]]
+person = "The frame is drawn only inside the container cell: nothing of it shows over the neighbour cell, on the canvas or in the exported PNG and PDF."

@@ -1,0 +1,88 @@
+id = "FND-OUT-S01"
+title = "Output settings are stored with the document: a query changes nothing, a set returns them, they survive Save and reopen, equal values add no undo step"
+features = []
+observed_by = ["document"]
+setup = "out-doc"
+# PR 1. The saved file's document.json is read with zip_entry (output.pdfExport present, nothing for print), then the reopen round
+# trip. Unset documents: two saves of one unset document hold the same document.json and no output settings. A file saved by the
+# build before this change is not available, so "byte-identical to before" is compared between two saves.
+
+[[step]]
+snapshot = { name = "h0", query = "document.history.states" }
+[[step]]
+expect = { query = "document.outputSettings", params = { kind = "pdfExport" }, path = "/kind", equals = "pdfExport", save = "n" }
+[[step]]
+expect = { query = "document.outputSettings", params = { kind = "pdfExport" }, path = "/settings", exists = false }
+[[step]]
+expect = { query = "document.history.states", same = "h0" }
+note = "the query adds no undo step"
+[[step]]
+cmd = "document.outputSettings"
+params = { kind = "pdfExport", settings = { marks = { crop = true }, standard = "x4", compression = { color = { downsample = "bicubic", ppi = 150 } } } }
+save = "set"
+[[step]]
+expect = { saved = "set", path = "/settings/standard", equals = "x4" }
+[[step]]
+expect = { saved = "set", path = "/settings/marks/crop", equals = true }
+# Setting equal values again adds no undo step.
+[[step]]
+snapshot = { name = "h1", query = "document.history.states" }
+[[step]]
+cmd = "document.outputSettings"
+params = { kind = "pdfExport", settings = { marks = { crop = true }, standard = "x4", compression = { color = { downsample = "bicubic", ppi = 150 } } } }
+[[step]]
+expect = { query = "document.history.states", same = "h1" }
+# The print kind holds nothing.
+[[step]]
+expect = { query = "document.outputSettings", params = { kind = "print" }, path = "/settings", exists = false }
+# Save, close, reopen.
+[[step]]
+cmd = "file.saveAs"
+params = { path = "$out/out-s01.designcraft" }
+[[step]]
+expect = { query = "zip_entry", params = { path = "$out/out-s01.designcraft", entry = "document.json" }, contains = "pdfExport" }
+note = "the saved file holds an output.pdfExport object"
+[[step]]
+expect = { query = "zip_entry", params = { path = "$out/out-s01.designcraft", entry = "document.json" }, not_contains = "\"print\":" }
+note = "and nothing for print"
+[[step]]
+cmd = "file.close"
+params = {}
+[[step]]
+cmd = "file.open"
+params = { path = "$out/out-s01.designcraft" }
+[[step]]
+expect = { query = "document.outputSettings", params = { kind = "pdfExport" }, path = "/settings/standard", equals = "x4" }
+[[step]]
+expect = { query = "document.outputSettings", params = { kind = "pdfExport" }, path = "/settings/compression/color/ppi", equals = 150 }
+[[step]]
+expect = { query = "document.outputSettings", params = { kind = "print" }, path = "/settings", exists = false }
+# An unset document saves with no output settings, and two saves hold the same document.json.
+[[step]]
+cmd = "file.close"
+params = {}
+[[step]]
+cmd = "file.new"
+params = { pages = 3, facingPages = false }
+[[step]]
+cmd = "frame.create"
+params = { spread = 0, rect = [72, 72, 400, 140], content = "text", text = "Output page one", caret = false }
+[[step]]
+fs = "mkdir"
+params = { path = "$out/u1" }
+[[step]]
+fs = "mkdir"
+params = { path = "$out/u2" }
+[[step]]
+note = "the title comes from the file name, so both copies carry the same name in two folders"
+cmd = "file.saveAs"
+params = { path = "$out/u1/out-s01-unset.designcraft" }
+[[step]]
+cmd = "file.saveACopy"
+params = { path = "$out/u2/out-s01-unset.designcraft" }
+[[step]]
+snapshot = { name = "unset", query = "zip_entry", params = { path = "$out/u1/out-s01-unset.designcraft", entry = "document.json" } }
+[[step]]
+expect = { query = "zip_entry", params = { path = "$out/u2/out-s01-unset.designcraft", entry = "document.json" }, same = "unset" }
+[[step]]
+expect = { query = "zip_entry", params = { path = "$out/u1/out-s01-unset.designcraft", entry = "document.json" }, not_contains = "pdfExport" }

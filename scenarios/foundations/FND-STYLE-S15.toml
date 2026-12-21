@@ -1,0 +1,174 @@
+id = "FND-STYLE-S15"
+title = "Load Styles lists styles by kind and group, compares a conflicting style's two definitions, honours per-row choices over the dialog-wide one, and one Undo reverts the load"
+features = ["STY-037", "STY-038"]
+observed_by = ["ui", "document", "a11y"]
+setup = "sty-text"
+# Spec vs code (final report): the comparison pane is labelled lines ("Incoming {label} {value}", "differs" in the description, "≠ " mark), not a list role.
+# The source document comes first (Heading 30, Other 40, Keep 12, Plain 11 in group Src/Sub, character Emph, object Frame), saved under $out. The target is a second document: Heading 20, Other 10, Keep 8, no object styles.
+
+[[step]]
+cmd = "swatch.create"
+params = { name = "Brand", color = "#aa3300" }
+[[step]]
+cmd = "style.paragraph.create"
+params = { name = "Heading", chars = { size = 30 } }
+[[step]]
+cmd = "style.paragraph.create"
+params = { name = "Other", chars = { size = 40 } }
+[[step]]
+cmd = "style.paragraph.create"
+params = { name = "Keep", chars = { size = 12 } }
+[[step]]
+cmd = "style.paragraph.create"
+params = { name = "Plain", chars = { size = 11 } }
+[[step]]
+cmd = "style.group"
+params = { kind = "paragraph", names = ["Plain"], group = "Src/Sub" }
+[[step]]
+cmd = "style.character.create"
+params = { name = "Emph", chars = { size = 22 } }
+[[step]]
+cmd = "style.object.create"
+params = { name = "Frame", fill = "Brand" }
+[[step]]
+request = { method = "app.save", params = { path = "$out/fnd-style-s15-source.designcraft" } }
+note = "verify: app.save of an untitled document writes to the given path (TBL-P10-S12 does the same)."
+
+# The target document.
+[[step]]
+cmd = "file.new"
+[[step]]
+cmd = "frame.create"
+params = { rect = [72, 72, 432, 300], content = "text", text = "Alpha\nBeta\nGamma" }
+save = "tframe"
+[[step]]
+cmd = "style.paragraph.create"
+params = { name = "Heading", chars = { size = 20 } }
+[[step]]
+cmd = "style.paragraph.create"
+params = { name = "Other", chars = { size = 10 } }
+[[step]]
+cmd = "style.paragraph.create"
+params = { name = "Keep", chars = { size = 8 } }
+[[step]]
+cmd = "text.select"
+params = { story = "$tframe/story", anchor = 0, focus = 5 }
+[[step]]
+cmd = "style.paragraph.apply"
+params = { name = "Heading" }
+[[step]]
+cmd = "text.select"
+params = { story = "$tframe/story", anchor = 6, focus = 10 }
+[[step]]
+cmd = "style.paragraph.apply"
+params = { name = "Other" }
+[[step]]
+cmd = "text.select"
+params = { story = "$tframe/story", anchor = 11, focus = 16 }
+[[step]]
+cmd = "style.paragraph.apply"
+params = { name = "Keep" }
+[[step]]
+cmd = "style.load.list"
+params = { path = "$out/fnd-style-s15-source.designcraft", describe = true }
+save = "list"
+[[step]]
+expect = { saved = "list", path = "/paragraph", contains = { name = "Heading", conflict = true } }
+[[step]]
+expect = { saved = "list", path = "/object", contains = { name = "Frame", conflict = false } }
+[[step]]
+dialog_open = { id = "loadStyles", fields = { path = "$out/fnd-style-s15-source.designcraft", conflicts = "redefine", paragraph = "$list/paragraph", character = "$list/character", object = "$list/object", table = [], cell = [] } }
+note = "what pick_styles opens after the file picker; the rows come from style.load.list with describe."
+[[step]]
+expect = { query = "a11y", find = { name = "Paragraph Styles" }, exists = true }
+note = "kind headings; the panel tab of the same name may also match"
+[[step]]
+expect = { query = "a11y", find = { name = "Character Styles" }, exists = true }
+[[step]]
+expect = { query = "a11y", find = { name = "Object Styles" }, exists = true }
+[[step]]
+expect = { query = "a11y", find = { role = "CheckBox", name = "Plain" }, exists = true }
+note = "verify: a grouped row's accessible name is its leaf name under its group heading"
+# The comparison pane of a conflicting style.
+[[step]]
+focus_label = { role = "CheckBox", name = "Heading" }
+[[step]]
+expect = { query = "a11y", find = { name_contains = "Incoming" }, exists = true }
+[[step]]
+expect = { query = "a11y", find = { name_contains = "Existing" }, exists = true }
+[[step]]
+expect = { query = "a11y", find = { name = "Incoming Size 30" }, path = "/description", contains = "differs" }
+note = "comparison lines are named \"{side} {label} {value}\" (dialogs/style_forms.rs:1327); Heading's size differs: 30 incoming, 20 existing"
+# Two columns, Incoming left of Existing, each with its line for the one setting Heading has.
+[[step]]
+snapshot = { name = "inHead", query = "a11y", find = { role = "Label", name = "Incoming" } }
+[[step]]
+snapshot = { name = "exHead", query = "a11y", find = { role = "Label", name = "Existing" } }
+[[step]]
+expect = { query = "a11y", find = { role = "Label", name = "Existing" }, path = "/bounds/0", greater = "inHead/bounds/2" }
+note = "the Existing column starts right of where the Incoming heading ends"
+[[step]]
+expect = { query = "a11y", find = { role = "Label", name = "Existing" }, path = "/bounds/1", same = "inHead" }
+note = "both headings on one row"
+[[step]]
+expect = { query = "a11y", find = { role = "Label", name = "Incoming Size 30" }, path = "/bounds/0", same = "inHead" }
+[[step]]
+expect = { query = "a11y", find = { role = "Label", name = "Incoming Size 30" }, path = "/bounds/1", greater = "inHead/bounds/3" }
+note = "the incoming line sits under the Incoming heading"
+[[step]]
+expect = { query = "a11y", find = { role = "Label", name = "Incoming Size 30" }, path = "/bounds/2", less = "exHead/bounds/0" }
+note = "and stays left of the Existing column"
+[[step]]
+expect = { query = "a11y", find = { role = "Label", name = "Existing Size 20" }, path = "/bounds/0", same = "exHead" }
+[[step]]
+expect = { query = "a11y", find = { role = "Label", name = "Existing Size 20" }, path = "/bounds/1", greater = "exHead/bounds/3" }
+[[step]]
+expect = { query = "a11y", find = { role = "Label", name = "Existing Size 20" }, path = "/description", contains = "differs" }
+[[step]]
+screenshot = "Load Styles dialog with Heading focused: the comparison pane"
+# Seen on the wave1-run3 build: the lines draw their accessible label ("Incoming Size 30") in bold, with no '≠ ' and no "Size: 30" text.
+# item: screenshot-enough
+[[step]]
+person = "Comparison pane: the 'Size' line in each column starts with '≠ ' and is bold. (Columns, lines and the 'differs' description are scripted above; the mark and the weight are drawn only.)"
+# A non-conflicting row.
+[[step]]
+focus_label = { role = "CheckBox", name = "Frame" }
+[[step]]
+expect = { query = "a11y", find = { name = "No conflict" }, exists = true }
+# Keep Existing for all: OK loads the non-conflicting styles only.
+[[step]]
+dialog_set = { field = "conflicts", value = "useExisting" }
+[[step]]
+dialog_cancel = true
+# Per-row choices over the dialog-wide one (the dialog's OK sends exactly this style.load).
+[[step]]
+cmd = "style.load"
+params = { path = "$out/fnd-style-s15-source.designcraft", conflicts = "useExisting", conflictsFor = { paragraph = { Heading = "redefine", Other = "autoRename" } }, paragraph = ["Heading", "Other", "Keep", "Src/Sub/Plain"], character = ["Emph"], object = ["Frame"] }
+save = "loaded"
+[[step]]
+expect = { saved = "loaded", path = "/paragraph/renamed/Other", equals = "Other 2" }
+[[step]]
+expect = { query = "style.list", path = "/paragraph", contains = "Other 2" }
+[[step]]
+expect = { query = "style.list", path = "/paragraph", contains = "Src/Sub/Plain" }
+[[step]]
+expect = { query = "style.list", path = "/groups/paragraph", contains = "Src/Sub" }
+[[step]]
+expect = { query = "style.list", path = "/object", contains = "Frame" }
+# The redefined style takes the incoming size and its text follows; the kept one is unchanged.
+[[step]]
+expect = { query = "find.find", params = { find = "Alpha", scope = "document", findFormat = { chars = { size = 30 } } }, length = 1 }
+[[step]]
+expect = { query = "find.find", params = { find = "Gamma", scope = "document", findFormat = { chars = { size = 8 } } }, length = 1 }
+[[step]]
+expect = { query = "find.find", params = { find = "Beta", scope = "document", findFormat = { chars = { size = 10 } } }, length = 1 }
+# One Undo reverts the whole load.
+[[step]]
+menu = "Edit › Undo"
+[[step]]
+expect = { query = "style.list", path = "/paragraph", not_contains = "Other 2" }
+[[step]]
+expect = { query = "style.list", path = "/object", length = 3 }
+note = "not_contains would match the built-ins [Basic Graphics Frame] and [Basic Text Frame] by substring; the three built-ins are all that is left"
+[[step]]
+expect = { query = "find.find", params = { find = "Alpha", scope = "document", findFormat = { chars = { size = 20 } } }, length = 1 }

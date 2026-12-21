@@ -1,0 +1,7 @@
+id = "FND-PREFS-S14"
+title = "A page can be added by one table entry; its keys travel in the same single calls; a hidden page is absent from list and search"
+features = ["WSP-134"]
+observed_by = ["ui", "document"]
+not_scriptable = "needs a build that registers a test page: the Section table is a const array in crates/ui-egui/src/dialogs/preferences.rs and no control method or runner option adds an entry. The PR's `successor_dialog_tests` registrations stand in."
+[[step]]
+screenshot = "not run"

@@ -1,0 +1,58 @@
+# FND-LIST-S03 (WSP-077). Down twice from Alder (the first plain click's row) lands on Cedar and
+# selects it alone; the style on the text stays Alder until Enter. Shift+Down from Birch selects
+# Birch and Cedar; Enter then changes nothing and announces 'Select one item to apply it.'
+# (the status-line text is the same string; it is read through the announcement). The announcements
+# read just before Enter is a save that clears the earlier ones.
+# Status: fully scriptable. verify: key names (ArrowDown, Enter) and that Shift is a step modifier on `key`.
+id = "FND-LIST-S03"
+title = "Arrows move the selection without applying; Enter applies one row and refuses two"
+features = ["WSP-077"]
+observed_by = ["ui", "a11y"]
+setup = "list-styles"
+
+[[step]]
+request = { method = "ui.set", params = { panel = "paragraphStyles" } }
+
+[[step]]
+click_label = "Alder"
+
+[[step]]
+expect = { query = "type.selectionAttrs", path = "/paragraphStyle", equals = "Alder" }
+
+[[step]]
+key = "ArrowDown"
+repeat = 2
+
+[[step]]
+expect = { query = "ui.inspect", path = "/listSelections/paragraphStyles", equals = ["Cedar"] }
+
+[[step]]
+expect = { query = "type.selectionAttrs", path = "/paragraphStyle", equals = "Alder" }
+
+[[step]]
+key = "Enter"
+
+[[step]]
+expect = { query = "type.selectionAttrs", path = "/paragraphStyle", equals = "Cedar" }
+
+[[step]]
+key = "ArrowUp"
+
+[[step]]
+key = "Shift+ArrowDown"
+
+[[step]]
+expect = { query = "ui.inspect", path = "/listSelections/paragraphStyles", equals = ["Birch", "Cedar"] }
+
+[[step]]
+expect = { query = "announcements", exists = true }
+
+[[step]]
+key = "Enter"
+
+[[step]]
+expect = { query = "type.selectionAttrs", path = "/paragraphStyle", equals = "Cedar" }
+
+[[step]]
+expect = { query = "announcements", contains = "Select one item to apply it." }
+

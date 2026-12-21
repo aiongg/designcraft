@@ -1,0 +1,76 @@
+id = "FND-INK-S02"
+title = "Several plates show as a colour composite, one plate as grey film; ink.separations show counts only those"
+features = ["PRE-008"]
+observed_by = ["ui", "render", "document"]
+setup = "ink-preview"
+# The page images are looked at: ui.render does not draw the Separations Preview.
+# verify: window.panel takes the dock id `separations`; plate rows exist once the sheet is separated (give the frames time before the first a11y read).
+# Six plates here (Gold and Navy are both used); the spec's five-plate document has no Navy square.
+
+[[step]]
+cmd = "view.separations"
+params = { toggle = "Cyan" }
+
+[[step]]
+cmd = "view.separations"
+params = { toggle = "Yellow" }
+save = "two"
+
+[[step]]
+expect = { saved = "two", path = "/shown", length = 4 }
+
+[[step]]
+screenshot = "Cyan and Yellow hidden: four plates in colour"
+
+[[step]]
+cmd = "view.separations"
+params = { hide = ["Cyan", "Magenta", "Yellow", "Navy"] }
+save = "gb"
+
+[[step]]
+expect = { saved = "gb", path = "/shown", length = 2 }
+
+[[step]]
+expect = { saved = "gb", path = "/shown", contains = "Gold" }
+
+[[step]]
+expect = { saved = "gb", path = "/shown", contains = "Black" }
+
+[[step]]
+screenshot = "only Gold and Black shown"
+
+# item: screenshot-enough
+[[step]]
+person = "Gold and Black shown: the Gold square is gold (in colour, not grey), the Navy square is gone, and the 400% square is black."
+
+[[step]]
+cmd = "view.separations"
+params = { hide = ["Cyan", "Magenta", "Yellow", "Navy", "Black"] }
+save = "one"
+
+[[step]]
+expect = { saved = "one", path = "/shown", length = 1 }
+
+[[step]]
+screenshot = "only Gold shown"
+
+# item: screenshot-enough
+[[step]]
+person = "Only Gold shown: the page is grey film, the Gold square a flat grey (black would be 100%) and the other squares gone."
+
+[[step]]
+cmd = "ink.separations"
+params = { dpi = 36, show = ["Gold", "Black"] }
+save = "sep"
+
+[[step]]
+expect = { saved = "sep", path = "/shown", length = 2 }
+
+[[step]]
+expect = { saved = "sep", path = "/shown", contains = "Gold" }
+
+[[step]]
+expect = { saved = "sep", path = "/inks", length = 6, note = "statistics still cover every ink; verify the sheet's six inks" }
+
+[[step]]
+expect = { saved = "sep", path = "/maxTotal", greater = 399, note = "the 400% square counts although Cyan, Magenta and Yellow are not shown" }

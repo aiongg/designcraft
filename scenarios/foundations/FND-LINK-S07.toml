@@ -1,0 +1,72 @@
+# verify: reopening goes through file.close and file.open; auto-embedded rows report storage embedded with autoEmbedded true.
+# not scripted here: deleting a.png (S07b), growth past 48 KiB by Update, PDF/SVG not auto-embedded, the web build, the previous version opening the file
+id = "FND-LINK-S07"
+title = "A small bitmap placed from disk is kept in the document and still follows its file (auto-embedded); Update, Embed, and the large image links"
+features = ["GFX-056"]
+observed_by = ["document", "ui"]
+setup = "lk-doc"
+
+[[step]]
+cmd = "file.place"
+params = { path = "$out/art/a.png", x = 40, y = 72, width = 60 }
+save = "s1"
+
+[[step]]
+cmd = "file.place"
+params = { path = "$out/art/big.jpg", x = 160, y = 72, width = 100 }
+save = "s2"
+
+[[step]]
+cmd = "file.saveAs"
+params = { path = "$out/s07.designcraft" }
+
+[[step]]
+cmd = "file.close"
+
+[[step]]
+cmd = "file.open"
+params = { path = "$out/s07.designcraft" }
+
+[[step]]
+expect = { query = "links.list", contains = { name = "a.png", storage = "embedded", autoEmbedded = true } }
+
+[[step]]
+expect = { query = "links.list", contains = { name = "big.jpg", storage = "linked" } }
+
+[[step]]
+note = "the small file changes on disk (the document's page is written over it)"
+cmd = "file.exportPng"
+params = { path = "$out/art/a.png", ppi = 72 }
+
+[[step]]
+wait_until = { query = "links.list", contains = { name = "a.png", status = "modified" }, seconds = 10 }
+note = "waits for the links worker's check"
+
+[[step]]
+cmd = "links.update"
+params = {}
+save = "up"
+
+[[step]]
+expect = { query = "links.list", contains = { name = "a.png", status = "ok" } }
+note = "Update brings in the new bytes"
+
+[[step]]
+cmd = "links.embed"
+params = { asset = "$s1/asset" }
+
+[[step]]
+expect = { query = "links.list", contains = { name = "a.png", storage = "embedded" } }
+
+[[step]]
+expect = { query = "links.list", path = "/0/autoEmbedded", exists = false }
+note = "verify: row 0 is a.png; plain embedded, no autoEmbedded flag"
+
+[[step]]
+note = "after Embed the file no longer matters: change it again, status stays embedded"
+cmd = "file.exportPng"
+params = { path = "$out/art/a.png", ppi = 144 }
+
+[[step]]
+expect = { query = "links.list", contains = { name = "a.png", status = "embedded" } }
+

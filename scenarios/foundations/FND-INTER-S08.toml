@@ -1,0 +1,48 @@
+id = "FND-INTER-S08"
+title = "Button preview: a press changes the preview state only; the document, its dirty flag and undo stack stay as they were; Reset returns the first state"
+features = ["INT-048"]
+observed_by = ["document"]
+setup = "in-vis-set"
+# A shows B and hides F; B is Hidden Until Triggered. previewState.shown is keyed by item id as a string,
+# so the checks use its size and snapshots rather than a key built from a saved id.
+
+[[step]]
+snapshot = { name = "state0", query = "button.previewState" }
+[[step]]
+snapshot = { name = "dirty0", query = "document" }
+[[step]]
+note = "before the press only B (Hidden Until Triggered) has a visibility, and it is hidden"
+expect = { query = "button.previewState", path = "/shown", length = 1 }
+[[step]]
+cmd = "button.press"
+params = { id = "$a/id" }
+[[step]]
+note = "after it B is shown and F is hidden: two entries"
+expect = { query = "button.previewState", path = "/shown", length = 2 }
+[[step]]
+expect = { query = "button.previewState", path = "/shown", changed = "state0" }
+[[step]]
+note = "the document itself: same dirty flag, nothing to undo from the press"
+expect = { query = "document", path = "/dirty", same = "dirty0" }
+[[step]]
+note = "the buttons are exactly as before (the preview never edits)"
+expect = { query = "button.list", path = "/1/hiddenUntilTriggered", equals = true }
+[[step]]
+cmd = "edit.undo"
+[[step]]
+note = "the Undo reverses the last real edit (Hidden Until Triggered), not the press; press and reset added no step"
+expect = { query = "button.list", path = "/1/hiddenUntilTriggered", equals = false }
+[[step]]
+cmd = "edit.redo"
+[[step]]
+cmd = "button.resetPreview"
+[[step]]
+note = "after reset the state equals the first read"
+expect = { query = "button.previewState", path = "/shown", same = "state0" }
+[[step]]
+expect = { query = "document", path = "/dirty", same = "dirty0" }
+[[step]]
+note = "pressing a plain rectangle"
+cmd = "button.press"
+params = { id = "$rr/id" }
+expect_error = "no such button"

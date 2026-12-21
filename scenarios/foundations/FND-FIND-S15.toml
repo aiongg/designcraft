@@ -1,0 +1,56 @@
+id = "FND-FIND-S15"
+title = "Existing documents: stored GREP patterns keep their text, but ~\" and ~s now mean the straight mark and U+00A0; the Text tab's ^s is unchanged"
+features = ["TED-066", "TED-067"]
+observed_by = ["document", "render"]
+setup = "fd-sample"
+# fd-sample (_setups.FIND.toml). A document saved by the previous build and an IDML written by InDesign with GREP styles can't be
+# made here (no such file or fixture; this build's IDML export writes no GREP styles). The scripted part checks the meanings the
+# patterns now have and that a GREP paragraph style keeps its pattern text through save and reopen.
+
+[[step]]
+note = "~\" (GREP) is the straight mark only (2); a bare \" is every double quote (4)"
+expect = { query = "find.find", params = { find = "~\"", grep = true }, length = 2 }
+[[step]]
+expect = { query = "find.find", params = { find = "\"", grep = true }, length = 4 }
+[[step]]
+note = "Text-tab ^s still finds U+00A0; GREP ~s finds U+00A0 too (it found U+202F before)"
+expect = { query = "find.find", params = { find = "^s" }, path = "/0/text", equals = " " }
+[[step]]
+expect = { query = "find.find", params = { find = "~s", grep = true }, path = "/0/text", equals = " " }
+[[step]]
+note = "a paragraph style with GREP styles using ~\", ~s, ~5, ~( and ~K, applied to the story"
+cmd = "style.character.create"
+params = { name = "Mark", chars = { size = 20 } }
+[[step]]
+cmd = "style.paragraph.create"
+params = { name = "Grep", para = { grepStyles = [{ style = "Mark", pattern = "~\"" }, { style = "Mark", pattern = "~s" }, { style = "Mark", pattern = "~5" }, { style = "Mark", pattern = "~(" }, { style = "Mark", pattern = "~K" }] } }
+[[step]]
+cmd = "text.select"
+params = { story = "$f/story", anchor = 0, focus = 0 }
+[[step]]
+cmd = "style.paragraph.apply"
+params = { name = "Grep" }
+[[step]]
+expect = { query = "type.selectionAttrs", path = "/para/grepStyles", in_a_row = [{ pattern = "~\"" }, { pattern = "~s" }, { pattern = "~5" }, { pattern = "~(" }, { pattern = "~K" }] }
+[[step]]
+note = "no file format field changes: save and reopen leave the story as it was"
+snapshot = { name = "before", query = "story.get", params = { story = "$f/story" } }
+[[step]]
+cmd = "file.saveAs"
+params = { path = "$out/find-s15.designcraft" }
+[[step]]
+cmd = "file.close"
+params = {}
+[[step]]
+cmd = "file.open"
+params = { path = "$out/find-s15.designcraft" }
+[[step]]
+expect = { query = "story.get", params = { story = "$f/story" }, path = "/text", same = "before" }
+[[step]]
+note = "the GREP style patterns read back as written"
+cmd = "text.select"
+params = { story = "$f/story", anchor = 0, focus = 0 }
+[[step]]
+expect = { query = "type.selectionAttrs", path = "/para/grepStyles", in_a_row = [{ pattern = "~\"" }, { pattern = "~s" }, { pattern = "~5" }, { pattern = "~(" }, { pattern = "~K" }] }
+[[step]]
+person = "Same check as FND-INTER-S16: a file saved by the previous build with GREP styles using ~\" and ~s, and an InDesign IDML with GREP styles using ~5, ~( and ~K, open with the pattern text as written."

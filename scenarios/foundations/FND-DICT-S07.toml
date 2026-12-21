@@ -1,0 +1,70 @@
+# PR 1. verify: paragraph keys hyphMinWord, hyphAfterFirst, hyphBeforeLast, hyphCapitalized (camelCase of hyph_min_word ...); the 40 pt columns are narrower than every word, so a word breaks at an allowed point or overflows.
+id = "FND-DICT-S07"
+title = "Exceptions obey the paragraph's hyphenation limits: minimum word length, letters after the first and before the last, capitalised words"
+features = ["LAN-024"]
+observed_by = ["render"]
+setup = "dc-doc"
+
+[[step]]
+cmd = "frame.create"
+params = { rect = [72, 72, 112, 400], content = "text", text = "abcdefgh uvwxyz abcdefgh" }
+save = "a"
+
+[[step]]
+cmd = "text.select"
+params = { story = "$a/story", anchor = 0, focus = 0 }
+
+[[step]]
+cmd = "type.para"
+params = { hyphenate = true, hyphLastWord = true, hyphMinWord = 8, hyphAfterFirst = 3, hyphBeforeLast = 3, hyphCapitalized = false }
+
+[[step]]
+cmd = "frame.create"
+params = { rect = [200, 72, 240, 400], content = "text", text = "Capitalword Capitalword" }
+save = "b"
+
+[[step]]
+cmd = "text.select"
+params = { story = "$b/story", anchor = 0, focus = 0 }
+
+[[step]]
+cmd = "type.para"
+params = { hyphenate = true, hyphLastWord = true, hyphMinWord = 8, hyphAfterFirst = 3, hyphBeforeLast = 3, hyphCapitalized = false }
+
+[[step]]
+cmd = "hyphenation.addException"
+params = { word = "a~bcd~efgh" }
+
+[[step]]
+cmd = "hyphenation.addException"
+params = { word = "uv~wx~yz" }
+
+[[step]]
+cmd = "hyphenation.addException"
+params = { word = "Ca~pital~word" }
+
+[[step]]
+cmd = "file.exportPdf"
+params = { path = "$out/s07.pdf" }
+
+[[step]]
+expect = { query = "pdf_text", params = { path = "$out/s07.pdf", page = 1 }, contains = "abcd-" }
+
+[[step]]
+expect = { query = "pdf_text", params = { path = "$out/s07.pdf", page = 1 }, not_contains = "a-" }
+
+[[step]]
+expect = { query = "pdf_text", params = { path = "$out/s07.pdf", page = 1 }, not_contains = "uv-" }
+
+[[step]]
+expect = { query = "pdf_text", params = { path = "$out/s07.pdf", page = 1 }, not_contains = "uvwx-" }
+
+[[step]]
+expect = { query = "pdf_text", params = { path = "$out/s07.pdf", page = 1 }, not_contains = "Ca-" }
+
+[[step]]
+expect = { query = "pdf_text", params = { path = "$out/s07.pdf", page = 1 }, not_contains = "Capital-" }
+
+[[step]]
+screenshot = "limits applied to the exception points"
+

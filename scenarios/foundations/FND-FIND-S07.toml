@@ -1,0 +1,73 @@
+id = "FND-FIND-S07"
+title = "GREP case modifiers: \\u, \\U ... \\E, \\l inside \\U, a trailing \\u and an unused group"
+features = ["TED-075", "TED-076"]
+observed_by = ["document", "ui", "a11y"]
+setup = "fd-smith"
+# fd-smith: "smith jones" ($f).
+
+[[step]]
+cmd = "find.change"
+params = { find = "(\\w+) (\\w+)", change = "\\u$1 \\U$2\\E!", grep = true }
+save = "r"
+[[step]]
+expect = { saved = "r", path = "/count", equals = 1 }
+[[step]]
+expect = { query = "story.get", params = { story = "$f/story" }, path = "/text", equals = "Smith JONES!" }
+[[step]]
+note = "one Undo restores the text"
+cmd = "edit.undo"
+[[step]]
+expect = { query = "story.get", params = { story = "$f/story" }, path = "/text", equals = "smith jones" }
+[[step]]
+note = "\\l inside an active \\U: one character lowercase, the rest uppercase"
+cmd = "find.change"
+params = { find = "(smith)", change = "\\U\\l$1", grep = true }
+[[step]]
+expect = { query = "story.get", params = { story = "$f/story" }, path = "/text", equals = "sMITH jones" }
+[[step]]
+cmd = "edit.undo"
+[[step]]
+note = "a trailing \\u at the very end does nothing and is not an error"
+cmd = "find.change"
+params = { find = "jones", change = "x\\u", grep = true }
+[[step]]
+expect = { query = "story.get", params = { story = "$f/story" }, path = "/text", equals = "smith x" }
+[[step]]
+cmd = "edit.undo"
+[[step]]
+note = "a group that did not take part inserts nothing"
+cmd = "find.change"
+params = { find = "(zzz)|(jones)", change = "[$1]", grep = true }
+[[step]]
+expect = { query = "story.get", params = { story = "$f/story" }, path = "/text", equals = "smith []" }
+[[step]]
+cmd = "edit.undo"
+# The Change to picker on the GREP tab, with nothing in Find what (so no Found submenu): Case Modifiers.
+# verify: the dialog opens through app.findChange on its Text tab; the pickers are the buttons "Insert Special Character for Find|Change"; a submenu row opens by hovering it; labels are "<name> (<code>)"; ui.inspect lists the draft under /dialog/fields.
+[[step]]
+note = "Found is hidden only with a Find Format and an empty Find what (find_forms.rs allow_found), so the setup gives Find a character-style format"
+cmd = "style.character.create"
+params = { name = "Emph" }
+[[step]]
+request = { method = "ui.menu.invoke", params = { command = "app.findChange" } }
+[[step]]
+click_label = { role = "RadioButton", name = "GREP" }
+[[step]]
+dialog_set = { field = "findFormat", value = { charStyle = "Emph" } }
+[[step]]
+click_label = { role = "Button", name = "Insert Special Character for Change" }
+[[step]]
+hover_label = { role = "MenuItem", name = "Case Modifiers" }
+[[step]]
+expect = { query = "a11y", find = { role = "MenuItem", name = "Uppercase Next Character (\\u)" }, exists = true }
+[[step]]
+expect = { query = "a11y", find = { role = "MenuItem", name = "Lowercase Next Character (\\l)" }, exists = true }
+[[step]]
+expect = { query = "a11y", find = { role = "MenuItem", name = "Uppercase Following Text (\\U)" }, exists = true }
+[[step]]
+expect = { query = "a11y", find = { role = "MenuItem", name = "Lowercase Following Text (\\L)" }, exists = true }
+[[step]]
+expect = { query = "a11y", find = { role = "MenuItem", name = "End Case Change (\\E)" }, exists = true }
+[[step]]
+expect = { query = "a11y", find = { role = "MenuItem", name = "Found" }, exists = false }
+note = "the Found submenu is not offered while Find what is empty and Find has a format; Case Modifiers still is"

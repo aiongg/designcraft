@@ -1,0 +1,100 @@
+id = "FND-BOOK-S04"
+title = "Selecting documents: click, Shift, Ctrl/Cmd, blank area, book.select modes, keyboard with an announcement; the selection is never written"
+features = ["LNG-012"]
+observed_by = ["ui", "a11y", "document"]
+setup = "book-saved-panel"
+# PR #4635. verify: rows are ListItems whose name starts "bk-a:" (name, path, position, range); a click below the last row
+# (fy = 1.5) lands on the empty row the list keeps there; Ctrl+Space and Shift+Space are the list's keyboard selection.
+
+[[step]]
+click_label = { role = "ListItem", name_contains = "bk-a:" }
+[[step]]
+expect = { query = "book.list", path = "/selection", equals = [0] }
+[[step]]
+click_label = { role = "ListItem", name_contains = "bk-c:" }
+shift = true
+[[step]]
+expect = { query = "book.list", path = "/selection", equals = [0, 1, 2] }
+[[step]]
+click_label = { role = "ListItem", name_contains = "bk-b:" }
+ctrl = true
+[[step]]
+expect = { query = "book.list", path = "/selection", equals = [0, 2] }
+# Selected state is on the row, not colour alone.
+[[step]]
+expect = { query = "a11y", find = { role = "ListItem", name_contains = "bk-a:" }, path = "/selected", equals = true }
+[[step]]
+expect = { query = "a11y", find = { role = "ListItem", name_contains = "bk-b:" }, path = "/selected", equals = false }
+[[step]]
+screenshot = "rows a and c selected, with the accent bar"
+# A click on the blank area below the last row clears the selection.
+[[step]]
+click_label = { role = "ListItem", name_contains = "bk-c:", fy = 1.5 }
+[[step]]
+expect = { query = "book.list", path = "/selection", length = 0 }
+# The command: replace, toggle, add, clear; sorted and without duplicates.
+[[step]]
+cmd = "book.select"
+params = { documents = [2, 0] }
+save = "s"
+[[step]]
+expect = { saved = "s", path = "/selection", equals = [0, 2] }
+[[step]]
+cmd = "book.select"
+params = { documents = [1], mode = "toggle" }
+[[step]]
+expect = { query = "book.list", path = "/selection", equals = [0, 1, 2] }
+[[step]]
+cmd = "book.select"
+params = { documents = [1, 1], mode = "add" }
+[[step]]
+expect = { query = "book.list", path = "/selection", equals = [0, 1, 2] }
+[[step]]
+cmd = "book.select"
+params = { documents = [] }
+[[step]]
+expect = { query = "book.list", path = "/selection", length = 0 }
+# An index past the end fails and leaves the selection unchanged.
+[[step]]
+cmd = "book.select"
+params = { documents = [1] }
+[[step]]
+cmd = "book.select"
+params = { documents = [0, 7] }
+expect_error = "no document 7"
+[[step]]
+expect = { query = "book.list", path = "/selection", equals = [1] }
+# Keyboard: Space on a row selects it and announces the count.
+[[step]]
+cmd = "book.select"
+params = { documents = [] }
+[[step]]
+focus_label = { role = "ListItem", name_contains = "bk-a:" }
+[[step]]
+snapshot = { name = "ann0", query = "announcements", note = "reading the live region clears what the earlier steps queued" }
+[[step]]
+key = "Space"
+[[step]]
+expect = { query = "book.list", path = "/selection", equals = [0] }
+[[step]]
+expect = { query = "announcements", contains = "1 of 3 documents selected" }
+# The list's arrow keys move the selection with the focus, so the focus goes to c with a screen reader's Focus action
+# (it selects nothing); Ctrl+Space then toggles that row and keeps a.
+[[step]]
+focus_label = { role = "ListItem", name_contains = "bk-c:" }
+[[step]]
+key = "Ctrl+Space"
+[[step]]
+expect = { query = "book.list", path = "/selection", contains = 0 }
+[[step]]
+expect = { query = "book.list", path = "/selection", length = 2 }
+# The selection is never written to the book file.
+[[step]]
+cmd = "book.save"
+[[step]]
+cmd = "book.close"
+[[step]]
+cmd = "book.open"
+params = { path = "$out/bk-guide.dcbook" }
+[[step]]
+expect = { query = "book.list", path = "/selection", length = 0 }

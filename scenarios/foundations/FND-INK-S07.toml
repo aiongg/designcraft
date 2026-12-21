@@ -1,0 +1,189 @@
+id = "FND-INK-S07"
+title = "Neutral density: defaults, range, three decimals and Reset Density"
+features = ["PRE-023"]
+observed_by = ["ui", "document"]
+setup = "ink-doc"
+# Not scripted: Enter or focus loss committing a field (the draft follows the text as typed, so dialog_set covers the draft); that typing changes no page rendering (nothing runs before OK).
+# verify: the error text under the table reads "<ink>: 0.001 to 10" and OK is a Button named OK; Reset Density is enabled only when the selected row's field holds text.
+
+[[step]]
+snapshot = { name = "hist0", query = "document.history" }
+
+[[step]]
+expect = { query = "ink.list", save = "l", path = "/inks/0/name", equals = "Cyan" }
+
+[[step]]
+expect = { query = "ink.list", path = "/inks/0/defaultNeutralDensity", equals = 0.61 }
+
+[[step]]
+expect = { query = "ink.list", path = "/inks/1/defaultNeutralDensity", equals = 0.76 }
+
+[[step]]
+expect = { query = "ink.list", path = "/inks/2/defaultNeutralDensity", equals = 0.16 }
+
+[[step]]
+expect = { query = "ink.list", path = "/inks/3/defaultNeutralDensity", equals = 1.7 }
+
+[[step]]
+expect = { query = "ink.list", path = "/inks/4/defaultNeutralDensity", greater = 0.001 }
+
+[[step]]
+expect = { query = "ink.list", path = "/inks/4/defaultNeutralDensity", less = 10 }
+
+[[step]]
+expect = { query = "ink.list", path = "/inks/5/defaultNeutralDensity", greater = "$l/inks/4/defaultNeutralDensity", note = "the dark Navy has the greater default; verify: greater takes a $ reference" }
+
+[[step]]
+expect = { query = "ink.list", path = "/inks/5/defaultNeutralDensity", less = 10 }
+
+[[step]]
+cmd = "app.inkManager"
+
+[[step]]
+expect = { query = "a11y", find = { role = "TextInput", name = "Neutral Density: Cyan" }, path = "/value", equals = "" }
+note = "every density field is empty: what it shows is its placeholder (the a11y tree does not carry the placeholder text)"
+
+[[step]]
+expect = { query = "a11y", find = { role = "TextInput", name = "Neutral Density: Magenta" }, path = "/value", equals = "" }
+
+[[step]]
+expect = { query = "a11y", find = { role = "TextInput", name = "Neutral Density: Yellow" }, path = "/value", equals = "" }
+
+[[step]]
+expect = { query = "a11y", find = { role = "TextInput", name = "Neutral Density: Black" }, path = "/value", equals = "" }
+
+[[step]]
+expect = { query = "a11y", find = { role = "TextInput", name = "Neutral Density: Gold" }, path = "/value", equals = "" }
+
+[[step]]
+expect = { query = "a11y", find = { role = "TextInput", name = "Neutral Density: Navy" }, path = "/value", equals = "" }
+
+[[step]]
+screenshot = "default densities as placeholders"
+
+# item: screenshot-enough
+[[step]]
+person = "The empty density fields show the defaults as placeholders: Cyan 0.61, Magenta 0.76, Yellow 0.16, Black 1.70, Gold 0.245, Navy 1.557. (The empty values and the defaults are scripted above.)"
+
+[[step]]
+dialog_set = { field = "rows", value = [{ print = true, density = "", toProcess = false }, { print = true, density = "", toProcess = false }, { print = true, density = "", toProcess = false }, { print = true, density = "", toProcess = false }, { print = true, density = "0", toProcess = false }, { print = true, density = "", toProcess = false }] }
+note = "entry: zero"
+
+[[step]]
+expect = { query = "a11y", find = { role = "Button", name = "OK" }, path = "/enabled", equals = false }
+
+[[step]]
+expect = { query = "a11y", find = { name_contains = "0.001 to 10" }, path = "/name", contains = "0.001 to 10" }
+
+[[step]]
+dialog_confirm = true
+expect_error = "0.001 to 10"
+note = "OK refuses an unusable entry; the dialog stays open"
+
+[[step]]
+dialog_set = { field = "rows", value = [{ print = true, density = "", toProcess = false }, { print = true, density = "", toProcess = false }, { print = true, density = "", toProcess = false }, { print = true, density = "", toProcess = false }, { print = true, density = "0.0004", toProcess = false }, { print = true, density = "", toProcess = false }] }
+note = "entry: rounds to zero"
+
+[[step]]
+expect = { query = "a11y", find = { role = "Button", name = "OK" }, path = "/enabled", equals = false }
+
+[[step]]
+expect = { query = "a11y", find = { name_contains = "0.001 to 10" }, path = "/name", contains = "0.001 to 10" }
+
+[[step]]
+dialog_confirm = true
+expect_error = "0.001 to 10"
+note = "OK refuses an unusable entry; the dialog stays open"
+
+[[step]]
+dialog_set = { field = "rows", value = [{ print = true, density = "", toProcess = false }, { print = true, density = "", toProcess = false }, { print = true, density = "", toProcess = false }, { print = true, density = "", toProcess = false }, { print = true, density = "11", toProcess = false }, { print = true, density = "", toProcess = false }] }
+note = "entry: above 10"
+
+[[step]]
+expect = { query = "a11y", find = { role = "Button", name = "OK" }, path = "/enabled", equals = false }
+
+[[step]]
+expect = { query = "a11y", find = { name_contains = "0.001 to 10" }, path = "/name", contains = "0.001 to 10" }
+
+[[step]]
+dialog_confirm = true
+expect_error = "0.001 to 10"
+note = "OK refuses an unusable entry; the dialog stays open"
+
+[[step]]
+dialog_set = { field = "rows", value = [{ print = true, density = "", toProcess = false }, { print = true, density = "", toProcess = false }, { print = true, density = "", toProcess = false }, { print = true, density = "", toProcess = false }, { print = true, density = "1e9", toProcess = false }, { print = true, density = "", toProcess = false }] }
+note = "entry: 1e9"
+
+[[step]]
+expect = { query = "a11y", find = { role = "Button", name = "OK" }, path = "/enabled", equals = false }
+
+[[step]]
+expect = { query = "a11y", find = { name_contains = "0.001 to 10" }, path = "/name", contains = "0.001 to 10" }
+
+[[step]]
+dialog_confirm = true
+expect_error = "0.001 to 10"
+note = "OK refuses an unusable entry; the dialog stays open"
+
+[[step]]
+dialog_set = { field = "rows", value = [{ print = true, density = "", toProcess = false }, { print = true, density = "", toProcess = false }, { print = true, density = "", toProcess = false }, { print = true, density = "", toProcess = false }, { print = true, density = "-1", toProcess = false }, { print = true, density = "", toProcess = false }] }
+note = "entry: negative"
+
+[[step]]
+expect = { query = "a11y", find = { role = "Button", name = "OK" }, path = "/enabled", equals = false }
+
+[[step]]
+expect = { query = "a11y", find = { name_contains = "0.001 to 10" }, path = "/name", contains = "0.001 to 10" }
+
+[[step]]
+dialog_confirm = true
+expect_error = "0.001 to 10"
+note = "OK refuses an unusable entry; the dialog stays open"
+
+[[step]]
+dialog_set = { field = "rows", value = [{ print = true, density = "", toProcess = false }, { print = true, density = "", toProcess = false }, { print = true, density = "", toProcess = false }, { print = true, density = "", toProcess = false }, { print = true, density = "abc", toProcess = false }, { print = true, density = "", toProcess = false }] }
+note = "entry: text"
+
+[[step]]
+expect = { query = "a11y", find = { role = "Button", name = "OK" }, path = "/enabled", equals = false }
+
+[[step]]
+expect = { query = "a11y", find = { name_contains = "0.001 to 10" }, path = "/name", contains = "0.001 to 10" }
+
+[[step]]
+dialog_confirm = true
+expect_error = "0.001 to 10"
+note = "OK refuses an unusable entry; the dialog stays open"
+
+[[step]]
+dialog_set = { field = "rows", value = [{ print = true, density = "", toProcess = false }, { print = true, density = "", toProcess = false }, { print = true, density = "", toProcess = false }, { print = true, density = "", toProcess = false }, { print = true, density = "0.12349", toProcess = false }, { print = true, density = "", toProcess = false }] }
+
+[[step]]
+expect = { query = "a11y", find = { role = "Button", name = "OK" }, path = "/enabled", equals = true }
+
+[[step]]
+dialog_confirm = true
+
+[[step]]
+expect = { query = "ink.list", path = "/inks/4/neutralDensity", equals = 0.123, note = "kept to three decimals" }
+
+[[step]]
+cmd = "app.inkManager"
+
+[[step]]
+dialog_set = { field = "selected", value = 4 }
+
+[[step]]
+click_label = "Reset Density"
+
+[[step]]
+expect = { query = "ui.inspect", path = "/dialog/fields/rows/4/density", equals = "", note = "Reset Density empties the field (the default shows as the placeholder)" }
+
+[[step]]
+dialog_confirm = true
+
+[[step]]
+expect = { query = "ink.list", path = "/inks/4/neutralDensity", equals = "$l/inks/4/defaultNeutralDensity", note = "the typed 0.123 went back to the default" }
+
+[[step]]
+expect = { query = "document.history", path = "/undo", length = 11, note = "the setup's 9 steps, then only the 0.12349 entry and its reset ran; the refused entries ran nothing" }

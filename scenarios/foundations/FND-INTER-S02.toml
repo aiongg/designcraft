@@ -1,0 +1,60 @@
+id = "FND-INTER-S02"
+title = "Actions are added in order per event; button.list orders events by Event order; each add is one undo step"
+features = ["INT-043", "INT-044"]
+observed_by = ["document", "ui"]
+setup = "in-rect"
+
+[[step]]
+cmd = "button.addAction"
+params = { action = "page", page = 0 }
+[[step]]
+cmd = "button.addAction"
+params = { action = "url", url = "https://example.com" }
+[[step]]
+cmd = "button.addAction"
+params = { event = "rollOver", action = "showHide", targets = [] }
+[[step]]
+expect = { query = "button.list", path = "/0/events/0/event", equals = "releaseOrTap" }
+[[step]]
+expect = { query = "button.list", path = "/0/events/0/actions", length = 2 }
+[[step]]
+expect = { query = "button.list", path = "/0/events/0/actions/0/action/kind", equals = "goToPage" }
+[[step]]
+expect = { query = "button.list", path = "/0/events/0/actions/1/action/kind", equals = "goToUrl" }
+[[step]]
+expect = { query = "button.list", path = "/0/events/1/event", equals = "rollOver" }
+[[step]]
+expect = { query = "button.list", path = "/0/events", in_a_row = [{ event = "releaseOrTap" }, { event = "rollOver" }] }
+note = "the list reads On Release or Tap, then Roll Over, nothing between"
+[[step]]
+note = "UI counts. verify: ui.set panel = 'buttons' opens the Buttons and Forms panel; the Event select is a node named 'Event' whose value reads 'On Release or Tap (2)'"
+request = { method = "ui.set", params = { panel = "buttons" } }
+[[step]]
+expect = { query = "a11y", find = { name = "Event" }, path = "/value", contains = "On Release or Tap (2)" }
+[[step]]
+note = "three Undos, one add each"
+cmd = "edit.undo"
+[[step]]
+expect = { query = "button.list", path = "/0/events", length = 1 }
+[[step]]
+cmd = "edit.undo"
+[[step]]
+expect = { query = "button.list", path = "/0/events/0/actions", length = 1 }
+[[step]]
+cmd = "edit.undo"
+[[step]]
+note = "the first add converted a plain rectangle, so the last Undo makes it plain again. verify: the spec's 'empty button' is this plain object (button.list is empty)"
+expect = { query = "button.list", length = 0 }
+[[step]]
+note = "order does not follow insertion: roll over first, then On Release or Tap; the list still reads releaseOrTap first"
+cmd = "button.addAction"
+params = { event = "rollOver", action = "previousView" }
+[[step]]
+cmd = "button.addAction"
+params = { event = "releaseOrTap", action = "nextView" }
+[[step]]
+expect = { query = "button.list", path = "/0/events/0/event", equals = "releaseOrTap" }
+[[step]]
+expect = { query = "button.list", path = "/0/events/1/event", equals = "rollOver" }
+[[step]]
+expect = { query = "button.list", path = "/0/events", in_a_row = [{ event = "releaseOrTap" }, { event = "rollOver" }] }

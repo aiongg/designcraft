@@ -1,0 +1,225 @@
+# Spec setup: a graphic stored in $out/old/art/p.png (that folder is removed later, its parent stays); the document in
+# $out/work/doc; a second graphic relinked from $out/recent. The pickers' starting folder is the native dialog's
+# `directory`. Relink File Extension… opens no picker: it relinks to the same name in the file's own folder (spec item 27).
+# Not scripted: the Most Recent Folder kept across a restart (UiState.lastRelinkFolder is saved with the window's
+# settings, which an in-process run neither reads nor writes).
+id = "FND-LINK-S13"
+title = "Relink pickers start in the original link's folder, the last relink pick's folder or the document's folder"
+features = ["GFX-120"]
+observed_by = ["ui"]
+
+[[step]]
+fs = "mkdir"
+params = { path = "$out/old/art" }
+
+[[step]]
+fs = "mkdir"
+params = { path = "$out/side" }
+
+[[step]]
+fs = "mkdir"
+params = { path = "$out/recent" }
+
+[[step]]
+fs = "mkdir"
+params = { path = "$out/work/doc" }
+
+[[step]]
+cmd = "file.new"
+params = { width = 200, height = 100, margins = 0, pages = 1, facingPages = false }
+
+[[step]]
+cmd = "frame.create"
+params = { rect = [0, 0, 200, 100] }
+save = "m"
+
+[[step]]
+cmd = "object.color"
+params = { color = [200, 40, 40], ids = ["$m/id"] }
+
+[[step]]
+cmd = "file.exportPng"
+params = { path = "$out/old/art/p.png", ppi = 72 }
+
+[[step]]
+cmd = "file.exportPng"
+params = { path = "$out/side/q.png", ppi = 72 }
+
+[[step]]
+fs = "copy"
+params = { from = "$out/side/q.png", to = "$out/recent/q.png" }
+
+[[step]]
+cmd = "file.new"
+
+[[step]]
+cmd = "file.place"
+params = { path = "$out/old/art/p.png", x = 72, y = 72, width = 100 }
+save = "g1"
+
+[[step]]
+cmd = "links.unembed"
+params = { asset = "$g1/asset" }
+note = "an auto-embedded graphic (at most 48 KiB) is never missing; linking it to its file makes the fallback testable"
+
+[[step]]
+cmd = "file.place"
+params = { path = "$out/side/q.png", x = 72, y = 300, width = 100 }
+save = "g2"
+
+[[step]]
+cmd = "links.unembed"
+params = { asset = "$g2/asset" }
+
+[[step]]
+cmd = "file.saveAs"
+params = { path = "$out/work/doc/s13.designcraft" }
+
+[[step]]
+click_label = "Links"
+note = "the Links panel; selecting a graphic makes its row the chosen one"
+
+# Folder of the Original Link, the folder exists: Relink… and Relink to Folder… start there.
+[[step]]
+cmd = "prefs.set"
+params = { relinkFolder = "original" }
+
+[[step]]
+cmd = "selection.set"
+params = { ids = ["$g1/id"] }
+
+[[step]]
+click_label = { role = "Button", name = "Relink…" }
+
+[[step]]
+expect = { query = "native_dialogs", path = "/0/directory", equals = "$out/old/art" }
+
+[[step]]
+native_answer = "Cancel"
+
+[[step]]
+click_label = { role = "Button", name = "Relink to Folder…" }
+
+[[step]]
+expect = { query = "native_dialogs", path = "/0", contains = { kind = "folder", directory = "$out/old/art" } }
+
+[[step]]
+native_answer = "Cancel"
+
+# Document Folder.
+[[step]]
+cmd = "prefs.set"
+params = { relinkFolder = "document" }
+
+[[step]]
+click_label = { role = "Button", name = "Relink…" }
+
+[[step]]
+expect = { query = "native_dialogs", path = "/0/directory", equals = "$out/work/doc" }
+
+[[step]]
+native_answer = "Cancel"
+
+[[step]]
+click_label = { role = "Button", name = "Relink to Folder…" }
+
+[[step]]
+expect = { query = "native_dialogs", path = "/0/directory", equals = "$out/work/doc" }
+
+[[step]]
+native_answer = "Cancel"
+
+# The original link's folder is gone: Folder of the Original Link falls back to the document folder.
+[[step]]
+fs = "remove"
+params = { path = "$out/old/art" }
+
+[[step]]
+cmd = "prefs.set"
+params = { relinkFolder = "original" }
+
+[[step]]
+click_label = { role = "Button", name = "Relink…" }
+
+[[step]]
+expect = { query = "native_dialogs", path = "/0/directory", equals = "$out/work/doc" }
+
+[[step]]
+native_answer = "Cancel"
+
+# Most Recent Folder before any relink pick: as Folder of the Original Link.
+[[step]]
+cmd = "prefs.set"
+params = { relinkFolder = "recent" }
+
+[[step]]
+click_label = { role = "Button", name = "Relink…" }
+
+[[step]]
+expect = { query = "native_dialogs", path = "/0/directory", equals = "$out/work/doc" }
+
+[[step]]
+native_answer = "Cancel"
+
+# A relink pick for the other graphic from $out/recent: Most Recent Folder then starts there for g1 too.
+[[step]]
+cmd = "selection.set"
+params = { ids = ["$g2/id"] }
+
+[[step]]
+click_label = { role = "Button", name = "Relink…" }
+
+[[step]]
+native_answer = { path = "$out/recent/q.png" }
+
+[[step]]
+cmd = "selection.set"
+params = { ids = ["$g1/id"] }
+
+[[step]]
+click_label = { role = "Button", name = "Relink…" }
+
+[[step]]
+expect = { query = "native_dialogs", path = "/0/directory", equals = "$out/recent" }
+
+[[step]]
+native_answer = "Cancel"
+
+[[step]]
+click_label = { role = "Button", name = "Relink to Folder…" }
+
+[[step]]
+expect = { query = "native_dialogs", path = "/0/directory", equals = "$out/recent" }
+
+[[step]]
+native_answer = "Cancel"
+
+# Locate in Find Missing Links (g1 is the one missing graphic): the same rule.
+[[step]]
+cmd = "links.findMissingDialog"
+save = "d"
+
+[[step]]
+expect = { saved = "d", path = "/missing", equals = 1 }
+
+[[step]]
+click_label = { role = "Button", name_contains = "Locate" }
+
+[[step]]
+expect = { query = "native_dialogs", path = "/0/directory", equals = "$out/recent" }
+
+[[step]]
+native_answer = "Cancel"
+
+[[step]]
+cmd = "prefs.set"
+params = { relinkFolder = "document" }
+
+[[step]]
+click_label = { role = "Button", name_contains = "Locate" }
+
+[[step]]
+expect = { query = "native_dialogs", path = "/0/directory", equals = "$out/work/doc" }
+
+[[step]]
+native_answer = "Cancel"

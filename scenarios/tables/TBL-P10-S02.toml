@@ -23,20 +23,20 @@ caret = { row = 2, col = 1, at = "end" }
 request = { method = "ui.set", params = { panel = "cellStyles" } }
 # The + is part of the row's accessible name.
 [[step]]
-expect = { query = "a11y", find = { role = "Button", name = "Body+" }, exists = true }
+expect = { query = "a11y", find = { role = "TreeItem", name = "Body+" }, exists = true }
 [[step]]
-expect = { query = "a11y", find = { role = "Button", name = "Body+" }, path = "/description", contains = "Overrides: Fill" }
+expect = { query = "a11y", find = { role = "TreeItem", name = "Body+" }, path = "/description", contains = "Overrides: Fill" }
 [[step]]
 caret = { row = 1, col = 0, at = "end" }
 # A cell without overrides: no + on the row.
 [[step]]
-expect = { query = "a11y", find = { role = "Button", name = "Body" }, exists = true }
+expect = { query = "a11y", find = { role = "TreeItem", name = "Body" }, exists = true }
 [[step]]
-expect = { query = "a11y", find = { role = "Button", name = "Body+" }, exists = false }
+expect = { query = "a11y", find = { role = "TreeItem", name = "Body+" }, exists = false }
 [[step]]
 caret = { row = 2, col = 1, at = "end" }
 [[step]]
-hover_label = { role = "Button", name = "Body+" }
+hover_label = { role = "TreeItem", name = "Body+" }
 [[step]]
 expect = { query = "cursor", path = "/tooltip", contains = "Overrides: Fill" }
 [[step]]

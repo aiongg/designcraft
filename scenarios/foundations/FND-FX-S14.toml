@@ -1,0 +1,81 @@
+id = "FND-FX-S14"
+title = "The panel's level follows the selection and the tool, and is announced; it is not saved"
+features = ["COL-154"]
+observed_by = ["ui", "a11y"]
+setup = "fx-all"
+# The switch happens on the next UI pass (final report): each step ends with a screenshot, which lets one frame pass.
+# verify: `announcements` returns the messages since the last read; reading clears them.
+
+[[step]]
+cmd = "window.panel"
+params = { panel = "effects" }
+[[step]]
+cmd = "selection.set"
+params = { ids = ["$r/id"] }
+[[step]]
+click_label = { role = "ListItem", name_contains = "Fill:" }
+[[step]]
+expect = { query = "a11y", find = { role = "ListItem", name_contains = "Fill:" }, path = "/selected", equals = true }
+[[step]]
+note = "another selection that has the level: the choice stays; a text frame keeps Fill"
+cmd = "selection.set"
+params = { ids = ["$t/id"] }
+[[step]]
+screenshot = "text frame selected, Fill still the level"
+[[step]]
+expect = { query = "a11y", find = { role = "ListItem", name_contains = "Fill:" }, path = "/selected", equals = true }
+[[step]]
+note = "the Type tool in the text frame: Text, announced"
+tool = "type"
+[[step]]
+cmd = "text.select"
+params = { story = "$t/story", anchor = 2, focus = 5 }
+[[step]]
+screenshot = "Type tool inside the text frame"
+[[step]]
+expect = { query = "announcements", contains = "Effects level: Text" }
+[[step]]
+expect = { query = "a11y", find = { role = "ListItem", name_contains = "Text:" }, path = "/selected", equals = true }
+[[step]]
+note = "leaving Type for Selection keeps the frame selected, Text stays while the frame has it"
+tool = "selection"
+[[step]]
+cmd = "selection.set"
+params = { ids = ["$im/id"], content = true }
+[[step]]
+screenshot = "Direct Selection on the placed image"
+[[step]]
+expect = { query = "announcements", contains = "Effects level: Graphic" }
+[[step]]
+expect = { query = "a11y", find = { role = "ListItem", name_contains = "Graphic:" }, path = "/selected", equals = true }
+[[step]]
+note = "a group has no Fill, Text or Graphic level: the panel falls back to Object (Group)"
+cmd = "selection.set"
+params = { ids = ["$grp/id"] }
+[[step]]
+screenshot = "a group selected"
+[[step]]
+expect = { query = "a11y", find = { role = "ListItem", name_contains = "Group:" }, path = "/selected", equals = true }
+[[step]]
+note = "not saved: after Save, close and reopen the panel starts at Object"
+cmd = "selection.set"
+params = { ids = ["$r/id"] }
+[[step]]
+click_label = { role = "ListItem", name_contains = "Fill:" }
+[[step]]
+cmd = "file.saveAs"
+params = { path = "$out/fx14.designcraft" }
+[[step]]
+cmd = "file.close"
+params = {}
+[[step]]
+cmd = "file.open"
+params = { path = "$out/fx14.designcraft" }
+[[step]]
+cmd = "selection.set"
+params = { ids = ["$r/id"] }
+note = "verify: ids survive the reopen"
+[[step]]
+screenshot = "reopened, rectangle selected"
+[[step]]
+expect = { query = "a11y", find = { role = "ListItem", name_contains = "Object:" }, path = "/selected", equals = true }

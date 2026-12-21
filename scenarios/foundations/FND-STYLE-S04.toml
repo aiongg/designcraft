@@ -1,0 +1,75 @@
+id = "FND-STYLE-S04"
+title = "New Group From Styles moves Head and Sub into one new group, keeps the text's look and the based-on link, and one Undo restores it"
+features = ["STY-032"]
+observed_by = ["document", "render", "ui"]
+setup = "sty-text"
+
+[[step]]
+cmd = "style.paragraph.create"
+params = { name = "Head", chars = { size = 24 } }
+[[step]]
+cmd = "style.paragraph.create"
+params = { name = "Sub", basedOn = "Head" }
+note = "Sub sets no size of its own: its size 24 comes from Head, so a resolved-size check on Sub's text proves the based-on link survives the move."
+[[step]]
+cmd = "style.paragraph.create"
+params = { name = "Body", shortcut = "Cmd+Alt+1" }
+[[step]]
+cmd = "text.select"
+params = { story = "$frame/story", anchor = 0, focus = 5 }
+[[step]]
+cmd = "style.paragraph.apply"
+params = { name = "Head" }
+[[step]]
+cmd = "text.select"
+params = { story = "$frame/story", anchor = 6, focus = 10 }
+[[step]]
+cmd = "style.paragraph.apply"
+params = { name = "Sub" }
+[[step]]
+cmd = "text.select"
+params = { story = "$frame/story", anchor = 11, focus = 16 }
+[[step]]
+cmd = "style.paragraph.apply"
+params = { name = "Body" }
+[[step]]
+screenshot = "before: the page"
+[[step]]
+cmd = "style.group.create"
+params = { kind = "paragraph", names = ["Head", "Sub"] }
+save = "made"
+note = "the command the dialog's OK runs after New Group From Styles… (the panel's Shift-click selection cannot be scripted, so the dialog route is covered by the ui command below)."
+[[step]]
+expect = { saved = "made", path = "/group", equals = "Style Group 1" }
+[[step]]
+expect = { saved = "made", path = "/renamed", contains = { "Head" = "Style Group 1/Head", "Sub" = "Style Group 1/Sub" } }
+[[step]]
+expect = { query = "style.list", path = "/paragraph", contains = "Style Group 1/Head" }
+[[step]]
+expect = { query = "style.list", path = "/paragraph", contains = "Style Group 1/Sub" }
+[[step]]
+expect = { query = "style.list", path = "/paragraph", length = 5 }
+note = "not_contains matches by substring (\"Style Group 1/Head\" holds \"Head\"); the length with the contains checks before it proves the plain Head is gone"
+# The text still uses them under the new names, and keeps its look (Sub's size comes through Head).
+[[step]]
+expect = { query = "find.find", params = { find = "Alpha", scope = "document", findFormat = { paraStyle = "Style Group 1/Head" } }, length = 1 }
+[[step]]
+expect = { query = "find.find", params = { find = "Beta", scope = "document", findFormat = { paraStyle = "Style Group 1/Sub" } }, length = 1 }
+[[step]]
+expect = { query = "find.find", params = { find = "Beta", scope = "document", findFormat = { chars = { size = 24 } } }, length = 1 }
+note = "verify: findFormat.chars matches the resolved size 24 of Beta (based-on Head still applies)."
+[[step]]
+screenshot = "after: the page looks the same"
+# A built-in only selection: the menu item is disabled (the command is refused without names to move).
+[[step]]
+request = { method = "ui.menu.invoke", params = { command = "app.newGroupFromStyles", params = { kind = "paragraph" } } }
+expect_error = "select one or more styles"
+note = "with nothing selected but built-ins the UI command refuses; the panel menu item's disabled state is checked by hand (a11y of the panel menu)."
+[[step]]
+menu = "Edit › Undo"
+[[step]]
+expect = { query = "style.list", path = "/paragraph", contains = "Head" }
+[[step]]
+expect = { query = "style.list", path = "/groups/paragraph", length = 0 }
+[[step]]
+expect = { query = "find.find", params = { find = "Alpha", scope = "document", findFormat = { paraStyle = "Head" } }, length = 1 }

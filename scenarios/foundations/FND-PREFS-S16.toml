@@ -1,0 +1,35 @@
+id = "FND-PREFS-S16"
+title = "Escape and Cancel close Preferences in Preview screen mode, and change nothing"
+features = ["WSP-134"]
+observed_by = ["ui", "person"]
+setup = "prefs-doc"
+# PR 1 (#4637), issue #4117. The dialog being opaque on macOS is the owner's Mac check.
+differs_live = "a real OS window for the dialog (macOS opacity) exists only on a real display"
+
+[[step]]
+request = { method = "ui.set", params = { screenMode = "preview" } }
+[[step]]
+snapshot = { name = "prefs0", query = "prefs.set" }
+[[step]]
+cmd = "app.preferences"
+[[step]]
+expect = { query = "a11y", find = { role = "Dialog" }, exists = true }
+[[step]]
+key = "Escape"
+[[step]]
+expect = { query = "a11y", find = { role = "Dialog" }, exists = false }
+[[step]]
+cmd = "app.preferences"
+[[step]]
+click_label = { role = "Button", name = "Cancel" }
+[[step]]
+expect = { query = "a11y", find = { role = "Dialog" }, exists = false }
+[[step]]
+expect = { query = "prefs.set", same = "prefs0" }
+[[step]]
+cmd = "app.preferences"
+[[step]]
+screenshot = "Preferences over the Preview-mode document"
+[[step]]
+# item: screenshot-enough
+person = "Screenshot 'Preferences over the Preview-mode document': the dialog is opaque; the white page does not show through it. (Issue #4117 also needs the real macOS window.)"

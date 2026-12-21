@@ -1,0 +1,136 @@
+id = "FND-CMS-S17"
+title = "Keyboard and accessibility of Color Settings, Assign Profiles, Image Color Settings and the profile alert"
+features = ["COL-221", "COL-222", "COL-223", "COL-224"]
+observed_by = ["a11y", "ui", "person"]
+setup = "cms-images"
+# Not scripted: the missing-profile status line and the "(missing)" placeholder (need a Ghost-tagged file, see
+# FND-CMS-S06b) and contrast ratios (the FND-FX-S15 person check). verify: roles ComboBox, CheckBox, RadioGroup,
+# RadioButton and the `focused`, `checked`, `enabled`, `description` node fields.
+
+[[step]]
+note = "Color Settings: focus starts on the first control; Tab moves down with no trap"
+menu = "Edit › Color Settings…"
+[[step]]
+expect = { query = "a11y", find = { focused = true }, exists = true }
+[[step]]
+expect = { query = "a11y", find = { role = "ComboBox", name_contains = "RGB Policy:" }, path = "/value", equals = "Preserve Embedded Profiles" }
+[[step]]
+screenshot = "Color Settings"
+[[step]]
+note = "Tab order of Color Settings reads top to bottom: from OK, Tab goes through every enabled control in reading order"
+focus_label = { role = "Button", name = "OK" }
+[[step]]
+expect = { query = "tab_walk", order = [{ role = "ComboBox", name = "Settings:" }, { role = "Button", name = "Save Preset…" }, { role = "CheckBox", name = "Enable Color Management" }, { role = "ComboBox", name = "RGB:" }, { role = "ComboBox", name = "CMYK:" }, { role = "ComboBox", name = "RGB Policy:" }, { role = "ComboBox", name = "CMYK Policy:" }, { role = "CheckBox", name = "Ask When Opening" }, { role = "CheckBox", name = "Ask When Pasting" }, { role = "CheckBox", name = "Ask When Opening" }, { role = "ComboBox", name = "Intent:" }, { role = "CheckBox", name = "Use Black Point Compensation" }, { role = "Button", name = "Load Profile…" }, { role = "Button", name = "Cancel" }, { role = "Button", name = "OK" }] }
+[[step]]
+key = "Tab"
+repeat = 6
+[[step]]
+expect = { query = "a11y", find = { focused = true }, exists = true }
+[[step]]
+note = "the off line is announced through the live region when it appears"
+click_label = { role = "CheckBox", name_contains = "Enable Color Management" }
+[[step]]
+expect = { query = "announcements", contains = "Colours use uncalibrated formulas; profiles are ignored." }
+[[step]]
+note = "Escape is Cancel"
+key = "Escape"
+[[step]]
+expect = { query = "ui.inspect", path = "/dialog", exists = false }
+[[step]]
+expect = { query = "color.settings", path = "/enabled", equals = true }
+[[step]]
+note = "Assign Profiles: arrows move inside a radio group, Space checks the radio"
+cmd = "file.activate"
+params = { index = 0 }
+[[step]]
+menu = "Edit › Assign Profiles…"
+[[step]]
+screenshot = "Assign Profiles"
+[[step]]
+note = "Tab order of Assign Profiles (the RGB group's radios, then the CMYK group's; the disabled profile pickers are skipped) reads top to bottom: from OK, Tab goes through every enabled control in reading order"
+focus_label = { role = "Button", name = "OK" }
+[[step]]
+expect = { query = "tab_walk", order = [{ role = "RadioButton", name = "Discard (use current working space)" }, { role = "RadioButton", name = "Discard (use current working space)" }, { role = "ComboBox", name = "Solid Color Intent:" }, { role = "ComboBox", name = "Default Image Intent:" }, { role = "ComboBox", name = "After-Blending Intent:" }, { role = "Button", name = "Cancel" }, { role = "Button", name = "OK" }] }
+[[step]]
+focus_label = { role = "RadioButton", name = "Discard (use current working space)" }
+[[step]]
+key = "ArrowDown"
+[[step]]
+note = "arrows move the focus inside the radio group; Space selects (the RadioGroup contract: one Tab stop, arrows move focus, Space, Enter or a click selects)"
+expect = { query = "a11y", find = { role = "RadioButton", name_contains = "Assign current working space:", focused = true }, exists = true }
+[[step]]
+key = "Space"
+[[step]]
+expect = { query = "a11y", find = { role = "RadioButton", name_contains = "Assign current working space:", checked = true }, exists = true }
+[[step]]
+key = "ArrowDown"
+[[step]]
+expect = { query = "a11y", find = { role = "RadioButton", name = "Assign profile:", focused = true }, exists = true }
+[[step]]
+key = "Space"
+[[step]]
+expect = { query = "a11y", find = { role = "RadioButton", name = "Assign profile:", checked = true }, exists = true }
+[[step]]
+note = "now the profile picker is enabled"
+expect = { query = "a11y", find = { role = "ComboBox", name_contains = "Assign profile: RGB" }, path = "/enabled", equals = true }
+[[step]]
+note = "Enter is OK: the tag is assigned (verify: the picker holds a profile of the right kind)"
+key = "Enter"
+[[step]]
+expect = { query = "ui.inspect", path = "/dialog", exists = false }
+[[step]]
+note = "Image Color Settings: the disabled intent picker exposes its state and its reason as description"
+cmd = "selection.set"
+params = { ids = ["$grey/id"] }
+[[step]]
+menu = "Object › Image Color Settings…"
+[[step]]
+expect = { query = "a11y", find = { role = "ComboBox", name_contains = "Rendering Intent:" }, path = "/enabled", equals = false }
+[[step]]
+expect = { query = "a11y", find = { role = "ComboBox", name_contains = "Rendering Intent:" }, path = "/description", contains = "Not available for grayscale, bitmap and indexed images" }
+[[step]]
+note = "Tab order of Image Color Settings (the disabled intent picker is skipped) reads top to bottom: from OK, Tab goes through every enabled control in reading order"
+focus_label = { role = "Button", name = "OK" }
+[[step]]
+expect = { query = "tab_walk", order = [{ role = "ComboBox", name = "Profile:" }, { role = "Button", name = "Cancel" }, { role = "Button", name = "OK" }] }
+[[step]]
+screenshot = "Image Color Settings for a grey image (contrast of the disabled picker and its text)"
+[[step]]
+dialog_cancel = true
+[[step]]
+note = "the profile alert (open, mismatch): OK only; Escape keeps the defaults"
+cmd = "color.settings"
+params = { askOpenMismatch = true }
+[[step]]
+cmd = "color.assignProfiles"
+params = { cmyk = "DesignCraft Generic CMYK (SWOP-like)" }
+[[step]]
+cmd = "file.saveAs"
+params = { path = "$out/alert.designcraft" }
+[[step]]
+cmd = "file.close"
+params = {}
+[[step]]
+note = "a person's open: app.open is the scripted open and never asks, so the alert needs File › Open and its native file dialog"
+menu = "File › Open"
+[[step]]
+native_answer = { path = "$out/alert.designcraft" }
+[[step]]
+expect = { query = "a11y", find = { role = "RadioGroup", name = "CMYK Profile" }, exists = true }
+[[step]]
+expect = { query = "a11y", find = { role = "RadioButton", name = "Use the embedded profile", checked = true }, exists = true }
+[[step]]
+expect = { query = "a11y", find = { role = "Button", name = "Cancel" }, exists = false }
+[[step]]
+note = "Tab order of the profile alert reads top to bottom: from OK, Tab goes through every enabled control in reading order"
+focus_label = { role = "Button", name = "OK" }
+[[step]]
+expect = { query = "tab_walk", order = [{ role = "RadioButton", name = "Use the embedded profile" }, { role = "Button", name = "OK" }] }
+[[step]]
+screenshot = "the profile alert"
+[[step]]
+key = "Escape"
+[[step]]
+expect = { query = "ui.inspect", path = "/dialog", exists = false }
+[[step]]
+person = "Same check as FND-FX-S15: contrast and state not by colour alone in the screenshots of Color Settings, Assign Profiles, Image Color Settings and the profile alert."

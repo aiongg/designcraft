@@ -1,0 +1,17 @@
+id = "FND-PREFS-S17"
+title = "The command reference lists prefs.documentDefaults and prefs.set's documentDefaults; window.preferences stays out of the engine list; the parity row says partial (window)"
+features = ["WSP-134"]
+observed_by = ["document"]
+# PR 2 (#4634). The generated docs and the parity checklist are files in the repository: no step reads them.
+# What the app can say is checked: the engine's command list, which the command reference is generated from.
+
+[[step]]
+expect = { query = "engine.commands", path = "", contains = { id = "prefs.documentDefaults" }, note = "verify: engine.commands entries carry the key `id`" }
+[[step]]
+expect = { query = "engine.commands", path = "", contains = { id = "prefs.set" } }
+[[step]]
+note = "window.preferences is a window command (ui), so the engine registry the reference is generated from does not hold it"
+expect = { query = "engine.commands", path = "", contains = { id = "window.preferences", ui = true } }
+# note: the repository files are a developer check, not a person's: `cargo xtask parity` regenerates
+# docs/parity-checklist.md (the Preferences row reads "partial (window)"), and `cargo xtask commands` writes
+# docs/user/reference/commands.md from the same engine registry the steps above read.

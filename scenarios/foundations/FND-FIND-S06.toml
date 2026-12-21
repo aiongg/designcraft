@@ -1,0 +1,114 @@
+id = "FND-FIND-S06"
+title = "Change to the clipboard: ^c keeps the copy's formatting, ^C gives plain text, an outside text replaces a stale copy, an empty clipboard is refused, and objects in the copy are left out"
+features = ["TED-069"]
+observed_by = ["document", "ui", "a11y"]
+setup = "fd-clip"
+# fd-clip: "Bold x x x." with "Bold" italic and underlined; nothing copied yet.
+
+[[step]]
+note = "nothing was copied: ^C has no text. verify: the session's clipboard is empty at the start of a scenario"
+cmd = "find.change"
+params = { find = "x", change = "^C" }
+expect_error = "the clipboard holds no text"
+[[step]]
+expect = { query = "story.get", params = { story = "$f/story" }, path = "/text", equals = "Bold x x x." }
+[[step]]
+cmd = "text.select"
+params = { story = "$f/story", anchor = 0, focus = 4 }
+[[step]]
+cmd = "edit.copy"
+[[step]]
+note = "Change All x to ^c: three copies of the formatted text"
+cmd = "find.change"
+params = { find = "x", change = "^c" }
+save = "r1"
+[[step]]
+expect = { saved = "r1", path = "/count", equals = 3 }
+[[step]]
+expect = { query = "story.get", params = { story = "$f/story" }, path = "/text", equals = "Bold Bold Bold Bold." }
+[[step]]
+note = "the copies keep the copied formatting: a Find Format search for the italic underlined run finds all four Bold"
+expect = { query = "find.find", params = { find = "Bold", findFormat = { chars = { fontStyle = "Italic", underline = true } } }, length = 4 }
+[[step]]
+cmd = "edit.undo"
+[[step]]
+expect = { query = "story.get", params = { story = "$f/story" }, path = "/text", equals = "Bold x x x." }
+[[step]]
+note = "^C: plain text, no formatting on the three copies"
+cmd = "find.change"
+params = { find = "x", change = "^C" }
+[[step]]
+expect = { query = "find.find", params = { find = "Bold", findFormat = { chars = { fontStyle = "Italic", underline = true } } }, length = 1 }
+[[step]]
+cmd = "edit.undo"
+[[step]]
+note = "text on the system clipboard that isn't the copy made here replaces it"
+cmd = "find.change"
+params = { find = "x", change = "^c", clipboard = "plain" }
+save = "r2"
+[[step]]
+expect = { saved = "r2", path = "/count", equals = 3 }
+[[step]]
+expect = { query = "story.get", params = { story = "$f/story" }, path = "/text", equals = "Bold plain plain plain." }
+[[step]]
+cmd = "edit.undo"
+[[step]]
+note = "a copy that held an anchored object: the object is left out and the result says so"
+cmd = "frame.create"
+params = { rect = [10, 10, 20, 20], content = "unassigned" }
+save = "obj"
+[[step]]
+cmd = "anchored.insert"
+params = { ids = ["$obj/id"], story = "$f/story", pos = 0 }
+[[step]]
+cmd = "text.select"
+params = { story = "$f/story", anchor = 0, focus = 7 }
+[[step]]
+cmd = "edit.copy"
+[[step]]
+cmd = "find.change"
+params = { find = "x", change = "^c" }
+save = "r3"
+[[step]]
+expect = { saved = "r3", path = "/clipboardObjectsLeftOut", equals = true }
+[[step]]
+cmd = "edit.undo"
+[[step]]
+expect = { query = "find.find", params = { find = "x" }, length = 3 }
+# The dialog's message line after a Change with ^c from a copy that held objects (the copy is still on the clipboard), and the pickers.
+# verify: the dialog opens through app.findChange on its Text tab; the pickers are the buttons "Insert Special Character for Find|Change"; a submenu row opens by hovering it; labels are "<name> (<code>)"; ui.inspect lists the draft under /dialog/fields.
+[[step]]
+request = { method = "ui.menu.invoke", params = { command = "app.findChange" } }
+[[step]]
+dialog_set = { field = "find", value = "x" }
+[[step]]
+dialog_set = { field = "change", value = "^c" }
+[[step]]
+click_label = { role = "Button", name = "Change All" }
+[[step]]
+expect = { query = "a11y", find = { name_contains = "Objects in the clipboard were left out" }, exists = true }
+note = "verify: the message line is a node of the accessibility tree"
+[[step]]
+click_label = { role = "Button", name = "Insert Special Character for Change" }
+[[step]]
+hover_label = { role = "MenuItem", name = "Other" }
+[[step]]
+expect = { query = "a11y", find = { role = "MenuItem", name = "Clipboard Contents, Formatted (^c)" }, exists = true }
+[[step]]
+expect = { query = "a11y", find = { role = "MenuItem", name = "Clipboard Contents, Unformatted (^C)" }, exists = true }
+[[step]]
+key = "Escape"
+repeat = 2
+note = "the first Escape closes the Other submenu, the second the picker menu; the dialog stays"
+[[step]]
+expect = { query = "a11y", find = { role = "MenuItem", name = "Other" }, exists = false }
+[[step]]
+expect = { query = "ui.inspect", path = "/dialog/id", equals = "findChange" }
+[[step]]
+click_label = { role = "Button", name = "Insert Special Character for Find" }
+[[step]]
+hover_label = { role = "MenuItem", name = "Other" }
+[[step]]
+expect = { query = "a11y", find = { role = "MenuItem", name = "Clipboard Contents, Formatted (^c)" }, exists = false }
+[[step]]
+expect = { query = "a11y", find = { role = "MenuItem", name = "Clipboard Contents, Unformatted (^C)" }, exists = false }

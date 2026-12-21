@@ -1,0 +1,47 @@
+# needs: #4680 (user dictionaries, install and remove; not in the rollup: the commands don't exist at 9df77edf3)
+id = "FND-DICT-S16"
+title = "Remove an installed dictionary: the file and its partner leave; a pack or system dictionary is refused"
+features = ["LAN-021"]
+observed_by = ["ui", "document"]
+setup = "dc-p2"
+
+[[step]]
+cmd = "frame.create"
+params = { rect = [10, 10, 300, 60], content = "text", text = "SET UTF-8" }
+save = "a1"
+
+[[step]]
+cmd = "file.exportText"
+params = { path = "$out/dicts/de_CH.aff", story = "$a1/story" }
+
+[[step]]
+cmd = "frame.create"
+params = { rect = [10, 10, 300, 60], content = "text", text = "1\nzqwort" }
+save = "a2"
+
+[[step]]
+cmd = "file.exportText"
+params = { path = "$out/dicts/de_CH.dic", story = "$a2/story" }
+
+[[step]]
+cmd = "dictionary.install"
+params = { paths = ["$out/dicts/de_CH.aff", "$out/dicts/de_CH.dic"] }
+
+[[step]]
+cmd = "dictionary.uninstall"
+params = { file = "de_CH.dic" }
+save = "u"
+
+[[step]]
+expect = { saved = "u", path = "/removed", length = 2 }
+note = "the .dic and its .aff partner"
+
+[[step]]
+expect = { query = "dictionary.installed", path = "/languages", not_contains = { language = "de-CH" } }
+
+[[step]]
+cmd = "dictionary.uninstall"
+params = { file = "en_US.dic" }
+expect_error = "remove it there"
+note = "verify: the system or app dictionary's file name; the message is 'This dictionary comes from <source>; remove it there.'"
+

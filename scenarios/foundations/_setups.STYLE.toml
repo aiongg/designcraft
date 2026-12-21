@@ -1,0 +1,90 @@
+# Setups for the FND-STYLE scenarios (style groups, Duplicate, Delete with Preserve Formatting,
+# Load Styles, Save Styles). Names start with sty-. Every setup starts from a fresh app.
+
+# A document with one text frame of three paragraphs: "Alpha" (bytes 0-5), "Beta" (6-10) and
+# "Gamma" (11-16). The Type tool is active. Saved value: $frame (id, story).
+[[sty-text]]
+cmd = "file.new"
+[[sty-text]]
+cmd = "frame.create"
+params = { rect = [72, 72, 432, 300], content = "text", text = "Alpha\nBeta\nGamma" }
+save = "frame"
+[[sty-text]]
+tool = "type"
+
+# sty-text plus the paragraph styles Body, Big (size 30) and Other (size 14). Nothing applied yet.
+[[sty-styles]]
+use = "sty-text"
+[[sty-styles]]
+cmd = "style.paragraph.create"
+params = { name = "Body" }
+[[sty-styles]]
+cmd = "style.paragraph.create"
+params = { name = "Big", chars = { size = 30 } }
+[[sty-styles]]
+cmd = "style.paragraph.create"
+params = { name = "Other", chars = { size = 14 } }
+
+# sty-styles with Big on "Alpha" and Body on "Beta".
+[[sty-used]]
+use = "sty-styles"
+[[sty-used]]
+cmd = "text.select"
+params = { story = "$frame/story", anchor = 0, focus = 5 }
+[[sty-used]]
+cmd = "style.paragraph.apply"
+params = { name = "Big" }
+[[sty-used]]
+cmd = "text.select"
+params = { story = "$frame/story", anchor = 6, focus = 10 }
+[[sty-used]]
+cmd = "style.paragraph.apply"
+params = { name = "Body" }
+
+# Group "G" holding "a" and "b" and the subgroup "G/S" holding "c"; "a", "b" and "c" are used by
+# "Alpha", "Beta" and "Gamma". An outside style "keep" and a second group "Other" (as the
+# group). "b" is based on "a" and "a" has "b" as its next style.
+[[sty-groups]]
+use = "sty-text"
+[[sty-groups]]
+cmd = "style.paragraph.create"
+params = { name = "a", chars = { size = 20 } }
+[[sty-groups]]
+cmd = "style.paragraph.create"
+params = { name = "b", basedOn = "a" }
+[[sty-groups]]
+cmd = "style.paragraph.edit"
+params = { name = "a", nextStyle = "b" }
+[[sty-groups]]
+cmd = "style.paragraph.create"
+params = { name = "c", chars = { size = 16 } }
+[[sty-groups]]
+cmd = "style.paragraph.create"
+params = { name = "keep", chars = { size = 12 } }
+[[sty-groups]]
+cmd = "style.group.create"
+params = { kind = "paragraph", name = "G", names = ["a", "b"] }
+[[sty-groups]]
+cmd = "style.group.create"
+params = { kind = "paragraph", name = "S", parent = "G", names = ["c"] }
+[[sty-groups]]
+cmd = "style.group.create"
+params = { kind = "paragraph", name = "Other" }
+[[sty-groups]]
+cmd = "text.select"
+params = { story = "$frame/story", anchor = 0, focus = 5 }
+[[sty-groups]]
+cmd = "style.paragraph.apply"
+params = { name = "G/a" }
+[[sty-groups]]
+cmd = "text.select"
+params = { story = "$frame/story", anchor = 6, focus = 10 }
+[[sty-groups]]
+cmd = "style.paragraph.apply"
+params = { name = "G/b" }
+[[sty-groups]]
+cmd = "text.select"
+params = { story = "$frame/story", anchor = 11, focus = 16 }
+[[sty-groups]]
+cmd = "style.paragraph.apply"
+params = { name = "G/S/c" }

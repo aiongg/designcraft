@@ -1,0 +1,79 @@
+id = "FND-INK-S09"
+title = "Duplicate spot plates: detected by name or colour, cleared by alias or conversion; process inks and a spot named cyan never are"
+features = ["PRE-028"]
+observed_by = ["document", "ui"]
+setup = "ink-dups"
+# Inks: 0-3 process, 4 Metallic Gold, 5 METALLIC GOLD, 6 Rose, 7 Pink.
+# verify: the swatch list accepts two names that differ only in case, and a spot named `cyan`.
+
+[[step]]
+expect = { query = "ink.list", path = "/inks/4/duplicates", contains = { name = "METALLIC GOLD" } }
+
+[[step]]
+expect = { query = "ink.list", path = "/inks/5/duplicates", contains = { name = "Metallic Gold" } }
+
+[[step]]
+expect = { query = "ink.list", path = "/inks/6/duplicates", contains = { name = "Pink", reason = "sameColor" } }
+
+[[step]]
+expect = { query = "ink.list", path = "/inks/7/duplicates", contains = { name = "Rose", reason = "sameColor" } }
+
+[[step]]
+expect = { query = "ink.list", path = "/inks", length = 8, note = "nothing is merged" }
+
+[[step]]
+expect = { query = "ink.list", path = "/inks/0/duplicates", length = 0, note = "process inks are never duplicates" }
+
+[[step]]
+cmd = "app.inkManager"
+
+[[step]]
+expect = { query = "a11y", find = { name_contains = "Same ink as" }, path = "/name", contains = "Same ink as" }
+
+[[step]]
+screenshot = "warning rows"
+
+[[step]]
+dialog_cancel = true
+
+[[step]]
+cmd = "ink.options"
+params = { ink = "METALLIC GOLD", alias = "Metallic Gold" }
+
+[[step]]
+expect = { query = "ink.list", path = "/inks/4/duplicates", length = 0 }
+
+[[step]]
+expect = { query = "ink.list", path = "/inks/5/duplicates", length = 0 }
+
+[[step]]
+expect = { query = "ink.list", path = "/inks/5/alias", equals = "Metallic Gold" }
+
+[[step]]
+cmd = "ink.options"
+params = { ink = "Rose", toProcess = true }
+
+[[step]]
+expect = { query = "ink.list", path = "/inks/6/duplicates", length = 0 }
+
+[[step]]
+expect = { query = "ink.list", path = "/inks/7/duplicates", length = 0 }
+
+[[step]]
+cmd = "app.inkManager"
+
+[[step]]
+expect = { query = "a11y", find = { name_contains = "Prints on" }, path = "/name", contains = "Metallic Gold" }
+
+[[step]]
+expect = { query = "a11y", find = { name_contains = "Prints as process" }, path = "/name", contains = "Prints as process" }
+
+[[step]]
+screenshot = "the aliased and the converted row"
+
+[[step]]
+expect = { query = "a11y", not_contains = { role = "TextInput", read_only = true } }
+note = "the density fields (the aliased and the converted row's included) are editable. verify: the fields are TextInput nodes and no other text field of the open window is read-only"
+
+[[step]]
+person = "Same check as FND-INK-S01: the aliased and the converted row's notes are muted text."

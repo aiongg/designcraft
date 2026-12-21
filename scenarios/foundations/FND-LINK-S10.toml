@@ -1,0 +1,101 @@
+# One modified graphic. Missing graphics (counts, list of 10 then 'and k more', Find Missing Links…, Relink to Folder…, `ask` offering Search Near Document) are in S10b. verify: app.open runs the window's open path with the warning; file.close closes a modified document; `ui.inspect` has /dialog/id.
+id = "FND-LINK-S10"
+title = "Missing or Modified Links opens once on open: counts in words, names listed, focus on Close, Escape closes, the check item stops it"
+features = ["GFX-058"]
+observed_by = ["ui", "a11y"]
+setup = "lk-doc"
+
+[[step]]
+cmd = "file.place"
+params = { path = "$out/art/big.jpg", x = 72, y = 72, width = 100 }
+save = "g1"
+
+[[step]]
+note = "make one linked file differ from the placed one"
+cmd = "file.exportJpeg"
+params = { path = "$out/art/big.jpg", ppi = 72, quality = 40 }
+
+[[step]]
+cmd = "file.saveAs"
+params = { path = "$out/s10.designcraft" }
+
+[[step]]
+cmd = "prefs.set"
+params = { findMissingLinks = "off", checkLinksOnOpen = true }
+
+[[step]]
+cmd = "file.close"
+
+[[step]]
+request = { method = "app.open", params = { path = "$out/s10.designcraft" } }
+
+[[step]]
+wait_until = { query = "ui.inspect", path = "/dialog/id", equals = "linkWarning", seconds = 10 }
+note = "the dialog opens after the links worker's check"
+
+[[step]]
+expect = { query = "a11y", find = { name_contains = "linked files have changed since they were placed" }, exists = true }
+
+[[step]]
+expect = { query = "a11y", find = { role = "Button", name = "Update Modified Links" }, exists = true }
+
+[[step]]
+expect = { query = "a11y", find = { role = "Button", name = "Relink to Folder\u2026" }, exists = false }
+note = "offered only when something is missing"
+
+[[step]]
+expect = { query = "a11y", find = { role = "Button", name = "Close" }, path = "/focused", equals = true }
+
+[[step]]
+screenshot = "Missing or Modified Links with one changed file"
+
+[[step]]
+click_label = { role = "Button", name = "Update Modified Links" }
+
+[[step]]
+expect = { query = "links.list", contains = { name = "big.jpg", status = "ok" } }
+
+[[step]]
+cmd = "edit.undo"
+note = "one undo step"
+
+[[step]]
+expect = { query = "links.list", contains = { name = "big.jpg", status = "modified" } }
+
+[[step]]
+cmd = "file.close"
+params = {}
+note = "Escape closes; it does not come back"
+
+[[step]]
+request = { method = "app.open", params = { path = "$out/s10.designcraft" } }
+
+[[step]]
+wait_until = { query = "ui.inspect", path = "/dialog/id", equals = "linkWarning", seconds = 10 }
+note = "the warning opens after the links worker's check, so Escape must wait for it"
+
+[[step]]
+key = "Escape"
+
+[[step]]
+expect = { query = "ui.inspect", path = "/dialog", exists = false }
+
+[[step]]
+cmd = "prefs.set"
+params = { checkLinksOnOpen = false }
+note = "check item off: no dialog on later opens"
+
+[[step]]
+cmd = "file.close"
+params = {}
+
+[[step]]
+request = { method = "app.open", params = { path = "$out/s10.designcraft" } }
+
+[[step]]
+expect = { query = "ui.inspect", path = "/dialog", exists = false }
+
+[[step]]
+cmd = "prefs.set"
+params = { checkLinksOnOpen = true }
+
