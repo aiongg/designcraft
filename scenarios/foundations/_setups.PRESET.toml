@@ -1,0 +1,22 @@
+# Setups of the FND-PRESET scenarios (PR #4640, head d0b411df0). User presets live in the session's
+# in-memory place under the runner, so every scenario starts with none.
+
+# One user document preset "Newsletter" (400 x 600 pt, two columns) and "Flyer" (300 x 400 pt).
+[[pr-two-presets]]
+cmd = "preset.save"
+params = { kind = "document", name = "Newsletter", settings = { width = 400, height = 600, columns = 2 } }
+[[pr-two-presets]]
+cmd = "preset.save"
+params = { kind = "document", name = "Flyer", settings = { width = 300, height = 400 } }
+
+# User document presets "A" and "B" (the built-in "Letter" always exists).
+[[pr-a-b]]
+cmd = "preset.save"
+params = { kind = "document", name = "A", settings = { width = 300, height = 300 } }
+[[pr-a-b]]
+cmd = "preset.save"
+params = { kind = "document", name = "B", settings = { width = 310, height = 310 } }
+
+# A document is open (export presets and embedding need one).
+[[pr-doc]]
+cmd = "file.new"

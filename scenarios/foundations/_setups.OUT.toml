@@ -1,0 +1,155 @@
+# Setups for FND-OUT (PR 1 #4647 head 5d0eff352; PR 2 #4681 head 305f42557). Texts are our own words. Exports that are compared
+# are written without a path (the result holds the base64 of the file) with a fixed `created`, so equal strings are equal files.
+
+# A three-page document with one text frame per page ("Sample" of the spec: several pages with different content), saved nowhere.
+[[out-doc]]
+cmd = "file.new"
+params = { pages = 3, facingPages = false }
+[[out-doc]]
+cmd = "frame.create"
+params = { spread = 0, rect = [72, 72, 400, 140], content = "text", text = "Output page one", caret = false }
+[[out-doc]]
+cmd = "frame.create"
+params = { spread = 1, rect = [72, 72, 400, 140], content = "text", text = "Output page two", caret = false }
+[[out-doc]]
+cmd = "frame.create"
+params = { spread = 2, rect = [72, 72, 400, 140], content = "text", text = "Output page three", caret = false }
+[[out-doc]]
+cmd = "selection.set"
+params = { ids = [] }
+
+# out-doc plus the stored pdfExport settings used in S04 (crop and bleed marks, PDF/X-4, bicubic colour downsampling).
+[[out-stored]]
+use = "out-doc"
+[[out-stored]]
+cmd = "document.outputSettings"
+params = { kind = "pdfExport", settings = { marks = { crop = true, bleed = true, weight = 0.5 }, standard = "x4", compression = { color = { downsample = "bicubic", ppi = 150 } } } }
+
+# Twelve pages: front matter i-iv, section "SecA:" pages 1-5, then an unprefixed section 1-3 (S11 to S15). Each page its own text.
+[[out-sections]]
+cmd = "file.new"
+params = { pages = 12, facingPages = false }
+[[out-sections]]
+cmd = "layout.section"
+params = { page = 1, startNumber = 1, style = "lowerRoman" }
+[[out-sections]]
+cmd = "layout.section"
+params = { page = 5, startNumber = 1, prefix = "SecA:" }
+[[out-sections]]
+cmd = "layout.section"
+params = { page = 10, startNumber = 1 }
+[[out-sections]]
+cmd = "frame.create"
+params = { spread = 0, rect = [72, 72, 400, 140], content = "text", text = "Position 1", caret = false }
+[[out-sections]]
+cmd = "frame.create"
+params = { spread = 1, rect = [72, 72, 400, 140], content = "text", text = "Position 2", caret = false }
+[[out-sections]]
+cmd = "frame.create"
+params = { spread = 2, rect = [72, 72, 400, 140], content = "text", text = "Position 3", caret = false }
+[[out-sections]]
+cmd = "frame.create"
+params = { spread = 3, rect = [72, 72, 400, 140], content = "text", text = "Position 4", caret = false }
+[[out-sections]]
+cmd = "frame.create"
+params = { spread = 4, rect = [72, 72, 400, 140], content = "text", text = "Position 5", caret = false }
+[[out-sections]]
+cmd = "frame.create"
+params = { spread = 5, rect = [72, 72, 400, 140], content = "text", text = "Position 6", caret = false }
+[[out-sections]]
+cmd = "frame.create"
+params = { spread = 6, rect = [72, 72, 400, 140], content = "text", text = "Position 7", caret = false }
+[[out-sections]]
+cmd = "frame.create"
+params = { spread = 7, rect = [72, 72, 400, 140], content = "text", text = "Position 8", caret = false }
+[[out-sections]]
+cmd = "frame.create"
+params = { spread = 8, rect = [72, 72, 400, 140], content = "text", text = "Position 9", caret = false }
+[[out-sections]]
+cmd = "frame.create"
+params = { spread = 9, rect = [72, 72, 400, 140], content = "text", text = "Position 10", caret = false }
+[[out-sections]]
+cmd = "frame.create"
+params = { spread = 10, rect = [72, 72, 400, 140], content = "text", text = "Position 11", caret = false }
+[[out-sections]]
+cmd = "frame.create"
+params = { spread = 11, rect = [72, 72, 400, 140], content = "text", text = "Position 12", caret = false }
+[[out-sections]]
+cmd = "selection.set"
+params = { ids = [] }
+
+# Two saved one-chapter documents in a book (S08).
+[[out-book]]
+cmd = "file.new"
+params = { pages = 2 }
+[[out-book]]
+cmd = "frame.create"
+params = { spread = 0, rect = [72, 72, 400, 140], content = "text", text = "Chapter one", caret = false }
+[[out-book]]
+cmd = "file.saveAs"
+params = { path = "$out/out-a.designcraft" }
+[[out-book]]
+cmd = "file.close"
+params = {}
+[[out-book]]
+cmd = "file.new"
+params = { pages = 2 }
+[[out-book]]
+cmd = "frame.create"
+params = { spread = 0, rect = [72, 72, 400, 140], content = "text", text = "Chapter two", caret = false }
+[[out-book]]
+cmd = "file.saveAs"
+params = { path = "$out/out-b.designcraft" }
+[[out-book]]
+cmd = "file.close"
+params = {}
+[[out-book]]
+cmd = "book.new"
+params = { path = "$out/out.dcbook" }
+[[out-book]]
+cmd = "book.add"
+params = { path = "$out/out-a.designcraft" }
+[[out-book]]
+cmd = "book.add"
+params = { path = "$out/out-b.designcraft" }
+
+# Eight pages with a repeated page name: pages 1-3 are "1".."3" and pages 6-8 are "1".."3" again (two sections both naming a page "1").
+[[out-repeat]]
+cmd = "file.new"
+params = { pages = 8, facingPages = false }
+[[out-repeat]]
+cmd = "layout.section"
+params = { page = 1, startNumber = 1 }
+[[out-repeat]]
+cmd = "layout.section"
+params = { page = 4, startNumber = 10 }
+[[out-repeat]]
+cmd = "layout.section"
+params = { page = 6, startNumber = 1 }
+[[out-repeat]]
+cmd = "frame.create"
+params = { spread = 0, rect = [72, 72, 400, 140], content = "text", text = "Repeat 1", caret = false }
+[[out-repeat]]
+cmd = "frame.create"
+params = { spread = 1, rect = [72, 72, 400, 140], content = "text", text = "Repeat 2", caret = false }
+[[out-repeat]]
+cmd = "frame.create"
+params = { spread = 2, rect = [72, 72, 400, 140], content = "text", text = "Repeat 3", caret = false }
+[[out-repeat]]
+cmd = "frame.create"
+params = { spread = 3, rect = [72, 72, 400, 140], content = "text", text = "Repeat 4", caret = false }
+[[out-repeat]]
+cmd = "frame.create"
+params = { spread = 4, rect = [72, 72, 400, 140], content = "text", text = "Repeat 5", caret = false }
+[[out-repeat]]
+cmd = "frame.create"
+params = { spread = 5, rect = [72, 72, 400, 140], content = "text", text = "Repeat 6", caret = false }
+[[out-repeat]]
+cmd = "frame.create"
+params = { spread = 6, rect = [72, 72, 400, 140], content = "text", text = "Repeat 7", caret = false }
+[[out-repeat]]
+cmd = "frame.create"
+params = { spread = 7, rect = [72, 72, 400, 140], content = "text", text = "Repeat 8", caret = false }
+[[out-repeat]]
+cmd = "selection.set"
+params = { ids = [] }

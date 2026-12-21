@@ -1,0 +1,48 @@
+# FND-LIST-S16 (WSP-077). A rename from the options dialog (style_renamed) keeps the row selected under its
+# new name; a style deleted by a command outside the panel leaves the selection. verify: the dialog
+# opens through ui.dialog.open with {name} (the control doc: `{name, section}`), the name field is called
+# `name`, and style.paragraph.delete takes {name}.
+id = "FND-LIST-S16"
+title = "Renaming a selected style from its options keeps it selected; deleting one elsewhere drops it"
+features = ["WSP-077"]
+observed_by = ["ui"]
+setup = "list-styles"
+
+[[step]]
+request = { method = "ui.set", params = { panel = "paragraphStyles" } }
+
+[[step]]
+click_label = "Alder"
+
+[[step]]
+click_label = "Birch"
+shift = true
+
+[[step]]
+expect = { query = "ui.inspect", path = "/listSelections/paragraphStyles", equals = ["Alder", "Birch"] }
+
+[[step]]
+request = { method = "ui.dialog.open", params = { id = "paragraphStyleOptions", fields = { name = "Alder" } } }
+
+[[step]]
+dialog_set = { field = "rename", value = "Alder Two" }
+
+[[step]]
+dialog_confirm = true
+
+[[step]]
+expect = { query = "ui.inspect", path = "/listSelections/paragraphStyles", contains = "Alder Two" }
+
+[[step]]
+expect = { query = "ui.inspect", path = "/listSelections/paragraphStyles", contains = "Birch" }
+
+[[step]]
+expect = { query = "ui.inspect", path = "/listSelections/paragraphStyles", length = 2 }
+
+[[step]]
+cmd = "style.paragraph.delete"
+params = { name = "Birch" }
+
+[[step]]
+expect = { query = "ui.inspect", path = "/listSelections/paragraphStyles", equals = ["Alder Two"] }
+

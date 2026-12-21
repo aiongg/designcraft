@@ -1,0 +1,113 @@
+# FND-MARK-S16 (spec step 13). Two adjacent selections get the same condition and must read as one
+# span (adjacent equal runs merge); the tracked insertion "NEW " is bytes 17..21; unmarked text lists
+# no span (the lengths count only marked runs). The change's value format is not documented, so the
+# check is that it exists. Status: fully scriptable. verify: condition.apply on an adjacent range
+# merges with the run before it; Cmd+End moves the caret to the story end.
+id = "FND-MARK-S16"
+title = "Conditions and tracked changes stay on the same words through typing, copying and threading"
+features = []
+observed_by = ["document"]
+setup = "mark-cond"
+
+[[step]]
+cmd = "text.select"
+params = { story = "$frame/story", anchor = 6, focus = 8 }
+
+[[step]]
+cmd = "condition.apply"
+params = { name = "Web" }
+
+[[step]]
+cmd = "text.select"
+params = { story = "$frame/story", anchor = 8, focus = 10 }
+
+[[step]]
+cmd = "condition.apply"
+params = { name = "Web" }
+
+[[step]]
+expect = { query = "story.marks", params = { story = "$frame/story" }, path = "/spans", length = 1 }
+
+[[step]]
+expect = { query = "story.marks", params = { story = "$frame/story" }, path = "/spans/0/start", equals = 6 }
+
+[[step]]
+expect = { query = "story.marks", params = { story = "$frame/story" }, path = "/spans/0/end", equals = 10 }
+
+[[step]]
+expect = { query = "story.marks", params = { story = "$frame/story" }, path = "/spans/0/conditions", contains = "Web" }
+
+[[step]]
+cmd = "changes.track"
+params = { on = true }
+
+[[step]]
+cmd = "text.select"
+params = { story = "$frame/story", anchor = 17, focus = 17 }
+
+[[step]]
+cmd = "text.insert"
+params = { text = "NEW " }
+
+[[step]]
+cmd = "changes.track"
+params = { on = false }
+
+[[step]]
+expect = { query = "story.marks", params = { story = "$frame/story" }, path = "/spans", length = 2 }
+
+[[step]]
+expect = { query = "story.marks", params = { story = "$frame/story" }, path = "/spans/1/start", equals = 17 }
+
+[[step]]
+expect = { query = "story.marks", params = { story = "$frame/story" }, path = "/spans/1/end", equals = 21 }
+
+[[step]]
+expect = { query = "story.marks", params = { story = "$frame/story" }, path = "/spans/1/change", exists = true }
+
+[[step]]
+cmd = "text.select"
+params = { story = "$frame/story", anchor = 0, focus = 0 }
+
+[[step]]
+cmd = "text.insert"
+params = { text = "X" }
+
+[[step]]
+expect = { query = "story.marks", params = { story = "$frame/story" }, path = "/spans/0/start", equals = 7 }
+
+[[step]]
+expect = { query = "story.marks", params = { story = "$frame/story" }, path = "/spans/1/start", equals = 18 }
+
+[[step]]
+cmd = "text.select"
+params = { story = "$frame/story", anchor = 7, focus = 11 }
+
+[[step]]
+cmd = "edit.copy"
+
+[[step]]
+key = "Cmd+End"
+
+[[step]]
+cmd = "edit.paste"
+
+[[step]]
+expect = { query = "story.marks", params = { story = "$frame/story" }, path = "/spans", length = 3 }
+
+[[step]]
+expect = { query = "story.marks", params = { story = "$frame/story" }, path = "/spans/2/conditions", contains = "Web" }
+
+[[step]]
+cmd = "text.thread"
+params = { from = "$frame/id", rect = [72, 420, 432, 500] }
+
+[[step]]
+expect = { query = "story.marks", params = { story = "$frame/story" }, path = "/spans", length = 3 }
+
+[[step]]
+expect = { query = "story.marks", params = { story = "$frame/story" }, path = "/spans/0/start", equals = 7 }
+
+[[step]]
+expect = { query = "story.marks", params = { story = "$frame/story" }, path = "/spans/1/start", equals = 18 }
+

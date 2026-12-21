@@ -1,0 +1,53 @@
+id = "FND-INTER-S01"
+title = "Convert to Button gives a named button with one On Release or Tap action; the Event select lists eight events; one Undo makes it a plain object again"
+features = ["INT-042", "INT-043"]
+observed_by = ["document", "ui"]
+setup = "in-rect"
+
+[[step]]
+cmd = "button.set"
+params = { action = "nextPage" }
+[[step]]
+expect = { query = "button.list", length = 1 }
+[[step]]
+expect = { query = "button.list", path = "/0/name", equals = "Button 1" }
+[[step]]
+expect = { query = "button.list", path = "/0/events", length = 1 }
+[[step]]
+expect = { query = "button.list", path = "/0/events/0/event", equals = "releaseOrTap" }
+[[step]]
+expect = { query = "button.list", path = "/0/events/0/actions", length = 1 }
+[[step]]
+note = "`action` is the first enabled releaseOrTap/release action, so it equals the one action"
+expect = { query = "button.list", path = "/0/action/kind", equals = "goToNextPage" }
+[[step]]
+note = "the eight events in Event order (the select lists them in this order)"
+expect = { query = "button.actionKinds", path = "/events", length = 8 }
+[[step]]
+expect = { query = "button.actionKinds", path = "/events/0/id", equals = "releaseOrTap" }
+[[step]]
+expect = { query = "button.actionKinds", path = "/events/1/id", equals = "release" }
+[[step]]
+expect = { query = "button.actionKinds", path = "/events/2/id", equals = "tap" }
+[[step]]
+expect = { query = "button.actionKinds", path = "/events/3/id", equals = "click" }
+[[step]]
+expect = { query = "button.actionKinds", path = "/events/4/id", equals = "rollOver" }
+[[step]]
+expect = { query = "button.actionKinds", path = "/events/5/id", equals = "rollOff" }
+[[step]]
+expect = { query = "button.actionKinds", path = "/events/6/id", equals = "focus" }
+[[step]]
+expect = { query = "button.actionKinds", path = "/events/7/id", equals = "blur" }
+[[step]]
+note = "UI: the panel's Event select shows the default event with its count. verify: ui.set panel = 'buttons' opens the Buttons and Forms panel (dock.rs id 'buttons'); the select's node role is ComboBox and its value reads 'On Release or Tap (1)'"
+request = { method = "ui.set", params = { panel = "buttons" } }
+[[step]]
+expect = { query = "a11y", find = { name = "Event" }, path = "/value", contains = "On Release or Tap (1)" }
+[[step]]
+screenshot = "the panel with the one action under On Release or Tap"
+[[step]]
+cmd = "edit.undo"
+[[step]]
+note = "one Undo: the rectangle is a plain object again"
+expect = { query = "button.list", length = 0 }

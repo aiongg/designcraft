@@ -1,0 +1,151 @@
+# FND-MARK-S09 (spec steps 4, 6). Runs on the S08 story. Offsets after typing 'AA' at 0 and 'BB' at 10:
+# footnote 22..25, endnote 26..29, index marker 33..36, editorial note 36..39, anchored object 39..42, anchor 7..10. The
+# deleted range 22..36 holds the footnote, the endnote and the index marker (the endnote is between
+# the two the spec names). The pasted range 7..42 holds the anchor, cross-reference, footnote,
+# endnote, index marker and editorial note, so after the paste every kind has two payloads; the
+# anchor pasted last has a fresh id. Paste goes to the end of the story with Cmd+End.
+# verify: Cmd+End moves the caret to the story end (else the paste lands elsewhere but the counts
+# still hold), and the reopened document keeps its story id ($frame/story).
+id = "FND-MARK-S09"
+title = "Typing, deleting and pasting around markers keeps each payload list in step with its markers"
+features = []
+observed_by = ["document"]
+setup = "mark-all"
+
+[[step]]
+snapshot = { name = "fn0", query = "footnote.list" }
+
+[[step]]
+snapshot = { name = "mk0", query = "story.marks", params = { story = "$frame/story" } }
+
+[[step]]
+cmd = "text.select"
+params = { story = "$frame/story", anchor = 0, focus = 0 }
+
+[[step]]
+cmd = "text.insert"
+params = { text = "AA" }
+
+[[step]]
+expect = { query = "story.marks", params = { story = "$frame/story" }, path = "/points", length = 7 }
+
+[[step]]
+cmd = "text.select"
+params = { story = "$frame/story", anchor = 10, focus = 10 }
+
+[[step]]
+cmd = "text.insert"
+params = { text = "BB" }
+
+[[step]]
+expect = { query = "story.marks", params = { story = "$frame/story" }, path = "/points", length = 7 }
+
+[[step]]
+expect = { query = "footnote.list", path = "/0/text", same = "fn0" }
+
+[[step]]
+expect = { query = "footnote.list", length = 1 }
+
+[[step]]
+expect = { query = "endnote.list", length = 1 }
+
+[[step]]
+expect = { query = "note.list", length = 1 }
+
+[[step]]
+expect = { query = "index.list", length = 1 }
+
+[[step]]
+expect = { query = "anchor.list", length = 1 }
+
+[[step]]
+expect = { query = "xref.list", length = 1 }
+
+[[step]]
+cmd = "text.select"
+params = { story = "$frame/story", anchor = 22, focus = 36 }
+
+[[step]]
+cmd = "text.delete"
+
+[[step]]
+expect = { query = "story.marks", params = { story = "$frame/story" }, path = "/points", length = 4 }
+
+[[step]]
+expect = { query = "footnote.list", length = 0 }
+
+[[step]]
+expect = { query = "endnote.list", length = 0 }
+
+[[step]]
+expect = { query = "index.list", length = 0 }
+
+[[step]]
+expect = { query = "note.list", length = 1 }
+
+[[step]]
+expect = { query = "anchor.list", length = 1 }
+
+[[step]]
+cmd = "edit.undo"
+
+[[step]]
+expect = { query = "story.marks", params = { story = "$frame/story" }, path = "/points", length = 7 }
+
+[[step]]
+expect = { query = "footnote.list", path = "/0/text", equals = "Footnote text" }
+
+[[step]]
+expect = { query = "footnote.list", path = "/0/id", same = "fn0" }
+
+[[step]]
+cmd = "text.select"
+params = { story = "$frame/story", anchor = 7, focus = 42 }
+
+[[step]]
+cmd = "edit.copy"
+
+[[step]]
+key = "Cmd+End"
+
+[[step]]
+cmd = "edit.paste"
+
+[[step]]
+expect = { query = "anchor.list", length = 2 }
+
+[[step]]
+expect = { query = "anchor.list", path = "/1/id", not_equals = "$a/id" }
+
+[[step]]
+expect = { query = "note.list", length = 2 }
+
+[[step]]
+expect = { query = "footnote.list", length = 2 }
+
+[[step]]
+expect = { query = "endnote.list", length = 2 }
+
+[[step]]
+expect = { query = "index.list", length = 2 }
+
+[[step]]
+expect = { query = "xref.list", length = 2 }
+
+[[step]]
+expect = { query = "story.marks", params = { story = "$frame/story" }, path = "/points", length = 14 }
+
+[[step]]
+cmd = "file.save"
+params = { path = "$out/mark-s09.designcraft" }
+
+[[step]]
+cmd = "file.close"
+
+[[step]]
+cmd = "file.open"
+params = { path = "$out/mark-s09.designcraft" }
+
+[[step]]
+expect = { query = "story.marks", params = { story = "$frame/story" }, path = "/points", length = 14 }
+

@@ -1,0 +1,8 @@
+id = "FND-CMS-S16"
+title = "cms::differences lists the differing settings by label; an old ui.json loads with the defaults"
+features = ["COL-076"]
+observed_by = ["document"]
+not_scriptable = "unit-level: needs `cms::differences(a, b)` (no control method compares two ColorSettings; its users, PRE-P09's preflight rule and the book check, are other packages) and the serde load of a ui.json written before this package (the runner has no ui.json). The engine's cms tests cover both. Missing control method for a scripted check: color.settingsDiff {a, b} or the preflight rule that calls it."
+
+[[step]]
+cmd = "color.settings"

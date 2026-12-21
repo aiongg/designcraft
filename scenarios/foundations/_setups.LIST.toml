@@ -1,0 +1,261 @@
+# Setups for the FND-LIST scenarios (PR #4632, head c762d6ae2). Every name starts with list-.
+
+# list-styles: a frame with the text "Body text here" (bytes 0..4 selected), five paragraph styles
+# Alder, Birch, Cedar, Dogwood and Elm (the last two in the group Trees, so their keys are Trees/Dogwood
+# and Trees/Elm and their rows read Dogwood and Elm) and five character styles Fern, Gorse, Hazel, Iris
+# and Juniper. Saved: $frame. The style panels are opened by the scenarios (ui.set panel).
+[[list-styles]]
+cmd = "file.new"
+
+[[list-styles]]
+cmd = "frame.create"
+params = { rect = [72, 72, 432, 400], content = "text", text = "Body text here", caret = false }
+save = "frame"
+
+[[list-styles]]
+tool = "type"
+
+[[list-styles]]
+cmd = "style.paragraph.create"
+params = { name = "Alder" }
+
+[[list-styles]]
+cmd = "style.paragraph.create"
+params = { name = "Birch" }
+
+[[list-styles]]
+cmd = "style.paragraph.create"
+params = { name = "Cedar" }
+
+[[list-styles]]
+cmd = "style.paragraph.create"
+params = { name = "Dogwood" }
+
+[[list-styles]]
+cmd = "style.paragraph.create"
+params = { name = "Elm" }
+
+[[list-styles]]
+cmd = "style.group"
+params = { kind = "paragraph", names = ["Dogwood", "Elm"], group = "Trees" }
+
+[[list-styles]]
+cmd = "style.character.create"
+params = { name = "Fern" }
+
+[[list-styles]]
+cmd = "style.character.create"
+params = { name = "Gorse" }
+
+[[list-styles]]
+cmd = "style.character.create"
+params = { name = "Hazel" }
+
+[[list-styles]]
+cmd = "style.character.create"
+params = { name = "Iris" }
+
+[[list-styles]]
+cmd = "style.character.create"
+params = { name = "Juniper" }
+
+[[list-styles]]
+cmd = "text.select"
+params = { story = "$frame/story", anchor = 0, focus = 4 }
+
+
+# list-names: paragraph styles Lede, Lede Bold, Caption and Title, the selected text (bytes 0..4)
+# in Lede, the Type tool active. Stands for the spec's Body, Bold Intro, Caption and Title. Saved: $frame.
+[[list-names]]
+cmd = "file.new"
+
+[[list-names]]
+cmd = "frame.create"
+params = { rect = [72, 72, 432, 400], content = "text", text = "Body text here", caret = false }
+save = "frame"
+
+[[list-names]]
+tool = "type"
+
+[[list-names]]
+cmd = "style.paragraph.create"
+params = { name = "Lede" }
+
+[[list-names]]
+cmd = "style.paragraph.create"
+params = { name = "Lede Bold" }
+
+[[list-names]]
+cmd = "style.paragraph.create"
+params = { name = "Caption" }
+
+[[list-names]]
+cmd = "style.paragraph.create"
+params = { name = "Title" }
+
+[[list-names]]
+cmd = "text.select"
+params = { story = "$frame/story", anchor = 0, focus = 4 }
+
+[[list-names]]
+cmd = "style.paragraph.apply"
+params = { name = "Lede" }
+
+
+# list-swatches: user swatches Rose, Sage, Teal, Umber and Violet (stand for S1 to S5), Moss in the
+# colour group Hues, and one frame, selected, filled with Umber (S4). The default layer is renamed L1.
+# The Swatches panel is open. Saved: $obj (id), $doc0 (document.inspect).
+[[list-swatches]]
+cmd = "file.new"
+
+[[list-swatches]]
+cmd = "swatch.create"
+params = { name = "Rose", color = "#cc4466" }
+
+[[list-swatches]]
+cmd = "swatch.create"
+params = { name = "Sage", color = "#88aa88" }
+
+[[list-swatches]]
+cmd = "swatch.create"
+params = { name = "Teal", color = "#2a8a8a" }
+
+[[list-swatches]]
+cmd = "swatch.create"
+params = { name = "Umber", color = "#884422" }
+
+[[list-swatches]]
+cmd = "swatch.create"
+params = { name = "Violet", color = "#7744aa" }
+
+[[list-swatches]]
+cmd = "swatch.create"
+params = { name = "Moss", color = "#556b2f" }
+
+[[list-swatches]]
+cmd = "swatch.newColorGroup"
+params = { name = "Hues", swatches = ["Moss"] }
+
+[[list-swatches]]
+cmd = "frame.create"
+params = { rect = [72, 72, 300, 200] }
+save = "obj"
+
+[[list-swatches]]
+cmd = "object.fill"
+params = { swatch = "Umber", ids = ["$obj/id"] }
+
+[[list-swatches]]
+cmd = "selection.set"
+params = { ids = ["$obj/id"] }
+
+[[list-swatches]]
+expect = { query = "document.inspect", path = "/layers", exists = true, save = "doc0" }
+
+[[list-swatches]]
+cmd = "layer.set"
+params = { id = "$doc0/layers/0/id", name = "L1" }
+
+[[list-swatches]]
+request = { method = "ui.set", params = { panel = "swatches" } }
+
+
+# list-layers: three layers L1 (the default layer, renamed), L2 and L3, with one frame on each
+# ($a on L1, $b on L2, $c on L3); the frame on L1 is selected and L1 is the active layer; the Layers
+# panel is open. Layer ids: $doc0/layers/0/id (L1), $l2/id, $l3/id. verify: layer.new makes the new layer
+# active, so a frame.create after it lands on that layer.
+[[list-layers]]
+cmd = "file.new"
+
+[[list-layers]]
+expect = { query = "document.inspect", path = "/layers", exists = true, save = "doc0" }
+
+[[list-layers]]
+cmd = "layer.set"
+params = { id = "$doc0/layers/0/id", name = "L1" }
+
+[[list-layers]]
+cmd = "frame.create"
+params = { rect = [72, 72, 150, 120] }
+save = "a"
+
+[[list-layers]]
+cmd = "layer.new"
+params = { name = "L2" }
+save = "l2"
+
+[[list-layers]]
+cmd = "frame.create"
+params = { rect = [172, 72, 250, 120] }
+save = "b"
+
+[[list-layers]]
+cmd = "layer.new"
+params = { name = "L3" }
+save = "l3"
+
+[[list-layers]]
+cmd = "frame.create"
+params = { rect = [272, 72, 350, 120] }
+save = "c"
+
+[[list-layers]]
+cmd = "layer.activate"
+params = { id = "$doc0/layers/0/id" }
+
+[[list-layers]]
+cmd = "selection.set"
+params = { ids = ["$a/id"] }
+
+[[list-layers]]
+request = { method = "ui.set", params = { panel = "layers" } }
+
+
+# list-s17: swatches Rose and Sage, an empty colour group Hues, paragraph styles Alder and Birch, a
+# frame, and three layers L1 (renamed default), L2, L3. Saved: $doc0 (document.inspect), $l2, $l3 (ids).
+# verify: swatch.newColorGroup accepts no swatches.
+[[list-s17]]
+cmd = "file.new"
+
+[[list-s17]]
+cmd = "swatch.create"
+params = { name = "Rose", color = "#cc4466" }
+
+[[list-s17]]
+cmd = "swatch.create"
+params = { name = "Sage", color = "#88aa88" }
+
+[[list-s17]]
+cmd = "swatch.newColorGroup"
+params = { name = "Hues" }
+
+[[list-s17]]
+cmd = "frame.create"
+params = { rect = [72, 72, 150, 120] }
+save = "a"
+
+[[list-s17]]
+cmd = "style.paragraph.create"
+params = { name = "Alder" }
+
+[[list-s17]]
+cmd = "style.paragraph.create"
+params = { name = "Birch" }
+
+[[list-s17]]
+expect = { query = "document.inspect", path = "/layers", exists = true, save = "doc0" }
+
+[[list-s17]]
+cmd = "layer.set"
+params = { id = "$doc0/layers/0/id", name = "L1" }
+
+[[list-s17]]
+cmd = "layer.new"
+params = { name = "L2" }
+save = "l2"
+
+[[list-s17]]
+cmd = "layer.new"
+params = { name = "L3" }
+save = "l3"
+

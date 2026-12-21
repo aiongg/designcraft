@@ -1,0 +1,125 @@
+id = "FND-LINK-S03"
+title = "Relink one missing graphic and the others found with it relink in the same undo step; a same-named file with other bytes stays missing"
+features = ["GFX-068", "GFX-117"]
+observed_by = ["document", "ui", "a11y"]
+setup = "lk-doc"
+
+[[step]]
+fs = "copy"
+params = { from = "$out/art", to = "$out/moved" }
+
+[[step]]
+cmd = "file.place"
+params = { path = "$out/art/b.png", x = 72, y = 72, width = 100 }
+save = "g1"
+
+[[step]]
+cmd = "links.unembed"
+params = { asset = "$g1/asset" }
+note = "an auto-embedded graphic (at most 48 KiB) is never missing; linking it to its file makes the missing-link behaviour testable"
+
+[[step]]
+cmd = "file.place"
+params = { path = "$out/art/c.png", x = 200, y = 72, width = 100 }
+save = "g2"
+
+[[step]]
+cmd = "links.unembed"
+params = { asset = "$g2/asset" }
+note = "an auto-embedded graphic (at most 48 KiB) is never missing; linking it to its file makes the missing-link behaviour testable"
+
+[[step]]
+cmd = "file.place"
+params = { path = "$out/art/wide.png", x = 330, y = 72, width = 200 }
+save = "g3"
+
+[[step]]
+cmd = "links.unembed"
+params = { asset = "$g3/asset" }
+note = "an auto-embedded graphic (at most 48 KiB) is never missing; linking it to its file makes the missing-link behaviour testable"
+
+[[step]]
+cmd = "file.saveAs"
+params = { path = "$out/s03.designcraft" }
+
+[[step]]
+fs = "remove"
+params = { path = "$out/art" }
+
+[[step]]
+cmd = "prefs.set"
+params = { findMissingLinks = "off" }
+note = "the search near the document on open would otherwise relink the removed file from the copy in $out/alt"
+
+[[step]]
+cmd = "file.close"
+
+[[step]]
+cmd = "file.open"
+params = { path = "$out/s03.designcraft" }
+
+[[step]]
+cmd = "links.searchChosenFolder"
+params = { on = true }
+
+[[step]]
+cmd = "links.relink"
+params = { asset = "$g1/asset", path = "$out/moved/b.png", findOthers = true }
+save = "r"
+
+[[step]]
+expect = { saved = "r", path = "/others/relinked", equals = 2 }
+
+[[step]]
+expect = { saved = "r", path = "/others/notFound", length = 0 }
+
+[[step]]
+expect = { query = "links.summary", path = "/missing", length = 0 }
+
+[[step]]
+cmd = "edit.undo"
+
+[[step]]
+expect = { query = "links.summary", path = "/missing", length = 3 }
+note = "one Undo makes all three missing again"
+
+[[step]]
+cmd = "links.relink"
+params = { asset = "$g1/asset", path = "$out/moved/b.png" }
+note = "same name, other bytes: replace $out/moved/c.png by a different file first; then c.png is in others.notFound and the status line adds '; 1 still missing'"
+
+[[step]]
+expect = { query = "links.summary", path = "/missing", length = 2 }
+note = "without findOthers only the chosen graphic changes"
+
+[[step]]
+cmd = "edit.undo"
+
+[[step]]
+expect = { query = "links.summary", path = "/missing", length = 3 }
+
+[[step]]
+click_label = { role = "Button", name = "Close" }
+note = "the Missing or Modified Links notice the open showed"
+
+[[step]]
+note = "the Relink… route: Links panel, b.png's row chosen by selecting its graphic, the system file picker answered with the moved file"
+click_label = "Links"
+
+[[step]]
+cmd = "selection.set"
+params = { ids = ["$g1/id"] }
+
+[[step]]
+click_label = { role = "Button", name = "Relink\u2026" }
+
+[[step]]
+native_answer = { path = "$out/moved/b.png" }
+
+[[step]]
+expect = { query = "links.summary", path = "/missing", length = 0 }
+note = "Link Options › Search for Missing Links in the Chosen Folder is on: the other two are relinked from the same folder"
+
+[[step]]
+expect = { query = "announcements", contains = "Relinked b.png and 2 other missing links" }
+note = "the status line's text, announced"

@@ -1,0 +1,35 @@
+# FND-MARK-S13 (Engine commands, steps 14, 15). The host story has two footnotes; the table's endnote
+# is in cell 0,1 and a second endnote in the cell merged over row 1 (queried at its origin 1,0).
+# Condition and tracked-change spans for the same text are covered by FND-MARK-S16; the nested table
+# case ('if present') is not set up. Status: scriptable. verify: text.insert puts the typed marker
+# character in the cell and table.insert places the table between the two footnotes (see the setup).
+id = "FND-MARK-S13"
+title = "story.marks on a table cell lists only that cell's markers; a merged cell's marker appears once"
+features = []
+observed_by = ["document"]
+setup = "mark-cells"
+
+[[step]]
+expect = { query = "story.marks", params = { story = "$frame/story" }, path = "/points", length = 2 }
+
+[[step]]
+expect = { query = "story.marks", params = { story = "$frame/story" }, path = "/points/0/kind", equals = "footnote" }
+
+[[step]]
+expect = { query = "story.marks", params = { story = "$frame/story" }, path = "/points/1/kind", equals = "footnote" }
+
+[[step]]
+expect = { query = "story.marks", params = { story = "$frame/story", table = "$t/table", row = 0, col = 1 }, path = "/points", length = 1 }
+
+[[step]]
+expect = { query = "story.marks", params = { story = "$frame/story", table = "$t/table", row = 0, col = 1 }, path = "/points/0/kind", equals = "endnote" }
+
+[[step]]
+expect = { query = "story.marks", params = { story = "$frame/story", table = "$t/table", row = 1, col = 0 }, path = "/points", length = 1 }
+
+[[step]]
+expect = { query = "story.marks", params = { story = "$frame/story", table = "$t/table", row = 1, col = 0 }, path = "/points/0/kind", equals = "endnote" }
+
+[[step]]
+expect = { query = "story.marks", params = { story = "$frame/story", table = "$t/table", row = 0, col = 0 }, path = "/points", length = 0 }
+

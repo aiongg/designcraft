@@ -1,0 +1,51 @@
+id = "FND-FIND-S03"
+title = "Wildcard codes: any digit, any letter, any character but a paragraph end, white space and any page number; an unknown code is literal text"
+features = ["TED-071", "TED-170"]
+observed_by = ["document", "ui", "a11y"]
+setup = "fd-wild"
+# fd-wild (_setups.FIND.toml): "a1 b2<tab>c", a paragraph return, "z ^zz" and a page-number character.
+
+[[step]]
+note = "^9: one digit per match"
+expect = { query = "find.find", params = { find = "^9" }, length = 2 }
+[[step]]
+expect = { query = "find.find", params = { find = "^9" }, path = "/0/text", equals = "1" }
+[[step]]
+note = "^$: one letter per match (a, b, c, z, z, z)"
+expect = { query = "find.find", params = { find = "^$" }, length = 6 }
+[[step]]
+note = "^?: any one character but a paragraph end. verify: the page-number character and the tab count; the count is the story's characters minus the paragraph return"
+expect = { query = "find.find", params = { find = "^?" }, length = 13 }
+[[step]]
+note = "^w: one space or tab, each a match of its own (two spaces and a tab: three matches)"
+expect = { query = "find.find", params = { find = "^w" }, length = 3 }
+[[step]]
+note = "^#: any page-number character"
+expect = { query = "find.find", params = { find = "^#" }, length = 1 }
+[[step]]
+note = "an unknown code searches the literal text"
+expect = { query = "find.find", params = { find = "^zz" }, length = 1 }
+[[step]]
+expect = { query = "find.find", params = { find = "^zz" }, path = "/0/text", equals = "^zz" }
+# The Find what picker on the Text tab: Wildcards and Markers.
+# verify: the dialog opens through app.findChange on its Text tab; the pickers are the buttons "Insert Special Character for Find|Change"; a submenu row opens by hovering it; labels are "<name> (<code>)"; ui.inspect lists the draft under /dialog/fields.
+[[step]]
+request = { method = "ui.menu.invoke", params = { command = "app.findChange" } }
+[[step]]
+click_label = { role = "Button", name = "Insert Special Character for Find" }
+[[step]]
+hover_label = { role = "MenuItem", name = "Wildcards" }
+[[step]]
+expect = { query = "a11y", find = { role = "MenuItem", name = "Any Digit (^9)" }, exists = true }
+[[step]]
+expect = { query = "a11y", find = { role = "MenuItem", name = "Any Letter (^$)" }, exists = true }
+[[step]]
+expect = { query = "a11y", find = { role = "MenuItem", name = "Any Character (^?)" }, exists = true }
+[[step]]
+expect = { query = "a11y", find = { role = "MenuItem", name = "White Space (^w)" }, exists = true }
+[[step]]
+expect = { query = "a11y", find = { role = "MenuItem", name = "Any Kanji (^K)" }, exists = true }
+[[step]]
+hover_label = { role = "MenuItem", name = "Markers" }
+[[step]]
+expect = { query = "a11y", find = { role = "MenuItem", name = "Any Page Number (^#)" }, exists = true }

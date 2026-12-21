@@ -1,0 +1,66 @@
+id = "FND-STRUCT-S10"
+title = "Structure order, nesting, attributes and tags survive Save and reopen; pasted and duplicated frames are implicit and at the end"
+features = ["ACC-019"]
+observed_by = ["document", "export"]
+setup = "st-abc"
+# The saved file is read with zip_entry. Old documents and newer element kinds stay a person step: fs = write can write a file, but no
+# fixture generator builds a .designcraft of an older or newer schema (see the person step).
+
+[[step]]
+cmd = "xml.newElement"
+params = { tag = "Article", wrap = [{ item = "$b/id" }, { item = "$c/id" }] }
+save = "art"
+[[step]]
+cmd = "xml.setAttribute"
+params = { node = { element = "$art/element" }, name = "lang", value = "en" }
+[[step]]
+cmd = "xml.moveElement"
+params = { node = { item = "$a/id" }, parent = "$art/element", index = 1 }
+[[step]]
+expect = { query = "xml.structure", path = "", exists = true, save = "before" }
+[[step]]
+cmd = "file.saveAs"
+params = { path = "$out/struct-s10.designcraft" }
+[[step]]
+expect = { query = "zip_entry", params = { path = "$out/struct-s10.designcraft", entry = "document.json" }, contains = "Article" }
+note = "the saved file holds the structure"
+[[step]]
+cmd = "file.close"
+params = {}
+[[step]]
+cmd = "file.open"
+params = { path = "$out/struct-s10.designcraft" }
+[[step]]
+expect = { query = "xml.structure", path = "/tree", length = 4 }
+[[step]]
+expect = { query = "xml.structure", path = "/tree/0/tag", equals = "Article" }
+[[step]]
+expect = { query = "xml.structure", path = "/tree/0/attrs", contains = ["lang", "en"] }
+[[step]]
+expect = { query = "xml.structure", path = "/tree/1/text", equals = "Bravo" }
+[[step]]
+expect = { query = "xml.structure", path = "/tree/2/text", equals = "Alpha" }
+[[step]]
+expect = { query = "xml.structure", path = "/tree/3/text", equals = "Charlie" }
+[[step]]
+expect = { query = "xml.structure", path = "/tree/1/depth", equals = 1 }
+note = "verify: element ids differ after reopen; the check compares tags, texts, depths and attrs, not ids"
+# A duplicated tagged frame and a pasted one keep their tag and land at the end.
+[[step]]
+cmd = "selection.set"
+params = { ids = ["$a/id"] }
+note = "verify: item ids are kept on reopen; if not, select by label instead"
+[[step]]
+cmd = "edit.duplicate"
+[[step]]
+expect = { query = "xml.structure", path = "/tree/4/tag", equals = "Story" }
+[[step]]
+expect = { query = "xml.structure", path = "/tree/4/text", equals = "Alpha" }
+[[step]]
+cmd = "edit.copy"
+[[step]]
+cmd = "edit.paste"
+[[step]]
+expect = { query = "xml.structure", path = "/tree/5/text", equals = "Alpha" }
+[[step]]
+person = "Same check as FND-INTER-S16: a file saved by the previous build opens with its structure in page, top, left order, the previous build ignores the new structure fields, and a file with an element kind from a newer version opens."

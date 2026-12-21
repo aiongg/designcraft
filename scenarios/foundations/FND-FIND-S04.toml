@@ -1,0 +1,99 @@
+id = "FND-FIND-S04"
+title = "Variable codes: ^v finds every instance, each kind code finds only its kind, a missing kind finds nothing without an error, and Change to refuses them"
+features = ["TED-070"]
+observed_by = ["document", "ui", "a11y"]
+setup = "fd-vars"
+# fd-vars (_setups.FIND.toml): one instance each of custom text, file name, last page number and creation date.
+# ^Y ^Z (running headers), ^H (chapter number), ^o (modification date) and ^D (output date) have no instance here.
+# verify: variables.define / variables.insert make these four kinds with only {name, type, text?}.
+
+[[step]]
+note = "^v finds every variable instance"
+expect = { query = "find.find", params = { find = "^v" }, length = 4 }
+[[step]]
+note = "custom text"
+expect = { query = "find.find", params = { find = "^u" }, length = 1 }
+[[step]]
+note = "file name"
+expect = { query = "find.find", params = { find = "^l" }, length = 1 }
+[[step]]
+note = "last page number"
+expect = { query = "find.find", params = { find = "^T" }, length = 1 }
+[[step]]
+note = "creation date"
+expect = { query = "find.find", params = { find = "^O" }, length = 1 }
+[[step]]
+note = "chapter number: none in this document, and no error"
+expect = { query = "find.find", params = { find = "^H" }, length = 0 }
+[[step]]
+expect = { query = "find.find", params = { find = "^Y" }, length = 0 }
+[[step]]
+expect = { query = "find.find", params = { find = "^Z" }, length = 0 }
+[[step]]
+expect = { query = "find.find", params = { find = "^o" }, length = 0 }
+[[step]]
+expect = { query = "find.find", params = { find = "^D" }, length = 0 }
+[[step]]
+note = "GREP tab: the same result"
+expect = { query = "find.find", params = { find = "~v", grep = true }, length = 4 }
+[[step]]
+expect = { query = "find.find", params = { find = "~u", grep = true }, length = 1 }
+[[step]]
+expect = { query = "find.find", params = { find = "~l", grep = true }, length = 1 }
+[[step]]
+expect = { query = "find.find", params = { find = "~T", grep = true }, length = 1 }
+[[step]]
+expect = { query = "find.find", params = { find = "~O", grep = true }, length = 1 }
+[[step]]
+expect = { query = "find.find", params = { find = "~H", grep = true }, length = 0 }
+[[step]]
+expect = { query = "find.find", params = { find = "~D", grep = true }, length = 0 }
+[[step]]
+note = "a document without that kind: the file-name code finds nothing and is not an error"
+cmd = "file.new"
+params = { pages = 1, facingPages = false }
+[[step]]
+cmd = "frame.create"
+params = { rect = [36, 36, 300, 200], content = "text", text = "no variables here" }
+save = "g"
+[[step]]
+expect = { query = "find.find", params = { find = "^l" }, length = 0 }
+[[step]]
+expect = { query = "find.find", params = { find = "~l", grep = true }, length = 0 }
+[[step]]
+note = "Change to with a find-only code is refused and changes nothing. verify: the refusal text"
+cmd = "find.change"
+params = { find = "no", change = "^v" }
+expect_error = "can only be used in Find what"
+[[step]]
+cmd = "find.change"
+params = { find = "no", change = "~F", grep = true }
+expect_error = "can only be used in Find what"
+[[step]]
+expect = { query = "story.get", params = { story = "$g/story" }, path = "/text", equals = "no variables here" }
+# The Find what picker (Text tab): the Variable submenu.
+# verify: the dialog opens through app.findChange on its Text tab; the pickers are the buttons "Insert Special Character for Find|Change"; a submenu row opens by hovering it; labels are "<name> (<code>)"; ui.inspect lists the draft under /dialog/fields.
+[[step]]
+request = { method = "ui.menu.invoke", params = { command = "app.findChange" } }
+[[step]]
+click_label = { role = "Button", name = "Insert Special Character for Find" }
+[[step]]
+hover_label = { role = "MenuItem", name = "Variable" }
+[[step]]
+expect = { query = "a11y", find = { role = "MenuItem", name = "Running Header (Paragraph Style) (^Y)" }, exists = true }
+[[step]]
+expect = { query = "a11y", find = { role = "MenuItem", name = "Running Header (Character Style) (^Z)" }, exists = true }
+[[step]]
+expect = { query = "a11y", find = { role = "MenuItem", name = "Custom Text (^u)" }, exists = true }
+[[step]]
+expect = { query = "a11y", find = { role = "MenuItem", name = "Last Page Number (^T)" }, exists = true }
+[[step]]
+expect = { query = "a11y", find = { role = "MenuItem", name = "Chapter Number (^H)" }, exists = true }
+[[step]]
+expect = { query = "a11y", find = { role = "MenuItem", name = "Creation Date (^O)" }, exists = true }
+[[step]]
+expect = { query = "a11y", find = { role = "MenuItem", name = "Modification Date (^o)" }, exists = true }
+[[step]]
+expect = { query = "a11y", find = { role = "MenuItem", name = "Output Date (^D)" }, exists = true }
+[[step]]
+expect = { query = "a11y", find = { role = "MenuItem", name = "File Name (^l)" }, exists = true }

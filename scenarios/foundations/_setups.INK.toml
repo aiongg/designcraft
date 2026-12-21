@@ -1,0 +1,66 @@
+# Setups for FND-INK (PR #4658, head d73ab7c37). Fresh app, no preferences file.
+# ink.list order: Cyan, Magenta, Yellow, Black (0-3), then the spot swatches in creation order (4 = Gold, 5 = Navy).
+# verify: a new document holds no spot swatch of its own, so Gold is index 4.
+
+# Two one-page spreads, a light spot (Gold), a dark spot (Navy) and a 400% process colour (Rich), each on a square of
+# page 1, so the Separations Preview has six plates: Cyan, Magenta, Yellow, Black, Gold, Navy. Page 2 is empty.
+[[ink-doc]]
+cmd = "file.new"
+params = { pages = 2, facingPages = false }
+[[ink-doc]]
+cmd = "swatch.create"
+params = { name = "Gold", spot = true, color = { c = 0, m = 20, y = 80, k = 10 } }
+[[ink-doc]]
+cmd = "swatch.create"
+params = { name = "Navy", spot = true, color = { c = 100, m = 80, y = 0, k = 60 } }
+[[ink-doc]]
+cmd = "swatch.create"
+params = { name = "Rich", color = { c = 100, m = 100, y = 100, k = 100 } }
+[[ink-doc]]
+cmd = "frame.create"
+params = { rect = [72, 72, 172, 172] }
+save = "gold"
+[[ink-doc]]
+cmd = "object.fill"
+params = { swatch = "Gold", ids = ["$gold/id"] }
+[[ink-doc]]
+cmd = "frame.create"
+params = { rect = [200, 72, 300, 172] }
+save = "navy"
+[[ink-doc]]
+cmd = "object.fill"
+params = { swatch = "Navy", ids = ["$navy/id"] }
+[[ink-doc]]
+cmd = "frame.create"
+params = { rect = [72, 200, 172, 300] }
+save = "rich"
+[[ink-doc]]
+cmd = "object.fill"
+params = { swatch = "Rich", ids = ["$rich/id"] }
+
+# The same, with the Separations Preview panel open and the preview on, all inks shown.
+[[ink-preview]]
+use = "ink-doc"
+[[ink-preview]]
+cmd = "window.panel"
+params = { panel = "separations" }
+[[ink-preview]]
+cmd = "view.separations"
+params = { plate = "all" }
+
+# Spots for the duplicate checks: two names of one ink (case only), and two names with one colour. No Gold or Navy.
+[[ink-dups]]
+cmd = "file.new"
+params = { pages = 2, facingPages = false }
+[[ink-dups]]
+cmd = "swatch.create"
+params = { name = "Metallic Gold", spot = true, color = { c = 0, m = 20, y = 80, k = 10 } }
+[[ink-dups]]
+cmd = "swatch.create"
+params = { name = "METALLIC GOLD", spot = true, color = { c = 0, m = 20, y = 80, k = 10 } }
+[[ink-dups]]
+cmd = "swatch.create"
+params = { name = "Rose", spot = true, color = { c = 0, m = 60, y = 20, k = 0 } }
+[[ink-dups]]
+cmd = "swatch.create"
+params = { name = "Pink", spot = true, color = { c = 0, m = 60, y = 20, k = 0 } }

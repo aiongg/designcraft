@@ -1,0 +1,74 @@
+id = "FND-CMS-S03"
+title = "Colour management off: the state line, editable policies, sRGB and Device CMYK, embedded image profile ignored, everything back when on"
+features = ["COL-221"]
+observed_by = ["ui", "render", "export"]
+setup = "cms-reset"
+# needs: #4691 (ui.render probe). verify: placed image fills 100 pt from (72, 72).
+# The embedded profile of the placed PNG is "Fixture Wide RGB" (wider primaries than sRGB), so ignoring it
+# changes the pixels.
+
+[[step]]
+cmd = "file.new"
+[[step]]
+cmd = "color.assignProfiles"
+params = { cmyk = "DesignCraft Generic CMYK (SWOP-like)" }
+[[step]]
+cmd = "file.place"
+params = { base64 = "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAA7GlDQ1BGaXh0dXJlIFdpZGUgUkdCAAB4nGNgYLyTl5+XyuTAwJCbV1IU5O6kEBEZpcCABBKTiwsY8IJv1xgYQfRlXfzqsALOlNTiZCD9AYizkwuKShgYGGOAbPnykgIQuwbIFikCOgrIngBip0PYS0DsJAh7B1hNSJAzkH0GyBZIR2InIbGhdoGAoFtmRUlpUapCeGZKqgLQ42S4HS8oSa0oAdH+5XkK5flF2ToKefkKyfkFlUWZ6RlAGUQ4I8IPITZHFKgT6EeWfwgxk34GhgV6DAz80xFiakZAbwHF9s1LLi0qg1rNyGTMwAAAKYlBTjTnhuMAAAAUSURBVHicYzxhI8eADTBhFR20EgDn/gEyBvIzqQAAAABJRU5ErkJggg==", name = "embedded.png", x = 72, y = 72, width = 100 }
+[[step]]
+cmd = "frame.create"
+params = { rect = [200, 72, 300, 172] }
+save = "r"
+[[step]]
+cmd = "object.color"
+params = { color = { c = 60, m = 10, y = 0, k = 0 }, ids = ["$r/id"] }
+[[step]]
+snapshot = { name = "on_image", query = "ui.render", params = { page = 0, probe = [72, 72, 100, 100] } }
+[[step]]
+snapshot = { name = "on_cmyk", query = "ui.render", params = { page = 0, probe = [200, 72, 100, 100] } }
+[[step]]
+menu = "Edit › Color Settings…"
+[[step]]
+dialog_set = { field = "enabled", value = false }
+[[step]]
+note = "the state line under the switch; the rest stays editable"
+expect = { query = "a11y", find = { name = "Colours use uncalibrated formulas; profiles are ignored." }, exists = true }
+[[step]]
+expect = { query = "a11y", find = { role = "ComboBox", name_contains = "RGB Policy:" }, path = "/enabled", equals = true }
+[[step]]
+expect = { query = "a11y", find = { role = "ComboBox", name_contains = "RGB:" }, path = "/enabled", equals = true }
+[[step]]
+expect = { query = "a11y", find = { role = "CheckBox", name = "Ask When Pasting" }, path = "/enabled", equals = true }
+[[step]]
+screenshot = "Color Settings with colour management off"
+[[step]]
+dialog_confirm = true
+[[step]]
+expect = { query = "color.documentProfiles", path = "/enabled", equals = false }
+[[step]]
+note = "tags stay in the document"
+expect = { query = "color.documentProfiles", path = "/cmyk", equals = "DesignCraft Generic CMYK (SWOP-like)" }
+[[step]]
+note = "the image and the CMYK colour look different with sRGB and Device CMYK"
+expect = { query = "ui.render", params = { page = 0, probe = [72, 72, 100, 100] }, path = "/mean", changed = "on_image" }
+[[step]]
+expect = { query = "ui.render", params = { page = 0, probe = [200, 72, 100, 100] }, path = "/mean", changed = "on_cmyk" }
+[[step]]
+screenshot = "the page with colour management off"
+[[step]]
+note = "exports still work while off"
+cmd = "file.exportPng"
+params = { path = "$out/off.png" }
+[[step]]
+cmd = "file.exportPdf"
+params = { path = "$out/off.pdf" }
+[[step]]
+note = "turning it on again returns the earlier look exactly"
+cmd = "color.settings"
+params = { enabled = true }
+[[step]]
+expect = { query = "ui.render", params = { page = 0, probe = [72, 72, 100, 100] }, path = "/mean", same = "on_image" }
+[[step]]
+expect = { query = "ui.render", params = { page = 0, probe = [200, 72, 100, 100] }, path = "/mean", same = "on_cmyk" }
+[[step]]
+expect = { query = "color.documentProfiles", path = "/enabled", equals = true }

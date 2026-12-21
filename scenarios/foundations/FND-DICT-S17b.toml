@@ -1,0 +1,38 @@
+# needs: #4680 (user dictionaries, install and remove; not in the rollup: the commands don't exist at 9df77edf3)
+id = "FND-DICT-S17b"
+title = "Spelling decision order with user dictionaries: the document first, then the language's, then All Languages"
+features = ["LAN-018"]
+observed_by = ["document"]
+setup = "dc-p2"
+
+[[step]]
+cmd = "frame.create"
+params = { rect = [72, 72, 400, 200], content = "text", text = "Zorp Wunk" }
+save = "f"
+
+[[step]]
+cmd = "text.select"
+params = { story = "$f/story", anchor = 0, focus = 0 }
+
+[[step]]
+cmd = "dictionary.addWord"
+params = { word = "Zorp", language = "*" }
+
+[[step]]
+cmd = "dictionary.addWord"
+params = { word = "Wunk", language = "en-us", list = "removed" }
+
+[[step]]
+cmd = "spelling.setWords"
+params = { list = "removed", words = ["Zorp"] }
+
+[[step]]
+cmd = "spelling.addWord"
+params = { word = "Wunk" }
+
+[[step]]
+expect = { query = "spelling.check", params = { suggestions = false }, contains = { word = "Zorp" } }
+
+[[step]]
+expect = { query = "spelling.check", params = { suggestions = false }, not_contains = { word = "Wunk" } }
+

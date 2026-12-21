@@ -1,0 +1,93 @@
+id = "FND-STYLE-S01"
+title = "New Style Group makes an empty folder row, the same button with that group focused nests one deeper, a taken name is refused, and two Undos remove both"
+features = ["STY-030", "STY-031"]
+observed_by = ["document", "ui", "a11y", "person"]
+setup = "sty-text"
+
+[[step]]
+request = { method = "ui.set", params = { panel = "paragraphStyles" } }
+[[step]]
+expect = { query = "style.list", path = "/groups/paragraph", length = 0 }
+# The footer button, as a click.
+[[step]]
+click_label = "New Style Group"
+note = "verify: the footer button's node name is 'New Style Group' (panels/styles.rs:196). If the click finds no node, the next step still fails clearly."
+[[step]]
+expect = { query = "ui.inspect", path = "/dialog/id", equals = "styleGroupName" }
+note = "verify: the dialog JSON path; ui.inspect lists the open dialog under /dialog."
+[[step]]
+dialog_confirm = true
+[[step]]
+expect = { query = "style.list", path = "/groups/paragraph", length = 1 }
+[[step]]
+expect = { query = "style.list", path = "/groups/paragraph/0", equals = "Style Group 1" }
+[[step]]
+expect = { query = "a11y", find = { role = "TreeItem", name_contains = "Style Group 1" }, exists = true }
+note = "verify: the group row is a tree item named by the group (the final report's S01 correction)."
+# The same button with that group focused: the command opens the dialog with parent = the group.
+[[step]]
+request = { method = "ui.menu.invoke", params = { command = "app.newStyleGroup", params = { kind = "paragraph", group = "Style Group 1" } } }
+note = "stands for pressing the footer button with the group row focused (the button sends the focused group as `group`); a real click on the row first would also work but the row's node name is unverified."
+[[step]]
+dialog_confirm = true
+[[step]]
+expect = { query = "style.list", path = "/groups/paragraph", length = 2 }
+[[step]]
+expect = { query = "style.list", path = "/groups/paragraph", contains = "Style Group 1/Style Group 1" }
+# A taken name at the same level: OK refuses and the reason shows under the field.
+[[step]]
+request = { method = "ui.menu.invoke", params = { command = "app.newStyleGroup", params = { kind = "paragraph" } } }
+[[step]]
+dialog_set = { field = "name", value = "Style Group 1" }
+[[step]]
+dialog_confirm = true
+expect_error = "already exists"
+[[step]]
+expect = { query = "a11y", find = { name_contains = "already exists" }, exists = true }
+note = "the reason text under the field (the dialog stays open)"
+[[step]]
+dialog_cancel = true
+[[step]]
+expect = { query = "style.list", path = "/groups/paragraph", length = 2 }
+# Undo once: the subgroup goes; twice: the group goes.
+[[step]]
+menu = "Edit › Undo"
+[[step]]
+expect = { query = "style.list", path = "/groups/paragraph", length = 1 }
+[[step]]
+menu = "Edit › Undo"
+[[step]]
+expect = { query = "style.list", path = "/groups/paragraph", length = 0 }
+[[step]]
+menu = "Edit › Redo"
+[[step]]
+menu = "Edit › Redo"
+[[step]]
+expect = { query = "style.list", path = "/groups/paragraph", length = 2 }
+[[step]]
+expect = { query = "a11y", order = [{ role = "TreeItem", name = "Style Group 1" }, { role = "TreeItem", name = "Style Group 1" }] }
+note = "both folder rows are listed, the group first and its subgroup after it. verify: the subgroup row's name is its leaf 'Style Group 1'"
+[[step]]
+expect = { query = "a11y", find = { role = "TreeItem", name = "Style Group 1" }, path = "/expanded", equals = true }
+note = "the first match is the outer group; it is open, so the subgroup row is listed under it (groups start open)"
+# The indent: a row's bounds span the whole row, but each group row's disclosure button sits at the row's indent.
+# Collapsing the subgroup by keyboard gives its button another name, so the two buttons can be told apart.
+[[step]]
+snapshot = { name = "outerToggle", query = "a11y", find = { role = "Button", name = "Collapse Style Group 1" } }
+[[step]]
+focus_label = { role = "TreeItem", name = "Style Group 1" }
+[[step]]
+key = "ArrowDown"
+[[step]]
+key = "ArrowLeft"
+[[step]]
+expect = { query = "a11y", find = { role = "Button", name = "Collapse Style Group 1" }, path = "/bounds/0", same = "outerToggle" }
+note = "the outer group stays open, its button where it was"
+[[step]]
+expect = { query = "a11y", find = { role = "Button", name = "Expand Style Group 1" }, path = "/bounds/0", greater = "outerToggle" }
+note = "the subgroup's disclosure button starts right of the outer group's: its row is indented one step deeper"
+[[step]]
+expect = { query = "style.list", path = "/groups/paragraph", length = 2 }
+# item: screenshot-enough
+[[step]]
+person = "Paragraph Styles panel: both group rows show the folder glyph. (Row order, the open state and the indent are scripted above.)"

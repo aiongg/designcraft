@@ -1,0 +1,9 @@
+id = "FND-PRESET-S07"
+title = "Presets kept in the old preferences shape move into the store once, and prefs.json keeps the legacy arrays"
+features = ["DOC-005"]
+observed_by = ["document", "export"]
+not_scriptable = "needs a control method that starts the app on a config folder holding a prefs.json with the old documentPresets and exportPresets arrays, restarts it twice, and reads prefs.json and the presets folder afterwards. The in-process runner has an in-memory place and no restart. Covered by the engine migration test (rollup hand-test 7 checks the same by hand)."
+
+[[step]]
+note = "what a script could check once the host can restart on a folder: preset.list user entries for each kind, file.new {preset}, file.exportBatch {preset}, the same lists after the second start, a deleted preset staying deleted, prefs.json unchanged, the marker file legacy-migrated beside the preset folders"
+cmd = "preset.kinds"

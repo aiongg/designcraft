@@ -1,0 +1,69 @@
+id = "FND-CMS-S10"
+title = "IDML keeps the image colour settings (named profile and intent); document-level tags are not carried; the open policies apply after import"
+features = ["COL-222"]
+observed_by = ["export", "document"]
+setup = "cms-reset"
+# Changed 20 Dec (area lead): the IDML specification is no longer published, so the scenario round-trips through
+# our own IDML writer and reader instead of reading a hand-made IDML. Not scripted: the mapping of each attribute
+# value (UseColorSettings, $ID/None, $ID/Embedded) of an externally made IDML (`fs = "write"` can write the bytes, but the IDML
+# specification is not published, so no faithful IDML from another tool can be made from our own data).
+# verify: the intent word the read shows is 'perceptual'.
+
+[[step]]
+cmd = "file.new"
+[[step]]
+cmd = "file.place"
+params = { base64 = "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAA7GlDQ1BGaXh0dXJlIFdpZGUgUkdCAAB4nGNgYLyTl5+XyuTAwJCbV1IU5O6kEBEZpcCABBKTiwsY8IJv1xgYQfRlXfzqsALOlNTiZCD9AYizkwuKShgYGGOAbPnykgIQuwbIFikCOgrIngBip0PYS0DsJAh7B1hNSJAzkH0GyBZIR2InIbGhdoGAoFtmRUlpUapCeGZKqgLQ42S4HS8oSa0oAdH+5XkK5flF2ToKefkKyfkFlUWZ6RlAGUQ4I8IPITZHFKgT6EeWfwgxk34GhgV6DAz80xFiakZAbwHF9s1LLi0qg1rNyGTMwAAAKYlBTjTnhuMAAAAUSURBVHicYzxhI8eADTBhFR20EgDn/gEyBvIzqQAAAABJRU5ErkJggg==", name = "embedded.png", x = 72, y = 72, width = 100 }
+save = "img"
+[[step]]
+cmd = "file.place"
+params = { base64 = "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAAFElEQVR4nGOUqzjBgA0wYRUdtBIAFSEBbljO5/4AAAAASUVORK5CYII=", name = "plain.png", x = 200, y = 72, width = 100 }
+save = "img2"
+[[step]]
+cmd = "object.imageColorSettings"
+params = { ids = ["$img/id"], profile = "Adobe RGB (1998) compatible", intent = "perceptual" }
+[[step]]
+note = "document-level tags exist before the export"
+cmd = "color.assignProfiles"
+params = { rgb = "Adobe RGB (1998) compatible", cmyk = "DesignCraft Generic CMYK (SWOP-like)", solidIntent = "absolute" }
+[[step]]
+cmd = "file.exportIdml"
+params = { path = "$out/colour.idml" }
+[[step]]
+cmd = "file.close"
+params = {}
+[[step]]
+cmd = "file.openIdml"
+params = { path = "$out/colour.idml" }
+save = "opened"
+[[step]]
+note = "the document opens untagged (the document-level profiles and intents are neither written nor read)"
+expect = { query = "color.documentProfiles", path = "/rgb", exists = false }
+[[step]]
+expect = { query = "color.documentProfiles", path = "/cmyk", exists = false }
+[[step]]
+expect = { query = "color.documentProfiles", path = "/solidIntent", equals = "settings" }
+[[step]]
+note = "the first image keeps its named profile and its intent; the second has no setting of its own. verify: items come back in placement order"
+expect = { query = "document", exists = true, save = "d" }
+[[step]]
+expect = { query = "object.imageColorSettings", params = { ids = ["$d/spreads/0/items/0/id"] }, path = "/graphics/0/profile", equals = "Adobe RGB (1998) compatible" }
+[[step]]
+expect = { query = "object.imageColorSettings", params = { ids = ["$d/spreads/0/items/0/id"] }, path = "/graphics/0/intent", equals = "perceptual" }
+[[step]]
+expect = { query = "object.imageColorSettings", params = { ids = ["$d/spreads/0/items/1/id"] }, path = "/graphics/0/intent", equals = "document" }
+[[step]]
+note = "the open policies apply after import as for any untagged document: with Ask When Opening (missing) on, file.openIdml asks"
+cmd = "color.settings"
+params = { askOpenMissing = true }
+[[step]]
+cmd = "file.openIdml"
+params = { path = "$out/colour.idml", askProfiles = true }
+save = "asked"
+[[step]]
+expect = { saved = "asked", path = "/profileQuestions", contains = { model = "rgb", kind = "missing" } }
+[[step]]
+cmd = "color.settings"
+params = { askOpenMissing = false }
+[[step]]
+screenshot = "the reopened IDML"

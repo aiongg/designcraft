@@ -1,0 +1,21 @@
+id = "FND-LINK-S16"
+title = "Edit Original, Edit With and Reveal behave as before; no link command changes their state or label"
+features = ["GFX-070", "GFX-071"]
+observed_by = ["person", "ui"]
+setup = "lk-doc"
+not_scriptable = "launching another application and the system's application chooser can't be scripted or observed (needs an observer of the system opener)"
+
+[[step]]
+cmd = "file.place"
+params = { path = "$out/art/big.jpg", x = 72, y = 72, width = 100 }
+save = "g1"
+
+[[step]]
+cmd = "selection.set"
+params = { ids = ["$g1/id"] }
+
+[[step]]
+# item: live
+# steps: 1) Place a JPEG over 48 KiB and select it. 2) Choose Edit › Edit Original, then Edit › Edit With › Other…, then Reveal in File Manager (Properties › Quick Actions). 3) Look at what opens.
+person = "Edit Original opens the file in its application, Edit With › Other… opens the system's application chooser, and Reveal shows the file in the file manager"
+

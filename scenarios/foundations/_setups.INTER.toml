@@ -1,0 +1,206 @@
+# Setups for FND-INTER (PR #4653, head 004004168). Buttons are made with button.addAction / button.set;
+# a page is its own spread (facingPages = false), so `spread = n` places an item on page n+1.
+
+# One page, one plain rectangle ($r), selected.
+[[in-rect]]
+cmd = "file.new"
+params = { pages = 1, facingPages = false }
+[[in-rect]]
+cmd = "frame.create"
+params = { rect = [72, 72, 232, 132] }
+save = "r"
+[[in-rect]]
+cmd = "selection.set"
+params = { ids = ["$r/id"] }
+
+# A button $b with three actions on On Release or Tap: A = Go To Page 1, B = Go To URL, C = Go To Last Page.
+[[in-abc]]
+use = "in-rect"
+[[in-abc]]
+cmd = "button.addAction"
+params = { ids = ["$r/id"], action = "page", page = 0 }
+[[in-abc]]
+cmd = "button.addAction"
+params = { ids = ["$r/id"], action = "url", url = "https://example.com/b" }
+[[in-abc]]
+cmd = "button.addAction"
+params = { ids = ["$r/id"], action = "lastPage" }
+
+# Five pages; a rectangle $r on page 2 (spread 1), selected.
+[[in-5p]]
+cmd = "file.new"
+params = { pages = 5, facingPages = false }
+[[in-5p]]
+cmd = "frame.create"
+params = { spread = 1, rect = [72, 72, 232, 132] }
+save = "r"
+[[in-5p]]
+cmd = "selection.set"
+params = { ids = ["$r/id"] }
+
+# Four pages with a button on page 2 for Go To Page 3 ($p3), Previous View ($prev), Next View ($next), View Zoom Fit Width ($vz).
+[[in-views]]
+cmd = "file.new"
+params = { pages = 4, facingPages = false }
+[[in-views]]
+cmd = "frame.create"
+params = { spread = 1, rect = [20, 20, 100, 50] }
+save = "p3"
+[[in-views]]
+cmd = "frame.create"
+params = { spread = 1, rect = [20, 60, 100, 90] }
+save = "prev"
+[[in-views]]
+cmd = "frame.create"
+params = { spread = 1, rect = [20, 100, 100, 130] }
+save = "next"
+[[in-views]]
+cmd = "frame.create"
+params = { spread = 1, rect = [20, 140, 100, 170] }
+save = "vz"
+[[in-views]]
+cmd = "button.addAction"
+params = { ids = ["$p3/id"], action = "page", page = 2 }
+[[in-views]]
+cmd = "button.addAction"
+params = { ids = ["$prev/id"], action = "previousView" }
+[[in-views]]
+cmd = "button.addAction"
+params = { ids = ["$next/id"], action = "nextView" }
+[[in-views]]
+cmd = "button.addAction"
+params = { ids = ["$vz/id"], action = "viewZoom", view = "fitWidth" }
+
+# Buttons A ($a) and B ($b), a text form field F ($f) and a plain rectangle R ($rr), one page; B is not hidden yet.
+[[in-vis]]
+cmd = "file.new"
+params = { pages = 1, facingPages = false }
+[[in-vis]]
+cmd = "frame.create"
+params = { rect = [20, 20, 120, 60] }
+save = "a"
+[[in-vis]]
+cmd = "frame.create"
+params = { rect = [20, 80, 120, 120] }
+save = "b"
+[[in-vis]]
+cmd = "frame.create"
+params = { rect = [20, 140, 120, 180] }
+save = "f"
+[[in-vis]]
+cmd = "frame.create"
+params = { rect = [20, 200, 120, 240] }
+save = "rr"
+[[in-vis]]
+cmd = "button.set"
+params = { ids = ["$a/id"], action = "nextPage" }
+[[in-vis]]
+cmd = "button.set"
+params = { ids = ["$b/id"], action = "url", url = "https://example.com/b" }
+[[in-vis]]
+cmd = "form.set"
+params = { ids = ["$f/id"], kind = "textField", name = "F" }
+
+# S07/S08 state: A shows B and hides F; B is Hidden Until Triggered.
+[[in-vis-set]]
+use = "in-vis"
+[[in-vis-set]]
+cmd = "button.addAction"
+params = { ids = ["$a/id"], action = "showHide", targets = [{ id = "$b/id", show = true }, { id = "$f/id", show = false }] }
+[[in-vis-set]]
+cmd = "button.hiddenUntilTriggered"
+params = { ids = ["$b/id"], hidden = true }
+
+# A multi-state object $m with three states (three rectangles grouped), plus two buttons:
+# $go = Go To State (state index 1), $nx = Go To Next State (Loop off).
+[[in-ms]]
+cmd = "file.new"
+params = { pages = 1, facingPages = false }
+[[in-ms]]
+cmd = "frame.create"
+params = { rect = [200, 20, 260, 60] }
+save = "m1"
+[[in-ms]]
+cmd = "frame.create"
+params = { rect = [200, 70, 260, 110] }
+save = "m2"
+[[in-ms]]
+cmd = "frame.create"
+params = { rect = [200, 120, 260, 160] }
+save = "m3"
+[[in-ms]]
+cmd = "selection.set"
+params = { ids = ["$m1/id", "$m2/id", "$m3/id"] }
+[[in-ms]]
+cmd = "states.create"
+params = {}
+save = "m"
+[[in-ms]]
+cmd = "frame.create"
+params = { rect = [20, 20, 120, 60] }
+save = "go"
+[[in-ms]]
+cmd = "frame.create"
+params = { rect = [20, 80, 120, 120] }
+save = "nx"
+[[in-ms]]
+cmd = "button.addAction"
+params = { ids = ["$go/id"], action = "state", object = "$m/id", state = 1 }
+[[in-ms]]
+cmd = "button.addAction"
+params = { ids = ["$nx/id"], action = "nextState", object = "$m/id", wrap = false }
+
+# Anchors: one story with the text anchor "Intro" on page 3 (spread 2) of a 5-page document; $r is a plain rectangle on page 1.
+[[in-anchor]]
+cmd = "file.new"
+params = { pages = 5, facingPages = false }
+[[in-anchor]]
+cmd = "frame.create"
+params = { spread = 2, rect = [36, 36, 300, 200], content = "text", text = "Intro text here." }
+save = "tf"
+[[in-anchor]]
+cmd = "text.select"
+params = { story = "$tf/story", anchor = 0, focus = 0 }
+[[in-anchor]]
+cmd = "anchor.create"
+params = { name = "Intro" }
+save = "an"
+[[in-anchor]]
+cmd = "frame.create"
+params = { spread = 0, rect = [72, 72, 232, 132] }
+save = "r"
+[[in-anchor]]
+cmd = "selection.set"
+params = { ids = ["$r/id"] }
+
+# Two saved documents under $out: inter-ref (the text anchor "Ref") and inter-none (no anchors); then `in-anchor` is the active document.
+[[in-anchor-docs]]
+cmd = "file.new"
+params = { pages = 1, facingPages = false }
+[[in-anchor-docs]]
+cmd = "frame.create"
+params = { rect = [36, 36, 300, 200], content = "text", text = "Ref text here." }
+save = "rf"
+[[in-anchor-docs]]
+cmd = "text.select"
+params = { story = "$rf/story", anchor = 0, focus = 0 }
+[[in-anchor-docs]]
+cmd = "anchor.create"
+params = { name = "Ref" }
+[[in-anchor-docs]]
+cmd = "file.saveAs"
+params = { path = "$out/inter-ref.designcraft" }
+[[in-anchor-docs]]
+cmd = "file.close"
+params = {}
+[[in-anchor-docs]]
+cmd = "file.new"
+params = { pages = 1, facingPages = false }
+[[in-anchor-docs]]
+cmd = "file.saveAs"
+params = { path = "$out/inter-none.designcraft" }
+[[in-anchor-docs]]
+cmd = "file.close"
+params = {}
+[[in-anchor-docs]]
+use = "in-anchor"

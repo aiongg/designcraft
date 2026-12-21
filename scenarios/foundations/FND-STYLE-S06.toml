@@ -1,0 +1,69 @@
+id = "FND-STYLE-S06"
+title = "Moving a group, a name collision, a move into itself and a placement with before"
+features = ["STY-030"]
+observed_by = ["document"]
+setup = "sty-text"
+# Spec vs code: moving the *group* A into B never collides (A/x becomes B/A/x). The "x 2" rename happens when a *style* moves into a group that already holds that leaf, so this file checks both.
+
+[[step]]
+cmd = "style.paragraph.create"
+params = { name = "x" }
+[[step]]
+cmd = "style.group.create"
+params = { kind = "paragraph", name = "A", names = ["x"] }
+[[step]]
+cmd = "style.paragraph.create"
+params = { name = "x" }
+[[step]]
+cmd = "style.group.create"
+params = { kind = "paragraph", name = "B", names = ["x"] }
+[[step]]
+expect = { query = "style.list", path = "/paragraph", contains = "A/x" }
+[[step]]
+expect = { query = "style.list", path = "/paragraph", contains = "B/x" }
+# Group A moves under B with its style.
+[[step]]
+cmd = "style.group"
+params = { kind = "paragraph", groups = ["A"], group = "B" }
+save = "moved"
+[[step]]
+expect = { query = "style.list", path = "/groups/paragraph", contains = "B/A" }
+[[step]]
+expect = { query = "style.list", path = "/paragraph", contains = "B/A/x" }
+[[step]]
+expect = { query = "style.list", path = "/paragraph", contains = "B/x" }
+# A style moving into a group that holds its leaf name gets " 2".
+[[step]]
+cmd = "style.paragraph.create"
+params = { name = "x" }
+[[step]]
+cmd = "style.group"
+params = { kind = "paragraph", names = ["x"], group = "B" }
+save = "collide"
+[[step]]
+expect = { saved = "collide", path = "/renamed/x", equals = "B/x 2" }
+# Moving a group into itself or a descendant is refused and changes nothing.
+[[step]]
+snapshot = { name = "before_refusals", query = "style.list" }
+[[step]]
+cmd = "style.group"
+params = { kind = "paragraph", groups = ["B"], group = "B/A" }
+expect_error = "into itself"
+[[step]]
+cmd = "style.group"
+params = { kind = "paragraph", groups = ["B"], group = "B" }
+expect_error = "into itself"
+[[step]]
+expect = { query = "style.list", path = "/paragraph", same = "before_refusals" }
+[[step]]
+expect = { query = "style.list", path = "/groups/paragraph", same = "before_refusals" }
+# before: the moved style goes just before that style in list order.
+[[step]]
+cmd = "style.paragraph.create"
+params = { name = "fresh" }
+[[step]]
+cmd = "style.group"
+params = { kind = "paragraph", names = ["fresh"], group = "B", before = "B/x" }
+[[step]]
+expect = { query = "style.list", path = "/paragraph", in_a_row = ["B/fresh", "B/x"] }
+note = "A moved style placed with `before` sits just before that style; without `before` it keeps its position. `before` must name the style by its full path (B/x), not by its leaf, as the code reads it."

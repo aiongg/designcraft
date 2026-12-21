@@ -1,0 +1,42 @@
+id = "FND-OUT-S05"
+title = "file.print with useDocumentSettings matches the explicit settings; an explicit key overrides; per-job keys come from the call"
+features = []
+observed_by = ["document"]
+setup = "out-doc"
+# verify: file.print dryRun needs a printer name; "Office" is the name the engine test uses, so the runner host must list or accept it
+# (file.printers). The dry-run result holds {printer, copies, pages, command, bytes, ...}.
+
+[[step]]
+cmd = "document.outputSettings"
+params = { kind = "print", settings = { copies = 2, collate = false, scaling = "exact", marks = { crop = true } } }
+[[step]]
+cmd = "file.print"
+params = { printer = "Office", useDocumentSettings = true, dryRun = true, created = 1700000000 }
+save = "stored"
+[[step]]
+expect = { saved = "stored", path = "/copies", equals = 2 }
+[[step]]
+cmd = "file.print"
+params = { printer = "Office", copies = 2, collate = false, scaling = "exact", marks = { crop = true }, dryRun = true, created = 1700000000 }
+save = "explicit"
+[[step]]
+expect = { saved = "explicit", path = "/bytes", equals = "$stored/bytes" }
+note = "the dry-run job matches the explicit one (same PDF size, copies); byte equality of the PDF is not exposed by a dry run"
+[[step]]
+expect = { saved = "explicit", path = "/copies", equals = "$stored/copies" }
+# An explicit copies overrides the stored one.
+[[step]]
+cmd = "file.print"
+params = { printer = "Office", useDocumentSettings = true, copies = 3, dryRun = true }
+save = "three"
+[[step]]
+expect = { saved = "three", path = "/copies", equals = 3 }
+# The printer and the pages come from the call.
+[[step]]
+cmd = "file.print"
+params = { printer = "Office", useDocumentSettings = true, pages = "1-2", dryRun = true }
+save = "pages"
+[[step]]
+expect = { saved = "pages", path = "/printer", equals = "Office" }
+[[step]]
+expect = { saved = "pages", path = "/pages", equals = 2 }

@@ -1,0 +1,95 @@
+id = "FND-FX-S09"
+title = "Level effects and the Effects dialog: the badge, the dialog's page and Cancel; the shadow follows the stroke"
+features = ["COL-154"]
+observed_by = ["ui", "render", "document"]
+setup = "fx-rect"
+# Amendment 2 (and the final report): the dialog opens on double-click or Enter of the row, not a single click on the
+# badge. The level switch goes through the dialog's "Settings for:" combo box (ui.dialog.set on `level` would skip the
+# switch's bookkeeping); Mode and Opacity of the shown level are the dialog's `blend` and `opacity` fields.
+# The default drop shadow is 7 pt at 120 degrees (3.5 pt right, 6 pt down), size 5.
+
+[[step]]
+cmd = "window.panel"
+params = { panel = "effects" }
+[[step]]
+note = "the fx menu's Drop Shadow on the Stroke level (the menu's command is object.effects with level stroke)"
+click_label = { role = "ListItem", name_contains = "Stroke:" }
+[[step]]
+cmd = "object.effects"
+params = { level = "stroke", effects = { dropShadow = { on = true } }, ids = ["$r/id"] }
+[[step]]
+expect = { query = "object.levels", params = { ids = ["$r/id"] }, path = "/levels/1/effects", contains = "dropShadow" }
+[[step]]
+expect = { query = "a11y", find = { role = "ListItem", name_contains = "Stroke:" }, path = "/name", equals = "Stroke: Normal 100%, effects applied", note = "verify: the translated form '{level}, effects applied'" }
+[[step]]
+screenshot = "the Stroke row with its fx badge; the shadow follows the stroke ring"
+[[step]]
+snapshot = { name = "h1", query = "document.history" }
+[[step]]
+note = "double-click the row: the dialog opens on the Drop Shadow page of the Stroke level"
+click_label = { role = "ListItem", name_contains = "Stroke:" }
+count = 2
+[[step]]
+expect = { query = "ui.inspect", path = "/dialog/id", equals = "effects" }
+[[step]]
+expect = { query = "ui.inspect", path = "/dialog/fields/level", equals = "stroke" }
+[[step]]
+expect = { query = "ui.inspect", path = "/dialog/fields/page", equals = "dropShadow" }
+[[step]]
+dialog_cancel = true
+[[step]]
+expect = { query = "document.history", same = "h1", note = "Cancel changes nothing" }
+[[step]]
+note = "the shadow follows the stroke's ring: with the Fill level at 0 % the ring's shadow shows right of the frame while the middle stays bare paper (an object shadow would fill it)"
+cmd = "object.opacity"
+params = { opacity = 0, level = "fill", ids = ["$r/id"] }
+[[step]]
+snapshot = { name = "paper", query = "ui.render", params = { page = 0, probe = [400, 600, 40, 40] } }
+[[step]]
+expect = { query = "ui.render", params = { page = 0, probe = [130, 110, 80, 80] }, path = "/mean", same = "paper" }
+[[step]]
+expect = { query = "ui.render", params = { page = 0, probe = [276, 90, 4, 120] }, path = "/coverage", greater = "paper" }
+[[step]]
+screenshot = "Fill level at 0 %: only the stroke ring and its shadow"
+[[step]]
+cmd = "edit.undo"
+[[step]]
+note = "one dialog session edits two levels: Inner Shadow on Stroke, then Settings for: Fill, Multiply 40 % and Inner Glow; OK"
+snapshot = { name = "lv0", query = "object.levels", params = { ids = ["$r/id"] } }
+[[step]]
+snapshot = { name = "h2", query = "document.history" }
+[[step]]
+click_label = { role = "ListItem", name_contains = "Stroke:" }
+count = 2
+[[step]]
+click_label = { role = "CheckBox", name = "Inner Shadow" }
+[[step]]
+click_label = { role = "ComboBox", name = "Settings for:" }
+[[step]]
+click_label = { role = "ListBoxOption", name = "Fill" }
+[[step]]
+expect = { query = "ui.inspect", path = "/dialog/fields/level", equals = "fill" }
+[[step]]
+dialog_set = { field = "blend", value = "Multiply" }
+[[step]]
+dialog_set = { field = "opacity", value = 0.4 }
+[[step]]
+click_label = { role = "CheckBox", name = "Inner Glow" }
+[[step]]
+expect = { query = "a11y", find = { role = "Label", name_contains = "FILL: Multiply 40%; Inner Glow" }, exists = true }
+[[step]]
+dialog_confirm = true
+[[step]]
+expect = { query = "object.levels", params = { ids = ["$r/id"] }, path = "/levels/1/effects", contains = "innerShadow" }
+[[step]]
+expect = { query = "object.levels", params = { ids = ["$r/id"] }, path = "/levels/2/blend", equals = "Multiply" }
+[[step]]
+expect = { query = "object.levels", params = { ids = ["$r/id"] }, path = "/levels/2/opacity", equals = 0.4 }
+[[step]]
+expect = { query = "object.levels", params = { ids = ["$r/id"] }, path = "/levels/2/effects", contains = "innerGlow" }
+[[step]]
+cmd = "edit.undo"
+[[step]]
+expect = { query = "object.levels", params = { ids = ["$r/id"] }, same = "lv0" }
+[[step]]
+expect = { query = "document.history", path = "/undo", same = "h2" }

@@ -1,0 +1,74 @@
+id = "FND-STRUCT-S04"
+title = "Add Untagged Items tags stories once and pictures, groups and alt-text items as Figure, skips the rest, undoes in one step, and says No untagged items the second time"
+features = ["ACC-019"]
+observed_by = ["document", "ui", "a11y"]
+setup = "st-untagged"
+# verify (setup): the frame on the non-printing layer is the one created before layer.set (layer.set printable=false hides it from print);
+# the frame created right after layer.new lands on that layer because layer.new activates it. The later frames ("alt", the parent item) then land on it too:
+# they are on a non-printing layer and would be skipped. If so, alt text is checked on the picture instead (see the last note).
+
+[[step]]
+focus_label = "Add Untagged Items"
+note = "the button is below the visible part of the Tags panel, where a click does not reach it; Enter on the focused button presses it"
+[[step]]
+key = "Enter"
+[[step]]
+expect = { query = "xml.structure", path = "/elements", contains = { tag = "Story" } }
+[[step]]
+expect = { query = "xml.structure", path = "/elements", contains = { tag = "Figure" } }
+# The group is one figure and its parts stay untagged: figures are the picture and the group (plus alt-text items on a printing layer).
+[[step]]
+expect = { query = "xml.structure", path = "/elements", contains = { id = "$img/id" } }
+[[step]]
+expect = { query = "xml.structure", path = "/elements", contains = { id = "$grp/id" } }
+[[step]]
+expect = { query = "xml.structure", path = "/elements", not_contains = { id = "$g1/id" } }
+# Untouched: plain rectangle, artifact-flagged, hidden, non-printing layer, parent-page item.
+[[step]]
+expect = { query = "xml.structure", path = "/elements", not_contains = { id = "$rect/id" } }
+[[step]]
+expect = { query = "xml.structure", path = "/elements", not_contains = { id = "$art/id" } }
+[[step]]
+expect = { query = "xml.structure", path = "/elements", not_contains = { id = "$hid/id" } }
+[[step]]
+expect = { query = "xml.structure", path = "/elements", not_contains = { id = "$off/id" } }
+[[step]]
+expect = { query = "xml.structure", path = "/elements", not_contains = { id = "$par/id" } }
+# The already tagged P frame stays P.
+[[step]]
+expect = { query = "xml.structure", path = "/elements", contains = { id = "$pre/id", tag = "P" } }
+# Page order: the P frame was first in the stored order (implicit before), the new rows follow; the lead story comes before the picture (top, left).
+[[step]]
+expect = { query = "xml.structure", path = "/tree/0/tag", equals = "P" }
+note = "the frame tagged before stays first in the stored order; the new elements append after it"
+[[step]]
+expect = { query = "xml.structure", path = "/tree/1/tag", equals = "Story" }
+note = "the lead story comes before the picture (page, top, left)"
+[[step]]
+expect = { query = "xml.tags", path = "/tags", contains = { name = "Story" } }
+[[step]]
+expect = { query = "xml.tags", path = "/tags", contains = { name = "Figure" } }
+[[step]]
+expect = { query = "announcements", contains = "Added 1 story and" }
+note = "verify: the live-region text reads \"Added 1 story and N figures\" (the code builds it from \"Added {stories} and {figures}\")"
+# A second run changes nothing, adds no undo step and says so.
+[[step]]
+snapshot = { name = "before", query = "document.history.states" }
+note = "verify: document.history.states reports the undo list; a no-op leaves it equal"
+[[step]]
+focus_label = "Add Untagged Items"
+[[step]]
+key = "Enter"
+[[step]]
+expect = { query = "document.history.states", same = "before" }
+[[step]]
+expect = { query = "announcements", contains = "No untagged items" }
+# One Undo returns to the untagged state.
+[[step]]
+cmd = "edit.undo"
+[[step]]
+expect = { query = "xml.structure", path = "/elements", not_contains = { tag = "Figure" } }
+[[step]]
+expect = { query = "xml.structure", path = "/elements", not_contains = { tag = "Story" } }
+[[step]]
+expect = { query = "xml.tags", path = "/tags", not_contains = { name = "Figure" } }

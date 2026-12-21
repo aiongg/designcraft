@@ -1,0 +1,102 @@
+id = "FND-STYLE-S21"
+title = "Keyboard only: a group row's menu opens with Shift+F10 and holds the five group items, Escape returns focus to the list, the footer menu enables items by selection"
+features = ["STY-030", "STY-033", "STY-036"]
+observed_by = ["ui", "a11y", "person"]
+setup = "sty-groups"
+differs_live = "focus_label is in-process only; a real screen reader's phrasing of group headers and the comparison pane is a person check"
+# Spec vs code (final report): after a menu or dialog closes, focus returns to the list as a whole, not to the exact row.
+
+[[step]]
+request = { method = "ui.set", params = { panel = "paragraphStyles" } }
+[[step]]
+focus_label = { role = "TreeItem", name = "G" }
+note = "verify: the group row's accessible name is exactly its leaf name 'G'; if it carries more words, read the screenshot of the failure and adjust."
+# Tab leaves the group row for the footer controls in visual order and nothing traps focus.
+# verify: the footer holds the panel menu button and the New Style Group button; the order below is left to right.
+[[step]]
+snapshot = { name = "menuBtn", query = "a11y", find = { role = "Button", name = "Paragraph Styles Menu" } }
+[[step]]
+expect = { query = "a11y", find = { role = "Button", name = "New Style Group" }, path = "/bounds/0", greater = "menuBtn" }
+note = "New Style Group is to the right of the menu button"
+[[step]]
+expect = { query = "tab_walk", params = { max = 80 }, order = [{ role = "Button", name = "Paragraph Styles Menu" }, { role = "Button", name = "New Style Group" }, {}] }
+note = "the walk reaches both footer buttons in that order and goes on past them (nothing after them would be a trap)"
+[[step]]
+focus_label = { role = "TreeItem", name = "G" }
+[[step]]
+key = "Shift+F10"
+[[step]]
+expect = { query = "a11y", find = { name = "New Style Group…" }, exists = true }
+[[step]]
+expect = { query = "a11y", find = { name = "Rename Group…" }, exists = true }
+[[step]]
+expect = { query = "a11y", find = { name = "Duplicate Group" }, exists = true }
+[[step]]
+expect = { query = "a11y", find = { name = "Copy To Group…" }, exists = true }
+[[step]]
+expect = { query = "a11y", find = { name = "Delete Style Group…" }, exists = true }
+[[step]]
+screenshot = "the group row's menu"
+# Rename Group…, then Escape.
+[[step]]
+click_label = "Rename Group…"
+[[step]]
+expect = { query = "ui.inspect", path = "/dialog/id", equals = "styleGroupName" }
+[[step]]
+key = "Escape"
+[[step]]
+expect = { query = "ui.inspect", path = "/dialog", exists = false }
+note = "verify: Escape cancels the dialog; ui.inspect then has no dialog."
+[[step]]
+wait_until = { query = "a11y", find = { focused = true, role = "TreeItem" }, path = "/name", equals = "G", frames = 30 }
+note = "focus returns to the row the menu was opened on (the group row G), a TreeItem of the list (Wave 1 lead, fix round 1)"
+# Duplicate Group from the menu.
+[[step]]
+key = "Shift+F10"
+[[step]]
+click_label = "Duplicate Group"
+[[step]]
+expect = { query = "style.list", path = "/groups/paragraph", contains = "G copy" }
+# The footer menu.
+[[step]]
+click_label = "Paragraph Styles Menu"
+[[step]]
+expect = { query = "a11y", find = { name = "Delete Style Group…" }, path = "/enabled", equals = true }
+[[step]]
+expect = { query = "a11y", find = { name = "New Group From Styles…" }, path = "/enabled", equals = false }
+note = "verify: with a group row focused no style is selected, so New Group From Styles… is disabled."
+[[step]]
+key = "Escape"
+[[step]]
+click_label = "Paragraph Styles Menu"
+[[step]]
+click_label = "Copy To Group…"
+[[step]]
+expect = { query = "ui.inspect", path = "/dialog/id", equals = "copyToGroup" }
+[[step]]
+key = "Escape"
+[[step]]
+expect = { query = "a11y", find = { focused = true }, path = "/role", equals = "TreeItem" }
+note = "focus is back on a row of the list after the dialog closes (the row the menu was opened on)"
+# A group delete is announced in the polite live region (load results: FND-STYLE-S17 reads "Loaded 3 styles" there).
+[[step]]
+focus_label = { role = "TreeItem", name = "G" }
+[[step]]
+key = "Shift+F10"
+[[step]]
+click_label = "Delete Style Group…"
+[[step]]
+click_label = { role = "Button", name = "Yes" }
+[[step]]
+click_label = { role = "CheckBox", name = "Apply to All" }
+[[step]]
+click_label = { role = "Button", name = "OK" }
+[[step]]
+expect = { query = "style.list", path = "/groups/paragraph", length = 3 }
+note = "G and G/S are gone; G copy, G copy/S and Other stay"
+[[step]]
+expect = { query = "style.list", path = "/paragraph", not_contains = "G/a" }
+[[step]]
+expect = { query = "announcements", contains = "Deleted the group \"G\"" }
+[[step]]
+person = "Same check as FND-STRUCT-S15: with a screen reader, the group rows and the Load Styles comparison pane read sensibly."

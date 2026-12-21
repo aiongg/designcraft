@@ -1,0 +1,73 @@
+id = "FND-FX-S11"
+title = "A graphic's level travels with the graphic through Copy and Paste Into"
+features = ["COL-181"]
+observed_by = ["document", "render"]
+setup = "fx-all"
+# Mirrors the engine test paste_levels.rs. The clip of the pasted shadow is read with ui.render probes beside the target frame.
+
+[[step]]
+cmd = "frame.create"
+params = { rect = [450, 260, 550, 360] }
+save = "target"
+[[step]]
+cmd = "selection.set"
+params = { ids = ["$im/id"], content = true }
+[[step]]
+cmd = "object.effects"
+params = { level = "graphic", effects = { dropShadow = { on = true } } }
+[[step]]
+expect = { query = "object.levels", params = { ids = ["$im/id"] }, path = "/levels/3/effects", contains = "dropShadow" }
+[[step]]
+cmd = "edit.copy"
+[[step]]
+cmd = "selection.set"
+params = { ids = ["$target/id"] }
+[[step]]
+snapshot = { name = "h", query = "document.history" }
+[[step]]
+cmd = "edit.pasteInto"
+save = "pasted"
+[[step]]
+note = "the pasted graphic keeps the shadow. verify: edit.pasteInto returns the target frame, so the pasted child is read from the document (the target is item 4 of spread 0, its first child)"
+expect = { query = "document", save = "doc", path = "/spreads/0/items/4/children/0/id", exists = true }
+[[step]]
+expect = { query = "object.levels", params = { ids = ["$doc/spreads/0/items/4/children/0/id"] }, path = "/levels/3/effects", contains = "dropShadow" }
+[[step]]
+note = "neither frame's own levels gain a shadow"
+expect = { query = "object.levels", params = { ids = ["$target/id"] }, path = "/levels/0/effects", length = 0 }
+[[step]]
+expect = { query = "object.levels", params = { ids = ["$im/id"] }, path = "/levels/0/effects", length = 0 }
+[[step]]
+expect = { query = "object.levels", params = { ids = ["$im/id"], content = true }, path = "/levels/3/effects", contains = "dropShadow" }
+[[step]]
+screenshot = "the pasted graphic inside the target frame: its shadow is clipped by the frame"
+[[step]]
+note = "the clip: the pasted graphic fills the target frame (450,260 - 550,360); the default shadow (7 pt at 120 degrees, size 5) would fall right of and below it, and those strips stay bare paper"
+snapshot = { name = "paper", query = "ui.render", params = { page = 0, probe = [560, 600, 20, 20] } }
+[[step]]
+expect = { query = "ui.render", params = { page = 0, probe = [455, 265, 90, 90] }, path = "/coverage", greater = "paper" }
+[[step]]
+expect = { query = "ui.render", params = { page = 0, probe = [551, 270, 10, 90] }, path = "/coverage", same = "paper" }
+[[step]]
+expect = { query = "ui.render", params = { page = 0, probe = [460, 361, 90, 10] }, path = "/coverage", same = "paper" }
+[[step]]
+note = "Undo of the paste removes it"
+cmd = "edit.undo"
+[[step]]
+expect = { query = "document.history", path = "/undo", same = "h" }
+[[step]]
+note = "copying the whole frame and pasting in place keeps both the frame's and the graphic's levels"
+cmd = "object.opacity"
+params = { opacity = 0.7, ids = ["$im/id"] }
+[[step]]
+cmd = "selection.set"
+params = { ids = ["$im/id"] }
+[[step]]
+cmd = "edit.copy"
+[[step]]
+cmd = "edit.pasteInPlace"
+save = "copy2"
+[[step]]
+expect = { query = "object.levels", params = { ids = ["$copy2/ids/0"] }, path = "/levels/0/opacity", equals = 0.7 }
+[[step]]
+expect = { query = "object.levels", params = { ids = ["$copy2/ids/0"] }, path = "/levels/3/effects", contains = "dropShadow" }

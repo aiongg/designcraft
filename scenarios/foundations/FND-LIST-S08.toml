@@ -1,0 +1,60 @@
+# FND-LIST-S08 (WSP-077). Partly scriptable: the two menu runs are checked as one undo step each (the
+# history changes, one Undo brings it back). Which swatches landed in Hues is not read: no query or
+# document.inspect field lists the colour groups (Document.color_groups). Missing observer: colour group
+# members in document.inspect (or a swatch.groups query); with it the scenario would assert that Rose and
+# Sage are in Hues after the first menu and only Teal after the second.
+# verify: the submenu item for the group is named Hues; the menu on Sage selects Rose and Sage first.
+id = "FND-LIST-S08"
+title = "Move to Color Group moves every selected swatch in one step; a menu on an unselected swatch acts on it alone"
+features = ["WSP-077"]
+observed_by = ["document", "ui"]
+setup = "list-swatches"
+
+[[step]]
+click_label = "Rose"
+
+[[step]]
+click_label = "Sage"
+shift = true
+
+[[step]]
+snapshot = { name = "h0", query = "document.history" }
+
+[[step]]
+click_label = "Sage"
+button = "right"
+
+[[step]]
+click_label = { role = "MenuItem", name = "Move to Color Group" }
+
+[[step]]
+click_label = { role = "MenuItem", name = "Hues" }
+
+[[step]]
+expect = { query = "document.history", path = "/undo", changed = "h0" }
+
+[[step]]
+cmd = "edit.undo"
+
+[[step]]
+expect = { query = "document.history", path = "/undo", same = "h0" }
+
+[[step]]
+click_label = "Teal"
+button = "right"
+
+[[step]]
+click_label = { role = "MenuItem", name = "Move to Color Group" }
+
+[[step]]
+click_label = { role = "MenuItem", name = "Hues" }
+
+[[step]]
+expect = { query = "document.history", path = "/undo", changed = "h0" }
+
+[[step]]
+cmd = "edit.undo"
+
+[[step]]
+expect = { query = "document.history", path = "/undo", same = "h0" }
+

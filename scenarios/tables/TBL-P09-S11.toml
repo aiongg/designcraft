@@ -1,31 +1,36 @@
 id = "TBL-P09-S11"
-title = "Keyboard: Tab moves through rows and footer buttons, Enter applies, Shift+F10 opens the row menu, Escape returns focus to the row"
+title = "Keyboard: arrow keys move between rows, Tab leaves the list for the footer buttons, Enter applies, Shift+F10 opens the row menu, Escape returns focus to the row"
 features = []
 observed_by = ["a11y", "document"]
 setup = "p09-tables"
 
 [[step]]
 request = { method = "ui.set", params = { panel = "cellStyles" } }
-# Focus a row by clicking it ([None] is the first row), then Tab to the next ones.
+# The style list is one Tab stop (DS-31 decision): focus [None], then arrow keys move between rows.
 [[step]]
-focus_label = { role = "Button", name = "[None]" }
+focus_label = { role = "TreeItem", name = "[None]" }
 [[step]]
-key = "Tab"
+key = "ArrowDown"
 [[step]]
-expect = { query = "a11y", find = { role = "Button", name = "Shaded" }, path = "/focused", equals = true }
+expect = { query = "a11y", find = { role = "TreeItem", name = "Shaded" }, path = "/focused", equals = true }
 [[step]]
 key = "Enter"
 [[step]]
 expect = { query = "table.get", params = { story = "$t/story", table = "$t/table" }, path = "/cells/3/style", equals = "Shaded" }
 [[step]]
-key = "Tab"
+key = "ArrowDown"
 [[step]]
-expect = { query = "a11y", find = { role = "Button", name = "Light" }, path = "/focused", equals = true }
+expect = { query = "a11y", find = { role = "TreeItem", name = "Light" }, path = "/focused", equals = true }
 [[step]]
 key = "Tab"
 [[step]]
 expect = { query = "a11y", find = { role = "Button", name = "Cell Styles Menu" }, path = "/focused", equals = true }
-note = "the footer follows the rows: menu button, Create New Style, Delete Style"
+note = "the footer follows the rows: menu button, New Style Group, Create New Style, Delete Style"
+[[step]]
+key = "Tab"
+[[step]]
+expect = { query = "a11y", find = { role = "Button", name = "New Style Group" }, path = "/focused", equals = true }
+note = "FND-STYLE's footer has New Style Group between the menu button and Create New Style"
 [[step]]
 key = "Tab"
 [[step]]
@@ -36,10 +41,10 @@ key = "Tab"
 expect = { query = "a11y", find = { role = "Button", name = "Delete Style" }, path = "/focused", equals = true }
 [[step]]
 key = "Shift+Tab"
-repeat = 3
+repeat = 4
 [[step]]
-expect = { query = "a11y", find = { role = "Button", name = "Light" }, path = "/focused", equals = true }
-note = "Delete Style, Create New Style, Cell Styles Menu, then Light: three steps back from Delete Style"
+expect = { query = "a11y", find = { role = "TreeItem", name = "Light" }, path = "/focused", equals = true }
+note = "Create New Style, New Style Group, Cell Styles Menu, then Light: four steps back from Delete Style"
 # The row menu.
 [[step]]
 key = "Shift+F10"
@@ -49,4 +54,4 @@ note = "the row menu's 'Edit \"Light\"…' item. verify: the key the runner send
 [[step]]
 key = "Escape"
 [[step]]
-expect = { query = "a11y", find = { role = "Button", name = "Light" }, path = "/focused", equals = true }
+expect = { query = "a11y", find = { role = "TreeItem", name = "Light" }, path = "/focused", equals = true }

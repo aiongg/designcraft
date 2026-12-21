@@ -1,0 +1,104 @@
+id = "FND-FIND-S11"
+title = "Load Selected Glyph In Find opens the Glyph tab with the selected character and its font; it is unavailable for several characters and for a marker"
+features = ["TED-176"]
+observed_by = ["ui", "a11y"]
+setup = "fd-glyph"
+# The command behind both context-menu entries is app.loadGlyphInFind (UI-only).
+
+[[step]]
+cmd = "text.select"
+params = { story = "$f/story", anchor = 0, focus = 1 }
+[[step]]
+request = { method = "ui.menu.invoke", params = { command = "app.loadGlyphInFind" } }
+[[step]]
+expect = { query = "ui.inspect", path = "/dialog/id", equals = "findChange" }
+[[step]]
+note = "the Glyph tab shows Find Glyph with the character and its family"
+expect = { query = "ui.inspect", path = "/dialog/fields/glyph/family", equals = "Source Serif 4" }
+[[step]]
+expect = { query = "ui.inspect", path = "/dialog/fields/mode", equals = "glyph" }
+[[step]]
+note = "Find Next lands the selection on that character"
+cmd = "text.select"
+params = { story = "$f/story", anchor = 0, focus = 0 }
+[[step]]
+cmd = "find.next"
+params = { glyph = { family = "Source Serif 4", style = "Regular", char = "Q" } }
+save = "hit"
+[[step]]
+expect = { saved = "hit", path = "/start", equals = 0 }
+[[step]]
+note = "several characters: the entry is refused. verify settled: a ui.menu.invoke without `params` acts as choosing the item, which only shows the refusal in the status line; with `params = {}` the command runs and returns its refusal text"
+cmd = "text.select"
+params = { story = "$f/story", anchor = 0, focus = 3 }
+[[step]]
+request = { method = "ui.menu.invoke", params = { command = "app.loadGlyphInFind", params = {} } }
+expect_error = "one character"
+# The context menus. Canvas: a right-click on the first Q with the Type tool (the selection stays as it was).
+[[step]]
+key = "Escape"
+note = "closes Find/Change"
+[[step]]
+tool = "type"
+[[step]]
+cmd = "text.select"
+params = { story = "$f/story", anchor = 0, focus = 1 }
+[[step]]
+click = { x = 40, y = 46, space = "canvas" }
+button = "secondary"
+[[step]]
+expect = { query = "a11y", find = { role = "MenuItem", name = "Load Selected Glyph In Find" }, path = "/enabled", equals = true }
+[[step]]
+click_label = { role = "MenuItem", name = "Load Selected Glyph In Find" }
+[[step]]
+expect = { query = "ui.inspect", path = "/dialog/fields/mode", equals = "glyph" }
+[[step]]
+expect = { query = "ui.inspect", path = "/dialog/fields/glyph/char", equals = "Q" }
+[[step]]
+key = "Escape"
+[[step]]
+note = "several characters: the entry is disabled"
+cmd = "text.select"
+params = { story = "$f/story", anchor = 0, focus = 3 }
+[[step]]
+click = { x = 40, y = 46, space = "canvas" }
+button = "secondary"
+[[step]]
+expect = { query = "selection", path = "/text/focus", equals = 3 }
+note = "the right-click kept the selection"
+[[step]]
+expect = { query = "a11y", find = { role = "MenuItem", name = "Load Selected Glyph In Find" }, path = "/enabled", equals = false }
+[[step]]
+key = "Escape"
+[[step]]
+note = "a private-use marker (Current Page Number) selected alone: refused, so the entry is disabled (menus/state.rs uses the same test)"
+cmd = "text.select"
+params = { story = "$f/story", anchor = 5, focus = 5 }
+[[step]]
+request = { method = "ui.menu.invoke", params = { command = "app.insertCurrentPageNumber" } }
+[[step]]
+expect = { query = "story.get", params = { story = "$f/story" }, path = "/text", not_equals = "Q Q Q" }
+[[step]]
+cmd = "text.select"
+params = { story = "$f/story", anchor = 5, focus = 8 }
+[[step]]
+request = { method = "ui.menu.invoke", params = { command = "app.loadGlyphInFind", params = {} } }
+expect_error = "select one character"
+# The Glyphs panel: Shift+F10 on a focused cell opens its menu; Load Glyph In Find fills Find Glyph with the cell's character
+# and the panel's family and style.
+[[step]]
+request = { method = "ui.menu.invoke", params = { command = "window.panel", params = { panel = "glyphs" } } }
+[[step]]
+focus_label = { role = "GridCell", name = "Latin Capital Letter R \u2014 U+0052" }
+[[step]]
+key = "Shift+F10"
+[[step]]
+click_label = { role = "MenuItem", name = "Load Glyph In Find" }
+[[step]]
+expect = { query = "ui.inspect", path = "/dialog/fields/mode", equals = "glyph" }
+[[step]]
+expect = { query = "ui.inspect", path = "/dialog/fields/glyph/char", equals = "R" }
+[[step]]
+expect = { query = "ui.inspect", path = "/dialog/fields/glyph/family", exists = true }
+[[step]]
+expect = { query = "ui.inspect", path = "/dialog/fields/glyph/style", exists = true }

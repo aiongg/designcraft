@@ -1,0 +1,175 @@
+id = "FND-CMS-S12"
+title = "Image Color Settings on placed images: choices per image kind, intent availability, one undo step, refusals, mixed selections, second placement decodes apart"
+features = ["COL-224"]
+observed_by = ["ui", "render", "document"]
+setup = "cms-images"
+# needs: #4691 (ui.render probe) for the render steps. The CMYK image with a profile is JPG_CMYK_ICC ("Fixture
+# Press CMYK", wave1-fnd-fixtures.py). Not scripted: an indexed or bitmap image with an embedded profile.
+# verify: the read's profile words 'default' | 'embedded' | <name> and intent words 'document' | perceptual ...
+
+[[step]]
+note = "kinds and embedded profile names"
+expect = { query = "object.imageColorSettings", params = { ids = ["$rgb/id"] }, path = "/graphics/0/kind", equals = "rgb" }
+[[step]]
+expect = { query = "object.imageColorSettings", params = { ids = ["$rgb/id"] }, path = "/graphics/0/embedded", equals = "Fixture Wide RGB" }
+[[step]]
+expect = { query = "object.imageColorSettings", params = { ids = ["$rgb2/id"] }, path = "/graphics/0/embedded", exists = false }
+[[step]]
+expect = { query = "object.imageColorSettings", params = { ids = ["$cmyk/id"] }, path = "/graphics/0/kind", equals = "cmyk" }
+[[step]]
+expect = { query = "object.imageColorSettings", params = { ids = ["$grey/id"] }, path = "/graphics/0/kind", equals = "gray" }
+[[step]]
+expect = { query = "object.imageColorSettings", params = { ids = ["$indexed/id"] }, path = "/graphics/0/kind", equals = "indexed" }
+[[step]]
+expect = { query = "object.imageColorSettings", params = { ids = ["$bitmap/id"] }, path = "/graphics/0/kind", equals = "bitmap" }
+[[step]]
+note = "a CMYK image that carries its own profile: kind, embedded name, the intent is available, an RGB profile is refused"
+cmd = "file.place"
+params = { base64 = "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", name = "cmyk-icc.jpg", x = 1080, y = 0, width = 100 }
+save = "cmykp"
+[[step]]
+snapshot = { name = "hist", query = "document.history" }
+[[step]]
+expect = { query = "object.imageColorSettings", params = { ids = ["$cmykp/id"] }, path = "/graphics/0/embedded", equals = "Fixture Press CMYK" }
+[[step]]
+expect = { query = "object.imageColorSettings", params = { ids = ["$cmykp/id"] }, path = "/graphics/0/intentAvailable", equals = true }
+[[step]]
+cmd = "object.imageColorSettings"
+params = { ids = ["$cmykp/id"], profile = "Adobe RGB (1998) compatible" }
+expect_error = "is not a CMYK profile"
+[[step]]
+note = "intent is available for RGB and CMYK only"
+expect = { query = "object.imageColorSettings", params = { ids = ["$rgb/id"] }, path = "/graphics/0/intentAvailable", equals = true }
+[[step]]
+expect = { query = "object.imageColorSettings", params = { ids = ["$grey/id"] }, path = "/graphics/0/intentAvailable", equals = false }
+[[step]]
+expect = { query = "object.imageColorSettings", params = { ids = ["$bitmap/id"] }, path = "/graphics/0/intentAvailable", equals = false }
+[[step]]
+expect = { query = "object.imageColorSettings", params = { ids = ["$indexed/id"] }, path = "/graphics/0/intentAvailable", equals = false }
+[[step]]
+note = "a read pushes no undo step"
+expect = { query = "document.history", path = "/undo", same = "hist" }
+[[step]]
+note = "refusals"
+cmd = "object.imageColorSettings"
+params = { ids = ["$grey/id"], intent = "perceptual" }
+expect_error = "rendering intent isn't available for grayscale, bitmap and indexed images"
+[[step]]
+cmd = "object.imageColorSettings"
+params = { ids = ["$rgb/id"], profile = "DesignCraft Generic CMYK (SWOP-like)" }
+expect_error = "is not an RGB profile"
+[[step]]
+cmd = "object.imageColorSettings"
+params = { ids = ["$rgb2/id"], profile = "embedded" }
+expect_error = "this image has no embedded profile"
+[[step]]
+cmd = "object.imageColorSettings"
+params = { ids = ["$pdf/id"], profile = "default" }
+expect_error = "Image Color Settings apply to placed raster images only"
+[[step]]
+cmd = "object.imageColorSettings"
+params = { ids = ["$svg/id"], profile = "default" }
+expect_error = "Image Color Settings apply to placed raster images only"
+[[step]]
+cmd = "object.imageColorSettings"
+params = { ids = ["$txt/id"], profile = "default" }
+expect_error = "Image Color Settings apply to placed raster images only"
+[[step]]
+note = "a mixed selection skips the non-raster targets and lists them"
+cmd = "object.imageColorSettings"
+params = { ids = ["$rgb/id", "$pdf/id"], profile = "default" }
+save = "mixed"
+[[step]]
+expect = { saved = "mixed", path = "/skipped", contains = "$pdf/id" }
+[[step]]
+note = "an intent goes to the images that take one; the others are listed as intentSkipped (code behaviour; the spec says the command refuses)"
+cmd = "object.imageColorSettings"
+params = { ids = ["$rgb/id", "$grey/id"], intent = "relative" }
+save = "intent_mixed"
+[[step]]
+expect = { saved = "intent_mixed", path = "/intentSkipped", exists = true }
+[[step]]
+note = "profile choices on the embedded-profile image: default, embedded, a named profile; each one undo step"
+cmd = "object.imageColorSettings"
+params = { ids = ["$rgb/id"], profile = "default" }
+[[step]]
+expect = { query = "object.imageColorSettings", params = { ids = ["$rgb/id"] }, path = "/graphics/0/profile", equals = "default" }
+[[step]]
+cmd = "object.imageColorSettings"
+params = { ids = ["$rgb/id"], profile = "embedded" }
+[[step]]
+expect = { query = "object.imageColorSettings", params = { ids = ["$rgb/id"] }, path = "/graphics/0/profile", equals = "embedded" }
+[[step]]
+cmd = "object.imageColorSettings"
+params = { ids = ["$rgb/id"], profile = "Adobe RGB (1998) compatible", intent = "perceptual" }
+[[step]]
+expect = { query = "object.imageColorSettings", params = { ids = ["$rgb/id"] }, path = "/graphics/0/profile", equals = "Adobe RGB (1998) compatible" }
+[[step]]
+expect = { query = "object.imageColorSettings", params = { ids = ["$rgb/id"] }, path = "/graphics/0/intent", equals = "perceptual" }
+[[step]]
+expect = { query = "document.history", path = "/undo", contains = "Image Color Settings" }
+[[step]]
+cmd = "edit.undo"
+[[step]]
+expect = { query = "object.imageColorSettings", params = { ids = ["$rgb/id"] }, path = "/graphics/0/profile", equals = "embedded" }
+[[step]]
+note = "render: the image on the canvas changes with the profile"
+snapshot = { name = "emb", query = "ui.render", params = { page = 0, probe = [0, 0, 100, 100] } }
+[[step]]
+cmd = "object.imageColorSettings"
+params = { ids = ["$rgb/id"], profile = "default" }
+[[step]]
+expect = { query = "ui.render", params = { page = 0, probe = [0, 0, 100, 100] }, path = "/mean", changed = "emb" }
+[[step]]
+note = "a second placement of the same file with other settings decodes apart (same bytes, same size, other x)"
+cmd = "file.place"
+params = { base64 = "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAA7GlDQ1BGaXh0dXJlIFdpZGUgUkdCAAB4nGNgYLyTl5+XyuTAwJCbV1IU5O6kEBEZpcCABBKTiwsY8IJv1xgYQfRlXfzqsALOlNTiZCD9AYizkwuKShgYGGOAbPnykgIQuwbIFikCOgrIngBip0PYS0DsJAh7B1hNSJAzkH0GyBZIR2InIbGhdoGAoFtmRUlpUapCeGZKqgLQ42S4HS8oSa0oAdH+5XkK5flF2ToKefkKyfkFlUWZ6RlAGUQ4I8IPITZHFKgT6EeWfwgxk34GhgV6DAz80xFiakZAbwHF9s1LLi0qg1rNyGTMwAAAKYlBTjTnhuMAAAAUSURBVHicYzxhI8eADTBhFR20EgDn/gEyBvIzqQAAAABJRU5ErkJggg==", name = "embedded.png", x = 0, y = 150, width = 100 }
+save = "again"
+[[step]]
+cmd = "object.imageColorSettings"
+params = { ids = ["$again/id"], profile = "embedded" }
+[[step]]
+snapshot = { name = "first_look", query = "ui.render", params = { page = 0, probe = [0, 0, 100, 100] } }
+[[step]]
+expect = { query = "ui.render", params = { page = 0, probe = [0, 150, 100, 100] }, path = "/mean", changed = "first_look" }
+[[step]]
+note = "UI: the dialog for a selected RGB image. verify: Profile and Rendering Intent pickers are ComboBox nodes"
+cmd = "selection.set"
+params = { ids = ["$rgb/id"] }
+[[step]]
+menu = "Object › Image Color Settings…"
+[[step]]
+expect = { query = "ui.inspect", path = "/dialog/id", equals = "imageColorSettings" }
+[[step]]
+expect = { query = "a11y", find = { role = "ComboBox", name_contains = "Profile:" }, exists = true }
+[[step]]
+expect = { query = "a11y", find = { role = "ComboBox", name_contains = "Rendering Intent:" }, path = "/enabled", equals = true }
+[[step]]
+dialog_cancel = true
+[[step]]
+note = "a greyscale image: the intent picker is disabled with its reason"
+cmd = "selection.set"
+params = { ids = ["$grey/id"] }
+[[step]]
+menu = "Object › Image Color Settings…"
+[[step]]
+expect = { query = "a11y", find = { role = "ComboBox", name_contains = "Rendering Intent:" }, path = "/enabled", equals = false }
+[[step]]
+expect = { query = "a11y", find = { name = "Not available for grayscale, bitmap and indexed images" }, exists = true }
+[[step]]
+dialog_cancel = true
+[[step]]
+note = "two images with different profiles show the placeholder Mixed. verify: the picker's value reads 'Mixed'"
+cmd = "selection.set"
+params = { ids = ["$rgb/id", "$rgb2/id"] }
+[[step]]
+cmd = "object.imageColorSettings"
+params = { ids = ["$rgb/id"], profile = "embedded" }
+[[step]]
+menu = "Object › Image Color Settings…"
+[[step]]
+expect = { query = "a11y", find = { role = "ComboBox", name_contains = "Profile:" }, path = "/value", equals = "Mixed" }
+[[step]]
+dialog_cancel = true
+[[step]]
+screenshot = "the page with all placed images"

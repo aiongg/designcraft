@@ -1,0 +1,72 @@
+# PR 1 (#4671): the document's removed list. The user dictionary's own removed list (`dictionary.addWord {list: removed}`, the sibling <stem>.removed.txt) is S04b.
+id = "FND-DICT-S04"
+title = "A removed word is flagged and never suggested; adding it again clears the flag; Undo restores the document list (document lists)"
+features = ["LAN-018"]
+observed_by = ["document", "ui"]
+setup = "dc-doc"
+
+[[step]]
+cmd = "frame.create"
+params = { rect = [72, 72, 400, 200], content = "text", text = "which wich" }
+save = "f"
+
+[[step]]
+cmd = "text.select"
+params = { story = "$f/story", anchor = 0, focus = 0 }
+
+[[step]]
+expect = { query = "spelling.check", params = { suggestions = true }, contains = { word = "wich" } }
+
+[[step]]
+expect = { query = "spelling.check", path = "/0/suggestions", contains = "which" }
+note = "verify: the first finding is wich and its suggestions hold which"
+
+[[step]]
+expect = { query = "spelling.check", params = { suggestions = false }, not_contains = { word = "which" } }
+
+[[step]]
+cmd = "spelling.setWords"
+params = { list = "removed", words = ["which"] }
+
+[[step]]
+expect = { query = "spelling.check", params = { suggestions = false }, contains = { word = "which" } }
+
+[[step]]
+expect = { query = "spelling.check", params = { suggestions = true }, path = "/1/suggestions", not_contains = "which" }
+note = "never among suggestions; verify: the second finding is wich"
+
+[[step]]
+expect = { query = "spelling.words", params = { list = "removed" }, contains = "which" }
+
+[[step]]
+cmd = "spelling.addWord"
+params = { word = "which" }
+
+[[step]]
+expect = { query = "spelling.check", params = { suggestions = false }, not_contains = { word = "which" } }
+
+[[step]]
+expect = { query = "spelling.words", params = { list = "removed" }, length = 0 }
+note = "adding a word takes it off the removed list"
+
+[[step]]
+cmd = "spelling.setWords"
+params = { list = "removed", words = ["which"] }
+
+[[step]]
+cmd = "edit.undo"
+
+[[step]]
+expect = { query = "spelling.words", params = { list = "removed" }, length = 0 }
+note = "one Undo restores the document list"
+
+[[step]]
+cmd = "spelling.setWords"
+params = { list = "removed", words = ["two words"] }
+expect_error = "isn't a single word of at most 64 letters"
+
+[[step]]
+cmd = "spelling.addWord"
+params = { word = "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx" }
+expect_error = "isn't a single word of at most 64 letters"
+

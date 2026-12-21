@@ -1,0 +1,23 @@
+id = "FND-PREFS-S10"
+title = "Damaged or old preference files: the good entry applies, the bad ones drop, an old file makes new documents as before"
+features = ["WSP-136"]
+observed_by = ["document", "export"]
+not_scriptable = "needs a way to load a preferences file into the running app (a `prefs.load {path}` or an app start with a given file): the scenario app is a fresh Session with factory preferences. The files themselves are written with `fs = \"write\"`. The PR's engine tests cover the load path (hostile documentDefaults in prefs.rs tests)."
+# PR 2 (#4634). The damaged and previous-build files are written (fs write) and checked on disk (file reader). Intended
+# remaining steps, once a `prefs.load {path}` (or app start with a given file) exists:
+#   load $out/prefs-damaged.json; file.new; expect grid.subdivisions 5, marginColor factory, scaleStrokes false
+#   load $out/prefs-old.json (no documentDefaults); file.new; expect a factory document
+#   read the file back after a save: documentDefaults absent while empty; unit keys under defaultUnits as before.
+
+[[step]]
+fs = "write"
+params = { path = "$out/prefs-damaged.json", text = '''{"scaleStrokes": false, "documentDefaults": {"nope": 1, "marginColor": "red", "grid": {"subdivisions": 5}}}''' }
+[[step]]
+fs = "write"
+params = { path = "$out/prefs-old.json", text = '''{"scaleStrokes": true, "defaultUnits": {"horizontalUnits": "inches"}}''' }
+[[step]]
+expect = { query = "file", params = { path = "$out/prefs-damaged.json" }, path = "/text", contains = "\"nope\"" }
+[[step]]
+expect = { query = "file", params = { path = "$out/prefs-old.json" }, path = "/text", not_contains = "documentDefaults" }
+[[step]]
+screenshot = "not run"

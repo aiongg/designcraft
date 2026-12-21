@@ -1,0 +1,53 @@
+# FND-MARK-S02 (spec step 10). The scenario repeats the move of S01 (a scenario starts from a fresh
+# app). One Undo restoring the whole text shows the move is one undo step. Status: fully scriptable.
+id = "FND-MARK-S02"
+title = "One Undo puts a moved anchor back with the same id; Redo moves it again"
+features = []
+observed_by = ["document"]
+setup = "mark-xref"
+
+[[step]]
+snapshot = { name = "a0", query = "anchor.list" }
+
+[[step]]
+cmd = "text.select"
+params = { story = "$frame/story", anchor = 0, focus = 8 }
+
+[[step]]
+cmd = "text.placeCaret"
+params = { frame = "$frame/id", point = [74, 80] }
+
+[[step]]
+cmd = "text.release"
+params = { frame = "$frame/id", point = [74, 200], moved = true }
+
+[[step]]
+expect = { query = "story.get", params = { story = "$frame/story" }, path = "/text", equals = " beta\n\ue00bAlphaDelta epsilon\ue00c" }
+
+[[step]]
+cmd = "edit.undo"
+
+[[step]]
+expect = { query = "story.get", params = { story = "$frame/story" }, path = "/text", equals = "\ue00bAlpha beta\nDelta epsilon\ue00c" }
+
+[[step]]
+expect = { query = "anchor.list", path = "/0/id", same = "a0" }
+
+[[step]]
+expect = { query = "anchor.list", path = "/0/pos", same = "a0" }
+
+[[step]]
+expect = { query = "xref.list", path = "/0/text", not_equals = "??" }
+
+[[step]]
+cmd = "edit.redo"
+
+[[step]]
+expect = { query = "story.get", params = { story = "$frame/story" }, path = "/text", equals = " beta\n\ue00bAlphaDelta epsilon\ue00c" }
+
+[[step]]
+expect = { query = "anchor.list", path = "/0/id", same = "a0" }
+
+[[step]]
+expect = { query = "xref.list", path = "/0/text", not_equals = "??" }
+

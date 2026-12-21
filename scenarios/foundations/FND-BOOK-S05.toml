@@ -1,0 +1,58 @@
+id = "FND-BOOK-S05"
+title = "The selection follows its document through move, remove, add and the keyboard move"
+features = ["LNG-012"]
+observed_by = ["document", "ui"]
+setup = "book-saved-panel"
+# PR #4635. The drag is book.move (a pointer drag of a list row is not scripted). Cmd/Ctrl+] runs on the focused row;
+# verify which way it moves the row: the checks hold either way (the selected row keeps its document, every index is valid).
+
+[[step]]
+cmd = "book.select"
+params = { documents = [1] }
+# Drag c above a: [c, a, b], b still selected.
+[[step]]
+cmd = "book.move"
+params = { from = 2, to = 0 }
+[[step]]
+expect = { query = "book.list", path = "/documents/0/path", contains = "bk-c" }
+[[step]]
+expect = { query = "book.list", path = "/selection", equals = [2] }
+[[step]]
+expect = { query = "book.list", path = "/documents/2/path", contains = "bk-b" }
+# Remove a (index 1): [c, b], b selected at 1.
+[[step]]
+cmd = "book.remove"
+params = { index = 1 }
+[[step]]
+expect = { query = "book.list", path = "/selection", equals = [1] }
+[[step]]
+expect = { query = "book.list", path = "/documents/1/path", contains = "bk-b" }
+# Add d at position 0: [d, c, b], the selected index shifts to 2 and still names b.
+[[step]]
+cmd = "book.add"
+params = { path = "$out/bk-d.designcraft", at = 0 }
+[[step]]
+expect = { query = "book.list", path = "/selection", equals = [2] }
+[[step]]
+expect = { query = "book.list", path = "/documents/2/path", contains = "bk-b" }
+# Cmd/Ctrl+] twice on the selected row: the row moves and stays selected.
+[[step]]
+focus_label = { role = "ListItem", name_contains = "bk-b:" }
+[[step]]
+key = "Ctrl+BracketRight"
+repeat = 2
+[[step]]
+cmd = "book.list"
+save = "now"
+[[step]]
+expect = { saved = "now", path = "/selection", length = 1 }
+[[step]]
+expect = { saved = "now", path = "/selection/0", less = 3 }
+[[step]]
+expect = { query = "a11y", find = { role = "ListItem", name_contains = "bk-b:" }, path = "/selected", equals = true }
+# Removing the selected document leaves an empty selection.
+[[step]]
+cmd = "book.remove"
+params = { index = "$now/selection/0" }
+[[step]]
+expect = { query = "book.list", path = "/selection", length = 0 }

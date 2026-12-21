@@ -1,0 +1,9 @@
+id = "FND-PRESET-S08"
+title = "A preset saved before a kill survives; a damaged preset file hides only itself and no longer resets the other preferences"
+features = ["DOC-005"]
+observed_by = ["document", "export"]
+not_scriptable = "needs a desktop host with a config folder, a way to kill and relaunch the app and to damage one preset file on disk, then read the folder. `fs = \"write\"` can put a damaged preset file on disk, but the in-process runner keeps presets in memory, with no config folder and no restart."
+
+[[step]]
+note = "after the host exists: preset.save, kill, relaunch, preset.list (present); truncate <config>/presets/document/<name>.json, relaunch, preset.list (the file is not listed, stays on disk, other presets and prefs load); preset.save of another name leaves the damaged file untouched"
+cmd = "preset.kinds"

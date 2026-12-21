@@ -1,0 +1,114 @@
+id = "FND-CMS-S01"
+title = "Color Settings dialog: layout, defaults, apply, reopen, refusals; not an undo step"
+features = ["COL-221"]
+observed_by = ["ui", "document"]
+setup = "cms-reset"
+# Not scripted: "the values survive an app restart" (the in-process app has no restart; ui.json is written at exit).
+
+[[step]]
+cmd = "file.new"
+[[step]]
+note = "defaults: Preserve Embedded for both policies, the three Ask checks off, engine craft-cms"
+expect = { query = "color.settings", path = "/rgbPolicy", equals = "preserve" }
+[[step]]
+expect = { query = "color.settings", path = "/cmykPolicy", equals = "preserve" }
+[[step]]
+expect = { query = "color.settings", path = "/askOpenMismatch", equals = false }
+[[step]]
+expect = { query = "color.settings", path = "/askPasteMismatch", equals = false }
+[[step]]
+expect = { query = "color.settings", path = "/askOpenMissing", equals = false }
+[[step]]
+menu = "Edit › Color Settings…"
+[[step]]
+expect = { query = "ui.inspect", path = "/dialog/id", equals = "colorSettings" }
+[[step]]
+note = "every control of the layout is there. verify: roles ComboBox / CheckBox / Button and the names of the pickers ('Settings:', 'RGB Policy:' ...). The top-to-bottom order itself is read from the screenshot (the a11y bounds are not compared by a script)"
+expect = { query = "a11y", find = { role = "ComboBox", name_contains = "Settings:" }, exists = true }
+[[step]]
+expect = { query = "a11y", find = { role = "CheckBox", name = "Enable Color Management" }, exists = true }
+[[step]]
+expect = { query = "a11y", find = { role = "ComboBox", name_contains = "RGB:" }, exists = true }
+[[step]]
+expect = { query = "a11y", find = { role = "ComboBox", name_contains = "RGB Policy:" }, exists = true }
+[[step]]
+expect = { query = "a11y", find = { role = "ComboBox", name_contains = "CMYK Policy:" }, exists = true }
+[[step]]
+expect = { query = "a11y", find = { role = "CheckBox", name = "Ask When Opening" }, exists = true }
+[[step]]
+expect = { query = "a11y", find = { role = "CheckBox", name = "Ask When Pasting" }, exists = true }
+[[step]]
+note = "the engine is text, not a picker"
+expect = { query = "a11y", find = { name = "Engine: craft-cms" }, exists = true }
+[[step]]
+expect = { query = "a11y", find = { role = "ComboBox", name_contains = "Intent:" }, exists = true }
+[[step]]
+expect = { query = "a11y", find = { role = "CheckBox", name = "Use Black Point Compensation" }, exists = true }
+[[step]]
+expect = { query = "a11y", find = { role = "Button", name = "Load Profile…" }, exists = true }
+[[step]]
+expect = { query = "a11y", find = { role = "Button", name = "OK" }, exists = true }
+[[step]]
+expect = { query = "a11y", find = { role = "Button", name = "Cancel" }, exists = true }
+[[step]]
+screenshot = "Color Settings, top to bottom"
+[[step]]
+note = "Cancel changes nothing"
+dialog_set = { field = "rgbPolicy", value = "convert" }
+[[step]]
+dialog_cancel = true
+[[step]]
+expect = { query = "color.settings", path = "/rgbPolicy", equals = "preserve" }
+[[step]]
+menu = "Edit › Color Settings…"
+[[step]]
+dialog_set = { field = "rgbPolicy", value = "convert" }
+[[step]]
+dialog_set = { field = "cmykPolicy", value = "preserveNumbers" }
+[[step]]
+dialog_set = { field = "askOpenMismatch", value = true }
+[[step]]
+dialog_set = { field = "askPasteMismatch", value = true }
+[[step]]
+dialog_set = { field = "askOpenMissing", value = true }
+[[step]]
+dialog_confirm = true
+[[step]]
+expect = { query = "color.settings", path = "/rgbPolicy", equals = "convert" }
+[[step]]
+expect = { query = "color.settings", path = "/cmykPolicy", equals = "preserveNumbers" }
+[[step]]
+expect = { query = "color.settings", path = "/askOpenMismatch", equals = true }
+[[step]]
+expect = { query = "color.settings", path = "/askPasteMismatch", equals = true }
+[[step]]
+expect = { query = "color.settings", path = "/askOpenMissing", equals = true }
+[[step]]
+expect = { query = "color.settings", path = "/engine", equals = "craft-cms" }
+[[step]]
+note = "the dialog reopens with every value, and OK with no change keeps them"
+menu = "Edit › Color Settings…"
+[[step]]
+expect = { query = "ui.inspect", path = "/dialog/fields/cmykPolicy", equals = "preserveNumbers" }
+[[step]]
+expect = { query = "ui.inspect", path = "/dialog/fields/askOpenMissing", equals = true }
+[[step]]
+dialog_confirm = true
+[[step]]
+expect = { query = "color.settings", path = "/cmykPolicy", equals = "preserveNumbers" }
+[[step]]
+note = "not an undo step; no document marked modified"
+expect = { query = "document.history", path = "/undo", length = 0 }
+[[step]]
+expect = { query = "document", path = "/dirty", equals = false }
+[[step]]
+note = "the two bad calls fail and change nothing"
+cmd = "color.settings"
+params = { rgbPolicy = "preserveNumbers" }
+expect_error = "Preserve Numbers applies to CMYK only"
+[[step]]
+cmd = "color.settings"
+params = { rgbPolicy = "x" }
+expect_error = "unknown policy `x`"
+[[step]]
+expect = { query = "color.settings", path = "/rgbPolicy", equals = "convert" }

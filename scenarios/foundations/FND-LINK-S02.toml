@@ -1,0 +1,180 @@
+# needs: #4691 (ui.render probe). verify: file.place {x, y, width} makes a 200x100 frame for the 200x100 px file; probe results hold `mean`; tall.png (100x200, fits 50x100) is the same rule as wide.png.
+id = "FND-LINK-S02"
+title = "Relink keeps the old graphic's box with Relink Preserves Image Dimensions on and the scale with it off; auto-fit frames fit either way"
+features = ["GFX-119"]
+observed_by = ["document", "render"]
+setup = "lk-doc"
+
+[[step]]
+note = "stripes.png: 400x100 in four 100 pt stripes (red, blue, green, yellow), so a cropped graphic and a squeezed one look different"
+cmd = "file.new"
+params = { width = 400, height = 100, margins = 0, pages = 1, facingPages = false }
+
+[[step]]
+cmd = "frame.create"
+params = { rect = [0, 0, 100, 100] }
+save = "m"
+
+[[step]]
+cmd = "object.color"
+params = { color = [200, 40, 40], ids = ["$m/id"] }
+
+[[step]]
+cmd = "frame.create"
+params = { rect = [100, 0, 200, 100] }
+save = "m"
+
+[[step]]
+cmd = "object.color"
+params = { color = [40, 60, 200], ids = ["$m/id"] }
+
+[[step]]
+cmd = "frame.create"
+params = { rect = [200, 0, 300, 100] }
+save = "m"
+
+[[step]]
+cmd = "object.color"
+params = { color = [40, 160, 60], ids = ["$m/id"] }
+
+[[step]]
+cmd = "frame.create"
+params = { rect = [300, 0, 400, 100] }
+save = "m"
+
+[[step]]
+cmd = "object.color"
+params = { color = [220, 180, 20], ids = ["$m/id"] }
+
+[[step]]
+cmd = "file.exportPng"
+params = { path = "$out/art/stripes.png", ppi = 72 }
+
+[[step]]
+cmd = "file.close"
+params = {}
+
+[[step]]
+cmd = "prefs.set"
+params = { relinkPreservesDimensions = true }
+
+[[step]]
+cmd = "file.place"
+params = { path = "$out/art/b.png", x = 72, y = 72, width = 200 }
+save = "f1"
+
+[[step]]
+cmd = "file.place"
+params = { path = "$out/art/b.png", x = 320, y = 72, width = 200 }
+save = "f2"
+
+[[step]]
+cmd = "file.place"
+params = { path = "$out/art/b.png", x = 72, y = 250, width = 200 }
+save = "f3"
+
+[[step]]
+snapshot = { name = "white_top", query = "ui.render", params = { page = 0, probe = [72, 400, 200, 20] } }
+note = "blank page area, for the 'empty' reference"
+
+[[step]]
+snapshot = { name = "b_top", query = "ui.render", params = { page = 0, probe = [72, 72, 200, 20] } }
+note = "b.png fills its 200x100 box"
+
+[[step]]
+cmd = "links.relink"
+params = { item = "$f1/id", path = "$out/art/wide.png" }
+
+[[step]]
+note = "wide.png (4:1) fitted into a 200x100 box: 200x50, centred: the top 25 pt of the box are empty, the middle is the new colour"
+expect = { query = "ui.render", params = { page = 0, probe = [72, 72, 200, 20] }, path = "/mean", same = "white_top" }
+
+[[step]]
+expect = { query = "ui.render", params = { page = 0, probe = [72, 110, 200, 30] }, path = "/mean", changed = "white_top" }
+
+[[step]]
+note = "not stretched: the bottom 25 pt of the box are empty too"
+expect = { query = "ui.render", params = { page = 0, probe = [72, 152, 200, 20] }, path = "/mean", same = "white_top" }
+
+[[step]]
+note = "fitted to the box's width: both ends of the middle band are filled"
+expect = { query = "ui.render", params = { page = 0, probe = [72, 110, 10, 30] }, path = "/mean", changed = "white_top" }
+
+[[step]]
+expect = { query = "ui.render", params = { page = 0, probe = [262, 110, 10, 30] }, path = "/mean", changed = "white_top" }
+
+[[step]]
+note = "and it is the new graphic: wide.png is blue, b.png red"
+snapshot = { name = "f1_mid", query = "ui.render", params = { page = 0, probe = [72, 110, 200, 30] } }
+
+[[step]]
+expect = { query = "ui.render", params = { page = 0, probe = [72, 110, 200, 30] }, path = "/mean/2", greater = "f1_mid/mean/0" }
+
+[[step]]
+cmd = "links.relink"
+params = { item = "$f2/id", path = "$out/art/c.png" }
+
+[[step]]
+note = "a same-ratio file fills the old box exactly"
+expect = { query = "ui.render", params = { page = 0, probe = [320, 72, 200, 20] }, path = "/mean", changed = "white_top" }
+
+[[step]]
+cmd = "edit.undo"
+
+[[step]]
+expect = { query = "ui.render", params = { page = 0, probe = [72, 72, 200, 20] }, path = "/mean", same = "white_top" }
+note = "the undone relink is the f2 one; f1 stays relinked (one Undo = one relink)"
+
+[[step]]
+cmd = "edit.undo"
+
+[[step]]
+expect = { query = "ui.render", params = { page = 0, probe = [72, 72, 200, 20] }, path = "/mean", same = "b_top" }
+note = "second Undo restores f1's size and transform together with its asset"
+
+[[step]]
+cmd = "prefs.set"
+params = { relinkPreservesDimensions = false }
+note = "preference off: the scale stays (b.png is 1 pt per px), the graphic is 400 pt wide and the frame crops it"
+
+[[step]]
+cmd = "links.relink"
+params = { item = "$f3/id", path = "$out/art/stripes.png" }
+
+[[step]]
+expect = { query = "ui.render", params = { page = 0, probe = [72, 250, 200, 20] }, path = "/mean", changed = "white_top" }
+note = "the box is filled to its edge"
+
+[[step]]
+expect = { query = "ui.render", params = { page = 0, probe = [280, 250, 100, 100] }, path = "/mean", same = "white_top" }
+note = "cropped by the frame: nothing right of it"
+
+[[step]]
+note = "cropped, not squeezed: the first 100 pt of the box show one stripe (squeezed, a stripe would be 50 pt wide)"
+snapshot = { name = "f3_a", query = "ui.render", params = { page = 0, probe = [76, 260, 20, 80] } }
+
+[[step]]
+expect = { query = "ui.render", params = { page = 0, probe = [150, 260, 20, 80] }, path = "/mean", same = "f3_a" }
+
+[[step]]
+note = "and the box shows a second stripe in its right half: the graphic runs on past the frame"
+expect = { query = "ui.render", params = { page = 0, probe = [248, 260, 20, 80] }, path = "/mean", changed = "f3_a" }
+
+[[step]]
+note = "auto-fit frame: fitted whatever the preference"
+cmd = "object.fittingOptions"
+params = { ids = ["$f2/id"], autoFit = true, fitting = "fitProportionally" }
+
+[[step]]
+cmd = "links.relink"
+params = { item = "$f2/id", path = "$out/art/wide.png" }
+
+[[step]]
+expect = { query = "ui.render", params = { page = 0, probe = [320, 72, 200, 20] }, path = "/mean", same = "white_top" }
+
+[[step]]
+expect = { query = "ui.render", params = { page = 0, probe = [320, 110, 200, 30] }, path = "/mean", changed = "white_top" }
+
+[[step]]
+cmd = "prefs.set"
+params = { relinkPreservesDimensions = true }

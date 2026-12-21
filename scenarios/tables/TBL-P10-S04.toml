@@ -13,20 +13,20 @@ caret = { row = 2, col = 1, at = "end" }
 request = { method = "ui.set", params = { panel = "cellStyles" } }
 # Plain click: the style applies, the own fill stays.
 [[step]]
-click_label = { role = "Button", name = "Body+" }
+click_label = { role = "TreeItem", name = "Body+" }
 [[step]]
 expect = { query = "table.get", params = { story = "$t/story", table = "$t/table" }, path = "/cells/7/fill", equals = "C=100 M=0 Y=0 K=0" }
 [[step]]
-expect = { query = "a11y", find = { role = "Button", name = "Body+" }, exists = true }
+expect = { query = "a11y", find = { role = "TreeItem", name = "Body+" }, exists = true }
 # Alt-click: apply and clear overrides.
 [[step]]
-click_label = { role = "Button", name = "Body+" }
+click_label = { role = "TreeItem", name = "Body+" }
 alt = true
 [[step]]
 expect = { query = "table.get", params = { story = "$t/story", table = "$t/table" }, path = "/cells/7/fill", equals = "[Black]" }
 [[step]]
 expect = { query = "table.get", params = { story = "$t/story", table = "$t/table" }, path = "/cells/7/style", equals = "Body" }
 [[step]]
-expect = { query = "a11y", find = { role = "Button", name = "Body+" }, exists = false }
+expect = { query = "a11y", find = { role = "TreeItem", name = "Body+" }, exists = false }
 [[step]]
-expect = { query = "a11y", find = { role = "Button", name = "Body" }, exists = true }
+expect = { query = "a11y", find = { role = "TreeItem", name = "Body" }, exists = true }

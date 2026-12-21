@@ -1,0 +1,54 @@
+# Scripted half: a document of this build. The old-document half needs a file saved by the previous app build and that build.
+# not scripted: a document written by the previous version (no autoEmbedded field) needs a file saved by the previous app build; and a document saved with the new field opening in the previous build
+id = "FND-LINK-S17"
+title = "Opening a saved document with linked graphics changes nothing (not modified, no write); only the relinked placement changes size"
+features = ["GFX-056"]
+observed_by = ["document"]
+setup = "lk-doc"
+
+[[step]]
+cmd = "file.place"
+params = { path = "$out/art/big.jpg", x = 72, y = 72, width = 100 }
+save = "g1"
+
+[[step]]
+cmd = "file.place"
+params = { path = "$out/art/big2.jpg", x = 200, y = 72, width = 100 }
+save = "g2"
+
+[[step]]
+cmd = "file.saveAs"
+params = { path = "$out/s17.designcraft" }
+
+[[step]]
+cmd = "file.close"
+
+[[step]]
+cmd = "file.open"
+params = { path = "$out/s17.designcraft" }
+
+[[step]]
+expect = { query = "document.inspect", path = "/dirty", equals = false }
+note = "opening marks nothing modified"
+
+[[step]]
+cmd = "links.relink"
+params = { asset = "$g1/asset", path = "$out/art/wide.png" }
+
+[[step]]
+cmd = "file.save"
+params = {}
+
+[[step]]
+cmd = "file.close"
+
+[[step]]
+cmd = "file.open"
+params = { path = "$out/s17.designcraft" }
+
+[[step]]
+expect = { query = "links.list", contains = { name = "wide.png" } }
+
+[[step]]
+expect = { query = "document.inspect", path = "/dirty", equals = false }
+

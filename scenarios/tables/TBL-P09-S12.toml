@@ -17,7 +17,7 @@ snapshot = { name = "left_before", query = "table.getCellStroke", params = { sto
 [[step]]
 request = { method = "ui.set", params = { panel = "cellStyles" } }
 [[step]]
-click_label = { role = "Button", name = "Shaded" }
+click_label = { role = "TreeItem", name = "Shaded" }
 count = 2
 [[step]]
 expect = { query = "ui.inspect", path = "/dialog/id", equals = "cellStyleOptions" }

@@ -1,0 +1,99 @@
+# FND-LIST-S15 (WSP-078). Arming from the row menu (the spec's keyboard route uses the context-menu
+# key, which has no key name here: the right click opens the same menu). The match uses the shown name.
+# Disarmed by a plain press, Tab and a document change. The Layers and Character Styles menus are
+# checked for the item only; Object Styles and the empty-area menu are not (the empty area has no
+# node to click). Status: scriptable (partly). The caption is the list's Label node; the arming
+# announcement's live-region Status node carries the same text for a short while, so the finds name the
+# role. Tab moves focus out of the list (to the footer's Delete Swatch). The layer row L1 (renamed default
+# layer) is a TreeItem.
+id = "FND-LIST-S15"
+title = "Select by Name from the row menu in every list, and what disarms it"
+features = ["WSP-078"]
+observed_by = ["ui", "a11y"]
+setup = "list-swatches"
+
+[[step]]
+click_label = "Rose"
+
+[[step]]
+click_label = "Sage"
+button = "right"
+
+[[step]]
+click_label = { role = "MenuItem", name = "Select by Name" }
+
+[[step]]
+expect = { query = "a11y", find = { role = "Label", name_contains = "Type a name to select it" }, path = "/name", exists = true }
+
+[[step]]
+type_text = "te"
+
+[[step]]
+expect = { query = "ui.inspect", path = "/listSelections/swatches", equals = ["Teal"] }
+
+[[step]]
+click_label = "Violet"
+
+[[step]]
+expect = { query = "a11y", find = { role = "Label", name_contains = "Type a name to select it" }, exists = false }
+
+[[step]]
+click_label = "Sage"
+button = "right"
+
+[[step]]
+click_label = { role = "MenuItem", name = "Select by Name" }
+
+[[step]]
+key = "Tab"
+
+[[step]]
+expect = { query = "a11y", find = { role = "Label", name_contains = "Type a name to select it" }, exists = false }
+
+[[step]]
+click_label = "Sage"
+button = "right"
+
+[[step]]
+click_label = { role = "MenuItem", name = "Select by Name" }
+
+[[step]]
+cmd = "file.new"
+
+[[step]]
+expect = { query = "a11y", find = { role = "Label", name_contains = "Type a name to select it" }, exists = false }
+
+[[step]]
+cmd = "file.activate"
+params = { index = 0 }
+
+[[step]]
+request = { method = "ui.set", params = { panel = "layers" } }
+
+[[step]]
+click_label = { role = "TreeItem", name = "L1" }
+button = "right"
+
+[[step]]
+expect = { query = "a11y", find = { role = "MenuItem", name = "Select by Name" }, path = "/name", exists = true }
+
+[[step]]
+key = "Escape"
+
+[[step]]
+request = { method = "ui.set", params = { panel = "characterStyles" } }
+
+[[step]]
+cmd = "style.character.create"
+params = { name = "Fern" }
+
+[[step]]
+click_label = "Fern"
+button = "right"
+
+[[step]]
+expect = { query = "a11y", find = { role = "MenuItem", name = "Select by Name" }, path = "/name", exists = true }
+
+[[step]]
+key = "Escape"
+

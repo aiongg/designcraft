@@ -1,0 +1,72 @@
+id = "FND-FX-S05"
+title = "The Text level covers decorations and anchored objects, not the frame's fill and stroke"
+features = ["COL-146"]
+observed_by = ["render", "document"]
+setup = "fx-rect"
+# The Text level is read back by object.levels; what is drawn lighter is read with ui.render probes. The probe rects
+# come from a probe grid over this layout (Source Serif 4, 12 pt): the inline square sits at the end of the story, on
+# line 2 (about 324..352 x 84..112), the underline under "Und" at y 85.5..86.
+
+[[step]]
+cmd = "frame.create"
+params = { rect = [300, 72, 500, 172], content = "text", text = "Underlined words and an anchor here" }
+save = "t"
+[[step]]
+cmd = "object.fill"
+params = { swatch = "[Black]", tint = 0.2, ids = ["$t/id"] }
+[[step]]
+cmd = "object.stroke"
+params = { swatch = "[Black]", weight = 2, ids = ["$t/id"] }
+[[step]]
+cmd = "text.select"
+params = { story = "$t/story", anchor = 0, focus = 10 }
+[[step]]
+cmd = "type.underline"
+[[step]]
+cmd = "frame.create"
+params = { rect = [300, 200, 330, 230] }
+save = "anch"
+[[step]]
+cmd = "object.fill"
+params = { swatch = "[Black]", ids = ["$anch/id"] }
+[[step]]
+cmd = "text.select"
+params = { story = "$t/story", anchor = 20, focus = 20 }
+[[step]]
+cmd = "anchored.insert"
+params = { ids = ["$anch/id"], story = "$t/story", position = "inline" }
+[[step]]
+screenshot = "before: the text frame with an underline and an inline object"
+[[step]]
+note = "probes: glyphs of line 1 right of the square, the underline under 'Und', the square's inside, the frame's tint below the text"
+snapshot = { name = "glyphs0", query = "ui.render", params = { page = 0, probe = [360, 75, 130, 9] } }
+[[step]]
+snapshot = { name = "under0", query = "ui.render", params = { page = 0, probe = [302, 85.4, 16, 0.6], scale = 8 } }
+[[step]]
+snapshot = { name = "square0", query = "ui.render", params = { page = 0, probe = [328, 90, 20, 16] } }
+[[step]]
+snapshot = { name = "tint0", query = "ui.render", params = { page = 0, probe = [300, 130, 200, 40] } }
+[[step]]
+snapshot = { name = "edge0", query = "ui.render", params = { page = 0, probe = [499.2, 100, 1.6, 40], scale = 8 } }
+[[step]]
+cmd = "object.opacity"
+params = { opacity = 0.5, level = "text", ids = ["$t/id"] }
+[[step]]
+expect = { query = "object.levels", params = { ids = ["$t/id"] }, path = "/levels/3/opacity", equals = 0.5 }
+[[step]]
+expect = { query = "object.levels", params = { ids = ["$t/id"] }, path = "/levels/2/opacity", equals = 1 }
+[[step]]
+screenshot = "after: glyphs, underline and the inline object at 50 %, the frame's 20 % fill as before"
+[[step]]
+expect = { query = "ui.render", params = { page = 0, probe = [360, 75, 130, 9] }, path = "/mean/0", greater = "glyphs0" }
+[[step]]
+expect = { query = "ui.render", params = { page = 0, probe = [302, 85.4, 16, 0.6], scale = 8 }, path = "/mean/0", greater = "under0" }
+[[step]]
+expect = { query = "ui.render", params = { page = 0, probe = [328, 90, 20, 16] }, path = "/mean/0", greater = "square0" }
+[[step]]
+note = "the frame's own 20 % tint and 2 pt stroke are not part of the Text level"
+expect = { query = "ui.render", params = { page = 0, probe = [300, 130, 200, 40] }, path = "/mean", same = "tint0" }
+[[step]]
+expect = { query = "ui.render", params = { page = 0, probe = [499.2, 100, 1.6, 40], scale = 8 }, path = "/mean", same = "edge0" }
+[[step]]
+expect = { query = "ui.render", params = { page = 0, probe = [499.2, 100, 1.6, 40], scale = 8 }, path = "/mean/0", less = "tint0" }

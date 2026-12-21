@@ -1,0 +1,43 @@
+id = "FND-BOOK-S14"
+title = "The member list reloads only a member whose file changed"
+features = ["LNG-011"]
+observed_by = ["document"]
+setup = "book-saved-panel"
+# PR #4635 (issue #3980). Observable here: after a member's file changes, only that row's range changes, and the book
+# stays responsive across repeated reads. NOT observable: "no chapter bytes are read while nothing changes" (it needs the
+# engine's file-read counter, `io::touched`, which no control method exposes), so that half is not scripted.
+
+[[step]]
+cmd = "book.list"
+save = "first"
+[[step]]
+cmd = "book.list"
+save = "second"
+[[step]]
+expect = { saved = "second", path = "/documents", equals = "$first/documents" }
+# Change b's file on disk: give it two more pages.
+[[step]]
+cmd = "file.open"
+params = { path = "$out/bk-b.designcraft" }
+[[step]]
+cmd = "layout.pages.insert"
+params = { count = 2 }
+[[step]]
+cmd = "file.save"
+[[step]]
+cmd = "file.close"
+params = {}
+[[step]]
+expect = { query = "book.list", path = "/documents/1/pages", greater = 2 }
+[[step]]
+expect = { query = "book.list", path = "/documents/0/pages", equals = 4 }
+[[step]]
+expect = { query = "book.list", path = "/documents/2/pages", equals = 3 }
+# Removing a document leaves the others readable.
+[[step]]
+cmd = "book.remove"
+params = { index = 1 }
+[[step]]
+expect = { query = "book.list", path = "/documents", length = 2 }
+[[step]]
+expect = { query = "book.list", path = "/documents/1/pages", equals = 3 }

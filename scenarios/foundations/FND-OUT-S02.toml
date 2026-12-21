@@ -1,0 +1,51 @@
+id = "FND-OUT-S02"
+title = "Setting, undoing, redoing and clearing output settings: one step each, the two kinds are independent, bad calls are refused"
+features = []
+observed_by = ["document"]
+setup = "out-doc"
+
+[[step]]
+cmd = "document.outputSettings"
+params = { kind = "pdfExport", settings = { standard = "x4" } }
+[[step]]
+cmd = "edit.undo"
+[[step]]
+expect = { query = "document.outputSettings", params = { kind = "pdfExport" }, path = "/settings", exists = false }
+[[step]]
+cmd = "edit.redo"
+[[step]]
+expect = { query = "document.outputSettings", params = { kind = "pdfExport" }, path = "/settings/standard", equals = "x4" }
+[[step]]
+cmd = "document.outputSettings"
+params = { kind = "print", settings = { copies = 2 } }
+# The two kinds are independent.
+[[step]]
+cmd = "document.outputSettings"
+params = { kind = "pdfExport", clear = true }
+save = "cleared"
+[[step]]
+expect = { saved = "cleared", path = "/settings", exists = false }
+[[step]]
+expect = { query = "document.outputSettings", params = { kind = "print" }, path = "/settings/copies", equals = 2 }
+[[step]]
+cmd = "edit.undo"
+[[step]]
+expect = { query = "document.outputSettings", params = { kind = "pdfExport" }, path = "/settings/standard", equals = "x4" }
+# Refusals.
+[[step]]
+cmd = "document.outputSettings"
+params = { kind = "pdfExport", settings = { standard = "x4" }, clear = true }
+expect_error = "choose `settings` or `clear`"
+[[step]]
+cmd = "document.outputSettings"
+params = { kind = "epub" }
+expect_error = "`kind`: pdfExport or print"
+# No document: not enabled.
+[[step]]
+cmd = "file.close"
+params = {}
+[[step]]
+cmd = "document.outputSettings"
+params = { kind = "pdfExport" }
+expect_error = "document"
+note = "verify: the error of a command that is not enabled without a document contains \"document\""
