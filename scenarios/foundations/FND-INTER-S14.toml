@@ -1,0 +1,33 @@
+id = "FND-INTER-S14"
+title = "Hidden Until Triggered in a real PDF viewer: B is hidden at open and shown after clicking A; the plain PDF draws B"
+features = ["INT-048"]
+observed_by = ["export", "person"]
+setup = "in-vis-set"
+differs_live = "a real PDF viewer"
+# B gets a black fill so the PDFs paint something where it is. Whether a viewer hides B at open and shows it on A's click
+# depends on the widget's hidden flag, the Hide/SetOCGState actions and B's layer, which craft-libs#10155 adds to
+# file.inspectPdf; until it lands that half is a person step.
+
+[[step]]
+cmd = "object.fill"
+params = { swatch = "[Black]", ids = ["$b/id"] }
+[[step]]
+cmd = "file.exportPdf"
+params = { path = "$out/inter-s14.pdf" }
+[[step]]
+note = "the interactive file paints B's fill in the page content (inside B's layer, which the viewer hides at open)"
+expect = { query = "file.inspectPdf", params = { path = "$out/inter-s14.pdf" }, path = "/pages/0/paths", contains = { fill = true, rect = [20, 80, 100, 40] } }
+[[step]]
+note = "a PDF/X-4 export of the same document draws B"
+cmd = "file.exportPdf"
+params = { path = "$out/inter-s14-x4.pdf", standard = "x4" }
+[[step]]
+expect = { query = "file.inspectPdf", params = { path = "$out/inter-s14-x4.pdf" }, path = "/pages/0/paths", contains = { fill = true, rect = [20, 80, 100, 40] } }
+[[step]]
+# after #10155: assumes file.inspectPdf passes #10155's PageContent.annotations (camelCase: subtype, rect, flags, action, action.next, layerStates) and its Document as a top-level `document` (layers [{name, visible}]).
+# after #10155: B's widget starts hidden (flags = Print 4 + Hidden 2): expect = { query = "file.inspectPdf", params = { path = "$out/inter-s14.pdf" }, path = "/pages/0/annotations", contains = { subtype = "Widget", rect = [20, 80, 100, 40], flags = 6 } }
+# after #10155: B's layer is off at open: expect = { query = "file.inspectPdf", params = { path = "$out/inter-s14.pdf" }, path = "/document/layers", contains = { visible = false } }
+# after #10155: A's release action shows B (Hide with hide false), then turns B's layer on: expect = { query = "file.inspectPdf", params = { path = "$out/inter-s14.pdf" }, path = "/pages/0/annotations", contains = { rect = [20, 20, 100, 40], action = { kind = "Hide", hide = false } } }
+# after #10155: (taking A's widget as annotation 0) expect = { query = "file.inspectPdf", params = { path = "$out/inter-s14.pdf" }, path = "/pages/0/annotations/0/action/next/0/layerStates/0/state", equals = "ON" }
+# after #10155: the X-4 file has no widgets or hidden annotations: expect = { query = "file.inspectPdf", params = { path = "$out/inter-s14-x4.pdf" }, path = "/pages/0/annotations", not_contains = { subtype = "Widget" } }
+person = "Open inter-s14.pdf in a viewer that runs PDF actions: B is hidden at open and visible after clicking A."

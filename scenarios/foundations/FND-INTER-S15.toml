@@ -1,0 +1,182 @@
+id = "FND-INTER-S15"
+title = "Duplicate and paste keep, remap or drop action targets; a paste into another document drops what it can't reach and counts it"
+features = ["INT-048", "INT-053"]
+observed_by = ["document", "ui"]
+setup = "in-vis-set"
+# $a (shows $b, hides $f) and $b are buttons; $f is a form field. A multi-state object M is added below and A gets a Go To State on it.
+# edit.duplicate returns the copies' ids in the order of the selection (A, B, F, M), which maps each copy to its original.
+
+[[step]]
+cmd = "frame.create"
+params = { rect = [300, 20, 360, 60] }
+save = "m1"
+[[step]]
+cmd = "frame.create"
+params = { rect = [300, 70, 360, 110] }
+save = "m2"
+[[step]]
+cmd = "selection.set"
+params = { ids = ["$m1/id", "$m2/id"] }
+[[step]]
+cmd = "states.create"
+params = {}
+save = "m"
+[[step]]
+cmd = "button.addAction"
+params = { ids = ["$a/id"], action = "state", object = "$m/id", state = 1 }
+[[step]]
+expect = { query = "button.list", save = "orig", length = 2 }
+[[step]]
+note = "duplicate A, B, F and M together"
+cmd = "selection.set"
+params = { ids = ["$a/id", "$b/id", "$f/id", "$m/id"] }
+[[step]]
+cmd = "edit.duplicate"
+save = "dup"
+[[step]]
+expect = { query = "button.list", length = 4 }
+[[step]]
+note = "no copy is left pointing at a missing object"
+expect = { query = "button.issues", not_contains = { reason = "broken" } }
+[[step]]
+note = "the copy of A (entry 2) shows and hides the copies of B and F and acts on the copy of M"
+expect = { query = "button.list", path = "/2/id", equals = "$dup/ids/0" }
+[[step]]
+expect = { query = "button.list", path = "/2/events/0/actions/1/action/targets/0/id", equals = "$dup/ids/1" }
+[[step]]
+expect = { query = "button.list", path = "/2/events/0/actions/1/action/targets/1/id", equals = "$dup/ids/2" }
+[[step]]
+expect = { query = "button.list", path = "/2/events/0/actions/2/action/object", equals = "$dup/ids/3" }
+[[step]]
+note = "the original A still targets the originals"
+expect = { query = "button.list", path = "/0/events/0/actions/1/action/targets/0/id", equals = "$b/id" }
+[[step]]
+expect = { query = "button.list", path = "/0/events/0/actions/1/action/targets/1/id", equals = "$f/id" }
+[[step]]
+expect = { query = "button.list", path = "/0/events/0/actions/2/action/object", equals = "$m/id" }
+[[step]]
+cmd = "edit.undo"
+[[step]]
+expect = { query = "button.list", length = 2 }
+[[step]]
+note = "copy A alone and paste in the same document: the copy keeps the original targets"
+cmd = "selection.set"
+params = { ids = ["$a/id"] }
+[[step]]
+cmd = "edit.copy"
+[[step]]
+cmd = "edit.paste"
+[[step]]
+expect = { query = "button.list", length = 3 }
+[[step]]
+expect = { query = "button.list", path = "/2/events/0/actions/1/action/targets/0/id", equals = "$orig/0/events/0/actions/1/action/targets/0/id" }
+[[step]]
+cmd = "edit.undo"
+[[step]]
+expect = { query = "button.list", length = 2 }
+[[step]]
+note = "paste A alone into a second document: the targets it can't reach are removed, and an action with no targets left is removed"
+cmd = "selection.set"
+params = { ids = ["$a/id"] }
+[[step]]
+cmd = "edit.copy"
+[[step]]
+cmd = "file.new"
+params = { pages = 1, facingPages = false }
+[[step]]
+cmd = "edit.paste"
+save = "pasted"
+[[step]]
+expect = { saved = "pasted", path = "/droppedActions", greater = 0 }
+[[step]]
+note = "one Undo removes the paste. verify: whether a button whose every action was dropped stays a button (button.list length 1 with no events) or becomes a plain object; both are consistent with the spec, so only the undo is asserted"
+cmd = "edit.undo"
+[[step]]
+expect = { query = "button.list", length = 0 }
+[[step]]
+note = "A's Show/Hide (B and F) and Go To State (M) can't reach their targets here: two actions dropped"
+expect = { saved = "pasted", path = "/droppedActions", equals = 2 }
+[[step]]
+note = "the same paste from the keyboard: the status bar says how many actions were left out"
+key = "Cmd+V"
+[[step]]
+wait_until = { frames = 30, query = "a11y", find = { role = "Label", name_contains = "2 button actions left out" }, exists = true }
+[[step]]
+cmd = "edit.undo"
+[[step]]
+note = "a button with a same-document Go To Destination, copied from an unsaved document: the action is removed and counted"
+cmd = "file.new"
+params = { pages = 5, facingPages = false }
+[[step]]
+cmd = "frame.create"
+params = { spread = 2, rect = [36, 36, 300, 200], content = "text", text = "Intro text here." }
+save = "tf1"
+[[step]]
+cmd = "text.select"
+params = { story = "$tf1/story", anchor = 0, focus = 0 }
+[[step]]
+cmd = "anchor.create"
+params = { name = "Intro" }
+save = "an1"
+[[step]]
+cmd = "frame.create"
+params = { spread = 0, rect = [72, 72, 232, 132] }
+save = "r1"
+[[step]]
+cmd = "button.addAction"
+params = { ids = ["$r1/id"], action = "destination", anchor = "$an1/id" }
+[[step]]
+cmd = "selection.set"
+params = { ids = ["$r1/id"] }
+[[step]]
+cmd = "edit.copy"
+[[step]]
+cmd = "file.new"
+params = { pages = 1, facingPages = false }
+[[step]]
+cmd = "edit.paste"
+save = "p1"
+[[step]]
+expect = { saved = "p1", path = "/droppedActions", equals = 1 }
+[[step]]
+expect = { query = "button.list", not_contains = { action = { kind = "goToDestination" } } }
+[[step]]
+note = "the same from a saved document: the action becomes a jump to the source file's anchor"
+cmd = "file.new"
+params = { pages = 5, facingPages = false }
+[[step]]
+cmd = "frame.create"
+params = { spread = 2, rect = [36, 36, 300, 200], content = "text", text = "Intro text here." }
+save = "tf2"
+[[step]]
+cmd = "text.select"
+params = { story = "$tf2/story", anchor = 0, focus = 0 }
+[[step]]
+cmd = "anchor.create"
+params = { name = "Intro" }
+save = "an2"
+[[step]]
+cmd = "frame.create"
+params = { spread = 0, rect = [72, 72, 232, 132] }
+save = "r2"
+[[step]]
+cmd = "button.addAction"
+params = { ids = ["$r2/id"], action = "destination", anchor = "$an2/id" }
+[[step]]
+cmd = "file.saveAs"
+params = { path = "$out/inter-s15-src.designcraft" }
+[[step]]
+cmd = "selection.set"
+params = { ids = ["$r2/id"] }
+[[step]]
+cmd = "edit.copy"
+[[step]]
+cmd = "file.new"
+params = { pages = 1, facingPages = false }
+[[step]]
+cmd = "edit.paste"
+save = "p2"
+[[step]]
+expect = { saved = "p2", path = "/droppedActions", exists = false }
+[[step]]
+expect = { query = "button.list", path = "/0/events/0/actions/0/action", contains = { kind = "goToDestination", document = "$out/inter-s15-src.designcraft", anchorName = "Intro" } }

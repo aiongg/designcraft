@@ -1,0 +1,86 @@
+id = "FND-PREFS-S11"
+title = "Search lists matching pages (by name or control label); no match says so; Escape in the search field cancels"
+features = ["WSP-134"]
+observed_by = ["ui", "a11y"]
+setup = "prefs-doc"
+# PR 1 (#4637) brought the shared window and its search. Words are the library's.
+# verify: the search field's name (Search settings) and that `text` reaches it after focus_label.
+
+[[step]]
+cmd = "app.preferences"
+params = { section = "grids" }
+[[step]]
+focus_label = { name = "Search settings" }
+[[step]]
+text = "guides"
+[[step]]
+expect = { query = "a11y", find = { role = "ListItem", name = "Guides & Pasteboard" }, exists = true }
+[[step]]
+expect = { query = "a11y", find = { role = "ListItem", name = "General" }, exists = false }
+# The page area shows the first listed page while the chosen one (Grids) is hidden.
+[[step]]
+expect = { query = "a11y", find = { name = "Subdivisions:" }, exists = false }
+[[step]]
+screenshot = "search 'guides'"
+# Clear: the chosen page returns.
+[[step]]
+key = "Cmd+A"
+[[step]]
+key = "Backspace"
+[[step]]
+expect = { query = "a11y", find = { role = "ListItem", name = "General" }, exists = true }
+[[step]]
+expect = { query = "a11y", find = { name = "Subdivisions:" }, exists = true }
+# A word that is a control label on a page but in no page name lists that page.
+[[step]]
+text = "Subdivisions"
+[[step]]
+expect = { query = "a11y", find = { role = "ListItem", name = "Grids" }, exists = true }
+[[step]]
+expect = { query = "a11y", find = { role = "ListItem", name = "General" }, exists = false }
+[[step]]
+key = "Cmd+A"
+[[step]]
+key = "Backspace"
+# No match.
+[[step]]
+text = "zzzzqq"
+[[step]]
+expect = { query = "a11y", find = { name = "No matching settings" }, exists = true }
+[[step]]
+screenshot = "no matching settings"
+[[step]]
+key = "Cmd+A"
+[[step]]
+key = "Backspace"
+# Down from the field goes to the page list.
+[[step]]
+text = "guides"
+[[step]]
+key = "ArrowDown"
+[[step]]
+expect = { query = "a11y", find = { role = "ListItem", name = "Guides & Pasteboard" }, path = "/selected", equals = true, note = "Down in the search field drives the page list; the field keeps the key focus (craft-libs preferences/page.rs show_body)" }
+# Escape in the search field keeps the typed text and cancels the dialog (craft-libs page.rs: the field is
+# `keeps_on_escape`, text_field.rs: "the same Escape goes on to the enclosing scope").
+[[step]]
+focus_label = { name = "Search settings" }
+[[step]]
+key = "Escape"
+[[step]]
+expect = { query = "a11y", find = { role = "Dialog" }, exists = false, note = "one Escape in the search field cancelled the dialog" }
+# A page name in another interface language finds its page: Deutsch lists Grids as Raster.
+[[step]]
+cmd = "app.language"
+params = { lang = "de" }
+[[step]]
+cmd = "app.preferences"
+[[step]]
+focus_label = { name = "Search settings" }
+[[step]]
+text = "Raster"
+[[step]]
+expect = { query = "a11y", find = { role = "ListItem", name = "Raster" }, exists = true }
+[[step]]
+expect = { query = "a11y", find = { role = "ListItem", name = "Allgemein" }, exists = false }
+[[step]]
+screenshot = "search 'Raster' in German"

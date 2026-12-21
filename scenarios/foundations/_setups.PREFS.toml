@@ -1,0 +1,6 @@
+# Setups for FND-PREFS (PR #4637 move d60e914d3, PR #4634 features 9fc3058a4).
+# Fresh app, no preferences file is read: factory preferences (scaleStrokes on, grid subdivisions 8, picas).
+
+# One blank document, factory settings.
+[[prefs-doc]]
+cmd = "file.new"

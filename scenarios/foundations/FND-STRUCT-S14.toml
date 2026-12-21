@@ -1,0 +1,111 @@
+id = "FND-STRUCT-S14"
+title = "Every Structure action is a command: each works headless, errors with no document, and a refusal leaves the document unchanged with no undo step"
+features = ["ACC-019"]
+observed_by = ["document"]
+# The runner is the headless host: no window-only step is used below. The scenario starts with no document open.
+
+# No document: every command errors.
+[[step]]
+cmd = "xml.tags"
+expect_error = "document"
+note = "verify: the no-document error text contains \"document\""
+[[step]]
+cmd = "xml.structure"
+expect_error = "document"
+[[step]]
+cmd = "xml.addUntagged"
+expect_error = "document"
+[[step]]
+cmd = "xml.newElement"
+expect_error = "document"
+[[step]]
+cmd = "xml.moveElement"
+params = { node = { element = 1 }, index = 0 }
+expect_error = "document"
+[[step]]
+cmd = "xml.deleteElement"
+params = { node = { element = 1 } }
+expect_error = "document"
+[[step]]
+cmd = "xml.setAttribute"
+params = { node = { element = 1 }, name = "a", value = "b" }
+expect_error = "document"
+[[step]]
+cmd = "file.exportPdf"
+params = { tagged = true }
+expect_error = "document"
+# A document: each action works.
+[[step]]
+cmd = "file.new"
+params = { pages = 1, facingPages = false }
+[[step]]
+cmd = "frame.create"
+params = { rect = [72, 72, 400, 112], content = "text", text = "Headless story", caret = false }
+save = "t"
+[[step]]
+cmd = "frame.create"
+params = { rect = [72, 200, 200, 260], content = "graphic" }
+save = "pic"
+[[step]]
+cmd = "file.place"
+params = { frame = "$pic/id", base64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGPYYqPxHwAE2AIYBVnQbwAAAABJRU5ErkJggg==", name = "pixel.png" }
+note = "an empty graphic frame is not a figure; a placed picture is"
+[[step]]
+cmd = "xml.addUntagged"
+save = "r"
+[[step]]
+expect = { saved = "r", path = "/stories", equals = 1 }
+[[step]]
+expect = { saved = "r", path = "/figures", equals = 1 }
+[[step]]
+cmd = "xml.newElement"
+params = { wrap = [{ item = "$pic/id" }] }
+save = "art"
+[[step]]
+cmd = "xml.setAttribute"
+params = { node = { element = "$art/element" }, name = "lang", value = "en" }
+[[step]]
+cmd = "xml.moveElement"
+params = { node = { element = "$art/element" }, index = 0 }
+[[step]]
+cmd = "xml.structure"
+save = "s"
+[[step]]
+expect = { saved = "s", path = "/tree/0/depth", exists = true }
+[[step]]
+expect = { saved = "s", path = "/tree/0/kind", equals = "element" }
+[[step]]
+expect = { saved = "s", path = "/tree/0/role", exists = true }
+[[step]]
+expect = { saved = "s", path = "/tree/0/attrs", contains = ["lang", "en"] }
+[[step]]
+expect = { saved = "s", path = "/tree/1/frame", equals = "$pic/id" }
+[[step]]
+expect = { saved = "s", path = "/tree/2/text", contains = "Headless story" }
+[[step]]
+cmd = "file.exportPdf"
+params = { path = "$out/struct-s14.pdf", tagged = true }
+save = "pdf"
+[[step]]
+expect = { saved = "pdf", path = "/pages", equals = 1 }
+# Refusals change nothing.
+[[step]]
+snapshot = { name = "hist", query = "document.history.states" }
+[[step]]
+snapshot = { name = "tree", query = "xml.structure" }
+[[step]]
+cmd = "xml.moveElement"
+params = { node = { element = "$art/element" }, parent = "$art/element", index = 0 }
+expect_error = "can't move into itself"
+[[step]]
+cmd = "xml.setAttribute"
+params = { node = { element = "$art/element" }, name = "1bad", value = "x" }
+expect_error = "isn't a valid XML name"
+[[step]]
+cmd = "xml.deleteElement"
+params = { node = { element = 999999 } }
+expect_error = "no structure element"
+[[step]]
+expect = { query = "xml.structure", path = "", same = "tree" }
+[[step]]
+expect = { query = "document.history.states", same = "hist" }

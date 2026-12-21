@@ -1,0 +1,88 @@
+id = "FND-STYLE-S14"
+title = "Built-in styles refuse rename, grouping and deletion; attributes stay editable; style.setDefault sets, refuses and undoes"
+features = ["STY-004"]
+observed_by = ["document"]
+setup = "sty-text"
+
+[[step]]
+cmd = "style.paragraph.create"
+params = { name = "Body", chars = { size = 18 } }
+[[step]]
+cmd = "style.paragraph.edit"
+params = { name = "[Basic Paragraph]", rename = "Renamed" }
+expect_error = "is built in and can't be renamed"
+[[step]]
+cmd = "style.character.edit"
+params = { name = "[None]", rename = "Renamed" }
+expect_error = "is built in and can't be renamed"
+[[step]]
+cmd = "style.object.edit"
+params = { name = "[None]", rename = "Renamed" }
+expect_error = "is built in and can't be renamed"
+[[step]]
+cmd = "style.cell.edit"
+params = { name = "[None]", rename = "Renamed" }
+expect_error = "is built in and can't be renamed"
+[[step]]
+cmd = "style.table.edit"
+params = { name = "[Basic Table]", rename = "Renamed" }
+expect_error = "is built in and can't be renamed"
+[[step]]
+expect = { query = "style.list", path = "/paragraph", contains = "[Basic Paragraph]" }
+# Grouping and deleting built-ins are refused.
+[[step]]
+cmd = "style.group"
+params = { kind = "paragraph", names = ["[Basic Paragraph]"], group = "G" }
+expect_error = "is built in"
+[[step]]
+cmd = "style.delete"
+params = { kind = "paragraph", name = "[Basic Paragraph]" }
+expect_error = "is built in"
+# Editing one built-in's attribute stays allowed.
+[[step]]
+cmd = "style.paragraph.edit"
+params = { name = "[Basic Paragraph]", chars = { size = 13 } }
+# setDefault.
+[[step]]
+snapshot = { name = "history_before", query = "document.history" }
+[[step]]
+cmd = "style.setDefault"
+params = { kind = "paragraph", name = "Body" }
+[[step]]
+expect = { query = "style.list", path = "/defaults/paragraph", equals = "Body" }
+# Setting it to its current value adds no undo step.
+[[step]]
+snapshot = { name = "after_set", query = "document.history" }
+[[step]]
+cmd = "style.setDefault"
+params = { kind = "paragraph", name = "Body" }
+[[step]]
+expect = { query = "document.history", path = "/undo", same = "after_set" }
+note = "verify: document.history lists the undo labels; the same list means no step was added. If the snapshot compares whole objects, drop /undo."
+[[step]]
+cmd = "style.setDefault"
+params = { kind = "character", name = "[None]" }
+[[step]]
+cmd = "style.setDefault"
+params = { kind = "paragraph", name = "[No Paragraph Style]" }
+expect_error = "new text needs a paragraph style"
+[[step]]
+cmd = "style.setDefault"
+params = { kind = "paragraph", name = "NoSuchStyle" }
+expect_error = "no paragraph style"
+[[step]]
+menu = "Edit › Undo"
+[[step]]
+menu = "Edit › Undo"
+note = "the first Undo reverts the character default (an edit of its own), the second the paragraph default. If the character default was a no-op the first Undo reverts the paragraph default and the second the size edit of [Basic Paragraph]."
+[[step]]
+expect = { query = "style.list", path = "/defaults/paragraph", not_equals = "Body" }
+# Renaming the default style makes the default follow.
+[[step]]
+cmd = "style.setDefault"
+params = { kind = "paragraph", name = "Body" }
+[[step]]
+cmd = "style.paragraph.edit"
+params = { name = "Body", rename = "Body2" }
+[[step]]
+expect = { query = "style.list", path = "/defaults/paragraph", equals = "Body2" }

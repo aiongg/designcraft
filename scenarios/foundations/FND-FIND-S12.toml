@@ -1,0 +1,96 @@
+id = "FND-FIND-S12"
+title = "Find and change objects by effect state, attribute path and object style; Find Next Object walks the matches in order with no wrap; all changes are one undo step"
+features = ["TED-087"]
+observed_by = ["document"]
+setup = "fd-objs"
+# fd-objs (_setups.FIND.toml): $o1 $o2 $o3 have drop shadows of distance 2, 4 and 6; $o4 has none.
+# Not covered: differing strokes, corners, wrap and blend modes (the spec's wider set); the attrs paths here are the shadow's own.
+
+[[step]]
+note = "the 'off' query returns only the frame without a shadow"
+cmd = "find.objects"
+params = { effectsOn = { dropShadow = false }, select = false }
+save = "off"
+[[step]]
+expect = { saved = "off", path = "/ids", length = 1 }
+[[step]]
+expect = { saved = "off", path = "/ids", contains = "$o4/id" }
+[[step]]
+note = "an attribute path; the criteria not given are ignored"
+cmd = "find.objects"
+params = { attrs = { "effects.dropShadow.distance" = 4 }, select = false }
+save = "d4"
+[[step]]
+expect = { saved = "d4", path = "/ids", length = 1 }
+[[step]]
+expect = { saved = "d4", path = "/ids", contains = "$o2/id" }
+[[step]]
+note = "an object style that doesn't exist is an error (the document has none). verify: the message"
+expect = { query = "find.objects", params = { objectStyle = "No Such Style", select = false }, path = "/ids", length = 0 }
+[[step]]
+note = "Change with `selected`: only selected objects that match change. o1 and o2 are selected, o3 is not"
+cmd = "selection.set"
+params = { ids = ["$o1/id", "$o2/id"] }
+[[step]]
+cmd = "find.changeObjects"
+params = { effectsOn = { dropShadow = true }, selected = true, change = { attrs = { "effects.dropShadow.distance" = 5 } } }
+save = "ch"
+[[step]]
+expect = { saved = "ch", path = "/changed", equals = 2 }
+[[step]]
+cmd = "find.objects"
+params = { attrs = { "effects.dropShadow.distance" = 5 }, select = false }
+save = "d5"
+[[step]]
+expect = { saved = "d5", path = "/ids", length = 2 }
+[[step]]
+expect = { saved = "d5", path = "/ids", not_contains = "$o3/id" }
+[[step]]
+note = "all changes are one undo step"
+cmd = "edit.undo"
+[[step]]
+cmd = "find.objects"
+params = { attrs = { "effects.dropShadow.distance" = 5 }, select = false }
+save = "d5b"
+[[step]]
+expect = { saved = "d5b", path = "/ids", length = 0 }
+[[step]]
+note = "values are clamped as the field's own commands clamp them: a negative distance becomes 0. verify: the clamp reads back as 0"
+cmd = "find.changeObjects"
+params = { effectsOn = { dropShadow = true }, change = { attrs = { "effects.dropShadow.distance" = -3 } } }
+[[step]]
+cmd = "find.objects"
+params = { attrs = { "effects.dropShadow.distance" = 0 }, select = false }
+save = "d0"
+[[step]]
+expect = { saved = "d0", path = "/ids", length = 3 }
+[[step]]
+cmd = "edit.undo"
+[[step]]
+note = "Find Next Object: from no selection it starts at the beginning, goes through the matches in order, and returns null after the last"
+cmd = "edit.deselectAll"
+[[step]]
+cmd = "find.nextObject"
+params = { effectsOn = { dropShadow = true } }
+save = "n1"
+[[step]]
+expect = { saved = "n1", path = "/id", equals = "$o1/id" }
+[[step]]
+cmd = "find.nextObject"
+params = { effectsOn = { dropShadow = true } }
+save = "n2"
+[[step]]
+expect = { saved = "n2", path = "/id", equals = "$o2/id" }
+[[step]]
+cmd = "find.nextObject"
+params = { effectsOn = { dropShadow = true } }
+save = "n3"
+[[step]]
+expect = { saved = "n3", path = "/id", equals = "$o3/id" }
+[[step]]
+cmd = "find.nextObject"
+params = { effectsOn = { dropShadow = true } }
+save = "n4"
+[[step]]
+note = "null after the last, no wrap"
+expect = { saved = "n4", exists = false }

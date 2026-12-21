@@ -1,0 +1,59 @@
+id = "FND-PREFS-S08"
+title = "Set and read new-document defaults without a window; null removes a key; a factory value stores nothing"
+features = ["WSP-136"]
+observed_by = ["document"]
+# PR 2 (#4634). Runs through the same commands designcraft-cli does.
+
+[[step]]
+cmd = "prefs.set"
+params = { defaultUnits = { horizontalUnits = "inches" }, documentDefaults = { grid = { subdivisions = 5 } } }
+[[step]]
+expect = { query = "prefs.documentDefaults", path = "/grid/subdivisions", equals = 5 }
+# The rest of the grid is the factory's, and the units come from the default units.
+[[step]]
+expect = { query = "prefs.documentDefaults", path = "/grid/horizontal", equals = 72 }
+[[step]]
+expect = { query = "prefs.documentDefaults", path = "/horizontalUnits", equals = "inches" }
+[[step]]
+expect = { query = "prefs.documentDefaults", path = "/marginColor", equals = [255, 56, 255] }
+[[step]]
+cmd = "file.new"
+[[step]]
+expect = { query = "document.preferences", path = "/grid/subdivisions", equals = 5 }
+[[step]]
+expect = { query = "document.preferences", path = "/horizontalUnits", equals = "inches" }
+# null removes the key and the factory value returns. A literal null is "$null". A saved prefs.set result's
+# `cjkFeatures` (null while it follows the language) is the same null reached through a saved value.
+[[step]]
+cmd = "prefs.set"
+params = {}
+save = "now"
+[[step]]
+expect = { saved = "now", path = "/cjkFeatures", equals = "$null", note = "verify: the key is present and null in the result" }
+[[step]]
+cmd = "prefs.set"
+params = { documentDefaults = { grid = "$now/cjkFeatures" } }
+note = "grid: null (through the saved value) removes the stored grid"
+[[step]]
+expect = { query = "prefs.documentDefaults", path = "/grid/subdivisions", equals = 8 }
+# The same with a literal null.
+[[step]]
+cmd = "prefs.set"
+params = { documentDefaults = { grid = { subdivisions = 5 } } }
+[[step]]
+cmd = "prefs.set"
+params = { documentDefaults = { grid = "$null" } }
+[[step]]
+expect = { query = "prefs.documentDefaults", path = "/grid/subdivisions", equals = 8 }
+# A key set to its factory value is stored as nothing: the stored map stays empty.
+[[step]]
+cmd = "prefs.set"
+params = { documentDefaults = { grid = { subdivisions = 5 } } }
+[[step]]
+cmd = "prefs.set"
+params = { documentDefaults = { grid = { subdivisions = 8 } } }
+save = "back"
+[[step]]
+expect = { saved = "back", path = "/documentDefaults", exists = false, note = "verify: the key is absent from the serialized prefs while empty (prefs.rs comment)" }
+[[step]]
+expect = { query = "prefs.documentDefaults", path = "/grid/subdivisions", equals = 8 }

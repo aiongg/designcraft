@@ -1,0 +1,81 @@
+id = "FND-STRUCT-S12"
+title = "An Artifact-tagged picture and text frame are artifacts in the tagged PDF; untagging gives the picture a Figure again"
+features = ["ACC-021"]
+observed_by = ["export", "person"]
+setup = "st-new"
+# file.inspectPdf reads what the page paints, not yet the tree or the artifact marking (craft-libs#10155 adds both): the
+# scripted part checks that the artifacts are still painted; the tree and the marking are the person step.
+
+[[step]]
+cmd = "frame.create"
+params = { rect = [72, 72, 200, 172], content = "graphic" }
+save = "pic"
+[[step]]
+cmd = "file.place"
+params = { frame = "$pic/id", base64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGPYYqPxHwAE2AIYBVnQbwAAAABJRU5ErkJggg==", name = "pixel.png" }
+[[step]]
+cmd = "frame.create"
+params = { rect = [72, 250, 400, 290], content = "text", text = "Decoration text", caret = false }
+save = "deco"
+[[step]]
+cmd = "frame.create"
+params = { rect = [72, 400, 130, 450] }
+save = "g1"
+[[step]]
+cmd = "frame.create"
+params = { rect = [140, 400, 200, 450] }
+save = "g2"
+[[step]]
+cmd = "object.group"
+params = { ids = ["$g1/id", "$g2/id"] }
+save = "grp"
+[[step]]
+cmd = "object.exportOptions"
+params = { ids = ["$grp/id"], artifact = true }
+[[step]]
+cmd = "xml.tag"
+params = { tag = "Artifact", ids = ["$pic/id", "$deco/id"] }
+[[step]]
+cmd = "file.exportPdf"
+params = { path = "$out/struct-s12-a.pdf", tagged = true, created = 1700000000 }
+save = "a"
+[[step]]
+expect = { saved = "a", path = "/pages", equals = 1 }
+# Artifacts are still painted: the picture clipped to its frame, the decoration text inside its frame.
+[[step]]
+cmd = "file.inspectPdf"
+params = { path = "$a/path" }
+save = "ia"
+[[step]]
+expect = { saved = "ia", path = "/pages/0/clips", contains = [72.0, 72.0, 128.0, 100.0] }
+note = "the picture's frame [72, 72, 200, 172]"
+[[step]]
+expect = { saved = "ia", path = "/pages/0/texts", length = 1 }
+[[step]]
+expect = { saved = "ia", path = "/pages/0/texts/0/at/1", greater = 250, less = 290 }
+[[step]]
+cmd = "selection.set"
+params = { ids = ["$pic/id"] }
+[[step]]
+click_label = "Untag Selection"
+[[step]]
+cmd = "file.exportPdf"
+params = { path = "$out/struct-s12-b.pdf", tagged = true, created = 1700000000 }
+save = "b"
+[[step]]
+expect = { saved = "b", path = "/bytes", not_equals = "$a/bytes" }
+note = "weak: the second file has a Figure for the picture and the first has none, so the sizes differ; the tree is the person step"
+[[step]]
+expect = { query = "file.inspectPdf", params = { path = "$b/path" }, path = "/pages/0/texts", equals = "$ia/pages/0/texts" }
+note = "untagging changes the tree only: the text paints the same"
+# after #10155: expect = { query = "file.inspectPdf", params = { path = "$a/path" }, path = "/pages/0/texts/0/artifact", equals = true }
+# after #10155: expect = { query = "file.inspectPdf", params = { path = "$a/path" }, path = "/pages/0/paths", not_contains = { artifact = false } }
+# after #10155: expect = { query = "file.inspectPdf", params = { path = "$a/path" }, path = "/structure/0/kids", not_contains = { kind = "element", standard = "Figure" } }
+# after #10155: expect = { query = "file.inspectPdf", params = { path = "$b/path" }, path = "/structure/0/kids", contains = { kind = "element", standard = "Figure" } }
+# after #10155: expect = { query = "file.inspectPdf", params = { path = "$b/path" }, path = "/pages/0/texts/0/artifact", equals = true }
+# Assumptions: texts and paths gain `artifact` (inside /Artifact marked content); the grouped rectangles paint at least
+# one path (the default stroke) and the decoration text is the only text; `/structure/0` is the top Document element
+# and a picture's Figure is one of its kids. The picture's own image draw is not listed by inspect (no image entries),
+# so its artifact marking is read as the absence of its Figure.
+[[step]]
+person = "Open struct-s12-a.pdf in a structure viewer: no Figure for the picture, the picture and the \"Decoration text\" are marked as artifacts, the grouped rectangles (artifact export option) are artifacts too. struct-s12-b.pdf: the picture now has a Figure."

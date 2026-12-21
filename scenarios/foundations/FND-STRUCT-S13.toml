@@ -1,0 +1,58 @@
+id = "FND-STRUCT-S13"
+title = "A tagged item inside a group stays inside the group's Figure in the PDF; Add Untagged Items tags the group as one Figure"
+features = ["ACC-023", "ACC-019"]
+observed_by = ["export", "document", "person"]
+setup = "st-new"
+# file.inspectPdf reads the painted content, not yet the tree (craft-libs#10155 adds it): the tree half is the person step.
+
+[[step]]
+cmd = "frame.create"
+params = { rect = [72, 72, 300, 112], content = "text", text = "Inside the group", caret = false }
+save = "inner"
+[[step]]
+cmd = "frame.create"
+params = { rect = [72, 130, 300, 170] }
+save = "other"
+[[step]]
+cmd = "object.group"
+params = { ids = ["$inner/id", "$other/id"] }
+save = "grp"
+[[step]]
+cmd = "object.exportOptions"
+params = { ids = ["$grp/id"], altText = "A box with a caption" }
+# The inner item can still be tagged.
+[[step]]
+cmd = "xml.tag"
+params = { tag = "Story", ids = ["$inner/id"] }
+[[step]]
+expect = { query = "xml.structure", path = "/elements", contains = { id = "$inner/id", tag = "Story" } }
+[[step]]
+cmd = "file.exportXml"
+save = "x"
+[[step]]
+expect = { saved = "x", path = "/text", contains = "Inside the group" }
+[[step]]
+cmd = "file.exportPdf"
+params = { path = "$out/struct-s13.pdf", tagged = true, created = 1700000000 }
+save = "pdf"
+[[step]]
+expect = { saved = "pdf", path = "/pages", equals = 1 }
+[[step]]
+expect = { query = "file.inspectPdf", params = { path = "$pdf/path" }, path = "/pages/0/texts/0/at/1", greater = 72, less = 112 }
+note = "the inner text is painted inside its frame"
+# after #10155: expect = { query = "file.inspectPdf", params = { path = "$pdf/path" }, path = "/structure/0/kids", contains = { kind = "element", standard = "Figure", alt = "A box with a caption" } }
+# after #10155: expect = { query = "file.inspectPdf", params = { path = "$pdf/path" }, path = "/structure/0/kids/0/kids", contains = { kind = "element", standard = "Sect" } }
+# after #10155: expect = { query = "file.inspectPdf", params = { path = "$pdf/path" }, path = "/pages/0/texts/0/artifact", equals = false }
+# Assumptions: `/structure/0` is the top Document element and the group's Figure is its first kid; the Story element of
+# the inner frame maps to Sect through the RoleMap and sits among the Figure's kids.
+# Add Untagged Items: the group is already represented by an element for its inner frame, so a second plan run tags nothing new for the inner frame; the group itself (untagged, a top-level item) becomes one Figure.
+[[step]]
+cmd = "xml.addUntagged"
+save = "r"
+[[step]]
+expect = { saved = "r", path = "/figures", equals = 1 }
+[[step]]
+expect = { query = "xml.structure", path = "/elements", contains = { id = "$grp/id", tag = "Figure" } }
+note = "verify: the group is tagged Figure and not entered"
+[[step]]
+person = "Open struct-s13.pdf in a structure viewer: the inner text sits inside the group's Figure (alt text \"A box with a caption\"), and the structure order affects only the XML export."

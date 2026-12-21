@@ -1,0 +1,101 @@
+id = "FND-INK-S13"
+title = "A document with aliases and conversions keeps them; every ink prints with its default density"
+features = ["PRE-034"]
+observed_by = ["document", "ui"]
+setup = "ink-dups"
+# Not scripted: a file saved by the build before this package (no old file to open; it needs a fixture or the old build).
+# Run instead: the same checks on a document made now, saved and reopened. File > Package's ink list is the dialog's `spot` field.
+# The Swatches panel menu opens from its footer button (a Button named Swatches) by keyboard: the footer is clipped at the default panel height.
+
+[[step]]
+expect = { query = "ink.list", save = "l", path = "/inks/0/name", equals = "Cyan" }
+
+[[step]]
+cmd = "ink.options"
+params = { ink = "METALLIC GOLD", alias = "Metallic Gold" }
+
+[[step]]
+cmd = "ink.options"
+params = { ink = "Rose", toProcess = true }
+
+[[step]]
+menu = "File › Package…"
+
+[[step]]
+snapshot = { name = "pkg0", query = "ui.inspect", params = {} }
+
+[[step]]
+expect = { query = "ui.inspect", path = "/dialog/fields/spot", contains = "Metallic Gold" }
+
+[[step]]
+dialog_cancel = true
+
+[[step]]
+cmd = "file.saveAs"
+params = { path = "$out/ink-s13.designcraft" }
+
+[[step]]
+cmd = "file.close"
+params = {}
+
+[[step]]
+cmd = "file.open"
+params = { path = "$out/ink-s13.designcraft" }
+
+[[step]]
+expect = { query = "ink.list", path = "/inks/5/alias", equals = "Metallic Gold" }
+
+[[step]]
+expect = { query = "ink.list", path = "/inks/6/toProcess", equals = true }
+
+[[step]]
+expect = { query = "ink.list", path = "/inks/6/process", equals = true, note = "`process` keeps its meaning: prints as process" }
+
+[[step]]
+expect = { query = "ink.list", path = "/inks/4/print", equals = true }
+
+[[step]]
+expect = { query = "ink.list", path = "/inks/4/neutralDensity", equals = "$l/inks/4/defaultNeutralDensity" }
+
+[[step]]
+cmd = "app.inkManager"
+
+[[step]]
+screenshot = "Ink Manager of the reopened document"
+
+[[step]]
+dialog_cancel = true
+
+[[step]]
+menu = "File › Package…"
+
+[[step]]
+expect = { query = "ui.inspect", path = "/dialog/fields/spot", same = "pkg0", note = "Package lists the same spot inks as before the save" }
+
+[[step]]
+dialog_cancel = true
+
+[[step]]
+cmd = "window.panel"
+params = { panel = "swatches" }
+
+[[step]]
+focus_label = { role = "Button", name = "Swatches" }
+
+[[step]]
+key = "Space"
+
+[[step]]
+screenshot = "Swatches panel menu"
+
+[[step]]
+expect = { query = "a11y", in_a_row = [{ role = "MenuItem", name = "Swatch Options…" }, { role = "MenuItem", name = "Color Theme…" }, { role = "MenuItem", name = "Ink Manager…" }, { role = "MenuItem", name = "New Color Group" }, { role = "MenuItem", name = "Load Swatches…" }, { role = "MenuItem", name = "Save Swatches for Exchange…" }] }
+
+[[step]]
+expect = { query = "a11y", find = { role = "MenuItem", name = "Swatch Options…" }, path = "/parent", exists = true, save = "first" }
+
+[[step]]
+expect = { query = "a11y", find = { parent = "$first/parent", index = 6 }, path = "", exists = false, note = "the six items are the whole menu: no ink submenu" }
+
+[[step]]
+expect = { query = "a11y", find = { role = "Menu", name_contains = "Ink" }, path = "", exists = false, note = "no submenu named for inks is open or nested" }

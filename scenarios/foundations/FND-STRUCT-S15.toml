@@ -1,0 +1,76 @@
+id = "FND-STRUCT-S15"
+title = "The Tags panel works by keyboard alone: Tab order follows the visual order, focus stays on the button pressed, rows are named and carry their selected state"
+features = ["ACC-017", "ACC-019"]
+observed_by = ["ui", "a11y", "person"]
+setup = "st-abc"
+# The rows' names, states, the focus after a move and the Tab order are read from the a11y tree and tab_walk. The real screen reader output is a person step.
+
+[[step]]
+expect = { query = "a11y", find = { name_contains = "Structure <Story> Alpha (Object" }, exists = true }
+[[step]]
+expect = { query = "a11y", find = { name_contains = "Structure <Story> Bravo (Object" }, exists = true }
+# Focus the first row (as Tab would) and activate it with Enter: it becomes selected.
+[[step]]
+focus_label = { name_contains = "Alpha (Object" }
+[[step]]
+key = "Enter"
+[[step]]
+expect = { query = "a11y", find = { name_contains = "Alpha (Object" }, path = "/selected", equals = true }
+[[step]]
+expect = { query = "a11y", find = { name_contains = "Bravo (Object" }, path = "/selected", equals = false }
+# Move Down by keyboard: focus stays on the button while it is enabled.
+[[step]]
+focus_label = "Move Down"
+[[step]]
+key = "Enter"
+[[step]]
+expect = { query = "a11y", find = { name = "Move Down" }, path = "/focused", equals = true }
+note = "verify: focus is on Move Down after the press (request_focus, not only a highlight)"
+[[step]]
+key = "Enter"
+[[step]]
+expect = { query = "xml.structure", path = "/tree/2/text", equals = "Alpha" }
+[[step]]
+expect = { query = "xml.structure", path = "/tree/0/text", equals = "Bravo" }
+[[step]]
+cmd = "xml.newElement"
+params = { tag = "Article" }
+save = "e"
+[[step]]
+expect = { query = "a11y", find = { name_contains = "<Article> (Element" }, exists = true }
+note = "structural rows are named \"Structure <Article> (Element n)\""
+# Tab order: from the tag list through Add Untagged Items, New Element, the Structure list and the move buttons, in visual order, with no trap.
+# The Structure list follows the WAI-ARIA tree/list keyboard model, which craft-contrib standards/accessibility.md
+# ("Design before building") requires: "follow that pattern's keyboard model and roles from the WAI-ARIA Authoring
+# Practices Guide". The list is one Tab stop (its selected row, Alpha) and the arrow keys move between its rows
+# (commit edc2356ba: "one Tab stop with the arrow keys moving between rows"); the arrow steps below reach the others.
+[[step]]
+expect = { query = "a11y", find = { name_contains = "Structure <Story> Bravo (Object" }, exists = true, save = "bravo" }
+[[step]]
+expect = { query = "a11y", find = { name_contains = "Structure <Story> Alpha (Object" }, exists = true, save = "alpha" }
+[[step]]
+focus_label = { name_contains = "Tag the selection <H6>" }
+[[step]]
+expect = { query = "tab_walk", params = { max = 80 }, order = [{ name = "Add Untagged Items" }, { name = "New Element" }, { name = "$alpha/name" }, { name = "Move Up" }, { name = "Move Down" }, {}] }
+note = "the order follows the visual order (buttons, then the Structure list at its selected row, then the move buttons) and goes on past the move buttons"
+[[step]]
+expect = { query = "a11y", order = [{ name = "Add Untagged Items" }, { name = "New Element" }, { name = "$bravo/name" }, { name = "$alpha/name" }, { name = "Move Up" }, { name = "Move Down" }] }
+note = "the same sequence in the tree, which lists the panel top to bottom (Bravo before Alpha because Alpha was moved down above)"
+# Inside the list the arrow keys move focus row by row in visual order: Bravo, Charlie, Alpha.
+[[step]]
+focus_label = { name = "$alpha/name" }
+[[step]]
+key = "ArrowUp"
+[[step]]
+expect = { query = "a11y", find = { focused = true }, path = "/name", contains = "Structure <Story> Charlie (Object" }
+[[step]]
+key = "ArrowUp"
+[[step]]
+expect = { query = "a11y", find = { focused = true }, path = "/name", equals = "$bravo/name" }
+# Survivor of the screen-reader check: the reader's spoken output for FND-STRUCT-S05, FND-DICT-S20, FND-PRESET-S14 and
+# FND-STYLE-S21 too. Names, roles, states and the live-region texts are scripted in each scenario; what a person judges is
+# the real reader's speech.
+# item: live
+# steps: 1) Turn on the system screen reader, open a document with tagged frames, open the Tags panel, select a Structure row and press Move Down. 2) Open Preferences › Dictionary and Tab through the dictionary rows; open Manage Presets… (search the menus for it), walk the document presets and delete a preset. 3) In the Paragraph Styles panel, walk the group headers, delete a group, open the comparison pane.
+[[step]]
+person = "The screen reader speaks each row's name and state, and each move, delete and status message, in the Tags panel, Dictionary preferences, the Presets manager and the Paragraph Styles groups."

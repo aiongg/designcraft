@@ -1,0 +1,34 @@
+id = "FND-INK-S11"
+title = "Ink settings survive save and reopen"
+features = ["PRE-034", "PRE-023"]
+observed_by = ["document"]
+setup = "ink-doc"
+# Not scripted: opening the file in the previous version; that changing a density does not drop kept effect images or re-render effects (no cache counter in the control protocol).
+
+[[step]]
+cmd = "ink.options"
+params = { inks = [{ ink = "Gold", print = false, neutralDensity = 0.9 }, { ink = "Cyan", neutralDensity = 0.7 }] }
+
+[[step]]
+cmd = "file.saveAs"
+params = { path = "$out/ink-s11.designcraft" }
+
+[[step]]
+cmd = "file.close"
+params = {}
+
+[[step]]
+cmd = "file.open"
+params = { path = "$out/ink-s11.designcraft" }
+
+[[step]]
+expect = { query = "ink.list", path = "/inks/4/print", equals = false }
+
+[[step]]
+expect = { query = "ink.list", path = "/inks/4/neutralDensity", equals = 0.9 }
+
+[[step]]
+expect = { query = "ink.list", path = "/inks/0/neutralDensity", equals = 0.7 }
+
+[[step]]
+expect = { query = "ink.list", path = "/inks/5/print", equals = true }

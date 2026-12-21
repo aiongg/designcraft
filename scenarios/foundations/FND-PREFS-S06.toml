@@ -1,0 +1,66 @@
+id = "FND-PREFS-S06"
+title = "Each document page says which scope it edits, in reading order before the controls; Dictionary says to open a document"
+features = ["WSP-136"]
+observed_by = ["ui", "a11y"]
+# PR 2 (#4634). No setup: the first half runs with no document.
+# Spec mismatch: the spec says application-only pages are gone with no document, but the code (preferences.rs, SECTIONS comment
+# and its test) lists the same pages with and without one. This scenario checks the scope lines and the Dictionary line, not the page list.
+
+[[step]]
+cmd = "app.preferences"
+params = { section = "grids" }
+[[step]]
+expect = { query = "a11y", find = { name = "No document is open: these settings apply to new documents." }, exists = true }
+# Reading order: the line stands above the first control of the page.
+[[step]]
+snapshot = { name = "line", query = "a11y", find = { name = "No document is open: these settings apply to new documents." } }
+[[step]]
+expect = { query = "a11y", find = { name = "Horizontal Gridline Every:" }, path = "/bounds/1", greater = "line", note = "verify: the line's bounds start above the first grid control; the control's name is the Horizontal Gridline Every label" }
+[[step]]
+click_label = { role = "ListItem", name = "Units & Increments" }
+[[step]]
+expect = { query = "a11y", find = { name = "No document is open: these settings apply to new documents." }, exists = true }
+[[step]]
+click_label = { role = "ListItem", name = "Guides & Pasteboard" }
+[[step]]
+expect = { query = "a11y", find = { name = "No document is open: these settings apply to new documents." }, exists = true }
+[[step]]
+click_label = { role = "ListItem", name = "Advanced Type" }
+[[step]]
+expect = { query = "a11y", find = { name = "No document is open: these settings apply to new documents." }, exists = true }
+[[step]]
+click_label = { role = "ListItem", name = "Appearance of Black" }
+[[step]]
+expect = { query = "a11y", find = { name = "No document is open: these settings apply to new documents." }, exists = true }
+[[step]]
+click_label = { role = "ListItem", name = "Composition" }
+[[step]]
+expect = { query = "a11y", find = { name = "No document is open: these settings apply to new documents." }, exists = true }
+# Dictionary asks to open a document and has no words field.
+[[step]]
+click_label = { role = "ListItem", name = "Dictionary" }
+[[step]]
+expect = { query = "a11y", find = { name = "Open a document to edit its user dictionary." }, exists = true }
+[[step]]
+expect = { query = "a11y", find = { name = "Words, one per line:" }, exists = false }
+[[step]]
+dialog_cancel = true
+
+# With a document open the line changes.
+[[step]]
+cmd = "file.new"
+[[step]]
+cmd = "app.preferences"
+params = { section = "grids" }
+[[step]]
+expect = { query = "a11y", find = { name = "These settings apply to this document." }, exists = true }
+[[step]]
+expect = { query = "a11y", find = { name = "No document is open: these settings apply to new documents." }, exists = false }
+[[step]]
+click_label = { role = "ListItem", name = "Dictionary" }
+[[step]]
+expect = { query = "a11y", find = { name = "Open a document to edit its user dictionary." }, exists = false }
+[[step]]
+click_label = { role = "ListItem", name = "General" }
+[[step]]
+expect = { query = "a11y", find = { name = "These settings apply to this document." }, exists = false, note = "General starts with application settings: the line must not claim them" }

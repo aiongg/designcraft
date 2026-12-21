@@ -1,0 +1,78 @@
+id = "FND-STRUCT-S11"
+title = "The tagged PDF's structure tree follows the stored order, wraps Story as Sect, Figure with alt text and Article as Art, maps H2 and keeps untagged content last"
+features = ["ACC-025", "ACC-022", "ACC-023", "ACC-026"]
+observed_by = ["export", "document", "person"]
+setup = "st-pdf"
+# file.inspectPdf reads what each page paints (texts, clips), not yet the structure tree (craft-libs#10155 adds it):
+# the scripted part checks the document side and the painted content; the person step reads the tree with a structure viewer.
+
+[[step]]
+expect = { query = "xml.structure", path = "/elements/0/text", contains = "Second story" }
+[[step]]
+expect = { query = "xml.structure", path = "/elements/1/text", contains = "Heading one" }
+[[step]]
+expect = { query = "xml.structure", path = "/elements/2/kind", equals = "graphic" }
+[[step]]
+cmd = "file.exportPdf"
+params = { path = "$out/struct-s11-a.pdf", tagged = true, created = 1700000000 }
+save = "pdfa"
+[[step]]
+expect = { saved = "pdfa", path = "/pages", equals = 3 }
+[[step]]
+expect = { query = "pdf_text", params = { path = "$pdfa/path" }, path = "", contains = "Untagged third page text" }
+note = "the untagged page's text is still in the PDF (pdftotext); whether it is in the tree is the person step"
+# What each page paints: S1's two paragraphs inside its frame on page 1, the picture clipped to its frame, S2 on page 2, U on page 3.
+[[step]]
+cmd = "file.inspectPdf"
+params = { path = "$pdfa/path" }
+save = "ia"
+[[step]]
+expect = { saved = "ia", path = "/pages/0/texts", length = 2 }
+[[step]]
+expect = { saved = "ia", path = "/pages/0/texts/0/at/1", greater = 72, less = 200 }
+[[step]]
+expect = { saved = "ia", path = "/pages/0/texts/1/at/1", greater = "$ia/pages/0/texts/0/at/1", less = 200 }
+note = "the body paragraph is painted below the heading"
+[[step]]
+expect = { saved = "ia", path = "/pages/0/clips", contains = [72.0, 300.0, 128.0, 100.0] }
+note = "the picture is clipped to its frame [72, 300, 200, 400]"
+[[step]]
+expect = { saved = "ia", path = "/pages/1/texts", length = 1 }
+[[step]]
+expect = { saved = "ia", path = "/pages/2/texts", length = 1 }
+[[step]]
+expect = { saved = "ia", path = "/pages/2/texts/0/at/1", greater = 72, less = 200 }
+[[step]]
+cmd = "xml.newElement"
+params = { tag = "Article", wrap = [{ item = "$s2/id" }, { item = "$s1/id" }] }
+[[step]]
+cmd = "file.exportPdf"
+params = { path = "$out/struct-s11-b.pdf", tagged = true, created = 1700000000 }
+save = "pdfb"
+[[step]]
+expect = { saved = "pdfb", path = "/pages", equals = 3 }
+# The Article changes the tree only: the pages paint the same as in the first file.
+[[step]]
+expect = { query = "file.inspectPdf", params = { path = "$pdfb/path" }, path = "/pages", equals = "$ia/pages" }
+# A document with no tags and no elements exports the same bytes as an untagged-structure export (the base64 of two exports are equal).
+[[step]]
+cmd = "file.new"
+params = { pages = 1, facingPages = false }
+[[step]]
+cmd = "frame.create"
+params = { rect = [72, 72, 400, 200], content = "text", text = "No tags here", caret = false }
+[[step]]
+snapshot = { name = "plain", query = "file.exportPdf", params = { tagged = true, created = 1700000000 } }
+[[step]]
+expect = { query = "file.exportPdf", params = { tagged = true, created = 1700000000 }, path = "/base64", same = "plain" }
+note = "weak: shows determinism of the untagged export; equality with the build before this package needs that build"
+# after #10155: expect = { query = "file.inspectPdf", params = { path = "$pdfa/path" }, path = "/structure/0/kids", in_a_row = [{ kind = "element", standard = "Sect", page = 1 }, { kind = "element", standard = "Sect", page = 0 }, { kind = "element", standard = "Figure", alt = "A single dark pixel" }, { kind = "element", standard = "P", page = 2 }] }
+# after #10155: expect = { query = "file.inspectPdf", params = { path = "$pdfa/path" }, path = "/structure/0/kids/1/kids", in_a_row = [{ kind = "element", standard = "H2" }, { kind = "element", standard = "P" }] }
+# after #10155: expect = { query = "file.inspectPdf", params = { path = "$pdfb/path" }, path = "/structure/0/kids", in_a_row = [{ kind = "element", standard = "Art" }, { kind = "element", standard = "Figure", alt = "A single dark pixel" }, { kind = "element", standard = "P", page = 2 }] }
+# after #10155: expect = { query = "file.inspectPdf", params = { path = "$pdfb/path" }, path = "/structure/0/kids", length = 3 }
+# after #10155: expect = { query = "file.inspectPdf", params = { path = "$pdfb/path" }, path = "/structure/0/kids/0/kids", in_a_row = [{ kind = "element", standard = "Sect", page = 1 }, { kind = "element", standard = "Sect", page = 0 }] }
+# Assumptions: the result gains craft-pdf's Document fields (`structure`, a list of elements with `role`, `standard` after
+# the RoleMap, `alt`, `page` from 0, `kids` tagged by `kind`); `/structure/0` is the Document element the export writes
+# at the top; Story maps to Sect and Article to Art through the RoleMap, so `standard` is checked, not the written `role`.
+[[step]]
+person = "Open struct-s11-a.pdf and struct-s11-b.pdf (in the report's output folder) in a PDF structure viewer. (a) tree order: S2's Sect, then S1's Sect (its first paragraph H2, the second P), then the Figure with the alt text; the untagged third-page text appears after all of them as P. (b) the same order inside one Art element; the empty Article of a different run is absent."

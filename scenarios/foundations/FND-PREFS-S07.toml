@@ -1,0 +1,47 @@
+id = "FND-PREFS-S07"
+title = "A change made with a document open stays in that document as one undo step; the new-document defaults do not carry it"
+features = ["WSP-136"]
+observed_by = ["document"]
+# PR 2 (#4634). Defaults are set as in S05 (here through prefs.set, as FND-PREFS-S08 shows the dialog's OK sends it).
+
+[[step]]
+cmd = "prefs.set"
+params = { documentDefaults = { grid = { subdivisions = 5 } } }
+[[step]]
+cmd = "file.new"
+[[step]]
+expect = { query = "document.preferences", path = "/grid/subdivisions", equals = 5 }
+[[step]]
+cmd = "app.preferences"
+params = { section = "grids" }
+[[step]]
+dialog_set = { field = "grid.subdivisions", value = 3 }
+[[step]]
+dialog_confirm = true
+# The open document has the change, as one undo step.
+[[step]]
+expect = { query = "document.preferences", path = "/grid/subdivisions", equals = 3 }
+[[step]]
+expect = { query = "prefs.documentDefaults", path = "/grid/subdivisions", equals = 5 }
+# Changing the defaults later leaves the open document alone.
+[[step]]
+cmd = "prefs.set"
+params = { documentDefaults = { grid = { subdivisions = 6 } } }
+[[step]]
+expect = { query = "document.preferences", path = "/grid/subdivisions", equals = 3 }
+[[step]]
+cmd = "prefs.set"
+params = { documentDefaults = { grid = { subdivisions = 5 } } }
+# One undo step: back to what the document started with.
+[[step]]
+cmd = "edit.undo"
+[[step]]
+expect = { query = "document.preferences", path = "/grid/subdivisions", equals = 5 }
+# Close it and make a new one: the defaults, not the change.
+[[step]]
+cmd = "file.close"
+params = {}
+[[step]]
+cmd = "file.new"
+[[step]]
+expect = { query = "document.preferences", path = "/grid/subdivisions", equals = 5 }

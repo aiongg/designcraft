@@ -1,0 +1,103 @@
+id = "FND-INTER-S09"
+title = "State actions: Go To State, Next State with and without Loop, the four refusals, and a broken target after the multi-state object is released"
+features = ["INT-053", "INT-054"]
+observed_by = ["document", "ui"]
+setup = "in-ms"
+# $m is the multi-state object (3 states, active state 0); $go = Go To State (index 1, "state 2"); $nx = Go To Next State, Loop off.
+# previewState.states is keyed by the object's id as a string and a step can't build that key from a saved id, so the state index is
+# followed with snapshots: the start state (index 0), then `changed` / `same` relations.
+
+[[step]]
+snapshot = { name = "start", query = "button.previewState" }
+[[step]]
+cmd = "button.press"
+params = { id = "$go/id" }
+[[step]]
+snapshot = { name = "s2", query = "button.previewState" }
+[[step]]
+expect = { query = "button.previewState", path = "/states", changed = "start" }
+[[step]]
+note = "Next twice: state 3, then it stops at the last"
+cmd = "button.press"
+params = { id = "$nx/id" }
+[[step]]
+snapshot = { name = "s3", query = "button.previewState" }
+[[step]]
+expect = { query = "button.previewState", path = "/states", changed = "s2" }
+[[step]]
+cmd = "button.press"
+params = { id = "$nx/id" }
+[[step]]
+expect = { query = "button.previewState", path = "/states", same = "s3" }
+[[step]]
+note = "Loop on: Next from the last state goes round to the first, which is the document's own state"
+cmd = "button.editAction"
+params = { id = "$nx/id", event = "releaseOrTap", index = 0, wrap = true }
+[[step]]
+cmd = "button.press"
+params = { id = "$nx/id" }
+[[step]]
+expect = { query = "button.previewState", path = "/states", same = "start" }
+[[step]]
+note = "refusals. verify: the message texts"
+cmd = "button.addAction"
+params = { ids = ["$go/id"], action = "state", object = "$m/id", state = "No such name" }
+expect_error = "no state `No such name`"
+[[step]]
+cmd = "button.addAction"
+params = { ids = ["$go/id"], action = "state", object = "$m/id", state = 9 }
+expect_error = "no state 9"
+[[step]]
+note = "a state by name"
+cmd = "button.addAction"
+params = { ids = ["$go/id"], action = "state", object = "$m/id", state = "State 3" }
+[[step]]
+cmd = "button.addAction"
+params = { ids = ["$go/id"], action = "state", object = "$go/id", state = 0 }
+expect_error = "`object` is not a multi-state object"
+[[step]]
+note = "object omitted while two multi-state objects exist"
+cmd = "frame.create"
+params = { rect = [300, 20, 360, 60] }
+save = "n1"
+[[step]]
+cmd = "frame.create"
+params = { rect = [300, 70, 360, 110] }
+save = "n2"
+[[step]]
+cmd = "selection.set"
+params = { ids = ["$n1/id", "$n2/id"] }
+[[step]]
+cmd = "states.create"
+params = {}
+[[step]]
+cmd = "button.addAction"
+params = { ids = ["$go/id"], action = "state", state = 0 }
+expect_error = "`object` is required: the document has several multi-state objects"
+[[step]]
+note = "release M: the Go To State actions turn broken; the other action of the event still runs"
+cmd = "button.addAction"
+params = { ids = ["$go/id"], action = "url", url = "https://example.com" }
+[[step]]
+cmd = "states.release"
+params = { id = "$m/id" }
+[[step]]
+expect = { query = "button.issues", contains = { reason = "broken" } }
+[[step]]
+cmd = "button.resetPreview"
+[[step]]
+cmd = "button.press"
+params = { id = "$go/id" }
+save = "after"
+[[step]]
+expect = { saved = "after", path = "/effects/0/skipped/reason", equals = "broken" }
+[[step]]
+expect = { saved = "after", path = "/effects/2/openUrl/url", equals = "https://example.com" }
+[[step]]
+request = { method = "ui.set", params = { panel = "buttons" } }
+[[step]]
+note = "verify: selecting $go shows its rows; the first row's name ends with 'missing target'"
+cmd = "selection.set"
+params = { ids = ["$go/id"] }
+[[step]]
+expect = { query = "a11y", find = { role = "ListItem", name_contains = "missing target" }, exists = true }

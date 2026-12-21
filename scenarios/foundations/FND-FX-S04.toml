@@ -1,0 +1,69 @@
+id = "FND-FX-S04"
+title = "Text level from a Type tool selection, also across two threaded frames"
+features = ["COL-146"]
+observed_by = ["ui", "a11y", "render", "document"]
+setup = "fx-rect"
+# needs: #4691 (ui.render probe) for the glyph lightness. Not covered: "a frame the range does not touch is
+# unchanged" (it needs the offset where the story crosses into a third frame, which only a layout read gives).
+
+[[step]]
+cmd = "frame.create"
+params = { rect = [300, 72, 420, 112], content = "text", text = "The quick brown fox jumps over the lazy dog and keeps running past the end of the first frame so that the story flows on." }
+save = "a"
+[[step]]
+cmd = "text.thread"
+params = { from = "$a/id", rect = [440, 72, 560, 112] }
+save = "b"
+[[step]]
+cmd = "window.panel"
+params = { panel = "effects" }
+[[step]]
+cmd = "selection.set"
+params = { ids = [] }
+[[step]]
+tool = "type"
+[[step]]
+cmd = "text.select"
+params = { story = "$a/story", anchor = 4, focus = 9 }
+[[step]]
+snapshot = { name = "glyphs0", query = "ui.render", params = { page = 0, probe = [300, 72, 120, 40] } }
+[[step]]
+screenshot = "caret inside the first frame: the panel has switched to Text"
+[[step]]
+expect = { query = "announcements", contains = "Effects level: Text", note = "verify: the live region message is in the dump after one UI pass" }
+[[step]]
+expect = { query = "a11y", find = { role = "ListItem", name_contains = "Text:" }, path = "/selected", equals = true }
+[[step]]
+cmd = "object.opacity"
+params = { opacity = 0.5 }
+[[step]]
+note = "levels of the first frame (the selected words only name the frame): Text 50 %, Object, Fill unchanged"
+expect = { query = "object.levels", params = { ids = ["$a/id"] }, path = "/levels/3/opacity", equals = 0.5 }
+[[step]]
+expect = { query = "object.levels", params = { ids = ["$a/id"] }, path = "/levels/0/opacity", equals = 1 }
+[[step]]
+expect = { query = "object.levels", params = { ids = ["$a/id"] }, path = "/levels/2/opacity", equals = 1 }
+[[step]]
+note = "all glyphs of the frame fade, not only the selected words"
+expect = { query = "ui.render", params = { page = 0, probe = [300, 72, 120, 40] }, path = "/mean/0", greater = "glyphs0" }
+[[step]]
+note = "no character run property: a story read shows no opacity"
+expect = { query = "story.get", params = { story = "$a/story" }, not_contains = "opacity", note = "verify: story.get returns text and runs as one JSON value" }
+[[step]]
+note = "a range across both threaded frames: both Text levels become 30 %"
+cmd = "text.select"
+params = { story = "$a/story", anchor = 0, focus = 100000 }
+[[step]]
+cmd = "object.opacity"
+params = { opacity = 0.3 }
+[[step]]
+expect = { query = "object.levels", params = { ids = ["$a/id"] }, path = "/levels/3/opacity", equals = 0.3 }
+[[step]]
+expect = { query = "object.levels", params = { ids = ["$b/to"] }, path = "/levels/3/opacity", equals = 0.3, note = "verify: text.thread's result carries the new frame's id as `id`" }
+[[step]]
+note = "one Undo per command"
+cmd = "edit.undo"
+[[step]]
+expect = { query = "object.levels", params = { ids = ["$b/to"] }, path = "/levels/3/opacity", equals = 1 }
+[[step]]
+expect = { query = "object.levels", params = { ids = ["$a/id"] }, path = "/levels/3/opacity", equals = 0.5 }

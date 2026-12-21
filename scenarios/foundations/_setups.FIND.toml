@@ -1,0 +1,191 @@
+# Setups for FND-FIND (PR #4655, head a90297f51). Text is built into frame.create's `text`; markers and variables are inserted by commands.
+
+# One story ($f, story id $f/story) with one of each character the code scenarios look for, separated by spaces:
+# 9 (digit), Zq (letters), tab, forced line break U+2028, paragraph return, nonbreaking space U+00A0, fixed-width nonbreaking
+# space U+202F, ideographic space U+3000, Japanese bullet U+30FB, a Han character, straight and curly double quotes,
+# straight and curly single quotes, a backslash and a tilde.
+[[fd-sample]]
+cmd = "file.new"
+params = { pages = 1, facingPages = false }
+[[fd-sample]]
+cmd = "frame.create"
+params = { rect = [36, 36, 400, 400], content = "text", text = "d9 Zq\tT L\nP N W　I・B 漢 \"S\" “C” 's' ‘c’ \\ ~ end" }
+save = "f"
+
+# A story "smith jones".
+[[fd-smith]]
+cmd = "file.new"
+params = { pages = 1, facingPages = false }
+[[fd-smith]]
+cmd = "frame.create"
+params = { rect = [36, 36, 400, 200], content = "text", text = "smith jones" }
+save = "f"
+
+# Four rectangles: drop shadows of distance 2 ($o1), 4 ($o2), 6 ($o3), and none ($o4).
+[[fd-objs]]
+cmd = "file.new"
+params = { pages = 1, facingPages = false }
+[[fd-objs]]
+cmd = "frame.create"
+params = { rect = [20, 20, 80, 60] }
+save = "o1"
+[[fd-objs]]
+cmd = "frame.create"
+params = { rect = [100, 20, 160, 60] }
+save = "o2"
+[[fd-objs]]
+cmd = "frame.create"
+params = { rect = [180, 20, 240, 60] }
+save = "o3"
+[[fd-objs]]
+cmd = "frame.create"
+params = { rect = [260, 20, 320, 60] }
+save = "o4"
+[[fd-objs]]
+cmd = "object.dropShadow"
+params = { ids = ["$o1/id"], on = true, distance = 2, size = 3 }
+[[fd-objs]]
+cmd = "object.dropShadow"
+params = { ids = ["$o2/id"], on = true, distance = 4, size = 3 }
+[[fd-objs]]
+cmd = "object.dropShadow"
+params = { ids = ["$o3/id"], on = true, distance = 6, size = 3 }
+
+# "a1 b2<tab>c", a paragraph return, "z ^zz" and a page-number character: 2 digits, 6 letters, 3 white-space characters.
+[[fd-wild]]
+cmd = "file.new"
+params = { pages = 1, facingPages = false }
+[[fd-wild]]
+cmd = "frame.create"
+params = { rect = [36, 36, 400, 200], content = "text", text = "a1 b2\tc\nz ^zz" }
+save = "f"
+
+# "a b c d e" with four text-variable instances, inserted from the end so earlier positions hold:
+# custom text (before e), file name, last page number, creation date.
+[[fd-vars]]
+cmd = "file.new"
+params = { pages = 1, facingPages = false }
+[[fd-vars]]
+cmd = "frame.create"
+params = { rect = [36, 36, 400, 200], content = "text", text = "a b c d e" }
+save = "f"
+[[fd-vars]]
+cmd = "variables.define"
+params = { name = "Cust", type = "custom", text = "hello" }
+[[fd-vars]]
+cmd = "variables.define"
+params = { name = "FileN", type = "fileName" }
+[[fd-vars]]
+cmd = "variables.define"
+params = { name = "LastP", type = "lastPageNumber" }
+[[fd-vars]]
+cmd = "variables.define"
+params = { name = "Created", type = "creationDate" }
+[[fd-vars]]
+cmd = "text.select"
+params = { story = "$f/story", anchor = 8, focus = 8 }
+[[fd-vars]]
+cmd = "variables.insert"
+params = { name = "Cust" }
+[[fd-vars]]
+cmd = "text.select"
+params = { story = "$f/story", anchor = 6, focus = 6 }
+[[fd-vars]]
+cmd = "variables.insert"
+params = { name = "FileN" }
+[[fd-vars]]
+cmd = "text.select"
+params = { story = "$f/story", anchor = 4, focus = 4 }
+[[fd-vars]]
+cmd = "variables.insert"
+params = { name = "LastP" }
+[[fd-vars]]
+cmd = "text.select"
+params = { story = "$f/story", anchor = 2, focus = 2 }
+[[fd-vars]]
+cmd = "variables.insert"
+params = { name = "Created" }
+
+# One frame ($f) holding "Body text here.".
+[[fd-body]]
+cmd = "file.new"
+params = { pages = 1, facingPages = false }
+[[fd-body]]
+cmd = "frame.create"
+params = { rect = [36, 36, 300, 300], content = "text", text = "Body text here." }
+save = "f"
+
+# One frame ($f) holding "Bold x x x." where "Bold" is italic and underlined.
+[[fd-clip]]
+cmd = "file.new"
+params = { pages = 1, facingPages = false }
+[[fd-clip]]
+cmd = "frame.create"
+params = { rect = [36, 36, 300, 300], content = "text", text = "Bold x x x." }
+save = "f"
+[[fd-clip]]
+cmd = "find.change"
+params = { find = "Bold", change = "", attrs = { fontStyle = "Italic", underline = true } }
+
+# "é E e f ő é" and a control character (U+0001).
+[[fd-posix]]
+cmd = "file.new"
+params = { pages = 1, facingPages = false }
+[[fd-posix]]
+cmd = "frame.create"
+params = { rect = [36, 36, 400, 200], content = "text", text = "é E e f ő é \u0001" }
+save = "f"
+
+# Three open documents: 0 "cat and cat" ($a), 1 "one cat" ($b), 2 "no match" ($c); document 0 is active.
+[[fd-three-docs]]
+cmd = "file.new"
+params = { pages = 1, facingPages = false }
+[[fd-three-docs]]
+cmd = "frame.create"
+params = { rect = [36, 36, 300, 300], content = "text", text = "cat and cat" }
+save = "a"
+[[fd-three-docs]]
+cmd = "file.new"
+params = { pages = 1, facingPages = false }
+[[fd-three-docs]]
+cmd = "frame.create"
+params = { rect = [36, 36, 300, 300], content = "text", text = "one cat" }
+save = "b"
+[[fd-three-docs]]
+cmd = "file.new"
+params = { pages = 1, facingPages = false }
+[[fd-three-docs]]
+cmd = "frame.create"
+params = { rect = [36, 36, 300, 300], content = "text", text = "no match" }
+save = "c"
+[[fd-three-docs]]
+cmd = "file.activate"
+params = { index = 0 }
+
+# "Q Q Q" ($f): the first Q in Source Serif 4 Regular, the second in Source Sans 3 Regular, the third in Source Serif 4 Bold
+# (the fonts the engine's own glyph test uses).
+[[fd-glyph]]
+cmd = "file.new"
+params = { pages = 1, facingPages = false }
+[[fd-glyph]]
+cmd = "frame.create"
+params = { rect = [36, 36, 300, 100], content = "text", text = "Q Q Q" }
+save = "f"
+[[fd-glyph]]
+cmd = "text.select"
+params = { story = "$f/story", anchor = 0, focus = 1 }
+[[fd-glyph]]
+cmd = "type.char"
+params = { attrs = { fontFamily = "Source Serif 4", fontStyle = "Regular" } }
+[[fd-glyph]]
+cmd = "text.select"
+params = { story = "$f/story", anchor = 2, focus = 3 }
+[[fd-glyph]]
+cmd = "type.char"
+params = { attrs = { fontFamily = "Source Sans 3", fontStyle = "Regular" } }
+[[fd-glyph]]
+cmd = "text.select"
+params = { story = "$f/story", anchor = 4, focus = 5 }
+[[fd-glyph]]
+cmd = "type.char"
+params = { attrs = { fontFamily = "Source Serif 4", fontStyle = "Bold" } }

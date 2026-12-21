@@ -1,0 +1,34 @@
+id = "FND-FX-S07"
+title = "A selection mixing items with and without a level: no Text row, and the command changes only what has the level"
+features = ["COL-150", "COL-154"]
+observed_by = ["ui", "document"]
+setup = "fx-all"
+
+[[step]]
+cmd = "selection.set"
+params = { ids = ["$t/id", "$r/id"] }
+[[step]]
+cmd = "window.panel"
+params = { panel = "effects" }
+[[step]]
+expect = { query = "object.levels", path = "/available", equals = ["object", "stroke", "fill"] }
+[[step]]
+expect = { query = "a11y", find = { role = "ListItem", name_contains = "Text:" }, exists = false }
+[[step]]
+cmd = "object.opacity"
+params = { level = "text", opacity = 0.5, ids = ["$t/id", "$r/id"] }
+save = "res"
+[[step]]
+expect = { saved = "res", path = "/changed", equals = 1 }
+[[step]]
+expect = { query = "object.levels", params = { ids = ["$t/id"] }, path = "/levels/3/opacity", equals = 0.5 }
+[[step]]
+note = "the rectangle is untouched on every level"
+expect = { query = "object.levels", params = { ids = ["$r/id"] }, path = "/levels/0/opacity", equals = 1 }
+[[step]]
+expect = { query = "object.levels", params = { ids = ["$r/id"] }, path = "/levels/1/opacity", equals = 1 }
+[[step]]
+expect = { query = "object.levels", params = { ids = ["$r/id"] }, path = "/levels/2/opacity", equals = 1 }
+[[step]]
+note = "the mixed state counts only targets that have the level: Text of the pair is the text frame's own value, not mixed"
+expect = { query = "object.levels", path = "/levels/3/mixed/opacity", equals = false, note = "verify: levels[3] is the Text level (only the text frame has it)" }

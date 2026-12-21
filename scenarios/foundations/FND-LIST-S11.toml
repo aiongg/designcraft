@@ -1,0 +1,58 @@
+# FND-LIST-S11 (WSP-077). The setup has three layers, not four; the check is the same (two rows
+# selected, one active). Delete 2 Layers removes L2 and L3 with their objects in one step; one Undo
+# returns them. 'The active layer becomes the topmost remaining layer' is read from the layer count and
+# the object selection only. Status: fully scriptable. verify: the footer label 'Delete 2 Layers', the
+# menu item name 'Delete Layer', and that `contains` with an object matches a layer record by name.
+id = "FND-LIST-S11"
+title = "Delete Layer with several rows deletes them in one step; the menu on an unselected layer deletes that layer"
+features = ["WSP-077"]
+observed_by = ["document", "ui"]
+setup = "list-layers"
+
+[[step]]
+click_label = { role = "TreeItem", name = "L2" }
+
+[[step]]
+click_label = { role = "TreeItem", name = "L3" }
+mods = ["cmd"]
+
+[[step]]
+expect = { query = "a11y", find = { role = "Button", name = "Delete 2 Layers" }, path = "/enabled", equals = true }
+
+[[step]]
+click_label = { role = "Button", name = "Delete 2 Layers" }
+
+[[step]]
+expect = { query = "document.inspect", path = "/layers", length = 1 }
+
+[[step]]
+expect = { query = "document.inspect", path = "/selection/items", length = 0 }
+
+[[step]]
+cmd = "edit.undo"
+
+[[step]]
+expect = { query = "document.inspect", path = "/layers", length = 3 }
+
+[[step]]
+click_label = { role = "TreeItem", name = "L1" }
+
+[[step]]
+click_label = { role = "TreeItem", name = "L3" }
+button = "right"
+
+[[step]]
+click_label = { role = "MenuItem", name = "Delete Layer" }
+
+[[step]]
+expect = { query = "document.inspect", path = "/layers", length = 2 }
+
+[[step]]
+expect = { query = "document.inspect", path = "/layers", contains = { name = "L1" } }
+
+[[step]]
+expect = { query = "document.inspect", path = "/layers", contains = { name = "L2" } }
+
+[[step]]
+expect = { query = "document.inspect", path = "/layers", not_contains = { name = "L3" } }
+

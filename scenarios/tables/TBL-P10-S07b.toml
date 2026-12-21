@@ -13,4 +13,4 @@ request = { method = "ui.set", params = { panel = "tableStyles" } }
 cmd = "table.options"
 params = { story = "$t/story", table = "$t/table", spaceBefore = 20 }
 [[step]]
-expect = { query = "a11y", find = { role = "Button", name = "Data+" }, exists = true }
+expect = { query = "a11y", find = { role = "TreeItem", name = "Data+" }, exists = true }

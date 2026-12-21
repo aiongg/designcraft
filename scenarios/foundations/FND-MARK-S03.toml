@@ -1,0 +1,84 @@
+# FND-MARK-S03 (spec steps 7, 8). The link source is "beta" (bytes 9..13). The first drag moves the
+# anchor text to the start of paragraph 2; the second press is at the start of the last line, which is
+# where the moved text now starts (the selection after text.release is the moved range). The second
+# drop is the end of paragraph 1. Status: scriptable. The panel's row for the hyperlink is a button named
+# after it ("Target"); its tooltip and accessible description read "Text anchor “Target” on page N" (or
+# "Missing text anchor: its text was deleted" when broken), added by MARK head 6ad7de1e5.
+id = "FND-MARK-S03"
+title = "A hyperlink to an anchor stays resolved after the anchor's text is dragged twice"
+features = []
+observed_by = ["document", "ui", "a11y"]
+setup = "mark-xref"
+
+[[step]]
+cmd = "text.select"
+params = { story = "$frame/story", anchor = 9, focus = 13 }
+
+[[step]]
+cmd = "hyperlink.create"
+params = { anchor = "$a/id" }
+save = "h"
+
+[[step]]
+snapshot = { name = "h0", query = "hyperlink.list" }
+
+[[step]]
+cmd = "text.select"
+params = { story = "$frame/story", anchor = 0, focus = 8 }
+
+[[step]]
+cmd = "text.placeCaret"
+params = { frame = "$frame/id", point = [74, 80] }
+
+[[step]]
+cmd = "text.release"
+params = { frame = "$frame/id", point = [74, 200], moved = true }
+
+[[step]]
+expect = { query = "hyperlink.list", path = "/0/dest", same = "h0" }
+
+[[step]]
+expect = { query = "hyperlink.list", path = "/0/dest/value", equals = "$a/id" }
+
+[[step]]
+expect = { query = "hyperlink.list", path = "/0/source/start", less = "h0" }
+
+[[step]]
+expect = { query = "hyperlink.list", path = "/0/source/end", less = "h0" }
+
+[[step]]
+expect = { query = "anchor.list", path = "/0/id", equals = "$a/id" }
+
+[[step]]
+snapshot = { name = "h1", query = "hyperlink.list" }
+
+[[step]]
+cmd = "text.placeCaret"
+params = { frame = "$frame/id", point = [74, 200] }
+
+[[step]]
+cmd = "text.release"
+params = { frame = "$frame/id", point = [420, 80], moved = true }
+
+[[step]]
+expect = { query = "hyperlink.list", path = "/0/dest", same = "h1" }
+
+[[step]]
+expect = { query = "anchor.list", path = "/0/id", equals = "$a/id" }
+
+[[step]]
+expect = { query = "story.get", params = { story = "$frame/story" }, path = "/text", equals = " beta\ue00bAlpha\nDelta epsilon\ue00c" }
+
+[[step]]
+menu = "Window \u203a Interactive \u203a Hyperlinks"
+
+# The row's description names the anchor (interactive.rs dest_text via name_button's tooltip), and not as broken.
+[[step]]
+expect = { query = "a11y", find = { role = "Button", name = "Target" }, path = "/description", contains = "Text anchor “Target”" }
+
+[[step]]
+expect = { query = "a11y", find = { role = "Button", name = "Target" }, path = "/description", not_contains = "Missing text anchor" }
+
+[[step]]
+screenshot = "Hyperlinks panel after the second drag"
+

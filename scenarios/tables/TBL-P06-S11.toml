@@ -20,11 +20,12 @@ click_label = "Text Only"
 [[step]]
 expect = { query = "a11y", find = { role = "RadioButton", name_contains = "Text Only" }, path = "/checked", equals = true }
 # Arrow keys move focus within the radio group; Space selects the focused radio.
-# A click does not move keyboard focus here: it stays on OK. Two Shift+Tab reach the radio group
-# (OK, Cancel, then the Paste radios as one stop).
+# A click does not move keyboard focus. The Preferences window's Tab order (search field, page list, page,
+# footer OK then Cancel) differs from the old dialog's, so the walk first shows the radios are a Tab stop, then focus goes to them.
 [[step]]
-key = "Shift+Tab"
-repeat = 2
+expect = { query = "tab_walk", contains = { role = "RadioButton", name = "Text Only" } }
+[[step]]
+focus_label = { role = "RadioButton", name = "Text Only" }
 [[step]]
 expect = { query = "a11y", find = { focused = true }, path = "/name", equals = "Text Only" }
 [[step]]

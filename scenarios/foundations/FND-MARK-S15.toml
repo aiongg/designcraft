@@ -1,0 +1,69 @@
+# FND-MARK-S15 (File formats affected). Scripted: the reopened document keeps the moved text, the
+# anchor id, the resolved cross-reference and the hyperlink to the anchor. The caption links of S04 are
+# not read back (no query exposes caption_id). Not scriptable, so not here: 'a document saved by an
+# earlier build opens without a check error' (needs a native file made by the previous build: the
+# runner generates no such fixture), 'byte-identical to one saved before this change' (needs the old
+# build) and 'a file with marker characters but fewer payloads is still refused on load' (needs a
+# hand-damaged native file). Status: partly scriptable. verify: story ids survive the reopen
+# ($frame/story is used after file.open).
+id = "FND-MARK-S15"
+title = "Save and reopen after a move keeps anchor ids, the resolved cross-reference and the hyperlink"
+features = []
+observed_by = ["document", "export"]
+setup = "mark-xref"
+
+[[step]]
+cmd = "text.select"
+params = { story = "$frame/story", anchor = 9, focus = 13 }
+
+[[step]]
+cmd = "hyperlink.create"
+params = { anchor = "$a/id" }
+
+[[step]]
+snapshot = { name = "h0", query = "hyperlink.list" }
+
+[[step]]
+cmd = "text.select"
+params = { story = "$frame/story", anchor = 0, focus = 8 }
+
+[[step]]
+cmd = "text.placeCaret"
+params = { frame = "$frame/id", point = [74, 80] }
+
+[[step]]
+cmd = "text.release"
+params = { frame = "$frame/id", point = [74, 200], moved = true }
+
+[[step]]
+cmd = "file.save"
+params = { path = "$out/mark-s15.designcraft" }
+
+[[step]]
+cmd = "file.close"
+
+[[step]]
+cmd = "file.open"
+params = { path = "$out/mark-s15.designcraft" }
+
+[[step]]
+expect = { query = "story.get", params = { story = "$frame/story" }, path = "/text", equals = " beta\n\ue00bAlphaDelta epsilon\ue00c" }
+
+[[step]]
+expect = { query = "anchor.list", length = 1 }
+
+[[step]]
+expect = { query = "anchor.list", path = "/0/id", equals = "$a/id" }
+
+[[step]]
+expect = { query = "xref.list", path = "/0/text", not_equals = "??" }
+
+[[step]]
+expect = { query = "xref.list", path = "/0/target", equals = "$a/id" }
+
+[[step]]
+expect = { query = "hyperlink.list", path = "/0/dest", same = "h0" }
+
+[[step]]
+expect = { query = "story.marks", params = { story = "$frame/story" }, path = "/points", length = 2 }
+

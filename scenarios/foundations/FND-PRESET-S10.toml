@@ -1,0 +1,104 @@
+id = "FND-PRESET-S10"
+title = "Embedding a preset in the document: it survives save and reopen, wins over the user's preset of that name, and each change is one undo step"
+features = ["DOC-005"]
+observed_by = ["document", "export", "ui"]
+# Uses the engine's test kind 'testTravelling' (no shipped kind travels), registered in the runner
+# build by the engine `testing` feature.
+# Not scripted: "a document without embedded presets saves byte-identical" (no byte-compare of two saved files).
+
+[[step]]
+expect = { query = "preset.kinds", contains = { kind = "testTravelling", travels = true } }
+[[step]]
+cmd = "file.new"
+[[step]]
+cmd = "preset.save"
+params = { kind = "testTravelling", name = "Spec", settings = { amount = 2 } }
+[[step]]
+cmd = "preset.embed"
+params = { kind = "testTravelling", name = "Spec" }
+[[step]]
+expect = { query = "preset.list", params = { kind = "testTravelling" }, contains = { name = "Spec", source = "document" } }
+[[step]]
+note = "lookup without source returns the document entry before the user preset"
+expect = { query = "preset.get", params = { kind = "testTravelling", name = "Spec" }, path = "/source", equals = "document" }
+[[step]]
+note = "one undo step named 'Embed Preset' (the Edit menu item keeps its fixed label Undo)"
+expect = { query = "document.history", path = "/undo", contains = "Embed Preset" }
+[[step]]
+menu = "Edit › Undo"
+[[step]]
+expect = { query = "preset.list", params = { kind = "testTravelling" }, not_contains = { source = "document" } }
+[[step]]
+menu = "Edit › Redo"
+[[step]]
+expect = { query = "preset.list", params = { kind = "testTravelling" }, contains = { name = "Spec", source = "document" } }
+[[step]]
+note = "save, close, reopen"
+cmd = "file.saveAs"
+params = { path = "$out/embedded.designcraft" }
+[[step]]
+cmd = "file.close"
+params = {}
+[[step]]
+cmd = "file.open"
+params = { path = "$out/embedded.designcraft" }
+[[step]]
+expect = { query = "preset.list", params = { kind = "testTravelling" }, contains = { name = "Spec", source = "document" } }
+[[step]]
+note = "rename and delete of the embedded entry are undo steps. verify the labels"
+cmd = "preset.rename"
+params = { kind = "testTravelling", name = "Spec", newName = "Spec 2", source = "document" }
+[[step]]
+expect = { query = "preset.list", params = { kind = "testTravelling" }, contains = { name = "Spec 2", source = "document" } }
+[[step]]
+cmd = "edit.undo"
+[[step]]
+expect = { query = "preset.list", params = { kind = "testTravelling" }, contains = { name = "Spec", source = "document" } }
+[[step]]
+cmd = "preset.delete"
+params = { kind = "testTravelling", names = ["Spec"], source = "document" }
+[[step]]
+expect = { query = "preset.list", params = { kind = "testTravelling" }, not_contains = { source = "document" } }
+[[step]]
+cmd = "edit.undo"
+[[step]]
+expect = { query = "preset.list", params = { kind = "testTravelling" }, contains = { name = "Spec", source = "document" } }
+[[step]]
+note = "Remove Embedded Preset is one undo step"
+cmd = "preset.unembed"
+params = { kind = "testTravelling", name = "Spec" }
+[[step]]
+expect = { query = "document.history", path = "/undo", contains = "Remove Embedded Preset" }
+[[step]]
+menu = "Edit › Undo"
+[[step]]
+note = "embedding replaces an entry of the same name"
+cmd = "preset.save"
+params = { kind = "testTravelling", name = "Spec", settings = { amount = 5 } }
+[[step]]
+cmd = "preset.embed"
+params = { kind = "testTravelling", name = "Spec" }
+[[step]]
+expect = { query = "preset.get", params = { kind = "testTravelling", name = "Spec", source = "document" }, path = "/settings/amount", equals = 5 }
+[[step]]
+note = "refusals"
+cmd = "preset.embed"
+params = { kind = "testTravelling", name = "Standard", source = "builtIn" }
+expect_error = "built-in presets are available everywhere"
+[[step]]
+cmd = "preset.embed"
+params = { kind = "document", name = "A4", source = "builtIn" }
+expect_error = "Document Presets can't be kept in a document"
+[[step]]
+note = "the manager shows Embed / Remove only for travelling kinds with a document open"
+cmd = "app.managePresets"
+params = { kind = "testTravelling", select = "Standard" }
+[[step]]
+expect = { query = "a11y", find = { role = "Button", name = "Embed in Document" }, exists = true }
+[[step]]
+cmd = "app.managePresets"
+params = { kind = "testTravelling" }
+[[step]]
+dialog_set = { field = "kind", value = "document" }
+[[step]]
+expect = { query = "a11y", find = { name_contains = "Embed in Document" }, exists = false }

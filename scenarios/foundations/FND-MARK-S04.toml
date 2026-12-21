@@ -1,0 +1,103 @@
+# FND-MARK-S04 (spec steps 7, 8). Observed through story.marks: an anchored object's point carries its item
+# `id`, and the image's point carries `caption` (the linked caption frame's id; MARK head 6ad7de1e5 adds it, so the
+# `caption` checks fail on a binary without it). `object.altText` and the other `ids` commands do not reach
+# anchored objects (designcraft#3965, outside FND-MARK), so the caption link is checked by its id after each
+# drag and, for live tracking, by the caption text changing after `anchored.resize` of the image: the template
+# is "Photo: {ppi}" (the dimensions variable reads the picture's pixels, which a resize does not change).
+# verify: the first drop (420,200) reaches the end of the last line, and the press at (74,200) is on the
+# caption marker that starts the last paragraph.
+id = "FND-MARK-S04"
+title = "Dragging the image's text, then the caption's text, keeps both anchored objects and their ids"
+features = []
+observed_by = ["document"]
+setup = "mark-caption"
+
+[[step]]
+snapshot = { name = "m0", query = "story.marks", params = { story = "$frame/story" } }
+
+[[step]]
+expect = { query = "anchored.list", length = 2 }
+
+[[step]]
+cmd = "text.select"
+params = { story = "$frame/story", anchor = 0, focus = 6 }
+
+[[step]]
+cmd = "text.placeCaret"
+params = { frame = "$frame/id", point = [74, 80] }
+
+[[step]]
+cmd = "text.release"
+params = { frame = "$frame/id", point = [420, 200], moved = true }
+
+[[step]]
+expect = { query = "story.get", params = { story = "$frame/story" }, path = "/text", equals = " one\n\ue00eSecondFig\ue00e" }
+
+[[step]]
+expect = { query = "story.marks", params = { story = "$frame/story" }, path = "/points", length = 2 }
+
+[[step]]
+expect = { query = "story.marks", params = { story = "$frame/story" }, path = "/points/0/id", equals = "$cap/ids/0" }
+
+[[step]]
+expect = { query = "story.marks", params = { story = "$frame/story" }, path = "/points/1/id", equals = "$img/id" }
+
+[[step]]
+expect = { query = "anchored.list", length = 2 }
+
+[[step]]
+expect = { query = "story.marks", params = { story = "$frame/story" }, path = "/points/1/caption", equals = "$cap/ids/0" }
+
+[[step]]
+cmd = "text.select"
+params = { story = "$frame/story", anchor = 5, focus = 8 }
+
+[[step]]
+cmd = "text.placeCaret"
+params = { frame = "$frame/id", point = [74, 200] }
+
+[[step]]
+cmd = "text.release"
+params = { frame = "$frame/id", point = [74, 80], moved = true }
+
+[[step]]
+expect = { query = "story.marks", params = { story = "$frame/story" }, path = "/points/0/id", equals = "$cap/ids/0" }
+
+[[step]]
+expect = { query = "story.marks", params = { story = "$frame/story" }, path = "/points/1/id", equals = "$img/id" }
+
+[[step]]
+expect = { query = "anchored.list", length = 2 }
+
+[[step]]
+expect = { query = "story.marks", params = { story = "$frame/story" }, path = "/points/1/caption", equals = "$cap/ids/0" }
+
+# The live caption tracks the image: resizing the image changes its text. story.get by frame id doesn't reach
+# an anchored frame either (Document::find walks spread items only, the #3965 gap), so the caption is read by
+# its story: document.inspect's second story, checked to be the one whose frame is the caption.
+[[step]]
+expect = { query = "document", save = "doc", path = "/stories/1/frames/0", equals = "$cap/ids/0" }
+
+[[step]]
+snapshot = { name = "cap_before", query = "story.get", params = { story = "$doc/stories/1/id" } }
+
+[[step]]
+expect = { query = "anchored.list", save = "al", length = 2 }
+
+[[step]]
+expect = { query = "story.marks", params = { story = "$frame/story" }, save = "mk", path = "/points/1/kind", equals = "object" }
+
+# content = true scales the picture with its frame, so its effective ppi changes; a frame-only resize crops
+# and leaves the picture's scale (and ppi) as it was (anchored.rs resize).
+[[step]]
+cmd = "anchored.resize"
+params = { story = "$frame/story", index = "$mk/points/1/index", from = [0, 0, "$al/1/size/0", "$al/1/size/1"], to = [0, 0, 20, 20], content = true }
+
+[[step]]
+expect = { query = "story.get", params = { story = "$doc/stories/1/id" }, path = "/text", changed = "cap_before" }
+
+[[step]]
+expect = { query = "story.marks", params = { story = "$frame/story" }, path = "/points/1/caption", equals = "$cap/ids/0" }
+
+[[step]]
+expect = { query = "story.marks", params = { story = "$frame/story" }, path = "/points/1/id", equals = "$img/id" }

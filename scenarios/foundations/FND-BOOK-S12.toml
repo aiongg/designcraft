@@ -1,0 +1,92 @@
+id = "FND-BOOK-S12"
+title = "Another session changed the book file: Save Book asks before replacing it; headless book.save refuses unless overwrite"
+features = ["LNG-014"]
+observed_by = ["ui", "document"]
+setup = "book-saved-panel"
+# PR #4635 (amendment 2, issue #4290). The other session is played by writing the book file from this one (`fs = "write"`
+# over bk-guide.dcbook with other content) while the book in memory still holds the bytes it last read. A deleted book
+# file is played with `fs = "remove"`; the `file` reader checks what is on disk after each refusal and save.
+# The confirm is a native message box "Replace the Book File?" (Cancel, Replace); "Cancel focused" is a person check.
+differs_live = "two real windows on one file"
+
+# Headless: the file changed on disk.
+[[step]]
+cmd = "book.styleSource"
+params = { index = 1 }
+[[step]]
+fs = "write"
+params = { path = "$out/bk-guide.dcbook", text = '''{"documents": ["bk-d.designcraft"]}''' }
+[[step]]
+snapshot = { name = "theirs", query = "file", params = { path = "$out/bk-guide.dcbook" } }
+[[step]]
+cmd = "book.save"
+expect_error = "changed on disk since this session read it"
+[[step]]
+expect = { query = "book.list", path = "/modified", equals = true, note = "nothing was written: the book is still unsaved" }
+[[step]]
+expect = { query = "file", params = { path = "$out/bk-guide.dcbook" }, path = "/sha256", same = "theirs", note = "the other session's file is untouched" }
+# Cancel in the panel leaves the other session's file alone.
+[[step]]
+click_label = { role = "Button", name = "Save Book" }
+[[step]]
+expect = { query = "native_dialogs", length = 1 }
+[[step]]
+expect = { query = "native_dialogs", path = "/0", contains = { kind = "message", title = "Replace the Book File?" } }
+[[step]]
+native_answer = "Cancel"
+[[step]]
+expect = { query = "native_dialogs", length = 0 }
+[[step]]
+expect = { query = "book.list", path = "/modified", equals = true }
+[[step]]
+expect = { query = "file", params = { path = "$out/bk-guide.dcbook" }, path = "/sha256", same = "theirs" }
+# Replace writes this session's book.
+[[step]]
+click_label = { role = "Button", name = "Save Book" }
+[[step]]
+native_answer = "Replace"
+[[step]]
+expect = { query = "book.list", path = "/modified", equals = false }
+[[step]]
+expect = { query = "file", params = { path = "$out/bk-guide.dcbook" }, path = "/sha256", changed = "theirs" }
+[[step]]
+cmd = "book.close"
+[[step]]
+cmd = "book.open"
+params = { path = "$out/bk-guide.dcbook" }
+save = "disk"
+[[step]]
+expect = { saved = "disk", path = "/documents", equals = 3 }
+# Headless overwrite: change the file again, then book.save with overwrite.
+[[step]]
+cmd = "book.styleSource"
+params = { index = 2 }
+[[step]]
+fs = "write"
+params = { path = "$out/bk-guide.dcbook", text = '''{"documents": []}''' }
+[[step]]
+cmd = "book.save"
+expect_error = "book.save with {\"overwrite\": true}"
+[[step]]
+cmd = "book.save"
+params = { overwrite = true }
+[[step]]
+expect = { query = "book.list", path = "/modified", equals = false }
+# A deleted book file is recreated by book.save, with no overwrite and no question.
+[[step]]
+fs = "remove"
+params = { path = "$out/bk-guide.dcbook" }
+[[step]]
+expect = { query = "file", params = { path = "$out/bk-guide.dcbook" }, path = "/exists", equals = false }
+[[step]]
+cmd = "book.styleSource"
+params = { index = 0 }
+[[step]]
+cmd = "book.save"
+note = "verify: no 'changed on disk' refusal when the file is gone"
+[[step]]
+expect = { query = "book.list", path = "/modified", equals = false }
+[[step]]
+expect = { query = "file", params = { path = "$out/bk-guide.dcbook" }, path = "/exists", equals = true }
+[[step]]
+expect = { query = "file", params = { path = "$out/bk-guide.dcbook" }, path = "/text", contains = "bk-a" }

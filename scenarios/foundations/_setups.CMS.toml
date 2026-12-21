@@ -1,0 +1,121 @@
+# Setups of the FND-CMS scenarios (PR #4670, head c4a87ac37, stacked on #4640).
+#
+# Colour settings are process-wide (`cms::working()`), so a scenario run after a failed one would inherit its
+# policies: every setup starts with `cms-reset`. The working spaces are never changed by the scenarios
+# (defaults: RGB "sRGB IEC61966-2.1", CMYK the built-in coated profile). Profile names used:
+#   "Office RGB"  = "Adobe RGB (1998) compatible" (a built-in RGB profile other than the working one)
+#   "Press CMYK"  = "DesignCraft Generic CMYK (SWOP-like)" (a built-in CMYK profile other than the working one)
+# Swatch values have no reader in the control protocol (document.inspect lists names only), so "numbers
+# unchanged / converted" is read from the name of an unnamed colour (`object.color` makes a value-named swatch:
+# the name is its numbers, and a conversion renames it) on a frame's `fill`.
+
+[[cms-reset]]
+cmd = "color.settings"
+params = { enabled = true, rgbPolicy = "preserve", cmykPolicy = "preserve", askOpenMismatch = false, askPasteMismatch = false, askOpenMissing = false, intent = "relative", bpc = true }
+
+# Two rectangles on page 1: a (RGB 10,120,200) at 72..172 and b (CMYK 60,10,0,0) at 200..300, each filled with
+# an unnamed colour. Saved: $a, $b (frame.create results), $ca, $cb (object.color results; `swatch` names).
+[[cms-two-rects]]
+use = "cms-reset"
+[[cms-two-rects]]
+cmd = "file.new"
+[[cms-two-rects]]
+cmd = "frame.create"
+params = { rect = [72, 72, 172, 172] }
+save = "a"
+[[cms-two-rects]]
+cmd = "object.color"
+params = { color = [10, 120, 200], ids = ["$a/id"] }
+save = "ca"
+[[cms-two-rects]]
+cmd = "frame.create"
+params = { rect = [200, 72, 300, 172] }
+save = "b"
+[[cms-two-rects]]
+cmd = "object.color"
+params = { color = { c = 60, m = 10, y = 0, k = 0 }, ids = ["$b/id"] }
+save = "cb"
+
+# Three files in $out, all made by the app: press.designcraft (tagged RGB "Office RGB" and CMYK "Press CMYK",
+# a frame with an unnamed CMYK colour, a process swatch "Press", a spot swatch "Spot"), plain.designcraft
+# (untagged, same frame) and working.designcraft (tagged with the working spaces). No document stays open.
+[[cms-files]]
+use = "cms-reset"
+[[cms-files]]
+cmd = "file.new"
+[[cms-files]]
+cmd = "frame.create"
+params = { rect = [72, 72, 172, 172] }
+save = "f"
+[[cms-files]]
+cmd = "object.color"
+params = { color = { c = 20, m = 40, y = 60, k = 10 }, ids = ["$f/id"] }
+[[cms-files]]
+cmd = "swatch.create"
+params = { name = "Press", color = { c = 60, m = 10, y = 0, k = 0 } }
+[[cms-files]]
+cmd = "swatch.create"
+params = { name = "Spot", color = { c = 0, m = 80, y = 20, k = 0 }, spot = true }
+[[cms-files]]
+cmd = "file.saveAs"
+params = { path = "$out/plain.designcraft" }
+[[cms-files]]
+cmd = "color.assignProfiles"
+params = { rgb = "working", cmyk = "working" }
+[[cms-files]]
+cmd = "file.saveAs"
+params = { path = "$out/working.designcraft" }
+[[cms-files]]
+cmd = "color.assignProfiles"
+params = { rgb = "Adobe RGB (1998) compatible", cmyk = "DesignCraft Generic CMYK (SWOP-like)" }
+[[cms-files]]
+cmd = "file.saveAs"
+params = { path = "$out/press.designcraft" }
+[[cms-files]]
+cmd = "file.close"
+params = {}
+
+# A document with the placed images of S12, each at its own x on page 1, 100 pt wide. Saved ids: $rgb (embedded
+# profile "Fixture Wide RGB"), $rgb2 (untagged RGB), $cmyk (a CMYK JPEG without profile), $grey, $indexed,
+# $bitmap, $pdf, $svg, and a text frame $txt.
+[[cms-images]]
+use = "cms-reset"
+[[cms-images]]
+cmd = "file.new"
+params = { width = 1200, height = 400 }
+[[cms-images]]
+cmd = "file.place"
+params = { base64 = "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAA7GlDQ1BGaXh0dXJlIFdpZGUgUkdCAAB4nGNgYLyTl5+XyuTAwJCbV1IU5O6kEBEZpcCABBKTiwsY8IJv1xgYQfRlXfzqsALOlNTiZCD9AYizkwuKShgYGGOAbPnykgIQuwbIFikCOgrIngBip0PYS0DsJAh7B1hNSJAzkH0GyBZIR2InIbGhdoGAoFtmRUlpUapCeGZKqgLQ42S4HS8oSa0oAdH+5XkK5flF2ToKefkKyfkFlUWZ6RlAGUQ4I8IPITZHFKgT6EeWfwgxk34GhgV6DAz80xFiakZAbwHF9s1LLi0qg1rNyGTMwAAAKYlBTjTnhuMAAAAUSURBVHicYzxhI8eADTBhFR20EgDn/gEyBvIzqQAAAABJRU5ErkJggg==", name = "embedded.png", x = 0, y = 0, width = 100 }
+save = "rgb"
+[[cms-images]]
+cmd = "file.place"
+params = { base64 = "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAAFElEQVR4nGOUqzjBgA0wYRUdtBIAFSEBbljO5/4AAAAASUVORK5CYII=", name = "untagged.png", x = 120, y = 0, width = 100 }
+save = "rgb2"
+[[cms-images]]
+cmd = "file.place"
+params = { base64 = "/9j/7gAOQWRvYmUAZAAAAAAA/9sAQwAIBgYHBgUIBwcHCQkICgwUDQwLCwwZEhMPFB0aHx4dGhwcICQuJyAiLCMcHCg3KSwwMTQ0NB8nOT04MjwuMzQy/8AAFAgACAAIBEMRAE0RAFkRAEsRAP/EAB8AAAEFAQEBAQEBAAAAAAAAAAABAgMEBQYHCAkKC//EALUQAAIBAwMCBAMFBQQEAAABfQECAwAEEQUSITFBBhNRYQcicRQygZGhCCNCscEVUtHwJDNicoIJChYXGBkaJSYnKCkqNDU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6g4SFhoeIiYqSk5SVlpeYmZqio6Slpqeoqaqys7S1tre4ubrCw8TFxsfIycrS09TV1tfY2drh4uPk5ebn6Onq8fLz9PX29/j5+v/aAA4EQwBNAFkASwAAPwDIr1evf69/r//Z", name = "cmyk.jpg", x = 240, y = 0, width = 100 }
+save = "cmyk"
+[[cms-images]]
+cmd = "file.place"
+params = { base64 = "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAAAAADhZOFXAAAAEElEQVR4nGOMYoAAJgaKGAAbfgBqEMfrVAAAAABJRU5ErkJggg==", name = "grey.png", x = 360, y = 0, width = 100 }
+save = "grey"
+[[cms-images]]
+cmd = "file.place"
+params = { base64 = "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAMAAADz0U65AAADAFBMVEUAAAD/AAAA/wAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABH5wfLAAAADklEQVR4nGNghAIGyhgACUgAQVUUlvkAAAAASUVORK5CYII=", name = "indexed.png", x = 480, y = 0, width = 100 }
+save = "indexed"
+[[cms-images]]
+cmd = "file.place"
+params = { base64 = "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAIAQAAAADsdIMmAAAADUlEQVR4nGP4z8SADAEPcQEOqa2awAAAAABJRU5ErkJggg==", name = "bitmap.png", x = 600, y = 0, width = 100 }
+save = "bitmap"
+[[cms-images]]
+cmd = "file.place"
+params = { base64 = "JVBERi0xLjQKMSAwIG9iago8PC9UeXBlL0NhdGFsb2cvUGFnZXMgMiAwIFI+PgplbmRvYmoKMiAwIG9iago8PC9UeXBlL1BhZ2VzL0tpZHNbMyAwIFJdL0NvdW50IDE+PgplbmRvYmoKMyAwIG9iago8PC9UeXBlL1BhZ2UvUGFyZW50IDIgMCBSL01lZGlhQm94WzAgMCAxMDAgMTAwXS9Db250ZW50cyA0IDAgUi9SZXNvdXJjZXM8PD4+Pj4KZW5kb2JqCjQgMCBvYmoKPDwvTGVuZ3RoIDIyPj4Kc3RyZWFtCjAgMCAxIHJnIDAgMCA1MCA1MCByZSBmCmVuZHN0cmVhbQplbmRvYmoKeHJlZgowIDUKMDAwMDAwMDAwMCA2NTUzNSBmIAowMDAwMDAwMDA5IDAwMDAwIG4gCjAwMDAwMDAwNTQgMDAwMDAgbiAKMDAwMDAwMDEwNSAwMDAwMCBuIAowMDAwMDAwMTk5IDAwMDAwIG4gCnRyYWlsZXI8PC9TaXplIDUvUm9vdCAxIDAgUj4+CnN0YXJ0eHJlZgoyNzAKJSVFT0YK", name = "page.pdf", x = 720, y = 0, width = 100 }
+save = "pdf"
+[[cms-images]]
+cmd = "file.place"
+params = { base64 = "PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI0MCIgaGVpZ2h0PSI0MCI+PHJlY3Qgd2lkdGg9IjQwIiBoZWlnaHQ9IjQwIiBmaWxsPSIjYzMzIi8+PC9zdmc+", name = "art.svg", x = 840, y = 0, width = 100 }
+save = "svg"
+[[cms-images]]
+cmd = "frame.create"
+params = { rect = [960, 0, 1060, 100], content = "text", text = "Text" }
+save = "txt"

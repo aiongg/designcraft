@@ -1,0 +1,71 @@
+id = "FND-FX-S15"
+title = "Keyboard and accessibility of the level list"
+features = ["COL-154"]
+observed_by = ["ui", "a11y"]
+setup = "fx-all"
+# Final report amendment: Enter opens the level's first applied effect, else Transparency; Shift+Up/Down extends the
+# selection. The Tab order of the panel is read from which node holds focus after each Tab (`find = { focused }`:
+# verify that the observer supports it); contrast ratios are a person's check.
+
+[[step]]
+cmd = "window.panel"
+params = { panel = "effects" }
+[[step]]
+cmd = "selection.set"
+params = { ids = ["$t/id"] }
+[[step]]
+focus_label = { name = "Blending" }
+[[step]]
+expect = { query = "a11y", find = { focused = true }, path = "/name", contains = "Blending", note = "verify: the focus order starts at Blending; combo boxes may be named by their value" }
+[[step]]
+key = "Tab"
+[[step]]
+expect = { query = "a11y", find = { focused = true }, path = "/name", equals = "Opacity" }
+[[step]]
+key = "Tab"
+[[step]]
+expect = { query = "a11y", find = { focused = true }, path = "/name", contains = "Object:", note = "verify: the list takes one Tab stop; focus lands on its selected row" }
+[[step]]
+note = "Up and Down move the selection and the keyboard focus with it"
+key = "ArrowDown"
+[[step]]
+expect = { query = "a11y", find = { role = "ListItem", name_contains = "Stroke:" }, path = "/selected", equals = true }
+[[step]]
+expect = { query = "a11y", find = { focused = true }, path = "/name", contains = "Stroke:" }
+[[step]]
+key = "ArrowDown"
+[[step]]
+key = "ArrowDown"
+[[step]]
+expect = { query = "a11y", find = { focused = true }, path = "/name", contains = "Text:" }
+[[step]]
+key = "ArrowUp"
+[[step]]
+expect = { query = "a11y", find = { focused = true }, path = "/name", contains = "Fill:" }
+[[step]]
+note = "roles and names of the list and its rows"
+expect = { query = "a11y", find = { role = "List", name = "Effects levels" }, exists = true }
+[[step]]
+expect = { query = "a11y", find = { role = "ListItem", name = "Fill: Normal 100%" }, path = "/selected", equals = true }
+[[step]]
+note = "Enter opens the dialog at that level (Transparency: the level has no effects)"
+key = "Enter"
+[[step]]
+expect = { query = "ui.inspect", path = "/dialog/fields/level", equals = "fill" }
+[[step]]
+expect = { query = "ui.inspect", path = "/dialog/fields/page", equals = "transparency" }
+[[step]]
+key = "Escape"
+[[step]]
+expect = { query = "ui.inspect", path = "/dialog", exists = false }
+[[step]]
+note = "no trap: Tab goes on past the list to the shadow check box and the bottom buttons"
+key = "Tab"
+[[step]]
+expect = { query = "a11y", find = { focused = true }, path = "/name", equals = "Drop Shadow", note = "verify" }
+[[step]]
+screenshot = "the Effects panel with keyboard focus on the Drop Shadow check box"
+# item: live
+# steps: 1) Select an object, open Window › Effects and Tab into the level list; then open Edit › Color Settings, Edit › Assign Profiles, Object › Image Color Settings, a file with a missing profile (its alert) and Preferences › Dictionary. 2) In each, look at text (4.5:1), controls (3:1), the focus ring on the focused control, and states (icon plus word, never colour alone). 3) Switch Preferences › Color Theme to the other light/dark theme and look again.
+[[step]]
+person = "In light and dark themes: text reads at 4.5:1, controls at 3:1, every focused control shows a focus ring, and no state is shown by colour alone (Effects level list, the colour-management dialogs and alert, the Dictionary rows)."

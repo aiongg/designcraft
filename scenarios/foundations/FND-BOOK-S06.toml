@@ -1,0 +1,40 @@
+id = "FND-BOOK-S06"
+title = "Opening a member: double-click opens it, the row says Open and Open, unsaved; the Open action opens each selected document; one click only selects"
+features = ["LNG-011"]
+observed_by = ["ui", "document"]
+setup = "book-saved-panel"
+# PR #4635. verify: click_label count = 2 reaches the list's double-click (activation_clicks >= 2).
+
+[[step]]
+click_label = { role = "ListItem", name_contains = "bk-b:" }
+[[step]]
+expect = { query = "book.list", path = "/documents/1/open", equals = false, note = "a single click only selects" }
+[[step]]
+click_label = { role = "ListItem", name_contains = "bk-b:" }
+count = 2
+[[step]]
+expect = { query = "book.list", path = "/documents/1/open", equals = true }
+[[step]]
+expect = { query = "a11y", find = { role = "ListItem", name_contains = "bk-b:" }, path = "/name", contains = "Open" }
+[[step]]
+expect = { query = "book.list", path = "/documents/1/modified", equals = false }
+# Type without saving: Open, unsaved.
+[[step]]
+cmd = "frame.create"
+params = { rect = [72, 72, 300, 200], content = "text", text = "edit" }
+[[step]]
+expect = { query = "book.list", path = "/documents/1/modified", equals = true }
+[[step]]
+expect = { query = "a11y", find = { role = "ListItem", name_contains = "bk-b:" }, path = "/name", contains = "Open, unsaved" }
+[[step]]
+screenshot = "row b reads Open, unsaved"
+# Select two rows and use the Open action: each selected document opens, in order.
+[[step]]
+cmd = "book.select"
+params = { documents = [0, 2] }
+[[step]]
+click_label = { role = "Button", name = "Open" }
+[[step]]
+expect = { query = "book.list", path = "/documents/0/open", equals = true }
+[[step]]
+expect = { query = "book.list", path = "/documents/2/open", equals = true }

@@ -1,0 +1,7 @@
+# FND-MARK-S05 (spec step 7).
+id = "FND-MARK-S05"
+title = "Caption link is kept when the paragraph holding a table anchor moves"
+features = []
+observed_by = ["document"]
+not_scriptable = "needs an anchored image inside a table cell: anchored.insert takes a story id and a byte position (or a text selection that is not in a cell), so no command places an anchored object in a cell's own text; missing control method: anchored.insert with table, row and col. The caption link read-back is missing too (caption_id is in no query, see S04)."
+

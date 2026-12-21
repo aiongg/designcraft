@@ -1,0 +1,65 @@
+id = "FND-STRUCT-S01"
+title = "The Tags panel lists user tags first, then a Preset tags caption and the thirteen presets in order, none deletable"
+features = ["ACC-017", "ACC-021", "ACC-022", "ACC-023", "ACC-025", "ACC-026"]
+observed_by = ["ui", "document", "a11y", "person"]
+setup = "st-new"
+# PR #4645. The panel order is read from the order of the accessibility tree (the panel lists top to bottom); the swatches are a person's look.
+
+[[step]]
+expect = { query = "xml.tags", path = "/tags", length = 0 }
+[[step]]
+expect = { query = "xml.tags", path = "/presets", length = 13 }
+[[step]]
+expect = { query = "xml.tags", path = "/presets/0/name", equals = "Story" }
+[[step]]
+expect = { query = "xml.tags", path = "/presets/1/name", equals = "Figure" }
+[[step]]
+expect = { query = "xml.tags", path = "/presets/2/name", equals = "Artifact" }
+[[step]]
+expect = { query = "xml.tags", path = "/presets/3/name", equals = "Article" }
+[[step]]
+expect = { query = "xml.tags", path = "/presets/4/name", equals = "Cell" }
+[[step]]
+expect = { query = "xml.tags", path = "/presets/5/name", equals = "P" }
+[[step]]
+expect = { query = "xml.tags", path = "/presets/6/name", equals = "H" }
+[[step]]
+expect = { query = "xml.tags", path = "/presets/7/name", equals = "H1" }
+[[step]]
+expect = { query = "xml.tags", path = "/presets/12/name", equals = "H6" }
+[[step]]
+expect = { query = "xml.tags", path = "/presets/0/used", equals = false }
+[[step]]
+expect = { query = "xml.tags", path = "/presets/12/used", equals = false }
+# Each preset has its own colour.
+[[step]]
+expect = { query = "xml.tags", path = "/presets", exists = true, save = "story" }
+[[step]]
+expect = { query = "xml.tags", path = "/presets/1/color", not_equals = "$story/presets/0/color" }
+note = "verify: not_equals accepts an array and a $ reference as the value"
+# The panel rows: the caption, a row per preset, no Delete.
+[[step]]
+expect = { query = "a11y", find = { name = "Preset tags" }, exists = true }
+[[step]]
+expect = { query = "a11y", find = { name = "Tag the selection <Story>" }, exists = true }
+[[step]]
+expect = { query = "a11y", find = { name = "Tag the selection <H6>" }, exists = true }
+[[step]]
+expect = { query = "a11y", find = { name = "Delete <Story>" }, exists = false }
+[[step]]
+expect = { query = "a11y", find = { name = "Delete <H3>" }, exists = false }
+# Names match case-sensitively: a user tag "story" is not the Story preset.
+[[step]]
+cmd = "xml.newTag"
+params = { name = "story" }
+[[step]]
+expect = { query = "xml.tags", path = "/tags/0/name", equals = "story" }
+[[step]]
+expect = { query = "xml.tags", path = "/presets/0/used", equals = false }
+[[step]]
+expect = { query = "a11y", find = { name = "Delete <story>" }, exists = true }
+# Panel order: the user tag first, then the caption, then the presets in order. verify: the rows' names ("Tag the selection <name>") and that the tree lists them top to bottom.
+[[step]]
+expect = { query = "a11y", order = [{ name = "Tag the selection <story>" }, { name = "Preset tags" }, { name = "Tag the selection <Story>" }, { name = "Tag the selection <Figure>" }, { name = "Tag the selection <Artifact>" }, { name = "Tag the selection <Article>" }, { name = "Tag the selection <Cell>" }, { name = "Tag the selection <P>" }, { name = "Tag the selection <H>" }, { name = "Tag the selection <H1>" }, { name = "Tag the selection <H2>" }, { name = "Tag the selection <H3>" }, { name = "Tag the selection <H4>" }, { name = "Tag the selection <H5>" }, { name = "Tag the selection <H6>" }] }
+[[step]]
+person = "Same check as FND-STRUCT-S02: each preset row shows its own colour swatch."

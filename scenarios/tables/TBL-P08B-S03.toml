@@ -1,0 +1,38 @@
+id = "TBL-P08B-S03"
+title = "Clicking a cell that holds text with the loaded cursor puts the image in inline at its size, keeps the text, and the row grows"
+features = ["TBL-094", "TBL-095"]
+observed_by = ["document", "person"]
+setup = "p08b-loaded"
+
+[[step]]
+cmd = "table.setCell"
+params = { story = "$t/story", table = "$t/table", row = 1, col = 0, text = "Hello" }
+[[step]]
+snapshot = { name = "row_before", query = "table.goToRow", params = { story = "$t/story", table = "$t/table", row = 2 } }
+note = "verify: goToRow rows are 1-based and the runner can run it as a query (as TBL-P08A-S01); row 2 is the second row"
+[[step]]
+click_cell = { story = "$t/story", table = "$t/table", row = 1, col = 0 }
+[[step]]
+expect = { query = "anchored.list", params = { story = "$t/story" }, length = 1 }
+[[step]]
+expect = { query = "anchored.list", params = { story = "$t/story" }, path = "/0/table", equals = "$t/table" }
+[[step]]
+expect = { query = "anchored.list", params = { story = "$t/story" }, path = "/0/row", equals = 1 }
+[[step]]
+expect = { query = "anchored.list", params = { story = "$t/story" }, path = "/0/col", equals = 0 }
+# The text stays.
+[[step]]
+expect = { query = "table.get", params = { story = "$t/story", table = "$t/table" }, path = "/cells/2/text", contains = "Hello" }
+# The object is at its actual size (48 x 32), not fitted to the cell.
+[[step]]
+expect = { query = "anchored.list", params = { story = "$t/story" }, path = "/0/size/0", equals = 48 }
+note = "verify: `size` is [w, h] in points and the 48 x 32 px PNG places at 1 pt per pixel (place.load's natural size); if the image carries a resolution the size differs, then drop this and the next check."
+[[step]]
+expect = { query = "anchored.list", params = { story = "$t/story" }, path = "/0/size/1", equals = 32 }
+# The row grew to hold the object.
+[[step]]
+expect = { query = "table.goToRow", params = { story = "$t/story", table = "$t/table", row = 2 }, path = "/rowBounds/3", greater = "row_before" }
+[[step]]
+expect = { query = "document.inspect", path = "/tool", equals = "placeGun" }
+[[step]]
+screenshot = "the inline image next to 'Hello', row taller"

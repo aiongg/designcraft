@@ -1,0 +1,46 @@
+# FND-LIST-S10 (WSP-077, #1906). The pick order is L1, L2, L3; the last picked layer L3 is
+# active. The object on L1 stays selected. A new object selection ($b on L2) empties the layer list's
+# picks. The picks are a click on L1 and Cmd-clicks on L2 and L3 (click_label with mods clicks the row's
+# middle, clear of the eye toggle). Not scripted: 'a Cmd-click on an object row after layer rows starts a
+# selection with that row alone'.
+# Status: scriptable. verify: `contains` with a saved id works on a numeric array, and
+# document.inspect's selection.items is a list of item ids.
+id = "FND-LIST-S10"
+title = "Layer rows stay selected together without changing the object selection; a new object selection takes the list back"
+features = ["WSP-077"]
+observed_by = ["ui", "document"]
+setup = "list-layers"
+
+[[step]]
+click_label = { role = "TreeItem", name = "L1" }
+
+[[step]]
+click_label = { role = "TreeItem", name = "L2" }
+mods = ["cmd"]
+
+[[step]]
+click_label = { role = "TreeItem", name = "L3" }
+mods = ["cmd"]
+
+[[step]]
+expect = { query = "ui.inspect", path = "/listSelections/layers", length = 3 }
+
+[[step]]
+expect = { query = "ui.inspect", path = "/listSelections/layers", contains = "$l2/id" }
+
+[[step]]
+expect = { query = "document.inspect", path = "/selection/items", equals = ["$a/id"] }
+
+[[step]]
+expect = { query = "document.inspect", path = "/activeLayer", equals = "$l3/id" }
+
+[[step]]
+cmd = "selection.set"
+params = { ids = ["$b/id"] }
+
+[[step]]
+expect = { query = "ui.inspect", path = "/listSelections/layers", equals = [] }
+
+[[step]]
+expect = { query = "a11y", find = { role = "TreeItem", name = "L2" }, path = "/name", equals = "L2" }
+

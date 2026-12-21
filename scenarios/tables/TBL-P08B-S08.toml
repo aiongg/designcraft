@@ -1,0 +1,39 @@
+id = "TBL-P08B-S08"
+title = "Convert Table to Text keeps the inline frame in the story text"
+features = ["TBL-095", "TBL-096"]
+observed_by = ["document"]
+setup = "p08b-table"
+
+[[step]]
+cmd = "table.setCell"
+params = { story = "$t/story", table = "$t/table", row = 0, col = 0, text = "A1" }
+[[step]]
+cmd = "frame.create"
+params = { rect = [400, 100, 460, 220] }
+save = "rect"
+[[step]]
+cmd = "selection.set"
+params = { ids = ["$rect/id"] }
+[[step]]
+cmd = "edit.copy"
+[[step]]
+caret = { story = "$t/story", table = "$t/table", row = 0, col = 1, at = "end" }
+[[step]]
+cmd = "edit.paste"
+[[step]]
+expect = { query = "anchored.list", params = { story = "$t/story" }, path = "/0/table", exists = true }
+[[step]]
+cmd = "table.select"
+params = { story = "$t/story", table = "$t/table", rows = [0, 1], cols = [0, 1] }
+[[step]]
+menu = "Table › Convert Table to Text"
+note = "the menu opens the separators dialog (dialogs.rs convertTableToText); OK runs table.convertToText with its defaults"
+[[step]]
+dialog_confirm = true
+[[step]]
+expect = { query = "anchored.list", params = { story = "$t/story" }, length = 1 }
+[[step]]
+expect = { query = "anchored.list", params = { story = "$t/story" }, path = "/0/table", exists = false }
+note = "the object is in the story's own text now, with no cell"
+[[step]]
+expect = { query = "story.get", params = { story = "$t/story" }, path = "/text", contains = "A1" }

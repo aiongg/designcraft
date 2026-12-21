@@ -1,0 +1,21 @@
+# needs: #4680 (user dictionaries, install and remove; not in the rollup: the commands don't exist at 9df77edf3). Not scripted: a user-dictionaries.json that isn't valid JSON (needs an app restart), a file over the word or byte caps (the limits are in #4680 and not in the checkout; once known, `fs = "write"` can write a generated text file if it stays under about 2 MB of TOML).
+id = "FND-DICT-S14"
+title = "Corrupt, unsupported and oversized files: the binary file is refused with the export-as-text message"
+features = ["LAN-027"]
+observed_by = ["ui", "document"]
+setup = "dc-p2"
+
+[[step]]
+cmd = "file.exportPng"
+params = { path = "$out/dicts/binary.txt", ppi = 72 }
+note = "a binary file (the app's own PNG) named like a dictionary"
+
+[[step]]
+cmd = "dictionary.add"
+params = { language = "en-us", path = "$out/dicts/binary.txt" }
+expect_error = "isn't a text file"
+
+[[step]]
+expect = { query = "dictionary.list", params = { language = "en-us" }, path = "/dictionaries", not_contains = { name = "binary" } }
+note = "the spec's text is 'This dictionary format can't be read. Export its words as a text file and add that file.' for the reference application's binary dictionary (a signature check); a PNG is refused as 'not a text file' (verify the exact text)"
+
