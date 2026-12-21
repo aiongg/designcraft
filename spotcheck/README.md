@@ -1,16 +1,19 @@
-# Hand-test files for DesignCraft build 791e16d55
+# Hand-test files for DesignCraft build 2e3234f83
 
-Build: aiongg `handtest-all` 791e16d55 (one build with Tables and Foundations).
+Build: aiongg `handtest-all` 2e3234f83 (one build with Tables and Foundations).
 
-Open `spot-checks.html` first, in a browser. It lists 64 items. The first step of every item
-starts with one line: `Open: handtest-all.designcraft, page N`, `Open: spot-files/<file>`,
+Open `spot-checks.html` first, in a browser. It lists 76 items. Items 1 to 12 (Recheck) are the
+changes of this build since 791e16d55; items 13 to 76 are the rest of the sheet. The first step of
+every item starts with one line: `Open: handtest-all.designcraft, page N`, `Open: spot-files/<file>`,
 `Open: nothing, the screenshot is the check`, or `New document`.
 
 ## Files
 - `spot-checks.html`: the sheet. Screenshots are embedded; links point at the files below.
-- `handtest-all.designcraft`: one 16-page test document. Pages 1-11 are Tables (1-7 spot checks,
+- `handtest-all.designcraft`: one 20-page test document. Pages 1-11 are Tables (1-7 spot checks,
   8-10 anchored and placed frames, 11 Table panel and Control bar); pages 12-16 are Foundations
-  (12 colour proof, 13 effects, 14 inks, 15 structure tags, 16 styles). Each page's top frame says what to do.
+  (12 colour proof, 13 effects, 14 inks, 15 structure tags, 16 styles); pages 17-20 are for the
+  Recheck items (17 table wider than its frame, 18 capped row and turned page number, 19 table with its
+  own fills and edge, 20 table style applied). Each page's top frame says what to do.
 - `handtest-all.pdf`: PDF export of that document (page 3: overprint stroke check).
 - `spot-files/`: files that must be opened on their own.
   - `inter-s05.pdf`, `inter-s06-before.pdf`, `inter-s10.pdf`, `inter-s10-x4.pdf`, `inter-s13.pdf`,
