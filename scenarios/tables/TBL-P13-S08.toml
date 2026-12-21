@@ -53,6 +53,18 @@ note = "the text turned a quarter: it runs down the cell, so the row grows talle
 [[step]]
 screenshot = "Text turned 90 degrees in four cells; the text runs downward"
 [[step]]
+request = { method = "ui.set", params = { panel = "table" } }
+note = "the Table panel opens beside the bar"
+[[step]]
+expect = { query = "a11y", path = "", order = [{ name = "Align Center", checked = true }, { name = "Align Center", checked = true }] }
+note = "the bar's button and the panel's button are both pressed"
+[[step]]
+expect = { query = "a11y", path = "", order = [{ name = "Rotate Text 90°", checked = true }, { name = "Rotate Text 90°", checked = true }] }
+[[step]]
+screenshot = "The bar and the Table panel side by side: Align Center and Rotate Text 90 pressed in both"
+[[step]]
+request = { method = "ui.set", params = { closePanel = "table" } }
+[[step]]
 cmd = "edit.undo"
 [[step]]
 cmd = "edit.undo"

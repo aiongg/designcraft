@@ -31,6 +31,11 @@ note = "the Table Options button sits in the panel's More section, closed until 
 [[step]]
 expect = { query = "a11y", find = { role = "Button", name_contains = "Table Options" }, exists = true }
 [[step]]
+expect = { query = "a11y", find = { name_contains = "Table Style" }, exists = false }
+note = "the table and cell style dropdowns moved to the Table Styles and Cell Styles panels"
+[[step]]
+expect = { query = "a11y", find = { name_contains = "Cell Style" }, exists = false }
+[[step]]
 screenshot = "Table panel"
 [[step]]
 click_label = { role = "Button", name_contains = "Table Options" }

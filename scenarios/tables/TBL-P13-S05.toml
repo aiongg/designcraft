@@ -27,10 +27,14 @@ expect = { query = "table.get", params = { story = "$t/story", table = "$t/table
 expect = { query = "table.get", params = { story = "$t/story", table = "$t/table" }, path = "/cells", contains = { row = 2, col = 3, text = "end" } }
 note = "the added rows come after the last row; the old last row keeps its text"
 [[step]]
+screenshot = "Rows 5 typed in the bar: the table has five rows"
+[[step]]
 cmd = "edit.undo"
 [[step]]
 expect = { query = "table.get", params = { story = "$t/story", table = "$t/table", cells = false }, path = "/rows", length = 3 }
 note = "one Undo removes both rows"
+[[step]]
+screenshot = "After one Undo: Rows is back to 3"
 [[step]]
 expect = { query = "document.history", path = "/undo", same = "history0" }
 # Rows 2: the last row goes with its text.

@@ -60,6 +60,8 @@ expect = { query = "table.getCellOptions", params = { story = "$t/story", table 
 [[step]]
 expect = { query = "a11y", find = { role = "ComboBox", name = "Fill" }, path = "/value", contains = "None" }
 [[step]]
+screenshot = "[None] picked: the four cells have no fill"
+[[step]]
 cmd = "edit.undo"
 [[step]]
 cmd = "table.select"

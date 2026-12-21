@@ -54,6 +54,8 @@ note = "the top edges of both cells"
 expect = { query = "table.getCellStroke", params = { story = "$t/story", table = "$t/table", rows = [0, 0], cols = [0, 0], edges = ["bottom"] }, path = "/weight", equals = 1 }
 note = "the bottom edge is unchanged"
 [[step]]
+screenshot = "Top edge only chosen, Weight 3: the top line is heavier, the others unchanged"
+[[step]]
 click_label = { role = "ComboBox", name = "Stroke" }
 [[step]]
 click_label = "[Black]"
