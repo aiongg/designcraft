@@ -271,17 +271,16 @@ fn recent_nodes(app: &DesignApp, ctx: &egui::Context) -> Vec<Node> {
             Item::Cmd { label, id, params, .. } => {
                 let path = params["index"].as_u64().and_then(|i| app.session.prefs.recent_files.get(i as usize)).cloned().unwrap_or_default();
                 let missing = !crate::chrome::recent_file_stat(ctx, &path).exists;
-                missing_recent(craft_menu::Item::new(command_ref(&id, &params), label).tooltip(path), missing).into()
+                missing_recent(craft_menu::Item::new(command_ref(&id, &params), label).tooltip(path), missing, &app.ui.language).into()
             }
             Item::Sep | Item::Sub(..) => Node::Separator,
         })
         .collect()
 }
 
-/// A recent file's item, marked "Not found" when the file is gone. `craft_menu::Item` has no detail line at the pinned
-/// craft-libs revision, so the item is returned as it is; choosing it still says the file is not found.
-fn missing_recent(item: craft_menu::Item, _missing: bool) -> craft_menu::Item {
-    item
+/// A recent file's item, with "Not found" in `lang` under its name when the file is gone. Choosing it still says so.
+fn missing_recent(item: craft_menu::Item, missing: bool, lang: &str) -> craft_menu::Item {
+    if missing { item.detail(crate::i18n::tr(lang, "Not found")) } else { item }
 }
 
 /// The Show All Menu Items row that ends a menu (or a canvas context menu) with rows Edit › Menus hid.
