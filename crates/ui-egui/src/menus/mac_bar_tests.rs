@@ -136,18 +136,29 @@ fn quit_key_passes_a_dialog_only_when_the_dialog_alone_has_the_keys() {
     assert!(!take_quit_press(&app, &mut events));
 }
 
-/// The Mac menu shows every row enabled, whatever the app's state: AppKit drops the key equivalent of a disabled item,
-/// and the native menu keeps a greyed state until its next opening. A toggle's check mark still follows the app.
+/// The Mac menu shows the app's state as a menu opens: a command that can't run is greyed, a toggle's check mark follows
+/// the app, and Presentation greys Undo but not Zoom In.
 #[test]
-fn the_mac_menu_keeps_rows_enabled_and_checks_follow_the_app() {
+fn the_mac_menu_shows_the_app_state() {
     let mut app = mac_app();
     assert!(!super::super::menu_enabled(&app, "object.group"), "nothing selected: Group cannot run");
     app.ui.rulers = true;
     apply_native_state(&mut app);
     let bar = laid_out(&app).bar;
-    assert!(item(&bar, "object.group").is_some_and(|it| it.enabled), "Group stays enabled");
+    assert!(item(&bar, "object.group").is_some_and(|it| !it.enabled), "Group is greyed");
     assert_eq!(item(&bar, "view.rulers").map(|it| it.kind.clone()), Some(ItemKind::Check(true)));
     app.ui.rulers = false;
     apply_native_state(&mut app);
     assert_eq!(item(&laid_out(&app).bar, "view.rulers").map(|it| it.kind.clone()), Some(ItemKind::Check(false)));
+
+    app.run("file.new", serde_json::json!({})).unwrap();
+    app.run("frame.create", serde_json::json!({"rect": [0, 0, 100, 100]})).unwrap();
+    apply_native_state(&mut app);
+    let enabled = |app: &DesignApp, id: &str| item(&laid_out(app).bar, id).map(|it| it.enabled);
+    assert_eq!(enabled(&app, "edit.undo"), Some(true), "something to undo");
+    assert_eq!(enabled(&app, "view.zoomIn"), Some(true));
+    app.ui.screen_mode = crate::ScreenMode::Presentation;
+    apply_native_state(&mut app);
+    assert_eq!(enabled(&app, "edit.undo"), Some(false), "Presentation runs no Undo");
+    assert_eq!(enabled(&app, "view.zoomIn"), Some(true), "Presentation zooms");
 }
