@@ -1,0 +1,71 @@
+id = "TBL-P13-S09"
+title = "The four insets edit one side while the link is off and all four while it is on; a differing side reads blank"
+features = ["TBL-147"]
+observed_by = ["document", "ui"]
+setup = "p13-table"
+
+
+[[step]]
+cmd = "table.setCell"
+params = { story = "$t/story", table = "$t/table", row = 0, col = 0, insets = [4, 4, 4, 4] }
+[[step]]
+cmd = "table.setCell"
+params = { story = "$t/story", table = "$t/table", row = 0, col = 1, insets = [4, 4, 8, 4] }
+note = "top, left, bottom, right"
+[[step]]
+cmd = "table.select"
+params = { story = "$t/story", table = "$t/table", rows = [0, 0], cols = [0, 1] }
+[[step]]
+expect = { query = "a11y", find = { name = "Top Inset" }, path = "/value", contains = "4" }
+[[step]]
+expect = { query = "a11y", find = { name = "Left Inset" }, path = "/value", contains = "4" }
+[[step]]
+expect = { query = "a11y", find = { name = "Bottom Inset" }, path = "/value", equals = "" }
+note = "the bottoms differ: blank"
+[[step]]
+expect = { query = "a11y", find = { name = "Right Inset" }, path = "/value", contains = "4" }
+[[step]]
+screenshot = "Two cells selected with different bottom insets: Bottom Inset blank"
+[[step]]
+click_label = { name = "Top Inset" }
+[[step]]
+key = "Cmd+A"
+[[step]]
+text = "6"
+[[step]]
+key = "Enter"
+[[step]]
+expect = { query = "table.getCellOptions", params = { story = "$t/story", table = "$t/table", rows = [0, 0], cols = [0, 0] }, path = "/insets", equals = [6, 4, 4, 4] }
+note = "only the top side changed"
+[[step]]
+expect = { query = "table.getCellOptions", params = { story = "$t/story", table = "$t/table", rows = [0, 0], cols = [1, 1] }, path = "/insets", equals = [6, 4, 8, 4] }
+note = "the other cell keeps its bottom of 8"
+[[step]]
+snapshot = { name = "history", query = "document.history" }
+[[step]]
+click_label = { name = "Make all settings the same" }
+[[step]]
+expect = { query = "document.history", path = "/undo", same = "history" }
+note = "turning the link on commits nothing"
+[[step]]
+click_label = { name = "Left Inset" }
+[[step]]
+key = "Cmd+A"
+[[step]]
+text = "10"
+[[step]]
+key = "Enter"
+[[step]]
+expect = { query = "table.getCellOptions", params = { story = "$t/story", table = "$t/table", rows = [0, 0], cols = [0, 0] }, path = "/insets", equals = [10, 10, 10, 10] }
+[[step]]
+expect = { query = "table.getCellOptions", params = { story = "$t/story", table = "$t/table", rows = [0, 0], cols = [1, 1] }, path = "/insets", equals = [10, 10, 10, 10] }
+note = "linked: all four sides of both cells"
+[[step]]
+expect = { query = "a11y", find = { name = "Bottom Inset" }, path = "/value", contains = "10" }
+[[step]]
+cmd = "edit.undo"
+[[step]]
+expect = { query = "table.getCellOptions", params = { story = "$t/story", table = "$t/table", rows = [0, 0], cols = [0, 0] }, path = "/insets", equals = [6, 4, 4, 4] }
+[[step]]
+expect = { query = "table.getCellOptions", params = { story = "$t/story", table = "$t/table", rows = [0, 0], cols = [1, 1] }, path = "/insets", equals = [6, 4, 8, 4] }
+note = "one Undo restores the earlier insets"

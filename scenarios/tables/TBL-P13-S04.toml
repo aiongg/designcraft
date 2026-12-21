@@ -1,0 +1,47 @@
+id = "TBL-P13-S04"
+title = "A nested table shows its own counts; a row added through the bar changes only the inner table"
+features = ["TBL-147"]
+observed_by = ["ui", "document"]
+setup = "p13-nested"
+
+[[step]]
+cmd = "table.select"
+params = { story = "$i/story", table = "$i/table", row = 1, col = 1 }
+[[step]]
+expect = { query = "ui.inspect", path = "/controlBar/mode", equals = "table" }
+[[step]]
+expect = { query = "a11y", find = { name = "Rows" }, path = "/value", contains = "3" }
+[[step]]
+expect = { query = "a11y", find = { name = "Columns" }, path = "/value", contains = "3" }
+[[step]]
+screenshot = "A cell of the inner 3 x 3 table: Rows 3, Columns 3"
+[[step]]
+cmd = "table.select"
+params = { story = "$o/story", table = "$o/table", row = 1, col = 1 }
+[[step]]
+expect = { query = "a11y", find = { name = "Rows" }, path = "/value", contains = "2" }
+[[step]]
+expect = { query = "a11y", find = { name = "Columns" }, path = "/value", contains = "2" }
+[[step]]
+screenshot = "A cell of the outer 2 x 2 table: Rows 2, Columns 2"
+[[step]]
+cmd = "table.select"
+params = { story = "$i/story", table = "$i/table", row = 2, col = 2 }
+[[step]]
+expect = { query = "a11y", find = { name = "Rows" }, path = "/value", contains = "3" }
+[[step]]
+expect = { query = "a11y", find = { name = "Columns" }, path = "/value", contains = "3" }
+# A row added through the bar while the inner table is the context.
+[[step]]
+click_label = { name = "Rows" }
+[[step]]
+key = "Cmd+A"
+[[step]]
+text = "4"
+[[step]]
+key = "Enter"
+[[step]]
+expect = { query = "table.get", params = { story = "$i/story", table = "$i/table", cells = false }, path = "/rows", length = 4 }
+[[step]]
+expect = { query = "table.get", params = { story = "$o/story", table = "$o/table", cells = false }, path = "/rows", length = 2 }
+note = "the outer table keeps its two rows"
