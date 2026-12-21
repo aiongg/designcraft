@@ -1,0 +1,64 @@
+id = "TBL-P13-S14"
+title = "Cmd+6 enters the bar and Tab walks every control in order, with the bar at the top and at the bottom; the Fill chip opens; the kebab menu lists the table entries"
+features = ["TBL-147"]
+observed_by = ["ui", "a11y", "person"]
+setup = "p13-table"
+differs_live = "the narrow window (760 pt) needs a resizable window; the runner's window is 1440 pt wide"
+
+
+[[step]]
+cmd = "table.select"
+params = { story = "$t/story", table = "$t/table", rows = [1, 1], cols = [1, 1] }
+[[step]]
+key = "Cmd+6"
+[[step]]
+expect = { query = "a11y", find = { name = "Character Formatting Controls" }, path = "/focused", equals = true }
+note = "bar at the top: Cmd+6 focuses the first control of the bar"
+[[step]]
+expect = { query = "tab_walk", params = { max = 60 }, order = [{ name = "Paragraph Formatting Controls" }, { name = "Table Formatting Controls" }, { name = "Rows" }, { name = "Columns" }, { name = "Row Height Rule" }, { name = "Row Height" }, { name = "Column Width" }, { name = "Align Top" }, { name = "Align Center" }, { name = "Align Bottom" }, { name = "Justify Vertically" }, { name = "Rotate Text 0°" }, { name = "Rotate Text 90°" }, { name = "Rotate Text 180°" }, { name = "Rotate Text 270°" }, { name = "Top Inset" }, { name = "Bottom Inset" }, { name = "Left Inset" }, { name = "Right Inset" }, { name = "Make all settings the same" }, { name = "Weight" }, { name = "Type" }, { name = "Stroke" }, { name = "Fill" }] }
+note = "bar at the top: each Tab moves to the next control of the focus order (Behaviour 24)"
+[[step]]
+expect = { query = "a11y", find = { role = "ComboBox", name = "Fill" }, path = "/bounds", inside = [0, 0, 1440, 900], corners = true }
+note = "the Fill chip, the last group, is in the window"
+[[step]]
+focus_label = { role = "ComboBox", name = "Fill" }
+[[step]]
+key = "Enter"
+[[step]]
+expect = { query = "a11y", find = { name = "[Black]" }, exists = true }
+note = "the Fill chip's list opens from the keyboard"
+[[step]]
+key = "Escape"
+[[step]]
+click_label = { name = "Control Panel Menu" }
+[[step]]
+expect = { query = "a11y", find = { role = "MenuItemRadio", name = "Table Formatting Controls" }, exists = true }
+[[step]]
+expect = { query = "a11y", find = { role = "MenuItemRadio", name = "Character Formatting Controls" }, exists = true }
+[[step]]
+expect = { query = "a11y", find = { role = "MenuItemRadio", name = "Paragraph Formatting Controls" }, exists = true }
+[[step]]
+expect = { query = "a11y", find = { role = "MenuItem", name = "Table Options…" }, exists = true }
+[[step]]
+expect = { query = "a11y", find = { role = "MenuItem", name = "Cell Options…" }, exists = true }
+[[step]]
+expect = { query = "a11y", find = { name = "Bullets and Numbering…" }, exists = false }
+note = "no text-only entry in table mode"
+[[step]]
+screenshot = "The Control Panel Menu in table mode"
+[[step]]
+key = "Escape"
+[[step]]
+request = { method = "ui.set", params = { controlBarDock = "bottom" } }
+[[step]]
+screenshot = "The bar docked at the bottom, in table mode"
+[[step]]
+key = "Cmd+6"
+[[step]]
+expect = { query = "a11y", find = { name = "Character Formatting Controls" }, path = "/focused", equals = true }
+note = "bar at the bottom: Cmd+6 focuses the first control of the bar"
+[[step]]
+expect = { query = "tab_walk", params = { max = 60 }, order = [{ name = "Paragraph Formatting Controls" }, { name = "Table Formatting Controls" }, { name = "Rows" }, { name = "Columns" }, { name = "Row Height Rule" }, { name = "Row Height" }, { name = "Column Width" }, { name = "Align Top" }, { name = "Align Center" }, { name = "Align Bottom" }, { name = "Justify Vertically" }, { name = "Rotate Text 0°" }, { name = "Rotate Text 90°" }, { name = "Rotate Text 180°" }, { name = "Rotate Text 270°" }, { name = "Top Inset" }, { name = "Bottom Inset" }, { name = "Left Inset" }, { name = "Right Inset" }, { name = "Make all settings the same" }, { name = "Weight" }, { name = "Type" }, { name = "Stroke" }, { name = "Fill" }] }
+note = "bar at the bottom: each Tab moves to the next control of the focus order (Behaviour 24)"
+[[step]]
+person = "Narrow window: make the window 760 pt wide with the bar docked at the top, then at the bottom. The groups keep their widths and the bar scrolls sideways; each Tab scrolls the focused control into view; the kebab menu stays at the right edge. The scenario runner's window is fixed at 1440 pt, so this is for a person."

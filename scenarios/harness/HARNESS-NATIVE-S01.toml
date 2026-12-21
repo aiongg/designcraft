@@ -1,0 +1,55 @@
+# Harness self-check: native dialogs wait for a `native_answer` step and never block the runner.
+# Save As asks for a file in the Save panel; a name typed without the extension names a file that
+# exists, so the app asks "Replace File?" in a message box. No leaves the file alone, Yes writes it.
+id = "HARNESS-NATIVE-S01"
+title = "The Save panel and the Replace File? message box are seen and answered by steps"
+observed_by = ["document"]
+
+[[step]]
+expect = { query = "native_dialogs", length = 0 }
+[[step]]
+native_answer = "OK"
+expect_error = "no native dialog is waiting"
+[[step]]
+fs = "mkdir"
+params = { path = "$out/native" }
+[[step]]
+cmd = "file.new"
+[[step]]
+request = { method = "app.save", params = { path = "$out/native/a.designcraft" } }
+[[step]]
+snapshot = { name = "saved", query = "file", params = { path = "$out/native/a.designcraft" } }
+[[step]]
+cmd = "frame.create"
+params = { rect = [72, 72, 300, 200] }
+
+[[step]]
+menu = "File › Save As"
+[[step]]
+expect = { query = "native_dialogs", length = 1 }
+[[step]]
+expect = { query = "native_dialogs", path = "/0/kind", equals = "save" }
+[[step]]
+native_answer = { path = "$out/native/a" }
+[[step]]
+expect = { query = "native_dialogs", path = "/0", contains = { kind = "message", title = "Replace File?", buttons = ["Yes", "No"] } }
+[[step]]
+native_answer = "Maybe"
+expect_error = "no button \"Maybe\""
+[[step]]
+native_answer = "No"
+[[step]]
+expect = { query = "native_dialogs", length = 0 }
+[[step]]
+expect = { query = "file", params = { path = "$out/native/a.designcraft" }, path = "/sha256", same = "saved" }
+
+[[step]]
+menu = "File › Save As"
+[[step]]
+native_answer = { path = "$out/native/a" }
+[[step]]
+native_answer = "yes"
+[[step]]
+expect = { query = "native_dialogs", length = 0 }
+[[step]]
+expect = { query = "file", params = { path = "$out/native/a.designcraft" }, path = "/sha256", changed = "saved" }

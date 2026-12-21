@@ -1,0 +1,57 @@
+id = "TBL-P13-S02"
+title = "A dragged range, a column, the whole table and Esc in a cell show table mode; the Selection tool selects the frame and shows object mode"
+features = ["TBL-147"]
+observed_by = ["ui", "a11y"]
+setup = "p13-table"
+
+[[step]]
+tool = "type"
+[[step]]
+caret = { story = "$t/story", table = "$t/table", row = 1, col = 0, at = "end" }
+note = "table.layout, which the drag reads, needs the caret in the table"
+[[step]]
+drag_cell = { from = { row = 1, col = 0, fx = 0.3, fy = 0.5 }, to = { row = 1, col = 2, fx = 0.7, fy = 0.5 } }
+[[step]]
+expect = { query = "selection", path = "/cells/range", equals = { r0 = 1, c0 = 0, r1 = 1, c1 = 2 } }
+note = "the drag selected three cells of row 1"
+[[step]]
+expect = { query = "ui.inspect", path = "/controlBar/mode", equals = "table" }
+[[step]]
+expect = { query = "a11y", find = { name = "Rows" }, path = "/value", contains = "3" }
+[[step]]
+expect = { query = "a11y", find = { name = "Columns" }, path = "/value", contains = "4" }
+[[step]]
+screenshot = "Three cells of one row dragged: table mode"
+[[step]]
+cmd = "table.select"
+params = { story = "$t/story", table = "$t/table", what = "column", col = 2 }
+[[step]]
+expect = { query = "ui.inspect", path = "/controlBar/mode", equals = "table" }
+[[step]]
+expect = { query = "a11y", find = { name = "Rows" }, path = "/value", contains = "3" }
+[[step]]
+cmd = "table.select"
+params = { story = "$t/story", table = "$t/table", what = "table" }
+[[step]]
+expect = { query = "ui.inspect", path = "/controlBar/mode", equals = "table" }
+[[step]]
+expect = { query = "a11y", find = { name = "Columns" }, path = "/value", contains = "4" }
+# Esc in a cell turns the caret into a cell selection.
+[[step]]
+caret = { story = "$t/story", table = "$t/table", row = 2, col = 1, at = "end" }
+[[step]]
+expect = { query = "ui.inspect", path = "/controlBar/mode", equals = "text" }
+[[step]]
+key = "Escape"
+[[step]]
+expect = { query = "selection", path = "/cells/range", equals = { r0 = 2, c0 = 1, r1 = 2, c1 = 1 } }
+[[step]]
+expect = { query = "ui.inspect", path = "/controlBar/mode", equals = "table" }
+note = "Esc: text mode goes to table mode"
+[[step]]
+tool = "selection"
+[[step]]
+expect = { query = "ui.inspect", path = "/controlBar/mode", equals = "object" }
+note = "choosing the Selection tool with cells selected selects the table's frame (engine tool behaviour, as the target app does), so the bar shows object mode (DS-31 ruling, 20 Dec)"
+[[step]]
+screenshot = "Selection tool active"

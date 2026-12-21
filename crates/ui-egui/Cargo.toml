@@ -68,6 +68,9 @@ egui-wgpu = { version = "0.37", default-features = false }
 pollster = "1.0"
 designcraft-fonts = { workspace = true, features = ["testing"] }
 designcraft-engine = { workspace = true, features = ["testing"] }
+# Scenario files of the area test harness (`examples/scenario`), and the digests its `file` reader gives.
+toml = "1"
+sha2 = "0.10"
 
 [build-dependencies]
 serde_json = { workspace = true }

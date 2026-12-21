@@ -1,0 +1,80 @@
+id = "TBL-P13-S06"
+title = "Row height rule and value apply to every row of the range; a mixed value reads blank; the shown value again runs nothing"
+features = ["TBL-147"]
+observed_by = ["document", "ui"]
+setup = "p13-table"
+
+
+[[step]]
+cmd = "table.setRowHeight"
+params = { story = "$t/story", table = "$t/table", rows = [0, 0], height = 20, mode = "atLeast" }
+[[step]]
+cmd = "table.setRowHeight"
+params = { story = "$t/story", table = "$t/table", rows = [1, 2], height = 40, mode = "atLeast" }
+[[step]]
+cmd = "table.select"
+params = { story = "$t/story", table = "$t/table", rows = [0, 1], cols = [0, 3] }
+[[step]]
+expect = { query = "a11y", find = { name = "Row Height" }, path = "/value", equals = "" }
+note = "rows 0 and 1 differ (20 pt, 40 pt): the field is blank"
+[[step]]
+expect = { query = "a11y", find = { name = "Row Height Rule" }, path = "/value", contains = "At Least" }
+[[step]]
+screenshot = "Rows 0 and 1 selected: Row Height blank, rule At Least"
+[[step]]
+click_label = { name = "Row Height" }
+[[step]]
+key = "Cmd+A"
+[[step]]
+text = "30"
+[[step]]
+key = "Enter"
+[[step]]
+expect = { query = "table.get", params = { story = "$t/story", table = "$t/table", cells = false }, path = "/rows/0/height", equals = 30 }
+[[step]]
+expect = { query = "table.get", params = { story = "$t/story", table = "$t/table", cells = false }, path = "/rows/1/height", equals = 30 }
+[[step]]
+expect = { query = "table.get", params = { story = "$t/story", table = "$t/table", cells = false }, path = "/rows/2/height", equals = 40 }
+note = "row 2 was outside the range"
+[[step]]
+screenshot = "30 typed over mixed heights: Row Height 30, rows 0 and 1 both 30"
+[[step]]
+click_label = { role = "ComboBox", name = "Row Height Rule" }
+[[step]]
+click_label = "Exactly"
+[[step]]
+expect = { query = "table.get", params = { story = "$t/story", table = "$t/table", cells = false }, path = "/rows/0/mode", equals = "exactly" }
+note = "verify: the row's mode field in table.get"
+[[step]]
+expect = { query = "table.get", params = { story = "$t/story", table = "$t/table", cells = false }, path = "/rows/1/mode", equals = "exactly" }
+[[step]]
+expect = { query = "table.get", params = { story = "$t/story", table = "$t/table", cells = false }, path = "/rows/2/mode", equals = "atLeast" }
+[[step]]
+cmd = "edit.undo"
+[[step]]
+cmd = "edit.undo"
+[[step]]
+expect = { query = "table.get", params = { story = "$t/story", table = "$t/table", cells = false }, path = "/rows/0/height", equals = 20 }
+note = "each Undo reverted one step: the rule, then the height"
+[[step]]
+expect = { query = "table.get", params = { story = "$t/story", table = "$t/table", cells = false }, path = "/rows/0/mode", equals = "atLeast" }
+[[step]]
+cmd = "table.select"
+params = { story = "$t/story", table = "$t/table", rows = [2, 2], cols = [0, 3] }
+[[step]]
+expect = { query = "a11y", find = { name = "Row Height" }, path = "/value", contains = "40" }
+[[step]]
+expect = { query = "a11y", find = { name = "Row Height Rule" }, path = "/value", contains = "At Least" }
+[[step]]
+snapshot = { name = "history", query = "document.history" }
+[[step]]
+click_label = { name = "Row Height" }
+[[step]]
+key = "Cmd+A"
+[[step]]
+text = "40"
+[[step]]
+key = "Enter"
+[[step]]
+expect = { query = "document.history", path = "/undo", same = "history" }
+note = "typing the shown value again runs no command"

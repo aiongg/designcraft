@@ -1,0 +1,22 @@
+# Harness self-check: a scenario's automation roots confine its file commands; outside them the
+# app refuses, as designcraft-cli mcp's roots do.
+id = "HARNESS-ROOTS-S01"
+title = "Per-scenario automation roots: a save inside the write root works, outside it is refused"
+observed_by = ["document"]
+roots = { read = ["$out/roots-in"], write = ["$out/roots-out"] }
+
+[[step]]
+cmd = "file.new"
+[[step]]
+cmd = "file.saveAs"
+params = { path = "$out/roots-out/inside.designcraft" }
+[[step]]
+expect = { query = "file", params = { path = "$out/roots-out/inside.designcraft" }, path = "/size", greater = 0 }
+[[step]]
+cmd = "file.saveAs"
+params = { path = "$out/roots-in/not-writable.designcraft" }
+expect_error = "automation path rejected"
+[[step]]
+cmd = "file.open"
+params = { path = "$out/roots-out/inside.designcraft" }
+expect_error = "read"

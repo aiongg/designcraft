@@ -1,0 +1,41 @@
+# Harness self-check: rect relations (inside, overlaps, outside) and list order (order, in_a_row).
+id = "HARNESS-REL-S01"
+title = "Rect relations between table cells and their frame; row-major cell order"
+observed_by = ["document"]
+
+[[step]]
+cmd = "file.new"
+[[step]]
+cmd = "frame.create"
+params = { rect = [72, 72, 432, 400], content = "text" }
+save = "frame"
+[[step]]
+tool = "type"
+[[step]]
+cmd = "text.select"
+params = { story = "$frame/story", anchor = 0, focus = 0 }
+[[step]]
+cmd = "table.insert"
+params = { rows = 2, cols = 2, headerRows = 0 }
+save = "t"
+[[step]]
+snapshot = { name = "c00", query = "cell_rect", params = { story = "$t/story", table = "$t/table", row = 0, col = 0 } }
+[[step]]
+expect = { query = "cell_rect", params = { story = "$t/story", table = "$t/table", row = 0, col = 0 }, inside = [72, 72, 360, 328] }
+[[step]]
+expect = { query = "cell_rect", params = { story = "$t/story", table = "$t/table", row = 0, col = 0 }, inside = { x0 = 72, y0 = 72, x1 = 432, y1 = 400 } }
+[[step]]
+expect = { query = "cell_rect", params = { story = "$t/story", table = "$t/table", row = 0, col = 1 }, outside = "c00" }
+[[step]]
+expect = { query = "cell_rect", params = { story = "$t/story", table = "$t/table", row = 1, col = 1 }, outside = "c00" }
+[[step]]
+expect = { query = "cell_rect", params = { story = "$t/story", table = "$t/table", row = 0, col = 0 }, overlaps = "c00" }
+[[step]]
+expect = { query = "cell_rect", params = { story = "$t/story", table = "$t/table", row = 0, col = 1 }, overlaps = [72, 72, 360, 328] }
+# `snapshot/pointer` compares with another place in the snapshot.
+[[step]]
+expect = { query = "cell_rect", params = { story = "$t/story", table = "$t/table", row = 0, col = 0 }, path = "/x0", less = "c00/x1" }
+[[step]]
+expect = { query = "table.get", params = { story = "$t/story", table = "$t/table" }, path = "/cells", order = [{ row = 0, col = 0 }, { row = 1, col = 1 }] }
+[[step]]
+expect = { query = "table.get", params = { story = "$t/story", table = "$t/table" }, path = "/cells", in_a_row = [{ row = 0, col = 1 }, { row = 1, col = 0 }] }

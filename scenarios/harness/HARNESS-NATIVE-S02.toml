@@ -1,0 +1,41 @@
+# Harness self-check: File › Open asks for the file in the native Open dialog, as a person's open
+# does (not `app.open`, the scripted open, which asks no questions); a `native_answer` with the
+# path opens it, and Cancel opens nothing.
+id = "HARNESS-NATIVE-S02"
+title = "File › Open's dialog is answered with a path, or cancelled"
+observed_by = ["document"]
+
+[[step]]
+fs = "mkdir"
+params = { path = "$out/native-open" }
+[[step]]
+cmd = "file.new"
+[[step]]
+cmd = "frame.create"
+params = { rect = [72, 72, 300, 200] }
+[[step]]
+request = { method = "app.save", params = { path = "$out/native-open/b.designcraft" } }
+[[step]]
+cmd = "file.new"
+[[step]]
+snapshot = { name = "empty", query = "document.inspect", path = "/spreads/0/items" }
+
+[[step]]
+menu = "File › Open"
+[[step]]
+expect = { query = "native_dialogs", path = "/0/kind", equals = "open" }
+[[step]]
+native_answer = "Cancel"
+[[step]]
+expect = { query = "native_dialogs", length = 0 }
+[[step]]
+expect = { query = "document.inspect", path = "/spreads/0/items", length = 0 }
+
+[[step]]
+menu = "File › Open"
+[[step]]
+native_answer = { path = "$out/native-open/b.designcraft" }
+[[step]]
+expect = { query = "native_dialogs", length = 0 }
+[[step]]
+expect = { query = "document.inspect", path = "/spreads/0/items", length = 1 }
