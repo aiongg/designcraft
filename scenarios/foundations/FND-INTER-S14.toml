@@ -13,7 +13,7 @@ cmd = "object.fill"
 params = { swatch = "[Black]", ids = ["$b/id"] }
 [[step]]
 cmd = "file.exportPdf"
-params = { path = "$out/inter-s14.pdf" }
+params = { path = "$out/inter-s14.pdf", media = true }
 [[step]]
 note = "the interactive file paints B's fill in the page content (inside B's layer, which the viewer hides at open)"
 expect = { query = "file.inspectPdf", params = { path = "$out/inter-s14.pdf" }, path = "/pages/0/paths", contains = { fill = true, rect = [20, 80, 100, 40] } }
@@ -30,4 +30,4 @@ expect = { query = "file.inspectPdf", params = { path = "$out/inter-s14-x4.pdf" 
 # after #10155: A's release action shows B (Hide with hide false), then turns B's layer on: expect = { query = "file.inspectPdf", params = { path = "$out/inter-s14.pdf" }, path = "/pages/0/annotations", contains = { rect = [20, 20, 100, 40], action = { kind = "Hide", hide = false } } }
 # after #10155: (taking A's widget as annotation 0) expect = { query = "file.inspectPdf", params = { path = "$out/inter-s14.pdf" }, path = "/pages/0/annotations/0/action/next/0/layerStates/0/state", equals = "ON" }
 # after #10155: the X-4 file has no widgets or hidden annotations: expect = { query = "file.inspectPdf", params = { path = "$out/inter-s14-x4.pdf" }, path = "/pages/0/annotations", not_contains = { subtype = "Widget" } }
-person = "Open inter-s14.pdf in a viewer that runs PDF actions: B is hidden at open and visible after clicking A."
+person = "Open inter-s14.pdf (the interactive export; inter-s14-x4.pdf is the plain one and draws B) in a viewer that runs PDF actions: B is hidden at open (its widget and its black fill) and visible after clicking A. A's action hides and shows the widget (Hide) and switches B's layer on (SetOCGState): viewers differ in honouring both together, so note the viewer and its platform (Acrobat Reader on Mac, on Windows, others)."

@@ -55,7 +55,7 @@ expect = { query = "button.actionKinds", path = "/events/2/support/pdf", equals 
 [[step]]
 expect = { query = "button.actionKinds", path = "/events/2/support/preview", equals = true }
 [[step]]
-note = "exports carry the warnings; file.exportFixedEpub returns them"
+note = "exports carry the warnings; file.exportFixedEpub returns them; the PDF is the interactive export (media = true), the one that carries button actions"
 cmd = "file.exportFixedEpub"
 params = { path = "$out/inter-s12.epub" }
 save = "epub"
@@ -63,7 +63,7 @@ save = "epub"
 expect = { saved = "epub", path = "/warnings", contains = "not exported to EPUB" }
 [[step]]
 cmd = "file.exportPdf"
-params = { path = "$out/inter-s12.pdf" }
+params = { path = "$out/inter-s12.pdf", media = true }
 save = "pdf"
 [[step]]
 expect = { saved = "pdf", path = "/warnings", contains = "not exported to PDF" }

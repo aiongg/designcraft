@@ -4,7 +4,7 @@ features = ["INT-043", "INT-062"]
 observed_by = ["export"]
 setup = "in-rect"
 # The file structure (/AA event dictionaries, /Next chains, layers, widget and link annotations) needs craft-libs#10155, which adds
-# annotations, actions and layers to file.inspectPdf; until it lands it is a person step. Today the script checks the export results.
+# annotations, actions and layers to file.inspectPdf; until it lands it is a person step. Today the script checks the export results. inter-s13.pdf is exported interactive (media = true), so it holds a widget for the button, not a link; inter-s13-x4.pdf is the non-interactive one.
 
 [[step]]
 cmd = "frame.create"
@@ -35,7 +35,7 @@ cmd = "button.editAction"
 params = { id = "$r/id", event = "releaseOrTap", index = 2, enabled = false }
 [[step]]
 cmd = "file.exportPdf"
-params = { path = "$out/inter-s13.pdf" }
+params = { path = "$out/inter-s13.pdf", media = true }
 save = "pdf"
 [[step]]
 expect = { saved = "pdf", path = "/pages", equals = 1 }
@@ -58,4 +58,4 @@ expect = { saved = "x4", path = "/warnings", contains = "button action" }
 # after #10155: PDF/X-4: a plain link for the first enabled page action, no widgets: expect = { query = "file.inspectPdf", params = { path = "$out/inter-s13-x4.pdf" }, path = "/pages/0/annotations", contains = { subtype = "Link", rect = [72, 72, 160, 60], action = { kind = "GoTo", dest = { page = 0 } } } }
 # after #10155: expect = { query = "file.inspectPdf", params = { path = "$out/inter-s13-x4.pdf" }, path = "/pages/0/annotations", not_contains = { subtype = "Widget" } }
 # after #10155: no event dictionaries: expect = { query = "file.inspectPdf", params = { path = "$out/inter-s13-x4.pdf" }, path = "/pages/0/annotations/0/events", length = 0 }
-person = "Open inter-s13.pdf in a PDF object viewer: the button has event dictionaries with the second action chained after the first, a visibility action and an optional-content layer for the target, the button is written once (a widget, not a field plus a link), the page count reads 1, and the switched-off Go To Last Page is absent. inter-s13-x4.pdf has a plain link for the first enabled page or URL action and no event dictionaries."
+person = "Open inter-s13.pdf (the interactive export) in a PDF object viewer: the button has event dictionaries with the second action chained after the first, a visibility action and an optional-content layer for the target, the button is written once (a widget, not a field plus a link), the page count reads 1, and the switched-off Go To Last Page is absent. inter-s13-x4.pdf has a plain link for the first enabled page or URL action and no event dictionaries."

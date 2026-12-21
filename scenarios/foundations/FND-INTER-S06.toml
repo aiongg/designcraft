@@ -3,7 +3,7 @@ title = "Go To Destination: same-document anchor, another file's anchor, the anc
 features = ["INT-045"]
 observed_by = ["document", "export", "ui"]
 setup = "in-anchor-docs"
-# The PDF's actions and named destinations need craft-libs#10155 (annotations, actions and destinations in file.inspectPdf); until it lands the export half is a person step.
+# Both PDFs are exported interactive (media = true): the button is a widget with the action chain. Its actions and named destinations need craft-libs#10155 (annotations, actions and destinations in file.inspectPdf); until it lands the export half is a person step.
 # inter-s06-before.pdf is exported before the anchor is deleted, so the export half needs no re-run.
 
 [[step]]
@@ -68,7 +68,7 @@ cmd = "selection.set"
 params = { ids = ["$r/id"] }
 [[step]]
 cmd = "file.exportPdf"
-params = { path = "$out/inter-s06-before.pdf" }
+params = { path = "$out/inter-s06-before.pdf", media = true }
 [[step]]
 expect = { query = "file.inspectPdf", params = { path = "$out/inter-s06-before.pdf" }, path = "/pages", length = 5 }
 [[step]]
@@ -89,7 +89,7 @@ request = { method = "ui.set", params = { panel = "buttons" } }
 expect = { query = "a11y", find = { role = "ListItem", name_contains = "missing target" }, exists = true }
 [[step]]
 cmd = "file.exportPdf"
-params = { path = "$out/inter-s06.pdf" }
+params = { path = "$out/inter-s06.pdf", media = true }
 save = "pdf"
 [[step]]
 expect = { saved = "pdf", path = "/warnings", contains = "missing" }
@@ -102,4 +102,4 @@ note = "verify: the export's warning for a broken action says what it acts on is
 # after #10155: naming the other document's PDF: expect = { query = "file.inspectPdf", params = { path = "$out/inter-s06-before.pdf" }, path = "/pages/0/annotations/0/action/next/0/file", contains = "inter-ref" }
 # after #10155: and its anchor: expect = { query = "file.inspectPdf", params = { path = "$out/inter-s06-before.pdf" }, path = "/pages/0/annotations/0/action/next/0/dest/name", equals = "Ref" }
 # after #10155: named destination Intro on page 3: expect = { query = "file.inspectPdf", params = { path = "$out/inter-s06-before.pdf" }, path = "/document/destinations", contains = { name = "Intro", dest = { page = 2 } } }
-person = "Open inter-s06-before.pdf: the same-document action targets page 3, the other is a remote jump naming the other document (inter-ref) and 'Ref', and the file has a named destination 'Intro' on page 3."
+person = "Open inter-s06-before.pdf (an interactive export: the button is a widget): the same-document action targets page 3, the other is a remote jump naming the other document (inter-ref) and 'Ref', and the file has a named destination 'Intro' on page 3."

@@ -46,9 +46,9 @@ expect = { saved = "x4", path = "/warnings", contains = "button action" }
 [[step]]
 expect = { query = "file.inspectPdf", params = { path = "$out/inter-s10-x4.pdf" }, path = "/pages", length = 4 }
 [[step]]
-note = "the interactive export, which carries the viewer actions (read with craft-libs#10155)"
+note = "the interactive export (media = true), which carries the viewer actions (read with craft-libs#10155)"
 cmd = "file.exportPdf"
-params = { path = "$out/inter-s10.pdf" }
+params = { path = "$out/inter-s10.pdf", media = true }
 [[step]]
 expect = { query = "file.inspectPdf", params = { path = "$out/inter-s10.pdf" }, path = "/pages", length = 4 }
 # The View Zoom select of the Buttons and Forms panel lists the ten views. verify: selecting the button shows its action row selected, and the select is a ComboBox named View Zoom whose options are nodes once it is open.
@@ -72,4 +72,4 @@ key = "Escape"
 # after #10155: View Zoom Fit Width: expect = { query = "file.inspectPdf", params = { path = "$out/inter-s10.pdf" }, path = "/pages/1/annotations", contains = { rect = [20, 140, 80, 30], action = { kind = "Named", name = "FitWidth" } } }
 # after #10155: PDF/X-4 keeps only a plain link for Go To Page: expect = { query = "file.inspectPdf", params = { path = "$out/inter-s10-x4.pdf" }, path = "/pages/1/annotations", contains = { subtype = "Link", action = { kind = "GoTo", dest = { page = 2 } } } }
 # after #10155: expect = { query = "file.inspectPdf", params = { path = "$out/inter-s10-x4.pdf" }, path = "/pages/1/annotations", not_contains = { action = { kind = "Named" } } }
-person = "Open inter-s10.pdf in a PDF viewer, page 2: Go To Page 3 goes to page 3, Previous View and Next View move through the view history, View Zoom fits the page width."
+person = "Open inter-s10.pdf (the interactive export; inter-s10-x4.pdf keeps only a plain link) in a PDF viewer that runs actions, page 2: Go To Page 3 goes to page 3, Previous View and Next View move through the view history, View Zoom fits the page width."

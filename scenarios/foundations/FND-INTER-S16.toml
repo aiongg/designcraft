@@ -41,8 +41,9 @@ expect = { query = "button.list", path = "/0/hiddenUntilTriggered", same = "befo
 note = "the broken target stays broken"
 expect = { query = "button.issues", contains = { reason = "broken", event = "blur" } }
 [[step]]
+note = "an interactive export of the reopened document, which carries the buttons and Hidden Until Triggered"
 cmd = "file.exportPdf"
-params = { path = "$out/inter-s16.pdf" }
+params = { path = "$out/inter-s16.pdf", media = true }
 [[step]]
 # Survivor of the "needs an older build" fold: FND-FIND-S15, FND-OUT-S10 (older-build part), FND-STRUCT-S10 and FND-PREFS-S01 point here.
 # item: live
