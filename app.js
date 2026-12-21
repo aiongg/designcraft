@@ -64,7 +64,45 @@ function legend(c) {
   return `<ul class="legend">${STATUSES.filter((s) => !c || c[s] || s !== 'unclear').map((s) =>
     `<li>${sw('s-' + s)}<span><b>${STATUS[s].label}</b>${c ? ` ${fmt(c[s])}` : ''}</span></li>`).join('')}</ul>`;
 }
-const WORK_STATES = ['building', 'in review', 'ready for hand test', 'merged'];
+// ---------- freshness ----------
+const STALE_MS = 60 * 60 * 1000;
+function fmtTime(s) {
+  const t = new Date(s);
+  if (isNaN(t)) return '';
+  return t.toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+}
+function ago(s) {
+  const m = Math.round((Date.now() - new Date(s)) / 60000);
+  if (!(m >= 0)) return '';
+  if (m < 1) return 'just now';
+  if (m < 90) return `${m} min ago`;
+  const h = Math.round(m / 60);
+  return h < 36 ? `${h} h ago` : `${Math.round(h / 24)} days ago`;
+}
+function regradedCount() { return S.data.features.filter((f) => f.regrade && !f.regrade.needed).length; }
+// One line each: when the work states were refreshed, and which commit the grades come from.
+function freshness() {
+  const st = (S.plan && S.plan._status) || {};
+  const d = S.data;
+  const live = st.copy !== 'public';
+  const stale = live && (!st.as_of || Date.now() - new Date(st.as_of) > STALE_MS);
+  let work;
+  if (!st.as_of) work = 'Work in progress: no refresh recorded';
+  else work = `Work in progress as of ${esc(fmtTime(st.as_of))} (${esc(ago(st.as_of))})${live ? '' : ', public copy'}`;
+  const rg = regradedCount();
+  const grades = `Grades from main at <a href="${REPO}/tree/${esc(d.dc_rev)}" rel="noreferrer"><code>${esc(d.dc_rev)}</code></a>, ${esc(fmtDate(d.graded || d.generated))}${rg ? `; ${plural(rg, 'feature')} regraded after merges` : ''}`;
+  return { work, grades, stale, as_of: st.as_of };
+}
+function freshBlock() {
+  const fr = freshness();
+  const ro = (S.plan && S.plan._rollups) || [];
+  const warn = fr.stale ? `<p class="fresh-warn" role="status"><b>Stale</b> since ${fr.as_of ? esc(fmtTime(fr.as_of)) : 'an unknown time'}: the work states have not been refreshed for over an hour.</p>` : '';
+  const rolls = ro.length ? `<ul class="rollups">${ro.map((r) => `<li><a href="${REPO}/pull/${Number(r.pr)}" rel="noreferrer">${esc(r.label)}</a>: <b>${esc(r.stage)}</b> · PR #${Number(r.pr)} · ${plural(r.packages, 'package')}</li>`).join('')}</ul>` : '';
+  return `<div class="fresh" id="fresh">${warn}<p>${fr.work}<span class="sep" aria-hidden="true"> · </span><br class="br">${fr.grades}</p>${rolls}</div>`;
+}
+
+// Package PR states, then the stages of a rollup (several packages merged together).
+const WORK_STATES = ['building', 'in review', 'ready for hand test', 'review fixes', 'owner hand test', 'thread audit', 'merging', 'merged'];
 function workOf(id) {
   const p = (S.plan && S.plan.features && S.plan.features[id]) || (S.plan && S.plan[id]);
   return p && typeof p === 'object' && p.pr && WORK_STATES.includes(p.work) ? p : null;
@@ -80,7 +118,7 @@ function planBadges(id, asLink = false) {
   if (p.milestone) h += `<span class="chip plan">${esc(p.milestone)}</span>`;
   const w = workOf(id);
   if (w) {
-    const n = Number(w.pr), t = `${esc(w.work)} · PR #${n}`;
+    const n = Number(w.pr), t = `${w.rollup ? esc(w.rollup) + ': ' : ''}${esc(w.work)} · PR #${n}`;
     h += asLink ? `<a class="chip plan work" href="https://github.com/storytold/designcraft/pull/${n}" target="_blank" rel="noopener">${t}</a>`
       : `<span class="chip plan work">${t}</span>`;
   }
@@ -150,22 +188,31 @@ function prepare(d) {
 async function load() {
   const r = await fetch('parity.json', { cache: 'no-cache' });
   if (!r.ok) throw new Error(`parity.json: HTTP ${r.status}`);
-  S.etag = r.headers.get('ETag') || r.headers.get('Last-Modified');
+  const tag = r.headers.get('ETag') || r.headers.get('Last-Modified');
   S.data = prepare(await r.json());
+  let ptag = '';
   try {
     const p = await fetch('plan.json', { cache: 'no-cache' });
+    ptag = p.headers.get('ETag') || p.headers.get('Last-Modified') || '';
     S.plan = p.ok ? await p.json() : {};
   } catch { S.plan = {}; }
+  S.etag = `${tag}|${ptag}`;
 }
 
 // Re-read the data when it changes (it is rebuilt in place while areas are re-graded).
 async function poll() {
   if (document.hidden || !S.data) return;
   try {
-    const r = await fetch('parity.json', { method: 'HEAD', cache: 'no-cache' });
-    const tag = r.headers.get('ETag') || r.headers.get('Last-Modified');
-    if (tag && tag !== S.etag) { const y = scrollY; await load(); render(false); scrollTo(0, y); }
+    const tags = await Promise.all(['parity.json', 'plan.json'].map(async (u) => {
+      const r = await fetch(u, { method: 'HEAD', cache: 'no-cache' });
+      return r.headers.get('ETag') || r.headers.get('Last-Modified');
+    }));
+    if (tags.every(Boolean) && tags.join('|') !== S.etag) { const y = scrollY; await load(); render(false); scrollTo(0, y); return; }
   } catch { /* offline: keep what we have */ }
+  // Same data: only the "min ago" and the stale warning move on.
+  const fb = $('#fresh');
+  if (fb) fb.outerHTML = freshBlock();
+  footer();
 }
 
 // ---------- routing ----------
@@ -237,6 +284,7 @@ function viewOverview(q) {
   <div class="ov">
     <section class="panel ov-sum" aria-labelledby="ov-h">
       <h1 id="ov-h">Where DesignCraft stands</h1>
+      ${freshBlock()}
       <p class="sentence">${fmt(d.features.length)} features we want in DesignCraft, in ${d.areas.length} areas, each graded from the source code. ${esc(sentence)}</p>
       <div class="tiers">
         ${tierBlock('Core features', `${fmt(core.n)} · used in most jobs`, core, 'lead')}
@@ -306,7 +354,7 @@ function areaChart(tier, sort) {
   const list = rows.map(({ a, c }) => {
     const href = `#/area/${a.key}`;
     if (!c.n) return `<li><a class="arow empty" href="${href}"><span class="nm">${esc(a.short)}</span><span class="bar"></span><span class="fg">—</span></a></li>`;
-    return `<li><a class="arow" href="${href}"><span class="nm">${esc(a.short)}</span>${bar(c, { name: a.short })}<span class="fg"><b>${pct(c.present, c.n)}%</b> of ${fmt(c.n)}${inProgress(a.features) ? ` · ${inProgress(a.features)} in progress` : ''}</span></a></li>`;
+    return `<li><a class="arow" href="${href}"><span class="nm">${esc(a.short)}</span>${bar(c, { name: a.short })}<span class="fg"><b>${pct(c.present, c.n)}%</b> of ${fmt(c.n)}${inProgress(a.features) ? `<span class="ip"><span class="sr">, </span>${inProgress(a.features)} in progress</span>` : ''}</span></a></li>`;
   }).join('');
   const table = `<details class="tbl"><summary>Show the numbers as a table</summary><div class="scroll-x"><table>
     <thead><tr><th>Area</th><th class="n">Features</th>${STATUSES.map((s) => `<th class="n">${STATUS[s].label}</th>`).join('')}</tr></thead>
@@ -427,6 +475,7 @@ function viewFeature(f) {
     ${stat(f.status).replace('class="stat"', 'class="stat" title="' + esc(STATUS[f.status].long) + '"')}
     ${TIER[f.tier] ? `<span class="chip">${TIER[f.tier].long}</span>` : ''}
     ${f.needs_runtime_check ? '<span class="chip">Needs a check in the running app</span>' : ''}
+    ${f.regrade && f.regrade.needed ? '<span class="chip warn">Needs regrade</span>' : ''}
     ${planBadges(f.id, true)}
   </div>
   <div class="fd-grid">
@@ -441,6 +490,7 @@ function viewFeature(f) {
     <section class="panel">
       <div class="sec"><h2>Grade</h2>
         <p>${STATUS[f.status].long}.${GRADED[f.graded_by] ? ' ' + GRADED[f.graded_by] : ''}</p>
+        ${regradeNote(f)}
         ${f.note ? `<p style="margin-top:8px">${esc(f.note)}</p>` : ''}
       </div>
       <div class="sec"><h2>Evidence in the source</h2>
@@ -456,6 +506,17 @@ function viewFeature(f) {
     <span>${prev ? `<a href="#/feature/${prev.id}">‹ ${esc(prev.name)}</a>` : ''}</span>
     <span>${next ? `<a href="#/feature/${next.id}">${esc(next.name)} ›</a>` : ''}</span>
   </nav>`;
+}
+
+// A grade changed (or flagged) after the PR that delivered the feature merged; see tools/parity_regrade.py.
+function regradeNote(f) {
+  const r = f.regrade;
+  if (!r) return '';
+  const pr = r.pr ? `<a href="${REPO}/pull/${Number(r.pr)}" rel="noreferrer">PR #${Number(r.pr)}</a>` : 'its PR';
+  const at = r.dc_rev ? ` (<a href="${REPO}/commit/${esc(r.dc_rev)}" rel="noreferrer"><code>${esc(String(r.dc_rev).slice(0, 9))}</code></a>, ${esc(fmtDate(r.t))})` : '';
+  if (r.needed) return `<p class="regrade">Needs regrade: ${pr} merged${at}, and ${esc(r.why || 'the package spec does not settle the grade')}. The grade above is from before the merge.</p>`;
+  const was = r.from && r.from !== f.status ? `, was ${esc(STATUS[r.from] ? STATUS[r.from].label.toLowerCase() : r.from)}` : '';
+  return `<p class="regrade">Regraded ${esc(STATUS[f.status].label.toLowerCase())}${was}, from its package spec after ${pr} merged${at}. The evidence below is from the earlier grading.</p>`;
 }
 
 function irow(it) {
@@ -645,7 +706,8 @@ function viewMethod() {
         ${cc.partly ? `<details class="tbl"><summary>Partly covered (${fmt(cc.partly)})</summary><ul class="opts">${covList('partly')}</ul></details>` : ''}
       </div>` : ''}
       <div class="sec"><h2>Data</h2>
-        <p>Graded against DesignCraft at commit <a href="${REPO}/tree/${esc(d.dc_rev)}" rel="noreferrer"><code>${esc(d.dc_rev)}</code></a>. Built ${esc(fmtDate(d.generated))}. The full data is <a href="parity.json">parity.json</a>.</p>
+        <p>Graded against DesignCraft at commit <a href="${REPO}/tree/${esc(d.dc_rev)}" rel="noreferrer"><code>${esc(d.dc_rev)}</code></a>, ${esc(fmtDate(d.graded || d.generated))}. Built ${esc(fmtDate(d.generated))}. The full data is <a href="parity.json">parity.json</a>.</p>
+        <p>When a pull request that delivers a package merges, its features are regraded from the package's spec without a new code reading: a feature the spec lists as delivered becomes present, one the spec delivers only in part becomes partial, and one the spec does not settle is marked as needing a regrade. Grades never go down this way. Work states (the PR chips) are refreshed from GitHub every 15 minutes.</p>
       </div>
     </section>
   </div>`;
@@ -656,8 +718,8 @@ function fmtDate(s) {
   return isNaN(t) ? String(s || '') : t.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
 }
 function footer() {
-  const d = S.data;
-  $('#foot').innerHTML = `Graded from DesignCraft's source at commit <a href="${REPO}/tree/${esc(d.dc_rev)}" rel="noreferrer">${esc(d.dc_rev)}</a>, built ${esc(fmtDate(d.generated))}. Grades are made by AI agents reading the code; see <a href="#/method">how this was measured</a>.`;
+  const fr = freshness();
+  $('#foot').innerHTML = `${fr.stale ? '<b>Stale.</b> ' : ''}${fr.work}. ${fr.grades}. Grades are made by AI agents reading the code; see <a href="#/method">how this was measured</a>.`;
 }
 
 // ---------- tooltip ----------

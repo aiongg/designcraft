@@ -272,3 +272,17 @@ a.chip.work:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px
 }
 @media (prefers-reduced-motion: reduce) { * { scroll-behavior: auto !important; } }
 @media print { .top, .theme, .filters, .more { display: none; } body { background: #fff; } }
+
+/* Freshness: when the work states were refreshed, the commit the grades come from, rollup stages. */
+.fresh { margin: 6px 0 10px; font-size: .85rem; color: var(--ink-2); }
+.fresh code { font-size: .8rem; }
+.fresh a { color: var(--link); }
+.fresh .br { display: none; }
+.rollups { list-style: none; padding: 0; margin: 6px 0 0; display: grid; gap: 2px; }
+.rollups b { color: var(--ink); font-weight: 600; }
+.fresh-warn { color: var(--ink); border-left: 4px solid var(--gap); padding: 4px 8px; margin-bottom: 6px; background: var(--chip); border-radius: 0 6px 6px 0; }
+@media (max-width: 560px) { .fresh .sep { display: none; } .fresh .br { display: inline; } }
+.chip.warn { background: none; border: 1px solid var(--gap); }
+.regrade { margin-top: 8px; padding: 6px 8px; background: var(--chip); border-radius: 6px; font-size: .9rem; }
+.arow .fg .ip { display: block; font-size: .76rem; }
+.chip.work { white-space: normal; text-align: left; }
