@@ -375,8 +375,9 @@ pub fn run_menu_command(app: &mut DesignApp, id: &str, params: &Value, from_cont
 
 /// A canvas context menu's nodes: each run of `runs` built as the menu bar's rows ([`nodes`]) with the menu path Edit ›
 /// Menus hides its rows by, then Show All Menu Items when a row is hidden. Separators left at an end or doubled by a
-/// left-out row are dropped, and so is a submenu with no row left. The menu is built for each pass it is open, so each
-/// row's greying and check mark are the app's state now.
+/// left-out row are dropped, and so is a submenu with no row left. The menu is built for each pass it is open; each
+/// item is greyed by [`item_state`] here too, so a submenu whose rows are all greyed is greyed itself (the drawn rows ask
+/// [`item_state`] again, `craft_menu::context::rows_with_state`).
 pub(super) fn context_nodes<P: AsRef<str>, I: AsRef<[Item]>>(app: &DesignApp, ctx: &egui::Context, runs: &[(P, I)]) -> Vec<Node> {
     let mut hidden = 0;
     let mut out: Vec<Node> = Vec::new();
@@ -392,8 +393,8 @@ pub(super) fn context_nodes<P: AsRef<str>, I: AsRef<[Item]>>(app: &DesignApp, ct
     out
 }
 
-/// `nodes` with each item greyed when its command can't run now ([`item_state`]), submenus included. Their check marks
-/// are the app's already: [`nodes`] reads them as it builds.
+/// `nodes` with each item greyed when its command can't run now ([`item_state`]), submenus included, so that a submenu
+/// row is greyed when all of its rows are. Their check marks are the app's already: [`nodes`] reads them as it builds.
 fn with_state(app: &DesignApp, nodes: &mut [Node]) {
     for node in nodes {
         match node {

@@ -279,7 +279,7 @@ fn open_menu<'a>(app: &'a mut DesignApp, runs: Vec<(&'static str, Vec<Item>)>, s
             .opened_by(&opener, Trigger::Manual)
             .anchor(Anchor::Point(egui::pos2(20.0, 20.0)))
             .open(Bind::bound(&mut open))
-            .show(ui, |ui, _| craft_menu::context::rows(ui, &nodes));
+            .show(ui, |ui, _| craft_menu::context::rows_with_state(ui, &nodes, &|command| super::item_state(app, command)));
         crate::test_window::leave_input(&ctx, app);
     });
     h.run_steps(3);

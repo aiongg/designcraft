@@ -150,7 +150,8 @@ pub struct ContextPlace<'a> {
 
 /// A canvas context menu of `kind` while `open` holds: the framework's `Menu` at the right-click, with the menu bar's
 /// rows (labels, shortcuts, check marks, greyed when they can't run; `model::context_nodes`) drawn by
-/// `craft_menu::context::rows`, scrolling when taller than the window. Escape, a press outside or a row that runs closes
+/// `craft_menu::context::rows_with_state`, each row's state asked of [`super::item_state`] as it is drawn, scrolling when
+/// taller than the window. Escape, a press outside or a row that runs closes
 /// it through `open`. A row of the menu's own fires its command, which the next frame runs (`DesignApp::run_fired`); a
 /// row of the spelling section runs before this returns.
 pub fn context_menu(app: &mut DesignApp, ui: &mut egui::Ui, kind: ContextMenu, place: &ContextPlace<'_>, open: &mut bool) {
@@ -180,7 +181,7 @@ pub fn context_menu(app: &mut DesignApp, ui: &mut egui::Ui, kind: ContextMenu, p
             .open(Bind::bound(open))
             .show(ui, |ui, _| {
                 let spelled = spelling.as_ref().and_then(|(context, active)| super::spelling::context_section(ui, context, *active, &lang));
-                craft_menu::context::rows(ui, &nodes);
+                craft_menu::context::rows_with_state(ui, &nodes, &|command| super::item_state(app, command));
                 spelled
             })
     });
