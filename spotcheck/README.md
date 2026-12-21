@@ -1,19 +1,21 @@
-# Hand-test files for DesignCraft build 2e3234f83
+# Hand-test files for DesignCraft build 42da89141
 
-Build: aiongg `handtest-all` 2e3234f83 (one build with Tables and Foundations).
+Build: aiongg `foundations-handtest` 42da89141 (Tables and Foundations together, with the Foundations audit fixes).
 
-Open `spot-checks.html` first, in a browser. It lists 76 items. Items 1 to 12 (Recheck) are the
-changes of this build since 791e16d55; items 13 to 76 are the rest of the sheet. The first step of
-every item starts with one line: `Open: handtest-all.designcraft, page N`, `Open: spot-files/<file>`,
+Open `spot-checks.html` first, in a browser. It lists 82 items. Items 1 to 18 (Recheck) are the
+changes of this build: 1 to 12 since the previous test build, 13 to 18 the Foundations audit fixes.
+Items 19 to 82 are the rest of the sheet. The first step of every item starts with one line:
+`Open: handtest-all.designcraft, page N`, `Open: spot-files/<file>`,
 `Open: nothing, the screenshot is the check`, or `New document`.
 
 ## Files
 - `spot-checks.html`: the sheet. Screenshots are embedded; links point at the files below.
-- `handtest-all.designcraft`: one 20-page test document. Pages 1-11 are Tables (1-7 spot checks,
+- `handtest-all.designcraft`: one 23-page test document. Pages 1-11 are Tables (1-7 spot checks,
   8-10 anchored and placed frames, 11 Table panel and Control bar); pages 12-16 are Foundations
-  (12 colour proof, 13 effects, 14 inks, 15 structure tags, 16 styles); pages 17-20 are for the
+  (12 colour proof, 13 effects, 14 inks, 15 structure tags, 16 styles); pages 17-23 are for the
   Recheck items (17 table wider than its frame, 18 capped row and turned page number, 19 table with its
-  own fills and edge, 20 table style applied). Each page's top frame says what to do.
+  own fills and edge, 20 table style applied, 21 style group Outer/Inner, 22 glyph text, 23 buttons).
+  Each page's top frame says what to do.
 - `handtest-all.pdf`: PDF export of that document (page 3: overprint stroke check).
 - `spot-files/`: files that must be opened on their own.
   - `inter-s05.pdf`, `inter-s06-before.pdf`, `inter-s10.pdf`, `inter-s10-x4.pdf`, `inter-s13.pdf`,
