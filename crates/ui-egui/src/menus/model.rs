@@ -9,7 +9,7 @@ use craft_keymap::{Chord, CommandRef, PressKind, Trigger};
 use craft_menu::{ItemRole, ItemState, LayoutOptions, Menu, MenuBar, MenuRole, Node, Platforms};
 use craft_ui::contract::Tracked;
 
-use super::state::{checked, menu_enabled, shortcut_command};
+use super::state::{checked, menu_enabled, presentation_allows, shortcut_command};
 use super::tree::{APPEARANCE, OPEN_RECENT, menu_key, menu_tree, recent_items};
 use super::ui_commands::shown;
 use super::{DesignApp, Item, Value};
@@ -291,12 +291,15 @@ pub(super) fn show_all_item(lang: &str) -> craft_menu::Item {
         .role(ItemRole::ShowAllMenuItems)
 }
 
-/// The state DesignCraft gives a menu row's command: greyed when it can't run, checked for a toggle that is on. A recent
-/// file and Show All Menu Items can always be chosen.
+/// The state DesignCraft gives a menu row's command: greyed when it can't run or Presentation doesn't run it
+/// ([`presentation_allows`]), checked for a toggle that is on. Show All Menu Items can always be chosen, and a recent
+/// file whenever Presentation allows it.
 pub fn item_state(app: &DesignApp, command: &CommandRef) -> ItemState {
-    match command.id.as_str() {
-        SHOW_ALL_MENU_ITEMS | "app.openRecent" => ItemState::default(),
-        id => ItemState::default().enabled(menu_enabled(app, id)).checked(checked(app, id, &command.params)),
+    let id = command.id.as_str();
+    match id {
+        SHOW_ALL_MENU_ITEMS => ItemState::default(),
+        "app.openRecent" => ItemState::default().enabled(presentation_allows(app, id)),
+        _ => ItemState::default().enabled(menu_enabled(app, id) && presentation_allows(app, id)).checked(checked(app, id, &command.params)),
     }
 }
 

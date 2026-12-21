@@ -198,13 +198,15 @@ pub fn checked(app: &DesignApp, id: &str, params: &Value) -> Option<bool> {
             params.get("mode").is_some_and(|m| Some(m) == mode.as_ref())
         }
         "type.storyDirection" => {
-            let st = app.session.active()?;
+            let vertical = params.get("vertical").and_then(Value::as_bool)?;
+            // No story selected: a check row all the same, so the native menu bar builds it as one.
+            let Some(st) = app.session.active() else { return Some(false) };
             let sid = st
                 .selection
                 .text
                 .map(|t| t.story)
-                .or_else(|| st.selection.items.iter().find_map(|i| st.doc.item(*i)?.text_frame().map(|t| t.story)))?;
-            st.doc.story(sid)?.vertical == params.get("vertical").and_then(Value::as_bool)?
+                .or_else(|| st.selection.items.iter().find_map(|i| st.doc.item(*i)?.text_frame().map(|t| t.story)));
+            sid.and_then(|sid| st.doc.story(sid)).is_some_and(|story| story.vertical == vertical)
         }
         // The rows that set a direction show the one the selection has.
         "type.para" => {
@@ -329,9 +331,10 @@ const PRESENTATION_COMMANDS: &[&str] = &[
     "app.quit",
 ];
 
-/// Whether a key or the macOS menu bar may run command `id` now. Presentation is for viewing: there they run only
-/// [`PRESENTATION_COMMANDS`] and the window controls; editing, tools, panels and the other View commands wait until it
-/// ends. Automation (`DesignApp::run`, the control channel) is not limited.
+/// Whether a key or the macOS menu bar may run command `id` now; the menus grey a row it refuses
+/// ([`super::item_state`]). Presentation is for viewing: there they run only [`PRESENTATION_COMMANDS`] and the window
+/// controls; editing, tools, panels and the other View commands wait until it ends. Automation (`DesignApp::run`, the
+/// control channel) is not limited.
 pub fn presentation_allows(app: &DesignApp, id: &str) -> bool {
     app.ui.screen_mode != crate::ScreenMode::Presentation || PRESENTATION_COMMANDS.contains(&id) || is_window_control(id)
 }
