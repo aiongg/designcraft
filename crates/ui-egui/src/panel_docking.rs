@@ -1198,8 +1198,8 @@ fn specs(language: &str, titles: Vec<(String, String)>) -> Arc<Tracked<Specs>> {
 /// from the window's edges, a drop on no target (the canvas) floats, a floating window's title bar docks the whole
 /// window, a panel menu button on every group (as InDesign's panel menus, with their three-line mark) with Minimize and
 /// the group order in it, flyouts that stay open on canvas work unless Auto-Collapse Iconic Panels is on (the framework's
-/// own rule), no Maximize Frame or Close Others items and no wheel or tab close gestures. Floating windows get OS windows
-/// of their own on the desktop.
+/// own rule), no Maximize Frame or Close Others items and no wheel or tab close gestures, and a double click on a panel's
+/// tab minimizes its group or restores it. Floating windows get OS windows of their own on the desktop.
 fn dock_config() -> DockConfig {
     DockConfig::default()
         .side_edge_zones(false)
@@ -1210,6 +1210,7 @@ fn dock_config() -> DockConfig {
         .maximize_item(false)
         .wheel_selects_tabs(false)
         .tab_close_buttons(false)
+        .tab_double_click_minimizes(true)
         .group_order_items(true)
         .panel_menu_always(true)
         // The panel menu's three-line mark, so it reads apart from the tab strip's "⋯" overflow beside it.
