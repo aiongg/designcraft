@@ -1,6 +1,8 @@
 //! The app hosted in this process, as `examples/ui_shot.rs` hosts it: an `egui_kittest` harness
 //! with offscreen wgpu, the window's control channel and its raw-input hook. Frames are stepped
 //! one at a time, so a request waits for its reply and for its queued input instead of sleeping.
+//! Only screenshots render: between them the frames' texture uploads are submitted without
+//! drawing (see [`InProcess::flush_uploads`]).
 
 use crate::driver::{Driver, Held, Roots, unwrap_reply};
 use designcraft_engine::Session;
@@ -25,6 +27,10 @@ const DRAIN_FRAMES: usize = 20_000;
 const QUIET_FRAMES: usize = 3;
 /// Frames a scroll into view may take to come to rest.
 const SCROLL_FRAMES: usize = 120;
+/// Real time a request's end waits at most for the canvas's background render and image decodes.
+const BACKGROUND_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
+/// Real time without a finished image decode after which images still pending count as stuck.
+const IMAGES_QUIET: std::time::Duration = std::time::Duration::from_millis(300);
 
 /// The test clipboard: what the app last copied, and every text it copied.
 #[derive(Default)]
@@ -51,6 +57,8 @@ pub struct InProcess {
     /// The agent scope requests are sent with (`Driver::set_roots`); `None`: the person's channel.
     scope: Option<Arc<AgentScope>>,
     window: Window,
+    /// The harness renderer's device and queue, shared with it.
+    gpu: egui_wgpu::RenderState,
 }
 
 /// The window's close requests, as eframe would handle them: a `Close` viewport command becomes a
@@ -105,6 +113,7 @@ impl InProcess {
         let ctx = egui::Context::default();
         app.install_framework(&ctx);
         let ready = Arc::new(AtomicBool::new(false));
+        let gpu = egui_kittest::wgpu::create_render_state(egui_kittest::wgpu::default_wgpu_setup(), egui_wgpu::RendererOptions::PREDICTABLE);
 
         let mut harness = egui_kittest::Harness::builder()
             .with_context(ctx)
@@ -112,7 +121,7 @@ impl InProcess {
             .with_step_dt(1.0 / 60.0)
             .with_pixels_per_point(2.0)
             .with_max_steps(1_000_000)
-            .wgpu()
+            .renderer(egui_kittest::wgpu::WgpuTestRenderer::from_render_state(gpu.clone()))
             .build_ui_state(
                 {
                     let ready = ready.clone();
@@ -130,7 +139,7 @@ impl InProcess {
             );
         harness.input_mut().max_texture_side = Some(8192);
         ready.store(true, Ordering::Relaxed);
-        let mut me = Self { harness, tx, clip, announced: vec![], status_parts: vec![], scope: None, window: Window::default() };
+        let mut me = Self { harness, tx, clip, announced: vec![], status_parts: vec![], scope: None, window: Window::default(), gpu };
         for _ in 0..6 {
             me.step();
         }
@@ -156,6 +165,35 @@ impl InProcess {
         injected
     }
 
+    /// The end of a request: the canvas's background render and image decodes finish, as they
+    /// would while a person reads the screen, and the frames' texture uploads are submitted. The
+    /// window keeps stepping meanwhile, as it keeps painting while a render runs.
+    fn rest(&mut self) {
+        let started = std::time::Instant::now();
+        let mut generation = designcraft_render::images::generation();
+        let mut moved = started;
+        while started.elapsed() < BACKGROUND_WAIT {
+            let canvas = &self.harness.state().canvas;
+            if canvas.pending.is_none() {
+                // Images still decoding: the canvas renders again as each lands. One that never
+                // lands (a broken file) leaves the flag up, so stop once the decodes go quiet.
+                let Some(shown) = canvas.shown.as_ref().filter(|s| s.images_pending) else { break };
+                let now = designcraft_render::images::generation();
+                if now != generation {
+                    generation = now;
+                    moved = std::time::Instant::now();
+                }
+                // A newer generation than the one drawn is rendered within the canvas's batch time.
+                if now == shown.images && moved.elapsed() > IMAGES_QUIET {
+                    break;
+                }
+            }
+            std::thread::sleep(std::time::Duration::from_millis(2));
+            self.step();
+        }
+        self.flush_uploads();
+    }
+
     /// Reads the frame's viewport commands for the window's close requests (see [`Window`]).
     fn note_close(&mut self, delivered: bool) {
         let commands = self.harness.output().viewport_output.get(&egui::ViewportId::ROOT).map(|v| v.commands.as_slice()).unwrap_or_default();
@@ -170,9 +208,18 @@ impl InProcess {
         }
     }
 
-    /// Steps until the hook has had nothing to inject for a few frames, then renders once: frames
-    /// that aren't rendered keep their texture changes, and a pile of them times out the next
-    /// render (see `ui_shot.rs`).
+    /// Submits the texture uploads of the frames since the last submit, without drawing. Each
+    /// frame queues its font-atlas and image changes on the GPU queue; left unsubmitted, they pile
+    /// up until the next screenshot's render times out (see `ui_shot.rs`). Rendering the whole
+    /// window to submit them costs a software rasterizer far more, and nothing but a screenshot
+    /// reads the pixels (the app paints through no paint callbacks).
+    fn flush_uploads(&mut self) {
+        self.gpu.queue.submit([]);
+        let _ = self.gpu.device.poll(egui_wgpu::wgpu::PollType::Wait { submission_index: None, timeout: None });
+    }
+
+    /// Steps until the hook has had nothing to inject for a few frames, then submits the frames'
+    /// texture uploads.
     fn settle(&mut self) -> Result<(), String> {
         let mut quiet = 0;
         for _ in 0..DRAIN_FRAMES {
@@ -181,7 +228,7 @@ impl InProcess {
             } else {
                 quiet += 1;
                 if quiet >= QUIET_FRAMES {
-                    let _ = self.harness.render();
+                    self.rest();
                     return Ok(());
                 }
             }
@@ -384,7 +431,7 @@ impl Driver for InProcess {
         for _ in 0..(seconds * 60.0).ceil() as usize {
             self.step();
         }
-        let _ = self.harness.render();
+        self.rest();
     }
 
     fn focus_node(&mut self, role: &str, name: &str, bounds: [f32; 4]) -> Result<(), String> {
@@ -436,7 +483,7 @@ impl Driver for InProcess {
                 break;
             }
         }
-        let _ = self.harness.render();
+        self.rest();
         let (id, after) = last.ok_or_else(|| format!("{role} \"{name}\" is gone after scrolling it into view"))?;
         if self.shown(id, after, point(after)) {
             return Ok(after);
