@@ -1,0 +1,66 @@
+id = "TBL-P09-S09"
+title = "Sort By Name orders styles by name with built-ins first; a style in a group shows under a group section"
+features = ["TBL-126"]
+observed_by = ["document", "a11y"]
+setup = "p09-cells"
+
+[[step]]
+cmd = "style.cell.create"
+params = { name = "Zed" }
+[[step]]
+cmd = "style.cell.create"
+params = { name = "alpha" }
+[[step]]
+cmd = "style.cell.create"
+params = { name = "Mid" }
+[[step]]
+expect = { query = "style.list", path = "/cell", equals = ["[None]", "Shaded", "Light", "Zed", "alpha", "Mid"] }
+note = "creation order; verify that style.list keeps it"
+[[step]]
+request = { method = "ui.set", params = { panel = "cellStyles" } }
+[[step]]
+click_label = "Cell Styles Menu"
+[[step]]
+click_label = "Sort By Name"
+[[step]]
+expect = { query = "style.list", path = "/cell", equals = ["[None]", "alpha", "Light", "Mid", "Shaded", "Zed"] }
+note = "case-insensitive; [None] stays first"
+# Table styles through their own panel.
+[[step]]
+cmd = "style.table.create"
+params = { name = "zeta" }
+[[step]]
+cmd = "style.table.create"
+params = { name = "Alpha" }
+[[step]]
+request = { method = "ui.set", params = { panel = "tableStyles" } }
+[[step]]
+click_label = "Table Styles Menu"
+[[step]]
+click_label = "Sort By Name"
+[[step]]
+expect = { query = "style.list", path = "/table/0", equals = "[Basic Table]" }
+[[step]]
+expect = { query = "style.list", path = "/table", contains = "zeta" }
+# Groups: the row menu's Move to Group > New group... is a text field; the command it runs is used instead.
+[[step]]
+cmd = "style.group"
+params = { kind = "cell", names = ["Mid"], group = "Sets" }
+note = "panel gesture replaced by style.group: verify the row menu's Move to Group submenu (New group... field) separately"
+[[step]]
+expect = { query = "style.list", path = "/cell", contains = "Sets/Mid" }
+[[step]]
+request = { method = "ui.set", params = { panel = "cellStyles" } }
+note = "the Cell Styles panel again: the table styles were sorted in the panel before"
+[[step]]
+expect = { query = "a11y", find = { name = "Sets" }, exists = true }
+note = "the group's Section heading. verify: its role/name"
+[[step]]
+expect = { query = "a11y", find = { role = "Button", name = "Mid" }, exists = true }
+# Row order: ungrouped rows first (by name, case-insensitive), then the Sets section holding Mid.
+[[step]]
+expect = { query = "a11y", order = [{ role = "Button", name = "alpha" }, { role = "Button", name = "Light" }, { role = "Button", name = "Shaded" }, { role = "Button", name = "Zed" }, { name = "Sets" }, { role = "Button", name = "Mid" }] }
+note = "verify: the panel lists ungrouped rows before the group's section, as the text style panels do (panels/styles.rs: root rows, then a Section per group)"
+[[step]]
+expect = { query = "a11y", find = { name = "Sets" }, path = "/expanded", equals = true }
+note = "the section is open, so Mid is listed in it. verify: the section's header node carries expanded"

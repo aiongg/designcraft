@@ -1,0 +1,109 @@
+id = "TBL-P13-S15"
+title = "Each table control has its name, pressed and mixed states and disabled marks; the mode announcement comes once per change"
+features = ["TBL-147"]
+observed_by = ["a11y"]
+setup = "p13-table"
+
+
+[[step]]
+cmd = "table.setCell"
+params = { story = "$t/story", table = "$t/table", rows = [0, 1], cols = [0, 1], vj = "center" }
+[[step]]
+cmd = "table.setRowHeight"
+params = { story = "$t/story", table = "$t/table", rows = [0, 0], mode = "exactly", height = 30 }
+[[step]]
+cmd = "table.setRowHeight"
+params = { story = "$t/story", table = "$t/table", rows = [1, 1], mode = "atLeast", height = 30 }
+[[step]]
+snapshot = { name = "drained", query = "announcements" }
+[[step]]
+cmd = "table.select"
+params = { story = "$t/story", table = "$t/table", rows = [0, 1], cols = [0, 1] }
+[[step]]
+expect = { query = "announcements", contains = "Table controls" }
+[[step]]
+expect = { query = "a11y", find = { name = "Table Formatting Controls" }, exists = true }
+[[step]]
+expect = { query = "a11y", find = { role = "SpinButton", name = "Rows" }, exists = true }
+[[step]]
+expect = { query = "a11y", find = { role = "SpinButton", name = "Columns" }, exists = true }
+[[step]]
+expect = { query = "a11y", find = { role = "ComboBox", name = "Row Height Rule" }, exists = true }
+[[step]]
+expect = { query = "a11y", find = { role = "SpinButton", name = "Row Height" }, exists = true }
+[[step]]
+expect = { query = "a11y", find = { role = "SpinButton", name = "Column Width" }, exists = true }
+[[step]]
+expect = { query = "a11y", find = { name = "Align Top" }, exists = true }
+[[step]]
+expect = { query = "a11y", find = { name = "Align Center" }, exists = true }
+[[step]]
+expect = { query = "a11y", find = { name = "Align Bottom" }, exists = true }
+[[step]]
+expect = { query = "a11y", find = { name = "Justify Vertically" }, exists = true }
+[[step]]
+expect = { query = "a11y", find = { name = "Rotate Text 0°" }, exists = true }
+[[step]]
+expect = { query = "a11y", find = { name = "Rotate Text 90°" }, exists = true }
+[[step]]
+expect = { query = "a11y", find = { name = "Rotate Text 180°" }, exists = true }
+[[step]]
+expect = { query = "a11y", find = { name = "Rotate Text 270°" }, exists = true }
+[[step]]
+expect = { query = "a11y", find = { role = "SpinButton", name = "Top Inset" }, exists = true }
+[[step]]
+expect = { query = "a11y", find = { role = "SpinButton", name = "Bottom Inset" }, exists = true }
+[[step]]
+expect = { query = "a11y", find = { role = "SpinButton", name = "Left Inset" }, exists = true }
+[[step]]
+expect = { query = "a11y", find = { role = "SpinButton", name = "Right Inset" }, exists = true }
+[[step]]
+expect = { query = "a11y", find = { name = "Make all settings the same" }, exists = true }
+[[step]]
+expect = { query = "a11y", find = { name = "Cell edges" }, exists = true }
+[[step]]
+expect = { query = "a11y", find = { role = "SpinButton", name = "Weight" }, exists = true }
+[[step]]
+expect = { query = "a11y", find = { role = "ComboBox", name = "Type" }, exists = true }
+[[step]]
+expect = { query = "a11y", find = { role = "ComboBox", name = "Stroke" }, exists = true }
+[[step]]
+expect = { query = "a11y", find = { role = "ComboBox", name = "Fill" }, exists = true }
+[[step]]
+expect = { query = "a11y", find = { name = "Align Center" }, path = "/checked", equals = true }
+note = "the active alignment button is pressed"
+[[step]]
+expect = { query = "a11y", find = { name = "Align Top" }, path = "/checked", not_equals = true }
+[[step]]
+expect = { query = "a11y", find = { role = "ComboBox", name = "Row Height Rule" }, path = "/value", contains = "Mixed" }
+note = "the rows differ: the placeholder is the value"
+[[step]]
+expect = { query = "a11y", find = { name = "Row Height" }, path = "/value", contains = "30" }
+[[step]]
+screenshot = "Table controls with a mixed Row Height Rule"
+[[step]]
+cmd = "table.select"
+params = { story = "$t/story", table = "$t/table", rows = [1, 1], cols = [1, 1] }
+[[step]]
+expect = { query = "announcements", not_contains = "Table controls" }
+note = "the second selection in the same table announces no mode change"
+[[step]]
+click = [913, 58]
+count = 3
+note = "every line was chosen: the triple click chooses none"
+[[step]]
+expect = { query = "a11y", find = { name = "Weight" }, path = "/enabled", equals = false }
+[[step]]
+expect = { query = "a11y", find = { role = "ComboBox", name = "Fill" }, path = "/enabled", equals = true }
+[[step]]
+cmd = "text.select"
+params = { story = "$frame/story", anchor = 0, focus = 0 }
+[[step]]
+expect = { query = "announcements", contains = "Text controls" }
+[[step]]
+tool = "selection"
+[[step]]
+cmd = "selection.set"
+params = { ids = ["$frame/id"] }
+[[step]]
+expect = { query = "announcements", contains = "Object controls" }
