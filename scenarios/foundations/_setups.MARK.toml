@@ -1,0 +1,348 @@
+# Setups for the FND-MARK scenarios (PR #4630, head 4703101c1). Every name starts with mark-.
+
+# mark-xref: one frame (72,72 to 432,400), story = ANCHOR "Alpha beta" / "Delta epsilon" XREF
+# (U+E00B anchor at byte 0, U+E00C cross-reference to it at the end; each marker is 3 bytes, so
+# "Alpha" is bytes 3..8, the paragraph break is byte 13, the cross-reference is bytes 27..30).
+# Saved: $frame (id, story), $a (anchor id).
+# Text drags use real hit tests: the press is at (74,80), the first glyph of line 1 (inside any
+# selection that starts at byte 0); drops are at the start of the last line (74,200), the end of
+# the last line (420,200) or the end of line 1 (420,80). verify: spread coordinates equal the
+# frame.create rect coordinates on page 1, and the frame text has no inset beyond a few points.
+[[mark-xref]]
+cmd = "file.new"
+
+[[mark-xref]]
+cmd = "frame.create"
+params = { rect = [72, 72, 432, 400], content = "text", text = "Alpha beta\nDelta epsilon", caret = false }
+save = "frame"
+
+[[mark-xref]]
+tool = "type"
+
+[[mark-xref]]
+cmd = "text.select"
+params = { story = "$frame/story", anchor = 0, focus = 0 }
+
+[[mark-xref]]
+cmd = "anchor.create"
+params = { name = "Target" }
+save = "a"
+
+[[mark-xref]]
+cmd = "text.select"
+params = { story = "$frame/story", anchor = 27, focus = 27 }
+
+[[mark-xref]]
+cmd = "xref.insert"
+params = { anchor = "$a/id" }
+
+
+# mark-all: paragraph 1 holds, in text order: anchor (bytes 5..8), cross-reference (9..12),
+# footnote (18..21), endnote (22..25), index marker (29..32), editorial note (32..35, replacing "sh")
+# and an anchored object (35..38); the paragraph break is byte 38 and paragraph 2 is "Tail".
+# Each insert point is the original offset plus 3 bytes per marker before it. Saved: $frame, $a, $obj.
+# verify: every command accepts a caret in the frame story at these offsets (endnote.insert adds a
+# second page for the endnote frame).
+[[mark-all]]
+cmd = "file.new"
+
+[[mark-all]]
+cmd = "frame.create"
+params = { rect = [72, 72, 432, 400], content = "text", text = "Start middle finish\nTail", caret = false }
+save = "frame"
+
+[[mark-all]]
+tool = "type"
+
+[[mark-all]]
+cmd = "text.select"
+params = { story = "$frame/story", anchor = 5, focus = 5 }
+
+[[mark-all]]
+cmd = "anchor.create"
+params = { name = "Target" }
+save = "a"
+
+[[mark-all]]
+cmd = "text.select"
+params = { story = "$frame/story", anchor = 9, focus = 9 }
+
+[[mark-all]]
+cmd = "xref.insert"
+params = { anchor = "$a/id" }
+
+[[mark-all]]
+cmd = "text.select"
+params = { story = "$frame/story", anchor = 18, focus = 18 }
+
+[[mark-all]]
+cmd = "footnote.insert"
+params = { text = "Footnote text" }
+
+[[mark-all]]
+cmd = "text.select"
+params = { story = "$frame/story", anchor = 22, focus = 22 }
+
+[[mark-all]]
+cmd = "endnote.insert"
+params = { text = "Endnote text" }
+
+[[mark-all]]
+cmd = "text.select"
+params = { story = "$frame/story", anchor = 29, focus = 29 }
+
+[[mark-all]]
+cmd = "index.addReference"
+params = { topic = "Alpha > Beta" }
+
+[[mark-all]]
+cmd = "text.select"
+params = { story = "$frame/story", anchor = 32, focus = 34 }
+
+# note.new inserts at the selection's end and keeps the selected text, so "sh" is deleted first.
+[[mark-all]]
+cmd = "text.delete"
+
+[[mark-all]]
+cmd = "text.select"
+params = { story = "$frame/story", anchor = 32, focus = 32 }
+
+[[mark-all]]
+cmd = "note.new"
+params = { author = "Tester" }
+
+[[mark-all]]
+cmd = "frame.create"
+params = { rect = [300, 500, 340, 520] }
+save = "obj"
+
+[[mark-all]]
+cmd = "anchored.insert"
+params = { ids = ["$obj/id"], story = "$frame/story", pos = 35 }
+
+[[mark-all]]
+cmd = "text.select"
+params = { story = "$frame/story", anchor = 0, focus = 0 }
+
+
+# mark-caption: story "Fig" IMG " one" / CAP "Second": a 4x4 generated PNG anchored inline after
+# "Fig" (bytes 3..6) and its live caption (text frame, "Photo: <ppi>") anchored at the start of
+# paragraph 2 (bytes 11..14), linked with anchored.linkCaption. Saved: $frame, $img (id), $cap (ids).
+# verify: object.caption works on an item that is anchored afterwards and the live caption still
+# reads its source from inside the story.
+[[mark-caption]]
+cmd = "file.new"
+
+[[mark-caption]]
+cmd = "frame.create"
+params = { rect = [72, 72, 432, 400], content = "text", text = "Fig one\nSecond", caret = false }
+save = "frame"
+
+[[mark-caption]]
+tool = "type"
+
+[[mark-caption]]
+cmd = "edit.pasteImage"
+params = { base64 = "iVBORw0KGgoAAAANSUhEUgAAAAQAAAAECAYAAACp8Z5+AAAAEklEQVR4nGM4YWPzHxkzkC4AAME4I/F4m3AdAAAAAElFTkSuQmCC", name = "swatch-red.png", at = [300, 600] }
+save = "img"
+
+[[mark-caption]]
+cmd = "object.altText"
+params = { text = "First", ids = ["$img/id"] }
+
+[[mark-caption]]
+cmd = "object.caption"
+params = { ids = ["$img/id"], text = "Photo: {ppi}", live = true, position = "below" }
+save = "cap"
+
+[[mark-caption]]
+cmd = "anchored.insert"
+params = { ids = ["$img/id"], story = "$frame/story", pos = 3 }
+
+[[mark-caption]]
+cmd = "anchored.insert"
+params = { ids = ["$cap/ids/0"], story = "$frame/story", pos = 11 }
+
+[[mark-caption]]
+cmd = "anchored.linkCaption"
+params = { image = "$img/id", caption = "$cap/ids/0" }
+
+[[mark-caption]]
+cmd = "text.select"
+params = { story = "$frame/story", anchor = 0, focus = 0 }
+
+
+# mark-threaded: two threaded text frames (72..140 and 200..400) holding one story:
+# ANCHOR "Alpha" FOOTNOTE " beta" INDEX XREF (bytes 0..3, 8..11, 16..19, 19..22). Both frames
+# are selected, the Selection tool is active. Saved: $f1, $f2, $th (story), $a.
+# verify: the first frame's story id is still the story after threading ($f1/story).
+[[mark-threaded]]
+cmd = "file.new"
+
+[[mark-threaded]]
+cmd = "frame.create"
+params = { rect = [72, 72, 432, 140], content = "text", text = "Alpha beta", caret = false }
+save = "f1"
+
+[[mark-threaded]]
+cmd = "frame.create"
+params = { rect = [72, 200, 432, 400], content = "text", caret = false }
+save = "f2"
+
+[[mark-threaded]]
+cmd = "text.thread"
+params = { from = "$f1/id", to = "$f2/id" }
+save = "th"
+
+[[mark-threaded]]
+tool = "type"
+
+[[mark-threaded]]
+cmd = "text.select"
+params = { story = "$f1/story", anchor = 0, focus = 0 }
+
+[[mark-threaded]]
+cmd = "anchor.create"
+params = { name = "Target" }
+save = "a"
+
+[[mark-threaded]]
+cmd = "text.select"
+params = { story = "$f1/story", anchor = 8, focus = 8 }
+
+[[mark-threaded]]
+cmd = "footnote.insert"
+params = { text = "Note one" }
+
+[[mark-threaded]]
+cmd = "text.select"
+params = { story = "$f1/story", anchor = 16, focus = 16 }
+
+[[mark-threaded]]
+cmd = "index.addReference"
+params = { topic = "Alpha > Beta" }
+
+[[mark-threaded]]
+cmd = "text.select"
+params = { story = "$f1/story", anchor = 19, focus = 19 }
+
+[[mark-threaded]]
+cmd = "xref.insert"
+params = { anchor = "$a/id" }
+
+[[mark-threaded]]
+request = { method = "ui.tool.select", params = { tool = "selection" } }
+
+[[mark-threaded]]
+cmd = "selection.set"
+params = { ids = ["$f1/id", "$f2/id"] }
+
+
+# mark-table: a frame whose story is "Host" followed by a 2 x 2 table (cell 0,0 = "Cell words").
+# Saved: $frame, $t (story, table).
+[[mark-table]]
+cmd = "file.new"
+
+[[mark-table]]
+cmd = "frame.create"
+params = { rect = [72, 72, 432, 400], content = "text", text = "Host", caret = false }
+save = "frame"
+
+[[mark-table]]
+tool = "type"
+
+[[mark-table]]
+cmd = "text.select"
+params = { story = "$frame/story", anchor = 4, focus = 4 }
+
+[[mark-table]]
+cmd = "table.insert"
+params = { rows = 2, cols = 2, headerRows = 0 }
+save = "t"
+
+[[mark-table]]
+cmd = "table.setCell"
+params = { story = "$t/story", table = "$t/table", row = 0, col = 0, text = "Cell words" }
+
+
+# mark-cells: host text "Host" FOOTNOTE / table / "Tail" FOOTNOTE; the table (2 x 2) has an
+# endnote reference character in cell 0,1 and a second one in the cell merged over row 1.
+# The cell markers are typed marker characters (U+E00F, a payload is made for them), because
+# endnote.insert refuses a caret in a table cell. Saved: $frame, $t (story, table).
+# verify: text.insert accepts the marker character, table.insert at byte 8 splits the paragraph as
+# expected and the footnote offsets 4 and 12 are right for the text before the table.
+[[mark-cells]]
+cmd = "file.new"
+
+[[mark-cells]]
+cmd = "frame.create"
+params = { rect = [72, 72, 432, 400], content = "text", text = "Host\nTail", caret = false }
+save = "frame"
+
+[[mark-cells]]
+tool = "type"
+
+[[mark-cells]]
+cmd = "text.select"
+params = { story = "$frame/story", anchor = 4, focus = 4 }
+
+[[mark-cells]]
+cmd = "footnote.insert"
+params = { text = "Before" }
+
+[[mark-cells]]
+cmd = "text.select"
+params = { story = "$frame/story", anchor = 12, focus = 12 }
+
+[[mark-cells]]
+cmd = "footnote.insert"
+params = { text = "After" }
+
+[[mark-cells]]
+cmd = "text.select"
+params = { story = "$frame/story", anchor = 8, focus = 8 }
+
+[[mark-cells]]
+cmd = "table.insert"
+params = { rows = 2, cols = 2, headerRows = 0 }
+save = "t"
+
+[[mark-cells]]
+caret = { row = 0, col = 1, at = "end" }
+
+[[mark-cells]]
+cmd = "text.insert"
+params = { text = "\ue00f" }
+
+[[mark-cells]]
+select = { rows = [1, 1], cols = [0, 1] }
+
+[[mark-cells]]
+cmd = "table.merge"
+params = {}
+
+[[mark-cells]]
+caret = { row = 1, col = 0, at = "end" }
+
+[[mark-cells]]
+cmd = "text.insert"
+params = { text = "\ue00f" }
+
+
+# mark-cond: story "Alpha beta gamma delta" (beta = 6..10, gamma = 11..16, delta = 17..22), a
+# condition named Web. Saved: $frame.
+[[mark-cond]]
+cmd = "file.new"
+
+[[mark-cond]]
+cmd = "frame.create"
+params = { rect = [72, 72, 432, 400], content = "text", text = "Alpha beta gamma delta", caret = false }
+save = "frame"
+
+[[mark-cond]]
+tool = "type"
+
+[[mark-cond]]
+cmd = "condition.new"
+params = { name = "Web" }
+

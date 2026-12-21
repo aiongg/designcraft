@@ -1,0 +1,59 @@
+# FND-LIST-S18 (Out of scope). Page thumbnails are accessibility buttons named "Page <name>" that report
+# `selected`, so Pages panel selection and the removal guard are scripted; Links and Library rows are a person step.
+id = "FND-LIST-S18"
+title = "Pages, Links and Library selection behave as before"
+features = ["WSP-077"]
+observed_by = ["ui", "a11y", "document", "person"]
+setup = "list-s17"
+
+[[step]]
+cmd = "layout.pages.insert"
+params = { count = 5 }
+
+[[step]]
+request = { method = "ui.set", params = { panel = "pages" } }
+
+[[step]]
+screenshot = "Pages panel with six pages"
+
+# Shift-click selects a range from the clicked page, Cmd-click adds a page that isn't next to it.
+[[step]]
+click_label = { role = "Button", name = "Page 2" }
+[[step]]
+click_label = { role = "Button", name = "Page 4" }
+mods = ["shift"]
+[[step]]
+expect = { query = "a11y", find = { role = "Button", name = "Page 3" }, path = "/selected", equals = true }
+[[step]]
+expect = { query = "a11y", find = { role = "Button", name = "Page 5" }, path = "/selected", not_equals = true }
+[[step]]
+click_label = { role = "Button", name = "Page 6" }
+mods = ["cmd"]
+[[step]]
+expect = { query = "a11y", find = { role = "Button", name = "Page 6" }, path = "/selected", equals = true }
+[[step]]
+expect = { query = "a11y", find = { role = "Button", name = "Page 2" }, path = "/selected", equals = true }
+[[step]]
+expect = { query = "a11y", find = { role = "Button", name = "Page 5" }, path = "/selected", not_equals = true }
+[[step]]
+expect = { query = "a11y", find = { role = "Button", name = "Page 1" }, path = "/selected", not_equals = true }
+# Every page selected: the removal guard refuses to delete them all.
+[[step]]
+click_label = { role = "Button", name = "Page 1" }
+[[step]]
+click_label = { role = "Button", name = "Page 6" }
+mods = ["shift"]
+[[step]]
+expect = { query = "a11y", find = { role = "Button", name = "Page 5" }, path = "/selected", equals = true }
+[[step]]
+click_label = { name = "Delete selected pages" }
+[[step]]
+click_label = { role = "Button", name = "OK" }
+note = "the warning that the pages hold objects; the guard acts after it"
+[[step]]
+expect = { query = "document", path = "/pageCount", equals = 6 }
+# The Links and Library panels need placed files and a library this setup doesn't make.
+# item: live
+# steps: 1) Place two images and open a library with two items. 2) In the Links panel and the Library panel, click a row, Shift-click another, Cmd-click one. 3) Look at which rows are selected.
+[[step]]
+person = "Links and Library panels: click, Shift-click and Cmd-click select rows as they did before this package."

@@ -1,0 +1,57 @@
+id = "FND-INK-S12"
+title = "IDML export writes each ink's density and print flag, and import restores them"
+features = ["PRE-023"]
+observed_by = ["export", "document"]
+setup = "ink-doc"
+# Not scripted: importing an IDML whose NeutralDensity is NaN, -1, 1e9, empty or equal to the default (no IDML fixture can be written; the designcraft-idml tests cover them).
+# verify: file.exportIdml with a path returns {warnings}; the package's Graphic.xml is read with zip_entry (entry matched by its end).
+
+[[step]]
+cmd = "ink.options"
+params = { inks = [{ ink = "Gold", neutralDensity = 0.9 }, { ink = "Navy", print = false }] }
+
+[[step]]
+cmd = "file.exportIdml"
+params = { path = "$out/ink-s12.idml" }
+save = "exp"
+
+[[step]]
+expect = { query = "zip_entry", params = { path = "$out/ink-s12.idml", entry = "Graphic.xml" }, path = "", contains = "NeutralDensity=\"0.9\"" }
+
+[[step]]
+expect = { query = "zip_entry", params = { path = "$out/ink-s12.idml", entry = "Graphic.xml" }, path = "", contains = "PrintInk=\"false\"" }
+
+[[step]]
+expect = { query = "zip_entry", params = { path = "$out/ink-s12.idml", entry = "Graphic.xml" }, path = "", not_contains = "NeutralDensity=\"0.5\"", note = "not the old fixed value" }
+
+[[step]]
+expect = { saved = "exp", path = "/warnings", exists = false, note = "file.exportIdml leaves out `warnings` when there are none" }
+
+[[step]]
+cmd = "file.close"
+params = {}
+
+[[step]]
+cmd = "file.openIdml"
+params = { path = "$out/ink-s12.idml" }
+
+[[step]]
+expect = { query = "ink.list", path = "/inks/4/neutralDensity", equals = 0.9 }
+
+[[step]]
+expect = { query = "ink.list", path = "/inks/5/print", equals = false }
+
+[[step]]
+expect = { query = "ink.list", path = "/inks/0/neutralDensity", equals = 0.61, note = "an ink left at its default reads back as the default" }
+
+[[step]]
+cmd = "ink.options"
+params = { ink = "Placed Spot", print = false }
+
+[[step]]
+cmd = "file.exportIdml"
+params = { path = "$out/ink-s12b.idml" }
+save = "exp2"
+
+[[step]]
+expect = { saved = "exp2", path = "/warnings", contains = "1 ink setting(s) for inks without a swatch are not written to IDML" }

@@ -1,0 +1,77 @@
+id = "FND-PRESET-S02"
+title = "Edit… saves over the same name, New… adds a preset, user presets sort ignoring case, Edit a Copy… makes no stray copy on cancel"
+features = ["DOC-005"]
+observed_by = ["ui", "document"]
+
+[[step]]
+note = "Save Document Preset as 'Newsletter' (file.savePreset is what the dialog's Save Preset runs)"
+cmd = "file.savePreset"
+params = { name = "Newsletter", width = 400, height = 600, columns = 1 }
+[[step]]
+cmd = "app.managePresets"
+params = { kind = "document", select = "Newsletter" }
+[[step]]
+click_label = { role = "Button", name = "Edit…" }
+[[step]]
+note = "Edit… opens New Document with the name filled in (draft field presetName), on the Saved tab"
+expect = { query = "ui.inspect", path = "/dialog/id", equals = "newDocument" }
+[[step]]
+expect = { query = "ui.inspect", path = "/dialog/fields/presetName", equals = "Newsletter" }
+[[step]]
+expect = { query = "ui.inspect", path = "/dialog/fields/tab", equals = "saved" }
+[[step]]
+note = "change a value, press Save Preset (verify: 'columns' is a number field of the draft)"
+dialog_set = { field = "columns", value = 3 }
+[[step]]
+click_label = { role = "Button", name = "Save Preset" }
+[[step]]
+expect = { query = "preset.get", params = { kind = "document", name = "Newsletter" }, path = "/settings/columns", equals = 3 }
+[[step]]
+note = "the dialog stays open after Save Preset; close it"
+dialog_cancel = true
+[[step]]
+note = "file.new {preset} creates a document from the edited preset"
+cmd = "file.new"
+params = { preset = "Newsletter" }
+[[step]]
+note = "New… then Save as 'Flyer'"
+cmd = "app.managePresets"
+params = { kind = "document" }
+[[step]]
+click_label = { role = "Button", name = "New…" }
+[[step]]
+expect = { query = "ui.inspect", path = "/dialog/id", equals = "newDocument" }
+[[step]]
+click_label = { role = "Button", name = "Save Document Preset" }
+[[step]]
+dialog_set = { field = "presetName", value = "Flyer" }
+[[step]]
+click_label = { role = "Button", name = "Save Preset" }
+[[step]]
+expect = { query = "preset.get", params = { kind = "document", name = "Flyer" }, path = "/source", equals = "user" }
+[[step]]
+dialog_cancel = true
+[[step]]
+note = "user presets list after the built-ins, sorted ignoring case: Flyer before Newsletter. verify: 29 built-ins (the PRESETS table of designcraft-doc build.rs at d0b411df0), so the user presets are entries 29 and 30"
+expect = { query = "preset.list", params = { kind = "document" }, path = "/29/name", equals = "Flyer" }
+[[step]]
+expect = { query = "preset.list", params = { kind = "document" }, path = "/30/name", equals = "Newsletter" }
+[[step]]
+note = "Edit a Copy… on a built-in: opens New Document with a free '<name> copy' name; Cancel leaves no copy"
+cmd = "app.managePresets"
+params = { kind = "document", select = "A4" }
+[[step]]
+click_label = { role = "Button", name = "Edit a Copy…" }
+[[step]]
+expect = { query = "ui.inspect", path = "/dialog/id", equals = "newDocument" }
+[[step]]
+expect = { query = "ui.inspect", path = "/dialog/fields/presetName", equals = "A4 copy" }
+[[step]]
+dialog_cancel = true
+[[step]]
+expect = { query = "preset.list", params = { kind = "document" }, not_contains = { name = "A4 copy" } }
+[[step]]
+note = "saving over an existing name keeps one entry (the count of user presets stays two)"
+expect = { query = "preset.list", params = { kind = "document" }, length = 31 }
+[[step]]
+screenshot = "manager with Flyer and Newsletter after the built-ins"

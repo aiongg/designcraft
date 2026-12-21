@@ -1,0 +1,60 @@
+id = "FND-FIND-S05"
+title = "Marker codes: footnote reference, index marker and anchored object each match once; Change All of the anchored-object marker deletes the object and Undo restores it; the nested-style code is refused"
+features = ["TED-175"]
+observed_by = ["document"]
+setup = "fd-body"
+# fd-body: a document with one frame holding "Body text here." ($f).
+
+[[step]]
+note = "later positions first, so each insert leaves the earlier positions where they were"
+cmd = "text.select"
+params = { story = "$f/story", anchor = 14, focus = 14 }
+[[step]]
+cmd = "index.addReference"
+params = { topic = "Text" }
+[[step]]
+cmd = "text.select"
+params = { story = "$f/story", anchor = 4, focus = 4 }
+[[step]]
+cmd = "footnote.insert"
+params = { text = "A note." }
+[[step]]
+cmd = "frame.create"
+params = { rect = [10, 10, 20, 20], content = "unassigned" }
+save = "obj"
+[[step]]
+cmd = "anchored.insert"
+params = { ids = ["$obj/id"], story = "$f/story", pos = 0 }
+[[step]]
+expect = { query = "find.find", params = { find = "^F" }, length = 1 }
+[[step]]
+expect = { query = "find.find", params = { find = "^I" }, length = 1 }
+[[step]]
+expect = { query = "find.find", params = { find = "^a" }, length = 1 }
+[[step]]
+snapshot = { name = "withObject", query = "story.get", params = { story = "$f/story" } }
+[[step]]
+note = "Change All of ^a to nothing deletes the anchored object with its marker"
+cmd = "find.change"
+params = { find = "^a", change = "" }
+save = "r"
+[[step]]
+expect = { saved = "r", path = "/count", equals = 1 }
+[[step]]
+expect = { query = "find.find", params = { find = "^a" }, length = 0 }
+[[step]]
+expect = { query = "find.find", params = { find = "^F" }, length = 1 }
+[[step]]
+expect = { query = "find.find", params = { find = "^I" }, length = 1 }
+[[step]]
+note = "one Undo brings the object back. verify: story.get's `objects` array is the anchored objects"
+cmd = "edit.undo"
+[[step]]
+expect = { query = "find.find", params = { find = "^a" }, length = 1 }
+[[step]]
+expect = { query = "story.get", params = { story = "$f/story" }, path = "/text", same = "withObject" }
+[[step]]
+note = "^h and ~h: nested-style end markers aren't supported yet"
+expect = { query = "find.find", params = { find = "^h" }, error = "End Nested Style Here markers aren't supported yet" }
+[[step]]
+expect = { query = "find.find", params = { find = "~h", grep = true }, error = "End Nested Style Here markers aren't supported yet" }

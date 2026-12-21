@@ -1,0 +1,8 @@
+id = "FND-PRESET-S09b"
+title = "Browser: presets persist across a reload in the section store; Import… by the file picker; export downloads <name>.json; mcp --connect acts on the window's presets"
+features = ["DOC-005"]
+observed_by = ["ui", "document"]
+not_scriptable = "needs a browser host (wasm build in a browser: local storage, reload, the file picker with purpose presets:<kind>, a download) and an MCP session over mcp --connect. The runner hosts only the native app in-process or drives a native window over --live."
+
+[[step]]
+cmd = "preset.kinds"

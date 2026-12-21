@@ -1,0 +1,91 @@
+# verify: Preferences section id `files` and the draft keys equal the prefs.set names; a11y names are the checkbox and select labels.
+# persistence across a restart: not scripted (the runner can't restart the app)
+id = "FND-LINK-S14"
+title = "Four link preferences: defaults, values, the group labels, and a wrong enum value is refused without a change"
+features = ["GFX-117", "GFX-119", "GFX-120", "GFX-113", "GFX-058"]
+observed_by = ["ui", "document"]
+setup = "lk-doc"
+
+[[step]]
+expect = { query = "prefs.set", path = "/relinkPreservesDimensions", equals = true }
+
+[[step]]
+expect = { query = "prefs.set", path = "/relinkFolder", equals = "original" }
+
+[[step]]
+expect = { query = "prefs.set", path = "/findMissingLinks", equals = "auto" }
+
+[[step]]
+expect = { query = "prefs.set", path = "/checkLinksOnOpen", equals = true }
+
+[[step]]
+cmd = "app.preferences"
+params = {}
+
+[[step]]
+dialog_set = { field = "section", value = "files" }
+
+[[step]]
+expect = { query = "a11y", find = { name = "Relink Preserves Image Dimensions" }, exists = true }
+
+[[step]]
+expect = { query = "a11y", find = { name = "Default Relink Folder" }, exists = true }
+
+[[step]]
+expect = { query = "a11y", find = { name = "Find Missing Links When Opening" }, exists = true }
+
+[[step]]
+expect = { query = "a11y", find = { name = "Check Links When Opening Documents" }, exists = true }
+
+[[step]]
+screenshot = "File Handling: Links group"
+
+[[step]]
+dialog_set = { field = "relinkPreservesDimensions", value = false }
+
+[[step]]
+dialog_set = { field = "relinkFolder", value = "recent" }
+
+[[step]]
+dialog_set = { field = "findMissingLinks", value = "ask" }
+
+[[step]]
+dialog_set = { field = "checkLinksOnOpen", value = false }
+
+[[step]]
+dialog_confirm = true
+
+[[step]]
+expect = { query = "prefs.set", path = "/relinkPreservesDimensions", equals = false }
+
+[[step]]
+expect = { query = "prefs.set", path = "/relinkFolder", equals = "recent" }
+
+[[step]]
+expect = { query = "prefs.set", path = "/findMissingLinks", equals = "ask" }
+
+[[step]]
+expect = { query = "prefs.set", path = "/checkLinksOnOpen", equals = false }
+
+[[step]]
+cmd = "prefs.set"
+params = { relinkFolder = "nowhere" }
+expect_error = "relinkFolder must be original, recent or document"
+
+[[step]]
+cmd = "prefs.set"
+params = { findMissingLinks = "sometimes" }
+expect_error = "findMissingLinks must be auto"
+
+[[step]]
+expect = { query = "prefs.set", path = "/relinkFolder", equals = "recent" }
+note = "unchanged after the refusal"
+
+[[step]]
+expect = { query = "prefs.set", path = "/findMissingLinks", equals = "ask" }
+
+[[step]]
+cmd = "prefs.set"
+params = { relinkPreservesDimensions = true, relinkFolder = "original", findMissingLinks = "auto", checkLinksOnOpen = true }
+note = "put the defaults back"
+

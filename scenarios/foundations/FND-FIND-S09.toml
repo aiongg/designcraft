@@ -1,0 +1,114 @@
+id = "FND-FIND-S09"
+title = "All Documents scope: Find All lists matches from every open document, Find Next visits each once, Change All gives each changed document its own undo step"
+features = ["TED-073"]
+observed_by = ["document", "ui", "a11y"]
+setup = "fd-three-docs"
+# fd-three-docs (_setups.FIND.toml): documents 0 "cat and cat" ($a), 1 "one cat" ($b), 2 "no match" ($c); document 0 active.
+
+[[step]]
+note = "Find All: matches from both documents with a match, with a document index"
+cmd = "find.find"
+params = { find = "cat", scope = "allDocuments" }
+save = "all"
+[[step]]
+expect = { saved = "all", length = 3 }
+[[step]]
+expect = { saved = "all", contains = { document = 0 } }
+[[step]]
+expect = { saved = "all", contains = { document = 1 } }
+[[step]]
+expect = { saved = "all", not_contains = { document = 2 } }
+[[step]]
+note = "Find Next from the start of document 0: two matches in it, then the one in document 1 (which becomes active), then nothing"
+cmd = "text.select"
+params = { story = "$a/story", anchor = 0, focus = 0 }
+[[step]]
+cmd = "find.next"
+params = { find = "cat", scope = "allDocuments" }
+save = "n1"
+[[step]]
+expect = { saved = "n1", path = "/document", equals = 0 }
+[[step]]
+cmd = "find.next"
+params = { find = "cat", scope = "allDocuments" }
+save = "n2"
+[[step]]
+expect = { saved = "n2", path = "/document", equals = 0 }
+[[step]]
+cmd = "find.next"
+params = { find = "cat", scope = "allDocuments" }
+save = "n3"
+[[step]]
+expect = { saved = "n3", path = "/document", equals = 1 }
+[[step]]
+cmd = "find.next"
+params = { find = "cat", scope = "allDocuments" }
+save = "n4"
+[[step]]
+expect = { saved = "n4", exists = false }
+[[step]]
+note = "Change All in every open document with a match; the active document stays the one it was"
+cmd = "file.activate"
+params = { index = 0 }
+[[step]]
+cmd = "find.change"
+params = { find = "cat", change = "dog", scope = "allDocuments" }
+save = "ch"
+[[step]]
+expect = { saved = "ch", path = "/count", equals = 3 }
+[[step]]
+expect = { query = "story.get", params = { story = "$a/story" }, path = "/text", equals = "dog and dog" }
+[[step]]
+note = "Undo in document 1 restores only that document. verify: file.activate switches the active document for edit.undo"
+cmd = "file.activate"
+params = { index = 1 }
+[[step]]
+cmd = "edit.undo"
+[[step]]
+expect = { query = "story.get", params = { story = "$b/story" }, path = "/text", equals = "one cat" }
+[[step]]
+cmd = "file.activate"
+params = { index = 0 }
+[[step]]
+expect = { query = "story.get", params = { story = "$a/story" }, path = "/text", equals = "dog and dog" }
+[[step]]
+note = "the document without a match is untouched. Its undo stack depth is not readable (document.inspect has canUndo only); the Edit menu's Undo item names the last step, read below"
+cmd = "file.activate"
+params = { index = 2 }
+[[step]]
+expect = { query = "story.get", params = { story = "$c/story" }, path = "/text", equals = "no match" }
+# The Search select lists All Documents on the Text, GREP and Glyph tabs. verify: the select is a ComboBox named Search and its options are nodes once it is open.
+[[step]]
+request = { method = "ui.menu.invoke", params = { command = "app.findChange" } }
+[[step]]
+click_label = { role = "ComboBox", name_contains = "Search" }
+[[step]]
+expect = { query = "a11y", find = { name = "All Documents" }, exists = true }
+[[step]]
+key = "Escape"
+[[step]]
+click_label = { role = "RadioButton", name = "GREP" }
+[[step]]
+click_label = { role = "ComboBox", name_contains = "Search" }
+[[step]]
+expect = { query = "a11y", find = { name = "All Documents" }, exists = true }
+[[step]]
+key = "Escape"
+[[step]]
+click_label = { role = "RadioButton", name = "Glyph" }
+[[step]]
+click_label = { role = "ComboBox", name_contains = "Search" }
+[[step]]
+expect = { query = "a11y", find = { name = "All Documents" }, exists = true }
+[[step]]
+key = "Escape"
+# The Edit menu of the document without a match: its Undo is still the frame's creation, not the change. verify: the menu bar item is named Edit and the Undo item reads "Undo <what>".
+[[step]]
+dialog_cancel = true
+[[step]]
+click_label = { name = "Edit" }
+[[step]]
+expect = { query = "a11y", find = { role = "MenuItem", name_contains = "Undo" }, exists = true }
+[[step]]
+expect = { query = "a11y", find = { role = "MenuItem", name_contains = "Undo" }, path = "/name", not_contains = "Change" }
+note = "the Undo item names the frame's creation; a change would read 'Undo Change All'"

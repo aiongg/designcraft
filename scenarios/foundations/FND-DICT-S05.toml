@@ -1,0 +1,38 @@
+# PR 1: Ignore All with no language. Per-language ignore, ignoredWords and unignoreWord are S05b.
+# a removed word of the document beats Ignore All; restart (ignored words gone): not scripted
+id = "FND-DICT-S05"
+title = "Ignore All is for the session only: the word is accepted until the app closes and is not saved in the document"
+features = ["LAN-018"]
+observed_by = ["document"]
+setup = "dc-doc"
+
+[[step]]
+cmd = "frame.create"
+params = { rect = [72, 72, 400, 200], content = "text", text = "A Xzqvb word." }
+save = "f"
+
+[[step]]
+cmd = "text.select"
+params = { story = "$f/story", anchor = 0, focus = 0 }
+
+[[step]]
+expect = { query = "spelling.check", params = { suggestions = false }, contains = { word = "Xzqvb" } }
+
+[[step]]
+cmd = "spelling.ignoreWord"
+params = { word = "Xzqvb" }
+
+[[step]]
+expect = { query = "spelling.check", params = { suggestions = false }, not_contains = { word = "Xzqvb" } }
+
+[[step]]
+expect = { query = "spelling.words", length = 0 }
+note = "nothing is saved in the document"
+
+[[step]]
+cmd = "spelling.setWords"
+params = { list = "removed", words = ["Xzqvb"] }
+
+[[step]]
+expect = { query = "spelling.check", params = { suggestions = false }, contains = { word = "Xzqvb" } }
+

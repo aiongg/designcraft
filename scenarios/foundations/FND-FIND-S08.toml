@@ -1,0 +1,114 @@
+id = "FND-FIND-S08"
+title = "GREP glyph sets and POSIX classes: [[=e=]] finds e, E and é but not f; [[:unicode:]] and [[:control:]]; malformed forms give an error, not a crash"
+features = ["TED-074", "TED-083"]
+observed_by = ["document", "ui", "a11y"]
+setup = "fd-posix"
+# fd-posix (_setups.FIND.toml): "é E e f ő é <U+0001>".
+
+[[step]]
+note = "[[=e=]]: every form of e (é, E, e, é), not f and not ő. verify: E is in the set (the spec lists it) although GREP is case-sensitive by default"
+expect = { query = "find.find", params = { find = "[[=e=]]", grep = true }, length = 4 }
+[[step]]
+expect = { query = "find.find", params = { find = "[[=e=]]", grep = true }, not_contains = { text = "f" } }
+[[step]]
+note = "[[:unicode:]] finds ő and not é. verify: the class means characters outside the Latin-1 range"
+expect = { query = "find.find", params = { find = "[[:unicode:]]", grep = true }, length = 1 }
+[[step]]
+expect = { query = "find.find", params = { find = "[[:unicode:]]", grep = true }, path = "/0/text", equals = "ő" }
+[[step]]
+expect = { query = "find.find", params = { find = "[[:control:]]", grep = true }, length = 1 }
+[[step]]
+note = "malformed forms give a visible error and no match. verify: the error text; only the two-character form's text is in the spec"
+expect = { query = "find.find", params = { find = "[[=ab=]]", grep = true }, error = "takes one character" }
+[[step]]
+expect = { query = "find.find", params = { find = "[[==]]", grep = true }, error = "GREP" }
+[[step]]
+expect = { query = "find.find", params = { find = "[[=", grep = true }, error = "GREP" }
+[[step]]
+note = "the app is still usable after the errors"
+expect = { query = "find.find", params = { find = "f", grep = true }, length = 1 }
+# The Find what picker on the GREP tab: Repeat, Match, Modifiers and POSIX.
+# verify: the dialog opens through app.findChange on its Text tab; the pickers are the buttons "Insert Special Character for Find|Change"; a submenu row opens by hovering it; labels are "<name> (<code>)"; ui.inspect lists the draft under /dialog/fields.
+[[step]]
+request = { method = "ui.menu.invoke", params = { command = "app.findChange" } }
+[[step]]
+click_label = { role = "RadioButton", name = "GREP" }
+[[step]]
+click_label = { role = "Button", name = "Insert Special Character for Find" }
+[[step]]
+hover_label = { role = "MenuItem", name = "Repeat" }
+[[step]]
+expect = { query = "a11y", find = { role = "MenuItem", name = "Zero or One Time (?)" }, exists = true }
+[[step]]
+expect = { query = "a11y", find = { role = "MenuItem", name = "Zero or More Times (*)" }, exists = true }
+[[step]]
+expect = { query = "a11y", find = { role = "MenuItem", name = "One or More Times (+)" }, exists = true }
+[[step]]
+expect = { query = "a11y", find = { role = "MenuItem", name = "Zero or One Time, Shortest Match (??)" }, exists = true }
+[[step]]
+expect = { query = "a11y", find = { role = "MenuItem", name = "Zero or More Times, Shortest Match (*?)" }, exists = true }
+[[step]]
+expect = { query = "a11y", find = { role = "MenuItem", name = "One or More Times, Shortest Match (+?)" }, exists = true }
+[[step]]
+hover_label = { role = "MenuItem", name = "Match" }
+[[step]]
+expect = { query = "a11y", find = { role = "MenuItem", name = "Marking Subexpression (())" }, exists = true }
+[[step]]
+expect = { query = "a11y", find = { role = "MenuItem", name = "Non-Marking Subexpression ((?:))" }, exists = true }
+[[step]]
+expect = { query = "a11y", find = { role = "MenuItem", name = "Character Set ([])" }, exists = true }
+[[step]]
+expect = { query = "a11y", find = { role = "MenuItem", name = "Or (|)" }, exists = true }
+[[step]]
+expect = { query = "a11y", find = { role = "MenuItem", name = "Positive Lookbehind ((?<=))" }, exists = true }
+[[step]]
+expect = { query = "a11y", find = { role = "MenuItem", name = "Negative Lookbehind ((?<!))" }, exists = true }
+[[step]]
+expect = { query = "a11y", find = { role = "MenuItem", name = "Positive Lookahead ((?=))" }, exists = true }
+[[step]]
+expect = { query = "a11y", find = { role = "MenuItem", name = "Negative Lookahead ((?!))" }, exists = true }
+[[step]]
+hover_label = { role = "MenuItem", name = "Modifiers" }
+[[step]]
+expect = { query = "a11y", find = { role = "MenuItem", name = "Case-Insensitive On ((?i))" }, exists = true }
+[[step]]
+expect = { query = "a11y", find = { role = "MenuItem", name = "Case-Insensitive Off ((?-i))" }, exists = true }
+[[step]]
+expect = { query = "a11y", find = { role = "MenuItem", name = "Multiline On ((?m))" }, exists = true }
+[[step]]
+expect = { query = "a11y", find = { role = "MenuItem", name = "Multiline Off ((?-m))" }, exists = true }
+[[step]]
+expect = { query = "a11y", find = { role = "MenuItem", name = "Single-Line On ((?s))" }, exists = true }
+[[step]]
+expect = { query = "a11y", find = { role = "MenuItem", name = "Single-Line Off ((?-s))" }, exists = true }
+[[step]]
+hover_label = { role = "MenuItem", name = "POSIX" }
+[[step]]
+expect = { query = "a11y", find = { role = "MenuItem", name = "Glyph Set ([[==]])" }, exists = true }
+[[step]]
+expect = { query = "a11y", find = { role = "MenuItem", name = "[[:unicode:]]" }, exists = true }
+# A pair inserts both halves with the caret between them: a character typed next lands between.
+[[step]]
+hover_label = { role = "MenuItem", name = "Match" }
+[[step]]
+click_label = { role = "MenuItem", name = "Positive Lookbehind ((?<=))" }
+[[step]]
+expect = { query = "ui.inspect", path = "/dialog/fields/find", equals = "(?<=)" }
+[[step]]
+text = "X"
+[[step]]
+expect = { query = "ui.inspect", path = "/dialog/fields/find", equals = "(?<=X)" }
+[[step]]
+dialog_set = { field = "find", value = "" }
+[[step]]
+click_label = { role = "Button", name = "Insert Special Character for Find" }
+[[step]]
+hover_label = { role = "MenuItem", name = "POSIX" }
+[[step]]
+click_label = { role = "MenuItem", name = "Glyph Set ([[==]])" }
+[[step]]
+expect = { query = "ui.inspect", path = "/dialog/fields/find", equals = "[[==]]" }
+[[step]]
+text = "e"
+[[step]]
+expect = { query = "ui.inspect", path = "/dialog/fields/find", equals = "[[=e=]]" }

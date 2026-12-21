@@ -1,0 +1,101 @@
+# FND-LIST-S05 (WSP-077). Decision of the Wave 1 lead (DS-31.17): FND-STYLE enables deleting several styles, as
+# the FND-LIST spec says, so with two styles selected the row menu's Delete is enabled and deletes both in one
+# undo step. In the Paragraph Styles panel Delete is the row menu's 'Delete Paragraph Style...' (the footer has no
+# delete button); it opens the delete dialog. In Object Styles the row menu's Duplicate Style and Delete Style are
+# enabled the same way for several selected styles.
+id = "FND-LIST-S05"
+title = "Delete Style is enabled while several styles are selected and deletes them all in one undo step"
+features = ["WSP-077"]
+observed_by = ["ui", "a11y"]
+setup = "list-styles"
+
+[[step]]
+request = { method = "ui.set", params = { panel = "paragraphStyles" } }
+
+[[step]]
+click_label = "Alder"
+
+[[step]]
+click_label = "Birch"
+shift = true
+
+[[step]]
+click_label = "Birch"
+button = "right"
+
+[[step]]
+expect = { query = "a11y", find = { role = "MenuItem", name_contains = "Delete Paragraph Style" }, path = "/enabled", equals = true }
+
+[[step]]
+click_label = { role = "MenuItem", name_contains = "Delete Paragraph Style" }
+
+[[step]]
+dialog_confirm = true
+
+[[step]]
+expect = { query = "document.inspect", path = "/paragraphStyles", not_contains = "Alder" }
+
+[[step]]
+expect = { query = "document.inspect", path = "/paragraphStyles", not_contains = "Birch" }
+
+[[step]]
+expect = { query = "document.inspect", path = "/paragraphStyles", contains = "Cedar" }
+
+# One undo brings both back.
+[[step]]
+menu = "Edit › Undo"
+
+[[step]]
+expect = { query = "document.inspect", path = "/paragraphStyles", contains = "Alder" }
+
+[[step]]
+expect = { query = "document.inspect", path = "/paragraphStyles", contains = "Birch" }
+
+[[step]]
+screenshot = "after the undo"
+
+[[step]]
+note = "the row, not the panel header's label of the applied style (Cedar after the undo)"
+click_label = { role = "TreeItem", name = "Cedar" }
+
+[[step]]
+click_label = { role = "TreeItem", name = "Cedar" }
+button = "right"
+
+[[step]]
+expect = { query = "a11y", find = { role = "MenuItem", name_contains = "Delete Paragraph Style" }, path = "/enabled", equals = true }
+
+[[step]]
+key = "Escape"
+
+[[step]]
+request = { method = "ui.set", params = { panel = "objectStyles" } }
+
+[[step]]
+cmd = "style.object.create"
+params = { name = "Plate" }
+
+[[step]]
+cmd = "style.object.create"
+params = { name = "Slab" }
+
+[[step]]
+click_label = "Plate"
+
+[[step]]
+click_label = "Slab"
+mods = ["cmd"]
+
+[[step]]
+click_label = "Slab"
+button = "right"
+
+[[step]]
+expect = { query = "a11y", find = { role = "MenuItem", name_contains = "Duplicate Style" }, path = "/enabled", equals = true }
+
+[[step]]
+expect = { query = "a11y", find = { role = "MenuItem", name_contains = "Delete Style" }, path = "/enabled", equals = true }
+
+[[step]]
+key = "Escape"
+

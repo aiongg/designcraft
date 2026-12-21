@@ -1,0 +1,29 @@
+id = "FND-PREFS-S13"
+title = "app.preferences opens on the named page; an unknown or hidden page opens General"
+features = ["WSP-134"]
+observed_by = ["ui"]
+setup = "prefs-doc"
+# PR 2 (#4634). The spec's hidden example (Dictionary) is listed with no document now: AI Agents is the hidden page
+# (verify: the in-process app takes no agents, so `agents` is not listed).
+
+[[step]]
+cmd = "app.preferences"
+params = { section = "grids" }
+[[step]]
+expect = { query = "a11y", find = { role = "ListItem", name = "Grids" }, path = "/selected", equals = true }
+[[step]]
+dialog_cancel = true
+[[step]]
+cmd = "app.preferences"
+params = { section = "nonexistent" }
+[[step]]
+expect = { query = "a11y", find = { role = "ListItem", name = "General" }, path = "/selected", equals = true }
+[[step]]
+dialog_cancel = true
+[[step]]
+cmd = "app.preferences"
+params = { section = "agents" }
+[[step]]
+expect = { query = "a11y", find = { role = "ListItem", name = "AI Agents" }, exists = false, note = "verify: not listed while the window takes no agents" }
+[[step]]
+expect = { query = "a11y", find = { role = "ListItem", name = "General" }, path = "/selected", equals = true }

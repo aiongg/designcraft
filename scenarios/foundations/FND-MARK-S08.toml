@@ -1,0 +1,301 @@
+# FND-MARK-S08 (spec steps 4, 7). Paragraph 1 (bytes 0..38) holds an anchor, cross-reference,
+# footnote, endnote, index marker, editorial note and anchored object. Dragging it to the end of the
+# story must keep each kind's payload equal to the original (compared as relations: same as the
+# snapshot taken first). The drop at (420,200) is below the body text, the footnote and endnote areas
+# sit lower in the frame. The edge drop releases at (74,80), byte 0, the start of the range.
+# Status: fully scriptable. verify: the bytes in the setup (see _setups.MARK.toml), and that the
+# drop at (420,200) is not captured by the footnote area at the bottom of the frame.
+id = "FND-MARK-S08"
+title = "Dragging a paragraph with every kind of marker keeps every payload; Undo restores the story"
+features = []
+observed_by = ["document"]
+setup = "mark-all"
+
+[[step]]
+snapshot = { name = "fn0", query = "footnote.list" }
+
+[[step]]
+snapshot = { name = "en0", query = "endnote.list" }
+
+[[step]]
+snapshot = { name = "no0", query = "note.list" }
+
+[[step]]
+snapshot = { name = "ix0", query = "index.list" }
+
+[[step]]
+snapshot = { name = "an0", query = "anchor.list" }
+
+[[step]]
+snapshot = { name = "xr0", query = "xref.list" }
+
+[[step]]
+snapshot = { name = "mk0", query = "story.marks", params = { story = "$frame/story" } }
+
+[[step]]
+snapshot = { name = "t0", query = "story.get", params = { story = "$frame/story" } }
+
+[[step]]
+expect = { query = "story.marks", params = { story = "$frame/story" }, path = "/points", length = 7 }
+
+[[step]]
+cmd = "text.select"
+params = { story = "$frame/story", anchor = 0, focus = 38 }
+
+[[step]]
+cmd = "text.placeCaret"
+params = { frame = "$frame/id", point = [74, 80] }
+
+[[step]]
+cmd = "text.release"
+params = { frame = "$frame/id", point = [420, 200], moved = true }
+
+[[step]]
+expect = { query = "story.get", params = { story = "$frame/story" }, path = "/text", contains = "\nTailStart" }
+
+[[step]]
+expect = { query = "footnote.list", path = "/0/text", same = "fn0" }
+
+[[step]]
+expect = { query = "footnote.list", path = "/0/id", same = "fn0" }
+
+[[step]]
+expect = { query = "endnote.list", path = "/0/text", same = "en0" }
+
+[[step]]
+expect = { query = "endnote.list", path = "/0/id", same = "en0" }
+
+[[step]]
+expect = { query = "endnote.list", path = "/0/number", same = "en0" }
+
+[[step]]
+expect = { query = "note.list", path = "/0/text", same = "no0" }
+
+[[step]]
+expect = { query = "note.list", path = "/0/author", same = "no0" }
+
+[[step]]
+expect = { query = "note.list", path = "/0/id", same = "no0" }
+
+[[step]]
+expect = { query = "index.list", path = "/0/topics", same = "ix0" }
+
+[[step]]
+expect = { query = "anchor.list", path = "/0/id", same = "an0" }
+
+[[step]]
+expect = { query = "anchor.list", path = "/0/name", same = "an0" }
+
+[[step]]
+expect = { query = "xref.list", path = "/0/target", same = "xr0" }
+
+[[step]]
+expect = { query = "story.marks", params = { story = "$frame/story" }, path = "/points", length = 7 }
+
+[[step]]
+expect = { query = "story.marks", params = { story = "$frame/story" }, path = "/points/0/kind", equals = "anchor" }
+
+[[step]]
+expect = { query = "story.marks", params = { story = "$frame/story" }, path = "/points/1/kind", equals = "xref" }
+
+[[step]]
+expect = { query = "story.marks", params = { story = "$frame/story" }, path = "/points/2/kind", equals = "footnote" }
+
+[[step]]
+expect = { query = "story.marks", params = { story = "$frame/story" }, path = "/points/3/kind", equals = "endnote" }
+
+[[step]]
+expect = { query = "story.marks", params = { story = "$frame/story" }, path = "/points/4/kind", equals = "index" }
+
+[[step]]
+expect = { query = "story.marks", params = { story = "$frame/story" }, path = "/points/5/kind", equals = "editorial" }
+
+[[step]]
+expect = { query = "story.marks", params = { story = "$frame/story" }, path = "/points/6/kind", equals = "object" }
+
+[[step]]
+expect = { query = "story.marks", params = { story = "$frame/story" }, path = "/points/0/id", same = "mk0" }
+
+[[step]]
+expect = { query = "story.marks", params = { story = "$frame/story" }, path = "/points/2/id", same = "mk0" }
+
+[[step]]
+expect = { query = "story.marks", params = { story = "$frame/story" }, path = "/points/3/id", same = "mk0" }
+
+[[step]]
+expect = { query = "story.marks", params = { story = "$frame/story" }, path = "/points/5/id", same = "mk0" }
+
+[[step]]
+expect = { query = "story.marks", params = { story = "$frame/story" }, path = "/points/6/id", same = "mk0" }
+
+[[step]]
+cmd = "edit.undo"
+
+[[step]]
+expect = { query = "story.get", params = { story = "$frame/story" }, path = "/text", same = "t0" }
+
+[[step]]
+expect = { query = "footnote.list", path = "/0/text", same = "fn0" }
+
+[[step]]
+expect = { query = "footnote.list", path = "/0/id", same = "fn0" }
+
+[[step]]
+expect = { query = "endnote.list", path = "/0/text", same = "en0" }
+
+[[step]]
+expect = { query = "endnote.list", path = "/0/id", same = "en0" }
+
+[[step]]
+expect = { query = "endnote.list", path = "/0/number", same = "en0" }
+
+[[step]]
+expect = { query = "note.list", path = "/0/text", same = "no0" }
+
+[[step]]
+expect = { query = "note.list", path = "/0/author", same = "no0" }
+
+[[step]]
+expect = { query = "note.list", path = "/0/id", same = "no0" }
+
+[[step]]
+expect = { query = "index.list", path = "/0/topics", same = "ix0" }
+
+[[step]]
+expect = { query = "anchor.list", path = "/0/id", same = "an0" }
+
+[[step]]
+expect = { query = "anchor.list", path = "/0/name", same = "an0" }
+
+[[step]]
+expect = { query = "xref.list", path = "/0/target", same = "xr0" }
+
+[[step]]
+expect = { query = "story.marks", params = { story = "$frame/story" }, path = "/points", length = 7 }
+
+[[step]]
+expect = { query = "story.marks", params = { story = "$frame/story" }, path = "/points/0/kind", equals = "anchor" }
+
+[[step]]
+expect = { query = "story.marks", params = { story = "$frame/story" }, path = "/points/1/kind", equals = "xref" }
+
+[[step]]
+expect = { query = "story.marks", params = { story = "$frame/story" }, path = "/points/2/kind", equals = "footnote" }
+
+[[step]]
+expect = { query = "story.marks", params = { story = "$frame/story" }, path = "/points/3/kind", equals = "endnote" }
+
+[[step]]
+expect = { query = "story.marks", params = { story = "$frame/story" }, path = "/points/4/kind", equals = "index" }
+
+[[step]]
+expect = { query = "story.marks", params = { story = "$frame/story" }, path = "/points/5/kind", equals = "editorial" }
+
+[[step]]
+expect = { query = "story.marks", params = { story = "$frame/story" }, path = "/points/6/kind", equals = "object" }
+
+[[step]]
+expect = { query = "story.marks", params = { story = "$frame/story" }, path = "/points/0/id", same = "mk0" }
+
+[[step]]
+expect = { query = "story.marks", params = { story = "$frame/story" }, path = "/points/2/id", same = "mk0" }
+
+[[step]]
+expect = { query = "story.marks", params = { story = "$frame/story" }, path = "/points/3/id", same = "mk0" }
+
+[[step]]
+expect = { query = "story.marks", params = { story = "$frame/story" }, path = "/points/5/id", same = "mk0" }
+
+[[step]]
+expect = { query = "story.marks", params = { story = "$frame/story" }, path = "/points/6/id", same = "mk0" }
+
+[[step]]
+cmd = "text.select"
+params = { story = "$frame/story", anchor = 0, focus = 38 }
+
+[[step]]
+cmd = "text.placeCaret"
+params = { frame = "$frame/id", point = [74, 80] }
+
+[[step]]
+cmd = "text.release"
+params = { frame = "$frame/id", point = [74, 80], moved = true }
+
+[[step]]
+expect = { query = "story.get", params = { story = "$frame/story" }, path = "/text", same = "t0" }
+
+[[step]]
+expect = { query = "footnote.list", path = "/0/text", same = "fn0" }
+
+[[step]]
+expect = { query = "footnote.list", path = "/0/id", same = "fn0" }
+
+[[step]]
+expect = { query = "endnote.list", path = "/0/text", same = "en0" }
+
+[[step]]
+expect = { query = "endnote.list", path = "/0/id", same = "en0" }
+
+[[step]]
+expect = { query = "endnote.list", path = "/0/number", same = "en0" }
+
+[[step]]
+expect = { query = "note.list", path = "/0/text", same = "no0" }
+
+[[step]]
+expect = { query = "note.list", path = "/0/author", same = "no0" }
+
+[[step]]
+expect = { query = "note.list", path = "/0/id", same = "no0" }
+
+[[step]]
+expect = { query = "index.list", path = "/0/topics", same = "ix0" }
+
+[[step]]
+expect = { query = "anchor.list", path = "/0/id", same = "an0" }
+
+[[step]]
+expect = { query = "anchor.list", path = "/0/name", same = "an0" }
+
+[[step]]
+expect = { query = "xref.list", path = "/0/target", same = "xr0" }
+
+[[step]]
+expect = { query = "story.marks", params = { story = "$frame/story" }, path = "/points", length = 7 }
+
+[[step]]
+expect = { query = "story.marks", params = { story = "$frame/story" }, path = "/points/0/kind", equals = "anchor" }
+
+[[step]]
+expect = { query = "story.marks", params = { story = "$frame/story" }, path = "/points/1/kind", equals = "xref" }
+
+[[step]]
+expect = { query = "story.marks", params = { story = "$frame/story" }, path = "/points/2/kind", equals = "footnote" }
+
+[[step]]
+expect = { query = "story.marks", params = { story = "$frame/story" }, path = "/points/3/kind", equals = "endnote" }
+
+[[step]]
+expect = { query = "story.marks", params = { story = "$frame/story" }, path = "/points/4/kind", equals = "index" }
+
+[[step]]
+expect = { query = "story.marks", params = { story = "$frame/story" }, path = "/points/5/kind", equals = "editorial" }
+
+[[step]]
+expect = { query = "story.marks", params = { story = "$frame/story" }, path = "/points/6/kind", equals = "object" }
+
+[[step]]
+expect = { query = "story.marks", params = { story = "$frame/story" }, path = "/points/0/id", same = "mk0" }
+
+[[step]]
+expect = { query = "story.marks", params = { story = "$frame/story" }, path = "/points/2/id", same = "mk0" }
+
+[[step]]
+expect = { query = "story.marks", params = { story = "$frame/story" }, path = "/points/3/id", same = "mk0" }
+
+[[step]]
+expect = { query = "story.marks", params = { story = "$frame/story" }, path = "/points/5/id", same = "mk0" }
+
+[[step]]
+expect = { query = "story.marks", params = { story = "$frame/story" }, path = "/points/6/id", same = "mk0" }
+

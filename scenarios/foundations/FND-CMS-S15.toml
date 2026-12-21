@@ -1,0 +1,71 @@
+id = "FND-CMS-S15"
+title = "Save and reopen keeps tags, intents and per-image settings; a document with defaults writes no colour data"
+features = ["COL-223", "COL-224"]
+observed_by = ["document", "render"]
+setup = "cms-reset"
+# Not scripted: a file saved before this package and an older build opening a new file (no older build here), the
+# embedded ICC asset of a user profile (no ICC writer; see FND-CMS-S06b), and "pixel-identical with default
+# settings" against an old file. verify: a saved .designcraft is a zip whose document entry is named by
+# zip_entry without `entry`; read the list first.
+
+[[step]]
+cmd = "file.new"
+[[step]]
+note = "a document with default profiles and no image settings writes no colour keys"
+cmd = "file.place"
+params = { base64 = "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAAFElEQVR4nGOUqzjBgA0wYRUdtBIAFSEBbljO5/4AAAAASUVORK5CYII=", name = "plain.png", x = 0, y = 0, width = 100 }
+save = "plain"
+[[step]]
+cmd = "file.saveAs"
+params = { path = "$out/defaults.designcraft" }
+[[step]]
+expect = { query = "zip_entry", params = { path = "$out/defaults.designcraft" }, exists = true, save = "entries" }
+[[step]]
+expect = { query = "zip_entry", params = { path = "$out/defaults.designcraft", entry = "document.json" }, not_contains = "colorProfiles" }
+[[step]]
+note = "tags, intents and an image's own settings"
+cmd = "color.assignProfiles"
+params = { rgb = "Adobe RGB (1998) compatible", cmyk = "DesignCraft Generic CMYK (SWOP-like)", solidIntent = "absolute", imageIntent = "perceptual", blendIntent = "saturation" }
+[[step]]
+cmd = "file.place"
+params = { base64 = "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAA7GlDQ1BGaXh0dXJlIFdpZGUgUkdCAAB4nGNgYLyTl5+XyuTAwJCbV1IU5O6kEBEZpcCABBKTiwsY8IJv1xgYQfRlXfzqsALOlNTiZCD9AYizkwuKShgYGGOAbPnykgIQuwbIFikCOgrIngBip0PYS0DsJAh7B1hNSJAzkH0GyBZIR2InIbGhdoGAoFtmRUlpUapCeGZKqgLQ42S4HS8oSa0oAdH+5XkK5flF2ToKefkKyfkFlUWZ6RlAGUQ4I8IPITZHFKgT6EeWfwgxk34GhgV6DAz80xFiakZAbwHF9s1LLi0qg1rNyGTMwAAAKYlBTjTnhuMAAAAUSURBVHicYzxhI8eADTBhFR20EgDn/gEyBvIzqQAAAABJRU5ErkJggg==", name = "embedded.png", x = 120, y = 0, width = 100 }
+save = "img"
+[[step]]
+cmd = "object.imageColorSettings"
+params = { ids = ["$img/id"], profile = "Adobe RGB (1998) compatible", intent = "relative" }
+[[step]]
+cmd = "color.documentProfiles"
+save = "tags_before"
+[[step]]
+cmd = "object.imageColorSettings"
+params = { ids = ["$img/id"] }
+save = "img_before"
+[[step]]
+cmd = "file.saveAs"
+params = { path = "$out/tagged.designcraft" }
+[[step]]
+expect = { query = "zip_entry", params = { path = "$out/tagged.designcraft", entry = "document.json" }, contains = "colorProfiles" }
+[[step]]
+cmd = "file.close"
+params = {}
+[[step]]
+cmd = "file.open"
+params = { path = "$out/tagged.designcraft" }
+[[step]]
+expect = { query = "color.documentProfiles", path = "/rgb", equals = "Adobe RGB (1998) compatible" }
+[[step]]
+expect = { query = "color.documentProfiles", path = "/solidIntent", equals = "absolute" }
+[[step]]
+expect = { query = "color.documentProfiles", path = "/imageIntent", equals = "perceptual" }
+[[step]]
+expect = { query = "color.documentProfiles", path = "/blendIntent", equals = "saturation" }
+[[step]]
+expect = { query = "color.documentProfiles", path = "/cmyk", equals = "$tags_before/cmyk" }
+[[step]]
+note = "the image keeps its own profile and intent (ids are kept by a native save)"
+expect = { query = "object.imageColorSettings", params = { ids = ["$img/id"] }, path = "/graphics/0/profile", equals = "Adobe RGB (1998) compatible" }
+[[step]]
+expect = { query = "object.imageColorSettings", params = { ids = ["$img/id"] }, path = "/graphics/0/intent", equals = "relative" }
+[[step]]
+note = "the image without settings still has none (it reads as the default of its kind)"
+expect = { query = "object.imageColorSettings", params = { ids = ["$plain/id"] }, path = "/graphics/0/profile", equals = "default" }

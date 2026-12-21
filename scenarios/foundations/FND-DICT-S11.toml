@@ -1,0 +1,71 @@
+# needs: #4680 (user dictionaries, install and remove; not in the rollup: the commands don't exist at 9df77edf3). verify: `app.open` goes through the window's open path that shows the choice dialog; dialog and button names.
+# User Dictionary Word List and Escape (= Keep Both): the same pattern on a fresh open of the file
+id = "FND-DICT-S11"
+title = "Word list choice on open: only a file with conflicting breaks asks; each button sets composeUsing; Keep Both is the default; headless open reports wordListConflicts"
+features = ["LAN-029"]
+observed_by = ["ui", "a11y", "document"]
+setup = "dc-p2"
+
+[[step]]
+cmd = "dictionary.addWord"
+params = { word = "exam~ple", language = "*" }
+
+[[step]]
+cmd = "file.new"
+
+[[step]]
+cmd = "hyphenation.addException"
+params = { word = "ex~ample" }
+
+[[step]]
+cmd = "file.saveAs"
+params = { path = "$out/s11-conflict.designcraft" }
+
+[[step]]
+cmd = "file.new"
+
+[[step]]
+cmd = "file.saveAs"
+params = { path = "$out/s11-plain.designcraft" }
+
+[[step]]
+cmd = "file.open"
+params = { path = "$out/s11-conflict.designcraft" }
+save = "o1"
+
+[[step]]
+expect = { saved = "o1", path = "/wordListConflicts", equals = 1 }
+note = "headless open shows nothing and returns the count"
+
+[[step]]
+cmd = "file.open"
+params = { path = "$out/s11-plain.designcraft" }
+save = "o2"
+
+[[step]]
+expect = { saved = "o2", path = "/wordListConflicts", equals = 0 }
+
+[[step]]
+cmd = "app.open"
+params = { path = "$out/s11-conflict.designcraft" }
+
+[[step]]
+expect = { query = "a11y", find = { name_contains = "hyphenate 1 words differently" }, exists = true }
+note = "verify: the dialog text"
+
+[[step]]
+expect = { query = "a11y", find = { role = "Button", name = "Keep Both (Document First)" }, path = "/focused", equals = true }
+
+[[step]]
+click_label = { role = "Button", name = "Document Word List" }
+
+[[step]]
+expect = { query = "document.preferences", path = "/composeUsing", equals = "document" }
+
+[[step]]
+cmd = "edit.undo"
+
+[[step]]
+expect = { query = "document.preferences", path = "/composeUsing", equals = "both" }
+note = "one undo step"
+

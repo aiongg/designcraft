@@ -1,0 +1,65 @@
+id = "FND-FX-S16"
+title = "Save and reopen natively: every level, blend and effect survives"
+features = ["COL-143", "COL-154"]
+observed_by = ["document", "render"]
+setup = "fx-all"
+# needs: #4691 for the pixel comparison. The saved file's document.json is read with zip_entry ("saving default levels writes no
+# `levels` key", the key present when levels are set). Not scriptable here: "an old file saved before this package opens with
+# default levels and renders pixel-identical" (a fixture of the old format; fs = write has no generator for one). The engine
+# test in crates/doc covers the format boundary.
+
+[[step]]
+cmd = "object.opacity"
+params = { opacity = 0.4, blend = "Multiply", level = "fill", ids = ["$r/id"] }
+[[step]]
+cmd = "object.opacity"
+params = { opacity = 0.5, level = "text", ids = ["$t/id"] }
+[[step]]
+cmd = "object.effects"
+params = { level = "graphic", effects = { dropShadow = { on = true } }, ids = ["$im/id"] }
+[[step]]
+cmd = "object.effects"
+params = { level = "stroke", effects = { outerGlow = { on = true } }, opacity = 0.7, ids = ["$r/id"] }
+[[step]]
+snapshot = { name = "rect", query = "object.levels", params = { ids = ["$r/id"] } }
+[[step]]
+snapshot = { name = "text", query = "object.levels", params = { ids = ["$t/id"] } }
+[[step]]
+snapshot = { name = "image", query = "object.levels", params = { ids = ["$im/id"] } }
+[[step]]
+snapshot = { name = "look", query = "ui.render", params = { page = 0, probe = [72, 72, 430, 300] } }
+[[step]]
+cmd = "file.saveAs"
+params = { path = "$out/fx16.designcraft" }
+[[step]]
+expect = { query = "zip_entry", params = { path = "$out/fx16.designcraft", entry = "document.json" }, contains = "levels" }
+note = "the file holds the levels"
+[[step]]
+cmd = "file.close"
+params = {}
+[[step]]
+cmd = "file.open"
+params = { path = "$out/fx16.designcraft" }
+[[step]]
+expect = { query = "object.levels", params = { ids = ["$r/id"] }, same = "rect", note = "verify: item ids are kept by Save and Open" }
+[[step]]
+expect = { query = "object.levels", params = { ids = ["$t/id"] }, same = "text" }
+[[step]]
+expect = { query = "object.levels", params = { ids = ["$im/id"] }, same = "image" }
+[[step]]
+expect = { query = "ui.render", params = { page = 0, probe = [72, 72, 430, 300] }, path = "/mean", same = "look" }
+# Default levels write no `levels` key.
+[[step]]
+cmd = "file.close"
+params = {}
+[[step]]
+cmd = "file.new"
+params = { pages = 1, facingPages = false }
+[[step]]
+cmd = "frame.create"
+params = { rect = [72, 72, 200, 100] }
+[[step]]
+cmd = "file.saveAs"
+params = { path = "$out/fx16-default.designcraft" }
+[[step]]
+expect = { query = "zip_entry", params = { path = "$out/fx16-default.designcraft", entry = "document.json" }, not_contains = "levels" }

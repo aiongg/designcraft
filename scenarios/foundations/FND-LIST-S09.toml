@@ -1,0 +1,66 @@
+# FND-LIST-S09 (WSP-077). Two documents: A (the setup's) and B (file.new). Not scripted: 'a rename done in
+# the panel is followed' (rename is a double-click edit; see FND-LIST-S16 for styles), 'closing a
+# document empties its selection' (a closed document's entry is never read again) and 'the selection is
+# written neither to the settings file nor to the document' (save and reopen is in FND-LIST-S17).
+# Status: scriptable for the per-document scope and the delete. verify: file.activate takes {index}
+# and document 0 is A.
+id = "FND-LIST-S09"
+title = "Swatch selection belongs to one document and is restored when the document is shown again"
+features = ["WSP-077"]
+observed_by = ["ui", "document"]
+setup = "list-swatches"
+
+[[step]]
+click_label = "Rose"
+
+[[step]]
+click_label = "Sage"
+shift = true
+
+[[step]]
+expect = { query = "ui.inspect", path = "/listSelections/swatches", equals = ["Rose", "Sage"] }
+
+[[step]]
+cmd = "file.new"
+
+[[step]]
+cmd = "swatch.create"
+params = { name = "Zinc", color = "#999999" }
+
+[[step]]
+expect = { query = "ui.inspect", path = "/listSelections/swatches", equals = [] }
+
+[[step]]
+request = { method = "ui.set", params = { panel = "swatches" } }
+
+[[step]]
+click_label = "Zinc"
+
+[[step]]
+expect = { query = "ui.inspect", path = "/listSelections/swatches", equals = ["Zinc"] }
+
+[[step]]
+cmd = "file.activate"
+params = { index = 0 }
+
+[[step]]
+expect = { query = "ui.inspect", path = "/listSelections/swatches", equals = ["Rose", "Sage"] }
+
+[[step]]
+cmd = "file.activate"
+params = { index = 1 }
+
+[[step]]
+expect = { query = "ui.inspect", path = "/listSelections/swatches", equals = ["Zinc"] }
+
+[[step]]
+cmd = "file.activate"
+params = { index = 0 }
+
+[[step]]
+cmd = "swatch.delete"
+params = { names = ["Rose"] }
+
+[[step]]
+expect = { query = "ui.inspect", path = "/listSelections/swatches", equals = ["Sage"] }
+

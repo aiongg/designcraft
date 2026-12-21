@@ -1,0 +1,60 @@
+# PR 1. verify: file.saveAs {allowLoss} for an .idml path; the entry name of the saved JSON.
+# not scripted: an old document with userWords and exceptions saved before this package (needs a file saved by the previous app build; the document format is not ours to hand-write), and a new file opened in an older build
+id = "FND-DICT-S18"
+title = "Save and reopen: removed words and composeUsing are kept (omitted when both); IDML losses count them; an old file needs a previous-version fixture"
+features = []
+observed_by = ["document", "export"]
+setup = "dc-doc"
+
+[[step]]
+cmd = "frame.create"
+params = { rect = [72, 72, 400, 200], content = "text", text = "which wich" }
+save = "f"
+
+[[step]]
+cmd = "text.select"
+params = { story = "$f/story", anchor = 0, focus = 0 }
+
+[[step]]
+cmd = "spelling.setWords"
+params = { list = "removed", words = ["which"] }
+
+[[step]]
+cmd = "document.preferences"
+params = { composeUsing = "document" }
+
+[[step]]
+expect = { query = "file.idmlLosses", path = "/removedWords", equals = 1 }
+
+[[step]]
+expect = { query = "file.idmlLosses", path = "/composeUsing", equals = true }
+
+[[step]]
+cmd = "file.saveAs"
+params = { path = "$out/s18.designcraft" }
+
+[[step]]
+expect = { query = "zip_entry", params = { path = "$out/s18.designcraft", entry = "document.json" }, contains = "removedWords" }
+note = "verify: the entry name; no format version bump (the file's version field is unchanged from an older save)"
+
+[[step]]
+cmd = "file.close"
+
+[[step]]
+cmd = "file.open"
+params = { path = "$out/s18.designcraft" }
+
+[[step]]
+expect = { query = "spelling.words", params = { list = "removed" }, contains = "which" }
+
+[[step]]
+expect = { query = "document.preferences", path = "/composeUsing", equals = "document" }
+
+[[step]]
+cmd = "file.saveAs"
+params = { path = "$out/s18.idml", allowLoss = true }
+note = "an IDML save drops removed words without error"
+
+[[step]]
+expect = { query = "file.idmlLosses", path = "/hyphenationExceptions", equals = 0 }
+

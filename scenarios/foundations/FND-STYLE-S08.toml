@@ -1,0 +1,143 @@
+id = "FND-STYLE-S08"
+title = "Duplicate Style copies each kind as '<leaf> copy' with the same definition and no shortcut; built-ins and some [None] styles refuse"
+features = ["STY-015"]
+observed_by = ["document", "ui", "a11y"]
+setup = "sty-text"
+# Spec vs code: the cell [None] duplicates (an existing #4617 test requires it); paragraph, character and object [None] and [No Paragraph Style] refuse.
+
+[[step]]
+cmd = "style.paragraph.create"
+params = { name = "Body", chars = { size = 18 }, shortcut = "Cmd+Alt+1" }
+[[step]]
+cmd = "style.exportTag"
+params = { style = "Body", tag = "h2" }
+[[step]]
+cmd = "style.character.create"
+params = { name = "Strong", chars = { size = 22 } }
+[[step]]
+cmd = "style.object.create"
+params = { name = "Box" }
+[[step]]
+cmd = "style.cell.create"
+params = { name = "Shaded" }
+[[step]]
+cmd = "style.table.create"
+params = { name = "Grid" }
+[[step]]
+cmd = "text.select"
+params = { story = "$frame/story", anchor = 0, focus = 5 }
+[[step]]
+cmd = "style.paragraph.apply"
+params = { name = "Body" }
+# One copy per kind.
+[[step]]
+cmd = "style.duplicate"
+params = { kind = "paragraph", name = "Body" }
+[[step]]
+cmd = "style.duplicate"
+params = { kind = "character", name = "Strong" }
+[[step]]
+cmd = "style.duplicate"
+params = { kind = "object", name = "Box" }
+[[step]]
+cmd = "style.duplicate"
+params = { kind = "cell", name = "Shaded" }
+[[step]]
+cmd = "style.duplicate"
+params = { kind = "table", name = "Grid" }
+[[step]]
+expect = { query = "style.list", path = "/paragraph", contains = "Body copy" }
+[[step]]
+expect = { query = "style.list", path = "/character", contains = "Strong copy" }
+[[step]]
+expect = { query = "style.list", path = "/object", contains = "Box copy" }
+[[step]]
+expect = { query = "style.list", path = "/cell", contains = "Shaded copy" }
+[[step]]
+expect = { query = "style.list", path = "/table", contains = "Grid copy" }
+# Each copy sits right after its original in list order.
+[[step]]
+expect = { query = "style.list", path = "/paragraph", in_a_row = ["Body", "Body copy"] }
+[[step]]
+expect = { query = "style.list", path = "/character", in_a_row = ["Strong", "Strong copy"] }
+[[step]]
+expect = { query = "style.list", path = "/object", in_a_row = ["Box", "Box copy"] }
+[[step]]
+expect = { query = "style.list", path = "/cell", in_a_row = ["Shaded", "Shaded copy"] }
+[[step]]
+expect = { query = "style.list", path = "/table", in_a_row = ["Grid", "Grid copy"] }
+# The copy has no shortcut, keeps the export tag; the original keeps its shortcut.
+[[step]]
+expect = { query = "style.list", path = "/shortcuts/paragraph/Body copy", exists = false }
+[[step]]
+expect = { query = "style.list", path = "/shortcuts/paragraph/Body", exists = true }
+[[step]]
+expect = { query = "style.exportTag", params = { style = "Body copy" }, path = "/tag", equals = "h2" }
+note = "verify: style.exportTag with no tag param returns the tagging; the field is `tag`."
+# A second copy.
+[[step]]
+cmd = "style.duplicate"
+params = { kind = "paragraph", name = "Body" }
+[[step]]
+expect = { query = "style.list", path = "/paragraph", contains = "Body copy 2" }
+# Built-in: no brackets in the copy.
+[[step]]
+cmd = "style.duplicate"
+params = { kind = "paragraph", name = "[Basic Paragraph]" }
+[[step]]
+expect = { query = "style.list", path = "/paragraph", contains = "Basic Paragraph copy" }
+# Refusals.
+[[step]]
+cmd = "style.duplicate"
+params = { kind = "paragraph", name = "[No Paragraph Style]" }
+expect_error = "can't be duplicated"
+[[step]]
+cmd = "style.duplicate"
+params = { kind = "paragraph", name = "[None]" }
+expect_error = "no paragraph style"
+note = "the paragraph kind has no [None]; the call is refused as an unknown name. The character and object [None] follow."
+[[step]]
+cmd = "style.duplicate"
+params = { kind = "character", name = "[None]" }
+expect_error = "can't be duplicated"
+[[step]]
+cmd = "style.duplicate"
+params = { kind = "object", name = "[None]" }
+expect_error = "can't be duplicated"
+[[step]]
+cmd = "style.duplicate"
+params = { kind = "cell", name = "[None]" }
+save = "cellnone"
+note = "the cell [None] duplicates, against the original spec text"
+[[step]]
+expect = { query = "style.list", path = "/cell", contains = "None copy" }
+note = "verify: the copy's name; built-in brackets are dropped for the built-in copy as for [Basic Paragraph]."
+# Text that used the original still uses it; editing the original leaves the copy alone.
+[[step]]
+expect = { query = "find.find", params = { find = "Alpha", scope = "document", findFormat = { paraStyle = "Body" } }, length = 1 }
+[[step]]
+cmd = "style.paragraph.edit"
+params = { name = "Body", chars = { size = 40 } }
+[[step]]
+cmd = "text.select"
+params = { story = "$frame/story", anchor = 6, focus = 10 }
+[[step]]
+cmd = "style.paragraph.apply"
+params = { name = "Body copy" }
+[[step]]
+expect = { query = "find.find", params = { find = "Beta", scope = "document", findFormat = { chars = { size = 18 } } }, length = 1 }
+note = "verify: the copy still resolves size 18 after the original became 40"
+# The row menus, opened with a right click. verify: the built-in row is listed as [No Paragraph Style] and the menu item is named Duplicate Style.
+[[step]]
+request = { method = "ui.set", params = { panel = "paragraphStyles" } }
+[[step]]
+expect = { query = "a11y", find = { role = "TreeItem", name = "[No Paragraph Style]" }, exists = false }
+note = "the panel leaves [No Paragraph Style] out (it is no style to pick, panels/styles.rs), so no row menu offers to duplicate it; the command's refusal is checked above"
+[[step]]
+click_label = { name = "Body" }
+button = "secondary"
+[[step]]
+expect = { query = "a11y", find = { role = "MenuItem", name = "Duplicate Style" }, path = "/enabled", equals = true }
+note = "a style of the document can"
+[[step]]
+key = "Escape"

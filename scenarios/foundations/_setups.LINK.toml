@@ -1,0 +1,511 @@
+# Setups of the FND-LINK scenarios (PR #4662, head 5a77399ac).
+# Files in $out/art (and identical copies in $out/alt): a.png (8x8 pt page at 72 ppi, tiny), b.png and c.png (200x100 px,
+# different colours), wide.png (400x100), tall.png (100x200), x.png, y.png, x.jpg, y.jpg, z.jpg (100x50), big.jpg and big2.jpg
+# (400x400 pt page of placeholder text at 150 ppi, JPEG quality 100, checked to be over 48 KiB so they link instead of auto-embedding).
+# Every file is the app's own export of a small document. Files under 48 KiB placed from disk are auto-embedded (still following the file).
+# Missing, moved and hostile files are made with `fs` steps (remove, move, copy, mkfifo, symlink) inside $out.
+
+[[lk-art]]
+fs = "mkdir"
+params = { path = "$out/art" }
+note = "exports refuse a missing folder (engine io::write_target), and S03/S12 remove or move $out/art"
+
+[[lk-art]]
+fs = "mkdir"
+params = { path = "$out/alt" }
+
+[[lk-art]]
+cmd = "color.settings"
+params = { enabled = true }
+
+[[lk-art]]
+cmd = "file.new"
+params = { width = 8, height = 8, margins = 0, pages = 1, facingPages = false }
+
+[[lk-art]]
+cmd = "frame.create"
+params = { rect = [0, 0, 8, 8] }
+save = "m"
+
+[[lk-art]]
+cmd = "object.color"
+params = { color = [90, 90, 90], ids = ["$m/id"] }
+
+[[lk-art]]
+cmd = "file.exportPng"
+params = { path = "$out/art/a.png", ppi = 72 }
+save = "mk"
+
+[[lk-art]]
+cmd = "file.new"
+params = { width = 200, height = 100, margins = 0, pages = 1, facingPages = false }
+
+[[lk-art]]
+cmd = "frame.create"
+params = { rect = [0, 0, 200, 100] }
+save = "m"
+
+[[lk-art]]
+cmd = "object.color"
+params = { color = [200, 40, 40], ids = ["$m/id"] }
+
+[[lk-art]]
+cmd = "file.exportPng"
+params = { path = "$out/art/b.png", ppi = 72 }
+save = "mk"
+
+[[lk-art]]
+cmd = "file.new"
+params = { width = 200, height = 100, margins = 0, pages = 1, facingPages = false }
+
+[[lk-art]]
+cmd = "frame.create"
+params = { rect = [0, 0, 200, 100] }
+save = "m"
+
+[[lk-art]]
+cmd = "object.color"
+params = { color = [40, 160, 60], ids = ["$m/id"] }
+
+[[lk-art]]
+cmd = "file.exportPng"
+params = { path = "$out/art/c.png", ppi = 72 }
+save = "mk"
+
+[[lk-art]]
+cmd = "file.new"
+params = { width = 400, height = 100, margins = 0, pages = 1, facingPages = false }
+
+[[lk-art]]
+cmd = "frame.create"
+params = { rect = [0, 0, 400, 100] }
+save = "m"
+
+[[lk-art]]
+cmd = "object.color"
+params = { color = [40, 60, 200], ids = ["$m/id"] }
+
+[[lk-art]]
+cmd = "file.exportPng"
+params = { path = "$out/art/wide.png", ppi = 72 }
+save = "mk"
+
+[[lk-art]]
+cmd = "file.new"
+params = { width = 100, height = 200, margins = 0, pages = 1, facingPages = false }
+
+[[lk-art]]
+cmd = "frame.create"
+params = { rect = [0, 0, 100, 200] }
+save = "m"
+
+[[lk-art]]
+cmd = "object.color"
+params = { color = [220, 180, 20], ids = ["$m/id"] }
+
+[[lk-art]]
+cmd = "file.exportPng"
+params = { path = "$out/art/tall.png", ppi = 72 }
+save = "mk"
+
+[[lk-art]]
+cmd = "file.new"
+params = { width = 100, height = 50, margins = 0, pages = 1, facingPages = false }
+
+[[lk-art]]
+cmd = "frame.create"
+params = { rect = [0, 0, 100, 50] }
+save = "m"
+
+[[lk-art]]
+cmd = "object.color"
+params = { color = [120, 40, 160], ids = ["$m/id"] }
+
+[[lk-art]]
+cmd = "file.exportPng"
+params = { path = "$out/art/x.png", ppi = 72 }
+save = "mk"
+
+[[lk-art]]
+cmd = "file.new"
+params = { width = 100, height = 50, margins = 0, pages = 1, facingPages = false }
+
+[[lk-art]]
+cmd = "frame.create"
+params = { rect = [0, 0, 100, 50] }
+save = "m"
+
+[[lk-art]]
+cmd = "object.color"
+params = { color = [20, 150, 150], ids = ["$m/id"] }
+
+[[lk-art]]
+cmd = "file.exportPng"
+params = { path = "$out/art/y.png", ppi = 72 }
+save = "mk"
+
+[[lk-art]]
+cmd = "file.new"
+params = { width = 100, height = 50, margins = 0, pages = 1, facingPages = false }
+
+[[lk-art]]
+cmd = "frame.create"
+params = { rect = [0, 0, 100, 50] }
+save = "m"
+
+[[lk-art]]
+cmd = "object.color"
+params = { color = [120, 40, 160], ids = ["$m/id"] }
+
+[[lk-art]]
+cmd = "file.exportJpeg"
+params = { path = "$out/art/x.jpg", ppi = 72, quality = 100 }
+save = "mk"
+
+[[lk-art]]
+cmd = "file.new"
+params = { width = 100, height = 50, margins = 0, pages = 1, facingPages = false }
+
+[[lk-art]]
+cmd = "frame.create"
+params = { rect = [0, 0, 100, 50] }
+save = "m"
+
+[[lk-art]]
+cmd = "object.color"
+params = { color = [20, 150, 150], ids = ["$m/id"] }
+
+[[lk-art]]
+cmd = "file.exportJpeg"
+params = { path = "$out/art/y.jpg", ppi = 72, quality = 100 }
+save = "mk"
+
+[[lk-art]]
+cmd = "file.new"
+params = { width = 100, height = 50, margins = 0, pages = 1, facingPages = false }
+
+[[lk-art]]
+cmd = "frame.create"
+params = { rect = [0, 0, 100, 50] }
+save = "m"
+
+[[lk-art]]
+cmd = "object.color"
+params = { color = [160, 90, 30], ids = ["$m/id"] }
+
+[[lk-art]]
+cmd = "file.exportJpeg"
+params = { path = "$out/art/z.jpg", ppi = 72, quality = 100 }
+save = "mk"
+
+[[lk-art]]
+cmd = "file.new"
+params = { width = 400, height = 400, margins = 0, pages = 1, facingPages = false }
+
+[[lk-art]]
+cmd = "frame.create"
+params = { rect = [0, 0, 400, 400] }
+save = "m"
+
+[[lk-art]]
+cmd = "object.color"
+params = { color = [230, 230, 200], ids = ["$m/id"] }
+
+[[lk-art]]
+cmd = "frame.create"
+params = { rect = [10, 10, 390, 390], content = "text", text = "x" }
+save = "t"
+
+[[lk-art]]
+cmd = "type.fillWithPlaceholder"
+params = { frame = "$t/id" }
+
+[[lk-art]]
+cmd = "file.exportJpeg"
+params = { path = "$out/art/big.jpg", ppi = 150, quality = 100 }
+save = "mk"
+
+[[lk-art]]
+expect = { saved = "mk", path = "/files/0/bytes", greater = 49152 }
+note = "over the 48 KiB auto-embed limit, so the graphic is linked; verify: exportJpeg writes the folder's parents and the placeholder text page is large enough"
+
+[[lk-art]]
+cmd = "file.new"
+params = { width = 400, height = 400, margins = 0, pages = 1, facingPages = false }
+
+[[lk-art]]
+cmd = "frame.create"
+params = { rect = [0, 0, 400, 400] }
+save = "m"
+
+[[lk-art]]
+cmd = "object.color"
+params = { color = [200, 230, 230], ids = ["$m/id"] }
+
+[[lk-art]]
+cmd = "frame.create"
+params = { rect = [10, 10, 390, 390], content = "text", text = "x" }
+save = "t"
+
+[[lk-art]]
+cmd = "type.fillWithPlaceholder"
+params = { frame = "$t/id" }
+
+[[lk-art]]
+cmd = "file.exportJpeg"
+params = { path = "$out/art/big2.jpg", ppi = 150, quality = 100 }
+save = "mk"
+
+[[lk-art]]
+expect = { saved = "mk", path = "/files/0/bytes", greater = 49152 }
+note = "over the 48 KiB auto-embed limit, so the graphic is linked; verify: exportJpeg writes the folder's parents and the placeholder text page is large enough"
+
+[[lk-art]]
+cmd = "file.new"
+params = { width = 8, height = 8, margins = 0, pages = 1, facingPages = false }
+
+[[lk-art]]
+cmd = "frame.create"
+params = { rect = [0, 0, 8, 8] }
+save = "m"
+
+[[lk-art]]
+cmd = "object.color"
+params = { color = [90, 90, 90], ids = ["$m/id"] }
+
+[[lk-art]]
+cmd = "file.exportPng"
+params = { path = "$out/alt/a.png", ppi = 72 }
+save = "mk"
+
+[[lk-art]]
+cmd = "file.new"
+params = { width = 200, height = 100, margins = 0, pages = 1, facingPages = false }
+
+[[lk-art]]
+cmd = "frame.create"
+params = { rect = [0, 0, 200, 100] }
+save = "m"
+
+[[lk-art]]
+cmd = "object.color"
+params = { color = [200, 40, 40], ids = ["$m/id"] }
+
+[[lk-art]]
+cmd = "file.exportPng"
+params = { path = "$out/alt/b.png", ppi = 72 }
+save = "mk"
+
+[[lk-art]]
+cmd = "file.new"
+params = { width = 200, height = 100, margins = 0, pages = 1, facingPages = false }
+
+[[lk-art]]
+cmd = "frame.create"
+params = { rect = [0, 0, 200, 100] }
+save = "m"
+
+[[lk-art]]
+cmd = "object.color"
+params = { color = [40, 160, 60], ids = ["$m/id"] }
+
+[[lk-art]]
+cmd = "file.exportPng"
+params = { path = "$out/alt/c.png", ppi = 72 }
+save = "mk"
+
+[[lk-art]]
+cmd = "file.new"
+params = { width = 400, height = 100, margins = 0, pages = 1, facingPages = false }
+
+[[lk-art]]
+cmd = "frame.create"
+params = { rect = [0, 0, 400, 100] }
+save = "m"
+
+[[lk-art]]
+cmd = "object.color"
+params = { color = [40, 60, 200], ids = ["$m/id"] }
+
+[[lk-art]]
+cmd = "file.exportPng"
+params = { path = "$out/alt/wide.png", ppi = 72 }
+save = "mk"
+
+[[lk-art]]
+cmd = "file.new"
+params = { width = 100, height = 200, margins = 0, pages = 1, facingPages = false }
+
+[[lk-art]]
+cmd = "frame.create"
+params = { rect = [0, 0, 100, 200] }
+save = "m"
+
+[[lk-art]]
+cmd = "object.color"
+params = { color = [220, 180, 20], ids = ["$m/id"] }
+
+[[lk-art]]
+cmd = "file.exportPng"
+params = { path = "$out/alt/tall.png", ppi = 72 }
+save = "mk"
+
+[[lk-art]]
+cmd = "file.new"
+params = { width = 100, height = 50, margins = 0, pages = 1, facingPages = false }
+
+[[lk-art]]
+cmd = "frame.create"
+params = { rect = [0, 0, 100, 50] }
+save = "m"
+
+[[lk-art]]
+cmd = "object.color"
+params = { color = [120, 40, 160], ids = ["$m/id"] }
+
+[[lk-art]]
+cmd = "file.exportPng"
+params = { path = "$out/alt/x.png", ppi = 72 }
+save = "mk"
+
+[[lk-art]]
+cmd = "file.new"
+params = { width = 100, height = 50, margins = 0, pages = 1, facingPages = false }
+
+[[lk-art]]
+cmd = "frame.create"
+params = { rect = [0, 0, 100, 50] }
+save = "m"
+
+[[lk-art]]
+cmd = "object.color"
+params = { color = [20, 150, 150], ids = ["$m/id"] }
+
+[[lk-art]]
+cmd = "file.exportPng"
+params = { path = "$out/alt/y.png", ppi = 72 }
+save = "mk"
+
+[[lk-art]]
+cmd = "file.new"
+params = { width = 100, height = 50, margins = 0, pages = 1, facingPages = false }
+
+[[lk-art]]
+cmd = "frame.create"
+params = { rect = [0, 0, 100, 50] }
+save = "m"
+
+[[lk-art]]
+cmd = "object.color"
+params = { color = [120, 40, 160], ids = ["$m/id"] }
+
+[[lk-art]]
+cmd = "file.exportJpeg"
+params = { path = "$out/alt/x.jpg", ppi = 72, quality = 100 }
+save = "mk"
+
+[[lk-art]]
+cmd = "file.new"
+params = { width = 100, height = 50, margins = 0, pages = 1, facingPages = false }
+
+[[lk-art]]
+cmd = "frame.create"
+params = { rect = [0, 0, 100, 50] }
+save = "m"
+
+[[lk-art]]
+cmd = "object.color"
+params = { color = [20, 150, 150], ids = ["$m/id"] }
+
+[[lk-art]]
+cmd = "file.exportJpeg"
+params = { path = "$out/alt/y.jpg", ppi = 72, quality = 100 }
+save = "mk"
+
+[[lk-art]]
+cmd = "file.new"
+params = { width = 100, height = 50, margins = 0, pages = 1, facingPages = false }
+
+[[lk-art]]
+cmd = "frame.create"
+params = { rect = [0, 0, 100, 50] }
+save = "m"
+
+[[lk-art]]
+cmd = "object.color"
+params = { color = [160, 90, 30], ids = ["$m/id"] }
+
+[[lk-art]]
+cmd = "file.exportJpeg"
+params = { path = "$out/alt/z.jpg", ppi = 72, quality = 100 }
+save = "mk"
+
+[[lk-art]]
+cmd = "file.new"
+params = { width = 400, height = 400, margins = 0, pages = 1, facingPages = false }
+
+[[lk-art]]
+cmd = "frame.create"
+params = { rect = [0, 0, 400, 400] }
+save = "m"
+
+[[lk-art]]
+cmd = "object.color"
+params = { color = [230, 230, 200], ids = ["$m/id"] }
+
+[[lk-art]]
+cmd = "frame.create"
+params = { rect = [10, 10, 390, 390], content = "text", text = "x" }
+save = "t"
+
+[[lk-art]]
+cmd = "type.fillWithPlaceholder"
+params = { frame = "$t/id" }
+
+[[lk-art]]
+cmd = "file.exportJpeg"
+params = { path = "$out/alt/big.jpg", ppi = 150, quality = 100 }
+save = "mk"
+
+[[lk-art]]
+expect = { saved = "mk", path = "/files/0/bytes", greater = 49152 }
+note = "over the 48 KiB auto-embed limit, so the graphic is linked; verify: exportJpeg writes the folder's parents and the placeholder text page is large enough"
+
+[[lk-art]]
+cmd = "file.new"
+params = { width = 400, height = 400, margins = 0, pages = 1, facingPages = false }
+
+[[lk-art]]
+cmd = "frame.create"
+params = { rect = [0, 0, 400, 400] }
+save = "m"
+
+[[lk-art]]
+cmd = "object.color"
+params = { color = [200, 230, 230], ids = ["$m/id"] }
+
+[[lk-art]]
+cmd = "frame.create"
+params = { rect = [10, 10, 390, 390], content = "text", text = "x" }
+save = "t"
+
+[[lk-art]]
+cmd = "type.fillWithPlaceholder"
+params = { frame = "$t/id" }
+
+[[lk-art]]
+cmd = "file.exportJpeg"
+params = { path = "$out/alt/big2.jpg", ppi = 150, quality = 100 }
+save = "mk"
+
+[[lk-art]]
+expect = { saved = "mk", path = "/files/0/bytes", greater = 49152 }
+note = "over the 48 KiB auto-embed limit, so the graphic is linked; verify: exportJpeg writes the folder's parents and the placeholder text page is large enough"
+
+
+[[lk-doc]]
+use = "lk-art"
+
+[[lk-doc]]
+cmd = "file.new"
+

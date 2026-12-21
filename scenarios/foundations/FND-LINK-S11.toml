@@ -1,0 +1,69 @@
+# Scripted half: one modified graphic (a missing graphic adds the sentence 'Missing graphics will be output at preview resolution.', see S10b's setup). verify: dialog id pdfExport opens with dialog_open and OK is dialog_confirm; the file-save step after Continue is the system picker.
+# Print and EPUB repeat the same check (dialog ids print, epubExport); with no problems no dialog appears; the 'checking' case and Continue Anyway reach the save dialog: not scripted
+id = "FND-LINK-S11"
+title = "Export PDF with a changed link: Links Need Attention before the save step; Cancel returns to the export dialog; Update and Continue refreshes the link; summary lists it"
+features = ["GFX-066"]
+observed_by = ["ui", "document", "export"]
+setup = "lk-doc"
+
+[[step]]
+cmd = "file.place"
+params = { path = "$out/art/big.jpg", x = 72, y = 72, width = 100 }
+save = "g1"
+
+[[step]]
+cmd = "file.exportJpeg"
+params = { path = "$out/art/big.jpg", ppi = 72, quality = 40 }
+
+[[step]]
+wait_until = { query = "links.summary", path = "/modified", length = 1, seconds = 10 }
+note = "headless: links.summary lists the modified link once the links worker has finished"
+
+[[step]]
+cmd = "file.exportPdf"
+params = { path = "$out/s11.pdf" }
+save = "headless"
+
+[[step]]
+expect = { saved = "headless", path = "/path", exists = true }
+note = "headless exports never ask"
+
+[[step]]
+dialog_open = "pdfExport"
+
+[[step]]
+dialog_confirm = true
+
+[[step]]
+expect = { query = "ui.inspect", path = "/dialog/id", equals = "linkCheckOutput" }
+
+[[step]]
+expect = { query = "a11y", find = { role = "Button", name = "Cancel" }, path = "/focused", equals = true }
+note = "default focus is Cancel"
+
+[[step]]
+expect = { query = "a11y", find = { role = "Button", name = "Update and Continue" }, exists = true }
+
+[[step]]
+expect = { query = "a11y", find = { role = "Button", name = "Continue Anyway" }, exists = true }
+
+[[step]]
+screenshot = "Links Need Attention"
+
+[[step]]
+click_label = { role = "Button", name = "Cancel" }
+
+[[step]]
+expect = { query = "ui.inspect", path = "/dialog/id", equals = "pdfExport" }
+note = "back in the export dialog; nothing written"
+
+[[step]]
+dialog_confirm = true
+
+[[step]]
+click_label = { role = "Button", name = "Update and Continue" }
+
+[[step]]
+expect = { query = "links.list", contains = { name = "big.jpg", status = "ok" } }
+note = "the modified link was refreshed; the save step is a system dialog (not scripted)"
+

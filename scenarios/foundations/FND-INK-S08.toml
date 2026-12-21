@@ -1,0 +1,170 @@
+id = "FND-INK-S08"
+title = "ink.options from the command line: all-or-nothing batches, one undo step, hostile names and values, placed spots"
+features = ["PRE-023", "PRE-034"]
+observed_by = ["document"]
+setup = "ink-doc"
+# Spec correction (rollup-members.md): the invalid entry is `All`; `Nope` is a valid name for a placed graphic's spot (settings only).
+
+[[step]]
+snapshot = { name = "before", query = "ink.list" }
+
+[[step]]
+snapshot = { name = "hist0", query = "document.history" }
+
+[[step]]
+cmd = "ink.options"
+params = { inks = [{ ink = "Gold", print = false }, { ink = "All", neutralDensity = 5 }] }
+expect_error = "isn't an ink name"
+note = "one valid and one invalid entry"
+
+[[step]]
+expect = { query = "ink.list", same = "before" }
+
+[[step]]
+cmd = "ink.options"
+params = { inks = [{ ink = "Gold", print = false }, { ink = "Navy", neutralDensity = 0.9 }] }
+
+[[step]]
+expect = { query = "ink.list", path = "/inks/4/print", equals = false }
+
+[[step]]
+expect = { query = "ink.list", path = "/inks/5/neutralDensity", equals = 0.9 }
+
+[[step]]
+cmd = "edit.undo"
+
+[[step]]
+expect = { query = "ink.list", same = "before", note = "one undo step undid both" }
+
+[[step]]
+expect = { query = "document.history", path = "/undo", same = "hist0", note = "the undone step sits on the redo list" }
+
+[[step]]
+cmd = "ink.options"
+params = { ink = "", print = false }
+expect_error = "isn't an ink name"
+note = "name: empty"
+
+[[step]]
+expect = { query = "ink.list", same = "before" }
+
+[[step]]
+cmd = "ink.options"
+params = { ink = "All", print = false }
+expect_error = "isn't an ink name"
+note = "name: All"
+
+[[step]]
+expect = { query = "ink.list", same = "before" }
+
+[[step]]
+cmd = "ink.options"
+params = { ink = "None", print = false }
+expect_error = "isn't an ink name"
+note = "name: None"
+
+[[step]]
+expect = { query = "ink.list", same = "before" }
+
+[[step]]
+cmd = "ink.options"
+params = { ink = "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx", print = false }
+expect_error = "isn't an ink name"
+note = "name: 200 bytes"
+
+[[step]]
+expect = { query = "ink.list", same = "before" }
+
+[[step]]
+cmd = "ink.options"
+params = { ink = "Gold", neutralDensity = "NaN" }
+expect_error = "neutralDensity"
+note = "density: NaN text"
+
+[[step]]
+expect = { query = "ink.list", same = "before" }
+
+[[step]]
+cmd = "ink.options"
+params = { ink = "Gold", neutralDensity = -1 }
+expect_error = "neutralDensity"
+note = "density: -1"
+
+[[step]]
+expect = { query = "ink.list", same = "before" }
+
+[[step]]
+cmd = "ink.options"
+params = { ink = "Gold", neutralDensity = 1e9 }
+expect_error = "neutralDensity"
+note = "density: 1e9"
+
+[[step]]
+expect = { query = "ink.list", same = "before" }
+
+[[step]]
+cmd = "ink.options"
+params = { ink = "Gold", inks = [{ ink = "Gold", print = false }] }
+expect_error = "give `ink` or `inks`, not both"
+
+[[step]]
+expect = { query = "ink.list", same = "before" }
+
+[[step]]
+expect = { query = "ink.list", save = "l", path = "/inks/4/name", equals = "Gold" }
+
+[[step]]
+cmd = "ink.options"
+params = { ink = "Gold", neutralDensity = 0.9 }
+
+[[step]]
+expect = { query = "ink.list", path = "/inks/4/neutralDensity", equals = 0.9 }
+
+[[step]]
+note = "the Ink Manager sends null for an emptied field: the reset through the dialog; the direct null step follows"
+cmd = "app.inkManager"
+
+[[step]]
+dialog_set = { field = "rows", value = [{ print = true, density = "", toProcess = false }, { print = true, density = "", toProcess = false }, { print = true, density = "", toProcess = false }, { print = true, density = "", toProcess = false }, { print = true, density = "", toProcess = false }, { print = true, density = "", toProcess = false }] }
+
+[[step]]
+dialog_confirm = true
+
+[[step]]
+expect = { query = "ink.list", path = "/inks/4/neutralDensity", equals = "$l/inks/4/defaultNeutralDensity", note = "null returned the density to the default" }
+
+[[step]]
+cmd = "ink.options"
+params = { ink = "Gold", neutralDensity = 0.9 }
+[[step]]
+expect = { query = "ink.list", path = "/inks/4/neutralDensity", equals = 0.9 }
+[[step]]
+cmd = "ink.options"
+params = { ink = "Gold", neutralDensity = "$null" }
+[[step]]
+expect = { query = "ink.list", path = "/inks/4/neutralDensity", equals = "$l/inks/4/defaultNeutralDensity" }
+note = "a literal null returns the density to the default"
+[[step]]
+cmd = "ink.options"
+params = { ink = "Placed Spot", print = false, neutralDensity = 5 }
+
+[[step]]
+expect = { query = "ink.list", path = "/inks/6/name", equals = "Placed Spot" }
+
+[[step]]
+expect = { query = "ink.list", path = "/inks/6/kind", equals = "other" }
+
+[[step]]
+expect = { query = "ink.list", path = "/inks/6/print", equals = false }
+
+[[step]]
+expect = { query = "ink.list", path = "/inks/6/neutralDensity", equals = 5 }
+
+[[step]]
+cmd = "app.inkManager"
+
+[[step]]
+expect = { query = "a11y", find = { name = "Print plate: Placed Spot" }, path = "/name", equals = "Print plate: Placed Spot", note = "shown as a Placed ink" }
+
+[[step]]
+dialog_cancel = true

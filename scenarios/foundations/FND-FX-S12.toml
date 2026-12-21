@@ -1,0 +1,55 @@
+id = "FND-FX-S12"
+title = "Copying a member out of a transparent group leaves the group's transparency behind; the whole group keeps its own"
+features = ["COL-152"]
+observed_by = ["document"]
+setup = "fx-all"
+# Not scriptable part: the pasted group's Isolate Blending and Knockout Group flags have no read (object.levels and
+# document.inspect do not list them); they are set here and checked by a person in the Effects panel's check boxes.
+
+[[step]]
+cmd = "object.opacity"
+params = { opacity = 0.8, level = "fill", ids = ["$g1/id"] }
+[[step]]
+cmd = "object.opacity"
+params = { opacity = 0.5, ids = ["$grp/id"] }
+[[step]]
+cmd = "object.effects"
+params = { effects = { dropShadow = { on = true } }, ids = ["$grp/id"] }
+[[step]]
+cmd = "object.transparencyGroup"
+params = { isolate = true, knockout = true, ids = ["$grp/id"] }
+[[step]]
+note = "a member copied out (the member is selected directly) and pasted outside the group"
+cmd = "selection.set"
+params = { ids = ["$g1/id"] }
+[[step]]
+cmd = "edit.copy"
+[[step]]
+cmd = "edit.paste"
+save = "member"
+[[step]]
+expect = { query = "object.levels", params = { ids = ["$member/ids/0"] }, path = "/levels/0/opacity", equals = 1 }
+[[step]]
+expect = { query = "object.levels", params = { ids = ["$member/ids/0"] }, path = "/levels/0/effects", length = 0 }
+[[step]]
+expect = { query = "object.levels", params = { ids = ["$member/ids/0"] }, path = "/levels/2/opacity", equals = 0.8 }
+[[step]]
+note = "the whole group"
+cmd = "selection.set"
+params = { ids = ["$grp/id"] }
+[[step]]
+cmd = "edit.copy"
+[[step]]
+cmd = "edit.paste"
+save = "pgrp"
+[[step]]
+expect = { query = "object.levels", params = { ids = ["$pgrp/ids/0"] }, path = "/levels/0/opacity", equals = 0.5 }
+[[step]]
+expect = { query = "object.levels", params = { ids = ["$pgrp/ids/0"] }, path = "/levels/0/effects", contains = "dropShadow" }
+[[step]]
+cmd = "window.panel"
+params = { panel = "effects" }
+[[step]]
+expect = { query = "a11y", find = { role = "CheckBox", name = "Isolate Blending" }, path = "/checked", equals = true, note = "verify: the pasted group is selected after Paste and the check box is a CheckBox node" }
+[[step]]
+expect = { query = "a11y", find = { role = "CheckBox", name = "Knockout Group" }, path = "/checked", equals = true }

@@ -1,0 +1,103 @@
+id = "FND-PRESET-S14"
+title = "Manager keyboard use and accessibility: focus order, arrows, F2, Delete, Enter, Escape; roles, names and the live status line"
+features = ["DOC-005"]
+observed_by = ["ui", "a11y", "person"]
+setup = "pr-a-b"
+
+[[step]]
+note = "more than 20 presets: the document kind has 29 built-ins"
+cmd = "app.managePresets"
+params = { kind = "document", select = "Letter" }
+[[step]]
+note = "verify: the list is a List node; rows are TreeItem nodes with selected state; the name starts with the visible name then ', built-in'"
+expect = { query = "a11y", find = { role = "List" }, exists = true }
+[[step]]
+expect = { query = "a11y", find = { role = "TreeItem", name_contains = "Letter, built-in", selected = true }, exists = true }
+[[step]]
+note = "opening with select gives the row no keyboard focus; focus it so the arrows reach the list"
+focus_label = { role = "TreeItem", name_contains = "Letter, built-in" }
+[[step]]
+key = "ArrowDown"
+[[step]]
+note = "arrows move the keyboard focus (request_focus), not only the highlight; Space or a click selects (craft-libs preset browser key rule, spec updated 20 Dec)"
+expect = { query = "a11y", find = { role = "TreeItem", name_contains = "Legal", focused = true }, exists = true }
+[[step]]
+key = "Space"
+[[step]]
+expect = { query = "a11y", find = { role = "TreeItem", name_contains = "Legal", selected = true }, exists = true }
+[[step]]
+key = "ArrowDown"
+repeat = 2
+[[step]]
+key = "ArrowUp"
+[[step]]
+key = "Shift+ArrowDown"
+[[step]]
+note = "verify: Shift+Down extends the selection to a second row (the pattern allows several rows)"
+expect = { query = "a11y", find = { role = "TreeItem", selected = true }, exists = true }
+[[step]]
+key = "Home"
+[[step]]
+expect = { query = "a11y", find = { role = "TreeItem", name_contains = "Letter, built-in", focused = true }, exists = true }
+[[step]]
+key = "End"
+[[step]]
+note = "the last row is a user preset (user presets come after the built-ins)"
+expect = { query = "a11y", find = { role = "TreeItem", focused = true }, path = "/name", not_contains = "built-in" }
+[[step]]
+note = "Delete opens the confirmation; Escape cancels and focus returns to the row"
+key = "Delete"
+[[step]]
+expect = { query = "a11y", find = { name_contains = "can't be undone" }, exists = true }
+[[step]]
+key = "Escape"
+[[step]]
+expect = { query = "a11y", find = { name_contains = "can't be undone" }, exists = false }
+[[step]]
+expect = { query = "a11y", find = { role = "TreeItem", focused = true }, exists = true }
+[[step]]
+note = "Backspace opens it too"
+key = "Backspace"
+[[step]]
+expect = { query = "a11y", find = { name_contains = "can't be undone" }, exists = true }
+[[step]]
+key = "Escape"
+[[step]]
+note = "F2 starts the rename; Escape cancels it and returns focus to the row"
+key = "F2"
+[[step]]
+key = "Escape"
+[[step]]
+expect = { query = "a11y", find = { role = "TreeItem", focused = true }, exists = true }
+[[step]]
+note = "Enter runs Edit…; on a built-in it runs Edit a Copy… (New Document opens)"
+key = "Home"
+[[step]]
+key = "Enter"
+[[step]]
+expect = { query = "ui.inspect", path = "/dialog/id", equals = "newDocument" }
+[[step]]
+dialog_cancel = true
+[[step]]
+note = "no focus trap: Tab leaves the list into the buttons, and ends on Done"
+cmd = "app.managePresets"
+params = { kind = "document" }
+# A freshly opened manager has no focus: three Tabs reach Close, the Preset Type combo and the list.
+[[step]]
+key = "Tab"
+repeat = 3
+[[step]]
+expect = { query = "a11y", find = { role = "List", name = "Document Presets", focused = true }, exists = true }
+[[step]]
+key = "Tab"
+[[step]]
+expect = { query = "a11y", find = { role = "Button", focused = true }, exists = true }
+note = "one more Tab leaves the list into the buttons"
+[[step]]
+expect = { query = "tab_walk", order = [{ name = "Thumbnail size" }, { name = "New Group" }, { name = "New" }, { name = "Delete" }, { name = "New…" }, { name = "Edit…" }, { name = "Duplicate" }, { name = "Import…" }, { name = "Export…" }, { name = "Done" }] }
+note = "the walk from there runs through the buttons and ends on Done"
+[[step]]
+note = "an unreadable preset is not listed: not scripted (needs a damaged file in a config folder; see FND-PRESET-S08)"
+screenshot = "the manager with keyboard focus on a row"
+[[step]]
+person = "Same check as FND-STRUCT-S15: a screen reader reads the preset rows (name, built-in, summary), the selected state and the delete confirmation, and announces the status line politely."

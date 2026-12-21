@@ -1,0 +1,21 @@
+id = "FND-LINK-S15"
+title = "Relink keeps a TIFF placement's layer options and drops a layered PDF placement's when the new file is a flat PNG"
+features = ["GFX-068"]
+observed_by = ["document"]
+setup = "lk-doc"
+not_scriptable = "needs a layered TIFF (the app can't export one and no tool here writes one) and a placed layered PDF with per-placement layer overrides (the app can't set them without a layered source). The flat-to-flat relink is in S01."
+
+[[step]]
+cmd = "file.place"
+params = { path = "$out/art/b.png", x = 72, y = 72, width = 100 }
+save = "t1"
+note = "draft: needs a layered TIFF file and a layered PDF with layer visibility overridden on the placement (Object Layer Options)"
+
+[[step]]
+cmd = "links.relink"
+params = { item = "$t1/id", path = "$out/art/c.png" }
+
+[[step]]
+expect = { query = "links.list", path = "/0/uses/0/layers", exists = false }
+note = "a flat raster carries no layer options"
+

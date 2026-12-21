@@ -1,0 +1,121 @@
+id = "FND-STYLE-S07"
+title = "Rename Group renames every style and stored group under it, refuses a taken name, and one Undo restores everything"
+features = ["STY-030"]
+observed_by = ["document", "ui", "a11y"]
+setup = "sty-text"
+
+[[step]]
+cmd = "style.paragraph.create"
+params = { name = "p" }
+[[step]]
+cmd = "style.paragraph.create"
+params = { name = "q" }
+[[step]]
+cmd = "style.paragraph.create"
+params = { name = "r" }
+[[step]]
+cmd = "style.group.create"
+params = { kind = "paragraph", name = "A", names = ["p", "q"] }
+[[step]]
+cmd = "style.group.create"
+params = { kind = "paragraph", name = "B", parent = "A", names = ["r"] }
+[[step]]
+cmd = "style.group.create"
+params = { kind = "paragraph", name = "E", parent = "A" }
+note = "a stored empty subgroup A/E"
+[[step]]
+cmd = "style.group.create"
+params = { kind = "paragraph", name = "A2" }
+[[step]]
+cmd = "text.select"
+params = { story = "$frame/story", anchor = 0, focus = 5 }
+[[step]]
+cmd = "style.paragraph.apply"
+params = { name = "A/p" }
+[[step]]
+cmd = "text.select"
+params = { story = "$frame/story", anchor = 6, focus = 10 }
+[[step]]
+cmd = "style.paragraph.apply"
+params = { name = "A/q" }
+[[step]]
+cmd = "text.select"
+params = { story = "$frame/story", anchor = 11, focus = 16 }
+[[step]]
+cmd = "style.paragraph.apply"
+params = { name = "A/B/r" }
+# Rename through the dialog, as the row menu's Rename Group… does.
+[[step]]
+dialog_open = { id = "styleGroupName", fields = { kind = "paragraph", group = "A", parent = "", name = "A" } }
+note = "what open_rename_group builds (dialogs/style_forms.rs): kind, group, parent, name = the last level."
+[[step]]
+dialog_set = { field = "name", value = "Z" }
+[[step]]
+dialog_confirm = true
+[[step]]
+expect = { query = "style.list", path = "/paragraph", contains = "Z/p" }
+[[step]]
+expect = { query = "style.list", path = "/paragraph", contains = "Z/q" }
+[[step]]
+expect = { query = "style.list", path = "/paragraph", contains = "Z/B/r" }
+[[step]]
+expect = { query = "style.list", path = "/groups/paragraph", contains = "Z/E" }
+[[step]]
+expect = { query = "style.list", path = "/groups/paragraph", not_contains = "A/E" }
+[[step]]
+expect = { query = "find.find", params = { find = "Alpha", scope = "document", findFormat = { paraStyle = "Z/p" } }, length = 1 }
+[[step]]
+expect = { query = "find.find", params = { find = "Gamma", scope = "document", findFormat = { paraStyle = "Z/B/r" } }, length = 1 }
+# Onto an existing sibling: refused, nothing changes.
+[[step]]
+cmd = "style.group.rename"
+params = { kind = "paragraph", group = "Z", to = "A2" }
+expect_error = "already exists"
+[[step]]
+expect = { query = "style.list", path = "/paragraph", contains = "Z/p" }
+# One Undo restores the whole rename.
+[[step]]
+menu = "Edit › Undo"
+[[step]]
+expect = { query = "style.list", path = "/paragraph", contains = "A/p" }
+[[step]]
+expect = { query = "style.list", path = "/groups/paragraph", contains = "A/E" }
+[[step]]
+expect = { query = "find.find", params = { find = "Alpha", scope = "document", findFormat = { paraStyle = "A/p" } }, length = 1 }
+# Panel selection follows a rename. A click on the group row selects it and toggles it (spec S03: "Collapse and expand
+# "A" by click"; styles.rs group_events toggles on a single click), so "A" starts open and the click closes it. The dialog
+# stands for the row menu's Rename Group….
+[[step]]
+request = { method = "ui.set", params = { panel = "paragraphStyles" } }
+[[step]]
+click_label = { role = "TreeItem", name = "A" }
+[[step]]
+expect = { query = "a11y", find = { role = "TreeItem", name = "A" }, path = "/selected", equals = true }
+[[step]]
+expect = { query = "a11y", find = { role = "TreeItem", name = "A" }, path = "/expanded", equals = false }
+note = "the click collapsed the group"
+[[step]]
+dialog_open = { id = "styleGroupName", fields = { kind = "paragraph", group = "A", parent = "", name = "A" } }
+[[step]]
+dialog_set = { field = "name", value = "Z" }
+[[step]]
+dialog_confirm = true
+[[step]]
+expect = { query = "a11y", find = { role = "TreeItem", name = "Z" }, path = "/selected", equals = true }
+note = "the selection stays on the renamed row"
+[[step]]
+expect = { query = "a11y", find = { role = "TreeItem", name = "A" }, exists = false }
+# A collapsed group stays collapsed through a rename, and again through a second one.
+[[step]]
+expect = { query = "a11y", find = { role = "TreeItem", name = "Z" }, path = "/expanded", equals = false }
+[[step]]
+dialog_open = { id = "styleGroupName", fields = { kind = "paragraph", group = "Z", parent = "", name = "Z" } }
+[[step]]
+dialog_set = { field = "name", value = "Y" }
+[[step]]
+dialog_confirm = true
+[[step]]
+expect = { query = "a11y", find = { role = "TreeItem", name = "Y" }, path = "/selected", equals = true }
+[[step]]
+expect = { query = "a11y", find = { role = "TreeItem", name = "Y" }, path = "/expanded", equals = false }
+note = "the renamed group is still collapsed"

@@ -1,0 +1,159 @@
+id = "FND-STRUCT-S05"
+title = "Move Up, Down, In, Out, New Element and Delete Element reorder and nest the structure; the XML follows the structure order; every move announces and keeps focus"
+features = ["ACC-019", "ACC-026"]
+observed_by = ["document", "ui", "a11y", "person"]
+setup = "st-abc"
+# The Structure rows and the move buttons lie below the visible part of the Tags panel, where a click does not reach them (the runner does not scroll a node into view): each is focused and pressed with Enter.
+# Keyboard focus staying on the pressed button needs a focus read; the a11y `focused` field is used (verify).
+
+[[step]]
+focus_label = { role = "TreeItem", name_contains = "Structure <Story> Bravo" }
+[[step]]
+key = "Enter"
+note = "verify: the row is a Link named \"Structure <Story> Bravo (Object n)\""
+[[step]]
+expect = { query = "a11y", find = { role = "TreeItem", name_contains = "Structure <Story> Bravo" }, path = "/selected", equals = true }
+[[step]]
+expect = { query = "a11y", find = { name = "Move In" }, path = "/enabled", equals = false }
+note = "the previous sibling A is a Story element: Move In is disabled"
+[[step]]
+focus_label = "Move Up"
+[[step]]
+key = "Enter"
+[[step]]
+expect = { query = "xml.structure", path = "/tree/0/text", equals = "Bravo" }
+[[step]]
+expect = { query = "xml.structure", path = "/tree/1/text", equals = "Alpha" }
+[[step]]
+expect = { query = "a11y", find = { name = "Move Down" }, path = "/focused", equals = true }
+note = "Move Up is now disabled at the top, so focus moves to its enabled counterpart Move Down (spec S05, ruling 20 Dec; to the moved row when both are disabled)"
+[[step]]
+expect = { query = "announcements", contains = "Moved <Story> up" }
+note = "spec text says \"Moved B up\"; the code announces \"Moved <{tag}> up\""
+[[step]]
+expect = { query = "a11y", find = { name = "Move Up" }, path = "/enabled", equals = false }
+note = "disabled at the top"
+# The XML follows the structure order, not the page order.
+[[step]]
+cmd = "file.exportXml"
+save = "x"
+[[step]]
+expect = { saved = "x", path = "/text", contains = "Bravo" }
+[[step]]
+cmd = "xml.structure"
+save = "s"
+[[step]]
+focus_label = "Move Down"
+[[step]]
+key = "Enter"
+[[step]]
+expect = { query = "xml.structure", path = "/tree/0/text", equals = "Alpha" }
+[[step]]
+expect = { query = "xml.structure", path = "/tree/1/text", equals = "Bravo" }
+[[step]]
+focus_label = "Move Down"
+[[step]]
+key = "Enter"
+[[step]]
+expect = { query = "xml.structure", path = "/tree/2/text", equals = "Bravo" }
+[[step]]
+expect = { query = "a11y", find = { name = "Move Down" }, path = "/enabled", equals = false }
+note = "disabled at the bottom"
+[[step]]
+focus_label = "Move Up"
+[[step]]
+key = "Enter"
+[[step]]
+expect = { query = "xml.structure", path = "/tree/1/text", equals = "Bravo" }
+# New Element wraps the selected row in an Article, one step deeper.
+[[step]]
+focus_label = "New Element"
+[[step]]
+key = "Enter"
+[[step]]
+expect = { query = "xml.structure", path = "/tree/1/kind", equals = "element" }
+[[step]]
+expect = { query = "xml.structure", path = "/tree/1/tag", equals = "Article" }
+[[step]]
+expect = { query = "xml.structure", path = "/tree/2/depth", equals = 1 }
+[[step]]
+expect = { query = "xml.structure", path = "/tree/2/text", equals = "Bravo" }
+[[step]]
+expect = { query = "announcements", contains = "Added element <Article>" }
+# Move In: Charlie moves into the Article (its previous sibling), at its end; then Move Out puts it after the Article.
+[[step]]
+focus_label = { role = "TreeItem", name_contains = "Structure <Story> Charlie" }
+[[step]]
+key = "Enter"
+[[step]]
+focus_label = "Move In"
+[[step]]
+key = "Enter"
+[[step]]
+expect = { query = "xml.structure", path = "/tree/3/depth", equals = 1 }
+[[step]]
+expect = { query = "xml.structure", path = "/tree/3/text", equals = "Charlie" }
+[[step]]
+focus_label = "Move Out"
+[[step]]
+key = "Enter"
+[[step]]
+expect = { query = "xml.structure", path = "/tree/3/depth", equals = 0 }
+# Delete Element on the Article lifts Bravo into its place.
+[[step]]
+focus_label = { role = "TreeItem", name_contains = "Structure <Article>" }
+[[step]]
+key = "Enter"
+[[step]]
+focus_label = "Delete Element"
+[[step]]
+key = "Enter"
+[[step]]
+expect = { query = "xml.structure", path = "/tree", length = 3 }
+[[step]]
+expect = { query = "xml.structure", path = "/tree/1/text", equals = "Bravo" }
+[[step]]
+expect = { query = "xml.structure", path = "/tree/1/depth", equals = 0 }
+# One Undo per action; a frame tagged later lands after the stored order.
+[[step]]
+cmd = "edit.undo"
+[[step]]
+expect = { query = "xml.structure", path = "/tree/1/tag", equals = "Article" }
+[[step]]
+cmd = "frame.create"
+params = { rect = [72, 30, 400, 60], content = "text", text = "Top of page", caret = false }
+save = "late"
+[[step]]
+cmd = "xml.tag"
+params = { tag = "Story", ids = ["$late/id"] }
+[[step]]
+expect = { query = "xml.structure", path = "/tree/4/text", equals = "Top of page" }
+note = "verify: the late frame sits above the page content but lands after the stored order (last row); with the Article restored there are Alpha, Article, Bravo, Charlie, Top of page: index 4"
+# The keyboard: Move Up and Move Down on the Charlie row (Bravo sits alone inside the restored Article, where both buttons are disabled and a disabled button cannot keep focus) keep focus on the pressed button and keep the row selected.
+[[step]]
+focus_label = { role = "TreeItem", name_contains = "Structure <Story> Charlie" }
+[[step]]
+key = "Enter"
+[[step]]
+focus_label = "Move Up"
+[[step]]
+key = "Enter"
+[[step]]
+expect = { query = "a11y", find = { name = "Move Up" }, path = "/focused", equals = true }
+note = "focus stays on the pressed button"
+[[step]]
+expect = { query = "a11y", find = { role = "TreeItem", name_contains = "Structure <Story> Charlie (Object" }, path = "/selected", equals = true }
+note = "the moved row stays selected"
+[[step]]
+focus_label = "Move Down"
+[[step]]
+key = "Enter"
+[[step]]
+expect = { query = "a11y", find = { name = "Move Down" }, path = "/focused", equals = true }
+# The moved row keeps the selected row's bullet glyph, and only that row carries it.
+[[step]]
+expect = { query = "a11y", find = { name_contains = "• Structure <Story> Charlie (Object" }, exists = true }
+[[step]]
+expect = { query = "a11y", find = { name_contains = "• Structure <Story> Alpha (Object" }, exists = false }
+[[step]]
+person = "Same check as FND-STRUCT-S15: a screen reader says each move."

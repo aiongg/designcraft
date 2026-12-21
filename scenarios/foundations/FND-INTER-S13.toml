@@ -1,0 +1,61 @@
+id = "FND-INTER-S13"
+title = "PDF export of event actions: a chained interactive file, a plain link in PDF/X-4, the left-out count, the disabled action absent"
+features = ["INT-043", "INT-062"]
+observed_by = ["export"]
+setup = "in-rect"
+# The file structure (/AA event dictionaries, /Next chains, layers, widget and link annotations) needs craft-libs#10155, which adds
+# annotations, actions and layers to file.inspectPdf; until it lands it is a person step. Today the script checks the export results.
+
+[[step]]
+cmd = "frame.create"
+params = { rect = [300, 20, 360, 60] }
+save = "t"
+[[step]]
+cmd = "button.set"
+params = { ids = ["$t/id"], action = "url", url = "https://example.com/t" }
+[[step]]
+note = "frame.create selected $t; the actions go to the button $r"
+cmd = "selection.set"
+params = { ids = ["$r/id"] }
+[[step]]
+cmd = "button.addAction"
+params = { action = "page", page = 0 }
+[[step]]
+cmd = "button.addAction"
+params = { action = "url", url = "https://example.com" }
+[[step]]
+cmd = "button.addAction"
+params = { event = "rollOver", action = "showHide", targets = [{ id = "$t/id", show = true }] }
+[[step]]
+cmd = "button.addAction"
+params = { action = "lastPage" }
+[[step]]
+note = "the fourth action is switched off: it must not appear in the file"
+cmd = "button.editAction"
+params = { id = "$r/id", event = "releaseOrTap", index = 2, enabled = false }
+[[step]]
+cmd = "file.exportPdf"
+params = { path = "$out/inter-s13.pdf" }
+save = "pdf"
+[[step]]
+expect = { saved = "pdf", path = "/pages", equals = 1 }
+[[step]]
+note = "PDF/X-4: no event dictionaries; the two supported actions of On Release or Tap beyond the first, and the roll-over one, are left out and counted. verify: the warning wording"
+cmd = "file.exportPdf"
+params = { path = "$out/inter-s13-x4.pdf", standard = "x4" }
+save = "x4"
+[[step]]
+expect = { saved = "x4", path = "/warnings", contains = "button action" }
+[[step]]
+# after #10155: assumes file.inspectPdf passes #10155's PageContent.annotations (camelCase: subtype, rect, field, action, events [{event, action}], action.next, targets, layerStates) and its Document as a top-level `document` (layers [{name, visible}]); $r's widget is the one at [72, 72, 160, 60].
+# after #10155: $r written once, as a widget: expect = { query = "file.inspectPdf", params = { path = "$out/inter-s13.pdf" }, path = "/pages/0/annotations", contains = { subtype = "Widget", rect = [72, 72, 160, 60], action = { kind = "GoTo", dest = { page = 0 } } } }
+# after #10155: expect = { query = "file.inspectPdf", params = { path = "$out/inter-s13.pdf" }, path = "/pages/0/annotations", not_contains = { subtype = "Link" } }
+# after #10155: (taking $r's widget as annotation 0) the URL follows the page jump, and the switched-off Go To Last Page is absent: expect = { query = "file.inspectPdf", params = { path = "$out/inter-s13.pdf" }, path = "/pages/0/annotations/0/action/next", length = 1 }
+# after #10155: expect = { query = "file.inspectPdf", params = { path = "$out/inter-s13.pdf" }, path = "/pages/0/annotations/0/action/next/0/uri", equals = "https://example.com" }
+# after #10155: roll-over (E) shows $t: a Hide with hide false, then SetOCGState ON: expect = { query = "file.inspectPdf", params = { path = "$out/inter-s13.pdf" }, path = "/pages/0/annotations/0/events", contains = { event = "E", action = { kind = "Hide", hide = false } } }
+# after #10155: expect = { query = "file.inspectPdf", params = { path = "$out/inter-s13.pdf" }, path = "/pages/0/annotations/0/events/0/action/next/0/layerStates/0/state", equals = "ON" }
+# after #10155: $t's layer, visible at open: expect = { query = "file.inspectPdf", params = { path = "$out/inter-s13.pdf" }, path = "/document/layers", contains = { visible = true } }
+# after #10155: PDF/X-4: a plain link for the first enabled page action, no widgets: expect = { query = "file.inspectPdf", params = { path = "$out/inter-s13-x4.pdf" }, path = "/pages/0/annotations", contains = { subtype = "Link", rect = [72, 72, 160, 60], action = { kind = "GoTo", dest = { page = 0 } } } }
+# after #10155: expect = { query = "file.inspectPdf", params = { path = "$out/inter-s13-x4.pdf" }, path = "/pages/0/annotations", not_contains = { subtype = "Widget" } }
+# after #10155: no event dictionaries: expect = { query = "file.inspectPdf", params = { path = "$out/inter-s13-x4.pdf" }, path = "/pages/0/annotations/0/events", length = 0 }
+person = "Open inter-s13.pdf in a PDF object viewer: the button has event dictionaries with the second action chained after the first, a visibility action and an optional-content layer for the target, the button is written once (a widget, not a field plus a link), the page count reads 1, and the switched-off Go To Last Page is absent. inter-s13-x4.pdf has a plain link for the first enabled page or URL action and no event dictionaries."
