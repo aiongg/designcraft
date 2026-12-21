@@ -1,6 +1,6 @@
 use super::*;
 use craft_keymap::{Binding, Key, Mods, Overrides, Platform, Policy};
-use craft_menu::{ItemKind, Standard};
+use craft_menu::{CommandRef, ItemKind, Standard};
 
 /// An app whose keymap is the Mac's, with its menu model built.
 fn mac_app() -> DesignApp {
