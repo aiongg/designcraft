@@ -1,4 +1,4 @@
-//! File actions (`fs = "<op>"`) and the `file` reader, confined to the run's output folder.
+//! File actions (`fs = "<op>"`) and the `file` reader, confined to the scenario's output folder (`$out`).
 //!
 //! Every path is taken relative to the output folder when it isn't absolute, `..` is resolved by
 //! name, and the folders it passes through are followed through their links: the result must lie

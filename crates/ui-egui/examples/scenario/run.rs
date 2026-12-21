@@ -5,7 +5,7 @@ use crate::format::{Scenario, Setups};
 use serde_json::{Map, Value, json};
 use std::path::{Path, PathBuf};
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize, serde::Deserialize)]
 pub enum Status {
     Met,
     Failed,
@@ -24,6 +24,7 @@ impl Status {
     }
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Failure {
     /// Where: `setup <name> step n` or `step n`.
     pub at: String,
@@ -34,6 +35,7 @@ pub struct Failure {
     pub actual: String,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Shot {
     /// Relative to the report folder.
     pub file: String,
@@ -42,6 +44,7 @@ pub struct Shot {
     pub person: Option<String>,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Outcome {
     pub status: Status,
     pub failure: Option<Failure>,
@@ -1037,7 +1040,7 @@ impl Runner<'_> {
     /// `"$name"` and `"$name/json/pointer"` strings anywhere in the step become saved values.
     fn substitute(&self, v: &Value) -> Result<Value, StepError> {
         Ok(match v {
-            // `$out` is the run's output folder: `"$out/book.epub"`.
+            // `$out` is the scenario's output folder: `"$out/book.epub"`.
             Value::String(s) if s == "$out" || s.starts_with("$out/") => Value::String(format!("{}{}", self.out_abs.display(), &s[4..])),
             // TOML has no null: `"$null"` stands for JSON null.
             Value::String(s) if s == NULL_TOKEN => Value::Null,

@@ -5,6 +5,7 @@ runner drives the app, checks each expectation and writes a report with screensh
 
 ```sh
 cargo run --release -p designcraft-ui-egui --example scenario -- scenarios/tables --out /tmp/report --only TBL-P05
+cargo run --release -p designcraft-ui-egui --example scenario -- scenarios/tables scenarios/foundations scenarios/harness --out /tmp/report --jobs auto
 ```
 
 - Without `--live`, each scenario runs in a fresh app hosted in the runner's process (offscreen
@@ -13,10 +14,15 @@ cargo run --release -p designcraft-ui-egui --example scenario -- scenarios/table
   window, and steps that read the accessibility tree, announcements, cursor or clipboard report
   "not scriptable (live)" until the control protocol has methods for them.
 - `--only` takes an id or a prefix and may repeat.
+- `--jobs N` runs the scenarios in N worker processes, each a fresh app per scenario as without it;
+  the longest start first. `--jobs auto` takes the cores but two, at most as many as the free
+  memory above 20 GB holds at 1.5 GB a worker. Results and report are the same; only the order of
+  the lines printed while it runs changes. Not with `--live`.
 - `--check` only loads the files: it lists each scenario with its problems (an unknown setup, a
   step without exactly one known action) and runs nothing.
-- Output: `index.md`, `index.html`, `contact.html` (a thumbnail per scenario, failures first) and
-  `shots/`. The exit code is 1 when a scenario failed.
+- Output: `index.md`, `index.html`, `contact.html` (a thumbnail per scenario, failures first),
+  `shots/`, `dumps/` (a failed query's whole result) and a folder per scenario, `<id>/`, with what
+  it wrote to `$out`. The exit code is 1 when a scenario failed.
 
 ## Writing a scenario from a spec
 
@@ -154,7 +160,7 @@ Actions:
 - `drag_cell = { from = { …cell… }, to = { …cell… } | by = [dx, dy], mods?, modsAt? }`: a real drag
   (`ui.drag`) from a cell point to another cell's point or by an offset.
 - A `pointer` event may name `cell = { …cell… }` instead of `x`, `y`.
-- `fs = "<op>"` with `params`: a file action inside the run's output folder (`$out`), for files the
+- `fs = "<op>"` with `params`: a file action inside the scenario's output folder (`$out`), for files the
   app must find changed, missing or hostile. Paths are absolute (`"$out/…"`) or relative to `$out`;
   `..` is resolved by name and the folders on the way are followed through their links, and a
   result outside `$out` is refused ("outside the output folder"), as is `$out` itself. Each returns
@@ -192,8 +198,8 @@ Actions:
 
 Any action step may also carry:
 - `save = "name"`: keep its result. Later steps use it as `"$name"` or `"$name/json/pointer"`
-  anywhere in their values (`story = "$frame/story"`). `"$out"` and `"$out/…"` are the run's
-  output folder: export there (`params = { path = "$out/book.epub" }`). A saved null stays null.
+  anywhere in their values (`story = "$frame/story"`). `"$out"` and `"$out/…"` are the scenario's
+  own output folder, `<--out>/<id>`: export there (`params = { path = "$out/book.epub" }`). A saved null stays null.
 - `"$null"` is JSON null (TOML has none), in params and in checks (`equals = "$null"` holds for a
   key that is present and null; `exists = false` also holds for a missing one).
 - A segment `{$name/pointer}` of a JSON pointer is taken from a saved value (a string or a
@@ -326,6 +332,9 @@ neither read nor written), panels and clipboard start fresh. The engine's colour
 (`color.settings`) are process-wide, so the runner reads them before the first scenario and puts
 them back before each later one. Against a live window the same colour settings are put back; the
 rest of the window's state carries over.
+
+Each scenario's `$out` is a folder of its own, emptied before it starts: a file another scenario
+wrote is never there, whatever ran before it or beside it.
 
 ## Fixtures
 

@@ -1,9 +1,11 @@
 //! Area test harness: runs scenario files (one per acceptance id, `scenarios/README.md`) against
 //! DesignCraft and writes a report with screenshots.
 //!
-//! `cargo run --release -p designcraft-ui-egui --example scenario -- scenarios/tables --out DIR [--only TBL-P05] [--live PORT]`
+//! `cargo run --release -p designcraft-ui-egui --example scenario -- scenarios/tables --out DIR [--only TBL-P05] [--jobs N|auto] [--live PORT]`
 //!
 //! In-process by default: each scenario gets a fresh app in an offscreen `egui_kittest` harness.
+//! `--jobs N` runs them in N worker processes (`workers.rs`); `auto` sizes N to the cores and the
+//! free memory. Each scenario's `$out` is a folder of its own, `--out`/<id> (`workdir.rs`).
 //! `--check` only loads the files and lists each scenario's problems (unknown setup or action).
 //! `--live PORT` drives a running `designcraft --control PORT` instead; it shares one window
 //! across scenarios, and the observers the control protocol lacks report "not scriptable (live)".
@@ -18,6 +20,8 @@ mod inprocess;
 mod native;
 mod report;
 mod run;
+mod workdir;
+mod workers;
 
 use driver::Driver;
 use std::path::PathBuf;
@@ -28,10 +32,13 @@ struct Args {
     only: Vec<String>,
     live: Option<u16>,
     check: bool,
+    jobs: usize,
+    /// Internal: a worker of a `--jobs` run, reading scenario ids from stdin.
+    worker: bool,
 }
 
 fn args() -> Result<Args, String> {
-    let mut a = Args { paths: vec![], out: PathBuf::from("scenario-report"), only: vec![], live: None, check: false };
+    let mut a = Args { paths: vec![], out: PathBuf::from("scenario-report"), only: vec![], live: None, check: false, jobs: 1, worker: false };
     let mut it = std::env::args().skip(1);
     while let Some(x) = it.next() {
         match x.as_str() {
@@ -39,6 +46,14 @@ fn args() -> Result<Args, String> {
             "--only" => a.only.push(it.next().ok_or("--only needs an id or prefix")?),
             "--live" => a.live = Some(it.next().and_then(|p| p.parse().ok()).ok_or("--live needs a port")?),
             "--check" => a.check = true,
+            "--jobs" => {
+                a.jobs = match it.next().as_deref() {
+                    Some("auto") => workers::auto_jobs(),
+                    Some(n) => n.parse().ok().filter(|&n| n > 0).ok_or("--jobs needs a count above 0 or auto")?,
+                    None => return Err("--jobs needs a count or auto".into()),
+                }
+            }
+            "--worker" => a.worker = true,
             "-h" | "--help" => return Err(String::new()),
             f if f.starts_with("--") => return Err(format!("unknown flag {f}")),
             p => a.paths.push(p.into()),
@@ -46,6 +61,9 @@ fn args() -> Result<Args, String> {
     }
     if a.paths.is_empty() {
         return Err("give a scenario folder or files".into());
+    }
+    if a.live.is_some() && a.jobs > 1 {
+        return Err("--live drives one window: it takes no --jobs".into());
     }
     Ok(a)
 }
@@ -62,7 +80,7 @@ fn main() {
             if !e.is_empty() {
                 eprintln!("{e}");
             }
-            eprintln!("usage: scenario <scenario dir or files…> --out DIR [--only ID-PREFIX]… [--live PORT] [--check]");
+            eprintln!("usage: scenario <scenario dir or files…> --out DIR [--only ID-PREFIX]… [--jobs N|auto] [--live PORT] [--check]");
             std::process::exit(2);
         }
     };
@@ -109,6 +127,14 @@ fn main() {
         eprintln!("{}: {e}", a.out.display());
         std::process::exit(2);
     }
+    if a.worker {
+        let mut colour_settings = None;
+        workers::serve(&scenarios, |sc| {
+            let (o, secs, _) = run_one(None, sc, &setups, &a.out, &mut colour_settings);
+            (o, secs)
+        });
+        return;
+    }
     let mut live = match a.live {
         Some(port) => match driver::Live::connect(port) {
             Ok(d) => Some(d),
@@ -119,33 +145,31 @@ fn main() {
         },
         None => None,
     };
+    let print = |s: &format::Scenario, o: &run::Outcome, secs: f32| {
+        let detail = o.failure.as_ref().map(|f| format!(" ({}: expected {}; got {})", f.at, f.expected, f.actual)).unwrap_or_default();
+        println!("{} {}{} [{:.1}s]", s.id, o.status.label(), detail, secs);
+    };
     let mut entries = Vec::new();
     let mut driver_name = "in-process";
-    let mut colour_settings = None;
-    for s in &scenarios {
+    if a.jobs > 1 {
         let started = std::time::Instant::now();
-        let mut fresh;
-        let d: &mut dyn Driver = match live.as_mut() {
-            Some(l) => l,
-            None => {
-                fresh = inprocess::InProcess::new(1440.0, 900.0);
-                &mut fresh
+        println!("{} workers", a.jobs);
+        match workers::run_all(a.jobs, &a.paths, &a.out, &scenarios, &setups, print) {
+            Ok(outcomes) => entries.extend(scenarios.iter().zip(outcomes).map(|(s, o)| report::Entry { s, o })),
+            Err(e) => {
+                eprintln!("{e}");
+                std::process::exit(2);
             }
-        };
-        driver_name = d.name();
-        if s.not_scriptable.is_none()
-            && let Err(e) = run::restore_process_state(d, &mut colour_settings)
-        {
-            eprintln!("{}: the colour settings could not be reset: {e}", s.id);
         }
-        // A panic in the app under test fails that scenario; the others still run and report.
-        let o = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run::run(d, s, &setups, &a.out))).unwrap_or_else(|p| {
-            let msg = p.downcast_ref::<&str>().map(|m| m.to_string()).or_else(|| p.downcast_ref::<String>().cloned()).unwrap_or_default();
-            run::Outcome::panicked(msg)
-        });
-        let detail = o.failure.as_ref().map(|f| format!(" ({}: expected {}; got {})", f.at, f.expected, f.actual)).unwrap_or_default();
-        println!("{} {}{} [{:.1}s]", s.id, o.status.label(), detail, started.elapsed().as_secs_f32());
-        entries.push(report::Entry { s, o });
+        println!("all scenarios in {:.1}s", started.elapsed().as_secs_f32());
+    } else {
+        let mut colour_settings = None;
+        for s in &scenarios {
+            let (o, secs, name) = run_one(live.as_mut(), s, &setups, &a.out, &mut colour_settings);
+            driver_name = name;
+            print(s, &o, secs);
+            entries.push(report::Entry { s, o });
+        }
     }
     let commit = git(&["log", "-1", "--format=%h (%cs)"]).unwrap_or_else(|| "unknown".into());
     let meta = report::Meta { driver: driver_name, commit: &commit };
@@ -158,4 +182,42 @@ fn main() {
     if entries.iter().any(|e| e.o.status == run::Status::Failed) {
         std::process::exit(1);
     }
+}
+
+/// Runs one scenario: on the live window, or on a fresh in-process app. Returns its outcome, the
+/// seconds it took and the driver's name.
+fn run_one(
+    live: Option<&mut driver::Live>,
+    s: &format::Scenario,
+    setups: &format::Setups,
+    out: &std::path::Path,
+    colour_settings: &mut Option<serde_json::Value>,
+) -> (run::Outcome, f32, &'static str) {
+    let started = std::time::Instant::now();
+    let mut fresh;
+    let d: &mut dyn Driver = match live {
+        Some(l) => l,
+        None => {
+            fresh = inprocess::InProcess::new(1440.0, 900.0);
+            &mut fresh
+        }
+    };
+    if s.not_scriptable.is_none()
+        && let Err(e) = run::restore_process_state(d, colour_settings)
+    {
+        eprintln!("{}: the colour settings could not be reset: {e}", s.id);
+    }
+    let work = match workdir::prepare(out, &s.id) {
+        Ok(w) => w,
+        Err(e) => return (run::Outcome::panicked(format!("the scenario's work folder: {e}")), 0.0, d.name()),
+    };
+    // A panic in the app under test fails that scenario; the others still run and report.
+    let mut o = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run::run(d, s, setups, &work))).unwrap_or_else(|p| {
+        let msg = p.downcast_ref::<&str>().map(|m| m.to_string()).or_else(|| p.downcast_ref::<String>().cloned()).unwrap_or_default();
+        run::Outcome::panicked(msg)
+    });
+    if let Err(e) = workdir::collect(&work, out) {
+        o.notes.push(format!("moving the screenshots out of the scenario's folder: {e}"));
+    }
+    (o, started.elapsed().as_secs_f32(), d.name())
 }

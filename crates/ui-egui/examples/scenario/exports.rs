@@ -1,5 +1,5 @@
 //! Readers for exported files, run by the runner itself: an entry of a ZIP package (EPUB, IDML,
-//! DOCX) and the text of a PDF. Export steps write under the run's output folder (`$out`).
+//! DOCX) and the text of a PDF. Export steps write under the scenario's output folder (`$out`).
 
 use crate::driver::NOT_SCRIPTABLE;
 use serde_json::{Value, json};
