@@ -37,6 +37,8 @@ expect = { query = "table.get", params = { story = "$t/story", table = "$t/table
 expect = { query = "table.get", params = { story = "$t/story", table = "$t/table", cells = false }, path = "/rows/2/height", equals = 40 }
 note = "row 2 was outside the range"
 [[step]]
+screenshot = "30 typed over mixed heights: Row Height 30, rows 0 and 1 both 30"
+[[step]]
 click_label = { role = "ComboBox", name = "Row Height Rule" }
 [[step]]
 click_label = "Exactly"
