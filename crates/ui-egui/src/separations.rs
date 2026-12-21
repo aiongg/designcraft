@@ -10,7 +10,7 @@
 use std::sync::Arc;
 
 use designcraft_doc::SpreadRef;
-use designcraft_engine::separations::{MAX_DPI, MIN_DPI, Print, Sheet};
+use designcraft_engine::separations::{MAX_DPI, MIN_DPI, Print, Sheet, same_ink};
 use designcraft_geom::Point;
 use designcraft_tools::CanvasLayout;
 use egui::{Color32, pos2};
@@ -25,6 +25,58 @@ pub struct Separations {
     pub plate: Option<String>,
     /// Ink Limit: areas whose total ink is over this percentage show in red over gray.
     pub ink_limit: Option<f32>,
+    /// The inks hidden while no single plate is picked. Kept across spreads; a spread that
+    /// doesn't print one ignores it.
+    pub hidden: Vec<String>,
+}
+
+impl Separations {
+    /// Whether ink `name` is shown: as `sheet` shows it when that sheet prints it, else the picked
+    /// plate alone, or every ink not hidden.
+    pub fn shows(&self, name: &str, sheet: Option<&Sheet>) -> bool {
+        if let Some(sheet) = sheet
+            && let Some(id) = sheet.ink(name)
+        {
+            return sheet.shown(self.plate.as_deref(), &self.hidden).get(id.index()).copied().unwrap_or(true);
+        }
+        match &self.plate {
+            Some(p) => same_ink(p, name),
+            None => !self.hidden.iter().any(|h| same_ink(h, name)),
+        }
+    }
+
+    /// The names of `sheet`'s plates this view shows, process inks first.
+    pub fn shown(&self, sheet: &Sheet) -> Vec<String> {
+        let shown = sheet.shown(self.plate.as_deref(), &self.hidden);
+        sheet.inks().into_iter().zip(shown).filter(|(_, on)| *on).map(|((name, _), _)| name).collect()
+    }
+
+    /// Hides or shows ink `name` on `sheet`, the current spread's plates; names compare as
+    /// [`Sheet::ink`] reads them. With a plate picked, the toggle starts from what the sheet
+    /// showed: the picked plate alone when the sheet prints it, so toggling the picked plate
+    /// itself hides every plate, else every plate. Hidden inks the sheet doesn't print stay hidden
+    /// for the spreads that do. Either way the pick ends. Hiding every plate leaves none shown.
+    pub fn toggle(&mut self, name: &str, sheet: &Sheet) {
+        if let Some(p) = self.plate.take() {
+            self.hidden.retain(|h| sheet.named(h).is_none());
+            if sheet.ink(&p).is_some() {
+                self.hidden.extend(sheet.inks().into_iter().map(|(n, _)| n).filter(|n| !sheet.same_ink(n, &p)));
+            }
+        }
+        // The sheet's own name for the ink, so another spread's hidden spot `cyan` isn't taken for process Cyan.
+        let target = sheet.ink(name).and_then(|id| sheet.inks().into_iter().map(|(n, _)| n).find(|n| sheet.named(n) == Some(id)));
+        let target = target.unwrap_or_else(|| name.to_string());
+        let id = sheet.named(&target);
+        let same = |h: &String| match id {
+            Some(id) => sheet.named(h) == Some(id),
+            None => *h == target,
+        };
+        if self.hidden.iter().any(same) {
+            self.hidden.retain(|h| !same(h));
+        } else {
+            self.hidden.push(target);
+        }
+    }
 }
 
 /// Sheets kept when few spreads are visible (each holds one plane per ink).
@@ -275,6 +327,14 @@ pub fn current_sheet(app: &mut DesignApp) -> Result<Arc<Sheet>, String> {
     sheet
 }
 
+/// The sheet of the spread nearest the view center if the active document has one separated
+/// already (possibly of an earlier revision, as the panel shows it), without separating.
+pub fn cached_sheet(app: &DesignApp) -> Option<Arc<Sheet>> {
+    let uid = app.session.active()?.uid;
+    let Some(SpreadRef::Doc(si)) = crate::canvas::current_spread(app) else { return None };
+    app.canvas.separations.entries.iter().find(|e| e.key.uid == uid && e.key.spread == si)?.sheet.as_ref().ok().cloned()
+}
+
 /// The preview's state for `ui.inspect`: the view, and each kept sheet's plates (`null` when the
 /// preview is off).
 pub fn inspect(app: &DesignApp) -> serde_json::Value {
@@ -293,9 +353,12 @@ pub fn inspect(app: &DesignApp) -> serde_json::Value {
             v
         })
         .collect();
+    let current = cached_sheet(app);
     serde_json::json!({
         "plate": view.plate.as_deref().unwrap_or("all"),
         "inkLimit": view.ink_limit,
+        "hidden": view.hidden,
+        "shown": current.as_ref().map(|sheet| view.shown(sheet)),
         "pending": preview.pending.len(),
         "lastMs": preview.last_ms,
         "sheets": sheets,
@@ -347,8 +410,7 @@ pub fn paint(app: &mut DesignApp, ctx: &egui::Context, painter: &egui::Painter, 
         let texture = match &entry.texture {
             Some((v, tex)) if *v == view => tex.clone(),
             _ => {
-                let plate = view.plate.as_deref().and_then(|n| sheet.ink(n));
-                let rgba = sheet.image(plate, view.ink_limit);
+                let rgba = sheet.image(&sheet.shown(view.plate.as_deref(), &view.hidden), view.ink_limit);
                 let size = [sheet.plates.width as usize, sheet.plates.height as usize];
                 if size[0] == 0 || size[1] == 0 || rgba.len() != size[0] * size[1] * 4 {
                     continue;
@@ -445,6 +507,55 @@ mod tests {
         let r = run_ui(&mut app, "view.separations", &json!({"plate": null, "inkLimit": null})).unwrap().unwrap();
         assert_eq!(r["on"], false);
         assert!(app.ui.separations.is_none() && r.get("inks").is_none_or(Value::is_null));
+    }
+
+    /// Hidden names resolve against the spread's plates when the canvas has none separated yet (a
+    /// spot named `cyan` is not process Cyan), a hidden ink outlives a toggle on a spread that
+    /// doesn't print it, and `ui.inspect` reports only the active document's sheet.
+    #[test]
+    fn hidden_inks_keep_their_plate_across_spreads_and_documents() {
+        let mut app = crate::DesignApp::new(designcraft_engine::Session::new(), crate::Services::default());
+        app.run("file.new", json!({"pages": 2, "facing": false})).unwrap();
+        for (name, m, rect) in [("cyan", 60, [72, 72, 172, 172]), ("Gold", 20, [220, 72, 320, 172])] {
+            app.run("swatch.create", json!({"name": name, "spot": true, "color": {"c": 0, "m": m, "y": 80, "k": 10}})).unwrap();
+            let id = app.run("frame.create", json!({"spread": 0, "rect": rect})).unwrap()["id"].clone();
+            app.run("object.fill", json!({"swatch": name, "ids": [id]})).unwrap();
+        }
+        app.canvas_rect = Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(400.0, 300.0)));
+        app.view_mut().unwrap().zoom = 0.125;
+        crate::canvas::go_to_page(&mut app, 0);
+        assert!(app.canvas.separations.entries.is_empty(), "nothing separated yet");
+        let names = |v: &Value| v.as_array().map(|a| a.iter().filter_map(Value::as_str).map(str::to_string).collect::<Vec<_>>()).unwrap_or_default();
+
+        let r = app.run("view.separations", json!({"hide": ["cyan", "Gold", "cyan"]})).unwrap();
+        let shown = names(&r["shown"]);
+        assert!(shown.iter().any(|n| n == "Cyan") && !shown.iter().any(|n| n == "cyan" || n == "Gold"), "{r}");
+        assert_eq!(names(&r["hidden"]).len(), 2, "each ink hidden once: {r}");
+
+        // Cyan picked, then toggled on a spread that prints neither spot: both stay hidden, and process Cyan is
+        // hidden there in its own right.
+        app.run("view.separations", json!({"plate": "Cyan"})).unwrap();
+        crate::canvas::go_to_page(&mut app, 1);
+        let r = app.run("view.separations", json!({"toggle": "Cyan"})).unwrap();
+        assert!(!r["inks"].as_array().unwrap().iter().any(|i| i["name"] == "Gold"), "{r}");
+        let hidden = names(&r["hidden"]);
+        assert!(["Gold", "cyan", "Cyan"].iter().all(|n| hidden.iter().any(|h| h == n)), "{r}");
+        // Shown again there, process Cyan comes back while the other spread's spot `cyan` stays hidden.
+        let r = app.run("view.separations", json!({"toggle": "Cyan"})).unwrap();
+        assert!(names(&r["shown"]).iter().any(|n| n == "Cyan") && names(&r["hidden"]).iter().any(|n| n == "cyan"), "{r}");
+        crate::canvas::go_to_page(&mut app, 0);
+        let back = super::inspect(&app);
+        assert!(!names(&back["shown"]).iter().any(|n| n == "cyan"), "{back}");
+
+        // The first document's spot plate is never reported as another document's.
+        app.run("view.separations", json!({"plate": "all"})).unwrap();
+        let first = super::inspect(&app);
+        assert!(names(&first["shown"]).iter().any(|n| n == "cyan"), "{first}");
+        app.run("file.new", json!({"pages": 2, "facing": false})).unwrap();
+        app.view_mut().unwrap().zoom = 0.125;
+        crate::canvas::go_to_page(&mut app, 0);
+        let other = super::inspect(&app);
+        assert!(other.is_object() && !names(&other["shown"]).iter().any(|n| n == "cyan"), "{other}");
     }
 
     /// Plates separated under other color settings (another CMYK working space) aren't reused.

@@ -770,6 +770,16 @@ impl Document {
         v
     }
 
+    /// The graphics of table cells, in every story and in the stories nested in cells and notes.
+    /// [`Document::placed_items`] does not reach these: a graphic cell is no item.
+    pub fn cell_graphics(&self) -> Vec<&crate::Graphic> {
+        let mut v = Vec::new();
+        for st in self.stories.values() {
+            cell_story_graphics(st, 0, &mut v);
+        }
+        v
+    }
+
     /// Applies `f` to every placed item `hit` selects, wherever it sits: on document or parent
     /// spreads, in groups, and anchored in a story (also inside table cells and notes).
     /// Returns how many items `f` saw.
@@ -873,15 +883,13 @@ impl Document {
         st.chars = vec![CharRun { len: text.len(), format: fmt }];
         st.tables.clear();
         st.notes.clear();
-        st.fix_notes();
         st.endnotes.clear();
-        st.fix_endnotes();
         st.anchors.clear();
         st.xrefs.clear();
         st.index_refs.clear();
         st.objects.clear();
         st.editorial.clear();
-        st.fix_marks();
+        st.fix_points();
         st.rev = st.rev.wrapping_add(1);
         self.prune_story_text_ranges(sid);
         Ok(())
@@ -1016,6 +1024,19 @@ fn placed_story_items<'a>(st: &'a Story, depth: usize, v: &mut Vec<&'a Item>) {
     }
     for n in st.notes.iter().chain(&st.endnotes) {
         placed_story_items(&n.text, depth + 1, v);
+    }
+}
+
+fn cell_story_graphics<'a>(st: &'a Story, depth: usize, v: &mut Vec<&'a crate::Graphic>) {
+    if depth > MAX_PLACEMENT_DEPTH {
+        return;
+    }
+    for c in st.tables.values().flat_map(|t| &t.cells) {
+        v.extend(c.graphic.as_ref());
+        cell_story_graphics(&c.text, depth + 1, v);
+    }
+    for n in st.notes.iter().chain(&st.endnotes) {
+        cell_story_graphics(&n.text, depth + 1, v);
     }
 }
 
@@ -1185,6 +1206,7 @@ mod placed_item_tests {
         let mut image = Item::new(ItemId(2), layer, Shape::Rectangle, shapes::rectangle(Rect::new(0.0, 0.0, 400.0, 400.0)));
         image.xf = Affine::translate((-150.0, -150.0));
         image.content = Content::Graphic(crate::Graphic {
+            transparency: Default::default(),
             layer_options: None,
             asset: crate::AssetId(1),
             size: (400.0, 400.0),
@@ -1195,6 +1217,7 @@ mod placed_item_tests {
             crop: [0.0; 4],
             wrap: Default::default(),
             fill: Default::default(),
+            color: None,
         });
         let mut frame = Item::new(ItemId(1), layer, Shape::Rectangle, shapes::rectangle(Rect::new(0.0, 0.0, 100.0, 100.0)));
         frame.xf = Affine::translate((100.0, 100.0));

@@ -1,6 +1,17 @@
 use super::{DesignApp, UiRequest, Value, canvas, dialogs, json, menus};
 
 impl DesignApp {
+    /// Button actions a copy, duplicate or paste left out, because their targets did not come along,
+    /// go to the status bar, after any status the command set itself (`status_before` is the one
+    /// before it ran).
+    fn note_dropped_actions(&mut self, r: &Result<Value, String>, status_before: &str) {
+        let Some(n) = r.as_ref().ok().and_then(|v| v.get("droppedActions")).and_then(Value::as_u64).filter(|n| *n > 0) else { return };
+        let note =
+            crate::i18n::tr(&self.ui.language, "{n} button actions left out: their targets are not in this document").replace("{n}", &n.to_string());
+        let status = if self.ui.status != status_before && !self.ui.status.is_empty() { format!("{}; {note}", self.ui.status) } else { note };
+        self.status(status);
+    }
+
     /// THE entry point for every action (menus, shortcuts, palette, panels, control channel).
     pub fn run(&mut self, id: &str, params: Value) -> Result<Value, String> {
         if let Some(r) = menus::run_ui(self, id, &params) {
@@ -11,10 +22,30 @@ impl DesignApp {
         }
         // Only user-initiated runs touch the system clipboard, never the control channel's.
         let system_clipboard = !self.in_control && !self.control_input_frame.load(std::sync::atomic::Ordering::Relaxed);
-        let (mut params, dropped) = match self.paste_input(id, params, system_clipboard) {
+        let (params, dropped) = match self.paste_input(id, params, system_clipboard) {
             Ok(input) => input,
             Err(done) => return done,
         };
+        self.run_with_input(id, params, system_clipboard, &dropped)
+    }
+
+    /// The Paste whose profile question was just answered, run with `params` (the answers in `profiles`) over the
+    /// objects or formatted text it took from the clipboard when it asked: the clipboard is not read again.
+    pub(crate) fn resume_paste(&mut self, id: &str, params: Value) -> Result<Value, String> {
+        let dropped = match self.asked_paste.take() {
+            Some(asked) => {
+                self.session.clipboard = asked.clipboard;
+                self.session.text_clipboard = asked.text_clipboard;
+                asked.dropped
+            }
+            None => Vec::new(),
+        };
+        self.run_with_input(id, params, true, &dropped)
+    }
+
+    /// [`Self::run`] once the clipboard's content is in `params` and the session's clipboards (`dropped`: what the
+    /// pasted copy loses).
+    fn run_with_input(&mut self, id: &str, mut params: Value, system_clipboard: bool, dropped: &[String]) -> Result<Value, String> {
         let id = self.svg_paste(id, &mut params);
         // Copied objects paste on the spread in view.
         if matches!(id, "edit.paste" | "edit.pasteInPlace" | "edit.pasteSvg")
@@ -23,8 +54,12 @@ impl DesignApp {
         {
             p.entry("spread").or_insert(json!(spread));
         }
+        Self::ask_paste_profiles(id, &mut params, !self.in_control);
         let r = self.session.execute(id, &params).map_err(|e| e.to_string());
         self.after_engine();
+        if self.ask_paste_question(id, &params, &r, dropped) {
+            return r;
+        }
         // Where a save or an open gave the document its file, that path is resolved once here, in
         // the I/O path that just ran (#2712): resolving can block on an unreachable share, and the
         // export-name proposal reads the cache alone rather than paying that on the UI thread. A
@@ -59,6 +94,7 @@ impl DesignApp {
             }
             self.ui.status.clear();
         }
+        let status_before = self.ui.status.clone();
         match &r {
             Err(e) => {
                 self.status(e.clone());
@@ -72,10 +108,11 @@ impl DesignApp {
             // Under control it goes to the control clipboard, never the user's.
             Ok(v) if matches!(id, "edit.copy" | "edit.cut") => self.copy_to_control_clipboard(v),
             Ok(v) if matches!(id, "edit.paste" | "edit.pasteInPlace" | "edit.pasteInto" | "edit.pasteSvg") => {
-                self.paste_notice(&dropped, v.get("warnings"))
+                self.paste_notice(dropped, v.get("warnings"))
             }
             Ok(v) => self.row_start_notice(id, v),
         }
+        self.note_dropped_actions(&r, &status_before);
         if r.is_ok() && matches!(id, "file.open" | "file.openIdml" | "file.openBytes") {
             if self.ui.dialog.as_ref().is_some_and(|d| d.id == "findFont") {
                 self.ui.dialog = None;
@@ -111,8 +148,10 @@ impl DesignApp {
         r
     }
 
-    /// Handle requests produced by tools/commands (dialogs, view changes, file pickers).
+    /// Handle requests produced by tools/commands (dialogs, view changes, file pickers), and keep
+    /// the agent roots of a document a command just opened ([`Self::note_link_open_roots`]).
     pub fn after_engine(&mut self) {
+        self.note_link_open_roots();
         let reqs = std::mem::take(&mut self.session.ui_requests);
         for r in reqs {
             let was_find = self.ui.dialog.as_ref().is_some_and(|d| d.id == "findChange");
