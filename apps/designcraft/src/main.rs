@@ -66,7 +66,8 @@ impl eframe::App for App {
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.startup.enter();
         // Queue/deadline work only. A hidden `run_logic` tick also reports pass index zero, so
-        // startup counters and native-menu polling must not live here.
+        // startup counters and native-menu clicks must not live here. The menu's events are read in
+        // `raw_input_hook`, which a hidden tick also calls: there they are only queued.
         self.app.logic(ctx);
         self.startup.leave();
     }
@@ -81,7 +82,7 @@ impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         self.startup.enter();
         // `App::ui` is the only signal that a real layout pass ran. A discarded multipass first
-        // pass reports index 0 once, so these once-per-frame counters/menu polls still run once.
+        // pass reports index 0 once, so these once-per-frame counters and menu clicks still run once.
         if ui.ctx().current_pass_index() == 0 {
             if let Some(note) = self.startup.take_notice() {
                 self.app.status(note);
