@@ -5,7 +5,7 @@ observed_by = ["export", "document", "ui", "a11y"]
 setup = "in-5p"
 # The press effects are serialised as externally tagged variants (Effect in crates/engine/src/button_runtime.rs, camelCase):
 # {"goToPage": {page, zoom}}, {"openUrl": {url}}, {"zoom": {view}}, {"skipped": {index, kind, reason}}. verify: that shape.
-# The PDF's link destinations need craft-libs#10155 (annotations and actions in file.inspectPdf): until it lands the PDF half is a person step.
+# The PDF is exported interactive (media = true): the buttons are widget annotations with GoTo actions, not links. Its destinations need craft-libs#10155 (annotations and actions in file.inspectPdf): until it lands the PDF half is a person step.
 
 [[step]]
 cmd = "frame.create"
@@ -106,7 +106,7 @@ expect = { saved = "end", path = "/effects/0/skipped/reason", equals = "noPage" 
 expect = { saved = "end", path = "/effects/1/openUrl/url", equals = "https://example.com" }
 [[step]]
 cmd = "file.exportPdf"
-params = { path = "$out/inter-s05.pdf" }
+params = { path = "$out/inter-s05.pdf", media = true }
 [[step]]
 note = "five pages, so page 4 is a page of the file"
 expect = { query = "file.inspectPdf", params = { path = "$out/inter-s05.pdf" }, path = "/pages", length = 5 }
@@ -139,4 +139,4 @@ note = "a Go To URL action has no Zoom select"
 # after #10155: Inherit Zoom ($b2) -> page 4, XYZ with null left, top and zoom (the viewer keeps its zoom): expect = { query = "file.inspectPdf", params = { path = "$out/inter-s05.pdf" }, path = "/pages/1/annotations", contains = { rect = [20, 150, 80, 30], action = { kind = "GoTo", dest = { page = 3, fit = "XYZ", params = ["$null", "$null", "$null"] } } } }
 # after #10155: Next ($b3) from page 2 -> page 3: expect = { query = "file.inspectPdf", params = { path = "$out/inter-s05.pdf" }, path = "/pages/1/annotations", contains = { rect = [20, 190, 80, 30], action = { kind = "GoTo", dest = { page = 2 } } } }
 # after #10155: Previous ($b4) from page 2 -> page 1: expect = { query = "file.inspectPdf", params = { path = "$out/inter-s05.pdf" }, path = "/pages/1/annotations", contains = { rect = [20, 230, 80, 30], action = { kind = "GoTo", dest = { page = 0 } } } }
-person = "Open inter-s05.pdf (in the report's output folder) in a PDF viewer: the Fit Width button lands on page 4 fit to width; the Inherit Zoom one lands on page 4 with the viewer's zoom unchanged; Next from page 2 lands on 3, Previous on 1. (The panel's Zoom select and the URL action without one are scripted above.)"
+person = "Open inter-s05.pdf (in the report's output folder; an interactive export, so each button is a form-field widget) in a PDF viewer that runs actions: the Fit Width button lands on page 4 fit to width; the Inherit Zoom one lands on page 4 with the viewer's zoom unchanged; Next from page 2 lands on 3, Previous on 1. (The panel's Zoom select and the URL action without one are scripted above.)"
