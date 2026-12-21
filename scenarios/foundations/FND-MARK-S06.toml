@@ -1,0 +1,56 @@
+# FND-MARK-S06 (spec steps 8, 9): text.release with copy=true is what an Alt/Opt drag sends. The copy
+# keeps the original's name, as on main (spec correction of 20 Dec). Status: fully scriptable.
+id = "FND-MARK-S06"
+title = "Alt-drag copies the anchor as a new anchor; the cross-reference keeps its original"
+features = []
+observed_by = ["document"]
+setup = "mark-xref"
+
+[[step]]
+snapshot = { name = "a0", query = "anchor.list" }
+
+[[step]]
+cmd = "text.select"
+params = { story = "$frame/story", anchor = 0, focus = 8 }
+
+[[step]]
+cmd = "text.placeCaret"
+params = { frame = "$frame/id", point = [74, 80] }
+
+[[step]]
+cmd = "text.release"
+params = { frame = "$frame/id", point = [74, 200], moved = true, copy = true }
+
+[[step]]
+expect = { query = "anchor.list", length = 2 }
+
+[[step]]
+expect = { query = "anchor.list", path = "/0/id", same = "a0" }
+
+[[step]]
+expect = { query = "anchor.list", path = "/1/id", not_equals = "$a/id" }
+
+[[step]]
+expect = { query = "anchor.list", path = "/1/name", equals = "Target" }
+
+[[step]]
+expect = { query = "xref.list", path = "/0/target", equals = "$a/id" }
+
+[[step]]
+expect = { query = "xref.list", path = "/0/text", not_equals = "??" }
+
+[[step]]
+expect = { query = "story.marks", params = { story = "$frame/story" }, path = "/points", length = 3 }
+
+[[step]]
+cmd = "edit.undo"
+
+[[step]]
+expect = { query = "anchor.list", length = 1 }
+
+[[step]]
+expect = { query = "anchor.list", path = "/0/id", same = "a0" }
+
+[[step]]
+expect = { query = "story.get", params = { story = "$frame/story" }, path = "/text", equals = "\ue00bAlpha beta\nDelta epsilon\ue00c" }
+

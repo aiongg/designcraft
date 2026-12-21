@@ -1,0 +1,130 @@
+id = "FND-FX-S13"
+title = "Remove Effects and Clear All: per level, per several levels, locked and clean objects"
+features = ["COL-143", "COL-154"]
+observed_by = ["ui", "document"]
+setup = "fx-rect"
+# Tooltips ("Clear all effects and make object opaque", "Remove effects from the selected target") are read from the
+# buttons' a11y description; verify. The locked copy and the clean object are made below.
+
+[[step]]
+cmd = "object.opacity"
+params = { opacity = 0.4, blend = "Multiply", level = "fill", ids = ["$r/id"] }
+[[step]]
+cmd = "object.effects"
+params = { level = "fill", effects = { dropShadow = { on = true } }, ids = ["$r/id"] }
+[[step]]
+cmd = "object.opacity"
+params = { opacity = 0.7, level = "stroke", ids = ["$r/id"] }
+[[step]]
+cmd = "object.opacity"
+params = { opacity = 0.5, ids = ["$r/id"] }
+[[step]]
+cmd = "object.effects"
+params = { effects = { outerGlow = { on = true } }, ids = ["$r/id"] }
+[[step]]
+note = "the locked copy: the same levels on a second rectangle, then locked"
+cmd = "frame.create"
+params = { rect = [300, 72, 500, 222] }
+save = "lk"
+[[step]]
+cmd = "object.opacity"
+params = { opacity = 0.4, level = "fill", ids = ["$lk/id"] }
+[[step]]
+cmd = "object.effects"
+params = { level = "fill", effects = { dropShadow = { on = true } }, ids = ["$lk/id"] }
+[[step]]
+cmd = "object.lock"
+params = { ids = ["$lk/id"] }
+[[step]]
+note = "a clean object"
+cmd = "frame.create"
+params = { rect = [300, 260, 400, 360] }
+save = "clean"
+[[step]]
+cmd = "selection.set"
+params = { ids = ["$r/id"] }
+[[step]]
+snapshot = { name = "before", query = "object.levels", params = { ids = ["$r/id"] } }
+[[step]]
+note = "Remove Effects on the Fill row: its effects go, Multiply 40 % stays"
+cmd = "object.clearEffects"
+params = { level = "fill", ids = ["$r/id"] }
+[[step]]
+expect = { query = "object.levels", params = { ids = ["$r/id"] }, path = "/levels/2/effects", length = 0 }
+[[step]]
+expect = { query = "object.levels", params = { ids = ["$r/id"] }, path = "/levels/2/blend", equals = "Multiply" }
+[[step]]
+expect = { query = "object.levels", params = { ids = ["$r/id"] }, path = "/levels/2/opacity", equals = 0.4 }
+[[step]]
+expect = { query = "object.levels", params = { ids = ["$r/id"] }, path = "/levels/0/effects", contains = "outerGlow" }
+[[step]]
+cmd = "edit.undo"
+[[step]]
+expect = { query = "object.levels", params = { ids = ["$r/id"] }, same = "before" }
+[[step]]
+note = "amendment: Fill and Stroke rows together, `levels: [fill, stroke]`"
+cmd = "object.clearEffects"
+params = { levels = ["fill", "stroke"], ids = ["$r/id"] }
+[[step]]
+expect = { query = "object.levels", params = { ids = ["$r/id"] }, path = "/levels/2/effects", length = 0 }
+[[step]]
+expect = { query = "object.levels", params = { ids = ["$r/id"] }, path = "/levels/1/opacity", equals = 0.7 }
+[[step]]
+cmd = "edit.undo"
+[[step]]
+note = "Clear All: every level back to Normal 100 % without effects, one undo step"
+cmd = "object.clearEffects"
+params = { level = "all", ids = ["$r/id"] }
+save = "all"
+[[step]]
+expect = { saved = "all", path = "/changed", equals = 1 }
+[[step]]
+expect = { query = "object.levels", params = { ids = ["$r/id"] }, path = "/levels/0/opacity", equals = 1 }
+[[step]]
+expect = { query = "object.levels", params = { ids = ["$r/id"] }, path = "/levels/0/effects", length = 0 }
+[[step]]
+expect = { query = "object.levels", params = { ids = ["$r/id"] }, path = "/levels/1/opacity", equals = 1 }
+[[step]]
+expect = { query = "object.levels", params = { ids = ["$r/id"] }, path = "/levels/2/opacity", equals = 1 }
+[[step]]
+expect = { query = "object.levels", params = { ids = ["$r/id"] }, path = "/levels/2/blend", equals = "Normal" }
+[[step]]
+cmd = "edit.undo"
+[[step]]
+expect = { query = "object.levels", params = { ids = ["$r/id"] }, same = "before" }
+[[step]]
+note = "the locked copy is skipped"
+snapshot = { name = "h", query = "document.history" }
+[[step]]
+cmd = "object.clearEffects"
+params = { level = "all", ids = ["$lk/id"] }
+save = "locked"
+[[step]]
+expect = { saved = "locked", path = "/changed", equals = 0 }
+[[step]]
+expect = { query = "document.history", same = "h" }
+[[step]]
+note = "an object with nothing to clear: changed 0 and no undo step"
+cmd = "object.clearEffects"
+params = { level = "all", ids = ["$clean/id"] }
+save = "none"
+[[step]]
+expect = { saved = "none", path = "/changed", equals = 0 }
+[[step]]
+expect = { query = "document.history", same = "h" }
+[[step]]
+note = "the buttons are disabled when nothing editable is selected (the locked object only)"
+cmd = "window.panel"
+params = { panel = "effects" }
+[[step]]
+cmd = "selection.set"
+params = { ids = ["$lk/id"] }
+[[step]]
+expect = { query = "a11y", find = { role = "Button", name = "Clear all effects and make object opaque" }, path = "/enabled", equals = false, note = "verify: the icon button's label is its tooltip text" }
+[[step]]
+expect = { query = "a11y", find = { role = "Button", name = "Remove effects from the selected target" }, path = "/enabled", equals = false }
+[[step]]
+cmd = "selection.set"
+params = { ids = ["$r/id"] }
+[[step]]
+expect = { query = "a11y", find = { role = "Button", name = "Clear all effects and make object opaque" }, path = "/enabled", equals = true }

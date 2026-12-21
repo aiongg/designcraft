@@ -1,0 +1,50 @@
+id = "FND-LINK-S06b"
+title = "Unlink a missing graphic: the question first, the preview kept with a warning; no preview fails with the relink hint"
+features = ["GFX-069"]
+observed_by = ["document", "ui"]
+setup = "lk-doc"
+
+[[step]]
+cmd = "file.place"
+params = { path = "$out/art/big.jpg", x = 40, y = 72, width = 100 }
+save = "m1"
+
+[[step]]
+cmd = "file.saveAs"
+params = { path = "$out/s06b.designcraft" }
+
+[[step]]
+fs = "remove"
+params = { path = "$out/art/big.jpg" }
+
+[[step]]
+cmd = "prefs.set"
+params = { findMissingLinks = "off" }
+note = "the search near the document on open would otherwise relink the removed file from the copy in $out/alt"
+
+[[step]]
+cmd = "file.close"
+
+[[step]]
+cmd = "file.open"
+params = { path = "$out/s06b.designcraft" }
+
+[[step]]
+wait_until = { query = "links.list", path = "/0/status", equals = "missing", seconds = 10 }
+
+[[step]]
+cmd = "links.unlink"
+params = { asset = "$m1/asset" }
+save = "k"
+
+[[step]]
+expect = { saved = "k", path = "/warning", exists = true }
+note = "the preview (at most 1024 px) stays; the UI asks \"big.jpg is missing. Unlinking keeps its preview (at most 1024 px) in the document instead of the file.\" first"
+
+[[step]]
+cmd = "edit.undo"
+
+# note: not a person check. Unlinking a missing graphic that has no preview fails with "<name>: the file is missing and has
+# no preview; relink it first" (engine cmd/links/unlink.rs, links.unlink). No scenario or person can reach a graphic without
+# a preview: placing one always makes it, and a saved document keeps it. Covered by reading the code; an engine test that
+# clears the asset's proxy is the place to guard it (none exists yet).

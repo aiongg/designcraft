@@ -1,0 +1,10 @@
+id = "FND-OUT-S06"
+title = "A file whose stored settings later became invalid opens; the export using them is refused with the stored-settings suffix; the export without them works"
+features = []
+observed_by = ["document", "export"]
+not_scriptable = "needs a .designcraft whose document.json holds a hand-edited output.pdfExport (an unknown value for standard). fs = write can write bytes, but a package is a zip: no step edits one entry of a saved file, and a whole document.json zip cannot be written by hand as a fixture."
+setup = "out-doc"
+# What the file would hold and the checks:
+#   file.open (never fails); file.exportPdf {useDocumentSettings:true} fails with the command's own refusal followed by
+#   " (from the document's stored pdfExport settings)"; file.exportPdf {} works; document.outputSettings {kind:"pdfExport"}
+#   returns the stored value as written.

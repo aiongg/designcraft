@@ -1,0 +1,142 @@
+id = "FND-INTER-S05"
+title = "Page actions carry a zoom; Next and Previous count from the button's own page; Next on the last page is skipped without stopping the event"
+features = ["INT-046", "INT-052"]
+observed_by = ["export", "document", "ui", "a11y"]
+setup = "in-5p"
+# The press effects are serialised as externally tagged variants (Effect in crates/engine/src/button_runtime.rs, camelCase):
+# {"goToPage": {page, zoom}}, {"openUrl": {url}}, {"zoom": {view}}, {"skipped": {index, kind, reason}}. verify: that shape.
+# The PDF's link destinations need craft-libs#10155 (annotations and actions in file.inspectPdf): until it lands the PDF half is a person step.
+
+[[step]]
+cmd = "frame.create"
+params = { spread = 1, rect = [20, 150, 100, 180] }
+save = "b2"
+[[step]]
+cmd = "frame.create"
+params = { spread = 1, rect = [20, 190, 100, 220] }
+save = "b3"
+[[step]]
+cmd = "frame.create"
+params = { spread = 1, rect = [20, 230, 100, 260] }
+save = "b4"
+[[step]]
+cmd = "frame.create"
+params = { spread = 1, rect = [20, 270, 100, 300] }
+save = "b5"
+[[step]]
+cmd = "frame.create"
+params = { spread = 1, rect = [20, 310, 100, 340] }
+save = "b6"
+[[step]]
+note = "Go To Page 4 with Fit Width ($r), Go To Page 4 with Inherit Zoom ($b2), Next ($b3), Previous ($b4), First ($b5), Last ($b6)"
+cmd = "button.addAction"
+params = { ids = ["$r/id"], action = "page", page = 3, zoom = "fitWidth" }
+[[step]]
+cmd = "button.addAction"
+params = { ids = ["$b2/id"], action = "page", page = 3, zoom = "inherit" }
+[[step]]
+cmd = "button.addAction"
+params = { ids = ["$b3/id"], action = "nextPage" }
+[[step]]
+cmd = "button.addAction"
+params = { ids = ["$b4/id"], action = "previousPage" }
+[[step]]
+cmd = "button.addAction"
+params = { ids = ["$b5/id"], action = "firstPage" }
+[[step]]
+cmd = "button.addAction"
+params = { ids = ["$b6/id"], action = "lastPage" }
+[[step]]
+expect = { query = "button.list", path = "/0/events/0/actions/0/action/zoom", equals = "fitWidth" }
+[[step]]
+note = "Inherit Zoom is not stored"
+expect = { query = "button.list", path = "/1/events/0/actions/0/action/zoom", exists = false }
+[[step]]
+note = "the zoom parameter belongs to the page and destination kinds only"
+expect = { query = "button.actionKinds", path = "/actions", contains = { id = "page", params = "page, zoom" } }
+[[step]]
+expect = { query = "button.actionKinds", path = "/actions", contains = { id = "url", params = "url" } }
+[[step]]
+cmd = "button.press"
+params = { id = "$r/id" }
+save = "p1"
+[[step]]
+expect = { saved = "p1", path = "/effects/0/goToPage/page", equals = 3 }
+[[step]]
+expect = { saved = "p1", path = "/effects/0/goToPage/zoom", equals = "fitWidth" }
+[[step]]
+cmd = "button.resetPreview"
+[[step]]
+note = "Next and Previous resolve against the button's own page (page 2, index 1): pages 3 and 1 (indexes 2 and 0)"
+cmd = "button.press"
+params = { id = "$b3/id" }
+save = "nx"
+[[step]]
+expect = { saved = "nx", path = "/effects/0/goToPage/page", equals = 2 }
+[[step]]
+cmd = "button.press"
+params = { id = "$b4/id" }
+save = "pv"
+[[step]]
+expect = { saved = "pv", path = "/effects/0/goToPage/page", equals = 0 }
+[[step]]
+cmd = "button.press"
+params = { id = "$b6/id" }
+save = "ls"
+[[step]]
+expect = { saved = "ls", path = "/effects/0/goToPage/page", equals = 4 }
+[[step]]
+note = "a Go To Next Page button on the last page: skipped, and the event's next action (Go To URL) still runs"
+cmd = "frame.create"
+params = { spread = 4, rect = [20, 20, 100, 50] }
+save = "last"
+[[step]]
+cmd = "button.addAction"
+params = { ids = ["$last/id"], action = "nextPage" }
+[[step]]
+cmd = "button.addAction"
+params = { ids = ["$last/id"], action = "url", url = "https://example.com" }
+[[step]]
+cmd = "button.press"
+params = { id = "$last/id" }
+save = "end"
+[[step]]
+expect = { saved = "end", path = "/effects/0/skipped/reason", equals = "noPage" }
+[[step]]
+expect = { saved = "end", path = "/effects/1/openUrl/url", equals = "https://example.com" }
+[[step]]
+cmd = "file.exportPdf"
+params = { path = "$out/inter-s05.pdf" }
+[[step]]
+note = "five pages, so page 4 is a page of the file"
+expect = { query = "file.inspectPdf", params = { path = "$out/inter-s05.pdf" }, path = "/pages", length = 5 }
+# The panel on a Go To Page action: its Zoom select lists the six zooms; a Go To URL action has none.
+# verify: the action rows are CheckBox nodes named "<label>, n of m, on|off" and a click selects one; the select is a ComboBox named Zoom.
+[[step]]
+cmd = "selection.set"
+params = { ids = ["$r/id"] }
+[[step]]
+request = { method = "ui.set", params = { panel = "buttons" } }
+[[step]]
+click_label = { role = "CheckBox", name_contains = "Go To Page" }
+[[step]]
+click_label = { role = "ComboBox", name_contains = "Zoom" }
+[[step]]
+expect = { query = "a11y", in_a_row = [{ name = "Inherit Zoom" }, { role = "GenericContainer" }, { name = "Fit Page" }, { role = "GenericContainer" }, { name = "Fit Width" }, { role = "GenericContainer" }, { name = "Fit Height" }, { role = "GenericContainer" }, { name = "Fit Visible" }, { role = "GenericContainer" }, { name = "Actual Size" }] }
+[[step]]
+key = "Escape"
+[[step]]
+cmd = "selection.set"
+params = { ids = ["$last/id"] }
+[[step]]
+click_label = { role = "ListItem", name_contains = "Go To URL" }
+[[step]]
+expect = { query = "a11y", find = { role = "ComboBox", name_contains = "Zoom" }, exists = false }
+note = "a Go To URL action has no Zoom select"
+[[step]]
+# after #10155: assumes file.inspectPdf passes #10155's PageContent.annotations through as JSON (camelCase): {subtype, rect [x, y, w, h] from the trim top left, action {kind, dest {page (0-based), fit, params}}}; "$null" inside an array is JSON null.
+# after #10155: Fit Width ($r) -> page 4, FitH: expect = { query = "file.inspectPdf", params = { path = "$out/inter-s05.pdf" }, path = "/pages/1/annotations", contains = { subtype = "Widget", rect = [72, 72, 160, 60], action = { kind = "GoTo", dest = { page = 3, fit = "FitH" } } } }
+# after #10155: Inherit Zoom ($b2) -> page 4, XYZ with null left, top and zoom (the viewer keeps its zoom): expect = { query = "file.inspectPdf", params = { path = "$out/inter-s05.pdf" }, path = "/pages/1/annotations", contains = { rect = [20, 150, 80, 30], action = { kind = "GoTo", dest = { page = 3, fit = "XYZ", params = ["$null", "$null", "$null"] } } } }
+# after #10155: Next ($b3) from page 2 -> page 3: expect = { query = "file.inspectPdf", params = { path = "$out/inter-s05.pdf" }, path = "/pages/1/annotations", contains = { rect = [20, 190, 80, 30], action = { kind = "GoTo", dest = { page = 2 } } } }
+# after #10155: Previous ($b4) from page 2 -> page 1: expect = { query = "file.inspectPdf", params = { path = "$out/inter-s05.pdf" }, path = "/pages/1/annotations", contains = { rect = [20, 230, 80, 30], action = { kind = "GoTo", dest = { page = 0 } } } }
+person = "Open inter-s05.pdf (in the report's output folder) in a PDF viewer: the Fit Width button lands on page 4 fit to width; the Inherit Zoom one lands on page 4 with the viewer's zoom unchanged; Next from page 2 lands on 3, Previous on 1. (The panel's Zoom select and the URL action without one are scripted above.)"

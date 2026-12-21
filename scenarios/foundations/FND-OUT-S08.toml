@@ -1,0 +1,56 @@
+id = "FND-OUT-S08"
+title = "Print, Book and Package accept preset; a merging book drops tagging and refuses a standard preset by name; useDocumentSettings is refused for a book"
+features = []
+observed_by = ["export", "document"]
+setup = "out-book"
+# Spec correction of 20 Dec (rollup-members.md): a preset with a PDF standard is refused by name when chapters merge, unless `standard` is given or the pages come from one chapter.
+# verify: file.print dryRun with printer "Office" (see S05); file.package needs a saved document (the first chapter is opened below).
+
+[[step]]
+cmd = "book.exportPdf"
+params = { preset = "Desktop Printing" }
+save = "book"
+[[step]]
+expect = { saved = "book", path = "/pages", greater = 1 }
+[[step]]
+cmd = "book.exportPdf"
+params = { preset = "PDF/A-2b" }
+expect_error = "PDF/A-2b"
+[[step]]
+cmd = "book.exportPdf"
+params = { preset = "PDF/A-2b", standard = "none" }
+[[step]]
+cmd = "book.exportPdf"
+params = { preset = "PDF/A-2b", pages = "1-2" }
+note = "verify: pages 1-2 of the book are the first chapter's, so the preset's standard is kept (no merge)"
+[[step]]
+cmd = "book.exportPdf"
+params = { useDocumentSettings = true }
+expect_error = "useDocumentSettings needs one document; a book has several"
+# Print takes a preset the same way (a dry run).
+[[step]]
+cmd = "file.open"
+params = { path = "$out/out-a.designcraft" }
+[[step]]
+cmd = "file.print"
+params = { printer = "Office", preset = "Desktop Printing", dryRun = true }
+save = "print"
+[[step]]
+expect = { saved = "print", path = "/pages", greater = 0 }
+# Package applies the preset's options, and with useDocumentSettings the document's own stored settings.
+[[step]]
+cmd = "document.outputSettings"
+params = { kind = "pdfExport", settings = { standard = "x4" } }
+[[step]]
+cmd = "file.package"
+params = { dir = "$out/out-pkg-a", pdf = { preset = "Screen and Email" } }
+save = "pkgA"
+[[step]]
+expect = { saved = "pkgA", path = "/files", contains = ".pdf" }
+note = "verify: files lists the PDF written beside the document"
+[[step]]
+cmd = "file.package"
+params = { dir = "$out/out-pkg-b", pdf = { useDocumentSettings = true } }
+save = "pkgB"
+[[step]]
+expect = { saved = "pkgB", path = "/files", contains = ".pdf" }

@@ -1,0 +1,82 @@
+id = "FND-CMS-S05"
+title = "Assign with convert, discard and the working-space shortcut: process colours convert, spot swatches and tints keep their values"
+features = ["COL-223"]
+observed_by = ["document"]
+setup = "cms-two-rects"
+# Limits: swatch values have no reader (names only), so "same numbers" is read from the names of unnamed
+# colours, a gradient's stops and a placed image's pixels are not read, and a spot swatch's values are
+# taken as kept when its name and the swatch stay. The discard is done twice: through the dialog (its Discard
+# radio) and by `color.assignProfiles {rgb: "$null"}`.
+
+[[step]]
+cmd = "swatch.create"
+params = { name = "Spot", color = { c = 0, m = 80, y = 20, k = 0 }, spot = true }
+[[step]]
+cmd = "color.assignProfiles"
+params = { rgb = "Adobe RGB (1998) compatible" }
+[[step]]
+note = "discard through the dialog: the tag goes, the document follows the working space"
+menu = "Edit › Assign Profiles…"
+[[step]]
+dialog_set = { field = "rgbMode", value = "discard" }
+[[step]]
+dialog_confirm = true
+[[step]]
+expect = { query = "color.documentProfiles", path = "/rgb", exists = false }
+[[step]]
+note = "the same discard as a direct command: tag again, then rgb null"
+cmd = "color.assignProfiles"
+params = { rgb = "Adobe RGB (1998) compatible" }
+[[step]]
+expect = { query = "color.documentProfiles", path = "/rgb", exists = true }
+[[step]]
+cmd = "color.assignProfiles"
+params = { rgb = "$null" }
+[[step]]
+expect = { query = "color.documentProfiles", path = "/rgb", exists = false }
+[[step]]
+note = "'working' tags with the working name now"
+cmd = "color.settings"
+save = "ws"
+[[step]]
+cmd = "color.assignProfiles"
+params = { rgb = "working" }
+[[step]]
+expect = { query = "color.documentProfiles", path = "/rgb", equals = "$ws/rgb" }
+[[step]]
+note = "convert the CMYK model into 'Press CMYK': the CMYK colour takes new numbers (its name, and its user follows)"
+cmd = "color.assignProfiles"
+params = { cmyk = "DesignCraft Generic CMYK (SWOP-like)", convert = true }
+[[step]]
+expect = { query = "document", path = "/spreads/0/items/1/fill", not_equals = "$cb/swatch" }
+[[step]]
+note = "the RGB colour keeps its numbers: its space did not change"
+expect = { query = "document", path = "/spreads/0/items/0/fill", equals = "$ca/swatch" }
+[[step]]
+note = "spot swatch and the special swatches stay"
+expect = { query = "document", path = "/swatches", contains = "Spot" }
+[[step]]
+expect = { query = "document", path = "/swatches", contains = "[Paper]" }
+[[step]]
+expect = { query = "document", path = "/swatches", contains = "[Registration]" }
+[[step]]
+expect = { query = "document", path = "/swatches", contains = "[None]" }
+[[step]]
+expect = { query = "document", path = "/swatches", contains = "[Black]" }
+[[step]]
+note = "one Undo restores the tags and the colour numbers"
+cmd = "edit.undo"
+[[step]]
+expect = { query = "document", path = "/spreads/0/items/1/fill", equals = "$cb/swatch" }
+[[step]]
+expect = { query = "color.documentProfiles", path = "/cmyk", exists = false }
+[[step]]
+note = "convert of both models by one flag"
+cmd = "color.assignProfiles"
+params = { rgb = "Adobe RGB (1998) compatible", cmyk = "DesignCraft Generic CMYK (SWOP-like)", convert = true }
+[[step]]
+expect = { query = "document", path = "/spreads/0/items/0/fill", not_equals = "$ca/swatch" }
+[[step]]
+cmd = "edit.undo"
+[[step]]
+expect = { query = "document", path = "/spreads/0/items/0/fill", equals = "$ca/swatch" }

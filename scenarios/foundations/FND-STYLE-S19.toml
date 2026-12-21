@@ -1,0 +1,70 @@
+id = "FND-STYLE-S19"
+title = "Groups, empty ones included, survive Save, reopen and an IDML round trip for cell, table, object and paragraph styles"
+features = ["STY-030", "STY-031", "STY-005"]
+observed_by = ["export", "document"]
+# Not scriptable here: "saves byte-identical to before this package" and "an older reader loses only the empty groups" (they need a build from before the package and a file comparison).
+
+[[step]]
+cmd = "file.new"
+[[step]]
+cmd = "style.cell.create"
+params = { name = "Shaded" }
+[[step]]
+cmd = "style.table.create"
+params = { name = "Grid" }
+[[step]]
+cmd = "style.object.create"
+params = { name = "Box" }
+[[step]]
+cmd = "style.group.create"
+params = { kind = "cell", name = "Outer" }
+[[step]]
+cmd = "style.group.create"
+params = { kind = "cell", name = "Inner", parent = "Outer", names = ["Shaded"] }
+[[step]]
+cmd = "style.group.create"
+params = { kind = "table", name = "Outer" }
+[[step]]
+cmd = "style.group.create"
+params = { kind = "table", name = "Inner", parent = "Outer", names = ["Grid"] }
+[[step]]
+cmd = "style.group.create"
+params = { kind = "object", name = "Objs", names = ["Box"] }
+[[step]]
+cmd = "style.group.create"
+params = { kind = "paragraph", name = "Spare" }
+[[step]]
+cmd = "style.group.create"
+params = { kind = "paragraph", name = "Inner", parent = "Spare" }
+# Native: save a copy, open it.
+[[step]]
+cmd = "file.saveACopy"
+params = { path = "$out/fnd-style-s19.designcraft" }
+[[step]]
+cmd = "file.open"
+params = { path = "$out/fnd-style-s19.designcraft" }
+[[step]]
+expect = { query = "style.list", path = "/groups/paragraph", contains = "Spare/Inner" }
+[[step]]
+expect = { query = "style.list", path = "/cell", contains = "Outer/Inner/Shaded" }
+[[step]]
+expect = { query = "style.list", path = "/table", contains = "Outer/Inner/Grid" }
+[[step]]
+expect = { query = "style.list", path = "/object", contains = "Objs/Box" }
+# IDML: export a copy and open it.
+[[step]]
+cmd = "file.saveACopy"
+params = { path = "$out/fnd-style-s19.idml" }
+note = "verify: a `.idml` path writes IDML (the command's doc). The runner opens the first document's file because file.open makes the opened one active; reopen the original first if the order matters."
+[[step]]
+cmd = "file.open"
+params = { path = "$out/fnd-style-s19.idml" }
+[[step]]
+expect = { query = "style.list", path = "/groups/paragraph", contains = "Spare/Inner" }
+[[step]]
+expect = { query = "style.list", path = "/cell", contains = "Outer/Inner/Shaded" }
+[[step]]
+expect = { query = "style.list", path = "/table", contains = "Outer/Inner/Grid" }
+[[step]]
+expect = { query = "style.list", path = "/object", contains = "Objs/Box" }
+note = "verify: the IDML round trip keeps the nested cell/table groups and the empty paragraph group (idml test 9 covers the same)."

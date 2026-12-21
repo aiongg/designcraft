@@ -1,0 +1,53 @@
+id = "FND-FX-S01"
+title = "Level rows in the Effects panel, per kind of selection"
+features = ["COL-154", "COL-143"]
+observed_by = ["ui", "document"]
+setup = "fx-all"
+# PR #4659. Final report: a fresh selection selects the Object row only (Shift/Cmd-click selects several, the last
+# clicked is the primary).
+
+[[step]]
+cmd = "window.panel"
+params = { panel = "effects" }
+[[step]]
+note = "rectangle"
+cmd = "selection.set"
+params = { ids = ["$r/id"] }
+[[step]]
+expect = { query = "object.levels", path = "/available", equals = ["object", "stroke", "fill"] }
+[[step]]
+expect = { query = "a11y", find = { role = "ListItem", name_contains = "Object:" }, path = "/selected", equals = true, note = "verify: rows are ListItem nodes named '<Level>: <Blend> <n>%'" }
+[[step]]
+expect = { query = "a11y", find = { role = "ListItem", name_contains = "Stroke:" }, path = "/selected", equals = false }
+[[step]]
+expect = { query = "a11y", find = { role = "ListItem", name_contains = "Fill:" }, path = "/name", equals = "Fill: Normal 100%" }
+[[step]]
+screenshot = "Effects panel for the rectangle: rows Object, Stroke, Fill"
+[[step]]
+note = "text frame"
+cmd = "selection.set"
+params = { ids = ["$t/id"] }
+[[step]]
+expect = { query = "object.levels", path = "/available", equals = ["object", "stroke", "fill", "text"] }
+[[step]]
+expect = { query = "a11y", find = { role = "ListItem", name_contains = "Text:" }, path = "/name", equals = "Text: Normal 100%" }
+[[step]]
+note = "group: only the Group row"
+cmd = "selection.set"
+params = { ids = ["$grp/id"] }
+[[step]]
+expect = { query = "object.levels", path = "/available", equals = ["object"] }
+[[step]]
+expect = { query = "a11y", find = { role = "ListItem", name_contains = "Group:" }, path = "/name", equals = "Group: Normal 100%" }
+[[step]]
+expect = { query = "a11y", find = { role = "ListItem", name_contains = "Fill:" }, exists = false }
+[[step]]
+note = "placed image selected as content (Direct Selection): only the Graphic row"
+cmd = "selection.set"
+params = { ids = ["$im/id"], content = true }
+[[step]]
+expect = { query = "object.levels", path = "/available", equals = ["graphic"] }
+[[step]]
+expect = { query = "a11y", find = { role = "ListItem", name_contains = "Graphic:" }, path = "/name", equals = "Graphic: Normal 100%" }
+[[step]]
+expect = { query = "a11y", find = { role = "ListItem", name_contains = "Object:" }, exists = false }

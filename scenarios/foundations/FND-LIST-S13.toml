@@ -1,0 +1,93 @@
+# FND-LIST-S13 (WSP-077; corrected 20 Dec: the last picked layer is the active one). The spec picks L3, L1, L2
+# (L2 active): a click on L3, then Cmd-clicks on L1 and L2 (the row's middle, clear of the eye toggle). The
+# objects end on L2. Headless, layer.merge puts them on `into`. One Undo restores
+# all three layers. A single selected row offers Merge into Active Layer and no Merge Layers.
+# Status: fully scriptable. verify: the three frames are items 0 to 2 of the spread in creation order
+# and each keeps its `layer` field; MenuItem names as in the panel's menu code.
+id = "FND-LIST-S13"
+title = "Merge Layers merges the selected layers into the active one; a single row offers Merge into Active Layer"
+features = ["WSP-077"]
+observed_by = ["document", "ui"]
+setup = "list-layers"
+
+[[step]]
+click_label = { role = "TreeItem", name = "L3" }
+
+[[step]]
+click_label = { role = "TreeItem", name = "L1" }
+mods = ["cmd"]
+
+[[step]]
+click_label = { role = "TreeItem", name = "L2" }
+mods = ["cmd"]
+
+[[step]]
+expect = { query = "document.inspect", path = "/activeLayer", equals = "$l2/id" }
+
+[[step]]
+click_label = { role = "TreeItem", name = "L1" }
+button = "right"
+
+[[step]]
+expect = { query = "a11y", find = { role = "MenuItem", name = "Merge Layers" }, path = "/name", exists = true }
+
+[[step]]
+click_label = { role = "MenuItem", name = "Merge Layers" }
+
+[[step]]
+expect = { query = "document.inspect", path = "/layers", length = 1 }
+
+[[step]]
+expect = { query = "document.inspect", path = "/spreads/0/items/0/layer", equals = "$l2/id" }
+
+[[step]]
+expect = { query = "document.inspect", path = "/spreads/0/items/1/layer", equals = "$l2/id" }
+
+[[step]]
+expect = { query = "document.inspect", path = "/spreads/0/items/2/layer", equals = "$l2/id" }
+
+[[step]]
+cmd = "edit.undo"
+
+[[step]]
+expect = { query = "document.inspect", path = "/layers", length = 3 }
+
+[[step]]
+cmd = "layer.merge"
+params = { ids = ["$l3/id", "$doc0/layers/0/id", "$l2/id"], into = "$l2/id" }
+
+[[step]]
+expect = { query = "document.inspect", path = "/spreads/0/items/0/layer", equals = "$l2/id" }
+
+[[step]]
+expect = { query = "document.inspect", path = "/spreads/0/items/2/layer", equals = "$l2/id" }
+
+[[step]]
+cmd = "edit.undo"
+
+[[step]]
+expect = { query = "document.inspect", path = "/layers", length = 3 }
+
+[[step]]
+click_label = { role = "TreeItem", name = "L1" }
+
+# The single row's menu offers the merge for a row that is not the active layer. A right-click picks the row it
+# lands on and makes it active, so L2 is picked with a click and L1 made active by command; the right-click on the
+# already picked L2 then leaves both as they are.
+[[step]]
+click_label = { role = "TreeItem", name = "L2" }
+
+[[step]]
+cmd = "layer.activate"
+params = { id = "$doc0/layers/0/id" }
+
+[[step]]
+click_label = { role = "TreeItem", name = "L2" }
+button = "right"
+
+[[step]]
+expect = { query = "a11y", find = { role = "MenuItem", name = "Merge into Active Layer" }, path = "/name", exists = true }
+
+[[step]]
+expect = { query = "a11y", find = { role = "MenuItem", name = "Merge Layers" }, exists = false }
+

@@ -1,0 +1,79 @@
+# FND-LIST-S04 (WSP-077). Alder and Birch are selected, the menu is opened on Birch (selected), so
+# Move to Group > Trees moves both (one style.group run: one Undo returns both, checked through the
+# history). The second menu is opened on the unselected Cedar and moves only Cedar. The a11y step
+# checks the menu item's label names its row (Apply "Cedar", Clear Overrides).
+# Status: fully scriptable. verify: the submenu item for the group is named Trees, the row's context
+# menu opens with a right click, and MenuItem is the role of its items (the code's harness tests use
+# it).
+id = "FND-LIST-S04"
+title = "Move to Group moves every selected style in one step; a menu on an unselected row acts on that row alone"
+features = ["WSP-077"]
+observed_by = ["document", "ui"]
+setup = "list-styles"
+
+[[step]]
+request = { method = "ui.set", params = { panel = "paragraphStyles" } }
+
+[[step]]
+click_label = "Alder"
+
+[[step]]
+click_label = "Birch"
+shift = true
+
+[[step]]
+snapshot = { name = "h0", query = "document.history" }
+
+[[step]]
+click_label = "Birch"
+button = "right"
+
+[[step]]
+click_label = { role = "MenuItem", name = "Move to Group" }
+
+[[step]]
+click_label = { role = "MenuItem", name = "Trees" }
+
+[[step]]
+expect = { query = "document.inspect", path = "/paragraphStyles", contains = "Trees/Alder" }
+
+[[step]]
+expect = { query = "document.inspect", path = "/paragraphStyles", contains = "Trees/Birch" }
+
+[[step]]
+expect = { query = "ui.inspect", path = "/listSelections/paragraphStyles", equals = ["Trees/Alder", "Trees/Birch"] }
+
+[[step]]
+cmd = "edit.undo"
+
+[[step]]
+expect = { query = "document.inspect", path = "/paragraphStyles", not_contains = "Trees/Alder" }
+
+[[step]]
+expect = { query = "document.inspect", path = "/paragraphStyles", not_contains = "Trees/Birch" }
+
+[[step]]
+expect = { query = "document.history", path = "/undo", same = "h0" }
+
+[[step]]
+click_label = "Cedar"
+button = "right"
+
+[[step]]
+expect = { query = "a11y", find = { role = "MenuItem", name = "Apply \"Cedar\", Clear Overrides" }, path = "/name", exists = true }
+
+[[step]]
+click_label = { role = "MenuItem", name = "Move to Group" }
+
+[[step]]
+click_label = { role = "MenuItem", name = "Trees" }
+
+[[step]]
+expect = { query = "document.inspect", path = "/paragraphStyles", contains = "Trees/Cedar" }
+
+[[step]]
+expect = { query = "document.inspect", path = "/paragraphStyles", not_contains = "Trees/Alder" }
+
+[[step]]
+expect = { query = "document.inspect", path = "/paragraphStyles", not_contains = "Trees/Birch" }
+

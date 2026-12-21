@@ -1,0 +1,119 @@
+id = "FND-PRESET-S05"
+title = "Export writes one preset file, Import adds, skips equal settings and resolves conflicts by rename, replace or skip; a built-in's name is always renamed"
+features = ["DOC-005"]
+observed_by = ["export", "document", "ui"]
+setup = "pr-two-presets"
+# The exported file's content (format = kind id, version 1) can't be read back by a step (no file reader
+# for JSON); the hand-made files below are in that envelope, and the import of the exported file shows that
+# the crate reads what it writes. verify: DOC_V1 below equals the saved "Newsletter" after normalising.
+
+[[step]]
+cmd = "preset.export"
+params = { kind = "document", name = "Newsletter", path = "$out/Newsletter.json" }
+save = "e1"
+[[step]]
+expect = { saved = "e1", path = "/path", exists = true }
+[[step]]
+note = "without a path the result carries the file as base64 under '<name>.json'"
+expect = { query = "preset.export", params = { kind = "document", name = "Newsletter" }, path = "/fileName", equals = "Newsletter.json" }
+[[step]]
+cmd = "preset.delete"
+params = { kind = "document", names = ["Newsletter"] }
+[[step]]
+cmd = "preset.import"
+params = { kind = "document", path = "$out/Newsletter.json" }
+save = "i1"
+[[step]]
+expect = { saved = "i1", path = "/added", contains = "Newsletter" }
+[[step]]
+expect = { query = "preset.get", params = { kind = "document", name = "Newsletter" }, path = "/settings/columns", equals = 2 }
+[[step]]
+note = "equal settings again: unchanged, nothing added"
+cmd = "preset.import"
+params = { kind = "document", path = "$out/Newsletter.json" }
+save = "i2"
+[[step]]
+expect = { saved = "i2", path = "/unchanged", contains = "Newsletter" }
+[[step]]
+expect = { saved = "i2", path = "/added", length = 0 }
+[[step]]
+note = "different settings, default onConflict: a second, differently named preset"
+cmd = "preset.import"
+params = { kind = "document", base64 = "eyJmb3JtYXQiOiAiZG9jdW1lbnQiLCAidmVyc2lvbiI6IDEsICJ3aWR0aCI6IDQwMCwgImhlaWdodCI6IDYwMCwgImNvbHVtbnMiOiAzfQ==", name = "Newsletter.json" }
+save = "i3"
+[[step]]
+expect = { saved = "i3", path = "/renamed", length = 1 }
+[[step]]
+expect = { saved = "i3", path = "/renamed/0/from", equals = "Newsletter" }
+[[step]]
+expect = { query = "preset.list", params = { kind = "document" }, contains = { name = "$i3/renamed/0/to", source = "user" } }
+[[step]]
+note = "replace changes the settings in place"
+cmd = "preset.import"
+params = { kind = "document", base64 = "eyJmb3JtYXQiOiAiZG9jdW1lbnQiLCAidmVyc2lvbiI6IDEsICJ3aWR0aCI6IDQwMCwgImhlaWdodCI6IDYwMCwgImNvbHVtbnMiOiAzfQ==", name = "Newsletter.json", onConflict = "replace" }
+save = "i4"
+[[step]]
+expect = { saved = "i4", path = "/replaced", contains = "Newsletter" }
+[[step]]
+expect = { query = "preset.get", params = { kind = "document", name = "Newsletter" }, path = "/settings/columns", equals = 3 }
+[[step]]
+note = "skip changes nothing (put the original settings back first)"
+cmd = "preset.import"
+params = { kind = "document", base64 = "eyJmb3JtYXQiOiAiZG9jdW1lbnQiLCAidmVyc2lvbiI6IDEsICJ3aWR0aCI6IDQwMCwgImhlaWdodCI6IDYwMCwgImNvbHVtbnMiOiAyfQ==", name = "Newsletter.json", onConflict = "replace" }
+[[step]]
+cmd = "preset.import"
+params = { kind = "document", base64 = "eyJmb3JtYXQiOiAiZG9jdW1lbnQiLCAidmVyc2lvbiI6IDEsICJ3aWR0aCI6IDQwMCwgImhlaWdodCI6IDYwMCwgImNvbHVtbnMiOiAzfQ==", name = "Newsletter.json", onConflict = "skip" }
+save = "i5"
+[[step]]
+expect = { saved = "i5", path = "/skipped", contains = "Newsletter" }
+[[step]]
+expect = { query = "preset.get", params = { kind = "document", name = "Newsletter" }, path = "/settings/columns", equals = 2 }
+[[step]]
+note = "a file named like a built-in is renamed, even with replace"
+cmd = "preset.import"
+params = { kind = "document", base64 = "eyJmb3JtYXQiOiAiZG9jdW1lbnQiLCAidmVyc2lvbiI6IDEsICJ3aWR0aCI6IDQwMCwgImhlaWdodCI6IDYwMCwgImNvbHVtbnMiOiAyfQ==", name = "A4.json", onConflict = "replace" }
+save = "i6"
+[[step]]
+expect = { saved = "i6", path = "/renamed/0/from", equals = "A4" }
+[[step]]
+expect = { query = "preset.get", params = { kind = "document", name = "A4", source = "builtIn" }, path = "/settings/columns", not_equals = 2 }
+[[step]]
+note = "the same round trip on the Export Presets kind, then file.exportBatch {preset, dryRun} runs with it. verify: a whole settings object as a saved value is substituted"
+cmd = "file.new"
+[[step]]
+cmd = "preset.get"
+params = { kind = "exportJob", name = "Print + Screen" }
+save = "pj"
+[[step]]
+cmd = "preset.save"
+params = { kind = "exportJob", name = "Client", settings = "$pj/settings" }
+[[step]]
+cmd = "preset.export"
+params = { kind = "exportJob", name = "Client", path = "$out/Client.json" }
+[[step]]
+cmd = "preset.delete"
+params = { kind = "exportJob", names = ["Client"] }
+[[step]]
+cmd = "preset.import"
+params = { path = "$out/Client.json" }
+save = "i7"
+[[step]]
+note = "no kind given: the file's format names it"
+expect = { saved = "i7", path = "/kind", equals = "exportJob" }
+[[step]]
+cmd = "file.exportBatch"
+params = { preset = "Client", dryRun = true }
+save = "dry"
+[[step]]
+expect = { saved = "dry", path = "/files", exists = true }
+[[step]]
+note = "UI: the manager's status line says what the import did, in a polite live region. verify: the line reads '1 already there.' and is a node of the dialog"
+cmd = "app.managePresets"
+params = { kind = "exportJob" }
+[[step]]
+cmd = "app.importPresets"
+params = { kind = "exportJob", path = "$out/Client.json" }
+[[step]]
+expect = { query = "a11y", find = { name_contains = "already there" }, exists = true }
+[[step]]
+screenshot = "the manager after an import of equal settings"

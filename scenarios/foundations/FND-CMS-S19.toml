@@ -1,0 +1,30 @@
+id = "FND-CMS-S19"
+title = "Colour fidelity on screen against a reference application, and Absolute vs Relative soft proof"
+features = []
+observed_by = ["person", "render"]
+setup = "cms-two-rects"
+# needs: #4691 (ui.render probe). The reference application and a calibrated screen are not available in the run,
+# so the comparison is a person's, from the two screenshots. The script checks what it can: that soft proof of Absolute Colorimetric differs
+# from Relative. verify: View › Proof Colors is a menu toggle item.
+
+[[step]]
+cmd = "color.assignProfiles"
+params = { cmyk = "DesignCraft Generic CMYK (SWOP-like)" }
+[[step]]
+menu = "View › Proof Colors"
+[[step]]
+cmd = "color.settings"
+params = { intent = "relative" }
+[[step]]
+snapshot = { name = "relative", query = "ui.render", params = { page = 0, probe = [200, 72, 100, 100] } }
+[[step]]
+screenshot = "the CMYK rectangle with soft proof, Relative Colorimetric"
+[[step]]
+cmd = "color.settings"
+params = { intent = "absolute" }
+[[step]]
+screenshot = "the same with Absolute Colorimetric"
+[[step]]
+note = "Runner limit (owner ruling): ui.render renders the page without the view settings, so its probe never shows Proof Colors or the proof intent. The scripted check `expect = { query = \"ui.render\", params = { page = 0, probe = [200, 72, 100, 100] }, path = \"/mean\", changed = \"relative\" }` comes back when the runner can probe the canvas as displayed; until then a person compares the screenshots."
+# item: screenshot-enough
+person = "Screenshots 'soft proof, Relative Colorimetric' and 'the same with Absolute Colorimetric': the CMYK rectangle differs visibly between the two, and each matches the reference application's proof (same press profile and intent) within what the conversion allows."

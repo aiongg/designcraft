@@ -1,0 +1,80 @@
+id = "FND-CMS-S02"
+title = "Color Settings presets: picking fills the draft only, Custom, combined preset and params, unknown preset, Save Preset…"
+features = ["COL-221"]
+observed_by = ["ui", "document"]
+setup = "cms-reset"
+# verify: the settings of a colorSettings preset use the same camelCase keys as color.settings; the first
+# built-in preset is read from preset.list (its name is not assumed).
+
+[[step]]
+cmd = "preset.save"
+params = { kind = "colorSettings", name = "Studio", settings = { rgb = "sRGB IEC61966-2.1", cmyk = "Coated FOGRA39 (fitted, craft-cms)", intent = "relativeColorimetric", bpc = true, cmykPolicy = "preserveNumbers", askOpenMismatch = true } }
+[[step]]
+expect = { query = "preset.list", params = { kind = "colorSettings" }, save = "pl", path = "/0/source", equals = "builtIn" }
+[[step]]
+menu = "Edit › Color Settings…"
+[[step]]
+note = "pick the user preset 'Studio' in the Settings picker. verify: the picker's options are nodes named after the presets"
+click_label = { role = "ComboBox", name_contains = "Settings:" }
+[[step]]
+click_label = { name = "Studio" }
+[[step]]
+note = "picking fills the draft; nothing applies before OK"
+expect = { query = "ui.inspect", path = "/dialog/fields/cmykPolicy", equals = "preserveNumbers" }
+[[step]]
+expect = { query = "color.settings", path = "/cmykPolicy", equals = "preserve" }
+[[step]]
+note = "the picker shows the preset's name while the draft equals it, and Custom after an edit"
+expect = { query = "a11y", find = { role = "ComboBox", name_contains = "Settings:" }, path = "/value", equals = "Studio" }
+[[step]]
+dialog_set = { field = "bpc", value = false }
+[[step]]
+expect = { query = "a11y", find = { role = "ComboBox", name_contains = "Settings:" }, path = "/value", equals = "Custom" }
+[[step]]
+dialog_cancel = true
+[[step]]
+expect = { query = "color.settings", path = "/cmykPolicy", equals = "preserve" }
+[[step]]
+note = "reopen, pick, OK: applied, and the result names the preset the settings equal"
+menu = "Edit › Color Settings…"
+[[step]]
+click_label = { role = "ComboBox", name_contains = "Settings:" }
+[[step]]
+click_label = { name = "Studio" }
+[[step]]
+dialog_confirm = true
+[[step]]
+expect = { query = "color.settings", path = "/preset", equals = "Studio" }
+[[step]]
+note = "a named preset applies first, the other params override it"
+cmd = "color.settings"
+params = { preset = "Studio", cmykPolicy = "convert" }
+save = "both"
+[[step]]
+expect = { saved = "both", path = "/cmykPolicy", equals = "convert" }
+[[step]]
+expect = { saved = "both", path = "/askOpenMismatch", equals = true }
+[[step]]
+expect = { saved = "both", path = "/preset", exists = false }
+[[step]]
+note = "an unknown preset is refused and changes nothing"
+cmd = "color.settings"
+params = { preset = "nope" }
+expect_error = "unknown preset `nope`"
+[[step]]
+expect = { query = "color.settings", path = "/cmykPolicy", equals = "convert" }
+[[step]]
+note = "Save Preset… saves the draft as a colorSettings preset. verify: the name field is focused by its label 'Preset Name' and typing fills it"
+menu = "Edit › Color Settings…"
+[[step]]
+click_label = { role = "Button", name = "Save Preset…" }
+[[step]]
+focus_label = "Preset Name"
+[[step]]
+text = "Mine"
+[[step]]
+click_label = { role = "Button", name = "Save Preset" }
+[[step]]
+expect = { query = "preset.list", params = { kind = "colorSettings" }, contains = { name = "Mine", source = "user" } }
+[[step]]
+dialog_cancel = true

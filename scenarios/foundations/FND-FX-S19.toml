@@ -1,0 +1,22 @@
+id = "FND-FX-S19"
+title = "Pasted SVG opacities become the Fill and Stroke levels, with no warning"
+features = ["COL-152"]
+observed_by = ["document"]
+setup = "fx-rect"
+# Not scriptable: the craft-objects clipboard half (fill paint 0.5, stroke 0.9, node 0.7, and the copy-out that multiplies
+# the level into the paint opacity). The runner has no step that puts that flavour on the clipboard
+# (`clipboard_set` takes text; `ui.paste {text, html}` of #4693 has no craft-objects flavour), and no reader of the
+# flavours a Copy wrote.
+
+[[step]]
+cmd = "edit.pasteSvg"
+params = { svg = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"100\" height=\"100\" viewBox=\"0 0 100 100\"><rect x=\"10\" y=\"10\" width=\"80\" height=\"80\" fill=\"#cc3300\" fill-opacity=\"0.4\" stroke=\"#003366\" stroke-width=\"6\" stroke-opacity=\"0.8\"/></svg>" }
+save = "pasted"
+[[step]]
+expect = { saved = "pasted", path = "/warnings", length = 0 }
+[[step]]
+expect = { query = "object.levels", params = { ids = ["$pasted/ids/0"] }, path = "/levels/2/opacity", equals = 0.4, note = "verify: the pasted rectangle is one path item with fill and stroke levels" }
+[[step]]
+expect = { query = "object.levels", params = { ids = ["$pasted/ids/0"] }, path = "/levels/1/opacity", equals = 0.8 }
+[[step]]
+expect = { query = "object.levels", params = { ids = ["$pasted/ids/0"] }, path = "/levels/0/opacity", equals = 1 }

@@ -1,0 +1,7 @@
+id = "FND-PREFS-S15"
+title = "Interface preferences (language, UI scale) survive a web reload; a corrupted stored value starts defaults and is not overwritten until the next change"
+features = ["WSP-134"]
+observed_by = ["ui", "person"]
+not_scriptable = "needs the web build in a real browser: local storage and a page reload. The runner hosts the native app only, and no control method reads or writes browser storage."
+[[step]]
+screenshot = "not run"

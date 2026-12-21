@@ -1,0 +1,14 @@
+# Setups of the FND-DICT scenarios. PR 1 #4671 (9df77edf3) is in the rollup; dc-p2 is for the scenarios that need #4680.
+# Text files for user dictionaries are the app's own exports (`file.exportText` of a story); the one zip fixture (S15) is written by gen/wave1_dict_zip.py.
+
+[[dc-doc]]
+cmd = "file.new"
+
+
+[[dc-p2]]
+cmd = "file.new"
+
+[[dc-p2]]
+expect = { query = "dictionary.list", path = "/available", equals = true }
+note = "verify: the runner host has a settings folder; with `available: false` every PR 2 scenario fails here with a clear message"
+

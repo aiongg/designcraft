@@ -1,0 +1,117 @@
+# verify: the empty, a/b and 17-letter extensions are refused by the engine (expect_error "" accepts any message: read the message in the report); a11y node names and the focused flag of the dialog field; dialog draft key `extension` and `all`.
+# web build: row disabled, tooltip "Needs the desktop app: the browser can't look for files by name" (not scripted: browser host)
+id = "FND-LINK-S05"
+title = "Relink File Extension: the selected graphic or all with that extension; bad extensions refused; a missing target leaves the graphic as it was"
+features = ["GFX-118"]
+observed_by = ["document", "ui"]
+setup = "lk-doc"
+
+[[step]]
+cmd = "file.place"
+params = { path = "$out/art/x.png", x = 40, y = 72, width = 80 }
+save = "gx"
+
+[[step]]
+cmd = "file.place"
+params = { path = "$out/art/y.png", x = 150, y = 72, width = 80 }
+save = "gy"
+
+[[step]]
+cmd = "file.place"
+params = { path = "$out/art/z.jpg", x = 260, y = 72, width = 80 }
+save = "gz"
+
+[[step]]
+cmd = "links.relinkFolder"
+params = { extension = ".jpg", assets = ["$gx/asset"] }
+save = "e1"
+
+[[step]]
+expect = { saved = "e1", path = "/relinked", equals = 1 }
+note = "verify: the dot is dropped by the engine; the dialog drops it too"
+
+[[step]]
+expect = { query = "links.list", contains = { name = "x.jpg" } }
+
+[[step]]
+expect = { query = "links.list", contains = { name = "y.png" } }
+
+[[step]]
+cmd = "edit.undo"
+
+[[step]]
+expect = { query = "links.list", contains = { name = "x.png" } }
+
+[[step]]
+note = "all graphics with the same extension: x and y relink, z (already .jpg) does not change"
+cmd = "links.relinkFolder"
+params = { extension = "jpg", assets = ["$gx/asset", "$gy/asset"] }
+save = "e2"
+
+[[step]]
+expect = { saved = "e2", path = "/relinked", equals = 2 }
+
+[[step]]
+cmd = "edit.undo"
+
+[[step]]
+cmd = "links.relinkFolder"
+params = { extension = "", assets = ["$gx/asset"] }
+expect_error = ""
+
+[[step]]
+cmd = "links.relinkFolder"
+params = { extension = "a/b", assets = ["$gx/asset"] }
+expect_error = ""
+
+[[step]]
+cmd = "links.relinkFolder"
+params = { extension = "abcdefghijklmnopq", assets = ["$gx/asset"] }
+expect_error = ""
+
+[[step]]
+cmd = "links.relinkFolder"
+params = { extension = "tif", assets = ["$gx/asset"] }
+save = "e3"
+
+[[step]]
+expect = { saved = "e3", path = "/relinked", equals = 0 }
+note = "no x.tif: the graphic stays; the status line says so"
+
+[[step]]
+expect = { query = "links.list", contains = { name = "x.png" } }
+
+[[step]]
+cmd = "selection.set"
+params = { ids = ["$gx/id"] }
+note = "UI: the dialog focuses its field, the checkbox exists, Escape closes it"
+
+[[step]]
+cmd = "links.relinkExtensionDialog"
+params = { asset = "$gx/asset" }
+
+[[step]]
+expect = { query = "a11y", find = { role = "TextInput", name = "New extension" }, path = "/focused", equals = true }
+
+[[step]]
+expect = { query = "a11y", find = { name = "All graphics with the same extension" }, exists = true }
+
+[[step]]
+dialog_set = { field = "extension", value = ".jpg" }
+
+[[step]]
+dialog_confirm = true
+
+[[step]]
+expect = { query = "links.list", contains = { name = "x.jpg" } }
+
+[[step]]
+cmd = "links.relinkExtensionDialog"
+params = { asset = "$gx/asset" }
+
+[[step]]
+key = "Escape"
+
+[[step]]
+expect = { query = "ui.inspect", path = "/dialog", exists = false }
+

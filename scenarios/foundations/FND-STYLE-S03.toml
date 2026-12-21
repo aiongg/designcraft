@@ -1,0 +1,129 @@
+id = "FND-STYLE-S03"
+title = "The tree shows built-ins and root styles at the root, a group's styles before its subgroups in name order, an empty group with no children; Enter and Cmd/Ctrl-click toggle"
+features = ["STY-030"]
+observed_by = ["document", "ui", "a11y"]
+setup = "sty-text"
+
+[[step]]
+cmd = "style.paragraph.create"
+params = { name = "Heading" }
+[[step]]
+cmd = "style.paragraph.create"
+params = { name = "Body" }
+[[step]]
+cmd = "style.paragraph.create"
+params = { name = "Note" }
+[[step]]
+cmd = "style.group"
+params = { kind = "paragraph", names = ["Heading"], group = "A/B" }
+[[step]]
+cmd = "style.group"
+params = { kind = "paragraph", names = ["Body"], group = "A" }
+[[step]]
+cmd = "style.group.create"
+params = { kind = "paragraph", name = "C", parent = "A" }
+[[step]]
+expect = { query = "style.list", path = "/paragraph", contains = "A/B/Heading" }
+[[step]]
+expect = { query = "style.list", path = "/paragraph", contains = "A/Body" }
+[[step]]
+expect = { query = "style.list", path = "/paragraph", contains = "Note" }
+# Tree order of the stored and implied groups: A, then its subgroups B and C.
+[[step]]
+expect = { query = "style.list", path = "/groups/paragraph/0", equals = "A" }
+[[step]]
+expect = { query = "style.list", path = "/groups/paragraph/1", equals = "A/B" }
+[[step]]
+expect = { query = "style.list", path = "/groups/paragraph/2", equals = "A/C" }
+note = "verify: groups are listed in tree order with a parent before its subgroups (the command's doc says 'in tree order')."
+[[step]]
+request = { method = "ui.set", params = { panel = "paragraphStyles" } }
+[[step]]
+expect = { query = "a11y", find = { role = "TreeItem", name = "A" }, exists = true }
+note = "verify: group rows are tree items named by the group's leaf name"
+[[step]]
+expect = { query = "a11y", find = { role = "TreeItem", name = "A" }, path = "/expanded", equals = true }
+note = "groups start open (the spec: style_groups_open defaults open)"
+# Row order: root styles, then the group row, then its styles before its subgroups in name order.
+[[step]]
+expect = { query = "a11y", order = [{ name = "Note" }, { role = "TreeItem", name = "A" }, { name = "Body" }, { role = "TreeItem", name = "B" }, { name = "Heading" }, { role = "TreeItem", name = "C" }] }
+note = "verify: style rows are named by their leaf name; the built-ins ([Basic Paragraph]) are listed before Note"
+[[step]]
+expect = { query = "a11y", find = { name = "[Basic Paragraph]" }, exists = true }
+[[step]]
+snapshot = { name = "list", query = "a11y", find = { role = "List", name = "Paragraph Styles" } }
+[[step]]
+expect = { query = "a11y", find = { role = "TreeItem", name = "A" }, path = "/bounds", inside = "list/bounds", corners = true }
+note = "the group row sits in the same list as the root styles. Every row has its own wrapper node under the List (a11y parent differs per row), so the relation is bounds inside the list's, with the order check above"
+[[step]]
+expect = { query = "a11y", find = { role = "TreeItem", name = "Note" }, path = "/bounds", inside = "list/bounds", corners = true }
+# Enter toggles the focused group row.
+[[step]]
+focus_label = { role = "TreeItem", name = "A" }
+[[step]]
+key = "Enter"
+[[step]]
+expect = { query = "a11y", find = { role = "TreeItem", name = "A" }, path = "/expanded", equals = false }
+[[step]]
+expect = { query = "a11y", find = { name = "Body" }, exists = false, note = "a closed group lists none of its rows" }
+[[step]]
+key = "Enter"
+[[step]]
+expect = { query = "a11y", find = { role = "TreeItem", name = "A" }, path = "/expanded", equals = true }
+[[step]]
+expect = { query = "a11y", find = { name = "Body" }, exists = true }
+# A click on the disclosure toggles too. verify: the disclosure is a Button named like the group.
+[[step]]
+click_label = { role = "Button", name = "Collapse A" }
+[[step]]
+expect = { query = "a11y", find = { role = "TreeItem", name = "A" }, path = "/expanded", equals = false }
+[[step]]
+click_label = { role = "Button", name = "Expand A" }
+[[step]]
+expect = { query = "a11y", find = { role = "TreeItem", name = "A" }, path = "/expanded", equals = true }
+# Cmd/Ctrl-click closes or opens the group with every descendant: B is closed with A, so a plain click opens A with B still closed.
+[[step]]
+click_label = { role = "Button", name = "Collapse A" }
+mods = ["cmd"]
+[[step]]
+expect = { query = "a11y", find = { role = "TreeItem", name = "A" }, path = "/expanded", equals = false }
+[[step]]
+click_label = { role = "Button", name = "Expand A" }
+[[step]]
+expect = { query = "a11y", find = { role = "TreeItem", name = "B" }, path = "/expanded", equals = false }
+note = "B was closed together with A"
+[[step]]
+expect = { query = "a11y", find = { name = "Heading" }, exists = false }
+[[step]]
+click_label = { role = "Button", name = "Collapse A" }
+mods = ["cmd"]
+[[step]]
+click_label = { role = "Button", name = "Expand A" }
+mods = ["cmd"]
+[[step]]
+expect = { query = "a11y", find = { role = "TreeItem", name = "B" }, path = "/expanded", equals = true }
+note = "the first Cmd-click closes A with every descendant, the second opens them all"
+[[step]]
+expect = { query = "a11y", find = { name = "Heading" }, exists = true }
+# Selecting a style inside a closed group opens its ancestors.
+[[step]]
+click_label = { role = "Button", name = "Collapse A" }
+[[step]]
+expect = { query = "a11y", find = { role = "TreeItem", name = "A" }, path = "/expanded", equals = false }
+[[step]]
+cmd = "text.select"
+params = { story = "$frame/story", anchor = 0, focus = 5 }
+[[step]]
+cmd = "style.paragraph.apply"
+params = { name = "A/B/Heading" }
+[[step]]
+expect = { query = "a11y", find = { role = "TreeItem", name = "A" }, path = "/expanded", equals = true }
+note = "the group holding the current style opens"
+[[step]]
+expect = { query = "a11y", find = { role = "TreeItem", name = "B" }, path = "/expanded", equals = true }
+# Tab leaves the list and reaches the footer controls: no trap. verify: the footer buttons' names and order (spec: the list takes focus as a whole, so rows are not single stops).
+[[step]]
+focus_label = { role = "TreeItem", name = "A" }
+[[step]]
+expect = { query = "tab_walk", params = { max = 80 }, order = [{ role = "Button", name = "Paragraph Styles Menu" }, { role = "Button", name = "New Style Group" }] }
+note = "verify: the footer's tab order is the menu button, then New Style Group; if the walk shows each row as a stop, add them to the order"

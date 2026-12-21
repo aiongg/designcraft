@@ -1,0 +1,43 @@
+id = "FND-FX-S03"
+title = "A level's blend alone keeps its opacity; an empty call sets the Object level to 100 %; an unknown blend changes nothing"
+features = ["COL-143"]
+observed_by = ["document"]
+setup = "fx-rect"
+
+[[step]]
+cmd = "object.opacity"
+params = { opacity = 0.4, level = "fill", ids = ["$r/id"] }
+[[step]]
+cmd = "object.opacity"
+params = { blend = "Multiply", level = "fill", ids = ["$r/id"] }
+[[step]]
+expect = { query = "object.levels", params = { ids = ["$r/id"] }, path = "/levels/2/blend", equals = "Multiply", note = "verify: blend is serialized with its PascalCase name" }
+[[step]]
+expect = { query = "object.levels", params = { ids = ["$r/id"] }, path = "/levels/2/opacity", equals = 0.4 }
+[[step]]
+cmd = "window.panel"
+params = { panel = "effects" }
+[[step]]
+expect = { query = "a11y", find = { role = "ListItem", name_contains = "Fill:" }, path = "/name", equals = "Fill: Multiply 40%" }
+[[step]]
+note = "the empty call on the Object level: opacity 100 % as before"
+cmd = "object.opacity"
+params = { opacity = 0.5, ids = ["$r/id"] }
+[[step]]
+cmd = "object.opacity"
+params = { ids = ["$r/id"] }
+[[step]]
+expect = { query = "object.levels", params = { ids = ["$r/id"] }, path = "/levels/0/opacity", equals = 1 }
+[[step]]
+note = "an unknown blend name: the existing error, nothing changes"
+snapshot = { name = "before", query = "object.levels", params = { ids = ["$r/id"] } }
+[[step]]
+snapshot = { name = "h", query = "document.history" }
+[[step]]
+cmd = "object.opacity"
+params = { blend = "sparkle", level = "fill", ids = ["$r/id"] }
+expect_error = "unknown blend mode"
+[[step]]
+expect = { query = "object.levels", params = { ids = ["$r/id"] }, same = "before" }
+[[step]]
+expect = { query = "document.history", same = "h" }

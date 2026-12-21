@@ -1,0 +1,71 @@
+# Setups for FND-BOOK (PR #4635, head 25db35ec4). Documents are our own: blank native documents saved under $out
+# (a: 4 pages, b: 2, c: 3, d: 1). Every setup rewrites its files, so earlier scenarios leave nothing behind.
+# The Book panel is opened by `book-panel` (ui.set panel = "book"; verify it opens rather than toggles).
+
+# Four saved documents, no document open, no book.
+[[book-docs]]
+cmd = "file.new"
+params = { pages = 4 }
+[[book-docs]]
+cmd = "file.saveAs"
+params = { path = "$out/bk-a.designcraft" }
+[[book-docs]]
+cmd = "file.close"
+params = {}
+[[book-docs]]
+cmd = "file.new"
+params = { pages = 2 }
+[[book-docs]]
+cmd = "file.saveAs"
+params = { path = "$out/bk-b.designcraft" }
+[[book-docs]]
+cmd = "file.close"
+params = {}
+[[book-docs]]
+cmd = "file.new"
+params = { pages = 3 }
+[[book-docs]]
+cmd = "file.saveAs"
+params = { path = "$out/bk-c.designcraft" }
+[[book-docs]]
+cmd = "file.close"
+params = {}
+[[book-docs]]
+cmd = "file.new"
+params = { pages = 1 }
+[[book-docs]]
+cmd = "file.saveAs"
+params = { path = "$out/bk-d.designcraft" }
+[[book-docs]]
+cmd = "file.close"
+params = {}
+
+# A saved book bk-guide.dcbook of a, b, c (no unsaved changes), style source a, nothing selected.
+[[book-saved]]
+use = "book-docs"
+[[book-saved]]
+cmd = "book.new"
+params = { path = "$out/bk-guide.dcbook" }
+[[book-saved]]
+cmd = "book.add"
+params = { paths = ["$out/bk-a.designcraft", "$out/bk-b.designcraft", "$out/bk-c.designcraft"] }
+[[book-saved]]
+cmd = "book.save"
+
+# The same book with the Book panel showing.
+[[book-saved-panel]]
+use = "book-saved"
+[[book-saved-panel]]
+request = { method = "ui.set", params = { panel = "book" } }
+
+# A book with three documents added and not saved.
+[[book-unsaved-panel]]
+use = "book-docs"
+[[book-unsaved-panel]]
+cmd = "book.new"
+params = { path = "$out/bk-guide.dcbook" }
+[[book-unsaved-panel]]
+cmd = "book.add"
+params = { paths = ["$out/bk-a.designcraft", "$out/bk-b.designcraft", "$out/bk-c.designcraft"] }
+[[book-unsaved-panel]]
+request = { method = "ui.set", params = { panel = "book" } }

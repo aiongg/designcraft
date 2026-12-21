@@ -1,0 +1,79 @@
+# Setups for FND-FX (PR #4659, head e1781e593). Levels in `object.levels`' `levels` array come in the order
+# object, stroke, fill, text, graphic, and only those a target has: a rectangle holds [object, stroke, fill] (indexes
+# 0, 1, 2), a text frame adds text (3), a frame holding a placed image adds graphic (3), a group holds [object].
+# The image is a 1x1 PNG of our own (the engine test paste_levels.rs makes the same one).
+
+# One rectangle r (200 x 150 at 72,72) with a black fill and a 6 pt black stroke; selected.
+[[fx-rect]]
+cmd = "file.new"
+[[fx-rect]]
+cmd = "frame.create"
+params = { rect = [72, 72, 272, 222] }
+save = "r"
+[[fx-rect]]
+cmd = "object.fill"
+params = { swatch = "[Black]", ids = ["$r/id"] }
+[[fx-rect]]
+cmd = "object.stroke"
+params = { swatch = "[Black]", weight = 6, ids = ["$r/id"] }
+[[fx-rect]]
+cmd = "selection.set"
+params = { ids = ["$r/id"] }
+
+# fx-rect plus: a text frame t (300,72 - 500,222), a group grp of two rectangles g1, g2 (below the rectangle) and a
+# frame im (300,260 - 400,360) holding a placed image. Nothing is selected at the end.
+[[fx-all]]
+use = "fx-rect"
+[[fx-all]]
+cmd = "frame.create"
+params = { rect = [300, 72, 500, 222], content = "text", text = "Effects levels sample text in a frame" }
+save = "t"
+[[fx-all]]
+cmd = "frame.create"
+params = { rect = [72, 260, 172, 360] }
+save = "g1"
+[[fx-all]]
+cmd = "frame.create"
+params = { rect = [190, 260, 290, 360] }
+save = "g2"
+[[fx-all]]
+cmd = "object.fill"
+params = { swatch = "[Black]", ids = ["$g1/id", "$g2/id"] }
+[[fx-all]]
+cmd = "object.group"
+params = { ids = ["$g1/id", "$g2/id"] }
+save = "grp"
+[[fx-all]]
+cmd = "frame.create"
+params = { rect = [300, 260, 400, 360], content = "graphic" }
+save = "im"
+[[fx-all]]
+cmd = "file.place"
+params = { frame = "$im/id", base64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGPYYqPxHwAE2AIYBVnQbwAAAABJRU5ErkJggg==", name = "pixel.png" }
+[[fx-all]]
+cmd = "selection.set"
+params = { ids = [] }
+
+# Three rectangles a, b, c in a row (S06), black fill, nothing else.
+[[fx-three]]
+cmd = "file.new"
+[[fx-three]]
+cmd = "frame.create"
+params = { rect = [72, 72, 172, 172] }
+save = "a"
+[[fx-three]]
+cmd = "frame.create"
+params = { rect = [200, 72, 300, 172] }
+save = "b"
+[[fx-three]]
+cmd = "frame.create"
+params = { rect = [328, 72, 428, 172] }
+save = "c"
+[[fx-three]]
+cmd = "object.fill"
+params = { swatch = "[Black]", ids = ["$a/id", "$b/id", "$c/id"] }
+
+# The Effects panel open (as the Window menu opens it).
+[[fx-panel]]
+cmd = "window.panel"
+params = { panel = "effects" }

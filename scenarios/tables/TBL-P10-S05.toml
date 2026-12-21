@@ -13,7 +13,7 @@ request = { method = "ui.set", params = { panel = "tableStyles" } }
 [[step]]
 expect = { query = "table.get", params = { story = "$t/story", table = "$t/table" }, path = "/style", not_equals = "Data" }
 [[step]]
-click_label = { role = "Button", name = "Data" }
+click_label = { role = "TreeItem", name = "Data" }
 [[step]]
 expect = { query = "table.get", params = { story = "$t/story", table = "$t/table" }, path = "/style", equals = "Data" }
 # Header row shows Head's fill.

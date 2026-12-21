@@ -1,0 +1,59 @@
+id = "FND-LINK-S09"
+title = "findMissing returns on a folder holding a FIFO, a symlink loop and a backslash name, and relinks nothing wrongly"
+features = ["GFX-113"]
+observed_by = ["document"]
+setup = "lk-doc"
+
+[[step]]
+cmd = "file.place"
+params = { path = "$out/art/b.png", x = 72, y = 72, width = 100 }
+save = "g1"
+
+[[step]]
+cmd = "links.unembed"
+params = { asset = "$g1/asset" }
+note = "an auto-embedded graphic (at most 48 KiB) is never missing; linking it to its file makes the missing-link behaviour testable"
+
+[[step]]
+cmd = "file.saveAs"
+params = { path = "$out/s09.designcraft" }
+
+[[step]]
+fs = "mkfifo"
+params = { path = "$out/hostile/pipe" }
+
+[[step]]
+fs = "symlink"
+params = { path = "$out/hostile/loop", to = "$out/hostile" }
+
+[[step]]
+fs = "copy"
+params = { from = "$out/art/c.png", to = "$out/hostile/dir\\b.png" }
+
+[[step]]
+fs = "remove"
+params = { path = "$out/art/b.png" }
+
+[[step]]
+cmd = "prefs.set"
+params = { findMissingLinks = "off" }
+note = "the search near the document on open would otherwise relink the removed file from the copy in $out/alt"
+
+[[step]]
+cmd = "file.close"
+
+[[step]]
+cmd = "file.open"
+params = { path = "$out/s09.designcraft" }
+
+[[step]]
+cmd = "links.findMissing"
+params = { dirs = ["$out/hostile"] }
+save = "fm"
+
+[[step]]
+expect = { saved = "fm", path = "/relinked", length = 0 }
+
+[[step]]
+expect = { query = "links.summary", path = "/missing", length = 1 }
+

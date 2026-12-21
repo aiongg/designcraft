@@ -15,6 +15,6 @@ expect = { query = "table.layout", params = { story = "$t/story", table = "$t/ta
 [[step]]
 expect = { query = "table.layout", params = { story = "$t/story", table = "$t/table" }, path = "/rows", contains = { row = 5, frame = "$f1/id" } }
 [[step]]
-expect = { query = "table.get", params = { story = "$t/story", table = "$t/table", cells = false }, path = "/rows/3/start", exists = false, note = "Start Row Anywhere is the default: the row carries no start" }
+expect = { query = "table.get", params = { story = "$t/story", table = "$t/table", cells = false }, path = "/rows/3/start", exists = false, note = "table.get leaves `start` out for a row that starts anywhere" }
 [[step]]
 expect = { query = "a11y", find = { name_contains = "Row starts anywhere" }, exists = true }

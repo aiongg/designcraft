@@ -1,0 +1,53 @@
+id = "FND-PREFS-S09"
+title = "Refused new-document defaults leave the stored preferences unchanged; the dialog keeps a bad value open"
+features = ["WSP-136"]
+observed_by = ["document", "ui"]
+# PR 2 (#4634).
+
+[[step]]
+cmd = "prefs.set"
+params = { documentDefaults = { grid = { subdivisions = 5 } } }
+[[step]]
+snapshot = { name = "before", query = "prefs.set" }
+
+[[step]]
+cmd = "prefs.set"
+params = { documentDefaults = { nope = 1 } }
+expect_error = "unknown preference documentDefaults.nope"
+[[step]]
+expect = { query = "prefs.set", same = "before" }
+[[step]]
+cmd = "prefs.set"
+params = { documentDefaults = { grid = { subdivisions = "many" } } }
+expect_error = "documentDefaults:"
+[[step]]
+expect = { query = "prefs.set", same = "before" }
+[[step]]
+cmd = "prefs.set"
+params = { documentDefaults = { overprintBlack = false }, defaultUnits = { keyboardIncrement = 0 } }
+expect_error = "prefs.set"
+note = "a valid key together with a bad defaultUnits: nothing is saved, not even the valid key; verify the text of the defaultUnits error (any error naming prefs.set)"
+[[step]]
+expect = { query = "prefs.set", same = "before" }
+[[step]]
+cmd = "prefs.set"
+params = { documentDefaults = { horizontalUnits = "inches" } }
+expect_error = "documentDefaults.horizontalUnits"
+[[step]]
+expect = { query = "prefs.set", same = "before" }
+
+# In the dialog a value that is not a measure keeps it open with the message in the status line and saves nothing.
+[[step]]
+cmd = "app.preferences"
+params = { section = "units" }
+[[step]]
+dialog_set = { field = "keyboardIncrement", value = "wide" }
+[[step]]
+dialog_confirm = true
+expect_error = "Cursor Key: `wide` is not a measurement"
+[[step]]
+expect = { query = "a11y", find = { role = "Dialog" }, exists = true }
+[[step]]
+expect = { query = "prefs.set", same = "before" }
+[[step]]
+screenshot = "Preferences stays open with the refusal"

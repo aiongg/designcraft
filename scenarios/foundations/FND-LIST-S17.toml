@@ -1,0 +1,109 @@
+# FND-LIST-S17 (WSP-077, File formats affected). Each list command is run as one call and undone with
+# one Undo, which returns the earlier state. After a pick, saving and reopening gives a document
+# whose list selection is empty. Not scripted: 'a document saved by the previous build opens with no
+# change' and 'a file identical to one saved before the change' (the runner makes no file from an
+# older build). Status: partly scriptable. The setup list-s17 merges the layer, swatch and style setups.
+id = "FND-LIST-S17"
+title = "The list commands act on every id or name as one undo step; listSelections is never saved"
+features = ["WSP-077"]
+observed_by = ["document", "export"]
+setup = "list-s17"
+
+[[step]]
+expect = { query = "ui.inspect", path = "/listSelections/paragraphStyles", length = 0 }
+
+[[step]]
+expect = { query = "ui.inspect", path = "/listSelections/characterStyles", length = 0 }
+
+[[step]]
+expect = { query = "ui.inspect", path = "/listSelections/objectStyles", length = 0 }
+
+[[step]]
+expect = { query = "ui.inspect", path = "/listSelections/swatches", length = 0 }
+
+[[step]]
+expect = { query = "ui.inspect", path = "/listSelections/layers", length = 0 }
+
+[[step]]
+snapshot = { name = "h0", query = "document.history" }
+
+[[step]]
+cmd = "swatch.delete"
+params = { names = ["Rose", "Sage"] }
+
+[[step]]
+cmd = "edit.undo"
+
+[[step]]
+expect = { query = "document.inspect", path = "/swatches", contains = "Rose" }
+
+[[step]]
+cmd = "swatch.moveToGroup"
+params = { swatches = ["Rose", "Sage"], group = "Hues" }
+
+[[step]]
+cmd = "edit.undo"
+
+[[step]]
+cmd = "style.group"
+params = { kind = "paragraph", names = ["Alder", "Birch"], group = "Trees" }
+
+[[step]]
+expect = { query = "document.inspect", path = "/paragraphStyles", contains = "Trees/Birch" }
+
+[[step]]
+cmd = "edit.undo"
+
+[[step]]
+expect = { query = "document.inspect", path = "/paragraphStyles", not_contains = "Trees/Birch" }
+
+[[step]]
+cmd = "layer.delete"
+params = { ids = ["$l2/id", "$l3/id"] }
+
+[[step]]
+cmd = "edit.undo"
+
+[[step]]
+expect = { query = "document.inspect", path = "/layers", length = 3 }
+
+[[step]]
+cmd = "layer.merge"
+params = { ids = ["$doc0/layers/0/id", "$l2/id"], into = "$l2/id" }
+
+[[step]]
+cmd = "edit.undo"
+
+[[step]]
+expect = { query = "document.inspect", path = "/layers", length = 3 }
+
+[[step]]
+expect = { query = "document.history", path = "/undo", same = "h0" }
+
+[[step]]
+request = { method = "ui.set", params = { panel = "layers" } }
+
+[[step]]
+click_label = { role = "TreeItem", name = "L1" }
+
+[[step]]
+click_label = { role = "TreeItem", name = "L2" }
+shift = true
+
+[[step]]
+expect = { query = "ui.inspect", path = "/listSelections/layers", length = 2 }
+
+[[step]]
+cmd = "file.save"
+params = { path = "$out/list-s17.designcraft" }
+
+[[step]]
+cmd = "file.close"
+
+[[step]]
+cmd = "file.open"
+params = { path = "$out/list-s17.designcraft" }
+
+[[step]]
+expect = { query = "ui.inspect", path = "/listSelections/layers", length = 0 }
+

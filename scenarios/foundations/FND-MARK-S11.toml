@@ -1,0 +1,80 @@
+# FND-MARK-S11 (spec step 17). The command is checked through expect_error and the history; the
+# panel path (Window > Interactive > Hyperlinks, then New) through the message's accessibility node.
+id = "FND-MARK-S11"
+title = "A hyperlink on text in a table cell or a footnote is refused; one in the frame's own story is made"
+features = []
+observed_by = ["ui", "a11y", "document"]
+setup = "mark-table"
+
+[[step]]
+caret = { row = 0, col = 0, at = "end" }
+
+[[step]]
+key = "Shift+ArrowLeft"
+repeat = 3
+
+[[step]]
+menu = "Window \u203a Interactive \u203a Hyperlinks"
+
+[[step]]
+click_label = { role = "Button", name = "New" }
+
+[[step]]
+screenshot = "Hyperlinks panel after New with text selected in a cell"
+
+[[step]]
+expect = { query = "a11y", find = { name_contains = "not supported yet" }, path = "/name", contains = "hyperlinks on text in table cells and footnotes are not supported yet" }
+note = "the panel's message after New, as the accessibility tree names it"
+
+[[step]]
+snapshot = { name = "hist", query = "document.history" }
+
+[[step]]
+cmd = "hyperlink.create"
+params = { url = "https://example.com/a" }
+expect_error = "hyperlinks on text in table cells and footnotes are not supported yet"
+
+[[step]]
+expect = { query = "hyperlink.list", length = 0 }
+
+[[step]]
+expect = { query = "document.history", path = "/undo", same = "hist" }
+
+[[step]]
+cmd = "text.select"
+params = { story = "$frame/story", anchor = 0, focus = 0 }
+
+[[step]]
+cmd = "footnote.insert"
+params = { text = "Footnote words" }
+
+[[step]]
+key = "Shift+ArrowLeft"
+repeat = 5
+
+[[step]]
+snapshot = { name = "hist2", query = "document.history" }
+
+[[step]]
+cmd = "hyperlink.create"
+params = { url = "https://example.com/b" }
+expect_error = "hyperlinks on text in table cells and footnotes are not supported yet"
+
+[[step]]
+expect = { query = "hyperlink.list", length = 0 }
+
+[[step]]
+expect = { query = "document.history", path = "/undo", same = "hist2" }
+
+[[step]]
+cmd = "text.select"
+params = { story = "$frame/story", anchor = 3, focus = 7 }
+
+[[step]]
+cmd = "hyperlink.create"
+params = { url = "https://example.com/c" }
+
+[[step]]
+expect = { query = "hyperlink.list", length = 1 }
+
+

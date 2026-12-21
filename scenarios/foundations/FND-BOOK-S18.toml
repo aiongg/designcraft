@@ -1,0 +1,48 @@
+id = "FND-BOOK-S18"
+title = "Refused cases leave the book, its selection, the unsaved marker and the file unchanged"
+features = ["LNG-004", "LNG-018"]
+observed_by = ["document", "ui"]
+setup = "book-saved-panel"
+# PR #4635. A text file (written with `fs = "write"`) stands for "a file that is not a document".
+# verify: the error for a file that is not a document names the file.
+
+[[step]]
+fs = "write"
+params = { path = "$out/bk-notadoc.txt", text = "not a document" }
+[[step]]
+cmd = "book.select"
+params = { documents = [1] }
+[[step]]
+snapshot = { name = "before", query = "book.list" }
+[[step]]
+cmd = "book.add"
+params = {}
+expect_error = "`path` or `paths` required"
+[[step]]
+expect = { query = "book.list", same = "before" }
+[[step]]
+cmd = "book.add"
+params = { paths = ["$out/bk-d.designcraft", "$out/bk-a.designcraft"], convertTo = "$out/bk-conv.designcraft" }
+expect_error = "`convertTo` takes a single `path`"
+[[step]]
+expect = { query = "book.list", same = "before" }
+[[step]]
+cmd = "book.replace"
+params = { index = 9, path = "$out/bk-d.designcraft" }
+expect_error = "no document 9"
+[[step]]
+expect = { query = "book.list", same = "before" }
+[[step]]
+cmd = "book.add"
+params = { path = "$out/bk-notadoc.txt" }
+expect_error = "bk-notadoc"
+[[step]]
+expect = { query = "book.list", same = "before" }
+# Replace Document with no selected row is disabled in the panel.
+[[step]]
+cmd = "book.select"
+params = { documents = [] }
+[[step]]
+expect = { query = "a11y", find = { role = "Button", name = "Replace Document…" }, path = "/enabled", equals = false }
+[[step]]
+expect = { query = "book.list", path = "/modified", equals = false }

@@ -1,0 +1,89 @@
+id = "FND-STYLE-S02"
+title = "New Style Group in each of the five panels makes a group of that kind only"
+features = ["STY-030", "STY-031"]
+observed_by = ["document", "ui", "a11y"]
+setup = "sty-text"
+
+[[step]]
+cmd = "style.group.create"
+params = { kind = "paragraph", name = "Body" }
+[[step]]
+cmd = "style.group.create"
+params = { kind = "character", name = "Body" }
+[[step]]
+cmd = "style.group.create"
+params = { kind = "object", name = "Body" }
+[[step]]
+cmd = "style.group.create"
+params = { kind = "cell", name = "Body" }
+[[step]]
+cmd = "style.group.create"
+params = { kind = "table", name = "Body" }
+# Each kind lists exactly its own group; groups for cell, table and object kinds exist though none existed before.
+[[step]]
+expect = { query = "style.list", path = "/groups/paragraph", equals = ["Body"] }
+[[step]]
+expect = { query = "style.list", path = "/groups/character", equals = ["Body"] }
+[[step]]
+expect = { query = "style.list", path = "/groups/object", equals = ["Body"] }
+[[step]]
+expect = { query = "style.list", path = "/groups/cell", equals = ["Body"] }
+[[step]]
+expect = { query = "style.list", path = "/groups/table", equals = ["Body"] }
+# Through the panels: the UI command opens the dialog for the panel's kind.
+[[step]]
+request = { method = "ui.menu.invoke", params = { command = "app.newStyleGroup", params = { kind = "cell" } } }
+[[step]]
+expect = { query = "ui.inspect", path = "/dialog/id", equals = "styleGroupName" }
+[[step]]
+dialog_set = { field = "name", value = "Extra" }
+[[step]]
+dialog_confirm = true
+[[step]]
+expect = { query = "style.list", path = "/groups/cell", contains = "Extra" }
+[[step]]
+expect = { query = "style.list", path = "/groups/paragraph", not_contains = "Extra" }
+[[step]]
+expect = { query = "style.list", path = "/groups/table", not_contains = "Extra" }
+[[step]]
+request = { method = "ui.set", params = { panel = "cellStyles" } }
+# Each panel lists its own groups as folder rows. Paragraph and Character Styles open in their own floating group, so a panel brought forward does not replace the one before it: each panel is closed after its checks, so the unscoped a11y finds read only the panel under test.
+[[step]]
+expect = { query = "a11y", find = { role = "TreeItem", name = "Body" }, exists = true }
+[[step]]
+expect = { query = "a11y", find = { role = "TreeItem", name = "Extra" }, exists = true }
+note = "Cell Styles shows its groups Body and Extra"
+[[step]]
+request = { method = "ui.menu.invoke", params = { command = "window.panel.close", params = { panel = "cellStyles" } } }
+[[step]]
+request = { method = "ui.set", params = { panel = "paragraphStyles" } }
+[[step]]
+expect = { query = "a11y", find = { role = "TreeItem", name = "Body" }, exists = true }
+[[step]]
+expect = { query = "a11y", find = { role = "TreeItem", name = "Extra" }, exists = false }
+[[step]]
+request = { method = "ui.menu.invoke", params = { command = "window.panel.close", params = { panel = "paragraphStyles" } } }
+[[step]]
+request = { method = "ui.set", params = { panel = "characterStyles" } }
+[[step]]
+expect = { query = "a11y", find = { role = "TreeItem", name = "Body" }, exists = true }
+[[step]]
+expect = { query = "a11y", find = { role = "TreeItem", name = "Extra" }, exists = false }
+[[step]]
+request = { method = "ui.menu.invoke", params = { command = "window.panel.close", params = { panel = "characterStyles" } } }
+[[step]]
+request = { method = "ui.set", params = { panel = "objectStyles" } }
+[[step]]
+expect = { query = "a11y", find = { role = "TreeItem", name = "Body" }, exists = true }
+[[step]]
+expect = { query = "a11y", find = { role = "TreeItem", name = "Extra" }, exists = false }
+[[step]]
+request = { method = "ui.menu.invoke", params = { command = "window.panel.close", params = { panel = "objectStyles" } } }
+[[step]]
+request = { method = "ui.set", params = { panel = "tableStyles" } }
+[[step]]
+expect = { query = "a11y", find = { role = "TreeItem", name = "Body" }, exists = true }
+[[step]]
+expect = { query = "a11y", find = { role = "TreeItem", name = "Extra" }, exists = false }
+[[step]]
+request = { method = "ui.menu.invoke", params = { command = "window.panel.close", params = { panel = "tableStyles" } } }

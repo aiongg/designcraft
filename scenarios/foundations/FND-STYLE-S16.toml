@@ -1,0 +1,70 @@
+id = "FND-STYLE-S16"
+title = "Loading an object style brings its paragraph style and fill swatch and nothing else; a second load redefines it; describe lists a differing key"
+features = ["STY-037", "STY-038"]
+observed_by = ["document"]
+setup = "sty-text"
+# Not covered: an object style *based on another* (no command sets an object style's based-on; it needs an IDML fixture), and a source whose groups nest 40 deep (a hostile file; engine test 8 covers the truncation at 32). Both are listed in the writer notes.
+
+[[step]]
+cmd = "swatch.create"
+params = { name = "Brand", color = "#aa3300" }
+[[step]]
+cmd = "swatch.create"
+params = { name = "Unused", color = "#00aa33" }
+[[step]]
+cmd = "style.paragraph.create"
+params = { name = "ObjText", chars = { size = 26 } }
+[[step]]
+cmd = "style.paragraph.create"
+params = { name = "NotNeeded" }
+[[step]]
+cmd = "style.object.create"
+params = { name = "Frame", fill = "Brand", paragraphStyle = "ObjText" }
+[[step]]
+request = { method = "app.save", params = { path = "$out/fnd-style-s16-source.designcraft" } }
+# The target lacks all of them.
+[[step]]
+cmd = "file.new"
+[[step]]
+cmd = "style.load"
+params = { path = "$out/fnd-style-s16-source.designcraft", object = ["Frame"], paragraph = [], character = [] }
+[[step]]
+expect = { query = "style.list", path = "/object", contains = "Frame" }
+[[step]]
+expect = { query = "style.list", path = "/paragraph", contains = "ObjText" }
+[[step]]
+expect = { query = "style.list", path = "/paragraph", not_contains = "NotNeeded" }
+[[step]]
+expect = { query = "document.inspect", path = "/swatches", contains = "Brand" }
+[[step]]
+expect = { query = "document.inspect", path = "/swatches", not_contains = "Unused" }
+# Calls that omit `object` load none of the object styles, as before.
+[[step]]
+cmd = "file.new"
+[[step]]
+cmd = "style.load"
+params = { path = "$out/fnd-style-s16-source.designcraft" }
+[[step]]
+expect = { query = "style.list", path = "/object", length = 3 }
+note = "not_contains would match the built-ins [Basic Graphics Frame] and [Basic Text Frame] by substring; the three built-ins are all that is left"
+# describe, then a redefining load on the first target.
+[[step]]
+cmd = "file.new"
+[[step]]
+cmd = "style.load"
+params = { path = "$out/fnd-style-s16-source.designcraft", object = ["Frame"], paragraph = [], character = [] }
+[[step]]
+cmd = "style.object.edit"
+params = { name = "Frame", fill = "[Black]" }
+[[step]]
+expect = { query = "style.load.list", params = { path = "$out/fnd-style-s16-source.designcraft", describe = true }, path = "/object/2/conflict", equals = true }
+[[step]]
+expect = { query = "style.load.list", params = { path = "$out/fnd-style-s16-source.designcraft", describe = true }, path = "/object/2/incoming", exists = true }
+note = "the listing sorts the two built-in frame styles first, so Frame is row 2; `incoming`/`existing` list the differing attributes (fill here)."
+[[step]]
+cmd = "style.load"
+params = { path = "$out/fnd-style-s16-source.designcraft", object = ["Frame"], paragraph = [], character = [], conflicts = "redefine" }
+save = "redefined"
+[[step]]
+expect = { saved = "redefined", path = "/object/replaced", length = 1 }
+note = "verify: `replaced` is a list with the style's name; an object counts the same under the report's len()."

@@ -1,0 +1,59 @@
+id = "FND-BOOK-S02"
+title = "Closing a book with unsaved changes asks Save, Don't Save or Cancel; a saved book closes without asking"
+features = ["LNG-015"]
+observed_by = ["ui", "a11y"]
+setup = "book-unsaved-panel"
+# PR #4635. The question is a native message box titled "Save Changes to the Book?" with buttons Save, Don't Save, Cancel (read with native_dialogs, answered with native_answer).
+
+# Cancel leaves the book open with the changes.
+[[step]]
+click_label = { role = "Button", name = "Close Book" }
+[[step]]
+expect = { query = "native_dialogs", length = 1 }
+[[step]]
+expect = { query = "native_dialogs", path = "/0", contains = { kind = "message", title = "Save Changes to the Book?", buttons = ["Save", "Don't Save", "Cancel"] } }
+[[step]]
+native_answer = "Cancel"
+[[step]]
+expect = { query = "book.list", path = "/documents", length = 3 }
+[[step]]
+expect = { query = "book.list", path = "/modified", equals = true }
+# Don't Save closes it and the file lacks the changes.
+[[step]]
+click_label = { role = "Button", name = "Close Book" }
+[[step]]
+native_answer = "Don't Save"
+[[step]]
+expect = { query = "a11y", find = { name = "No book open." }, exists = true }
+# After Close Book focus is on Open.
+[[step]]
+expect = { query = "a11y", find = { role = "Button", name = "Open…" }, path = "/focused", equals = true, note = "verify: focus lands on Open… on the next frame" }
+[[step]]
+cmd = "book.open"
+params = { path = "$out/bk-guide.dcbook" }
+save = "again"
+[[step]]
+expect = { saved = "again", path = "/documents", equals = 0 }
+# Save: writes first, then closes.
+[[step]]
+cmd = "book.add"
+params = { paths = ["$out/bk-a.designcraft", "$out/bk-b.designcraft", "$out/bk-c.designcraft"] }
+[[step]]
+click_label = { role = "Button", name = "Close Book" }
+[[step]]
+native_answer = "Save"
+[[step]]
+expect = { query = "a11y", find = { name = "No book open." }, exists = true }
+[[step]]
+cmd = "book.open"
+params = { path = "$out/bk-guide.dcbook" }
+save = "saved"
+[[step]]
+expect = { saved = "saved", path = "/documents", equals = 3 }
+# A book with no unsaved changes closes without a prompt.
+[[step]]
+click_label = { role = "Button", name = "Close Book" }
+[[step]]
+expect = { query = "native_dialogs", length = 0 }
+[[step]]
+expect = { query = "a11y", find = { name = "No book open." }, exists = true }

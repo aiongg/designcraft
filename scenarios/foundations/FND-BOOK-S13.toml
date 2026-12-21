@@ -1,0 +1,7 @@
+id = "FND-BOOK-S13"
+title = "A member changed between the check and the write: the update refuses it and names the chapters already written"
+features = ["LNG-003"]
+observed_by = ["document"]
+not_scriptable = "needs a change to a member file made between the update's read and its write: a step runs between commands, never inside one. The PR's safety tests (cmd/book/safety_tests.rs) hook the point between load and commit."
+[[step]]
+screenshot = "not run"

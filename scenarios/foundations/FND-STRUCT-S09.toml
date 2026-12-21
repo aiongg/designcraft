@@ -1,0 +1,55 @@
+id = "FND-STRUCT-S09"
+title = "Deleting a user tag removes its items and elements and lifts children; unused presets cannot be deleted; one Undo restores"
+features = ["ACC-017", "ACC-019"]
+observed_by = ["document", "ui"]
+setup = "st-abc"
+
+[[step]]
+cmd = "xml.newTag"
+params = { name = "Note" }
+[[step]]
+cmd = "xml.tag"
+params = { tag = "Note", ids = ["$b/id"] }
+[[step]]
+cmd = "xml.newElement"
+params = { tag = "Note" }
+save = "nel"
+[[step]]
+cmd = "xml.newElement"
+params = { tag = "Article", wrap = [{ item = "$c/id" }] }
+save = "wrap"
+[[step]]
+cmd = "xml.moveElement"
+params = { node = { element = "$nel/element" }, parent = "$wrap/element", index = 0 }
+note = "a structural Note element holding nothing, inside the Article beside the Charlie story"
+[[step]]
+snapshot = { name = "before", query = "xml.structure" }
+# Unused presets have no Delete.
+[[step]]
+expect = { query = "a11y", find = { name = "Delete <H1>" }, exists = false }
+[[step]]
+click_label = "Delete <Note>"
+[[step]]
+expect = { query = "xml.structure", path = "/tree", not_contains = { tag = "Note" } }
+[[step]]
+expect = { query = "xml.structure", path = "/tree", not_contains = { text = "Bravo" } }
+note = "the frame lost its tag, so the Item/Story element with it is removed; the Article lifts its remaining children into its place only when the Article itself had the tag: here the Article stays and holds Charlie"
+[[step]]
+expect = { query = "xml.structure", path = "/tree", contains = { tag = "Article" } }
+[[step]]
+cmd = "edit.undo"
+[[step]]
+expect = { query = "xml.structure", path = "", same = "before" }
+note = "verify: one Undo restores tags, elements and order (same compares the whole result)"
+# Deleting the document's Story entry leaves it listed as an unused preset.
+[[step]]
+cmd = "xml.deleteTag"
+params = { name = "Story" }
+[[step]]
+expect = { query = "xml.tags", path = "/tags", not_contains = { name = "Story" } }
+[[step]]
+expect = { query = "xml.tags", path = "/presets/0/used", equals = false }
+[[step]]
+expect = { query = "a11y", find = { name = "Tag the selection <Story>" }, exists = true }
+[[step]]
+expect = { query = "a11y", find = { name = "Delete <Story>" }, exists = false }

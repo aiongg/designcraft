@@ -1,0 +1,94 @@
+id = "FND-CMS-S14"
+title = "Export and on-screen context follow each document's own tags and intents, not the window in front"
+features = ["COL-223", "COL-224"]
+observed_by = ["export", "render"]
+setup = "cms-reset"
+# needs: #4691 (ui.render probe). What a script can read: that each export succeeds, the export warnings, and the
+# look of each document on screen after switching. Not scripted (no reader): the colour spaces inside the PDF
+# (Named image written as its ICC-based space, Default writing the document RGB profile, 'Document CMYK' as an
+# Output destination, no /Intent key). Missing control method: file.inspectPdf with each image's /ColorSpace (an
+# ICCBased profile's description) and the output intent; it would turn those lines into checks.
+
+[[step]]
+note = "document 1: tagged Office RGB and Press CMYK, with an RGB and a CMYK fill"
+cmd = "file.new"
+[[step]]
+cmd = "color.assignProfiles"
+params = { rgb = "Adobe RGB (1998) compatible", cmyk = "DesignCraft Generic CMYK (SWOP-like)" }
+[[step]]
+cmd = "frame.create"
+params = { rect = [72, 72, 172, 172] }
+save = "a1"
+[[step]]
+cmd = "object.color"
+params = { color = [10, 120, 200], ids = ["$a1/id"] }
+[[step]]
+cmd = "frame.create"
+params = { rect = [200, 72, 300, 172] }
+save = "b1"
+[[step]]
+cmd = "object.color"
+params = { color = { c = 60, m = 10, y = 0, k = 0 }, ids = ["$b1/id"] }
+[[step]]
+snapshot = { name = "doc1_rgb", query = "ui.render", params = { page = 0, probe = [72, 72, 100, 100] } }
+[[step]]
+snapshot = { name = "doc1_cmyk", query = "ui.render", params = { page = 0, probe = [200, 72, 100, 100] } }
+[[step]]
+note = "document 2: the same frames, untagged"
+cmd = "file.new"
+[[step]]
+cmd = "frame.create"
+params = { rect = [72, 72, 172, 172] }
+save = "a2"
+[[step]]
+cmd = "object.color"
+params = { color = [10, 120, 200], ids = ["$a2/id"] }
+[[step]]
+cmd = "frame.create"
+params = { rect = [200, 72, 300, 172] }
+save = "b2"
+[[step]]
+cmd = "object.color"
+params = { color = { c = 60, m = 10, y = 0, k = 0 }, ids = ["$b2/id"] }
+[[step]]
+note = "the untagged document looks different from the tagged one with the same numbers"
+expect = { query = "ui.render", params = { page = 0, probe = [72, 72, 100, 100] }, path = "/mean", changed = "doc1_rgb" }
+[[step]]
+cmd = "file.exportPdf"
+params = { path = "$out/doc2.pdf" }
+[[step]]
+cmd = "file.exportPng"
+params = { path = "$out/doc2.png" }
+[[step]]
+note = "switch to document 1: its own tags apply on screen and in its exports (the window in front does not matter)"
+cmd = "file.activate"
+params = { index = 0 }
+[[step]]
+expect = { query = "ui.render", params = { page = 0, probe = [72, 72, 100, 100] }, path = "/mean", same = "doc1_rgb" }
+[[step]]
+expect = { query = "ui.render", params = { page = 0, probe = [200, 72, 100, 100] }, path = "/mean", same = "doc1_cmyk" }
+[[step]]
+cmd = "file.exportPdf"
+params = { path = "$out/doc1.pdf", standard = "none" }
+[[step]]
+cmd = "file.exportPng"
+params = { path = "$out/doc1.png" }
+[[step]]
+note = "an image with its own intent exported unconverted: the warning names it. verify: the warning is the first one and reads '1 images have their own rendering intent; it is used when colours are converted, and isn't recorded in the PDF'"
+cmd = "file.place"
+params = { base64 = "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAAFElEQVR4nGOUqzjBgA0wYRUdtBIAFSEBbljO5/4AAAAASUVORK5CYII=", name = "intent.png", x = 320, y = 72, width = 100, colorProfile = "Adobe RGB (1998) compatible", renderingIntent = "perceptual" }
+[[step]]
+cmd = "file.exportPdf"
+params = { path = "$out/doc1b.pdf" }
+save = "pdf1b"
+[[step]]
+expect = { saved = "pdf1b", path = "/warnings/0", contains = "own rendering intent; it is used when colours are converted" }
+[[step]]
+note = "switching back and forth between documents with equal effective settings does not change the look (no cache rebuild is observable; the look is)"
+cmd = "file.activate"
+params = { index = 1 }
+[[step]]
+cmd = "file.activate"
+params = { index = 0 }
+[[step]]
+expect = { query = "ui.render", params = { page = 0, probe = [72, 72, 100, 100] }, path = "/mean", same = "doc1_rgb" }

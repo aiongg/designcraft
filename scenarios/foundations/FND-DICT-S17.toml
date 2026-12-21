@@ -1,0 +1,49 @@
+# PR 1: the document's lists only.
+# the document's removed list beats Ignore All (Zorp is flagged); an ignored word is accepted only when no list decided; a tilde-stripped exception counts as an added word; the user dictionaries' place in the order is S17b
+id = "FND-DICT-S17"
+title = "Spelling decision order (document lists, ignored words, tilde-stripped exceptions)"
+features = ["LAN-018"]
+observed_by = ["document"]
+setup = "dc-doc"
+
+[[step]]
+cmd = "frame.create"
+params = { rect = [72, 72, 400, 200], content = "text", text = "Zorp Quilx Xzqvb Blorft" }
+save = "f"
+
+[[step]]
+cmd = "text.select"
+params = { story = "$f/story", anchor = 0, focus = 0 }
+
+[[step]]
+cmd = "spelling.setWords"
+params = { list = "removed", words = ["Zorp"] }
+
+[[step]]
+cmd = "spelling.setWords"
+params = { list = "added", words = ["Quilx"] }
+
+[[step]]
+cmd = "spelling.ignoreWord"
+params = { word = "Xzqvb" }
+
+[[step]]
+cmd = "spelling.ignoreWord"
+params = { word = "Zorp" }
+
+[[step]]
+cmd = "hyphenation.addException"
+params = { word = "blor~ft" }
+
+[[step]]
+expect = { query = "spelling.check", params = { suggestions = false }, contains = { word = "Zorp" } }
+
+[[step]]
+expect = { query = "spelling.check", params = { suggestions = false }, not_contains = { word = "Quilx" } }
+
+[[step]]
+expect = { query = "spelling.check", params = { suggestions = false }, not_contains = { word = "Xzqvb" } }
+
+[[step]]
+expect = { query = "spelling.check", params = { suggestions = false }, not_contains = { word = "Blorft" } }
+

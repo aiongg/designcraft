@@ -1,0 +1,131 @@
+id = "FND-INK-S06"
+title = "The Ink Manager lists every ink; the plate toggle is one undo step; Cancel, Esc and OK without changes change nothing"
+features = ["PRE-034", "PRE-028"]
+observed_by = ["ui", "document", "export"]
+setup = "ink-doc"
+# Not scripted: the Swatches panel menu entry (a panel menu is not a menu-bar item; app.inkManager is the command it runs); that Export PDF and
+# composite print ignore the flag (needs #4690 file.inspectPdf). A document that never changed an ink saves with no inks.inks key: read with zip_entry at the end.
+# verify: the dialog's a11y names; the print toggle is a check box named "Print plate: <ink>".
+
+[[step]]
+snapshot = { name = "hist0", query = "document.history" }
+
+[[step]]
+cmd = "app.inkManager"
+
+[[step]]
+expect = { query = "ui.inspect", path = "/dialog/id", equals = "inkManager" }
+
+[[step]]
+expect = { query = "ui.inspect", path = "/dialog/fields/list/inks", length = 6 }
+
+[[step]]
+expect = { query = "ui.inspect", path = "/dialog/fields/list/inks/0/name", equals = "Cyan" }
+
+[[step]]
+expect = { query = "ui.inspect", path = "/dialog/fields/list/inks/3/name", equals = "Black" }
+
+[[step]]
+expect = { query = "ui.inspect", path = "/dialog/fields/list/inks/4/name", equals = "Gold" }
+
+[[step]]
+expect = { query = "ui.inspect", path = "/dialog/fields/list/inks/5/name", equals = "Navy" }
+
+[[step]]
+expect = { query = "a11y", find = { name = "Print plate: Gold" }, path = "/name", equals = "Print plate: Gold" }
+
+[[step]]
+expect = { query = "a11y", find = { name = "Neutral Density: Navy" }, path = "/name", equals = "Neutral Density: Navy" }
+
+[[step]]
+screenshot = "the Ink Manager"
+
+[[step]]
+click_label = "Print plate: Gold"
+
+[[step]]
+expect = { query = "ui.inspect", path = "/dialog/fields/rows/4/print", equals = false }
+
+[[step]]
+dialog_confirm = true
+
+[[step]]
+expect = { query = "ink.list", path = "/inks/4/print", equals = false }
+
+[[step]]
+expect = { query = "ink.list", path = "/inks/5/print", equals = true }
+
+[[step]]
+expect = { query = "ink.list", path = "/inks/0/print", equals = true }
+
+[[step]]
+expect = { query = "document.history", path = "/undo", contains = "Ink Manager" }
+
+[[step]]
+cmd = "edit.undo"
+
+[[step]]
+expect = { query = "ink.list", path = "/inks/4/print", equals = true }
+
+[[step]]
+expect = { query = "document.history", path = "/undo", same = "hist0", note = "the change was one undo step" }
+
+[[step]]
+cmd = "app.inkManager"
+
+[[step]]
+dialog_set = { field = "rows", value = [{ print = true, density = "", toProcess = false }, { print = true, density = "", toProcess = false }, { print = true, density = "", toProcess = false }, { print = true, density = "", toProcess = false }, { print = true, density = "", toProcess = false }, { print = false, density = "", toProcess = false }] }
+
+[[step]]
+dialog_cancel = true
+
+[[step]]
+expect = { query = "ink.list", path = "/inks/5/print", equals = true }
+
+[[step]]
+cmd = "app.inkManager"
+
+[[step]]
+dialog_set = { field = "rows", value = [{ print = true, density = "", toProcess = false }, { print = true, density = "", toProcess = false }, { print = true, density = "", toProcess = false }, { print = true, density = "", toProcess = false }, { print = true, density = "", toProcess = false }, { print = false, density = "", toProcess = false }] }
+
+[[step]]
+key = "Escape"
+
+[[step]]
+expect = { query = "ui.inspect", path = "/dialog", exists = false }
+
+[[step]]
+expect = { query = "ink.list", path = "/inks/5/print", equals = true }
+
+[[step]]
+cmd = "app.inkManager"
+
+[[step]]
+dialog_confirm = true
+
+[[step]]
+expect = { query = "document.history", path = "/undo", same = "hist0", note = "OK with no change runs no command" }
+
+# A document that never changed an ink saves with no inks.inks key; one that changed an ink saves it.
+[[step]]
+cmd = "file.close"
+params = {}
+[[step]]
+cmd = "file.new"
+params = { pages = 1, facingPages = false }
+[[step]]
+cmd = "file.saveAs"
+params = { path = "$out/ink-s06-plain.designcraft" }
+[[step]]
+expect = { query = "zip_entry", params = { path = "$out/ink-s06-plain.designcraft", entry = "document.json" }, not_contains = "\"inks\"" }
+[[step]]
+cmd = "swatch.create"
+params = { name = "Gold", spot = true, color = { c = 0, m = 20, y = 80, k = 10 } }
+[[step]]
+cmd = "ink.options"
+params = { ink = "Gold", print = false }
+[[step]]
+cmd = "file.saveAs"
+params = { path = "$out/ink-s06-changed.designcraft" }
+[[step]]
+expect = { query = "zip_entry", params = { path = "$out/ink-s06-changed.designcraft", entry = "document.json" }, contains = "\"inks\"" }

@@ -1,0 +1,68 @@
+# FND-MARK-S10 (spec step 16). Two threaded frames are selected; Copy, a second page, Paste into
+# that page's spread (spread index 1). The pasted story's footnote text and index topics must equal
+# the originals, its anchor must be a new one and its cross-reference must point at the pasted
+# anchor, not the original. The plain-text clipboard must hold no marker character.
+# Anchored objects are not in this story (their copy is S04's and FND-MARK's engine tests).
+# verify: layout.pages.insert makes spread 1 the page to paste on (a new document's page 1 may be
+# alone on spread 0 and page 2 on spread 1); copying selected frames with edit.copy puts the frames,
+# not text, on the clipboard, and the `clipboard` observer then lists no text at all (the
+# not_contains checks pass on an empty list).
+id = "FND-MARK-S10"
+title = "Copying threaded frames and pasting on another page keeps the marker payloads"
+features = []
+observed_by = ["document"]
+setup = "mark-threaded"
+
+[[step]]
+expect = { query = "footnote.list", length = 1 }
+
+[[step]]
+expect = { query = "index.list", length = 1, save = "ix" }
+
+[[step]]
+cmd = "edit.copy"
+
+[[step]]
+cmd = "layout.pages.insert"
+params = { count = 1 }
+
+[[step]]
+cmd = "edit.paste"
+params = { spread = 1 }
+
+[[step]]
+expect = { query = "footnote.list", length = 2 }
+
+[[step]]
+expect = { query = "footnote.list", path = "/1/text", equals = "Note one" }
+
+[[step]]
+expect = { query = "index.list", length = 2 }
+
+[[step]]
+expect = { query = "index.list", path = "/1/topics", equals = "$ix/0/topics" }
+
+[[step]]
+expect = { query = "anchor.list", length = 2 }
+
+[[step]]
+expect = { query = "anchor.list", path = "/1/id", not_equals = "$a/id" }
+
+[[step]]
+expect = { query = "xref.list", length = 2 }
+
+[[step]]
+expect = { query = "xref.list", path = "/1/target", not_equals = "$a/id" }
+
+[[step]]
+expect = { query = "clipboard", not_contains = "\ue00a" }
+
+[[step]]
+expect = { query = "clipboard", not_contains = "\ue00d" }
+
+[[step]]
+expect = { query = "clipboard", not_contains = "\ue00b" }
+
+[[step]]
+screenshot = "page 2 after the paste"
+

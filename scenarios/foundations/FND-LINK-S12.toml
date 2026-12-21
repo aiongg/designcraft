@@ -1,0 +1,144 @@
+id = "FND-LINK-S12"
+title = "Find Missing Links dialog: one row per missing graphic with its page; Search, Locate and Offline act on one row; one undo step each"
+features = ["GFX-068", "GFX-117"]
+observed_by = ["ui", "document"]
+setup = "lk-doc"
+
+[[step]]
+cmd = "file.place"
+params = { path = "$out/art/b.png", x = 40, y = 72, width = 100 }
+save = "g0"
+
+[[step]]
+cmd = "links.unembed"
+params = { asset = "$g0/asset" }
+note = "an auto-embedded graphic (at most 48 KiB) is never missing; linking it to its file makes the missing-link behaviour testable"
+
+[[step]]
+cmd = "file.place"
+params = { path = "$out/art/c.png", x = 160, y = 72, width = 100 }
+save = "g1"
+
+[[step]]
+cmd = "links.unembed"
+params = { asset = "$g1/asset" }
+note = "an auto-embedded graphic (at most 48 KiB) is never missing; linking it to its file makes the missing-link behaviour testable"
+
+[[step]]
+cmd = "file.place"
+params = { path = "$out/art/wide.png", x = 280, y = 72, width = 100 }
+save = "g2"
+
+[[step]]
+cmd = "links.unembed"
+params = { asset = "$g2/asset" }
+note = "an auto-embedded graphic (at most 48 KiB) is never missing; linking it to its file makes the missing-link behaviour testable"
+
+[[step]]
+cmd = "file.saveAs"
+params = { path = "$out/s12.designcraft" }
+
+[[step]]
+fs = "move"
+params = { from = "$out/art", to = "$out/art-moved" }
+
+[[step]]
+cmd = "prefs.set"
+params = { findMissingLinks = "off" }
+note = "the search near the document on open would otherwise relink the removed file from the copy in $out/alt"
+
+[[step]]
+cmd = "file.close"
+
+[[step]]
+request = { method = "app.open", params = { path = "$out/s12.designcraft" } }
+
+[[step]]
+cmd = "links.findMissingDialog"
+save = "d"
+
+[[step]]
+expect = { saved = "d", path = "/missing", equals = 3 }
+
+[[step]]
+expect = { query = "a11y", find = { role = "ListItem", name_contains = "Page 1" }, exists = true }
+note = "verify: row names"
+
+[[step]]
+note = "Relink others off, so each action touches only its own row"
+click_label = { role = "CheckBox", name = "Relink others automatically" }
+
+[[step]]
+click_label = { role = "Button", name = "Search" }
+note = "first row (b.png) is the chosen one"
+
+[[step]]
+wait_until = { query = "a11y", find = { name_contains = "alt/b.png" }, exists = true, seconds = 10 }
+note = "Search lists the candidate for b.png"
+
+[[step]]
+expect = { query = "a11y", find = { name_contains = "alt/c.png" }, exists = false }
+note = "and none for the other rows"
+
+[[step]]
+expect = { query = "a11y", find = { name_contains = "alt/wide.png" }, exists = false }
+
+[[step]]
+screenshot = "Search lists candidates for that row only"
+
+[[step]]
+click_label = { role = "Button", name = "Link" }
+
+[[step]]
+expect = { query = "links.summary", path = "/missing", length = 2 }
+note = "only b.png is relinked"
+
+[[step]]
+expect = { query = "links.summary", path = "/missing", not_contains = { asset = "$g0/asset" } }
+
+[[step]]
+click_label = "c.png"
+note = "the row's File Name cell"
+
+[[step]]
+click_label = { role = "Button", name = "Leave Offline" }
+
+[[step]]
+expect = { query = "a11y", find = { name = "c.png" }, exists = false }
+note = "Leave Offline drops c.png's row only"
+
+[[step]]
+expect = { query = "a11y", find = { name = "wide.png" }, exists = true }
+
+[[step]]
+expect = { query = "links.summary", path = "/missing", length = 2 }
+note = "and leaves the graphic missing"
+
+[[step]]
+click_label = "wide.png"
+
+[[step]]
+click_label = { role = "Button", name = "Locate\u2026" }
+
+[[step]]
+native_answer = { path = "$out/art-moved/wide.png" }
+
+[[step]]
+expect = { query = "links.summary", path = "/missing", length = 1 }
+note = "Locate relinks wide.png only; c.png stays missing"
+
+[[step]]
+expect = { query = "links.summary", path = "/missing", contains = { asset = "$g1/asset" } }
+
+[[step]]
+note = "one undo step each"
+cmd = "edit.undo"
+
+[[step]]
+expect = { query = "links.summary", path = "/missing", length = 2 }
+
+[[step]]
+cmd = "edit.undo"
+
+[[step]]
+expect = { query = "links.summary", path = "/missing", length = 3 }

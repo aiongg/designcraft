@@ -1,0 +1,69 @@
+id = "FND-BOOK-S17"
+title = "Remove documents: the book only, the style source follows its document, bad requests fail, removal is an unsaved change"
+features = ["LNG-012"]
+observed_by = ["document", "ui"]
+setup = "book-saved-panel"
+# PR #4635. verify: the per-row Remove button is named "Remove: <stored path> (<n>)" and Delete on a selected row
+# removes the selection.
+
+[[step]]
+cmd = "book.styleSource"
+params = { index = 0 }
+[[step]]
+cmd = "book.select"
+params = { documents = [1, 2] }
+[[step]]
+# The action row lies below the panel's visible bottom: click_label scrolls it into view.
+click_label = { role = "Button", name = "Remove" }
+[[step]]
+expect = { query = "book.list", path = "/documents", length = 1 }
+[[step]]
+expect = { query = "book.list", path = "/documents/0/path", contains = "bk-a" }
+[[step]]
+expect = { query = "book.list", path = "/styleSource", equals = 0 }
+[[step]]
+expect = { query = "book.list", path = "/modified", equals = true }
+# The files remain: the removed documents can be added again.
+[[step]]
+cmd = "book.add"
+params = { paths = ["$out/bk-b.designcraft", "$out/bk-c.designcraft"] }
+[[step]]
+expect = { query = "book.list", path = "/documents", length = 3 }
+# The style source follows its document: make c the source, remove a, c is now at 1.
+[[step]]
+cmd = "book.styleSource"
+params = { index = 2 }
+[[step]]
+click_label = { role = "Button", name_contains = "Remove: ", fx = 0.5 }
+note = "the first per-row Remove button is a's: verify that name_contains reaches it rather than the toolbar Remove"
+[[step]]
+expect = { query = "book.list", path = "/documents", length = 2 }
+[[step]]
+expect = { query = "book.list", path = "/styleSource", equals = 1 }
+# Removing the source resets it to 0.
+[[step]]
+cmd = "book.remove"
+params = { index = 1 }
+[[step]]
+expect = { query = "book.list", path = "/styleSource", equals = 0 }
+# Bad requests.
+[[step]]
+cmd = "book.remove"
+params = { documents = [] }
+expect_error = "`documents` is empty; leave it out to use the whole book"
+[[step]]
+cmd = "book.remove"
+params = { documents = [7] }
+expect_error = "no document 7"
+[[step]]
+expect = { query = "book.list", path = "/documents", length = 1 }
+# Delete with a selection.
+[[step]]
+cmd = "book.select"
+params = { documents = [0] }
+[[step]]
+focus_label = { role = "ListItem", name_contains = "bk-b:" }
+[[step]]
+key = "Delete"
+[[step]]
+expect = { query = "book.list", path = "/documents", length = 0 }

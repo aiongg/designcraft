@@ -1,0 +1,50 @@
+id = "FND-INTER-S16"
+title = "Save and reopen keep events, enabled flags, order, zoom, targets, Hidden Until Triggered and a broken target; a file from the previous version needs a person"
+features = ["INT-043"]
+observed_by = ["document", "export"]
+setup = "in-abc"
+# The previous version's file (a Go To Next Page button and a Go To URL button written with the legacy `button` field) can't be made here:
+# no control method writes the legacy form, and the repo carries no such file. That half is a person step with the owner's previous build.
+
+[[step]]
+cmd = "button.addAction"
+params = { ids = ["$r/id"], event = "rollOver", action = "page", page = 0, zoom = "fitWidth" }
+[[step]]
+cmd = "button.editAction"
+params = { id = "$r/id", event = "releaseOrTap", index = 1, enabled = false }
+[[step]]
+note = "a destination with no anchor is broken from the start; it must stay broken after a reopen"
+cmd = "button.addAction"
+params = { ids = ["$r/id"], event = "blur", action = "destination" }
+[[step]]
+cmd = "button.hiddenUntilTriggered"
+params = { ids = ["$r/id"], hidden = true }
+[[step]]
+snapshot = { name = "before", query = "button.list" }
+[[step]]
+cmd = "file.saveAs"
+params = { path = "$out/inter-s16.designcraft" }
+[[step]]
+cmd = "file.close"
+params = {}
+[[step]]
+cmd = "file.open"
+params = { path = "$out/inter-s16.designcraft" }
+[[step]]
+note = "events, enabled flags, order, zoom and Hidden Until Triggered are the same"
+expect = { query = "button.list", length = 1 }
+[[step]]
+expect = { query = "button.list", path = "/0/events", same = "before" }
+[[step]]
+expect = { query = "button.list", path = "/0/hiddenUntilTriggered", same = "before" }
+[[step]]
+note = "the broken target stays broken"
+expect = { query = "button.issues", contains = { reason = "broken", event = "blur" } }
+[[step]]
+cmd = "file.exportPdf"
+params = { path = "$out/inter-s16.pdf" }
+[[step]]
+# Survivor of the "needs an older build" fold: FND-FIND-S15, FND-OUT-S10 (older-build part), FND-STRUCT-S10 and FND-PREFS-S01 point here.
+# item: live
+# steps: 1) In the previous build, save old.designcraft with a Go To Next Page button, a Go To URL button, a GREP paragraph style using ~" and one using ~s, stored output settings and a Structure panel order; note each Preferences page. 2) Open old.designcraft here: the button actions sit under On Release or Tap and render and link in the PDF as before, the GREP styles keep their pattern text (~" marks only straight quotes, ~s marks U+00A0), the Structure panel lists its elements in page, top, left order, and save and reopen changes nothing; each Preferences page has the same controls and values. Import an InDesign IDML with GREP styles using ~5, ~( and ~K: the patterns read as written. 3) Open inter-s16.designcraft (in the report folder) and a file with output settings and Structure fields from this build in the previous build (also a file with an element kind from a newer version, here): each opens without error, the button shows its first action, and the unknown settings and fields are ignored and dropped at the next save.
+person = "Files from the previous build open here unchanged, and this build's files open in the previous build without error (see the steps)."

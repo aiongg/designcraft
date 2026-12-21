@@ -1,0 +1,71 @@
+# verify: links.list rows carry `name` (the file name) and `uses`; the Links panel row count is read from links.list.
+id = "FND-LINK-S01"
+title = "Relink one placement of a shared graphic; the other placement and its asset stay; asset relink still moves both; bad selectors change nothing"
+features = ["GFX-068"]
+observed_by = ["document"]
+setup = "lk-doc"
+
+[[step]]
+cmd = "file.place"
+params = { path = "$out/art/b.png", x = 72, y = 72, width = 100 }
+save = "p1"
+
+[[step]]
+cmd = "file.place"
+params = { path = "$out/art/b.png", x = 200, y = 72, width = 100 }
+save = "p2"
+
+[[step]]
+expect = { saved = "p2", path = "/asset", equals = "$p1/asset" }
+note = "verify: placing one path twice shares the asset (else copy and paste the frame)"
+
+[[step]]
+cmd = "links.relink"
+params = { item = "$p2/id", path = "$out/art/c.png" }
+
+[[step]]
+expect = { query = "links.list", length = 2 }
+
+[[step]]
+expect = { query = "links.list", contains = { name = "b.png" } }
+
+[[step]]
+expect = { query = "links.list", contains = { name = "c.png" } }
+
+[[step]]
+cmd = "edit.undo"
+
+[[step]]
+expect = { query = "links.list", length = 1 }
+note = "one Undo restores the shared asset, no leftover asset"
+
+[[step]]
+cmd = "links.relink"
+params = { asset = "$p1/asset", item = "$p2/id", path = "$out/art/c.png" }
+expect_error = "mutually exclusive"
+
+[[step]]
+cmd = "links.relink"
+params = { path = "$out/art/c.png" }
+expect_error = "exactly one of asset, item or story"
+
+[[step]]
+expect = { query = "links.list", length = 1 }
+
+[[step]]
+expect = { query = "links.list", contains = { name = "b.png" } }
+
+[[step]]
+cmd = "links.relink"
+params = { asset = "$p1/asset", path = "$out/art/c.png" }
+
+[[step]]
+expect = { query = "links.list", length = 1 }
+
+[[step]]
+expect = { query = "links.list", contains = { name = "c.png" } }
+
+[[step]]
+expect = { query = "links.list", path = "/0/uses", length = 2 }
+note = "both placements follow the asset"
+

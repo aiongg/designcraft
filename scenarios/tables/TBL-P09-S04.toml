@@ -10,7 +10,7 @@ params = { name = "Ledger" }
 [[step]]
 request = { method = "ui.set", params = { panel = "tableStyles" } }
 [[step]]
-click_label = { role = "Button", name = "Grid" }
+click_label = { role = "TreeItem", name = "Grid" }
 count = 2
 [[step]]
 expect = { query = "table.get", params = { story = "$t/story", table = "$t/table", cells = false }, path = "/style", equals = "Grid" }
@@ -23,6 +23,6 @@ expect = { query = "style.list", path = "/defaultTable", equals = "Ledger" }
 [[step]]
 dialog_cancel = true
 [[step]]
-expect = { query = "a11y", find = { role = "Button", name = "Ledger" }, path = "/description", contains = "Default style for new tables" }
+expect = { query = "a11y", find = { role = "TreeItem", name = "Ledger" }, path = "/description", contains = "Default style for new tables" }
 [[step]]
 expect = { query = "style.list", path = "/defaultTable", equals = "Ledger" }
