@@ -283,11 +283,13 @@ fn missing_recent(item: craft_menu::Item, missing: bool, lang: &str) -> craft_me
     if missing { item.detail(crate::i18n::tr(lang, "Not found")) } else { item }
 }
 
-/// The Show All Menu Items row that ends a menu (or a canvas context menu) with rows Edit › Menus hid.
+/// The Show All Menu Items row that ends a menu (or a canvas context menu) with rows Edit › Menus hid. Choosing it leaves
+/// the menu open, showing the rows that were hidden.
 pub(super) fn show_all_item(lang: &str) -> craft_menu::Item {
     craft_menu::Item::new(CommandRef::new(SHOW_ALL_MENU_ITEMS), crate::i18n::tr(lang, "Show All Menu Items"))
         .english("Show All Menu Items")
         .role(ItemRole::ShowAllMenuItems)
+        .keep_open(true)
 }
 
 /// The state DesignCraft gives a menu row's command: greyed when it can't run or Presentation doesn't run it
