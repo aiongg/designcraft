@@ -92,6 +92,18 @@ pub(crate) fn follow_default(app: &mut DesignApp) {
     }
 }
 
+/// After command `id` with `params` gave `done`: what remembers a flattener preset by name follows a rename, and the
+/// default follows every change of the presets.
+pub(crate) fn follow_presets(app: &mut DesignApp, id: &str, params: &Value, done: &Value) {
+    if !id.starts_with("preset.") {
+        return;
+    }
+    if id == "preset.rename" {
+        follow_rename(app, params, done);
+    }
+    follow_default(app);
+}
+
 /// After `preset.rename` with `params`, whose answer is `renamed`: what the interface remembers under
 /// a flattener preset's old name follows it to the new one: Export PDF's choice, Flattener Preview's,
 /// and the choices of the dialogs open now. The default follows in the engine. A document's stored

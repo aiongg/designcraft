@@ -72,13 +72,8 @@ impl DesignApp {
         Self::ask_paste_profiles(id, &mut params, !self.in_control);
         let r = self.session.execute(id, &params).map_err(|e| e.to_string());
         self.after_engine();
-        if id.starts_with("preset.")
-            && let Ok(done) = &r
-        {
-            if id == "preset.rename" {
-                crate::flattener_choice::follow_rename(self, &params, done);
-            }
-            crate::flattener_choice::follow_default(self);
+        if let Ok(done) = &r {
+            crate::flattener_choice::follow_presets(self, id, &params, done);
         }
         if self.ask_paste_question(id, &params, &r, dropped) {
             return r;
