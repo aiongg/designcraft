@@ -704,6 +704,20 @@ fn links_rows_name_their_status_and_follow_a_placement_selected_on_the_canvas() 
     idle(&mut h, 3);
     assert_eq!(picked(&h), [LinkKey::Item(items[1])], "a canvas selection without a link leaves the rows alone");
 
+    // The selected frame gets another graphic, as Replace gives it: its row is another one.
+    h.state_mut().session.active_mut().unwrap().selection.items = vec![items[1]];
+    idle(&mut h, 3);
+    let show = |h: &mut Harness<'_, DesignApp>, asset: AssetId| {
+        let doc = Arc::make_mut(&mut h.state_mut().session.doc_mut().unwrap().doc);
+        let Content::Graphic(shown) = &mut doc.item_mut(items[1]).unwrap().content else { panic!("a graphic") };
+        shown.asset = asset;
+        idle(h, 3);
+    };
+    show(&mut h, assets[1]);
+    assert_eq!(picked(&h), [LinkKey::Asset(assets[1])]);
+    show(&mut h, assets[0]);
+    assert_eq!(picked(&h), [LinkKey::Item(items[1])]);
+
     pick(&mut h, "photo.svg");
     assert_eq!(picked(&h), [LinkKey::Asset(assets[0])]);
     key(&mut h, Key::Enter);
@@ -1153,4 +1167,24 @@ fn links_panel_report_lists_rows_groups_selection_columns_and_sort() {
     assert_eq!(open["selected"], json!([second]));
     assert_eq!(open["selected"], all["listSelections"]["links"]);
     assert_eq!((&open["columns"], &open["sort"]), (&json!(["name", "type"]), &json!({"column": "name", "descending": false})));
+}
+
+/// A column shown later is as wide as one that was there from the start, although no row has changed.
+#[test]
+fn links_a_column_shown_later_is_measured() {
+    const COLUMNS: [&str; 4] = ["name", "status", "layer", "colorSpace"];
+    let widths = |h: &Harness<'_, DesignApp>| ["Layer", "Color Space"].map(|title| header(h, title).expect(title).width());
+    let (mut app, _, _) = graphics();
+    app.run("links.panelOptions", json!({"columns": COLUMNS})).unwrap();
+    let mut from_the_start = harness(app);
+    idle(&mut from_the_start, 3);
+
+    let (app, _, _) = graphics();
+    let mut later = harness(app);
+    idle(&mut later, 3);
+    later.state_mut().run("links.panelOptions", json!({"columns": COLUMNS})).unwrap();
+    idle(&mut later, 3);
+    for (a, b) in widths(&from_the_start).into_iter().zip(widths(&later)) {
+        assert!((a - b).abs() < 1.0, "{a} from the start, {b} later");
+    }
 }
