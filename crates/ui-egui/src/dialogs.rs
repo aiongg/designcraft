@@ -5675,7 +5675,7 @@ fn confirm_footnote_options(app: &mut DesignApp, d: Dialog) -> Result<Value, Str
         "spaceBefore": pt("spaceBefore"), "spaceBetween": pt("spaceBetween"), "firstBaseline": d.s("firstBaseline"),
         "firstBaselineMin": pt("firstBaselineMin"), "spanColumns": d.b("spanColumns"),
         "rule": {"on": d.b("rule.on"), "weight": pt("rule.weight"), "color": d.s("rule.color"), "width": pt("rule.width"),
-            "offset": pt("rule.offset"), "leftIndent": pt("rule.leftIndent")},
+            "offset": pt("rule.offset"), "leftIndent": pt("rule.leftIndent"), "overprint": d.b("rule.overprint")},
     });
     // Unparsable measures keep their current values.
     if let Some(o) = p.as_object_mut() {

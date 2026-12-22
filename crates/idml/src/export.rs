@@ -18,6 +18,7 @@ mod designmap;
 mod fonts_prefs;
 mod graphics;
 mod item;
+mod overprint;
 mod spread;
 mod story;
 mod styles;
@@ -74,14 +75,21 @@ pub fn export_idml_with(doc: &Document, opts: &ExportOptions) -> Vec<u8> {
 /// [`export_idml_with`] and its warnings: an image written as a link only because the export's
 /// embedded-image limit was reached is named in one, and so are the document's hyphenation
 /// exceptions and embedded presets (not written to IDML), so the package is not silently incomplete.
+/// Swatches that overprint by default are named too: IDML gets the attribute on what uses them.
 pub fn export_idml_report(doc: &Document, opts: &ExportOptions) -> (Vec<u8>, Vec<String>) {
     export_with_limit(doc, opts, MAX_EMBEDDED_BYTES)
 }
 
 pub(crate) fn export_with_limit(doc: &Document, opts: &ExportOptions, embed_limit: usize) -> (Vec<u8>, Vec<String>) {
-    let mut ex = Ex::new(doc, opts);
+    let baked = overprint::with_defaults_on_objects(doc);
+    let mut ex = Ex::new(baked.as_ref().unwrap_or(doc), opts);
     ex.embed_limit = embed_limit;
+    ex.swatches_overprint = baked.is_some();
     let parts = ex.build();
+    let defaults = overprint::default_count(doc);
+    if defaults > 0 {
+        ex.warnings.push(format!("{defaults} swatch overprint default(s) were written on the objects that use them"));
+    }
     let exceptions = doc.hyphenation_exceptions.len();
     if exceptions > 0 {
         ex.warnings.push(format!("{exceptions} hyphenation exception(s) are not written to IDML: the words they cover can break differently"));
@@ -120,6 +128,8 @@ struct Ex<'a> {
     /// Bytes of image data written into `<Contents>` so far (see [`MAX_EMBEDDED_BYTES`]).
     embedded: usize,
     embed_limit: usize,
+    /// A swatch of the document overprints by default (see [`overprint`]).
+    swatches_overprint: bool,
     /// Images written as links because the embed limit was reached (one line per placement).
     warnings: Vec<String>,
     /// Object style name → whether its chain or `[None]` sets corners, found once per style.
@@ -148,6 +158,7 @@ impl<'a> Ex<'a> {
             index_xrefs: Vec::new(),
             embedded: 0,
             embed_limit: MAX_EMBEDDED_BYTES,
+            swatches_overprint: false,
             warnings: Vec::new(),
             style_corners: HashMap::new(),
             toc_styles: styles::toc_styles_out(d),
@@ -198,6 +209,13 @@ impl<'a> Ex<'a> {
 
     fn sw(&self, name: &str) -> String {
         self.swatch_ids.get(name).cloned().unwrap_or_else(|| "Swatch/None".into())
+    }
+
+    /// The overprint attribute of a paint in swatch `name` that has no such attribute in
+    /// DesignCraft; `None` leaves it out, when no swatch of the document overprints by default. Off
+    /// is written too, so the paint doesn't inherit the attribute of a style in another swatch.
+    fn swatch_overprint(&self, name: &str) -> Option<&'static str> {
+        self.swatches_overprint.then(|| common::bool_s(self.d.set_to_overprint(name, false)))
     }
 
     fn build(&mut self) -> Vec<(String, Vec<u8>)> {

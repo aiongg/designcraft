@@ -122,10 +122,11 @@ impl Exporter<'_> {
         self.doc.settings.intent == designcraft_doc::Intent::Print || self.opts.standard.is_pdfx()
     }
 
-    /// Whether a paint overprints: its own attribute, or 100% [Black] when Preferences ›
-    /// Appearance of Black overprints it (not in PDF/A, whose RGB output has no overprint).
+    /// Whether a paint overprints ([`Document::overprints`]). RGB output (PDF/A, sRGB) has no
+    /// overprint: only a paint set to overprint counts there, for [`Self::push_overprint`] to warn
+    /// about, and not 100% [Black], which nobody asked for.
     pub(crate) fn overprints(&self, swatch: &str, tint: f32, flag: bool) -> bool {
-        flag || (!self.rgb_only && self.doc.settings.overprint_black && swatch == designcraft_color::swatch::BLACK && tint >= 0.999)
+        if self.rgb_only { self.doc.set_to_overprint(swatch, flag) } else { self.doc.overprints(swatch, tint, flag) }
     }
 
     /// Overprint for what is painted until the matching pop: `/op` for fills, `/OP` for strokes,

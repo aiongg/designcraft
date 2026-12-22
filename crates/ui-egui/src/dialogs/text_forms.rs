@@ -658,6 +658,8 @@ fn footnote_options(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<
                         FieldGroup::new(tr("Rule Above")).id_salt("footnote_rule").show(ui, |ui, _| {
                             field(ui, &tr("Weight:"), "rule.weight", |ui| text(ui, d, &a, "rule.weight", &tr("Weight:"), true));
                             field(ui, &tr("Color:"), "rule.color", |ui| choice(ui, d, &a, "rule.color", &tr("Color:"), &swatches, true));
+                            let on = d.b("rule.on");
+                            check(ui, d, &a, "rule.overprint", &tr("Overprint Stroke"), on);
                             for (key, caption) in [("rule.width", "Width:"), ("rule.offset", "Offset:"), ("rule.leftIndent", "Left Indent:")] {
                                 field(ui, &tr(caption), key, |ui| text(ui, d, &a, key, &tr(caption), true));
                             }

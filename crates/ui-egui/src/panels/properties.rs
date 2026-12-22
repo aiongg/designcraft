@@ -37,7 +37,7 @@ pub use links::{info_panel, links_panel, preflight_panel, update_links};
 pub(crate) use object::align_to_icon;
 use object::{align_row, appearance_section, guide_section, object_style_section, quick_actions_object, transform_section, wrap_section};
 #[cfg(test)]
-pub(crate) use object_panels::WRAP_MODES;
+pub(crate) use object_panels::{OVERPRINT_GUIDANCE, WRAP_MODES};
 pub use object_panels::{align_panel, attributes_panel, effects_panel, pathfinder_panel, stroke_panel, wrap_panel};
 use object_panels::{anchor_point_sections, pathfinder_row};
 pub(crate) use text::LANGUAGES;

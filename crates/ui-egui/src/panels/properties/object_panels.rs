@@ -84,6 +84,15 @@ fn attribute_rows(it: &designcraft_doc::Item) -> [(&'static str, &'static str, b
     ]
 }
 
+/// What About overprint says, one paragraph each.
+pub(crate) const OVERPRINT_GUIDANCE: [&str; 5] = [
+    "The object's ink prints over the colors underneath instead of removing them.",
+    "Overprint by hand to mix colors, to close the gap between spot colors that share no ink, or to simulate a trap.",
+    "Use a rich black for large black areas. 100% black set to overprint can let the inks underneath show through.",
+    "For a trap on a process stroke, use a CMYK stroke with the higher value of each ink, aligned outside the path. For spot colors, put the lighter color on the stroke and overprint it.",
+    "Ask your print provider first: overprint affects automatic trapping.",
+];
+
 /// The key the Text Wrap offsets' link keeps its state under.
 fn wrap_link_id() -> egui::Id {
     egui::Id::unique("wrap_offsets_linked")
@@ -307,7 +316,7 @@ fn attribute_checkbox(app: &DesignApp, ui: &mut egui::Ui, id: egui::Id, value: &
     false
 }
 
-/// Window › Output › Attributes: overprint fill, stroke and gap; nonprinting.
+/// Window › Output › Attributes: overprint fill, stroke and gap; nonprinting; About overprint.
 pub fn attributes_panel(app: &mut DesignApp, ui: &mut egui::Ui) {
     #[cfg(test)]
     attributes_workflow_tests::observe_geometry(app, ui, "before direction scope", "", None);
@@ -317,11 +326,56 @@ pub fn attributes_panel(app: &mut DesignApp, ui: &mut egui::Ui) {
 }
 
 fn attributes_contents(app: &mut DesignApp, ui: &mut egui::Ui) {
-    let Some(it) = app.session.active().and_then(|d| d.selection.items.first().and_then(|id| d.doc.item(*id)).cloned()) else {
-        crate::framework_transform::caption(ui, None, crate::i18n::tr(&app.ui.language, "Select an object."));
-        return;
-    };
-    let rows = attribute_rows(&it);
+    let selected = app.session.active().and_then(|d| d.selection.items.first().and_then(|id| d.doc.item(*id)).cloned());
+    match selected {
+        Some(it) => attribute_checks(app, ui, &it),
+        None => crate::framework_transform::caption(ui, None, crate::i18n::tr(&app.ui.language, "Select an object.")),
+    }
+    about_overprint(ui, &app.ui.language);
+}
+
+/// The info button under the check boxes and the popover it opens, which explains when to overprint. The popover holds
+/// nothing to focus, so the focus stays on the button: Enter and Space open and close it there, Escape and the focus
+/// moving on close it, and a screen reader hears the text from a live region.
+fn about_overprint(ui: &mut egui::Ui, language: &str) {
+    use craft_ui_widgets::buttons::IconButton;
+    use craft_ui_widgets::contract::{Bind, LeastWidth, Politeness, PopupKind, Props as _, Show as _, ShowContainer as _, Trigger, announce};
+    use craft_ui_widgets::display::Text;
+    use craft_ui_widgets::popover::Popover;
+    use craft_ui_widgets::primitives::IconSpec;
+    use craft_ui_widgets::runtime::focus::Initial;
+
+    let id = ui.scope_id().with("about-overprint");
+    let label = crate::i18n::tr(language, "About overprint");
+    let opener = IconButton::new(IconSpec::svg(crate::icons::id("info")))
+        .id(id)
+        .label(label.to_owned())
+        .tooltip(label.to_owned())
+        .popup(PopupKind::Dialog)
+        .show(ui);
+    let guidance = OVERPRINT_GUIDANCE.map(|text| crate::i18n::tr(language, text));
+    let popover = Popover::new(label.to_owned(), Bind::kept())
+        .id(id.with("popover"))
+        .max_width(LeastWidth::Popover)
+        .initial_focus(Initial::KeepAnchor)
+        .overlay(|mut overlay| {
+            overlay.focus = overlay.focus.trap(false).restore(false);
+            overlay.opened_by(&opener.response, Trigger::Click)
+        })
+        .show(ui, |ui, _| {
+            for text in guidance {
+                Text::new(text.to_owned()).show(ui);
+            }
+        });
+    let shown = popover.inner.is_some() && popover.output.closed.is_none();
+    let was_shown = ui.data_mut(|d| std::mem::replace(d.get_temp_mut_or(id.with("shown"), false), shown));
+    if shown && !was_shown {
+        announce(ui.ctx(), guidance.join(" "), Politeness::Polite);
+    }
+}
+
+fn attribute_checks(app: &mut DesignApp, ui: &mut egui::Ui, it: &designcraft_doc::Item) {
+    let rows = attribute_rows(it);
     let target =
         app.session.active().map(|st| format!("{:?}", (st.uid, st.identity_epoch, &st.selection.items, &st.selection.text, &st.selection.cells)));
     let id = ui.scope_id().with(("attributes", target));
@@ -1609,6 +1663,35 @@ mod attributes_workflow_tests {
             idle(&mut h, 3);
             assert_eq!(h.state().app.session.journal.len(), start + 1);
         }
+    }
+
+    /// After the last check box Tab reaches About overprint, which opens its guidance with either key; Escape closes it
+    /// with the focus on the button. Reading it changes nothing.
+    #[test]
+    fn installed_attributes_about_overprint_opens_by_keyboard_and_escape_returns_to_its_button() {
+        let (app, _) = fixture();
+        let mut h = harness(app);
+        let before = mark(&h);
+        let start = h.state().app.session.journal.len();
+        let focused_and_expanded = |h: &Harness<'_, Rig>| {
+            let button = h.get_by(|n| n.role() == egui::accesskit::Role::Button && n.label().as_deref() == Some("About overprint"));
+            let access = button.accesskit_node();
+            (access.is_focused(), access.data().is_expanded())
+        };
+        tab_to(&mut h, "overprintGap");
+        key(&mut h, Key::Tab);
+        idle(&mut h, 2);
+        for opens in [Key::Enter, Key::Space] {
+            assert_eq!(focused_and_expanded(&h), (true, Some(false)));
+            key(&mut h, opens);
+            idle(&mut h, 2);
+            assert_eq!(focused_and_expanded(&h).1, Some(true), "{opens:?} opens it");
+            key(&mut h, Key::Escape);
+            idle(&mut h, 2);
+        }
+        assert_eq!(focused_and_expanded(&h), (true, Some(false)));
+        unchanged(&h, &before);
+        assert_eq!(h.state().app.session.journal.len(), start);
     }
 
     #[test]

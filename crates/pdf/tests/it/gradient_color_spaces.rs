@@ -22,6 +22,7 @@ fn document(colors: &[Color], kind: GradientKind, midpoint: f32, opacity: f32) -
         locked: false,
         named: true,
         hidden: false,
+        overprint: false,
     });
     // Two uses of the same swatch must not duplicate the warning.
     for x in [10.0, 65.0] {

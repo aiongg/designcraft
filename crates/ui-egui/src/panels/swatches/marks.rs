@@ -17,6 +17,8 @@ pub(super) struct RowMarks {
     pub(super) not_editable: bool,
     pub(super) kind: Option<ColorType>,
     pub(super) mode: Option<RowMode>,
+    /// Paint in the swatch overprints because of the swatch.
+    pub(super) overprints: bool,
 }
 
 /// The colour-mode column: the ink model, or the special swatches' own glyphs.
@@ -30,8 +32,10 @@ pub(super) enum RowMode {
     Registration,
 }
 
-pub(super) fn row_marks(sw: &designcraft_color::swatch::Swatch) -> RowMarks {
+/// The marks of `sw`, one of the document's `swatches` (a tint or gradient overprints as the spot colours it uses do).
+pub(super) fn row_marks(swatches: &[designcraft_color::swatch::Swatch], sw: &designcraft_color::swatch::Swatch) -> RowMarks {
     use designcraft_color::Color;
+    let overprints = designcraft_color::swatch::overprints_by_default(swatches, &sw.name);
     // Paper's colour can be edited, whatever the swatch is called (as the options dialog allows).
     let not_editable = sw.locked && !matches!(sw.value, SwatchValue::Paper { .. });
     match &sw.value {
@@ -42,16 +46,16 @@ pub(super) fn row_marks(sw: &designcraft_color::swatch::Swatch) -> RowMarks {
                 Color::Gray { .. } => RowMode::Gray,
                 Color::Lab { .. } => RowMode::Lab,
             };
-            RowMarks { not_editable, kind: Some(*color_type), mode: Some(mode) }
+            RowMarks { not_editable, kind: Some(*color_type), mode: Some(mode), overprints }
         }
-        SwatchValue::None => RowMarks { not_editable, kind: None, mode: Some(RowMode::None) },
-        SwatchValue::Registration => RowMarks { not_editable, kind: None, mode: Some(RowMode::Registration) },
-        _ => RowMarks { not_editable, kind: None, mode: None },
+        SwatchValue::None => RowMarks { not_editable, kind: None, mode: Some(RowMode::None), overprints },
+        SwatchValue::Registration => RowMarks { not_editable, kind: None, mode: Some(RowMode::Registration), overprints },
+        _ => RowMarks { not_editable, kind: None, mode: None, overprints },
     }
 }
 
 /// A row's accessible name: the swatch's name, then what its marks show (colour type, colour
-/// mode, that it can't be edited). [None] and [Registration] say their mode by name.
+/// mode, that it can't be edited, that it overprints). [None] and [Registration] say their mode by name.
 #[cfg(test)]
 pub(super) fn row_label(lang: &str, name: &str, marks: RowMarks) -> String {
     let tr = |s: &str| crate::i18n::tr(lang, s).to_string();
@@ -70,6 +74,9 @@ pub(super) fn row_label(lang: &str, name: &str, marks: RowMarks) -> String {
     }
     if marks.not_editable {
         parts.push(tr("Cannot be edited"));
+    }
+    if marks.overprints {
+        parts.push(tr("Overprints"));
     }
     parts.join(", ")
 }
@@ -111,6 +118,16 @@ fn paint_color_type(p: &egui::Painter, r: egui::Rect, kind: ColorType, ink: egui
             }
         }
     }
+}
+
+/// An ink over another: two squares that overlap, the overlap in both inks and so the darkest part.
+fn paint_overprints(p: &egui::Painter, r: egui::Rect, ink: egui::Color32) {
+    let sq = egui::Rect::from_center_size(r.center(), vec2(11.0, 11.0));
+    let side = vec2(7.0, 7.0);
+    let (under, over) = (egui::Rect::from_min_size(sq.min, side), egui::Rect::from_min_size(sq.max - side, side));
+    p.rect_filled(under, 0.0, ink.gamma_multiply(0.35));
+    p.rect_filled(under.intersect(over), 0.0, ink);
+    p.rect_stroke(over, 0.0, egui::Stroke::new(1.0, ink), egui::StrokeKind::Inside);
 }
 
 /// The colour mode: CMYK's four inks meeting in the middle, RGB's three primaries, a grey ramp, Lab's
@@ -225,6 +242,7 @@ enum Mark {
     Lab,
     NoColor,
     Registration,
+    Overprints,
     Blank,
 }
 
@@ -240,6 +258,7 @@ impl Glyph for Mark {
             Mark::Lab => paint_mode(painter, rect, RowMode::Lab, color),
             Mark::NoColor => paint_mode(painter, rect, RowMode::None, color),
             Mark::Registration => paint_mode(painter, rect, RowMode::Registration, color),
+            Mark::Overprints => paint_overprints(painter, rect, color),
             Mark::Blank => {}
         }
     }
@@ -263,12 +282,15 @@ static NO_COLOR: Mark = Mark::NoColor;
 
 static REGISTRATION: Mark = Mark::Registration;
 
+static OVERPRINTS: Mark = Mark::Overprints;
+
 static BLANK: Mark = Mark::Blank;
 
-/// The marks at the end of a swatch row, outermost first: the colour mode, the colour type and whether it can be
-/// edited. A row with any mark keeps every column, so the marks stand in line from row to row.
+/// The marks at the end of a swatch row, outermost first: the colour mode, the colour type, whether it can be edited
+/// and whether it overprints. A row with any mark keeps the first three columns, so the marks stand in line from row to
+/// row; the overprint mark is the innermost and takes room only in the rows that have it.
 pub(super) fn with_marks<'r>(mut row: ListRow<'r>, lang: &str, marks: RowMarks) -> ListRow<'r> {
-    if marks.mode.is_none() && marks.kind.is_none() && !marks.not_editable {
+    if marks.mode.is_none() && marks.kind.is_none() && !marks.not_editable && !marks.overprints {
         return row;
     }
     let blank = || Icon::new(IconSpec::glyph(&BLANK));
@@ -286,11 +308,12 @@ pub(super) fn with_marks<'r>(mut row: ListRow<'r>, lang: &str, marks: RowMarks) 
         Some(ColorType::Spot) => row.trailing_icon(IconSpec::glyph(&SPOT), tr(lang, "Spot").to_owned()),
         None => row.trailing_space(blank()),
     };
-    if marks.not_editable {
+    row = if marks.not_editable {
         row.trailing_icon(IconSpec::glyph(&NOT_EDITABLE), tr(lang, "Cannot be edited").to_owned())
     } else {
         row.trailing_space(blank())
-    }
+    };
+    if marks.overprints { row.trailing_icon(IconSpec::glyph(&OVERPRINTS), tr(lang, "Overprints").to_owned()) } else { row }
 }
 
 /// The colour-mode mark of `mode`, for a list of modes; HSB is entered as RGB and has none of its own.

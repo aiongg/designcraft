@@ -331,10 +331,10 @@ pub(crate) fn with_spot_equivalents(doc: &Document) -> Option<Document> {
     Some(out)
 }
 
-/// Overprint Preview: does this paint overprint (its own flag, or 100% [Black], which
-/// overprints by default)? It's then multiplied over what's beneath.
+/// Overprint Preview: does this paint overprint ([`Document::overprints`])? It's then multiplied
+/// over what's beneath.
 pub(crate) fn overprints(f: &Frame, swatch: &str, tint: f32, flag: bool) -> bool {
-    f.opts.overprint_preview && (flag || (f.doc.settings.overprint_black && swatch == designcraft_color::swatch::BLACK && tint >= 0.999))
+    f.opts.overprint_preview && f.doc.overprints(swatch, tint, flag)
 }
 
 /// Does any item on the spread, or on the parent pages it shows, use a blend mode other than

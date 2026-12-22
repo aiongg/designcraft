@@ -3,16 +3,18 @@
 //! alone instead, so the object is gone from the printed page while the screen, without
 //! Overprint Preview, still shows it.
 //!
-//! What can overprint: a page item's fill, stroke and stroke gap (Attributes panel), and ruby and
-//! kenten set to overprint. Text itself has no overprint attribute, so white text knocks out and
-//! prints; the frame's Overprint Fill covers the frame's own fill only.
+//! What is looked at: a page item's fill, stroke and stroke gap (Attributes panel), paragraph rules,
+//! shading and borders, the footnote rule, the fills and strokes of table cells and tables, and
+//! ruby and kenten; set to overprint by their own
+//! attribute or by their swatch. Text itself has no overprint attribute, so white text knocks out
+//! and prints; the frame's Overprint Fill covers the frame's own fill only.
 
 use std::collections::{BTreeMap, HashSet};
 use std::ops::Range;
 use std::sync::Arc;
 
 use designcraft_color::{Color, ColorType, SwatchValue, swatch};
-use designcraft_compose::Cache;
+use designcraft_compose::{Cache, Deco, DecoRole, FrameText};
 use designcraft_doc::cjk_settings::AdornmentOverprint;
 use designcraft_doc::{AnchoredObject, CharProps, Content, Document, Item, ItemId, SpreadRef, Story, StrokeType};
 use designcraft_geom::Affine;
@@ -126,7 +128,7 @@ pub(super) fn printed(cache: &Cache, d: &Document) -> (Vec<Issue>, BTreeMap<Item
                 On::Spread(si, parent) => (page_of(d, SpreadRef::Doc(si), it, parent), On::Spread(si, parent * it.xf)),
                 On::Page(page) => (page, on),
             };
-            issues.extend(item_issue(d, it, page));
+            let mut in_text = Vec::new();
             let children: Vec<_> = drawn_children(it).map(|c| (Node::Item(c.clone()), inside, composed)).collect();
             if let Content::Text(tf) = &it.content {
                 frames.entry(it.id).or_insert(page);
@@ -134,11 +136,16 @@ pub(super) fn printed(cache: &Cache, d: &Document) -> (Vec<Issue>, BTreeMap<Item
                 // The frame's anchored objects, and those in its footnotes and table cells.
                 let mut pending: Vec<_> = cs.frame(it.id).into_iter().collect();
                 while let Some(frame) = pending.pop() {
+                    // Type on a path is drawn as glyphs only.
+                    if tf.options.path.is_none() {
+                        in_text.extend(decorations(d, frame));
+                    }
                     stack.extend(frame.objects.iter().map(|o| (Node::Anchored(o.object.clone()), On::Page(page), composed)));
                     pending.extend(frame.notes.iter().filter_map(|n| n.text.frames.first()));
                     pending.extend(frame.tables.iter().flat_map(|t| &t.cells).filter_map(|c| c.text.frames.first()));
                 }
             }
+            issues.extend(item_issue(d, it, page, &in_text));
             stack.extend(children.into_iter().rev());
         }
     }
@@ -164,22 +171,60 @@ pub(super) fn frames_showing(story: &Story, shown: &[(ItemId, Range<usize>)], ru
     shown.iter().filter(|(_, r)| r.start < run.end && r.end > run.start).map(|(id, _)| Some(*id)).collect()
 }
 
-/// A page item's fill, stroke or stroke gap that is white and set to overprint.
-fn item_issue(d: &Document, it: &Item, page: Option<usize>) -> Option<Issue> {
+/// What is drawn with a frame's text, as composed, that is white and set to overprint: paragraph
+/// rules, shading and borders, the footnote rule, and the fills and strokes of table cells and tables.
+fn decorations(d: &Document, frame: &FrameText) -> Vec<&'static str> {
+    let white = |swatch: &str, tint: f32, own: bool| d.set_to_overprint(swatch, own) && prints_no_ink(d, swatch, tint);
+    let deco = |c: &Deco| match (c.role, &c.paras) {
+        _ if c.nonprinting || !white(&c.color, c.tint, c.overprint) => None,
+        (DecoRole::RuleAbove | DecoRole::RuleBelow, _) => Some("paragraph rule"),
+        (DecoRole::Box, Some(_)) => Some("paragraph shading or border"),
+        // The frame's own: the footnote rule, and column rules, which have no overprint attribute.
+        (DecoRole::Box, None) => c.overprint.then_some("footnote rule"),
+    };
+    let mut parts: Vec<_> = frame.decos.iter().filter_map(deco).collect();
+    for t in &frame.tables {
+        if t.cells.iter().any(|c| c.fill.as_ref().is_some_and(|(swatch, tint)| white(swatch, *tint, c.fill_overprint))) {
+            parts.push("cell fill");
+        }
+        for s in t.strokes.iter().chain(t.cells.iter().flat_map(|c| &c.diagonals)).map(|s| &s.stroke).filter(|s| s.weight > 0.0) {
+            if white(&s.color, s.tint, s.overprint) {
+                parts.push("cell or table stroke");
+            }
+            if !matches!(d.stroke_kind(&s.kind), StrokeType::Solid) && white(&s.gap_color, s.gap_tint, s.gap_overprint) {
+                parts.push("cell or table stroke gap");
+            }
+        }
+    }
+    parts
+}
+
+/// A page item's fill, stroke or stroke gap that is white and set to overprint, with what its text
+/// has of the kind (`in_text`, each named once).
+fn item_issue(d: &Document, it: &Item, page: Option<usize>, in_text: &[&'static str]) -> Option<Issue> {
     if it.nonprinting {
         return None;
     }
     let mut parts = Vec::new();
-    if it.fill.overprint && !it.fill.is_none() && prints_no_ink(d, &it.fill.swatch, it.fill.tint) {
+    if d.set_to_overprint(&it.fill.swatch, it.fill.overprint) && !it.fill.is_none() && prints_no_ink(d, &it.fill.swatch, it.fill.tint) {
         parts.push("fill");
     }
     let st = &it.stroke;
-    if st.overprint && !st.is_none() && prints_no_ink(d, &st.swatch, st.tint) {
+    if d.set_to_overprint(&st.swatch, st.overprint) && !st.is_none() && prints_no_ink(d, &st.swatch, st.tint) {
         parts.push("stroke");
     }
     // The gap colour shows between dashes, dots and stripes only.
-    if st.gap_overprint && !st.is_none() && !matches!(d.stroke_kind(&st.kind), StrokeType::Solid) && prints_no_ink(d, &st.gap_swatch, st.gap_tint) {
+    if d.set_to_overprint(&st.gap_swatch, st.gap_overprint)
+        && !st.is_none()
+        && !matches!(d.stroke_kind(&st.kind), StrokeType::Solid)
+        && prints_no_ink(d, &st.gap_swatch, st.gap_tint)
+    {
         parts.push("stroke gap");
+    }
+    for part in in_text {
+        if !parts.contains(part) {
+            parts.push(*part);
+        }
     }
     issue(&parts, Some(it.id.0), page)
 }
@@ -189,7 +234,7 @@ fn item_issue(d: &Document, it: &Item, page: Option<usize>) -> Option<Issue> {
 pub(super) fn adornments(d: &Document, p: &CharProps) -> Vec<&'static str> {
     let tint = |t: Option<f32>| t.filter(|t| t.is_finite()).map(|t| t.clamp(0.0, 1.0));
     let white = |on: AdornmentOverprint, name: &str, tint: f32, weight: Option<f64>| {
-        on == AdornmentOverprint::On && name != swatch::NONE && weight.is_none_or(|w| w.is_finite() && w > 0.0) && prints_no_ink(d, name, tint)
+        d.set_to_overprint(name, on == AdornmentOverprint::On) && name != swatch::NONE && weight.is_none_or(|w| w.is_finite() && w > 0.0) && prints_no_ink(d, name, tint)
     };
     let mut out = Vec::new();
     if p.kenten {

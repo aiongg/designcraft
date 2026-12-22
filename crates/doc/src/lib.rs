@@ -2084,6 +2084,20 @@ impl Document {
         designcraft_color::swatch::resolve(&self.swatches, swatch, tint)
     }
 
+    /// Whether a paint is set to overprint: by its own attribute (`own`), or because its swatch
+    /// overprints by default. An object can't knock out such a swatch. Both hold whichever plate the
+    /// Ink Manager prints the swatch on, an alias's or, converted, the process ones.
+    pub fn set_to_overprint(&self, swatch: &str, own: bool) -> bool {
+        own || designcraft_color::swatch::overprints_by_default(&self.swatches, swatch)
+    }
+
+    /// Whether a paint overprints, on screen and in output alike: it is set to
+    /// ([`Self::set_to_overprint`]), or it is 100% [Black] and Preferences › Appearance of Black
+    /// overprints that.
+    pub fn overprints(&self, swatch: &str, tint: f32, own: bool) -> bool {
+        self.set_to_overprint(swatch, own) || (self.settings.overprint_black && swatch == designcraft_color::swatch::BLACK && tint >= 0.999)
+    }
+
     /// Drop from each story's thread the frames that aren't a text frame of that story: a frame
     /// deleted while its story kept its id, or one another story owns. A file holding such a
     /// thread opens again (#2364). The story keeps its text; with no frame left it is unplaced,

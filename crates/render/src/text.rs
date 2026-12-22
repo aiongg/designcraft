@@ -500,10 +500,7 @@ impl Renderer {
             // can overlap a later run's rule. A per-run paint pass would still cover ink.
             for &i in &shown {
                 for (sw, tint, r) in &fg.lines[i].underlines {
-                    if let Some(c) = doc.resolve_color(sw, *tint) {
-                        ctx.set_paint(color_of(&c, 1.0));
-                        ctx.fill_rect(r);
-                    }
+                    paint_text_rule(ctx, f, sw, *tint, r);
                 }
             }
             for &i in &shown {
@@ -518,10 +515,7 @@ impl Renderer {
             }
             for &i in &shown {
                 for (sw, tint, r) in &fg.lines[i].strikes {
-                    if let Some(c) = doc.resolve_color(sw, *tint) {
-                        ctx.set_paint(color_of(&c, 1.0));
-                        ctx.fill_rect(r);
-                    }
+                    paint_text_rule(ctx, f, sw, *tint, r);
                 }
             }
         }
@@ -772,6 +766,16 @@ fn overprinting(ctx: &mut RenderContext, overprint: bool, paint: impl FnOnce(&mu
     }
 }
 
+/// An underline or strikethrough: it has no overprint attribute, so its swatch alone decides.
+fn paint_text_rule(ctx: &mut RenderContext, f: &Frame, swatch: &str, tint: f32, r: &kurbo::Rect) {
+    if let Some(c) = f.doc.resolve_color(swatch, tint) {
+        overprinting(ctx, overprints(f, swatch, tint, false), |ctx| {
+            ctx.set_paint(color_of(&c, 1.0));
+            ctx.fill_rect(r);
+        });
+    }
+}
+
 /// Paint glyph outlines: the fill, then the stroke over it, each multiplied when it overprints
 /// (`(colour, overprint)`). With stroke behind fill a double-width stroke goes first and the fill
 /// covers its inner half; with no fill to cover it, the glyph shapes are cut out of the stroke
@@ -858,8 +862,9 @@ impl Renderer {
         }
         for (si, bp) in designcraft_compose::path_glyphs(cs, ft, path, pt) {
             let st = &cs.styles[si as usize];
-            let fill = TextPaint::of(doc, &st.fill, st.fill_tint).map(|c| (c, false));
-            paint_glyphs(ctx, doc, area, &bp, fill, stroke_of(doc, st).map(|c| (c, false)), st.stroke_weight, st.stroke_behind_fill);
+            let fill = TextPaint::of(doc, &st.fill, st.fill_tint).map(|c| (c, overprints(f, &st.fill, st.fill_tint, st.overprint_fill)));
+            let stroke = stroke_of(doc, st).map(|c| (c, overprints(f, &st.stroke, st.stroke_tint, st.overprint_stroke)));
+            paint_glyphs(ctx, doc, area, &bp, fill, stroke, st.stroke_weight, st.stroke_behind_fill);
             self.stats.glyphs += 1;
         }
     }

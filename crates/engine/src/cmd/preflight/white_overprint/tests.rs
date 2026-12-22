@@ -88,6 +88,7 @@ fn a_spot_ink_with_a_white_alternate_prints() {
             locked: false,
             named: true,
             hidden: false,
+            overprint: false,
         });
     }
     swatches.push(Swatch {
@@ -96,6 +97,7 @@ fn a_spot_ink_with_a_white_alternate_prints() {
         locked: false,
         named: true,
         hidden: false,
+        overprint: false,
     });
     let a = rect(&mut s, [72.0, 72.0, 200.0, 200.0]);
     s.execute("object.fill", &json!({"ids": [a], "swatch": "Opaque White"})).unwrap();
@@ -253,4 +255,82 @@ fn a_frame_with_states_is_looked_at_as_pdf_export_draws_it() {
     s.execute("flex.convert", &json!({"ids": [ms]})).unwrap();
     assert!(!s.doc().unwrap().doc.item(designcraft_doc::ItemId(ms)).unwrap().states.is_empty(), "the frame keeps its states");
     assert_eq!(white_overprints(&mut s), [(PAPER_FILL.to_string(), Some(a))]);
+}
+
+/// Paragraph rules, shading and borders and the footnote rule in [Paper] vanish too when they are
+/// set to overprint, and are reported once for their frame.
+#[test]
+fn white_decorations_of_text_set_to_overprint_are_reported() {
+    let rule = |on: bool| json!({"on": on, "weight": 4, "offset": 4, "color": "[Paper]", "tint": 1, "overprint": true});
+    let gap = json!({"on": true, "weight": 4, "color": "[Black]", "type": {"kind": "dotted"}, "gapColor": "[Paper]", "gapOverprint": true});
+    let cases = [
+        ("a rule", json!({"ruleBelow": rule(true)}), Some("paragraph rule")),
+        ("a rule that is off", json!({"ruleBelow": rule(false)}), None),
+        ("a rule's gap, with a rule", json!({"ruleBelow": gap, "ruleAbove": rule(true)}), Some("paragraph rule")),
+        ("shading", json!({"shadingOn": true, "shadingColor": "[Paper]", "shadingOverprint": true}), Some("paragraph shading or border")),
+        ("shading that knocks out", json!({"shadingOn": true, "shadingColor": "[Paper]"}), None),
+        ("a border", json!({"borderOn": true, "borderColor": "[Paper]", "borderOverprint": true}), Some("paragraph shading or border")),
+    ];
+    let framed = || {
+        let mut s = Session::new();
+        s.execute("file.new", &json!({})).unwrap();
+        let r = s.execute("frame.create", &json!({"rect": [72, 72, 300, 200], "content": "text", "text": "Ruled"})).unwrap();
+        s.execute("text.select", &json!({"story": r["story"], "anchor": 0, "focus": 5})).unwrap();
+        (s, r["id"].as_u64())
+    };
+    let message = |part: &str| format!("White or [Paper] {part} set to overprint will not print");
+    for (what, attrs, part) in cases {
+        let (mut s, id) = framed();
+        s.execute("type.para", &json!({"attrs": attrs})).unwrap();
+        let expected: Vec<_> = part.map(|p| (message(p), id)).into_iter().collect();
+        assert_eq!(white_overprints(&mut s), expected, "{what}");
+    }
+    let (mut s, id) = framed();
+    s.execute("footnote.options", &json!({"rule": {"color": "[Paper]", "overprint": true}})).unwrap();
+    assert!(white_overprints(&mut s).is_empty(), "no footnote, no rule");
+    s.execute("footnote.insert", &json!({"text": "Note"})).unwrap();
+    assert_eq!(white_overprints(&mut s), [(message("footnote rule"), id)]);
+}
+
+/// A 0% tint of a spot that overprints by default lays down no ink and doesn't knock out either.
+#[test]
+fn a_zero_tint_of_a_spot_that_overprints_by_default_is_reported() {
+    let mut s = Session::new();
+    s.execute("file.new", &json!({})).unwrap();
+    s.execute("swatch.create", &json!({"name": "Varnish", "spot": true, "color": {"c": 0, "m": 0, "y": 20, "k": 0}})).unwrap();
+    let id = rect(&mut s, [72.0, 72.0, 200.0, 200.0]);
+    s.execute("object.fill", &json!({"ids": [id], "swatch": "Varnish", "tint": 0.0})).unwrap();
+    assert!(white_overprints(&mut s).is_empty(), "it knocks out");
+    s.execute("swatch.options", &json!({"name": "Varnish", "overprint": true})).unwrap();
+    assert_eq!(white_overprints(&mut s), [(PAPER_FILL.to_string(), Some(id))]);
+}
+
+/// White cell fills, cell and table strokes and their gaps are reported for the frame with the table.
+#[test]
+fn white_table_paints_set_to_overprint_are_reported() {
+    let stroke = |more: serde_json::Value| {
+        let mut stroke = json!({"weight": 2, "color": "[Black]", "edges": ["all"]});
+        stroke.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        json!({ "stroke": stroke })
+    };
+    let cases = [
+        ("a fill", json!({"fill": "[Paper]", "fillOverprint": true}), Some("cell fill")),
+        ("a fill that knocks out", json!({"fill": "[Paper]"}), None),
+        ("a stroke", stroke(json!({"color": "[Paper]", "overprint": true})), Some("cell or table stroke")),
+        ("a stroke without weight", stroke(json!({"weight": 0, "color": "[Paper]", "overprint": true})), None),
+        ("a gap", stroke(json!({"type": "dashed", "gapColor": "[Paper]", "gapOverprint": true})), Some("cell or table stroke gap")),
+        ("the gap of a solid stroke", stroke(json!({"gapColor": "[Paper]", "gapOverprint": true})), None),
+    ];
+    for (what, params, part) in cases {
+        let mut s = Session::new();
+        s.execute("file.new", &json!({})).unwrap();
+        let r = s.execute("frame.create", &json!({"rect": [72, 72, 300, 300], "content": "text", "text": "x"})).unwrap();
+        s.execute("text.select", &json!({"story": r["story"], "anchor": 1, "focus": 1})).unwrap();
+        s.execute("table.insert", &json!({"rows": 2, "cols": 2})).unwrap();
+        s.execute("table.select", &json!({"what": "table"})).unwrap();
+        s.execute("table.setCell", &params).unwrap();
+        let expected: Vec<_> =
+            part.map(|p| (format!("White or [Paper] {p} set to overprint will not print"), r["id"].as_u64())).into_iter().collect();
+        assert_eq!(white_overprints(&mut s), expected, "{what}");
+    }
 }

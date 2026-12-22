@@ -252,7 +252,8 @@ impl<'r> Importer<'r> {
             let fill = category_on(&levels, "EnableFill", |l| l.get("FillColor").is_some()).then(|| {
                 let on = category_levels(&levels, "EnableFill");
                 let sw = on.iter().find_map(|l| l.get("FillColor")).map(|r| self.swatch_ref(r)).unwrap_or_else(|| swatch::NONE.into());
-                Fill { swatch: sw, tint: tint(on.iter().find_map(|l| l.num("FillTint"))).unwrap_or(1.0), ..Fill::none() }
+                let overprint = on.iter().find_map(|l| l.get("OverprintFill")) == Some("true");
+                Fill { swatch: sw, tint: tint(on.iter().find_map(|l| l.num("FillTint"))).unwrap_or(1.0), overprint, ..Fill::none() }
             });
             let stroke = category_on(&levels, "EnableStroke", |l| l.get("StrokeColor").is_some())
                 .then(|| self.stroke_in(&category_levels(&levels, "EnableStroke")));

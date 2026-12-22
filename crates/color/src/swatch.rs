@@ -57,6 +57,10 @@ pub struct Swatch {
     /// listed in the Swatches panel until Add to Swatches.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub hidden: bool,
+    /// Every paint in this spot colour overprints what is beneath it. Read through
+    /// [`overprints_by_default`]: it means nothing on a swatch that isn't a spot colour.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub overprint: bool,
 }
 
 /// How a gradient swatch runs, for its icon and accessible name.
@@ -195,6 +199,8 @@ impl Swatch {
 
     /// Whether two swatches are defined alike, whatever their names. A gradient stop that takes
     /// its colour from a swatch is compared by that swatch, not by the colour it last had.
+    /// [`Swatch::overprint`] isn't compared: a spot ink that comes from another document prints on
+    /// the plate of the one here, with this document's setting, rather than on a second plate.
     pub fn same_definition(&self, other: &Swatch) -> bool {
         let (SwatchValue::Gradient { gradient: a }, SwatchValue::Gradient { gradient: b }) = (&self.value, &other.value) else {
             return self.value == other.value;
@@ -217,6 +223,7 @@ impl Swatch {
             locked: false,
             named: true,
             hidden: false,
+            overprint: false,
         }
     }
     pub fn cmyk(c: f32, m: f32, y: f32, k: f32) -> Self {
@@ -227,7 +234,12 @@ impl Swatch {
             locked: false,
             named: false,
             hidden: false,
+            overprint: false,
         }
+    }
+    /// A spot colour, which prints on a plate of its own.
+    pub fn is_spot(&self) -> bool {
+        matches!(self.value, SwatchValue::Color { color_type: ColorType::Spot, .. })
     }
     pub fn is_special(&self) -> bool {
         matches!(self.value, SwatchValue::None | SwatchValue::Paper { .. } | SwatchValue::Registration) || self.name == BLACK
@@ -278,6 +290,20 @@ fn resolve_depth(swatches: &[Swatch], name: &str, tint: f32, depth: u8) -> Optio
     Some(apply_tint(base, tint))
 }
 
+/// Whether paint in swatch `name` overprints because of the swatch: a spot colour set to overprint,
+/// a tint of one, or a gradient that prints no other ink (each stop is one of these or `[Paper]`).
+pub fn overprints_by_default(swatches: &[Swatch], name: &str) -> bool {
+    let find = |n: &str| swatches.iter().find(|s| s.name == n);
+    let color = |n: &str| find(n).and_then(|s| s.color_source(swatches)).is_some_and(|s| s.overprint && s.is_spot());
+    match find(name).map(|s| &s.value) {
+        Some(SwatchValue::Gradient { gradient }) => {
+            let mut stops = gradient.stops.iter().map(|s| s.swatch.as_deref()).filter(|s| *s != Some(PAPER)).peekable();
+            stops.peek().is_some() && stops.all(|s| s.is_some_and(color))
+        }
+        _ => color(name),
+    }
+}
+
 pub fn resolve_gradient<'a>(swatches: &'a [Swatch], name: &str) -> Option<&'a Gradient> {
     match &swatches.iter().find(|s| s.name == name)?.value {
         SwatchValue::Gradient { gradient } => Some(gradient),
@@ -303,7 +329,7 @@ pub fn apply_tint(c: Color, tint: f32) -> Color {
 /// colours (cyan, magenta, yellow, red, green and blue as C=15 M=100 Y=100, C=75 M=5 Y=100 and
 /// C=100 M=90 Y=10).
 pub fn default_swatches() -> Vec<Swatch> {
-    let special = |name: &str, value: SwatchValue| Swatch { name: name.into(), value, locked: true, named: true, hidden: false };
+    let special = |name: &str, value: SwatchValue| Swatch { name: name.into(), value, locked: true, named: true, hidden: false, overprint: false };
     let mut v = vec![
         special(NONE, SwatchValue::None),
         special(REGISTRATION, SwatchValue::Registration),
@@ -366,6 +392,7 @@ mod tests {
             locked: false,
             named: true,
             hidden: false,
+            overprint: false,
         });
         assert_eq!(resolve(&s, NONE, 1.0), None);
         assert_eq!(resolve(&s, PAPER, 1.0), Some(Color::WHITE));
@@ -377,8 +404,8 @@ mod tests {
     #[test]
     fn tint_cycles_terminate() {
         let s = vec![
-            Swatch { name: "a".into(), value: SwatchValue::Tint { base: "b".into(), tint: 0.5 }, locked: false, named: true, hidden: false },
-            Swatch { name: "b".into(), value: SwatchValue::Tint { base: "a".into(), tint: 0.5 }, locked: false, named: true, hidden: false },
+            Swatch { name: "a".into(), value: SwatchValue::Tint { base: "b".into(), tint: 0.5 }, locked: false, named: true, hidden: false, overprint: false },
+            Swatch { name: "b".into(), value: SwatchValue::Tint { base: "a".into(), tint: 0.5 }, locked: false, named: true, hidden: false, overprint: false },
         ];
         assert_eq!(resolve(&s, "a", 1.0), None);
     }

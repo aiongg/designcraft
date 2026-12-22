@@ -179,7 +179,7 @@ fn gradient_swatch(
         return w.name.clone();
     }
     let name = Styles::unique_name(|n| d.swatch(n).is_some(), "Gradient");
-    d.swatches.push(Swatch { name: name.clone(), value: SwatchValue::Gradient { gradient: g.clone() }, locked: false, named: false, hidden: true });
+    d.swatches.push(Swatch { name: name.clone(), value: SwatchValue::Gradient { gradient: g.clone() }, locked: false, named: false, hidden: true, overprint: false });
     name
 }
 
@@ -343,6 +343,7 @@ pub(crate) fn color_swatch(d: &mut designcraft_doc::Document, color: designcraft
         locked: false,
         named: false,
         hidden: true,
+        overprint: false,
     });
     name
 }

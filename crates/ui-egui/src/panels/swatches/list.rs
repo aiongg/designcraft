@@ -153,7 +153,7 @@ fn rows(ui: &Ui, lang: &str, doc: &designcraft_doc::Document) -> Rows {
         };
         RowData {
             key: RowKey::Swatch { group: group.map(str::to_owned), name: sw.name.clone() },
-            kind: RowKind::Swatch { chip: crate::widgets::swatch_colors(doc, &sw.name, 1.0), marks: row_marks(sw), note },
+            kind: RowKind::Swatch { chip: crate::widgets::swatch_colors(doc, &sw.name, 1.0), marks: row_marks(&doc.swatches, sw), note },
         }
     };
     let mut out: Vec<RowData> = doc.swatches.iter().filter(|w| !w.hidden && !grouped.contains(w.name.as_str())).map(|sw| swatch(sw, None)).collect();
@@ -280,8 +280,9 @@ pub fn show(app: &mut DesignApp, ui: &mut Ui) {
                         let well = Rect::from_center_size(slot.center(), Vec2::splat(slot.width().min(slot.height())));
                         crate::widgets::paint_chip(&cx.painter, well, color, gradient);
                     });
-                    let row = if note.is_empty() { row } else { row.trailing(note.clone()) };
-                    with_marks(row, &lang, *marks)
+                    // The note (a tint's percentage) comes after the marks, so its width doesn't move them out of line.
+                    let row = with_marks(row, &lang, *marks);
+                    if note.is_empty() { row } else { row.trailing(note.clone()) }
                 }
                 RowKind::Group { open } => row.group(*open).icon(IconSpec::glyph(&FOLDER)),
             }

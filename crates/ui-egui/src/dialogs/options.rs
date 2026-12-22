@@ -18,6 +18,7 @@ pub fn open_swatch_options(app: &mut DesignApp, name: &str) -> Result<(), String
         SwatchValue::Color { color, color_type } if !w.locked => {
             f.insert("nameWithValue".into(), json!(!w.named));
             f.insert("colorType".into(), json!(if *color_type == ColorType::Spot { "spot" } else { "process" }));
+            f.insert("overprint".into(), json!(w.overprint && w.is_spot()));
             set_color(&mut f, *color, None);
             "color"
         }
@@ -119,7 +120,12 @@ pub fn confirm_swatch_options(app: &mut DesignApp, d: &Dialog) -> Result<Value, 
     match kind.as_str() {
         "color" => {
             p["nameWithValue"] = json!(d.b("nameWithValue"));
-            p["spot"] = json!(d.s("colorType") == "spot");
+            let spot = d.s("colorType") == "spot";
+            p["spot"] = json!(spot);
+            // Refused for a swatch that isn't a spot colour.
+            if spot {
+                p["overprint"] = json!(d.b("overprint"));
+            }
         }
         "tint" => p["tint"] = json!((d.n("tint").unwrap_or(100.0) / 100.0).clamp(0.0, 1.0)),
         "paper" => {}

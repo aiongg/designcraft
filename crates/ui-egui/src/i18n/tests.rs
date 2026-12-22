@@ -571,10 +571,13 @@ fn interface_strings() -> HashSet<&'static str> {
     // Eyedropper Options lists the engine's attributes.
     keys.extend(designcraft_engine::cmd::eyedropper::AttributeSet::ALL.iter().map(|set| set.label()));
     keys.extend(designcraft_engine::cmd::eyedropper::ATTRIBUTES.iter().map(|attribute| attribute.label));
+    // The Attributes panel's About overprint popover.
+    keys.extend(crate::panels::properties::OVERPRINT_GUIDANCE);
     // UI labels passed to `tr` that no other catalog has yet.
     // The text context menu's spelling rows.
     keys.extend([crate::menus::spelling::NO_SUGGESTIONS, crate::menus::spelling::UNCHECKED]);
     keys.extend([
+        "About overprint",
         "Auto-Sizing",
         "Changes how some text composes in documents made with earlier versions: {changes}.",
         "Color Theme",
@@ -585,6 +588,8 @@ fn interface_strings() -> HashSet<&'static str> {
         "Minimum Width",
         "No Line Breaks",
         "No composition rules differ yet.",
+        "Objects using this color overprint what is underneath.",
+        "Overprints",
         "Preview off",
         "Preview on",
         "Preview removed",
