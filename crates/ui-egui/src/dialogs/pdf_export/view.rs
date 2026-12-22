@@ -595,6 +595,14 @@ impl Host<'_> {
         }
     }
 
+    fn simulate_overprint(&mut self, ui: &mut Ui, settings: &PdfSettings) {
+        let reason = self.ruled_out("simulateOverprint", settings);
+        self.flag(ui, "simulateOverprint", "Simulate Overprint", reason.as_deref());
+        if let Some(reason) = reason {
+            note(ui, &reason);
+        }
+    }
+
     /// Which profiles the file carries: a policy the conversion rules out is greyed with the reason.
     fn profiles(&mut self, ui: &mut Ui, settings: &PdfSettings) {
         let rules = self.rules(settings);
@@ -909,7 +917,10 @@ impl PdfExportHost for Host<'_> {
             "artboards" => self.general(ui, settings),
             "standard" => self.standard(ui),
             "compatibility" => self.compatibility(ui),
-            "output.destination" => self.destination(ui, settings),
+            "output.destination" => {
+                self.destination(ui, settings);
+                self.simulate_overprint(ui, settings);
+            }
             "output.profiles" => self.profiles(ui, settings),
             "flattenerPreset" => self.flattener(ui),
             _ => match path.strip_prefix("compression.").and_then(|row| row.split_once('.')) {

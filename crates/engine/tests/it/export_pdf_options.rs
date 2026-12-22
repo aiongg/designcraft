@@ -44,6 +44,7 @@ fn the_catalogue_and_the_export_refuse_the_same() {
         "security" => json!({"security": {"openPassword": "open"}}),
         "security.screenReader" => json!({"security": {"screenReader": false}}),
         "output.profiles" => json!({"output": {"profiles": value}}),
+        "simulateOverprint" => json!({"simulateOverprint": true}),
         key => panic!("no example for the refused option {key}"),
     };
     let mut refused = 0;
@@ -341,6 +342,7 @@ fn a_value_of_the_wrong_type_is_refused_by_its_key() {
         "thumbnails",
         "createLayers",
         "ignoreSpreadOverrides",
+        "simulateOverprint",
     ];
     let wrong = texts.map(|k| (k, json!(4711))).into_iter().chain(flags.map(|k| (k, json!("s3cret"))));
     let inside = [("marks", json!("s3cret")), ("marks", json!({"weight": "s3cret"})), ("marks", json!({"corner": true}))];
@@ -657,6 +659,42 @@ fn a_package_whose_pdf_has_no_page_left_writes_nothing() {
     let e = s.execute("file.package", &json!({"dir": target, "pdf": {"pages": "2"}})).unwrap_err().to_string();
     assert!(e.contains("hidden spread"), "{e}");
     assert!(names(dir.path()).is_empty());
+}
+
+/// Simulate Overprint isn't there: every command that writes a PDF refuses it and writes nothing, takes `false`, and refuses
+/// a value of another type by its key. The Summary and Check Before Export say so too.
+#[test]
+fn simulate_overprint_is_refused_wherever_a_pdf_is_written() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = session(1);
+    let chapter = dir.path().join("chapter.designcraft");
+    s.execute("book.new", &json!({"path": dir.path().join("book.dcbook")})).unwrap();
+    s.execute("file.saveAs", &json!({"path": chapter})).unwrap();
+    s.execute("book.add", &json!({"path": chapter})).unwrap();
+    let before = names(dir.path());
+    let (pdf, package) = (dir.path().join("out.pdf"), dir.path().join("package"));
+    let calls = |value: Value| {
+        let options = json!({"simulateOverprint": value});
+        [
+            ("file.exportPdf", json!({"path": pdf, "simulateOverprint": value})),
+            ("file.export", json!({"format": "pdf", "path": pdf, "options": options})),
+            ("book.exportPdf", json!({"path": pdf, "simulateOverprint": value})),
+            ("file.package", json!({"dir": package, "pdf": options})),
+        ]
+    };
+    for (value, says) in [(json!(true), "isn't available yet"), (json!("yes"), "true or false")] {
+        for (id, p) in calls(value) {
+            let e = s.execute(id, &p).expect_err(id).to_string();
+            assert!(e.contains("simulateOverprint") && e.contains(says), "{id} {p}: {e}");
+            assert_eq!(names(dir.path()), before, "{id} {p}");
+        }
+    }
+    let on = json!({"simulateOverprint": true});
+    assert_eq!(s.execute("file.pdfSummary", &on).unwrap()["warnings"], 1);
+    assert_eq!(s.execute("file.exportCheck", &on).unwrap()["ready"], false);
+    for (id, p) in calls(json!(false)) {
+        s.execute(id, &p).unwrap_or_else(|e| panic!("{id} {p}: {e}"));
+    }
 }
 
 #[test]

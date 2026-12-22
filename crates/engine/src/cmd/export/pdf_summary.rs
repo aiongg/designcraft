@@ -60,6 +60,7 @@ const ROWS: &[Row] = &[
     Row(3, "Include document bleed", "bleed", "Off"),
     Row(4, "Color Conversion", "output.conversion", "No Color Conversion"),
     Row(4, "Destination", "output.destination", "Document CMYK"),
+    Row(4, "Simulate Overprint", "simulateOverprint", "Off"),
     Row(4, "Profile Inclusion Policy", "output.profiles", "Default"),
     Row(4, "Output Intent Profile Name", "output.outputIntent", "Default"),
     Row(4, "Output Condition Name", "output.outputCondition", "None"),

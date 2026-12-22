@@ -89,6 +89,8 @@ impl PdfJob {
             &[("warn", OnStandardFailure::Warn), ("cancel", OnStandardFailure::Cancel), ("ask", OnStandardFailure::Ask)],
         )?;
         let pattern = suffix_pattern(id, p)?;
+        // The value alone: `pdf_rules` refuses the option itself.
+        flag(id, p, "simulateOverprint", false)?;
         let guides = guides(id, p)?;
         let security = security(id, p)?;
         let given = |key: &str| p.get("security").and_then(|s| s.get(key)).is_some_and(Value::is_string);
