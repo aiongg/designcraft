@@ -3,7 +3,7 @@
 use std::sync::atomic::AtomicBool;
 
 use craft_pdf::cos::{Dict, Document, ObjRef, Object};
-use designcraft_doc::FlattenerSettings;
+use designcraft_doc::{AnchoredObject, FlattenerSettings, ItemId, StoryId};
 use designcraft_engine::flattener::{RasterReason, RegionKind, SpreadFlattening, report_spread};
 use designcraft_engine::{Session, cmd::base64_decode};
 use serde_json::{Value, json};
@@ -209,6 +209,42 @@ fn an_rgb_document_flattens_to_rgb_pictures() {
     assert_eq!(r["flattening"]["totals"]["regionsVector"], json!(0));
     let warnings = r["warnings"].to_string();
     assert!(warnings.contains("Gold") && warnings.contains(&format!("ids {}", frame["id"])), "{warnings}");
+}
+
+/// Transparency only a footnote's object or a gradient's stop has is found too: an RGB document with
+/// nothing else transparent exports as PDF 1.3, with a picture for it.
+#[test]
+fn an_rgb_document_flattens_what_footnotes_and_gradients_hold() {
+    let in_footnote = |s: &mut Session| {
+        let text = s.execute("frame.create", &json!({"rect": [20, 20, 220, 220], "content": "text", "text": "Words"})).unwrap();
+        let story = text["story"].as_u64().unwrap();
+        s.execute("text.select", &json!({"story": story, "anchor": 5, "focus": 5})).unwrap();
+        s.execute("footnote.insert", &json!({"text": "Note"})).unwrap();
+        let id = filled(s, [100.0, 20.0, 130.0, 40.0], "[Black]");
+        s.edit(|d, _| {
+            let mut it = d.item(ItemId(id)).unwrap().clone();
+            it.id = ItemId(d.alloc());
+            it.opacity = 0.5;
+            let st = d.story_mut(StoryId(story)).unwrap();
+            st.rev += 1;
+            std::sync::Arc::make_mut(&mut st.notes[0]).text.insert_object(0, AnchoredObject::new(it, Default::default()));
+            Ok(())
+        })
+        .unwrap();
+    };
+    let in_gradient = |s: &mut Session| {
+        let stops = json!([{"location": 0, "color": "#ff0000"}, {"location": 100, "color": "#ff0000", "opacity": 0}]);
+        s.execute("swatch.create", &json!({"name": "Fade", "gradient": {"stops": stops}})).unwrap();
+        filled(s, [20.0, 20.0, 100.0, 100.0], "Fade");
+    };
+    for (what, draw) in [("a footnote", &in_footnote as &dyn Fn(&mut Session)), ("a gradient", &in_gradient as &dyn Fn(&mut Session))] {
+        let mut s = page();
+        s.execute("edit.transparencyBlendSpace", &json!({"space": "rgb"})).unwrap();
+        draw(&mut s);
+        let r = s.execute("file.exportPdf", &json!({"compatibility": "1.3"})).unwrap_or_else(|e| panic!("{what}: {e}"));
+        assert!(!designcraft_pdf::has_transparency(&base64_decode(r["base64"].as_str().unwrap())), "{what}");
+        assert_eq!(r["flattening"]["spreads"][0]["flattened"], true, "{what}");
+    }
 }
 
 /// What a file says apart from its bytes: enough of its objects to see what flattening kept.

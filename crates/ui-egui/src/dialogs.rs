@@ -1864,7 +1864,7 @@ fn print_job_params(d: &Dialog) -> Value {
 }
 
 /// The Export PDF draft's note that its remembered flattener preset is gone, until a flattener is chosen.
-pub(super) const FLATTEN_NOTE: &str = "flattenNote";
+pub(crate) const FLATTEN_NOTE: &str = "flattenNote";
 
 /// File › Export PDF…: the "Export PDF" options dialog, seeded from the persisted settings
 /// (`UiState.pdf_export`). `pages` is per-job (not persisted); `flatten` falls back to the default
@@ -5144,9 +5144,11 @@ fn confirm_part3(app: &mut DesignApp, d: Dialog) -> Result<Value, String> {
                 pe.mono_above = d.s("monoAbove");
                 pe.color_conversion = d.s("colorConversion");
                 pe.destination = d.s("destination");
-                // A preset is remembered; settings made for this export alone are not.
-                app.ui.pdf_export.flatten = d.fields.get("flatten").and_then(Value::as_str).unwrap_or_default().to_owned();
-                app.ui.pdf_export.flatten_chosen = true;
+                // A preset is remembered; settings made for this export alone leave the one remembered as it was.
+                if !d.fields.get("flatten").is_some_and(Value::is_object) {
+                    app.ui.pdf_export.flatten = d.fields.get("flatten").and_then(Value::as_str).unwrap_or_default().to_owned();
+                    app.ui.pdf_export.flatten_chosen = true;
+                }
                 app.ui.pdf_export.ignore_spread_overrides = d.b("ignoreSpreadOverrides");
                 app.ui.pdf_export.spreads = d.b("spreads");
                 app.ui.pdf_export.bleed = d.b("bleed");

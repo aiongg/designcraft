@@ -5,8 +5,9 @@
 use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use designcraft_color::SwatchValue;
 use designcraft_compose::Cache;
-use designcraft_doc::{Document, FlattenerSettings, Item, ItemId, SpreadRef};
+use designcraft_doc::{Document, FlattenerSettings, Item, ItemId, SpreadRef, Story};
 use designcraft_geom::{Rect, Vec2};
 use designcraft_pdf::{PageFlattening, PageRegion, PdfOptions, RasterReason, RegionKind};
 use serde_json::{Value, json};
@@ -372,13 +373,22 @@ pub fn report_spread(
     Ok(Some(ink_flattening(doc, &pages, empty)))
 }
 
+/// Whether the text of `st`, its footnotes or its tables hold objects or placed artwork.
+pub(super) fn holds_artwork(st: &Story) -> bool {
+    let holds = |st: &Story| !st.objects.is_empty() || !st.tables.is_empty();
+    holds(st) || st.notes.iter().any(|n| holds(&n.text))
+}
+
+/// Whether a gradient swatch of `doc` has a stop that isn't opaque: whatever it paints is transparent.
+pub(super) fn translucent_gradient(doc: &Document) -> bool {
+    doc.swatches.iter().any(|s| matches!(&s.value, SwatchValue::Gradient { gradient } if gradient.stops.iter().any(|stop| stop.opacity < 1.0)))
+}
+
 /// False only when nothing in `it` can have transparency: placed artwork and objects anchored in
-/// text or placed in table cells can have some of their own.
+/// text or placed in table cells can have some of their own, and so can what a gradient paints.
 pub(super) fn may_be_transparent(doc: &Document, it: &Item) -> bool {
-    let holds = |x: &Item| {
-        x.graphic().is_some() || x.text_frame().and_then(|t| doc.story(t.story)).is_some_and(|st| !st.objects.is_empty() || !st.tables.is_empty())
-    };
-    it.involves_transparency() || any(it, &holds)
+    let holds = |x: &Item| x.graphic().is_some() || x.text_frame().and_then(|t| doc.story(t.story)).is_some_and(|st| holds_artwork(st));
+    it.involves_transparency() || any(it, &holds) || translucent_gradient(doc)
 }
 
 /// What `job` flattens in `doc`: one entry per spread, the spreads it leaves live unflattened.

@@ -50,8 +50,25 @@ fn is_custom(d: &Dialog) -> bool {
     !d.fields.contains_key(NAME)
 }
 
-fn settings_of(d: &Dialog) -> FlattenerSettings {
-    d.fields.get(SETTINGS).and_then(|v| serde_json::from_value(v.clone()).ok()).unwrap_or_default()
+/// The draft's settings as `preset.save` would store them, or why it refuses them.
+fn checked_settings(d: &Dialog) -> Result<FlattenerSettings, String> {
+    let kind = presets::kind(KIND).ok_or_else(|| presets::unknown_kind(KIND))?;
+    let settings = kind.normalise("preset.save", d.fields.get(SETTINGS).unwrap_or(&Value::Null)).map_err(|e| e.to_string())?;
+    serde_json::from_value(settings).map_err(|e| e.to_string())
+}
+
+/// A draft's `settings` as the controls show them: one that isn't a value of its setting shows as
+/// the default, and OK refuses it until an edit has replaced it by what is shown.
+pub(crate) fn shown_settings(settings: Option<&Value>) -> FlattenerSettings {
+    let mut shown = json!(FlattenerSettings::default());
+    for (key, value) in settings.and_then(Value::as_object).into_iter().flatten() {
+        let mut with = shown.clone();
+        with[key.as_str()] = value.clone();
+        if serde_json::from_value::<FlattenerSettings>(with.clone()).is_ok() {
+            shown = with;
+        }
+    }
+    serde_json::from_value(shown).unwrap_or_default()
 }
 
 /// Opens the dialog with `fields` over the preset manager when that is open, which it returns to.
@@ -170,7 +187,7 @@ fn show(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bool> {
         if !is_custom(d) {
             name_field(app, ui, d);
         }
-        let mut settings = settings_of(d);
+        let mut settings = shown_settings(d.fields.get(SETTINGS));
         if settings_fields(ui, &lang, &mut settings) {
             d.fields.insert(SETTINGS.into(), json!(settings));
             d.fields.remove("status");
@@ -295,12 +312,15 @@ fn check(ui: &mut Ui, lang: &str, label: &'static str, on: &mut bool) {
     }
 }
 
-/// OK. A refusal keeps the dialog open and says why.
+/// OK. A refusal keeps the dialog open and says why. Settings that can't be saved are refused before
+/// the preset is renamed.
 pub(crate) fn confirm(app: &mut DesignApp, mut d: Dialog) -> Result<Value, String> {
-    let done = if is_custom(&d) { settings_of(&d).check().map(|()| Value::Null) } else { save(app, &mut d) };
+    let done = checked_settings(&d).and_then(|settings| {
+        let saved = if is_custom(&d) { Value::Null } else { save(app, &mut d, &settings)? };
+        Ok((settings, saved))
+    });
     match done {
-        Ok(saved) => {
-            let settings = settings_of(&d);
+        Ok((settings, saved)) => {
             closed(app, &mut d);
             match (saved["name"].as_str(), app.ui.dialog.as_mut()) {
                 (Some(name), Some(manager)) => {
@@ -308,9 +328,7 @@ pub(crate) fn confirm(app: &mut DesignApp, mut d: Dialog) -> Result<Value, Strin
                     let message = tr(&app.ui.language, "Saved {name}.").replace("{name}", name);
                     crate::presets_dialog::report(app, crate::presets_dialog::with_warning(message, &saved));
                 }
-                (None, Some(caller)) => {
-                    caller.fields.insert("flatten".into(), json!(settings));
-                }
+                (None, Some(caller)) => crate::flattener_choice::give_settings(caller, &settings),
                 _ => {}
             }
             Ok(saved)
@@ -324,8 +342,8 @@ pub(crate) fn confirm(app: &mut DesignApp, mut d: Dialog) -> Result<Value, Strin
     }
 }
 
-/// Saves the preset, renaming the one being edited first. Returns `{name, warning?}`.
-fn save(app: &mut DesignApp, d: &mut Dialog) -> Result<Value, String> {
+/// Saves the preset with `settings`, renaming the one being edited first. Returns `{name, warning?}`.
+fn save(app: &mut DesignApp, d: &mut Dialog, settings: &FlattenerSettings) -> Result<Value, String> {
     check_name(app, d)?;
     let name = d.s(NAME).trim().to_owned();
     let mut warning = Value::Null;
@@ -335,7 +353,7 @@ fn save(app: &mut DesignApp, d: &mut Dialog) -> Result<Value, String> {
         // Should the save below fail, OK again saves the renamed preset.
         d.fields.insert(ORIGINAL.into(), json!(name));
     }
-    let mut saved = app.run("preset.save", json!({"kind": KIND, "name": name, "settings": d.fields.get(SETTINGS)}))?;
+    let mut saved = app.run("preset.save", json!({"kind": KIND, "name": name, "settings": settings}))?;
     if !warning.is_null() {
         saved["warning"] = warning;
     }
@@ -452,6 +470,32 @@ mod tests {
         kit::key(&mut h, Key::Escape, Modifiers::NONE);
         assert_eq!(dialog_id(h.state()), Some(crate::presets_dialog::ID));
         assert_eq!(user_presets(h.state_mut()), before);
+    }
+
+    /// Settings that can't be saved are refused before anything changes, whichever way they are wrong: an
+    /// edited preset keeps its name and values, and the dialog under settings for one export keeps its choice.
+    #[test]
+    fn bad_settings_rename_nothing_and_never_become_the_defaults() {
+        for bad in [json!("fine"), json!(-1), json!(5000), json!(300.5), Value::Null] {
+            let mut app = manager("Client A");
+            let before = user_presets(&mut app);
+            app.run("app.flattenerPresetOptions", json!({"name": "Client A"})).unwrap();
+            set(&mut app, "name", json!("Client B"));
+            app.ui.dialog.as_mut().unwrap().fields["settings"]["lineArtPpi"] = bad.clone();
+            assert!(crate::dialogs::confirm(&mut app).is_err(), "{bad}");
+            assert_eq!(dialog_id(&app), Some(super::ID), "a refusal keeps the dialog open");
+            assert_eq!(user_presets(&mut app), before, "{bad}");
+
+            crate::dialogs::open_print(&mut app);
+            set(&mut app, "flatten", json!("low"));
+            app.run("app.flattenerPresetOptions", json!({"custom": {"gradientPpi": 100}})).unwrap();
+            app.ui.dialog.as_mut().unwrap().fields["settings"]["lineArtPpi"] = bad.clone();
+            assert!(crate::dialogs::confirm(&mut app).is_err(), "{bad}");
+            let shown = super::shown_settings(app.ui.dialog.as_ref().unwrap().fields.get("settings"));
+            assert_eq!(shown.gradient_ppi, 100, "the good settings still show with {bad}");
+            crate::dialogs::cancel(&mut app);
+            assert_eq!(app.ui.dialog.as_ref().unwrap().s("flatten"), "low", "{bad}");
+        }
     }
 
     /// Settings for one export: OK gives them to the dialog they were opened from, whose export then sends
