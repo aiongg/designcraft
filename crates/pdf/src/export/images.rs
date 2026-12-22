@@ -1349,6 +1349,7 @@ mod image_content_cache_tests {
             has_optional_content: false,
             show_groups: HashMap::new(),
             pdf_preparations: 0,
+            plate_spots: None,
             layer_error: None,
             version: PdfVersion::Pdf17,
             too_new: Vec::new(),

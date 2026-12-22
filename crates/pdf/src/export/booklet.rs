@@ -149,6 +149,7 @@ fn export_booklet_inner(doc: &Document, cache: &Cache, opts: &BookletOptions) ->
         show_groups: HashMap::new(),
         #[cfg(test)]
         pdf_preparations: 0,
+        plate_spots: None,
         layer_error: None,
         // krilla's default.
         version: PdfVersion::Pdf17,
