@@ -76,22 +76,31 @@ impl Exporter<'_> {
 
     /// A gradient's stops in device colors: CMYK, RGB or Gray, as one space.
     fn device_gradient_stops(&mut self, g: &designcraft_color::Gradient, swatch: &str) -> Vec<Stop> {
+        // Every stop takes its output colour first (RGB in the destination's CMYK, Lab as inks), so
+        // midpoints are worked out between the colours the file holds.
         let out = self.color_out();
-        // Lab stops take their output colour before midpoints are worked out: a midpoint between a
-        // Lab and a CMYK stop is then ink like both. With an Output conversion every stop becomes
-        // the destination's CMYK below.
-        let mut g = std::borrow::Cow::Borrowed(g);
-        if out.to_cmyk.is_none() && g.stops.iter().any(|s| matches!(s.color, Color::Lab { .. })) {
-            for s in &mut g.to_mut().stops {
-                s.color = out.resolve(&s.color);
+        let mut g = g.clone();
+        for s in &mut g.stops {
+            s.color = out.resolve(&s.color);
+        }
+        if self.for_print() {
+            let on_paper: Vec<bool> = g.stops.iter().map(|s| self.is_paper_stop(s)).collect();
+            let inked = || g.stops.iter().zip(&on_paper).filter(|(_, paper)| !**paper).map(|(s, _)| s.color);
+            // No ink, in the space of the other stops: [Paper]'s colour is only what the screen shows.
+            let blank = if inked().any(|c| matches!(c, Color::Rgb { .. })) {
+                Color::WHITE
+            } else if inked().all(|c| matches!(c, Color::Gray { .. })) {
+                Color::gray(0.0)
+            } else {
+                Color::cmyk(0.0, 0.0, 0.0, 0.0)
+            };
+            for (s, paper) in g.stops.iter_mut().zip(on_paper) {
+                if paper {
+                    s.color = blank;
+                }
             }
         }
         let mut expanded = g.expanded_stops();
-        // Output conversion first: RGB stops become the destination's CMYK, so the stops stay in
-        // one space.
-        for (_, c, _) in &mut expanded {
-            *c = out.resolve(c);
-        }
         // Gray and CMYK stops blend as inks, so a gray stop beside a CMYK one is the K ink.
         if !self.rgb_only && expanded.iter().any(|(_, c, _)| matches!(c, Color::Cmyk { .. })) {
             for (_, c, _) in &mut expanded {
@@ -123,7 +132,7 @@ impl Exporter<'_> {
         let mut stops: Vec<Stop> = Vec::new();
         let mut last = 0.0f32;
         for (o, c, a) in expanded {
-            let o = o.clamp(last, 1.0);
+            let o = if o.is_finite() { o.clamp(last, 1.0) } else { last };
             last = o;
             let color = if mixed && !matches!(c, Color::Rgb { .. }) {
                 let [r, g, b] = self.cms.display_rgb(&c);

@@ -1317,7 +1317,8 @@ fn gradient_stops_keep_their_swatches_through_a_round_trip() {
         swatch: Some(name.into()),
         ..GradientStop::new(offset, designcraft_color::swatch::resolve(&d.swatches, name, 1.0).unwrap())
     };
-    let stops = vec![on(0.0, "Gold"), on(0.3, "Gold 40%"), GradientStop::new(0.6, Color::cmyk(0.5, 0.0, 0.0, 0.0)), on(1.0, "[Paper]")];
+    let plain = [Color::cmyk(0.5, 0.0, 0.0, 0.0), gold];
+    let stops = vec![on(0.0, "Gold"), on(0.3, "Gold 40%"), GradientStop::new(0.6, plain[0]), GradientStop::new(0.8, plain[1]), on(1.0, "[Paper]")];
     d.swatches.push(Swatch {
         value: SwatchValue::Gradient { gradient: Gradient { kind: GradientKind::Linear, stops } },
         ..Swatch::color("Gold fade", gold)
@@ -1325,8 +1326,9 @@ fn gradient_stops_keep_their_swatches_through_a_round_trip() {
     let back = import_idml(&export_idml(&d)).unwrap();
     let SwatchValue::Gradient { gradient } = &back.swatch("Gold fade").unwrap().value else { panic!("gradient") };
     let names: Vec<Option<&str>> = gradient.stops.iter().map(|s| s.swatch.as_deref()).collect();
-    assert_eq!(names, [Some("Gold"), Some("Gold 40%"), None, Some("[Paper]")]);
-    assert_eq!(gradient.stops[2].color, Color::cmyk(0.5, 0.0, 0.0, 0.0));
+    // A plain stop with a spot swatch's values doesn't become a stop on that spot.
+    assert_eq!(names, [Some("Gold"), Some("Gold 40%"), None, None, Some("[Paper]")]);
+    assert_eq!([gradient.stops[2].color, gradient.stops[3].color], plain);
 }
 
 #[test]

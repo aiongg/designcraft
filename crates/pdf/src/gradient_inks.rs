@@ -79,6 +79,11 @@ impl Exporter<'_> {
         None
     }
 
+    /// Whether the stop is on `[Paper]`, which prints no ink.
+    pub(crate) fn is_paper_stop(&self, stop: &designcraft_color::GradientStop) -> bool {
+        stop.swatch.as_deref().is_some_and(|n| designcraft_color::swatch::is_paper(&self.doc.swatches, n))
+    }
+
     /// The gradient's stops in its inks, or `None` to write it in device colors (no spot, or
     /// inks that can't share one shading space, which is warned about). `overprint`: the paint
     /// overprints.
@@ -90,7 +95,7 @@ impl Exporter<'_> {
         }
         let inks: Vec<Option<Ink>> = g.stops.iter().map(|s| self.stop_ink(s)).collect();
         let has_spot = inks.iter().any(|i| matches!(i, Some(Ink::Spot { .. })));
-        let on_paper = g.stops.iter().any(|s| s.swatch.as_deref() == Some(designcraft_color::swatch::PAPER));
+        let on_paper = g.stops.iter().any(|s| self.is_paper_stop(s));
         if !(has_spot || overprint || on_paper && self.for_print() && !self.rgb_only) {
             return None;
         }
