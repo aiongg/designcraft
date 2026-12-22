@@ -42,7 +42,7 @@ unsaved adoption never publishes disk freshness.
 | DesignCraft native | `.designcraft` | — | ✓ | ✓ | zip + JSON, versioned; round-trip tests. Format 5 is written when any placed image is linked: the record (paths, size, time, hash) and a proxy under `proxies/`, never the original; older readers reject it. Documents without links keep versions 2 to 4 ([linked-artwork.md](linked-artwork.md)). Asset loading and compaction index by content hash, then confirm byte equality; equal-sized distinct files fall into separate search buckets (#727). Separate links, MIME types and PDF pages retain their identity | — |
 | InDesign book | `.indb` | read/write | ✗ (own `.dcbook`) | ✗ | Books are shallow (see gaps.md) | 2% |
 | InDesign library | `.indl`, `.inlx` | read/write | ✗ (own `.dclib`) | ✗ | | 1% |
-| Snippet | `.idms` | read/write | ✗ (own snippets) | ✗ | | 1% |
+| Snippet | `.idms` | read/write | ✓ | ✓ | Objects are mapped as in IDML packages ([snippets.md](snippets.md)). Synthetic files only: round trips, limits and malformed input. The older `.inds` is refused with a message | 1% |
 | InCopy story / assignment | `.icml`, `.icma`, `.incx`, `.inca` | read/write | ✗ | ✗ | InCopy workflow out of scope; ICML story import would still help | 1% |
 | InDesign Interchange (legacy) | `.inx` | read | ✗ | — | | <1% |
 | PageMaker | `.pmd`, `.p65`, `.t65`, `.pmt` | read | ✗ | — | | <1% |
@@ -145,7 +145,7 @@ up to 30 points.
 | IDML real-file corpus, metric, fixes (#193, #338, #339, #340) | 60–100 |
 | PDF/X-3, PDF presets and `.joboptions`, external validator | 30–60 |
 | Print fidelity, PostScript level 3 output and print presets | 25–45 |
-| ICML story import, IDMS snippets | 15–25 |
+| ICML story import | 15–25 |
 | HTML / fixed-layout EPUB with live text | 20–35 |
 | JPEG export dialog, SVG export, EPS export | 10–20 |
 | **Total** | **180–325** (150–250 excluding INDD and PostScript output) |

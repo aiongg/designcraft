@@ -49,6 +49,8 @@ With the option off nothing asks: a PDF or .ai file of several pages gives its f
 - Images that load the place cursor queue after any images it already holds.
 - DesignCraft, IDML and InDesign documents open; text files (.txt, .docx, .rtf, .md) and spreadsheets go into a new frame on the page they are dropped on, or on the page in view, never into the selected frame or the text being edited; a PDF is placed where it is dropped (or fills the frame under it); swatch exchange (.ase) files load their swatches.
 
+- A snippet (`.idms`) lands where it is dropped, over any frame there, or loads the place cursor (see [snippets.md](snippets.md)).
+
 Each placed image links to its file (see [linked-artwork.md](linked-artwork.md)). Images supplied as `base64` bytes are embedded, as on the web.
 
 Images here are SVG, PSD and EPS files and every raster format DesignCraft decodes: PNG, JPEG, TIFF, WebP, GIF and BMP, and also TGA, ICO, Netpbm, PCX, XPM, DDS, QOI, OpenEXR, Radiance HDR, FITS, DPX, Cineon, DICOM, Amiga IFF, JPEG 2000 and JPEG-LS. HEIC/HEIF pictures are not opened: convert them to JPEG first. In a folder chosen for Relink to Folder they are named with the reason.
