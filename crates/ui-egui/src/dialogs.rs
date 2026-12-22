@@ -56,6 +56,7 @@ pub(crate) mod table_layout_kit;
 pub(crate) mod table_sort_form;
 pub(crate) mod table_style_forms;
 pub(crate) mod text_forms;
+pub(crate) mod trap_forms;
 pub use options::{open_color_group_options, open_layer_options, open_swatch_options};
 pub(crate) use table_forms::{
     default_style_dialog, open_alternating_fills, open_alternating_strokes, open_insert_tracks, open_table_options, open_with_default_style,
@@ -3740,6 +3741,7 @@ pub(crate) fn dialog_title(app: &DesignApp, d: &Dialog) -> String {
         "paragraphStyleOptions" => crate::i18n::tr(&app.ui.language, "Paragraph Style Options"),
         id if framework::style_forms::IDS.contains(&id) => crate::i18n::tr(&app.ui.language, framework::style_forms::title(d)),
         id if table_style_forms::IDS.contains(&id) => crate::i18n::tr(&app.ui.language, table_style_forms::title(d)),
+        trap_forms::OPTIONS_ID | trap_forms::DELETE_ID | trap_forms::LOAD_ID => crate::i18n::tr(&app.ui.language, trap_forms::title(d)),
         "characterStyleOptions" if d.b("new") => crate::i18n::tr(&app.ui.language, "New Character Style"),
         "characterStyleOptions" => crate::i18n::tr(&app.ui.language, "Character Style Options"),
         "footnoteOptions" => crate::i18n::tr(&app.ui.language, "Footnote Options"),
@@ -3840,6 +3842,7 @@ pub(crate) fn footer_labels(app: &DesignApp, d: &Dialog) -> (String, &'static st
         "updateLink" => crate::i18n::tr(&app.ui.language, "  Update  ").to_string(),
         link_forms::WARNING | link_forms::OUTPUT => crate::i18n::tr(&app.ui.language, link_forms::accept_label(&d.id)).to_string(),
         relink_forms::UNLINK_MISSING => crate::i18n::tr(&app.ui.language, "Unlink").to_string(),
+        trap_forms::DELETE_ID => crate::i18n::tr(&app.ui.language, "Yes").to_string(),
         "bookOutsideFolder" => crate::i18n::tr(&app.ui.language, "Update Anyway").to_string(),
         "findFont" => crate::i18n::tr(&app.ui.language, "Replace All").to_string(),
         "newDocument" => format!("  {}  ", crate::i18n::tr(&app.ui.language, "Create")),
@@ -4285,6 +4288,9 @@ pub fn cancel(app: &mut DesignApp) {
     if let Some(d) = d.as_ref().filter(|d| d.id == crate::presets_dialog::ID) {
         crate::presets_dialog::closed(app, d);
     }
+    if let Some(d) = &d {
+        trap_forms::cancelled(app, d);
+    }
     crate::new_document::end_preview(app);
     if let Some(d) = d.as_mut()
         && d.fields.contains_key(PREVIEWED)
@@ -4683,6 +4689,7 @@ fn confirm_part2(app: &mut DesignApp, d: Dialog) -> Result<Value, String> {
     match d.id.as_str() {
         id if framework::style_forms::IDS.contains(&id) => framework::style_forms::confirm(app, d),
         id if table_style_forms::IDS.contains(&id) => table_style_forms::confirm(app, d),
+        trap_forms::OPTIONS_ID | trap_forms::DELETE_ID | trap_forms::LOAD_ID => trap_forms::confirm(app, d),
         "paragraphLocal" => {
             let attrs: Map<String, Value> = d.fields.iter().filter_map(|(k, v)| k.strip_prefix("p.").map(|a| (a.to_string(), v.clone()))).collect();
             if attrs.is_empty() {

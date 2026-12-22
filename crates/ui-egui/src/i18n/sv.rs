@@ -1513,6 +1513,7 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("Transform Values", "Transformeringsvärden"),
     ("Transparency Blend Space", "Blandningsrymd för transparens"),
     ("Transparency Flattener Presets", "Förinställningar för transparensutjämning"),
+    ("Trap Presets", "Svällningsförinställningar"),
     ("Type on a Path", "Text på bana"),
     ("Type on a Path Options…", "Alternativ för text på bana…"),
     ("Typical Display", "Normal visning"),

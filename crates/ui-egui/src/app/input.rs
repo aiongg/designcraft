@@ -100,6 +100,12 @@ impl DesignApp {
         self.ui.paragraph_menu = asked.then(|| crate::panels::properties::paragraph_menu::panel_menu(self));
     }
 
+    /// Reads the states of the Trap Presets panel menu for this frame, as [`Self::read_paragraph_menu`].
+    fn read_trap_presets_menu(&mut self) {
+        let asked = self.ui.trap_presets_menu_asked;
+        self.ui.trap_presets_menu = asked.then(|| crate::panels::trap_presets::menu(self));
+    }
+
     /// Inject synthetic events (one pointer event per host iteration), retaining control
     /// provenance until a settled UI pass has actually taken the batch.
     pub fn raw_input_hook(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
@@ -121,6 +127,7 @@ impl DesignApp {
             }
             self.run_fired(output.fired);
             self.read_paragraph_menu();
+            self.read_trap_presets_menu();
             let mut input = self.frame_input();
             self.appearance.frame(ctx, &mut input);
             set_input(ctx, input);
@@ -392,12 +399,13 @@ const APP_DISPATCHED: &[(&str, &str)] = &[
     (crate::panels::properties::paragraph_menu::MENU_COMMAND, "Paragraph"),
     ("view.separations", "Separations Preview"),
     ("app.inkManager", "Ink Manager"),
+    (crate::panels::trap_presets::MENU_COMMAND, "Trap Presets"),
 ];
 
 /// Runs `with` on the state of the board's commands for this frame: the Special Characters view that is on is checked,
-/// and the rows of the Separations Preview and Paragraph panel menus have their checks and enabled states (the
-/// Paragraph rows their labels too). The same `Tracked` every frame while these hold, so the framework reads the
-/// states again only when one changes.
+/// and the rows of the Separations Preview, Paragraph and Trap Presets panel menus have their checks and enabled states
+/// (the Paragraph and Trap Presets rows their labels too). The same `Tracked` every frame while these hold, so the
+/// framework reads the states again only when one changes.
 fn with_framework_command_states<R>(
     ui: &crate::state::UiState,
     separations: crate::panels::separations::MenuState,
@@ -408,12 +416,15 @@ fn with_framework_command_states<R>(
     use craft_ui_widgets::runtime::commands::{CommandState, CommandStates};
     use std::sync::{Mutex, PoisonError};
     type Paragraph = Option<Vec<Vec<crate::panels::properties::paragraph_menu::MenuEntry>>>;
-    static HELD: Mutex<Option<(bool, crate::panels::separations::MenuState, Paragraph, Tracked<CommandStates>)>> = Mutex::new(None);
+    type TrapPresets = Option<Vec<Vec<crate::panels::trap_presets::MenuEntry>>>;
+    type Held = (bool, crate::panels::separations::MenuState, Paragraph, TrapPresets, Tracked<CommandStates>);
+    static HELD: Mutex<Option<Held>> = Mutex::new(None);
     let mut held = HELD.lock().unwrap_or_else(PoisonError::into_inner);
-    if let Some((grid, plates, paragraph, states)) = held.as_ref()
+    if let Some((grid, plates, paragraph, trap_presets, states)) = held.as_ref()
         && *grid == ui.special_characters_grid
         && *plates == separations
         && *paragraph == ui.paragraph_menu
+        && *trap_presets == ui.trap_presets_menu
     {
         return with(states);
     }
@@ -426,6 +437,10 @@ fn with_framework_command_states<R>(
     if let Some(menu) = &ui.paragraph_menu {
         crate::panels::properties::paragraph_menu::set_menu_states(menu, &mut states);
     }
-    let (_, _, _, states) = held.insert((ui.special_characters_grid, separations, ui.paragraph_menu.clone(), Tracked::new(states)));
+    if let Some(menu) = &ui.trap_presets_menu {
+        crate::panels::trap_presets::set_menu_states(menu, &mut states);
+    }
+    let (.., states) =
+        held.insert((ui.special_characters_grid, separations, ui.paragraph_menu.clone(), ui.trap_presets_menu.clone(), Tracked::new(states)));
     with(states)
 }

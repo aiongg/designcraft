@@ -24,6 +24,7 @@ pub(crate) mod table_counts;
 pub(crate) mod table_read;
 pub mod table_styles;
 pub mod tabs;
+pub mod trap_presets;
 pub mod typography;
 
 #[cfg(not(target_arch = "wasm32"))]
