@@ -271,7 +271,7 @@ pub(crate) fn adjust_layout(id: &str, d: &mut Document, before: &LayoutSnapshot,
             let edges = [(from.x0, Side::Low), (from.x1, Side::High)].map(|(x, side)| page_under(x, side, page, neighbours, &pages));
             // A change of any page an edge lies over moves that edge, whichever page has the centre,
             // and so does a page between them that pushes the pages apart.
-            let changed = page.changed || edges.iter().any(|p| p.changed || p.shift() != page.shift());
+            let changed = page.changed || edges.iter().any(|p| p.changed || (p.shift() - page.shift()).hypot() > SAME);
             if !changed || held.holds(it) {
                 if changed {
                     report.kept_hidden += usize::from(held.hides(it));
