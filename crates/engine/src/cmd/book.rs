@@ -7,6 +7,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use super::{CommandSpec, always, bad, cmd, ok, str_param};
+#[cfg(not(target_arch = "wasm32"))]
+use crate::disk_version::FileStamp;
 use crate::{EngineError, Result, Session};
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -1325,17 +1327,27 @@ fn regular_file(path: &str) -> std::result::Result<std::fs::Metadata, MemberStat
     }
 }
 
-/// The member file at `path` (resolved), from `cache` while its length and modified time are unchanged, and its
-/// canonical path when it has one.
+/// What [`probe`] finds of a member.
 #[cfg(not(target_arch = "wasm32"))]
-fn probe(cache: &mut HashMap<std::path::PathBuf, MemberInfo>, path: &str) -> (MemberStatus, Option<std::path::PathBuf>) {
+struct Probed {
+    status: MemberStatus,
+    /// The canonical path of the file, when there is one.
+    key: Option<std::path::PathBuf>,
+    /// The version of the file, looked at before it was read.
+    stamp: Option<FileStamp>,
+}
+
+/// The member file at `path` (resolved), from `cache` while its length and modified time are unchanged.
+#[cfg(not(target_arch = "wasm32"))]
+fn probe(cache: &mut HashMap<std::path::PathBuf, MemberInfo>, path: &str) -> Probed {
     let meta = match regular_file(path) {
         Ok(meta) => meta,
-        Err(status) => return (status, None),
+        Err(status) => return Probed { status, key: None, stamp: None },
     };
+    let stamp = Some(FileStamp::from(&meta));
     let key = match crate::io::canonicalize(path) {
         Ok(key) => key,
-        Err(e) => return (MemberStatus::Unreadable(format!("{path}: {e}")), None),
+        Err(e) => return Probed { status: MemberStatus::Unreadable(format!("{path}: {e}")), key: None, stamp },
     };
     let (len, modified) = (meta.len(), meta.modified().ok());
     if let Some(info) = cache.get(&key)
@@ -1343,9 +1355,9 @@ fn probe(cache: &mut HashMap<std::path::PathBuf, MemberInfo>, path: &str) -> (Me
         && info.len == len
         && info.modified == modified
     {
-        return (MemberStatus::Available(info.clone()), Some(key));
+        return Probed { status: MemberStatus::Available(info.clone()), key: Some(key), stamp };
     }
-    match load(path) {
+    let status = match load(path) {
         Ok(d) => {
             let pages = d.page_count();
             let info = MemberInfo {
@@ -1362,13 +1374,14 @@ fn probe(cache: &mut HashMap<std::path::PathBuf, MemberInfo>, path: &str) -> (Me
             if modified.is_some() {
                 cache.insert(key.clone(), info.clone());
             }
-            (MemberStatus::Available(info), Some(key))
+            MemberStatus::Available(info)
         }
         Err(e) => {
             cache.remove(&key);
-            (MemberStatus::Unreadable(e.to_string()), Some(key))
+            MemberStatus::Unreadable(e.to_string())
         }
-    }
+    };
+    Probed { status, key: Some(key), stamp }
 }
 
 /// The open book's document at `index`, read through the session's member cache.
@@ -1377,7 +1390,7 @@ pub fn member_status(s: &mut Session, index: usize) -> Result<MemberStatus> {
     let b = s.book.as_ref().ok_or_else(no_book)?;
     let stored = b.documents.get(index).ok_or_else(|| bad("book", format!("no document {index}")))?;
     Ok(match chapter(b, stored) {
-        Ok(path) => probe(&mut s.book_members, &path).0,
+        Ok(path) => probe(&mut s.book_members, &path).status,
         Err(e) => MemberStatus::Refused(e.to_string()),
     })
 }
@@ -1414,30 +1427,29 @@ fn refuse_unavailable(s: &Session, command: &str, indices: &[usize], before: &st
 
 #[cfg(not(target_arch = "wasm32"))]
 fn list(s: &mut Session) -> Result<Value> {
+    let rows = std::mem::take(&mut s.book_rows);
     let b = s.book.as_ref().ok_or_else(no_book)?;
     let mut probed = Vec::with_capacity(b.documents.len());
     for stored in &b.documents {
         probed.push(match chapter(b, stored) {
             Ok(file) => {
-                let (status, key) = probe(&mut s.book_members, &file);
-                (file, status, key)
+                let found = probe(&mut s.book_members, &file);
+                (file, found)
             }
-            Err(e) => (stored.clone(), MemberStatus::Refused(e.to_string()), None),
+            Err(e) => (stored.clone(), Probed { status: MemberStatus::Refused(e.to_string()), key: None, stamp: None }),
         });
     }
     // Open documents are looked up only when a member has a file to compare, so a book of unresolvable paths
     // touches no file.
-    let mut open: Option<Vec<(std::path::PathBuf, bool)>> = None;
+    let open = if probed.iter().any(|(_, found)| found.key.is_some()) { preflight::open_documents(s) } else { HashMap::new() };
     let (mut first, mut expected, mut blocked) = (1usize, Some(1usize), None);
     // The chapter number of the document before, as Update Numbering would give it.
     let mut chapter = Some(0u32);
     let mut docs = Vec::with_capacity(probed.len());
-    let preflight = preflight::Standings::new(s);
-    for (i, (stored, (file, status, key))) in b.documents.iter().zip(&probed).enumerate() {
-        let (is_open, modified) = key.as_ref().map_or((false, false), |key| {
-            let open = open.get_or_insert_with(|| s.docs.iter().filter_map(|d| Some((identity(d.path.as_deref()?).ok()?, d.is_dirty()))).collect());
-            open.iter().find(|(id, _)| id == key).map_or((false, false), |(_, dirty)| (true, *dirty))
-        });
+    let mut preflight = preflight::Standings::new(s, rows);
+    for (i, (stored, (file, Probed { status, key, stamp }))) in b.documents.iter().zip(&probed).enumerate() {
+        let window = key.as_ref().and_then(|key| open.get(key)).copied();
+        let (is_open, modified) = (window.is_some(), window.is_some_and(crate::DocState::is_dirty));
         let mut row = match status.info() {
             Some(m) => {
                 chapter = chapter.map(|c| chapter_after(c, m.chapter_source, m.chapter_number));
@@ -1462,7 +1474,7 @@ fn list(s: &mut Session) -> Result<Value> {
                 })
             }
         };
-        row["preflight"] = preflight.as_ref().map_or(Value::Null, |p| p.row(file));
+        row["preflight"] = preflight.as_mut().map_or(Value::Null, |p| p.row(file, preflight::OnDisk::probed(status, *stamp), window));
         docs.push(row);
     }
     let sync_options = serde_json::to_value(&b.sync_options).map_err(|e| EngineError::Other(e.to_string()))?;
@@ -1470,8 +1482,11 @@ fn list(s: &mut Session) -> Result<Value> {
         "path": b.path, "modified": b.modified, "styleSource": b.style_source, "numberingNeedsUpdate": b.numbering_needs_update, "documents": docs,
         "selection": b.selection, "syncOptions": sync_options, "blockedBy": blocked
     });
-    let kept: HashSet<std::path::PathBuf> = probed.into_iter().filter_map(|(_, _, key)| key).collect();
+    let rows = preflight.map(preflight::Standings::into_rows).unwrap_or_default();
+    drop(open);
+    let kept: HashSet<std::path::PathBuf> = probed.into_iter().filter_map(|(_, found)| found.key).collect();
     s.book_members.retain(|key, _| kept.contains(key));
+    s.book_rows = rows;
     Ok(result)
 }
 
@@ -1855,7 +1870,7 @@ pub fn specs() -> Vec<CommandSpec> {
         cmd!(query "book.tocFreshness", "Book Table of Contents Freshness", [], None,
         "{check?: bool} → {configured, fresh, reason?}; read-only validation of saved Book TOC sources, numbering and content. configured is false with fresh false and a reason when the Book could not be checked for an Entire Book table (an unreadable chapter, or a size limit). With check false it only looks for an Entire Book table and returns {configured} without fresh when there is one", has_book, |s, p| toc_freshness(s, p)),
         cmd!(noundo "book.preflight", "Preflight Book", [], None,
-        "{documents?: [index] (default the whole book), profile?: name of a built-in or user preflight profile (default the working profile), useEmbedded?: bool = false (each document with the profile it opens with; `profile` is ignored), layers?: all|visible|visiblePrintable, nonPrinting?: bool, pasteboard?: bool (default: the Preflight Options), report?: {format?: txt|pdf (default: by the extension of its path, else txt), path?} (writes what was found in each document, with the cause and the fix of each kind of issue)} — checks the documents in book order, one that is open as it is now, the others from their files; no document is opened or changed, and one that can't be checked doesn't stop the others → as book.preflightResult, and with `report` also report: {path, bytes}, or {base64, fileName} without a path", has_book, |s, p| {
+        "{documents?: [index] (default the whole book), profile?: name of a built-in or user preflight profile (default the working profile), useEmbedded?: bool = false (each document with the profile it opens with; `profile` is ignored), layers?: all|visible|visiblePrintable, nonPrinting?: bool, pasteboard?: bool (default: the Preflight Options), report?: {format?: txt|pdf (default: by the extension of its path, else txt), path?} (writes what was found in each document, with the cause and the fix of each kind of issue)} — checks the documents in book order, one that is open as it is now, the others from their files; no document is opened or changed, and one that can't be checked doesn't stop the others. Refused while a preflight of the book that writes a report is running → as book.preflightResult, and with `report` also report: {path, bytes}, or {base64, fileName} without a path", has_book, |s, p| {
             #[cfg(not(target_arch = "wasm32"))]
             {
                 preflight::run(s, p)
@@ -1867,7 +1882,7 @@ pub fn specs() -> Vec<CommandSpec> {
             }
         }),
         cmd!(query "book.preflightResult", "Preflight Book Results", [], None,
-        "{} → what the latest book.preflight of this session found, as it stands now; null before the first: {checked, unknown (documents checked and not), errors, warnings (in the documents checked; a file listed twice counts once), members: [{index, path, file, status: clean (no errors)|errors|unknown, errors, warnings (null when unknown), stale (the document changed since it was checked: its status is unknown), error? (why it is unknown), profile: {name, source, missing?}, profileDiffers, opensWith? (the profile it opens with, when that is another one), usedOpenDocument}], profile? (the one for every document), useEmbedded, layers, nonPrinting, pasteboard, running, stopped (ended before the last document), finished?: UTC time}. The results stay until the book is closed", has_book, |s, _| {
+        "{} → what the latest book.preflight of this session found, as it stands now; null before the first: {checked, unknown (documents checked and not), documentsWithErrors, errors, warnings (in the documents checked; a file listed twice, under one name or two, counts once), members: [{index, path, file, status: clean (no errors)|errors|unknown, errors, warnings (null when unknown), stale (it was checked and changed since: its status is unknown), error? (why it is unknown), profile: {name, source, missing?}, profileDiffers, opensWith? (the profile it opens with, when that is another one), usedOpenDocument}], profile? (the one for every document), useEmbedded, layers, nonPrinting, pasteboard, running, stopped (ended before the last document), finished?: UTC time}. The results stay until the book is closed", has_book, |s, _| {
             #[cfg(not(target_arch = "wasm32"))]
             {
                 preflight::result(s)

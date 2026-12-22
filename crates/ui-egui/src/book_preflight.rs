@@ -352,10 +352,9 @@ pub(crate) use job::{cancel, poll, progress};
 
 #[cfg(not(target_arch = "wasm32"))]
 mod job {
-    use std::collections::HashSet;
     use std::panic::{AssertUnwindSafe, catch_unwind};
     use std::sync::Arc;
-    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
     use std::sync::mpsc::{Receiver, TryRecvError};
 
     use designcraft_engine::cmd::book::preflight::{BookRun, Checked, begin, finish, latest, running, store};
@@ -373,28 +372,44 @@ mod job {
         Done(Option<Result<Value, String>>),
     }
 
+    /// The phases of a check. It goes on to `WRITING` or is `ABANDONED`, never both, so what is said of its report is
+    /// what happened to it.
+    const CHECKING: u8 = 0;
+    const WRITING: u8 = 1;
+    const ABANDONED: u8 = 2;
+
     #[derive(Default)]
     struct Stop {
         /// End after the document it is on.
         now: AtomicBool,
-        /// Nobody waits for the check any more: it writes no report either.
-        abandoned: AtomicBool,
+        phase: AtomicU8,
     }
 
     /// A check going on in the background. Dropping it abandons the check.
     pub(super) struct Job {
         run: u64,
         total: usize,
+        /// It writes a report when it ends.
+        report: bool,
         messages: Receiver<Message>,
         stop: Arc<Stop>,
         /// The document it is on.
         at: Option<(usize, String)>,
     }
 
+    impl Job {
+        /// Ends the check after the document it is on, without a report. False when it is past that: its report is
+        /// written or being written.
+        fn abandon(&self) -> bool {
+            self.stop.now.store(true, Ordering::Release);
+            let was = self.stop.phase.compare_exchange(CHECKING, ABANDONED, Ordering::AcqRel, Ordering::Acquire);
+            matches!(was, Ok(_) | Err(ABANDONED))
+        }
+    }
+
     impl Drop for Job {
         fn drop(&mut self) {
-            self.stop.abandoned.store(true, Ordering::Release);
-            self.stop.now.store(true, Ordering::Release);
+            self.abandon();
         }
     }
 
@@ -410,7 +425,7 @@ mod job {
                 return;
             }
         }
-        if stop.abandoned.load(Ordering::Acquire) {
+        if stop.phase.compare_exchange(CHECKING, WRITING, Ordering::AcqRel, Ordering::Acquire).is_err() {
             return;
         }
         let report = catch_unwind(AssertUnwindSafe(|| run.write_report()));
@@ -426,7 +441,10 @@ mod job {
         let (tx, messages) = std::sync::mpsc::channel();
         let stop = Arc::new(Stop::default());
         app.book_preflight.said = None;
-        app.book_preflight.job = Some(Job { run: id, total, messages, stop: Arc::clone(&stop), at: None });
+        let report = params.get("report").is_some();
+        app.book_preflight.job = Some(Job { run: id, total, report, messages, stop: Arc::clone(&stop), at: None });
+        // The command that does the same without the window.
+        app.session.journal.push(("book.preflight".to_owned(), params.clone()));
         if !crate::preflight_worker::background() {
             work(run, &stop, &mut |message| tx.send(message).is_ok());
             drop(tx);
@@ -461,17 +479,27 @@ mod job {
     /// Takes what the check found since the last frame.
     pub(crate) fn poll(app: &mut DesignApp) {
         let Some(job) = &app.book_preflight.job else { return };
-        if running(&app.session, job.run) {
+        // Once the report is being written, the check ends by itself and says so.
+        if running(&app.session, job.run) || (job.report && !job.abandon()) {
             take_messages(app);
+            return;
+        }
+        // Nothing waits for it any more. A run with a report is never replaced, so its book is gone.
+        let why = if job.report {
+            Some("The book was closed during its preflight, so the report was not written.")
         } else {
-            // Its book was closed or another check began: nothing waits for it.
-            app.book_preflight.job = None;
+            latest(&app.session).filter(|run| *run != job.run).map(|_| "Another preflight of the book took the place of the one that was running.")
+        };
+        app.book_preflight.job = None;
+        if let Some(why) = why {
+            let why = crate::i18n::tr(&app.ui.language, why).to_owned();
+            app.status_announced(why);
         }
     }
 
     fn take_messages(app: &mut DesignApp) {
         while let Some(job) = app.book_preflight.job.as_mut() {
-            let run = job.run;
+            let (run, report) = (job.run, job.report);
             match job.messages.try_recv() {
                 Ok(Message::Checking(at, name)) => job.at = Some((at, name)),
                 Ok(Message::Checked(checked)) => {
@@ -484,7 +512,7 @@ mod job {
                 Err(TryRecvError::Empty) => break,
                 Err(TryRecvError::Disconnected) => {
                     app.book_preflight.job = None;
-                    ended(app, run, None);
+                    ended(app, run, report.then(|| Err("the preflight ended early".to_owned())));
                 }
             }
         }
@@ -492,44 +520,48 @@ mod job {
 
     /// Says how the run ended, in the status line, the Book panel and the live region.
     fn ended(app: &mut DesignApp, run: u64, report: Option<Result<Value, String>>) {
-        finish(&mut app.session, run);
-        let result = app.session.execute("book.preflightResult", &json!({})).unwrap_or_default();
-        let mut message = summary(&app.ui.language, &result);
+        // Without its book there is only the report to speak of.
+        let mut message = String::new();
+        if running(&app.session, run) {
+            finish(&mut app.session, run);
+            let result = app.session.execute("book.preflightResult", &json!({})).unwrap_or_default();
+            message = summary(&app.ui.language, &result);
+        }
         let said = match &report {
             Some(Ok(file)) => Some(("Report saved: {path}", "{path}", file["path"].as_str().unwrap_or_default())),
             Some(Err(e)) => Some(("The report was not saved: {error}", "{error}", e.as_str())),
             None => None,
         };
         if let Some((text, key, value)) = said {
-            message = format!("{message} {}", crate::i18n::tr(&app.ui.language, text).replace(key, value));
+            message = format!("{message} {}", crate::i18n::tr(&app.ui.language, text).replace(key, value)).trim_start().to_owned();
+        }
+        if message.is_empty() {
+            return;
         }
         app.book_preflight.said = Some((run, message.clone()));
         app.status_announced(message);
     }
 
-    /// `result`, the answer of `book.preflightResult`, in a sentence or two. A file listed twice counts once.
+    /// `result`, the answer of `book.preflightResult`, in a sentence or two.
     fn summary(lang: &str, result: &Value) -> String {
-        let mut seen = HashSet::new();
-        let members = result["members"].as_array().map(Vec::as_slice).unwrap_or_default();
-        let files: Vec<&Value> = members.iter().filter(|m| seen.insert(m["file"].as_str())).collect();
-        let with = |status: &str| files.iter().filter(|m| m["status"] == status).count();
-        let text = if result["stopped"] == true {
-            "Preflight stopped: {n} of the {total} documents checked have errors."
+        let count = |key: &str| result[key].as_u64().unwrap_or(0);
+        let (checked, unknown) = (count("checked"), count("unknown"));
+        let (text, total) = if result["stopped"] == true {
+            ("Preflight stopped: {n} of the {total} documents checked have errors.", checked)
         } else {
-            "Preflight finished: {n} of {total} documents have errors."
+            ("Preflight finished: {n} of {total} documents have errors.", checked + unknown)
         };
-        let unknown = with("unknown");
-        let total = if result["stopped"] == true { files.len() - unknown } else { files.len() };
-        let mut out = crate::i18n::tr(lang, text).replace("{n}", &with("errors").to_string()).replace("{total}", &total.to_string());
+        let errors = count("documentsWithErrors").to_string();
+        let mut out = crate::i18n::tr(lang, text).replace("{n}", &errors).replace("{total}", &total.to_string());
         if unknown > 0 {
-            out = format!("{out} {}", counted(lang, unknown as u64, "1 document was not checked.", "{n} documents were not checked."));
+            out = format!("{out} {}", counted(lang, unknown, "1 document was not checked.", "{n} documents were not checked."));
         }
         out
     }
 
     pub(crate) fn progress(app: &DesignApp) -> Progress {
         let state = &app.book_preflight;
-        if let Some(job) = &state.job {
+        if let Some(job) = state.job.as_ref().filter(|job| running(&app.session, job.run)) {
             let line = job.at.as_ref().map(|(at, name)| {
                 crate::i18n::tr(&app.ui.language, "Preflighting {n} of {total}: {file}")
                     .replace("{n}", &at.to_string())
