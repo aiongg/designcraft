@@ -258,9 +258,11 @@ pub(super) fn export_bytes(app: &mut DesignApp, p: &Value, ext: &str, cmd: &str)
     // contract pins `"warnings": []` for the page reports, and a format that has no report
     // of its own (text, XML) would otherwise answer `null` — the same thing said two ways.
     let mut out = json!({"path": path, "bytes": bytes.len(), "warnings": r["warnings"].as_array().cloned().unwrap_or_default()});
-    // A booklet's printer spreads.
-    if !r["sheets"].is_null() {
-        out["sheets"] = r["sheets"].clone();
+    // A booklet's printer spreads, and what is worth knowing about it but no warning.
+    for key in ["sheets", "notes"] {
+        if !r[key].is_null() {
+            out[key] = r[key].clone();
+        }
     }
     show_export_warnings(app, &path, &out);
     Ok(out)

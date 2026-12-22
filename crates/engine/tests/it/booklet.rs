@@ -416,6 +416,17 @@ fn options_that_dont_apply_are_refused_or_said_to_be_ignored() {
     let stored = plan(&mut s, json!({"useDocumentSettings": true}));
     assert_eq!(codes(&stored), ["optionIgnored"]);
     assert!(stored["conflicts"][0]["message"].as_str().unwrap().contains("scaling"));
+    assert_eq!(stored["conflicts"][0]["level"], "info", "nobody chose it for this booklet");
+    let r = s.execute("file.printBooklet", &json!({"useDocumentSettings": true})).unwrap();
+    assert!(r["notes"].to_string().contains("scaling") && !r["warnings"].to_string().contains("scaling"), "{r}");
+    // A preset was chosen for it: what it can't use is a warning, also an option this version doesn't know.
+    let from = json!({"scaling": "exact", "fromLater": 1});
+    s.execute("preset.save", &json!({"kind": "print", "name": "Exact", "settings": {}, "keep": ["scaling", "fromLater"], "from": from})).unwrap();
+    let named = plan(&mut s, json!({"preset": "Exact"}));
+    assert_eq!(codes(&named), ["optionIgnored", "optionIgnored"]);
+    assert!(named["conflicts"].as_array().unwrap().iter().all(|c| c["level"] == "warning"), "{named}");
+    let said = named["conflicts"].to_string();
+    assert!(said.contains("1 preset option doesn't apply to a booklet: `scaling`") && said.contains("fromLater"), "{said}");
     assert_eq!(cells(&stored), json!([[16, 1], [14, 3], [12, 5], [10, 7]]), "the front of each sheet");
     for mode in ["rgb", "cmyk"] {
         s.execute("document.outputSettings", &json!({"kind": "print", "settings": {"colorMode": mode}})).unwrap();

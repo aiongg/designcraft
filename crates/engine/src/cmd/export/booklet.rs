@@ -12,6 +12,7 @@ use super::pdf::{options_for, pages_param};
 use super::settings::{PER_JOB_KEYS, effective_params, keys, numbering};
 use super::{EngineError, Result, Session, Value, bad, json, str_param};
 use crate::cmd::print::color::ColorPlan;
+use crate::cmd::print::presets::Named;
 use crate::cmd::print::{PageOrder, bool_opt, build_job};
 
 pub(super) const ID: &str = "file.printBooklet";
@@ -101,9 +102,21 @@ fn request(s: &Session, p: &Value) -> Result<Request> {
             used
         });
         if !dropped.is_empty() {
-            let from = if given(p, "preset") { "the preset" } else { "the document's print settings" };
-            notes.push(BookletConflict::warning(ConflictCode::OptionIgnored, format!("left out of the booklet: {} from {from}", dropped.join(", "))));
+            let names = dropped.join(", ");
+            notes.push(if given(p, "preset") {
+                let said = match dropped.len() {
+                    1 => "1 preset option doesn't apply to a booklet".to_owned(),
+                    n => format!("{n} preset options don't apply to a booklet"),
+                };
+                BookletConflict::warning(ConflictCode::OptionIgnored, format!("{said}: {names}"))
+            } else {
+                // Nobody chose these for this booklet, so nothing asked for is lost.
+                BookletConflict::info(ConflictCode::OptionIgnored, format!("left out of the booklet: {names} from the document's print settings"))
+            });
         }
+    }
+    if let Some(preset) = Named::of(s, p) {
+        notes.extend(preset.warnings().map(|w| BookletConflict::warning(ConflictCode::OptionIgnored, w)));
     }
     let p = &params;
     // A booklet takes no colour handling: DesignCraft converts what `output` or grey asks for.
@@ -460,14 +473,17 @@ fn print_booklet_with(
     let dry_run = rq.print && bool_opt(ID, &rq.params, "dryRun", false)?;
     let written =
         write_booklet(&crate::cmd::interchange::with_pdf_boxes(&st.doc), &s.cache, &rq.opts, &plan).map_err(|e| EngineError::Other(e.to_string()))?;
+    let said = |level: ConflictLevel| plan.conflicts.iter().filter(move |c| c.level == level).map(|c| c.message.clone());
     let mut warnings = written.warnings;
-    warnings.extend(plan.conflicts.iter().filter(|c| c.level != ConflictLevel::Error).map(|c| c.message.clone()));
+    warnings.extend(said(ConflictLevel::Warning));
+    let notes: Vec<String> = said(ConflictLevel::Info).collect();
     let mut out = json!({
         "sheets": written.pages,
         "parts": parts_json(&plan, rq.opts.kind),
         "signatures": plan.parts.iter().map(|part| part.signatures).sum::<usize>(),
         "skippedHidden": plan.skipped_hidden,
         "warnings": warnings,
+        "notes": notes,
     });
     let bytes = written.bytes;
     #[cfg(not(target_arch = "wasm32"))]

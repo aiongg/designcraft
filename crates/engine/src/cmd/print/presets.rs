@@ -135,7 +135,7 @@ impl Named {
     }
 
     /// The print preset the parameters `given` name; `None` without one, and for a built-in PDF preset.
-    pub(super) fn of(s: &Session, given: &Value) -> Option<Self> {
+    pub(crate) fn of(s: &Session, given: &Value) -> Option<Self> {
         str_param(given, "preset").filter(|name| pdf_preset(name).is_none()).and_then(|name| Self::find(s, name))
     }
 
@@ -145,7 +145,7 @@ impl Named {
     }
 
     /// One warning for each option the job left out.
-    pub(super) fn warnings(&self) -> impl Iterator<Item = String> + '_ {
+    pub(crate) fn warnings(&self) -> impl Iterator<Item = String> + '_ {
         self.ignored.iter().map(|key| format!("preset option `{key}` isn't available in this version"))
     }
 

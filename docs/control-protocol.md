@@ -109,7 +109,8 @@ Booklets: `file.printBooklet` writes or prints imposed pages: `type` (`saddleSti
 `sequence`, `reverseOrder`, and the job options of `file.print` with `print: true`. `file.bookletPlan` takes the same
 parameters except `path` and writes nothing: it returns the printer spreads (`cells` are page numbers, `rects` where
 they lie on the sheet and `visible` what is drawn of each: cut at the fold and at margins too small for it, in points),
-each part's sheet, and `conflicts`; one of level `error` is why `file.printBooklet` would refuse.
+each part's sheet, and `conflicts`; one of level `error` is why `file.printBooklet` would refuse, and
+its result has the others as `warnings` and, for level `info`, as `notes`.
 
 `app.printBooklet` without `path` and `print` opens the Print Booklet dialog (`ui.dialog.open {id: "printBooklet"}` does too).
 Its fields for `ui.dialog.set`: `type`, `pages` (as typed), `spaceBetween`, `bleedBetween`, `creep`, `signatureSize`,
