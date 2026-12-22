@@ -1322,6 +1322,8 @@ fn run_ui_part4(app: &mut DesignApp, id: &str, p: &Value) -> Option<Result<Value
         }
         "app.editPreflightProfile" => crate::preflight_profile_dialog::command(app, p),
         "app.preflightOptions" => crate::preflight_options_dialog::open(app),
+        "app.preflightBook" => crate::book_preflight::open(app, p),
+        "app.openBookMemberWithErrors" => crate::book_preflight::open_member(app, p),
         "view.separations" => separations_view(app, p),
         "view.firstPage" | "view.previousPage" | "view.nextPage" | "view.lastPage" => {
             let n = app.session.active().map_or(0, |d| d.doc.page_count());

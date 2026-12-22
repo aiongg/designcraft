@@ -3812,6 +3812,7 @@ pub(crate) fn dialog_title(app: &DesignApp, d: &Dialog) -> String {
         crate::ink_manager::ID => crate::i18n::tr(&app.ui.language, "Ink Manager"),
         crate::preflight_profile_dialog::ID => crate::i18n::tr(&app.ui.language, "Preflight Profile Editor"),
         crate::preflight_options_dialog::ID => crate::i18n::tr(&app.ui.language, "Preflight Options"),
+        crate::book_preflight::ID => crate::i18n::tr(&app.ui.language, "Preflight Book Options"),
         crate::package_dialog::INSTRUCTIONS => crate::i18n::tr(&app.ui.language, "Printing Instructions"),
         crate::object_style_dialog::ID => crate::i18n::tr(&app.ui.language, crate::object_style_dialog::title(d)),
         id => match id.strip_prefix("cmd:").and_then(designcraft_engine::find_command) {
@@ -3843,6 +3844,7 @@ pub(crate) fn footer_labels(app: &DesignApp, d: &Dialog) -> (String, &'static st
         "closeDocument" => crate::i18n::tr(&app.ui.language, "  Save  ").to_string(),
         "updateLink" => crate::i18n::tr(&app.ui.language, "  Update  ").to_string(),
         crate::panels::preflight::REPLACE_DIALOG => crate::i18n::tr(&app.ui.language, "Replace").to_string(),
+        crate::book_preflight::ID => crate::i18n::tr(&app.ui.language, "Preflight").to_string(),
         crate::panels::preflight::REMOVE_DIALOG => crate::i18n::tr(&app.ui.language, "Remove").to_string(),
         link_forms::WARNING | link_forms::OUTPUT => crate::i18n::tr(&app.ui.language, link_forms::accept_label(&d.id)).to_string(),
         relink_forms::UNLINK_MISSING => crate::i18n::tr(&app.ui.language, "Unlink").to_string(),
@@ -5716,6 +5718,7 @@ fn confirm_part6(app: &mut DesignApp, d: Dialog) -> Result<Value, String> {
         crate::ink_manager::ID => crate::ink_manager::confirm(app, &d),
         crate::preflight_profile_dialog::ID => crate::preflight_profile_dialog::confirm(app, &d),
         crate::preflight_options_dialog::ID => crate::preflight_options_dialog::confirm(app, &d),
+        crate::book_preflight::ID => crate::book_preflight::confirm(app, &d),
         crate::package_dialog::ID | crate::package_dialog::INSTRUCTIONS => {
             let r = if d.id == crate::package_dialog::ID {
                 crate::package_dialog::confirm(app, &d)

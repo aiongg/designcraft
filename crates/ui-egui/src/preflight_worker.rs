@@ -406,7 +406,7 @@ impl Worker {
 /// Whether checks run on the worker: not in tests (they can start one with [`start_worker`]) and
 /// not with `DESIGNCRAFT_SYNC_RENDER` set.
 #[cfg(not(target_arch = "wasm32"))]
-fn background() -> bool {
+pub(crate) fn background() -> bool {
     !cfg!(test) && std::env::var_os("DESIGNCRAFT_SYNC_RENDER").is_none()
 }
 

@@ -524,6 +524,11 @@ pub fn running(s: &Session, run: u64) -> bool {
     s.book.as_ref().and_then(|b| b.preflight.as_ref()).is_some_and(|r| r.run == run && r.finished.is_none())
 }
 
+/// The book's latest run, going on or ended.
+pub fn latest(s: &Session) -> Option<u64> {
+    Some(s.book.as_ref()?.preflight.as_ref()?.run)
+}
+
 /// Checks everything `run` has left and keeps the results.
 fn complete(s: &mut Session, run: &mut BookRun) -> Vec<(String, Checked)> {
     let mut out = Vec::with_capacity(run.len());

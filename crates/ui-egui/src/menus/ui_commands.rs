@@ -534,6 +534,18 @@ pub const UI_COMMANDS: &[(&str, &str, Option<&str>, &str)] = &[
         "{} — the working profile, the profile documents open with and which objects are checked (preflight.options)",
     ),
     (
+        "app.preflightBook",
+        "Preflight Book…",
+        None,
+        "{documents?: [index]} — Preflight Book Options for the open book, for these documents or else those selected in the Book panel (book.preflight checks without the window)",
+    ),
+    (
+        "app.openBookMemberWithErrors",
+        "Open Book Document with Its Errors",
+        None,
+        "{index} — open the book's document at this zero-based index, as a double-click in the Book panel does: with the Preflight panel when the latest Preflight Book found errors in it (book.openDocument opens it without the window)",
+    ),
+    (
         "view.separations",
         "Separations Preview",
         None,

@@ -596,6 +596,8 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("Endnotes", "הערות סיום"),
     ("Entire Pasteboard", "משטח העבודה כולו"),
     ("Erase", "מחיקה"),
+    ("Preflight Book…", "בדיקת קדם-דפוס לספר…"),
+    ("Open Book Document with Its Errors", "פתיחת מסמך בספר עם השגיאות שלו"),
     ("Export Book to PDF…", "ייצוא ספר ל-PDF…"),
     ("Export EPUB (Fixed Layout)…", "ייצוא EPUB (פריסה קבועה)…"),
     ("Export EPUB (Reflowable)…", "ייצוא EPUB (גמיש)…"),
