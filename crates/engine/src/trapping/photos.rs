@@ -3,12 +3,16 @@
 //! The page's paint list says where its images are, placed directly or inside text, tables, parent
 //! pages and placed PDFs, and what is painted over them. A pixel shows an image when its middle does and no
 //! opaque fill, stroke or text is over it there. What is over an image without hiding it, transparent or
-//! overprinting, is part of the image. An image of one color, as a shadow is, counts as artwork.
+//! overprinting, is part of the image. An image of one color, as a shadow is, counts as artwork, and so does one
+//! printed only in inks that trapping looks through, such as a varnish: what is under it stays what it was.
 
 use craft_prepress::flatten::kurbo::{self, BezPath, PathEl, Point};
 use craft_prepress::flatten::pdf::{ReadOptions, read_page};
 use craft_prepress::flatten::{BlendMode, FillRule, GroupItem, ImageItem, ImageSpace, Item};
 use craft_prepress::{Fallback, Plates};
+use designcraft_doc::Document;
+
+use super::plates::clear_inks;
 
 /// The label of images past the last number: [`designcraft_trap`] traps them as artwork, whose label is 0.
 const TOO_MANY: u16 = u16::MAX;
@@ -24,6 +28,8 @@ pub struct Photos {
     count: usize,
     /// The labels of the images with two colors.
     one_bit: Vec<u16>,
+    /// Which of the page's inks trapping looks through.
+    clear: Vec<bool>,
 }
 
 #[derive(Clone, Debug)]
@@ -125,14 +131,14 @@ impl Layer {
 }
 
 impl Photos {
-    /// The images of page `page` (from 0) of `pdf`, separated with `fallback`; or why they can't be told.
-    pub fn read(pdf: &[u8], page: usize, fallback: Fallback) -> Result<Self, String> {
+    /// The images of page `page` (from 0) of `pdf`, made from `doc` and separated with `fallback`; or why they can't be told.
+    pub fn read(doc: &Document, pdf: &[u8], page: usize, fallback: Fallback) -> Result<Self, String> {
         let options = ReadOptions { fallback, ..ReadOptions::default() };
         let (list, report) = read_page(pdf, page, &options).map_err(|e| e.to_string())?;
         if report.unreadable_images > 0 {
             return Err("it has images that can't be read".into());
         }
-        let mut photos = Self::default();
+        let mut photos = Self { clear: clear_inks(doc, &list.inks), ..Self::default() };
         photos.add(&list.items, &mut Vec::new(), true);
         Ok(photos)
     }
@@ -161,7 +167,7 @@ impl Photos {
     fn add_image(&mut self, image: &ImageItem, clips: &[Outline], opaque: bool) {
         let square = image.transform * kurbo::Shape::to_path(&kurbo::Rect::new(0.0, 0.0, 1.0, 1.0), TOLERANCE);
         let colors = colors(image);
-        if colors < 2 {
+        if colors < 2 || self.is_clear(&image.space) {
             // Artwork, which hides the images under it when nothing shows through it.
             if opaque && image.smask.is_none() && !image.overprint.fill {
                 self.hide(&square, FillRule::NonZero, clips);
@@ -174,6 +180,10 @@ impl Photos {
             self.one_bit.push(label);
         }
         self.layers.push(Layer::new(label, outlines(&square, FillRule::NonZero, clips)));
+    }
+
+    fn is_clear(&self, space: &ImageSpace) -> bool {
+        matches!(space, ImageSpace::Inks(inks) if inks.iter().all(|ink| self.clear.get(ink.index()) == Some(&true)))
     }
 
     /// Notes what hides the images it is painted over; nothing where there is none.
@@ -189,7 +199,7 @@ impl Photos {
         }
     }
 
-    /// How many images the page shows, those of one color left out.
+    /// How many images the page shows, those that count as artwork left out.
     pub fn count(&self) -> usize {
         self.count
     }
@@ -245,8 +255,8 @@ fn colors(image: &ImageItem) -> usize {
 #[cfg(test)]
 mod tests {
     use craft_prepress::{Options, Process, plates};
-    use designcraft_doc::Document;
     use designcraft_doc::build::NewDocument;
+    use designcraft_doc::inks::InkType;
     use designcraft_geom::{Point as At, Rect};
 
     use super::*;
@@ -254,31 +264,41 @@ mod tests {
     use crate::trapping::{Effective, Placement, SheetArea, TrapSettings};
 
     /// A 40 pt page with a photo from (10, 22) to (30, 36) counted from the top left, `more` after it. `/Two` is an image with
-    /// two colours and `/Flat` one with a single one.
+    /// two colours, `/Flat` one with a single one and `/Coat` one in the spot ink Gloss; `/Over gs` turns overprint on.
     fn page(more: &str) -> Vec<u8> {
         let content = format!("q 20 0 0 14 10 4 cm /Photo Do Q {more}");
-        let image = |id: u32, data: &str| {
+        let gloss = "[/Separation /Gloss /DeviceCMYK << /FunctionType 2 /Domain [0 1] /C0 [0 0 0 0] /C1 [0 0 0 0.1] /N 1 >>]";
+        let image = |id: u32, space: &str, data: &str| {
             format!(
-                "{id} 0 obj << /Type /XObject /Subtype /Image /Width {} /Height 1 /BitsPerComponent 8 /ColorSpace /DeviceGray /Filter /ASCIIHexDecode /Length {} >> stream\n{data}\nendstream endobj\n",
+                "{id} 0 obj << /Type /XObject /Subtype /Image /Width {} /Height 1 /BitsPerComponent 8 /ColorSpace {space} /Filter /ASCIIHexDecode /Length {} >> stream\n{data}\nendstream endobj\n",
                 data.len() / 2,
                 data.len()
             )
         };
-        let images = [image(5, "602040>"), image(6, "00FF>"), image(7, "8080>")].concat();
+        let gray = "/DeviceGray";
+        let images = [image(5, gray, "602040>"), image(6, gray, "00FF>"), image(7, gray, "8080>"), image(8, gloss, "FF80C0>")].concat();
         format!(
             "%PDF-1.7\n1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\n2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj\n\
-             3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 40 40] /Contents 4 0 R /Resources << /XObject << /Photo 5 0 R /Two 6 0 R /Flat 7 0 R >> >> >> endobj\n\
+             3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 40 40] /Contents 4 0 R /Resources << /XObject << /Photo 5 0 R /Two 6 0 R /Flat 7 0 R /Coat 8 0 R >> /ExtGState << /Over << /OP true /op true >> >> >> >> endobj\n\
              4 0 obj << /Length {} >> stream\n{content}\nendstream endobj\n{images}trailer << /Root 1 0 R >>\n%%EOF",
             content.len(),
         )
         .into_bytes()
     }
 
+    fn blank() -> Document {
+        Document::new(&NewDocument::default())
+    }
+
     /// The labels at one pixel a point.
     fn labels(more: &str) -> Vec<u16> {
+        labels_in(&blank(), more)
+    }
+
+    fn labels_in(doc: &Document, more: &str) -> Vec<u16> {
         let pdf = page(more);
         let plates = plates(&pdf, 0, 72.0, &Options::default()).unwrap();
-        Photos::read(&pdf, 0, Fallback::default()).unwrap().labels(&plates, 0).unwrap()
+        Photos::read(doc, &pdf, 0, Fallback::default()).unwrap().labels(&plates, 0).unwrap()
     }
 
     #[test]
@@ -298,15 +318,29 @@ mod tests {
         assert_eq!(at(&flat, 20, 30), 0, "an image of one colour is artwork");
         let second = labels("q 10 0 0 8 25 6 cm /Two Do Q");
         assert!(at(&second, 24, 30) == 1 && at(&second, 26, 30) == 2 && at(&second, 33, 30) == 2, "another image has its own number");
-        let two = Photos::read(&page("q 10 0 0 8 25 6 cm /Two Do Q"), 0, Fallback::default()).unwrap();
+        let two = Photos::read(&blank(), &page("q 10 0 0 8 25 6 cm /Two Do Q"), 0, Fallback::default()).unwrap();
         assert_eq!((two.count(), two.one_bit()), (2, &[2][..]));
+    }
+
+    #[test]
+    fn an_image_in_an_ink_trapping_looks_through_leaves_what_is_under_it_as_it_was() {
+        let (over, knocking_out) = ("/Over gs q 10 0 0 8 25 6 cm /Coat Do Q", "q 10 0 0 8 25 6 cm /Coat Do Q");
+        let at = |labels: &[u16], x: usize| labels[30 * 40 + x];
+        let ordinary = labels(over);
+        assert!(at(&ordinary, 26) == 2 && at(&ordinary, 33) == 2, "an ordinary spot ink makes it an image like any other");
+
+        let mut doc = blank();
+        doc.inks.set("Gloss", |ink| ink.ink_type = Some(InkType::Transparent));
+        assert_eq!(labels_in(&doc, over), labels(""), "neither the photo's part under it nor the paper beside it changes");
+        let knocked_out = labels_in(&doc, knocking_out);
+        assert!(at(&knocked_out, 24) == 1 && at(&knocked_out, 26) == 0 && at(&knocked_out, 33) == 0, "no photo is left where it knocks out");
     }
 
     /// A cyan box right of the photo, and a yellow one on it: what the preset says of objects and images decides their edges.
     #[test]
     fn the_presets_image_settings_decide_the_edges_of_a_photo_and_of_what_lies_on_it() {
         let pdf = page("1 0 0 0 k 30 4 10 14 re f 0 0 1 0 k 14 8 8 6 re f");
-        let doc = Document::new(&NewDocument::default());
+        let doc = blank();
         let trapped = |objects_to_images, placement| {
             let settings = TrapSettings { width_default: 2.0, width_black: 2.0, objects_to_images, placement, ..TrapSettings::default() };
             let effective = Effective { preset: "P".into(), settings: Some(settings), fault: None, default_unreadable: false };
@@ -315,7 +349,7 @@ mod tests {
             let page = plates(&pdf, 0, 72.0, &Options::default()).unwrap();
             let mut planes = vec![Vec::new(); page.planes.len()];
             let band = craft_prepress::Band { top: 0, page_height: page.height, plates: page };
-            let mut step = BandTrapper::new(&doc, &sheet, Photos::read(&pdf, 0, Fallback::default()).unwrap());
+            let mut step = BandTrapper::new(&doc, &sheet, Photos::read(&doc, &pdf, 0, Fallback::default()).unwrap());
             step.band(&band, |rows| {
                 planes.iter_mut().zip(&rows.plates.planes).for_each(|(plane, rows)| plane.extend_from_slice(rows));
                 Ok(())

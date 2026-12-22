@@ -56,7 +56,7 @@ impl<'a> PageTraps<'a> {
         out.sheet = sheets.get(index);
         match out.sheet {
             None => out.failed = Some("its trap preset can't be told".into()),
-            Some(sheet) if sheet.traps(dpi) => match Photos::read(pdf, index, fallback.clone()) {
+            Some(sheet) if sheet.traps(dpi) => match Photos::read(doc, pdf, index, fallback.clone()) {
                 Ok(photos) => out.step = Some(BandTrapper::new(doc, sheet, photos)),
                 // Without knowing where its images are, traps could land in photos.
                 Err(e) => out.failed = Some(format!("its images can't be located: {e}")),
