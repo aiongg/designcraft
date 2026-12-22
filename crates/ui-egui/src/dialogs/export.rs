@@ -22,7 +22,7 @@ pub(crate) const DETAILS: &str = "exportDetails";
 pub(crate) const QUIT_FORM: Form = Form::new(quit).width(440.0).extra(&[("Cancel Exports and Quit", "cancelExports")]).fixed_size();
 /// Accepting (and Escape) keeps the document open; the extra button cancels its export and closes it.
 pub(crate) const CLOSE_FORM: Form = Form::new(close).width(440.0).extra(&[("Cancel Export and Close", "cancelExport")]).fixed_size();
-/// Its one button cancels the export, as closing the dialog does (`export_jobs::keep_foreground_export`).
+/// Its one button cancels the export, as closing the dialog does (`DesignApp::cancel_foreground_export`).
 pub(crate) const PROGRESS_FORM: Form = Form::new(progress).width(440.0).fixed_size();
 pub(crate) const DETAILS_FORM: Form = Form::new(details).width(480.0);
 
@@ -138,6 +138,7 @@ fn details(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bool> {
 pub(crate) fn confirm(app: &mut DesignApp, d: &Dialog) -> Result<Value, String> {
     match d.id.as_str() {
         QUIT => app.quit_after_exports(d.b("cancelExports")),
+        PROGRESS => app.cancel_foreground_export(),
         CLOSE if d.b("cancelExport") => {
             let uid = d.fields.get("uid").and_then(Value::as_u64);
             app.session.cancel_exports(uid);

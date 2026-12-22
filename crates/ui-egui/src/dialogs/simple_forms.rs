@@ -229,12 +229,12 @@ pub(crate) fn idml_loss_lines(app: &DesignApp, d: &Dialog) -> Vec<String> {
 }
 
 /// The question before a save (`idmlLoss`), or before an export, a book's export or a repair (`purpose`). A book's
-/// documents are read as they are exported, so its losses come as a sentence (`message`).
+/// documents are read as they are exported, so its losses come as text, a line for each document (`message`).
 fn idml_loss(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bool> {
     let lead = match d.s("purpose").as_str() {
         "" => "IDML can't keep all of this document. Saving it as IDML loses:",
         "repair" => "IDML can't keep all of this document. The repaired copy lacks:",
-        "book" => "IDML can't keep all of a document of this book:",
+        "book" => "IDML can't keep all of this book. The exported files lack:",
         _ => "IDML can't keep all of this document. The exported file lacks:",
     };
     let saves = d.s("purpose").is_empty();
@@ -244,7 +244,7 @@ fn idml_loss(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bool> {
         tr(app, "Don't ask again for this document"),
     );
     let mut lines = idml_loss_lines(app, d);
-    lines.extend(Some(d.s("message")).filter(|m| !m.is_empty()));
+    lines.extend(d.s("message").lines().map(str::to_owned));
     Stack::new().id_salt("simple_idml_loss").fill_width().show(ui, |ui, _| {
         Text::new(lead.clone()).show(ui);
         for line in &lines {

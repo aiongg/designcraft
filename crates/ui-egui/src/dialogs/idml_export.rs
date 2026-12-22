@@ -51,10 +51,16 @@ pub fn open_idml_export(app: &mut DesignApp) {
 /// Book panel › Export Book to IDML: the options, then the folder. `documents`: the indices of the
 /// documents, the whole book without them.
 pub(crate) fn open_book_idml_export(app: &mut DesignApp, documents: Option<Vec<usize>>) {
+    let of = open_book(app);
     app.ui.dialog = Some(Dialog::new(
         OPTIONS,
-        json!({"compatibility": app.ui.idml_compatibility, "embedImages": app.ui.idml_embed_images, "book": true, "documents": documents}),
+        json!({"compatibility": app.ui.idml_compatibility, "embedImages": app.ui.idml_embed_images, "book": true, "of": of, "documents": documents}),
     ));
+}
+
+/// The open book as an export was asked for: its file and its documents, which the export names by their place.
+fn open_book(app: &DesignApp) -> Value {
+    app.session.book.as_ref().map_or(Value::Null, |b| json!([b.path, b.documents]))
 }
 
 fn options(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bool> {
@@ -110,7 +116,7 @@ pub(crate) fn confirm(app: &mut DesignApp, d: Dialog) -> Result<Value, String> {
         if let Some(documents) = d.fields.get("documents").filter(|v| v.is_array()) {
             params["documents"] = documents.clone();
         }
-        return export_book(app, params);
+        return export_book(app, params, d.fields.get("of").cloned().unwrap_or_default());
     }
     // Asked before the export is handed over: one in the background can't ask.
     ask_idml_loss(app, LOSS, "export", move |app, answer| {
@@ -128,10 +134,13 @@ pub(crate) fn confirm(app: &mut DesignApp, d: Dialog) -> Result<Value, String> {
     })
 }
 
-/// Asks for the folder, then about the files that are there already.
+/// Asks for the folder, then about the files that are there already. `of`: [`open_book`] when the export was asked for.
 #[cfg(not(target_arch = "wasm32"))]
-fn export_book(app: &mut DesignApp, params: Value) -> Result<Value, String> {
+fn export_book(app: &mut DesignApp, params: Value, of: Value) -> Result<Value, String> {
     app.ask_folder("Export Book to IDML", Bound::App, move |app, dir| {
+        if open_book(app) != of {
+            return failed(app, OTHER_BOOK.into());
+        }
         let mut params = params;
         params["dir"] = json!(dir);
         let files = designcraft_engine::cmd::book::book_idml_files(&app.session, &params).map_err(|e| e.to_string());
@@ -141,20 +150,25 @@ fn export_book(app: &mut DesignApp, params: Value) -> Result<Value, String> {
         };
         app.ask_replace_files(Bound::App, &files, move |app, _| {
             params["overwrite"] = json!(true);
-            write_book(app, params)
+            write_book(app, params, of)
         })
     })
 }
 
+const OTHER_BOOK: &str = "The book was closed or changed before the export started. Nothing was exported.";
+
 #[cfg(target_arch = "wasm32")]
-fn export_book(app: &mut DesignApp, _: Value) -> Result<Value, String> {
+fn export_book(app: &mut DesignApp, _: Value, _: Value) -> Result<Value, String> {
     failed(app, "books need a file system".into())
 }
 
-/// Runs the export. The documents are read only then, so what IDML can't keep of one is known
-/// from the refusal: it is shown, and the answer runs the export again.
+/// Runs the export of the book `of`. The documents are read only then, so what IDML can't keep of
+/// them is known from the refusal: it is shown, and the answer runs the export again.
 #[cfg(not(target_arch = "wasm32"))]
-fn write_book(app: &mut DesignApp, mut params: Value) -> Result<Value, String> {
+fn write_book(app: &mut DesignApp, mut params: Value, of: Value) -> Result<Value, String> {
+    if open_book(app) != of {
+        return failed(app, OTHER_BOOK.into());
+    }
     match app.run("book.exportIdml", params.clone()) {
         Ok(result) => {
             let files = result["files"].as_array().cloned().unwrap_or_default();
@@ -169,21 +183,21 @@ fn write_book(app: &mut DesignApp, mut params: Value) -> Result<Value, String> {
             app.show_warnings("Export Warnings", result["dir"].as_str().unwrap_or_default(), &json!({"warnings": warnings}));
             Ok(result)
         }
-        Err(e) if params["allowLoss"] != true && e.contains("allowLoss") => {
-            let what = e.split("; pass allowLoss").next().unwrap_or(&e).trim_start_matches("book.exportIdml: ").to_owned();
+        Err(e) => {
+            let Some(lost) = designcraft_engine::cmd::book::book_idml_losses(&e) else { return failed(app, e) };
             params["allowLoss"] = json!(true);
-            app.ui.dialog = Some(Dialog::new(LOSS, json!({"purpose": "book", "message": what})));
+            app.ui.dialog = Some(Dialog::new(LOSS, json!({"purpose": "book", "message": lost.join("\n")})));
             app.lossy_save = Some(Box::new(move |app, answer| match answer {
                 LossyAnswer::Cancel => Ok(Value::Null),
-                _ => write_book(app, params),
+                _ => write_book(app, params, of),
             }));
             Ok(Value::Null)
         }
-        Err(e) => failed(app, e),
     }
 }
 
 fn failed(app: &mut DesignApp, e: String) -> Result<Value, String> {
+    let e = crate::i18n::tr(&app.ui.language, &e).to_owned();
     app.ui.dialog = Some(Dialog::new("alert", json!({"title": "Export Book to IDML…", "file": "", "message": e})));
     Err(e)
 }
@@ -326,6 +340,45 @@ mod tests {
         for text in ["No differences found", "Not compared", "hyphenation exception", "unsaved"] {
             assert!(h.query_by_label_contains(text).is_some(), "{text}");
         }
+    }
+
+    /// One question names what every document loses, and the answer counts only for the book it was asked about.
+    #[test]
+    fn a_book_export_asks_once_about_all_its_documents() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = kit::app(1, false);
+        let mut paths = Vec::new();
+        for (name, command, params) in
+            [("a", "hyphenation.addException", json!({"word": "ex~ample"})), ("b", "bookmark.add", json!({"name": "One", "page": 0}))]
+        {
+            let path = dir.path().join(format!("{name}.designcraft"));
+            app.session.execute("file.new", &json!({"pages": 1})).unwrap();
+            app.session.execute(command, &params).unwrap();
+            app.session.execute("file.save", &json!({"path": path})).unwrap();
+            paths.push(path);
+        }
+        let out = dir.path().join("out");
+        app.session.execute("book.new", &json!({"path": dir.path().join("book.dcbook")})).unwrap();
+        app.session.execute("book.add", &json!({"paths": paths})).unwrap();
+        let asked = |app: &mut DesignApp| {
+            let of = open_book(app);
+            write_book(app, json!({"dir": out}), of).unwrap();
+            let said = app.ui.dialog.take().unwrap();
+            assert_eq!(said.id, LOSS);
+            said.s("message")
+        };
+        let said = asked(&mut app);
+        let lines: Vec<&str> = said.lines().collect();
+        assert!(lines.len() == 2 && lines[0].contains("a.designcraft") && lines[1].contains("b.designcraft"), "{said}");
+        crate::menus::answer_idml_loss(&mut app, LossyAnswer::SaveAnyway).unwrap();
+        assert!(out.join("a.idml").is_file() && out.join("b.idml").is_file());
+
+        std::fs::remove_dir_all(&out).unwrap();
+        asked(&mut app);
+        app.session.execute("book.new", &json!({"path": dir.path().join("other.dcbook")})).unwrap();
+        app.session.execute("book.add", &json!({"paths": paths[..1]})).unwrap();
+        crate::menus::answer_idml_loss(&mut app, LossyAnswer::SaveAnyway).unwrap_err();
+        assert!(!out.exists(), "another book was exported");
     }
 
     #[test]

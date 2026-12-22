@@ -15,6 +15,8 @@
 
 use serde_json::{Value, json};
 
+use crate::passwords::{names_password, without_passwords};
+
 /// One step of a script.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Step {
@@ -85,13 +87,15 @@ fn lookup<'a>(r: &str, results: &'a [Value]) -> Result<&'a Value, String> {
         head.parse::<usize>().map_err(|_| format!("bad reference `${r}`"))?
     };
     let mut v = results.get(idx).ok_or_else(|| format!("`${r}`: step {idx} hasn't run (only {} have)", results.len()))?;
+    let mut secret = false;
     for p in parts {
         v = match (v, p.parse::<usize>()) {
             (Value::Array(a), Ok(i)) => a.get(i),
             (Value::Object(o), _) => o.get(p),
             _ => None,
         }
-        .ok_or_else(|| format!("`${r}`: no `{p}` in {}", short(v)))?;
+        .ok_or_else(|| format!("`${r}`: no `{p}` in {}", if secret { "a password".into() } else { short(&without_passwords(v)) }))?;
+        secret |= names_password(p);
     }
     Ok(v)
 }
@@ -199,7 +203,15 @@ fn resolve_in(params: &Value, results: &[Value], max_ref: usize, budget: &mut us
         }
         Value::Array(a) => Value::Array(a.iter().map(|v| resolve_in(v, results, max_ref, budget)).collect::<Result<_, _>>()?),
         Value::Object(o) => {
-            Value::Object(o.iter().map(|(k, v)| Ok((k.clone(), resolve_in(v, results, max_ref, budget)?))).collect::<Result<_, String>>()?)
+            let one = |(k, v): (&String, &Value)| match resolve_in(v, results, max_ref, budget) {
+                Ok(v) => Ok((k.clone(), v)),
+                // Every error above quotes the text it is about.
+                Err(_) if names_password(k) => {
+                    Err(format!("`{k}`: a reference to an earlier step in it can't be resolved; write `$$` for each `$` of the password"))
+                }
+                Err(e) => Err(e),
+            };
+            Value::Object(o.iter().map(one).collect::<Result<_, String>>()?)
         }
         v => v.clone(),
     })

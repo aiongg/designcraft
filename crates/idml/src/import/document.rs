@@ -214,6 +214,23 @@ impl<'r> Importer<'r> {
         }
     }
 
+    /// Preferences › `ChapterNumberPreference`. A format or source with no counterpart here leaves
+    /// the setting as it is in a new document.
+    pub(super) fn chapter_numbering(&mut self, e: &El) {
+        let s = &mut self.settings;
+        if let Some(number) = e.prop("ChapterNumber").and_then(|v| v.trim().parse::<u32>().ok()) {
+            s.chapter_number = number.clamp(1, designcraft_doc::MAX_PAGE_NUMBER);
+        }
+        if let Some(style) = e.prop("ChapterNumberFormat").and_then(|v| names::numbering_format_in(&v)) {
+            s.chapter_style = style;
+        }
+        if let Some(source) = e.prop("ChapterNumberSource")
+            && let Some((source, _)) = names::CHAPTER_SOURCE.iter().find(|(_, name)| *name == source.trim())
+        {
+            s.chapter_source = *source;
+        }
+    }
+
     /// Preferences › `EPubExportPreference`: Split Document (after styles: it can name one). An
     /// empty style name splits on the styles' export tags; a style the file lacks splits nothing.
     pub(super) fn epub_split(&mut self, e: &El) {
