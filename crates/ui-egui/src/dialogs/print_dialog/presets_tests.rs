@@ -261,7 +261,11 @@ fn the_summary_names_a_presets_unknown_option() {
     app.ui.dialog = Some(super::draft(&mut app, json!({"preset": "Later", "section": "summary"})));
     let mut h = kit::harness(app);
     assert!(says(&h, WARNING));
-    let copies = |h: &egui_kittest::Harness<'_, DesignApp>| h.query_all_by_label_contains("Copies").find_map(|node| node.value()).unwrap_or_default();
+    // The row's caption is a node of its own, with its text as its value.
+    let copies = |h: &egui_kittest::Harness<'_, DesignApp>| {
+        let mut values = h.query_all_by_label_contains("Copies").filter_map(|node| node.value());
+        values.find(|value| value != "Copies").unwrap_or_default()
+    };
     assert_eq!(copies(&h), "2");
     h.state_mut().ui.dialog.as_mut().unwrap().set_field("copies", json!(4));
     kit::steps(&mut h, 2);
