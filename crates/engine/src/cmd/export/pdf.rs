@@ -486,8 +486,7 @@ pub(crate) fn print_pdf_with_progress(
     let doc: &designcraft_doc::Document = fx_doc.as_ref().unwrap_or(base2);
     let boxed = crate::cmd::interchange::with_pdf_boxes(doc);
     let doc: &designcraft_doc::Document = &boxed;
-    let mut r = designcraft_pdf::export_pdf_with_report_progress_cancel(doc, cache, opts, progress, should_cancel)
-        .map_err(|e| EngineError::Other(e.to_string()))?;
+    let mut r = designcraft_pdf::export_pdf_with_report_progress_cancel(doc, cache, opts, progress, should_cancel).map_err(super::pdf_job::failure)?;
     // Flattening and effect rasterization replace placements (and drop their layer choice), so
     // warn when the exported document has fewer placements with one than the source. A flattened
     // image also shows what it covers at the PDF's default layers, even where the copy keeps the

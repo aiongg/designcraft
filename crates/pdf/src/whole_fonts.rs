@@ -30,6 +30,8 @@ use crate::transitions::{Xref, find, object};
 #[derive(Default)]
 pub(crate) struct FontUse {
     faces: BTreeMap<u32, UsedFace>,
+    /// Every face text was set in, by id, for messages.
+    named: BTreeMap<u32, FaceRef>,
     whole: Vec<WholeFont>,
 }
 
@@ -49,7 +51,15 @@ struct WholeFont {
 impl FontUse {
     /// Text in `face` drew `glyphs`.
     pub(crate) fn add(&mut self, face: FaceRef, all_caps: bool, glyphs: impl Iterator<Item = u32>) {
+        self.named.insert(face.id(), face);
         self.faces.entry(face.id()).or_insert_with(|| UsedFace { face, glyphs: BTreeMap::new() }).glyphs.entry(all_caps).or_default().extend(glyphs);
+    }
+}
+
+impl FontUse {
+    /// The family and style of the face with `id`.
+    pub(crate) fn name(&self, id: u32) -> Option<String> {
+        self.named.get(&id).map(|face| format!("{} {}", face.family, face.style))
     }
 }
 
