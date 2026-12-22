@@ -32,6 +32,7 @@ mod booklet;
 mod common;
 mod graphics;
 mod grayscale;
+mod guides;
 mod images;
 mod metadata;
 mod paint;
