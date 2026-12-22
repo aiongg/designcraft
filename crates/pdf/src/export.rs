@@ -61,7 +61,7 @@ pub(crate) use metadata::civil;
 pub use page_images::{RgbPage, rgb_pdf};
 #[cfg(test)]
 pub(crate) use pipeline::export_pdf_with_cms;
-pub(crate) use pipeline::{MARK_CLEARANCE, MARK_LEN, exported_items, mark_start, used_bleed};
+pub(crate) use pipeline::{MARK_LEN, exported_items, mark_start};
 pub use pipeline::{
     Sheet, drawn_children, export_pdf, export_pdf_with_report, item_exported, layer_exported, page_is_blank, page_sheets, print_color, sheet_spreads,
     shown_parent_items,

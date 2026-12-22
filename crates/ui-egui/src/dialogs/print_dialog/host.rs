@@ -14,9 +14,9 @@ use craft_ui_widgets::runtime::env::{Direction, WordsOverride, with_env};
 use serde_json::{Value, json};
 
 use super::preview::{self, Preview};
-use super::{ID, PRINT_SECTIONS, SAVE, SectionSpec, advanced, color, forget_printer, general, listed, marks_bleed, separations, system_printer};
+use super::{ID, PRINT_SECTIONS, SAVE, SectionSpec, advanced, color, forget_printer, general, listed, separations, system_printer};
 use crate::DesignApp;
-use crate::dialogs::Dialog;
+use crate::dialogs::{Dialog, marks_bleed};
 
 /// The hosted dialog, while the draft is open.
 #[derive(Default)]
@@ -210,7 +210,7 @@ fn pass(app: &mut DesignApp, ctx: &egui::Context, enabled: bool, host: &mut Runt
 /// Makes the draft consistent before it is shown: what the control channel may have set, and what
 /// the printer has answered since the last pass.
 fn settle(d: &mut Dialog, ctx: &egui::Context) {
-    marks_bleed::expand_marks(d);
+    marks_bleed::settle(d);
     color::adopt_grayscale(d);
     if d.b("spreads") && d.s("sequence") != "all" {
         d.fields.insert("sequence".into(), json!("all"));
@@ -299,6 +299,7 @@ fn fields_of(d: &Dialog) -> DialogFields {
         }
         fields.set(key.as_str(), field_value(key, value));
     }
+    marks_bleed::shown(d, &mut fields);
     fields
 }
 

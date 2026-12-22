@@ -7,8 +7,8 @@
 use std::sync::Arc;
 
 use designcraft_doc::Document;
-use designcraft_geom::format_measure;
-use designcraft_pdf::PdfOptions;
+use designcraft_geom::{Unit, format_measure};
+use designcraft_pdf::{MarkStyle, PageSheet, PdfOptions, Slug, mark_warnings, page_sheets};
 use serde_json::{Value, json};
 
 use super::color::{self, ColorMode, ColorPlan, Handling};
@@ -50,8 +50,8 @@ pub(super) struct SummaryCx<'a> {
     pub(super) order: &'a PageOrder,
     pub(super) job: &'a craft_print::Job,
     pub(super) jobs: &'a Jobs,
-    /// How many PDF pages the jobs have together: a spread is one when spreads print.
-    pub(super) sheets: usize,
+    /// The PDF pages of the jobs together: a spread is one when spreads print.
+    pub(super) sheets: &'a [PageSheet],
 }
 
 impl SummaryCx<'_> {
@@ -82,20 +82,17 @@ pub(super) fn print_summary(s: &mut Session, given: &Value) -> Result<Value> {
     let p = &selection::params(s, given)?;
     let doc = &selection::printed_document(&s.doc()?.doc, p)?;
     let colors = ColorPlan::parse("file.print", p)?;
-    let opts = export::options(&colors.apply(p), doc.page_count())?;
+    let opts = export::options_for("file.print", &colors.apply(p), doc.page_count())?;
     let order = PageOrder::parse("file.print", p, opts.spreads)?;
     let job = build_job("file.print", p, doc.title.clone(), craft_print::backend())?;
     let checked = &run::check(p, &job)?;
     let jobs = &selection::visible_jobs(doc, p, &opts, &order)?;
-    let sheets: usize = jobs
-        .list
-        .iter()
-        .map(|(_, pages)| {
-            let sheet_opts = PdfOptions { pages: pages.clone(), spreads: opts.spreads, ..PdfOptions::default() };
-            designcraft_pdf::sheet_spreads(doc, &sheet_opts).len()
-        })
-        .sum();
-    let cx = SummaryCx { doc, given, params: p, opts: &opts, colors: &colors, checked, order: &order, job: &job, jobs, sheets };
+    let mut sheets = Vec::new();
+    for (_, pages) in &jobs.list {
+        let sheet_opts = PdfOptions { pages: pages.clone(), ..opts.clone() };
+        sheets.extend(page_sheets(doc, &sheet_opts).unwrap_or_default());
+    }
+    let cx = SummaryCx { doc, given, params: p, opts: &opts, colors: &colors, checked, order: &order, job: &job, jobs, sheets: &sheets };
     let mut groups = Vec::new();
     for (id, label, lines) in GROUPS {
         let lines = lines(&cx)?;
@@ -127,15 +124,16 @@ fn lines_general(cx: &SummaryCx<'_>) -> Result<Vec<Line>> {
     let layouts: Option<Vec<String>> = cx.params.get("layouts").and_then(|v| serde_json::from_value(v.clone()).ok());
     // The range as typed: page names are positions by the time the job reads them.
     let typed = str_param(cx.given, "pages").map(str::trim).filter(|text| !text.is_empty() && layouts.is_none());
-    let count = if cx.sheets == 1 { "1 page".to_owned() } else { format!("{} pages", cx.sheets) };
+    let sheets = cx.sheets.len();
+    let count = if sheets == 1 { "1 page".to_owned() } else { format!("{} pages", sheets) };
     let blank = match cx.jobs.skipped_blank.len() {
         0 => None,
         1 => Some("1 blank page skipped".to_owned()),
         n => Some(format!("{n} blank pages skipped")),
     };
     let pages = match (typed, blank) {
-        (None, None) => cx.sheets.to_string(),
-        (Some(text), None) => format!("{} ({text})", cx.sheets),
+        (None, None) => sheets.to_string(),
+        (Some(text), None) => format!("{} ({text})", sheets),
         (None, Some(blank)) => format!("{count} ({blank})"),
         (Some(text), Some(blank)) => format!("{count} ({text}; {blank})"),
     };
@@ -187,25 +185,44 @@ fn lines_setup(cx: &SummaryCx<'_>) -> Result<Vec<Line>> {
 
 fn lines_marks_and_bleed(cx: &SummaryCx<'_>) -> Result<Vec<Line>> {
     let marks = &cx.opts.marks;
-    let bleed = if cx.opts.bleed { bleed_value(cx) } else { "Off".to_owned() };
-    Ok(vec![
-        Line::on_off("marksCrop", "Crop marks", marks.crop),
-        Line::on_off("marksBleed", "Bleed marks", marks.bleed),
-        Line::on_off("marksPageInfo", "Page information", marks.page_info),
-        Line::new("marksWeight", "Mark weight", cx.measure(marks.weight)),
-        Line::new("marksOffset", "Mark offset", cx.measure(marks.offset)),
-        Line::new("bleed", "Bleed", bleed),
-        Line::new("slug", "Slug", "Not printed"),
-    ])
-}
-
-/// The document's bleed: one measure when the four sides share it.
-fn bleed_value(cx: &SummaryCx<'_>) -> String {
-    let [top, bottom, inside, outside] = cx.doc.settings.bleed.map(|side| cx.measure(side));
-    if [&bottom, &inside, &outside].into_iter().all(|side| *side == top) {
-        return top;
+    let named = [
+        (marks.crop, "Crop"),
+        (marks.bleed, "Bleed"),
+        (marks.registration, "Registration"),
+        (marks.color_bars, "Color Bars"),
+        (marks.page_info, "Page Information"),
+    ];
+    let on: Vec<&str> = named.into_iter().filter_map(|(on, name)| on.then_some(name)).collect();
+    let style = match marks.style {
+        MarkStyle::Default => "Default",
+        MarkStyle::Japanese => "Japanese",
+    };
+    let bleed = cx.opts.bleed_amounts(cx.doc);
+    let start = cx.sheets.iter().map(|sheet| sheet.mark_start(marks)).fold(marks.offset, f64::max);
+    let mut offset = cx.measure(marks.offset);
+    // More than the rounding of the boxes.
+    if marks.any() && start > marks.offset + 0.001 {
+        offset = format!("{offset} (raised to {} to clear the bleed)", cx.measure(start));
     }
-    format!("Top {top}, Bottom {bottom}, Inside {inside}, Outside {outside}")
+    let sides = |whose: &str, sides: [f64; 4]| format!("{whose}: {}", sides.map(|side| cx.measure(side)).join(" "));
+    let bleed = match (cx.opts.bleed, cx.opts.bleed_override) {
+        (false, _) => "Off".to_owned(),
+        (true, None) => sides("Document", bleed),
+        (true, Some(own)) => sides("Own", own),
+    };
+    let slug = match cx.opts.slug {
+        Slug::Off => "Not printed".to_owned(),
+        Slug::Document => sides("Document", cx.doc.settings.slug),
+        Slug::Own(own) => sides("Own", own),
+    };
+    Ok(vec![
+        Line::new("marks", "Marks", if on.is_empty() { "None".to_owned() } else { on.join(", ") }),
+        Line::new("marksType", "Mark type", style),
+        Line::new("marksWeight", "Mark weight", format_measure(marks.weight, Unit::Points)),
+        Line::new("marksOffset", "Mark offset", offset),
+        Line::new("bleed", "Bleed", bleed),
+        Line::new("slug", "Slug", slug),
+    ])
 }
 
 fn lines_output(cx: &SummaryCx<'_>) -> Result<Vec<Line>> {
@@ -324,10 +341,11 @@ fn warnings(cx: &SummaryCx<'_>) -> Vec<&'static str> {
     let mut out = cx.colors.warnings();
     // Already read without a refusal when the jobs were made.
     out.extend(selection::plate_warnings(cx.params, cx.opts).unwrap_or_default());
-    let marks = &cx.opts.marks;
-    if (marks.crop || marks.bleed || marks.page_info) && cx.doc.settings.bleed.iter().all(|side| *side <= 0.0) {
+    let without = |bleed: &[f64; 4]| bleed.iter().all(|side| *side <= 0.0);
+    if cx.opts.marks.any() && without(&cx.doc.settings.bleed) && without(&cx.opts.bleed_amounts(cx.doc)) {
         out.push("Marks are on but the document has no bleed set");
     }
+    out.extend(mark_warnings(cx.opts, cx.sheets));
     if cx.jobs.mixed {
         out.push(selection::SIZES_DIFFER);
     }

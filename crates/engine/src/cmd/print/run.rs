@@ -24,7 +24,7 @@ pub(super) fn print(s: &mut Session, p: &Value) -> Result<Value> {
         let p = &selection::params(s, p)?;
         let p = &color::ColorPlan::parse("file.print", p)?.apply(p);
         let d = &selection::printed_document(&s.doc()?.doc, p)?;
-        let opts = export::options(p, d.page_count())?;
+        let opts = export::options_for("file.print", p, d.page_count())?;
         let order = PageOrder::parse("file.print", p, opts.spreads)?;
         let job = build_job("file.print", p, String::new(), craft_print::backend())?;
         check(p, &job)?;
@@ -91,7 +91,7 @@ pub(super) fn print_with_backend(
     let p = &colors.apply(p);
     let d = &selection::printed_document(&s.doc()?.doc, p)?;
     let page_count = d.page_count();
-    let opts = export::options(p, page_count)?;
+    let opts = export::options_for("file.print", p, page_count)?;
     let order = PageOrder::parse("file.print", p, opts.spreads)?;
     let base_job = build_job("file.print", p, d.title.clone(), backend)?;
     let (send, fonts) = (SendData::parse("file.print", p)?, Fonts::parse("file.print", p)?);
@@ -137,7 +137,7 @@ pub(super) fn print_with_backend(
         }
         let mut pdf = colors.export(s, d, &params)?;
         if send == SendData::None {
-            let opts = export::options(&params, page_count)?;
+            let opts = export::options_for("file.print", &params, page_count)?;
             replaced += designcraft_pdf::drawn_graphics(d, &s.cache, &opts).map_err(|e| bad("file.print", e.to_string()))?;
         }
         for font in std::mem::take(&mut pdf.subset_fallbacks) {

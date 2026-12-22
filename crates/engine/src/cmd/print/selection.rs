@@ -6,7 +6,7 @@ use std::sync::Arc;
 use designcraft_doc::page_range::{PageNumbering, resolve_page_range};
 use designcraft_doc::{Document, OutputKind};
 use designcraft_geom::format_measure;
-use designcraft_pdf::{PdfOptions, page_is_blank};
+use designcraft_pdf::{PdfError, PdfOptions, page_is_blank, page_sheets};
 use serde_json::{Value, json};
 
 use super::bool_opt;
@@ -107,7 +107,7 @@ pub(super) struct Jobs {
 
 /// The jobs `p` asks for, on the document [`printed_document`] gives for it. Pages on hidden spreads leave first, then with
 /// `printBlankPages: false` blank ones, then those `sequence` doesn't take. A layout with none left is no job; a print with
-/// none left is refused. `separateSizes` makes a job for each page size.
+/// none left is refused, as is one with a page larger than a PDF page can be. `separateSizes` makes a job for each size.
 pub(super) fn visible_jobs(d: &Document, p: &Value, opts: &PdfOptions, order: &PageOrder) -> Result<Jobs> {
     let keep_blank = keeps_blank(p)?;
     let by_size = bool_opt(PRINT, p, "separateSizes", false)?;
@@ -140,6 +140,11 @@ pub(super) fn visible_jobs(d: &Document, p: &Value, opts: &PdfOptions, order: &P
         }
     }
     out.sizes = sizes.len();
+    for (_, pages) in &out.list {
+        if let Err(e @ PdfError::PageTooLarge) = page_sheets(d, &PdfOptions { pages: pages.clone(), ..opts.clone() }) {
+            return Err(bad(PRINT, e.to_string()));
+        }
+    }
     match (out.list.is_empty(), out.skipped_blank.is_empty(), out.skipped_hidden) {
         (true, false, 0) => Err(bad(PRINT, ALL_BLANK)),
         (true, false, _) => Err(bad(PRINT, ALL_BLANK_OR_HIDDEN)),

@@ -21,7 +21,7 @@ const ID: &str = "file.printLayout";
 
 /// The warning for a job whose paper nobody named.
 const PAPER_UNKNOWN: &str = "The paper size is not known; the preview assumes paper that exactly fits the page";
-const OFF_PAPER: &str = "The page, bleed or marks do not fit the paper";
+const OFF_PAPER: &str = "The page, bleed, slug or marks do not fit the paper";
 const OFF_PRINTABLE: &str = "Part of the page falls outside the printable area";
 /// The warnings that say what a sheet's `overflow` shows.
 pub const OVERFLOW_WARNINGS: [&str; 2] = [OFF_PAPER, OFF_PRINTABLE];
@@ -84,7 +84,7 @@ fn layout(s: &Session, given: &Value) -> Result<Value> {
     let p = &selection::params(s, given)?;
     let doc = &selection::printed_document(&s.doc()?.doc, p)?;
     let colors = ColorPlan::parse("file.print", p)?;
-    let opts = export::options(&colors.apply(p), doc.page_count())?;
+    let opts = export::options_for("file.print", &colors.apply(p), doc.page_count())?;
     let order = PageOrder::parse("file.print", p, opts.spreads)?;
     let job = build_job("file.print", p, String::new(), craft_print::backend())?;
     let film = run::check(p, &job)?.separation.film;
@@ -154,7 +154,8 @@ fn sheet_entry(
     let (to_paper, scale) = place(sheet.media, paper, shrink);
     let to_paper = to_paper * mirror(sheet.media, film);
     let on_paper = |r: Rect| to_paper.transform_rect_bbox(r);
-    let printed = on_paper(sheet.marks.unwrap_or(sheet.bleed));
+    let extents = [sheet.slug, sheet.marks].into_iter().flatten().fold(sheet.bleed, |all, extent| all.union(extent));
+    let printed = on_paper(extents);
     let (overflow, warning) = match paper {
         None => (Vec::new(), None),
         Some(paper) => {
@@ -172,8 +173,7 @@ fn sheet_entry(
         "trim": xywh(on_paper(sheet.trim)),
         "bleed": xywh(on_paper(sheet.bleed)),
         "marks": sheet.marks.map(|marks| xywh(on_paper(marks))),
-        // PRT-P07: the slug area.
-        "slug": null,
+        "slug": sheet.slug.map(|slug| xywh(on_paper(slug))),
         "content": xywh(on_paper(sheet.media)),
         "scale": scale,
         // PRT-P05: a rectangle for each tile, and for each page of a sheet of thumbnails.

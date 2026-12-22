@@ -214,6 +214,9 @@ struct PreviewModel {
     /// The bleed, when the sheet has any.
     bleed: Option<Rect>,
     crop_marks: bool,
+    registration_marks: bool,
+    /// The strokes in the middle of each side, which Japanese crop marks have.
+    center_marks: bool,
     page_information: bool,
     slug: Option<Rect>,
     /// A rectangle for each sheet of paper of a tiled page.
@@ -245,6 +248,8 @@ impl PreviewModel {
             gray: false,
             bleed: None,
             crop_marks: false,
+            registration_marks: false,
+            center_marks: false,
             page_information: false,
             slug: None,
             tiles: Vec::new(),
@@ -313,6 +318,8 @@ impl PreviewModel {
             gray: mode_id == "gray",
             bleed: rect(&sheet["bleed"]).filter(|_| sheet["bleed"] != sheet["trim"]),
             crop_marks: on("crop"),
+            registration_marks: source.params["marks"]["registration"] == true,
+            center_marks: on("crop") && source.params["marks"]["type"] == "japanese",
             page_information: on("pageInfo"),
             slug: rect(&sheet["slug"]),
             tiles: rects(&sheet["tiles"]).collect(),
@@ -356,6 +363,8 @@ impl PreviewModel {
             .notes(self.notes.iter().map(|note| note.clone().into()).collect());
         sheet.printable = self.printable;
         sheet.marks.corner_crop = self.crop_marks;
+        sheet.marks.center_crop = self.center_marks;
+        sheet.marks.registration = self.registration_marks;
         sheet.marks.description = self.page_information;
         let mut rows = self.rows.clone();
         if pictures.contains(&PagePicture::Failed) {

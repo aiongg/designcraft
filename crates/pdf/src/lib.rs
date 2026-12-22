@@ -79,7 +79,7 @@ pub use export::{
     export_pdf, export_pdf_with_report, gray_pdf, item_exported, layer_exported, merge_pdfs, page_guide_lines, page_is_blank, page_sheets,
     plan_booklet, print_color, rgb_pdf, sheet_spreads, sheets, shown_parent_items, write_booklet,
 };
-pub use marks::print_margins;
+pub use marks::{mark_warnings, print_margins};
 pub use pdfx::{check_pdfx4, has_rgb_groups, make_pdfx4, pdfx_version};
 pub use pdfx1a::check_pdfx1a;
 pub use scope::{ExportScope, LayerSet, PrintedGuides};
@@ -130,25 +130,66 @@ impl Standard {
     }
 }
 
-/// Printer's marks (Export PDF › Marks and Bleeds).
+/// Printer's marks (Export PDF and Print › Marks and Bleed).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Marks {
     pub crop: bool,
     pub bleed: bool,
+    /// A circle with a cross in the middle of each side.
+    pub registration: bool,
+    /// Patches of the process inks along the top.
+    pub color_bars: bool,
     /// Document title, page name, date — in the slug area under the page.
     pub page_info: bool,
-    /// Line weight in points (0.25 default).
+    pub style: MarkStyle,
+    /// Line weight in points (0.25 default); drawn at [`Marks::MIN_WEIGHT`] to [`Marks::MAX_WEIGHT`].
     pub weight: f64,
     /// Distance of the marks from the trim edge in points (6 default). Marks never start inside
     /// the bleed.
     pub offset: f64,
 }
 
+/// How crop marks are drawn. The other marks are the same in every style.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum MarkStyle {
+    /// One stroke on each trim line at each corner.
+    #[default]
+    Default,
+    /// Double corner marks: each crop stroke again 3 mm further out, and a stroke across the middle of
+    /// each side.
+    Japanese,
+}
+
+/// The slug area an export includes.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum Slug {
+    #[default]
+    Off,
+    /// The document's (`DocSettings::slug`).
+    Document,
+    /// The export's own (top, bottom, inside, outside), in points.
+    Own([f64; 4]),
+}
+
 impl Marks {
-    pub const NONE: Marks = Marks { crop: false, bleed: false, page_info: false, weight: 0.25, offset: 6.0 };
-    pub const ALL: Marks = Marks { crop: true, bleed: true, page_info: true, weight: 0.25, offset: 6.0 };
+    pub const NONE: Marks = Marks {
+        crop: false,
+        bleed: false,
+        registration: false,
+        color_bars: false,
+        page_info: false,
+        style: MarkStyle::Default,
+        weight: 0.25,
+        offset: 6.0,
+    };
+    /// Crop marks, bleed marks and page information, which `marks: true` stands for.
+    pub const ALL: Marks = Marks { crop: true, bleed: true, page_info: true, ..Marks::NONE };
+    pub const MIN_WEIGHT: f64 = 0.05;
+    /// A third of a crop mark's length, so that a registration circle stays in its band.
+    pub const MAX_WEIGHT: f64 = 6.0;
+
     pub fn any(&self) -> bool {
-        self.crop || self.bleed || self.page_info
+        self.crop || self.bleed || self.registration || self.color_bars || self.page_info
     }
 }
 
@@ -240,8 +281,14 @@ pub struct PdfOptions {
     pub pages: Option<Vec<usize>>,
     /// One PDF page per spread (spreads containing any chosen page) instead of per page.
     pub spreads: bool,
-    /// Include the document bleed (`DocSettings::bleed`) around each page.
+    /// Include the bleed around each page: the document bleed (`DocSettings::bleed`), or
+    /// `bleed_override`.
     pub bleed: bool,
+    /// Bleed amounts (top, bottom, inside, outside) in points used instead of the document's
+    /// (Marks and Bleeds › Use Document Bleed Settings off). Only with `bleed`.
+    pub bleed_override: Option<[f64; 4]>,
+    /// Include Slug Area: what lies in the slug prints, and each page's media box takes it in.
+    pub slug: Slug,
     pub marks: Marks,
     pub standard: Standard,
     /// Write colour and greyscale images whose class's codec is `auto` as JPEG quality 90 when
@@ -318,12 +365,40 @@ pub struct ShadowMask {
     pub coverage: std::sync::Arc<Vec<u8>>,
 }
 
+impl PdfOptions {
+    /// The bleed around each page (top, bottom, inside, outside): `bleed_override`, else the
+    /// document's; none without `bleed`. Negative or non-finite amounts count as 0.
+    pub fn bleed_amounts(&self, doc: &designcraft_doc::Document) -> [f64; 4] {
+        if !self.bleed {
+            return [0.0; 4];
+        }
+        self.bleed_override.unwrap_or(doc.settings.bleed).map(non_negative)
+    }
+
+    /// The slug area (top, bottom, inside, outside) each page includes; `None` when it is left out.
+    /// Negative or non-finite amounts count as 0.
+    pub fn slug_amounts(&self, doc: &designcraft_doc::Document) -> Option<[f64; 4]> {
+        match self.slug {
+            Slug::Off => None,
+            Slug::Document => Some(doc.settings.slug.map(non_negative)),
+            Slug::Own(amounts) => Some(amounts.map(non_negative)),
+        }
+    }
+}
+
+/// An amount in points as a box edge can take it: negative or non-finite is 0.
+fn non_negative(v: f64) -> f64 {
+    if v.is_finite() { v.max(0.0) } else { 0.0 }
+}
+
 impl Default for PdfOptions {
     fn default() -> Self {
         Self {
             pages: None,
             spreads: false,
             bleed: false,
+            bleed_override: None,
+            slug: Slug::Off,
             marks: Marks::NONE,
             standard: Standard::None,
             compress_images: false,
@@ -370,6 +445,9 @@ pub enum PdfError {
     /// A setting this writer can't honour.
     #[error("{0}")]
     Unsupported(String),
+    /// A page side past the longest a PDF page has, 14,400 pt.
+    #[error("the page with its bleed, slug and marks is larger than 200 in")]
+    PageTooLarge,
 }
 
 pub type Result<T> = std::result::Result<T, PdfError>;
