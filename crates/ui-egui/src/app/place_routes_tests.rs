@@ -321,14 +321,16 @@ fn files_dropped_together_with_no_place_leave_the_selected_frame() {
     let dir = tempfile::tempdir().unwrap();
     let names = ["one.pdf", "two.pdf"];
     let paths = names.map(|name| dir.path().join(name).to_string_lossy().to_string());
-    for path in &paths {
-        std::fs::write(path, pdf_pages(1)).unwrap();
+    // A comment after the end tells them apart: files with the same bytes and no path share one asset, and its name.
+    let bytes = |name: &str| [pdf_pages(1), format!("% {name}\n").into_bytes()].concat();
+    for (name, path) in names.into_iter().zip(&paths) {
+        std::fs::write(path, bytes(name)).unwrap();
     }
     for browser in [false, true] {
         let (mut app, frame, _, _) = window(false);
         if browser {
             let request = app.import_request("drop");
-            deliver(&mut app, &request, &names.map(|name| (name, pdf_pages(1))));
+            deliver(&mut app, &request, &names.map(|name| (name, bytes(name))));
         } else {
             app.open_dropped_batch(paths.iter().map(|path| (path.clone(), None)).collect());
         }

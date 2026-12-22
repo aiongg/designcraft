@@ -1216,7 +1216,12 @@ pub(crate) mod browser_import_tests {
         }
     }
     fn image() -> Vec<u8> {
-        br##"<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><rect width="10" height="10" fill="#ff0000"/></svg>"##.to_vec()
+        filled("ff0000")
+    }
+    /// An SVG of its own for each `fill`: files that come as bytes share one asset, and its name, when the bytes are the same.
+    fn filled(fill: &str) -> Vec<u8> {
+        format!(r##"<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><rect width="10" height="10" fill="#{fill}"/></svg>"##)
+            .into_bytes()
     }
     pub(crate) fn pdf_pages(count: usize) -> Vec<u8> {
         let kids = (0..count).map(|i| format!("{} 0 R", 3 + i * 2)).collect::<Vec<_>>().join(" ");
@@ -1754,8 +1759,14 @@ pub(crate) mod browser_import_tests {
     fn inbox_batch_continues_after_a_multi_page_pdf_is_confirmed() {
         let mut app = asking_app();
         let request = app.import_request("place");
-        let files =
-            [("a.svg", image()), ("three.pdf", pdf_pages(3)), ("b.svg", image()), ("c.svg", image()), ("two.pdf", pdf_pages(2)), ("d.svg", image())];
+        let files = [
+            ("a.svg", filled("aa0000")),
+            ("three.pdf", pdf_pages(3)),
+            ("b.svg", filled("bb0000")),
+            ("c.svg", filled("cc0000")),
+            ("two.pdf", pdf_pages(2)),
+            ("d.svg", filled("dd0000")),
+        ];
         for (name, bytes) in files {
             app.services.inbox.as_ref().unwrap().lock().unwrap().push(ImportedFile { request: request.clone(), name: name.into(), bytes });
         }
@@ -1776,7 +1787,7 @@ pub(crate) mod browser_import_tests {
     fn inbox_batch_goes_on_when_a_multi_page_pdf_is_cancelled() {
         let mut app = asking_app();
         let request = app.import_request("place");
-        for (name, bytes) in [("a.svg", image()), ("three.pdf", pdf_pages(3)), ("b.svg", image())] {
+        for (name, bytes) in [("a.svg", filled("aa0000")), ("three.pdf", pdf_pages(3)), ("b.svg", filled("bb0000"))] {
             app.services.inbox.as_ref().unwrap().lock().unwrap().push(ImportedFile { request: request.clone(), name: name.into(), bytes });
         }
         app.drain_inbox();
@@ -1807,7 +1818,7 @@ pub(crate) mod browser_import_tests {
     fn inbox_keeps_its_images_when_a_multi_page_pdf_is_confirmed() {
         let mut app = asking_app();
         let request = app.import_request("place");
-        for (name, bytes) in [("a.svg", image()), ("b.svg", image()), ("three.pdf", pdf_pages(3))] {
+        for (name, bytes) in [("a.svg", filled("aa0000")), ("b.svg", filled("bb0000")), ("three.pdf", pdf_pages(3))] {
             app.services.inbox.as_ref().unwrap().lock().unwrap().push(ImportedFile { request: request.clone(), name: name.into(), bytes });
         }
         app.drain_inbox();
