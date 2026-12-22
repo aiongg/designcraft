@@ -1,0 +1,247 @@
+//! Several parents at once in the parents list and tiles, and what clicks and drops with parents do.
+
+use super::*;
+
+/// A document of `pages` pages and `parents` parents (A, B, C…), with room in the panel for all of their rows.
+fn panel(pages: u32, facing: bool, parents: usize, vertical: bool) -> Installed {
+    let mut app = app_with(pages, facing);
+    for _ in 1..parents {
+        app.run("layout.parents.new", json!({})).unwrap();
+    }
+    app.ui.pages_panel.parents_vertical = vertical;
+    app.ui.pages_parents_height = Some([240.0, 700.0]);
+    open(app, vec2(320.0, 800.0))
+}
+
+/// The prefixes of the document's parents.
+fn prefixes(h: &Installed) -> String {
+    document(h).parents.iter().filter_map(|p| p.parent.as_ref().map(|info| info.prefix.clone())).collect()
+}
+
+/// The prefixes of the parents whose rows show as selected.
+fn chosen(h: &Installed) -> String {
+    let labels = document(h).parents.iter().filter_map(|p| p.parent.as_ref().map(|info| (info.label(), info.prefix.clone()))).collect::<Vec<_>>();
+    labels.into_iter().filter(|(label, _)| selected(h, label)).map(|(_, prefix)| prefix).collect()
+}
+
+/// The prefix of each page's parent, `-` for none.
+fn applied(h: &Installed) -> String {
+    let doc = document(h);
+    let prefix = |id| doc.parents.iter().find(|p| p.id == id).and_then(|p| p.parent.as_ref()).map(|info| info.prefix.clone());
+    doc.pages().map(|(_, _, page)| page.parent.and_then(prefix).unwrap_or_else(|| "-".to_owned())).collect()
+}
+
+fn undo(h: &mut Installed) {
+    h.state_mut().run("edit.undo", json!({})).unwrap();
+    steps(h, 4);
+}
+
+fn status(h: &Installed) -> &str {
+    &h.state().ui.status
+}
+
+/// Shift picks a range and Cmd toggles, in the list and in the tiles; the trash deletes exactly the rows that show as
+/// selected, in one step, and a click on [None] or on a page selects none of them.
+#[test]
+fn several_parents_are_selected_and_deleted_together() {
+    for vertical in [true, false] {
+        let mut h = panel(3, false, 5, vertical);
+        h.state_mut().run("layout.pages.applyParent", json!({"pages": [0], "parent": "B"})).unwrap();
+        h.state_mut().run("layout.pages.applyParent", json!({"pages": [1], "parent": "D"})).unwrap();
+        steps(&mut h, 3);
+        click(&mut h, "A-Parent");
+        click_mods(&mut h, "D-Parent", Modifiers::SHIFT);
+        assert_eq!(chosen(&h), "ABCD", "list: {vertical}");
+        click_mods(&mut h, "B-Parent", Modifiers::COMMAND);
+        assert_eq!(chosen(&h), "ACD", "list: {vertical}");
+        right_click(&mut h, "C-Parent");
+        assert!(h.get_by_label("Parent Options…").accesskit_node().is_disabled(), "options are for one parent");
+        assert!(h.query_by_label("Delete Parent Spreads").is_some());
+        key(&mut h, Key::Escape);
+        assert_eq!(chosen(&h), "ACD", "a menu on a selected row keeps the selection");
+
+        click(&mut h, "Delete selected parents");
+        assert_eq!((prefixes(&h).as_str(), applied(&h).as_str()), ("BE", "B--"), "list: {vertical}");
+        assert_eq!(chosen(&h), "");
+        undo(&mut h);
+        assert_eq!((prefixes(&h).as_str(), applied(&h).as_str()), ("ABCDE", "BDA"), "one step");
+
+        for clear in ["[None]", "Page 2"] {
+            click(&mut h, "C-Parent");
+            assert_eq!(chosen(&h), "C");
+            click(&mut h, clear);
+            assert_eq!(chosen(&h), "", "{clear}, list: {vertical}");
+        }
+    }
+}
+
+/// The Delete key on a focused parent deletes the selected ones.
+#[test]
+fn the_delete_key_deletes_the_selected_parents() {
+    for vertical in [true, false] {
+        let mut h = panel(2, false, 4, vertical);
+        click(&mut h, "B-Parent");
+        click_mods(&mut h, "C-Parent", Modifiers::SHIFT);
+        key(&mut h, Key::Delete);
+        assert_eq!((prefixes(&h).as_str(), document(&h).page_count()), ("AD", 2), "list: {vertical}");
+    }
+}
+
+/// Alt on a parent applies it to the selected pages and changes neither selection; with no page selected it bases the
+/// selected parent on the pressed one, and a cycle is refused.
+#[test]
+fn a_click_with_alt_applies_a_parent_or_bases_the_selected_one() {
+    for vertical in [true, false] {
+        let mut h = panel(5, false, 3, vertical);
+        click(&mut h, "Page 3");
+        click_mods(&mut h, "Page 5", Modifiers::SHIFT);
+        click_mods(&mut h, "B-Parent", Modifiers::ALT);
+        assert_eq!(applied(&h), "AABBB", "list: {vertical}");
+        assert!(status(&h).contains("B-Parent") && status(&h).contains('3'), "{}", status(&h));
+        assert!(selected(&h, "Page 3") && selected(&h, "Page 5") && chosen(&h).is_empty(), "the selections stay");
+        undo(&mut h);
+        assert_eq!(applied(&h), "AAAAA");
+
+        let base = |h: &Installed, at: usize| {
+            let doc = document(h);
+            let on = doc.parents[at].parent.as_ref().unwrap().based_on;
+            on.and_then(|id| doc.parent_index(id))
+        };
+        for (on, pressed, then) in [("B-Parent", "A-Parent", [None, Some(0), None]), ("C-Parent", "B-Parent", [None, Some(0), Some(1)])] {
+            click(&mut h, on);
+            click_mods(&mut h, pressed, Modifiers::ALT);
+            assert_eq!([base(&h, 0), base(&h, 1), base(&h, 2)], then, "{on} on {pressed}, list: {vertical}");
+            assert!(selected(&h, on), "the selected parent stays selected");
+        }
+        click(&mut h, "A-Parent");
+        click_mods(&mut h, "C-Parent", Modifiers::ALT);
+        assert_eq!(base(&h, 0), None, "A on C would be a cycle");
+        assert!(status(&h).contains("cycle"), "{}", status(&h));
+        click(&mut h, "C-Parent");
+        click_mods(&mut h, "[None]", Modifiers::ALT);
+        assert_eq!(base(&h, 2), None, "[None] takes the base away");
+
+        // Neither a page nor one parent: nothing to act on.
+        click(&mut h, "[None]");
+        let before = document(&h);
+        click_mods(&mut h, "B-Parent", Modifiers::ALT);
+        assert_eq!(document(&h), before);
+        assert!(status(&h).contains("Select pages"), "{}", status(&h));
+    }
+}
+
+/// A press with Alt that moves off the parent drags nothing onto the page it ends on.
+#[test]
+fn a_press_with_alt_drags_no_parent() {
+    for vertical in [true, false] {
+        let mut h = panel(3, false, 2, vertical);
+        let (from, to) = (pos_of(&h, "B-Parent"), pos_of(&h, "Page 3"));
+        drag(&mut h, from, to, Modifiers::ALT);
+        assert_eq!(applied(&h), "AAA", "list: {vertical}");
+    }
+}
+
+/// Create new page with Cmd opens New Parent and adds nothing; a parent dropped on it is copied, with the other selected
+/// ones when it is one of them, in one step; [None] dropped there does nothing.
+#[test]
+fn create_new_page_makes_and_copies_parents() {
+    for vertical in [true, false] {
+        let mut h = panel(2, false, 2, vertical);
+        click_mods(&mut h, "Create new page", Modifiers::COMMAND);
+        assert!(h.state().ui.dialog.as_ref().is_some_and(|d| d.id == "newParent" && d.s("prefix") == "C"));
+        assert_eq!(document(&h).page_count(), 2);
+        crate::dialogs::cancel(h.state_mut());
+
+        let to = pos_of(&h, "Create new page");
+        let from = pos_of(&h, "A-Parent");
+        drag(&mut h, from, to, Modifiers::NONE);
+        assert_eq!((prefixes(&h).as_str(), chosen(&h).as_str()), ("ABC", "C"), "list: {vertical}");
+        undo(&mut h);
+
+        click(&mut h, "A-Parent");
+        click_mods(&mut h, "B-Parent", Modifiers::COMMAND);
+        let from = pos_of(&h, "B-Parent");
+        drag(&mut h, from, to, Modifiers::NONE);
+        assert_eq!((prefixes(&h).as_str(), chosen(&h).as_str()), ("ABCD", "CD"), "list: {vertical}");
+        undo(&mut h);
+        assert_eq!(prefixes(&h), "AB", "one step");
+
+        let from = pos_of(&h, "[None]");
+        drag(&mut h, from, to, Modifiers::NONE);
+        assert_eq!((prefixes(&h).as_str(), document(&h).page_count()), ("AB", 2));
+    }
+}
+
+/// Whole spreads dropped on the parents become parents, in one step; part of a spread shows no mark, makes nothing and
+/// the status line says why.
+#[test]
+fn whole_spreads_dropped_on_the_parents_become_parents() {
+    for vertical in [true, false] {
+        let mut h = panel(5, true, 1, vertical);
+        let to = pos_of(&h, "A-Parent");
+        click(&mut h, "Page 4");
+        let from = pos_of(&h, "Page 4");
+        event(&mut h, Event::PointerMoved(from), Modifiers::NONE);
+        press(&mut h, from, PointerButton::Primary, true, Modifiers::NONE);
+        event(&mut h, Event::PointerMoved(from + vec2(12.0, 0.0)), Modifiers::NONE);
+        event(&mut h, Event::PointerMoved(to), Modifiers::NONE);
+        steps(&mut h, 2);
+        assert!(craft_ui_widgets::runtime::drag::mark(&h.ctx).is_none(), "no mark for part of a spread");
+        press(&mut h, to, PointerButton::Primary, false, Modifiers::NONE);
+        steps(&mut h, 4);
+        assert_eq!(prefixes(&h), "A", "list: {vertical}");
+        assert!(status(&h).contains("whole spreads"), "{}", status(&h));
+
+        click(&mut h, "Page 2");
+        click_mods(&mut h, "Page 5", Modifiers::SHIFT);
+        let from = pos_of(&h, "Page 2");
+        drag(&mut h, from, to, Modifiers::NONE);
+        let made: Vec<usize> = document(&h).parents.iter().skip(1).map(|p| p.pages.len()).collect();
+        assert_eq!((made, chosen(&h).as_str()), (vec![2, 2], "BC"), "list: {vertical}");
+        assert_eq!((document(&h).page_count(), applied(&h).as_str()), (5, "AAAAA"), "the pages stay as they are");
+        undo(&mut h);
+        assert_eq!(prefixes(&h), "A", "one step");
+    }
+}
+
+/// Select Unused Parents selects them for the trash; with none unused the selection stays.
+#[test]
+fn unused_parents_are_selected_from_the_menu() {
+    let mut h = panel(2, false, 3, true);
+    parent_pages_menu(&mut h, "Page 1");
+    click(&mut h, "Select Unused Parents");
+    assert_eq!(chosen(&h), "BC");
+    click(&mut h, "Delete selected parents");
+    assert_eq!(prefixes(&h), "A");
+    click(&mut h, "A-Parent");
+    right_click(&mut h, "A-Parent");
+    click(&mut h, "Select Unused Parents");
+    assert_eq!(chosen(&h), "A", "nothing is unused");
+    assert!(status(&h).contains("No unused"), "{}", status(&h));
+}
+
+/// Hide Parent Items acts on the whole spread and reads Show once every selected spread hides them; without a parent on
+/// the pages it can't run.
+#[test]
+fn hide_parent_items_turns_to_show_on_a_hidden_spread() {
+    let mut h = panel(4, true, 1, true);
+    let shown = |h: &Installed| document(h).pages().map(|(_, _, page)| page.show_parent_items).collect::<Vec<_>>();
+    parent_pages_menu(&mut h, "Page 2");
+    click(&mut h, "Hide Parent Items");
+    assert_eq!(shown(&h), [true, false, false, true]);
+    // One spread that hides them and one that shows them.
+    click(&mut h, "Page 1");
+    click_mods(&mut h, "Page 2", Modifiers::SHIFT);
+    parent_pages_menu(&mut h, "Page 2");
+    assert!(h.query_by_label("Hide Parent Items").is_some());
+    key(&mut h, Key::Escape);
+    key(&mut h, Key::Escape);
+    click(&mut h, "Page 3");
+    parent_pages_menu(&mut h, "Page 3");
+    click(&mut h, "Show Parent Items");
+    assert_eq!(shown(&h), [true; 4]);
+    h.state_mut().run("layout.pages.applyParent", json!({"pages": [3], "parent": null})).unwrap();
+    steps(&mut h, 3);
+    parent_pages_menu(&mut h, "Page 4");
+    assert!(h.get_by_label("Hide Parent Items").accesskit_node().is_disabled());
+}
