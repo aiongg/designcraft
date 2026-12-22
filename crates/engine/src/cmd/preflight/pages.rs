@@ -2,10 +2,12 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
+use designcraft_compose::Cache;
 use designcraft_doc::page_range::{PageNumbering, resolve_page_range};
 use designcraft_doc::{Document, ItemId, SpreadRef};
 use serde::Serialize;
 
+use super::scope::{Hosts, overlap};
 use super::{Issue, Scope, info};
 
 /// The pages `text` names (0-based) in `d`, as the Print dialog reads a range. `None` is every
@@ -22,22 +24,52 @@ pub fn read_range(d: &Document, text: &str, numbering: PageNumbering) -> Result<
     }
 }
 
-/// The document pages an object on a parent page belongs to.
-#[derive(Default)]
-struct OnParent {
-    /// Those that show it.
+/// The document pages an object belongs to.
+#[derive(Clone, Default)]
+struct ItsPages {
+    /// Those it touches or, on a parent page, those that show it.
     shown: Vec<usize>,
     /// Those based on its parent page that hide parent objects.
     hidden: Vec<usize>,
+    on_parent: bool,
 }
 
-/// The pages of each item of `issues` that is on a parent page.
-fn on_parents(d: &Document, issues: &[Issue]) -> HashMap<ItemId, OnParent> {
-    let wanted: HashSet<ItemId> = issues.iter().filter_map(|i| i.item.map(ItemId)).collect();
-    let mut out: HashMap<ItemId, OnParent> = HashMap::new();
+/// The pages of the objects `issues` name. An object anchored in text has those of the frame that
+/// shows it; one no frame shows has none and is left out.
+fn pages_of_items(d: &Document, cache: &Cache, issues: &[Issue]) -> HashMap<ItemId, ItsPages> {
+    let mut wanted: HashSet<ItemId> = issues.iter().filter_map(|i| i.item.map(ItemId)).collect();
     if wanted.is_empty() {
-        return out;
+        return HashMap::new();
     }
+    let mut anchored = wanted.clone();
+    super::walk_items(d, &mut |_, it, _| {
+        anchored.remove(&it.id);
+    });
+    let mut frames = Vec::new();
+    if !anchored.is_empty() {
+        let hosts = Hosts::new(d, cache);
+        frames.extend(anchored.iter().filter_map(|id| Some((*id, hosts.of(*id)?.frame))));
+        wanted.extend(frames.iter().map(|(_, frame)| *frame));
+    }
+    let mut out = on_parents(d, &wanted);
+    super::walk_items(d, &mut |at, it, parent| {
+        let SpreadRef::Doc(si) = at else { return };
+        let Some(sp) = d.spreads.get(si).filter(|_| wanted.contains(&it.id)) else { return };
+        let (first, bounds) = (d.first_page_of_spread(si), parent.transform_rect_bbox(it.bounds()));
+        let touched = sp.pages.iter().enumerate().filter(|(_, page)| overlap(bounds, page.bounds())).map(|(i, _)| first + i);
+        out.insert(it.id, ItsPages { shown: touched.collect(), ..ItsPages::default() });
+    });
+    for (id, frame) in frames {
+        if let Some(pages) = out.get(&frame).cloned() {
+            out.insert(id, pages);
+        }
+    }
+    out
+}
+
+/// The pages of those of `wanted` that are on a parent page.
+fn on_parents(d: &Document, wanted: &HashSet<ItemId>) -> HashMap<ItemId, ItsPages> {
+    let mut out: HashMap<ItemId, ItsPages> = HashMap::new();
     // By parent page, for the pages that hide its objects.
     let mut by_parent: BTreeMap<(usize, usize), Vec<ItemId>> = BTreeMap::new();
     for (pi, sp) in d.parents.iter().enumerate() {
@@ -45,7 +77,7 @@ fn on_parents(d: &Document, issues: &[Issue]) -> HashMap<ItemId, OnParent> {
             let page = sp.page_at_x(it.bounds().center().x).unwrap_or(0);
             it.walk(&mut |it| {
                 if wanted.contains(&it.id) {
-                    out.insert(it.id, OnParent::default());
+                    out.insert(it.id, ItsPages { on_parent: true, ..ItsPages::default() });
                     by_parent.entry((pi, page)).or_default().push(it.id);
                 }
             });
@@ -78,19 +110,20 @@ fn on_parents(d: &Document, issues: &[Issue]) -> HashMap<ItemId, OnParent> {
     out
 }
 
-/// Drops the issues of parent page objects no page shows. With nonprinting objects in `scope`,
-/// one that is only hidden (Hide Parent Items) stays.
-pub(super) fn retain_shown_parent_items(d: &Document, scope: Scope, issues: &mut Vec<Issue>) {
-    let parents = on_parents(d, issues);
+/// Drops the issues of parent page objects no page shows, those anchored in text there included.
+/// With nonprinting objects in `scope`, one that is only hidden (Hide Parent Items) stays.
+pub(super) fn retain_shown_parent_items(d: &Document, cache: &Cache, scope: Scope, issues: &mut Vec<Issue>) {
+    let pages = pages_of_items(d, cache, issues);
     issues.retain(|i| {
-        let on = i.item.and_then(|id| parents.get(&ItemId(id)));
-        on.is_none_or(|on| !on.shown.is_empty() || (scope.non_printing && !on.hidden.is_empty()))
+        let on = i.item.and_then(|id| pages.get(&ItemId(id)));
+        on.is_none_or(|on| !on.on_parent || !on.shown.is_empty() || (scope.non_printing && !on.hidden.is_empty()))
     });
 }
 
-/// Whether a list limited to `pages` (0-based) has each of `issues`: those of one of the pages,
-/// those of parent page objects one of them shows, and those that belong to no page.
-pub fn listed(d: &Document, issues: &[Issue], pages: &[usize]) -> Vec<bool> {
+/// Whether a list limited to `pages` (0-based) has each of `issues`: those of an object that is on
+/// one of the pages (it touches it, or the page shows its parent page), those of one of the pages
+/// that name no object, and those that belong to no page.
+pub fn listed(d: &Document, cache: &Cache, issues: &[Issue], pages: &[usize]) -> Vec<bool> {
     let mut wanted = vec![false; d.page_count()];
     for page in pages {
         if let Some(w) = wanted.get_mut(*page) {
@@ -98,13 +131,14 @@ pub fn listed(d: &Document, issues: &[Issue], pages: &[usize]) -> Vec<bool> {
         }
     }
     let on = |page: &usize| wanted.get(*page).copied().unwrap_or(false);
-    let parents = on_parents(d, issues);
+    let items = pages_of_items(d, cache, issues);
     issues
         .iter()
-        .map(|i| match i.item.and_then(|id| parents.get(&ItemId(id))) {
-            Some(p) if p.shown.is_empty() => p.hidden.iter().any(on),
-            Some(p) => p.shown.iter().any(on),
-            None => i.page.as_ref().is_none_or(on),
+        .map(|i| match i.item.and_then(|id| items.get(&ItemId(id))) {
+            Some(its) if !its.shown.is_empty() => its.shown.iter().any(on),
+            Some(its) if its.on_parent => its.hidden.iter().any(on),
+            // On the pasteboard it belongs to the page the row names.
+            _ => i.page.as_ref().is_none_or(on),
         })
         .collect()
 }

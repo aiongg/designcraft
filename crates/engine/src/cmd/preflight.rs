@@ -20,6 +20,7 @@ use crate::{Result, Session};
 
 use overset::{Overset, Shown};
 
+mod drawn;
 mod gate;
 mod hyphenation;
 pub mod info;
@@ -80,7 +81,7 @@ fn severity_of(kind: &str, rule: Severity) -> &'static str {
 pub fn specs() -> Vec<CommandSpec> {
     let mut v = vec![
         cmd!(query "preflight.run", "Preflight Document", ["Window", "Output", "Preflight"], None,
-        "{profile?: name (default: the document's), layers?: all|visible|visiblePrintable, nonPrinting?: bool, pasteboard?: bool (default: the Preflight Options), pages?: \"1-8, 3\" (list only the issues on these pages, and those that belong to no page; the whole document is checked. `errors` and `warnings` count the ones listed), pageNumbering?: absolute|section (how `pages` names pages, as in file.exportPdf), rowLimit?: 1-10000 (list at most this many issues of each kind; the counts stay), minPpi?: number (reports images below it, whatever the profile says), inkLimit?: percent (reports total ink over it, whatever the profile says; each spread is separated at 72 dpi as ink.separations does)} → {errors, warnings, profile: {name, source: builtIn|user|document, missing? (the name chosen for the document, when no profile has it)}, outOfRange? (with `pages`: how many issues are on other pages), capped?: [{kind, total, shown}] (with `rowLimit`: the kinds with issues left out), issues: [{severity, category, rule, kind, message, item?, page?}]}. An object on a parent page is reported once, without a page. It runs whether or not live preflight is on", has_doc, run),
+        "{profile?: name (default: the document's), layers?: all|visible|visiblePrintable, nonPrinting?: bool, pasteboard?: bool (default: the Preflight Options), pages?: \"1-8, 3\" (list only the issues of objects that touch these pages, and those that belong to no page; the whole document is checked. `errors` and `warnings` count the ones listed), pageNumbering?: absolute|section (how `pages` names pages, as in file.exportPdf), rowLimit?: 1-10000 (list at most this many issues of each kind; the counts stay), minPpi?: number (reports images below it, whatever the profile says), inkLimit?: percent (reports total ink over it, whatever the profile says; each spread is separated at 72 dpi as ink.separations does)} → {errors, warnings, profile: {name, source: builtIn|user|document, missing? (the name chosen for the document, when no profile has it)}, outOfRange? (with `pages`: how many issues are on other pages), capped?: [{kind, total, shown}] (with `rowLimit`: the kinds with issues left out), issues: [{severity, category, rule, kind, message, item?, page?}]}. An object on a parent page is reported once, without a page. It runs whether or not live preflight is on", has_doc, run),
         cmd!(query "preflight.info", "Preflight Info", [], None,
             "{kind?: an issue's kind} → {kind, label, why, fix: [string], fromStyle: bool}, or the list of them for every kind without `kind`: what the issue means, why it is reported and how to fix it. `fromStyle`: its cause is usually a style or swatch, and `fix` ends with where to change it (the book's style source too, for a document of the open book)",
             always, info_query),
@@ -528,7 +529,7 @@ pub fn check_document_with(
     }
     settle(profile, &mut out);
     scope::retain(d, cache, scope, &mut out);
-    pages::retain_shown_parent_items(d, scope, &mut out);
+    pages::retain_shown_parent_items(d, cache, scope, &mut out);
     out
 }
 
@@ -776,7 +777,7 @@ fn page_items(d: &Document, document: Option<&Path>, profile: &PreflightProfile,
         let xf = parent * it.xf;
         let page = page_of(d, at, it, parent);
         let on_page = matches!(at, SpreadRef::Doc(_));
-        if profile.on(Rule::StrokeWeight) {
+        if profile.on(Rule::StrokeWeight) && drawn::paints_itself(it) {
             out.extend(rules::thin_stroke(it, xf, page, profile));
         }
         match &it.content {
@@ -916,7 +917,7 @@ fn run(s: &mut Session, p: &Value) -> Result<Value> {
     let mut issues = full_check(s, &used.profile, scope)?;
     let found = issues.len();
     if let Some(pages) = &pages {
-        issues = on_pages(&s.doc()?.doc, issues, pages);
+        issues = on_pages(&s.doc()?.doc, &s.cache, issues, pages);
     }
     let (errors, warnings) = counts(&issues);
     let mut out = json!({"errors": errors, "warnings": warnings, "profile": state::profile_json(&used)});
@@ -933,8 +934,8 @@ fn run(s: &mut Session, p: &Value) -> Result<Value> {
 }
 
 /// The `issues` of `d` that a list limited to `pages` has ([`pages::listed`]).
-fn on_pages(d: &Document, issues: Vec<Issue>, pages: &[usize]) -> Vec<Issue> {
-    let listed = pages::listed(d, &issues, pages);
+fn on_pages(d: &Document, cache: &Cache, issues: Vec<Issue>, pages: &[usize]) -> Vec<Issue> {
+    let listed = pages::listed(d, cache, &issues, pages);
     issues.into_iter().zip(listed).filter(|(_, listed)| *listed).map(|(issue, _)| issue).collect()
 }
 

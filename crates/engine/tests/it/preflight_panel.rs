@@ -419,6 +419,7 @@ struct Known {
     hidden_on: Vec<usize>,
     on_parent: bool,
     layer: usize,
+    /// Set to nonprinting, or hidden.
     nonprinting: bool,
     pasteboard: bool,
 }
@@ -434,6 +435,9 @@ fn page_range_scope_and_row_limit_match_an_independent_filter() {
         let mut s = Session::new();
         run(&mut s, "file.new", json!({"pages": PAGES, "facingPages": false, "width": 400, "height": 400}));
         run(&mut s, "layout.parents.new", json!({}));
+        let strokes = json!({"objects": {"strokeWeight": {"on": true}}});
+        run(&mut s, "preset.save", json!({"kind": "preflight", "name": "With strokes", "settings": strokes}));
+        run(&mut s, "preflight.setProfile", json!({"name": "With strokes"}));
         let layers = generated_layers(&mut s);
         let mut known = generated_objects(&mut s, &mut rnd, PAGES, &layers);
         generated_parents(&mut s, &mut rnd, &mut known);
@@ -450,6 +454,10 @@ fn page_range_scope_and_row_limit_match_an_independent_filter() {
             );
             // Layer 1 is hidden and layer 2 doesn't print.
             let in_scope = |k: &&Known| {
+                // [Registration] counts where it prints, whatever else the scope takes in.
+                if k.kind == "registrationUsed" && (k.layer != 0 || k.nonprinting || k.pasteboard || k.pages.is_empty()) {
+                    return false;
+                }
                 (layer_scope == 0 || k.layer != 1)
                     && (layer_scope != 2 || k.layer != 2)
                     && (nonprinting || !k.nonprinting)
@@ -466,7 +474,7 @@ fn page_range_scope_and_row_limit_match_an_independent_filter() {
             if !named.is_empty() {
                 assert_eq!(r["outOfRange"], scoped.len() - listed.len(), "{says}");
             }
-            for kind in ["emptyText", "registrationUsed"] {
+            for kind in ["emptyText", "registrationUsed", "thinStroke"] {
                 // By page, objects of parent pages last; the messages are alike, so then by id.
                 let mut rows: Vec<(bool, usize, u64)> = listed
                     .iter()
@@ -497,7 +505,7 @@ fn generated_layers(s: &mut Session) -> Vec<designcraft_doc::LayerId> {
     d.layers.iter().map(|l| l.id).collect()
 }
 
-/// Empty text frames and objects filled with [Registration] on the pages, the pasteboard and the
+/// Empty text frames, thin strokes and objects filled with [Registration] on the pages, the pasteboard and the
 /// two parent pages. `pages` of one on a parent page is that parent's index until
 /// [`generated_parents`] sets it.
 fn generated_objects(s: &mut Session, rnd: &mut Random, pages: usize, layers: &[designcraft_doc::LayerId]) -> Vec<Known> {
@@ -509,22 +517,27 @@ fn generated_objects(s: &mut Session, rnd: &mut Random, pages: usize, layers: &[
         let pasteboard = !on_parent && rnd.one_in(5);
         let x = if pasteboard { 500 } else { 20 };
         // An empty text frame on a parent page is no issue.
-        let empty = !on_parent && rnd.one_in(2);
+        let kind = ["registrationUsed", "thinStroke", "emptyText"][rnd.below(if on_parent { 2 } else { 3 })];
         let mut p = json!({"spread": spread, "rect": [x, 20 + n * 20, x + 60, 35 + n * 20]});
-        if empty {
+        if kind == "emptyText" {
             p["content"] = json!("text");
             p["text"] = json!("");
         }
         let id = run(s, "frame.create", p)["id"].as_u64().unwrap();
-        if !empty {
-            run(s, "object.fill", json!({"swatch": "[Registration]", "ids": [id]}));
-        }
+        match kind {
+            "registrationUsed" => run(s, "object.fill", json!({"swatch": "[Registration]", "ids": [id]})),
+            "thinStroke" => run(s, "object.stroke", json!({"swatch": "[Black]", "weight": 0.1, "ids": [id]})),
+            _ => Value::Null,
+        };
         let (layer, nonprinting) = (rnd.below(3), rnd.one_in(4));
         let d = std::sync::Arc::make_mut(&mut s.doc_mut().unwrap().doc);
         let it = d.item_mut(designcraft_doc::ItemId(id)).unwrap();
         it.layer = layers[layer];
-        it.nonprinting = nonprinting;
-        let kind = if empty { "emptyText" } else { "registrationUsed" };
+        if rnd.one_in(2) {
+            it.hidden = nonprinting;
+        } else {
+            it.nonprinting = nonprinting;
+        }
         known.push(Known { kind, item: id, pages: vec![at], hidden_on: vec![], on_parent, layer, nonprinting, pasteboard });
     }
     known
@@ -551,4 +564,212 @@ fn generated_parents(s: &mut Session, rnd: &mut Random, known: &mut [Known]) {
     for k in known.iter_mut().filter(|k| k.on_parent) {
         (k.pages, k.hidden_on) = based[k.pages[0]].clone();
     }
+}
+
+/// A table that loses rows says which, whatever header and footer rows repeat: they are on the
+/// page and are not among the lost ones. Cut in one frame and over two, after the first body row
+/// and before the last.
+#[test]
+fn lost_table_rows_are_named_with_header_and_footer_rows() {
+    const BODY: usize = 5;
+    const ROW: f64 = 20.0;
+    for (header, footer) in [(0, 0), (1, 0), (0, 1), (2, 1)] {
+        for shown in [&[1_usize][..], &[4], &[2, 1], &[2, 2]] {
+            let mut s = Session::new();
+            run(&mut s, "file.new", json!({"pages": 1, "width": 700, "height": 700}));
+            let frames: Vec<Value> = shown
+                .iter()
+                .enumerate()
+                .map(|(i, body)| {
+                    let (x, height) = (50 + 300 * i, (header + body + footer) as f64 * ROW + 12.0);
+                    run(&mut s, "frame.create", json!({"rect": [x, 50, x + 250, 50.0 + height], "content": "text", "text": ""}))
+                })
+                .collect();
+            let st = s.doc_mut().unwrap();
+            let d = std::sync::Arc::make_mut(&mut st.doc);
+            let id = |v: &Value| designcraft_doc::ItemId(v["id"].as_u64().unwrap());
+            for pair in frames.windows(2) {
+                d.thread(id(&pair[0]), id(&pair[1])).unwrap();
+            }
+            let mut table = designcraft_doc::Table::new(1, BODY, 2, header, footer, 200.0);
+            for row in &mut table.rows {
+                (row.height, row.mode) = (ROW, designcraft_doc::RowHeightMode::Exactly);
+            }
+            let story = designcraft_doc::StoryId(frames[0]["story"].as_u64().unwrap());
+            d.story_mut(story).unwrap().insert_table(0, table);
+            st.bump_revision();
+
+            let (first, last) = (header + shown.iter().sum::<usize>() + 1, header + BODY);
+            let rows = header + BODY + footer;
+            let lost = if first == last {
+                format!("Overset table: row {first} of {rows} does not fit")
+            } else {
+                format!("Overset table: rows {first} to {last} of {rows} do not fit")
+            };
+            let case = format!("{header} header, {footer} footer rows, {shown:?} body rows shown");
+            let r = run(&mut s, "preflight.run", json!({}));
+            assert_eq!(of_kind(&r, "overset")[0]["message"], json!(lost), "{case}");
+            let r = run(&mut s, "file.exportPdf", json!({}));
+            assert!(r["warnings"].as_array().unwrap().iter().any(|w| w.as_str().unwrap().contains(&lost)), "{case}: {r}");
+        }
+    }
+}
+
+/// Swatches a crafted file makes of each other: a gradient that names itself in every stop, a ring
+/// of them, and layers that all name every swatch of the layer below. The check ends, and still
+/// finds the ones that lead to [Registration].
+#[test]
+fn swatches_made_of_each_other_are_followed_once() {
+    use designcraft_doc::color::{Color, Gradient, GradientStop, Swatch, SwatchValue};
+    let gradient = |name: &str, stops: &[String]| {
+        let stop = |s: &String| GradientStop { swatch: Some(s.clone()), ..GradientStop::new(0.5, Color::BLACK) };
+        let gradient = Gradient { stops: stops.iter().map(stop).collect(), ..Gradient::default() };
+        Swatch { value: SwatchValue::Gradient { gradient }, ..Swatch::color(name, Color::BLACK) }
+    };
+    let itself = vec![gradient("Loop", &vec!["Loop".to_owned(); 100])];
+    let ring: Vec<Swatch> = (0..50).map(|i| gradient(&format!("Ring {i}"), &vec![format!("Ring {}", (i + 1) % 50); 50])).collect();
+    let layer = |n: usize| (0..20).map(|i| format!("Layer {n} {i}")).collect::<Vec<_>>();
+    let layers = |bottom: &str| -> Vec<Swatch> {
+        let below = |n: usize| if n == 0 { vec![bottom.to_owned()] } else { layer(n - 1) };
+        (0..20).flat_map(|n| layer(n).into_iter().map(move |name| (name, n))).map(|(name, n)| gradient(&name, &below(n))).collect()
+    };
+    let cases = [("itself", itself, 0), ("ring", ring, 0), ("layers", layers("[Black]"), 0), ("layers over it", layers("[Registration]"), 1)];
+    for (case, swatches, expected) in cases {
+        let (tx, rx) = std::sync::mpsc::channel();
+        // A walk that does not end leaves its thread behind instead of the test.
+        std::thread::spawn(move || {
+            let (_, _, fill) = PAINTS[0];
+            let _ = tx.send(painted(&swatches, fill).len());
+        });
+        assert_eq!(rx.recv_timeout(std::time::Duration::from_secs(30)), Ok(expected), "{case}");
+    }
+}
+
+/// An object filled with [Registration] at `rect`.
+fn marked(s: &mut Session, rect: Value) -> Value {
+    let id = run(s, "frame.create", json!({"rect": rect}))["id"].clone();
+    run(s, "object.fill", json!({"swatch": "[Registration]", "ids": [id]}));
+    id
+}
+
+fn registration(s: &mut Session, p: Value) -> usize {
+    of_kind(&run(s, "preflight.run", p), "registrationUsed").len()
+}
+
+/// [Registration] is reported where the PDF export paints it, whatever the scope takes in: not on
+/// a hidden object or in a hidden group, in a state that doesn't show, on a group itself, on the
+/// pasteboard, or at 0%.
+#[test]
+fn registration_that_the_export_does_not_draw_is_not_reported() {
+    let cases: &[(&str, fn(&mut Session))] = &[
+        ("hidden", |s| {
+            let id = marked(s, json!([72, 72, 172, 172]));
+            run(s, "object.hide", json!({"ids": [id]}));
+        }),
+        ("in a hidden group", |s| {
+            let (a, b) = (marked(s, json!([72, 72, 172, 172])), marked(s, json!([200, 72, 300, 172])));
+            let group = run(s, "object.group", json!({"ids": [a, b]}))["id"].clone();
+            run(s, "object.hide", json!({"ids": [group]}));
+        }),
+        ("a state that is not shown", |s| {
+            let plain = run(s, "frame.create", json!({"rect": [72, 72, 172, 172]}))["id"].clone();
+            let marked = marked(s, json!([72, 72, 172, 172]));
+            // The active state is the first, the back object.
+            run(s, "states.create", json!({"ids": [plain, marked]}));
+        }),
+        ("a group's own fill", |s| {
+            let a = run(s, "frame.create", json!({"rect": [72, 72, 172, 172]}))["id"].clone();
+            let b = run(s, "frame.create", json!({"rect": [200, 72, 300, 172]}))["id"].clone();
+            let group = run(s, "object.group", json!({"ids": [a, b]}))["id"].clone();
+            run(s, "object.fill", json!({"swatch": "[Registration]", "ids": [group]}));
+        }),
+        ("on the pasteboard", |s| {
+            marked(s, json!([900, 72, 1000, 172]));
+        }),
+        ("at 0%", |s| {
+            let id = marked(s, json!([72, 72, 172, 172]));
+            let d = std::sync::Arc::make_mut(&mut s.doc_mut().unwrap().doc);
+            d.item_mut(designcraft_doc::ItemId(id.as_u64().unwrap())).unwrap().fill.tint = 0.0;
+        }),
+    ];
+    for (case, make) in cases {
+        let mut s = Session::new();
+        run(&mut s, "file.new", json!({"pages": 1}));
+        make(&mut s);
+        assert_eq!(registration(&mut s, json!({})), 0, "{case}");
+        let all = json!({"layers": "all", "nonPrinting": true, "pasteboard": true});
+        assert_eq!(registration(&mut s, all), 0, "{case}, with every object in scope");
+    }
+}
+
+/// An object belongs to each page of its spread that it touches, and its row names one of them.
+#[test]
+fn an_object_is_listed_for_every_page_it_touches() {
+    // On pages 2 and 3, a spread of two 612 pt pages.
+    let cases = [([72, 172], "2"), ([700, 800], "3"), ([500, 800], "2 3"), ([400, 700], "2 3")];
+    for (x, on) in cases {
+        let mut s = Session::new();
+        run(&mut s, "file.new", json!({"facingPages": true, "pages": 4, "width": 612, "height": 792}));
+        run(&mut s, "frame.create", json!({"spread": 1, "rect": [x[0], 72, x[1], 100], "content": "text", "text": "overflowing words ".repeat(100)}));
+        for page in ["1", "2", "3", "4"] {
+            let r = run(&mut s, "preflight.run", json!({"pages": page}));
+            assert_eq!(of_kind(&r, "overset").len(), usize::from(on.contains(page)), "{x:?}, page {page}: {r}");
+        }
+    }
+}
+
+/// An object anchored in parent page text goes with the parent page: reported when a page shows
+/// it, listed for those pages only.
+#[test]
+fn an_object_anchored_in_parent_page_text_follows_the_parent_page() {
+    let mut s = Session::new();
+    run(&mut s, "file.new", json!({"pages": 2, "facingPages": false}));
+    run(&mut s, "layout.parents.new", json!({}));
+    let parent = json!({"kind": "parent", "index": 1});
+    let host = run(&mut s, "frame.create", json!({"spread": parent, "rect": [72, 72, 400, 400], "content": "text", "text": "Host"}));
+    let id = run(&mut s, "frame.create", json!({"spread": parent, "rect": [420, 72, 440, 92]}))["id"].clone();
+    run(&mut s, "object.fill", json!({"swatch": "[Registration]", "ids": [id]}));
+    run(&mut s, "anchored.insert", json!({"ids": [id], "story": host["story"], "pos": 0}));
+    assert_eq!(registration(&mut s, json!({})), 0, "no page uses the parent page");
+    let st = s.doc_mut().unwrap();
+    let d = std::sync::Arc::make_mut(&mut st.doc);
+    let parent = d.parents[1].id;
+    std::sync::Arc::make_mut(&mut d.spreads[1]).pages[0].parent = Some(parent);
+    st.bump_revision();
+    let r = run(&mut s, "preflight.run", json!({}));
+    let found = of_kind(&r, "registrationUsed");
+    assert!(found.len() == 1 && found[0].get("page").is_none(), "{r}");
+    assert_eq!([1, 2].map(|page| registration(&mut s, json!({"pages": page.to_string()}))), [0, 1]);
+}
+
+/// `preflight` inside `file.package`'s `pdf` is refused before the folder is made; null is none.
+#[test]
+fn the_preflight_key_is_not_one_of_the_packages_pdf_options() {
+    let dir = folder("package-key");
+    let out = dir.join("package");
+    let mut s = Session::new();
+    run(&mut s, "file.new", json!({"pages": 1}));
+    assert!(s.execute("file.package", &json!({"dir": out, "pdf": {"preflight": "warn"}})).is_err());
+    assert!(!out.exists());
+    run(&mut s, "file.package", json!({"dir": out, "preflight": null, "pdf": {"preflight": null}}));
+    assert!(out.exists());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A title with a folder, a line break, direction marks and Arabic gives a whole report and a
+/// plain file name. A `path` that is no text is refused, not answered with the bytes.
+#[test]
+fn a_report_of_an_oddly_named_document_is_whole() {
+    let mut s = Session::new();
+    run(&mut s, "file.new", json!({"pages": 1}));
+    text_frame(&mut s, json!([72, 72, 200, 100]), "");
+    let title = format!("a/b\n\u{202E}\u{0645}\u{0644}\u{0641} {}", "x".repeat(3000));
+    std::sync::Arc::make_mut(&mut s.doc_mut().unwrap().doc).title = title;
+    for format in ["txt", "pdf"] {
+        let r = run(&mut s, "preflight.report", json!({"format": format}));
+        assert!(!r["base64"].as_str().unwrap().is_empty());
+        let name = r["fileName"].as_str().unwrap();
+        assert!(!name.contains(['/', '\n']), "{name:?}");
+    }
+    assert!(s.execute("preflight.report", &json!({"path": 5})).is_err());
 }
