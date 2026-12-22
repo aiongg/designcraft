@@ -85,8 +85,7 @@ pub(crate) struct State {
     /// How many readings there were, which numbers them.
     #[cfg(not(target_arch = "wasm32"))]
     readings: u64,
-    /// What is known of the linked files from one reading to the next.
-    #[cfg(not(target_arch = "wasm32"))]
+    /// What is known of the linked files from one look at them to the next.
     checks: designcraft_engine::cmd::LinkListChecks,
     /// Makes the next package on its thread, which waits for this first.
     #[cfg(all(test, not(target_arch = "wasm32")))]

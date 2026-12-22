@@ -140,6 +140,21 @@ fn relocated_packages_find_their_images_on_open() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
+/// Copy Link(s) To leaves a small image, which the document keeps, following its copy: there, and told from a changed one.
+#[test]
+fn a_small_image_follows_the_copy_of_its_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let png = |level: u8| designcraft_render::Rendered { width: 4, height: 3, pixels: [30, 90, level, 255].repeat(12) }.to_png();
+    let mut s = Session::new();
+    s.execute("file.new", &json!({})).unwrap();
+    let _source = place_linked(&mut s, "small.png", &png(180));
+    s.execute("links.copyTo", &json!({"dir": dir.path()})).unwrap();
+    let status = |s: &mut Session| s.execute("links.list", &json!({})).unwrap()[0]["status"].clone();
+    assert_eq!(status(&mut s), "ok");
+    std::fs::write(dir.path().join("small.png"), png(20)).unwrap();
+    assert_eq!(status(&mut s), "modified");
+}
+
 /// `pdf` takes file.exportPdf's options (a PDF preset's): a PDF/X-4 package PDF; `true` is the
 /// default PDF, and bad options are refused.
 #[test]
