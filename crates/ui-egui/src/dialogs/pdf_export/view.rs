@@ -15,6 +15,7 @@ use craft_ui_panels::sections::{HeaderStrength, Section};
 use craft_ui_patterns::patterns::form_dialogs::{
     PasswordSwitches, PdfExportDialog, PdfExportHost, PdfExportMode, PdfExportWords, PdfHostDifference, PdfSection, PresetDraft,
 };
+use craft_ui_patterns::patterns::presets::PresetWords;
 use craft_ui_widgets::buttons::Button;
 use craft_ui_widgets::choice::{Checkbox, Radio, RadioGroup};
 use craft_ui_widgets::contract::{Bind, Entry, Politeness, Props, Show as _, ShowContainer as _, Sizing, TooltipSpec, announce, clicked};
@@ -82,6 +83,9 @@ const CUSTOM_FLATTENER: &str = "[Custom]";
 /// The word of the dialog's title, and what it says in the preset editor.
 const TITLE: &str = "pdfExportDialog.title";
 const EDITOR_TITLE: &str = "PDF Export Preset";
+
+/// What the preset row says of a name that is taken.
+const NAME_TAKEN: &str = "namedPresetRow.nameTaken";
 
 /// The most characters of a preset's description shown.
 const DESCRIPTION_CHARS: usize = 300;
@@ -932,7 +936,12 @@ fn word_rows(lang: &str, editor: bool) -> WordRows {
         .filter(|(id, _)| !editor || *id != TITLE)
         .chain(editor.then_some(&(TITLE, EDITOR_TITLE)))
         .filter_map(|(id, text)| PdfExportWords::word(id).map(|word| (word, *text)));
-    words.fold(WordRows::new(), |rows, (word, text)| rows.row(word, tr(lang, text)))
+    let rows = words.fold(WordRows::new(), |rows, (word, text)| rows.row(word, tr(lang, text)));
+    // The row makes new presets only.
+    match PresetWords::word(NAME_TAKEN).filter(|_| !editor) {
+        Some(word) => rows.row(word, tr(lang, "A preset with this name already exists. To replace it, use Edit\u{2026} in the preset manager.")),
+        None => rows,
+    }
 }
 
 /// The presets as the shared dialog's settings: those it lists as built in, which its row neither renames nor deletes,
