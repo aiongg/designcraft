@@ -5,6 +5,7 @@ use designcraft_doc::{AutoSize, CharFormat, ColumnsKind, Content, Item, ItemId, 
 use designcraft_geom::corners::{CornerOptions, CornerShape};
 use designcraft_geom::{Affine, Point};
 
+use super::check::edited;
 use super::*;
 
 /// Numbers that look random and are the same on every run.
@@ -480,6 +481,57 @@ fn one_change_is_found_and_named() {
         }
     }
     assert!(tried.iter().all(|n| *n > 3), "every change was tried: {tried:?}");
+}
+
+/// Conditions come back on the text that has them whatever is in their names, from our files and
+/// from those that escape an id once more; text that loses one is a difference.
+#[test]
+fn conditions_come_back_whatever_their_names() {
+    let names = ["Print only", "EU", "Two  spaces ", "50% off: A/B"];
+    let mut d = small_doc();
+    for name in names {
+        d.conditions.push(designcraft_doc::Condition { name: name.into(), color: [0; 3], visible: false });
+    }
+    let story = *d.stories.keys().next().unwrap();
+    let all = Some(names.map(str::to_owned).to_vec());
+    d.story_mut(story).unwrap().format_chars(0..3, |f| f.over.conditions = all.clone());
+    let bytes = export_idml(&d);
+    assert!(check(&bytes).problems.is_empty(), "{:?}", check(&bytes).problems);
+    let escaped = edited(&bytes, |name, text| if name.starts_with("Stories/") { text.replace("50%25 off%3a", "50%2525 off%253a") } else { text });
+    assert_ne!(escaped, bytes);
+    for bytes in [bytes, escaped] {
+        let back = import_idml(&bytes).unwrap();
+        let text = back.stories.values().find(|s| s.text == d.story(story).unwrap().text).unwrap();
+        assert_eq!(text.char_format_at(0).over.conditions, all);
+        assert!(round_trip_diff(&d, &back).is_empty(), "{:?}", round_trip_diff(&d, &back));
+    }
+
+    let mut lost = d.clone();
+    lost.story_mut(story).unwrap().format_chars(0..3, |f| f.over.conditions = Some(vec!["EU".into()]));
+    lost.conditions[1].visible = true;
+    let found: Vec<_> = round_trip_diff(&d, &lost).into_iter().map(|f| f.property).collect();
+    assert_eq!(found, ["visibility", "conditions"]);
+}
+
+/// A condition that a GREP style gives is written on the text it matches, which is no difference.
+#[test]
+fn a_condition_from_a_style_over_the_text_is_no_difference() {
+    let mut d = small_doc();
+    d.conditions.push(designcraft_doc::Condition { name: "EU".into(), color: [0; 3], visible: false });
+    let chars = CharAttrs { conditions: Some(vec!["EU".into()]), ..Default::default() };
+    std::sync::Arc::make_mut(&mut d.styles).character.push(designcraft_doc::CharacterStyle {
+        name: "Marked".into(),
+        based_on: None,
+        chars,
+        shortcut: String::new(),
+    });
+    let story = *d.stories.keys().next().unwrap();
+    let first: String = d.story(story).unwrap().text.chars().take(2).collect();
+    d.story_mut(story).unwrap().paras[0].para.grep_styles =
+        Some(vec![designcraft_doc::GrepStyle { style: "Marked".into(), pattern: format!("^{first}") }]);
+    let back = import_idml(&export_idml(&d)).unwrap();
+    assert!(back.stories.values().any(|s| s.chars.iter().any(|r| r.format.over.conditions.is_some())), "it is written");
+    assert!(round_trip_diff(&d, &back).is_empty(), "{:?}", round_trip_diff(&d, &back));
 }
 
 /// Endnotes become plain text, and bookmarks and Script Labels are dropped: `unwritten` reports

@@ -162,7 +162,14 @@ impl<'r> Importer<'r> {
         a.positional_form = special.positional_form;
         self.cjk_settings_chars(&cjk, &mut a);
         if let Some(v) = special.applied_conditions.as_deref().filter(|v| !v.trim().is_empty()) {
-            let names: Vec<String> = v.split_whitespace().filter_map(|r| self.condition_names.get(r).cloned()).collect();
+            let known = |id: &str| self.condition_names.get(id).cloned();
+            let names: Vec<String> = crate::check::condition_ids(v)
+                .flat_map(|id| match crate::check::condition_of(id, known) {
+                    Some(name) => vec![name],
+                    // Ids that don't start as a condition's do.
+                    None => id.split_whitespace().filter_map(known).collect(),
+                })
+                .collect();
             if !names.is_empty() {
                 a.conditions = Some(names);
             }
