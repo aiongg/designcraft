@@ -147,8 +147,9 @@ fn pages_copied_into_a_nearly_full_island_keep_their_order() {
     s.execute("layout.pages.insert", &json!({"after": 0, "count": 8})).unwrap();
     s.execute("layout.pages.copyFromDocument", &json!({"document": 0, "pages": "all", "before": 5})).unwrap();
     let d = &s.doc().unwrap().doc;
-    let copies: Vec<f64> = d.pages().map(|(_, _, p)| p.width).filter(|w| (300.5..304.0).contains(w)).collect();
-    assert_eq!(copies, [301.0, 302.0, 303.0]);
+    let copies: Vec<(usize, f64)> = d.pages().map(|(abs, _, p)| (abs, p.width)).filter(|(_, w)| (300.5..304.0).contains(w)).collect();
+    assert_eq!(copies.iter().map(|(_, w)| *w).collect::<Vec<_>>(), [301.0, 302.0, 303.0]);
+    assert!(copies.windows(2).all(|w| w[0].0 + 1 == w[1].0), "the copies stay together: {copies:?}");
 }
 
 /// A copied layout keeps its pages together when the document's pages don't shuffle.
