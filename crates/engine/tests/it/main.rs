@@ -70,6 +70,7 @@ mod text_insert_memory;
 mod text_move_markers;
 mod text_thread_regressions;
 mod thread_color_safety;
+mod trapping;
 
 #[cfg(not(target_arch = "wasm32"))]
 mod save_conflict;

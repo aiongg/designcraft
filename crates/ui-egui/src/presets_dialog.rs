@@ -49,6 +49,7 @@ struct Editor {
 
 const EDITORS: &[(&str, Editor)] = &[
     ("document", Editor { new: new_document_preset, edit: edit_document_preset, copy: copy_document_preset }),
+    ("trap", Editor { new: new_trap_preset, edit: edit_trap_preset, copy: copy_trap_preset }),
     ("exportJob", Editor { new: new_export_preset, edit: edit_export_preset, copy: copy_export_preset }),
 ];
 
@@ -100,6 +101,23 @@ fn copy_export_preset(app: &mut DesignApp, settings: &Value, name: &str) {
         Ok(job) => crate::export_batch_dialog::open_copy(app, job, name),
         Err(e) => report(app, e.to_string()),
     }
+}
+
+fn new_trap_preset(app: &mut DesignApp) {
+    let taken = |n: &str| presets::kind("trap").is_some_and(|kind| kind.list(&app.session, false).iter().any(|l| same_name(&l.name, n)));
+    let name = (1..).map(|n: u32| format!("Trap Preset {n}")).find(|n| !taken(n)).unwrap_or_default();
+    crate::dialogs::trap_forms::open_user(app, None, &name, None);
+}
+
+fn edit_trap_preset(app: &mut DesignApp, name: &str) {
+    match app.run("preset.get", json!({"kind": "trap", "name": name, "source": "user"})) {
+        Ok(r) => crate::dialogs::trap_forms::open_user(app, Some(name), name, Some(r["settings"].clone())),
+        Err(e) => report(app, e),
+    }
+}
+
+fn copy_trap_preset(app: &mut DesignApp, settings: &Value, name: &str) {
+    crate::dialogs::trap_forms::open_user(app, None, name, Some(settings.clone()));
 }
 
 fn tr<'a>(app: &DesignApp, s: &'a str) -> &'a str {
@@ -590,7 +608,15 @@ fn ask_delete(d: &mut Dialog, kind: &'static dyn KindOps, key: String, steps: &m
         Some((Source::BuiltIn, _)) => steps.push(Box::new(|app: &mut DesignApp| say(app, "Built-in presets can't be deleted."))),
         Some((Source::Document, name)) => {
             let names = vec![name.to_owned()];
-            steps.push(Box::new(move |app: &mut DesignApp| delete(app, kind, Source::Document, &names)));
+            let trap = kind.id() == "trap";
+            steps.push(Box::new(move |app: &mut DesignApp| {
+                // Pages that use a trap preset need another one: its own dialog asks which.
+                if trap && names.iter().any(|name| crate::dialogs::trap_forms::in_use(app, name)) {
+                    let _ = crate::dialogs::trap_forms::open_delete(app, &names);
+                } else {
+                    delete(app, kind, Source::Document, &names);
+                }
+            }));
         }
         None => {}
     }
@@ -718,7 +744,7 @@ fn import_with(app: &mut DesignApp, params: Value) -> Result<Value, String> {
 }
 
 /// "Imported 3 presets. 1 renamed: Newsletter 2.", then each error in full.
-fn import_summary(lang: &str, r: &Value) -> String {
+pub(crate) fn import_summary(lang: &str, r: &Value) -> String {
     let tr = |s: &'static str| crate::i18n::tr(lang, s);
     let names = |key: &str| -> Vec<String> {
         r[key].as_array().map(|list| list.iter().filter_map(|v| v.as_str().map(str::to_owned)).collect()).unwrap_or_default()

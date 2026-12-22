@@ -800,6 +800,7 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("Transform Values", "ערכי שינוי צורה"),
     ("Transparency Blend Space", "מרחב מיזוג שקיפות"),
     ("Transparency Flattener Presets", "הגדרות קבועות מראש לשיטוח שקיפות"),
+    ("Trap Presets", "הגדרות לכידה קבועות מראש"),
     ("Type on a Path", "טקסט על נתיב"),
     ("Type on a Path Options…", "אפשרויות טקסט על נתיב…"),
     ("Typical Display", "תצוגה רגילה"),
