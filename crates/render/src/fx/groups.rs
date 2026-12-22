@@ -123,7 +123,7 @@ impl Renderer {
     /// and faded by its feathers, without the objects' own shadows, glows and inner effects.
     ///
     /// `ctx` is what the group is drawn on in `f`, and `reach` the spread-space box of what its
-    /// objects paint ([`super::group_reach`]). The image takes in what lies within `spread`
+    /// objects paint ([`Renderer::group_reach`]). The image takes in what lies within `spread`
     /// (spread space) of `ctx`'s edges: as far as the effect made from it carries a change. It is
     /// at `ctx`'s resolution, lower only when it would be more than [`crate::MAX_SIDE`] a side or
     /// [`super::MAX_MASK_PIXELS`] in all. `None` when the objects paint nothing there.

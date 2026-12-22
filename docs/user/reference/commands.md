@@ -2707,7 +2707,7 @@ How to read an entry:
 **Bevel and Emboss** · menu: Object › Effects
 
 ```text
-{on?: bool, style?: innerBevel|outerBevel|emboss|pillowEmboss, technique?: smooth|chiselSoft|chiselHard, size?, soften? (points, 0 to 16), direction?: up|down, depth? (%), angle?, altitude? (degrees, 0 to 90), globalLight?: bool (the angle and altitude are the document's), highlight?, highlightOpacity?, highlightMode?: blend mode (screen…), shadow?, shadowOpacity?, shadowMode?: blend mode (multiply…), level?: object|fill|stroke|text|graphic (with the Type tool and no ids: text), ids?}
+{on?: bool (left out: on with any setting given, else switched), style?: innerBevel|outerBevel|emboss|pillowEmboss, technique?: smooth|chiselSoft|chiselHard, size?, soften? (points, 0 to 16), direction?: up|down, depth? (%), angle?, altitude? (degrees, 0 to 90), globalLight?: bool (the angle and altitude are the document's), highlight?, highlightOpacity?, highlightMode?: blend mode (screen…), shadow?, shadowOpacity?, shadowMode?: blend mode (multiply…), level?: object|fill|stroke|text|graphic (with the Type tool and no ids: text), ids?}
 ```
 
 ### `object.blendCaution`
@@ -2819,7 +2819,7 @@ How to read an entry:
 **Directional Feather** · menu: Object › Effects
 
 ```text
-{on?: bool, widths?: [top, left, bottom, right] | number (all four; points), choke? (%: how much of the widths stays opaque), noise? (%), shape?: firstEdgeOnly|leadingEdges|allEdges (where a fade starts: at the side of the object's box, at the first edge met going in from the side, or at every edge behind a gap too), angle? (degrees counterclockwise the four directions are turned by), level?: object|fill|stroke|text|graphic (with the Type tool and no ids: text), ids?}
+{on?: bool (left out: on with any setting given, else switched), widths?: [top, left, bottom, right] | number (all four; points), choke? (%: how much of the widths stays opaque), noise? (%), shape?: firstEdgeOnly|leadingEdges|allEdges (where a fade starts: at the side of the object's box, at the first edge met going in from the side, or at every edge behind a gap too), angle? (degrees counterclockwise the four directions are turned by), level?: object|fill|stroke|text|graphic (with the Type tool and no ids: text), ids?}
 ```
 
 ### `object.distribute`
@@ -2835,7 +2835,7 @@ How to read an entry:
 **Drop Shadow** · menu: Object › Effects · shortcut: `Cmd+Alt+M`
 
 ```text
-{on?: bool, distance?, angle?, globalLight?: bool, opacity?, size?, spread? (%), noise? (%), color? (swatch), mode?: blend mode (multiply…), knockout?: bool (no shadow under the object), honorsEffects?: bool (the object's feathers fade the shadow too), level?: object|fill|stroke|text|graphic (with the Type tool and no ids: text), ids?}
+{on?: bool (left out: on with any setting given, else switched), distance?, angle?, globalLight?: bool, opacity?, size?, spread? (%), noise? (%), color? (swatch), mode?: blend mode (multiply…), knockout?: bool (no shadow under the object), honorsEffects?: bool (the object's feathers fade the shadow too), level?: object|fill|stroke|text|graphic (with the Type tool and no ids: text), ids?}
 ```
 
 ### `object.effects`
@@ -2843,7 +2843,7 @@ How to read an entry:
 **Effects**
 
 ```text
-{effects?: {dropShadow?: {on?, color?, opacity?, angle?, globalLight?, distance?, size?, spread?, noise?, knockout?: bool, honorsEffects?: bool}, innerShadow?, outerGlow? (its technique?: softer|precise), innerGlow? {on?, color?, opacity?, size?, choke?, noise?, center?, mode? (blend mode: Screen, Multiply, …; Screen by default), technique?: softer|precise}, bevel? {on?, style?: innerBevel|outerBevel|emboss|pillowEmboss, technique?, size?, soften? (points, 0 to 16), direction?: up|down, depth?, angle?, altitude?, globalLight?, highlight?, highlightOpacity?, highlightMode?, shadow?, shadowOpacity?, shadowMode?}, satin? (its mode? (blend mode)), feather? (width), featherOptions? {choke? (%), corners?: sharp|rounded|diffused, noise?}, directionalFeather? {on?, widths?, choke?, noise?, shape?, angle?}, gradientFeather? {on?, radial?, angle?, start?, end?, midpoint?, stops?: [{location, opacity, midpoint}…] (all 0–1; start and end are the first and last stop's opacity), vector?}} (the fields given replace the object's, as the Effects dialog sets them), opacity?: 0..1, blend?, level?: object|fill|stroke|text|graphic (the level effects, opacity and blend go to; with the Type tool and no ids: text), levels?: {object?|fill?|stroke?|text?|graphic?: {effects?, opacity?, blend?}} (several levels at once, each merged as effects, opacity and blend are; not with level or the top-level effects, opacity and blend), isolate?: bool, knockout?: bool (a group's Isolate Blending and Knockout Group, as object.transparencyGroup sets them; objects that aren't groups ignore them), globalLight? (the document's global light angle, as an Angle field with Use Global Light sets it), globalAltitude? (its altitude), ids?} → {changed, warnings: [caution…] (for the levels set, as object.opacity gives them)} — every effect at once, one undo step
+{effects?: {dropShadow?: {on?, color?, opacity?, angle?, globalLight?, distance?, size?, spread?, noise?, knockout?: bool, honorsEffects?: bool}, innerShadow?, outerGlow? (its technique?: softer|precise), innerGlow? {on?, color?, opacity?, size?, choke?, noise?, center?, mode? (blend mode: Screen, Multiply, …; Screen by default), technique?: softer|precise}, bevel? {on?, style?: innerBevel|outerBevel|emboss|pillowEmboss, technique?, size?, soften? (points, 0 to 16), direction?: up|down, depth?, angle?, altitude?, globalLight?, highlight?, highlightOpacity?, highlightMode?, shadow?, shadowOpacity?, shadowMode?}, satin? (its mode? (blend mode)), feather? (width), featherOptions? {choke? (%), corners?: sharp|rounded|diffused, noise?}, directionalFeather? {on?, widths?, choke?, noise?, shape?, angle?}, gradientFeather? {on?, radial?, angle? (without vector: takes the place of a drawn line), start?, end?, midpoint?, stops?: [{location, opacity, midpoint}…] (all 0–1; start and end are the first and last stop's opacity, and with stops can't differ from them), vector? (the line drawn with the tool: [x0, y0, x1, y1])}} (the fields given replace the object's, as the Effects dialog sets them), opacity?: 0..1, blend?, level?: object|fill|stroke|text|graphic (the level effects, opacity and blend go to; with the Type tool and no ids: text), levels?: {object?|fill?|stroke?|text?|graphic?: {effects?, opacity?, blend?}} (several levels at once, each merged as effects, opacity and blend are; not with level or the top-level effects, opacity and blend), isolate?: bool, knockout?: bool (a group's Isolate Blending and Knockout Group, as object.transparencyGroup sets them; objects that aren't groups ignore them), globalLight? (the document's global light angle, as an Angle field with Use Global Light sets it), globalAltitude? (its altitude), ids?} → {changed, warnings: [caution…] (for the levels set, as object.opacity gives them)} — every effect at once, one undo step
 ```
 
 ### `object.exportOptions`
@@ -2915,7 +2915,7 @@ How to read an entry:
 **Gradient Feather** · menu: Object › Effects
 
 ```text
-{on?: true, radial?, angle?, stops?: [{location 0–100, opacity 0–100, midpoint?: 13–87 (50; halfway to the next stop's opacity)}…] (2 to 32, in any order), start?: opacity 0–100 (100) and end? (0) of the first and the last stop, reverse?: true (mirrors the stops, after the settings given with it), from?: [x,y], to?: [x,y] (spread coords: the Gradient Feather tool's drag), ids?}
+{on?: bool (left out: on with any setting given, else switched), radial?, angle? (takes the place of a drawn line), stops?: [{location 0–100, opacity 0–100, midpoint?: 13–87 (50; halfway to the next stop's opacity)}…] (2 to 32, in any order), start?: opacity 0–100 (100) and end? (0) of the first and the last stop, reverse?: true (mirrors the stops, after the settings given with it), from?: [x,y], to?: [x,y] (spread coords: the Gradient Feather tool's drag), ids?}
 ```
 
 ### `object.group`
@@ -2947,7 +2947,7 @@ How to read an entry:
 **Inner Glow** · menu: Object › Effects
 
 ```text
-{on?: bool, opacity?, size?, choke? (%), noise? (%), center?: bool (glow from the centre), color?, level?: object|fill|stroke|text|graphic (with the Type tool and no ids: text), ids?}
+{on?: bool (left out: on with any setting given, else switched), opacity?, size?, choke? (%), noise? (%), center?: bool (glow from the centre), color?, level?: object|fill|stroke|text|graphic (with the Type tool and no ids: text), ids?}
 ```
 
 ### `object.innerShadow`
@@ -2955,7 +2955,7 @@ How to read an entry:
 **Inner Shadow** · menu: Object › Effects
 
 ```text
-{on?: bool, distance?, angle?, globalLight?: bool, opacity?, size?, choke? (%), noise? (%), color?, mode?: blend mode, level?: object|fill|stroke|text|graphic (with the Type tool and no ids: text), ids?}
+{on?: bool (left out: on with any setting given, else switched), distance?, angle?, globalLight?: bool, opacity?, size?, choke? (%), noise? (%), color?, mode?: blend mode, level?: object|fill|stroke|text|graphic (with the Type tool and no ids: text), ids?}
 ```
 
 ### `object.label`
@@ -3019,7 +3019,7 @@ How to read an entry:
 **Outer Glow** · menu: Object › Effects
 
 ```text
-{on?: bool, opacity?, size?, spread? (%), noise? (%), color?, mode?: blend mode (screen…), technique?: softer|precise, level?: object|fill|stroke|text|graphic (with the Type tool and no ids: text), ids?}
+{on?: bool (left out: on with any setting given, else switched), opacity?, size?, spread? (%), noise? (%), color?, mode?: blend mode (screen…), technique?: softer|precise, level?: object|fill|stroke|text|graphic (with the Type tool and no ids: text), ids?}
 ```
 
 ### `object.pathfinder`
@@ -3099,7 +3099,7 @@ How to read an entry:
 **Satin** · menu: Object › Effects
 
 ```text
-{on?: bool, opacity?, angle?, distance?, size?, invert?: bool, color?, mode?: blend mode (multiply…), level?: object|fill|stroke|text|graphic (with the Type tool and no ids: text), ids?}
+{on?: bool (left out: on with any setting given, else switched), opacity?, angle?, distance?, size?, invert?: bool, color?, mode?: blend mode (multiply…), level?: object|fill|stroke|text|graphic (with the Type tool and no ids: text), ids?}
 ```
 
 ### `object.sendBackward`

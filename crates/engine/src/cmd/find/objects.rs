@@ -671,6 +671,14 @@ impl Change {
         if wrap_edit("offsets") || (wrap_edit("mode") && out.wrap.mode != it.wrap.mode && it.wrap.user_modified) {
             out.wrap.clear_path();
         }
+        // As object.effects sets it: an angle takes the place of the line drawn with the Gradient Feather tool.
+        let feather_edit = |field: &str| {
+            let sets = |path: &[String]| matches!(path, [effect, f, ..] if effect == "gradientFeather" && f == field);
+            self.attrs.iter().any(|a| a.root == Root::Effects && sets(&a.path))
+        };
+        if feather_edit("angle") && !feather_edit("vector") {
+            out.effects.gradient_feather.vector = None;
+        }
         for (e, on) in &self.effects_on {
             set_effect_on(&mut out.effects, e, *on);
         }

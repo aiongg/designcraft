@@ -28,8 +28,8 @@
 //!   gradient feathers fade the inner effects with the object.
 //!
 //! This file holds what the effects share. `shadows` has the shadows and glows, `bevel` the bevel
-//! and satin, `feathers` the feathers, `groups` a group's silhouette and the effects inside it, and
-//! `noise` the grain of an effect with Noise.
+//! and satin, `feathers` the feathers, `groups` a group's silhouette and the effects inside it,
+//! `noise` the grain of an effect with Noise and `reach` how far an object paints.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Weak};
@@ -50,6 +50,7 @@ mod bevel;
 mod feathers;
 mod groups;
 mod noise;
+mod reach;
 mod shadows;
 
 use feathers::Feathers;
@@ -209,16 +210,6 @@ fn shadow(sigma: f64, color: peniko::Color) -> Filter {
     Filter::from_primitive(FilterPrimitive::DropShadowOnly { dx: 0.0, dy: 0.0, std_deviation: std_dev(sigma), color, edge_mode: EdgeMode::None })
 }
 
-/// The spread-space box of what the object paints: its shape and stroke.
-fn painted_reach(it: &Item, bp: &BezPath, xf: Affine) -> Rect {
-    // The stroke is drawn through `xf`, which stretches it.
-    let scale = max_scale(xf).unwrap_or(1.0);
-    let sw = if it.stroke.is_none() { 0.0 } else { it.stroke.extent() * scale };
-    // The levels' shadows and glows are painted too.
-    let pad = sw + 1.0 + levels_outset(it, scale);
-    xf.transform_rect_bbox(bp.bounding_box()).inflate(pad, pad)
-}
-
 /// What casts an effect below it: the object, its shape, its transform to the spread and the page
 /// it shows on.
 #[derive(Clone, Copy)]
@@ -287,7 +278,7 @@ impl Renderer {
     /// Draw an item with soft effects: below-effects, the (feathered) body, inner shadow.
     pub(crate) fn draw_item_fx(&mut self, ctx: &mut RenderContext, f: &Frame, it: &Item, bp: &BezPath, xf: Affine, page: ShownOn) {
         let e = &it.effects;
-        let reach = painted_reach(it, bp, xf);
+        let reach = self.painted_reach(f, it, bp, xf, page);
         // Glyphs overhang their frame (italics, swashes, big initials): the same margin as culling
         // gives text frames, so the shadow and glow keep that ink.
         let margin = text_margin(it, reach);
@@ -810,30 +801,6 @@ fn fit(r: Rect, spread: f64) -> Option<Offscreen> {
 fn moved_frame<'a>(fr: &Frame<'a>, off: Vec2, pad: f64) -> Frame<'a> {
     let pad = bound(pad).max(0.0);
     Frame { view: fr.view * Affine::translate(off), visible: (fr.visible - off).inflate(pad, pad), ..*fr }
-}
-
-/// Spread-space box of what a group's objects paint (`xf`: the group's spread transform): each
-/// shown object's path through its own transform, widened by its stroke as that transform
-/// stretches it, and by the margin text ink may hang outside its frame. Walks iteratively, as [`Item::feather_bounds`] does.
-pub(crate) fn group_reach(it: &Item, xf: Affine) -> Rect {
-    let mut stack: Vec<_> = it.shown_children().map(|c| (c.as_ref(), xf * c.xf)).collect();
-    let mut bounds: Option<Rect> = None;
-    while let Some((c, cxf)) = stack.pop() {
-        if c.hidden {
-            continue;
-        }
-        if c.is_group() {
-            stack.extend(c.shown_children().map(|g| (g.as_ref(), cxf * g.xf)));
-            continue;
-        }
-        let sw = if c.stroke.is_none() { 0.0 } else { c.stroke.extent() * max_scale(cxf).unwrap_or(1.0) };
-        let b = cxf.transform_rect_bbox(c.inner_bounds()).inflate(sw + 1.0, sw + 1.0);
-        // Text ink may hang outside its frame, as it may in a text frame's own shadow.
-        let margin = text_margin(c, b);
-        let b = b.inflate(margin, margin);
-        bounds = Some(bounds.map_or(b, |have| have.union(b)));
-    }
-    bounds.unwrap_or(Rect::ZERO)
 }
 
 /// The most pixels a coverage mask drawn offscreen ([`mask_offscreen`]) holds: 4096 × 4096.

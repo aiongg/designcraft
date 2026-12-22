@@ -232,6 +232,24 @@ fn feather_fades_the_edge_inward() {
     assert_eq!(lum(img.pixel(27, 80)), WHITE, "nothing outside");
 }
 
+/// The canvas draws a shadow offscreen, cut to what the object paints: the long tip of a mitred corner is part of it.
+#[test]
+fn a_shadow_has_the_tips_of_mitred_corners_on_the_canvas_too() {
+    let mut d = doc();
+    let id = rect_item(&mut d, Rect::new(10.0, 10.0, 20.0, 20.0), "[Black]");
+    let it = d.item_mut(id).unwrap();
+    let corners = [(45.0, 70.0), (68.0, 150.0), (22.0, 150.0)].map(|(x, y)| designcraft_geom::Point::new(x, y));
+    it.path = designcraft_geom::PathData::single(designcraft_geom::SubPath::polyline(&corners, true));
+    it.stroke = designcraft_doc::Stroke { swatch: "[Black]".into(), weight: 20.0, ..Default::default() };
+    let ds = &mut it.effects.drop_shadow;
+    (ds.on, ds.color, ds.opacity, ds.angle, ds.distance, ds.size) = (true, "[Black]".into(), 1.0, 180.0, 70.0, 0.0);
+    // The tip lies some 36 pt above the corner, its shadow 70 pt to the right of it.
+    for threads in [0, 2] {
+        let img = render_with(&d, threads);
+        assert!(lum(img.pixel(45, 42)) < 300 && lum(img.pixel(115, 42)) < 300, "{threads} threads: {:?}", img.pixel(115, 42));
+    }
+}
+
 #[test]
 fn shadow_of_an_object_outside_the_view_still_reaches_it() {
     let mut d = doc();

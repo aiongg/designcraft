@@ -517,3 +517,55 @@ fn object_style_options_edit_a_gradient_feathers_stops() {
     let stops = styles.object_style("Faded").unwrap().effects.as_ref().unwrap().gradient_feather.opacity_stops();
     assert!(stops.len() == 3 && stops[0].opacity < stops[1].opacity && stops[1].opacity < stops[2].opacity, "{stops:?}");
 }
+
+/// At the most stops a gradient feather has, the page says why a click on the ramp and Insert add none.
+#[test]
+fn effects_form_says_when_no_stop_can_be_added() {
+    let (mut app, id) = app_with_frame();
+    let most = *designcraft_doc::FEATHER_STOPS.end();
+    // One less, bunched up at the left so that the right half of the ramp is free.
+    let stops: Vec<Value> = (0..most - 1).map(|i| json!({"location": i, "opacity": 50})).collect();
+    app.run("object.gradientFeather", json!({"ids": [id], "stops": stops})).unwrap();
+    crate::menus::activate(&mut app, "object.gradientFeather", &Value::Null);
+    let mut h = kit::harness_sized(app, vec2(1400.0, 1000.0));
+    let says = |h: &egui_kittest::Harness<'static, DesignApp>| {
+        h.query_all_by_label(form::stops::FULL).any(|node| node.accesskit_node().role() == Role::Label)
+    };
+    assert!(!says(&h));
+    // The page shows the first stop at 0 % and the last at `most - 2` %.
+    let (first, last) = (at(&h, &format!("Opacity stop 1 of {}", most - 1)), at(&h, &format!("Opacity stop {0} of {0}", most - 1)));
+    let free = first.lerp(last, 80.0 / (most - 2) as f32);
+    let heard = send(&mut h, &[Event::PointerMoved(free), button(free, true), button(free, false)]);
+    assert!(drafted_stops(&h).len() == most && heard.iter().any(|s| s == form::stops::FULL), "{heard:?}");
+    assert!(says(&h));
+    press(&mut h, Key::Insert, Modifiers::NONE);
+    assert!(drafted_stops(&h).len() == most && says(&h), "Insert adds none, and the page still says why");
+    press(&mut h, Key::Delete, Modifiers::NONE);
+    assert!(drafted_stops(&h).len() == most - 1 && !says(&h));
+}
+
+/// The Angle of a gradient feather whose line was drawn with the tool turns it: in the Effects dialog and in Object
+/// Style Options, which gives the style all its effects at once.
+#[test]
+fn an_angle_replaces_the_line_of_a_gradient_feather_in_both_dialogs() {
+    let (mut app, id) = app_with_frame();
+    app.run("object.gradientFeather", json!({"ids": [id], "from": [100, 100], "to": [300, 100]})).unwrap();
+    app.run("style.object.create", json!({"name": "Drawn"})).unwrap();
+    crate::menus::activate(&mut app, "object.gradientFeather", &Value::Null);
+    let mut h = kit::harness_sized(app, vec2(1400.0, 1000.0));
+    kit::type_and_commit(&mut h, "Angle:", 0, "45");
+    kit::click(&mut h, &[Role::Button], "OK", 0);
+    let turned = fx(&h, id).gradient_feather;
+    assert!(turned.vector.is_none() && turned.angle == 45.0, "{turned:?}");
+
+    let style = |h: &egui_kittest::Harness<'static, DesignApp>| {
+        h.state().session.doc().unwrap().doc.styles.object_style("Drawn").unwrap().effects.clone().unwrap().gradient_feather
+    };
+    assert!(style(&h).vector.is_some());
+    crate::object_style_dialog::open_edit(st(&mut h), "Drawn").unwrap();
+    st(&mut h).ui.dialog.as_mut().unwrap().fields.insert("page".into(), json!("gradientFeather"));
+    kit::steps(&mut h, 4);
+    kit::type_and_commit(&mut h, "Angle:", 0, "45");
+    kit::click(&mut h, &[Role::Button], "OK", 0);
+    assert!(style(&h).vector.is_none() && style(&h).angle == 45.0, "{:?}", style(&h));
+}

@@ -29,7 +29,7 @@ fn draw_body_fill(ctx: &mut RenderContext, f: &Frame, it: &Item, bp: &BezPath, x
 
 /// Whether the render skips `it`: hidden itself, in the render options, or non-printing in a
 /// printing render.
-fn skipped(f: &Frame, it: &Item) -> bool {
+pub(crate) fn skipped(f: &Frame, it: &Item) -> bool {
     it.hidden || f.opts.hidden.contains(&it.id) || f.opts.printing_only && it.nonprinting
 }
 
@@ -220,7 +220,7 @@ impl Renderer {
         let mut below = drawn && fx::casts_below(e);
         let inside = drawn && fx::has_inner(e);
         let feathered = f.opts.quality != DisplayQuality::Fast && fx::feathered(it);
-        let reach = if below || inside || feathered { fx::group_reach(it, xf) } else { designcraft_geom::Rect::ZERO };
+        let reach = if below || inside || feathered { self.group_reach(f, it, xf, page) } else { designcraft_geom::Rect::ZERO };
         // A group has no path of its own: the grain of its effects starts at the corner of its objects' box.
         let bp = it.feather_bounds().to_path(0.1);
         let who = fx::Caster { it, bp: &bp, xf, page };

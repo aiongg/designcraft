@@ -28,6 +28,8 @@ const PAGE: &str = "gradientFeather";
 const RUNNING: &str = "_runningStops";
 /// Set while the page says why a stop stayed.
 const REFUSED: &str = "_stopRefused";
+/// What the page says while no stop can be added.
+pub(in crate::effects_dialog) const FULL: &str = "A gradient feather can't have more than 32 stops.";
 /// What the page says when one of the last two stops is to be removed.
 pub(in crate::effects_dialog) const TWO_STOPS: &str = "A gradient feather needs two stops.";
 
@@ -36,9 +38,13 @@ fn drafted(d: &Dialog) -> GradientFeather {
     serde_json::from_value(fx(d, &[PAGE]).clone()).unwrap_or_default()
 }
 
-/// Makes `stops` the draft's, as an edit of the user's.
+/// Makes `stops` the draft's, as an edit of the user's, with the two ends that go with them.
 fn write(d: &mut Dialog, stops: &[FeatherStop]) {
+    let mut feather = drafted(d);
+    feather.set_stops(stops.to_vec());
     set(d, &[PAGE, "stops"], json!(stops));
+    set(d, &[PAGE, "start"], json!(feather.start));
+    set(d, &[PAGE, "end"], json!(feather.end));
 }
 
 fn feather_stop(s: &OpacityStop) -> FeatherStop {
@@ -100,7 +106,12 @@ pub(super) fn editor(cx: &PageCx, ui: &mut Ui, d: &mut Dialog, label: &str) {
     if let Some(after) = events.committed().map(feather_stops).filter(|after| *after != before) {
         write(d, &after);
         match after.len().cmp(&before.len()) {
-            std::cmp::Ordering::Greater => announce(ui.ctx(), cx.tr("Stop added"), Politeness::Polite),
+            std::cmp::Ordering::Greater => {
+                announce(ui.ctx(), cx.tr("Stop added"), Politeness::Polite);
+                if after.len() >= *FEATHER_STOPS.end() {
+                    announce(ui.ctx(), cx.tr(FULL), Politeness::Polite);
+                }
+            }
             std::cmp::Ordering::Less => announce(ui.ctx(), cx.tr("Stop removed"), Politeness::Polite),
             std::cmp::Ordering::Equal => {}
         }
@@ -119,6 +130,10 @@ pub(super) fn editor(cx: &PageCx, ui: &mut Ui, d: &mut Dialog, label: &str) {
     }
     if d.fields.contains_key(REFUSED) {
         Text::new(cx.tr(TWO_STOPS)).id_salt("fx_stop_refused").role(TypeRole::Caption).show(ui);
+    }
+    // The editor doesn't tell when it adds no stop, so this stands there as long as that is so.
+    if drafted(d).opacity_stops().len() >= *FEATHER_STOPS.end() {
+        Text::new(cx.tr(FULL)).id_salt("fx_stops_full").role(TypeRole::Caption).show(ui);
     }
 }
 
