@@ -535,9 +535,9 @@ pub const UI_COMMANDS: &[(&str, &str, Option<&str>, &str)] = &[
         "app.newColorSwatchDialog",
         "New Color Swatch…",
         None,
-        "{kind?: color|tint, type?: process|spot, base?: colour swatch (tint), name?} — the New Color Swatch or New Tint Swatch dialog (swatch.create); with no document open, for the default swatches",
+        "{kind?: color|tint|gradient, type?: process|spot, base?: colour swatch (tint), name?} — the New Color Swatch, New Tint Swatch or New Gradient Swatch dialog (swatch.create); with no document open, for the default swatches",
     ),
-    ("app.swatchOptionsDialog", "Swatch Options…", None, "{name} — name, colour type, mode and values, tint (swatch.options)"),
+    ("app.swatchOptionsDialog", "Swatch Options…", None, "{name} — name, colour type, mode and values, tint, a gradient's type and stops (swatch.options)"),
     ("app.deleteSwatchDialog", "Delete Swatch…", None, "{names} — for swatches in use: what replaces them (swatch.delete)"),
     (
         "swatches.view",

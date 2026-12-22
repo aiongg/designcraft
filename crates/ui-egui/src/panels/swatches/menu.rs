@@ -179,7 +179,7 @@ pub(super) enum MenuRow {
     SelectByName,
 }
 
-/// Opens the New Color Swatch and New Tint Swatch dialogs.
+/// Opens the New Color Swatch, New Tint Swatch and New Gradient Swatch dialogs.
 pub(super) const NEW_DIALOG: &str = "app.newColorSwatchDialog";
 
 /// The items that make a new swatch, at the head of the panel menu.
@@ -190,6 +190,12 @@ pub(super) const NEW_SWATCH_ENTRIES: &[PanelMenuEntry] = &[
         label: "New Tint Swatch…",
         command: |_| Act::Run(NEW_DIALOG, json!({ "kind": "tint" })),
         enabled: |s| (!s.has_base).then_some("No color swatch to make a tint of"),
+    },
+    PanelMenuEntry {
+        id: "new-gradient",
+        label: "New Gradient Swatch…",
+        command: |_| Act::Run(NEW_DIALOG, json!({ "kind": "gradient" })),
+        enabled: always,
     },
 ];
 

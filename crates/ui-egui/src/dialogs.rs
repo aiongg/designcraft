@@ -26,6 +26,7 @@ pub(crate) mod find_missing;
 pub(crate) mod frame_forms;
 pub(crate) mod framework;
 pub(crate) mod import_forms;
+mod gradient_form;
 mod layout_forms;
 pub(crate) mod link_forms;
 #[cfg(test)]

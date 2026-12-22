@@ -2,7 +2,7 @@
 //! that the next plain click in the Swatches panel colours, instead of the object.
 
 use designcraft_color::swatch::{StopRefusal, resolve_gradient, stop_color};
-use designcraft_color::{Gradient, GradientStop};
+use designcraft_color::{Gradient, GradientKind, GradientStop};
 use designcraft_doc::{AnchoredSel, Fill, Item, ItemId, TableSel};
 use serde_json::{Value, json};
 
@@ -58,6 +58,8 @@ impl RampSel {
 pub struct StopSelection {
     pub marker: RampSel,
     pub(crate) color: StopColorState,
+    /// The same for the swatch dialogs' stop.
+    pub(crate) dialog_color: StopColorState,
     armed: Option<TargetKey>,
 }
 
@@ -216,6 +218,20 @@ pub fn stops_json(stops: &[GradientStop]) -> Vec<Value> {
             v
         })
         .collect()
+}
+
+/// A gradient's type in the form the commands take; a freeform one shows as linear.
+pub(crate) fn kind_id(kind: GradientKind) -> &'static str {
+    if kind == GradientKind::Radial { "radial" } else { "linear" }
+}
+
+/// `g` in the form the commands take. A freeform type, which they can't name, is left out and so stays as it is.
+pub(crate) fn gradient_json(g: &Gradient) -> Value {
+    let mut v = json!({ "stops": stops_json(&g.stops) });
+    if g.kind != GradientKind::Freeform {
+        v["kind"] = json!(kind_id(g.kind));
+    }
+    v
 }
 
 /// Selects `marker` on the ramp; a stop of a gradient is armed, a midpoint disarms.

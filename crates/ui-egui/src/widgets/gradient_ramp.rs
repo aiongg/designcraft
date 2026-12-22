@@ -5,12 +5,14 @@
 
 use std::cell::RefCell;
 
-use craft_behavior::Mixed;
+use craft_behavior::{Mixed, NumberCodec};
 use craft_color_ui::ui::gradient::{ColorStop, GradientEditor, GradientStops, StopDrop, StopRef, StopRow, StopRows, StopRules, default_sampler, stops};
 use craft_theme::Srgba;
-use craft_ui_widgets::contract::{Bind, Props as _, ShowContainer as _, clicked};
+use craft_ui_widgets::contract::{Bind, Props as _, Show as _, ShowContainer as _, clicked};
 use craft_ui_widgets::layout_components::Stack;
+use craft_ui_widgets::runtime::env::{Env, UnitKind};
 use craft_ui_widgets::runtime::focus;
+use craft_ui_widgets::text::NumberField;
 use designcraft_color::gradient::MIDPOINT_RANGE;
 use designcraft_color::{Gradient, GradientStop, cms};
 use egui::Ui;
@@ -190,6 +192,24 @@ impl GradientRamp<'_> {
             refused,
         }
     }
+}
+
+/// A percent field named `label` over a share of 1, empty for `None`; the share committed. `salt` changes with what the field
+/// edits, so that text being typed ends without applying when that does.
+pub(crate) fn share_field(ui: &mut Ui, label: String, salt: egui::Id, share: Option<f32>, enabled: bool) -> Option<f32> {
+    let codec = NumberCodec::new(Env::of(ui).units().reader(Some(UnitKind::Percent)), 3);
+    let percent = NumberField::new(label, Bind::given(share.map(|v| f64::from(v) * 100.0)))
+        .id_salt(salt)
+        .unit_kind(UnitKind::Percent)
+        .codec(codec)
+        .enabled(enabled)
+        .show(ui)
+        .edit
+        .events
+        .committed()
+        .copied()
+        .flatten();
+    percent.filter(|v| v.is_finite()).map(|v| (v.clamp(0.0, 100.0) / 100.0) as f32)
 }
 
 #[cfg(test)]

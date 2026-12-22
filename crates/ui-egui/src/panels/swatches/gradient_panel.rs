@@ -4,7 +4,6 @@
 use std::cmp::Ordering;
 use std::sync::Arc;
 
-use craft_behavior::NumberCodec;
 use craft_color_ui::ui::gradient::StopDrop;
 use craft_ui_widgets::buttons::IconButton;
 use craft_ui_widgets::contract::{Bind, Entry, PopupKind, Props as _, RowAlign, Show as _, ShowContainer as _, Trigger};
@@ -13,7 +12,7 @@ use craft_ui_widgets::layout_components::Row;
 use craft_ui_widgets::menu::{Menu, MenuItem};
 use craft_ui_widgets::pickers::Select;
 use craft_ui_widgets::primitives::IconSpec;
-use craft_ui_widgets::runtime::env::{Env, UnitKind};
+use craft_ui_widgets::runtime::env::UnitKind;
 use craft_ui_widgets::text::NumberField;
 use designcraft_color::swatch::{apply_tint, stop_color};
 use designcraft_color::{Gradient, GradientKind};
@@ -22,11 +21,11 @@ use egui::Ui;
 use serde_json::{Value, json};
 
 use crate::DesignApp;
-use crate::gradient_stop::{self, NoTarget, RampSel, Target, stops_json};
+use crate::gradient_stop::{self, NoTarget, RampSel, Target, gradient_json, kind_id, stops_json};
 use crate::i18n::{tr, tr_context};
 use crate::widgets::color_drag::{ColorDrag, DragPaint, refuse_closed, shown_angle};
 use crate::widgets::fill_stroke::{FillStrokeProxy, GradientFillBox, ProxyAction};
-use crate::widgets::gradient_ramp::{GradientRamp, NEEDS_TWO_STOPS, RampOutput, add_stop, place_marker, remove_stop};
+use crate::widgets::gradient_ramp::{GradientRamp, NEEDS_TWO_STOPS, RampOutput, add_stop, place_marker, remove_stop, share_field};
 use crate::widgets::stop_color::{StopColor, StopColorOutput, StopPaint, named};
 
 /// What the panel shows in a pass, and what its controls edit.
@@ -214,10 +213,6 @@ fn panel_menu(ui: &mut Ui, shown: &Shown, options: bool) -> Option<Act> {
     menu.inner.flatten()
 }
 
-fn kind_id(kind: GradientKind) -> &'static str {
-    if kind == GradientKind::Radial { "radial" } else { "linear" }
-}
-
 /// Type and Angle. A disabled row dims its labels with its controls.
 fn type_row(ui: &mut Ui, shown: &Shown) -> Option<Act> {
     let gradient = shown.on_gradient();
@@ -261,11 +256,12 @@ fn place_row(ui: &mut Ui, shown: &Shown) -> Option<Act> {
     let stop = stop.filter(|_| on_gradient);
     let row = Row::new().id_salt("gradient-location").fill_width().enabled(shown.enabled()).show(ui, |ui, _| {
         Text::new(shown.say("Location:")).show(ui);
-        let placed = share_field(ui, shown, "Location", location.filter(|_| on_gradient), shown.enabled())
+        let salt = |name: &str| shown.marker_id().with(name);
+        let placed = share_field(ui, shown.name("Location"), salt("location"), location.filter(|_| on_gradient), shown.enabled())
             .and_then(|share| place_marker(g, shown.marker, share))
             .map(|(g, marker)| Act::Stops(g, marker));
         Text::new(shown.say("Opacity:")).show(ui);
-        let faded = share_field(ui, shown, "Opacity", stop.map(|s| s.opacity), stop.is_some()).and_then(|opacity| {
+        let faded = share_field(ui, shown.name("Opacity"), salt("opacity"), stop.map(|s| s.opacity), stop.is_some()).and_then(|opacity| {
             let mut g = g.clone();
             g.stops.get_mut(shown.marker.stop())?.opacity = opacity;
             Some(Act::Stops(g, shown.marker))
@@ -280,23 +276,6 @@ fn place_row(ui: &mut Ui, shown: &Shown) -> Option<Act> {
         placed.or(faded).or(deleted.then_some(Act::DeleteStop))
     });
     row.inner.flatten()
-}
-
-/// A percent field of the selected marker, named `name` (a translation key), over a share of 1; the share committed.
-fn share_field(ui: &mut Ui, shown: &Shown, name: &'static str, share: Option<f32>, enabled: bool) -> Option<f32> {
-    let codec = NumberCodec::new(Env::of(ui).units().reader(Some(UnitKind::Percent)), 3);
-    let percent = NumberField::new(shown.name(name), Bind::given(share.map(|v| f64::from(v) * 100.0)))
-        .id_salt(("gradient-share", name, shown.marker_id()))
-        .unit_kind(UnitKind::Percent)
-        .codec(codec)
-        .enabled(enabled)
-        .show(ui)
-        .edit
-        .events
-        .committed()
-        .copied()
-        .flatten();
-    percent.filter(|v| v.is_finite()).map(|v| (v.clamp(0.0, 100.0) / 100.0) as f32)
 }
 
 /// The Stop Color controls for the selected stop, or the one before the selected midpoint.
@@ -348,7 +327,7 @@ fn apply(app: &mut DesignApp, shown: &Shown, target: &Target) {
     let params = match (&target.gradient, target.one_gradient) {
         (Some(_), true) => return,
         (None, true) => json!({}),
-        (_, false) => json!({ "kind": kind_id(shown.gradient.kind), "stops": stops_json(&shown.gradient.stops) }),
+        (_, false) => gradient_json(&shown.gradient),
     };
     let _ = target.edit(app, params);
 }

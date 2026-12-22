@@ -279,10 +279,16 @@ Panels on (off by default; a column bar's menu toggles it), Escape or a click ou
 closes it too.
 
 `app.newColorSwatchDialog {kind?, type?, base?, name?}` opens New Color Swatch (`type` `process` or `spot`), or
-with `kind` `tint` New Tint Swatch (`base`: the colour swatch it is a tint of). Its Add and OK run one
-`swatch.create` each. That command makes a tint swatch from `{base, tint}` (0 to 1) and a swatch named by its
+with `kind` `tint` New Tint Swatch (`base`: the colour swatch it is a tint of), or with `kind` `gradient` New
+Gradient Swatch. Its Add and OK run one `swatch.create` each. That command makes a tint swatch from `{base, tint}` (0 to 1) and a swatch named by its
 values with `nameWithValue`. `swatch.new` and `swatch.addToSwatches` make a tint swatch of a colour that the
 selection has at a tint below 1, and apply it, so the page looks the same.
+
+`app.gradientStop {index?, midpoint?, done?}` selects a marker on the Gradient panel's ramp. A stop is then armed: the
+next swatch clicked in the Swatches panel colours it, until `done` or another selection. `app.gradientStopSwatch {swatch}`
+gives the selected stop a swatch, as Alt-click does. `app.gradientPanelOptions {show?}` shows or hides the panel's fields.
+`swatch.gradient {name}` reads a gradient swatch's type and stops, and `swatch.options {name, gradient: {kind?, stops?}}`
+edits them for every use; `object.gradient` edits the selected objects' gradient only.
 
 `app.colorEntryMode {mode?}` sets the Color panel's colour model (`cmyk`, `rgb`, `hsb`, `lab`, or
 `next` for the next of CMYK, RGB and Lab, also the default) and returns `{mode}`.
