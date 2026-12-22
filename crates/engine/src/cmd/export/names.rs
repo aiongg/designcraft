@@ -133,8 +133,10 @@ fn expand(pattern: &str, parts: &NameParts, number: usize, count_width: usize, p
             out.push_str(&parts.size);
             after
         } else {
+            // Doubled, a caret stands for itself; alone before anything else, it does too.
             out.push('^');
-            token.strip_prefix('^').unwrap_or_default()
+            let after = &token[1..];
+            after.strip_prefix('^').unwrap_or(after)
         };
     }
     out.push_str(rest);
@@ -194,6 +196,7 @@ mod tests {
         // Equal names, names equal but for case, and a page already named as the clash would be.
         assert_eq!(names("-^P", &["a", "A", "a", "a-2"], false), ["Report-a.pdf", "Report-A-2.pdf", "Report-a-3.pdf", "Report-a-2-2.pdf"]);
         assert_eq!(names("-^S", &["1", "2"], false), ["Report-210x297mm.pdf", "Report-210x297mm-2.pdf"]);
+        assert_eq!(names("-^^S^x^P", &["1", "2"], false), ["Report-^S^x1.pdf", "Report-^S^x2.pdf"], "a doubled caret is text");
         // A page's name is text: no folders, and no tokens of its own.
         assert_eq!(names("-^P", &["../x\u{7}", "^#"], false), ["Report-..-x.pdf", "Report-^#.pdf"]);
     }
