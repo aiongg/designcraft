@@ -10,7 +10,8 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::{Map, Value, json};
 
-use crate::presets::PresetKind;
+use crate::Session;
+use crate::presets::{PresetKind, Source};
 
 /// The built-in profile that applies when nothing else does.
 pub const BASIC: &str = "[Basic]";
@@ -453,11 +454,17 @@ impl PreflightProfile {
 
     /// Sets number parameter `id` of `rule`, clamped to its range.
     pub fn set_number(&mut self, rule: Rule, id: &str, n: f64) {
+        self.override_number(rule, id, n);
+        self.normalise();
+    }
+
+    /// Sets number parameter `id` of `rule` to `n` as it is, also beyond its range: for one check, not for a
+    /// profile that is kept.
+    pub fn override_number(&mut self, rule: Rule, id: &str, n: f64) {
         let Some(at) = rule.def().params.iter().position(|p| p.id == id) else { return };
         if let Some(slot @ ParamValue::Number(_)) = self.rules.get_mut(&rule).and_then(|r| r.params.get_mut(at)) {
             *slot = ParamValue::Number(n);
         }
-        self.normalise();
     }
 
     /// How many rules are on, of how many.
@@ -466,15 +473,16 @@ impl PreflightProfile {
     }
 
     /// Puts every parameter in its range and the limits that belong together in order: the
-    /// highest resolution allowed is not below the lowest, nor the page count's maximum below its
-    /// minimum.
+    /// highest resolution allowed is not below the lowest while both are checked, nor the page
+    /// count's maximum below its minimum.
     fn normalise(&mut self) {
         for (rule, setting) in &mut self.rules {
             for (p, v) in rule.def().params.iter().zip(&mut setting.params) {
                 *v = p.kind.clamped(std::mem::replace(v, ParamValue::Count(None)));
             }
         }
-        let lowest = self.number(Rule::LowResolution, MIN_PPI);
+        let both = self.on(Rule::LowResolution) && self.on(Rule::HighResolution);
+        let lowest = if both { self.number(Rule::LowResolution, MIN_PPI) } else { 0.0 };
         if let Some(ParamValue::Number(highest)) = self.rules.get_mut(&Rule::HighResolution).and_then(|r| r.params.first_mut()) {
             *highest = highest.max(lowest);
         }
@@ -552,6 +560,10 @@ impl PresetKind for PreflightProfile {
     fn check(&mut self) -> Result<(), String> {
         self.normalise();
         Ok(())
+    }
+
+    fn moved(s: &mut Session, source: Source, from: &str, to: Option<&str>) {
+        crate::cmd::preflight::moved(s, source, from, to);
     }
 
     fn summary(&self) -> Vec<(&'static str, String)> {

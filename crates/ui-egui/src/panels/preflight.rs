@@ -10,7 +10,7 @@ use craft_ui_widgets::menu::{Menu, MenuItem};
 use craft_ui_widgets::primitives::IconSpec;
 use craft_ui_widgets::style::{TypeRole, Variant};
 use designcraft_doc::presets::same_name;
-use designcraft_engine::cmd::preflight::{Resolved, embedded, resolved};
+use designcraft_engine::cmd::preflight::{Resolved, embedded, readable, resolved};
 use designcraft_engine::preflight_profile::{PreflightProfile, RULES};
 use designcraft_engine::presets::{self, Source};
 use serde_json::json;
@@ -68,20 +68,29 @@ pub(crate) enum ProfileAsk {
 pub(crate) fn profile_menu(app: &DesignApp, ui: &mut egui::Ui, used: &Resolved, caption: &str, salt: &str) -> Option<ProfileAsk> {
     let lang = app.ui.language.as_str();
     let tr = |s: &str| crate::i18n::tr(lang, s).to_owned();
-    let label = tr("Profile: {name}").replace("{name}", &used.name);
+    let label = match &used.unreadable {
+        Some(own) => tr("Profile: {name}; the document's profile {own} can't be read").replace("{own}", own),
+        None => tr("Profile: {name}"),
+    };
+    let label = label.replace("{name}", &used.name);
     let opener = Button::new(label).painted(caption.to_owned()).id_salt((salt, "button")).variant(Variant::GHOST).show(ui);
     let mut ask = None;
     let _ = Menu::new(tr("Preflight Profile")).id_salt((salt, "menu")).opened_by(&opener.response, Trigger::Click).show(ui, |ui, _| {
         let listed = presets::names::<PreflightProfile>(&app.session);
-        let own = |name: &str| listed.iter().any(|l| l.source == Source::Document && same_name(&l.name, name));
+        let kept = app.session.active().map(|st| st.doc.presets.get(PreflightProfile::ID)).unwrap_or_default();
+        // Whether the document has a profile of that name that can be used.
+        let own = |name: &str| kept.iter().find(|e| same_name(&e.name, name)).is_some_and(readable);
         // The document's copy is the one its name finds, so a user profile of that name has no row.
         for row in listed.iter().filter(|l| l.source != Source::User || !own(&l.name)) {
+            let usable = row.source != Source::Document || own(&row.name);
             let shown = match row.source {
+                Source::Document if !usable => tr("{name} (embedded, can't be read)").replace("{name}", &row.name),
                 Source::Document => tr("{name} (embedded)").replace("{name}", &row.name),
                 _ => row.name.clone(),
             };
             let checked = row.source == used.source && same_name(&row.name, &used.name);
-            if MenuItem::new(shown).id_salt((row.name.as_str(), row.source == Source::Document)).check(checked).show(ui).ran {
+            let salt = (row.name.as_str(), row.source == Source::Document);
+            if MenuItem::new(shown).id_salt(salt).check(checked).enabled(usable).show(ui).ran {
                 ask = Some(ProfileAsk::Choose(row.name.clone()));
             }
         }
@@ -176,11 +185,15 @@ fn embed_button(app: &mut DesignApp, ui: &mut egui::Ui, used: &Resolved) {
     }
 }
 
-/// What the profile in use leaves unsaid by the issue list: a chosen profile that is not there,
-/// one that checks nothing, rules only Preflight Document checks.
+/// What the profile in use leaves unsaid by the issue list: a chosen profile that is not there or
+/// can't be read, one that checks nothing, rules only Preflight Document checks.
 fn profile_notes(app: &DesignApp, used: &Resolved) -> Vec<String> {
     let tr = |s: &str| crate::i18n::tr(&app.ui.language, s).to_owned();
     let mut out = Vec::new();
+    if let Some(name) = &used.unreadable {
+        let note = tr("The document's profile '{name}' can't be read: it may come from a newer DesignCraft. It stays in the document; using {working}");
+        out.push(note.replace("{name}", name).replace("{working}", &used.name));
+    }
     if let Some(missing) = &used.missing {
         out.push(tr("Profile '{name}' not found; using {working}").replace("{name}", missing).replace("{working}", &used.name));
     }

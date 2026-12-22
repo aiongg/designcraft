@@ -1,14 +1,16 @@
 //! Which objects a preflight looks at: the layers, and whether nonprinting objects and objects on
 //! the pasteboard count.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use designcraft_compose::Cache;
 use designcraft_doc::{Document, Item, ItemId, Spread, SpreadRef};
-use designcraft_geom::{Affine, Rect};
+use designcraft_geom::Affine;
 use serde::{Deserialize, Serialize};
 
-use super::{Issue, overset_location};
+use super::Issue;
+use super::objects::{Object, walk_objects};
+use super::rules::scales;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -26,7 +28,7 @@ pub struct Scope {
     pub layers: Layers,
     /// Objects set to nonprinting, and parent page objects on pages that all hide them.
     pub non_printing: bool,
-    /// Objects that touch no page of their spread.
+    /// Objects that touch no page of their spread; one against the edge of a page touches it.
     pub pasteboard: bool,
 }
 
@@ -49,53 +51,44 @@ pub(super) fn retain(d: &Document, cache: &Cache, scope: Scope, issues: &mut Vec
     if scope == Scope::ALL || issues.iter().all(|i| i.item.is_none()) {
         return;
     }
-    let mut inside = objects(d, scope);
-    issues.retain(|i| {
-        let Some(id) = i.item.map(ItemId) else { return true };
-        if let Some(known) = inside.get(&id) {
-            return *known;
-        }
-        let found = anchored(d, cache, scope, &inside, id);
-        inside.insert(id, found);
-        found
-    });
+    let inside = objects(d, cache, scope);
+    let unshown = if scope.non_printing { HashSet::new() } else { nonprinting_in_text(d) };
+    issues.retain(|i| i.item.map(ItemId).is_none_or(|id| inside.get(&id).copied().unwrap_or_else(|| !unshown.contains(&id))));
 }
 
-/// Every object on the spreads and parent spreads, and whether it is in `scope`. An object inside
-/// a group or frame that is outside is outside too.
-fn objects(d: &Document, scope: Scope) -> HashMap<ItemId, bool> {
+/// Every object a page or parent page holds or shows in its text, and whether it is in `scope`. One
+/// inside a group, a frame or the text of a frame that is outside is outside too.
+fn objects(d: &Document, cache: &Cache, scope: Scope) -> HashMap<ItemId, bool> {
     let mut out = HashMap::new();
-    for sp in &d.spreads {
-        for it in &sp.items {
-            walk(scope, sp, it, Affine::IDENTITY, !scope.skips_layer(d, it), &mut out);
-        }
-    }
     let hidden = if scope.non_printing { BTreeSet::new() } else { hidden_parent_pages(d) };
-    for (pi, sp) in d.parents.iter().enumerate() {
-        for it in &sp.items {
-            let page = sp.page_at_x(it.bounds().center().x).unwrap_or(0);
-            walk(scope, sp, it, Affine::IDENTITY, !scope.skips_layer(d, it) && !hidden.contains(&(pi, page)), &mut out);
-        }
-    }
+    walk_objects(d, cache, &mut |placed| {
+        let Object::Item(it) = placed.object else { return };
+        let inside = match placed.within {
+            Some(outer) => out.get(&outer).copied().unwrap_or(true),
+            None => !scope.skips_layer(d, it) && !on_hidden_parent(d, placed.spread, it, &hidden),
+        };
+        // One in text is where its line is, on the page its frame touches.
+        let on_page = || placed.in_text || d.spread(placed.spread).is_none_or(|sp| touches_page(sp, it, placed.parent));
+        out.insert(it.id, inside && (scope.non_printing || !it.nonprinting) && (scope.pasteboard || on_page()));
+    });
     out
 }
 
-fn walk(scope: Scope, sp: &Spread, it: &Item, parent: Affine, inside: bool, out: &mut HashMap<ItemId, bool>) {
-    let inside = inside && (scope.non_printing || !it.nonprinting) && (scope.pasteboard || touches_page(sp, it, parent));
-    out.insert(it.id, inside);
-    for child in it.children() {
-        walk(scope, sp, child, parent * it.xf, inside, out);
-    }
+/// Whether `it`, on a parent page, is on one of `hidden`.
+fn on_hidden_parent(d: &Document, spread: SpreadRef, it: &Item, hidden: &BTreeSet<(usize, usize)>) -> bool {
+    let SpreadRef::Parent(pi) = spread else { return false };
+    let page = d.spread(spread).and_then(|sp| sp.page_at_x(it.bounds().center().x)).unwrap_or(0);
+    hidden.contains(&(pi, page))
 }
 
+/// Whether the object, its stroke included, reaches a page of its spread or lies against its edge:
+/// a line along the edge prints half its width.
 fn touches_page(sp: &Spread, it: &Item, parent: Affine) -> bool {
-    let bounds = parent.transform_rect_bbox(it.bounds());
-    sp.pages.iter().any(|page| overlap(bounds, page.bounds()))
-}
-
-/// Whether `a` reaches into `page`. A line, whose bounds have no height or no width, does too.
-pub(super) fn overlap(a: Rect, page: Rect) -> bool {
-    a.x1 > page.x0 && a.x0 < page.x1 && a.y1 > page.y0 && a.y0 < page.y1
+    /// Points: transforms and unit conversions round.
+    const SAME: f64 = 1e-6;
+    let reach = (it.stroke_outset() * scales(parent * it.xf).1).max(0.0) + SAME;
+    let b = parent.transform_rect_bbox(it.bounds()).inflate(reach, reach);
+    sp.pages.iter().map(designcraft_doc::Page::bounds).any(|p| b.x1 >= p.x0 && b.x0 <= p.x1 && b.y1 >= p.y0 && b.y0 <= p.y1)
 }
 
 /// The parent pages (parent spread, page of it) whose objects no page shows because every page
@@ -111,18 +104,14 @@ fn hidden_parent_pages(d: &Document) -> BTreeSet<(usize, usize)> {
     hidden.difference(&shown).copied().collect()
 }
 
-/// Whether an object anchored in text is in `scope`: its frame is, and neither it nor a group
-/// around it is nonprinting. One no frame shows (its text is overset) stays in.
-fn anchored(d: &Document, cache: &Cache, scope: Scope, inside: &HashMap<ItemId, bool>, id: ItemId) -> bool {
-    if !scope.non_printing {
-        let mut nonprinting = false;
-        for (_, it) in d.anchored_items().into_iter().filter(|(_, it)| it.nonprinting) {
-            it.walk(&mut |inner| nonprinting |= inner.id == id);
-        }
-        if nonprinting {
-            return false;
-        }
+/// The nonprinting objects in text, with what is in them: for the objects of text no frame shows,
+/// which the walk doesn't come by.
+fn nonprinting_in_text(d: &Document) -> HashSet<ItemId> {
+    let mut out = HashSet::new();
+    for (_, it) in d.anchored_items().into_iter().filter(|(_, it)| it.nonprinting) {
+        it.walk(&mut |inner| {
+            out.insert(inner.id);
+        });
     }
-    let host = overset_location(d, cache, id).map(|(host, _, _)| host);
-    host.and_then(|host| inside.get(&host).copied()).unwrap_or(true)
+    out
 }
