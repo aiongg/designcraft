@@ -1,4 +1,4 @@
-use designcraft_doc::is_story_marker;
+use designcraft_doc::{POINT_MARKS, is_story_marker};
 use unicode_segmentation::{GraphemeCursor, UnicodeSegmentation};
 
 use super::{
@@ -239,7 +239,12 @@ fn unit_at(s: &Session, sid: StoryId, cell: Option<CellAddr>, b: usize, unit: &s
 /// (grapheme cluster). At the end of a paragraph, what ends it; on an empty paragraph, its
 /// return if it has one. Grapheme clusters are never split: combining marks, viramas, variation
 /// selectors and emoji ZWJ sequences stay with their base.
-fn word_or_spaces_at(s: &str, i: usize) -> (usize, usize) {
+///
+/// A word takes the point markers ([`POINT_MARKS`]: note references, index markers, anchors, ...)
+/// that touch it on either side, so cutting or moving the word takes them along. On such a marker
+/// it is the word the marker touches; between two words, the one before it, as a note reference
+/// belongs to the word it follows.
+pub fn word_or_spaces_at(s: &str, i: usize) -> (usize, usize) {
     use unicode_segmentation::UnicodeSegmentation;
     let i = floor_char_boundary(s, i.min(s.len()));
     // Clusters never span a paragraph return, so the paragraph is enough.
@@ -256,6 +261,13 @@ fn word_or_spaces_at(s: &str, i: usize) -> (usize, usize) {
         _ => 0,
     };
     let span = |a: usize, e: usize| g.get(a).zip(g.get(e)).map_or((i, i), |((oa, _), (oe, ge))| (ps + oa, ps + oe + ge.len()));
+    let mut k = k;
+    if let Some(at) = g.get(k).filter(|(_, c)| c.starts_with(POINT_MARKS)).map(|(o, _)| ps + o) {
+        // Markers follow a word's last character or precede its first with nothing between.
+        let (before, after) = (marks_before(s, at), marks_after(s, at));
+        let ends_there = g[..k].iter().rposition(|(o, c)| kind(c) == 1 && ps + o + c.len() == before);
+        k = ends_there.or_else(|| g.iter().skip(k).position(|(o, c)| kind(c) == 1 && ps + o == after).map(|n| k + n)).unwrap_or(k);
+    }
     let kd = g.get(k).map_or(0, |(_, c)| kind(c));
     if kd == 0 {
         return span(k, k);
@@ -268,7 +280,18 @@ fn word_or_spaces_at(s: &str, i: usize) -> (usize, usize) {
     while g.get(e + 1).is_some_and(|(_, c)| kind(c) == kd) {
         e += 1;
     }
-    span(a, e)
+    let (start, end) = span(a, e);
+    if kd == 1 { (marks_before(s, start), marks_after(s, end)) } else { (start, end) }
+}
+
+/// Where the point markers directly before byte `i` start (`i` when there are none).
+fn marks_before(s: &str, i: usize) -> usize {
+    s[..i].trim_end_matches(POINT_MARKS).len()
+}
+
+/// Where the point markers directly after byte `i` end (`i` when there are none).
+fn marks_after(s: &str, i: usize) -> usize {
+    s.len() - s[i..].trim_start_matches(POINT_MARKS).len()
 }
 
 /// The composition whose lines hold a story's text: the story's own, a table cell's or a footnote's.
@@ -516,6 +539,13 @@ pub fn prev_word(s: &str, i: usize) -> usize {
     0
 }
 
+/// Where extending a selection by a word from `i` (a character boundary) puts its focus:
+/// [`next_word`] or [`prev_word`], past the point markers that touch the word there, as
+/// [`word_or_spaces_at`] selects them.
+pub fn extend_by_word(s: &str, i: usize, forward: bool) -> usize {
+    if forward { marks_after(s, next_word(s, i)) } else { marks_before(s, prev_word(s, i)) }
+}
+
 /// Selects `bounds(text, byte)` around the byte under `point` in `frame`. Unlike a caret
 /// placement, a press inside the current selection is no start of a text drag here: it is the
 /// third or later click of a row, which lands in the word or sentence just selected.
@@ -632,6 +662,7 @@ pub(super) fn move_caret(s: &mut Session, p: &Value) -> Result<Value> {
                 None => {
                     let forward = left == compose::line_rtl(&cs, pos);
                     match (forward, word) {
+                        (_, true) if extend => extend_by_word(&text, pos, forward),
                         (true, true) => next_word(&text, pos),
                         (true, false) => next_char(&text, pos),
                         (false, true) => prev_word(&text, pos),
@@ -813,6 +844,35 @@ mod multi_click_tests {
         assert_eq!(word("a\n\nb", 2), (2, 3));
         assert_eq!(word("a\n", 2), (2, 2));
         assert_eq!(word("", 0), (0, 0));
+    }
+
+    /// A word takes the note references, index markers and the like that touch it, by double click
+    /// and by word-wise extension alike.
+    #[test]
+    fn a_word_is_selected_with_the_markers_that_touch_it() {
+        use designcraft_doc::{FOOTNOTE_REF as NOTE, INDEX_MARK as INDEX};
+
+        use super::{extend_by_word, word_or_spaces_at as word};
+        let s = format!("see {INDEX}te\u{301}rm{NOTE}{INDEX} {NOTE} here");
+        let term = (4, s.find(" here").unwrap() - " ".len() - NOTE.len_utf8());
+        assert_eq!(&s[term.0..term.1], format!("{INDEX}te\u{301}rm{NOTE}{INDEX}"));
+        for (at, _) in s.char_indices().filter(|(at, _)| (term.0..term.1).contains(at)) {
+            assert_eq!(word(&s, at), term, "from byte {at}");
+        }
+        assert_eq!(word(&s, term.1), (term.1, term.1 + 1), "the space after it has no markers");
+        let alone = term.1 + 1;
+        assert_eq!(word(&s, alone), (alone, alone + NOTE.len_utf8()), "a marker touching no word stands alone");
+        // From inside the word to its end, and back over all of it.
+        assert_eq!(extend_by_word(&s, term.0 + INDEX.len_utf8() + 1, true), term.1);
+        assert_eq!(extend_by_word(&s, term.1, false), term.0);
+
+        // Between two words the marker belongs to both, and by itself to the one before.
+        let s = format!("one{NOTE}two");
+        let two = 3 + NOTE.len_utf8();
+        assert_eq!((word(&s, 0), word(&s, 3), word(&s, two)), ((0, two), (0, two), (3, s.len())));
+        // A marker doesn't reach across a paragraph return.
+        let s = format!("one\n{NOTE}\ntwo");
+        assert_eq!(word(&s, 4), (4, 4 + NOTE.len_utf8()));
     }
 
     /// Issue #981: holding the button after a double, triple or quadruple click and moving extends

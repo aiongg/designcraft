@@ -618,7 +618,7 @@ fn unknown_params_are_invalid_params() {
     );
     let (code, msg) = code_and_message(&v);
     assert_eq!(code, Some(-32602), "{v}");
-    assert!(msg.contains("unknown parameter `end`; the command takes: story, anchor, focus"), "{msg}");
+    assert!(msg.contains("unknown parameter `end`; the command takes: story, anchor, focus, cell"), "{msg}");
     let v = rpc(&mut s, 2, "tools/call", json!({"name": "execute", "arguments": {"command": "style.list", "params": {"bogus": 1}}}));
     let (code, msg) = code_and_message(&v);
     assert_eq!(code, Some(-32602), "{v}");
