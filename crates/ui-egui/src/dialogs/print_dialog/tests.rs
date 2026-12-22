@@ -693,9 +693,80 @@ fn edits(key: &str) -> Option<(&'static str, [Value; 2])> {
     })
 }
 
+/// The settings that decide something together with `key`, itself among them: written here once more, so a mistake in the
+/// dialog's own groups shows.
+fn together_with(key: &'static str) -> Vec<&'static str> {
+    for group in [&["colorMode", "grayscale", "output", "colorManagement", "textAsBlack"][..], &["spreads", "sequence"]] {
+        if group.contains(&key) {
+            return group.to_vec();
+        }
+    }
+    vec![key]
+}
+
+/// Stored settings for [`save_writes_the_groups_that_changed_and_no_others`].
+struct Variant {
+    /// The setting whose group is looked at.
+    key: &'static str,
+    settings: Value,
+    /// The settings the dialog names as it opens, because it shows something else.
+    named: Vec<&'static str>,
+    /// The field that changes the group, when it isn't that of [`edits`].
+    edit: Option<(&'static str, [Value; 2])>,
+}
+
+fn variants() -> Vec<Variant> {
+    let mut out = Vec::new();
+    let mut add = |key, settings, named: &[&'static str]| out.push(Variant { key, settings, named: named.to_vec(), edit: None });
+    for key in designcraft_engine::cmd::print_stored_keys().iter().copied() {
+        add(key, json!({ key: good(key) }), &[]);
+        add(key, json!({ key: null }), &[]);
+        // Off, or its value for none; for the others it is a value of the wrong type.
+        let takes_false = good(key).is_boolean() || matches!(key, "standard" | "flatten" | "marks");
+        add(key, json!({ key: false }), if takes_false { &[] } else { std::slice::from_ref(&key) });
+        let mut strange = vec![json!({"fromLater": 1}), json!(["fromLater"]), json!("fromLater"), json!(-7)];
+        if let Value::Object(mut members) = good(key) {
+            members.insert("fromLater".into(), json!([1]));
+            strange.push(Value::Object(members));
+        }
+        for value in strange {
+            // The dialog has no control for `tagged` and none for a flattener of its own: it hands on what is stored.
+            let handed_on = key == "tagged" || (key == "flatten" && value.is_object());
+            add(key, json!({ key: value }), if handed_on { &[] } else { std::slice::from_ref(&key) });
+        }
+    }
+    let to_srgb = json!({"conversion": "destination", "destination": designcraft_color::cms::SRGB});
+    add("spreads", json!({"spreads": true, "sequence": "odd"}), &["sequence"]);
+    add("colorMode", json!({"colorMode": "cmyk", "output": to_srgb}), &["output"]);
+    add("colorMode", json!({"colorMode": "cmyk", "output": {"conversion": "none"}}), &[]);
+    add("colorMode", json!({"colorMode": "cmyk", "output": {"destination": "  "}, "colorManagement": {"profile": "  "}}), &[]);
+    add("colorMode", json!({"colorMode": "cmyk", "grayscale": "yes"}), &["grayscale"]);
+    add("colorMode", json!({"colorMode": "later", "grayscale": true}), &["colorMode"]);
+    add("colorMode", json!({"colorManagement": {"handling": "later"}, "grayscale": true}), &["colorManagement"]);
+    let printer = json!({"handling": "printer"});
+    add("colorMode", json!({"colorMode": "cmyk", "grayscale": true, "colorManagement": printer}), &["grayscale"]);
+    add("outputResolution", json!({"outputResolution": 9600}), &["outputResolution"]);
+    add("bitmapResolution", json!({"bitmapResolution": "high"}), &["bitmapResolution"]);
+    add("standard", json!({"standard": ""}), &[]);
+    add("standard", json!({"standard": "  "}), &[]);
+    // PDF/X leaves the conversion into sRGB out, so the printer may handle the colors: valid only beside the standard.
+    let beside = Variant {
+        key: "colorManagement",
+        settings: json!({"standard": "x4", "output": to_srgb}),
+        named: Vec::new(),
+        edit: Some(("colorHandling", [json!("printer"), json!("app")])),
+    };
+    // 0.088 mm, and an edit that the third decimal shows.
+    let weight = json!({"marks": {"crop": true, "weight": 0.088 * 72.0 / 25.4}});
+    let thinner = Variant { key: "marks", settings: weight, named: Vec::new(), edit: Some(("marksWeight", [json!("0.089 mm"), json!("0.087 mm")])) };
+    out.extend([beside, thinner]);
+    out
+}
+
 /// What Save leaves of the stored settings, against the rule: a group stays as it is stored, byte for byte, unless the draft
 /// gives it another result, and then it is what the draft says. Whether the window was drawn in between, and what else was
-/// edited, makes no difference.
+/// edited, makes no difference. Whatever passes the dialog's own checks can be saved, and the dialog opens naming the
+/// settings it shows otherwise, and no others.
 #[test]
 fn save_writes_the_groups_that_changed_and_no_others() {
     #[derive(Clone, Copy, Debug, PartialEq)]
@@ -704,36 +775,14 @@ fn save_writes_the_groups_that_changed_and_no_others() {
         Own,
         Undone,
     }
-    let mut variants: Vec<(&str, Value)> = Vec::new();
-    for key in designcraft_engine::cmd::print_stored_keys().iter().copied() {
-        let mut values = vec![good(key), Value::Null, json!({"fromLater": 1}), json!(["fromLater"]), json!("fromLater"), json!(-7)];
-        if let Value::Object(mut members) = good(key) {
-            members.insert("fromLater".into(), json!([1]));
-            values.push(Value::Object(members));
-        }
-        variants.extend(values.into_iter().map(|value| (key, json!({ key: value }))));
-    }
-    let to_srgb = json!({"conversion": "destination", "destination": designcraft_color::cms::SRGB});
-    for (key, pair) in [
-        ("spreads", json!({"spreads": true, "sequence": "odd"})),
-        ("colorMode", json!({"colorMode": "cmyk", "output": to_srgb})),
-        ("colorMode", json!({"colorMode": "cmyk", "output": {"conversion": "none"}})),
-        ("colorMode", json!({"colorMode": "cmyk", "grayscale": "yes"})),
-        ("colorMode", json!({"colorMode": "later", "grayscale": true})),
-        ("colorMode", json!({"colorManagement": {"handling": "later"}, "grayscale": true})),
-        ("outputResolution", json!({"outputResolution": 9600})),
-        ("bitmapResolution", json!({"bitmapResolution": "high"})),
-        ("standard", json!({"standard": ""})),
-    ] {
-        variants.push((key, pair));
-    }
 
     let mut h = kit::harness(kit::app(3, false));
-    for (key, settings) in variants {
-        let group = super::settings::GROUPS.iter().find(|group| group.contains(&key)).unwrap();
+    for Variant { key, settings, named, edit: own } in variants() {
+        let group = together_with(key);
+        let edits = own.or_else(|| edits(key));
         for edit in [Edit::Another, Edit::Own, Edit::Undone] {
             for drawn in [false, true] {
-                let Some((field, values)) = edits(key).or((edit == Edit::Another).then(|| ("", [Value::Null, Value::Null]))) else { continue };
+                let Some((field, values)) = edits.clone().or((edit == Edit::Another).then(|| ("", [Value::Null, Value::Null]))) else { continue };
                 let context = format!("{settings}, {edit:?}, drawn {drawn}");
                 let app = h.state_mut();
                 store_unchecked(app, &settings);
@@ -747,6 +796,10 @@ fn save_writes_the_groups_that_changed_and_no_others() {
                         .collect::<serde_json::Map<_, _>>()
                 };
                 let opened = app.ui.dialog.as_ref().unwrap().clone();
+                let said = opened.s("status");
+                for key in settings.as_object().unwrap().keys() {
+                    assert_eq!(said.contains(&format!("`{key}` (")), named.contains(&key.as_str()), "{context}: `{key}` in {said}");
+                }
                 if edit != Edit::Another {
                     set(app, field, values[0].clone());
                     if of_group(app.ui.dialog.as_ref().unwrap()) == of_group(&opened) {
@@ -769,8 +822,13 @@ fn save_writes_the_groups_that_changed_and_no_others() {
                 assert_eq!(after[other], value, "{context}");
                 let left: serde_json::Map<String, Value> =
                     group.iter().filter_map(|key| Some(((*key).to_owned(), after.get(*key)?.clone()))).collect();
-                let expected = if edit == Edit::Own { draft } else { settings.as_object().unwrap().clone() };
+                let (of_it, beside): (Vec<_>, Vec<_>) = settings.as_object().unwrap().iter().partition(|(key, _)| group.contains(&key.as_str()));
+                let kept = || of_it.iter().map(|(key, value)| ((*key).clone(), (*value).clone())).collect();
+                let expected = if edit == Edit::Own { draft } else { kept() };
                 assert_eq!(left, expected, "{context}");
+                for (key, value) in beside {
+                    assert_eq!(&after[key], value, "{context}: `{key}` is of another group");
+                }
                 if drawn {
                     kit::steps(&mut h, 1);
                 }

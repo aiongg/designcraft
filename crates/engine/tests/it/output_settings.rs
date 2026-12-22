@@ -132,7 +132,7 @@ fn section_page_numbering_reads_ranges_as_the_page_box_names_pages() {
 }
 
 /// A dialog that can't show a stored member stores its own settings around it: `keep` leaves the members it names as they
-/// are, known to this build or not, and lets nothing in that wasn't stored.
+/// are stored, known to this build or not, or absent, and the settings are checked as a whole.
 #[test]
 fn kept_members_stay_as_stored() {
     use designcraft_doc::{OutputKind, OutputParams};
@@ -147,10 +147,23 @@ fn kept_members_stay_as_stored() {
     let keep = json!(["duplex", "fromLater", "neverStored"]);
     s.execute("document.outputSettings", &json!({"kind": "print", "settings": {"copies": 5}, "keep": keep})).unwrap();
     assert_eq!(stored(&mut s, "print"), json!({"copies": 5, "duplex": "sideways", "fromLater": {"a": [1]}}));
-    // Given a value of its own, the member takes it; left out of `keep`, the others go.
-    s.execute("document.outputSettings", &json!({"kind": "print", "settings": {"duplex": "off"}, "keep": ["duplex"]})).unwrap();
-    assert_eq!(stored(&mut s, "print"), json!({"duplex": "off"}));
-    for refused in [json!({"kind": "print", "keep": ["duplex"]}), json!({"kind": "print", "settings": {"fromLater": 1}, "keep": ["fromLater"]})] {
+    // A value the settings have for a kept member is checked and not stored; left out of `keep`, the others go.
+    let settings = json!({"duplex": "off", "collate": false, "fonts": "complete"});
+    s.execute("document.outputSettings", &json!({"kind": "print", "settings": settings, "keep": ["duplex", "collate"]})).unwrap();
+    assert_eq!(stored(&mut s, "print"), json!({"duplex": "sideways", "fonts": "complete"}));
+    for refused in [
+        json!({"kind": "print", "keep": ["duplex"]}),
+        json!({"kind": "print", "settings": {"fromLater": 1}, "keep": ["fromLater"]}),
+        json!({"kind": "print", "settings": {"duplex": "upward"}, "keep": ["duplex"]}),
+    ] {
         assert!(s.execute("document.outputSettings", &refused).is_err(), "{refused}");
     }
+
+    // PDF/X leaves the conversion into sRGB out, so the printer may handle the colors. Without the standard, which stays
+    // as it is stored, these settings would be refused.
+    let to_srgb = json!({"conversion": "destination", "destination": designcraft_color::cms::SRGB});
+    let whole = json!({"standard": "x4", "output": to_srgb, "colorManagement": {"handling": "printer"}});
+    s.execute("document.outputSettings", &json!({"kind": "print", "settings": {"standard": "PDF/X-4", "output": to_srgb}})).unwrap();
+    s.execute("document.outputSettings", &json!({"kind": "print", "settings": whole, "keep": ["standard"]})).unwrap();
+    assert_eq!(stored(&mut s, "print"), json!({"standard": "PDF/X-4", "output": to_srgb, "colorManagement": {"handling": "printer"}}));
 }

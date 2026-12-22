@@ -2,8 +2,9 @@
 //!
 //! What is drawn is exact: the items are the writer's own list ([`spread_items`]), culled as it
 //! culls them ([`reaches`]), and text is read from the composed frame. Where it is drawn is an outer
-//! bound: every mark counts with a box that holds it. So a page called blank has nothing on it, and
-//! a mark that ends just short of a page may keep that page.
+//! bound: an item's fill and stroke count with one coarse box ([`outset`]), whatever the stroke's
+//! type, joins and caps, and an item that becomes an image with its box and that of all in it. So a
+//! page called blank has nothing on it, and a stroke that ends just short of a page may keep that page.
 
 use super::text_marks::frame_marks;
 use super::walk::{anchored_objects, common_box, hidden_by_cells, reaches, spread_items};
@@ -20,6 +21,8 @@ pub struct BlankCheck<'a> {
 }
 
 impl<'a> BlankCheck<'a> {
+    /// `doc` is the document that prints: with its layers and objects switched as the job does, and
+    /// with placeholders where the job draws them.
     pub fn new(doc: &'a Document, cache: &'a Cache) -> Self {
         Self { doc, cache, composed: HashMap::new() }
     }
@@ -30,9 +33,7 @@ impl<'a> BlankCheck<'a> {
     /// without its bleed.
     pub fn is_blank(&mut self, spread: usize, clip: Rect, counted: &[Rect]) -> bool {
         let shown = within(counted, clip);
-        !spread_items(self.doc, spread)
-            .into_iter()
-            .any(|(xf, it, page)| self.paints(it, xf, page, clip, &shown, 0) || soft_effects_reach(it, xf, &shown))
+        !spread_items(self.doc, spread).into_iter().any(|(xf, it, page)| self.paints(it, xf, page, clip, &shown, 0) || image_reaches(it, xf, &shown))
     }
 
     fn composed(&mut self, story: StoryId, page: Option<usize>) -> Arc<ComposedStory> {
@@ -52,28 +53,24 @@ impl<'a> BlankCheck<'a> {
         }
         let bp = if it.corners.is_none() { it.path.to_bezpath() } else { corners::apply(&it.path, &it.corners) };
         let frame = bp.bounding_box();
-        let on = |local: Rect| meets(xf.transform_rect_bbox(local), shown);
-        // A form field's widget fills its frame.
-        if (!it.fill.is_none() || it.form_field.is_some()) && on(frame) {
-            return true;
-        }
-        if !it.stroke.is_none() {
-            let pad = stroke_pad(self.doc, it);
-            if on(frame.inflate(pad, pad)) {
+        let place = xf.transform_rect_bbox(frame);
+        // A form field's widget fills its frame, and a shadow is drawn even without a fill.
+        if !it.fill.is_none() || !it.stroke.is_none() || it.form_field.is_some() || it.effects.drop_shadow.on {
+            let grow = outset(it, xf);
+            if meets(place.inflate(grow, grow), shown) {
                 return true;
             }
-        }
-        let soft = soft_reach(it, xf);
-        if soft > 0.0 && meets(xf.transform_rect_bbox(frame).inflate(soft, soft), shown) {
-            return true;
         }
         match &it.content {
             Content::Text(t) => self.text_paints(it, t, xf, page, clip, shown, &bp, depth),
             // Clipped to its frame, whose outline a placeholder draws.
-            Content::Graphic(g) => on(if self.doc.is_placeholder(g) { frame.inflate(1.0, 1.0) } else { frame }),
+            Content::Graphic(g) => {
+                let line = if self.doc.is_placeholder(g) { STROKE_REACH * designcraft_doc::PLACEHOLDER_WEIGHT } else { 0.0 };
+                meets(place.inflate(line, line), shown)
+            }
             // Items pasted into a frame show only inside it.
             Content::Group { .. } => {
-                let inside = within(shown, xf.transform_rect_bbox(frame));
+                let inside = within(shown, place);
                 drawn_children(it).any(|child| self.paints(child, xf, page, clip, &inside, depth + 1))
             }
             Content::Unassigned => false,
@@ -127,57 +124,91 @@ pub(super) fn within(areas: &[Rect], clip: Rect) -> Vec<Rect> {
     areas.iter().map(|a| a.intersect(clip)).filter(|a| a.width() > 0.0 && a.height() > 0.0).collect()
 }
 
-/// How far a stroke of `weight` along a path can lie outside the path's box, whatever its joins,
-/// caps and type: a miter reaches the miter limit times half the width, and stripes and gap colours
-/// are drawn with a limit of 4.
-pub(super) fn line_pad(weight: f64, miter_limit: f64) -> f64 {
-    weight.abs() / 2.0 * miter_limit.max(4.0)
-}
+/// How many times its weight a stroke can reach past its path's box: a miter at the PDF writer's
+/// default limit, on a stroke drawn at twice its weight along one side of the path. Everything else
+/// (caps, stripes, waves, gap colours) stays within that.
+const STROKE_REACH: f64 = 10.0;
 
-/// How far `it`'s stroke can lie outside its path's box, in the item's own space.
-fn stroke_pad(doc: &Document, it: &Item) -> f64 {
-    let st = &it.stroke;
-    let closed = it.path.is_closed();
-    let banded = !matches!(doc.stroke_kind(&st.kind), StrokeType::Solid | StrokeType::Dashed { .. } | StrokeType::Dotted);
-    match st.align {
-        // Clipped to the path. The banded types are drawn along it, whatever the alignment.
-        StrokeAlign::Inside if closed && !banded => 0.0,
-        // Drawn at twice its weight, with the inner half clipped away.
-        StrokeAlign::Outside if closed && !banded => line_pad(2.0 * st.weight, st.miter_limit),
-        // An arrowhead's own outline may be stroked too.
-        _ => line_pad(st.weight, st.miter_limit) + if closed { 0.0 } else { 2.0 * st.extent() },
-    }
-}
+/// What an effects image takes around everything in it, 2 pt, and up to a pixel of rounding.
+const IMAGE_EDGE: f64 = 3.0;
 
-/// How far the shadows and glows of `it` itself, not of the items in it, reach past its outline.
-/// File › Print and Export PDF draw them as soft images; a booklet draws the plain shadow.
-fn soft_reach(it: &Item, xf: Affine) -> f64 {
+/// The most `xf` stretches a length.
+fn stretch(xf: Affine) -> f64 {
     let [a, b, c, d, ..] = xf.as_coeffs();
-    // A shadow's spread grows with the object.
-    let scale = a.hypot(b).max(c.hypot(d)).max(1.0);
+    let (sum, det) = (a * a + b * b + c * c + d * d, a * d - b * c);
+    let most = ((sum + (sum * sum - 4.0 * det * det).max(0.0).sqrt()) / 2.0).sqrt();
+    if most.is_finite() { most } else { 1.0 }
+}
+
+/// How far `it`'s stroke can reach past its path's box, drawn through `xf`: one bound for every type
+/// of stroke.
+fn stroke_reach(it: &Item, xf: Affine) -> f64 {
+    if it.stroke.is_none() {
+        return 0.0;
+    }
+    let st = &it.stroke;
+    // `extent` holds the arrowheads, whose outline may be stroked too.
+    let reach = (st.weight * STROKE_REACH.max(st.miter_limit)).max(st.weight * st.miter_limit.max(4.0) / 2.0 + 2.0 * st.extent());
+    reach * stretch(xf)
+}
+
+/// How far `it`'s own effects, on it and on its levels, reach past what they are drawn on. Shadows
+/// and glows offset and blur in spread space; what they grow by stretches with the object.
+fn effects_reach(it: &Item, xf: Affine) -> f64 {
+    if !it.any_effects() {
+        return 0.0;
+    }
+    let stretch = stretch(xf).max(1.0);
     let one = |e: &designcraft_doc::Effects| {
         let (shadow, glow) = (&e.drop_shadow, &e.outer_glow);
-        let shadow = if shadow.on { shadow.distance.abs() + 2.0 * scale * shadow.size.abs() + 1.0 } else { 0.0 };
-        shadow.max(if glow.on { 2.0 * scale * glow.size.abs() + 1.0 } else { 0.0 })
+        let shadow = if shadow.on { shadow.distance.abs() + 2.0 * stretch * shadow.size.abs() + 1.0 } else { 0.0 };
+        shadow.max(if glow.on { 2.0 * stretch * glow.size.abs() + 1.0 } else { 0.0 })
     };
     let levels = [&it.levels.fill, &it.levels.stroke, &it.levels.text].map(|level| one(&level.effects)).into_iter().fold(0.0, f64::max);
-    let graphic = it.graphic().map_or(0.0, |g| one(&g.transparency.effects));
-    let all = one(&it.effects) + levels.max(graphic);
-    if all > 0.0 && !it.stroke.is_none() { all + line_pad(2.0 * it.stroke.weight * scale, it.stroke.miter_limit) } else { all }
+    one(&it.effects) + levels.max(it.graphic().map_or(0.0, |g| one(&g.transparency.effects))) + IMAGE_EDGE
 }
 
-/// Whether a shadow or glow of the top-level item `it` or of an object in it may fall on `shown`.
-/// File › Print draws the whole item with its soft effects as one image, which the writer then
-/// places by the image's own box, so the item's box says nothing about where it is culled.
-fn soft_effects_reach(it: &Item, parent: Affine, shown: &[Rect]) -> bool {
-    /// The farthest the effects in `it` reach, each object's added to those of the objects in it.
-    fn reach(it: &Item, parent: Affine, depth: usize) -> f64 {
-        if depth >= 64 || !item_exported(it) {
-            return 0.0;
-        }
-        let xf = parent * it.xf;
-        soft_reach(it, xf) + drawn_children(it).map(|child| reach(child, xf, depth + 1)).fold(0.0, f64::max)
+/// How far what `it` itself paints, not the items in it, can reach past its path's box.
+fn outset(it: &Item, xf: Affine) -> f64 {
+    stroke_reach(it, xf) + effects_reach(it, xf)
+}
+
+/// Whether the top-level item `it` becomes an image that may cover part of `shown`. File › Print and
+/// Export PDF replace an item with soft effects, on it or on an item in it, by one image of the
+/// whole, larger than the item and placed by its own box, so the item's box doesn't say where it is
+/// culled. The image counts with its whole box, see-through parts included.
+fn image_reaches(it: &Item, parent: Affine, shown: &[Rect]) -> bool {
+    /// Of the printing items in an item, itself included.
+    struct Extent {
+        /// The boxes of all paths together.
+        place: Option<Rect>,
+        /// The farthest a stroke reaches.
+        stroke: f64,
+        /// The farthest the effects reach: each item's on top of those of the items in it.
+        effects: f64,
+        soft: bool,
     }
-    let soft = reach(it, parent, 0);
-    soft > 0.0 && meets(parent.transform_rect_bbox(it.bounds()).inflate(soft, soft), shown)
+    fn extent(it: &Item, parent: Affine, depth: usize) -> Extent {
+        let xf = parent * it.xf;
+        let own = (!it.is_group()).then(|| xf.transform_rect_bbox(it.local_bounds()));
+        let mut all = Extent { place: own, stroke: stroke_reach(it, xf), effects: 0.0, soft: it.any_effects() };
+        for child in drawn_children(it).filter(|child| depth < 64 && item_exported(child)) {
+            let inside = extent(child, xf, depth + 1);
+            all.place = all.place.into_iter().chain(inside.place).reduce(|a, b| a.union(b));
+            all.stroke = all.stroke.max(inside.stroke);
+            all.effects = all.effects.max(inside.effects);
+            all.soft |= inside.soft;
+        }
+        // The image's edge is added at every level, with effects or without.
+        all.effects += effects_reach(it, xf).max(IMAGE_EDGE);
+        all
+    }
+    if !item_exported(it) {
+        return false;
+    }
+    let all = extent(it, parent, 0);
+    let grow = all.stroke + all.effects;
+    // A group that prints nothing leaves an image of its place alone.
+    let place = all.place.unwrap_or_else(|| (parent * it.xf).transform_rect_bbox(Rect::ZERO));
+    all.soft && meets(place.inflate(grow, grow), shown)
 }

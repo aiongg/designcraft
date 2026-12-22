@@ -589,7 +589,8 @@ fn text_as_black_is_black_in_rgb_and_gray_pages() {
         let mut darkest = u8::MAX;
         print_with(&mut s, &p, |pdf, _| {
             let page = designcraft_render::render_pdf_page_checked(pdf, 0, 1600).unwrap();
-            darkest = page.data().iter().map(|px| px.r.max(px.g).max(px.b)).min().unwrap();
+            // On white paper: the page is drawn on nothing, which reads as black.
+            darkest = page.data().iter().map(|px| px.r.max(px.g).max(px.b).saturating_add(255 - px.a)).min().unwrap();
             Ok("ok".into())
         })
         .unwrap();
