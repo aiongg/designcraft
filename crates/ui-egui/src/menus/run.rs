@@ -1298,29 +1298,7 @@ fn run_ui_part3(app: &mut DesignApp, id: &str, p: &Value) -> Option<Result<Value
 /// One slice of the UI commands: `None` if `id` isn't one of them.
 fn run_ui_part4(app: &mut DesignApp, id: &str, p: &Value) -> Option<Result<Value, String>> {
     Some(match id {
-        "view.proofColors" => {
-            app.ui.proof_colors = p.get("on").and_then(Value::as_bool).unwrap_or(!app.ui.proof_colors);
-            app.canvas.shown = None;
-            Ok(json!(app.ui.proof_colors))
-        }
-        "view.proofSetup" => {
-            if let Some(t) = p.get("target").and_then(Value::as_str) {
-                let Some(t) = designcraft_color::cms::ProofTarget::parse(t) else { return Some(Err(format!("unknown proof target `{t}`"))) };
-                app.ui.proof_setup.target = t;
-                app.ui.proof_colors = true;
-            }
-            if let Some(i) = p.get("intent").and_then(Value::as_str) {
-                let Some(i) = designcraft_color::cms::Intent::parse(i) else { return Some(Err(format!("unknown intent `{i}`"))) };
-                app.ui.proof_setup.intent = i;
-            }
-            match p.get("simulatePaper") {
-                Some(Value::Bool(b)) => app.ui.proof_setup.simulate_paper = *b,
-                Some(Value::String(s)) if s == "toggle" => app.ui.proof_setup.simulate_paper = !app.ui.proof_setup.simulate_paper,
-                _ => {}
-            }
-            app.canvas.shown = None;
-            Ok(json!({"target": app.ui.proof_setup.target.id(), "simulatePaper": app.ui.proof_setup.simulate_paper, "on": app.ui.proof_colors}))
-        }
+        "view.proofColors" | "view.proofSetup" | "app.proofSetupDialog" => crate::soft_proof::command(app, id, p),
         "app.colorSettings" => {
             let f = app.session.execute("color.settings", &json!({})).unwrap_or_default();
             app.ui.dialog = Some(crate::dialogs::Dialog::new("colorSettings", f));

@@ -57,6 +57,7 @@ mod selection_context;
 pub mod separations;
 mod shortcut_import;
 mod shortcuts_dialog;
+mod soft_proof;
 pub mod story_editor;
 pub mod taskbar;
 pub mod theme;

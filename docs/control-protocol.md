@@ -112,6 +112,16 @@ of `file.print` with `print: true`. `file.bookletPlan` takes the same parameters
 the printer spreads (`cells` are page numbers, `rects` where they lie on the sheet and `visible` what is drawn of each, in points), each part's sheet, and
 `conflicts`; one of level `error` is why `file.printBooklet` would refuse.
 
+Soft proof: `view.proofSetup {target?, intent?, simulatePaper?, simulateBlack?, preserveCmyk?, preserveRgb?}` sets the
+condition the window proofs with. `target` is `workingCmyk` (the document's CMYK), `srgb`, `monitorRgb`, `legacyMacRgb`,
+`protanopia`, `deuteranopia`, `tritanopia`, `cmyk:<profile>` or `rgb:<profile>` (`color.proofDevices` lists the names);
+`intent` is `perceptual`, `relative`, `saturation` or `absolute`; `simulatePaper` also takes `"toggle"`. A target turns
+the proof on and turns off the options its device doesn't have; members that aren't given stay. An unknown target,
+intent or profile, an option the device doesn't have, and `simulateBlack` with `simulatePaper` are errors, and nothing
+changes. The result is the whole condition with `on`, and `view.proofSetup {}` reads it. `view.proofColors {on?}` turns
+the proof on or off (toggles without `on`). With colour management off, a target and turning the proof on are errors,
+and a proof that is on goes off. `app.proofSetupDialog` opens the condition as a dialog (`proofCondition`).
+
 Headless window screenshots (locked screen, hidden window): `cargo run -p designcraft-ui-egui --example ui_shot -- script.jsonl`, where each line is one of the requests above, `{"shot": "/abs/out.png"}` or `{"steps": n}` (renders the whole UI offscreen with wgpu).
 
 The MCP server (`designcraft-cli mcp`) wraps the same methods for Claude and other agents.

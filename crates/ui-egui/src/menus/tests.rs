@@ -1058,11 +1058,14 @@ fn story_direction_is_checked() {
 
 #[test]
 fn proof_setup_and_colors() {
+    let _settings = designcraft_engine::colormgmt::lock_settings();
     let mut app = crate::DesignApp::new(designcraft_engine::Session::new(), crate::Services::default());
     assert_eq!(checked(&app, "view.proofColors", &Value::Null), Some(false));
     let r = run_ui(&mut app, "view.proofSetup", &json!({"target": "deuteranopia"})).unwrap().unwrap();
     assert_eq!(r["on"], true);
     assert_eq!(checked(&app, "view.proofSetup", &json!({"target": "deuteranopia"})), Some(true));
+    assert!(run_ui(&mut app, "view.proofSetup", &json!({"simulatePaper": "toggle"})).unwrap().is_err(), "this target has no paper");
+    run_ui(&mut app, "view.proofSetup", &json!({"target": "workingCmyk"})).unwrap().unwrap();
     run_ui(&mut app, "view.proofSetup", &json!({"simulatePaper": "toggle"})).unwrap().unwrap();
     assert!(app.ui.proof_setup.simulate_paper);
     run_ui(&mut app, "view.proofColors", &json!({})).unwrap().unwrap();

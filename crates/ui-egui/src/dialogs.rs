@@ -36,6 +36,7 @@ pub(crate) mod paragraph_forms;
 pub(crate) mod preferences;
 pub(crate) mod print_controls;
 pub(crate) mod print_dialog;
+pub(crate) mod proof_form;
 pub(crate) mod relink_forms;
 pub(crate) mod special_codes;
 mod special_forms;
@@ -294,6 +295,7 @@ impl Dialog {
                     diagonal.insert(k.into(), value);
                 }
             }
+            _ if self.id == proof_form::ID => proof_form::edit(self, key, value),
             _ => {
                 self.fields.insert(key.into(), value);
             }
@@ -3698,6 +3700,7 @@ pub(crate) fn dialog_title(app: &DesignApp, d: &Dialog) -> String {
         "colorSettings" => crate::i18n::tr(&app.ui.language, "Color Settings"),
         "assignProfiles" => crate::i18n::tr(&app.ui.language, "Assign Profiles"),
         "imageColorSettings" => crate::i18n::tr(&app.ui.language, "Image Color Settings"),
+        proof_form::ID => crate::i18n::tr(&app.ui.language, "Customize Proof Condition"),
         "profileAlert" => crate::i18n::tr(&app.ui.language, colormgmt_forms::profile_alert_title(d)),
         "layerOptions" => crate::i18n::tr(&app.ui.language, "Object Layer Options"),
         "colorPicker" => crate::i18n::tr(&app.ui.language, "Color Picker"),
@@ -4835,6 +4838,7 @@ fn confirm_part3(app: &mut DesignApp, d: Dialog) -> Result<Value, String> {
         }
         "assignProfiles" => colormgmt_forms::confirm_assign_profiles(app, d),
         "imageColorSettings" => colormgmt_forms::confirm_image_color_settings(app, d),
+        proof_form::ID => proof_form::confirm(app, d),
         "profileAlert" => colormgmt_forms::confirm_profile_alert(app, d),
         "contactSheet" => {
             let result = (|| {

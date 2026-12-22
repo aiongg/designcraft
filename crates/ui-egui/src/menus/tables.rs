@@ -546,7 +546,7 @@ pub const MENUS: &[(&str, &[&str])] = &[
         &[
             "ui:view.overprintPreview",
             ">Proof Setup",
-            "ui:view.proofSetup|Working CMYK|{\"target\": \"workingCmyk\"}",
+            "ui:view.proofSetup|Document CMYK|{\"target\": \"workingCmyk\"}",
             "ui:view.proofSetup|Internet Standard RGB (sRGB)|{\"target\": \"srgb\"}",
             "ui:view.proofSetup|Legacy Macintosh RGB|{\"target\": \"legacyMacRgb\"}",
             "ui:view.proofSetup|Monitor RGB|{\"target\": \"monitorRgb\"}",
@@ -554,6 +554,7 @@ pub const MENUS: &[(&str, &[&str])] = &[
             "ui:view.proofSetup|Color Blindness – Deuteranopia|{\"target\": \"deuteranopia\"}",
             "-",
             "ui:view.proofSetup|Simulate Paper Color|{\"simulatePaper\": \"toggle\"}",
+            "ui:app.proofSetupDialog|Customize…",
             "<",
             "ui:view.proofColors",
             ">Separations Preview",
