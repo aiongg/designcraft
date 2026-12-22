@@ -353,7 +353,11 @@ impl PathTextMap {
             let inside = m.inverse() * p;
             let near = Point::new(inside.x.max(l.x0).min(l.x1), inside.y.max(self.top).min(self.bottom));
             let away = (m * near).distance(p);
-            let off = (!l.shown, (near.x - (l.x0 + l.x1) / 2.0).abs() / (l.x1 - l.x0));
+            // In both directions: where Stair Step climbs steeply the letters stand on each other.
+            let middle = Point::new((l.x0 + l.x1) / 2.0, (self.top + self.bottom) / 2.0);
+            let across = (near.x - middle.x) / (l.x1 - l.x0);
+            let up = (near.y - middle.y) / (self.bottom - self.top).max(1e-9);
+            let off = (!l.shown, across.hypot(up));
             let nearer = best.is_none_or(|(d, o, _)| away < d - 1e-6 || away <= d + 1e-6 && off < o);
             if away.is_finite() && nearer {
                 best = Some((away, off, near.x));

@@ -169,8 +169,11 @@ impl Laid<'_> {
             }
             let clicked = m * Point::new(centre, (self.top + self.bottom) / 2.0);
             let hit = map.to_line(clicked).x;
-            // Where the path doubles back two letters can lie with their middles on each other.
-            let same_place = map.place(hit).is_some_and(|m| (m * Point::new(hit, (self.top + self.bottom) / 2.0)).distance(clicked) < 1e-6);
+            // At a corner two letters can cross in their middles.
+            let same_place = self.letters().iter().any(|(other, a, b)| {
+                let middle = Point::new(other.x + other.adv / 2.0, (self.top + self.bottom) / 2.0);
+                (a - 1e-6..=b + 1e-6).contains(&hit) && (map.place_glyph(other).unwrap() * middle).distance(clicked) < 1e-6
+            });
             assert!(same_place || (x0 - 1e-6..=x1 + 1e-6).contains(&hit), "{what}: a click on {x0}..{x1} finds {hit}");
         }
     }
