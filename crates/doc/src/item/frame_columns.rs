@@ -103,7 +103,7 @@ mod tests {
     /// An independent model: try every count and keep the one the rules name.
     fn model(kind: ColumnsKind, measure: f64, width: f64, maximum: f64, gutter: f64) -> u32 {
         let each = |n: u32| (measure - gutter * f64::from(n - 1)) / f64::from(n);
-        let fits = |n: &u32| each(*n) >= width - 0.02;
+        let fits = |n: &u32| width * f64::from(*n) + gutter * f64::from(*n - 1) <= measure + 0.02;
         match kind {
             ColumnsKind::FlexibleWidth => {
                 let wanted = (1..=MAX_COLUMNS).find(|n| each(*n) <= maximum).unwrap_or(MAX_COLUMNS);
