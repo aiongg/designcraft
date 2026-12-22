@@ -2,15 +2,16 @@
 //!
 //! For the features that keep or place objects: [`selection_snippet`] turns the selected objects into bytes of either
 //! [`Form`], [`SnippetSource::read`] reads bytes of either form, and [`place_source`] puts the objects into the active
-//! document as a [`Placement`] says. [`snippet_bytes`] and [`snippet_place`] are those with the commands' parameters.
+//! document as a [`Placement`] says; [`place_sources`] does that with several in one edit. [`snippet_bytes`] and [`snippet_place`] are those with the commands' parameters.
 
 #[cfg(not(target_arch = "wasm32"))]
 use super::EngineError;
+use std::collections::HashMap;
 use std::path::Path;
 use std::sync::Arc;
 
-use designcraft_doc::{Selection, SpreadRef};
-use designcraft_geom::Point;
+use designcraft_doc::{Document, ItemId, Selection, SpreadRef, StoryId};
+use designcraft_geom::{Point, Vec2};
 
 use super::bytes::{base64_encode, to_bytes};
 use super::place::{read_source, with_warnings};
@@ -32,10 +33,27 @@ pub(crate) enum Form {
     DesignCraft,
 }
 
+impl Form {
+    /// The form `command` writes: the one `format` names, else a DesignCraft document for a `path` with that extension
+    /// and the snippet file for the rest.
+    pub(crate) fn param(p: &Value, path: Option<&str>, command: &str) -> Result<Form> {
+        let native = path.is_some_and(|path| {
+            let extension = Path::new(path).extension().and_then(std::ffi::OsStr::to_str);
+            extension.is_some_and(|e| craft_file_formats::from_extension(e) == Some(craft_file_formats::Format::DesignCraft))
+        });
+        match p.get("format").filter(|v| !v.is_null()).map(Value::as_str) {
+            None if native => Ok(Form::DesignCraft),
+            None | Some(Some("idms")) => Ok(Form::Idms),
+            Some(Some("designcraft")) => Ok(Form::DesignCraft),
+            Some(_) => Err(bad(command, "`format` must be idms or designcraft")),
+        }
+    }
+}
+
 /// A snippet written from the selection.
 pub(crate) struct Written {
     pub bytes: Vec<u8>,
-    /// How many objects were selected.
+    /// How many objects it has.
     pub items: usize,
     /// What the form doesn't keep, in English.
     pub warnings: Vec<String>,
@@ -43,7 +61,11 @@ pub(crate) struct Written {
 
 /// The selected objects as a snippet; `path` is the file the bytes are for.
 pub(crate) fn selection_snippet(s: &Session, form: Form, path: Option<&str>) -> Result<Written> {
-    let clip = crate::cmd::edit::clip_doc(s)?;
+    snippet_of(crate::cmd::edit::clip_doc(s)?, form, path)
+}
+
+/// The objects on the first spread of `clip`, a document made for them, as a snippet for the file `path`.
+pub(crate) fn snippet_of(clip: Document, form: Form, path: Option<&str>) -> Result<Written> {
     let items = clip.spreads.first().map_or(0, |spread| spread.items.len());
     let (bytes, warnings) = match form {
         Form::Idms => snippet_file(clip)?,
@@ -68,16 +90,7 @@ pub(super) fn has_objects(s: &Session) -> std::result::Result<(), String> {
 
 pub(super) fn snippet_export(s: &mut Session, p: &Value) -> Result<Value> {
     let path = str_param(p, "path");
-    let native = path.is_some_and(|path| {
-        let extension = Path::new(path).extension().and_then(std::ffi::OsStr::to_str);
-        extension.is_some_and(|e| craft_file_formats::from_extension(e) == Some(craft_file_formats::Format::DesignCraft))
-    });
-    let form = match p.get("format").filter(|v| !v.is_null()).map(Value::as_str) {
-        None if native => Form::DesignCraft,
-        None | Some(Some("idms")) => Form::Idms,
-        Some(Some("designcraft")) => Form::DesignCraft,
-        Some(_) => return Err(bad(EXPORT, "`format` must be idms or designcraft")),
-    };
+    let form = Form::param(p, path, EXPORT)?;
     let Written { bytes, items, warnings } = selection_snippet(s, form, path)?;
     let mut r = json!({"bytes": bytes.len(), "items": items, "warnings": warnings});
     match path {
@@ -174,31 +187,100 @@ fn source(p: &Value) -> Result<SnippetSource> {
 /// of the document's own that have the names the objects use stay as they are; the ones it lacks come along. Answers
 /// `{ids, items}`, and what became of the rest where there is something to say.
 pub(crate) fn place_source(s: &mut Session, source: &SnippetSource, place: Placement, command: &str) -> Result<Value> {
+    place_sources(s, &[(source, place)], command, |_, _| Ok(()))
+}
+
+/// The copies [`place_sources`] made of the objects of one snippet.
+pub(crate) struct Copies {
+    /// In the order of [`SnippetSource::objects`].
+    pub ids: Vec<ItemId>,
+    /// Each story of the snippet's document that was copied, with its copy.
+    pub stories: HashMap<StoryId, StoryId>,
+}
+
+/// One snippet of a placing, ready to be copied.
+struct Prepared<'a> {
+    source: &'a SnippetSource,
+    named_layers: bool,
+    document: Document,
+    entries: Vec<(ItemId, SpreadRef, Vec2)>,
+    names: CopiedFieldNames,
+}
+
+/// The names one placing has to tell about, each once.
+#[derive(Default)]
+struct Told {
+    conflicts: Vec<String>,
+    missing_fonts: Vec<String>,
+    created: Vec<String>,
+    locked: Vec<String>,
+}
+
+fn add_names(to: &mut Vec<String>, names: impl IntoIterator<Item = String>) {
+    for name in names {
+        if !to.contains(&name) {
+            to.push(name);
+        }
+    }
+}
+
+/// [`place_source`] for several snippets, in this order, in one edit: when one can't be placed, none is. `then` gets the
+/// document with the copies, one entry for each snippet, and belongs to the same edit.
+pub(crate) fn place_sources(
+    s: &mut Session,
+    places: &[(&SnippetSource, Placement)],
+    command: &str,
+    then: impl FnOnce(&mut Document, &[Copies]) -> Result<()>,
+) -> Result<Value> {
     let st = s.doc()?;
     let (doc, active) = (Arc::clone(&st.doc), st.active_layer);
     let no_page = || bad(command, "no page to place on");
-    let off = source.offset(&doc, place.spread, place.at).ok_or_else(no_page)?;
-    crate::cmd::finite_rect(command, source.landing(&doc, place.spread, place.at).ok_or_else(no_page)?)?;
-    let conflicts = source.conflicts(&doc);
-    // A snippet is no saved document: its button actions keep only targets inside it.
-    let mut op = CopiedFieldNames::from_source(CopySource::other(source.document(), None, None));
-    // Its links are for the snippet's own folder.
-    let mut src = Arc::unwrap_or_clone(crate::cmd::native_links::for_paste(s, Arc::clone(source.document()), source.path().map(Path::new)));
-    let entries: Vec<_> = source.objects().into_iter().map(|id| (id, place.spread, off)).collect();
-    let (ids, layers, missing) = s.edit(|d, sel| {
-        let layers = if place.named_layers { source.give_layers(d, &mut src, active) } else { Layers::default() };
-        let (new, stories) = crate::cmd::object::duplicate_from_other_with_story_map(d, &src, &entries, &mut op)?;
-        crate::cmd::layout::adopt_styles(d, &src, &new)?;
-        source.complete(d, &src)?;
-        *sel = Selection::items(new.clone());
-        Ok((new, layers, missing_fonts(d, stories.values().copied())))
+    let mut prepared = Vec::with_capacity(places.len());
+    for (source, place) in places {
+        let off = source.offset(&doc, place.spread, place.at).ok_or_else(no_page)?;
+        crate::cmd::finite_rect(command, source.landing(&doc, place.spread, place.at).ok_or_else(no_page)?)?;
+        // A snippet is no saved document: its button actions keep only targets inside it.
+        let names = CopiedFieldNames::from_source(CopySource::other(source.document(), None, None));
+        // Its links are for the snippet's own folder.
+        let document = crate::cmd::native_links::for_paste(s, Arc::clone(source.document()), source.path().map(Path::new));
+        let entries = source.objects().into_iter().map(|id| (id, place.spread, off)).collect();
+        let document = Arc::unwrap_or_clone(document);
+        prepared.push(Prepared { source, named_layers: place.named_layers, document, entries, names });
+    }
+    let (ids, told) = s.edit(|d, sel| {
+        let mut told = Told::default();
+        let mut copies = Vec::with_capacity(prepared.len());
+        for Prepared { source, named_layers, document: src, entries, names } in &mut prepared {
+            add_names(&mut told.conflicts, source.conflicts(d));
+            let layers = if *named_layers { source.give_layers(d, src, active) } else { Layers::default() };
+            let (ids, stories) = crate::cmd::object::duplicate_from_other_with_story_map(d, src, entries, names)?;
+            crate::cmd::layout::adopt_styles(d, src, &ids)?;
+            source.complete(d, src)?;
+            add_names(&mut told.missing_fonts, missing_fonts(d, stories.values().copied()));
+            add_names(&mut told.created, layers.created);
+            add_names(&mut told.locked, layers.locked);
+            copies.push(Copies { ids, stories });
+        }
+        then(d, &copies)?;
+        let ids: Vec<ItemId> = copies.iter().flat_map(|copy| copy.ids.iter().copied()).collect();
+        *sel = Selection::items(ids.clone());
+        Ok((ids, told))
     })?;
     let mut r = json!({"ids": ids.iter().map(|id| id.0).collect::<Vec<_>>(), "items": ids.len()});
-    let lists = [("conflicts", conflicts), ("missingFonts", missing), ("layersCreated", layers.created), ("lockedLayers", layers.locked)];
+    let lists =
+        [("conflicts", told.conflicts), ("missingFonts", told.missing_fonts), ("layersCreated", told.created), ("lockedLayers", told.locked)];
     for (key, names) in lists {
         if !names.is_empty() {
             r[key] = json!(names);
         }
     }
-    Ok(with_warnings(crate::cmd::object::with_dropped_actions(r, &op), source.warnings()))
+    let dropped: usize = prepared.iter().map(|one| one.names.dropped_actions()).sum();
+    if dropped > 0 {
+        r["droppedActions"] = json!(dropped);
+    }
+    let mut warnings = Vec::new();
+    for (source, _) in places {
+        add_names(&mut warnings, source.warnings().iter().cloned());
+    }
+    Ok(with_warnings(r, &warnings))
 }

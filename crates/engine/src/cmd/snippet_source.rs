@@ -19,6 +19,11 @@ use crate::Result;
 
 /// What every message about a file that can't be read as a snippet starts with.
 const NOT_A_SNIPPET: &str = "Not a snippet file";
+
+/// The reason in `error`, one of [`SnippetSource::read`], without what such messages start with.
+pub(crate) fn refused_for(error: &str) -> &str {
+    error.strip_prefix(NOT_A_SNIPPET).map_or(error, |reason| reason.trim_start_matches([':', ' ']))
+}
 const EMPTY: &str = "the snippet is empty";
 
 /// The extension of a snippet file.
