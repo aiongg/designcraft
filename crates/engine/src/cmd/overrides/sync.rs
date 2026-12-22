@@ -3,7 +3,7 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-use designcraft_doc::{Document, FollowGroup, Item, ItemFlags, ItemId, OverrideCopy, Spread, SpreadRef, StoryId};
+use designcraft_doc::{Document, FollowGroup, Item, ItemFlags, ItemId, OverrideCopy, PageId, Spread, SpreadRef, StoryId};
 use designcraft_geom::Vec2;
 
 use crate::cmd::object::{copy_inside, refill_story};
@@ -11,7 +11,16 @@ use crate::cmd::object::{copy_inside, refill_story};
 /// Whether an edit that turned `before` into `d` can have changed the parent item of an override.
 pub(crate) fn needed(d: &Document, before: &Document) -> bool {
     let has = |sp: &Arc<Spread>| sp.items.has_any(ItemFlags::OVERRIDE) || sp.pages.iter().any(|pg| !pg.overridden.is_empty());
-    d.spreads.iter().chain(&d.parents).any(has) && (parents_differ(d, before) || parent_text_differs(d, before))
+    d.spreads.iter().chain(&d.parents).any(has) && (parents_differ(d, before) || offsets_differ(d, before) || parent_text_differs(d, before))
+}
+
+/// Whether a page shows its parent's items elsewhere than before.
+fn offsets_differ(d: &Document, before: &Document) -> bool {
+    let moved = |d: &Document| -> HashMap<PageId, Vec2> {
+        d.spreads.iter().flat_map(|sp| &sp.pages).map(|pg| (pg.id, pg.parent_shift())).filter(|(_, by)| *by != Vec2::ZERO).collect()
+    };
+    let (now, then) = (moved(d), moved(before));
+    now != then
 }
 
 fn parent_text_differs(d: &Document, before: &Document) -> bool {
@@ -103,11 +112,25 @@ impl<'a> Pass<'a> {
             return;
         }
         let Some(place) = self.now.get(&copy.of).copied() else { return };
-        let groups = d.item_at(&copy.loc).and_then(|it| it.follows.as_ref()).map(|f| f.groups()).unwrap_or_default();
-        if groups.is_empty() || !self.edited(d, copy.of, place) {
+        let mut groups = d.item_at(&copy.loc).and_then(|it| it.follows.as_ref()).map(|f| f.groups()).unwrap_or_default();
+        if groups.is_empty() {
             return;
         }
+        if !self.edited(d, copy.of, place) {
+            if !self.shows_elsewhere(d, &copy) {
+                return;
+            }
+            // The parent item is as it was, so nothing but its place asks for the copy.
+            groups.retain(|group| *group == FollowGroup::Transform);
+        }
         self.take(d, copy, place, &groups);
+    }
+
+    /// Whether the page of `copy` shows the parent item farther from its place, or less far, than before: its own parent
+    /// offset changed, or that of a parent page in between.
+    fn shows_elsewhere(&self, d: &Document, copy: &OverrideCopy) -> bool {
+        let then = self.were.get(&copy.id).filter(|was| was.of == copy.of).and_then(|was| self.before.parent_offset_of(was));
+        then.is_some_and(|then| d.parent_offset_of(copy).is_some_and(|now| (now - then).hypot() > 1e-9))
     }
 
     /// Whether parent item `id`, at `place` now, or the text in it is another than before.
@@ -133,20 +156,24 @@ impl<'a> Pass<'a> {
     /// Brings `copy` up to date in `groups`, those it followed, with the parent item at `place`.
     fn take(&mut self, d: &mut Document, mut copy: OverrideCopy, place: (usize, usize), groups: &[FollowGroup]) {
         let was = self.were.get(&copy.id).filter(|was| was.of == copy.of).cloned();
-        let mut follows = Vec::new();
+        let had = d.item_at(&copy.loc).and_then(|it| it.follows.clone());
         for group in groups.iter().copied() {
             // An edit that did the same to both, such as a swatch's new name, leaves the copy as it was to the user.
             let same = d.same_as_parent(&copy, place, group) && (group != FollowGroup::Transform || !changes_page(d, &copy, place));
             let untouched = match &was {
-                Some(was) => self.before.follows(was, group) && (same || d.follows(&copy, group)),
+                Some(was) => {
+                    // A copy that stands where it stood is untouched although its place is another one now.
+                    let stands = group == FollowGroup::Transform && d.stands_where(&copy, self.before, was);
+                    self.before.follows(was, group) && (same || stands || d.follows(&copy, group))
+                }
                 None => d.follows(&copy, group),
             };
             if untouched && (same || self.take_group(d, &mut copy, place, group)) {
-                follows.push(group);
+                d.go_on_following(&copy, group);
+            } else {
+                d.stop_following_in(&copy, group);
             }
         }
-        let had = d.item_at(&copy.loc).and_then(|it| it.follows.clone());
-        d.follow(&copy, follows);
         self.changed |= d.item_at(&copy.loc).is_some_and(|it| it.follows != had);
     }
 

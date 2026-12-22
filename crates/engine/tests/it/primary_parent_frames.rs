@@ -265,9 +265,9 @@ fn a_relinked_frame_follows_the_parents_frame_it_overrides_now() {
     let d = doc(&s);
     for f in &d.story(sid).unwrap().frames {
         let it = d.item(*f).unwrap();
-        let (parent, dx) = d.primary_frame_for_page(d.page_of_item(*f).unwrap()).unwrap();
+        let (parent, shift) = d.primary_frame_for_page(d.page_of_item(*f).unwrap()).unwrap();
         assert_eq!((it.overrides, it.opacity), (Some(parent), 0.5));
-        assert!((it.bounds().x0 - d.item(parent).unwrap().bounds().x0 - dx).abs() < 1e-6);
+        assert!((it.bounds().x0 - d.item(parent).unwrap().bounds().x0 - shift.x).abs() < 1e-6);
         assert_eq!(follows(&d, *f).len(), 7);
     }
 
