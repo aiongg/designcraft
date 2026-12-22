@@ -533,6 +533,70 @@ impl Document {
         self.swatch_display_order().into_iter().filter(unused).collect()
     }
 
+    /// The swatches that make up the look of `items` of this document: the ones they, the items in
+    /// them, and the text, tables and anchored objects of their frames name; the fill and stroke
+    /// their text takes from its styles; and what all of those are made from (a tint's base, a
+    /// gradient's stop swatches). A threaded frame counts with its whole story. Special swatches
+    /// are left out.
+    pub fn swatches_of_items(&self, items: &[&Item]) -> HashSet<String> {
+        let used = RefCell::new(HashSet::new());
+        let collect = |v: &mut String| {
+            if !used.borrow().contains(v.as_str()) {
+                used.borrow_mut().insert(v.clone());
+            }
+        };
+        let n = Names { visit: &collect };
+        let mut stories = BTreeSet::new();
+        for it in items {
+            frame_stories(it, 0, &mut stories);
+            // A copy: collecting changes nothing, but the walk takes what it visits mutably.
+            n.item(&mut (*it).clone(), 0);
+        }
+        let mut todo: Vec<crate::StoryId> = stories.iter().copied().collect();
+        while let Some(sid) = todo.pop() {
+            let Some(st) = self.story(sid) else { continue };
+            let mut inner = BTreeSet::new();
+            collect_names(&n, st, 0, &mut inner);
+            self.text_paint(st, 0, &mut |v| n.s(v));
+            todo.extend(inner.into_iter().filter(|s| stories.insert(*s)));
+        }
+        let by_name: HashMap<&str, &Swatch> = self.swatches.iter().rev().map(|w| (w.name.as_str(), w)).collect();
+        let mut todo: Vec<String> = used.into_inner().into_iter().collect();
+        let mut out = HashSet::new();
+        while let Some(name) = todo.pop() {
+            let Some(w) = by_name.get(name.as_str()).filter(|w| !w.locked) else { continue };
+            if out.insert(name) {
+                todo.extend(w.references());
+            }
+        }
+        out
+    }
+
+    /// Tells `visit` the fill and stroke the characters of `st` and of the texts inside it (table
+    /// cells, footnotes, endnotes) are painted with, styles included.
+    fn text_paint(&self, st: &Story, depth: u32, visit: &mut dyn FnMut(&mut String)) {
+        if depth > MAX_ITEM_DEPTH {
+            return;
+        }
+        let runs: Vec<_> = st.runs().collect();
+        let mut first = 0;
+        for (range, para) in st.para_ranges().into_iter().zip(&st.paras).filter(|(range, _)| !range.is_empty()) {
+            let (_, base) = self.styles.resolve_para(para);
+            while runs.get(first).is_some_and(|(run, _)| run.end <= range.start) {
+                first += 1;
+            }
+            for (_, format) in runs.iter().skip(first).take_while(|(run, _)| run.start < range.end) {
+                let mut chars = self.styles.resolve_char(&base, format);
+                visit(&mut chars.fill);
+                visit(&mut chars.stroke);
+            }
+        }
+        let cells = st.tables.values().flat_map(|t| &t.cells).map(|c| &c.text);
+        for text in cells.chain(st.notes.iter().chain(&st.endnotes).map(|note| &note.text)) {
+            self.text_paint(text, depth + 1, visit);
+        }
+    }
+
     /// The names of the listed swatches as the Swatches panel shows them: the ones in no colour
     /// group, then each group's, each once.
     pub fn swatch_display_order(&self) -> Vec<String> {

@@ -443,69 +443,6 @@ pub fn specs() -> Vec<CommandSpec> {
             has_doc,
             ink_options
         ),
-        cmd!(
-            "swatch.newColorGroup",
-            "New Color Group",
-            [],
-            None,
-            "{name?, swatches?: [names]} — a Swatches panel folder (the swatches move into it) → {name}",
-            has_doc,
-            |s, p| {
-                let names: Vec<String> = p
-                    .get("swatches")
-                    .and_then(Value::as_array)
-                    .map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_string)).collect())
-                    .unwrap_or_default();
-                let want = str_param(p, "name").map(str::to_string);
-                s.edit(|d, _| {
-                    for n in &names {
-                        if d.swatch(n).is_none_or(|w| w.locked) {
-                            return Err(bad("swatch.newColorGroup", format!("`{n}` can't go in a group")));
-                        }
-                    }
-                    let taken = |n: &str| d.color_groups.iter().any(|g| g.name == n);
-                    let name = match want {
-                        Some(n) if taken(&n) => return Err(bad("swatch.newColorGroup", format!("a group named `{n}` exists"))),
-                        Some(n) => n,
-                        None => (1..=d.color_groups.len() + 1)
-                            .map(|i| format!("Color Group {i}"))
-                            .find(|n| !taken(n))
-                            .ok_or_else(|| bad("swatch.newColorGroup", "no free group name"))?,
-                    };
-                    for g in &mut d.color_groups {
-                        g.swatches.retain(|w| !names.contains(w));
-                    }
-                    d.color_groups.push(designcraft_doc::ColorGroup { name: name.clone(), swatches: names });
-                    Ok(json!({"name": name}))
-                })
-            }
-        ),
-        cmd!("swatch.ungroupColorGroup", "Ungroup Color Group", [], None, "{name} — its swatches go back to the top level", has_doc, |s, p| {
-            let name = str_param(p, "name").unwrap_or("").to_string();
-            s.edit(|d, _| {
-                let n = d.color_groups.len();
-                d.color_groups.retain(|g| g.name != name);
-                if d.color_groups.len() == n {
-                    return Err(bad("swatch.ungroupColorGroup", format!("no color group `{name}`")));
-                }
-                ok()
-            })
-        }),
-        cmd!("swatch.renameColorGroup", "Color Group Options", [], None, "{name, to}", has_doc, |s, p| {
-            let (name, to) = (str_param(p, "name").unwrap_or("").to_string(), str_param(p, "to").unwrap_or("").trim().to_string());
-            s.edit(|d, _| {
-                if to.is_empty() || d.color_groups.iter().any(|g| g.name == to) {
-                    return Err(bad("swatch.renameColorGroup", format!("can't rename to `{to}`")));
-                }
-                let g = d
-                    .color_groups
-                    .iter_mut()
-                    .find(|g| g.name == name)
-                    .ok_or_else(|| bad("swatch.renameColorGroup", format!("no color group `{name}`")))?;
-                g.name = to;
-                ok()
-            })
-        }),
     ]
 }
 

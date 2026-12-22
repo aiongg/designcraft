@@ -199,11 +199,13 @@ impl<'r> Importer<'r> {
                 stop_names(&mut gradient.stops, &self.swatch_names);
             }
         }
-        // Colour groups other than the root one become Swatches panel folders.
-        for g in groups.iter().filter(|g| !g.is_root()) {
-            let swatches = g.members().into_iter().filter_map(|r| self.swatch_names.get(r).cloned()).collect();
-            self.color_groups.push(designcraft_doc::ColorGroup { name: g.values.name().unwrap_or("Color Group").to_string(), swatches });
-        }
+        // Colour groups other than the root one become Swatches panel folders. A file may give two
+        // groups one name or list a swatch in both.
+        let incoming = groups.iter().filter(|g| !g.is_root()).map(|g| {
+            let members = g.members().into_iter().filter_map(|r| self.swatch_names.get(r).cloned()).collect();
+            (g.values.name().unwrap_or_default().to_string(), members)
+        });
+        designcraft_doc::SwatchList { swatches: &mut self.swatches, groups: &mut self.color_groups }.adopt_groups(incoming);
     }
 
     fn color_for_ref(&self, r: &str, pending: &[(String, Swatch)]) -> Color {

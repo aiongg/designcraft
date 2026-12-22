@@ -11,6 +11,10 @@ use designcraft_color::{Color, ColorType, Swatch, SwatchClass, SwatchMode, Swatc
 
 use crate::{ColorGroup, Document, NewObjectColors, Styles, SwatchSite};
 
+mod groups;
+
+pub use groups::{ColorGroupDeletion, MAX_GROUP_NAME};
+
 /// Swatches and the colour groups that hold some of them. The top level is the swatches in no
 /// group, in the order of `swatches`; a group has an order of its own.
 pub struct SwatchList<'a> {
@@ -160,16 +164,16 @@ impl SwatchList<'_> {
         self.groups.iter().flat_map(|g| g.swatches.iter().cloned()).collect()
     }
 
-    /// Copies swatches `names`, each copy right after its source and in its colour group, and
-    /// returns the copies' names in the order of `names`. With `spot`, colour swatches are copied
-    /// as spot colours. A copy of a special swatch is an ordinary colour swatch.
-    pub fn duplicate(&mut self, names: &[String], spot: bool) -> Result<Vec<String>, String> {
+    /// Copies of the swatches `names`, each once, by the name they are copied from, under names the
+    /// list doesn't have. With `spot`, colour swatches are copied as spot colours. A copy of a
+    /// special swatch is an ordinary colour swatch.
+    fn copies(&self, names: &[String], spot: bool) -> Result<Vec<(String, Swatch)>, String> {
         let mut taken: HashSet<String> = self.swatches.iter().map(|w| w.name.clone()).collect();
         let by_name: HashMap<&str, &Swatch> = self.swatches.iter().rev().map(|w| (w.name.as_str(), w)).collect();
-        let mut copies: HashMap<String, Swatch> = HashMap::new();
-        let mut made = Vec::new();
+        let mut copied: HashSet<&str> = HashSet::new();
+        let mut copies = Vec::new();
         for name in names {
-            if copies.contains_key(name) {
+            if !copied.insert(name) {
                 continue;
             }
             let w = by_name.get(name.as_str()).ok_or_else(|| format!("no swatch `{name}`"))?;
@@ -185,9 +189,18 @@ impl SwatchList<'_> {
             }
             let copy = Styles::unique_name(|n| taken.contains(n), &format!("{name} copy"));
             taken.insert(copy.clone());
-            made.push(copy.clone());
-            copies.insert(name.clone(), Swatch { name: copy, value, locked: false, named: true, hidden: false });
+            copies.push((name.clone(), Swatch { name: copy, value, locked: false, named: true, hidden: false }));
         }
+        Ok(copies)
+    }
+
+    /// Copies swatches `names`, each copy right after its source and in its colour group, and
+    /// returns the copies' names in the order of `names`. With `spot`, colour swatches are copied
+    /// as spot colours. A copy of a special swatch is an ordinary colour swatch.
+    pub fn duplicate(&mut self, names: &[String], spot: bool) -> Result<Vec<String>, String> {
+        let copies = self.copies(names, spot)?;
+        let made = copies.iter().map(|(_, copy)| copy.name.clone()).collect();
+        let mut copies: HashMap<String, Swatch> = copies.into_iter().collect();
         for g in self.groups.iter_mut() {
             let members = std::mem::take(&mut g.swatches);
             for w in members {

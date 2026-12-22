@@ -1,6 +1,6 @@
 //! The Swatches panel's list commands: duplicate, delete with a replacement, usage, merge, sort,
-//! move, copy to another document, and the swatches new documents start with. The rules are the
-//! document's (`designcraft_doc::SwatchList`).
+//! move, copy to another document, the colour groups, and the swatches new documents start with. The
+//! rules are the document's (`designcraft_doc::SwatchList`).
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
@@ -8,11 +8,13 @@ use designcraft_color::{SwatchClass, default_swatches};
 use designcraft_doc::{Document, SwatchAdoption, SwatchClash, SwatchOrder, SwatchReplacement, repaired_swatches};
 
 use super::color::check_text_nesting;
-use super::{CommandSpec, Result, Session, Swatch, Value, bad, cmd, has_doc, json, ok, str_param};
+use super::{CommandSpec, Result, Session, Swatch, Value, bad, cmd, has_doc, json, str_param};
 use crate::HistoryEntry;
 
+mod groups;
+
 pub fn specs() -> Vec<CommandSpec> {
-    vec![
+    let mut specs = vec![
         cmd!(
             "swatch.duplicate",
             "Duplicate Swatch",
@@ -77,15 +79,6 @@ pub fn specs() -> Vec<CommandSpec> {
             move_swatches
         ),
         cmd!(
-            "swatch.moveToGroup",
-            "Move to Color Group",
-            [],
-            None,
-            "{swatches: [names], group: name | null (top level)} — to the end, as swatch.move; special and unknown swatches are skipped",
-            has_doc,
-            move_to_group
-        ),
-        cmd!(
             "swatch.addUnnamed",
             "Add Unnamed Colors",
             [],
@@ -121,7 +114,9 @@ pub fn specs() -> Vec<CommandSpec> {
             crate::cmd::always,
             set_defaults
         ),
-    ]
+    ];
+    specs.extend(groups::specs());
+    specs
 }
 
 /// The strings in array `key`; absent is empty.
@@ -151,6 +146,25 @@ fn flag(id: &str, p: &Value, key: &str) -> Result<bool> {
     match p.get(key) {
         None | Some(Value::Null) => Ok(false),
         Some(v) => v.as_bool().ok_or_else(|| bad(id, format!("{key} must be true or false"))),
+    }
+}
+
+/// What a delete command deletes: `name`, or `names`, which must not be empty.
+fn names_to_delete(id: &str, p: &Value) -> Result<Vec<String>> {
+    match (p.get("name"), p.get("names")) {
+        (Some(name), None) => Ok(vec![name.as_str().ok_or_else(|| bad(id, "names must be strings"))?.to_owned()]),
+        (None, Some(names)) if names.as_array().is_some_and(|a| !a.is_empty()) => names_param(id, p, "names"),
+        _ => Err(bad(id, "give name or names")),
+    }
+}
+
+/// What `replaceWith` or `unnamed` puts in the place of deleted swatches.
+fn replacement_param(id: &str, p: &Value) -> Result<Option<SwatchReplacement>> {
+    match (nullable(id, p, "replaceWith")?.flatten(), flag(id, p, "unnamed")?) {
+        (Some(_), true) => Err(bad(id, "give replaceWith or unnamed, not both")),
+        (Some(to), false) => Ok(Some(SwatchReplacement::Swatch(to.to_string()))),
+        (None, true) => Ok(Some(SwatchReplacement::Unnamed)),
+        (None, false) => Ok(None),
     }
 }
 
@@ -189,22 +203,12 @@ pub(super) fn duplicate(s: &mut Session, p: &Value) -> Result<Value> {
 
 fn delete(s: &mut Session, p: &Value) -> Result<Value> {
     const ID: &str = "swatch.delete";
-    let give = || bad(ID, "give name or names");
-    let names = match (p.get("name"), p.get("names")) {
-        (Some(name), None) => vec![name.as_str().ok_or_else(|| bad(ID, "names must be strings"))?.to_owned()],
-        (None, Some(names)) if names.as_array().is_some_and(|a| !a.is_empty()) => names_param(ID, p, "names")?,
-        _ => return Err(give()),
-    };
+    let names = names_to_delete(ID, p)?;
     let d = &s.doc()?.doc;
     if names.iter().any(|n| d.swatch(n).is_some_and(|w| w.locked)) {
         return Err(bad(ID, "special swatches can't be deleted"));
     }
-    let replacement = match (nullable(ID, p, "replaceWith")?.flatten(), flag(ID, p, "unnamed")?) {
-        (Some(_), true) => return Err(bad(ID, "give replaceWith or unnamed, not both")),
-        (Some(to), false) => Some(SwatchReplacement::Swatch(to.to_string())),
-        (None, true) => Some(SwatchReplacement::Unnamed),
-        (None, false) => None,
-    };
+    let replacement = replacement_param(ID, p)?;
     if names.iter().all(|n| d.swatch(n).is_none()) {
         return Ok(json!({"deleted": 0, "replaced": 0}));
     }
@@ -288,20 +292,6 @@ fn move_swatches(s: &mut Session, p: &Value) -> Result<Value> {
         }
     };
     rearrange(s, ID, |list| list.move_to(&names, group.as_deref(), before))
-}
-
-fn move_to_group(s: &mut Session, p: &Value) -> Result<Value> {
-    const ID: &str = "swatch.moveToGroup";
-    let d = &s.doc()?.doc;
-    let group = str_param(p, "group");
-    if let Some(g) = group.filter(|g| !d.color_groups.iter().any(|x| x.name == *g)) {
-        return Err(bad(ID, format!("no color group `{g}`")));
-    }
-    let names: Vec<String> = names_param(ID, p, "swatches")?.into_iter().filter(|n| d.swatch(n).is_some_and(|w| !w.locked)).collect();
-    if !names.is_empty() {
-        rearrange(s, ID, |list| list.move_to(&names, group, None))?;
-    }
-    ok()
 }
 
 fn add_unnamed(s: &mut Session, _: &Value) -> Result<Value> {
