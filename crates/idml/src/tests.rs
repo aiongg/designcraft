@@ -12,6 +12,7 @@ mod check;
 mod clipping;
 mod decorations;
 mod facing_ltr;
+mod fields;
 mod frame_grid;
 mod hostile;
 mod index_sort;
