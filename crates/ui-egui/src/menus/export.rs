@@ -93,19 +93,19 @@ pub(super) fn export_png(app: &mut DesignApp, p: &Value) -> Result<Value, String
 }
 
 /// `app.exportImages` with a `path`: the images of `p` (`format`: png, jpeg or tiff; the other options are the format's
-/// command's) written at once. On the web, where the dialog's export comes here too, it asks for the name without one.
+/// command's), written at once or, where files are downloads (the web), downloaded.
 pub(crate) fn export_images(app: &mut DesignApp, p: &Value) -> Result<Value, String> {
-    #[cfg(target_arch = "wasm32")]
-    if p.get("path").and_then(Value::as_str).is_none() {
-        let extension = match p.get("format").and_then(Value::as_str) {
-            Some("png") => "png",
-            Some("tiff") => "tif",
-            _ => "jpg",
-        };
-        let name = format!("{}.{extension}", app.session.active().ok_or("no document")?.doc.title);
-        return ask_then_export(app, &name, p.clone(), write_image_files);
+    let path = p.get("path").and_then(Value::as_str).ok_or("no file name")?.to_string();
+    let mut params = p.clone();
+    if let Some(o) = params.as_object_mut() {
+        o.remove("format");
     }
-    write_image_files(app, p)
+    let cmd = image_command(p.get("format").and_then(Value::as_str).unwrap_or_default());
+    let r = if app.services.download.is_some() { app.download_images(cmd, &params)? } else { app.run(cmd, params)? };
+    let said = image_export_summary(app, &r);
+    app.status(said);
+    show_export_warnings(app, &path, &r);
+    Ok(r)
 }
 
 /// The engine command that exports images of `format`.
@@ -117,34 +117,28 @@ pub(crate) fn image_command(format: &str) -> &'static str {
     }
 }
 
+/// Whether `command` exports images, one a file.
+pub(crate) fn is_image_command(command: &str) -> bool {
+    ["png", "jpeg", "tiff"].iter().any(|format| image_command(format) == command)
+}
+
+/// What an engine refusal says, without the command's name.
+pub(crate) fn refusal(e: designcraft_engine::EngineError) -> String {
+    match e {
+        designcraft_engine::EngineError::BadParams { msg, .. } => msg,
+        e => e.to_string(),
+    }
+}
+
 /// The files an Export Images with `p`'s options writes, in order, or why the engine would refuse
 /// them: what the dialog checks before it asks for a file name.
 pub(crate) fn image_files(app: &DesignApp, p: &Value) -> Result<Vec<String>, String> {
-    use designcraft_engine::EngineError;
     let command = image_command(p.get("format").and_then(Value::as_str).unwrap_or_default());
     let mut params = if p.is_object() { p.clone() } else { json!({}) };
     if let Some(o) = params.as_object_mut() {
         o.remove("format");
     }
-    designcraft_engine::cmd::image_files(&app.session, command, &params).map_err(|e| match e {
-        EngineError::BadParams { msg, .. } => msg,
-        e => e.to_string(),
-    })
-}
-
-/// Writes the images of `p` at its `path`.
-fn write_image_files(app: &mut DesignApp, p: &Value) -> Result<Value, String> {
-    let path = p.get("path").and_then(Value::as_str).ok_or("no file name")?.to_string();
-    let mut params = p.clone();
-    if let Some(o) = params.as_object_mut() {
-        o.remove("format");
-    }
-    let cmd = image_command(p.get("format").and_then(Value::as_str).unwrap_or_default());
-    let r = write_images(app, cmd, params)?;
-    let said = image_export_summary(app, &r);
-    app.status(said);
-    show_export_warnings(app, &path, &r);
-    Ok(r)
+    designcraft_engine::cmd::image_files(&app.session, command, &params).map_err(refusal)
 }
 
 /// What the status line says of an image export's `result`: the files written, and the pages left out.
@@ -158,37 +152,6 @@ pub(crate) fn image_export_summary(app: &DesignApp, result: &Value) -> String {
             format!("{said}. {left_out}")
         }
     }
-}
-
-/// The images `cmd` makes with `params`, written at their `path` (named beside it when there are
-/// several). The engine writes them where there is a file system; on the web they come back as
-/// bytes and go through the download writer.
-#[cfg(not(target_arch = "wasm32"))]
-fn write_images(app: &mut DesignApp, cmd: &'static str, params: Value) -> Result<Value, String> {
-    app.run(cmd, params)
-}
-#[cfg(target_arch = "wasm32")]
-fn write_images(app: &mut DesignApp, cmd: &'static str, mut params: Value) -> Result<Value, String> {
-    let names = designcraft_engine::cmd::image_files(&app.session, cmd, &params).map_err(|e| e.to_string())?;
-    if let Some(o) = params.as_object_mut() {
-        o.remove("path");
-    }
-    let mut r = app.run(cmd, params)?;
-    let mut files = r["images"].take();
-    for (image, name) in files.as_array_mut().into_iter().flatten().zip(names) {
-        let bytes = designcraft_engine::cmd::base64_decode(image["base64"].as_str().unwrap_or_default());
-        let w = app.services.write.as_mut().ok_or("no writer")?;
-        w(&name, &bytes)?;
-        if let Some(o) = image.as_object_mut() {
-            o.remove("base64");
-            o.insert("path".into(), name.into());
-        }
-    }
-    r["files"] = files;
-    if let Some(o) = r.as_object_mut() {
-        o.remove("images");
-    }
-    Ok(r)
 }
 
 /// Export IDML: the options, then the file; with a `path`, straight to it with the engine's params in `p`.

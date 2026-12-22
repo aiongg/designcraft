@@ -164,6 +164,13 @@ impl DesignApp {
 
     /// An export where files are downloads (the web): the command returns the bytes.
     fn download_export(&mut self, request: &ExportRequest, path: &str) -> ExportEnd {
+        if crate::menus::is_image_command(request.command) {
+            let params = with_path(&request.params, "path", path.to_owned());
+            return match self.download_images(request.command, &params) {
+                Ok(result) => ExportEnd::Written(result),
+                Err(e) => ExportEnd::Failed(e),
+            };
+        }
         let mut result = match self.run(request.command, request.params.clone()) {
             Ok(result) if result["needsDecision"] == true => return ExportEnd::NeedsDecision(result),
             Ok(result) => result,
@@ -193,6 +200,46 @@ impl DesignApp {
         }
         result["path"] = json!(path);
         ExportEnd::Written(result)
+    }
+
+    /// Downloads the images `command` makes with `params` (their `path` included), each made and
+    /// handed over before the next: all at once they can be more than memory holds. An export the
+    /// engine refuses downloads nothing; one that fails on the way says how many files it gave.
+    pub(crate) fn download_images(&mut self, command: &'static str, params: &Value) -> Result<Value, String> {
+        let split = designcraft_engine::cmd::image_export_parts(&self.session, command, params).map_err(crate::menus::refusal)?;
+        let mut result = split.summary;
+        let mut warnings: Vec<Value> = result["warnings"].as_array().cloned().unwrap_or_default();
+        let (mut files, mut pages) = (Vec::new(), 0);
+        for (name, part) in split.parts {
+            let made = self.run(command, part).and_then(|mut one| {
+                let mut image = one["images"][0].take();
+                let bytes = designcraft_engine::cmd::base64_decode(image["base64"].as_str().unwrap_or_default());
+                self.services.download.as_mut().ok_or("no download service")?(&name, &bytes)?;
+                if let Some(o) = image.as_object_mut() {
+                    o.remove("base64");
+                    o.insert("path".into(), name.into());
+                }
+                Ok((image, one))
+            });
+            match made {
+                Ok((image, one)) => {
+                    files.push(image);
+                    pages += one["pages"].as_u64().unwrap_or(0);
+                    for warning in one["warnings"].as_array().into_iter().flatten() {
+                        if !warnings.contains(warning) {
+                            warnings.push(warning.clone());
+                        }
+                    }
+                }
+                Err(e) if files.is_empty() => return Err(e),
+                Err(e) => return Err(format!("{e}; the {} file(s) before it were downloaded", files.len())),
+            }
+        }
+        result["path"] = params["path"].clone();
+        result["files"] = json!(files);
+        result["pages"] = json!(pages);
+        result["warnings"] = json!(warnings);
+        Ok(result)
     }
 
     /// Reports how an export ended, then runs its `done`. `job`: the background job it was.
