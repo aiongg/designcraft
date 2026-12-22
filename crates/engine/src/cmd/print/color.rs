@@ -4,7 +4,10 @@
 //! Every conversion happens in the PDF the job sends, so a mode works on any printer. Reading the
 //! keys loads no profile and changes nothing in the document.
 
+use std::sync::Arc;
+
 use designcraft_color::cms::{self, ProfileKind};
+use designcraft_doc::Document;
 use designcraft_pdf::{ColorConversion, DOCUMENT_CMYK, Standard};
 use serde_json::{Map, Value, json};
 
@@ -33,10 +36,12 @@ pub(crate) enum ColorMode {
     Rgb,
     /// Every colour as CMYK in the printer profile.
     Cmyk,
+    /// A page for each ink's plate, or a proof of the plates.
+    Separations,
 }
 
 impl ColorMode {
-    const ALL: [Self; 4] = [Self::Unchanged, Self::Gray, Self::Rgb, Self::Cmyk];
+    const ALL: [Self; 5] = [Self::Unchanged, Self::Gray, Self::Rgb, Self::Cmyk, Self::Separations];
 
     pub(crate) fn id(self) -> &'static str {
         match self {
@@ -44,6 +49,7 @@ impl ColorMode {
             Self::Gray => "gray",
             Self::Rgb => "rgb",
             Self::Cmyk => "cmyk",
+            Self::Separations => "separations",
         }
     }
 
@@ -53,9 +59,7 @@ impl ColorMode {
         let grayscale = bool_opt(id, p, "grayscale", false)?;
         let mode = match p.get("colorMode") {
             None | Some(Value::Null) => return Ok(if grayscale { Self::Gray } else { Self::Unchanged }),
-            Some(Value::String(s)) if s == "separations" || s == "inRipSeparations" => {
-                return Err(bad(id, format!("`colorMode` `{s}` isn't available in this build")));
-            }
+            Some(Value::String(s)) if s == "inRipSeparations" => return Err(bad(id, "In-RIP separations aren't available in this build")),
             Some(v) => v
                 .as_str()
                 .and_then(|s| Self::ALL.into_iter().find(|m| m.id() == s))
@@ -72,11 +76,12 @@ impl ColorMode {
     }
 
     /// Asks the driver for this mode: nothing for unchanged colours, which keeps the queue's own
-    /// choice.
-    pub(crate) fn request(self, job: &mut craft_print::Job) {
+    /// choice. Plates are grey pages, a `proof` of them is in colour.
+    pub(crate) fn request(self, job: &mut craft_print::Job, proof: bool) {
         match self {
             Self::Unchanged => {}
-            Self::Gray => job.set_output_color(Some(craft_print::OutputColor::Monochrome)),
+            Self::Separations if proof => job.set_output_color(Some(craft_print::OutputColor::Color)),
+            Self::Gray | Self::Separations => job.set_output_color(Some(craft_print::OutputColor::Monochrome)),
             Self::Rgb | Self::Cmyk => job.set_output_color(Some(craft_print::OutputColor::Color)),
         }
     }
@@ -111,6 +116,10 @@ pub(crate) struct ColorPlan {
     profile: Option<String>,
     /// The mode's own colours keep their numbers.
     preserve: bool,
+    /// The job's All Spots to Process; `None` takes the document's.
+    all_spots: Option<bool>,
+    /// The pages are made from plates, so the PDF keeps its inks and overprint until then.
+    from_plates: bool,
 }
 
 impl ColorPlan {
@@ -170,26 +179,58 @@ impl ColorPlan {
         let preserve = match mode {
             ColorMode::Rgb => preserve_rgb,
             ColorMode::Cmyk => preserve_cmyk,
-            ColorMode::Unchanged | ColorMode::Gray => false,
+            ColorMode::Unchanged | ColorMode::Gray | ColorMode::Separations => false,
         };
-        Ok(Self { mode, handling, text_as_black, profile: profile.map(str::to_string), preserve })
+        let all_spots = match p.get("allSpotsToProcess") {
+            None | Some(Value::Null) => None,
+            Some(_) => Some(bool_opt(id, p, "allSpotsToProcess", false)?),
+        };
+        let from_plates = mode == ColorMode::Separations || bool_opt(id, p, "simulateOverprint", false)?;
+        Ok(Self { mode, handling, text_as_black, profile: profile.map(str::to_string), preserve, all_spots, from_plates })
     }
 
-    /// The Output conversion the mode stands for, with its destination; `None` when the job's own
-    /// `output` applies.
-    fn output(&self) -> Option<(ColorConversion, &str)> {
+    /// The colours the mode's pages come out in, with their destination; `None` when nothing
+    /// converts them, or into grey.
+    fn converted(&self) -> Option<(ColorConversion, &str)> {
         let conversion = if self.preserve { ColorConversion::PreserveNumbers } else { ColorConversion::Destination };
         match self.mode {
-            ColorMode::Unchanged | ColorMode::Gray => None,
+            ColorMode::Unchanged | ColorMode::Gray | ColorMode::Separations => None,
             ColorMode::Rgb => Some((conversion, cms::SRGB)),
             ColorMode::Cmyk => Some((conversion, self.profile.as_deref().unwrap_or(DOCUMENT_CMYK))),
         }
     }
 
+    /// The Output conversion of the job's PDF; `None` when the job's own `output` applies.
+    fn output(&self) -> Option<(ColorConversion, &str)> {
+        self.converted().filter(|_| !self.from_plates)
+    }
+
+    /// The CMYK profile a picture of the plates is written in, and whether the press's numbers stay
+    /// as they are: when asked for, and when both are the same profile.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn plates_into(&self, doc: &Document) -> Option<(&str, bool)> {
+        let (conversion, name) = self.converted().filter(|_| self.mode == ColorMode::Cmyk)?;
+        let own = cms::for_document(&doc.color_profiles).settings().cmyk.clone();
+        let same = name == DOCUMENT_CMYK || cms::same_profile(ProfileKind::Cmyk, name, &own) == Some(true);
+        Some((name, same || conversion == ColorConversion::PreserveNumbers))
+    }
+
+    /// Whether every spot ink of `doc` prints as process colour in this job's plates.
+    pub(super) fn all_spots(&self, doc: &Document) -> bool {
+        self.all_spots.unwrap_or(doc.inks.all_to_process)
+    }
+
     /// `p` with the mode's conversion in `output`, whose other members stay for the PDF options to
-    /// check. An `output` that isn't an object is left for them to refuse.
+    /// check. An `output` that isn't an object is left for them to refuse. Separations flatten
+    /// transparency at high resolution unless `p` says how.
     pub(crate) fn apply(&self, p: &Value) -> Value {
         let mut p = p.clone();
+        if self.mode == ColorMode::Separations
+            && let Some(params) = p.as_object_mut()
+            && params.get("flatten").is_none_or(Value::is_null)
+        {
+            params.insert("flatten".into(), json!("high"));
+        }
         let Some((conversion, destination)) = self.output() else { return p };
         let Some(params) = p.as_object_mut() else { return p };
         let output = params.entry("output").or_insert(Value::Null);
@@ -202,6 +243,15 @@ impl ColorPlan {
         }
         p
     }
+}
+
+/// `doc` with All Spots to Process `on`.
+pub(super) fn with_all_spots(doc: &Arc<Document>, on: bool) -> Arc<Document> {
+    let mut doc = doc.clone();
+    if doc.inks.all_to_process != on {
+        Arc::make_mut(&mut doc).inks.all_to_process = on;
+    }
+    doc
 }
 
 /// Refuses printer profile `name` where `mode` can't print into it.
@@ -241,7 +291,8 @@ pub(super) fn profiles() -> Value {
 /// - `colorMode` and `grayscale` are two forms of one choice, so either one given replaces both
 ///   (`grayscale: false` only takes grey away);
 /// - a printer profile belongs to the mode it was stored with;
-/// - with `handling: "printer"` given, the stored profile and preserve choices don't apply.
+/// - with `handling: "printer"` given, the stored profile and preserve choices don't apply;
+/// - Flip, Negative and Simulate Overprint belong to the modes that take them.
 ///
 /// Keys of `given` that disagree with each other stay as they are, for the command to refuse.
 pub(crate) fn settle_stored(base: &mut Map<String, Value>, given: &Map<String, Value>) {
@@ -275,6 +326,9 @@ pub(crate) fn settle_stored(base: &mut Map<String, Value>, given: &Map<String, V
             management.remove("preserveRgb");
             management.remove("preserveCmyk");
         }
+    }
+    if let Some(mode) = choice(&after) {
+        super::separation::settle_stored(base, given, mode);
     }
 }
 

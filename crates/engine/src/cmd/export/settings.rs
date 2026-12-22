@@ -61,6 +61,13 @@ pub const PRINT_KEYS: &[&str] = &[
     "asBitmap",
     "bitmapResolution",
     "pagesPerJob",
+    "inks",
+    "allSpotsToProcess",
+    "flip",
+    "negative",
+    "plateResolution",
+    "separationsOutput",
+    "simulateOverprint",
 ];
 
 /// Keys chosen for one job or one machine, never stored. `media` is `file.print`'s paper key;
@@ -145,6 +152,7 @@ pub fn from_params(s: &Session, kind: OutputKind, id: &str, v: &Value, unknown: 
         crate::cmd::print::PageOrder::parse(id, &obj, spreads)?;
         crate::cmd::print::bitmap::resolution(id, &obj)?;
         crate::cmd::print::groups::pages_per_job(id, &obj)?;
+        crate::cmd::print::separation::Separation::parse(id, &obj)?;
         crate::cmd::print::build_job(id, &obj, String::new(), None)?;
     }
     Ok(OutputParams(m))

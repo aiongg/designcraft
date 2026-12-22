@@ -4,12 +4,15 @@
 //! A section's lines come from one `lines_<section>` function, listed in [`GROUPS`]; a setting added
 //! to `file.print` adds its line to the function of its section.
 
+use std::sync::Arc;
+
 use designcraft_doc::{Document, OutputKind};
 use designcraft_geom::format_measure;
 use designcraft_pdf::PdfOptions;
 use serde_json::{Value, json};
 
-use super::color::ColorMode;
+use super::color::{ColorMode, ColorPlan};
+use super::separation::{Pages, Separation};
 use super::{PageOrder, build_job, run};
 use crate::cmd::{export, str_param};
 use crate::{Result, Session};
@@ -34,7 +37,7 @@ impl Line {
 
 /// The job the lines describe, read as `file.print` reads it.
 pub(super) struct SummaryCx<'a> {
-    pub(super) doc: &'a Document,
+    pub(super) doc: &'a Arc<Document>,
     /// The parameters as given, before stored settings and page names are resolved.
     pub(super) given: &'a Value,
     /// The parameters the job runs with.
@@ -164,6 +167,7 @@ fn bleed_value(cx: &SummaryCx<'_>) -> String {
 }
 
 fn lines_output(cx: &SummaryCx<'_>) -> Result<Vec<Line>> {
+    let separation = Separation::parse("file.print", cx.params)?;
     let standard = match str_param(cx.params, "standard") {
         Some("x1a") => "PDF/X-1a:2003",
         Some("x4") => "PDF/X-4",
@@ -178,6 +182,7 @@ fn lines_output(cx: &SummaryCx<'_>) -> Result<Vec<Line>> {
             other => other.to_owned(),
         },
         Some(Value::Number(ppi)) => format!("{ppi} ppi"),
+        None | Some(Value::Null) if separation.mode == ColorMode::Separations => "High Resolution".to_owned(),
         _ => "None".to_owned(),
     };
     let mut lines = vec![
@@ -185,10 +190,38 @@ fn lines_output(cx: &SummaryCx<'_>) -> Result<Vec<Line>> {
         Line::new("flatten", "Transparency flattener", flatten),
         Line::on_off("compressImages", "Compress images", cx.opts.compress_images),
     ];
+    lines.extend(lines_separation(cx, &separation)?);
     // Settings stored with the document that have no control in the dialog still print.
     let others: Vec<&str> = ["compression", "output", "tagged"].into_iter().filter(|key| cx.params.get(key).is_some_and(|v| !v.is_null())).collect();
     if !others.is_empty() {
         lines.push(Line::new("otherSettings", "Other PDF settings", others.join(", ")));
+    }
+    Ok(lines)
+}
+
+/// Separations, Simulate Overprint, and Flip and Negative, where the job uses them.
+fn lines_separation(cx: &SummaryCx<'_>, separation: &Separation) -> Result<Vec<Line>> {
+    let mut lines = Vec::new();
+    let dpi = separation.dpi;
+    match separation.pages {
+        Pages::Composite => {}
+        Pages::Overprint => lines.push(Line::new("simulateOverprint", "Simulate Overprint", format!("{dpi} dpi"))),
+        Pages::Plates | Pages::Proof => {
+            let doc = super::color::with_all_spots(cx.doc, ColorPlan::parse("file.print", cx.params)?.all_spots(cx.doc));
+            let inks = separation.inks("file.print", &doc)?;
+            let plates = inks.iter().filter(|ink| ink.print && ink.own_plate).count();
+            let plates = if plates == 1 { "1 plate".to_owned() } else { format!("{plates} plates") };
+            let proof = if separation.pages == Pages::Proof { ", proof" } else { "" };
+            lines.push(Line::new("separations", "Separations", format!("{plates}, {dpi} dpi{proof}")));
+            if separation.pages == Pages::Plates {
+                lines.push(Line::new("screening", "Screening", separation.screening(&inks)));
+            }
+        }
+    }
+    if separation.pages == Pages::Plates || separation.mode == ColorMode::Gray {
+        lines.push(Line::new("flip", "Flip", separation.film.flip_label()));
+        lines.push(Line::on_off("negative", "Negative", separation.film.negative));
+        lines.push(Line::new("film", "Film", separation.film.reading()));
     }
     Ok(lines)
 }
