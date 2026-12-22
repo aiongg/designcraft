@@ -44,6 +44,8 @@ pub struct PathWarp {
     flip: bool,
     /// Single closed subpath whose arc lengths wrap across the seam (`total ≡ 0`).
     closed: bool,
+    /// Single closed subpath, whether or not arc lengths wrap: its last point is its first.
+    ring: bool,
 }
 
 impl PathWarp {
@@ -52,7 +54,7 @@ impl PathWarp {
         let total = segs.iter().map(|s| s.1).sum();
         let closed = bp.elements().iter().filter(|e| matches!(e, PathEl::MoveTo(_))).count() == 1
             && bp.elements().iter().any(|e| matches!(e, PathEl::ClosePath));
-        PathWarp { segs, total, flip, closed }
+        PathWarp { segs, total, flip, closed, ring: closed }
     }
 
     /// With `on` false a closed path is measured like an open one, from its first anchor to its
@@ -125,10 +127,10 @@ impl PathWarp {
     }
 
     /// The way along the path from `from` to `to`, back being negative; on a closed path the shorter
-    /// way round.
+    /// way round, also where type stops at the first anchor.
     pub fn way(&self, from: f64, to: f64) -> f64 {
         let step = to - from;
-        if self.is_closed() { step - (step / self.total).round() * self.total } else { step }
+        if self.ring && self.total.is_finite() && self.total > 0.0 { step - (step / self.total).round() * self.total } else { step }
     }
 
     /// Whether type between the brackets `start` and `end` fills an open path, so that it can't slide.
