@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{
     PresetKind, Source, bad_name, builtin, checked_name, decode, doc_entries, document_name, find, folder, folder_error, free_name_from, kind,
-    load_live, not_found, not_in_document, noun, partly_done, same_settings, stored_name, user_exists, user_name,
+    load_live, not_found, not_in_document, partly_done, same_settings, stored_name, user_exists, user_name,
 };
 use crate::cmd::bad;
 use crate::{Result, Session};
@@ -68,6 +68,10 @@ pub struct EntryError {
 
 fn cant_travel<T: PresetKind>() -> String {
     format!("{} can't be kept in a document", T::LABEL)
+}
+
+fn one_in_document<T: PresetKind>() -> String {
+    format!("a document keeps one of the {}: remove the one it has first", T::LABEL)
 }
 
 // ---------- export ----------
@@ -238,7 +242,7 @@ fn import_into_user<T: PresetKind>(
     let added = report.added.len() + report.renamed.len();
     // Counted in the place now: another window may have saved presets since this session's cache was read.
     if added > 0 && folder.list().len() + added > T::MAX_USER {
-        return Err(bad(cmd, format!("at most {} saved {} presets: the import would add {added}", T::MAX_USER, noun::<T>())));
+        return Err(bad(cmd, format!("at most {} saved {}: the import would add {added}", T::MAX_USER, T::LABEL.to_lowercase())));
     }
     let mut written = Vec::with_capacity(writes.len());
     let mut failed = None;
@@ -298,6 +302,10 @@ fn import_into_document<T: PresetKind>(
         let settings = serde_json::to_value(&value).map_err(|e| bad(cmd, e.to_string()))?;
         put.push(PresetEntry { name, settings });
     }
+    let new = put.iter().filter(|e| !by_name.contains_key(&e.name.to_lowercase())).count();
+    if T::ONE_IN_DOCUMENT && new > 0 && list.len() + new > 1 {
+        return Err(bad(cmd, one_in_document::<T>()));
+    }
     s.edit(|d, _| {
         for e in put {
             d.presets.put(T::ID, e);
@@ -329,6 +337,12 @@ pub(super) fn save_in_document<T: PresetKind>(s: &mut Session, cmd: &str, name: 
     value.set_name(&name);
     let settings = serde_json::to_value(&value).map_err(|e| bad(cmd, e.to_string()))?;
     s.doc()?;
+    if T::ONE_IN_DOCUMENT
+        && doc_entries(s, T::ID).iter().any(|e| !same_name(&e.name, &name))
+        && !doc_entries(s, T::ID).iter().any(|e| same_name(&e.name, &name))
+    {
+        return Err(bad(cmd, one_in_document::<T>()));
+    }
     if let Some((e, held)) = replaceable::<T>(s, cmd, &name)? {
         if !replace {
             return Err(bad(cmd, format!("the document has a preset named `{}`", e.name)));
@@ -363,6 +377,9 @@ pub(super) fn embed<T: PresetKind>(s: &mut Session, cmd: &str, name: &str, sourc
     let settings = serde_json::to_value(&value).map_err(|e| bad(cmd, e.to_string()))?;
     let entry = PresetEntry { name: stored.clone(), settings };
     s.doc()?;
+    if T::ONE_IN_DOCUMENT && !doc_entries(s, T::ID).is_empty() && !doc_entries(s, T::ID).iter().any(|e| same_name(&e.name, &stored)) {
+        return Err(bad(cmd, one_in_document::<T>()));
+    }
     // Embedding what the document already holds would add an undo step that changes nothing.
     if doc_entries(s, T::ID).contains(&entry) {
         return Ok(stored);

@@ -45,6 +45,8 @@ pub(crate) struct Form {
     /// The dialog keeps its content size in a window of its own: a short message or a yes/no prompt, which has nothing
     /// that more room would show.
     pub(crate) fixed_size: bool,
+    /// Escape keeps what was typed in the focused field: a dialog that asks before it drops changes must see them all.
+    pub(crate) escape_keeps_typing: bool,
 }
 
 impl Form {
@@ -59,6 +61,7 @@ impl Form {
             actions: &[],
             initial_focus: None,
             fixed_size: false,
+            escape_keeps_typing: false,
         }
     }
 
@@ -89,6 +92,11 @@ impl Form {
 
     pub(crate) const fn fixed_size(mut self) -> Self {
         self.fixed_size = true;
+        self
+    }
+
+    pub(crate) const fn escape_keeps_typing(mut self) -> Self {
+        self.escape_keeps_typing = true;
         self
     }
 }
@@ -253,6 +261,7 @@ pub(crate) fn form(id: &str) -> Option<Form> {
         "bookOutsideFolder" => Some(simple_forms::BOOK_OUTSIDE_FOLDER),
         "idmlLoss" => Some(simple_forms::IDML_LOSS),
         "updateLink" => Some(simple_forms::UPDATE_LINK),
+        crate::panels::preflight::REPLACE_DIALOG | crate::panels::preflight::REMOVE_DIALOG => Some(simple_forms::PREFLIGHT_EMBEDDED),
         super::link_forms::WARNING => Some(super::link_forms::LINK_WARNING),
         super::link_forms::OUTPUT => Some(super::link_forms::LINK_CHECK_OUTPUT),
         super::relink_forms::EXTENSION => Some(super::relink_forms::RELINK_EXTENSION),
@@ -338,6 +347,11 @@ pub(crate) fn form(id: &str) -> Option<Form> {
         crate::export_batch_dialog::ID => Some(crate::export_batch_dialog::FORM),
         "newDocument" => Some(crate::new_document::FORM),
         crate::package_dialog::INSTRUCTIONS => Some(crate::package_dialog::INSTRUCTIONS_FORM),
+        crate::preflight_profile_dialog::ID => Some(crate::preflight_profile_dialog::FORM),
+        crate::preflight_options_dialog::ID => Some(crate::preflight_options_dialog::FORM),
+        crate::book_preflight::ID => Some(crate::book_preflight::FORM),
+        crate::preflight_output::ALERT => Some(crate::preflight_output::ALERT_FORM),
+        crate::preflight_output::ROW_LIMIT => Some(crate::preflight_output::ROW_LIMIT_FORM),
         _ => None,
     }
 }
@@ -395,6 +409,7 @@ pub(crate) fn show(app: &mut DesignApp, ctx: &egui::Context, form: Form, enabled
             .closable(false)
             .outer_gesture(false)
             .close_on_enter(enabled)
+            .escape_keeps_typing(form.escape_keeps_typing)
             .button_place(form.button_place)
             .buttons(buttons);
         let dialog = in_own_window(dialog, own, !form.fixed_size);

@@ -224,7 +224,9 @@ fn warned_pages(d: &designcraft_doc::Document, p: &Value) -> Result<Option<Vec<u
 
 pub(super) fn export_pdf(s: &mut Session, p: &Value) -> Result<Value> {
     let p = &super::settings::effective_params(s, "file.exportPdf", designcraft_doc::OutputKind::PdfExport, p)?;
+    let preflight = crate::cmd::preflight::gate(s, "file.exportPdf", p)?;
     let mut r = pdf_export(s, p)?;
+    r.warnings.extend(preflight);
     r.warnings.extend(content_warnings(&s.doc()?.doc, &s.cache, p)?);
     r.warnings.extend(crate::cmd::buttons::export_warnings(&s.doc()?.doc, designcraft_doc::ExportTarget::Pdf));
     match str_param(p, "path") {

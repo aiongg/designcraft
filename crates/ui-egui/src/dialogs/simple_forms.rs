@@ -40,6 +40,8 @@ pub(crate) const BOOK_OUTSIDE_FOLDER: Form = Form::new(book_outside_folder).widt
 pub(crate) const IDML_LOSS: Form = Form::new(idml_loss).width(380.0).extra(&[("Save as DesignCraft…", "asDesigncraft")]).fixed_size();
 /// Update Link: the warning for a link edited in the layout.
 pub(crate) const UPDATE_LINK: Form = Form::new(update_link).width(380.0).fixed_size();
+/// The Preflight panel's questions before the document's own profile is replaced or removed.
+pub(crate) const PREFLIGHT_EMBEDDED: Form = Form::new(preflight_embedded).width(380.0).fixed_size();
 /// New Workspace: a name and what the workspace captures.
 pub(crate) const NEW_WORKSPACE: Form = Form::new(new_workspace).width(380.0);
 /// Rectangle: the size of the frame a frame tool click makes.
@@ -267,6 +269,14 @@ fn update_link(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bool>
     let text =
         tr(app, "“{}” has been edited in this layout. Updating replaces those edits with the text from the file.").replace("{}", &d.s("files"));
     Text::new(text).show(ui);
+    None
+}
+
+fn preflight_embedded(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bool> {
+    use crate::panels::preflight::{REPLACE_DIALOG, remove_question, replace_question};
+    let lang = &app.ui.language;
+    let question = if d.id == REPLACE_DIALOG { replace_question(lang, &d.s("held"), &d.s("name")) } else { remove_question(lang, &d.s("name")) };
+    Text::new(question).show(ui);
     None
 }
 

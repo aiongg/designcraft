@@ -36,6 +36,10 @@ pub struct Book {
     /// Selected document indices: sorted, without duplicates, each below `documents.len()`. Session only.
     #[serde(skip)]
     pub selection: Vec<usize>,
+    /// What the latest Preflight Book found. Session only.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[serde(skip)]
+    pub(crate) preflight: Option<std::sync::Arc<preflight::BookPreflight>>,
 }
 
 /// What Synchronize copies from the style source.
@@ -565,6 +569,9 @@ use trap_presets::conflicts as trap_conflicts;
 
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use toc::PendingToc;
+
+#[cfg(not(target_arch = "wasm32"))]
+pub mod preflight;
 
 #[cfg(not(target_arch = "wasm32"))]
 /// Generate (`params`) or update the active document's Entire Book table of contents through
@@ -1304,18 +1311,27 @@ impl MemberStatus {
     }
 }
 
+/// What the file system says about the member file at `path` (resolved), or why there is none to load.
+#[cfg(not(target_arch = "wasm32"))]
+fn regular_file(path: &str) -> std::result::Result<std::fs::Metadata, MemberStatus> {
+    if let Err(e) = crate::file_access::check_read(path) {
+        return Err(MemberStatus::Refused(format!("{path}: {e}")));
+    }
+    match crate::io::metadata(path) {
+        Ok(meta) if crate::io::is_file(path) => Ok(meta),
+        Ok(_) => Err(MemberStatus::Missing(format!("{path} is not a file"))),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Err(MemberStatus::Missing(format!("{path}: {e}"))),
+        Err(e) => Err(MemberStatus::Unreadable(format!("{path}: {e}"))),
+    }
+}
+
 /// The member file at `path` (resolved), from `cache` while its length and modified time are unchanged, and its
 /// canonical path when it has one.
 #[cfg(not(target_arch = "wasm32"))]
 fn probe(cache: &mut HashMap<std::path::PathBuf, MemberInfo>, path: &str) -> (MemberStatus, Option<std::path::PathBuf>) {
-    if let Err(e) = crate::file_access::check_read(path) {
-        return (MemberStatus::Refused(format!("{path}: {e}")), None);
-    }
-    let meta = match crate::io::metadata(path) {
-        Ok(meta) if crate::io::is_file(path) => meta,
-        Ok(_) => return (MemberStatus::Missing(format!("{path} is not a file")), None),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return (MemberStatus::Missing(format!("{path}: {e}")), None),
-        Err(e) => return (MemberStatus::Unreadable(format!("{path}: {e}")), None),
+    let meta = match regular_file(path) {
+        Ok(meta) => meta,
+        Err(status) => return (status, None),
     };
     let key = match crate::io::canonicalize(path) {
         Ok(key) => key,
@@ -1416,12 +1432,13 @@ fn list(s: &mut Session) -> Result<Value> {
     // The chapter number of the document before, as Update Numbering would give it.
     let mut chapter = Some(0u32);
     let mut docs = Vec::with_capacity(probed.len());
+    let preflight = preflight::Standings::new(s);
     for (i, (stored, (file, status, key))) in b.documents.iter().zip(&probed).enumerate() {
         let (is_open, modified) = key.as_ref().map_or((false, false), |key| {
             let open = open.get_or_insert_with(|| s.docs.iter().filter_map(|d| Some((identity(d.path.as_deref()?).ok()?, d.is_dirty()))).collect());
             open.iter().find(|(id, _)| id == key).map_or((false, false), |(_, dirty)| (true, *dirty))
         });
-        let row = match status.info() {
+        let mut row = match status.info() {
             Some(m) => {
                 chapter = chapter.map(|c| chapter_after(c, m.chapter_source, m.chapter_number));
                 let current = expected.and_then(|e| u32::try_from(e).ok()).is_some_and(|e| e == m.first_number) && chapter == Some(m.chapter_number);
@@ -1445,6 +1462,7 @@ fn list(s: &mut Session) -> Result<Value> {
                 })
             }
         };
+        row["preflight"] = preflight.as_ref().map_or(Value::Null, |p| p.row(file));
         docs.push(row);
     }
     let sync_options = serde_json::to_value(&b.sync_options).map_err(|e| EngineError::Other(e.to_string()))?;
@@ -1781,7 +1799,7 @@ pub fn specs() -> Vec<CommandSpec> {
             Ok(options)
         }),
         cmd!(query "book.list", "Book", [], None,
-        "{} → {path, modified (book changes not yet saved with book.save), styleSource, numberingNeedsUpdate, selection, syncOptions, blockedBy: the index of the first document that is not available, or null, documents: [{path (as the book stores it), file (resolved against the book's folder; the stored path when it can't be resolved), status: available|missing|refused|unreadable, error (when not available), pages, firstPage (counted through the available documents), firstName, lastName (the document's own page names), expectedFirstPage (continuous numbering; null from the first unavailable document on), numberingCurrent, open, modified (open with unsaved changes)}]}; a document is read again only when its file's length or modified time changed", has_book, |s, _| list(s)),
+        "{} → {path, modified (book changes not yet saved with book.save), styleSource, numberingNeedsUpdate, selection, syncOptions, blockedBy: the index of the first document that is not available, or null, documents: [{path (as the book stores it), file (resolved against the book's folder; the stored path when it can't be resolved), status: available|missing|refused|unreadable, error (when not available), pages, firstPage (counted through the available documents), firstName, lastName (the document's own page names), expectedFirstPage (continuous numbering; null from the first unavailable document on), numberingCurrent, open, modified (open with unsaved changes), preflight (what the latest book.preflight found, as in book.preflightResult; null when the document was not checked)}]}; a document is read again only when its file's length or modified time changed", has_book, |s, _| list(s)),
         cmd!(noundo "book.paginate", "Update Numbering", [], None, "{allowOutside?: bool} — each document starts numbering where the previous one ended, and takes its chapter number (automatic: one more than the previous document's; same as previous; or its own start), and the Book's numberingNeedsUpdate flag is cleared in the session's book (book.save writes it; the documents are saved at once; chapters outside the book's folder only with allowOutside, see book.outsideFolder) → {pages, chapters, outsideFolder}", has_book, |s, p| {
             #[cfg(not(target_arch = "wasm32"))]
             {
@@ -1836,7 +1854,31 @@ pub fn specs() -> Vec<CommandSpec> {
         "{allowOutside?: bool} — close all Book documents first; stabilize one configured Entire Book TOC and Book numbering in at most four passes, then save (chapters outside the book's folder only with allowOutside, see book.outsideFolder) → {story, entries, tocs: [{story, entries}], passes, fresh, pendingSave, history}", refresh_available, refresh_toc),
         cmd!(query "book.tocFreshness", "Book Table of Contents Freshness", [], None,
         "{check?: bool} → {configured, fresh, reason?}; read-only validation of saved Book TOC sources, numbering and content. configured is false with fresh false and a reason when the Book could not be checked for an Entire Book table (an unreadable chapter, or a size limit). With check false it only looks for an Entire Book table and returns {configured} without fresh when there is one", has_book, |s, p| toc_freshness(s, p)),
-        cmd!(noundo "book.exportPdf", "Export Book to PDF…", [], None, "{path?, pages?: \"1-3,5\" or [n] (counted through the book, in book order), pageNumbering?: absolute (section is refused: a book has no single set of sections), preset?: name (a built-in PDF preset, as file.exportPdf; when pages of several chapters are merged, its tagging is left out and a preset with a standard is refused unless standard is given; useDocumentSettings is refused: a book has no single document's settings), …the options of file.exportPdf (bleed, marks, spreads, flatten, compressImages, title; standard, tagged, media, author, created, view, pageLayout, fullScreen, bookmarksPanel and advanceSeconds only when the pages come from one chapter)} — every document in order as one PDF; refused while numberingNeedsUpdate is set (reordered, or an Entire Book table of contents not yet saved: Update Numbering or save it first) and while the Book has an Entire Book table of contents that is out of date, see book.tocFreshness → {path, bytes, pages, warnings} (no path: {base64, …})", has_book, |s, p| {
+        cmd!(noundo "book.preflight", "Preflight Book", [], None,
+        "{documents?: [index] (default the whole book), profile?: name of a built-in or user preflight profile (default the working profile), useEmbedded?: bool = false (each document with the profile it opens with; `profile` is ignored), layers?: all|visible|visiblePrintable, nonPrinting?: bool, pasteboard?: bool (default: the Preflight Options), report?: {format?: txt|pdf (default: by the extension of its path, else txt), path?} (writes what was found in each document, with the cause and the fix of each kind of issue)} — checks the documents in book order, one that is open as it is now, the others from their files; no document is opened or changed, and one that can't be checked doesn't stop the others → as book.preflightResult, and with `report` also report: {path, bytes}, or {base64, fileName} without a path", has_book, |s, p| {
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                preflight::run(s, p)
+            }
+            #[cfg(target_arch = "wasm32")]
+            {
+                let _ = (s, p);
+                Err(bad("book.preflight", "books need a file system"))
+            }
+        }),
+        cmd!(query "book.preflightResult", "Preflight Book Results", [], None,
+        "{} → what the latest book.preflight of this session found, as it stands now; null before the first: {checked, unknown (documents checked and not), errors, warnings (in the documents checked; a file listed twice counts once), members: [{index, path, file, status: clean (no errors)|errors|unknown, errors, warnings (null when unknown), stale (the document changed since it was checked: its status is unknown), error? (why it is unknown), profile: {name, source, missing?}, profileDiffers, opensWith? (the profile it opens with, when that is another one), usedOpenDocument}], profile? (the one for every document), useEmbedded, layers, nonPrinting, pasteboard, running, stopped (ended before the last document), finished?: UTC time}. The results stay until the book is closed", has_book, |s, _| {
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                preflight::result(s)
+            }
+            #[cfg(target_arch = "wasm32")]
+            {
+                let _ = s;
+                Err(bad("book.preflightResult", "books need a file system"))
+            }
+        }),
+        cmd!(noundo "book.exportPdf", "Export Book to PDF…", [], None, "{preflight?: off (default)|warn|block (check the documents whose pages are exported first, each with the preflight profile it opens with: warn adds a warning that counts the errors and warnings, block writes nothing when there are errors or a document can't be checked), path?, pages?: \"1-3,5\" or [n] (counted through the book, in book order), pageNumbering?: absolute (section is refused: a book has no single set of sections), preset?: name (a built-in PDF preset, as file.exportPdf; when pages of several chapters are merged, its tagging is left out and a preset with a standard is refused unless standard is given; useDocumentSettings is refused: a book has no single document's settings), …the options of file.exportPdf (bleed, marks, spreads, flatten, compressImages, title; standard, tagged, media, author, created, view, pageLayout, fullScreen, bookmarksPanel and advanceSeconds only when the pages come from one chapter)} — every document in order as one PDF; refused while numberingNeedsUpdate is set (reordered, or an Entire Book table of contents not yet saved: Update Numbering or save it first) and while the Book has an Entire Book table of contents that is out of date, see book.tocFreshness → {path, bytes, pages, warnings} (no path: {base64, …})", has_book, |s, p| {
             let b = s.book.as_ref().ok_or_else(no_book)?;
             // Chapters numbered in an old order print wrong page numbers, with or without a table of contents.
             if b.numbering_needs_update {
@@ -1846,7 +1888,12 @@ pub fn specs() -> Vec<CommandSpec> {
                 }
                 return Err(bad("book.exportPdf", "The Book's page numbering is out of date: the chapter order changed, or an Entire Book table of contents moved the chapters and was not saved. Run Update Numbering before exporting."));
             }
-            let (bytes, pages, warnings) = export_pdf(s, p)?;
+            #[cfg(not(target_arch = "wasm32"))]
+            let preflight = preflight::export_gate(s, p)?;
+            #[cfg(target_arch = "wasm32")]
+            let preflight = None::<String>;
+            let (bytes, pages, mut warnings) = export_pdf(s, p)?;
+            warnings.extend(preflight);
             match str_param(p, "path") {
                 Some(path) => {
                     #[cfg(not(target_arch = "wasm32"))]

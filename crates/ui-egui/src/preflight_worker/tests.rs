@@ -43,7 +43,7 @@ fn wait_for_worker(app: &mut crate::DesignApp) {
 fn stalled_worker(app: &mut crate::DesignApp) -> (std::sync::mpsc::Receiver<super::Job>, std::sync::mpsc::Sender<super::Found>) {
     let (tx, jobs) = std::sync::mpsc::sync_channel(1);
     let (done, rx) = std::sync::mpsc::channel();
-    app.preflight.worker.channels = Some((tx, rx));
+    app.preflight.worker.channels = Some(super::Channel { tx, rx, cancel: Arc::new(std::sync::atomic::AtomicBool::new(false)) });
     (jobs, done)
 }
 
@@ -359,4 +359,200 @@ fn waiting_for_a_worker_that_ended_fails() {
     let (mut app, _) = overset_app();
     drop(stalled_worker(&mut app));
     wait_for_worker(&mut app);
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn stopping_the_worker_discards_buffered_jobs() {
+    let (mut app, id) = overset_app();
+    let ctx = crate::test_window::context();
+    assert!(super::issues(&mut app, &ctx).is_some());
+
+    let (jobs, _done) = stalled_worker(&mut app);
+    let cancel = Arc::clone(&app.preflight.worker.channels.as_ref().unwrap().cancel);
+    assert!(!cancel.load(std::sync::atomic::Ordering::Acquire));
+    app.run("transform.move", json!({"ids": [id], "dx": 1.0, "dy": 0.0})).unwrap();
+    assert!(super::issues(&mut app, &ctx).is_some());
+    app.run("transform.move", json!({"ids": [id], "dx": -1.0, "dy": 0.0})).unwrap();
+    assert!(super::issues(&mut app, &ctx).is_some());
+    assert!(app.preflight.worker.waiting.is_some());
+
+    app.run("preflight.setOn", json!({"on": false})).unwrap();
+    assert!(super::issues(&mut app, &ctx).is_none());
+    assert!(cancel.load(std::sync::atomic::Ordering::Acquire));
+    assert!(app.preflight.found.is_empty());
+    assert!(app.preflight.worker.waiting.is_none());
+    assert!(app.preflight.worker.in_flight.is_empty());
+    assert!(app.preflight.worker.channels.is_none());
+
+    let (done_tx, done_rx) = std::sync::mpsc::channel();
+    let live = Arc::new(std::sync::atomic::AtomicUsize::new(1));
+    super::run_worker(jobs, done_tx, cancel, super::Alive { live: Arc::clone(&live), ctx });
+    assert!(matches!(done_rx.try_recv(), Err(std::sync::mpsc::TryRecvError::Disconnected)));
+    assert_eq!(live.load(std::sync::atomic::Ordering::Relaxed), 0);
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn worker_cap_waits_without_polling_and_wakes_when_a_slot_frees() {
+    let (mut app, _) = overset_app();
+    let ctx = crate::test_window::context();
+    for _ in 0..3 {
+        ctx.run_ui(egui::RawInput::default(), |_| {}).textures_delta.clear();
+    }
+    assert!(!ctx.has_requested_repaint());
+
+    let (of, doc) = Checked::new(&app).unwrap();
+    let cache = Arc::clone(&app.session.cache);
+    app.preflight.worker.live.store(super::MAX_WORKERS, std::sync::atomic::Ordering::Release);
+    assert!(app.preflight.worker.ask_with(&ctx, of.clone(), Arc::clone(&doc), &cache, false, true));
+    assert!(app.preflight.worker.channels.is_none());
+    assert!(!ctx.has_requested_repaint(), "cap wait must not poll on a timer");
+
+    // Dropping a worker at the cap wakes the interface after decrementing the counter.
+    drop(super::Alive { live: Arc::clone(&app.preflight.worker.live), ctx: ctx.clone() });
+    assert_eq!(app.preflight.worker.live.load(std::sync::atomic::Ordering::Acquire), super::MAX_WORKERS - 1);
+    assert!(ctx.has_requested_repaint(), "freeing a slot at the cap must wake the interface");
+
+    // Dropping a worker below the cap does not request an extra repaint.
+    for _ in 0..3 {
+        ctx.run_ui(egui::RawInput::default(), |_| {}).textures_delta.clear();
+    }
+    assert!(!ctx.has_requested_repaint());
+    let below_cap = Arc::new(std::sync::atomic::AtomicUsize::new(1));
+    drop(super::Alive { live: below_cap, ctx: ctx.clone() });
+    assert!(!ctx.has_requested_repaint());
+
+    // Once a slot is free, ask spawns a worker and completes the check.
+    assert!(app.preflight.worker.ask_with(&ctx, of, doc, &cache, false, true));
+    assert!(app.preflight.worker.channels.is_some());
+    assert!(app.preflight.worker.wait().is_some());
+    app.preflight.stop();
+}
+
+/// The global default decides for the documents opened or created after it changes; a document's
+/// own switch stays with it.
+#[test]
+fn the_global_default_applies_to_later_documents_only() {
+    let (mut app, _) = overset_app();
+    let ctx = crate::test_window::context();
+    app.run("app.preflightForAll", json!({"on": false})).unwrap();
+    assert!(super::issues(&mut app, &ctx).is_some(), "the open document is still checked");
+    app.run("file.new", json!({})).unwrap();
+    assert!(super::issues(&mut app, &ctx).is_none(), "a new document starts unchecked");
+    app.run("preflight.setOn", json!({"on": true})).unwrap();
+    assert!(super::issues(&mut app, &ctx).is_some(), "its own switch turns it on");
+    let empty = crate::DesignApp::new(designcraft_engine::Session::new(), crate::Services::default());
+    assert!(crate::menus::menu_enabled(&empty, "app.preflightForAll"), "the default can be set with no document open");
+}
+
+/// Issues found under one profile are not shown as another's while the worker checks again.
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn a_profile_change_drops_the_issues_of_the_profile_before() {
+    let (mut app, _) = overset_app();
+    let ctx = crate::test_window::context();
+    assert!(super::issues(&mut app, &ctx).is_some());
+    let (jobs, _done) = stalled_worker(&mut app);
+    app.run("preflight.setProfile", json!({"name": "[Print Ready]"})).unwrap();
+    assert!(super::issues(&mut app, &ctx).is_none(), "nothing found yet under the new profile");
+    assert!(jobs.try_recv().is_ok_and(|job| job.of.same(&current(&app))), "the document is checked again");
+}
+
+#[test]
+fn turning_live_preflight_off_stops_checks_and_clears_cached_issues() {
+    let (mut app, id) = overset_app();
+    let ctx = crate::test_window::context();
+    assert_eq!(super::issues(&mut app, &ctx).unwrap().iter().filter(|i| i.severity == "error").count(), 1);
+    assert_eq!(app.preflight.inline_checks, 1);
+
+    app.run("preflight.setOn", json!({"on": false})).unwrap();
+    assert!(super::issues(&mut app, &ctx).is_none());
+    assert!(app.preflight.found.is_empty());
+    for _ in 0..3 {
+        ctx.run_ui(egui::RawInput::default(), |_| {}).textures_delta.clear();
+    }
+    assert!(!ctx.has_requested_repaint());
+
+    let checks = app.preflight.inline_checks;
+    app.run("transform.move", json!({"ids": [id], "dx": 1.0, "dy": 0.0})).unwrap();
+    assert!(super::issues(&mut app, &ctx).is_none());
+    assert!(crate::panels::preflight_errors(&mut app, &ctx).is_none());
+    assert_eq!(app.preflight.inline_checks, checks);
+    assert!(!ctx.has_requested_repaint());
+
+    // On-demand preflight still runs while live preflight is off.
+    let manual = app.run("preflight.run", json!({})).unwrap();
+    assert!(manual["issues"].as_array().unwrap().iter().any(|i| i["severity"] == "error"));
+
+    assert!(app.run("preflight.setOn", json!({"on": "yes"})).is_err());
+    assert!(!super::live(&app));
+
+    app.run("preflight.setOn", json!({"on": true})).unwrap();
+    assert_eq!(super::issues(&mut app, &ctx).unwrap().iter().filter(|i| i.severity == "error").count(), 1);
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn preflight_toggle_updates_panel_and_status_bar_and_skips_edits() {
+    use egui::accesskit::{Role, Toggled};
+    use egui_kittest::kittest::NodeT as _;
+
+    let (mut app, id) = overset_app();
+    app.ui.dock_tab = "properties".into();
+    let mut h = test_window::open(app, vec2(1200.0, 700.0));
+    h.state_mut().app.run("window.panel", json!({"panel": "preflight"})).unwrap();
+    h.run_steps(6);
+
+    assert_eq!(h.get_by_role_and_label(Role::CheckBox, "On").accesskit_node().toggled(), Some(Toggled::True));
+    assert!(painted(&h, "1 error ▾"));
+    assert!(h.query_all_by(|n| n.role() == Role::TreeItem && n.label().is_some_and(|l| l.contains("Overset"))).next().is_some());
+
+    let before_dirty = h.state().app.session.active().unwrap().is_dirty();
+    let before_undo = h.state().app.session.active().unwrap().history.undo.len();
+    let on_box = h.get_by_role_and_label(Role::CheckBox, "On").rect().center();
+    test_window::click_at(&mut h, on_box);
+
+    assert!(!super::live(&h.state().app));
+    assert_eq!(h.get_by_role_and_label(Role::CheckBox, "On").accesskit_node().toggled(), Some(Toggled::False));
+    assert!(h.query_by_label("Preflight is off").is_some());
+    assert!(h.query_all_by(|n| n.role() == Role::TreeItem && n.label().is_some_and(|l| l.contains("Overset"))).next().is_none());
+    assert!(painted(&h, "Off ▾"));
+    assert_eq!(h.state().app.session.active().unwrap().is_dirty(), before_dirty);
+    assert_eq!(h.state().app.session.active().unwrap().history.undo.len(), before_undo);
+
+    let checks = h.state().app.preflight.inline_checks;
+    h.state_mut().app.run("transform.move", json!({"ids": [id], "dx": 1.0, "dy": 0.0})).unwrap();
+    h.run_steps(6);
+    assert_eq!(h.state().app.preflight.inline_checks, checks, "edits do not run live preflight while off");
+
+    let bar = egui::containers::panel::PanelState::load(&h.ctx, h.ui_id().with("status_bar")).map(|p| p.outer_rect).unwrap();
+    let status_btn = h
+        .query_all_by(|n| n.role() != Role::Label && n.label().as_deref() == Some("Preflight"))
+        .map(|n| n.rect())
+        .filter(|r| bar.contains(r.center()))
+        .min_by(|a, b| a.min.x.total_cmp(&b.min.x))
+        .unwrap()
+        .center();
+    test_window::click_at(&mut h, status_btn);
+    let enable_item = h.get_by_role_and_label(Role::MenuItemCheckBox, "Preflight Document");
+    assert_eq!(enable_item.accesskit_node().toggled(), Some(Toggled::False));
+    let enable_pos = enable_item.rect().center();
+    test_window::click_at(&mut h, enable_pos);
+
+    assert!(super::live(&h.state().app));
+    assert!(painted(&h, "1 error ▾"));
+    assert_eq!(h.get_by_role_and_label(Role::CheckBox, "On").accesskit_node().toggled(), Some(Toggled::True));
+    assert!(h.query_all_by(|n| n.role() == Role::TreeItem && n.label().is_some_and(|l| l.contains("Overset"))).next().is_some());
+
+    // Keyboard toggle via Space works without trapping Tab focus.
+    h.get_by_role_and_label(Role::CheckBox, "On").focus();
+    h.run_steps(2);
+    assert!(h.get_by_role_and_label(Role::CheckBox, "On").is_focused());
+    h.key_press(egui::Key::Space);
+    h.run_steps(4);
+    assert!(!super::live(&h.state().app));
+    h.key_press(egui::Key::Tab);
+    h.run_steps(2);
+    assert!(!h.get_by_role_and_label(Role::CheckBox, "On").is_focused());
 }

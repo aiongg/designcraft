@@ -1,6 +1,6 @@
-//! A preset kind that travels, with none of a shipped kind's rules about names or use, for tests of
-//! embedding. Registered in [`super::kinds`] only in test builds (`cfg(test)` or the `testing`
-//! feature).
+//! A preset kind that travels, with none of a shipped kind's rules about names, number or use, for
+//! tests of embedding. Registered in [`super::kinds`] only in test builds (`cfg(test)` or the
+//! `testing` feature).
 
 use serde::{Deserialize, Serialize};
 

@@ -192,6 +192,7 @@ impl Document {
             color_profiles: Default::default(),
             stroke_styles: vec![],
             presets: Default::default(),
+            preflight_state: Default::default(),
             articles: vec![],
             xml: Default::default(),
             endnote_options: Default::default(),
