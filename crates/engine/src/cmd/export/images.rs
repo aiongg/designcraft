@@ -3,7 +3,7 @@
 
 use std::collections::HashSet;
 
-use designcraft_compose::FrameText;
+use designcraft_compose::{Cache, FrameText};
 use designcraft_doc::{AnchoredSel, Content, Document, Fitting, Graphic, Item, ItemId, SpreadRef};
 use designcraft_geom::units::format_measure_prec;
 use designcraft_geom::{Affine, Point, Rect, Shape as _, Unit};
@@ -383,6 +383,22 @@ impl Plan {
     /// The files written at `path`, one per target.
     fn files(&self, path: &str) -> Vec<String> {
         file_names(path, &self.suffix, &self.names, false)
+    }
+
+    /// The pages in the images, in order.
+    fn shown(&self) -> Vec<usize> {
+        self.targets.iter().flat_map(|t| t.pages.iter().copied()).collect()
+    }
+
+    /// `warnings`, and what the text in the images lacks: overset text and missing glyphs.
+    fn all_warnings(&self, doc: &Document, cache: &Cache) -> Vec<String> {
+        let shown = self.shown();
+        let mut warnings = self.warnings.clone();
+        if !shown.is_empty() {
+            warnings.extend(preflight::overset_warnings_among(doc, cache, Some(&shown), self.drawn.as_ref()));
+            warnings.extend(preflight::missing_glyph_warnings_among(doc, cache, Some(&shown), self.drawn.as_ref()));
+        }
+        warnings
     }
 }
 
@@ -888,8 +904,8 @@ fn pages_named(doc: &Document, pages: &[usize]) -> String {
 pub struct ImageParts {
     /// The file of each image and the params that export only it.
     pub parts: Vec<(String, Value)>,
-    /// What the whole export says besides its images: `skippedHidden`, and `warnings` about what is
-    /// left out of it.
+    /// What the whole export says besides its images: `skippedHidden` and all its `warnings`, each
+    /// once with every page it is about. Those of the parts repeat them page by page.
     pub summary: Value,
 }
 
@@ -924,7 +940,8 @@ pub fn image_export_parts(s: &Session, command: &'static str, p: &Value) -> Resu
             (file, Value::Object(part))
         })
         .collect();
-    Ok(ImageParts { parts, summary: json!({"skippedHidden": plan.skipped_hidden, "warnings": plan.warnings}) })
+    let warnings = plan.all_warnings(&s.doc()?.doc, &s.cache);
+    Ok(ImageParts { parts, summary: json!({"skippedHidden": plan.skipped_hidden, "warnings": warnings}) })
 }
 
 fn image_kind(command: &str) -> Result<Kind> {
@@ -978,28 +995,9 @@ fn export_images(s: &mut Session, p: &Value, id: &str, kind: Kind) -> Result<Val
     let st = s.doc()?;
     let plan = plan(s, p, id, kind)?;
     let files = plan.path.as_deref().map(|path| plan.files(path));
-    let Plan {
-        targets,
-        quality,
-        progressive,
-        compression,
-        embed_profile,
-        anti_alias,
-        color,
-        transparent,
-        warnings: plan_warnings,
-        drawn,
-        skipped_hidden,
-        ..
-    } = plan;
+    let (shown, warnings) = (plan.shown(), plan.all_warnings(&st.doc, &s.cache));
+    let Plan { targets, quality, progressive, compression, embed_profile, anti_alias, color, transparent, skipped_hidden, .. } = plan;
     let cms = designcraft_color::cms::for_document(&st.doc.color_profiles);
-
-    let shown: Vec<usize> = targets.iter().flat_map(|t| t.pages.iter().copied()).collect();
-    let mut warnings = plan_warnings;
-    if !shown.is_empty() {
-        warnings.extend(preflight::overset_warnings_among(&st.doc, &s.cache, Some(&shown), drawn.as_ref()));
-        warnings.extend(preflight::missing_glyph_warnings_among(&st.doc, &s.cache, Some(&shown), drawn.as_ref()));
-    }
 
     let file_options =
         |dpi| ImageFileOptions { dpi, jpeg_quality: quality, jpeg_progressive: progressive, tiff_compression: compression, embed_profile };
@@ -1554,7 +1552,8 @@ mod tests {
         // Too long for a file system, with the suffix: refused before a page is written.
         let long = dir.join(format!("{}.png", "n".repeat(250))).to_string_lossy().into_owned();
         let err = s.execute("file.exportPng", &json!({"path": long, "ppi": 72, "suffix": "-page-^#"})).unwrap_err().to_string();
-        assert!(err.contains("too long"), "{err}");
+        // Our words: the system's own error says "too long" too.
+        assert!(err.contains("it can have 255"), "{err}");
         assert!(!dir.read_dir().unwrap().any(|f| f.unwrap().file_name().to_string_lossy().starts_with("nnn")));
         for (suffix, says) in [(json!("x".repeat(10_000)), "limited to 80 characters"), (json!(5), "suffix must be text")] {
             let err = s.execute("file.exportPng", &json!({"suffix": suffix})).unwrap_err().to_string();
@@ -1819,10 +1818,17 @@ mod tests {
             .unwrap();
             let r = s.execute("file.imagePreview", &json!({"format": "png", "pages": "1", "ppi": "images"})).unwrap();
             assert_eq!(r["ppi"].as_f64(), Some(ppi), "in {case}: {r}");
+            if case == "text, outside the frame" {
+                // The host frame ends at x = 90: only the object is in this area.
+                let p = json!({"format": "png", "pages": "1", "area": [100, 0, 300, 200], "ppi": "images"});
+                let r = s.execute("file.imagePreview", &p).unwrap();
+                assert_eq!(r["ppi"].as_f64(), Some(200.0), "host outside the area: {r}");
+            }
         }
     }
 
-    /// The parts of an export, each exported alone, are the files and images of the whole.
+    /// The parts of an export, each exported alone, are the files and images of the whole, and its
+    /// warnings are said once for all of them.
     #[test]
     fn the_parts_of_an_export_are_its_images() {
         let mut s = Session::new();
@@ -1834,7 +1840,15 @@ mod tests {
             let p = json!({"name": "a.png", "base64": crate::cmd::base64_encode(&png), "spread": spread, "x": 5, "y": 5, "width": width});
             ids.push(s.execute("file.place", &p).unwrap()["id"].clone());
         }
+        // Text that doesn't fit, on the parent page of pages 2 and 4.
+        s.edit(|d, _| {
+            let rect = designcraft_geom::Rect::new(5.0, 5.0, 45.0, 25.0);
+            d.add_text_frame(designcraft_doc::SpreadRef::Parent(0), rect, d.default_layer(), &"word ".repeat(200), Default::default()).unwrap();
+            Ok(())
+        })
+        .unwrap();
         s.execute("selection.set", &json!({"ids": ids})).unwrap();
+        assert_eq!(s.execute("file.exportPng", &json!({"ppi": 72})).unwrap()["warnings"].as_array().unwrap().len(), 1, "one for both pages");
         for p in [
             json!({"ppi": 72}),
             json!({"ppi": "images", "pages": "2-4", "suffix": "-^#"}),
@@ -1846,6 +1860,7 @@ mod tests {
             let split = super::image_export_parts(&s, "file.exportPng", &p).unwrap();
             let files: Vec<_> = split.parts.iter().map(|(file, _)| file.clone()).collect();
             assert_eq!(files, super::image_files(&s, "file.exportPng", &p).unwrap(), "{p}");
+            assert_eq!(split.summary["warnings"], whole["warnings"], "{p}");
             let mut images = Vec::new();
             for (_, part) in split.parts {
                 let one = s.execute("file.exportPng", &part).unwrap()["images"].as_array().unwrap().clone();
