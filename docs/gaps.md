@@ -148,8 +148,9 @@ Kind: **F** feature · **U** UI/UX · **T** typography · **FF** file format · 
 
 ### 10. Printing (H, F)
 - **Missing:** PostScript, print presets, and in-RIP trapping. Miter and Bevel joins of traps shape only corners whose
-  sides run straight across and down the page, and a 1-bit image that the PDF paints as a stencil traps as artwork,
-  whatever the preset's Trap 1-Bit Images says.
+  sides run straight across and down the page. The preset's Trap 1-Bit Images doesn't reach a 1-bit image inside a
+  placed PDF, one that an effect turned into a picture, or the preview shown for a missing link:
+  they trap as artwork or as other images do.
   Opening an IDML or INDD file reads neither trap presets nor the pages' assignments, and gives no
   warning. The window has no control for a book's synchronize options, trap presets among them.
 - **Have:** `file.print` exports selected pages/spreads with marks and bleed, then submits through

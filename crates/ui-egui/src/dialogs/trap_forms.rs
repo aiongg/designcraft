@@ -364,7 +364,8 @@ fn options(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bool> {
                 check(ui, d, &a, key, &tr(label), true);
             }
             help_line(ui, &tr("Trap Placement is for the edge between an object and an image. 1-bit images don't use it."));
-            help_line(ui, &tr("Text and shapes on an image count as objects."));
+            help_line(ui, &tr("Text and shapes on an image count as objects, and so does an image of one flat color that isn't 1-bit."));
+            help_line(ui, &tr("Trap 1-Bit Images doesn't reach 1-bit images inside a placed PDF. They trap as objects or as other images."));
         });
         GroupBox::new(tr("Trap Thresholds"), None).id_salt("trap_thresholds").show(ui, |ui, _| {
             let black = now.width_black > 0.0;
