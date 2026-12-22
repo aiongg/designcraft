@@ -239,7 +239,7 @@ const FINISH_INTERACTION: &str = "Finish the action in progress before you open 
 pub fn open(app: &mut DesignApp, page: &str) -> Result<(), String> {
     // The current level follows the selection here too, for a menu choice made before the panel showed it.
     if let Some(info) = levels_info(app) {
-        follow_selection(app, &info);
+        crate::panels::properties::effects_menu::follow(app, &info.available);
     }
     let level = app.ui.effects_level;
     open_at(app, Some(page), level)
