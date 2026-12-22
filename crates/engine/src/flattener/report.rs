@@ -9,7 +9,7 @@ use designcraft_color::SwatchValue;
 use designcraft_compose::Cache;
 use designcraft_doc::{Document, FlattenerSettings, Item, ItemId, LayerId, SpreadRef, Story};
 use designcraft_geom::{Rect, Vec2};
-use designcraft_pdf::{PageFlattening, PageRegion, PdfOptions, RasterReason, RegionKind};
+use designcraft_pdf::{Compatibility, PageFlattening, PageRegion, PdfOptions, RasterReason, RegionKind};
 use serde_json::{Value, json};
 
 use super::overprints::{ConvertedOverprint, converted_overprints};
@@ -103,6 +103,8 @@ pub struct AffectedItem {
     pub text: bool,
     /// Text of it becomes outlines.
     pub outlined_text: bool,
+    /// Its text is drawn into pictures alone, which keep nothing of the words.
+    pub pictured_text: bool,
     /// A stroke of it becomes a filled path.
     pub outlined_strokes: bool,
     /// Text or a stroke of it is drawn in a picture.
@@ -316,16 +318,16 @@ impl FlattenerReport {
         })
     }
 
-    /// What to tell the user about it.
-    pub fn warnings(&self) -> Vec<String> {
-        let mut out = self.flattened_warnings();
+    /// What to tell the user about it, in a file of `version`.
+    pub fn warnings(&self, version: Compatibility) -> Vec<String> {
+        let mut out = self.flattened_warnings(version);
         out.extend(self.converted_warning());
         out.extend(self.overprint_warning());
         out
     }
 
     /// The warnings about the spreads that were flattened.
-    fn flattened_warnings(&self) -> Vec<String> {
+    fn flattened_warnings(&self, version: Compatibility) -> Vec<String> {
         let mut out = Vec::new();
         let flattened: Vec<&SpreadFlattening> = self.spreads.iter().filter(|s| s.flattened).collect();
         if flattened.is_empty() {
@@ -338,21 +340,27 @@ impl FlattenerReport {
         if let Some(ppi) = lowered.iter().copied().reduce(f64::min) {
             out.push(format!("{} flattened region(s) are too large for the resolution asked for: the lowest is {ppi:.0} ppi", lowered.len()));
         }
-        let of = |rgb: bool| flattened.iter().filter(move |s| s.pictures_only == rgb).flat_map(|s| &s.affected);
-        let outlined = named(of(false).filter(|a| a.outlined_text));
+        let in_inks = || flattened.iter().filter(|s| !s.pictures_only).flat_map(|s| &s.affected);
+        let outlined = named(in_inks().filter(|a| a.outlined_text));
+        // Outlines keep their words as replacement text of marked content, which PDF 1.5 added.
+        let unsearchable = if matches!(version, Compatibility::Pdf13 | Compatibility::Pdf14) && !outlined.is_empty() {
+            format!(". In PDF {} outlined text can't be searched or copied; from PDF 1.5 on it can", version.id())
+        } else {
+            String::new()
+        };
         if flattened.iter().any(|s| s.settings.is_some_and(|x| x.outline_text) && !s.pictures_only) {
             out.push(format!(
-                "all text on the flattened pages was converted to outlines (Convert All Text to Outlines): {} frame(s)",
+                "all text on the flattened pages was converted to outlines (Convert All Text to Outlines): {} frame(s){unsearchable}",
                 outlined.len()
             ));
         } else if !outlined.is_empty() {
             out.push(format!(
-                "{} text frame(s) were converted to outlines because they overlap transparency: ids {}. Outlined text can look slightly heavier at small sizes; bring the frames in front of the transparent objects to keep live text",
+                "{} text frame(s) were converted to outlines because they overlap transparency: ids {}. Outlined text can look slightly heavier at small sizes; bring the frames in front of the transparent objects to keep live text{unsearchable}",
                 outlined.len(),
                 outlined.join(", ")
             ));
         }
-        let overprint = named(of(false).filter(|a| a.overprint));
+        let overprint = named(in_inks().filter(|a| a.overprint));
         if !overprint.is_empty() {
             out.push(format!(
                 "{} object(s) with overprint were flattened: ids {}. Their overlap areas print as composited, a transparent object knocks out what is under it, and overprint is not kept inside effect pictures",
@@ -360,7 +368,7 @@ impl FlattenerReport {
                 overprint.join(", ")
             ));
         }
-        let risk = named(of(false).filter(|a| a.trap_risk));
+        let risk = named(in_inks().filter(|a| a.trap_risk));
         if !risk.is_empty() {
             out.push(format!(
                 "{} overprinting stroke(s) narrower than a pixel of the flattened picture may not print: ids {}",
@@ -368,8 +376,7 @@ impl FlattenerReport {
                 risk.join(", ")
             ));
         }
-        // Pictures of an export that blends in RGB.
-        let pictured = named(of(true).filter(|a| a.text));
+        let pictured = named(flattened.iter().flat_map(|s| &s.affected).filter(|a| a.pictured_text));
         if !pictured.is_empty() {
             out.push(format!(
                 "{} text frame(s) are part of a picture, where their text is no longer text: ids {}",
@@ -668,6 +675,7 @@ fn affected(
         underneath: !transparent && !regions.is_empty(),
         text,
         outlined_text,
+        pictured_text: text && !cut && pictures().next().is_some(),
         outlined_strokes,
         raster_fill: (text || stroke) && pictures().next().is_some(),
         graphic: any(it, &|x| x.graphic().is_some()),

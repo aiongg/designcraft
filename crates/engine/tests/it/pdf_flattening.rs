@@ -630,6 +630,50 @@ fn strokes_and_text_become_outlines_where_cut_or_when_asked() {
     assert_eq!(ids, [text]);
 }
 
+/// COL-T07-S11: outlined text keeps its words for searching and copying from PDF 1.5 on. An older
+/// file can't hold them, and the warning says so.
+#[test]
+fn outlined_text_can_be_searched_from_pdf_1_5_on() {
+    let mut s = page();
+    s.execute("frame.create", &json!({"rect": [30, 30, 110, 60], "content": "text", "text": "Under", "caret": false})).unwrap();
+    glass(&mut s);
+    let cover = filled(&mut s, [20.0, 20.0, 120.0, 70.0], "C=100 M=0 Y=0 K=0");
+    s.execute("object.opacity", &json!({"ids": [cover], "opacity": 0.5})).unwrap();
+    for (mut params, searchable) in [
+        (json!({"compatibility": "1.3"}), false),
+        (json!({"compatibility": "1.4"}), false),
+        (json!({"standard": "x1a"}), false),
+        (json!({"compatibility": "1.5"}), true),
+        (json!({"compatibility": "1.7"}), true),
+    ] {
+        for all in [false, true] {
+            params["flatten"] = json!({"outlineText": all});
+            let (pdf, warned) = export(&mut s, params.clone()).unwrap();
+            assert!(warned.contains("converted to outlines"), "{params}: {warned}");
+            assert_eq!(warned.contains("can't be searched"), !searchable, "{params}: {warned}");
+            let contents = String::from_utf8_lossy(&Read::new(pdf).contents(0)).into_owned();
+            assert_eq!(contents.contains("/ActualText"), searchable, "{params}: {contents}");
+        }
+    }
+}
+
+/// Text under an object with a soft effect is drawn into its picture, where no PDF version keeps the
+/// words: a warning names the frame until it is brought to the front.
+#[test]
+fn text_drawn_into_a_picture_is_named() {
+    let mut s = page();
+    let text = s.execute("frame.create", &json!({"rect": [60, 60, 120, 90], "content": "text", "text": "Words", "caret": false})).unwrap();
+    let soft = filled(&mut s, [20.0, 20.0, 160.0, 160.0], "C=100 M=0 Y=0 K=0");
+    s.execute("object.feather", &json!({"ids": [soft], "width": 8})).unwrap();
+    for under in [true, false] {
+        let (pdf, warned) = export(&mut s, json!({"compatibility": "1.7", "flatten": "low"})).unwrap();
+        let contents = String::from_utf8_lossy(&Read::new(pdf).contents(0)).into_owned();
+        assert_eq!(!contents.contains("BT") && !contents.contains("/ActualText"), under, "{contents}");
+        assert_eq!(warned.contains(&format!("no longer text: ids {}", text["id"])), under, "{warned}");
+        s.execute("object.arrange", &json!({"ids": [text["id"]], "to": "front"})).unwrap();
+    }
+}
+
 /// COL-T07-S10: with Clip Complex Regions off, a picture fills its bounds and the report says so.
 #[test]
 fn unclipped_pictures_are_reported() {

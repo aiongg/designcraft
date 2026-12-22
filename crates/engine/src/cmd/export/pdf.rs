@@ -467,7 +467,7 @@ pub(crate) fn print_pdf_with(
         }
     }
     report.restore_ids(&job.originals);
-    r.warnings.extend(report.warnings());
+    r.warnings.extend(report.warnings(opts.version()));
     Ok(PrintPdf { bytes: r.bytes, pages: r.pages, warnings: r.warnings, flattening: report.to_json() })
 }
 
