@@ -441,6 +441,9 @@ pub(crate) fn autoflow(d: &mut Document, sid: StoryId, opts: FlowOptions, cmd: &
             }
             continue;
         }
+        if add == AddPages::Never {
+            break;
+        }
         // The pages added here are all alike: once several take nothing more, none will. More than
         // one try, as a Start Paragraph option can skip a page.
         let before = reached.replace((at, rows));
@@ -528,7 +531,7 @@ pub(crate) fn autoflow(d: &mut Document, sid: StoryId, opts: FlowOptions, cmd: &
 fn add_after(d: &Document, page: usize, add: AddPages) -> usize {
     match add {
         AddPages::AfterStory => page,
-        AddPages::DocumentEnd => d.page_count().saturating_sub(1),
+        AddPages::Never | AddPages::DocumentEnd => d.page_count().saturating_sub(1),
     }
 }
 

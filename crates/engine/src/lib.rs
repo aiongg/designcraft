@@ -134,10 +134,10 @@ pub struct DocState {
     /// has touched since is not serialized and rewritten on every recovery tick. A revision names
     /// a document state (see [`DocState::bump_revision`]), so an equal revision is equal content.
     pub(crate) recovery_revisions: Vec<recovery::CheckpointRecord>,
-    /// The document as each deliberate removal of a primary frame or page left it. Smart Text
-    /// Reflow holds back while the primary story's inputs match one of these (several, so that
-    /// undoing a later removal keeps an earlier one).
-    pub(crate) reflow_holds: Vec<Arc<Document>>,
+    /// The stories Smart Text Reflow leaves as they are, each with the document as a deliberate
+    /// removal of a frame or page, or Fixed-page autoflow, left it. It holds back while the
+    /// story's inputs match (several, so that undoing a later hold keeps an earlier one).
+    pub(crate) reflow_holds: Vec<(StoryId, Arc<Document>)>,
     /// Unfilled document while data-merge preview is showing a record. Not saved.
     pub preview_stash: Option<Arc<Document>>,
     /// 1-based record currently previewed.
@@ -1629,6 +1629,35 @@ impl Session {
         }
     }
 
+    /// Leave story `sid` as the document has it now: Smart Text Reflow adds and removes no pages for
+    /// it until one of its layout inputs changes. `before`: the document before the command that
+    /// asks, which is not in the history yet.
+    pub(crate) fn hold_reflow(&mut self, sid: StoryId, before: Option<&Document>) {
+        let Some(st) = self.active() else { return };
+        // Drop the holds no state shows any more: a redo branch an edit threw away, steps that
+        // fell off the history.
+        let states: Vec<&Document> =
+            st.history.undo.iter().chain(&st.history.redo).map(|e| &*e.doc).chain([&*st.doc]).chain(before).collect();
+        let mut reachable: std::collections::HashMap<StoryId, Vec<Vec<usize>>> = std::collections::HashMap::new();
+        let keep: Vec<bool> = st
+            .reflow_holds
+            .iter()
+            .map(|(held, doc)| {
+                let shown = reachable.entry(*held).or_insert_with(|| states.iter().filter_map(|d| Cache::inputs_of(d, *held)).collect());
+                Cache::inputs_of(doc, *held).is_some_and(|inputs| shown.contains(&inputs))
+            })
+            .collect();
+        let hold = (sid, st.doc.clone());
+        if let Some(st) = self.active_mut() {
+            let mut keep = keep.into_iter();
+            st.reflow_holds.retain(|_| keep.next().unwrap_or(true));
+            st.reflow_holds.push(hold);
+            if st.reflow_holds.len() > st.history.limit.max(1) {
+                st.reflow_holds.remove(0);
+            }
+        }
+    }
+
     /// Smart Text Reflow for the primary story: add threaded pages while it oversets; remove
     /// trailing pages whose only object is an empty frame of it. After a command removes a
     /// primary frame or a page, do neither until one of the story's layout inputs changes.
@@ -1651,39 +1680,14 @@ impl Session {
             })
         });
         if removed {
-            let held = st.doc.clone();
-            // Drop the holds no state shows any more (the document before this command is not in
-            // the history yet): a redo branch an edit threw away, steps that fell off the history.
-            let reachable: Vec<_> = st
-                .history
-                .undo
-                .iter()
-                .chain(&st.history.redo)
-                .map(|e| &*e.doc)
-                .chain([&*st.doc])
-                .chain(before)
-                .filter_map(|d| Some((d.settings.primary_story?, Cache::inputs_of(d, d.settings.primary_story?)?)))
-                .collect();
-            let keep: Vec<bool> = st
-                .reflow_holds
-                .iter()
-                .map(|h| h.settings.primary_story.and_then(|p| Some((p, Cache::inputs_of(h, p)?))).is_some_and(|inputs| reachable.contains(&inputs)))
-                .collect();
-            if let Some(st) = self.active_mut() {
-                let mut keep = keep.into_iter();
-                st.reflow_holds.retain(|_| keep.next().unwrap_or(true));
-                st.reflow_holds.push(held);
-                if st.reflow_holds.len() > st.history.limit.max(1) {
-                    st.reflow_holds.remove(0);
-                }
-            }
+            self.hold_reflow(sid, before);
             return;
         }
         // Use the renderer's existing dependency policy, including when its cache is cold.
         // No composition or independent document comparison is needed.
         if !st.reflow_holds.is_empty()
             && let Some(current) = Cache::inputs_of(&st.doc, sid)
-            && st.reflow_holds.iter().any(|held| held.settings.primary_story == Some(sid) && Cache::inputs_of(held, sid).as_ref() == Some(&current))
+            && st.reflow_holds.iter().any(|(held, doc)| *held == sid && Cache::inputs_of(doc, sid).as_ref() == Some(&current))
         {
             return;
         }
