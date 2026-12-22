@@ -22,7 +22,8 @@
 //!   gradient feathers fade the inner effects with the object.
 //!
 //! This file holds what the effects share. `shadows` has the shadows and glows, `bevel` the bevel
-//! and satin, `feathers` the feathers and `noise` the grain of an effect with Noise.
+//! and satin, `feathers` the feathers, `groups` a group's silhouette and the effects inside it, and
+//! `noise` the grain of an effect with Noise.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Weak};
@@ -41,6 +42,7 @@ use designcraft_compose::{ComposedStory, FrameText, ShownOn};
 
 mod bevel;
 mod feathers;
+mod groups;
 mod noise;
 mod shadows;
 
