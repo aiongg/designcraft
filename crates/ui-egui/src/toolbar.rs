@@ -168,13 +168,12 @@ mod framework {
     use crate::DesignApp;
     use crate::framework_transform::{self as kit, MenuRow};
     use crate::theme::Tokens;
-    use craft_behavior::Mixed;
-    use craft_color_ui::ui::{Paint, PairWell, SwatchPair, Well};
-    use craft_theme::{ControlSize, Srgba};
+    use crate::widgets::fill_stroke::FillStrokeProxy;
+    use craft_theme::ControlSize;
     use craft_ui_panels::docking::{DockGrid, DockSizes};
     use craft_ui_panels::rails::{LastUsed, RailDensity, RailFooter, RailTool, ToolRail, ToolSlot};
     use craft_ui_widgets::buttons::{ButtonOutput, IconButton};
-    use craft_ui_widgets::contract::{Bind, Pad, Props as _, Show as _, ShowContainer as _, Tracked, Trigger};
+    use craft_ui_widgets::contract::{Pad, Props as _, Show as _, ShowContainer as _, Tracked, Trigger};
     use craft_ui_widgets::display::Divider;
     use craft_ui_widgets::layout::RowAlign;
     use craft_ui_widgets::layout_components::{Row, Stack};
@@ -369,77 +368,18 @@ mod framework {
             .show(ui)
     }
 
-    /// What a well shows for swatch `name`: no paint for the None swatch, else its colour (see [`well_color`]).
-    fn paint_of(doc: Option<&designcraft_doc::Document>, name: &str) -> Paint {
-        if name == designcraft_color::swatch::NONE { Paint::None } else { Paint::Solid(well_color(doc, name)) }
-    }
-
-    /// The colour a swatch shows on a well: its colour, a gradient's first stop, or clear for None.
-    fn well_color(doc: Option<&designcraft_doc::Document>, name: &str) -> Srgba {
-        let (color, gradient) = doc.map_or((None, None), |d| crate::widgets::swatch_colors(d, name, 1.0));
-        color
-            .or(gradient.map(|(first, _)| first))
-            .map_or(Srgba::new(0.0, 0.0, 0.0, 0.0), |c| Srgba::rgb(f32::from(c.r()) / 255.0, f32::from(c.g()) / 255.0, f32::from(c.b()) / 255.0))
-    }
-
     /// The area under the tools (InDesign 2026 §3 group 5).
     fn footer(app: &mut DesignApp, ui: &mut Ui, at: RailFooter) {
         let lang = app.ui.language.clone();
         let tr = |s: &str| crate::i18n::tr(&lang, s).to_owned();
-        let target = crate::panels::color_target(app);
         let doc = app.session.active().map(|d| d.doc.clone());
-        let stroke_front = app.ui.stroke_front;
         let text_mode = crate::panels::colors_affect_text(app) || app.ui.formatting_affects_text;
-        let (fill_sw, stroke_sw) = match &target {
-            Some((fill, _, stroke, _)) => (fill.clone(), stroke.clone()),
-            // Nothing selected: the colours new shapes are drawn with.
-            None => doc.as_ref().map_or(("[None]".to_string(), "[Black]".to_string()), |d| {
-                (d.settings.new_object.fill.clone(), d.settings.new_object.stroke.clone())
-            }),
-        };
+        let proxy = FillStrokeProxy::new(app, egui::Id::unique("tools-fill-stroke")).toolbox();
         Stack::new().fill_width().show(ui, |ui, _| {
-            // The Fill and Stroke proxy with Default Fill and Stroke and Swap over it; a click brings a box to the
-            // front, a double click opens the Color Picker for it.
-            let active = if stroke_front { Well::Secondary } else { Well::Primary };
-            // The rail has no padding (see `show`): the footer's members sit at the middle of the column, under the
-            // buttons, and the pair, wider than a dense button, keeps its whole width inside the column.
-            Row::new().fill_width().align(RowAlign::Center).show(ui, |ui, _| {
-                let wells = [
-                    // A None swatch shows the "no colour" face, as the native panel's red slash did.
-                    PairWell::paint(tr("Fill (X)"), Mixed::Same(paint_of(doc.as_deref(), &fill_sw))),
-                    PairWell::paint(tr("Stroke (X)"), Mixed::Same(paint_of(doc.as_deref(), &stroke_sw))).ring(true),
-                ];
-                let pair = SwatchPair::new(tr("Fill and Stroke"), wells, Bind::given(active))
-                    .id(egui::Id::unique("tools-fill-stroke"))
-                    .default_button(tr("Default Fill and Stroke (D)"))
-                    .swap_button(tr("Swap Fill and Stroke (Shift+X)"))
-                    .popover(false)
-                    .show(ui);
-                if pair.defaults {
-                    let _ = app.run("color.defaultFillStroke", json!({}));
-                }
-                if pair.swap {
-                    let _ = app.run("color.swapFillStroke", json!({}));
-                }
-                if pair.activated {
-                    app.ui.stroke_front = pair.active == Well::Secondary;
-                }
-                if let Some(well) = pair.double_clicked {
-                    let stroke = well == Well::Secondary;
-                    let current = if stroke { &stroke_sw } else { &fill_sw };
-                    let mut fields = crate::panels::swatches::picker_fields(doc.as_ref().and_then(|d| d.resolve_color(current, 1.0)), stroke);
-                    fields["text"] = json!(crate::panels::colors_affect_text(app));
-                    if crate::panels::colors_affect_cells(app) {
-                        fields["cells"] = json!(true);
-                        fields["edges"] = crate::panels::cell_stroke_edges(app);
-                    }
-                    // A stroke with no edge chosen in the Stroke panel has nothing to edit.
-                    let no_edge = stroke && crate::panels::colors_affect_cells(app) && crate::panels::chosen_cell_stroke_edges(app).is_err();
-                    if !no_edge {
-                        app.ui.dialog = Some(crate::dialogs::Dialog::new("colorPicker", fields));
-                    }
-                }
-            });
+            // The Fill and Stroke boxes with Default Fill and Stroke and Swap over them. The rail has no padding (see
+            // `show`): the footer's members sit at the middle of the column, under the buttons, and the pair, wider than a
+            // dense button, keeps its whole width inside the column.
+            Row::new().fill_width().align(RowAlign::Center).show(ui, |ui, _| proxy.show(ui).run(app));
             // Formatting affects container / text: side by side in two columns; in one, the two buttons don't fit the
             // rail's width beside each other (the second was clipped off the rail and took no pointer), so they stack.
             let mut formatting = |ui: &mut Ui| {
@@ -460,10 +400,10 @@ mod framework {
             });
             // Apply Color / Apply Gradient / Apply None: three buttons in two columns, as InDesign lays them out; one
             // with the kind in front, and a menu of the three, in one column.
-            let front_sw = if stroke_front { &stroke_sw } else { &fill_sw };
-            let front_kind = match doc.as_ref() {
-                Some(_) if front_sw == designcraft_color::swatch::NONE => 2,
-                Some(d) if designcraft_color::swatch::resolve_gradient(&d.swatches, front_sw).is_some() => 1,
+            let front = proxy.wells().slot(app.ui.stroke_front).map(|paint| paint.swatch.as_str());
+            let front_kind = match (doc.as_ref(), front) {
+                (Some(_), Some(designcraft_color::swatch::NONE)) => 2,
+                (Some(d), Some(name)) if designcraft_color::swatch::resolve_gradient(&d.swatches, name).is_some() => 1,
                 _ => 0,
             };
             let applies: [(&str, &str); 3] =

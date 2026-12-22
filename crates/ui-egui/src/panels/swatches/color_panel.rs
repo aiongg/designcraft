@@ -3,7 +3,7 @@
 use craft_behavior::{Axis, Metrics, Sense};
 use craft_color_ui::ui::{ColorRamp, ColorWheel, RampKind, RampPick, WheelInner};
 use craft_theme::{ColorModel, HsbModel, ModelValues, Srgba};
-use craft_ui_widgets::buttons::{Button, IconButton};
+use craft_ui_widgets::buttons::Button;
 use craft_ui_widgets::choice::Segmented;
 use craft_ui_widgets::contract::{
     Bind, Common, Component, Cx, Entry, LeastHeight, MeasureCx, PaintUi, Props as _, Role, Show as _, ShowContainer as _, Sizing,
@@ -11,18 +11,18 @@ use craft_ui_widgets::contract::{
 use craft_ui_widgets::display::{Elide, Shade, Text};
 use craft_ui_widgets::layout_components::Row;
 use craft_ui_widgets::pickers::Select;
-use craft_ui_widgets::primitives::{Glyph, IconSpec, PaintShape, StrokeWidth};
+use craft_ui_widgets::primitives::{PaintShape, StrokeWidth};
 use craft_ui_widgets::runtime::env::UnitKind;
-use craft_ui_widgets::style::{ComponentStyle, DataColor, GlyphRole, StyleColor, StyleCx, UiTokens};
+use craft_ui_widgets::style::{ComponentStyle, DataColor, StyleColor, StyleCx};
 use craft_ui_widgets::text::NumberField;
 use craft_ui_widgets::value_drag::{Slider, SliderThumb, TrackFace};
 use egui::{Color32, CornerRadius, Rect, Ui, Vec2};
 use serde_json::{Value, json};
 
-use super::shared::{GRAD_SEL, RampSel, color_json, picker_fields, set_stop_color, stops_json};
+use super::shared::{GRAD_SEL, RampSel, color_json, set_stop_color, stops_json};
 use crate::DesignApp;
 use crate::i18n::tr;
-use crate::theme::Tokens;
+use crate::widgets::fill_stroke::FillStrokeProxy;
 
 /// Colour models of the Color panel (its panel menu: Lab, CMYK, RGB).
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -37,23 +37,6 @@ fn cmyk_ramp(k: usize, x: f32) -> egui::Color32 {
     v[k] = x;
     let [r, g, b] = designcraft_color::Color::cmyk(v[0], v[1], v[2], v[3]).to_rgb();
     egui::Color32::from_rgb((r * 255.0) as u8, (g * 255.0) as u8, (b * 255.0) as u8)
-}
-
-/// A Color panel proxy chip: the swatch's colour or gradient, ringed in the accent while it is in front.
-#[derive(craft_ui::contract::MemoProps)]
-struct ColorChip {
-    color: Option<Color32>,
-    gradient: Option<(Color32, Color32)>,
-    front: bool,
-}
-
-impl Glyph for ColorChip {
-    fn paint(&self, painter: &egui::Painter, _tokens: &UiTokens, rect: Rect, _color: Color32, _mirrored: bool) {
-        crate::widgets::paint_chip(painter, rect.shrink(2.0), self.color, self.gradient);
-        if self.front {
-            painter.rect_stroke(rect, 2.0, egui::Stroke::new(1.5, Tokens::get(painter.ctx()).accent), egui::StrokeKind::Inside);
-        }
-    }
 }
 
 /// The look of a channel's track face: the line round its edge and its own size when nothing sets it.
@@ -223,8 +206,7 @@ fn spectrum_pick(ui: &mut Ui, lang: &str, salt: &str) -> Option<[f32; 3]> {
 /// Color panel: fill/stroke proxy, sliders in the chosen model (or a tint slider for a named
 /// swatch), the spectrum ramp, Add to Swatches. Edits apply unnamed colours (`object.color`).
 ///
-/// The Color panel: the fill and stroke chips (a click brings one to the front, a double click opens the Color
-/// Picker), the colour mode, the tint of a named swatch, the channels, the spectrum and Add to Swatches.
+/// The Color panel: the Fill and Stroke boxes, the colour mode, the tint of a named swatch, the channels, the spectrum and Add to Swatches.
 pub fn color_panel(app: &mut DesignApp, ui: &mut Ui) {
     let target = crate::panels::color_target_or_defaults(app);
     let lang = app.ui.language.clone();
@@ -237,28 +219,13 @@ pub fn color_panel(app: &mut DesignApp, ui: &mut Ui) {
     let mode_id = egui::Id::unique("color_panel_mode");
     let default_mode = if doc.settings.intent == designcraft_doc::Intent::Print { ColorMode::Cmyk } else { ColorMode::Rgb };
     let mut mode: ColorMode = ui.data(|d| d.get_temp(mode_id)).unwrap_or(default_mode);
-    let mut stroke = app.ui.stroke_front;
+    let stroke = app.ui.stroke_front;
+    let proxy = FillStrokeProxy::new(app, egui::Id::unique("color-panel-proxy"));
     let name = if stroke { stroke_sw.clone() } else { fill.clone() };
-    // The row spans the panel: the swatch's name takes the room the chips and the mode leave, so the mode stands
+    // The row spans the panel: the swatch's name takes the room the boxes and the mode leave, so the mode stands
     // compact at the end, as the native panel's.
     let shown = Row::new().id_salt("color-panel-proxy").fill_width().show(ui, |ui, _| {
-        let mut picked: Option<(bool, bool)> = None;
-        for (k, label) in [(false, "Fill"), (true, "Stroke")] {
-            let n = if k { &stroke_sw } else { &fill };
-            let (color, gradient) = crate::widgets::swatch_colors(&doc, n, 1.0);
-            let chip = ColorChip { color, gradient, front: k == stroke };
-            let tip = tr(&lang, "{label}: {name} (double-click: Color Picker)").replace("{label}", tr(&lang, label)).replace("{name}", n);
-            // The rail's glyph side (`size.icon.lg`) keeps the chips the size of the native panel's.
-            let out = IconButton::new(IconSpec::glyph(&chip))
-                .id_salt(("color-proxy", k))
-                .glyphs(GlyphRole::ToolRail)
-                .label(tr(&lang, label).to_owned())
-                .tooltip(tip)
-                .show(ui);
-            if out.clicked() {
-                picked = Some((k, out.clicks >= 2));
-            }
-        }
+        let boxes = proxy.show(ui);
         Text::new(name.clone()).shade(Shade::Faint).elide(Elide::End).sizing(Sizing::FillWidth).show(ui);
         let entries = [Entry::new(ColorMode::Lab, "Lab"), Entry::new(ColorMode::Cmyk, "CMYK"), Entry::new(ColorMode::Rgb, "RGB")];
         let chosen = Select::new(tr(&lang, "Color Mode").to_owned(), Bind::given(mode), &entries)
@@ -268,32 +235,16 @@ pub fn color_panel(app: &mut DesignApp, ui: &mut Ui) {
             .events
             .committed()
             .copied();
-        (picked, chosen)
+        (boxes, chosen)
     });
-    let (picked, chosen) = shown.inner.unwrap_or((None, None));
-    if let Some((k, double)) = picked {
-        stroke = k;
-        if double {
-            let n = if k { &stroke_sw } else { &fill };
-            let mut fields = picker_fields(doc.resolve_color(n, 1.0), k);
-            fields["text"] = json!(text);
-            if crate::panels::colors_affect_cells(app) {
-                fields["cells"] = json!(true);
-                fields["edges"] = crate::panels::cell_stroke_edges(app);
-            }
-            // A stroke with no edge chosen in the Stroke panel has nothing to edit.
-            let no_edge = k && crate::panels::colors_affect_cells(app) && crate::panels::chosen_cell_stroke_edges(app).is_err();
-            if !no_edge {
-                app.ui.dialog = Some(crate::dialogs::Dialog::new("colorPicker", fields));
-            }
-        }
-    }
+    let (boxes, chosen) = shown.inner.unwrap_or_default();
+    boxes.run(app);
+    // The box clicked this pass is the one edited from here on.
+    let stroke = app.ui.stroke_front;
     if let Some(m) = chosen {
         mode = m;
     }
-    app.ui.stroke_front = stroke;
     ui.data_mut(|d| d.insert_temp(mode_id, mode));
-    // The chip clicked this pass is the one edited from here on.
     let name = if stroke { stroke_sw.clone() } else { fill.clone() };
     let target = if stroke { "stroke" } else { "fill" };
     // A gradient: the stop selected in the Gradient panel, as InDesign's Color panel shows it.
