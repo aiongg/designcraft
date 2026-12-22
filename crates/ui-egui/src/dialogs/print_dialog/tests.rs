@@ -440,7 +440,7 @@ fn graphics_and_page_groups_follow_the_choices_they_depend_on() {
     crate::dialogs::open_print(&mut app);
     let mut h = kit::harness(app);
     let disabled = |h: &egui_kittest::Harness<'_, DesignApp>| {
-        let mut found = h.query_all_by_label_contains("Output Resolution").filter(|node| node.accesskit_node().role() == Role::SpinButton);
+        let mut found = h.query_all_by_label_contains("Output Resolution").filter(|node| kit::FIELD.contains(&node.accesskit_node().role()));
         found.next().expect("the Output Resolution field").accesskit_node().is_disabled()
     };
     go(&mut h, "Graphics");
