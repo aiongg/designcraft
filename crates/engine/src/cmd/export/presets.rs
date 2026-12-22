@@ -310,6 +310,8 @@ impl PresetKind for PdfExportOutput {
     const MAX_USER: usize = 100;
     /// `[Default]` only: the other built-ins' names are reserved.
     const BUILTIN_OVERRIDE: bool = true;
+    /// A file edited by hand may hold a password.
+    const EXPORT_CHECKED: bool = true;
 
     fn builtins() -> Vec<(String, Self)> {
         std::iter::once((DEFAULT_PRESET.to_owned(), Self::default()))

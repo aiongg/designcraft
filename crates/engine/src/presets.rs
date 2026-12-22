@@ -112,6 +112,10 @@ pub trait PresetKind: Clone + PartialEq + Default + Serialize + DeserializeOwned
     fn adapt_import(&mut self, _s: &Session) -> std::result::Result<Adapted, String> {
         Ok(Adapted::default())
     }
+    /// An exported file holds the settings as [`PresetKind::check`] leaves them, not the stored file
+    /// as it is: for a kind whose check takes out what must stay on this computer, which a file
+    /// edited by hand may hold. A preset that can't be read is not exported then.
+    const EXPORT_CHECKED: bool = false;
     /// The `format` of `preset.import` for another program's settings files that
     /// [`PresetKind::from_foreign`] reads.
     const FOREIGN: Option<&'static str> = None;
@@ -209,8 +213,8 @@ pub trait KindOps: Sync {
     /// The kind's default preset, a built-in or a user preset; `None` clears it.
     fn set_default(&self, s: &mut Session, cmd: &str, name: Option<&str>) -> Result<()>;
     /// One preset as a preset file (`{"format": <kind id>, "version", …settings}`) and its name as
-    /// stored: a user preset's file as it is, a document entry in the same format. Built-ins are
-    /// refused.
+    /// stored: a user preset's file as it is (checked first for [`PresetKind::EXPORT_CHECKED`]), a
+    /// document entry in the same format. Built-ins are refused.
     fn export(&self, s: &Session, cmd: &str, name: &str, source: Source) -> Result<(String, Vec<u8>)>;
     /// Imports a preset file or a document's entries into the user presets or the active
     /// document's entries (`into`), resolving names that are taken by `on_conflict`.

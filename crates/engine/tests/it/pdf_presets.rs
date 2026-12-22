@@ -144,6 +144,35 @@ fn a_preset_keeps_no_password_and_no_job_option() {
     assert!(!written.contains("tiger"), "{written}");
 }
 
+/// The file of a preset that was edited by hand is exported without the passwords and job options
+/// in it, and with everything else, options of a newer version included. One that can't be read is
+/// refused, as its passwords can't be found, and the refusal repeats nothing of it.
+#[test]
+fn an_exported_preset_file_holds_no_password() {
+    let store = Arc::new(MemorySections::default());
+    let edited = json!({
+        "format": KIND, "version": 1, "bleed": true, "pages": "2", "openPassword": "tiger",
+        "security": {"permissionsPassword": "tiger"}, "holographic": {"foil": 2, "Password": "tiger"},
+    });
+    let newer = json!({"format": KIND, "version": 2, "openPassword": "tiger"});
+    let table = json!({KIND: {"Edited": edited.to_string(), "Newer": newer.to_string(), "Cut": &edited.to_string()[..90]}});
+    store.write(PRESETS_SECTION, serde_json::from_value(table).unwrap());
+    let mut s = session();
+    s.set_preset_place(Place::Sections(store));
+
+    let file = run(&mut s, "preset.export", json!({"kind": KIND, "name": "edited"}));
+    assert_eq!(file["name"], "Edited");
+    let bytes = designcraft_engine::cmd::base64_decode(file["base64"].as_str().unwrap());
+    let written: Value = serde_json::from_slice(&bytes).unwrap();
+    assert!(!written.to_string().contains("tiger"), "{written}");
+    assert_eq!((&written["format"], &written["bleed"], &written["pages"]), (&json!(KIND), &json!(true), &Value::Null));
+    assert_eq!(written["holographic"], json!({"foil": 2}));
+    for name in ["Newer", "Cut"] {
+        let e = refusal(&mut s, "preset.export", json!({"kind": KIND, "name": name}));
+        assert!(e.contains(name) && !e.contains("tiger"), "{e}");
+    }
+}
+
 /// A preset a newer version saved is used without the options this version doesn't have, which are
 /// named and stay in its file; a value this version refuses is refused with the preset's name,
 /// unless the call replaces it.

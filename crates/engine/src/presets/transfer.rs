@@ -98,7 +98,15 @@ pub(super) fn export<T: PresetKind>(s: &Session, cmd: &str, name: &str, source: 
                 return Err(bad(cmd, why));
             }
             let stored = stored_name::<T>(s, name);
-            let bytes = folder.export(&stored).map_err(|e| bad(cmd, folder_error::<T>(&stored, e)))?;
+            let bytes = if T::EXPORT_CHECKED {
+                // Read now, not from the cache, as the other kinds' files are.
+                let mut value = folder.load(&stored).map_err(|e| bad(cmd, folder_error::<T>(&stored, e)))?;
+                value.check().map_err(|e| bad(cmd, format!("`{stored}`: {e}")))?;
+                folder.to_bytes(&value)
+            } else {
+                folder.export(&stored)
+            };
+            let bytes = bytes.map_err(|e| bad(cmd, folder_error::<T>(&stored, e)))?;
             Ok((stored, bytes))
         }
         Source::Document => {
