@@ -157,8 +157,8 @@ fn boxes_bleed_and_marks() {
     assert!(s.contains("/MediaBox[0 0 630 810]"));
     assert!(s.contains("/BleedBox[0 0 630 810]"));
     let s = uncompressed(&d, PdfOptions { bleed: true, marks: Marks::ALL, pages: Some(vec![1]), ..Default::default() });
-    // margin = max(offset 6, bleed 9) + 18 + 6 = 33
-    assert!(s.contains("/MediaBox[0 0 678 858]"), "marks area");
+    // margin = max(offset 6, bleed 9) + 18 = 27
+    assert!(s.contains("/MediaBox[0 0 666 846]"), "marks area");
     assert!(s.contains("/All"), "registration colour");
     let bytes = export_pdf(&d, &Cache::new(), &PdfOptions { marks: Marks::ALL, pages: Some(vec![1]), ..Default::default() }).unwrap();
     let t = extract_text(&bytes);
@@ -207,18 +207,18 @@ fn slug_area_widens_the_media_box_and_prints() {
     });
     // A job note in the slug, outside the bleed.
     add_box(&mut d, Rect::new(-19.0, 805.0, 100.0, 815.0), "Slug Ink");
-    let with_slug = PdfOptions { bleed: true, slug: true, pages: Some(vec![0]), ..Default::default() };
+    let with_slug = PdfOptions { bleed: true, slug: Slug::Document, pages: Some(vec![0]), ..Default::default() };
     let s = uncompressed(&d, with_slug.clone());
     assert!(s.contains("/MediaBox[0 0 652 842]"), "{}", &s[..s.len().min(3000)]);
     assert!(s.contains("/TrimBox[20 30 632 822]"));
     assert!(s.contains("/BleedBox[11 21 641 831]"));
     assert!(s.contains("/Slug#20Ink"), "the slug's content prints");
-    let s = uncompressed(&d, PdfOptions { slug: false, ..with_slug.clone() });
+    let s = uncompressed(&d, PdfOptions { slug: Slug::Off, ..with_slug.clone() });
     assert!(s.contains("/MediaBox[0 0 630 810]"));
     assert!(!s.contains("/Slug#20Ink"), "without the slug area it is cut off");
-    // With printer's marks further out the slug only adds what the marks don't already cover.
+    // Printer's marks reach 27 pt: past the slug on three sides, not at the bottom.
     let s = uncompressed(&d, PdfOptions { marks: Marks::ALL, ..with_slug });
-    assert!(s.contains("/MediaBox[0 0 678 858]"), "marks (33 pt) reach past this slug");
+    assert!(s.contains("/MediaBox[0 0 666 849]"));
 }
 
 #[test]

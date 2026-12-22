@@ -9,6 +9,10 @@ pub(crate) mod graphics;
 mod grayscale;
 pub(crate) mod groups;
 mod job;
+mod layout;
+#[cfg(test)]
+#[cfg(not(target_arch = "wasm32"))]
+mod layout_tests;
 mod order;
 mod printers;
 mod run;
@@ -78,6 +82,15 @@ pub fn specs() -> Vec<CommandSpec> {
             "{…the parameters of file.print} → {groups: [{id, label, lines: [{key, label, value}]}], warnings: [text]}: the settings file.print would run with, in English and in the document's ruler unit, grouped as the Print dialog's sections (id: printer, general, setup, marksAndBleed, output, advanced). Reads the parameters as file.print does and refuses what it refuses, except a paper the queue doesn't offer; exports and sends nothing",
             has_doc,
             summary::print_summary
+        ),
+        cmd!(
+            query "file.printLayout",
+            "Print Layout",
+            [],
+            None,
+            "{…the parameters of file.print, previewSheet?: 1 (the sheet to lay out, 1-based; past either end the nearest one), paperSize?: [width, height] (pt; the paper, without asking the printer; default the paper `media` of the printer, else its default paper), imageable?: [left, top, right, bottom] (pt; the edges the printer can't print on; default what the printer reports)} → {outputMode: composite|gray|rgb|cmyk, paper: {width, height, source: printer|document (document: no paper is known, so it is the sheet's own size), label}, imageable: null|{left, top, right, bottom}, sheets: [{number, pages: [names], positions: [1-based], pageBoxes: [rect of each page], trim, bleed, marks: null|rect, slug: null|rect, content (the PDF's page box), scale, tiles: null, thumbnails: null, overflow: [rects of what falls outside the paper or the printable area]}] (only the sheet asked for), sheetCount, pageCount, skippedHidden, warnings: [text], custom: null}: where file.print's sheets land on the paper, each rect [x, y, width, height] in points from the paper's top left corner. Refuses what file.print refuses; exports and sends nothing. Naming a printer without paperSize asks it for its papers, which may take a while",
+            has_doc,
+            layout::print_layout
         ),
     ]
 }

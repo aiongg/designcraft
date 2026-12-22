@@ -1,7 +1,7 @@
 //! `file.print`: the PDF of each job, then its submission to the spooler.
 
 use designcraft_doc::Document;
-use designcraft_pdf::PdfOptions;
+use designcraft_pdf::{PdfError, PdfOptions, page_sheets};
 use serde_json::Value;
 #[cfg(not(target_arch = "wasm32"))]
 use serde_json::json;
@@ -24,7 +24,7 @@ pub(super) fn print(s: &mut Session, p: &Value) -> Result<Value> {
         let p = &export::effective_params(s, "file.print", designcraft_doc::OutputKind::Print, p)?;
         let p = &color::ColorPlan::parse("file.print", p)?.apply(p);
         let d = &s.doc()?.doc;
-        let opts = export::options(p, d.page_count())?;
+        let opts = export::options_for("file.print", p, d.page_count())?;
         let order = PageOrder::parse("file.print", p, opts.spreads)?;
         let job = build_job("file.print", p, String::new(), craft_print::backend())?;
         check(p, &job)?;
@@ -91,7 +91,7 @@ pub(super) fn print_with_backend(
     let p = &colors.apply(p);
     let d = &s.doc()?.doc;
     let page_count = d.page_count();
-    let opts = export::options(p, page_count)?;
+    let opts = export::options_for("file.print", p, page_count)?;
     let order = PageOrder::parse("file.print", p, opts.spreads)?;
     let base_job = build_job("file.print", p, d.title.clone(), backend)?;
     let (send, fonts) = (SendData::parse("file.print", p)?, Fonts::parse("file.print", p)?);
@@ -133,7 +133,7 @@ pub(super) fn print_with_backend(
         }
         let mut pdf = colors.export(s, &params)?;
         if send == SendData::None {
-            let opts = export::options(&params, page_count)?;
+            let opts = export::options_for("file.print", &params, page_count)?;
             replaced += designcraft_pdf::drawn_graphics(d, &s.cache, &opts).map_err(|e| bad("file.print", e.to_string()))?;
         }
         for font in std::mem::take(&mut pdf.subset_fallbacks) {
@@ -291,16 +291,22 @@ impl Pictures<'_> {
 type JobList = Vec<(String, Option<Vec<usize>>)>;
 
 /// [`jobs`] with each one's visible pages in print order, and how many pages were left out because their spread is
-/// hidden. A layout with none left is no job; a print with none left is refused.
+/// hidden. A layout with none left is no job; a print with none left is refused, as is one with a page larger than a PDF
+/// page can be.
 pub(super) fn visible_jobs(d: &Document, p: &Value, opts: &PdfOptions, order: &PageOrder) -> Result<(JobList, usize)> {
     let mut out = Vec::new();
     let mut skipped = 0;
     for (title, pages) in jobs(d, p)? {
         let job = order.job_pages(d, pages.as_deref().or(opts.pages.as_deref()))?;
         skipped += job.skipped;
-        if !job.all_hidden() {
-            out.push((title, job.pages));
+        if job.all_hidden() {
+            continue;
         }
+        let sheets = PdfOptions { pages: job.pages.clone(), ..opts.clone() };
+        if let Err(e @ PdfError::PageTooLarge) = page_sheets(d, &sheets) {
+            return Err(bad("file.print", e.to_string()));
+        }
+        out.push((title, job.pages));
     }
     if out.is_empty() && skipped > 0 {
         return Err(bad("file.print", ALL_HIDDEN));

@@ -6,5 +6,6 @@ mod button_actions;
 mod gradient_color_spaces;
 mod image_colour;
 mod image_content_cache;
+mod marks;
 mod page_entry_search_contract;
 mod spot_gradients;
