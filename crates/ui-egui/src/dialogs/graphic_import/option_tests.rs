@@ -296,7 +296,7 @@ fn a_channel_that_gives_no_clipping_path_says_why_before_ok() {
     // The channel's samples follow the grey ones, from byte 8 on.
     let filled = |marked: bool, level: u8| {
         let mut file = tiff(marked);
-        file[8..8 + 64 * 32 * 2].chunks_exact_mut(2).for_each(|pixel| pixel[1] = level);
+        file[8..8 + 64 * 32 * 2].as_chunks_mut::<2>().0.iter_mut().for_each(|pixel| pixel[1] = level);
         file
     };
     let prefix = "No clipping path: ";
