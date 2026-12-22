@@ -7,7 +7,7 @@ use designcraft_doc::Document;
 /// Swatches that got another name, from and to, in order.
 type Renames = Vec<(String, String)>;
 
-/// Runs `swatch.create` or `swatch.options` on `d`: a document, or one that holds the swatches new documents start with.
+/// Runs `swatch.create`, `swatch.options`, `swatch.load` or `swatch.read` on `d`: a document, or one that holds the swatches new documents start with.
 pub fn edit_swatches(d: &mut Document, id: &str, p: &Value) -> Result<Value> {
     edit_in(d, id, p).map(|(done, _)| done)
 }
@@ -16,6 +16,8 @@ fn edit_in(d: &mut Document, id: &str, p: &Value) -> Result<(Value, Renames)> {
     match id {
         "swatch.create" => create_in(d, p),
         "swatch.options" => options_in(d, p),
+        "swatch.load" => Ok((super::swatch_files::load_into(d, p)?, Vec::new())),
+        "swatch.read" => Ok((super::swatch_files::read_for(d, p)?, Vec::new())),
         _ => Err(EngineError::UnknownCommand(id.to_string())),
     }
 }
@@ -198,92 +200,6 @@ fn ranged<const N: usize>(v: &Value, model: &str, fields: [(&str, std::ops::Rang
 /// The swatch name of a colour value ("C=… M=… Y=… K=…" / "R=… G=… B=…" / "L=… a=… b=…").
 pub(super) fn value_name(color: designcraft_color::Color) -> String {
     designcraft_color::swatch::value_name(color)
-}
-
-pub(super) fn load_swatches(s: &mut Session, p: &Value) -> Result<Value> {
-    let bytes = match (str_param(p, "path"), str_param(p, "base64")) {
-        (_, Some(b)) => crate::cmd::file::base64_decode(b),
-        (Some(path), None) => crate::io::read_file(path).map_err(|e| bad("swatch.load", e))?,
-        _ => return Err(bad("swatch.load", "give `path` or `base64`")),
-    };
-    let incoming = designcraft_color::ase::read(&bytes).map_err(|e| bad("swatch.load", e.to_string()))?;
-    let replace = p.get("replace").and_then(Value::as_bool).unwrap_or(false);
-    s.edit(|d, _| {
-        // The position of the first swatch with each name, kept up to date as the file's colors are added.
-        let mut at: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
-        for (i, x) in d.swatches.iter().enumerate() {
-            at.entry(x.name.clone()).or_insert(i);
-        }
-        let mut names = FileNames::default();
-        let (mut added, mut replaced) = (0, 0);
-        for mut w in incoming {
-            // An unnamed color is named by its value, and a name the file already gave gets a number.
-            if w.name.is_empty()
-                && let SwatchValue::Color { color, .. } = w.value
-            {
-                w.name = value_name(color);
-                w.named = false;
-            }
-            w.name = names.unique(std::mem::take(&mut w.name));
-            match at.get(&w.name).and_then(|&i| d.swatches.get_mut(i)) {
-                Some(x) if x.locked => {}
-                Some(x) => {
-                    if replace {
-                        x.value = w.value;
-                        x.hidden = false;
-                        replaced += 1;
-                    }
-                }
-                None => {
-                    at.insert(w.name.clone(), d.swatches.len());
-                    d.swatches.push(w);
-                    added += 1;
-                }
-            }
-        }
-        Ok(json!({"added": added, "replaced": replaced}))
-    })
-}
-
-/// The swatch names one `.ase` file has given. A name already given gets the first free number
-/// ("Red 2"), as [`Styles::unique_name`] numbers names.
-#[derive(Default)]
-struct FileNames {
-    taken: std::collections::HashSet<String>,
-    /// The last number tried for each repeated name.
-    last: std::collections::HashMap<String, usize>,
-}
-
-impl FileNames {
-    fn unique(&mut self, base: String) -> String {
-        if self.taken.insert(base.clone()) {
-            return base;
-        }
-        // Each pass tries the next number, and only finitely many names are taken.
-        let n = self.last.entry(base.clone()).or_insert(1);
-        loop {
-            *n += 1;
-            let name = format!("{base} {n}");
-            if self.taken.insert(name.clone()) {
-                return name;
-            }
-        }
-    }
-}
-
-pub(super) fn save_swatches(s: &mut Session, p: &Value) -> Result<Value> {
-    let d = &s.doc()?.doc;
-    let names: Option<Vec<String>> =
-        p.get("names").and_then(Value::as_array).map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_string)).collect());
-    let chosen: Vec<Swatch> = d.swatches.iter().filter(|w| names.as_ref().is_none_or(|n| n.contains(&w.name))).cloned().collect();
-    let bytes = designcraft_color::ase::write(&chosen);
-    match str_param(p, "path") {
-        Some(path) => {
-            crate::io::write_file(path, &bytes).map_err(|e| bad("swatch.save", e))?;
-            Ok(json!({"path": path, "bytes": bytes.len()}))
-        }
-        None => Ok(json!({"base64": crate::cmd::file::base64_encode(&bytes)})),
-    }
 }
 
 pub(super) fn add_to_swatches(s: &mut Session, p: &Value) -> Result<Value> {

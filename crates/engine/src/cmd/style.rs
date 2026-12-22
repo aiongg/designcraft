@@ -18,6 +18,7 @@ pub(crate) mod refs;
 mod save;
 pub(crate) mod shortcut;
 mod sort;
+pub mod swatch_files;
 pub(crate) mod swatch_list;
 mod swatch_tint;
 mod swatches;
@@ -32,7 +33,7 @@ use save::save_styles;
 pub(crate) use shortcut::drop_adopted_taken as drop_adopted_taken_shortcuts;
 pub(crate) use shortcut::drop_taken as drop_taken_shortcuts;
 pub(crate) use swatch_list::{Brought, SwatchHere, bring_swatch};
-use swatches::{add_to_swatches, create_swatch, load_swatches, new_swatch, save_swatches, swatch_options};
+use swatches::{add_to_swatches, create_swatch, new_swatch, swatch_options};
 pub use swatches::{edit_swatches, parse_color, read_color};
 
 pub fn specs() -> Vec<CommandSpec> {
@@ -371,24 +372,6 @@ pub fn specs() -> Vec<CommandSpec> {
             "{path?, kinds?: [kind] (default all five), names?: {kind: [name]} (the kinds it names save only those styles, with the kind's built-ins; a kind not in `kinds` is refused)} — a .designcraft file with one empty page holding the chosen styles and everything they need, as Load Styles brings it: based-on chains, next styles, the character styles paragraph styles name, region cell styles, the paragraph styles of cell and object styles, swatches, numbered lists, composite fonts, mojikumi tables, export tags and their groups; `style.load` reads it → {path, styles: how many styles of those kinds it holds} or {base64}",
             has_doc,
             save_styles
-        ),
-        cmd!(
-            "swatch.load",
-            "Load Swatches…",
-            [],
-            None,
-            "{path?|base64?, replace?: bool} — colour swatches from a swatch exchange (.ase) file; a name the file repeats gets a number (\"Red 2\") and an unnamed color is named by its value; names already in the document are kept unless `replace` → {added, replaced}",
-            has_doc,
-            load_swatches
-        ),
-        cmd!(
-            noundo "swatch.save",
-            "Save Swatches for Exchange…",
-            [],
-            None,
-            "{path?, names?: [swatch names] (default: all colour swatches)} → {base64} or writes `path` (.ase)",
-            has_doc,
-            save_swatches
         ),
         cmd!(
             "object.color",

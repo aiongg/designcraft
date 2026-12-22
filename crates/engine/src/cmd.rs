@@ -78,7 +78,7 @@ mod presets;
 mod print;
 #[cfg(not(target_arch = "wasm32"))]
 pub use print::job_options as print_job_options;
-pub use style::edit_swatches;
+pub use style::{edit_swatches, swatch_files};
 mod qr;
 pub mod reference;
 mod rulers;
@@ -280,6 +280,7 @@ pub fn command_specs() -> &'static [CommandSpec] {
         v.extend(tabs::specs());
         v.extend(style::specs());
         v.extend(style::swatch_list::specs());
+        v.extend(style::swatch_files::specs());
         v.extend(prepress::specs());
         v.extend(load_styles::specs());
         v.extend(table::specs());
