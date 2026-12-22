@@ -769,6 +769,20 @@ fn a_new_page_size_in_parent_options_adjusts_like_the_page_tool() {
     assert_eq!(run(&mut s, json!({"parent": "A", "name": "Other"})), (was, false));
 }
 
+#[test]
+fn parent_options_refuses_a_bad_adjust_layout_whatever_else_it_is_given() {
+    let mut s = page();
+    let before = s.doc().unwrap().doc.clone();
+    for mut params in [json!({}), json!({"name": "Other"}), json!({"width": 600}), json!({"width": 700})] {
+        params["parent"] = json!("A");
+        params["adjustLayout"] = json!("yes");
+        let said = s.execute("layout.parents.options", &params).unwrap_err().to_string();
+        assert!(said.contains("adjustLayout"), "{params}: {said}");
+    }
+    let after = &s.doc().unwrap().doc;
+    assert!(before.parents == after.parents && before.spreads == after.spreads);
+}
+
 /// Document Setup runs a parent page's own page rule on the parent's objects, as the Page tool does.
 #[test]
 fn a_parent_page_with_a_page_rule_follows_it_in_document_setup() {
