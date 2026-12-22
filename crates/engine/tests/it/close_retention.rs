@@ -7,6 +7,9 @@ use designcraft_engine::Session;
 use serde_json::json;
 
 fn text_document(s: &mut Session, title: &str) -> StoryId {
+    // The system font catalog, once scanned, makes the layouts composed before it outdated. Scanned here, so that it doesn't
+    // happen while a test holds a layout.
+    let _ = designcraft_fonts::FontDb::global().families();
     s.execute("file.new", &json!({"title":title})).unwrap();
     let result = s.execute("frame.create", &json!({"rect":[36,36,300,300],"content":"text","text":"A retained story."})).unwrap();
     StoryId(result["story"].as_u64().unwrap())

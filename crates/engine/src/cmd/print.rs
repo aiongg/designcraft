@@ -647,6 +647,8 @@ mod tests {
     /// effects as images, CMYK print color, the same warnings.
     #[test]
     fn print_spools_what_export_pdf_writes() {
+        // Other tests change the process-wide colour settings, and two exports have to be made with the same.
+        let _settings = crate::colormgmt::lock_settings();
         let mut s = Session::new();
         s.execute("file.new", &json!({})).unwrap();
         let id = s.execute("frame.create", &json!({"rect": [72, 72, 200, 200]})).unwrap()["id"].clone();

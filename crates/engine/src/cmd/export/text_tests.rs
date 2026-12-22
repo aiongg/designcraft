@@ -684,6 +684,8 @@ fn a_blended_object_keeps_its_blend_mode_as_an_effects_image() {
 /// export makes of it keeps the blended colour where they overlap.
 #[test]
 fn a_level_blend_rasterised_for_powerpoint_keeps_its_overlap_colour() {
+    // Other tests change the process-wide colour settings, and the pictures compared have to be drawn with the same.
+    let _settings = crate::colormgmt::lock_settings();
     let mut s = Session::new();
     s.execute("file.new", &json!({"width": 200, "height": 200, "pages": 1})).unwrap();
     let b = s.execute("frame.create", &json!({"rect": [20, 20, 120, 120]})).unwrap()["id"].as_u64().unwrap();

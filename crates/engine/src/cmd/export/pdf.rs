@@ -1094,6 +1094,8 @@ mod page_list_tests {
     /// The list says which pages to export, not how many times.
     #[test]
     fn a_page_named_twice_is_exported_once_either_way() {
+        // Other tests change the process-wide colour settings, and two exports have to be made with the same.
+        let _settings = crate::colormgmt::lock_settings();
         let mut s = doc(4);
         for (pages, want) in [
             (json!("2,2"), 1),
