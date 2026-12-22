@@ -243,7 +243,9 @@ fn copy_pages(
         let Some(from) = src.page(abs) else { continue };
         // The other pages of its spread keep their objects and guides when its width changes.
         if let Some((si, pi)) = page_loc_by_id(d, id) {
-            super::pages::resize_spread_page(d, SpreadRef::Doc(si), pi, (Some(from.width), Some(from.height)), 0, &owners, None);
+            // A new page has no rule yet, and no objects: it takes both below.
+            let mut follow = super::pages::Follow { before: None, rules: &mut crate::cmd::liquid::Adaptation::new(false) };
+            super::pages::resize_spread_page(d, SpreadRef::Doc(si), pi, (Some(from.width), Some(from.height)), 0, &owners, &mut follow);
         }
         let Some((si, pi)) = page_loc_by_id(d, id) else { continue };
         let pg = &mut Arc::make_mut(&mut d.spreads[si]).pages[pi];

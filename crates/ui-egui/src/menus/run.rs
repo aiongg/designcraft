@@ -914,6 +914,7 @@ fn run_ui_part2(app: &mut DesignApp, id: &str, p: &Value) -> Option<Result<Value
         }
         "app.exportBatch" => return Some(open_export_batch(app, p)),
         "app.parentOptions" | "app.alternateLayoutOptions" => return Some(open_layout_options(app, id)),
+        "app.liquidRule" => return Some(crate::page_rules::run_command(app, p)),
         "app.tabsPanel" => {
             toggle_tabs_panel(app);
             Ok(Value::Null)

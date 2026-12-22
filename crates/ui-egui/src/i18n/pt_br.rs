@@ -1014,7 +1014,7 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("Resize Page", "Redimensionar página"),
     ("Liquid Page Rule:", "Regra de página líquida:"),
     ("Show Parent Page Overlay", "Mostrar sobreposição da página principal"),
-    ("Controlled by Parent", "Controlado pela página principal"),
+    ("Based on Parent", "Controlado pela página principal"),
     ("US Business Card", "Cartão de visita EUA"),
     ("Object is pinned relative to the page edge. Click to release.", "O objeto está fixado em relação à borda da página. Clique para liberar."),
     ("Click to pin the object relative to the page edge.", "Clique para fixar o objeto em relação à borda da página."),

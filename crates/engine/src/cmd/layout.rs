@@ -20,7 +20,8 @@ mod parents;
 mod registry;
 mod sections;
 
-pub(crate) use pages::{resize_pages, resize_pages_owned};
+pub(crate) use pages::{resize_pages, resize_pages_owned, with_adapted};
+pub(super) use parents::{parent_page_target, parents_param};
 pub use sections::chapter_numbering;
 
 pub fn specs() -> Vec<CommandSpec> {

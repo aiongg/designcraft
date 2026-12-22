@@ -3,150 +3,25 @@
 
 use std::sync::Arc;
 
-use designcraft_doc::{Content, Document, Item, LiquidRule, ObjectLiquid, Orientation, SpreadRef};
-use designcraft_geom::{Affine, Rect};
+use designcraft_doc::{Document, LiquidRule, ObjectLiquid, Orientation, SpreadRef};
 use serde_json::{Value, json};
 
 use super::{CommandSpec, bad, cmd, has_doc, has_selection, str_param, targets};
 use crate::Result;
+use page_rule::rule_param;
 
-/// One axis of an object-based rule: the new (lo, hi) for an object at (lo, hi) on a page that
-/// went from (o0, o1) to (n0, n1).
-fn axis(lo: f64, hi: f64, o: (f64, f64), n: (f64, f64), pin_lo: bool, pin_hi: bool, resize: bool) -> (f64, f64) {
-    let k = (n.1 - n.0) / (o.1 - o.0).max(1e-9);
-    let w = hi - lo;
-    let nw = if resize { w * k } else { w };
-    match (pin_lo, pin_hi) {
-        (true, true) if resize => (n.0 + (lo - o.0), n.1 - (o.1 - hi)),
-        (true, true) => {
-            let c = (n.0 + (lo - o.0) + n.1 - (o.1 - hi)) / 2.0;
-            (c - w / 2.0, c + w / 2.0)
-        }
-        (true, false) => (n.0 + (lo - o.0), n.0 + (lo - o.0) + nw),
-        (false, true) => (n.1 - (o.1 - hi) - nw, n.1 - (o.1 - hi)),
-        (false, false) => {
-            let c = n.0 + ((lo + hi) / 2.0 - o.0) * k;
-            (c - nw / 2.0, c + nw / 2.0)
-        }
-    }
-}
+mod adapt;
+#[cfg(test)]
+mod model_tests;
+mod page_rule;
+#[cfg(test)]
+mod rule_tests;
 
-/// The new spread-space bounds of an object at `b` under `rule`.
-fn target(rule: LiquidRule, b: Rect, old: Rect, new: Rect, liquid: Option<ObjectLiquid>, vguides: &[f64], hguides: &[f64]) -> Rect {
-    let (ox, oy, nx, ny) = ((old.x0, old.x1), (old.y0, old.y1), (new.x0, new.x1), (new.y0, new.y1));
-    match rule {
-        LiquidRule::Off | LiquidRule::ControlledByParent => b,
-        LiquidRule::ReCenter => b + (new.center() - old.center()),
-        LiquidRule::Scale => {
-            let k = (new.width() / old.width()).min(new.height() / old.height());
-            let c = new.center() + (b.center() - old.center()) * k;
-            Rect::from_center_size(c, (b.width() * k, b.height() * k))
-        }
-        LiquidRule::GuideBased => {
-            let sx = vguides.iter().any(|g| *g > b.x0 && *g < b.x1);
-            let sy = hguides.iter().any(|g| *g > b.y0 && *g < b.y1);
-            let (x0, x1) = axis(b.x0, b.x1, ox, nx, false, false, sx);
-            let (y0, y1) = axis(b.y0, b.y1, oy, ny, false, false, sy);
-            Rect::new(x0, y0, x1, y1)
-        }
-        LiquidRule::ObjectBased => {
-            let l = liquid.unwrap_or(ObjectLiquid { resize_width: true, resize_height: true, ..Default::default() });
-            let (x0, x1) = axis(b.x0, b.x1, ox, nx, l.pin_left, l.pin_right, l.resize_width);
-            let (y0, y1) = axis(b.y0, b.y1, oy, ny, l.pin_top, l.pin_bottom, l.resize_height);
-            Rect::new(x0, y0, x1, y1)
-        }
-    }
-}
-
-/// Re-flow page `pi` of spread `sr` after it went from `old` to its current bounds (its objects are
-/// still placed relative to `old`). `item_pages` holds the page each of the spread's objects was on
-/// before the resize, so that resizing several pages doesn't give an object to another one. Nothing
-/// happens with the rule off.
-pub(crate) fn apply_with_owners(d: &mut Document, sr: SpreadRef, pi: usize, old: Rect, item_pages: &[Option<usize>]) {
-    let Some(sp) = d.spread(sr) else { return };
-    let Some(pg) = sp.pages.get(pi) else { return };
-    let (rule, new) = (effective_rule(d, sr, pi), pg.bounds());
-    if rule == LiquidRule::Off || old == new || old.width() < 1e-6 || old.height() < 1e-6 {
-        return;
-    }
-    let liquid_guides = |o: Orientation| pg.guides.iter().filter(|g| g.liquid && g.orientation == o).map(|g| g.position).collect::<Vec<_>>();
-    let (vg, hg) = (liquid_guides(Orientation::Vertical), liquid_guides(Orientation::Horizontal));
-    let strokes = false;
-    let Some(sp) = d.spread_mut(sr) else { return };
-    for (idx, it) in sp.items.iter_mut().enumerate() {
-        let b = it.bounds();
-        let owned = item_pages.get(idx).copied().flatten() == Some(pi);
-        if !owned || b.width() < 1e-9 || b.height() < 1e-9 {
-            continue;
-        }
-        let to = target(rule, b, old, new, it.liquid, &vg, &hg);
-        if to == b {
-            continue;
-        }
-        let m = Affine::translate((to.x0, to.y0))
-            * Affine::scale_non_uniform(to.width() / b.width(), to.height() / b.height())
-            * Affine::translate((-b.x0, -b.y0));
-        let it: &mut Item = Arc::make_mut(it);
-        if rule == LiquidRule::Scale {
-            super::object::scale_item(it, m, (to.width() / b.width()).abs(), strokes);
-        } else if matches!(it.content, Content::Group { .. }) {
-            it.xf = m * it.xf;
-        } else {
-            // The frame stretches; content keeps its size unless the frame auto-fits it.
-            let inner = it.xf.inverse() * m * it.xf;
-            super::object::bake(it, inner);
-            let ib = it.inner_bounds();
-            if let Content::Graphic(g) = &mut it.content {
-                let o = inner * designcraft_geom::Point::ZERO;
-                g.xf = Affine::translate(o.to_vec2()) * g.xf;
-                if let Some(xf) = g.fitted(ib, g.auto_fit) {
-                    g.xf = xf;
-                }
-            }
-        }
-    }
-}
-
-/// The rule page `pi` of spread `sr` follows: its own, or its parent page's when it's controlled
-/// by the parent (Off when that's unset too).
-pub(crate) fn effective_rule(d: &Document, sr: SpreadRef, pi: usize) -> LiquidRule {
-    let Some(pg) = d.spread(sr).and_then(|sp| sp.pages.get(pi)) else { return LiquidRule::Off };
-    match sr {
-        SpreadRef::Doc(_) => d.page_rule(pg),
-        _ if pg.liquid == LiquidRule::ControlledByParent => LiquidRule::Off,
-        _ => pg.liquid,
-    }
-}
-
-fn rule_param(p: &Value, id: &str) -> Result<LiquidRule> {
-    serde_json::from_value(p.get("rule").cloned().unwrap_or(json!("off")))
-        .map_err(|_| bad(id, "`rule`: off|scale|reCenter|guideBased|objectBased|controlledByParent"))
-}
+pub(crate) use adapt::{Adaptation, Adapted};
 
 pub fn specs() -> Vec<CommandSpec> {
-    vec![
-        cmd!(
-            "liquid.pageRule",
-            "Liquid Page Rule",
-            ["Layout", "Liquid Layout"],
-            None,
-            "{rule: off|scale|reCenter|guideBased|objectBased|controlledByParent (the parent page's rule), pages?: [1-based] (default: all)}",
-            has_doc,
-            |s, p| {
-                let rule = rule_param(p, "liquid.pageRule")?;
-                let pages: Option<Vec<usize>> =
-                    p.get("pages").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_u64).map(|n| n as usize).collect());
-                s.edit(|d, _| {
-                    let n = d.page_count();
-                    let list = pages.clone().unwrap_or_else(|| (1..=n).collect());
-                    for page in &list {
-                        let Some((si, pi)) = page.checked_sub(1).and_then(|i| d.page_loc(i)) else { continue };
-                        Arc::make_mut(&mut d.spreads[si]).pages[pi].liquid = rule;
-                    }
-                    Ok(json!({"pages": list.len()}))
-                })
-            }
-        ),
+    let mut specs = page_rule::specs();
+    specs.extend([
         cmd!(
             "liquid.object",
             "Object Liquid Settings",
@@ -195,7 +70,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Create Alternate Layout…",
             ["Layout"],
             None,
-            "{name, width, height, from?: source layout name|index (default: the first), fromName?: names the source layout, rule?: page rule for the copies (default: keep each page's)} → {layout, firstPage, pages} — the source layout's pages copied after the last page at the new size (a layout of their own, its own column in the Pages panel), objects following the liquid rules",
+            "{name, width, height, from?: source layout name|index (default: the first), fromName?: names the source layout, rule?: page rule for the copies (default: keep each page's)} → {layout, firstPage, pages, adapted? (as for layout.pageSize)} — the source layout's pages copied after the last page at the new size (a layout of their own, its own column in the Pages panel), objects following the liquid rules",
             has_doc,
             create_alternate
         ),
@@ -222,11 +97,12 @@ pub fn specs() -> Vec<CommandSpec> {
             "Alternate Layout Options…",
             ["Layout"],
             None,
-            "{layout: name|index, name?, width?, height?} → {layout} — rename the layout, or resize its pages (objects follow the liquid rules)",
+            "{layout: name|index, name?, width?, height?} → {layout, adapted? (as for layout.pageSize)} — rename the layout, or resize its pages (objects follow the liquid rules)",
             has_doc,
             alternate_options
         ),
-    ]
+    ]);
+    specs
 }
 
 /// A layout named by a command parameter: its name or its index in [`Document::layouts`].
@@ -285,6 +161,7 @@ fn copy_layout(
     name: &str,
     size: Option<(f64, f64)>,
     rule: Option<LiquidRule>,
+    mut rules: Adaptation,
 ) -> Result<Value> {
     let n = d.page_count();
     let count = from.end.saturating_sub(from.start);
@@ -360,9 +237,10 @@ fn copy_layout(
     }
     if let Some((w, h)) = size {
         let pages: Vec<usize> = (n + 1..=n + count).collect();
-        super::layout::resize_pages_owned(d, &owners, &pages, Some(w), Some(h));
+        super::layout::resize_pages_owned(d, &owners, &pages, (Some(w), Some(h)), &mut rules);
     }
-    Ok(json!({"layout": name, "firstPage": n + 1, "pages": count}))
+    let adapted = rules.finish(d);
+    Ok(super::layout::with_adapted(json!({"layout": name, "firstPage": n + 1, "pages": count}), adapted))
 }
 
 fn create_alternate(s: &mut crate::Session, p: &Value) -> Result<Value> {
@@ -376,6 +254,7 @@ fn create_alternate(s: &mut crate::Session, p: &Value) -> Result<Value> {
         None | Some(Value::Null) => s.doc()?.doc.layouts().into_iter().next().ok_or_else(|| bad(ID, "no layout"))?,
         v => layout_param(ID, &s.doc()?.doc, v)?,
     };
+    let rules = Adaptation::new(s.prefs.scale_strokes);
     s.edit(|d, _| {
         if let Some(fname) = from_name {
             let index = d.layouts().iter().position(|l| l.start == from.start);
@@ -384,7 +263,7 @@ fn create_alternate(s: &mut crate::Session, p: &Value) -> Result<Value> {
                 sec.layout = Some(fname);
             }
         }
-        copy_layout(ID, d, &from, &name, Some((w, h)), rule)
+        copy_layout(ID, d, &from, &name, Some((w, h)), rule, rules)
     })
 }
 
@@ -396,7 +275,8 @@ fn duplicate_alternate(s: &mut crate::Session, p: &Value) -> Result<Value> {
         // Kept within a layout name's 100 characters.
         None => format!("{} copy", from.name.chars().take(95).collect::<String>()),
     };
-    s.edit(|d, _| copy_layout(ID, d, &from, &name, None, None))
+    let rules = Adaptation::new(s.prefs.scale_strokes);
+    s.edit(|d, _| copy_layout(ID, d, &from, &name, None, None, rules))
 }
 
 fn delete_alternate(s: &mut crate::Session, p: &Value) -> Result<Value> {
@@ -429,6 +309,7 @@ fn alternate_options(s: &mut crate::Session, p: &Value) -> Result<Value> {
     if name.as_ref().is_none_or(|n| *n == layout.name) && w.is_none() && h.is_none() {
         return Ok(json!({"layout": layout.name}));
     }
+    let mut rules = Adaptation::new(s.prefs.scale_strokes);
     s.edit(|d, _| {
         let mut out = layout.name.clone();
         if let Some(name) = name {
@@ -439,9 +320,10 @@ fn alternate_options(s: &mut crate::Session, p: &Value) -> Result<Value> {
         }
         if w.is_some() || h.is_some() {
             let pages: Vec<usize> = (layout.start + 1..=layout.end).collect();
-            super::layout::resize_pages(d, &pages, w, h);
+            super::layout::resize_pages(d, &pages, w, h, &mut rules);
         }
-        Ok(json!({"layout": out}))
+        let adapted = rules.finish(d);
+        Ok(super::layout::with_adapted(json!({"layout": out}), adapted))
     })
 }
 
@@ -479,7 +361,7 @@ mod tests {
     }
 
     /// Document Setup moves a page's objects and guides with it, and the crossing test judges them
-    /// together: a frame over the guide stretches with the page.
+    /// together: a frame over the guide stretches with the page, and the guide keeps its place in it.
     #[test]
     fn document_setup_judges_liquid_guides_where_the_objects_were() {
         let mut s = Session::new();
@@ -493,7 +375,7 @@ mod tests {
         let b = bounds(&s, frame);
         assert!((b.width() - 100.0 * 700.0 / 612.0).abs() < 1e-6, "the guide crossed the frame, so it stretches: {b:?}");
         let after = s.doc().unwrap().doc.page(2).map(|p| p.guides[0].position - p.x).unwrap();
-        assert!((after - before).abs() < 1e-6, "the guide itself follows its page: {before} pt into it, then {after}");
+        assert!((after - before * 700.0 / 612.0).abs() < 1e-6, "the guide keeps its fraction of the page: {before} pt into it, then {after}");
     }
 
     #[test]

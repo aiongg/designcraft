@@ -6818,6 +6818,24 @@ mod liquid_page_rules {
     }
 
     #[test]
+    fn the_export_report_counts_objects_whose_pins_are_not_written() {
+        let mut d = import_idml(&fixture(Some("ObjectBased"), None)).unwrap();
+        let report = |d: &Document| export_idml_report(d, &ExportOptions::default()).1;
+        let layer = d.default_layer();
+        let usual = designcraft_doc::ObjectLiquid { resize_width: true, resize_height: true, ..Default::default() };
+        let pinned = designcraft_doc::ObjectLiquid { pin_left: true, ..usual };
+        for (id, liquid) in [(9001, Some(usual)), (9002, None)] {
+            let path = shapes::rectangle(Rect::new(10.0, 10.0, 60.0, 60.0));
+            let mut it = designcraft_doc::Item::new(designcraft_doc::ItemId(id), layer, Shape::Rectangle, path);
+            it.liquid = liquid;
+            Arc::make_mut(&mut d.spreads[0]).items.push(Arc::new(it));
+        }
+        assert!(!report(&d).iter().any(|w| w.contains("liquid")), "the usual settings are no loss");
+        d.item_mut(designcraft_doc::ItemId(9002)).unwrap().liquid = Some(pinned);
+        assert!(report(&d).contains(&"object liquid constraints not written (1 object)".to_owned()));
+    }
+
+    #[test]
     fn import_literal_xml() {
         let baseline = import_idml(&fixture(None, None)).unwrap();
         assert_eq!((baseline.spreads.len(), baseline.parents.len()), (1, 2));

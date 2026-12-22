@@ -2256,7 +2256,7 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("Resize Page", "שינוי גודל עמוד"),
     ("Liquid Page Rule:", "כלל עמוד גמיש:"),
     ("Show Parent Page Overlay", "הצגת שכבת-על של עמוד אב"),
-    ("Controlled by Parent", "נשלט על ידי עמוד אב"),
+    ("Based on Parent", "נשלט על ידי עמוד אב"),
     ("US Business Card", "כרטיס ביקור אמריקאי"),
     (
         "Object is pinned relative to the page edge. Click to release.",

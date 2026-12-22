@@ -3754,6 +3754,26 @@ fn hide_and_show_menu_items() {
     assert_eq!(unique.len(), items.len(), "each (menu, label) is listed once, so Edit › Menus has one row per key");
 }
 
+/// Layout › Liquid Layout as drawn: radio rows, the one for the page's rule on.
+#[test]
+fn the_liquid_layout_menu_shows_the_page_rule_as_a_radio_row() {
+    let mut app = DesignApp::new(designcraft_engine::Session::new(), crate::Services::default());
+    app.ui.language = "en".into();
+    app.run("file.new", json!({"pages": 1})).unwrap();
+    app.run("liquid.pageRule", json!({"rule": "reCenter"})).unwrap();
+    app.session.set_tool("page");
+    app.run("layout.selectPage", json!({"page": 1})).unwrap();
+    let layout = menu_tree().into_iter().find(|(m, _)| *m == "Layout").unwrap().1;
+    let liquid = layout.into_iter().find_map(|i| if let Item::Sub(n, c) = i { (n == "Liquid Layout").then_some(c) } else { None }).unwrap();
+    let h = open_menu(&mut app, vec![("Layout", liquid)], egui::vec2(500.0, 600.0));
+    let on = |name: &str| h.get_by_role_and_label(Role::MenuItemRadio, name).accesskit_node().toggled();
+    let (yes, no) = (Some(egui::accesskit::Toggled::True), Some(egui::accesskit::Toggled::False));
+    for (name, want) in [("Off", no), ("Re-center", yes), ("Based on Parent", no)] {
+        assert_eq!(on(name), want, "{name}");
+    }
+    assert!(shown_rows(&h).iter().any(|row| row == "Liquid Layout Panel"));
+}
+
 /// The Type menu as drawn: the name of every row it shows.
 fn drawn_type_menu(app: &mut DesignApp) -> Vec<String> {
     let ty = menu_tree().into_iter().find(|(m, _)| *m == "Type").unwrap().1;

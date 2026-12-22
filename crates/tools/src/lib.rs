@@ -35,7 +35,7 @@ use serde_json::Value;
 
 pub use catalog::{SPLIT_IN_TWO_COLUMNS, TOOL_GROUPS, ToolInfo, tool_info};
 pub use layout::{CanvasLayout, SpreadSlot};
-pub use nav::ZoomTool;
+pub use nav::{ZoomTool, liquid_rule_label};
 /// The exact text an IME commit types (see [`Tool::ime_commit`]).
 pub use text::{ime_commit_text, text_caret};
 

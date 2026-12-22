@@ -1654,7 +1654,7 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("Resize Page", "ページのサイズを変更"),
     ("Liquid Page Rule:", "リキッドページルール:"),
     ("Show Parent Page Overlay", "親ページオーバーレイを表示"),
-    ("Controlled by Parent", "親ページで制御"),
+    ("Based on Parent", "親ページで制御"),
     ("US Business Card", "US 名刺"),
     ("Object is pinned relative to the page edge. Click to release.", "オブジェクトはページの端を基準に固定されています。クリックすると解除します。"),
     ("Click to pin the object relative to the page edge.", "クリックすると、オブジェクトをページの端を基準に固定します。"),

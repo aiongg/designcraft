@@ -29,7 +29,7 @@ use lines::{AxisMap, AxisRule, Line, LineKind, Near, PageAxis, SAME, Side, Span,
 use place::{Held, Placement, clear_of, keeps_proportions, transform_item, visible_extent};
 
 /// Position and size changes smaller than this, in points, are not reported; see [`noticeable`].
-const NOTICEABLE: f64 = 1e-4;
+pub(crate) const NOTICEABLE: f64 = 1e-4;
 
 /// One page's place and lines, in spread coordinates.
 #[derive(Clone, Debug)]
@@ -163,7 +163,7 @@ impl LayoutSnapshot {
         if mode == AdjustMode::Automatic {
             for r in d.spread_refs() {
                 for (pi, pg) in d.spread(r).into_iter().flat_map(|sp| sp.pages.iter().enumerate()) {
-                    if crate::cmd::liquid::effective_rule(d, r, pi) != designcraft_doc::LiquidRule::Off {
+                    if d.effective_page_rule(r, pi) != designcraft_doc::LiquidRule::Off {
                         ruled.insert(pg.id);
                     }
                 }
@@ -199,7 +199,7 @@ impl LayoutSnapshot {
 
 /// Whether an object shares an area with `area`; a line without a width also when it lies on its
 /// edge.
-fn reaches(b: Rect, area: Rect) -> bool {
+pub(crate) fn reaches(b: Rect, area: Rect) -> bool {
     let along = |lo: f64, hi: f64, from: f64, to: f64| {
         if hi - lo <= SAME { hi >= from - SAME && lo <= to + SAME } else { lo < to - SAME && hi > from + SAME }
     };
@@ -360,7 +360,7 @@ fn count_changes(d: &Document, placed_from: &HashMap<ItemId, (PageId, Rect)>, pa
 
 /// How much an object's size or place must change to count, in points. Auto-size leaves a frame that
 /// is nearly as large as its text, so a frame set again can come out that much off its old size.
-fn noticeable(it: &Item) -> f64 {
+pub(crate) fn noticeable(it: &Item) -> f64 {
     let mut stack = vec![it];
     while let Some(it) = stack.pop() {
         if it.text_frame().is_some_and(|t| t.options.auto_size != AutoSize::Off) {

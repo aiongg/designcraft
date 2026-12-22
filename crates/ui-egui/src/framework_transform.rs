@@ -579,6 +579,18 @@ pub(crate) fn choice<T: craft_behavior::Value>(
     select(ui, at, id, Picker { label, current, entries: &entries, placeholder }, false)
 }
 
+/// [`choice`] over `entries`, whose closed labels the select shows.
+pub(crate) fn choice_of<T: craft_behavior::Value>(
+    ui: &mut egui::Ui,
+    at: Option<Rect>,
+    id: egui::Id,
+    label: &str,
+    current: Option<T>,
+    entries: &[Entry<T>],
+) -> Option<T> {
+    select(ui, at, id, Picker { label, current, entries, placeholder: None }, false)
+}
+
 /// What a select over `entries` shows: its name, the current value (`None` for none of them) and the text it shows
 /// then.
 struct Picker<'e, 'a, T> {

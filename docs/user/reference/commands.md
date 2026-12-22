@@ -2065,7 +2065,7 @@ How to read an entry:
 **Alternate Layout Options…** · menu: Layout
 
 ```text
-{layout: name|index, name?, width?, height?} → {layout} — rename the layout, or resize its pages (objects follow the liquid rules)
+{layout: name|index, name?, width?, height?} → {layout, adapted? (as for layout.pageSize)} — rename the layout, or resize its pages (objects follow the liquid rules)
 ```
 
 ### `layout.chapterNumbering`
@@ -2081,7 +2081,7 @@ How to read an entry:
 **Create Alternate Layout…** · menu: Layout
 
 ```text
-{name, width, height, from?: source layout name|index (default: the first), fromName?: names the source layout, rule?: page rule for the copies (default: keep each page's)} → {layout, firstPage, pages} — the source layout's pages copied after the last page at the new size (a layout of their own, its own column in the Pages panel), objects following the liquid rules
+{name, width, height, from?: source layout name|index (default: the first), fromName?: names the source layout, rule?: page rule for the copies (default: keep each page's)} → {layout, firstPage, pages, adapted? (as for layout.pageSize)} — the source layout's pages copied after the last page at the new size (a layout of their own, its own column in the Pages panel), objects following the liquid rules
 ```
 
 ### `layout.createGuides`
@@ -2105,7 +2105,7 @@ How to read an entry:
 **Document Setup…** · menu: File · shortcut: `Cmd+Alt+P`
 
 ```text
-{width?, height?, pages?: count, startPage?: n, facingPages?, binding?: leftToRight|rightToLeft, intent?: print|web|mobile, margins?: n | {top, bottom, inside, outside} (every page and parent page), bleed?, slug?: n | [top, bottom, inside, outside], adjustLayout?: bool (objects and ruler guides follow the new page size, margins and bleed by the rules of layout.adjustment; default: whether those are enabled, for a change of size, margins or facing pages; without it they keep their distance from their page's edge), adjustFontSize?, fontSizeLimits?, minFontSize?, maxFontSize?, adjustLockedContent? (as for layout.adjust)} → the document setup (margins: the first page's), and adjusted? (as for layout.adjust)
+{width?, height?, pages?: count, startPage?: n, facingPages?, binding?: leftToRight|rightToLeft, intent?: print|web|mobile, margins?: n | {top, bottom, inside, outside} (every page and parent page), bleed?, slug?: n | [top, bottom, inside, outside], adjustLayout?: bool (objects and ruler guides follow the new page size, margins and bleed by the rules of layout.adjustment; default: whether those are enabled, for a change of size, margins or facing pages; without it they keep their distance from their page's edge), adjustFontSize?, fontSizeLimits?, minFontSize?, maxFontSize?, adjustLockedContent? (as for layout.adjust)} → the document setup (margins: the first page's), adjusted? (as for layout.adjust) and adapted? (as for layout.pageSize)
 ```
 
 ### `layout.marginsAndColumns`
@@ -2153,7 +2153,7 @@ How to read an entry:
 **Page Size**
 
 ```text
-{pages: [1-based page numbers], width?, height?, preset?: "A4"|"Letter"|…, anchor?: 0–8 (reference point that stays put, row-major from the top-left; default 0), adjustLayout?: bool (objects and ruler guides follow the page's lines by the rules of layout.adjustment, whatever the anchor and the page's liquid rule; default: whether those are enabled, except on pages with a liquid rule)} → {pages: how many, adjusted? (as for layout.adjust)} — pages of their own size (Page tool); without an adjustment objects keep their place relative to the anchor, or follow the page's liquid rule
+{pages: [1-based page numbers], width?, height?, preset?: "A4"|"Letter"|…, anchor?: 0–8 (reference point that stays put, row-major from the top-left; default 0), adjustLayout?: bool (objects and ruler guides follow the page's lines by the rules of layout.adjustment, whatever the anchor and the page's liquid rule; default: whether those are enabled, except on pages with a liquid rule)} → {pages: how many, adjusted? (as for layout.adjust), adapted? (when a page followed its liquid rule): {pages, moved, resized (objects), guidesMoved}} — pages of their own size (Page tool); without an adjustment objects keep their place relative to the anchor, or follow the page's liquid rule
 ```
 
 ### `layout.pages.applyParent`
@@ -2241,7 +2241,7 @@ How to read an entry:
 **Parent Page Size**
 
 ```text
-{parent: spread id, page: 0-based parent page index, width?, height?, anchor?: 0–8, adjustLayout?: bool (as for layout.pageSize)} → {parent, page, adjusted? (as for layout.adjust)} — resize only this parent page, keeping document page sizes independent
+{parent: spread id, page: 0-based parent page index, width?, height?, anchor?: 0–8, adjustLayout?: bool (as for layout.pageSize)} → {parent, page, adjusted? (as for layout.adjust), adapted? (as for layout.pageSize)} — resize only this parent page, keeping document page sizes independent
 ```
 
 ### `layout.parents.delete`
@@ -2281,7 +2281,7 @@ How to read an entry:
 **Parent Options…**
 
 ```text
-{parent: id|"B-Parent"|"B", prefix?: 1–4 characters without `-`, name?, basedOn?: id|"A-Parent"|"A"|null (= [None]), pages?: 1–10, preset?: page size name, width?: points, height?: points, orientation?: portrait|landscape (applied after width/height: it puts the shorter side as width for portrait, as height for landscape, so it can swap them), adjustLayout?: bool (a new size adjusts as in layout.pageSize)} — edit a parent spread's name, base, page count, size and orientation → {parent, prefix, name, basedOn, adjusted? (as for layout.adjust)}
+{parent: id|"B-Parent"|"B", prefix?: 1–4 characters without `-`, name?, basedOn?: id|"A-Parent"|"A"|null (= [None]), pages?: 1–10, preset?: page size name, width?: points, height?: points, orientation?: portrait|landscape (applied after width/height: it puts the shorter side as width for portrait, as height for landscape, so it can swap them), adjustLayout?: bool (a new size adjusts as in layout.pageSize)} — edit a parent spread's name, base, page count, size and orientation → {parent, prefix, name, basedOn, adjusted? (as for layout.adjust), adapted? (as for layout.pageSize)}
 ```
 
 ### `layout.removeOverrides`
@@ -2526,10 +2526,18 @@ How to read an entry:
 
 ### `liquid.pageRule`
 
-**Liquid Page Rule** · menu: Layout › Liquid Layout
+**Liquid Page Rule**
 
 ```text
-{rule: off|scale|reCenter|guideBased|objectBased|controlledByParent (the parent page's rule), pages?: [1-based] (default: all)}
+{rule: off|scale|reCenter|guideBased|objectBased|controlledByParent (the parent page's rule), pages?: [1-based page numbers] | parents?: [id|"A-Parent"|"A"] (each of their pages) | parent?: spread id, page?: 0-based page index in that parent (none of these: every document page)} → {pages: how many, rule} — how objects follow when the pages change size; nothing moves now
+```
+
+### `liquid.pageRules`
+
+**Liquid Page Rules**
+
+```text
+{} → [{page: 1-based | {parent: spread id, page: 0-based}, rule, effective: the rule it follows (the parent page's for controlledByParent, off without one)}] — of every document page, then every parent page
 ```
 
 ## list

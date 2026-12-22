@@ -443,6 +443,14 @@ pub(crate) fn pages_to_delete(app: &DesignApp) -> Vec<usize> {
     selected_pages(app, &st.doc, crate::canvas::current_page(app).unwrap_or(0), st.editing_parents)
 }
 
+/// The document pages and the parents that show as selected, or the current page while none do. Commands on both kinds act
+/// on these; at most one of the two lists has entries.
+pub(crate) fn selected(app: &DesignApp) -> (Vec<usize>, Vec<SpreadId>) {
+    let pages = pages_to_delete(app);
+    let parents = if pages.is_empty() { selection::selected_parents(app) } else { Vec::new() };
+    (pages, parents)
+}
+
 /// The panel menu's page commands, acting on the selected pages, or the current page. The ones that delete are disabled while
 /// no page shows as selected.
 pub fn panel_menu(app: &mut DesignApp, ui: &mut egui::Ui) {

@@ -44,6 +44,7 @@ mod object_control;
 pub mod object_style_dialog;
 pub mod package_dialog;
 mod page_history;
+mod page_rules;
 mod panel_docking;
 pub mod panels;
 mod preflight_worker;

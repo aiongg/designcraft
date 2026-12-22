@@ -39,6 +39,7 @@ mod list_deletes;
 #[cfg(not(target_arch = "wasm32"))]
 mod output_settings;
 mod page_owners;
+mod page_rule;
 mod param_keys;
 mod parent_sets;
 mod parent_transfer;

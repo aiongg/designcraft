@@ -59,6 +59,18 @@ impl Document {
         self.parent_page(page).map(|p| p.liquid).filter(|rule| *rule != LiquidRule::ControlledByParent).unwrap_or(LiquidRule::Off)
     }
 
+    /// The liquid rule that moves the objects of page `pi` of spread `r` when it changes size:
+    /// [`Self::page_rule`] for a document page. A parent page has no parent page, so there
+    /// "controlled by parent" is Off.
+    pub fn effective_page_rule(&self, r: SpreadRef, pi: usize) -> LiquidRule {
+        let Some(page) = self.spread(r).and_then(|sp| sp.pages.get(pi)) else { return LiquidRule::Off };
+        match r {
+            SpreadRef::Doc(_) => self.page_rule(page),
+            SpreadRef::Parent(_) if page.liquid == LiquidRule::ControlledByParent => LiquidRule::Off,
+            SpreadRef::Parent(_) => page.liquid,
+        }
+    }
+
     /// Add a parent `prefix`-`name` with the pages of document spread `si` (size, place, side,
     /// margins, columns, guides, the liquid rule they follow, overridden parent items), based on
     /// [`Self::base_for_spread`]. Returns its id and index. The caller copies the items and then

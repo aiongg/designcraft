@@ -73,7 +73,8 @@ pub fn export_idml_with(doc: &Document, opts: &ExportOptions) -> Vec<u8> {
 
 /// [`export_idml_with`] and its warnings: an image written as a link only because the export's
 /// embedded-image limit was reached is named in one, and so is a document with hyphenation
-/// exceptions (not written to IDML), so the package is not silently incomplete.
+/// exceptions or object liquid constraints (not written to IDML), so the package is not silently
+/// incomplete.
 pub fn export_idml_report(doc: &Document, opts: &ExportOptions) -> (Vec<u8>, Vec<String>) {
     export_with_limit(doc, opts, MAX_EMBEDDED_BYTES)
 }
@@ -86,7 +87,22 @@ pub(crate) fn export_with_limit(doc: &Document, opts: &ExportOptions, embed_limi
     if exceptions > 0 {
         ex.warnings.push(format!("{exceptions} hyphenation exception(s) are not written to IDML: the words they cover can break differently"));
     }
+    match constrained_objects(doc) {
+        0 => {}
+        1 => ex.warnings.push("object liquid constraints not written (1 object)".into()),
+        n => ex.warnings.push(format!("object liquid constraints not written ({n} objects)")),
+    }
     (zip_parts(&parts), ex.warnings)
+}
+
+/// How many objects have pins or resize settings for object-based pages other than the usual ones.
+fn constrained_objects(doc: &Document) -> usize {
+    let usual = designcraft_doc::ObjectLiquid { resize_width: true, resize_height: true, ..Default::default() };
+    let mut n = 0;
+    for it in doc.spreads.iter().chain(&doc.parents).flat_map(|sp| &sp.items) {
+        it.walk(&mut |it| n += usize::from(it.liquid.is_some_and(|l| l != usual)));
+    }
+    n
 }
 
 fn zip_parts(parts: &[(String, Vec<u8>)]) -> Vec<u8> {

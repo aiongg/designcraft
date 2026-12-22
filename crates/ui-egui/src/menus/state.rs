@@ -30,7 +30,7 @@ fn ui_command_available(app: &DesignApp, id: &str) -> Option<bool> {
     if id == "app.exportBookPdf" {
         return Some(app.session.book.is_some());
     }
-    if id == "app.inkManager" {
+    if matches!(id, "app.inkManager" | "app.liquidRule") {
         return Some(app.session.active().is_some());
     }
     if matches!(id, "links.editOriginal" | "links.reveal") {
@@ -139,6 +139,7 @@ pub fn checked(app: &DesignApp, id: &str, params: &Value) -> Option<bool> {
         }
         "view.frameEdges" => app.ui.frame_edges,
         "view.showHiddenSpreads" => crate::canvas::shows_hidden_spreads(app),
+        "app.liquidRule" => crate::page_rules::checked(app, params),
         "view.overprintPreview" => app.ui.overprint_preview,
         "view.separations" => {
             let sep = app.ui.separations.as_ref();

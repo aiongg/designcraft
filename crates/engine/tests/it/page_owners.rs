@@ -347,8 +347,9 @@ fn objects_go_to_another_document_with_their_pages() {
     }
 }
 
-/// The page grows by 80 × 60. Its rule and the anchor move its own objects; every other object keeps
-/// its distance from its page, or from the next page when it is in a gap.
+/// The page grows by 80 × 60. Its rule and the anchor move its own objects, those off the page by the
+/// move of the page edge they are beyond; every other object keeps its distance from its page, or from
+/// the next page when it is in a gap.
 #[test]
 fn a_resized_page_moves_its_own_objects_only() {
     let (dw, dh) = (80.0, 60.0);
@@ -364,7 +365,14 @@ fn a_resized_page_moves_its_own_objects_only() {
                     let case = format!("{kind:?}, rule {rule}, {size}: {}", o.what);
                     let c = doc(&s).item(ItemId(o.id)).unwrap().bounds().center();
                     let x_of = |id: PageId| doc(&s).pages().find(|(_, _, p)| p.id == id).unwrap().2.x;
-                    let by = if o.page == resized.id { move_by } else { (0.0, 0.0) };
+                    let by = match (o.page == resized.id, rule, o.off_pages) {
+                        (false, ..) => (0.0, 0.0),
+                        // Off the page a rule keeps an object as far from the page edge it is beyond.
+                        (true, "reCenter", true) => {
+                            (if o.from.x > resized.width { dw } else { 0.0 }, if o.from.y > resized.height { dh } else { 0.0 })
+                        }
+                        _ => move_by,
+                    };
                     let (from, want) = match o.from_next.filter(|_| by.0 == 0.0) {
                         Some((next, from)) => (c.x - x_of(next), from),
                         None => (c.x - x_of(o.page), o.from.x + by.0),

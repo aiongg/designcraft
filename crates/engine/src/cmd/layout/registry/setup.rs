@@ -4,7 +4,7 @@ use super::super::adjust::{
     AdjustMode, FontBasis, LayoutSnapshot, adjust_layout, adjust_mode, adjust_options, adjustment_command, parse_bool_param, with_report,
 };
 use super::super::margins::{column_guides_unlocked, move_column_guide, scale_columns, set_margins_columns};
-use super::super::pages::{document_setup, resize_spread_pages};
+use super::super::pages::{Follow, document_setup, resize_spread_pages, with_adapted};
 use super::super::parents::parent_spread_index;
 use super::super::sections::start_number;
 use super::super::{CommandSpec, Margins, Result, Value, bad, cmd, has_doc};
@@ -79,7 +79,7 @@ pub(super) fn specs() -> Vec<CommandSpec> {
             "Document Setup…",
             ["File"],
             Some("Cmd+Alt+P"),
-            "{width?, height?, pages?: count, startPage?: n, facingPages?, binding?: leftToRight|rightToLeft, intent?: print|web|mobile, margins?: n | {top, bottom, inside, outside} (every page and parent page), bleed?, slug?: n | [top, bottom, inside, outside], adjustLayout?: bool (objects and ruler guides follow the new page size, margins and bleed by the rules of layout.adjustment; default: whether those are enabled, for a change of size, margins or facing pages; without it they keep their distance from their page's edge), adjustFontSize?, fontSizeLimits?, minFontSize?, maxFontSize?, adjustLockedContent? (as for layout.adjust)} → the document setup (margins: the first page's), and adjusted? (as for layout.adjust)",
+            "{width?, height?, pages?: count, startPage?: n, facingPages?, binding?: leftToRight|rightToLeft, intent?: print|web|mobile, margins?: n | {top, bottom, inside, outside} (every page and parent page), bleed?, slug?: n | [top, bottom, inside, outside], adjustLayout?: bool (objects and ruler guides follow the new page size, margins and bleed by the rules of layout.adjustment; default: whether those are enabled, for a change of size, margins or facing pages; without it they keep their distance from their page's edge), adjustFontSize?, fontSizeLimits?, minFontSize?, maxFontSize?, adjustLockedContent? (as for layout.adjust)} → the document setup (margins: the first page's), adjusted? (as for layout.adjust) and adapted? (as for layout.pageSize)",
             has_doc,
             |s, p| {
                 const ID: &str = "layout.documentSetup";
@@ -96,6 +96,7 @@ pub(super) fn specs() -> Vec<CommandSpec> {
                 let pages = p.get("pages").and_then(Value::as_u64).map(|n| n.clamp(1, 9999) as usize);
                 let mode = adjust_mode(ID, &p, &s.doc()?.doc)?;
                 let opts = adjust_options(ID, &p, &s.doc()?.doc, FontBasis::PageSize)?;
+                let mut rules = crate::cmd::liquid::Adaptation::new(s.prefs.scale_strokes);
                 s.edit(|d, _| {
                     // The dialog sends every value, so only one that differs starts the automatic
                     // adjustment; the page count, numbering, bleed and slug never do.
@@ -176,7 +177,7 @@ pub(super) fn specs() -> Vec<CommandSpec> {
                         d.settings.page_height = h.unwrap_or(d.settings.page_height);
                         let spreads: Vec<_> = d.spread_refs().collect();
                         for sr in spreads {
-                            resize_spread_pages(d, sr, w, h, &owners, before.as_ref());
+                            resize_spread_pages(d, sr, w, h, &owners, &mut Follow { before: before.as_ref(), rules: &mut rules });
                         }
                         d.sync_parent_margins();
                     }
@@ -197,7 +198,8 @@ pub(super) fn specs() -> Vec<CommandSpec> {
                             std::sync::Arc::make_mut(sp).allow_shuffle = false;
                         }
                     }
-                    Ok(with_report(document_setup(d), mode, adjusted))
+                    let adapted = rules.finish(d);
+                    Ok(with_report(with_adapted(document_setup(d), adapted), mode, adjusted))
                 })
             }
         ),

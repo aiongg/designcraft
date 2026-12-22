@@ -253,6 +253,7 @@ mod framework {
     use crate::framework_transform::{self as kit, Length, Letters, Number, Quantity};
     use crate::object_control::HEIGHT;
     use crate::object_control::framework::{cell, separator};
+    use crate::page_rules;
     use crate::selection_context::TableContext;
     use crate::state::ControlBarMode;
     use egui::{Rect, Sense, Ui, vec2};
@@ -372,19 +373,14 @@ mod framework {
         separator(ui);
         group(ui, "page_rule", 150.0, |ui, rect| {
             let label = tr("Liquid Page Rule:");
-            cell(ui, rect, 0.0, 0, 150.0, n.is_some(), |ui, r| kit::caption(ui, Some(r), &label));
-            let rules = panels::interactive::LIQUID_RULES;
-            let choices: Vec<(usize, String)> = rules.iter().enumerate().map(|(k, (_, l))| (k, tr(l))).collect();
-            let held = rules.iter().position(|(r, _)| *r == pg.liquid);
-            let shown = tr(panels::interactive::liquid_rule_label(pg.liquid));
-            let picked = cell(ui, rect, 0.0, 1, 150.0, n.is_some(), |ui, r| {
-                kit::choice(ui, Some(r), id("page_rule"), &label, held, &choices, Some(shown.as_str()))
-            });
-            if let Some((rule, _)) = picked.and_then(|k| rules.get(k))
+            cell(ui, rect, 0.0, 0, 150.0, true, |ui, r| kit::caption(ui, Some(r), &label));
+            let (held, entries) = (page_rules::index_of(pg.liquid), page_rules::entries(&lang, &d, spread, page));
+            let picked = cell(ui, rect, 0.0, 1, 150.0, true, |ui, r| kit::choice_of(ui, Some(r), id("page_rule"), &label, held, &entries));
+            if let Some(rule) = picked.and_then(|k| page_rules::LIQUID_RULES.get(k))
                 && *rule != pg.liquid
-                && let Some(n) = n
+                && let Some(pages) = page_rules::RulePages::one(&d, spread, page)
             {
-                let _ = app.run("liquid.pageRule", json!({"rule": rule, "pages": [n]}));
+                let _ = page_rules::set(app, *rule, &pages);
             }
         });
         separator(ui);

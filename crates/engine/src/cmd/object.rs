@@ -2180,7 +2180,7 @@ fn transform_resize(s: &mut Session, p: &Value) -> Result<Value> {
 
 /// Fit a frame's placed graphic to the frame again after the frame's path changed, when the frame
 /// has Auto-Fit on.
-fn refit(it: &mut Item) {
+pub(crate) fn refit(it: &mut Item) {
     let r = it.inner_bounds();
     if let Content::Graphic(g) = &mut it.content
         && let Some(xf) = g.fitted(r, g.auto_fit)
@@ -2191,7 +2191,7 @@ fn refit(it: &mut Item) {
 
 /// A Flex Layout container takes the new box (its objects keep their size; the layout places them),
 /// and a side whose length changes becomes Fixed, as dragging a container's handle does in InDesign.
-fn resize_container(it: &mut Item, m: Affine) {
+pub(crate) fn resize_container(it: &mut Item, m: Affine) {
     let before = it.inner_bounds();
     let inner = it.xf.inverse() * m * it.xf;
     bake(it, inner);
