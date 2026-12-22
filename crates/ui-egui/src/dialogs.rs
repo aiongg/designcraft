@@ -4462,7 +4462,7 @@ pub fn confirm(app: &mut DesignApp) -> Result<Value, String> {
         take_off_dialog_preview(app, &mut d);
     }
     if !app.owns_import_dialog(&d) {
-        app.end_imports();
+        app.other_dialog_closed();
     }
     confirm_part1(app, d)
 }
