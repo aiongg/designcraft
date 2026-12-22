@@ -336,11 +336,13 @@ fn a_parent_with_a_primary_frame_on_one_side_adds_no_pages_and_the_document_says
 fn threading_an_empty_frame_on_a_new_page_removes_no_page() {
     let mut s = Session::new();
     s.execute("file.new", &json!({"pages": 1, "facingPages": false, "primaryTextFrame": true})).unwrap();
-    let sid = doc(&s).settings.primary_story.unwrap();
-    let last = doc(&s).story(sid).unwrap().frames[0];
+    let primary = doc(&s).settings.primary_story.unwrap();
+    let last = doc(&s).story(primary).unwrap().frames[0];
     s.execute("layout.pages.insert", &json!({"after": 0, "parent": null})).unwrap();
     let frame = s.execute("frame.create", &json!({"spread": 1, "rect": [72, 72, 272, 200], "content": "text", "caret": false})).unwrap()["id"].clone();
     s.execute("text.thread", &json!({"from": last.0, "to": frame})).unwrap();
+    // The empty story joins the other one, which is the primary story from then on.
+    let sid = doc(&s).settings.primary_story.unwrap();
     type_at_end(&mut s, sid, "A few words.");
     let d = doc(&s);
     assert_eq!((d.page_count(), d.story(sid).unwrap().frames.len()), (2, 2));
