@@ -234,7 +234,7 @@ pub(crate) mod drag_kit {
     pub(crate) fn level_row(h: &Window, level: &str) -> (String, Rect) {
         h.query_all_by(|n| matches!(n.role(), Role::ListItem | Role::ListBoxOption) && n.label().is_some_and(|l| l.starts_with(level)))
             .next()
-            .map(|n| (n.label().unwrap_or_default(), n.rect()))
+            .map(|n| (n.accesskit_node().label().unwrap_or_default(), n.rect()))
             .unwrap_or_else(|| panic!("a row for {level}"))
     }
 
