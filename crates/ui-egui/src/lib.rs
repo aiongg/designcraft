@@ -294,9 +294,9 @@ pub struct DesignApp {
     clipboard_guard_installed: bool,
     /// What control requests copy to and paste from, in place of the system clipboard.
     control_clipboard: app::control_clipboard::ControlClipboard,
-    /// Story open in the Story Editor.
-    pub story_editor: Option<story_editor::Target>,
-    /// The Story Editor's table views and focus moves.
+    /// The Story Editor's windows, in the order they opened.
+    pub story_editors: Vec<story_editor::EditorWindow>,
+    /// What the Story Editor's windows share: the views of the tables in their stories.
     pub story_editor_view: story_editor::EditorView,
     /// The spelling section of the text context menu, worked out at the right-click.
     pub spelling_context: Option<menus::SpellingContext>,

@@ -1,16 +1,16 @@
-//! The Story Editor's blocks: a story's text cut into stretches of text and the tables between them, and the edits of a
-//! text block as edits of the story. No block holds a table's anchor character as editable text, so no edit in the
-//! editor deletes a table.
+//! The Story Editor's blocks: a story's text cut into stretches of text and the tables and expanded footnotes between
+//! them, and the edits of a text block as edits of the story. No block holds a table's anchor character as editable
+//! text, so no edit in the editor deletes a table.
 
 use std::collections::HashSet;
 use std::ops::Range;
 
-use designcraft_doc::{CellAddr, MAX_TABLE_NESTING, Story, TABLE_ANCHOR, Table};
+use designcraft_doc::{CellAddr, FOOTNOTE_REF, MAX_TABLE_NESTING, Story, TABLE_ANCHOR, Table};
 
 /// A part of a story's text, as the editor lists it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Block {
-    /// Text between tables, before the first or after the last; it may be empty.
+    /// Text between tables and expanded footnotes, before the first or after the last; it may be empty.
     Text(Range<usize>),
     /// A table's anchor character with the paragraph returns that belong to it.
     Table {
@@ -19,6 +19,9 @@ pub(crate) enum Block {
         /// The anchor's paragraph.
         para: usize,
     },
+    /// An expanded footnote, after the paragraph that holds its reference. The first of a paragraph's footnotes covers
+    /// that paragraph's return; the others cover nothing.
+    Note { range: Range<usize>, id: u64 },
 }
 
 impl Block {
@@ -26,35 +29,70 @@ impl Block {
     #[cfg(test)]
     pub(crate) fn range(&self) -> Range<usize> {
         match self {
-            Block::Text(range) | Block::Table { range, .. } => range.clone(),
+            Block::Text(range) | Block::Table { range, .. } | Block::Note { range, .. } => range.clone(),
         }
     }
 }
 
-/// `story`'s text as blocks, in text order. A table block covers its anchor, the return right before it unless the
-/// table block before already covers it, and the return right after it. Text blocks are the gaps, each one a block
-/// even when empty, so there is a place to type before, between and after tables. The blocks cover the text once.
+/// `story`'s text as blocks, in text order, every footnote collapsed ([`blocks_with`]).
 pub(crate) fn blocks(story: &Story) -> Vec<Block> {
+    blocks_with(story, &|_| false)
+}
+
+/// `story`'s text as blocks, in text order. A table block covers its anchor, the return right before it unless the
+/// table block before already covers it, and the return right after it. The footnotes `expanded` says are open follow
+/// the paragraph of their references. Text blocks are the gaps, each one a block even when empty, so there is a place
+/// to type before, between and after tables; only between the footnotes of one paragraph, and after those of a last
+/// paragraph, which has no return, there is no place in the story and so no block. The blocks cover the text once.
+pub(crate) fn blocks_with(story: &Story, expanded: &dyn Fn(u64) -> bool) -> Vec<Block> {
     let text = story.text.as_str();
+    let mut open: Vec<(usize, u64)> = Vec::new();
+    if story.notes.iter().any(|note| expanded(note.id)) {
+        let refs = text.match_indices(FOOTNOTE_REF).zip(&story.notes);
+        open.extend(refs.filter(|(_, note)| expanded(note.id)).map(|((at, _), note)| (at, note.id)));
+    }
+    let mut open = open.into_iter().peekable();
     let mut out = Vec::new();
     let mut at = 0;
+    let mut ended = false;
     for (para, range) in story.para_ranges().into_iter().enumerate() {
-        let Some(table) = story.paras.get(para).and_then(|p| p.table) else { continue };
-        let Some(k) = text[range.clone()].find(TABLE_ANCHOR) else { continue };
-        let anchor = range.start + k;
-        let mut start = anchor;
-        if start > at && text[..start].ends_with('\n') {
-            start -= 1;
+        if let Some(table) = story.paras.get(para).and_then(|p| p.table)
+            && let Some(k) = text[range.clone()].find(TABLE_ANCHOR)
+        {
+            let anchor = range.start + k;
+            let mut start = anchor;
+            if start > at && text[..start].ends_with('\n') {
+                start -= 1;
+            }
+            let mut end = anchor + TABLE_ANCHOR.len_utf8();
+            if text[end..].starts_with('\n') {
+                end += 1;
+            }
+            out.push(Block::Text(at..start));
+            out.push(Block::Table { range: start..end, table, para });
+            at = end;
         }
-        let mut end = anchor + TABLE_ANCHOR.len_utf8();
-        if text[end..].starts_with('\n') {
-            end += 1;
+        let mut first = true;
+        while let Some((_, id)) = open.next_if(|&(pos, _)| pos < range.end) {
+            let from = at;
+            if first && from <= range.end {
+                out.push(Block::Text(from..range.end));
+                at = range.end;
+                if text[at..].starts_with('\n') {
+                    at += 1;
+                } else {
+                    ended = true;
+                }
+                out.push(Block::Note { range: range.end..at, id });
+            } else {
+                out.push(Block::Note { range: at..at, id });
+            }
+            first = false;
         }
-        out.push(Block::Text(at..start));
-        out.push(Block::Table { range: start..end, table, para });
-        at = end;
     }
-    out.push(Block::Text(at..text.len()));
+    if !ended {
+        out.push(Block::Text(at..text.len()));
+    }
     out
 }
 
@@ -149,11 +187,11 @@ pub(crate) fn table_ids(story: &Story, out: &mut HashSet<u64>) {
     walk(story, 1, out);
 }
 
-/// The byte ranges of `story`'s text blocks, in text order.
+/// The byte ranges of `story`'s text blocks, in text order, every footnote collapsed.
 pub(crate) fn text_ranges(story: &Story) -> impl Iterator<Item = Range<usize>> {
     blocks(story).into_iter().filter_map(|block| match block {
         Block::Text(range) => Some(range),
-        Block::Table { .. } => None,
+        Block::Table { .. } | Block::Note { .. } => None,
     })
 }
 
@@ -227,6 +265,7 @@ mod tests {
                 match b {
                     Block::Text(_) => assert_eq!(anchors, 0, "a text block holds no anchor in {:?}: {bs:?}", st.text),
                     Block::Table { .. } => assert_eq!(anchors, 1, "a table block holds its anchor in {:?}: {bs:?}", st.text),
+                    Block::Note { .. } => panic!("no footnote is expanded in {:?}: {bs:?}", st.text),
                 }
             }
             assert_eq!(at, st.text.len(), "the blocks reach the end of {:?}: {bs:?}", st.text);
@@ -261,6 +300,42 @@ mod tests {
             let typed = st.para_ranges().iter().position(|r| &st.text[r.clone()] == "typed");
             let typed = typed.unwrap_or_else(|| panic!("the typed text is a paragraph of its own: {:?}", st.text));
             assert_eq!(st.paras[typed].table, None, "{:?}", st.text);
+        }
+    }
+
+    /// Footnotes in a middle paragraph, two in one paragraph, one beside a table and one in a last paragraph: whichever
+    /// are expanded, the blocks cover the text once, each expanded footnote is one block after its paragraph and before
+    /// the next, and with none expanded the text is not split.
+    #[test]
+    fn expanded_footnotes_split_the_text_after_their_paragraphs_only() {
+        let mut st = story("one\ntwo\nthree\nfour");
+        st.insert_table(8, table(1));
+        let note = |st: &mut Story, word: &str| {
+            let at = st.text.find(word).unwrap() + word.len();
+            st.insert_note(at, "note", ParaFormat::default()).unwrap()
+        };
+        let ids = [note(&mut st, "one"), note(&mut st, "two"), note(&mut st, "two"), note(&mut st, "four")];
+        st.check().unwrap();
+        for open in 0..1u32 << ids.len() {
+            let expanded = |id: u64| ids.iter().position(|&i| i == id).is_some_and(|k| open & (1 << k) != 0);
+            let bs = super::blocks_with(&st, &expanded);
+            let mut at = 0;
+            for b in &bs {
+                let r = b.range();
+                assert_eq!(r.start, at, "blocks follow each other: {bs:?}");
+                at = r.end;
+                let Block::Note { id, .. } = b else { continue };
+                let anchor = st.note_anchor(*id).unwrap();
+                assert!(expanded(*id) && anchor < r.end, "after its reference: {bs:?}");
+                assert_eq!(st.text[anchor..r.end].matches('\n').count(), usize::from(st.para_at(anchor) + 1 < st.paras.len()), "and before the next paragraph");
+            }
+            assert_eq!(at, st.text.len(), "the blocks reach the end: {bs:?}");
+            let notes = bs.iter().filter(|b| matches!(b, Block::Note { .. })).count();
+            assert_eq!(notes, open.count_ones() as usize);
+            assert_eq!(bs.iter().filter(|b| matches!(b, Block::Table { .. })).count(), 1);
+            if open == 0 {
+                assert_eq!(bs, blocks(&st));
+            }
         }
     }
 }
