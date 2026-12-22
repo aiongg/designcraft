@@ -1,6 +1,7 @@
 //! Books (File › New / Open Book): an ordered list of documents with continuous page numbers,
 //! styles synchronised from a style source, and one PDF for the whole book. Saved as `.dcbook`.
 
+#[cfg(not(target_arch = "wasm32"))]
 use std::collections::{HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
@@ -565,6 +566,7 @@ fn writable_chapter(s: &Session, path: &str, command: &'static str) -> Result<()
 mod export_idml;
 #[cfg(not(target_arch = "wasm32"))]
 pub use export_idml::{book_idml_files, book_idml_losses};
+#[cfg(not(target_arch = "wasm32"))]
 #[path = "book/toc.rs"]
 mod toc;
 
