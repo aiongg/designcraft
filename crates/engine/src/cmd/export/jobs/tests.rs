@@ -84,6 +84,34 @@ fn a_cancel_and_the_start_of_saving_cannot_both_win() {
     assert!(!shared.start_saving());
 }
 
+/// A cancel that was accepted is how the job ends, also when the export had a question or an error to come back with.
+#[test]
+fn an_accepted_cancel_is_how_the_job_ends() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = session_with_pages(1);
+    let path = file(&dir, "a.html");
+    let ends: [crate::cmd::Run; 2] = [
+        |_, _| {
+            let _ = step(Step::Finishing);
+            Ok(json!({"needsDecision": true}))
+        },
+        |_, _| {
+            let _ = step(Step::Finishing);
+            Err(EngineError::Other("unreadable image".into()))
+        },
+    ];
+    for run in ends {
+        let gate = gate::Gate::hold(&path, Step::Finishing);
+        let id = queue_run(&mut s, &path, run);
+        gate.reached();
+        s.execute("file.export.cancel", &json!({"id": id})).unwrap();
+        drop(gate);
+        s.wait_for_exports();
+        let job = s.export_job(id).unwrap();
+        assert_eq!((job.state, job.needs_decision, job.error), (JobState::Cancelled, false, None));
+    }
+}
+
 /// The file holds the document as it was when the export started: later edits, and closing the
 /// document, don't reach it, and the export changes nothing in the document.
 #[test]
@@ -166,8 +194,8 @@ fn a_waiting_export_keeps_the_presets_it_started_with() {
     assert_eq!((job.state, &job.result.unwrap()["preset"]), (JobState::Done, &settings), "{:?}", job.error);
 }
 
-/// Files appear together, once the whole export has succeeded. A failure or a panic leaves none,
-/// and the queue goes on.
+/// Files appear together, once the whole export has succeeded. A failure or a panic leaves none, also one while they are
+/// put in place, and the queue goes on.
 #[test]
 fn a_failed_export_leaves_no_files() {
     fn two(_: &mut Session, p: &Value) -> Result<Value> {
@@ -212,16 +240,16 @@ fn a_failed_export_leaves_no_files() {
     assert_eq!((state(&s, fine), s.export_job(fine).unwrap().bytes), (JobState::Done, Some(6)));
     assert_eq!(names(&dir), ["one.html", "two.html"]);
 
-    // A folder in the second file's place: the message says that the first one was written.
-    for name in ["one.html", "two.html"] {
-        std::fs::remove_file(dir.path().join(name)).unwrap();
-    }
+    // A folder in the second file's place: the first one stays as it was too.
+    std::fs::write(dir.path().join("one.html"), b"as it was").unwrap();
+    std::fs::remove_file(dir.path().join("two.html")).unwrap();
     std::fs::create_dir(dir.path().join("two.html")).unwrap();
     let blocked = queue_run(&mut s, &path, two);
     s.wait_for_exports();
     let job = s.export_job(blocked).unwrap();
-    assert!(job.state == JobState::Failed && job.error.as_deref().is_some_and(|e| e.contains("1 of 2 files")), "{job:?}");
+    assert!(job.state == JobState::Failed && job.error.as_deref().is_some_and(|e| e.contains("two.html")), "{job:?}");
     assert_eq!(job.hints, ["folder"]);
+    assert_eq!(std::fs::read(dir.path().join("one.html")).unwrap(), b"as it was");
     assert_eq!(names(&dir), ["one.html", "two.html"], "nothing else is left");
 }
 

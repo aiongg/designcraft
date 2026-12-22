@@ -180,6 +180,8 @@ impl Shared {
 
     fn finish(&self, end: End) {
         let mut info = self.lock();
+        // It was accepted, whatever the writer made of it: an error, a question.
+        let end = if info.cancelling { End::Cancelled } else { end };
         info.finished_at = now();
         info.cancelling = false;
         match end {
@@ -551,8 +553,6 @@ fn export(job: Job) -> End {
     let Job { shared, snapshot, run, params, .. } = job;
     let result = step(Step::Preparing).and_then(|()| run(&mut snapshot.into_session(), &params));
     match result {
-        // Whatever error the writer made of the cancel.
-        Err(_) if shared.lock().cancelling => End::Cancelled,
         Err(EngineError::BadParams { msg, .. }) => failed(msg),
         Err(e) => failed(e.to_string()),
         Ok(result) if result["needsDecision"] == true => End::Done(result),
@@ -561,21 +561,15 @@ fn export(job: Job) -> End {
     }
 }
 
-/// Puts the files kept aside in place.
+/// Puts the files kept aside in place, all or none.
 fn save(result: Value) -> End {
     #[cfg(not(target_arch = "wasm32"))]
     {
         let files = with_current(|c| std::mem::take(&mut c.staged)).unwrap_or_default();
-        let count = files.iter().filter(|f| f.is_file()).count();
-        let mut written = 0;
-        for file in files {
-            let one = usize::from(file.is_file());
-            if let Err(e) = file.put() {
-                blame(ExportErrorKind::Write, None);
-                let before = if written > 0 { format!("; {written} of {count} files were written") } else { String::new() };
-                return failed(format!("{e}{before}"));
-            }
-            written += one;
+        // A folder the user named has to exist: only those the export makes are among the files.
+        if let Err(e) = crate::io::put_all(Path::new(""), files) {
+            blame(ExportErrorKind::Write, None);
+            return failed(e);
         }
     }
     End::Done(result)
