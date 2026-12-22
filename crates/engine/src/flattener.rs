@@ -6,7 +6,7 @@
 use std::collections::HashSet;
 
 use designcraft_doc::{Document, Item, ItemId, SpreadRef};
-use designcraft_geom::Rect;
+use designcraft_geom::{Rect, Vec2};
 
 /// The flattener presets (Edit › Transparency Flattener Presets): High, Medium and Low
 /// Resolution, in ppi.
@@ -89,10 +89,10 @@ impl SpreadPreview {
     }
 }
 
-/// What `it` paints on the spread, moved by `dx` (a parent item shown on a page).
-fn painted(it: &Item, dx: f64) -> Rect {
+/// What `it` paints on the spread, moved by `shift` (a parent item shown on a page).
+fn painted(it: &Item, shift: Vec2) -> Rect {
     let out = designcraft_render::effect_outset(it) + it.stroke.extent();
-    it.bounds().inflate(out, out) + designcraft_geom::Vec2::new(dx, 0.0)
+    it.bounds().inflate(out, out) + shift
 }
 
 /// Whether the spread's export draws `it`.
@@ -105,27 +105,27 @@ pub fn preview_spread(d: &Document, si: usize, ppi: f64) -> SpreadPreview {
     let Some(sp) = d.spreads.get(si) else { return SpreadPreview::default() };
     let sr = SpreadRef::Doc(si);
     // The parent items each page shows, with their offset onto the spread.
-    let shown: Vec<(&Item, f64)> = (0..sp.pages.len()).flat_map(|pi| d.shown_parent_items(sr, pi)).map(|s| (s.item, s.dx)).collect();
+    let shown: Vec<(&Item, Vec2)> = (0..sp.pages.len()).flat_map(|pi| d.shown_parent_items(sr, pi)).map(|s| (s.item, s.shift)).collect();
     let transparent: Vec<(ItemId, Rect)> = shown
         .iter()
         .filter(|(it, _)| !it.hidden && it.involves_transparency())
-        .map(|(it, dx)| (it.id, painted(it, *dx)))
-        .chain(sp.items.iter().filter(|it| !it.hidden && it.involves_transparency()).map(|it| (it.id, painted(it, 0.0))))
+        .map(|(it, shift)| (it.id, painted(it, *shift)))
+        .chain(sp.items.iter().filter(|it| !it.hidden && it.involves_transparency()).map(|it| (it.id, painted(it, Vec2::ZERO))))
         .collect();
     let plan = plan_spread(d, si, ppi);
     let mut seen = HashSet::new();
     let mut affected = Vec::new();
-    let mut add = |it: &Item, dx: f64| {
-        if seen.insert((it.id, dx.to_bits())) {
-            affected.push((it.id, painted(it, dx)));
+    let mut add = |it: &Item, shift: Vec2| {
+        if seen.insert((it.id, shift.x.to_bits(), shift.y.to_bits())) {
+            affected.push((it.id, painted(it, shift)));
         }
     };
     let regions = if plan.whole {
-        for (it, dx) in shown.iter().filter(|(it, _)| prints(d, it)) {
-            add(it, *dx);
+        for (it, shift) in shown.iter().filter(|(it, _)| prints(d, it)) {
+            add(it, *shift);
         }
         for it in sp.items.iter().filter(|it| prints(d, it)) {
-            add(it, 0.0);
+            add(it, Vec2::ZERO);
         }
         sp.pages.iter().map(|pg| pg.bounds()).collect()
     } else {
@@ -134,11 +134,11 @@ pub fn preview_spread(d: &Document, si: usize, ppi: f64) -> SpreadPreview {
             plan.regions.into_iter().filter(|(idx, _)| d.layer(sp.items[*idx].layer).is_some_and(designcraft_pdf::layer_exported)).collect();
         for (idx, reach) in &regions {
             let under = |r: Rect| r.intersect(*reach).area() > 0.0;
-            for (it, dx) in shown.iter().filter(|(it, dx)| prints(d, it) && under(painted(it, *dx))) {
-                add(it, *dx);
+            for (it, shift) in shown.iter().filter(|(it, shift)| prints(d, it) && under(painted(it, *shift))) {
+                add(it, *shift);
             }
-            for it in sp.items.iter().take(idx + 1).filter(|it| prints(d, it) && under(painted(it, 0.0))) {
-                add(it, 0.0);
+            for it in sp.items.iter().take(idx + 1).filter(|it| prints(d, it) && under(painted(it, Vec2::ZERO))) {
+                add(it, Vec2::ZERO);
             }
         }
         regions.into_iter().map(|(_, r)| r).collect()

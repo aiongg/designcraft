@@ -4,7 +4,7 @@
 use std::collections::{BTreeMap, HashMap};
 use std::{collections::HashSet, sync::Arc};
 
-use designcraft_geom::{Affine, Unit, units};
+use designcraft_geom::{Affine, Unit, Vec2, units};
 use serde::{Deserialize, Serialize};
 
 use crate::ids::{ItemId, LayerId, PageId, SpreadId};
@@ -313,6 +313,7 @@ impl Document {
             view_rotation: 0,
             color_label: None,
             show_parent_overlay: false,
+            parent_offset: [0.0; 2],
         }
     }
 
@@ -1096,6 +1097,22 @@ impl Document {
         out
     }
 
+    /// [`Self::shown_parent_pages`], each with how far its items move from their parent spread to
+    /// spread `sr`: the page's place, and the parent offsets of the page and of every parent page
+    /// in front of the one shown. Whoever places parent items takes their movement from here.
+    pub fn shown_parent_pages_moved(&self, sr: SpreadRef, page: usize) -> Vec<(usize, usize, Vec2)> {
+        let Some(pg) = self.spread(sr).and_then(|sp| sp.pages.get(page)) else { return Vec::new() };
+        let mut offset = pg.parent_shift();
+        let mut out = Vec::new();
+        for (ppi, ppage) in self.shown_parent_pages(sr, page).into_iter().rev() {
+            let Some(ppg) = self.parents.get(ppi).and_then(|sp| sp.pages.get(ppage)) else { continue };
+            out.push((ppi, ppage, Vec2::new(pg.x - ppg.x, 0.0) + offset));
+            offset += ppg.parent_shift();
+        }
+        out.reverse();
+        out
+    }
+
     /// The parent items drawn behind page `page` of spread `sr`, back to front: the deepest base
     /// parent's first, each parent's in z-order. They are the items of [`Self::shown_parent_pages`]
     /// on the parent page shown (on a facing parent, the page an item's centre is on), less
@@ -1109,10 +1126,8 @@ impl Document {
         }
         let overridden = self.overridden_parent_items(sr, page);
         let mut out = Vec::new();
-        for (ppi, ppage) in self.shown_parent_pages(sr, page) {
+        for (ppi, ppage, shift) in self.shown_parent_pages_moved(sr, page) {
             let Some(parent) = self.parents.get(ppi) else { continue };
-            let Some(ppg) = parent.pages.get(ppage) else { continue };
-            let dx = pg.x - ppg.x;
             for it in &parent.items {
                 // Parent items belong to the parent page they sit on.
                 if parent.pages.len() > 1 && parent.page_at_x(it.bounds().center().x) != Some(ppage) {
@@ -1121,7 +1136,7 @@ impl Document {
                 if overridden.contains(&it.id) {
                     continue;
                 }
-                out.push(ShownParentItem { item: it, dx });
+                out.push(ShownParentItem { item: it, shift });
             }
         }
         out
@@ -1220,8 +1235,8 @@ impl Document {
 #[derive(Clone, Copy, Debug)]
 pub struct ShownParentItem<'a> {
     pub item: &'a Item,
-    /// x offset from the item's parent spread to the spread showing it.
-    pub dx: f64,
+    /// The movement from the item's parent spread to the spread showing it.
+    pub shift: Vec2,
 }
 
 /// Deepest `based_on` chain followed.
@@ -1921,8 +1936,8 @@ mod tests {
         assert_eq!(shown(&d, SpreadRef::Doc(1), 1), ids);
         assert_eq!(shown(&d, SpreadRef::Parent(2), 1), ids[..2]);
         assert_eq!(shown(&d, SpreadRef::Doc(1), 0), vec![left], "the left page shows A's left page");
-        let dx: Vec<f64> = d.shown_parent_items(SpreadRef::Doc(0), 0).iter().map(|s| s.dx).collect();
-        assert_eq!(dx, vec![-612.0], "page 1 shows A's right page 612 pt to the left");
+        let shift: Vec<Vec2> = d.shown_parent_items(SpreadRef::Doc(0), 0).iter().map(|s| s.shift).collect();
+        assert_eq!(shift, vec![Vec2::new(-612.0, 0.0)], "page 1 shows A's right page 612 pt to the left");
 
         // B's right page overrides A's box; the page overrides C's.
         Arc::make_mut(&mut d.parents[1]).pages[1].overridden.push(ids[0]);

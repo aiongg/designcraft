@@ -275,16 +275,13 @@ fn flattened_overrides(d: &designcraft_doc::Document, regions: &[super::flatten:
     use designcraft_doc::SpreadRef;
     regions.iter().any(|c| {
         let Some(sp) = d.spreads.get(c.spread) else { return false };
-        let reaches = |it: &designcraft_doc::Item, dx: f64| {
-            let b = it.bounds();
-            designcraft_geom::Rect::new(b.x0 + dx, b.y0, b.x1 + dx, b.y1).intersect(c.reach).area() > 0.0
-        };
+        let reaches = |it: &designcraft_doc::Item, shift: designcraft_geom::Vec2| (it.bounds() + shift).intersect(c.reach).area() > 0.0;
         let mut seen = std::collections::HashSet::new();
-        let own = sp.items.iter().take(c.items).any(|it| reaches(it, 0.0) && item_overrides(d, it, 0, &mut seen) > 0);
+        let own = sp.items.iter().take(c.items).any(|it| reaches(it, designcraft_geom::Vec2::ZERO) && item_overrides(d, it, 0, &mut seen) > 0);
         own || (0..sp.pages.len()).any(|pi| {
             d.shown_parent_items(SpreadRef::Doc(c.spread), pi)
                 .iter()
-                .any(|shown| reaches(shown.item, shown.dx) && item_overrides(d, shown.item, 0, &mut seen) > 0)
+                .any(|shown| reaches(shown.item, shown.shift) && item_overrides(d, shown.item, 0, &mut seen) > 0)
         })
     })
 }

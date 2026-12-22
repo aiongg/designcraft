@@ -68,7 +68,7 @@ pub(super) fn draw_frames(app: &DesignApp, painter: &egui::Painter, xf: &Xf, doc
         for pi in (0..sp.pages.len()).filter(|_| parent_items) {
             for shown in doc.shown_parent_items(slot.spread, pi) {
                 let it = shown.item;
-                let shifted = a * Affine::translate((shown.dx, 0.0));
+                let shifted = a * Affine::translate(shown.shift);
                 if !in_view(xf, slot_clip, shifted.transform_rect_bbox(it.bounds()), EDGE_MARGIN) {
                     continue;
                 }
@@ -434,17 +434,15 @@ pub(super) fn slot_link_badges(
     let Some(sp) = doc.spread(slot.spread) else { return };
     let pb = xf.rect(slot.pasteboard);
     // Parent items shown on the pages (not those a page overrides), as draw_frames finds them.
-    for (pi, page) in sp.pages.iter().enumerate() {
+    for pi in 0..sp.pages.len() {
         let overridden = doc.overridden_parent_items(slot.spread, pi);
-        for (ppi, ppg) in doc.shown_parent_pages(slot.spread, pi) {
+        for (ppi, ppg, shift) in doc.shown_parent_pages_moved(slot.spread, pi) {
             let Some(parent) = doc.parents.get(ppi) else { continue };
-            let Some(ppage) = parent.pages.get(ppg) else { continue };
-            let dx = page.x - ppage.x;
             for it in &parent.items {
                 if (parent.pages.len() > 1 && parent.page_at_x(it.bounds().center().x) != Some(ppg)) || overridden.contains(&it.id) {
                     continue;
                 }
-                walk(doc, xf, pb, it, slot.xf * Affine::translate((dx, 0.0)), status, out);
+                walk(doc, xf, pb, it, slot.xf * Affine::translate(shift), status, out);
             }
         }
     }

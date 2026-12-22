@@ -1209,32 +1209,28 @@ fn group_box(item: &Item, seen: &mut HashSet<ItemId>, depth: usize, filter: Opti
 
 /// Parent items shown on the spread, shifted into that spread's space.
 fn offer_parent_items(best: &mut Option<Best>, cx: &ToolContext, req: &SnapRequest<'_>, flags: [bool; 3], axis: Axis, tol: f64) {
-    for (item, dx) in shown_parent_items(cx.doc, req.spread) {
+    for (item, shift) in shown_parent_items(cx.doc, req.spread) {
         let Some(rect) = item_target_rect(cx.selection, req, item) else { continue };
-        offer_box(best, req.rect, flags, axis, shift_x(rect, dx), tol, (cx.snap.align_edges, cx.snap.align_centers));
+        offer_box(best, req.rect, flags, axis, rect + shift, tol, (cx.snap.align_edges, cx.snap.align_centers));
     }
 }
 
-/// Parent items drawn on `spread`, back to front, each with the x shift from its parent spread:
+/// Parent items drawn on `spread`, back to front, each with its movement from its parent spread:
 /// a document page's parent and its bases, or a parent spread's bases. The renderer's list
 /// ([`Document::shown_parent_items`]) for each page.
-fn shown_parent_items(doc: &Document, spread: SpreadRef) -> Vec<(&Item, f64)> {
+fn shown_parent_items(doc: &Document, spread: SpreadRef) -> Vec<(&Item, Vec2)> {
     let pages = doc.spread(spread).map_or(0, |sp| sp.pages.len());
     // Pages times parent items can be many times what the file stores: no more than this are listed.
     (0..pages)
         .flat_map(|pi| doc.shown_parent_items(spread, pi))
-        .filter(|s| s.dx.is_finite())
-        .map(|s| (s.item, s.dx))
+        .filter(|s| s.shift.is_finite())
+        .map(|s| (s.item, s.shift))
         .take(MAX_PARENT_OCCURRENCES)
         .collect()
 }
 
 /// Parent item occurrences snapping considers on one spread.
 const MAX_PARENT_OCCURRENCES: usize = 100_000;
-
-fn shift_x(r: Rect, dx: f64) -> Rect {
-    Rect::new(r.x0 + dx, r.y0, r.x1 + dx, r.y1)
-}
 
 fn axis_flags(req: &SnapRequest<'_>, axis: Axis) -> [bool; 3] {
     match axis {

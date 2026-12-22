@@ -1,6 +1,6 @@
 //! Spreads, pages, margins, columns, guides; parent ("master") spreads; sections.
 
-use designcraft_geom::Rect;
+use designcraft_geom::{Rect, Vec2};
 use serde::{Deserialize, Serialize};
 
 use crate::attrs::NumberStyle;
@@ -204,6 +204,10 @@ pub struct Page {
     /// Page tool › Show Parent Page Overlay: the parent page's size drawn over this page.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub show_parent_overlay: bool,
+    /// How far the parent's items are moved on this page from where the parent has them, in points
+    /// to the right and down ([`Page::parent_shift`]).
+    #[serde(default, skip_serializing_if = "is_no_offset")]
+    pub parent_offset: [f64; 2],
     /// Window › Interactive › Page Transitions (the spread's first page holds the spread's).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub transition: Option<PageTransition>,
@@ -218,6 +222,10 @@ pub struct Page {
 
 fn is_zero_u8(v: &u8) -> bool {
     *v == 0
+}
+
+fn is_no_offset(v: &[f64; 2]) -> bool {
+    *v == [0.0; 2]
 }
 
 /// A page transition for interactive PDF.
@@ -325,6 +333,11 @@ impl Page {
             g.position += dx;
         }
         self.x = x;
+    }
+    /// [`Page::parent_offset`] as a movement; none for one that is no number.
+    pub fn parent_shift(&self) -> Vec2 {
+        let [x, y] = self.parent_offset.map(|v| if v.is_finite() { v } else { 0.0 });
+        Vec2::new(x, y)
     }
     pub fn bounds(&self) -> Rect {
         Rect::new(self.x, 0.0, self.x + self.width, self.height)
@@ -642,6 +655,7 @@ mod tests {
             view_rotation: 0,
             color_label: None,
             show_parent_overlay: false,
+            parent_offset: [0.0; 2],
         }
     }
 

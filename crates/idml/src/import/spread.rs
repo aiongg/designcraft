@@ -170,6 +170,7 @@ impl<'r> Importer<'r> {
                 view_rotation: if i == 0 { view_rotation } else { 0 },
                 color_label: if master { None } else { self.page_label(p) },
                 show_parent_overlay: false,
+                parent_offset: [0.0; 2],
             });
         }
         let mut items = Vec::new();
