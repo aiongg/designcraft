@@ -3,6 +3,7 @@
 use designcraft_doc::{PageSide, SpreadId};
 use serde_json::json;
 
+use super::names::NamedList;
 use super::selection::{select_parent, selected_parent, target_parent};
 use super::{layout_index, open_create_alternate, open_layout_options, open_panel_options, open_parent_options};
 use crate::DesignApp;
@@ -99,6 +100,7 @@ pub(super) enum Act {
     /// Page Numbering: `mode` as `view.pageNumbering` takes it.
     PageNumbering(&'static str),
     PanelOptions,
+    SelectByName(NamedList),
 }
 
 impl Act {
@@ -185,6 +187,7 @@ impl Act {
                 let _ = app.run("view.pageNumbering", json!({"mode": mode}));
             }
             Act::PanelOptions => open_panel_options(app),
+            Act::SelectByName(part) => app.ui.pages_select_by_name = Some(part),
         }
     }
 }
@@ -287,7 +290,14 @@ pub(super) fn parent_menu_entries(lang: &str, doc: &designcraft_doc::Document, i
     let mut entries = parent_entries(lang, doc, Some(id), false);
     entries.push(MenuEntry::Sep);
     entries.push(page_attributes(lang, doc, LabelTarget::Parent(id)));
+    entries.extend(select_by_name_entries(lang, NamedList::Parents));
     entries
+}
+
+/// The end of the menu of a page's thumbnail or of a parent: the row that arms select-by-name in `part`.
+pub(super) fn select_by_name_entries(lang: &str, part: NamedList) -> [MenuEntry; 2] {
+    let label = crate::i18n::tr(lang, crate::list_select::SELECT_BY_NAME).to_owned();
+    [MenuEntry::Sep, MenuEntry::item(label, Act::SelectByName(part))]
 }
 
 /// Page Attributes › Color Label for `target`. The label every target has of its own is the chosen one.
