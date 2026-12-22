@@ -1090,3 +1090,98 @@ fn the_default_preset_starts_a_dialog_never_used() {
     open_pdf_export(&mut app);
     assert_eq!(draft(&app).s("preset"), "Commercial Printing");
 }
+
+// Check Before Export
+
+/// What the check finds for the open dialog, once its thread has answered.
+fn checked(app: &mut DesignApp) -> super::check::Found {
+    let ctx = egui::Context::default();
+    app.export_check = None;
+    for _ in 0..3000 {
+        let d = draft(app).clone();
+        if let Some(found) = super::check::update(app, &ctx, &d).and_then(|shown| shown.found) {
+            return found;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    panic!("the check has not ended");
+}
+
+/// A button that opens another dialog leaves Export PDF under it, as it was; one that changes options changes only those.
+#[test]
+fn the_buttons_of_the_check_fix_what_they_are_about() {
+    let (dir, mut app, _) = app_with_folder();
+    let image = dir.path().join("photo.png");
+    let photo = designcraft_render::Rendered { width: 400, height: 300, pixels: vec![90; 480_000] }.to_png();
+    std::fs::write(&image, photo).unwrap();
+    app.run("file.place", json!({"path": image.to_string_lossy(), "x": 36, "y": 36, "width": 72})).unwrap();
+    app.run("layout.documentSetup", json!({"bleed": 0})).unwrap();
+    open_pdf_export(&mut app);
+
+    apply_pdf_preset(app.ui.dialog.as_mut().unwrap(), "Commercial Printing");
+    assert!(checked(&mut app).items.iter().any(|item| item.id == "bleed.none"));
+    for close in [confirm as fn(&mut DesignApp) -> Result<Value, String>, |app| {
+        cancel(app);
+        Ok(Value::Null)
+    }] {
+        let before = draft(&app).fields.clone();
+        app.run("app.exportCheckAction", json!({"id": "bleed.none"})).unwrap();
+        assert_eq!(draft(&app).id, "documentSetup");
+        close(&mut app).unwrap();
+        assert_eq!((draft(&app).id.as_str(), &draft(&app).fields), (ID, &before));
+    }
+
+    apply_pdf_preset(app.ui.dialog.as_mut().unwrap(), "Screen and Email");
+    let preset = draft(&app).fields.clone();
+    for (key, value) in [("colorDownsample", json!("none")), ("bookmarks", json!(false))] {
+        assert!(preset.contains_key(key), "{key}");
+        set(&mut app, key, value);
+    }
+    set(&mut app, super::check::WORKFLOW, json!("screen"));
+    assert!(checked(&mut app).items.iter().any(|item| item.id == "images.ppi"));
+    app.run("app.exportCheckAction", json!({"id": "images.ppi"})).unwrap();
+    assert_eq!(draft(&app).fields["colorDownsample"], preset["colorDownsample"]);
+    assert!(!draft(&app).b("bookmarks") && model::modified(draft(&app)));
+    assert!(!checked(&mut app).items.iter().any(|item| item.id == "images.ppi"));
+    app.run("app.exportCheckAction", json!({"id": "images.ppi"})).unwrap_err();
+}
+
+/// The workflow follows the preset, also once it was changed, and a choice in the group; neither is remembered.
+#[test]
+fn the_check_is_for_what_the_file_is_for() {
+    let (_dir, mut app, _) = app_with_folder();
+    open_pdf_export(&mut app);
+    for (preset, workflow) in [("Screen and Email", "screen"), ("PDF/X-4", "print"), ("Review Copy", "review")] {
+        apply_pdf_preset(app.ui.dialog.as_mut().unwrap(), preset);
+        assert_eq!(checked(&mut app).workflow, workflow, "{preset}");
+    }
+    set(&mut app, "thumbnails", json!(true));
+    assert_eq!(checked(&mut app).workflow, "review", "Review Copy, modified");
+    set(&mut app, super::check::WORKFLOW, json!("print"));
+    assert_eq!(checked(&mut app).workflow, "print");
+    cancel(&mut app);
+    open_pdf_export(&mut app);
+    assert!(draft(&app).s(super::check::WORKFLOW).is_empty());
+}
+
+/// The Summary's name counts what is to be fixed, and the group stands in it.
+#[test]
+fn the_summary_says_how_much_is_to_be_fixed() {
+    let (_dir, mut app, _) = app_with_folder();
+    app.run("layout.documentSetup", json!({"bleed": 0})).unwrap();
+    open_pdf_export(&mut app);
+    apply_pdf_preset(app.ui.dialog.as_mut().unwrap(), "Commercial Printing");
+    set(&mut app, "section", json!("summary"));
+    let mut h = kit::harness(app);
+    for _ in 0..500 {
+        kit::steps(&mut h, 1);
+        if h.query_by_label("Summary (1 to fix)").is_some() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert!(h.query_by_label("Summary (1 to fix)").is_some());
+    kit::click(&mut h, BUTTON, "Document Setup\u{2026}", 0);
+    kit::steps(&mut h, 2);
+    assert_eq!(kit::draft(&h).id, "documentSetup");
+}

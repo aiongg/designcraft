@@ -3364,6 +3364,7 @@ pub fn open_document_setup(app: &mut DesignApp) {
     f["heightShown"] = f["height"].clone();
     let mut d = Dialog::new("documentSetup", f);
     d.unit = units;
+    d.under = app.ui.dialog.take_if(|open| open.id == pdf_export::ID).map(Box::new);
     app.ui.dialog = Some(d);
 }
 
@@ -3857,6 +3858,10 @@ pub fn show(app: &mut DesignApp, ctx: &egui::Context) {
 
 /// [`show`] for an app whose Ui is `enabled` or not: a framework dialog of a disabled app takes no input.
 pub fn show_in(app: &mut DesignApp, ctx: &egui::Context, enabled: bool) {
+    // Export PDF has closed: its check stops.
+    if app.export_check.is_some() && !pdf_export::is_open(app) {
+        app.export_check = None;
+    }
     let shortcuts = app.ui.dialog.as_ref().is_some_and(|d| d.id == crate::shortcuts_dialog::DIALOG_ID);
     if shortcuts || app.shortcut_dialog.is_some() {
         // Also the frames after the dialog was closed from outside, and after another dialog took its place (its edits are
@@ -4296,7 +4301,8 @@ pub fn cancel(app: &mut DesignApp) {
     if let Some(d) = d.as_ref().filter(|d| d.id == crate::presets_dialog::ID) {
         crate::presets_dialog::closed(app, d);
     }
-    if let Some(d) = d.as_mut().filter(|d| d.id == crate::ink_manager::ID || pdf_export::is_question(&d.id) || pdf_export::is_editor(d)) {
+    let over = |d: &Dialog| matches!(d.id.as_str(), crate::ink_manager::ID | find_missing::DIALOG_ID | "documentSetup");
+    if let Some(d) = d.as_mut().filter(|d| over(d) || pdf_export::is_question(&d.id) || pdf_export::is_editor(d)) {
         app.ui.dialog = d.under.take().map(|under| *under);
     }
     if let Some(d) = d.as_mut().filter(|d| d.id == crate::flattener_options_dialog::ID) {
@@ -4434,6 +4440,7 @@ pub fn confirm(app: &mut DesignApp) -> Result<Value, String> {
         return crate::shortcuts_dialog::close(app, true).map(|()| Value::Null);
     }
     if d.id == find_missing::DIALOG_ID {
+        app.ui.dialog = Some(d);
         find_missing::close(app);
         return Ok(Value::Null);
     }
@@ -4651,6 +4658,9 @@ fn confirm_part1(app: &mut DesignApp, d: Dialog) -> Result<Value, String> {
             if let Err(e) = &r {
                 app.status(e.clone());
                 app.ui.dialog = Some(d);
+            } else if app.ui.dialog.is_none() {
+                // Export PDF, when it was opened from there.
+                app.ui.dialog = d.under.map(|under| *under);
             }
             r
         }

@@ -128,3 +128,25 @@ fn pdf_export_asks_about_a_link_changed_after_its_row_was_shown() {
     confirm(&mut app).unwrap();
     assert_eq!(app.ui.dialog.as_ref().map(|d| d.id.as_str()), Some(link_forms::OUTPUT), "asked before the file");
 }
+
+/// The one question about missing links also finds them: nothing is exported, and the export dialog shows again as it was.
+#[test]
+fn the_question_before_an_export_opens_find_missing_links() {
+    let dir = tempfile::tempdir().unwrap();
+    let (doc, image) = linked_document(dir.path());
+    std::fs::remove_file(&image).unwrap();
+    let ctx = crate::test_window::context();
+    let mut app = opened(&doc, false);
+    settle(&mut app, &ctx, DesignApp::link_rows, |problems| !problems.missing.is_empty());
+    open_pdf_export(&mut app);
+    let export = app.ui.dialog.as_ref().unwrap().fields.clone();
+    confirm(&mut app).unwrap();
+    assert_eq!(app.ui.dialog.as_ref().map(|d| d.id.as_str()), Some(link_forms::OUTPUT));
+    app.ui.dialog.as_mut().unwrap().fields.insert("action".into(), json!("find"));
+    confirm(&mut app).unwrap();
+    assert_eq!(app.ui.dialog.as_ref().map(|d| d.id.as_str()), Some(super::find_missing::DIALOG_ID));
+    super::cancel(&mut app);
+    let d = app.ui.dialog.as_ref().unwrap();
+    assert_eq!((d.id.as_str(), &d.fields), ("pdfExport", &export));
+    assert!(app.find_missing.is_none() && app.session.last_export_job() == 0);
+}

@@ -232,11 +232,14 @@ fn link_warning(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bool
 
 fn link_check_output(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bool> {
     let mut chosen = None;
-    let modified = !names(d, "modified").is_empty();
+    let (missing, modified) = (!names(d, "missing").is_empty(), !names(d, "modified").is_empty());
     Stack::new().id_salt("link_check_output").fill_width().show(ui, |ui, _| {
         problems_text(app, ui, d, "link_check_output");
         if modified {
             action(app, ui, "Update and Continue", "update", &mut chosen);
+        }
+        if missing && cfg!(not(target_arch = "wasm32")) {
+            action(app, ui, "Find Missing Links…", "find", &mut chosen);
         }
         action(app, ui, "Continue Anyway", "continue", &mut chosen);
     });
@@ -291,11 +294,12 @@ fn activate_checked(app: &mut DesignApp, d: &Dialog) -> Result<(), String> {
 }
 
 /// The output check's answer: Update and Continue or Continue Anyway confirm the held output
-/// dialog again, past this check; Cancel (the default button) shows it again as it was.
+/// dialog again, past this check; Find Missing Links… opens that dialog instead of the output, and
+/// the held one shows again when it closes; Cancel (the default button) shows it again as it was.
 pub(crate) fn confirm_output(app: &mut DesignApp, d: Dialog) -> Result<Value, String> {
     let Some(mut held) = app.link_open.held_output.take() else { return Ok(Value::Null) };
     let chosen = d.s("action");
-    if chosen != "update" && chosen != "continue" {
+    if !matches!(chosen.as_str(), "update" | "continue" | "find") {
         app.ui.dialog = Some(held);
         return Ok(Value::Null);
     }
@@ -304,6 +308,17 @@ pub(crate) fn confirm_output(app: &mut DesignApp, d: Dialog) -> Result<Value, St
     if let Err(e) = activate_checked(app, &d) {
         app.status(e.clone());
         return Err(e);
+    }
+    if chosen == "find" {
+        if let Err(e) = app.run("links.findMissingDialog", json!({})) {
+            app.status_error("Find Missing Links", e);
+        }
+        // None opened when the files are back by now.
+        match app.ui.dialog.as_mut() {
+            Some(open) => open.under = Some(Box::new(held)),
+            None => app.ui.dialog = Some(held),
+        }
+        return Ok(Value::Null);
     }
     if chosen == "update"
         && let Err(e) = update_before_output(app, names(&d, "modified").len())

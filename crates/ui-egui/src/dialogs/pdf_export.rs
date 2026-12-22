@@ -24,6 +24,7 @@ use crate::app::file_dialogs::with_path;
 use crate::export_jobs::{ExportDone, ExportEnd, ExportRequest};
 use crate::i18n::tr;
 
+mod check;
 mod editor;
 pub(crate) mod model;
 mod presets;
@@ -33,6 +34,7 @@ mod table;
 mod tests;
 mod view;
 
+pub(crate) use check::{Check, act as check_action, estimate as check_estimate};
 pub(super) use editor::is_editor;
 pub(crate) use editor::{open_copy as open_preset_copy, open_edit as open_preset_edit, open_new as open_new_preset};
 use model::{
@@ -130,6 +132,7 @@ fn open_as_last_used(app: &mut DesignApp) {
             }
         }
     }
+    app.export_check = None;
     let mut d = Dialog::new(ID, fields);
     d.announce_status = announce;
     presets::start(app, &mut d);
@@ -179,6 +182,11 @@ pub fn open_book_pdf_export(app: &mut DesignApp) {
 /// Whether dialog `id` is shown over the one it was opened from, which comes back when it closes.
 pub(super) fn is_question(id: &str) -> bool {
     matches!(id, PASSWORDS_ID | STANDARD_ID)
+}
+
+/// Whether the dialog is open, also under a dialog opened from it.
+pub(super) fn is_open(app: &DesignApp) -> bool {
+    std::iter::successors(app.ui.dialog.as_ref(), |d| d.under.as_deref()).chain(app.link_open.held_output.as_ref()).any(|d| d.id == ID)
 }
 
 /// The parameters of the export the open dialog `d` asks for: its options, and what belongs to this job.

@@ -33,6 +33,7 @@ use designcraft_engine::presets::{PresetKind, Source};
 use egui::Ui;
 use serde_json::{Value, json};
 
+use super::check::{self, Shown};
 use super::editor;
 use super::model::{self, MERGE_OFF, PASSWORD_SWITCHES, PDF_IMAGE_CLASSES};
 use super::presets as dialog_presets;
@@ -83,6 +84,9 @@ const CUSTOM_FLATTENER: &str = "[Custom]";
 /// The word of the dialog's title, and what it says in the preset editor.
 const TITLE: &str = "pdfExportDialog.title";
 const EDITOR_TITLE: &str = "PDF Export Preset";
+
+/// The name of the Summary in the list of sections.
+const SUMMARY: &str = "pdfExportDialog.sectionSummary";
 
 /// What the preset row says of a name that is taken.
 const NAME_TAKEN: &str = "namedPresetRow.nameTaken";
@@ -272,6 +276,8 @@ struct Facts {
     overrides: bool,
     /// The system can open a file.
     viewer: bool,
+    /// What Check Before Export shows; `None` for a book and in the preset editor.
+    check: Option<Shown>,
 }
 
 impl Facts {
@@ -281,8 +287,14 @@ impl Facts {
         let range = super::book_export_range(d);
         let merges = matches!(range, Some(Ok(true)));
         let lang = app.ui.language.clone();
+        let check = check::update(app, ctx, d);
+        let mut report = Report::of(app, ctx, d);
+        // Said once, by the check.
+        if let Some(found) = check.as_ref().and_then(|check| check.found.as_ref()) {
+            report.warnings.retain(|warning| !found.items.iter().any(|item| tr(&lang, &item.message) == warning));
+        }
         Facts {
-            report: Report::of(app, ctx, d),
+            report,
             destinations: profiles.destinations(&lang),
             flatteners: flattener_choice::rows(app),
             layouts: if book { Vec::new() } else { layouts(app, numbering) },
@@ -295,6 +307,7 @@ impl Facts {
             // A preset may be used on a document that has some.
             overrides: book || super::is_editor(d) || has_spread_overrides(app),
             viewer: app.services.open_path.is_some() && !super::is_editor(d),
+            check,
         }
     }
 }
@@ -325,13 +338,15 @@ fn layouts(app: &DesignApp, numbering: PageNumbering) -> Vec<(String, String)> {
 }
 
 /// What a row's button asks for, run after the pass.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 enum Action {
     LoadProfile,
     InkManager,
     CustomFlattener,
     ManagePresets,
     LoadJobOptions,
+    /// A button of Check Before Export: its item's id, or [`check::ESTIMATE`].
+    Check(String),
 }
 
 /// The app's rows and its say over the pattern's.
@@ -362,7 +377,7 @@ fn group(ui: &mut Ui, id: &'static str, title: &str, mut rows: impl FnMut(&mut U
     });
 }
 
-fn note(ui: &mut Ui, text: &str) {
+pub(super) fn note(ui: &mut Ui, text: &str) {
     Text::new(text.to_owned()).shade(Shade::Muted).sizing(Sizing::FillWidth).show(ui);
 }
 
@@ -802,6 +817,27 @@ impl Host<'_> {
         });
     }
 
+    /// Check Before Export: what the file is for, and what to fix before.
+    fn check(&mut self, ui: &mut Ui) {
+        let facts = self.facts;
+        let Some(shown) = facts.check.as_ref() else { return };
+        let title = self.tr("Check Before Export");
+        let mut pressed = None;
+        group(ui, "check", &title, |ui| {
+            let inferred = shown.found.as_ref().map(|found| found.workflow.clone());
+            let current = Some(self.d.s(check::WORKFLOW)).filter(|chosen| !chosen.is_empty()).or(inferred);
+            if let Some(current) = current {
+                let label = self.tr("Check For:");
+                let offers = self.offers(&check::WORKFLOWS);
+                if let Some(next) = self.menu(ui, check::WORKFLOW, [label.clone(), label], (current, offers), None) {
+                    self.d.fields.insert(check::WORKFLOW.into(), json!(next));
+                }
+            }
+            pressed = pressed.take().or(check::rows(ui, self.lang, shown, facts.report.refused.is_some()));
+        });
+        self.actions.extend(pressed.map(Action::Check));
+    }
+
     fn advanced(&mut self, ui: &mut Ui) {
         let reason = (!self.facts.overrides).then(|| self.tr("No spread has a flattening override."));
         self.flag(ui, "ignoreSpreadOverrides", "Ignore Spread Overrides", reason.as_deref());
@@ -826,6 +862,7 @@ impl PdfExportHost for Host<'_> {
                     note(ui, &self.tr("PDF/X-1a and PDF/X-3 files hold only the characters used, whatever the share."));
                 }
             }
+            PdfSection::Summary => self.check(ui),
             // The pattern says why a standard takes no password.
             PdfSection::Security if settings.standard == Standard::None => {
                 if let Some(reason) = self.ruled_out("security", settings) {
@@ -944,13 +981,17 @@ impl PdfExportHost for Host<'_> {
 }
 
 /// The rows the shared dialog's words are replaced by.
-fn word_rows(lang: &str, editor: bool) -> WordRows {
+fn word_rows(lang: &str, editor: bool, check: Option<&Shown>) -> WordRows {
     let words = WORDS
         .iter()
         .filter(|(id, _)| !editor || *id != TITLE)
         .chain(editor.then_some(&(TITLE, EDITOR_TITLE)))
         .filter_map(|(id, text)| PdfExportWords::word(id).map(|word| (word, *text)));
     let rows = words.fold(WordRows::new(), |rows, (word, text)| rows.row(word, tr(lang, text)));
+    let rows = match PdfExportWords::word(SUMMARY).zip(check::section_name(lang, check)) {
+        Some((word, name)) => rows.row(word, name),
+        None => rows,
+    };
     // The row makes new presets only.
     match PresetWords::word(NAME_TAKEN).filter(|_| !editor) {
         Some(word) => rows.row(word, tr(lang, "A preset with this name already exists. To replace it, use Edit\u{2026} in the preset manager.")),
@@ -1033,7 +1074,7 @@ pub(in crate::dialogs) fn show(app: &mut DesignApp, ctx: &egui::Context, enabled
             |ui| {
                 with_env(
                     ui,
-                    |env| env.words = Some(WordsOverride::Overlay(word_rows(&lang, facts.editor))),
+                    |env| env.words = Some(WordsOverride::Overlay(word_rows(&lang, facts.editor, facts.check.as_ref()))),
                     |ui| {
                         if !enabled {
                             ui.disable();
@@ -1148,6 +1189,8 @@ pub(in crate::dialogs) fn show(app: &mut DesignApp, ctx: &egui::Context, enabled
                 ("app.managePresets", json!({"kind": PdfExportOutput::ID, "select": app.ui.dialog.as_ref().map(|d| d.s("preset"))}))
             }
             Action::LoadJobOptions => ("app.importPresets", json!({"kind": PdfExportOutput::ID})),
+            Action::Check(id) if id == check::ESTIMATE => ("app.exportCheckEstimate", json!({})),
+            Action::Check(id) => ("app.exportCheckAction", json!({"id": id})),
             Action::CustomFlattener => ("app.flattenerPresetOptions", json!({"custom": custom.unwrap_or_else(|| json!({}))})),
         };
         report(app, id, params);

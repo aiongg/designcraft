@@ -23,6 +23,18 @@ pub const UI_COMMANDS: &[(&str, &str, Option<&str>, &str)] = &[
         "{path?} — with Export PDF open: save its settings in words (file.pdfSummary) as a text file; without a path, choose where in a dialog",
     ),
     (
+        "app.exportCheckEstimate",
+        "Estimate Export Size",
+        None,
+        "{} — with Export PDF open: make the file in memory for its size, which Check Before Export then shows; file.exportCheck with `estimate` answers it directly",
+    ),
+    (
+        "app.exportCheckAction",
+        "Run Export Check Action",
+        None,
+        "{id: an item of file.exportCheck with an action} — with Export PDF open: what the button of that item in Check Before Export does",
+    ),
+    (
         "app.loadExportProfile",
         "Load Output Profile…",
         None,

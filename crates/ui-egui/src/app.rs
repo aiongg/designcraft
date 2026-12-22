@@ -130,6 +130,7 @@ impl DesignApp {
             links_worker: crate::links_worker::State::default(),
             link_open: Default::default(),
             find_missing: None,
+            export_check: None,
             preflight: crate::preflight_worker::State::default(),
             flattener_preview: crate::flattener_preview::State::default(),
             canvas_rect: None,

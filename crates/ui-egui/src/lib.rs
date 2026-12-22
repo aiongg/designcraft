@@ -259,6 +259,8 @@ pub struct DesignApp {
     pub(crate) links_worker: links_worker::State,
     pub(crate) link_open: crate::app::link_open::LinkOpen,
     pub(crate) find_missing: Option<Box<dialogs::find_missing::FindMissing>>,
+    /// Check Before Export of the open Export PDF dialog.
+    pub(crate) export_check: Option<dialogs::pdf_export::Check>,
     /// Live preflight: the issues last found for the active document.
     pub(crate) preflight: preflight_worker::State,
     /// Flattener Preview's results and the refresh under way.
