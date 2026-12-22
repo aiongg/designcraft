@@ -241,77 +241,112 @@ impl Renderer {
 }
 
 /// `coverage` (`w` × `h` alpha, row-major) grown by `radius` pixels: each pixel covers as much as
-/// its distance to the nearest painted pixel allows (antialiased over one pixel), and never less
-/// than it did. Exact Euclidean distances (Felzenszwalb and Huttenlocher's transform), seeded
-/// with sub-pixel distances from the antialiased edge.
+/// its Euclidean distance to the painted shape's edge allows (antialiased over one pixel), and
+/// never less than it did. The edge lies as far from the centre of the pixel it crosses as that
+/// pixel's coverage says, so a straight edge moves by `radius` to a fraction of a pixel. The painted
+/// pixel nearest to each one comes from Felzenszwalb and Huttenlocher's distance transform.
 ///
-/// Partial opacity is kept apart from edge coverage: a pixel's level is the most alpha within a
-/// square around it, of half-width one pixel more than the radius (rounded up), its edge coverage is its alpha against that level, and what the
+/// Partial opacity is kept apart from edge coverage: a pixel's level is the most alpha within
+/// `radius` of it ([`levels`]), its edge coverage is its alpha against that level, and what the
 /// growth adds reaches at most the level of the nearest painted pixel. A uniformly half-transparent
 /// shape grows as a half-transparent shape; an opaque one grows opaque.
 pub(super) fn dilate(coverage: &[u8], w: usize, h: usize, radius: f64) -> Vec<u8> {
     const FAR: f64 = 1e20;
-    // The level: the most alpha within the radius (a square around the pixel, one pixel wider).
-    let k = (radius.max(0.0).ceil() as usize + 1).min(w.max(h));
-    let mut level = coverage.to_vec();
-    let mut buf = Vec::with_capacity(w.max(h));
-    for y in 0..h {
-        sliding_max(&mut level[y * w..(y + 1) * w], k, &mut buf);
-    }
-    let mut col = vec![0u8; h];
-    for x in 0..w {
-        for y in 0..h {
-            col[y] = level[y * w + x];
-        }
-        sliding_max(&mut col, k, &mut buf);
-        for y in 0..h {
-            level[y * w + x] = col[y];
-        }
-    }
-    // A pixel's centre lies (0.5 − coverage) outside the edge when less than half covered.
-    let seed = |a: u8, l: u8| {
-        if a == 0 {
-            return FAR;
-        }
-        let c = f64::from(a) / f64::from(l);
-        if c < 0.5 { (0.5 - c).powi(2) } else { 0.0 }
-    };
-    let mut d: Vec<f64> = coverage.iter().zip(&level).map(|(&a, &l)| seed(a, l)).collect();
-    // The level of each pixel's nearest painted pixel, carried along with the distances.
-    let mut near: Vec<u8> = level.clone();
+    let level = levels(coverage, w, h, radius);
+    // How much of a painted pixel the edge leaves out, which is how far short of its far side the edge lies.
+    let bare = |i: usize| 1.0 - f64::from(coverage[i]) / f64::from(level[i]);
+    let mut d: Vec<f64> = (0..coverage.len()).map(|i| if coverage[i] == 0 { FAR } else { bare(i).powi(2) }).collect();
+    // The row of the painted pixel nearest to each one in its column.
+    let mut row = vec![0u32; d.len()];
     let n = w.max(h);
     let (mut line, mut out) = (vec![0.0; n], vec![0.0; n]);
     let (mut v, mut z, mut from) = (vec![0usize; n], vec![0.0; n + 1], vec![0usize; n]);
-    let mut lv = vec![0u8; n];
     for x in 0..w {
         for y in 0..h {
             line[y] = d[y * w + x];
-            lv[y] = near[y * w + x];
         }
         distance_1d(&line[..h], &mut out[..h], &mut v, &mut z, &mut from[..h]);
         for y in 0..h {
             d[y * w + x] = out[y];
-            near[y * w + x] = lv[from[y]];
+            row[y * w + x] = from[y] as u32;
         }
     }
+    let mut grown = coverage.to_vec();
     for y in 0..h {
-        line[..w].copy_from_slice(&d[y * w..(y + 1) * w]);
-        lv[..w].copy_from_slice(&near[y * w..(y + 1) * w]);
-        distance_1d(&line[..w], &mut out[..w], &mut v, &mut z, &mut from[..w]);
-        d[y * w..(y + 1) * w].copy_from_slice(&out[..w]);
+        distance_1d(&d[y * w..(y + 1) * w], &mut out[..w], &mut v, &mut z, &mut from[..w]);
         for x in 0..w {
-            near[y * w + x] = lv[from[x]];
+            // The edge is at most half a pixel nearer than the transform says.
+            if grown[y * w + x] == 255 || out[x].sqrt() >= radius + 1.0 {
+                continue;
+            }
+            let (nx, ny) = (from[x], row[y * w + from[x]] as usize);
+            // The transform adds the pixel's bare part at a right angle to the distance, not along
+            // it, so the pixel whose edge is nearest can be a neighbour of the one it finds.
+            let mut nearest = (f64::INFINITY, 0);
+            for qy in ny.saturating_sub(1)..=(ny + 1).min(h - 1) {
+                for qx in nx.saturating_sub(1)..=(nx + 1).min(w - 1) {
+                    let q = qy * w + qx;
+                    if coverage[q] > 0 {
+                        let centres = (qx as f64 - x as f64).hypot(qy as f64 - y as f64);
+                        let edge = centres + bare(q) - 0.5;
+                        if edge < nearest.0 {
+                            nearest = (edge, level[q]);
+                        }
+                    }
+                }
+            }
+            let covered = (radius + 0.5 - nearest.0).clamp(0.0, 1.0);
+            let a = &mut grown[y * w + x];
+            *a = (*a).max((covered * f64::from(nearest.1)).round() as u8);
         }
     }
-    coverage
-        .iter()
-        .zip(d)
-        .zip(near)
-        .map(|((&a, d2), l)| {
-            let grown = (radius + 0.5 - d2.sqrt()).clamp(0.0, 1.0);
-            a.max((grown * f64::from(l)).round() as u8)
-        })
-        .collect()
+    grown
+}
+
+/// The most alpha within `radius` pixels (rounded, at least one) of each pixel of `coverage`
+/// (`w` × `h`). The circle is taken as the octagon round it, which reaches about a twelfth of
+/// the radius past it, in its corners; up to 2 pixels as the square.
+fn levels(coverage: &[u8], w: usize, h: usize, radius: f64) -> Vec<u8> {
+    let r = (radius.round() as usize).clamp(1, w.max(h).max(1));
+    // A square of half-width `side`, widened by `diag` diagonal steps each way along both diagonals.
+    let diag = ((r as f64 * (1.0 - std::f64::consts::FRAC_1_SQRT_2)).round() as usize).min((r - 1) / 2);
+    let side = r - 2 * diag;
+    let mut level = coverage.to_vec();
+    let (mut line, mut buf) = (Vec::new(), Vec::new());
+    // The `len` pixels from `start`, `step` apart, each replaced by the most within `k` of it.
+    let mut widen = |start: usize, step: isize, len: usize, k: usize| {
+        let at = |i: usize| start.wrapping_add_signed(step * i as isize);
+        line.clear();
+        line.extend((0..len).map(|i| level[at(i)]));
+        sliding_max(&mut line, k, &mut buf);
+        for (i, v) in line.iter().enumerate() {
+            level[at(i)] = *v;
+        }
+    };
+    let stride = w as isize;
+    for y in 0..h {
+        widen(y * w, 1, w, side);
+    }
+    for x in 0..w {
+        widen(x, stride, h, side);
+    }
+    if diag > 0 {
+        // The falling diagonals start in the left column and the top row, the rising ones in the
+        // left column and the bottom row.
+        for y in 0..h {
+            widen(y * w, stride + 1, w.min(h - y), diag);
+        }
+        for x in 1..w {
+            widen(x, stride + 1, h.min(w - x), diag);
+        }
+        for y in 0..h {
+            widen(y * w, 1 - stride, w.min(y + 1), diag);
+        }
+        for x in 1..w {
+            widen((h - 1) * w + x, 1 - stride, h.min(w - x), diag);
+        }
+    }
+    level
 }
 
 /// Each of `line`'s values replaced by the most within `k` of it on either side (`buf` is scratch).

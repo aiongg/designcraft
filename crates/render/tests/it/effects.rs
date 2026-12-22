@@ -461,6 +461,31 @@ fn transparent_image_frame(d: &mut Document) -> ItemId {
     id
 }
 
+/// A shadow with nothing but spread ends its size away from the object's edge, at 400 %, for an
+/// edge on a pixel boundary and one inside a pixel.
+#[test]
+fn a_hard_spread_shadow_ends_its_size_from_the_edge() {
+    for right in [30.0, 30.1] {
+        let mut d = doc();
+        let id = rect_item(&mut d, Rect::new(15.0, 5.0, right, 35.0), "C=100 M=0 Y=0 K=0");
+        let ds = &mut d.item_mut(id).unwrap().effects.drop_shadow;
+        (ds.on, ds.color, ds.opacity) = (true, "[Black]".into(), 1.0);
+        (ds.distance, ds.size, ds.spread) = (0.0, 5.0, 100.0);
+        for threads in [0, 3] {
+            let mut r = Renderer::new();
+            r.threads = threads;
+            let opts = RenderOptions { background: Some([255, 255, 255, 255]), ..Default::default() };
+            let placed = [Placed { spread: SpreadRef::Doc(0), xf: Affine::IDENTITY }];
+            let img = r.render(&d, &Cache::new(), &placed, (SIZE, SIZE), Affine::scale(4.0), &opts);
+            // The shadow's width right of the object, from how dark each pixel is.
+            let full = f64::from(WHITE - lum(img.pixel(130, 80)));
+            let covered: f64 = (124..SIZE).map(|x| f64::from(WHITE - lum(img.pixel(x, 80))) / full).sum();
+            let ends = (124.0 + covered) / 4.0;
+            assert!((ends - right - 5.0).abs() * 4.0 < 0.25, "{threads} threads: the shadow of an edge at {right} ends at {ends}");
+        }
+    }
+}
+
 /// Spread grows the shadow of what an image paints, not of its frame: the transparent rest of
 /// the image casts nothing, in single- and multithreaded rendering alike.
 #[test]
