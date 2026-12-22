@@ -101,17 +101,23 @@ pub fn colors_affect_text(app: &DesignApp) -> bool {
         || (app.ui.formatting_affects_text && st.selection.items.iter().any(|id| st.doc.item(*id).is_some_and(|i| i.is_text_frame())))
 }
 
-/// The Formatting Affects Container and Formatting Affects Text buttons of the Swatches and Color panels; `Some(true)`
-/// when Text was pressed. The one pressed in is where colour edits go. With no text frame or table cell selected, or
-/// with a text range selected, there is nothing to choose and both are disabled.
-pub(crate) fn affect_buttons(app: &DesignApp, ui: &mut egui::Ui, salt: &'static str) -> Option<bool> {
-    use craft_ui_widgets::buttons::ToggleButton;
-    use craft_ui_widgets::contract::{Bind, Props as _, Show as _};
-    let text = colors_affect_text(app);
+/// What the Formatting Affects Container and Formatting Affects Text buttons show, in the toolbox and in the panels:
+/// whether Text is the one pressed in, which is where colour edits go, and whether there is a choice. With no text frame
+/// or table cell selected, or with a text range selected, there is none and both are disabled.
+pub(crate) fn affects_text_choice(app: &DesignApp) -> (bool, bool) {
     let choice = app.session.active().is_some_and(|st| {
         let frames = || st.selection.items.iter().any(|id| st.doc.item(*id).is_some_and(|i| i.is_text_frame()));
         st.selection.cells.is_some() || (st.selection.text.is_none() && frames())
     });
+    (colors_affect_text(app), choice)
+}
+
+/// The Formatting Affects Container and Formatting Affects Text buttons of the Swatches and Color panels
+/// ([`affects_text_choice`]); `Some(true)` when Text was pressed.
+pub(crate) fn affect_buttons(app: &DesignApp, ui: &mut egui::Ui, salt: &'static str) -> Option<bool> {
+    use craft_ui_widgets::buttons::ToggleButton;
+    use craft_ui_widgets::contract::{Bind, Props as _, Show as _};
+    let (text, choice) = affects_text_choice(app);
     let mut pressed = None;
     for (on, icon, tip) in [(false, "format-container", "Formatting affects container (J)"), (true, "format-text", "Formatting affects text (J)")] {
         let tip = crate::i18n::tr(&app.ui.language, tip).to_owned();

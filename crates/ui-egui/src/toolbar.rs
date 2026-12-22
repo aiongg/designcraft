@@ -366,12 +366,13 @@ mod framework {
 
     /// An icon button of the panel's artwork `icon` at the small icon side (`crate::icons::small_side`), named and tipped
     /// `label`, on while `on`.
-    fn button(ui: &mut Ui, key: &str, icon: &'static str, label: &str, on: bool) -> ButtonOutput {
+    fn button(ui: &mut Ui, key: &str, icon: &'static str, label: &str, on: bool, enabled: bool) -> ButtonOutput {
         IconButton::new(IconSpec::svg(crate::icons::id(icon)))
             .id(egui::Id::unique(("tools-footer", key)))
             .label(label.to_owned())
             .tooltip(label.to_owned())
             .selected(on)
+            .enabled(enabled)
             .size(ControlSize::Sm)
             .glyphs(GlyphRole::Tool)
             .show(ui)
@@ -382,7 +383,7 @@ mod framework {
         let lang = app.ui.language.clone();
         let tr = |s: &str| crate::i18n::tr(&lang, s).to_owned();
         let doc = app.session.active().map(|d| d.doc.clone());
-        let text_mode = crate::panels::colors_affect_text(app) || app.ui.formatting_affects_text;
+        let (text_mode, choice) = crate::panels::affects_text_choice(app);
         let proxy = FillStrokeProxy::new(app, egui::Id::unique("tools-fill-stroke")).toolbox();
         Stack::new().fill_width().show(ui, |ui, _| {
             // The Fill and Stroke boxes with Default Fill and Stroke and Swap over them. The rail has no padding (see
@@ -395,7 +396,7 @@ mod framework {
                 for (k, (icon, tip)) in
                     [("format-container", "Formatting affects container (J)"), ("format-text", "Formatting affects text (J)")].into_iter().enumerate()
                 {
-                    if button(ui, icon, icon, &tr(tip), text_mode == (k == 1)).clicked() {
+                    if button(ui, icon, icon, &tr(tip), text_mode == (k == 1), choice).clicked() {
                         let _ = app.run("app.formattingAffectsText", json!({"on": k == 1}));
                     }
                 }
@@ -480,7 +481,7 @@ mod framework {
                 }
             }
             Row::new().fill_width().align(RowAlign::Center).show(ui, |ui, _| {
-                let opener = button(ui, "view-options", "view-options", &label, false);
+                let opener = button(ui, "view-options", "view-options", &label, false, true);
                 if let Some(id) = kit::menu(ui, egui::Id::unique("tools-view-options"), &label, &opener, &groups) {
                     let _ = app.run(id, json!({}));
                 }
@@ -494,11 +495,11 @@ mod framework {
             if at.columns > 1 {
                 let normal = mode == crate::ScreenMode::Normal;
                 Row::new().fill_width().align(RowAlign::Center).show(ui, |ui, _| {
-                    if button(ui, "screen-normal", "screen-normal", &tr("Normal"), normal).clicked() {
+                    if button(ui, "screen-normal", "screen-normal", &tr("Normal"), normal, true).clicked() {
                         screen = Some("normal");
                     }
                     let other = format!("{} (W)", tr("Preview"));
-                    let out = button(ui, "screen-mode", "screen-preview", &other, !normal);
+                    let out = button(ui, "screen-mode", "screen-preview", &other, !normal, true);
                     if out.clicked() {
                         screen = Some("preview");
                     }
@@ -509,7 +510,7 @@ mod framework {
                 let preview = mode == crate::ScreenMode::Preview;
                 let label = tr(if preview { "Preview (W)" } else { "Normal (W)" });
                 Row::new().fill_width().align(RowAlign::Center).show(ui, |ui, _| {
-                    let out = button(ui, "screen-mode", if preview { "screen-preview" } else { "screen-normal" }, &label, true);
+                    let out = button(ui, "screen-mode", if preview { "screen-preview" } else { "screen-normal" }, &label, true, true);
                     if out.clicked() {
                         let _ = app.run("view.togglePreview", json!({}));
                     }
@@ -1443,6 +1444,19 @@ mod framework_tests {
     #[test]
     fn installed_formatting_and_screen_mode_buttons_run_their_commands() {
         let mut h = harness();
+        // Where colour goes is a choice for a text frame, as in the panels: with nothing selected there is none.
+        let choice = |h: &Harness<'_, Rig>| {
+            let panel = h.state().panel.expect("the Tools panel");
+            let label = tr(h, "Formatting affects text (J)");
+            let button = h.query_all_by_label(&label).find(|n| BUTTONS.contains(&n.accesskit_node().role()) && panel.contains(n.rect().center()));
+            !button.expect("the button").accesskit_node().is_disabled()
+        };
+        assert!(!choice(&h));
+        let app = &mut h.state_mut().app;
+        let frame = app.run("frame.create", json!({"rect": [72, 72, 300, 200], "content": "text", "text": "One"})).unwrap()["id"].clone();
+        app.run("selection.set", json!({"ids": [frame]})).unwrap();
+        idle(&mut h, 3);
+        assert!(choice(&h));
         // Both are the app's own commands, which the engine's journal does not record: their outcome is the app state.
         assert!(!h.state().app.ui.formatting_affects_text);
         let text = control(&h, &tr(&h, "Formatting affects text (J)"), BUTTONS);
