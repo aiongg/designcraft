@@ -191,6 +191,7 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("Object States", "מצבי אובייקט"),
     ("Buttons and Forms", "לחצנים וטפסים"),
     ("Liquid Layout", "פריסה גמישה (Liquid Layout)"),
+    ("Liquid Layout Panel", "חלונית פריסה גמישה"),
     ("Workspace", "סביבת עבודה"),
     ("Split Window", "פיצול חלון"),
     ("New Window", "חלון חדש"),

@@ -1280,6 +1280,7 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("Tags", "Taggar"),
     ("Object States", "Objekttillstånd"),
     ("Liquid Layout", "Flytande layout"),
+    ("Liquid Layout Panel", "Panelen Flytande layout"),
     ("Split Window", "Dela fönster"),
     ("New Window", "Nytt fönster"),
     ("CMYK", "CMYK"),
