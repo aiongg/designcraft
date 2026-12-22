@@ -196,7 +196,7 @@ fn write_booklet_inner(doc: &Document, cache: &Cache, opts: &BookletOptions, pla
             ex.clip = *area;
             draw_clipped(&mut s, Affine::translate((x - p.x, 0.0)), *area, |s| {
                 ex.spread(s, *si);
-                ex.guides(s, *si, *pi);
+                ex.guides(s, *si, *pi, part.placement.scale);
             });
         }
         if pdf_opts.marks.any() {

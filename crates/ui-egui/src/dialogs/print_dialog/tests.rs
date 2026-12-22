@@ -1,7 +1,9 @@
 //! The Print dialog, driven as a user drives it.
 
 use super::super::table_layout_kit as kit;
-use super::{print_params, print_seed, settings::stored_form};
+use super::print_params;
+use super::print_seed;
+use super::settings::{stored_form, to_store};
 use crate::DesignApp;
 use egui::accesskit::Role;
 use egui_kittest::kittest::{NodeT as _, Queryable as _};
@@ -241,6 +243,7 @@ fn print_spreads_disables_sequence_and_reports_sheet_count() {
 /// dialog shows lengths: every value of each key, beside a different choice of the others each time.
 #[test]
 fn stored_settings_survive_the_dialog() {
+    let mut app = kit::app(1, false);
     let values: &[(&str, &[Value])] = &[
         ("copies", &[json!(1), json!(7), json!(999)]),
         ("collate", &[json!(true), json!(false)]),
@@ -320,10 +323,13 @@ fn stored_settings_survive_the_dialog() {
             given["spreads"] = json!(true);
             given["sequence"] = json!("all");
         }
-        let mut d = crate::dialogs::Dialog::new("print", json!({}));
+        let mut d = crate::dialogs::Dialog::new("print", json!({"section": "output"}));
         d.unit = unit;
+        d.fields.insert(super::DOCUMENT.into(), crate::object_style_dialog::document_key(&app));
         print_seed(&mut d, &given);
-        let back = stored_form(&print_params(&d));
+        // As the dialog does before it shows the draft and before it stores it.
+        super::separations::settle(&mut app, &mut d);
+        let back = to_store(&d, &print_params(&d));
         for (key, value) in given.as_object().unwrap() {
             let expected = if key == "marks" { whole(value) } else { value.clone() };
             assert_eq!(back[key], expected, "`{key}` in {unit:?} of {given}");
@@ -532,6 +538,70 @@ fn separations_screen_and_choose_inks_for_the_job() {
     assert!(d.b("allSpotsToProcess"));
 }
 
+/// What is set for an ink counts only while the job makes plates, and never blocks it where no field shows it.
+#[test]
+fn ink_settings_apply_to_plates_only() {
+    let mut app = kit::app(1, false);
+    let mut draft = |fields: Value| super::draft(&mut app, fields);
+    // A Screening choice the control channel makes needs no showing of the dialog.
+    let d = draft(json!({"colorMode": "separations", "screening": "60/600"}));
+    let params = print_params(&d);
+    let inks = params["inks"].as_array().unwrap();
+    assert!(inks.len() == 4 && inks.iter().all(|ink| ink["frequency"] == 60), "{params}");
+    assert!(super::refusal(&draft(json!({"colorMode": "separations", "screening": "70/600"}))).is_some());
+
+    let too_coarse = json!([{"ink": "Black", "frequency": "5"}, {"ink": "Cyan", "print": false}]);
+    let d = draft(json!({"colorMode": "separations", "inks": too_coarse}));
+    assert!(super::refusal(&d).unwrap().1.contains("Black"));
+    for fields in
+        [json!({"colorMode": "rgb", "inks": too_coarse}), json!({"colorMode": "separations", "separationsOutput": "proof", "inks": too_coarse})]
+    {
+        let d = draft(fields.clone());
+        assert!(super::refusal(&d).is_none(), "{fields}");
+        assert_eq!(to_store(&d, &print_params(&d))["inks"], json!([{"ink": "Cyan", "print": false}]), "what can be stored stays: {fields}");
+    }
+    // Nothing shows an ink that isn't in the document.
+    let d = draft(json!({"colorMode": "separations", "section": "output", "inks": [{"ink": "Gone", "frequency": "5"}]}));
+    assert!(super::refusal(&d).is_none());
+}
+
+/// The ink list by keyboard: arrows go through the inks, Space flips one, Right reaches its frequency, Enter keeps the text and
+/// doesn't print, and Tab leaves the list.
+#[test]
+fn the_ink_list_works_by_keyboard() {
+    use egui::{Event, Key, Modifiers};
+    let mut app = kit::app(1, false);
+    let d = super::draft(&mut app, json!({"colorMode": "separations", "section": "output"}));
+    app.ui.dialog = Some(d);
+    let mut h = kit::harness(app);
+    let focused = |h: &egui_kittest::Harness<'_, DesignApp>, name: &str| {
+        h.query_by(|node| node.is_focused() && node.label().as_deref() == Some(name)).is_some()
+    };
+    let press = |h: &mut egui_kittest::Harness<'_, DesignApp>, key: Key| {
+        kit::key(h, key, Modifiers::NONE);
+        kit::steps(h, 2);
+    };
+    for tabs in 0.. {
+        if focused(&h, "Cyan") {
+            break;
+        }
+        assert!(tabs < 60, "Tab reaches the list");
+        press(&mut h, Key::Tab);
+    }
+    press(&mut h, Key::ArrowDown);
+    assert!(focused(&h, "Magenta"));
+    press(&mut h, Key::Space);
+    press(&mut h, Key::ArrowRight);
+    assert!(focused(&h, "Frequency: Magenta"));
+    kit::event(&mut h, Event::Text("80".to_owned()));
+    press(&mut h, Key::Enter);
+    let params = print_params(kit::draft(&h));
+    assert_eq!(params["inks"], json!([{"ink": "Magenta", "print": false, "frequency": 80}]));
+    assert!(kit::journal(&h, "file.print").is_empty(), "Enter in the field prints nothing");
+    press(&mut h, Key::Tab);
+    assert!(!["Cyan", "Magenta", "Frequency: Magenta", "Angle: Magenta"].iter().any(|name| focused(&h, name)), "Tab leaves the list");
+}
+
 /// The Ink Manager opened from Print gives the draft back, on OK and on Cancel, and the ink list shows its edits.
 #[test]
 fn the_ink_manager_returns_to_the_print_dialog() {
@@ -546,8 +616,14 @@ fn the_ink_manager_returns_to_the_print_dialog() {
         kit::click(&mut h, BUTTON, "Ink Manager…", 0);
         kit::steps(&mut h, 3);
         assert_eq!(kit::draft(&h).id, crate::ink_manager::ID);
+        // Cyan's plate, the first row, is switched off.
+        h.state_mut().ui.dialog.as_mut().unwrap().fields["rows"][0]["print"] = json!(false);
+        kit::steps(&mut h, 1);
         kit::click(&mut h, BUTTON, button, 0);
         kit::steps(&mut h, 3);
+        let cyan = h.state_mut().session.execute("file.printInks", &json!({})).unwrap()["inks"][0]["print"].clone();
+        assert_eq!(cyan, button == "Cancel", "{button}");
+        assert_eq!(kit::draft(&h).fields["_inkList"][0]["print"], cyan, "the list shows the document's setting after {button}");
         let d = kit::draft(&h);
         assert_eq!((d.id.as_str(), d.s("copies"), d.s("colorMode")), ("print", "3".to_owned(), "separations".to_owned()), "{button}");
     }
@@ -842,7 +918,7 @@ fn the_range_takes_every_page_of_one_size() {
     let mut app = sizes_app();
     crate::dialogs::open_print(&mut app);
     let mut h = kit::harness(app);
-    assert!(kit::shows(&h, "Print each page size as its own job"));
+    kit::click(&mut h, CHECK, "Print each page size as its own job", 0);
     kit::click(&mut h, RADIO, "Range:", 0);
     for (typed, selected) in [("1", "1-2, 5"), ("3", "3-4")] {
         kit::type_and_commit_named_like(&mut h, "Pages", 0, typed);
@@ -851,6 +927,13 @@ fn the_range_takes_every_page_of_one_size() {
     }
     assert!(says(&h, "2 pages") && says(&h, "Section page numbers"));
     assert!(!kit::shows(&h, "Print each page size as its own job"), "the range has one size");
+    // The job asks for it only while its check box is there.
+    let app = h.state_mut();
+    for (field, value, asked) in [("range", json!("range"), false), ("range", json!("all"), true), ("parentPages", json!(true), false)] {
+        set(app, field, value);
+        let params = super::job_params(app, app.ui.dialog.as_ref().unwrap());
+        assert_eq!(params["separateSizes"] == true, asked, "{field}: {params}");
+    }
 }
 
 /// A range the engine refuses is said under the field and keeps the dialog open on General without a job.
@@ -859,7 +942,7 @@ fn a_bad_range_prints_nothing() {
     let mut app = kit::app(6, false);
     crate::dialogs::open_print(&mut app);
     let mut jobs = Vec::new();
-    for (range, why) in [("Chap9", "Chap9"), ("5-2", "backwards"), ("1;3", "file.printBooklet")] {
+    for (range, why) in [("Chap9", "Chap9"), ("5-2", "backwards"), ("1;3", "file.printBooklet"), (",", "names no page")] {
         let d = app.ui.dialog.as_mut().unwrap();
         d.fields.insert("range".into(), json!("range"));
         d.fields.insert("pages".into(), json!(range));
@@ -896,15 +979,48 @@ fn current_page_and_parent_pages_replace_the_range() {
     let params = print_params(kit::draft(&h));
     assert_eq!((&params["parentPages"], &params["pages"]), (&json!(true), &Value::Null));
 
-    // The guides box stands for what the View menu shows when the job is made.
+    // The guides box stands for what the canvas shows when the job is made: the grid only along with the guides.
     kit::click(&mut h, CHECK, "Print Visible Guides and Baseline Grids", 0);
     let guides = |h: &egui_kittest::Harness<'_, DesignApp>| super::job_params(h.state(), kit::draft(h))["guides"].clone();
-    for (rulers, grid) in [(true, false), (false, true), (false, false)] {
+    for (rulers, grid) in [(true, false), (true, true), (false, true), (false, false)] {
         h.state_mut().ui.guides = rulers;
         h.state_mut().ui.baseline_grid = grid;
         kit::steps(&mut h, 2);
-        assert_eq!(guides(&h), json!({"rulers": rulers, "baselineGrid": grid}));
-        assert_eq!(says(&h, "in the View menu to print them"), !rulers && !grid);
+        assert_eq!(guides(&h), json!({"rulers": rulers, "baselineGrid": rulers && grid}));
+        assert_eq!(says(&h, "in the View menu to print them"), !rulers);
+    }
+    h.state_mut().ui.guides = true;
+    h.state_mut().ui.screen_mode = crate::ScreenMode::Preview;
+    kit::steps(&mut h, 2);
+    assert_eq!(guides(&h), json!({"rulers": false, "baselineGrid": false}));
+    assert!(says(&h, "in this screen mode"));
+}
+
+/// The stored choice of guides stays through Print and Save, whatever the canvas shows, until its check box changes.
+#[test]
+fn stored_guides_stay_until_their_box_changes() {
+    let mut app = kit::app(1, false);
+    let both = json!({"rulers": true, "baselineGrid": true});
+    app.run("document.outputSettings", json!({"kind": "print", "settings": {"guides": both}})).unwrap();
+    for (rulers, grid) in [(false, false), (false, true), (true, false)] {
+        app.ui.guides = rulers;
+        app.ui.baseline_grid = grid;
+        for print in [false, true] {
+            crate::dialogs::open_print(&mut app);
+            assert!(app.ui.dialog.as_ref().unwrap().b("guidesOn"));
+            if print {
+                finish(&mut app, Ok(sent(&json!({})))).unwrap()
+            } else {
+                save(&mut app).unwrap()
+            };
+            assert_eq!(stored(&mut app)["guides"], both, "guides {rulers}, grid {grid}, print {print}");
+        }
+    }
+    for (on, now) in [(false, Value::Null), (true, json!({"rulers": true, "baselineGrid": false}))] {
+        crate::dialogs::open_print(&mut app);
+        set(&mut app, "guidesOn", json!(on));
+        save(&mut app).unwrap();
+        assert_eq!(stored(&mut app)["guides"], now);
     }
 }
 

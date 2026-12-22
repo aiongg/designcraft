@@ -6,7 +6,7 @@ use designcraft_engine::cmd::{PrintPaper, print_paper_size};
 use super::Dialog;
 #[cfg(windows)]
 use super::print_dialog::print_params;
-use super::print_dialog::setup::{PaperChoice, paper_choice};
+use super::print_dialog::setup::PaperChoice;
 #[cfg(windows)]
 use crate::DesignApp;
 #[cfg(windows)]
@@ -19,20 +19,29 @@ pub(super) struct PaperDraft {
     pub(super) paper: Option<PrintPaper>,
     /// The printer has yet to answer about the paper or its margins.
     pub(super) waiting: bool,
+    /// The printer could not say which paper it has, or was set up in its own dialog, which doesn't say. The job may print on a
+    /// paper that isn't known here.
+    pub(super) unread: bool,
 }
 
-/// The paper the draft `d` prints on, as far as the chosen printer has said. A custom size has none here: it depends on the
-/// pages, and `file.printLayout` works it out.
-pub(super) fn paper(d: &Dialog) -> PaperDraft {
-    let choice = paper_choice(d);
-    match &choice {
+impl PaperDraft {
+    /// Whether the job may find a paper where there is none here.
+    pub(super) fn open(&self) -> bool {
+        self.paper.is_none() && (self.waiting || self.unread)
+    }
+}
+
+/// The paper that `choice` names on the printer of the draft `d`, as far as the printer has said. A custom size has none here:
+/// it depends on the pages, and `file.printLayout` works it out.
+pub(super) fn paper(d: &Dialog, choice: &PaperChoice) -> PaperDraft {
+    match choice {
         PaperChoice::Custom => return PaperDraft::default(),
         PaperChoice::Named(id) => return named_paper(d, id),
         PaperChoice::Printer | PaperChoice::Media(_) => {}
     }
     #[cfg(unix)]
     {
-        d.print_queue.paper(&choice)
+        d.print_queue.paper(choice)
     }
     #[cfg(windows)]
     {
@@ -56,7 +65,7 @@ fn named_paper(d: &Dialog, id: &str) -> PaperDraft {
         PaperDraft::default()
     };
     let margins = known.paper.and_then(|paper| paper.margins);
-    PaperDraft { paper: Some(PrintPaper { width, height, label: Some(name.to_owned()), margins }), waiting: known.waiting }
+    PaperDraft { paper: Some(PrintPaper { width, height, label: Some(name.to_owned()), margins }), waiting: known.waiting, unread: false }
 }
 
 /// A question to the spooler, asked on a thread of its own: it may wait for a printer on the network. The last answer
@@ -368,12 +377,14 @@ impl QueueDraft {
 
     /// The queue's paper that `choice` names, as far as the queue has answered.
     fn paper(&self, choice: &PaperChoice) -> PaperDraft {
-        let Some(papers) = self.papers.last() else { return PaperDraft { paper: None, waiting: self.papers.loading() } };
+        let Some(papers) = self.papers.last() else {
+            return PaperDraft { paper: None, waiting: self.papers.loading(), unread: self.papers.failed() };
+        };
         let Some((key, paper)) = papers.chosen(choice) else { return PaperDraft::default() };
         let asked = self.margins.as_ref().filter(|(asked, _)| asked == key).map(|(_, margins)| margins);
         let known = asked.and_then(Lookup::last).copied();
         let waiting = known.is_none() && !asked.is_some_and(Lookup::failed);
-        PaperDraft { paper: Some(PrintPaper { margins: known.flatten(), ..paper }), waiting }
+        PaperDraft { paper: Some(PrintPaper { margins: known.flatten(), ..paper }), waiting, unread: false }
     }
 
     /// The driver options of the queue, none before it has answered.
@@ -398,6 +409,14 @@ impl QueueDraft {
     pub(super) fn answered(printer: &str, options: Vec<craft_print::PrinterOption>) -> Self {
         let papers = Lookup::Answered(Papers::default());
         Self { printer: Some(printer.to_owned()), papers, margins: None, options: Lookup::Answered(own_options(options)) }
+    }
+
+    /// The queue `printer`, asked for its papers. The answer goes into the sender.
+    #[cfg(test)]
+    pub(super) fn asked(printer: &str) -> (Self, std::sync::mpsc::Sender<Option<Papers>>) {
+        let (send, receive) = std::sync::mpsc::channel();
+        let papers = Lookup::Waiting(std::sync::Arc::new(std::sync::Mutex::new(receive)), None);
+        (Self { papers, ..Self::answered(printer, Vec::new()) }, send)
     }
 
     /// The queue offering one more paper, `width` × `height` points with `margins`; the first one is its default.
@@ -479,10 +498,12 @@ impl DriverDraft {
     /// another paper, which is not read from them: then it is not known.
     fn paper(&self) -> PaperDraft {
         match &self.paper {
-            Some((_, asked)) if self.settings.is_none() => {
-                PaperDraft { paper: asked.last().cloned().flatten(), waiting: asked.last().is_none() && asked.loading() }
+            _ if self.settings.is_some() => PaperDraft { unread: true, ..PaperDraft::default() },
+            Some((_, asked)) => {
+                let silent = asked.last().is_none();
+                PaperDraft { paper: asked.last().cloned().flatten(), waiting: silent && asked.loading(), unread: silent && asked.failed() }
             }
-            _ => PaperDraft::default(),
+            None => PaperDraft::default(),
         }
     }
 }
@@ -580,6 +601,7 @@ mod tests {
         })
         .unwrap();
         assert_eq!(d.print_driver.settings, Some(accepted));
+        assert!(paper(&d, &PaperChoice::Printer).open(), "the paper set in the driver's dialog isn't known");
         assert_eq!(d.s("duplex"), "shortEdge");
         assert_eq!(d.s("colorMode"), "gray");
         d.set_field("printer", json!("Second"));

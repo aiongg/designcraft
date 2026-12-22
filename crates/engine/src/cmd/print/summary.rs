@@ -15,7 +15,7 @@ use super::color::{self, ColorMode, ColorPlan, Handling};
 use super::graphics::{Fonts, SendData};
 use super::paper::{Ask, SheetKeys, Sheets};
 use super::selection::{self, Jobs};
-use super::separation::Pages;
+use super::separation::{JobInk, Pages};
 use super::{PageOrder, bitmap, bool_opt, build_job, groups, run, scope};
 use crate::cmd::{export, str_param};
 use crate::{Result, Session};
@@ -69,6 +69,8 @@ pub(super) struct SummaryCx<'a> {
     pub(super) opts: &'a PdfOptions,
     pub(super) colors: &'a ColorPlan,
     pub(super) checked: &'a run::Checked,
+    /// The inks of its separations, with what the job sets for them.
+    pub(super) inks: &'a [JobInk],
     /// What `flatten` resolves to: the name to report and the settings.
     pub(super) flatten: Option<&'a (String, FlattenerSettings)>,
     pub(super) order: &'a PageOrder,
@@ -123,11 +125,20 @@ pub(super) fn print_summary(s: &mut Session, given: &Value) -> Result<Value> {
     // The checks each job's PDF makes, under the id it makes them.
     export::check_pdf_options(s, "file.exportPdf", &applied, doc.page_count())?;
     let flatten = crate::flattener::resolve(s, "file.exportPdf", applied.get("flatten"))?;
+    let ink_doc = color::with_all_spots(doc, colors.all_spots(doc));
+    let inks = &checked.separation.inks("file.print", &ink_doc)?;
     let mut laid = None;
     if let Some(on_paper) = on_paper {
         let (mut count, mut warnings) = (0, Vec::new());
         for (_, pages) in jobs.list.iter().cloned().flat_map(|(title, pages)| groups::split(doc, title, pages, checked.per_job, opts.spreads)) {
-            let plan = on_paper.lay_out(doc, &PdfOptions { pages, ..opts.clone() }, checked.separation.film, None)?.plan;
+            let opts = PdfOptions { pages, ..opts.clone() };
+            let exported = page_sheets(doc, &opts).map_or(0, |pages| pages.len());
+            let printed = checked.separation.most_plates(inks, exported);
+            // No plate prints: no sheet either, as `file.print` finds.
+            if printed.as_ref().is_some_and(Vec::is_empty) {
+                continue;
+            }
+            let plan = on_paper.lay_out(doc, &opts, checked.separation.film, printed.as_deref())?.plan;
             count += plan.sheets.len();
             warnings.extend(plan.warnings);
         }
@@ -146,6 +157,7 @@ pub(super) fn print_summary(s: &mut Session, given: &Value) -> Result<Value> {
         opts: &opts,
         colors: &colors,
         checked,
+        inks,
         flatten,
         order: &order,
         job: &job,
@@ -186,15 +198,22 @@ fn lines_general(cx: &SummaryCx<'_>) -> Result<Vec<Line>> {
     // The range as typed: page names are positions by the time the job reads them.
     let typed = str_param(cx.given, "pages").map(str::trim).filter(|text| !text.is_empty() && layouts.is_none());
     let sheets = cx.sheets.len();
-    let count = if sheets == 1 { "1 page".to_owned() } else { format!("{sheets} pages") };
+    let count = match (sheets, cx.opts.spreads) {
+        (1, false) => "1 page".to_owned(),
+        (1, true) => "1 spread".to_owned(),
+        (_, false) => format!("{sheets} pages"),
+        (_, true) => format!("{sheets} spreads"),
+    };
+    // The label says pages, so a plain number is one of pages.
+    let number = if cx.opts.spreads { count.clone() } else { sheets.to_string() };
     let blank = match cx.jobs.skipped_blank.len() {
         0 => None,
         1 => Some("1 blank page skipped".to_owned()),
         n => Some(format!("{n} blank pages skipped")),
     };
     let pages = match (typed, blank) {
-        (None, None) => Line::new("pages", "Pages", sheets.to_string()),
-        (Some(text), None) => Line::named("pages", "Pages", format!("{sheets} ({text})")),
+        (None, None) => Line::new("pages", "Pages", number),
+        (Some(text), None) => Line::named("pages", "Pages", format!("{number} ({text})")),
         (None, Some(blank)) => Line::new("pages", "Pages", format!("{count} ({blank})")),
         (Some(text), Some(blank)) => Line::named("pages", "Pages", format!("{count} ({text}; {blank})")),
     };
@@ -250,7 +269,9 @@ fn lines_setup(cx: &SummaryCx<'_>) -> Result<Vec<Line>> {
     lines.extend(keys.tile_label(measure).map(|tile| Line::new("tile", "Tile", tile)));
     lines.extend(keys.thumbnails_label().map(|thumbnails| Line::new("thumbnails", "Thumbnails", thumbnails)));
     if let Some((count, _)) = &cx.laid {
-        lines.push(Line::new("sheets", "Sheets of paper", count.to_string()));
+        // A plate without ink on a page doesn't print, which only making it shows.
+        let label = if cx.checked.separation.pages == Pages::Plates { "Sheets of paper, at most" } else { "Sheets of paper" };
+        lines.push(Line::new("sheets", label, count.to_string()));
     }
     Ok(lines)
 }
@@ -336,20 +357,19 @@ fn lines_output(cx: &SummaryCx<'_>) -> Result<Vec<Line>> {
 /// Separations, Simulate Overprint, and Flip and Negative, where the job uses them.
 fn lines_separation(cx: &SummaryCx<'_>) -> Result<Vec<Line>> {
     let separation = &cx.checked.separation;
-    let doc = color::with_all_spots(cx.doc, cx.colors.all_spots(cx.doc));
-    let inks = separation.inks("file.print", &doc)?;
+    let inks = cx.inks;
     let mut lines = Vec::new();
     let dpi = separation.dpi;
     match separation.pages {
         Pages::Composite => {}
         Pages::Overprint => lines.push(Line::new("simulateOverprint", "Simulate Overprint", format!("{dpi} dpi"))),
         Pages::Plates | Pages::Proof => {
-            let plates = inks.iter().filter(|ink| ink.print && ink.own_plate).count();
+            let plates = inks.iter().filter(|ink| ink.print && ink.own_plate()).count();
             let plates = if plates == 1 { "1 plate".to_owned() } else { format!("{plates} plates") };
             let proof = if separation.pages == Pages::Proof { ", proof" } else { "" };
             lines.push(Line::new("separations", "Separations", format!("{plates}, {dpi} dpi{proof}")));
             if separation.pages == Pages::Plates {
-                lines.push(Line::new("screening", "Screening", separation.screening(&inks)));
+                lines.push(Line::new("screening", "Screening", separation.screening(inks)));
             }
         }
     }

@@ -10,11 +10,12 @@ use craft_ui_widgets::contract::{Politeness, announce};
 use craft_ui_widgets::runtime::env::UnitKind;
 use designcraft_doc::Document;
 use designcraft_engine::EngineError;
-use designcraft_engine::cmd::{PRINT_OVERFLOW_WARNINGS, print_drawn_document};
+use designcraft_engine::cmd::{PRINT_OVERFLOW_WARNINGS, PRINT_PAPER_SIDES, print_drawn_document};
 use designcraft_geom::{Unit, format_measure};
 use egui::{Pos2, Rect, Vec2, pos2, vec2};
 use serde_json::{Value, json};
 
+use super::setup::{PaperChoice, paper_choice};
 use super::textures::{PagePicture, PageTextures, Pages};
 use super::{job_params, refusal, setup};
 use crate::DesignApp;
@@ -40,7 +41,10 @@ const PICTURE_STEP: u32 = 64;
 /// The least time between two announcements, in seconds.
 const PAUSE: f64 = 0.5;
 
-/// The paper a refused job is shown at when none was shown before: US Letter, in points.
+/// How far a rectangle may reach past the paper before it counts as off it, in points: the rounding `file.printLayout` allows.
+const ROUNDING: f64 = 0.01;
+
+/// The paper whose size a message takes when no sheet was shown before: US Letter, in points.
 const NO_PAPER: Vec2 = vec2(612.0, 792.0);
 
 /// The preview of the open dialog.
@@ -48,6 +52,8 @@ const NO_PAPER: Vec2 = vec2(612.0, 792.0);
 pub(super) struct Preview {
     /// The sheet shown and what it was made from.
     shown: Option<(Source, PreviewModel)>,
+    /// The job's parameters and its paper as they were when every field could last be read.
+    readable: Option<(Value, PaperChoice)>,
     /// The values of [`PAGE_KEYS`] it was made from.
     choice: Option<[Value; PAGE_KEYS.len()]>,
     /// The document as the job draws it, for the pictures.
@@ -123,29 +129,34 @@ impl Preview {
         self.paper_px = hosted.take_paper_px().or(self.paper_px);
         let Some((_, model)) = &self.shown else { return };
         let stepped = hosted.sheet_index() + 1;
-        if model.refused.is_none() && stepped != model.number {
+        if model.message.is_none() && stepped != model.number {
             d.fields.insert(SHEET.into(), json!(stepped));
             ctx.request_repaint();
         }
     }
 
-    /// Makes the model again when something it depends on changed. While a field holds what can't be read, the last one stays.
+    /// Makes the model again when something it depends on changed. While a field holds what can't be read, the settings are the
+    /// last ones that could be.
     fn update(&mut self, app: &mut DesignApp, d: &mut Dialog) {
-        let mut params = job_params(app, d);
+        let Some(doc) = super::document(app, d).map(|st| (st.uid, st.revision)) else {
+            self.shown = None;
+            return;
+        };
+        let readable = refusal(d).is_none();
+        let (mut params, on) = match &self.readable {
+            Some(last) if !readable => last.clone(),
+            _ => (job_params(app, d), paper_choice(d)),
+        };
+        if readable {
+            self.readable = Some((params.clone(), on.clone()));
+        }
+        let paper = paper(d, &on);
         let choice = PAGE_KEYS.map(|key| params.get(key).cloned().unwrap_or_default());
         if self.choice.as_ref().is_some_and(|before| *before != choice) {
             d.fields.insert(SHEET.into(), json!(1));
             self.said.sheet = None;
         }
         self.choice = Some(choice);
-        let Some(doc) = super::document(app, d).map(|st| (st.uid, st.revision)) else {
-            self.shown = None;
-            return;
-        };
-        if self.shown.is_some() && refusal(d).is_some() {
-            return;
-        }
-        let paper = paper(d);
         params["previewSheet"] = json!(d.n(SHEET).unwrap_or(1.0).round());
         // The dialog has asked the printer already; with its name, the query would ask again and wait.
         params["printer"] = Value::Null;
@@ -161,7 +172,26 @@ impl Preview {
         }
         d.fields.remove(setup::FIT);
         d.fields.remove(setup::SHEETS);
-        let model = match app.session.execute("file.printLayout", &source.params) {
+        let mut layout = app.session.execute("file.printLayout", &source.params);
+        // Refused without a paper that the job may find: only what is refused on the largest one too is wrong with the job.
+        let mut lacks_paper = false;
+        if layout.is_err() && source.paper.open() {
+            let mut largest = source.params.clone();
+            largest["paperSize"] = json!([PRINT_PAPER_SIDES.end(), PRINT_PAPER_SIDES.end()]);
+            layout = app.session.execute("file.printLayout", &largest);
+            lacks_paper = layout.is_ok();
+        }
+        let lang = source.language.as_str();
+        let room = self.shown.as_ref().map_or(NO_PAPER, |(_, model)| model.paper);
+        let model = match layout {
+            Ok(_) if lacks_paper => {
+                let why = if source.paper.waiting {
+                    "Asking the printer for its paper size…"
+                } else {
+                    "The paper size is not known, so there is no preview."
+                };
+                PreviewModel::message(room, tr(lang, why).to_owned())
+            }
             Ok(layout) => {
                 d.fields.insert(setup::FIT.into(), layout["fitPercent"].clone());
                 d.fields.insert(setup::SHEETS.into(), layout["sheetCount"].clone());
@@ -172,10 +202,10 @@ impl Preview {
                     EngineError::BadParams { msg, .. } => msg,
                     other => other.to_string(),
                 };
-                PreviewModel::refused(self.shown.as_ref().map_or(NO_PAPER, |(_, model)| model.paper), why)
+                PreviewModel::message(room, tr(lang, "No preview: {message}").replace("{message}", &why))
             }
         };
-        if model.refused.is_none() {
+        if model.message.is_none() {
             self.draw_from(app, &source);
             // A number past the last sheet is the last one.
             d.fields.insert(SHEET.into(), json!(model.number));
@@ -204,6 +234,37 @@ fn picture_side(at: Rect, paper: Vec2, paper_px: Option<[u32; 2]>) -> u32 {
     let side = at.width().max(at.height()) * width as f32 / paper.x;
     // The cast stops at the ends of the integer's range.
     (side.ceil() as u32).div_ceil(PICTURE_STEP).saturating_mul(PICTURE_STEP).clamp(PICTURE_STEP, PICTURE_SIDE)
+}
+
+/// Whether a sheet fits its paper.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Fit {
+    Fits,
+    /// Part of it misses the paper.
+    OffPaper,
+    /// It is on the paper, and part of it where the printer can't print.
+    OffPrintable,
+}
+
+impl Fit {
+    /// The announcement, an i18n key: for a sheet that doesn't fit, the layout's own warning.
+    fn news(self) -> &'static str {
+        let [off_paper, off_printable] = PRINT_OVERFLOW_WARNINGS;
+        match self {
+            Fit::Fits => "The page fits",
+            Fit::OffPaper => off_paper,
+            Fit::OffPrintable => off_printable,
+        }
+    }
+
+    /// The sign in the readout, an i18n key.
+    fn sign(self) -> Option<&'static str> {
+        match self {
+            Fit::Fits => None,
+            Fit::OffPaper => Some("Does not fit the paper"),
+            Fit::OffPrintable => Some("Partly outside the printable area"),
+        }
+    }
 }
 
 /// A page on the sheet.
@@ -239,6 +300,9 @@ struct PreviewModel {
     tiles: Vec<Rect>,
     /// What misses the paper or its printable area.
     overflow: Vec<Rect>,
+    /// `None`: can't be said, as the paper isn't known, the printer has yet to answer, or the sheet is a tile, which shows only a
+    /// part of the page.
+    fit: Option<Fit>,
     /// The sheet's number, from 1.
     number: usize,
     count: usize,
@@ -248,14 +312,13 @@ struct PreviewModel {
     notes: Vec<String>,
     rows: Vec<(String, String)>,
     unit: Unit,
-    /// The printer has yet to answer, so whether the sheet fits may still change.
-    waiting: bool,
-    /// Why the job would be refused; there is no sheet then.
-    refused: Option<String>,
+    /// Why there is no sheet to show.
+    message: Option<String>,
 }
 
 impl PreviewModel {
-    fn refused(paper: Vec2, why: String) -> Self {
+    /// No sheet, but `text` in a preview the size of `paper`.
+    fn message(paper: Vec2, text: String) -> Self {
         PreviewModel {
             paper,
             printable: None,
@@ -271,6 +334,7 @@ impl PreviewModel {
             slug: None,
             tiles: Vec::new(),
             overflow: Vec::new(),
+            fit: None,
             number: 1,
             count: 1,
             place: String::new(),
@@ -278,8 +342,7 @@ impl PreviewModel {
             notes: Vec::new(),
             rows: Vec::new(),
             unit: Unit::Points,
-            waiting: false,
-            refused: Some(why),
+            message: Some(text),
         }
     }
 
@@ -318,7 +381,7 @@ impl PreviewModel {
         let marked = sheet["thumbnails"].is_null();
         let on = |mark: &str| marked && (source.params["marks"] == true || source.params["marks"][mark] == true);
         let texts: Vec<&str> = list(&layout["warnings"]).iter().filter_map(Value::as_str).collect();
-        // While the printer is asked, that its paper isn't known is no news. craft-print itself says that a sheet doesn't fit.
+        // While the printer is asked, that its paper isn't known is no news. That a sheet doesn't fit stands in the readout.
         let warned = |text: &&str| known || !source.paper.waiting || PRINT_OVERFLOW_WARNINGS.contains(text);
         let mut notes: Vec<String> =
             texts.iter().copied().filter(warned).filter(|text| !PRINT_OVERFLOW_WARNINGS.contains(text)).map(|text| warning(lang, text)).collect();
@@ -329,6 +392,21 @@ impl PreviewModel {
         if known && !source.paper.waiting && printable.is_none() {
             rows.push((tr(lang, "Warning:").to_owned(), tr(lang, "The printable area could not be read").to_owned()));
         }
+        let on_paper = |[x, y, w, h]: [f64; 4]| {
+            let inside = |from: f64, length: f64, side: &str| from >= -ROUNDING && from + length <= number(&paper[side]) + ROUNDING;
+            inside(x, w, "width") && inside(y, h, "height")
+        };
+        let missed: Vec<[f64; 4]> = list(&sheet["overflow"]).iter().filter_map(xywh).collect();
+        let fit = (known && !source.paper.waiting && sheet["tile"].is_null()).then(|| {
+            if missed.is_empty() {
+                Fit::Fits
+            } else if missed.into_iter().all(on_paper) {
+                Fit::OffPrintable
+            } else {
+                Fit::OffPaper
+            }
+        });
+        let sign = fit.and_then(Fit::sign).map(|sign| format!("{} · ", tr(lang, sign))).unwrap_or_default();
         rows.extend(texts.iter().copied().filter(warned).map(|text| (tr(lang, "Warning:").to_owned(), tr(lang, text).to_owned())));
         PreviewModel {
             paper: size,
@@ -345,27 +423,22 @@ impl PreviewModel {
             slug: rect(&sheet["slug"]),
             tiles: rects(&sheet["tiles"]).collect(),
             overflow: rects(&sheet["overflow"]).collect(),
+            fit,
             number: shown,
             count,
-            readout: format!("{paper_name} · {mode} · {place}"),
+            readout: format!("{sign}{paper_name} · {mode} · {place}"),
             place,
             notes,
             rows,
             unit,
-            waiting: source.paper.waiting,
-            refused: None,
+            message: None,
         }
-    }
-
-    fn fits(&self) -> bool {
-        self.overflow.is_empty()
     }
 
     /// The sheet for craft-print, with a picture for each of [`pages`](Self::pages).
     fn sheet(&self, lang: &str, pictures: &[PagePicture]) -> PrintSheet {
-        if let Some(why) = &self.refused {
-            let message = tr(lang, "No preview: {message}").replace("{message}", why);
-            return PrintSheet::message(self.paper, message.into(), self.readout.clone().into());
+        if let Some(text) = &self.message {
+            return PrintSheet::message(self.paper, text.clone().into(), self.readout.clone().into());
         }
         let side = |over: bool| if over { (1.0, 0.0) } else { (0.0, 1.0) };
         let ((left, right), (top, bottom)) = (side(self.flipped.0), side(self.flipped.1));
@@ -401,7 +474,8 @@ impl PreviewModel {
     ///
     /// After the repin the body is
     /// `sheet.overflow(self.overflow.clone()).slugs(self.slug.into_iter().collect()).hatch_unprintable(true).rows(rows).dimension_unit(unit)`,
-    /// and the view needs three lines more:
+    /// craft-print then marks a sheet with an overflow "Does not fit the paper" itself, so [`Fit::sign`] leaves the readout, and
+    /// the view needs three lines more:
     /// - `host::pass`, where it opens the dialog: `.preview_view(view)`, the view kept in a new `UiState::print_preview_view`;
     /// - [`Preview::take_from`]: keep `hosted.shown_preview_view()` there and in the draft's `previewView`;
     /// - [`sheet`](Self::sheet), in the Paper view without a known paper: `PrintSheet::message` with "The paper size is not known".
@@ -415,7 +489,7 @@ impl PreviewModel {
 
 /// What was announced last, so that a change away from the focus is said once, and not more often than each [`PAUSE`].
 struct Said {
-    fits: bool,
+    fit: Fit,
     /// `None`: the sheet shown next is no news, as the user didn't step to it.
     sheet: Option<usize>,
     /// When, in egui's time.
@@ -425,7 +499,7 @@ struct Said {
 impl Default for Said {
     /// A sheet that fits is what is expected of the first one.
     fn default() -> Self {
-        Said { fits: true, sheet: None, at: f64::NEG_INFINITY }
+        Said { fit: Fit::Fits, sheet: None, at: f64::NEG_INFINITY }
     }
 }
 
@@ -444,25 +518,26 @@ enum News {
 impl Said {
     /// The text to announce in this pass, if any.
     fn next(&mut self, ctx: &egui::Context, lang: &str, model: &PreviewModel) -> Option<String> {
-        if model.refused.is_some() {
+        if model.message.is_some() {
             return None;
         }
-        let fits = if model.waiting { self.fits } else { model.fits() };
-        match self.news(ctx.input(|i| i.time), model.number, fits) {
+        // Where the fit can't be said, what was said of it last stands.
+        let current = model.fit.unwrap_or(self.fit);
+        match self.news(ctx.input(|i| i.time), model.number, current) {
             News::None => None,
             News::Later(wait) => {
                 ctx.request_repaint_after(std::time::Duration::from_secs_f64(wait));
                 None
             }
             News::Now { sheet, fit } => {
-                let fit = fit.then(|| tr(lang, if fits { "The page fits" } else { "The page does not fit the paper" }));
+                let fit = fit.then(|| tr(lang, current.news()));
                 Some(sheet.then_some(model.place.as_str()).into_iter().chain(fit).collect::<Vec<_>>().join(". "))
             }
         }
     }
 
-    fn news(&mut self, now: f64, sheet: usize, fits: bool) -> News {
-        let news = News::Now { sheet: *self.sheet.get_or_insert(sheet) != sheet, fit: self.fits != fits };
+    fn news(&mut self, now: f64, sheet: usize, fit: Fit) -> News {
+        let news = News::Now { sheet: *self.sheet.get_or_insert(sheet) != sheet, fit: self.fit != fit };
         if news == (News::Now { sheet: false, fit: false }) {
             return News::None;
         }
@@ -470,7 +545,7 @@ impl Said {
         if wait > 0.0 {
             return News::Later(wait);
         }
-        *self = Said { fits, sheet: Some(sheet), at: now };
+        *self = Said { fit, sheet: Some(sheet), at: now };
         news
     }
 }

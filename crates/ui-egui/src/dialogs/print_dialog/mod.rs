@@ -212,6 +212,7 @@ pub(crate) fn draft(app: &mut DesignApp, given: Value) -> Dialog {
         d.fields.insert(PRINTER_CHOSEN.into(), json!(true));
     }
     d.fields.extend(given.into_iter().filter(|(key, _)| !BOOKKEEPING.contains(&key.as_str())));
+    separations::settle(app, &mut d);
     settings::release_changed(&mut d);
     d
 }
@@ -353,7 +354,7 @@ pub(crate) fn print_seed(d: &mut Dialog, params: &Value) {
 fn job_params(app: &DesignApp, d: &Dialog) -> Value {
     let mut params = print_params(d);
     params["pageNumbering"] = page_numbering_param(app);
-    general::add_view_guides(app, d, &mut params);
+    general::settle_params(app, d, &mut params);
     params
 }
 
@@ -394,6 +395,8 @@ pub(super) fn confirm(app: &mut DesignApp, mut d: Dialog) -> Result<Value, Strin
     if let Err(why) = same_document(app, &d) {
         return refuse(app, d, None, why);
     }
+    // The control channel may have changed the draft since it was last shown.
+    separations::settle(app, &mut d);
     if let Some((spec, why)) = refusal(&d) {
         return refuse(app, d, Some(spec), why);
     }
