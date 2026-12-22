@@ -420,7 +420,8 @@ fn name_and_type(app: &DesignApp, ui: &mut Ui, d: &mut Dialog, mode: Mode) {
 fn color_fields(app: &DesignApp, ui: &mut Ui, d: &mut Dialog) {
     let Some(color) = draft_color(d) else { return };
     let options = EntryOptions { modes: &MODES, hex: true, bar: false, gamut: true, id_salt: "swatch-dialog" };
-    let entry = ColorEntry { color, mode: entry_mode(d), options, tandem: app.ui.color_sliders_tandem, lang: &app.ui.language };
+    let target = egui::Id::unique(("swatch-dialog-color", d.id.clone(), d.document, d.s("name")));
+    let entry = ColorEntry { color, mode: entry_mode(d), options, target, tandem: app.ui.color_sliders_tandem, lang: &app.ui.language };
     let out = entry.show(ui);
     if !measuring(ui) {
         take_entry(ui, d, out);

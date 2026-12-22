@@ -4,7 +4,7 @@
 use std::ops::Range;
 
 use designcraft_color::SwatchKind;
-use designcraft_color::swatch::MAX_TINT_DEPTH;
+use designcraft_color::swatch::{MAX_TINT_DEPTH, tint_name};
 use designcraft_doc::{CharProps, Document, Story, TableSel};
 
 use super::swatch_list::flag;
@@ -56,8 +56,7 @@ fn tint_param(p: &Value, id: &str) -> Result<Option<f32>> {
 
 /// Adds the tint swatch, under a numbered name when `name` (default "<base> <n>%") is taken.
 fn push_tint(d: &mut Document, base: &str, tint: f32, name: Option<&str>) -> String {
-    let percent = (f64::from(tint) * 100.0).round() + 0.0;
-    let name = name.map_or_else(|| format!("{base} {percent}%"), str::to_string);
+    let name = name.map_or_else(|| tint_name(base, tint), str::to_string);
     let name = Styles::unique_name(|n| d.swatch(n).is_some(), &name);
     let value = SwatchValue::Tint { base: base.to_string(), tint };
     d.swatches.push(Swatch { name: name.clone(), value, locked: false, named: true, hidden: false });
@@ -65,14 +64,13 @@ fn push_tint(d: &mut Document, base: &str, tint: f32, name: Option<&str>) -> Str
 }
 
 /// `swatch.create {base, tint}`.
-pub(super) fn create(s: &mut Session, p: &Value) -> Result<Value> {
+pub(super) fn create(d: &mut Document, p: &Value) -> Result<Value> {
     const ID: &str = "swatch.create";
     if ["color", "gradient"].iter().any(|k| p.get(k).is_some_and(|v| !v.is_null())) {
         return Err(bad(ID, "give color or base"));
     }
-    let base = str_param(p, "base").ok_or_else(|| bad(ID, "base is a swatch's name"))?;
+    let base = str_param(p, "base").ok_or_else(|| bad(ID, "a tint needs a base swatch"))?;
     let tint = tint_param(p, ID)?.ok_or_else(|| bad(ID, "tint is 0–1"))?;
-    let d = &s.doc()?.doc;
     let (base, tint) = d
         .swatch(base)
         .filter(|w| !w.hidden)
@@ -81,10 +79,8 @@ pub(super) fn create(s: &mut Session, p: &Value) -> Result<Value> {
         .map(|(w, t)| (w.name.clone(), t))
         .ok_or_else(|| bad(ID, format!("`{base}` isn't a color swatch")))?;
     let name = str_param(p, "name").filter(|n| !n.is_empty()).map(str::to_string);
-    s.edit(|d, _| {
-        let name = push_tint(d, &base, tint, name.as_deref());
-        Ok(json!({"name": name, "base": base, "tint": tint}))
-    })
+    let name = push_tint(d, &base, tint, name.as_deref());
+    Ok(json!({"name": name, "base": base, "tint": tint}))
 }
 
 /// What the selection paints with, as `object.color` finds it.
