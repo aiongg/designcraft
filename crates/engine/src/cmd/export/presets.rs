@@ -8,6 +8,7 @@
 use designcraft_color::cms::{SRGB, profiles};
 use designcraft_doc::presets::same_name;
 use designcraft_doc::{OutputKind, OutputParams, PdfExportOutput};
+use designcraft_pdf::joboptions;
 use serde_json::{Map, Value, json};
 
 use super::pdf::without_nulls;
@@ -243,8 +244,25 @@ fn missing(s: &Session, m: &Map<String, Value>) -> Vec<(Option<&'static str>, &'
     out
 }
 
-fn not_installed(profile: &str) -> String {
-    format!("profile {profile} is not installed here")
+/// A note for each name in [`missing`].
+fn missing_notes(s: &Session, m: &Map<String, Value>) -> Vec<String> {
+    let note = |(object, key, name): (Option<&str>, &str, String)| match object {
+        Some(object) => format!("{object}.{key}: profile {name} is not installed here"),
+        None => format!("{key}: flattener preset {name} is not saved here"),
+    };
+    missing(s, m).into_iter().map(note).collect()
+}
+
+/// The description of a preset made from file `file_name`, with what became of its settings.
+fn origin(file_name: &str, notes: &[String]) -> String {
+    let mut text = format!("Imported from {file_name}.");
+    if !notes.is_empty() {
+        text.push_str(&format!(" Not applied: {}.", notes.join("; ")));
+    }
+    if text.chars().count() > MAX_DESCRIPTION {
+        text = text.chars().take(MAX_DESCRIPTION - 1).chain(['…']).collect();
+    }
+    text
 }
 
 /// Why `m` can't be a preset's settings: what `file.exportPdf` refuses in them, except the names
@@ -305,12 +323,27 @@ impl PresetKind for PdfExportOutput {
         let mut notes: Vec<String> = leave_out(m).iter().map(|k| format!("{k}: not kept in presets, left out")).collect();
         check_settings(s, m, Unknown::Keep)?;
         notes.extend(not_available(m).iter().map(|k| format!("{k}: not available in this version, not used")));
-        for (object, key, name) in missing(s, m) {
-            let key = object.map_or_else(|| key.to_owned(), |o| format!("{o}.{key}"));
-            let missing = if key == "flatten" { format!("flattener preset {name} is not saved here") } else { not_installed(&name) };
-            notes.push(format!("{key}: {missing}"));
-        }
+        notes.extend(missing_notes(s, m));
         Ok(Adapted { applied: count(m), notes })
+    }
+
+    const FOREIGN: Option<&'static str> = Some("joboptions");
+
+    /// A print provider's job-options file. Its notes are in the preset's description too, so they
+    /// stay with it.
+    fn from_foreign(s: &Session, file_name: &str, bytes: &[u8]) -> std::result::Result<(Self, Adapted), String> {
+        if file_name.to_lowercase().ends_with(".pdfs") {
+            return Err(format!("`{file_name}` is a settings file of an older version and can't be read; export it as a job-options file"));
+        }
+        let file = joboptions::parse_bytes(bytes).map_err(|e| format!("`{file_name}`: {e}"))?;
+        let joboptions::Imported { params: OutputParams(mut settings), mut notes } = joboptions::to_preset(&file);
+        let applied = count(&settings);
+        if applied == 0 {
+            return Err(format!("`{file_name}` has no PDF export settings"));
+        }
+        notes.extend(missing_notes(s, &settings));
+        settings.insert(DESCRIPTION.to_owned(), json!(origin(file_name, &notes)));
+        Ok((PdfExportOutput(OutputParams(settings)), Adapted { applied, notes }))
     }
 
     /// Never refuses: a stored preset with a value this build doesn't take is refused when it is

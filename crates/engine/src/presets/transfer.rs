@@ -165,6 +165,7 @@ fn read_file<T: PresetKind>(s: &Session, cmd: &str, file_name: &str, bytes: &[u8
 fn read_foreign<T: PresetKind>(s: &Session, cmd: &str, file_name: &str, bytes: &[u8]) -> Result<(String, T, Adapted)> {
     let (value, read) = T::from_foreign(s, file_name, bytes).map_err(|e| bad(cmd, e))?;
     let (name, value, mut adapted) = imported::<T>(s, cmd, file_name, value)?;
+    adapted.notes.retain(|note| !read.notes.contains(note));
     adapted.notes = read.notes.into_iter().chain(adapted.notes).collect();
     Ok((name, value, Adapted { applied: read.applied, ..adapted }))
 }

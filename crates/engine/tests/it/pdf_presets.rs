@@ -205,3 +205,68 @@ fn names_that_mean_something_else_are_refused() {
         assert_eq!(settings(&mut s, &copy), settings(&mut s, &name), "{name} as {copy}");
     }
 }
+
+/// A print provider's file, made for this test.
+const PROVIDER: &str = "%!PS-Adobe-3.0
+<< /CompatibilityLevel 1.4 /CheckCompliance [ /PDFX3:2003 ]
+   /DownsampleColorImages true /ColorImageDownsampleType /Bicubic /ColorImageResolution 300 /ColorImageDownsampleThreshold 1.5
+   /ColorImageFilter /DCTEncode /ColorImageDict << /QFactor 0.4 >>
+   /ConvertColors /ConvertToCMYK /DestinationProfileSelector /UseName /DestinationProfileName (Press Hall 7)
+   /AddCropMarks true /AddBleedMarks true /MarksWeight 0.25 /MarksOffset 6 /UseDocumentBleed true
+   /PreserveOPIComments true /OpenPassword (tiger)
+>> setdistillerparams";
+
+/// A print provider's job-options file becomes a preset by its content, named after the file: what
+/// it can't do is in the answer and in the preset's description, no password comes along, and the
+/// same file again changes nothing. Once what this computer lacks is replaced, it exports.
+#[test]
+fn a_job_options_file_becomes_a_preset() {
+    let mut s = session();
+    let r = import(&mut s, "Provider interior.joboptions", PROVIDER).unwrap();
+    let converted = &r["converted"][0];
+    assert_eq!((&r["added"], &converted["name"]), (&json!(["Provider interior"]), &json!("Provider interior")));
+    let notes = converted["notes"].to_string();
+    for named in ["PreserveOPIComments", "Press Hall 7", "password"] {
+        assert!(notes.contains(named), "{named}: {notes}");
+    }
+    let kept = settings(&mut s, "Provider interior");
+    assert_eq!((&kept["standard"], &kept["marks"]["crop"], &kept["bleed"]), (&json!("x3"), &json!(true), &json!(true)));
+    assert_eq!((&kept["compression"]["color"]["ppi"], &kept["compression"]["color"]["quality"]), (&json!(300.0), &json!("high")));
+    let description = kept["description"].as_str().unwrap();
+    assert!(description.contains("PreserveOPIComments") && description.contains("Press Hall 7"), "{description}");
+    assert!(!kept.to_string().contains("tiger") && !r.to_string().contains("tiger"));
+    assert_eq!(import(&mut s, "Provider interior.joboptions", PROVIDER).unwrap()["unchanged"], json!(["Provider interior"]));
+
+    let e = refusal(&mut s, "file.exportPdf", json!({"preset": "Provider interior"}));
+    assert!(e.contains("Press Hall 7"), "{e}");
+    let done = export(&mut s, json!({"preset": "Provider interior", "output": {"destination": ""}}));
+    assert_eq!(done["standard"], "x3", "{done}");
+}
+
+/// Files that are no presets are refused with the reason, and leave the presets as they were.
+#[test]
+fn files_that_are_no_presets_are_refused() {
+    let mut s = session();
+    save(&mut s, "Shop", &json!({"bleed": true}));
+    let list = |s: &mut Session| run(s, "preset.list", json!({"kind": KIND, "settings": true}));
+    let before = list(&mut s);
+    let cases = [
+        ("old.pdfs", "<< /AddCropMarks true >>".to_owned(), "older version"),
+        ("cut.joboptions", "<< /AddCropMarks [ 1 2".to_owned(), "cut off"),
+        ("deep.joboptions", format!("<< /A {} >>", "[".repeat(200)), "malformed"),
+        ("large.joboptions", " ".repeat(1_000_001), "larger than 1 MB"),
+        ("text.joboptions", "hello".to_owned(), "no settings block"),
+        ("page.joboptions", "<< /PageSize [ 612 792 ] >>".to_owned(), "no PDF export settings"),
+        ("bell\u{7}.joboptions", PROVIDER.to_owned(), "preset name"),
+        ("print.json", json!({"format": "exportJob", "version": 1}).to_string(), "not PDF Export Presets"),
+    ];
+    for (name, text, says) in cases {
+        let e = import(&mut s, name, &text).unwrap_err();
+        assert!(e.contains(says), "{name}: {e}");
+    }
+    let base64 = designcraft_engine::cmd::base64_encode(b"{}");
+    for (kind, format) in [(KIND, "pdfs"), ("exportJob", "joboptions")] {
+        refusal(&mut s, "preset.import", json!({"kind": kind, "name": "a.json", "base64": base64, "format": format}));
+    }
+    assert_eq!(list(&mut s), before);
+}
