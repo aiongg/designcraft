@@ -318,7 +318,7 @@ pub fn separate_trapped(doc: &Document, cache: &Cache, si: usize, area: Rect, dp
         }
     }
     if traps.traps(made_at) {
-        let photos = crate::trapping::photos::Photos::read(&pdf, 0, fallback).map_err(failed)?;
+        let photos = crate::trapping::photos::Photos::read(doc, &pdf, 0, fallback).map_err(failed)?;
         let mut step = BandTrapper::new(doc, &traps, photos);
         let mut planes = vec![Vec::new(); plates.planes.len()];
         let page = craft_prepress::Band { top: 0, page_height: plates.height, plates };
@@ -948,5 +948,34 @@ mod tests {
         let side = TRAP_VIEW_SIDE;
         assert!(matches!(trap_view(doc, 0, Rect::new(101.0, 101.0, 101.0 + side, 101.0 + side)), TrapView::Area(_)), "as the message says");
         assert_eq!(trap_view(doc, 0, Rect::new(-900.0, 0.0, -800.0, 50.0)), TrapView::OffSheet);
+    }
+
+    /// Yellow left of cyan, meeting at x = 200, and from y = 130 to 170 a varnish printed over both.
+    #[test]
+    fn a_varnish_takes_no_traps_and_the_colours_under_it_keep_theirs() {
+        let mut s = Session::new();
+        s.execute("file.new", &json!({})).unwrap();
+        for (name, color, spot) in [("Y", [0, 0, 100, 0], false), ("C", [100, 0, 0, 0], false), ("Gloss", [0, 0, 0, 10], true)] {
+            let [c, m, y, k] = color;
+            s.execute("swatch.create", &json!({"name": name, "color": {"c": c, "m": m, "y": y, "k": k}, "spot": spot})).unwrap();
+        }
+        for (rect, swatch) in [([150, 100, 200, 180], "Y"), ([200, 100, 250, 180], "C"), ([190, 130, 240, 170], "Gloss")] {
+            let id = s.execute("frame.create", &json!({"rect": rect})).unwrap()["id"].clone();
+            s.execute("object.fill", &json!({"swatch": swatch, "ids": [id]})).unwrap();
+            s.execute("object.attributes", &json!({"overprintFill": swatch == "Gloss", "ids": [id]})).unwrap();
+        }
+        s.execute("trap.presetSave", &json!({"name": "[Default]", "settings": {"widthDefault": 2}})).unwrap();
+        s.execute("ink.options", &json!({"ink": "Gloss", "varnish": true})).unwrap();
+        // Yellow two points into the cyan beside and under the varnish, and the varnish outside its own edge.
+        let seen = |s: &Session| {
+            let doc = &s.doc().unwrap().doc;
+            let TrapView::Area(area) = trap_view(doc, 0, Rect::new(180.0, 110.0, 230.0, 160.0)) else { panic!("the view fits") };
+            let trapped = separate_trapped(doc, &s.cache, 0, area, 600.0, &Print::default()).unwrap();
+            assert!(tint(&trapped, "Gloss", 191.0, 150.0) > 250 && tint(&trapped, "Yellow", 204.0, 150.0) == 0);
+            [("Yellow", 201.0, 120.0), ("Yellow", 201.0, 150.0), ("Gloss", 189.0, 150.0)].map(|(ink, x, y)| tint(&trapped, ink, x, y) > 250)
+        };
+        assert_eq!(seen(&s), [true, true, false], "as if the varnish weren't there");
+        s.execute("ink.options", &json!({"ink": "Gloss", "type": "opaque"})).unwrap();
+        assert_eq!(seen(&s), [true, false, true], "a type chosen for it counts");
     }
 }

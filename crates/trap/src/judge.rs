@@ -279,7 +279,8 @@ impl Rules {
                 let (dark, light) = if near_is_dark { (a.density, b.density) } else { (b.density, a.density) };
                 // A black is the dark side even next to a denser color.
                 let spreads = light.min(dark) <= f64::from(self.settings.sliding) * dark + EPS;
-                self.depths(class, near.label != 0, near_is_dark, spreads, width)
+                let dark_is_fine = if near_is_dark { near.fine } else { far.fine };
+                self.depths(class, near.label != 0, (near_is_dark, dark_is_fine), spreads, width)
             }
         };
         verdict.near_yields =
@@ -313,10 +314,11 @@ impl Rules {
     }
 
     /// How deep the strips go into the near and into the far side. `spreads`: by density the light side goes all the way.
-    fn depths(&self, class: Class, near_is_image: bool, near_is_dark: bool, spreads: bool, width: u32) -> (u32, u32) {
+    /// Of a trap on both sides, a fine dark side gives no part: the line would get fatter.
+    fn depths(&self, class: Class, near_is_image: bool, (near_is_dark, dark_is_fine): (bool, bool), spreads: bool, width: u32) -> (u32, u32) {
         let by_dark = |into_dark: u32, into_light: u32| if near_is_dark { (into_dark, into_light) } else { (into_light, into_dark) };
         let into_near = |yes: bool| if yes { (width, 0) } else { (0, width) };
-        let centered = by_dark(width.div_ceil(2), width / 2);
+        let centered = by_dark(width.div_ceil(2), if dark_is_fine { 0 } else { width / 2 });
         let placement = if class == Class::ObjectToImage { self.settings.placement } else { ImagePlacement::NeutralDensity };
         match placement {
             ImagePlacement::Choke => into_near(near_is_image),

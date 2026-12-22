@@ -36,8 +36,15 @@ fn the_checklist_names_what_to_look_at() {
     spot(&mut s, "Gold");
     let (state, text) = line(&mut s, "inks", 600);
     assert!(state == "check" && text.contains("Gold"), "{text}");
-    run(&mut s, "ink.options", json!({"ink": "Gold", "neutralDensity": 0.5, "type": "opaque"}));
-    assert_eq!(line(&mut s, "inks", 600).0, "ready");
+    run(&mut s, "ink.options", json!({"ink": "Gold", "neutralDensity": 0.5}));
+    assert_eq!(line(&mut s, "inks", 600).0, "ready", "a Normal ink stores no type");
+    spot(&mut s, "Gloss");
+    let (state, text) = line(&mut s, "inks", 600);
+    assert!(state == "check" && text.contains("Gloss") && !text.contains("Gold"), "{text}");
+    run(&mut s, "ink.options", json!({"ink": "Gloss", "varnish": true}));
+    assert_eq!(line(&mut s, "inks", 600).0, "ready", "a varnish traps by no density");
+    run(&mut s, "ink.options", json!({"ink": "Gloss", "type": "opaque"}));
+    assert_eq!(line(&mut s, "inks", 600).0, "check", "unless another type is chosen for it");
 
     let color = |s: &mut Session, params: Value| {
         let list = run(s, "trap.check", params);
