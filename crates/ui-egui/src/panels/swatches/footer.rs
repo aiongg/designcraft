@@ -1,0 +1,132 @@
+//! The Swatches panel's bottom row: the filter buttons, New Color Group, New Swatch, Delete Swatch and the panel menu.
+
+use craft_ui_widgets::buttons::IconButton;
+use craft_ui_widgets::choice::{Segmented, SegmentedLayout};
+use craft_ui_widgets::contract::{Bind, DropOperation, Entry, PopupKind, Props as _, RowAlign, Show as _, ShowContainer as _, TooltipSpec, Trigger};
+use craft_ui_widgets::layout_components::Row;
+use craft_ui_widgets::menu::Menu;
+use craft_ui_widgets::primitives::IconSpec;
+use craft_ui_widgets::runtime::drag::{DropMark, DropTarget, DropZone, zone_target};
+use designcraft_doc::Document;
+use egui::{Pos2, Rect, Ui};
+use serde_json::json;
+
+use super::marks::{FooterAction, filter_icon};
+use super::menu::{self, Act, MenuCx, PANEL_MENU, PanelState};
+use super::view::SwatchFilter;
+use crate::DesignApp;
+use crate::i18n::tr;
+use crate::list_select::DocKey;
+use crate::widgets::color_drag::ColorDrag;
+
+/// The New Swatch button as a target of the list's own rows: a drop makes a copy of each swatch dragged.
+struct CopyDrop<'a> {
+    doc: &'a Document,
+    identity: DocKey,
+    button: Rect,
+}
+
+impl DropTarget<ColorDrag> for CopyDrop<'_> {
+    type Drop = Vec<String>;
+
+    fn accept(&self, drag: &ColorDrag, _: Pos2, _: DropOperation) -> Option<Vec<String>> {
+        let copied = |name: &&String| self.doc.swatch(name).is_some_and(menu::duplicable);
+        let names: Vec<String> = drag.rows_of(self.identity)?.iter().filter(copied).cloned().collect();
+        (!names.is_empty()).then_some(names)
+    }
+
+    fn mark(&self, _: &Vec<String>) -> DropMark {
+        DropMark::Into(self.button)
+    }
+}
+
+/// Shows the row for the selection `state`; its height, and what its buttons ask for.
+pub(super) fn footer(app: &DesignApp, ui: &mut Ui, doc: &Document, identity: DocKey, state: &PanelState) -> (f32, Vec<Act>) {
+    let lang = app.ui.language.as_str();
+    let view = app.ui.swatches_view;
+    let front = if app.ui.stroke_front { "stroke" } else { "fill" };
+    let button = |ui: &mut Ui, action: FooterAction, targets: &[&str], label: String, reason: Option<&str>| {
+        let reason = reason.map(|reason| tr(lang, reason).to_owned());
+        let tip = TooltipSpec::new(label.clone()).disabled_text(reason.clone().unwrap_or_else(|| label.clone()));
+        // The targets are part of the id: a press can't be released on others.
+        let button = IconButton::new(IconSpec::glyph(&action))
+            .id_salt(("swatches-footer", identity, action.key(), targets.iter().map(|target| (*target).to_owned()).collect::<Vec<_>>()))
+            .label(label)
+            .tooltip(tip)
+            .enabled(reason.is_none());
+        let button = match reason {
+            Some(reason) => button.description(reason),
+            None => button,
+        };
+        button.show(ui)
+    };
+    let names: Vec<&str> = state.names.iter().map(String::as_str).collect();
+    let entries = SwatchFilter::ALL.map(|filter| Entry::new(filter, tr(lang, filter.label()).to_owned()).icon(filter_icon(filter)));
+    let shown = Row::new().id_salt("swatches-footer").fill_width().align(RowAlign::SpaceBetween).show(ui, |ui, _| {
+        let mut acts = Vec::new();
+        let filter = Segmented::new(tr(lang, "Swatch filter").to_owned(), Bind::given(view.filter), &entries)
+            .layout(SegmentedLayout::Row)
+            .id_salt(("swatches-filter", identity))
+            .show(ui)
+            .events
+            .committed()
+            .copied();
+        if let Some(filter) = filter.filter(|filter| *filter != view.filter) {
+            acts.push(Act::Run("swatches.view", json!({ "filter": filter.id() })));
+        }
+        let buttons = Row::new().id_salt("swatches-footer-buttons").show(ui, |ui, _| {
+            let mut acts = Vec::new();
+            if button(ui, FooterAction::Group, &[], tr(lang, "New Color Group").to_owned(), None).clicked() {
+                acts.push(Act::Run("swatch.newColorGroup", json!({})));
+            }
+            let targets: Vec<&str> = [front].into_iter().chain(names.iter().copied()).collect();
+            let new = button(ui, FooterAction::New, &targets, tr(lang, "New Swatch").to_owned(), None);
+            if new.clicked() {
+                let mods = craft_ui_widgets::runtime::pointer::mods(ui.ctx());
+                acts.push(new_swatch(state, front, mods.alt && mods.cmd));
+            }
+            let zone = DropZone::new(ui.layer_id(), new.rect);
+            let target = CopyDrop { doc, identity, button: new.rect };
+            if let Some(names) = zone_target::<ColorDrag, _>(ui, egui::Id::unique(("swatches-new-drop", identity)), zone, &target) {
+                acts.push(Act::Duplicate { names, spot: false });
+            }
+            if button(ui, FooterAction::Delete, &names, delete_label(lang, names.len()), menu::can_delete(state)).clicked() {
+                acts.push(Act::Delete(state.names.clone()));
+            }
+            acts.extend(panel_menu(app, ui, doc, identity, state));
+            acts
+        });
+        acts.extend(buttons.inner.unwrap_or_default());
+        acts
+    });
+    (shown.output.rect.height(), shown.inner.unwrap_or_default())
+}
+
+/// New Swatch copies the selected swatches; with none selected, the fill or stroke in front becomes a swatch.
+fn new_swatch(state: &PanelState, front: &'static str, spot: bool) -> Act {
+    if state.names.is_empty() {
+        return Act::New(front);
+    }
+    // With nothing to copy among them, the command says why.
+    let names = if state.duplicable.is_empty() { &state.names } else { &state.duplicable };
+    Act::Duplicate { names: names.clone(), spot }
+}
+
+/// The label of a delete of `count` swatches: "Delete Swatch" for one, "Delete {n} Swatches" for several.
+fn delete_label(lang: &str, count: usize) -> String {
+    if count > 1 { tr(lang, "Delete {n} Swatches").replace("{n}", &count.to_string()) } else { tr(lang, "Delete Swatch").to_owned() }
+}
+
+fn panel_menu(app: &DesignApp, ui: &mut Ui, doc: &Document, identity: DocKey, state: &PanelState) -> Option<Act> {
+    let lang = app.ui.language.as_str();
+    let label = tr(lang, "Swatches").to_owned();
+    let opener = IconButton::new(IconSpec::svg(crate::icons::id("menu")))
+        .id_salt(("swatches-menu-opener", identity))
+        .label(label.clone())
+        .tooltip(label.clone())
+        .popup(PopupKind::Menu)
+        .show(ui);
+    let cx = MenuCx { lang, view: app.ui.swatches_view, groups: &doc.color_groups, identity, documents: &[] };
+    let menu = Menu::new(label).id_salt(("swatches-menu", identity)).opened_by(&opener, Trigger::Click);
+    menu.show(ui, |ui, _| menu::draw(ui, &cx, state, PANEL_MENU)).inner.flatten()
+}

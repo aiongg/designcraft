@@ -1,22 +1,30 @@
-//! The Swatches, Color and Gradient panels on the craft UI framework: the swatch list and its folders are one framework `List` (a tree, one pick,
-//! rename in place, drags to the Gradient panel's ramp, drops of the Gradient panel's thumbnail, the row menus), the
-//! header, footer and panel menu are framework buttons, fields and menus, and the colour mode and gradient type are
-//! `Select`s. The ramp of the Gradient panel, its thumbnail and the channel track faces are app-defined components.
+//! The Swatches, Color and Gradient panels on the craft UI framework. The swatch list and its folders are one framework
+//! `List` (a tree, several picks, rename in place, rows reordered by dragging and dragged to the Gradient panel's ramp,
+//! drops of the Gradient panel's thumbnail, the row menus) or, without names, a `TileGrid`; the header, footer and panel
+//! menu are framework buttons, fields and menus, and the colour mode and gradient type are `Select`s. The ramp of the
+//! Gradient panel, its thumbnail and the channel track faces are app-defined components.
 
 mod color_panel;
+mod footer;
 mod gradient_panel;
 mod list;
 mod marks;
+mod menu;
+mod rows;
 mod shared;
+mod view;
 
 pub use color_panel::{ColorMode, color_panel};
 pub use gradient_panel::gradient_panel;
-pub use list::{RowKey, show};
+pub use list::show;
 #[cfg(test)]
 pub(crate) use marks::names_swatch;
+pub use rows::RowKey;
 pub(crate) use shared::picker_fields;
 #[cfg(test)]
 pub(super) use shared::{GRAD_SEL, RampSel};
+pub use view::{SwatchFilter, SwatchSize, SwatchesView};
+pub(crate) use view::{inspect_rows, set as set_view};
 
 #[cfg(test)]
 mod color_panel_defaults_tests;

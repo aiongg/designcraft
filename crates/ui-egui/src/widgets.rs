@@ -554,16 +554,21 @@ pub fn paint_stroke_chip(p: &egui::Painter, r: egui::Rect, color: Option<Color32
 
 /// Resolve a swatch to a display colour (and gradient end colours).
 pub fn swatch_colors(doc: &designcraft_doc::Document, name: &str, tint: f32) -> (Option<Color32>, Option<(Color32, Color32)>) {
+    swatch_colors_in(&doc.swatches, name, tint)
+}
+
+/// [`swatch_colors`] of a swatch in the list `swatches`.
+pub fn swatch_colors_in(swatches: &[designcraft_color::Swatch], name: &str, tint: f32) -> (Option<Color32>, Option<(Color32, Color32)>) {
     let conv = |c: designcraft_color::Color| {
         let [r, g, b, _] = c.to_rgba8(1.0);
         Color32::from_rgb(r, g, b)
     };
-    if let Some(g) = designcraft_color::swatch::resolve_gradient(&doc.swatches, name)
+    if let Some(g) = designcraft_color::swatch::resolve_gradient(swatches, name)
         && let (Some(a), Some(b)) = (g.stops.first(), g.stops.last())
     {
         return (None, Some((conv(a.color), conv(b.color))));
     }
-    (doc.resolve_color(name, tint).map(conv), None)
+    (designcraft_color::swatch::resolve(swatches, name, tint).map(conv), None)
 }
 
 /// Paint an icon toggle at the requested size and expose it as a selected button named by its tooltip.

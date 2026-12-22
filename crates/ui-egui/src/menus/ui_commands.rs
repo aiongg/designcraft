@@ -494,6 +494,13 @@ pub const UI_COMMANDS: &[(&str, &str, Option<&str>, &str)] = &[
         "{id?} (default: the active layer) — name, colour, show, lock, print, guides, text wrap (layer.set)",
     ),
     ("app.swatchOptionsDialog", "Swatch Options…", None, "{name} — name, colour type, mode and values, tint (swatch.options)"),
+    ("app.deleteSwatchDialog", "Delete Swatch…", None, "{names} — for swatches in use: what replaces them (swatch.delete)"),
+    (
+        "swatches.view",
+        "Swatches View",
+        None,
+        "{size?: name|smallName|smallSwatch|largeSwatch, filter?: all|color|gradient} → {size, filter} — how the Swatches panel shows its list, in every document; no undo step",
+    ),
     ("app.colorGroupOptionsDialog", "Color Group Options…", None, "{name} — rename a colour group (swatch.renameColorGroup)"),
     ("view.tagMarkers", "Show Tag Markers", None, "{on?: bool} — brackets around inline-tagged text"),
     (
