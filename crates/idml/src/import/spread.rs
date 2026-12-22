@@ -4,6 +4,11 @@ use super::{
     Rect, Spread, SpreadId, names,
 };
 
+/// The page's own colour label (`PageColor`).
+fn page_label(p: &craft_idml::model::Page) -> Option<designcraft_doc::PageLabel> {
+    p.values.value("PageColor").and_then(|v| names::page_label_in(&v))
+}
+
 /// View › Rotate Spread from a `Spread` element's `ItemTransform`: quarter turns clockwise on
 /// screen (IDML y points down, so `0 1 -1 0` is one clockwise turn). The spread's items and
 /// pages stay in unrotated spread coordinates, so only the rotation part is read. Anything other
@@ -150,6 +155,7 @@ impl<'r> Importer<'r> {
                 liquid: names::liquid_rule_in(p.layout_rule()),
                 transition: None,
                 view_rotation: if i == 0 { view_rotation } else { 0 },
+                color_label: if master { None } else { page_label(p) },
                 show_parent_overlay: false,
             });
         }
@@ -180,7 +186,9 @@ impl<'r> Importer<'r> {
                 self.warnings.push(format!("parent {label}: a page names its own parent as its base, which is ignored"));
             }
             let based_on = based_on.filter(|b| *b != id);
-            Some(ParentInfo { prefix, name, based_on })
+            // A parent has one label: its first page's.
+            let color_label = pages.first().and_then(|(_, p)| page_label(p));
+            Some(ParentInfo { prefix, name, based_on, color_label })
         } else {
             None
         };

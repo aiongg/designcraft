@@ -46,6 +46,14 @@ impl ParentAction {
     }
 }
 
+/// What Color Label acts on.
+#[derive(Clone)]
+pub(super) enum LabelTarget {
+    /// 0-based pages.
+    Pages(Vec<usize>),
+    Parent(SpreadId),
+}
+
 /// What an entry of a Pages panel menu does.
 #[derive(Clone)]
 pub(super) enum Act {
@@ -83,6 +91,13 @@ pub(super) enum Act {
     SplitSpread {
         si: usize,
     },
+    /// Page Attributes › Color Label: `color` as `layout.pages.colorLabel` takes it.
+    ColorLabel {
+        target: LabelTarget,
+        color: &'static str,
+    },
+    /// Page Numbering: `mode` as `view.pageNumbering` takes it.
+    PageNumbering(&'static str),
     PanelOptions,
 }
 
@@ -159,6 +174,16 @@ impl Act {
             Act::SplitSpread { si } => {
                 let _ = app.run("layout.pages.splitSpread", json!({"spread": si}));
             }
+            Act::ColorLabel { target, color } => {
+                let params = match target {
+                    LabelTarget::Pages(pages) => json!({"pages": pages, "color": color}),
+                    LabelTarget::Parent(id) => json!({"parent": id.0, "color": color}),
+                };
+                let _ = app.run("layout.pages.colorLabel", params);
+            }
+            Act::PageNumbering(mode) => {
+                let _ = app.run("view.pageNumbering", json!({"mode": mode}));
+            }
             Act::PanelOptions => open_panel_options(app),
         }
     }
@@ -171,6 +196,14 @@ pub(super) enum MenuEntry {
         enabled: bool,
         check: Option<bool>,
         hint: Option<String>,
+        act: Act,
+    },
+    /// One of a submenu's exclusive choices, with the colour it stands for, if any.
+    Choice {
+        label: String,
+        enabled: bool,
+        chosen: bool,
+        rgb: Option<[u8; 3]>,
         act: Act,
     },
     Sep,
@@ -249,6 +282,44 @@ pub(super) fn parent_entries(lang: &str, doc: &designcraft_doc::Document, target
     entries
 }
 
+/// The entries of parent `id`'s menu in the parents list.
+pub(super) fn parent_menu_entries(lang: &str, doc: &designcraft_doc::Document, id: SpreadId) -> Vec<MenuEntry> {
+    let mut entries = parent_entries(lang, doc, Some(id), false);
+    entries.push(MenuEntry::Sep);
+    entries.push(page_attributes(lang, doc, LabelTarget::Parent(id)));
+    entries
+}
+
+/// Page Attributes › Color Label for `target`. The label every target has of its own is the chosen one.
+fn page_attributes(lang: &str, doc: &designcraft_doc::Document, target: LabelTarget) -> MenuEntry {
+    let tr = |label: &str| crate::i18n::tr(lang, label).to_owned();
+    // Each target's own label by the name the command takes: `parent` for a page without one.
+    let (own, has_parent): (Vec<&str>, bool) = match &target {
+        LabelTarget::Pages(pages) => {
+            let pages: Vec<&designcraft_doc::Page> = pages.iter().filter_map(|abs| doc.page(*abs)).collect();
+            (pages.iter().map(|p| p.color_label.as_ref().map_or("parent", |l| l.name())).collect(), pages.iter().any(|p| p.parent.is_some()))
+        }
+        LabelTarget::Parent(id) => {
+            let info = doc.parent_index(*id).and_then(|i| doc.parents.get(i)).and_then(|p| p.parent.as_ref());
+            (vec![info.and_then(|i| i.color_label.as_ref()).map_or("none", |l| l.name())], false)
+        }
+    };
+    let shared = own.first().filter(|first| own.iter().all(|l| l == *first)).copied();
+    let choice = |label: &str, color: &'static str, rgb: Option<[u8; 3]>, enabled: bool| MenuEntry::Choice {
+        label: tr(label),
+        enabled,
+        chosen: enabled && shared == Some(color),
+        rgb,
+        act: Act::ColorLabel { target: target.clone(), color },
+    };
+    let mut items: Vec<MenuEntry> = designcraft_doc::LAYER_COLORS.iter().map(|(name, rgb)| choice(name, name, Some(*rgb), true)).collect();
+    items.push(MenuEntry::Sep);
+    items.push(choice("None", "none", None, true));
+    items.push(choice("Use Parent Color", "parent", None, has_parent));
+    let labels = MenuEntry::Sub { label: tr("Color Label"), enabled: !own.is_empty(), items };
+    MenuEntry::Sub { label: tr("Page Attributes"), enabled: true, items: vec![labels] }
+}
+
 /// The entries of the menu of page `abs` in spread `si`, in InDesign's order: pages, parents, layouts and numbering,
 /// shuffling. `apply_parent_pages` are the 0-based pages Apply Parent to Pages… opens with when they differ from the
 /// pages the other entries act on (the panel menu without a Pages panel selection).
@@ -295,6 +366,11 @@ pub(super) fn page_entries(
     }
     entries.push(MenuEntry::Sep);
     entries.extend(parent_entries(lang, doc, target_parent(app, doc), true));
+    // Only the panel menu with no page selected gives these: a parent selected or shown then takes the label.
+    let label_target = match target_parent(app, doc) {
+        Some(id) if apply_parent_pages.is_some() => LabelTarget::Parent(id),
+        _ => LabelTarget::Pages(target_pages.clone()),
+    };
     let apply_parent_pages = apply_parent_pages.unwrap_or_else(|| target_pages.clone());
     entries.push(MenuEntry::item(tr("Apply Parent to Pages…"), Act::ApplyParent(apply_parent_pages)));
     entries.push(MenuEntry::item(tr("Override All Parent Page Items"), Act::PageCommand { id: "layout.overrideParentItems", page: abs }));
@@ -309,6 +385,7 @@ pub(super) fn page_entries(
     entries.push(MenuEntry::Sep);
     entries.extend(layout_entries(lang, layouts.len(), layout_index(layouts, abs)));
     entries.push(MenuEntry::item(tr("Numbering & Section Options…"), Act::Section(abs)));
+    entries.push(page_attributes(lang, doc, label_target));
     entries.push(MenuEntry::Sep);
     let shuffle = doc.spreads.get(si).is_none_or(|sp| sp.allow_shuffle);
     entries.push(MenuEntry::Item {
@@ -340,6 +417,19 @@ pub(super) fn page_entries(
         });
     }
     entries.push(MenuEntry::Sep);
+    let absolute = app.session.prefs.absolute_page_numbers;
+    let numbering = |label: &str, mode: &'static str, chosen: bool| MenuEntry::Choice {
+        label: tr(label),
+        enabled: true,
+        chosen,
+        rgb: None,
+        act: Act::PageNumbering(mode),
+    };
+    entries.push(MenuEntry::Sub {
+        label: tr("Page Numbering"),
+        enabled: true,
+        items: vec![numbering("Section Numbering", "section", !absolute), numbering("Absolute Numbering", "absolute", absolute)],
+    });
     entries.push(MenuEntry::item(tr("Panel Options…"), Act::PanelOptions));
     entries
 }

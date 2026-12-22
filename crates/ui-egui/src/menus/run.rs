@@ -1317,18 +1317,31 @@ fn run_ui_part4(app: &mut DesignApp, id: &str, p: &Value) -> Option<Result<Value
         "app.inkManager" => crate::ink_manager::open(app),
         "view.separations" => separations_view(app, p),
         "view.firstPage" | "view.previousPage" | "view.nextPage" | "view.lastPage" => {
-            let n = app.session.active().map_or(0, |d| d.doc.page_count());
-            if n > 0 {
-                let cur = crate::canvas::current_page(app).unwrap_or(0);
-                let to = match id {
-                    "view.firstPage" => 0,
-                    "view.previousPage" => cur.saturating_sub(1),
-                    "view.nextPage" => cur.saturating_add(1).min(n - 1),
-                    _ => n - 1,
-                };
-                crate::canvas::go_to_page(app, to);
+            use crate::canvas::PageStep;
+            let step = match id {
+                "view.firstPage" => PageStep::First,
+                "view.previousPage" => PageStep::Previous,
+                "view.nextPage" => PageStep::Next,
+                _ => PageStep::Last,
+            };
+            if let Some(reached) = crate::canvas::step_page(app, step) {
+                app.status_announced(reached);
             }
             Ok(Value::Null)
+        }
+        "view.pageNumbering" => {
+            let absolute = match p.get("mode").and_then(Value::as_str) {
+                Some("section") => false,
+                Some("absolute") => true,
+                Some("toggle") => !app.session.prefs.absolute_page_numbers,
+                _ => return Some(Err("view.pageNumbering takes mode: section, absolute or toggle".into())),
+            };
+            if let Err(e) = app.run("prefs.set", json!({"absolutePageNumbers": absolute})) {
+                return Some(Err(e));
+            }
+            let said = if absolute { "Page numbering: absolute" } else { "Page numbering: section" };
+            app.status_announced(crate::i18n::tr(&app.ui.language, said).to_owned());
+            Ok(json!({"mode": if absolute { "absolute" } else { "section" }}))
         }
         "view.goBack" | "view.goForward" => {
             crate::canvas::go_through_history(app, if id == "view.goBack" { -1 } else { 1 });
@@ -1338,17 +1351,22 @@ fn run_ui_part4(app: &mut DesignApp, id: &str, p: &Value) -> Option<Result<Value
             crate::canvas::step_spread(app, if id == "view.nextSpread" { 1 } else { -1 });
             Ok(Value::Null)
         }
-        "view.goToPage" => {
-            match p.get("page") {
-                Some(Value::Number(n)) => crate::canvas::go_to_page(app, (n.as_u64().unwrap_or(1) as usize).saturating_sub(1)),
-                Some(Value::String(s)) => match app.session.resolve_page(s) {
-                    Some(abs) => crate::canvas::go_to_page(app, abs),
-                    None => return Some(Err(format!("no page \"{s}\""))),
-                },
-                _ => app.ui.dialog = Some(crate::dialogs::Dialog::new("goToPage", json!({}))),
+        "view.goToPage" => match p.get("page") {
+            Some(Value::Number(n)) => {
+                let count = app.session.active().map_or(0, |d| d.doc.page_count());
+                let abs = n.as_u64().and_then(|n| usize::try_from(n).ok()).unwrap_or(1).saturating_sub(1);
+                if abs >= count {
+                    return Some(Err(format!("no page {n} (the document has {count} pages)")));
+                }
+                crate::canvas::show_page(app, abs);
+                Ok(json!({"page": abs + 1}))
             }
-            Ok(Value::Null)
-        }
+            Some(Value::String(s)) => crate::canvas::go_to_destination(app, s),
+            _ => {
+                app.ui.dialog = Some(crate::dialogs::Dialog::new("goToPage", json!({})));
+                Ok(Value::Null)
+            }
+        },
         "app.characterPanel"
         | "app.paragraphPanel"
         | "app.glyphsPanel"

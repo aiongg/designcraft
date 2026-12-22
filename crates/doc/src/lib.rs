@@ -36,6 +36,7 @@ pub mod numbering;
 pub mod otf;
 pub mod output;
 pub mod page;
+pub mod page_label;
 pub mod page_range;
 pub mod presets;
 pub mod ruby;
@@ -83,6 +84,7 @@ pub use notes::{
 };
 pub use output::{DocOutput, OutputKind, OutputParams, PdfExportOutput, PrintOutput};
 pub use page::*;
+pub use page_label::{LabelSource, PageLabel};
 pub use selection::*;
 pub use stories::StoryMap;
 pub use story::*;

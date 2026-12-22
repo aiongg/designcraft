@@ -1035,6 +1035,15 @@ impl Default for View {
     }
 }
 
+/// The page a press on the canvas or a jump made the target in one view: the page Add Page, Paste
+/// and the page box refer to, while [`crate::canvas::current_page`] still holds it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct PageTarget {
+    pub page: designcraft_doc::PageId,
+    /// The spread that was in the middle of the view when the page was targeted.
+    pub centre: designcraft_doc::SpreadId,
+}
+
 /// What the canvas texture currently shows.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Shown {
