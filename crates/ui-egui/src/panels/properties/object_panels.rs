@@ -2714,7 +2714,8 @@ mod framework_panel_tests {
     }
 
     /// The fx menu lists the nine effects, checked where the current level has them, and its button names those. Choosing
-    /// one opens the dialog on that level's page with the effect on in the draft; the document waits for OK.
+    /// one opens the dialog on that level's page with the effect on in the draft and in the preview; the document waits for
+    /// OK.
     #[test]
     fn the_fx_menu_names_the_current_levels_effects() {
         let mut app = document();
@@ -2742,11 +2743,17 @@ mod framework_panel_tests {
                 steps(&mut h, 3);
             }
         }
+        let before = undo_steps(&h);
         click(&mut h, Role::MenuItemCheckBox, "Satin…");
         let d = h.state().ui.dialog.as_ref().expect("the Effects dialog");
         assert_eq!((d.fields["level"].clone(), d.fields["page"].clone()), (json!("fill"), json!("satin")));
         assert_eq!(d.fields["fx"]["satin"]["on"], json!(true));
-        assert!(!item(&h, id).levels.fill.effects.satin.on, "not on the page before the dialog shows its preview");
+        // Preview is on when the dialog opens, so the page shows the effect, and Cancel takes it off.
+        assert!(item(&h, id).levels.fill.effects.satin.on, "previewed");
+        assert_eq!(undo_steps(&h), before, "the document waits for OK");
+        crate::dialogs::cancel(h.state_mut());
+        assert!(!item(&h, id).levels.fill.effects.satin.on);
+        assert_eq!(undo_steps(&h), before);
     }
 
     #[test]
