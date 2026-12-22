@@ -420,6 +420,7 @@ fn flatten_sheets(
     sheets: &[Sheet],
     cmyk_icc: Option<&[u8]>,
     warnings: &mut Vec<String>,
+    should_cancel: &dyn Fn() -> bool,
 ) -> Result<(Vec<u8>, Vec<crate::PageFlattening>)> {
     if opts.flatten.is_empty() || !print_color(doc, opts) {
         return Ok((bytes, Vec::new()));
@@ -430,7 +431,13 @@ fn flatten_sheets(
         return Ok((bytes, pages));
     }
     let labels: Vec<String> = sheets.iter().map(|sh| sh.label.clone()).collect();
-    let run = crate::flatten::Run { version: written_version(opts), cmyk_icc, must: opts.version() == Compatibility::Pdf13, labels: &labels };
+    let run = crate::flatten::Run {
+        version: written_version(opts),
+        cmyk_icc,
+        must: opts.version() == Compatibility::Pdf13,
+        labels: &labels,
+        should_cancel,
+    };
     crate::flatten::flatten_pages(bytes, &settings, &run, warnings)
 }
 
@@ -689,7 +696,9 @@ fn export_with_form_fields(
     // Before the CMYK profile is attached to the pages, so the flattener reads their CMYK numbers
     // as they are and the flattened pages get the profile too.
     let flattened;
-    (bytes, flattened) = flatten_sheets(doc, opts, bytes, &sheets, cmyk_icc.as_deref(), &mut warnings)?;
+    (bytes, flattened) = flatten_sheets(doc, opts, bytes, &sheets, cmyk_icc.as_deref(), &mut warnings, should_cancel)?;
+    let rewritten: Vec<&str> = sheets.iter().zip(&flattened).filter(|(_, page)| page.transparent).map(|(sh, _)| sh.label.as_str()).collect();
+    warnings.extend(ex.font_use.lost_on(&rewritten));
     if opts.standard == Standard::PdfX4 {
         // The XMP dates krilla doesn't write, then check the result after DefaultCMYK is attached.
         match crate::pdfx::make_pdfx4(&bytes, created) {

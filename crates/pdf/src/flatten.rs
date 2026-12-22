@@ -150,6 +150,8 @@ pub(crate) struct Run<'a> {
     pub must: bool,
     /// The name of each page, for messages.
     pub labels: &'a [String],
+    /// Asked before each page is read and before pages are flattened.
+    pub should_cancel: &'a dyn Fn() -> bool,
 }
 
 /// `pdf` with its transparent pages flattened, page `i` with `settings[i]` (`None`: left as it
@@ -169,6 +171,9 @@ pub(crate) fn flatten_pages(
     let mut jobs: VecDeque<(std::ops::Range<usize>, FlattenOptions, f32)> = VecDeque::new();
     for (page, s) in settings.iter().enumerate() {
         let Some(s) = s else { continue };
+        if (run.should_cancel)() {
+            return Err(PdfError::Cancelled);
+        }
         let flattening = match analyze(&pdf, page, s, condition(run.cmyk_icc)) {
             Ok(f) => f,
             Err(why) if run.must => return Err(failed(page, why)),
@@ -192,6 +197,9 @@ pub(crate) fn flatten_pages(
     }
     let mut sources = Vec::with_capacity(jobs.len());
     while let Some((pages, cut, shading)) = jobs.pop_front() {
+        if (run.should_cancel)() {
+            return Err(PdfError::Cancelled);
+        }
         let opts = FlattenDocumentOptions {
             read: ReadOptions { raster_dpi: shading, fallback: condition(run.cmyk_icc), ..ReadOptions::default() },
             flatten: cut,
