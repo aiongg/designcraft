@@ -728,6 +728,18 @@ impl Document {
 
     /// Insert `count` pages after absolute page `after` (None = at the start), using `parent`.
     pub fn insert_pages(&mut self, after: Option<usize>, count: usize, parent: Option<SpreadId>) -> Result<Vec<PageId>> {
+        self.insert_pages_like(after, count, parent, None)
+    }
+
+    /// [`Self::insert_pages`] with the size, margins and columns of page `like` (`None`: those of
+    /// the page before the new ones).
+    pub fn insert_pages_like(
+        &mut self,
+        after: Option<usize>,
+        count: usize,
+        parent: Option<SpreadId>,
+        like: Option<usize>,
+    ) -> Result<Vec<PageId>> {
         if count == 0 {
             return Ok(vec![]);
         }
@@ -740,7 +752,7 @@ impl Document {
                 sec.start = sec.start.saturating_add(count);
             }
         }
-        let template = self.page(at.saturating_sub(1).min(n.saturating_sub(1))).cloned();
+        let template = self.page(like.unwrap_or(at.saturating_sub(1)).min(n.saturating_sub(1))).cloned();
         let (cols, gutter, margins) =
             template.as_ref().map(|t| (t.columns.count, t.columns.gutter, t.margins)).unwrap_or((1, 12.0, Margins::uniform(36.0)));
         let mut ids = Vec::new();
