@@ -78,17 +78,19 @@ impl DesignApp {
     pub(crate) fn hand_over_export(&mut self, request: ExportRequest) -> Result<Value, String> {
         let chosen = request.dialog.as_ref().and_then(|d| d.fields.get(EXPORT_PATH)).and_then(Value::as_str).filter(|p| !p.is_empty());
         match chosen.map(str::to_owned) {
-            Some(path) => self.replace_then_export(request, path, false),
+            Some(path) => self.export_to(request, path),
             None => {
                 let name = self.export_file_name(request.extension).ok_or("no document")?;
-                self.ask_save(&name, Bound::Document, move |app, path| app.replace_then_export(request, path, true))
+                let document = self.session.active().ok_or("no document")?.uid;
+                self.ask_save(&name, Bound::Document, move |app, path| app.replace_then_export(request, path, document, true, None))
             }
         }
     }
 
     /// Runs an export that has no options dialog to `path`, asking before a file is replaced.
     pub(crate) fn export_to(&mut self, request: ExportRequest, path: String) -> Result<Value, String> {
-        self.replace_then_export(request, path, false)
+        let document = self.session.active().ok_or("no document")?.uid;
+        self.replace_then_export(request, path, document, false, None)
     }
 
     /// The folder File › Export proposes: the one the active document was exported to last, else the document's own, else
@@ -109,9 +111,19 @@ impl DesignApp {
         String::new()
     }
 
-    /// `asked`: a save dialog named `path`, and has asked about replacing it.
-    fn replace_then_export(&mut self, request: ExportRequest, path: String, asked: bool) -> Result<Value, String> {
-        let document = self.session.active().ok_or("no document")?.uid;
+    /// Exports document `document` (its uid) to `path` after a question about the files that would be replaced. Every
+    /// export whose target the user has just named, or whose files may have appeared since, comes through here.
+    /// `asked`: a save dialog named `path`, and has asked about replacing it. `again`: the failed export this one is run
+    /// for, whose row goes once this one has started.
+    fn replace_then_export(&mut self, request: ExportRequest, path: String, document: u64, asked: bool, again: Option<u64>) -> Result<Value, String> {
+        // `files` and the question are about the active document. One that is gone is `start_export`'s to report.
+        if let Some(at) = self.session.documents().iter().position(|st| st.uid == document) {
+            if self.session.active_index() != Some(at) {
+                self.run("file.activate", json!({"index": at}))?;
+            }
+        } else {
+            return self.start_export(request, path, document);
+        }
         if let Some(folder) = std::path::Path::new(&path).parent().filter(|f| !f.as_os_str().is_empty()) {
             self.exports.folders.insert(document, folder.to_string_lossy().into_owned());
         }
@@ -122,11 +134,18 @@ impl DesignApp {
         if asked {
             files.retain(|file| *file != path);
         }
-        self.ask_replace_files(Bound::Document, &files, move |app, _| app.start_export(request, path, document))
+        self.ask_replace_files(Bound::Document, &files, move |app, _| {
+            let started = app.start_export(request, path, document)?;
+            if let Some(failed) = again {
+                forget(app, &[failed]);
+            }
+            Ok(started)
+        })
     }
 
-    /// Exports document `document` (its uid) as it is now to `path`. Nothing is asked. Returns
-    /// `{job}` for a background export, else what the command returned.
+    /// Exports document `document` (its uid) as it is now to `path`. Nothing is asked: `path` is one
+    /// the user has agreed to for this export. Returns `{job}` for a background export, else what
+    /// the command returned.
     pub(crate) fn start_export(&mut self, request: ExportRequest, path: String, document: u64) -> Result<Value, String> {
         let Some(at) = self.session.documents().iter().position(|st| st.uid == document) else {
             let gone = crate::i18n::tr(&self.ui.language, "The document is no longer open").to_string();
@@ -153,9 +172,10 @@ impl DesignApp {
         };
         if !in_background(self) {
             self.exports.foreground = Some(id);
-            self.ui.dialog = Some(Dialog::new(crate::dialogs::export::PROGRESS, json!({"job": id, "file": file_name(&path)})));
+            self.ui.dialog = None;
         }
         self.exports.runs.push(Run { id, request, path, document });
+        self.keep_foreground_export();
         if let Some(watch) = self.session.watch_export(id) {
             self.exports.open.insert(id, watch);
         }
@@ -164,6 +184,13 @@ impl DesignApp {
 
     /// An export where files are downloads (the web): the command returns the bytes.
     fn download_export(&mut self, request: &ExportRequest, path: &str) -> ExportEnd {
+        if crate::menus::is_image_command(request.command) {
+            let params = with_path(&request.params, "path", path.to_owned());
+            return match self.download_images(request.command, &params) {
+                Ok(result) => ExportEnd::Written(result),
+                Err(e) => ExportEnd::Failed(e),
+            };
+        }
         let mut result = match self.run(request.command, request.params.clone()) {
             Ok(result) if result["needsDecision"] == true => return ExportEnd::NeedsDecision(result),
             Ok(result) => result,
@@ -193,6 +220,46 @@ impl DesignApp {
         }
         result["path"] = json!(path);
         ExportEnd::Written(result)
+    }
+
+    /// Downloads the images `command` makes with `params` (their `path` included), each made and
+    /// handed over before the next: all at once they can be more than memory holds. An export the
+    /// engine refuses downloads nothing; one that fails on the way says how many files it gave.
+    pub(crate) fn download_images(&mut self, command: &'static str, params: &Value) -> Result<Value, String> {
+        let split = designcraft_engine::cmd::image_export_parts(&self.session, command, params).map_err(crate::menus::refusal)?;
+        let mut result = split.summary;
+        let mut warnings: Vec<Value> = result["warnings"].as_array().cloned().unwrap_or_default();
+        let (mut files, mut pages) = (Vec::new(), 0);
+        for (name, part) in split.parts {
+            let made = self.run(command, part).and_then(|mut one| {
+                let mut image = one["images"][0].take();
+                let bytes = designcraft_engine::cmd::base64_decode(image["base64"].as_str().unwrap_or_default());
+                self.services.download.as_mut().ok_or("no download service")?(&name, &bytes)?;
+                if let Some(o) = image.as_object_mut() {
+                    o.remove("base64");
+                    o.insert("path".into(), name.into());
+                }
+                Ok((image, one))
+            });
+            match made {
+                Ok((image, one)) => {
+                    files.push(image);
+                    pages += one["pages"].as_u64().unwrap_or(0);
+                    for warning in one["warnings"].as_array().into_iter().flatten() {
+                        if !warnings.contains(warning) {
+                            warnings.push(warning.clone());
+                        }
+                    }
+                }
+                Err(e) if files.is_empty() => return Err(e),
+                Err(e) => return Err(format!("{e}; the {} file(s) before it were downloaded", files.len())),
+            }
+        }
+        result["path"] = params["path"].clone();
+        result["files"] = json!(files);
+        result["pages"] = json!(pages);
+        result["warnings"] = json!(warnings);
+        Ok(result)
     }
 
     /// Reports how an export ended, then runs its `done`. `job`: the background job it was.
@@ -269,10 +336,20 @@ impl DesignApp {
         }
     }
 
-    /// The progress dialog of a foreground export: closed (its button, Escape), it cancels.
+    /// Shows the progress dialog of the foreground export whenever no other dialog is up: one that took its place says
+    /// nothing about the export.
     fn keep_foreground_export(&mut self) {
-        let Some(id) = self.exports.foreground else { return };
-        if self.ui.dialog.as_ref().is_none_or(|d| d.id != crate::dialogs::export::PROGRESS) {
+        if self.ui.dialog.is_none()
+            && let Some(id) = self.exports.foreground
+        {
+            let file = self.exports.runs.iter().find(|r| r.id == id).map(|r| file_name(&r.path)).unwrap_or_default();
+            self.ui.dialog = Some(Dialog::new(crate::dialogs::export::PROGRESS, json!({"job": id, "file": file})));
+        }
+    }
+
+    /// The user closed the progress dialog (its button, Escape).
+    pub(crate) fn cancel_foreground_export(&mut self) {
+        if let Some(id) = self.exports.foreground {
             // Refused once it is saving: it ends in a moment.
             let _ = self.session.execute("file.export.cancel", &json!({"id": id}));
         }
@@ -600,15 +677,10 @@ pub(crate) fn command(app: &mut DesignApp, id: &str, p: &Value) -> Result<Value,
                 return Ok(Value::Null);
             }
             if id == "app.exportElsewhere" {
-                return app.ask_save(&file_name(&path), Bound::App, move |app, path| {
-                    let started = app.start_export(request, path, document)?;
-                    forget(app, &[number]);
-                    Ok(started)
-                });
+                return app
+                    .ask_save(&file_name(&path), Bound::App, move |app, path| app.replace_then_export(request, path, document, true, Some(number)));
             }
-            let started = app.start_export(request, path, document)?;
-            forget(app, &[number]);
-            Ok(started)
+            app.replace_then_export(request, path, document, false, Some(number))
         }
     }
 }

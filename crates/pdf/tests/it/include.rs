@@ -2,9 +2,10 @@
 //! guides.
 use std::sync::Arc;
 
+use craft_pdf::cos;
 use craft_pdf::syntax::{
     Pdf,
-    object::{Array, Dict, String as PdfString},
+    object::{Array, Dict, Object, String as PdfString},
 };
 use designcraft_compose::Cache;
 use designcraft_doc::{
@@ -57,25 +58,42 @@ fn group(layer: LayerId, name: &str, visible: bool) -> LayerGroup {
     LayerGroup { layer, name: name.into(), visible }
 }
 
+/// How many operators of the first page `counts` picks, by name and first operand.
+fn operators(report: &ExportReport, counts: impl Fn(&[u8], Option<&Object<'_>>) -> bool) -> usize {
+    let pdf = Pdf::new(report.bytes.clone()).expect("reads");
+    let mut operations = pdf.pages()[0].operations();
+    let mut n = 0;
+    while let Some(op) = operations.next() {
+        n += usize::from(counts(op.operator, op.operands().next()));
+    }
+    n
+}
+
 /// The marks that put content in an optional content group.
-fn marks(text: &str) -> usize {
-    text.matches("/OC /oc").count()
+fn marks(report: &ExportReport) -> usize {
+    operators(report, |op, first| op == b"BDC" && matches!(first, Some(Object::Name(tag)) if &**tag == b"OC"))
+}
+
+/// The structure elements for links.
+fn link_elements(report: &ExportReport) -> usize {
+    let doc = cos::Document::open(Arc::new(report.bytes.clone())).expect("reads");
+    doc.scan_objects().filter(|(_, o)| o.as_dict().is_some_and(|d| d.name(b"S") == Some(b"Link") && d.contains(b"P"))).count()
 }
 
 #[test]
 fn each_layer_is_a_group_around_what_is_drawn_on_it() {
     let (mut d, upper, lower) = layered();
-    let (plain, plain_text) = export(&d, PdfOptions::default());
-    assert!(groups(&plain.bytes).is_empty() && marks(&plain_text) == 0, "no groups unless they are asked for");
+    let (plain, _) = export(&d, PdfOptions::default());
+    assert!(groups(&plain.bytes).is_empty() && marks(&plain) == 0, "no groups unless they are asked for");
 
     // Two layers of one name, the lower one hidden at first, and a layer with nothing on it.
     let layers = Some(Arc::new(vec![group(upper, "Art", true), group(LayerId(9999), "Empty", true), group(lower, "Art", false)]));
     let named = |names: &[(&str, bool)]| names.iter().map(|&(n, v)| (n.to_string(), v)).collect::<Vec<_>>();
     let expected = named(&[("Art", true), ("Empty", true), ("Art", false)]);
     for (tagged, standard) in [(false, Standard::None), (true, Standard::None), (false, Standard::PdfX4), (true, Standard::PdfA2b)] {
-        let (report, text) = export(&d, PdfOptions { layers: layers.clone(), tagged, standard, ..PdfOptions::default() });
+        let (report, _) = export(&d, PdfOptions { layers: layers.clone(), tagged, standard, ..PdfOptions::default() });
         assert_eq!(groups(&report.bytes), expected, "tagged {tagged}, {standard:?}");
-        assert_eq!(marks(&text), 2, "one mark for each layer with something on it: tagged {tagged}, {standard:?}");
+        assert_eq!(marks(&report), 2, "one mark for each layer with something on it: tagged {tagged}, {standard:?}");
         assert!(!report.warnings.iter().any(|w| w.contains("start hidden")), "{:?}", report.warnings);
     }
 
@@ -85,11 +103,11 @@ fn each_layer_is_a_group_around_what_is_drawn_on_it() {
     it.button = Some(Button { events: Vec::new() });
     it.hidden_until_triggered = true;
     d.insert_item(SpreadRef::Doc(0), it, None).unwrap();
-    let (report, text) = export(&d, PdfOptions { layers, media: true, tagged: true, ..PdfOptions::default() });
+    let (report, _) = export(&d, PdfOptions { layers, media: true, tagged: true, ..PdfOptions::default() });
     let listed = groups(&report.bytes);
     assert_eq!(listed[..3], expected[..]);
     assert_eq!((listed.len(), listed.last().map(|g| g.1)), (4, Some(false)));
-    assert_eq!(marks(&text), 3);
+    assert_eq!(marks(&report), 3);
     assert!(report.warnings.iter().any(|w| w.contains("start hidden")), "a widget can't be in its layer's group: {:?}", report.warnings);
 }
 
@@ -113,19 +131,19 @@ fn linked() -> Document {
 #[test]
 fn bookmarks_and_hyperlinks_are_left_out_on_their_own() {
     let d = linked();
-    let shown = |text: &str| text.matches(" TJ").count() + text.matches(" Tj").count();
+    let shown = |report: &ExportReport| operators(report, |op, _| op == b"Tj" || op == b"TJ");
     for tagged in [false, true] {
         let opts = |bookmarks, hyperlinks| PdfOptions { bookmarks, hyperlinks, tagged, ..PdfOptions::default() };
-        let (_, all) = export(&d, opts(true, true));
+        let (whole, all) = export(&d, opts(true, true));
         let (_, no_bookmarks) = export(&d, opts(false, true));
-        let (_, no_links) = export(&d, opts(true, false));
+        let (unlinked, no_links) = export(&d, opts(true, false));
         assert!(all.contains("/Outlines") && !no_bookmarks.contains("/Outlines") && no_links.contains("/Outlines"));
         let sites = |text: &str| text.matches("example.com/site").count();
         assert!(sites(&all) >= 2 && sites(&all) == sites(&no_bookmarks));
         assert_eq!(sites(&no_links), 0);
         assert!(no_links.contains("example.com/button"), "a button's action isn't a hyperlink");
-        assert!(shown(&all) > 0 && shown(&no_links) == shown(&all), "the text stays");
-        assert_eq!((all.contains("/S /Link"), no_links.contains("/S /Link")), (tagged, false), "a tagged link goes with its annotation");
+        assert!(shown(&whole) > 0 && shown(&unlinked) == shown(&whole), "the text stays");
+        assert_eq!((link_elements(&whole) > 0, link_elements(&unlinked) > 0), (tagged, false), "a tagged link goes with its annotation");
     }
 }
 

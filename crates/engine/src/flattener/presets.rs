@@ -19,14 +19,6 @@ pub const STROKES_OPTION: bool = false;
 /// What dialogs say while [`STROKES_OPTION`] is off.
 pub const STROKES_NOTE: &str = "Strokes on pages with transparency are always converted to outlines in this version.";
 
-/// The flattener presets of the preview: High, Medium and Low Resolution, in ppi.
-pub const PRESETS: &[(&str, f64)] = &[("high", 300.0), ("medium", 150.0), ("low", 72.0)];
-
-/// The resolution of flattener preset `name`.
-pub fn preset_ppi(name: &str) -> Option<f64> {
-    PRESETS.iter().find(|(n, _)| *n == name).map(|(_, ppi)| *ppi)
-}
-
 /// A built-in preset. `id` is accepted wherever a `flatten` value is read and is what dialogs keep
 /// for it, so settings stay readable by builds that know the ids only.
 struct BuiltIn {
@@ -154,7 +146,9 @@ pub fn resolve_preset(s: &Session, cmd: &str, value: Option<&Value>) -> Result<O
             let ppi = n.as_f64().filter(|v| (36.0..=1200.0).contains(v)).ok_or_else(|| bad(cmd, "`flatten`: 36 to 1200 ppi"))?;
             from_ppi(ppi)
         }
-        Some(v @ Value::Object(_)) => Some(Resolved { name: "inline".into(), source: FlattenSource::Inline, settings: inline(cmd, v)? }),
+        Some(v @ Value::Object(_)) => {
+            Some(Resolved { name: "inline".into(), source: FlattenSource::Inline, settings: settings_object(cmd, "flatten", v)? })
+        }
         Some(Value::Array(_)) => return Err(bad(cmd, "`flatten`: preset name, ppi 36 to 1200 or settings object")),
     })
 }
@@ -173,15 +167,18 @@ fn named(s: &Session, name: &str) -> Option<Resolved> {
     Some(Resolved { name, source: FlattenSource::User, settings })
 }
 
-/// A settings object: any of the settings, the others at their defaults. A key that is no setting
+/// A settings object, parameter `param` of command `cmd`: any of the settings, the others at their defaults. A key that is no setting
 /// is refused, so a misspelt one doesn't flatten with a default unnoticed.
-fn inline(cmd: &str, v: &Value) -> Result<FlattenerSettings> {
+pub(crate) fn settings_object(cmd: &str, param: &str, v: &Value) -> Result<FlattenerSettings> {
+    if !v.is_object() {
+        return Err(bad(cmd, format!("`{param}`: an object of flattener settings")));
+    }
     let known = json!(FlattenerSettings::default());
     if let Some(key) = v.as_object().into_iter().flatten().map(|(k, _)| k).find(|k| known.get(k.as_str()).is_none()) {
         let keys: Vec<&str> = known.as_object().into_iter().flatten().map(|(k, _)| k.as_str()).collect();
-        return Err(bad(cmd, format!("`flatten`: unknown setting `{key}` ({})", keys.join(", "))));
+        return Err(bad(cmd, format!("`{param}`: unknown setting `{key}` ({})", keys.join(", "))));
     }
-    let settings: FlattenerSettings = serde_json::from_value(v.clone()).map_err(|e| bad(cmd, format!("`flatten`: {e}")))?;
+    let settings: FlattenerSettings = serde_json::from_value(v.clone()).map_err(|e| bad(cmd, format!("`{param}`: {e}")))?;
     settings.check().map_err(|e| bad(cmd, e))?;
     Ok(settings)
 }
@@ -206,7 +203,8 @@ pub fn choice(s: &Session, value: &str) -> Option<String> {
     named(s, value).map(|r| value_of(&r.name))
 }
 
-/// The [`choices`] value of the kind's default preset; empty without one.
+/// The [`choices`] value of the kind's default preset, which is kept as it was spelled when it was
+/// set; empty without one.
 pub fn default_choice(s: &Session) -> String {
-    presets::default::<FlattenerSettings>(s).map_or_else(String::new, |(name, _)| value_of(&name))
+    presets::default::<FlattenerSettings>(s).and_then(|(name, _)| choice(s, &name)).unwrap_or_default()
 }

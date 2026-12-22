@@ -37,6 +37,7 @@ designcraft-compose = { workspace = true }
 designcraft-render = { workspace = true }
 designcraft-tools = { workspace = true }
 designcraft-engine = { workspace = true }
+designcraft-idml = { workspace = true }
 designcraft-textimport = { workspace = true }
 craft-prepress = { workspace = true }
 # The PDF export settings choices (ids and labels) the Export PDF dialog lists.
@@ -59,7 +60,6 @@ log = { workspace = true }
 # egui's defaults, and package-scoped UI tests do not build the app binary.
 egui = { workspace = true, features = ["default_fonts", "monochrome_emoji_fonts"] }
 tempfile = { workspace = true }
-designcraft-idml = { workspace = true }
 zip = { workspace = true }
 craft-objects = { workspace = true }
 # Headless (offscreen wgpu) rendering of the whole window for UI screenshots: `examples/ui_shot.rs`.

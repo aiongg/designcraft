@@ -322,7 +322,7 @@ fn flattener_rasterises_spreads_with_transparency() {
     let r = s.execute("file.exportPdf", &json!({"flatten": "low"})).unwrap();
     let pdf = super::super::file::base64_decode(r["base64"].as_str().unwrap());
     assert!(String::from_utf8_lossy(&pdf).contains("/FontFile"), "the text is still text");
-    assert!(r["warnings"].as_array().unwrap().iter().any(|w| w.as_str().unwrap().contains("flattened: 1 ")), "{r}");
+    assert!(r["warnings"].as_array().unwrap().iter().any(|w| w.as_str().unwrap().contains("0 region(s) rasterised, 1 overlap")), "{r}");
     assert_eq!(r["pages"], 3);
     let bytes = super::super::file::base64_decode(r["base64"].as_str().unwrap());
     assert_eq!(designcraft_render::pdf_page_count(&bytes), Some(3));
@@ -343,8 +343,8 @@ fn flattener_rasterises_spreads_with_transparency() {
     assert_eq!(text.matches("/S/Transparency/CS/DeviceCMYK").count(), 1, "only the page with transparency");
 }
 
-/// The flattener rasterises a spread for the parent items that show on it: parent A's
-/// transparent item makes page 1 (using A) an image, but not page 2, whose parent B is based
+/// An export that blends in RGB rasterises a spread for the parent items that show on it: parent
+/// A's transparent item makes page 1 (using A) an image, but not page 2, whose parent B is based
 /// on A with Show Parent Items off on B's page.
 #[test]
 fn flattener_judges_the_parent_items_that_show() {
@@ -356,6 +356,7 @@ fn flattener_judges_the_parent_items_that_show() {
     s.execute("object.opacity", &json!({"ids": [id], "opacity": 0.5})).unwrap();
     s.execute("layout.parents.options", &json!({"parent": "B", "basedOn": "A"})).unwrap();
     s.execute("layout.pages.applyParent", &json!({"pages": [1], "parent": "B"})).unwrap();
+    s.execute("edit.transparencyBlendSpace", &json!({"space": "rgb"})).unwrap();
     let flattened = |s: &mut Session| -> Vec<String> {
         let r = s.execute("file.exportPdf", &json!({"flatten": "low"})).unwrap();
         r["warnings"].as_array().unwrap().iter().filter_map(|w| w.as_str()).filter(|w| w.contains("flattened")).map(str::to_string).collect()

@@ -3,10 +3,11 @@
 use std::collections::{HashMap, HashSet};
 
 use designcraft_doc::{Asset, AssetId, Document};
-use designcraft_pdf::{ExportReport, PdfOptions, Place, PlacedImage};
+use designcraft_pdf::{PdfOptions, Place, PlacedImage};
 use serde_json::{Value, json};
 
 use super::Result;
+use super::pdf::PrintPdf;
 
 /// The longest file path a warning shows, in characters.
 const MAX_SHOWN_PATH: usize = 260;
@@ -120,14 +121,14 @@ pub(crate) fn find(d: &Document, cache: &designcraft_compose::Cache, opts: &PdfO
     Ok(images.iter().filter_map(of).collect())
 }
 
-/// The missing images of an export of `d` with `opts` that made `r`, whose warnings then name the
-/// pages. The writer warns once per file, and not at all for an image in an area that was
+/// Puts in `r`, made by an export of `d` with `opts`, its missing images, and in its warnings the
+/// pages they are on. The writer warns once per file, and not at all for an image in an area that was
 /// flattened or drawn as a picture.
-pub(super) fn report(d: &Document, cache: &designcraft_compose::Cache, opts: &PdfOptions, r: &mut ExportReport) -> Result<Vec<MissingLink>> {
+pub(super) fn report(d: &Document, cache: &designcraft_compose::Cache, opts: &PdfOptions, r: &mut PrintPdf) -> Result<()> {
     let known: HashSet<AssetId> = r.not_found.iter().map(|(id, _)| *id).collect();
     let missing = find(d, cache, opts, &known)?;
     if missing.is_empty() {
-        return Ok(missing);
+        return Ok(());
     }
     let listed: HashSet<AssetId> = missing.iter().map(|m| m.asset).collect();
     // By text, as images of one name share the writer's warning: whether every image it is about is listed.
@@ -137,7 +138,8 @@ pub(super) fn report(d: &Document, cache: &designcraft_compose::Cache, opts: &Pd
     }
     r.warnings.retain(|w| !replaced.get(w.as_str()).copied().unwrap_or(false));
     r.warnings.extend(missing.iter().map(MissingLink::warning));
-    Ok(missing)
+    r.missing_links = missing;
+    Ok(())
 }
 
 /// `missing` as a result's `missingLinks`.

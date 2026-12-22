@@ -171,6 +171,7 @@ impl Dialog {
                 "colorSpace": "rgb",
                 "bleed": false,
                 "transparent": false,
+                "selectionTransparent": true,
                 "suffixChoice": "page",
                 "suffix": "-^P",
                 "jpegFormat": "baseline",
@@ -214,6 +215,7 @@ impl Dialog {
                     "colorConversion": "none",
                     "destination": "",
                     "flatten": "",
+                    "ignoreSpreadOverrides": false,
                     "spreads": false,
                     "bleed": true,
                     "marksCrop": false,
@@ -1869,6 +1871,7 @@ pub fn open_print(app: &mut DesignApp) {
             "marksOffset": "6 pt",
             "standard": "none",
             "flatten": flatten,
+            "ignoreSpreadOverrides": false,
             "compressImages": false,
         }),
     ));
@@ -1888,7 +1891,7 @@ fn print_job_params(d: &Dialog) -> Value {
 }
 
 /// The Export PDF draft's note that its remembered flattener preset is gone, until a flattener is chosen.
-pub(super) const FLATTEN_NOTE: &str = "flattenNote";
+pub(crate) const FLATTEN_NOTE: &str = "flattenNote";
 
 /// File › Export PDF…: the "Export PDF" options dialog, seeded from the persisted settings
 /// (`UiState.pdf_export`). `pages` is per-job (not persisted); `flatten` falls back to the default
@@ -2076,8 +2079,7 @@ pub fn open_print_booklet(app: &mut DesignApp, p: &Value) -> Result<(), String> 
         }
         Some(_) => return Err("`paper`: a page-size preset name or [width, height] in points".into()),
     }
-    // Replacing a dialog ends its transaction, as its Cancel does: an open style preview must not stay applied.
-    cancel(app);
+    make_way(app);
     app.ui.dialog = Some(print_booklet_dialog(app, fields));
     Ok(())
 }
@@ -2242,6 +2244,7 @@ const IMAGE_EXPORT_DRAFT_SETTINGS: &[&str] = &[
     "colorSpace",
     "bleed",
     "transparent",
+    "selectionTransparent",
     "suffixChoice",
     "suffix",
     "jpegFormat",
@@ -2349,21 +2352,34 @@ pub(crate) fn begin_export_area_from_dialog(app: &mut DesignApp, d: &Dialog) {
     app.status(crate::i18n::tr(&app.ui.language, EXPORT_AREA_HINT).to_string());
 }
 
+/// Why Export Images can't be exported as it is.
+#[derive(Debug)]
+struct ImageExportRefusal {
+    /// The dialog's field to correct, by its key in the draft; `None` when no field is wrong.
+    field: Option<&'static str>,
+    message: String,
+}
+
 /// The options of an Export Images dialog as parameters of the format's export command (plus `format`).
-fn image_export_params(app: &DesignApp, d: &Dialog) -> Result<Value, String> {
+fn image_export_params(app: &DesignApp, d: &Dialog) -> Result<Value, ImageExportRefusal> {
+    let refuse = |field: &'static str, message: String| ImageExportRefusal { field: Some(field), message };
     let format = match d.s("format").as_str() {
         "png" => "png",
         "tiff" => "tiff",
         _ => "jpeg",
     };
-    let parse_px = |key: &str, label: &str| -> Result<Option<u64>, String> {
+    let parse_px = |key: &'static str, label: &str| -> Result<Option<u64>, ImageExportRefusal> {
         let raw = d.s(key);
         let t = raw.trim();
         if t.is_empty() {
             return Ok(None);
         }
         let max = u64::from(designcraft_render::MAX_SIDE);
-        t.parse::<u64>().ok().filter(|&n| (1..=max).contains(&n)).map(Some).ok_or_else(|| format!("{label} must be a whole number from 1 to {max}"))
+        t.parse::<u64>()
+            .ok()
+            .filter(|&n| (1..=max).contains(&n))
+            .map(Some)
+            .ok_or_else(|| refuse(key, format!("{label} must be a whole number from 1 to {max}")))
     };
     let width = parse_px("width", "Width")?;
     let height = parse_px("height", "Height")?;
@@ -2373,10 +2389,10 @@ fn image_export_params(app: &DesignApp, d: &Dialog) -> Result<Value, String> {
     } else if d.s("ppi") == "images" {
         Some(json!("images"))
     } else {
-        Some(json!(d.n("ppi").filter(|v| v.is_finite()).ok_or_else(|| "Resolution must be a number from 72 to 1200 ppi".to_string())?))
+        Some(json!(d.n("ppi").filter(|v| v.is_finite()).ok_or_else(|| refuse("ppi", "Resolution must be a number from 72 to 1200 ppi".into()))?))
     };
     let mut params = json!({
-        "format": format, "colorSpace": d.s("colorSpace"), "antiAlias": d.b("antiAlias"), "includeHiddenSpreads": d.b("includeHiddenSpreads")
+        "format": format, "pageNumbering": page_numbering_param(app), "colorSpace": d.s("colorSpace"), "antiAlias": d.b("antiAlias"), "includeHiddenSpreads": d.b("includeHiddenSpreads")
     });
     params["suffix"] = match d.s("suffixChoice").as_str() {
         "number" => json!("-^#"),
@@ -2394,7 +2410,7 @@ fn image_export_params(app: &DesignApp, d: &Dialog) -> Result<Value, String> {
         params["height"] = json!(h);
     }
     if format != "jpeg" {
-        params["transparent"] = json!(d.b("transparent") && d.s("colorSpace") != "cmyk");
+        params["transparent"] = json!(d.b(image_export::transparent_key(d)) && d.s("colorSpace") != "cmyk");
     }
     if format != "png" {
         params["embedProfile"] = json!(d.b("embedProfile"));
@@ -2404,7 +2420,7 @@ fn image_export_params(app: &DesignApp, d: &Dialog) -> Result<Value, String> {
     }
     if format == "jpeg" {
         params["jpegFormat"] = json!(d.s("jpegFormat"));
-        let quality = d.s("quality").trim().parse::<u64>().map_err(|_| "Quality must be a whole number from 1 to 100".to_string())?;
+        let quality = d.s("quality").trim().parse::<u64>().map_err(|_| refuse("quality", "Quality must be a whole number from 1 to 100".into()))?;
         params["quality"] = json!(quality);
     }
     match d.s("scope").as_str() {
@@ -2421,13 +2437,12 @@ fn image_export_params(app: &DesignApp, d: &Dialog) -> Result<Value, String> {
             let (hu, vu) = app.session.active().map_or((designcraft_geom::Unit::Points, designcraft_geom::Unit::Points), |st| {
                 (st.doc.settings.horizontal_units, st.doc.settings.vertical_units)
             });
-            let x = d.m_in("areaX", hu).filter(|v| v.is_finite());
-            let y = d.m_in("areaY", vu).filter(|v| v.is_finite());
-            let w = d.m_in("areaW", hu).filter(|v| v.is_finite() && *v > 0.0);
-            let h = d.m_in("areaH", vu).filter(|v| v.is_finite() && *v > 0.0);
-            let (Some(x), Some(y), Some(w), Some(h)) = (x, y, w, h) else {
-                return Err("Enter the area's position and a positive width and height, or click Draw Area…".to_string());
+            let measure = |key: &'static str, unit, least: f64| {
+                let wrong = || refuse(key, "Enter the area's position and a positive width and height, or click Draw Area…".into());
+                d.m_in(key, unit).filter(|v| v.is_finite() && *v > least).ok_or_else(wrong)
             };
+            let (x, y) = (measure("areaX", hu, f64::NEG_INFINITY)?, measure("areaY", vu, f64::NEG_INFINITY)?);
+            let (w, h) = (measure("areaW", hu, 0.0)?, measure("areaH", vu, 0.0)?);
             params["area"] = json!([x, y, x + w, y + h]);
             if let Some(spread) = d.fields.get("spread").filter(|v| !v.is_null()) {
                 params["spread"] = spread.clone();
@@ -2449,11 +2464,12 @@ fn image_export_params(app: &DesignApp, d: &Dialog) -> Result<Value, String> {
 
 /// The options of an Export Images dialog as parameters, once the export would take them: the
 /// resolution, quality and pages are in their ranges for this document. The message says what to fix.
-fn checked_image_export_params(app: &DesignApp, d: &Dialog) -> Result<Value, String> {
-    let mut params = image_export_params(app, d)?;
-    params["pageNumbering"] = page_numbering_param(app);
-    crate::menus::image_files(app, &params)?;
-    Ok(params)
+fn checked_image_export_params(app: &DesignApp, d: &Dialog) -> Result<Value, ImageExportRefusal> {
+    let params = image_export_params(app, d)?;
+    match crate::menus::image_files(app, &params) {
+        Ok(_) => Ok(params),
+        Err(message) => Err(ImageExportRefusal { field: image_export::field_of(d, &message), message }),
+    }
 }
 
 /// The paper sizes Print Booklet offers besides the printer spread's own size and Custom: page-size
@@ -2642,6 +2658,10 @@ fn pdf_export_params(d: &Dialog) -> Value {
         "marks": marks_params(d),
     });
     params["flatten"] = print_choice(d, "flatten", json!(false));
+    // Sent only when on: the presets don't name it, and a preset picked here exports what its name does.
+    if d.b("ignoreSpreadOverrides") {
+        params["ignoreSpreadOverrides"] = json!(true);
+    }
     if let Some(output) = pdf_output_param(d) {
         params["output"] = output;
     }
@@ -2709,6 +2729,7 @@ pub(crate) fn print_params(d: &Dialog) -> Value {
     params["marks"] = marks;
     params["standard"] = print_choice(d, "standard", json!("none"));
     params["flatten"] = print_choice(d, "flatten", json!(false));
+    params["ignoreSpreadOverrides"] = json!(d.b("ignoreSpreadOverrides"));
     params["compressImages"] = json!(d.b("compressImages"));
     params
 }
@@ -4130,6 +4151,8 @@ pub(crate) fn dialog_title(app: &DesignApp, d: &Dialog) -> String {
         crate::package_dialog::ID => crate::i18n::tr(&app.ui.language, "Package"),
         crate::ink_manager::ID => crate::i18n::tr(&app.ui.language, "Ink Manager"),
         crate::flattener_options_dialog::ID => crate::i18n::tr(&app.ui.language, crate::flattener_options_dialog::title(d)),
+        crate::flattener_preview_dialog::ID => crate::i18n::tr(&app.ui.language, crate::flattener_preview_dialog::TITLE),
+        crate::spread_flattener_dialog::ID => crate::i18n::tr(&app.ui.language, "Custom Spread Flattener Settings"),
         crate::package_dialog::INSTRUCTIONS => crate::i18n::tr(&app.ui.language, "Printing Instructions"),
         crate::object_style_dialog::ID => crate::i18n::tr(&app.ui.language, crate::object_style_dialog::title(d)),
         id => match id.strip_prefix("cmd:").and_then(designcraft_engine::find_command) {
@@ -4603,10 +4626,23 @@ pub fn delete_pages(app: &mut DesignApp, pages: Vec<usize>) -> Result<Value, Str
     app.run("layout.pages.delete", json!({"pages": pages}))
 }
 
+/// Ends the open dialog for another that takes its place: as its Cancel does, so an open style preview doesn't stay
+/// applied. An export under its progress dialog goes on, and the dialog comes back.
+pub(crate) fn make_way(app: &mut DesignApp) {
+    if app.ui.dialog.as_ref().is_some_and(|d| d.id == export::PROGRESS) {
+        app.ui.dialog = None;
+    } else {
+        cancel(app);
+    }
+}
+
 /// Close the open dialog without applying it (Cancel, Esc, the control channel): a previewing
 /// dialog puts the document back as it was, and Preferences puts back the interface language it
 /// opened with, since choosing one previews it at once.
 pub fn cancel(app: &mut DesignApp) {
+    if app.ui.dialog.as_ref().is_some_and(|d| d.id == export::PROGRESS) {
+        app.cancel_foreground_export();
+    }
     if app.ui.dialog.as_ref().is_some_and(|d| d.id == "findChange") {
         app.session.reset_find_scope();
     }
@@ -5448,9 +5484,12 @@ fn confirm_part3(app: &mut DesignApp, d: Dialog) -> Result<Value, String> {
                 pe.mono_above = d.s("monoAbove");
                 pe.color_conversion = d.s("colorConversion");
                 pe.destination = d.s("destination");
-                // A preset is remembered; settings made for this export alone are not.
-                app.ui.pdf_export.flatten = d.fields.get("flatten").and_then(Value::as_str).unwrap_or_default().to_owned();
-                app.ui.pdf_export.flatten_chosen = true;
+                // A preset is remembered; settings made for this export alone leave the one remembered as it was.
+                if !d.fields.get("flatten").is_some_and(Value::is_object) {
+                    app.ui.pdf_export.flatten = d.fields.get("flatten").and_then(Value::as_str).unwrap_or_default().to_owned();
+                    app.ui.pdf_export.flatten_chosen = true;
+                }
+                app.ui.pdf_export.ignore_spread_overrides = d.b("ignoreSpreadOverrides");
                 app.ui.pdf_export.spreads = d.b("spreads");
                 app.ui.pdf_export.bleed = d.b("bleed");
                 app.ui.pdf_export.marks_crop = d.b("marksCrop");
@@ -6025,8 +6064,8 @@ fn confirm_part6(app: &mut DesignApp, d: Dialog) -> Result<Value, String> {
             app.run("xref.insert", params)
         }
         "footnoteOptions" => confirm_footnote_options(app, d),
-        "alert" | export::PROGRESS => Ok(Value::Null),
-        export::QUIT | export::CLOSE | export::DETAILS => export::confirm(app, &d),
+        "alert" => Ok(Value::Null),
+        export::QUIT | export::CLOSE | export::PROGRESS | export::DETAILS => export::confirm(app, &d),
         export_command::EXPORT | export_command::TEXT => export_command::confirm(app, &d),
         crate::effects_dialog::ID => crate::effects_dialog::confirm(app, &d),
         crate::export_batch_dialog::ID => crate::export_batch_dialog::confirm(app, &d),
@@ -6037,6 +6076,8 @@ fn confirm_part6(app: &mut DesignApp, d: Dialog) -> Result<Value, String> {
         }
         crate::ink_manager::ID => crate::ink_manager::confirm(app, &d),
         crate::flattener_options_dialog::ID => crate::flattener_options_dialog::confirm(app, d),
+        crate::flattener_preview_dialog::ID => crate::flattener_preview_dialog::confirm(app, &d),
+        crate::spread_flattener_dialog::ID => crate::spread_flattener_dialog::confirm(app, d),
         crate::package_dialog::ID | crate::package_dialog::INSTRUCTIONS => {
             let r = if d.id == crate::package_dialog::ID {
                 crate::package_dialog::confirm(app, &d)

@@ -25,8 +25,10 @@ pub(crate) const FORM: Form = Form::new(form);
 /// How many characters wide a number or measure asks to be.
 const NUMBER_CHARS: u16 = 8;
 
-/// The text field that a refusal is about, focused when the form is drawn next.
+/// The draft key of the field a refusal is about, focused when the form is drawn next.
 const INVALID: &str = "invalid";
+/// [`INVALID`] for the list of resolutions, whose draft key the field beside it has.
+const RESOLUTION_LIST: &str = "ppiList";
 
 /// Whether Range was picked.
 const RANGE: &str = "range";
@@ -40,6 +42,11 @@ fn note(ui: &mut Ui, text: String) {
     Text::new(text).shade(Shade::Muted).sizing(Sizing::FillWidth).show(ui);
 }
 
+/// Whether this pass only measures the form.
+fn measuring(ui: &Ui) -> bool {
+    ui.is_sizing_pass() || craft_ui_widgets::runtime::measure::active(ui.ctx())
+}
+
 /// A text field over the draft text of `key`, `off` with the reason it can't be used.
 fn entry(ui: &mut Ui, d: &mut Dialog, key: &str, label: &str, off: Option<String>, chars: u16) {
     let mut field = TextField::new(label.to_owned(), Bind::given(d.s(key)))
@@ -51,9 +58,8 @@ fn entry(ui: &mut Ui, d: &mut Dialog, key: &str, label: &str, off: Option<String
         field = field.description(why.clone()).tooltip(why);
     }
     let out = field.show(ui);
-    if d.s(INVALID) == key {
+    if d.s(INVALID) == key && !measuring(ui) {
         out.response.request_focus();
-        d.fields.remove(INVALID);
     }
     if let Some(next) = out.events.landed().filter(|next| **next != d.s(key)).cloned() {
         d.fields.insert(key.into(), json!(next));
@@ -83,7 +89,11 @@ fn select(ui: &mut Ui, d: &mut Dialog, key: &str, label: &str, options: &[(Strin
     if let Some(why) = off {
         picker = picker.description(why.clone()).tooltip(why);
     }
-    if let Some(next) = picker.show(ui).events.committed().cloned().filter(|next| *next != now) {
+    let out = picker.show(ui);
+    if d.s(INVALID) == RESOLUTION_LIST && key == "ppi" && !measuring(ui) {
+        out.response.request_focus();
+    }
+    if let Some(next) = out.events.committed().cloned().filter(|next| *next != now) {
         d.fields.insert(key.into(), json!(next));
     }
 }
@@ -143,6 +153,9 @@ fn form(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bool> {
             Text::new(tr(status)).tone(Tone::Bad).sizing(Sizing::FillWidth).show(ui);
         }
     });
+    if !measuring(ui) {
+        d.fields.remove(INVALID);
+    }
     if draw_area {
         super::begin_export_area_from_dialog(app, d);
         return Some(false);
@@ -301,7 +314,7 @@ fn options_group(app: &DesignApp, ui: &mut Ui, d: &mut Dialog, tr: &impl Fn(&str
         (_, "cmyk") => Some(tr("A CMYK image has no transparency.")),
         _ => None,
     };
-    check(ui, d, "transparent", tr("Transparent background"), opaque);
+    check(ui, d, transparent_key(d), tr("Transparent background"), opaque);
     check(ui, d, "antiAlias", tr("Anti-Alias"), None);
     let no_bleed = match part(d) {
         "selection" => Some(tr("A selection has no bleed.")),
@@ -329,7 +342,7 @@ fn size_line(app: &DesignApp, ui: &Ui, d: &Dialog) -> Option<String> {
             line
         }
     };
-    if !ui.is_sizing_pass() && !craft_ui_widgets::runtime::measure::active(ui.ctx()) {
+    if !measuring(ui) {
         let last = ui.data(|m| m.get_temp::<Option<String>>(said));
         if last.as_ref() != Some(&line) {
             if let (Some(_), Some(line)) = (last, &line) {
@@ -357,19 +370,33 @@ fn size_text(app: &DesignApp, params: &Value) -> Option<String> {
     Some(text)
 }
 
-/// The draft field a refusal is about.
-fn field_of(d: &Dialog, refusal: &str) -> Option<&'static str> {
+/// The draft field an engine refusal is about: the one whose change can lift it.
+pub(super) fn field_of(d: &Dialog, refusal: &str) -> Option<&'static str> {
     let refusal = refusal.to_lowercase();
-    let named = [
-        ("ppi", "ppi"),
-        ("resolution", "ppi"),
-        ("quality", "quality"),
-        ("suffix", "suffix"),
-        ("width", "width"),
-        ("height", "height"),
-        ("enter the area", "areaX"),
-    ];
-    named.iter().find(|(start, _)| refusal.starts_with(start)).map(|(_, key)| *key).or_else(|| (part(d) == "range").then_some("pages"))
+    // The size that was asked for, in the words the engine names it by.
+    if refusal.contains("too large to render") {
+        return Some(match d.s("ppi").as_str() {
+            _ if refusal.ends_with("pixels tall") => "height",
+            _ if refusal.contains(" pixels") => "width",
+            FROM_IMAGES => RESOLUTION_LIST,
+            _ => "ppi",
+        });
+    }
+    let named = [("ppi ", "ppi"), ("quality ", "quality"), ("suffix ", "suffix"), ("width ", "width"), ("height ", "height")];
+    if let Some((_, key)) = named.iter().find(|(start, _)| refusal.starts_with(start)) {
+        return Some(*key);
+    }
+    if refusal.starts_with("the file name") {
+        return (d.s("suffixChoice") == "custom").then_some("suffix");
+    }
+    // What else the engine refuses is what is exported; only a range is typed.
+    (part(d) == "range").then_some("pages")
+}
+
+/// The draft key of Transparent background. Objects on their own start on none, which says nothing about pages: a
+/// selection has a choice of its own, and it is not remembered.
+pub(super) fn transparent_key(d: &Dialog) -> &'static str {
+    if part(d) == "selection" { "selectionTransparent" } else { "transparent" }
 }
 
 /// OK: settings the export would refuse keep the dialog open to be fixed, before a file is asked for. Otherwise they are
@@ -377,14 +404,14 @@ fn field_of(d: &Dialog, refusal: &str) -> Option<&'static str> {
 pub(super) fn confirm(app: &mut DesignApp, mut d: Dialog) -> Result<Value, String> {
     let params = match checked_image_export_params(app, &d) {
         Ok(params) => params,
-        Err(e) => {
-            if let Some(key) = field_of(&d, &e) {
+        Err(refusal) => {
+            if let Some(key) = refusal.field {
                 d.fields.insert(INVALID.into(), json!(key));
             }
-            d.fields.insert("status".into(), json!(e));
+            d.fields.insert("status".into(), json!(refusal.message));
             d.announce_status = true;
             app.ui.dialog = Some(d);
-            return Err(e);
+            return Err(refusal.message);
         }
     };
     if let Ok(settings) = serde_json::from_value(Value::Object(d.fields.clone())) {
@@ -393,12 +420,6 @@ pub(super) fn confirm(app: &mut DesignApp, mut d: Dialog) -> Result<Value, Strin
     export(app, d, params)
 }
 
-#[cfg(target_arch = "wasm32")]
-fn export(app: &mut DesignApp, _: Dialog, params: Value) -> Result<Value, String> {
-    crate::menus::export_images(app, &params)
-}
-
-#[cfg(not(target_arch = "wasm32"))]
 fn export(app: &mut DesignApp, mut d: Dialog, mut params: Value) -> Result<Value, String> {
     use crate::export_jobs::{EXPORT_PATH, ExportRequest, FilesOf};
     // The files a `path` of several images gives, for the question about replacing them.
@@ -433,7 +454,6 @@ fn export(app: &mut DesignApp, mut d: Dialog, mut params: Value) -> Result<Value
 }
 
 /// Says in the status line how many files were written and what was left out. Warnings are shown already.
-#[cfg(not(target_arch = "wasm32"))]
 fn report(app: &mut DesignApp, ended: crate::export_jobs::ExportDone) {
     let crate::export_jobs::ExportEnd::Written(result) = ended.end else { return };
     // Warnings in the status line stay, unless pages were left out as well.
@@ -493,6 +513,121 @@ mod tests {
         assert!(!kit::disabled(&h, kit::FIELD, "Page Range:", 0), "emptied to be typed anew");
         kit::click(&mut h, RADIO, "All Pages", 0);
         assert_eq!(kit::draft(&h).s("pages"), "all");
+    }
+
+    /// The size line reads the page range as the export does: by the names the page box shows.
+    #[test]
+    fn the_size_line_reads_pages_by_name() {
+        let mut app = kit::app(3, false);
+        app.session.execute("layout.section", &json!({"page": 1, "startNumber": 10})).unwrap();
+        crate::dialogs::open_image_export(&mut app);
+        let mut h = kit::harness_sized(app, egui::vec2(1000.0, 1800.0));
+        assert!(h.query_by_label_contains(" pixels, ").is_some(), "all pages have a size line");
+        kit::click(&mut h, RADIO, "Range", 0);
+        assert_eq!(kit::draft(&h).s("pages"), "10-12");
+        assert!(h.query_by_label_contains(" pixels, ").is_some(), "and so has the range Range fills in");
+    }
+
+    /// Selected objects start on a transparent background where the format has one. That is not the choice for pages,
+    /// here or in the next export.
+    #[test]
+    fn selected_objects_start_transparent_and_pages_do_not() {
+        let mut app = kit::app(1, false);
+        let id = app.session.execute("frame.create", &json!({"rect": [10, 10, 60, 60]})).unwrap()["id"].clone();
+        app.session.execute("selection.set", &json!({"ids": [id]})).unwrap();
+        let transparent = |app: &crate::DesignApp, scope: &str| {
+            let mut d = app.ui.dialog.clone().unwrap();
+            d.fields.insert("scope".into(), json!(scope));
+            super::image_export_params(app, &d).unwrap()["transparent"].clone()
+        };
+        app.services.download = Some(Box::new(|_: &str, _: &[u8]| Ok(())));
+        for _ in 0..2 {
+            crate::dialogs::open_image_export_with(&mut app, json!({"format": "png"}));
+            assert_eq!(app.ui.dialog.as_ref().unwrap().s("scope"), "selection");
+            assert_eq!((transparent(&app, "selection"), transparent(&app, "pages")), (json!(true), json!(false)));
+            app.ui.dialog.as_mut().unwrap().fields.insert("exportPath".into(), json!("a.png"));
+            crate::dialogs::confirm(&mut app).unwrap();
+        }
+    }
+
+    /// Where files are downloads each image is an export of its own, and a failure on the way brings the dialog back
+    /// with the reason.
+    #[test]
+    fn downloaded_images_are_made_one_at_a_time() {
+        use std::{cell::RefCell, rc::Rc};
+        let mut app = kit::app(3, false);
+        let got = Rc::new(RefCell::new(Vec::new()));
+        let (sink, last) = (got.clone(), Rc::new(RefCell::new(3)));
+        let left = last.clone();
+        app.services.download = Some(Box::new(move |name: &str, bytes: &[u8]| {
+            if *left.borrow() == 0 {
+                return Err("blocked".into());
+            }
+            *left.borrow_mut() -= 1;
+            sink.borrow_mut().push((name.to_owned(), designcraft_render::image_size(bytes)));
+            Ok(())
+        }));
+        let export = |app: &mut crate::DesignApp| {
+            crate::dialogs::open_image_export_with(app, json!({"format": "tiff"}));
+            let fields = json!({"exportPath": "p.tif", "ppi": "72", "suffixChoice": "number"});
+            app.ui.dialog.as_mut().unwrap().fields.extend(fields.as_object().unwrap().clone());
+            crate::dialogs::confirm(app)
+        };
+        let result = export(&mut app).unwrap();
+        assert_eq!((result["files"].as_array().unwrap().len(), result["pages"].as_u64()), (3, Some(3)));
+        let names: Vec<_> = got.borrow().iter().map(|(name, _)| name.clone()).collect();
+        assert_eq!(names, ["p-1.tif", "p-2.tif", "p-3.tif"]);
+        assert!(got.borrow().iter().all(|(_, size)| size.is_some()), "each is an image");
+        let runs = app.session.journal.iter().filter(|(command, _)| command == "file.exportTiff").count();
+        assert_eq!(runs, 3, "one export a file");
+
+        *last.borrow_mut() = 1;
+        let e = export(&mut app).unwrap_err();
+        assert!(e.contains("blocked") && e.contains("1 file(s) before it"), "{e}");
+        assert_eq!(app.ui.dialog.as_ref().expect("the dialog is back").s("status"), e);
+    }
+
+    /// A refusal points at the field that lifts it, and at none when no field does.
+    #[test]
+    fn a_refusal_names_the_field_to_correct() {
+        let mut app = kit::app(2, false);
+        let area = json!({"scope": "area", "areaX": "0 pt", "areaY": "0 pt", "areaW": "50 pt", "areaH": "50 pt"});
+        let with = |more: serde_json::Value| {
+            let mut fields = area.clone();
+            fields.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+            fields
+        };
+        for (fields, wrong) in [
+            (json!({"ppi": "lots"}), "ppi"),
+            (json!({"ppi": "50"}), "ppi"),
+            (json!({"quality": "x"}), "quality"),
+            (json!({"quality": "101"}), "quality"),
+            (json!({"width": "0"}), "width"),
+            (json!({"height": "-1"}), "height"),
+            (json!({"suffixChoice": "custom", "suffix": "x".repeat(81)}), "suffix"),
+            (json!({"pages": "9-12"}), "pages"),
+            (with(json!({"areaX": "x"})), "areaX"),
+            (with(json!({"areaY": ""})), "areaY"),
+            (with(json!({"areaW": "0"})), "areaW"),
+            (with(json!({"areaH": "-5 pt"})), "areaH"),
+            // Too large: what the size was asked for by, not what is exported.
+            (json!({"ppi": "1200", "pages": "1"}), "ppi"),
+            (json!({"width": "60000", "pages": "1"}), "width"),
+            (json!({"height": "60000", "pages": "1"}), "height"),
+            (json!({"scope": "selection"}), ""),
+        ] {
+            crate::dialogs::open_image_export(&mut app);
+            if fields["ppi"] == "1200" {
+                // A page large enough to pass the limit at the highest resolution.
+                app.session.execute("layout.documentSetup", &json!({"width": 14400, "height": 14400})).unwrap();
+            }
+            app.ui.dialog.as_mut().unwrap().fields.extend(fields.as_object().unwrap().clone());
+            let e = crate::dialogs::confirm(&mut app).unwrap_err();
+            assert_eq!(app.ui.dialog.as_ref().unwrap().s(super::INVALID), wrong, "{fields}: {e}");
+        }
+        let mut large = app.ui.dialog.clone().unwrap();
+        large.fields.insert("ppi".into(), json!("images"));
+        assert_eq!(super::field_of(&large, "page 1 is too large to render at 1200 ppi"), Some(super::RESOLUTION_LIST));
     }
 
     /// The options come back in the next export, what was exported and its pixel size don't, and the document stays as

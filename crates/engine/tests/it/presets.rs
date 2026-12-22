@@ -513,3 +513,43 @@ fn hostile_preset_files_change_nothing() {
         assert_eq!(every_preset(&mut s), before, "{name}");
     }
 }
+
+/// A preset file given by hand a name no user preset may take is not listed or applied, for any
+/// kind: the name keeps meaning the built-in. Renaming such a preset brings it back.
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn a_file_named_as_a_built_in_is_no_preset() {
+    let dir = tempfile::tempdir().unwrap();
+    let start = || {
+        let mut s = Session::new();
+        s.set_preset_place(Place::Folder(Some(dir.path().to_owned())));
+        s
+    };
+    let users = |s: &mut Session, kind: &str| -> Vec<String> {
+        let list = run(s, "preset.list", json!({"kind": kind}));
+        list.as_array().unwrap().iter().filter(|l| l["source"] == "user").map(|l| l["name"].as_str().unwrap().to_owned()).collect()
+    };
+    let cases = [
+        ("flattener", json!({"gradientPpi": 99}), vec!["high", "HIGH RESOLUTION", "[Low Resolution]", "[Mine]"]),
+        ("document", json!({"width": 200, "height": 300}), vec!["[Mine]"]),
+    ];
+    for (kind, settings, names) in cases {
+        run(&mut start(), "preset.save", json!({"kind": kind, "name": "Mine", "settings": settings}));
+        let folder = dir.path().join("presets").join(kind);
+        for name in &names {
+            std::fs::copy(folder.join("Mine.json"), folder.join(format!("{name}.json"))).unwrap();
+        }
+        assert_eq!(users(&mut start(), kind), ["Mine"], "{kind}");
+        run(&mut start(), "preset.rename", json!({"kind": kind, "name": names[0], "newName": "Found"}));
+        assert_eq!(users(&mut start(), kind), ["Found", "Mine"], "{kind}");
+    }
+
+    // The default is the built-in of that name, whatever happens to the file.
+    let folder = dir.path().join("presets").join("flattener");
+    run(&mut start(), "preset.setDefault", json!({"kind": "flattener", "name": "[Low Resolution]"}));
+    run(&mut start(), "preset.rename", json!({"kind": "flattener", "name": "[Low Resolution]", "newName": "Low copy"}));
+    assert_eq!(designcraft_engine::flattener::default_choice(&start()), "low");
+    std::fs::copy(folder.join("Mine.json"), folder.join("[Low Resolution].json")).unwrap();
+    run(&mut start(), "preset.delete", json!({"kind": "flattener", "names": ["[Low Resolution]"]}));
+    assert_eq!(designcraft_engine::flattener::default_choice(&start()), "low");
+}

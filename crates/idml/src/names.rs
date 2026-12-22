@@ -743,6 +743,19 @@ pub fn numbering_format_out(n: NumberStyle) -> &'static str {
         NumberStyle::Kanji => "一, 二, 三, 四...",
     }
 }
+/// A document's `ChapterNumberFormat`: as a list's, but for the one with three digits.
+pub fn chapter_format_out(n: NumberStyle) -> &'static str {
+    match n {
+        NumberStyle::ArabicThreeDigits => "001,002,003...",
+        n => numbering_format_out(n),
+    }
+}
+/// `ChapterNumberSource`: where a document's chapter number comes from.
+pub const CHAPTER_SOURCE: [(designcraft_doc::ChapterSource, &str); 3] = [
+    (designcraft_doc::ChapterSource::Automatic, "ContinueFromPreviousDocument"),
+    (designcraft_doc::ChapterSource::UserDefined, "UserDefined"),
+    (designcraft_doc::ChapterSource::SameAsPrevious, "SameAsPreviousDocument"),
+];
 /// Label text in IDML metacharacters (a tab is `^t`).
 pub fn list_text_out(s: &str) -> String {
     s.replace('\t', "^t")

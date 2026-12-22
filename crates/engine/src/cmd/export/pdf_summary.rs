@@ -200,6 +200,11 @@ pub(super) fn summary(s: &mut Session, p: &Value) -> Result<Value> {
                 default = format!("PDF {}", standard.default_version().id());
                 value = Some(format!("PDF {}", version.id()));
             }
+            // These have no transparency: without a preset they are flattened with this one.
+            "flatten" if standard.flattens() || version == Compatibility::Pdf13 => {
+                default = "High Resolution".to_owned();
+                value = value.filter(|v| v != "None");
+            }
             // Without a threshold of its own a class is downsampled above 1.5 times its resolution.
             _ if key.ends_with(".abovePpi") => {
                 let class = key.trim_end_matches(".abovePpi");
