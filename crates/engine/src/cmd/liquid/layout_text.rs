@@ -121,7 +121,11 @@ impl<'a> Group<'a> {
     }
 
     fn point_all_at_copies<'n>(&self, kind: StyleKind, names: impl IntoIterator<Item = &'n mut String>) -> bool {
-        names.into_iter().fold(false, |any, name| self.point_at_copy(kind, name) || any)
+        let mut found = false;
+        for name in names {
+            found |= self.point_at_copy(kind, name);
+        }
+        found
     }
 }
 
