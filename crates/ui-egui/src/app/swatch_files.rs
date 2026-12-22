@@ -95,7 +95,7 @@ fn skipped(result: &Value, test: impl Fn(&str) -> bool) -> usize {
 pub(crate) fn loaded_message(lang: &str, result: &Value) -> String {
     let count = |key: &str| result[key].as_u64().and_then(|n| usize::try_from(n).ok()).unwrap_or(0);
     let (loaded, reused, groups) = (count("added") + count("replaced"), count("reused"), list(result, "groups").len());
-    let head = match (loaded, groups, reused) {
+    let mut text = match (loaded, groups, reused) {
         (0, 0, 0) => tr(lang, "There are no swatches to load in {file}").to_owned(),
         (0, 0, _) => counted(
             lang,
@@ -106,7 +106,6 @@ pub(crate) fn loaded_message(lang: &str, result: &Value) -> String {
         (0, _, _) => counted(lang, "Loaded 1 color group from {file}", "Loaded {n} color groups from {file}", groups),
         _ => counted(lang, "Loaded 1 swatch from {file}", "Loaded {n} swatches from {file}", loaded),
     };
-    let mut text = head;
     if loaded + groups > 0 {
         // An unnamed colour that came along can have a new name too, and isn't among the swatches loaded.
         let names: HashSet<&str> = list(result, "names").iter().filter_map(Value::as_str).collect();
@@ -316,4 +315,178 @@ fn saved_message(lang: &str, result: &Value) -> String {
         }
     }
     text
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::Cell;
+    use std::rc::Rc;
+
+    use super::*;
+    use crate::app::file_dialogs::testing::answer_with;
+    use crate::dialogs::Dialog;
+    use crate::panels::swatches::{RowKey, shown};
+    use crate::{ImportRequest, Inbox, Services};
+
+    fn app() -> DesignApp {
+        let services = Services { inbox: Some(Inbox::default()), ..Default::default() };
+        let mut app = DesignApp::new(designcraft_engine::Session::new(), services);
+        app.run("file.new", json!({})).unwrap();
+        app
+    }
+
+    /// "Red" at the top level; "Navy", "Mint" and a tint of "Mint" in the group "Kit"; "Teal" in "Rest".
+    fn palette() -> DesignApp {
+        let mut app = app();
+        for (name, color) in [("Red", "#c03030"), ("Navy", "#203060"), ("Mint", "#40c090"), ("Teal", "#108080")] {
+            app.run("swatch.create", json!({"name": name, "color": color})).unwrap();
+        }
+        app.run("swatch.create", json!({"name": "Pale", "base": "Mint", "tint": 0.5})).unwrap();
+        app.run("swatch.newColorGroup", json!({"name": "Kit", "swatches": ["Navy", "Mint", "Pale"]})).unwrap();
+        app.run("swatch.newColorGroup", json!({"name": "Rest", "swatches": ["Teal"]})).unwrap();
+        app
+    }
+
+    fn in_group(group: Option<&str>, name: &str) -> RowKey {
+        RowKey::Swatch { group: group.map(str::to_owned), name: name.to_owned() }
+    }
+
+    fn pick(app: &mut DesignApp, rows: Vec<RowKey>) {
+        let (_, doc) = shown(app);
+        app.ui.lists.swatches.of(doc).set(rows);
+    }
+
+    fn undo_steps(app: &DesignApp) -> usize {
+        app.session.active().unwrap().history.undo.len()
+    }
+
+    fn said(app: &mut DesignApp) -> String {
+        app.ui.status_announce.take().unwrap_or_default()
+    }
+
+    /// Load Swatches selects what it added under the names it has here, the last in front, and says what happened. A second
+    /// load of the file and a damaged file change nothing, the selection included.
+    #[test]
+    fn loading_selects_what_came_and_a_load_that_adds_nothing_changes_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("kit.ase").to_string_lossy().to_string();
+        palette().run("swatch.save", json!({"path": file})).unwrap();
+        let mut app = app();
+        app.run("swatch.create", json!({"name": "Red", "color": "#c03030"})).unwrap();
+        app.run("swatch.create", json!({"name": "Mint", "color": "#ffffff"})).unwrap();
+        app.answer_dialogs(answer_with(Some(file.clone())));
+        app.run("app.loadSwatches", json!({})).unwrap();
+        app.settle_dialogs();
+        let (_, doc) = shown(&app);
+        let picked = app.ui.lists.swatches.keys_of(Some(doc)).to_vec();
+        assert_eq!(picked, [in_group(Some("Kit"), "Navy"), in_group(Some("Kit"), "Mint 2"), in_group(Some("Rest"), "Teal")]);
+        let first = said(&mut app);
+        assert!(first.contains("kit.ase"), "{first}");
+
+        let steps = undo_steps(&app);
+        app.run("app.loadSwatches", json!({"path": file})).unwrap();
+        let second = said(&mut app);
+        assert!(second.contains("kit.ase") && second != first, "{second}");
+        let bytes = std::fs::read(&file).unwrap();
+        std::fs::write(&file, &bytes[..bytes.len() - 20]).unwrap();
+        let refused = app.run("app.loadSwatches", json!({"path": file})).unwrap_err();
+        assert_eq!((said(&mut app), &app.ui.status), (refused.clone(), &refused));
+        assert_eq!(undo_steps(&app), steps);
+        assert_eq!(app.ui.lists.swatches.keys_of(Some(doc)), picked);
+    }
+
+    /// Save Swatches writes the rows selected: a group whole, a swatch in its group, and all of them with nothing selected.
+    /// A selection of which a file can hold nothing is refused before a name is asked for.
+    #[test]
+    fn saving_writes_the_selected_rows_and_refuses_ahead_of_the_dialog() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("out.ase").to_string_lossy().to_string();
+        let mut app = palette();
+        let asked = Rc::new(Cell::new(0));
+        let (seen, mut answer) = (asked.clone(), answer_with(Some(file.clone())));
+        app.answer_dialogs(move |request| {
+            seen.set(seen.get() + 1);
+            answer(request)
+        });
+        let kit = || RowKey::Group("Kit".into());
+        let all = &[("Red", None), ("Navy", Some("Kit")), ("Mint", Some("Kit")), ("Teal", Some("Rest"))][..];
+        for (rows, wanted) in [
+            (vec![kit()], &all[1..3]),
+            (vec![in_group(Some("Kit"), "Mint"), kit()], &all[1..3]),
+            (vec![in_group(None, "Red"), in_group(Some("Kit"), "Mint"), in_group(Some("Kit"), "Pale")], &[all[0], all[2]][..]),
+        ] {
+            pick(&mut app, rows);
+            app.run("app.saveSwatches", json!({})).unwrap();
+            app.settle_dialogs();
+            let read = app.run("swatch.read", json!({"path": file})).unwrap();
+            let read: Vec<_> = read["swatches"].as_array().unwrap().iter().map(|w| (w["name"].as_str().unwrap(), w["group"].as_str())).collect();
+            assert_eq!(read, wanted);
+        }
+        pick(&mut app, Vec::new());
+        app.run("app.saveSwatches", json!({})).unwrap();
+        app.settle_dialogs();
+        let read = app.run("swatch.read", json!({"path": file})).unwrap();
+        let names: Vec<&str> = read["swatches"].as_array().unwrap().iter().filter_map(|w| w["name"].as_str()).collect();
+        assert!(all.iter().all(|(name, _)| names.contains(name)) && !names.contains(&"Pale"), "{names:?}");
+
+        std::fs::remove_file(&file).unwrap();
+        let before = asked.get();
+        pick(&mut app, vec![in_group(Some("Kit"), "Pale")]);
+        let refused = app.run("app.saveSwatches", json!({})).unwrap_err();
+        app.settle_dialogs();
+        assert_eq!((said(&mut app), asked.get()), (refused, before));
+        assert!(!std::path::Path::new(&file).exists());
+    }
+
+    /// Only a new name of a swatch that was loaded counts as renamed, not that of an unnamed colour that came along, and a
+    /// file's name is taken as it is.
+    #[test]
+    fn the_message_counts_renamed_swatches_and_keeps_the_files_name() {
+        let result = |renamed: Value| json!({"added": 2, "names": ["Red 2", "Blue"], "renamed": renamed, "file": "{n} שלום.ase"});
+        let plain = loaded_message("", &result(json!({})));
+        assert_eq!(loaded_message("", &result(json!({"C=1": "C=1 2"}))), plain);
+        assert_ne!(loaded_message("", &result(json!({"Red": "Red 2"}))), plain);
+        assert!(plain.contains("\u{2068}{n} שלום.ase\u{2069}"), "{plain}");
+    }
+
+    fn deliver(app: &mut DesignApp, request: ImportRequest, bytes: &[u8]) {
+        let file = ImportedFile { request, name: "kit.ase".into(), bytes: bytes.to_vec() };
+        app.services.inbox.clone().unwrap().lock().unwrap().push(file);
+        app.drain_inbox();
+    }
+
+    /// A file the browser delivers for Import Swatches opens the dialog over New Color Swatch, also with no document open.
+    /// It never takes another dialog's place, and one whose document has closed meanwhile is let go.
+    #[test]
+    fn a_delivered_file_is_imported_for_what_asked() {
+        let file = palette().run("swatch.save", json!({})).unwrap();
+        let bytes = designcraft_engine::cmd::base64_decode(file["base64"].as_str().unwrap());
+        let open = |app: &DesignApp| app.ui.dialog.as_ref().map(|d| d.id.clone());
+        let importing = Some(import_swatches::ID.to_owned());
+
+        let mut app = app();
+        app.run("file.close", json!({})).unwrap();
+        app.run("app.newColorSwatchDialog", json!({})).unwrap();
+        let request = app.import_request(IMPORT);
+        deliver(&mut app, request, &bytes);
+        assert_eq!(open(&app), importing, "for the default swatches");
+
+        let mut app = self::app();
+        let request = app.import_request(IMPORT);
+        app.ui.dialog = Some(Dialog::new("alert", json!({})));
+        deliver(&mut app, request.clone(), &bytes);
+        assert_eq!(open(&app).as_deref(), Some("alert"));
+        assert!(!said(&mut app).is_empty());
+
+        app.ui.dialog = None;
+        app.run("file.new", json!({})).unwrap();
+        deliver(&mut app, request.clone(), &bytes);
+        assert_eq!((open(&app), app.session.active_index()), (importing, Some(0)), "in the document that asked");
+
+        app.ui.dialog = None;
+        app.run("file.close", json!({"index": 0})).unwrap();
+        deliver(&mut app, request, &bytes);
+        assert_eq!(open(&app), None);
+        assert!(!said(&mut app).is_empty());
+    }
 }

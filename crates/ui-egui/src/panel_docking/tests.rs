@@ -1628,6 +1628,45 @@ fn a_document_dropped_on_a_floating_panel_window_opens() {
     assert_eq!(app.session.documents().len(), 1, "the dropped document opens");
 }
 
+/// A document dropped on the Swatches panel, docked or in an OS window of its own, opens Import Swatches; dropped beside the
+/// panel it opens as a document.
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+#[allow(clippy::field_reassign_with_default, reason = "OsFile is non-exhaustive: it has no struct expression outside its crate")]
+fn a_document_dropped_on_the_swatches_panel_is_imported_from() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("dropped.designcraft");
+    let mut saved = app();
+    saved.run("file.new", json!({})).unwrap();
+    saved.run("file.save", json!({"path": path})).unwrap();
+
+    let mut app = app();
+    app.run("file.new", json!({})).unwrap();
+    app.run("window.panel.move", json!({"panel": "swatches", "anchor": "layers", "zone": "top"})).unwrap();
+    let mut h = harness(app, vec2(1400.0, 900.0));
+    let ctx = h.ctx.clone();
+    h.state_mut().egui_ctx = Some(ctx);
+    let on_panel = tab_rect(&h, "swatches").left_bottom() + vec2(20.0, 80.0);
+    let state = |h: &Harness<'static, DesignApp>| (h.state().ui.dialog.as_ref().map(|d| d.id.clone()), h.state().session.documents().len());
+    let importing = Some(crate::dialogs::import_swatches::ID.to_owned());
+    let text = path.to_string_lossy().to_string();
+
+    h.state_mut().open_dropped_batch(vec![(text.clone(), Some(on_panel))]);
+    assert_eq!(state(&h), (importing.clone(), 1));
+
+    h.state_mut().ui.dialog = None;
+    let mut file = craft_ui::runtime::drag::OsFile::default();
+    file.name = "dropped.designcraft".to_owned();
+    file.path = Some(path.clone());
+    open_window_drops(h.state_mut(), "swatches", &[file]);
+    assert_eq!(state(&h), (importing.clone(), 1), "in its own window");
+
+    h.state_mut().ui.dialog = None;
+    h.state_mut().open_dropped_batch(vec![(text, Some(pos2(300.0, 400.0)))]);
+    assert_eq!(state(&h).1, 2, "on the canvas");
+    assert_ne!(state(&h).0, importing);
+}
+
 /// Type › Tabs is a float-only panel: it opens as a floating window of the layout of its own, takes no other panel's
 /// tab, places itself over the text column it edits, and Dock Panel closes it. It replaces the native egui window
 /// `dock::float_only_windows` drew; `panels_float_and_dock` (menus) checks the commands' answers.

@@ -309,12 +309,7 @@ const DIALOG_ENTRIES: &[PanelMenuEntry] = &[
     PanelMenuEntry { id: "color-theme", label: "Color Theme…", command: |_| Act::Open("swatch.addColorTheme"), enabled: always },
     PanelMenuEntry { id: "ink-manager", label: "Ink Manager…", command: |_| Act::Run("app.inkManager", json!({})), enabled: always },
     PanelMenuEntry { id: "load", label: "Load Swatches…", command: |_| Act::Run("app.loadSwatches", json!({})), enabled: always },
-    PanelMenuEntry {
-        id: "import",
-        label: "Import Swatches…",
-        command: |_| Act::Run("app.importSwatchesDialog", json!({})),
-        enabled: always,
-    },
+    PanelMenuEntry { id: "import", label: "Import Swatches…", command: |_| Act::Run("app.importSwatchesDialog", json!({})), enabled: always },
     PanelMenuEntry {
         id: "save",
         label: "Save Swatches for Exchange…",
