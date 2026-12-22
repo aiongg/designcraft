@@ -456,10 +456,10 @@ impl Stop {
 
     fn outline(self, cx: &ToolContext) -> Option<designcraft_geom::BezPath> {
         match self {
-            Stop::Column { spread, rect, .. } => Some(cx.layout.xf(spread) * designcraft_geom::shapes::rectangle(rect)),
+            Stop::Column { spread, rect, .. } => Some(cx.layout.xf(spread) * designcraft_geom::shapes::rectangle(rect).to_bezpath()),
             Stop::Frame { id, .. } => {
                 let it = cx.doc.item(id)?;
-                Some(cx.item_canvas_xf(id)? * it.xf * it.path.clone())
+                Some(cx.item_canvas_xf(id)? * it.xf * it.path.to_bezpath())
             }
         }
     }

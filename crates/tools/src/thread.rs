@@ -216,7 +216,7 @@ pub fn parent_text_frame_at(doc: &Document, sr: SpreadRef, p: Point) -> Option<(
 
 /// The parent page's text frames that show on page `page` of spread `sr` and are meant to be
 /// filled there ([`parent_text_frame_at`]), frontmost first.
-pub fn parent_text_frames(doc: &Document, sr: SpreadRef, page: usize) -> Vec<designcraft_doc::ShownParentItem<'_>> {
+pub fn parent_text_frames(doc: &Document, sr: SpreadRef, page: usize) -> Vec<designcraft_doc::build::ShownParentItem<'_>> {
     let mut shown = doc.shown_parent_items(sr, page);
     shown.sort_by_key(|s| doc.layer_rank(s.item.layer));
     shown.reverse();

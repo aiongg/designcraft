@@ -75,7 +75,7 @@ pub(super) fn parent_frames_on_page(d: &Document, page: usize, before: ItemId) -
         return Some(threaded);
     }
     let r = from.bounds();
-    let alike = |s: &&designcraft_doc::ShownParentItem| {
+    let alike = |s: &&designcraft_doc::build::ShownParentItem| {
         let b = s.item.bounds();
         [b.y0 - r.y0, b.width() - r.width(), b.height() - r.height()].iter().all(|v| v.abs() < 0.5)
     };
