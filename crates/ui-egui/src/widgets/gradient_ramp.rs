@@ -1,7 +1,8 @@
-//! The gradient ramp: the suite's gradient editor over a [`Tracked`] gradient. It holds no document state: a host shows
+//! The gradient ramp: the suite's gradient editor over a [`Tracked`] gradient. It changes no document: a host shows
 //! [`GradientRamp`] and gives what [`RampOutput`] reports to [`Tracked::end_pass`].
 
 use std::cell::RefCell;
+use std::sync::Arc;
 
 use craft_behavior::{EditEvent, Mixed, NumberCodec};
 use craft_color_ui::ui::gradient::{GradientEditor, GradientStops, StopDrop, StopRef, StopRow};
@@ -12,10 +13,11 @@ use craft_ui_widgets::runtime::env::{Env, UnitKind};
 use craft_ui_widgets::runtime::{focus, measure};
 use craft_ui_widgets::text::NumberField;
 use designcraft_color::Gradient;
+use designcraft_doc::{Document, Intent};
 use egui::Ui;
 
 use super::color_drag::ColorDrag;
-use super::gradient_edit::{LEAST_STOPS, Mark, Tracked, blended, fresh, stop_rules};
+use super::gradient_edit::{LEAST_STOPS, Mark, Tracked, fresh, stop_rules};
 use crate::color_entry::srgba;
 use crate::gradient_stop::RampSel;
 
@@ -40,20 +42,25 @@ fn tagged(at: RampSel, stops: &GradientStops) -> Option<Mark> {
     Some(if matches!(at, RampSel::Mid(_)) { Mark::Mid(id) } else { Mark::Stop(id) })
 }
 
-/// Colours the ramp as the canvas draws `original` with the stops the editor shows; `inks` blends Lab stops as inks.
-fn canvas_sampler(original: Tracked, inks: bool) -> impl Fn(&GradientStops, f32) -> Srgba {
+/// Colours the ramp as the canvas of `doc` draws `original` with the stops the editor shows.
+fn canvas_sampler(original: Tracked, doc: Arc<Document>) -> impl Fn(&GradientStops, f32) -> Srgba {
     // The editor asks for every column of the ramp with the same stops.
     let last: RefCell<Option<(GradientStops, Gradient)>> = RefCell::new(None);
     move |stops, at| {
         let mut last = last.borrow_mut();
         let kept = last.take().filter(|(of, _)| of == stops);
         let (_, shown) = last.insert(kept.unwrap_or_else(|| {
-            let shown = original.after_editor(stops, inks);
-            (stops.clone(), blended(shown.gradient(), inks).into_owned())
+            let shown = original.after_editor(stops, prints(&doc));
+            (stops.clone(), doc.blended_gradient(shown.gradient()).into_owned())
         }));
         let (color, opacity) = shown.sample(at);
         srgba(&color).with_alpha(opacity)
     }
+}
+
+/// Whether `doc` is a print document, where a new stop beside a Lab one takes inks.
+pub(crate) fn prints(doc: &Document) -> bool {
+    doc.settings.intent == Intent::Print
 }
 
 /// A press on the ramp and the drag it became. The editor knows its markers by their place, and a value typed before the
@@ -79,8 +86,8 @@ pub(crate) struct GradientRamp<'a> {
     pub(crate) label: String,
     pub(crate) tracked: &'a Tracked,
     pub(crate) selected: RampSel,
-    /// The gradient is of a print document, where Lab stops blend as inks.
-    pub(crate) inks: bool,
+    /// The document the gradient is of, whose canvas the ramp matches.
+    pub(crate) doc: &'a Arc<Document>,
     pub(crate) enabled: bool,
     /// Tells this ramp from another's, and one document's from another's.
     pub(crate) id: egui::Id,
@@ -112,14 +119,14 @@ pub(crate) struct RampOutput {
 
 impl GradientRamp<'_> {
     pub(crate) fn show(self, ui: &mut Ui) -> RampOutput {
-        let Self { label, tracked, selected, inks, enabled, id } = self;
+        let Self { label, tracked, selected, doc, enabled, id } = self;
         let selected = selected.on(tracked.len());
         let key = id.with("gradient-ramp-gesture");
         let mut gesture: Gesture = ui.data(|d| d.get_temp(key)).unwrap_or_default();
         if gesture.drag.as_ref().is_some_and(|began| began.epoch() != tracked.epoch()) {
             gesture = Gesture::ended();
         }
-        let (given, sampler) = (tracked.to_editor(), canvas_sampler(tracked.clone(), inks));
+        let (given, sampler) = (tracked.to_editor(), canvas_sampler(tracked.clone(), doc.clone()));
         let erase = ui.input(|i| i.modifiers.is_none() && (i.key_pressed(egui::Key::Delete) || i.key_pressed(egui::Key::Backspace)));
         let body = Stack::new().id_salt((id, gesture.round)).fill_width().show(ui, |ui, _| {
             let mut marker = Some(marker_ref(selected));
@@ -141,7 +148,7 @@ impl GradientRamp<'_> {
             _ => Some(tracked.clone()),
         };
         let edited = events.committed().zip(began_on).map(|(stops, from)| {
-            let to = from.after_editor(stops, inks);
+            let to = from.after_editor(stops, prints(doc));
             (from, to)
         });
         let proposed = out.edit.shown.as_ref().and_then(Mixed::same);
@@ -205,4 +212,46 @@ pub(crate) fn share_field(ui: &mut Ui, label: String, salt: egui::Id, share: Opt
         .copied()
         .flatten();
     percent.filter(|v| v.is_finite()).map(|v| (v.clamp(0.0, 100.0) / 100.0) as f32)
+}
+
+#[cfg(test)]
+mod tests {
+    use designcraft_color::swatch::{ColorType, Swatch, SwatchValue};
+    use designcraft_color::{Color, GradientKind, GradientStop};
+    use designcraft_doc::NewDocument;
+
+    use super::*;
+
+    /// The ramp of a print document shows a stop on a Lab spot, or on a tint of it, as a solid in that swatch looks, and one
+    /// on a process swatch with the same values as ink; what it shows is what the canvas paints. A stop added beside
+    /// either is ink.
+    #[test]
+    fn the_ramp_shows_lab_spot_stops_as_their_solids() {
+        let _settings = designcraft_engine::colormgmt::lock_settings();
+        let vivid = Color::lab(60.0, 90.0, 70.0);
+        let mut doc = Document::new(&NewDocument::default());
+        let spot = SwatchValue::Color { color: vivid, color_type: ColorType::Spot };
+        doc.swatches.push(Swatch { value: spot, ..Swatch::color("Vivid", vivid) });
+        doc.swatches.push(Swatch { value: SwatchValue::Tint { base: "Vivid".into(), tint: 0.5 }, ..Swatch::color("Vivid 50%", vivid) });
+        doc.swatches.push(Swatch::color("Process", vivid));
+        let doc = Arc::new(doc);
+        for (swatch, solid) in [("Vivid", true), ("Vivid 50%", true), ("Process", false)] {
+            let color = doc.resolve_color(swatch, 1.0).unwrap();
+            let stops = vec![
+                GradientStop { swatch: Some(swatch.into()), ..GradientStop::new(0.0, color) },
+                GradientStop::new(1.0, Color::cmyk(0.0, 0.0, 1.0, 0.0)),
+            ];
+            let tracked = Tracked::new(Gradient { kind: GradientKind::Linear, stops });
+            let ramp = canvas_sampler(tracked.clone(), doc.clone());
+            let given = tracked.to_editor();
+            assert_eq!(ramp(&given, 0.0) == srgba(&color), solid, "{swatch}");
+            let canvas = doc.blended_gradient(tracked.gradient()).into_owned();
+            for at in [0.0, 0.3, 0.7, 1.0] {
+                assert_eq!(ramp(&given, at), srgba(&canvas.sample(at).0), "{swatch} at {at}");
+            }
+            let (added, i) = tracked.add(0.5, prints(&doc)).unwrap();
+            let new = &added.gradient().stops[i];
+            assert!(matches!(new.color, Color::Cmyk { .. }) && new.swatch.is_none(), "{swatch}: {new:?}");
+        }
+    }
 }

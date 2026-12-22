@@ -346,8 +346,9 @@ fn overprint_preview_mixes_inks() {
     assert!(on[2] < 60 && on[0] > 180, "magenta over yellow → red: {on:?}");
 }
 
-/// Overprint Preview shows a Lab spot as its CMYK equivalent, in a gradient too, until Use Standard Lab Values For Spots
-/// is on; the normal view shows its Lab values either way.
+/// Overprint Preview shows a Lab spot as its CMYK equivalent until Use Standard Lab Values For Spots is on; the normal view
+/// shows its Lab values either way. In every view a gradient stop on the spot, or on a tint of it, looks like a solid in the
+/// same swatch, whatever the stop beside it; a stop on a process swatch with the same values is ink.
 #[test]
 fn overprint_preview_shows_lab_spots_as_the_ink_manager_says() {
     use designcraft_color::swatch::{ColorType, Swatch, SwatchValue};
@@ -356,15 +357,34 @@ fn overprint_preview_shows_lab_spots_as_the_ink_manager_says() {
     let vivid = Color::lab(60.0, 90.0, 70.0);
     let mut d = Document::new(&NewDocument::default());
     d.swatches.push(Swatch { value: SwatchValue::Color { color: vivid, color_type: ColorType::Spot }, ..Swatch::color("Vivid", vivid) });
-    let stops = [0.0, 1.0].map(|offset| GradientStop { swatch: Some("Vivid".into()), ..GradientStop::new(offset, vivid) });
-    d.swatches.push(Swatch {
-        value: SwatchValue::Gradient { gradient: Gradient { kind: GradientKind::Linear, stops: stops.into() } },
-        ..Swatch::color("Fade", Color::BLACK)
-    });
+    d.swatches.push(Swatch { value: SwatchValue::Tint { base: "Vivid".into(), tint: 0.5 }, ..Swatch::color("Vivid 50%", vivid) });
+    d.swatches.push(Swatch::color("Process", vivid));
+    // Each gradient is one swatch's colour up to 40 % and the other's from 60 %.
+    let yellow = "C=0 M=0 Y=100 K=0";
+    let gradients = [
+        ("Fade", "Vivid", "Vivid"),
+        ("Tints", "Vivid 50%", "Vivid 50%"),
+        ("Beside ink", "Vivid", yellow),
+        ("Beside Lab", "Vivid", "Process"),
+        ("Tint beside Lab", "Vivid 50%", "Process"),
+    ];
+    for (name, from, to) in gradients {
+        let stop = |(offset, swatch): (f32, &str)| GradientStop {
+            swatch: Some(swatch.into()),
+            ..GradientStop::new(offset, d.resolve_color(swatch, 1.0).unwrap())
+        };
+        let stops = [(0.0, from), (0.4, from), (0.6, to), (1.0, to)].map(stop).into();
+        d.swatches.push(Swatch {
+            value: SwatchValue::Gradient { gradient: Gradient { kind: GradientKind::Linear, stops } },
+            ..Swatch::color(name, Color::BLACK)
+        });
+    }
     let lid = d.default_layer();
-    for (swatch, x) in [("Vivid", 100.0), ("Fade", 300.0)] {
+    let fills: Vec<&str> = ["Vivid", "Vivid 50%", yellow].into_iter().chain(gradients.map(|(name, ..)| name)).collect();
+    for (i, swatch) in fills.iter().copied().enumerate() {
         let id = designcraft_doc::ItemId(d.alloc());
-        let path = designcraft_geom::shapes::rectangle(Rect::new(x, 100.0, x + 100.0, 200.0));
+        let y = 50.0 + 80.0 * i as f64;
+        let path = designcraft_geom::shapes::rectangle(Rect::new(100.0, y, 300.0, y + 60.0));
         let mut it = Item::new(id, lid, designcraft_doc::Shape::Rectangle, path);
         it.fill = Fill::swatch(swatch);
         d.insert_item(SpreadRef::Doc(0), it, None).unwrap();
@@ -374,11 +394,24 @@ fn overprint_preview_shows_lab_spots_as_the_ink_manager_says() {
     r.threads = 0;
     let mut px = |d: &Document, on: bool| {
         let img = r.render_page(d, &cache, 0, 1.0, false, &RenderOptions { overprint_preview: on, ..Default::default() }).unwrap();
-        [img.pixel(150, 150), img.pixel(350, 150)]
+        // The two ends of each object.
+        let ends: Vec<_> = (0..fills.len() as u32).map(|i| [140, 260].map(|x| img.pixel(x, 80 + 80 * i))).collect();
+        ends
     };
     let normal = px(&d, false);
     let equivalent = px(&d, true);
-    assert!(normal[0] != equivalent[0] && normal[1] != equivalent[1], "{normal:?} {equivalent:?}");
+    assert!((0..2).all(|solid| normal[solid] != equivalent[solid]), "{normal:?} {equivalent:?}");
+    // A gradient may round a channel another way than a solid.
+    let alike = |a: [u8; 4], b: [u8; 4]| a.iter().zip(b).all(|(a, b)| a.abs_diff(b) <= 2);
+    for (view, ends) in [("normal", &normal), ("equivalent", &equivalent)] {
+        let [vivid, tint, yellow] = [ends[0][0], ends[1][0], ends[2][0]];
+        // The object, its end and the solid it looks like there.
+        let pairs = [(3, 0, vivid), (3, 1, vivid), (4, 0, tint), (4, 1, tint), (5, 0, vivid), (5, 1, yellow), (6, 0, vivid), (7, 0, tint)];
+        for (object, end, solid) in pairs {
+            assert!(alike(ends[object][end], solid), "{view}: end {end} of {}: {:?}, the solid {solid:?}", fills[object], ends[object][end]);
+        }
+    }
+    assert!(!alike(normal[6][1], normal[0][0]), "the process colour is ink: {normal:?}");
     d.inks.use_lab_for_spots = true;
     assert_eq!(px(&d, true), normal);
 }

@@ -598,7 +598,8 @@ pub fn swatch_colors(doc: &designcraft_doc::Document, name: &str, tint: f32) -> 
     swatch_colors_with(&|name| doc.swatch(name), name, tint, doc.settings.intent == designcraft_doc::Intent::Print)
 }
 
-/// [`swatch_colors`] of a swatch in the list `find` looks in; `inks`: of a print document, which blends Lab stops as inks.
+/// [`swatch_colors`] of a swatch in the list `find` looks in; `inks`: of a print document, which blends Lab stops as inks
+/// ([`designcraft_color::swatch::blended_gradient`]).
 pub fn swatch_colors_with(
     find: designcraft_color::swatch::FindSwatch<'_, '_>,
     name: &str,
@@ -606,7 +607,7 @@ pub fn swatch_colors_with(
     inks: bool,
 ) -> (Option<Color32>, Option<ChipGradient>) {
     if let Some(designcraft_color::SwatchValue::Gradient { gradient }) = find(name).map(|w| &w.value)
-        && let Some(gradient) = ChipGradient::of(&gradient_edit::blended(gradient, inks))
+        && let Some(gradient) = ChipGradient::of(&designcraft_color::swatch::blended_gradient(find, gradient, inks))
     {
         return (None, Some(gradient));
     }

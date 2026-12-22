@@ -178,11 +178,17 @@ impl Gradient {
         out
     }
     /// The gradient as print output blends it: Lab stops in the CMYK of `cms`, so that they blend
-    /// with their neighbours as inks.
+    /// with their neighbours as inks. The canvas keeps some of them: [`crate::swatch::blended_gradient`].
     pub fn lab_as_inks(&self, cms: &Cms) -> std::borrow::Cow<'_, Gradient> {
+        self.lab_as_inks_but(cms, &|_| false)
+    }
+
+    /// [`Self::lab_as_inks`], where the stops `kept` picks stay as they are.
+    pub(crate) fn lab_as_inks_but(&self, cms: &Cms, kept: &dyn Fn(&GradientStop) -> bool) -> std::borrow::Cow<'_, Gradient> {
+        let is_ink = |s: &GradientStop| matches!(s.color, Color::Lab { .. }) && !kept(s);
         let mut g = std::borrow::Cow::Borrowed(self);
-        if self.stops.iter().any(|s| matches!(s.color, Color::Lab { .. })) {
-            for s in g.to_mut().stops.iter_mut().filter(|s| matches!(s.color, Color::Lab { .. })) {
+        if self.stops.iter().any(is_ink) {
+            for s in g.to_mut().stops.iter_mut().filter(|s| is_ink(s)) {
                 let [c, m, y, k] = cms.to_cmyk(&s.color, cms.settings().intent);
                 s.color = Color::cmyk(c, m, y, k);
             }

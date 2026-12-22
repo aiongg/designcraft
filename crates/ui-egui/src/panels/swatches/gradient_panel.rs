@@ -14,7 +14,7 @@ use craft_ui_widgets::runtime::env::UnitKind;
 use craft_ui_widgets::text::NumberField;
 use designcraft_color::GradientKind;
 use designcraft_color::swatch::{apply_tint, stop_color};
-use designcraft_doc::{Document, Intent};
+use designcraft_doc::Document;
 use egui::Ui;
 use serde_json::{Value, json};
 
@@ -24,7 +24,7 @@ use crate::i18n::{tr, tr_context};
 use crate::widgets::color_drag::{ColorDrag, DragPaint, refuse_closed, shown_angle};
 use crate::widgets::fill_stroke::{FillStrokeProxy, GradientFillBox, ProxyAction};
 use crate::widgets::gradient_edit::{Mark, NEEDS_TWO_STOPS, StopEdits, Tracked};
-use crate::widgets::gradient_ramp::{Dropped, GradientRamp, share_field};
+use crate::widgets::gradient_ramp::{Dropped, GradientRamp, prints, share_field};
 use crate::widgets::stop_color::{StopColor, StopColorOutput, StopPaint, named};
 
 /// What the panel shows in a pass, and what its controls edit.
@@ -137,7 +137,7 @@ pub fn gradient_panel(app: &mut DesignApp, ui: &mut Ui) {
         label: shown.name("Gradient ramp"),
         tracked: &shown.tracked,
         selected: shown.marker,
-        inks: shown.doc.settings.intent == Intent::Print,
+        doc: &shown.doc,
         enabled: shown.enabled(),
         id: shown.target_id,
     }
@@ -393,7 +393,7 @@ fn drop_on(app: &mut DesignApp, shown: &Shown, at: Dropped, drag: &ColorDrag) {
     let tracked = gradient_stop::track(app, Some(&target));
     let placed = match at {
         Dropped::On(mark) => tracked.place(mark).map(|marker| (tracked, marker.stop())),
-        Dropped::At(at) => tracked.add(at, shown.doc.settings.intent == Intent::Print).map(|(added, i)| (added.with_opacity(i, 1.0), i)),
+        Dropped::At(at) => tracked.add(at, prints(&shown.doc)).map(|(added, i)| (added.with_opacity(i, 1.0), i)),
     };
     let Some((after, i)) = placed else { return };
     // A swatch of another document is brought in with the stop.

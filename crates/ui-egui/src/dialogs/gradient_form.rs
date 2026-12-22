@@ -6,7 +6,7 @@ use craft_ui_widgets::contract::{Entry, Politeness, Props as _, Show as _, ShowC
 use craft_ui_widgets::form::Field;
 use craft_ui_widgets::layout_components::Row;
 use designcraft_color::{Gradient, GradientKind};
-use designcraft_doc::{Document, Intent, Styles};
+use designcraft_doc::{Document, Styles};
 use egui::Ui;
 use serde_json::{Map, Value, json};
 
@@ -137,12 +137,11 @@ fn type_field(app: &DesignApp, ui: &mut Ui, held: GradientKind) -> Option<Gradie
 /// The ramp; whether it asks for the selected stop's colour.
 fn ramp(app: &DesignApp, ui: &mut Ui, d: &mut Dialog, shown: &Shown, edits: &mut StopEdits) -> bool {
     let (doc, _) = crate::panels::swatches::shown(app);
-    let inks = doc.settings.intent == Intent::Print;
     let out = GradientRamp {
         label: tr(app, "Gradient ramp"),
         tracked: &shown.tracked,
         selected: shown.marker,
-        inks,
+        doc: &doc,
         enabled: true,
         id: shown.id.with("ramp"),
     }

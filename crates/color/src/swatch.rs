@@ -3,10 +3,12 @@
 //! colours, tints of a base swatch and gradient swatches. The default set's composition is ours;
 //! the CMYK naming convention (`C=100 M=0 Y=0 K=0`) is a plain description of the ink values.
 
+use std::borrow::Cow;
+
 use serde::{Deserialize, Serialize};
 
 use crate::mixed::{MixedInk, spot_color};
-use crate::{Color, Gradient, GradientKind};
+use crate::{Color, Gradient, GradientKind, GradientStop};
 
 pub const NONE: &str = "[None]";
 pub const PAPER: &str = "[Paper]";
@@ -394,6 +396,18 @@ pub fn resolve_gradient<'a>(swatches: &'a [Swatch], name: &str) -> Option<&'a Gr
     }
 }
 
+/// `gradient`, whose stops name swatches of the list `find` looks in, as the canvas, the chips and the gradient ramps blend
+/// it. In a `print` document its Lab stops are inks ([`Gradient::lab_as_inks`]), but one on a spot swatch, or on a tint of
+/// one, keeps its colour, so that it matches a solid in that swatch. The Ink Manager's aliases and conversions change
+/// neither the solid nor the stop. A mixed ink is no spot swatch: a Lab stop on one is ink.
+pub fn blended_gradient<'g>(find: FindSwatch<'_, '_>, gradient: &'g Gradient, print: bool) -> Cow<'g, Gradient> {
+    if !print {
+        return Cow::Borrowed(gradient);
+    }
+    let on_spot = |s: &GradientStop| s.swatch.as_deref().and_then(find).and_then(|w| w.color_type_with(find)) == Some(ColorType::Spot);
+    gradient.lab_as_inks_but(&crate::cms::active(), &on_spot)
+}
+
 /// Why a gradient stop can't take its colour from a swatch ([`stop_color`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
@@ -532,6 +546,53 @@ mod tests {
         assert_eq!(resolve(&s, BLACK, 0.4), Some(Color::cmyk(0.0, 0.0, 0.0, 0.4)));
         assert_eq!(resolve(&s, "Half cyan", 0.5), Some(Color::cmyk(0.25, 0.0, 0.0, 0.0)));
         assert_eq!(resolve(&s, "missing", 1.0), None);
+    }
+
+    /// On the canvas of a print document a Lab stop on a spot swatch, or on a tint that leads to one, keeps its colour;
+    /// every other Lab stop is ink, and a stop in another model stays as it is.
+    #[test]
+    fn only_lab_stops_on_spot_swatches_keep_their_colour_in_print() {
+        let lab = Color::lab(60.0, 90.0, 70.0);
+        let swatch = |name: &str, value| Swatch { value, ..Swatch::color(name, lab) };
+        let tint = |base: &str| SwatchValue::Tint { base: base.into(), tint: 0.5 };
+        let colored = |color, color_type| SwatchValue::Color { color, color_type };
+        let mixed = Some(MixedInk { parts: Vec::new(), group: None });
+        let list = [
+            swatch("Spot", colored(lab, ColorType::Spot)),
+            swatch("Ink spot", colored(Color::cmyk(0.0, 0.8, 0.9, 0.0), ColorType::Spot)),
+            swatch("Process", colored(lab, ColorType::Process)),
+            swatch("Spot tint", tint("Spot")),
+            swatch("Tint of tint", tint("Spot tint")),
+            swatch("Process tint", tint("Process")),
+            swatch("Orphan", tint("Gone")),
+            swatch("Loop", tint("Loop")),
+            Swatch { mixed, ..swatch("Mixed", colored(lab, ColorType::Spot)) },
+        ];
+        let cases = [
+            (Some("Spot"), true),
+            (Some("Spot tint"), true),
+            (Some("Tint of tint"), true),
+            (Some("Process"), false),
+            (Some("Process tint"), false),
+            (Some("Mixed"), false),
+            (Some("Orphan"), false),
+            (Some("Loop"), false),
+            (Some("Gone"), false),
+            (None, false),
+        ];
+        let inks = Color::cmyk(0.0, 0.8, 0.9, 0.0);
+        let stop = |offset, color, name: Option<&str>| GradientStop { swatch: name.map(str::to_owned), ..GradientStop::new(offset, color) };
+        for (name, kept) in cases {
+            let g = Gradient { kind: GradientKind::Linear, stops: vec![stop(0.0, lab, name), stop(1.0, inks, Some("Ink spot"))] };
+            let shown = blended_gradient(&find_in(&list), &g, true);
+            if kept {
+                assert_eq!(*shown, g, "{name:?}");
+            } else {
+                assert!(matches!(shown.stops[0].color, Color::Cmyk { .. }), "{name:?}: {:?}", shown.stops[0].color);
+                assert_eq!(shown.stops[1], g.stops[1], "{name:?}");
+            }
+            assert_eq!(*blended_gradient(&find_in(&list), &g, false), g, "{name:?}, not for print");
+        }
     }
 
     #[test]
