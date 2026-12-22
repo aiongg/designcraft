@@ -78,3 +78,46 @@ fn the_summary_names_the_colors_the_job_prints_in() {
         assert_eq!(summary.to_string(), job.to_string());
     }
 }
+
+/// The summary makes every check the job's PDF makes, in the same words, and names the flattener the job resolves to.
+#[test]
+fn the_summary_checks_what_the_pdf_checks() {
+    let mut s = Session::new();
+    s.execute("file.new", &json!({})).unwrap();
+    for (key, value, flattener) in [
+        ("flatten", json!("nope"), None),
+        ("flatten", json!(5), None),
+        ("flatten", json!([]), None),
+        ("flatten", json!({"lineArtPpi": "x"}), None),
+        ("view", json!("nope"), None),
+        ("pageLayout", json!("nope"), None),
+        ("flatten", json!(false), Some("None")),
+        ("flatten", json!("HIGH"), Some("High Resolution")),
+        ("flatten", json!(150), Some("150 ppi")),
+        ("flatten", json!(true), Some("300 ppi")),
+    ] {
+        let mut p = json!({});
+        p[key] = value;
+        let summary = s.execute("file.printSummary", &p);
+        p["dryRun"] = json!(true);
+        match (summary, s.execute("file.print", &p), flattener) {
+            (Ok(summary), Ok(_), Some(name)) => assert_eq!(self::value(&summary, "output", "flatten"), name, "{p}"),
+            (Err(summary), Err(job), None) => assert_eq!(summary.to_string(), job.to_string(), "{p}"),
+            (summary, job, _) => panic!("{p}: the summary says {summary:?}, the job {job:?}"),
+        }
+    }
+}
+
+/// A value that is a name says so, so an interface leaves a printer called "None" alone.
+#[test]
+fn names_are_told_from_our_words() {
+    let mut s = Session::new();
+    s.execute("file.new", &json!({})).unwrap();
+    let named = |s: &mut Session, p: Value| {
+        let summary = s.execute("file.printSummary", &p).unwrap();
+        let line = summary["groups"][0]["lines"][0].clone();
+        (line["value"].as_str().unwrap().to_owned(), line["name"] == json!(true))
+    };
+    assert_eq!(named(&mut s, json!({"printer": "None"})), ("None".to_owned(), true));
+    assert!(!named(&mut s, json!({})).1, "our words for no printer");
+}

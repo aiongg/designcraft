@@ -16,7 +16,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Document Output Settings",
             [],
             None,
-            "{kind: pdfExport|print, settings?: object (the keys a document keeps of file.exportPdf (pdfExport) or file.print (print): spreads, bleed, marks, standard, compressImages, compression, output, flatten, tagged; pdfExport also media, fullScreen, bookmarksPanel, pageLayout, view; print also copies, collate, duplex, scaling, colorMode, textAsBlack, colorManagement, grayscale, sequence, reverseOrder, sendData, outputResolution, fonts, asBitmap, bitmapResolution, pagesPerJob; each value one the command accepts), clear?: bool (remove them)} — output settings stored with the document, which file.exportPdf and file.print use with useDocumentSettings; without settings or clear, a query → {kind, settings: object|null}",
+            "{kind: pdfExport|print, settings?: object (the keys a document keeps of file.exportPdf (pdfExport) or file.print (print): spreads, bleed, marks, standard, compressImages, compression, output, flatten, tagged; pdfExport also media, fullScreen, bookmarksPanel, pageLayout, view; print also copies, collate, duplex, scaling, colorMode, textAsBlack, colorManagement, grayscale, sequence, reverseOrder, sendData, outputResolution, fonts, asBitmap, bitmapResolution, pagesPerJob; each value one the command accepts), keep?: [names of members stored now] (with settings: those members stay as they are, whether or not this build knows or accepts them; a name nothing is stored under is ignored, and one that settings has too takes the value there), clear?: bool (remove them)} — output settings stored with the document, which file.exportPdf and file.print use with useDocumentSettings; without settings or clear, a query → {kind, settings: object|null}",
             has_doc,
             output_settings
         ),
@@ -96,10 +96,24 @@ fn output_settings_plan(s: &Session, p: &Value) -> Result<OutputSettingsPlan> {
         Some(Value::Bool(b)) => *b,
         Some(_) => return Err(bad(ID, "`clear` must be a boolean")),
     };
+    let keep: Vec<String> = match p.get("keep") {
+        None | Some(Value::Null) => Vec::new(),
+        Some(v) => serde_json::from_value(v.clone()).map_err(|_| bad(ID, "`keep` is a list of setting names"))?,
+    };
+    if settings.is_none() && !keep.is_empty() {
+        return Err(bad(ID, "`keep` goes with `settings`"));
+    }
     let current = s.doc()?.doc.settings.output.get(kind).cloned();
     let new = match (settings, clear) {
         (Some(_), true) => return Err(bad(ID, "choose `settings` or `clear`")),
-        (Some(v), false) => Some(Some(from_params(s, kind, ID, v, Unknown::Refuse)?).filter(|o| !o.is_empty())),
+        (Some(v), false) => {
+            let mut new = from_params(s, kind, ID, v, Unknown::Refuse)?;
+            // Only what is stored already is kept without a check, so nothing unknown gets in this way.
+            for (key, value) in current.iter().flat_map(|stored| &stored.0).filter(|(key, _)| keep.contains(key)) {
+                new.0.entry(key.clone()).or_insert_with(|| value.clone());
+            }
+            Some(Some(new).filter(|o| !o.is_empty()))
+        }
         (None, true) => Some(None),
         (None, false) => None,
     };
