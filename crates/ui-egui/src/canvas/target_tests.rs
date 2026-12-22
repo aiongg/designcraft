@@ -225,12 +225,18 @@ enum Way {
     OtherDocument,
     SelectPage,
     FitSelection,
+    /// Fit Selection in Window over objects on two parents: the first selected one's is the current one.
+    FitSelectionOnTwo,
+    /// Go To Link, standing for every command that goes to an object by selecting it.
+    GoToObject,
     /// The row of the parent whose page the Page tool holds.
     PickHeldRow,
+    /// Started and left.
+    Presentation,
 }
 
 impl Way {
-    const ALL: [Way; 25] = [
+    const ALL: [Way; 28] = [
         Way::PickRow,
         Way::OpenRow,
         Way::PageBox,
@@ -255,13 +261,17 @@ impl Way {
         Way::OtherDocument,
         Way::SelectPage,
         Way::FitSelection,
+        Way::FitSelectionOnTwo,
+        Way::GoToObject,
         Way::PickHeldRow,
+        Way::Presentation,
     ];
 
     /// Goes this way from parent `cur` of `count`, to another one where it can. The parent it must lead to; `None` where
     /// the readers only have to agree.
-    fn go(self, app: &mut DesignApp, cur: usize, count: usize) -> Option<usize> {
+    fn go(self, h: &mut Harness<'_, DesignApp>, cur: usize, count: usize) -> Option<usize> {
         let to = (cur + 1) % count;
+        let app = h.state_mut();
         let id = app.session.active().unwrap().doc.parents[to].id;
         let sr = SpreadRef::Parent(to);
         match self {
@@ -309,9 +319,11 @@ impl Way {
             Way::Scroll => {
                 let st = app.session.active().unwrap();
                 let kept = app.view_key().and_then(|k| app.page_targets.get(&k)).is_some_and(|t| t.kept);
-                let stays = kept || st.selection.parent_page.is_some();
-                let centre = app.session.active().unwrap().canvas_layout().slot(sr).unwrap().bounds.center();
-                let r = app.canvas_rect.unwrap();
+                let (r, layout) = (app.canvas_rect.unwrap(), st.canvas_layout());
+                // Nor does the view go to another spread, which would give the current one up, when that is in the middle.
+                let there = super::view::middle_slot(app, &layout).is_some_and(|i| layout.slots[i].spread == sr);
+                let stays = kept || st.selection.parent_page.is_some() || there;
+                let centre = layout.slot(sr).unwrap().bounds.center();
                 let v = app.view_mut().unwrap();
                 v.origin = centre - designcraft_geom::Vec2::new(r.width() as f64 / 2.0 / v.zoom, r.height() as f64 / 2.0 / v.zoom);
                 return Some(if stays { cur } else { to });
@@ -360,9 +372,9 @@ impl Way {
                 return None;
             }
             Way::OtherDocument => {
-                for index in [1, 0] {
-                    app.run("file.activate", json!({"index": index})).unwrap();
-                }
+                app.run("file.activate", json!({"index": 1})).unwrap();
+                h.step();
+                h.state_mut().run("file.activate", json!({"index": 0})).unwrap();
                 return Some(cur);
             }
             Way::SelectPage => {
@@ -381,18 +393,46 @@ impl Way {
                 app.run("selection.set", json!({"ids": [frame["id"]]})).unwrap();
                 app.run("view.fitSelection", json!({})).unwrap();
             }
+            Way::FitSelectionOnTwo => {
+                // As far apart as there is, for another parent to be in the middle of the view.
+                let ids = [to, if to == 0 { count - 1 } else { 0 }].map(|index| {
+                    let spread = json!({"kind": "parent", "index": index});
+                    app.run("frame.create", json!({"spread": spread, "rect": [50, 50, 150, 150]})).unwrap()["id"].clone()
+                });
+                app.run("selection.set", json!({"ids": ids})).unwrap();
+                app.run("view.fitSelection", json!({})).unwrap();
+            }
+            Way::GoToObject => {
+                let text = json!({"spread": {"kind": "parent", "index": to}, "rect": [50, 50, 150, 150], "content": "text", "text": "word"});
+                let frame = app.run("frame.create", text).unwrap();
+                app.run("edit.deselectAll", json!({})).unwrap();
+                app.run("links.goTo", json!({"story": frame["story"]})).unwrap();
+            }
             Way::PickHeldRow => {
                 let held = app.session.active().unwrap().doc.parents[cur].clone();
                 app.run("layout.selectParentPage", json!({"parent": held.id.0, "page": held.pages.len() - 1})).unwrap();
                 crate::panels::pages::select_parent(app, Some(held.id));
                 return Some(cur);
             }
+            Way::Presentation => {
+                let pane = app.focus_pane;
+                app.run("view.screenMode", json!({"mode": "presentation"})).unwrap();
+                h.step();
+                let app = h.state_mut();
+                assert!(app.focus_pane == pane && presents_the_focused_pane(app), "Presentation shows pane {pane}, which had the focus");
+                agreed(app, "in Presentation");
+                app.run("view.screenMode", json!({"mode": "normal"})).unwrap();
+                h.step();
+                return None;
+            }
         }
         Some(to)
     }
 }
 
-/// The parent every reader names; the rulers alone measure the spread in the middle of the view.
+/// The parent every reader names; the rulers and a dragged guide's readout alone measure the spread in the middle of the
+/// view. The page commands act on
+/// the pages picked in the panel, and on none without.
 fn agreed(app: &mut DesignApp, after: &str) -> usize {
     assert_eq!(app.pane, app.focus_pane, "the panels and the commands act on one pane, {after}");
     let st = app.session.active().unwrap();
@@ -401,7 +441,14 @@ fn agreed(app: &mut DesignApp, after: &str) -> usize {
     let (v, r) = (*app.view().unwrap(), app.canvas_rect.unwrap());
     let middle = &layout.slots[super::view::slot_near_centre(&v, r, &layout).unwrap()];
     let zero = doc.zero_point();
-    assert_eq!(ruler_pieces(app, &doc, &layout, zero), rulers::ruler_pieces_of(&doc, middle, zero), "the rulers, {after}");
+    let pieces = rulers::ruler_pieces_of(&doc, middle, zero);
+    assert_eq!(ruler_pieces(app, &doc, &layout, zero), pieces, "the rulers, {after}");
+    // A guide dragged beside every pasteboard, level with that spread, reads as the rulers do.
+    let (xf, beside) = (Xf::new(r, &v), Point::new(-1e5, middle.bounds.center().y));
+    let (orientation, mods) = (designcraft_doc::Orientation::Horizontal, egui::Modifiers::COMMAND);
+    let guide = GuideDrag { orientation, from: None, at: Some(xf.to_screen(beside)), mods };
+    let (_, reads, _) = guide_measure(app, &xf, &guide).unwrap();
+    assert!((reads - (beside.y - pieces[0].2.y)).abs() < 0.1, "the guide's readout is {reads}, {after}");
 
     let index = |id| doc.parent_index(id).unwrap();
     let row = crate::panels::pages::target_parent(app, &doc).map(index);
@@ -418,6 +465,8 @@ fn agreed(app: &mut DesignApp, after: &str) -> usize {
         (Some(current), vec![current], b.pages + current, Some(current), Some(current), here, here, here),
         "row, panel menu, page box, Properties, Margins and Columns, Control bar, spread, Paste; {after}"
     );
+    let picked = crate::panels::pages::explicit_selection(app, &doc).unwrap_or_else(|| panic!("no page picked is said so {after}"));
+    assert_eq!(crate::panels::pages::pages_to_delete(app), [picked.clone(), picked], "the trash and Delete Page, {after}");
     current
 }
 
@@ -441,8 +490,8 @@ fn walk_every_pair(h: &mut Harness<'_, DesignApp>, ways: &[Way]) {
         let app = h.state_mut();
         let cur = agreed(app, &format!("before {way:?}, {after}"));
         let count = app.session.active().unwrap().doc.parents.len();
-        let expected = way.go(app, cur, count);
-        let reached = agreed(app, &after);
+        let expected = way.go(h, cur, count);
+        let reached = agreed(h.state_mut(), &after);
         if let Some(expected) = expected {
             assert_eq!(reached, expected, "{after}");
         }
@@ -456,6 +505,38 @@ fn walk_every_pair(h: &mut Harness<'_, DesignApp>, ways: &[Way]) {
         assert_eq!(agreed(h.state_mut(), &format!("a pass {after}")), reached, "the pass keeps it, {after}");
         last = Some(way);
     }
+}
+
+/// `app` with Window > New Window, focused: the main window's document area and the second window side by side in one,
+/// drawn in the app's order.
+fn with_second_window(app: DesignApp) -> Harness<'static, DesignApp> {
+    let mut h = crate::test_window::builder().with_size(vec2(1440.0, 900.0)).build_ui_state(
+        |ui, app: &mut DesignApp| {
+            if app.second_window {
+                let presenting = app.ui.screen_mode == ScreenMode::Presentation;
+                let (main, second) = ui.available_rect_before_wrap().split_left_right_at_fraction(0.5);
+                ui.scope_builder(egui::UiBuilder::new().max_rect(main), |ui| app.canvas_area(ui, presenting));
+                assert_eq!(app.pane, app.focus_pane, "the panels, drawn next, act on the pane the commands do");
+                if !presenting {
+                    ui.scope_builder(egui::UiBuilder::new().max_rect(second), |ui| app.second_window_area(ui));
+                    app.switch_pane(app.focus_pane);
+                }
+                return;
+            }
+            let ctx = ui.ctx().clone();
+            app.logic(&ctx);
+            app.ui(ui);
+        },
+        app,
+    );
+    h.run_steps(4);
+    let app = h.state_mut();
+    let (key, view) = (app.view_key().unwrap() ^ (1 << 63), *app.view().unwrap());
+    app.views.insert(key, view);
+    app.second_window = true;
+    app.focus_pane = 1;
+    h.run_steps(2);
+    h
 }
 
 fn three_parents(app: &mut DesignApp) {
@@ -486,29 +567,84 @@ fn every_reader_names_the_same_parent_with_a_second_window() {
     let mut app = DesignApp::new(designcraft_engine::Session::new(), crate::Services::default());
     app.run("file.new", json!({"pages": 2, "facingPages": true})).unwrap();
     three_parents(&mut app);
-    let mut h = crate::test_window::builder().with_size(vec2(1440.0, 900.0)).build_ui_state(
-        |ui, app: &mut DesignApp| {
-            if app.second_window {
-                // What the main window does before it draws the panels.
-                app.canvas_area(ui, false);
-                return;
-            }
-            let ctx = ui.ctx().clone();
-            app.logic(&ctx);
-            app.ui(ui);
-        },
-        app,
-    );
-    h.run_steps(4);
+    let mut h = with_second_window(app);
+    walk_every_pair(&mut h, &[Way::PickRow, Way::PageTool, Way::Deselect, Way::NextPage, Way::Scroll, Way::OtherPane, Way::Presentation]);
+}
+
+/// The zoom at which Presentation shows the current spread in the pane the commands act on.
+fn presented_zoom(app: &DesignApp) -> f64 {
+    let r = app.canvas_rect.unwrap();
+    let b = app.session.active().unwrap().canvas_layout().slot(current_spread(app).unwrap()).unwrap().bounds;
+    (r.width() as f64 / b.width()).min(r.height() as f64 / b.height())
+}
+
+/// Whether Presentation shows the pane the commands act on.
+fn presents_the_focused_pane(app: &DesignApp) -> bool {
+    app.pane == app.focus_pane && (app.view().unwrap().zoom - presented_zoom(app)).abs() < 1e-3
+}
+
+/// Presentation started from the second window: the arrow keys go through the spreads shown, also in a document that
+/// window hasn't shown.
+#[test]
+fn presentation_shows_the_second_windows_view_and_the_keys_move_it() {
+    let mut h = zoomed_out(8);
     let app = h.state_mut();
+    go_to_page(app, 0);
     let (key, view, rect) = (app.view_key().unwrap() ^ (1 << 63), *app.view().unwrap(), app.canvas_rect);
     app.views.insert(key, view);
     app.second_window = true;
     app.focus_pane = 1;
     app.switch_pane(1);
     app.canvas_rect = rect;
+    app.run("view.screenMode", json!({"mode": "presentation"})).unwrap();
+    h.run_steps(2);
+    h.key_press(egui::Key::ArrowRight);
+    h.run_steps(2);
+    assert_eq!(current_spread(h.state()), Some(SpreadRef::Doc(1)), "the key went to the next spread");
+    assert!(presents_the_focused_pane(h.state()));
+    h.state_mut().run("file.new", json!({"pages": 1, "facingPages": false})).unwrap();
+    h.run_steps(2);
+    assert!(presents_the_focused_pane(h.state()), "the new document");
+}
+
+/// The split ended while its second pane is presented: the first pane is presented then, and both have their own views
+/// back after Presentation.
+#[test]
+fn presentation_goes_on_in_the_first_pane_when_the_split_ends() {
+    let mut h = zoomed_out(8);
+    h.state_mut().run("window.split", json!({"on": true})).unwrap();
+    h.state_mut().focus_pane = 1;
+    h.run_steps(3);
+    let uid = h.state().session.active().unwrap().uid;
+    let views = |app: &DesignApp| [uid, uid ^ (1 << 63)].map(|key| (app.views[&key].zoom, app.views[&key].origin));
+    let before = views(h.state());
+    h.state_mut().run("view.screenMode", json!({"mode": "presentation"})).unwrap();
+    h.run_steps(2);
+    assert!(h.state().focus_pane == 1 && presents_the_focused_pane(h.state()));
+    h.state_mut().run("window.split", json!({"on": false})).unwrap();
+    h.run_steps(2);
+    assert!(h.state().focus_pane == 0 && presents_the_focused_pane(h.state()));
+    h.state_mut().run("view.screenMode", json!({"mode": "normal"})).unwrap();
+    assert_eq!(views(h.state()), before);
+}
+
+/// Home covers the main window's document: the commands act on the second window's view, the one still shown, until the
+/// main window shows the document again.
+#[test]
+fn home_leaves_the_commands_the_second_windows_view() {
+    let mut app = DesignApp::new(designcraft_engine::Session::new(), crate::Services::default());
+    app.run("file.new", json!({})).unwrap();
+    let mut h = with_second_window(app);
+    h.state_mut().focus_pane = 0;
     h.step();
-    walk_every_pair(&mut h, &[Way::PickRow, Way::PageTool, Way::Deselect, Way::NextPage, Way::Scroll, Way::OtherPane]);
+    assert_eq!((h.state().pane, h.state().focus_pane), (0, 0));
+    let app = h.state_mut();
+    app.home_over = app.session.active().map(|d| d.uid);
+    h.step();
+    assert_eq!((h.state().pane, h.state().focus_pane), (1, 1));
+    h.state_mut().home_over = None;
+    h.step();
+    assert_eq!((h.state().pane, h.state().focus_pane), (0, 0));
 }
 
 /// The zero point lands where it is dropped, whichever parent is picked.
@@ -542,6 +678,20 @@ fn a_caret_in_a_parents_text_makes_that_parent_current() {
     h.state_mut().run("text.select", json!({"story": frame["story"], "anchor": 1, "focus": 1})).unwrap();
     h.run_steps(2);
     assert_eq!(agreed(h.state_mut(), "after the caret moved"), 2);
+    // Find Next does so at once, before the view follows the caret; scrolling on gives the parent up.
+    let app = h.state_mut();
+    app.run("edit.deselectAll", json!({})).unwrap();
+    crate::panels::pages::select_parent(app, Some(first));
+    app.run("find.next", json!({"find": "word"})).unwrap();
+    assert_eq!(agreed(app, "after Find Next"), 2);
+    h.run_steps(2);
+    let app = h.state_mut();
+    assert_eq!(agreed(app, "once the view followed"), 2);
+    let xf = Xf::new(app.canvas_rect.unwrap(), app.view().unwrap());
+    let centre = app.session.active().unwrap().canvas_layout().slot(SpreadRef::Parent(0)).unwrap().bounds.center();
+    app.view_mut().unwrap().origin += centre - xf.to_canvas(app.canvas_rect.unwrap().center());
+    h.run_steps(2);
+    assert_eq!(agreed(h.state_mut(), "after scrolling away"), 0);
 }
 
 /// In a view turned by a quarter, a page is in view where the screen shows it.

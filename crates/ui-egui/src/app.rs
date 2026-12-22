@@ -140,6 +140,7 @@ impl DesignApp {
             pane: 0,
             focus_pane: 0,
             home_over: None,
+            home_took_focus: false,
             other_pane: None,
             power_zoom: None,
             color_applied: false,
@@ -456,16 +457,7 @@ impl DesignApp {
             let second = second_window_builder(title, self.second_window_place.opening(parent, frame, monitor, edge_room()));
             ctx.show_viewport_immediate(second_window_viewport(), second, |ui, class| {
                 egui::CentralPanel::default().frame(egui::Frame::NONE.fill(fill)).show(ui, |ui| {
-                    self.switch_pane(1);
-                    if self.view().is_none()
-                        && let Some((key, v)) = self.view_key().zip(canvas::hidden::second_pane_view(self))
-                    {
-                        self.views.insert(key, v);
-                    }
-                    if ui.input(|i| i.pointer.any_pressed()) {
-                        self.focus_pane = 1;
-                    }
-                    canvas::show(self, ui);
+                    self.second_window_area(ui);
                 });
                 // The window's own pass ends here: with nothing else focused in it, its canvas takes the keyboard
                 // (Escape, Tab and the clipboard reach it), as the main window's does at the end of its pass. An

@@ -53,11 +53,17 @@ pub(crate) fn reconcile_selection(app: &mut DesignApp) {
 }
 
 /// Explicit document-page selection for the active document:
-/// - `Some(vec![])` when explicitly cleared (toggling off the last selected page or picking a parent),
+/// - `Some(vec![])` when explicitly cleared (toggling off the last selected page or picking a parent), and while parents are
+///   edited with no page picked, whatever left it so: no page is the current one then for a page command to act on,
 /// - `Some(indices)` (sorted, deduplicated) when at least one selected page still exists,
-/// - `None` when there is no selection for this document or every selected page was deleted.
+/// - `None` when, with the pages in view, there is no selection for this document or every selected page was deleted.
 pub(crate) fn explicit_selection(app: &DesignApp, doc: &designcraft_doc::Document) -> Option<Vec<usize>> {
     let st = app.session.active()?;
+    picked_pages(app, st, doc).or_else(|| st.editing_parents.then(Vec::new))
+}
+
+/// The page selection as it was left: `None` when there is none for this document or its pages were all deleted.
+fn picked_pages(app: &DesignApp, st: &designcraft_engine::DocState, doc: &designcraft_doc::Document) -> Option<Vec<usize>> {
     let sel = app.ui.pages_selection.as_ref().filter(|s| s.uid == st.uid && s.identity_epoch == st.identity_epoch)?;
     if sel.pages.is_empty() {
         return Some(Vec::new());

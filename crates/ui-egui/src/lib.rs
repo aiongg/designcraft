@@ -273,6 +273,9 @@ pub struct DesignApp {
     /// The document that was active when Home was pressed: the start screen shows over it until another document is
     /// opened or a tab is picked.
     pub(crate) home_over: Option<u64>,
+    /// Home, shown in the main window, passed the focus from its pane to the second window's: the pane takes it back when
+    /// it is drawn again.
+    pub(crate) home_took_focus: bool,
     pub other_pane: Option<(CanvasCache, Option<egui::Rect>)>,
     /// Power Zoom in progress: the zoom to return to and the canvas point it will centre on.
     pub power_zoom: Option<(f64, designcraft_geom::Point)>,

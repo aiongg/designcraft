@@ -1025,7 +1025,7 @@ fn open_floating_group(app: &mut DesignApp, params: &Value) -> Option<Result<Val
     }
     let layout = layout_of(app);
     let (w, h) = (290.0, 340.0);
-    let (x, y) = app.canvas_rect.map_or((400.0, 140.0), |r| ((r.right() - w - 24.0).max(r.left()), r.top() + 96.0));
+    let (x, y) = app.main_canvas_rect().map_or((400.0, 140.0), |r| ((r.right() - w - 24.0).max(r.left()), r.top() + 96.0));
     let icon_group = dock_columns(&layout)
         .iter()
         .filter(|c| c.iconic)

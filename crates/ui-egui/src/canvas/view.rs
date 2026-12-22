@@ -1,5 +1,5 @@
 use super::hidden::{self, Goal};
-use super::{CanvasLayout, DRect, DVec2, DesignApp, Document, Point, Pos2, Rect, SpreadRef, Value, View, Xf};
+use super::{CanvasLayout, DRect, DVec2, DesignApp, Document, Point, Pos2, Rect, SpreadRef, SpreadSlot, Value, View, Xf};
 
 /// Fit the current spread (or page) in the canvas.
 pub fn fit(app: &mut DesignApp, rect: Rect, what: &str) {
@@ -39,12 +39,17 @@ pub fn fit(app: &mut DesignApp, rect: Rect, what: &str) {
             return;
         };
         b = u.inflate(u.width().max(u.height()) * 0.05 + 1.0, u.width().max(u.height()) * 0.05 + 1.0);
-        to = st.selection.items.iter().find_map(|id| layout.slot(st.doc.find(*id)?.spread)).map(|s| s.spread);
+        to = selected_spread(st, &layout);
     }
     fit_bounds(app, rect, b);
     if let Some(sr) = to {
         went_to(app, sr);
     }
+}
+
+/// The spread of the first selected object that is on one `layout` holds.
+fn selected_spread(st: &designcraft_engine::DocState, layout: &CanvasLayout) -> Option<SpreadRef> {
+    st.selection.items.iter().find_map(|id| layout.slot(st.doc.find(*id)?.spread)).map(|s| s.spread)
 }
 
 /// Zoom and scroll so canvas rectangle `b` fills the canvas `rect`.
@@ -63,7 +68,6 @@ fn fit_bounds(app: &mut DesignApp, rect: Rect, b: DRect) {
 pub fn show_spread(app: &mut DesignApp, r: SpreadRef) {
     let Some(st) = app.session.active() else { return };
     let Some(b) = st.canvas_layout().slot(r).map(|s| s.bounds) else { return };
-    went_to(app, r);
     match app.canvas_rect {
         Some(rect) => fit_bounds(app, rect, b),
         None => {
@@ -72,6 +76,7 @@ pub fn show_spread(app: &mut DesignApp, r: SpreadRef) {
             }
         }
     }
+    went_to(app, r);
 }
 
 /// Index of the slot of the targeted page, else of the slot nearest the view centre.
@@ -96,9 +101,9 @@ struct Held {
 
 /// The targeted page, while it holds: as long as its spread is in the middle of the view, or the
 /// view has not gone to another spread since the page was targeted and still shows part of it. A
-/// press on a page away from the middle so keeps its target, and scrolling on gives it up. A page
-/// picked in the panel holds wherever the view is, and so does the parent page the Page tool
-/// selected, which comes first.
+/// press on a page away from the middle so keeps its target, and scrolling on gives it up. On a
+/// parent a command went to, no part of the page need show. A page picked in the panel holds
+/// wherever the view is, and so does the parent page the Page tool selected, which comes first.
 fn held_target(app: &DesignApp, layout: &CanvasLayout) -> Option<Held> {
     let st = app.session.active()?;
     let doc = &st.doc;
@@ -119,7 +124,7 @@ fn held_target(app: &DesignApp, layout: &CanvasLayout) -> Option<Held> {
         let Some(page) = doc.spread(slot.spread).and_then(|sp| sp.pages.get(pi)) else { return false };
         part_in_view(view, rect, slot.xf.transform_rect_bbox(page.bounds())).is_some()
     };
-    (target.kept || in_middle || (unmoved() && seen())).then_some(Held { slot: i, page: pi, in_middle })
+    (target.kept || in_middle || (unmoved() && (target.gone_to || seen()))).then_some(Held { slot: i, page: pi, in_middle })
 }
 
 /// The part of canvas rectangle `b` that `view` shows. `rect` is the unrotated view, as `Xf::new`
@@ -144,7 +149,7 @@ pub(crate) fn target_page(app: &mut DesignApp, page: designcraft_doc::PageId) {
     let layout = st.canvas_layout();
     let near = app.view().zip(app.canvas_rect).and_then(|(v, r)| slot_near_centre(v, r, &layout)).and_then(|i| layout.slots.get(i));
     let Some(centre) = near.and_then(|s| st.doc.spread(s.spread)).map(|sp| sp.id) else { return };
-    app.page_targets.insert(key, crate::state::PageTarget { page, centre, kept: false });
+    app.page_targets.insert(key, crate::state::PageTarget { page, centre, kept: false, gone_to: false });
 }
 
 /// Without a target the page under the view centre is the current one.
@@ -192,10 +197,37 @@ fn took_parent(app: &mut DesignApp, sr: SpreadRef) {
     crate::panels::pages::select_parent_row(app, id);
 }
 
-/// The view went to something on spread `sr`, and no page of it in particular.
+/// The view went to something on spread `sr`, and no page of it in particular. A parent is the current
+/// one then, also when what the view went to left another in the middle.
 fn went_to(app: &mut DesignApp, sr: SpreadRef) {
     clear_target(app);
     took_parent(app, sr);
+    let SpreadRef::Parent(i) = sr else { return };
+    if current_parent(app) == Some(i) {
+        return;
+    }
+    let page = app.session.active().and_then(|st| {
+        let pi = page_across(app, st.canvas_layout().slot(sr)?)?;
+        Some(st.doc.spread(sr)?.pages.get(pi)?.id)
+    });
+    if let Some(page) = page {
+        target_page(app, page);
+        if let Some(target) = app.view_key().and_then(|k| app.page_targets.get_mut(&k)) {
+            target.gone_to = true;
+        }
+    }
+}
+
+/// A command went to the selection, or to the caret, on `caret`: the parent that is on is the current
+/// one, though the view stays.
+pub(super) fn went_to_selection(app: &mut DesignApp, caret: Option<SpreadRef>) {
+    let Some(st) = app.session.active() else { return };
+    let on = caret.or_else(|| selected_spread(st, &st.canvas_layout()));
+    if let Some(sr @ SpreadRef::Parent(_)) = on
+        && current_spread(app) != Some(sr)
+    {
+        went_to(app, sr);
+    }
 }
 
 /// Parent `id` was picked in the Pages panel: while parents are edited it is the current one, though
@@ -258,8 +290,7 @@ pub(super) fn slot_near_centre(v: &View, r: Rect, layout: &CanvasLayout) -> Opti
 pub fn keep_views_in_place(app: &mut DesignApp, uid: u64, old: &designcraft_engine::PasteboardBounds) {
     for pane in 0..2u8 {
         let key = if pane == 1 { uid ^ (1 << 63) } else { uid };
-        let rect = if app.pane == pane { app.canvas_rect } else { app.other_pane.as_ref().and_then(|o| o.1) };
-        let Some((view, rect)) = app.views.get(&key).zip(rect) else { continue };
+        let Some((view, rect)) = app.views.get(&key).zip(app.pane_canvas_rect(pane)) else { continue };
         let Some(st) = app.session.documents().iter().find(|d| d.uid == uid) else { return };
         let lay = hidden::lays_out(app, key);
         let old = CanvasLayout::with_extents(&st.doc, st.editing_parents, Some(old), lay);
@@ -351,11 +382,14 @@ pub fn current_spread_page(app: &DesignApp) -> Option<(SpreadRef, usize)> {
         return Some((layout.slots.get(h.slot)?.spread, h.page));
     }
     let slot = layout.slots.get(current_slot(app, &layout)?)?;
-    let v = app.view()?;
-    let r = app.canvas_rect?;
+    Some((slot.spread, page_across(app, slot)?))
+}
+
+/// The page of the spread in `slot` that is nearest the view centre from side to side.
+fn page_across(app: &DesignApp, slot: &SpreadSlot) -> Option<usize> {
+    let (v, r) = (app.view()?, app.canvas_rect?);
     let c = slot.to_spread(Point::new(v.origin.x + r.width() as f64 / 2.0 / v.zoom, slot.bounds.center().y));
-    let pg = st.doc.spread(slot.spread)?.page_at_x(c.x).unwrap_or(0);
-    Some((slot.spread, pg))
+    Some(app.session.active()?.doc.spread(slot.spread)?.page_at_x(c.x).unwrap_or(0))
 }
 
 /// While parents are edited, the current parent (index in `doc.parents`) and its page: what is shown
