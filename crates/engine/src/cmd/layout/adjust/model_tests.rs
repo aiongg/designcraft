@@ -31,6 +31,9 @@ const LEAST: f64 = 0.01;
 const ON_EDGE: f64 = 0.01;
 /// How far apart two roundings of one page size are.
 const HAIR: f64 = 0.0004;
+/// Just within [`ON_EDGE`] and just outside it.
+const WITHIN: f64 = 0.008;
+const OUTSIDE: f64 = 0.012;
 
 // ---- The generator ----
 
@@ -1215,9 +1218,9 @@ fn group(rng: &mut Rng, d: &mut Document, layer: LayerId, r: Rect, flags: bool) 
     g
 }
 
-/// The page edge at `at`, now and then missed by a hair.
+/// The page edge at `at`, or beside it by a hair or about as far as still counts as on it.
 fn on_or_by(rng: &mut Rng, at: f64) -> f64 {
-    at + rng.pick(&[0.0, HAIR, -HAIR])
+    at + rng.pick(&[0.0, 0.0, HAIR, -HAIR, WITHIN, -WITHIN, OUTSIDE, -OUTSIDE])
 }
 
 /// Both edges of a page `size` long, from its origin.

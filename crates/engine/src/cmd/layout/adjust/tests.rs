@@ -1153,3 +1153,19 @@ fn objects_on_both_sides_of_a_spread_guide_on_the_spine_stay_with_it() {
     near(bounds(&s, left).x1, 600.0);
     near(bounds(&s, right).x0, 600.0);
 }
+
+/// Page sizes are rounded: up to 0.01 pt beside a page edge is on it, more is not.
+#[test]
+fn an_edge_counts_as_on_the_page_edge_up_to_a_hundredth_of_a_point() {
+    for (off, on) in [(0.008, true), (-0.008, true), (0.012, false), (-0.012, false)] {
+        let mut s = open(json!({"pages": 1, "facingPages": false, "width": 600, "height": 800, "margins": 0}));
+        guide(&mut s, "horizontal", 800.0 + off);
+        let id = frame(&mut s, [off, 0.0, 600.0, 800.0]);
+        s.execute("layout.adjustment", &json!({"ignoreGuideAlignments": true})).unwrap();
+        s.execute("layout.marginsAndColumns", &json!({"margins": 36, "adjustLayout": true})).unwrap();
+        // On the edge it goes on filling the page; beside it, it keeps to the margin that was there.
+        near(bounds(&s, id).x0, if on { off } else { 36.0 + off });
+        let went = guides(&s)[0] - (800.0 + off);
+        assert_eq!(went.abs() < 1e-6, on || off > 0.0, "{off}: the guide went by {went}");
+    }
+}
