@@ -57,13 +57,23 @@ impl CopiedObjects {
     pub fn formats(&self, stop: &AtomicBool) -> ClipboardFormats {
         // Compositions made here stay here: the session's cache is only read.
         let cache = Cache::over(self.cache.clone());
-        let doc = &self.clip.doc;
+        // The layers chosen for placed PSDs, drawn once for the flavours that hold pictures.
+        let pictured = (!stop.load(Ordering::Relaxed))
+            .then(|| {
+                guarded("layers", || match crate::cmd::with_picture_layers(&self.clip.doc) {
+                    (std::borrow::Cow::Owned(doc), _) => Some(ClipSnapshot { doc: Arc::new(doc), ..(*self.clip).clone() }),
+                    (std::borrow::Cow::Borrowed(_), _) => None,
+                })
+            })
+            .flatten();
+        let clip = pictured.as_ref().unwrap_or(&self.clip);
+        let doc = &clip.doc;
         let unless_stopped = |flavour: &str, make: &dyn Fn() -> Option<Vec<u8>>| {
             if stop.load(Ordering::Relaxed) { None } else { guarded(flavour, make) }
         };
         ClipboardFormats {
             objects: unless_stopped("craft-objects", &|| {
-                craft_objects::bundle::encode(&objects::to_objects(&self.clip, &cache), &craft_objects::Limits::DEFAULT)
+                craft_objects::bundle::encode(&objects::to_objects(clip, &cache), &craft_objects::Limits::DEFAULT)
                     .map_err(|e| log::warn!("the copied objects' craft-objects flavour: {e}"))
                     .ok()
             }),

@@ -335,10 +335,12 @@ fn run(a: &RunArgs, io: &mut Io) -> Result<(), CliError> {
             RunStep::Export(t) => handle_export(&mut s, &t.path, t.kind, (page, scale), &pdf_opts, &inputs, io)?,
             RunStep::AllPages(dir) => {
                 let dir = unicode(dir)?;
-                let n = s.doc().map_err(CliError::engine)?.doc.page_count();
+                let (doc, warnings) = designcraft_engine::cmd::with_picture_layers(&s.doc().map_err(CliError::engine)?.doc);
                 std::fs::create_dir_all(dir).map_err(|source| CliError::File { path: dir.into(), source })?;
-                for p in 0..n {
-                    export(&mut s, Path::new(&format!("{dir}/page-{:03}.png", p + 1)), p, scale, &inputs, io)?;
+                for p in 0..doc.page_count() {
+                    // They are about the document: with its first page.
+                    let warnings: &[String] = if p == 0 { &warnings } else { &[] };
+                    export(&s, (&doc, warnings), Path::new(&format!("{dir}/page-{:03}.png", p + 1)), (p, scale), &inputs, io)?;
                 }
             }
         }
@@ -356,7 +358,8 @@ fn handle_export(
     io: &mut Io,
 ) -> Result<(), CliError> {
     if kind == Export::Image {
-        return export(s, path, page, scale, inputs, io);
+        let (doc, warnings) = designcraft_engine::cmd::with_picture_layers(&s.doc().map_err(CliError::engine)?.doc);
+        return export(s, (&doc, &warnings), path, (page, scale), inputs, io);
     }
     // The engine's commands take the path as JSON, which holds only text.
     let out = unicode(path)?;
@@ -417,17 +420,24 @@ fn wrote(io: &mut Io, result: Value) -> Result<(), CliError> {
 
 /// A page as PNG, or as JPEG for `.jpg` and `.jpeg`. It is written through a link, so an `out` that names a document
 /// this run opened (`--in` or `--cmd file.open`) is refused (RFC-0018: nothing destructive by default), as `thumbnail` does.
-fn export(s: &mut Session, out: &Path, page: usize, scale: f64, inputs: &[PathBuf], io: &mut Io) -> Result<(), CliError> {
+/// `doc` is the document of `s` as exports show it, with what they say about it.
+fn export(
+    s: &Session,
+    (doc, warnings): (&designcraft_doc::Document, &[String]),
+    out: &Path,
+    (page, scale): (usize, f64),
+    inputs: &[PathBuf],
+    io: &mut Io,
+) -> Result<(), CliError> {
     // The session's path covers opens that did not go through `--in`, including `--cmd file.open`.
     let session_path = s.doc().ok().and_then(|d| d.path.as_deref()).map(PathBuf::from);
     if let Some(input) = inputs.iter().map(PathBuf::as_path).chain(session_path.as_deref()).find(|input| names_the_same_file(input, out)) {
         return Err(CliError::WouldReplace { out: out.to_owned(), input: input.to_path_buf() });
     }
-    let st = s.doc().map_err(CliError::engine)?;
     let mut r = designcraft_render::Renderer::new();
     let t = std::time::Instant::now();
     let img = r
-        .render_page(&st.doc, &s.cache, page, scale, true, &designcraft_render::RenderOptions { printing_only: true, ..Default::default() })
+        .render_page(doc, &s.cache, page, scale, true, &designcraft_render::RenderOptions { printing_only: true, ..Default::default() })
         .ok_or(CliError::Usage("no such page"))?;
     // Only the extension decides: a non-Unicode name can still end in `.jpg`.
     let jpeg = out.extension().and_then(std::ffi::OsStr::to_str).is_some_and(|e| e.eq_ignore_ascii_case("jpg") || e.eq_ignore_ascii_case("jpeg"));
@@ -435,8 +445,14 @@ fn export(s: &mut Session, out: &Path, page: usize, scale: f64, inputs: &[PathBu
     designcraft_engine::atomic::write_atomic(out, &bytes).map_err(|source| CliError::File { path: out.into(), source })?;
     let ms = t.elapsed().as_secs_f64() * 1000.0;
     errln!(io, "wrote {} ({}×{}, {ms:.1} ms, {} glyphs)", out.display(), img.width, img.height, r.stats.glyphs);
+    for w in warnings {
+        errln!(io, "warning: {w}");
+    }
     // A path that isn't Unicode is shown with its bad bytes replaced, in this report only: the file is written.
-    wrote(io, json!({"wrote": out.to_string_lossy(), "width": img.width, "height": img.height, "ms": ms, "glyphs": r.stats.glyphs}))
+    wrote(
+        io,
+        json!({"wrote": out.to_string_lossy(), "width": img.width, "height": img.height, "ms": ms, "glyphs": r.stats.glyphs, "warnings": warnings}),
+    )
 }
 
 /// `describe ID`: one command's documentation.

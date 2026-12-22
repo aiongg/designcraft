@@ -1,5 +1,6 @@
 use super::flatten::{flatten, interactive_effects_kept, rasterize_effects, rasterize_layered, shadow_masks, transparent, undecodable_in_effects};
 use super::formats::write_file;
+use super::picture_layers::{add_warnings, with_picture_layers};
 use super::{EngineError, Marks, PdfOptions, Result, Session, Standard, Value, bad, json, str_param};
 use designcraft_doc::page_range::{PageNumbering, resolve_page_range};
 use designcraft_pdf::{CompressionSettings, ImageCodec, ImageCompression, MonoCompression, OutputSettings};
@@ -335,8 +336,8 @@ fn story_overrides(
 
 const MAX_OVERRIDE_DEPTH: usize = 64;
 
-/// The print PDF of `opts`' pages: the transparency flattener at `ppi` (if any), placed PDFs
-/// with hidden layers and soft effects as images, the PDF boxes of placed graphics, the PDF
+/// The print PDF of `opts`' pages: the layers chosen for placed PSDs, the transparency flattener
+/// at `ppi` (if any), placed PDFs with hidden layers and soft effects as images, the PDF boxes of placed graphics, the PDF
 /// itself and its transparency blend space. Export PDF and File › Print add their view options
 /// to it ([`pdf_export`]); Separations Preview separates it as it is.
 pub(crate) fn print_pdf(
@@ -345,6 +346,8 @@ pub(crate) fn print_pdf(
     opts: &PdfOptions,
     ppi: Option<f64>,
 ) -> Result<designcraft_pdf::ExportReport> {
+    let (pictured, picture_warnings) = with_picture_layers(d);
+    let d: &designcraft_doc::Document = &pictured;
     // PDF/X-1a: craft-prepress flattens the PDF in its inks; `ppi` sets its resolution.
     let x1a = opts.standard == Standard::PdfX1a;
     let mut opts = opts.clone();
@@ -407,6 +410,7 @@ pub(crate) fn print_pdf(
     {
         r.warnings.push(format!("transparency flattened: {n} region(s) rasterised"));
     }
+    add_warnings(&mut r.warnings, picture_warnings);
     Ok(r)
 }
 
