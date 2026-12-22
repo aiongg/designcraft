@@ -6,7 +6,7 @@ use serde_json::Value;
 
 use super::bool_opt;
 use crate::cmd::bad;
-use crate::{EngineError, Result};
+use crate::Result;
 
 /// How the refusal of a job starts whose pages have no odd, or no even, one among them.
 const NO_ODD_PAGE: &str = "Odd pages only leaves no page";
@@ -100,7 +100,7 @@ impl PageOrder {
 
     /// The refusal of a print of several documents of whose pages `sequence` takes none.
     #[cfg(not(target_arch = "wasm32"))]
-    pub(super) fn none_taken(&self) -> EngineError {
+    pub(super) fn none_taken(&self) -> crate::EngineError {
         let (lead, word) = if self.sequence == PageSequence::Even { (NO_EVEN_PAGE, "even") } else { (NO_ODD_PAGE, "odd") };
         bad("file.print", format!("{lead}: the chosen documents contain no {word} page."))
     }
