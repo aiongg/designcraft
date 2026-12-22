@@ -911,7 +911,7 @@ pub struct Session {
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) staged_open: Option<cmd::ReadDocument>,
     pub(crate) find_context: Option<cmd::find::FindContext>,
-    /// The objects copied last, or pasted last from another process's copy.
+    /// The objects copied last, or, with no copy made here, pasted last from another process's copy.
     pub clipboard: Option<clipboard::ClipSnapshot>,
     /// Where the objects copied last in this session came from; it tells whether `clipboard` holds that copy.
     pub(crate) clip_origin: Option<clipboard::ClipOrigin>,
