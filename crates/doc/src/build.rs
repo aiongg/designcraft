@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 use crate::ids::{ItemId, LayerId, PageId, SpreadId};
 use crate::item::Item;
 use crate::page::{Columns, Guide, Margins, Orientation, Page, PageSide, ParentInfo, Section, Spread};
+use crate::page_moves::set_side;
 use crate::styles::Styles;
 use crate::{DataMerge, DocError, DocSettings, Document, Intent, LAYER_COLORS, Layer, ParaFormat, Result, SpreadRef};
 
@@ -164,13 +165,17 @@ fn nearest_page_at_x(pages: &[Page], x: f64) -> Option<usize> {
     (0..pages.len()).min_by(|a, b| gap(&pages[*a]).total_cmp(&gap(&pages[*b])))
 }
 
+/// The page the object with its centre at `x` is on: the one under it, else the nearest.
+pub(crate) fn page_of_x(pages: &[Page], x: f64) -> Option<usize> {
+    // At a shared edge both distances are zero. Keep the page starting there.
+    pages.iter().position(|p| x >= p.x && x < p.x + p.width).or_else(|| nearest_page_at_x(pages, x))
+}
+
 /// Take the objects off `sp` into `out`, each with the page it is on and placed relative to it.
 pub(crate) fn lift_items(sp: &mut Spread, out: &mut Vec<(PageId, Arc<Item>)>) {
     for mut it in std::mem::take(&mut sp.items) {
         let x = it.bounds().center().x;
-        // At a shared edge both distances are zero. Keep the page starting there.
-        let page = sp.pages.iter().find(|p| x >= p.x && x < p.x + p.width).or_else(|| nearest_page_at_x(&sp.pages, x).map(|i| &sp.pages[i]));
-        let Some((id, x)) = page.map(|p| (p.id, p.x)) else { continue };
+        let Some((id, x)) = page_of_x(&sp.pages, x).and_then(|i| sp.pages.get(i)).map(|p| (p.id, p.x)) else { continue };
         let m = Arc::make_mut(&mut it);
         m.xf = Affine::translate((-x, 0.0)) * m.xf;
         out.push((id, it));
@@ -599,13 +604,16 @@ impl Document {
         let mut was_left: BTreeMap<PageId, bool> = BTreeMap::new();
         let mut abs = 0;
         let facing = self.settings.facing_pages;
-        for sp in self.spreads.drain(..) {
-            // A lone page split off a spread stays too, with its side, also while a move
-            // flattens the document. A lone single-sided page has no side to keep once facing
-            // pages are on (it was locked without them), so it shuffles and takes its side from
-            // its page number.
-            let lone_single = facing && sp.pages.len() == 1 && sp.pages[0].side == PageSide::Single;
-            if !sp.allow_shuffle && !lone_single {
+        for mut sp in self.spreads.drain(..) {
+            if !sp.allow_shuffle {
+                // A standalone page keeps its side. One without a side (from a spread made without
+                // facing pages) takes it from its page number.
+                if facing && matches!(sp.pages.as_slice(), [p] if p.side == PageSide::Single) {
+                    let right = odd.get(abs).copied().unwrap_or(abs % 2 == 0) != self.settings.right_to_left_binding;
+                    if let Some(p) = Arc::make_mut(&mut sp).pages.first_mut() {
+                        set_side(p, if right { PageSide::Right } else { PageSide::Left });
+                    }
+                }
                 abs += sp.pages.len();
                 kept.push((pages.len(), sp));
                 continue;
@@ -832,68 +840,11 @@ impl Document {
     }
 
     /// Whether absolute page `abs` holds page items: the ones Delete Pages removes with it
-    /// (an item belongs to the page its centre is over).
+    /// (an item belongs to the page its centre is over, else to the nearest).
     pub fn page_has_items(&self, abs: usize) -> bool {
         let Some((si, pi)) = self.page_loc(abs) else { return false };
         let Some(sp) = self.spreads.get(si) else { return false };
-        sp.items.iter().any(|it| sp.page_at_x(it.bounds().center().x) == Some(pi))
-    }
-
-    /// Delete absolute pages (items whose centre is on a deleted page are deleted too).
-    pub fn delete_pages(&mut self, pages: &[usize]) -> Result<()> {
-        let mut doomed: Vec<(usize, usize)> = pages.iter().filter_map(|p| self.page_loc(*p)).collect();
-        doomed.sort();
-        doomed.dedup();
-        // The pages it will remove, not the indices it was given: asking for [0, 0, 1, 2] of four
-        // pages removes three of them and leaves one, which is allowed.
-        if doomed.len() >= self.page_count() {
-            return Err(DocError::Invalid("a document needs at least one page".into()));
-        }
-        let stays = |si: usize, sp: &Spread| (0..sp.pages.len()).any(|pi| doomed.binary_search(&(si, pi)).is_err());
-        let visible = |any: &dyn Fn(usize, &Spread) -> bool| self.spreads.iter().enumerate().any(|(si, sp)| !sp.hidden && any(si, sp));
-        if visible(&|_, _| true) && !visible(&stays) {
-            return Err(DocError::Invalid(crate::page_moves::ONE_VISIBLE.into()));
-        }
-        let mut remove_items: Vec<ItemId> = Vec::new();
-        for &(si, pi) in &doomed {
-            let sp = &self.spreads[si];
-            for it in &sp.items {
-                if sp.page_at_x(it.bounds().center().x) == Some(pi) {
-                    remove_items.push(it.id);
-                }
-            }
-        }
-        for id in remove_items {
-            let _ = self.remove_item(id);
-        }
-        for &(si, pi) in doomed.iter().rev() {
-            let sp = Arc::make_mut(&mut self.spreads[si]);
-            let w = sp.pages[pi].width;
-            let x = sp.pages[pi].x;
-            sp.pages.remove(pi);
-            for it in &mut sp.items {
-                if it.bounds().center().x >= x + w {
-                    let it = Arc::make_mut(it);
-                    it.xf = Affine::translate((-w, 0.0)) * it.xf;
-                }
-            }
-            sp.relayout();
-        }
-        self.spreads.retain(|s| !s.pages.is_empty());
-        // Sections follow their pages: a section whose first page is deleted starts at the next
-        // page left, unless another section already starts there (or no page is left).
-        let mut gone: Vec<usize> = pages.to_vec();
-        gone.sort_unstable();
-        gone.dedup();
-        let left = self.page_count();
-        let mut sections = std::mem::take(&mut self.sections);
-        for sec in &mut sections {
-            let before = gone.partition_point(|g| *g < sec.start);
-            sec.start = sec.start.saturating_sub(before);
-        }
-        self.sections = settle_sections(sections, left);
-        self.repaginate();
-        Ok(())
+        sp.items.iter().any(|it| page_of_x(&sp.pages, it.bounds().center().x) == Some(pi))
     }
 
     /// Split spread `si` into one spread per page. Each page keeps its side (so its inside and

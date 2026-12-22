@@ -119,9 +119,7 @@ pub(super) fn specs() -> Vec<CommandSpec> {
                         .then(|| d.spreads.iter().filter(|sp| sp.allow_shuffle).flat_map(|sp| sp.pages.iter().map(|pg| pg.id)).collect());
                     if let Some(f) = p.get("facingPages").and_then(Value::as_bool) {
                         d.settings.facing_pages = f;
-                        if !f {
-                            unlock_single_pages(d);
-                        }
+                        unlock_single_pages(d, f);
                     }
                     if let Some(b) = p.get("binding").and_then(Value::as_str) {
                         d.settings.right_to_left_binding = b == "rightToLeft";
@@ -167,7 +165,7 @@ pub(super) fn specs() -> Vec<CommandSpec> {
                     }
                     // A spread that lost pages to the new count may be single now.
                     if p.get("facingPages").and_then(Value::as_bool) == Some(false) {
-                        unlock_single_pages(d);
+                        unlock_single_pages(d, false);
                     }
                     // Pages find their spreads at the size their objects were placed at: a page
                     // made narrower first would lose the objects past its new edge to the next one.
@@ -369,9 +367,11 @@ fn parse_margins_param(id: &str, p: &Value) -> Result<Option<Margins>> {
     Ok(margins)
 }
 
-/// Split pages only mean something with facing pages; without them every single-page spread shuffles again.
-fn unlock_single_pages(d: &mut designcraft_doc::Document) {
-    for sp in d.spreads.iter_mut().filter(|sp| !sp.allow_shuffle && sp.pages.len() == 1) {
+/// Facing pages were turned on or off (`facing`): single-page spreads that don't shuffle do again. Split pages only mean
+/// something with facing pages. With them, a page that has its side stays split; one locked without them has none.
+fn unlock_single_pages(d: &mut designcraft_doc::Document, facing: bool) {
+    let sideless = |sp: &designcraft_doc::Spread| sp.pages.iter().all(|pg| pg.side == designcraft_doc::PageSide::Single);
+    for sp in d.spreads.iter_mut().filter(|sp| !sp.allow_shuffle && sp.pages.len() == 1 && (!facing || sideless(sp))) {
         std::sync::Arc::make_mut(sp).allow_shuffle = true;
     }
 }

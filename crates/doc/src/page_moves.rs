@@ -7,14 +7,14 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-use crate::build::{GuideOwner, MAX_SPREAD_PAGES, lift_items, record_guides, restore_guides, settle_sections};
+use crate::build::{GuideOwner, MAX_SPREAD_PAGES, lift_items, page_of_x, record_guides, restore_guides, settle_sections};
 use crate::{DocError, Document, Guide, Item, ItemId, ItemList, Orientation, Page, PageId, PageSide, Result, Spread, SpreadId};
 use designcraft_geom::Affine;
 
 /// Refusal of a change that would leave every spread hidden.
 pub(crate) const ONE_VISIBLE: &str = "at least one spread must stay visible";
 
-/// Where [`Document::relocate`] puts pages. Spread and page indices are those before the move.
+/// Where [`Document::rearrange`] puts pages. Spread and page indices are those before the move.
 #[derive(Clone, Copy)]
 enum Slot {
     /// Before spread n (after the last one: the number of spreads).
@@ -23,6 +23,8 @@ enum Slot {
     Inside(usize, usize),
     /// Into a spread, before its page n.
     Join(usize, usize),
+    /// Nowhere: they are deleted, with the vertical guides over them.
+    Gone,
 }
 
 /// Objects and guides taken off spreads while their pages change, to go back with their pages.
@@ -79,11 +81,30 @@ impl Lifted {
 
 /// Put a page on `side`. A page that crosses the spine keeps its inside and outside margins, so its
 /// dragged column guides mirror with them.
-fn set_side(p: &mut Page, side: PageSide) {
+pub(crate) fn set_side(p: &mut Page, side: PageSide) {
     if (p.side == PageSide::Left) != (side == PageSide::Left) && p.columns.positions.is_some() {
         p.columns = p.columns.mirrored(p.margin_rect().width());
     }
     p.side = side;
+}
+
+/// Store each vertical spread guide of `sp` on the page it lies over.
+fn settle_column_guides(sp: &mut Spread) {
+    let mut moves: Vec<(usize, Guide)> = Vec::new();
+    for i in 0..sp.pages.len() {
+        let Some(p) = sp.pages.get(i) else { continue };
+        let over = |g: &Guide| if g.spread && g.orientation == Orientation::Vertical { sp.page_under_guide(i, g.position) } else { i };
+        let (own, others): (Vec<Guide>, Vec<Guide>) = p.guides.iter().cloned().partition(|g| over(g) == i);
+        moves.extend(others.into_iter().map(|g| (over(&g), g)));
+        if let Some(p) = sp.pages.get_mut(i) {
+            p.guides = own;
+        }
+    }
+    for (i, g) in moves {
+        if let Some(p) = sp.pages.get_mut(i) {
+            p.guides.push(g);
+        }
+    }
 }
 
 /// Take the horizontal spread guides off `sp`: they cross every page of it, whichever stores them.
@@ -98,7 +119,7 @@ fn take_row_guides(sp: &mut Spread) -> Vec<Guide> {
     rows
 }
 
-/// A [`Document::relocate`] under way: it is given the spreads in order and builds the new list.
+/// A [`Document::rearrange`] under way: it is given the spreads in order and builds the new list.
 struct Relocation<'a> {
     moving: &'a [usize],
     slot: Slot,
@@ -158,7 +179,9 @@ impl<'a> Relocation<'a> {
         if !goes.contains(&true) {
             self.out.push(sp);
         } else if !joins && !goes.contains(&false) {
-            self.units.push(sp);
+            if !matches!(self.slot, Slot::Gone) {
+                self.units.push(sp);
+            }
         } else {
             let mut sp = Arc::unwrap_or_clone(sp);
             let stay = self.take_pages(&mut sp, &goes, new_id);
@@ -204,11 +227,14 @@ impl<'a> Relocation<'a> {
     /// Take the pages marked in `goes` out of `sp`, with its objects and guides, and return those
     /// that stay. `sp` is left without pages.
     fn take_pages(&mut self, sp: &mut Spread, goes: &[bool], new_id: &mut dyn FnMut() -> SpreadId) -> Vec<Page> {
-        let joins = matches!(self.slot, Slot::Join(..));
+        let (joins, gone) = (matches!(self.slot, Slot::Join(..)), matches!(self.slot, Slot::Gone));
         let island = !sp.allow_shuffle;
         let head = head_of(sp);
         // Horizontal spread guides stay with an island, and each page that leaves it gets its own.
         let mut rows = if island { take_row_guides(sp) } else { Vec::new() };
+        if gone {
+            settle_column_guides(sp);
+        }
         self.changed.insert(sp.id);
         self.lifted.take(sp);
         let joining = self.joining.len();
@@ -216,6 +242,9 @@ impl<'a> Relocation<'a> {
         for (mut p, go) in std::mem::take(&mut sp.pages).into_iter().zip(goes) {
             if !go {
                 stay.push(p);
+                continue;
+            }
+            if gone {
                 continue;
             }
             if joins {
@@ -614,7 +643,21 @@ impl Document {
     /// that shuffle.
     fn relocate(&mut self, moving: &[usize], slot: Slot) {
         let before = self.page_ids();
-        let stacking: HashMap<ItemId, usize> = self.spreads.iter().flat_map(|sp| sp.items.iter()).enumerate().map(|(n, it)| (it.id, n)).collect();
+        let stacking = self.stacking();
+        self.rearrange(moving, slot);
+        self.sections_follow_pages(&before, moving);
+        self.repaginate();
+        self.restack(&stacking);
+    }
+
+    /// The place of every object on the spreads in the stacking order of the document.
+    fn stacking(&self) -> HashMap<ItemId, usize> {
+        self.spreads.iter().flat_map(|sp| sp.items.iter()).enumerate().map(|(n, it)| (it.id, n)).collect()
+    }
+
+    /// Take the pages `moving` out of their spreads and put them at `slot`. The caller moves the
+    /// sections, repaginates and restacks.
+    fn rearrange(&mut self, moving: &[usize], slot: Slot) {
         let pair = self.pair_sides();
         let mut work = Relocation::new(moving, slot, self.settings.shuffle_pages);
         let mut first = 0_usize;
@@ -624,9 +667,54 @@ impl Document {
             first = next;
         }
         self.spreads = work.assemble(pair);
-        self.sections_follow_pages(&before, moving);
+    }
+
+    /// Whether [`Self::delete_pages`] can delete `pages`; the reason when it can't.
+    pub fn check_delete_pages(&self, pages: &[usize]) -> Result<()> {
+        // The pages it will remove, not the indices it was given: asking for [0, 0, 1, 2] of four
+        // pages removes three of them and leaves one, which is allowed.
+        let gone: HashSet<usize> = pages.iter().copied().filter(|p| *p < self.page_count()).collect();
+        if gone.len() >= self.page_count() {
+            return Err(DocError::Invalid("a document needs at least one page".into()));
+        }
+        let visible = self.visible_pages(None).0;
+        if !visible.is_empty() && visible.iter().all(|p| gone.contains(p)) {
+            return Err(DocError::Invalid(ONE_VISIBLE.into()));
+        }
+        Ok(())
+    }
+
+    /// Delete absolute pages, with the items on them. A spread that doesn't shuffle keeps its other
+    /// pages in their order, its rotation, transition and horizontal guides.
+    pub fn delete_pages(&mut self, pages: &[usize]) -> Result<()> {
+        self.check_delete_pages(pages)?;
+        let n = self.page_count();
+        let mut gone: Vec<usize> = pages.iter().copied().filter(|p| *p < n).collect();
+        gone.sort_unstable();
+        gone.dedup();
+        let mut doomed: Vec<ItemId> = Vec::new();
+        let mut first = 0_usize;
+        for sp in &self.spreads {
+            let goes =
+                |it: &Item| page_of_x(&sp.pages, it.bounds().center().x).is_some_and(|pi| gone.binary_search(&first.saturating_add(pi)).is_ok());
+            doomed.extend(sp.items.iter().filter(|it| goes(it)).map(|it| it.id));
+            first = first.saturating_add(sp.pages.len());
+        }
+        for id in doomed {
+            let _ = self.remove_item(id);
+        }
+        let stacking = self.stacking();
+        self.rearrange(&gone, Slot::Gone);
+        // Sections follow their pages: a section whose first page is deleted starts at the next
+        // page left, unless another section already starts there (or no page is left).
+        let mut sections = std::mem::take(&mut self.sections);
+        for sec in &mut sections {
+            sec.start = sec.start.saturating_sub(gone.partition_point(|g| *g < sec.start));
+        }
+        self.sections = settle_sections(sections, self.page_count());
         self.repaginate();
         self.restack(&stacking);
+        Ok(())
     }
 
     /// Move the section starts after the pages `before` listed changed places, `moving` (indices
@@ -778,5 +866,7 @@ impl Document {
     }
 }
 
+#[cfg(test)]
+mod carry_tests;
 #[cfg(test)]
 mod tests;
