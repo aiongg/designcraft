@@ -294,11 +294,10 @@ pub(super) fn listed(swatches: &[Swatch], groups: &[ColorGroup], filter: SwatchF
     }
 }
 
-/// Drops from the active document's selection the rows that are gone and those the filter hides.
+/// Drops from the selection in the list shown the rows that are gone and those the filter hides.
 pub(super) fn settle(app: &mut DesignApp) {
     let filter = app.ui.swatches_view.filter;
-    let Some(st) = app.session.active() else { return };
-    let (doc, identity) = (st.doc.clone(), (st.uid, st.identity_epoch));
+    let (doc, identity) = super::defaults::shown(app);
     app.ui.lists.swatches.of(identity).settle(|key| listed(&doc.swatches, &doc.color_groups, filter, key));
 }
 
