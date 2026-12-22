@@ -201,7 +201,7 @@ pub(super) fn settle(app: &mut DesignApp, d: &mut Dialog) -> Option<String> {
         return None;
     }
     let separations = mode(d) == "separations";
-    let document_all = app.session.active()?.doc.inks.all_to_process;
+    let document_all = super::document(app, d)?.doc.inks.all_to_process;
     // The document's setting shows until the job has one of its own.
     let own = d.fields.get("allSpotsToProcess").and_then(Value::as_bool).filter(|own| d.fields.get(DOCUMENT_ALL) != Some(&json!(own)));
     d.fields.insert(DOCUMENT_ALL.into(), json!(document_all));
@@ -386,6 +386,10 @@ fn ink_table(lang: &str, ui: &mut egui::Ui, fields: &mut DialogFields, list: &[I
     use craft_ui_widgets::text::TextField;
     use std::cell::RefCell;
 
+    fn verdict(fits: bool, message: &str) -> Validity<String> {
+        if fits { Validity::Ok } else { Validity::Error(Message::new(message.to_owned())) }
+    }
+
     let text = |s: &str| tr(lang, s).to_owned();
     let columns = vec![
         // The toggle cells are no focus stops, so Space on the row is their keyboard path.
@@ -404,8 +408,7 @@ fn ink_table(lang: &str, ui: &mut egui::Ui, fields: &mut DialogFields, list: &[I
     let (range, no_number) = (text("10 to 400"), text("Enter a number of degrees"));
     // (ink, its angle rather than its frequency, the text)
     let typed: RefCell<Vec<(usize, bool, String)>> = RefCell::new(Vec::new());
-    let field = |at: usize, name: &str, value: &str, placeholder: String, message: &str, fits: fn(&str) -> bool| {
-        let check = move |message: &String, text: &String| if fits(text) { Validity::Ok } else { Validity::Error(Message::new(message.clone())) };
+    let field = |at: usize, name: &str, value: &str, placeholder: String, message: &str, check: fn(&String, &String) -> Validity<String>| {
         TextField::new(name.replace("{ink}", &list[at].name), Bind::given(value.to_owned()).check_with(message.to_owned(), check))
             .placeholder(placeholder)
             .width_chars(NUMBER_CHARS)
@@ -429,8 +432,10 @@ fn ink_table(lang: &str, ui: &mut egui::Ui, fields: &mut DialogFields, list: &[I
                 _ => text("Placed"),
             };
             let default = ink.frequency.map_or_else(|| "—".to_owned(), |lpi| lpi.to_string());
-            let frequency = field(at, &frequency_name, &entry.frequency, default, &range, frequency_fits).id_salt(("print_ink_frequency", at));
-            let angle = field(at, &angle_name, &entry.angle, ink.angle.to_string(), &no_number, angle_fits).id_salt(("print_ink_angle", at));
+            let frequency = field(at, &frequency_name, &entry.frequency, default, &range, |message, typed| verdict(frequency_fits(typed), message))
+                .id_salt(("print_ink_frequency", at));
+            let angle = field(at, &angle_name, &entry.angle, ink.angle.to_string(), &no_number, |message, typed| verdict(angle_fits(typed), message))
+                .id_salt(("print_ink_angle", at));
             let note = |before: String, is_angle: bool| {
                 let typed = &typed;
                 move |events: &craft_behavior::EditEvents<String>| {
@@ -531,9 +536,6 @@ pub(super) fn action(app: &mut DesignApp, d: &mut Dialog, id: &str) {
                 manager.held = Some(Box::new(d.clone()));
             }
         }
-        Err(why) => {
-            d.fields.insert("status".into(), json!(why));
-            d.announce_status = true;
-        }
+        Err(why) => super::say(d, why),
     }
 }

@@ -1,13 +1,14 @@
-//! What the Print dialog keeps of the chosen printer outside its fields: the answers of a CUPS queue, and the settings of
-//! a Windows driver.
+//! What the Print dialog keeps of the printers outside its fields: the spooler's answers, and the settings of a Windows
+//! driver.
 
-use designcraft_engine::cmd::PrintPaper;
 #[cfg(any(unix, windows))]
 use designcraft_engine::cmd::PrinterAbout;
+use designcraft_engine::cmd::{PrintPaper, print_paper_size};
 
 use super::Dialog;
+use super::print_dialog::setup::{PaperChoice, paper_choice};
 #[cfg(windows)]
-use super::print_dialog::{copy_back, host::NOTICE, print_params};
+use super::print_dialog::{copy_back, edited, host::NOTICE, print_params};
 #[cfg(windows)]
 use crate::DesignApp;
 #[cfg(windows)]
@@ -24,11 +25,18 @@ pub(super) struct PaperDraft {
     pub(super) waiting: bool,
 }
 
-/// The paper the draft `d` prints on, as far as the chosen printer has said.
+/// The paper the draft `d` prints on, as far as the chosen printer has said. A custom size has none here: it depends on the
+/// pages, and `file.printLayout` works it out.
 pub(super) fn paper(d: &Dialog) -> PaperDraft {
+    let choice = paper_choice(d);
+    match &choice {
+        PaperChoice::Custom => return PaperDraft::default(),
+        PaperChoice::Named(id) => return named_paper(d, id),
+        PaperChoice::Printer | PaperChoice::Media(_) => {}
+    }
     #[cfg(unix)]
     {
-        d.print_queue.paper(&d.s("media"))
+        d.print_queue.paper(&choice)
     }
     #[cfg(windows)]
     {
@@ -39,6 +47,20 @@ pub(super) fn paper(d: &Dialog) -> PaperDraft {
         let _ = d;
         PaperDraft::default()
     }
+}
+
+/// The named size `id`, with the margins the printer says it has on it.
+fn named_paper(d: &Dialog, id: &str) -> PaperDraft {
+    let Some((name, width, height)) = print_paper_size(id) else { return PaperDraft::default() };
+    #[cfg(unix)]
+    let known = d.print_queue.paper(&PaperChoice::Named(id.to_owned()));
+    #[cfg(not(unix))]
+    let known = {
+        let _ = d;
+        PaperDraft::default()
+    };
+    let margins = known.paper.and_then(|paper| paper.margins);
+    PaperDraft { paper: Some(PrintPaper { width, height, label: Some(name.to_owned()), margins }), waiting: known.waiting }
 }
 
 /// What the dialog knows of the chosen printer itself.
@@ -67,50 +89,246 @@ pub(super) fn printer_facts(d: &Dialog) -> PrinterFacts<'_> {
     }
 }
 
-/// One lookup about a queue, made on a thread of its own: it may wait for a printer on the network.
-#[cfg(any(unix, windows))]
-#[derive(Clone, Debug, Default)]
+/// A question to the spooler, asked on a thread of its own: it may wait for a printer on the network. The last answer
+/// holds until the next one, also when there is none.
+#[derive(Clone, Debug)]
 pub(super) enum Lookup<T> {
-    #[default]
-    NotAsked,
-    Waiting(std::sync::Arc<std::sync::Mutex<std::sync::mpsc::Receiver<T>>>),
+    NotAsked(Option<T>),
+    Waiting(std::sync::Arc<std::sync::Mutex<std::sync::mpsc::Receiver<Option<T>>>>, Option<T>),
     Answered(T),
-    /// The lookup ended without an answer.
-    Failed,
+    /// The spooler could not say.
+    Failed(Option<T>),
 }
 
-#[cfg(any(unix, windows))]
+impl<T> Default for Lookup<T> {
+    fn default() -> Self {
+        Self::NotAsked(None)
+    }
+}
+
 impl<T: Send + 'static> Lookup<T> {
-    /// Asks `ask` about `printer`; the answer wakes the window.
-    fn start(ctx: &egui::Context, printer: &str, ask: impl FnOnce(&str) -> T + Send + 'static) -> Self {
-        let (send, receive) = std::sync::mpsc::channel();
-        let (repaint, printer) = (ctx.clone(), printer.to_owned());
-        let started = std::thread::Builder::new().name("print-queue".into()).spawn(move || {
-            let _ = send.send(ask(&printer));
-            repaint.request_repaint();
-        });
-        if started.is_ok() { Self::Waiting(std::sync::Arc::new(std::sync::Mutex::new(receive))) } else { Self::Failed }
-    }
+    /// Asks `ask` about `printer` unless that was done, and takes the answer once it is there. Returns whether the lookup
+    /// ended in this call. The answer wakes the window.
+    pub(super) fn poll(&mut self, ctx: &egui::Context, printer: &str, ask: impl FnOnce(&str) -> Option<T> + Send + 'static) -> bool {
+        use std::sync::mpsc::TryRecvError;
 
-    fn answer(&self) -> Option<&T> {
-        if let Self::Answered(answer) = self { Some(answer) } else { None }
-    }
-
-    fn poll(&mut self) {
-        let Self::Waiting(response) = self else { return };
-        let answer = response.lock().map_or(Err(std::sync::mpsc::TryRecvError::Disconnected), |response| response.try_recv());
-        match answer {
-            Ok(answer) => *self = Self::Answered(answer),
-            Err(std::sync::mpsc::TryRecvError::Disconnected) => *self = Self::Failed,
-            Err(std::sync::mpsc::TryRecvError::Empty) => {}
+        if matches!(self, Self::NotAsked(_)) {
+            let last = self.take_last();
+            let (send, receive) = std::sync::mpsc::channel();
+            let (repaint, printer) = (ctx.clone(), printer.to_owned());
+            let work = move || {
+                let _ = send.send(ask(&printer));
+                repaint.request_repaint();
+            };
+            if cfg!(any(test, target_arch = "wasm32")) {
+                // The browser has no threads and no spooler; a test gets its answers in a known pass.
+                work();
+            } else {
+                // A thread that doesn't start drops its sender, which reads as no answer.
+                let _ = std::thread::Builder::new().name("print-queue".into()).spawn(work);
+            }
+            *self = Self::Waiting(std::sync::Arc::new(std::sync::Mutex::new(receive)), last);
         }
+        let Self::Waiting(response, _) = self else { return false };
+        let answer = match response.lock().map(|response| response.try_recv()) {
+            Ok(Err(TryRecvError::Empty)) => return false,
+            Ok(Ok(answer)) => answer,
+            _ => None,
+        };
+        let last = self.take_last();
+        *self = answer.map_or(Self::Failed(last), Self::Answered);
+        true
+    }
+
+    /// Asks again at the next [`poll`](Self::poll).
+    pub(super) fn again(&mut self) {
+        *self = Self::NotAsked(self.take_last());
+    }
+
+    fn take_last(&mut self) -> Option<T> {
+        match std::mem::take(self) {
+            Self::NotAsked(last) | Self::Waiting(_, last) | Self::Failed(last) => last,
+            Self::Answered(answer) => Some(answer),
+        }
+    }
+
+    /// The last answer.
+    pub(super) fn last(&self) -> Option<&T> {
+        match self {
+            Self::NotAsked(last) | Self::Waiting(_, last) | Self::Failed(last) => last.as_ref(),
+            Self::Answered(answer) => Some(answer),
+        }
+    }
+
+    pub(super) fn loading(&self) -> bool {
+        matches!(self, Self::Waiting(..))
+    }
+
+    /// Asked, with no answer yet, not even an earlier one.
+    #[cfg(any(unix, windows))]
+    pub(super) fn pending(&self) -> bool {
+        self.loading() && self.last().is_none()
+    }
+
+    pub(super) fn failed(&self) -> bool {
+        matches!(self, Self::Failed(_))
+    }
+}
+
+/// The system's printers.
+#[derive(Clone, Debug, Default)]
+pub(super) struct Printers {
+    pub(super) names: Vec<String>,
+    pub(super) default: Option<String>,
+}
+
+/// The options of a queue's driver, or why they can't be read.
+#[cfg(unix)]
+type QueueOptions = Result<Vec<craft_print::PrinterOption>, String>;
+
+/// The questions the dialog asks the print spooler. Each gives `None` when the spooler could not say, which is not the same
+/// as having nothing to offer.
+#[derive(Clone, Copy)]
+pub(super) struct Spooler {
+    /// The printers; the argument is not used.
+    pub(super) printers: fn(&str) -> Option<Printers>,
+    #[cfg(unix)]
+    pub(super) papers: fn(&str) -> Option<Papers>,
+    /// The unprintable margins (left, top, right, bottom; points) of a queue's paper with this key, width and height.
+    #[cfg(unix)]
+    pub(super) margins: fn(&str, &str, (f64, f64)) -> Option<Option<[f64; 4]>>,
+    /// The options of a queue's driver that no other setting of the dialog is for, or the system's words for why they can't be
+    /// read.
+    #[cfg(unix)]
+    pub(super) options: fn(&str) -> Option<QueueOptions>,
+    /// What the system says about a queue.
+    #[cfg(unix)]
+    pub(super) about: fn(&str) -> Option<PrinterAbout>,
+    /// Whether a queue takes a PDF as it is, when that is known.
+    #[cfg(unix)]
+    pub(super) pdf: fn(&str) -> Option<Option<bool>>,
+    /// What the system says about a queue, and how many paper sizes it has.
+    #[cfg(windows)]
+    pub(super) about: fn(&str) -> Option<(PrinterAbout, usize)>,
+    /// The default paper of a queue.
+    #[cfg(windows)]
+    pub(super) default_paper: fn(&str) -> Option<Option<PrintPaper>>,
+}
+
+impl Spooler {
+    const SYSTEM: Self = Self {
+        printers: system_printers,
+        #[cfg(unix)]
+        papers: system_papers,
+        #[cfg(unix)]
+        margins: system_margins,
+        #[cfg(unix)]
+        options: system_options,
+        #[cfg(unix)]
+        about: |printer| Some(PrinterAbout::of(printer)),
+        #[cfg(unix)]
+        pdf: |printer| Some(designcraft_engine::cmd::printer_accepts_pdf(printer)),
+        #[cfg(windows)]
+        about: |printer| Some((PrinterAbout::of(printer), craft_print::printer_papers(printer).len())),
+        #[cfg(windows)]
+        default_paper: |printer| Some(PrintPaper::default_of(printer)),
+    };
+
+    /// A spooler without printers, so no test depends on the queues of the machine it runs on.
+    const EMPTY: Self = Self {
+        printers: |_| Some(Printers { names: Vec::new(), default: None }),
+        #[cfg(unix)]
+        papers: |_| Some(Papers { names: Vec::new(), sizes: Vec::new(), default: None }),
+        #[cfg(unix)]
+        margins: |_, _, _| Some(None),
+        #[cfg(unix)]
+        options: |_| Some(Ok(Vec::new())),
+        #[cfg(unix)]
+        about: |_| Some(PrinterAbout::default()),
+        #[cfg(unix)]
+        pdf: |_| Some(None),
+        #[cfg(windows)]
+        about: |_| Some((PrinterAbout::default(), 0)),
+        #[cfg(windows)]
+        default_paper: |_| Some(None),
+    };
+}
+
+impl Default for Spooler {
+    fn default() -> Self {
+        if cfg!(test) { Self::EMPTY } else { Self::SYSTEM }
+    }
+}
+
+/// Whether the scheduler answers at all. craft-print's lookups give an empty list both for nothing to list and for no
+/// answer, so an empty one is checked with this.
+#[cfg(unix)]
+fn scheduler_answers() -> bool {
+    use craft_print::cups;
+    cups::configured_servers().and_then(|servers| cups::printers_at(&servers)).is_ok()
+}
+
+/// Windows and the browser have no second way to ask.
+#[cfg(not(unix))]
+fn scheduler_answers() -> bool {
+    true
+}
+
+fn system_printers(_: &str) -> Option<Printers> {
+    let queues = craft_print::printer_queues();
+    if queues.is_empty() && !scheduler_answers() {
+        return None;
+    }
+    let default = queues.iter().find(|queue| queue.default).map(|queue| queue.name.clone());
+    Some(Printers { names: queues.into_iter().map(|queue| queue.name).collect(), default })
+}
+
+#[cfg(unix)]
+fn system_papers(printer: &str) -> Option<Papers> {
+    let papers = Papers::of(printer);
+    (!papers.names.is_empty() || scheduler_answers()).then_some(papers)
+}
+
+#[cfg(unix)]
+fn system_margins(printer: &str, media: &str, (width, height): (f64, f64)) -> Option<Option<[f64; 4]>> {
+    let margins = craft_print::cups::paper_margins(printer, media, width, height);
+    Some(margins.map(|[left, bottom, right, top]| [left, top, right, bottom]))
+}
+
+#[cfg(unix)]
+fn system_options(printer: &str) -> Option<QueueOptions> {
+    let options = designcraft_engine::cmd::read_printer_options(printer).map_err(|error| error.to_string());
+    let nothing = options.as_ref().is_ok_and(Vec::is_empty);
+    (!nothing || scheduler_answers()).then_some(options)
+}
+
+/// The lookup of the printers, and whether Refresh asked for it.
+#[derive(Clone, Debug, Default)]
+pub(super) struct PrinterDraft {
+    pub(super) list: Lookup<Printers>,
+    refreshed: bool,
+}
+
+impl PrinterDraft {
+    /// The answer that came in this call, `None` inside for no answer, and whether Refresh asked for it.
+    pub(super) fn poll(&mut self, ctx: &egui::Context, spooler: &Spooler) -> Option<(Option<Printers>, bool)> {
+        if !self.list.poll(ctx, "", spooler.printers) {
+            return None;
+        }
+        let answer = if self.list.failed() { None } else { self.list.last().cloned() };
+        Some((answer, std::mem::take(&mut self.refreshed)))
+    }
+
+    pub(super) fn refresh(&mut self) {
+        self.list.again();
+        self.refreshed = true;
     }
 }
 
 /// The papers of a CUPS queue.
 #[cfg(unix)]
 #[derive(Clone, Debug, Default)]
-struct Papers {
+pub(super) struct Papers {
     /// (key, label) of each.
     names: Vec<(String, String)>,
     /// Width and height of each in points, in the same order.
@@ -127,10 +345,30 @@ impl Papers {
         Self { names: catalog.sizes.into_iter().map(|size| (size.key, size.label)).collect(), sizes, default: catalog.default }
     }
 
-    /// The paper with the key `media`, or the default one when that is empty, and its key. Its margins are not known here.
-    fn chosen(&self, media: &str) -> Option<(&str, PrintPaper)> {
-        let key = if media.is_empty() { self.default.as_deref()? } else { media };
-        let ((key, label), (width, height)) = self.names.iter().zip(&self.sizes).find(|((name, _), _)| name == key)?;
+    /// Adds a paper of `size`, labelled by its key; the first one is the default.
+    #[cfg(test)]
+    pub(super) fn add(&mut self, key: &str, size: (f64, f64)) {
+        self.names.push((key.to_owned(), key.to_owned()));
+        self.sizes.push(size);
+        self.default.get_or_insert_with(|| key.to_owned());
+    }
+
+    /// The paper `choice` names, or the default one, and its key; none for a size the queue doesn't have. Its margins are not
+    /// known here.
+    fn chosen(&self, choice: &PaperChoice) -> Option<(&str, PrintPaper)> {
+        let mut papers = self.names.iter().zip(&self.sizes);
+        let ((key, label), (width, height)) = match choice {
+            PaperChoice::Printer => papers.find(|((name, _), _)| Some(name) == self.default.as_ref())?,
+            PaperChoice::Media(key) => papers.find(|((name, _), _)| name == key)?,
+            PaperChoice::Named(id) => {
+                let (name, width, height) = print_paper_size(id)?;
+                let near = |size: &(f64, f64)| (size.0 - width).abs() <= 1.0 && (size.1 - height).abs() <= 1.0;
+                let mut same = papers.filter(|(_, size)| near(size)).peekable();
+                let first = same.peek().copied();
+                same.find(|((key, label), _)| key.eq_ignore_ascii_case(name) || label.eq_ignore_ascii_case(name)).or(first)?
+            }
+            PaperChoice::Custom => return None,
+        };
         Some((key.as_str(), PrintPaper { width: *width, height: *height, label: Some(label.clone()), margins: None }))
     }
 }
@@ -145,119 +383,111 @@ pub(super) struct QueueDraft {
     /// The unprintable margins (left, top, right, bottom; points) of the paper with this key, `None` when the queue doesn't
     /// say.
     margins: Option<(String, Lookup<Option<[f64; 4]>>)>,
-    /// The options of its driver that no other setting of the dialog is for, or why they can't be read.
-    options: Lookup<Result<Vec<craft_print::PrinterOption>, String>>,
+    options: Lookup<QueueOptions>,
+    /// The options it listed last.
+    listed_options: Vec<craft_print::PrinterOption>,
     about: Lookup<PrinterAbout>,
     /// Whether it takes a PDF as it is, when that is known.
     pdf: Lookup<Option<bool>>,
 }
 
+/// What the dialog says when the papers of a queue could not be read, an i18n key.
+#[cfg(unix)]
+pub(super) const PAPERS_FAILED: &str = "The printer's paper sizes could not be read.";
+/// The same for its options.
+#[cfg(unix)]
+pub(super) const OPTIONS_FAILED: &str = "The printer's options could not be read.";
+
 #[cfg(unix)]
 impl QueueDraft {
-    /// Takes the answers that have come, and asks about `printer` when it isn't the queue asked about.
-    pub(super) fn poll(&mut self, ctx: &egui::Context, printer: &str) {
+    /// Takes the answers that have come, and asks about `printer` when it isn't the queue asked about. Returns what to say
+    /// about lookups that failed in this call, as i18n keys.
+    pub(super) fn poll(&mut self, ctx: &egui::Context, printer: &str, spooler: &Spooler) -> Vec<&'static str> {
         if self.printer.as_deref() != Some(printer) {
             *self = Self { printer: Some(printer.to_owned()), ..Self::default() };
         }
+        let mut said = Vec::new();
         // The system's default queue, chosen by no name, can't be asked.
         if printer.is_empty() {
-            return;
+            return said;
         }
-        if matches!(self.papers, Lookup::NotAsked) {
-            self.papers = Lookup::start(ctx, printer, Papers::of);
+        if self.papers.poll(ctx, printer, spooler.papers) && self.papers.failed() {
+            said.push(PAPERS_FAILED);
         }
-        if matches!(self.options, Lookup::NotAsked) {
-            let ask = |printer: &str| designcraft_engine::cmd::read_printer_options(printer).map_err(|error| error.to_string());
-            self.options = Lookup::start(ctx, printer, ask);
+        if self.options.poll(ctx, printer, spooler.options) {
+            match &self.options {
+                Lookup::Answered(Ok(options)) => self.listed_options.clone_from(options),
+                _ => said.push(OPTIONS_FAILED),
+            }
         }
-        if matches!(self.about, Lookup::NotAsked) {
-            self.about = Lookup::start(ctx, printer, PrinterAbout::of);
-        }
-        if matches!(self.pdf, Lookup::NotAsked) {
-            self.pdf = Lookup::start(ctx, printer, designcraft_engine::cmd::printer_accepts_pdf);
-        }
-        self.papers.poll();
-        self.options.poll();
-        self.about.poll();
-        self.pdf.poll();
+        self.about.poll(ctx, printer, spooler.about);
+        self.pdf.poll(ctx, printer, spooler.pdf);
+        said
     }
 
-    /// Asks for the margins of the paper `media` (empty: the queue's default one) once the queue has named its papers, and
-    /// takes the answer when it has come.
-    pub(super) fn poll_margins(&mut self, ctx: &egui::Context, media: &str) {
-        let (Some(printer), Lookup::Answered(papers)) = (&self.printer, &self.papers) else { return };
-        let Some((key, paper)) = papers.chosen(media) else { return };
+    /// Asks for the margins of the paper `choice` names once the queue has named its papers, and takes the answer when it has
+    /// come.
+    pub(super) fn poll_margins(&mut self, ctx: &egui::Context, choice: &PaperChoice, spooler: &Spooler) {
+        let (Some(printer), Some(papers)) = (&self.printer, self.papers.last()) else { return };
+        let Some((key, paper)) = papers.chosen(choice) else { return };
         if self.margins.as_ref().is_none_or(|(asked, _)| asked != key) {
-            let media = key.to_owned();
-            let ask = move |printer: &str| {
-                let margins = craft_print::cups::paper_margins(printer, &media, paper.width, paper.height);
-                margins.map(|[left, bottom, right, top]| [left, top, right, bottom])
-            };
-            self.margins = Some((key.to_owned(), Lookup::start(ctx, printer, ask)));
+            self.margins = Some((key.to_owned(), Lookup::default()));
         }
-        if let Some((_, margins)) = &mut self.margins {
-            margins.poll();
+        if let Some((key, margins)) = &mut self.margins {
+            let (ask, media) = (spooler.margins, key.clone());
+            margins.poll(ctx, printer, move |printer: &str| ask(printer, &media, (paper.width, paper.height)));
         }
     }
 
-    /// The paper `media`, or the queue's default one when that is empty, as far as the queue has answered.
-    fn paper(&self, media: &str) -> PaperDraft {
-        let papers = match &self.papers {
-            Lookup::Answered(papers) => papers,
-            Lookup::Waiting(_) => return PaperDraft { paper: None, waiting: true },
-            Lookup::NotAsked | Lookup::Failed => return PaperDraft::default(),
-        };
-        let Some((key, paper)) = papers.chosen(media) else { return PaperDraft::default() };
-        let (margins, waiting) = match self.margins.as_ref().filter(|(asked, _)| asked == key) {
-            Some((_, Lookup::Answered(margins))) => (*margins, false),
-            Some((_, Lookup::Failed)) => (None, false),
-            _ => (None, true),
-        };
-        PaperDraft { paper: Some(PrintPaper { margins, ..paper }), waiting }
+    /// The queue's paper that `choice` names, as far as the queue has answered.
+    fn paper(&self, choice: &PaperChoice) -> PaperDraft {
+        let Some(papers) = self.papers.last() else { return PaperDraft { paper: None, waiting: self.papers.loading() } };
+        let Some((key, paper)) = papers.chosen(choice) else { return PaperDraft::default() };
+        let asked = self.margins.as_ref().filter(|(asked, _)| asked == key).map(|(_, margins)| margins);
+        let known = asked.and_then(Lookup::last).copied();
+        let waiting = known.is_none() && !asked.is_some_and(Lookup::failed);
+        PaperDraft { paper: Some(PrintPaper { margins: known.flatten(), ..paper }), waiting }
     }
 
     /// The driver options of the queue, none before it has answered.
     pub(super) fn options(&self) -> &[craft_print::PrinterOption] {
-        match &self.options {
-            Lookup::Answered(Ok(options)) => options,
-            _ => &[],
-        }
+        &self.listed_options
     }
 
     fn facts(&self) -> PrinterFacts<'_> {
-        let options = self.options.answer().and_then(|options| options.as_ref().ok());
+        let known = matches!(self.options.last(), Some(Ok(_)));
         PrinterFacts {
-            about: self.about.answer(),
-            options: options.map(|options| (options.len(), designcraft_engine::cmd::printer_option_groups(options))),
+            about: self.about.last(),
+            options: known.then(|| (self.options().len(), designcraft_engine::cmd::printer_option_groups(self.options()))),
             papers: self.papers().len(),
-            waiting: matches!(self.about, Lookup::Waiting(_)) || self.options_loading() || matches!(self.papers, Lookup::Waiting(_)),
+            waiting: self.about.pending() || self.options.pending() || self.papers.pending(),
         }
     }
 
     pub(super) fn options_loading(&self) -> bool {
-        matches!(self.options, Lookup::Waiting(_))
+        self.options.loading()
     }
 
     pub(super) fn options_failed(&self) -> bool {
-        matches!(self.options, Lookup::Failed | Lookup::Answered(Err(_)))
+        self.options.failed() || matches!(self.options, Lookup::Answered(Err(_)))
     }
 
     /// The system's words for why the options can't be read, when it gave any.
     pub(super) fn options_error(&self) -> Option<&str> {
-        self.options.answer()?.as_ref().err().map(String::as_str)
+        if let Lookup::Answered(Err(why)) = &self.options { Some(why) } else { None }
     }
 
     /// Whether the queue takes a PDF as it is; `None` while or when that isn't known.
     pub(super) fn takes_pdf(&self) -> Option<bool> {
-        if let Lookup::Answered(pdf) = &self.pdf { *pdf } else { None }
+        self.pdf.last().copied().flatten()
     }
 
     pub(super) fn takes_pdf_loading(&self) -> bool {
-        matches!(self.pdf, Lookup::Waiting(_))
+        self.pdf.pending()
     }
 
     pub(super) fn ask_options_again(&mut self) {
-        self.options = Lookup::NotAsked;
+        self.options.again();
     }
 
     /// These answers, with whether the queue takes a PDF.
@@ -266,47 +496,63 @@ impl QueueDraft {
         Self { pdf: Lookup::Answered(pdf), ..self }
     }
 
-    /// The answers of the queue `printer`: its driver's `options`, no papers, and nothing about PDF.
-    #[cfg(test)]
-    pub(super) fn answered(printer: &str, options: Vec<craft_print::PrinterOption>) -> Self {
-        let papers = Lookup::Answered(Papers::default());
-        Self {
-            printer: Some(printer.to_owned()),
-            papers,
-            margins: None,
-            options: Lookup::Answered(Ok(designcraft_engine::cmd::own_printer_options(options))),
-            about: Lookup::Answered(PrinterAbout::default()),
-            pdf: Lookup::Answered(None),
-        }
-    }
-
     /// These answers, with what the system says `about` the queue.
     #[cfg(test)]
     pub(super) fn with_about(self, about: PrinterAbout) -> Self {
         Self { about: Lookup::Answered(about), ..self }
     }
 
+    /// The answers of the queue `printer`: its driver's `options`, no papers, and nothing about PDF.
+    #[cfg(test)]
+    pub(super) fn answered(printer: &str, options: Vec<craft_print::PrinterOption>) -> Self {
+        let options = designcraft_engine::cmd::own_printer_options(options);
+        Self {
+            printer: Some(printer.to_owned()),
+            papers: Lookup::Answered(Papers::default()),
+            margins: None,
+            options: Lookup::Answered(Ok(options.clone())),
+            listed_options: options,
+            about: Lookup::Answered(PrinterAbout::default()),
+            pdf: Lookup::Answered(None),
+        }
+    }
+
     /// The queue offering one more paper, `width` × `height` points with `margins`; the first one is its default.
     #[cfg(test)]
-    pub(super) fn offering(mut self, key: &str, (width, height): (f64, f64), margins: [f64; 4]) -> Self {
+    pub(super) fn offering(mut self, key: &str, size: (f64, f64), margins: [f64; 4]) -> Self {
         if let Lookup::Answered(papers) = &mut self.papers {
-            papers.names.push((key.to_owned(), key.to_owned()));
-            papers.sizes.push((width, height));
-            papers.default.get_or_insert_with(|| key.to_owned());
+            papers.add(key, size);
         }
         self.margins = Some((key.to_owned(), Lookup::Answered(Some(margins))));
         self
     }
 
-    /// Asks again at the next [`poll`](Self::poll).
-    pub(super) fn forget(&mut self) {
-        *self = Self::default();
+    /// The paper sizes of the queue as (key, label), none before it has answered.
+    pub(super) fn papers(&self) -> &[(String, String)] {
+        self.papers.last().map_or(&[], |papers| papers.names.as_slice())
     }
 
-    pub(super) fn papers(&self) -> &[(String, String)] {
-        match &self.papers {
-            Lookup::Answered(papers) => &papers.names,
-            _ => &[],
+    /// Whether the queue has answered and doesn't offer the paper `key`.
+    pub(super) fn lacks_paper(&self, key: &str) -> bool {
+        matches!(&self.papers, Lookup::Answered(papers) if !papers.names.iter().any(|(offered, _)| offered == key))
+    }
+
+    pub(super) fn papers_failed(&self) -> bool {
+        self.papers.failed()
+    }
+
+    pub(super) fn ask_papers_again(&mut self) {
+        self.papers.again();
+    }
+
+    /// Asks for everything again; the answers so far hold until then.
+    pub(super) fn again(&mut self) {
+        self.papers.again();
+        self.options.again();
+        self.about.again();
+        self.pdf.again();
+        if let Some((_, margins)) = &mut self.margins {
+            margins.again();
         }
     }
 }
@@ -327,20 +573,20 @@ pub(super) struct DriverDraft {
 #[cfg(windows)]
 impl DriverDraft {
     /// Asks about `printer` and its default paper when it isn't the queue asked about, and takes the answers that have come.
-    pub(super) fn poll(&mut self, ctx: &egui::Context, printer: &str) {
+    pub(super) fn poll(&mut self, ctx: &egui::Context, printer: &str, spooler: &Spooler) {
         // The system's default queue, chosen by no name, can't be asked.
         if printer.is_empty() {
             self.paper = None;
-            self.about = Lookup::NotAsked;
+            self.about = Lookup::default();
             return;
         }
         if self.paper.as_ref().is_none_or(|(asked, _)| asked != printer) {
-            self.paper = Some((printer.to_owned(), Lookup::start(ctx, printer, PrintPaper::default_of)));
-            self.about = Lookup::start(ctx, printer, |printer| (PrinterAbout::of(printer), craft_print::printer_papers(printer).len()));
+            self.paper = Some((printer.to_owned(), Lookup::default()));
+            self.about = Lookup::default();
         }
-        self.about.poll();
+        self.about.poll(ctx, printer, spooler.about);
         if let Some((_, paper)) = &mut self.paper {
-            paper.poll();
+            paper.poll(ctx, printer, spooler.default_paper);
         }
     }
 
@@ -348,15 +594,14 @@ impl DriverDraft {
     /// craft-print leaves it out of the job (`craft_print::Job::driver_settings`).
     fn paper(&self) -> PaperDraft {
         match &self.paper {
-            Some((_, Lookup::Answered(paper))) => PaperDraft { paper: paper.clone(), waiting: false },
-            Some((_, Lookup::Waiting(_))) => PaperDraft { paper: None, waiting: true },
-            _ => PaperDraft::default(),
+            Some((_, asked)) => PaperDraft { paper: asked.last().cloned().flatten(), waiting: asked.pending() },
+            None => PaperDraft::default(),
         }
     }
 
     fn facts(&self) -> PrinterFacts<'_> {
-        let (about, papers) = self.about.answer().map_or((None, 0), |(about, papers)| (Some(about), *papers));
-        PrinterFacts { about, options: None, papers, waiting: matches!(self.about, Lookup::Waiting(_)) }
+        let (about, papers) = self.about.last().map_or((None, 0), |(about, papers)| (Some(about), *papers));
+        PrinterFacts { about, options: None, papers, waiting: self.about.pending() }
     }
 }
 
@@ -393,13 +638,13 @@ fn apply_driver_properties(
     job.driver_settings = dialog.print_driver.settings.clone().filter(|settings| settings.printer() == printer);
     match properties(&mut job) {
         Ok(Some(choices)) => {
-            match copy_back(lang, dialog, choices) {
-                Some(said) => dialog.fields.insert(NOTICE.into(), json!(said)),
-                None => dialog.fields.remove(NOTICE),
-            };
+            let said = copy_back(lang, dialog, choices);
             dialog.print_driver.settings = job.driver_settings;
             dialog.print_driver.error = None;
-            dialog.fields.remove("status");
+            edited(dialog);
+            if let Some(said) = said {
+                dialog.fields.insert(NOTICE.into(), json!(said));
+            }
             Ok(())
         }
         Ok(None) => Ok(()),
@@ -453,7 +698,8 @@ mod tests {
     #[test]
     fn driver_properties_refusal_keeps_print_open_until_retry_or_queue_switch() {
         let mut app = DesignApp::new(designcraft_engine::Session::new(), crate::Services::default());
-        let mut d = Dialog::new("print", json!({"printer":"Office","pages":"1-2"}));
+        app.run("file.new", json!({})).unwrap();
+        let mut d = super::super::print_dialog::draft(&mut app, json!({"printer":"Office","pages":"1-2"}));
         let fail = |_: &mut craft_print::Job| Err(craft_print::Error::Spool("driver settings unavailable".into()));
         let why = apply_driver_properties(&mut d, "en", fail).unwrap_err();
         apply_driver_properties(&mut d, "en", |_| Ok(None)).unwrap();

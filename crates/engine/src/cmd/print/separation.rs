@@ -149,7 +149,7 @@ impl InkChoice {
         let angle = match object.get("angle") {
             None | Some(Value::Null) => None,
             Some(v) => {
-                Some(v.as_f64().filter(|a| a.is_finite()).map(turn).ok_or_else(|| bad(id, format!("`angle` is a number of degrees, not {v}")))?)
+                Some(v.as_f64().filter(|a| a.is_finite()).map(turn).ok_or_else(|| bad(id, format!("`inks.angle` is a number of degrees, not {v}")))?)
             }
         };
         Ok(Self { ink, print, frequency, angle })
@@ -306,7 +306,7 @@ fn twice(id: &str, ink: &str) -> crate::EngineError {
 /// Refuses a screen whose dots would be smaller than two pixels.
 fn check_frequency(id: &str, frequency: Option<f64>, dpi: f64) -> Result<()> {
     match frequency {
-        Some(lpi) if lpi > dpi / 2.0 => Err(bad(id, format!("`frequency` {lpi} lpi is too high for {dpi} dpi"))),
+        Some(lpi) if lpi > dpi / 2.0 => Err(bad(id, format!("`inks.frequency` {lpi} lpi is too high for {dpi} dpi"))),
         _ => Ok(()),
     }
 }

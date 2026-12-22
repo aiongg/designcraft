@@ -542,3 +542,125 @@ fn text_as_black_prints_no_colored_text() {
         assert_eq!(black[3], plain[3], "{mode}: the art stays");
     }
 }
+
+/// The colour `p`'s job prints the middle of the cyan box in.
+fn printed_box(s: &mut Session, p: &Value) -> [u8; 3] {
+    let mut color = [0; 3];
+    print_with(s, p, |pdf, _| {
+        let page = designcraft_render::render_pdf_page_checked(pdf, 0, 180).unwrap();
+        let px = page.data()[30 * usize::from(page.width()) + 80];
+        color = [px.r, px.g, px.b];
+        Ok("ok".into())
+    })
+    .unwrap();
+    color
+}
+
+/// Preserve RGB Numbers in Composite RGB sends a document's own RGB numbers; without it they convert into sRGB.
+#[test]
+fn preserved_rgb_numbers_print_as_they_are() {
+    let mut s = colored_page();
+    s.execute("swatch.create", &json!({"name": "Leaf", "color": "#33cc66"})).unwrap();
+    s.edit(|d, _| {
+        d.color_profiles.rgb = Some(designcraft_color::cms::DocProfile { name: designcraft_color::cms::ADOBE_RGB.into(), asset: None });
+        for spread in &mut d.spreads {
+            for item in &mut std::sync::Arc::make_mut(spread).items {
+                std::sync::Arc::make_mut(item).fill = designcraft_doc::Fill::swatch("Leaf");
+            }
+        }
+        Ok(Value::Null)
+    })
+    .unwrap();
+    let kept = printed_box(&mut s, &json!({"colorMode": "rgb", "colorManagement": {"preserveRgb": true}}));
+    let converted = printed_box(&mut s, &json!({"colorMode": "rgb"}));
+    let off = |c: [u8; 3]| c.iter().zip([0x33, 0xcc, 0x66]).map(|(a, b): (&u8, u8)| a.abs_diff(b)).max().unwrap();
+    assert!(off(kept) <= 2, "the swatch's numbers: {kept:?}");
+    assert!(off(converted) > 8, "converted from Adobe RGB: {converted:?}");
+}
+
+/// Text As Black is black, not the dark grey K alone renders as, wherever the pages end up as RGB or grey.
+#[test]
+fn text_as_black_is_black_in_rgb_and_gray_pages() {
+    let mut s = Session::new();
+    s.execute("file.new", &json!({"width": 200, "height": 100, "pages": 1})).unwrap();
+    s.execute("frame.create", &json!({"rect": [10, 10, 190, 90], "content": "text", "text": "HHHHHHHH"})).unwrap();
+    let mut darkest = |mut p: Value, black: bool| {
+        p["textAsBlack"] = json!(black);
+        let mut darkest = u8::MAX;
+        print_with(&mut s, &p, |pdf, _| {
+            let page = designcraft_render::render_pdf_page_checked(pdf, 0, 1600).unwrap();
+            darkest = page.data().iter().map(|px| px.r.max(px.g).max(px.b)).min().unwrap();
+            Ok("ok".into())
+        })
+        .unwrap();
+        darkest
+    };
+    for p in [
+        json!({"asBitmap": true}),
+        json!({"asBitmap": true, "colorMode": "gray"}),
+        json!({"colorMode": "gray"}),
+        json!({"colorMode": "rgb"}),
+        json!({"output": {"conversion": "destination", "destination": designcraft_color::cms::SRGB}}),
+    ] {
+        let (ink, black) = (darkest(p.clone(), false), darkest(p.clone(), true));
+        assert!(black < 8 && ink > black + 8, "{p}: [Black] prints {ink}, Text As Black {black}");
+    }
+}
+
+/// The reported conversion is the one the file holds: a PDF standard leaves out one it has no room for.
+#[test]
+fn the_reported_conversion_is_the_files() {
+    let mut s = colored_page();
+    let srgb = designcraft_color::cms::SRGB;
+    for (standard, destination, reported) in [
+        ("none", srgb, json!(srgb)),
+        ("none", designcraft_color::cms::GENERIC_CMYK, json!(designcraft_color::cms::GENERIC_CMYK)),
+        ("a2b", srgb, json!(srgb)),
+        ("a2b", designcraft_color::cms::GENERIC_CMYK, Value::Null),
+        ("x4", srgb, Value::Null),
+    ] {
+        let p = json!({"standard": standard, "output": {"conversion": "destination", "destination": destination}, "dryRun": true});
+        let colour = s.execute("file.print", &p).unwrap()["colour"].clone();
+        assert_eq!(colour["destination"], reported, "{p}");
+        assert_eq!(colour["conversion"] == "none", reported.is_null(), "{p}");
+    }
+}
+
+/// Without colour settings a job sends the file Export PDF writes with the same settings, byte for byte.
+#[test]
+fn a_plain_print_is_the_exported_file() {
+    let mut s = colored_page();
+    s.execute("frame.create", &json!({"rect": [10, 60, 160, 110], "content": "text", "text": "Plain"})).unwrap();
+    s.edit(|d, _| {
+        let mut gradient = designcraft_color::Gradient::default();
+        gradient.stops[0].color = designcraft_color::Color::rgb(0.9, 0.2, 0.1);
+        gradient.stops[0].midpoint = 0.3;
+        for (name, value) in [
+            ("Fade", designcraft_color::SwatchValue::Gradient { gradient }),
+            (
+                "Spot",
+                designcraft_color::SwatchValue::Color {
+                    color: designcraft_color::Color::cmyk(0.0, 0.5, 1.0, 0.0),
+                    color_type: designcraft_color::swatch::ColorType::Spot,
+                },
+            ),
+        ] {
+            d.swatches.push(designcraft_color::Swatch { name: name.into(), value, locked: false, named: true, hidden: false });
+        }
+        Ok(Value::Null)
+    })
+    .unwrap();
+    for (x, swatch) in [(20, "Fade"), (90, "Spot")] {
+        let id = s.execute("frame.create", &json!({"rect": [x, 20, x + 50, 40]})).unwrap()["id"].clone();
+        s.execute("object.fill", &json!({"ids": [id], "swatch": swatch})).unwrap();
+    }
+    for mut p in [json!({}), json!({"standard": "x4", "bleed": true}), json!({"marks": true, "output": {"conversion": "destination"}})] {
+        p["created"] = json!(1_700_000_000);
+        let exported = crate::cmd::file::base64_decode(s.execute("file.exportPdf", &p).unwrap()["base64"].as_str().unwrap());
+        print_with(&mut s, &p, |pdf, _| {
+            assert!(pdf == exported, "{p}");
+            Ok("ok".into())
+        })
+        .unwrap();
+    }
+}

@@ -6,15 +6,16 @@ use std::sync::Arc;
 
 use designcraft_doc::Document;
 use designcraft_geom::{Affine, Rect};
-use designcraft_pdf::sheets::{cut, place_on_paper};
+use designcraft_pdf::sheets::{PaperSheet, TOLERANCE, cut, place_on_paper, turned_margins};
 use designcraft_pdf::{PageSheet, PdfOptions, page_sheets};
 use serde_json::{Value, json};
 
 use super::color::{ColorMode, ColorPlan};
+use super::paper::{Ask, Laid, SheetKeys, Sheets};
 use super::pdf_file::PdfFile;
-use super::selection::{self, Jobs};
+use super::selection::{self, JobList, Jobs};
 use super::separation::Film;
-use super::{PageOrder, build_job, run, scope};
+use super::{PageOrder, build_job, groups, run, scope};
 use crate::cmd::{bad, export, str_param};
 use crate::{EngineError, Result, Session};
 
@@ -22,10 +23,13 @@ const ID: &str = "file.printLayout";
 
 /// The warning for a job whose paper nobody named.
 const PAPER_UNKNOWN: &str = "The paper size is not known; the preview assumes paper that exactly fits the page";
-const OFF_PAPER: &str = "The page, bleed, slug or marks do not fit the paper";
+const OFF_PAPER: &str = "The page, bleed or marks do not fit the paper";
 const OFF_PRINTABLE: &str = "Part of the page falls outside the printable area";
 /// The warnings that say what a sheet's `overflow` shows.
 pub const OVERFLOW_WARNINGS: [&str; 2] = [OFF_PAPER, OFF_PRINTABLE];
+
+/// The refusal of margins that cover the paper.
+pub(super) const NO_PRINTABLE: &str = "`imageable` leaves nothing of the paper to print on";
 
 /// Unprintable edges in points: left, top, right, bottom.
 type Margins = [f64; 4];
@@ -57,6 +61,19 @@ impl PrintPaper {
         let [left, top, right, bottom] = self.margins.filter(|margins| margins.iter().all(|edge| *edge >= 0.0))?;
         let (x1, y1) = (self.width - right, self.height - bottom);
         (left < x1 && top < y1).then(|| Rect::new(left, top, x1, y1))
+    }
+
+    /// The paper as `page` lies on it: printers turn a page that is wider than tall a quarter on paper that isn't, and the
+    /// other way round.
+    fn turned_for(&self, page: Rect) -> Self {
+        let wider = |width: f64, height: f64| width > height + TOLERANCE;
+        let landscape = wider(page.width(), page.height());
+        let across = (landscape && wider(self.height, self.width)) || (wider(page.height(), page.width()) && wider(self.width, self.height));
+        if !across {
+            return self.clone();
+        }
+        let margins = self.margins.map(|margins| turned_margins(margins, landscape));
+        Self { width: self.height, height: self.width, label: self.label.clone(), margins }
     }
 }
 
@@ -90,73 +107,246 @@ fn layout(s: &mut Session, given: &Value) -> Result<Value> {
     let p = &p;
     let doc = &selection::printed_document(&s.doc()?.doc, p)?;
     let colors = ColorPlan::parse("file.print", p)?;
+    let keys = SheetKeys::parse("file.print", p)?;
+    let p = &keys.page_params(p);
     let opts = export::options_for("file.print", &colors.apply(p), doc.page_count())?;
     let order = PageOrder::parse("file.print", p, opts.spreads)?;
     let job = build_job("file.print", p, String::new(), craft_print::backend())?;
-    let film = run::check(p, &job)?.separation.film;
-    let (sheets, jobs) = job_sheets(doc, p, &opts, &order)?;
-    describe(doc, p, &Laid { colors: &colors, job: &job, to_file: file.is_some(), film, sheets: &sheets, jobs: &jobs })
+    let run::Checked { per_job, separation, .. } = run::check(p, &job)?;
+    let film = separation.film;
+    let to_file = file.is_some();
+    // With `paperSize` the caller has asked the printer.
+    let ask = if to_file || p.get("paperSize").is_some_and(|size| !size.is_null()) { Ask::Nobody } else { Ask::Printer };
+    let on_paper = Sheets::find("file.print", p, &keys, ask, craft_print::backend())?;
+    let mut jobs = selection::visible_jobs(doc, p, &opts, &order)?;
+    let list = std::mem::take(&mut jobs.list);
+    let cx = LayoutCx { colors: &colors, keys: &keys, job: &job, to_file, film, jobs: &jobs };
+    match on_paper {
+        Some(sheets) => {
+            let mut laid = Vec::new();
+            for (_, pages) in list.into_iter().flat_map(|(title, pages)| groups::split(doc, title, pages, per_job, opts.spreads)) {
+                laid.push(sheets.lay_out(doc, &PdfOptions { pages, ..opts.clone() }, film, None)?);
+            }
+            describe(doc, p, &cx, Placed::Planned(&sheets, &laid))
+        }
+        None => describe(doc, p, &cx, Placed::Fitted(&job_sheets(doc, &opts, list)?)),
+    }
 }
 
-/// The sheets of a print, and the settings that place them on the paper.
-pub(super) struct Laid<'a> {
+/// The settings of a print that say how its sheets are laid out.
+pub(super) struct LayoutCx<'a> {
     pub(super) colors: &'a ColorPlan,
+    pub(super) keys: &'a SheetKeys,
     pub(super) job: &'a craft_print::Job,
     /// The print is saved as a PDF.
     pub(super) to_file: bool,
     pub(super) film: Film,
-    pub(super) sheets: &'a [PageSheet],
+    /// What the print leaves out; its `list` isn't read.
     pub(super) jobs: &'a Jobs,
 }
 
+/// What puts the pages of a print on its paper.
+pub(super) enum Placed<'a> {
+    /// The printer; these are the pages.
+    Fitted(&'a [PageSheet]),
+    /// The engine, on the sheets of these jobs.
+    Planned(&'a Sheets<'a>, &'a [Laid]),
+}
+
 /// The layout of the sheet that `p` shows of those of `doc`.
-pub(super) fn describe(doc: &Document, p: &Value, laid: &Laid<'_>) -> Result<Value> {
-    let Laid { colors, job, to_file, film, sheets, jobs } = *laid;
+pub(super) fn describe(doc: &Document, p: &Value, cx: &LayoutCx<'_>, placed: Placed<'_>) -> Result<Value> {
+    let LayoutCx { colors, keys, film, jobs, .. } = *cx;
+    let mut out = match placed {
+        Placed::Planned(sheets, laid) => planned(doc, p, sheets, laid, cx.to_file)?,
+        Placed::Fitted(sheets) => fitted_by_printer(doc, p, sheets, cx)?,
+    };
+    if let Some(warnings) = out["warnings"].as_array_mut() {
+        warnings.extend(keys.warnings().into_iter().map(Value::from));
+    }
+    out["outputMode"] = json!(output_mode(colors));
+    out["flip"] = json!({"horizontal": film.horizontal, "vertical": film.vertical});
+    out["sheets"][0]["position"] = json!(keys.position_id());
+    out["skippedHidden"] = json!(jobs.skipped_hidden);
+    out["skippedBlank"] = json!(jobs.skipped_blank.iter().map(|&page| selection::position(doc, page)).collect::<Vec<_>>());
+    out["sizes"] = json!(jobs.sizes);
+    // Of a book print, the document these are the sheets of.
+    out["document"] = Value::Null;
+    Ok(out)
+}
+
+/// The layout of a job that goes out as the PDF of its pages, which the printer puts on its paper.
+fn fitted_by_printer(doc: &Document, p: &Value, sheets: &[PageSheet], cx: &LayoutCx<'_>) -> Result<Value> {
+    let (film, to_file) = (cx.film, cx.to_file);
+    let shrink = matches!(cx.job.scaling, craft_print::Scaling::ShrinkToFit);
     let shown = shown_sheet(p, sheets.len())?;
     let sheet = sheets.get(shown).ok_or_else(|| bad(ID, "nothing to print"))?;
-    let given_paper = paper(p)?;
+    let given_paper = paper(ID, p)?;
     let mut warnings = Vec::new();
     // A PDF file has no paper: its pages are the sheets.
     if given_paper.is_none() && !to_file {
         warnings.push(PAPER_UNKNOWN);
     }
-    let paper = given_paper.as_ref();
-    let shrink = matches!(job.scaling, craft_print::Scaling::ShrinkToFit);
-    let (entry, warning) = sheet_entry(doc, sheet, shown + 1, paper, shrink, film);
+    let on_paper = given_paper.as_ref().map(|paper| paper.turned_for(sheet.media));
+    let (to_paper, scale) = place(sheet.media, on_paper.as_ref(), shrink);
+    let areas = on_paper.as_ref().map(|paper| (paper.area(), paper.printable().unwrap_or(paper.area())));
+    let (mut entry, warning) = sheet_entry(doc, sheet, to_paper * mirror(sheet.media, film), areas);
     warnings.extend(warning);
-    let paper = match paper {
+    let paper = match &on_paper {
         Some(paper) => json!({"width": paper.width, "height": paper.height, "source": "printer", "label": paper.label}),
         None => json!({"width": sheet.media.width(), "height": sheet.media.height(), "source": "document", "label": null}),
     };
-    let imageable = given_paper.as_ref().and_then(|paper| paper.printable().and(paper.margins));
+    let imageable = on_paper.as_ref().and_then(|paper| paper.printable().and(paper.margins));
+    let scales = sheets.iter().map(|sheet| place(sheet.media, given_paper.as_ref().map(|paper| paper.turned_for(sheet.media)).as_ref(), shrink).1);
+    entry["number"] = json!(shown + 1);
+    entry["scale"] = json!(scale);
+    entry["scaleHeight"] = json!(scale);
+    entry["turned"] = json!(0);
+    entry["orientation"] = json!(standing(paper["width"].as_f64() > paper["height"].as_f64()));
     Ok(json!({
-        "outputMode": output_mode(colors),
-        "flip": {"horizontal": film.horizontal, "vertical": film.vertical},
         "paper": paper,
-        "imageable": imageable.map(|[left, top, right, bottom]| json!({"left": left, "top": top, "right": right, "bottom": bottom})),
+        "imageable": imageable.map(edges),
         "sheets": [entry],
         "sheetCount": sheets.len(),
         "pageCount": sheets.iter().map(|sheet| sheet.pages.len()).sum::<usize>(),
-        "skippedHidden": jobs.skipped_hidden,
-        "skippedBlank": jobs.skipped_blank.iter().map(|&page| selection::position(doc, page)).collect::<Vec<_>>(),
-        "sizes": jobs.sizes,
-        // Of a book print, the document these are the sheets of.
-        "document": null,
+        "fitPercent": if shrink && given_paper.is_some() { percents(scales) } else { Value::Null },
         "warnings": warnings,
-        // PRT-P05: the limits and offsets of a custom paper size.
         "custom": null,
     }))
 }
 
-/// The sheets of every job `p` asks for, in the order they print, and the jobs.
-fn job_sheets(doc: &Document, p: &Value, opts: &PdfOptions, order: &PageOrder) -> Result<(Vec<PageSheet>, Jobs)> {
-    let jobs = selection::visible_jobs(doc, p, opts, order)?;
+/// The layout of the jobs `laid`, whose pages the engine puts on `sheets`.
+fn planned(doc: &Document, p: &Value, sheets: &Sheets<'_>, laid: &[Laid], to_file: bool) -> Result<Value> {
+    let count = laid.iter().map(|job| job.plan.sheets.len()).sum();
+    let shown = shown_sheet(p, count)?;
+    // The job of the sheet shown, and the sheet's place in it.
+    let mut at = shown;
+    let found = laid.iter().find_map(|job| {
+        let sheet = job.plan.sheets.get(at).map(|sheet| (job, sheet));
+        if sheet.is_none() {
+            at -= job.plan.sheets.len();
+        }
+        sheet
+    });
+    let (job, sheet) = found.ok_or_else(|| bad(ID, "nothing to print"))?;
+    let thumbnails = sheet.cells.iter().any(|cell| cell.outline.is_some());
+    let mut entry = if thumbnails { thumbnails_entry(doc, job, sheet) } else { planned_entry(doc, job, at, sheet)? };
+    let [width, height] = sheet.size;
+    let mut warnings: Vec<String> = Vec::new();
+    if sheets.source() == "document" && !to_file {
+        warnings.push(PAPER_UNKNOWN.to_owned());
+    }
+    for warning in laid.iter().flat_map(|job| &job.plan.warnings) {
+        if !warnings.contains(warning) {
+            warnings.push(warning.clone());
+        }
+    }
+    let area = sheet.area;
+    let imageable = sheets.margins_known().then(|| edges([area.x0, area.y0, width - area.x1, height - area.y1]));
+    entry["number"] = json!(shown + 1);
+    entry["orientation"] = json!(standing(width > height));
+    Ok(json!({
+        "paper": {"width": width, "height": height, "source": sheets.source(), "label": sheets.paper_name()},
+        "imageable": imageable,
+        "sheets": [entry],
+        "sheetCount": count,
+        "pageCount": laid.iter().flat_map(|job| &job.pages).map(|page| page.pages.len()).sum::<usize>(),
+        "fitPercent": percents(laid.iter().filter_map(|job| job.plan.fit).flat_map(|(least, most)| [least, most])),
+        "warnings": warnings,
+        "custom": sheets.custom(),
+    }))
+}
+
+/// The entry of `sheet`, the `at`th of `job`, with one page or a tile of it. The tiles of the page are listed where they lie
+/// around this one. The plan's own warnings say what is cut off.
+fn planned_entry(doc: &Document, job: &Laid, at: usize, sheet: &PaperSheet) -> Result<Value> {
+    let missing = || bad(ID, "nothing to print");
+    let cell = sheet.cells.first().ok_or_else(missing)?;
+    let (page, page_box) = job.pages.get(cell.page).zip(job.boxes.get(cell.page)).ok_or_else(missing)?;
+    let to_sheet = cell.matrix * page_box.turned_over() * Affine::translate(-page.media.origin().to_vec2());
+    // A tile is meant to show a part of the page.
+    let whole = Rect::new(0.0, 0.0, sheet.size[0], sheet.size[1]);
+    let (mut entry, _) = sheet_entry(doc, page, to_sheet, sheet.grid.is_none().then_some((whole, sheet.area)));
+    let [a, b, c, d, ..] = cell.matrix.as_coeffs();
+    entry["scale"] = json!(a.hypot(b));
+    entry["scaleHeight"] = json!(c.hypot(d));
+    entry["turned"] = json!(turned(cell.matrix));
+    if let (Some((columns, rows)), Some((column, row))) = (sheet.grid, cell.tile) {
+        let first = at.saturating_sub(row * columns + column);
+        let from_page = cell.matrix;
+        let windows = job.plan.sheets.iter().skip(first).take(columns * rows).filter_map(|sheet| sheet.cells.first());
+        // From another tile's sheet over the page to this one.
+        let windows = windows.map(|other| xywh((from_page * other.matrix.inverse()).transform_rect_bbox(other.clip)));
+        entry["tiles"] = json!(windows.collect::<Vec<_>>());
+        entry["tile"] = json!({"column": column + 1, "row": row + 1, "columns": columns, "rows": rows});
+    }
+    Ok(entry)
+}
+
+/// The entry of a sheet of thumbnails: each page with its rectangle; the page's own rectangles are those of all of them
+/// together.
+fn thumbnails_entry(doc: &Document, job: &Laid, sheet: &PaperSheet) -> Value {
+    let (mut names, mut positions, mut boxes, mut cells) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    let mut all: Option<Rect> = None;
+    let (mut scale, mut turn) = (1.0_f64, 0);
+    for cell in &sheet.cells {
+        let Some((page, page_box)) = job.pages.get(cell.page).zip(job.boxes.get(cell.page)) else { continue };
+        let to_sheet = cell.matrix * page_box.turned_over() * Affine::translate(-page.media.origin().to_vec2());
+        for &position in &page.pages {
+            let Some(shown) = doc.page(position) else { continue };
+            names.push(doc.page_name(position));
+            positions.push(selection::position(doc, position));
+            boxes.push(xywh(to_sheet.transform_rect_bbox(shown.bounds())));
+        }
+        cells.push(xywh(cell.clip));
+        all = Some(all.map_or(cell.clip, |all| all.union(cell.clip)));
+        let [a, b, ..] = cell.matrix.as_coeffs();
+        scale = scale.min(a.hypot(b));
+        turn = turned(cell.matrix);
+    }
+    let all = all.map(xywh);
+    json!({
+        "pages": names, "positions": positions, "pageBoxes": boxes, "trim": all, "bleed": all, "marks": null, "slug": null, "content": all,
+        "scale": scale, "scaleHeight": scale, "turned": turn, "tiles": null, "tile": null, "thumbnails": cells, "overflow": [],
+    })
+}
+
+/// By how many degrees `to_sheet` turns a page clockwise, a multiple of 90.
+fn turned(to_sheet: Affine) -> u32 {
+    let [across, down, ..] = to_sheet.as_coeffs();
+    match (across.abs() >= down.abs(), across >= 0.0, down >= 0.0) {
+        (true, true, _) => 0,
+        (true, false, _) => 180,
+        (false, _, true) => 90,
+        (false, _, false) => 270,
+    }
+}
+
+/// `portrait` or `landscape`.
+fn standing(landscape: bool) -> &'static str {
+    if landscape { "landscape" } else { "portrait" }
+}
+
+fn edges([left, top, right, bottom]: Margins) -> Value {
+    json!({"left": left, "top": top, "right": right, "bottom": bottom})
+}
+
+/// The smallest and the largest of `scales` in percent, null without any.
+fn percents(scales: impl Iterator<Item = f64>) -> Value {
+    let range = scales.fold(None, |range: Option<(f64, f64)>, scale| {
+        let (least, most) = range.unwrap_or((scale, scale));
+        Some((least.min(scale), most.max(scale)))
+    });
+    range.map_or(Value::Null, |(least, most)| json!([least * 100.0, most * 100.0]))
+}
+
+/// The sheets of `jobs`, in the order they print.
+fn job_sheets(doc: &Document, opts: &PdfOptions, jobs: JobList) -> Result<Vec<PageSheet>> {
     let mut sheets = Vec::new();
-    for (_, pages) in &jobs.list {
-        let opts = PdfOptions { pages: pages.clone(), ..opts.clone() };
+    for (_, pages) in jobs {
+        let opts = PdfOptions { pages, ..opts.clone() };
         sheets.extend(page_sheets(doc, &opts).map_err(|e| bad(ID, e.to_string()))?);
     }
-    Ok((sheets, jobs))
+    Ok(sheets)
 }
 
 /// The 0-based sheet `previewSheet` (1-based, the first when left out) names; a number past either end is the nearest one.
@@ -167,32 +357,26 @@ fn shown_sheet(p: &Value, count: usize) -> Result<usize> {
     Ok((number.max(1.0) as usize).min(count).saturating_sub(1))
 }
 
-/// `sheet`, the `number`th of the job, on `paper` (none: paper of its own size), in points from the paper's top left corner,
-/// turned over as `film` says, and the warning when some of it doesn't print.
-fn sheet_entry(
-    doc: &Document,
-    sheet: &PageSheet,
-    number: usize,
-    paper: Option<&PrintPaper>,
-    shrink: bool,
-    film: Film,
-) -> (Value, Option<&'static str>) {
-    let (to_paper, scale) = place(sheet.media, paper, shrink);
-    let to_paper = to_paper * mirror(sheet.media, film);
+/// What must not be cut off: the page with its bleed, marks and slug.
+pub(super) fn extent(sheet: &PageSheet) -> Rect {
+    [sheet.slug, sheet.marks].into_iter().flatten().fold(sheet.bleed, |all, extent| all.union(extent))
+}
+
+/// The page or spread `sheet` where `to_paper` puts it, in points from the paper's top left corner. `areas` are the paper and
+/// the part of it that prints: what of the sheet misses them is its overflow, with the warning for it.
+fn sheet_entry(doc: &Document, sheet: &PageSheet, to_paper: Affine, areas: Option<(Rect, Rect)>) -> (Value, Option<&'static str>) {
     let on_paper = |r: Rect| to_paper.transform_rect_bbox(r);
-    let extents = [sheet.slug, sheet.marks].into_iter().flatten().fold(sheet.bleed, |all, extent| all.union(extent));
-    let printed = on_paper(extents);
-    let (overflow, warning) = match paper {
+    let printed = on_paper(extent(sheet));
+    let (overflow, warning) = match areas {
         None => (Vec::new(), None),
-        Some(paper) => {
-            let overflow = cut(&[printed], paper.printable().unwrap_or(paper.area()).intersect(paper.area()));
-            let warning = if !cut(&[printed], paper.area()).is_empty() { Some(OFF_PAPER) } else { (!overflow.is_empty()).then_some(OFF_PRINTABLE) };
+        Some((paper, printable)) => {
+            let overflow = cut(&[printed], printable.intersect(paper));
+            let warning = if !cut(&[printed], paper).is_empty() { Some(OFF_PAPER) } else { (!overflow.is_empty()).then_some(OFF_PRINTABLE) };
             (overflow, warning)
         }
     };
     let page_boxes: Vec<_> = sheet.pages.iter().filter_map(|&page| doc.page(page)).map(|page| xywh(on_paper(page.bounds()))).collect();
     let entry = json!({
-        "number": number,
         "pages": sheet.pages.iter().map(|&page| doc.page_name(page)).collect::<Vec<_>>(),
         "positions": sheet.pages.iter().map(|&page| selection::position(doc, page)).collect::<Vec<_>>(),
         "pageBoxes": page_boxes,
@@ -201,9 +385,8 @@ fn sheet_entry(
         "marks": sheet.marks.map(|marks| xywh(on_paper(marks))),
         "slug": sheet.slug.map(|slug| xywh(on_paper(slug))),
         "content": xywh(on_paper(sheet.media)),
-        "scale": scale,
-        // PRT-P05: a rectangle for each tile, and for each page of a sheet of thumbnails.
         "tiles": null,
+        "tile": null,
         "thumbnails": null,
         "overflow": overflow.into_iter().map(xywh).collect::<Vec<_>>(),
     });
@@ -237,45 +420,47 @@ fn output_mode(colors: &ColorPlan) -> &'static str {
     }
 }
 
-/// The paper `p` names: `paperSize`, else the paper `media` of the printer, else the printer's default one; `None` when
-/// nothing says. Without `paperSize` this asks the printer, and may wait for it.
-fn paper(p: &Value) -> Result<Option<PrintPaper>> {
-    let size = numbers::<2>(p, "paperSize", |size| size.iter().all(|n| *n > 0.0), "`paperSize` must be [width, height] in points")?;
-    let margins = numbers::<4>(
-        p,
-        "imageable",
-        |edges| edges.iter().all(|n| *n >= 0.0),
-        "`imageable` must be the unprintable margins [left, top, right, bottom] in points",
-    )?;
+/// The paper `p` names for command `id`: `paperSize`, else the paper `media` of the printer, else the printer's default one;
+/// `None` when nothing says. Without `paperSize` this asks the printer, and may wait for it.
+pub(super) fn paper(id: &str, p: &Value) -> Result<Option<PrintPaper>> {
+    let positive = |size: &[f64; 2]| size.iter().all(|n| *n > 0.0);
+    let size = numbers(id, p, "paperSize", positive, "`paperSize` must be [width, height] in points")?;
+    let margins = given_margins(id, p)?;
     let paper = match size {
         Some([width, height]) => Some(PrintPaper { width, height, label: None, margins }),
         None => match str_param(p, "printer").filter(|name| !name.trim().is_empty()) {
-            Some(printer) => printer_paper(printer, str_param(p, "media"), margins)?,
+            Some(printer) => printer_paper(printer, str_param(p, "media"), margins).map_err(|why| bad(id, why))?,
             None => None,
         },
     };
     match paper {
-        Some(paper) if margins.is_some() && paper.printable().is_none() => Err(bad(ID, "`imageable` leaves nothing of the paper to print on")),
+        Some(paper) if margins.is_some() && paper.printable().is_none() => Err(bad(id, NO_PRINTABLE)),
         paper => Ok(paper),
     }
 }
 
+/// `imageable`, the unprintable edges the caller knows of.
+pub(super) fn given_margins(id: &str, p: &Value) -> Result<Option<Margins>> {
+    let edges = |edges: &Margins| edges.iter().all(|n| *n >= 0.0);
+    numbers(id, p, "imageable", edges, "`imageable` must be the unprintable margins [left, top, right, bottom] in points")
+}
+
 /// `N` finite numbers in the parameter `key` that are `valid`, `None` without the key; anything else is refused with
 /// `refusal`.
-fn numbers<const N: usize>(p: &Value, key: &str, valid: impl Fn(&[f64; N]) -> bool, refusal: &str) -> Result<Option<[f64; N]>> {
+fn numbers<const N: usize>(id: &str, p: &Value, key: &str, valid: impl Fn(&[f64; N]) -> bool, refusal: &str) -> Result<Option<[f64; N]>> {
     let Some(v) = p.get(key).filter(|v| !v.is_null()) else { return Ok(None) };
     let list: Option<Vec<f64>> = v.as_array().and_then(|list| list.iter().map(|n| n.as_f64().filter(|n| n.is_finite())).collect());
     let numbers = list.and_then(|list| <[f64; N]>::try_from(list).ok()).filter(valid);
-    numbers.map(Some).ok_or_else(|| bad(ID, refusal))
+    numbers.map(Some).ok_or_else(|| bad(id, refusal))
 }
 
 /// The paper `media` of the queue `printer`, or its default one, with `margins` or the ones the queue reports.
 #[cfg(unix)]
-fn printer_paper(printer: &str, media: Option<&str>, margins: Option<Margins>) -> Result<Option<PrintPaper>> {
+fn printer_paper(printer: &str, media: Option<&str>, margins: Option<Margins>) -> std::result::Result<Option<PrintPaper>, &'static str> {
     let catalog = craft_print::cups::media_catalog(printer);
     let Some(key) = media.or(catalog.default.as_deref()) else { return Ok(None) };
     let size = catalog.sizes.iter().find(|size| size.key == key);
-    let size = size.ok_or_else(|| bad(ID, "the selected printer does not advertise this paper"))?;
+    let size = size.ok_or("the selected printer does not advertise this paper")?;
     let measured =
         || craft_print::cups::paper_margins(printer, key, size.width, size.height).map(|[left, bottom, right, top]| [left, top, right, bottom]);
     Ok(Some(PrintPaper { width: size.width, height: size.height, label: Some(size.label.clone()), margins: margins.or_else(measured) }))
@@ -284,7 +469,7 @@ fn printer_paper(printer: &str, media: Option<&str>, margins: Option<Margins>) -
 /// The default paper of the queue `printer`, with `margins` or the ones its driver reports. `file.print` takes no `media`
 /// here.
 #[cfg(windows)]
-fn printer_paper(printer: &str, _: Option<&str>, margins: Option<Margins>) -> Result<Option<PrintPaper>> {
+fn printer_paper(printer: &str, _: Option<&str>, margins: Option<Margins>) -> std::result::Result<Option<PrintPaper>, &'static str> {
     let Some(catalog) = craft_print::windows_paper_catalog(printer) else { return Ok(None) };
     let paper = catalog.papers.iter().find(|paper| Some(&paper.key) == catalog.default_key.as_ref());
     Ok(paper.map(|paper| {
@@ -296,6 +481,6 @@ fn printer_paper(printer: &str, _: Option<&str>, margins: Option<Margins>) -> Re
 }
 
 #[cfg(not(any(unix, windows)))]
-fn printer_paper(_: &str, _: Option<&str>, _: Option<Margins>) -> Result<Option<PrintPaper>> {
+fn printer_paper(_: &str, _: Option<&str>, _: Option<Margins>) -> std::result::Result<Option<PrintPaper>, &'static str> {
     Ok(None)
 }

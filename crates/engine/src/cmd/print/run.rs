@@ -18,6 +18,9 @@ use super::failure::{PrintStage, describe_failure};
 use super::graphics::{Fonts, SendData};
 #[cfg(not(target_arch = "wasm32"))]
 use super::grayscale;
+use super::paper::SheetKeys;
+#[cfg(not(target_arch = "wasm32"))]
+use super::paper::{Ask, Sheets};
 #[cfg(not(target_arch = "wasm32"))]
 use super::pdf_file::PdfFile;
 use super::selection::{self, visible_jobs};
@@ -37,6 +40,7 @@ pub(super) fn print(s: &mut Session, p: &Value) -> Result<Value> {
     {
         let p = &selection::params(s, p)?;
         let p = &color::ColorPlan::parse("file.print", p)?.apply(p);
+        let p = &SheetKeys::parse("file.print", p)?.page_params(p);
         let d = &selection::printed_document(&s.doc()?.doc, p)?;
         let opts = export::options_for("file.print", p, d.page_count())?;
         let order = PageOrder::parse("file.print", p, opts.spreads)?;
@@ -133,6 +137,8 @@ pub(super) fn print_within(
     let p = &p;
     let colors = color::ColorPlan::parse("file.print", p)?;
     let p = &colors.apply(p);
+    let sheet_keys = SheetKeys::parse("file.print", p)?;
+    let p = &sheet_keys.page_params(p);
     let d = &selection::printed_document(&s.doc()?.doc, p)?;
     let page_count = d.page_count();
     let opts = export::options_for("file.print", p, page_count)?;
@@ -143,35 +149,54 @@ pub(super) fn print_within(
     check_paper(&base_job)?;
     #[cfg(windows)]
     let base_job = with_driver_settings(base_job, driver_settings);
+    let ask = if file.is_some() { Ask::Nobody } else { Ask::Printer };
+    let sheets = Sheets::find("file.print", p, &sheet_keys, ask, backend)?;
     // In groups of `pagesPerJob`.
     let jobs = visible_jobs(d, p, &opts, &order)?;
     if file.is_some() {
         PdfFile::check_jobs("file.print", p, jobs.list.len())?;
     }
-    let parts: Vec<_> = jobs.list.into_iter().flat_map(|(title, pages)| groups::split(d, title, pages, per_job, opts.spreads)).collect();
+    let mut parts: Vec<_> = jobs.list.into_iter().flat_map(|(title, pages)| groups::split(d, title, pages, per_job, opts.spreads)).collect();
+    groups::tell_apart(&mut parts);
     let dry = p.get("dryRun").and_then(Value::as_bool).unwrap_or(false);
     let ink_doc = colors.document(d);
     let inks = separation.inks("file.print", &ink_doc)?;
     let destination = colors.plates_into(d);
     let budget = &RasterBudget::new(limit);
     let maker = PlateMaker { doc: &ink_doc, settings: &separation, inks: &inks, destination, budget };
-    let pictures = Pictures { doc: d, maker, bitmap, spreads: opts.spreads, dry, bitmap_pages: Vec::new(), plate_pages: Vec::new() };
+    let pictures =
+        Pictures { doc: d, maker, bitmap, spreads: opts.spreads, dry, sources: None, bitmap_pages: Vec::new(), plate_pages: Vec::new() };
     let mut out = Value::Null;
-    let (mut total_pages, mut total_bytes) = (0usize, 0usize);
+    let (mut total_pages, mut total_sheets, mut total_bytes) = (0usize, 0usize, 0usize);
+    let mut paper = Value::Null;
     let told = colors.warnings().into_iter().filter(|text| file.is_none() || PdfFile::keeps(text));
     let told = told.chain(file.iter().flat_map(PdfFile::notes));
     let (mut titles, mut warnings) = (Vec::new(), told.map(str::to_owned).collect::<Vec<_>>());
     warnings.extend(selection::plate_warnings(p, &opts)?.into_iter().map(str::to_owned));
-    if jobs.mixed && file.is_none() {
-        warnings.push(selection::SIZES_DIFFER.to_owned());
+    if jobs.mixed && (file.is_none() || sheet_keys.active()) {
+        warnings.push(sheet_keys.sizes_differ().to_owned());
     }
+    warnings.extend(sheet_keys.warnings());
     // Every job's PDF first, so a failing one sends nothing.
     let mut ready = Vec::new();
     let mut found = Found { warnings, ..Found::default() };
     let mut maker = PageMaker { s, doc: d, cache: &s.cache, colors: &colors, params: p, send, pictures };
     for (title, resolved_pages) in parts {
         let mut job = craft_print::Job { title: title.clone(), ..base_job.clone() };
-        let pdf = maker.make(&mut job, resolved_pages, &mut found)?;
+        let mut pdf = maker.make(&mut job, resolved_pages.clone(), &mut found)?;
+        // On paper, unless none of the job's pages has ink.
+        if let Some(sheets) = sheets.as_ref().filter(|_| pdf.pages > 0) {
+            let opts = designcraft_pdf::PdfOptions { pages: resolved_pages, ..opts.clone() };
+            let printed = maker.pictures.sources.take();
+            let made = sheets.make((d, &opts, separation.film), printed.as_deref(), p, &mut pdf, &mut job, backend)?;
+            found.tell(std::mem::take(&mut pdf.warnings));
+            total_sheets += made.sheets;
+            if paper.is_null() {
+                paper = made.paper;
+            }
+        } else {
+            total_sheets += pdf.pages;
+        }
         // None of the job's pages has ink on a plate that prints.
         if pdf.pages == 0 {
             continue;
@@ -216,6 +241,8 @@ pub(super) fn print_within(
     out["separations"] = describe_plates(&separation, plate_pages);
     out["bitmap"] = bitmap.map_or(Value::Null, |dpi| json!({"dpi": dpi, "pages": bitmap_pages}));
     out["pages"] = json!(total_pages);
+    out["sheets"] = json!(total_sheets);
+    out["paper"] = paper;
     out["skippedHidden"] = json!(jobs.skipped_hidden);
     out["skippedBlank"] = json!(jobs.skipped_blank.iter().map(|&page| selection::position(d, page)).collect::<Vec<_>>());
     out["sizes"] = json!(jobs.sizes);
@@ -235,7 +262,7 @@ pub(super) fn check_paper(job: &craft_print::Job) -> Result<()> {
         && let Some(printer) = &job.printer
         && !craft_print::cups::media_catalog(printer).sizes.iter().any(|paper| paper.key == *requested)
     {
-        return Err(bad("file.print", "the selected printer does not advertise this paper"));
+        return Err(bad("file.print", "`media`: the selected printer does not advertise this paper"));
     }
     #[cfg(not(unix))]
     let _ = job;
@@ -278,6 +305,17 @@ pub(super) struct Found {
     pub(super) warnings: Vec<String>,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+impl Found {
+    pub(super) fn tell(&mut self, warnings: Vec<String>) {
+        for warning in warnings {
+            if !self.warnings.contains(&warning) {
+                self.warnings.push(warning);
+            }
+        }
+    }
+}
+
 /// Makes the PDFs of a print from the pages of one document.
 #[cfg(not(target_arch = "wasm32"))]
 pub(super) struct PageMaker<'a> {
@@ -317,11 +355,7 @@ impl PageMaker<'_> {
             let error = if self.pictures.maker.budget.passed() { format!("{error}: {}", self.pictures.smaller()) } else { error };
             EngineError::Other(describe_failure(stage, None, &error))
         })?;
-        for w in std::mem::take(&mut pdf.warnings) {
-            if !found.warnings.contains(&w) {
-                found.warnings.push(w);
-            }
-        }
+        found.tell(std::mem::take(&mut pdf.warnings));
         Ok(pdf)
     }
 }
@@ -333,8 +367,8 @@ pub(super) fn content_notes(replaced: usize, dry: bool, send: SendData, bitmap: 
     if replaced > 0 {
         out.push(format!("Graphics are replaced by frames: {replaced} graphics"));
     }
-    if dry && matches!(send, SendData::Optimized(_) | SendData::Proxy) {
-        out.push(format!("Images are sent at reduced quality (Send Data: {})", send.label()));
+    if dry && send != SendData::None {
+        out.extend(send.warning().map(str::to_owned));
     }
     if bitmap {
         let spots = if gray { "grey" } else { "RGB" };
@@ -386,6 +420,8 @@ pub(super) struct Pictures<'a> {
     pub(super) bitmap: Option<f64>,
     pub(super) spreads: bool,
     pub(super) dry: bool,
+    /// The job's page each page of its PDF was made of, when the pages are plates.
+    pub(super) sources: Option<Vec<usize>>,
     pub(super) bitmap_pages: Vec<Value>,
     pub(super) plate_pages: Vec<Value>,
 }
@@ -426,6 +462,7 @@ impl Pictures<'_> {
             let made = self.maker.make(&pdf.bytes, &job.title, &names())?;
             pdf.bytes = made.pdf.unwrap_or_default();
             pdf.pages = made.pages;
+            self.sources = Some(made.sources);
             pdf.warnings.extend(made.warnings);
             self.plate_pages.extend(made.reports);
         } else if let Some(dpi) = self.bitmap {

@@ -6,6 +6,7 @@ use egui_kittest::kittest::{NodeT as _, Queryable as _};
 use serde_json::{Value, json};
 
 use super::super::table_layout_kit as kit;
+use super::tests::{spooler, two_printers};
 use super::{image_quality, print_params, refusal, settings_params};
 use crate::DesignApp;
 use crate::app::file_dialogs::testing::answer_with;
@@ -21,11 +22,9 @@ const WHY: &str = "Not used when saving a PDF";
 /// The dialog open over a document of `pages` pages, with the queues Office, which is chosen, and Press.
 fn open(pages: u64) -> DesignApp {
     let mut app = kit::app(pages, false);
+    app.print_dialog.spooler = spooler(two_printers);
     crate::dialogs::open_print(&mut app);
-    let d = app.ui.dialog.as_mut().unwrap();
-    d.fields.insert("printers".into(), json!(["Office", "Press"]));
-    d.fields.insert("defaultPrinter".into(), json!("Office"));
-    choose(d, "Office", None);
+    choose(app.ui.dialog.as_mut().unwrap(), "Office", None);
     app
 }
 

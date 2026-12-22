@@ -770,15 +770,14 @@ impl Exporter<'_> {
     pub(super) fn drawn_widths(&mut self, views: &[(usize, Rect)]) -> HashMap<AssetId, f64> {
         let doc = self.doc;
         let mut out = HashMap::new();
-        self.visit_drawn(views, &mut |it, xf, _| {
-            if let Content::Graphic(g) = &it.content {
-                let g = drawn_graphic(it, g, doc);
-                let [a, b, ..] = (xf * g.xf).as_coeffs();
-                let w = g.size.0 * a.hypot(b);
-                if w.is_finite() && w > 0.0 {
-                    out.entry(g.asset).and_modify(|v: &mut f64| *v = v.max(w)).or_insert(w);
+        self.visit_drawn(views, &mut |drawn| match drawn {
+            Drawn::Item(it, xf, _) => {
+                if let Content::Graphic(g) = &it.content {
+                    record_width(&drawn_graphic(it, g, doc), xf, &mut out);
                 }
             }
+            // A table cell's own graphic is not an item (#4331).
+            Drawn::Cell(g, xf) => record_width(g, xf, &mut out),
         });
         out
     }
@@ -786,19 +785,26 @@ impl Exporter<'_> {
     /// Calls `f` for each item the export draws on `views` (each a spread and the area of it a
     /// sheet shows), as [`Exporter::spread`] draws them: through the same layer, visibility,
     /// state, parent-page and culling rules, with the objects anchored in a drawn text frame's
-    /// composed text under the frame's transform. `f` gets the item, its transform (item →
-    /// spread) and the ids of the items it is drawn inside, outermost first.
-    pub(super) fn visit_drawn(&mut self, views: &[(usize, Rect)], f: &mut dyn FnMut(&Item, Affine, &[ItemId])) {
+    /// composed text under the frame's transform, and for each graphic cell of its tables.
+    pub(super) fn visit_drawn(&mut self, views: &[(usize, Rect)], f: &mut dyn FnMut(Drawn<'_>)) {
         let doc = self.doc;
         visit_drawn(doc, &mut |sid, page| self.composed(sid, page), views, f);
     }
+}
+
+/// What [`Exporter::visit_drawn`] finds.
+pub(super) enum Drawn<'a> {
+    /// An item, its transform (item → spread) and the ids of the items it is drawn inside, outermost first.
+    Item(&'a Item, Affine, &'a [ItemId]),
+    /// The graphic of a table cell and the transform of the box it is placed in (box → spread).
+    Cell(&'a designcraft_doc::Graphic, Affine),
 }
 
 /// A story composed for the page it is shown on.
 type Composer<'a> = dyn FnMut(StoryId, Option<usize>) -> Arc<designcraft_compose::ComposedStory> + 'a;
 
 /// [`Exporter::visit_drawn`], with `composed` giving the stories' compositions.
-fn visit_drawn(doc: &Document, composed: &mut Composer<'_>, views: &[(usize, Rect)], f: &mut dyn FnMut(&Item, Affine, &[ItemId])) {
+fn visit_drawn(doc: &Document, composed: &mut Composer<'_>, views: &[(usize, Rect)], f: &mut dyn FnMut(Drawn<'_>)) {
     let mut stack = Vec::new();
     for &(si, clip) in views {
         for (xf, it, page) in spread_items(doc, si) {
@@ -817,13 +823,13 @@ fn visit_item(
     page: Option<usize>,
     clip: Rect,
     stack: &mut Vec<ItemId>,
-    f: &mut dyn FnMut(&Item, Affine, &[ItemId]),
+    f: &mut dyn FnMut(Drawn<'_>),
 ) {
     if stack.len() >= 64 || stack.contains(&it.id) || !item_exported(it) || !reaches(it, parent, clip) {
         return;
     }
     let xf = parent * it.xf;
-    f(it, xf, stack);
+    f(Drawn::Item(it, xf, stack));
     stack.push(it.id);
     if !it.children().is_empty() {
         for child in drawn_children(it) {
@@ -832,10 +838,14 @@ fn visit_item(
     } else if let Content::Text(tfr) = &it.content {
         let cs = composed(tfr.story, page);
         if let Some(ft) = cs.frame(it.id) {
-            for (object, transform, _, clips) in anchored_objects(ft, xf * doc.text_local(it)) {
+            let text_xf = xf * doc.text_local(it);
+            for (object, transform, _, clips) in anchored_objects(ft, text_xf) {
                 if !hidden_by_cells(&clips) {
                     visit_item(doc, composed, object, transform, page, clip, stack, f);
                 }
+            }
+            for (g, transform) in cell_graphics(ft, text_xf) {
+                f(Drawn::Cell(g, transform));
             }
         }
     }
@@ -843,32 +853,18 @@ fn visit_item(
 }
 
 /// How many placed graphics an export with `opts` draws, each counted on every sheet it shows on:
-/// the items [`visit_drawn`] visits and the graphic cells of the tables in them.
+/// the graphics [`visit_drawn`] finds, on items and in table cells.
 pub fn drawn_graphics(doc: &Document, cache: &Cache, opts: &PdfOptions) -> Result<usize> {
     let doc = &*opts.scope.document(doc);
     let views: Vec<(usize, Rect)> = super::pipeline::page_sheets(doc, opts)?.iter().map(|sh| (sh.spread, sh.shown())).collect();
     let mut n = 0;
-    visit_drawn(doc, &mut |sid, page| cache.get(doc, sid, page), &views, &mut |it, _, _| match &it.content {
-        Content::Graphic(_) => n += 1,
-        Content::Text(tfr) => n += cache.get(doc, tfr.story, None).frame(it.id).map_or(0, cell_graphics),
-        _ => {}
+    visit_drawn(doc, &mut |sid, page| cache.get(doc, sid, page), &views, &mut |drawn| {
+        n += usize::from(match drawn {
+            Drawn::Item(it, ..) => matches!(it.content, Content::Graphic(_)),
+            Drawn::Cell(..) => true,
+        });
     });
     Ok(n)
-}
-
-/// The graphic cells of `ft`'s tables, with those of the tables nested in their cells and in its
-/// notes.
-fn cell_graphics(ft: &designcraft_compose::FrameText) -> usize {
-    let mut n = 0;
-    let mut pending = vec![ft];
-    while let Some(frame) = pending.pop() {
-        for cell in frame.tables.iter().flat_map(|t| &t.cells) {
-            n += usize::from(cell.graphic.is_some());
-            pending.extend(cell.text.frames.first());
-        }
-        pending.extend(frame.notes.iter().filter_map(|note| note.text.frames.first()));
-    }
-    n
 }
 
 /// Whether the cells that clip an anchored object (`clips`, from [`anchored_objects`]) hide it
@@ -910,6 +906,51 @@ fn reaches(it: &Item, parent: Affine, clip: Rect) -> bool {
 /// The graphic the export draws for `it`'s graphic `g`: a media frame's poster, else `g`.
 fn drawn_graphic(it: &Item, g: &designcraft_doc::Graphic, doc: &Document) -> designcraft_doc::Graphic {
     if it.media.is_some() { it.drawn_graphic(&doc.assets).unwrap_or_else(|| g.clone()) } else { g.clone() }
+}
+
+/// The widest width (points) `g` is drawn at under `xf`, recorded for its asset: the length of
+/// the image's transformed x axis.
+fn record_width(g: &designcraft_doc::Graphic, xf: Affine, out: &mut HashMap<AssetId, f64>) {
+    let [a, b, ..] = (xf * g.xf).as_coeffs();
+    let w = g.size.0 * a.hypot(b);
+    if w.is_finite() && w > 0.0 {
+        out.entry(g.asset).and_modify(|v: &mut f64| *v = v.max(w)).or_insert(w);
+    }
+}
+
+/// The graphic cells of `ft` and of its footnotes' and cells' text, each with its transform (`xf`:
+/// `ft`'s text space → spread; translated to the cell's inset box as `table_cell` draws it). A
+/// graphic cell doesn't draw its text, so nothing in that counts, and neither does a graphic
+/// outside the cells that hold its table, which clip it.
+fn cell_graphics(ft: &designcraft_compose::FrameText, xf: Affine) -> Vec<(&designcraft_doc::Graphic, Affine)> {
+    let mut out = Vec::new();
+    let mut pending: Vec<(&designcraft_compose::FrameText, Affine, Vec<BezPath>)> = vec![(ft, xf, Vec::new())];
+    while let Some((frame, transform, clips)) = pending.pop() {
+        for cell in frame.tables.iter().flat_map(|t| &t.cells) {
+            let mut clips = clips.clone();
+            let outline = transform * cell.rect.to_path(0.1);
+            if let Some(g) = &cell.graphic {
+                let placed = transform * Affine::translate((cell.clip.x0, cell.clip.y0));
+                if cell.clip_contents {
+                    clips.push(outline);
+                }
+                clips.push(placed * g.xf * Rect::new(0.0, 0.0, g.size.0, g.size.1).to_path(0.1));
+                if !hidden_by_cells(&clips) {
+                    out.push((g, placed));
+                }
+            } else if let Some(frame) = cell.text.frames.first() {
+                // The tables nested in the cell show only inside it.
+                clips.push(outline);
+                pending.push((frame, transform * cell.text_xf(), clips));
+            }
+        }
+        for note in &frame.notes {
+            if let Some(frame) = note.text.frames.first() {
+                pending.push((frame, transform * Affine::translate(note.origin.to_vec2()), clips.clone()));
+            }
+        }
+    }
+    out
 }
 
 /// The objects anchored in `ft` and in its footnotes' and table cells' text, each with its

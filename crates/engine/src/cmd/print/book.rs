@@ -14,6 +14,8 @@ use serde_json::{Value, json};
 
 use super::color::{ColorMode, ColorPlan};
 use super::graphics::{Fonts, SendData};
+use super::layout::{LayoutCx, Placed};
+use super::paper::SheetKeys;
 use super::pdf_file::PdfFile;
 use super::run::{self, Checked, Found, PageMaker, Pictures};
 use super::selection::{self, Jobs};
@@ -94,6 +96,7 @@ struct Settings {
     file: Option<PdfFile>,
     title: String,
     colors: ColorPlan,
+    keys: SheetKeys,
     opts: PdfOptions,
     order: PageOrder,
     /// Its title is the book's name.
@@ -120,12 +123,17 @@ impl Settings {
         }
         let colors = ColorPlan::parse(ID, &params)?;
         let params = colors.apply(&params);
+        let keys = SheetKeys::parse(ID, &params)?;
+        if keys.active() {
+            return Err(bad(ID, "paper, orientation, position, scale, tile and thumbnails don't apply to a book"));
+        }
+        let params = keys.page_params(&params);
         export::check_pdf_options(s, ID, &params, 1)?;
         let opts = export::options_for(ID, &params, 1)?;
         let order = PageOrder::parse(ID, &params, opts.spreads)?;
         let job = build_job(ID, &params, name, backend)?;
         let checked = run::check(&params, &job)?;
-        Ok(Self { params, file, title, colors, opts, order, job, checked })
+        Ok(Self { params, file, title, colors, keys, opts, order, job, checked })
     }
 
     fn plan(&self, pages: &[Arc<MemberPages>]) -> Result<Plan> {
@@ -417,6 +425,7 @@ impl<'a> Press<'a> {
             bitmap: settings.checked.bitmap,
             spreads: settings.opts.spreads,
             dry: self.dry,
+            sources: None,
             bitmap_pages: Vec::new(),
             plate_pages: Vec::new(),
         };
@@ -515,6 +524,8 @@ impl<'a> Press<'a> {
             "printer": settings.job.printer,
             "copies": settings.job.copies,
             "pages": pages,
+            "sheets": pages,
+            "paper": null,
             "skippedHidden": self.plan.left_out.iter().map(|left| left.hidden).sum::<usize>(),
             "sizes": self.plan.sizes,
             "command": command,
@@ -593,6 +604,7 @@ fn summarize(s: &mut Session, given: &Value) -> Result<Value> {
     let shown = Shown::read(s, given)?;
     let sheets = shown.sheets()?;
     let Shown { settings, notes, pages, plan, doc, .. } = shown;
+    let flatten = crate::flattener::resolve(s, ID, settings.params.get("flatten"))?;
     let jobs = Jobs {
         list: Vec::new(),
         skipped_hidden: plan.left_out.iter().map(|left| left.hidden).sum(),
@@ -608,11 +620,14 @@ fn summarize(s: &mut Session, given: &Value) -> Result<Value> {
         opts: &settings.opts,
         colors: &settings.colors,
         checked: &settings.checked,
+        flatten: flatten.as_ref(),
         order: &settings.order,
         job: &settings.job,
         file: settings.file.as_ref(),
+        keys: &settings.keys,
         jobs: &jobs,
         sheets: &sheets,
+        laid: None,
         book: Some(summary::BookFacts { documents: printed.len(), sheets: plan.sheets, bleed: printed.iter().all(|member| member.has_bleed) }),
     };
     let mut out = summary::describe(&cx)?;
@@ -639,8 +654,9 @@ pub(super) fn print_layout(s: &mut Session, given: &Value) -> Result<Value> {
         mixed: plan.mixed,
     };
     let film = settings.checked.separation.film;
-    let laid = layout::Laid { colors: &settings.colors, job: &settings.job, to_file: settings.file.is_some(), film, sheets: &sheets, jobs: &jobs };
-    let mut out = layout::describe(doc, &own, &laid)?;
+    let cx =
+        LayoutCx { colors: &settings.colors, keys: &settings.keys, job: &settings.job, to_file: settings.file.is_some(), film, jobs: &jobs };
+    let mut out = layout::describe(doc, &own, &cx, Placed::Fitted(&sheets))?;
     out["document"] = json!({"index": first.index, "name": first.name});
     Ok(out)
 }

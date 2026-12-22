@@ -7,6 +7,7 @@ use egui_kittest::kittest::{NodeT as _, Queryable as _};
 use serde_json::json;
 
 use super::super::table_layout_kit as kit;
+use super::tests::{spooler, two_printers};
 use super::{failed, print_params};
 use crate::DesignApp;
 
@@ -17,9 +18,9 @@ const ROW: &[Role] = &[Role::ListItem, Role::ListBoxOption, Role::Row, Role::Tre
 /// The dialog open over a document of `pages` pages on the queue Office.
 fn open(pages: u64) -> DesignApp {
     let mut app = kit::app(pages, false);
+    app.print_dialog.spooler = spooler(two_printers);
     crate::dialogs::open_print(&mut app);
     let d = app.ui.dialog.as_mut().unwrap();
-    d.fields.insert("printers".into(), json!(["Office"]));
     d.set_field("printer", json!("Office"));
     #[cfg(unix)]
     {

@@ -4,15 +4,17 @@
 use serde_json::Value;
 
 use super::color::DOUBLE_CONVERSION;
+use super::paper::SheetKeys;
 use crate::Result;
 use crate::cmd::bad;
 
 /// The keys of `file.print` that are about a printer or its queue. A setting that changes the pages of the PDF doesn't
-/// belong here: it applies to a file too.
+/// belong here: it applies to a file too. `scaling` is both: with settings that put the pages on sheets it says how large
+/// they are there, and a file keeps it.
 pub const PRINTER_KEYS: [&str; 9] = ["printer", "copies", "collate", "duplex", "scaling", "media", "driverOptions", "passThrough", "pagesPerJob"];
 
 /// The note for printer settings given with a file.
-pub(super) const PRINTER_ONLY: &str = "Copies, two-sided, paper and printer options do not apply to a PDF file.";
+pub(super) const PRINTER_ONLY: &str = "Copies, two-sided, the printer's paper and printer options do not apply to a PDF file.";
 /// The note for `pagesPerJob` given with a file.
 pub(super) const ONE_FILE: &str = "Split into jobs does not apply to a PDF file: every page is in it.";
 
@@ -34,13 +36,10 @@ impl PdfFile {
             Some(Value::String(path)) if !path.trim().is_empty() => path.clone(),
             Some(_) => return Err(bad(id, "`path` must be a file name")),
         };
-        let unused = PRINTER_KEYS.into_iter().filter(|key| p.get(key).is_some_and(|value| is_set(key, value))).collect();
-        let mut params = p.clone();
+        let unused = no_use(p).filter(|key| p.get(key).is_some_and(|value| is_set(key, value))).collect();
+        let mut params = file_params(p);
         if let Some(params) = params.as_object_mut() {
             params.remove("path");
-            for key in PRINTER_KEYS {
-                params.remove(key);
-            }
         }
         Ok((Some(Self { path, unused }), params))
     }
@@ -77,6 +76,24 @@ impl PdfFile {
     pub(super) fn path(&self) -> &str {
         &self.path
     }
+}
+
+/// The [`PRINTER_KEYS`] that a file of the job `p` has no use for. Sheet settings that would be refused keep `scaling`, for the
+/// refusal to be the same.
+fn no_use(p: &Value) -> impl Iterator<Item = &'static str> + use<> {
+    let on_sheets = SheetKeys::parse("file.print", p).map_or(true, |keys| keys.active());
+    PRINTER_KEYS.into_iter().filter(move |key| !(on_sheets && *key == "scaling"))
+}
+
+/// The job `p` without the settings a PDF file has no use for, for the Print dialog.
+pub fn file_params(p: &Value) -> Value {
+    let mut params = p.clone();
+    if let Some(params) = params.as_object_mut() {
+        for key in no_use(p) {
+            params.remove(key);
+        }
+    }
+    params
 }
 
 /// Whether `value` of the printer key `key` is something else than its default.

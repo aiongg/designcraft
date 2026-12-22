@@ -17,10 +17,11 @@ use serde_json::{Value, json};
 
 use super::preview::{self, Preview};
 use super::{
-    ID, PRINT_SECTIONS, SAVE, SectionSpec, advanced, color, destination, failed, forget_printer, general, image_quality, listed, pass_through,
-    pdf_preset, scope, separations, system_printer,
+    CARRIED, DOCUMENT, ID, PRINT_SECTIONS, PRINTER_CHOSEN, SAVE, SectionSpec, advanced, color, destination, edited, failed, forget_printer, general,
+    image_quality, listed, pass_through, pdf_preset, same_document, say, scope, separations, settings, setup, system_printer,
 };
 use crate::DesignApp;
+use crate::dialogs::print_controls::{Printers, Spooler};
 use crate::dialogs::{Dialog, marks_bleed};
 
 /// The hosted dialog, while the draft is open.
@@ -32,6 +33,7 @@ pub(crate) struct Runtime {
     preview: Preview,
     /// The [`NOTICE`] said last.
     noticed: String,
+    pub(in crate::dialogs) spooler: Spooler,
 }
 
 impl Runtime {
@@ -44,6 +46,7 @@ impl Runtime {
         self.dialogs.cancel::<HostedPrint>(ctx);
         let _ = self.dialogs.take::<HostedPrint>();
         self.preview = Preview::default();
+        self.noticed.clear();
     }
 }
 
@@ -55,7 +58,7 @@ pub(in crate::dialogs) const NOTICE: &str = "notice";
 
 /// Draft fields that no row has under their own name: the hosted dialog gets the others. The printer options' rows have
 /// one key each ([`advanced::row_key`]).
-const OWN_FIELDS: [&str; 14] = [
+const OWN_FIELDS: [&str; 17] = [
     NOTICE,
     "driverOptions",
     "printers",
@@ -65,7 +68,10 @@ const OWN_FIELDS: [&str; 14] = [
     "status",
     "statusSection",
     SAVE,
-    super::CARRIED,
+    CARRIED,
+    DOCUMENT,
+    PRINTER_CHOSEN,
+    settings::KEPT,
     destination::FIELD,
     image_quality::KEY,
     preview::SHEET,
@@ -88,7 +94,7 @@ fn pass(app: &mut DesignApp, ctx: &egui::Context, enabled: bool, host: &mut Runt
     let Some(mut d) = app.ui.dialog.clone().filter(|d| d.id == ID) else { return host.close(ctx) };
     let lang = app.ui.language.clone();
     let tr = |s: &str| crate::i18n::tr(&lang, s).to_owned();
-    settle(&mut d, ctx);
+    settle(&lang, &mut d, ctx, &host.spooler);
     if let Some(said) = separations::settle(app, &mut d) {
         announce(ctx, said, Politeness::Polite);
     }
@@ -115,14 +121,17 @@ fn pass(app: &mut DesignApp, ctx: &egui::Context, enabled: bool, host: &mut Runt
     let mut fields = fields_of(&sent);
     let mut sections = Vec::with_capacity(specs.len());
     for spec in &specs {
-        let rows = pass_through::dim(&lang, &d, destination::dim(&lang, &d, (spec.rows)(app, &sent)));
+        let mut rows = pass_through::dim(&lang, &d, destination::dim(&lang, &d, (spec.rows)(app, &sent)));
+        for row in &mut rows {
+            show_value(row, &mut d, &mut fields);
+        }
         // A field the draft lacks reads as its row's default before the pass, so the default is no edit.
         open_fields(&rows, &mut fields);
         sections.push(PrintSection::new(tr(spec.label), rows));
     }
     // What a row shows is what prints: a default the draft lacks goes into it. A printer option's stays the queue's.
     for (key, value) in fields.iter().filter(|(key, _)| advanced::keyword_of(key).is_none()) {
-        if d.fields.get(key).is_none_or(Value::is_null) {
+        if sent.fields.get(key).is_none_or(Value::is_null) {
             d.fields.insert(key.to_owned(), serde_json::to_value(value).unwrap_or_default());
         }
     }
@@ -132,7 +141,7 @@ fn pass(app: &mut DesignApp, ctx: &egui::Context, enabled: bool, host: &mut Runt
         say_scope(ctx, &captions);
         let mut hosted =
             HostedPrint::new(State::default(), DialogFields::default(), Vec::new()).layout(PrintLayout::Sections).title(tr("Print")).held_ok();
-        // The first pass would ask for the printers, which the draft opened with.
+        // The first pass would ask for the printers, which the draft's own lookup does.
         let _ = hosted.take_refresh();
         host.dialogs.open_in(ctx, hosted);
         host.preview = Preview::default();
@@ -141,12 +150,24 @@ fn pass(app: &mut DesignApp, ctx: &egui::Context, enabled: bool, host: &mut Runt
     // A refusal of Print or Save already stands under the rows.
     let in_notice = matches!(hosted.held_state(), Some(HeldOk::Refused(reason)) if reason.as_str() == status);
     let mut header: Vec<Param> = captions.into_iter().enumerate().map(|(at, caption)| Param::content_line(format!("scope.{at}"), caption)).collect();
+    // A file needs no printer.
     let to_file = destination::to_file(&d);
-    if no_printers(&d) && !to_file {
-        header.push(Param::content_line("noPrinters", tr("No printers found. The job goes to the system default queue.")));
+    if !to_file {
+        if d.print_printers.list.failed() {
+            header.push(notice_row("printersFailed", tr(PRINTERS_FAILED)));
+        } else if d.print_printers.list.loading() {
+            header.push(Param::content_line("printersLoading", tr("Finding printers…")));
+        } else if no_printers(&d) {
+            header.push(Param::content_line("noPrinters", tr("No printers found. The job goes to the system default queue.")));
+        }
+    }
+    if let Err(why) = same_document(app, &d)
+        && shown_error(&lang, &why) != status
+    {
+        header.push(notice_row("documentChanged", tr(&why)));
     }
     if !status.is_empty() && !in_notice {
-        header.push(notice_row(status));
+        header.push(notice_row("status", status));
         header.extend(failed::row(&lang, &d));
     }
     if !notice.is_empty() {
@@ -204,9 +225,7 @@ fn pass(app: &mut DesignApp, ctx: &egui::Context, enabled: bool, host: &mut Runt
         }
         pass_through::remember(&before, &d, &mut host.declined);
         pdf_preset::follow(app, &before, &mut d);
-        d.fields.remove("status");
-        d.fields.remove("statusSection");
-        d.fields.remove(NOTICE);
+        edited(&mut d);
     }
     if let Some(Destination::Printer(name)) = hosted.take_printer_chosen()
         && let Some(said) = destination::pick(app, &mut d, name)
@@ -214,7 +233,11 @@ fn pass(app: &mut DesignApp, ctx: &egui::Context, enabled: bool, host: &mut Runt
         announce(ctx, said, Politeness::Polite);
     }
     if hosted.take_refresh() {
-        refresh(app, &mut d);
+        edited(&mut d);
+        d.print_printers.refresh();
+        #[cfg(unix)]
+        d.print_queue.again();
+        ctx.request_repaint();
     }
     #[cfg(windows)]
     if hosted.take_setup() {
@@ -223,12 +246,14 @@ fn pass(app: &mut DesignApp, ctx: &egui::Context, enabled: bool, host: &mut Runt
     if let Some(id) = hosted.requests_mut().take_action()
         && !failed::act(app, ctx, &mut d, &id)
     {
+        // Before the action, which may have something of its own to say.
+        edited(&mut d);
         (current.action)(app, &mut d, &id);
         // The action opened another dialog, which holds this draft.
         if app.ui.dialog.as_ref().is_some_and(|open| open.id != ID) {
             return host.close(ctx);
         }
-        d.fields.remove("status");
+        settings::release_changed(&mut d);
         ctx.request_repaint();
     }
     if let Some(said) = general::range_announcement(app, &before, &d) {
@@ -268,32 +293,38 @@ fn say_scope(ctx: &egui::Context, captions: &[String]) {
 }
 
 /// Makes the draft consistent before it is shown: what the control channel may have set, and what
-/// the printer has answered since the last pass.
-fn settle(d: &mut Dialog, ctx: &egui::Context) {
+/// the spooler has answered since the last pass.
+fn settle(lang: &str, d: &mut Dialog, ctx: &egui::Context, spooler: &Spooler) {
+    general::settle(d);
     marks_bleed::settle(d);
     color::adopt_grayscale(d);
+    setup::settle(d);
     if d.b("spreads") && d.s("sequence") != "all" {
         d.fields.insert("sequence".into(), json!("all"));
+    }
+    if let Some((found, refreshed)) = d.print_printers.poll(ctx, spooler) {
+        if found.is_none() {
+            announce(ctx, crate::i18n::tr(lang, PRINTERS_FAILED).to_owned(), Politeness::Polite);
+        }
+        printers_arrived(lang, d, found, refreshed);
     }
     #[cfg(unix)]
     {
         let printer = d.s("printer");
-        d.print_queue.poll(ctx, &printer);
-        let papers = d.print_queue.papers();
-        let paper = d.s("media");
-        if !papers.is_empty() && !papers.iter().any(|(key, _)| *key == paper) {
-            d.fields.remove("media");
+        for failed in d.print_queue.poll(ctx, &printer, spooler) {
+            announce(ctx, crate::i18n::tr(lang, failed).to_owned(), Politeness::Polite);
         }
-        let paper = d.s("media");
-        d.print_queue.poll_margins(ctx, &paper);
+        if let Some(paper) = setup::settle_media(d) {
+            say(d, crate::i18n::tr(lang, "The printer doesn't offer the paper {name}, so it uses its default paper").replace("{name}", &paper));
+        }
+        let paper = setup::paper_choice(d);
+        d.print_queue.poll_margins(ctx, &paper, spooler);
     }
     #[cfg(windows)]
     {
         let printer = d.s("printer");
-        d.print_driver.poll(ctx, &printer);
+        d.print_driver.poll(ctx, &printer, spooler);
     }
-    #[cfg(not(any(unix, windows)))]
-    let _ = ctx;
 }
 
 /// `why`, a refusal or a failure, as the dialog shows it; empty without one.
@@ -301,8 +332,12 @@ fn shown_error(lang: &str, why: &str) -> String {
     if why.is_empty() { String::new() } else { format!("{} {}", crate::i18n::tr(lang, "Error:"), crate::i18n::tr(lang, why)) }
 }
 
+/// What the dialog says when the printers could not be read, an i18n key.
+const PRINTERS_FAILED: &str = "The printers could not be read. Refresh asks again.";
+
+/// Whether the spooler has answered that there are no printers.
 pub(super) fn no_printers(d: &Dialog) -> bool {
-    d.fields.get("printers").and_then(Value::as_array).is_none_or(Vec::is_empty)
+    d.fields.get("printers").and_then(Value::as_array).is_some_and(Vec::is_empty)
 }
 
 /// The printers of the menu. The draft's own printer is always one of them: a queue that isn't
@@ -320,37 +355,76 @@ fn printers(d: &Dialog, lang: &str) -> Vec<Printer> {
     printers
 }
 
-/// Reads the system's printers again. A printer that is gone gives way to the default one, and the
-/// dialog says so.
-pub(super) fn refresh(app: &mut DesignApp, d: &mut Dialog) {
-    let queues = match app.session.execute("file.printers", &json!({})) {
-        Ok(queues) => queues,
-        Err(e) => {
-            d.fields.insert("status".into(), json!(e.to_string()));
-            d.announce_status = true;
-            return;
-        }
-    };
-    d.fields.insert("defaultPrinter".into(), queues["default"].clone());
-    d.fields.insert("printers".into(), queues["printers"].clone());
+/// Takes the spooler's answer about the printers: the list, or none when it could not say, which leaves the draft's printers
+/// as they are. A printer picked for the job stays when the list lacks it, unless Refresh asked: then it gives way to the
+/// default one, and the dialog says so.
+pub(super) fn printers_arrived(lang: &str, d: &mut Dialog, found: Option<Printers>, refreshed: bool) {
+    let Some(found) = found else { return };
+    d.fields.insert("defaultPrinter".into(), json!(found.default));
+    d.fields.insert("printers".into(), json!(found.names));
     let current = d.s("printer");
-    if !current.is_empty() && !listed(d, &current) {
+    if listed(d, &current) {
+        return;
+    }
+    if refreshed && !current.is_empty() {
         forget_printer(d);
-        let said = crate::i18n::tr(&app.ui.language, "The printer {name} is no longer available").replace("{name}", &current);
-        d.fields.insert("status".into(), json!(said));
-        d.announce_status = true;
+        say(d, crate::i18n::tr(lang, "The printer {name} is no longer available").replace("{name}", &current));
+    } else if d.b(PRINTER_CHOSEN) {
+        return;
     }
-    if !listed(d, &current) {
-        let next = system_printer(d);
-        d.fields.insert("printer".into(), json!(next));
+    let next = system_printer(d);
+    d.fields.insert("printer".into(), json!(next));
+}
+
+/// Makes the row show the value that prints. A number stands as text in a row of text or choices, and a value a menu or a
+/// radio group doesn't list gets an entry of its own; text that is a number counts as one in a row of numbers, also in the
+/// draft, where the command wants a number. An empty value is the row's default, as the job takes it.
+fn show_value(row: &mut Param, d: &mut Dialog, fields: &mut DialogFields) {
+    let Some(value) = fields.get(&row.key).cloned() else { return };
+    let key = row.key.as_str();
+    match &mut row.kind {
+        ParamKind::Int { .. } | ParamKind::Number { .. } => {
+            let FieldValue::Text(text) = value else { return };
+            let text = text.trim();
+            let whole = text.parse::<i64>().ok().map(|n| (json!(n), FieldValue::Int(n)));
+            let real = || text.parse::<f64>().ok().filter(|n| n.is_finite()).map(|n| (json!(n), FieldValue::Number(n)));
+            if let Some((number, shown)) = whole.or_else(real) {
+                d.fields.insert(key.to_owned(), number);
+                fields.set(key, shown);
+            } else if text.is_empty() {
+                d.fields.remove(key);
+                fields.remove(key);
+            }
+        }
+        ParamKind::Text { .. } => fields.set(key, text_of(&value)),
+        ParamKind::Choice { options, .. } | ParamKind::Radio { options, .. } => {
+            let text = text_of(&value);
+            let known = options.iter().any(|(id, _)| *id == text);
+            if text.is_empty() && !known {
+                fields.remove(key);
+                return;
+            }
+            if !known {
+                options.push((text.clone(), Label::from(text.clone())));
+            }
+            fields.set(key, text);
+        }
+        _ => {}
     }
-    #[cfg(unix)]
-    d.print_queue.forget();
+}
+
+/// A value as the text of a row; `false` is how some settings write none.
+fn text_of(value: &FieldValue) -> String {
+    match serde_json::to_value(value).unwrap_or_default() {
+        Value::String(text) => text,
+        Value::Null | Value::Bool(false) => String::new(),
+        other => other.to_string(),
+    }
 }
 
 /// A line above the sections: what the dialog has to say that isn't a refusal under the rows.
-fn notice_row(text: String) -> Param {
-    Param::custom("status", "", move |ui, _, _| Text::new(text.clone()).tone(Tone::Bad).sizing(Sizing::FillWidth).show(ui)).full_width()
+fn notice_row(key: &str, text: String) -> Param {
+    Param::custom(key, "", move |ui, _, _| Text::new(text.clone()).tone(Tone::Bad).sizing(Sizing::FillWidth).show(ui)).full_width()
 }
 
 /// The draft's settings as the rows hold them.
@@ -363,18 +437,16 @@ fn fields_of(d: &Dialog) -> DialogFields {
         if value.is_null() || key.starts_with('_') || OWN_FIELDS.contains(&key.as_str()) {
             continue;
         }
-        fields.set(key.as_str(), field_value(key, value));
+        fields.set(key.as_str(), field_value(value));
     }
     marks_bleed::shown(d, &mut fields);
     fields
 }
 
-fn field_value(key: &str, value: &Value) -> FieldValue {
+fn field_value(value: &Value) -> FieldValue {
     match value {
         Value::Bool(on) => FieldValue::Bool(*on),
         Value::Number(n) => n.as_i64().map_or_else(|| FieldValue::Number(n.as_f64().unwrap_or_default()), FieldValue::Int),
-        // The control channel may set the number as text.
-        Value::String(text) if key == "copies" => text.trim().parse().map_or_else(|_| FieldValue::Text(text.clone()), FieldValue::Int),
         Value::String(text) => FieldValue::Text(text.clone()),
         other => FieldValue::Json(other.clone()),
     }

@@ -109,6 +109,17 @@ pub(super) fn is_book(d: &Dialog) -> bool {
     of(d)["kind"] == "book"
 }
 
+/// The name of what the draft prints: the book's file name without its extension, or the document's title.
+pub(super) fn title(app: &DesignApp, d: &Dialog) -> Option<String> {
+    let title = if is_book(d) {
+        let book = app.session.book.as_ref()?;
+        std::path::Path::new(&book.path).file_stem()?.to_string_lossy().into_owned()
+    } else {
+        super::document(app, d)?.doc.title.clone()
+    };
+    Some(title).filter(|title| !title.is_empty())
+}
+
 /// The command that prints what the draft stands for.
 pub(super) fn command(d: &Dialog) -> &'static str {
     if is_book(d) { "book.print" } else { "file.print" }
@@ -182,14 +193,12 @@ fn book_captions(app: &mut DesignApp, d: &Dialog) -> Vec<String> {
     std::iter::once(caption).chain(unsaved).collect()
 }
 
-/// A number for the state of what the dialog prints from: the open document and its revision, or the files of the book. `None`
-/// when neither is open.
+/// A number for the state of what the dialog prints from: the draft's document and its revision, or the files of the book.
+/// `None` when that isn't open.
 pub(super) fn source(app: &DesignApp, d: &Dialog) -> Option<(u64, u64)> {
     #[cfg(not(target_arch = "wasm32"))]
     if is_book(d) {
         return app.session.book.as_ref().map(|_| (u64::MAX, designcraft_engine::cmd::book_print_revision(&app.session)));
     }
-    #[cfg(target_arch = "wasm32")]
-    let _ = d;
-    app.session.active().map(|st| (st.uid, st.revision))
+    super::document(app, d).map(|st| (st.uid, st.revision))
 }

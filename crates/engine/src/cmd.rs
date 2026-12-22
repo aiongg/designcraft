@@ -73,6 +73,8 @@ pub mod prefs;
 mod prepress;
 mod presets;
 mod print;
+/// The name an `output.destination` or a printer profile gives the document's own CMYK.
+pub use designcraft_pdf::DOCUMENT_CMYK;
 pub use print::bitmap::{BITMAP_RESOLUTIONS as PRINT_BITMAP_RESOLUTIONS, DEFAULT_BITMAP_RESOLUTION as DEFAULT_PRINT_BITMAP_RESOLUTION};
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use print::book::BookPages;
@@ -86,12 +88,18 @@ pub use print::groups::{PAGES_PER_JOB as PRINT_PAGES_PER_JOB, check_print_parts}
 #[cfg(not(target_arch = "wasm32"))]
 pub use print::job_options as print_job_options;
 pub use print::layout::{OVERFLOW_WARNINGS as PRINT_OVERFLOW_WARNINGS, PrintPaper, drawn_document as print_drawn_document};
+pub use print::paper::{
+    PAPER_SIDES as PRINT_PAPER_SIDES, PER_SHEET as PRINT_THUMBNAILS_PER_SHEET, SCALE_PERCENT as PRINT_SCALE_PERCENT, check_print_paper,
+    paper_names as print_paper_sizes, paper_size as print_paper_size, tile_zero_point as print_tile_zero_point,
+};
 pub use print::selection::{PageSize, page_sizes, print_range};
 pub use print::separation::{
     DEFAULT_PLATE_RESOLUTION as DEFAULT_PRINT_PLATE_RESOLUTION, PLATE_RESOLUTIONS as PRINT_PLATE_RESOLUTIONS,
     SCREEN_FREQUENCIES as PRINT_SCREEN_FREQUENCIES, SCREEN_PRESETS as PRINT_SCREEN_PRESETS, check_print_separations,
 };
-pub use print::{PRINTER_KEYS as PRINT_PRINTER_KEYS, check_print_compression, print_app_page_keys, printer_accepts_pdf};
+pub use print::{
+    PRINTER_KEYS as PRINT_PRINTER_KEYS, check_print_compression, file_params as print_file_params, print_app_page_keys, printer_accepts_pdf,
+};
 pub use print::{
     PrintFailure, PrinterAbout, PrinterDriverKind, is_sequence_refusal as is_print_sequence_refusal, option_groups as printer_option_groups,
     own_options as own_printer_options, read_own_options as read_printer_options,

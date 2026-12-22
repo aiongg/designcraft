@@ -26,15 +26,15 @@ pub(super) fn rows(app: &DesignApp, d: &Dialog) -> Vec<Param> {
     let lang = &app.ui.language;
     let text = |s: &str| tr(lang, s).to_owned();
     let mut options: Vec<(String, Label)> = std::iter::once(CUSTOM).chain(pdf_presets()).map(|name| (name.to_owned(), text(name).into())).collect();
-    if document_settings(app).is_some() && !super::scope::is_book(d) {
+    if document_settings(app, d).is_some() {
         options.push((DOCUMENT.to_owned(), text("Export PDF settings of this document").into()));
     }
     vec![Param::new(FIELD, text("PDF Preset:"), ParamKind::choice(options, Some(CUSTOM.to_owned())))]
 }
 
-/// The Export PDF settings the active document stores.
-fn document_settings(app: &DesignApp) -> Option<&Map<String, Value>> {
-    Some(&app.session.active()?.doc.settings.output.get(OutputKind::PdfExport)?.0)
+/// The Export PDF settings the draft's document stores; a book has none.
+fn document_settings<'a>(app: &'a DesignApp, d: &Dialog) -> Option<&'a Map<String, Value>> {
+    Some(&super::document(app, d)?.doc.settings.output.get(OutputKind::PdfExport)?.0)
 }
 
 /// Follows an edit that turned `before` into `d`: a preset picked fills the settings, and any other change makes them the dialog's
@@ -48,7 +48,7 @@ pub(super) fn follow(app: &DesignApp, before: &Dialog, d: &mut Dialog) {
         d.fields.insert(FIELD.into(), json!(CUSTOM));
         return;
     }
-    let settings = if picked == DOCUMENT { document_settings(app).cloned() } else { pdf_preset(&picked).map(|preset| preset.0) };
+    let settings = if picked == DOCUMENT { document_settings(app, d).cloned() } else { pdf_preset(&picked).map(|preset| preset.0) };
     if let Some(settings) = settings {
         fill(d, settings);
     }

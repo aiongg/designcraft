@@ -112,7 +112,7 @@ fn printer_rows(app: &DesignApp, d: &Dialog) -> Vec<Param> {
     if d.print_queue.options_failed() {
         let why = match d.print_queue.options_error() {
             Some(message) => tr("Printer options could not be read: {message}").replace("{message}", message),
-            None => tr("The printer's options could not be read."),
+            None => tr(crate::dialogs::print_controls::OPTIONS_FAILED),
         };
         rows.push(Param::content_line("printerOptions.failed", why).action(RETRY, tr("Retry")));
     }

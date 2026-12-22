@@ -74,6 +74,12 @@ pub const PRINT_KEYS: &[&str] = &[
     "plateResolution",
     "separationsOutput",
     "simulateOverprint",
+    "paper",
+    "orientation",
+    "position",
+    "scale",
+    "tile",
+    "thumbnails",
 ];
 
 /// Keys chosen for one job or one machine, never stored. `media` is `file.print`'s paper key;
@@ -84,6 +90,8 @@ pub(crate) const PER_JOB_KEYS: &[&str] = &[
     "separateSizes",
     "passThrough",
     "tileZeroPoint",
+    "paperSize",
+    "imageable",
     "pages",
     "pageNumbering",
     "layouts",
@@ -160,6 +168,7 @@ pub fn from_params(s: &Session, kind: OutputKind, id: &str, v: &Value, unknown: 
         crate::cmd::print::bitmap::resolution(id, &obj)?;
         crate::cmd::print::groups::pages_per_job(id, &obj)?;
         crate::cmd::print::separation::Separation::parse(id, &obj)?;
+        crate::cmd::print::paper::SheetKeys::parse(id, &obj)?;
         crate::cmd::print::build_job(id, &obj, String::new(), None)?;
     }
     Ok(OutputParams(m))
@@ -329,6 +338,7 @@ fn resolve(
         (None, false) => Map::new(),
     };
     crate::cmd::print::color::settle_stored(&mut merged, given);
+    crate::cmd::print::paper::settle_stored(&mut merged, given);
     for (k, v) in given {
         if k != "preset" && k != "useDocumentSettings" {
             merge_setting(&mut merged, k, v);
@@ -337,12 +347,18 @@ fn resolve(
     Ok(Value::Object(merged))
 }
 
-/// The document's stored settings of `kind`, as the base `given`'s keys merge over. A stored value
+/// The document's stored settings of `kind`, as the base `given`'s keys merge over. They are checked
+/// as the command they are stored for reads them, whichever command `id` uses them: one that takes
+/// fewer of them, as a booklet does, leaves the others out itself. A stored value
 /// this build refuses (a profile that isn't installed, say) is refused only while it stays in
 /// effect: when `given`'s keys of `kind` replace or remove it, the stored settings are the base as
 /// they are, and the later merge of `given` leaves the result valid.
 fn stored_base(s: &Session, kind: OutputKind, id: &str, stored: &Map<String, Value>, given: &Map<String, Value>) -> Result<Map<String, Value>> {
-    let err = match from_params(s, kind, id, &Value::Object(stored.clone()), Unknown::Refuse) {
+    let command = match kind {
+        OutputKind::PdfExport => "file.exportPdf",
+        OutputKind::Print => "file.print",
+    };
+    let err = match from_params(s, kind, command, &Value::Object(stored.clone()), Unknown::Refuse) {
         Ok(settings) => return Ok(settings.0),
         Err(e) => e,
     };
@@ -350,14 +366,15 @@ fn stored_base(s: &Session, kind: OutputKind, id: &str, stored: &Map<String, Val
     // this build doesn't know stays in the trial so it is still refused.
     let mut trial = stored.clone();
     crate::cmd::print::color::settle_stored(&mut trial, given);
+    crate::cmd::print::paper::settle_stored(&mut trial, given);
     for (k, v) in given {
         if k != "preset" && k != "useDocumentSettings" && keys(kind).contains(&k.as_str()) {
             merge_setting(&mut trial, k, v);
         }
     }
-    match from_params(s, kind, id, &Value::Object(trial), Unknown::Refuse) {
+    match from_params(s, kind, command, &Value::Object(trial), Unknown::Refuse) {
         Ok(_) => Ok(stored.clone()),
-        Err(_) => Err(from_document(err, kind)),
+        Err(_) => Err(from_document(err, id, kind)),
     }
 }
 
@@ -401,11 +418,11 @@ fn merge(base: &mut Map<String, Value>, key: &str, v: &Value) {
     base.insert(key.to_string(), v.clone());
 }
 
-/// Refusal `e` of a document's stored settings, saying where the value came from.
-fn from_document(e: EngineError, kind: OutputKind) -> EngineError {
+/// Refusal `e` of a document's stored settings by command `id`, saying where the value came from.
+fn from_document(e: EngineError, id: &str, kind: OutputKind) -> EngineError {
     let note = format!(" (from the document's stored {} settings)", kind.id());
     match e {
-        EngineError::BadParams { cmd, msg } => EngineError::BadParams { cmd, msg: msg + &note },
+        EngineError::BadParams { msg, .. } => EngineError::BadParams { cmd: id.into(), msg: msg + &note },
         e => EngineError::Other(format!("{e}{note}")),
     }
 }
