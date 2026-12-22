@@ -12,6 +12,7 @@ use crate::separations::{MAX_INK_LIMIT, Overlay, RICH_BLACK_START};
 use crate::{Result, Session};
 
 mod job_check;
+pub use job_check::PlacedFiles;
 mod printed;
 mod rgb_to_cmyk;
 mod rulings;

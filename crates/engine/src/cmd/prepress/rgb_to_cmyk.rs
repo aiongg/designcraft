@@ -18,7 +18,7 @@ pub(super) fn spec() -> CommandSpec {
         "Convert RGB to CMYK",
         [],
         None,
-        "{scope?: swatches|all (default swatches; all: the unnamed colours of objects, text and gradient stops too), intent?: perceptual|relativeColorimetric|saturation|absoluteColorimetric (default the document's solid colour intent)} → {swatches: listed swatches converted, unnamed: unnamed colours converted, skippedLocked: [names], images: [names of the placed RGB files that print], warnings?, message?: when nothing needed converting} — RGB process colours take the CMYK values they print with in the document's CMYK space, in place: tints and gradients made of them follow, a swatch keeps the name it was given and one named by its values takes the new ones; spot, Lab and grey colours and placed graphics don't change",
+        "{scope?: swatches|all (default swatches; all: the unnamed colours of objects, text and gradient stops too), intent?: perceptual|relativeColorimetric|saturation|absoluteColorimetric (default the document's solid colour intent), images?: true (false leaves `images` empty and reads no placed file)} → {swatches: listed swatches converted, unnamed: unnamed colours converted, skippedLocked: [names], images: [names of the placed RGB files that print], warnings?, message?: when nothing needed converting} — RGB process colours take the CMYK values they print with in the document's CMYK space, in place: tints and gradients made of them follow, a swatch keeps the name it was given and one named by its values takes the new ones; spot, Lab and grey colours and placed graphics don't change",
         has_doc,
         convert
     )
@@ -41,8 +41,12 @@ fn convert(s: &mut Session, p: &Value) -> Result<Value> {
                 .ok_or_else(|| bad(ID, format!("`intent`: perceptual, relativeColorimetric, saturation or absoluteColorimetric, not {v}")))?,
         ),
     };
-    let placed = super::job_check::placed_graphics(s)?;
-    let images: BTreeSet<&str> = placed.iter().filter(|g| g.space == PlacedSpace::Rgb).map(|g| g.name.as_str()).collect();
+    let placed = match p.get("images") {
+        None | Some(Value::Null | Value::Bool(true)) => super::job_check::placed_graphics(s)?,
+        Some(Value::Bool(false)) => Vec::new(),
+        Some(_) => return Err(bad(ID, "`images` must be true or false")),
+    };
+    let images: BTreeSet<&str> = placed.iter().filter(|g| g.space == Some(PlacedSpace::Rgb)).map(|g| g.name.as_str()).collect();
     let doc = &s.doc()?.doc;
     let cms = cms::for_document(&doc.color_profiles);
     let intent = intent.unwrap_or(cms.settings().intent);

@@ -473,7 +473,7 @@ pub(super) fn execute(app: &mut DesignApp, id: &str, params: Value) -> Option<Va
 
 /// Convert RGB to CMYK, with what it did in the status bar.
 fn rgb_to_cmyk(app: &mut DesignApp) {
-    let Some(done) = execute(app, "prepress.convertRgbToCmyk", json!({"scope": "swatches"})) else { return };
+    let Some(done) = execute(app, "prepress.convertRgbToCmyk", json!({"scope": "swatches", "images": false})) else { return };
     let lang = app.ui.language.clone();
     let mut said = match done["swatches"].as_u64() {
         None | Some(0) => tr(&lang, "No RGB swatches to convert").to_owned(),
