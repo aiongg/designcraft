@@ -4,26 +4,20 @@
 
 #[cfg(target_arch = "wasm32")]
 use super::find_forms::picker;
-use super::frame_forms::{captioned, check, field, select, text, text_chars};
+use super::frame_forms::{check, field, select, text};
 use super::framework::Form;
 use super::{Bound, Dialog, set_epub_cover};
 use crate::DesignApp;
-use craft_theme::variant::Tone;
-use craft_ui_panels::sections::GroupBox;
 use craft_ui_widgets::buttons::Button;
 use craft_ui_widgets::choice::{Radio, RadioGroup};
 use craft_ui_widgets::contract::{Bind, Props as _, Show as _, ShowContainer as _, Sizing};
 use craft_ui_widgets::display::{Shade, Text};
-use craft_ui_widgets::form::FieldGroup;
 use craft_ui_widgets::layout_components::{Row, Stack};
 use egui::Ui;
 use serde_json::{Value, json};
 
 /// EPUB Export Options.
 pub(crate) const EPUB_EXPORT: Form = Form::new(epub_export);
-
-/// How many characters wide a measure asks to be.
-const MARK_CHARS: u16 = 8;
 
 fn note(ui: &mut Ui, text: &str) {
     Text::new(text.to_owned()).shade(Shade::Muted).sizing(Sizing::FillWidth).show(ui);

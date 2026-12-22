@@ -12,7 +12,8 @@ use super::{
     ID, advanced, choose_printer, edited, job_params, named_section, notes, objection, pdf_preset, refuse, same_document, scope, settings, unused,
 };
 use crate::DesignApp;
-use crate::dialogs::{Bound, Dialog, with_path};
+use crate::app::file_dialogs::with_path;
+use crate::dialogs::{Bound, Dialog};
 use crate::i18n::tr;
 
 pub(super) const FIELD: &str = "destination";

@@ -16,8 +16,9 @@ use designcraft_geom::units::parse_measure;
 use serde_json::{Map, Value, json};
 
 use super::print_dialog::{PRINTER_CHOSEN, booklet as print_settings, host::NOTICE, plain};
-use super::{Bound, Dialog, doc_unit, page_numbering_param, with_path};
+use super::{Bound, Dialog, doc_unit, page_numbering_param};
 use crate::DesignApp;
+use crate::app::file_dialogs::with_path;
 use crate::i18n::tr;
 
 mod plan;

@@ -22,7 +22,7 @@ use designcraft_doc::presets::same_name;
 use designcraft_engine::preflight_profile::{GROUPS, ParamDef, ParamKind, PreflightProfile, RULES, RuleDef, Severity};
 use designcraft_engine::presets::{self, PresetKind as _, Source};
 use egui::{AsIdSalt, Ui};
-use serde_json::{Map, Value, json};
+use serde_json::{Value, json};
 
 use crate::DesignApp;
 use crate::dialogs::Dialog;

@@ -27,11 +27,11 @@ pub use export::{
     Unknown as UnknownOutputSetting, check_export_pdf, check_pdf_preset, find_pdf_preset, from_params as output_settings_from_params,
     image_export_parts, image_export_size, image_files, pdf_preset, pdf_preset_description, pdf_presets, print_stored_keys, unusable_pdf_settings,
 };
-pub use export::{booklet_range_refusal, booklet_settings, is_booklet_job_setting};
 pub use export::{ExportCheck, ExportCheckEnd};
 pub use export::{ExportErrorKind, ExportFormat, JobInfo, JobProgress, JobState, JobWatch, export_formats, export_hints, valid_file_name};
 pub use export::{PdfState, Unavailable, export_pdf_files, oversized_pages, pdf_unavailable, srgb_output};
 pub(crate) use export::{PrintPdf, drawn_as_effects_image, effects_reach, pdf_to_analyze, print_pdf, printed_reach};
+pub use export::{booklet_range_refusal, booklet_settings, is_booklet_job_setting};
 pub mod export_batch;
 pub mod eyedropper;
 mod file;
@@ -97,14 +97,14 @@ mod proof;
 pub use designcraft_pdf::DOCUMENT_CMYK;
 pub use designcraft_pdf::inks::{SIMULATE_NOTE, SIMULATE_NOTE_MORE, SIMULATE_NOTE_VARNISHES, simulate_note};
 pub use print::bitmap::{BITMAP_RESOLUTIONS as PRINT_BITMAP_RESOLUTIONS, DEFAULT_BITMAP_RESOLUTION as DEFAULT_PRINT_BITMAP_RESOLUTION};
-pub use print::color::proof::{
-    CMYK_NUMBERS as PRINT_PROOF_CMYK_NUMBERS, DEFAULT_PROOF_RESOLUTION as DEFAULT_PRINT_PROOF_RESOLUTION, PICTURES as PRINT_PROOF_PICTURES,
-    PROOF_RESOLUTIONS as PRINT_PROOF_RESOLUTIONS, RGB_NUMBERS as PRINT_PROOF_RGB_NUMBERS,
-};
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use print::book::BookPages;
 #[cfg(not(target_arch = "wasm32"))]
 pub use print::book::{book_print_drawn_document, book_print_revision};
+pub use print::color::proof::{
+    CMYK_NUMBERS as PRINT_PROOF_CMYK_NUMBERS, DEFAULT_PROOF_RESOLUTION as DEFAULT_PRINT_PROOF_RESOLUTION, PICTURES as PRINT_PROOF_PICTURES,
+    PROOF_RESOLUTIONS as PRINT_PROOF_RESOLUTIONS, RGB_NUMBERS as PRINT_PROOF_RGB_NUMBERS,
+};
 pub use print::color::{
     DOUBLE_CONVERSION as PRINT_DOUBLE_CONVERSION, PageColors as PrintPageColors, Pictures as PrintPictures, SentColors as PrintSentColors,
     check_print_colors, print_sent_colors,
@@ -132,8 +132,6 @@ pub use print::separation::{
     DEFAULT_PLATE_RESOLUTION as DEFAULT_PRINT_PLATE_RESOLUTION, PLATE_RESOLUTIONS as PRINT_PLATE_RESOLUTIONS,
     SCREEN_FREQUENCIES as PRINT_SCREEN_FREQUENCIES, SCREEN_PRESETS as PRINT_SCREEN_PRESETS, check_print_separations,
 };
-pub use proof::{PROOF_KEYS, PROOF_NEEDS_COLOR_MANAGEMENT, proof_condition, proof_json};
-pub use style::{edit_swatches, swatch_files};
 pub use print::{
     PRINTER_KEYS as PRINT_PRINTER_KEYS, check_print_compression, file_params as print_file_params, print_app_page_keys, printer_accepts_pdf,
 };
@@ -143,6 +141,8 @@ pub use print::{
 };
 #[cfg(not(target_arch = "wasm32"))]
 pub use print::{PrintStage, describe_failure as describe_print_failure};
+pub use proof::{PROOF_KEYS, PROOF_NEEDS_COLOR_MANAGEMENT, proof_condition, proof_json};
+pub use style::{edit_swatches, swatch_files};
 mod qr;
 pub mod reference;
 mod rulers;
