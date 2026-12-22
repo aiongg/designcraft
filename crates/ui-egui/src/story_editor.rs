@@ -1551,7 +1551,6 @@ fn run_key(app: &mut DesignApp, k: usize, key: field_keys::Taken) {
         Taken::Copy => app.run("edit.copy", json!({})),
         Taken::Cut => app.run("edit.cut", json!({})),
         Taken::Paste(text, plain) => app.run(if plain { "edit.pasteWithoutFormatting" } else { "edit.paste" }, json!({"text": text})),
-        Taken::SelectAll => app.run("edit.selectAll", json!({})),
         Taken::Undo => app.run("edit.undo", json!({})),
         Taken::Redo => app.run("edit.redo", json!({})),
         Taken::ExtendByWord(left) => app.run("text.move", json!({"dir": if left { "left" } else { "right" }, "extend": true, "word": true})),

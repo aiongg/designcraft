@@ -1,7 +1,7 @@
-//! The keys a focused text field of the Story Editor leaves to the document: Cut, Copy, Paste, Select All, Undo and
-//! Redo act on the document's own selection, which the editor keeps equal to the field's. Taken by the field they
-//! would copy and put back the labels the editor draws instead of the markers they stand for. The shortcut of Edit in
-//! Story Editor goes back to the layout.
+//! The keys a focused text field of the Story Editor leaves to the document: Cut, Copy, Paste, Undo and Redo act on the
+//! document's own selection, which the editor keeps equal to the field's. Taken by the field they would copy and put
+//! back the labels the editor draws instead of the markers they stand for. Select All stays the field's, which selects
+//! the text of its block. The shortcut of Edit in Story Editor goes back to the layout.
 //!
 //! The craft UI runtime reads a pass's keys before the pass draws, so [`FieldKeys`] takes them out of the window's
 //! input ahead of it, and the editor's body runs them in the pass. It works in each window's own input, since a
@@ -17,7 +17,6 @@ pub(super) enum Taken {
     Cut,
     /// The pasted text, and whether it goes in without formatting.
     Paste(String, bool),
-    SelectAll,
     Undo,
     Redo,
     /// The selection grows by a word, to the left or the right, as it does in the layout.
@@ -72,7 +71,6 @@ fn command(armed: &Armed, key: egui::Key, modifiers: egui::Modifiers) -> Option<
     let shifted = Mods { shift: true, ..Mods::CMD };
     let by_word = if armed.platform.is_mac() { Mods { alt: true, shift: true, ..Mods::NONE } } else { shifted };
     match (chord.mods, chord.key) {
-        (mods, Key::A) if mods == Mods::CMD => Some(Taken::SelectAll),
         (mods, Key::Z) if mods == Mods::CMD => Some(Taken::Undo),
         (mods, Key::Z) if mods == shifted => Some(Taken::Redo),
         (mods, Key::Y) if mods == Mods::CMD && !armed.platform.is_mac() => Some(Taken::Redo),

@@ -482,8 +482,8 @@ pub(super) fn focus_selection(app: &mut DesignApp, k: usize) {
 }
 
 /// The focus move of window `k` to the selection from `anchor` to `focus` in its story's text, or in the text of table
-/// cell or footnote `cell`. An end outside the block that holds `focus` goes to the block's edge. The caret in a
-/// collapsed footnote goes to the footnote's reference. `None` when the editor does not show the text.
+/// cell or footnote `cell`. The block is the one with the focus while the selection covers it, else the one that holds
+/// `focus`; an end outside it goes to its edge. The caret in a collapsed footnote goes to the footnote's reference. `None` when the editor does not show the text.
 pub(super) fn stop_at(app: &mut DesignApp, k: usize, cell: Option<CellAddr>, anchor: usize, focus: usize) -> Option<PendingFocus> {
     let window = app.story_editors.get(k)?;
     let target = window.target;
@@ -506,7 +506,16 @@ pub(super) fn stop_at(app: &mut DesignApp, k: usize, cell: Option<CellAddr>, anc
                 blocks::Block::Text(range) => Some(range),
                 blocks::Block::Table { .. } | blocks::Block::Note { .. } => None,
             });
-            let (block, range) = ranges.enumerate().take_while(|(k, range)| *k == 0 || range.start <= focus).last()?;
+            let ranges: Vec<_> = ranges.collect();
+            let held = match window.view.focused.map(|f| f.stop) {
+                Some(Stop::Text(block)) => Some(block),
+                _ => None,
+            };
+            let covers = |range: &std::ops::Range<usize>| anchor.min(focus) <= range.start && range.end <= anchor.max(focus) && anchor != focus;
+            let block = held
+                .filter(|&block| ranges.get(block).is_some_and(covers))
+                .unwrap_or_else(|| ranges.iter().take_while(|range| range.start <= focus).count().saturating_sub(1));
+            let range = ranges.get(block)?;
             let place = |at: usize| at.clamp(range.start, range.end) - range.start;
             Some(PendingFocus::selecting(target, Stop::Text(block), (place(anchor), place(focus)), Reveal::Unasked))
         }
