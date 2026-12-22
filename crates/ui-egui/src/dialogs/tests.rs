@@ -4034,7 +4034,7 @@ fn print_booklet_orientation_starts_as_the_printer_spreads() {
     assert_eq!(a4(&mut app, json!({"orientation": "landscape"})), json!("landscape"), "a chosen orientation stays");
     // A wider gap makes the spread landscape: the default follows it, a picked orientation doesn't.
     open_print_booklet(&mut app, &json!({})).unwrap();
-    setup_fields(&mut app, json!({"paper": "A4", "spaceBetween": "150 pt"}));
+    setup_fields(&mut app, json!({"paper": "A4", "type": "twoUpConsecutive", "spaceBetween": "150 pt"}));
     let mut d = app.ui.dialog.take().unwrap();
     sync_booklet_orientation(&app, &mut d);
     assert_eq!(d.s("orientation"), "landscape");

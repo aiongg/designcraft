@@ -2,9 +2,9 @@
 mod book_export;
 #[cfg(not(target_arch = "wasm32"))]
 mod book_safety;
+mod booklet;
 #[cfg(target_arch = "wasm32")]
 mod browser_print;
-mod booklet;
 mod button_commands;
 mod button_preview;
 mod caret_line_end;

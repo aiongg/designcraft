@@ -73,7 +73,7 @@ impl BookletKind {
 pub struct BookletOptions {
     pub kind: BookletKind,
     /// The 0-based pages of each imposition, in order; the impositions follow each other in the
-    /// output, and empty ones are skipped. `None`: one imposition of the whole document.
+    /// output. Pages on hidden spreads are left out, and an imposition without pages is skipped. `None`: one imposition of the whole document.
     pub parts: Option<Vec<Vec<usize>>>,
     /// The edge the booklet opens at. `None`: the document's binding.
     pub binding: Option<Binding>,
@@ -313,6 +313,8 @@ pub struct BookletPlan {
     pub parts: Vec<BookletPart>,
     pub spreads: Vec<BookletSpread>,
     pub conflicts: Vec<BookletConflict>,
+    /// How many pages asked for are on hidden spreads and so left out, over all parts.
+    pub skipped_hidden: usize,
 }
 
 impl BookletPlan {
@@ -332,16 +334,15 @@ pub fn plan_booklet(doc: &Document, opts: &BookletOptions) -> Result<BookletPlan
         plan.conflicts.push(BookletConflict::warning(ConflictCode::OptionIgnored, "`spaceBetween` has no effect on saddleStitch"));
     }
     let locations: Vec<(usize, usize)> = doc.spreads.iter().enumerate().flat_map(|(si, sp)| (0..sp.pages.len()).map(move |pi| (si, pi))).collect();
-    let whole;
-    let parts = match &opts.parts {
-        Some(parts) => parts.as_slice(),
-        None => {
-            whole = [(0..locations.len()).collect::<Vec<_>>()];
-            whole.as_slice()
-        }
+    let visible: Vec<(Vec<usize>, usize)> = match &opts.parts {
+        Some(parts) => parts.iter().map(|pages| doc.visible_pages(Some(pages))).collect(),
+        None => vec![doc.visible_pages(None)],
     };
+    plan.skipped_hidden = visible.iter().map(|(_, hidden)| hidden).sum();
+    let parts: Vec<Vec<usize>> = visible.into_iter().map(|(pages, _)| pages).collect();
     if parts.iter().all(Vec::is_empty) {
-        plan.conflicts.push(BookletConflict::error(ConflictCode::NoPages, "no pages to impose"));
+        let why = if plan.skipped_hidden > 0 { "every page of the range is on a hidden spread" } else { "no pages to impose" };
+        plan.conflicts.push(BookletConflict::error(ConflictCode::NoPages, why));
     }
     for (i, pages) in parts.iter().enumerate().filter(|(_, pages)| !pages.is_empty()) {
         let mut found = Vec::new();

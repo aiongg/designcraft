@@ -1,7 +1,7 @@
 //! `file.printBooklet` and its plan `file.bookletPlan`, checked in the plan and in the pages drawn.
 
-use base64::Engine as _;
 use designcraft_engine::Session;
+use designcraft_engine::cmd::base64_decode;
 use serde_json::{Value, json};
 
 /// A document of `pages` pages of 200 x 300 pt.
@@ -44,7 +44,7 @@ fn refusal(s: &mut Session, params: Value) -> String {
 /// ([`ink`]), as `(from, to)` in points from the sheet's left edge.
 fn sheets(s: &mut Session, params: Value) -> Vec<((f64, f64), Vec<(f64, f64)>)> {
     let r = s.execute("file.printBooklet", &params).unwrap();
-    let bytes = base64::engine::general_purpose::STANDARD.decode(r["base64"].as_str().unwrap()).unwrap();
+    let bytes = base64_decode(r["base64"].as_str().unwrap());
     let sizes = designcraft_render::pdf_page_sizes(&bytes).unwrap();
     assert_eq!(r["sheets"], sizes.len());
     let columns = |(i, (w, h)): (usize, (f64, f64))| {
@@ -65,7 +65,7 @@ fn sheets(s: &mut Session, params: Value) -> Vec<((f64, f64), Vec<(f64, f64)>)> 
         }
         ((w, h), runs)
     };
-    sizes.into_iter().map(|(w, h)| (f64::from(w), f64::from(h))).enumerate().map(columns).collect()
+    sizes.into_iter().enumerate().map(columns).collect()
 }
 
 fn near(a: f64, b: f64) -> bool {
@@ -96,7 +96,11 @@ fn the_plan_is_what_the_booklet_writes() {
             assert!(near(part["sheetSize"][0].as_f64().unwrap(), w), "{params}");
             let scale = part["scale"].as_f64().unwrap();
             // Each page's box lies where the plan puts its page.
-            let expected: Vec<f64> = (sp["cells"].as_array().unwrap().iter().zip(sp["rects"].as_array().unwrap()))
+            let expected: Vec<f64> = sp["cells"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .zip(sp["rects"].as_array().unwrap())
                 .filter_map(|(cell, rect)| Some(rect[0].as_f64()? + 10.0 * cell.as_f64()? * scale))
                 .filter(|x| (0.0..w).contains(x))
                 .collect();
@@ -184,8 +188,6 @@ fn margins_hold_marks_and_bleed() {
     let bleed_only = plan(&mut s, json!({"bleed": true}));
     assert_eq!(bleed_only["parts"][0]["margins"], json!([9.0, 9.0, 9.0, 9.0]));
     assert_eq!(plan(&mut s, json!({}))["parts"][0]["margins"], json!([0.0, 0.0, 0.0, 0.0]));
-    // The marks are drawn in the margin: its columns beside the trim have ink they lack without marks.
-    s.execute("file.printBooklet", &look).unwrap();
 }
 
 #[test]

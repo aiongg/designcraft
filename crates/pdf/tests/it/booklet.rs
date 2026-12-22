@@ -1,6 +1,8 @@
 //! Print Booklet's plan against a model of the finished job: the printed sheets are folded, nested
 //! and read through, and the pages must come out in order.
 
+use std::sync::Arc;
+
 use designcraft_doc::{Document, Fill, Item, ItemId, Shape, SpreadRef, build::NewDocument};
 use designcraft_geom::{Rect, shapes};
 use designcraft_pdf::{
@@ -141,10 +143,10 @@ fn creep_that_is_cut_off_or_has_no_effect_is_said() {
         let opts = BookletOptions { creep, margins, parts: Some(vec![(0..pages).collect()]), ..Default::default() };
         plan_booklet(&doc, &opts).unwrap().conflicts.iter().map(|c| c.code).collect()
     };
-    assert_eq!(codes(24.0, None, 16), []);
-    assert_eq!(codes(24.0, Some([0.0, 0.0, 12.0, 12.0]), 16), []);
+    assert!(codes(24.0, None, 16).is_empty());
+    assert!(codes(24.0, Some([0.0, 0.0, 12.0, 12.0]), 16).is_empty());
     assert_eq!(codes(24.0, Some([0.0, 0.0, 12.0, 5.0]), 16), [ConflictCode::CreepClipped]);
-    assert_eq!(codes(-24.0, Some([0.0; 4]), 16), []);
+    assert!(codes(-24.0, Some([0.0; 4]), 16).is_empty());
     assert_eq!(codes(24.0, Some([0.0; 4]), 4), [ConflictCode::CreepNeedsSheets]);
 }
 
@@ -183,6 +185,24 @@ fn values_no_booklet_can_have_are_refused() {
     let mut empty = document(1, false, false, |_| true);
     empty.spreads.clear();
     assert_eq!(plan_booklet(&empty, &BookletOptions::default()).unwrap().refusal().unwrap().code, ConflictCode::NoPages);
+}
+
+/// Pages on hidden spreads are taken out before anything else looks at the pages.
+#[test]
+fn hidden_spreads_are_left_out_of_every_part() {
+    let mut doc = document(8, true, false, |_| true);
+    // Pages 2 and 3, of another size than the rest.
+    let hidden = Arc::make_mut(&mut doc.spreads[1]);
+    hidden.hidden = true;
+    hidden.pages.iter_mut().for_each(|page| page.height = 90.0);
+    let plan = |parts: Option<Vec<Vec<usize>>>| plan_booklet(&doc, &BookletOptions { parts, ..Default::default() }).unwrap();
+    let whole = plan(None);
+    assert!(whole.refusal().is_none(), "hidden pages have no say in the page size");
+    assert_eq!((whole.parts[0].pages.clone(), whole.skipped_hidden), (vec![0, 3, 4, 5, 6, 7], 2));
+    let some = plan(Some(vec![vec![1, 2], vec![2, 3, 0]]));
+    assert_eq!((some.parts.len(), some.parts[0].pages.clone(), some.skipped_hidden), (1, vec![3, 0], 3));
+    let none = plan(Some(vec![vec![1], vec![2]]));
+    assert!(none.refusal().unwrap().message.contains("hidden spread"));
 }
 
 /// Blank means nothing paints on the page: an object of the page beside it counts only where it

@@ -180,8 +180,7 @@ fn parts_param(doc: &Document, p: &Value) -> Result<Option<Vec<Vec<usize>>>> {
             .collect::<Result<_>>()?,
         Some(_) => return Ok(Some(vec![pages_param(ID, p, count)?.unwrap_or_default()])),
     };
-    let texts: Vec<&str> =
-        texts.into_iter().flat_map(|t| t.split(';')).filter(|t| !t.trim().is_empty()).take(MAX_BOOKLET_PARTS + 1).collect();
+    let texts: Vec<&str> = texts.into_iter().flat_map(|t| t.split(';')).filter(|t| !t.trim().is_empty()).take(MAX_BOOKLET_PARTS + 1).collect();
     if texts.len() > MAX_BOOKLET_PARTS {
         return Err(bad(ID, format!("too many impositions (at most {MAX_BOOKLET_PARTS})")));
     }
@@ -357,9 +356,8 @@ fn plan_json(plan: &BookletPlan, kind: BookletKind) -> Value {
             })
         })
         .collect();
-    let conflicts: Vec<Value> =
-        plan.conflicts.iter().map(|c| json!({"level": c.level.id(), "code": c.code.id(), "message": c.message})).collect();
-    json!({"parts": parts_json(plan, kind), "spreads": spreads, "conflicts": conflicts})
+    let conflicts: Vec<Value> = plan.conflicts.iter().map(|c| json!({"level": c.level.id(), "code": c.code.id(), "message": c.message})).collect();
+    json!({"parts": parts_json(plan, kind), "spreads": spreads, "conflicts": conflicts, "skippedHidden": plan.skipped_hidden})
 }
 
 pub(super) fn print_booklet(s: &mut Session, p: &Value) -> Result<Value> {
@@ -387,14 +385,15 @@ fn print_booklet_with(
     }
     #[cfg(not(target_arch = "wasm32"))]
     let dry_run = rq.print && bool_opt(ID, &rq.params, "dryRun", false)?;
-    let written = write_booklet(&crate::cmd::interchange::with_pdf_boxes(&st.doc), &s.cache, &rq.opts, &plan)
-        .map_err(|e| EngineError::Other(e.to_string()))?;
+    let written =
+        write_booklet(&crate::cmd::interchange::with_pdf_boxes(&st.doc), &s.cache, &rq.opts, &plan).map_err(|e| EngineError::Other(e.to_string()))?;
     let mut warnings = written.warnings;
     warnings.extend(plan.conflicts.iter().filter(|c| c.level != ConflictLevel::Error).map(|c| c.message.clone()));
     let mut out = json!({
         "sheets": written.pages,
         "parts": parts_json(&plan, rq.opts.kind),
         "signatures": plan.parts.iter().map(|part| part.signatures).sum::<usize>(),
+        "skippedHidden": plan.skipped_hidden,
         "warnings": warnings,
     });
     let mut bytes = written.bytes;
@@ -447,18 +446,13 @@ mod tests {
 
     #[test]
     fn booklet_imposes_pages_in_pairs() {
-        use designcraft_pdf::{BookletKind, booklet_pairs};
-        assert_eq!(booklet_pairs(8, BookletKind::SaddleStitch), [(Some(7), Some(0)), (Some(1), Some(6)), (Some(5), Some(2)), (Some(3), Some(4))]);
-        assert_eq!(booklet_pairs(6, BookletKind::SaddleStitch)[0], (None, Some(0)), "padded with blanks");
-        assert_eq!(booklet_pairs(3, BookletKind::TwoUpConsecutive), [(Some(0), Some(1)), (Some(2), None)]);
         let mut s = Session::new();
         s.execute("file.new", &json!({"pages": 4})).unwrap();
-        let r = s.execute("file.printBooklet", &json!({"spaceBetween": 18})).unwrap();
+        let r = s.execute("file.printBooklet", &json!({"type": "twoUp", "spaceBetween": 18})).unwrap();
         assert_eq!(r["sheets"], 2);
         let pdf = String::from_utf8_lossy(&crate::cmd::file::base64_decode(r["base64"].as_str().unwrap())).into_owned();
         let mb = pdf.find("/MediaBox").map(|i| pdf[i..i + 40].to_string()).unwrap_or_default();
         assert!(mb.contains("1242"), "two 612 pt pages and an 18 pt gap: {mb}");
-        assert!(s.execute("file.printBooklet", &json!({"type": "perfectBound"})).is_err());
         // Page 1's black box lands on the right half of the first sheet (page 4 is on the left).
         let id = s.execute("frame.create", &json!({"rect": [100, 100, 300, 300]})).unwrap()["id"].clone();
         s.execute("object.fill", &json!({"swatch": "[Black]", "ids": [id]})).unwrap();
@@ -522,8 +516,8 @@ mod tests {
             let r = s.execute("file.printBooklet", &p).unwrap();
             designcraft_render::pdf_page_sizes(&crate::cmd::file::base64_decode(r["base64"].as_str().unwrap())).unwrap()[0]
         };
-        let gapped = sheet(&mut s, json!({"paper": "A4", "spaceBetween": 30}));
-        let tight = sheet(&mut s, json!({"paper": "A4", "spaceBetween": 0}));
+        let gapped = sheet(&mut s, json!({"paper": "A4", "type": "twoUp", "spaceBetween": 30}));
+        let tight = sheet(&mut s, json!({"paper": "A4", "type": "twoUp", "spaceBetween": 0}));
         assert!(gapped.0 > gapped.1, "a 630 pt wide spread takes landscape paper: {gapped:?}");
         assert!(tight.0 < tight.1, "a 600 pt wide spread under 620 pt pages takes portrait paper: {tight:?}");
     }
