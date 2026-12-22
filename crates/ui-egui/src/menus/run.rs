@@ -1315,6 +1315,11 @@ fn run_ui_part4(app: &mut DesignApp, id: &str, p: &Value) -> Option<Result<Value
         "app.assignProfiles" => crate::dialogs::colormgmt_forms::open_assign_profiles(app),
         "app.imageColorSettings" => crate::dialogs::colormgmt_forms::open_image_color_settings(app),
         "app.inkManager" => crate::ink_manager::open(app),
+        "app.defineProfiles" => {
+            crate::presets_dialog::open(app, crate::preflight_profile_dialog::KIND, p.get("select").and_then(Value::as_str), None)
+        }
+        "app.editPreflightProfile" => crate::preflight_profile_dialog::command(app, p),
+        "app.preflightOptions" => crate::preflight_options_dialog::open(app),
         "view.separations" => separations_view(app, p),
         "view.firstPage" | "view.previousPage" | "view.nextPage" | "view.lastPage" => {
             let n = app.session.active().map_or(0, |d| d.doc.page_count());

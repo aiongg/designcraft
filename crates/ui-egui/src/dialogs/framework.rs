@@ -342,6 +342,8 @@ pub(crate) fn form(id: &str) -> Option<Form> {
         crate::export_batch_dialog::ID => Some(crate::export_batch_dialog::FORM),
         "newDocument" => Some(crate::new_document::FORM),
         crate::package_dialog::INSTRUCTIONS => Some(crate::package_dialog::INSTRUCTIONS_FORM),
+        crate::preflight_profile_dialog::ID => Some(crate::preflight_profile_dialog::FORM),
+        crate::preflight_options_dialog::ID => Some(crate::preflight_options_dialog::FORM),
         _ => None,
     }
 }
