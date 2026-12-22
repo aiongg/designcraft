@@ -49,6 +49,7 @@ log = { workspace = true }
 craft-xml = { workspace = true }
 craft-svg = { workspace = true }
 caseless = { workspace = true }
+unicode-normalization = "0.1.26"
 unicode-segmentation = { workspace = true }
 # Zipped packages (file.openBytes); designcraft-format already builds it, on the web too.
 zip = { workspace = true }
