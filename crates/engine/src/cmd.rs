@@ -33,7 +33,7 @@ pub(crate) mod history;
 mod hit;
 pub(crate) use edit::spread_png;
 pub use edit::{ClipboardFormats, CopiedObjects, CopiedTable, copied_objects, copied_table};
-pub use find::same_find_domain;
+pub use find::{color_uses, same_find_domain};
 pub(crate) mod flex;
 mod fonts;
 pub(crate) mod guides;

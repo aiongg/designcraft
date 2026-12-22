@@ -517,6 +517,17 @@ impl Item {
     }
 }
 
+impl ParaAttrs {
+    /// Visits, and lets `visit` change, the swatches of the rules, shading and border.
+    pub fn map_swatches(&mut self, visit: &mut dyn FnMut(SwatchSlot, &mut String)) {
+        let visit = RefCell::new(visit);
+        let at_slot = |slot: SwatchSlot, v: &mut String| (*visit.borrow_mut())(slot, v);
+        let n = Names::new(&at_slot);
+        n.at(SwatchSite::Paragraph);
+        n.para(self);
+    }
+}
+
 impl Story {
     /// Visits, and lets `visit` change, every swatch that the tables in this text name, with the tables in their cells
     /// and in its notes.
