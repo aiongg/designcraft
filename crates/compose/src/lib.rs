@@ -2018,7 +2018,7 @@ impl PageRelays {
 fn rule_color(doc: &Document, r: &designcraft_doc::Rule, text: &(String, f32)) -> (String, f32) {
     if r.color == designcraft_doc::TEXT_COLOR {
         text.clone()
-    } else if doc.composition_revision() >= 2 && designcraft_doc::rule_color_ignores_tint(&r.color) {
+    } else if designcraft_doc::rule_color_ignores_tint(&r.color, doc.composition_revision()) {
         (r.color.clone(), 1.0)
     } else {
         (r.color.clone(), r.tint)
@@ -2046,7 +2046,8 @@ fn frame_top(f: &FrameSpec) -> f64 {
 
 /// The highest baseline that leaves room in frame `f` for the Rule Above of a paragraph whose first
 /// line opens a column, when Keep In Frame is on. `None` when nothing has to make room: at
-/// composition revision 1, and where the First Baseline Offset is Fixed, the rule moves instead.
+/// composition revision 1, and where the First Baseline Offset is Fixed, the rule moves instead. So
+/// it does in a column too short for both ([`LineFit::NoRuleRoom`]).
 fn keep_rule_baseline(doc: &Document, f: &FrameSpec, pp: &ParaProps, line_no: usize, cur: &Cursor) -> Option<f64> {
     let r = &pp.rule_above;
     let opens = line_no == 0 && cur.last_baseline.is_none();
@@ -3009,6 +3010,9 @@ fn choose_paragraph_breaks(input: BreakInput<'_>) -> Vec<Break> {
 }
 
 struct LineFitInput<'a> {
+    /// The bottom of the whole column when the line was placed to leave room for the paragraph's
+    /// Rule Above ([`keep_rule_baseline`]).
+    rule_room: Option<f64>,
     doc: &'a Document,
     story: &'a Story,
     cols: &'a [Vec<Rect>],
@@ -3056,10 +3060,13 @@ enum LineFit {
     Restart(usize),
     NextSub,
     NextColumn,
+    /// The column has no room for the line below the paragraph's Rule Above.
+    NoRuleRoom,
 }
 
 fn fit_line(input: LineFitInput<'_>) -> LineFit {
     let LineFitInput {
+        rule_room,
         doc,
         story,
         cols,
@@ -3115,7 +3122,13 @@ fn fit_line(input: LineFitInput<'_>) -> LineFit {
         };
     // A text area with no height (insets that fill the frame) holds no line, even one whose first
     // baseline is on its top.
-    let fits = f.area.height() > 0.0 && baseline + fit_descent <= col.y1 - reserve + 0.01 && !capped;
+    let fits_above = |bottom: f64| f.area.height() > 0.0 && baseline + fit_descent <= bottom - reserve + 0.01;
+    let fits = fits_above(col.y1) && !capped;
+    // A rule never sends its text on: in a column too short for both, the text stays and the rule
+    // comes down over it. A bottom a balancing trial shortens is the trial's to give up.
+    if !fits && rule_room.is_some_and(|bottom| !fits_above(bottom)) {
+        return LineFit::NoRuleRoom;
+    }
     if !fits
         && !pp.hyph_across_column
         && line_no > col_first_line
@@ -3390,6 +3403,9 @@ fn place_paragraph_lines(shared: PlacementShared<'_, '_>, paragraph: ParagraphLi
     let mut carry_grid: Option<f64> = None;
     // Re-breaks after a line's segment turned out other than the breaker assumed.
     let mut rebreaks = 0usize;
+    // The (frame, column, left edge) that has no room for the first line below the paragraph's
+    // Rule Above; the left edge tells sub-columns apart.
+    let mut no_rule_room: Option<(usize, usize, f64)> = None;
     loop {
         if cur.fi >= frames.len() {
             // An empty last paragraph isn't overset text, as in InDesign.
@@ -3426,9 +3442,10 @@ fn place_paragraph_lines(shared: PlacementShared<'_, '_>, paragraph: ParagraphLi
         // Estimate slots for the breaker with the paragraph's base leading.
         let (est_asc, est_band) = estimate_line_extent(f, &glyphs[g0..], base_chars, mark_leading, mark_chars, db, styles_tab);
         let est_tops = Tops { typo_ascent: est_asc, cap: est_asc * 0.72, xh: est_asc * 0.5, em: base_chars.size * 0.88 };
-        let est_keep = keep_rule_baseline(doc, f, pp, line_no, cur);
+        // For the pass's first line, while the paragraph's first line opens the column.
+        let keep_baseline = keep_rule_baseline(doc, f, pp, line_no, cur).filter(|_| no_rule_room != Some((cur.fi, cur.col, col.x0)));
         let est_first =
-            estimate_first_baseline(&carry, carry_baseline, base_leading, cur.next_baseline(f, col, base_leading, est_asc, est_tops, est_keep));
+            estimate_first_baseline(&carry, carry_baseline, base_leading, cur.next_baseline(f, col, base_leading, est_asc, est_tops, keep_baseline));
         let est_jump = cur.jump(f, base_leading, est_asc, est_tops);
         let floor = base_chars.size * 1.5;
         // The pass's lines keep the minimum from its first beside the drop cap (see `position_line`).
@@ -3459,6 +3476,7 @@ fn place_paragraph_lines(shared: PlacementShared<'_, '_>, paragraph: ParagraphLi
         for (k, b) in breaks.iter().enumerate() {
             let (s, e) = (g0 + b.start, g0 + b.end);
             let line_glyphs = &glyphs[s..e.max(s)];
+            let keep_baseline = keep_baseline.filter(|_| k == 0);
             let RubyLeading { asc, tops, desc, lead: ordinary_lead, below: below_grow, above: above_grow } = line_metrics(LineMetricsInput {
                 line: line_glyphs,
                 all: glyphs,
@@ -3485,7 +3503,7 @@ fn place_paragraph_lines(shared: PlacementShared<'_, '_>, paragraph: ParagraphLi
             // above ruby's room is already in `lead`).
             let line_lead = if cur.last_baseline.is_some() { lead + below } else { lead };
             let position = position_line(PositionLineInput {
-                keep_baseline: keep_rule_baseline(doc, f, pp, line_no, cur),
+                keep_baseline,
                 text: &story.text,
                 frame: f,
                 column: col,
@@ -3539,6 +3557,7 @@ fn place_paragraph_lines(shared: PlacementShared<'_, '_>, paragraph: ParagraphLi
                 break;
             }
             let line_notes = match fit_line(LineFitInput {
+                rule_room: keep_baseline.map(|_| base.y1),
                 doc,
                 story,
                 cols,
@@ -3597,6 +3616,15 @@ fn place_paragraph_lines(shared: PlacementShared<'_, '_>, paragraph: ParagraphLi
                 }
                 LineFit::Ready(line_notes) => line_notes,
                 LineFit::Restart(j) => return LinePlacement::Restart(j),
+                LineFit::NoRuleRoom => {
+                    // Set the paragraph again from here as if Keep In Frame were off.
+                    no_rule_room = Some((cur.fi, cur.col, col.x0));
+                    g0 = s;
+                    carry.clear();
+                    para_block = None;
+                    moved = true;
+                    break;
+                }
                 LineFit::NextSub => {
                     g0 = s;
                     col_first_line = line_no;

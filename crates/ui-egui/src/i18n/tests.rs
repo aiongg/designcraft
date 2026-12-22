@@ -584,6 +584,7 @@ fn interface_strings() -> HashSet<&'static str> {
         "No composition rules differ yet.",
         "Preview off",
         "Preview on",
+        "Preview removed",
         "Reference Point",
         "This document already uses the current rules",
         "This document uses unavailable fonts. Choose replacements, or select Done to continue with fallback fonts.",
