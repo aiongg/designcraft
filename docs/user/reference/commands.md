@@ -318,7 +318,7 @@ How to read an entry:
 **Preflight Book**
 
 ```text
-{documents?: [index] (default the whole book), profile?: name of a built-in or user preflight profile (default the working profile), useEmbedded?: bool = false (each document with the profile it opens with; `profile` is ignored), layers?: all|visible|visiblePrintable, nonPrinting?: bool, pasteboard?: bool (default: the Preflight Options), report?: {format?: txt|pdf (default: by the extension of its path, else txt), path?} (writes what was found in each document, with the cause and the fix of each kind of issue)} — checks the documents in book order, one that is open as it is now, the others from their files; no document is opened or changed, and one that can't be checked doesn't stop the others → as book.preflightResult, and with `report` also report: {path, bytes}, or {base64, fileName} without a path
+{documents?: [index] (default the whole book), profile?: name of a built-in or user preflight profile (default the working profile), useEmbedded?: bool = false (each document with the profile it opens with; `profile` is ignored), layers?: all|visible|visiblePrintable, nonPrinting?: bool, pasteboard?: bool (default: the Preflight Options), report?: {format?: txt|pdf (default: by the extension of its path, else txt), path?} (writes what was found in each document, with the cause and the fix of each kind of issue)} — checks the documents in book order, one that is open as it is now, the others from their files; no document is opened or changed, and one that can't be checked doesn't stop the others. Refused while a preflight of the book that writes a report is running → as book.preflightResult, and with `report` also report: {path, bytes}, or {base64, fileName} without a path
 ```
 
 ### `book.preflightResult`
@@ -326,7 +326,7 @@ How to read an entry:
 **Preflight Book Results**
 
 ```text
-{} → what the latest book.preflight of this session found, as it stands now; null before the first: {checked, unknown (documents checked and not), errors, warnings (in the documents checked; a file listed twice counts once), members: [{index, path, file, status: clean (no errors)|errors|unknown, errors, warnings (null when unknown), stale (the document changed since it was checked: its status is unknown), error? (why it is unknown), profile: {name, source, missing?}, profileDiffers, opensWith? (the profile it opens with, when that is another one), usedOpenDocument}], profile? (the one for every document), useEmbedded, layers, nonPrinting, pasteboard, running, stopped (ended before the last document), finished?: UTC time}. The results stay until the book is closed
+{} → what the latest book.preflight of this session found, as it stands now; null before the first: {checked, unknown (documents checked and not), documentsWithErrors, errors, warnings (in the documents checked; a file listed twice, under one name or two, counts once), members: [{index, path, file, status: clean (no errors)|errors|unknown, errors, warnings (null when unknown), stale (it was checked and changed since: its status is unknown), error? (why it is unknown), profile: {name, source, missing?}, profileDiffers, opensWith? (the profile it opens with, when that is another one), usedOpenDocument}], profile? (the one for every document), useEmbedded, layers, nonPrinting, pasteboard, running, stopped (ended before the last document), finished?: UTC time}. The results stay until the book is closed
 ```
 
 ### `book.refreshToc`
@@ -3444,7 +3444,7 @@ How to read an entry:
 **Preflight Options**
 
 ```text
-{workingProfile?: string|null, embedWorking?: bool, onOpen?: useEmbedded|useWorking, layers?: all|visible|visiblePrintable, nonPrinting?: bool, pasteboard?: bool, enableForAll?: bool, rowLimit?: 1-10000|null, checkBeforeOutput?: bool} → the options as stored; without parameters it only reads them. `workingProfile`: a built-in or a user profile, null for [Basic]; `embedWorking`: new documents keep a copy of it; `onOpen`: which profile a document opens with; `layers`, `nonPrinting`, `pasteboard`: the objects checked; `enableForAll`: whether documents opened or created later are checked while they are edited; `rowLimit`: the most issues of each kind the panel lists, null for all; `checkBeforeOutput`: whether the Export PDF, Print and Package dialogs tell of errors before they go on (a command takes `preflight` instead)
+{workingProfile?: string|null, embedWorking?: bool, onOpen?: useEmbedded|useWorking, layers?: all|visible|visiblePrintable, nonPrinting?: bool, pasteboard?: bool, enableForAll?: bool, rowLimit?: 1-10000|null, checkBeforeOutput?: bool} → the options as stored; without parameters it only reads them. `workingProfile`: a built-in or a user profile, null for [Basic]; `embedWorking`: new documents keep a copy of it; `onOpen`: which profile a document opens with; `layers`, `nonPrinting`, `pasteboard`: the objects checked; `enableForAll`: whether documents opened or created later are checked while they are edited; `rowLimit`: the most issues of each kind the panel lists, null for all; `checkBeforeOutput`: whether the Export PDF, Print, Print Booklet and Package dialogs tell of errors before they go on (the Book panel's Export PDF… does not: book.preflight checks a book; a command takes `preflight` instead)
 ```
 
 ### `preflight.profile`
@@ -3452,7 +3452,7 @@ How to read an entry:
 **Preflight Profile**
 
 ```text
-{name?} → {name, source: builtIn|user|document, description, rules: {links, color, images, objects, text, document}, missing? (the name chosen for the document, when no profile has it)}: profile `name`, or the one the active document is checked with
+{name?} → {name, source: builtIn|user|document, description, rules: {links, color, images, objects, text, document}, missing? (the name chosen for the document, when no profile has it), unreadable? (the document's own profile chosen for it, when this version can't read it: it stays in the document, and the profile answered stands in)}: profile `name`, or the one the active document is checked with
 ```
 
 ### `preflight.report`
@@ -3476,7 +3476,7 @@ How to read an entry:
 **Preflight Document** · menu: Window › Output › Preflight
 
 ```text
-{profile?: name (default: the document's), layers?: all|visible|visiblePrintable, nonPrinting?: bool, pasteboard?: bool (default: the Preflight Options), pages?: "1-8, 3" (list only the issues on these pages, and those that belong to no page; the whole document is checked. `errors` and `warnings` count the ones listed), pageNumbering?: absolute|section (how `pages` names pages, as in file.exportPdf), rowLimit?: 1-10000 (list at most this many issues of each kind; the counts stay), minPpi?: number (reports images below it, whatever the profile says), inkLimit?: percent (reports total ink over it, whatever the profile says; each spread is separated at 72 dpi as ink.separations does)} → {errors, warnings, profile: {name, source: builtIn|user|document, missing? (the name chosen for the document, when no profile has it)}, outOfRange? (with `pages`: how many issues are on other pages), capped?: [{kind, total, shown}] (with `rowLimit`: the kinds with issues left out), issues: [{severity, category, rule, kind, message, item?, page?}]}. An object on a parent page is reported once, without a page. It runs whether or not live preflight is on
+{profile?: name (default: the document's), layers?: all|visible|visiblePrintable, nonPrinting?: bool, pasteboard?: bool (default: the Preflight Options), pages?: "1-8, 3" (list only the issues of objects that touch these pages, and those that belong to no page; the whole document is checked. `errors` and `warnings` count the ones listed), pageNumbering?: absolute|section (how `pages` names pages, as in file.exportPdf), rowLimit?: whole number (list at most this many issues of each kind; the counts stay), minPpi?: number (reports images below it, whatever the profile says), inkLimit?: percent (reports total ink over it, whatever the profile says; each spread is separated at 72 dpi as ink.separations does)} → {errors, warnings, profile: {name, source: builtIn|user|document, missing? (the name chosen for the document, when no profile has it), unreadable? (the document's own profile, when this version can't read it)}, outOfRange? (with `pages`: how many issues are on other pages), capped?: [{kind, total, shown}] (with `rowLimit`: the kinds with issues left out), issues: [{severity, category, rule, kind, message, item?, page?}]}. `minPpi` and `inkLimit` apply as given, also beyond the range a profile takes. An object on a parent page is reported once, without a page; one anchored in text is on the page of the frame that shows it. It runs whether or not live preflight is on
 ```
 
 ### `preflight.setOn`
