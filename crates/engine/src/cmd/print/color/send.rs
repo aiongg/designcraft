@@ -29,7 +29,10 @@ impl ColorPlan {
     /// The job's PDF for params `p` ([`Self::apply`]'s).
     pub(crate) fn export(&self, s: &Session, p: &Value) -> Result<designcraft_pdf::ExportReport> {
         let doc = self.document(&s.doc()?.doc);
-        crate::cmd::export::pdf_report_with(s, &doc, &s.cache, p, |opts| opts.text_black = self.text_black(opts))
+        crate::cmd::export::pdf_report_with(s, &doc, &s.cache, p, |opts| {
+            opts.text_black = self.text_black(opts);
+            opts.ink_shadows = self.from_plates;
+        })
     }
 
     /// The job's colours as `file.print` reports them. `opts` are the job's PDF options; the
