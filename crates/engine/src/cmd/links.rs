@@ -2548,14 +2548,17 @@ mod shared_asset_tests {
         assert_eq!(l[0]["uses"].as_array().unwrap().len(), 2);
         assert_eq!(s.doc().unwrap().doc.assets.len(), 1);
 
-        // A new image into a frame: the old asset stays in memory (undo) but not in the file.
+        // A new image into a frame: the old one leaves the document and its file, and Undo brings it back.
         let f = s.execute("frame.create", &json!({"rect": [100, 300, 200, 400]})).unwrap()["id"].as_u64().unwrap();
         let b = super::super::file::base64_encode(&png(20, 10));
         let c = super::super::file::base64_encode(&png(30, 10));
         s.execute("file.place", &json!({"base64": b, "name": "b.png", "frame": f})).unwrap();
         s.execute("file.place", &json!({"base64": c, "name": "c.png", "frame": f})).unwrap();
-        let d = &s.doc().unwrap().doc;
-        assert_eq!(d.assets.len(), 3);
+        let kept = |s: &Session| s.doc().unwrap().doc.assets.values().find(|x| x.name == "b.png").map(|x| x.data.load().unwrap().to_vec());
+        assert_eq!(kept(&s), None);
+        s.execute("edit.undo", &json!({})).unwrap();
+        assert_eq!(kept(&s), Some(png(20, 10)));
+        s.execute("edit.redo", &json!({})).unwrap();
         assert_eq!(s.execute("links.list", &json!({})).unwrap().as_array().unwrap().len(), 2);
         let back = designcraft_format::load(&designcraft_format::save(&s.doc().unwrap().doc).unwrap()).unwrap();
         let mut names: Vec<&str> = back.assets.values().map(|a| a.name.as_str()).collect();

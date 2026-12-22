@@ -1448,7 +1448,7 @@ impl Session {
             self.journal.push((id.to_string(), params.clone()));
         }
         self.discard_stale_find_scope();
-        self.drop_stale_caption();
+        self.settle_place_cursor();
         // Colour settings and loaded profiles change outside any document edit (and an undo
         // brings back outlines traced under older ones): retrace what they changed.
         self.refresh_outlines();
