@@ -109,8 +109,9 @@ fn an_inset_takes_the_width_off_every_edge() {
                 if square { dx.abs().max(dy.abs()) } else { dx.hypot(dy) }
             });
             let d = to_unpainted.fold(f64::INFINITY, f64::min);
-            // The edge lies half a pixel nearer than the unpainted pixel's centre; a pixel fades as it passes over.
-            let left = if square { d - by as f64 } else { d - by as f64 + 0.5 }.clamp(0.0, 1.0);
+            // The edge lies half a pixel nearer than the unpainted pixel's centre, and a pixel fades from half a pixel
+            // before the moved edge to half a pixel past it.
+            let left = (d - by as f64).clamp(0.0, 1.0);
             let want = if px[i] == 0 { 0.0 } else { left * 255.0 };
             assert!(
                 (f64::from(*got) - want).abs() <= 1.0,

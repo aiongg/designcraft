@@ -1321,7 +1321,8 @@ fn beveled(opacity: f32, threads: u16, bevel: impl FnOnce(&mut designcraft_doc::
 }
 
 /// Each bevel style puts its light band on the lit side and its dark one on the other, inside or outside the edge;
-/// pointing down, they change sides. Bands outside leave a translucent object's inside alone too.
+/// pointing down, they change sides, each staying inside or outside. Bands outside leave a translucent object's inside
+/// alone too.
 #[test]
 fn bevel_styles_place_their_bands_inside_or_outside_the_edge() {
     use designcraft_doc::{BevelDirection, BevelStyle};
@@ -1332,15 +1333,16 @@ fn bevel_styles_place_their_bands_inside_or_outside_the_edge() {
         (BevelStyle::Emboss, [1, 0, -1, 0]),
         (BevelStyle::PillowEmboss, [0, 1, 0, -1]),
     ] {
-        for (direction, turn) in [(BevelDirection::Up, 1), (BevelDirection::Down, -1)] {
+        let mirrored: Vec<i64> = bands.into_iter().rev().collect();
+        for (direction, bands) in [(BevelDirection::Up, bands.to_vec()), (BevelDirection::Down, mirrored)] {
             for (opacity, threads) in [(1.0, 0), (1.0, 3), (0.5, 0)] {
                 let what = format!("{style:?} {direction:?}, opacity {opacity}, {threads} threads");
                 let plain = beveled(opacity, threads, |b| b.on = false);
                 let img = beveled(opacity, threads, |b| (b.style, b.direction) = (style, direction));
                 let change = |x| i64::from(lum(img.pixel(x, 80))) - i64::from(lum(plain.pixel(x, 80)));
-                for (x, band) in [47, 52, 107, 112].into_iter().zip(bands) {
-                    let v = change(x) * turn * if band == 0 { 1 } else { band };
-                    assert!(if band == 0 { v.abs() < 70 } else { v > 110 }, "{what}: {} at x {x}, a band of {band}", change(x));
+                for (x, band) in [47, 52, 107, 112].into_iter().zip(&bands) {
+                    let v = change(x) * if *band == 0 { 1 } else { *band };
+                    assert!(if *band == 0 { v.abs() < 70 } else { v > 110 }, "{what}: {} at x {x}, a band of {band}", change(x));
                 }
                 assert!(change(80).abs() <= 3, "{what}: the middle stays");
                 if style == BevelStyle::OuterBevel {
