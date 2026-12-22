@@ -380,11 +380,27 @@ impl Document {
     /// refused: [`Self::pages_to_spread`] adds pages to it.
     pub fn move_pages(&mut self, pages: &[usize], insert_at: usize) -> Result<()> {
         let moving = self.distinct_positions(pages)?;
+        if let Some(slot) = self.place_at_gap(&moving, insert_at)? {
+            self.relocate(&moving, slot);
+        }
+        Ok(())
+    }
+
+    /// Whether [`Self::move_pages`] of `pages` to `insert_at` would change anything; refused as it
+    /// is.
+    pub fn moves_pages(&self, pages: &[usize], insert_at: usize) -> Result<bool> {
+        let moving = self.distinct_positions(pages)?;
+        Ok(self.place_at_gap(&moving, insert_at)?.is_some())
+    }
+
+    /// Where the pages `moving` go for the gap before page `insert_at`; none when they are there
+    /// already.
+    fn place_at_gap(&self, moving: &[usize], insert_at: usize) -> Result<Option<Slot>> {
         if insert_at > self.page_count() {
             return Err(DocError::NoPage(insert_at));
         }
-        if self.stays_put(&moving, insert_at) {
-            return Ok(());
+        if self.stays_put(moving, insert_at) {
+            return Ok(None);
         }
         let slot = match self.page_loc(insert_at) {
             None => Slot::Between(self.spreads.len()),
@@ -392,12 +408,20 @@ impl Document {
             Some((si, pi)) if self.spreads.get(si).is_some_and(|sp| sp.allow_shuffle) => Slot::Inside(si, pi),
             Some(_) => return Err(DocError::Invalid("Can't insert inside a spread that does not shuffle: choose before or after it".into())),
         };
-        self.relocate(&moving, slot)
+        if let Slot::Inside(si, _) = slot {
+            self.keeps_one_visible(moving, si)?;
+        }
+        Ok(Some(slot))
     }
 
-    /// Whether [`Self::move_pages`] of `pages` to `insert_at` leaves every page where it is.
-    pub fn is_noop_move(&self, pages: &[usize], insert_at: usize) -> bool {
-        self.distinct_positions(pages).is_ok_and(|moving| self.stays_put(&moving, insert_at))
+    /// Refuses pages that go into spread `to`, and are hidden with it, when they are all the
+    /// visible ones.
+    fn keeps_one_visible(&self, moving: &[usize], to: usize) -> Result<()> {
+        let hides = self.spreads.get(to).is_some_and(|sp| sp.hidden);
+        if hides && self.visible_pages(None).0.iter().all(|page| moving.binary_search(page).is_ok()) {
+            return Err(DocError::Invalid(ONE_VISIBLE.into()));
+        }
+        Ok(())
     }
 
     fn stays_put(&self, moving: &[usize], insert_at: usize) -> bool {
@@ -435,8 +459,9 @@ impl Document {
         let moving = self.distinct_positions(pages)?;
         match self.place_in_spread(&moving, to, at)? {
             Some(at) => self.relocate(&moving, Slot::Join(to, at)),
-            None => Ok(()),
+            None => {}
         }
+        Ok(())
     }
 
     /// Whether [`Self::pages_to_spread`] of `pages` before page `at` of spread `to` would change
@@ -465,7 +490,11 @@ impl Document {
             (Some(&a), Some(&b)) => more == 0 && b.saturating_sub(a).saturating_add(1) == moving.len() && (a..=b.saturating_add(1)).contains(&gap),
             _ => true,
         };
-        Ok((!in_place).then_some(at))
+        if in_place {
+            return Ok(None);
+        }
+        self.keeps_one_visible(moving, to)?;
+        Ok(Some(at))
     }
 
     /// Take page `abs` out of its island: it becomes a standalone page right after it, with its
@@ -486,7 +515,7 @@ impl Document {
             return Err(DocError::Invalid(format!("page {n} is single-sided: only facing pages can be split")));
         }
         let id = page.id;
-        self.relocate(&[abs], Slot::Between(si.saturating_add(1)))?;
+        self.relocate(&[abs], Slot::Between(si.saturating_add(1)));
         Ok(self.page_ids().iter().position(|p| *p == id).unwrap_or(abs))
     }
 
@@ -503,9 +532,8 @@ impl Document {
     }
 
     /// Move the pages `moving` (sorted, distinct, on the document) to `slot` and regroup the pages
-    /// that shuffle. Refused, with nothing changed, when only hidden spreads would be left.
-    fn relocate(&mut self, moving: &[usize], slot: Slot) -> Result<()> {
-        let was = (self.spreads.clone(), self.sections.clone(), self.next_id);
+    /// that shuffle.
+    fn relocate(&mut self, moving: &[usize], slot: Slot) {
         let before = self.page_ids();
         let stacking: HashMap<ItemId, usize> = self.spreads.iter().flat_map(|sp| sp.items.iter()).enumerate().map(|(n, it)| (it.id, n)).collect();
         let pair = self.pair_sides();
@@ -517,14 +545,9 @@ impl Document {
             first = next;
         }
         self.spreads = work.assemble(pair);
-        if self.spreads.iter().all(|sp| sp.hidden) && was.0.iter().any(|sp| !sp.hidden) {
-            (self.spreads, self.sections, self.next_id) = was;
-            return Err(DocError::Invalid(ONE_VISIBLE.into()));
-        }
         self.sections_follow_pages(&before, moving);
         self.repaginate();
         self.restack(&stacking);
-        Ok(())
     }
 
     /// Move the section starts after the pages `before` listed changed places, `moving` (indices
