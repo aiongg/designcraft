@@ -444,6 +444,7 @@ fn color_modes_print_their_pages_and_ask_the_driver() {
     assert_eq!(r["colour"]["mode"], "gray");
     let page = designcraft_render::render_pdf_page_checked(&gray, 0, 200).unwrap();
     assert!(page.data().iter().all(|p| p.r == p.g && p.g == p.b));
+    assert!(page.data().iter().filter(|p| p.a == 255 && p.r > 0 && p.r < 220).count() > 400, "the cyan box is there, in grey");
     let (old, request, _) = sent(json!({"grayscale": true, "created": created}));
     assert_eq!(request, Some(craft_print::OutputColor::Monochrome));
     let old = designcraft_render::render_pdf_page_checked(&old, 0, 200).unwrap();
@@ -518,9 +519,10 @@ fn text_as_black_prints_no_colored_text() {
     })
     .unwrap();
     for mode in ["unchanged", "rgb", "cmyk"] {
-        // Blue pixels in each frame's band, and red ones in the art.
+        // Blue pixels in each frame's band and red ones in the art, and the dark ones drawn in each band: an undrawn page
+        // reads as black too, so only opaque pixels count.
         let mut colored = |black: bool| {
-            let mut seen = [0usize; 4];
+            let (mut seen, mut dark) = ([0usize; 4], [0usize; 4]);
             print_with(&mut s, &json!({"colorMode": mode, "textAsBlack": black}), |pdf, _| {
                 let page = designcraft_render::render_pdf_page_checked(pdf, 0, 800).unwrap();
                 let width = usize::from(page.width());
@@ -528,15 +530,17 @@ fn text_as_black_prints_no_colored_text() {
                     let band = [100, 200, 310].iter().filter(|y| i / width >= **y * 2).count();
                     let (r, b) = (i32::from(p.r), i32::from(p.b));
                     seen[band] += usize::from(if band == 3 { r - b > 60 } else { b - r > 60 });
+                    dark[band] += usize::from(p.a > 200 && p.r.max(p.g).max(p.b) < 60);
                 }
                 Ok("ok".into())
             })
             .unwrap();
-            seen
+            (seen, dark)
         };
-        let (plain, black) = (colored(false), colored(true));
+        let ((plain, plain_dark), (black, black_dark)) = (colored(false), colored(true));
         assert!(plain.iter().all(|n| *n > 0), "{mode}: every frame shows its colour: {plain:?}");
         assert_eq!(black[..3], [0, 0, 0], "{mode}: no text is blue");
+        assert!((0..3).all(|band| black_dark[band] > plain_dark[band]), "{mode}: the text is drawn, in black: {plain_dark:?} {black_dark:?}");
         assert_eq!(black[3], plain[3], "{mode}: the art stays");
     }
 }
@@ -547,6 +551,7 @@ fn printed_box(s: &mut Session, p: &Value) -> [u8; 3] {
     print_with(s, p, |pdf, _| {
         let page = designcraft_render::render_pdf_page_checked(pdf, 0, 180).unwrap();
         let px = page.data()[30 * usize::from(page.width()) + 80];
+        assert_eq!(px.a, 255, "the box is drawn there: an undrawn page reads as black");
         color = [px.r, px.g, px.b];
         Ok("ok".into())
     })
@@ -576,9 +581,8 @@ fn preserved_rgb_numbers_print_as_they_are() {
     assert!(off(converted) > 8, "converted from Adobe RGB: {converted:?}");
 }
 
-/// Text As Black is black wherever the pages end up as RGB or grey. Pages rendered as pictures show why it isn't K alone:
-/// the renderer draws the K ink without black point compensation, as a dark grey. Where DesignCraft converts the colours
-/// itself, it does so with the document's black point compensation, and [Black] may be as dark.
+/// Text As Black is black wherever the pages end up as RGB or grey. Pages rendered as pictures show why it isn't K alone,
+/// which the renderer draws as a dark grey. How dark [Black] is where DesignCraft converts the colours itself isn't checked.
 #[test]
 fn text_as_black_is_black_in_rgb_and_gray_pages() {
     let mut s = Session::new();
