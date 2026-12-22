@@ -199,7 +199,7 @@ fn every_damaged_length_field_is_survived_within_the_limits() {
     ];
     for (name, file) in &files {
         assert!(!read_within_limits(file, name).is_empty(), "{name}: the whole file has metadata");
-        for at in 0..file.len().min(400) {
+        for at in 0..file.len() {
             let _ = read_within_limits(&file[..at], name);
             for damage in [[0u8; 4], [0xFF; 4], [0x7F, 0xFF, 0xFF, 0xFF], [1, 0, 0, 0]] {
                 let mut broken = file.clone();

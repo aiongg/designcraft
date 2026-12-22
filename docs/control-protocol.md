@@ -116,7 +116,8 @@ prompts over them are UI commands: `links.findMissingDialog` opens Find Missing 
 missing), `links.relinkExtensionDialog {asset?}` opens Relink File Extension (desktop), and
 `links.searchChosenFolder {on?}` sets Search for Missing Links in the Chosen Folder (toggles without `on`) and returns
 `{on}`. The warnings on open and before output are dialogs (`linkWarning`, `linkCheckOutput`); `ui.dialog.cancel`
-closes them.
+closes them. When an update chosen in `linkCheckOutput` gives warnings, `ui.dialog.confirm` returns them as its error:
+the links are updated and the output dialog is open again. Confirm that one to output.
 
 ### Links panel
 
