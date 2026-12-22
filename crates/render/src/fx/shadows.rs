@@ -100,7 +100,7 @@ impl Renderer {
 
     /// What casts the object's shadow: a group's objects, without their own effects, else the
     /// object's body.
-    fn draw_silhouette(&mut self, c: &mut RenderContext, fr: &Frame, who: Caster) {
+    pub(super) fn draw_silhouette(&mut self, c: &mut RenderContext, fr: &Frame, who: Caster) {
         let Caster { it, bp, xf, page } = who;
         if it.is_group() || !it.children().is_empty() && !it.has_nested_items() {
             // Child effects stay out: each nesting level would otherwise draw its whole subtree's
