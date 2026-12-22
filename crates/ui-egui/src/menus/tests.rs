@@ -2708,7 +2708,12 @@ fn searched_ui_commands_run_without_parameters_and_keep_preferences() {
         "placed PDF selected",
         "text selected",
         "placed image selected",
+        "book open",
     ];
+    let dir = tempfile::tempdir().unwrap();
+    let book = dir.path().join("book.dcbook");
+    scratch.execute("file.saveAs", &json!({"path": dir.path().join("chapter.designcraft")})).unwrap();
+    std::fs::write(&book, json!({"documents": ["chapter.designcraft"]}).to_string()).unwrap();
     // A two-page document, a saved workspace and non-default preferences, a host with window
     // controls, and file dialogs that are dismissed.
     let setup = |context: usize| {
@@ -2753,6 +2758,10 @@ fn searched_ui_commands_run_without_parameters_and_keep_preferences() {
                 let f = app.run("frame.create", json!({"rect": [72, 72, 400, 400]})).unwrap()["id"].clone();
                 app.run("file.place", json!({"base64": designcraft_engine::cmd::base64_encode(&png), "name": "a.png", "frame": f})).unwrap();
                 app.run("selection.set", json!({"ids": [f]})).unwrap();
+            }
+            // Preflight Book needs a book with a document.
+            7 => {
+                app.run("book.open", json!({"path": book})).unwrap();
             }
             _ => {}
         }

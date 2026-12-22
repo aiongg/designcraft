@@ -17,8 +17,9 @@ use designcraft_doc::presets::same_name;
 use designcraft_doc::{Document, UserDictionaries};
 use serde_json::{Value, json};
 
-use super::{Book, MAX_BATCH_CHAPTERS, chapter, identity, load_in, member_name, member_status, no_book, regular_file, targets};
-use crate::cmd::preflight::{Gate, Kept, Profiles, Resolved, Scope, counts, full_check_with, in_window, profile_json, scope_params};
+use super::{Book, MAX_BATCH_CHAPTERS, chapter, identity, load_in, member_name, member_status, no_book, real_location, regular_file, targets};
+use crate::cmd::preflight::report::{Format, Found, Part, Report, profile_fact, scope_facts, utc};
+use crate::cmd::preflight::{Gate, Issue, Kept, Profiles, Resolved, Scope, counts, full_check_with, in_window, profile_json, scope_params};
 use crate::cmd::{LinkListChecks, bad};
 use crate::file_access::AutomationRoots;
 use crate::{DocState, EngineError, FontScope, Result, Session};
@@ -132,6 +133,21 @@ struct Member {
     open: Option<OpenMember>,
 }
 
+/// The report a run writes, and what it has to say so far.
+struct ReportFile {
+    format: Format,
+    path: Option<String>,
+    /// The book's file.
+    book: String,
+    /// How many documents the book has.
+    documents: usize,
+    /// Pages are named by their position, not by their section's numbers.
+    absolute_pages: bool,
+    parts: Vec<Part>,
+    /// Documents checked, those with errors, errors, warnings.
+    tally: [usize; 4],
+}
+
 /// A preflight of the open book's documents, one [`BookRun::check_next`] at a time. It holds one
 /// closed document at most.
 pub struct BookRun {
@@ -144,6 +160,7 @@ pub struct BookRun {
     links: LinkListChecks,
     members: Vec<Member>,
     next: usize,
+    report: Option<ReportFile>,
 }
 
 impl BookRun {
@@ -171,6 +188,17 @@ impl BookRun {
         self.next += 1;
         let (one, scope, profiles, links) = (self.profile.as_ref(), self.scope, &self.profiles, &mut self.links);
         let dictionaries = &self.dictionaries;
+        // The issues themselves are kept for the report only.
+        let absolute = self.report.as_ref().map(|r| r.absolute_pages);
+        let mut listed = None;
+        let mut list = |d: &Document, issues: Vec<Issue>| {
+            let n = counts(&issues);
+            if let Some(absolute) = absolute {
+                let page_name = |page: usize| if absolute { (page + 1).to_string() } else { d.page_name(page) };
+                listed = Some(Found::new(d, issues, true, page_name));
+            }
+            n
+        };
         let mut out = Checked { file: member.file.clone(), source: Source::Refused, found: Err(String::new()), profile: None, kept: Kept::default() };
         out.found = crate::file_access::confine(self.roots.as_ref(), || {
             if let Some(why) = &member.refused {
@@ -186,7 +214,9 @@ impl BookRun {
                     // Reads the window's compositions and never changes them.
                     let cache = Cache::over(Arc::clone(&open.cache));
                     let path = open.path.as_deref().map(Path::new);
-                    full_check_with(&open.doc, &cache, path, &used.profile, scope, links).map_err(|e| e.to_string())
+                    full_check_with(&open.doc, &cache, path, &used.profile, scope, links)
+                        .map(|issues| list(&open.doc, issues))
+                        .map_err(|e| e.to_string())
                 }
                 None => {
                     let (d, _fonts) = read_member(&member.file, dictionaries)?;
@@ -194,15 +224,142 @@ impl BookRun {
                     let used = one.cloned().unwrap_or_else(|| profiles.opening(&out.kept));
                     let found = full_check_with(&d, &Cache::new(), Some(Path::new(&member.file)), &used.profile, scope, links);
                     out.profile = Some(used);
-                    found.map_err(|e| e.to_string())
+                    found.map(|issues| list(&d, issues)).map_err(|e| e.to_string())
                 }
             }));
             match checked {
-                Ok(found) => found.map(|issues| counts(&issues)),
+                Ok(found) => found,
                 Err(payload) => Err(format!("internal error: {}", crate::guard::panic_message(payload.as_ref()))),
             }
         });
+        if let Some(report) = &mut self.report {
+            report.add(&member.name, &out, listed);
+        }
         Some(out)
+    }
+
+    /// Writes the report on what was checked, when one was asked for: `{path, bytes}`, or
+    /// `{base64, fileName}` without a path. Documents the run did not reach are in it as such.
+    pub fn write_report(&mut self) -> Option<Result<Value>> {
+        let mut file = self.report.take()?;
+        let left = self.members.get(self.next..).unwrap_or_default();
+        for member in left {
+            file.parts.push(Part { heading: Some(member.name.clone()), facts: vec![fact("Not checked", STOPPED)], found: None });
+        }
+        let stopped = left.first().map(|m| m.name.as_str());
+        let report = file.report(self.members.len(), self.profile.as_ref(), self.scope, stopped);
+        Some(crate::file_access::confine(self.roots.as_ref(), || {
+            let bytes = report.bytes(file.format)?;
+            match &file.path {
+                Some(path) => {
+                    crate::io::write_file(path, &bytes).map_err(EngineError::Other)?;
+                    Ok(json!({"path": path, "bytes": bytes.len()}))
+                }
+                None => {
+                    let name = format!("{} preflight.{}", stem(&file.book), file.format.id());
+                    Ok(json!({"base64": crate::cmd::base64_encode(&bytes), "fileName": name}))
+                }
+            }
+        }))
+    }
+}
+
+fn fact(name: &str, value: impl Into<String>) -> (String, String) {
+    (name.to_owned(), value.into())
+}
+
+/// The name of the file at `path` without its extension.
+fn stem(path: &str) -> String {
+    Path::new(path).file_stem().map_or_else(|| "Book".to_owned(), |name| name.to_string_lossy().into_owned())
+}
+
+impl ReportFile {
+    /// The `report` of `p`, for a report on the open book `b`. A report never takes the place of
+    /// the book or one of its documents.
+    fn read(s: &Session, b: &Book, p: &Value) -> Result<Option<Self>> {
+        let given = match p.get("report") {
+            None | Some(Value::Null) => return Ok(None),
+            Some(Value::Object(given)) => given,
+            Some(_) => return Err(bad(CMD, "`report` is an object: {format?: txt|pdf, path?}")),
+        };
+        let path = match given.get("path") {
+            None | Some(Value::Null) => None,
+            Some(Value::String(path)) if !path.is_empty() => Some(path.clone()),
+            Some(_) => return Err(bad(CMD, "`report.path` is a file path")),
+        };
+        let format = match given.get("format") {
+            None | Some(Value::Null) => {
+                let extension = path.as_deref().and_then(|path| Path::new(path).extension()).and_then(|e| e.to_str());
+                extension.and_then(|e| Format::from_id(&e.to_ascii_lowercase())).unwrap_or(Format::Text)
+            }
+            Some(v) => v.as_str().and_then(Format::from_id).ok_or_else(|| bad(CMD, "`report.format`: txt or pdf"))?,
+        };
+        if let Some(path) = &path {
+            crate::file_access::check_write(path).map_err(EngineError::Other)?;
+            let target = real_location(Path::new(path));
+            let mut taken = b.documents.iter().filter_map(|stored| chapter(b, stored).ok()).chain([b.path.clone()]);
+            if taken.any(|file| real_location(Path::new(&file)) == target) {
+                return Err(bad(CMD, format!("{path} belongs to the book; choose another name for the report")));
+            }
+        }
+        Ok(Some(ReportFile {
+            format,
+            path,
+            book: b.path.clone(),
+            documents: b.documents.len(),
+            absolute_pages: s.prefs.absolute_page_numbers,
+            parts: Vec::new(),
+            tally: [0; 4],
+        }))
+    }
+
+    fn add(&mut self, name: &str, checked: &Checked, found: Option<Found>) {
+        let mut facts = vec![fact("File", checked.file.as_str())];
+        if let Some(used) = &checked.profile {
+            facts.push(fact("Profile", profile_fact(used)));
+        }
+        if matches!(checked.source, Source::Open { .. }) {
+            facts.push(fact("Checked", "as it is open, with its unsaved changes"));
+        }
+        match &checked.found {
+            Ok((errors, warnings)) => {
+                facts.push(fact("Errors", errors.to_string()));
+                facts.push(fact("Warnings", warnings.to_string()));
+                self.tally[0] += 1;
+                self.tally[1] += usize::from(*errors > 0);
+                self.tally[2] += errors;
+                self.tally[3] += warnings;
+            }
+            Err(why) => facts.push(fact("Not checked", why.as_str())),
+        }
+        let found = found.filter(|_| checked.found.is_ok());
+        self.parts.push(Part { heading: Some(name.to_owned()), facts, found });
+    }
+
+    /// The report on `asked` documents. `stopped`: the first document a stopped run did not reach.
+    fn report(&mut self, asked: usize, profile: Option<&Resolved>, scope: Scope, stopped: Option<&str>) -> Report {
+        let mut facts = vec![
+            fact("Book", self.book.as_str()),
+            fact("Documents", if asked < self.documents { format!("{asked} of {}", self.documents) } else { "all".to_owned() }),
+            fact("Profile", profile.map_or_else(|| "each document's own".to_owned(), profile_fact)),
+        ];
+        facts.extend(utc(designcraft_doc::vars::now()).map(|time| fact("Checked", time)));
+        facts.extend(stopped.map(|name| fact("Stopped", format!("before {name}"))));
+        facts.extend(scope_facts(scope, None));
+        let [checked, faulty, errors, warnings] = self.tally;
+        let statistics = [
+            ("Documents checked", checked),
+            ("Documents not checked", asked.saturating_sub(checked)),
+            ("Documents with errors", faulty),
+            ("Errors", errors),
+            ("Warnings", warnings),
+        ];
+        Report {
+            title: format!("Preflight report: {}", stem(&self.book)),
+            facts,
+            statistics: statistics.map(|(name, n)| fact(name, n.to_string())).to_vec(),
+            parts: std::mem::take(&mut self.parts),
+        }
     }
 }
 
@@ -260,7 +417,10 @@ pub fn begin(s: &mut Session, p: &Value) -> Result<BookRun> {
         Some(_) => return Err(bad(CMD, "`profile` is a profile's name")),
     };
     let scope = scope_params(CMD, p, s.prefs.preflight.scope())?;
-    start(s, CMD, &documents, profile, scope, profiles, true)
+    let report = ReportFile::read(s, s.book.as_ref().ok_or_else(no_book)?, p)?;
+    let mut run = start(s, CMD, &documents, profile, scope, profiles, true)?;
+    run.report = report;
+    Ok(run)
 }
 
 /// Starts a run over `documents`. `live`: a member open in the session is checked as it is there,
@@ -313,6 +473,7 @@ fn start(
         links: LinkListChecks::default(),
         members,
         next: 0,
+        report: None,
     };
     let record = BookPreflight {
         run: run.id,
@@ -358,8 +519,18 @@ pub fn finish(s: &mut Session, run: u64) {
     record.finished = Some(designcraft_doc::vars::now());
 }
 
+/// Whether run `run` still waits for results: its book is open and no other run began.
+pub fn running(s: &Session, run: u64) -> bool {
+    s.book.as_ref().and_then(|b| b.preflight.as_ref()).is_some_and(|r| r.run == run && r.finished.is_none())
+}
+
+/// The book's latest run, going on or ended.
+pub fn latest(s: &Session) -> Option<u64> {
+    Some(s.book.as_ref()?.preflight.as_ref()?.run)
+}
+
 /// Checks everything `run` has left and keeps the results.
-fn complete(s: &mut Session, mut run: BookRun) -> Vec<(String, Checked)> {
+fn complete(s: &mut Session, run: &mut BookRun) -> Vec<(String, Checked)> {
     let mut out = Vec::with_capacity(run.len());
     while let Some((_, name)) = run.upcoming() {
         let name = name.to_owned();
@@ -373,9 +544,16 @@ fn complete(s: &mut Session, mut run: BookRun) -> Vec<(String, Checked)> {
 
 /// `book.preflight`.
 pub(super) fn run(s: &mut Session, p: &Value) -> Result<Value> {
-    let run = begin(s, p)?;
-    complete(s, run);
-    result(s)
+    let mut run = begin(s, p)?;
+    complete(s, &mut run);
+    let written = run.write_report().transpose();
+    let written =
+        written.map_err(|e| EngineError::Other(format!("the documents were checked (book.preflightResult), but there is no report: {e}")))?;
+    let mut out = result(s)?;
+    if let Some(written) = written {
+        out["report"] = written;
+    }
+    Ok(out)
 }
 
 /// The latest preflight's result for one member, as it stands now.
@@ -485,7 +663,7 @@ pub(super) fn result(s: &Session) -> Result<Value> {
     if let Some(profile) = &record.profile {
         v["profile"] = profile_json(profile);
     }
-    if let Some(at) = record.finished.and_then(crate::cmd::preflight::report::utc) {
+    if let Some(at) = record.finished.and_then(utc) {
         v["finished"] = json!(at);
     }
     Ok(v)
@@ -510,8 +688,8 @@ pub(crate) fn book_preflight_gate(s: &mut Session, cmd: &str, p: &Value, documen
         return Ok(None);
     }
     let (scope, profiles) = (s.prefs.preflight.scope(), Profiles::of(s));
-    let run = start(s, cmd, documents, None, scope, profiles, false)?;
-    let results = complete(s, run);
+    let mut run = start(s, cmd, documents, None, scope, profiles, false)?;
+    let results = complete(s, &mut run);
     let (mut errors, mut warnings) = (0, 0);
     let (mut faulty, mut names, mut unknown) = (Vec::new(), Vec::new(), Vec::new());
     for (name, checked) in &results {

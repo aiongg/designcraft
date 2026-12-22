@@ -424,3 +424,47 @@ fn close_book_leaves_focus_on_open() {
     assert!(h.state().session.book.is_none(), "the book closed");
     assert!(h.get_by_role_and_label(Role::Button, "Open…").is_focused(), "Open… holds the focus");
 }
+
+/// Preflight Book… checks the documents and the rows say what was found, to a screen reader too. Opening a document with
+/// errors shows the Preflight panel; opening one without doesn't.
+#[test]
+fn preflight_book_marks_the_rows_and_leads_to_the_errors() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = new_app();
+    save_empty(&mut app, dir.path(), "clean.designcraft");
+    app.run("file.new", json!({})).unwrap();
+    app.run("frame.create", json!({"rect": [72, 72, 200, 100], "content": "text", "text": "more words than fit ".repeat(20)})).unwrap();
+    app.run("file.saveAs", json!({"path": dir.path().join("faulty.designcraft")})).unwrap();
+    app.run("file.close", json!({})).unwrap();
+    app.run("book.new", json!({"path": dir.path().join("book.dcbook")})).unwrap();
+    app.run("book.add", json!({"paths": [dir.path().join("clean.designcraft"), dir.path().join("faulty.designcraft")]})).unwrap();
+    let _ = app.run("window.panel.close", json!({"panel": "preflight"}));
+    let mut h = harness(app, panel);
+    let spoken = |h: &Harness<'_, DesignApp>, file: &str| row_node(h, file).accesskit_node().label().unwrap();
+    let shows_panel = |h: &Harness<'_, DesignApp>| h.state().ui.docking.as_ref().is_some_and(|l| l.contains(&"preflight".into()));
+
+    // Cancelling the question where the report goes starts nothing.
+    h.state_mut().answer_dialogs(crate::app::file_dialogs::testing::answer_with(None));
+    kit::click(&mut h, &[Role::Button], "Preflight Book…", 0);
+    let d = h.state_mut().ui.dialog.as_mut().expect("the options open");
+    assert_eq!((d.id.as_str(), d.s("scope")), (crate::book_preflight::ID, "book".to_owned()));
+    d.fields.insert("report".into(), json!(true));
+    crate::dialogs::confirm(h.state_mut()).unwrap();
+    h.state_mut().settle_dialogs();
+    kit::steps(&mut h, 3);
+    assert!(!spoken(&h, "clean").contains("checked") && !spoken(&h, "faulty").contains("error"));
+
+    kit::click(&mut h, &[Role::Button], "Preflight Book…", 0);
+    crate::dialogs::confirm(h.state_mut()).unwrap();
+    kit::steps(&mut h, 3);
+    assert!(spoken(&h, "clean").contains("No errors"), "{}", spoken(&h, "clean"));
+    assert!(spoken(&h, "faulty").contains("1 error"), "{}", spoken(&h, "faulty"));
+    assert!(h.state().session.documents().is_empty());
+
+    double_click_row(&mut h, "clean");
+    assert_eq!(active_file_name(&h).as_deref(), Some("clean.designcraft"));
+    assert!(!shows_panel(&h));
+    double_click_row(&mut h, "faulty");
+    assert_eq!(active_file_name(&h).as_deref(), Some("faulty.designcraft"));
+    assert!(shows_panel(&h));
+}

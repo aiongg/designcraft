@@ -109,15 +109,7 @@ pub fn place_name(d: &Document, issue: &Issue, page_name: impl Fn(usize) -> Stri
 
 /// Whether the active document belongs to the open book.
 pub fn in_open_book(s: &Session) -> bool {
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        super::book::active_member(s).is_ok()
-    }
-    #[cfg(target_arch = "wasm32")]
-    {
-        let _ = s;
-        false
-    }
+    super::book::lists_active(s)
 }
 
 fn page_of(d: &Document, sr: SpreadRef, it: &Item, parent: Affine) -> Option<usize> {
