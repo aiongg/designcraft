@@ -1936,7 +1936,7 @@ fn show_options_shows_and_hides_the_effects_panels_group_options() {
 /// a drop that changes nothing makes no undo step.
 #[test]
 fn dropping_a_dragged_fx_badge_moves_copies_or_clears_effects() {
-    use crate::panels::properties::effects_drag::drag_kit::{drop_badge, level_row};
+    use crate::panels::properties::effects_drag::drag_kit::{drop_held, grab, level_row};
     use designcraft_doc::Level::{Fill, Object, Stroke};
     use egui::Modifiers;
     const REMOVE: &str = "Remove effects from the selected target";
@@ -1960,12 +1960,16 @@ fn dropping_a_dragged_fx_badge_moves_copies_or_clears_effects() {
         h.state_mut().ui.status.clear();
         ln::steps(&mut h, 2);
         let undo = ln::undo_steps(&h);
+        grab(&mut h, "Stroke:");
+        ln::steps(&mut h, 1);
+        // Where the target is once the drag runs: dragging an unselected row's badge selects the row, whose shadow settings
+        // then show above Remove Effects.
         let to = match target {
             "" => egui::pos2(160.0, 1900.0),
             REMOVE => h.get_by_label(REMOVE).rect().center(),
             row => level_row(&h, row).1.center(),
         };
-        drop_badge(&mut h, "Stroke:", to, if alt { Modifiers::ALT } else { Modifiers::NONE });
+        drop_held(&mut h, to, if alt { Modifiers::ALT } else { Modifiers::NONE });
         assert_eq!(shadows(&h, id), after, "{what}");
         let fill = ln::item(&h, id).transparency(Fill).unwrap();
         assert!((fill.opacity - 0.4).abs() < 1e-6 && fill.blend == designcraft_color::BlendMode::Multiply, "{what}: the fill's own settings stay");

@@ -273,6 +273,11 @@ pub(crate) mod drag_kit {
     /// Drags the badge of `level`'s row to `to` and lets go there with `mods` held.
     pub(crate) fn drop_badge(h: &mut Window, level: &str, to: Pos2, mods: Modifiers) {
         grab(h, level);
+        drop_held(h, to, mods);
+    }
+
+    /// Moves the drag to `to` and lets go there with `mods` held.
+    pub(crate) fn drop_held(h: &mut Window, to: Pos2, mods: Modifiers) {
         hold_over(h, to, mods);
         events(h, [button(to, false, mods)]);
         events(h, [Event::ModifiersChanged(Modifiers::NONE)]);
