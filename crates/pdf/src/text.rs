@@ -12,7 +12,7 @@
 //! ActualText with the transform in force where its span ends (losing a span over several runs)
 //! and reverses the characters of one in a right-to-left line.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::sync::Arc;
 
@@ -27,6 +27,7 @@ use krilla::paint::{Fill, FillRule, Paint, Stroke};
 use krilla::surface::Surface;
 use krilla::tagging::{Artifact, ArtifactType, ContentTag, SpanTag};
 use krilla::text::{Font, GlyphId, KrillaGlyph};
+use skrifa::raw::TableProvider as _;
 
 use crate::export::{Exporter, ParaTag, solid_fill, tf, to_path};
 
@@ -192,7 +193,99 @@ fn text_rules(cs: &ComposedStory, ft: &FrameText, underline: bool) -> Vec<(desig
     bars
 }
 
+/// A font drawn as text, for [`PdfOptions::font_subset_percent`](crate::PdfOptions).
+pub(crate) struct UsedFont {
+    name: String,
+    /// How many glyphs the font has.
+    glyphs: u32,
+    /// Whether all of them may go into the file.
+    whole: bool,
+    used: HashSet<u32>,
+}
+
+/// Whether the file may hold every glyph of `face`. The licence must allow embedding outlines
+/// (OS/2 `fsType`). A collection holds other fonts, a variable font other instances than the one
+/// drawn, and colour glyphs aren't written as a font program: those keep their subset.
+fn embeds_whole(face: &FontFace) -> bool {
+    let permission = face.fs_type().unwrap_or(0);
+    let restricted = permission & 0x000F == 0x0002;
+    let bitmap_only = permission & 0x0200 != 0;
+    !restricted
+        && !bitmap_only
+        && !face.data().starts_with(b"ttcf")
+        && matches!(face.kind().format, designcraft_fonts::FontFormat::TrueType | designcraft_fonts::FontFormat::OpenType)
+}
+
 impl Exporter<'_> {
+    /// Notes `glyphs` of `face` as drawn with its `all_caps` subset, when fonts may be embedded
+    /// whole.
+    fn use_glyphs(&mut self, face: &FontFace, all_caps: bool, glyphs: impl Iterator<Item = u32>) {
+        if self.opts.font_subset_percent >= 100.0 {
+            return;
+        }
+        let key = (face.id(), all_caps);
+        if !self.used_fonts.contains_key(&key) {
+            // `complete_fonts` looks the characters up.
+            self.reverse_cmap(face);
+        }
+        let font = self.used_fonts.entry(key).or_insert_with(|| UsedFont {
+            name: format!("{} {}", face.family, face.style),
+            glyphs: face.skrifa().and_then(|f| f.maxp().ok()).map_or(0, |maxp| u32::from(maxp.num_glyphs())),
+            whole: embeds_whole(face),
+            used: HashSet::new(),
+        });
+        font.used.extend(glyphs);
+    }
+
+    /// Embeds whole the fonts [`PdfOptions::font_subset_percent`](crate::PdfOptions) asks for, once
+    /// the pages have drawn all their text, and returns the names of those that must keep their
+    /// subset. The writer embeds the glyphs it has drawn, so the others are drawn into a stream the
+    /// file doesn't take.
+    pub(crate) fn complete_fonts(&mut self, s: &mut Surface) -> Vec<String> {
+        let mut fonts: Vec<_> = std::mem::take(&mut self.used_fonts).into_iter().collect();
+        fonts.sort_unstable_by_key(|(key, _)| *key);
+        let mut complete = HashSet::new();
+        let mut subset = Vec::new();
+        for ((id, all_caps), font) in fonts {
+            let share = font.used.len() as f64 * 100.0 / f64::from(font.glyphs.max(1));
+            // The All Caps copy holds the same glyphs: one complete program per font is enough.
+            if share <= self.opts.font_subset_percent || all_caps && complete.contains(&id) {
+                continue;
+            }
+            if !font.whole {
+                if !subset.contains(&font.name) {
+                    subset.push(font.name);
+                }
+                continue;
+            }
+            let Some(handle) = self.fonts.get(&(id, all_caps)).cloned().flatten() else { continue };
+            let characters = self.reverse_cmaps.get(&id).cloned().unwrap_or_default();
+            let mut text = String::new();
+            let mut glyphs = Vec::new();
+            // Glyph 0 is always embedded, and a file for archiving must not draw it.
+            for gid in (1..font.glyphs).filter(|gid| !font.used.contains(gid)) {
+                let start = text.len();
+                // A file's character map must not name these three.
+                text.extend(characters.get(&gid).filter(|c| !matches!(**c, '\0' | '\u{FEFF}' | '\u{FFFE}')));
+                glyphs.push(KrillaGlyph::new(GlyphId::new(gid), 0.0, 0.0, 0.0, 0.0, start..text.len(), None));
+            }
+            if !glyphs.is_empty() {
+                let black = self.swatch_color(designcraft_color::swatch::BLACK, 1.0);
+                let mut stream = s.stream_builder();
+                let mut unseen = stream.surface();
+                unseen.set_fill(black.map(|c| solid_fill(c, 1.0)));
+                unseen.draw_glyphs(Point::from_xy(0.0, 0.0), &glyphs, handle, &text, 1.0, false);
+                unseen.finish();
+                drop(stream.finish());
+            }
+            complete.insert(id);
+        }
+        if !subset.is_empty() {
+            self.warn(format!("Complete fonts not embedded: {}; subset used", subset.join(", ")));
+        }
+        subset
+    }
+
     /// The subset for one spelling mode. All Caps can map a lowercase source to the same glyph
     /// an ordinary run maps to lowercase; separate subsets keep each ToUnicode map unambiguous.
     pub(crate) fn font(&mut self, face: &FontFace, all_caps: bool) -> Option<Font> {
@@ -409,9 +502,15 @@ impl Exporter<'_> {
             if let Some(crop) = &crop {
                 s.push_clip_path(crop, &krilla::paint::FillRule::NonZero);
             }
-            s.push_transform(&tf(Affine::translate((c.clip.x0, c.clip.y0))));
-            self.graphic(s, g, None);
-            s.pop();
+            let origin = Affine::translate((c.clip.x0, c.clip.y0));
+            if self.doc.is_placeholder(g) {
+                let clip = g.clip_region().map(|(region, even_odd)| (origin * region, even_odd));
+                self.crossed_frame(s, Affine::IDENTITY, &c.clip.to_path(0.1), clip);
+            } else {
+                s.push_transform(&tf(origin));
+                self.graphic(s, g, None);
+                s.pop();
+            }
             if crop.is_some() {
                 s.pop();
             }
@@ -693,6 +792,7 @@ impl Exporter<'_> {
         if g0.gid == 0 {
             self.paint_outlines(s, &glyph_outlines(glyphs, size, tan), origin, fill, stroke, weight);
         } else if let Some(font) = self.font(&face, st.all_caps) {
+            self.use_glyphs(&face, st.all_caps, glyphs.iter().map(|g| g.gid));
             self.text_run(s, glyphs, story, st.all_caps, font, origin, size, hs, tan, fill, stroke, weight);
         } else {
             self.warn(format!("font `{} {}` could not be embedded; its text was drawn as outlines", face.family, face.style));
@@ -796,6 +896,7 @@ impl Exporter<'_> {
         let face = FontDb::global().face(designcraft_fonts::FALLBACK_FAMILY, "Regular");
         let Some(font) = self.font(&face, false) else { return };
         let shaped = designcraft_fonts::shape(&face, text, &[], |c| c);
+        self.use_glyphs(&face, false, shaped.iter().map(|g| g.gid));
         let upem = face.upem as f32;
         let glyphs: Vec<KrillaGlyph> = shaped
             .iter()
