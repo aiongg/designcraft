@@ -11,7 +11,7 @@ const CMD: &str = "preflight.report";
 
 pub(super) fn spec() -> CommandSpec {
     cmd!(noundo "preflight.report", "Save Preflight Report…", [], None,
-        "{format?: txt|pdf (default: by the extension of `path`, else txt), path?, pages?: \"1-8, 3\", pageNumbering?: absolute|section, profile?: name, layers?: all|visible|visiblePrintable, nonPrinting?: bool, pasteboard?: bool (as in preflight.run)} → {path, bytes}, or {base64, fileName} without `path`: checks the document and writes what was found, by category and kind, with the cause and the fix of each kind. It lists every issue, whatever the row limit, and runs whether or not live preflight is on",
+        "{format?: txt|pdf (default: by the extension of `path`, else txt), path?, pages?: \"1-8, 3\", pageNumbering?: absolute|section, profile?: name, layers?: all|visible|visibleAndPrintable, includeNonPrinting?: bool, pasteboard?: bool (as in preflight.run)} → {path, bytes}, or {base64, fileName} without `path`: checks the document and writes what was found, by category and kind, with the cause and the fix of each kind. It lists every issue, whatever the row limit, and runs whether or not live preflight is on",
         has_doc, save)
 }
 

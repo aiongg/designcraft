@@ -196,7 +196,7 @@ fn a_refused_preflight_leaves_the_last_result() {
         (json!({"documents": []}), "`documents` is empty"),
         (json!({"documents": [7]}), "no document 7"),
         (json!({"profile": "Nope"}), "no preflight profile `Nope`"),
-        (json!({"layers": "some"}), "all, visible or visiblePrintable"),
+        (json!({"layers": "some"}), "all, visible or visibleAndPrintable"),
     ] {
         let e = s.execute("book.preflight", &p).unwrap_err().to_string();
         assert!(e.contains(why), "{p}: {e}");
@@ -422,7 +422,7 @@ fn a_run_includes_what_it_is_asked_to_whatever_the_options_say() {
     run(&mut s, "book.add", json!({"path": layers}));
     let options = run(&mut s, "preflight.options", json!({}));
     for (include, warnings) in [
-        (json!({"layers": "visiblePrintable", "pasteboard": false}), 0),
+        (json!({"layers": "visibleAndPrintable", "pasteboard": false}), 0),
         (json!({"layers": "all", "pasteboard": false}), 1),
         (json!({"layers": "all", "pasteboard": true}), 2),
     ] {

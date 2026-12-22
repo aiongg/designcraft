@@ -756,7 +756,7 @@ pub(super) fn result(s: &Session) -> Result<Value> {
     let mut v = json!({
         "checked": counted.len(), "unknown": unknown, "documentsWithErrors": counted.iter().filter(|c| c.0 > 0).count(),
         "errors": counted.iter().map(|c| c.0).sum::<usize>(), "warnings": counted.iter().map(|c| c.1).sum::<usize>(), "members": members,
-        "useEmbedded": record.profile.is_none(), "layers": record.scope.layers, "nonPrinting": record.scope.non_printing,
+        "useEmbedded": record.profile.is_none(), "layers": record.scope.layers, "includeNonPrinting": record.scope.non_printing,
         "pasteboard": record.scope.pasteboard, "running": record.finished.is_none(), "stopped": record.stopped
     });
     if let Some(profile) = &record.profile {

@@ -103,7 +103,7 @@ pub fn scope_facts(scope: Scope, pages: Option<&str>) -> Vec<(String, String)> {
     let layers = match scope.layers {
         Layers::All => "all",
         Layers::Visible => "visible",
-        Layers::VisiblePrintable => "visible and printable",
+        Layers::VisibleAndPrintable => "visible and printable",
     };
     let checked = |on: bool| if on { "checked" } else { "not checked" };
     [
