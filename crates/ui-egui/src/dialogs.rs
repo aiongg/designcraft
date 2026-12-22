@@ -27,6 +27,7 @@ pub(crate) mod framework;
 pub(crate) mod import_forms;
 pub(crate) mod layout_adjustment_form;
 mod layout_forms;
+pub(crate) mod margins_form;
 pub(crate) mod link_forms;
 #[cfg(test)]
 mod link_tests;
@@ -1562,7 +1563,7 @@ mod color_theme_tests {
         layout_dialog_preview(&mut app, &mut d, "layout.createGuides", "Create Guides");
         let began = app.session.active().unwrap().interaction.as_ref().unwrap().revision;
         app.run("edit.cancelPreview", json!({})).unwrap();
-        let params = layout_dialog_params(&d).unwrap();
+        let params = layout_dialog_params("en", &d).unwrap();
         app.run("edit.preview", json!({"label": "Create Guides", "command": "layout.createGuides", "params": params})).unwrap();
         let it = app.session.active().unwrap().interaction.as_ref().unwrap();
         assert_eq!((it.label.as_str(), it.revision), ("Create Guides", began), "the same label and revision");
@@ -3240,114 +3241,19 @@ fn target_description(app: &DesignApp, spread: SpreadRef, page: usize) -> String
     }
 }
 
-/// Layout › Margins and Columns…: the margins and columns of the page in view (or of the parent
-/// spread while parents are edited), shown and typed in the document's ruler unit.
-pub fn open_margins_and_columns(app: &mut DesignApp) {
-    end_open_dialog_preview(app);
-    let unit = doc_unit(app);
-    let parent = crate::canvas::current_parent_page(app);
-    let cur = crate::canvas::current_page(app).unwrap_or(0);
-    let Some(st) = app.session.active() else { return };
-    let page = match parent {
-        Some((pi, qi)) => st.doc.parents.get(pi).and_then(|s| s.pages.get(qi)),
-        None => st.doc.page(cur),
-    };
-    let Some(pg) = page else { return };
-    let fm = |v: f64| json!(format_measure(v, unit));
-    // The pages of the spread in view: both pages of a facing spread.
-    let spread_pages: Vec<usize> = match parent {
-        Some((pi, _)) => (0..st.doc.parents.get(pi).map_or(0, |s| s.pages.len())).collect(),
-        None => st.doc.page_loc(cur).map_or_else(Vec::new, |(si, _)| {
-            let first = st.doc.first_page_of_spread(si);
-            (first..first + st.doc.spreads.get(si).map_or(0, |s| s.pages.len())).collect()
-        }),
-    };
-    let where_ = match parent {
-        Some((pi, qi)) => target_description(app, SpreadRef::Parent(pi), qi),
-        None => format!("page {}", app.session.page_label(cur)),
-    };
-    let mut f = json!({
-        "columns": pg.columns.count, "gutter": fm(pg.columns.gutter),
-        "marginTop": fm(pg.margins.top), "marginBottom": fm(pg.margins.bottom),
-        "marginInside": fm(pg.margins.inside), "marginOutside": fm(pg.margins.outside),
-        "adjustLayout": st.doc.settings.layout_adjustment.enabled, "layoutAdjustment": st.doc.settings.layout_adjustment.enabled,
-        "page": cur, "spreadPages": spread_pages,
-        "target": if parent.is_some() { "spread" } else { "page" }, "where": where_,
-    });
-    if let Some((pi, qi)) = parent {
-        f["parent"] = json!(pi);
-        f["parentPage"] = json!(qi);
-    }
-    let mut d = Dialog::new("marginsAndColumns", f);
-    d.unit = unit;
-    replace_dialog(app, d);
-}
-
-/// The margin fields of Margins and Columns: (key, label on a facing page, label on a single one).
-const MARGIN_FIELDS: [(&str, &str, &str); 4] = [
-    ("marginTop", "Top:", "Top:"),
-    ("marginBottom", "Bottom:", "Bottom:"),
-    ("marginInside", "Inside:", "Left:"),
-    ("marginOutside", "Outside:", "Right:"),
-];
-
-/// Linked margins: a margin changed since the dialog last looked (typed, or set over the control
-/// channel) is all four.
-fn link_margins(d: &mut Dialog) {
-    let now: Vec<String> = MARGIN_FIELDS.iter().map(|(k, _, _)| d.s(k)).collect();
-    let seen: Vec<String> = d.fields.get("_margins").and_then(|v| serde_json::from_value(v.clone()).ok()).unwrap_or_else(|| now.clone());
-    let mut now = now;
-    if d.b("link")
-        && let Some(i) = now.iter().zip(&seen).position(|(a, b)| a != b)
-    {
-        let v = now[i].clone();
-        for (k, _, _) in &MARGIN_FIELDS {
-            d.fields.insert((*k).into(), json!(v));
-        }
-        now = vec![v; MARGIN_FIELDS.len()];
-    }
-    d.fields.insert("_margins".into(), json!(now));
-}
-
 /// The command params of the Margins and Columns or Create Guides dialog. A measure that does
 /// not parse is an error to show, never a silent 0.
-fn layout_dialog_params(d: &Dialog) -> Result<Value, String> {
-    let measure =
-        |key: &str, what: &str| d.m(key).filter(|x| x.is_finite() && *x >= 0.0).ok_or_else(|| format!("Enter a valid {what}, e.g. 12 or 12 mm."));
-    if d.id == "createGuides" {
-        let (row_gutter, column_gutter) = (measure("rowGutter", "gutter")?, measure("columnGutter", "gutter")?);
-        let mut p = json!({"rows": d.n("rows").unwrap_or(0.0).max(0.0) as u64, "columns": d.n("columns").unwrap_or(0.0).max(0.0) as u64,
-            "rowGutter": row_gutter, "columnGutter": column_gutter, "fitTo": d.s("fitTo"),
-            "removeExisting": d.b("removeExisting"), "spread": d.fields.get("spread").cloned().unwrap_or(json!(0))});
-        // Without `page` the command covers every page of the spread.
-        if d.s("target") != "spread" {
-            p["page"] = d.fields.get("page").cloned().unwrap_or(json!(0));
-        }
-        return Ok(p);
+fn layout_dialog_params(lang: &str, d: &Dialog) -> Result<Value, String> {
+    if d.id != "createGuides" {
+        return margins_form::params(lang, d);
     }
-    let mut v = Map::new();
-    for (k, key) in [("top", "marginTop"), ("bottom", "marginBottom"), ("inside", "marginInside"), ("outside", "marginOutside")] {
-        v.insert(k.into(), json!(measure(key, &format!("{k} value"))?));
-    }
-    let gutter = measure("gutter", "gutter value")?;
-    let mut p = json!({"margins": v, "columns": d.n("columns").unwrap_or(1.0).max(1.0) as u64, "gutter": gutter});
-    // Left on where Layout Adjustment is enabled, the box asks for nothing more than that: pages with a page rule keep to it.
-    let adjust = d.b("adjustLayout");
-    if !(adjust && d.b("layoutAdjustment")) {
-        p["adjustLayout"] = json!(adjust);
-    }
-    let spread_pages: Vec<u64> =
-        d.fields.get("spreadPages").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_u64).collect()).unwrap_or_default();
-    if let Some(pi) = d.fields.get("parent").and_then(Value::as_u64) {
-        p["parent"] = json!(pi);
-        p["pages"] =
-            if d.s("target") == "page" { json!([d.fields.get("parentPage").and_then(Value::as_u64).unwrap_or(0)]) } else { json!(spread_pages) };
-    } else {
-        match d.s("target").as_str() {
-            "all" => {}
-            "spread" if !spread_pages.is_empty() => p["pages"] = json!(spread_pages),
-            _ => p["pages"] = json!([d.fields.get("page").and_then(Value::as_u64).unwrap_or(0)]),
-        }
+    let gutter = |key: &str| d.m(key).filter(|x| x.is_finite() && *x >= 0.0).ok_or("Enter a valid gutter, e.g. 12 or 12 mm.");
+    let mut p = json!({"rows": d.n("rows").unwrap_or(0.0).max(0.0) as u64, "columns": d.n("columns").unwrap_or(0.0).max(0.0) as u64,
+        "rowGutter": gutter("rowGutter")?, "columnGutter": gutter("columnGutter")?, "fitTo": d.s("fitTo"),
+        "removeExisting": d.b("removeExisting"), "spread": d.fields.get("spread").cloned().unwrap_or(json!(0))});
+    // Without `page` the command covers every page of the spread.
+    if d.s("target") != "spread" {
+        p["page"] = d.fields.get("page").cloned().unwrap_or(json!(0));
     }
     Ok(p)
 }
@@ -3364,7 +3270,7 @@ fn layout_dialog_preview(app: &mut DesignApp, d: &mut Dialog, cmd: &str, label: 
         clear_preview_replaced(d);
         return;
     }
-    let params = match layout_dialog_params(d) {
+    let params = match layout_dialog_params(&app.ui.language, d) {
         Ok(p) => p,
         Err(e) => {
             d.fields.insert("status".into(), json!(e));
@@ -4500,10 +4406,11 @@ fn confirm_part1(app: &mut DesignApp, d: Dialog) -> Result<Value, String> {
                 take_off_dialog_preview(app, &mut d);
             }
             let cmd = if d.id == "createGuides" { "layout.createGuides" } else { "layout.marginsAndColumns" };
-            let r = layout_dialog_params(&d).and_then(|p| app.run(cmd, p));
+            let r = layout_dialog_params(&app.ui.language, &d).and_then(|p| app.run(cmd, p));
             if let Err(e) = &r {
                 // A value that does not parse, or a refused one, keeps the dialog open to be fixed.
                 d.fields.insert("status".into(), json!(e));
+                d.announce_status = true;
                 app.ui.dialog = Some(d);
             }
             r

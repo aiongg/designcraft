@@ -99,7 +99,7 @@ fn margins_and_columns(app: &mut DesignApp, d: &designcraft_doc::Document, sprea
     }
     // The dialog acts on the page in view, so not when the view didn't get there.
     if !app.hidden_spreads.alert_open() {
-        crate::menus::activate(app, "layout.marginsAndColumns", &Value::Null);
+        crate::dialogs::margins_form::open_on_page(app);
     }
 }
 

@@ -463,7 +463,7 @@ fn agreed(app: &mut DesignApp, after: &str) -> usize {
     let properties = crate::panels::properties::margin_target(app, &doc).0.map(|(i, _)| i);
     let here = Some(SpreadRef::Parent(current));
     let (control_bar, paste) = (page_target(app).map(|(sr, _)| sr), view_centre(app).map(|(sr, _)| sr));
-    crate::dialogs::open_margins_and_columns(app);
+    crate::dialogs::margins_form::open(app);
     let margins = app.ui.dialog.take().and_then(|d| d.fields.get("parent").and_then(Value::as_u64)).map(|i| i as usize);
     assert_eq!(
         (row, menu, b.current, properties, margins, control_bar, current_spread(app), paste),

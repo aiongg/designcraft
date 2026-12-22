@@ -273,7 +273,7 @@ pub(crate) fn form(id: &str) -> Option<Form> {
         "insertTable" => Some(super::table_forms::INSERT),
         "convertTextToTable" | "convertTableToText" => Some(super::table_forms::CONVERT),
         "createGuides" => Some(super::layout_forms::CREATE_GUIDES),
-        "marginsAndColumns" => Some(super::layout_forms::MARGINS_AND_COLUMNS),
+        "marginsAndColumns" => Some(super::margins_form::FORM),
         super::layout_adjustment_form::ID => Some(super::layout_adjustment_form::FORM),
         "footnoteOptions" => Some(super::text_forms::FOOTNOTE_OPTIONS),
         "paragraphRules" => Some(super::text_forms::PARAGRAPH_RULES),
