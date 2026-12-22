@@ -5529,12 +5529,13 @@ fn drop_shadow_local_angle_survives_use_global_light_round_trip() {
     let reopened = import_idml(&exported).unwrap();
     let item_ds = &reopened.spreads[0].items[0].effects.drop_shadow;
     assert!(item_ds.global_light);
-    assert!((item_ds.angle - 210.0).abs() < 1e-6, "got {}", item_ds.angle);
+    // The same direction, as every angle is kept: from -180 (not included) to 180.
+    assert!((item_ds.angle - designcraft_doc::wrap_angle(210.0)).abs() < 1e-6, "got {}", item_ds.angle);
     assert_eq!(reopened.light_angle(item_ds.angle, item_ds.global_light), 45.0);
 
     let style_ds = &reopened.styles.object.iter().find(|s| s.name == "GlobalLightStyle").unwrap().effects.as_ref().unwrap().drop_shadow;
     assert!(style_ds.global_light);
-    assert!((style_ds.angle - 300.0).abs() < 1e-6, "got {}", style_ds.angle);
+    assert!((style_ds.angle - designcraft_doc::wrap_angle(300.0)).abs() < 1e-6, "got {}", style_ds.angle);
     assert_eq!(reopened.light_angle(style_ds.angle, style_ds.global_light), 45.0);
 }
 
