@@ -37,6 +37,7 @@ pub mod otf;
 pub mod output;
 pub mod page;
 pub mod page_range;
+mod placed_spots;
 pub mod presets;
 pub mod ruby;
 pub mod selection;
@@ -84,6 +85,7 @@ pub use notes::{
 };
 pub use output::{DocOutput, OutputKind, OutputParams, PdfExportOutput, PrintOutput};
 pub use page::*;
+pub use placed_spots::{PlacedSpot, SpotColor};
 pub use selection::*;
 pub use spot_sync::SyncedSpots;
 pub use stories::StoryMap;
