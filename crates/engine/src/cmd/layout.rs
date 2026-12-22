@@ -13,6 +13,7 @@ mod load_parents;
 mod margins;
 mod move_parents;
 mod other_document;
+mod page_dims;
 mod pages;
 mod parent_make;
 mod parent_use;

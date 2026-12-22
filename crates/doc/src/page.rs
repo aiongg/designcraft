@@ -42,6 +42,12 @@ impl Default for Columns {
 /// The most columns a page can have, as in InDesign.
 pub const MAX_COLUMNS: u32 = 216;
 
+/// The longest side a page can have, in points: 216 in.
+pub const MAX_PAGE_SIDE: f64 = 15552.0;
+
+/// Past this side, 200 in, a page may not print or export: commands that set a page size say so.
+pub const LARGE_PAGE_SIDE: f64 = 14400.0;
+
 /// How far, in points, the first and last custom column positions may sit from the margin box's
 /// edges: room for float noise in files and page arithmetic, far less than any dragged guide.
 pub const COLUMN_POSITION_TOLERANCE: f64 = 0.01;

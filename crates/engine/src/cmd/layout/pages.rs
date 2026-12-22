@@ -1,5 +1,6 @@
 use super::adjust::{AdjustMode, AdjustOptions, LayoutSnapshot, adjust_layout, adjust_mode, with_report};
 use super::margins::set_page_width;
+use super::page_dims::{parse_page_dim, with_size_warnings};
 use super::{Result, Value, bad, json, str_param};
 
 #[allow(dead_code)]
@@ -15,7 +16,7 @@ pub(super) fn page_size(s: &mut crate::Session, p: &Value) -> Result<Value> {
     if pages.is_empty() || pages.iter().any(|x| *x == 0 || *x > n) {
         return Err(bad(ID, "give `pages` (1-based)"));
     }
-    let (mut w, mut h) = (p.get("width").and_then(Value::as_f64), p.get("height").and_then(Value::as_f64));
+    let (mut w, mut h) = (parse_page_dim(ID, p, "width")?, parse_page_dim(ID, p, "height")?);
     if let Some(name) = str_param(p, "preset") {
         let pr = designcraft_doc::build::PRESETS
             .iter()
@@ -35,7 +36,7 @@ pub(super) fn page_size(s: &mut crate::Session, p: &Value) -> Result<Value> {
         resize_pages_from(d, &owners, &pages, (w, h), anchor, before.as_ref());
         let opts = AdjustOptions::from(&d.settings.layout_adjustment);
         let adjusted = before.map(|b| adjust_layout(ID, d, &b, &opts)).transpose()?;
-        Ok(with_report(json!({"pages": pages.len()}), mode, adjusted))
+        Ok(with_size_warnings(with_report(json!({"pages": pages.len()}), mode, adjusted), w, h))
     })
 }
 

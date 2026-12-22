@@ -4,6 +4,7 @@ use super::super::adjust::{
     AdjustMode, FontBasis, LayoutSnapshot, adjust_layout, adjust_mode, adjust_options, adjustment_command, parse_bool_param, with_report,
 };
 use super::super::margins::{column_guides_unlocked, move_column_guide, scale_columns, set_margins_columns};
+use super::super::page_dims::{parse_page_dim, with_size_warnings};
 use super::super::pages::{document_setup, resize_spread_pages};
 use super::super::parents::parent_spread_index;
 use super::super::sections::start_number;
@@ -79,7 +80,7 @@ pub(super) fn specs() -> Vec<CommandSpec> {
             "Document Setup…",
             ["File"],
             Some("Cmd+Alt+P"),
-            "{width?, height?, pages?: count, startPage?: n, facingPages?, binding?: leftToRight|rightToLeft, intent?: print|web|mobile, margins?: n | {top, bottom, inside, outside} (every page and parent page), bleed?, slug?: n | [top, bottom, inside, outside], adjustLayout?: bool (objects and ruler guides follow the new page size, margins and bleed by the rules of layout.adjustment; default: whether those are enabled, for a change of size, margins or facing pages; without it they keep their distance from their page's edge), adjustFontSize?, fontSizeLimits?, minFontSize?, maxFontSize?, adjustLockedContent? (as for layout.adjust)} → the document setup (margins: the first page's), and adjusted? (as for layout.adjust)",
+            "{width?, height? (0 < size ≤ 216 in, for every page and parent page), pages?: count, startPage?: n, facingPages?, binding?: leftToRight|rightToLeft, intent?: print|web|mobile, margins?: n | {top, bottom, inside, outside} (every page and parent page), bleed?, slug?: n | [top, bottom, inside, outside], adjustLayout?: bool (objects and ruler guides follow the new page size, margins and bleed by the rules of layout.adjustment; default: whether those are enabled, for a change of size, margins or facing pages; without it they keep their distance from their page's edge), adjustFontSize?, fontSizeLimits?, minFontSize?, maxFontSize?, adjustLockedContent? (as for layout.adjust)} → the document setup (margins: the first page's), adjusted? (as for layout.adjust), and after a change warnings: [\"pageSizeOver200in\" when a side is over 200 in: such a page may not print or export]",
             has_doc,
             |s, p| {
                 const ID: &str = "layout.documentSetup";
@@ -197,7 +198,7 @@ pub(super) fn specs() -> Vec<CommandSpec> {
                             std::sync::Arc::make_mut(sp).allow_shuffle = false;
                         }
                     }
-                    Ok(with_report(document_setup(d), mode, adjusted))
+                    Ok(with_size_warnings(with_report(document_setup(d), mode, adjusted), w, h))
                 })
             }
         ),
@@ -343,13 +344,6 @@ fn parse_bleed_param(id: &str, p: &Value) -> Result<Option<[f64; 4]>> {
         Some(v) => in_range(v),
     };
     if ok { Ok(edges) } else { Err(bad(id, format!("bleed: each edge 0 to {MAX_ADJUST_BLEED} pt"))) }
-}
-
-/// Parses and validates a document `width` or `height` parameter in points.
-fn parse_page_dim(id: &str, p: &Value, key: &str) -> Result<Option<f64>> {
-    let Some(v) = p.get(key) else { return Ok(None) };
-    let x = v.as_f64().filter(|x| *x > 0.0 && *x <= 15552.0).ok_or_else(|| bad(id, format!("{key}: page size out of range (0 < size ≤ 216 in)")))?;
-    Ok(Some(x))
 }
 
 /// Parses and validates a `margins` parameter (uniform number or `{top, bottom, inside, outside}`).
