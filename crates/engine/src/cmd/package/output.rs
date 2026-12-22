@@ -80,6 +80,11 @@ impl OutputRoot {
     }
 
     pub(super) fn validate_directory(&self, path: &Path) -> Result<()> {
+        self.resolved(path).map(drop)
+    }
+
+    /// The folder `path` of the package with its links followed. It is made when it is not there.
+    pub(super) fn resolved(&self, path: &Path) -> Result<PathBuf> {
         if !path.starts_with(&self.path) {
             return Err(path_error(path, "output path is outside the selected directory"));
         }
@@ -88,7 +93,7 @@ impl OutputRoot {
         if !canonical.starts_with(&self.canonical) {
             return Err(path_error(path, "output directory resolves outside the selected directory"));
         }
-        Ok(())
+        Ok(canonical)
     }
 
     pub(super) fn child(&self, name: &str) -> Result<PathBuf> {

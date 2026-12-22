@@ -22,7 +22,7 @@ use super::names::{Taken, unique_base, unique_name};
 use super::options::Options;
 use super::progress::{Progress, Step};
 use super::report::{LinkLine, Report, Section, document_facts, print_settings};
-use super::staging::{Destination, Staging};
+use super::staging::{Destination, Staging, is_there};
 use crate::cmd::book::preflight::BookGate;
 use crate::cmd::links::embedded_copy;
 use crate::cmd::links::followed::followed_files;
@@ -273,7 +273,7 @@ impl PackageJob {
         made.map_err(|e| {
             let cancelled = progress.cancelled() && progress.at().1 != Step::Placing;
             let why = if cancelled { super::progress::CANCELLED.to_owned() } else { e.to_string() };
-            match staged.filter(|folder| folder.exists()) {
+            match staged.filter(|folder| is_there(folder)) {
                 Some(left) => EngineError::Other(format!("{why} The folder {} could not be deleted.", left.display())),
                 None if cancelled => EngineError::Other(why),
                 None => e,
