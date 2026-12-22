@@ -136,6 +136,12 @@ fn resolved_profile(name: &str) -> Option<Arc<Profile>> {
 /// Decoded pixels kept (bytes).
 const BUDGET: usize = 768 << 20;
 
+/// What this thread's cache keeps: a quarter of [`BUDGET`] in [`CACHE_APART`], which is held beside
+/// the window's cache.
+fn budget() -> usize {
+    if designcraft_color::cms::apart() { BUDGET / 4 } else { BUDGET }
+}
+
 /// Failed assets remembered; the oldest is forgotten (and retried if drawn again) beyond this.
 const MAX_BAD: usize = 64;
 
@@ -318,11 +324,11 @@ fn store(id: SourceKey, page: u32, level: u8, pm: Arc<Pixmap>, colour: u64, bitm
             c.bytes -= size_of(&old.pm);
         }
         c.bytes += n;
-        if c.bytes > BUDGET {
+        if c.bytes > budget() {
             let mut v: Vec<(u64, (SourceKey, u32, u8))> = c.map.iter().map(|(k, e)| (e.stamp, *k)).collect();
             v.sort_unstable();
             for (_, k) in v {
-                if c.bytes <= BUDGET * 3 / 4 {
+                if c.bytes <= budget() * 3 / 4 {
                     break;
                 }
                 if k == key {
@@ -1335,7 +1341,7 @@ fn plan(wants: Vec<Want>) -> Vec<(usize, Vec<Want>)> {
         // fit in that, unless they and the rest fit in the budget. A decode that alone holds
         // more than the budget is left to the render too.
         let total = pixels.saturating_add(size);
-        if (total > BUDGET * 3 / 4 && others.saturating_add(total) > BUDGET) || decoding > BUDGET {
+        if (total > budget() * 3 / 4 && others.saturating_add(total) > budget()) || decoding > BUDGET {
             continue;
         }
         pixels = total;

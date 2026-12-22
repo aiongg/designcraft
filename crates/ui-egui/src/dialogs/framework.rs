@@ -249,6 +249,10 @@ pub(crate) fn form(id: &str) -> Option<Form> {
         // Ported dialogs: one arm each, `"id" => Some(module::FORM),`.
         "alert" => Some(simple_forms::ALERT),
         "closeDocument" => Some(simple_forms::CLOSE_DOCUMENT),
+        super::export::QUIT => Some(super::export::QUIT_FORM),
+        super::export::CLOSE => Some(super::export::CLOSE_FORM),
+        super::export::PROGRESS => Some(super::export::PROGRESS_FORM),
+        super::export::DETAILS => Some(super::export::DETAILS_FORM),
         "deletePages" => Some(simple_forms::DELETE_PAGES),
         "bookOutsideFolder" => Some(simple_forms::BOOK_OUTSIDE_FOLDER),
         "idmlLoss" => Some(simple_forms::IDML_LOSS),
