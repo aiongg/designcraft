@@ -62,6 +62,23 @@ fn gradient_stops(doc: &designcraft_doc::Document, stops: &[Value], cmd: &str) -
     Ok(v)
 }
 
+/// `stops` with the swatches they name `from` another document brought into `next`, by their names there. A
+/// stop whose swatch that document no longer has keeps the colour given with it.
+fn bring_stops(s: &Session, next: &mut designcraft_doc::Document, stops: &[Value], cmd: &str, brought: &mut super::Brought) -> Result<Vec<Value>> {
+    let mut named = stops.to_vec();
+    for st in &mut named {
+        match super::bring_swatch(s, next, st, cmd, brought)? {
+            super::SwatchHere::Own => {}
+            super::SwatchHere::Brought(name) => st["swatch"] = json!(name),
+            super::SwatchHere::Gone if st.get("color").is_none_or(Value::is_null) => {
+                return Err(crate::EngineError::Other(crate::cmd::paint::SWATCH_GONE.into()));
+            }
+            super::SwatchHere::Gone => st["swatch"] = Value::Null,
+        }
+    }
+    Ok(named)
+}
+
 /// [`gradient_stops`] of the active document, with the swatches of stops that name one `from` another
 /// document brought in: then the document's swatches with them too, for the edit to store.
 fn brought_stops(s: &Session, stops: &[Value], cmd: &str) -> Result<(Vec<designcraft_color::GradientStop>, Option<Vec<Swatch>>)> {
@@ -70,19 +87,22 @@ fn brought_stops(s: &Session, stops: &[Value], cmd: &str) -> Result<(Vec<designc
         return Ok((gradient_stops(doc, stops, cmd)?, None));
     }
     let mut next = (**doc).clone();
-    let (mut named, mut brought) = (stops.to_vec(), super::Brought::new());
-    for st in &mut named {
-        if let Some(name) = super::bring_swatch(s, &mut next, st, cmd, &mut brought)? {
-            st["swatch"] = json!(name);
-        }
-    }
+    let named = bring_stops(s, &mut next, stops, cmd, &mut super::Brought::new())?;
     Ok((gradient_stops(&next, &named, cmd)?, Some(next.swatches)))
 }
 
-/// The gradient `{kind?, stops}` of `cmd`'s params.
-pub(crate) fn gradient_param(doc: &designcraft_doc::Document, p: &Value, cmd: &str) -> Result<designcraft_color::Gradient> {
+/// The gradient `{kind?, stops}` of `cmd`'s params for `d`, which gets the swatches the stops name
+/// `from` another document.
+pub(crate) fn gradient_param(
+    s: &Session,
+    d: &mut designcraft_doc::Document,
+    p: &Value,
+    cmd: &str,
+    brought: &mut super::Brought,
+) -> Result<designcraft_color::Gradient> {
     let stops = p.get("stops").and_then(Value::as_array).ok_or_else(|| bad(cmd, "a gradient needs stops"))?;
-    let edit = GradientEdit { kind: gradient_kind(p, cmd)?, stops: Some(gradient_stops(doc, stops, cmd)?), reverse: false, swatches: None };
+    let stops = bring_stops(s, d, stops, cmd, brought)?;
+    let edit = GradientEdit { kind: gradient_kind(p, cmd)?, stops: Some(gradient_stops(d, &stops, cmd)?), reverse: false, swatches: None };
     Ok(edit.apply(None))
 }
 
@@ -120,14 +140,14 @@ pub(super) fn apply_gradient(s: &mut Session, p: &Value) -> Result<Value> {
         return gradient_cells(s, &edit, angle);
     }
     let d = &s.doc()?.doc;
-    let objects = crate::cmd::paint::paint_targets(s, p, ID)?.gradient_objects(d)?;
-    if (from.is_some() || to.is_some()) && objects.iter().any(|o| o.is_anchored(d)) {
+    let targets = crate::cmd::paint::paint_targets(s, p, ID)?.gradient_objects(d)?;
+    if (from.is_some() || to.is_some()) && targets.objects.iter().any(|o| o.is_anchored(d)) {
         return Err(bad(ID, "a gradient vector applies to objects on a page; use angle for an anchored object"));
     }
     s.edit(|d, _| {
         edit.bring(d);
         let mut out = Value::Null;
-        for target in &objects {
+        for target in &targets.objects {
             let Some(it) = target.item(d) else { continue };
             let (xf, cur_name) = (it.xf, if stroke { it.stroke.swatch.clone() } else { it.fill.swatch.clone() });
             let cur = designcraft_color::swatch::resolve_gradient(&d.swatches, &cur_name).cloned();
@@ -157,7 +177,7 @@ pub(super) fn apply_gradient(s: &mut Session, p: &Value) -> Result<Value> {
                 out = gradient_json(&name, &g);
             }
         }
-        Ok(out)
+        Ok(targets.told(out))
     })
 }
 
@@ -261,7 +281,7 @@ pub(super) fn apply_color(s: &mut Session, p: &Value) -> Result<Value> {
     let color = p.get("color").ok_or_else(|| bad("object.color", "missing or bad color"))?;
     let color = read_color(color).map_err(|e| bad("object.color", e))?;
     let stroke = str_param(p, "target") == Some("stroke");
-    let named = ["ids", "id", "anchored"].iter().any(|k| p.get(k).is_some());
+    let named = crate::cmd::paint::names_objects(p);
     // Formatting Affects Container with cells selected: the cells' fill or the chosen edges' stroke.
     if !named && p.get("cells").and_then(Value::as_bool).unwrap_or(false) && s.doc()?.selection.cells.is_some() {
         return color_cells(s, p, color, stroke);
@@ -291,15 +311,15 @@ pub(super) fn apply_color(s: &mut Session, p: &Value) -> Result<Value> {
         let targets = crate::cmd::paint::paint_targets(s, p, "object.color")?;
         let d = &s.doc()?.doc;
         if stroke {
-            let objects = targets.stroked(d)?;
+            let targets = targets.stroked(d)?;
             return s.edit(|d, _| {
                 let name = color_swatch(d, color);
-                for it in &objects {
+                for it in &targets.objects {
                     if let Some(it) = it.item_mut(d) {
                         (it.stroke.swatch, it.stroke.tint) = (name.clone(), 1.0);
                     }
                 }
-                Ok(json!({"swatch": name}))
+                Ok(targets.told(json!({"swatch": name})))
             });
         }
         let filled = targets.filled(d, FillPaint::Colour)?;

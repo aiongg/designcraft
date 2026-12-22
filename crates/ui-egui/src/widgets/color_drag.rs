@@ -105,7 +105,7 @@ impl ColorDrag {
             DragPaint::Swatch(name) => json!({ "swatch": name }),
             DragPaint::Colour(color) => json!({ "color": color }),
             DragPaint::Gradient { swatch, gradient, angle } => {
-                let mut p = json!({"gradient": gradient_param(gradient), "angle": angle});
+                let mut p = json!({"gradient": gradient_param(gradient, |name| Some((name, self.from_other(app)))), "angle": angle});
                 if let Some(name) = swatch {
                     p["swatch"] = json!(name);
                 }
@@ -136,16 +136,20 @@ impl ColorDrag {
     }
 }
 
-/// `gradient` as `object.gradient` and `object.applyPaint` take it, each colour in its own model.
-fn gradient_param(gradient: &Gradient) -> Value {
+/// `gradient` as `object.gradient` and `object.applyPaint` take it, each colour in its own model. `named` gives the name
+/// a stop's swatch goes by and the other document it is in; without one the stop is its plain colour.
+fn gradient_param<'g>(gradient: &'g Gradient, named: impl Fn(&'g str) -> Option<(&'g str, Option<DocKey>)>) -> Value {
     let stops: Vec<Value> = gradient
         .stops
         .iter()
         .map(|s| {
             let pct = |v: f32| f64::from(v) * 100.0;
             let mut stop = json!({"location": pct(s.offset), "color": s.color, "opacity": pct(s.opacity), "midpoint": pct(s.midpoint)});
-            if let Some(name) = &s.swatch {
+            if let Some((name, from)) = s.swatch.as_deref().and_then(&named) {
                 stop["swatch"] = json!(name);
+                if let Some((uid, epoch)) = from {
+                    stop["from"] = json!([uid, epoch]);
+                }
             }
             stop
         })
@@ -168,15 +172,17 @@ pub fn refuse_rows_behind(app: &mut DesignApp, drag: &ColorDrag) -> bool {
     behind
 }
 
-/// Refuses a paint whose swatch is in a document that was closed or reverted during the drag, which the status line
-/// says. Whether it did.
+/// Refuses a paint that is gone: the document its swatch is in was closed or reverted during the drag, or no longer has
+/// the swatch (a gradient carries its stops, so it stays). The status line says which. Whether it refused.
 pub fn refuse_closed(app: &mut DesignApp, drag: &ColorDrag) -> bool {
-    let closed = drag.source.is_some() && drag.source_doc(app).is_none();
-    if closed {
-        let text = tr(&app.ui.language, "The document that swatch is from is no longer open").to_owned();
-        app.status_announced(text);
-    }
-    closed
+    let why = match (drag.source_doc(app), &drag.paint) {
+        (None, _) if drag.source.is_some() => "The document that swatch is from is no longer open",
+        (Some(doc), DragPaint::Swatch(name)) if doc.swatch(name).is_none() => "That swatch is no longer in the document.",
+        _ => return false,
+    };
+    let text = tr(&app.ui.language, why).to_owned();
+    app.status_announced(text);
+    true
 }
 
 /// The swatch rows of `drag`, dropped on the open document `to`: they are copied there (`swatch.copy`) and selected in
@@ -252,6 +258,16 @@ pub fn add_to_swatches(app: &mut DesignApp, drag: &ColorDrag) {
         return;
     }
     if let (Some(from), Some(to)) = (drag.from_other(app), active_document(app)) {
+        // A gradient whose swatch its document no longer has comes with its colours.
+        if let DragPaint::Gradient { gradient, swatch, .. } = &drag.paint
+            && drag.source_doc(app).is_some_and(|doc| swatch.as_deref().is_none_or(|name| doc.swatch(name).is_none()))
+        {
+            let params = json!({ "gradient": gradient_param(gradient, |_| None) });
+            if let Err(e) = app.run("swatch.create", params) {
+                app.status_announced(e);
+            }
+            return;
+        }
         let grabbed = match &drag.paint {
             DragPaint::Swatch(name) => Some(name),
             DragPaint::Gradient { swatch, .. } => swatch.as_ref(),
@@ -270,7 +286,7 @@ pub fn add_to_swatches(app: &mut DesignApp, drag: &ColorDrag) {
             return;
         }
         (None, DragPaint::Colour(color)) => ("swatch.create", json!({ "color": color })),
-        (None, DragPaint::Gradient { gradient, .. }) => ("swatch.create", json!({ "gradient": gradient_param(gradient) })),
+        (None, DragPaint::Gradient { gradient, .. }) => ("swatch.create", json!({ "gradient": gradient_param(gradient, |name| Some((name, None))) })),
         (None, DragPaint::Swatch(_)) => {
             let text = tr(&app.ui.language, "That swatch is no longer in the document.").to_owned();
             app.status_announced(text);
@@ -302,4 +318,27 @@ pub fn paint_chip_at_pointer(app: &DesignApp, ctx: &egui::Context) {
     let chip = Rect::from_min_size(at + vec2(12.0, 12.0), vec2(14.0, 14.0));
     super::paint_chip(&painter, chip, color, gradient);
     painter.rect_stroke(chip, 0.0, Stroke::new(1.0, crate::theme::Tokens::get(ctx).text_dim), StrokeKind::Outside);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A swatch deleted during its drag is refused with that reason by every target that asks first (the list, the ramp);
+    /// a gradient stays, by its stops.
+    #[test]
+    fn a_swatch_deleted_during_its_drag_is_refused_and_a_gradient_is_not() {
+        let mut app = DesignApp::new(designcraft_engine::Session::new(), crate::Services::default());
+        app.run("file.new", json!({})).unwrap();
+        app.run("swatch.create", json!({"name": "Accent", "color": "#1020c0"})).unwrap();
+        let stops = json!([{"location": 0, "color": "#000000"}, {"location": 100, "color": "#ffffff"}]);
+        app.run("swatch.create", json!({"name": "Fade", "gradient": {"stops": stops}})).unwrap();
+        let (key, doc) = (active_document(&app).unwrap(), app.session.active().unwrap().doc.clone());
+        let [accent, fade] = ["Accent", "Fade"].map(|name| ColorDrag::of(key, &doc, name, 1.0, None));
+        assert!(!refuse_closed(&mut app, &accent));
+        app.run("swatch.delete", json!({"names": ["Accent", "Fade"]})).unwrap();
+        assert!(refuse_closed(&mut app, &accent));
+        assert!(app.ui.status.contains("no longer in the document"), "{:?}", app.ui.status);
+        assert!(!refuse_closed(&mut app, &fade));
+    }
 }

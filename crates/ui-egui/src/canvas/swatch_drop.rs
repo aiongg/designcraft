@@ -104,14 +104,11 @@ pub(crate) fn take(app: &mut DesignApp, ui: &egui::Ui, rect: Rect, area: Rect) {
     let Some((drag, at)) = zone_target::<ColorDrag, _>(ui, owner, zone, &CanvasTarget { app, rect, area, lang: &lang }) else { return };
     let to = designcraft_engine::cmd::paint::target_ref(at.id, at.anchored);
     let slot = if at.stroke { "stroke" } else { "fill" };
-    match app.run("object.applyPaint", json!({"to": to, "slot": slot, "paint": drag.to_param(app)})) {
-        // The colour or gradient applied last, for Apply Color and Apply Gradient.
-        Ok(r) => {
-            if let Some(name) = r["swatch"].as_str() {
-                crate::panels::remember_swatch(app, name);
-            }
-        }
-        Err(e) => app.status_announced(e),
+    // The colour or gradient applied last, for Apply Color and Apply Gradient.
+    if let Ok(r) = app.run("object.applyPaint", json!({"to": to, "slot": slot, "paint": drag.to_param(app)}))
+        && let Some(name) = r["swatch"].as_str()
+    {
+        crate::panels::remember_swatch(app, name);
     }
 }
 
