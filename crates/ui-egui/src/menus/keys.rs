@@ -76,7 +76,7 @@ pub fn forwarded_shortcuts(app: &mut DesignApp, ctx: &egui::Context, events: Vec
 /// The Escape the craft UI runtime kept from egui for itself and no component took this pass (read last in the UI, as the
 /// runtime asks): with nothing focused and no egui widget or popup of the app's holding focus, the key stage strips Escape
 /// and routes it to the window. It does what Escape does in the app: cancels the open dialog, closes Quick Apply, leaves
-/// Presentation, and goes back to the Selection tool.
+/// Presentation, drops the current item of a loaded place cursor, and goes back to the Selection tool.
 pub fn window_escape(app: &mut DesignApp, ctx: &egui::Context) {
     use craft_ui::runtime::keys::{Intent, with_window_intents};
     if !with_window_intents(ctx, false, |window| window.take(Intent::Cancel)) {
@@ -88,9 +88,16 @@ pub fn window_escape(app: &mut DesignApp, ctx: &egui::Context) {
         app.ui.palette = None;
     } else if app.ui.screen_mode == ScreenMode::Presentation {
         let _ = app.run("view.togglePresentation", json!({}));
+    } else if place_cursor_loaded(app) {
+        let _ = app.run("place.skip", json!({}));
     } else if !app.session.wants_text() && app.session.tool_id() != "selection" && !app.session.tool_busy() && app.ui.flyout.is_none() {
         app.select_tool("selection");
     }
+}
+
+/// Whether a click would place an item from the place cursor.
+fn place_cursor_loaded(app: &DesignApp) -> bool {
+    app.session.tool_id() == "placeGun" && app.session.loaded.is_some()
 }
 
 /// Whether something other than the shortcuts has the keyboard: a dialog or Quick Apply, an input
@@ -124,6 +131,11 @@ fn take_keys(app: &mut DesignApp, input: &mut egui::InputState, typing: bool, na
     let contexts: &[&str] = if typing { &[crate::keys::TEXT_CONTEXT] } else { &[] };
     let active = craft_keymap::Active { panel: None, contexts, typing: typing || naming };
     let native = &app.native_shortcuts;
+    // A loaded place cursor keeps Tab and Shift+Tab: they step through the places that take the item.
+    let placing = place_cursor_loaded(app);
+    let steps = |hit: &craft_keymap::Hit| {
+        placing && ["Tab", "Shift+Tab"].iter().any(|key| craft_keymap::Binding::parse(key).is_ok_and(|b| b.trigger == hit.trigger))
+    };
     // Presses the dispatcher leaves alone: Clear (the active tool deletes) and the keys the
     // native menu's accelerators already handled. An item holds one key equivalent, its
     // command's first shortcut in effect, and fires only for it exactly: the Plus key standing
@@ -131,6 +143,9 @@ fn take_keys(app: &mut DesignApp, input: &mut egui::InputState, typing: bool, na
     // Copy, Cut and Paste stay too (the dispatcher's default): the canvas and text tools
     // handle them, and Paste carries the text.
     let accept = |hit: &craft_keymap::Hit| {
+        if steps(hit) {
+            return false;
+        }
         let c = &hit.command;
         if crate::keys::is_text_only(&c.id) && !typing {
             return false;
@@ -302,8 +317,9 @@ fn run_keys(app: &mut DesignApp, ctx: &egui::Context, keys: Keys, typing: bool) 
             }
         }
     }
-    // Esc with no shortcut of its own goes back to the Selection tool.
-    if keys.escape && !typing && app.session.tool_id() != "selection" && !app.session.tool_busy() && app.ui.flyout.is_none() {
+    // Esc with no shortcut of its own goes back to the Selection tool. With the place cursor loaded
+    // the canvas takes it: it drops the current item only.
+    if keys.escape && !place_cursor_loaded(app) && !typing && app.session.tool_id() != "selection" && !app.session.tool_busy() && app.ui.flyout.is_none() {
         app.select_tool("selection");
     }
 }

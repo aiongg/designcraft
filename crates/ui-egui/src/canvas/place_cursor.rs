@@ -391,4 +391,52 @@ mod tests {
         let announced = craft_ui::runtime::frame::take_output(&ctx).announcements;
         assert!(announced.iter().any(|a| a == "Placement cancelled"), "{announced:?}");
     }
+
+    /// Tab steps to a place on the page, where it otherwise hides the panels, and Enter puts the
+    /// text there as the keys held say. Escape ends it, so the keyboard is free again.
+    #[test]
+    fn loaded_text_is_placed_from_the_keyboard() {
+        use egui::{Key, Modifiers};
+        let mut app = crate::DesignApp::new(designcraft_engine::Session::new(), crate::Services::default());
+        app.run("file.new", json!({"pages": 1, "columns": 2})).unwrap();
+        let text = designcraft_engine::cmd::base64_encode("Words for a frame. ".repeat(800).as_bytes());
+        app.run("place.load", json!({"files": [{"base64": text, "name": "a.txt"}, {"base64": text, "name": "b.txt"}]})).unwrap();
+        let ctx = egui::Context::default();
+        app.egui_ctx = Some(ctx.clone());
+        let mut press = |app: &mut crate::DesignApp, key: Option<Key>, modifiers: Modifiers| {
+            let event = key.map(|key| egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers });
+            let raw = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(640.0, 480.0))),
+                modifiers,
+                events: event.into_iter().collect(),
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(raw, |ui| {
+                crate::menus::shortcuts(app, ui.ctx());
+                egui::CentralPanel::default().show(ui, |ui| crate::canvas::show(app, ui));
+                crate::canvas::take_key_focus(app, ui.ctx());
+            });
+            out.textures_delta.clear();
+        };
+        press(&mut app, None, Modifiers::NONE);
+        press(&mut app, Some(Key::Tab), Modifiers::NONE);
+        let first = app.ui.status.clone();
+        press(&mut app, Some(Key::Tab), Modifiers::NONE);
+        assert_ne!(app.ui.status, first, "the status line names the place");
+        assert_eq!(app.ui.hidden_panels, 0);
+
+        press(&mut app, Some(Key::Enter), Modifiers::ALT);
+        let st = app.session.active().unwrap();
+        let columns = st.doc.page(0).unwrap().column_rects();
+        let frame = st.doc.item(st.selection.items[0]).unwrap().bounds();
+        assert!(frame.x0 >= columns[1].x0 - 1.0 && frame.x1 <= columns[1].x1 + 1.0, "in the second column: {frame:?}");
+        assert_eq!(app.session.loaded_text().unwrap().items, 2, "Alt loads the rest again");
+
+        press(&mut app, Some(Key::Escape), Modifiers::NONE);
+        assert_eq!(app.session.loaded_text().unwrap().name.as_deref(), Some("b.txt"), "one item at a time");
+        press(&mut app, Some(Key::Escape), Modifiers::NONE);
+        assert!(app.session.loaded_text().is_none());
+        press(&mut app, Some(Key::Tab), Modifiers::NONE);
+        assert_ne!(app.ui.hidden_panels, 0);
+    }
 }
