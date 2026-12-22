@@ -650,8 +650,8 @@ pub(crate) struct Line<'m> {
     pub open: bool,
 }
 
-/// What the columns are measured from beside the rows. The widths the user gave them aren't in it: a column that has one
-/// isn't measured, and dragging an edge would measure every row in each pass.
+/// What the columns are measured from beside the rows. The widths the user gave them aren't in it: a column is measured
+/// at its content's width whatever width it was given, and dragging an edge would measure every row in each pass.
 #[derive(Hash)]
 pub(crate) struct Setup<'a> {
     /// A thumbnail stands before each name.
