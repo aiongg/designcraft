@@ -444,9 +444,7 @@ mod tests {
             ]);
             let name =
                 s.execute("swatch.create", &json!({"name": "Mix", "mixedInk": {"parts": parts}})).unwrap()["name"].as_str().unwrap().to_string();
-            let process = s
-                .execute("swatch.create", &json!({"name": "Process", "color": {"c": cyan, "m": 0, "y": 0, "k": black}}))
-                .unwrap()["name"]
+            let process = s.execute("swatch.create", &json!({"name": "Process", "color": {"c": cyan, "m": 0, "y": 0, "k": black}})).unwrap()["name"]
                 .as_str()
                 .unwrap()
                 .to_string();

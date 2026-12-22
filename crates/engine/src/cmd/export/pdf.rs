@@ -257,7 +257,8 @@ pub(crate) fn export_guidance(
     if simulates_overprint(ID, p)? {
         return Ok(Default::default());
     }
-    crate::cmd::ink_notes::guidance(&job_document(d, ID, p)?, cache, &options(p, d.page_count())?)
+    let job = job_document(d, ID, p)?;
+    crate::cmd::ink_notes::guidance(&job, cache, &options(p, d.page_count())?)
 }
 
 /// The pages (0-based) whose problems an export with options `p` warns about, `None` for all:
@@ -499,7 +500,8 @@ pub(crate) fn pdf_report(
 ) -> Result<designcraft_pdf::ExportReport> {
     const ID: &str = "file.exportPdf";
     let pictures = simulates_overprint(ID, p)?;
-    let doc: &designcraft_doc::Document = &job_document(doc, ID, p)?;
+    let job = job_document(doc, ID, p)?;
+    let doc: &designcraft_doc::Document = &job;
     if !pictures {
         return pdf_report_with(s, doc, cache, p, |_| {});
     }

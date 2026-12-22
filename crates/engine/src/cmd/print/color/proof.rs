@@ -13,7 +13,7 @@ use super::super::bool_opt;
 use super::super::graphics::number;
 use super::{ColorMode, Conversion, choice};
 use crate::Result;
-use crate::cmd::{PROOF_KEYS, PROOF_NEEDS_COLOR_MANAGEMENT, bad, proof_condition, str_param};
+use crate::cmd::{PROOF_KEYS, PROOF_NEEDS_COLOR_MANAGEMENT, bad, proof_condition};
 
 /// `proofResolution`'s range, in dpi.
 pub const PROOF_RESOLUTIONS: RangeInclusive<f64> = 72.0..=1200.0;
