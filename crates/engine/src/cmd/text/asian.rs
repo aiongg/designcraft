@@ -248,7 +248,9 @@ pub(super) fn grid_settings_cmd(s: &mut Session, p: &Value) -> Result<Value> {
     if body.is_empty() {
         return Err(bad(CMD, "nothing to set: alignment, firstLineOnly, gyoudori or paragraphGyoudori"));
     }
-    format_paras(s, &Value::Object(body))
+    let attrs = Value::Object(body);
+    let result = format_paras(s, &attrs)?;
+    Ok(super::grid_align::report(s, &attrs, result))
 }
 
 fn ruby_text<'a>(p: &'a Value, key: &str) -> Result<Option<&'a str>> {

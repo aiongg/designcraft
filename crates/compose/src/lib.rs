@@ -180,6 +180,7 @@ pub struct PlacedGlyph {
     /// The stand-in of one character of hidden conditional text or a tracked deletion (see
     /// [`shape::Glyph::hidden_text`]); a typed U+2060 is not one.
     pub hidden_text: bool,
+    pub marks: shape::GlyphMarks,
 }
 
 impl PlacedGlyph {
@@ -391,6 +392,12 @@ impl ComposedStory {
     }
     pub fn frame(&self, id: ItemId) -> Option<&FrameText> {
         self.frames.iter().find(|f| f.frame == id)
+    }
+    /// The face the text of glyph `g` is set in, when a fallback font draws the glyph because that
+    /// face lacks it. `None` for text in a font that isn't installed: the font is substituted there,
+    /// not the glyph.
+    pub fn substituted_for(&self, g: &PlacedGlyph) -> Option<designcraft_fonts::FaceRef> {
+        g.marks.substituted_for.filter(|_| self.styles.get(g.style as usize).is_none_or(|s| !s.missing_font))
     }
     /// Number of lines in all frames.
     pub fn line_count(&self) -> usize {
@@ -1636,16 +1643,50 @@ fn frame_grid(start: f64, inc: f64) -> Option<(f64, f64)> {
 
 /// Map a page-relative horizontal baseline grid (`spread y = start + n·inc`) into a frame's inner
 /// space through `xf` (inner → spread). Baselines can lie on horizontal page grid lines only when
-/// inner baselines stay horizontal (`yx ≈ 0`) and advance downward (`yy > 0`).
-fn page_grid_in_frame(xf: Affine, start: f64, inc: f64) -> Option<(f64, f64)> {
+/// inner baselines stay horizontal (`yx ≈ 0`). Where they advance up the page (`yy < 0`: a frame
+/// turned by 180° or flipped top to bottom) the frame takes the grid only with `upturned`.
+fn page_grid_in_frame(xf: Affine, start: f64, inc: f64, upturned: bool) -> Option<(f64, f64)> {
     let [xx, yx, xy, yy, tx, ty] = xf.as_coeffs();
     if ![xx, yx, xy, yy, tx, ty, start, inc].into_iter().all(f64::is_finite) {
         return None;
     }
-    if xx == 0.0 || yy <= 0.0 || yx.abs() > 1e-6 * xx.abs() {
+    if xx == 0.0 || yy == 0.0 || (yy < 0.0 && !upturned) || yx.abs() > 1e-6 * xx.abs() {
         return None;
     }
-    frame_grid((start - ty) / yy, inc / yy)
+    // The grid has no first line, so counting its lines the other way gives the same ones.
+    frame_grid((start - ty) / yy, inc / yy.abs())
+}
+
+/// Whether frame `tf` takes the page's grid where its lines run up the page
+/// ([`page_grid_in_frame`]'s `upturned`). Type on a path doesn't: its line area is only a little
+/// taller than the type, and a line moved to a grid line could leave it.
+fn takes_upturned_grid(doc: &Document, tf: &designcraft_doc::TextFrame) -> bool {
+    doc.composition_revision() >= 2 && tf.options.path.is_none()
+}
+
+/// Why no baseline grid reaches the text of a frame.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GridRefusal {
+    /// The frame is turned or slanted (or, under the first composition rules, upside down), so its
+    /// lines can't lie on the page's grid lines.
+    Turned,
+    /// Vertical type: its lines run down the page.
+    Vertical,
+}
+
+/// Why text aligned to the baseline grid is not aligned in text frame `item`, whose inner space
+/// `xf` takes to its spread; `None` where a grid reaches it. As [`frame_specs`] decides it.
+pub fn grid_refusal(doc: &Document, item: &Item, xf: Affine) -> Option<GridRefusal> {
+    use designcraft_doc::FrameGridRelative as R;
+    let tf = item.text_frame()?;
+    if doc.frame_vertical(item) {
+        return Some(GridRefusal::Vertical);
+    }
+    let own = tf.options.baseline_grid.as_ref().is_some_and(|g| matches!(g.relative_to, R::TopOfFrame | R::TopInset));
+    if own || doc.story(tf.story).is_some_and(|st| st.frame_grid.is_some()) {
+        return None;
+    }
+    page_grid_in_frame(xf, 0.0, 1.0, takes_upturned_grid(doc, tf)).is_none().then_some(GridRefusal::Turned)
 }
 
 /// Build the frame specs of a story from the document (geometry, wrap, page names, grid).
@@ -1703,13 +1744,14 @@ pub(crate) fn frame_specs_placed(doc: &Document, sid: StoryId, placed: &[(ItemId
         let under = spread.and_then(|sp| sp.page_at_x(center_x).and_then(|pi| sp.pages.get(pi)));
         let page_rect = under.map(|pg| (inv.transform_rect_bbox(pg.bounds()), inv.transform_rect_bbox(pg.margin_rect())));
         let g = &doc.settings.baseline_grid;
+        let page_grid = |start: f64, inc: f64| page_grid_in_frame(xf, start, inc, takes_upturned_grid(doc, tf));
         let grid = match tf.options.baseline_grid {
-            None => page_grid_in_frame(xf, under.map_or(g.start, |pg| g.origin(pg)), g.increment),
+            None => page_grid(under.map_or(g.start, |pg| g.origin(pg)), g.increment),
             Some(f) => {
                 use designcraft_doc::FrameGridRelative as R;
                 match f.relative_to {
-                    R::TopOfPage => page_grid_in_frame(xf, f.start, f.increment),
-                    R::TopMargin => page_grid_in_frame(xf, under.map_or(0.0, |pg| pg.margins.top) + f.start, f.increment),
+                    R::TopOfPage => page_grid(f.start, f.increment),
+                    R::TopMargin => page_grid(under.map_or(0.0, |pg| pg.margins.top) + f.start, f.increment),
                     // Frame-relative grids live in inner space, so they keep their place in turned frames.
                     R::TopOfFrame => frame_grid(item.inner_bounds().y0 + f.start, f.increment),
                     R::TopInset => frame_grid(item.text_area().y0 + f.start, f.increment),
@@ -2511,7 +2553,6 @@ fn apply_nested_line_styles(input: NestedLineStyleInput<'_, '_, '_>) {
     {
         // Nested line styles: find where the first lines end in this column, restyle them, and
         // look again (the style changes the widths) until the lines settle.
-        let spacing = spacing_for(pp, base_chars.size, story, cjk);
         let mut lines: Vec<(std::ops::Range<usize>, String)> = Vec::new();
         for _ in 0..3 {
             // The same drop cap, spacing, hyphenation and breaker as the layout below.
@@ -2519,6 +2560,7 @@ fn apply_nested_line_styles(input: NestedLineStyleInput<'_, '_, '_>) {
             // Classified before the drop cap is split off: `split_drop_cap` takes those glyphs out
             // of the vector, and the drop cap's character still votes (#1688).
             let korean = hyphen::korean_paragraph(gl.iter().map(|g| (g.byte, g.ch, g.list_label || g.generated_text.is_some())));
+            let spacing = spacing_for(doc, pp, base_chars.size, story, cjk, korean);
             let dc = split_drop_cap(db, &mut gl, drop_end, pp.drop_cap_lines, base_leading, base_cap, drop_grid, drop_align, drop_tabs);
             if cell_tab {
                 prepend_cell_tab(db, &mut gl, prange.start, base_chars, shape::TypeEnv { adv: Default::default(), ..env }, &mut *table);
@@ -2542,16 +2584,16 @@ fn apply_nested_line_styles(input: NestedLineStyleInput<'_, '_, '_>) {
                 korean,
             );
             suppress_hyphens(&mut hy, &gl, suppressed_hyphens);
-            let breaks = if pp.composer.single_line() || gl.iter().any(|g| g.ch == '\t') || gl.len() > 4000 {
-                let tab = |j: usize, x: f64, i: usize| {
-                    let ind = pp.left_indent + if j == 0 { pp.first_line_indent } else { 0.0 };
-                    tab_advance(&pp.tabs, pp.left_indent, ind + x, gl.get(i + 1..).unwrap_or_default()).0
-                };
-                breaker::greedy(&story.text, &gl, &hy, &spacing, &width, &tab)
-            } else if pp.balance_ragged && !spacing.justify {
-                breaker::balanced(&story.text, &gl, &hy, &spacing, &width)
-            } else {
-                breaker::knuth_plass(&story.text, &gl, &hy, &spacing, &width)
+            let breaks = match line_breaker(pp, &gl, gl.iter().any(|g| g.ch == '\t'), &spacing) {
+                LineBreaker::FirstFit => {
+                    let tab = |j: usize, x: f64, i: usize| {
+                        let ind = pp.left_indent + if j == 0 { pp.first_line_indent } else { 0.0 };
+                        tab_advance(&pp.tabs, pp.left_indent, ind + x, gl.get(i + 1..).unwrap_or_default()).0
+                    };
+                    breaker::greedy(&story.text, &gl, &hy, &spacing, &width, &tab)
+                }
+                LineBreaker::Balanced => breaker::balanced(&story.text, &gl, &hy, &spacing, &width),
+                LineBreaker::TotalFit => breaker::knuth_plass(&story.text, &gl, &hy, &spacing, &width),
             };
             // Byte where line `k` starts (the paragraph end past the last line).
             let byte_at =
@@ -2984,28 +3026,28 @@ fn choose_paragraph_breaks(input: BreakInput<'_>) -> Vec<Break> {
             };
         (x1 - x0 - indent).max(1.0)
     };
-    if pp.composer.single_line() || has_tabs || glyphs.len() > 4000 {
-        let tab = |j: usize, x: f64, i: usize| {
-            let x0 = slots.get(j).map_or(col.x0, |s| s.0);
-            let indent = pp.left_indent
-                + match drop_cap {
-                    Some(dc) if line_no + j < dc.lines && col_first_line == 0 => {
-                        if rtl {
-                            0.0
-                        } else {
-                            dc.indent()
+    match line_breaker(pp, glyphs, has_tabs, spacing) {
+        LineBreaker::FirstFit => {
+            let tab = |j: usize, x: f64, i: usize| {
+                let x0 = slots.get(j).map_or(col.x0, |s| s.0);
+                let indent = pp.left_indent
+                    + match drop_cap {
+                        Some(dc) if line_no + j < dc.lines && col_first_line == 0 => {
+                            if rtl {
+                                0.0
+                            } else {
+                                dc.indent()
+                            }
                         }
-                    }
-                    _ if line_no + j == 0 => pp.first_line_indent,
-                    _ => 0.0,
-                };
-            tab_advance(&pp.tabs, pp.left_indent, x0 + indent + x - col.x0, glyphs.get(i + 1..).unwrap_or_default()).0
-        };
-        breaker::greedy(text, glyphs, hyphens, spacing, &width, &tab)
-    } else if pp.balance_ragged && !spacing.justify {
-        breaker::balanced(text, glyphs, hyphens, spacing, &width)
-    } else {
-        breaker::knuth_plass(text, glyphs, hyphens, spacing, &width)
+                        _ if line_no + j == 0 => pp.first_line_indent,
+                        _ => 0.0,
+                    };
+                tab_advance(&pp.tabs, pp.left_indent, x0 + indent + x - col.x0, glyphs.get(i + 1..).unwrap_or_default()).0
+            };
+            breaker::greedy(text, glyphs, hyphens, spacing, &width, &tab)
+        }
+        LineBreaker::Balanced => breaker::balanced(text, glyphs, hyphens, spacing, &width),
+        LineBreaker::TotalFit => breaker::knuth_plass(text, glyphs, hyphens, spacing, &width),
     }
 }
 
@@ -4147,7 +4189,7 @@ fn shape_paragraph(input: ParagraphShapeInput<'_, '_>) -> ShapedParagraph {
     );
     suppress_hyphens(&mut hyph_after, &glyphs, suppressed_hyphens);
     let base_size = base_chars.size;
-    let spacing = spacing_for(pp, base_size, story, cjk);
+    let spacing = spacing_for(doc, pp, base_size, story, cjk, korean);
     // An empty line takes its height from its paragraph mark's character format, the one character
     // it holds: an empty paragraph's line, the line left once a drop cap that is the whole
     // paragraph is split off, and the line a trailing forced line break leaves.
@@ -5264,14 +5306,46 @@ fn optical_for(pp: &ParaProps, story: &Story) -> (bool, Option<f64>) {
     }
 }
 
+/// Whether a paragraph is justified Korean text under a Japanese composer, which InDesign sets by
+/// filling one line after another and opening the word spaces, never closing them (issues #3000
+/// and #3002). Documents with earlier composition rules keep the breaks they had.
+fn fills_korean_lines(doc: &Document, pp: &ParaProps, korean: bool) -> bool {
+    korean && pp.composer.japanese() && pp.align.is_justified() && doc.composition_revision() >= 2
+}
+
+/// How a paragraph's lines are chosen.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum LineBreaker {
+    /// One line after another, each as full as it goes.
+    FirstFit,
+    /// Total fit, then the lines made as even as they get.
+    Balanced,
+    TotalFit,
+}
+
+/// The breaker of a paragraph set from `glyphs`: the one choice for the layout and for the lines
+/// nested line styles measure, so a style ends where its line does.
+fn line_breaker(pp: &ParaProps, glyphs: &[Glyph], has_tabs: bool, spacing: &Spacing) -> LineBreaker {
+    if spacing.first_fit || has_tabs || glyphs.len() > 4000 {
+        LineBreaker::FirstFit
+    } else if pp.balance_ragged && !spacing.justify {
+        LineBreaker::Balanced
+    } else {
+        LineBreaker::TotalFit
+    }
+}
+
 /// Breaker parameters from the paragraph's settings; `cjk` says the paragraph has CJK text (so
 /// its 禁則 priority applies).
-fn spacing_for(pp: &ParaProps, base_size: f64, story: &Story, cjk: bool) -> Spacing {
+/// `korean` says its text is Korean ([`fills_korean_lines`]).
+fn spacing_for(doc: &Document, pp: &ParaProps, base_size: f64, story: &Story, cjk: bool, korean: bool) -> Spacing {
     let (optical, optical_size) = optical_for(pp, story);
+    let fill_korean = fills_korean_lines(doc, pp, korean);
     Spacing {
         justify: pp.align.is_justified(),
         justify_last: pp.align == Align::FullyJustified,
-        word_min: pp.word_space_min,
+        first_fit: pp.composer.single_line() || fill_korean,
+        word_min: if fill_korean { pp.word_space_min.max(pp.word_space_desired) } else { pp.word_space_min },
         word_desired: pp.word_space_desired,
         word_max: pp.word_space_max,
         letter_min: pp.letter_space_min.min(pp.letter_space_desired),
@@ -7336,6 +7410,7 @@ fn tab_leader(tab: &Glyph, leader: &str, x: f64, w: f64, origin: f64, out: &mut 
                 // rectangle (noted in review).
                 list_label: tab.list_label,
                 hidden_text: false,
+                marks: tab.marks,
                 rendered_char: '\t',
                 face: tab.face,
                 gid,
@@ -7513,6 +7588,7 @@ fn place(g: &Glyph, x: f64) -> PlacedGlyph {
         visible,
         list_label: g.list_label,
         hidden_text: g.hidden_text,
+        marks: g.marks,
         upright: g.upright,
         tcy: g.tcy,
         rtl: false,

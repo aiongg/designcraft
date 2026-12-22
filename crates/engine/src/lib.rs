@@ -501,11 +501,12 @@ pub struct Prefs {
     /// of section numbering (the page names, e.g. "iv", "A-3").
     pub absolute_page_numbers: bool,
     /// Preferences › Composition › Highlight: H&J violations, custom tracking/kerning, substituted
-    /// fonts (screen only).
+    /// fonts and glyphs (screen only).
     pub highlight_hj: bool,
     pub highlight_keeps: bool,
     pub highlight_custom_tracking: bool,
     pub highlight_substituted_fonts: bool,
+    pub highlight_substituted_glyphs: bool,
     /// Preferences › Appearance of Black › Printing / Exporting: 100% K as rich (pure) black in
     /// RGB output (PNG) instead of the accurate dark grey.
     pub rich_black_output: bool,
@@ -792,6 +793,7 @@ impl Default for Prefs {
             highlight_keeps: false,
             highlight_custom_tracking: false,
             highlight_substituted_fonts: true,
+            highlight_substituted_glyphs: true,
             rich_black_output: false,
             favorite_fonts: Vec::new(),
             recent_fonts: Vec::new(),

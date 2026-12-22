@@ -74,6 +74,27 @@ pub(crate) fn format_targets(s: &Session) -> Vec<Target> {
     v
 }
 
+/// One attribute of each paragraph `type.para` formats through `t`, with the paragraph's index: its
+/// `own` value, else its style's. Each style is resolved once, as the panels ask on every repaint
+/// and a long story can be selected whole.
+pub(crate) fn para_values<T: Copy>(
+    d: &designcraft_doc::Document,
+    t: &Target,
+    own: impl Fn(&ParaAttrs) -> Option<T>,
+    resolved: impl Fn(&designcraft_doc::ParaProps) -> T,
+) -> Vec<(usize, T)> {
+    let Some(st) = d.text_story(t.story, t.cell) else { return Vec::new() };
+    let (a, b) = (st.para_at(t.range.start), st.para_at(t.range.end.max(t.range.start)));
+    let mut styles: std::collections::HashMap<&str, T> = std::collections::HashMap::new();
+    let paras = st.paras.iter().enumerate().take(b + 1).skip(a);
+    paras
+        .map(|(i, p)| {
+            let of_style = || *styles.entry(&p.style).or_insert_with(|| resolved(&d.styles.resolve_para_style(&p.style).0));
+            (i, own(&p.para).unwrap_or_else(of_style))
+        })
+        .collect()
+}
+
 /// Character formatting chosen at a bare caret in text: applied to what is typed there next.
 #[derive(Clone, Debug)]
 pub(crate) struct TypingFormat {
