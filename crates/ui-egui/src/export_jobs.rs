@@ -161,7 +161,7 @@ impl DesignApp {
         }
         if asked {
             // The save dialog doesn't know what a waiting export is to write.
-            files.retain(|file| *file != path || !std::path::Path::new(file).exists());
+            files.retain(|file| *file != path || !crate::app::file_dialogs::file_on_disk(file));
         }
         self.ask_replace_files(Bound::Document, &files, move |app, _| {
             let started = app.start_export(request, path, document)?;
