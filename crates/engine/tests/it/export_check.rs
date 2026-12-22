@@ -167,6 +167,12 @@ fn the_screen_check_says_what_the_file_holds() {
         assert!(about(&r, "images.ppi").is_empty(), "the preset keeps no more than a screen shows: {r}");
     }
 
+    let pdfx = json!({"standard": "x4", "created": 0});
+    let r = check(&mut s, &with(&pdfx, &json!({"workflow": "screen"})));
+    let file = s.execute("file.exportPdf", &pdfx).unwrap()["base64"].as_str().map(designcraft_engine::cmd::base64_decode).unwrap();
+    let text: String = String::from_utf8_lossy(&file).chars().filter(|c| !c.is_ascii_whitespace()).collect();
+    assert_eq!((about(&r, "hyperlinks"), text.contains("/Subtype/Link")), (vec!["warning".to_owned()], false), "PDF/X has no links");
+
     let lost = json!({"preset": "Screen and Email", "workflow": "screen", "bookmarks": false, "hyperlinks": false,
         "compression": {"color": {"downsample": "none"}}, "security": {"openPassword": "sesame"}});
     let r = check(&mut s, &lost);
