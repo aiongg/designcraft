@@ -57,7 +57,7 @@ mod media;
 mod notes;
 mod object;
 pub use object::text_frame_options_frames;
-pub(crate) use object::{MAX_FRAME_COLUMNS, duplicate_from};
+pub(crate) use object::{MAX_FRAME_COLUMNS, duplicate_from_with_story_map};
 mod overrides;
 mod package;
 pub mod params;
