@@ -4,8 +4,9 @@
 
 use super::*;
 use crate::dialogs::table_layout_kit as kit;
+use designcraft_doc::{FeatherStop, GradientFeather};
 use egui::accesskit::Role;
-use egui::{Key, Modifiers, vec2};
+use egui::{Event, Key, Modifiers, PointerButton, Pos2, vec2};
 use egui_kittest::kittest::{NodeT as _, Queryable as _};
 use serde_json::{Value, json};
 
@@ -277,4 +278,242 @@ fn effects_form_cautions_an_effects_mode_on_its_page() {
     }
     kit::click(&mut h, &[Role::Button], "OK", 0);
     assert_eq!(fx(&h, id).drop_shadow.mode, designcraft_color::BlendMode::Exclusion);
+}
+
+/// Sends `events` one a frame: what is said aloud meanwhile and just after.
+fn send(h: &mut egui_kittest::Harness<'static, DesignApp>, events: &[Event]) -> Vec<String> {
+    let mut heard = Vec::new();
+    for event in events {
+        kit::event(h, event.clone());
+        heard.extend(craft_ui::runtime::frame::take_output(&h.ctx).announcements);
+    }
+    heard.extend(said(h));
+    heard
+}
+
+fn press(h: &mut egui_kittest::Harness<'static, DesignApp>, key: Key, modifiers: Modifiers) -> Vec<String> {
+    let [down, up] = [true, false].map(|pressed| Event::Key { key, physical_key: None, pressed, repeat: false, modifiers });
+    send(h, &[down, up, Event::ModifiersChanged(Modifiers::NONE)])
+}
+
+fn button(pos: Pos2, pressed: bool) -> Event {
+    Event::PointerButton { pos, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE }
+}
+
+/// A drag from `from` to `to`, up to its release.
+fn held(from: Pos2, to: Pos2) -> Vec<Event> {
+    let moves = (1..=8).map(|step| Event::PointerMoved(from.lerp(to, step as f32 / 8.0)));
+    [Event::PointerMoved(from), button(from, true)].into_iter().chain(moves).collect()
+}
+
+fn drag(h: &mut egui_kittest::Harness<'static, DesignApp>, from: Pos2, to: Pos2) -> Vec<String> {
+    let mut events = held(from, to);
+    events.push(button(to, false));
+    send(h, &events)
+}
+
+/// The middle of the stop, midpoint or control named `name`.
+fn at(h: &egui_kittest::Harness<'static, DesignApp>, name: &str) -> Pos2 {
+    h.query_all_by_label(name).next().unwrap_or_else(|| panic!("no {name}")).rect().center()
+}
+
+/// The name of what holds the keyboard.
+fn focused(h: &egui_kittest::Harness<'static, DesignApp>) -> String {
+    let root = h.queryable_node();
+    root.children_recursive()
+        .find(|node| node.accesskit_node().is_focused())
+        .and_then(|node| node.accesskit_node().label().map(|label| label.to_string()))
+        .unwrap_or_default()
+}
+
+/// The gradient feather stops of the open dialog's draft.
+fn drafted_stops(h: &egui_kittest::Harness<'static, DesignApp>) -> Vec<FeatherStop> {
+    serde_json::from_value::<GradientFeather>(kit::draft(h).fields["fx"]["gradientFeather"].clone()).unwrap().opacity_stops()
+}
+
+fn alike(stops: &[FeatherStop], want: &[(f32, f32, f32)]) -> bool {
+    let near = |s: &FeatherStop, w: &(f32, f32, f32)| (s.location - w.0).abs() + (s.opacity - w.1).abs() + (s.midpoint - w.2).abs() < 1e-3;
+    stops.len() == want.len() && stops.iter().zip(want).all(|(s, w)| near(s, w))
+}
+
+/// Whether the page has the line that says why a stop stayed; the same words said aloud are another node.
+fn says_two_stops(h: &egui_kittest::Harness<'static, DesignApp>) -> bool {
+    h.query_all_by_label(form::stops::TWO_STOPS).any(|node| node.accesskit_node().role() == Role::Label)
+}
+
+/// The gradient feather's stops by pointer: a click below the ramp adds one where the gradient is, its fields and the
+/// diamonds change it, and dragged off the ramp it goes, except one of the last two, which stays and says why.
+#[test]
+fn effects_form_gradient_stops_are_added_changed_and_removed_by_pointer() {
+    let (mut h, id) = dialog("object.gradientFeather");
+    let u0 = kit::undo_steps(&h);
+    let (first, last) = (at(&h, "Opacity stop 1 of 2"), at(&h, "Opacity stop 2 of 2"));
+    let heard =
+        send(&mut h, &[Event::PointerMoved(first.lerp(last, 0.5)), button(first.lerp(last, 0.5), true), button(first.lerp(last, 0.5), false)]);
+    let added = drafted_stops(&h);
+    assert!(heard.iter().any(|s| s == "Stop added"), "{heard:?}");
+    assert!(added.len() == 3 && added[0].opacity > added[1].opacity && added[1].opacity > added[2].opacity, "{added:?}");
+
+    // The new stop is selected, so the fields are its.
+    kit::type_and_commit(&mut h, "Opacity", 0, "90");
+    kit::type_and_commit(&mut h, "Location", 0, "20");
+    let diamond = at(&h, "Opacity midpoint 2");
+    drag(&mut h, diamond, diamond - vec2((last.x - first.x) * 0.2, 0.0));
+    let shaped = drafted_stops(&h);
+    assert!(alike(&shaped[..1], &[(0.0, 1.0, 0.5)]) && (shaped[1].location, shaped[1].opacity) == (0.2, 0.9), "{shaped:?}");
+    assert!(shaped[1].midpoint < 0.5 && fx(&h, id).gradient_feather.opacity_stops() == shaped, "the preview has them: {shaped:?}");
+
+    let off = vec2(0.0, 200.0);
+    let middle = at(&h, "Opacity stop 2 of 3");
+    let heard = drag(&mut h, middle, middle + off);
+    let left = drafted_stops(&h);
+    assert!(heard.iter().any(|s| s == "Stop removed") && left.len() == 2, "{heard:?} {left:?}");
+    assert!(!says_two_stops(&h));
+    let end = at(&h, "Opacity stop 2 of 2");
+    let heard = drag(&mut h, end, end + off);
+    assert_eq!(heard.iter().filter(|s| *s == form::stops::TWO_STOPS).count(), 1, "{heard:?}");
+    assert!(says_two_stops(&h) && drafted_stops(&h) == left);
+    kit::click(&mut h, &[Role::Button], "Reverse Gradient", 0);
+    assert!(!says_two_stops(&h), "until the next edit");
+
+    assert_eq!(kit::undo_steps(&h), u0, "the document waits for OK");
+    kit::click(&mut h, &[Role::Button], "Cancel", 0);
+    assert!(!fx(&h, id).gradient_feather.on);
+}
+
+/// A drag of a stop shows on the page as it goes and is one change of the draft, at its end. Escape in the middle of it
+/// ends the drag, not the dialog, and leaves nothing edited.
+#[test]
+fn effects_form_a_drag_of_a_stop_is_one_edit() {
+    let (mut h, id) = dialog("object.gradientFeather");
+    kit::steps(&mut h, 3);
+    let u0 = kit::undo_steps(&h);
+    let place = |h: &egui_kittest::Harness<'static, DesignApp>| fx(h, id).gradient_feather.opacity_stops()[0].location;
+    let from = at(&h, "Opacity stop 1 of 2");
+    let to = from.lerp(at(&h, "Opacity stop 2 of 2"), 0.4);
+    let before = kit::draft(&h).fields["fx"].clone();
+    let sent = params(kit::draft(&h));
+
+    send(&mut h, &held(from, to));
+    assert!(place(&h) > 0.0, "the page follows the drag");
+    assert_eq!(kit::draft(&h).fields["fx"], before, "the draft waits for its end");
+    press(&mut h, Key::Escape, Modifiers::NONE);
+    send(&mut h, &[button(to, false)]);
+    assert_eq!(params(kit::draft(&h)), sent, "a cancelled drag is no edit");
+    assert_eq!(place(&h), 0.0);
+
+    let mut drafts = vec![before];
+    for event in held(from, to).into_iter().chain([button(to, false)]) {
+        send(&mut h, &[event]);
+        let now = &kit::draft(&h).fields["fx"];
+        if drafts.last() != Some(now) {
+            drafts.push(now.clone());
+        }
+    }
+    assert_eq!(drafts.len(), 2, "one change");
+    assert_eq!(kit::undo_steps(&h), u0);
+    kit::click(&mut h, &[Role::Button], "OK", 0);
+    assert!(place(&h) > 0.0);
+    assert_eq!(kit::undo_steps(&h), u0 + 1, "one undo step");
+}
+
+/// The stop editor by keyboard alone: Tab reaches it as one stop, its keys add, move, pick and remove, Enter goes to a
+/// stop's fields and Tab on to Reverse Gradient, and Escape cancels the dialog.
+#[test]
+fn effects_form_gradient_stops_are_edited_by_keyboard() {
+    let (mut h, id) = dialog("object.gradientFeather");
+    let u0 = kit::undo_steps(&h);
+    let tab_to = |h: &mut egui_kittest::Harness<'static, DesignApp>, name: &str| {
+        for _ in 0..60 {
+            if focused(h) == name {
+                return;
+            }
+            press(h, Key::Tab, Modifiers::NONE);
+        }
+        panic!("Tab does not reach {name}");
+    };
+    tab_to(&mut h, "Opacity stop 1 of 2");
+    let heard = press(&mut h, Key::Insert, Modifiers::NONE);
+    assert!(heard.iter().any(|s| s == "Stop added"), "{heard:?}");
+    assert_eq!(focused(&h), "Opacity stop 2 of 3");
+    let start = drafted_stops(&h)[1].location;
+    press(&mut h, Key::ArrowRight, Modifiers::NONE);
+    let near = drafted_stops(&h)[1].location;
+    press(&mut h, Key::ArrowRight, Modifiers::SHIFT);
+    let far = drafted_stops(&h)[1].location;
+    assert!(near > start && far - near > near - start, "{start} {near} {far}");
+    press(&mut h, Key::Plus, Modifiers::NONE);
+    assert_eq!(focused(&h), "Opacity midpoint 2");
+    press(&mut h, Key::ArrowLeft, Modifiers::NONE);
+    assert!(drafted_stops(&h)[1].midpoint < 0.5);
+    press(&mut h, Key::Minus, Modifiers::NONE);
+
+    let heard = press(&mut h, Key::Delete, Modifiers::NONE);
+    let left = drafted_stops(&h);
+    assert!(heard.iter().any(|s| s == "Stop removed") && left.len() == 2, "{heard:?} {left:?}");
+    let heard = press(&mut h, Key::Delete, Modifiers::NONE);
+    assert!(heard.iter().any(|s| s == form::stops::TWO_STOPS) && says_two_stops(&h), "{heard:?}");
+    assert_eq!(drafted_stops(&h), left);
+
+    press(&mut h, Key::Enter, Modifiers::NONE);
+    assert_eq!(focused(&h), "Opacity");
+    tab_to(&mut h, "Location");
+    tab_to(&mut h, "Reverse Gradient");
+    press(&mut h, Key::Space, Modifiers::NONE);
+    assert!(drafted_stops(&h)[0].opacity < left[0].opacity, "Space presses it");
+    press(&mut h, Key::Escape, Modifiers::NONE);
+    assert!(h.state().ui.dialog.is_none());
+    assert!(!fx(&h, id).gradient_feather.on && kit::undo_steps(&h) == u0);
+}
+
+/// Over objects with different stops the editor shows the first one's. Another setting leaves each object its own
+/// stops; Reverse Gradient, an edit of the stops, gives them all the first one's, mirrored with their midpoints. A
+/// radial gradient has no Angle.
+#[test]
+fn effects_form_sets_gradient_stops_on_every_object_only_once_edited() {
+    let (mut app, a) = app_with_frame();
+    let b = app.run("frame.create", json!({"rect": [400, 100, 500, 200]})).unwrap()["id"].as_u64().unwrap();
+    let three = json!([{"location": 0, "opacity": 100}, {"location": 70, "opacity": 30, "midpoint": 30}, {"location": 100, "opacity": 0}]);
+    app.run("object.gradientFeather", json!({"ids": [a], "stops": three})).unwrap();
+    app.run("object.gradientFeather", json!({"ids": [b], "start": 20, "end": 80})).unwrap();
+    app.run("selection.set", json!({"ids": [a, b]})).unwrap();
+    crate::menus::activate(&mut app, "object.gradientFeather", &Value::Null);
+    let mut h = kit::harness_sized(app, vec2(1400.0, 1000.0));
+    let stops = |h: &egui_kittest::Harness<'static, DesignApp>, id: u64| fx(h, id).gradient_feather.opacity_stops();
+    let (of_a, of_b) = ([(0.0, 1.0, 0.5), (0.7, 0.3, 0.3), (1.0, 0.0, 0.5)], [(0.0, 0.2, 0.5), (1.0, 0.8, 0.5)]);
+
+    at(&h, "Opacity stop 3 of 3");
+    assert!(h.query_all_by_label_contains("Angle").next().is_some());
+    kit::pick(&mut h, "Type:", "Radial");
+    assert!(h.query_all_by_label_contains("Angle").next().is_none(), "a radial gradient has no angle");
+    kit::click(&mut h, &[Role::Button], "OK", 0);
+    assert!(fx(&h, a).gradient_feather.radial && fx(&h, b).gradient_feather.radial);
+    assert!(alike(&stops(&h, a), &of_a) && alike(&stops(&h, b), &of_b), "{:?} {:?}", stops(&h, a), stops(&h, b));
+
+    crate::menus::activate(st(&mut h), "object.gradientFeather", &Value::Null);
+    kit::steps(&mut h, 4);
+    kit::click(&mut h, &[Role::Button], "Reverse Gradient", 0);
+    kit::click(&mut h, &[Role::Button], "OK", 0);
+    let mirrored = [(0.0, 0.0, 0.7), (0.3, 0.3, 0.5), (1.0, 1.0, 0.5)];
+    assert!(alike(&stops(&h, a), &mirrored) && alike(&stops(&h, b), &mirrored), "{:?} {:?}", stops(&h, a), stops(&h, b));
+    st(&mut h).run("edit.undo", json!({})).unwrap();
+    assert!(alike(&stops(&h, a), &of_a) && alike(&stops(&h, b), &of_b), "one undo step");
+}
+
+/// Object Style Options has the same stop editor, and OK gives the style its stops.
+#[test]
+fn object_style_options_edit_a_gradient_feathers_stops() {
+    let (mut app, _) = app_with_frame();
+    app.run("style.object.create", json!({"name": "Faded", "fromSelection": false, "effects": {"gradientFeather": {"on": true}}})).unwrap();
+    crate::object_style_dialog::open_edit(&mut app, "Faded").unwrap();
+    app.ui.dialog.as_mut().unwrap().fields.insert("page".into(), json!("gradientFeather"));
+    let mut h = kit::harness_sized(app, vec2(1400.0, 1000.0));
+    let (first, last) = (at(&h, "Opacity stop 1 of 2"), at(&h, "Opacity stop 2 of 2"));
+    kit::click_at(&mut h, first.lerp(last, 0.5));
+    kit::click(&mut h, &[Role::Button], "Reverse Gradient", 0);
+    kit::click(&mut h, &[Role::Button], "OK", 0);
+    assert!(h.state().ui.dialog.is_none());
+    let styles = &h.state().session.doc().unwrap().doc.styles;
+    let stops = styles.object_style("Faded").unwrap().effects.as_ref().unwrap().gradient_feather.opacity_stops();
+    assert!(stops.len() == 3 && stops[0].opacity < stops[1].opacity && stops[1].opacity < stops[2].opacity, "{stops:?}");
 }

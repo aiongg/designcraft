@@ -34,7 +34,10 @@ pub(super) const DIRECTIONAL: &[Section] = &[
 
 const TYPE: Control = Control::Choice("Type:", "radial", &[(Pick::Flag(false), "Linear"), (Pick::Flag(true), "Radial")], Pick::Flag(false));
 
-pub(super) const GRADIENT: &[Section] = &[
-    Section { title: "Gradient Stops", rows: &[&[Control::Opacity("Start Opacity:", "start"), Control::Opacity("End Opacity:", "end")]] },
-    Section { title: "Options", rows: &[&[TYPE, Control::Angle]] },
-];
+const STOPS: Section = Section { title: "Gradient Stops", rows: &[&[Control::OpacityStops], &[Control::ReverseGradient]] };
+
+/// A linear gradient. Type is in a row of its own here and in [`RADIAL`], so that it keeps the focus as it is changed.
+pub(super) const GRADIENT: &[Section] = &[STOPS, Section { title: "Options", rows: &[&[TYPE], &[Control::Angle]] }];
+
+/// A radial gradient, which has no angle.
+pub(super) const RADIAL: &[Section] = &[STOPS, Section { title: "Options", rows: &[&[TYPE]] }];

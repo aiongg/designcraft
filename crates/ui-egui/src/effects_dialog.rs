@@ -378,6 +378,7 @@ fn draft_levels(d: &Dialog) -> serde_json::Map<String, Value> {
 fn show_level(d: &mut Dialog, to: &str) {
     let mut levels = draft_levels(d);
     let Some(next) = levels.get(to).cloned() else { return };
+    form::stops::forget(d);
     for k in ["fx", "opacity", "blend"] {
         d.fields.insert(k.into(), next[k].clone());
     }
@@ -638,7 +639,7 @@ pub fn confirm(app: &mut DesignApp, d: &Dialog) -> Result<Value, String> {
         // The preview goes from the document it is shown in.
         crate::dialogs::end_dialog_preview(app, &mut d.clone());
     }
-    let p = params(d);
+    let p = params(&form::stops::settled(d));
     // OK with nothing changed closes the dialog without an undo step.
     if !changes(&p) {
         return Ok(Value::Null);
@@ -688,7 +689,7 @@ fn preview(app: &mut DesignApp, d: &mut Dialog) {
         d.fields.insert("status".into(), json!(e));
         return;
     }
-    let p = params(d);
+    let p = params(&form::stops::settled(d));
     if shown.as_ref() == Some(&p) {
         return;
     }

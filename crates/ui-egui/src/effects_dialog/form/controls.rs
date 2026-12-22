@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 use super::super::{caution, lock_widths, mark_edited, num, set, widths_locked};
 use super::{
     PageCx, altitude_field, angle, check, choose, distance, field, flag, fx, measure, mode, mode_name, noise_field, number, offset, option, percent,
-    percent_of_one, section, slid, swatch,
+    percent_of_one, section, slid, stops, swatch,
 };
 use crate::dialogs::Dialog;
 
@@ -65,6 +65,10 @@ pub(in crate::effects_dialog) enum Control {
     SideWidth(usize, &'static str),
     /// The directional feather's Lock: its four widths change together. The effect does not store it.
     LockWidths,
+    /// The gradient feather's stops, in their editor.
+    OpacityStops,
+    /// The button that mirrors those stops.
+    ReverseGradient,
 }
 
 /// A value a [`Control::Choice`] sets.
@@ -154,6 +158,8 @@ impl Control {
             Control::Soften => "Soften:",
             Control::LockWidths => "Lock",
             Control::FeatherWidth => "Feather Width:",
+            Control::OpacityStops => "Gradient Stops",
+            Control::ReverseGradient => "Reverse Gradient",
         }
     }
 
@@ -180,6 +186,7 @@ impl Control {
             Control::GlowTechnique => "technique",
             Control::Soften => "soften",
             Control::SideWidth(..) => "widths",
+            Control::OpacityStops | Control::ReverseGradient => "stops",
         };
         Some(path(page, key).to_vec())
     }
@@ -187,7 +194,7 @@ impl Control {
     /// The control, labelled, for the effect of `page`.
     fn show(self, cx: &PageCx, ui: &mut Ui, d: &mut Dialog, page: &str) {
         let label = cx.tr(self.label());
-        // A check box carries its own label.
+        // A check box and a button carry their own label, and the stop editor stands under its section's title.
         match self {
             Control::Flag(_, key) => flag(ui, d, &path(page, key), &label),
             Control::GlobalLight => flag(ui, d, &path(page, "globalLight"), &label),
@@ -203,6 +210,8 @@ impl Control {
                     mark_edited(d, &[key]);
                 }
             }
+            Control::OpacityStops => stops::editor(cx, ui, d, &label),
+            Control::ReverseGradient => stops::reverse(ui, d, &label),
             _ => field(ui, &label, |ui| self.edit(cx, ui, d, page, &label)),
         }
     }
@@ -270,7 +279,12 @@ impl Control {
                 }
             }
             // Drawn with their own labels.
-            Control::Flag(..) | Control::GlobalLight | Control::GroupOption(..) | Control::LockWidths => {}
+            Control::Flag(..)
+            | Control::GlobalLight
+            | Control::GroupOption(..)
+            | Control::LockWidths
+            | Control::OpacityStops
+            | Control::ReverseGradient => {}
         }
     }
 }

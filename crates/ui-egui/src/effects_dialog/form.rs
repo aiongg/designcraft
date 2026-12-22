@@ -32,6 +32,7 @@ mod bevel;
 mod controls;
 mod feathers;
 mod shadows;
+pub(crate) mod stops;
 mod transparency;
 
 /// The value after a control's `events`, when they changed `before`.
@@ -424,6 +425,7 @@ fn sections(page: &str, d: &Dialog) -> &'static [controls::Section] {
         "satin" => bevel::SATIN,
         "feather" => feathers::BASIC,
         "directionalFeather" => feathers::DIRECTIONAL,
+        "gradientFeather" if fx(d, &["gradientFeather", "radial"]).as_bool().unwrap_or(false) => feathers::RADIAL,
         "gradientFeather" => feathers::GRADIENT,
         _ => &[],
     }
@@ -437,6 +439,7 @@ pub(super) fn controls_of(page: &str) -> Vec<controls::Control> {
 
 /// The settings of `page`, as the native page shows them: the same fields, in the document's unit.
 pub(crate) fn page(app: &DesignApp, ui: &mut Ui, d: &mut Dialog, page: &str) {
+    stops::shown_page(d, page);
     let lang = app.ui.language.as_str();
     let tr = |s: &str| crate::i18n::tr(lang, s).to_owned();
     let unit = dialog_doc(app, d).map_or(Unit::Points, |st| st.doc.settings.horizontal_units);

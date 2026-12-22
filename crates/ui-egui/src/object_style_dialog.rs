@@ -213,7 +213,7 @@ pub fn confirm(app: &mut DesignApp, d: &Dialog) -> Result<Value, String> {
     if name.is_empty() {
         return Err(crate::i18n::tr(&app.ui.language, "Enter a style name.").to_string());
     }
-    let mut p = attrs(d);
+    let mut p = attrs(&crate::effects_dialog::form::stops::settled(d));
     p.insert("textFrame".into(), frame_options(d)?.map_or(Value::Null, |o| general_json(&o)));
     if d.b("new") {
         // A name another style has is refused, as Object Style Options refuses it.
@@ -522,6 +522,7 @@ mod framework {
 
     /// The settings of the attribute shown.
     fn page_form(app: &DesignApp, ui: &mut Ui, d: &mut Dialog, page: &str) {
+        crate::effects_dialog::form::stops::shown_page(d, page);
         let lang = app.ui.language.as_str();
         let tr = |s: &str| crate::i18n::tr(lang, s).to_owned();
         if let Some((_, title)) = ATTRIBUTES.iter().find(|a| a.0 == page) {
