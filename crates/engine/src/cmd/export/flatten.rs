@@ -1,4 +1,5 @@
 use super::{EngineError, Result};
+use crate::flattener::{FlatRegion, SpreadPlan};
 
 /// Does this object (or anything in it) need the transparency flattener?
 pub(super) fn transparent(it: &designcraft_doc::Item) -> bool {
@@ -12,128 +13,132 @@ fn rendered_colour(d: &designcraft_doc::Document) -> Option<designcraft_doc::Ima
         .then(|| designcraft_doc::ImageColor { profile: designcraft_doc::ImageProfile::Named(designcraft_color::cms::SRGB.into()), intent: None })
 }
 
-/// Transparency Flattener: each object involving transparency becomes an opaque image of its
-/// area as it looks over what's beneath it (so the rest stays vector); spreads whose parent items
-/// involve transparency are rasterised whole. Works on a copy of the document made for export.
-/// Returns the copy, the number of rasterised regions and, for each region drawn object by
-/// object, its [`Covered`] part of the source (the images show it as the renderer draws it).
+/// The document with its transparent areas as pictures, and what the pictures show.
+pub(super) struct Pictures {
+    pub(super) doc: designcraft_doc::Document,
+    /// Each picture's spread and region, in stacking order.
+    pub(super) regions: Vec<(usize, FlatRegion)>,
+    /// For each picture, its part of the source (the picture shows it as the renderer draws it).
+    pub(super) covered: Vec<Covered>,
+    /// How many objects with buttons or form fields are part of a picture, which has none.
+    pub(super) interactive: usize,
+}
+
+/// The transparency flattener of exports that blend in RGB: on each spread of `plans`, what the
+/// plan picks becomes an opaque picture of its area as it looks over what's beneath it, at the
+/// settings' gradient resolution, so the rest stays vector. The objects stay under their pictures
+/// as nonprinting stand-ins, which keep their stories, text wrap and links. Works on a copy of the
+/// document made for export.
 pub(super) fn flatten(
     d: &designcraft_doc::Document,
     cache: &designcraft_compose::Cache,
-    ppi: f64,
-) -> (designcraft_doc::Document, usize, Vec<Covered>) {
-    use designcraft_doc::{Asset, AssetId, Content, Graphic, Item, ItemId, Shape, SpreadRef};
-    let mut out = d.clone();
-    let mut n = 0;
-    let mut covered = Vec::new();
+    plans: &std::collections::BTreeMap<usize, (SpreadPlan, designcraft_doc::FlattenerSettings)>,
+) -> Pictures {
+    use designcraft_doc::SpreadRef;
+    let mut out = Pictures { doc: d.clone(), regions: Vec::new(), covered: Vec::new(), interactive: 0 };
     let mut rr = designcraft_render::Renderer::new();
     rr.threads = designcraft_render::default_threads();
-    let k = ppi / 72.0;
-    // An opaque image item showing `img` over `r`.
-    let image_item =
-        |out: &mut designcraft_doc::Document, r: designcraft_geom::Rect, img: designcraft_render::Rendered, layer: designcraft_doc::LayerId| {
-            let (w, h) = (img.width, img.height);
-            let aid = AssetId(out.alloc());
-            out.assets.insert(
-                aid,
-                std::sync::Arc::new(Asset {
-                    id: aid,
-                    name: format!("flattened-{}.png", aid.0),
-                    mime: "image/png".into(),
-                    data: designcraft_doc::AssetData::embedded(img.to_png()),
-                    pixels: Some((w, h)),
-                    ..Default::default()
-                }),
-            );
-            let mut it = Item::new(ItemId(out.alloc()), layer, Shape::Rectangle, designcraft_geom::shapes::rectangle(r));
-            it.content = Content::Graphic(Graphic {
-                transparency: Default::default(),
-                layer_options: None,
-                asset: aid,
-                size: (w as f64, h as f64),
-                xf: designcraft_geom::Affine::translate((r.x0, r.y0))
-                    * designcraft_geom::Affine::scale_non_uniform(r.width() / w as f64, r.height() / h as f64),
-                clip: None,
-                auto_fit: Default::default(),
-                fit_align: 4,
-                crop: [0.0; 4],
-                wrap: Default::default(),
-                fill: Default::default(),
-                color: rendered_colour(d),
-            });
-            it.stroke.weight = 0.0;
-            it
-        };
-    for (si, sp) in d.spreads.iter().enumerate() {
-        let plan = crate::flattener::plan_spread(d, si, ppi);
-        if plan.whole {
-            // Parent items involve transparency: every page of the spread as one image.
-            let first = d.first_page_of_spread(si);
-            // The page image must survive the PDF layer filter. Layers are listed top first, so
-            // this is the default (top) layer when it prints, else the top-most printing one.
-            // The spread's own items and parent items are all removed below, so the layer's
-            // stacking order can't change what composites. If nothing can print, leave the
-            // spread alone: the normal export pipeline already emits an empty page.
-            let Some(lid) = out.layers.iter().find(|layer| designcraft_pdf::layer_exported(layer)).map(|layer| layer.id) else { continue };
-            let opts = designcraft_render::RenderOptions { printing_only: true, ..Default::default() };
-            let mut images = Vec::new();
-            for (pi, pg) in sp.pages.iter().enumerate() {
-                if let Some(img) = rr.render_page(d, cache, first + pi, k, false, &opts) {
-                    images.push((pg.bounds(), img));
-                }
-            }
-            let osp = std::sync::Arc::make_mut(&mut out.spreads[si]);
-            osp.items.clear();
-            for pg in &mut osp.pages {
-                pg.show_parent_items = false;
-            }
-            for (b, img) in images {
-                let it = image_item(&mut out, b, img, lid);
-                let _ = out.insert_item(SpreadRef::Doc(si), it, None);
-                n += 1;
-            }
-            continue;
-        }
-        // Region by region, bottom to top.
-        for &(idx, reach) in &plan.regions {
-            let it = &sp.items[idx];
-            let (w, h) = ((reach.width() * k).ceil().max(1.0) as u32, (reach.height() * k).ceil().max(1.0) as u32);
-            // The stack up to and including this object.
-            let mut below = d.clone();
-            std::sync::Arc::make_mut(&mut below.spreads[si]).items.truncate(idx + 1);
-            let view = designcraft_geom::Affine::scale(k) * designcraft_geom::Affine::translate((-reach.x0, -reach.y0));
-            let opts = designcraft_render::RenderOptions { printing_only: true, ..Default::default() };
-            let img = rr.render(
-                &below,
-                cache,
-                &[designcraft_render::Placed { spread: SpreadRef::Doc(si), xf: designcraft_geom::Affine::translate(designcraft_geom::Vec2::ZERO) }],
-                (w, h),
-                view,
-                &opts,
-            );
-            covered.push(Covered { spread: si, items: idx + 1, reach });
-            let new = image_item(&mut out, reach, img, it.layer);
-            let osp = std::sync::Arc::make_mut(&mut out.spreads[si]);
-            let Some(pos) = osp.items.iter().position(|x| x.id == it.id) else {
-                continue;
-            };
-            if threaded(d, it) {
-                // Keep the frame (its story flows on) under the image.
+    // `region` over white, without the objects `hidden`: outside the page there is no paper to
+    // make it opaque.
+    let mut picture = |si: usize, region: &FlatRegion, hidden: Vec<designcraft_doc::ItemId>| {
+        let (reach, k) = (region.rect, region.ppi.unwrap_or(72.0) / 72.0);
+        let size = ((reach.width() * k).ceil().max(1.0) as u32, (reach.height() * k).ceil().max(1.0) as u32);
+        let view = designcraft_geom::Affine::scale(k) * designcraft_geom::Affine::translate((-reach.x0, -reach.y0));
+        let opts = designcraft_render::RenderOptions { printing_only: true, background: Some([255; 4]), hidden, ..Default::default() };
+        let placed = [designcraft_render::Placed { spread: SpreadRef::Doc(si), xf: designcraft_geom::Affine::IDENTITY }];
+        rr.render(d, cache, &placed, size, view, &opts)
+    };
+    for (&si, (plan, settings)) in plans {
+        let Some(sp) = d.spreads.get(si) else { continue };
+        for region in crate::flattener::plan_regions(plan, settings) {
+            let above = region.source.map(|id| drawn_above(d, si, id)).unwrap_or_default();
+            let source = region.source.and_then(|id| sp.items.iter().find(|it| it.id == id));
+            // A picture of the whole spread goes on the top-most layer that prints. The plan has
+            // no picture where none does.
+            let layer = source.map(|it| it.layer).or_else(|| d.layers.iter().find(|l| designcraft_pdf::layer_exported(l)).map(|l| l.id));
+            let Some(layer) = layer else { continue };
+            let Some(mut new) = image_item(d, &mut out.doc, region.rect, &picture(si, &region, above.clone()), layer) else { continue };
+            let osp = std::sync::Arc::make_mut(&mut out.doc.spreads[si]);
+            if let Some(it) = source {
+                new.alt_text = it.alt_text.clone();
+                new.export_options = it.export_options.clone();
+                let Some(pos) = osp.items.iter().position(|x| x.id == it.id) else { continue };
+                osp.items[pos] = std::sync::Arc::new(covered_stand_in(it));
                 osp.items.insert(pos + 1, std::sync::Arc::new(new));
+                out.interactive += usize::from(interactive_within(it));
             } else {
-                osp.items[pos] = std::sync::Arc::new(new);
+                for pg in &mut osp.pages {
+                    pg.show_parent_items = false;
+                }
+                let stand_ins: Vec<_> = sp.items.iter().filter(|it| !it.hidden).map(|it| std::sync::Arc::new(covered_stand_in(it))).collect();
+                osp.items = stand_ins.into();
+                let _ = out.doc.insert_item(SpreadRef::Doc(si), new, None);
+                out.interactive += sp.items.iter().filter(|it| interactive_within(it)).count();
             }
-            n += 1;
+            out.covered.push(Covered { spread: si, above, reach: region.rect });
+            out.regions.push((si, region));
         }
     }
-    (out, n, covered)
+    out
 }
 
-/// A region of a spread that [`flatten`] rendered into an image: the first `items` of the spread's
-/// items and the parent items its pages show, as far as they reach into `reach`.
+/// An object under a picture that shows it: it draws nothing.
+fn covered_stand_in(it: &designcraft_doc::Item) -> designcraft_doc::Item {
+    let mut it = link_stand_in(it, 0);
+    it.clear_transparency();
+    it
+}
+
+/// An opaque image item of `out` showing `img`, rendered from `d`, over `r`; `None` when it can't
+/// be encoded.
+fn image_item(
+    d: &designcraft_doc::Document,
+    out: &mut designcraft_doc::Document,
+    r: designcraft_geom::Rect,
+    img: &designcraft_render::Rendered,
+    layer: designcraft_doc::LayerId,
+) -> Option<designcraft_doc::Item> {
+    use designcraft_doc::{Asset, AssetId, Content, Graphic, Item, ItemId, Shape};
+    let (w, h) = (img.width, img.height);
+    // Without an alpha channel: the PDF writer gives a picture with one a soft mask, whatever is in it.
+    let data = img.to_opaque_png().ok()?;
+    let aid = AssetId(out.alloc());
+    out.assets.insert(
+        aid,
+        std::sync::Arc::new(Asset {
+            id: aid,
+            name: format!("flattened-{}.png", aid.0),
+            mime: "image/png".into(),
+            data: designcraft_doc::AssetData::embedded(data),
+            pixels: Some((w, h)),
+            ..Default::default()
+        }),
+    );
+    let mut it = Item::new(ItemId(out.alloc()), layer, Shape::Rectangle, designcraft_geom::shapes::rectangle(r));
+    it.content = Content::Graphic(Graphic {
+        transparency: Default::default(),
+        layer_options: None,
+        asset: aid,
+        size: (w as f64, h as f64),
+        xf: designcraft_geom::Affine::translate((r.x0, r.y0))
+            * designcraft_geom::Affine::scale_non_uniform(r.width() / w as f64, r.height() / h as f64),
+        clip: None,
+        auto_fit: Default::default(),
+        fit_align: 4,
+        crop: [0.0; 4],
+        wrap: Default::default(),
+        fill: Default::default(),
+        color: rendered_colour(d),
+    });
+    it.stroke.weight = 0.0;
+    Some(it)
+}
+
+/// The part of the source that a picture of [`flatten`] shows: what the spread draws within
+/// `reach`, except the objects `above`.
 pub(super) struct Covered {
     pub(super) spread: usize,
-    pub(super) items: usize,
+    pub(super) above: Vec<designcraft_doc::ItemId>,
     pub(super) reach: designcraft_geom::Rect,
 }
 
@@ -180,12 +185,29 @@ pub(super) fn rasterize_effects(
     rasterize_where_with_links(d, cache, 300.0, true, true, |it| effects_image(d, skip, it))
 }
 
+/// [`rasterize_effects`] for the objects of spread `si`, at a resolution only good for telling
+/// what the pictures cover: a picture's area doesn't depend on it.
+pub(super) fn rasterize_effects_roughly(
+    d: &designcraft_doc::Document,
+    cache: &designcraft_compose::Cache,
+    si: usize,
+) -> Option<designcraft_doc::Document> {
+    let on_spread: std::collections::HashSet<_> = d.spreads.get(si).into_iter().flat_map(|sp| sp.items.iter()).map(|it| it.id).collect();
+    rasterize_where_with_links(d, cache, 18.0, true, true, |it| on_spread.contains(&it.id) && drawn_as_effects_image(d, it)).0
+}
+
+/// Whether the export draws spread object `it` as a picture of its whole appearance, soft
+/// effects included.
+pub(crate) fn drawn_as_effects_image(d: &designcraft_doc::Document, it: &designcraft_doc::Item) -> bool {
+    raster_effects_within(it) && !threaded_within(d, it, 0) && !interactive_within(it)
+}
+
 fn effects_image(
     d: &designcraft_doc::Document,
     skip: &std::collections::HashMap<designcraft_doc::ItemId, designcraft_pdf::ShadowMask>,
     it: &designcraft_doc::Item,
 ) -> bool {
-    raster_effects_within(it) && !threaded_within(d, it, 0) && !interactive_within(it) && !skip.contains_key(&it.id)
+    drawn_as_effects_image(d, it) && !skip.contains_key(&it.id)
 }
 
 /// Spread objects whose soft or level effects stay undrawn because the object holds a button or
@@ -227,7 +249,7 @@ pub(super) fn threaded_within(d: &designcraft_doc::Document, it: &designcraft_do
 /// and then by its soft effects, which the renderer offsets and blurs in spread space. A group's
 /// reach takes in its objects' reach before its own effects grow it, so it can only be too large.
 /// Glyphs that overhang a text frame are not counted.
-fn effects_reach(it: &designcraft_doc::Item) -> designcraft_geom::Rect {
+pub(crate) fn effects_reach(it: &designcraft_doc::Item) -> designcraft_geom::Rect {
     // None: a group that prints nothing, which adds nothing to the group holding it.
     fn reach(x: &designcraft_doc::Item, parent: designcraft_geom::Affine, depth: usize) -> Option<designcraft_geom::Rect> {
         let xf = parent * x.xf;

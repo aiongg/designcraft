@@ -4,9 +4,9 @@ use std::sync::Arc;
 
 use craft_pdf::cos::{self, Object};
 use designcraft_compose::Cache;
-use designcraft_doc::{Document, ParaFormat, SpreadRef, build::NewDocument};
+use designcraft_doc::{Document, Fill, FlattenerSettings, Item, ItemId, ParaFormat, Shape, SpreadRef, build::NewDocument};
 use designcraft_fonts::{FontDb, testing};
-use designcraft_geom::Rect;
+use designcraft_geom::{Rect, shapes};
 use designcraft_pdf::{ExportReport, PdfOptions, Standard, export_pdf_with_report};
 use skrifa::raw::{TableProvider, types::Tag};
 
@@ -154,6 +154,27 @@ fn a_flattened_file_says_its_fonts_are_subsets() {
         };
         assert!(asked(0.0) && !asked(100.0), "{standard:?}");
     }
+}
+
+/// Without a standard only the pages with transparency are written again: the file says which lost the whole font.
+#[test]
+fn a_page_flattened_by_itself_says_it_has_no_whole_font() {
+    const PAGED: &str = "DCWholePaged";
+    FontDb::global().add_font(font(PAGED));
+    let mut d = document(&[(PAGED, "AB")]);
+    let layer = d.default_layer();
+    let mut glass = Item::new(ItemId(d.alloc()), layer, Shape::Rectangle, shapes::rectangle(Rect::new(300.0, 36.0, 400.0, 136.0)));
+    glass.fill = Fill::swatch("[Black]");
+    glass.opacity = 0.5;
+    d.insert_item(SpreadRef::Doc(0), glass, None).unwrap();
+    let lost = |percent: f64, flatten: bool| {
+        let flatten = flatten.then(|| (0, FlattenerSettings::default())).into_iter().collect();
+        let opts = PdfOptions { flatten, font_subset_percent: percent, created: Some(0), ..Default::default() };
+        let report = export_pdf_with_report(&d, &Cache::new(), &opts).unwrap();
+        report.warnings.iter().any(|w| w.contains("page(s) 1 ") && w.contains("subset"))
+    };
+    assert!(lost(0.0, true));
+    assert!(!lost(0.0, false) && !lost(100.0, true));
 }
 
 /// The glyphs a document doesn't use can't make its export fail.

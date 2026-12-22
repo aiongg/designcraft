@@ -105,6 +105,12 @@ fn within_largest_page(r: Rect, media: Rect) -> Rect {
     r.intersect(Rect::new(media.x0, media.y0, media.x0 + crate::MAX_PAGE_SIDE, media.y0 + crate::MAX_PAGE_SIDE))
 }
 
+/// The spread each exported PDF page shows and the area of the spread the page covers, marks and
+/// bleed included (in page order).
+pub fn sheet_areas(doc: &Document, opts: &PdfOptions) -> Vec<(usize, Rect)> {
+    sheets(doc, opts).map(|v| v.iter().map(|s| (s.spread, s.media)).collect()).unwrap_or_default()
+}
+
 fn sheets(doc: &Document, opts: &PdfOptions) -> Result<Vec<Sheet>> {
     let count = doc.page_count();
     let pages: Vec<usize> = match &opts.pages {
@@ -404,6 +410,37 @@ fn written_version(opts: &PdfOptions) -> PdfVersion {
     }
 }
 
+/// `bytes` with the pages of the spreads [`PdfOptions::flatten`] names flattened, and what was done
+/// to each page (nothing without such spreads). The step of a standard that flattens ([`Standard::flattens`]) comes later: its pages are
+/// only looked at. `cmyk_icc`: the CMYK profile of print output.
+fn flatten_sheets(
+    doc: &Document,
+    opts: &PdfOptions,
+    bytes: Vec<u8>,
+    sheets: &[Sheet],
+    cmyk_icc: Option<&[u8]>,
+    warnings: &mut Vec<String>,
+    should_cancel: &dyn Fn() -> bool,
+) -> Result<(Vec<u8>, Vec<crate::PageFlattening>)> {
+    if opts.flatten.is_empty() || !print_color(doc, opts) {
+        return Ok((bytes, Vec::new()));
+    }
+    let settings: Vec<_> = sheets.iter().map(|sh| opts.flatten.get(&sh.spread).copied()).collect();
+    if opts.standard.flattens() {
+        let pages = settings.iter().enumerate().map(|(i, s)| crate::flatten::analyze_x1a(&bytes, i, s.as_ref(), opts.flatten_dpi)).collect();
+        return Ok((bytes, pages));
+    }
+    let labels: Vec<String> = sheets.iter().map(|sh| sh.label.clone()).collect();
+    let run = crate::flatten::Run {
+        version: written_version(opts),
+        cmyk_icc,
+        must: opts.version() == Compatibility::Pdf13,
+        labels: &labels,
+        should_cancel,
+    };
+    crate::flatten::flatten_pages(bytes, &settings, &run, warnings)
+}
+
 /// Output: colour conversion to a CMYK destination; PDF/A stays RGB. Into sRGB (`srgb`) the export
 /// writes RGB only (`rgb_only`), which PDF/X can't be.
 fn cmyk_converter(
@@ -656,6 +693,12 @@ fn export_with_form_fields(
         // drawn, so the page shows the text rather than nothing (#2810).
         return export_with_form_fields(doc, cache, opts, cms, false, progress, should_cancel);
     }
+    // Before the CMYK profile is attached to the pages, so the flattener reads their CMYK numbers
+    // as they are and the flattened pages get the profile too.
+    let flattened;
+    (bytes, flattened) = flatten_sheets(doc, opts, bytes, &sheets, cmyk_icc.as_deref(), &mut warnings, should_cancel)?;
+    let rewritten: Vec<&str> = sheets.iter().zip(&flattened).filter(|(_, page)| page.transparent).map(|(sh, _)| sh.label.as_str()).collect();
+    warnings.extend(ex.font_use.lost_on(&rewritten));
     if opts.standard == Standard::PdfX4 {
         // The XMP dates krilla doesn't write, then check the result after DefaultCMYK is attached.
         match crate::pdfx::make_pdfx4(&bytes, created) {
@@ -697,7 +740,7 @@ fn export_with_form_fields(
             crate::mark_pdf13(&bytes).ok_or_else(|| PdfError::Write(format!("{}: the file couldn't be marked as PDF 1.3", opts.standard.label())))?;
     }
     warnings.dedup();
-    Ok(ExportReport { bytes, pages: sheets.len(), warnings, standard_issues })
+    Ok(ExportReport { bytes, pages: sheets.len(), warnings, standard_issues, flattened })
 }
 
 /// Each sheet's name and the names of the graphics placed on it, for PDF/X-1a's errors.

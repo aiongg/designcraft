@@ -1,5 +1,10 @@
 //! Compatibility and transparency flattening of `file.exportPdf`, read back from the file.
 
+use std::sync::atomic::AtomicBool;
+
+use craft_pdf::cos::{Dict, Document, ObjRef, Object};
+use designcraft_doc::FlattenerSettings;
+use designcraft_engine::flattener::{RasterReason, RegionKind, SpreadFlattening, report_spread};
 use designcraft_engine::{Session, cmd::base64_decode};
 use serde_json::{Value, json};
 
@@ -71,4 +76,310 @@ fn an_interactive_pdf_below_1_5_leaves_button_actions_out_with_a_warning() {
     assert!(warned.contains("button actions were left out"), "{warned}");
     let (_, warned) = export(&mut s, json!({"media": true, "compatibility": "1.5"})).unwrap();
     assert!(!warned.contains("button actions were left out"), "{warned}");
+}
+
+fn filled(s: &mut Session, rect: [f64; 4], swatch: &str) -> u64 {
+    let id = frame(s, rect);
+    s.execute("object.fill", &json!({"swatch": swatch, "ids": [id]})).unwrap();
+    id
+}
+
+fn report(s: &Session, settings: &FlattenerSettings) -> SpreadFlattening {
+    report_spread(&s.doc().unwrap().doc, &s.cache, 0, settings, &AtomicBool::new(false)).unwrap().expect("not cancelled")
+}
+
+/// The report lists the transparent object and what lies under it, not what is above it or away
+/// from it, and says which text is outlined and why a region is a picture.
+#[test]
+fn the_report_names_the_objects_flattening_changes_and_why() {
+    let mut s = page();
+    let settings = FlattenerSettings::default();
+    let below = filled(&mut s, [20.0, 20.0, 100.0, 100.0], "[Black]");
+    let away = filled(&mut s, [180.0, 180.0, 220.0, 220.0], "[Black]");
+    assert!(!report(&s, &settings).flattened, "nothing is transparent yet");
+    let glass = filled(&mut s, [60.0, 60.0, 140.0, 140.0], "[Black]");
+    s.execute("object.opacity", &json!({"ids": [glass], "opacity": 0.5})).unwrap();
+    let above = filled(&mut s, [80.0, 80.0, 90.0, 90.0], "[Black]");
+
+    let r = report(&s, &settings);
+    let listed = |r: &SpreadFlattening| r.affected.iter().map(|a| (a.id.0, a.transparent)).collect::<Vec<_>>();
+    assert_eq!(listed(&r), [(below, false), (glass, true)], "bottom to top, without {away} and {above}");
+    assert!(r.flattened && r.rasterized().count() == 0 && r.vector_pieces() >= 2, "{r:?}");
+    let all = FlattenerSettings { raster_vector_balance: 0, ..settings };
+    assert_eq!(report(&s, &all).regions.iter().map(|r| r.reason).collect::<Vec<_>>(), [Some(RasterReason::Balance)]);
+
+    // A soft effect is a picture, and text under it is outlined.
+    let text = s.execute("frame.create", &json!({"rect": [20, 150, 100, 200], "content": "text", "text": "Hello"})).unwrap()["id"].as_u64().unwrap();
+    let soft = filled(&mut s, [40.0, 160.0, 120.0, 190.0], "[Black]");
+    s.execute("object.feather", &json!({"ids": [soft], "width": 6})).unwrap();
+    let r = report(&s, &settings);
+    assert!(r.regions.iter().any(|r| r.kind == RegionKind::Raster && r.reason == Some(RasterReason::Effect)), "{r:?}");
+    let outlined: Vec<u64> = r.affected.iter().filter(|a| a.outlined_text).map(|a| a.id.0).collect();
+    assert_eq!(outlined, [text]);
+
+    let cancelled = report_spread(&s.doc().unwrap().doc, &s.cache, 0, &settings, &AtomicBool::new(true)).unwrap();
+    assert!(cancelled.is_none());
+}
+
+/// A yellow rectangle, a cyan one over it at 50 % and a text frame above both.
+fn glass(s: &mut Session) -> [u64; 3] {
+    let yellow = filled(s, [20.0, 20.0, 120.0, 120.0], "C=0 M=0 Y=100 K=0");
+    let cyan = filled(s, [70.0, 70.0, 170.0, 170.0], "C=100 M=0 Y=0 K=0");
+    s.execute("object.opacity", &json!({"ids": [cyan], "opacity": 0.5})).unwrap();
+    let text = s.execute("frame.create", &json!({"rect": [30, 30, 110, 60], "content": "text", "text": "Above", "caret": false})).unwrap();
+    [yellow, cyan, text["id"].as_u64().unwrap()]
+}
+
+fn flattening(s: &mut Session, params: Value) -> (Vec<u8>, Value) {
+    let r = s.execute("file.exportPdf", &params).unwrap();
+    (base64_decode(r["base64"].as_str().unwrap()), r["flattening"].clone())
+}
+
+/// COL-T07-S01, S02, S03, S06: PDF 1.3 flattens by itself, into vector pieces, and leaves what is
+/// above the transparency alone; 1.4 and later keep it live unless a preset is chosen.
+#[test]
+fn pdf_1_3_flattens_by_itself_and_later_versions_when_asked() {
+    let mut s = page();
+    glass(&mut s);
+    let saved = serde_json::to_value(&s.doc().unwrap().doc).unwrap();
+    let (pdf, r) = flattening(&mut s, json!({"compatibility": "1.3"}));
+    assert_eq!(versions(&pdf), ("1.3".to_owned(), "1.3".to_owned()));
+    let text = String::from_utf8_lossy(&pdf);
+    assert!(!designcraft_pdf::has_transparency(&pdf) && !text.contains("/Transparency"));
+    assert!(text.contains("/FontFile"), "the text above stays text");
+    assert_eq!((&r["reason"], &r["exact"]), (&json!("compatibility"), &json!(true)));
+    assert_eq!(
+        (&r["totals"]["regionsRaster"], &r["totals"]["regionsVector"], &r["totals"]["outlinedText"]),
+        (&json!(0), &json!(3), &json!(0)),
+        "{r}"
+    );
+    assert_eq!(serde_json::to_value(&s.doc().unwrap().doc).unwrap(), saved);
+
+    for version in ["1.4", "1.7"] {
+        let (pdf, r) = flattening(&mut s, json!({"compatibility": version}));
+        assert!(designcraft_pdf::has_transparency(&pdf), "{version}");
+        assert_eq!((&r["reason"], &r["spreads"][0]["flattened"]), (&json!("none"), &json!(false)));
+    }
+    for flatten in [json!("low"), json!(72)] {
+        let (pdf, r) = flattening(&mut s, json!({"flatten": flatten}));
+        assert!(!designcraft_pdf::has_transparency(&pdf), "{flatten}");
+        assert_eq!((&r["reason"], &r["preset"]["name"].is_string()), (&json!("preset"), &true), "{r}");
+    }
+}
+
+/// COL-T07-S16: the preview reports what the export does, in both blend spaces.
+#[test]
+fn the_preview_reports_what_the_export_does() {
+    for blend in ["cmyk", "rgb"] {
+        let mut s = page();
+        let [yellow, cyan, text] = glass(&mut s);
+        s.execute("edit.transparencyBlendSpace", &json!({"space": blend})).unwrap();
+        let preview = s.execute("file.flattenerPreview", &json!({"flatten": "medium"})).unwrap();
+        let (pdf, export) = flattening(&mut s, json!({"flatten": "medium"}));
+        for key in ["regions", "transparent", "affected", "picturesOnly"] {
+            assert_eq!(preview["spreads"][0][key], export["spreads"][0][key], "{blend} {key}");
+        }
+        assert_eq!((&preview["exact"], &export["exact"]), (&json!(false), &json!(true)));
+        let affected = export["spreads"][0]["affected"].as_array().unwrap();
+        assert!(affected.contains(&json!(yellow)) && affected.contains(&json!(cyan)) && !affected.contains(&json!(text)), "{blend}: {affected:?}");
+        assert_eq!(export["spreads"][0]["regions"][0]["kind"], json!(if blend == "rgb" { "raster" } else { "vector" }));
+        assert!(!designcraft_pdf::has_transparency(&pdf), "{blend}");
+    }
+}
+
+/// COL-T07-S18: at PDF 1.3 nothing is left transparent in an RGB document either, a picture's own
+/// alpha channel and a threaded frame's included, and flattening adds no CMYK.
+#[test]
+fn an_rgb_document_flattens_to_rgb_pictures() {
+    let mut s = page();
+    s.execute("edit.transparencyBlendSpace", &json!({"space": "rgb"})).unwrap();
+    s.execute("swatch.create", &json!({"name": "Gold", "spot": true, "color": {"c": 0, "m": 20, "y": 80, "k": 10}})).unwrap();
+    filled(&mut s, [20.0, 20.0, 100.0, 100.0], "Gold");
+    let frame = s.execute("frame.create", &json!({"rect": [30, 30, 90, 60], "content": "text", "text": "Under", "caret": false})).unwrap();
+    let shade = filled(&mut s, [50.0, 40.0, 140.0, 140.0], "[Black]");
+    s.execute("object.opacity", &json!({"ids": [shade], "opacity": 0.5})).unwrap();
+    let mut png = Vec::new();
+    let half = image::RgbaImage::from_pixel(4, 4, image::Rgba([200, 30, 30, 128]));
+    half.write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).unwrap();
+    let png = designcraft_engine::cmd::base64_encode(&png);
+    s.execute("file.place", &json!({"base64": png, "name": "half.png", "x": 170, "y": 170, "width": 40})).unwrap();
+    let r = s.execute("file.exportPdf", &json!({"compatibility": "1.3"})).unwrap();
+    let pdf = base64_decode(r["base64"].as_str().unwrap());
+    assert!(pdf.starts_with(b"%PDF-1.3") && !designcraft_pdf::has_transparency(&pdf));
+    assert_eq!(r["flattening"]["totals"]["regionsVector"], json!(0));
+    let warnings = r["warnings"].to_string();
+    assert!(warnings.contains("Gold") && warnings.contains(&format!("ids {}", frame["id"])), "{warnings}");
+    // Converted to sRGB with a profile policy that needs the conversion, the spot is lost and named too.
+    let output = json!({"conversion": "destination", "destination": "sRGB IEC61966-2.1", "profiles": "destination"});
+    let warnings = export(&mut s, json!({"flatten": "high", "output": output})).unwrap().1;
+    assert!(warnings.contains("Gold"), "{warnings}");
+}
+
+/// What a file says apart from its bytes: enough of its objects to see what flattening kept.
+struct Read {
+    doc: Document,
+    pages: Vec<ObjRef>,
+}
+
+impl Read {
+    fn new(pdf: Vec<u8>) -> Self {
+        let doc = Document::open(std::sync::Arc::new(pdf)).unwrap();
+        let catalog = doc.dict(&Object::Ref(doc.root().unwrap())).unwrap();
+        let tree = doc.dict(catalog.get(b"Pages").unwrap()).unwrap();
+        let pages = tree.get(b"Kids").unwrap().as_array().unwrap().iter().filter_map(Object::as_ref).collect();
+        Self { doc, pages }
+    }
+
+    fn page(&self, i: usize) -> Dict {
+        self.doc.dict(&Object::Ref(self.pages[i])).unwrap()
+    }
+
+    fn contents(&self, i: usize) -> Vec<u8> {
+        match &*self.doc.resolve(self.page(i).get(b"Contents").unwrap()) {
+            Object::Stream(s) => s.decoded().unwrap(),
+            other => panic!("the contents of page {i} are {other:?}"),
+        }
+    }
+
+    fn annotations(&self, i: usize) -> usize {
+        self.page(i).get(b"Annots").map_or(0, |a| self.doc.resolve(a).as_array().unwrap().len())
+    }
+
+    fn catalog_has(&self, key: &[u8]) -> bool {
+        self.doc.dict(&Object::Ref(self.doc.root().unwrap())).unwrap().contains(key)
+    }
+
+    /// Every dictionary that is an object of its own.
+    fn dicts(&self) -> Vec<Dict> {
+        self.doc.scan_objects().filter_map(|(_, o)| o.as_dict().cloned()).collect()
+    }
+
+    /// References of the structure tree to content of page `i`.
+    fn tagged_content(&self, i: usize) -> usize {
+        let on_page = |d: &Dict| d.reference(b"Pg") == Some(self.pages[i]);
+        let mut n = 0;
+        for element in self.dicts().iter().filter(|d| d.contains(b"S") && d.contains(b"P")) {
+            let Some(kids) = element.get(b"K").map(|k| self.doc.resolve(k)) else { continue };
+            let one = std::slice::from_ref(&*kids);
+            for kid in kids.as_array().map_or(one, Vec::as_slice) {
+                n += match kid {
+                    Object::Int(_) => usize::from(on_page(element)),
+                    Object::Dict(d) if d.name(b"Type") == Some(b"MCR") => usize::from(on_page(if d.contains(b"Pg") { d } else { element })),
+                    _ => 0,
+                };
+            }
+        }
+        n
+    }
+
+    /// Parent tree entries that no page or annotation asks for.
+    fn stray_parents(&self) -> usize {
+        let dicts = self.dicts();
+        let asked: Vec<i64> = dicts.iter().flat_map(|d| [d.int(b"StructParents"), d.int(b"StructParent")]).flatten().collect();
+        let root = dicts.iter().find_map(|d| d.get(b"ParentTree")).expect("a tagged file");
+        let tree = self.doc.dict(root).unwrap();
+        let nums = self.doc.resolve(tree.get(b"Nums").unwrap());
+        nums.as_array().unwrap().chunks(2).filter(|pair| !asked.contains(&pair[0].as_int().unwrap())).count()
+    }
+}
+
+/// Flattening replaces the contents of the pages with transparency and nothing else: links,
+/// bookmarks and the other page stay as the unflattened export has them, the replaced contents
+/// are gone, and the structure tree doesn't point to them.
+#[test]
+fn flattening_replaces_page_contents_and_keeps_the_rest_of_the_file() {
+    let mut s = Session::new();
+    s.execute("file.new", &json!({"pages": 2, "facingPages": false, "width": 240, "height": 240})).unwrap();
+    let [_, _, above] = glass(&mut s);
+    s.execute("hyperlink.create", &json!({"url": "https://example.com/", "ids": [above]})).unwrap();
+    s.execute("bookmark.add", &json!({"name": "Start", "page": 1})).unwrap();
+    let other = json!({"spread": {"kind": "doc", "index": 1}, "rect": [20, 20, 200, 60], "content": "text", "text": "Page two", "caret": false});
+    s.execute("frame.create", &other).unwrap();
+
+    let params = |flatten: Value| json!({"tagged": true, "created": 0, "flatten": flatten});
+    let live = Read::new(export(&mut s, params(json!(false))).unwrap().0);
+    let (pdf, warned) = export(&mut s, params(json!("low"))).unwrap();
+    let xref = pdf.windows(9).rposition(|w| w == b"startxref").unwrap();
+    let table = std::str::from_utf8(&pdf[xref + 9..]).unwrap().split_whitespace().next().unwrap().parse::<usize>().unwrap();
+    assert!(pdf[table..].starts_with(b"xref"), "a classic cross-reference table");
+    let flat = Read::new(pdf);
+
+    assert_eq!(flat.contents(1), live.contents(1), "the page without transparency");
+    assert_ne!(flat.contents(0), live.contents(0));
+    assert!(live.annotations(0) > 0 && flat.annotations(0) == live.annotations(0), "the link");
+    assert!(flat.catalog_has(b"Outlines") && live.catalog_has(b"Outlines"), "the bookmark");
+    let old = live.contents(0);
+    let kept = flat.doc.scan_objects().filter(|(_, o)| matches!(&**o, Object::Stream(s) if s.decoded().is_ok_and(|d| d == old))).count();
+    assert_eq!(kept, 0, "the replaced contents are not in the file");
+
+    assert!(live.tagged_content(0) > 0 && live.tagged_content(1) > 0 && live.stray_parents() == 0, "the live file is tagged");
+    assert_eq!((flat.tagged_content(0), flat.stray_parents()), (0, 0), "nothing points to the replaced contents");
+    assert_eq!(flat.tagged_content(1), live.tagged_content(1));
+    assert!(warned.contains("page(s) 1 are no longer tagged"), "{warned}");
+}
+
+/// Settings that make nothing visible transparent, on an object that paints nothing, are no reason
+/// to refuse PDF 1.3.
+#[test]
+fn an_empty_transparent_frame_does_not_stop_a_pdf_1_3_export() {
+    let mut s = page();
+    let empty = frame(&mut s, [20.0, 20.0, 80.0, 80.0]);
+    s.execute("object.fill", &json!({"swatch": "[None]", "ids": [empty]})).unwrap();
+    s.execute("object.stroke", &json!({"swatch": "[None]", "ids": [empty]})).unwrap();
+    s.execute("object.opacity", &json!({"ids": [empty], "opacity": 0.5})).unwrap();
+    filled(&mut s, [100.0, 100.0, 180.0, 180.0], "[Black]");
+    let (pdf, _) = export(&mut s, json!({"compatibility": "1.3"})).unwrap();
+    assert!(!designcraft_pdf::has_transparency(&pdf));
+}
+
+/// The page as printed: opaque pixels on white, 240 a side.
+fn printed(pdf: &[u8], page: usize) -> Vec<[u8; 3]> {
+    let image = designcraft_render::render_pdf_page(pdf, page, 240).unwrap();
+    let white = |v: u8, a: u8| v.saturating_add(255 - a);
+    image.data().iter().map(|p| [p.r, p.g, p.b].map(|v| white(v, p.a))).collect()
+}
+
+/// How many pixels of two printed pages differ clearly.
+fn apart(a: &[[u8; 3]], b: &[[u8; 3]]) -> usize {
+    a.iter().zip(b).filter(|(a, b)| a.iter().zip(b.iter()).any(|(x, y)| x.abs_diff(*y) > 40)).count()
+}
+
+/// Flattened to pictures, an RGB document prints as it does live: objects on a lower layer that
+/// come later in the spread show through, a story runs on from a frame that became a picture, and
+/// the object's link stays.
+#[test]
+fn rgb_pictures_keep_layers_threads_and_links() {
+    let mut s = Session::new();
+    s.execute("file.new", &json!({"pages": 2, "facingPages": false, "width": 240, "height": 240})).unwrap();
+    s.execute("edit.transparencyBlendSpace", &json!({"space": "rgb"})).unwrap();
+    let bottom = s.doc().unwrap().doc.layers[0].id.0;
+    s.execute("layer.new", &json!({"name": "Glass"})).unwrap();
+    let glass = filled(&mut s, [20.0, 20.0, 120.0, 120.0], "[Black]");
+    s.execute("object.opacity", &json!({"ids": [glass], "opacity": 0.5})).unwrap();
+    s.execute("hyperlink.create", &json!({"url": "https://example.com/", "ids": [glass]})).unwrap();
+    s.execute("layer.activate", &json!({"id": bottom})).unwrap();
+    let below = filled(&mut s, [40.0, 40.0, 160.0, 100.0], "C=100 M=0 Y=0 K=0");
+    let doc = &s.doc().unwrap().doc;
+    assert_eq!(doc.item(designcraft_doc::ItemId(below)).unwrap().layer.0, bottom, "drawn later, on the lower layer");
+
+    let words = "one two three four five six seven eight nine ten ".repeat(8);
+    let text = json!({"rect": [20, 140, 120, 220], "content": "text", "text": words, "caret": false});
+    let first = s.execute("frame.create", &text).unwrap()["id"].as_u64().unwrap();
+    let next = json!({"spread": {"kind": "doc", "index": 1}, "rect": [20, 20, 220, 220], "content": "text", "caret": false});
+    let second = s.execute("frame.create", &next).unwrap()["id"].as_u64().unwrap();
+    s.execute("text.thread", &json!({"from": first, "to": second})).unwrap();
+    let partner = filled(&mut s, [130.0, 150.0, 200.0, 210.0], "[Black]");
+    let group = s.execute("object.group", &json!({"ids": [first, partner]})).unwrap()["id"].clone();
+    s.execute("object.opacity", &json!({"ids": [group], "opacity": 0.5})).unwrap();
+
+    let live = export(&mut s, json!({})).unwrap().0;
+    let flat = export(&mut s, json!({"flatten": 300})).unwrap().0;
+    assert!(!designcraft_pdf::has_transparency(&flat));
+    let limit = 240 * 240 / 50;
+    for page in 0..2 {
+        let n = apart(&printed(&live, page), &printed(&flat, page));
+        assert!(n < limit, "page {page}: {n} pixels differ");
+    }
+    assert!(printed(&live, 1).iter().any(|p| p[0] < 100), "the story reaches the second page");
+    assert_eq!(Read::new(flat).annotations(0), Read::new(live).annotations(0), "the link");
 }

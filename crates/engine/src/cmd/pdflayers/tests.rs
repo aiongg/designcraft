@@ -544,13 +544,15 @@ fn an_anchored_placement_in_a_rasterised_frame_still_warns_of_its_layer_choice()
     );
     assert!(
         warned(&json!({"flatten": "high"}), &|s, frame| {
-            std::sync::Arc::make_mut(&mut s.doc_mut().unwrap().doc).item_mut(designcraft_doc::ItemId(frame)).unwrap().opacity = 0.5;
+            let d = std::sync::Arc::make_mut(&mut s.doc_mut().unwrap().doc);
+            d.settings.blend_space = designcraft_doc::BlendSpace::Rgb;
+            d.item_mut(designcraft_doc::ItemId(frame)).unwrap().opacity = 0.5;
         }),
         "replaced by an image by the transparency flattener"
     );
 }
 
-/// A placed PDF that the transparency flattener paints into an image stays in the copy, drawn
+/// In an export that blends in RGB, a placed PDF that the transparency flattener paints into an image stays in the copy, drawn
 /// with its choice under an image that shows its default layers. The export says so, where it
 /// applies the choice without a warning when nothing is flattened over the placement.
 #[test]
@@ -595,6 +597,7 @@ fn a_placement_under_a_flattened_region_still_warns_of_its_layer_choice() {
             color: None,
         });
         d.insert_item(SpreadRef::Doc(0), placed, None).unwrap();
+        d.settings.blend_space = designcraft_doc::BlendSpace::Rgb;
         let mut glass = Item::new(designcraft_doc::ItemId(d.alloc()), layer, Shape::Rectangle, shapes::rectangle(over));
         glass.opacity = 0.5;
         d.insert_item(SpreadRef::Doc(0), glass, None).unwrap();
@@ -606,6 +609,28 @@ fn a_placement_under_a_flattened_region_still_warns_of_its_layer_choice() {
     };
     assert!(warned(Rect::new(0.0, 0.0, 80.0, 80.0)), "the image covers the placement");
     assert!(!warned(Rect::new(300.0, 300.0, 340.0, 340.0)), "the image is elsewhere");
+}
+
+/// Flattened in inks, a placed PDF under a transparent object shows the layers it was placed with,
+/// and the export says that the page no longer switches with them.
+#[test]
+fn a_flattened_page_shows_a_placed_pdf_with_its_layer_choice() {
+    let mut s = Session::new();
+    s.execute("file.new", &json!({"width": 100, "height": 100, "pages": 1})).unwrap();
+    let id = place(&mut s, &two_layer_pdf(), 0.0);
+    s.execute("object.layerOptions", &json!({"ids": [id], "hidden": ["Red"]})).unwrap();
+    let glass = s.execute("frame.create", &json!({"rect": [0, 0, 100, 20], "content": "unassigned"})).unwrap()["id"].clone();
+    s.execute("object.fill", &json!({"ids": [glass], "swatch": "[Black]"})).unwrap();
+    s.execute("object.opacity", &json!({"ids": [glass], "opacity": 0.5})).unwrap();
+    let out = s.execute("file.exportPdf", &json!({"flatten": "low"})).unwrap();
+    let pdf = super::super::file::base64_decode(out["base64"].as_str().unwrap());
+    assert!(!designcraft_pdf::has_transparency(&pdf));
+    let page = designcraft_render::render_pdf_page(&pdf, 0, 100).unwrap();
+    // Premultiplied pixels: the hidden layer's half is bare or white.
+    let at = |x: usize| page.data()[60 * usize::from(page.width()) + x];
+    assert!(at(25).b > at(25).r.saturating_add(60), "the shown layer: {:?}", at(25));
+    assert!(at(75).r.abs_diff(at(75).b) < 10, "the hidden layer: {:?}", at(75));
+    assert!(out["warnings"].to_string().contains("no longer switch"), "{}", out["warnings"]);
 }
 
 /// Relinking a placed PDF to an image leaves the item's layer fields behind. They are no longer a

@@ -61,6 +61,20 @@ impl FontUse {
     pub(crate) fn name(&self, id: u32) -> Option<String> {
         self.named.get(&id).map(|face| format!("{} {}", face.family, face.style))
     }
+
+    /// The warning that `pages`, which the transparency flattener wrote again, have subsets in place of
+    /// the fonts embedded whole.
+    pub(crate) fn lost_on(&self, pages: &[&str]) -> Option<String> {
+        if pages.is_empty() || self.whole.is_empty() {
+            return None;
+        }
+        let fonts: Vec<_> = self.whole.iter().map(|f| String::from_utf8_lossy(&f.name)).collect();
+        Some(format!(
+            "transparency flattened: page(s) {} hold a subset with the glyphs they show, not the whole font ({})",
+            pages.join(", "),
+            fonts.join(", ")
+        ))
+    }
 }
 
 impl UsedFace {
@@ -141,7 +155,8 @@ fn tried_whole(font: Font, total: u32, chars: &HashMap<u32, char>) -> Option<Who
 impl Exporter<'_> {
     /// Add the glyphs that aren't drawn to each font that goes in whole: those the options ask for,
     /// and those whose licence forbids subsetting. A font that can't is left a subset, with a warning, and
-    /// so is every one in a file that is flattened afterwards.
+    /// so is every one in a file of a standard that flattens. In other files only the pages with transparency are
+    /// written again ([`FontUse::lost_on`]).
     /// `s` is a page's surface, all its text drawn; it is done on the last page (`pages_left` 0), once
     /// every glyph the export uses is known.
     pub(crate) fn complete_fonts(&mut self, s: &mut Surface, pages_left: usize) {

@@ -27,6 +27,7 @@ pub const PDF_KEYS: &[&str] = &[
     "compression",
     "output",
     "flatten",
+    "ignoreSpreadOverrides",
     "tagged",
     "media",
     "fullScreen",
@@ -43,7 +44,6 @@ pub const PDF_KEYS: &[&str] = &[
     "includeNonPrinting",
     "includeHiddenSpreads",
     "fontSubsetPercent",
-    "ignoreSpreadOverrides",
 ];
 
 /// The `file.print` keys a document or preset keeps: the PDF keys that print (no interactive
@@ -58,6 +58,7 @@ pub const PRINT_KEYS: &[&str] = &[
     "compression",
     "output",
     "flatten",
+    "ignoreSpreadOverrides",
     "tagged",
     "copies",
     "collate",
@@ -109,6 +110,16 @@ pub fn keys(kind: OutputKind) -> &'static [&'static str] {
     match kind {
         OutputKind::PdfExport => PDF_KEYS,
         OutputKind::Print => PRINT_KEYS,
+    }
+}
+
+/// `ignoreSpreadOverrides` of command `id`: whether the spreads' own flattening
+/// ([`Spread::flatten`](designcraft_doc::Spread::flatten)) gives way to `flatten`. Off when left out.
+pub(crate) fn ignore_spread_overrides(id: &str, p: &Value) -> Result<bool> {
+    match p.get("ignoreSpreadOverrides") {
+        None | Some(Value::Null) => Ok(false),
+        Some(Value::Bool(on)) => Ok(*on),
+        Some(_) => Err(bad(id, "`ignoreSpreadOverrides`: true or false")),
     }
 }
 
@@ -457,5 +468,38 @@ fn from_origin(e: EngineError, origin: &str) -> EngineError {
     match e {
         EngineError::BadParams { cmd, msg } => EngineError::BadParams { cmd, msg: msg + &note },
         e => EngineError::Other(format!("{e}{note}")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    /// `ignoreSpreadOverrides` stored with a document comes back with `useDocumentSettings`, for export and print alike;
+    /// a value given with it wins, and anything but a boolean is refused when stored and when run.
+    #[test]
+    fn stored_ignore_spread_overrides_reaches_the_command() {
+        let mut s = Session::new();
+        s.execute("file.new", &json!({"pages": 1})).unwrap();
+        let runs = [
+            (OutputKind::PdfExport, "file.exportPdf", json!({"useDocumentSettings": true})),
+            (OutputKind::Print, "file.print", json!({"useDocumentSettings": true, "dryRun": true})),
+        ];
+        for (kind, id, p) in runs {
+            let ignored = |s: &Session, p: &Value| ignore_spread_overrides(id, &effective_params(s, id, kind, p).unwrap()).unwrap();
+            assert!(!ignored(&s, &p), "{id}: off unless stored");
+            let store = |on: Value| json!({"kind": kind.id(), "settings": {"ignoreSpreadOverrides": on}});
+            assert!(s.execute("document.outputSettings", &store(json!("yes"))).is_err(), "{id}");
+            s.execute("document.outputSettings", &store(json!(true))).unwrap();
+            assert!(ignored(&s, &p), "{id}");
+            let mut p = p;
+            p["ignoreSpreadOverrides"] = json!(false);
+            assert!(!ignored(&s, &p), "{id}: a given value wins");
+            p["ignoreSpreadOverrides"] = json!(1);
+            let refused = s.execute(id, &p).unwrap_err().to_string();
+            assert!(refused.contains("ignoreSpreadOverrides"), "{id}: {refused}");
+        }
     }
 }

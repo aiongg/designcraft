@@ -33,10 +33,10 @@ use egui::{Color32, Pos2, Rect, Stroke, StrokeKind, Ui, UiBuilder, Vec2, pos2, v
 use serde_json::json;
 
 use super::{
-    Act, BADGE, DIVIDER_H, FOOTER_H, LAYOUT_HEADER_H, MenuEntry, NEW_PARENT_H, PageDrag, PageDrop, ParentRow, Plan, SELECTED_TINT, ThumbOf,
-    apply_drop, clear_page_selection, empty_entries, explicit_selection, is_noop_move, layout_entries, layout_index, layout_size,
-    open_create_alternate, open_layout_options, page_entries, parent_entries, select_page_range, select_parent, select_single_page,
-    select_spread_pages, spread_label, spread_range, thumb, tile_width, toggle_page_selection, truncate,
+    Act, BADGE, DIVIDER_H, FLATTEN_BADGE_H, FLATTEN_BADGE_TEXT, FOOTER_H, LAYOUT_HEADER_H, MenuEntry, NEW_PARENT_H, PageDrag, PageDrop, ParentRow,
+    Plan, SELECTED_TINT, ThumbOf, apply_drop, clear_page_selection, empty_entries, explicit_selection, flattening_badge, is_noop_move,
+    layout_entries, layout_index, layout_size, open_create_alternate, open_layout_options, page_entries, parent_entries, select_page_range,
+    select_parent, select_single_page, select_spread_pages, spread_label, spread_range, thumb, tile_width, toggle_page_selection, truncate,
 };
 use crate::DesignApp;
 use crate::theme::Tokens;
@@ -499,6 +499,11 @@ fn menu_rows(ui: &mut Ui, entries: &[MenuEntry], picked: &mut Option<Act>) {
                     item = item.tooltip(hint.clone());
                 }
                 if item.show(ui).ran {
+                    *picked = Some(act.clone());
+                }
+            }
+            MenuEntry::Radio { label, on, act } => {
+                if MenuItem::new(crate::menus::row_label(label)).id_salt(at).radio_mark(*on).show(ui).ran {
                     *picked = Some(act.clone());
                 }
             }
@@ -981,7 +986,9 @@ fn spreads(
         let first = doc.first_page_of_spread(si);
         let row_h = sp.pages.iter().map(|pg| pg.height as f32 * scale).fold(0.0, f32::max).max(p.th * 0.25);
         let spine = sp.spine_x() as f32;
-        let (_, row) = ui.allocate_space(vec2(ui.available_width(), 8.0 + row_h + 22.0));
+        let flattening = flattening_badge(&app.ui.language, sp.flatten);
+        let badge_h = if flattening.is_some() { FLATTEN_BADGE_H } else { 0.0 };
+        let (_, row) = ui.allocate_space(vec2(ui.available_width(), 8.0 + row_h + 22.0 + badge_h));
         let top = row.min.y + 8.0;
         if p.cur_spread == Some(si) && !p.editing_parents {
             let key = (p.uid, p.cur);
@@ -1006,12 +1013,12 @@ fn spreads(
                 .parent
                 .and_then(|pid| doc.parents.iter().find(|x| x.id == pid))
                 .map(|pp| (pp.parent.as_ref().map(|i| i.prefix.clone()).unwrap_or_default(), pg.side == designcraft_doc::PageSide::Left));
-            page(app, ui, doc, p, Thumbnail { abs, si, at, prefix }, drop);
+            page(app, ui, doc, p, Thumbnail { abs, si, at, prefix, flattening: flattening.clone() }, drop);
             if abs == 0 || doc.sections.iter().any(|s| s.start == abs) {
                 section_marker(app, ui, p, abs, pos2(at.center().x, row.min.y + 4.0));
             }
         }
-        spread_badge(app, ui, doc, p, (si, first), pos2(row.min.x + center, top + row_h + 11.0));
+        spread_badge(app, ui, doc, p, (si, first), (pos2(row.min.x + center, top + row_h + 11.0), row.width()), flattening);
         if !slots.is_empty() {
             slots.sort_by(|a, b| a.1.min.x.total_cmp(&b.1.min.x));
             let rtl_spread = match (slots.first(), slots.last()) {
@@ -1051,19 +1058,28 @@ fn spreads(
 }
 
 /// A page's thumbnail as the panel places it: the page and its spread, where it lies, and its parent's prefix with
-/// whether the badge is at the left.
+/// whether the badge is at the left, and what the panel says about its spread's flattening.
 struct Thumbnail {
     abs: usize,
     si: usize,
     at: Rect,
     prefix: Option<(String, bool)>,
+    flattening: Option<String>,
+}
+
+/// `cell` with `text` as its accessible description, when there is any.
+fn described(cell: PageCell<'_>, text: Option<String>) -> PageCell<'_> {
+    match text {
+        Some(text) => cell.description(text),
+        None => cell,
+    }
 }
 
 /// One page's thumbnail: a single click selects it (with Shift/Cmd range and toggle selection),
 /// a double click (or Enter/Space) navigates to it, a drag moves or copies the dragged pages,
 /// a parent dropped on it applies, and its menu acts on the selection.
 fn page(app: &mut DesignApp, ui: &mut Ui, doc: &designcraft_doc::Document, p: &Plan, shown: Thumbnail, drop: &mut Option<PageDrop>) {
-    let Thumbnail { abs, si, at, prefix } = shown;
+    let Thumbnail { abs, si, at, prefix, flattening } = shown;
     let ctx = ui.ctx().clone();
     let selected = p.selected_pages.contains(&abs);
     let name = app.session.page_label(abs);
@@ -1071,7 +1087,7 @@ fn page(app: &mut DesignApp, ui: &mut Ui, doc: &designcraft_doc::Document, p: &P
     let badge = if drag_pages.len() > 1 { crate::i18n::count_label(&app.ui.language, "pages", drag_pages.len()) } else { name.clone() };
     let id = doc.page(abs).map(|page| page.id);
     let tex = (p.thumbnails && ui.is_rect_visible(at)).then_some(id).flatten().and_then(|id| thumb(app, &ctx, ThumbOf::Page(id), p.th));
-    let out = PageCell::button(format!("Page {name}"))
+    let cell = PageCell::button(format!("Page {name}"))
         .id_salt(("pages_page", abs))
         .chosen(selected)
         .drags(PageDrag::Pages(drag_pages), badge)
@@ -1101,8 +1117,8 @@ fn page(app: &mut DesignApp, ui: &mut Ui, doc: &designcraft_doc::Document, p: &P
             if look.over {
                 painter.rect_stroke(rect, 0.0, Stroke::new(2.0, BADGE), StrokeKind::Inside);
             }
-        })
-        .show_at(ui, at);
+        });
+    let out = described(cell, flattening).show_at(ui, at);
     if let Some(click) = out.click {
         select_parent(app, None);
         if click.mods.shift {
@@ -1151,23 +1167,44 @@ fn section_marker(app: &mut DesignApp, ui: &mut Ui, p: &Plan, abs: usize, center
 }
 
 /// A spread's label under its thumbnails, with the badge on the spread of the current page; a click selects its pages
-/// and goes to the spread (Shift/Cmd adjusts selection without navigating).
-fn spread_badge(app: &mut DesignApp, ui: &mut Ui, doc: &designcraft_doc::Document, p: &Plan, (si, first): (usize, usize), center: Pos2) {
+/// and goes to the spread (Shift/Cmd adjusts selection without navigating). `flattening`, what there is to say about its
+/// flattening, is a second line under the label, which is centred on `center`; it is cut off at the row's `width`.
+fn spread_badge(
+    app: &mut DesignApp,
+    ui: &mut Ui,
+    doc: &designcraft_doc::Document,
+    p: &Plan,
+    (si, first): (usize, usize),
+    (center, width): (Pos2, f32),
+    flattening: Option<String>,
+) {
     let label = spread_label(app, doc, first, doc.spreads[si].pages.len());
     // White on the badge; the theme's text colour elsewhere, so it reads on a light panel.
     let badge = p.cur_spread == Some(si) && !p.editing_parents;
-    let ink = if badge { Color32::WHITE } else { Tokens::get(ui.ctx()).text_strong };
+    let strong = Tokens::get(ui.ctx()).text_strong;
+    let ink = if badge { Color32::WHITE } else { strong };
     let galley = ui.painter().layout_no_wrap(label.clone(), crate::theme::semibold(11.0), ink);
-    let at = Rect::from_center_size(center, vec2(galley.size().x + 7.0, 12.5));
-    let out = PageCell::button(label)
-        .id_salt(("pages_spread_label", si))
-        .painted(move |painter, rect, _| {
-            if badge {
-                painter.rect_filled(rect, 0.0, BADGE);
-            }
-            painter.galley(rect.center() - galley.size() / 2.0, galley, ink);
-        })
-        .show_at(ui, at);
+    let name_at = Rect::from_center_size(center, vec2(galley.size().x + 7.0, 12.5));
+    let font = egui::FontId::proportional(FLATTEN_BADGE_TEXT);
+    let second = flattening.as_deref().map(|text| crate::rtl::truncated(ui.ctx(), text, font, strong, width));
+    let at = match &second {
+        Some(line) => {
+            name_at.union(Rect::from_center_size(pos2(center.x, name_at.max.y + FLATTEN_BADGE_H / 2.0), vec2(line.size().x, FLATTEN_BADGE_H)))
+        }
+        None => name_at,
+    };
+    let cell = PageCell::button(label).id_salt(("pages_spread_label", si)).painted(move |painter, rect, _| {
+        let name_at = Rect::from_center_size(pos2(rect.center().x, rect.min.y + name_at.height() / 2.0), name_at.size());
+        if badge {
+            painter.rect_filled(name_at, 0.0, BADGE);
+        }
+        painter.galley(name_at.center() - galley.size() / 2.0, galley, ink);
+        if let Some(line) = second {
+            let center = pos2(rect.center().x, (name_at.max.y + rect.max.y) / 2.0);
+            painter.galley(center - line.size() / 2.0, line, strong);
+        }
+    });
+    let out = described(cell, flattening).show_at(ui, at);
     if let Some(click) = out.click {
         let len = doc.spreads.get(si).map_or(1, |sp| sp.pages.len());
         select_parent(app, None);
