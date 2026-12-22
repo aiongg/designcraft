@@ -7,6 +7,7 @@ use designcraft_doc::{Capitalization, CharProps, Kerning, Leading, Position, Sto
 use designcraft_fonts::{FaceRef, Feature, FontFace, ScopedFonts, ShapedGlyph, feature};
 
 use crate::RunStyle;
+use crate::page_markers::PageNames;
 
 /// One glyph with every character attribute applied, in points.
 #[derive(Clone, Debug)]
@@ -88,6 +89,9 @@ pub struct Glyph {
     /// The zero-width stand-in of one character of hidden conditional text or a tracked
     /// deletion (see [`HIDDEN`]); a typed U+2060 is not one.
     pub hidden_text: bool,
+    /// On the first glyph of a page number marker set as wide as the widest name it could show:
+    /// each of those names with its glyphs ([`crate::page_markers::with_names`]).
+    pub page_forms: Option<Arc<Vec<crate::page_markers::NameForm>>>,
 }
 
 impl Glyph {
@@ -179,10 +183,13 @@ fn shaping_key(p: &CharProps) -> CharProps {
 /// Context for substitutions (page number markers).
 #[derive(Clone, Debug, Default)]
 pub struct SubstCtx {
-    pub page_name: Option<String>,
-    /// The page names that replace `page_name` from a story byte on, in byte order: the lines of
+    pub page_names: PageNames,
+    /// The page names that replace `page_names` from a story byte on, in byte order: the lines of
     /// a paragraph that runs on into a frame on another page show that page's number.
-    pub page_names_from: Vec<(usize, Option<String>)>,
+    pub page_names_from: Vec<(usize, PageNames)>,
+    /// When set, each page number marker is as wide as the widest of these names: those of the
+    /// frames the paragraph may run through ([`crate::page_markers::PageRelays`]).
+    pub reserved_names: Vec<PageNames>,
     /// The section marker text of the page being composed (`None` on parent pages: "Section").
     pub section_marker: Option<String>,
     /// Text variable values by index (on the page being composed).
@@ -217,12 +224,9 @@ impl SubstCtx {
         Upright { vertical: self.vertical, rotate_roman: self.rotate_roman }
     }
 
-    /// The page name a page number marker at story byte `byte` shows.
-    pub fn page_name_at(&self, byte: usize) -> Option<&str> {
-        match self.page_names_from.iter().rev().find(|(from, _)| *from <= byte) {
-            Some((_, name)) => name.as_deref(),
-            None => self.page_name.as_deref(),
-        }
+    /// The page names the page number markers at story byte `byte` show.
+    pub fn page_names_at(&self, byte: usize) -> &PageNames {
+        self.page_names_from.iter().rev().find(|(from, _)| *from <= byte).map_or(&self.page_names, |(_, names)| names)
     }
 }
 
@@ -602,14 +606,9 @@ fn shape_pieces(input: &ShapeInput<'_, '_>, table: &mut StyleTable<'_>, pieces: 
         if first.composite_note {
             if let Some(composite) = styles.composite_font(&first.props.font_family) {
                 let at = first.range.start;
-                let strong = |c| match unicode_bidi::bidi_class(c) {
-                    unicode_bidi::BidiClass::AL => Some(true),
-                    unicode_bidi::BidiClass::L | unicode_bidi::BidiClass::R => Some(false),
-                    _ => None,
-                };
                 // The reference's Digits apply as in shape_run_raw (#1510), from the last strong character up to and including the reference.
                 let context =
-                    story.text.get(..first.range.end).unwrap_or("").chars().rev().take_while(|c| !matches!(c, '\n' | '\r')).find_map(strong);
+                    story.text.get(..first.range.end).unwrap_or("").chars().rev().take_while(|c| !matches!(c, '\n' | '\r')).find_map(digit_context);
                 let mode = digit_mode(&first.props, context);
                 let label: String = sub.notes.get(&at).map_or("#", String::as_str).chars().map(|ch| mode.map(ch, &first.props.language)).collect();
                 let begin = glyphs.len();
@@ -931,12 +930,7 @@ fn shape_run_raw(
             primary.clone()
         }
     };
-    let strong = |c| match unicode_bidi::bidi_class(c) {
-        unicode_bidi::BidiClass::AL => Some(true),
-        unicode_bidi::BidiClass::L | unicode_bidi::BidiClass::R => Some(false),
-        _ => None,
-    };
-    let mut arabic_context = text.get(..range.start).unwrap_or("").chars().rev().take_while(|c| !matches!(c, '\n' | '\r')).find_map(strong);
+    let mut arabic_context = text.get(..range.start).unwrap_or("").chars().rev().take_while(|c| !matches!(c, '\n' | '\r')).find_map(digit_context);
     // Split into segments: font coverage changes and special characters (markers, tabs, breaks).
     let mut seg_start = range.start;
     let mut seg_face = primary.clone();
@@ -947,7 +941,7 @@ fn shape_run_raw(
     };
     for (i, c) in text[range.clone()].char_indices() {
         let i = range.start + i;
-        if let Some(context) = strong(c) {
+        if let Some(context) = digit_context(c) {
             arabic_context = Some(context);
         }
         // Digits drawn in another script (World-Ready Digits): each is set as its substitute.
@@ -1000,21 +994,24 @@ fn shape_run_raw(
             }
             match c {
                 story::PAGE_NUMBER | story::NEXT_PAGE_NUMBER | story::PREV_PAGE_NUMBER | story::SECTION_MARKER => {
-                    let s = if c == story::SECTION_MARKER {
-                        sub.section_marker.clone().unwrap_or_else(|| "Section".into())
-                    } else {
-                        sub.page_name_at(i).unwrap_or("#").to_owned()
-                    };
                     // Page numbers follow the text's Digits setting like typed figures do.
                     let mode = digit_mode(p, arabic_context);
-                    let s: String = s.chars().map(|ch| mode.map(ch, &p.language)).collect();
-                    if s.is_empty() {
-                        // A section without marker text: the character takes no space.
-                        let mut g = control_glyph(&primary, p, auto_leading, styles.at(i), i, c);
-                        g.adv = 0.0;
-                        out.push(g);
+                    let set = |name: &str, out: &mut Vec<Glyph>| {
+                        let s: String = name.chars().map(|ch| mode.map(ch, &p.language)).collect();
+                        if s.is_empty() {
+                            // A section without marker text, or no next or previous frame: the
+                            // character takes no space.
+                            let mut g = control_glyph(&primary, p, auto_leading, styles.at(i), i, c);
+                            g.adv = 0.0;
+                            out.push(g);
+                        } else {
+                            shape_segment(db, text, i..i + c.len_utf8(), Some(&s), p, &primary, auto_leading, styles, out, sub.upright());
+                        }
+                    };
+                    if c == story::SECTION_MARKER {
+                        set(sub.section_marker.as_deref().unwrap_or("Section"), out);
                     } else {
-                        shape_segment(db, text, i..i + c.len_utf8(), Some(&s), p, &primary, auto_leading, styles, out, sub.upright());
+                        shape_page_number(sub, i, c, &set, out);
                     }
                 }
                 designcraft_doc::OBJECT_MARK => {
@@ -1089,6 +1086,24 @@ fn shape_run_raw(
         }
     }
     flush(seg_start, range.end, &seg_face, out);
+}
+
+/// The page number marker `c` at story byte `byte`, each text set by `set`: the one name it shows,
+/// or the widest of the names it could show, with the others for once its line is set.
+fn shape_page_number(sub: &SubstCtx, byte: usize, c: char, set: &dyn Fn(&str, &mut Vec<Glyph>), out: &mut Vec<Glyph>) {
+    if sub.reserved_names.is_empty() {
+        set(sub.page_names_at(byte).shown(c), out);
+        return;
+    }
+    let mut names: Vec<&str> = sub.reserved_names.iter().map(|names| names.shown(c)).collect();
+    names.sort_unstable();
+    names.dedup();
+    let forms = names.into_iter().map(|name| {
+        let mut glyphs = Vec::new();
+        set(name, &mut glyphs);
+        (name.to_owned(), glyphs)
+    });
+    out.extend(crate::page_markers::widest(forms.collect(), sub.vertical));
 }
 
 type WordMap = HashMap<Box<str>, Arc<[ShapedGlyph]>>;
@@ -1453,6 +1468,7 @@ fn control_glyph(face: &Arc<FontFace>, p: &CharProps, auto_leading: TypeEnv, sty
         upright: false,
         list_label: false,
         hidden_text: false,
+        page_forms: None,
     }
 }
 
@@ -1734,6 +1750,7 @@ fn shape_segment(
             upright: up,
             list_label: false,
             hidden_text: false,
+            page_forms: None,
         });
     }
 }
@@ -1921,14 +1938,38 @@ pub(crate) fn hyphen_after(g: &Glyph) -> Glyph {
     h.rendered_char = '-';
     h.moji = Default::default();
     h.generated_text = None;
+    h.page_forms = None;
     // The generated hyphen has no tracking after it, whatever the glyph before it had.
     h.track_hang = 0.0;
     h
 }
 
+/// Which text a character makes digits with Default Digits follow: Arabic (`Some(true)`), other
+/// strong text (`Some(false)`), or neither. A note reference or a page number marker is neither:
+/// it is a private-use character standing for a number, and as bidi class L it made the number
+/// after Arabic text take Western digits (#3090, #3091).
+pub(crate) fn digit_context(c: char) -> Option<bool> {
+    if matches!(
+        c,
+        designcraft_doc::FOOTNOTE_REF
+            | designcraft_doc::ENDNOTE_REF
+            | story::PAGE_NUMBER
+            | story::NEXT_PAGE_NUMBER
+            | story::PREV_PAGE_NUMBER
+            | story::SECTION_MARKER
+    ) {
+        return None;
+    }
+    match unicode_bidi::bidi_class(c) {
+        unicode_bidi::BidiClass::AL => Some(true),
+        unicode_bidi::BidiClass::L | unicode_bidi::BidiClass::R => Some(false),
+        _ => None,
+    }
+}
+
 /// How figures 0–9 are drawn for text with these properties: the Digits setting, or, when it is
 /// Default, by the preceding strong script (`Some(true)` Arabic-script, `Some(false)` other).
-fn digit_mode(p: &designcraft_doc::CharProps, arabic_context: Option<bool>) -> designcraft_doc::Digits {
+pub(crate) fn digit_mode(p: &designcraft_doc::CharProps, arabic_context: Option<bool>) -> designcraft_doc::Digits {
     use designcraft_doc::Digits;
     if p.digits != Digits::Default {
         return p.digits;

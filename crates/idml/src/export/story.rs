@@ -342,7 +342,7 @@ impl<'a> Ex<'a> {
             let mut out: Vec<Node> = Vec::new();
             for (ci, ch) in text.char_indices() {
                 let ace = match ch {
-                    st::PAGE_NUMBER | st::NEXT_PAGE_NUMBER | st::PREV_PAGE_NUMBER => Some("18"),
+                    st::PAGE_NUMBER => Some("18"),
                     st::SECTION_MARKER => Some("19"),
                     st::INDENT_HERE => Some("7"),
                     st::RIGHT_INDENT_TAB => Some("8"),
@@ -367,6 +367,21 @@ impl<'a> Ex<'a> {
                         Self::caption_attrs(&mut el, s, t);
                         out.push(Node::El(el));
                     }
+                } else if let Some(kind) = names::neighbour_page_out(ch) {
+                    // The same code as the current page number; the range says which page it is.
+                    flush_text(&mut cur, &mut pending);
+                    flush_content(&mut pending, &mut out);
+                    if !out.is_empty() {
+                        let mut c = self.csr_el(&f);
+                        c.children.append(&mut out);
+                        csrs.push(c);
+                    }
+                    let mut content = El::new("Content");
+                    content.children.push(Node::Pi("ACE".into(), "18".into()));
+                    let mut c = self.csr_el(&f);
+                    c.set("PageNumberType", kind);
+                    c.push(content);
+                    csrs.push(c);
                 } else if ch == designcraft_doc::ANCHOR_MARK {
                     flush_text(&mut cur, &mut pending);
                     flush_content(&mut pending, &mut out);

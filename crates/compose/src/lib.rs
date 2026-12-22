@@ -23,6 +23,7 @@ mod notes;
 pub mod optical;
 mod outline;
 mod overlay;
+pub mod page_markers;
 mod parabox;
 mod placed;
 mod reuse;
@@ -54,6 +55,7 @@ pub use crate::cache::{Cache, ShownOn};
 use crate::notes::{NoteColumn, Notes};
 pub use crate::notes::{find_note, hit_note, hit_note_with, note_caret};
 pub use crate::outline::FrameOutline;
+use crate::page_markers::{Marks, NameReader, PageNames, PageRelays, SetLine, Spot};
 use crate::parabox::ParaBox;
 pub use crate::placed::Placement;
 use crate::shape::{Glyph, StyleTable, SubstCtx};
@@ -1438,10 +1440,17 @@ pub struct FrameSpec {
     /// The frame's outline when it isn't its rectangle (area space): each line's slot is the part
     /// of its band the outline covers, minus the inset.
     pub outline: Option<Arc<FrameOutline>>,
+    /// What Current Page Number shows in the frame ([`page_markers`]); `None` for a frame on no
+    /// spread.
     pub page_name: Option<String>,
+    /// What Next Page Number shows: the page name of the next frame of the thread the frame
+    /// follows, empty without one. Read only for a story that shows it or Previous.
+    pub next_page_name: Option<String>,
+    /// What Previous Page Number shows, as `next_page_name`.
+    pub prev_page_name: Option<String>,
     /// Marker text of the section the frame's page is in (None on parent pages).
     pub section_marker: Option<String>,
-    /// Absolute document page the frame is on (None on parent pages and the pasteboard).
+    /// Absolute document page the frame is on, on the pasteboard the nearest (None on parent pages).
     pub page: Option<usize>,
     /// The frame is on a parent spread.
     pub parent: bool,
@@ -1459,6 +1468,11 @@ pub struct FrameSpec {
 }
 
 impl FrameSpec {
+    /// What the page number markers show in the frame.
+    pub fn page_names(&self) -> PageNames {
+        PageNames { current: self.page_name.clone(), next: self.next_page_name.clone(), previous: self.prev_page_name.clone() }
+    }
+
     /// The baseline grid when the text area can be counted in its steps: a step so small, or a
     /// first line so far off, that the count is more than an f64 holds is no grid (as for the lines).
     fn countable_grid(&self) -> Option<(f64, f64)> {
@@ -1490,8 +1504,8 @@ pub fn section_marker(doc: &Document, abs: usize) -> String {
 /// Composition inputs that are not in the story itself.
 #[derive(Clone, Debug, Default)]
 pub struct ComposeOptions {
-    /// Page name for page-number markers when the story is composed for a specific page (parent items).
-    pub page_name: Option<String>,
+    /// What page number markers show when the story is composed for a specific page (parent items).
+    pub page_names: Option<PageNames>,
     /// Section marker text when the story is composed for a specific page (parent items).
     pub section_marker: Option<String>,
     /// Absolute page for text variables when composed for a specific page (parent items).
@@ -1657,6 +1671,8 @@ pub fn frame_specs(doc: &Document, sid: StoryId) -> Vec<FrameSpec> {
 pub(crate) fn frame_specs_placed(doc: &Document, sid: StoryId, placed: &[(ItemId, Placement)]) -> Vec<FrameSpec> {
     let Some(st) = doc.story(sid) else { return vec![] };
     let mut out = Vec::with_capacity(st.frames.len());
+    let mut names = NameReader::new(doc, placed);
+    let neighbours = Marks::of(st).neighbours;
     for &fid in &st.frames {
         let loc = doc.find(fid);
         let Some(item) = loc.as_ref().and_then(|l| doc.item_at(l)).or_else(|| doc.anchored_item(fid)) else { continue };
@@ -1670,7 +1686,8 @@ pub(crate) fn frame_specs_placed(doc: &Document, sid: StoryId, placed: &[(ItemId
         };
         let xf = parent * item.xf;
         // Where the frame is on the spread (a group's transform included), to find its page.
-        let center_x = parent.transform_rect_bbox(item.bounds()).center().x;
+        let bounds = item.bounds_under(parent).unwrap_or(Rect::ZERO);
+        let center_x = bounds.center().x;
         let inv = xf.inverse();
         let mut exclusions = Vec::new();
         let spread_ref = loc.as_ref().map(|l| l.spread).or(placement.map(|p| p.spread));
@@ -1682,20 +1699,18 @@ pub(crate) fn frame_specs_placed(doc: &Document, sid: StoryId, placed: &[(ItemId
         {
             frame_wrap_exclusions(doc, sp, item, inv, &mut exclusions);
         }
-        let (page_name, page, side) = match (spread_ref, spread) {
+        let (page, side) = match (spread_ref, spread) {
             (Some(designcraft_doc::SpreadRef::Doc(si)), Some(sp)) => {
                 let pi = sp.page_at_x(center_x).unwrap_or(0);
-                let abs = doc.first_page_of_spread(si) + pi;
-                (Some(doc.page_name(abs)), Some(abs), sp.pages.get(pi).map(|p| p.side))
+                (Some(doc.first_page_of_spread(si) + pi), sp.pages.get(pi).map(|p| p.side))
             }
+            // The side of the parent page under the frame, so a folio there aligns to the spine of its own page.
             (Some(designcraft_doc::SpreadRef::Parent(_)), Some(sp)) => {
-                let prefix = sp.parent.as_ref().map(|p| p.prefix.clone()).unwrap_or_else(|| "A".into());
-                // The side of the parent page under the frame, so a folio there aligns to the spine of its own page.
-                let under = sp.page_at_x(center_x).and_then(|pi| sp.pages.get(pi));
-                (Some(prefix), None, under.map(|p| p.side))
+                (None, sp.page_at_x(center_x).and_then(|pi| sp.pages.get(pi)).map(|p| p.side))
             }
-            _ => (None, None, None),
+            _ => (None, None),
         };
+        let shown = names.names((sid, fid), spread_ref.map(|spread| Spot { spread, bounds }), neighbours);
         let left_page = side == Some(designcraft_doc::PageSide::Left);
         let right_page = side == Some(designcraft_doc::PageSide::Right);
         let section_marker = page.map(|abs| section_marker(doc, abs));
@@ -1754,7 +1769,9 @@ pub(crate) fn frame_specs_placed(doc: &Document, sid: StoryId, placed: &[(ItemId
             vertical,
             exclusions: if tf.options.path.is_some() { vec![] } else { exclusions },
             outline: outline.map(Arc::new),
-            page_name,
+            page_name: shown.current,
+            next_page_name: shown.next,
+            prev_page_name: shown.previous,
             section_marker,
             page,
             parent: matches!(spread_ref, Some(designcraft_doc::SpreadRef::Parent(_))),
@@ -1803,7 +1820,8 @@ fn compose_story_at(
         wrap::neighbours(doc, sid).into_iter().map(|o| wrap::compose_among(doc, o, &ComposeOptions::default(), &[])).collect();
     let others: Vec<&ComposedStory> = others.iter().collect();
     if opts.placed.is_empty() && depth < placed::MAX_DEPTH {
-        let placed = placed::placements(doc, sid, &mut |host| {
+        let follows = doc.story(sid).is_some_and(|st| Marks::of(st).neighbours);
+        let placed = placed::placements_for(doc, sid, follows, &mut |host| {
             if let Some(c) = hosts.get(&(host, depth + 1)) {
                 return c.clone();
             }
@@ -1921,7 +1939,7 @@ fn paragraph_substitution(input: SubstitutionInput<'_, '_, '_>) -> SubstCtx {
         Default::default()
     };
     let mut sub = SubstCtx {
-        page_name: opts.page_name.clone().or_else(|| cur_frame.and_then(|f| f.page_name.clone())),
+        page_names: opts.page_names.clone().or_else(|| cur_frame.map(FrameSpec::page_names)).unwrap_or_default(),
         section_marker: opts.section_marker.clone().or_else(|| cur_frame.and_then(|f| f.section_marker.clone())),
         vars: var_values,
         hidden_conditions: doc.conditions.iter().filter(|c| !c.visible).map(|c| c.name.clone()).collect(),
@@ -1958,60 +1976,6 @@ fn paragraph_substitution(input: SubstitutionInput<'_, '_, '_>) -> SubstCtx {
         notes.number_refs(doc, prange.clone(), cur_frame.and_then(|f| f.page), &mut sub);
     }
     sub
-}
-
-/// Page number markers in paragraphs that run on into a frame on another page (#2886). Shaping
-/// takes the page of the frame a paragraph starts in; a line placed in a frame on another page
-/// records that page from its first byte on and lays the paragraph again.
-struct PageRelays {
-    /// For each paragraph, the page names its markers show from a story byte on, in byte order.
-    from: Vec<Vec<(usize, Option<String>)>>,
-    /// Re-lays so far, and the most allowed (a guard against a layout that swings between two
-    /// pages as the numbers change width).
-    count: usize,
-    cap: usize,
-}
-
-impl PageRelays {
-    fn new(paragraphs: usize, frames: usize) -> Self {
-        Self { from: vec![Vec::new(); paragraphs], count: 0, cap: paragraphs.saturating_add(frames).saturating_mul(2).saturating_add(64) }
-    }
-
-    /// Whether the page number markers in `line`, set in frame `f`, were shaped for another page.
-    /// The drop cap's glyphs (`lead`) are checked with the first line. If so, records the frame's
-    /// page from the line's first byte on (dropping what was recorded past it) and returns true:
-    /// the paragraph is to be laid again.
-    #[allow(clippy::too_many_arguments)]
-    fn record(
-        &mut self,
-        story: &Story,
-        opts: &ComposeOptions,
-        f: &FrameSpec,
-        sub: &shape::SubstCtx,
-        paragraph: usize,
-        lead: &[Glyph],
-        line: &[Glyph],
-    ) -> bool {
-        if self.count >= self.cap {
-            return false;
-        }
-        let shown = opts.page_name.as_deref().or(f.page_name.as_deref());
-        let is_marker = |g: &Glyph| {
-            story
-                .text
-                .get(g.byte..)
-                .and_then(|t| t.chars().next())
-                .is_some_and(|c| matches!(c, story::PAGE_NUMBER | story::NEXT_PAGE_NUMBER | story::PREV_PAGE_NUMBER))
-        };
-        if !lead.iter().chain(line).any(|g| is_marker(g) && sub.page_name_at(g.byte) != shown) {
-            return false;
-        }
-        let (Some(start), Some(from)) = (lead.iter().chain(line).map(|g| g.byte).min(), self.from.get_mut(paragraph)) else { return false };
-        from.retain(|(b, _)| *b < start);
-        from.push((start, shown.map(str::to_owned)));
-        self.count += 1;
-        true
-    }
 }
 
 fn rule_color(r: &designcraft_doc::Rule, text: &(String, f32)) -> (String, f32) {
@@ -3538,15 +3502,15 @@ fn place_paragraph_lines(shared: PlacementShared<'_, '_>, paragraph: ParagraphLi
             }) {
                 // The line goes in this frame: its page numbers show this frame's page.
                 LineFit::Ready(_)
-                    if page_relays.record(
+                    if page_relays.lay_again(&SetLine {
                         story,
                         opts,
-                        f,
+                        frames,
+                        frame: cur.fi,
                         subst,
-                        pi,
-                        drop_cap.filter(|_| line_no == 0).map_or(&[] as &[Glyph], |dc| dc.glyphs.as_slice()),
-                        line_glyphs,
-                    ) =>
+                        lead: drop_cap.filter(|_| line_no == 0).map_or(&[] as &[Glyph], |dc| dc.glyphs.as_slice()),
+                        line: line_glyphs,
+                    }) =>
                 {
                     rewind(pi, snaps, note_snaps, notes, out, cur, list_counter, force_col, line_cap, no_hyph);
                     return LinePlacement::Restart(pi);
@@ -3592,8 +3556,11 @@ fn place_paragraph_lines(shared: PlacementShared<'_, '_>, paragraph: ParagraphLi
             // An overfull centred line hangs left of its slot only at the column's edge, not onto a drop cap or wrap.
             let beside = beside_cap.filter(|dc| line_no < dc.lines && col_first_line == 0).map(|dc| dc.indent());
             let hang_left = beside.is_none() && x0 <= col.x0;
+            // Page numbers set as wide as their widest name show this frame's.
+            let named = if subst.reserved_names.is_empty() { None } else { page_markers::with_names(line_glyphs, &f.page_names()) };
+            let (set, from, to) = named.as_deref().map_or((glyphs, s, e), |line| (line, 0, line.len()));
             let (mut placed, end_x, ratio, pinned_to_start) =
-                layout_line(glyphs, s, e, b.hyphen, lx0, lx1, col.x0, pp, spacing, ends_para, forced_mid, f.left_page, hang_left, bidi_info);
+                layout_line(set, from, to, b.hyphen, lx0, lx1, col.x0, pp, spacing, ends_para, forced_mid, f.left_page, hang_left, bidi_info);
             let end_x = if line_no == 0 && s == 0 { align_label(&mut placed, label_aligned, label_tab, list_align, end_x) } else { end_x };
             // Warichu runs before ruby so a reading is placed over the stacked note, and before
             // the trimmed spaces and the drop cap join the line, so neither is stacked.
@@ -3958,6 +3925,11 @@ fn shape_paragraph(input: ParagraphShapeInput<'_, '_>) -> ShapedParagraph {
         g.and_then(|g| table.styles.get(g.style as usize)).map_or((base_chars.fill.clone(), base_chars.fill_tint), |s| (s.fill.clone(), s.fill_tint))
     };
     let (above, below) = (text_color(sp.glyphs.iter().find(|g| g.len > 0)), text_color(sp.glyphs.iter().rev().find(|g| g.len > 0)));
+    // The drop cap's page numbers show the first line's frame, in the width of their widest name.
+    let in_cap = sp.glyphs.iter().take_while(|g| g.byte < drop_end).count();
+    if let Some(named) = sp.glyphs.get(..in_cap).and_then(|cap| page_markers::with_names(cap, sub.page_names_at(prange.start))) {
+        sp.glyphs.splice(..in_cap, named);
+    }
     // The drop cap's mirrored characters resolve in the whole paragraph, before it's split off.
     if sp.glyphs.first().is_some_and(|g| g.byte < drop_end) {
         paragraph_bidi(&mut sp.glyphs, &story.text, pp);
@@ -4027,22 +3999,32 @@ fn shape_paragraph(input: ParagraphShapeInput<'_, '_>) -> ShapedParagraph {
     if paragraph == 0
         && let Some(label) = &opts.label
     {
+        // A footnote's number follows the Arabic text of the footnote, with Default Digits, as
+        // its reference follows the text before it; it is shaped on its own, so it had no text
+        // to follow and stayed Western (#3090).
+        let context = story.text.get(prange.clone()).unwrap_or("").chars().find_map(shape::digit_context);
+        let with_digits = |chars: &designcraft_doc::CharProps| {
+            let mut chars = chars.clone();
+            chars.digits = shape::digit_mode(&chars, context);
+            chars
+        };
+        let plain = with_digits(base_chars);
         // A custom footnote mark's own character style, on top of the paragraph's, for the mark
         // alone. The parts go on in reverse: each goes before what is there.
         let styled = opts.label_style.as_ref().and_then(|(s, range)| {
-            let chars = doc.styles.resolve_char(base_chars, &designcraft_doc::CharFormat { style: s.clone(), ..Default::default() });
+            let chars = with_digits(&doc.styles.resolve_char(base_chars, &designcraft_doc::CharFormat { style: s.clone(), ..Default::default() }));
             Some((chars, label.get(..range.start)?, label.get(range.clone())?, label.get(range.end..)?))
         });
         match &styled {
             Some((chars, before, mark, after)) => {
-                for (part, chars) in [(*after, base_chars), (*mark, chars), (*before, base_chars)] {
+                for (part, chars) in [(*after, &plain), (*mark, chars), (*before, &plain)] {
                     if !part.is_empty() {
                         prepend_label(db, &mut sp.glyphs, part, prange.start, chars, label_env, &mut table);
                     }
                 }
             }
             None => {
-                prepend_label(db, &mut sp.glyphs, label, prange.start, base_chars, label_env, &mut table);
+                prepend_label(db, &mut sp.glyphs, label, prange.start, &plain, label_env, &mut table);
             }
         }
         label_aligned = 0;
@@ -4404,7 +4386,7 @@ fn compose_run(
     let mut no_hyph: Vec<Vec<usize>> = vec![Vec::new(); np];
     let mut hyph_relays = 0usize;
     let mut restores = 0usize;
-    let mut page_relays = PageRelays::new(np, frames.len());
+    let mut page_relays = PageRelays::default();
     let mut pi = 0;
     let var_story = vars::has_vars(story);
     let mut notes = Notes::new(doc, story, || starts().footnote(story.id));
@@ -4441,6 +4423,7 @@ fn compose_run(
     note_snaps.resize(pi, (notes.num, notes.key, 0));
     let mut reached = 0usize;
     'paras: while pi <= np {
+        page_relays.begin(pi, cur.fi);
         drop_trial_after(&mut trial, &mut limits, pi);
         drop_trial_after(&mut split_trial, &mut split_limits, pi);
         cur.pi = pi;
@@ -4567,7 +4550,7 @@ fn compose_run(
             starts: &starts,
             targets: &targets,
         });
-        sub.page_names_from = page_relays.from.get(pi).cloned().unwrap_or_default();
+        page_relays.fill(frames, &mut sub);
         #[cfg(test)]
         reuse::SHAPED.with(|n| n.set(n.get() + 1));
         let shaped = shape_paragraph(ParagraphShapeInput {
@@ -9323,6 +9306,8 @@ mod column_allocation_safety_tests {
             vertical: false,
             exclusions: vec![],
             page_name: None,
+            next_page_name: None,
+            prev_page_name: None,
             section_marker: None,
             page: None,
             parent: false,

@@ -212,6 +212,28 @@ pub fn caps_in(s: &str) -> Option<Capitalization> {
         .find(|c| caps_out(*c) == s)
 }
 
+/// `PageNumberType` of the range holding a next or previous page number marker; `None` for other
+/// characters.
+pub fn neighbour_page_out(marker: char) -> Option<&'static str> {
+    use designcraft_doc::story::{NEXT_PAGE_NUMBER, PREV_PAGE_NUMBER};
+    match marker {
+        NEXT_PAGE_NUMBER => Some("NextPageNumber"),
+        PREV_PAGE_NUMBER => Some("PreviousPageNumber"),
+        _ => None,
+    }
+}
+
+/// The marker an automatic page number is in a range with `PageNumberType` `s`.
+pub fn page_number_in(s: &str) -> Option<char> {
+    use designcraft_doc::story::{NEXT_PAGE_NUMBER, PAGE_NUMBER, PREV_PAGE_NUMBER};
+    match s {
+        "AutoPageNumber" => Some(PAGE_NUMBER),
+        "NextPageNumber" => Some(NEXT_PAGE_NUMBER),
+        "PreviousPageNumber" => Some(PREV_PAGE_NUMBER),
+        _ => None,
+    }
+}
+
 pub fn position_out(p: Position) -> &'static str {
     match p {
         Position::Normal => "Normal",

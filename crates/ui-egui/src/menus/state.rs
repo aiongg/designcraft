@@ -288,6 +288,16 @@ pub fn checked(app: &DesignApp, id: &str, params: &Value) -> Option<bool> {
     })
 }
 
+/// The page number marker a UI command inserts.
+pub(super) fn page_number_marker(id: &str) -> Option<char> {
+    match id {
+        "app.insertCurrentPageNumber" => Some(designcraft_doc::PAGE_NUMBER),
+        "app.insertNextPageNumber" => Some(designcraft_doc::NEXT_PAGE_NUMBER),
+        "app.insertPreviousPageNumber" => Some(designcraft_doc::PREV_PAGE_NUMBER),
+        _ => None,
+    }
+}
+
 /// Enablement for menu display (UI commands need a document unless they're app/window-level).
 pub fn menu_enabled(app: &DesignApp, id: &str) -> bool {
     if waits_for_ime(app, id) {
@@ -363,6 +373,9 @@ pub fn menu_enabled(app: &DesignApp, id: &str) -> bool {
     if matches!(id, "app.insertEmSpace" | "app.insertEnSpace") {
         let caret = app.session.active().and_then(|d| d.selection.text).is_some_and(|t| t.is_caret());
         return caret && enabled(app, "text.insert");
+    }
+    if page_number_marker(id).is_some() {
+        return enabled(app, "text.insert");
     }
     // Go to Row runs on a named table from anywhere; the menu item needs the selection in a table.
     if id == "table.goToRow" {
