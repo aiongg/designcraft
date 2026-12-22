@@ -24,6 +24,7 @@ pub mod guard;
 pub mod io;
 pub mod links;
 pub mod math;
+pub mod preflight_profile;
 pub mod presets;
 pub mod profile;
 pub mod recovery;
@@ -148,6 +149,9 @@ pub struct DocState {
     pub fonts: Option<Arc<FontScope>>,
     /// What the open found for its linked files, and their background check.
     pub links: cmd::native_links::OpenLinks,
+    /// Whether the document is checked while it is edited, and with which preflight profile.
+    /// Kept beside the document: no undo step, no unsaved change; a save writes it.
+    pub preflight: cmd::preflight::DocPreflight,
     /// Monotonic counter incremented when `edit.undo`/`edit.redo` removes page IDs from `doc`.
     pub page_removal_seq: u64,
     /// Minimum `page_removal_seq` still tracked exactly in [`Self::page_removed_at`] after pruning.
@@ -237,6 +241,7 @@ impl DocState {
         crate::cmd::alpha_wrap::sync(&mut doc);
         let active_layer = doc.working_layer();
         let pasteboard_bounds = Arc::new(snapshot_pasteboards(&doc));
+        let preflight = cmd::preflight::DocPreflight::of(&doc);
         let doc = Arc::new(doc);
         let revision = next_revision();
         let identity_epoch = NEXT_UID.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -263,6 +268,7 @@ impl DocState {
             button_runtime: None,
             fonts: None,
             links: Default::default(),
+            preflight,
             page_removal_seq: 0,
             page_removed_floor: 0,
             page_removed_at: Arc::new(std::collections::HashMap::new()),
@@ -411,6 +417,7 @@ impl DocState {
             button_runtime: self.button_runtime.clone(),
             fonts: self.fonts.clone(),
             links: self.links.clone(),
+            preflight: self.preflight.clone(),
             page_removal_seq: self.page_removal_seq,
             page_removed_floor: self.page_removed_floor,
             page_removed_at: Arc::clone(&self.page_removed_at),
@@ -579,6 +586,8 @@ pub struct Prefs {
     /// keys that differ from the factory settings are kept.
     #[serde(default, skip_serializing_if = "serde_json::Map::is_empty", deserialize_with = "object_or_empty")]
     pub document_defaults: serde_json::Map<String, serde_json::Value>,
+    /// Preflight Options. The working profile is the default preset of kind `preflight`.
+    pub preflight: cmd::preflight::PreflightPrefs,
 }
 
 /// A JSON object as it is, anything else as an empty map: a `documentDefaults` in `prefs.json` that isn't an object
@@ -815,6 +824,7 @@ impl Default for Prefs {
             default_units: DefaultUnits::default(),
             paste_from_other_apps: PasteFrom::Formatted,
             document_defaults: serde_json::Map::new(),
+            preflight: cmd::preflight::PreflightPrefs::default(),
         }
     }
 }
@@ -1205,6 +1215,7 @@ impl Session {
         }
         self.stop_data_preview();
         self.unload_place_cursor();
+        d.preflight.open(&d.doc, &self.prefs.preflight);
         self.docs.push(d);
         self.active = Some(self.docs.len() - 1);
         self.sync_tool_doc();
