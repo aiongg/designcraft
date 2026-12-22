@@ -75,7 +75,7 @@ pub(super) fn document_facts(d: &Document, file: &str) -> Vec<(&'static str, Str
         ("Page size", size),
         ("Bleed", edges(st.bleed)),
         ("Slug", edges(st.slug)),
-        ("Colour intent", intent.to_owned()),
+        ("Color intent", intent.to_owned()),
     ]
 }
 

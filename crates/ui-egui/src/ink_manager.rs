@@ -28,6 +28,10 @@ const DENSITY_CHARS: u16 = 7;
 
 /// How many rows the table shows before it scrolls.
 const ROWS_SHOWN: u16 = 8;
+/// The least width the dialog opens at, where the window has the room: names stand beside "Prints on" another ink.
+const WIDTH: f32 = 540.0;
+/// The most of the table's width the Type column takes.
+const TYPE_SHARE: f32 = 0.35;
 
 /// One ink as `ink.list` lists it.
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
@@ -647,11 +651,13 @@ pub(crate) fn show(app: &mut DesignApp, ctx: &egui::Context, enabled: bool) {
     let shown =
         egui::Area::new(egui::Id::unique("ink_manager_host")).order(egui::Order::Foreground).show(ctx, |ui| dialog(app, ui, &mut draft, enabled));
     app.ui.dialog = Some(draft);
-    let out = shown.inner;
+    let (out, entered) = shown.inner;
     if !enabled {
         return;
     }
-    if out.picked == Some(0) {
+    // Enter on a row is OK, so it does nothing while OK waits for a usable entry.
+    let entered = entered && app.ui.dialog.as_ref().and_then(State::of).is_some_and(|state| state.valid());
+    if out.picked == Some(0) || entered {
         let _ = crate::dialogs::confirm(app);
     } else if out.closed.is_some() {
         let held = app.ui.dialog.as_mut().and_then(|d| d.held.take());
@@ -660,18 +666,22 @@ pub(crate) fn show(app: &mut DesignApp, ctx: &egui::Context, enabled: bool) {
     }
 }
 
-fn dialog(app: &DesignApp, ui: &mut Ui, draft: &mut Dialog, enabled: bool) -> craft_ui_panels::dialog::DialogOutput {
+/// Shows the dialog over the draft: what its buttons and keys did, and whether Enter was pressed on a row of the table.
+fn dialog(app: &DesignApp, ui: &mut Ui, draft: &mut Dialog, enabled: bool) -> (craft_ui_panels::dialog::DialogOutput, bool) {
     use craft_ui_panels::dialog::Dialog as FrameworkDialog;
     use craft_ui_panels::sections::{DialogRole, FooterButton};
     use craft_ui_widgets::contract::{Bind, Props as _, ShowContainer as _};
     use craft_ui_widgets::runtime::focus::Initial;
     use craft_ui_widgets::runtime::overlay::Backdrop;
 
+    use crate::dialogs::framework;
+
     let lang = app.ui.language.clone();
     let tr = |s: &str| crate::i18n::tr(&lang, s).trim().to_owned();
     // OK waits for every field to hold a usable entry.
     let valid = State::of(draft).is_some_and(|s| s.valid());
     let mut opened = true;
+    let width = WIDTH.min(framework::main_window_rect(ui.ctx()).width() * framework::DIALOG_WIDTH_SHARE);
     let dialog = FrameworkDialog::new(tr("Ink Manager"))
         .id_salt("ink_manager")
         // The table comes first: focus opens on its first row.
@@ -681,26 +691,32 @@ fn dialog(app: &DesignApp, ui: &mut Ui, draft: &mut Dialog, enabled: bool) -> cr
         .backdrop(Backdrop::None)
         .closable(false)
         .outer_gesture(false)
-        .close_on_enter(enabled)
+        .overlay(|overlay| overlay.min_width(craft_behavior::overlay::MinWidth::Points(width)))
+        // With OK disabled, the framework's Enter would close the dialog and drop the edits.
+        .close_on_enter(enabled && valid)
         .buttons([
             FooterButton::new(tr("OK"), DialogRole::Accept).enabled(enabled && valid).stays_open(true),
             FooterButton::new(tr("Cancel"), DialogRole::Cancel).enabled(enabled),
         ]);
-    crate::dialogs::framework::in_own_window(dialog, crate::dialogs::framework::own_windows(app), true)
-        .show(ui, |ui, _| form(&lang, ui, draft))
-        .output
+    // The body can run more than once in a pass, and only one run sees the key.
+    let mut entered = false;
+    let out = framework::in_own_window(dialog, framework::own_windows(app), true)
+        .show(ui, |ui, _| entered |= form(&lang, ui, draft))
+        .output;
+    (out, entered)
 }
 
 /// The dialog's body over the draft, in focus order: the ink table, the selected ink's settings, then those of the
-/// document's inks as a whole.
-fn form(lang: &str, ui: &mut Ui, d: &mut Dialog) {
+/// document's inks as a whole. Returns whether Enter was pressed on a row of the table.
+fn form(lang: &str, ui: &mut Ui, d: &mut Dialog) -> bool {
     use craft_theme::variant::Tone;
     use craft_ui_widgets::contract::{Gap, Politeness, Props as _, Show as _, ShowContainer as _, announce};
     use craft_ui_widgets::display::Text;
     use craft_ui_widgets::layout_components::Stack;
 
-    let Some(mut state) = State::of(d) else { return };
+    let Some(mut state) = State::of(d) else { return false };
     let tr = |s: &str| crate::i18n::tr(lang, s).to_owned();
+    let mut entered = false;
     // A number typed for an ink that is no longer selected has no field left to leave.
     let mut renumbered = 0;
     for at in (0..state.inks.len()).filter(|at| *at != state.selected).collect::<Vec<_>>() {
@@ -708,7 +724,7 @@ fn form(lang: &str, ui: &mut Ui, d: &mut Dialog) {
     }
     Stack::new().id_salt("ink_manager_form").fill_width().gap(Gap::Section).show(ui, |ui, _| {
         options::note(ui, &tr("These settings change output. Colors in the document are not changed."));
-        table(lang, ui, &mut state);
+        entered |= table(lang, ui, &mut state);
         // Each unusable entry says so under the table too, not only in its field's tooltip.
         for (at, field) in state.faults().collect::<Vec<_>>() {
             let name = tr(field.name()).replace("{ink}", &crate::rtl::isolate(&state.inks[at].name));
@@ -724,6 +740,7 @@ fn form(lang: &str, ui: &mut Ui, d: &mut Dialog) {
         n => announce(ui.ctx(), tr("Sequence changed for {n} other inks").replace("{n}", &n.to_string()), Politeness::Polite),
     }
     state.store(d);
+    entered
 }
 
 /// The table's columns.
@@ -767,13 +784,14 @@ impl craft_behavior::ItemSource<usize> for Rows {
 /// The ink table: one row per ink, its print toggle, type button, name, sequence number and density field. The rows
 /// are one Tab stop: Up and Down move between them, Space flips the selected row's print toggle, Right moves from the row
 /// into its type button (Space there converts the ink) and then its density field. Tab goes on from there to the column
-/// headers, the table's second stop, and then to the settings under the table.
-fn table(lang: &str, ui: &mut Ui, state: &mut State) {
+/// headers, the table's second stop, and then to the settings under the table. Returns whether Enter was pressed on a
+/// row; a double click on one does nothing.
+fn table(lang: &str, ui: &mut Ui, state: &mut State) -> bool {
     use columns::{DENSITY, NAME, PRINT, SEQUENCE, TYPE};
     use craft_behavior::{ColumnWidth, IconId, Selection, SelectionChange};
     use craft_theme::variant::Tone;
     use craft_ui_widgets::contract::{
-        Bind, CollectionEvent, ColumnSpec, Props as _, SelectMode, ShowCollection as _, Sizing, SpaceAction, ToggleColumn, Validity,
+        Bind, CollectionEvent, ColumnKind, ColumnSpec, Props as _, SelectMode, ShowCollection as _, Sizing, SpaceAction, ToggleColumn, Validity,
     };
     use craft_ui_widgets::list::{ListRow, ToggleCell, ToggleState};
     use craft_ui_widgets::primitives::IconSpec;
@@ -784,8 +802,10 @@ fn table(lang: &str, ui: &mut Ui, state: &mut State) {
 
     let tr = |s: &str| crate::i18n::tr(lang, s).to_owned();
     let columns = vec![
-        ColumnSpec::toggle(PRINT, tr("Print"), ToggleColumn::sweepable()),
-        ColumnSpec::new(TYPE, tr("Type"), ColumnWidth::Content),
+        // As wide as its header, which is wider than the check box a toggle column has room for.
+        ColumnSpec::new(PRINT, tr("Print"), ColumnWidth::Content).kind(ColumnKind::Toggle(ToggleColumn::sweepable())),
+        // As wide as its widest button, but "Prints on" a long ink name leaves the names room.
+        ColumnSpec::new(TYPE, tr("Type"), ColumnWidth::Content).at_most(TYPE_SHARE),
         ColumnSpec::new(NAME, tr("Name"), ColumnWidth::fill(1.0)),
         ColumnSpec::new(SEQUENCE, tr("Sequence"), ColumnWidth::Content),
         ColumnSpec::new(DENSITY, tr("Neutral Density"), ColumnWidth::Content),
@@ -832,6 +852,9 @@ fn table(lang: &str, ui: &mut Ui, state: &mut State) {
             let mut row = ListRow::new(ink.name.clone())
                 .cells(icx.cells())
                 .toggle(ToggleCell::check(PRINT, ToggleState::of(edit.print), print_name.clone()))
+                // The label and its note stand in the first column with no text cell, and a field doesn't count as one:
+                // the empty text keeps them out of the type button's column, in the name's.
+                .cell(TYPE, "")
                 .cell_field(TYPE, type_button, move |out| {
                     if out.clicked() {
                         clicked.borrow_mut().push(at);
@@ -876,8 +899,11 @@ fn table(lang: &str, ui: &mut Ui, state: &mut State) {
             state.convert(at, !state.converted(at));
         }
     }
+    let mut entered = false;
     for event in out.events {
         match event {
+            // A double click activates a row too, with its click count.
+            CollectionEvent::Activate(_) if out.activation_clicks == 0 => entered = true,
             CollectionEvent::Selection { change: SelectionChange::Set(keys), .. } => {
                 if let Some(at) = keys.last().copied().filter(|at| *at < state.inks.len()) {
                     state.selected = at;
@@ -893,6 +919,7 @@ fn table(lang: &str, ui: &mut Ui, state: &mut State) {
             _ => {}
         }
     }
+    entered
 }
 
 #[cfg(test)]
@@ -1100,6 +1127,107 @@ mod tests {
         assert!(confirm(&mut app, &d).is_err() && app.ui.dialog.as_ref().is_some_and(|d| d.id == ID));
         let list = app.run("ink.list", json!({})).unwrap();
         assert!(list["inks"].as_array().unwrap().iter().any(|i| i["name"] == "Gold" && i["print"] == true), "{list}");
+    }
+
+    /// Enter on a row is OK: it applies the edits and closes the dialog. It does nothing while an entry is unusable, and a
+    /// double click on a row never closes the dialog.
+    #[test]
+    fn enter_on_a_row_is_ok_and_a_double_click_is_not() {
+        use crate::dialogs::table_layout_kit as kit;
+        use egui::{Event, Key, Modifiers, PointerButton};
+        use egui_kittest::kittest::Queryable as _;
+
+        let mut app = kit::app(1, false);
+        kit::open(&mut app, "app.inkManager");
+        let mut h = kit::harness(app);
+        kit::steps(&mut h, 3);
+        let at = h.query_all_by_label("Magenta").next().expect("Magenta's row").rect().center();
+        kit::event(&mut h, Event::PointerMoved(at));
+        // Each click's press and release share a frame, so the second press comes within the double-click time.
+        for _ in 0..2 {
+            for pressed in [true, false] {
+                h.input_mut().events.push(Event::PointerButton { pos: at, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE });
+            }
+            kit::steps(&mut h, 1);
+        }
+        kit::steps(&mut h, 3);
+        assert_eq!(kit::draft(&h).id, ID, "a double click keeps the dialog open");
+        assert_eq!(kit::draft(&h).fields["selected"], 1, "the clicks landed on the row");
+
+        let set_density = |h: &mut egui_kittest::Harness<'_, DesignApp>, text: &str| {
+            h.state_mut().ui.dialog.as_mut().expect("the dialog is open").fields["rows"][0]["density"] = json!(text);
+            kit::steps(h, 2);
+        };
+        set_density(&mut h, "99");
+        kit::key(&mut h, Key::Enter, Modifiers::NONE);
+        assert_eq!(kit::draft(&h).fields["rows"][0]["density"], "99", "Enter waits for a usable entry, as OK does");
+        assert!(kit::journal(&h, "ink.options").is_empty());
+
+        set_density(&mut h, "0.7");
+        kit::key(&mut h, Key::Enter, Modifiers::NONE);
+        assert!(h.state().ui.dialog.is_none(), "Enter on a row closes the dialog");
+        assert_eq!(kit::journal(&h, "ink.options").len(), 1, "with its edits applied");
+    }
+
+    /// Each ink's name is painted in the Name column, clear of its type button, and so is the note on a spot of the same
+    /// ink as another. The types and the headers beside them are painted whole, "Prints on" a short ink name too.
+    #[test]
+    fn each_name_and_its_note_are_painted_in_the_name_column() {
+        use crate::dialogs::table_layout_kit as kit;
+        use egui::accesskit::Role;
+        use egui_kittest::kittest::{NodeT as _, Queryable as _};
+
+        /// Each text in view, where it is and whether it is painted whole.
+        fn texts(shape: &egui::Shape, clip: egui::Rect, out: &mut Vec<(String, egui::Rect, bool)>) {
+            match shape {
+                egui::Shape::Text(t) if t.visual_bounding_rect().intersects(clip) => {
+                    let at = t.visual_bounding_rect();
+                    out.push((t.galley.job.text.clone(), at, !t.galley.elided && clip.x_range().contains(at.left()) && clip.x_range().contains(at.right())));
+                }
+                egui::Shape::Vec(shapes) => shapes.iter().for_each(|shape| texts(shape, clip, out)),
+                _ => {}
+            }
+        }
+
+        let mut app = kit::app(1, false);
+        for name in ["Gold", "Gold Copy"] {
+            app.run("swatch.create", json!({"name": name, "spot": true, "color": {"c": 0, "m": 20, "y": 80, "k": 10}})).unwrap();
+        }
+        kit::open(&mut app, "app.inkManager");
+        let mut h = kit::harness(app);
+        kit::steps(&mut h, 3);
+        let column = h.get_by(|node| node.role() == Role::ColumnHeader && node.label().as_deref() == Some("Name")).rect().expand(0.5);
+        let mut painted = Vec::new();
+        h.output().shapes.iter().for_each(|s| texts(&s.shape, s.clip_rect, &mut painted));
+        let in_column: Vec<_> =
+            painted.iter().filter(|(_, at, _)| column.x_range().contains(at.left()) && column.x_range().contains(at.right())).collect();
+        for name in ["Cyan", "Black", "Gold", "Gold Copy"] {
+            let (_, at, _) = in_column.iter().find(|(text, ..)| text == name).unwrap_or_else(|| panic!("{name} is painted in {column:?}: {painted:?}"));
+            let lead = format!("Ink type: {}, ", crate::rtl::isolate(name));
+            let button = h.query_all_by_label_contains(&lead).find(|node| node.accesskit_node().role() == Role::Button).expect("the type button");
+            assert!(button.rect().right() <= at.left(), "{name} is clear of its type button: {:?} {at:?}", button.rect());
+        }
+        let notes = in_column.iter().filter(|(text, ..)| text.starts_with("Same ink as ")).count();
+        assert_eq!(notes, 2, "both spots of the same ink have their note under the name: {painted:?}");
+
+        // The texts before the Name column that are painted whole.
+        let whole = |painted: &[(String, egui::Rect, bool)], column: egui::Rect, name: &str| {
+            painted.iter().filter(|(text, at, whole)| *whole && text == name && at.right() <= column.left() + 0.5).count()
+        };
+        assert_eq!((whole(&painted, column, "Process"), whole(&painted, column, "Spot")), (4, 2), "every type is whole: {painted:?}");
+        assert_eq!((whole(&painted, column, "Print"), whole(&painted, column, "Type")), (1, 1), "the headers are whole: {painted:?}");
+
+        let rows = &mut h.state_mut().ui.dialog.as_mut().expect("the dialog is open").fields["rows"];
+        rows[4]["toProcess"] = json!(true);
+        rows[5]["alias"] = json!("Magenta");
+        kit::steps(&mut h, 3);
+        let column = h.get_by(|node| node.role() == Role::ColumnHeader && node.label().as_deref() == Some("Name")).rect();
+        let mut painted = Vec::new();
+        h.output().shapes.iter().for_each(|s| texts(&s.shape, s.clip_rect, &mut painted));
+        let target = format!("Prints on {}", crate::rtl::isolate("Magenta"));
+        for (text, count) in [("Process", 5), (target.as_str(), 1)] {
+            assert_eq!(whole(&painted, column, text), count, "{text} is whole: {painted:?}");
+        }
     }
 
     /// The keyboard reaches a row's print toggle, type button and density field: Space on the row flips its print, Right

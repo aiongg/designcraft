@@ -86,8 +86,8 @@ impl Copied {
         match self {
             Copied::Yes => "copied".into(),
             Copied::Bundled => "included with DesignCraft".into(),
-            Copied::Restricted => "not copied: its licence doesn't allow it".into(),
-            Copied::BitmapOnly => "not copied: its licence allows bitmaps only".into(),
+            Copied::Restricted => "not copied: its license doesn't allow it".into(),
+            Copied::BitmapOnly => "not copied: its license allows bitmaps only".into(),
             Copied::NoFile => "not copied: no font file".into(),
             Copied::Missing => "MISSING".into(),
             Copied::No(why) => format!("not copied: {why}"),
@@ -208,7 +208,7 @@ impl FontRow {
         }
         line += &format!(" — {}", self.copied.words());
         if self.licence == Licence::NotStated {
-            line += "; licence not stated";
+            line += "; license not stated";
         }
         line
     }

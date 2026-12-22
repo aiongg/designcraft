@@ -206,7 +206,7 @@ pub(crate) fn section_list(ui: &mut Ui, id_salt: &str, label: String, sections: 
 }
 
 /// The share of the window's width a framework dialog may take before its body scrolls (`Overlay::dialog`'s cap).
-const DIALOG_WIDTH_SHARE: f32 = 0.8;
+pub(crate) const DIALOG_WIDTH_SHARE: f32 = 0.8;
 
 /// Whether the app's dialogs open in OS windows of their own: not while something can drive the window from outside,
 /// a control channel (`--control`) or agents the person let in, whose `ui.click`, `ui.key` and `ui.screenshot` reach

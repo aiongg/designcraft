@@ -200,6 +200,7 @@ fn next(id: &str, from: &Dialog) -> Dialog {
 pub fn confirm(app: &mut DesignApp, d: &Dialog) -> Result<Value, String> {
     same_target(app, d)?;
     let mut d = d.clone();
+    d.fields.remove("status");
     if of_document(&d) {
         // Errors are said before anything else is asked. Those of a book's documents are in the Summary.
         d = match crate::preflight_output::hold(app, d) {
@@ -214,7 +215,6 @@ pub fn confirm(app: &mut DesignApp, d: &Dialog) -> Result<Value, String> {
     let mut asked = next(INSTRUCTIONS, &d);
     asked.fields.insert("filename".into(), json!("Instructions"));
     asked.fields.extend(app.package.instructions.clone());
-    d.fields.remove("status");
     app.package.returns = Some(d);
     app.ui.dialog = Some(asked);
     Ok(Value::Null)

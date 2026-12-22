@@ -277,6 +277,7 @@ pub(super) fn instructions(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> 
                 text_field(app, ui, d, key, label, lines);
             }
         });
+        status(app, ui, d);
     });
     None
 }
@@ -324,18 +325,14 @@ fn pdf_preset(app: &DesignApp, ui: &mut Ui, d: &mut Dialog) {
     }
 }
 
-/// Why the package was not made, which takes the focus when it is new.
+/// Why the dialog was refused or the package not made. It takes the focus when [`FOCUS_STATUS`] asks for it.
 fn status(app: &DesignApp, ui: &mut Ui, d: &mut Dialog) {
     let status = d.s("status");
     if status.is_empty() {
         return;
     }
-    let shown = SelectableText::new(tr(app, "Status"), &status)
-        .multiline()
-        .tone(Tone::Bad)
-        .sizing(Sizing::FillWidth)
-        .id_salt("package_publication_status")
-        .show(ui);
+    let shown =
+        SelectableText::new(tr(app, "Status"), &status).multiline().tone(Tone::Bad).sizing(Sizing::FillWidth).id_salt("package_status").show(ui);
     // A measuring run moves no focus, so the request waits for the run that is shown.
     let left = d.fields.get(FOCUS_STATUS).and_then(Value::as_u64).unwrap_or(0);
     if left > 0 && focus::request(ui.ctx(), FocusTarget::Id(shown.id)) {

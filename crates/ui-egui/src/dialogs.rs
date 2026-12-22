@@ -5354,11 +5354,14 @@ fn confirm_part6(app: &mut DesignApp, d: Dialog) -> Result<Value, String> {
             } else {
                 crate::package_dialog::confirm_instructions(app, &d)
             };
-            // Refused: the dialog stays open with its options and instructions, and the status line
-            // says why.
+            // Refused: the dialog stays open with its options and instructions, and says why, as the
+            // status line does. The focus stays where it is.
             if let Err(e) = &r
                 && app.ui.dialog.is_none()
             {
+                let mut d = d;
+                d.fields.insert("status".into(), json!(e));
+                d.announce_status = true;
                 app.status(e.clone());
                 app.ui.dialog = Some(d);
             }

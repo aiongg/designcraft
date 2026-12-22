@@ -572,7 +572,7 @@ fn the_trapping_checklist_opens_in_every_color_mode() {
     assert!(!says(&h, "Color: Not ready"), "closed until asked for");
     kit::click(&mut h, CHECK, "Show Trapping Checklist", 0);
     kit::steps(&mut h, 2);
-    assert!(says(&h, "Color: Not ready. choose Separations: composite output is never trapped"));
+    assert!(says(&h, "Color: Not ready — choose Separations: composite output is never trapped"));
     assert_eq!(print_params(kit::draft(&h)), job, "the checklist is no part of the job");
     for mode in ["Composite Gray", "Composite RGB", "Composite CMYK"] {
         kit::pick_named_like(&mut h, "Color", 0, mode);

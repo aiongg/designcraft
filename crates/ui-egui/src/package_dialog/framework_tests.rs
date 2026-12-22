@@ -433,7 +433,8 @@ fn sdk_package_without_a_location_says_so_and_never_packages() {
     assert!(!why.is_empty());
     // By its name: the live region and the status line say the same.
     let message = h.query_all_by(|node| node.label().as_deref() == Some("Status") && node.value().as_deref() == Some(why.as_str())).next();
-    let focused: Vec<_> = h.query_all_by(|node| node.is_focused()).map(|node| (node.accesskit_node().label(), node.accesskit_node().value())).collect();
+    let focused: Vec<_> =
+        h.query_all_by(|node| node.is_focused()).map(|node| (node.accesskit_node().label(), node.accesskit_node().value())).collect();
     assert!(message.expect("the reason is shown").is_focused(), "the reason takes the focus, not {focused:?}");
     assert_quiet(&h, &before);
     h.state_mut().settle_dialogs();
@@ -467,7 +468,14 @@ fn sdk_package_every_stage_rejects_a_stale_document_without_folder_or_write() {
         for (key, value) in &fields {
             assert_eq!(draft(&h).fields.get(key), Some(value), "refusal retains all draft fields");
         }
-        assert_eq!(h.state().ui.status, "the active document changed after the Package dialog opened");
+        let why = "the active document changed after the Package dialog opened";
+        assert_eq!(h.state().ui.status, why);
+        idle(&mut h, 3);
+        let shown = {
+            let modal = h.get_by_role(Role::Dialog);
+            modal.query_all_by(|node| node.label().as_deref() == Some(why) || node.value().as_deref() == Some(why)).count()
+        };
+        assert!(shown > 0, "{stage}: the dialog says why");
         h.state_mut().settle_dialogs();
         idle(&mut h, 3);
         assert_eq!(requests.load(Ordering::SeqCst), 0);
@@ -703,11 +711,12 @@ fn sdk_package_normal_refusal_retains_long_draft_options_status_and_dialog_scope
         type_field(&mut h, label, text);
         assert_eq!(h.get_by_role_and_label(field_role(label), label).value().as_deref(), Some(text.as_str()));
     }
-    let fields = draft(&h).fields.clone();
+    let mut fields = draft(&h).fields.clone();
+    fields.insert("status".into(), json!("the active document changed after the Package dialog opened"));
     let modal_id = h.get_by_role_and_label(Role::Dialog, "Printing Instructions").accesskit_node().id();
     let accept_id = h.get_by_role_and_label(Role::Button, "Continue").accesskit_node().id();
     let assert_refusal = |h: &Harness<'_, DesignApp>| {
-        assert_eq!(draft(h).fields, fields, "refusal keeps every unsaved field and option");
+        assert_eq!(draft(h).fields, fields, "refusal keeps every unsaved field and option, and adds only the reason");
         assert_eq!(h.state().ui.status, "the active document changed after the Package dialog opened");
         assert_eq!(
             h.get_by_role_and_label(Role::Dialog, "Printing Instructions").accesskit_node().id(),
