@@ -13,6 +13,7 @@ use std::sync::Arc;
 
 use craft_pdf::cos::{Dict, Document, Object as Cos};
 use craft_prepress::{Fallback, Options, plates};
+use designcraft_color::BlendMode;
 use designcraft_engine::cmd::base64_decode;
 use serde_json::{Value, json};
 
@@ -33,10 +34,55 @@ const PIXELS: u32 = 5;
 
 #[test]
 fn flattened_files_print_what_the_transparency_model_gives() {
+    compare(cases::generate);
+}
+
+/// One case by hand, seed 0 in messages.
+fn prints_as_the_model(objects: &[Object]) {
+    let problems = check(0, objects).unwrap_or_else(|e| vec![e]);
+    assert!(problems.is_empty(), "objects bottom to top:\n{}{}", cases::listing(objects), problems.join("\n"));
+}
+
+/// Over bare paper there is nothing to blend with, so an object keeps its color in every mode: with
+/// white paper as its backdrop, one in Screen or Lighten would vanish.
+#[test]
+fn an_object_over_bare_paper_keeps_its_color_in_every_blend_mode() {
+    let rects = BlendMode::ALL.iter().enumerate().map(|(i, mode)| {
+        let (x, y) = (i as i32 % 4 * 6, i as i32 / 4 * 6);
+        Object::rect([x, y, x + 4, y + 4], if i % 2 == 0 { "Gold" } else { "Sand" }).blend(*mode)
+    });
+    prints_as_the_model(&rects.collect::<Vec<_>>());
+}
+
+/// Difference and Exclusion turn paper into ink, so on spot inks they act as Normal: an ink that no
+/// object paints doesn't appear on its plate.
+#[test]
+fn difference_and_exclusion_put_no_ink_on_spot_plates() {
+    let pair = |x: i32, mode| [Object::rect([x, 2, x + 8, 10], "Gold"), Object::rect([x + 2, 4, x + 6, 14], "Sky").opacity(50).blend(mode)];
+    let objects: Vec<_> = pair(2, BlendMode::Difference).into_iter().chain(pair(12, BlendMode::Exclusion)).collect();
+    prints_as_the_model(&objects);
+}
+
+/// An overprinting object leaves the other plates as they are, also over a transparent object in an
+/// isolated group: cyan at 60 % stays at 60 %.
+#[test]
+fn overprint_over_a_transparent_object_leaves_its_plates_alone() {
+    let inside = vec![Object::rect([2, 2, 12, 12], "Sky").opacity(60), Object::rect([6, 6, 16, 16], "Soot").overprinting()];
+    prints_as_the_model(&[Object::group(true, false, inside)]);
+}
+
+/// The same without the cases that need a corrected craft-prepress ([`cases::generate_settled`]),
+/// so that a fault of the export itself doesn't hide behind those.
+#[test]
+fn flattened_files_print_what_the_model_gives_where_the_flattener_follows_it() {
+    compare(cases::generate_settled);
+}
+
+fn compare(generate: fn(u64) -> Vec<Object>) {
     let one: Option<u64> = std::env::var("FLATTEN_MODEL_SEED").ok().map(|v| v.parse().unwrap());
     let mut failed = Vec::new();
     for seed in one.map_or(SEEDS, |s| s..=s) {
-        let objects = cases::generate(seed);
+        let objects = generate(seed);
         let problems = check(seed, &objects).unwrap_or_else(|e| vec![e]);
         if !problems.is_empty() {
             failed.push(format!("seed {seed}, objects bottom to top:\n{}{}\n", cases::listing(&objects), problems.join("\n")));
