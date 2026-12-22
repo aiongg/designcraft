@@ -570,15 +570,15 @@ impl DisplayOrder<ParentKey> for ParentRows {
     fn index_of(&self, key: &ParentKey) -> Option<usize> {
         self.keys.iter().position(|held| held == key)
     }
+
+    fn text(&self, at: usize) -> Option<Cow<'_, str>> {
+        self.names.get(at)?.as_deref().map(Cow::Borrowed)
+    }
 }
 
 impl ItemSource<ParentKey> for ParentRows {
     fn size_hint(&self, at: usize) -> SizeHint {
         SizeHint::Height(if self.keys[at] == ParentKey::New { NEW_PARENT_H } else { self.row_h })
-    }
-
-    fn text(&self, at: usize) -> Option<Cow<'_, str>> {
-        self.names.get(at)?.as_deref().map(Cow::Borrowed)
     }
 }
 

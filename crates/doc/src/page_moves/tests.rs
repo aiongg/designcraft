@@ -378,7 +378,7 @@ fn splitting_the_first_page_off_an_island_keeps_what_the_spread_stores_on_it() {
     for si in [1, 2] {
         let first = &d.spreads[si].pages[0];
         assert_eq!(first.view_rotation, 1, "spread {si}");
-        assert_eq!(first.guides, [guide.clone()], "spread {si}");
+        assert_eq!(first.guides, std::slice::from_ref(&guide), "spread {si}");
     }
 }
 

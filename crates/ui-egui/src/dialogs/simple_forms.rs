@@ -337,7 +337,7 @@ fn go_to_page(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bool> 
     let typed = d.s("page");
     let mut text = typed.clone();
     FieldGroup::new(title).show(ui, |ui, _| {
-        Field::new(page.clone()).id_salt("simple_go_to_page").help(help).show(ui, |ui, _| {
+        Field::new(page.clone()).id_salt("simple_go_to_page").help(help.clone()).show(ui, |ui, _| {
             let field = TextField::new(page.clone(), Bind::given(typed.clone())).id_salt(("simple_text", "page")).limit(None::<usize>);
             for event in field.select_on_focus().show(ui).events {
                 event.apply(&mut text);
