@@ -107,7 +107,7 @@ fn section(id: &str) -> Option<&'static SectionSpec> {
 
 /// The fields a new draft starts with.
 pub(super) fn defaults() -> Value {
-    json!({
+    let mut fields = json!({
         "section": "general",
         "copies": 1,
         "collate": true,
@@ -145,6 +145,9 @@ pub(super) fn defaults() -> Value {
         "thumbnails": false,
         "perSheet": "4",
         "duplex": "default",
+    });
+    // An object of its own: with every field in one, `json!` passes the compiler's recursion limit.
+    let output = json!({
         "bleed": false,
         "slug": false,
         "marksCrop": false,
@@ -172,7 +175,11 @@ pub(super) fn defaults() -> Value {
         "bitmapResolution": DEFAULT_PRINT_BITMAP_RESOLUTION,
         "splitJobs": false,
         "pagesPerJob": parts::PAGES,
-    })
+    });
+    if let (Some(fields), Value::Object(output)) = (fields.as_object_mut(), output) {
+        fields.extend(output);
+    }
+    fields
 }
 
 /// File › Print: the document's stored print settings over the defaults, on the printer and the
