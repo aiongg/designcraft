@@ -58,6 +58,7 @@ fn rows(app: &mut DesignApp, d: &Dialog) -> Vec<Param> {
     rows.push(standard);
     rows.extend(note);
     rows.push(Param::new("flatten", tr("Transparency Flattener:"), choice(lang, &flatteners, ParamKind::choice)));
+    rows.extend(separations::placed_notes(lang, d));
     rows
 }
 
