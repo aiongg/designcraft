@@ -65,7 +65,7 @@ pub(in crate::cmd) fn look(
             let use_at = |key: &str| row["uses"].as_array().and_then(|u| u.iter().map(|u| &u[key]).find(|p| !p.is_null())).cloned();
             json!({
                 "asset": row["asset"], "story": row["story"], "name": row["name"], "path": row["path"],
-                "page": use_at("page"), "pageIndex": use_at("pageIndex"), "kind": kind(&row, asset.map_or("", |a| &a.mime)),
+                "page": use_at("page"), "pageIndex": use_at("pageIndex"), "kind": kind(&row, asset.map_or("", |a| a.mime.as_str())),
                 "colorSpace": space, "rgbInPrint": rgb, "problem": rgb || status == "missing" || status == "modified", "status": status,
                 "copy": asset.is_some_and(|a| copied.contains(&a.id)),
             })

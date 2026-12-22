@@ -165,7 +165,7 @@ impl Destination {
         #[cfg(unix)]
         {
             let folder = existing_ancestor(&self.stage_in()).ok()?;
-            let found = rustix::fs::statvfs(&folder).ok()?;
+            let found = rustix::fs::statvfs(folder.as_path()).ok()?;
             Some(found.f_bavail.saturating_mul(found.f_frsize))
         }
         #[cfg(not(unix))]

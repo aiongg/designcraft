@@ -132,7 +132,7 @@ fn selected_documents_are_packaged_alone_and_a_missing_one_stops_the_package() {
 fn a_document_that_fails_leaves_nothing_of_the_others() {
     let (dir, mut s, paths) = book();
     run(&mut s, "file.open", json!({"path": paths[0]}));
-    run(&mut s, "page.insert", json!({"count": 2}));
+    run(&mut s, "layout.pages.insert", json!({"after": 1, "count": 2}));
     let out = dir.path().join("Out");
     // The first has the page; the second does not.
     let failed = refused(&mut s, json!({"dir": out, "pdf": {"pages": "2"}}));
