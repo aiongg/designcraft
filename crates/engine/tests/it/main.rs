@@ -50,6 +50,7 @@ mod pdf_flatten_print_regressions;
 mod preflight_resolution;
 mod presets;
 mod primary_frame_columns;
+mod primary_parent_frames;
 mod removed_words;
 mod resolve_destination;
 #[cfg(not(target_arch = "wasm32"))]
@@ -58,6 +59,7 @@ mod save_readability;
 mod save_state_atomicity;
 #[cfg(not(target_arch = "wasm32"))]
 mod scripting_guide;
+mod smart_text_reflow_settings;
 mod spread_shuffle;
 mod story_marks;
 mod stroke_tint_range;

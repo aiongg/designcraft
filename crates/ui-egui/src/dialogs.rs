@@ -5280,7 +5280,7 @@ fn confirm_part4(app: &mut DesignApp, mut d: Dialog) -> Result<Value, String> {
                 app.ui.dialog = Some(d);
                 return Err(refusal);
             }
-            let mut prefs = json!({"scaleStrokes": d.b("scaleStrokes"), "dimensionsIncludeStroke": d.b("dimensionsIncludeStroke"), "transformationsAreTotals": d.b("transformationsAreTotals"), "absolutePageNumbers": d.b("absolutePageNumbers"), "highlightHj": d.b("highlightHj"), "highlightKeeps": d.b("highlightKeeps"), "highlightCustomTracking": d.b("highlightCustomTracking"), "highlightSubstitutedFonts": d.b("highlightSubstitutedFonts"), "richBlackOutput": d.b("richBlackOutput"), "typographersQuotes": d.b("typographersQuotes"), "showFontNamesInEnglish": d.b("showFontNamesInEnglish"), "smartTextReflow": d.b("smartTextReflow"),
+            let mut prefs = json!({"scaleStrokes": d.b("scaleStrokes"), "dimensionsIncludeStroke": d.b("dimensionsIncludeStroke"), "transformationsAreTotals": d.b("transformationsAreTotals"), "absolutePageNumbers": d.b("absolutePageNumbers"), "highlightHj": d.b("highlightHj"), "highlightKeeps": d.b("highlightKeeps"), "highlightCustomTracking": d.b("highlightCustomTracking"), "highlightSubstitutedFonts": d.b("highlightSubstitutedFonts"), "richBlackOutput": d.b("richBlackOutput"), "typographersQuotes": d.b("typographersQuotes"), "showFontNamesInEnglish": d.b("showFontNamesInEnglish"),
                     "autocorrect": d.b("autocorrect"), "showAddedText": d.b("showAddedText"), "showNoteAnchors": d.b("showNoteAnchors"),
                     "recoveryMinutes": d.n("recoveryMinutes").unwrap_or(0.5), "linkTextFiles": d.b("linkTextFiles"),
                     "relinkPreservesDimensions": d.b("relinkPreservesDimensions"), "checkLinksOnOpen": d.b("checkLinksOnOpen"),
@@ -6246,6 +6246,11 @@ fn preferences_document(d: &Dialog) -> Map<String, Value> {
     }
     doc["overprintBlack"] = json!(d.b("overprintBlack"));
     doc["glyphFallback"] = json!(d.b("glyphFallback"));
+    for k in preferences::SMART_TEXT_REFLOW {
+        if let Some(v) = d.fields.get(&format!("smartTextReflow.{k}")) {
+            doc["smartTextReflow"][k] = v.clone();
+        }
+    }
     // Compose Using belongs to an open document; the draft has none without one.
     if let Some(using) = d.fields.get("composeUsing").filter(|v| v.is_string()) {
         doc["composeUsing"] = using.clone();
@@ -6266,6 +6271,7 @@ fn preferences_default_fields(key: &str) -> Vec<(String, Option<Value>)> {
         "baselineGrid" => members("bg.", &["start", "increment", "relativeTo", "viewThreshold", "color"]),
         "grid" => members("grid.", &["horizontal", "vertical", "subdivisions", "inBack", "color"]),
         "advancedType" => members("adv.", &["superscriptSize", "superscriptPosition", "subscriptSize", "subscriptPosition"]),
+        "smartTextReflow" => members("smartTextReflow.", preferences::SMART_TEXT_REFLOW),
         "pasteboard" => vec![("pasteboard.h".to_owned(), Some(json!(0))), ("pasteboard.v".to_owned(), Some(json!(1)))],
         _ => vec![(key.to_owned(), None)],
     }

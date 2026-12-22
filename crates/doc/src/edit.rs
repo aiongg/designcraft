@@ -239,9 +239,13 @@ impl Document {
         xf
     }
 
-    /// Insert an item into a spread at `index` (None = front).
-    pub fn insert_item(&mut self, r: SpreadRef, item: Item, index: Option<usize>) -> Result<ItemId> {
+    /// Insert an item into a spread at `index` (None = front). Only a parent page has a primary
+    /// text frame, so an item loses that mark on a document spread.
+    pub fn insert_item(&mut self, r: SpreadRef, mut item: Item, index: Option<usize>) -> Result<ItemId> {
         let id = item.id;
+        if let SpreadRef::Doc(_) = r {
+            item.clear_primary_marks();
+        }
         let sp = self.spread_mut(r).ok_or_else(|| DocError::Invalid(format!("no spread {r:?}")))?;
         match index {
             None => sp.items.push(Arc::new(item)),

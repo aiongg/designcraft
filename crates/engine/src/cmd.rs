@@ -72,6 +72,7 @@ pub mod preflight;
 pub mod prefs;
 mod prepress;
 mod presets;
+pub(crate) mod primary_frame;
 mod print;
 #[cfg(not(target_arch = "wasm32"))]
 pub use print::job_options as print_job_options;

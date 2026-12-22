@@ -536,6 +536,7 @@ fn assign_page(dst: &mut Document, loc: Option<(usize, usize)>, from: &Page, own
     p.margins = from.margins;
     p.columns = p.columns_from(from);
     p.local_margins = from.local_margins;
+    p.overridden = from.overridden.clone();
     p.width = from.width;
     p.height = from.height;
     if size_changed {

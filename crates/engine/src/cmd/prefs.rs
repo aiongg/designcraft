@@ -25,6 +25,7 @@ pub const DOC_KEYS: &[&str] = &[
     "glyphFallback",
     "rulerOrigin",
     "composeUsing",
+    "smartTextReflow",
 ];
 
 /// The `DOC_KEYS` that `Prefs::document_defaults` keeps for new documents: all but the five
@@ -41,6 +42,7 @@ pub const DOCUMENT_DEFAULT_KEYS: &[&str] = &[
     "advancedType",
     "overprintBlack",
     "glyphFallback",
+    "smartTextReflow",
 ];
 
 pub fn specs() -> Vec<CommandSpec> {
@@ -68,7 +70,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Preferences",
             [],
             None,
-            "{showHiddenCharacters?, typographersQuotes?, polygonSides?, starInset?, scaleStrokes?, dimensionsIncludeStroke?, transformationsAreTotals?, absolutePageNumbers?, highlightHj?, highlightKeeps?, highlightCustomTracking?, highlightSubstitutedFonts?, richBlackOutput?, favoriteFonts?: [family], recentFonts?: [family], showFontNamesInEnglish?, smartTextReflow?, autocorrect?, autocorrectList?: [[word, correction]], showAddedText?, showNoteAnchors?, cjkFeatures?: bool|null (CJK-only menu items and dialogs shown; null follows the interface language), rtlFeatures?: bool|null (right-to-left controls shown; null follows the interface language), linkTextFiles? (Create Links When Placing Text and Spreadsheet Files), relinkPreservesDimensions? (a relinked graphic keeps its box; off: its scale), relinkFolder?: original|recent|document (where relink pickers start), findMissingLinks?: auto|ask|off (on open), checkLinksOnOpen?, recoveryMinutes?, recentFilesMax?: 0–100, saveFormat?: designcraft|idml (Save documents as), defaultUnits?: {horizontalUnits?, verticalUnits?, rulerOrigin?, keyboardIncrement? (pt), kerningIncrement? (1/1000 em)} (Units & Increments of new documents), clipboardPaste?: formatted|textOnly (content from other applications pastes with its formatting or as plain text), documentDefaults?: {baselineGrid?, grid?, pasteboard?, marginColor?, columnColor?, bleedColor?, slugColor?, advancedType?, overprintBlack?, glyphFallback?} (what new documents start with, in document.preferences form; objects merge one level deep; null restores the factory value)} → all application preferences",
+            "{showHiddenCharacters?, typographersQuotes?, polygonSides?, starInset?, scaleStrokes?, dimensionsIncludeStroke?, transformationsAreTotals?, absolutePageNumbers?, highlightHj?, highlightKeeps?, highlightCustomTracking?, highlightSubstitutedFonts?, richBlackOutput?, favoriteFonts?: [family], recentFonts?: [family], showFontNamesInEnglish?, smartTextReflow?: bool (the open document's Smart Text Reflow switch, else the one for new documents; not reported: read document.preferences or prefs.documentDefaults), autocorrect?, autocorrectList?: [[word, correction]], showAddedText?, showNoteAnchors?, cjkFeatures?: bool|null (CJK-only menu items and dialogs shown; null follows the interface language), rtlFeatures?: bool|null (right-to-left controls shown; null follows the interface language), linkTextFiles? (Create Links When Placing Text and Spreadsheet Files), relinkPreservesDimensions? (a relinked graphic keeps its box; off: its scale), relinkFolder?: original|recent|document (where relink pickers start), findMissingLinks?: auto|ask|off (on open), checkLinksOnOpen?, recoveryMinutes?, recentFilesMax?: 0–100, saveFormat?: designcraft|idml (Save documents as), defaultUnits?: {horizontalUnits?, verticalUnits?, rulerOrigin?, keyboardIncrement? (pt), kerningIncrement? (1/1000 em)} (Units & Increments of new documents), clipboardPaste?: formatted|textOnly (content from other applications pastes with its formatting or as plain text), documentDefaults?: {baselineGrid?, grid?, pasteboard?, marginColor?, columnColor?, bleedColor?, slugColor?, advancedType?, overprintBlack?, glyphFallback?, smartTextReflow?} (what new documents start with, in document.preferences form; objects merge one level deep; null restores the factory value)} → all application preferences",
             super::always,
             |s, p| {
                 // The enum preferences get a message naming their values, not serde's.
@@ -82,13 +84,30 @@ pub fn specs() -> Vec<CommandSpec> {
                 // `documentDefaults` is absent from the serialized prefs while empty, and its
                 // `null`s remove keys, so `merge` doesn't take it.
                 let mut p = p.clone();
-                let given = p.as_object_mut().and_then(|o| o.remove("documentDefaults"));
+                let mut take = |key: &str| p.as_object_mut().and_then(|o| o.remove(key));
+                let given = take("documentDefaults");
+                // Smart Text Reflow is a document's setting: the open document's, else the default
+                // for new ones.
+                let reflow = match take("smartTextReflow") {
+                    None => None,
+                    Some(Value::Bool(on)) => Some(on),
+                    Some(v) => return Err(bad("prefs.set", format!("smartTextReflow must be a boolean, not {v}"))),
+                };
                 let cur = serde_json::to_value(&s.prefs).map_err(|e| bad("prefs.set", e.to_string()))?;
                 let new = merge("prefs.set", cur, &p, None)?;
                 let mut prefs: crate::Prefs = serde_json::from_value(new).map_err(|e| bad("prefs.set", e.to_string()))?;
                 prefs.default_units.check().map_err(|e| bad("prefs.set", e))?;
+                let switched = |on: bool| serde_json::json!({"smartTextReflow": {"enabled": on}});
+                if let Some(on) = reflow.filter(|_| s.active().is_none()) {
+                    prefs.document_defaults = set_document_defaults(&prefs.document_defaults, &switched(on))?;
+                }
                 if let Some(given) = given {
                     prefs.document_defaults = set_document_defaults(&prefs.document_defaults, &given)?;
+                }
+                if let Some(on) = reflow
+                    && s.active().is_some_and(|st| st.doc.settings.smart_text_reflow.enabled != on)
+                {
+                    s.execute("document.preferences", &switched(on))?;
                 }
                 s.prefs = prefs;
                 s.prefs.trim_recent_files();
@@ -107,18 +126,16 @@ pub fn specs() -> Vec<CommandSpec> {
                 // vertical ones too, as `file.new` without a preset or units does.
                 let mut st = DocSettings { horizontal_units: s.prefs.default_units.horizontal_units, ..Default::default() };
                 s.prefs.apply_new_document(&mut st, false);
-                let all = serde_json::to_value(&st).map_err(|e| bad("prefs.documentDefaults", e.to_string()))?;
-                let mut out: Map<String, Value> = all
+                // Compose Using is chosen per document, so it is not among the
+                // `DOCUMENT_DEFAULT_KEYS` and every new document starts with `both`.
+                let all = document_settings(&st).map_err(|e| bad("prefs.documentDefaults", e.to_string()))?;
+                let out: Map<String, Value> = all
                     .as_object()
                     .into_iter()
                     .flatten()
                     .filter(|(k, _)| DOC_KEYS.contains(&k.as_str()))
                     .map(|(k, v)| (k.clone(), v.clone()))
                     .collect();
-                // The save leaves out the default, `both`; as in `document.preferences`, the
-                // response always names it. Compose Using is chosen per document, so it is not
-                // among the `DOCUMENT_DEFAULT_KEYS` and every new document starts with `both`.
-                out.insert("composeUsing".into(), serde_json::to_value(st.compose_using).unwrap_or_default());
                 Ok(Value::Object(out))
             }
         ),
@@ -127,15 +144,11 @@ pub fn specs() -> Vec<CommandSpec> {
             "Document Preferences",
             [],
             None,
-            "{horizontalUnits?, verticalUnits?: points|picas|inches|millimeters|…, keyboardIncrement? (pt), kerningIncrement? (1/1000 em: Alt+Left/Right in text), baselineGrid?: {start, increment, relativeTo, color, viewThreshold}, grid?: {horizontal, vertical, subdivisions, color, inBack}, pasteboard?: [h, v], marginColor?, columnColor?, bleedColor?, slugColor?: [r, g, b], advancedType?: {superscriptSize, superscriptPosition, subscriptSize, subscriptPosition} (%), overprintBlack?, glyphFallback? (draw characters the font lacks from fallback fonts; off: as the font's missing-glyph box), rulerOrigin?: spread|page|spine (what rulers and X/Y measure from, with the zero point), composeUsing?: userDictionary|document|both (the hyphenation exceptions that compose the document: the user dictionaries', the document's, or both with the document's entry first)} → those settings",
+            "{horizontalUnits?, verticalUnits?: points|picas|inches|millimeters|…, keyboardIncrement? (pt), kerningIncrement? (1/1000 em: Alt+Left/Right in text), baselineGrid?: {start, increment, relativeTo, color, viewThreshold}, grid?: {horizontal, vertical, subdivisions, color, inBack}, pasteboard?: [h, v], marginColor?, columnColor?, bleedColor?, slugColor?: [r, g, b], advancedType?: {superscriptSize, superscriptPosition, subscriptSize, subscriptPosition} (%), overprintBlack?, glyphFallback? (draw characters the font lacks from fallback fonts; off: as the font's missing-glyph box), rulerOrigin?: spread|page|spine (what rulers and X/Y measure from, with the zero point), composeUsing?: userDictionary|document|both (the hyphenation exceptions that compose the document: the user dictionaries', the document's, or both with the document's entry first), smartTextReflow?: {enabled?, addPagesTo?: endOfStory|endOfDocument|endOfSection, limitToPrimary?, preserveFacingSpreads?, deleteEmptyPages?} (Smart Text Reflow: with `enabled`, pages are added and removed as the primary story grows and shrinks; the other options are saved but not followed yet)} → those settings",
             has_doc,
             |s, p| {
-                let settings = &s.doc()?.doc.settings;
-                let mut cur = serde_json::to_value(settings).map_err(|e| bad("document.preferences", e.to_string()))?;
-                // The save leaves out the default, `both`; the command always names it.
-                if let Some(o) = cur.as_object_mut() {
-                    o.insert("composeUsing".into(), serde_json::to_value(settings.compose_using).unwrap_or_default());
-                }
+                check_smart_text_reflow(p.get("smartTextReflow")).map_err(|e| bad("document.preferences", e))?;
+                let cur = document_settings(&s.doc()?.doc.settings).map_err(|e| bad("document.preferences", e.to_string()))?;
                 let new = merge("document.preferences", cur, p, Some(DOC_KEYS))?;
                 let settings = serde_json::from_value(new.clone()).map_err(|e| bad("document.preferences", e.to_string()))?;
                 if p.as_object().is_some_and(|o| !o.is_empty()) {
@@ -157,11 +170,42 @@ pub fn specs() -> Vec<CommandSpec> {
     ]
 }
 
+/// `settings` as `document.preferences` reads and names them: with Compose Using and Smart Text
+/// Reflow, which a saved document leaves out at their defaults.
+pub fn document_settings(settings: &DocSettings) -> serde_json::Result<Value> {
+    let mut v = serde_json::to_value(settings)?;
+    if let Some(o) = v.as_object_mut() {
+        o.insert("composeUsing".into(), serde_json::to_value(settings.compose_using)?);
+        o.insert("smartTextReflow".into(), serde_json::to_value(settings.smart_text_reflow)?);
+    }
+    Ok(v)
+}
+
+/// Refuses a `smartTextReflow` that isn't an object, or a field in it of another kind, by name.
+/// (`merge` refuses fields it doesn't have.)
+fn check_smart_text_reflow(v: Option<&Value>) -> std::result::Result<(), String> {
+    let Some(v) = v else { return Ok(()) };
+    let Some(fields) = v.as_object() else { return Err("smartTextReflow must be an object".into()) };
+    for (k, v) in fields {
+        match k.as_str() {
+            "addPagesTo" if serde_json::from_value::<designcraft_doc::AddPagesTo>(v.clone()).is_err() => {
+                return Err("smartTextReflow.addPagesTo must be endOfStory, endOfDocument or endOfSection".into());
+            }
+            "enabled" | "limitToPrimary" | "preserveFacingSpreads" | "deleteEmptyPages" if !v.is_boolean() => {
+                return Err(format!("smartTextReflow.{k} must be a boolean"));
+            }
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
 /// `base` with `entries` (`document.preferences` keys among `DOCUMENT_DEFAULT_KEYS`) merged in as
 /// `document.preferences` merges them. The one check new-document defaults go through: when
 /// `prefs.set` takes them, when a new document gets them and when `prefs.json` is loaded.
 pub(crate) fn merged_settings(base: &DocSettings, entries: &Map<String, Value>) -> std::result::Result<DocSettings, String> {
-    let cur = serde_json::to_value(base).map_err(|e| e.to_string())?;
+    check_smart_text_reflow(entries.get("smartTextReflow"))?;
+    let cur = document_settings(base).map_err(|e| e.to_string())?;
     let new = merge("prefs.set", cur, &Value::Object(entries.clone()), Some(DOCUMENT_DEFAULT_KEYS)).map_err(|e| match e {
         crate::EngineError::BadParams { msg, .. } => msg,
         e => e.to_string(),

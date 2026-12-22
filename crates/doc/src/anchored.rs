@@ -136,7 +136,9 @@ impl Default for AnchoredObject {
 
 impl Story {
     /// Insert an anchored object at `pos`.
-    pub fn insert_object(&mut self, pos: usize, obj: AnchoredObject) {
+    pub fn insert_object(&mut self, pos: usize, mut obj: AnchoredObject) {
+        // A frame in text is no parent page's primary text frame.
+        obj.item.clear_primary_marks();
         self.insert_point::<crate::marks::ObjectKind>(pos, obj);
     }
 

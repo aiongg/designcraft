@@ -115,20 +115,20 @@ pub(super) fn specs() -> Vec<CommandSpec> {
             "Apply Parent to Pages…",
             ["Layout", "Pages"],
             None,
-            "{pages: [0-based page indices] | 1-based range string (\"1-5, 8\", \"8-\", \"all\"), parent: id|\"A-Parent\"|\"A\"|null (null or \"[None]\" clears), adjustLayout?: bool (objects follow margins and columns that change with the parent, by the rules of layout.adjustment; default: whether those are enabled)} → {applied: how many pages took the parent, adjusted? (as for layout.adjust)}",
+            "{pages: [0-based page indices] | 1-based range string (\"1-5, 8\", \"8-\", \"all\"), parent: id|\"A-Parent\"|\"A\"|null (null or \"[None]\" clears), adjustLayout?: bool (objects follow margins and columns that change with the parent, by the rules of layout.adjustment; default: whether those are enabled)} → {applied: how many pages took the parent, unflowed: [0-based indices of the pages whose primary text frame stayed as it was, because the parent has none for that page], adjusted? (as for layout.adjust)} — the primary story flows into the parent's primary text frame",
             has_doc,
             |s, p| {
-                const ID: &str = "layout.pages.applyParent";
+                const ID: &str = crate::cmd::primary_frame::APPLY_PARENT;
                 let pages = apply_parent_pages(ID, s.doc()?.doc.page_count(), p)?;
                 let applied = distinct_pages(&pages);
                 let parent = parent_ref(ID, &s.doc()?.doc, p.get("parent"))?.unwrap_or(None);
                 let mode = adjust_mode(ID, p, &s.doc()?.doc)?;
                 s.edit(|d, _| {
                     let before = (mode != AdjustMode::Off).then(|| LayoutSnapshot::take(d, mode));
-                    d.apply_parent(&pages, parent)?;
+                    let unflowed = crate::cmd::primary_frame::apply_parent(d, &pages, parent)?;
                     let opts = AdjustOptions::from(&d.settings.layout_adjustment);
                     let adjusted = before.map(|b| adjust_layout(ID, d, &b, &opts)).transpose()?;
-                    Ok(with_report(json!({"applied": applied}), mode, adjusted))
+                    Ok(with_report(json!({"applied": applied, "unflowed": unflowed}), mode, adjusted))
                 })
             }
         ),
