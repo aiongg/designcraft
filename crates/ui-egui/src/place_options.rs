@@ -159,6 +159,10 @@ mod tests {
 
         app.run("place.options", json!({"replaceSelected": true})).unwrap();
         app.run("selection.set", json!({"ids": [frame]})).unwrap();
+        let after = app.place_file(Way::Place, json!({"base64": svg(20), "name": "new.svg"}), "new.svg".into()).unwrap();
+        assert_eq!(after["replaced"], false, "a picture waits already: this one goes after it");
+        app.run("place.cancel", json!({})).unwrap();
+        app.run("selection.set", json!({"ids": [frame]})).unwrap();
         assert_eq!(app.place_file(Way::Place, json!({"base64": svg(20), "name": "new.svg"}), "new.svg".into()).unwrap()["replaced"], true);
     }
 }

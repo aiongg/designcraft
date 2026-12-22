@@ -746,9 +746,10 @@ fn links_a_hidden_column_stays_hidden_after_the_preferences_are_saved_and_loaded
         frame(&mut h, Some(Event::PointerButton { pos: page, button: PointerButton::Secondary, pressed, modifiers: Modifiers::NONE }));
     }
     idle(&mut h, 3);
-    let check =
-        h.query_all_by_label("Page").find(|n| n.accesskit_node().role() != Role::ColumnHeader).expect("the header menu lists the columns").rect();
-    click_at(&mut h, check);
+    let check = menu_row(&h, "Page").expect("the header menu lists the columns");
+    click_at(&mut h, check.rect);
+    let shown = columns::shown(&columns::layout(h.state().ui.links_columns.as_ref()));
+    assert_eq!(shown, ["name", "status", "effectivePpi"], "the check at {:?} hides its column", check.rect);
     key(&mut h, Key::Escape);
     assert!(header(&h, "Page").is_none());
 
@@ -769,10 +770,13 @@ fn ui_links_update_all_reloads_every_modified_link_in_one_undo_step() {
     for (index, name) in ["one.txt", "two.txt"].into_iter().enumerate() {
         let path = dir.join(name);
         std::fs::write(&path, "Before").unwrap();
+        // The frame of the first file, still selected, would take the second one.
+        app.run("selection.set", json!({"ids": []})).unwrap();
         let y = 72 + 100 * index;
         let placed = app.run("file.place", json!({"path": path.to_string_lossy(), "link": true, "rect": [72, y, 300, y + 80]})).unwrap();
         stories.push(StoryId(placed["story"].as_u64().unwrap()));
     }
+    assert_ne!(stories[0], stories[1]);
     let text = |app: &DesignApp, s: StoryId| app.session.active().unwrap().doc.story(s).unwrap().text.clone();
     let mut h = harness(app);
     wait_for_status(&mut h, "Modified", 0);
@@ -1012,6 +1016,7 @@ fn links_panel_menu_opens_by_key_runs_a_row_and_gives_the_focus_back() {
         }
         key(&mut h, Key::ArrowDown);
     }
+    assert!(menu_row(&h, SEARCH).unwrap().focused, "the arrows reach the row");
     let before = h.state().ui.relink_search_folder;
     key(&mut h, Key::Enter);
     idle(&mut h, 6);
