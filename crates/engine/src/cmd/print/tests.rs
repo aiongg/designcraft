@@ -715,7 +715,9 @@ fn a_job_says_what_its_file_holds() {
     use super::color::{PageColors, Pictures, print_sent_colors};
     use designcraft_color::cms::{COATED_FOGRA39, Cms, ColorSettings, DocProfile, Intent, SRGB};
     use designcraft_color::{Color, Swatch};
-    let (rgb, ink) = ([0.9, 0.2, 0.1], [0.6, 0.3, 0.1, 0.05]);
+    // A colour every profile can print: how one it can't is brought in differs between a profile's table, which the file is
+    // converted with, and the press model behind it, which `inks` asks.
+    let (rgb, ink) = ([0.6, 0.4, 0.3], [0.6, 0.3, 0.1, 0.05]);
     let mut s = Session::new();
     s.execute("file.new", &json!({"width": 100, "height": 100, "pages": 1})).unwrap();
     s.edit(|d, _| {
@@ -796,7 +798,9 @@ fn a_job_says_what_its_file_holds() {
                         // PDF/X-1a without a conversion of its own reads the document's RGB numbers as sRGB.
                         let from = if name == designcraft_pdf::DOCUMENT_CMYK && mode != "cmyk" { SRGB } else { own_rgb };
                         assert!(held.rgb.is_empty() && held.cmyk.len() >= 2, "{what}");
-                        assert!(nearest(&held.cmyk, inks(into, from)) < nearest(&held.cmyk, inks(not, from)), "the inks of {into}: {what}");
+                        let (expected, others) = (inks(into, from), inks(not, from));
+                        let near = nearest(&held.cmyk, expected);
+                        assert!(near < 0.03 && near < nearest(&held.cmyk, others), "{expected:?} of {into}, not {others:?}: {what}");
                         let kept = holds(&held.cmyk, &ink, 0.01);
                         assert_eq!(kept, into == own_cmyk || sent.preserved == Some("CMYK"), "{what}");
                         assert_eq!((&said["writtenAs"], &said["destination"]), (&json!("cmyk"), &json!(into)), "{what}");
