@@ -42,9 +42,9 @@ pub(crate) use pdf_job::page_limit;
 pub use pdf_job::{export_pdf_files, oversized_pages};
 pub(crate) use pdf_options::refuse_file_export_only;
 pub use pdf_rules::{PdfState, Unavailable, unavailable as pdf_unavailable};
-pub use presets::{pdf_preset, pdf_presets};
+pub use presets::{DEFAULT_PRESET, find as find_pdf_preset, pdf_preset, pdf_preset_description, pdf_presets};
 pub use registry::specs;
-pub(crate) use settings::{Stored, book_page_numbering, book_params, effective_params, effective_params_with};
+pub(crate) use settings::{PresetUse, Stored, book_page_numbering, book_params, effective_params, effective_params_with};
 pub use settings::{Unknown, from_params};
 
 #[cfg(test)]

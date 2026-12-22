@@ -292,10 +292,16 @@ fn warned_pages(d: &designcraft_doc::Document, p: &Value) -> Result<Option<Vec<u
 }
 
 pub(super) fn export_pdf(s: &mut Session, p: &Value) -> Result<Value> {
-    let p = &super::settings::effective_params(s, "file.exportPdf", designcraft_doc::OutputKind::PdfExport, p)?;
+    let stored = super::settings::Stored::Document(s, &s.doc()?.doc);
+    let resolved = super::settings::effective_params_with(stored, "file.exportPdf", designcraft_doc::OutputKind::PdfExport, p)?;
+    let p = &resolved.params;
     let flatten_with = flatten_settings(s, "file.exportPdf", p)?;
     let source = super::pdf_job::Source { doc: &s.doc()?.doc, cache: &s.cache, flatten: flatten_with.as_ref() };
-    super::pdf_job::run(&source, p, &mut super::jobs::pdf_progress, &super::jobs::cancelled)
+    let mut result = super::pdf_job::run(&source, p, &mut super::jobs::pdf_progress, &super::jobs::cancelled)?;
+    if let Some(preset) = resolved.preset {
+        preset.report(&mut result);
+    }
+    Ok(result)
 }
 
 /// The PDF `file.exportPdf` writes for `p`, with its warnings: the print PDF

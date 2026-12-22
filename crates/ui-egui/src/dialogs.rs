@@ -5484,7 +5484,7 @@ fn confirm_part3(app: &mut DesignApp, d: Dialog) -> Result<Value, String> {
                 }
                 // Keep the dialog open, saying why, rather than ask where to save what the export would refuse.
                 // The engine's rule decides; the dialog says it in its own words, not as the key it names.
-                if designcraft_engine::cmd::book::check_export_merge(&book_chapter_counts(&d), &params).is_err() {
+                if designcraft_engine::cmd::book::check_export_merge(&app.session, &book_chapter_counts(&d), &params).is_err() {
                     let message = crate::i18n::tr(&app.ui.language, export_forms::MERGE_NOTE).to_string();
                     let mut held = d;
                     held.fields.insert("status".into(), json!(message));

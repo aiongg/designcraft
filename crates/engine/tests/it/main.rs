@@ -46,6 +46,7 @@ mod pdf_backend;
 mod pdf_flatten_print_regressions;
 #[cfg(not(target_arch = "wasm32"))]
 mod pdf_flattening;
+mod pdf_presets;
 mod preflight_resolution;
 mod presets;
 mod primary_frame_columns;

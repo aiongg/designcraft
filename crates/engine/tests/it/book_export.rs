@@ -102,7 +102,7 @@ fn what_the_export_dialog_is_told_is_what_the_export_does() {
                 p["pages"] = json!(pages);
             }
             assert_eq!(export_merges(&counts, &p).unwrap(), merges, "{p}");
-            let asked = check_export_merge(&counts, &p);
+            let asked = check_export_merge(&s, &counts, &p);
             let exported = s.execute("book.exportPdf", &p);
             assert_eq!(asked.is_ok(), exported.is_ok(), "{p}: {asked:?} / {exported:?}");
             if let (Err(a), Err(e)) = (asked, exported) {
@@ -112,7 +112,7 @@ fn what_the_export_dialog_is_told_is_what_the_export_does() {
     }
     // A range that does not parse is the export's to report.
     assert!(export_merges(&counts, &json!({"pages": "9"})).is_err());
-    assert!(check_export_merge(&counts, &json!({"pages": "9", "standard": "x4"})).is_ok());
+    assert!(check_export_merge(&s, &counts, &json!({"pages": "9", "standard": "x4"})).is_ok());
 }
 
 #[test]

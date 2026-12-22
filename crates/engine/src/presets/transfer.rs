@@ -10,8 +10,8 @@ use designcraft_doc::presets::{PresetEntry, same_name};
 use serde::{Deserialize, Serialize};
 
 use super::{
-    PresetKind, Source, bad_name, builtin, checked_name, doc_entries, find, folder, folder_error, free_name_from, kind, load_live, not_found,
-    not_in_document, noun, partly_done, same_settings, stored_name, user_exists, user_name,
+    Adapted, PresetKind, Source, bad_name, builtin, checked_name, doc_entries, find, folder, folder_error, free_name_from, kind, load_live,
+    not_found, not_in_document, noun, partly_done, same_settings, stored_name, user_exists, user_name,
 };
 use crate::cmd::bad;
 use crate::{Result, Session};
@@ -23,6 +23,8 @@ const BUILTIN_EMBED: &str = "built-in presets are available everywhere";
 pub enum Incoming<'a> {
     /// A preset file: its file name, whose stem names the preset, and its bytes.
     File { name: &'a str, bytes: &'a [u8] },
+    /// Another program's settings file of the kind's [`PresetKind::FOREIGN`] format.
+    Foreign { name: &'a str, bytes: &'a [u8] },
     /// The entries of one kind a document carries.
     Entries(&'a [PresetEntry]),
 }
@@ -52,6 +54,20 @@ pub struct Imported {
     /// Presets that were there already with the same settings.
     pub unchanged: Vec<String>,
     pub errors: Vec<EntryError>,
+    /// What became of the settings of an imported file, when some were converted or left out.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub converted: Vec<Converted>,
+}
+
+/// The settings of an imported file.
+#[derive(Clone, Debug, Serialize)]
+pub struct Converted {
+    /// The preset's name after the import.
+    pub name: String,
+    /// How many settings the preset has.
+    pub applied: usize,
+    /// `<setting>: <what was done>`, for each setting left out, changed or not available here.
+    pub notes: Vec<String>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -105,8 +121,14 @@ pub(super) fn import<T: PresetKind>(s: &mut Session, cmd: &str, incoming: Incomi
         Source::User => {}
     }
     let mut report = Imported { kind: T::ID, ..Imported::default() };
+    let mut adapted = None;
+    let mut one = |(name, value, read): (String, T, Adapted), foreign: bool| {
+        adapted = (foreign || !read.notes.is_empty()).then(|| (name.clone(), read));
+        vec![(name, value)]
+    };
     let entries = match incoming {
-        Incoming::File { name, bytes } => vec![read_file::<T>(s, cmd, name, bytes)?],
+        Incoming::File { name, bytes } => one(read_file::<T>(s, cmd, name, bytes)?, false),
+        Incoming::Foreign { name, bytes } => one(read_foreign::<T>(s, cmd, name, bytes)?, true),
         Incoming::Entries(list) => list
             .iter()
             .filter_map(|e| match entry::<T>(e) {
@@ -118,19 +140,42 @@ pub(super) fn import<T: PresetKind>(s: &mut Session, cmd: &str, incoming: Incomi
             })
             .collect(),
     };
-    match into {
-        Source::Document => import_into_document::<T>(s, cmd, entries, on_conflict, report),
-        _ => import_into_user::<T>(s, cmd, entries, on_conflict, report),
+    let mut report = match into {
+        Source::Document => import_into_document::<T>(s, cmd, entries, on_conflict, report)?,
+        _ => import_into_user::<T>(s, cmd, entries, on_conflict, report)?,
+    };
+    // One file, one preset: what the report says of it is about this one. Nothing was imported when it was skipped.
+    if let Some((name, Adapted { applied, notes })) = adapted
+        && report.skipped.is_empty()
+        && report.errors.is_empty()
+    {
+        let name = report.renamed.first().map_or(name, |r| r.to.clone());
+        report.converted.push(Converted { name, applied, notes });
     }
+    Ok(report)
 }
 
 /// A preset file as a name (the file name's stem) and checked settings.
-fn read_file<T: PresetKind>(s: &Session, cmd: &str, file_name: &str, bytes: &[u8]) -> Result<(String, T)> {
-    let mut value = folder::<T>(s).from_bytes(bytes).map_err(|e| bad(cmd, file_error::<T>(file_name, e)))?;
-    value.check().map_err(|e| bad(cmd, format!("`{file_name}`: {e}")))?;
+fn read_file<T: PresetKind>(s: &Session, cmd: &str, file_name: &str, bytes: &[u8]) -> Result<(String, T, Adapted)> {
+    let value = folder::<T>(s).from_bytes(bytes).map_err(|e| bad(cmd, file_error::<T>(file_name, e)))?;
+    imported::<T>(s, cmd, file_name, value)
+}
+
+/// Another program's settings file, as [`read_file`] gives a preset file.
+fn read_foreign<T: PresetKind>(s: &Session, cmd: &str, file_name: &str, bytes: &[u8]) -> Result<(String, T, Adapted)> {
+    let (value, read) = T::from_foreign(s, file_name, bytes).map_err(|e| bad(cmd, e))?;
+    let (name, value, mut adapted) = imported::<T>(s, cmd, file_name, value)?;
+    adapted.notes = read.notes.into_iter().chain(adapted.notes).collect();
+    Ok((name, value, Adapted { applied: read.applied, ..adapted }))
+}
+
+/// The settings `value` of file `file_name`, checked, with the name the preset takes.
+fn imported<T: PresetKind>(s: &Session, cmd: &str, file_name: &str, mut value: T) -> Result<(String, T, Adapted)> {
+    let refused = |e: String| bad(cmd, format!("`{file_name}`: {e}"));
+    let adapted = value.adapt_import(s).map_err(refused)?;
+    value.check().map_err(refused)?;
     let stem = Path::new(file_name).file_stem().and_then(|n| n.to_str()).unwrap_or_default();
-    let name = checked_name(stem).map_err(|e| bad(cmd, format!("`{file_name}`: {e}")))?;
-    Ok((name, value))
+    Ok((checked_name(stem).map_err(refused)?, value, adapted))
 }
 
 fn file_error<T: PresetKind>(file_name: &str, e: PresetFolderError) -> String {

@@ -23,12 +23,12 @@ pub(crate) use export::jobs as export_jobs;
 #[cfg(any(test, feature = "testing"))]
 pub use export::jobs::{Step as ExportStep, gate as export_gate};
 pub(crate) use export::print_pdf;
+pub use export::{
+    DEFAULT_PRESET as DEFAULT_PDF_PRESET, Unknown as UnknownOutputSetting, check_export_pdf, find_pdf_preset,
+    from_params as output_settings_from_params, image_export_size, image_files, pdf_preset, pdf_preset_description, pdf_presets,
+};
 pub use export::{ExportErrorKind, ExportFormat, JobInfo, JobProgress, JobState, export_formats, export_hints};
 pub use export::{PdfState, Unavailable, export_pdf_files, oversized_pages, pdf_unavailable};
-pub use export::{
-    Unknown as UnknownOutputSetting, check_export_pdf, from_params as output_settings_from_params, image_export_size, image_files, pdf_preset,
-    pdf_presets,
-};
 pub(crate) use export::{flatten_settings, pdf_export_report_with_progress};
 pub mod export_batch;
 mod file;
