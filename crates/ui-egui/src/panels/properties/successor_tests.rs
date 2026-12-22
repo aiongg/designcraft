@@ -232,6 +232,17 @@ fn links_panel_distinguishes_same_named_sources_and_keeps_link_actions() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// The texts in `shape` painted whole on more than one line, and where.
+fn wrapped_texts(shape: &egui::Shape, out: &mut Vec<(String, egui::Rect)>) {
+    match shape {
+        egui::Shape::Text(text) if !text.galley.elided && text.galley.rows.len() > 1 => {
+            out.push((text.galley.job.text.clone(), text.visual_bounding_rect()));
+        }
+        egui::Shape::Vec(shapes) => shapes.iter().for_each(|shape| wrapped_texts(shape, out)),
+        _ => {}
+    }
+}
+
 /// Successor of `links_panel_keeps_long_source_paths_inside_a_narrow_panel` on the installed framework: the same steps and checks, in a window whose context has the craft UI runtime.
 #[test]
 fn links_panel_keeps_long_source_paths_inside_a_narrow_panel() {
@@ -244,6 +255,12 @@ fn links_panel_keeps_long_source_paths_inside_a_narrow_panel() {
     assert!(name.width() > 40.0 && name.right() <= 240.0, "the name stays readable inside the narrow panel: {name:?}");
     link_rows(&h, "photo.svg")[0].click();
     h.run_steps(3);
+    let mut painted = Vec::new();
+    h.output().shapes.iter().for_each(|clipped| wrapped_texts(&clipped.shape, &mut painted));
+    assert!(
+        painted.iter().any(|(text, rect)| text == path && rect.right() <= 240.0),
+        "the selected path is painted in full and wraps inside the panel: {painted:?}"
+    );
     for label in ["Go To", "Relink to Folder…"] {
         assert!(h.get_by_label(label).rect().right() <= 240.0, "{label}");
     }

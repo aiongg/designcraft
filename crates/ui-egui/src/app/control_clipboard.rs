@@ -34,7 +34,7 @@ impl ControlClipboard {
         self.clip.borrow().text.clone()
     }
 
-    /// Another application copies `text`: whatever was copied here before is gone.
+    /// Another application, or a command that copies plain text, copies `text`: whatever was copied here before is gone.
     pub(crate) fn set_from_elsewhere(&mut self, text: String) {
         *self.clip.borrow_mut() = ControlClip { text: Some(text), ..Default::default() };
         self.routed = true;

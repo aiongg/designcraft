@@ -94,6 +94,7 @@ pub fn scrolls_itself(id: &str) -> bool {
     matches!(
         id,
         "pages"
+            | "links"
             | "history"
             | "specialCharacters"
             | "paragraphStyles"

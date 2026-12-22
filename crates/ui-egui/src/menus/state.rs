@@ -46,6 +46,12 @@ fn ui_command_available(app: &DesignApp, id: &str) -> Option<bool> {
     if id == "links.relinkExtensionDialog" {
         return Some(!cfg!(target_arch = "wasm32") && app.services.open_async.is_none() && app.session.active().is_some());
     }
+    // Copy Info takes the rows selected in the Links panel, File Information a graphic's row.
+    if matches!(id, "links.copyInfo" | "links.fileInfo") {
+        let doc = app.session.active().map(|st| (st.uid, st.identity_epoch));
+        let story = |key: &crate::panels::properties::LinkKey| matches!(key, crate::panels::properties::LinkKey::Story(_));
+        return Some(app.ui.lists.links.keys_of(doc).iter().any(|key| id == "links.copyInfo" || !story(key)));
+    }
     // The Control panel is drawn only over a document, and not in Presentation mode.
     if id == "window.controlBarFocus" {
         return Some(app.session.active().is_some() && app.ui.screen_mode != crate::ScreenMode::Presentation);
@@ -229,6 +235,7 @@ pub fn checked(app: &DesignApp, id: &str, params: &Value) -> Option<bool> {
             _ => return None,
         },
         "edit.dynamicSpelling" => app.ui.dynamic_spelling,
+        "links.showInfo" => app.ui.links_info_shown,
         "app.language" => app.ui.language == params.get("lang").and_then(Value::as_str).unwrap_or(""),
         "app.flattener" => app.ui.pdf_export.resolved_flatten(&app.ui.flattener) == params.get("preset").and_then(Value::as_str).unwrap_or(""),
         "window.taskBar" => app.ui.task_bar,
