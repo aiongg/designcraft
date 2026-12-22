@@ -9,6 +9,7 @@ use designcraft_doc::ColorGroup;
 use egui::Ui;
 use serde_json::{Value, json};
 
+use super::groups;
 use super::rows::{Landing, RowKey, row_key};
 use super::view::{SwatchSize, SwatchesView};
 use crate::DesignApp;
@@ -43,6 +44,17 @@ pub(super) enum Act {
         keys: Vec<RowKey>,
         to: Landing,
     },
+    /// To the end of a colour group, or of the top level.
+    MoveToGroup {
+        names: Vec<String>,
+        group: Option<String>,
+    },
+    /// `swatch.newColorGroup` with these parameters.
+    NewGroup(Value),
+    DuplicateGroup(String),
+    Ungroup(String),
+    /// With the swatches in them.
+    DeleteGroups(Vec<String>),
     Copy {
         drag: ColorDrag,
         to: DocKey,
@@ -51,7 +63,8 @@ pub(super) enum Act {
     SelectByName,
 }
 
-/// What the items act on, and which of them can run: the selected swatches, or for a row's menu the ones it is for.
+/// What the items act on, and which of them can run: the selected swatches and colour groups, or for a row's menu the ones
+/// it is for.
 #[derive(Clone, Debug, Default)]
 pub(super) struct PanelState {
     /// In pick order.
@@ -62,8 +75,8 @@ pub(super) struct PanelState {
     pub(super) duplicable: Vec<String>,
     /// The swatch Swatch Options opens.
     pub(super) options: Option<String>,
-    /// Colour group rows are selected beside the swatches.
-    mixed: bool,
+    /// The colour groups, in pick order.
+    pub(super) groups: Vec<String>,
     /// `names` holds gradients beside colours.
     gradients_and_colors: bool,
     /// No document is open: the items act on the default swatches.
@@ -71,7 +84,7 @@ pub(super) struct PanelState {
 }
 
 impl PanelState {
-    pub(super) fn new(swatches: &[Swatch], names: Vec<String>, mixed: bool, options: Option<String>, defaults: bool) -> Self {
+    pub(super) fn new(swatches: &[Swatch], names: Vec<String>, groups: Vec<String>, options: Option<String>, defaults: bool) -> Self {
         let found: Vec<&Swatch> = names.iter().filter_map(|name| swatches.iter().find(|w| w.name == *name)).collect();
         let of = |test: &dyn Fn(&Swatch) -> bool| found.iter().filter(|w| test(w)).map(|w| w.name.clone()).collect::<Vec<_>>();
         let gradients = found.iter().filter(|w| w.kind().class() == SwatchClass::Gradient).count();
@@ -79,11 +92,21 @@ impl PanelState {
             ordinary: of(&|w| !w.locked),
             duplicable: of(&duplicable),
             options,
-            mixed,
+            groups,
             gradients_and_colors: gradients != 0 && gradients != found.len(),
             defaults,
             names,
         }
+    }
+
+    /// Colour groups are selected beside swatches.
+    fn mixed(&self) -> bool {
+        !self.names.is_empty() && !self.groups.is_empty()
+    }
+
+    /// The one colour group selected, when nothing else is.
+    fn group(&self) -> Option<&String> {
+        self.groups.first().filter(|_| self.groups.len() == 1 && self.names.is_empty())
     }
 }
 
@@ -114,9 +137,33 @@ fn can_duplicate(s: &PanelState) -> Option<Reason> {
     }
 }
 
-pub(super) fn can_delete(s: &PanelState) -> Option<Reason> {
-    if s.mixed {
-        Some("Select swatches or color groups, not both")
+const NOT_BOTH: Reason = "Select swatches or color groups, not both";
+
+fn has_group(s: &PanelState) -> Option<Reason> {
+    s.group().is_none().then_some("Select one color group first")
+}
+
+fn can_delete_groups(s: &PanelState) -> Option<Reason> {
+    match (s.mixed(), s.groups.is_empty()) {
+        (true, _) => Some(NOT_BOTH),
+        (false, true) => Some("Select a color group first"),
+        (false, false) => None,
+    }
+}
+
+/// Why the footer's Delete, for the swatches or the groups selected, is off.
+pub(super) fn can_delete_selected(s: &PanelState) -> Option<Reason> {
+    if s.groups.is_empty() { can_delete(s) } else { can_delete_groups(s) }
+}
+
+/// What the footer's Delete does.
+pub(super) fn delete_selected(s: &PanelState) -> Act {
+    if s.groups.is_empty() { Act::Delete(s.names.clone()) } else { Act::DeleteGroups(s.groups.clone()) }
+}
+
+fn can_delete(s: &PanelState) -> Option<Reason> {
+    if s.mixed() {
+        Some(NOT_BOTH)
     } else if s.names.is_empty() {
         Some(SELECT_FIRST)
     } else if s.ordinary.len() < s.names.len() {
@@ -227,9 +274,34 @@ const DIALOG_ENTRIES: &[PanelMenuEntry] = &[
     OPTIONS,
     PanelMenuEntry { id: "color-theme", label: "Color Theme…", command: |_| Act::Open("swatch.addColorTheme"), enabled: always },
     PanelMenuEntry { id: "ink-manager", label: "Ink Manager…", command: |_| Act::Run("app.inkManager", json!({})), enabled: always },
-    PanelMenuEntry { id: "new-group", label: "New Color Group", command: |_| Act::Run("swatch.newColorGroup", json!({})), enabled: always },
     PanelMenuEntry { id: "load", label: "Load Swatches…", command: |_| Act::Run("app.loadSwatches", json!({})), enabled: always },
     PanelMenuEntry { id: "save", label: "Save Swatches for Exchange…", command: |_| Act::Run("app.saveSwatches", json!({})), enabled: always },
+];
+
+const NEW_GROUP: PanelMenuEntry =
+    PanelMenuEntry { id: "new-group", label: "New Color Group…", command: |_| Act::Run("app.newColorGroupDialog", json!({})), enabled: always };
+
+/// What a colour group's row and the panel menu do with the groups selected.
+const GROUP_ENTRIES: &[PanelMenuEntry] = &[
+    PanelMenuEntry {
+        id: "group-options",
+        label: "Color Group Options…",
+        command: |s| Act::Run("app.colorGroupOptionsDialog", json!({ "name": s.group() })),
+        enabled: has_group,
+    },
+    PanelMenuEntry {
+        id: "duplicate-group",
+        label: "Duplicate Color Group",
+        command: |s| Act::DuplicateGroup(s.group().cloned().unwrap_or_default()),
+        enabled: has_group,
+    },
+    PanelMenuEntry {
+        id: "ungroup",
+        label: "Ungroup Color Group",
+        command: |s| Act::Ungroup(s.group().cloned().unwrap_or_default()),
+        enabled: has_group,
+    },
+    PanelMenuEntry { id: "delete-group", label: "Delete Color Group", command: |s| Act::DeleteGroups(s.groups.clone()), enabled: can_delete_groups },
 ];
 
 pub(super) const PANEL_MENU: &[MenuRow] = &[
@@ -238,11 +310,17 @@ pub(super) const PANEL_MENU: &[MenuRow] = &[
     MenuRow::Entries(LIST_ENTRIES),
     MenuRow::Submenu("Sort", SORT_ENTRIES),
     MenuRow::Separator,
+    MenuRow::Entries(&[NEW_GROUP]),
+    MenuRow::Entries(GROUP_ENTRIES),
+    MenuRow::Separator,
     MenuRow::Sizes,
     MenuRow::Separator,
     MenuRow::Entries(DIALOG_ENTRIES),
     MenuRow::ResetDefaults,
 ];
+
+pub(super) const GROUP_ROW_MENU: &[MenuRow] =
+    &[MenuRow::Entries(GROUP_ENTRIES), MenuRow::Entries(&[NEW_GROUP]), MenuRow::Separator, MenuRow::SelectByName];
 
 pub(super) const SWATCH_ROW_MENU: &[MenuRow] = &[
     MenuRow::Entries(&[OPTIONS, DUPLICATE, DELETE, MERGE]),
@@ -252,8 +330,8 @@ pub(super) const SWATCH_ROW_MENU: &[MenuRow] = &[
     MenuRow::Entries(&[
         PanelMenuEntry {
             id: "new-group-with",
-            label: "New Color Group with Swatch",
-            command: |s| Act::Run("swatch.newColorGroup", json!({ "swatches": s.ordinary })),
+            label: "New Color Group from Selection",
+            command: |s| Act::NewGroup(json!({ "swatches": s.ordinary })),
             enabled: |s| s.ordinary.is_empty().then_some("Special swatches stay at the top of the list"),
         },
         PanelMenuEntry {
@@ -326,7 +404,7 @@ pub(super) fn draw(ui: &mut Ui, cx: &MenuCx<'_>, state: &PanelState, rows: &[Men
             }
             MenuRow::ColorGroups => {
                 // Special swatches stay where they are.
-                let to = |group: Option<&str>| Act::Run("swatch.moveToGroup", json!({ "swatches": state.ordinary, "group": group }));
+                let to = |group: Option<&str>| Act::MoveToGroup { names: state.ordinary.clone(), group: group.map(str::to_owned) };
                 let _ = Menu::submenu_row_enabled(
                     ui,
                     tr(lang, "Move to Color Group").to_owned(),
@@ -358,18 +436,6 @@ pub(super) fn draw(ui: &mut Ui, cx: &MenuCx<'_>, state: &PanelState, rows: &[Men
         }
     }
     chosen
-}
-
-/// The menu of the colour group row `name`.
-pub(super) fn group_menu(ui: &mut Ui, lang: &str, name: &str) -> Option<Act> {
-    let mut chosen = None;
-    for (label, command) in [("Color Group Options…", "app.colorGroupOptionsDialog"), ("Ungroup Color Group", "swatch.ungroupColorGroup")] {
-        if named_item(ui, tr(lang, label).to_owned(), label) {
-            chosen = Some(Act::Run(command, json!({ "name": name })));
-        }
-    }
-    Divider::horizontal().show(ui);
-    select_by_name(ui, lang).or(chosen)
 }
 
 /// Select by Name alone: the menu of the list's empty part, and the end of a colour group's.
@@ -447,7 +513,30 @@ impl Act {
                     say(app, "Swatches already in order.");
                 }
             }
-            Act::Move { keys, to } => move_rows(app, &keys, &to),
+            Act::Move { keys, to } => {
+                let names = super::rows::swatch_names(&keys);
+                let params = json!({ "names": names, "before": to.before, "group": to.group });
+                let moved = groups::move_swatches(app, "swatch.move", params, &names, to.group.as_deref());
+                announce_refusal(app, moved);
+            }
+            Act::MoveToGroup { names, group } => {
+                let params = json!({ "swatches": names, "group": group });
+                let moved = groups::move_swatches(app, "swatch.moveToGroup", params, &names, group.as_deref());
+                announce_refusal(app, moved);
+            }
+            Act::NewGroup(params) => {
+                let made = groups::create(app, params).map(|_| ());
+                announce_refusal(app, made);
+            }
+            Act::DuplicateGroup(name) => {
+                let made = groups::duplicate(app, &name);
+                announce_refusal(app, made);
+            }
+            Act::Ungroup(name) => {
+                let done = groups::ungroup(app, &name);
+                announce_refusal(app, done);
+            }
+            Act::DeleteGroups(names) => crate::dialogs::delete_swatch::request_groups(app, names),
             Act::Copy { drag, to } => copy_rows(app, &drag, to),
             Act::SelectByName => {}
         }
@@ -457,6 +546,13 @@ impl Act {
 /// Runs a command; a refusal goes to the status line and the live region.
 pub(super) fn execute(app: &mut DesignApp, id: &str, params: Value) -> Option<Value> {
     app.run(id, params).map_err(|e| app.status_announced(e)).ok()
+}
+
+/// A refusal goes to the status line and the live region.
+fn announce_refusal(app: &mut DesignApp, done: Result<(), String>) {
+    if let Err(e) = done {
+        app.status_announced(e);
+    }
 }
 
 pub(super) fn say(app: &mut DesignApp, text: &str) {
@@ -488,20 +584,5 @@ pub(super) fn select_made(app: &mut DesignApp, made: &[String]) {
     let (doc, _) = super::defaults::shown(app);
     if made.iter().any(|name| doc.swatch(name).is_some_and(|w| w.kind() == SwatchKind::Spot)) {
         say(app, "A copy of a spot color prints on its own plate.");
-    }
-}
-
-/// Moves the swatches of the rows `keys`; selected ones stay selected in the group they land in.
-fn move_rows(app: &mut DesignApp, keys: &[RowKey], to: &Landing) {
-    let names = super::rows::swatch_names(keys);
-    if execute(app, "swatch.move", json!({ "names": names, "before": to.before, "group": to.group })).is_none() {
-        return;
-    }
-    let Some(identity) = app.session.active().map(|st| (st.uid, st.identity_epoch)) else { return };
-    let list = app.ui.lists.swatches.of(identity);
-    for key in keys {
-        if let RowKey::Swatch { name, .. } = key {
-            list.rename(key, RowKey::Swatch { group: to.group.clone(), name: name.clone() });
-        }
     }
 }

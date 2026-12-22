@@ -323,6 +323,7 @@ pub(crate) fn form(id: &str) -> Option<Form> {
         super::table_sort_form::ID => Some(super::table_sort_form::FORM),
         "colorPicker" => Some(super::color_forms::COLOR_PICKER),
         super::delete_swatch::ID => Some(super::delete_swatch::FORM),
+        super::new_color_group::ID => Some(super::new_color_group::FORM),
         "swatchOptions" => Some(super::color_forms::SWATCH_OPTIONS),
         "colorGroupOptions" => Some(super::color_forms::COLOR_GROUP_OPTIONS),
         "layerSettings" => Some(super::color_forms::LAYER_SETTINGS),

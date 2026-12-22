@@ -235,7 +235,7 @@ fn installed_group_is_compact_localized_and_keyboard_creation_is_one_undo() {
     let journal = h.state().app.session.journal.len();
     tab_to(&mut h, "New Color Group");
     key(&mut h, Key::Space);
-    assert_eq!(calls(&h, journal, "swatch.newColorGroup"), [json!({})]);
+    assert_eq!(calls(&h, journal, "swatch.newColorGroup"), [json!({"fromItems": true})], "no row is selected, an object is");
     assert_eq!(h.state().app.session.active().unwrap().doc.color_groups.len(), before.len() + 1);
     assert_eq!(h.state().app.session.active().unwrap().doc.swatches, swatches);
     assert_eq!(undo_len(&h), undo + 1);

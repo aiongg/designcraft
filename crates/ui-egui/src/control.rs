@@ -692,6 +692,10 @@ fn handle_request(app: &mut DesignApp, ctx: &egui::Context, req: &ControlRequest
                     Ok(d) => d,
                     Err(e) => return err(e),
                 },
+                crate::dialogs::new_color_group::ID => match crate::dialogs::new_color_group::dialog(app, fields) {
+                    Ok(d) => d,
+                    Err(e) => return err(e),
+                },
                 crate::dialogs::eyedropper_form::ID => crate::dialogs::eyedropper_form::dialog(app, fields),
                 "preferences" => crate::dialogs::preferences_dialog(app, fields),
                 _ => crate::dialogs::Dialog::new(id, fields),

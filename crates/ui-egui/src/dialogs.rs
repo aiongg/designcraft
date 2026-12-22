@@ -17,6 +17,7 @@ mod color_forms;
 pub(crate) mod colormgmt_forms;
 mod command_form;
 pub mod delete_swatch;
+pub mod new_color_group;
 pub(crate) mod document_forms;
 pub(crate) mod export_forms;
 pub(crate) mod eyedropper_form;
@@ -3805,6 +3806,7 @@ pub(crate) fn dialog_title(app: &DesignApp, d: &Dialog) -> String {
         "colorPicker" => crate::i18n::tr(&app.ui.language, "Color Picker"),
         "swatchOptions" => crate::i18n::tr(&app.ui.language, "Swatch Options"),
         delete_swatch::ID => crate::i18n::tr(&app.ui.language, "Delete Swatch"),
+        new_color_group::ID => crate::i18n::tr(&app.ui.language, "New Color Group"),
         "colorGroupOptions" => crate::i18n::tr(&app.ui.language, "Color Group Options"),
         "layerSettings" => crate::i18n::tr(&app.ui.language, "Layer Options"),
         crate::effects_dialog::ID => crate::i18n::tr(&app.ui.language, "Effects"),
@@ -4792,6 +4794,7 @@ fn confirm_part2(app: &mut DesignApp, d: Dialog) -> Result<Value, String> {
             r
         }
         delete_swatch::ID => delete_swatch::confirm(app, d),
+        new_color_group::ID => new_color_group::confirm(app, d),
         "swatchOptions" | "colorGroupOptions" | "layerSettings" => {
             let r = match d.id.as_str() {
                 "swatchOptions" => options::confirm_swatch_options(app, &d),

@@ -3,8 +3,8 @@
 
 use craft_behavior::EditEvent;
 use craft_ui_widgets::contract::{
-    ActivateOn, Bind, CollectionEvent, CollectionResponse, DropAt, DropKind, DropPlace, ListDrag, Props as _, ReorderKeys, ReorderRule, RowHeight,
-    Scroll, SelectMode, Show as _, ShowCollection as _, ShowContainer as _, Sizing,
+    ActivateOn, Bind, CollectionEvent, CollectionResponse, DropAt, DropKind, DropPlace, ListDrag, Props as _, Rename, ReorderKeys, ReorderMove,
+    ReorderRule, RowHeight, Scroll, SelectMode, Show as _, ShowCollection as _, ShowContainer as _, Sizing, rename_pending,
 };
 use craft_ui_widgets::display::{Divider, Shade, Text};
 use craft_ui_widgets::layout_components::{Row, Stack};
@@ -20,9 +20,10 @@ use egui::{Rect, Ui, Vec2};
 use serde_json::json;
 
 use super::defaults;
+use super::groups;
 use super::marks::{FOLDER, paint_corner, row_label, with_marks};
-use super::menu::{self, Act, MenuCx, PanelState, SWATCH_ROW_MENU};
-use super::rows::{self, RowKey, RowKind, Rows, SwatchRow, group_open, set_group_open, swatch_names};
+use super::menu::{self, Act, GROUP_ROW_MENU, MenuCx, PanelState, SWATCH_ROW_MENU};
+use super::rows::{self, Landing, RowKey, RowKind, Rows, SwatchRow, group_names, group_open, set_group_open, swatch_names};
 use super::view::SwatchSize;
 use crate::DesignApp;
 use crate::i18n::tr;
@@ -102,15 +103,15 @@ pub fn show(app: &mut DesignApp, ui: &mut Ui) {
     menu::run(app, shown.inner.unwrap_or_default());
 }
 
-/// What the footer and the panel menu act on: the selected swatches. Swatch Options opens the one picked last, else the
-/// swatch in front.
+/// What the footer and the panel menu act on: the selected swatches and colour groups. Swatch Options opens the swatch
+/// picked last, else the one in front.
 fn panel_state(app: &mut DesignApp, doc: &Document, identity: DocKey, front: Option<&str>) -> PanelState {
     let keys = app.ui.lists.swatches.of(identity).keys();
     let names = swatch_names(keys);
-    let mixed = !names.is_empty() && keys.iter().any(|key| key.swatch().is_none());
+    let groups = group_names(keys);
     let listed = front.filter(|name| doc.swatch(name).is_some_and(|w| !w.hidden)).map(str::to_owned);
     let options = names.last().cloned().or(listed);
-    PanelState::new(&doc.swatches, names, mixed, options, identity == defaults::NO_DOCUMENT)
+    PanelState::new(&doc.swatches, names, groups, options, identity == defaults::NO_DOCUMENT)
 }
 
 /// Whether a colour drag is a paint the list of `identity` may add: any but its own rows, which move by its reorder.
@@ -125,21 +126,41 @@ fn list(app: &mut DesignApp, ui: &mut Ui, doc: &Document, identity: DocKey, list
     let view = app.ui.swatches_view;
     let ctx = ui.ctx().clone();
     let rows = rows::rows(&doc.swatches, &doc.color_groups, view.filter, &|group| group_open(&ctx, group));
+    if rows.is_empty() && rows.groups_only() {
+        rows::settle(app);
+        no_groups(ui, &lang, identity, natural);
+        return Vec::new();
+    }
     let mut names = NameSelect::load(&ctx, list_id, &lang);
     // The list's area in the last pass: an Alt+Cmd press there arms select-by-name before the list sees it.
     let area = ui.data(|d| d.get_temp::<Rect>(area_id(list_id))).unwrap_or(Rect::NOTHING);
     let held = names.before(ui, area, list_id);
     let picked = app.ui.lists.swatches.of(identity);
     let before = picked.bound().clone();
-    let frame = Frame { doc, identity, list_id, lang: &lang, current: front.and_then(|name| rows.of_swatch(name)), natural };
+    let reveal = if ui.is_sizing_pass() { None } else { groups::take_reveal(&ctx, identity) };
+    let frame = Frame { doc, identity, list_id, lang: &lang, current: front.and_then(|name| rows.of_swatch(name)), reveal, natural };
     let selection = Bind::bound(picked.bound());
     if view.size.chips_only() {
-        let out = grid(ui, &frame, &rows, &names, view.size, selection);
-        after(app, ui, &frame, &rows, out, (names, held, before), false)
+        let (out, renames) = grid(ui, &frame, &rows, &names, view.size, selection);
+        after(app, ui, &frame, &rows, out, (names, held, before), Some(renames))
     } else {
-        let out = tree(ui, &frame, &rows, &names, view.size, selection, !before.items.is_empty());
-        after(app, ui, &frame, &rows, out, (names, held, before), true)
+        let out = tree(ui, &frame, &rows, &names, view.size, selection, &before);
+        after(app, ui, &frame, &rows, out, (names, held, before), None)
     }
+}
+
+/// What stands in the list's place when only colour groups show and there are none.
+fn no_groups(ui: &mut Ui, lang: &str, identity: DocKey, natural: bool) {
+    let none = if identity == defaults::NO_DOCUMENT { "The default swatches have no color groups." } else { "This document has no color groups." };
+    let stack = Stack::new().id_salt(("swatches-no-groups", identity));
+    let stack = if natural { stack.fill_width() } else { stack.fill() };
+    stack.show(ui, |ui, _| {
+        Text::new(tr(lang, none).to_owned()).shade(Shade::Muted).sizing(Sizing::FillWidth).show(ui);
+        if identity != defaults::NO_DOCUMENT {
+            let hint = tr(lang, "Use New Color Group to make one.").to_owned();
+            Text::new(hint).role(TypeRole::Caption).shade(Shade::Muted).sizing(Sizing::FillWidth).show(ui);
+        }
+    });
 }
 
 fn area_id(list: egui::Id) -> egui::Id {
@@ -154,7 +175,25 @@ struct Frame<'a> {
     lang: &'a str,
     /// The row of the swatch in front.
     current: Option<RowKey>,
+    /// The group row to scroll to.
+    reveal: Option<RowKey>,
     natural: bool,
+}
+
+/// Whether a move in the list is a drag's, held or just let go, not a key's.
+fn dragged(ui: &Ui) -> bool {
+    ui.input(|i| i.pointer.any_down() || i.pointer.any_released())
+}
+
+/// Whether the list's rows `drag` may land ahead of row `insert`, over the row `over`, by a drag (`dragged`) or a key. A
+/// drag takes the place right under a folder as a drop onto the folder, which [`Rows::takes_into`] accepts instead.
+fn accepts(rows: &Rows, dragged: bool, drag: &ListDrag<RowKey>, over: Option<&RowKey>, insert: usize) -> bool {
+    rows.takes(&drag.keys, insert) && !(dragged && rows.under_folder(over, insert))
+}
+
+/// A drop of the list's own rows onto a colour group's folder.
+fn into_group(rows: &Rows) -> DropKind<'_, RowKey> {
+    DropKind::new(DropPlace::Onto, move |drag: &ListDrag<RowKey>, at: &DropAt<RowKey>| rows.takes_into(&drag.keys, at))
 }
 
 type Selection = craft_behavior::Selection<RowKey>;
@@ -167,7 +206,7 @@ fn tree(
     names: &NameSelect,
     size: SwatchSize,
     selection: Bind<'_, Selection>,
-    picked_any: bool,
+    picked: &Selection,
 ) -> CollectionResponse<RowKey, RowEvent> {
     let (doc, identity, lang) = (frame.doc, frame.identity, frame.lang);
     let t = Tokens::get(ui.ctx());
@@ -178,16 +217,28 @@ fn tree(
         .tree(true)
         .row_height(if compact { RowHeight::Text } else { RowHeight::Control });
     let list = if frame.natural { list.natural_height(true).sizing(Sizing::FillWidth) } else { list.sizing(Sizing::Fill) };
+    let list = match &frame.reveal {
+        Some(row) => list.reveal(row.clone()),
+        None => list,
+    };
+    // With nothing picked the row in front shows as current only: its first click applies it, and a slow click on a
+    // swatch the user has picked renames it. A click on a picked folder folds it.
+    let slow_rename = !picked.items.is_empty() && picked.items.iter().all(|key| key.swatch().is_some());
+    let dragged = dragged(ui);
     list.rename(true)
-        // With nothing picked the row in front shows as current only: its first click applies it, and a slow click on
-        // a swatch the user has picked renames it.
-        .slow_click_rename(picked_any)
-        .can_rename(|key: &RowKey| key.swatch().and_then(|name| doc.swatch(name)).is_some_and(|sw| !sw.locked))
+        .slow_click_rename(slow_rename)
+        .can_rename(|key: &RowKey| match key {
+            RowKey::Swatch { name, .. } => doc.swatch(name).is_some_and(|sw| !sw.locked),
+            RowKey::Group(_) => true,
+        })
         .current(frame.current.clone())
         .drag_payload(move |drag: &ListDrag<RowKey>| rows_drag(identity, drag))
         .reorder(ReorderRule::new().into_groups().keys(ReorderKeys::AltArrows))
         .can_drag(|key: &RowKey| key.swatch().is_some())
-        .accepts(|drag: &ListDrag<RowKey>, _: Option<&RowKey>, insert: usize| rows.takes(&drag.keys, insert))
+        .accepts(|drag: &ListDrag<RowKey>, over: Option<&RowKey>, insert: usize| accepts(rows, dragged, drag, over, insert))
+        // Where only groups show there is no top level to land at.
+        .accepts_move(|mv: &ReorderMove<RowKey>| !rows.groups_only() || mv.parent.is_some())
+        .takes_drop(into_group(rows))
         .takes_drop(DropKind::new::<ColorDrag>(DropPlace::Onto, takes_paint(identity)))
         .takes_drop(DropKind::new::<ColorDrag>(DropPlace::Between, takes_paint(identity)))
         .selection(selection)
@@ -206,12 +257,14 @@ fn tree(
                     let row = if percent.is_empty() { row } else { row.trailing_named(percent.clone(), percent.clone()) };
                     with_marks(row, lang, swatch.marks)
                 }
-                RowKind::Group { open } => row.group(*open).icon(IconSpec::glyph(&FOLDER)),
+                RowKind::Group { open, members } => {
+                    row.group(*open).icon(IconSpec::glyph(&FOLDER)).accessible_name(groups::row_label(lang, data.key.name(), *members))
+                }
             }
         })
 }
 
-/// The chips without names: a grid of tiles under a header row per colour group.
+/// The chips without names: a grid of tiles under a header row per colour group; and the folders renamed in place.
 fn grid(
     ui: &mut Ui,
     frame: &Frame<'_>,
@@ -219,11 +272,11 @@ fn grid(
     names: &NameSelect,
     size: SwatchSize,
     selection: Bind<'_, Selection>,
-) -> CollectionResponse<RowKey, TilePartEvent> {
+) -> (CollectionResponse<RowKey, TilePartEvent>, Vec<Rename<RowKey>>) {
     let (identity, lang) = (frame.identity, frame.lang);
     let t = Tokens::get(ui.ctx());
     let side = if size == SwatchSize::LargeSwatch { t.swatch_chip_large } else { t.swatch_chip_small };
-    let (tiles, groups) = (rows.tiles(), rows.tile_groups());
+    let (tiles, folders) = (rows.tiles(), rows.tile_groups(|members| groups::count_label(lang, members)));
     let grid = TileGrid::<RowKey>::new(tr(lang, "Swatches").to_owned())
         .id(frame.list_id)
         .select(SelectMode::Multi)
@@ -232,14 +285,24 @@ fn grid(
         .activate(ActivateOn::Click)
         .caption(CaptionPlace::None)
         .thumb_size(ThumbSize::Custom(ThumbPoints::new(u16::from(side))))
-        .groups(&groups)
-        .collapsible();
+        .groups(&folders)
+        .collapsible()
+        // The folders alone: a double click or F2 on one.
+        .can_rename_groups();
+    // The grid scrolls to tiles only: a group's first.
+    let reveal = frame.reveal.as_ref().and_then(|row| rows.first_in(row.name()));
+    let grid = match reveal {
+        Some(tile) => grid.reveal(tile),
+        None => grid,
+    };
+    let dragged = dragged(ui);
     let grid = if frame.natural { grid.natural_height(true).sizing(Sizing::FillWidth) } else { grid.sizing(Sizing::Fill) };
     let out = grid
         .current(frame.current.clone())
         .drag_payload(move |drag: &ListDrag<RowKey>| rows_drag(identity, drag))
         .reorder(ReorderRule::new().keys(ReorderKeys::AltArrows))
-        .accepts(|drag: &ListDrag<RowKey>, _: Option<&RowKey>, insert: usize| rows.takes(&drag.keys, insert))
+        .accepts(|drag: &ListDrag<RowKey>, over: Option<&RowKey>, insert: usize| accepts(rows, dragged, drag, over, insert))
+        .takes_drop(into_group(rows))
         .takes_drop(DropKind::new::<ColorDrag>(DropPlace::Onto, takes_paint(identity)))
         .takes_drop(DropKind::new::<ColorDrag>(DropPlace::Between, takes_paint(identity)))
         .selection(selection)
@@ -247,24 +310,34 @@ fn grid(
             Some((key, swatch)) => tile(lang, key.name(), swatch),
             None => Tile::new(key.name().to_owned()),
         });
-    let group = |at: usize| groups.get(at).map(|group| (group.key.name(), group.open));
+    let folder = |at: usize| folders.get(at).map(|folder| folder.key.name());
+    let mut renames = Vec::new();
     for event in &out.events {
         match event {
             GridEvent::GroupOpen { group: at, open } => {
-                if let Some((name, _)) = group(*at) {
+                // An Alt-click on a triangle opens or folds every group, as in the tree.
+                let all = craft_ui_widgets::runtime::pointer::mods(ui.ctx()).alt;
+                for name in (0..folders.len()).filter(|i| all || i == at).filter_map(folder) {
                     set_group_open(ui.ctx(), name, *open);
                 }
             }
             // As a click on a folder row; Shift and Cmd clicks only select.
             GridEvent::GroupPicked { group: at, mods, .. } if !mods.shift && !mods.cmd => {
-                if let Some((name, open)) = group(*at) {
-                    set_group_open(ui.ctx(), name, !open);
+                if let Some(name) = folder(*at) {
+                    groups::click_folder(ui.ctx(), frame.list_id, name);
                 }
+            }
+            GridEvent::GroupRenamed { group: at, title, .. } => {
+                let renamed = folder(*at).map(|name| Rename::new(RowKey::Group(name.to_owned()), title.clone()));
+                renames.extend(renamed);
             }
             _ => {}
         }
     }
-    out.response
+    if rename_pending::<RowKey>(ui.ctx(), frame.list_id) {
+        groups::unclick_folder(ui.ctx(), frame.list_id);
+    }
+    (out.response, renames)
 }
 
 /// The tile of the swatch `name`, which its tooltip names with its type and mode.
@@ -287,8 +360,8 @@ fn rows_drag(identity: DocKey, drag: &ListDrag<RowKey>) -> Option<ColorDrag> {
     drag.grabbed.swatch().map(|held| ColorDrag::rows(identity, held, swatch_names(&drag.keys)))
 }
 
-/// After the list or grid is shown: settles the selection, reads the pass's events (`tree`: the list's, whose moves say
-/// which group they land in) and shows the row's menu. What they ask for.
+/// After the list or grid is shown: settles the selection, reads the pass's events and shows the row's menu. What they ask
+/// for. `renames` are the grid's folders renamed; the tree has none, and its moves say which group they land in.
 fn after<E>(
     app: &mut DesignApp,
     ui: &mut Ui,
@@ -296,14 +369,16 @@ fn after<E>(
     rows: &Rows,
     mut out: CollectionResponse<RowKey, E>,
     (mut names, held, before): (NameSelect, bool, Selection),
-    tree: bool,
+    renames: Option<Vec<Rename<RowKey>>>,
 ) -> Vec<Act> {
     let (identity, list_id) = (frame.identity, frame.list_id);
     ui.data_mut(|d| d.insert_temp(area_id(list_id), out.response.rect));
     names.after(ui, held, before, app.ui.lists.swatches.of(identity).bound(), &mut out.events);
     rows::settle(app);
+    groups::open_under_drag(ui.ctx(), list_id, out.pending_drop.as_ref());
+    let tree = renames.is_none();
     let mut acts = Vec::new();
-    let mut renames = Vec::new();
+    let mut renames = renames.unwrap_or_default();
     for event in out.events {
         match event {
             CollectionEvent::Activate(key) => acts.extend(activated(app, ui, frame, &key, out.activation_clicks)),
@@ -320,8 +395,10 @@ fn after<E>(
                 let to = rows.landing(&frame.doc.color_groups, &after, tree);
                 acts.push(Act::Move { keys: after.keys, to });
             }
-            CollectionEvent::Dropped { payload, .. } => {
-                if let Some(drag) = payload.get::<ColorDrag>() {
+            CollectionEvent::Dropped { at, payload, .. } => {
+                if let (Some(drag), DropAt::Onto(RowKey::Group(name))) = (payload.get::<ListDrag<RowKey>>(), at) {
+                    acts.push(Act::Move { keys: drag.keys.clone(), to: Landing { before: None, group: Some(name) } });
+                } else if let Some(drag) = payload.get::<ColorDrag>() {
                     add_to_swatches(app, drag);
                 }
             }
@@ -337,9 +414,10 @@ fn after<E>(
     acts
 }
 
-/// A click on the row `key`, its `clicks`th in a row, or Enter on it (0). A plain click or Enter applies a swatch and
-/// folds a group; Shift and Cmd clicks only select. With Cmd+Shift+Alt a click selects its swatch alone, and a double
-/// click opens its options, without applying it.
+/// A click on the row `key`, its `clicks`th in a row, or Enter on it (0). A plain click or Enter applies a swatch. A plain
+/// click folds or opens a group; a double click, or Enter on the only row selected, renames it and leaves it as it was.
+/// Shift and Cmd clicks only select. With Cmd+Shift+Alt a click selects its swatch alone, and a double click opens its
+/// options, without applying it.
 fn activated(app: &mut DesignApp, ui: &Ui, frame: &Frame<'_>, key: &RowKey, clicks: u8) -> Option<Act> {
     if frame.identity == defaults::NO_DOCUMENT {
         return None;
@@ -348,11 +426,16 @@ fn activated(app: &mut DesignApp, ui: &Ui, frame: &Frame<'_>, key: &RowKey, clic
     let applying = applies(ui.ctx());
     match key {
         RowKey::Group(name) if applying => {
-            // A double click's first click folded the group: it stays as it was.
-            if clicks >= 2 {
-                return Some(Act::Run("app.colorGroupOptionsDialog", json!({ "name": name })));
+            let alone = app.ui.lists.swatches.of(frame.identity).len() == 1;
+            match clicks {
+                0 if alone => groups::start_rename(ui.ctx(), frame.list_id, key),
+                0 | 1 => groups::click_folder(ui.ctx(), frame.list_id, name),
+                2 => {
+                    groups::unclick_folder(ui.ctx(), frame.list_id);
+                    groups::start_rename(ui.ctx(), frame.list_id, key);
+                }
+                _ => {}
             }
-            set_group_open(ui.ctx(), name, !group_open(ui.ctx(), name));
         }
         RowKey::Swatch { name, .. } if applying || options_only => {
             let picked = app.ui.lists.swatches.of(frame.identity);
@@ -384,7 +467,10 @@ fn activated(app: &mut DesignApp, ui: &Ui, frame: &Frame<'_>, key: &RowKey, clic
 /// disabled or measured, or by its swatch going, hidden or locked, never commits.
 fn commit_renames(app: &mut DesignApp, ui: &Ui, frame: &Frame<'_>, renames: impl Iterator<Item = (RowKey, String)>) {
     let pending = frame.list_id.with("pending-rename");
-    let open = |key: &RowKey| key.swatch().and_then(|name| frame.doc.swatch(name)).is_some_and(|sw| !sw.locked && !sw.hidden);
+    let open = |key: &RowKey| match key {
+        RowKey::Swatch { name, .. } => frame.doc.swatch(name).is_some_and(|sw| !sw.locked && !sw.hidden),
+        RowKey::Group(name) => frame.doc.color_groups.iter().any(|g| g.name == *name),
+    };
     for (key, name) in renames {
         if ui.is_enabled() && !ui.is_sizing_pass() && open(&key) {
             ui.data_mut(|d| d.insert_temp(pending, (key, name)));
@@ -405,20 +491,15 @@ fn commit_renames(app: &mut DesignApp, ui: &Ui, frame: &Frame<'_>, renames: impl
     }
 }
 
-/// The menu of the row `key`, or with none that of the list's empty part (Select by Name only). A swatch's items take
-/// every selected swatch when the row is selected, else the row's.
+/// The menu of the row `key`, or with none that of the list's empty part (Select by Name only). Its items take every
+/// selected row when the row is selected, else the row.
 fn row_menu(app: &DesignApp, ui: &mut Ui, frame: &Frame<'_>, list: &egui::Response, key: Option<RowKey>) -> Option<Act> {
     let picked = &app.ui.lists.swatches;
-    let state = key.as_ref().and_then(|key| {
-        let name = key.swatch()?.to_owned();
-        let mixed = picked.contains(key) && picked.keys().iter().any(|key| key.swatch().is_none());
-        Some(PanelState::new(
-            &frame.doc.swatches,
-            swatch_names(&picked.targets(key, |key| Some(key.clone()))),
-            mixed,
-            Some(name),
-            frame.identity == defaults::NO_DOCUMENT,
-        ))
+    let state = key.as_ref().map(|key| {
+        let targets = picked.targets(key, |key| Some(key.clone()));
+        let options = key.swatch().map(str::to_owned);
+        let defaults = frame.identity == defaults::NO_DOCUMENT;
+        PanelState::new(&frame.doc.swatches, swatch_names(&targets), group_names(&targets), options, defaults)
     });
     let others = app.session.documents().iter().filter(|st| (st.uid, st.identity_epoch) != frame.identity);
     let documents: Vec<(DocKey, String)> = others.map(|st| ((st.uid, st.identity_epoch), st.title())).collect();
@@ -426,21 +507,29 @@ fn row_menu(app: &DesignApp, ui: &mut Ui, frame: &Frame<'_>, list: &egui::Respon
     let cx = MenuCx { lang, view: app.ui.swatches_view, groups, identity: frame.identity, documents: &documents };
     let menu = Menu::context(tr(lang, "Swatches").to_owned(), list).id(frame.list_id.with("row-menu"));
     let shown = menu.show(ui, |ui, _| match (&key, &state) {
-        (Some(RowKey::Group(name)), _) => menu::group_menu(ui, lang, name),
+        (Some(RowKey::Group(_)), Some(state)) => menu::draw(ui, &cx, state, GROUP_ROW_MENU),
         (_, Some(state)) => menu::draw(ui, &cx, state, SWATCH_ROW_MENU),
         _ => menu::select_by_name(ui, lang),
     });
     shown.inner.flatten()
 }
 
-/// A rename in place committed `to` for the swatch row `from`: blank or unchanged text renames nothing; a refusal (a
-/// name in use) goes to the status bar.
+/// A rename in place committed `to` for the row `from`: blank or unchanged text renames nothing; a refusal (a name in
+/// use) goes to the status bar, a colour group's also to the live region.
 fn rename(app: &mut DesignApp, identity: (u64, u64), from: &RowKey, to: &str) {
-    let RowKey::Swatch { group, name } = from else { return };
     let to = to.trim();
-    if to.is_empty() || to == name.as_str() {
+    if to.is_empty() || to == from.name() {
         return;
     }
+    let (group, name) = match from {
+        RowKey::Swatch { group, name } => (group, name),
+        RowKey::Group(name) => {
+            if let Err(e) = groups::rename(app, name, to) {
+                app.status_announced(e);
+            }
+            return;
+        }
+    };
     if identity == defaults::NO_DOCUMENT {
         return defaults::rename(app, name, to);
     }

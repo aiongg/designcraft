@@ -158,7 +158,7 @@ pub fn confirm_color_group_options(app: &mut DesignApp, d: &Dialog) -> Result<Va
     if to == name {
         return Ok(Value::Null);
     }
-    app.run("swatch.renameColorGroup", json!({"name": name, "to": to}))
+    crate::panels::swatches::rename_group(app, &name, &to)
 }
 
 /// Layer Options for layer `id` (default: the active layer).

@@ -1242,6 +1242,7 @@ fn run_ui_part3(app: &mut DesignApp, id: &str, p: &Value) -> Option<Result<Value
             crate::dialogs::open_swatch_options(app, p.get("name").and_then(Value::as_str).unwrap_or("")).map(|()| Value::Null)
         }
         "app.deleteSwatchDialog" => crate::dialogs::delete_swatch::open(app, p),
+        "app.newColorGroupDialog" => crate::dialogs::new_color_group::open(app, p),
         "app.colorGroupOptionsDialog" => {
             crate::dialogs::open_color_group_options(app, p.get("name").and_then(Value::as_str).unwrap_or("")).map(|()| Value::Null)
         }
