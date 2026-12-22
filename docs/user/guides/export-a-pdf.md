@@ -42,6 +42,35 @@ In the image columns, the values are the resolution that images are downsampled 
 
 Every preset except **PDF/X-1a:2003** keeps transparency live; PDF/X-1a:2003 flattens it at high resolution. DesignCraft remembers your last settings for next time, but never a password.
 
+The list also has **[Default]** (every option at its default) and **PDF/X-3:2003**, a print exchange file made like PDF/X-1a:2003.
+
+### Save your own presets
+
+1. In **Export PDF**, set the options you want.
+2. Click **New…** beside **Preset** and type a name.
+
+A preset keeps every option except the passwords, the page range and the file names. Your presets are listed after the built-in ones.
+
+To change a preset, click **Manage Presets…** in **General**, or choose **File > PDF Presets > Define…**. There you can make, edit, duplicate, rename and delete presets, export one to a file, import one, and set the preset that **Export PDF** starts with the first time.
+
+### Export with a preset in one step
+
+Choose **File > PDF Presets**, then a preset. DesignCraft asks where to save and exports every page. Hold Shift to open **Export PDF** with the preset applied instead. If the preset can't be used, **Export PDF** opens and says why.
+
+### Use your printer's settings file
+
+Print shops often send their PDF settings as a job-options file (`.joboptions`).
+
+1. In **Export PDF**, open **General** and click **Load Job Options…**.
+2. Choose the file. It becomes a preset with the file's name.
+3. Read the message: it names what DesignCraft couldn't use. The whole list is in the preset's description, which **File > PDF Presets > Define…** shows.
+
+DesignCraft never takes passwords from such a file, and doesn't write job-options files. If the file names a color profile you don't have, load the profile or choose another **Destination** before you export.
+
+### Keep the settings with a document
+
+Turn on **Keep these settings with the document** in **General** and export. The next time you open **Export PDF** for that document, it starts with them, listed as **Current Document Settings**.
+
 ## Separate files
 
 **Create Separate PDF Files** writes one file per page, or per spread. Each name is the one you give, then the page number: `Report_03.pdf`. With a **Custom** suffix your text takes the place of the `_`.

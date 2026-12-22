@@ -136,7 +136,7 @@ external PDF/X certification.
 | Colour books | `.acb` | read (17 libraries ship) | ✗ (licensed libraries; Pantone etc. out of scope, own libraries possible) |
 | ICC profiles | `.icc`, `.icm` | read | ✓ (also profiles embedded in placed images) |
 | Colour settings | `.csf` | read/write | ✗ |
-| PDF presets | `.joboptions`, `.pdfs` | read/write | ✗ |
+| PDF presets | `.joboptions`, `.pdfs` | read/write | `.joboptions` read as a PDF export preset, naming what it can't use; not written; `.pdfs` ✗ |
 | Print / flattener / document presets | `.prst`, `.flst`, `.dcst` | read/write | ✗ |
 | Preflight profiles | `.idpp` | read/write | ✗ (own profiles in the document) |
 | Keyboard shortcut sets | `.indk`; Show Set `.txt` | read/write; write | ~ (imports a Show Set `.txt`; own JSON) |
@@ -157,7 +157,7 @@ up to 30 points.
 |---|---|
 | INDD real-file corpus, metric, fixes (#21, #114) | 10–30 |
 | IDML real-file corpus, metric, fixes (#193, #338, #339, #340) | 60–100 |
-| PDF/X-3, PDF presets and `.joboptions`, external validator | 30–60 |
+| Writing `.joboptions`, external validator | 30–60 |
 | Print fidelity, PostScript level 3 output and print presets | 25–45 |
 | ICML story import, IDMS snippets | 15–25 |
 | HTML / fixed-layout EPUB with live text | 20–35 |

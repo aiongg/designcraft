@@ -121,7 +121,7 @@ Kind: **F** feature · **U** UI/UX · **T** typography · **FF** file format · 
 - **Estimate:** 10–20 h. **Doc:** [localization-parity.md](localization-parity.md)
 
 ### 9. PDF output presets and standards (FF)
-- **Missing:** Adobe PDF Presets and `.joboptions` load/save, PDF/UA validation; Output
+- **Missing:** writing `.joboptions`, PDF/UA validation; Output
   conversion of placed PDF and SVG content; soft effects other than the drop shadow reach the
   PDF/X-1a flattener as RGB images; #159, #32.
 - **Have:** PDF/X-4 with output intent and a validator (`#200`), PDF/X-1a:2003 through
@@ -132,7 +132,8 @@ Kind: **F** feature · **U** UI/UX · **T** typography · **FF** file format · 
   becomes the PDF/X output intent and the blending space. File ▸ Export Layouts and Versions
   (`file.exportBatch`): several outputs at once (PDF with any marks/bleed, PNG, JPEG), per
   alternate layout or combined, in a folder per version, saved as export presets
-  (`file.saveExportPreset`) — DesignCraft's own presets, not Adobe `.joboptions`.
+  (`file.saveExportPreset`). PDF export presets of the user's own (`preset.*` with kind `pdfExport`,
+  File ▸ PDF Presets), and a print provider's `.joboptions` file imported as one.
 - **Estimate:** 30–60 h. **Doc:** [file-format-parity.md](file-format-parity.md)
 
 ### 28. Placed-PDF font repair for PDF/X-4 (FF)
