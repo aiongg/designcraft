@@ -5,7 +5,7 @@
 //! pipeline each effect is rendered into an offscreen single-threaded context cropped to its
 //! reach and composited back as an image ([`Renderer::with_filters`]); single-threaded contexts
 //! draw directly. A very wide blur goes offscreen in both, at a lower resolution; the object
-//! itself and the clip to its shape stay at full resolution.
+//! itself and what keeps an effect inside it stay at full resolution.
 //!
 //! - Drop shadow / outer glow: the object's silhouette (everything it paints: fill, image, text,
 //!   stroke; a group's objects together) in a `DropShadowOnly` layer under the object. `size`
@@ -19,7 +19,9 @@
 //!   shape, blurred and clipped) with their blend modes; satin shows where two offset copies'
 //!   coverages differ. A bevel's bands outside the shape are drawn below the object as a shadow
 //!   that the object knocks out.
-//! - In a group, the effects inside it follow the coverage of what its objects paint together.
+//! - The effects inside a group, an image frame, and the Stroke and Text levels follow what these paint. The effect is
+//!   made from the shape of that, with every object and level in it at full strength: opacity is not an edge. The
+//!   finished effect is then multiplied by what is painted, once, so it is as translucent as what it lies on.
 //! - Feather: the object is masked by its shape inset by half the width and blurred, so the
 //!   edge fades from ~0 at the path to full strength `width` inside. On the Stroke, Text and
 //!   Graphic levels and on groups the shape is what they paint. The basic, directional and
@@ -242,8 +244,8 @@ pub(crate) fn text_margin(it: &Item, r: Rect) -> f64 {
 enum Painted<'a> {
     /// What the object's body paints, on the page it shows on.
     Body(&'a Item, ShownOn),
-    /// What a group's objects paint together.
-    Group(&'a Silhouette),
+    /// What the objects of a group paint together, and the shape of that.
+    Group(Caster<'a>, &'a Silhouette),
 }
 
 /// What the effects inside an object are drawn on: the spread-space box of what they paint, the
@@ -316,9 +318,10 @@ impl Renderer {
 
     /// An inner shadow-like edge: everything outside the shape moved by the edge's `off`, blurred by
     /// its `sigma`, clipped to the shape and blended with its `mix`. With `painted`, the shape is
-    /// what the object paints, so a transparent part of an image is outside it: the edge runs along
-    /// the image's opaque pixels, not the frame; in a group it runs round its objects together and
-    /// grows by the `choke`. With `fade`, the edge fades with the object's feathers.
+    /// that of what the object paints ([`Renderer::draw_shape`]), so a transparent part of an image is
+    /// outside it: the edge runs along the image's opaque pixels, not the frame; in a group it runs
+    /// round its objects together and grows by the `choke`. With `fade`, the edge fades with the
+    /// object's feathers.
     fn inner_edge(&mut self, ctx: &mut RenderContext, f: &Frame, inside: Inside, edge: Edge) {
         let Inside { reach, bp, xf, painted, .. } = inside;
         let Edge { off, sigma, choke, paint, mix, grain } = edge;
@@ -326,29 +329,24 @@ impl Renderer {
         let choke = bound(choke);
         if let Some(painted) = painted {
             let choked = match painted {
-                Painted::Group(s) if choke > 0.0 => Some(s.choked(choke)),
+                Painted::Group(_, shape) if choke > 0.0 => Some(shape.choked(choke)),
                 _ => None,
             };
-            let shrunk = Inside { painted: Some(choked.as_ref().map_or(painted, Painted::Group)), ..inside };
             self.with_blended_filters(ctx, f, inside, sigma, mix, grain, |me, c, fr| {
                 let pad = sigma * 4.0 + choke + off.hypot() + 4.0 * fr.px;
                 let area = reach.inflate(pad, pad);
-                // The colour everywhere but under the painted pixels moved by `off`, blurred, ...
+                // The colour everywhere but under the shape moved by `off`, blurred.
                 c.set_transform(fr.view);
-                c.push_layer(None, None, None, None, None);
                 c.push_layer(None, None, None, None, Some(blur(sigma)));
                 c.set_paint(paint);
                 c.fill_rect(&area);
                 c.set_transform(Affine::IDENTITY);
                 c.push_layer(None, Some(BlendMode::new(Mix::Normal, Compose::DestOut)), None, None, None);
                 let moved = Frame { view: fr.view * Affine::translate(off), ..*fr };
-                me.draw_painted(c, &moved, shrunk);
-                c.pop_layer();
-                c.pop_layer();
-                // ... kept only where the object paints.
-                c.set_transform(Affine::IDENTITY);
-                c.push_layer(None, Some(BlendMode::new(Mix::Normal, Compose::DestIn)), None, None, None);
-                me.draw_painted(c, fr, inside);
+                match &choked {
+                    Some(shape) => shape.draw(c, &moved),
+                    None => me.draw_shape(c, &moved, inside),
+                }
                 c.pop_layer();
                 c.pop_layer();
             });
@@ -376,19 +374,40 @@ impl Renderer {
         });
     }
 
-    /// Draw what an effect inside an object follows, when that is not the object's shape.
-    fn draw_painted(&mut self, c: &mut RenderContext, fr: &Frame, inside: Inside) {
+    /// Draw the shape an effect inside an object is made from, when that is not the object's path: what
+    /// is painted, with the objects and levels in it at full strength whatever their opacity. A
+    /// translucent pixel of an image counts by its own alpha.
+    fn draw_shape(&mut self, c: &mut RenderContext, fr: &Frame, inside: Inside) {
         match inside.painted {
-            Some(Painted::Body(it, page)) => self.draw_body(c, fr, it, inside.bp, inside.xf, page),
-            Some(Painted::Group(s)) => s.draw(c, fr),
+            Some(Painted::Body(it, page)) => {
+                let was = std::mem::replace(&mut self.solid, true);
+                self.draw_body(c, fr, it, inside.bp, inside.xf, page);
+                self.solid = was;
+            }
+            Some(Painted::Group(_, shape)) => shape.draw(c, fr),
             None => {}
         }
     }
 
+    /// Keep of the layer drawn last on `ctx` only what lies on what the object paints, as opaque as it is there.
+    fn keep_on_painted(&mut self, ctx: &mut RenderContext, f: &Frame, inside: Inside) {
+        let Some(painted) = inside.painted else { return };
+        ctx.set_transform(Affine::IDENTITY);
+        ctx.push_layer(None, Some(BlendMode::new(Mix::Normal, Compose::DestIn)), None, None, None);
+        match painted {
+            Painted::Body(it, page) => self.draw_body(ctx, f, it, inside.bp, inside.xf, page),
+            Painted::Group(_, shape) if shape.as_painted => shape.draw(ctx, f),
+            Painted::Group(who, _) => self.draw_silhouette(ctx, f, who, Cast::default()),
+        }
+        ctx.pop_layer();
+    }
+
     /// [`Renderer::with_filters`] clipped to the object's shape, blended with `mix`. The effect's
     /// blend must see the object's backdrop, outside its clipping and offscreen filter layers.
-    /// Putting it inside the clip blends with transparent pixels instead. What `draw` paints gets
-    /// `grain`, and with `fade` it is faded by the object's feathers, before it blends.
+    /// Putting it inside the clip blends with transparent pixels instead. With `painted`, what
+    /// `draw` paints is kept only where the object paints, on `ctx`, so at full resolution however
+    /// low that of the filters is. It gets `grain`, and with `fade` it is faded by the object's
+    /// feathers, before it blends.
     #[allow(clippy::too_many_arguments)]
     fn with_blended_filters(
         &mut self,
@@ -401,7 +420,7 @@ impl Renderer {
         draw: impl FnOnce(&mut Self, &mut RenderContext, &Frame),
     ) {
         let Inside { reach, bp, xf, painted, fade } = inside;
-        let layered = mix != Mix::Normal || fade.is_some() || grain.is_some();
+        let layered = mix != Mix::Normal || fade.is_some() || grain.is_some() || painted.is_some();
         if layered {
             ctx.set_transform(Affine::IDENTITY);
             ctx.push_layer(None, Some(BlendMode::new(mix, Compose::SrcOver)), None, None, None);
@@ -410,8 +429,9 @@ impl Renderer {
         // stroke or glyphs do past the frame's path too, and so do a group's, which has no shape
         // of its own. Every other inner effect draws shapes that reach outside the path and needs
         // its clip.
-        let shaped = !self.proxy_paints_coverage() && !matches!(painted, Some(Painted::Group(_)));
+        let shaped = !self.proxy_paints_coverage() && !matches!(painted, Some(Painted::Group(..)));
         self.with_filters(ctx, f, reach, sigma, shaped.then_some((bp, xf)), draw);
+        self.keep_on_painted(ctx, f, inside);
         apply_noise(ctx, f, reach, grain);
         if let Some(feathers) = fade {
             self.fade(ctx, f, feathers);

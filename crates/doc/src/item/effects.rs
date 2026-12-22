@@ -25,7 +25,7 @@ pub struct DropShadow {
     #[serde(skip_serializing_if = "is_default")]
     pub knockout: bool,
     /// Shadow Honors Other Effects: the object's feathers fade its shadow too.
-    #[serde(alias = "honorOtherEffects", skip_serializing_if = "is_default")]
+    #[serde(skip_serializing_if = "is_default")]
     pub honors_effects: bool,
 }
 

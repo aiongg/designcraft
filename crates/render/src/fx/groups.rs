@@ -12,14 +12,17 @@ use super::shadows::dilate;
 use super::{Cast, Caster, Inside, Painted, bevel, bound, mask_area, moved_frame};
 use crate::{Frame, Renderer};
 
-/// The coverage of what a group's objects paint together, drawn once ([`Renderer::group_silhouette`]).
+/// The shape of what a group's objects paint together, drawn once ([`Renderer::group_silhouette`]).
 pub(super) struct Silhouette {
-    /// The objects as they show; only the alpha counts.
+    /// The objects at full strength; only the alpha counts.
     image: Arc<Pixmap>,
     /// From the image's pixels to the spread.
     to_spread: Affine,
     /// The size of one of its pixels in points.
     px: f64,
+    /// Whether it is also what the objects paint, pixel for pixel: none is translucent by its own or a level's
+    /// opacity, and the image is at the full resolution.
+    pub(super) as_painted: bool,
 }
 
 impl Silhouette {
@@ -45,7 +48,8 @@ impl Silhouette {
         let taken = dilate(&outside(&alpha, w, h), w, h, by / self.px);
         let left = |(a, t): (u8, u8)| PremulRgba8 { r: 0, g: 0, b: 0, a: ((u32::from(a) * u32::from(255 - t) + 127) / 255) as u8 };
         let data = alpha.into_iter().zip(taken).map(left).collect();
-        Silhouette { image: Arc::new(Pixmap::from_parts(data, self.image.width(), self.image.height())), to_spread: self.to_spread, px: self.px }
+        let image = Arc::new(Pixmap::from_parts(data, self.image.width(), self.image.height()));
+        Silhouette { image, to_spread: self.to_spread, px: self.px, as_painted: false }
     }
 }
 
@@ -107,7 +111,7 @@ impl Renderer {
         let e = &who.it.effects;
         let Some(silhouette) = self.group_silhouette(ctx, f, who, reach, inner_spread(e)) else { return };
         // The group's feathers fade its layer as a whole, these effects with the objects.
-        let inside = Inside { reach, bp: who.bp, xf: who.xf, painted: Some(Painted::Group(&silhouette)), fade: None };
+        let inside = Inside { reach, bp: who.bp, xf: who.xf, painted: Some(Painted::Group(who, &silhouette)), fade: None };
         self.inner_shadow(ctx, f, e, inside);
         self.inner_glow(ctx, f, e, inside);
         self.satin(ctx, f, e, inside);
@@ -115,8 +119,8 @@ impl Renderer {
     }
 
     /// The silhouette of the group `who`: the union of what its shown objects paint at any depth
-    /// (fill, stroke, text, images), each at its opacity and faded by its feathers, without the
-    /// objects' own shadows, glows and inner effects and without the group's own opacity.
+    /// (fill, stroke, text, images), each at full strength whatever its opacity (one at 0 % left out)
+    /// and faded by its feathers, without the objects' own shadows, glows and inner effects.
     ///
     /// `ctx` is what the group is drawn on in `f`, and `reach` the spread-space box of what its
     /// objects paint ([`super::group_reach`]). The image takes in what lies within `spread`
@@ -135,11 +139,14 @@ impl Renderer {
         let o = mask_area(area, window, 0.0)?;
         // Objects outside the view but within the margin are drawn too.
         let wide = moved_frame(f, Vec2::ZERO, spread + 2.0 * f.px);
-        let image = self.draw_offscreen(&wide, &o, None, |me, c, fr| me.draw_silhouette(c, fr, who, Cast::default()));
+        let raised = std::mem::replace(&mut self.raised, false);
+        let image = self.draw_offscreen(&wide, &o, None, |me, c, fr| me.draw_silhouette(c, fr, who, Cast { faded: false, shape: true }));
+        let as_painted = o.scale == 1.0 && !self.raised;
+        self.raised |= raised;
         if image.data().iter().all(|p| p.a == 0) {
             return None;
         }
         let to_spread = f.view.inverse() * Affine::translate((o.x0, o.y0)) * Affine::scale(o.scale);
-        Some(Silhouette { image: Arc::new(image), to_spread, px: f.px * o.scale })
+        Some(Silhouette { image: Arc::new(image), to_spread, px: f.px * o.scale, as_painted })
     }
 }

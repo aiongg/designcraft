@@ -433,9 +433,15 @@ fn feather_choke_and_corners() {
 /// A 160 × 160 pt frame without fill at (0, 0) holding a 16 × 16 px image, 10 pt a pixel, that
 /// is transparent apart from a black square in its middle (pt 60..100).
 fn transparent_image_frame(d: &mut Document) -> ItemId {
+    let all = Rect::new(0.0, 0.0, 160.0, 160.0);
+    image_frame(d, all, all, |x, y| if (6..10).contains(&x) && (6..10).contains(&y) { [0, 0, 0, 255] } else { [0, 0, 0, 0] })
+}
+
+/// A frame without fill holding a 16 × 16 px image that is stretched over `placed` (spread space) and has the colour
+/// `pixel` gives for each column and row.
+fn image_frame(d: &mut Document, frame: Rect, placed: Rect, pixel: impl Fn(usize, usize) -> [u8; 4]) -> ItemId {
     use image::ImageEncoder;
-    let px: Vec<u8> =
-        (0..16 * 16).flat_map(|i| if (6..10).contains(&(i % 16)) && (6..10).contains(&(i / 16)) { [0, 0, 0, 255] } else { [0, 0, 0, 0] }).collect();
+    let px: Vec<u8> = (0..16 * 16).flat_map(|i| pixel(i % 16, i / 16)).collect();
     let mut png = Vec::new();
     image::codecs::png::PngEncoder::new(std::io::Cursor::new(&mut png)).write_image(&px, 16, 16, image::ExtendedColorType::Rgba8).unwrap();
     let aid = designcraft_doc::AssetId(d.alloc());
@@ -452,13 +458,13 @@ fn transparent_image_frame(d: &mut Document) -> ItemId {
             ..Default::default()
         }),
     );
-    let id = rect_item(d, Rect::new(0.0, 0.0, 160.0, 160.0), "[None]");
+    let id = rect_item(d, frame, "[None]");
     d.item_mut(id).unwrap().content = designcraft_doc::Content::Graphic(designcraft_doc::Graphic {
         transparency: Default::default(),
         layer_options: None,
         asset: aid,
-        size: (160.0, 160.0),
-        xf: Affine::IDENTITY,
+        size: (placed.width(), placed.height()),
+        xf: Affine::translate(placed.origin().to_vec2()),
         clip: None,
         auto_fit: Default::default(),
         fit_align: 4,
@@ -953,6 +959,138 @@ fn a_groups_effect_looks_as_on_one_object_of_that_shape() {
             assert_ne!(want.pixels, plain.pixels, "{name} shows");
             let worst = want.pixels.iter().zip(&got.pixels).map(|(a, b)| a.abs_diff(*b)).max();
             assert!(worst <= Some(10), "{name}, {threads} threads: the group is up to {worst:?} levels from the rectangle");
+        }
+    }
+}
+
+/// Opacity is no edge: an effect inside what holds a translucent object or level runs along the outer edge only, and
+/// lies on the translucent part as strongly as that part shows. Far from every edge it changes a part at 50 % half as
+/// much as an opaque one: not at all, or for a glow from the center and an inverted satin by half.
+#[test]
+fn an_inner_effect_follows_the_edge_of_a_translucent_object_not_its_opacity() {
+    type Build = fn(&mut Document, f32) -> ItemId;
+    const WHOLE: Rect = Rect::new(10.0, 10.0, 150.0, 150.0);
+    let holders: [(&str, Build); 5] = [
+        ("a group's object", |d, opacity| {
+            let gid = group_of(d, &[WHOLE]);
+            std::sync::Arc::make_mut(&mut kids(d, gid)[0]).opacity = opacity;
+            gid
+        }),
+        ("the Fill level of a group's object", |d, opacity| {
+            let gid = group_of(d, &[WHOLE]);
+            std::sync::Arc::make_mut(&mut kids(d, gid)[0]).levels.fill.opacity = opacity;
+            gid
+        }),
+        // Its edge against the opaque one is 10 pt from the middle.
+        ("a group's object beside an opaque one", |d, opacity| {
+            let gid = group_of(d, &[Rect::new(10.0, 10.0, 90.0, 150.0), Rect::new(90.0, 10.0, 150.0, 150.0)]);
+            std::sync::Arc::make_mut(&mut kids(d, gid)[0]).opacity = opacity;
+            gid
+        }),
+        ("a group in a group", |d, opacity| {
+            let inner = group_of(d, &[WHOLE]);
+            let mut nested = d.item(inner).unwrap().clone();
+            nested.opacity = opacity;
+            d.spread_mut(SpreadRef::Doc(0)).unwrap().items.retain(|i| i.id != inner);
+            let outer = group_of(d, &[WHOLE]);
+            *kids(d, outer) = vec![std::sync::Arc::new(nested)];
+            outer
+        }),
+        ("the Graphic level of an image frame", |d, opacity| {
+            let id = image_frame(d, WHOLE, WHOLE, |_, _| [0, 160, 230, 255]);
+            let designcraft_doc::Content::Graphic(g) = &mut d.item_mut(id).unwrap().content else { unreachable!() };
+            g.transparency.opacity = opacity;
+            id
+        }),
+    ];
+    for (holder, build) in holders {
+        for (name, effects) in inner_effects() {
+            for threads in [0, 3] {
+                // How far the effect takes the middle from its own colour to that of the effect.
+                let share = |opacity: f32| {
+                    let mut d = doc();
+                    let id = build(&mut d, opacity);
+                    let plain = render_with(&d, threads);
+                    d.item_mut(id).unwrap().effects = effects.clone();
+                    let img = render_with(&d, threads);
+                    assert_ne!(img.pixels, plain.pixels, "{name} in {holder} at {opacity} shows");
+                    let (own, shown) = (lum(plain.pixel(80, 80)), lum(img.pixel(80, 80)));
+                    let full = if name.contains("glow") { WHITE } else { 0 };
+                    f64::from(own.abs_diff(shown)) / f64::from(own.abs_diff(full))
+                };
+                let opaque = share(1.0);
+                for opacity in [0.75_f32, 0.5] {
+                    let (got, want) = (share(opacity), f64::from(opacity) * opaque);
+                    assert!((got - want).abs() < 0.06, "{name} in {holder} at {opacity}, {threads} threads: {got:.2} of the way, not {want:.2}");
+                }
+            }
+        }
+    }
+}
+
+/// An effect so wide that it is drawn at a lower resolution (3σ is over 1,024 px) stays on what it lies in to the
+/// pixel, for everything whose effects follow what is painted. The right edge of each but the text is at pt 80, px 80.
+#[test]
+fn a_wide_inner_effect_stays_on_what_is_painted_at_high_zoom() {
+    use designcraft_color::BlendMode::Normal;
+    use designcraft_doc::Effects;
+    type Build = fn(&mut Document) -> &mut Effects;
+    const LEFT: Rect = Rect::new(-2000.0, -2000.0, 80.0, 2160.0);
+    let holders: [(&str, Build); 4] = [
+        ("a group", |d| {
+            let gid = group_of(d, &[LEFT]);
+            &mut d.item_mut(gid).unwrap().effects
+        }),
+        ("the Stroke level", |d| {
+            let path = shapes::line(designcraft_geom::Point::new(-920.0, -2000.0), designcraft_geom::Point::new(-920.0, 2160.0));
+            let mut it = Item::new(ItemId(d.alloc()), d.default_layer(), Shape::GraphicLine, path);
+            it.stroke = designcraft_doc::Stroke { swatch: "C=100 M=0 Y=0 K=0".into(), weight: 2000.0, ..Default::default() };
+            let id = it.id;
+            d.insert_item(SpreadRef::Doc(0), it, None).unwrap();
+            &mut d.item_mut(id).unwrap().levels.stroke.effects
+        }),
+        ("the Text level", |d| {
+            let lid = d.default_layer();
+            let (fid, sid) = d.add_text_frame(SpreadRef::Doc(0), Rect::new(60.0, 60.0, 160.0, 160.0), lid, "MMMM", ParaFormat::default()).unwrap();
+            d.story_mut(sid).unwrap().format_chars(0..4, |f| f.over.size = Some(30.0));
+            &mut d.item_mut(fid).unwrap().levels.text.effects
+        }),
+        ("an image", |d| {
+            let id = image_frame(d, Rect::new(-2000.0, -2000.0, 2160.0, 2160.0), LEFT, |_, _| [0, 160, 230, 255]);
+            &mut d.item_mut(id).unwrap().effects
+        }),
+    ];
+    for (holder, build) in holders {
+        let mut d = doc();
+        build(&mut d);
+        let plain = render_zoomed(&d);
+        for (name, mut effects) in inner_effects() {
+            // Choke leaves less to blur.
+            if name.contains("choked") || name.contains("hard") {
+                continue;
+            }
+            // Magenta, which shows on the paper and on black text alike.
+            let magenta = || "C=0 M=100 Y=0 K=0".to_string();
+            let Effects { inner_shadow: shadow, inner_glow: glow, satin, bevel, .. } = &mut effects;
+            (shadow.size, glow.size, satin.size, bevel.size) = (160.0, 160.0, 160.0, 160.0);
+            (shadow.color, glow.color, satin.color, bevel.highlight, bevel.shadow) = (magenta(), magenta(), magenta(), magenta(), magenta());
+            (shadow.mode, glow.mode, satin.mode, bevel.highlight_mode, bevel.shadow_mode) = (Normal, Normal, Normal, Normal, Normal);
+            let mut d = doc();
+            *build(&mut d) = effects;
+            let img = render_zoomed(&d);
+            let (mut bare, mut changed) = (0, 0);
+            for (x, y) in (0..SIZE).flat_map(|y| (0..SIZE).map(move |x| (x, y))) {
+                let (was, now) = (plain.pixel(x, y), img.pixel(x, y));
+                let off = was.iter().zip(now).map(|(a, b)| a.abs_diff(b)).max().unwrap();
+                if lum(was) == WHITE {
+                    bare += 1;
+                    assert!(off <= 1, "{name} in {holder}: ({x}, {y}), where nothing is painted, is {now:?}");
+                } else if off > 20 {
+                    changed += 1;
+                }
+            }
+            assert!(bare > 0, "{holder} leaves some of the view bare");
+            assert!(changed > 0 || !matches!(name, "inner shadow" | "edge glow"), "{name} in {holder} shows");
         }
     }
 }

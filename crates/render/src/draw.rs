@@ -194,8 +194,13 @@ impl Renderer {
 
     /// The opacity to draw an object or a level with `opacity` at: its own, or full while drawing a shape. What
     /// is fully transparent paints nothing, so it is no part of a shape.
-    fn strength(&self, opacity: f32) -> f32 {
-        if self.solid && opacity > 0.0 { 1.0 } else { opacity }
+    fn strength(&mut self, opacity: f32) -> f32 {
+        if self.solid && opacity > 0.0 {
+            self.raised |= opacity < 0.999;
+            1.0
+        } else {
+            opacity
+        }
     }
 
     /// A group: children carry their own transforms relative to the group.

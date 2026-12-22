@@ -22,6 +22,7 @@ impl Renderer {
             bare: false,
             shapes_only: false,
             solid: false,
+            raised: false,
             proxy: None,
             #[cfg(test)]
             cmyk_passes: 0,
@@ -66,7 +67,7 @@ impl Renderer {
         PLATE.with(|p| p.set(opts.plate));
         self.kept.begin(doc);
         // A render that panicked inside a silhouette pass left these set.
-        (self.bare, self.shapes_only, self.solid) = (false, false, false);
+        (self.bare, self.shapes_only, self.solid, self.raised) = (false, false, false, false);
         // A kept view had every image drawn.
         self.images_pending = false;
         if let Some(hit) = self.cmyk_view.as_ref().filter(|entry| entry.matches(doc, spreads, width, height, view, opts, inputs)) {

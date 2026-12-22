@@ -5151,14 +5151,14 @@ fn directional_feather_settings_are_read_and_written() {
 }
 
 #[test]
-fn drop_shadow_without_blend_mode_keeps_normal_for_legacy_exports_and_multiply_for_indesign() {
+fn drop_shadow_without_blend_mode_and_knocked_out_reads_as_the_app_that_wrote_it() {
     use designcraft_color::BlendMode;
     use designcraft_doc::{DropShadow, Effects, Item, ItemId, ObjectStyle};
     use std::io::Read;
 
-    // 1. Legacy DesignCraft export: real export_idml package with DropShadowSetting/@BlendMode
-    // stripped (as earlier DesignCraft versions wrote it, with DesignCraft's metadata.xml lacking
-    // xmp:CreatorTool). Reopening must keep Normal so existing documents do not change appearance.
+    // 1. Legacy DesignCraft export: real export_idml package with DropShadowSetting/@BlendMode and
+    // @KnockedOut stripped (as earlier DesignCraft versions wrote it, with DesignCraft's metadata.xml lacking
+    // xmp:CreatorTool). Reopening must keep Normal, and the shadow under the object, so existing documents do not change appearance.
     let mut doc = Document::new(&NewDocument::default());
     let lid = doc.default_layer();
     let shadow = Effects { drop_shadow: DropShadow { on: true, size: 6.0, ..Default::default() }, ..Default::default() };
@@ -5177,20 +5177,21 @@ fn drop_shadow_without_blend_mode_keeps_normal_for_legacy_exports_and_multiply_f
         }
         let mut text = String::new();
         f.read_to_string(&mut text).unwrap();
-        let text = text.replace(r#" BlendMode="Multiply""#, "").replace(r#" BlendMode="Normal""#, "");
+        let text = text.replace(r#" BlendMode="Multiply""#, "").replace(r#" BlendMode="Normal""#, "").replace(r#" KnockedOut="false""#, "");
         stripped_parts.push((name, text));
     }
     let refs: Vec<(&str, &str)> = stripped_parts.iter().map(|(n, c)| (n.as_str(), c.as_str())).collect();
     let legacy = import_idml(&zip_files(&refs)).unwrap();
     assert_eq!(legacy.spreads[0].items[0].effects.drop_shadow.mode, BlendMode::Normal, "legacy DesignCraft item drop shadow stays Normal");
+    assert!(!legacy.spreads[0].items[0].effects.drop_shadow.knockout, "legacy DesignCraft drew the shadow under the object too");
     let legacy_style = legacy.styles.object.iter().find(|s| s.name == "LegacyShadow").unwrap().effects.as_ref().unwrap();
     assert_eq!(legacy_style.drop_shadow.mode, BlendMode::Normal, "legacy DesignCraft style drop shadow stays Normal");
     // Re-saving makes Normal explicit and keeps it on reopen.
     let legacy_reopened = import_idml(&export_idml(&legacy)).unwrap();
     assert_eq!(legacy_reopened.spreads[0].items[0].effects.drop_shadow.mode, BlendMode::Normal);
 
-    // 2. InDesign file omitting DropShadowSetting/@BlendMode (both element and attribute forms of
-    // xmp:CreatorTool): defaults to Multiply on items and object styles, while explicit Normal is
+    // 2. InDesign file omitting DropShadowSetting/@BlendMode and @KnockedOut (both element and attribute forms of
+    // xmp:CreatorTool): defaults to Multiply and to a knocked-out shadow on items and object styles, while explicit Normal is
     // still honored and Multiply survives re-export + reopen.
     let designmap = r#"<Document xmlns:idPkg="http://ns.adobe.com/AdobeInDesign/idml/1.0/packaging" Self="d">
           <idPkg:Styles src="Resources/Styles.xml"/>
@@ -5235,6 +5236,7 @@ fn drop_shadow_without_blend_mode_keeps_normal_for_legacy_exports_and_multiply_f
         ]))
         .unwrap();
         assert_eq!(indd.spreads[0].items[0].effects.drop_shadow.mode, BlendMode::Multiply, "InDesign omits its default Multiply");
+        assert!(indd.spreads[0].items[0].effects.drop_shadow.knockout, "InDesign omits its default Object Knocks Out Shadow");
         assert_eq!(indd.spreads[0].items[1].effects.drop_shadow.mode, BlendMode::Normal, "explicit Normal overrides InDesign default");
         let style = indd.styles.object.iter().find(|s| s.name == "InDesignShadow").unwrap().effects.as_ref().unwrap();
         assert_eq!(style.drop_shadow.mode, BlendMode::Multiply, "InDesign object style omits its default Multiply");
@@ -5322,15 +5324,16 @@ fn drop_shadow_noise_knocked_out_global_light_and_honor_other_effects_round_trip
     assert_drop_shadow_extra(&reopened.spreads[0].items[1].effects.drop_shadow, (0.0, true, false, false));
 }
 
-/// A drop shadow without the attribute is knocked out in IDML and not in a document of ours: an import reads it on, and
-/// a shadow of ours that has it off is written so and comes back off. One that is off, with nothing else set, is ours.
+/// A drop shadow's Object Knocks Out Shadow survives export and import either way. Without the attribute, a package that
+/// InDesign didn't write reads as earlier versions of DesignCraft drew it: the shadow lies under the object too.
 #[test]
-fn a_shadow_without_knocked_out_is_knocked_out_in_idml_only() {
+fn a_shadow_keeps_whether_its_object_knocks_it_out() {
     let read = |setting: &str| {
         let d = feather_fixture(&format!("<TransparencySetting><DropShadowSetting {setting}/></TransparencySetting>"));
         d.spreads[0].items[0].effects.drop_shadow.clone()
     };
-    assert!(read(r#"Mode="Drop" Size="8""#).knockout);
+    assert!(!read(r#"Mode="Drop" Size="8""#).knockout);
+    assert!(read(r#"Mode="Drop" Size="8" KnockedOut="true""#).knockout);
     assert!(!read(r#"Mode="Drop" Size="8" KnockedOut="false""#).knockout);
     assert_eq!(read(r#"Mode="None""#), designcraft_doc::DropShadow::default());
     let mut d = small_doc();
