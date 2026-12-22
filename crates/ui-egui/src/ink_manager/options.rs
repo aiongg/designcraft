@@ -318,25 +318,29 @@ fn screen(lang: &str, ui: &mut Ui, state: &mut State) {
 /// Convert to Process for the selected ink, and the switches for every ink.
 pub(super) fn switches(lang: &str, ui: &mut Ui, state: &mut State) {
     let tr = |s: &str| crate::i18n::tr(lang, s).to_owned();
-    let check = |ui: &mut Ui, salt: &str, label: &str, on: bool, enabled: bool| {
-        let shown = Checkbox::new(Bind::given(on)).id_salt(salt.to_owned()).label(tr(label)).enabled(enabled).show(ui);
-        shown.events.committed().copied().filter(|next| *next != on)
+    // `fixed`: why the box can't be changed.
+    let check = |ui: &mut Ui, salt: &str, label: &str, on: bool, fixed: Option<&str>| {
+        let mut check = Checkbox::new(Bind::given(on)).id_salt(salt.to_owned()).label(tr(label)).enabled(fixed.is_none());
+        if let Some(why) = fixed {
+            check = check.description(tr(why)).tooltip(TooltipSpec::new(tr(label)).disabled_text(tr(why)));
+        }
+        check.show(ui).events.committed().copied().filter(|next| *next != on)
     };
     let at = state.selected;
     Stack::new().id_salt("ink_manager_switches").fill_width().show(ui, |ui, _| {
-        if let Some(on) = check(ui, "ink_manager_to_process", "Convert to Process", state.converted(at), state.fixed_type(at).is_none()) {
+        if let Some(on) = check(ui, "ink_manager_to_process", "Convert to Process", state.converted(at), state.fixed_type(at)) {
             state.convert(at, on);
         }
-        if let Some(on) = check(ui, "ink_manager_all_to_process", "All Spots to Process", state.now.all_to_process, true) {
+        if let Some(on) = check(ui, "ink_manager_all_to_process", "All Spots to Process", state.now.all_to_process, None) {
             state.now.all_to_process = on;
         }
         if state.now.all_to_process {
             note(ui, &tr("Aliases and per-ink conversions are kept but not used while this is on."));
         }
-        if let Some(on) = check(ui, "ink_manager_aliases", "Use Ink Aliases", !state.now.disable_aliases, true) {
+        if let Some(on) = check(ui, "ink_manager_aliases", "Use Ink Aliases", !state.now.disable_aliases, None) {
             state.now.disable_aliases = !on;
         }
-        if let Some(on) = check(ui, "ink_manager_lab", "Use Standard Lab Values For Spots", state.now.use_lab_for_spots, true) {
+        if let Some(on) = check(ui, "ink_manager_lab", "Use Standard Lab Values For Spots", state.now.use_lab_for_spots, None) {
             state.now.use_lab_for_spots = on;
         }
     });

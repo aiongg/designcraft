@@ -550,7 +550,7 @@ impl State {
         match self.inks[at].kind.as_str() {
             "process" => Some("Process inks cannot be converted"),
             "spot" if self.inks[at].varnish => Some("Varnish prints on its own plate"),
-            "spot" if self.now.all_to_process => Some("All Spots to Process converts every spot"),
+            "spot" if self.now.all_to_process => Some("All Spots to Process converts this ink"),
             "spot" => None,
             _ => Some("This ink has no swatch to convert"),
         }
@@ -770,7 +770,7 @@ fn table(lang: &str, ui: &mut Ui, state: &mut State) {
     use craft_behavior::{ColumnWidth, IconId, Selection, SelectionChange};
     use craft_theme::variant::Tone;
     use craft_ui_widgets::contract::{
-        Bind, CollectionEvent, ColumnSpec, Props as _, SelectMode, ShowCollection as _, Sizing, ToggleColumn, Validity,
+        Bind, CollectionEvent, ColumnSpec, Props as _, SelectMode, ShowCollection as _, Sizing, SpaceAction, ToggleColumn, Validity,
     };
     use craft_ui_widgets::list::{ListRow, ToggleCell, ToggleState};
     use craft_ui_widgets::primitives::IconSpec;
@@ -781,8 +781,7 @@ fn table(lang: &str, ui: &mut Ui, state: &mut State) {
 
     let tr = |s: &str| crate::i18n::tr(lang, s).to_owned();
     let columns = vec![
-        // The toggle cells are no focus stops, so Space on the row is their keyboard path.
-        ColumnSpec::toggle(PRINT, tr("Print"), ToggleColumn::sweepable().key(craft_keymap::Chord::plain(craft_keymap::Key::Space))),
+        ColumnSpec::toggle(PRINT, tr("Print"), ToggleColumn::sweepable()),
         ColumnSpec::new(TYPE, tr("Type"), ColumnWidth::Content),
         ColumnSpec::new(NAME, tr("Name"), ColumnWidth::fill(1.0)),
         ColumnSpec::new(SEQUENCE, tr("Sequence"), ColumnWidth::Content),
@@ -802,6 +801,9 @@ fn table(lang: &str, ui: &mut Ui, state: &mut State) {
     let out = Table::<usize>::new(tr("Inks"), columns)
         .id_salt("ink_manager_inks")
         .select(SelectMode::Single)
+        // The toggle cells are no focus stops, so Space on the row is their keyboard path. As a key of the column it
+        // would also be taken from the row's type button.
+        .space(SpaceAction::ToggleCell)
         .min_rows(1)
         .max_rows(ROWS_SHOWN)
         .sizing(Sizing::FillWidth)
@@ -949,8 +951,8 @@ mod tests {
     }
 
     /// What the dialog shows for its edits is what the document has after OK: every ink's plate, alias, conversion, type,
-    /// place in the trapping sequence and screen, over a run of random edits to a document with four spots and a placed
-    /// ink.
+    /// place in the trapping sequence and screen, over a run of random edits to a document with four spots, a varnish and a
+    /// placed ink.
     #[test]
     fn ok_leaves_what_the_dialog_showed() {
         struct Rng(u64);
@@ -969,7 +971,8 @@ mod tests {
         for name in ["Gold", "Navy", "Teal", "Silver"] {
             app.run("swatch.create", json!({"name": name, "spot": true, "color": {"c": 0, "m": 20, "y": 80, "k": 10}})).unwrap();
         }
-        app.run("ink.options", json!({"ink": "Foil", "print": false})).unwrap();
+        app.run("swatch.create", json!({"name": "Gloss", "spot": true, "color": {"c": 0, "m": 0, "y": 0, "k": 10}})).unwrap();
+        app.run("ink.options", json!({"inks": [{"ink": "Foil", "print": false}, {"ink": "Gloss", "varnish": true}]})).unwrap();
         for round in 0..200 {
             open(&mut app).unwrap();
             let mut d = app.ui.dialog.clone().unwrap();
@@ -978,7 +981,7 @@ mod tests {
                 let at = rng.below(state.inks.len());
                 match rng.below(7) {
                     0 | 1 if state.fixed_type(at).is_none() => state.convert(at, !state.converted(at)),
-                    2 if state.inks[at].spot() => {
+                    2 if state.inks[at].spot() && !state.inks[at].varnish => {
                         let targets: Vec<String> = state.alias_targets(at).into_iter().map(str::to_owned).collect();
                         state.edits[at].alias = targets.get(rng.below(targets.len() + 1)).cloned();
                     }
@@ -1027,18 +1030,20 @@ mod tests {
 
     /// The type column follows the alias chain as the plates do: an alias to a missing swatch is ignored, a chain
     /// stops at the last spot it reached, a spot named as a process ink takes its plate, and of two aliases making a
-    /// loop the first holds. With every spot converted, or aliases off, none is followed.
+    /// loop the first holds. With every spot converted, or aliases off, none is followed. A varnish is named as one and
+    /// stays on its plate throughout.
     #[test]
     fn the_type_column_names_the_plate_the_alias_chain_ends_on() {
         let mut app = crate::DesignApp::new(designcraft_engine::Session::new(), crate::Services::default());
         app.run("file.new", json!({})).unwrap();
-        for name in ["Gold", "Navy", "Teal", "Cyan", "Alpha", "Beta"] {
+        for name in ["Gold", "Navy", "Teal", "Cyan", "Alpha", "Beta", "Gloss"] {
             app.run("swatch.create", json!({"name": name, "spot": true, "color": {"c": 0, "m": 20, "y": 80, "k": 10}})).unwrap();
         }
         let aliases = [("Gold", "Bronze"), ("Navy", "Gold"), ("Teal", "Cyan"), ("Alpha", "Beta"), ("Beta", "Alpha")];
         app.session
             .edit(|d, _| {
                 d.inks.aliases = aliases.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect();
+                d.inks.set("Gloss", |ink| ink.varnish = true);
                 Ok(())
             })
             .unwrap();
@@ -1056,10 +1061,18 @@ mod tests {
         note_on(&state, "Navy", "Gold");
         note_on(&state, "Teal", "Cyan");
         note_on(&state, "Alpha", "Beta");
+        let gloss = state.row("Gloss").unwrap();
+        let varnish = |state: &State| {
+            assert_eq!((text(state, "Gloss"), state.plate(gloss)), (("Varnish".to_owned(), false), Plate::Own));
+            assert!(state.fixed_type(gloss).is_some_and(|why| why.contains("own plate")), "conversion and alias are off, with the reason");
+        };
+        varnish(&state);
+        assert!(state.alias_targets(state.row("Gold").unwrap()).contains(&"Gloss"), "another spot can print on its plate");
 
         state.now.disable_aliases = true;
         assert!(["Navy", "Teal", "Alpha"].iter().all(|name| state.plate(state.row(name).unwrap()) == Plate::Own));
         state.now = Switches { all_to_process: true, ..Switches::default() };
+        varnish(&state);
         assert!(text(&state, "Gold").1, "{:?}", text(&state, "Gold"));
         for name in ["Navy", "Teal"] {
             assert_eq!(text(&state, name), text(&state, "Gold"), "{name} prints as its own process colour");
@@ -1167,7 +1180,7 @@ mod tests {
         right_to(&mut h, "Ink type: ");
         key(&mut h, Key::Space);
         let gold = State::of(&h.state().draft).expect("the draft reads").edits[1].clone();
-        assert!(gold.to_process && gold.alias.is_none(), "{gold:?}");
+        assert!(gold.to_process && gold.alias.is_none() && gold.print, "Space converts the ink and leaves its print alone: {gold:?}");
         right_to(&mut h, "Neutral Density: Gold");
         key(&mut h, Key::Tab);
         assert!(focused(&h, |name| name.starts_with("Ink Alias: ")), "Tab leaves the table from the field for the ink's settings under it");
