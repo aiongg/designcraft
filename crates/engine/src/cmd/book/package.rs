@@ -84,14 +84,13 @@ pub(super) fn run(s: &mut Session, p: &Value) -> Result<Value> {
         })
         .collect();
     let places: Vec<Vec<usize>> = documents.into_iter().map(|d| d.indices).collect();
-    let files = documents_beside(&book);
     let write = Box::new(move |names: &[String]| manifest(book, &places, names));
-    run_or_defer(s, job.with(members, BookFile { base, write }, preflight, files))
+    run_or_defer(s, job.with(members, BookFile { base, write }, preflight))
 }
 
-/// Every file the book lists, the documents left out of a selection too.
-fn documents_beside(b: &Book) -> Vec<std::path::PathBuf> {
-    b.documents.iter().filter_map(|stored| chapter(b, stored).ok()).map(Into::into).collect()
+/// The files of all the documents of the book.
+pub(in crate::cmd) fn document_files(b: &Book) -> Vec<String> {
+    b.documents.iter().filter_map(|stored| chapter(b, stored).ok()).collect()
 }
 
 /// The book file of a package: `book` with only the documents packaged, each at its `places` in

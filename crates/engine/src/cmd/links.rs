@@ -2169,6 +2169,8 @@ fn update(s: &mut Session, p: &Value) -> Result<Value> {
 
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod facts;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) mod followed;
 mod others;
 mod search;
 mod size;

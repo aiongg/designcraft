@@ -163,6 +163,30 @@ fn a_folder_in_the_way_is_replaced_only_when_agreed() {
     assert!(app.ui.status.contains(&*old.to_string_lossy()), "{}", app.ui.status);
 }
 
+/// A document that comes to use a file of the folder while the package is made keeps that folder.
+#[test]
+fn a_file_that_comes_into_use_meanwhile_keeps_its_folder() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = saved_app(dir.path());
+    let old = dir.path().join("Annual Folder");
+    std::fs::create_dir(&old).unwrap();
+    std::fs::write(old.join("logo.png"), png(4)).unwrap();
+    app.answer_dialogs(answer_with(None));
+    to_publication(&mut app, dir.path());
+    let (go, gate) = channel();
+    app.package.gate = Some(gate);
+    crate::dialogs::confirm(&mut app).unwrap();
+    app.settle_dialogs();
+    assert!(running(&app));
+    app.run("file.new", json!({"title": "Other"})).unwrap();
+    app.run("file.place", json!({"path": old.join("logo.png"), "x": 40, "y": 40, "width": 40})).unwrap();
+    drop(go);
+    wait(&mut app);
+    assert_eq!(names(&old), ["logo.png"]);
+    let (id, why) = shown(&app);
+    assert!(id == PUBLICATION && why.contains("in use"), "{id}: {why}");
+}
+
 /// Cancel in the progress and a package that fails on the way both lead back to Package Publication with its fields
 /// and the reason, and leave nothing in the location; packaging again from there works.
 #[test]

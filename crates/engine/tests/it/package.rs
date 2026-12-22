@@ -1,0 +1,184 @@
+//! What File › Package does to files that are there already, and what it says of the documents.
+
+use std::path::{Path, PathBuf};
+
+use designcraft_engine::Session;
+use designcraft_fonts::testing::font_with;
+use serde_json::{Value, json};
+
+const SVG: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" width="9" height="9"><rect width="9" height="9"/></svg>"##;
+
+fn run(s: &mut Session, id: &str, p: Value) -> Value {
+    s.execute(id, &p).unwrap_or_else(|e| panic!("{id} {p}: {e}"))
+}
+
+/// A picture of `side` by `side` pixels that doesn't compress: 8 is kept in the document when it is
+/// placed, 200 is not.
+fn png(side: u32, seed: u32) -> Vec<u8> {
+    let mut x = seed | 1;
+    let mut next = || {
+        x ^= x << 13;
+        x ^= x >> 17;
+        x ^= x << 5;
+        x as u8
+    };
+    let pixels = (0..side * side).flat_map(|_| [next(), next(), next(), 255]).collect();
+    designcraft_render::Rendered { width: side, height: side, pixels }.to_png()
+}
+
+/// Writes `bytes` to `name` in `folder`.
+fn file(folder: &Path, name: &str, bytes: impl AsRef<[u8]>) -> PathBuf {
+    let path = folder.join(name);
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(&path, bytes).unwrap();
+    path
+}
+
+fn place(s: &mut Session, path: &Path) -> Value {
+    run(s, "file.place", json!({"path": path, "x": 5, "y": 5}))
+}
+
+/// A document at `path` that links `link`, closed again.
+fn closed_document(s: &mut Session, path: &Path, link: &Path) {
+    run(s, "file.new", json!({}));
+    place(s, link);
+    run(s, "file.saveAs", json!({"path": path}));
+    run(s, "file.close", json!({}));
+}
+
+/// Puts a file into the folder (its first path) that the session comes to use; the second path is a folder beside it.
+type InUse = fn(&mut Session, &Path, &Path) -> PathBuf;
+
+/// A folder is not replaced while it holds a file that an open document, the open book or one of its documents is or
+/// follows, however its bytes are kept. One row for each kind of file.
+#[test]
+fn a_folder_that_holds_a_file_in_use_is_not_replaced() {
+    let mut rows: Vec<(&str, InUse)> = vec![
+        ("the document", |s, job, _| {
+            let path = job.join("Annual.designcraft");
+            run(s, "file.saveAs", json!({"path": path}));
+            path
+        }),
+        ("a linked graphic", |s, job, _| {
+            let path = file(job, "art.svg", SVG);
+            place(s, &path);
+            path
+        }),
+        ("a large linked image", |s, job, _| {
+            let path = file(job, "photo.png", png(200, 3));
+            place(s, &path);
+            path
+        }),
+        ("a small image, which is kept in the document", |s, job, _| {
+            let path = file(job, "logo.png", png(8, 7));
+            place(s, &path);
+            assert_eq!(run(s, "links.list", json!({}))[0]["autoEmbedded"], true, "the premise");
+            path
+        }),
+        ("linked text", |s, job, _| {
+            let path = file(job, "article.txt", "The only copy");
+            run(s, "file.place", json!({"path": path, "rect": [72, 72, 300, 200], "link": true}));
+            path
+        }),
+        ("the data source", |s, job, _| {
+            let path = file(job, "people.csv", "name\nAda\n");
+            run(s, "data.source.select", json!({"path": path}));
+            path
+        }),
+        ("an image a record names", |s, job, beside| {
+            let path = file(job, "ada.png", png(8, 11));
+            let data = file(beside, "people.csv", format!("name,@photo\nAda,{}\n", path.display()));
+            run(s, "data.source.select", json!({"path": data}));
+            path
+        }),
+        ("a font of the document", |s, job, beside| {
+            let family = "DocFont Package In Use";
+            let path = file(job, "own.ttf", font_with(family, &['F']).unwrap());
+            #[cfg(unix)]
+            std::os::unix::fs::symlink(job, beside.join("Document Fonts")).unwrap();
+            // The fonts folder itself, where there are no links.
+            #[cfg(not(unix))]
+            let path = {
+                let _ = beside;
+                file(job, "Document Fonts/own.ttf", std::fs::read(path).unwrap())
+            };
+            let home = if cfg!(unix) { beside } else { job };
+            run(s, "file.saveAs", json!({"path": home.join("Fonts.designcraft")}));
+            run(s, "file.close", json!({}));
+            run(s, "file.open", json!({"path": home.join("Fonts.designcraft")}));
+            path
+        }),
+        ("a link of another open document", |s, job, _| {
+            let path = file(job, "art.svg", SVG);
+            place(s, &path);
+            run(s, "file.new", json!({"title": "Other"}));
+            path
+        }),
+        ("a link the saved document still has", |s, job, beside| {
+            let path = file(job, "art.svg", SVG);
+            place(s, &path);
+            run(s, "file.saveAs", json!({"path": beside.join("Saved.designcraft")}));
+            let elsewhere = file(beside, "other.svg", SVG.replace('9', "8"));
+            let asset = run(s, "links.list", json!({}))[0]["asset"].clone();
+            run(s, "links.relink", json!({"asset": asset, "path": elsewhere}));
+            path
+        }),
+        ("the open book", |s, job, _| {
+            let path = job.join("Guide.dcbook");
+            run(s, "book.new", json!({"path": path}));
+            path
+        }),
+        ("a closed document of the book", |s, job, beside| {
+            let (path, art) = (job.join("One.designcraft"), file(beside, "art.svg", SVG));
+            closed_document(s, &path, &art);
+            run(s, "book.new", json!({"path": beside.join("Guide.dcbook")}));
+            run(s, "book.add", json!({"paths": [path]}));
+            path
+        }),
+        ("a link of a closed document of the book", |s, job, beside| {
+            let (document, path) = (beside.join("One.designcraft"), file(job, "art.svg", SVG));
+            closed_document(s, &document, &path);
+            run(s, "book.new", json!({"path": beside.join("Guide.dcbook")}));
+            run(s, "book.add", json!({"paths": [document]}));
+            path
+        }),
+    ];
+    #[cfg(unix)]
+    rows.push(("a link in the folder on the way to the file", |s, job, beside| {
+        let art = file(beside, "art.svg", SVG);
+        let path = job.join("alias.svg");
+        std::os::unix::fs::symlink(art, &path).unwrap();
+        place(s, &path);
+        path
+    }));
+    for (what, put) in rows {
+        let dir = tempfile::tempdir().unwrap();
+        let (job, beside) = (dir.path().join("Job"), dir.path().join("beside"));
+        let note = file(&job, "note.txt", "keep");
+        std::fs::create_dir(&beside).unwrap();
+        let mut s = Session::new();
+        run(&mut s, "file.new", json!({"title": "Annual"}));
+        let used = put(&mut s, &job, &beside);
+        if s.active().is_none() {
+            run(&mut s, "file.new", json!({"title": "Annual"}));
+        }
+        let r = s.execute("file.package", &json!({"dir": dir.path(), "folderName": "Job", "overwrite": true}));
+        assert!(std::fs::symlink_metadata(&used).is_ok() && note.is_file(), "{what}: it is deleted: {r:?}");
+        let why = r.expect_err(what).to_string();
+        assert!(why.contains("in use"), "{what}: {why}");
+    }
+}
+
+/// A file nothing follows does not keep a folder: here one whose image was embedded since.
+#[test]
+fn a_folder_of_files_nothing_follows_is_replaced() {
+    let dir = tempfile::tempdir().unwrap();
+    let job = dir.path().join("Job");
+    let photo = file(&job, "photo.png", png(200, 5));
+    let mut s = Session::new();
+    run(&mut s, "file.new", json!({"title": "Annual"}));
+    let placed = place(&mut s, &photo);
+    run(&mut s, "links.embed", json!({"asset": placed["asset"]}));
+    run(&mut s, "file.package", json!({"dir": dir.path(), "folderName": "Job", "overwrite": true}));
+    assert!(!photo.exists() && job.join("Annual.designcraft").is_file());
+}

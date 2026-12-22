@@ -42,6 +42,7 @@ mod list_deletes;
 #[cfg(not(target_arch = "wasm32"))]
 mod output_settings;
 mod overprint;
+mod package;
 mod paint_target;
 mod para_rules;
 mod param_keys;

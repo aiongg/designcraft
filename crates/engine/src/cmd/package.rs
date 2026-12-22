@@ -2,6 +2,7 @@
 //!
 //! - [`job`]: `file.package`, and what `book.package` shares with it
 //! - [`staging`]: where the package goes, and how it takes its place or leaves nothing
+//! - [`guard`]: what keeps a folder from being replaced
 //! - [`content`]: which files, stories and fonts a document uses
 //! - [`inventory`]: `package.inventory`
 
@@ -17,6 +18,8 @@ mod content;
 mod disk;
 #[cfg(not(target_arch = "wasm32"))]
 mod fonts;
+#[cfg(not(target_arch = "wasm32"))]
+mod guard;
 #[cfg(not(target_arch = "wasm32"))]
 pub(super) mod inventory;
 #[cfg(not(target_arch = "wasm32"))]
@@ -93,7 +96,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Package…",
             ["File"],
             None,
-            "{dir: the folder the package goes in, folderName?: the folder to make there for it (blank: \"<name> Folder\"; without it the package goes into `dir` itself, beside what is there), overwrite?: false (true: replaces a `folderName` folder that has something in it, deleting all of it), copyFonts?: true, copyLinks?: true, updateLinks?: true (the packaged document links to the copies), includeHidden?: true (false leaves out the fonts and files only hidden or nonprinting content uses), idml?: true, pdf?: false|true|{…options of file.exportPdf, pageNumbering?, preset? and useDocumentSettings? included (the document's sections and stored PDF export settings)}, documentHyphenationOnly?: false (true: the packaged document composes with its own hyphenation exceptions only), instructions?: text|{filename?, contact?, company?, address?, phone?, fax?, email?, projectDetails?, instructions?}, reportName?: \"Instructions\", created?: the date the report says, preflight?: off (default)|warn|block (check the document first with its preflight profile: warn adds a warning that counts the errors and warnings, block writes nothing when there are errors)} — the document (its linked files relinked to Links/), Links/, the font files that draw its text in Document Fonts/ (fallback fonts included; unless their licence restricts them), an IDML copy (linking the files in Links/), an optional PDF and a report. The files are named after the document's file. Nothing that is in `dir` is replaced: a name the package needs that is taken there is refused. A package that fails leaves nothing → {dir, folder, base, files, report, reportFile, copied: {fonts, links}, leftOut: {fonts, links}, warnings: link, font, IDML and PDF export warnings (the IDML copy's include settings it can't hold, such as those of inks without a swatch), and each Bounding Box crop of a PDF that can't be read, which the IDML copy writes with only its size}",
+            "{dir: the folder the package goes in, folderName?: the folder to make there for it (blank: \"<name> Folder\"; without it the package goes into `dir` itself, beside what is there), overwrite?: false (true: replaces a `folderName` folder that has something in it, deleting all of it; refused while it holds a file that an open document, the open book or one of its documents is or uses), copyFonts?: true, copyLinks?: true, updateLinks?: true (the packaged document links to the copies), includeHidden?: true (false leaves out the fonts and files only hidden or nonprinting content uses), idml?: true, pdf?: false|true|{…options of file.exportPdf, pageNumbering?, preset? and useDocumentSettings? included (the document's sections and stored PDF export settings)}, documentHyphenationOnly?: false (true: the packaged document composes with its own hyphenation exceptions only), instructions?: text|{filename?, contact?, company?, address?, phone?, fax?, email?, projectDetails?, instructions?}, reportName?: \"Instructions\", created?: the date the report says, preflight?: off (default)|warn|block (check the document first with its preflight profile: warn adds a warning that counts the errors and warnings, block writes nothing when there are errors)} — the document (its linked files relinked to Links/), Links/, the font files that draw its text in Document Fonts/ (fallback fonts included; unless their licence restricts them), an IDML copy (linking the files in Links/), an optional PDF and a report. The files are named after the document's file. Nothing that is in `dir` is replaced: a name the package needs that is taken there is refused. A package that fails leaves nothing → {dir, folder, base, files, report, reportFile, copied: {fonts, links}, leftOut: {fonts, links}, warnings: link, font, IDML and PDF export warnings (the IDML copy's include settings it can't hold, such as those of inks without a swatch), and each Bounding Box crop of a PDF that can't be read, which the IDML copy writes with only its size}",
             has_doc,
             package
         ),

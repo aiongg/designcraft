@@ -20,6 +20,8 @@ use super::{CommandSpec, bad, cmd, has_doc, id_param, ok, str_param};
 use crate::{DocState, Result, Session};
 use fill::{FillReport, ImageCache, Maps, MissingImage, Sources, copy_item, fill_row, identity_map};
 pub(crate) use parse::relative_between;
+#[cfg(not(target_arch = "wasm32"))]
+pub(super) use parse::image_candidates;
 use parse::{Table, TileInput, select_records, status_of, table_from_bytes, table_from_grid, table_from_objects, tile};
 
 #[cfg(not(target_arch = "wasm32"))]

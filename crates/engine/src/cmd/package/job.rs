@@ -16,6 +16,7 @@ use super::LINKS_FOLDER;
 use super::component::safe_component;
 use super::content::Used;
 use super::fonts::{self, FontCopies, FontRow};
+use super::guard::{Guard, InUse};
 use super::links::{LinkCopies, Relink};
 use super::names::{Taken, unique_base, unique_name};
 use super::options::Options;
@@ -24,6 +25,7 @@ use super::report::{LinkLine, Report, Section, document_facts, print_settings};
 use super::staging::{Destination, Staging};
 use crate::cmd::links::embedded_copy;
 use crate::cmd::links::facts::FileFacts;
+use crate::cmd::links::followed::followed_files;
 use crate::cmd::preflight::{Profiles, Resolved, Scope, full_check_with};
 use crate::cmd::{LinkListChecks, export, list_document_links, preflight, spelling};
 use crate::file_access::AutomationRoots;
@@ -99,8 +101,8 @@ pub struct PackageJob {
     scope: Scope,
     dictionaries: Arc<UserDictionaries>,
     roots: Option<Arc<AutomationRoots>>,
-    /// The files open in the session, which a package never replaces.
-    open: Vec<PathBuf>,
+    /// What was in use in the session when the job was made, for a package that replaces a folder.
+    in_use: Option<InUse>,
 }
 
 /// The name a document's files get: that of its file, else its title.
@@ -175,8 +177,7 @@ impl PackageJob {
         let dir = crate::cmd::str_param(p, "dir").filter(|d| !d.is_empty()).ok_or_else(|| crate::cmd::bad(cmd, "missing `dir`"))?;
         let dir = PathBuf::from(dir);
         let destination = Destination::find(cmd, &dir, options.folder.as_deref(), options.overwrite)?;
-        let mut open: Vec<PathBuf> = s.documents().iter().filter_map(|st| st.path.as_deref().map(PathBuf::from)).collect();
-        open.extend(s.book.as_ref().map(|b| PathBuf::from(&b.path)));
+        let in_use = destination.replaces().then(|| InUse::of(s));
         Ok(PackageJob {
             cmd,
             dir,
@@ -191,13 +192,12 @@ impl PackageJob {
             scope: s.prefs.preflight.scope(),
             dictionaries: Arc::clone(s.user_dictionaries()),
             roots: crate::file_access::current(),
-            open,
+            in_use,
         })
     }
 
-    /// The job for `members` of a book; `files` are all the book's documents.
-    pub(in crate::cmd) fn with(mut self, members: Vec<Member>, book: BookFile, preflight: Option<String>, files: Vec<PathBuf>) -> Self {
-        self.open.extend(files);
+    /// The job for `members` of a book.
+    pub(in crate::cmd) fn with(self, members: Vec<Member>, book: BookFile, preflight: Option<String>) -> Self {
         PackageJob { members, book: Some(book), preflight, ..self }
     }
 
@@ -254,7 +254,10 @@ impl PackageJob {
         // the document is opened, whether or not the package has one.
         let folders = [LINKS_FOLDER, designcraft_fonts::DOCUMENT_FONTS_FOLDER];
         self.destination.refuse_clashes(names.iter().map(String::as_str).chain(folders))?;
-        self.destination.refuse_replacing(self.open.iter().map(PathBuf::as_path))?;
+        let mut guard = self.destination.guard()?;
+        if let (Some(guard), Some(in_use)) = (&mut guard, self.in_use.take()) {
+            guard.keep_in_use(in_use, &self.dictionaries, progress)?;
+        }
 
         let count = members.len();
         let mut staging: Option<(Staging, Written)> = None;
@@ -265,7 +268,7 @@ impl PackageJob {
             let name = member.name.clone();
             let failed = |e: EngineError| if in_book { EngineError::Other(format!("{name}: {e}")) } else { e };
             let mut prepared = self.prepare(member, in_book, progress).map_err(failed)?;
-            self.refuse_early(&prepared)?;
+            self.refuse_early(&prepared, guard.as_mut())?;
             let (stage, mut written) = match staging.take() {
                 Some(staging) => staging,
                 None => self.stage()?,
@@ -315,10 +318,17 @@ impl PackageJob {
         }
         .text();
         stage.root.write(&report_path, text.as_bytes()).map_err(during("Report"))?;
+        if let Some(guard) = &mut guard {
+            // Once more, for what was opened, and what links came to lead there, in the meantime.
+            if let Some(in_use) = progress.in_use()? {
+                guard.keep_in_use(in_use, &self.dictionaries, progress)?;
+            }
+            guard.check()?;
+        }
         // From here on Cancel is too late.
         progress.step(Step::Placing)?;
         let folder = self.destination.path().to_path_buf();
-        written.warnings.extend(stage.finish()?);
+        written.warnings.extend(stage.finish(guard.as_ref().map(Guard::contents))?);
         let shown = |path: PathBuf| folder.join(path).to_string_lossy().into_owned();
         let files: Vec<String> = files.into_iter().map(shown).collect();
         let mut out = json!({
@@ -350,17 +360,12 @@ impl PackageJob {
 
     /// What can be told of a document's part of the package before it is written: sources in the
     /// folder to be replaced, and the room it needs.
-    fn refuse_early(&self, m: &Prepared) -> Result<()> {
-        let linked: Vec<PathBuf> = m
-            .used
-            .assets
-            .iter()
-            .chain(&m.used.left_out)
-            .filter_map(|id| m.doc.assets.get(id)?.data.linked_source())
-            .flat_map(crate::asset_io::candidates)
-            .collect();
-        let own = m.path.as_deref().map(Path::new);
-        self.destination.refuse_replacing(linked.iter().map(PathBuf::as_path).chain(m.fonts.iter().filter_map(FontRow::file)).chain(own))?;
+    fn refuse_early(&self, m: &Prepared, guard: Option<&mut Guard>) -> Result<()> {
+        if let Some(guard) = guard {
+            let file = m.path.as_deref().map(Path::new);
+            let fonts = m.fonts.iter().filter_map(FontRow::file);
+            guard.keep(fonts.chain(file).map(Path::to_path_buf).chain(followed_files(&m.doc, file)))?;
+        }
         let Some(free) = self.destination.free_space() else { return Ok(()) };
         let missing: BTreeSet<AssetId> = m.rows.iter().filter(|row| row["status"] == "missing").filter_map(asset_of).collect();
         let sizes = m.links.iter().filter(|id| !missing.contains(id)).filter_map(|id| m.doc.assets.get(id)).map(|a| a.data.len());

@@ -60,6 +60,8 @@ fn ensure_real_directory(path: &Path, ancestor: bool) -> Result<()> {
 pub(super) struct OutputRoot {
     path: PathBuf,
     canonical: PathBuf,
+    /// Each file is on the disk before it gets its name.
+    durable: bool,
 }
 
 impl OutputRoot {
@@ -68,7 +70,13 @@ impl OutputRoot {
         crate::file_access::check_write(&path).map_err(EngineError::Other)?;
         ensure_real_directory(&path, false)?;
         let canonical = std::fs::canonicalize(&path).map_err(|e| path_error(&path, e))?;
-        Ok(Self { path, canonical })
+        Ok(Self { path, canonical, durable: false })
+    }
+
+    /// Has every file put on the disk as it is written, for a package whose place holds something
+    /// that is deleted after it.
+    pub(super) fn durable(self, durable: bool) -> Self {
+        Self { durable, ..self }
     }
 
     pub(super) fn validate_directory(&self, path: &Path) -> Result<()> {
@@ -149,6 +157,9 @@ impl OutputRoot {
     /// Fills `file` with `bytes` and gives it its name.
     fn persist(&self, mut file: tempfile::NamedTempFile, bytes: &[u8], path: &Path) -> Result<()> {
         disk::step("write a file").and_then(|()| file.write_all(bytes)).map_err(|e| path_error(path, e))?;
+        if self.durable {
+            disk::sync_file(file.as_file()).map_err(|e| path_error(path, e))?;
+        }
         // Recheck immediately before replacement. If a name is raced after this check,
         // persist replaces that directory entry rather than following it.
         self.validate_file_entry(path)?;

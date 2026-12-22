@@ -145,13 +145,14 @@ fn ask_to_replace(app: &mut DesignApp, d: Dialog, folder: PathBuf) -> Result<Val
 
 /// Starts `package`. Tests and `DESIGNCRAFT_SYNC_RENDER` make it here and now.
 fn start(app: &mut DesignApp, package: PackageJob, from: Dialog) -> Result<Value, String> {
-    let progress = Arc::new(PackageProgress::default());
     let (tx, result) = channel();
     let background = crate::preflight_worker::background();
     #[cfg(test)]
     let gate = app.package.gate.take();
     #[cfg(test)]
     let background = background || gate.is_some();
+    // On a thread of its own it asks what is open by the time it replaces a folder; [`poll`] answers.
+    let progress = Arc::new(if background { PackageProgress::watched() } else { PackageProgress::default() });
     let (ctx, shared) = (app.egui_ctx.clone(), Arc::clone(&progress));
     let work = move || {
         #[cfg(test)]
@@ -206,6 +207,10 @@ pub(crate) fn poll(app: &mut DesignApp) {
         Ok(result) => result,
         Err(TryRecvError::Disconnected) => Err(tr(app, "Packaging stopped")),
         Err(TryRecvError::Empty) => {
+            job.progress.answer(&app.session);
+            if let Some(ctx) = &app.egui_ctx {
+                ctx.request_repaint_after(REFRESH);
+            }
             if closed(app, &job.from) {
                 job.cancel();
             }

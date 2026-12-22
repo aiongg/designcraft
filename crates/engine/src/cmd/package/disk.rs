@@ -41,6 +41,27 @@ pub(super) fn move_file(from: &Path, to: &Path) -> io::Result<()> {
     std::fs::rename(from, to)
 }
 
+/// Has what was written to `file` put on the disk.
+pub(super) fn sync_file(file: &std::fs::File) -> io::Result<()> {
+    step("sync a file")?;
+    craft_atomic::sync_file(file)
+}
+
+/// Has the names in the folder `path` put on the disk, where the system can: Windows and some
+/// network volumes keep them in their own time.
+pub(super) fn sync_dir(path: &Path) -> io::Result<()> {
+    step("sync a folder")?;
+    #[cfg(unix)]
+    if let Err(e) = std::fs::File::open(path).and_then(|folder| craft_atomic::sync_file(&folder))
+        && !matches!(e.kind(), io::ErrorKind::Unsupported | io::ErrorKind::InvalidInput | io::ErrorKind::PermissionDenied)
+    {
+        return Err(e);
+    }
+    #[cfg(not(unix))]
+    let _ = path;
+    Ok(())
+}
+
 /// Deletes the folder `path` with everything in it, links in it but not what they lead to.
 pub(super) fn remove_tree(path: &Path) -> io::Result<()> {
     step("delete a folder")?;

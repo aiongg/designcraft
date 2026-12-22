@@ -369,6 +369,11 @@ impl ScopedFonts<'_> {
         None
     }
 
+    /// The files of the fonts read so far: the document's own, and the installed ones.
+    pub fn loaded_files(&self) -> Vec<std::path::PathBuf> {
+        self.own().iter().chain(self.db.read_faces().iter()).filter_map(|f| f.source.path().map(std::path::Path::to_path_buf)).collect()
+    }
+
     /// Is `family` available (the document's, loaded, or installed on the system), as named or
     /// under an alternate name (see [`ScopedFonts::face`])?
     pub fn has_family(&self, family: &str) -> bool {

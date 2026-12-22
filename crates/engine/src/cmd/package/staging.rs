@@ -1,13 +1,16 @@
 //! Where a package goes. It is written into a staging folder beside its place, or inside the
 //! folder it is added to, and moved into place once it is complete. A failure at any step, or
 //! Cancel, leaves the chosen folder as it was: nothing that was there is deleted or replaced,
-//! except the folder an `overwrite` replaces, which goes only after the package has its place.
+//! except the folder an `overwrite` replaces. That one goes only after the package is on the disk
+//! and has its place, and only while it holds what it held at the start and nothing in use
+//! ([`super::guard`]).
 
 use std::io;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
 use super::disk;
+use super::guard::{Contents, Guard};
 use super::names::{portable_names_equal, typed_component};
 use super::output::{OutputRoot, is_redirect, path_error};
 use crate::cmd::bad;
@@ -141,23 +144,14 @@ impl Destination {
         Ok(())
     }
 
-    /// Refuses to replace a folder that holds one of `files`: the package is made from them, or
-    /// they are open.
-    pub(super) fn refuse_replacing<'a>(&self, files: impl IntoIterator<Item = &'a Path>) -> Result<()> {
-        if self.place != Place::Replace {
-            return Ok(());
-        }
-        let folder = std::fs::canonicalize(&self.path).map_err(|e| path_error(&self.path, e))?;
-        for file in files {
-            if std::fs::canonicalize(file).is_ok_and(|f| f.starts_with(&folder)) {
-                return Err(EngineError::Other(format!(
-                    "`{}` holds {}, which is in use; choose another folder name",
-                    self.path.display(),
-                    file.display()
-                )));
-            }
-        }
-        Ok(())
+    /// The guard of the folder the package replaces; `None` when it replaces none.
+    pub(super) fn guard(&self) -> Result<Option<Guard>> {
+        (self.place == Place::Replace).then(|| Guard::new(&self.path)).transpose()
+    }
+
+    /// Whether the package replaces a folder.
+    pub(super) fn replaces(&self) -> bool {
+        self.place == Place::Replace
     }
 
     /// The free space where the package is staged, in bytes, where the system says.
@@ -190,7 +184,10 @@ impl Destination {
             }
         };
         match OutputRoot::new(folder.clone()) {
-            Ok(root) => Ok(Staging { root, folder, destination: self, made, placed: false }),
+            Ok(root) => {
+                let root = root.durable(self.place == Place::Replace);
+                Ok(Staging { root, folder, destination: self, made, placed: false })
+            }
             Err(e) => {
                 drop(disk::twice(|| disk::remove_tree(&folder)));
                 undo(&made);
@@ -317,8 +314,8 @@ impl Staging {
     }
 
     /// Moves the package into place → what is left to tell about it. An error leaves the place as
-    /// it was.
-    pub(super) fn finish(mut self) -> Result<Vec<String>> {
+    /// it was. `before` is what a folder that is replaced held ([`Guard::contents`]).
+    pub(super) fn finish(mut self, before: Option<&Contents>) -> Result<Vec<String>> {
         let to = self.destination.path.clone();
         let left = match self.destination.place {
             Place::New => {
@@ -326,7 +323,10 @@ impl Staging {
                 None
             }
             Place::Into => self.move_in(&to)?,
-            Place::Replace => self.replace(&to)?,
+            Place::Replace => {
+                let before = before.ok_or_else(|| path_error(&to, "it was not looked through, so it is not replaced"))?;
+                self.replace(&to, before)?
+            }
         };
         self.placed = true;
         Ok(left.into_iter().collect())
@@ -362,16 +362,30 @@ impl Staging {
         Ok(left.map(|e| format!("the empty folder {} could not be deleted: {e}", self.folder.display())))
     }
 
-    fn replace(&self, to: &Path) -> Result<Option<String>> {
+    /// Has the names of the package's files put on the disk; the files are.
+    fn sync(&self) -> Result<()> {
+        let folders = self.entries()?.into_iter().filter(|(_, dir)| *dir).map(|(name, _)| self.folder.join(name));
+        folders.chain([self.folder.clone()]).try_for_each(|folder| disk::sync_dir(&folder).map_err(|e| path_error(&folder, e)))
+    }
+
+    fn replace(&self, to: &Path, before: &Contents) -> Result<Option<String>> {
+        self.sync()?;
         let within = parent_of(to);
         let old = fresh_name(&within, PREFIX_OLD)?;
         disk::rename_dir(to, &old).map_err(|e| path_error(to, e))?;
-        if let Err(e) = disk::rename_dir(&self.folder, to) {
-            let mut error = path_error(to, e).to_string();
+        let put_back = |e: EngineError| {
+            let mut error = e.to_string();
             if let Err(e) = disk::twice(|| disk::rename_dir(&old, to)) {
                 error += &format!("; the folder that was there is now {}: {e}", old.display());
             }
-            return Err(EngineError::Other(error));
+            EngineError::Other(error)
+        };
+        // Looked at where no path in use leads any more, so nothing is added after this.
+        before.check(&old, to).map_err(&put_back)?;
+        disk::rename_dir(&self.folder, to).map_err(|e| put_back(path_error(to, e)))?;
+        if let Err(e) = disk::sync_dir(&within) {
+            // The package may not outlast a power cut, so what it replaced stays.
+            return Ok(Some(format!("the folder that was replaced was kept; it is {}: {e}", old.display())));
         }
         // It is not needed any more. A staging name lets a later run finish what this one can't.
         let old = match fresh_name(&within, PREFIX).and_then(|name| disk::rename_dir(&old, &name).map(|()| name).map_err(|e| path_error(&old, e))) {
