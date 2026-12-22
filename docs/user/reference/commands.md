@@ -2249,7 +2249,7 @@ How to read an entry:
 **Add Page to Spread** · menu: Layout › Pages
 
 ```text
-{page?: 1-based, pages?: [1-based] (instead of `page`), spread: 0-based, at?: place in the spread, 0-based (default: the end)} → {spreads} — the pages join that spread in document order (up to 10 pages). `pages` needs a spread that doesn't shuffle; with `page` the spread stops shuffling
+{page?: 1-based, pages?: [1-based] (instead of `page`), spread: 0-based, at?: 0-based place in the spread (default: the end)} → {spreads} — the pages join that spread in document order (up to 10 pages). `pages` needs a spread that doesn't shuffle; with `page` the spread stops shuffling
 ```
 
 ### `layout.parentPageSize`

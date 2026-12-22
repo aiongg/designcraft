@@ -107,7 +107,7 @@ pub(super) fn specs() -> Vec<CommandSpec> {
             "Add Page to Spread",
             ["Layout", "Pages"],
             None,
-            "{page?: 1-based, pages?: [1-based] (instead of `page`), spread: 0-based, at?: place in the spread, 0-based (default: the end)} → {spreads} — the pages join that spread in document order (up to 10 pages). `pages` needs a spread that doesn't shuffle; with `page` the spread stops shuffling",
+            "{page?: 1-based, pages?: [1-based] (instead of `page`), spread: 0-based, at?: 0-based place in the spread (default: the end)} → {spreads} — the pages join that spread in document order (up to 10 pages). `pages` needs a spread that doesn't shuffle; with `page` the spread stops shuffling",
             has_doc,
             to_spread
         ),
