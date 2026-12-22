@@ -132,7 +132,7 @@ fn names(d: &Dialog, key: &str) -> Vec<String> {
 }
 
 /// The names of a group in the dialog, as a list.
-struct Names(Vec<String>);
+pub(super) struct Names(pub(super) Vec<String>);
 
 impl craft_behavior::DisplayOrder<usize> for Names {
     fn len(&self) -> usize {

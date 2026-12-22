@@ -11,6 +11,7 @@ use designcraft_geom::{Affine, PathData};
 
 use crate::base64_encode;
 use crate::names::{self, CHAR_BUILTINS, OBJECT_BUILTINS, PARA_BUILTINS, escape_id, num, pt};
+use crate::version::{ExportVersion, VersionReport, designmap_xml_for, for_version};
 use crate::xml::{El, Node, document};
 
 mod common;
@@ -47,11 +48,24 @@ pub struct ExportOptions {
     /// Resolved neutral densities by ink name (`Cyan`, a spot swatch's name). An ink without an
     /// entry gets its typed density, else its default.
     pub ink_densities: BTreeMap<String, f32>,
+    /// The IDML version to write. What an older one lacks is left out, and named in the warnings;
+    /// a document with content that can't be left out is written for a later version than asked.
+    pub version: ExportVersion,
+}
+
+/// A written package.
+#[derive(Clone, Debug, Default)]
+pub struct Exported {
+    pub bytes: Vec<u8>,
+    /// What is missing from it.
+    pub warnings: Vec<String>,
+    /// The version it is for.
+    pub version: ExportVersion,
 }
 
 impl Default for ExportOptions {
     fn default() -> Self {
-        ExportOptions { embed_images: true, ink_densities: BTreeMap::new() }
+        ExportOptions { embed_images: true, ink_densities: BTreeMap::new(), version: ExportVersion::default() }
     }
 }
 
@@ -81,20 +95,16 @@ pub fn export_idml_report(doc: &Document, opts: &ExportOptions) -> (Vec<u8>, Vec
 /// [`export_idml_report`] that can be watched and stopped: `step(number, of)` is called before
 /// each story, parent spread and spread is written, and `false` stops the export, which then
 /// returns nothing.
-pub fn export_idml_steps(doc: &Document, opts: &ExportOptions, step: &mut dyn FnMut(usize, usize) -> bool) -> Option<(Vec<u8>, Vec<String>)> {
+pub fn export_idml_steps(doc: &Document, opts: &ExportOptions, step: &mut dyn FnMut(usize, usize) -> bool) -> Option<Exported> {
     export_steps(doc, opts, MAX_EMBEDDED_BYTES, step)
 }
 
 pub(crate) fn export_with_limit(doc: &Document, opts: &ExportOptions, embed_limit: usize) -> (Vec<u8>, Vec<String>) {
-    export_steps(doc, opts, embed_limit, &mut |_, _| true).unwrap_or_default()
+    let written = export_steps(doc, opts, embed_limit, &mut |_, _| true).unwrap_or_default();
+    (written.bytes, written.warnings)
 }
 
-fn export_steps(
-    doc: &Document,
-    opts: &ExportOptions,
-    embed_limit: usize,
-    step: &mut dyn FnMut(usize, usize) -> bool,
-) -> Option<(Vec<u8>, Vec<String>)> {
+fn export_steps(doc: &Document, opts: &ExportOptions, embed_limit: usize, step: &mut dyn FnMut(usize, usize) -> bool) -> Option<Exported> {
     let mut ex = Ex::new(doc, opts);
     ex.embed_limit = embed_limit;
     let parts = ex.build(step)?;
@@ -102,7 +112,61 @@ fn export_steps(
     if exceptions > 0 {
         ex.warnings.push(format!("{exceptions} hyphenation exception(s) are not written to IDML: the words they cover can break differently"));
     }
-    Some((zip_parts(&parts), ex.warnings))
+    let mut warnings = ex.warnings;
+    let (parts, version) = lowered(parts, opts.version, &mut warnings);
+    Some(Exported { bytes: zip_parts(&parts), warnings, version })
+}
+
+const DESIGNMAP: &str = "designmap.xml";
+
+/// `parts` for `target`, what that leaves out added to `warnings`, and the version they are for.
+fn lowered(parts: Vec<(String, Vec<u8>)>, target: ExportVersion, warnings: &mut Vec<String>) -> (Vec<(String, Vec<u8>)>, ExportVersion) {
+    if target == ExportVersion::default() {
+        return (parts, target);
+    }
+    // As the importer reads them, with the marks of the text and the images' data as written.
+    let read = craft_xml::Options { pis: true, cdata: true, drop_blank_text: true, ..craft_xml::Options::default() };
+    let read = read.strict().with_limits(craft_idml::xml_limits());
+    let mut trees = Vec::with_capacity(parts.len());
+    for (name, bytes) in &parts {
+        match read.parse(bytes) {
+            Ok(root) => trees.push((name.clone(), root)),
+            Err(e) => {
+                // The writer's own XML: only a part over the reader's limits comes here.
+                let current = ExportVersion::default();
+                warnings.push(format!("written for version {current}, not {target}: {name} can't be changed for an older version ({e})"));
+                return (parts, current);
+            }
+        }
+    }
+    let (trees, report) = for_version(trees, target);
+    version_warnings(&report, warnings);
+    let written = report.written;
+    let parts = trees
+        .into_iter()
+        .map(|(name, root)| {
+            let bytes = if name == DESIGNMAP { designmap_xml_for(&root, written) } else { craft_idml::part_xml(&root) };
+            (name, bytes)
+        })
+        .collect();
+    (parts, written)
+}
+
+/// What the document used and the file for an older version lacks: a line for each feature.
+/// Settings the document only states as off are left out without a word.
+fn version_warnings(report: &VersionReport, warnings: &mut Vec<String>) {
+    let written = report.written;
+    for r in &report.raised {
+        warnings.push(format!("Version raised to {written} because of {}: leaving it out would lose text", r.feature.label));
+    }
+    for d in report.dropped.iter().filter(|d| d.used > 0) {
+        let also = if d.names.contains("ObjectExportOption") { ", and the alternative text in them" } else { "" };
+        let places = if d.used == 1 { "place" } else { "places" };
+        warnings.push(format!("Version {written} has no {}{also}: left out in {} {places}", d.feature.label, d.used));
+    }
+    if report.orphaned > 0 {
+        warnings.push(format!("{} hyperlink(s), sections or other references to something left out were left out with it", report.orphaned));
+    }
 }
 
 fn zip_parts(parts: &[(String, Vec<u8>)]) -> Vec<u8> {
@@ -249,7 +313,7 @@ impl<'a> Ex<'a> {
 
         parts.push(("META-INF/container.xml".to_string(), CONTAINER.as_bytes().to_vec()));
         parts.push(("META-INF/metadata.xml".to_string(), metadata_xmp(d).into_bytes()));
-        parts.push(("designmap.xml".to_string(), designmap));
+        parts.push((DESIGNMAP.to_string(), designmap));
         parts.push(("Resources/Graphic.xml".to_string(), graphic));
         parts.push(("Resources/Fonts.xml".to_string(), fonts));
         parts.push(("Resources/Styles.xml".to_string(), styles));

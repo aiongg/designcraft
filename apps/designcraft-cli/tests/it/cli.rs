@@ -1036,6 +1036,23 @@ fn exports_through_a_command_report_bytes_and_warnings() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// An IDML export of a document IDML can't hold stops, says what would be lost and gives the
+/// command that exports anyway, which then does.
+#[test]
+fn an_idml_export_that_loses_content_names_the_command_that_goes_ahead() {
+    let dir = written_dir("an_idml_export_that_loses_content_names_the_command_that_goes_ahead");
+    let file = dir.join("out.idml");
+    let lossy = ["run", "--sample", "--cmd", "hyphenation.addException={\"word\": \"ex~ample\"}"];
+    let out = cli().args(lossy).args(["--export", file.to_str().unwrap()]).output().unwrap();
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success() && !file.exists(), "{stderr}");
+    assert!(stderr.contains("1 hyphenation exception"), "{stderr}");
+    let command = stderr.split("--cmd '").nth(1).and_then(|rest| rest.split('\'').next()).unwrap_or_else(|| panic!("no command in {stderr}"));
+    let out = cli().args(lossy).args(["--cmd", command]).output().unwrap();
+    assert!(out.status.success() && file.is_file(), "{command}: {}", String::from_utf8_lossy(&out.stderr));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// A command that writes a folder reports every file in it; one that writes nothing, only its result.
 #[test]
 fn a_folder_and_a_cmd_that_writes_nothing_report_as_they_should() {

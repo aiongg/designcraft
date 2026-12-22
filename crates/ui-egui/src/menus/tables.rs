@@ -23,6 +23,7 @@ pub const MENUS: &[(&str, &[&str])] = &[
             "ui:app.export",
             ">Export",
             "ui:app.exportBatch",
+            "ui:app.exportIdmlRepair",
             "cmd:snippet.export",
             "<",
             "ui:app.packageDialog",

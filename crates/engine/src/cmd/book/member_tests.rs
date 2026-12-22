@@ -11,7 +11,7 @@ fn write_document(s: &mut Session, path: &Path, pages: u32) -> crate::Result<()>
 }
 
 /// A book of the named documents, each `pages` long, in `dir`.
-fn book_of(dir: &Path, documents: &[(&str, u32)]) -> crate::Result<Session> {
+pub(super) fn book_of(dir: &Path, documents: &[(&str, u32)]) -> crate::Result<Session> {
     let mut s = Session::new();
     let paths: Vec<PathBuf> = documents.iter().map(|(name, _)| dir.join(name)).collect();
     for (path, (_, pages)) in paths.iter().zip(documents) {

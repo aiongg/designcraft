@@ -248,6 +248,14 @@ How to read an entry:
 {discard?: bool} — refused while the book has unsaved changes, unless discard closes it without saving them
 ```
 
+### `book.exportIdml`
+
+**Export Book to IDML…**
+
+```text
+{dir, documents?: [index] (default: the whole book), compatibility?: current|14.0|12.0|10.0|8.0|6.0 (as file.exportIdml), embedImages?: true, allowLoss?, overwrite?} — writes each document of the book as an IDML file named after it into the folder `dir` (made if it isn't there); documents of one name get -2, -3 → {dir, files: [{document, index, path, bytes, targetVersion, warnings, losses (as file.idmlLosses)}], warnings}. IDML has no form for a book, so the book itself is not written. An open document with unsaved changes is exported as it was saved, with a warning. Nothing is written when a document is missing, when a file is there already (unless overwrite; a document of the book or an open one is never replaced) or when IDML can't keep some of a document (unless allowLoss)
+```
+
 ### `book.exportPdf`
 
 **Export Book to PDF…**
@@ -1181,7 +1189,7 @@ How to read an entry:
 **Export IDML…**
 
 ```text
-{path?, embedImages?: true, allowLoss?, validate?} — writes an IDML package to `path` → {path, bytes, targetVersion: the DOM version written, losses (as file.idmlLosses), warnings?, problems?}, or returns {base64, …} without a path. Refused when IDML can't keep some of the document (see file.idmlLosses) unless allowLoss. `validate` runs file.idmlCheck's check on the result: its findings are in `problems` and `warnings` and don't stop the export. `warnings` names each image written as a link because the embedded-image limit was reached, and each Bounding Box crop of a PDF that can't be read, written with only its size, and says when hyphenation exceptions are not written. An own-file path refuses with onDiskChanged if the disk contents changed, or diskVersionUnavailable when verification is unavailable; use a different path to keep the edits
+{path?, background?: bool (see file.export), compatibility?: current|14.0|12.0|10.0|8.0|6.0, embedImages?: true, allowLoss?, validate?} — writes an IDML package to `path` → {path, bytes, targetVersion: the DOM version written, losses (as file.idmlLosses), warnings?, problems?}, or returns {base64, …} without a path. Refused when IDML can't keep some of the document (see file.idmlLosses) unless allowLoss. `compatibility` writes the file for that IDML version and later: what the version lacks is left out and named in `warnings`, text is always kept (the version goes up when it has to, see targetVersion), and a name no published source dates is written for every version, so an old application may still refuse the file. `validate` runs file.idmlCheck's check on the result: its findings are in `problems` and `warnings` and don't stop the export. `warnings` names each image written as a link because the embedded-image limit was reached, and each Bounding Box crop of a PDF that can't be read, written with only its size, and says when hyphenation exceptions are not written. An own-file path refuses with onDiskChanged if the disk contents changed, or diskVersionUnavailable when verification is unavailable; use a different path to keep the edits
 ```
 
 ### `file.exportJpeg`
@@ -1261,7 +1269,7 @@ How to read an entry:
 **Check IDML**
 
 ```text
-{path | base64} — reads an IDML package without opening it and lists its structural faults → {problems: [{part, element, id (the element's Self, or the nearest one around it), kind: not a package|missing part|unlisted part|duplicate part|unreadable part|mixed versions|duplicate id|escaped id|dangling reference|cycle|illegal character|bad value, message}] (at most 200), more: problems past those, parts: XML parts read}. It is not a schema validator
+{path | base64} — reads an IDML package without opening it and lists its structural faults → {problems: [{part, element, id (the element's Self, or the nearest one around it), kind: not a package|missing part|unlisted part|duplicate part|unreadable part|mixed versions|duplicate id|escaped id|dangling reference|override without copy|cycle|illegal character|bad value, message}] (at most 200), more: problems past those, parts: XML parts read}. It is not a schema validator
 ```
 
 ### `file.idmlLosses`
@@ -1269,7 +1277,7 @@ How to read an entry:
 **IDML Losses**
 
 ```text
-{} → {editorialNotes, endnotes, hyphenationExceptions, colorProfiles: bool, outputSettings, inkSettings, removedWords, composeUsing: bool}: what saving the document as IDML would lose (editorial notes, hyphenation exceptions, the document's colour profiles and intents, the print and density settings of inks without a spot swatch, and the document's removed words aren't written; endnotes become plain text in the endnote frame; output settings stored with the document aren't written, outputSettings counting the kinds stored; `composeUsing` is true when Compose Using isn't both lists, which IDML doesn't keep). A `.idml` save refuses while any count is non-zero or a flag is true, unless allowLoss
+{} → {editorialNotes, endnotes, hyphenationExceptions, colorProfiles: bool, outputSettings, inkSettings, removedWords, composeUsing: bool, bookmarks, scriptLabels}: what saving the document as IDML would lose (editorial notes, hyphenation exceptions, the document's colour profiles and intents, the print and density settings of inks without a spot swatch, and the document's removed words, its bookmarks (not counting those a table of contents makes) and its items' Script Labels aren't written; endnotes become plain text in the endnote frame; output settings stored with the document aren't written, outputSettings counting the kinds stored; `composeUsing` is true when Compose Using isn't both lists, which IDML doesn't keep). A `.idml` save refuses while any count is non-zero or a flag is true, unless allowLoss
 ```
 
 ### `file.imagePreview`

@@ -642,6 +642,12 @@ pub struct UiState {
     /// Use Document Name as Output Filename, one choice for every export format, for this session.
     #[serde(skip)]
     pub export_use_doc_name: bool,
+    /// IDML Export Options › Embed Images as last chosen, for this session.
+    #[serde(skip)]
+    pub idml_embed_images: bool,
+    /// IDML Export Options › Compatibility as last chosen, for this session (`file.exportIdml`'s values).
+    #[serde(skip)]
+    pub idml_compatibility: String,
     /// The format (`file.export.formats`) File › Export used last, for this session.
     #[serde(skip)]
     pub export_format: String,
@@ -931,6 +937,8 @@ impl Default for UiState {
             pdf_export: PdfExportSettings::default(),
             image_export: ImageExportSettings::default(),
             export_use_doc_name: true,
+            idml_embed_images: true,
+            idml_compatibility: "current".into(),
             export_format: String::new(),
             export_batch: None,
             style_preview: false,

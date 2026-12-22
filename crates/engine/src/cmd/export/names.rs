@@ -40,22 +40,50 @@ pub fn file_names(path: &str, pattern: &str, files: &[NameParts], pad_pages: boo
     };
     let extension = file.extension().map(|e| format!(".{}", e.to_string_lossy())).unwrap_or_default();
 
-    let mut used = HashSet::new();
-    let mut next: HashMap<String, usize> = HashMap::new();
+    let mut distinct = Distinct::default();
     files
         .iter()
         .enumerate()
         .map(|(at, parts)| {
             let base = format!("{stem}{}", clean(&expand(&pattern, parts, at + 1, count_width, page_width)));
-            let mut name = base.clone();
-            while !used.insert(name.to_lowercase()) {
-                let n = next.entry(base.to_lowercase()).or_insert(1);
-                *n += 1;
-                name = format!("{base}-{n}");
-            }
+            let name = distinct.name(base);
             file.with_file_name(format!("{name}{extension}")).to_string_lossy().into_owned()
         })
         .collect()
+}
+
+/// The file in `folder` for each of `names`, with `extension`, under the rules of [`file_names`]:
+/// no character a file system refuses, and no two files of one name.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn files_in(folder: &Path, names: &[String], extension: &str) -> Vec<std::path::PathBuf> {
+    let mut distinct = Distinct::default();
+    names
+        .iter()
+        .map(|name| match clean(name) {
+            name if name.is_empty() => "export".to_owned(),
+            name => name,
+        })
+        .map(|name| folder.join(format!("{}.{extension}", distinct.name(name))))
+        .collect()
+}
+
+/// Gives names that are equal, whatever their case, a number: `-2`, `-3`.
+#[derive(Default)]
+struct Distinct {
+    used: HashSet<String>,
+    next: HashMap<String, usize>,
+}
+
+impl Distinct {
+    fn name(&mut self, base: String) -> String {
+        let mut name = base.clone();
+        while !self.used.insert(name.to_lowercase()) {
+            let n = self.next.entry(base.to_lowercase()).or_insert(1);
+            *n += 1;
+            name = format!("{base}-{n}");
+        }
+        name
+    }
 }
 
 fn is_number(page: &str) -> bool {
