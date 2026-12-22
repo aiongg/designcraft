@@ -3821,9 +3821,9 @@ pub(crate) fn has_cancel(d: &Dialog) -> bool {
     }
 }
 
-/// Whether the dialog can be accepted as it is: import options name pages the file has.
-pub(crate) fn accepts(d: &Dialog) -> bool {
-    d.id != graphic_import::ID || graphic_import::problem(d).is_none()
+/// Why the dialog can't be accepted as it is, in the language `lang`: import options name pages the file doesn't have.
+pub(crate) fn refusal(d: &Dialog, lang: &str) -> Option<String> {
+    (d.id == graphic_import::ID).then(|| graphic_import::problem(d))?.map(|problem| problem.text(lang))
 }
 
 /// The labels of the dialog's accept and cancel buttons.

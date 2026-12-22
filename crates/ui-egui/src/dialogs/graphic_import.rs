@@ -216,7 +216,7 @@ pub(super) enum Problem {
 
 impl Problem {
     /// The reason in the language `lang`.
-    fn text(&self, lang: &str) -> String {
+    pub(super) fn text(&self, lang: &str) -> String {
         match self {
             Self::Single { artboards } => tr(lang, if *artboards { SINGLE_ARTBOARD } else { SINGLE_PAGE }).to_string(),
             Self::List(e, artboards) => {
@@ -314,9 +314,9 @@ pub(super) fn confirm(app: &mut DesignApp, d: Dialog) -> Result<Value, String> {
 fn confirm_place(app: &mut DesignApp, mut d: Dialog) -> Result<Value, String> {
     let source = app.import_source(&d).unwrap_or_else(|| Source::Path(d.s("path")));
     if matches!(source, Source::Path(_)) {
-        match app.session.execute("import.inspect", &source.params()) {
+        match app.inspect_again(&d, &source) {
             Ok(info) => d.fields.insert("info".into(), info),
-            Err(e) => return keep(app, d, e.to_string()),
+            Err(e) => return keep(app, d, e),
         };
     }
     let facts = Facts::of(&d);
@@ -520,13 +520,14 @@ mod tests {
         kit::pick(&mut h, "Crop to:", "Trim");
         assert_eq!(kit::draft(&h).s("crop"), "trim");
 
-        kit::type_and_commit(&mut h, "Range", 0, "2-4");
+        kit::type_into(&mut h, "Range", 0, "2-4");
         assert_eq!(kit::draft(&h).s("pageChoice"), "range");
         assert!(kit::disabled(&h, BUTTON, "OK", 0));
-        let _ = h.get_by_label("Page 4 does not exist; the file has 3 pages.");
+        let reason = "Page 4 does not exist; the file has 3 pages.";
+        assert!(h.query_all_by_label(reason).next().is_some());
         kit::key(&mut h, Key::Enter, Modifiers::NONE);
         assert_eq!(kit::draft(&h).id, ID, "the dialog stays");
-        kit::type_and_commit(&mut h, "Range", 0, "3, 1 \u{2013} 2");
+        kit::type_into(&mut h, "Range", 0, "3, 1 \u{2013} 2");
         assert!(!kit::disabled(&h, BUTTON, "OK", 0));
         assert!(problem(kit::draft(&h)).is_none());
 

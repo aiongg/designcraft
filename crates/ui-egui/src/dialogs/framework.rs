@@ -355,8 +355,13 @@ pub(crate) fn show(app: &mut DesignApp, ctx: &egui::Context, form: Form, enabled
     let lang = app.ui.language.clone();
     let tr = |s: &str| crate::i18n::tr(&lang, s).trim().to_owned();
     // An Accept button that is off takes no Enter either: the dialog would close on it as cancelled.
-    let accepts = enabled && super::accepts(&d);
-    let mut buttons = vec![FooterButton::new(tr(&ok), DialogRole::Accept).enabled(accepts).stays_open(true)];
+    let refusal = super::refusal(&d, &lang);
+    let accepts = enabled && refusal.is_none();
+    let accept = FooterButton::new(tr(&ok), DialogRole::Accept).enabled(accepts).stays_open(true);
+    let mut buttons = vec![match refusal {
+        Some(reason) => accept.disabled_reason(reason),
+        None => accept,
+    }];
     if super::has_cancel(&d) {
         buttons.push(FooterButton::new(tr(cancel), DialogRole::Cancel).enabled(enabled));
     }

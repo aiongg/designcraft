@@ -4,6 +4,7 @@
 use super::files::{graphic_warnings, is_cursor_image};
 use super::{DesignApp, ImportRequest, ImportedFile, Value, dialogs, json};
 use crate::i18n::tr;
+use designcraft_engine::file_access::{self, AutomationRoots};
 use std::collections::VecDeque;
 use std::sync::Arc;
 
@@ -67,6 +68,8 @@ pub(crate) struct Entry {
     pub(crate) file: Incoming,
     /// The document of a file given by path; `None`: the one active when its turn comes.
     document: Option<u64>,
+    /// The folders the request that named the file is kept to: they apply when its turn comes, however late.
+    roots: Option<Arc<AutomationRoots>>,
     /// Its import options are asked for.
     ask: bool,
     /// A refused HEIC picture is named at the end instead of stopping the files after it.
@@ -89,8 +92,8 @@ impl Entry {
 
     /// The path of a picture that loads the place cursor together with its neighbours: of the same drop (`batch`) or
     /// Place, and for the same document.
-    fn grouped_path(&self, document: Option<u64>, batch: Option<u64>) -> Option<&str> {
-        if self.ask || self.document != document {
+    fn grouped_path(&self, document: Option<u64>, batch: Option<u64>, roots: Option<&Arc<AutomationRoots>>) -> Option<&str> {
+        if self.ask || self.document != document || self.roots.as_ref().map(Arc::as_ptr) != roots.map(Arc::as_ptr) {
             return None;
         }
         match &self.file {
@@ -107,6 +110,7 @@ pub(crate) struct Asking {
     source: Source,
     to: Placement,
     batch: Option<u64>,
+    roots: Option<Arc<AutomationRoots>>,
 }
 
 #[derive(Default)]
@@ -192,7 +196,8 @@ impl DesignApp {
         // A file that joins the files waiting on a dialog adds to what they load.
         let append = append || self.imports.asking.is_some();
         let file = Incoming::Place { path: path.to_string(), append, frame, cursor: false };
-        self.imports.waiting.push_back(Entry { file, document: self.active_uid(), ask, hold: false, over_dialog: true });
+        let (document, roots) = (self.active_uid(), file_access::current());
+        self.imports.waiting.push_back(Entry { file, document, roots, ask, hold: false, over_dialog: true });
         self.run_imports()
     }
 
@@ -209,10 +214,11 @@ impl DesignApp {
         self.settle_imports();
         let several = paths.len() > 1;
         let append = several || self.session.loaded.is_some() || self.imports.asking.is_some();
-        let document = self.active_uid();
+        let (document, roots) = (self.active_uid(), file_access::current());
         self.imports.waiting.extend(paths.into_iter().map(|path| {
             let cursor = is_cursor_image(&path);
-            Entry { file: Incoming::Place { path, append, frame: None, cursor }, document, ask, hold: several || cursor, over_dialog: false }
+            let file = Incoming::Place { path, append, frame: None, cursor };
+            Entry { file, document, roots: roots.clone(), ask, hold: several || cursor, over_dialog: false }
         }));
         self.run_imports().map(|_| ())
     }
@@ -233,10 +239,10 @@ impl DesignApp {
         self.settle_imports();
         let several = drops.iter().filter(|(p, _)| is_cursor_image(p)).count() > 1;
         self.imports.drops = self.imports.drops.saturating_add(1);
-        let (batch, ask) = (self.imports.drops, self.ui.place_options.show_import_options);
+        let (batch, ask, roots) = (self.imports.drops, self.ui.place_options.show_import_options, file_access::current());
         self.imports.waiting.extend(drops.into_iter().map(|(path, pointer)| {
             let cursor = several && is_cursor_image(&path);
-            Entry { file: Incoming::Drop { path, pointer, batch, cursor }, document: None, ask, hold: true, over_dialog: false }
+            Entry { file: Incoming::Drop { path, pointer, batch, cursor }, document: None, roots: roots.clone(), ask, hold: true, over_dialog: false }
         }));
         // Each file that can't be placed has shown its alert.
         let _ = self.run_imports();
@@ -252,6 +258,7 @@ impl DesignApp {
         self.imports.waiting.push_back(Entry {
             file,
             document: None,
+            roots: file_access::current(),
             ask: self.ui.place_options.show_import_options,
             hold: false,
             over_dialog: true,
@@ -268,7 +275,7 @@ impl DesignApp {
         self.imports.waiting.extend(files.into_iter().map(|file| {
             let placing = matches!(file.request.purpose.as_str(), "place" | "drop");
             let ask = switch || file.request.options;
-            Entry { file: Incoming::Delivered { file, append }, document: None, ask, hold: placing, over_dialog: false }
+            Entry { file: Incoming::Delivered { file, append }, document: None, roots: None, ask, hold: placing, over_dialog: false }
         }));
         // What failed is in the status line or an alert.
         let _ = self.run_imports();
@@ -295,7 +302,8 @@ impl DesignApp {
             let stops = matches!(entry.file, Incoming::Place { .. });
             // Styles, swatches and documents a browser delivers are handled in their turn, but load nothing.
             let placing = hold || delivered.is_none();
-            let step = self.import_entry(entry);
+            let roots = entry.roots.clone();
+            let step = file_access::confine(roots.as_ref(), || self.import_entry(entry));
             let step = if hold { self.hold_refused(step) } else { step };
             match step {
                 Ok(done) => {
@@ -382,7 +390,9 @@ impl DesignApp {
         for entry in waiting {
             let lang = &self.ui.language;
             let message = match &entry.file {
-                Incoming::Delivered { .. } if images > 1 && entry.delivers_image() => tr(lang, "Image import cancelled while a dialog is open").to_string(),
+                Incoming::Delivered { .. } if images > 1 && entry.delivers_image() => {
+                    tr(lang, "Image import cancelled while a dialog is open").to_string()
+                }
                 Incoming::Delivered { file, .. } => {
                     tr(lang, "{name}: import cancelled while a dialog is open; choose the file again").replace("{name}", &file.name)
                 }
@@ -393,9 +403,9 @@ impl DesignApp {
     }
 
     /// Takes the files that load the place cursor with the one before them.
-    fn take_group(&mut self, first: String, document: Option<u64>, batch: Option<u64>) -> Vec<Value> {
+    fn take_group(&mut self, first: String, document: Option<u64>, batch: Option<u64>, roots: Option<&Arc<AutomationRoots>>) -> Vec<Value> {
         let mut files = vec![json!({"path": first})];
-        while let Some(path) = self.imports.waiting.front().and_then(|next| next.grouped_path(document, batch)).map(str::to_string) {
+        while let Some(path) = self.imports.waiting.front().and_then(|next| next.grouped_path(document, batch, roots)).map(str::to_string) {
             self.imports.waiting.pop_front();
             files.push(json!({"path": path}));
         }
@@ -403,7 +413,7 @@ impl DesignApp {
     }
 
     fn import_entry(&mut self, entry: Entry) -> Result<Value, String> {
-        let Entry { file, document, ask, .. } = entry;
+        let Entry { file, document, roots, ask, .. } = entry;
         // Making a document active empties another one's place cursor.
         if document.is_some() && document != self.active_uid() {
             self.activate_import_target(&ImportRequest { purpose: "place".into(), target: document, ..Default::default() })?;
@@ -416,7 +426,7 @@ impl DesignApp {
         };
         match file {
             Incoming::Place { path, cursor: true, .. } if !ask => {
-                let files = self.take_group(path, document, None);
+                let files = self.take_group(path, document, None, roots.as_ref());
                 self.load_place_cursor(files)
             }
             Incoming::Place { path, cursor: true, .. } => self.place_or_ask(Source::Path(path), to(Way::Load, json!({})), ask),
@@ -424,7 +434,7 @@ impl DesignApp {
                 self.place_or_ask(Source::Path(path), to(Way::Place, json!({"append": append, "frame": frame})), ask)
             }
             Incoming::Drop { path, batch, cursor: true, .. } if !ask => {
-                let files = self.take_group(path, document, Some(batch));
+                let files = self.take_group(path, document, Some(batch), roots.as_ref());
                 self.load_place_cursor(files)
             }
             Incoming::Drop { path, cursor: true, .. } => {
@@ -522,7 +532,7 @@ impl DesignApp {
                 next.document = next.document.or(document);
             }
         }
-        self.imports.asking = Some(Asking { job, source, to, batch: None });
+        self.imports.asking = Some(Asking { job, source, to, batch: None, roots: file_access::current() });
         self.ui.dialog = Some(dialog);
     }
 
@@ -630,6 +640,12 @@ impl DesignApp {
         self.imports.asking.as_ref().filter(|_| self.imports.owns(d)).map(|asking| asking.source.clone())
     }
 
+    /// `import.inspect` of `source`, the file `d` is about, as it is now.
+    pub(crate) fn inspect_again(&mut self, d: &dialogs::Dialog, source: &Source) -> Result<Value, String> {
+        let roots = self.imports.asking.as_ref().filter(|_| self.imports.owns(d)).and_then(|asking| asking.roots.clone());
+        file_access::confine(roots.as_ref(), || self.session.execute("import.inspect", &source.params())).map_err(|e| e.to_string())
+    }
+
     /// OK of the import options `d`: places its file with `choices` in the document it was asked for, `pages` of its
     /// pages. A dialog that no waiting file opened places the file its fields name. A refusal keeps the file waiting;
     /// [`Self::go_on`] or [`Self::end_imports`] follows.
@@ -643,7 +659,8 @@ impl DesignApp {
             return self.place_at(&Source::Path(d.s("path")), &to, choices, pages);
         };
         let activated = asking.to.request.as_ref().map_or(Ok(()), |request| self.activate_import_target(request));
-        match activated.and_then(|()| self.place_at(&asking.source, &asking.to, choices, pages)) {
+        let place = || self.place_at(&asking.source, &asking.to, choices, pages);
+        match activated.and_then(|()| file_access::confine(asking.roots.as_ref(), place)) {
             Ok(placed) => {
                 self.imports.placed = self.imports.placed.saturating_add(1);
                 if let Some(batch) = asking.batch.filter(|_| asking.to.takes_frame) {
