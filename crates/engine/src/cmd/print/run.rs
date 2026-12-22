@@ -26,7 +26,7 @@ use super::pdf_file::PdfFile;
 use super::selection::{self, visible_jobs};
 use super::separation::Separation;
 #[cfg(not(target_arch = "wasm32"))]
-use super::separation::{Pages, plates::PlateMaker};
+use super::separation::{self, Pages, plates::PlateMaker};
 use super::{PageOrder, bitmap, build_job, color, groups, pass_through};
 #[cfg(not(target_arch = "wasm32"))]
 use super::{driver, failure};
@@ -46,7 +46,7 @@ pub(super) fn print(s: &mut Session, p: &Value) -> Result<Value> {
         let order = PageOrder::parse("file.print", p, opts.spreads)?;
         let job = build_job("file.print", p, String::new(), craft_print::backend())?;
         check(p, &job)?;
-        visible_jobs(d, p, &opts, &order)?;
+        visible_jobs(d, &s.cache, p, &opts, &order)?;
         Err(bad("file.print", "printing isn't available on the web: export a PDF and print it"))
     }
     #[cfg(not(target_arch = "wasm32"))]
@@ -133,6 +133,7 @@ pub(super) fn print_within(
     let driver_settings = s.take_print_driver_settings();
     s.print_failure = None;
     // After the staged settings are taken, so a refused `preset` consumes them too.
+    let base = separation::base(s, p);
     let (file, p) = PdfFile::split("file.print", &selection::params(s, p)?)?;
     let p = &p;
     let colors = color::ColorPlan::parse("file.print", p)?;
@@ -149,10 +150,10 @@ pub(super) fn print_within(
     check_paper(&base_job)?;
     #[cfg(windows)]
     let base_job = with_driver_settings(base_job, driver_settings);
-    let ask = if file.is_some() { Ask::Nobody } else { Ask::Printer };
+    let ask = if file.is_some() { Ask::File } else { Ask::Printer };
     let sheets = Sheets::find("file.print", p, &sheet_keys, ask, backend)?;
     // In groups of `pagesPerJob`.
-    let jobs = visible_jobs(d, p, &opts, &order)?;
+    let jobs = visible_jobs(d, &s.cache, p, &opts, &order)?;
     if file.is_some() {
         PdfFile::check_jobs("file.print", p, jobs.list.len())?;
     }
@@ -173,6 +174,7 @@ pub(super) fn print_within(
     let told = told.chain(file.iter().flat_map(PdfFile::notes));
     let (mut titles, mut warnings) = (Vec::new(), told.map(str::to_owned).collect::<Vec<_>>());
     warnings.extend(selection::plate_warnings(p, &opts)?.into_iter().map(str::to_owned));
+    warnings.extend(separation::left_out(base.as_ref(), p, &separation).map(str::to_owned));
     if jobs.mixed && (file.is_none() || sheet_keys.active()) {
         warnings.push(sheet_keys.sizes_differ().to_owned());
     }
@@ -188,7 +190,7 @@ pub(super) fn print_within(
         if let Some(sheets) = sheets.as_ref().filter(|_| pdf.pages > 0) {
             let opts = designcraft_pdf::PdfOptions { pages: resolved_pages, ..opts.clone() };
             let printed = maker.pictures.sources.take();
-            let made = sheets.make((d, &opts, separation.film), printed.as_deref(), p, &mut pdf, &mut job, backend)?;
+            let made = sheets.make((d, &opts, separation.film), printed.as_deref(), &mut pdf, &mut job)?;
             found.tell(std::mem::take(&mut pdf.warnings));
             total_sheets += made.sheets;
             if paper.is_null() {
@@ -250,7 +252,7 @@ pub(super) fn print_within(
     out["warnings"] = json!(warnings);
     out["jobs"] = json!(titles);
     out["submissions"] = json!(submissions);
-    out["colour"] = colors.describe(&s.doc()?.doc, &opts);
+    out["colour"] = colors.describe(&s.doc()?.doc);
     Ok(out)
 }
 

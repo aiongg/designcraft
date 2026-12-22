@@ -446,6 +446,7 @@ fn color_modes_print_their_pages_and_ask_the_driver() {
     assert_eq!(r["colour"]["mode"], "gray");
     let page = designcraft_render::render_pdf_page_checked(&gray, 0, 200).unwrap();
     assert!(page.data().iter().all(|p| p.r == p.g && p.g == p.b));
+    assert!(page.data().iter().filter(|p| p.a == 255 && p.r > 0 && p.r < 220).count() > 400, "the cyan box is there, in grey");
     let (old, request, _) = sent(json!({"grayscale": true, "created": created}));
     assert_eq!(request, Some(craft_print::OutputColor::Monochrome));
     let old = designcraft_render::render_pdf_page_checked(&old, 0, 200).unwrap();
@@ -520,9 +521,10 @@ fn text_as_black_prints_no_colored_text() {
     })
     .unwrap();
     for mode in ["unchanged", "rgb", "cmyk"] {
-        // Blue pixels in each frame's band, and red ones in the art.
+        // Blue pixels in each frame's band and red ones in the art, and the dark ones drawn in each band: an undrawn page
+        // reads as black too, so only opaque pixels count.
         let mut colored = |black: bool| {
-            let mut seen = [0usize; 4];
+            let (mut seen, mut dark) = ([0usize; 4], [0usize; 4]);
             print_with(&mut s, &json!({"colorMode": mode, "textAsBlack": black}), |pdf, _| {
                 let page = designcraft_render::render_pdf_page_checked(pdf, 0, 800).unwrap();
                 let width = usize::from(page.width());
@@ -530,15 +532,17 @@ fn text_as_black_prints_no_colored_text() {
                     let band = [100, 200, 310].iter().filter(|y| i / width >= **y * 2).count();
                     let (r, b) = (i32::from(p.r), i32::from(p.b));
                     seen[band] += usize::from(if band == 3 { r - b > 60 } else { b - r > 60 });
+                    dark[band] += usize::from(p.a > 200 && p.r.max(p.g).max(p.b) < 60);
                 }
                 Ok("ok".into())
             })
             .unwrap();
-            seen
+            (seen, dark)
         };
-        let (plain, black) = (colored(false), colored(true));
+        let ((plain, plain_dark), (black, black_dark)) = (colored(false), colored(true));
         assert!(plain.iter().all(|n| *n > 0), "{mode}: every frame shows its colour: {plain:?}");
         assert_eq!(black[..3], [0, 0, 0], "{mode}: no text is blue");
+        assert!((0..3).all(|band| black_dark[band] > plain_dark[band]), "{mode}: the text is drawn, in black: {plain_dark:?} {black_dark:?}");
         assert_eq!(black[3], plain[3], "{mode}: the art stays");
     }
 }
@@ -549,6 +553,7 @@ fn printed_box(s: &mut Session, p: &Value) -> [u8; 3] {
     print_with(s, p, |pdf, _| {
         let page = designcraft_render::render_pdf_page_checked(pdf, 0, 180).unwrap();
         let px = page.data()[30 * usize::from(page.width()) + 80];
+        assert_eq!(px.a, 255, "the box is drawn there: an undrawn page reads as black");
         color = [px.r, px.g, px.b];
         Ok("ok".into())
     })
@@ -578,7 +583,8 @@ fn preserved_rgb_numbers_print_as_they_are() {
     assert!(off(converted) > 8, "converted from Adobe RGB: {converted:?}");
 }
 
-/// Text As Black is black, not the dark grey K alone renders as, wherever the pages end up as RGB or grey.
+/// Text As Black is black wherever the pages end up as RGB or grey. Pages rendered as pictures show why it isn't K alone,
+/// which the renderer draws as a dark grey. How dark [Black] is where DesignCraft converts the colours itself isn't checked.
 #[test]
 fn text_as_black_is_black_in_rgb_and_gray_pages() {
     let mut s = Session::new();
@@ -589,7 +595,8 @@ fn text_as_black_is_black_in_rgb_and_gray_pages() {
         let mut darkest = u8::MAX;
         print_with(&mut s, &p, |pdf, _| {
             let page = designcraft_render::render_pdf_page_checked(pdf, 0, 1600).unwrap();
-            darkest = page.data().iter().map(|px| px.r.max(px.g).max(px.b)).min().unwrap();
+            // On white paper: the page is drawn on nothing, which reads as black.
+            darkest = page.data().iter().map(|px| px.r.max(px.g).max(px.b).saturating_add(255 - px.a)).min().unwrap();
             Ok("ok".into())
         })
         .unwrap();
@@ -599,31 +606,191 @@ fn text_as_black_is_black_in_rgb_and_gray_pages() {
         json!({"asBitmap": true}),
         json!({"asBitmap": true, "colorMode": "gray"}),
         json!({"colorMode": "gray"}),
-        json!({"colorMode": "rgb"}),
-        json!({"output": {"conversion": "destination", "destination": designcraft_color::cms::SRGB}}),
+        // Rendered from a file whose own colours are CMYK.
+        json!({"asBitmap": true, "output": {"conversion": "destination"}}),
+        json!({"asBitmap": true, "standard": "x1a"}),
+        json!({"colorMode": "gray", "standard": "x1a"}),
     ] {
         let (ink, black) = (darkest(p.clone(), false), darkest(p.clone(), true));
         assert!(black < 8 && ink > black + 8, "{p}: [Black] prints {ink}, Text As Black {black}");
     }
+    for p in [json!({"colorMode": "rgb"}), json!({"output": {"conversion": "destination", "destination": designcraft_color::cms::SRGB}})] {
+        let black = darkest(p.clone(), true);
+        assert!(black < 8, "{p}: Text As Black prints {black}");
+    }
 }
 
-/// The reported conversion is the one the file holds: a PDF standard leaves out one it has no room for.
-#[test]
-fn the_reported_conversion_is_the_files() {
-    let mut s = colored_page();
-    let srgb = designcraft_color::cms::SRGB;
-    for (standard, destination, reported) in [
-        ("none", srgb, json!(srgb)),
-        ("none", designcraft_color::cms::GENERIC_CMYK, json!(designcraft_color::cms::GENERIC_CMYK)),
-        ("a2b", srgb, json!(srgb)),
-        ("a2b", designcraft_color::cms::GENERIC_CMYK, Value::Null),
-        ("x4", srgb, Value::Null),
-    ] {
-        let p = json!({"standard": standard, "output": {"conversion": "destination", "destination": destination}, "dryRun": true});
-        let colour = s.execute("file.print", &p).unwrap()["colour"].clone();
-        assert_eq!(colour["destination"], reported, "{p}");
-        assert_eq!(colour["conversion"] == "none", reported.is_null(), "{p}");
+/// What a sent file holds: the operands of the first page's RGB and CMYK fills, in any colour space of three or four
+/// components, and the colour spaces of the file's pictures.
+struct Held {
+    rgb: Vec<Vec<f32>>,
+    cmyk: Vec<Vec<f32>>,
+    pictures: Vec<String>,
+}
+
+fn held(pdf: &[u8]) -> Held {
+    use hayro_syntax::object::Name;
+    let pdf = hayro_syntax::Pdf::new(pdf.to_vec()).unwrap();
+    let content = pdf.pages()[0].page_stream().unwrap().to_vec();
+    let text = String::from_utf8_lossy(&content);
+    let tokens: Vec<&str> = text.split_whitespace().collect();
+    let mut held = Held { rgb: Vec::new(), cmyk: Vec::new(), pictures: Vec::new() };
+    for (at, _) in tokens.iter().enumerate().filter(|(_, t)| matches!(**t, "rg" | "k" | "sc" | "scn")) {
+        let mut color: Vec<f32> = tokens[..at].iter().rev().map_while(|t| t.parse().ok()).collect();
+        color.reverse();
+        match color.len() {
+            3 => held.rgb.push(color),
+            4 => held.cmyk.push(color),
+            _ => {}
+        }
     }
+    let streams = pdf.objects().into_iter().filter_map(|o| o.into_stream());
+    let images = streams.filter(|s| s.dict().get::<Name<'_>>(b"Subtype").is_some_and(|n| n.as_str() == "Image"));
+    held.pictures.extend(images.filter_map(|s| s.dict().get::<Name<'_>>(b"ColorSpace").map(|n| n.as_str().to_owned())));
+    held
+}
+
+/// Whether one of `fills` is the colour `of`, to within `off` in each component.
+fn holds(fills: &[Vec<f32>], of: &[f32], off: f32) -> bool {
+    fills.iter().any(|fill| fill.iter().zip(of).all(|(a, b)| (a - b).abs() <= off))
+}
+
+/// What a job says about its colours is what the file it sends holds: for every standard, conversion, colour mode and Print as
+/// Bitmap, the fills and pictures of the sent PDF against [`super::color::SentColors`], and that against the job's result, the
+/// Summary's lines and warnings, and whether the printer may be left to determine the colours.
+#[test]
+fn a_job_says_what_its_file_holds() {
+    use super::color::{DOUBLE_CONVERSION, PageColors, Pictures, print_sent_colors};
+    use designcraft_color::cms::{ADOBE_RGB, COATED_FOGRA39, Cms, ColorSettings, DocProfile, GENERIC_CMYK, Intent, SRGB};
+    use designcraft_color::{Color, Swatch};
+    let (rgb, ink) = ([0.9, 0.2, 0.1], [0.6, 0.3, 0.1, 0.05]);
+    let mut s = Session::new();
+    s.execute("file.new", &json!({"width": 100, "height": 100, "pages": 1})).unwrap();
+    s.edit(|d, _| {
+        d.swatches.push(Swatch::color("Own RGB", Color::rgb(rgb[0], rgb[1], rgb[2])));
+        d.swatches.push(Swatch::color("Own CMYK", Color::cmyk(ink[0], ink[1], ink[2], ink[3])));
+        Ok(Value::Null)
+    })
+    .unwrap();
+    for (x, swatch) in [(5, "Own RGB"), (55, "Own CMYK")] {
+        let id = s.execute("frame.create", &json!({"rect": [x, 5, x + 40, 45]})).unwrap()["id"].clone();
+        s.execute("object.fill", &json!({"ids": [id], "swatch": swatch})).unwrap();
+    }
+    s.execute("frame.create", &json!({"rect": [5, 55, 95, 95], "content": "text", "text": "HH"})).unwrap();
+    let nearest = |fills: &[Vec<f32>], to: [f32; 4]| {
+        fills.iter().map(|fill| fill.iter().zip(to).map(|(a, b)| (a - b).abs()).fold(0.0, f32::max)).fold(f32::INFINITY, f32::min)
+    };
+    let into = |conversion: &str, destination: &str| json!({"conversion": conversion, "destination": destination});
+    // Every combination in a document of the default spaces; without pictures in one whose RGB and CMYK are others.
+    let mut combinations = Vec::new();
+    for (own_rgb, own_cmyk, other, modes, bitmaps) in [
+        (SRGB, COATED_FOGRA39, GENERIC_CMYK, &["unchanged", "gray", "rgb", "cmyk"][..], &[false, true][..]),
+        (ADOBE_RGB, GENERIC_CMYK, COATED_FOGRA39, &["unchanged", "rgb", "cmyk"][..], &[false][..]),
+    ] {
+        let outputs =
+            [Value::Null, into("destination", SRGB), into("preserveNumbers", SRGB), into("destination", other), into("preserveNumbers", other)];
+        for standard in ["none", "x4", "x1a", "a2b"] {
+            for output in &outputs {
+                for &mode in modes {
+                    combinations.extend(bitmaps.iter().map(|&bitmap| (own_rgb, own_cmyk, other, standard, output.clone(), mode, bitmap)));
+                }
+            }
+        }
+    }
+    let mut printed = 0;
+    let mut spaces = (SRGB, COATED_FOGRA39);
+    for (own_rgb, own_cmyk, other, standard, output, mode, bitmap) in combinations {
+        if spaces != (own_rgb, own_cmyk) {
+            spaces = (own_rgb, own_cmyk);
+            s.edit(|d, _| {
+                d.color_profiles.rgb = Some(DocProfile { name: own_rgb.into(), asset: None });
+                d.color_profiles.cmyk = Some(DocProfile { name: own_cmyk.into(), asset: None });
+                Ok(Value::Null)
+            })
+            .unwrap();
+        }
+        // The RGB box in the inks of a profile, with its numbers read in the space `from`.
+        let inks = |profile: &str, from: &str| {
+            let cms = Cms::new(&ColorSettings { rgb: from.into(), cmyk: profile.into(), ..Default::default() }).unwrap();
+            cms.to_cmyk(&Color::rgb(rgb[0], rgb[1], rgb[2]), Intent::RelativeColorimetric)
+        };
+        let p = json!({"standard": standard, "output": output, "colorMode": mode, "asBitmap": bitmap, "bitmapResolution": 72});
+        let mut file = Vec::new();
+        let job = print_with(&mut s, &p, |pdf, _| {
+            file = pdf.to_vec();
+            Ok("ok".into())
+        });
+        let refused = match mode {
+            "rgb" => !output.is_null() || matches!(standard, "x4" | "x1a"),
+            "cmyk" => !output.is_null() || standard == "a2b" || bitmap,
+            _ => false,
+        };
+        assert_eq!(job.is_err(), refused, "{p}: {job:?}");
+        let Ok(job) = job else { continue };
+        printed += 1;
+
+        // The function against the file.
+        let (sent, held) = (print_sent_colors(&p), held(&file));
+        let said = &job["colour"];
+        let what = format!("{p}: {sent:?}, {} RGB and {:?} CMYK fills, pictures {:?}", held.rgb.len(), held.cmyk, held.pictures);
+        match (sent.pictures, &sent.pages) {
+            (Some(pictures), _) => {
+                let (space, id, profile) = match pictures {
+                    Pictures::Gray => ("DeviceGray", "grayPictures", Value::Null),
+                    Pictures::Rgb => ("DeviceRGB", "rgbPictures", json!(SRGB)),
+                    other => panic!("{what}: no job here is made from plates, {other:?}"),
+                };
+                assert!(held.rgb.is_empty() && held.cmyk.is_empty() && held.pictures == [space], "{what}");
+                assert_eq!((&said["writtenAs"], &said["destination"]), (&json!(id), &profile), "{what}");
+            }
+            (None, pages) => {
+                assert!(held.pictures.is_empty(), "{what}");
+                match pages {
+                    PageColors::Document => {
+                        assert!(holds(&held.rgb, &rgb, 0.01) && holds(&held.cmyk, &ink, 0.01), "{what}");
+                        assert_eq!((&said["writtenAs"], &said["destination"]), (&json!("document"), &Value::Null), "{what}");
+                    }
+                    PageColors::Srgb => {
+                        assert!(held.rgb.len() >= 2 && held.cmyk.is_empty(), "{what}");
+                        assert_eq!(holds(&held.rgb, &rgb, 0.01), own_rgb == SRGB || sent.preserved == Some("RGB"), "{what}");
+                        assert_eq!((&said["writtenAs"], &said["destination"]), (&json!("srgb"), &json!(SRGB)), "{what}");
+                    }
+                    PageColors::Cmyk(name) => {
+                        let (into, not) = if name == other { (other, own_cmyk) } else { (own_cmyk, other) };
+                        // PDF/X-1a without a conversion of its own reads the document's RGB numbers as sRGB.
+                        let from = if name == designcraft_pdf::DOCUMENT_CMYK && mode != "cmyk" { SRGB } else { own_rgb };
+                        assert!(held.rgb.is_empty() && held.cmyk.len() >= 2, "{what}");
+                        assert!(nearest(&held.cmyk, inks(into, from)) < nearest(&held.cmyk, inks(not, from)), "the inks of {into}: {what}");
+                        let kept = holds(&held.cmyk, &ink, 0.01);
+                        assert_eq!(kept, into == own_cmyk || sent.preserved == Some("CMYK"), "{what}");
+                        assert_eq!((&said["writtenAs"], &said["destination"]), (&json!("cmyk"), &json!(into)), "{what}");
+                    }
+                }
+            }
+        }
+
+        // Everything said, against the function.
+        let summary = s.execute("file.printSummary", &p).unwrap();
+        let group = |id: &str| summary["groups"].as_array().unwrap().iter().find(|g| g["id"] == id).map_or(json!([]), |g| g["lines"].clone());
+        let line = |id: &str, key: &str| group(id).as_array().unwrap().iter().find(|l| l["key"] == key).map(|l| l["value"].clone());
+        let profile = Some(said["destination"].clone()).filter(|v| sent.pictures.is_none() && !v.is_null());
+        assert_eq!(line("colorManagement", "printerProfile"), profile, "{what}: {summary}");
+        let pictures = sent.pictures.map(|p| json!(if p == Pictures::Gray { "Gray pictures" } else { "RGB pictures" }));
+        assert_eq!(line("colorManagement", "pictures"), pictures, "{what}: {summary}");
+        assert_eq!(line("colorManagement", "preserveNumbers"), sent.preserved.map(|kept| json!(kept)), "{what}: {summary}");
+        let handled = (sent.converted() || sent.pictures.is_some()).then(|| json!("DesignCraft"));
+        assert_eq!(line("colorManagement", "colorHandling"), handled, "{what}: {summary}");
+        let as_it_is = sent.pictures.is_none() && sent.pages == PageColors::Document;
+        assert_eq!(line("output", "colorMode") == Some(json!("Composite Leave Unchanged")), as_it_is, "{what}: {summary}");
+        for told in [&summary["warnings"], &job["warnings"]] {
+            assert_eq!(told.as_array().unwrap().iter().any(|w| w == DOUBLE_CONVERSION), sent.converted(), "{what}: {told}");
+        }
+        let mut by_printer = p.clone();
+        by_printer["colorManagement"] = json!({"handling": "printer"});
+        let left_to_printer = s.execute("file.printSummary", &by_printer);
+        assert_eq!(left_to_printer.is_err(), sent.rules_printer_out(), "{what}: {left_to_printer:?}");
+    }
+    assert!(printed > 100, "most combinations print: {printed}");
 }
 
 /// Without colour settings a job sends the file Export PDF writes with the same settings, byte for byte.

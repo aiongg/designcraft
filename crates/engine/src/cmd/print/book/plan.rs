@@ -4,8 +4,9 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
+use designcraft_compose::Cache;
 use designcraft_doc::Document;
-use designcraft_pdf::PdfOptions;
+use designcraft_pdf::{BlankCheck, PdfOptions};
 use serde_json::{Value, json};
 
 use super::super::PageOrder;
@@ -43,7 +44,8 @@ pub(super) struct MemberPages {
 }
 
 impl MemberPages {
-    /// What `doc` has for a print with the parameters `p` and their PDF options `opts`.
+    /// What `doc` has for a print with the parameters `p` and their PDF options `opts`. To leave blank pages out, `doc` needs
+    /// its fonts: which text shows depends on them.
     pub(super) fn read(doc: &Arc<Document>, p: &Value, opts: &PdfOptions) -> Result<Self> {
         let mut out = Self {
             parents: selection::parent_keys(doc),
@@ -54,6 +56,9 @@ impl MemberPages {
         let Some(own) = own_params(p, &out.parents)? else { return Ok(out) };
         let d = &*selection::printed_document(doc, &own)?;
         let scoped = opts.scope.document(d);
+        // The text is composed only to find the blank pages.
+        let cache = Cache::new();
+        let mut check = BlankCheck::new(&scoped, &cache);
         let keep_blank = selection::keeps_blank(p)?;
         let laid = d.laid_parent_pages();
         let printed: Vec<usize> = if laid.is_empty() { (0..d.page_count()).collect() } else { laid.collect() };
@@ -71,7 +76,7 @@ impl MemberPages {
                 spread,
                 size: size_of.get(&page).copied().unwrap_or(0),
                 hidden,
-                blank: !hidden && !keep_blank && selection::prints_blank(&scoped, page, opts.spreads),
+                blank: !hidden && !keep_blank && selection::prints_blank(&mut check, &scoped, page, opts),
             });
         }
         Ok(out)

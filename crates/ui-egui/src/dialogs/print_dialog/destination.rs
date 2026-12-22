@@ -9,8 +9,7 @@ use designcraft_engine::cmd::print_file_params;
 use serde_json::{Value, json};
 
 use super::{
-    ID, PRINTER_CHOSEN, advanced, edited, job_params, leave_printer, named_section, notes, objection, pdf_preset, refuse, same_document, scope, settings,
-    unused,
+    ID, advanced, choose_printer, edited, job_params, named_section, notes, objection, pdf_preset, refuse, same_document, scope, settings, unused,
 };
 use crate::DesignApp;
 use crate::dialogs::{Bound, Dialog, with_path};
@@ -65,12 +64,9 @@ pub(super) fn pick(app: &mut DesignApp, d: &mut Dialog, name: String) -> Option<
         d.fields.remove(FIELD);
         d.fields.remove(pdf_preset::FIELD);
         app.ui.print_destination.clear();
-        if name != d.s("printer") {
-            leave_printer(d);
-            d.fields.insert("printer".into(), json!(name));
+        if choose_printer(d, &name) {
             app.ui.print_printer = name;
         }
-        d.fields.insert(PRINTER_CHOSEN.into(), json!(true));
     }
     edited(d);
     if was_file == is_file {

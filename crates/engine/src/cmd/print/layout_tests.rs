@@ -10,8 +10,13 @@ use crate::Session;
 
 /// A session with `pages` pages of `size`, each a little taller than the one before, so a sheet out of order shows.
 fn session(size: (f64, f64), pages: usize, facing: bool) -> Session {
+    bound(size, pages, facing, "leftToRight")
+}
+
+/// [`session`] with the document bound as `binding` says.
+fn bound(size: (f64, f64), pages: usize, facing: bool, binding: &str) -> Session {
     let mut s = Session::new();
-    s.execute("file.new", &json!({"width": size.0, "height": size.1, "pages": pages, "facingPages": facing})).unwrap();
+    s.execute("file.new", &json!({"width": size.0, "height": size.1, "pages": pages, "facingPages": facing, "binding": binding})).unwrap();
     s.edit(|d, _| {
         d.settings.bleed = [9.0, 6.0, 0.0, 12.0];
         d.settings.slug = [4.0, 40.0, 14.0, 3.0];
@@ -181,9 +186,15 @@ fn the_layout_is_the_sent_pdf_on_its_paper() {
             }
         }
     }
-    let (mut fitted, mut cut_off) = (0, 0);
-    for (size, facing) in [((612.0, 792.0), true), ((400.0, 300.0), false), ((900.0, 250.0), true)] {
-        let mut s = session(size, 4, facing);
+    let (mut fitted, mut cut_off, mut right_first) = (0, 0, 0);
+    let documents = [
+        ((612.0, 792.0), true, "leftToRight"),
+        ((400.0, 300.0), false, "leftToRight"),
+        ((900.0, 250.0), true, "leftToRight"),
+        ((420.0, 300.0), true, "rightToLeft"),
+    ];
+    for (size, facing, binding) in documents {
+        let mut s = bound(size, 4, facing, binding);
         for job in &jobs {
             let sent = sent_boxes(&mut s, job);
             for (case, on) in OnPaper::all().into_iter().enumerate() {
@@ -194,7 +205,7 @@ fn the_layout_is_the_sent_pdf_on_its_paper() {
                 p["imageable"] = json!(on.edges);
                 p["scaling"] = json!(if on.shrink { "shrinkToFit" } else { "exact" });
                 p["previewSheet"] = json!(shown + 1);
-                let context = format!("{size:?} {p}");
+                let context = format!("{size:?} {binding} {p}");
                 let layout = s.execute("file.printLayout", &p).unwrap();
                 assert_eq!(layout["sheetCount"], sent.len(), "{context}");
                 let sheet = &layout["sheets"][0];
@@ -204,6 +215,12 @@ fn the_layout_is_the_sent_pdf_on_its_paper() {
                 }
                 check_boxes(sheet, sent[shown], on, &context);
                 check_overflow(sheet, on, &context);
+                if let [first, second] = rects(&sheet["pageBoxes"])[..] {
+                    let numbers = sheet["positions"].as_array().unwrap();
+                    let lower_at_left = (numbers[0].as_u64() < numbers[1].as_u64()) == (first.x0 < second.x0);
+                    assert_eq!(lower_at_left, binding == "leftToRight", "{context}: {sheet}");
+                    right_first += usize::from(!lower_at_left);
+                }
                 let overflows = !rects(&sheet["overflow"]).is_empty();
                 assert_eq!(overflows, !layout["warnings"].as_array().unwrap().is_empty(), "{context}: {layout}");
                 fitted += usize::from(sheet["scale"].as_f64().unwrap() < 1.0);
@@ -211,7 +228,7 @@ fn the_layout_is_the_sent_pdf_on_its_paper() {
             }
         }
     }
-    assert!(fitted > 0 && cut_off > 0, "{fitted} {cut_off}");
+    assert!(fitted > 0 && cut_off > 0 && right_first > 0, "{fitted} {cut_off} {right_first}");
 }
 
 /// Flip turns the whole output page over: every rectangle changes sides within the page's box, which stays.
@@ -297,6 +314,67 @@ fn the_layout_counts_the_sheets_of_the_job() {
     assert!(refused > 0);
 }
 
+/// What `file.print` refuses of any one parameter, and of any two together, the layout refuses for the same reason: it makes
+/// the same checks in the same order.
+#[test]
+fn the_layout_refuses_what_the_job_refuses() {
+    let wrong = [
+        json!({"colorMode": "sepia"}),
+        json!({"textAsBlack": "yes"}),
+        json!({"colorManagement": {"handling": "nobody"}}),
+        json!({"paper": {"size": "foolscap"}}),
+        json!({"orientation": "up"}),
+        json!({"position": "left"}),
+        json!({"scale": {"width": 0}}),
+        json!({"tile": {"mode": "some"}}),
+        json!({"tileZeroPoint": "corner"}),
+        json!({"thumbnails": {"perSheet": 3}}),
+        json!({"parentPages": []}),
+        json!({"pages": "99"}),
+        json!({"layouts": ["None"]}),
+        json!({"bleed": "much"}),
+        json!({"marks": {"weight": "bold", "crop": true}}),
+        json!({"sequence": "third"}),
+        json!({"separateSizes": "yes"}),
+        json!({"printBlankPages": "no"}),
+        json!({"copies": "two"}),
+        json!({"collate": "yes"}),
+        json!({"duplex": "up"}),
+        json!({"scaling": "huge"}),
+        json!({"driverOptions": 5}),
+        json!({"sendData": "some"}),
+        json!({"outputResolution": 5}),
+        json!({"fonts": "all"}),
+        json!({"asBitmap": "yes"}),
+        json!({"bitmapResolution": 5}),
+        json!({"pagesPerJob": 0}),
+        json!({"inks": 5}),
+        // Two names of one ink, which only the document's list of inks shows.
+        json!({"inks": [{"ink": "Cyan"}, {"ink": "CYAN"}]}),
+        json!({"flip": "sideways"}),
+        json!({"plateResolution": 1}),
+        json!({"separationsOutput": "film"}),
+    ];
+    let mut s = session((300.0, 200.0), 3, false);
+    let reason = |result: crate::Result<Value>| match result {
+        Ok(_) => None,
+        Err(crate::EngineError::BadParams { msg, .. }) => Some(msg),
+        Err(e) => Some(e.to_string()),
+    };
+    let mut refused = 0;
+    for (at, one) in wrong.iter().enumerate() {
+        for other in &wrong[at..] {
+            let mut p = json!({"dryRun": true});
+            p.as_object_mut().unwrap().extend(one.as_object().unwrap().clone());
+            p.as_object_mut().unwrap().extend(other.as_object().unwrap().clone());
+            let job = reason(s.execute("file.print", &p));
+            assert_eq!(reason(s.execute("file.printLayout", &p)), job, "{p}");
+            refused += usize::from(job.is_some());
+        }
+    }
+    assert!(refused > wrong.len() * wrong.len() / 3, "{refused}");
+}
+
 /// Papers, margins and sheet numbers out of range: refused with the reason, or taken to the nearest sheet; never a panic
 /// or a rectangle that isn't a number.
 #[test]
@@ -328,9 +406,13 @@ fn the_layout_survives_hostile_numbers() {
             assert!(rect(&layout["sheets"][0]["content"]).is_finite(), "{layout}");
         }
     }
-    // A long range that names each page many times prints it once.
-    let every = (0..10_000).map(|n| (n % 3 + 1).to_string()).collect::<Vec<_>>().join(",");
-    assert_eq!(s.execute("file.printLayout", &json!({"pages": every})).unwrap()["sheetCount"], 3);
+    // A long range that names each page many times prints it once; one longer than any command reads is refused.
+    let mut every = |count: usize| {
+        let range = (0..count).map(|n| (n % 3 + 1).to_string()).collect::<Vec<_>>().join(",");
+        s.execute("file.printLayout", &json!({"pages": range}))
+    };
+    assert_eq!(every(4_000).unwrap()["sheetCount"], 3);
+    assert!(every(10_000).unwrap_err().to_string().contains("page range"));
 }
 
 /// The size of each sheet of `pdf`, and the pages drawn on it: where the whole page would be, and the part of the sheet it

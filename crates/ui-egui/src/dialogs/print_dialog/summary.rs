@@ -4,9 +4,11 @@ use craft_ui::patterns::form_dialogs::Param;
 use serde_json::Value;
 
 use super::setup::papers;
-use super::{SectionSpec, destination, same_document};
+use super::setup::paper_choice;
+use super::{SectionSpec, add_paper, destination, same_document};
 use crate::DesignApp;
 use crate::dialogs::Dialog;
+use crate::dialogs::print_controls::paper;
 
 const ID: &str = "summary";
 
@@ -20,7 +22,11 @@ fn rows(app: &mut DesignApp, d: &Dialog) -> Vec<Param> {
     if let Err(why) = same_document(app, d) {
         return vec![Param::content_line("summary.error", crate::i18n::tr(&app.ui.language, &why).to_owned())];
     }
-    let params = destination::query_params(app, d);
+    let mut params = destination::query_params(app, d);
+    // Nobody is asked for the paper of a file.
+    if !destination::to_file(d) {
+        add_paper(&paper(d, &paper_choice(d)), &mut params);
+    }
     let summary = match app.session.execute("file.printSummary", &params) {
         Ok(summary) => summary,
         // The job would be refused for the same reason.
