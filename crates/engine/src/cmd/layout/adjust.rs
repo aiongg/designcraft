@@ -134,6 +134,7 @@ pub(crate) fn assign_items(d: &Document, before: &[PageBox]) -> Vec<(PageId, Ite
 
 /// The pages and where their objects are, taken before a command changes the pages.
 pub(crate) struct LayoutSnapshot {
+    doc: Document,
     pages: Vec<PageBox>,
     items: HashMap<ItemId, Placed>,
     /// Pages whose own page rule moves their objects.
@@ -175,7 +176,7 @@ impl LayoutSnapshot {
                 items.insert(it.id, Placed { page, pasteboard, at: it.xf.translation() });
             }
         }
-        LayoutSnapshot { pages, items, ruled }
+        LayoutSnapshot { doc: d.clone(), pages, items, ruled }
     }
 
     /// Whether [`adjust_layout`] moves this page's objects. A resize must not run the page's rule
@@ -246,6 +247,8 @@ pub(crate) fn adjust_layout(id: &str, d: &mut Document, before: &LayoutSnapshot,
     let guides = adjust_guides(d, &before.pages, &pages, opts, &mut report);
     let spreads = by_spread(&before.pages);
     let mut frames: BTreeMap<StoryId, Vec<(ItemId, f64)>> = BTreeMap::new();
+    // The objects placed, with the page and bounds each had.
+    let mut placed_from: HashMap<ItemId, (PageId, Rect)> = HashMap::new();
     let refs: Vec<SpreadRef> = d.spread_refs().collect();
     for r in refs {
         let Some(sp) = d.spread(r) else { continue };
@@ -262,8 +265,13 @@ pub(crate) fn adjust_layout(id: &str, d: &mut Document, before: &LayoutSnapshot,
             }
             let carried = it.xf.translation() - placed.at;
             let follow = Affine::translate(page.shift() - carried);
-            if !page.changed || held.holds(it) {
-                if page.changed {
+            let from = it.bounds() - carried;
+            let neighbours = spreads.get(&page.old.spread).map(Vec::as_slice).unwrap_or_default();
+            let edges = [from.x0, from.x1].map(|x| page_under(x, page, neighbours, &pages));
+            // A change of any page an edge lies over moves that edge, whichever page has the centre.
+            let changed = page.changed || edges.iter().any(|p| p.changed);
+            if !changed || held.holds(it) {
+                if changed {
                     report.kept_hidden += usize::from(held.hides(it));
                     report.kept_locked += usize::from(!held.hides(it));
                 }
@@ -271,43 +279,62 @@ pub(crate) fn adjust_layout(id: &str, d: &mut Document, before: &LayoutSnapshot,
                 continue;
             }
             report.kept_locked += locked_members(it, &held);
-            let from = it.bounds() - carried;
-            let neighbours = spreads.get(&page.old.spread).map(Vec::as_slice).unwrap_or_default();
-            let place = placement(from, page, neighbours, &pages, &guides, opts, opts.allow_resize || it.is_text_frame());
+            let place = placement(from, page, edges, &guides, opts, opts.allow_resize || it.is_text_frame());
             let m = place.transform(from, keeps_proportions(it));
             if !m.is_finite() {
                 moves.push((i, follow, follow));
                 continue;
             }
-            let to = m.transform_rect_bbox(from);
-            let moved = (to.origin() - page.new.bounds.origin()) - (from.origin() - page.old.bounds.origin());
-            if (to.width() - from.width()).abs().max((to.height() - from.height()).abs()) > NOTICEABLE {
-                report.resized += 1;
-            } else if moved.x.abs().max(moved.y.abs()) > NOTICEABLE {
-                report.moved += 1;
-            }
+            placed_from.insert(it.id, (placed.page, from));
             moves.push((i, m * Affine::translate(-carried), follow));
         }
-        moves.retain(|(_, m, follow)| *m != Affine::IDENTITY || *follow != Affine::IDENTITY);
-        if moves.is_empty() {
-            continue;
-        }
-        let Some(sp) = d.spread_mut(r) else { continue };
-        for (i, m, follow) in moves {
-            let Some(it) = sp.items.get_mut(i) else { continue };
-            let it = Arc::make_mut(it);
-            if m == follow {
-                it.xf = m * it.xf;
-            } else {
-                transform_item(it, m, follow, &held);
-            }
-        }
+        apply_moves(d, r, moves, &held);
     }
-    clear_pasteboard(d, before, &pages, &held, &mut report);
     if opts.adjust_font_size {
         report.scaled_text = super::margins::scale_stories(d, frames, opts.font_limits, &held);
     }
+    // These passes run after the edit too. Here they let the report, and what has to leave the
+    // pasteboard, go by the sizes objects end up with.
+    crate::cmd::flex::sync(d);
+    let auto_sized = crate::autosize::candidates(d, Some(&before.doc));
+    crate::autosize::fit(d, auto_sized);
+    count_changes(d, &placed_from, &pages, &mut report);
+    clear_pasteboard(d, before, &pages, &held, &mut report);
     Ok(report)
+}
+
+/// Moves objects of spread `r`, by index: each by its first transform, and what is locked in it by
+/// the second.
+fn apply_moves(d: &mut Document, r: SpreadRef, mut moves: Vec<(usize, Affine, Affine)>, held: &Held) {
+    moves.retain(|(_, m, follow)| *m != Affine::IDENTITY || *follow != Affine::IDENTITY);
+    if moves.is_empty() {
+        return;
+    }
+    let Some(sp) = d.spread_mut(r) else { return };
+    for (i, m, follow) in moves {
+        let Some(it) = sp.items.get_mut(i) else { continue };
+        let it = Arc::make_mut(it);
+        if m == follow {
+            it.xf = m * it.xf;
+        } else {
+            transform_item(it, m, follow, held);
+        }
+    }
+}
+
+/// Counts the placed objects that are now of another size, or elsewhere on their page.
+fn count_changes(d: &Document, placed_from: &HashMap<ItemId, (PageId, Rect)>, pages: &Pages<'_>, report: &mut Adjusted) {
+    for it in d.spreads.iter().chain(&d.parents).flat_map(|sp| &sp.items) {
+        let Some((page, from)) = placed_from.get(&it.id) else { continue };
+        let Some(page) = pages.get(page) else { continue };
+        let to = it.bounds();
+        let moved = (to.origin() - page.new.bounds.origin()) - (from.origin() - page.old.bounds.origin());
+        if (to.width() - from.width()).abs().max((to.height() - from.height()).abs()) > NOTICEABLE {
+            report.resized += 1;
+        } else if moved.x.abs().max(moved.y.abs()) > NOTICEABLE {
+            report.moved += 1;
+        }
+    }
 }
 
 fn locked_members(it: &Item, held: &Held) -> usize {
@@ -323,28 +350,30 @@ fn locked_members(it: &Item, held: &Held) -> usize {
     n
 }
 
-/// Where an object of `page` with bounds `from` goes. An edge over another page of the spread
-/// keeps to that page's lines, so a picture across both pages goes on filling them, as long as the
-/// pages stay together.
+/// The page an upright edge at `x` of an object of `page` goes by. An edge over another page of the
+/// spread keeps to that page's lines, so a picture across both pages goes on filling them, as long
+/// as the pages stay together.
+fn page_under<'a>(x: f64, page: &'a PageChange<'a>, neighbours: &[&PageBox], pages: &'a Pages<'a>) -> &'a PageChange<'a> {
+    if x >= page.old.bleed.x0 - SAME && x <= page.old.bleed.x1 + SAME {
+        return page;
+    }
+    // The nearest one, so that a bleed past the neighbour's outer edge counts as its own.
+    let other = page_for_x(neighbours, x).and_then(|p| pages.get(&p.id));
+    other.filter(|p| p.new.spread == page.new.spread).unwrap_or(page)
+}
+
+/// Where an object of `page` with bounds `from` goes; `edges` are the pages its left and right
+/// edges go by.
 fn placement(
     from: Rect,
     page: &PageChange<'_>,
-    neighbours: &[&PageBox],
-    pages: &Pages<'_>,
+    edges: [&PageChange<'_>; 2],
     guides: &GuideLines,
     opts: &AdjustOptions,
     resize: bool,
 ) -> Placement {
-    let under = |x: f64| {
-        if x >= page.old.bleed.x0 - SAME && x <= page.old.bleed.x1 + SAME {
-            return page;
-        }
-        // The nearest one, so that a bleed past the neighbour's outer edge counts as its own.
-        let other = page_for_x(neighbours, x).and_then(|p| pages.get(&p.id));
-        other.filter(|p| p.new.spread == page.new.spread).unwrap_or(page)
-    };
-    let (low, _) = near(under(from.x0), guides);
-    let (high, _) = near(under(from.x1), guides);
+    let (low, _) = near(edges[0], guides);
+    let (high, _) = near(edges[1], guides);
     let (_, level) = near(page, guides);
     let zone = opts.snap_zone;
     Placement {
@@ -466,7 +495,7 @@ fn adjust_guides(d: &mut Document, before: &[PageBox], pages: &Pages<'_>, opts: 
                 } else if stays(g) {
                     was + shift
                 } else {
-                    map.at(was)
+                    map.guide_at(was)
                 };
                 if !now.is_finite() {
                     continue;

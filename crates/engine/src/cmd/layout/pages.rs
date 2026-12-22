@@ -86,13 +86,13 @@ fn resize_pages_from(
 
 /// Assigns each top-level item on spread `sr` to its owning page index via `Spread::owning_page_at_x`
 /// (the page under it, else the next page to its right, else the outer page).
-pub(super) fn spread_item_pages(d: &designcraft_doc::Document, sr: designcraft_doc::SpreadRef) -> Vec<Option<usize>> {
+fn spread_item_pages(d: &designcraft_doc::Document, sr: designcraft_doc::SpreadRef) -> Vec<Option<usize>> {
     d.spread(sr).map(|sp| sp.items.iter().map(|it| sp.owning_page_at_x(it.bounds().center().x)).collect()).unwrap_or_default()
 }
 
 /// [`spread_item_pages`] for a resize that `before` adjusts: none for the pasteboard objects it
 /// leaves where they are.
-fn carried_item_pages(d: &designcraft_doc::Document, sr: designcraft_doc::SpreadRef, before: Option<&LayoutSnapshot>) -> Vec<Option<usize>> {
+pub(super) fn carried_item_pages(d: &designcraft_doc::Document, sr: designcraft_doc::SpreadRef, before: Option<&LayoutSnapshot>) -> Vec<Option<usize>> {
     let mut pages = spread_item_pages(d, sr);
     if let (Some(before), Some(sp)) = (before, d.spread(sr)) {
         for (page, it) in pages.iter_mut().zip(&sp.items) {

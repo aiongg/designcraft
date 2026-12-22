@@ -106,7 +106,8 @@ fn expand_anchored_stories(
 }
 
 /// Scales the text of the stories in `frames` ([`collect_story_frames`]) by the page ratio of
-/// their frames, with the objects, tables and notes in them. Returns how many stories changed.
+/// their frames, with the objects, tables and notes in them. Returns in how many stories text changed
+/// size.
 pub(super) fn scale_stories(
     d: &mut designcraft_doc::Document,
     frames: std::collections::BTreeMap<designcraft_doc::StoryId, Vec<(designcraft_doc::ItemId, f64)>>,
@@ -129,20 +130,23 @@ pub(super) fn scale_stories(
     story_scales.retain(|sid, _| !kept.contains(sid));
     expand_anchored_stories(d, held, &kept, &mut story_scales);
     story_scales.retain(|_, scale| scale.is_finite() && (*scale - 1.0).abs() >= 1e-6);
-    let scaled = story_scales.len();
+    let mut scaled = 0;
     // The endnote frame's story is made again from the endnotes after every edit, so its own
     // text can't keep a size. The endnotes are set in it: they take its frame's scale (none
     // when that frame is locked or stays), whichever frames their references are in.
     let endnote_scale = d.endnote_story.and_then(|sid| story_scales.remove(&sid));
     let styles = d.styles.clone();
-    let fs = FontScaling { styles: &styles, limits, held };
+    let fs = FontScaling { styles: &styles, limits, held, resized: std::cell::Cell::new(false) };
     for (sid, scale) in story_scales {
         if let Some(story) = d.story_mut(sid) {
+            fs.resized.set(false);
             scale_story_fonts(story, &fs, scale, None, 0);
+            scaled += usize::from(fs.resized.get() && !story.text.is_empty());
         }
     }
     if let Some(scale) = endnote_scale {
         let shown_in = designcraft_doc::ParaFormat { style: d.endnote_options.para_style.clone(), ..Default::default() };
+        fs.resized.set(false);
         let with_endnotes: Vec<designcraft_doc::StoryId> = d.stories.values().filter(|st| !st.endnotes.is_empty()).map(|st| st.id).collect();
         for sid in with_endnotes {
             let Some(story) = d.story_mut(sid) else { continue };
@@ -151,6 +155,7 @@ pub(super) fn scale_stories(
             }
             story.rev = story.rev.wrapping_add(1);
         }
+        scaled += usize::from(fs.resized.get());
     }
     scaled
 }
@@ -161,6 +166,8 @@ struct FontScaling<'a> {
     limits: Option<(f64, f64)>,
     /// Anchored objects that keep their size.
     held: &'a Held,
+    /// Set when some text got another size: limits can hold all of a story's.
+    resized: std::cell::Cell<bool>,
 }
 
 /// `cur` times `scale`, within the limits and the type size range. A size already outside the
@@ -183,6 +190,9 @@ fn scale_format(fs: &FontScaling<'_>, base: &designcraft_doc::CharProps, fmt: &m
         return;
     }
     let next = scaled_size(cur, scale, fs.limits);
+    if (next - cur).abs() > 1e-9 {
+        fs.resized.set(true);
+    }
     fmt.over.size = Some(next);
     if let designcraft_doc::Leading::Points(lead) = cp.leading {
         let ratio = next / cur;
@@ -334,6 +344,9 @@ fn scale_story_text(story: &mut designcraft_doc::Story, fs: &FontScaling<'_>, sc
             continue;
         }
         let next = scaled_size(chars.size, scale, fs.limits);
+        if (next - chars.size).abs() > 1e-9 {
+            fs.resized.set(true);
+        }
         pf.chars.size = Some(next);
         if let designcraft_doc::Leading::Points(lead) = chars.leading {
             let ratio = next / chars.size;
