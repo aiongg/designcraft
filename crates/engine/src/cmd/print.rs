@@ -401,6 +401,10 @@ mod tests {
         }
         let params = json!({"printer": "Office", "thumbnails": false, "security": null, "dryRun": true});
         assert!(print_with_backend(&mut s, &params, Some(craft_print::Backend::Cups), |_, _| Ok(String::new())).is_ok());
+        // A preset made for files prints, without what it sets for the file alone.
+        let preset = json!({"preset": "Review Copy"});
+        let kept = crate::cmd::export::effective_params(&s, "file.print", designcraft_doc::OutputKind::Print, &preset).unwrap();
+        assert!(kept.get("fastWebView").is_none() && kept.get("compression").is_some(), "{kept}");
     }
 
     #[test]
