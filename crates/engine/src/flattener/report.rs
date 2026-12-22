@@ -9,7 +9,7 @@ use designcraft_color::SwatchValue;
 use designcraft_compose::Cache;
 use designcraft_doc::{Document, FlattenerSettings, Item, ItemId, LayerId, SpreadRef, Story};
 use designcraft_geom::{Rect, Vec2};
-use designcraft_pdf::{PageFlattening, PageRegion, PdfOptions, RasterReason, RegionKind};
+use designcraft_pdf::{Compatibility, PageFlattening, PageRegion, PdfOptions, RasterReason, RegionKind};
 use serde_json::{Value, json};
 
 use super::overprints::{ConvertedOverprint, converted_overprints};
@@ -316,16 +316,16 @@ impl FlattenerReport {
         })
     }
 
-    /// What to tell the user about it.
-    pub fn warnings(&self) -> Vec<String> {
-        let mut out = self.flattened_warnings();
+    /// What to tell the user about it, in a file of `version`.
+    pub fn warnings(&self, version: Compatibility) -> Vec<String> {
+        let mut out = self.flattened_warnings(version);
         out.extend(self.converted_warning());
         out.extend(self.overprint_warning());
         out
     }
 
     /// The warnings about the spreads that were flattened.
-    fn flattened_warnings(&self) -> Vec<String> {
+    fn flattened_warnings(&self, version: Compatibility) -> Vec<String> {
         let mut out = Vec::new();
         let flattened: Vec<&SpreadFlattening> = self.spreads.iter().filter(|s| s.flattened).collect();
         if flattened.is_empty() {
@@ -340,14 +340,20 @@ impl FlattenerReport {
         }
         let of = |rgb: bool| flattened.iter().filter(move |s| s.pictures_only == rgb).flat_map(|s| &s.affected);
         let outlined = named(of(false).filter(|a| a.outlined_text));
+        // Outlines keep their words as replacement text of marked content, which PDF 1.5 added.
+        let unsearchable = if matches!(version, Compatibility::Pdf13 | Compatibility::Pdf14) && !outlined.is_empty() {
+            format!(". In PDF {} outlined text can't be searched or copied; from PDF 1.5 on it can", version.id())
+        } else {
+            String::new()
+        };
         if flattened.iter().any(|s| s.settings.is_some_and(|x| x.outline_text) && !s.pictures_only) {
             out.push(format!(
-                "all text on the flattened pages was converted to outlines (Convert All Text to Outlines): {} frame(s)",
+                "all text on the flattened pages was converted to outlines (Convert All Text to Outlines): {} frame(s){unsearchable}",
                 outlined.len()
             ));
         } else if !outlined.is_empty() {
             out.push(format!(
-                "{} text frame(s) were converted to outlines because they overlap transparency: ids {}. Outlined text can look slightly heavier at small sizes; bring the frames in front of the transparent objects to keep live text",
+                "{} text frame(s) were converted to outlines because they overlap transparency: ids {}. Outlined text can look slightly heavier at small sizes; bring the frames in front of the transparent objects to keep live text{unsearchable}",
                 outlined.len(),
                 outlined.join(", ")
             ));
