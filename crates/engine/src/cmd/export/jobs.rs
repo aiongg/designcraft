@@ -818,8 +818,8 @@ pub mod gate {
         /// Waits until the job has stopped here.
         pub fn reached(&self) {
             let (lock, signal) = &*self.0;
-            let state = lock.lock().unwrap();
-            let (state, _) = signal.wait_timeout_while(state, std::time::Duration::from_secs(60), |s| !s.0).unwrap();
+            let state = lock.lock().unwrap_or_else(PoisonError::into_inner);
+            let (state, _) = signal.wait_timeout_while(state, std::time::Duration::from_secs(60), |s| !s.0).unwrap_or_else(PoisonError::into_inner);
             assert!(state.0, "the job never got to the step");
         }
     }
@@ -837,11 +837,11 @@ pub mod gate {
             let Some(at) = gates.iter().position(|(p, s, _)| p == path && *s == step) else { return };
             gates.remove(at).2
         };
-        let mut open = state.0.lock().unwrap();
+        let mut open = state.0.lock().unwrap_or_else(PoisonError::into_inner);
         open.0 = true;
         state.1.notify_all();
         while !open.1 {
-            open = state.1.wait(open).unwrap();
+            open = state.1.wait(open).unwrap_or_else(PoisonError::into_inner);
         }
     }
 }

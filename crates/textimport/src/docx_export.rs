@@ -74,7 +74,7 @@ struct Writer<'a> {
     styles: HashMap<(StyleKind, String), String>,
     /// The numbering of each list, by the name it counts under.
     lists: HashMap<String, List>,
-    targets: XrefTargets,
+    targets: XrefTargets<'a>,
     starts: std::cell::OnceCell<NumberStarts>,
     /// Generated text (cross-references) still allowed.
     left: usize,
