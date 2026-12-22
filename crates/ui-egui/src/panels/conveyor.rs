@@ -10,7 +10,7 @@ use craft_ui_widgets::contract::{
     Bind, CollectionEvent, Entry, Props, SelectMode, Show as _, ShowCollection as _, ShowContainer as _, TooltipSpec, Trigger,
 };
 use craft_ui_widgets::display::{Shade, Text};
-use craft_ui_widgets::layout_components::{Row, Stack};
+use craft_ui_widgets::layout_components::Stack;
 use craft_ui_widgets::list::ThumbAspect;
 use craft_ui_widgets::menu::{Menu, MenuItem};
 use craft_ui_widgets::pickers::Select;
@@ -196,7 +196,7 @@ fn tools(app: &DesignApp, ui: &mut Ui, pass: &Pass, acts: &mut Vec<Act>) {
     let entries = [Entry::new(COLLECTOR, pass.tr("Content Collector")), Entry::new(PLACER, pass.tr("Content Placer"))];
     let shown = Segmented::new(pass.tr("Conveyor Tools"), Bind::given(app.session.tool_id()), &entries).id_salt("conveyor_tools").show(ui);
     if let Some(tool) = shown.events.committed() {
-        acts.push(Act::Tool(*tool));
+        acts.push(Act::Tool(tool));
     }
 }
 

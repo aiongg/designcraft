@@ -152,7 +152,7 @@ fn type_words(short: &str) -> Option<&'static str> {
 /// What Link Info shows for the row `key`, made from its `links.list` value `value`. The Image values of a group are its
 /// graphic's, its scale and effective resolution the range over its placements.
 pub(crate) fn groups(value: &Value, key: LinkKey, lang: &str) -> Vec<MetadataGroup> {
-    if !key.is_file() {
+    if !key.names_file() {
         return content_groups(value, key, lang);
     }
     let status = LinkStatus::of(value);

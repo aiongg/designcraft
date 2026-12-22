@@ -242,7 +242,7 @@ impl Row {
     /// The name for a screen reader, once the folder is known; also of the rows in it.
     fn describe(&mut self, lang: &str) {
         let name = if self.folder.is_empty() { self.name.clone() } else { format!("{} — {}", self.name, self.folder) };
-        let kind = Some(self.kind.clone()).filter(|_| !self.key.is_file());
+        let kind = (!self.key.names_file()).then(|| self.kind.clone());
         let status = Some(self.cell(Column::Status, lang)).filter(|words| !words.is_empty());
         let page = match self.page_index {
             Some(_) => Some(tr(lang, "page {page}").replace("{page}", &self.page)),
@@ -397,7 +397,7 @@ fn page_of(uses: &[Use]) -> String {
 /// The row of a `links.list` value; `None` for a value that names neither a graphic nor a story.
 fn row_of(value: &Value, lang: &str) -> Option<Row> {
     let key = key_of(value)?;
-    if !key.is_file() {
+    if !key.names_file() {
         return Some(content::row(value, key, lang));
     }
     let asset = match key {
@@ -570,7 +570,7 @@ impl Model {
                 _ => None,
             };
             for item in &row.uses {
-                if row.key.is_file() {
+                if row.key.names_file() {
                     places.insert(*item, (group.map_or(row.key, |_| LinkKey::Item(*item)), group));
                 } else {
                     content.insert(*item, row.key);

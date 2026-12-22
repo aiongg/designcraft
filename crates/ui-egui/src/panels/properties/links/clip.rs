@@ -53,7 +53,7 @@ fn picked_in_order(app: &mut DesignApp, doc: DocKey) -> Vec<LinkKey> {
     let sort = app.ui.links_views.get(doc).and_then(|view| view.sort.clone());
     let model = Model::new(&values, sort.as_ref(), &app.ui.language);
     // Linked objects and stories and placed pages have no path of a linked file.
-    app.ui.lists.links.of(doc).keys_in(model.in_order()).into_iter().filter(|key| key.is_file()).collect()
+    app.ui.lists.links.of(doc).keys_in(model.in_order()).into_iter().filter(|key| key.names_file()).collect()
 }
 
 /// The links as the panel lists them; before it was shown, as the document alone gives them. No file is asked.

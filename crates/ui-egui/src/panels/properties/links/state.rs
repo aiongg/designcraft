@@ -67,7 +67,7 @@ impl LinkKey {
     }
 
     /// Whether the row is a link to a graphic or text file, which the `links.*` commands act on.
-    pub fn is_file(self) -> bool {
+    pub fn names_file(self) -> bool {
         !matches!(self, LinkKey::LinkedItem(_) | LinkKey::LinkedStory(_) | LinkKey::Page(_))
     }
 

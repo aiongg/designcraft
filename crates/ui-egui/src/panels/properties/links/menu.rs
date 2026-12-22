@@ -189,7 +189,7 @@ impl<'a> Actions<'a> {
     /// Splits the selected rows into those `skips` has no reason against and the others. What is no link to a file is
     /// skipped.
     fn sift(&self, skips: impl Fn(&Pick<'a>) -> Option<&'static str>) -> Sifted {
-        self.sift_all(|pick| if pick.row.key.is_file() { skips(pick) } else { Some(FILES_ONLY) })
+        self.sift_all(|pick| if pick.row.key.names_file() { skips(pick) } else { Some(FILES_ONLY) })
     }
 
     /// [`Self::sift`] for an action that linked content has too: `skips` answers for its rows as well.
