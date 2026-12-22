@@ -12,7 +12,8 @@ use craft_ui_widgets::form::Field;
 use craft_ui_widgets::layout_components::{Row, Stack};
 use craft_ui_widgets::list::{List, ListRow};
 use craft_ui_widgets::pickers::Select;
-use craft_ui_widgets::runtime::focus::FocusRequest;
+use craft_ui_widgets::runtime::keys::{Intent, with_window_intents};
+use craft_ui_widgets::runtime::{focus, measure};
 use craft_ui_widgets::style::TypeRole;
 use designcraft_doc::{BlendSpace, SpreadFlatten, SpreadRef};
 use designcraft_engine::flattener as engine;
@@ -175,14 +176,6 @@ fn notes(app: &DesignApp, choice: &preview::Choice) -> Vec<String> {
     out
 }
 
-/// Which of Refresh and Cancel showed last, whether it had the focus, and so whether the one that
-/// takes its place gets it.
-#[derive(Clone, Copy, Default)]
-struct Held {
-    running: bool,
-    focused: bool,
-}
-
 /// The panel.
 pub fn show(app: &mut DesignApp, ui: &mut egui::Ui) {
     let lang = app.ui.language.clone();
@@ -213,89 +206,92 @@ pub fn show(app: &mut DesignApp, ui: &mut egui::Ui) {
     let mut run = None;
     let mut open = false;
     let mut picked = None;
-    // Refresh and Cancel: one of the two shows at a time and hands the focus to the other.
-    let held_id = egui::Id::unique("flattener_refresh_focus");
-    let held = ui.data(|d| d.get_temp::<Held>(held_id)).unwrap_or_default();
     let running = progress.is_some();
-    let mut focused = false;
-    Stack::new().id_salt("flattener").fill_width().show(ui, |ui, _| {
-        let label = tr("Highlight");
-        let entries: Vec<_> = H::ALL.iter().enumerate().map(|(i, h)| Entry::new(i, crate::i18n::tr(&lang, h.2).to_owned())).collect();
-        let at = H::ALL.iter().position(|h| h.0 == mode).unwrap_or(0);
-        Field::new(label.clone()).id_salt("flattener_highlight_field").sizing(Sizing::FillWidth).show(ui, |ui, _| {
-            let out = Select::new(label.clone(), Bind::given(at), &entries).id_salt("flattener_highlight").show(ui);
-            if let Some(h) = out.events.committed().copied().filter(|i| *i != at).and_then(|i| H::ALL.get(i)) {
-                run = Some(json!({"highlight": h.1}));
-            }
-        });
-        let mut check = |ui: &mut egui::Ui, label: &'static str, key: &str, now: bool| {
-            let out = Checkbox::new(Bind::given(now)).label(tr(label)).id_salt(("flattener", label)).show(ui);
-            if let Some(next) = out.events.committed().copied().filter(|next| *next != now) {
-                run = Some(json!({key: next}));
-            }
-        };
-        check(ui, "Auto Refresh Highlight", "autoRefresh", auto);
-
-        let (text, key) = if running { ("Cancel", "cancel") } else { ("Refresh", "refresh") };
-        Row::new().id_salt("flattener_refresh").wrap(true).show(ui, |ui, _| {
-            let button = Button::new(tr(text)).id_salt(("flattener_refresh", running)).enabled(running || on);
-            let button = if held.focused && held.running != running { button.request_focus(FocusRequest::Take) } else { button };
-            let out = button.show(ui);
-            focused |= out.has_focus();
-            if out.clicked() {
-                run = Some(json!({key: true}));
-            }
-            if let Some((done, total)) = progress {
-                let said =
-                    tr("Spread {n} of {total}").replace("{n}", &done.saturating_add(1).min(total).to_string()).replace("{total}", &total.to_string());
-                Progress::new(done as f32 / total.max(1) as f32).label(said.clone()).show(ui);
-                Text::new(said).role(TypeRole::Caption).show(ui);
-            }
-        });
-
-        let name = if choice.follows_export { tr("Preset: {name} (same as Export PDF)") } else { tr("Preset: {name}") };
-        Text::new(name.replace("{name}", &choice.name)).sizing(Sizing::FillWidth).show(ui);
-        open |= Button::new(tr("Choose Preset…")).id_salt("flattener_choose_preset").show(ui).clicked();
-        let mut check = |ui: &mut egui::Ui, label: &'static str, key: &str, now: bool| {
-            let out = Checkbox::new(Bind::given(now)).label(tr(label)).id_salt(("flattener", label)).show(ui);
-            if let Some(next) = out.events.committed().copied().filter(|next| *next != now) {
-                run = Some(json!({key: next}));
-            }
-        };
-        check(ui, "Ignore Spread Overrides", "ignoreSpreadOverrides", ignore);
-
-        if on {
-            let state = match state {
-                Status::Current => "Current",
-                Status::OutOfDate => "Out of date",
-                Status::Refreshing => "Refreshing",
+    // A flyout runs the panel hidden first, to measure it: that run takes no input and remembers nothing.
+    let measuring = ui.is_sizing_pass() || measure::active(ui.ctx());
+    let ctx = ui.ctx().clone();
+    let panel = Stack::new().id_salt("flattener").fill_width();
+    let ((), stops) = focus::stops_in(&ctx, || {
+        panel.show(ui, |ui, _| {
+            let label = tr("Highlight");
+            let entries: Vec<_> = H::ALL.iter().enumerate().map(|(i, h)| Entry::new(i, crate::i18n::tr(&lang, h.2).to_owned())).collect();
+            let at = H::ALL.iter().position(|h| h.0 == mode).unwrap_or(0);
+            Field::new(label.clone()).id_salt("flattener_highlight_field").sizing(Sizing::FillWidth).show(ui, |ui, _| {
+                let out = Select::new(label.clone(), Bind::given(at), &entries).id_salt("flattener_highlight").show(ui);
+                if let Some(h) = out.events.committed().copied().filter(|i| *i != at).and_then(|i| H::ALL.get(i)) {
+                    run = Some(json!({"highlight": h.1}));
+                }
+            });
+            let mut check = |ui: &mut egui::Ui, label: &'static str, key: &str, now: bool| {
+                let out = Checkbox::new(Bind::given(now)).label(tr(label)).id_salt(("flattener", label)).show(ui);
+                if let Some(next) = out.events.committed().copied().filter(|next| *next != now) {
+                    run = Some(json!({key: next}));
+                }
             };
-            Text::new(tr(state)).role(TypeRole::BodyStrong).sizing(Sizing::FillWidth).show(ui);
-        }
-        note(ui, tr(describe(mode)));
-        if let Some(e) = &failure {
-            Text::new(tr("Flattener preview failed: {reason}").replace("{reason}", e))
-                .tone(craft_theme::variant::Tone::Bad)
-                .sizing(Sizing::FillWidth)
-                .show(ui);
-        }
-        for text in summary.iter().chain(&notes) {
-            note(ui, text.clone());
-        }
-        if !rows.rows.is_empty() {
-            picked = picked.or(object_list(ui, tr("Highlighted objects"), &rows, &selected));
-            if rows.more > 0 {
-                note(ui, tr("and {n} more").replace("{n}", &rows.more.to_string()));
+            check(ui, "Auto Refresh Highlight", "autoRefresh", auto);
+
+            let (text, key) = if running { ("Cancel", "cancel") } else { ("Refresh", "refresh") };
+            Row::new().id_salt("flattener_refresh").wrap(true).show(ui, |ui, _| {
+                // One button, so the focus stays on it when a refresh starts and ends.
+                let out = Button::new(tr(text)).id_salt("flattener_refresh_button").enabled(running || on).show(ui);
+                // A press is for the action the button named when it began: a refresh that ends under a press on Cancel
+                // isn't started again.
+                let named = egui::Id::unique("flattener_refresh_named");
+                if out.clicked() && ui.data(|d| d.get_temp::<bool>(named)) == Some(running) {
+                    run = Some(json!({key: true}));
+                }
+                if !measuring && !out.held {
+                    ui.data_mut(|d| d.insert_temp(named, running));
+                }
+                if let Some((done, total)) = progress {
+                    let said = tr("Spread {n} of {total}")
+                        .replace("{n}", &done.saturating_add(1).min(total).to_string())
+                        .replace("{total}", &total.to_string());
+                    Progress::new(done as f32 / total.max(1) as f32).label(said.clone()).show(ui);
+                    Text::new(said).role(TypeRole::Caption).show(ui);
+                }
+            });
+
+            let name = if choice.follows_export { tr("Preset: {name} (same as Export PDF)") } else { tr("Preset: {name}") };
+            Text::new(name.replace("{name}", &choice.name)).sizing(Sizing::FillWidth).show(ui);
+            open |= Button::new(tr("Choose Preset…")).id_salt("flattener_choose_preset").show(ui).clicked();
+            let mut check = |ui: &mut egui::Ui, label: &'static str, key: &str, now: bool| {
+                let out = Checkbox::new(Bind::given(now)).label(tr(label)).id_salt(("flattener", label)).show(ui);
+                if let Some(next) = out.events.committed().copied().filter(|next| *next != now) {
+                    run = Some(json!({key: next}));
+                }
+            };
+            check(ui, "Ignore Spread Overrides", "ignoreSpreadOverrides", ignore);
+
+            if on {
+                let state = match state {
+                    Status::Current => "Current",
+                    Status::OutOfDate => "Out of date",
+                    Status::Refreshing => "Refreshing",
+                };
+                Text::new(tr(state)).role(TypeRole::BodyStrong).sizing(Sizing::FillWidth).show(ui);
             }
-        }
+            note(ui, tr(describe(mode)));
+            if let Some(e) = &failure {
+                Text::new(tr("Flattener preview failed: {reason}").replace("{reason}", e))
+                    .tone(craft_theme::variant::Tone::Bad)
+                    .sizing(Sizing::FillWidth)
+                    .show(ui);
+            }
+            for text in summary.iter().chain(&notes) {
+                note(ui, text.clone());
+            }
+            if !rows.rows.is_empty() {
+                picked = picked.or(object_list(ui, tr("Highlighted objects"), &rows, &selected));
+                if rows.more > 0 {
+                    note(ui, tr("and {n} more").replace("{n}", &rows.more.to_string()));
+                }
+            }
+        });
     });
 
-    ui.data_mut(|d| d.insert_temp(held_id, Held { running, focused }));
-
-    // Escape in the panel stops a refresh, and nothing else.
-    let area = ui.min_rect();
-    let inside = ui.memory(|m| m.focused()).and_then(|id| ui.ctx().read_response(id)).is_some_and(|r| area.contains_rect(r.rect));
-    if running && inside && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
+    // Escape in the panel stops a refresh, and nothing else. The runtime keeps the key from egui's input.
+    if running && !measuring && stops.focused && with_window_intents(&ctx, crate::i18n::is_rtl(&lang), |keys| keys.take(Intent::Cancel)) {
         run = Some(json!({"cancel": true}));
     }
     if let Some(p) = run
@@ -411,5 +407,60 @@ mod tests {
         let r = app.run("view.flattenerPreview", json!({})).unwrap();
         assert_eq!((app.ui.flattener_highlight, r["highlight"].as_str()), (H::Transparent, Some("transparent")));
         assert!(app.run("view.flattenerPreview", json!({"highlight": "everything"})).is_err());
+    }
+
+    /// Refresh by keyboard in the real window, where the panel is a flyout: the button keeps the focus while it is
+    /// Cancel and when it is Refresh again, for a refresh of one spread and of many, ended and cancelled. A press on
+    /// Cancel that the refresh ends under starts no other.
+    #[test]
+    fn refresh_and_cancel_keep_the_focus() {
+        use egui::Key;
+        #[derive(Clone, Copy, Debug, PartialEq)]
+        enum End {
+            Done,
+            Key(Key),
+            UnderPress,
+        }
+        for (pages, end) in [(1, End::Done), (8, End::Done), (8, End::Key(Key::Enter)), (8, End::Key(Key::Escape)), (8, End::UnderPress)] {
+            let case = format!("{pages} pages, {end:?}");
+            let mut app = DesignApp::new(designcraft_engine::Session::new(), crate::Services::default());
+            app.run("file.new", json!({"pages": pages, "facingPages": false, "width": 200, "height": 200})).unwrap();
+            app.run("window.panel", json!({"panel": "flattener"})).unwrap();
+            app.run("view.flattenerPreview", json!({"highlight": "affected", "autoRefresh": false})).unwrap();
+            let mut h = crate::test_window::open(app, egui::vec2(1440.0, 900.0));
+            let app = &mut h.state_mut().app;
+            let view = crate::state::View { zoom: 0.1, origin: designcraft_geom::Point::new(-500.0, -500.0), ..Default::default() };
+            app.views.insert(app.session.active().unwrap().uid, view);
+            h.run_steps(3);
+            h.get_by_role_and_label(Role::Button, "Refresh").focus();
+            h.run_steps(2);
+            assert!(h.get_by_role_and_label(Role::Button, "Refresh").is_focused(), "{case}: before");
+
+            h.key_press(Key::Enter);
+            h.run_steps(1);
+            if pages > 1 {
+                assert_eq!(h.state().app.flattener_preview.progress().map(|p| p.1), Some(pages), "{case}");
+                assert!(h.get_by_role_and_label(Role::Button, "Cancel").is_focused(), "{case}: while it runs");
+            }
+            match end {
+                End::Done => h.run_steps(12),
+                End::Key(key) => {
+                    h.key_press(key);
+                    h.run_steps(1);
+                }
+                End::UnderPress => {
+                    let at = h.get_by_role_and_label(Role::Button, "Cancel").rect().center();
+                    h.hover_at(at);
+                    h.drag_at(at);
+                    h.run_steps(12);
+                    h.drop_at(at);
+                    h.run_steps(1);
+                }
+            }
+            assert!(!h.state().app.flattener_preview.is_refreshing(), "{case}");
+            assert!(h.get_by_role_and_label(Role::Button, "Refresh").is_focused(), "{case}: after");
+            let state = h.state_mut().app.run("view.flattenerPreview", json!({"highlight": "affected"})).unwrap()["state"].clone();
+            assert_eq!(state, if matches!(end, End::Key(_)) { "outOfDate" } else { "current" }, "{case}");
+        }
     }
 }
