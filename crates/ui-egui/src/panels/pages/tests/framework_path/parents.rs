@@ -74,6 +74,14 @@ fn several_parents_are_selected_and_deleted_together() {
         undo(&mut h);
         assert_eq!((prefixes(&h).as_str(), applied(&h).as_str()), ("ABCDE", "BDA"), "one step");
 
+        click(&mut h, "A-Parent");
+        click_mods(&mut h, "C-Parent", Modifiers::COMMAND);
+        right_click(&mut h, "C-Parent");
+        click(&mut h, "Duplicate Parent Spreads");
+        assert_eq!((prefixes(&h).as_str(), chosen(&h).as_str()), ("ABCDEFG", "FG"), "list: {vertical}");
+        undo(&mut h);
+        assert_eq!(prefixes(&h), "ABCDE", "one step");
+
         for clear in ["[None]", "Page 2"] {
             click(&mut h, "C-Parent");
             assert_eq!(chosen(&h), "C");

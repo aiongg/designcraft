@@ -250,15 +250,14 @@ fn parent_entries(lang: &str, doc: &designcraft_doc::Document, on: &[SpreadId], 
             one(act(*id), &shown)
         })),
         [first, ..] => {
-            let single = |label: &str, act: ParentAct| MenuEntry::Item {
-                label: tr(label),
+            entries.push(MenuEntry::Item {
+                label: tr("Parent Options…"),
                 enabled: false,
                 check: None,
                 hint: Some(tr("Select one parent.")),
-                act: Act::Parent(act),
-            };
-            entries.push(single("Parent Options…", ParentAct::Options(*first)));
-            entries.push(single("Duplicate Parent Spread", ParentAct::Duplicate(on.to_vec())));
+                act: Act::Parent(ParentAct::Options(*first)),
+            });
+            entries.push(one(ParentAct::Duplicate(on.to_vec()), &tr("Duplicate Parent Spreads")));
             entries.push(one(ParentAct::Delete(on.to_vec()), &tr("Delete Parent Spreads")));
         }
     }
