@@ -97,9 +97,7 @@ fn pdf_export(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bool> 
     let tr = |s: &str| crate::i18n::tr(&lang, s).to_string();
     let standards = captioned(&lang, &[("none", "None"), ("x1a", "PDF/X-1a:2003"), ("x4", "PDF/X-4"), ("a2b", "PDF/A-2b")]);
     let flatteners = crate::flattener_choice::rows_for(app, d.fields.get("flatten"));
-    // A book's pages are in several documents, whose transparency isn't known here.
     let numbering = super::typed_page_numbering(app);
-    let transparency = d.b("book") || crate::flattener_choice::pages_have_transparency(app, ui.ctx(), &d.s("pages"), numbering);
     let overrides = d.b("book") || has_spread_overrides(app);
     // Each layout's name and its pages as range text, written in the numbering the dialog sends as `pageNumbering`.
     let layouts: Vec<(String, String)> = app
@@ -240,6 +238,9 @@ fn pdf_export(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bool> 
                 field(ui, &tr("Preset:"), "flatten", |ui| select(ui, d, "flatten", &tr("Preset:"), &flatteners, true));
             });
             let missing = d.fields.get(super::FLATTEN_NOTE).and_then(Value::as_str).map(str::to_owned);
+            // A book's pages are in several documents, whose transparency isn't known here.
+            let transparency =
+                || if d.b("book") { Some(true) } else { crate::flattener_choice::pages_have_transparency(app, ui.ctx(), &d.s("pages"), numbering) };
             let note = missing.or_else(|| crate::flattener_choice::note(&lang, &d.s("standard"), None, &d.s("flatten"), transparency));
             crate::flattener_choice::show_note(ui, "pdf_export", note);
             ignore_spread_overrides(ui, d, &lang, overrides);
@@ -371,7 +372,7 @@ fn print(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bool> {
     let flatteners = crate::flattener_choice::rows_for(app, d.fields.get("flatten"));
     // A choice of layouts is judged by the whole document: nothing transparent in it, nothing in them.
     let pages = if d.s("range") == "range" { d.s("pages") } else { "all".to_owned() };
-    let transparency = crate::flattener_choice::pages_have_transparency(app, ui.ctx(), &pages, super::typed_page_numbering(app));
+    let numbering = super::typed_page_numbering(app);
     let overrides = has_spread_overrides(app);
     #[cfg(target_arch = "wasm32")]
     let printers: Vec<(String, String)> = d
@@ -488,6 +489,7 @@ fn print(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bool> {
                     select(ui, d, "flatten", &tr("Transparency Flattener:"), &flatteners, true);
                 });
             });
+            let transparency = || crate::flattener_choice::pages_have_transparency(app, ui.ctx(), &pages, numbering);
             let note = crate::flattener_choice::note(&lang, &d.s("standard"), None, &d.s("flatten"), transparency);
             crate::flattener_choice::show_note(ui, "print", note);
             ignore_spread_overrides(ui, d, &lang, overrides);

@@ -543,4 +543,13 @@ fn a_file_named_as_a_built_in_is_no_preset() {
         run(&mut start(), "preset.rename", json!({"kind": kind, "name": names[0], "newName": "Found"}));
         assert_eq!(users(&mut start(), kind), ["Found", "Mine"], "{kind}");
     }
+
+    // The default is the built-in of that name, whatever happens to the file.
+    let folder = dir.path().join("presets").join("flattener");
+    run(&mut start(), "preset.setDefault", json!({"kind": "flattener", "name": "[Low Resolution]"}));
+    run(&mut start(), "preset.rename", json!({"kind": "flattener", "name": "[Low Resolution]", "newName": "Low copy"}));
+    assert_eq!(designcraft_engine::flattener::default_choice(&start()), "low");
+    std::fs::copy(folder.join("Mine.json"), folder.join("[Low Resolution].json")).unwrap();
+    run(&mut start(), "preset.delete", json!({"kind": "flattener", "names": ["[Low Resolution]"]}));
+    assert_eq!(designcraft_engine::flattener::default_choice(&start()), "low");
 }

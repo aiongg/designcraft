@@ -350,6 +350,8 @@ fn save(app: &mut DesignApp, d: &mut Dialog, settings: &FlattenerSettings) -> Re
     if let Some(original) = d.fields.get(ORIGINAL).and_then(Value::as_str).filter(|o| *o != name).map(str::to_owned) {
         let renamed = app.run("preset.rename", json!({"kind": KIND, "name": original, "newName": name}))?;
         warning = renamed["warning"].clone();
+        // This dialog and those under it are not in `app.ui.dialog` while it is confirmed.
+        crate::flattener_choice::rename_in_dialogs(d.under.as_deref_mut(), &original, &name);
         // Should the save below fail, OK again saves the renamed preset.
         d.fields.insert(ORIGINAL.into(), json!(name));
     }
