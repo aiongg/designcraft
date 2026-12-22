@@ -319,3 +319,169 @@ fn control_bar_sets_gutter_inset_and_auto_size_of_a_text_frame() {
     let in_bar = |label: &str| h.query_all_by_label(label).any(|n| bar_rect.contains(n.rect().center()));
     assert!(!in_bar("Inset Spacing") && !in_bar("Auto-Sizing"), "a plain frame shows no inset or auto-size controls");
 }
+
+type Bar = egui_kittest::Harness<'static, test_window::Window>;
+
+/// The shipping window with the Control bar and a text frame selected, wide enough to show every group.
+fn window_with_a_text_frame() -> (Bar, u64) {
+    let mut app = crate::DesignApp::new(designcraft_engine::Session::new(), crate::Services::default());
+    app.ui.language = "en".into();
+    app.run("file.new", json!({})).unwrap();
+    app.run("window.workspace", json!({"name": "Advanced"})).unwrap();
+    let id = app.run("frame.create", json!({"rect": [72, 72, 300, 300], "content": "text", "text": "Hello", "caret": false})).unwrap()["id"]
+        .as_u64()
+        .unwrap();
+    app.run("selection.set", json!({"ids": [id]})).unwrap();
+    (test_window::open_stepped(app, vec2(1800.0, 900.0), 1.0, 0.05), id)
+}
+
+/// The Control bar's button whose name starts with `name`: its whole name, its centre and whether it is disabled.
+fn bar_button(h: &Bar, name: &str) -> (String, egui::Pos2, bool) {
+    let bar = bar(h);
+    h.query_all_by_label_contains(name)
+        .filter(|n| n.accesskit_node().role() == Role::Button && bar.contains(n.rect().center()))
+        .filter_map(|n| {
+            let node = n.accesskit_node();
+            node.label().map(|l| (l.to_string(), n.rect().center(), node.is_disabled()))
+        })
+        .find(|(label, ..)| label.starts_with(name))
+        .unwrap_or_else(|| panic!("no button named {name:?} in the Control bar"))
+}
+
+/// Opens the menu of the Control bar's button `name`: its rows of `role` and whether each is checked.
+fn open_bar_menu(h: &mut Bar, name: &str, role: Role) -> Vec<(String, bool)> {
+    let at = bar_button(h, name).1;
+    test_window::click_at(h, at);
+    h.run_steps(3);
+    h.query_all_by_role(role)
+        .filter_map(|n| {
+            let node = n.accesskit_node();
+            node.label().map(|l| (l.to_string(), node.toggled() == Some(egui::accesskit::Toggled::True)))
+        })
+        .collect()
+}
+
+fn checked(rows: &[(String, bool)]) -> Vec<&str> {
+    rows.iter().filter(|(_, on)| *on).map(|(label, _)| label.as_str()).collect()
+}
+
+fn choose_row(h: &mut Bar, role: Role, label: &str) {
+    let at = h
+        .query_all_by_label(label)
+        .find(|n| n.accesskit_node().role() == role)
+        .unwrap_or_else(|| panic!("no {role:?} named {label:?}"))
+        .rect()
+        .center();
+    test_window::click_at(h, at);
+    h.run_steps(3);
+}
+
+fn level(h: &Bar, id: u64, level: designcraft_doc::Level) -> designcraft_doc::Transparency {
+    h.state().app.session.active().unwrap().doc.item(designcraft_doc::ItemId(id)).unwrap().transparency(level).unwrap()
+}
+
+/// The level button of the Control bar chooses the level its Opacity and its Effects menu act on, the one the Effects
+/// panel shows. Drop Shadow goes on and off without the dialog, another effect opens it, Clear Effects keeps the
+/// level's opacity and Clear All Transparency does not. Each change is one undo step.
+#[test]
+fn control_bar_effects_act_on_the_level_chosen_there() {
+    use designcraft_doc::Level;
+    let (mut h, id) = window_with_a_text_frame();
+    let rows = open_bar_menu(&mut h, "Apply Effects To", Role::MenuItemRadio);
+    assert_eq!(rows.iter().map(|(label, _)| label.as_str()).collect::<Vec<_>>(), ["Object", "Stroke", "Fill", "Text"]);
+    assert_eq!(checked(&rows), ["Object"]);
+    choose_row(&mut h, Role::MenuItemRadio, "Fill");
+    assert_eq!(h.state().app.ui.effects_level, Level::Fill, "the panel's level too");
+    assert!(bar_button(&h, "Apply Effects To").0.contains("Fill"));
+
+    let steps = undo_steps(&h);
+    type_into_field(&mut h, "Opacity", "30");
+    assert!(level(&h, id, Level::Fill).opacity < 0.5 && level(&h, id, Level::Object).opacity > 0.9, "the fill alone is lighter");
+    assert_eq!(undo_steps(&h), steps + 1);
+
+    // Another effect than Drop Shadow opens the dialog on its page, at this level.
+    let rows = open_bar_menu(&mut h, "Effects", Role::MenuItemCheckBox);
+    assert_eq!((rows.len(), checked(&rows).len()), (crate::effects_dialog::PAGES.len() - 1, 0), "{rows:?}");
+    choose_row(&mut h, Role::MenuItemCheckBox, "Inner Glow…");
+    let d = h.state().app.ui.dialog.as_ref().expect("the Effects dialog");
+    assert_eq!((&d.fields["page"], &d.fields["level"], &d.fields["fx"]["innerGlow"]["on"]), (&json!("innerGlow"), &json!("fill"), &json!(true)));
+    let ok = h.get_by_role_and_label(Role::Button, "OK").rect().center();
+    test_window::click_at(&mut h, ok);
+    h.run_steps(3);
+    assert!(level(&h, id, Level::Fill).effects.inner_glow.on);
+    assert_eq!(undo_steps(&h), steps + 2);
+
+    assert_eq!(checked(&open_bar_menu(&mut h, "Effects, Inner Glow", Role::MenuItemCheckBox)), ["Inner Glow…"]);
+    choose_row(&mut h, Role::MenuItemCheckBox, "Drop Shadow");
+    assert!(level(&h, id, Level::Fill).effects.drop_shadow.on && h.state().app.ui.dialog.is_none(), "on at once");
+    assert_eq!(undo_steps(&h), steps + 3);
+
+    let _ = open_bar_menu(&mut h, "Effects, Drop Shadow", Role::MenuItemCheckBox);
+    choose_row(&mut h, Role::MenuItem, "Clear Effects");
+    let fill = level(&h, id, Level::Fill);
+    assert!(fill.effects == designcraft_doc::Effects::default() && fill.opacity < 0.5, "the opacity stays");
+    let _ = open_bar_menu(&mut h, "Effects", Role::MenuItemCheckBox);
+    choose_row(&mut h, Role::MenuItem, "Clear All Transparency");
+    assert!(level(&h, id, Level::Fill).opacity > 0.9);
+    assert_eq!(undo_steps(&h), steps + 5);
+
+    h.state_mut().app.run("edit.deselectAll", json!({})).unwrap();
+    h.run_steps(3);
+    assert!(bar_button(&h, "Apply Effects To").2 && bar_button(&h, "Effects").2, "nothing selected");
+    assert!(field(&h, "Opacity").accesskit_node().is_disabled());
+}
+
+/// A selection without the current level moves the Control bar to its Object level and says so, also with the Effects
+/// panel closed; the level stays there when the first object is selected again.
+#[test]
+fn control_bar_level_follows_the_selection() {
+    use designcraft_doc::Level;
+    let (mut h, text) = window_with_a_text_frame();
+    let app = &mut h.state_mut().app;
+    let mut frame = |rect: [i32; 4]| app.run("frame.create", json!({"rect": rect})).unwrap()["id"].as_u64().unwrap();
+    let (a, b) = (frame([320, 72, 360, 100]), frame([380, 72, 420, 100]));
+    let group = app.run("object.group", json!({"ids": [a, b]})).unwrap()["id"].as_u64().unwrap();
+    app.run("selection.set", json!({"ids": [text]})).unwrap();
+    h.run_steps(3);
+    let _ = open_bar_menu(&mut h, "Apply Effects To", Role::MenuItemRadio);
+    choose_row(&mut h, Role::MenuItemRadio, "Text");
+    assert_eq!(h.state().app.ui.effects_level, Level::Text);
+
+    h.state_mut().app.run("selection.set", json!({"ids": [group]})).unwrap();
+    let mut said = Vec::new();
+    for _ in 0..4 {
+        h.run_steps(1);
+        said.extend(craft_ui::runtime::frame::take_output(&h.ctx).announcements);
+    }
+    assert_eq!(said.iter().filter(|s| s.contains("Effects level: Group")).count(), 1, "{said:?}");
+    assert!(bar_button(&h, "Apply Effects To").0.contains("Group"));
+    type_into_field(&mut h, "Opacity", "40");
+    assert!(level(&h, group, Level::Object).opacity < 0.5 && level(&h, text, Level::Text).opacity > 0.9);
+
+    h.state_mut().app.run("selection.set", json!({"ids": [text]})).unwrap();
+    h.run_steps(3);
+    assert_eq!(h.state().app.ui.effects_level, Level::Object);
+}
+
+/// Across objects whose opacities at the level differ, the Control bar's Opacity reads as mixed, and a typed value sets
+/// them all at that level.
+#[test]
+fn control_bar_opacity_is_mixed_where_the_objects_differ() {
+    use designcraft_doc::Level;
+    let (mut h, text) = window_with_a_text_frame();
+    let app = &mut h.state_mut().app;
+    let other = app.run("frame.create", json!({"rect": [320, 72, 400, 200]})).unwrap()["id"].as_u64().unwrap();
+    app.run("object.opacity", json!({"ids": [other], "level": "stroke", "opacity": 0.2})).unwrap();
+    app.run("selection.set", json!({"ids": [text, other]})).unwrap();
+    h.run_steps(3);
+    let mixed = |h: &Bar| field(h, "Opacity").accesskit_node().toggled() == Some(egui::accesskit::Toggled::Mixed);
+    assert!(!mixed(&h), "both objects are at 100 %");
+    let _ = open_bar_menu(&mut h, "Apply Effects To", Role::MenuItemRadio);
+    choose_row(&mut h, Role::MenuItemRadio, "Stroke");
+    assert!(mixed(&h), "their strokes differ");
+    type_into_field(&mut h, "Opacity", "60");
+    for id in [text, other] {
+        let (stroke, object) = (level(&h, id, Level::Stroke).opacity, level(&h, id, Level::Object).opacity);
+        assert!((0.5..0.7).contains(&stroke) && object > 0.9, "{id}: stroke {stroke}, object {object}");
+    }
+}

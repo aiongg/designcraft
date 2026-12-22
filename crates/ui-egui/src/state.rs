@@ -784,8 +784,8 @@ pub struct UiState {
     /// Color panel act on it (X toggles).
     #[serde(skip)]
     pub stroke_front: bool,
-    /// The Effects panel's current level, its primary one: what its Blending, Opacity and shadow fields, the fx menu
-    /// and the Effects dialog edit. Session-only: a reopened document starts at Object.
+    /// The Effects panel's current level, its primary one: what its Blending, Opacity and shadow fields, the fx menu,
+    /// the Effects dialog and the Control bar's effect controls edit. Session-only: a reopened document starts at Object.
     #[serde(skip)]
     pub effects_level: designcraft_doc::Level,
     /// The Effects panel's selected levels, the current one among them: what Remove Effects clears. Session-only.
@@ -1011,7 +1011,7 @@ impl UiState {
     }
 
     /// Forgets a text or content selection that has ended, so the next one moves the Effects level again, also while
-    /// neither the Effects panel nor its dialog calls [`Self::follow_effects_level`].
+    /// none of the Effects panel, its dialog and the Control bar calls [`Self::follow_effects_level`].
     pub(crate) fn effects_selection_ended(&mut self, text: bool, content: bool) {
         self.effects_level_seen.0 &= text;
         self.effects_level_seen.1 &= content;

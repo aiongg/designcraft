@@ -358,12 +358,17 @@ fn swatch(app: &DesignApp, ui: &mut Ui, d: &mut Dialog, path: &[&str], label: &s
     }
 }
 
-/// A blend mode of `fx` at `path`, by its document name. Unset, it is the one the effect starts with: Screen for a
+/// The document name of the blend mode of `fx` at `path`. Unset, it is the one the effect starts with: Screen for a
 /// glow and a bevel's highlight, Multiply for the rest.
-fn mode(ui: &mut Ui, d: &mut Dialog, path: &[&str], label: &str, tr: &dyn Fn(&str) -> String) {
+fn mode_name<'a>(d: &'a Dialog, path: &[&str]) -> &'a str {
     let screened = path.iter().any(|k| k.ends_with("Glow") || *k == "highlightMode");
+    fx(d, path).as_str().unwrap_or(if screened { "Screen" } else { "Multiply" })
+}
+
+/// A choice of the blend mode of `fx` at `path`.
+fn mode(ui: &mut Ui, d: &mut Dialog, path: &[&str], label: &str, tr: &dyn Fn(&str) -> String) {
     let name = |m: &designcraft_color::BlendMode| serde_json::to_value(m).ok().and_then(|v| v.as_str().map(str::to_owned)).unwrap_or_default();
-    let cur = fx(d, path).as_str().unwrap_or(if screened { "Screen" } else { "Multiply" }).to_owned();
+    let cur = mode_name(d, path).to_owned();
     let entries: Vec<Entry<String>> = designcraft_color::BlendMode::ALL.iter().map(|m| Entry::new(name(m), tr(m.label()))).collect();
     if let Some(m) = choose(ui, ("fx_mode", path.join(".")), label, cur, &entries) {
         set(d, path, json!(m));
@@ -384,7 +389,7 @@ fn option(ui: &mut Ui, d: &mut Dialog, path: &[&str], label: &str, options: &[(V
 
 /// What a page's controls read besides the draft.
 #[derive(Clone, Copy)]
-struct PageCx<'a> {
+pub(super) struct PageCx<'a> {
     app: &'a DesignApp,
     /// The document's unit.
     unit: Unit,
@@ -395,15 +400,21 @@ struct PageCx<'a> {
 }
 
 impl PageCx<'_> {
+    /// The app's language.
+    pub(super) fn lang(&self) -> &str {
+        self.app.ui.language.as_str()
+    }
+
     /// `s` in the app's language.
-    fn tr(&self, s: &str) -> String {
-        crate::i18n::tr(self.app.ui.language.as_str(), s).to_owned()
+    pub(super) fn tr(&self, s: &str) -> String {
+        crate::i18n::tr(self.lang(), s).to_owned()
     }
 }
 
-/// The settings the page of an effect shows (its key in [`PAGES`]).
-fn sections(page: &str) -> &'static [controls::Section] {
+/// The settings the page of an effect shows (its key in [`PAGES`]) for the draft `d`.
+fn sections(page: &str, d: &Dialog) -> &'static [controls::Section] {
     match page {
+        "transparency" if super::takes_group_options(d) => transparency::GROUP_TRANSPARENCY,
         "transparency" => transparency::TRANSPARENCY,
         "dropShadow" => shadows::DROP_SHADOW,
         "innerShadow" => shadows::INNER_SHADOW,
@@ -421,7 +432,7 @@ fn sections(page: &str) -> &'static [controls::Section] {
 /// The controls of `page`, in order (tests).
 #[cfg(test)]
 pub(super) fn controls_of(page: &str) -> Vec<controls::Control> {
-    sections(page).iter().flat_map(|s| s.rows.iter().copied().flatten().copied()).collect()
+    sections(page, &Dialog::new(super::ID, json!({}))).iter().flat_map(|s| s.rows.iter().copied().flatten().copied()).collect()
 }
 
 /// The settings of `page`, as the native page shows them: the same fields, in the document's unit.
@@ -437,7 +448,9 @@ pub(crate) fn page(app: &DesignApp, ui: &mut Ui, d: &mut Dialog, page: &str) {
     let cx = PageCx { app, unit, light, light_editable: d.fields.contains_key(OPENED) };
     Stack::new().id_salt(("fx_page", page.to_owned())).fill_width().show(ui, |ui, _| {
         Text::new(tr(title)).role(TypeRole::Heading).show(ui);
-        controls::show(&cx, ui, d, page, sections(page));
+        super::caution::refresh(app, d);
+        let cautions = controls::show(&cx, ui, d, page, sections(page, d));
+        super::caution::announce(&cx, ui, d, page, &cautions);
     });
 }
 
