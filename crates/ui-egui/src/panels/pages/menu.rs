@@ -424,3 +424,19 @@ pub(super) fn page_entries(
     entries.push(MenuEntry::item(tr("Panel Options…"), Act::PanelOptions));
     entries
 }
+
+/// The parents `entries`, submenus included, act on.
+#[cfg(test)]
+pub(super) fn parents_of(entries: &[MenuEntry]) -> Vec<SpreadId> {
+    entries
+        .iter()
+        .flat_map(|entry| match entry {
+            MenuEntry::Sub { items, .. } => parents_of(items),
+            MenuEntry::Item { act, .. } | MenuEntry::Choice { act, .. } => match act {
+                Act::Parent(_, id) | Act::ColorLabel { target: LabelTarget::Parent(id), .. } => vec![*id],
+                _ => Vec::new(),
+            },
+            MenuEntry::Sep => Vec::new(),
+        })
+        .collect()
+}

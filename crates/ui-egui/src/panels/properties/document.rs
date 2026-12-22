@@ -38,7 +38,7 @@ fn margin_values(m: &designcraft_doc::Margins) -> [f64; 4] {
 
 /// The page or parent page the Margins fields change: while parent spreads are edited, the parent page in view (they
 /// used to show and change the document pages instead, so nothing changed on the parent); else the current page.
-fn margin_target(app: &DesignApp, d: &designcraft_doc::Document) -> (Option<(usize, usize)>, Option<designcraft_doc::Page>) {
+pub(crate) fn margin_target(app: &DesignApp, d: &designcraft_doc::Document) -> (Option<(usize, usize)>, Option<designcraft_doc::Page>) {
     let parent_target = crate::canvas::current_parent_page(app);
     let shown = match parent_target {
         Some((pi, qi)) => d.parents.get(pi).and_then(|s| s.pages.get(qi)).cloned(),

@@ -220,10 +220,17 @@ enum Way {
     Redo,
     Delete,
     LeaveAndOpen,
+    /// The split view's other pane, or the other window.
+    OtherPane,
+    OtherDocument,
+    SelectPage,
+    FitSelection,
+    /// The row of the parent whose page the Page tool holds.
+    PickHeldRow,
 }
 
 impl Way {
-    const ALL: [Way; 20] = [
+    const ALL: [Way; 25] = [
         Way::PickRow,
         Way::OpenRow,
         Way::PageBox,
@@ -244,6 +251,11 @@ impl Way {
         Way::Redo,
         Way::Delete,
         Way::LeaveAndOpen,
+        Way::OtherPane,
+        Way::OtherDocument,
+        Way::SelectPage,
+        Way::FitSelection,
+        Way::PickHeldRow,
     ];
 
     /// Goes this way from parent `cur` of `count`, to another one where it can. The parent it must lead to; `None` where
@@ -328,56 +340,94 @@ impl Way {
             }
             Way::LeaveAndOpen => {
                 let left = app.session.active().unwrap().doc.parents[cur].id;
+                let pages = app.ui.pages_selection.clone().filter(|s| !s.pages.is_empty());
                 app.run("layout.parents.edit", json!({"on": false})).unwrap();
                 let doc = app.session.active().unwrap().doc.clone();
-                assert_eq!(crate::panels::pages::target_parent(app, &doc), Some(left), "the row stays selected after leaving");
+                // Its row stays selected, or the pages picked meanwhile.
+                assert_eq!(crate::panels::pages::target_parent(app, &doc), pages.is_none().then_some(left));
+                assert_eq!(app.ui.pages_selection.as_ref().map(|s| &s.pages), pages.as_ref().map(|s| &s.pages));
                 app.run("layout.parents.edit", json!({"on": true, "parent": id.0})).unwrap();
+            }
+            Way::OtherPane => {
+                app.focus_pane = 1 - app.focus_pane;
+                app.switch_pane(app.focus_pane);
+                return None;
+            }
+            Way::OtherDocument => {
+                for index in [1, 0] {
+                    app.run("file.activate", json!({"index": index})).unwrap();
+                }
+                return Some(cur);
+            }
+            Way::SelectPage => {
+                let st = app.session.active().unwrap();
+                let page = st.doc.page(1).unwrap().id;
+                let (uid, identity_epoch, removal_seq, checked_revision) = (st.uid, st.identity_epoch, st.page_removal_seq, st.revision);
+                let selection =
+                    crate::state::PagesSelection { uid, identity_epoch, removal_seq, checked_revision, pages: vec![page], anchor: Some(page) };
+                crate::panels::pages::select_parent(app, None);
+                app.ui.pages_selection = Some(selection);
+                return Some(cur);
+            }
+            Way::FitSelection => {
+                let spread = json!({"kind": "parent", "index": to});
+                let frame = app.run("frame.create", json!({"spread": spread, "rect": [50, 50, 150, 150]})).unwrap();
+                app.run("selection.set", json!({"ids": [frame["id"]]})).unwrap();
+                app.run("view.fitSelection", json!({})).unwrap();
+            }
+            Way::PickHeldRow => {
+                let held = app.session.active().unwrap().doc.parents[cur].clone();
+                app.run("layout.selectParentPage", json!({"parent": held.id.0, "page": held.pages.len() - 1})).unwrap();
+                crate::panels::pages::select_parent(app, Some(held.id));
+                return Some(cur);
             }
         }
         Some(to)
     }
 }
 
-/// While parents are edited, the selected row, the page box, the page steps, what the Page tool's readers take and Margins
-/// and Columns name one parent, after any way to change it that follows any other.
-#[test]
-fn every_reader_names_the_same_parent_whatever_changed_it() {
-    /// The parent all of them name.
-    fn agreed(app: &mut DesignApp, after: &str) -> usize {
-        let doc = app.session.active().unwrap().doc.clone();
-        let current = current_parent(app).unwrap_or_else(|| panic!("a parent is current {after}"));
-        let row = crate::panels::pages::target_parent(app, &doc).and_then(|id| doc.parent_index(id));
-        let b = page_box(app).unwrap();
-        crate::dialogs::open_margins_and_columns(app);
-        let margins = app.ui.dialog.take().and_then(|d| d.fields.get("parent").and_then(Value::as_u64)).map(|i| i as usize);
-        let page_tool = page_target(app).map(|(sr, _)| sr);
-        assert_eq!(
-            (row, b.current, margins, page_tool),
-            (Some(current), b.pages + current, Some(current), Some(SpreadRef::Parent(current))),
-            "row, page box, Margins and Columns, Page tool; {after}"
-        );
-        current
-    }
+/// The parent every reader names; the rulers alone measure the spread in the middle of the view.
+fn agreed(app: &mut DesignApp, after: &str) -> usize {
+    assert_eq!(app.pane, app.focus_pane, "the panels and the commands act on one pane, {after}");
+    let st = app.session.active().unwrap();
+    let (doc, layout) = (st.doc.clone(), st.canvas_layout());
+    let current = current_parent(app).unwrap_or_else(|| panic!("a parent is current {after}"));
+    let (v, r) = (*app.view().unwrap(), app.canvas_rect.unwrap());
+    let middle = &layout.slots[super::view::slot_near_centre(&v, r, &layout).unwrap()];
+    let zero = doc.zero_point();
+    assert_eq!(ruler_pieces(app, &doc, &layout, zero), rulers::ruler_pieces_of(&doc, middle, zero), "the rulers, {after}");
 
-    let mut h = zoomed_out(2);
-    let app = h.state_mut();
-    for name in ["Two", "Three"] {
-        app.run("layout.parents.new", json!({"name": name})).unwrap();
-    }
-    app.run("layout.parents.edit", json!({"on": true})).unwrap();
-    h.run_steps(2);
+    let index = |id| doc.parent_index(id).unwrap();
+    let row = crate::panels::pages::target_parent(app, &doc).map(index);
+    let mut menu: Vec<usize> = crate::panels::pages::menu_parents(app).into_iter().map(index).collect();
+    menu.dedup();
+    let b = page_box(app).unwrap();
+    let properties = crate::panels::properties::margin_target(app, &doc).0.map(|(i, _)| i);
+    let here = Some(SpreadRef::Parent(current));
+    let (control_bar, paste) = (page_target(app).map(|(sr, _)| sr), view_centre(app).map(|(sr, _)| sr));
+    crate::dialogs::open_margins_and_columns(app);
+    let margins = app.ui.dialog.take().and_then(|d| d.fields.get("parent").and_then(Value::as_u64)).map(|i| i as usize);
+    assert_eq!(
+        (row, menu, b.current, properties, margins, control_bar, current_spread(app), paste),
+        (Some(current), vec![current], b.pages + current, Some(current), Some(current), here, here, here),
+        "row, panel menu, page box, Properties, Margins and Columns, Control bar, spread, Paste; {after}"
+    );
+    current
+}
 
-    // Every way after every other, itself included: each unordered pair there and back.
+/// Goes every one of `ways` after every other, itself included, and compares the readers after each.
+fn walk_every_pair(h: &mut Harness<'_, DesignApp>, ways: &[Way]) {
+    // Each unordered pair there and back.
     let mut walk = Vec::new();
-    for (i, a) in Way::ALL.into_iter().enumerate() {
-        walk.push(a);
-        for b in Way::ALL.into_iter().skip(i + 1) {
-            walk.extend([a, b]);
+    for (i, a) in ways.iter().enumerate() {
+        walk.push(*a);
+        for b in &ways[i + 1..] {
+            walk.extend([*a, *b]);
         }
     }
-    walk.push(Way::ALL[0]);
+    walk.push(ways[0]);
     let followed: std::collections::HashSet<_> = walk.windows(2).map(|w| (w[0] as usize, w[1] as usize)).collect();
-    assert_eq!(followed.len(), Way::ALL.len() * Way::ALL.len(), "the walk has every pair");
+    assert_eq!(followed.len(), ways.len() * ways.len(), "the walk has every pair");
 
     let mut last = None;
     for way in walk {
@@ -390,13 +440,102 @@ fn every_reader_names_the_same_parent_whatever_changed_it() {
         if let Some(expected) = expected {
             assert_eq!(reached, expected, "{after}");
         }
-        if matches!(last, Some(Way::PickRow | Way::PageTool)) && matches!(way, Way::Scroll | Way::Zoom) {
-            assert_eq!(reached, cur, "a picked parent stays, {after}");
-        }
+        let stays = match last {
+            Some(Way::PickRow | Way::PageTool) => matches!(way, Way::Scroll | Way::Zoom),
+            Some(Way::PickHeldRow) => matches!(way, Way::Scroll | Way::Zoom | Way::Deselect),
+            _ => false,
+        };
+        assert!(!stays || reached == cur, "a picked parent stays, {after}");
         h.step();
         assert_eq!(agreed(h.state_mut(), &format!("a pass {after}")), reached, "the pass keeps it, {after}");
         last = Some(way);
     }
+}
+
+fn three_parents(app: &mut DesignApp) {
+    for name in ["Two", "Three"] {
+        app.run("layout.parents.new", json!({"name": name})).unwrap();
+    }
+    app.run("layout.parents.edit", json!({"on": true})).unwrap();
+}
+
+/// While parents are edited, whatever shows the current parent or acts on it names the same one, after any way to change
+/// it that follows any other, in a split view with a second document open.
+#[test]
+fn every_reader_names_the_same_parent_whatever_changed_it() {
+    let mut h = zoomed_out(2);
+    let app = h.state_mut();
+    app.run("file.new", json!({})).unwrap();
+    app.run("file.activate", json!({"index": 0})).unwrap();
+    three_parents(app);
+    app.run("window.split", json!({"on": true})).unwrap();
+    h.run_steps(3);
+    walk_every_pair(&mut h, &Way::ALL);
+}
+
+/// The same with a second window, whose canvas is drawn after the panels, for what differs there: picks, moves and which
+/// window has the focus.
+#[test]
+fn every_reader_names_the_same_parent_with_a_second_window() {
+    let mut app = DesignApp::new(designcraft_engine::Session::new(), crate::Services::default());
+    app.run("file.new", json!({"pages": 2, "facingPages": true})).unwrap();
+    three_parents(&mut app);
+    let mut h = crate::test_window::builder().with_size(vec2(1440.0, 900.0)).build_ui_state(
+        |ui, app: &mut DesignApp| {
+            if app.second_window {
+                // What the main window does before it draws the panels.
+                app.canvas_area(ui, false);
+                return;
+            }
+            let ctx = ui.ctx().clone();
+            app.logic(&ctx);
+            app.ui(ui);
+        },
+        app,
+    );
+    h.run_steps(4);
+    let app = h.state_mut();
+    let (key, view, rect) = (app.view_key().unwrap() ^ (1 << 63), *app.view().unwrap(), app.canvas_rect);
+    app.views.insert(key, view);
+    app.second_window = true;
+    app.focus_pane = 1;
+    app.switch_pane(1);
+    app.canvas_rect = rect;
+    h.step();
+    walk_every_pair(&mut h, &[Way::PickRow, Way::PageTool, Way::Deselect, Way::NextPage, Way::Scroll, Way::OtherPane]);
+}
+
+/// The zero point lands where it is dropped, whichever parent is picked.
+#[test]
+fn the_zero_point_lands_on_the_parent_in_view() {
+    let mut h = zoomed_out(2);
+    let app = h.state_mut();
+    three_parents(app);
+    app.run("view.lastPage", json!({})).unwrap();
+    let first = app.session.active().unwrap().doc.parents[0].id;
+    crate::panels::pages::select_parent(app, Some(first));
+    let xf = Xf::new(app.canvas_rect.unwrap(), app.view().unwrap());
+    let to = app.session.active().unwrap().canvas_layout().to_canvas(SpreadRef::Parent(2), Point::new(50.0, 50.0));
+    let (_, at) = zero_point_at(app, &xf, xf.to_screen(to), egui::Modifiers::COMMAND).unwrap();
+    assert!((at - to).hypot() < 1.0, "dropped at {to:?}, landed at {at:?}");
+}
+
+/// A caret put into a parent's text, as Find Next does, makes that parent current.
+#[test]
+fn a_caret_in_a_parents_text_makes_that_parent_current() {
+    let mut h = zoomed_out(2);
+    let app = h.state_mut();
+    three_parents(app);
+    let spread = json!({"kind": "parent", "index": 2});
+    let frame = app.run("frame.create", json!({"spread": spread, "rect": [50, 50, 300, 300], "content": "text", "text": "word"})).unwrap();
+    app.run("edit.deselectAll", json!({})).unwrap();
+    let first = app.session.active().unwrap().doc.parents[0].id;
+    crate::panels::pages::select_parent(app, Some(first));
+    h.run_steps(2);
+    assert_eq!(current_parent(h.state()), Some(0));
+    h.state_mut().run("text.select", json!({"story": frame["story"], "anchor": 1, "focus": 1})).unwrap();
+    h.run_steps(2);
+    assert_eq!(agreed(h.state_mut(), "after the caret moved"), 2);
 }
 
 /// In a view turned by a quarter, a page is in view where the screen shows it.

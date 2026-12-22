@@ -434,17 +434,33 @@ pub fn show(app: &mut DesignApp, ui: &mut egui::Ui) {
 /// The panel menu's page commands, acting on the selected pages (or the current page; Delete stays disabled when selection was explicitly cleared).
 pub fn panel_menu(app: &mut DesignApp, ui: &mut egui::Ui) {
     reconcile_selection(app);
-    let Some(st) = app.session.active() else { return };
-    let doc = st.doc.clone();
-    let cur = crate::canvas::current_page(app).unwrap_or(0);
-    let explicit = explicit_selection(app, &doc);
-    let explicit_empty = explicit.as_ref().is_some_and(Vec::is_empty);
-    let selected = explicit.unwrap_or_else(|| if !st.editing_parents && cur < doc.page_count() { vec![cur] } else { Vec::new() });
-    let lead = selected.first().copied().unwrap_or(cur);
-    let Some((si, _)) = doc.page_loc(lead).or_else(|| doc.page_loc(cur)) else { return };
+    let Some(doc) = app.session.active().map(|st| st.doc.clone()) else { return };
     let layouts = doc.layouts();
+    let Some(entries) = panel_entries(app, &doc, &layouts) else { return };
     // The dock's menu button opens a framework menu: its rows are `MenuItem`s.
-    framework::panel_menu(app, ui, (&doc, &layouts), &selected, (lead, si), !explicit_empty);
+    framework::panel_menu(app, ui, (&doc, &layouts), &entries);
+}
+
+/// The panel menu's entries: for the selected pages, else the current one. Apply Parent to Pages… targets the Pages
+/// panel's selected pages, falling back to the Page tool's page, then the current page.
+fn panel_entries(app: &DesignApp, doc: &designcraft_doc::Document, layouts: &[designcraft_doc::LayoutRange]) -> Option<Vec<MenuEntry>> {
+    let editing_parents = app.session.active()?.editing_parents;
+    let cur = crate::canvas::current_page(app).unwrap_or(0);
+    let explicit = explicit_selection(app, doc);
+    let unselected = explicit.as_ref().is_none_or(Vec::is_empty);
+    let explicit_empty = explicit.as_ref().is_some_and(Vec::is_empty);
+    let selected = explicit.unwrap_or_else(|| if !editing_parents && cur < doc.page_count() { vec![cur] } else { Vec::new() });
+    let lead = selected.first().copied().unwrap_or(cur);
+    let (si, _) = doc.page_loc(lead).or_else(|| doc.page_loc(cur))?;
+    let apply_parent_pages = unselected.then(|| vec![crate::dialogs::apply_parent_target_page(app)]);
+    Some(page_entries(app, (doc, layouts), &selected, (lead, si), !explicit_empty, apply_parent_pages))
+}
+
+/// The parents the panel menu's commands act on.
+#[cfg(test)]
+pub(crate) fn menu_parents(app: &DesignApp) -> Vec<SpreadId> {
+    let doc = app.session.active().unwrap().doc.clone();
+    menu::parents_of(&panel_entries(app, &doc, &doc.layouts()).unwrap())
 }
 
 /// Panel Options…, with the panel's current options.
