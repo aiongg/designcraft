@@ -224,13 +224,18 @@ pub(crate) fn update_book(app: &mut DesignApp, command: &str) {
     }
     // Without consent: should a chapter be outside after all, the engine refuses and says so.
     match app.run(command, json!({})) {
-        Ok(_) => book_updated(app, command),
+        Ok(result) => book_updated(app, command, &result),
         Err(e) => app.status_error("Book", e),
     }
 }
 
 /// What the status line says after `command` updated the book.
-pub(crate) fn book_updated(app: &mut DesignApp, command: &str) {
+pub(crate) fn book_updated(app: &mut DesignApp, command: &str, result: &serde_json::Value) {
+    if command == "book.syncStyles" {
+        let file = app.session.book.as_ref().map(|b| b.path.clone()).unwrap_or_default();
+        let name = std::path::Path::new(&file).file_name().map_or_else(|| file.clone(), |n| n.to_string_lossy().into_owned());
+        app.show_warnings("Synchronize Book", &name, result);
+    }
     if command == "book.refreshToc" {
         app.status(crate::i18n::tr(&app.ui.language, "Book Table of Contents refreshed.").to_string());
     }

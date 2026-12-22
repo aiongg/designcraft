@@ -5448,8 +5448,8 @@ fn confirm_part5(app: &mut DesignApp, d: Dialog) -> Result<Value, String> {
                     return Err(why);
                 }
                 let done = app.run(command, json!({"allowOutside": true}));
-                if done.is_ok() {
-                    crate::panels::library::book_updated(app, command);
+                if let Ok(result) = &done {
+                    crate::panels::library::book_updated(app, command, result);
                 }
                 done
             }
