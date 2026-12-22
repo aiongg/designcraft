@@ -171,7 +171,7 @@ pub fn refuse_rows_behind(app: &mut DesignApp, drag: &ColorDrag) -> bool {
 /// Refuses a paint whose swatch is in a document that was closed or reverted during the drag, which the status line
 /// says. Whether it did.
 pub fn refuse_closed(app: &mut DesignApp, drag: &ColorDrag) -> bool {
-    let closed = drag.source_doc(app).is_none();
+    let closed = drag.source.is_some() && drag.source_doc(app).is_none();
     if closed {
         let text = tr(&app.ui.language, "The document that swatch is from is no longer open").to_owned();
         app.status_announced(text);
