@@ -22,7 +22,7 @@ mod output;
 mod parts;
 mod preview;
 mod settings;
-mod setup;
+pub(super) mod setup;
 mod summary;
 mod textures;
 #[cfg(test)]
@@ -116,7 +116,22 @@ pub(super) fn defaults() -> Value {
         "sequence": "all",
         "reverseOrder": false,
         "spreads": false,
+        "paperSize": "",
+        "paperWidth": "",
+        "paperHeight": "",
+        "paperOffset": "0 pt",
+        "paperGap": "0 pt",
+        "paperTransverse": false,
+        "orientation": "auto",
+        "position": "center",
         "scaling": "shrinkToFit",
+        "scaleWidth": 100,
+        "scaleHeight": 100,
+        "constrain": true,
+        "tile": "off",
+        "overlap": "0 pt",
+        "thumbnails": false,
+        "perSheet": "4",
         "duplex": "default",
         "bleed": false,
         "marksCrop": false,
@@ -187,7 +202,7 @@ fn system_printer(d: &Dialog) -> String {
 
 /// What belongs to the printer the draft leaves: its paper, its options and its driver settings.
 pub(super) fn forget_printer(d: &mut Dialog) {
-    d.fields.remove("media");
+    setup::forget_media(d);
     d.fields.remove("driverOptions");
     #[cfg(windows)]
     d.forget_printer_driver();
@@ -276,7 +291,8 @@ fn refuse(app: &mut DesignApp, mut d: Dialog, spec: Option<&SectionSpec>, why: S
 /// The section whose parameter the refusal `why` names in backquotes, as commands do; `None` when
 /// it names none, or keys of several sections.
 fn named_section(why: &str) -> Option<&'static SectionSpec> {
-    let quoted: Vec<&str> = why.split('`').skip(1).step_by(2).collect();
+    // `tile.overlap` is a member of `tile`.
+    let quoted: Vec<&str> = why.split('`').skip(1).step_by(2).map(|word| word.split('.').next().unwrap_or(word)).collect();
     let mut named = PRINT_SECTIONS.iter().filter(|spec| quoted.iter().any(|word| spec.keys.contains(word)));
     named.next().filter(|_| named.next().is_none())
 }

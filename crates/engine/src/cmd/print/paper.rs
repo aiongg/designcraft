@@ -77,6 +77,16 @@ pub(super) fn paper_sizes() -> Value {
     json!({"sizes": sizes.collect::<Vec<_>>()})
 }
 
+/// The id `paper.size` takes and the name of each named paper.
+pub fn paper_names() -> Vec<(String, &'static str)> {
+    PAPER_SIZES.iter().map(|size| (paper_id(size.name), size.name)).collect()
+}
+
+/// The name, width and height (points, upright) of the paper `paper.size` calls `id`.
+pub fn paper_size(id: &str) -> Option<(&'static str, f64, f64)> {
+    PAPER_SIZES.iter().find(|size| paper_id(size.name) == id).map(|size| (size.name, size.width, size.height))
+}
+
 /// The members of the object `key` of `p`, all of them among `known`; `None` without it.
 fn members<'a>(id: &str, p: &'a Value, key: &str, known: &[&str]) -> Result<Option<&'a Map<String, Value>>> {
     match p.get(key) {

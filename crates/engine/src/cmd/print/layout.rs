@@ -141,6 +141,7 @@ fn fitted_by_printer(doc: &Document, p: &Value, sheets: &[PageSheet], shrink: bo
     entry["number"] = json!(shown + 1);
     entry["scale"] = json!(scale);
     entry["scaleHeight"] = json!(scale);
+    entry["turned"] = json!(0);
     entry["orientation"] = json!(standing(paper["width"].as_f64() > paper["height"].as_f64()));
     Ok(json!({
         "paper": paper,
@@ -209,6 +210,7 @@ fn planned_entry(doc: &Document, job: &Laid, at: usize, sheet: &PaperSheet) -> R
     let [a, b, c, d, ..] = cell.matrix.as_coeffs();
     entry["scale"] = json!(a.hypot(b));
     entry["scaleHeight"] = json!(c.hypot(d));
+    entry["turned"] = json!(turned(cell.matrix));
     if let (Some((columns, rows)), Some((column, row))) = (sheet.grid, cell.tile) {
         let first = at.saturating_sub(row * columns + column);
         let from_page = cell.matrix;
@@ -226,7 +228,7 @@ fn planned_entry(doc: &Document, job: &Laid, at: usize, sheet: &PaperSheet) -> R
 fn thumbnails_entry(doc: &Document, job: &Laid, sheet: &PaperSheet) -> Value {
     let (mut names, mut positions, mut boxes, mut cells) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
     let mut all: Option<Rect> = None;
-    let mut scale = 1.0_f64;
+    let (mut scale, mut turn) = (1.0_f64, 0);
     for cell in &sheet.cells {
         let Some((page, page_box)) = job.pages.get(cell.page).zip(job.boxes.get(cell.page)) else { continue };
         let to_sheet = cell.matrix * page_box.turned_over() * Affine::translate(-page.media.origin().to_vec2());
@@ -240,12 +242,24 @@ fn thumbnails_entry(doc: &Document, job: &Laid, sheet: &PaperSheet) -> Value {
         all = Some(all.map_or(cell.clip, |all| all.union(cell.clip)));
         let [a, b, ..] = cell.matrix.as_coeffs();
         scale = scale.min(a.hypot(b));
+        turn = turned(cell.matrix);
     }
     let all = all.map(xywh);
     json!({
         "pages": names, "positions": positions, "pageBoxes": boxes, "trim": all, "bleed": all, "marks": null, "slug": null, "content": all,
-        "scale": scale, "scaleHeight": scale, "tiles": null, "tile": null, "thumbnails": cells, "overflow": [],
+        "scale": scale, "scaleHeight": scale, "turned": turn, "tiles": null, "tile": null, "thumbnails": cells, "overflow": [],
     })
+}
+
+/// By how many degrees `to_sheet` turns a page clockwise, a multiple of 90.
+fn turned(to_sheet: Affine) -> u32 {
+    let [across, down, ..] = to_sheet.as_coeffs();
+    match (across.abs() >= down.abs(), across >= 0.0, down >= 0.0) {
+        (true, true, _) => 0,
+        (true, false, _) => 180,
+        (false, _, true) => 90,
+        (false, _, false) => 270,
+    }
 }
 
 /// `portrait` or `landscape`.

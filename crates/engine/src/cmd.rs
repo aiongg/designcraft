@@ -84,7 +84,7 @@ pub use print::job_options as print_job_options;
 pub use print::layout::{OVERFLOW_WARNINGS as PRINT_OVERFLOW_WARNINGS, PrintPaper};
 pub use print::paper::{
     PAPER_SIDES as PRINT_PAPER_SIDES, PER_SHEET as PRINT_THUMBNAILS_PER_SHEET, SCALE_PERCENT as PRINT_SCALE_PERCENT, check_print_paper,
-    tile_zero_point as print_tile_zero_point,
+    paper_names as print_paper_sizes, paper_size as print_paper_size, tile_zero_point as print_tile_zero_point,
 };
 pub use print::separation::{
     DEFAULT_PLATE_RESOLUTION as DEFAULT_PRINT_PLATE_RESOLUTION, PLATE_RESOLUTIONS as PRINT_PLATE_RESOLUTIONS,

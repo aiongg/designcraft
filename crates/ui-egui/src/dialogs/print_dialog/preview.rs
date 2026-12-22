@@ -13,7 +13,7 @@ use egui::{Pos2, Rect, Vec2, pos2, vec2};
 use serde_json::{Value, json};
 
 use super::textures::{PagePicture, PageTextures};
-use super::{job_params, refusal};
+use super::{job_params, refusal, setup};
 use crate::DesignApp;
 use crate::dialogs::Dialog;
 use crate::dialogs::print_controls::{PaperDraft, paper};
@@ -62,7 +62,15 @@ struct Source {
 impl Preview {
     /// Gives `hosted` the sheet the draft `d` stands for.
     pub(super) fn show_in(&mut self, app: &mut DesignApp, ctx: &egui::Context, d: &mut Dialog, hosted: &mut HostedPrint) {
+        let notes = setup::layout_notes(d);
         self.update(app, d);
+        if notes != setup::layout_notes(d) {
+            // The rows that show them were made before the layout.
+            ctx.request_repaint();
+            if let Some(news) = setup::layout_news(&app.ui.language, &notes, d) {
+                announce(ctx, news, Politeness::Polite);
+            }
+        }
         let (Some((_, model)), Some(st)) = (&self.shown, app.session.active()) else {
             hosted.set_sheet(None::<PrintSheet>);
             return;
@@ -122,8 +130,14 @@ impl Preview {
         if self.shown.as_ref().is_some_and(|(made_from, _)| *made_from == source) {
             return;
         }
+        d.fields.remove(setup::FIT);
+        d.fields.remove(setup::SHEETS);
         let model = match app.session.execute("file.printLayout", &source.params) {
-            Ok(layout) => PreviewModel::new(&layout, &source, d.unit),
+            Ok(layout) => {
+                d.fields.insert(setup::FIT.into(), layout["fitPercent"].clone());
+                d.fields.insert(setup::SHEETS.into(), layout["sheetCount"].clone());
+                PreviewModel::new(&layout, &source, d.unit)
+            }
             Err(why) => {
                 let why = match why {
                     EngineError::BadParams { msg, .. } => msg,
@@ -167,6 +181,8 @@ struct PreviewModel {
     pages: Vec<PlacedPage>,
     /// The pages are turned over: left and right, top and bottom.
     flipped: (bool, bool),
+    /// How many quarters the pages are turned clockwise.
+    quarters: usize,
     gray: bool,
     /// The bleed, when the sheet has any.
     bleed: Option<Rect>,
@@ -199,6 +215,7 @@ impl PreviewModel {
             printable: None,
             pages: Vec::new(),
             flipped: (false, false),
+            quarters: 0,
             gray: false,
             bleed: None,
             crop_marks: false,
@@ -244,6 +261,7 @@ impl PreviewModel {
         let mode_id = layout["outputMode"].as_str().unwrap_or_default();
         let mode = tr(lang, mode_name(mode_id));
         let label = source.paper.paper.as_ref().and_then(|paper| paper.label.clone());
+        let label = label.or_else(|| paper["label"].as_str().map(|name| tr(lang, name).to_owned()));
         let paper_name = label.unwrap_or_else(|| tr(lang, if known { "Paper" } else { "Paper unknown" }).to_owned());
         let on = |mark: &str| source.params["marks"] == true || source.params["marks"][mark] == true;
         let texts: Vec<&str> = list(&layout["warnings"]).iter().filter_map(Value::as_str).collect();
@@ -264,6 +282,7 @@ impl PreviewModel {
             printable,
             pages,
             flipped: (layout["flip"]["horizontal"] == true, layout["flip"]["vertical"] == true),
+            quarters: whole(&sheet["turned"]) / 90 % 4,
             gray: mode_id == "gray",
             bleed: rect(&sheet["bleed"]).filter(|_| sheet["bleed"] != sheet["trim"]),
             crop_marks: on("crop"),
@@ -297,7 +316,9 @@ impl PreviewModel {
         let ((left, right), (top, bottom)) = (side(self.flipped.0), side(self.flipped.1));
         let uv = Rect { min: pos2(left, top), max: pos2(right, bottom) };
         let pages = self.pages.iter().zip(pictures).map(|(page, picture)| {
-            let placed = SheetPage::new(corners(page.at), page.name.clone());
+            let mut around = corners(page.at);
+            around.rotate_left(self.quarters);
+            let placed = SheetPage::new(around, page.name.clone());
             match picture {
                 PagePicture::Ready(texture) => placed.picture(*texture, uv),
                 PagePicture::Drawing | PagePicture::Failed => placed,
@@ -402,13 +423,18 @@ fn rows(lang: &str, layout: &Value, paper_name: &str, mode: &str, unit: Unit) ->
     let measure = |points: f64| format_measure(points, unit);
     let size = |width: f64, height: f64| format!("{} × {}", measure(width), measure(height));
     let sheet = &layout["sheets"][0];
-    let scale = number(&sheet["scale"]);
+    let (scale, tall) = (number(&sheet["scale"]), number(&sheet["scaleHeight"]));
     let [x, y, width, height] = xywh(&sheet["trim"]).unwrap_or_default();
     // How far a rectangle reaches past the page on each side.
     let reach = |r: &Value| {
         let [left, top, w, h] = xywh(r)?;
-        let sides = [("Top", y - top), ("Bottom", top + h - y - height), ("Left", x - left), ("Right", left + w - x - width)];
-        let sides = sides.map(|(side, points)| (tr(lang, side), measure(points / scale)));
+        let sides = [
+            ("Top", (y - top) / tall),
+            ("Bottom", (top + h - y - height) / tall),
+            ("Left", (x - left) / scale),
+            ("Right", (left + w - x - width) / scale),
+        ];
+        let sides = sides.map(|(side, points)| (tr(lang, side), measure(points)));
         let first = &sides[0].1;
         if *first == measure(0.0) && sides.iter().all(|(_, reach)| reach == first) {
             return None;
@@ -430,12 +456,23 @@ fn rows(lang: &str, layout: &Value, paper_name: &str, mode: &str, unit: Unit) ->
     if edges.is_object() {
         rows.push(("Printable area", size(paper_size[0] - edge("left") - edge("right"), paper_size[1] - edge("top") - edge("bottom"))));
     }
-    rows.push(("Page", size(width / scale, height / scale)));
-    rows.push(("Bleed", reach(&sheet["bleed"]).unwrap_or_else(none)));
-    rows.push(("Marks", reach(&sheet["marks"]).unwrap_or_else(none)));
+    if let Some(cells) = sheet["thumbnails"].as_array() {
+        rows.push(("Thumbnails", cells.len().to_string()));
+    } else {
+        rows.push(("Page", size(width / scale, height / tall)));
+        rows.push(("Bleed", reach(&sheet["bleed"]).unwrap_or_else(none)));
+        rows.push(("Marks", reach(&sheet["marks"]).unwrap_or_else(none)));
+    }
     rows.extend(reach(&sheet["slug"]).map(|slug| ("Slug", slug)));
-    rows.push(("Scale", format!("{}%", (scale * 1000.0).round() / 10.0)));
-    rows.push(("Position", tr(lang, "Centered").to_owned()));
+    let percent = |scale: f64| format!("{}%", (scale * 1000.0).round() / 10.0);
+    rows.push(("Scale", if percent(tall) == percent(scale) { percent(scale) } else { format!("{} × {}", percent(scale), percent(tall)) }));
+    let position = match sheet["position"].as_str() {
+        Some("topLeft") => "Upper Left",
+        Some("centerHorizontally") => "Centered Horizontally",
+        Some("centerVertically") => "Centered Vertically",
+        _ => "Centered",
+    };
+    rows.push(("Position", tr(lang, position).to_owned()));
     rows.push(("Sheets", whole(&layout["sheetCount"]).to_string()));
     rows.push(("Output mode", mode.to_owned()));
     rows.into_iter().map(|(label, value)| (tr(lang, label).to_owned(), value)).collect()
