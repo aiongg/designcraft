@@ -472,20 +472,24 @@ mod test_support {
 
     use super::*;
 
-    /// A command that changes the document and then fails, which no shipping command does any more:
-    /// the engine checks what a failed command leaves behind (one undo step with its own label).
     pub(super) fn specs() -> Vec<CommandSpec> {
-        vec![cmd!(
-            "test.nestedFailure",
-            "Nested Failure",
-            [],
-            None,
-            "{ids} — turns the frames into text frames, then fails",
-            has_selection,
-            |s, p| {
-                s.execute("object.content", &with_param(p, "type", json!("text")))?;
-                Err(bad("test.nestedFailure", "it fails after the command it ran"))
-            }
-        )]
+        vec![
+            // Takes a password, to see what the journal keeps of it.
+            cmd!(noundo "test.protect", "Protect", [], None, "{openPassword?, printing?}", always, |_, _| ok()),
+            // Changes the document and then fails, which no shipping command does any more: the engine
+            // checks what a failed command leaves behind (one undo step with its own label).
+            cmd!(
+                "test.nestedFailure",
+                "Nested Failure",
+                [],
+                None,
+                "{ids} — turns the frames into text frames, then fails",
+                has_selection,
+                |s, p| {
+                    s.execute("object.content", &with_param(p, "type", json!("text")))?;
+                    Err(bad("test.nestedFailure", "it fails after the command it ran"))
+                }
+            ),
+        ]
     }
 }

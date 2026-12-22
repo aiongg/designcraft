@@ -487,8 +487,8 @@ pub(crate) fn print_pdf_with_progress(
     let doc: &designcraft_doc::Document = fx_doc.as_ref().unwrap_or(base2);
     let boxed = crate::cmd::interchange::with_pdf_boxes(doc);
     let doc: &designcraft_doc::Document = &boxed;
-    let mut r = designcraft_pdf::export_pdf_with_report_progress_cancel(doc, cache, opts, progress, should_cancel)
-        .map_err(|e| EngineError::Other(e.to_string()))?;
+    let mut r =
+        designcraft_pdf::export_pdf_with_report_progress_cancel(doc, cache, opts, progress, should_cancel).map_err(super::pdf_job::failure)?;
     // Flattening and effect rasterization replace placements (and drop their layer choice), so
     // warn when the exported document has fewer placements with one than the source. A flattened
     // image also shows what it covers at the PDF's default layers, even where the copy keeps the
@@ -1313,7 +1313,6 @@ mod compression_option_tests {
         for (bad, key, supported) in [
             (json!({"color": {"compression": "jpeg2000"}}), "compression.color.compression", "jpeg"),
             (json!({"gray": {"compression": "none"}}), "compression.gray.compression", "zip"),
-            (json!({"mono": {"compression": "ccittG3"}}), "compression.mono.compression", "zip"),
             (json!({"mono": {"compression": "none"}}), "compression.mono.compression", "zip"),
         ] {
             let e = options(&json!({"compression": bad}), 1).unwrap_err().to_string();
@@ -1321,7 +1320,7 @@ mod compression_option_tests {
         }
         // The export refuses them too when the options come from elsewhere.
         let mut compression = CompressionSettings::default();
-        compression.mono.compression = MonoCodec::CcittG3;
+        compression.mono.compression = MonoCodec::None;
         let doc = designcraft_doc::Document::new(&designcraft_doc::build::NewDocument::default());
         let opts = designcraft_pdf::PdfOptions { compression, ..Default::default() };
         assert!(designcraft_pdf::export_pdf(&doc, &designcraft_compose::Cache::new(), &opts).is_err());

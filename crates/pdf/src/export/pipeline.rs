@@ -637,7 +637,7 @@ fn export_with_form_fields(
         return Err(PdfError::Cancelled);
     }
     progress(ExportProgress::phase("finishing"));
-    let mut bytes = writer.finish().map_err(PdfError::from)?;
+    let mut bytes = writer.finish().map_err(|e| ex.failure(e))?;
     bytes = crate::whole_fonts::drop_subset_tags(bytes, &ex.font_use, &mut ex.warnings);
     let converted_rgb = ex.x1a_process.as_ref().is_some_and(crate::pdfx1a::ProcessConversion::used);
     let mut warnings = ex.warnings;

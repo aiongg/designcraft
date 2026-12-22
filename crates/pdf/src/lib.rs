@@ -188,8 +188,8 @@ pub fn jpeg_quality(q: JpegQuality) -> u8 {
     }
 }
 
-/// The codecs of monochrome images: Flate, and the two [`finish`] turns it into.
-pub const MONO_CODECS: [MonoCodec; 3] = [MonoCodec::Zip, MonoCodec::CcittG4, MonoCodec::RunLength];
+/// The codecs of monochrome images: Flate, and the three [`finish`] turns it into.
+pub const MONO_CODECS: [MonoCodec; 4] = [MonoCodec::Zip, MonoCodec::CcittG3, MonoCodec::CcittG4, MonoCodec::RunLength];
 
 /// The codecs this writer produces, by class: colour and greyscale images as JPEG or Flate
 /// (`auto`, `zip`, `jpeg`), monochrome images as one of [`MONO_CODECS`]. Anything else is refused, naming
@@ -456,6 +456,18 @@ impl ExportProgress {
     }
 }
 
+/// What made an export fail ([`PdfError::Failed`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Failure {
+    /// A placed image or PDF.
+    Image,
+    Font,
+    Memory,
+    /// A page the file can't hold.
+    Layout,
+    Standard,
+}
+
 #[derive(Debug, thiserror::Error, PartialEq)]
 pub enum PdfError {
     #[error("nothing to export (no pages selected)")]
@@ -464,6 +476,9 @@ pub enum PdfError {
     BadPage(usize),
     #[error("PDF writer error: {0}")]
     Write(String),
+    /// [`Self::Write`] whose cause is known: `item` names the image, placed PDF or font at fault.
+    #[error("PDF writer error: {message}")]
+    Failed { on: Failure, item: Option<String>, message: String },
     /// A setting this writer can't honour.
     #[error("{0}")]
     Unsupported(String),
@@ -475,7 +490,11 @@ pub type Result<T> = std::result::Result<T, PdfError>;
 
 impl From<craft_pdf::write::WriteError> for PdfError {
     fn from(error: craft_pdf::write::WriteError) -> Self {
-        Self::Write(error.to_string())
+        let message = error.to_string();
+        match export::failure_kind(&error) {
+            Some(on) => Self::Failed { on, item: None, message },
+            None => Self::Write(message),
+        }
     }
 }
 

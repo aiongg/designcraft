@@ -104,3 +104,14 @@ fn a_failed_export_keeps_its_options_but_no_password() {
     let dialog = kept.request.dialog.as_ref().unwrap();
     assert!(!dialog.fields.contains_key("openPassword") && dialog.fields["title"] == "Report");
 }
+
+/// The remembered name is one for all formats: a PDF takes it as it was given, but not another format's file.
+#[test]
+fn a_pdf_is_not_proposed_under_the_name_of_another_formats_file() {
+    let mut app = app();
+    app.ui.export_use_doc_name = false;
+    for (given, proposed) in [("Draft.idml", "Draft.pdf"), ("Draft.JPG", "Draft.pdf"), ("Report v1.2", "Report v1.2"), ("Final.pdf", "Final.pdf")] {
+        app.remember_pdf_export_name(given);
+        assert_eq!(app.export_file_name("pdf").as_deref(), Some(proposed), "{given}");
+    }
+}

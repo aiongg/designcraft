@@ -24,6 +24,8 @@ pub mod guard;
 pub mod io;
 pub mod links;
 pub mod math;
+mod passwords;
+pub use passwords::{give_again, removed_password, without_passwords};
 pub mod presets;
 pub mod profile;
 pub mod recovery;
@@ -824,20 +826,6 @@ impl Default for Prefs {
     }
 }
 
-/// `value` without its passwords: every text under a key that names one is left out, at any depth.
-/// Params go through it before anything keeps or shows them (the journal, an export's record).
-pub fn without_passwords(value: &Value) -> Value {
-    match value {
-        Value::Object(o) => o
-            .iter()
-            .filter(|(k, v)| !(v.is_string() && k.to_ascii_lowercase().contains("password")))
-            .map(|(k, v)| (k.clone(), without_passwords(v)))
-            .collect(),
-        Value::Array(a) => a.iter().map(without_passwords).collect(),
-        v => v.clone(),
-    }
-}
-
 /// Journaled commands that run on the button preview (`button_runtime`), beside the document: they
 /// change neither the document nor its selection.
 fn runs_beside_document(id: &str) -> bool {
@@ -1332,7 +1320,7 @@ impl Session {
                     result = unchanged(s, params);
                     if result.is_some() {
                         if spec.journal {
-                            s.journal.push((id.to_string(), without_passwords(params)));
+                            s.journal.push((id.to_string(), passwords::recorded(id, params)));
                         }
                         s.discard_stale_find_scope();
                     }
@@ -1367,6 +1355,7 @@ impl Session {
 
     fn execute_unguarded(&mut self, id: &str, params: &Value, spec: Option<&CommandSpec>) -> Result<Value> {
         let spec = spec.ok_or_else(|| EngineError::UnknownCommand(id.into()))?;
+        passwords::refuse_removed(id, params)?;
         // The crate's own tests are the audit of the params descriptions (#776): a key a test
         // passes that its command's description doesn't name fails the test.
         #[cfg(test)]
@@ -1469,7 +1458,7 @@ impl Session {
             self.record_undo_step(spec, before, before_pb, nested);
         }
         if spec.journal {
-            self.journal.push((id.to_string(), without_passwords(params)));
+            self.journal.push((id.to_string(), passwords::recorded(id, params)));
         }
         self.discard_stale_find_scope();
         // Colour settings and loaded profiles change outside any document edit (and an undo

@@ -219,6 +219,21 @@ fn a_background_export_writes_separate_files_too() {
     assert!(refused["state"] == json!("failed") && refused["error"].to_string().contains("overwrite"), "{refused}");
 }
 
+/// The journal keeps a mark in the place of a password: running a protected export again asks for it, rather than
+/// writing the file open.
+#[test]
+fn a_recorded_protected_export_does_not_run_without_its_password() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("journal.pdf");
+    let mut s = session(1);
+    s.execute("file.exportPdf", &json!({"path": path, "security": {"openPassword": "open-1"}})).unwrap();
+    std::fs::remove_file(&path).unwrap();
+    let (command, params) = s.journal.iter().rev().find(|(id, _)| id == "file.exportPdf").cloned().unwrap();
+    let e = s.execute(&command, &params).unwrap_err().to_string();
+    assert!(e.contains("security.openPassword") && e.contains("give it again"), "{e}");
+    assert!(!path.exists());
+}
+
 #[test]
 fn a_page_over_the_pdf_limit_is_refused_or_cut() {
     let dir = tempfile::tempdir().unwrap();
@@ -298,6 +313,22 @@ fn the_summary_says_every_setting_and_warns_of_what_an_export_refuses() {
     assert!(!r.to_string().contains("secret-1"), "{r}");
     assert_eq!(std::fs::read_to_string(&path).unwrap(), r["text"].as_str().unwrap());
     assert_eq!(s.execute("file.pdfSummary", &json!({})).unwrap()["warnings"], json!(0));
+}
+
+/// A failed job names what stopped it: here a placed PDF too new for the file.
+#[test]
+fn a_failed_job_names_what_stopped_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = session(1);
+    let mut newer = interpolating_pdf();
+    newer[5..8].copy_from_slice(b"2.0");
+    let newer = designcraft_engine::cmd::base64_encode(&newer);
+    s.execute("file.place", &json!({"base64": newer, "name": "logo.pdf", "x": 72, "y": 300})).unwrap();
+    let id = s.execute("file.exportPdf", &json!({"path": dir.path().join("a.pdf"), "standard": "x4", "background": true})).unwrap()["job"].clone();
+    s.wait_for_exports();
+    let job = s.execute("file.export.job", &json!({"id": id})).unwrap();
+    assert_eq!((&job["state"], &job["failedItem"]), (&json!("failed"), &json!("logo.pdf")), "{job}");
+    assert!(job["hints"].to_string().contains("images"), "{job}");
 }
 
 /// `file.package` refuses PDF options that leave no page before it writes a folder.

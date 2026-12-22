@@ -290,10 +290,14 @@ fn default_zone() -> f64 {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct PdfExportSettings {
-    /// Preset (one of the five presets, or "Custom" after a manual edit).
+    /// The preset whose values these are, or "Custom" once one differs.
     pub preset: String,
-    /// PDF standard (`none`, `x1a`, `x4`, `a2b`).
+    /// The preset they were picked from, also when changed since: the dialog shows it as modified. Empty without one.
+    pub preset_held: String,
+    /// PDF standard, as `file.exportPdf` names it (`none`, `x1a`, `x4`, …).
     pub standard: String,
+    /// The PDF version (`1.3` to `1.7`); empty = the standard's default.
+    pub compatibility: String,
     /// `file.exportPdf`'s legacy `compressImages` (JPEG quality 90): the dialog's Compression per
     /// image class replaces it, so the dialog clears it (settings that had it on now get the
     /// classes: JPEG at quality high for colour and grey).
@@ -312,14 +316,26 @@ pub struct PdfExportSettings {
     pub gray_above: String,
     pub gray_compression: String,
     pub gray_quality: String,
-    /// Compression › Monochrome Images (always ZIP).
+    /// Compression › Monochrome Images; Compression `zip`, `ccittG4`, `runLength`, ….
     pub mono_downsample: String,
     pub mono_ppi: String,
     pub mono_above: String,
+    pub mono_compression: String,
+    pub compress_text: bool,
+    pub crop_to_frames: bool,
     /// Output › Color Conversion: `none`, `destination` or `preserveNumbers`.
     pub color_conversion: String,
     /// Output › Destination: a CMYK profile name or sRGB's; empty = the working CMYK.
     pub destination: String,
+    /// Output › Profile inclusion; empty = the default.
+    pub profiles: String,
+    /// Output › Output Intent: a CMYK profile name (empty = the CMYK in effect) and the condition's texts.
+    pub output_intent: String,
+    pub output_condition: String,
+    pub output_condition_id: String,
+    pub registry: String,
+    /// Advanced: fonts of which a smaller share of the characters is used are embedded as subsets, in percent.
+    pub font_subset_percent: String,
     /// Transparency flattener preset (`""` = none, `high`, `medium`, `low`, or a user preset's name).
     pub flatten: String,
     /// Whether `flatten` was explicitly chosen (so `""` keeps live transparency rather than
@@ -327,6 +343,25 @@ pub struct PdfExportSettings {
     #[serde(default)]
     pub flatten_chosen: bool,
     pub spreads: bool,
+    /// How a viewer opens the file: `view` (`fitPage`, `fitWidth`, `actual`), `page_layout` (`single`, `continuous`,
+    /// `twoUp`, …; both empty = the viewer's default) and full screen.
+    pub view: String,
+    pub page_layout: String,
+    pub full_screen: bool,
+    /// View PDF after Exporting.
+    pub view_after: bool,
+    pub thumbnails: bool,
+    pub fast_web_view: bool,
+    pub create_layers: bool,
+    /// Export Layers: `all`, `visible` or `visibleAndPrintable`.
+    pub export_layers: String,
+    pub bookmarks: bool,
+    pub hyperlinks: bool,
+    pub guides: bool,
+    pub include_non_printing: bool,
+    pub include_hidden_spreads: bool,
+    /// Ask before a file that misses its standard is written.
+    pub ask_standard: bool,
     pub bleed: bool,
     pub marks_crop: bool,
     pub marks_bleed: bool,
@@ -341,7 +376,9 @@ impl Default for PdfExportSettings {
     fn default() -> Self {
         PdfExportSettings {
             preset: "Desktop Printing".into(),
+            preset_held: String::new(),
             standard: "none".into(),
+            compatibility: String::new(),
             compress_images: false,
             // As the Desktop Printing preset: colour and grey to 300 ppi above 450, automatic
             // compression at maximum quality, monochrome to 1200 ppi above 1800.
@@ -358,11 +395,34 @@ impl Default for PdfExportSettings {
             mono_downsample: "bicubic".into(),
             mono_ppi: "1200".into(),
             mono_above: "1800".into(),
+            mono_compression: "zip".into(),
+            compress_text: true,
+            crop_to_frames: false,
             color_conversion: "none".into(),
             destination: String::new(),
+            profiles: String::new(),
+            output_intent: String::new(),
+            output_condition: String::new(),
+            output_condition_id: String::new(),
+            registry: String::new(),
+            font_subset_percent: "100".into(),
             flatten: "".into(),
             flatten_chosen: false,
             spreads: false,
+            view: String::new(),
+            page_layout: String::new(),
+            full_screen: false,
+            view_after: false,
+            thumbnails: false,
+            fast_web_view: false,
+            create_layers: false,
+            export_layers: "visibleAndPrintable".into(),
+            bookmarks: true,
+            hyperlinks: true,
+            guides: false,
+            include_non_printing: false,
+            include_hidden_spreads: false,
+            ask_standard: true,
             bleed: true,
             marks_crop: false,
             marks_bleed: false,
