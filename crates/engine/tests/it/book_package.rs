@@ -156,7 +156,7 @@ fn an_unsaved_error_in_an_open_document_blocks_the_package() {
     run(&mut s, "book.package", json!({"dir": dir.path().join("Clean"), "preflight": "block"}));
     run(&mut s, "frame.create", json!({"rect": [72, 200, 90, 210], "content": "text", "text": "more words than fit ".repeat(20)}));
     let told = refused(&mut s, blocked);
-    assert!(told.contains("Preflight found 1 errors"), "{told}");
+    assert!(told.contains("Preflight found 1 error "), "{told}");
     assert!(!dir.path().join("Out").exists());
 }
 

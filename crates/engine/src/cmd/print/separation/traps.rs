@@ -2,8 +2,9 @@
 //! became of each.
 
 use craft_prepress::{Band, Fallback};
+use designcraft_compose::Cache;
 use designcraft_doc::Document;
-use designcraft_pdf::{PdfOptions, page_sheets};
+use designcraft_pdf::{PdfOptions, page_sheets, sheet_images};
 use serde_json::{Value, json};
 
 use crate::trapping;
@@ -19,6 +20,15 @@ pub(in crate::cmd::print) fn sheets(doc: &Document, opts: &PdfOptions, pages: Op
     let opts = PdfOptions { pages: pages.map(<[usize]>::to_vec), ..opts.clone() };
     let pages = page_sheets(doc, &opts).map_err(|e| e.to_string())?;
     Ok(pages.iter().map(|page| Sheet::of(doc, page)).collect())
+}
+
+/// [`sheets`] with the images of each, for the job's pages to be trapped with.
+pub(in crate::cmd::print) fn sheets_with_images(doc: &Document, cache: &Cache, opts: &PdfOptions, pages: Option<&[usize]>) -> Result<Vec<Sheet>> {
+    let mut sheets = sheets(doc, opts, pages)?;
+    let opts = PdfOptions { pages: pages.map(<[usize]>::to_vec), ..opts.clone() };
+    let images = sheet_images(doc, cache, &opts).map_err(|e| e.to_string())?;
+    sheets.iter_mut().zip(images).for_each(|(sheet, images)| sheet.images = images);
+    Ok(sheets)
 }
 
 /// What trapping `sheets` takes at most, `None` when none is trapped; or why one can't be.
@@ -76,7 +86,7 @@ impl<'a> PageTraps<'a> {
         out.sheet = sheets.get(index);
         match out.sheet {
             None => out.failed = Some("its trap preset can't be told".into()),
-            Some(sheet) if sheet.traps(dpi) => match Photos::read(doc, pdf, index, fallback.clone()) {
+            Some(sheet) if sheet.traps(dpi) => match Photos::read(doc, sheet, pdf, index, fallback.clone()) {
                 Ok(photos) => out.step = Some(BandTrapper::new(doc, sheet, photos)),
                 // Without knowing where its images are, traps could land in photos.
                 Err(e) => out.failed = Some(format!("its images can't be located: {e}")),

@@ -4,7 +4,8 @@
 
 use std::hash::{DefaultHasher, Hash, Hasher};
 
-use craft_ui_widgets::contract::{Politeness, announce};
+use craft_ui_widgets::choice::Checkbox;
+use craft_ui_widgets::contract::{Bind, Politeness, Props as _, announce};
 use designcraft_engine::cmd::{InkNotes, export_ink_notes, simulate_note};
 use serde_json::Value;
 
@@ -24,6 +25,13 @@ pub(super) fn simulate_notes(app: &DesignApp, active: bool) -> [String; 2] {
         tr(lang, "Pages are written as pictures, without links, bookmarks, form fields, tags and PDF layers.").to_owned(),
         spots.unwrap_or_else(|| tr(lang, "Do not use this for separations or final production.").to_owned()),
     ]
+}
+
+/// The Simulate Overprint box of Print. `says` is what stands under it, so that a screen reader reads it with
+/// the box; empty when nothing does.
+pub(super) fn simulate_overprint_box(lang: &str, on: bool, says: &str) -> Checkbox<'static> {
+    let row = Checkbox::new(Bind::given(on)).label(tr(lang, "Simulate Overprint").to_owned()).id_salt("simulate_overprint");
+    if says.is_empty() { row } else { row.description(says.to_owned()) }
 }
 
 /// What was last worked out of an export, and in which pass its dialog last showed it. Only a hash of what it was worked

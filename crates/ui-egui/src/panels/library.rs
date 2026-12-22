@@ -316,6 +316,8 @@ enum BookAction {
     CancelPreflight,
     /// The Print dialog for these documents.
     Print(Vec<usize>),
+    /// These documents, or the whole book when there are none.
+    Package(Vec<usize>),
     RefreshToc,
     StyleSource(usize),
     /// The list changed the selection to these documents; `by_key` announces it.
@@ -598,6 +600,10 @@ fn book_framework(app: &mut DesignApp, ui: &mut egui::Ui) {
             if book_action(app_ref, ui, "book_preflight", &label, !documents.is_empty() && !preflight.stopping) {
                 acts.push(if preflight.running { BookAction::CancelPreflight } else { BookAction::Preflight });
             }
+            let label = tr(if selected.is_empty() { "Package Book…" } else { "Package Selected Documents…" });
+            if book_action(app_ref, ui, "book_package", &label, crate::package_dialog::can_open_book(app_ref)) {
+                acts.push(BookAction::Package(selected.clone()));
+            }
             if book_button(app_ref, ui, "book_export", &tr("Export PDF…")) {
                 acts.push(BookAction::Export);
             }
@@ -696,6 +702,12 @@ fn book_framework(app: &mut DesignApp, ui: &mut egui::Ui) {
             BookAction::CancelPreflight => crate::book_preflight::cancel(app),
             BookAction::Print(documents) => {
                 if let Err(e) = app.run("file.printDialog", json!({"scope": {"kind": "book", "documents": documents}})) {
+                    app.status_error("Book", e);
+                }
+            }
+            BookAction::Package(documents) => {
+                let params = if documents.is_empty() { json!({}) } else { json!({"documents": documents}) };
+                if let Err(e) = app.run("app.packageBook", params) {
                     app.status_error("Book", e);
                 }
             }

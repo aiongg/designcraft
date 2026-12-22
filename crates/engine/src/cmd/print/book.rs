@@ -470,6 +470,7 @@ impl<'a> Press<'a> {
         found.warnings.extend(separation.shape_warnings(&inks));
         let pictures = Pictures {
             doc,
+            cache: &cache,
             maker: plates,
             proof: settings.colors.proof.as_ref(),
             bitmap: settings.checked.bitmap,

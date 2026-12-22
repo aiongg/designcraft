@@ -559,7 +559,34 @@ fn separations_screen_and_choose_inks_for_the_job() {
     assert!(print_params(kit::draft(&h)).get("trapping").is_none(), "a composite print isn't refused for the stored choice");
 }
 
-/// Under Simulate Overprint the dialog names the spots that print as process, as the Ink Manager has them now.
+/// The trapping checklist can be read before traps are chosen: it opens in every color mode, follows the Color menu and
+/// changes nothing in the job.
+#[test]
+fn the_trapping_checklist_opens_in_every_color_mode() {
+    let mut app = kit::app(1, false);
+    crate::dialogs::open_print(&mut app);
+    let mut h = kit::harness(app);
+    go(&mut h, "Output");
+    kit::steps(&mut h, 2);
+    let job = print_params(kit::draft(&h));
+    assert!(!says(&h, "Color: Not ready"), "closed until asked for");
+    kit::click(&mut h, CHECK, "Show Trapping Checklist", 0);
+    kit::steps(&mut h, 2);
+    assert!(says(&h, "Color: Not ready. choose Separations: composite output is never trapped"));
+    assert_eq!(print_params(kit::draft(&h)), job, "the checklist is no part of the job");
+    for mode in ["Composite Gray", "Composite RGB", "Composite CMYK"] {
+        kit::pick_named_like(&mut h, "Color", 0, mode);
+        kit::steps(&mut h, 2);
+        assert!(says(&h, "Color: Not ready"), "{mode}");
+    }
+    kit::pick_named_like(&mut h, "Color", 0, "Separations");
+    kit::steps(&mut h, 2);
+    assert!(says(&h, "Color: Ready") && !says(&h, "Color: Not ready"), "Trapping is still Off");
+    assert!(!says(&h, "MB of memory") && kit::picker_shows(&h, "Trapping", "Off"));
+}
+
+/// Under Simulate Overprint the dialog names the spots that print as process, as the Ink Manager has them now, and the
+/// box's description says the same as the line under it.
 #[test]
 fn simulate_overprint_names_the_spots_it_converts() {
     let mut app = kit::app(1, false);
@@ -568,16 +595,27 @@ fn simulate_overprint_names_the_spots_it_converts() {
     }
     crate::dialogs::open_print(&mut app);
     let mut h = kit::harness(app);
+    let described = |h: &egui_kittest::Harness<'_, DesignApp>| {
+        h.get_by_role_and_label(Role::CheckBox, "Simulate Overprint").accesskit_node().description().unwrap_or_default()
+    };
     go(&mut h, "Output");
     kit::steps(&mut h, 2);
     assert!(!says(&h, "print as process colors"), "Leave Unchanged can't simulate it");
+    assert!(kit::disabled(&h, CHECK, "Simulate Overprint", 0) && described(&h).contains("Choose a composite color first"));
     kit::pick_named_like(&mut h, "Color", 0, "Composite RGB");
     kit::steps(&mut h, 2);
     assert!(says(&h, "Spot colors (Gold, Navy) print as process colors"));
+    assert!(described(&h).contains("Spot colors (Gold, Navy) print as process colors"));
+    for on in [true, false] {
+        kit::click(&mut h, CHECK, "Simulate Overprint", 0);
+        kit::steps(&mut h, 2);
+        assert_eq!(kit::draft(&h).b("simulateOverprint"), on);
+    }
     for (options, noted) in [(json!({"ink": "Gold", "toProcess": true}), true), (json!({"allToProcess": true}), false)] {
         h.state_mut().run("ink.options", options).unwrap();
         kit::steps(&mut h, 2);
         assert!(!says(&h, "(Gold") && says(&h, "Spot colors (Navy)") == noted);
+        assert_eq!(described(&h).contains("Spot colors (Navy)"), noted);
     }
 }
 

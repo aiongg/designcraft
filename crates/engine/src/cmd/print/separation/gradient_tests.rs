@@ -3,6 +3,7 @@
 //! plates have ink and how much at each point.
 
 use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use designcraft_color::cms;
 use designcraft_color::{Color, ColorType, Gradient, GradientKind, GradientStop, Swatch, SwatchValue, swatch};
@@ -434,22 +435,42 @@ fn gradients_put_each_stops_ink_on_its_own_plates() {
     let _settings = colormgmt::lock_settings();
     cms::set_active(&cms::ColorSettings::default()).unwrap();
     let mut dice = Dice(0x9E37_79B9_7F4A_7C15);
-    for page in 0..60 {
-        let mut inks = inks(&mut dice);
-        let fades: Vec<Fade> = (0..GRADIENTS).map(|_| fade(&mut dice)).collect();
-        inks.paint(&fades);
-        let doc = document(&fades, &inks);
-        let mut sheets = vec![Plates::previewed(&doc)];
-        // Printing draws the page at twice the size, once more for each plate.
-        if page % 4 == 0 {
-            sheets.push(Plates::printed(&doc, &inks));
+    let pages: Vec<(Inks, Vec<Fade>)> = (0..60)
+        .map(|_| {
+            let mut inks = inks(&mut dice);
+            let fades: Vec<Fade> = (0..GRADIENTS).map(|_| fade(&mut dice)).collect();
+            inks.paint(&fades);
+            (inks, fades)
+        })
+        .collect();
+    // The pages don't depend on each other, and one after the other they take most of a minute in a debug build.
+    let next = AtomicUsize::new(0);
+    let threads = std::thread::available_parallelism().map_or(1, |n| n.get().min(8));
+    std::thread::scope(|scope| {
+        for _ in 0..threads {
+            scope.spawn(|| {
+                loop {
+                    let page = next.fetch_add(1, Ordering::Relaxed);
+                    let Some((inks, fades)) = pages.get(page) else { break };
+                    check_page(page, inks, fades);
+                }
+            });
         }
-        for sheet in &sheets {
-            let extra: Vec<_> = sheet.planes.keys().filter(|plate| !inks.plates().contains(&plate.as_str())).collect();
-            assert!(extra.is_empty(), "plates of inks that only the other page has: {extra:?} with {inks:?} and {fades:?}");
-            for (row, fade) in fades.iter().enumerate() {
-                check(sheet, row, fade, &inks);
-            }
+    });
+}
+
+fn check_page(page: usize, inks: &Inks, fades: &[Fade]) {
+    let doc = document(fades, inks);
+    let mut sheets = vec![Plates::previewed(&doc)];
+    // Printing draws the page at twice the size, once more for each plate.
+    if page.is_multiple_of(4) {
+        sheets.push(Plates::printed(&doc, inks));
+    }
+    for sheet in &sheets {
+        let extra: Vec<_> = sheet.planes.keys().filter(|plate| !inks.plates().contains(&plate.as_str())).collect();
+        assert!(extra.is_empty(), "plates of inks that only the other page has: {extra:?} with {inks:?} and {fades:?}");
+        for (row, fade) in fades.iter().enumerate() {
+            check(sheet, row, fade, inks);
         }
     }
 }

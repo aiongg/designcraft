@@ -1,5 +1,5 @@
 use super::common::{TagEntry, blend, device, norm, rects_overlap, solid_fill, tf, to_path};
-use super::graphics::draw_coverage;
+use super::graphics::{draw_coverage, inked_tone};
 use super::pipeline::{drawn_children, form_fields_exported, item_exported, layer_exported, shown_parent_items};
 use super::*;
 use designcraft_doc::{HyperlinkSource, ItemId, LayerId, ParaRole, StoryId, StructNode, StructRole, XmlContent, pdf_para_role};
@@ -957,6 +957,53 @@ pub fn drawn_graphics(doc: &Document, cache: &Cache, opts: &PdfOptions) -> Resul
         });
     });
     Ok(n)
+}
+
+/// A raster image placed in the document, as an export draws it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SheetImage {
+    /// The corners of the whole image, cropped or not, in order around it, in spread coordinates.
+    pub corners: [designcraft_geom::Point; 4],
+    /// Whether the file has one bit per pixel.
+    pub one_bit: bool,
+    /// Whether it is painted as one ink color through the image's darkness: then a 1-bit image's white is clear, and a
+    /// greyscale image's opaque. Otherwise it is painted as an image, in its own colors.
+    pub inked: bool,
+}
+
+/// The [`SheetImage`]s an export with `opts` draws, in painting order for each of its sheets. A greyscale one whose swatch
+/// is missing is listed as inked, though it then keeps its own colors, and one that an effect turns into a picture is listed too.
+pub fn sheet_images(doc: &Document, cache: &Cache, opts: &PdfOptions) -> Result<Vec<Vec<SheetImage>>> {
+    let doc = &*opts.scope.document(doc);
+    let mut kinds = HashMap::new();
+    let mut out = Vec::new();
+    for sheet in super::pipeline::page_sheets(doc, opts)? {
+        let mut found = Vec::new();
+        visit_drawn(doc, &mut |sid, page| cache.get(doc, sid, page), &[(sheet.spread, sheet.shown())], &mut |drawn| {
+            let (g, xf) = match drawn {
+                DrawnPart::Item(it, xf, _) => match &it.content {
+                    Content::Graphic(g) => (drawn_graphic(it, g, doc), xf),
+                    _ => return,
+                },
+                DrawnPart::Cell(g, xf, _) => (g.clone(), xf),
+            };
+            // Whether it has one bit per pixel and whether it is inked; `None` for what is no raster image.
+            let kind = *kinds.entry((g.asset, g.fill.is_none())).or_insert_with(|| {
+                let output = doc.assets.get(&g.asset)?.output_bytes().ok()?;
+                match inked_tone(&g, &output.bytes) {
+                    Some(tone) => Some((tone == designcraft_images::Tone::Bitmap, true)),
+                    None => designcraft_images::pixel_size(&output.bytes).map(|_| (designcraft_images::is_one_bit(&output.bytes), false)),
+                }
+            });
+            if let Some((one_bit, inked)) = kind {
+                let (w, h) = g.size;
+                let corners = [(0.0, 0.0), (w, 0.0), (w, h), (0.0, h)].map(|(x, y)| xf * g.xf * designcraft_geom::Point::new(x, y));
+                found.push(SheetImage { corners, one_bit, inked });
+            }
+        });
+        out.push(found);
+    }
+    Ok(out)
 }
 
 /// The graphics that fill table cells in `ft`, in nested tables and in footnotes, each with the

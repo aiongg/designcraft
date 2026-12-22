@@ -19,7 +19,7 @@ mod tone;
 mod wmf;
 pub use craft_ps::read::is_eps;
 pub use eps::{bounding_box as eps_bounding_box, eps_pixel_size, eps_png, eps_proxy, eps_size};
-pub use tone::{Tone, is_bitmap, tone};
+pub use tone::{Tone, is_bitmap, is_one_bit, tone};
 pub use wmf::{WmfBitmap, is_wmf, wmf_bitmap};
 
 /// CSS pixels (SVG user units) → points.

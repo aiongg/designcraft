@@ -4,7 +4,7 @@
 //! The alert is asked by the confirm of the Export PDF, Print, Print Booklet and Package dialogs, which are held
 //! as `linkCheckOutput` holds them ([`crate::app::link_open::LinkOpen::held_output`]); by a PDF preset chosen
 //! from File, which holds the Export PDF dialog with the preset applied; and by Try Again of a failed PDF export,
-//! which holds a [`RETRY`].
+//! which holds a [`RETRY`]. The Book panel's Export PDF asks it about the book's latest preflight.
 
 use craft_ui_widgets::buttons::Button;
 use craft_ui_widgets::contract::{Bind, Props as _, Show as _, ShowContainer as _, Sizing};
@@ -18,6 +18,7 @@ use serde_json::{Value, json};
 
 use crate::DesignApp;
 use crate::app::file_dialogs::Bound;
+use crate::book_preflight::held_book;
 use crate::dialogs::framework::{AUTO_ANSWER, Form};
 use crate::dialogs::{Dialog, link_forms};
 use crate::effects_dialog::form::check;
@@ -35,6 +36,8 @@ pub(crate) const RETRY: &str = "preflightRetry";
 
 /// Set on an output dialog confirmed from the alert, so its confirm goes on to the output.
 const CHECKED: &str = "preflightChecked";
+/// The book the alert is about ([`held_book`]); a document's alert has none.
+const BOOK: &str = "book";
 
 /// Set on the alert, or on the dialog it is asked for, when the question about links has just been answered.
 const LINKS_ANSWERED: &str = "linksAnswered";
@@ -96,6 +99,25 @@ pub(crate) fn hold(app: &mut DesignApp, mut d: Dialog) -> Result<Dialog, Result<
     Err(Ok(Value::Null))
 }
 
+/// The preflight before a book is exported by `book.exportPdf` with parameters `p`: with Check Before Export, Print And
+/// Package on, errors that Preflight Book found in what is exported hold `d`. Nothing is checked here: documents that
+/// were not checked, or changed since, don't hold it.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn hold_book(app: &mut DesignApp, mut d: Dialog, p: &Value) -> Result<Dialog, Result<Value, String>> {
+    let checked = d.fields.remove(CHECKED).is_some_and(|checked| checked == true);
+    if checked || !app.session.prefs.preflight.check_before_output {
+        return Ok(d);
+    }
+    // What the export refuses, it says itself.
+    let (errors, profile) = designcraft_engine::cmd::book::preflight::known_export_errors(&mut app.session, p).unwrap_or_default();
+    if errors == 0 {
+        return Ok(d);
+    }
+    app.link_open.held_output = Some(d);
+    app.ui.dialog = Some(Dialog::new(ALERT, json!({BOOK: held_book(app), "errors": errors, "profile": profile})));
+    Err(Ok(Value::Null))
+}
+
 fn alert(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bool> {
     let go_on = |d: &mut Dialog| {
         d.fields.insert("action".into(), json!("continue"));
@@ -151,18 +173,25 @@ fn alert(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bool> {
 }
 
 /// The alert's answer: Continue confirms the held output dialog again, past this check; Show
-/// Preflight, the default button, shows the panel instead of the output. Cancel and Escape show the
-/// output dialog again (`DesignApp::poll_link_open`).
+/// Preflight, the default button, shows the Preflight panel, or the Book panel for a book, instead of
+/// the output. Cancel and Escape show the output dialog again (`DesignApp::poll_link_open`).
 pub(crate) fn confirm_alert(app: &mut DesignApp, d: &Dialog) -> Result<Value, String> {
     let Some(mut held) = app.link_open.held_output.take() else { return Ok(Value::Null) };
     // The output is of the document the check was about.
     link_forms::activate_checked(app, d).inspect_err(|e| app.status(e.clone()))?;
+    let book = d.fields.get(BOOK);
     if d.s("action") != "continue" {
-        return app.run("window.panel", json!({"panel": "preflight"}));
+        return match book {
+            // Its rows say what was found. `window.panel` would close it where it is open as a flyout.
+            Some(_) => app.run("window.panel.activate", json!({"panel": "book"})),
+            None => app.run("window.panel", json!({"panel": "preflight"})),
+        };
     }
-    // The links were asked about before the preflight.
+    // The links were asked about before the preflight. When the book has changed under the alert, the errors are
+    // counted again.
     let marks = [CHECKED, link_forms::CHECKED];
-    held.fields.extend(marks.map(|mark| (mark.to_owned(), json!(true))));
+    let asked = book.is_none_or(|book| *book == held_book(app));
+    held.fields.extend(marks.map(|mark| (mark.to_owned(), json!(asked))));
     app.ui.dialog = Some(held);
     let result = crate::dialogs::confirm(app);
     // An output dialog its confirm kept open to be fixed is checked again at its next OK.

@@ -473,7 +473,15 @@ pub fn dpi_for(zoom: f64, ppp: f64) -> f32 {
 
 fn key(app: &DesignApp, si: usize, dpi: f32) -> Option<(Key, Job)> {
     let st = app.session.active()?;
-    let key = Key { uid: st.uid, revision: st.revision, spread: si, dpi, print: print_settings(app), cms: designcraft_color::cms::generation(), traps: None };
+    let key = Key {
+        uid: st.uid,
+        revision: st.revision,
+        spread: si,
+        dpi,
+        print: print_settings(app),
+        cms: designcraft_color::cms::generation(),
+        traps: None,
+    };
     Some((key.clone(), Job { key, doc: st.doc.clone(), cache: app.session.cache.clone() }))
 }
 
@@ -742,7 +750,14 @@ fn trap_dpi(pixels_per_point: f64) -> f32 {
 
 /// Draws the plates of `entry` as `view` shows them. `place` leads from the canvas to the screen and from the spread to the
 /// canvas.
-fn draw(entry: &mut Entry, ctx: &egui::Context, painter: &egui::Painter, place: (&Xf, designcraft_geom::Affine), view: &Separations, single_black: bool) {
+fn draw(
+    entry: &mut Entry,
+    ctx: &egui::Context,
+    painter: &egui::Painter,
+    place: (&Xf, designcraft_geom::Affine),
+    view: &Separations,
+    single_black: bool,
+) {
     let Ok(sheet) = &entry.sheet else { return };
     let texture = match &entry.texture {
         Some((v, black, tex)) if v == view && *black == single_black => tex.clone(),
@@ -1042,6 +1057,9 @@ mod tests {
         let mut empty = crate::DesignApp::new(designcraft_engine::Session::new(), crate::Services::default());
         assert!(empty.run("view.separationsPlate1", json!({})).is_err() && empty.ui.separations.is_none(), "no document");
         let mut app = gold_on_the_first_page();
+        for id in ["view.separations", "view.separationsAll", "view.separationsPlate1", "view.separationsPlate5"] {
+            assert!(!crate::menus::enabled(&empty, id) && crate::menus::enabled(&app, id), "{id}");
+        }
         super::current_sheet(&mut app).unwrap();
         for (id, plate) in [("view.separationsPlate4", "Black"), ("view.separationsPlate5", "Gold"), ("view.separationsAll", "all")] {
             let r = app.run(id, json!({})).unwrap();

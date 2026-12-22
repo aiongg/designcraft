@@ -597,19 +597,15 @@ impl Exporter<'_> {
         let Some((bytes, _)) = self.asset_bytes(g.asset) else { return false };
         let default_black =
             || self.swatch_color(designcraft_color::swatch::BLACK, 1.0).unwrap_or_else(|| device(&Color::cmyk(0.0, 0.0, 0.0, 1.0), self.color_out()));
-        let (tone, paint) = if g.fill.is_none() {
-            if !designcraft_images::is_bitmap(&bytes) {
-                return false;
-            }
-            (designcraft_images::Tone::Bitmap, default_black())
+        let Some(tone) = inked_tone(g, &bytes) else { return false };
+        let paint = if g.fill.is_none() {
+            default_black()
         } else {
-            let Some(tone) = designcraft_images::tone(&bytes) else { return false };
-            let paint = match self.swatch_color(&g.fill.swatch, g.fill.tint) {
+            match self.swatch_color(&g.fill.swatch, g.fill.tint) {
                 Some(paint) => paint,
                 None if tone == designcraft_images::Tone::Bitmap && designcraft_images::is_bitmap(&bytes) => default_black(),
                 None => return false,
-            };
-            (tone, paint)
+            }
         };
         let Some(rgba) = designcraft_images::decode_rgba(&bytes) else { return false };
         let compression = Compression {
@@ -676,6 +672,12 @@ impl Exporter<'_> {
 /// Where an image goes in the box the whole image fills: all of it, or the part `crop` keeps.
 fn placed_part(crop: Option<Crop>, size: (f64, f64)) -> (Affine, (f64, f64)) {
     crop.map_or((Affine::IDENTITY, size), |c| c.placed_in(size))
+}
+
+/// How the image file `bytes`, placed as `g`, is painted when a swatch, or [Black] for a 1-bit image without one, colours it
+/// through its darkness; `None` when it keeps its own colours. It also does with a swatch that is missing, unless it is 1-bit.
+pub(super) fn inked_tone(g: &designcraft_doc::Graphic, bytes: &[u8]) -> Option<designcraft_images::Tone> {
+    if g.fill.is_none() { designcraft_images::is_bitmap(bytes).then_some(designcraft_images::Tone::Bitmap) } else { designcraft_images::tone(bytes) }
 }
 
 /// `paint` through `mask`'s coverage, a luminosity mask: the color's own inks (spot, process),

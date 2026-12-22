@@ -386,6 +386,13 @@ fn confirm_book(app: &mut DesignApp, mut d: Dialog) -> Result<Value, String> {
     if passwords_unconfirmed(&d) {
         return questions::ask_passwords(app, d);
     }
+    // The errors the book's latest preflight found are said before the file is asked for. The dialog held meanwhile keeps
+    // its passwords.
+    #[cfg(not(target_arch = "wasm32"))]
+    let d = match crate::preflight_output::hold_book(app, d, &params) {
+        Ok(d) => d,
+        Err(held) => return held,
+    };
     let view = d.b("viewAfter");
     app.ask_save("Book.pdf", Bound::App, move |app, path| {
         app.run("book.exportPdf", with_path(&params, "path", path.clone()))

@@ -80,7 +80,7 @@ pub use pipeline::{
     item_exported, layer_exported, page_sheets, print_color, sheet_areas, sheet_labels, sheet_sizes, sheet_spreads, shown_parent_items,
 };
 pub use raster_pdf::{Mirror, RasterBudget, RasterPdf, RasterRows, RasterSpace};
-pub use walk::drawn_graphics;
+pub use walk::{SheetImage, drawn_graphics, sheet_images};
 #[cfg(test)]
 impl std::hash::Hasher for ConstantImageHasher {
     fn finish(&self) -> u64 {

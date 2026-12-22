@@ -271,7 +271,7 @@ fn width(ui: &mut Ui, lang: &str, d: &mut Dialog, a: &Attrs, (key, label): (&str
     take(d, lang, key, (edit, held), || [label.clone(), said(range.0), said(range.1), said(edit.or(shown).unwrap_or_default())]);
 }
 
-/// What is unusual about the settings, by field: hints, never refusals.
+/// What is unusual about the settings, by field: hints, never refusals. `{width}` stands for [`ENGINE_MAX_WIDTH`].
 struct Hints {
     width_default: Option<&'static str>,
     width_black: Option<&'static str>,
@@ -281,7 +281,7 @@ struct Hints {
 }
 
 fn hints(s: &TrapSettings) -> Hints {
-    const TOO_WIDE: &str = "The built-in engine traps at most 4 pt; the value stays as typed.";
+    const TOO_WIDE: &str = "The built-in engine traps at most {width}; the value stays as typed.";
     const NO_BLACK: &str = "Black width is 0";
     // While nothing traps there is no such engine to speak of.
     let wide = |w: f64| (trapping::AVAILABLE && w > ENGINE_MAX_WIDTH).then_some(TOO_WIDE);
@@ -330,7 +330,10 @@ fn options(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bool> {
     let renames = !is_default && (!user || d.b("new"));
     let now = edited(&base, d);
     let hints = hints(&now);
-    let hint = |h: Option<&str>| h.map(&tr);
+    // Set in every pass, so it is the ruler unit whatever opened the form: the panel, the preset manager or a script.
+    d.unit = super::doc_unit(app);
+    let widest = format_measure(ENGINE_MAX_WIDTH, d.unit);
+    let hint = |h: Option<&str>| h.map(|h| tr(h).replace("{width}", &widest));
     let base = json!(base);
     let a = Attrs::new(EDIT, &base);
     let mut reset = false;
@@ -364,7 +367,8 @@ fn options(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bool> {
                 check(ui, d, &a, key, &tr(label), true);
             }
             help_line(ui, &tr("Trap Placement is for the edge between an object and an image. 1-bit images don't use it."));
-            help_line(ui, &tr("Text and shapes on an image count as objects."));
+            help_line(ui, &tr("Text and shapes on an image count as objects, and so does an image of one flat color that isn't 1-bit."));
+            help_line(ui, &tr("Trap 1-Bit Images doesn't reach 1-bit images inside a placed PDF. They trap as objects or as other images."));
         });
         GroupBox::new(tr("Trap Thresholds"), None).id_salt("trap_thresholds").show(ui, |ui, _| {
             let black = now.width_black > 0.0;
@@ -759,6 +763,11 @@ mod tests {
         assert!(!status(&h).is_empty(), "the dialog says what it did");
         kit::type_and_commit(&mut h, "Default:", 0, "120 pt");
         assert_eq!(edit(&h, "widthDefault"), Some(designcraft_engine::trapping::MAX_WIDTH));
+        assert!(!status(&h).is_empty());
+        // The limit as the field shows it is a little over the exact one.
+        kit::type_and_commit(&mut h, "Black:", 0, "35.278");
+        assert_eq!(edit(&h, "widthBlack"), Some(designcraft_engine::trapping::MAX_WIDTH));
+        assert_eq!(status(&h), "");
     }
 
     /// OK on a preset deleted while its options were open makes no other preset of that name: the dialog stays and says

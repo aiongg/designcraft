@@ -86,10 +86,10 @@ pub use craft_pages::imposition::Binding;
 pub use export::{
     BlankCheck, BookletConflict, BookletKind, BookletOptions, BookletPart, BookletPlan, BookletSpread, ConflictCode, ConflictLevel, Contents, Face,
     GrayPage, GuideLine, MAX_BOOKLET_PARTS, Mirror, OutputGuidance, Place, PlacedImage, RasterBudget, RasterPdf, RasterRows, RasterSpace,
-    Sheet as PageSheet, SpotObject, drawn_children, drawn_graphics, export_booklet, export_contents, export_pdf, export_pdf_with_report,
+    Sheet as PageSheet, SheetImage, SpotObject, drawn_children, drawn_graphics, export_booklet, export_contents, export_pdf, export_pdf_with_report,
     export_pdf_with_report_progress, export_pdf_with_report_progress_cancel, gray_pdf, is_monochrome, item_exported, layer_exported, merge_pdfs,
-    output_guidance, page_guide_lines, page_sheets, placed_images, plan_booklet, print_color, sheet_areas, sheet_labels, sheet_sizes, sheet_spreads,
-    sheets, shown_parent_items, spot_inks, too_new, write_booklet,
+    output_guidance, page_guide_lines, page_sheets, placed_images, plan_booklet, print_color, sheet_areas, sheet_images, sheet_labels, sheet_sizes,
+    sheet_spreads, sheets, shown_parent_items, spot_inks, too_new, write_booklet,
 };
 pub use finish::{Finish, Finished, Protection, Thumbnail, finish};
 pub use flatten::{

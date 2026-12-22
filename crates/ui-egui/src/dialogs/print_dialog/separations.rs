@@ -21,7 +21,7 @@ use serde_json::{Map, Value, json};
 use super::host::choice;
 use super::{color, preset_editor, print_choice, scope, seed_field};
 use crate::DesignApp;
-use crate::dialogs::Dialog;
+use crate::dialogs::{Dialog, ink_notes};
 use crate::i18n::tr;
 
 mod preparation;
@@ -399,20 +399,19 @@ pub(super) fn rows(lang: &str, d: &Dialog) -> Vec<Param> {
             Param::content_line("inkManager", text("The Ink Manager changes the document's inks.")).action(INK_MANAGER, text("Ink Manager…")),
         ]);
     } else {
-        let overprint = Param::new("simulateOverprint", text("Simulate Overprint"), ParamKind::bool(false));
-        if color::proof(d) {
+        let (enabled, note) = if color::proof(d) {
             // One that is on stays within reach, to turn it off.
-            rows.push(if overprints(d) { overprint } else { overprint.disabled() });
-            rows.push(Param::content_line("overprintNote", text(NO_OVERPRINT)));
+            (overprints(d), Some(("overprintNote", text(NO_OVERPRINT))))
         } else if takes_overprint(d) {
-            rows.push(overprint);
-            if let Some(note) = d.fields.get(OVERPRINT_NOTE).and_then(Value::as_str) {
-                rows.push(Param::content_line("overprintSpots", note.to_owned()));
-            }
-            rows.push(resolution.enabled_when("simulateOverprint", true));
+            (true, d.fields.get(OVERPRINT_NOTE).and_then(Value::as_str).map(|note| ("overprintSpots", note.to_owned())))
         } else {
-            rows.push(overprint.disabled());
-            rows.push(Param::content_line("overprintNote", text("Choose a composite color first to simulate overprint.")));
+            (false, Some(("overprintNote", text("Choose a composite color first to simulate overprint."))))
+        };
+        let overprint = overprint_row(lang, note.as_ref().map(|(_, says)| says.clone()).unwrap_or_default());
+        rows.push(if enabled { overprint } else { overprint.disabled() });
+        rows.extend(note.map(|(key, says)| Param::content_line(key, says)));
+        if takes_overprint(d) && !color::proof(d) {
+            rows.push(resolution.enabled_when("simulateOverprint", true));
         }
     }
     if matches!(mode(d).as_str(), "gray" | "separations") {
@@ -429,6 +428,32 @@ pub(super) fn rows(lang: &str, d: &Dialog) -> Vec<Param> {
         }
     }
     rows
+}
+
+/// The Simulate Overprint box, described by `says`, the line under it. A plain check box row takes no description.
+fn overprint_row(lang: &str, says: String) -> Param {
+    use craft_ui_widgets::contract::{Props as _, Show as _, ShowContainer as _};
+    use craft_ui_widgets::layout_components::Row;
+
+    const KEY: &str = "simulateOverprint";
+    let (lang, name) = (lang.to_owned(), tr(lang, "Simulate Overprint").to_owned());
+    Param::custom(KEY, name, move |ui, fields, context| {
+        let on = fields.bool(KEY) == Some(true);
+        // In a row the box shows its own text; straight in the field, the hidden caption would stand for it.
+        let shown = Row::new().id_salt("print_simulate_overprint").show(ui, |ui, _| {
+            let mut check = ink_notes::simulate_overprint_box(&lang, on, &says);
+            if let Some(key) = context.part_key(KEY) {
+                check = check.automation_key(key);
+            }
+            check.show(ui).events.committed().copied()
+        });
+        if let Some(next) = shown.inner.flatten().filter(|next| *next != on) {
+            fields.set(KEY, next);
+        }
+        shown.output
+    })
+    .opens_with(false)
+    .hide_caption()
 }
 
 /// How the film reads, in one line.
