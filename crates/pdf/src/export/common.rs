@@ -173,6 +173,10 @@ impl Exporter<'_> {
                 SwatchValue::Registration => return Some(registration(t, self.color_out())),
                 SwatchValue::Color { color: _, color_type: ColorType::Spot } => {
                     // Ink Manager: an alias prints on another ink; converted inks go to process.
+                    if let Some(p) = crate::inks::process_alias(&self.inks, &sw.name) {
+                        // Its plate's tint, whatever the Output destination.
+                        return Some(device(&crate::inks::process_tint(p, t), ColorOut { to_cmyk: None, ..self.color_out() }));
+                    }
                     let (ink, process) = crate::inks::spot_output(self.doc, &self.inks, &sw.name);
                     let target =
                         self.doc.swatch(ink).filter(|w| matches!(w.value, SwatchValue::Color { color_type: ColorType::Spot, .. })).unwrap_or(sw);
