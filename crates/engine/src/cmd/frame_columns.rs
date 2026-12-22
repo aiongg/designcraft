@@ -81,7 +81,8 @@ pub(crate) fn settle(d: &mut Document, id: ItemId, p: &Value, was: Option<Column
             let even = TextFrameOptions { columns_kind: ColumnsKind::FixedNumber, ..o.clone() };
             o.column_width = even.column_width_in(measure).min(MAX_WIDTH);
         }
-        if !given("columnMaxWidth") && (from_number || o.column_max_width < o.column_width) {
+        let flexible = o.columns_kind == ColumnsKind::FlexibleWidth;
+        if flexible && !given("columnMaxWidth") && (from_number || o.column_max_width < o.column_width) {
             o.column_max_width = (o.column_width * 2.0).min(MAX_WIDTH);
         }
     }

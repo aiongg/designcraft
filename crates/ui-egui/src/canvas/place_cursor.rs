@@ -190,6 +190,8 @@ pub(super) fn flow_mode_notice(app: &mut DesignApp, ctx: &egui::Context) {
         return;
     }
     ctx.data_mut(|d| d.insert_temp(id, now));
+    // The status bar of this frame is drawn already: without a frame more it would name the mode before.
+    ctx.request_repaint();
     let lang = app.ui.language.clone();
     let hinting = app.ui.status.is_empty() || before.is_some_and(|m| app.ui.status == flow_hint(&lang, m));
     let Some(mode) = now else {

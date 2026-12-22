@@ -306,16 +306,24 @@ fn draw_link_badges(app: &mut DesignApp, ctx: &egui::Context, painter: &egui::Pa
     }
 }
 
-/// What the canvas `id` tells assistive technology: what a loaded cursor holds, and the selected type on a path.
-fn describe_canvas(app: &DesignApp, ctx: &egui::Context, id: egui::Id) {
-    if let Some(status) = place_cursor::loaded_cursor_status(app, ctx) {
-        ctx.accesskit_node_builder(id, |node| {
+/// What the canvas `canvas` tells assistive technology: what a loaded cursor holds, and the selected type on a path.
+fn describe_canvas(app: &DesignApp, ctx: &egui::Context, canvas: &egui::Response) {
+    let (loaded, path) = (place_cursor::loaded_cursor_status(app, ctx), path_status::description(app));
+    if loaded.is_none() && path.is_none() {
+        return;
+    }
+    let r = canvas.rect;
+    ctx.accesskit_node_builder(canvas.id, |node| {
+        // egui gives a place to the node of a widget that can take the focus, which the canvas can't while another has it.
+        node.set_role(egui::accesskit::Role::Canvas);
+        node.set_bounds(egui::accesskit::Rect { x0: r.min.x.into(), y0: r.min.y.into(), x1: r.max.x.into(), y1: r.max.y.into() });
+        if let Some(status) = loaded {
             node.set_label(status);
-        });
-    }
-    if let Some(description) = path_status::description(app) {
-        ctx.accesskit_node_builder(id, |node| node.set_description(description));
-    }
+        }
+        if let Some(description) = path {
+            node.set_description(description);
+        }
+    });
 }
 
 /// Lay out the canvas, scrollbars and rulers, presentation mode, fit/view state, input handling and painting.
@@ -367,7 +375,7 @@ pub fn show(app: &mut DesignApp, ui: &mut egui::Ui) {
         view::follow_caret(app, ui.ctx(), rect);
     }
     place_cursor::flow_mode_notice(app, ui.ctx());
-    describe_canvas(app, ui.ctx(), resp.id);
+    describe_canvas(app, ui.ctx(), &resp);
     if bars {
         scrollbars(app, ui, outer, screen, rect, &t);
     }
