@@ -247,13 +247,15 @@ impl Exporter<'_> {
         fonts.sort_unstable_by_key(|(key, _)| *key);
         let mut complete = HashSet::new();
         let mut subset = Vec::new();
+        // Its flattening writes the text anew, with the glyphs it finds drawn.
+        let rewritten = self.opts.standard == crate::Standard::PdfX1a;
         for ((id, all_caps), font) in fonts {
             let share = font.used.len() as f64 * 100.0 / f64::from(font.glyphs.max(1));
             // The All Caps copy holds the same glyphs: one complete program per font is enough.
             if share <= self.opts.font_subset_percent || all_caps && complete.contains(&id) {
                 continue;
             }
-            if !font.whole {
+            if rewritten || !font.whole {
                 if !subset.contains(&font.name) {
                     subset.push(font.name);
                 }
@@ -282,7 +284,8 @@ impl Exporter<'_> {
             complete.insert(id);
         }
         if !subset.is_empty() {
-            self.warn(format!("Complete fonts not embedded: {}; subset used", subset.join(", ")));
+            let why = if rewritten { "PDF/X-1a holds only the glyphs used" } else { "subset used" };
+            self.warn(format!("Complete fonts not embedded: {}; {why}", subset.join(", ")));
         }
         subset
     }
