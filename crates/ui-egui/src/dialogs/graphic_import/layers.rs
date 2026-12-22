@@ -135,7 +135,8 @@ pub(super) fn show(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog, notes: &[St
         for warning in layer_comps::warnings(&info["warnings"], &lang) {
             line(ui, &warning);
         }
-        let comp = layer_comps::show(ui, &lang, &d.s(layer_comps::CHOSEN), &info["comps"], &mut layers, problem);
+        let comps = layer_comps::kept(&mut d.layer_comps, &info["comps"], &layers);
+        let comp = layer_comps::show(ui, &lang, &d.s(layer_comps::CHOSEN), &comps, &mut layers, problem);
         let changed = layer_list::show(ui, &lang, &mut layers, problem);
         if changed || comp.is_some() {
             d.fields.insert("layers".into(), layers.iter().map(Layer::draft).collect());

@@ -145,6 +145,37 @@ fn a_row_changes_the_layers_it_names() {
     assert_eq!((only("Logo"), only("Art/Logo")), (vec!["Logo".to_string()], vec!["Art/Logo".to_string()]), "a key before a name");
 }
 
+/// A small file can ask for gigabytes of keys: its comps are refused, and the rest of what it holds is still listed.
+#[test]
+fn a_list_of_comps_repeats_no_more_keys_than_fit() {
+    use craft_psd::descriptor::Value as Field;
+    let listed = |comps: i32| {
+        let comp = |id| {
+            let comp = Descriptor::new("Comp").with("Nm  ", Field::Text(UnicodeString::new_nul("Comp")));
+            Field::Descriptor(comp.with("compID", Field::Integer(id)).with("capturedInfo", Field::Integer(1)))
+        };
+        let list = Descriptor::new("CompList").with("list", Field::List((1..=comps).map(comp).collect()));
+        let mut b = PsdBuilder::new(8, 8).resource(ImageResource::new(1065, VersionedDescriptor::new(list).to_bytes()));
+        for _ in 0..80 {
+            b.begin_group(GroupSpec::new("g".repeat(250)));
+        }
+        for _ in 0..10 {
+            b.push_layer(LayerSpec { visible: false, ..LayerSpec::new("a", 0, 0, 0, 0, PixelData::Rgba8(Vec::new())) });
+        }
+        for _ in 0..80 {
+            b.end_group().unwrap();
+        }
+        let bytes = b.to_bytes().unwrap();
+        assert!(bytes.len() < 1 << 20);
+        Session::new().execute("import.inspect", &json!({"base64": base64_encode(&bytes), "name": "deep.psd"})).unwrap()
+    };
+    let few = listed(2);
+    assert_eq!(few["comps"][1]["hidden"].as_array().map(Vec::len), Some(10));
+    let many = listed(200);
+    assert_eq!((&many["comps"], &many["warnings"]), (&json!([]), &json!([NO_COMPS_READ])));
+    assert_eq!((many["layers"].as_array().map(Vec::len), &many["pages"]), (Some(90), &json!(1)));
+}
+
 fn place(s: &mut Session, bytes: &[u8], name: &str) -> u64 {
     s.execute("file.place", &json!({"base64": base64_encode(bytes), "name": name, "x": 0, "y": 0})).unwrap()["id"].as_u64().unwrap()
 }

@@ -607,7 +607,8 @@ fn layer_options(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<boo
             Text::new(warning).sizing(Sizing::FillWidth).show(ui);
         }
         let comps = d.fields.get("comps").unwrap_or(&Value::Null);
-        let comp = layer_comps::show(ui, lang, &d.s(layer_comps::CHOSEN), comps, &mut layers, problem);
+        let comps = layer_comps::kept(&mut d.layer_comps, comps, &layers);
+        let comp = layer_comps::show(ui, lang, &d.s(layer_comps::CHOSEN), &comps, &mut layers, problem);
         let changed = layer_list::show(ui, lang, &mut layers, problem) || comp.is_some();
         if let Some(note) = object_layers::note(d, &layers, lang) {
             Text::new(note).sizing(Sizing::FillWidth).show(ui);

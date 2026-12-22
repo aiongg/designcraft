@@ -139,6 +139,9 @@ pub struct Dialog {
     #[cfg(not(target_arch = "wasm32"))]
     #[serde(skip)]
     pub(crate) link_file_read: Option<link_file_info::Reading>,
+    /// The layer comps of the graphic the dialog is about, as its list shows them.
+    #[serde(skip)]
+    layer_comps: layer_comps::Kept,
     /// What the Preferences window keeps between passes: the picked page, the search and the opening values.
     #[serde(skip)]
     preferences: Option<Box<preferences::Shell>>,
@@ -262,6 +265,7 @@ impl Dialog {
             move_pages_source: None,
             #[cfg(not(target_arch = "wasm32"))]
             link_file_read: None,
+            layer_comps: None,
             preferences: None,
             #[cfg(windows)]
             print_driver: Default::default(),
@@ -303,6 +307,9 @@ impl Dialog {
                 }
             }
             _ => {
+                if matches!(key, "info" | "comps" | "layers") {
+                    self.layer_comps = None;
+                }
                 self.fields.insert(key.into(), value);
             }
         }

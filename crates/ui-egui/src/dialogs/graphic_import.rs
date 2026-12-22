@@ -187,6 +187,7 @@ fn reopen(app: &mut DesignApp, d: &mut Dialog, source: &Source, info: Value) {
         _ => Some(place_dialog(&app.ui.place_options, source, info.clone(), None)),
     };
     d.fields.insert("info".into(), info);
+    d.layer_comps = None;
     // There is no such graphic any more, or nothing to choose: OK says so.
     let Some(mut fresh) = fresh else { return };
     if let Some(opened) = fresh.fields.remove(OPENED) {
@@ -410,6 +411,7 @@ fn read_again(app: &mut DesignApp, d: &mut Dialog, source: &Source) -> Result<()
     let info = app.inspect_again(d, source)?;
     if d.fields.get("info").filter(|shown| shown.is_object()).is_none_or(|shown| *shown == info) {
         d.fields.insert("info".into(), info);
+        d.layer_comps = None;
         return Ok(());
     }
     reopen(app, d, source, info);
