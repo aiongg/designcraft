@@ -330,7 +330,13 @@ impl Way {
                 return None;
             }
             Way::Redo => {
-                let _ = app.run("edit.redo", json!({}));
+                for command in ["layout.parents.new", "edit.undo", "edit.redo"] {
+                    app.run(command, json!({})).unwrap();
+                }
+                agreed(app, "with a parent added again");
+                // Gone again, so that the walk keeps its three parents.
+                let added = app.session.active().unwrap().doc.parents.last().unwrap().id;
+                app.run("layout.parents.delete", json!({"id": added.0})).unwrap();
                 return None;
             }
             Way::Delete => {
