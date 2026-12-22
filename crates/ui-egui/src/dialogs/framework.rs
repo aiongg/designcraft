@@ -45,6 +45,8 @@ pub(crate) struct Form {
     /// The dialog keeps its content size in a window of its own: a short message or a yes/no prompt, which has nothing
     /// that more room would show.
     pub(crate) fixed_size: bool,
+    /// Escape keeps what was typed in the focused field: a dialog that asks before it drops changes must see them all.
+    pub(crate) escape_keeps_typing: bool,
 }
 
 impl Form {
@@ -59,6 +61,7 @@ impl Form {
             actions: &[],
             initial_focus: None,
             fixed_size: false,
+            escape_keeps_typing: false,
         }
     }
 
@@ -89,6 +92,11 @@ impl Form {
 
     pub(crate) const fn fixed_size(mut self) -> Self {
         self.fixed_size = true;
+        self
+    }
+
+    pub(crate) const fn escape_keeps_typing(mut self) -> Self {
+        self.escape_keeps_typing = true;
         self
     }
 }
@@ -391,6 +399,7 @@ pub(crate) fn show(app: &mut DesignApp, ctx: &egui::Context, form: Form, enabled
             .closable(false)
             .outer_gesture(false)
             .close_on_enter(enabled)
+            .escape_keeps_typing(form.escape_keeps_typing)
             .button_place(form.button_place)
             .buttons(buttons);
         let dialog = in_own_window(dialog, own, !form.fixed_size);
