@@ -42,7 +42,7 @@ pub(crate) fn uses_rgb(pdf: &[u8]) -> bool {
         Object::Stream(s) => s.dict().get::<i32>(b"N") == Some(3) && !s.dict().contains_key(b"Type"),
         _ => false,
     };
-    file.objects().any(profile) || crate::default_cmyk::uses_device(pdf, crate::default_cmyk::Model::Rgb).unwrap_or(true)
+    file.objects().into_iter().any(profile) || crate::default_cmyk::uses_device(pdf, crate::default_cmyk::Model::Rgb).unwrap_or(true)
 }
 
 /// A PDF/X-1a file identified as PDF/X-3. Every change keeps its length, so the cross-reference
