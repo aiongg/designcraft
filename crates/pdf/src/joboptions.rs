@@ -142,6 +142,8 @@ enum Tok {
     Str(String),
     Word(String),
     Code,
+    /// A `)`, `}` or single `>` that closes nothing.
+    Stray,
 }
 
 fn is_delim(c: u8) -> bool {
@@ -200,11 +202,11 @@ impl Lexer<'_> {
                 self.at += 1;
                 Tok::Name(self.run(self.at))
             }
-            _ => {
-                // Always takes the first byte, so a stray delimiter cannot stall the lexer.
+            b')' | b'}' | b'>' => {
                 self.at += 1;
-                Tok::Word(self.run(start))
+                Tok::Stray
             }
+            _ => Tok::Word(self.run(start)),
         };
         Ok(Some((start, tok)))
     }
@@ -397,7 +399,7 @@ impl Parser<'_> {
                 }
                 _ => Value::Name(w),
             }),
-            Tok::Close | Tok::ArrClose => Err(JobOptionsError::Malformed(at)),
+            Tok::Close | Tok::ArrClose | Tok::Stray => Err(JobOptionsError::Malformed(at)),
         }
     }
 }
