@@ -6,7 +6,7 @@ pub(super) fn create_swatch(s: &mut Session, p: &Value) -> Result<Value> {
         return create_gradient_swatch(s, p, g);
     }
     let c = p.get("color").ok_or_else(|| bad("swatch.create", "missing color (or gradient)"))?;
-    let color = parse_color(c).ok_or_else(|| bad("swatch.create", "bad color"))?;
+    let color = read_color(c).map_err(|e| bad("swatch.create", e))?;
     let spot = p.get("spot").and_then(Value::as_bool).unwrap_or(false);
     let name = str_param(p, "name").map(str::to_string).unwrap_or_else(|| value_name(color));
     s.edit(|d, _| {
@@ -46,7 +46,7 @@ fn create_gradient_swatch(s: &mut Session, p: &Value, g: &Value) -> Result<Value
                 Some(_) => (doc.resolve_color(n, 1.0).ok_or_else(|| bad(ID, format!("`{n}` has no color")))?, Some(n.to_string())),
                 None => return Err(bad(ID, format!("no swatch named `{n}`"))),
             },
-            (None, Some(c)) => (parse_color(c).ok_or_else(|| bad(ID, "a stop has a bad color"))?, None),
+            (None, Some(c)) => (read_color(c).map_err(|e| bad(ID, format!("a stop has a {e}")))?, None),
             (None, None) => return Err(bad(ID, "a stop needs a swatch or a color")),
         };
         let pct = |k: &str, d: f64| st.get(k).and_then(Value::as_f64).filter(|v| v.is_finite()).unwrap_or(d).clamp(0.0, 100.0) as f32 / 100.0;
@@ -73,7 +73,7 @@ fn create_gradient_swatch(s: &mut Session, p: &Value, g: &Value) -> Result<Value
 
 /// `swatch.new`: InDesign's New Swatch. An unnamed colour or gradient (the selection's, or
 /// `swatch`) is added to the swatches under a name, and stays applied; a named swatch is
-/// duplicated as "<name> copy".
+/// duplicated (`swatch.duplicate`).
 pub(super) fn new_swatch(s: &mut Session, p: &Value) -> Result<Value> {
     const ID: &str = "swatch.new";
     let st = s.doc()?;
@@ -100,14 +100,52 @@ pub(super) fn new_swatch(s: &mut Session, p: &Value) -> Result<Value> {
         };
         return add_to_swatches(s, &json!({"swatch": name, "name": new}));
     }
-    s.edit(|d, _| {
-        let copy = Styles::unique_name(|n| d.swatch(n).is_some(), &format!("{name} copy"));
-        d.swatches.push(Swatch { name: copy.clone(), locked: false, named: true, hidden: false, ..w.clone() });
-        Ok(json!({"name": copy}))
-    })
+    let mut made = super::swatch_list::duplicate(s, &json!({"names": [name]}))?;
+    made["name"] = made["names"][0].clone();
+    Ok(made)
 }
 
+/// [`read_color`] without its reason.
 pub fn parse_color(v: &Value) -> Option<designcraft_color::Color> {
+    read_color(v).ok()
+}
+
+/// A colour parameter in any form the commands take: a hex string, an RGB array, `{c, m, y, k}`,
+/// `{gray}` or `{model, …}`. The error starts "bad color" and, for Lab and HSB, names the field that
+/// is missing or out of its range.
+pub fn read_color(v: &Value) -> std::result::Result<designcraft_color::Color, String> {
+    let model = v.get("model").and_then(Value::as_str);
+    match model {
+        Some("lab") => {
+            let [l, a, b] = ranged(v, "lab", [("l", 0.0, 100.0), ("a", -128.0, 127.0), ("b", -128.0, 127.0)])?;
+            Ok(designcraft_color::Color::lab(l, a, b))
+        }
+        Some("hsb") => {
+            let [h, s, b] = ranged(v, "hsb", [("h", 0.0, 360.0), ("s", 0.0, 1.0), ("b", 0.0, 1.0)])?;
+            Ok(designcraft_color::Color::from_hsb(h, s, b))
+        }
+        _ => other_color(v).ok_or_else(|| "bad color".to_string()),
+    }
+}
+
+/// The three `fields` (name, least, most) of the `model` colour `v`.
+fn ranged(v: &Value, model: &str, fields: [(&str, f64, f64); 3]) -> std::result::Result<[f32; 3], String> {
+    let mut out = [0.0f32; 3];
+    for (slot, (name, min, max)) in out.iter_mut().zip(fields) {
+        // A float's last bit is not out of range, as for `model_color`.
+        let slack = (max - min) * 1e-4;
+        let x = v.get(name).and_then(Value::as_f64).filter(|x| (min - slack..=max + slack).contains(x));
+        *slot = x
+            .ok_or_else(|| {
+                let to = if min < 0.0 { " to " } else { "-" };
+                format!("bad color ({model}: {name} is {min}{to}{max})")
+            })?
+            .clamp(min, max) as f32;
+    }
+    Ok(out)
+}
+
+fn other_color(v: &Value) -> Option<designcraft_color::Color> {
     use designcraft_color::Color;
     match v {
         Value::String(s) => Color::from_hex(s),
@@ -145,10 +183,12 @@ fn model_color(v: &Value) -> Option<designcraft_color::Color> {
         Color::Rgb { r, g, b } => [r, g, b].into_iter().all(unit).then(|| Color::rgb(q(r), q(g), q(b))),
         Color::Cmyk { c, m, y, k } => [c, m, y, k].into_iter().all(unit).then(|| Color::cmyk(q(c), q(m), q(y), q(k))),
         Color::Gray { k } => unit(k).then_some(Color::Gray { k: q(k) }),
+        // `read_color` reads these.
+        Color::Lab { .. } => None,
     }
 }
 
-/// The swatch name of a colour value ("C=… M=… Y=… K=…" / "R=… G=… B=…").
+/// The swatch name of a colour value ("C=… M=… Y=… K=…" / "R=… G=… B=…" / "L=… a=… b=…").
 pub(super) fn value_name(color: designcraft_color::Color) -> String {
     designcraft_color::swatch::value_name(color)
 }
@@ -281,7 +321,7 @@ pub(super) fn swatch_options(s: &mut Session, p: &Value) -> Result<Value> {
     let to = str_param(p, "to").map(|n| n.trim().to_string());
     let with_value = p.get("nameWithValue").and_then(Value::as_bool);
     let color = match p.get("color") {
-        Some(c) => Some(parse_color(c).ok_or_else(|| bad(ID, "bad color"))?),
+        Some(c) => Some(read_color(c).map_err(|e| bad(ID, e))?),
         None => None,
     };
     let spot = p.get("spot").and_then(Value::as_bool);
@@ -732,7 +772,12 @@ mod sample_color_tests {
         s.execute("swatch.create", &json!({"name": "Gone", "color": {"c": 100, "m": 0, "y": 0, "k": 0}})).unwrap();
         let rect = s.execute("frame.create", &json!({"rect": [300, 400, 400, 500]})).unwrap()["id"].as_u64().unwrap();
         s.execute("object.fill", &json!({"swatch": "Gone", "ids": [rect]})).unwrap();
-        s.execute("swatch.delete", &json!({"name": "Gone"})).unwrap();
+        // As in a file that names a swatch it doesn't hold.
+        s.edit(|d, _| {
+            d.swatches.retain(|w| w.name != "Gone");
+            Ok(())
+        })
+        .unwrap();
         s.execute("text.select", &json!({"story": story.0, "anchor": 0, "focus": 2})).unwrap();
         let e = s.execute("object.matchAttributes", &json!({"from": rect})).unwrap_err().to_string();
         assert!(e.contains("Gone") && !e.contains("type.char") && !e.contains("swatch.create"), "{e}");
@@ -834,6 +879,274 @@ mod sample_color_tests {
         let it = s.doc().unwrap().doc.item(ItemId(line)).unwrap().clone();
         assert_eq!(it.stroke.swatch, r["swatch"].as_str().unwrap(), "{r}");
         assert!(it.fill.is_none(), "the fill stays empty");
+    }
+
+    #[test]
+    fn the_eyedropper_samples_a_placed_svg_and_falls_back_on_transparent_areas() {
+        let svg = br##"<svg xmlns="http://www.w3.org/2000/svg" width="200" height="100"><rect x="0" y="0" width="100" height="100" fill="#ff0000"/></svg>"##;
+        let mut s = Session::new();
+        s.execute("file.new", &json!({})).unwrap();
+        let svg_id = s
+            .execute("file.place", &json!({"base64": crate::cmd::file::base64_encode(svg), "name": "mark.svg", "x": 72, "y": 72, "width": 144}))
+            .unwrap()["id"]
+            .as_u64()
+            .unwrap();
+        s.execute("object.fill", &json!({"swatch": "[Black]", "ids": [svg_id]})).unwrap();
+        let target = s.execute("frame.create", &json!({"rect": [300, 300, 400, 400]})).unwrap()["id"].as_u64().unwrap();
+        s.execute("selection.set", &json!({"ids": [target]})).unwrap();
+        s.set_tool("eyedropper");
+        // Click the red left half of the SVG through the Eyedropper tool.
+        let red_pt = s.layout().to_canvas(designcraft_doc::SpreadRef::Doc(0), designcraft_geom::Point::new(100.0, 100.0));
+        s.pointer(&designcraft_tools::PointerEvent::new(designcraft_tools::PointerKind::Down, red_pt.x, red_pt.y), crate::ViewInfo::at_zoom(1.0))
+            .unwrap();
+        let fill = s.doc().unwrap().doc.item(ItemId(target)).unwrap().fill.swatch.clone();
+        let [r, g, b, _] = swatch_color(&s, &fill).to_rgba8(1.0);
+        assert!(r > g.saturating_add(150) && r > b.saturating_add(150), "sampled red from SVG, got [{r}, {g}, {b}]");
+        // Transparent right half: without matchFrom it errors, and via the tool it matches the frame's fill.
+        assert!(s.execute("color.sample", &json!({"at": [180, 100]})).is_err());
+        let clear_pt = s.layout().to_canvas(designcraft_doc::SpreadRef::Doc(0), designcraft_geom::Point::new(180.0, 100.0));
+        s.pointer(&designcraft_tools::PointerEvent::new(designcraft_tools::PointerKind::Down, clear_pt.x, clear_pt.y), crate::ViewInfo::at_zoom(1.0))
+            .unwrap();
+        assert_eq!(s.doc().unwrap().doc.item(ItemId(target)).unwrap().fill.swatch, "[Black]");
+    }
+
+    #[test]
+    fn the_eyedropper_samples_a_placed_pdf_including_cropped_pages() {
+        // Build a clean-room 200×200 PDF: red top-left, blue top-right, empty bottom half.
+        let mut src = Session::new();
+        src.execute("file.new", &json!({"width": 200, "height": 200, "facingPages": false})).unwrap();
+        let left = src.execute("frame.create", &json!({"rect": [0, 0, 100, 100], "content": "unassigned"})).unwrap()["id"].as_u64().unwrap();
+        src.execute("object.color", &json!({"ids": [left], "color": "#ff0000"})).unwrap();
+        src.execute("object.stroke", &json!({"ids": [left], "swatch": "[None]"})).unwrap();
+        let right = src.execute("frame.create", &json!({"rect": [100, 0, 200, 100], "content": "unassigned"})).unwrap()["id"].as_u64().unwrap();
+        src.execute("object.color", &json!({"ids": [right], "color": "#0000ff"})).unwrap();
+        src.execute("object.stroke", &json!({"ids": [right], "swatch": "[None]"})).unwrap();
+        let pdf = designcraft_pdf::export_pdf(&src.doc().unwrap().doc, &src.cache, &Default::default()).unwrap();
+
+        let mut s = Session::new();
+        s.execute("file.new", &json!({"width": 400, "height": 400, "facingPages": false})).unwrap();
+        let pdf_id = s
+            .execute("file.place", &json!({"base64": crate::cmd::file::base64_encode(&pdf), "name": "art.pdf", "x": 50, "y": 50, "width": 200}))
+            .unwrap()["id"]
+            .as_u64()
+            .unwrap();
+        s.execute("object.fill", &json!({"swatch": "[Black]", "ids": [pdf_id]})).unwrap();
+        let target = s.execute("frame.create", &json!({"rect": [280, 280, 360, 360]})).unwrap()["id"].as_u64().unwrap();
+        s.execute("selection.set", &json!({"ids": [target]})).unwrap();
+        s.set_tool("eyedropper");
+
+        let click = |s: &mut Session, x: f64, y: f64| {
+            let pt = s.layout().to_canvas(designcraft_doc::SpreadRef::Doc(0), designcraft_geom::Point::new(x, y));
+            s.pointer(&designcraft_tools::PointerEvent::new(designcraft_tools::PointerKind::Down, pt.x, pt.y), crate::ViewInfo::at_zoom(1.0))
+                .unwrap();
+        };
+        // Top-left red quadrant -> red.
+        click(&mut s, 100.0, 100.0);
+        let [r, g, b, _] = swatch_color(&s, &s.doc().unwrap().doc.item(ItemId(target)).unwrap().fill.swatch).to_rgba8(1.0);
+        assert!(r > g.saturating_add(150) && r > b.saturating_add(150), "red from PDF, got [{r}, {g}, {b}]");
+        // Top-right blue quadrant -> blue.
+        click(&mut s, 200.0, 100.0);
+        let [r, g, b, _] = swatch_color(&s, &s.doc().unwrap().doc.item(ItemId(target)).unwrap().fill.swatch).to_rgba8(1.0);
+        assert!(b > r.saturating_add(150) && b > g.saturating_add(150), "blue from PDF, got [{r}, {g}, {b}]");
+        // Empty bottom half -> falls back to frame's [Black] fill.
+        click(&mut s, 150.0, 200.0);
+        assert_eq!(s.doc().unwrap().doc.item(ItemId(target)).unwrap().fill.swatch, "[Black]");
+
+        // Cropped to the top-right blue quadrant: the frame's bottom-centre now shows blue, not empty space.
+        s.edit(|d, _| {
+            let aid = d.item(ItemId(pdf_id)).and_then(|it| it.graphic()).ok_or(crate::EngineError::NoDocument)?.asset;
+            if let Some(asset) = d.assets.get_mut(&aid) {
+                std::sync::Arc::make_mut(asset).pdf_box = Some([0.5, 0.0, 1.0, 0.5]);
+            }
+            Ok(())
+        })
+        .unwrap();
+        click(&mut s, 150.0, 200.0);
+        let [r, g, b, _] = swatch_color(&s, &s.doc().unwrap().doc.item(ItemId(target)).unwrap().fill.swatch).to_rgba8(1.0);
+        assert!(b > r.saturating_add(150) && b > g.saturating_add(150), "blue from cropped PDF, got [{r}, {g}, {b}]");
+    }
+
+    /// An EPS isn't sampled: the Eyedropper takes its frame's attributes and says so.
+    #[test]
+    fn the_eyedropper_takes_the_frame_of_a_placed_eps() {
+        let eps = crate::cmd::file::eps_place_tests::tiff_eps();
+        let mut s = Session::new();
+        s.execute("file.new", &json!({})).unwrap();
+        let logo = s
+            .execute("file.place", &json!({"base64": crate::cmd::file::base64_encode(&eps), "name": "logo.eps", "x": 72, "y": 72, "width": 100}))
+            .unwrap()["id"]
+            .as_u64()
+            .unwrap();
+        s.execute("object.fill", &json!({"swatch": "[Black]", "ids": [logo]})).unwrap();
+        let target = s.execute("frame.create", &json!({"rect": [300, 300, 400, 400]})).unwrap()["id"].as_u64().unwrap();
+        s.execute("selection.set", &json!({"ids": [target]})).unwrap();
+        assert!(s.execute("color.sample", &json!({"at": [100, 90]})).is_err());
+        s.set_tool("eyedropper");
+        let pt = s.layout().to_canvas(designcraft_doc::SpreadRef::Doc(0), designcraft_geom::Point::new(100.0, 90.0));
+        s.pointer(&designcraft_tools::PointerEvent::new(designcraft_tools::PointerKind::Down, pt.x, pt.y), crate::ViewInfo::at_zoom(1.0)).unwrap();
+        assert_eq!(s.doc().unwrap().doc.item(ItemId(target)).unwrap().fill.swatch, "[Black]");
+        assert!(s.take_eyedropper_notices().iter().any(|n| n.text.starts_with("EPS")), "it says why no colour was sampled");
+    }
+
+    #[test]
+    fn overlapping_transparent_graphics_respect_frame_fill() {
+        let blue_png = designcraft_render::Rendered { width: 1, height: 1, pixels: vec![0, 0, 255, 255] }.to_png();
+        let svg = br##"<svg xmlns="http://www.w3.org/2000/svg" width="200" height="100"><rect x="0" y="0" width="100" height="100" fill="#ff0000"/></svg>"##;
+        let mut s = Session::new();
+        s.execute("file.new", &json!({})).unwrap();
+        s.execute("file.place", &json!({"base64": crate::cmd::file::base64_encode(&blue_png), "name": "bg.png", "x": 50, "y": 50, "width": 200}))
+            .unwrap();
+        let front = s
+            .execute("file.place", &json!({"base64": crate::cmd::file::base64_encode(svg), "name": "fg.svg", "x": 72, "y": 72, "width": 144}))
+            .unwrap()["id"]
+            .as_u64()
+            .unwrap();
+        let target = s.execute("frame.create", &json!({"rect": [300, 300, 400, 400]})).unwrap()["id"].as_u64().unwrap();
+        s.execute("selection.set", &json!({"ids": [target]})).unwrap();
+        s.set_tool("eyedropper");
+
+        // Each click with an empty Eyedropper: loaded, it would paint the graphic clicked.
+        let click = |s: &mut Session, x: f64, y: f64| {
+            s.execute("eyedropper.clear", &json!({})).unwrap();
+            let pt = s.layout().to_canvas(designcraft_doc::SpreadRef::Doc(0), designcraft_geom::Point::new(x, y));
+            s.pointer(&designcraft_tools::PointerEvent::new(designcraft_tools::PointerKind::Down, pt.x, pt.y), crate::ViewInfo::at_zoom(1.0))
+                .unwrap();
+        };
+
+        // Unfilled front SVG: the blue photo shows through its transparent right half and is sampled.
+        click(&mut s, 180.0, 100.0);
+        let fill = s.doc().unwrap().doc.item(ItemId(target)).unwrap().fill.swatch.clone();
+        let [r, g, b, _] = swatch_color(&s, &fill).to_rgba8(1.0);
+        assert!(b > r.saturating_add(150) && b > g.saturating_add(150), "blue behind unfilled transparent SVG, got [{r}, {g}, {b}]");
+
+        // Filled front SVG: its fill hides the photo behind it, so clicking the transparent area
+        // takes the front frame's own attributes (its fill swatch and stroke).
+        s.execute("object.fill", &json!({"swatch": "[Black]", "ids": [front]})).unwrap();
+        s.execute("object.stroke", &json!({"swatch": "[Black]", "weight": 4.0, "ids": [front]})).unwrap();
+        assert!(s.execute("color.sample", &json!({"at": [180, 100]})).is_err(), "filled front frame blocks sampling behind it");
+        click(&mut s, 180.0, 100.0);
+        let t = s.doc().unwrap().doc.item(ItemId(target)).unwrap();
+        assert_eq!(t.fill.swatch, "[Black]");
+        assert_eq!(t.stroke.weight, 4.0);
+
+        // Opaque red left half of the filled front SVG still samples red.
+        click(&mut s, 100.0, 100.0);
+        let fill = s.doc().unwrap().doc.item(ItemId(target)).unwrap().fill.swatch.clone();
+        let [r, g, b, _] = swatch_color(&s, &fill).to_rgba8(1.0);
+        assert!(r > g.saturating_add(150) && r > b.saturating_add(150), "red from opaque SVG half, got [{r}, {g}, {b}]");
+    }
+
+    #[test]
+    fn sampling_passes_through_transparent_fills_zero_opacity_corners_and_targets() {
+        let blue_png = designcraft_render::Rendered { width: 1, height: 1, pixels: vec![0, 0, 255, 255] }.to_png();
+        let svg = br##"<svg xmlns="http://www.w3.org/2000/svg" width="200" height="100"><rect x="0" y="0" width="100" height="100" fill="#ff0000"/></svg>"##;
+        let mut s = Session::new();
+        s.execute("file.new", &json!({})).unwrap();
+        let bg = s
+            .execute("file.place", &json!({"base64": crate::cmd::file::base64_encode(&blue_png), "name": "bg.png", "x": 50, "y": 50, "width": 200}))
+            .unwrap()["id"]
+            .as_u64()
+            .unwrap();
+        let front = s
+            .execute("file.place", &json!({"base64": crate::cmd::file::base64_encode(svg), "name": "fg.svg", "x": 72, "y": 72, "width": 144}))
+            .unwrap()["id"]
+            .as_u64()
+            .unwrap();
+        let target = s.execute("frame.create", &json!({"rect": [300, 300, 400, 400]})).unwrap()["id"].as_u64().unwrap();
+        s.execute("selection.set", &json!({"ids": [target]})).unwrap();
+
+        let assert_blue = |r: &serde_json::Value, why: &str| {
+            assert_eq!(r["from"].as_u64(), Some(bg), "{why}: {r}");
+            // With transparency on the spread the CMYK blend space softens pure blue, so check dominance.
+            let [red, green, blue, _] = Color::from_hex(r["color"].as_str().unwrap()).unwrap().to_rgba8(1.0);
+            assert!(blue > red.saturating_add(60) && blue > green.saturating_add(60), "{why}: {r}");
+        };
+
+        // 1. A gradient fill with zero-opacity stops does not cover the image behind it.
+        s.execute(
+            "object.gradient",
+            &json!({
+                "ids": [front],
+                "stops": [
+                    {"location": 0, "color": "#000000", "opacity": 0},
+                    {"location": 100, "color": "#000000", "opacity": 0}
+                ]
+            }),
+        )
+        .unwrap();
+        let r = s.execute("color.sample", &json!({"at": [180, 100]})).unwrap();
+        assert_blue(&r, "transparent gradient fill passes through to blue image");
+
+        // 2. A zero-opacity filled frame or zero-opacity group ancestor does not block sampling.
+        s.execute("object.fill", &json!({"swatch": "[Black]", "ids": [front]})).unwrap();
+        assert!(s.execute("color.sample", &json!({"at": [180, 100]})).is_err(), "opaque fill blocks before opacity=0");
+        s.execute("object.opacity", &json!({"ids": [front], "opacity": 0.0})).unwrap();
+        let r = s.execute("color.sample", &json!({"at": [180, 100]})).unwrap();
+        assert_blue(&r, "zero-opacity front SVG passes through to blue image");
+        s.execute("object.opacity", &json!({"ids": [front], "opacity": 1.0})).unwrap();
+        let buddy = s.execute("frame.create", &json!({"rect": [420, 420, 440, 440]})).unwrap()["id"].as_u64().unwrap();
+        let grp = s.execute("object.group", &json!({"ids": [front, buddy]})).unwrap()["id"].as_u64().unwrap();
+        s.execute("selection.set", &json!({"ids": [target]})).unwrap();
+        assert!(s.execute("color.sample", &json!({"at": [180, 100]})).is_err(), "opaque group blocks before opacity=0");
+        s.execute("object.opacity", &json!({"ids": [grp], "opacity": 0.0})).unwrap();
+        let r = s.execute("color.sample", &json!({"at": [180, 100]})).unwrap();
+        assert_blue(&r, "zero-opacity group ancestor passes through to blue image");
+        s.execute("object.opacity", &json!({"ids": [grp], "opacity": 1.0})).unwrap();
+
+        // 3. Rounded-corner cutout on a covering frame passes through to the image behind it.
+        let cover = s.execute("frame.create", &json!({"rect": [60, 150, 160, 250]})).unwrap()["id"].as_u64().unwrap();
+        s.execute("object.fill", &json!({"swatch": "[Black]", "ids": [cover]})).unwrap();
+        s.execute("object.cornerOptions", &json!({"ids": [cover], "shape": "rounded", "size": 40.0})).unwrap();
+        s.execute("selection.set", &json!({"ids": [target]})).unwrap();
+        assert!(s.execute("color.sample", &json!({"at": [110, 200]})).is_err(), "interior of rounded frame blocks");
+        let r = s.execute("color.sample", &json!({"at": [64, 154]})).unwrap();
+        assert_blue(&r, "outside rounded corner cutout passes through to blue image");
+
+        // 4. A selected colouring target overlapping an image does not block its own sample.
+        s.execute("selection.set", &json!({"ids": [cover]})).unwrap();
+        let r = s.execute("color.sample", &json!({"at": [110, 200]})).unwrap();
+        assert_blue(&r, "selected overlapping target is excluded from discovery blockers");
+
+        // 5. Radial gradient preserves renderer's un-clamped ry for sub-1e-3 vectors, and gradient
+        // coverage uses u8-quantized display_stops alphas.
+        let grad_frame = s.execute("frame.create", &json!({"rect": [165, 165, 245, 245]})).unwrap()["id"].as_u64().unwrap();
+        s.execute("selection.set", &json!({"ids": [target]})).unwrap();
+        s.execute(
+            "object.gradient",
+            &json!({
+                "ids": [grad_frame],
+                "kind": "radial",
+                "from": [205.0, 205.0],
+                "to": [205.0005, 205.0],
+                "stops": [
+                    {"location": 0, "color": "#000000", "opacity": 100.0},
+                    {"location": 100, "color": "#000000", "opacity": 0.0}
+                ]
+            }),
+        )
+        .unwrap();
+        assert!(s.execute("color.sample", &json!({"at": [205.0, 205.0]})).is_err(), "opaque radial centre blocks");
+        let r = s.execute("color.sample", &json!({"at": [205.0, 205.0 - 0.00075]})).unwrap();
+        assert_blue(&r, "point outside un-clamped radial ry passes through to blue image");
+
+        // Stop 0 has opacity 0.2% (0.002, rounds to 1/255 in color_of) -> stop 1 has 0% (0/255); at
+        // t=0.4 quantized interpolation is 0.6 (rounds to 1/255, covers) and at t=0.6 it is 0.4 (0/255, passes).
+        s.execute(
+            "object.gradient",
+            &json!({
+                "ids": [grad_frame],
+                "kind": "linear",
+                "angle": 0,
+                "stops": [
+                    {"location": 0, "color": "#000000", "opacity": 0.2},
+                    {"location": 100, "color": "#000000", "opacity": 0.0}
+                ]
+            }),
+        )
+        .unwrap();
+        assert!(s.execute("color.sample", &json!({"at": [197, 205]})).is_err(), "quantized u8 stop alpha covers at t=0.4");
+        let r = s.execute("color.sample", &json!({"at": [213, 205]})).unwrap();
+        assert_blue(&r, "quantized u8 stop alpha passes through at t=0.6");
     }
 }
 

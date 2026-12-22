@@ -17,6 +17,7 @@ fn key(c: Color) -> ColorKey {
         Color::Rgb { r, g, b: bl } => (0, [b(r), b(g), b(bl), 0]),
         Color::Cmyk { c, m, y, k } => (1, [b(c), b(m), b(y), b(k)]),
         Color::Gray { k } => (2, [b(k), 0, 0, 0]),
+        Color::Lab { l, a, b: bl } => (3, [b(l), b(a), b(bl), 0]),
     }
 }
 

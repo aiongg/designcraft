@@ -214,6 +214,7 @@ pub(super) fn colour(c: Color) -> co::Colour {
         Color::Rgb { r, g, b } => (co::ColourSpace::Rgb, vec![r, g, b]),
         Color::Cmyk { c, m, y, k } => (co::ColourSpace::Cmyk, vec![c, m, y, k]),
         Color::Gray { k } => (co::ColourSpace::Gray, vec![1.0 - k]),
+        Color::Lab { l, a, b } => (co::ColourSpace::Lab, vec![l, a, b]),
     };
     co::Colour { space, components: components.into_iter().map(f64::from).collect(), profile: None, spot: None }
 }

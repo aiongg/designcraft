@@ -45,6 +45,7 @@ pub mod stories;
 pub mod story;
 pub mod structure;
 pub mod styles;
+mod swatch_list;
 mod swatch_refs;
 pub mod table;
 pub mod time;
@@ -89,7 +90,8 @@ pub use structure::{
     MAX_STRUCTURE_DEPTH, PRESET_TAGS, ParaRole, PresetTag, StructNode, StructRole, XmlContent, XmlElement, pdf_para_role, preset, struct_role,
 };
 pub use styles::*;
-pub use swatch_refs::AdoptedStyles;
+pub use swatch_list::{SwatchDeletion, SwatchList, SwatchMerge, SwatchOrder, SwatchReplacement, repaired_swatches};
+pub use swatch_refs::{AdoptedStyles, AdoptedSwatches, SwatchAdoption, SwatchClash, SwatchSite, SwatchUsage};
 pub use table::*;
 pub use xref::{ANCHOR_MARK, CrossRef, TextAnchor, XREF_MARK, XrefFormat};
 
@@ -1399,6 +1401,17 @@ impl Asset {
             self.mime.as_str(),
             "image/png" | "image/jpeg" | "image/gif" | "image/webp" | "image/tiff" | "image/bmp" | "image/vnd.adobe.photoshop"
         )
+    }
+
+    /// A placed graphic whose colours can be sampled (a raster image, SVG or PDF), as opposed to an EPS, media
+    /// (video/audio) or an unrecognised blob.
+    pub fn is_graphic(&self) -> bool {
+        self.is_raster() || matches!(self.mime.as_str(), "image/svg+xml" | "application/pdf")
+    }
+
+    /// An EPS file.
+    pub fn is_eps(&self) -> bool {
+        self.mime == "application/postscript"
     }
 }
 

@@ -132,6 +132,14 @@ pub const UI_COMMANDS: &[(&str, &str, Option<&str>, &str)] = &[
     ("app.qrCode", "Generate QR Code…", None, "{} — the QR Code dialog (object.qrCode does the work)"),
     ("app.userDictionary", "User Dictionary…", None, "{} — hyphenation exceptions (hyphenation.* commands)"),
     ("app.fittingOptions", "Frame Fitting Options…", None, "{} — the dialog for object.fittingOptions"),
+    ("app.eyedropperOptions", "Eyedropper Options…", None, "{} — the attributes the Eyedropper copies (the dialog for tool.eyedropperSettings)"),
+    (
+        "app.eyedropperPickUp",
+        "Pick Up Attributes with the Eyedropper",
+        None,
+        "{} — loads the Eyedropper from the selected object or text (eyedropper.pickUp)",
+    ),
+    ("app.eyedropperApply", "Apply the Eyedropper's Attributes", None, "{} — gives the selection what the Eyedropper holds (eyedropper.apply)"),
     ("app.menus", "Menus…", None, "{} — show or hide menu items"),
     ("window.hideMenuItem", "Hide Menu Item", None, "{item: \"Menu/Label\", hidden?: bool}"),
     ("edit.dynamicSpelling", "Dynamic Spelling", None, "{on?: bool} — underline misspelled words on the canvas"),
@@ -454,6 +462,18 @@ pub const UI_COMMANDS: &[(&str, &str, Option<&str>, &str)] = &[
         "Formatting Affects Text",
         Some("J"),
         "{on?: bool} — with text frames selected, colours go to their text (on) or the frames (off); toggles without `on`",
+    ),
+    (
+        "app.colorEntryMode",
+        "Next Color Model",
+        None,
+        "{mode?: cmyk|rgb|hsb|lab|next} — the Color panel's colour model; without `mode`, the next of CMYK, RGB and Lab → {mode}",
+    ),
+    (
+        "app.colorSlidersTandem",
+        "Move Color Sliders in Tandem",
+        None,
+        "{on?: bool} — the Color panel's CMYK, RGB and Lab sliders move together, in proportion, without Shift; toggles without `on` → {on}",
     ),
     (
         "color.defaultFillStroke",

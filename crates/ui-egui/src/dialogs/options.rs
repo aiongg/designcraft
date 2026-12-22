@@ -41,12 +41,16 @@ pub fn open_swatch_options(app: &mut DesignApp, name: &str) -> Result<(), String
     Ok(())
 }
 
+/// The draft fields of a Lab colour's channels (`b` is RGB's blue).
+pub(super) const LAB_KEYS: [&str; 3] = ["labL", "labA", "labB"];
+
 /// Write `c`'s channels in `mode` (default: the colour's own model).
 pub(super) fn set_color(f: &mut Map<String, Value>, c: Color, mode: Option<&str>) {
     let mode = mode.unwrap_or(match c {
         Color::Cmyk { .. } => "cmyk",
         Color::Rgb { .. } => "rgb",
         Color::Gray { .. } => "gray",
+        Color::Lab { .. } => "lab",
     });
     f.insert("mode".into(), json!(mode));
     match mode {
@@ -62,6 +66,12 @@ pub(super) fn set_color(f: &mut Map<String, Value>, c: Color, mode: Option<&str>
             };
             f.insert("gray".into(), json!((f64::from(k) * 1000.0).round() / 10.0));
         }
+        "lab" => {
+            let l = c.to_lab();
+            for (k, v) in LAB_KEYS.iter().zip([l.l, l.a, l.b]) {
+                f.insert((*k).into(), json!((f64::from(v) * 100.0).round() / 100.0));
+            }
+        }
         _ => {
             for (k, v) in ["c", "m", "y", "k"].iter().zip(c.to_cmyk()) {
                 f.insert((*k).into(), json!((f64::from(v) * 1000.0).round() / 10.0));
@@ -76,6 +86,11 @@ pub(super) fn dialog_color(f: &Map<String, Value>) -> Option<Color> {
     match f.get("mode").and_then(Value::as_str)? {
         "rgb" => Some(Color::rgb(n("r", 255.0)?, n("g", 255.0)?, n("b", 255.0)?)),
         "gray" => Some(Color::gray(n("gray", 100.0)?)),
+        "lab" => {
+            let [l, a, b] = LAB_KEYS.map(|k| f.get(k).and_then(Value::as_f64).map(|v| v as f32));
+            let designcraft_color::cms::Lab { l, a, b } = designcraft_color::cms::Lab::stored(l?, a?, b?);
+            Some(Color::lab(l, a, b))
+        }
         _ => Some(Color::cmyk(n("c", 100.0)?, n("m", 100.0)?, n("y", 100.0)?, n("k", 100.0)?)),
     }
 }
@@ -86,6 +101,7 @@ fn color_json(c: Color) -> Value {
         Color::Cmyk { c, m, y, k } => json!({"model": "cmyk", "c": c, "m": m, "y": y, "k": k}),
         Color::Rgb { r, g, b } => json!([r, g, b]),
         Color::Gray { k } => json!({"gray": k}),
+        Color::Lab { l, a, b } => json!({"model": "lab", "l": l, "a": a, "b": b}),
     }
 }
 

@@ -1,5 +1,4 @@
 use super::frame::{Prefs, text_frame_options};
-use super::values::lab_to_color;
 use super::{
     Color, ColorType, El, Gradient, GradientKind, GradientStop, HashMap, HashSet, Importer, Styles, Swatch, SwatchValue, TextFrameOptions,
     TopLevelNode, names, swatch,
@@ -12,7 +11,9 @@ impl<'r> Importer<'r> {
         let v = e.color_value();
         let c = match e.space() {
             craft_idml::model::ColorSpace::Rgb if v.len() >= 3 => Color::rgb((v[0] / 255.0) as f32, (v[1] / 255.0) as f32, (v[2] / 255.0) as f32),
-            craft_idml::model::ColorSpace::Lab if v.len() >= 3 => lab_to_color(v[0] as f32, v[1] as f32, v[2] as f32),
+            craft_idml::model::ColorSpace::Lab if v.len() >= 3 => {
+                Color::lab((v[0] as f32).clamp(0.0, 100.0), (v[1] as f32).clamp(-128.0, 127.0), (v[2] as f32).clamp(-128.0, 127.0))
+            }
             _ if v.len() >= 4 => Color::cmyk((v[0] / 100.0) as f32, (v[1] / 100.0) as f32, (v[2] / 100.0) as f32, (v[3] / 100.0) as f32),
             _ => return None,
         };
@@ -21,6 +22,7 @@ impl<'r> Importer<'r> {
             Color::Rgb { r, g, b } => [r, g, b, 0.0],
             Color::Cmyk { c, m, y, k } => [c, m, y, k],
             Color::Gray { k } => [k, 0.0, 0.0, 0.0],
+            Color::Lab { l, a, b } => [l, a, b, 0.0],
         };
         if !parts.iter().all(|v| v.is_finite()) {
             return None;
@@ -112,7 +114,7 @@ impl<'r> Importer<'r> {
                 self.hidden_colors.insert(id.to_string(), c);
                 continue;
             }
-            let named = !name.starts_with("C=") && !name.starts_with("R=");
+            let named = !name.starts_with("C=") && !name.starts_with("R=") && !name.starts_with("L=");
             self.swatch_names.insert(id.to_string(), name.to_string());
             order.push((
                 id.to_string(),
@@ -257,6 +259,7 @@ impl<'r> Importer<'r> {
                 Color::Cmyk { c, m, y, k } => designcraft_color::swatch::cmyk_name(c, m, y, k),
                 Color::Rgb { r, g, b } => format!("R={} G={} B={}", (r * 255.0).round(), (g * 255.0).round(), (b * 255.0).round()),
                 Color::Gray { k } => format!("K={}", (k * 100.0).round()),
+                Color::Lab { .. } => designcraft_color::swatch::value_name(c),
             };
             if !self.swatches.iter().any(|s| s.name == name) {
                 self.swatches.push(Swatch {

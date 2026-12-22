@@ -49,6 +49,11 @@ pub(crate) fn regular(c: &Color, out: ColorOut<'_>) -> krilla::color::RegularCol
         Color::Cmyk { c, m, y, k } => R::Cmyk(cmyk::Color::new(q(c), q(m), q(y), q(k))),
         // DesignCraft grey is ink coverage (0 = white); PDF DeviceGray is lightness.
         Color::Gray { k } => R::Luma(luma::Color::new(q(1.0 - k))),
+        // `resolve` leaves none; the display colour if it ever does.
+        Color::Lab { .. } => {
+            let [r, g, b] = out.cms.display_rgb(c);
+            R::Rgb(rgb::Color::new(q(r), q(g), q(b)))
+        }
     }
 }
 
@@ -109,7 +114,7 @@ pub(crate) fn solid_fill(c: krilla::color::Color, opacity: f32) -> Fill {
 impl Exporter<'_> {
     /// How this export writes colours (Output conversion, PDF/A's RGB).
     pub(crate) fn color_out(&self) -> ColorOut<'_> {
-        ColorOut { rgb_only: self.rgb_only, srgb: self.srgb, to_cmyk: self.to_cmyk.as_deref(), cms: &self.cms }
+        ColorOut { rgb_only: self.rgb_only, srgb: self.srgb, to_cmyk: self.to_cmyk.as_deref(), print: self.for_print(), cms: &self.cms }
     }
 
     /// A print document, or a PDF/X file (whose output intent is CMYK).

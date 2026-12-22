@@ -2,8 +2,8 @@
 //! documents and applications. Big-endian: a signature, version 1.0, a block count, then blocks —
 //! group start/end and colour entries (UTF-16 name, colour model, f32 values, colour type).
 
+use crate::Color;
 use crate::swatch::{ColorType, Swatch, SwatchValue};
-use crate::{Color, cms};
 
 #[derive(Debug, thiserror::Error, PartialEq)]
 pub enum AseError {
@@ -104,12 +104,9 @@ pub fn read(bytes: &[u8]) -> Result<Vec<Swatch>, AseError> {
             b"RGB " => Color::Rgb { r: b.f32()?.clamp(0.0, 1.0), g: b.f32()?.clamp(0.0, 1.0), b: b.f32()?.clamp(0.0, 1.0) },
             b"Gray" => Color::Gray { k: (1.0 - b.f32()?).clamp(0.0, 1.0) },
             b"LAB " => {
-                let (l, a, bb) = (b.f32()?, b.f32()?, b.f32()?);
-                let [r, g, bl] = cms::lab::lab_to_srgb(cms::Lab { l: l * 100.0, a, b: bb });
-                if ![r, g, bl].iter().all(|v| v.is_finite()) {
-                    continue;
-                }
-                Color::Rgb { r: r.clamp(0.0, 1.0), g: g.clamp(0.0, 1.0), b: bl.clamp(0.0, 1.0) }
+                // The file's L is 0..=1; rounding gives back the L that was divided by 100.
+                let l = ((f64::from(b.f32()?) * 1e6).round() / 1e4) as f32;
+                Color::Lab { l: l.clamp(0.0, 100.0), a: b.f32()?.clamp(-128.0, 127.0), b: b.f32()?.clamp(-128.0, 127.0) }
             }
             _ => continue,
         };
@@ -143,6 +140,7 @@ pub fn write(swatches: &[Swatch]) -> Vec<u8> {
             Color::Cmyk { c, m, y, k } => (b"CMYK", vec![c, m, y, k]),
             Color::Rgb { r, g, b } => (b"RGB ", vec![r, g, b]),
             Color::Gray { k } => (b"Gray", vec![1.0 - k]),
+            Color::Lab { l, a, b } => (b"LAB ", vec![l / 100.0, a, b]),
         };
         b.extend(model);
         for v in vals {
@@ -187,14 +185,23 @@ mod tests {
                 hidden: false,
                 overprint: false,
             },
+            Swatch {
+                name: "Plum".into(),
+                value: SwatchValue::Color { color: Color::Lab { l: 60.0, a: 40.5, b: -30.0 }, color_type: ColorType::Process },
+                locked: false,
+                named: true,
+                hidden: false,
+                overprint: false,
+            },
             Swatch { name: "[Paper]".into(), value: SwatchValue::Paper { color: Color::WHITE }, locked: true, named: true, hidden: false, overprint: false },
         ];
         let bytes = write(&sw);
         let back = read(&bytes).unwrap();
-        assert_eq!(back.len(), 2);
+        assert_eq!(back.len(), 3);
         assert_eq!(back[0].name, "Sky");
         assert_eq!(back[0].value, sw[0].value);
         assert_eq!(back[1].value, sw[1].value);
+        assert_eq!(back[2].value, sw[2].value);
         assert_eq!(read(b"nope"), Err(AseError::Signature));
         assert_eq!(read(&bytes[..bytes.len() - 3]), Err(AseError::Truncated));
         // A group around a Lab colour.

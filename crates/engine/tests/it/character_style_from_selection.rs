@@ -149,7 +149,12 @@ fn character_capture_retains_deleted_fill_and_reuses_it_after_native_reopen() {
         } else {
             s.execute("type.char", &json!({"fill": "Ink"})).unwrap();
         }
-        s.execute("swatch.delete", &json!({"name": "Ink"})).unwrap();
+        // As in a file that names a swatch it doesn't hold.
+        s.edit(|d, _| {
+            d.swatches.retain(|w| w.name != "Ink");
+            Ok(())
+        })
+        .unwrap();
         s.doc().unwrap().doc.check().unwrap();
         let before = document(&s);
         let selection = s.doc().unwrap().selection.clone();
@@ -201,7 +206,12 @@ fn character_capture_rejects_explicit_missing_fills_without_losing_redo() {
     s.execute("swatch.create", &json!({"name": "Ink", "color": "#ff0000"})).unwrap();
     select(&mut s, sid, 0, 5);
     s.execute("type.char", &json!({"fill": "Ink"})).unwrap();
-    s.execute("swatch.delete", &json!({"name": "Ink"})).unwrap();
+    // As in a file that names a swatch it doesn't hold.
+    s.edit(|d, _| {
+        d.swatches.retain(|w| w.name != "Ink");
+        Ok(())
+    })
+    .unwrap();
     s.execute("style.character.create", &json!({"name": "Redo sentinel"})).unwrap();
     let redo_doc = s.doc().unwrap().doc.clone();
     let redo_selection = s.doc().unwrap().selection.clone();
