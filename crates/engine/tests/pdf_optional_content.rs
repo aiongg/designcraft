@@ -224,7 +224,9 @@ fn archival_export_still_rejects_unvalidated_placed_pdf() {
 
     let error = export_pdf(&doc, &Cache::new(), &PdfOptions { standard: Standard::PdfA2b, ..Default::default() }).unwrap_err();
 
-    assert!(error.to_string().contains("EmbeddedPDF"), "{error}");
+    let error = error.to_string();
+    assert!(error.contains("doesn't meet PDF/A-2b") && error.contains("placed PDF files can't be checked"), "{error}");
+    assert!(error.contains("layers.pdf"), "names the file: {error}");
 }
 
 #[test]
