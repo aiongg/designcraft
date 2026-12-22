@@ -15,8 +15,8 @@ use serde_json::{Value, json};
 
 use super::preview::{self, Preview};
 use super::{
-    CARRIED, DOCUMENT, ID, PRINT_SECTIONS, PRINTER_CHOSEN, SAVE, SectionSpec, advanced, color, edited, forget_printer, general, ink_notes,
-    leave_printer, listed, same_document, say, separations, settings, setup, system_printer,
+    CARRIED, DOCUMENT, ID, PRINT_SECTIONS, PRINTER_CHOSEN, SAVE, SectionSpec, advanced, choose_printer, color, edited, forget_printer, general,
+    ink_notes, listed, same_document, say, separations, settings, setup, system_printer,
 };
 use crate::DesignApp;
 use crate::dialogs::print_controls::{Printers, Spooler};
@@ -60,7 +60,7 @@ const OWN_FIELDS: [&str; 14] = [
     CARRIED,
     DOCUMENT,
     PRINTER_CHOSEN,
-    settings::KEPT,
+    settings::OPENED,
     color::CONDITION,
     preview::SHEET,
 ];
@@ -189,12 +189,13 @@ fn pass(app: &mut DesignApp, ctx: &egui::Context, enabled: bool, host: &mut Runt
         }
         edited(&mut d);
     }
-    if let Some(Destination::Printer(name)) = hosted.take_printer_chosen()
-        && name != d.s("printer")
-    {
-        leave_printer(&mut d);
-        d.fields.insert("printer".into(), json!(name));
-        edited(&mut d);
+    // Read from the settings: craft-print's sections layout doesn't report the pick (`take_printer_chosen`).
+    let picked = match &hosted.state().settings.destination {
+        Destination::Printer(name) if *name != d.s("printer") => Some(name.clone()),
+        _ => None,
+    };
+    if let Some(name) = picked {
+        choose_printer(&mut d, &name);
         app.ui.print_printer = name;
     }
     if hosted.take_refresh() {
@@ -216,7 +217,6 @@ fn pass(app: &mut DesignApp, ctx: &egui::Context, enabled: bool, host: &mut Runt
         if app.ui.dialog.as_ref().is_some_and(|open| open.id != ID) {
             return host.close(ctx);
         }
-        settings::release_changed(&mut d);
         ctx.request_repaint();
     }
     if let Some(said) = general::range_announcement(app, &before, &d) {
@@ -275,7 +275,7 @@ fn settle(lang: &str, d: &mut Dialog, ctx: &egui::Context, spooler: &Spooler) {
     #[cfg(windows)]
     {
         let printer = d.s("printer");
-        d.print_driver.poll_paper(ctx, &printer, spooler);
+        d.print_driver.poll_papers(ctx, &printer, spooler);
     }
 }
 
@@ -322,31 +322,49 @@ pub(super) fn printers_arrived(lang: &str, d: &mut Dialog, found: Option<Printer
     d.fields.insert("printer".into(), json!(next));
 }
 
-/// Makes the row show the value that prints. A number stands as text in a row of text or choices, and a value a menu or a
-/// radio group doesn't list gets an entry of its own; text that is a number counts as one in a row of numbers, also in the
-/// draft, where the command wants a number. An empty value is the row's default, as the job takes it.
+/// Makes the row show the value that prints, or the one the job is refused for. A number stands as text in a row of text
+/// or choices, and a value a menu or a radio group doesn't list gets an entry of its own. Text that is a number counts as
+/// one in a row of numbers, also in the draft, where the command wants a number; what such a row can't hold shows as text.
+/// An empty value, and `false` in a menu without a choice for none, is the row's default, in the draft too.
 fn show_value(row: &mut Param, d: &mut Dialog, fields: &mut DialogFields) {
     let Some(value) = fields.get(&row.key).cloned() else { return };
     let key = row.key.as_str();
-    match &mut row.kind {
-        ParamKind::Int { .. } | ParamKind::Number { .. } => {
-            let FieldValue::Text(text) = value else { return };
-            let text = text.trim();
-            let whole = text.parse::<i64>().ok().map(|n| (json!(n), FieldValue::Int(n)));
-            let real = || text.parse::<f64>().ok().filter(|n| n.is_finite()).map(|n| (json!(n), FieldValue::Number(n)));
-            if let Some((number, shown)) = whole.or_else(real) {
-                d.fields.insert(key.to_owned(), number);
+    let text = text_of(&value);
+    let range = match &row.kind {
+        ParamKind::Int { min, max, .. } => Some((true, min.map(|n| n as f64), max.map(|n| n as f64))),
+        ParamKind::Number { min, max, .. } => Some((false, *min, *max)),
+        _ => None,
+    };
+    if let Some((whole, min, max)) = range {
+        let number = text.trim().parse::<f64>().ok().filter(|n| n.is_finite());
+        let fits = |n: &f64| (!whole || n.fract() == 0.0) && min.is_none_or(|min| *n >= min) && max.is_none_or(|max| *n <= max);
+        match number.filter(fits) {
+            Some(n) => {
+                let shown = if n.fract() == 0.0 && n.abs() < 1.0e15 { FieldValue::Int(n as i64) } else { FieldValue::Number(n) };
+                // Showing a number changes nothing, however it is written.
+                if d.fields.get(key).and_then(Value::as_f64) != Some(n) {
+                    d.fields.insert(key.to_owned(), serde_json::to_value(&shown).unwrap_or_default());
+                }
                 fields.set(key, shown);
-            } else if text.is_empty() {
+            }
+            None if text.trim().is_empty() => {
                 d.fields.remove(key);
                 fields.remove(key);
             }
+            None => {
+                fields.set(key, text);
+                row.kind = ParamKind::text("");
+            }
         }
-        ParamKind::Text { .. } => fields.set(key, text_of(&value)),
+        return;
+    }
+    match &mut row.kind {
+        ParamKind::Text { .. } => fields.set(key, text),
         ParamKind::Choice { options, .. } | ParamKind::Radio { options, .. } => {
-            let text = text_of(&value);
+            let text = if value == FieldValue::Bool(false) { String::new() } else { text };
             let known = options.iter().any(|(id, _)| *id == text);
             if text.is_empty() && !known {
+                d.fields.remove(key);
                 fields.remove(key);
                 return;
             }
@@ -359,11 +377,11 @@ fn show_value(row: &mut Param, d: &mut Dialog, fields: &mut DialogFields) {
     }
 }
 
-/// A value as the text of a row; `false` is how some settings write none.
+/// A value as the text of a row.
 fn text_of(value: &FieldValue) -> String {
     match serde_json::to_value(value).unwrap_or_default() {
         Value::String(text) => text,
-        Value::Null | Value::Bool(false) => String::new(),
+        Value::Null => String::new(),
         other => other.to_string(),
     }
 }

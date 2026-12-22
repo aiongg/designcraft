@@ -1,5 +1,5 @@
-//! The `marks`, `bleed` and `slug` parameters, which `file.exportPdf`, `file.print`, `book.exportPdf`, `file.printBooklet`
-//! and `file.package`'s `pdf` read alike.
+//! The `marks`, `bleed` and `slug` parameters, which `file.exportPdf`, `file.print`, `book.exportPdf` and `file.package`'s `pdf`
+//! read alike. `file.printBooklet` takes `marks` and `bleed`, and refuses `slug`.
 
 use designcraft_pdf::{MarkStyle, Marks, Slug};
 use serde_json::{Map, Value};

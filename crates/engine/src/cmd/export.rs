@@ -38,6 +38,9 @@ pub use settings::{Unknown, from_params, print_stored_keys};
 pub use simulate_overprint::{OverprintRuledOut, simulate_overprint_ruled_out};
 
 #[cfg(test)]
+#[cfg(not(target_arch = "wasm32"))]
+mod blank_tests;
+#[cfg(test)]
 mod text_tests;
 
 #[cfg(test)]

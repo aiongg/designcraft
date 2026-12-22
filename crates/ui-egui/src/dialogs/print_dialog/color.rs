@@ -12,12 +12,12 @@ use craft_ui::runtime::env::Label;
 use designcraft_color::cms::{self, ProfileKind};
 use designcraft_engine::cmd::{
     DEFAULT_PRINT_PROOF_RESOLUTION, DOCUMENT_CMYK, PRINT_DOUBLE_CONVERSION, PRINT_PROOF_CMYK_NUMBERS, PRINT_PROOF_PICTURES, PRINT_PROOF_RESOLUTIONS,
-    PRINT_PROOF_RGB_NUMBERS, PROOF_NEEDS_COLOR_MANAGEMENT, check_print_colors,
+    PRINT_PROOF_RGB_NUMBERS, PROOF_NEEDS_COLOR_MANAGEMENT, PrintPageColors, PrintPictures, PrintSentColors, check_print_colors, print_sent_colors,
 };
 use serde_json::{Map, Value, json};
 
 use super::host::choice;
-use super::{SectionSpec, print_choice, seed_field};
+use super::{SectionSpec, print_choice, seed_field, separations};
 use crate::DesignApp;
 use crate::dialogs::{Dialog, proof_form};
 use crate::i18n::tr;
@@ -59,6 +59,10 @@ const PROOF_CHOSEN: &str =
 const DOCUMENT_CHOSEN: &str = "Available again: Composite Gray and CMYK, Separations, PDF standards, Print as Bitmap";
 
 const HANDLING: [(&str, &str); 2] = [("app", "Let DesignCraft Determine Colors"), ("printer", "Let Printer Determine Colors")];
+
+/// Why the printer can't determine the colours while the PDF standard or the stored output settings convert them.
+const SETTINGS_CONVERT: &str =
+    "These PDF settings convert the colors, so the printer can't determine them. Pick Composite RGB or Composite CMYK instead.";
 
 fn line(lang: &str, key: &str, text: &str) -> Param {
     Param::content_line(key, tr(lang, text).to_owned())
@@ -117,6 +121,16 @@ pub(super) fn output_rows(app: &DesignApp, d: &Dialog) -> Vec<Param> {
     let mut whys: Vec<&str> = ruled_out.iter().map(|(_, why)| *why).collect();
     whys.dedup();
     rows.extend(whys.into_iter().enumerate().map(|(at, why)| line(lang, &format!("colorModeNote{at}"), why)));
+    let sent = sent(d);
+    if sent.rules_printer_out() && sent.pictures.is_none() {
+        let profile = match &sent.pages {
+            PrintPageColors::Cmyk(name) if name != DOCUMENT_CMYK => name.as_str(),
+            PrintPageColors::Cmyk(_) => tr(lang, "the document's CMYK"),
+            _ => cms::SRGB,
+        };
+        let said = tr(lang, "With these PDF settings, the colors are written in {profile}.").replace("{profile}", profile);
+        rows.push(Param::content_line("outputNote", said));
+    }
     rows.push(Param::new("textAsBlack", tr(lang, "Text As Black").to_owned(), ParamKind::bool(false)));
     rows
 }
@@ -136,8 +150,10 @@ pub(super) fn output_seed(d: &mut Dialog, params: &Value) {
 pub(super) fn output_params(d: &Dialog, params: &mut Value) {
     params["colorMode"] = if d.b("grayscale") { json!("gray") } else { print_choice(d, "colorMode", json!("unchanged")) };
     params["textAsBlack"] = json!(d.b("textAsBlack"));
-    // A conversion stored with the document gives way to a mode or a proof that converts: they are one choice.
-    if (converts(d) || proof(d))
+    // A conversion stored with the document gives way to a mode or a proof that converts: they are one choice. One
+    // into RGB also gives way to pages made from plates, which need the document's inks.
+    let to_rgb = params["output"]["destination"].as_str().is_some_and(|name| name.trim() == cms::SRGB);
+    if (converts(d) || proof(d) || (to_rgb && separations::from_plates(d)))
         && let Some(output) = params.get_mut("output").and_then(Value::as_object_mut)
     {
         output.remove("conversion");
@@ -156,6 +172,11 @@ pub(super) fn output_check(d: &Dialog) -> Option<String> {
     let ruled_out = ruled_out(d).iter().find(|(id, _)| *id == mode).map(|(_, why)| *why);
     let why = ruled_out.or_else(|| (proof(d) && chosen(d, "standard", "none") != "none").then_some(NO_STANDARD));
     why.map(str::to_owned)
+}
+
+/// What the job's file holds, with the settings stored with the document that have no control here.
+fn sent(d: &Dialog) -> PrintSentColors {
+    print_sent_colors(&super::print_params(d))
 }
 
 /// Whether the mode writes every colour as RGB or as CMYK.
@@ -179,12 +200,14 @@ fn profile(d: &Dialog) -> String {
 }
 
 /// What the note says when the printer handles the colours: what the pages it gets are written as.
-fn printer_note(mode: &str) -> &'static str {
-    match mode {
-        "gray" => "DesignCraft writes the pages in gray. The printer handles the rest.",
-        "rgb" => "DesignCraft writes the pages in sRGB. The printer handles the rest.",
-        "cmyk" => "DesignCraft writes the pages in the document's CMYK. The printer handles the rest.",
-        _ => "The printer converts the colors; DesignCraft sends them unchanged.",
+fn printer_note(sent: &PrintSentColors) -> &'static str {
+    match (sent.pictures, &sent.pages) {
+        (Some(PrintPictures::Gray | PrintPictures::Plates), _) => "DesignCraft sends the pages as gray pictures. The printer handles the rest.",
+        (Some(PrintPictures::Rgb | PrintPictures::Proof), _) => "DesignCraft sends the pages as RGB pictures. The printer handles the rest.",
+        (Some(PrintPictures::Cmyk), _) => "DesignCraft sends the pages as CMYK pictures. The printer handles the rest.",
+        (None, PrintPageColors::Srgb) => "DesignCraft writes the pages in sRGB. The printer handles the rest.",
+        (None, PrintPageColors::Cmyk(_)) => "DesignCraft writes the pages in the document's CMYK. The printer handles the rest.",
+        (None, PrintPageColors::Document) => "The printer converts the colors; DesignCraft sends them unchanged.",
     }
 }
 
@@ -215,19 +238,20 @@ fn profile_row(lang: &str, d: &Dialog) -> Param {
 
 fn rows(app: &mut DesignApp, d: &Dialog) -> Vec<Param> {
     let lang = &app.ui.language;
-    let (mode, by_app) = (mode(d), by_app(d));
+    let (sent, by_app) = (sent(d), by_app(d));
+    let mut handling = Param::new("colorHandling", tr(lang, "Color Handling:").to_owned(), choice(lang, &HANDLING, ParamKind::choice));
+    if sent.rules_printer_out() {
+        handling = handling.disabled_option("printer", tr(lang, SETTINGS_CONVERT).to_owned());
+    }
     let mut rows = source_rows(lang, d);
-    rows.extend([
-        Param::new("colorHandling", tr(lang, "Color Handling:").to_owned(), choice(lang, &HANDLING, ParamKind::choice)),
-        profile_row(lang, d),
-    ]);
+    rows.extend([handling, profile_row(lang, d)]);
     if let Some(why) = unavailable(d) {
         rows.push(line(lang, "printerProfileNote", why));
     }
     rows.extend(preserve_rows(lang, d));
     if !by_app {
-        rows.push(line(lang, "colorNote", printer_note(if proof(d) { "rgb" } else { &mode })));
-    } else if mode != "unchanged" && !proof(d) {
+        rows.push(line(lang, "colorNote", if sent.rules_printer_out() { SETTINGS_CONVERT } else { printer_note(&sent) }));
+    } else if sent.converted() && !proof(d) {
         rows.push(line(lang, "colorNote", PRINT_DOUBLE_CONVERSION));
     }
     rows.extend(printer_color_rows(lang, d));
@@ -356,8 +380,9 @@ fn seed(d: &mut Dialog, params: &Value) {
         ("preserveCmyk", "preserveCmyk", json!(false)),
     ] {
         let value = management.get(key).filter(|v| !v.is_null()).cloned().unwrap_or(default);
-        // Same as Source, by the name the engine gives it.
-        let value = if key == "profile" && value == DOCUMENT_CMYK { json!("") } else { value };
+        // Same as Source, left blank or by the name the engine gives it.
+        let source = |name: &str| name.trim().is_empty() || name == DOCUMENT_CMYK;
+        let value = if key == "profile" && value.as_str().is_some_and(source) { json!("") } else { value };
         d.fields.insert(field.into(), value);
     }
     if let Some(condition) = management.get("proof").filter(|condition| proof(d) && condition.is_object()) {
@@ -392,11 +417,19 @@ fn params(d: &Dialog, params: &mut Value) {
     params["colorManagement"] = Value::Object(management);
 }
 
-/// The engine's refusal of these colours, apart from the standard, which Output's check says.
+/// The engine's refusal of the job's colours, with the settings it carries without a control. Output's check comes first
+/// and says what the standard rules out.
 fn check(d: &Dialog) -> Option<String> {
-    let mut job = json!({});
-    output_params(d, &mut job);
-    params(d, &mut job);
+    if sent(d).rules_printer_out() && !by_app(d) {
+        return Some(SETTINGS_CONVERT.to_owned());
+    }
+    let mut job = super::print_params(d);
+    // Advanced says that a proof takes no Print as Bitmap.
+    if proof(d)
+        && let Some(job) = job.as_object_mut()
+    {
+        job.remove("asBitmap");
+    }
     check_print_colors(&job).err().map(|e| e.to_string())
 }
 

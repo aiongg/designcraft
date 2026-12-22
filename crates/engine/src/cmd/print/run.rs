@@ -18,7 +18,7 @@ use super::paper::{Ask, Sheets};
 use super::selection::{self, visible_jobs};
 use super::separation::Separation;
 #[cfg(not(target_arch = "wasm32"))]
-use super::separation::{Pages, plates::PlateMaker};
+use super::separation::{self, Pages, plates::PlateMaker};
 use super::{PageOrder, bitmap, build_job, color, groups};
 #[cfg(not(target_arch = "wasm32"))]
 use super::{grayscale, ink_notes, proof_pages};
@@ -36,7 +36,7 @@ pub(super) fn print(s: &mut Session, p: &Value) -> Result<Value> {
         let order = PageOrder::parse("file.print", p, opts.spreads)?;
         let job = build_job("file.print", p, String::new(), craft_print::backend())?;
         check(p, &job)?;
-        visible_jobs(d, p, &opts, &order)?;
+        visible_jobs(d, &s.cache, p, &opts, &order)?;
         Err(bad("file.print", "printing isn't available on the web: export a PDF and print it"))
     }
     #[cfg(not(target_arch = "wasm32"))]
@@ -111,6 +111,7 @@ pub(super) fn print_within(
     #[cfg(windows)]
     let driver_settings = s.active_mut().and_then(|active| active.staged_print_driver_settings.0.take());
     // After the staged settings are taken, so a refused `preset` consumes them too.
+    let base = separation::base(s, p);
     let p = &selection::params(s, p)?;
     let colors = color::ColorPlan::parse("file.print", p)?;
     let p = &colors.apply(p);
@@ -137,7 +138,7 @@ pub(super) fn print_within(
     };
     let sheets = Sheets::find("file.print", p, &sheet_keys, Ask::Printer, backend)?;
     // In groups of `pagesPerJob`.
-    let jobs = visible_jobs(d, p, &opts, &order)?;
+    let jobs = visible_jobs(d, &s.cache, p, &opts, &order)?;
     let ink_warnings = ink_notes::warnings(&ink_notes::of_job(s, d, p, &colors, &opts, &jobs.list)?);
     let mut parts: Vec<_> = jobs.list.into_iter().flat_map(|(title, pages)| groups::split(d, title, pages, per_job, opts.spreads)).collect();
     groups::tell_apart(&mut parts);
@@ -163,6 +164,7 @@ pub(super) fn print_within(
     let mut paper = Value::Null;
     let (mut titles, mut warnings) = (Vec::new(), colors.warnings().into_iter().map(str::to_owned).collect::<Vec<_>>());
     warnings.extend(selection::plate_warnings(p, &opts)?.into_iter().map(str::to_owned));
+    warnings.extend(separation::left_out(base.as_ref(), p, &separation).map(str::to_owned));
     if jobs.mixed {
         warnings.push(sheet_keys.sizes_differ().to_owned());
     }
@@ -196,7 +198,7 @@ pub(super) fn print_within(
         // On paper, unless none of the job's pages has ink.
         if let Some(sheets) = sheets.as_ref().filter(|_| pdf.pages > 0) {
             let opts = export::options_for("file.print", &params, page_count)?;
-            let made = sheets.make((d, &opts, separation.film), pictures.sources.take().as_deref(), p, &mut pdf, &mut job, backend)?;
+            let made = sheets.make((d, &opts, separation.film), pictures.sources.take().as_deref(), &mut pdf, &mut job)?;
             total_sheets += made.sheets;
             if paper.is_null() {
                 paper = made.paper;
@@ -275,7 +277,7 @@ pub(super) fn print_within(
     out["warnings"] = json!(warnings);
     out["jobs"] = json!(titles);
     out["submissions"] = json!(submissions);
-    out["colour"] = colors.describe(&s.doc()?.doc, &opts);
+    out["colour"] = colors.describe(&s.doc()?.doc);
     Ok(out)
 }
 

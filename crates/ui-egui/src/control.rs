@@ -503,6 +503,19 @@ fn dialog_to_open(app: &mut DesignApp, id: &str, fields: Value) -> Result<crate:
     })
 }
 
+/// `ui.dialog.set`: sets one field of the open dialog.
+fn set_dialog_field(app: &mut DesignApp, p: &Value) -> Outcome {
+    let Some(d) = app.ui.dialog.as_mut() else { return err("no dialog open") };
+    let Some(field) = p.get("field").and_then(Value::as_str) else { return err("missing `field`") };
+    if let Some(why) = crate::dialogs::print_dialog::note_refusal(&d.id, [field]) {
+        return err(why);
+    }
+    if d.set_field(field, p.get("value").cloned().unwrap_or(Value::Null)) {
+        app.session.reset_find_scope();
+    }
+    ok(serde_json::to_value(&*d).unwrap_or_default())
+}
+
 fn handle_request(app: &mut DesignApp, ctx: &egui::Context, req: &ControlRequest) -> Outcome {
     let p = &req.params;
     let s = |k: &str| p.get(k).and_then(Value::as_str);
@@ -677,19 +690,14 @@ fn handle_request(app: &mut DesignApp, ctx: &egui::Context, req: &ControlRequest
             }
             wrap(r)
         }
-        "ui.dialog.set" => match app.ui.dialog.as_mut() {
-            Some(d) => {
-                let Some(f) = s("field") else { return err("missing `field`") };
-                let value = p.get("value").cloned().unwrap_or(Value::Null);
-                if d.set_field(f, value) {
-                    app.session.reset_find_scope();
-                }
-                ok(serde_json::to_value(&*d).unwrap_or_default())
-            }
-            None => err("no dialog open"),
-        },
+        "ui.dialog.set" => set_dialog_field(app, p),
         "ui.dialog.open" => {
             let Some(id) = s("id") else { return err("missing `id`") };
+            if let Some(why) =
+                crate::dialogs::print_dialog::note_refusal(id, p.get("fields").and_then(Value::as_object).into_iter().flat_map(|f| f.keys()))
+            {
+                return err(why);
+            }
             // Replacing a modal cancels its transaction just like its Cancel button.
             // In particular, an uncommitted style preview must not leak into the new dialog.
             crate::dialogs::cancel(app);
@@ -865,6 +873,20 @@ mod automation_contract_tests {
         assert_eq!(call(&mut app, &ctx, "ui.dialog.confirm", json!({}))["ok"], true);
         let kept = app.run("document.outputSettings", json!({"kind": "print"})).unwrap();
         assert_eq!((&kept["settings"]["copies"], &kept["settings"]["scaling"]), (&json!(6), &json!("exact")));
+    }
+
+    /// The Print draft's own notes say which document it belongs to and what stays stored: a client can't set them.
+    #[test]
+    fn the_print_dialogs_own_notes_are_refused() {
+        let mut app = app();
+        let ctx = crate::test_window::context();
+        call(&mut app, &ctx, "ui.dialog.open", json!({"id": "print"}));
+        let before = app.ui.dialog.as_ref().unwrap().fields.clone();
+        for note in ["doc", "openedSettings", "carriedSettings", "printerChosen"] {
+            assert_eq!(call(&mut app, &ctx, "ui.dialog.set", json!({"field": note, "value": {"copies": 9}}))["ok"], false, "{note}");
+            assert_eq!(call(&mut app, &ctx, "ui.dialog.open", json!({"id": "print", "fields": { note: 1 }}))["ok"], false, "{note}");
+        }
+        assert_eq!(app.ui.dialog.as_ref().unwrap().fields, before);
     }
 
     /// `ui.dialog.open` opens Place Contact Sheet as the menu does: bare numbers are in the

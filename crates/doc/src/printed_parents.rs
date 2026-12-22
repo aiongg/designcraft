@@ -1,8 +1,9 @@
 //! Parent pages as output (File › Print › Print Parent Pages): a copy of the document in which chosen parent spreads
 //! stand after its own, so everything that prints pages prints them.
 //!
-//! A spread laid this way keeps its [`ParentInfo`], which no spread of an ordinary document has. That is how its pages
-//! are told apart: they take their name from the parent, and text on them reads as it does on the parent page itself.
+//! The copy counts the spreads laid this way ([`Document::laid_parents`]), which tells their pages apart from the
+//! document's own: they take their name from the parent, and text on them reads as it does on the parent page itself. A
+//! spread's [`ParentInfo`] alone doesn't tell, as a damaged file can have one on an ordinary spread.
 
 use std::ops::Range;
 use std::sync::Arc;
@@ -24,6 +25,7 @@ impl Document {
                 page.parent = base;
             }
             out.spreads.push(Arc::new(spread));
+            out.laid_parents += 1;
         }
         out
     }
@@ -31,16 +33,23 @@ impl Document {
     /// The pages (0-based) [`Self::with_parent_pages`] laid after the document's own; empty in any other document.
     pub fn laid_parent_pages(&self) -> Range<usize> {
         let count = self.page_count();
-        let laid: usize = self.spreads.iter().rev().take_while(|sp| sp.parent.is_some()).map(|sp| sp.pages.len()).sum();
+        let laid: usize = self.spreads.iter().rev().take(self.laid_parents).map(|sp| sp.pages.len()).sum();
         count - laid..count
+    }
+
+    /// Whether [`Self::with_parent_pages`] laid spread `si`.
+    pub fn is_laid_parent(&self, si: usize) -> bool {
+        si < self.spreads.len() && si >= self.spreads.len().saturating_sub(self.laid_parents)
     }
 
     /// The parent whose page [`Self::with_parent_pages`] laid at `abs`.
     pub fn laid_parent(&self, abs: usize) -> Option<&ParentInfo> {
         // Every other document leaves here, without a walk over its spreads.
-        self.spreads.last()?.parent.as_ref()?;
+        if self.laid_parents == 0 {
+            return None;
+        }
         let (si, _) = self.page_loc(abs)?;
-        self.spreads.get(si)?.parent.as_ref()
+        self.spreads.get(si).filter(|_| self.is_laid_parent(si))?.parent.as_ref()
     }
 }
 
@@ -77,5 +86,10 @@ mod tests {
             }
             assert_eq!(laid.spreads[laid_at].items.len(), 1);
         }
+        // A damaged file's ordinary spread that says it is a parent stays one of the document's.
+        let info = d.parents[0].parent.clone();
+        Arc::make_mut(d.spreads.last_mut().unwrap()).parent = info;
+        assert!(d.laid_parent_pages().is_empty() && d.laid_parent(4).is_none());
+        assert_eq!(d.with_parent_pages(&[1]).laid_parent_pages(), 5..7);
     }
 }

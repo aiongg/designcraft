@@ -48,6 +48,6 @@ pub fn print_ink_notes(s: &Session, given: &Value) -> Result<InkNotes> {
     let p = &colors.apply(p);
     let opts = export::options_for("file.print", p, doc.page_count())?;
     let order = PageOrder::parse("file.print", p, opts.spreads)?;
-    let jobs = visible_jobs(doc, p, &opts, &order)?.list;
+    let jobs = visible_jobs(doc, &s.cache, p, &opts, &order)?.list;
     Ok(InkNotes::from(&of_job(s, doc, p, &colors, &opts, &jobs)?))
 }
