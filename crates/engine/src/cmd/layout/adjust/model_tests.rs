@@ -2,15 +2,18 @@
 //!
 //! The model reads the pages before and after a command, lists each page's lines as (kind, old,
 //! new) and searches that list for every edge. It shares no code with the adjustment. Where the
-//! rules leave a result open the model says so (`None`, [`Near::Unsure`]) and only the fixed
-//! properties are checked: one scale and translation for an object, no shear, hidden and locked
-//! objects left alone, pasteboard objects off the pages, one undo step.
+//! rules leave a result open the model says so (`None`, [`Near::Unsure`], [`Fills::Open`],
+//! [`Tally::open`]) and only the fixed properties are checked: one scale and translation for an
+//! object, no shear, hidden and locked objects left alone, pasteboard objects off the pages, one
+//! undo step.
 
 use std::collections::HashMap;
 use std::sync::Arc;
 
 use designcraft_doc::build::NewDocument;
-use designcraft_doc::{Content, Document, Guide, Item, ItemId, Layer, LayerId, LayoutAdjustment, Margins, Orientation, PageId, PageSide, Shape};
+use designcraft_doc::{
+    Content, Document, Guide, Item, ItemId, Layer, LayerId, LayoutAdjustment, Margins, Orientation, PageId, PageSide, Shape, StoryId,
+};
 use designcraft_geom::{Affine, PathData, Point, Rect, shapes};
 use serde_json::{Value, json};
 
@@ -24,6 +27,10 @@ const EQUAL: f64 = 1e-9;
 const VAGUE: f64 = 1e-5;
 /// The smallest size an adjustment gives an object (rule 12).
 const LEAST: f64 = 0.01;
+/// What is this near a page edge is on it: page sizes are rounded.
+const ON_EDGE: f64 = 0.01;
+/// How far apart two roundings of one page size are.
+const HAIR: f64 = 0.0004;
 
 // ---- The generator ----
 
@@ -197,6 +204,8 @@ impl Line {
 struct Table {
     /// The page's origin before and after.
     origin: (f64, f64),
+    /// The page's size before and after.
+    size: (f64, f64),
     lines: Vec<Line>,
     /// The lines the map M goes through (rule 8), in order.
     knots: Vec<(f64, f64)>,
@@ -246,7 +255,7 @@ fn table(old: &Geo, new: &Geo, axis: usize, rules: &LayoutAdjustment) -> Table {
     let knots = lines.iter().map(|l| (l.old, l.new)).collect();
     lines.extend(replaced);
     let origin = if axis == 0 { (old.x, new.x) } else { (0.0, 0.0) };
-    let mut t = Table { origin, lines, knots, recount, new_columns: new.columns.clone() };
+    let mut t = Table { origin, size: (o.size, n.size), lines, knots, recount, new_columns: new.columns.clone() };
     if !rules.ignore_guide_alignments {
         let mut guides = Vec::new();
         for (was, is) in old.rulers.iter().zip(&new.rulers).filter(|(was, _)| was.axis == axis) {
@@ -280,14 +289,22 @@ fn through(knots: &[(f64, f64)], x: f64) -> Option<f64> {
         .map(|w| w[0].1 + (x - w[0].0) * (w[1].1 - w[0].1) / (w[1].0 - w[0].0))
 }
 
+/// Whether something `by` away from a page edge is on it. `None`: too close to the limit to say.
+fn on_page_edge(by: f64) -> Option<bool> {
+    let by = by.abs();
+    ((by - ON_EDGE).abs() > VAGUE).then_some(by < ON_EDGE)
+}
+
 /// Where a ruler guide goes on its page (rule 11). A locked one stays, unless locks are ignored.
 fn ruler_target(t: &Table, r: &Ruler, rules: &LayoutAdjustment) -> Option<f64> {
     if !rules.allow_guides_move || (r.locked && !rules.ignore_locks) {
         return Some(r.at);
     }
-    // On a page edge it stays, whatever else was there.
-    if let Some(edge) = t.lines.iter().find(|l| l.kind == Kind::PageEdge && (l.old - r.at).abs() <= EQUAL) {
-        return Some(r.at + edge.shift());
+    // A guide on a page edge stays on it, as far off it as it was.
+    for (old, new) in [(0.0, 0.0), t.size] {
+        if on_page_edge(r.at - old)? {
+            return Some(new + (r.at - old));
+        }
     }
     let on = |l: &&Line| l.kind != Kind::Guide && (l.old - r.at).abs() <= EQUAL;
     let lines: Vec<&Line> = t.lines.iter().filter(on).filter(|l| t.recount.is_none() || l.kind != Kind::Column).collect();
@@ -345,23 +362,50 @@ struct Placed {
     collapsed: bool,
 }
 
-/// Where rules 10, 12 and 18 put an extent `at`, in spread coordinates. `edges` are the tables its
-/// two edges go by, `centre` its page's.
-fn place(at: (f64, f64), edges: [&Table; 2], centre: &Table, zone: f64, resize: bool) -> Option<Placed> {
-    let map = |t: &Table, x: f64| through(&t.knots, x - t.origin.0).map(|v| v + t.origin.1);
-    let size = at.1 - at.0;
-    let mut near =
-        [nearest(&edges[0].lines, at.0 - edges[0].origin.0, Side::Lo, zone), nearest(&edges[1].lines, at.1 - edges[1].origin.0, Side::Hi, zone)];
-    // An object that fills the page (or both pages) goes on filling it.
-    let page_edge = |t: &Table, side: Side, x: f64| {
-        t.lines.iter().find(|l| l.kind == Kind::PageEdge && l.side == side && (x - t.origin.0 - l.old).abs() <= EQUAL).copied()
-    };
-    if let (Some(first), Some(last)) = (page_edge(edges[0], Side::Lo, at.0), page_edge(edges[1], Side::Hi, at.1)) {
-        near = [Near::On(first), Near::On(last)];
+/// Whether an object has both edges of an axis on page edges.
+enum Fills {
+    No,
+    /// It does, and keeps them there: where they go.
+    At(f64, f64),
+    /// Too close to the limit to say.
+    Open,
+}
+
+/// An object with both edges on the two edges of a page, or on the outer ones of pages side by side,
+/// keeps them there, each as far off its page edge as it was. `pages`: the edges of each page
+/// before and after, from left to right.
+fn fills(at: (f64, f64), pages: &[[(f64, f64); 2]]) -> Fills {
+    let mut open = false;
+    for (i, [first, first_now]) in pages.iter().enumerate() {
+        for [last, last_now] in &pages[i..] {
+            let off = (at.0 - first.0, at.1 - last.1);
+            match (on_page_edge(off.0), on_page_edge(off.1)) {
+                (Some(true), Some(true)) => return Fills::At(first_now.0 + off.0, last_now.1 + off.1),
+                (Some(false), _) | (_, Some(false)) => {}
+                _ => open = true,
+            }
+        }
     }
+    if open { Fills::Open } else { Fills::No }
+}
+
+/// The map M of a page, in spread coordinates.
+fn mapped(t: &Table, x: f64) -> Option<f64> {
+    through(&t.knots, x - t.origin.0).map(|v| v + t.origin.1)
+}
+
+/// The new edges of an extent, and which of them keep to a line.
+type Edges = (Option<f64>, Option<f64>, (bool, bool));
+
+/// Where rules 10 and 18 put the edges of an extent. An edge without an answer is `None` in it.
+fn aligned(at: (f64, f64), edges: [&Table; 2], zone: f64) -> Option<Edges> {
+    let near = [
+        nearest(&edges[0].lines, at.0 - edges[0].origin.0, Side::Lo, zone),
+        nearest(&edges[1].lines, at.1 - edges[1].origin.0, Side::Hi, zone),
+    ];
     let along = |t: &Table, n: &Near, x: f64| match n {
         Near::Unsure => None,
-        Near::Free => map(t, x),
+        Near::Free => mapped(t, x),
         Near::On(l) => Some(x - t.origin.0 + l.shift() + t.origin.1),
     };
     if near.iter().any(|n| matches!(n, Near::Unsure)) {
@@ -392,13 +436,25 @@ fn place(at: (f64, f64), edges: [&Table; 2], centre: &Table, zone: f64, resize: 
             hi = Some(at.1 - t.origin.0 - q.old + t.new_columns[first + span - 1].1 + t.origin.1);
         }
     }
+    Some((lo, hi, on))
+}
+
+/// Where rules 10, 12 and 18 put an extent `at`, in spread coordinates. `edges` are the tables its
+/// two edges go by, when the rules say which; `centre` is its page's.
+fn place(at: (f64, f64), fills: &Fills, edges: [Option<&Table>; 2], centre: &Table, zone: f64, resize: bool) -> Option<Placed> {
+    let (lo, hi, on) = match *fills {
+        Fills::Open => return None,
+        Fills::At(lo, hi) => (Some(lo), Some(hi), (true, true)),
+        Fills::No => aligned(at, [edges[0]?, edges[1]?], zone)?,
+    };
+    let size = at.1 - at.0;
     let middle = (at.0 + at.1) / 2.0;
     if !resize || size < LEAST {
         let lo = match on {
             (true, true) if size < LEAST && (lo? - (hi? - size)).abs() > EQUAL => return None,
             (true, _) => lo?,
             (false, true) => hi? - size,
-            (false, false) => map(centre, middle)? - size / 2.0,
+            (false, false) => mapped(centre, middle)? - size / 2.0,
         };
         return Some(Placed { lo, hi: lo + size, on, collapsed: false });
     }
@@ -414,7 +470,7 @@ fn place(at: (f64, f64), edges: [&Table; 2], centre: &Table, zone: f64, resize: 
         (false, true) => (hi - size, hi),
         _ => {
             let c = (lo + hi) / 2.0;
-            if on == (false, false) && (map(centre, middle)? - c).abs() > EQUAL {
+            if on == (false, false) && (mapped(centre, middle)? - c).abs() > EQUAL {
                 return None;
             }
             (c - size / 2.0, c + size / 2.0)
@@ -486,25 +542,101 @@ fn same_lines(a: &Geo, b: &Geo) -> bool {
     }) && (a.columns.len() < 2 || a.columns.len() == b.columns.len() && a.columns.iter().zip(&b.columns).all(|(x, y)| near(*x, *y)))
 }
 
+/// Whether the command changed anything about the page: its size, bleed, margins or columns.
+fn touched(a: &Geo, b: &Geo) -> bool {
+    let near = |x: (f64, f64), y: (f64, f64)| (x.0 - y.0).abs() < EQUAL && (x.1 - y.1).abs() < EQUAL;
+    let moved = |(o, n): (&Axis, &Axis)| (o.size - n.size).abs() >= EQUAL || !near(o.bleed, n.bleed) || !near(o.margin, n.margin);
+    a.axes.iter().zip(&b.axes).any(moved)
+        || a.columns.len() != b.columns.len()
+        || a.columns.iter().zip(&b.columns).any(|(x, y)| !near(*x, *y))
+}
+
+/// How many the model is sure of, and how many more it can't decide.
+#[derive(Clone, Copy, Debug, Default)]
+struct Tally {
+    sure: u64,
+    open: u64,
+}
+
+impl Tally {
+    fn add(&mut self, found: Option<bool>, n: u64) {
+        match found {
+            Some(true) => self.sure += n,
+            Some(false) => {}
+            None => self.open += n,
+        }
+    }
+    fn allows(&self, n: u64) -> bool {
+        n >= self.sure && n <= self.sure + self.open
+    }
+}
+
+/// How many locked objects a group holds, each counted with what is in it.
+fn locked_members(it: &Item) -> u64 {
+    it.children().iter().map(|c| if c.locked { 1 } else { locked_members(c) }).sum()
+}
+
+/// What the size of text follows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Fonts {
+    Kept,
+    PageSize,
+    MarginBox,
+}
+
+impl Fonts {
+    fn asked(cmd: &str, params: &Value) -> Self {
+        match (params["adjustFontSize"].as_bool(), cmd) {
+            (Some(true), "layout.marginsAndColumns") => Fonts::MarginBox,
+            (Some(true), _) => Fonts::PageSize,
+            _ => Fonts::Kept,
+        }
+    }
+    /// The factor for text on a page: the root of the change in area.
+    fn factor(self, old: &Geo, new: &Geo) -> f64 {
+        let area = |g: &Geo| -> f64 {
+            let sides = g.axes.map(|a| if self == Fonts::MarginBox { a.size - a.margin.0 - a.margin.1 } else { a.size });
+            sides[0] * sides[1]
+        };
+        if self == Fonts::Kept { 1.0 } else { (area(new) / area(old)).sqrt() }
+    }
+}
+
+/// The sizes of a story of one paragraph, run by run.
+fn text_sizes(d: &Document, story: StoryId) -> Vec<f64> {
+    let Some(st) = d.story(story) else { return Vec::new() };
+    let Some(para) = st.paras.first() else { return Vec::new() };
+    let (_, base) = d.styles.resolve_para(para);
+    st.runs().filter(|(r, _)| !r.is_empty()).map(|(_, f)| d.styles.resolve_char(&base, f).size).collect()
+}
+
 struct Check<'a> {
     before: &'a Document,
+    after: &'a Document,
     rules: &'a LayoutAdjustment,
+    fonts: Fonts,
     old: Vec<Geo>,
     /// The same pages after the command, in the order of `old`.
     new: Vec<Geo>,
     tables: Vec<[Table; 2]>,
+    /// Pages whose lines went elsewhere: what is on the others only follows its page.
     changed: Vec<bool>,
+    /// Pages the command changed in any way: what is left alone on them is counted.
+    touched: Vec<bool>,
     /// Every top-level object after the command and its spread.
     now: HashMap<ItemId, (usize, Arc<Item>)>,
     /// Extents the model placed.
     exact: usize,
     cleared: u64,
-    kept_hidden: u64,
-    kept_locked: u64,
+    moved: Tally,
+    resized: Tally,
+    scaled_text: Tally,
+    kept_hidden: Tally,
+    kept_locked: Tally,
 }
 
 impl<'a> Check<'a> {
-    fn new(before: &'a Document, after: &Document, rules: &'a LayoutAdjustment) -> Result<Self, String> {
+    fn new(before: &'a Document, after: &'a Document, rules: &'a LayoutAdjustment, fonts: Fonts) -> Result<Self, String> {
         let old = geos(before);
         let mut by_id: HashMap<PageId, Geo> = geos(after).into_iter().map(|g| (g.id, g)).collect();
         let new: Vec<Geo> = old.iter().filter_map(|g| by_id.remove(&g.id)).collect();
@@ -513,8 +645,27 @@ impl<'a> Check<'a> {
         }
         let tables = old.iter().zip(&new).map(|(a, b)| [table(a, b, 0, rules), table(a, b, 1, rules)]).collect();
         let changed = old.iter().zip(&new).map(|(a, b)| !same_lines(a, b)).collect();
+        let touched = old.iter().zip(&new).map(|(a, b)| touched(a, b)).collect();
         let now = after.spreads.iter().enumerate().flat_map(|(si, sp)| sp.items.iter().map(move |it| (it.id, (si, it.clone())))).collect();
-        Ok(Check { before, rules, old, new, tables, changed, now, exact: 0, cleared: 0, kept_hidden: 0, kept_locked: 0 })
+        Ok(Check {
+            before,
+            after,
+            rules,
+            fonts,
+            old,
+            new,
+            tables,
+            changed,
+            touched,
+            now,
+            exact: 0,
+            cleared: 0,
+            moved: Tally::default(),
+            resized: Tally::default(),
+            scaled_text: Tally::default(),
+            kept_hidden: Tally::default(),
+            kept_locked: Tally::default(),
+        })
     }
 
     /// The pages of spread `si` before the command.
@@ -535,22 +686,61 @@ impl<'a> Check<'a> {
         self.edge_page(page, x).map(|i| &self.tables[i][0])
     }
 
-    /// The page an upright edge at `x` goes by: its object's, or the neighbour it lies over while
-    /// both pages stay in one spread.
-    fn edge_page(&self, page: usize, x: f64) -> Option<usize> {
-        let reach = |i: usize| (self.old[i].bled().x0 - EQUAL, self.old[i].bled().x1 + EQUAL);
-        let own = reach(page);
-        if x >= own.0 && x <= own.1 {
-            return Some(page);
+    /// Whether `x` is over page `i` and its bleed, or on one of its edges.
+    fn at_page(&self, i: usize, x: f64) -> Option<bool> {
+        let (g, bled) = (&self.old[i], self.old[i].bled());
+        if x >= bled.x0 - EQUAL && x <= bled.x1 + EQUAL {
+            return Some(true);
         }
+        Some(on_page_edge(x - g.x)? || on_page_edge(x - g.x - g.axes[0].size)?)
+    }
+
+    /// The page an upright edge at `x` goes by: its object's, or the neighbour it lies over while
+    /// both pages stay in one spread. An edge on an edge of its object's page is not over the
+    /// neighbour.
+    fn edge_page(&self, page: usize, x: f64) -> Option<usize> {
         let together = |i: usize| i != page && self.new[i].spread == self.new[page].spread;
         let others: Vec<usize> = self.pages_of(self.old[page].spread).into_iter().filter(|&i| together(i)).collect();
-        if let Some(&i) = others.iter().find(|&&i| x >= reach(i).0 && x <= reach(i).1) {
-            return Some(i);
+        if others.is_empty() || self.at_page(page, x)? {
+            return Some(page);
+        }
+        for &i in &others {
+            if self.at_page(i, x)? {
+                return Some(i);
+            }
         }
         // Past the outer edge of a neighbour the rules say nothing.
-        let past_neighbour = others.iter().any(|&i| (x < own.0) == (self.old[i].x < self.old[page].x));
+        let past_neighbour = others.iter().any(|&i| (x < self.old[page].x) == (self.old[i].x < self.old[page].x));
         (!past_neighbour).then_some(page)
+    }
+
+    /// Whether one of `pages` is the page of an object or one that an upright edge of it lies over:
+    /// a change of any of them moves it.
+    fn reached(&self, pages: &[bool], page: usize, from: Rect) -> Option<bool> {
+        if pages[page] {
+            return Some(true);
+        }
+        let mut open = false;
+        for x in [from.x0, from.x1] {
+            match self.edge_page(page, x) {
+                Some(i) if pages[i] => return Some(true),
+                Some(_) => {}
+                None => open = true,
+            }
+        }
+        let any = self.pages_of(self.old[page].spread).iter().any(|&i| pages[i]);
+        if open && any { None } else { Some(false) }
+    }
+
+    /// The edges, before and after, of the pages an object of `page` can fill along an axis: its own,
+    /// and across also the ones that stay beside it.
+    fn page_edges(&self, page: usize, axis: usize) -> Vec<[(f64, f64); 2]> {
+        let edges = |i: usize| [&self.old[i], &self.new[i]].map(|g| if axis == 0 { (g.x, g.x + g.axes[0].size) } else { (0.0, g.axes[1].size) });
+        if axis == 1 {
+            return vec![edges(page)];
+        }
+        let beside = |i: &usize| self.new[*i].spread == self.new[page].spread;
+        self.pages_of(self.old[page].spread).into_iter().filter(beside).map(edges).collect()
     }
 
     /// Nothing but the page's own move happened to these.
@@ -614,24 +804,32 @@ impl<'a> Check<'a> {
             if !kept {
                 return Err(format!("is hidden and went to {to:?}"));
             }
-            self.kept_hidden += u64::from(on && page.is_some_and(|i| self.changed[i]));
+            if !off {
+                let reached = page.filter(|_| on).and_then(|i| self.reached(&self.touched, i, from));
+                self.kept_hidden.add(reached, 1);
+            }
             return Ok(());
         }
         if off {
             return self.pasteboard(si, spread, from, to, &was, &is);
         }
-        let Some(page) = page.filter(|_| on) else { return Ok(()) };
-        if locked && !self.rules.ignore_locks {
-            if !self.followed(page, spread, was.iter().zip(&is)) {
-                return Err(format!("is locked and went to {to:?}"));
-            }
-            self.kept_locked += u64::from(self.changed[page]);
-            return Ok(());
+        let page = page.filter(|_| on);
+        let locks = !self.rules.ignore_locks;
+        let reached = page.and_then(|i| self.reached(&self.touched, i, from));
+        if locks {
+            self.kept_locked.add(reached, if locked { 1 } else { locked_members(it) });
         }
-        // A page one of its edges lies over counts too; past a neighbour that is open.
-        let edges = [from.x0, from.x1].map(|x| self.edge_page(page, x));
-        let reached = |e: &Option<usize>| e.map_or_else(|| pages.iter().any(|&i| self.changed[i]), |i| self.changed[i]);
-        if !self.changed[page] && !edges.iter().any(reached) {
+        let Some(page) = page else {
+            self.moved.add(None, 1);
+            self.resized.add(None, 1);
+            self.scaled_text.add(None, u64::from(it.is_text_frame()));
+            return Ok(());
+        };
+        if locked && locks {
+            return if self.followed(page, spread, was.iter().zip(&is)) { Ok(()) } else { Err(format!("is locked and went to {to:?}")) };
+        }
+        self.text(page, it)?;
+        if self.reached(&self.changed, page, from) == Some(false) {
             return if self.followed(page, spread, was.iter().zip(&is)) {
                 Ok(())
             } else {
@@ -641,7 +839,35 @@ impl<'a> Check<'a> {
         if spread != self.new[page].spread {
             return Err(format!("is on spread {spread}, its page on {}", self.new[page].spread));
         }
+        self.count_change(page, from, to);
         self.adjusted(page, spread, it, from, &was, &is)
+    }
+
+    /// An object of another size counts as resized, any other one elsewhere on its page as moved.
+    fn count_change(&mut self, page: usize, from: Rect, to: Rect) {
+        let noticed = |by: f64| ((by - 1e-4).abs() > 5e-5).then_some(by > 1e-4);
+        let size = noticed((to.width() - from.width()).abs().max((to.height() - from.height()).abs()));
+        let across = to.x0 - from.x0 - (self.new[page].x - self.old[page].x);
+        let place = noticed(across.abs().max((to.y0 - from.y0).abs()));
+        self.resized.add(size, 1);
+        let moved = match size {
+            Some(true) => Some(false),
+            Some(false) => place,
+            None => place.filter(|moved| !moved),
+        };
+        self.moved.add(moved, 1);
+    }
+
+    /// Text on `page` follows the size of the page, or of its margin box, when that is asked for.
+    fn text(&mut self, page: usize, it: &Item) -> Result<(), String> {
+        let Some(frame) = it.text_frame() else { return Ok(()) };
+        let by = self.fonts.factor(&self.old[page], &self.new[page]);
+        let (was, is) = (text_sizes(self.before, frame.story), text_sizes(self.after, frame.story));
+        if was.is_empty() || was.len() != is.len() || was.iter().zip(&is).any(|(a, b)| (a * by - b).abs() > TOLERANCE) {
+            return Err(format!("holds text of {was:?} pt that became {is:?}, not {by} times as large"));
+        }
+        self.scaled_text.add(Some((by - 1.0).abs() > EQUAL), 1);
+        Ok(())
     }
 
     /// Rule 20: an object off the pages keeps its size, and moves only off a page that reached it.
@@ -712,11 +938,12 @@ impl<'a> Check<'a> {
 
         let zone = self.rules.snap_zone;
         let down = &self.tables[page][1];
-        let across = match (self.edge_table(page, from.x0), self.edge_table(page, from.x1)) {
-            (Some(a), Some(b)) => place(extents[0], [a, b], &self.tables[page][0], zone, resize),
-            _ => None,
-        };
-        let want = [across, place(extents[1], [down, down], down, zone, resize)];
+        let filled = [0, 1].map(|axis| fills(extents[axis], &self.page_edges(page, axis)));
+        let edges = [from.x0, from.x1].map(|x| self.edge_table(page, x));
+        let want = [
+            place(extents[0], &filled[0], edges, &self.tables[page][0], zone, resize),
+            place(extents[1], &filled[1], [Some(down); 2], down, zone, resize),
+        ];
         let got = [0, 1].map(|k| (scale[k].0 * extents[k].0 + scale[k].1, scale[k].0 * extents[k].1 + scale[k].1));
         for (axis, (want, (lo, hi))) in want.iter().zip(got).enumerate() {
             let Some(w) = want else { continue };
@@ -751,16 +978,22 @@ impl<'a> Check<'a> {
 
     fn report(&self, result: &Value, guides: u64) -> Result<(), String> {
         let count = |key: &str| result["adjusted"][key].as_u64().ok_or_else(|| format!("no count `{key}` in {result}"));
-        let at_least = |key: &str, least: u64| match count(key)? {
-            n if n >= least => Ok(()),
-            n => Err(format!("reports {key}: {n}, at least {least} were found")),
-        };
-        for key in ["moved", "resized", "scaledText"] {
-            count(key)?;
+        let (pages, changed) = (count("pages")?, self.changed.iter().filter(|c| **c).count() as u64);
+        if pages < changed {
+            return Err(format!("reports {pages} pages, at least {changed} were found"));
         }
-        at_least("pages", self.changed.iter().filter(|c| **c).count() as u64)?;
-        at_least("keptHidden", self.kept_hidden)?;
-        at_least("keptLocked", self.kept_locked)?;
+        for (key, found) in [
+            ("moved", self.moved),
+            ("resized", self.resized),
+            ("scaledText", self.scaled_text),
+            ("keptHidden", self.kept_hidden),
+            ("keptLocked", self.kept_locked),
+        ] {
+            let n = count(key)?;
+            if !found.allows(n) {
+                return Err(format!("reports {key}: {n}, the model finds {found:?}"));
+            }
+        }
         if self.pages_stayed() && count("guidesMoved")? != guides {
             return Err(format!("reports {} guides moved, {guides} were found", count("guidesMoved")?));
         }
@@ -797,10 +1030,11 @@ fn same_document(a: &Document, b: &Document) -> bool {
 }
 
 /// The command did to the pages what it was asked, so the comparison means something.
-fn pages_took(d: &Document, params: &Value) -> bool {
+fn pages_took(d: &Document, cmd: &str, params: &Value) -> bool {
+    let first = usize::from(cmd == "layout.pageSize");
     let margins: Option<Margins> = serde_json::from_value(params["margins"].clone()).ok();
     d.spreads.iter().flat_map(|sp| &sp.pages).enumerate().all(|(i, p)| {
-        let chosen = params["pages"].as_array().is_none_or(|a| a.contains(&json!(i)));
+        let chosen = params["pages"].as_array().is_none_or(|a| a.contains(&json!(i + first)));
         let took = |key: &str, v: f64| params[key].as_f64().is_none_or(|want| (want - v).abs() < TOLERANCE);
         !chosen
             || took("width", p.width)
@@ -818,8 +1052,9 @@ fn run(s: &mut Session, case: &str, cmd: &str, params: &Value, rules: &LayoutAdj
     let before = current(s);
     let result = s.execute(cmd, params).unwrap_or_else(|e| panic!("{case}: {cmd} {params} was refused: {e}"));
     let after = current(s);
-    assert!(pages_took(&after, params), "{case}: {cmd} {params} left the pages {:#?}", geos(&after));
-    let exact = Check::new(&before, &after, rules).and_then(|c| c.all(&result)).unwrap_or_else(|e| {
+    assert!(pages_took(&after, cmd, params), "{case}: {cmd} {params} left the pages {:#?}", geos(&after));
+    let fonts = Fonts::asked(cmd, params);
+    let exact = Check::new(&before, &after, rules, fonts).and_then(|c| c.all(&result)).unwrap_or_else(|e| {
         panic!("{case}: {cmd} {params}\nrules {rules:?}\n{e}\npages before {:#?}\npages after {:#?}", geos(&before), geos(&after))
     });
     s.execute("edit.undo", &json!({})).unwrap();
@@ -934,9 +1169,23 @@ fn group(rng: &mut Rng, d: &mut Document, layer: LayerId, r: Rect, flags: bool) 
     g
 }
 
+/// The page edge at `at`, now and then missed by a hair.
+fn on_or_by(rng: &mut Rng, at: f64) -> f64 {
+    at + rng.pick(&[0.0, HAIR, -HAIR])
+}
+
+/// Both edges of a page `size` long, from its origin.
+fn whole(rng: &mut Rng, size: f64) -> (f64, f64) {
+    (on_or_by(rng, 0.0), on_or_by(rng, size))
+}
+
 /// A place for an edge, from the page's origin: on a line, at the edge of a snap zone or anywhere.
 fn edge(rng: &mut Rng, g: &Geo, axis: usize) -> f64 {
     let a = g.axes[axis];
+    if rng.chance(10) {
+        let at = rng.pick(&[0.0, a.size]);
+        return on_or_by(rng, at);
+    }
     if rng.chance(35) {
         return rng.grid(-a.bleed.0, a.size + a.bleed.1);
     }
@@ -963,12 +1212,19 @@ fn extent(rng: &mut Rng, g: &Geo, axis: usize, least: f64) -> (f64, f64) {
 
 /// An object on page `g`, in spread coordinates; now and then its edge is over the page beside it.
 fn object(rng: &mut Rng, d: &mut Document, layers: &Layers, g: &Geo, beside: Option<&Geo>) -> Item {
-    let mut x = extent(rng, g, 0, 40.0);
-    let y = extent(rng, g, 1, 40.0);
+    let mut x = if rng.chance(12) { whole(rng, g.axes[0].size) } else { extent(rng, g, 0, 40.0) };
+    let y = if rng.chance(12) { whole(rng, g.axes[1].size) } else { extent(rng, g, 1, 40.0) };
     x = (x.0 + g.x, x.1 + g.x);
-    if let Some(q) = beside.filter(|_| rng.chance(20)) {
-        let far = q.x + edge(rng, q, 0);
-        if q.x > g.x { x.1 = far.max(x.0 + 40.0) } else { x.0 = far.min(x.1 - 40.0) }
+    if let Some(q) = beside.filter(|_| rng.chance(25)) {
+        if rng.chance(30) {
+            // From the outer edge of one page to that of the other.
+            let (left, right) = if q.x > g.x { (g, q) } else { (q, g) };
+            let across = whole(rng, right.x + right.axes[0].size - left.x);
+            x = (left.x + across.0, left.x + across.1);
+        } else {
+            let far = q.x + edge(rng, q, 0);
+            if q.x > g.x { x.1 = far.max(x.0 + 40.0) } else { x.0 = far.min(x.1 - 40.0) }
+        }
     }
     let r = Rect::new(x.0, y.0, x.1, y.1);
     let (state, kind) = (rng.below(100), rng.below(100));
@@ -1038,10 +1294,22 @@ fn add(d: &mut Document, spread: usize, it: Item) {
     Arc::make_mut(&mut d.spreads[spread]).items.push(Arc::new(it));
 }
 
+/// Gives the left page of the first two-page spread a size of its own: the middle of the spread is
+/// then on one of its pages, so an object across both has a page.
+fn uneven(rng: &mut Rng, d: &mut Document) {
+    let Some(sp) = d.spreads.iter_mut().find(|sp| sp.pages.len() == 2) else { return };
+    let sp = Arc::make_mut(sp);
+    (sp.pages[0].width, sp.pages[0].height) = (rng.grid(300.0, 900.0), rng.grid(300.0, 900.0));
+    sp.relayout();
+}
+
+fn fill(rng: &mut Rng, new: &NewDocument, objects: usize) -> Session {
+    fill_document(rng, Document::new(new), objects)
+}
+
 /// Fills a document with guides, `objects` objects on its pages, some around them and a few text
 /// frames, and opens it.
-fn fill(rng: &mut Rng, new: &NewDocument, objects: usize) -> Session {
-    let mut d = Document::new(new);
+fn fill_document(rng: &mut Rng, mut d: Document, objects: usize) -> Session {
     let layers = Layers {
         plain: d.layers[0].id,
         hidden: add_layer(&mut d, |l| l.visible = false),
@@ -1055,7 +1323,14 @@ fn fill(rng: &mut Rng, new: &NewDocument, objects: usize) -> Session {
         for axis in 0..2 {
             for _ in 0..rng.below(4) {
                 let a = g.axes[axis];
-                let at = if rng.chance(50) { rng.pick(&g.spots(axis)) } else { rng.grid(0.0, a.size) };
+                let at = match rng.below(10) {
+                    0 | 1 => {
+                        let edge = rng.pick(&[0.0, a.size]);
+                        on_or_by(rng, edge)
+                    }
+                    2..=5 => rng.pick(&g.spots(axis)),
+                    _ => rng.grid(0.0, a.size),
+                };
                 let guide = Guide {
                     orientation: if axis == 0 { Orientation::Vertical } else { Orientation::Horizontal },
                     position: if axis == 0 { g.x + at } else { at },
@@ -1116,7 +1391,10 @@ fn some_document(rng: &mut Rng, pages: usize, facing: bool) -> NewDocument {
 /// A change of the pages that leaves every page a margin box at least 140 pt wide.
 fn change(rng: &mut Rng, pages: usize, facing: bool) -> (&'static str, Value) {
     let mut p = json!({});
-    let cmd = rng.pick(&["layout.adjust", "layout.marginsAndColumns", "layout.documentSetup"]);
+    let cmd = rng.pick(&["layout.adjust", "layout.marginsAndColumns", "layout.documentSetup", "layout.pageSize"]);
+    if cmd != "layout.pageSize" && rng.chance(35) {
+        p["adjustFontSize"] = json!(true);
+    }
     if cmd == "layout.marginsAndColumns" {
         p["adjustLayout"] = json!(true);
         if rng.chance(70) {
@@ -1139,6 +1417,11 @@ fn change(rng: &mut Rng, pages: usize, facing: bool) -> (&'static str, Value) {
     }
     if sized != 1 {
         p["height"] = json!(rng.grid(300.0, 900.0));
+    }
+    if cmd == "layout.pageSize" {
+        p["pages"] = json!([1 + rng.below(pages)]);
+        p["adjustLayout"] = json!(true);
+        return (cmd, p);
     }
     if rng.chance(40) {
         p["margins"] = json!(some_margins(rng));
@@ -1177,8 +1460,11 @@ fn facing_pages_follow_the_model() {
     let mut exact = 0;
     for seed in 100..112 {
         let mut rng = Rng::new(seed);
-        let new = some_document(&mut rng, 3, true);
-        let mut s = fill(&mut rng, &new, 80);
+        let mut d = Document::new(&some_document(&mut rng, 3, true));
+        if rng.chance(60) {
+            uneven(&mut rng, &mut d);
+        }
+        let mut s = fill_document(&mut rng, d, 80);
         for (k, zone) in ZONES.into_iter().chain([3.0]).enumerate() {
             let (cmd, params) = change(&mut rng, 3, true);
             let rules = rules(&mut rng, zone);
