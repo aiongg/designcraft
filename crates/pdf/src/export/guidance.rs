@@ -62,7 +62,7 @@ pub fn output_guidance(doc: &Document, cache: &Cache, opts: &PdfOptions) -> Resu
                 return;
             }
             out.paper = out.paper || paints_paper(doc, it);
-            if let Some((spots, effects)) = combined(doc, cache, it).filter(|_| spots) {
+            if let Some((spots, effects)) = spots.then(|| combined(doc, cache, it)).flatten() {
                 let page = shown_on(doc, &sheet, xf.transform_rect_bbox(it.local_bounds()));
                 out.spot_objects.push(SpotObject { item: it.id, page, spots, effects });
             }
