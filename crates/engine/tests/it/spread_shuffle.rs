@@ -343,3 +343,50 @@ fn an_object_left_of_a_single_sided_page_stays_there_when_a_page_is_inserted_bef
     s.execute("file.new", &json!({"pages": 2, "facingPages": false})).unwrap();
     insert_beside(s, 1, -50.0, json!({"after": 0}), 1);
 }
+
+/// Turns page 3's spread into one with a gap before page 3 and puts an object there that hangs off
+/// page 2 by more than half. → the object and the size of the pages.
+fn beside_a_gap(s: &mut Session) -> (u64, f64, f64) {
+    s.edit(|d, _| {
+        std::sync::Arc::make_mut(&mut d.spreads[1]).pages[1].x += 200.0;
+        Ok(())
+    })
+    .unwrap();
+    let page = s.doc().unwrap().doc.spreads[1].pages[0].clone();
+    // Its centre is 10 pt past page 2 and 190 pt before page 3.
+    let rect = json!([page.width - 10.0, 50.0, page.width + 30.0, 90.0]);
+    let id = s.execute("frame.create", &json!({"spread": 1, "rect": rect})).unwrap()["id"].as_u64().unwrap();
+    assert_eq!(s.doc().unwrap().doc.page_of_item(ItemId(id)), Some(1));
+    (id, page.width, page.height)
+}
+
+#[test]
+fn a_page_rule_leaves_an_object_of_the_page_across_a_gap_alone() {
+    let mut s = session(3);
+    let (id, w, h) = beside_a_gap(&mut s);
+    s.execute("liquid.pageRule", &json!({"rule": "scale", "pages": [3]})).unwrap();
+    s.execute("layout.pageSize", &json!({"pages": [3], "width": 2.0 * w, "height": 2.0 * h})).unwrap();
+    let width = s.doc().unwrap().doc.item(ItemId(id)).unwrap().bounds().width();
+    assert!((width - 40.0).abs() < 1e-6, "an object of page 2 was scaled with page 3: {width}");
+}
+
+/// The page's own rule and anchor place an object that hangs off it into a gap as they place the
+/// rest of the page.
+#[test]
+fn a_page_rule_and_an_anchor_place_an_object_of_the_page_that_is_in_a_gap() {
+    for scale in [true, false] {
+        let mut s = session(3);
+        let (id, w, h) = beside_a_gap(&mut s);
+        if scale {
+            s.execute("liquid.pageRule", &json!({"rule": "scale", "pages": [2]})).unwrap();
+        }
+        // Without a rule, the right edge stays in place.
+        let anchor = if scale { 0 } else { 2 };
+        s.execute("layout.pageSize", &json!({"pages": [2], "width": 2.0 * w, "height": 2.0 * h, "anchor": anchor})).unwrap();
+        let d = &s.doc().unwrap().doc;
+        let page = d.spreads[1].pages[0].bounds();
+        let past = d.item(ItemId(id)).unwrap().bounds().center().x - page.x1;
+        let want = if scale { 20.0 } else { 10.0 };
+        assert!((past - want).abs() < 1e-6, "scale {scale}: {past} past the page's edge");
+    }
+}
