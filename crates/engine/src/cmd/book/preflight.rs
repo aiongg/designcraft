@@ -20,7 +20,9 @@ use super::{
     Book, MAX_BATCH_CHAPTERS, MemberStatus, chapter, identity, load_in, member_name, member_status, no_book, real_location, regular_file, targets,
 };
 use crate::cmd::preflight::report::{Format, Found, Part, Report, profile_fact, scope_facts, utc};
-use crate::cmd::preflight::{DocPreflight, Gate, Issue, Kept, PreflightPrefs, Profiles, Resolved, Scope, counts, full_check_with, in_window, profile_json, scope_params};
+use crate::cmd::preflight::{
+    DocPreflight, Gate, Issue, Kept, PreflightPrefs, Profiles, Resolved, Scope, counts, full_check_with, in_window, profile_json, scope_params,
+};
 use crate::cmd::{LinkListChecks, bad};
 use crate::disk_version::FileStamp;
 use crate::file_access::AutomationRoots;
@@ -442,7 +444,9 @@ pub fn begin(s: &mut Session, p: &Value) -> Result<BookRun> {
     let scope = scope_params(CMD, p, s.prefs.preflight.scope())?;
     let report = ReportFile::read(s, s.book.as_ref().ok_or_else(no_book)?, p)?;
     if going_on(s).is_some_and(|r| r.report) {
-        return Err(EngineError::Other("a preflight of this book that writes a report is running; wait for it, or cancel it in the Book panel".into()));
+        return Err(EngineError::Other(
+            "a preflight of this book that writes a report is running; wait for it, or cancel it in the Book panel".into(),
+        ));
     }
     let mut run = start(s, CMD, &documents, profile, scope, profiles, true)?;
     run.report = report;
@@ -474,15 +478,7 @@ fn register(s: &mut Session, run: &mut BookRun) {
 
 /// A run over `documents`. `live`: a member open in the session is checked as it is there, not as
 /// its file is.
-fn start(
-    s: &Session,
-    cmd: &str,
-    documents: &[usize],
-    profile: Option<Resolved>,
-    scope: Scope,
-    profiles: Profiles,
-    live: bool,
-) -> Result<BookRun> {
+fn start(s: &Session, cmd: &str, documents: &[usize], profile: Option<Resolved>, scope: Scope, profiles: Profiles, live: bool) -> Result<BookRun> {
     static NEXT: AtomicU64 = AtomicU64::new(1);
     let b = s.book.as_ref().ok_or_else(no_book)?;
     if documents.is_empty() {

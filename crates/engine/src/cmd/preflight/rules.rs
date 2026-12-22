@@ -153,7 +153,8 @@ fn blank_pages(d: &Document, out: &mut Vec<Issue>) {
         for (pi, page) in sp.pages.iter().enumerate() {
             let area = page.bounds();
             let own = sp.items.iter().any(|it| reaches_into(it.bounds(), area));
-            let shown = || d.shown_parent_items(SpreadRef::Doc(si), pi).into_iter().any(|p| reaches_into(p.item.bounds() + Vec2::new(p.dx, 0.0), area));
+            let shown =
+                || d.shown_parent_items(SpreadRef::Doc(si), pi).into_iter().any(|p| reaches_into(p.item.bounds() + Vec2::new(p.dx, 0.0), area));
             if !own && !shown() {
                 out.push(Issue::new(Rule::BlankPages, "blankPage", "Blank page".into(), None, Some(at)));
             }

@@ -936,9 +936,10 @@ fn run(s: &mut Session, p: &Value) -> Result<Value> {
         None | Some(Value::Null) => Ok(None),
         Some(v) => v.as_f64().filter(|v| v.is_finite() && *v >= 0.0).map(Some).ok_or_else(|| bad(CMD, format!("`{key}`: {what}"))),
     };
-    for (rule, id, given) in
-        [(Rule::LowResolution, "minPpi", limit("minPpi", "a resolution in ppi, 0 or more")?), (Rule::InkLimit, "percent", limit("inkLimit", "a percentage, 0 or more")?)]
-    {
+    for (rule, id, given) in [
+        (Rule::LowResolution, "minPpi", limit("minPpi", "a resolution in ppi, 0 or more")?),
+        (Rule::InkLimit, "percent", limit("inkLimit", "a percentage, 0 or more")?),
+    ] {
         if let Some(given) = given {
             used.profile.set_on(rule, true);
             used.profile.override_number(rule, id, given);

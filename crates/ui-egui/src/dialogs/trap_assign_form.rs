@@ -35,8 +35,7 @@ pub(crate) const FORM: Form = Form::new(form).width(440.0).initial_focus(Initial
 /// Why the dialog can't open for a document without pages.
 pub(crate) const NO_PAGES: &str = "The document has no pages";
 /// [`trapping::DEFAULT_UNREADABLE`] as the dialog's sentence.
-const DEFAULT_UNREADABLE: &str =
-    "This version can't read the document's own settings for [Default]. Pages that use it get the built-in settings.";
+const DEFAULT_UNREADABLE: &str = "This version can't read the document's own settings for [Default]. Pages that use it get the built-in settings.";
 /// The rows the list shows before it scrolls.
 const LIST_ROWS: u16 = 8;
 

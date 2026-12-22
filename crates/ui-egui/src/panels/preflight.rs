@@ -191,7 +191,8 @@ fn profile_notes(app: &DesignApp, used: &Resolved) -> Vec<String> {
     let tr = |s: &str| crate::i18n::tr(&app.ui.language, s).to_owned();
     let mut out = Vec::new();
     if let Some(name) = &used.unreadable {
-        let note = tr("The document's profile '{name}' can't be read: it may come from a newer DesignCraft. It stays in the document; using {working}");
+        let note =
+            tr("The document's profile '{name}' can't be read: it may come from a newer DesignCraft. It stays in the document; using {working}");
         out.push(note.replace("{name}", name).replace("{working}", &used.name));
     }
     if let Some(missing) = &used.missing {
