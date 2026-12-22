@@ -599,6 +599,10 @@ fn text_as_black_is_black_in_rgb_and_gray_pages() {
         json!({"colorMode": "gray"}),
         json!({"colorMode": "rgb"}),
         json!({"output": {"conversion": "destination", "destination": designcraft_color::cms::SRGB}}),
+        // Rendered from a file whose own colours are CMYK.
+        json!({"asBitmap": true, "output": {"conversion": "destination"}}),
+        json!({"asBitmap": true, "standard": "x1a"}),
+        json!({"colorMode": "gray", "standard": "x1a"}),
     ] {
         let (ink, black) = (darkest(p.clone(), false), darkest(p.clone(), true));
         assert!(black < 8 && ink > black + 8, "{p}: [Black] prints {ink}, Text As Black {black}");
