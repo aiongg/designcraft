@@ -42,6 +42,9 @@ pub(crate) struct Form {
     /// What takes the keyboard focus when the dialog opens: the framework's default (the first text or number field)
     /// when `None`. `Initial::Keep` leaves it to the form's own widgets (the Color Picker focuses its hex digits).
     pub(crate) initial_focus: Option<Initial>,
+    /// Chooses the first focus by the draft the dialog opens with, in place of `initial_focus` (the import options, by
+    /// the kind of file).
+    pub(crate) focus_by_draft: Option<fn(&Dialog) -> Initial>,
     /// The dialog keeps its content size in a window of its own: a short message or a yes/no prompt, which has nothing
     /// that more room would show.
     pub(crate) fixed_size: bool,
@@ -63,6 +66,7 @@ impl Form {
             button_place: ButtonPlace::Foot,
             actions: &[],
             initial_focus: None,
+            focus_by_draft: None,
             fixed_size: false,
             cancel_default: false,
             alt_reset: None,
@@ -91,6 +95,11 @@ impl Form {
 
     pub(crate) const fn initial_focus(mut self, initial: Initial) -> Self {
         self.initial_focus = Some(initial);
+        self
+    }
+
+    pub(crate) const fn focus_by_draft(mut self, choose: fn(&Dialog) -> Initial) -> Self {
+        self.focus_by_draft = Some(choose);
         self
     }
 
@@ -417,6 +426,7 @@ pub(crate) fn show(app: &mut DesignApp, ctx: &egui::Context, form: Form, enabled
         .into_iter()
         .filter(|least| form.width >= 700.0 || *least != LeastWidth::WideDialog)
         .find(|least| least.points(tokens.tokens()) <= room);
+    let initial_focus = form.focus_by_draft.map(|choose| choose(&d)).or(form.initial_focus);
     // The body and the footer content both edit the app and the draft; the dialog runs them one after the other.
     let own = own_windows(app);
     let state = RefCell::new((app, d));
@@ -441,7 +451,7 @@ pub(crate) fn show(app: &mut DesignApp, ctx: &egui::Context, form: Form, enabled
             Some(least) => dialog.least_width(least),
             None => dialog,
         };
-        let dialog = match form.initial_focus {
+        let dialog = match initial_focus {
             Some(initial) => dialog.initial_focus(initial),
             None => dialog,
         };

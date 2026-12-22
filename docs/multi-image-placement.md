@@ -38,6 +38,8 @@ With **Show Import Options** on, a dialog opens for each PDF, .ai, PSD, TIFF, JP
 - **Apply Saved Clipping Path** and **Alpha Channel** clip a PSD, TIFF or JPEG (which has no channels) as it is placed. When the choice gives no clipping path, as with an empty channel, the dialog says why, and OK places the picture unclipped.
 - **Show Preview** shows the page with the crop outlined.
 
+The dialog opens on the page number, or on OK when the file has no pages to choose, so Enter places the file as it is.
+
 Several files ask one at a time, in their order. OK places the file and Cancel skips it; either goes on to the next file. A file that can't be placed is left out too, and named with the reason at the end. A file you place or drop while a dialog is open waits its turn after the others. Closing the document ends them all.
 
 With the option off nothing asks: a PDF or .ai file of several pages gives its first page, with the crop you last chose for that format, and the status line says how to choose another.

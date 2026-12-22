@@ -210,6 +210,49 @@ fn ok_places_with_the_defaults_of_an_unopened_image_tab() {
     assert_eq!(read(&[], on_colour).png_background, PngBackground::None, "the file names no colour");
 }
 
+/// A file with pages to choose opens on the page number and any other on OK, where typing changes nothing. Enter places the
+/// file from either.
+#[test]
+fn enter_places_the_file_from_where_the_dialog_opens() {
+    let folder = tempfile::tempdir().unwrap();
+    let decoded = |file: &Value| designcraft_engine::cmd::base64_decode(file["base64"].as_str().unwrap());
+    let mut source = kit::app(2, false);
+    for spread in [0, 1] {
+        source.run("frame.create", json!({"rect": [72, 72, 200, 200], "spread": spread})).unwrap();
+    }
+    let pdf = decoded(&source.run("file.exportPdf", json!({})).unwrap());
+    let document = decoded(&source.run("file.serialize", json!({})).unwrap());
+    let jpeg = decoded(&source.run("file.exportJpeg", json!({"pages": "1", "ppi": 72})).unwrap()["images"][0]);
+    let gamma: (&[u8; 4], &[u8]) = (b"gAMA", &45_455u32.to_be_bytes());
+    for (name, bytes, field) in [
+        ("pages.pdf", pdf.clone(), Some("Page")),
+        ("boards.ai", pdf, Some("Artboard")),
+        ("layout.designcraft", document, Some("Page")),
+        ("page.pdf", layered_pdf(&[("Red", true)]), None),
+        ("art.psd", layered_psd(), None),
+        ("cut.tif", tiff(true), None),
+        ("photo.jpg", jpeg, None),
+        ("plain.png", png(&[]), None),
+        ("gamma.png", png(&[gamma]), None),
+    ] {
+        let mut app = kit::app(1, false);
+        ask(&mut app, &folder, name, &bytes, json!({}));
+        let mut h = kit::harness(app);
+        let (roles, label) = field.map_or((BUTTON, "OK"), |field| (kit::FIELD, field));
+        let on_it = h.query_all_by_label(label).any(|node| roles.contains(&node.accesskit_node().role()) && node.accesskit_node().is_focused());
+        assert!(on_it, "{name} opens on {label}");
+        if field.is_none() {
+            let answers = |h: &Harness<'_, DesignApp>| ANSWERS.map(|key| kit::draft(h).s(key));
+            let before = answers(&h);
+            kit::type_text(&mut h, "7");
+            assert_eq!(answers(&h), before, "{name}");
+        }
+        kit::key(&mut h, Key::Enter, Modifiers::NONE);
+        assert!(h.state().ui.dialog.is_none(), "Enter answers for {name}");
+        h.state_mut().run("place.drop", json!({"x": 36, "y": 36})).unwrap_or_else(|e| panic!("{name} is placed: {e}"));
+    }
+}
+
 /// The dialog says why the channel chosen gives no clipping path, with the preview off too, and stops saying it once
 /// nothing is clipped to that channel. OK stays on.
 #[test]

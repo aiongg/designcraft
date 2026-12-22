@@ -37,8 +37,7 @@ pub(crate) const ID: &str = "graphicImport";
 /// The name scripts opened the dialog by when it served PDFs alone.
 pub(crate) const PDF_ALIAS: &str = "pdfImport";
 
-/// The page number takes the first focus; a file without pages starts on its first check box.
-pub(crate) const FORM: Form = Form::new(show).initial_focus(Initial::Field);
+pub(crate) const FORM: Form = Form::new(show).focus_by_draft(first_focus);
 
 /// The least width a dialog needs to set the preview beside the options.
 const TWO_PANES: f32 = 560.0;
@@ -110,6 +109,12 @@ impl Facts {
     fn paged(&self) -> bool {
         self.pdf() || self.document()
     }
+}
+
+/// The page number takes the first focus, and OK where there is none: Enter places the file from either. A picture opens
+/// on OK though it has a field (Gamma Value), so that typing doesn't change how it is read.
+fn first_focus(d: &Dialog) -> Initial {
+    if Facts::of(d).paged() { Initial::Field } else { Initial::Default }
 }
 
 /// The fields a dialog opens with where nothing else fills them.
