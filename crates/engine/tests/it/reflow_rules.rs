@@ -345,6 +345,22 @@ fn a_story_that_ends_on_the_side_without_a_primary_frame_gets_no_pages_either() 
     assert!(s.execute("document.inspect", &json!({})).unwrap()["settings"]["primaryStoryNotReflowed"].is_string());
 }
 
+/// Pages inserted in the middle of the story take its text and leave its last pages empty. Those stay:
+/// the command was to add pages.
+#[test]
+fn inserting_pages_removes_none() {
+    let mut s = Session::new();
+    s.execute("file.new", &json!({"pages": 4, "facingPages": false, "primaryTextFrame": true})).unwrap();
+    let sid = doc(&s).settings.primary_story.unwrap();
+    type_at_end(&mut s, sid, &"Running text goes on through every page of the story. ".repeat(210));
+    let filled = doc(&s).page_count();
+    assert!(filled > 2, "{filled}");
+    s.execute("layout.pages.insert", &json!({"after": 0, "count": 2})).unwrap();
+    assert_eq!(doc(&s).page_count(), filled + 2);
+    s.execute("edit.undo", &json!({})).unwrap();
+    assert_eq!(doc(&s).page_count(), filled);
+}
+
 /// An empty frame the user threads to the story on a page of their own keeps the page.
 #[test]
 fn threading_an_empty_frame_on_a_new_page_removes_no_page() {

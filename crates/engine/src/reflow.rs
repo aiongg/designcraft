@@ -1,6 +1,7 @@
 //! Smart Text Reflow ([`designcraft_doc::SmartTextReflow`]): after an edit, pages are added while a
 //! story oversets, and the pages the edit emptied go, in the edit's own undo step.
 
+use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
@@ -128,13 +129,13 @@ impl Session {
         if st.interaction.is_some() || !st.doc.settings.smart_text_reflow.enabled {
             return;
         }
-        let fewer_pages = before.is_some_and(|old| old.page_count() > st.doc.page_count());
+        let pages = before.map_or(Ordering::Equal, |old| st.doc.page_count().cmp(&old.page_count()));
         let mut stories: Vec<StoryId> = st.doc.settings.primary_story.into_iter().collect();
         if let Some(old) = before.filter(|_| !st.doc.settings.smart_text_reflow.limit_to_primary) {
             stories.extend(self.edited_threads(old, &st.doc));
         }
         for sid in stories {
-            self.reflow_story(sid, before, fewer_pages);
+            self.reflow_story(sid, before, pages);
         }
     }
 
@@ -169,16 +170,17 @@ impl Session {
     }
 
     /// Add threaded pages while story `sid` oversets, or remove those the edit emptied. After a
-    /// command removes one of its frames or a page (`fewer_pages`), do neither until one of the
-    /// story's layout inputs changes.
-    fn reflow_story(&mut self, sid: StoryId, before: Option<&Document>, fewer_pages: bool) {
+    /// command removes one of its frames or a page, do neither until one of the story's layout
+    /// inputs changes. A command that adds pages removes none: text that moves into them empties
+    /// the later pages. `pages`: how the page count compares with the one before the command.
+    fn reflow_story(&mut self, sid: StoryId, before: Option<&Document>, pages: Ordering) {
         let Some(st) = self.active() else { return };
         let Some(story) = st.doc.story(sid) else { return };
         let primary = st.doc.settings.primary_story == Some(sid);
         // Removing a page or a frame is deliberate, even when the remaining text becomes overset:
         // remember this reduced document.
         let removed = before.filter(|old| !primary || old.settings.primary_story == Some(sid)).is_some_and(|old| {
-            fewer_pages
+            pages == Ordering::Less
                 || old.story(sid).filter(|previous| previous.frames != story.frames).is_some_and(|previous| {
                     let remaining: HashSet<_> = story.frames.iter().copied().collect();
                     previous.frames.iter().any(|frame| !remaining.contains(frame))
@@ -212,7 +214,8 @@ impl Session {
             d
         } else {
             let empty_tail = story.frames.len() > 1 && story.frames.last().is_some_and(|f| !holds_text(&cs, *f));
-            let Some(old) = before.filter(|old| settings.delete_empty_pages && empty_tail && old.story(sid).is_some()) else { return };
+            let may_go = settings.delete_empty_pages && empty_tail && pages != Ordering::Greater;
+            let Some(old) = before.filter(|old| may_go && old.story(sid).is_some()) else { return };
             // `None` as well where the last page holds another object, say: keep the document as it
             // is, so the command records no undo step.
             let Some(d) = without_emptied_pages(&st.doc, sid, &cs, old, &self.composed(old, sid)) else { return };
