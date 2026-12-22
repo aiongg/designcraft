@@ -398,6 +398,13 @@ mod framework {
             }),
         };
         Stack::new().fill_width().show(ui, |ui, _| {
+            // The panel of the Content Collector and Placer, on while it shows.
+            Row::new().fill_width().align(RowAlign::Center).show(ui, |ui, _| {
+                let shows = crate::panel_docking::showing(app, crate::panels::conveyor::PANEL);
+                if button(ui, "content-conveyor", "content-collector-frame", &tr("Content Conveyor"), shows).clicked() {
+                    let _ = app.run("app.contentConveyor", json!({}));
+                }
+            });
             // The Fill and Stroke proxy with Default Fill and Stroke and Swap over it; a click brings a box to the
             // front, a double click opens the Color Picker for it.
             let active = if stroke_front { Well::Secondary } else { Well::Primary };
