@@ -1,0 +1,99 @@
+//! Styles the document names and doesn't have: a file edited by hand or damaged can hold such names.
+//! Text and items that use one look as they do without a style, and are written so.
+
+use std::collections::{BTreeSet, HashSet};
+
+use designcraft_doc::Document;
+
+use super::{CHAR_BUILTINS, El, NO_CHAR_ID, NO_PARA_ID, Node, OBJECT_BUILTINS, PARA_BUILTINS, names};
+
+/// Names a warning lists.
+const SHOWN: usize = 10;
+
+/// The kinds of style, each with the id of having none.
+const NONE: [(&str, &str); 5] = [
+    ("ParagraphStyle/", NO_PARA_ID),
+    ("CharacterStyle/", NO_CHAR_ID),
+    ("ObjectStyle/", "ObjectStyle/$ID/[None]"),
+    ("CellStyle/", "CellStyle/$ID/[None]"),
+    ("TableStyle/", "TableStyle/$ID/[Basic Table]"),
+];
+
+/// The ids of the document's styles, and the names found that have none.
+pub(super) struct StyleIds {
+    known: HashSet<String>,
+    missing: BTreeSet<String>,
+}
+
+impl StyleIds {
+    pub(super) fn of(d: &Document) -> StyleIds {
+        let s = &d.styles;
+        let known = s
+            .paragraph
+            .iter()
+            .map(|p| names::style_self("ParagraphStyle", PARA_BUILTINS, &p.name))
+            .chain(s.character.iter().map(|c| names::style_self("CharacterStyle", CHAR_BUILTINS, &c.name)))
+            .chain(s.object.iter().map(|o| names::style_self("ObjectStyle", OBJECT_BUILTINS, &o.name)))
+            .chain(s.cell.iter().map(|c| names::style_self("CellStyle", names::CELL_BUILTINS, &c.name)))
+            .chain(s.table.iter().map(|t| names::style_self("TableStyle", names::TABLE_BUILTINS, &t.name)))
+            .collect();
+        StyleIds { known, missing: BTreeSet::new() }
+    }
+
+    /// `root` with every reference to a style the document lacks turned into one to no style. A
+    /// Next Style that is missing goes: the style then follows itself. A TOC style keeps the names
+    /// it formats with: generating the table makes those styles.
+    pub(super) fn settle(&mut self, mut root: El) -> El {
+        let mut open = vec![&mut root];
+        while let Some(el) = open.pop() {
+            let element = el.local().to_string();
+            if element == "TOCStyle" {
+                continue;
+            }
+            el.attrs.retain_mut(|(key, value)| {
+                if !crate::check::is_reference(&element, key) {
+                    return true;
+                }
+                match self.stand_in(value) {
+                    Some(_) if key == "NextStyle" => return false,
+                    Some(none) => *value = none.into(),
+                    None => {}
+                }
+                true
+            });
+            // `<BasedOn type="object">…</BasedOn>`
+            if el.get("type") == Some("object")
+                && let Some(none) = self.stand_in(&el.text_content())
+            {
+                el.children = vec![Node::Text(none.into())];
+            }
+            open.extend(el.children.iter_mut().filter_map(|n| match n {
+                Node::El(e) => Some(e),
+                _ => None,
+            }));
+        }
+        root
+    }
+
+    /// The id to write in place of `id`, when that is a style's and there is no such style.
+    fn stand_in(&mut self, id: &str) -> Option<&'static str> {
+        let &(kind, none) = NONE.iter().find(|(kind, _)| id.starts_with(*kind))?;
+        if id.contains("/$ID/") || self.known.contains(id) {
+            return None;
+        }
+        self.missing.insert(names::unescape_id(id.strip_prefix(kind).unwrap_or(id)));
+        Some(none)
+    }
+
+    pub(super) fn warning(&self) -> Option<String> {
+        let shown: Vec<&str> = self.missing.iter().take(SHOWN).map(String::as_str).collect();
+        let more = if self.missing.len() > SHOWN { ", \u{2026}" } else { "" };
+        (!shown.is_empty()).then(|| {
+            format!(
+                "{} style(s) are missing from the document, and what uses them is written without a style: {}{more}",
+                self.missing.len(),
+                shown.join(", ")
+            )
+        })
+    }
+}

@@ -5,6 +5,7 @@
 
 mod assets;
 mod ico;
+mod idml_validate;
 mod layers;
 mod parity;
 mod pdf_deps;
@@ -34,6 +35,9 @@ commands:
   parity          recompute the InDesign feature-parity summary in docs/parity-checklist.md
   release-notes [--from <ref>] [--to <ref>] [--repo <owner/name>] [--out <file>]
                   draft Markdown release notes from the PRs merged between two refs (read-only, needs gh)
+  idml-validate <file.idml>...
+                  check packages against IDML's RelaxNG schemas (DESIGNCRAFT_IDML_SCHEMA: their folder,
+                  DESIGNCRAFT_JING: the Jing command; neither is in the repository)
   ico <out.ico> <in.png>...
                   pack square PNGs (<= 256 px) into a Windows .ico (see packaging/icons.sh)
 ";
@@ -54,6 +58,7 @@ fn main() -> ExitCode {
         Some("commands") => cmd_commands(),
         Some("parity") => parity::run(&root()),
         Some("ico") => ico::run(&rest),
+        Some("idml-validate") => idml_validate::run(&rest),
         Some("release-notes") => release_notes::run(&root(), &rest),
         Some("version") => version::run(&root(), &rest),
         Some("-h" | "--help" | "help") | None => {

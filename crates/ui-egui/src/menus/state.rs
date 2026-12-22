@@ -27,10 +27,10 @@ pub(super) fn window_control_available(app: &DesignApp, id: &str) -> bool {
 /// Whether a UI command that needs a book, a service, a document or a selection can run; `None` for the
 /// commands it doesn't decide. [`enabled`] and [`menu_enabled`] both ask it first.
 fn ui_command_available(app: &DesignApp, id: &str) -> Option<bool> {
-    if id == "app.exportBookPdf" {
+    if matches!(id, "app.exportBookPdf" | "app.exportBookIdml") {
         return Some(app.session.book.is_some());
     }
-    if id == "app.inkManager" {
+    if matches!(id, "app.inkManager" | "app.export" | "app.exportIdmlRepair") {
         return Some(app.session.active().is_some());
     }
     if matches!(id, "links.editOriginal" | "links.reveal") {

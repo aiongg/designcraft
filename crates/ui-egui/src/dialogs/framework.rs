@@ -14,6 +14,7 @@ use egui::Ui;
 
 #[path = "simple_forms.rs"]
 mod simple_forms;
+pub(crate) use simple_forms::idml_loss_lines;
 #[path = "style_forms.rs"]
 pub(crate) mod style_forms;
 
@@ -249,6 +250,8 @@ pub(crate) fn form(id: &str) -> Option<Form> {
         // Ported dialogs: one arm each, `"id" => Some(module::FORM),`.
         "alert" => Some(simple_forms::ALERT),
         "closeDocument" => Some(simple_forms::CLOSE_DOCUMENT),
+        super::export_command::EXPORT => Some(super::export_command::EXPORT_FORM),
+        super::export_command::TEXT => Some(super::export_command::TEXT_FORM),
         super::export::QUIT => Some(super::export::QUIT_FORM),
         super::export::CLOSE => Some(super::export::CLOSE_FORM),
         super::export::PROGRESS => Some(super::export::PROGRESS_FORM),
@@ -256,6 +259,9 @@ pub(crate) fn form(id: &str) -> Option<Form> {
         "deletePages" => Some(simple_forms::DELETE_PAGES),
         "bookOutsideFolder" => Some(simple_forms::BOOK_OUTSIDE_FOLDER),
         "idmlLoss" => Some(simple_forms::IDML_LOSS),
+        super::idml_export::LOSS => Some(simple_forms::IDML_EXPORT_LOSS),
+        super::idml_export::OPTIONS => Some(super::idml_export::OPTIONS_FORM),
+        super::idml_export::REPAIRED => Some(super::idml_export::REPAIRED_FORM),
         "updateLink" => Some(simple_forms::UPDATE_LINK),
         super::link_forms::WARNING => Some(super::link_forms::LINK_WARNING),
         super::link_forms::OUTPUT => Some(super::link_forms::LINK_CHECK_OUTPUT),

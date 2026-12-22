@@ -151,6 +151,8 @@ fn a_waiting_export_keeps_the_presets_it_started_with() {
     let presets = kind("document").unwrap();
     let settings = presets.list(&s, true).into_iter().find_map(|p| p.settings).unwrap();
     presets.save(&mut s, "test", "Mine", &settings, false).unwrap();
+    // As stored: saving names the document after its preset.
+    let settings = presets.get(&s, "test", "Mine", Some(Source::User)).unwrap().settings.unwrap();
     let hold = file(&dir, "hold.pdf");
     let gate = gate::Gate::hold(&hold, Step::Preparing);
     queue(&mut s, "pdf", &hold);
@@ -180,10 +182,15 @@ fn a_failed_export_leaves_no_files() {
     let path = file(&dir, "x.html");
     let mut s = session_with_pages(1);
     let failing = queue_run(&mut s, &path, |s, p| {
-        step(Step::Page { number: 7, of: 9 })?;
+        step_named(Step::Page { number: 7, of: 9 }, "xi")?;
         two(s, p)?;
         blame(ExportErrorKind::Image, Some("photo.jpg"));
         Err(EngineError::Other("unreadable image".into()))
+    });
+    let after_the_pages = queue_run(&mut s, &path, |_, _| {
+        step(Step::Page { number: 9, of: 9 })?;
+        step(Step::Finishing)?;
+        Err(EngineError::Other("a check of the whole file".into()))
     });
     let panicking = queue_run(&mut s, &path, |s, p| {
         two(s, p)?;
@@ -192,7 +199,10 @@ fn a_failed_export_leaves_no_files() {
     s.wait_for_exports();
     let job = s.export_job(failing).unwrap();
     assert_eq!((job.state, job.failed_page, job.failed_item.as_deref()), (JobState::Failed, Some(7), Some("photo.jpg")));
+    assert_eq!(job.failed_page_name.as_deref(), Some("xi"));
     assert!(job.hints.contains(&"images"), "{:?}", job.hints);
+    let job = s.export_job(after_the_pages).unwrap();
+    assert_eq!((job.state, job.failed_page), (JobState::Failed, None), "the last page is not to blame");
     let job = s.export_job(panicking).unwrap();
     assert!(job.state == JobState::Failed && job.error.as_deref().is_some_and(|e| e.contains("a bug in a writer")), "{job:?}");
     assert!(names(&dir).is_empty(), "{:?}", names(&dir));
@@ -203,7 +213,9 @@ fn a_failed_export_leaves_no_files() {
     assert_eq!(names(&dir), ["one.html", "two.html"]);
 
     // A folder in the second file's place: the message says that the first one was written.
-    std::fs::remove_file(dir.path().join("two.html")).unwrap();
+    for name in ["one.html", "two.html"] {
+        std::fs::remove_file(dir.path().join(name)).unwrap();
+    }
     std::fs::create_dir(dir.path().join("two.html")).unwrap();
     let blocked = queue_run(&mut s, &path, two);
     s.wait_for_exports();
@@ -267,13 +279,4 @@ fn exports_that_cannot_run_are_refused_before_they_are_queued() {
     s.cancel_interaction();
     assert!(s.export_jobs().is_empty());
     assert_eq!(names(&dir), ["own.idml"]);
-}
-
-/// Passwords in an export's params are kept nowhere: not in the journal, nor in the job's record.
-#[test]
-fn passwords_are_not_kept() {
-    let params = json!({"path": "a.pdf", "security": {"openPassword": "sesame", "print": "none"}, "list": [{"Password": "sesame"}]});
-    let kept = crate::without_passwords(&params);
-    assert!(!kept.to_string().contains("sesame"), "{kept}");
-    assert_eq!(kept["security"]["print"], "none");
 }

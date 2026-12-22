@@ -97,8 +97,8 @@ pub struct Checked {
     pub parts: usize,
 }
 
-/// Attributes that hold the `Self` of one element. Each is one our importer resolves or our writer
-/// (or craft-idml's) fills with an id.
+/// Attributes that hold the `Self` of one element: those our importer resolves or our writer (or
+/// craft-idml's) fills with an id, and others that hold one in the files of other applications.
 const REFERENCES: &[&str] = &[
     // Styles.
     "AppliedParagraphStyle",
@@ -121,10 +121,26 @@ const REFERENCES: &[&str] = &[
     "BulletsCharacterStyle",
     "NumberingCharacterStyle",
     "AppliedNumberingList",
+    "AnchoredObjectStyle",
+    "AnchoredParagraphStyle",
+    "AppliedGraphicObjectStyle",
+    "AppliedGridObjectStyle",
+    "AppliedTextObjectStyle",
+    "CrossReferenceStyle",
+    "CrossReferenceTopicStyle",
+    "EndnoteMarkerStyle",
+    "EndnoteTextStyle",
+    "EndnoteTitleStyle",
+    "SectionHeadingStyle",
+    "Level1Style",
+    "Level2Style",
+    "Level3Style",
+    "Level4Style",
     // Swatches; the forms with a prefix are in REFERENCE_ENDINGS.
     "StopColor",
     "BaseColor",
     "SwatchItemRef",
+    "SwatchColorGroupReference",
     "EffectColor",
     "HighlightColor",
     "ShadowColor",
@@ -150,12 +166,17 @@ const REFERENCES: &[&str] = &[
     "NextTextFrame",
     "AppliedMaster",
     "PageStart",
+    "PrimaryTextFrame",
+    "AppliedAlternateLayout",
+    "AppliedNamedGrid",
+    "AppliedTrapPreset",
     // Links and markers.
     "DestinationPage",
     "SourcePageItem",
     "AppliedFormat",
     "AssociatedTextVariable",
     "ReferencedTopic",
+    "MarkupTag",
 ];
 
 /// Endings of the references written for each edge, rule or region (`TopEdgeStrokeColor`,
@@ -171,7 +192,10 @@ const REFERENCE_LISTS: &[&str] = &["OverrideList", "StoryList"];
 /// Condition ids are names, which can hold spaces, so their list is split before each of these.
 const CONDITION: &str = "Condition/";
 
-fn is_reference(element: &str, attr: &str) -> bool {
+/// The attribute with a list of condition ids.
+const CONDITIONS: &str = "AppliedConditions";
+
+pub(crate) fn is_reference(element: &str, attr: &str) -> bool {
     REFERENCES.contains(&attr) || REFERENCE_ENDINGS.iter().any(|end| attr.ends_with(end)) || REFERENCES_ON.contains(&(element, attr))
 }
 
@@ -386,7 +410,7 @@ impl Scan {
                 for one in value.split_whitespace() {
                     self.refer(part, &name, &id, key, one);
                 }
-            } else if key == "AppliedConditions" {
+            } else if key == CONDITIONS {
                 self.conditions(part, &name, &id, value);
             } else if is_reference(&name, key) {
                 self.refer(part, &name, &id, key, value);
@@ -453,7 +477,8 @@ impl Scan {
 
     fn define(&mut self, part: usize, element: &str, id: &str) {
         if let Some(reported) = self.ids.get_mut(id) {
-            if !*reported {
+            // Tagged text has its element twice: in the structure, and in the story around the text.
+            if !*reported && element != "XMLElement" {
                 *reported = true;
                 self.add(ProblemKind::DuplicateId, part, element, id, "another element has the same Self".into());
             }
@@ -487,11 +512,11 @@ impl Scan {
         for (at, _) in value.match_indices(CONDITION) {
             // Only where a word starts: a condition's name can hold the text too.
             if at > start && value[..at].ends_with(' ') {
-                self.refer(part, element, id, "AppliedConditions", value[start..at].trim());
+                self.refer(part, element, id, CONDITIONS, value[start..at].trim());
                 start = at;
             }
         }
-        self.refer(part, element, id, "AppliedConditions", value[start..].trim());
+        self.refer(part, element, id, CONDITIONS, value[start..].trim());
     }
 
     fn chain(&mut self, from: &str, to: &str, which: fn(&mut Chains) -> &mut BTreeMap<String, String>) {
@@ -531,6 +556,10 @@ impl Scan {
         let decoded: HashSet<String> = self.ids.keys().map(|id| percent_decode(id)).collect();
         for (value, r) in open {
             let times = if r.count > 1 { format!(" ({} times)", r.count) } else { String::new() };
+            // A condition's id can be escaped once more in the list.
+            if r.attr == CONDITIONS && self.ids.contains_key(&percent_decode(&value)) {
+                continue;
+            }
             let (kind, why) = if decoded.contains(&percent_decode(&value)) {
                 (ProblemKind::EscapedId, "is written with other escapes than the id it means")
             } else {

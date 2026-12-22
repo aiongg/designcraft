@@ -9,12 +9,12 @@
 //! With Preferences › General › Export in the Background off, the job runs the same way under a
 //! dialog that shows its progress and lets nothing else be done; it is not listed.
 
-use std::collections::BTreeSet;
+use std::collections::BTreeMap;
 
 use craft_behavior::Selection;
 use craft_ui::runtime::access::{Politeness, announce};
 use craft_ui_widgets::runtime::toast;
-use designcraft_engine::cmd::{JobInfo, JobState, export_formats};
+use designcraft_engine::cmd::{JobInfo, JobState, JobWatch, export_formats};
 use serde_json::{Value, json};
 
 use crate::DesignApp;
@@ -86,9 +86,37 @@ impl DesignApp {
         }
     }
 
+    /// Runs an export that has no options dialog to `path`, asking before a file is replaced.
+    pub(crate) fn export_to(&mut self, request: ExportRequest, path: String) -> Result<Value, String> {
+        self.replace_then_export(request, path, false)
+    }
+
+    /// The folder File › Export proposes: the one the active document was exported to last, else the document's own, else
+    /// the last file's, else the user's documents.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn export_folder(&self) -> String {
+        let last = self.session.active().and_then(|st| self.exports.folders.get(&st.uid));
+        let folder = last.cloned().or_else(|| {
+            let beside = std::path::PathBuf::from(self.suggested_save_path("a"));
+            beside.parent().filter(|f| !f.as_os_str().is_empty()).map(|f| f.to_string_lossy().into_owned())
+        });
+        folder.or_else(|| Some(std::env::home_dir()?.join("Documents").to_string_lossy().into_owned())).unwrap_or_default()
+    }
+
+    /// A browser download has no folder.
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) fn export_folder(&self) -> String {
+        String::new()
+    }
+
     /// `asked`: a save dialog named `path`, and has asked about replacing it.
     fn replace_then_export(&mut self, request: ExportRequest, path: String, asked: bool) -> Result<Value, String> {
         let document = self.session.active().ok_or("no document")?.uid;
+        if let Some(folder) = std::path::Path::new(&path).parent().filter(|f| !f.as_os_str().is_empty()) {
+            self.exports.folders.insert(document, folder.to_string_lossy().into_owned());
+        }
+        // The name goes to the next export too, whether or not this one succeeds.
+        self.remember_pdf_export_name(&path);
         let params = with_path(&request.params, "path", path.clone());
         let mut files = request.files.map_or_else(|| vec![path.clone()], |files| files(self, &params));
         if asked {
@@ -128,6 +156,9 @@ impl DesignApp {
             self.ui.dialog = Some(Dialog::new(crate::dialogs::export::PROGRESS, json!({"job": id, "file": file_name(&path)})));
         }
         self.exports.runs.push(Run { id, request, path, document });
+        if let Some(watch) = self.session.watch_export(id) {
+            self.exports.open.insert(id, watch);
+        }
         Ok(json!({"job": id}))
     }
 
@@ -169,9 +200,6 @@ impl DesignApp {
         let shown = self.session.active().is_some_and(|st| st.uid == ended.document);
         let answer = match &ended.end {
             ExportEnd::Written(result) => {
-                if shown {
-                    self.remember_pdf_export_name(&ended.path);
-                }
                 // A background export's warnings wait in Background Tasks: a dialog would interrupt.
                 if job.is_none() {
                     let message = crate::i18n::tr(&self.ui.language, "Exported {file}").replace("{file}", &file_name(&ended.path));
@@ -206,7 +234,11 @@ impl DesignApp {
         let last = self.session.last_export_job();
         while self.exports.last < last {
             self.exports.last += 1;
-            self.exports.open.insert(self.exports.last);
+            let id = self.exports.last;
+            // One a script started and dismissed since the last frame has nothing left to say.
+            if let Some(watch) = self.session.watch_export(id) {
+                self.exports.open.entry(id).or_insert(watch);
+            }
         }
         self.show_export_toasts(ctx);
         // Don't Quit, or another dialog took the question's place.
@@ -218,13 +250,12 @@ impl DesignApp {
             return;
         }
         self.keep_foreground_export();
-        for id in self.exports.open.clone() {
-            let job = self.session.export_job(id);
-            if job.as_ref().is_some_and(|j| !j.state.finished()) {
-                continue;
+        for (id, watch) in self.exports.open.clone() {
+            let job = watch.info();
+            if job.state.finished() {
+                self.exports.open.remove(&id);
+                self.export_ended(ctx, job);
             }
-            self.exports.open.remove(&id);
-            self.export_ended(ctx, id, job);
         }
         if !self.exports.open.is_empty() {
             ctx.request_repaint_after(std::time::Duration::from_millis(100));
@@ -247,8 +278,8 @@ impl DesignApp {
         }
     }
 
-    /// `job`: `None` when a script dismissed it before it was seen to end.
-    fn export_ended(&mut self, ctx: &egui::Context, id: u64, job: Option<JobInfo>) {
+    fn export_ended(&mut self, ctx: &egui::Context, job: JobInfo) {
+        let id = job.id;
         let run = self.exports.runs.iter().position(|r| r.id == id).map(|at| self.exports.runs.remove(at));
         let foreground = self.exports.foreground == Some(id);
         if foreground {
@@ -257,7 +288,8 @@ impl DesignApp {
                 self.ui.dialog = None;
             }
         }
-        let Some(job) = job else { return };
+        // A script may have dismissed it since: its row is gone, and what it did is still told.
+        let listed = self.session.export_job(id).is_some();
         let result = job.result.clone().unwrap_or_default();
         let end = match job.state {
             JobState::Done => ExportEnd::Written(result),
@@ -271,14 +303,14 @@ impl DesignApp {
             self.say_export_ended(ctx, &job);
         }
         if job.state == JobState::Failed && !asks {
-            if let Some(run) = &run {
+            if let Some(run) = run.as_ref().filter(|_| listed) {
                 self.exports.failed.push(FailedRun::of(run));
             }
             if foreground {
                 self.open_export_details(&job);
             }
         }
-        if asks || (foreground && job.state != JobState::Failed) {
+        if listed && (asks || (foreground && job.state != JobState::Failed)) {
             let _ = self.session.execute("file.export.dismiss", &json!({"id": id}));
         }
         if let Some(run) = run {
@@ -385,16 +417,23 @@ pub(crate) struct Exports {
     /// The number of the last job seen.
     last: u64,
     /// The jobs not reported yet, also those scripts started.
-    open: BTreeSet<u64>,
+    open: BTreeMap<u64, JobWatch>,
     /// The export whose progress dialog is up.
     pub(crate) foreground: Option<u64>,
     quit: Option<QuitWait>,
     toasts: Vec<(toast::ToastId, u64)>,
+    /// The folder each document (its uid) was exported to last.
+    folders: std::collections::HashMap<u64, String>,
     /// The rows picked in Background Tasks.
     pub(crate) selection: Selection<u64>,
 }
 
 impl Exports {
+    /// Whether an unfinished export from a dialog is to write `path`.
+    pub(crate) fn will_write(&self, path: &str) -> bool {
+        self.runs.iter().any(|run| run.path == path)
+    }
+
     /// Quit waits for an answer about the exports, or for them to end.
     pub(crate) fn holds_quit(&self) -> bool {
         self.quit.is_some()
@@ -425,15 +464,15 @@ struct FailedRun {
 
 impl FailedRun {
     fn of(run: &Run) -> FailedRun {
-        let clean = designcraft_engine::without_passwords;
         let mut request = run.request.clone();
-        request.params = clean(&run.request.params);
+        request.params = designcraft_engine::without_passwords(&run.request.params);
         let locked = request.params != run.request.params;
         if let Some(dialog) = request.dialog.as_mut() {
-            dialog.fields = match clean(&Value::Object(std::mem::take(&mut dialog.fields))) {
-                Value::Object(fields) => fields,
-                _ => Default::default(),
-            };
+            // Left out, not marked: a field shows what it holds, and these have to come back empty.
+            dialog.fields.retain(|key, value| {
+                let field = Value::Object([(key.clone(), value.clone())].into_iter().collect());
+                designcraft_engine::without_passwords(&field) == field
+            });
         }
         FailedRun { id: run.id, request, path: run.path.clone(), document: run.document, locked }
     }
@@ -549,7 +588,9 @@ pub(crate) fn command(app: &mut DesignApp, id: &str, p: &Value) -> Result<Value,
             let failed = &app.exports.failed[at];
             let (request, path, document) = (failed.request.clone(), failed.path.clone(), failed.document);
             if id == "app.exportOptions" || failed.locked {
-                let mut dialog = request.dialog.ok_or_else(|| format!("{id}: this export has no options dialog"))?;
+                let missing =
+                    if failed.locked { "the export had a password, which is not kept: start it again" } else { "this export has no options dialog" };
+                let mut dialog = request.dialog.ok_or_else(|| format!("{id}: {missing}"))?;
                 let index = app.session.documents().iter().position(|st| st.uid == document);
                 let index = index.ok_or_else(|| crate::i18n::tr(&app.ui.language, "The document is no longer open").to_string())?;
                 app.run("file.activate", json!({"index": index}))?;

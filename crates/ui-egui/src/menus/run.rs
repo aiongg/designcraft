@@ -158,7 +158,7 @@ pub(crate) enum LossyAnswer {
 pub(crate) type LossySave = Box<dyn FnOnce(&mut DesignApp, LossyAnswer) -> Result<Value, String>>;
 
 /// A save as IDML (`idml`) that would lose part of the active document (editorial notes,
-/// endnotes, hyphenation exceptions, stored output settings, removed words, Compose Using: `file.idmlLosses`) asks first, and `then` runs with the answer once it is given.
+/// endnotes, hyphenation exceptions, stored output settings, removed words, Compose Using, bookmarks, Script Labels: `file.idmlLosses`) asks first, and `then` runs with the answer once it is given.
 /// Otherwise `then` runs now, as Save Anyway: there is nothing to lose, or the losses were
 /// accepted for this document with Don't ask again (this session only). The engine refuses such
 /// a save without `allowLoss`, so nothing is lost without this question (CodeRabbit on #1105).
@@ -167,18 +167,31 @@ pub(super) fn guard_idml_loss(
     idml: bool,
     then: impl FnOnce(&mut DesignApp, LossyAnswer) -> Result<Value, String> + 'static,
 ) -> Result<Value, String> {
+    if idml { ask_idml_loss(app, "idmlLoss", "", then) } else { then(app, LossyAnswer::SaveAnyway) }
+}
+
+/// The question of [`guard_idml_loss`] in dialog `id`, before what `purpose` names (`export`, `repair`; none: a save).
+pub(crate) fn ask_idml_loss(
+    app: &mut DesignApp,
+    id: &str,
+    purpose: &str,
+    then: impl FnOnce(&mut DesignApp, LossyAnswer) -> Result<Value, String> + 'static,
+) -> Result<Value, String> {
     let uid = app.session.active().map(|d| d.uid);
-    if idml && !uid.is_some_and(|uid| app.idml_loss_accepted.contains(&uid)) {
+    if !uid.is_some_and(|uid| app.idml_loss_accepted.contains(&uid)) {
         let mut lost = app.run("file.idmlLosses", json!({}))?;
         let count = |k: &str| lost.get(k).and_then(Value::as_u64).unwrap_or(0);
         let flag = |k: &str| lost.get(k).and_then(Value::as_bool).unwrap_or(false);
-        if ["editorialNotes", "endnotes", "hyphenationExceptions", "outputSettings", "inkSettings", "removedWords"].into_iter().any(|k| count(k) > 0)
+        if ["editorialNotes", "endnotes", "hyphenationExceptions", "outputSettings", "inkSettings", "removedWords", "bookmarks", "scriptLabels"]
+            .into_iter()
+            .any(|k| count(k) > 0)
             || flag("colorProfiles")
             || flag("composeUsing")
         {
             lost["uid"] = json!(uid);
             lost["dontAskAgain"] = json!(false);
-            app.ui.dialog = Some(crate::dialogs::Dialog::new("idmlLoss", lost));
+            lost["purpose"] = json!(purpose);
+            app.ui.dialog = Some(crate::dialogs::Dialog::new(id, lost));
             app.lossy_save = Some(Box::new(move |app, answer| {
                 if !matches!(&answer, LossyAnswer::Cancel) {
                     let index =
@@ -513,6 +526,16 @@ fn run_ui_part1(app: &mut DesignApp, id: &str, p: &Value) -> Option<Result<Value
             }
         },
         "app.exportBookPdf" => export_book_pdf(app, p),
+        "app.exportBookIdml" => {
+            let documents =
+                p.get("documents").filter(|v| !v.is_null()).map(|v| serde_json::from_value(v.clone()).map_err(|e| format!("`documents`: {e}")));
+            match documents.transpose() {
+                Ok(documents) => crate::dialogs::idml_export::open_book_idml_export(app, documents),
+                Err(e) => return Some(Err(e)),
+            }
+            Ok(Value::Null)
+        }
+        "app.exportIdmlRepair" => crate::dialogs::idml_export::repair(app),
         "app.exportRetry" | "app.exportElsewhere" | "app.exportDetails" | "app.exportOptions" | "app.exportReveal" | "app.panel.backgroundTasks" => {
             crate::export_jobs::command(app, id, p)
         }
@@ -630,7 +653,10 @@ fn run_ui_part1(app: &mut DesignApp, id: &str, p: &Value) -> Option<Result<Value
             app.ui.dialog = Some(crate::dialogs::Dialog::new("qrCode", json!({})));
             Ok(Value::Null)
         }
-        "app.exportText" => export_bytes(app, p, "rtf", "file.exportText"),
+        "app.export" => crate::dialogs::export_command::open(app),
+        // From the menu, the options first; with a path, straight to the file.
+        "app.exportText" if p.get("path").is_some() => export_bytes(app, p, "rtf", "file.exportText"),
+        "app.exportText" => crate::dialogs::export_command::open_text(app),
         "app.packageDialog" => {
             // Without a folder, the Package dialog: what the package carries, then the folder.
             let Some(dir) = p.get("dir").and_then(Value::as_str) else {

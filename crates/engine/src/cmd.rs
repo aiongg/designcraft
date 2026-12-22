@@ -23,7 +23,7 @@ pub(crate) use export::jobs as export_jobs;
 #[cfg(any(test, feature = "testing"))]
 pub use export::jobs::{Step as ExportStep, gate as export_gate};
 pub(crate) use export::print_pdf;
-pub use export::{ExportErrorKind, ExportFormat, JobInfo, JobProgress, JobState, export_formats, export_hints};
+pub use export::{ExportErrorKind, ExportFormat, JobInfo, JobProgress, JobState, JobWatch, export_formats, export_hints};
 pub use export::{
     Unknown as UnknownOutputSetting, check_export_pdf, from_params as output_settings_from_params, image_export_size, image_files, pdf_preset,
     pdf_presets,
@@ -471,20 +471,24 @@ mod test_support {
 
     use super::*;
 
-    /// A command that changes the document and then fails, which no shipping command does any more:
-    /// the engine checks what a failed command leaves behind (one undo step with its own label).
     pub(super) fn specs() -> Vec<CommandSpec> {
-        vec![cmd!(
-            "test.nestedFailure",
-            "Nested Failure",
-            [],
-            None,
-            "{ids} — turns the frames into text frames, then fails",
-            has_selection,
-            |s, p| {
-                s.execute("object.content", &with_param(p, "type", json!("text")))?;
-                Err(bad("test.nestedFailure", "it fails after the command it ran"))
-            }
-        )]
+        vec![
+            // Takes a password, to see what the journal keeps of it.
+            cmd!(noundo "test.protect", "Protect", [], None, "{openPassword?, printing?}", always, |_, _| ok()),
+            // Changes the document and then fails, which no shipping command does any more: the engine
+            // checks what a failed command leaves behind (one undo step with its own label).
+            cmd!(
+                "test.nestedFailure",
+                "Nested Failure",
+                [],
+                None,
+                "{ids} — turns the frames into text frames, then fails",
+                has_selection,
+                |s, p| {
+                    s.execute("object.content", &with_param(p, "type", json!("text")))?;
+                    Err(bad("test.nestedFailure", "it fails after the command it ran"))
+                }
+            ),
+        ]
     }
 }

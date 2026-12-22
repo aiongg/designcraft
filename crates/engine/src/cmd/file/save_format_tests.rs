@@ -125,12 +125,12 @@ fn an_idml_save_that_would_lose_content_is_refused_unless_allowed() {
     document_with(&mut s, "Has a note");
     assert_eq!(
         s.execute("file.idmlLosses", &json!({})).unwrap(),
-        json!({"editorialNotes": 0, "endnotes": 0, "hyphenationExceptions": 0, "colorProfiles": false, "outputSettings": 0, "inkSettings": 0, "removedWords": 0, "composeUsing": false})
+        json!({"editorialNotes": 0, "endnotes": 0, "hyphenationExceptions": 0, "colorProfiles": false, "outputSettings": 0, "inkSettings": 0, "removedWords": 0, "composeUsing": false, "bookmarks": 0, "scriptLabels": 0})
     );
     s.execute("note.new", &json!({"text": "Check this"})).unwrap();
     assert_eq!(
         s.execute("file.idmlLosses", &json!({})).unwrap(),
-        json!({"editorialNotes": 1, "endnotes": 0, "hyphenationExceptions": 0, "colorProfiles": false, "outputSettings": 0, "inkSettings": 0, "removedWords": 0, "composeUsing": false})
+        json!({"editorialNotes": 1, "endnotes": 0, "hyphenationExceptions": 0, "colorProfiles": false, "outputSettings": 0, "inkSettings": 0, "removedWords": 0, "composeUsing": false, "bookmarks": 0, "scriptLabels": 0})
     );
 
     let path = dir.join("Notes.idml");
@@ -151,7 +151,7 @@ fn an_idml_save_that_would_lose_content_is_refused_unless_allowed() {
     s.execute("endnote.insert", &json!({"text": "An endnote."})).unwrap();
     assert_eq!(
         s.execute("file.idmlLosses", &json!({})).unwrap(),
-        json!({"editorialNotes": 1, "endnotes": 1, "hyphenationExceptions": 0, "colorProfiles": false, "outputSettings": 0, "inkSettings": 0, "removedWords": 0, "composeUsing": false})
+        json!({"editorialNotes": 1, "endnotes": 1, "hyphenationExceptions": 0, "colorProfiles": false, "outputSettings": 0, "inkSettings": 0, "removedWords": 0, "composeUsing": false, "bookmarks": 0, "scriptLabels": 0})
     );
     assert!(s.execute("file.save", &json!({})).is_err());
     assert!(s.doc().unwrap().is_dirty());
@@ -189,7 +189,10 @@ fn hyphenation_exceptions_are_reported_as_an_idml_loss() {
     assert!(e.to_string().starts_with(super::bytes::LOSSY_IDML_SAVE), "{e}");
     assert!(!path.exists(), "nothing written");
 
-    let exported = s.execute("file.exportIdml", &json!({})).unwrap();
+    let e = s.execute("file.exportIdml", &json!({"path": path.to_string_lossy()})).unwrap_err().to_string();
+    assert!(e.contains("1 hyphenation exception") && !path.exists(), "an export asks for `allowLoss` too: {e}");
+    let exported = s.execute("file.exportIdml", &json!({"allowLoss": true})).unwrap();
+    assert_eq!(exported["losses"]["hyphenationExceptions"], 1);
     let warnings = |v: &serde_json::Value| v["warnings"].to_string().matches("hyphenation exception").count();
     assert!(warnings(&exported) > warnings(&clean), "{}", exported["warnings"]);
     let _ = std::fs::remove_dir_all(&dir);

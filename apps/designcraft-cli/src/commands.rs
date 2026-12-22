@@ -343,7 +343,30 @@ fn run(a: &RunArgs, io: &mut Io) -> Result<(), CliError> {
             }
         }
     }
-    Ok(())
+    finish_exports(&s, io)
+}
+
+/// Waits for the background exports the run started and reports each file, as a `--cmd` that writes one is reported.
+/// They would end with the process otherwise.
+fn finish_exports(s: &Session, io: &mut Io) -> Result<(), CliError> {
+    use designcraft_engine::cmd::JobState;
+    s.wait_for_exports();
+    let mut failed = None;
+    for job in s.export_jobs() {
+        match job.state {
+            JobState::Done => {
+                errln!(io, "wrote {} ({} bytes)", job.path, job.bytes.unwrap_or_default());
+                wrote(io, json!({"wrote": job.path, "bytes": job.bytes, "job": job.id, "warnings": job.warnings}))?;
+            }
+            JobState::Failed => {
+                let error = format!("export {} ({}): {}", job.id, job.title, job.error.unwrap_or_default());
+                errln!(io, "{error}");
+                failed.get_or_insert(error);
+            }
+            _ => {}
+        }
+    }
+    failed.map_or(Ok(()), |error| Err(CliError::Engine(error)))
 }
 
 fn handle_export(
@@ -387,7 +410,7 @@ fn handle_export(
             wrote(io, json!({"wrote": out, "slides": r["slides"], "bytes": r["bytes"], "warnings": warnings(&r)}))?;
         }
         Export::Command(cmd) => {
-            let r = s.execute(cmd, &json!({"path": out})).map_err(CliError::engine)?;
+            let r = s.execute(cmd, &json!({"path": out})).map_err(|e| CliError::Engine(refused_export(cmd, out, e.to_string())))?;
             errln!(io, "wrote {out} ({} bytes)", r["bytes"]);
             for w in r["warnings"].as_array().into_iter().flatten() {
                 errln!(io, "warning: {}", w.as_str().unwrap_or_default());
@@ -398,6 +421,15 @@ fn handle_export(
         }
     }
     Ok(())
+}
+
+/// `error` from an `--export`, with the command that goes ahead when the format can't keep all of the
+/// document: `--export` takes no `allowLoss`.
+fn refused_export(cmd: &str, out: &str, error: String) -> String {
+    if !error.contains("allowLoss") {
+        return error;
+    }
+    format!("{error}. To export anyway, use --cmd '{cmd}={}' instead of --export", json!({"path": out, "allowLoss": true}))
 }
 
 /// The warnings of an export result, as an array whether it reported any or none: a command that
@@ -495,7 +527,7 @@ fn script(a: &ScriptArgs, io: &mut Io) -> Result<(), CliError> {
     for (c, p) in &setup {
         exec(b, c, p.clone()).map_err(CliError::Engine)?;
     }
-    let report = if a.keep_going {
+    let mut report = if a.keep_going {
         // Run every step; failures become {"error": …} results.
         let mut results: Vec<Value> = Vec::new();
         let mut failed = None;
@@ -510,6 +542,15 @@ fn script(a: &ScriptArgs, io: &mut Io) -> Result<(), CliError> {
     } else {
         designcraft_engine::script::run(&steps, |id, p| exec(b, id, p))
     };
+    // They would end with a headless session. In the open window they go on, and the script has their numbers.
+    if a.connect.is_none()
+        && let Some((id, error)) = failed_export(|| exec(b, "file.export.jobs", json!({})))?
+    {
+        // As if the step that started it had failed.
+        let index = report.results.iter().position(|r| started_job(r, id)).unwrap_or(steps.len().saturating_sub(1));
+        let command = steps.get(index).map_or_else(String::new, |s| s.command.clone());
+        report.failed.get_or_insert((index, command, format!("export {id}: {error}")));
+    }
     if report.failed.is_none() {
         if let Some(out) = &a.save {
             exec(b, "file.saveAs", json!({"path": unicode(out)?})).map_err(CliError::Engine)?;
@@ -523,7 +564,7 @@ fn script(a: &ScriptArgs, io: &mut Io) -> Result<(), CliError> {
                 // A copy: the document in the app stays the file it is (`--save` is Save As).
                 Export::Document => exec(b, "file.saveACopy", p),
                 Export::Pptx => exec(b, "file.exportPptx", p),
-                Export::Command(cmd) => exec(b, cmd, p),
+                Export::Command(cmd) => exec(b, cmd, p.clone()).map_err(|e| refused_export(cmd, p["path"].as_str().unwrap_or_default(), e)),
             }
             .map_err(CliError::Engine)?;
             // What the export itself reports (effects rasterised, transparency flattened…) goes
@@ -538,6 +579,25 @@ fn script(a: &ScriptArgs, io: &mut Io) -> Result<(), CliError> {
         Some((index, command, message)) => Err(CliError::Step { index, command, message }),
         None => Ok(()),
     }
+}
+
+/// Waits for the background exports `jobs` lists; the first that failed, with its reason. One the script dismissed is not
+/// listed any more: the script has dealt with it.
+fn failed_export(mut jobs: impl FnMut() -> Result<Value, String>) -> Result<Option<(u64, String)>, CliError> {
+    loop {
+        let list = jobs().map_err(CliError::Engine)?;
+        let jobs: Vec<&Value> = list["jobs"].as_array().into_iter().flatten().collect();
+        if jobs.iter().all(|j| !j["finishedAt"].is_null()) {
+            let failed = jobs.iter().find(|j| j["state"] == "failed");
+            return Ok(failed.map(|j| (j["id"].as_u64().unwrap_or_default(), j["error"].as_str().unwrap_or_default().to_owned())));
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+}
+
+/// Whether a step's result, or a step's in the script it ran, says that it started export `id`.
+fn started_job(result: &Value, id: u64) -> bool {
+    result["job"] == id || result["results"].as_array().is_some_and(|inner| inner.iter().any(|r| started_job(r, id)))
 }
 
 fn read_stdin() -> Result<String, CliError> {

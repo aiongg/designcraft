@@ -110,22 +110,22 @@ impl<'r> Importer<'r> {
         a.underline = appearance.underline;
         a.strikethrough = appearance.strikethrough;
         a.ligatures = appearance.ligatures;
-        // Underline / strikethrough options (-9999 = automatic).
-        for (underline, values) in [(true, appearance.underline_options), (false, appearance.strikethrough_options)] {
+        // Underline and strikethrough options. Of the strikethrough only the switch is `StrikeThru`;
+        // its options are `StrikeThrough*`, with `StrikeThru*` read for files that spell them so.
+        for (underline, prefixes) in [(true, &["Underline"][..]), (false, &["StrikeThrough", "StrikeThru"])] {
+            let keys = |suffix: &'static str| prefixes.iter().map(move |prefix| format!("{prefix}{suffix}"));
+            // -9999 is automatic, said outright: it replaces a value the style inherits.
+            let length = |suffix| keys(suffix).find_map(|key| e.num(&key)).map(|v| (v > -9000.0).then_some(v));
+            let (weight, offset) = (length("Weight"), length("Offset"));
+            let tint = tint(keys("Tint").find_map(|key| e.num(&key)));
             // An explicit Text Color resets an inherited swatch; absence still inherits.
             // Resolve the sentinel before swatch_ref, which maps unknown names to [None].
-            let color = values.color.map(|r| if r.trim() == "Text Color" { String::new() } else { self.swatch_ref(r.trim()) });
-            let tint = tint(values.tint);
+            let color = keys("Color").find_map(|key| e.prop(&key));
+            let color = color.map(|r| if r.trim() == "Text Color" { String::new() } else { self.swatch_ref(r.trim()) });
             if underline {
-                a.underline_weight = values.weight.map(Some);
-                a.underline_offset = values.offset.map(Some);
-                a.underline_color = color;
-                a.underline_tint = tint;
+                (a.underline_weight, a.underline_offset, a.underline_color, a.underline_tint) = (weight, offset, color, tint);
             } else {
-                a.strikethrough_weight = values.weight.map(Some);
-                a.strikethrough_offset = values.offset.map(Some);
-                a.strikethrough_color = color;
-                a.strikethrough_tint = tint;
+                (a.strikethrough_weight, a.strikethrough_offset, a.strikethrough_color, a.strikethrough_tint) = (weight, offset, color, tint);
             }
         }
         read_otf_features(e, &mut a);

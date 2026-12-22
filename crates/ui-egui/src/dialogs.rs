@@ -18,13 +18,16 @@ pub(crate) mod colormgmt_forms;
 mod command_form;
 pub(crate) mod document_forms;
 pub(crate) mod export;
+pub(crate) mod export_command;
 pub(crate) mod export_forms;
 pub(crate) mod find_forms;
 mod find_glyph;
 pub(crate) mod find_missing;
 pub(crate) mod frame_forms;
 pub(crate) mod framework;
+pub(crate) mod idml_export;
 pub(crate) mod image_export;
+pub use idml_export::open_idml_export;
 pub(crate) mod import_forms;
 mod layout_forms;
 pub(crate) mod link_forms;
@@ -4065,8 +4068,11 @@ pub(crate) fn dialog_title(app: &DesignApp, d: &Dialog) -> String {
         "userDictionary" => crate::i18n::tr(&app.ui.language, "User Dictionary"),
         "newWorkspace" => crate::i18n::tr(&app.ui.language, "New Workspace"),
         "closeDocument" => crate::i18n::tr(&app.ui.language, "Unsaved Changes"),
+        export_command::EXPORT => crate::i18n::tr(&app.ui.language, "Export"),
+        export_command::TEXT => crate::i18n::tr(&app.ui.language, "Export Text"),
         export::QUIT | export::CLOSE | export::PROGRESS | export::DETAILS => crate::i18n::tr(&app.ui.language, export::title(d)),
         "idmlLoss" => crate::i18n::tr(&app.ui.language, "Save as IDML"),
+        idml_export::OPTIONS | idml_export::LOSS | idml_export::REPAIRED => crate::i18n::tr(&app.ui.language, idml_export::title(d)),
         "deletePages" => crate::i18n::tr(&app.ui.language, "Warning"),
         "bookOutsideFolder" => crate::i18n::tr(&app.ui.language, "Chapters Outside the Book's Folder"),
         "pagesPanelOptions" => crate::i18n::tr(&app.ui.language, "Panel Options"),
@@ -4141,6 +4147,8 @@ pub(crate) fn footer_labels(app: &DesignApp, d: &Dialog) -> (String, &'static st
     let ok_label = match d.id.as_str() {
         "colorTheme" => crate::i18n::tr(&app.ui.language, "Add to Swatches").to_string(),
         "closeDocument" => crate::i18n::tr(&app.ui.language, "  Save  ").to_string(),
+        export_command::EXPORT => crate::i18n::tr(&app.ui.language, export_command::accept_label(d)).to_string(),
+        export_command::TEXT => crate::i18n::tr(&app.ui.language, "Export").to_string(),
         export::QUIT => crate::i18n::tr(&app.ui.language, "Wait for Exports").to_string(),
         export::CLOSE => crate::i18n::tr(&app.ui.language, "Keep Open").to_string(),
         export::PROGRESS => crate::i18n::tr(&app.ui.language, "Cancel").to_string(),
@@ -4149,6 +4157,10 @@ pub(crate) fn footer_labels(app: &DesignApp, d: &Dialog) -> (String, &'static st
         link_forms::WARNING | link_forms::OUTPUT => crate::i18n::tr(&app.ui.language, link_forms::accept_label(&d.id)).to_string(),
         relink_forms::UNLINK_MISSING => crate::i18n::tr(&app.ui.language, "Unlink").to_string(),
         "bookOutsideFolder" => crate::i18n::tr(&app.ui.language, "Update Anyway").to_string(),
+        idml_export::OPTIONS => crate::i18n::tr(&app.ui.language, "Export…").to_string(),
+        idml_export::LOSS if d.s("purpose") == "repair" => crate::i18n::tr(&app.ui.language, "Repair Anyway").to_string(),
+        idml_export::LOSS => crate::i18n::tr(&app.ui.language, "Export Anyway").to_string(),
+        idml_export::REPAIRED => crate::i18n::tr(&app.ui.language, "Save As…").to_string(),
         "findFont" => crate::i18n::tr(&app.ui.language, "Replace All").to_string(),
         "newDocument" => format!("  {}  ", crate::i18n::tr(&app.ui.language, "Create")),
         crate::export_batch_dialog::ID => format!("  {}  ", crate::i18n::tr(&app.ui.language, "Export…")),
@@ -4160,6 +4172,7 @@ pub(crate) fn footer_labels(app: &DesignApp, d: &Dialog) -> (String, &'static st
         "newDocument" => "Close",
         "findFont" => "Done",
         export::QUIT => "Don't Quit",
+        idml_export::REPAIRED => "Close",
         _ => "Cancel",
     };
     (ok_label, cancel_label)
@@ -4607,7 +4620,7 @@ pub fn cancel(app: &mut DesignApp) {
         app.asked_paste = None;
         colormgmt_forms::show_after_profile_alert(app, d);
     }
-    if d.as_ref().is_some_and(|d| d.id == "idmlLoss")
+    if d.as_ref().is_some_and(|d| matches!(d.id.as_str(), "idmlLoss" | idml_export::LOSS))
         && let Err(e) = crate::menus::answer_idml_loss(app, crate::menus::LossyAnswer::Cancel)
     {
         app.status(e);
@@ -5374,8 +5387,11 @@ fn confirm_part3(app: &mut DesignApp, d: Dialog) -> Result<Value, String> {
             // A cover image file named in the dialog; empty, the first page is the cover.
             let cover = d.s("coverImage");
             let cover = cover.trim();
-            let params = if cover.is_empty() { json!({}) } else { json!({"coverImage": cover}) };
-            crate::menus::export_epub(app, &params)
+            // The first page is the cover otherwise.
+            let params = if cover.is_empty() { json!({"cover": true}) } else { json!({"cover": true, "coverImage": cover}) };
+            let request =
+                crate::export_jobs::ExportRequest { command: "file.exportEpub", params, extension: "epub", dialog: Some(d), files: None, done: None };
+            app.hand_over_export(request)
         }
         "exportImages" => image_export::confirm(app, d),
         link_forms::WARNING => link_forms::confirm_warning(app, d),
@@ -5809,7 +5825,8 @@ fn confirm_part5(app: &mut DesignApp, d: Dialog) -> Result<Value, String> {
             Ok(Value::Null)
         }
         "updateLink" => crate::panels::properties::run_update_links(app, d.fields.get("target").cloned().unwrap_or_else(|| json!({}))),
-        "idmlLoss" => {
+        idml_export::OPTIONS | idml_export::REPAIRED => idml_export::confirm(app, d),
+        "idmlLoss" | idml_export::LOSS => {
             let answer = if d.b("asDesigncraft") { crate::menus::LossyAnswer::SaveAsDesigncraft } else { crate::menus::LossyAnswer::SaveAnyway };
             if matches!(answer, crate::menus::LossyAnswer::SaveAnyway)
                 && d.b("dontAskAgain")
@@ -5993,6 +6010,7 @@ fn confirm_part6(app: &mut DesignApp, d: Dialog) -> Result<Value, String> {
         "footnoteOptions" => confirm_footnote_options(app, d),
         "alert" | export::PROGRESS => Ok(Value::Null),
         export::QUIT | export::CLOSE | export::DETAILS => export::confirm(app, &d),
+        export_command::EXPORT | export_command::TEXT => export_command::confirm(app, &d),
         crate::effects_dialog::ID => crate::effects_dialog::confirm(app, &d),
         crate::export_batch_dialog::ID => crate::export_batch_dialog::confirm(app, &d),
         // Done: the manager has nothing to apply; it goes back to Export Layouts when it came from there.

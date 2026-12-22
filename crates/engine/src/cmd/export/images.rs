@@ -1377,7 +1377,7 @@ mod tests {
         let dir = temp_dir("suffix");
         let mut s = Session::new();
         s.execute("file.new", &json!({"pages": 3, "facingPages": false, "width": 72, "height": 36})).unwrap();
-        s.execute("layout.section", &json!({"page": 1, "prefix": "App:", "includePrefix": true, "startNumber": 1})).unwrap();
+        s.execute("layout.section", &json!({"page": 2, "prefix": "App:", "includePrefix": true, "startNumber": 1})).unwrap();
         s.edit(|doc, _| {
             doc.settings.horizontal_units = designcraft_geom::Unit::Inches;
             Ok(serde_json::Value::Null)

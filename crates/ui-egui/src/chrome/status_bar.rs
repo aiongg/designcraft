@@ -39,7 +39,7 @@ pub fn status_bar(app: &mut DesignApp, ui: &mut egui::Ui) {
 /// The document tabs and the status bar on the framework's components: the same commands, the same page box and
 /// Preflight menu, and the same refusal to run anything for a click that a longer press turns into something else.
 mod framework {
-    use super::{DesignApp, json, panels};
+    use super::{DesignApp, export_indicator, json, panels};
     use craft_ui_widgets::bars::{Bar, BarKind};
     use craft_ui_widgets::buttons::{Button, IconButton};
     use craft_ui_widgets::contract::{Bind, Entry, Props as _, Show as _, ShowContainer as _, Sizing, Trigger};
