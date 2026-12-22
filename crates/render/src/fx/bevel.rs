@@ -14,7 +14,7 @@ impl Renderer {
         let doc = f.doc;
         let Inside { reach, bp, xf, painted, .. } = inside;
         // Satin: the shape shifted both ways along the angle, blurred, where exactly one covers.
-        // With a graphic, the shape is what the object paints, as for the inner shadow. Plain
+        // With a graphic, the shape is that of what the object paints, as for the inner shadow. Plain
         // satin on a graphic with no distance compares two equal copies and is not drawn.
         if e.satin.on
             && !(painted.is_some() && !e.satin.invert && e.satin.distance == 0.0)
@@ -27,7 +27,7 @@ impl Renderer {
             let mix = crate::blend_mode(st.mode).mix;
             let invert = st.invert;
             if painted.is_some() {
-                // With a graphic or a group, the painted coverage is drawn once offscreen and the two shifted
+                // With a graphic or a group, the shape is drawn once offscreen and the two shifted
                 // copies are compared there, pixel by pixel, so a partly transparent pixel that
                 // both copies cover equally gets no satin.
                 self.with_blended_filters(ctx, f, inside, sigma, mix, None, |me, c, fr| {
@@ -37,14 +37,13 @@ impl Renderer {
                     let Some(o) = mask_offscreen(fr.view.transform_rect_bbox(reach), spread, c.width(), c.height()) else { return };
                     let mut off_ctx = RenderContext::new_with(o.width, o.height, vello_cpu::RenderSettings { num_threads: 0, ..Default::default() });
                     let view = Affine::scale(1.0 / o.scale) * Affine::translate((-o.x0, -o.y0)) * fr.view;
-                    me.draw_painted(&mut off_ctx, &Frame { mt: false, view, px: fr.px * o.scale, ..*fr }, inside);
+                    me.draw_shape(&mut off_ctx, &Frame { mt: false, view, px: fr.px * o.scale, ..*fr }, inside);
                     off_ctx.flush();
                     let mut pm = vello_cpu::Pixmap::new(o.width, o.height);
                     off_ctx.render(&mut pm, &mut me.resources);
                     let mask = satin_mask(&pm, shift / o.scale, invert);
-                    // The satin colour where the copies differ, ...
+                    // The satin colour where the copies differ, blurred.
                     c.set_transform(fr.view);
-                    c.push_layer(None, None, None, None, None);
                     c.push_layer(None, None, None, None, Some(blur(sigma)));
                     c.set_transform(Affine::translate((o.x0, o.y0)) * Affine::scale(o.scale));
                     c.set_paint(vello_cpu::Image {
@@ -58,12 +57,6 @@ impl Renderer {
                     c.set_transform(fr.view);
                     c.set_paint(paint);
                     c.fill_rect(&reach.inflate(pad, pad));
-                    c.pop_layer();
-                    c.pop_layer();
-                    // ... blurred and kept only where the object paints.
-                    c.set_transform(Affine::IDENTITY);
-                    c.push_layer(None, Some(BlendMode::new(Mix::Normal, Compose::DestIn)), None, None, None);
-                    me.draw_painted(c, fr, inside);
                     c.pop_layer();
                     c.pop_layer();
                 });

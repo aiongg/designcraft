@@ -200,8 +200,9 @@ pub struct Renderer {
     /// Drawing what an object paints for its shape, which its own feathers and those inside it don't change.
     shapes_only: bool,
     /// Drawing an object's shape: its parts and objects at full strength whatever their opacity, one at 0 % left out.
-    /// Always with `bare`.
     solid: bool,
+    /// Whether anything translucent was drawn at full strength while `solid` was set.
+    raised: bool,
     /// Drawing the proxy of this level's effects ([`level_proxy`]): its inner effects follow what
     /// it paints, not the frame's path.
     proxy: Option<designcraft_doc::Level>,
