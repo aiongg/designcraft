@@ -103,16 +103,19 @@ mod tests {
         assert!(e.contains("Press Hall 7"), "{e}");
         let d = app.ui.dialog.take().expect("Export PDF is open");
         assert!(d.id == "pdfExport" && d.s("status").contains("Press Hall 7"), "{}", d.s("status"));
+        assert_eq!(d.s("section"), "output", "where the profile is chosen");
         assert!(!refused.exists());
 
         let written = dir.path().join("shop.pdf");
         app.run(EXPORT_WITH_PRESET, json!({"name": "shop", "path": written})).unwrap();
         assert!(app.ui.dialog.as_ref().is_none_or(|d| d.id != "pdfExport"));
+        // The export keeps to the preset as it was.
+        app.run("preset.delete", json!({"kind": "pdfExport", "names": ["Shop"]})).unwrap();
         app.session.wait_for_exports();
         let bytes = std::fs::read(written).unwrap();
         assert!(bytes.windows(b"PDF/X-4".len()).any(|w| w == b"PDF/X-4"), "the preset's standard");
 
-        app.run(EXPORT_WITH_PRESET, json!({"name": "Shop", "review": true})).unwrap();
+        app.run(EXPORT_WITH_PRESET, json!({"name": "PDF/X-4", "review": true})).unwrap();
         assert_eq!(app.ui.dialog.as_ref().map(|d| d.id.as_str()), Some("pdfExport"));
     }
 }

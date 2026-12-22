@@ -157,8 +157,18 @@ pub(crate) fn export_at_once(app: &mut DesignApp, name: &str, path: Option<Strin
         app.ui.dialog = Some(d);
         return Ok(Value::Null);
     }
-    // By name, not as the dialog's options: the file is then the one a script gets for the preset.
-    let mut params = json!({"preset": name});
+    // What can't be used here is looked at first: the file wouldn't be what the preset says.
+    if let Err(said) = applied(&app.ui.language, &d, name) {
+        let first = d.pdf_presets.get(name).and_then(|row| row.unusable.first()).map(|key| section_of(&format!("`{key}`")));
+        d.fields.insert("section".into(), json!(first.unwrap_or("general")));
+        return super::refuse(app, d, said);
+    }
+    // The preset's own settings, not the dialog's reading of them: the file is then the one a script gets for the
+    // preset. And not its name: Try Again repeats this export, whatever has become of the preset since.
+    let mut params = Value::Object(d.pdf_presets.get(name).map(|row| row.settings.0.clone()).unwrap_or_default());
+    if let Some(params) = params.as_object_mut() {
+        params.remove("description");
+    }
     if d.s("standard") != "none" {
         params["onStandardFailure"] = json!("ask");
     }
