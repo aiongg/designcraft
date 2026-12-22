@@ -28,12 +28,13 @@ use craft_ui_widgets::primitives::PaintShape;
 use craft_ui_widgets::runtime::drag::{self, DragPreview, DropZone};
 use craft_ui_widgets::runtime::env::{Direction, Label, with_env};
 use craft_ui_widgets::style::{ComponentStyle, Flags, FocusLook, StyleColor, StyleCx, TypeRole, Variant};
-use designcraft_doc::{SpreadId, SpreadRef};
+use designcraft_doc::{LabelSource, SpreadId, SpreadRef};
 use egui::text::{LayoutJob, TextWrapping};
 use egui::{Color32, Pos2, Rect, Stroke, StrokeKind, Ui, UiBuilder, Vec2, pos2, vec2};
 use serde_json::json;
 
 use super::flow::{HEAD_H, flow};
+use super::label_bar::{BAR_H, LabelBar};
 use super::state_icons::{self, Slots, paint_slots};
 use super::{
     Act, BADGE, DIVIDER_H, FOOTER_H, LAYOUT_HEADER_H, MenuEntry, NEW_PARENT_H, PageDrag, PageDrop, ParentRow, Plan, SELECTED_TINT, ThumbOf,
@@ -461,8 +462,8 @@ impl DropTarget<PageDrag> for TrailingDropTarget {
     }
 }
 
-/// A parent's icon: its rendered spread, or blank pages when it has none, the outline of each of its pages and its state
-/// icons.
+/// A parent's icon: its rendered spread, or blank pages when it has none, the outline of each of its pages, its state icons
+/// and, under it, its colour label.
 struct ParentIcon {
     tex: Option<egui::TextureHandle>,
     /// Page outlines (left, width) and the icon's width, for an icon 1 high.
@@ -471,29 +472,35 @@ struct ParentIcon {
     h: f32,
     border: Color32,
     slots: Slots,
+    label: Option<LabelBar>,
+    label_room: f32,
 }
 
 impl ParentIcon {
     fn new(app: &DesignApp, ctx: &egui::Context, doc: &designcraft_doc::Document, p: &Plan, row: &ParentRow, visible: bool) -> ParentIcon {
         let parent = row.parent.filter(|_| visible);
         let slots = parent.map(|(i, _)| state_icons::shown(ctx, doc, p.version, SpreadRef::Parent(i), &p.opts)).unwrap_or_default();
+        let label = parent.and_then(|(i, _)| doc.parents.get(i)?.parent.as_ref()?.color_label.as_ref());
+        let t = Tokens::get(ctx);
         ParentIcon {
             tex: parent.filter(|_| p.parent_thumbnails).and_then(|(_, id)| thumb(app, ctx, ThumbOf::Parent(id), p.icon_h)),
             pages: row.pages.clone(),
             unit_w: row.unit_w,
             h: p.icon_h,
-            border: Tokens::get(ctx).border,
+            border: t.border,
             slots: state_icons::any(&slots),
+            label: label.and_then(|l| LabelBar::new(l, &t)),
+            label_room: if p.parent_labels { BAR_H } else { 0.0 },
         }
     }
 
     fn size(&self) -> Vec2 {
-        vec2(self.unit_w * self.h, self.h)
+        vec2(self.unit_w * self.h, self.h + self.label_room)
     }
 
     /// Paints the icon with its top left corner at `at`.
     fn paint(self, painter: &egui::Painter, at: Pos2) {
-        let rect = Rect::from_min_size(at, self.size());
+        let rect = Rect::from_min_size(at, vec2(self.unit_w * self.h, self.h));
         match &self.tex {
             Some(tex) => {
                 painter.image(tex.id(), rect, full_uv(), Color32::WHITE);
@@ -507,6 +514,9 @@ impl ParentIcon {
             painter.rect_stroke(page, 0.0, Stroke::new(0.5, self.border), StrokeKind::Inside);
         }
         paint_slots(painter, rect, 0.0, self.slots);
+        if let Some(label) = self.label {
+            label.paint(painter, LabelBar::under(rect));
+        }
     }
 }
 
@@ -1117,7 +1127,9 @@ fn page(app: &mut DesignApp, ui: &mut Ui, doc: &designcraft_doc::Document, p: &P
     let name = app.session.page_label(abs);
     let drag_pages = if selected && p.selected_pages.len() > 1 { p.selected_pages.clone() } else { vec![abs] };
     let badge = if drag_pages.len() > 1 { crate::i18n::count_label(&app.ui.language, "pages", drag_pages.len()) } else { name.clone() };
-    let id = doc.page(abs).map(|page| page.id);
+    let shown_page = doc.page(abs);
+    let id = shown_page.map(|page| page.id);
+    let label = shown_page.map(|page| doc.page_color_label(page)).and_then(|(label, from)| Some((LabelBar::new(label?, &Tokens::get(&ctx))?, from)));
     let tex = (p.thumbnails && ui.is_rect_visible(at)).then_some(id).flatten().and_then(|id| thumb(app, &ctx, ThumbOf::Page(id), p.th));
     let out = PageCell::button(format!("Page {name}"))
         .id_salt(("pages_page", abs))
@@ -1149,11 +1161,18 @@ fn page(app: &mut DesignApp, ui: &mut Ui, doc: &designcraft_doc::Document, p: &P
                 painter.galley(badge.min + vec2(1.0, -0.5), galley, Color32::BLACK);
             }
             paint_slots(painter, rect, head, icons);
+            if let Some((label, LabelSource::Parent)) = label {
+                label.paint_notch(painter, rect.left_bottom());
+            }
             if look.over {
                 painter.rect_stroke(rect, 0.0, Stroke::new(2.0, BADGE), StrokeKind::Inside);
             }
         })
         .show_at(ui, at);
+    if let Some((label, _)) = label {
+        let bar = PageCell::plain().id_salt(("pages_label", abs)).painted(move |painter, rect, _| label.paint(painter, rect));
+        bar.show_at(ui, LabelBar::under(at));
+    }
     if let Some(click) = out.click {
         select_parent(app, None);
         if click.mods.shift {

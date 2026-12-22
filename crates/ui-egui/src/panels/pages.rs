@@ -243,6 +243,8 @@ struct Plan {
     editing_parents: bool,
     /// The [None] row, then each parent.
     rows: Vec<ParentRow>,
+    /// A parent has a colour label, so every parent's icon keeps room for one under it.
+    parent_labels: bool,
     opts: PanelOptions,
     /// A parent's row and the height of its icon.
     row_h: f32,
@@ -292,6 +294,7 @@ impl Plan {
         let selected_parent = selected_parent(app).filter(|id| !editing_parents && doc.parent_index(*id).is_some());
         let mut rows = vec![ParentRow::none(aspect)];
         rows.extend(doc.parents.iter().enumerate().map(|(i, p)| ParentRow::new(i, p, aspect)));
+        let parent_labels = doc.parents.iter().any(|p| p.parent.as_ref().and_then(|i| i.color_label.as_ref()).is_some_and(|l| l.rgb().is_some()));
         // As in InDesign: parents and pages each scroll on their own (parents on top unless Panel
         // Options says pages), a divider between them resizes them, the footer stays at the bottom.
         let opts = app.ui.pages_panel.clone();
@@ -348,6 +351,7 @@ impl Plan {
             version,
             editing_parents,
             rows,
+            parent_labels,
             opts,
             row_h,
             icon_h,
@@ -588,6 +592,7 @@ pub(crate) fn open_parent_options(app: &mut DesignApp, doc: &designcraft_doc::Do
 
 mod flow;
 mod framework;
+mod label_bar;
 mod menu;
 mod selection;
 mod state_icons;
