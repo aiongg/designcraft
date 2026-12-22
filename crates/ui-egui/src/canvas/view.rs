@@ -203,7 +203,9 @@ fn went_to(app: &mut DesignApp, sr: SpreadRef) {
 pub(crate) fn keep_parent(app: &mut DesignApp, id: designcraft_doc::SpreadId) {
     let Some(st) = app.session.active().filter(|st| st.editing_parents) else { return };
     let Some((i, sp)) = st.doc.parents.iter().enumerate().find(|(_, p)| p.id == id) else { return };
-    let page = sp.pages.first().map(|p| p.id);
+    // The page the Page tool holds on that parent stays the one.
+    let held = st.selection.parent_page.filter(|(parent, _)| *parent == id).map_or(0, |(_, pi)| pi);
+    let page = sp.pages.get(held).or(sp.pages.first()).map(|p| p.id);
     took_parent(app, SpreadRef::Parent(i));
     if let Some(page) = page {
         target_page(app, page);
