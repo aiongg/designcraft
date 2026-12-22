@@ -313,8 +313,7 @@ impl<'a> Ex<'a> {
                     opacity: Some(f64::from(s.opacity) * 100.0),
                     angle: Some(self.d.light_angle(s.angle, s.global_light)),
                     distance: Some(s.distance),
-                    // The light is resolved above, as the import resolves it.
-                    use_global_light: Some(false),
+                    use_global_light: Some(s.global_light),
                     choke_amount: Some(s.choke),
                     size: Some(s.size),
                 }
@@ -352,7 +351,7 @@ impl<'a> Ex<'a> {
                     size: Some(b.size),
                     depth: Some(b.depth),
                     angle: Some(self.d.light_angle(b.angle, b.global_light)),
-                    use_global_light: Some(false),
+                    use_global_light: Some(b.global_light),
                     highlight_color: Some(self.sw(&b.highlight)),
                     highlight_opacity: Some(f64::from(b.highlight_opacity) * 100.0),
                     shadow_color: Some(self.sw(&b.shadow)),
@@ -375,8 +374,8 @@ impl<'a> Ex<'a> {
         }
     }
 
-    /// The attributes of `e`'s effects that [`Self::effect_settings`] leaves out. A bevel's light is resolved, as its
-    /// angle is.
+    /// The attributes of `e`'s effects that [`Self::effect_settings`] leaves out. Like its angle, the
+    /// altitude of a bevel on Use Global Light is the document's.
     fn effect_attributes(&self, e: &Effects) -> EffectAttributes {
         let mut out = EffectAttributes::default();
         let ds = out.drop_shadow.get_or_insert_default();
@@ -408,10 +407,15 @@ impl<'a> Ex<'a> {
 
     /// Notes the settings of the effects of `e` that are on that the package has no value for.
     fn note_lost_settings(&self, e: &Effects) {
+        let (s, b) = (&e.inner_shadow, &e.bevel);
+        let (shadow, bevel) = (designcraft_doc::InnerShadow::default(), designcraft_doc::Bevel::default());
         let lost = [
             (
-                "Use Global Light of inner shadows and bevels (they keep its angle and altitude)",
-                (e.inner_shadow.on && e.inner_shadow.global_light) || (e.bevel.on && e.bevel.global_light),
+                "the own angle and altitude of inner shadows and bevels on Use Global Light",
+                (s.on && own_light_lost(s.angle, self.d.light_angle(s.angle, s.global_light), shadow.angle))
+                    || (b.on
+                        && (own_light_lost(b.angle, self.d.light_angle(b.angle, b.global_light), bevel.angle)
+                            || own_light_lost(b.altitude, self.d.light_altitude(b.altitude, b.global_light), bevel.altitude))),
             ),
             (
                 "the directional feather shape Leading Edges (written as First Edge Only)",
@@ -424,8 +428,9 @@ impl<'a> Ex<'a> {
     /// Notes the own angle of the drop shadow `ds` of a stroke, fill, text or graphic level when its offsets don't
     /// give it: only an object and an object style have a label for it.
     fn note_lost_shadow_angle(&self, ds: &designcraft_doc::DropShadow) {
-        let same = ds.distance.abs() > 1e-6 && (ds.angle - self.d.light_angle(ds.angle, ds.global_light)).abs() < 1e-6;
-        if (ds.on || has_dormant_drop_shadow(ds)) && !same {
+        // Offsets of zero are read as this angle.
+        let given = if ds.distance.abs() > 1e-6 { self.d.light_angle(ds.angle, ds.global_light) } else { 135.0 };
+        if (ds.on || has_dormant_drop_shadow(ds)) && own_light_lost(ds.angle, given, designcraft_doc::DropShadow::default().angle) {
             self.lost_effect_settings
                 .borrow_mut()
                 .insert("the own angle of a stroke, fill, text or graphic drop shadow on Use Global Light or without a distance");
@@ -751,6 +756,12 @@ fn rendering_intent_out(intent: designcraft_color::cms::Intent) -> &'static str 
         Intent::RelativeColorimetric => "RelativeColorimetric",
         Intent::AbsoluteColorimetric => "AbsoluteColorimetric",
     }
+}
+
+/// Whether an effect's own angle or altitude is lost where the package has `given` for it. One still at `start`, the
+/// value effects start with, was never set.
+fn own_light_lost(own: f64, given: f64, start: f64) -> bool {
+    (own - given).abs() > 1e-6 && own != start
 }
 
 /// Whether a drop shadow that is off has settings to keep for when it is turned on.

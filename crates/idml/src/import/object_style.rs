@@ -122,15 +122,12 @@ impl<'r> Importer<'r> {
         };
         if let Some(s) = settings.inner_shadow.as_ref().filter(|s| s.applied) {
             let def = InnerShadow::default();
-            // Resolve global light into the effect's angle before clearing the flag.
-            let angle =
-                if s.use_global_light.unwrap_or(def.global_light) { self.settings.global_light } else { finite(s.angle).unwrap_or(def.angle) };
             fx.inner_shadow = InnerShadow {
                 on: true,
                 color: s.color.as_deref().filter(|c| !c.is_empty() && *c != "n").map_or(def.color, |c| self.swatch_ref(c)),
                 opacity: opacity(s.opacity, def.opacity),
-                angle,
-                global_light: false,
+                angle: finite(s.angle).unwrap_or(def.angle),
+                global_light: s.use_global_light.unwrap_or(def.global_light),
                 distance: len(s.distance, def.distance),
                 size: len(s.size, def.size),
                 choke: percent(s.choke_amount, def.choke),
@@ -183,20 +180,17 @@ impl<'r> Importer<'r> {
             // The model of these values leaves out the other settings.
             let el = raw.find("BevelAndEmbossSetting");
             let given = |name: &str| el.and_then(|e| e.prop(name)).map(|v| v.trim().to_owned()).filter(|v| !v.is_empty());
-            let global = b.use_global_light.unwrap_or(def.global_light);
-            let altitude = if global { Some(self.settings.global_altitude) } else { el.and_then(|e| e.num("Altitude")) };
-            let angle = if global { self.settings.global_light } else { finite(b.angle).unwrap_or(def.angle) };
             fx.bevel = Bevel {
                 on: true,
                 size: len(b.size, def.size),
                 depth: len(b.depth, def.depth),
-                angle,
-                global_light: false,
+                angle: finite(b.angle).unwrap_or(def.angle),
+                global_light: b.use_global_light.unwrap_or(def.global_light),
                 highlight: b.highlight_color.as_deref().filter(|c| !c.is_empty() && *c != "n").map_or(def.highlight, |c| self.swatch_ref(c)),
                 highlight_opacity: opacity(b.highlight_opacity, def.highlight_opacity),
                 shadow: b.shadow_color.as_deref().filter(|c| !c.is_empty() && *c != "n").map_or(def.shadow, |c| self.swatch_ref(c)),
                 shadow_opacity: opacity(b.shadow_opacity, def.shadow_opacity),
-                altitude: altitude.map_or(def.altitude, |a| a.clamp(0.0, 90.0)),
+                altitude: el.and_then(|e| e.num("Altitude")).map_or(def.altitude, |a| a.clamp(0.0, 90.0)),
                 technique: match given("Technique").as_deref() {
                     Some("ChiselHard") => BevelTechnique::ChiselHard,
                     Some("ChiselSoft") => BevelTechnique::ChiselSoft,

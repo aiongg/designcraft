@@ -5826,7 +5826,7 @@ fn imports_shadows_glows_bevel_and_satin_with_indesign_defaults() {
     // What the file leaves out takes the defaults.
     assert_eq!((fx.inner_shadow.mode, fx.outer_glow.mode, &fx.satin.color), (def.inner_shadow.mode, def.outer_glow.mode, &def.satin.color));
     assert_eq!((fx.inner_shadow.noise, fx.outer_glow.noise, fx.inner_glow.noise), (0.0, 0.0, 0.0));
-    assert_eq!(fx.bevel, designcraft_doc::Bevel { on: true, size: 10.0, global_light: false, ..def.bevel.clone() });
+    assert_eq!(fx.bevel, designcraft_doc::Bevel { on: true, size: 10.0, ..def.bevel.clone() });
     assert_eq!(d.spreads[0].items[1].effects, def);
 
     let off =
@@ -5902,16 +5902,15 @@ fn shadows_glows_bevel_and_satin_round_trip() {
     d.insert_item(SpreadRef::Doc(0), it, None).unwrap();
     let back = import_idml(&export_idml(&d)).unwrap();
     let mut expected = effects;
+    // On Use Global Light the package has the document's light in the place of their own.
     expected.inner_shadow.angle = 45.0;
-    expected.inner_shadow.global_light = false;
-    expected.bevel.angle = 45.0;
-    expected.bevel.global_light = false;
+    (expected.bevel.angle, expected.bevel.altitude) = (45.0, 60.0);
     assert_eq!(back.spreads[0].items[0].effects, expected);
     assert_eq!((back.settings.global_light, back.settings.global_altitude), (45.0, 60.0));
 }
 
-/// The export names, once, the settings of effects that are on that it can't write: Use Global Light of an inner shadow or
-/// a bevel, and the own angle of a drop shadow of a level, which has no label for it.
+/// The export names, once, the settings of effects that are on that it can't write: the own light of an inner shadow, a
+/// bevel or a level's drop shadow on Use Global Light, if it was set and differs from the document's.
 #[test]
 fn the_export_names_the_effect_settings_it_leaves_out() {
     use designcraft_doc::{BevelDirection, Item, ItemId, Level, Transparency};
@@ -5929,7 +5928,7 @@ fn the_export_names_the_effect_settings_it_leaves_out() {
         let said =
             export_idml_report(&d, &ExportOptions::default()).1.into_iter().filter(|w| w.starts_with("not written to IDML")).collect::<Vec<_>>();
         assert!(said.len() <= 1, "{said:?}");
-        ["Use Global Light of inner shadows and bevels", "own angle"].map(|name| said.iter().any(|w| w.contains(name)))
+        ["inner shadows and bevels", "graphic drop shadow"].map(|name| said.iter().any(|w| w.contains(name)))
     };
     let shadow = |global: bool, angle: f64| {
         move |e: &mut designcraft_doc::Effects| {
@@ -5938,22 +5937,37 @@ fn the_export_names_the_effect_settings_it_leaves_out() {
         }
     };
     for (level, global, angle, lost) in [
-        (Level::Object, true, 120.0, false),
-        (Level::Fill, true, 120.0, true),
-        (Level::Stroke, true, 120.0, true),
+        (Level::Object, true, -160.0, false),
+        (Level::Fill, true, -160.0, true),
+        (Level::Stroke, true, -160.0, true),
         (Level::Fill, true, 45.0, false),
-        (Level::Fill, false, 120.0, false),
+        (Level::Fill, true, 120.0, false),
+        (Level::Fill, false, -160.0, false),
     ] {
         assert_eq!(left_out(level, &shadow(global, angle)), [false, lost], "{level:?} {global} {angle}");
     }
-    let bevel = |on: bool, global: bool| {
+    let bevel = |on: bool, global: bool, angle: f64, altitude: f64| {
         move |e: &mut designcraft_doc::Effects| {
             (e.outer_glow.on, e.outer_glow.noise) = (true, 40.0);
             (e.bevel.on, e.bevel.global_light, e.bevel.soften, e.bevel.direction) = (on, global, 4.0, BevelDirection::Down);
+            (e.bevel.angle, e.bevel.altitude) = (angle, altitude);
         }
     };
-    for (on, global, lost) in [(true, true, true), (true, false, false), (false, true, false)] {
-        assert_eq!(left_out(Level::Object, &bevel(on, global)), [lost, false], "bevel on: {on}, global light: {global}");
+    let start = designcraft_doc::Bevel::default();
+    for (on, global, angle, altitude, lost) in [
+        (true, true, start.angle, start.altitude, false),
+        (true, true, -160.0, start.altitude, true),
+        (true, true, 45.0, 70.0, true),
+        (true, false, -160.0, 70.0, false),
+        (false, true, -160.0, 70.0, false),
+    ] {
+        assert_eq!(left_out(Level::Object, &bevel(on, global, angle, altitude)), [lost, false], "bevel {on} {global} {angle} {altitude}");
+    }
+    for (global, lost) in [(true, true), (false, false)] {
+        let inner = move |e: &mut designcraft_doc::Effects| {
+            (e.inner_shadow.on, e.inner_shadow.global_light, e.inner_shadow.angle) = (true, global, -160.0);
+        };
+        assert_eq!(left_out(Level::Fill, &inner), [lost, false], "inner shadow on global light: {global}");
     }
 }
 
@@ -6100,8 +6114,8 @@ fn random_effects(r: &mut Random) -> designcraft_doc::Effects {
     }
 }
 
-/// What a package keeps of `e`: the settings of effects that are on, and of a drop shadow that is off. A light on Use
-/// Global Light is the document's `light` (angle and altitude), except the drop shadow's where `labelled`.
+/// What a package keeps of `e`: the settings of effects that are on, and of a drop shadow that is off. The own angle
+/// and altitude of an effect on Use Global Light become the document's `light`, except the drop shadow's where `labelled`.
 fn effects_kept(e: &designcraft_doc::Effects, light: (f64, f64), labelled: bool) -> designcraft_doc::Effects {
     use designcraft_doc::DirectionalShape;
     let mut out = designcraft_doc::Effects { drop_shadow: e.drop_shadow.clone(), feather: e.feather, ..Default::default() };
@@ -6113,13 +6127,13 @@ fn effects_kept(e: &designcraft_doc::Effects, light: (f64, f64), labelled: bool)
     }
     if e.inner_shadow.on {
         out.inner_shadow = e.inner_shadow.clone();
-        if std::mem::take(&mut out.inner_shadow.global_light) {
+        if e.inner_shadow.global_light {
             out.inner_shadow.angle = light.0;
         }
     }
     if e.bevel.on {
         out.bevel = e.bevel.clone();
-        if std::mem::take(&mut out.bevel.global_light) {
+        if e.bevel.global_light {
             (out.bevel.angle, out.bevel.altitude) = light;
         }
     }
@@ -6274,19 +6288,21 @@ fn imports_global_light_for_inner_shadow_and_bevel() {
     let d = import_idml(&zip).unwrap();
     assert_eq!(d.settings.global_light, 45.0);
     let global_fx = &d.spreads[0].items[0].effects;
-    assert_eq!(global_fx.inner_shadow.angle, 45.0);
-    assert!(!global_fx.inner_shadow.global_light);
-    assert_eq!((global_fx.bevel.angle, global_fx.bevel.altitude), (45.0, 70.0));
-    assert!(!global_fx.bevel.global_light);
+    // They stay on the document's light, with the own angle the file has.
+    assert!(global_fx.inner_shadow.global_light && global_fx.bevel.global_light);
+    assert_eq!((global_fx.inner_shadow.angle, global_fx.bevel.angle), (120.0, 120.0));
+    let drawn = |e: &designcraft_doc::Effects| {
+        let (s, b) = (&e.inner_shadow, &e.bevel);
+        (d.light_angle(s.angle, s.global_light), d.light_angle(b.angle, b.global_light), d.light_altitude(b.altitude, b.global_light))
+    };
+    assert_eq!(drawn(global_fx), (45.0, 45.0, 70.0));
     let local_fx = &d.spreads[0].items[1].effects;
     assert_eq!(local_fx.inner_shadow.angle, 120.0);
     assert!(!local_fx.inner_shadow.global_light);
     assert_eq!((local_fx.bevel.angle, local_fx.bevel.altitude), (35.0, 20.0));
     assert!(!local_fx.bevel.global_light);
     let default_fx = &d.spreads[0].items[2].effects;
-    assert_eq!(default_fx.inner_shadow.angle, 120.0);
-    assert_eq!(default_fx.bevel.angle, 45.0);
-    assert!(!default_fx.bevel.global_light);
+    assert_eq!(drawn(default_fx), (120.0, 45.0, 70.0));
 }
 
 #[test]
