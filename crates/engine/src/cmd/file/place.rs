@@ -426,14 +426,23 @@ pub(crate) fn crop_pdf_from(a: &mut Asset, bytes: &[u8]) -> Option<(f64, f64)> {
     if !crops_pdf(a) || !designcraft_render::is_pdf(bytes) {
         return None;
     }
-    let (frac, size) = designcraft_render::pdf_crop_box_recorded(bytes, a.page as usize, a.pdf_crop, a.pdf_recorded_box)?;
+    crop_pdf_in(a, &designcraft_render::PdfBoxes::open(bytes)?)
+}
+
+/// [`crop_pdf`] with the file open, for several pages of it.
+pub(super) fn crop_pdf_in(a: &mut Asset, file: &designcraft_render::PdfBoxes) -> Option<(f64, f64)> {
+    a.pdf_box = None;
+    if !crops_pdf(a) {
+        return None;
+    }
+    let (frac, size) = file.crop_box(a.page as usize, a.pdf_crop, a.pdf_recorded_box)?;
     a.pdf_box = Some(frac);
     // A Bounding Box crop records the box it is drawn with, in the page's user space, as a package
     // records it ([`Asset::pdf_recorded_box`]): a recorded box that was taken stays as it was, and
     // otherwise the box measured replaces it. IDML export writes that box without reading the file
     // again, so a link that is missing by then still gets the box it is drawn with.
     if matches!(a.pdf_crop, PdfCrop::ContentVisible | PdfCrop::ContentAll)
-        && let Some(drawn) = designcraft_render::pdf_user_box(bytes, a.page as usize, frac)
+        && let Some(drawn) = file.user_box(a.page as usize, frac)
         && !a.pdf_recorded_box.is_some_and(|r| r.iter().zip(drawn).all(|(x, y)| (x - y).abs() < 1e-6))
     {
         a.pdf_recorded_box = Some(drawn);
@@ -442,7 +451,7 @@ pub(crate) fn crop_pdf_from(a: &mut Asset, bytes: &[u8]) -> Option<(f64, f64)> {
 }
 
 /// Whether `a` is a PDF placed with a box other than its crop box, which only its bytes locate.
-fn crops_pdf(a: &Asset) -> bool {
+pub(super) fn crops_pdf(a: &Asset) -> bool {
     a.pdf_crop != PdfCrop::Crop && a.mime == "application/pdf"
 }
 
