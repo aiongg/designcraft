@@ -71,6 +71,7 @@ mod text_move_markers;
 mod text_thread_regressions;
 mod thread_color_safety;
 mod trapping;
+mod trapping_assign;
 
 #[cfg(not(target_arch = "wasm32"))]
 mod save_conflict;
