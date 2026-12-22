@@ -149,8 +149,7 @@ fn export_book(app: &mut DesignApp, params: Value, of: Value) -> Result<Value, S
             Err(e) => return failed(app, e),
         };
         // The files the question is about: one that comes there later is refused.
-        let there: Vec<&String> = files.iter().filter(|f| std::path::Path::new(f).exists() || app.exports.will_write(f)).collect();
-        params["overwrite"] = json!(there);
+        params["overwrite"] = json!(app.files_there(&files));
         app.ask_replace_files(Bound::App, &files, move |app, _| write_book(app, params, of))
     })
 }

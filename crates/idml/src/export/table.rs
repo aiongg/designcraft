@@ -2,11 +2,12 @@ use super::common::{bool_s, tint_value, uid};
 use super::{Affine, CharFormat, Content, El, Ex, Item, ParaFormat, Shape, names, num};
 
 impl<'a> Ex<'a> {
-    pub(super) fn cell_stroke_attrs(&self, el: &mut El, prefix: &str, s: &designcraft_doc::CellStroke) {
+    /// `shows`: the table draws this stroke, if it has a weight and a colour.
+    pub(super) fn cell_stroke_attrs(&self, el: &mut El, prefix: &str, s: &designcraft_doc::CellStroke, shows: bool) {
         el.set(&format!("{prefix}StrokeWeight"), num(s.weight));
         el.set(&format!("{prefix}StrokeColor"), self.sw(&s.color));
         el.set(&format!("{prefix}StrokeTint"), tint_value(s.tint));
-        el.set(&format!("{prefix}StrokeType"), self.stroke_type(&s.kind, true));
+        el.set(&format!("{prefix}StrokeType"), self.stroke_type(&s.kind, shows && s.is_visible()));
         if s.gap_color != designcraft_color::swatch::NONE || s.gap_tint != 1.0 {
             el.set(&format!("{prefix}StrokeGapColor"), self.sw(&s.gap_color));
             el.set(&format!("{prefix}StrokeGapTint"), tint_value(s.gap_tint));
@@ -25,7 +26,7 @@ impl<'a> Ex<'a> {
         el.set("TopLeftDiagonalLine", bool_s(matches!(d.lines, TopLeft | Crossed)));
         el.set("TopRightDiagonalLine", bool_s(matches!(d.lines, TopRight | Crossed)));
         el.set("DiagonalLineInFront", bool_s(d.in_front));
-        self.cell_stroke_attrs(el, "DiagonalLine", &d.stroke);
+        self.cell_stroke_attrs(el, "DiagonalLine", &d.stroke, d.lines != designcraft_doc::DiagonalLines::None);
     }
 
     /// `<Table>` with rows, columns and cells (cell names are `column:row`).
@@ -72,7 +73,7 @@ impl<'a> Ex<'a> {
             el.set("HeaderColumnsPosition", if right { "Right" } else { "Left" });
         }
         for (i, side) in ["Top", "Left", "Bottom", "Right"].iter().enumerate() {
-            self.cell_stroke_attrs(&mut el, &format!("{side}Border"), t.options.border_for(i));
+            self.cell_stroke_attrs(&mut el, &format!("{side}Border"), t.options.border_for(i), true);
         }
         for (kind, alt) in [("Row", &t.options.alt_rows), ("Column", &t.options.alt_cols)] {
             if let Some(a) = alt {
@@ -94,11 +95,11 @@ impl<'a> Ex<'a> {
             if let Some(strokes) = strokes {
                 el.set(&format!("Start{kind}StrokeCount"), strokes.first);
                 el.set(&format!("End{kind}StrokeCount"), strokes.next);
-                self.cell_stroke_attrs(&mut el, &format!("Start{kind}"), &strokes.first_stroke);
-                self.cell_stroke_attrs(&mut el, &format!("End{kind}"), &strokes.next_stroke);
+                self.cell_stroke_attrs(&mut el, &format!("Start{kind}"), &strokes.first_stroke, strokes.first > 0);
+                self.cell_stroke_attrs(&mut el, &format!("End{kind}"), &strokes.next_stroke, strokes.next > 0);
                 if kind == "Column" {
                     el.attrs.retain(|(key, _)| key != "EndColumnStrokeType");
-                    el.set("EndColumnLineStyle", self.stroke_type(&strokes.next_stroke.kind, true));
+                    el.set("EndColumnLineStyle", self.stroke_type(&strokes.next_stroke.kind, strokes.next > 0 && strokes.next_stroke.is_visible()));
                 }
                 el.set(&format!("SkipFirstAlternatingStroke{kind}s"), strokes.skip_first);
                 el.set(&format!("SkipLastAlternatingStroke{kind}s"), strokes.skip_last);
@@ -166,7 +167,7 @@ impl<'a> Ex<'a> {
                         || cell.stroke_priorities[i] != 0
                         || cell.strokes[i] != designcraft_doc::CellStroke::default()
                     {
-                        self.cell_stroke_attrs(&mut ce, side, &cell.strokes[i]);
+                        self.cell_stroke_attrs(&mut ce, side, &cell.strokes[i], true);
                     }
                     let priority = if cell.border_overrides[i] && !cell.stroke_defined[i] {
                         cell.stroke_priorities[i].max(1)

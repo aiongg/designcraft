@@ -630,6 +630,16 @@ impl DesignApp {
         self.file_dialogs.ask_message(message, Asked { key, dialog, step: Step::Replace { path, then, cancelled } });
     }
 
+    /// Those of `files` that are there, as the engine sees it when it writes them (a link that leads
+    /// nowhere is), or that a waiting export is to write.
+    pub(crate) fn files_there(&self, files: &[String]) -> Vec<String> {
+        #[cfg(not(target_arch = "wasm32"))]
+        let on_disk = |file: &str| designcraft_engine::io::would_replace(file).unwrap_or(true);
+        #[cfg(target_arch = "wasm32")]
+        let on_disk = |_: &str| false;
+        files.iter().filter(|file| on_disk(file) || self.exports.will_write(file)).cloned().collect()
+    }
+
     /// Asks once before a save replaces those of the `files` it is about to write that exist, files
     /// the Save panel never asked about (the numbered files an export of several images makes
     /// beside the name chosen). Yes runs `then`; No or Cancel runs nothing. With none existing, it
@@ -643,12 +653,7 @@ impl DesignApp {
     ) -> Result<Value, String> {
         #[cfg(not(target_arch = "wasm32"))]
         {
-            let existing: Vec<String> = files
-                .iter()
-                // A file a waiting export is to write counts as there.
-                .filter(|f| std::path::Path::new(f).exists() || self.exports.will_write(f))
-                .cloned()
-                .collect();
+            let existing = self.files_there(files);
             let Some(first) = existing.first() else { return then(self, String::new()) };
             let lang = &self.ui.language;
             let (title, description) = match existing.as_slice() {
@@ -950,6 +955,19 @@ mod tests {
 
     use super::testing::answer_with;
     use super::{ALL_FILES, open_filters, picked_save_path, save_dialog_start, suggested_extension};
+
+    /// The question before a save and the list an export is given are about the same files. A link
+    /// that leads nowhere is one of them: the engine doesn't write through it unasked.
+    #[cfg(unix)]
+    #[test]
+    fn a_link_that_leads_nowhere_is_a_file_to_ask_about() {
+        let app = crate::DesignApp::new(designcraft_engine::Session::new(), crate::Services::default());
+        let dir = tempfile::tempdir().unwrap();
+        let path = |name: &str| dir.path().join(name).to_string_lossy().into_owned();
+        std::fs::write(path("file"), b"old").unwrap();
+        std::os::unix::fs::symlink("nowhere", path("link")).unwrap();
+        assert_eq!(app.files_there(&[path("file"), path("link"), path("free")]), [path("file"), path("link")]);
+    }
 
     #[test]
     fn relink_open_dialog_lists_graphics() {
