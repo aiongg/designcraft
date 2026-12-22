@@ -149,6 +149,7 @@ pub const UI_COMMANDS: &[(&str, &str, Option<&str>, &str)] = &[
     ("app.userDictionary", "User Dictionary…", None, "{} — hyphenation exceptions (hyphenation.* commands)"),
     ("app.fittingOptions", "Frame Fitting Options…", None, "{} — the dialog for object.fittingOptions"),
     ("app.eyedropperOptions", "Eyedropper Options…", None, "{} — the attributes the Eyedropper copies (the dialog for tool.eyedropperSettings)"),
+    ("app.colorThemeOptions", "Color Theme Tool Options…", None, "{} — how theme colors are stored (the dialog for colorTheme.options)"),
     ("app.colorThemePanel", "Color Theme Panel", None, "{} — shows the Color Theme panel"),
     (
         "app.colorThemePick",

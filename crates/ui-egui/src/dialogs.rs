@@ -14,6 +14,7 @@ use designcraft_engine::cmd::prefs::DOCUMENT_DEFAULT_KEYS;
 mod cell_options_form;
 pub(crate) mod char_sections;
 mod color_forms;
+pub(crate) mod color_theme_form;
 pub(crate) mod colormgmt_forms;
 mod command_form;
 pub mod delete_swatch;
@@ -3722,6 +3723,7 @@ pub(crate) fn dialog_title(app: &DesignApp, d: &Dialog) -> String {
         "findFont" => crate::i18n::tr(&app.ui.language, "Find/Replace Font"),
         "polygonSettings" => crate::i18n::tr(&app.ui.language, "Polygon Settings"),
         eyedropper_form::ID => crate::i18n::tr(&app.ui.language, "Eyedropper Options"),
+        color_theme_form::ID => crate::i18n::tr(&app.ui.language, "Color Theme Tool Options"),
         "userDictionary" => crate::i18n::tr(&app.ui.language, "User Dictionary"),
         "newWorkspace" => crate::i18n::tr(&app.ui.language, "New Workspace"),
         "closeDocument" => crate::i18n::tr(&app.ui.language, "Unsaved Changes"),
@@ -5578,6 +5580,7 @@ fn confirm_part5(app: &mut DesignApp, d: Dialog) -> Result<Value, String> {
         }
         "polygonSettings" => app.run("tool.polygonSettings", json!({"sides": d.n("sides").unwrap_or(6.0) as u64, "starInset": d.n("starInset").unwrap_or(0.0)})),
         eyedropper_form::ID => eyedropper_form::confirm(app, &d),
+        color_theme_form::ID => color_theme_form::confirm(app, &d),
         "findFont" => {
             let result = app.run("font.replace", json!({"family": d.s("family"), "style": d.s("style"), "toFamily": d.s("toFamily"), "toStyle": d.s("toStyle")}));
             let mut d = d;
