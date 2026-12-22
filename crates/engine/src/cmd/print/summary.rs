@@ -13,8 +13,8 @@ use serde_json::{Value, json};
 
 use super::color::{self, ColorMode, ColorPlan, Handling};
 use super::graphics::{Fonts, SendData};
-use super::separation::{Pages, Separation};
-use super::{PageOrder, bitmap, build_job, groups, run};
+use super::separation::Pages;
+use super::{PageOrder, build_job, run};
 use crate::cmd::{export, str_param};
 use crate::{Result, Session};
 
@@ -45,7 +45,7 @@ pub(super) struct SummaryCx<'a> {
     pub(super) params: &'a Value,
     pub(super) opts: &'a PdfOptions,
     pub(super) colors: &'a ColorPlan,
-    pub(super) separation: &'a Separation,
+    pub(super) checked: &'a run::Checked,
     pub(super) order: &'a PageOrder,
     pub(super) job: &'a craft_print::Job,
     /// The 0-based pages of every job, in the order they print.
@@ -87,13 +87,13 @@ pub(super) fn print_summary(s: &mut Session, given: &Value) -> Result<Value> {
     let order = PageOrder::parse("file.print", p, opts.spreads)?;
     let job = build_job("file.print", p, doc.title.clone(), craft_print::backend())?;
     let (mut pages, mut sheets) = (Vec::new(), 0);
-    let separation = &run::check(p, &job)?.separation;
+    let checked = &run::check(p, &job)?;
     for (_, resolved) in run::visible_jobs(doc, p, &opts, &order)?.0 {
         let sheet_opts = PdfOptions { pages: resolved.clone(), spreads: opts.spreads, ..PdfOptions::default() };
         sheets += designcraft_pdf::sheet_spreads(doc, &sheet_opts).len();
         pages.extend(resolved.unwrap_or_else(|| (0..page_count).collect()));
     }
-    let cx = SummaryCx { doc, given, params: p, opts: &opts, colors: &colors, separation, order: &order, job: &job, pages: &pages, sheets };
+    let cx = SummaryCx { doc, given, params: p, opts: &opts, colors: &colors, checked, order: &order, job: &job, pages: &pages, sheets };
     let mut groups = Vec::new();
     for (id, label, lines) in GROUPS {
         let lines = lines(&cx)?;
@@ -212,7 +212,7 @@ fn lines_output(cx: &SummaryCx<'_>) -> Result<Vec<Line>> {
 
 /// Separations, Simulate Overprint, and Flip and Negative, where the job uses them.
 fn lines_separation(cx: &SummaryCx<'_>) -> Result<Vec<Line>> {
-    let separation = cx.separation;
+    let separation = &cx.checked.separation;
     let doc = color::with_all_spots(cx.doc, cx.colors.all_spots(cx.doc));
     let inks = separation.inks("file.print", &doc)?;
     let mut lines = Vec::new();
@@ -274,10 +274,10 @@ fn lines_advanced(cx: &SummaryCx<'_>) -> Result<Vec<Line>> {
     if changed > 0 {
         lines.push(Line::new("driverOptions", "Printer options changed", changed.to_string()));
     }
-    if let Some(dpi) = bitmap::resolution("file.print", cx.params)? {
+    if let Some(dpi) = cx.checked.bitmap {
         lines.push(Line::new("asBitmap", "Print as Bitmap", format!("{dpi} dpi")));
     }
-    if let Some(pages) = groups::pages_per_job("file.print", cx.params)? {
+    if let Some(pages) = cx.checked.per_job {
         lines.push(Line::new("pagesPerJob", "Pages in each job", pages.to_string()));
     }
     Ok(lines)

@@ -36,7 +36,6 @@ pub(super) fn print(s: &mut Session, p: &Value) -> Result<Value> {
 }
 
 /// What [`check`] reads.
-#[cfg_attr(target_arch = "wasm32", expect(dead_code, reason = "nothing prints on the web"))]
 pub(super) struct Checked {
     /// The resolution to print pages as bitmaps at, if they are.
     pub(super) bitmap: Option<f64>,
