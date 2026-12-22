@@ -128,7 +128,9 @@ pub(super) fn outline(plane: &AlphaPlane, placing: &Placing, clip: &ClippingPath
         }
         if path.anchor_count() <= MAX_CLIP_ANCHORS {
             let raised = tolerance > first;
-            let path = inset(path, placing, clip.inset)?;
+            // The corners of a trace are pixels: kept sharp, the inner ones would each eat further into the shape than the
+            // inset, and the outer ones stand out further.
+            let path = offset(path, placing, clip.inset, Join::Round)?;
             return Ok((path, raised.then(|| format!("Tolerance raised to {tolerance} to keep the path under {MAX_CLIP_ANCHORS} anchors"))));
         }
         tolerance *= 2.0;
@@ -138,8 +140,13 @@ pub(super) fn outline(plane: &AlphaPlane, placing: &Placing, clip: &ClippingPath
 
 /// The region `path` encloses (filled non-zero) made smaller by `inset` points of the frame, or larger by a negative one.
 /// Its holes grow as the region shrinks, parts that meet become one, and a path that crosses itself comes back as the
-/// outline of what it covers. The error says that nothing is left.
+/// outline of what it covers. Its corners, which were drawn, stay sharp. The error says that nothing is left.
 pub(super) fn inset(path: PathData, placing: &Placing, inset: f64) -> Result<PathData, String> {
+    offset(path, placing, inset, Join::Miter)
+}
+
+/// [`inset`], with `join` where the moved edges of a corner part.
+fn offset(path: PathData, placing: &Placing, inset: f64, join: Join) -> Result<PathData, String> {
     if inset == 0.0 {
         return Ok(path);
     }
@@ -149,7 +156,7 @@ pub(super) fn inset(path: PathData, placing: &Placing, inset: f64) -> Result<Pat
         return Err("The picture is too small in its frame to inset its clipping path".into());
     }
     let source = craft_geom::PathData::from_bezpath(&path.transformed(Affine::scale(up)).to_bezpath());
-    let moved = try_offset_path(&source, -by, Join::Miter, MITER_LIMIT).map_err(|e| match e {
+    let moved = try_offset_path(&source, -by, join, MITER_LIMIT).map_err(|e| match e {
         PathOpsError::TooComplex => "The clipping path has too many points to inset; raise the tolerance".to_string(),
         e => format!("The clipping path can't be inset: {e}"),
     })?;

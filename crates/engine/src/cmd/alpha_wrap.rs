@@ -866,6 +866,9 @@ mod tests {
             Some("Leg"),
         );
         let (mut s, image, story) = page(&data, [150.0, 120.0, 178.0, 170.0]);
+        assert!(!overset(&s, story), "placed, the image is clipped to the leg, and the contour is Same As Clipping");
+        // The rest is about an image that shows whole: text keeps clear of no more than what is seen of a clipped one.
+        s.execute("object.clippingPath", &json!({"ids": [image], "type": "none"})).unwrap();
         assert!(overset(&s, story), "the frame's contour covers the caption");
         let r = s.execute("object.textWrap", &json!({"ids": [image], "contour": "photoshopPath"})).unwrap();
         assert!(!overset(&s, story), "the clipping path, the leg, leaves the caption beside it alone");
