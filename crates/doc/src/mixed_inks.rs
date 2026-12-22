@@ -202,12 +202,7 @@ impl Document {
     /// that did.
     ///
     /// The caller has checked that no mixed ink holds the replacement already.
-    pub(crate) fn replace_mixed_spots(
-        &mut self,
-        gone: &BTreeMap<String, Color>,
-        to: &InkReplacement,
-        among: &dyn Fn(&str) -> bool,
-    ) -> Vec<String> {
+    pub(crate) fn replace_mixed_spots(&mut self, gone: &BTreeMap<String, Color>, to: &InkReplacement, among: &dyn Fn(&str) -> bool) -> Vec<String> {
         let mut colors = spot_colors(&self.swatches);
         colors.extend(gone.iter().map(|(n, c)| (n.clone(), *c)));
         let mut changed: HashSet<String> = HashSet::new();
@@ -310,7 +305,8 @@ impl Document {
             self.check_ink_swap(mixes, name, &ink)?;
         }
         // Two inks of one mixed ink would both become `ink`.
-        let twice = |n: &&String| self.swatch(n).and_then(|w| w.mixed.as_ref()).is_some_and(|m| m.spots().filter(|s| gone.contains_key(*s)).count() > 1);
+        let twice =
+            |n: &&String| self.swatch(n).and_then(|w| w.mixed.as_ref()).is_some_and(|m| m.spots().filter(|s| gone.contains_key(*s)).count() > 1);
         if let Some(name) = mixes.iter().find(twice) {
             return Err(format!("`{name}` would use `{}` twice", ink.name()));
         }

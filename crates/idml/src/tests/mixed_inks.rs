@@ -84,9 +84,8 @@ fn mixed_inks_and_groups_round_trip_with_what_uses_them() {
 
 /// The fixture with `swatches`, the inks they can name and a gradient on the mixed ink `MixedInk/Mix`.
 fn with_swatches(swatches: &str) -> Imported {
-    let spots: String = (1..=4)
-        .map(|n| format!(r#"<Color Self="Color/Spot {n}" Model="Spot" Space="CMYK" ColorValue="0 {n}0 0 0" Name="Spot {n}"/>"#))
-        .collect();
+    let spots: String =
+        (1..=4).map(|n| format!(r#"<Color Self="Color/Spot {n}" Model="Spot" Space="CMYK" ColorValue="0 {n}0 0 0" Name="Spot {n}"/>"#)).collect();
     let inks: String = ["Cyan", "Magenta", "Yellow", "Black"]
         .map(|p| format!(r#"<Ink Self="Ink/$ID/Process {p}" Name="$ID/Process {p}"/>"#))
         .into_iter()

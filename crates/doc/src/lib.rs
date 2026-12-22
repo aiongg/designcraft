@@ -30,6 +30,7 @@ pub mod index;
 pub mod item;
 pub mod items;
 pub mod marks;
+mod mixed_inks;
 pub mod mojikumi;
 pub mod notes;
 pub mod numbering;
@@ -37,7 +38,6 @@ pub mod otf;
 pub mod output;
 pub mod page;
 pub mod page_range;
-mod mixed_inks;
 mod placed_spots;
 pub mod presets;
 pub mod ruby;
@@ -80,6 +80,7 @@ pub use items::{ItemFlags, ItemList};
 pub use marks::{
     AttrSpan, POINT_MARKS, PointAt, PointKind, PointPath, TextMove, is_bound_marker, is_standalone_marker, is_story_marker, without_markers,
 };
+pub use mixed_inks::{GroupInkEdit, InkReplacement};
 pub use notes::{
     CustomMarks, FOOTNOTE_REF, FOOTNOTE_TABLE, Footnote, FootnoteOptions, MAX_CUSTOM_MARKS, MAX_MARK_CHARS, MAX_MARK_STYLE_CHARS, MarksAfter,
     NoteMark,
@@ -89,7 +90,6 @@ pub use page::*;
 pub use placed_spots::{PlacedSpot, SpotColor};
 pub use selection::*;
 pub use spot_sync::SyncedSpots;
-pub use mixed_inks::{GroupInkEdit, InkReplacement};
 pub use stories::StoryMap;
 pub use story::*;
 pub use structure::{

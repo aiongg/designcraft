@@ -425,7 +425,8 @@ pub fn apply_tint(c: Color, tint: f32) -> Color {
 /// colours (cyan, magenta, yellow, red, green and blue as C=15 M=100 Y=100, C=75 M=5 Y=100 and
 /// C=100 M=90 Y=10).
 pub fn default_swatches() -> Vec<Swatch> {
-    let special = |name: &str, value: SwatchValue| Swatch { name: name.into(), value, locked: true, named: true, hidden: false, imported: false, mixed: None };
+    let special =
+        |name: &str, value: SwatchValue| Swatch { name: name.into(), value, locked: true, named: true, hidden: false, imported: false, mixed: None };
     let mut v = vec![
         special(NONE, SwatchValue::None),
         special(REGISTRATION, SwatchValue::Registration),

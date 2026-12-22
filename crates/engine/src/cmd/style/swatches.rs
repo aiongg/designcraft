@@ -149,8 +149,15 @@ fn create_gradient_swatch(d: &mut Document, p: &Value, g: &GradientParam<'_>) ->
     let wanted = text_param(ID, p, "name")?.unwrap_or("New Gradient Swatch");
     let renames = free_name(d, ID, wanted)?;
     let name = Styles::unique_name(|n| d.swatch(n).is_some(), wanted);
-    let mut made =
-        Swatch { name: name.clone(), value: SwatchValue::Gradient { gradient }, locked: false, named: true, hidden: false, imported: false, mixed: None };
+    let mut made = Swatch {
+        name: name.clone(),
+        value: SwatchValue::Gradient { gradient },
+        locked: false,
+        named: true,
+        hidden: false,
+        imported: false,
+        mixed: None,
+    };
     // A stop may be on the unnamed colour that gave up the name.
     follow(&mut made, &renames);
     d.swatches.push(made);
@@ -352,9 +359,7 @@ fn options_in(d: &mut Document, p: &Value, gradient: Option<&GradientParam<'_>>)
     match &w.mixed {
         None if to_process || inks.is_some() => return Err(bad(ID, format!("`{name}` isn't a mixed ink"))),
         None => {}
-        Some(_)
-            if color.is_some() || spot.is_some() || tint.is_some() || base.is_some() || varnish == Some(true) || given(p, "gradient") =>
-        {
+        Some(_) if color.is_some() || spot.is_some() || tint.is_some() || base.is_some() || varnish == Some(true) || given(p, "gradient") => {
             return Err(bad(ID, format!("`{name}` is a mixed ink: give mixedInk or toProcess")));
         }
         Some(mix) => {
@@ -364,10 +369,8 @@ fn options_in(d: &mut Document, p: &Value, gradient: Option<&GradientParam<'_>>)
             };
             if to_process {
                 let colors = mixed_inks::printed_colors(d);
-                w2.value = SwatchValue::Color {
-                    color: mix.as_process(&|n| colors.get(n).copied()),
-                    color_type: designcraft_color::ColorType::Process,
-                };
+                w2.value =
+                    SwatchValue::Color { color: mix.as_process(&|n| colors.get(n).copied()), color_type: designcraft_color::ColorType::Process };
                 w2.mixed = None;
                 w2.named = true;
                 converted.push(name.clone());

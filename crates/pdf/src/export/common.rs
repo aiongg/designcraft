@@ -222,9 +222,10 @@ impl Exporter<'_> {
             return Some(color.into());
         }
         // No spot ink prints, or more inks than one space holds.
-        let [c, m, y, k] = spots.iter().zip(&mix.spots).fold(mix.process, |under, ((_, color), (_, v))| {
-            designcraft_color::mixed::fold_inks(under, self.process_inks_of(color).map(|x| x * v))
-        });
+        let [c, m, y, k] = spots
+            .iter()
+            .zip(&mix.spots)
+            .fold(mix.process, |under, ((_, color), (_, v))| designcraft_color::mixed::fold_inks(under, self.process_inks_of(color).map(|x| x * v)));
         Some(cmyk::Color::new(q(c), q(m), q(y), q(k)).into())
     }
 

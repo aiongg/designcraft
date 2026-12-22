@@ -852,10 +852,7 @@ pub(super) fn each_run<'a>(
 }
 
 /// The runs of `target` with their resolved attributes. An empty story has one, for the format typing takes.
-pub(super) fn resolved_runs(
-    d: &designcraft_doc::Document,
-    target: &Target,
-) -> Result<Vec<(std::ops::Range<usize>, designcraft_doc::CharProps)>> {
+pub(super) fn resolved_runs(d: &designcraft_doc::Document, target: &Target) -> Result<Vec<(std::ops::Range<usize>, designcraft_doc::CharProps)>> {
     let missing = || designcraft_doc::DocError::NoStory(target.story);
     let story = d.text_story(target.story, target.cell).ok_or_else(missing)?;
     if story.is_empty() {

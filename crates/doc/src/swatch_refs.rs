@@ -879,9 +879,7 @@ impl Document {
                     continue;
                 }
                 Some(here) if here.same_definition(&w) => Some(w.name.clone()),
-                Some(here)
-                    if replace && !here.hidden && !placed.contains(&w.name) && made_from.get(&w.name).is_none_or(|user| user.takes(&w)) =>
-                {
+                Some(here) if replace && !here.hidden && !placed.contains(&w.name) && made_from.get(&w.name).is_none_or(|user| user.takes(&w)) => {
                     w.hidden = false;
                     mine.insert(w.name.clone(), w.clone());
                     replaced.push((i, w));

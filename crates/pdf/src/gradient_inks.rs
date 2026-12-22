@@ -202,7 +202,7 @@ impl Exporter<'_> {
             let [c, m, y, k] = self.process_inks_of(color).map(q);
             Colorant::Spot { name: name.clone(), alternate: krilla::color::cmyk::Color::new(c, m, y, k) }
         });
-        DeviceNSpace::new(inks.chain(spots).collect())
+        DeviceNSpace::new(inks.chain(spots).collect::<Vec<_>>())
     }
 
     /// Falls back to device colors, warning when that loses a spot ink.

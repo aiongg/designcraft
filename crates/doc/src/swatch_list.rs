@@ -249,8 +249,7 @@ impl SwatchList<'_> {
         let mut in_mixed: HashMap<&str, NameKey> = HashMap::new();
         let mut moved = 0;
         for (g, own) in mixed_groups.iter_mut().zip(self.mixed_groups.iter()) {
-            let slots: Vec<usize> =
-                (0..own.children.len()).filter(|i| by_name.get(own.children[*i].as_str()).is_some_and(|w| moves(w))).collect();
+            let slots: Vec<usize> = (0..own.children.len()).filter(|i| by_name.get(own.children[*i].as_str()).is_some_and(|w| moves(w))).collect();
             let mut sorted = slots.clone();
             sorted.sort_by_cached_key(|i| name_key(&own.children[*i]));
             let order: Vec<(usize, usize)> = slots.into_iter().zip(sorted).filter(|(to, from)| to != from).collect();

@@ -103,7 +103,8 @@ fn a_range_across_lines_and_frames_is_placed_where_it_shows() {
             .filter(|(_, at, ..)| range.contains(at) && before.story(story).unwrap().text.as_bytes()[*at] != b' ')
             .collect();
         let (from, to) = (r.point(), r.point());
-        let p = if fit { json!({"fit": "selection", "target": target}) } else { json!({"from": [from.x, from.y], "to": [to.x, to.y], "target": target}) };
+        let p =
+            if fit { json!({"fit": "selection", "target": target}) } else { json!({"from": [from.x, from.y], "to": [to.x, to.y], "target": target}) };
         if fit && letters.is_empty() {
             assert!(s.execute("type.gradient", &p).is_err(), "case {case}: only spaces");
             continue;
@@ -174,7 +175,8 @@ fn pictures(s: &Session) -> [Vec<[u8; 3]>; 2] {
 
 /// The red and the blue of the first and of the last column with ink that is no grey.
 fn ends(picture: &[[u8; 3]]) -> [(u8, u8); 2] {
-    let strong = |x: usize| (0..60).map(|y| picture[y * 300 + x]).filter(|[r, g, b]| r.abs_diff(*b) > 90 && *g < 50).max_by_key(|[r, _, b]| r.abs_diff(*b));
+    let strong =
+        |x: usize| (0..60).map(|y| picture[y * 300 + x]).filter(|[r, g, b]| r.abs_diff(*b) > 90 && *g < 50).max_by_key(|[r, _, b]| r.abs_diff(*b));
     let columns: Vec<[u8; 3]> = (0..300).filter_map(strong).collect();
     [columns.first(), columns.last()].map(|c| c.map_or((0, 0), |[r, _, b]| (*r, *b)))
 }

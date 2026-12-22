@@ -260,7 +260,8 @@ impl<'r> Importer<'r> {
             let members = g.members().into_iter().filter_map(|r| self.swatch_names.get(r).cloned()).collect();
             (g.values.name().unwrap_or_default().to_string(), members)
         });
-        designcraft_doc::SwatchList { swatches: &mut self.swatches, groups: &mut self.color_groups, mixed_groups: &mut Vec::new() }.adopt_groups(incoming);
+        designcraft_doc::SwatchList { swatches: &mut self.swatches, groups: &mut self.color_groups, mixed_groups: &mut Vec::new() }
+            .adopt_groups(incoming);
     }
 
     fn color_for_ref(&self, r: &str, pending: &[(String, Swatch)]) -> Color {

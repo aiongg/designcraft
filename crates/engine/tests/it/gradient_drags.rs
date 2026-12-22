@@ -162,9 +162,8 @@ fn a_compound_path_has_one_gradient_which_its_pieces_keep_when_released() {
     for drag in [None, Some(([20, 60], [180, 90]))] {
         let mut s = Session::new();
         run(&mut s, "file.new", json!({"width": 200, "height": 120, "facingPages": false, "margins": 0}));
-        let ids = [20, 120].map(|x| {
-            run(&mut s, "frame.create", json!({"rect": [x, 40, x + 60, 80], "content": "unassigned"}))["id"].as_u64().unwrap()
-        });
+        let ids =
+            [20, 120].map(|x| run(&mut s, "frame.create", json!({"rect": [x, 40, x + 60, 80], "content": "unassigned"}))["id"].as_u64().unwrap());
         let one = run(&mut s, "object.makeCompoundPath", json!({"ids": ids}))["id"].clone();
         let stops = json!([{"location": 0, "color": "#ff0000"}, {"location": 100, "color": "#0000ff"}]);
         let mut p = json!({"ids": [one], "stops": stops});

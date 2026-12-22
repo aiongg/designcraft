@@ -142,7 +142,12 @@ fn a_groups_inks_change_in_all_its_swatches_which_keep_their_percentages() {
     let edit = |s: &mut Session, inks: Value| run(s, "swatch.mixedInkGroup", json!({"name": "Tints", "inks": inks}));
     refused(&mut s, "swatch.mixedInkGroup", json!({"name": "Tints", "inks": [{"process": "cyan", "include": false}]}), "needs two inks");
     refused(&mut s, "swatch.mixedInkGroup", json!({"name": "Tints", "inks": [{"process": "cyan", "repeat": 5}]}), "can't be changed");
-    refused(&mut s, "swatch.mixedInkGroup", json!({"name": "Tints", "inks": [{"ink": "Gold", "replaceWith": {"process": "cyan"}}]}), "already in the group");
+    refused(
+        &mut s,
+        "swatch.mixedInkGroup",
+        json!({"name": "Tints", "inks": [{"ink": "Gold", "replaceWith": {"process": "cyan"}}]}),
+        "already in the group",
+    );
 
     edit(&mut s, json!([{"ink": "Gold", "replaceWith": {"ink": "Navy"}}]));
     for (name, was) in names.iter().zip(&was) {
@@ -153,7 +158,8 @@ fn a_groups_inks_change_in_all_its_swatches_which_keep_their_percentages() {
     assert_eq!(back, was, "one undo step");
 
     // A third ink to turn off, which a swatch added meanwhile doesn't get to use.
-    let three = json!([{"process": "cyan", "initial": 5, "repeat": 1, "increment": 5}, {"ink": "Gold", "initial": 30}, {"ink": "Navy", "initial": 40}]);
+    let three =
+        json!([{"process": "cyan", "initial": 5, "repeat": 1, "increment": 5}, {"ink": "Gold", "initial": 30}, {"ink": "Navy", "initial": 40}]);
     run(&mut s, "swatch.createMixedInkGroup", json!({"name": "Three", "inks": three}));
     run(&mut s, "swatch.mixedInkGroup", json!({"name": "Three", "inks": [{"ink": "Navy", "include": false}]}));
     assert_eq!(inks(&mut s, "Three Swatch 2"), of(&[("c", 10.0), ("Gold", 30.0)]));
@@ -319,8 +325,14 @@ fn any_sequence_of_commands_leaves_sound_mixed_inks() {
             });
             let group = group.map(|g| g.name).unwrap_or_default();
             let (id, p) = match below(20) {
-                0 | 1 => ("swatch.create", json!({"name": format!("Spot {}", below(9)), "spot": true, "color": {"c": below(99), "m": below(99), "y": 0, "k": 9}})),
-                2 | 3 => ("swatch.create", json!({"mixedInk": {"parts": [{"ink": spot, "percent": percent}, {"process": process, "percent": below(101)}]}})),
+                0 | 1 => (
+                    "swatch.create",
+                    json!({"name": format!("Spot {}", below(9)), "spot": true, "color": {"c": below(99), "m": below(99), "y": 0, "k": 9}}),
+                ),
+                2 | 3 => (
+                    "swatch.create",
+                    json!({"mixedInk": {"parts": [{"ink": spot, "percent": percent}, {"process": process, "percent": below(101)}]}}),
+                ),
                 4 => ("swatch.create", json!({"mixedInk": {"parts": [{"ink": spot, "percent": percent}, {"ink": other, "percent": below(101)}]}})),
                 5 | 6 => {
                     let series = |repeat: usize| json!({"process": process, "initial": 10, "repeat": repeat, "increment": 7});
@@ -328,7 +340,10 @@ fn any_sequence_of_commands_leaves_sound_mixed_inks() {
                     ("swatch.createMixedInkGroup", json!({"name": format!("G{}", below(3)), "inks": inks}))
                 }
                 7 => ("swatch.create", json!({"mixedInk": {"group": group, "parts": []}})),
-                8 => ("swatch.options", json!({"name": one, "to": format!("Named {}", below(5)), "mixedInk": {"parts": [{"ink": spot, "percent": percent}, {"process": process, "percent": 3}]}})),
+                8 => (
+                    "swatch.options",
+                    json!({"name": one, "to": format!("Named {}", below(5)), "mixedInk": {"parts": [{"ink": spot, "percent": percent}, {"process": process, "percent": 3}]}}),
+                ),
                 9 => ("swatch.mixedInkGroup", {
                     let mut ink = group_ink.unwrap_or_else(|| json!({"ink": spot}));
                     ink["include"] = json!(below(2) == 0);
@@ -341,7 +356,9 @@ fn any_sequence_of_commands_leaves_sound_mixed_inks() {
                 11 => ("swatch.delete", json!({"names": [spot, two], "replaceWith": other})),
                 12 => ("swatch.delete", json!({"names": [spot], "replaceWith": "Black"})),
                 13 => ("swatch.options", json!({"name": spot, "spot": false})),
-                14 => ("swatch.options", json!({"name": spot, "to": format!("Ink {}", below(6)), "color": {"c": below(99), "m": 5, "y": 50, "k": 0}})),
+                14 => {
+                    ("swatch.options", json!({"name": spot, "to": format!("Ink {}", below(6)), "color": {"c": below(99), "m": 5, "y": 50, "k": 0}}))
+                }
                 15 => ("swatch.convertMixedInk", json!({"names": [one]})),
                 16 => ("swatch.delete", json!({"groups": [group], "unnamed": true})),
                 17 => ("swatch.merge", json!({"names": [spot, two]})),

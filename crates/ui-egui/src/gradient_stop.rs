@@ -175,7 +175,14 @@ impl Target {
             if let Some(g) = &mut gradient {
                 g.sort();
             }
-            Target { key: TargetKey { document, items, content, anchored, cells, text: None, stroke }, paint, gradient, one_gradient, one_kind, text: None }
+            Target {
+                key: TargetKey { document, items, content, anchored, cells, text: None, stroke },
+                paint,
+                gradient,
+                one_gradient,
+                one_kind,
+                text: None,
+            }
         };
         if crate::panels::colors_affect_text(app) {
             let TextPaints { first, swatches, in_cell, characters } = TextPaints::of(&app.session, stroke).ok_or(NoTarget::Nothing)?;

@@ -357,9 +357,7 @@ impl Rows {
         let (next, prev) = self.beside(mv);
         let around = next.and_then(|key| self.mixed_group_of(key));
         let next = match around {
-            Some(mixed) if self.holds_mixed_child(&mv.keys) => {
-                next.filter(|_| mv.keys.iter().any(|key| self.mixed_group_of(key) == Some(mixed)))
-            }
+            Some(mixed) if self.holds_mixed_child(&mv.keys) => next.filter(|_| mv.keys.iter().any(|key| self.mixed_group_of(key) == Some(mixed))),
             Some(mixed) => self.past_mixed_group(mixed, mv),
             None if self.holds_mixed_child(&mv.keys) => None,
             None => next,

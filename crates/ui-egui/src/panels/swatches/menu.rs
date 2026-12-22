@@ -362,12 +362,7 @@ pub(super) const NEW_SWATCH_ENTRIES: &[PanelMenuEntry] = &[
         command: |_| Act::Run("app.mixedInkGroupDialog", json!({})),
         enabled: needs_spot,
     },
-    PanelMenuEntry {
-        id: "new-tint",
-        label: "New Tint Swatch…",
-        command: |_| Act::Run(NEW_DIALOG, json!({ "kind": "tint" })),
-        enabled: can_tint,
-    },
+    PanelMenuEntry { id: "new-tint", label: "New Tint Swatch…", command: |_| Act::Run(NEW_DIALOG, json!({ "kind": "tint" })), enabled: can_tint },
     PanelMenuEntry {
         id: "new-gradient",
         label: "New Gradient Swatch…",

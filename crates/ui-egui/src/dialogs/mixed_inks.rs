@@ -356,9 +356,7 @@ pub(super) fn include_box(ui: &mut Ui, lang: &str, ink: &InkRef, caption: String
     let shown = Row::new().id_salt(salt("mixed_ink_include", ink)).show(ui, |ui, cx| {
         let check = Checkbox::new(Bind::given(on));
         let check = match fixed {
-            Some(why) => {
-                check.enabled(false).tooltip(TooltipSpec::new(label.clone()).disabled_text(why.to_owned())).description(why.to_owned())
-            }
+            Some(why) => check.enabled(false).tooltip(TooltipSpec::new(label.clone()).disabled_text(why.to_owned())).description(why.to_owned()),
             None => check,
         };
         let side = SideLabel::new().kind(LabelKind::Hidden).layout(FieldLayout::After);

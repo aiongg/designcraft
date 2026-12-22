@@ -429,7 +429,8 @@ mod tests {
                 {"ink": "Gold", "percent": gold},
                 {"ink": "Navy", "percent": navy},
             ]);
-            let name = s.execute("swatch.create", &json!({"name": "Mix", "mixedInk": {"parts": parts}})).unwrap()["name"].as_str().unwrap().to_string();
+            let name =
+                s.execute("swatch.create", &json!({"name": "Mix", "mixedInk": {"parts": parts}})).unwrap()["name"].as_str().unwrap().to_string();
             let id = s.execute("frame.create", &json!({"rect": [300, 400, 400, 500]})).unwrap()["id"].clone();
             s.execute("object.fill", &json!({"swatch": name, "ids": [id]})).unwrap();
             let sheet = sheet(&s);

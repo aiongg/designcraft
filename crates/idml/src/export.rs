@@ -30,9 +30,9 @@ use common::{Tints, color_percent, pkg_root, tint_bases};
 pub(crate) use common::{tint_value, uid};
 use designmap::{CONTAINER, metadata_xmp};
 pub(crate) use item::corner_names;
-pub(crate) use mixed_inks::Mixes;
 #[cfg(test)]
 pub(crate) use item::path_to_uri;
+pub(crate) use mixed_inks::Mixes;
 
 const NO_PARA_ID: &str = "ParagraphStyle/$ID/[No paragraph style]";
 /// The default TOC style, written for the first table of contents that has no saved TOC style of

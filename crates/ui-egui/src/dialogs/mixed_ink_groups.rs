@@ -9,9 +9,7 @@ use std::sync::Arc;
 
 use craft_behavior::{ColumnWidth, DisplayOrder, ItemSource};
 use craft_ui_widgets::buttons::Button;
-use craft_ui_widgets::contract::{
-    Bind, Entry, Props as _, SelectMode, Show as _, ShowCollection as _, ShowContainer as _, Sizing, TooltipSpec,
-};
+use craft_ui_widgets::contract::{Bind, Entry, Props as _, SelectMode, Show as _, ShowCollection as _, ShowContainer as _, Sizing, TooltipSpec};
 use craft_ui_widgets::display::{Shade, Text};
 use craft_ui_widgets::form::{Field, FieldGroup};
 use craft_ui_widgets::layout::empty_cell;
@@ -33,7 +31,7 @@ use super::Dialog;
 use super::color_forms::tr;
 use super::framework::Form;
 use super::mixed_inks::{
-    self, CONVERSION_NOTE, INKS, InkChip, NO_SPOT_COLOR, available, fault, ink_color, ink_json, ink_list, ink_name, include_box, listed, mix_color,
+    self, CONVERSION_NOTE, INKS, InkChip, NO_SPOT_COLOR, available, fault, include_box, ink_color, ink_json, ink_list, ink_name, listed, mix_color,
     no_group, off, parts_text, percent, salt, state_line, with_ink,
 };
 use super::options::Refusal;

@@ -140,10 +140,8 @@ impl<'a> Ex<'a> {
             self.warnings.push(format!("{unwritten} ink setting(s) for inks without a swatch are not written to IDML"));
         }
         if self.mixes.reduced > 0 {
-            self.warnings.push(format!(
-                "{} mixed ink(s) and mixed ink group(s) are written to IDML without inks that are off or missing",
-                self.mixes.reduced
-            ));
+            self.warnings
+                .push(format!("{} mixed ink(s) and mixed ink group(s) are written to IDML without inks that are off or missing", self.mixes.reduced));
         }
         if self.mixes.as_process > 0 {
             self.warnings.push(format!("{} mixed ink(s) without usable inks are written to IDML as process colours", self.mixes.as_process));
