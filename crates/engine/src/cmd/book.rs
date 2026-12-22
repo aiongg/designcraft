@@ -1800,7 +1800,7 @@ pub fn specs() -> Vec<CommandSpec> {
             }
             Ok(result)
         }),
-        cmd!(noundo "book.syncStyles", "Synchronize Book", [], None, "{allowOutside?: bool} — the kinds book.syncOptions turns on (paragraph styles, character styles, swatches, trap presets) go from the style source into every document (by name; no page is assigned a trap preset) (chapters outside the book's folder only with allowOutside, see book.outsideFolder) → {synced: how many documents changed, unchanged: how many already matched (their files aren't written), categories, outsideFolder, warnings?: [text]}. A trap preset that this version can't read is neither copied nor replaced, and a warning names it", has_book, |s, p| {
+        cmd!(noundo "book.syncStyles", "Synchronize Book", [], None, "{allowOutside?: bool} — the kinds book.syncOptions turns on (paragraph styles, character styles, swatches, trap presets) go from the style source into every document (by name; no page is assigned a trap preset) (chapters outside the book's folder only with allowOutside, see book.outsideFolder) → {synced: how many documents changed, unchanged: how many had nothing to take (their files aren't written), categories, outsideFolder, warnings?: [text]}. A trap preset that this version can't read is neither copied nor replaced, and a warning names it", has_book, |s, p| {
             #[cfg(not(target_arch = "wasm32"))]
             {
                 let b = s.book.as_ref().ok_or_else(no_book)?;
