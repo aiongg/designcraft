@@ -76,8 +76,8 @@ pub use export::{
     item_exported, layer_exported, merge_pdfs, print_color, sheet_areas, sheet_labels, sheet_spreads, shown_parent_items,
 };
 pub use flatten::{
-    BLENDING, PageFlattening, PageRegion, RasterReason, RegionKind, analyze_page, has_transparency, layers_warning, page_layers, spots_within,
-    to_pdf13,
+    BLENDING, PageFlattening, PageRegion, RasterReason, RegionKind, analyze_page, has_overprint, has_transparency, layers_warning, page_layers,
+    spots_within, to_pdf13,
 };
 pub use pdfx::{check_pdfx4, has_rgb_groups, make_pdfx4, pdfx_version};
 pub use pdfx1a::check_pdfx1a;

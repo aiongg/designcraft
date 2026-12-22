@@ -388,6 +388,11 @@ pub fn has_transparency(pdf: &[u8]) -> bool {
     replace::open(pdf.to_vec()).map_or(true, |doc| replace::transparency(&doc).iter().any(|what| *what != replace::GROUP))
 }
 
+/// Whether anything in `pdf` overprints; a file that can't be read does.
+pub fn has_overprint(pdf: &[u8]) -> bool {
+    replace::open(pdf.to_vec()).map_or(true, |doc| replace::overprints(&doc))
+}
+
 /// `pdf`, written with the PDF 1.4 settings, as a PDF 1.3 file: an error, naming what is left,
 /// when anything in it is still transparent. `opaque`: the pages on which the flattener found
 /// nothing transparent as they were written. Settings without effect left on those (on an empty

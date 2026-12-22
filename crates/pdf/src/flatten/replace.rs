@@ -335,6 +335,13 @@ pub(super) fn transparency(doc: &Document) -> Vec<&'static str> {
     found
 }
 
+/// Whether anything in `doc` sets overprint.
+pub(super) fn overprints(doc: &Document) -> bool {
+    let on = |dict: &Dict| [b"OP", b"op"].iter().filter_map(|k| dict.get(*k)).any(|v| matches!(*doc.resolve(v), Object::Bool(true)));
+    let all = Object::Array(doc.scan_objects().into_iter().map(|(r, _)| Object::Ref(r)).collect());
+    any_dict(doc, &all, &mut |dict| on(dict))
+}
+
 /// The transparency settings `dict` itself makes, in words.
 fn settings(doc: &Document, dict: &Dict) -> Vec<&'static str> {
     let set = |key: &[u8]| dict.get(key).map(|v| doc.resolve(v));

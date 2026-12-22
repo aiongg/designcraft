@@ -17,6 +17,9 @@ use super::pictures::TransparentArt;
 use super::{painted, prints};
 use crate::{EngineError, Result};
 
+/// The most objects or pages [`FlattenerReport::overprint_warning`] names.
+const NAMED: usize = 10;
+
 /// Why a file was flattened, or why it wasn't.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum FlattenReason {
@@ -292,17 +295,23 @@ impl FlattenerReport {
             let mut seen = HashSet::new();
             texts.filter(|t| seen.insert(t.clone())).collect::<Vec<_>>()
         };
+        // The report has all of them.
+        let first = |all: &[String]| {
+            let more = all.len().saturating_sub(NAMED);
+            let named = all.iter().take(NAMED).cloned().collect::<Vec<_>>().join(", ");
+            if more > 0 { format!("{named} and {more} more") } else { named }
+        };
         let ids = once(&mut all().filter_map(|o| o.id).map(|id| id.0.to_string()));
         let pages = once(&mut all().map(|o| o.label.clone()));
         let unknown = all().filter(|o| o.id.is_none()).count();
-        let objects = (!ids.is_empty()).then(|| format!("{} object(s) that overprint (ids {})", ids.len(), ids.join(", ")));
+        let objects = (!ids.is_empty()).then(|| format!("{} object(s) that overprint (ids {})", ids.len(), first(&ids)));
         let areas = (unknown > 0).then(|| format!("{unknown} overprinting area(s) no object was found for"));
         let what: Vec<String> = objects.into_iter().chain(areas).collect();
         (!what.is_empty()).then(|| {
             format!(
                 "{} may print wrong amounts of ink on page(s) {}, because spot colors under them or in them were converted to process colors. Check them on a proof, or convert those spot inks to process in the Ink Manager",
                 what.join(" and "),
-                pages.join(", ")
+                first(&pages)
             )
         })
     }

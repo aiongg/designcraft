@@ -782,6 +782,42 @@ fn objects_that_overprint_converted_spot_colors_are_named() {
     }
 }
 
+/// Where the box of the art can belong to several objects, each that overprints is named; one that
+/// doesn't, like text in the default black, is not.
+#[test]
+fn every_object_that_can_be_the_overprinting_art_is_named() {
+    let mut s = page();
+    let on = json!({"kind": "doc", "index": 0});
+    let gold = spots(&mut s, 1).remove(0);
+    filled(&mut s, [20.0, 20.0, 120.0, 120.0], &gold);
+    let glass = filled(&mut s, [70.0, 70.0, 170.0, 170.0], "C=100 M=0 Y=0 K=0");
+    s.execute("object.opacity", &json!({"ids": [glass], "opacity": 0.5})).unwrap();
+    // All of an ink prints right over converted ones, so only the box of the smaller one is listed.
+    let around = filled(&mut s, [75.0, 75.0, 115.0, 115.0], "C=100 M=0 Y=0 K=0");
+    s.execute("object.attributes", &json!({"ids": [around], "overprintFill": true})).unwrap();
+    let over = half_cyan(&mut s, on, [80.0, 80.0, 110.0, 110.0]);
+    s.execute("frame.create", &json!({"rect": [60, 60, 180, 180], "content": "text", "text": "Black text", "caret": false})).unwrap();
+    let (listed, _) = wrong_overprints(&mut s, json!({"compatibility": "1.3", "spotOverlapsToProcess": true}));
+    assert_eq!(listed.iter().map(|o| &o["id"]).collect::<Vec<_>>(), [&json!(around), &json!(over)]);
+}
+
+/// PDF/X-1a converts the overlap of more than 8 spot colors on a page it flattens, and names what
+/// overprints it.
+#[test]
+fn pdf_x1a_names_what_overprints_an_overlap_of_too_many_inks() {
+    let mut s = page();
+    let on = json!({"kind": "doc", "index": 0});
+    for name in spots(&mut s, 9) {
+        let id = filled(&mut s, [20.0, 20.0, 120.0, 120.0], &name);
+        s.execute("object.opacity", &json!({"ids": [id], "opacity": 0.5})).unwrap();
+    }
+    let over = half_cyan(&mut s, on.clone(), [40.0, 40.0, 80.0, 80.0]);
+    half_cyan(&mut s, on, [150.0, 150.0, 200.0, 200.0]);
+    let (listed, warnings) = wrong_overprints(&mut s, json!({"standard": "x1a"}));
+    assert_eq!(listed.iter().map(|o| &o["id"]).collect::<Vec<_>>(), [&json!(over)]);
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
+}
+
 /// PDF/X-1a converts a color of more than 8 inks also on a page without transparency: an object that
 /// overprints it is named there, on the second page as on a flattened one.
 #[test]
