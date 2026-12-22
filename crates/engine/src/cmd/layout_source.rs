@@ -6,13 +6,17 @@ use std::path::Path;
 use std::sync::Arc;
 
 use designcraft_compose::Cache;
-use designcraft_doc::{Document, ItemId, ListType, Storage, Story};
+use designcraft_doc::{Document, ItemId, ListType, SpreadRef, Storage, Story};
 use designcraft_geom::Point;
+use designcraft_render::{RenderOptions, Rendered, Renderer};
 
 use super::file_kind::FileKind;
 use super::interchange::{LinkedFiles, ReadLayout, StoryWarnings, read_layout};
 use super::native_links;
 use crate::{EngineError, Result};
+
+/// The largest side of a preview, in pixels.
+const MAX_PREVIEW_SIDE: u32 = 4096;
 
 /// A DesignCraft, IDML or INDD document read from its bytes without opening it. It stays as it was read, whatever becomes
 /// of its file, and can be handed to another thread.
@@ -22,7 +26,7 @@ pub struct LayoutSource {
     document: Arc<Document>,
     warnings: Vec<String>,
     story_warnings: StoryWarnings,
-    /// The composed text, for the text each page shows.
+    /// The composed text, for the previews and for the text each page shows.
     cache: Cache,
 }
 
@@ -84,6 +88,29 @@ impl LayoutSource {
     /// What the file as a whole lost when it was read, in English.
     pub fn warnings(&self) -> &[String] {
         &self.warnings
+    }
+
+    /// Page `page` (from 0) as it is placed, on white, at most `max_side` pixels on its longer side. Linked pictures show
+    /// their proxies where those are large enough. The error says in English why there is no preview.
+    pub fn preview(&self, page: u32, max_side: u32) -> std::result::Result<Rendered, String> {
+        let gone = || "the document has no such page".to_string();
+        let index = page as usize;
+        let (si, pi) = self.document.page_loc(index).ok_or_else(gone)?;
+        let mut d = Document::clone(&self.document);
+        let spread = d.spread_mut(SpreadRef::Doc(si)).ok_or_else(gone)?;
+        let shown: HashSet<ItemId> = self.objects(page).into_iter().collect();
+        // Hidden and not taken out: the text of the page's own frames is composed with the frames before them.
+        let hidden = spread.items.iter().map(|it| it.id).filter(|id| !shown.contains(id)).collect();
+        let sheet = spread.pages.get_mut(pi).ok_or_else(gone)?;
+        // The parent page's objects aren't placed.
+        sheet.parent = None;
+        let side = sheet.width.max(sheet.height);
+        if !(sheet.width > 0.0 && sheet.height > 0.0 && side.is_finite()) {
+            return Err("the page has no size".into());
+        }
+        let scale = f64::from(max_side.clamp(1, MAX_PREVIEW_SIDE)) / side;
+        let options = RenderOptions { hidden, proxies: true, ..Default::default() };
+        Renderer::new().render_page(&d, &self.cache, index, scale, false, &options).ok_or_else(|| "the page can't be drawn".into())
     }
 
     /// Where the top left of page `page` (from 0) is on its spread.

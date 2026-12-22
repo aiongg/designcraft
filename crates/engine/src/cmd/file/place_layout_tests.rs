@@ -2,12 +2,13 @@
 
 use std::sync::Arc;
 
-use designcraft_doc::{Document, ItemId};
+use designcraft_doc::{Document, ItemId, LayerId};
 use designcraft_geom::Rect;
 use serde_json::{Value, json};
 
 use super::place_replace_tests::{png, session};
 use super::{base64_encode, to_bytes};
+use crate::cmd::LayoutSource;
 use crate::{STEP_PLACE, Session};
 
 const SIZES: [(f64, f64); 4] = [(200.0, 200.0), (400.0, 300.0), (100.0, 100.0), (300.0, 150.0)];
@@ -157,6 +158,39 @@ fn a_page_brings_its_own_part_of_a_threaded_story() {
     let (first, second) = (part(), part());
     assert!(!first.is_empty() && !second.is_empty());
     assert_eq!(format!("{first}{second}"), text);
+}
+
+/// What doesn't show on the page doesn't come along, in the preview or on the page. The rest lands on the active layer,
+/// free to move.
+#[test]
+fn only_what_shows_on_the_page_is_previewed_and_placed() {
+    let mut a = Session::new();
+    a.execute("file.new", &json!({"facingPages": false, "width": 200, "height": 100})).unwrap();
+    let rects = [[0, 0, 100, 100], [100, 0, 200, 100], [150, 0, 200, 100], [300, 0, 400, 100]];
+    let ids = rects.map(|rect| ItemId(a.execute("frame.create", &json!({"rect": rect})).unwrap()["id"].as_u64().unwrap()));
+    let mut d = Document::clone(document(&a));
+    let layer = LayerId(d.alloc());
+    let hidden = designcraft_doc::Layer { id: layer, visible: false, ..d.layers[0].clone() };
+    d.layers.push(hidden);
+    for id in ids {
+        let it = d.item_mut(id).unwrap();
+        it.fill.swatch = "[Black]".into();
+        it.locked = true;
+    }
+    d.item_mut(ids[1]).unwrap().layer = layer;
+    d.item_mut(ids[2]).unwrap().hidden = true;
+
+    let bytes = to_bytes(&d).unwrap();
+    let preview = LayoutSource::read("a.designcraft", &bytes, None).unwrap().preview(0, 80).unwrap();
+    assert_eq!((preview.width, preview.height), (80, 40));
+    assert!(preview.pixel(20, 20)[0] < 100 && preview.pixel(70, 20)[0] > 200, "the left half is drawn, the right half isn't");
+
+    let mut s = session();
+    let r = s.execute("file.place", &json!({"base64": base64_encode(&bytes), "name": "a.designcraft"})).unwrap();
+    assert_eq!(r["items"], 1);
+    let it = document(&s).item(ItemId(r["id"].as_u64().unwrap())).unwrap();
+    assert_eq!((it.layer, it.locked), (s.doc().unwrap().active_layer, false));
+    assert_near(it.bounds(), Rect::new(0.0, 0.0, 100.0, 100.0));
 }
 
 /// INDD goes through the converter, whose error names the file and is this command's.
