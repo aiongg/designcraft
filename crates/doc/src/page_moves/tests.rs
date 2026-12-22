@@ -310,51 +310,114 @@ fn step(d: &mut Document, m: &Model, (kind, mask, a, b, on): Step) -> (Result<()
     }
 }
 
+/// A new document with a frame and a guide on each page, and each frame's page. `section` starts a
+/// second section, where the document has that page.
+fn furnished(pages: usize, facing: bool, rtl: bool, section: Option<(usize, Option<u32>)>) -> (Document, Vec<(ItemId, PageId)>) {
+    let mut d = Document::new(&NewDocument { pages, facing_pages: facing, right_to_left_binding: rtl, ..Default::default() });
+    if let Some((start, start_number)) = section.filter(|s| s.0 < pages) {
+        let first = d.sections[0].clone();
+        d.sections.push(Section { start, start_number, ..first });
+        d.repaginate();
+    }
+    let layer = d.default_layer();
+    let mut frames = Vec::new();
+    for si in 0..d.spreads.len() {
+        let places: Vec<(PageId, f64)> = d.spreads[si].pages.iter().map(|p| (p.id, p.x)).collect();
+        for (page, x) in places {
+            let rect = Rect::new(x + 100.0, 100.0, x + 200.0, 200.0);
+            let (id, _) = d.add_text_frame(SpreadRef::Doc(si), rect, layer, "t", Default::default()).unwrap();
+            frames.push((id, page));
+        }
+        for p in &mut Arc::make_mut(&mut d.spreads[si]).pages {
+            let position = p.x + 50.0;
+            p.guides.push(Guide { orientation: Orientation::Vertical, position, spread: false, locked: false, layer: None, liquid: false });
+        }
+    }
+    (d, frames)
+}
+
+/// Run `steps` on the document and on the model: page order, each spread's pages and flags and the
+/// sections come out as the model says, every frame and guide stays on its page, and a refusal
+/// changes nothing.
+fn follow_the_model(d: &mut Document, frames: &[(ItemId, PageId)], steps: &[Step]) -> std::result::Result<(), TestCaseError> {
+    for s in steps {
+        let (before, was) = (Model::of(d), (d.spreads.clone(), d.next_id));
+        let (done, want) = step(d, &before, *s);
+        match (&done, want) {
+            (Ok(()), Some(want)) => prop_assert_eq!(Model::of(d), want, "{:?} on {:?}", s, before),
+            (Err(_), None) => {
+                prop_assert_eq!(&Model::of(d), &before);
+                prop_assert!(d.spreads == was.0 && d.next_id == was.1, "refused {:?} changed the document", s);
+            }
+            (_, want) => return Err(TestCaseError::fail(format!("{s:?} on {before:?}: {done:?}, expected {want:?}"))),
+        }
+        prop_assert_eq!(content(d, frames), Ok(()), "{:?} on {:?}", s, before);
+    }
+    Ok(())
+}
+
+/// The step that hides or shows spreads.
+const VISIBILITY: u8 = 8;
+
 proptest! {
-    /// Random runs of moves, joins, splits, inserts and flag changes, against the model: page
-    /// order, each spread's pages and flags and the sections come out as it says, every frame and
-    /// guide stays on its page, and a refusal changes nothing.
+    /// Random runs of moves, joins, splits, inserts and flag changes, a third of them hiding or
+    /// showing spreads.
     #[test]
     fn page_changes_follow_the_model(
         pages in 1usize..10,
         facing in any::<bool>(),
         rtl in any::<bool>(),
         section in prop::option::of((1usize..9, prop::option::of(1u32..5))),
-        steps in prop::collection::vec((0u8..9, any::<u16>(), 0usize..64, 0usize..64, any::<bool>()), 1..9),
+        steps in prop::collection::vec((0..VISIBILITY + 4, any::<u16>(), 0usize..64, 0usize..64, any::<bool>()), 1..9),
     ) {
-        let mut d = Document::new(&NewDocument { pages, facing_pages: facing, right_to_left_binding: rtl, ..Default::default() });
-        if let Some((start, start_number)) = section.filter(|s| s.0 < pages) {
-            let first = d.sections[0].clone();
-            d.sections.push(Section { start, start_number, ..first });
-            d.repaginate();
-        }
-        let layer = d.default_layer();
-        let mut frames = Vec::new();
-        for si in 0..d.spreads.len() {
-            let places: Vec<(PageId, f64)> = d.spreads[si].pages.iter().map(|p| (p.id, p.x)).collect();
-            for (page, x) in places {
-                let rect = Rect::new(x + 100.0, 100.0, x + 200.0, 200.0);
-                let (id, _) = d.add_text_frame(SpreadRef::Doc(si), rect, layer, "t", Default::default()).unwrap();
-                frames.push((id, page));
-            }
-            for p in &mut Arc::make_mut(&mut d.spreads[si]).pages {
-                let position = p.x + 50.0;
-                p.guides.push(Guide { orientation: Orientation::Vertical, position, spread: false, locked: false, layer: None, liquid: false });
-            }
-        }
-        for s in steps {
-            let (before, was) = (Model::of(&d), (d.spreads.clone(), d.next_id));
-            let (done, want) = step(&mut d, &before, s);
-            match (&done, want) {
-                (Ok(()), Some(want)) => prop_assert_eq!(Model::of(&d), want, "{:?} on {:?}", s, before),
-                (Err(_), None) => {
-                    prop_assert_eq!(&Model::of(&d), &before);
-                    prop_assert!(d.spreads == was.0 && d.next_id == was.1, "refused {:?} changed the document", s);
-                }
-                (_, want) => return Err(TestCaseError::fail(format!("{s:?} on {before:?}: {done:?}, expected {want:?}"))),
-            }
-            prop_assert_eq!(content(&d, &frames), Ok(()), "{:?} on {:?}", s, before);
-        }
+        let (mut d, frames) = furnished(pages, facing, rtl, section);
+        follow_the_model(&mut d, &frames, &steps)?;
+    }
+
+    /// Hiding and showing spreads of a document where any pages are hidden, so that many have lost
+    /// their pair, and where some spreads don't shuffle.
+    #[test]
+    fn hiding_and_showing_regroups_with_both_neighbours(
+        pages in 1usize..12,
+        rtl in any::<bool>(),
+        section in prop::option::of((1usize..9, prop::option::of(1u32..5))),
+        (off, islands, visible) in (any::<u16>(), prop::option::of(any::<u16>()), 0usize..12),
+        steps in prop::collection::vec((any::<u16>(), any::<bool>()), 1..4),
+    ) {
+        let (mut d, frames) = furnished(pages, true, rtl, section);
+        let picked = |mask: u16, count: usize| (0..count).filter(move |i| (mask >> i) & 1 == 1);
+        let islands: Vec<usize> = picked(islands.unwrap_or(0), d.spreads.len()).collect();
+        d.set_spreads_shuffle(&islands, false).unwrap();
+        // One page stays visible.
+        let off: Vec<usize> = picked(off, pages).filter(|page| *page != visible % pages).collect();
+        d.hide_pages(&d.page_owners(), &off);
+        prop_assert_eq!(d.hidden_pages(), off);
+        prop_assert_eq!(Model::of(&d).regroup(), Model::of(&d), "hide_pages leaves pages apart");
+        let steps: Vec<Step> = steps.into_iter().map(|(mask, on)| (VISIBILITY, mask, 0, 0, on)).collect();
+        follow_the_model(&mut d, &frames, &steps)?;
+    }
+}
+
+/// Page 10, visible, between hidden pages after a move: hidden too, it pairs with the next one.
+#[test]
+fn a_page_hidden_beside_a_hidden_page_pairs_with_it() {
+    let (mut d, frames) = furnished(8, true, false, None);
+    let steps = [(VISIBILITY, 54676, 0, 0, true), (0, 20262, 0, 0, false), (VISIBILITY, 48220, 0, 0, true)];
+    follow_the_model(&mut d, &frames, &steps).unwrap();
+    // Pages 1 | 2-3 | 4-5, one of the last two hidden before the other, then both shown at once.
+    for first in [3, 4] {
+        let mut d = Document::new(&NewDocument { pages: 5, ..Default::default() });
+        let sizes = |d: &Document| d.spreads.iter().map(|sp| sp.pages.len()).collect::<Vec<_>>();
+        d.hide_pages(&d.page_owners(), &[first]);
+        assert_eq!(sizes(&d), [1, 2, 1, 1]);
+        let apart = d.clone();
+        d.set_spreads_hidden(&[2, 3], true).unwrap();
+        assert_eq!((sizes(&d), d.hidden_pages()), (vec![1, 2, 2], vec![3, 4]), "page {} hidden first", first + 1);
+        d.set_spreads_hidden(&[2], false).unwrap();
+        assert_eq!((sizes(&d), d.hidden_pages()), (vec![1, 2, 2], vec![]));
+        let mut d = apart;
+        d.set_spreads_hidden(&[first - 1], false).unwrap();
+        assert_eq!((sizes(&d), d.hidden_pages()), (vec![1, 2, 2], vec![]));
     }
 }
 
