@@ -45,6 +45,8 @@ craft-wordmodel = { git = "https://github.com/storytold/craft-libs", rev = "4808
 craft-csv = { git = "https://github.com/storytold/craft-libs", rev = "48083dd36e06fd27bea8f64c15627e7e7fa20ffc", version = "=0.1.0" }
 craft-image-codecs = { git = "https://github.com/storytold/craft-libs", rev = "48083dd36e06fd27bea8f64c15627e7e7fa20ffc", version = "=0.1.0" }
 craft-jpeg = { git = "https://github.com/storytold/craft-libs", rev = "48083dd36e06fd27bea8f64c15627e7e7fa20ffc", version = "=0.1.0" }
+# Partial Fill in the blend modes it is part of, for the layers of placed PSD files.
+craft-fill-blend = { git = "https://github.com/storytold/craft-libs", rev = "48083dd36e06fd27bea8f64c15627e7e7fa20ffc", version = "=0.1.0" }
 craft-psd = { git = "https://github.com/storytold/craft-libs", rev = "48083dd36e06fd27bea8f64c15627e7e7fa20ffc", version = "=0.1.0" }
 craft-file-formats = { git = "https://github.com/storytold/craft-libs", rev = "48083dd36e06fd27bea8f64c15627e7e7fa20ffc", version = "=0.1.0" }
 craft-opc = { git = "https://github.com/storytold/craft-libs", rev = "48083dd36e06fd27bea8f64c15627e7e7fa20ffc", version = "=0.1.0" }
@@ -77,6 +79,7 @@ designcraft-tools = { path = "crates/tools" }
 designcraft-engine = { path = "crates/engine" }
 designcraft-ui-egui = { path = "crates/ui-egui" }
 designcraft-mcp = { path = "crates/mcp" }
+designcraft-psd-composite = { path = "crates/psd-composite" }
 designcraft-testkit = { path = "crates/testkit" }
 
 # foundation

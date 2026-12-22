@@ -1546,6 +1546,11 @@ dependencies = [
 ]
 
 [[package]]
+name = "craft-fill-blend"
+version = "0.1.0"
+source = "git+https://github.com/storytold/craft-libs?rev=48083dd36e06fd27bea8f64c15627e7e7fa20ffc#48083dd36e06fd27bea8f64c15627e7e7fa20ffc"
+
+[[package]]
 name = "craft-flags"
 version = "0.1.0"
 source = "git+https://github.com/storytold/craft-libs?rev=48083dd36e06fd27bea8f64c15627e7e7fa20ffc#48083dd36e06fd27bea8f64c15627e7e7fa20ffc"
@@ -2988,6 +2993,14 @@ dependencies = [
  "skrifa 0.47.0",
  "thiserror 2.0.21",
  "zip",
+]
+
+[[package]]
+name = "designcraft-psd-composite"
+version = "0.23.0"
+dependencies = [
+ "craft-fill-blend",
+ "craft-psd",
 ]
 
 [[package]]
