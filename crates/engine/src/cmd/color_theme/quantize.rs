@@ -84,8 +84,8 @@ fn cut(part: &mut Vec<Sample>, axis: usize) -> Vec<Sample> {
         reached += weight;
         below
     });
-    let at = before.count().clamp(1, part.len().saturating_sub(1).max(1));
-    part.split_off(at.min(part.len()))
+    let at = before.count().clamp(1, part.len().saturating_sub(1).max(1)).min(part.len());
+    part.split_off(at)
 }
 
 /// The pixels of a drawn area that count, from `pixels`, rows of `width` with a border one pixel wide that is not part of
@@ -114,7 +114,7 @@ pub(super) fn without_edges(pixels: &[Option<ScreenColor>], width: usize) -> Vec
                 first != pixels[i]
             })
     };
-    let inside = || (1..height - 1).flat_map(|y| (1..width - 1).map(move |x| (x, y)));
+    let inside = || (1..height - 1).flat_map(move |y| (1..width - 1).map(move |x| (x, y)));
     let sample = |(x, y): (usize, usize)| pixels[y * width + x].map(|color| (color, 1));
     let kept: Vec<Sample> = inside().filter(|&(x, y)| !is_edge(x, y)).filter_map(sample).collect();
     // An area narrower than the edges in it is all edge.
@@ -160,7 +160,7 @@ mod tests {
             if picture.len() <= MAX_COLORS {
                 assert_eq!(theme.iter().copied().collect::<BTreeMap<_, _>>(), picture, "case {case}");
             }
-            assert!(weight(&theme) <= picture.values().sum(), "case {case}");
+            assert!(weight(&theme) <= picture.values().sum::<u64>(), "case {case}");
             for axis in 0..3 {
                 let of = |colors: Vec<&ScreenColor>| (colors.iter().map(|c| c.0[axis]).min(), colors.iter().map(|c| c.0[axis]).max());
                 let (all, got) = (of(picture.keys().collect()), of(theme.iter().map(|(c, _)| c).collect()));

@@ -572,9 +572,9 @@ fn from_rule(s: &mut Session, p: &Value) -> Result<Value> {
         (Some(base), None) => screen_color(base, ID)?,
         (None, Some(_)) => {
             let at = point_param(p, "at").filter(|p| p.is_finite()).ok_or_else(|| bad(ID, "at must be [x, y]"))?;
-            let spread = spread_param(p, ID)?;
-            let d = &s.doc()?.doc;
-            match d.spread(spread).and_then(|_| super::style::shown_color_at(d, &s.cache, spread, at, Vec::new())) {
+            // Only on the pasteboard is there anything to draw.
+            let (spread, _) = area_on(s, spread_param(p, ID)?, Rect::from_center_size(at, (0.1, 0.1)))?;
+            match super::style::shown_color_at(&s.doc()?.doc, &s.cache, spread, at, Vec::new()) {
                 Some(color) => color,
                 None => return other(NOTHING_THERE),
             }
@@ -671,8 +671,13 @@ fn apply(s: &mut Session, p: &Value) -> Result<Value> {
     let text_selected = sel.text.is_some() || sel.cells.is_some();
     let (applied, onto) = match (&ids, slot) {
         (None, _) if text_selected => (apply_to_selected_text(s, color, slot)?, Slot::Text),
-        (Some(ids), Slot::Text) => (apply_to_stories(s, story_targets(s, ids, p, ID)?, color)?, Slot::Text),
-        (None, Slot::Text) => (apply_to_stories(s, super::text::format_targets_pub(s), color)?, Slot::Text),
+        (ids, Slot::Text) => {
+            let targets = match ids {
+                Some(ids) => story_targets(s, ids, p, ID)?,
+                None => super::text::format_targets_pub(s),
+            };
+            (apply_to_stories(s, targets, color)?, Slot::Text)
+        }
         (_, slot) => (apply_to_objects(s, ids.as_deref(), color, slot == Slot::Stroke)?, slot),
     };
     s.step_label = Some("Apply Color");

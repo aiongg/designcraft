@@ -364,7 +364,8 @@ fn a_theme_looks_as_picked_in_a_wide_gamut_document() {
     exec(&mut s, "colorTheme.sample", json!({"ids": [art.0]}));
     exec(&mut s, "colorTheme.apply", json!({"ids": [other.0]}));
     assert!(near(shows(&s, &item(&s, other).fill.swatch), art_shows));
-    let made = exec(&mut s, "swatch.addColorTheme", json!({"colors": theme(&mut s)}));
+    let colors = theme(&mut s);
+    let made = exec(&mut s, "swatch.addColorTheme", json!({"colors": colors}));
     assert!(near(shows(&s, made["swatches"][0].as_str().unwrap()), art_shows));
 }
 

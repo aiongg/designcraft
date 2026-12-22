@@ -121,7 +121,7 @@ mod tests {
     /// saturation, and each moves saturation and brightness the way its name says.
     #[test]
     fn variations_keep_the_hue_and_leave_neutrals_neutral() {
-        let steps = [0u8, 7, 51, 102, 128, 200, 250, 255];
+        let steps: &[u8] = &[0, 7, 51, 102, 128, 200, 250, 255];
         for (r, g, b) in steps.iter().flat_map(|r| steps.iter().flat_map(move |g| steps.iter().map(move |b| (*r, *g, *b)))) {
             let from = ScreenColor([r, g, b]);
             let [h, s, v] = hsb(from);
