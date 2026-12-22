@@ -457,9 +457,8 @@ impl Document {
     /// spread itself can be among them.
     pub fn pages_to_spread(&mut self, pages: &[usize], to: usize, at: Option<usize>) -> Result<()> {
         let moving = self.distinct_positions(pages)?;
-        match self.place_in_spread(&moving, to, at)? {
-            Some(at) => self.relocate(&moving, Slot::Join(to, at)),
-            None => {}
+        if let Some(at) = self.place_in_spread(&moving, to, at)? {
+            self.relocate(&moving, Slot::Join(to, at));
         }
         Ok(())
     }
