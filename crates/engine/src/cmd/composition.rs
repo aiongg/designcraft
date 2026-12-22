@@ -22,9 +22,10 @@ pub fn specs() -> Vec<CommandSpec> {
 }
 
 /// The revision command `cmd` leaves a document of revision `current` at when `revision` is asked
-/// for, or why it is refused.
+/// for, or why it is refused. The revision it has is never refused, one of a later version included.
 pub(crate) fn requested_revision(cmd: &str, current: u32, revision: Option<&Value>, allow_downgrade: bool) -> Result<u32> {
     match revision.and_then(Value::as_u64) {
+        Some(n) if n == u64::from(current) => Ok(current),
         Some(1) if current > 1 && !allow_downgrade => Err(bad(cmd, "revision 1 needs allowDowngrade")),
         Some(1) => Ok(1),
         Some(2) if current > 2 => Err(bad(cmd, "document is already at a newer revision")),
@@ -129,6 +130,9 @@ mod tests {
         assert!(s.execute("layout.documentSetup", &json!({"compositionRevision": 2, "bleed": 9})).is_err());
         assert_eq!(state(&mut s), before);
         assert_eq!(s.doc().unwrap().doc.settings.bleed, [0.0; 4], "the rest of the setup neither");
+        // The setup as Document Setup answers it can be sent back.
+        s.execute("layout.documentSetup", &json!({"compositionRevision": before.0, "bleed": 9})).unwrap();
+        assert_eq!((state(&mut s).0, s.doc().unwrap().doc.settings.bleed), (json!(9), [9.0; 4]));
         s.execute("doc.setCompositionRevision", &json!({"revision": 1, "allowDowngrade": true})).unwrap();
         assert_eq!(state(&mut s).0, 1);
     }
