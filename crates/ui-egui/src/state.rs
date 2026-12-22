@@ -483,6 +483,8 @@ pub struct UiState {
     pub text_threads: bool,
     /// View › Extras › Show Link Badge: the chain on frames showing a linked file.
     pub link_badge: bool,
+    /// The place cursor shows the picture it holds, not only its badge.
+    pub show_thumbnails_on_place: bool,
     /// File › Place Options.
     pub place_options: crate::place_options::PlaceOptions,
     pub hidden_characters: bool,
@@ -829,6 +831,7 @@ impl Default for UiState {
             document_grid: false,
             text_threads: false,
             link_badge: true,
+            show_thumbnails_on_place: true,
             place_options: Default::default(),
             hidden_characters: false,
             tagged_frames: false,

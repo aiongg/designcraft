@@ -135,9 +135,11 @@ pub(crate) const SECTIONS: &[Section] = &[
             "Control Panel:",
             "Dock at Top",
             "Dock at Bottom",
+            "Place Cursor",
+            "Show Thumbnails on Place",
         ],
         interface,
-        &["toolsColumns", "controlBarDock"],
+        &["toolsColumns", "controlBarDock", "showThumbnailsOnPlace"],
     ),
     page(
         "uiScaling",
@@ -925,6 +927,11 @@ fn interface(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) {
         choose_text(ui, d, "toolsColumns", &tr("Tools Panel:"), &columns, &[("single", "Single Column"), ("double", "Double Column")], &lang);
         let control_dock = d.s("controlBarDock");
         choose_text(ui, d, "controlBarDock", &tr("Control Panel:"), &control_dock, &[("top", "Dock at Top"), ("bottom", "Dock at Bottom")], &lang);
+    });
+    let tr = |s: &str| crate::i18n::tr(&app.ui.language, s).to_owned();
+    group(ui, &tr("Place Cursor"), |ui| {
+        check(ui, d, "showThumbnailsOnPlace", &tr("Show Thumbnails on Place"));
+        Text::new(tr("Applies to loaded graphics.")).shade(Shade::Muted).show(ui);
     });
 }
 

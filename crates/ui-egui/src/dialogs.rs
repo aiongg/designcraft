@@ -5369,6 +5369,9 @@ fn confirm_part4(app: &mut DesignApp, mut d: Dialog) -> Result<Value, String> {
             if let Some(on) = d.fields.get("autoCollapseIconicPanels").and_then(Value::as_bool) {
                 interface.insert("autoCollapseIconicPanels".to_owned(), json!(on));
             }
+            if let Some(on) = d.fields.get("showThumbnailsOnPlace").and_then(Value::as_bool) {
+                interface.insert("showThumbnailsOnPlace".to_owned(), json!(on));
+            }
             interface.extend(page.ui);
             app.run("window.preferences", Value::Object(interface))?;
             if d.fields.contains_key("userWords") {

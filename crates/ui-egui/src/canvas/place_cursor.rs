@@ -50,9 +50,15 @@ pub(super) fn announce_caption(app: &mut DesignApp, ctx: &egui::Context) {
 }
 
 /// The graphic, at most [`THUMB`] on its longer side, hanging from the pointer, with an image badge in its corner and
-/// how much waits beside it.
+/// how much waits beside it; the badge alone with Show Thumbnails on Place off.
 fn draw_graphic(app: &DesignApp, painter: &egui::Painter, p: Pos2, graphic: LoadedGraphic, all_pages: bool) {
     let Ok(st) = app.session.doc() else { return };
+    if !app.ui.show_thumbnails_on_place {
+        let badge = Rect::from_min_size(p + vec2(12.0, 12.0), vec2(16.0, 12.0));
+        draw_image_badge(painter, badge, all_pages);
+        draw_label(app, painter, badge, graphic);
+        return;
+    }
     let (w, h) = (graphic.size.0 as f32, graphic.size.1 as f32);
     if !(w.is_finite() && h.is_finite() && w > 0.0 && h > 0.0) {
         return;

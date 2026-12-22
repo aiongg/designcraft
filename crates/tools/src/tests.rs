@@ -3617,7 +3617,7 @@ fn place_gun_with_a_waiting_caption_places_or_skips_it() {
         [Action::Exec(cmd, params)] => (cmd.clone(), params.clone()),
         other => panic!("{other:?}"),
     };
-    let mut release = |t: &mut Box<dyn Tool>, to: (f64, f64)| {
+    let release = |t: &mut Box<dyn Tool>, to: (f64, f64)| {
         let _ = t.pointer(&cx, &PointerEvent::new(PointerKind::Down, 10.0, 10.0));
         let _ = t.pointer(&cx, &PointerEvent::new(PointerKind::Drag, to.0, to.1));
         command(t.pointer(&cx, &PointerEvent::new(PointerKind::Up, to.0, to.1)))
@@ -3659,8 +3659,8 @@ fn place_gun_shift_cmd_drag_fits_every_image() {
     }
 }
 
-/// Every count and shape of area gets enough cells within the limits, no column without an image, and cells no
-/// further from square than one column more or less would make them.
+/// Every count and shape of area gets enough cells within the limits, with no empty row and no more columns than
+/// images; a square area gets as many rows as columns, or one fewer.
 #[test]
 fn fitted_grids_hold_every_image() {
     for count in (1..=120).chain([499, 500, 999, 1000]) {
