@@ -331,7 +331,7 @@ fn clearing_display_settings_reaches_parents_groups_and_text_in_one_step() {
 fn an_export_ignores_display_settings() {
     let mut s = session();
     let id = placed(&mut s, [100.0, 100.0, 200.0, 200.0], &picture(40, 20, 10..30), "a.png");
-    let export = |s: &mut Session| s.execute("file.exportPng", &json!({"ppi": 36})).unwrap()["images"][0]["base64"].clone();
+    let export = |s: &mut Session| s.execute("file.exportPng", &json!({"ppi": 72})).unwrap()["images"][0]["base64"].clone();
     let before = export(&mut s);
     s.execute("object.displayQuality", &json!({"ids": [id], "mode": "fast"})).unwrap();
     assert!(before.is_string() && export(&mut s) == before);
