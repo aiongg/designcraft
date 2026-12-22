@@ -368,6 +368,10 @@ fn indesign_text_defaults() -> Vec<AttrRow> {
         "RuleBelowType": "StrokeStyle/$ID/Solid" => designcraft_doc::StrokeType::Solid, "StrokeStyle/$ID/Wavy" => designcraft_doc::StrokeType::Wavy, |r| r.0.rule_below.kind;
         "RuleBelowGapColor": "Swatch/None" => "[None]", "Color/Black" => "[Black]", |r| r.0.rule_below.gap_color;
         "RuleBelowGapTint": "-1" => 1.0f32, "50" => 0.5f32, |r| r.0.rule_below.gap_tint;
+        "RuleAboveOverprint": "false" => false, "true" => true, |r| r.0.rule_above.overprint;
+        "RuleAboveGapOverprint": "false" => false, "true" => true, |r| r.0.rule_above.gap_overprint;
+        "RuleBelowOverprint": "false" => false, "true" => true, |r| r.0.rule_below.overprint;
+        "RuleBelowGapOverprint": "false" => false, "true" => true, |r| r.0.rule_below.gap_overprint;
         "KeepRuleAboveInFrame": "false" => false, "true" => true, |r| r.0.rule_above.keep_in_frame;
         "ParagraphShadingOn": "false" => false, "true" => true, |r| r.0.shading_on;
         "ParagraphShadingColor": "Color/Black" => "[Black]", "Swatch/None" => "[None]", |r| r.0.shading_color;
@@ -502,7 +506,8 @@ fn minus_one_tint_is_the_colours_own() {
     assert_eq!((c.fill_tint, c.strokes[0].tint), (1.0, 1.0));
 }
 
-/// Rules in Text Color take the colour of the paragraph's text; they round-trip as Text Color.
+/// Rules in Text Color take the colour of the paragraph's text; they round-trip as Text Color, with
+/// their overprint settings.
 #[test]
 fn text_color_rules_round_trip() {
     let mut d = Document::new(&NewDocument::default());
@@ -510,8 +515,8 @@ fn text_color_rules_round_trip() {
     let rule = designcraft_doc::Rule { on: true, ..Default::default() };
     assert_eq!(rule.color, designcraft_doc::TEXT_COLOR);
     let para = designcraft_doc::ParaAttrs {
-        rule_above: Some(rule.clone()),
-        rule_below: Some(designcraft_doc::Rule { color: "[Black]".into(), ..rule }),
+        rule_above: Some(designcraft_doc::Rule { overprint: true, ..rule.clone() }),
+        rule_below: Some(designcraft_doc::Rule { color: "[Black]".into(), gap_overprint: true, ..rule }),
         kashidas: Some(false),
         ..Default::default()
     };

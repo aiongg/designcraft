@@ -31,6 +31,9 @@ mod link_tests;
 mod object_format;
 mod options;
 pub(crate) mod paragraph_forms;
+#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
+mod paragraph_preview_tests;
 pub(crate) mod preferences;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod print_controls;

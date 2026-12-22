@@ -47,6 +47,28 @@ fn a_partial_rule_keeps_the_other_fields() {
     assert_eq!(a.rule_below, None, "null clears the override");
 }
 
+/// A rule field with a value it can't take is refused by name and leaves the attributes alone. A
+/// rule a file made heavier than the limit still takes other edits.
+#[test]
+fn a_rule_refuses_values_its_fields_cannot_take() {
+    let heavy = ParaProps { rule_above: Rule { on: true, weight: MAX_RULE_WEIGHT * 2.0, ..Rule::default() }, ..ParaProps::default() };
+    let mut a = ParaAttrs::default();
+    for (field, value) in [
+        ("overprint", serde_json::json!("yes")),
+        ("gapOverprint", serde_json::json!(null)),
+        ("keepInFrame", serde_json::json!(1)),
+        ("weight", serde_json::json!(MAX_RULE_WEIGHT + 1.0)),
+        ("weight", serde_json::json!(-1)),
+        ("weight", serde_json::json!("thick")),
+    ] {
+        let e = a.set_json_over("ruleAbove", &serde_json::json!({field: value}), &heavy).unwrap_err();
+        assert!(e.contains(&format!("ruleAbove.{field}")), "{e}");
+        assert_eq!(a, ParaAttrs::default(), "{field}");
+    }
+    a.set_json_over("ruleAbove", &serde_json::json!({"gapOverprint": true}), &heavy).unwrap();
+    assert_eq!(a.rule_above, Some(Rule { gap_overprint: true, ..heavy.rule_above.clone() }));
+}
+
 #[test]
 fn stroke_behind_fill_is_saved_only_when_set() {
     assert!(!CharProps::default().stroke_behind_fill);

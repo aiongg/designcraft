@@ -6,6 +6,7 @@ use super::*;
 
 mod framegrid;
 mod hyphen_ranks;
+mod para_rules;
 
 #[test]
 fn long_wrapped_paragraph_rechecks_width_after_estimated_slots_end() {
@@ -11662,9 +11663,8 @@ fn rounded_border_corners_are_curves_and_dotted_borders_paint_their_gap_first() 
     assert_eq!(colors, ["[Paper]", "[Black]"]);
 }
 
-/// A paragraph border's stroke is centred on the edge of its box (measured in InDesign 2026 with 1
-/// and 6 pt borders at offsets 0 and 4: a 6 pt top edge covers 3 pt either side of the box top, and
-/// the left and right edges 3 pt either side of the box sides), not drawn outside it.
+/// A paragraph border's stroke is centred on the edge of its box: half of it lies inside, half
+/// outside.
 #[test]
 fn a_border_stroke_is_centred_on_the_edge_of_its_box() {
     let para = ParaAttrs { border_on: Some(true), border_weights: Some([6.0; 4]), ..Default::default() };
@@ -11760,11 +11760,8 @@ fn shading_clips_to_the_frame_and_can_stay_off_print() {
 }
 
 /// A paragraph's shaded box runs from the font's typographic ascender above the first baseline to
-/// its typographic descender below the last (measured in InDesign 2026 with Arial, Times New Roman,
-/// Georgia, Verdana and Courier New at 12 to 30 pt: 8.74 pt above and 2.54 below for 12 pt Arial,
-/// where the line's own ascent is 10.86 pt; 7.36 and 2.26 for Courier New, where the line's descent
-/// is 3.6), and every shaded paragraph gets a box of its own: they do not merge, whatever the space
-/// between them.
+/// its typographic descender below the last, and every shaded paragraph gets a box of its own,
+/// whatever the space between them.
 #[test]
 fn shading_is_a_box_per_paragraph_from_the_font_ascender_to_its_descender() {
     let para = ParaAttrs { shading_on: Some(true), space_after: Some(10.0), ..Default::default() };
@@ -11783,8 +11780,7 @@ fn shading_is_a_box_per_paragraph_from_the_font_ascender_to_its_descender() {
 }
 
 /// A drop cap does not set the top of a shaded paragraph's box: the box starts where the same
-/// paragraph's would without the cap (measured in InDesign 2026, 12 pt Arial with a three-line cap:
-/// the top is the first line's own, the box top of the plain paragraph).
+/// paragraph's would without the cap.
 #[test]
 fn a_drop_cap_does_not_raise_the_top_of_a_shaded_box() {
     let top_of = |cap: bool| {
@@ -11838,8 +11834,7 @@ fn a_long_run_of_shaded_paragraphs_gets_a_box_each() {
     }
 }
 
-/// A Text width rule starts at the text, past the paragraph's left indent (measured in InDesign
-/// 2026: 20 pt in for a 20 pt left indent, where the rule's end is the text's end).
+/// A Text width rule starts at the text, past the paragraph's left indent, and ends with it.
 #[test]
 fn a_text_width_rule_starts_past_the_left_indent() {
     use designcraft_doc::Rule;
