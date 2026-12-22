@@ -547,3 +547,28 @@ fn graphics_and_page_groups_follow_the_choices_they_depend_on() {
     assert_eq!(refusal(&h), None);
     assert_eq!(print_params(kit::draft(&h))["pagesPerJob"], 10);
 }
+
+/// A conversion stored for Leave Unchanged gives way to a mode chosen in the dialog, and the document's own CMYK, stored by
+/// name, is Same as Source.
+#[test]
+fn a_chosen_mode_replaces_a_stored_conversion() {
+    let mut app = kit::app(1, false);
+    let store = |app: &mut DesignApp, settings: Value| {
+        app.run("document.outputSettings", json!({"kind": "print", "settings": settings})).unwrap();
+        crate::dialogs::open_print(app);
+    };
+    store(&mut app, json!({"output": {"conversion": "destination", "destination": designcraft_color::cms::SRGB}}));
+    let d = app.ui.dialog.as_mut().unwrap();
+    assert_eq!(print_params(d)["output"]["conversion"], "destination", "kept while colors are left unchanged");
+    d.fields.insert("colorMode".into(), json!("cmyk"));
+    let mut params = print_params(d);
+    assert!(params.get("output").is_none(), "{params}");
+    params["dryRun"] = json!(true);
+    assert_eq!(app.session.execute("file.print", &params).unwrap()["colour"]["mode"], "cmyk");
+
+    let own = designcraft_engine::cmd::DOCUMENT_CMYK;
+    store(&mut app, json!({"colorMode": "cmyk", "colorManagement": {"profile": own}}));
+    let d = app.ui.dialog.as_ref().unwrap();
+    assert_eq!(d.s("printerProfile"), "");
+    assert_eq!(print_params(d)["colorManagement"], json!({"handling": "app"}));
+}

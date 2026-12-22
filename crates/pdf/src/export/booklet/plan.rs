@@ -595,14 +595,7 @@ fn lay_on_paper(opts: &BookletOptions, trim: (f64, f64), content: (f64, f64), fo
 }
 
 /// `spread` of part `index`, its cells moved by creep and placed on the sheet.
-fn place_spread(
-    opts: &BookletOptions,
-    part: &BookletPart,
-    index: usize,
-    spread: impose::Spread,
-    creep: f64,
-    nested: usize,
-) -> Result<BookletSpread> {
+fn place_spread(opts: &BookletOptions, part: &BookletPart, index: usize, spread: impose::Spread, creep: f64, nested: usize) -> Result<BookletSpread> {
     let shifts = if spread.face.is_some() {
         let toward = creep_shift(creep, nested, spread.sheet).map_err(|e| PdfError::Unsupported(e.to_string()))?;
         vec![toward, 0.0 - toward]
