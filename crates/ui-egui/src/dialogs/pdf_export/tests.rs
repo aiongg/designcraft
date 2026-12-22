@@ -299,13 +299,17 @@ fn the_saved_summary_is_the_commands() {
     let (dir, mut app, _) = app_with_folder();
     open_pdf_export(&mut app);
     set(&mut app, "thumbnails", json!(true));
+    set(&mut app, "createLayers", json!(true));
+    set(&mut app, "compatibility", json!("1.4"));
     set(&mut app, "openPassword", json!("secret"));
     let file = dir.path().join("summary.txt");
-    let params = super::job_params(&app, draft(&app));
+    let params = super::summary_params(&app, draft(&app));
     app.run("app.saveExportSummary", json!({"path": file.to_string_lossy()})).unwrap();
     let text = std::fs::read_to_string(file).unwrap();
     assert_eq!(json!(text), app.session.execute("file.pdfSummary", &params).unwrap()["text"]);
     assert!(!text.contains("secret"));
+    assert!(text.contains("Warning: Layers need PDF 1.5"), "what the version rules out: {text}");
+    assert!(super::job_params(&app, draft(&app)).get("createLayers").is_none(), "the export doesn't ask for it");
     assert_eq!(draft(&app).id, ID, "the dialog stays open");
 }
 

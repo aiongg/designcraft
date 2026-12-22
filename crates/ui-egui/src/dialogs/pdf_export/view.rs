@@ -180,7 +180,7 @@ impl Report {
             report.refused = designcraft_engine::cmd::check_export_pdf(&app.session, &params).err().map(|e| e.to_string());
             report.oversized = super::oversized(app, &params);
         }
-        if summary && let Ok(said) = app.session.execute("file.pdfSummary", &params) {
+        if summary && let Ok(said) = app.session.execute("file.pdfSummary", &super::summary_params(app, d)) {
             let lines = said["categories"].as_array().into_iter().flatten().filter_map(|category| category["lines"].as_array()).flatten();
             for warning in lines.filter_map(|line| line["warning"].as_str()) {
                 if !report.warnings.iter().any(|kept| kept == warning) {

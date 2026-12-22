@@ -149,7 +149,16 @@ pub(super) fn is_question(id: &str) -> bool {
 
 /// The parameters of the export the open dialog `d` asks for: its options, and what belongs to this job.
 fn job_params(app: &DesignApp, d: &Dialog) -> Value {
-    let mut params = pdf_export_params(d);
+    of_job(app, d, pdf_export_params(d))
+}
+
+/// [`job_params`] for `file.pdfSummary`, which warns of what the standard or version rules out.
+fn summary_params(app: &DesignApp, d: &Dialog) -> Value {
+    of_job(app, d, model::asked_params(d))
+}
+
+/// `params` with what only this export has: its pages, title and guides, and the answer to a missed standard.
+fn of_job(app: &DesignApp, d: &Dialog, mut params: Value) -> Value {
     if let Some(pages) = pdf_export_pages(d) {
         params["pages"] = json!(pages);
     }
@@ -383,7 +392,7 @@ pub(crate) fn open_file(app: &mut DesignApp, p: &Value) -> Result<Value, String>
 /// `app.saveExportSummary`: the open dialog's settings in words, as `file.pdfSummary` has them, in a text file.
 pub(crate) fn save_summary(app: &mut DesignApp, p: &Value) -> Result<Value, String> {
     let d = app.ui.dialog.as_ref().filter(|d| d.id == ID).ok_or("app.saveExportSummary: Export PDF is not open")?;
-    let params = job_params(app, d);
+    let params = summary_params(app, d);
     let document = app.session.active().map(|st| st.doc.title.clone()).ok_or("app.saveExportSummary: no document is open")?;
     // Not through `app.run`: the parameters can hold passwords, of which the text only says that they are set.
     let write = move |app: &mut DesignApp, path: String| {

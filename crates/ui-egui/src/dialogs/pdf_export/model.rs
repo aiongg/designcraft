@@ -476,6 +476,15 @@ fn security_param(d: &Dialog) -> Option<Value> {
 /// script and the dialog ask for the same file. An option whose row is greyed because of the standard or version isn't
 /// sent either. A password always is, so that it is refused rather than left out.
 pub(in crate::dialogs) fn pdf_export_params(d: &Dialog) -> Value {
+    let mut params = asked_params(d);
+    for rule in pdf_unavailable(&state(d)).iter().filter(|rule| rule.value.is_none() && !matches!(rule.key, "security" | "tagged")) {
+        remove(&mut params, rule.key);
+    }
+    params
+}
+
+/// [`pdf_export_params`] with the options whose rows are greyed too: the Summary warns of those.
+pub(super) fn asked_params(d: &Dialog) -> Value {
     let mut params = json!({
         "standard": d.s("standard"),
         "compression": pdf_images_param(d),
@@ -524,9 +533,6 @@ pub(in crate::dialogs) fn pdf_export_params(d: &Dialog) -> Value {
         if !matches!(suffix.as_str(), "" | "pageNumber") {
             params["fileSuffix"] = json!(suffix);
         }
-    }
-    for rule in pdf_unavailable(&state(d)).iter().filter(|rule| rule.value.is_none() && !matches!(rule.key, "security" | "tagged")) {
-        remove(&mut params, rule.key);
     }
     params
 }
