@@ -2748,7 +2748,7 @@ pub(crate) fn end_dialog_preview(app: &mut DesignApp, d: &mut Dialog) {
 /// Takes a dialog's preview off the page while Preview stays on (a field OK would refuse, or every
 /// field back to the value shown). The dialog keeps the document the preview was shown in, so the
 /// next update shows the preview there again and not in another document made active meanwhile.
-fn take_off_dialog_preview(app: &mut DesignApp, d: &mut Dialog) {
+pub(crate) fn take_off_dialog_preview(app: &mut DesignApp, d: &mut Dialog) {
     let doc = d.fields.get(PREVIEW_DOC).cloned();
     end_dialog_preview(app, d);
     if let Some(doc) = doc {

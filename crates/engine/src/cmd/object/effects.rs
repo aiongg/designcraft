@@ -4,7 +4,7 @@
 use designcraft_color::BlendMode;
 use designcraft_doc::{
     BevelDirection, BevelStyle, BevelTechnique, DirectionalShape, Document, Effects, FEATHER_STOPS, FeatherCorners, GlowTechnique, Item, ItemId,
-    Level, MAX_SOFTEN, Transparency,
+    Level, Transparency, wrap_angle,
 };
 use serde_json::{Value, json};
 
@@ -376,7 +376,7 @@ pub(crate) const STOP_NUMBERS: &str = "stops must be finite numbers";
 /// Reads the gradient feather of `fx`, which is `was` with `patch` merged in, as the patch means it: an end given
 /// without stops sets the stop there. A list of stops that is no gradient is refused, where one in a file is cut or
 /// dropped; an empty one leaves the two ends.
-pub(crate) fn patched_stops(fx: &mut Effects, was: &Effects, patch: &Value) -> std::result::Result<(), String> {
+fn patched_stops(fx: &mut Effects, was: &Effects, patch: &Value) -> std::result::Result<(), String> {
     if let Some(stops) = patch["gradientFeather"]["stops"].as_array().filter(|s| !s.is_empty()) {
         if !FEATHER_STOPS.contains(&stops.len()) {
             return Err(STOP_COUNT.into());
@@ -402,97 +402,47 @@ fn merge_json(base: &mut Value, patch: &Value) {
     }
 }
 
-/// Keep effect values in their ranges: opacities 0–1, sizes and distances 0–10,000, percentages 0–100 (a bevel's depth
-/// 1–1000), altitudes 0–90, a bevel's softening 0–16.
-fn sanitize_effects(e: &mut designcraft_doc::Effects) -> Result<()> {
-    const ID: &str = "object.effects";
-    let len = |v: &mut f64| -> Result<()> {
-        if !v.is_finite() {
-            return Err(bad(ID, "values must be finite"));
+/// `effects` with the settings `patch` gives replaced, each value kept in its range, or an error naming the first
+/// setting whose value can't be read.
+pub(crate) fn patched_effects(effects: &Effects, patch: &Value) -> std::result::Result<Effects, String> {
+    let mut base = serde_json::to_value(effects).map_err(|e| e.to_string())?;
+    // An effect left out of the serialized form is at its defaults. These two, read with a key but without `mode`,
+    // would have the Normal of a document from before effects had modes.
+    for (key, now) in [("innerShadow", serde_json::to_value(&effects.inner_shadow)), ("outerGlow", serde_json::to_value(&effects.outer_glow))] {
+        if let (Some(o), Ok(now)) = (base.as_object_mut(), now) {
+            o.entry(key).or_insert(now);
         }
-        *v = v.clamp(0.0, 10_000.0);
-        Ok(())
-    };
-    let pct = |v: &mut f64| -> Result<()> {
-        if !v.is_finite() {
-            return Err(bad(ID, "values must be finite"));
-        }
-        *v = v.clamp(0.0, 100.0);
-        Ok(())
-    };
-    let ang = |v: &mut f64| -> Result<()> {
-        if !v.is_finite() {
-            return Err(bad(ID, "values must be finite"));
-        }
-        *v = (*v + 180.0).rem_euclid(360.0) - 180.0;
-        Ok(())
-    };
-    let op = |v: &mut f32| -> Result<()> {
-        if !v.is_finite() {
-            return Err(bad(ID, "values must be finite"));
-        }
-        *v = v.clamp(0.0, 1.0);
-        Ok(())
-    };
-    let ds = &mut e.drop_shadow;
-    op(&mut ds.opacity)?;
-    ang(&mut ds.angle)?;
-    len(&mut ds.distance)?;
-    len(&mut ds.size)?;
-    pct(&mut ds.spread)?;
-    pct(&mut ds.noise)?;
-    let is = &mut e.inner_shadow;
-    op(&mut is.opacity)?;
-    ang(&mut is.angle)?;
-    len(&mut is.distance)?;
-    len(&mut is.size)?;
-    pct(&mut is.choke)?;
-    pct(&mut is.noise)?;
-    let og = &mut e.outer_glow;
-    op(&mut og.opacity)?;
-    len(&mut og.size)?;
-    pct(&mut og.spread)?;
-    pct(&mut og.noise)?;
-    let ig = &mut e.inner_glow;
-    op(&mut ig.opacity)?;
-    len(&mut ig.size)?;
-    pct(&mut ig.choke)?;
-    pct(&mut ig.noise)?;
-    let bv = &mut e.bevel;
-    len(&mut bv.size)?;
-    ang(&mut bv.angle)?;
-    if ![bv.altitude, bv.depth, bv.soften].iter().all(|v| v.is_finite()) {
-        return Err(bad(ID, "values must be finite"));
     }
-    bv.depth = bv.depth.clamp(1.0, 1000.0);
-    bv.soften = bv.soften.clamp(0.0, MAX_SOFTEN);
-    bv.altitude = bv.altitude.clamp(0.0, 90.0);
-    op(&mut bv.highlight_opacity)?;
-    op(&mut bv.shadow_opacity)?;
-    let sa = &mut e.satin;
-    op(&mut sa.opacity)?;
-    ang(&mut sa.angle)?;
-    len(&mut sa.distance)?;
-    len(&mut sa.size)?;
-    len(&mut e.feather)?;
-    pct(&mut e.feather_options.choke)?;
-    pct(&mut e.feather_options.noise)?;
-    for w in &mut e.directional_feather.widths {
-        len(w)?;
+    let mut merged = base.clone();
+    merge_json(&mut merged, patch);
+    let mut fx: Effects = serde_json::from_value(merged).map_err(|e| unread_setting(&base, patch).unwrap_or_else(|| format!("effects: {e}")))?;
+    patched_stops(&mut fx, effects, patch)?;
+    fx.sanitized()
+}
+
+/// Which setting of `patch` can't be read over the effects `base`, and why: "bevel.altitude must be a finite number".
+fn unread_setting(base: &Value, patch: &Value) -> Option<String> {
+    fn settings<'a>(v: &'a Value, path: &mut Vec<&'a str>, out: &mut Vec<(Vec<&'a str>, &'a Value)>) {
+        let Some(fields) = v.as_object() else { return out.push((path.clone(), v)) };
+        for (key, v) in fields {
+            path.push(key);
+            settings(v, path, out);
+            path.pop();
+        }
     }
-    pct(&mut e.directional_feather.noise)?;
-    pct(&mut e.directional_feather.choke)?;
-    ang(&mut e.directional_feather.angle)?;
-    let gf = &mut e.gradient_feather;
-    ang(&mut gf.angle)?;
-    op(&mut gf.start)?;
-    op(&mut gf.end)?;
-    if !gf.midpoint.is_finite() {
-        return Err(bad(ID, "values must be finite"));
-    }
-    gf.midpoint = gf.effective_midpoint() as f32;
-    gf.set_stops(gf.stops.clone());
-    Ok(())
+    let error = |path: &[&str], v: Value| {
+        let one = path.iter().rev().fold(v, |v, key| Value::Object([((*key).to_owned(), v)].into_iter().collect()));
+        let mut merged = base.clone();
+        merge_json(&mut merged, &one);
+        serde_json::from_value::<Effects>(merged).err()
+    };
+    let mut all = Vec::new();
+    settings(patch, &mut Vec::new(), &mut all);
+    all.into_iter().find_map(|(path, v)| {
+        let why = error(&path, v.clone())?;
+        let name = path.join(".");
+        Some(if error(&path, json!(1.0)).is_none() { format!("{name} must be a finite number") } else { format!("{name}: {why}") })
+    })
 }
 
 /// One level's edit in `object.effects`: an effects patch, merged into the level's effects as the
@@ -531,7 +481,7 @@ impl LevelPatch {
 
     fn apply(&self, t: &mut Transparency) -> Result<()> {
         if let Some(patch) = &self.effects {
-            t.effects = merge_effects(&t.effects, patch)?;
+            t.effects = patched_effects(&t.effects, patch).map_err(|m| bad("object.effects", m))?;
         }
         if let Some(o) = self.opacity {
             t.opacity = o;
@@ -541,24 +491,6 @@ impl LevelPatch {
         }
         Ok(())
     }
-}
-
-/// `effects` with the fields `patch` gives replaced, each value kept in its range.
-fn merge_effects(effects: &Effects, patch: &Value) -> Result<Effects> {
-    const ID: &str = "object.effects";
-    let mut cur = serde_json::to_value(effects).map_err(|e| bad(ID, e.to_string()))?;
-    // Default effects are left out of the serialized form; a patch without `mode` would then read
-    // the legacy Normal instead of the effect's current (Multiply, Screen) mode.
-    for (key, now) in [("innerShadow", serde_json::to_value(&effects.inner_shadow)), ("outerGlow", serde_json::to_value(&effects.outer_glow))] {
-        if let (Some(o), Ok(now)) = (cur.as_object_mut(), now) {
-            o.entry(key).or_insert(now);
-        }
-    }
-    merge_json(&mut cur, patch);
-    let mut fx: Effects = serde_json::from_value(cur).map_err(|e| bad(ID, format!("effects: {e}")))?;
-    patched_stops(&mut fx, effects, patch).map_err(|e| bad(ID, e))?;
-    sanitize_effects(&mut fx)?;
-    Ok(fx)
 }
 
 fn effects_all(s: &mut Session, p: &Value) -> Result<Value> {
@@ -919,14 +851,9 @@ fn technique_param(p: &Value, cmd: &str) -> Result<Option<BevelTechnique>> {
     }
 }
 
-/// An angle turned into −180 to 180 degrees.
-fn turned(angle: f64) -> f64 {
-    (angle + 180.0).rem_euclid(360.0) - 180.0
-}
-
 /// The global light the call gives under the keys `angle` and `altitude`, each within its range.
 fn light_params(p: &Value, cmd: &str, angle: &str, altitude: &str) -> Result<(Option<f64>, Option<f64>)> {
-    Ok((number_param(p, cmd, angle)?.map(turned), number_param(p, cmd, altitude)?.map(|a| a.clamp(0.0, 90.0))))
+    Ok((number_param(p, cmd, angle)?.map(wrap_angle), number_param(p, cmd, altitude)?.map(|a| a.clamp(0.0, 90.0))))
 }
 
 /// `document.globalLight`, and what `object.globalLight` answers.
@@ -1075,6 +1002,68 @@ mod light_tests {
             s.execute("edit.undo", &json!({})).unwrap();
         }
         assert_eq!(light(&mut s), start);
+    }
+
+    /// A patch changes the settings it names and no other: a bevel keeps the light of its own through an unrelated
+    /// edit, and an effect first patched starts from what it starts with, through `object.effects` and a style alike.
+    #[test]
+    fn a_patch_leaves_every_other_setting_alone() {
+        let mut s = Session::new();
+        s.execute("file.new", &json!({})).unwrap();
+        let id = s.execute("frame.create", &json!({"rect": [10, 10, 50, 50]})).unwrap()["id"].as_u64().unwrap();
+        let effects = |s: &Session| s.doc().unwrap().doc.item(ItemId(id)).unwrap().effects.clone();
+        s.execute("object.bevel", &json!({"on": true, "altitude": 10, "globalLight": false, "ids": [id]})).unwrap();
+        let mut want = effects(&s);
+        s.execute("object.effects", &json!({"ids": [id], "effects": {"bevel": {"technique": "chiselHard"}, "innerShadow": {"on": true}}})).unwrap();
+        want.bevel.technique = BevelTechnique::ChiselHard;
+        want.inner_shadow.on = true;
+        assert_eq!(effects(&s), want);
+        assert!(!want.bevel.global_light && want.inner_shadow.mode == BlendMode::Multiply);
+        s.execute("style.object.create", &json!({"name": "Inset", "effects": {"innerShadow": {"on": true}}})).unwrap();
+        let styled = s.doc().unwrap().doc.styles.object_effects("Inset").unwrap().clone();
+        assert_eq!(styled.inner_shadow, want.inner_shadow);
+    }
+
+    /// A value that can't be read is refused by the name of its setting, and the document is left as it was.
+    #[test]
+    fn a_bad_effect_value_is_refused_by_name() {
+        let mut s = Session::new();
+        s.execute("file.new", &json!({})).unwrap();
+        let id = s.execute("frame.create", &json!({"rect": [10, 10, 50, 50]})).unwrap()["id"].as_u64().unwrap();
+        let before = s.doc().unwrap().doc.clone();
+        for (patch, name) in [
+            (json!({"bevel": {"on": true, "altitude": "high"}}), "bevel.altitude must be a finite number"),
+            (json!({"feather": "wide"}), "feather must be a finite number"),
+            (json!({"satin": {"opacity": 1e300}}), "satin.opacity must be a finite number"),
+            (json!({"innerGlow": {"on": "yes"}}), "innerGlow.on:"),
+            (json!({"dropShadow": {"size": 3, "mode": "loud"}}), "dropShadow.mode:"),
+            (json!({"directionalFeather": {"widths": [1, 2]}}), "directionalFeather.widths:"),
+            (json!({"outerGlow": 5}), "outerGlow:"),
+        ] {
+            for call in [json!({"ids": [id], "effects": patch}), json!({"ids": [id], "levels": {"fill": {"effects": patch}}})] {
+                let e = s.execute("object.effects", &call).unwrap_err().to_string();
+                assert!(e.contains(name), "{patch}: {e}");
+            }
+        }
+        assert!(std::sync::Arc::ptr_eq(&before, &s.doc().unwrap().doc));
+    }
+
+    /// Straight left is one direction with one spelling, however it is given and whichever command sets it.
+    #[test]
+    fn half_a_turn_is_stored_one_way() {
+        let mut s = Session::new();
+        s.execute("file.new", &json!({})).unwrap();
+        let id = s.execute("frame.create", &json!({"rect": [10, 10, 50, 50]})).unwrap()["id"].as_u64().unwrap();
+        let mut stored = Vec::new();
+        for angle in [180, -180, 540] {
+            s.execute("object.globalLight", &json!({"angle": angle})).unwrap();
+            s.execute("object.bevel", &json!({"on": true, "angle": angle, "ids": [id]})).unwrap();
+            s.execute("object.effects", &json!({"ids": [id], "effects": {"dropShadow": {"angle": angle}}})).unwrap();
+            let d = &s.doc().unwrap().doc;
+            let e = &d.item(ItemId(id)).unwrap().effects;
+            stored.extend([d.settings.global_light, e.bevel.angle, e.drop_shadow.angle]);
+        }
+        assert!(stored.iter().all(|a| *a == 180.0), "{stored:?}");
     }
 
     /// Noise, and a bevel's altitude, technique and blend modes, through the single-effect commands: kept in range,

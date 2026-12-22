@@ -6,6 +6,7 @@
 //! applies the levels that changed in that one step.
 
 use designcraft_doc::Level;
+pub(crate) use designcraft_doc::wrap_angle;
 use serde_json::{Value, json};
 
 use crate::DesignApp;
@@ -23,7 +24,7 @@ const DOC: &str = "_doc";
 const OTHER_DOCUMENT: &str =
     "The objects the dialog opened on are in another document. Switch back to that document to preview or apply the effects.";
 /// The status line once the dialog's document is closed.
-const DOCUMENT_CLOSED: &str = "The document the dialog opened on is closed.";
+pub(crate) const DOCUMENT_CLOSED: &str = "The document the dialog opened on is closed.";
 /// The dialog's objects as they were when it opened: `[identity_epoch, hash of the objects]`.
 /// File › Revert keeps the uid and replaces the document, and Undo puts back the id counter, so
 /// after either a stored id can name another object.
@@ -486,7 +487,7 @@ pub(crate) fn switch(fx: &mut Value, page: &str, on: bool) {
 /// blend mode that differ or were edited. The dialog opens on the first object's values, so a
 /// setting the user left alone stays as each object has it, and one the user edited is set on
 /// every object, also where it ended on the first object's value. A level the dialog has no opened
-/// values for gets all three. Isolate Blending and Knockout Group are sent once the user edited them.
+/// values for gets all three. A changed global light is sent while an effect in the draft uses it. Isolate Blending and Knockout Group are sent once the user edited them.
 pub fn params(d: &Dialog) -> Value {
     let opened = d.fields.get(OPENED).and_then(Value::as_object);
     let edited: Vec<Vec<&str>> = d
@@ -495,7 +496,11 @@ pub fn params(d: &Dialog) -> Value {
         .and_then(Value::as_array)
         .map(|all| all.iter().filter_map(Value::as_array).map(|path| path.iter().filter_map(Value::as_str).collect()).collect())
         .unwrap_or_default();
-    let levels: serde_json::Map<String, Value> = draft_levels(d)
+    let drafts = draft_levels(d);
+    // The global light belongs to the document: it is sent only while an effect that is on in the draft uses it.
+    let lit = |pages: &[&str]| drafts.values().any(|v| pages.iter().any(|page| is_on(&v["fx"], page) && v["fx"][*page]["globalLight"] == true));
+    let light = [(GLOBAL_LIGHT, lit(&["dropShadow", "innerShadow", "bevel"])), (GLOBAL_ALTITUDE, lit(&["bevel"]))];
+    let levels: serde_json::Map<String, Value> = drafts
         .into_iter()
         .filter_map(|(k, v)| {
             let Some(was) = opened.and_then(|o| o.get(&k)) else {
@@ -538,11 +543,10 @@ pub fn params(d: &Dialog) -> Value {
         })
         .collect();
     let mut p = json!({"ids": d.fields.get("ids").cloned().unwrap_or(json!([])), "levels": levels});
-    if let Some(a) = d.fields.get(GLOBAL_LIGHT).and_then(Value::as_f64) {
-        p["globalLight"] = json!(a);
-    }
-    if let Some(a) = d.fields.get(GLOBAL_ALTITUDE).and_then(Value::as_f64) {
-        p["globalAltitude"] = json!(a);
+    for (key, used) in light {
+        if used && let Some(v) = d.fields.get(key).and_then(Value::as_f64) {
+            p[key] = json!(v);
+        }
     }
     for option in GROUP_OPTIONS {
         if edited.iter().any(|path| *path == [Level::Object.id(), option])
@@ -729,12 +733,6 @@ fn set(d: &mut Dialog, path: &[&str], value: Value) {
     v[*last] = value;
     let edited: Vec<&str> = std::iter::once("fx").chain(path.iter().copied()).collect();
     mark_edited(d, &edited);
-}
-
-/// `deg` turned into the dial's range, −180 (exclusive) to 180°.
-pub(crate) fn wrap_angle(deg: f64) -> f64 {
-    let a = (deg + 180.0).rem_euclid(360.0) - 180.0;
-    if a <= -180.0 { 180.0 } else { a }
 }
 
 /// One line per applied level, as in InDesign's summary: "OBJECT: Normal 100%; Drop Shadow",

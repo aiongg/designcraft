@@ -43,6 +43,31 @@ fn every_control_writes_a_setting_of_its_effect() {
     }
 }
 
+/// The global light changed in the dialog reaches the document only while an effect in the draft uses it: switched to a
+/// light of its own, or off, the bevel no longer changes every other one.
+#[test]
+fn the_global_light_is_sent_while_a_draft_effect_uses_it() {
+    let (mut app, _) = app_with_frame();
+    open(&mut app, "bevel").unwrap();
+    let d = app.ui.dialog.as_mut().unwrap();
+    d.fields.insert(GLOBAL_LIGHT.into(), json!(45.0));
+    d.fields.insert(GLOBAL_ALTITUDE.into(), json!(60.0));
+    let sent = |d: &Dialog| [GLOBAL_LIGHT, GLOBAL_ALTITUDE].map(|key| params(d).get(key).is_some());
+    set(d, &["bevel", "globalLight"], json!(true));
+    assert_eq!(sent(d), [true, true]);
+    set(d, &["bevel", "globalLight"], json!(false));
+    assert_eq!(sent(d), [false, false], "the bevel has its own light");
+    // A shadow has a direction and no altitude. The one on another level counts too.
+    show_level(d, "stroke");
+    turn_on(d.fields.get_mut("fx").unwrap(), "dropShadow");
+    set(d, &["dropShadow", "globalLight"], json!(true));
+    show_level(d, "object");
+    assert_eq!(sent(d), [true, false]);
+    set(d, &["bevel", "globalLight"], json!(true));
+    switch(d.fields.get_mut("fx").unwrap(), "bevel", false);
+    assert_eq!(sent(d), [true, false], "the bevel is off");
+}
+
 /// Across a selection whose first object already has an effect on, turning that effect on in the
 /// dialog still sends it as on, so the other objects get it.
 #[test]
