@@ -24,8 +24,8 @@ pub(crate) mod swatch_list;
 mod swatch_tint;
 mod swatches;
 
-pub(crate) use color::{ScreenColor, color_swatch, gradient_param, gradient_swatch_of, sampled_color};
-use color::{apply_color, apply_gradient, sample_color};
+pub(crate) use color::{ScreenColor, apply_color, color_swatch, gradient_param, gradient_swatch_of, sampled_color, shown_color_at, shown_region};
+use color::{apply_gradient, sample_color};
 pub(crate) use mixed_inks::missing_ink_warning;
 pub(crate) use object::follow_style as follow_object_style;
 use object::{apply_object, clear_object_overrides, create_object, delete_object, duplicate_object, edit_object};

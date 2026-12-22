@@ -14,6 +14,9 @@ workspace = true
 testing = []
 
 [dependencies]
+# Colour harmony rules (`cmd::color_theme`); its widgets are behind the `ui` feature.
+craft-color-ui = { workspace = true }
+craft-theme = { workspace = true }
 craft-mime = { workspace = true }
 craft-print = { workspace = true }
 craft-docpath = { workspace = true }

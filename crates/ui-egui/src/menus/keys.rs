@@ -76,7 +76,7 @@ pub fn forwarded_shortcuts(app: &mut DesignApp, ctx: &egui::Context, events: Vec
 /// The Escape the craft UI runtime kept from egui for itself and no component took this pass (read last in the UI, as the
 /// runtime asks): with nothing focused and no egui widget or popup of the app's holding focus, the key stage strips Escape
 /// and routes it to the window. It does what Escape does in the app: cancels the open dialog, closes Quick Apply, leaves
-/// Presentation, and goes back to the Selection tool.
+/// Presentation, clears the Color Theme tool's theme or hides its panel, and goes back to the Selection tool.
 pub fn window_escape(app: &mut DesignApp, ctx: &egui::Context) {
     use craft_ui::runtime::keys::{Intent, with_window_intents};
     if !with_window_intents(ctx, false, |window| window.take(Intent::Cancel)) {
@@ -88,7 +88,12 @@ pub fn window_escape(app: &mut DesignApp, ctx: &egui::Context) {
         app.ui.palette = None;
     } else if app.ui.screen_mode == ScreenMode::Presentation {
         let _ = app.run("view.togglePresentation", json!({}));
-    } else if !app.session.wants_text() && app.session.tool_id() != "selection" && !app.session.tool_busy() && app.ui.flyout.is_none() {
+    } else if !app.session.wants_text()
+        && app.session.tool_id() != "selection"
+        && !app.session.tool_busy()
+        && app.ui.flyout.is_none()
+        && !crate::panels::color_theme::escape(app)
+    {
         app.select_tool("selection");
     }
 }
@@ -299,8 +304,14 @@ fn run_keys(app: &mut DesignApp, ctx: &egui::Context, keys: Keys, typing: bool) 
             }
         }
     }
-    // Esc with no shortcut of its own goes back to the Selection tool.
-    if keys.escape && !typing && app.session.tool_id() != "selection" && !app.session.tool_busy() && app.ui.flyout.is_none() {
+    // Esc with no shortcut of its own goes back to the Selection tool, unless the tool has a use for it.
+    if keys.escape
+        && !typing
+        && app.session.tool_id() != "selection"
+        && !app.session.tool_busy()
+        && app.ui.flyout.is_none()
+        && !crate::panels::color_theme::takes_escape(app)
+    {
         app.select_tool("selection");
     }
 }
