@@ -230,7 +230,7 @@ pub(super) fn params(lang: &str, d: &Dialog) -> Result<Value, String> {
 }
 
 /// Margins (Top and Bottom, Inside and Outside, with the link between them), Columns (Number, Gutter, Direction), Adjust Layout with
-/// its text and lock options, what the change applies to, and Preview beside the options. Measures are in the ruler unit
+/// its text and lock options, what the change applies to, and Preview. Measures are in the ruler unit
 /// and take arithmetic ("0.4375 in*2").
 fn form(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bool> {
     let lang = app.ui.language.clone();
@@ -238,17 +238,13 @@ fn form(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bool> {
     follow_target(d);
     link_margins(d);
     Stack::new().id_salt("margins_form").fill_width().show(ui, |ui, _| {
-        Row::new().id_salt("margins_body").fill_width().show(ui, |ui, _| {
-            Stack::new().id_salt("margins_options").show(ui, |ui, _| {
-                margins_group(ui, d, &lang, facing);
-                columns_group(ui, d, &lang);
-                checkbox(ui, d, "adjustLayout", tr(&lang, "Adjust Layout"));
-                let adjusts = d.b("adjustLayout");
-                adjust_options::controls(ui, d, &lang, "Scale text with the margins", adjusts);
-                target_row(ui, d, &lang);
-            });
-            checkbox(ui, d, "preview", tr(&lang, "Preview"));
-        });
+        margins_group(ui, d, &lang, facing);
+        columns_group(ui, d, &lang);
+        checkbox(ui, d, "adjustLayout", tr(&lang, "Adjust Layout"));
+        let adjusts = d.b("adjustLayout");
+        adjust_options::controls(ui, d, &lang, "Scale text with the margins", adjusts);
+        target_row(ui, d, &lang);
+        checkbox(ui, d, "preview", tr(&lang, "Preview"));
         preview_and_status(app, ui, d, "layout.marginsAndColumns", "Margins and Columns");
     });
     None

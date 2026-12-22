@@ -943,10 +943,10 @@ fn the_page_tool_has_its_own_control_panel() {
     let off = |h: &egui_kittest::Harness<'static, test_window::Window>| {
         h.get_by_role_and_label(egui::accesskit::Role::CheckBox, "Show Parent Page Overlay").accesskit_node().is_disabled()
     };
-    assert!(off(&h) && h.query_by_label(hint).is_some());
+    assert!(off(&h) && h.query_all_by_label(hint).next().is_some());
     h.state_mut().app.run("layout.selectPage", serde_json::json!({"page": 1})).unwrap();
     h.run_steps(4);
-    assert!(!off(&h) && h.query_by_label(hint).is_none());
+    assert!(!off(&h) && h.query_all_by_label(hint).next().is_none());
     h.get_by_label("Show Parent Page Overlay").click();
     h.run_steps(4);
     assert!(h.state().app.session.doc().unwrap().doc.spreads[0].pages[0].show_parent_overlay);

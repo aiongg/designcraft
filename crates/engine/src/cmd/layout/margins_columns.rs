@@ -225,6 +225,7 @@ mod tests {
     fn the_column_direction_stacks_the_columns_of_the_pages_given() {
         let mut s = pages();
         s.execute(ID, &json!({"pages": [0], "columns": 3})).unwrap();
+        s.execute("view.lockColumnGuides", &json!({"on": false})).unwrap();
         s.execute("layout.moveColumnGuide", &json!({"page": 0, "gutter": 0, "position": 150})).unwrap();
         let preferences = s.execute("document.preferences", &json!({})).unwrap();
         let before = s.doc().unwrap().doc.clone();
