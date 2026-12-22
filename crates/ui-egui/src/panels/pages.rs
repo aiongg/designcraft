@@ -183,8 +183,10 @@ const ROW_H: f32 = 29.0;
 /// The New Parent row under the parents.
 const NEW_PARENT_H: f32 = 20.0;
 /// An alternate layout's column: its header's height and the narrowest column.
-const LAYOUT_HEADER_H: f32 = 34.0;
+const LAYOUT_HEADER_H: f32 = 38.0;
 const LAYOUT_COL_MIN: f32 = 96.0;
+/// The most room a scroll bar takes at the edge of the pages.
+const SCROLL_BAR_W: f32 = 12.0;
 
 /// A spread's label under its thumbnails, as InDesign's: one name for a single page, "2–3" for
 /// pages numbered on in one section (an en dash), and the names apart ("2, 1", "8, A") when a section starts
