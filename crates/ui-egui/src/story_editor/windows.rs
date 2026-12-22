@@ -41,6 +41,9 @@ pub(crate) const PANELS: [&str; 16] = [
 pub(crate) const SIZE: Vec2 = vec2(560.0, 520.0);
 /// How far right and down a window opens from the one before it, in screen points.
 const CASCADE: f32 = 24.0;
+/// Why no window opens: every panel holds one that shows, or no story is selected.
+const FULL: &str = "Close a Story Editor window before opening another.";
+const NO_TEXT: &str = "select a text frame or place the cursor in text";
 /// The most characters of a story's text its window's title shows.
 const TITLE_CHARS: usize = 24;
 
@@ -198,7 +201,7 @@ pub(crate) fn open_command(app: &mut DesignApp, p: &Value) -> Result<Value, Stri
     {
         return edit_in_layout(app, k);
     }
-    let st = app.session.active().ok_or("select a text frame or place the cursor in text")?;
+    let Some(st) = app.session.active() else { return Err(refuse(app, NO_TEXT)) };
     let doc = st.uid;
     let found = named.unwrap_or_else(|| match st.selection.text {
         Some(text) => vec![text.story],
@@ -213,7 +216,7 @@ pub(crate) fn open_command(app: &mut DesignApp, p: &Value) -> Result<Value, Stri
             stories.push(story);
         }
     }
-    let Some(&first) = stories.first() else { return Err("select a text frame or place the cursor in text".into()) };
+    let Some(&first) = stories.first() else { return Err(refuse(app, NO_TEXT)) };
     let target = |story: StoryId| Target { doc, story };
     if stories.len() == 1
         && let Some(k) = focus
@@ -225,7 +228,7 @@ pub(crate) fn open_command(app: &mut DesignApp, p: &Value) -> Result<Value, Stri
     let showing = |story: StoryId| app.story_editors.iter().any(|w| w.shown && w.target == target(story));
     let more = stories.iter().filter(|&&story| !showing(story)).count();
     if app.story_editors.iter().filter(|w| w.shown).count() + more > PANELS.len() {
-        return Err(full(app));
+        return Err(refuse(app, FULL));
     }
     let mut at = opening_place(app);
     let mut opened = Vec::new();
@@ -233,7 +236,7 @@ pub(crate) fn open_command(app: &mut DesignApp, p: &Value) -> Result<Value, Stri
         let k = match shown_first(app, target(story)) {
             Some(k) => k,
             None => {
-                let k = add(app, target(story)).ok_or_else(|| full(app))?;
+                let k = add(app, target(story)).ok_or_else(|| refuse(app, FULL))?;
                 if let Some(window) = app.story_editors.get_mut(k) {
                     window.place = at;
                 }
@@ -259,9 +262,10 @@ pub(crate) fn open_command(app: &mut DesignApp, p: &Value) -> Result<Value, Stri
     Ok(json!({ "windows": opened }))
 }
 
-/// Says in the status line why no window can open, for a menu or a shortcut shows no error, and returns it.
-fn full(app: &mut DesignApp) -> String {
-    let text = crate::i18n::tr(&app.ui.language, "Close a Story Editor window before opening another.").to_owned();
+/// Says in the status line and the live region why no window opens, for a menu or a shortcut shows no error of a UI
+/// command, and returns it.
+fn refuse(app: &mut DesignApp, why: &str) -> String {
+    let text = crate::i18n::tr(&app.ui.language, why).to_owned();
     app.status_announced(text.clone());
     text
 }
@@ -405,7 +409,7 @@ pub(crate) fn new_window_command(app: &mut DesignApp, p: &Value) -> Result<Value
         return Err("the window's document is not the active one".into());
     }
     let rect = crate::panel_docking::floating_rect(app, panel);
-    let k = add(app, target).ok_or_else(|| full(app))?;
+    let k = add(app, target).ok_or_else(|| refuse(app, FULL))?;
     let place = match rect {
         Some(rect) => Some(inside_canvas(app, rect.min + Vec2::splat(CASCADE), rect.size())),
         None => opening_place(app),
