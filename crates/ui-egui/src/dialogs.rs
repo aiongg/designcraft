@@ -27,10 +27,10 @@ pub(crate) mod framework;
 pub(crate) mod import_forms;
 pub(crate) mod layout_adjustment_form;
 mod layout_forms;
-pub(crate) mod margins_form;
 pub(crate) mod link_forms;
 #[cfg(test)]
 mod link_tests;
+pub(crate) mod margins_form;
 mod object_format;
 mod options;
 pub(crate) mod paragraph_forms;
