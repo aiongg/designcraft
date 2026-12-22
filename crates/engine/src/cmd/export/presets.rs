@@ -22,6 +22,10 @@ pub(super) const DESCRIPTION: &str = "description";
 pub(super) const MAX_DESCRIPTION: usize = 2000;
 /// The built-in preset with every option at its default. A user preset may take its place.
 pub const DEFAULT_PRESET: &str = "[Default]";
+/// The built-in preset for files to look at on a screen.
+pub(super) const SCREEN: &str = "Screen and Email";
+/// The built-in preset for files to comment on.
+pub(super) const REVIEW_COPY: &str = "Review Copy";
 /// Names that stand for a state of the Export PDF dialog.
 const DIALOG_NAMES: [&str; 3] = ["Custom", "[Custom]", "Current Document Settings"];
 
@@ -33,19 +37,30 @@ struct Preset {
     standard: &'static str,
     /// Crop and bleed marks.
     marks: bool,
-    /// Screen and Email: screen resolutions, JPEG at low quality, every colour converted to sRGB.
-    screen: bool,
+    images: Images,
     /// The flattener preset, for PDF/X-1a; the others keep transparency live.
     flatten: Option<&'static str>,
 }
 
-const PRESETS: [Preset; 7] = [
+/// How a built-in preset keeps images and colours.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Images {
+    /// At print resolution, with the document's colours.
+    Print,
+    /// At screen resolution, JPEG at low quality, every colour converted to sRGB.
+    Screen,
+    /// Sharp enough to read and mark up, JPEG at medium quality, every colour converted to sRGB. The
+    /// pages have the layout's size, without its bleed, so that comments find their pages again.
+    Review,
+}
+
+const PRESETS: [Preset; 8] = [
     Preset {
         name: "Desktop Printing",
         description: "Proofs and office printers: images keep print resolution.",
         standard: "none",
         marks: false,
-        screen: false,
+        images: Images::Print,
         flatten: None,
     },
     Preset {
@@ -53,15 +68,15 @@ const PRESETS: [Preset; 7] = [
         description: "Press files: crop and bleed marks, the document's bleed.",
         standard: "none",
         marks: true,
-        screen: false,
+        images: Images::Print,
         flatten: None,
     },
     Preset {
-        name: "Screen and Email",
+        name: SCREEN,
         description: "Small files for screens: images resampled to 100 ppi, converted to sRGB.",
         standard: "none",
         marks: false,
-        screen: true,
+        images: Images::Screen,
         flatten: None,
     },
     Preset {
@@ -69,7 +84,7 @@ const PRESETS: [Preset; 7] = [
         description: "Print exchange in CMYK and spot colors; transparency is flattened.",
         standard: "x1a",
         marks: true,
-        screen: false,
+        images: Images::Print,
         flatten: Some("high"),
     },
     Preset {
@@ -77,27 +92,38 @@ const PRESETS: [Preset; 7] = [
         description: "Print exchange that keeps live transparency.",
         standard: "x4",
         marks: true,
-        screen: false,
+        images: Images::Print,
         flatten: None,
     },
-    Preset { name: "PDF/A-2b", description: "Long-term archive.", standard: "a2b", marks: false, screen: false, flatten: None },
+    Preset { name: "PDF/A-2b", description: "Long-term archive.", standard: "a2b", marks: false, images: Images::Print, flatten: None },
     Preset {
         name: "PDF/X-3:2003",
         description: "Print exchange in CMYK and spot colors, identified as PDF/X-3; transparency is flattened.",
         standard: "x3",
         marks: true,
-        screen: false,
+        images: Images::Print,
         flatten: Some("high"),
+    },
+    Preset {
+        name: REVIEW_COPY,
+        description: "For email or a shared review: small, with bookmarks and links.",
+        standard: "none",
+        marks: false,
+        images: Images::Review,
+        flatten: None,
     },
 ];
 
 impl Preset {
-    /// The preset's `file.exportPdf` parameters. Colour and grey images are downsampled bicubic
-    /// to 300 ppi above 450 with automatic compression at maximum quality, monochrome to 1200 ppi
-    /// above 1800; Screen and Email downsamples to 100 ppi above 150 with JPEG at low quality,
-    /// monochrome to 300 above 450. Numbers are floats, as the Export PDF dialog sends them.
+    /// The preset's `file.exportPdf` parameters. Images are downsampled bicubic when they have more
+    /// than one and a half times the resolution they are kept at. Numbers are floats, as the
+    /// Export PDF dialog sends them.
     fn params(&self) -> OutputParams {
-        let (ppi, mono_ppi, codec, quality) = if self.screen { (100.0, 300.0, "jpeg", "low") } else { (300.0, 1200.0, "auto", "maximum") };
+        let (ppi, mono_ppi, codec, quality) = match self.images {
+            Images::Print => (300.0, 1200.0, "auto", "maximum"),
+            Images::Screen => (100.0, 300.0, "jpeg", "low"),
+            Images::Review => (150.0, 600.0, "jpeg", "medium"),
+        };
         let class = json!({"downsample": "bicubic", "ppi": ppi, "abovePpi": ppi * 1.5, "compression": codec, "quality": quality});
         let mut params = json!({
             "standard": self.standard,
@@ -112,8 +138,14 @@ impl Preset {
             "marks": {"crop": self.marks, "bleed": self.marks, "pageInfo": false, "weight": 0.25, "offset": 6.0},
             "flatten": self.flatten.map_or(json!(false), |f| json!(f)),
         });
-        if self.screen {
-            params["output"] = json!({"conversion": "destination", "destination": designcraft_color::cms::SRGB});
+        if self.images != Images::Print {
+            params["output"] = json!({"conversion": "destination", "destination": SRGB});
+        }
+        if self.images == Images::Review {
+            for (key, on) in [("bleed", false), ("bookmarks", true), ("hyperlinks", true), ("fastWebView", true), ("includeNonPrinting", false)] {
+                params[key] = json!(on);
+            }
+            params["compatibility"] = json!("1.7");
         }
         OutputParams(params.as_object().cloned().unwrap_or_default())
     }
@@ -226,7 +258,7 @@ pub(super) fn not_available(m: &Map<String, Value>) -> Vec<String> {
 
 /// The names in `m` of things this computer may lack: `(object, key, name)`, for a colour profile
 /// that isn't installed or a flattener preset that isn't saved here.
-fn missing(s: &Session, m: &Map<String, Value>) -> Vec<(Option<&'static str>, &'static str, String)> {
+pub(super) fn missing(s: &Session, m: &Map<String, Value>) -> Vec<(Option<&'static str>, &'static str, String)> {
     let mut out = Vec::new();
     let installed =
         |name: &str| name.is_empty() || name == designcraft_pdf::DOCUMENT_CMYK || name == SRGB || profiles().iter().any(|p| p.name == name);
