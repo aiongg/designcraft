@@ -111,7 +111,7 @@ fn exports_show_the_layers_chosen_for_each_placement() {
         }
         let pptx = s.execute("file.exportPptx", &json!({})).unwrap();
         let mut zip = zip::ZipArchive::new(std::io::Cursor::new(bytes(&pptx["base64"]))).unwrap();
-        let media: Vec<String> = zip.file_names().filter(|name| name.starts_with("ppt/media/")).map(str::to_string).collect();
+        let media: Vec<String> = zip.file_names().map(|name| name.unwrap().into_owned()).filter(|name| name.starts_with("ppt/media/")).collect();
         let mut blue = Vec::new();
         for name in media {
             let mut png = Vec::new();
