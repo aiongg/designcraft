@@ -720,7 +720,7 @@ fn a_tab_released_over_the_story_editor_window_neither_joins_nor_moves_it() {
     // Closing the editor takes its window away and nothing else.
     let mut after = layout_of(&h.state().app);
     after.floating.retain(|w| !w.contains(&editor_key));
-    h.state_mut().app.run("app.storyEditor", json!({"story":story})).unwrap();
+    h.state_mut().app.run("window.panel.close", json!({"panel": editor_key})).unwrap();
     h.run_steps(3);
     assert_eq!(layout_of(&h.state().app), after, "closing the editor removes only its window");
     assert_eq!(serde_json::to_value(&h.state().app.session.active().unwrap().doc).unwrap(), doc);

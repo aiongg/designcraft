@@ -1,0 +1,205 @@
+//! The Story Editor's windows, the text it shows for markers and footnotes, and the selection it shares with the
+//! document, driven by key events in the body of its first window.
+
+use designcraft_doc::{CellAddr, FOOTNOTE_REF, StoryId, TextSel};
+use egui::accesskit::Role;
+use egui::{Event, Key, Modifiers, vec2};
+use egui_kittest::Harness;
+use egui_kittest::kittest::Queryable;
+use serde_json::json;
+
+use crate::DesignApp;
+
+type Window = Harness<'static, DesignApp>;
+
+/// An app with a document and a text frame for each of `texts`, and their stories.
+fn app(texts: &[&str]) -> (DesignApp, Vec<u64>) {
+    let mut app = DesignApp::new_for_panel_tests(designcraft_engine::Session::new(), crate::Services::default());
+    app.ui.language = "en".to_owned();
+    app.run("file.new", json!({})).unwrap();
+    let frame = |app: &mut DesignApp, text: &&str| {
+        let r = app.run("frame.create", json!({"rect": [72, 72, 372, 672], "content": "text", "text": text, "caret": false})).unwrap();
+        r["story"].as_u64().unwrap()
+    };
+    let stories = texts.iter().map(|text| frame(&mut app, text)).collect();
+    (app, stories)
+}
+
+/// The body of `app`'s first editor window alone in a panel, after the focus reached its text.
+fn harness(mut app: DesignApp) -> Window {
+    let ctx = egui::Context::default();
+    app.install_framework(&ctx);
+    let mut ready = false;
+    let mut h = Harness::builder().with_context(ctx).with_size(vec2(560.0, 520.0)).with_step_dt(0.05).build_ui_state(
+        move |ui, app: &mut DesignApp| {
+            if !ready {
+                crate::theme::install_fonts(ui.ctx(), &app.ui.language);
+                crate::theme::apply(ui.ctx(), &crate::theme::default_tokens());
+                ready = true;
+                return;
+            }
+            super::body(app, ui, super::PANEL);
+        },
+        app,
+    );
+    h.input_mut().max_texture_side = Some(8192);
+    steps(&mut h, 6);
+    h
+}
+
+fn steps(h: &mut Window, count: usize) {
+    for _ in 0..count {
+        let mut raw = std::mem::take(h.input_mut());
+        let ctx = h.ctx.clone();
+        h.state_mut().raw_input_hook(&ctx, &mut raw);
+        *h.input_mut() = raw;
+        h.step();
+    }
+}
+
+fn press(h: &mut Window, key: Key, modifiers: Modifiers) {
+    for pressed in [true, false] {
+        h.input_mut().events.push(Event::Key { key, physical_key: None, pressed, repeat: false, modifiers });
+        steps(h, 1);
+    }
+    steps(h, 4);
+}
+
+fn type_text(h: &mut Window, text: &str) {
+    h.input_mut().events.push(Event::Text(text.to_owned()));
+    steps(h, 3);
+}
+
+/// The document's text selection: its cell, anchor and focus.
+fn selection(h: &Window) -> Option<(Option<CellAddr>, usize, usize)> {
+    h.state().session.active().unwrap().selection.text.map(|t| (t.cell, t.anchor, t.focus))
+}
+
+fn text_of(h: &Window, story: u64, cell: Option<CellAddr>) -> String {
+    h.state().session.active().unwrap().doc.text_story(StoryId(story), cell).unwrap().text.clone()
+}
+
+/// Frames of two stories, one of them twice, open a window for each story; a story with a window gets no second one;
+/// more windows than there are panels are refused as a whole; and the command run in the focused window hides it and
+/// keeps it open.
+#[test]
+fn each_story_opens_one_window_up_to_the_limit() {
+    let texts: Vec<String> = (0..super::PANELS.len() + 1).map(|k| format!("Story {k}")).collect();
+    let (mut app, stories) = app(&texts.iter().map(String::as_str).collect::<Vec<_>>());
+    let open = |app: &DesignApp| app.story_editors.iter().map(|w| w.target.story.0).collect::<Vec<_>>();
+    let on_screen = |app: &DesignApp| crate::panel_docking::floating_panels(app).iter().filter(|p| super::is_panel(p)).count();
+    app.run("app.storyEditor", json!({"stories": [stories[0], stories[1], stories[0]]})).unwrap();
+    assert_eq!(open(&app), stories[..2]);
+    assert_eq!(on_screen(&app), 2);
+    app.run("app.storyEditor", json!({"story": stories[1]})).unwrap();
+    assert_eq!(open(&app), stories[..2], "the story's window comes to the front");
+    app.run("app.storyEditor", json!({"story": stories[1]})).unwrap();
+    assert_eq!((open(&app).len(), on_screen(&app)), (2, 1), "in the focused window the command hides it");
+    let refused = app.run("app.storyEditor", json!({"stories": stories}));
+    assert!(refused.unwrap_err().contains("Close a Story Editor window"));
+    assert_eq!(open(&app).len(), 2, "and opens none of them");
+    app.run("app.storyEditor", json!({"stories": stories[..super::PANELS.len()]})).unwrap();
+    assert_eq!(open(&app).len(), super::PANELS.len());
+    let steps = app.session.active().unwrap().history.undo.len();
+    app.run("app.storyEditorWindow", json!({"n": 2})).unwrap();
+    assert_eq!(app.session.active().unwrap().history.undo.len(), steps, "windows add no undo step");
+}
+
+/// A selection made with the keys in the editor is the document's; one made elsewhere moves the editor's, so that what
+/// is typed replaces it; and Edit in Layout leaves it as it is.
+#[test]
+fn the_editor_and_the_document_share_one_selection() {
+    let (mut app, stories) = app(&["one two three"]);
+    app.run("text.select", json!({"story": stories[0], "anchor": 7, "focus": 7})).unwrap();
+    app.run("app.storyEditor", json!({})).unwrap();
+    let mut h = harness(app);
+    assert_eq!(selection(&h), Some((None, 7, 7)), "the window opens at the document's caret");
+    press(&mut h, Key::ArrowLeft, Modifiers::SHIFT);
+    press(&mut h, Key::ArrowLeft, Modifiers::SHIFT);
+    assert_eq!(selection(&h), Some((None, 7, 5)), "keys in the editor move the document's selection");
+    h.state_mut().run("text.select", json!({"story": stories[0], "anchor": 0, "focus": 3})).unwrap();
+    steps(&mut h, 6);
+    assert_eq!(selection(&h), Some((None, 0, 3)), "the editor takes a selection made elsewhere over");
+    type_text(&mut h, "X");
+    assert_eq!(text_of(&h, stories[0], None), "X two three", "typing replaces it");
+    let before = selection(&h);
+    assert_eq!(before, Some((None, 1, 1)));
+    h.state_mut().run("app.editInLayout", json!({})).unwrap();
+    assert_eq!(selection(&h), before);
+    assert!(!h.state().story_editors[0].shown, "the window is hidden, not closed");
+}
+
+/// A footnote's reference is one caret stop, one Backspace deletes it with its footnote, and Undo brings both back; the
+/// label the editor shows for it never gets into the story.
+#[test]
+fn a_marker_is_deleted_whole_and_undone_whole() {
+    let (mut app, stories) = app(&["ab"]);
+    app.run("text.select", json!({"story": stories[0], "anchor": 1, "focus": 1})).unwrap();
+    app.run("footnote.insert", json!({"text": "The note"})).unwrap();
+    let text = format!("a{FOOTNOTE_REF}b");
+    let mark = 1 + FOOTNOTE_REF.len_utf8();
+    app.run("text.select", json!({"story": stories[0], "anchor": 1, "focus": 1})).unwrap();
+    app.run("app.storyEditor", json!({})).unwrap();
+    let mut h = harness(app);
+    let notes = |h: &Window| h.state().session.active().unwrap().doc.story(StoryId(stories[0])).unwrap().notes.len();
+    assert_eq!((text_of(&h, stories[0], None), notes(&h)), (text.clone(), 1), "the fixture has one footnote");
+    assert!(h.query_by(|n| n.role() == Role::Label && n.label().as_deref() == Some("Footnote 1")).is_some(), "its reference is named");
+    press(&mut h, Key::ArrowRight, Modifiers::NONE);
+    assert_eq!(selection(&h), Some((None, mark, mark)), "one arrow key steps over it");
+    press(&mut h, Key::Backspace, Modifiers::NONE);
+    assert_eq!((text_of(&h, stories[0], None).as_str(), notes(&h)), ("ab", 0));
+    assert_eq!(selection(&h), Some((None, 1, 1)));
+    press(&mut h, Key::Z, Modifiers::COMMAND);
+    assert_eq!((text_of(&h, stories[0], None), notes(&h)), (text, 1));
+}
+
+/// An expanded footnote is edited in its own field: the text goes to the footnote in one undo step and the story's text
+/// stays. Collapsing it while its field has the focus takes the caret back to its reference.
+#[test]
+fn an_expanded_footnote_is_edited_inline() {
+    let (mut app, stories) = app(&["ab\ncd"]);
+    app.run("text.select", json!({"story": stories[0], "anchor": 1, "focus": 1})).unwrap();
+    app.run("footnote.insert", json!({"text": "Note"})).unwrap();
+    let id = app.session.active().unwrap().doc.story(StoryId(stories[0])).unwrap().notes[0].id;
+    let note = CellAddr::footnote(id);
+    app.session.doc_mut().unwrap().selection =
+        designcraft_doc::Selection::text(TextSel { cell: Some(note), ..TextSel::caret(StoryId(stories[0]), 0) });
+    app.run("view.storyEditorFootnotes", json!({"expanded": true})).unwrap();
+    app.run("app.storyEditor", json!({})).unwrap();
+    let mut h = harness(app);
+    let story = text_of(&h, stories[0], None);
+    let steps_before = h.state().session.active().unwrap().history.undo.len();
+    let before = text_of(&h, stories[0], Some(note));
+    assert!(h.query_by(|n| n.role() == Role::TreeItem && n.label().as_deref() == Some("Footnote 1")).is_some());
+    type_text(&mut h, "X");
+    assert_eq!(text_of(&h, stories[0], Some(note)), format!("X{before}"));
+    assert_eq!(text_of(&h, stories[0], None), story);
+    assert_eq!(h.state().session.active().unwrap().history.undo.len(), steps_before + 1);
+    h.state_mut().run("view.storyEditorFootnotes", json!({"id": id, "expanded": false})).unwrap();
+    steps(&mut h, 8);
+    let at = story.find(FOOTNOTE_REF).unwrap();
+    assert!(selection(&h).is_some_and(|(cell, _, focus)| cell.is_none() && (at..=at + FOOTNOTE_REF.len_utf8()).contains(&focus)));
+}
+
+/// Issue 3531: with paragraph marks shown, typing a first right-to-left letter does not move the text of the other
+/// paragraphs.
+#[test]
+fn typing_a_right_to_left_letter_keeps_the_text_column() {
+    fn origin(shape: &egui::Shape) -> Option<f32> {
+        match shape {
+            egui::Shape::Vec(shapes) => shapes.iter().find_map(origin),
+            egui::Shape::PaintChunk(chunk) => chunk.iter().find_map(|s| origin(&s.shape)),
+            egui::Shape::Text(t) if t.galley.text().contains("two") => Some(t.pos.x),
+            _ => None,
+        }
+    }
+    let (mut app, stories) = app(&["one\ntwo\nthree"]);
+    app.run("view.storyEditorParagraphMarks", json!({})).unwrap();
+    app.run("app.storyEditor", json!({"story": stories[0]})).unwrap();
+    let mut h = harness(app);
+    let left = |h: &Window| h.output().shapes.iter().find_map(|s| origin(&s.shape)).expect("the story's text is painted");
+    let before = left(&h);
+    type_text(&mut h, "א");
+    assert!(text_of(&h, stories[0], None).starts_with('א'));
+    assert_eq!(left(&h), before);
+}

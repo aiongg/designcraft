@@ -734,7 +734,7 @@ fn note_item(l: &Lister, id: u64, reference: &Decoration, text: &Story, fallback
     let page = l.page_at(reference.story.start);
     let host = HostText {
         story: text,
-        cell: Some((addr, &header)),
+        cell: Some((addr, header.as_str())),
         read_only: false,
         depth: 1,
         cs: None,
@@ -1535,6 +1535,15 @@ pub fn body(app: &mut DesignApp, ui: &mut egui::Ui, panel: &str) {
     }
 }
 
+/// Drops the focus move that opening the windows asked for.
+#[cfg(test)]
+pub(crate) fn leave_focus(app: &mut DesignApp) {
+    app.ui.docking_raise = None;
+    for window in &mut app.story_editors {
+        window.view.leave();
+    }
+}
+
 /// Runs a key that a field of window `k` left to the document.
 fn run_key(app: &mut DesignApp, k: usize, key: field_keys::Taken) {
     use field_keys::Taken;
@@ -1812,7 +1821,7 @@ fn paragraph_start_offsets(rows: impl Iterator<Item = (f32, bool)>) -> Vec<f32> 
 mod framework {
     use super::{
         Arrange, AtomLook, CHUNK_CELLS, Caret, CellAddr, CellItem, CellSpot, Changes, DecorKind, Drawn, Fallback, Field, FieldEdit, Item,
-        LABEL_HEIGHT, LABEL_SIZE, Lister, NoteItem, OVERSET_RED, PendingFocus, RULER_WIDTH, Reveal, STYLE_BAR_WIDTH, Side, Snapshot, Stop, TEXT_ROWS,
+        LABEL_HEIGHT, LABEL_SIZE, Lister, NoteItem, OVERSET_RED, PendingFocus, RULER_WIDTH, Reveal, STYLE_BAR_WIDTH, Snapshot, Stop, TEXT_ROWS,
         TableItem, View, blocks, caret_byte, caret_edges, cell_item, char_offsets, decor, edit_at, paint_ruler, paragraph_start_offsets, start_rows,
         style_column_width,
     };
@@ -1887,8 +1896,8 @@ mod framework {
         pub(super) focused: bool,
         /// Where its decorations show, while the text part shows the field's text and no draft of another.
         places: Option<Vec<Place>>,
-        /// The text part's layout and where it is on the screen.
-        layout: Option<(TextLayout, Pos2)>,
+        /// The text part's laid-out text and where it is on the screen.
+        layout: Option<(std::sync::Arc<egui::Galley>, Pos2)>,
     }
 
     /// One row's stretch of a decoration.
@@ -2344,7 +2353,7 @@ mod framework {
         }
 
         fn finish(self, cx: Cx<'_, Self>) -> StoryTextOutput {
-            let layout = cx.text(&text_key()).and_then(|outcome| Some((outcome.layout.clone()?, outcome.origin)));
+            let layout = cx.text(&text_key()).and_then(|outcome| Some((outcome.layout.as_ref()?.galley.clone(), outcome.origin)));
             StoryTextOutput { edit: cx.edit_response(), width: self.width, cross: self.cross, focused: cx.is_focused(), places: self.places, layout }
         }
     }
@@ -2710,7 +2719,7 @@ mod framework {
     /// The pointer over `field`: the tooltip of the decoration under it, a click on a footnote's reference, and the word
     /// under a double click.
     fn pointer_on_decor(ui: &egui::Ui, field: &Field, output: &StoryTextOutput, changes: &mut Changes) {
-        let (Some(places), Some((layout, origin))) = (&output.places, &output.layout) else { return };
+        let (Some(places), Some((galley, origin))) = (&output.places, &output.layout) else { return };
         let ctx = ui.ctx();
         let Some(at) = ctx.pointer_hover_pos().filter(|at| output.edit.response.rect.contains(*at) && ui.clip_rect().contains(*at)) else {
             return;
@@ -2730,7 +2739,7 @@ mod framework {
         if clicked && let Some(id) = under(&|d| d.note.is_some()).and_then(|d| d.note) {
             changes.note = Some(id);
         } else if doubled && !field.read_only {
-            let index = layout.galley.cursor_from_pos(at - *origin).index.0;
+            let index = galley.cursor_from_pos(at - *origin).index.0;
             let byte = field.display.text.char_indices().nth(index).map_or(field.display.text.len(), |(byte, _)| byte);
             changes.word = Some((field.cell, field.range.start + field.display.to_story(byte)));
         }
@@ -3777,3 +3786,7 @@ mod framework_tests {
 #[cfg(not(target_arch = "wasm32"))]
 #[cfg(test)]
 mod successor_tests;
+
+#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
+mod parity_tests;

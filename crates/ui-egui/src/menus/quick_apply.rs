@@ -479,6 +479,9 @@ const NOT_SEARCHED: &[&str] = &[
     "app.storyEditorTable",
     // A Story Editor window by its number, which the Window menu lists, and its footnotes, which its menu row turns round.
     "app.storyEditorWindow",
+    // These act on the Story Editor window with the focus, which Quick Apply itself takes.
+    "app.editInLayout",
+    "app.storyEditorNewWindow",
     "view.storyEditorFootnotes",
     // The Presentation background, which B, W and G set while presenting.
     "view.presentationBackground",

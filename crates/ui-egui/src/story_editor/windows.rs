@@ -132,7 +132,7 @@ pub(crate) fn typing(app: &DesignApp) -> bool {
     focused(app).and_then(|k| app.story_editors.get(k)).is_some_and(|w| w.view.mirrors)
 }
 
-/// The windows on the screen, the focused one first, then those on the active selection's story.
+/// The windows on the screen, the focused one first.
 pub(super) fn windows_showing(app: &DesignApp) -> Vec<usize> {
     let mut out: Vec<usize> = (0..app.story_editors.len()).filter(|&k| app.story_editors.get(k).is_some_and(|w| on_screen(app, w))).collect();
     let first = focused(app);
