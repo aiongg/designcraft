@@ -346,6 +346,43 @@ fn overprint_preview_mixes_inks() {
     assert!(on[2] < 60 && on[0] > 180, "magenta over yellow → red: {on:?}");
 }
 
+/// Overprint Preview shows a Lab spot as its CMYK equivalent, in a gradient too, until Use Standard Lab Values For Spots
+/// is on; the normal view shows its Lab values either way.
+#[test]
+fn overprint_preview_shows_lab_spots_as_the_ink_manager_says() {
+    use designcraft_color::swatch::{ColorType, Swatch, SwatchValue};
+    use designcraft_color::{Color, Gradient, GradientKind, GradientStop};
+    // Brighter than any CMYK print.
+    let vivid = Color::lab(60.0, 90.0, 70.0);
+    let mut d = Document::new(&NewDocument::default());
+    d.swatches.push(Swatch { value: SwatchValue::Color { color: vivid, color_type: ColorType::Spot }, ..Swatch::color("Vivid", vivid) });
+    let stops = [0.0, 1.0].map(|offset| GradientStop { swatch: Some("Vivid".into()), ..GradientStop::new(offset, vivid) });
+    d.swatches.push(Swatch {
+        value: SwatchValue::Gradient { gradient: Gradient { kind: GradientKind::Linear, stops: stops.into() } },
+        ..Swatch::color("Fade", Color::BLACK)
+    });
+    let lid = d.default_layer();
+    for (swatch, x) in [("Vivid", 100.0), ("Fade", 300.0)] {
+        let id = designcraft_doc::ItemId(d.alloc());
+        let path = designcraft_geom::shapes::rectangle(Rect::new(x, 100.0, x + 100.0, 200.0));
+        let mut it = Item::new(id, lid, designcraft_doc::Shape::Rectangle, path);
+        it.fill = Fill::swatch(swatch);
+        d.insert_item(SpreadRef::Doc(0), it, None).unwrap();
+    }
+    let cache = Cache::new();
+    let mut r = Renderer::new();
+    r.threads = 0;
+    let mut px = |d: &Document, on: bool| {
+        let img = r.render_page(d, &cache, 0, 1.0, false, &RenderOptions { overprint_preview: on, ..Default::default() }).unwrap();
+        [img.pixel(150, 150), img.pixel(350, 150)]
+    };
+    let normal = px(&d, false);
+    let equivalent = px(&d, true);
+    assert!(normal[0] != equivalent[0] && normal[1] != equivalent[1], "{normal:?} {equivalent:?}");
+    d.inks.use_lab_for_spots = true;
+    assert_eq!(px(&d, true), normal);
+}
+
 #[test]
 fn cmyk_blend_space_shows_transparent_spreads_in_cmyk() {
     let mut d = Document::new(&NewDocument::default());

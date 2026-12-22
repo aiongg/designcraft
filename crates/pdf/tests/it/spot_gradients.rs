@@ -134,6 +134,16 @@ fn gradient_stops_follow_ink_aliases_as_fills_do() {
     assert!(close(&shadings[0].start, &[1.0]), "{:?}", shadings[0].start);
 }
 
+/// Stops on a spot aliased to a process ink shade in that ink, not in the colour the stops hold for the spot.
+#[test]
+fn stops_aliased_to_a_process_ink_shade_in_that_ink() {
+    let mut d = document(&[(Ok("Gold"), 0.0), (Ok("Gold 40%"), 1.0)], 0.5);
+    d.inks.aliases = vec![("Gold".into(), "Cyan".into())];
+    let (shadings, _) = export(&d, Standard::PdfX4);
+    assert_eq!(shadings[0].family, "DeviceCMYK");
+    assert!(close(&shadings[0].start, &[1.0, 0.0, 0.0, 0.0]) && close(&shadings[0].end, &[0.4, 0.0, 0.0, 0.0]), "{:?}", shadings[0].start);
+}
+
 #[test]
 fn a_spot_to_cyan_gradient_is_a_device_n_shading() {
     let (shadings, warnings) = export(&document(&[(Ok("Gold"), 0.0), (Ok(CYAN), 1.0)], 0.5), Standard::PdfX4);

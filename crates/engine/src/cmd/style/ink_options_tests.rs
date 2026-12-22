@@ -55,10 +55,56 @@ fn hostile_ink_options_are_refused_without_change() {
         json!({"toProcess": true}),
         json!({"alias": "Gold"}),
         json!({"print": false, "inks": [{"ink": "Gold", "neutralDensity": 2}]}),
+        json!({"ink": "Gold", "type": ""}),
+        json!({"ink": "Gold", "type": 3}),
+        json!({"ink": "Gold", "sequence": 0}),
+        json!({"ink": "Gold", "sequence": 2.5}),
+        json!({"ink": "Gold", "sequence": 1e9}),
+        json!({"ink": "Gold", "sequence": 6}),
+        json!({"ink": "Gold", "angle": "NaN"}),
+        json!({"ink": "Gold", "angle": 1e30}),
+        json!({"ink": "Gold", "frequency": 0}),
+        json!({"ink": "Gold", "frequency": "abc"}),
+        json!({"ink": "Gold", "alias": "None"}),
+        json!({"ink": "Foil", "alias": "Gold"}),
+        json!({"ink": "Foil", "toProcess": true}),
+        json!({"ink": "Cyan", "alias": "Gold"}),
+        json!({"disableAliases": 1}),
+        json!({"useLabForSpots": "yes"}),
     ] {
         assert!(s.execute("ink.options", &params).is_err(), "{params}");
         assert_eq!(inks(&s), before, "{params}");
     }
+}
+
+/// The entries of a batch count as one change: what one of them frees another may take, in either order.
+#[test]
+fn a_batch_is_judged_by_what_it_leaves() {
+    for swap in [
+        json!([{"ink": "Gold", "alias": null}, {"ink": "Navy", "alias": "Gold"}]),
+        json!([{"ink": "Navy", "alias": "Gold"}, {"ink": "Gold", "alias": null}]),
+    ] {
+        let mut s = with_spots(&["Gold", "Navy"]);
+        s.execute("ink.options", &json!({"ink": "Gold", "alias": "Navy"})).unwrap();
+        assert!(s.execute("ink.options", &json!({"ink": "Navy", "alias": "Gold"})).is_err(), "a loop");
+        s.execute("ink.options", &json!({"inks": swap})).unwrap();
+        assert_eq!(ink(&mut s, "Navy").unwrap()["plate"], "Gold", "{swap}");
+    }
+
+    let mut s = with_spots(&["Gold", "Navy"]);
+    s.execute("ink.options", &json!({"ink": "Gold", "toProcess": true})).unwrap();
+    for key in [json!({"ink": "Gold", "type": "opaque"}), json!({"ink": "Gold", "sequence": 1})] {
+        assert!(s.execute("ink.options", &key).is_err(), "no plate of its own: {key}");
+    }
+    let back = json!({"inks": [{"ink": "Gold", "sequence": 1, "type": "opaque"}, {"ink": "Gold", "toProcess": false}]});
+    s.execute("ink.options", &back).unwrap();
+    let gold = ink(&mut s, "Gold").unwrap();
+    assert_eq!((&gold["sequence"], &gold["inkType"]), (&json!(1), &json!("opaque")));
+    assert_eq!(ink(&mut s, "Cyan").unwrap()["sequence"], 2, "the others move along");
+    // Every setting back at its default leaves nothing stored.
+    let defaults = json!({"ink": "Gold", "sequence": 5, "type": "normal", "angle": 405, "frequency": null});
+    s.execute("ink.options", &defaults).unwrap();
+    assert!(inks(&s).inks.is_empty(), "{:?}", inks(&s));
 }
 
 #[test]

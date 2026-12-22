@@ -76,10 +76,14 @@ pub(crate) fn idml_ink_densities(doc: &Document) -> std::collections::BTreeMap<S
     designcraft_pdf::inks::ink_list(doc).into_iter().filter_map(|i| i.neutral_density.map(|d| (i.name, d))).collect()
 }
 
-/// Drops imported densities equal to the ink's default as the Ink Manager computes it (through the
-/// working CMYK space), which the IDML reader can only approximate for spots not defined in CMYK.
-fn drop_default_densities(d: &mut Document) {
-    for ink in designcraft_pdf::inks::ink_list(d) {
+/// Drops imported ink settings equal to the ink's default as the Ink Manager computes it: densities
+/// (through the working CMYK space), which the IDML reader can only approximate for spots not
+/// defined in CMYK, and trap orders, which count the inks as the Ink Manager lists them.
+fn drop_default_ink_settings(d: &mut Document) {
+    for (ink, place) in designcraft_pdf::inks::ink_list(d).into_iter().zip(1u32..) {
+        if ink.stored_sequence == Some(place) {
+            d.inks.set(&ink.name, |s| s.trap_sequence = None);
+        }
         let typed = d.inks.settings(&ink.name).and_then(|s| s.neutral_density);
         if let (Some(t), Some(def)) = (typed, ink.default_neutral_density)
             && (t - def).abs() <= 0.0005
@@ -277,7 +281,7 @@ pub(crate) fn import_idml_confined_report(
     let imported = designcraft_idml::import_idml_report_with_fonts(bytes, &read, &std::collections::HashMap::new(), &glyph)?;
     let mut d = imported.document;
     resolve_pdf_crops(&mut d, &std::collections::HashMap::new());
-    drop_default_densities(&mut d);
+    drop_default_ink_settings(&mut d);
     Ok((d, imported.story_warnings))
 }
 
@@ -467,7 +471,7 @@ fn import_within(
     }
     #[cfg(not(target_arch = "wasm32"))]
     resolve_pdf_crops(&mut document, &crop_sizes.borrow());
-    drop_default_densities(&mut document);
+    drop_default_ink_settings(&mut document);
     #[cfg(target_arch = "wasm32")]
     resolve_pdf_crops(&mut document, &std::collections::HashMap::new());
     #[cfg(not(target_arch = "wasm32"))]

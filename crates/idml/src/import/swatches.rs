@@ -1,8 +1,13 @@
+use designcraft_doc::inks::{InkType, checked_angle, checked_frequency};
+
 use super::frame::{Prefs, text_frame_options};
 use super::{
     Color, ColorType, El, Gradient, GradientKind, GradientStop, HashMap, HashSet, Importer, Styles, Swatch, SwatchValue, TextFrameOptions,
     TopLevelNode, names, swatch,
 };
+
+/// The highest trap order read: an ink set holds no more inks.
+const MAX_TRAP_ORDER: u32 = 65_536;
 
 impl<'r> Importer<'r> {
     // ---------- swatches ----------
@@ -48,20 +53,25 @@ impl<'r> Importer<'r> {
         }
     }
 
-    /// Ink Manager settings: inks converted to process, ink aliases, neutral densities and the
-    /// print flag. `swatches` are the imported colour swatches: a spot swatch named `Process Cyan`
+    /// Ink Manager settings: inks converted to process, ink aliases, neutral densities, the print
+    /// flag, trapping types and order, and screens. `swatches` are the imported colour swatches: a spot swatch named `Process Cyan`
     /// keeps its own ink. Every in-range spot density is kept; the engine drops those equal to the
-    /// default it computes through the working CMYK space.
+    /// default it computes through the working CMYK space, and trap orders equal to an ink's place.
     fn read_inks(&mut self, top: &[TopLevelNode], swatches: &[(String, Swatch)]) {
         let model_top: Vec<_> = top.iter().map(TopLevelNode::to_el).collect();
-        for e in craft_idml::model::inks(&model_top) {
+        let is_spot = |name: &str| swatches.iter().any(|(_, s)| s.name == name && matches!(s.value, SwatchValue::Color { color_type: ColorType::Spot, .. }));
+        let inks = craft_idml::model::inks(&model_top);
+        let trap_order = |e: &craft_idml::model::Ink| {
+            e.values.get("TrapOrder").and_then(|v| v.trim().parse::<u32>().ok()).filter(|n| (1..=MAX_TRAP_ORDER).contains(n))
+        };
+        // Inks numbered as they are listed: nobody changed the order.
+        let reordered = inks.iter().enumerate().any(|(i, e)| trap_order(e).is_some_and(|n| n as usize != i + 1));
+        for e in inks {
             let Some(raw) = e.name() else { continue };
             let reserved = raw.starts_with("$ID/");
             let raw = raw.strip_prefix("$ID/").unwrap_or(raw);
             // InDesign names its process inks `$ID/Process Cyan`; without `$ID/`, a spot swatch of that name is a spot ink.
-            let spot_swatch =
-                swatches.iter().any(|(_, s)| s.name == raw && matches!(s.value, SwatchValue::Color { color_type: ColorType::Spot, .. }));
-            let process = raw.strip_prefix("Process ").filter(|p| designcraft_doc::is_process_ink(p) && (reserved || !spot_swatch));
+            let process = raw.strip_prefix("Process ").filter(|p| designcraft_doc::is_process_ink(p) && (reserved || !is_spot(raw)));
             let name = process.unwrap_or(raw);
             if name.is_empty() || (process.is_none() && e.name().is_some_and(|n| n.starts_with("$ID/"))) {
                 continue;
@@ -70,8 +80,12 @@ impl<'r> Importer<'r> {
                 if e.convert_to_process() {
                     self.inks.to_process.push(name.to_string());
                 }
-                if let Some(a) = e.alias().filter(|a| !a.is_empty() && *a != name && !a.starts_with("$ID/")) {
-                    self.inks.aliases.push((name.to_string(), a.to_string()));
+                if let Some(a) = e.alias().filter(|a| !a.is_empty() && *a != name) {
+                    let bare = a.strip_prefix("$ID/").unwrap_or(a);
+                    let ink = bare.strip_prefix("Process ").filter(|p| designcraft_doc::is_process_ink(p) && (bare != a || !is_spot(a)));
+                    if let Some(to) = ink.or((bare == a).then_some(a)) {
+                        self.inks.aliases.push((name.to_string(), to.to_string()));
+                    }
                 }
             }
             let default = process.and_then(|p| craft_prepress::Process::ALL.into_iter().find(|q| q.name() == p)).map(|p| p.neutral_density());
@@ -82,12 +96,21 @@ impl<'r> Importer<'r> {
                 .and_then(craft_prepress::checked_neutral_density)
                 .filter(|d| default.is_none_or(|def| (d - def).abs() > 0.0005));
             let print = e.values.get("PrintInk") != Some("false");
-            if density.is_some() || !print {
-                self.inks.set(name, |s| {
-                    s.neutral_density = density;
-                    s.print = print;
-                });
-            }
+            let number = |key: &str| e.values.get(key).and_then(|v| v.trim().parse::<f64>().ok());
+            let ink_type = e.values.get("InkType").and_then(|v| crate::INK_TYPES.iter().find(|(n, _)| *n == v)).map(|(_, t)| *t);
+            let angle = number("Angle").and_then(checked_angle).filter(|a| *a != crate::unset_angle(process));
+            let frequency = number("Frequency").and_then(checked_frequency).filter(|f| *f != crate::UNSET_FREQUENCY);
+            // An order alone doesn't list an ink that has no swatch.
+            let set = density.is_some() || !print || angle.is_some() || frequency.is_some() || ink_type.is_some_and(|t| t != InkType::default());
+            let order = trap_order(&e).filter(|_| reordered && (set || process.is_some() || is_spot(name)));
+            self.inks.set(name, |s| {
+                s.neutral_density = density;
+                s.print = print;
+                s.ink_type = ink_type;
+                s.angle = angle;
+                s.frequency = frequency;
+                s.trap_sequence = order;
+            });
         }
     }
 

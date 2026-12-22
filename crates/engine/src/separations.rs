@@ -322,6 +322,50 @@ mod tests {
         assert!((inked as f64 - square).abs() < square * 0.1, "{inked} dark pixels, the square has {square}");
     }
 
+    /// A spot aliased to a process ink prints on that ink's plate, on its own while aliases are off, and on no plate of
+    /// its own while every spot converts.
+    #[test]
+    fn an_alias_to_a_process_ink_prints_on_its_plate_while_aliases_are_used() {
+        let mut s = document();
+        let gold_square = |s: &Session| {
+            let sheet = sheet(s);
+            (tint(&sheet, "Cyan", 122.0, 122.0), sheet.named("Gold").map(|_| tint(&sheet, "Gold", 122.0, 122.0)))
+        };
+        s.execute("ink.options", &json!({"ink": "Gold", "alias": "cyan"})).unwrap();
+        let (cyan, gold) = gold_square(&s);
+        assert!(cyan > 250 && gold.is_none(), "{cyan} {gold:?}");
+        s.execute("ink.options", &json!({"disableAliases": true})).unwrap();
+        let (cyan, gold) = gold_square(&s);
+        assert!(cyan == 0 && gold.is_some_and(|t| t > 250), "{cyan} {gold:?}");
+        s.execute("ink.options", &json!({"disableAliases": false, "allToProcess": true})).unwrap();
+        let (cyan, gold) = gold_square(&s);
+        assert!(cyan < 5 && gold.is_none(), "Gold's own CMYK, which has no cyan: {cyan} {gold:?}");
+    }
+
+    /// Use Standard Lab Values For Spots changes how a Lab spot looks in the composite and nothing else: not a CMYK
+    /// spot, not the plates.
+    #[test]
+    fn lab_values_change_only_how_lab_spots_look() {
+        let mut s = document();
+        // Brighter than any CMYK print.
+        s.execute("swatch.create", &json!({"name": "Vivid #1", "spot": true, "color": {"model": "lab", "l": 60, "a": 90, "b": 70}})).unwrap();
+        let id = s.execute("frame.create", &json!({"rect": [300, 400, 400, 500]})).unwrap()["id"].clone();
+        s.execute("object.fill", &json!({"swatch": "Vivid #1", "ids": [id]})).unwrap();
+        let at = |sheet: &Sheet, x: f64, y: f64| {
+            let img = sheet.image(&[], Overlay::None, true);
+            let k = f64::from(sheet.plates.dpi) / 72.0;
+            let i = (((y - sheet.area.y0) * k) as usize * sheet.plates.width as usize + ((x - sheet.area.x0) * k) as usize) * 4;
+            [img[i], img[i + 1], img[i + 2]]
+        };
+        let off = sheet(&s);
+        s.execute("ink.options", &json!({"useLabForSpots": true})).unwrap();
+        let on = sheet(&s);
+        assert_ne!(at(&off, 350.0, 450.0), at(&on, 350.0, 450.0), "the Lab spot");
+        assert_eq!(at(&off, 122.0, 122.0), at(&on, 122.0, 122.0), "the CMYK spot");
+        assert_eq!(off.inks(), on.inks());
+        assert_eq!(off.plates.planes, on.plates.planes);
+    }
+
     /// #2945: a page too large for 4 megapixels a plate at the dpi asked for is separated at a
     /// lower one, and the result says so; one that fits says nothing.
     #[test]

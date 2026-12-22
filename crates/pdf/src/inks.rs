@@ -457,6 +457,50 @@ mod tests {
         assert!(spot_output(&d, &ink_set(&d), "Gold").1);
     }
 
+    /// Every way three spots can be aliased (to nothing, each other, Cyan, a missing ink) and converted, under both
+    /// document switches, against the rules written out plainly: the first alias of a loop holds, an alias is followed
+    /// before the conversion of the ink it ends at, and a switch that leaves aliases unused leaves them all unused.
+    #[test]
+    fn plates_follow_the_rules_for_every_mix_of_aliases_and_conversions() {
+        const SPOTS: [&str; 3] = ["A", "B", "C"];
+        const TARGETS: [Option<&str>; 6] = [None, Some("A"), Some("B"), Some("C"), Some("Cyan"), Some("Missing")];
+        /// The ink `name` ends on along `aliases`.
+        fn end<'a>(aliases: &[(&'a str, &'a str)], name: &'a str) -> &'a str {
+            aliases.iter().find(|(from, _)| *from == name).map_or(name, |(_, to)| end(aliases, to))
+        }
+        let mut d = Document::new(&NewDocument::default());
+        for (i, name) in SPOTS.into_iter().enumerate() {
+            spot(&mut d, name, Color::Cmyk { c: 0.2 * i as f32, m: 0.2, y: 0.8, k: 0.1 });
+        }
+        for case in 0..6 * 6 * 6 * 8 * 4 {
+            let digit = |place: usize, base: usize| case / place % base;
+            let wanted = [TARGETS[digit(1, 6)], TARGETS[digit(6, 6)], TARGETS[digit(36, 6)]];
+            let converted: Vec<&str> = SPOTS.into_iter().enumerate().filter(|(i, _)| (digit(216, 8) >> i) & 1 == 1).map(|(_, n)| n).collect();
+            d.inks.aliases = SPOTS.iter().zip(wanted).filter_map(|(from, to)| Some((from.to_string(), to?.to_string()))).collect();
+            d.inks.to_process = converted.iter().map(|n| n.to_string()).collect();
+            d.inks.all_to_process = digit(1728, 2) == 1;
+            d.inks.disable_aliases = digit(3456, 2) == 1;
+
+            let mut stored: Vec<(&str, &str)> = Vec::new();
+            for (from, to) in SPOTS.into_iter().zip(wanted) {
+                if let Some(to) = to.filter(|to| *to != "Missing" && end(&stored, to) != from) {
+                    stored.push((from, to));
+                }
+            }
+            let used: &[(&str, &str)] = if d.inks.all_to_process || d.inks.disable_aliases { &[] } else { &stored };
+            let plate = |name: &'static str| {
+                let end = end(used, name);
+                (end == "Cyan" || !(d.inks.all_to_process || converted.contains(&end))).then(|| end.to_string())
+            };
+            let rows = rows(&d, &ink_set(&d));
+            let got: Vec<Option<String>> = rows.iter().filter(|r| r.kind == InkKind::Spot).map(|r| r.plate.clone()).collect();
+            assert_eq!(got, SPOTS.map(plate), "{:?}", d.inks);
+            let aliases = aliased_set(&d);
+            let kept = SPOTS.map(|n| aliases.lookup(n).and_then(|id| alias_name(&d, &aliases, id)));
+            assert_eq!(kept, SPOTS.map(|n| stored.iter().find(|(from, _)| *from == n).map(|(_, to)| to.to_string())), "{:?}", d.inks);
+        }
+    }
+
     #[test]
     fn spots_differing_in_case_are_duplicates_until_aliased() {
         let mut d = Document::new(&NewDocument::default());
