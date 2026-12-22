@@ -2,6 +2,9 @@ use super::{DesignApp, FIELD_H, Tokens, Value, block, divider, json, sel_info, s
 use crate::app::file_dialogs::Bound;
 
 mod sort;
+mod state;
+pub(crate) use state::show_placement;
+pub use state::{LinkKey, LinksViews, RowSize};
 
 /// Whether a Links action button was activated.
 struct LinkButton {
@@ -449,7 +452,7 @@ pub fn update_links(app: &mut DesignApp, target: Value) {
 /// in the layout: stories edited here whose files changed too.
 pub(crate) fn edited_linked_stories(app: &mut DesignApp, target: &Value) -> Vec<String> {
     let one = target.get("story").and_then(Value::as_u64);
-    let all = one.is_none() && target.get("asset").is_none();
+    let all = one.is_none() && target.get("asset").is_none() && target.get("assets").is_none();
     let wanted = |r: &Value| (all || (one.is_some() && r["story"].as_u64() == one)) && r["edited"] == true;
     // Which linked stories were edited in the layout is in the document. Only when one was are
     // the files asked whether it changed too: `links.list` asks every linked file, on this
