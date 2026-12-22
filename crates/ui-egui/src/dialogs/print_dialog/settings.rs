@@ -16,7 +16,7 @@ use super::{print_params, print_seed};
 use crate::DesignApp;
 use crate::dialogs::Dialog;
 
-const COMMAND: &str = "document.outputSettings";
+pub(super) const COMMAND: &str = "document.outputSettings";
 
 /// The draft field with the parameters the draft stood for when the dialog opened.
 pub(super) const OPENED: &str = "openedSettings";

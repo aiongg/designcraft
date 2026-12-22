@@ -657,6 +657,24 @@ fn good(key: &str) -> Value {
     }
 }
 
+/// A refusal of the command names its key first, so Print and Save show the section with the row it is about.
+#[test]
+fn each_refusal_leads_to_the_section_of_its_row() {
+    let mut app = kit::app(2, false);
+    for (job, section) in [
+        (json!({"layouts": ["flatten"]}), "general"),
+        (json!({"scaling": "marks"}), "setup"),
+        (json!({"flatten": "marks"}), "output"),
+        (json!({"sendData": "copies"}), "graphics"),
+        (json!({"colorManagement": {"handling": "copies"}}), "colorManagement"),
+    ] {
+        let mut dry = job.clone();
+        dry["dryRun"] = json!(true);
+        let why = app.session.execute("file.print", &dry).expect_err(&job.to_string()).to_string();
+        assert_eq!(super::named_section(&why).map(|spec| spec.id), Some(section), "{job}: {why}");
+    }
+}
+
 /// Every setting a document keeps is in one group, so none is forgotten when the settings are stored.
 #[test]
 fn every_stored_setting_is_in_one_group() {
