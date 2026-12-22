@@ -1,6 +1,7 @@
 #[path = "../support/image_fixtures.rs"]
 mod image_fixtures;
 
+mod booklet;
 mod button_actions;
 mod gradient_color_spaces;
 mod image_colour;

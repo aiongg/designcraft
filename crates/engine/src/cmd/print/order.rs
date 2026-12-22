@@ -55,7 +55,7 @@ impl PageOrder {
         Ok(Self { sequence, reverse_order })
     }
 
-    pub(super) fn apply(&self, base: Option<&[usize]>, page_count: usize) -> Result<Option<Vec<usize>>> {
+    pub(crate) fn apply(&self, base: Option<&[usize]>, page_count: usize) -> Result<Option<Vec<usize>>> {
         if base.is_none() && self.sequence == PageSequence::All && !self.reverse_order {
             return Ok(None);
         }
