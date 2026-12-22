@@ -6,11 +6,12 @@ mod general;
 mod image;
 mod layers;
 #[cfg(test)]
-mod option_tests;
+pub(super) mod option_tests;
 mod preview;
 
 use super::Dialog;
 use super::framework::{Form, body_room, main_window_rect};
+use super::placements;
 use crate::DesignApp;
 use crate::app::import_queue::{JOB, Source};
 use crate::i18n::tr;
@@ -303,7 +304,7 @@ fn crop(d: &Dialog) -> Option<designcraft_doc::PdfCrop> {
 // OK
 
 /// Keeps the dialog open with why it can't be accepted.
-fn keep(app: &mut DesignApp, mut d: Dialog, reason: String) -> Result<Value, String> {
+pub(super) fn keep(app: &mut DesignApp, mut d: Dialog, reason: String) -> Result<Value, String> {
     d.fields.insert("status".into(), json!(reason));
     d.announce_status = true;
     app.ui.dialog = Some(d);
@@ -356,22 +357,7 @@ fn confirm_page(app: &mut DesignApp, d: Dialog) -> Result<Value, String> {
     if let Some(ids) = d.fields.get("ids").filter(|v| v.is_array()) {
         params["ids"] = ids.clone();
     }
-    let target = d.fields.get("target").and_then(Value::as_u64);
-    let index = target.map(|uid| app.session.documents().iter().position(|doc| doc.uid == uid));
-    let shown = match index {
-        Some(None) => Err("The document this dialog was opened for has closed".to_string()),
-        Some(Some(index)) => {
-            // Undo puts back the document's id counter, so a frame made after it can take a stored id. Checked before
-            // activating, which would empty another document's place cursor.
-            let revision = d.fields.get("revision").and_then(Value::as_u64);
-            if revision.is_some() && revision != app.session.documents().get(index).map(|doc| doc.revision) {
-                Err("The document changed while the dialog was open".to_string())
-            } else {
-                app.run("file.activate", json!({"index": index})).and_then(|_| app.run("object.pdfPage", params))
-            }
-        }
-        None => app.run("object.pdfPage", params),
-    };
+    let shown = placements::activate(app, &d).and_then(|()| app.run("object.pdfPage", params));
     match shown {
         Ok(shown) => {
             // A page that lacks the box to crop to.

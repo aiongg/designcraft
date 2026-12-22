@@ -491,7 +491,7 @@ pub const UI_COMMANDS: &[(&str, &str, Option<&str>, &str)] = &[
     ("window.hidePanelsExceptTools", "Show/Hide Panels Except Tools", Some("Shift+Tab"), "{}"),
     ("window.nextDocument", "Next Document", Some("Cmd+F6"), "{}"),
     ("window.previousDocument", "Previous Document", Some("Cmd+Shift+F6"), "{}"),
-    ("app.layerOptions", "Object Layer Options…", None, "{} — show or hide the layers of the selected placed PDF"),
+    ("app.layerOptions", "Object Layer Options…", None, "{} — show or hide the layers of the selected placed graphics; refused when none has layers"),
     ("app.pdfPage", "Placed PDF Page…", None, "{} — choose which page or artboard the selected placed PDF shows"),
     (
         "app.layerOptionsDialog",

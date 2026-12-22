@@ -1168,14 +1168,10 @@ fn run_ui_part3(app: &mut DesignApp, id: &str, p: &Value) -> Option<Result<Value
             crate::dialogs::open_color_group_options(app, p.get("name").and_then(Value::as_str).unwrap_or("")).map(|()| Value::Null)
         }
         "app.layerOptions" => {
-            let layers = match app.session.execute("object.pdfLayers", &json!({})) {
-                Ok(v) => v,
-                Err(e) => return Some(Err(e.to_string())),
-            };
-            app.ui.dialog = Some(crate::dialogs::Dialog::new(
-                "layerOptions",
-                json!({"useDefaults": !layers.as_array().and_then(|a| a.first()).and_then(|l| l["overridden"].as_bool()).unwrap_or(false), "layers": layers}),
-            ));
+            match crate::dialogs::object_layers::dialog(app) {
+                Ok(d) => app.ui.dialog = Some(d),
+                Err(e) => return Some(Err(e)),
+            }
             Ok(Value::Null)
         }
         "app.pdfPage" => {

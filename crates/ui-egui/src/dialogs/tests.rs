@@ -39,11 +39,11 @@ fn layer_options_confirm_without_the_menu_fields_keeps_file_defaults() {
     app.ui.dialog = Some(Dialog::new("layerOptions", json!({})));
     confirm(&mut app).unwrap();
     assert!(!app.session.doc().unwrap().doc.item(id).unwrap().has_pdf_layer_override(), "an untouched dialog keeps the file defaults");
-    // The menu's own dialog still asks for an explicit all-on choice when that is the state
-    // it was opened in; a layerless PDF refuses it rather than accepting an empty override.
+    // Fields that ask for an explicit all-on choice still get it; a layerless PDF refuses it
+    // rather than accepting an empty override.
     app.ui.dialog = Some(Dialog::new("layerOptions", json!({"useDefaults": false, "layers": []})));
     let err = confirm(&mut app).unwrap_err();
-    assert!(err.contains("could not be changed"), "{err}");
+    assert!(err.contains("no layers"), "{err}");
     assert!(!app.session.doc().unwrap().doc.item(id).unwrap().has_pdf_layer_override(), "a layerless PDF never takes an explicit choice");
 }
 

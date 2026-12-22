@@ -8,12 +8,13 @@
 
 use super::Dialog;
 use super::framework::Form;
+use super::layer_list::{self, Layer};
 use crate::DesignApp;
 use craft_behavior::{Anchor9, EditEvent, Mixed};
 use craft_ui_panels::sections::GroupBox;
 use craft_ui_widgets::buttons::Button;
 use craft_ui_widgets::choice::Checkbox;
-use craft_ui_widgets::contract::{Bind, Entry, Gap, LeastHeight, Props as _, Show as _, ShowContainer as _};
+use craft_ui_widgets::contract::{Bind, Entry, Gap, LeastHeight, Props as _, Show as _, ShowContainer as _, Sizing};
 use craft_ui_widgets::display::{Divider, Shade, Text};
 use craft_ui_widgets::form::{Field, FieldGroup};
 use craft_ui_widgets::layout_components::{Row, Stack};
@@ -31,7 +32,7 @@ pub(crate) const FITTING_OPTIONS: Form = Form::new(fitting_options);
 pub(crate) const POLYGON_SETTINGS: Form = Form::new(polygon_settings);
 /// Generate QR Code.
 pub(crate) const QR_CODE: Form = Form::new(qr_code);
-/// Object Layer Options (the layers of a placed PDF).
+/// Object Layer Options (the layers of the placed graphics).
 pub(crate) const LAYER_OPTIONS: Form = Form::new(layer_options);
 
 /// What a spinner measure field holds: a length from nothing to the largest page.
@@ -586,35 +587,32 @@ fn qr_code(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bool> {
 fn layer_options(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bool> {
     let lang = app.ui.language.as_str();
     let tr = |s: &str| crate::i18n::tr(lang, s).to_string();
-    let layers = d.fields.get("layers").and_then(Value::as_array).cloned().unwrap_or_default();
+    let rows = d.fields.get("layers").and_then(Value::as_array).cloned().unwrap_or_default();
+    let mut layers: Vec<Layer> = rows.iter().map(Layer::read).collect();
     Stack::new().id_salt("frame_layers").fill_width().show(ui, |ui, _| {
         if layers.is_empty() {
             message(ui, &tr("This PDF has no layers."));
         }
-        let mut now = layers.clone();
-        let mut changed = false;
-        for (at, layer) in layers.iter().enumerate() {
-            let visible = layer["visible"].as_bool().unwrap_or(true);
-            let name = layer["name"].as_str().unwrap_or("").to_owned();
-            let out = Checkbox::new(Bind::given(visible)).label(name).id_salt(("frame_layer", at)).show(ui);
-            if let Some(on) = out.events.committed().copied().filter(|on| *on != visible)
-                && let Some(o) = now[at].as_object_mut()
-            {
-                o.insert("visible".into(), json!(on));
-                changed = true;
+        let changed = layer_list::show(ui, lang, &mut layers);
+        let reset = Button::new(tr("Use File Defaults")).id_salt("frame_layers_defaults").show(ui).clicked();
+        if changed || reset {
+            let mut rows = rows.clone();
+            for (row, layer) in rows.iter_mut().zip(&layers) {
+                let Some(row) = row.as_object_mut() else { continue };
+                row.insert("visible".into(), json!(if reset { layer.original } else { layer.visible }));
+                if reset {
+                    // The graphics no longer show what the dialog opened with: every row is a choice from here on.
+                    row.remove("shown");
+                }
             }
+            d.fields.insert("layers".into(), json!(rows));
+            d.fields.insert("useDefaults".into(), json!(reset));
+            // The refusal was about the choice before.
+            d.fields.remove("status");
         }
-        if changed {
-            d.fields.insert("layers".into(), json!(now));
-            d.fields.insert("useDefaults".into(), json!(false));
-        }
-        if Button::new(tr("Use File Defaults")).id_salt("frame_layers_defaults").show(ui).clicked() {
-            let mut defaults = layers.clone();
-            for layer in &mut defaults {
-                layer["visible"] = layer["default"].clone();
-            }
-            d.fields.insert("layers".into(), json!(defaults));
-            d.fields.insert("useDefaults".into(), json!(true));
+        let status = d.s("status");
+        if !status.is_empty() {
+            Text::new(tr(&status)).sizing(Sizing::FillWidth).show(ui);
         }
     });
     None
@@ -921,7 +919,7 @@ mod tests {
         app.ui.dialog = Some(Dialog::new("layerOptions", json!({"useDefaults": true, "layers": layers})));
         let mut h = harness(app);
         let _ = h.get_by_role_and_label(Role::Dialog, "Object Layer Options");
-        click(&mut h, Role::CheckBox, "Background");
+        click(&mut h, Role::CheckBox, "Show layer Background");
         assert_eq!(dialog(&h).fields["layers"][0]["visible"], false);
         assert_eq!(dialog(&h).fields["layers"][1]["visible"], true);
         assert!(!dialog(&h).b("useDefaults"));
