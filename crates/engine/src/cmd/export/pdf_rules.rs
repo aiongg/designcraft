@@ -82,7 +82,7 @@ pub fn unavailable(s: &PdfState) -> Vec<Unavailable> {
     let mut rule = |key, value, reason: String, refusal: Option<String>| out.push(Unavailable { key, value, reason, refusal });
     let label = s.standard.label();
     if !layers_allowed(s.standard, s.version) {
-        let reason = if s.version.has_layers() { format!("{label} files can't have PDF layers.") } else { "Layers need PDF 1.5 or later.".into() };
+        let reason = if s.standard.flattens() { format!("{label} files can't have PDF layers.") } else { "Layers need PDF 1.5 or later.".into() };
         rule("createLayers", None, reason, Some("`createLayers` needs PDF 1.5 or later and no PDF/X-1a or PDF/X-3 standard".into()));
     }
     if s.standard != Standard::None {
@@ -114,7 +114,12 @@ pub fn unavailable(s: &PdfState) -> Vec<Unavailable> {
     }
     // The viewer entry exists in every version, so the command writes it.
     if matches!(s.version, Compatibility::Pdf13 | Compatibility::Pdf14) {
-        rule("pageLayout", None, "Layout needs PDF 1.5 or later.".into(), None);
+        let reason = if s.standard.versions().contains(&Compatibility::Pdf15) {
+            "Layout needs PDF 1.5 or later.".into()
+        } else {
+            format!("Layout needs PDF 1.5 or later, which {label} files can't have.")
+        };
+        rule("pageLayout", None, reason, None);
     }
     if s.standard.flattens() {
         rule("tagged", None, format!("{label} files aren't tagged."), None);

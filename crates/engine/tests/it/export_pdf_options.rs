@@ -74,6 +74,32 @@ fn the_catalogue_and_the_export_refuse_the_same() {
     }
 }
 
+/// A reason that asks for a later PDF version can be followed: the standard takes one that lifts the
+/// rule. Where it takes none, the reason names the standard.
+#[test]
+fn a_reason_asks_only_for_a_version_the_standard_takes() {
+    let mut s = session(1);
+    let mut options = |params: Value| s.execute("file.pdfOptions", &params).unwrap();
+    let mut asked = 0;
+    for standard in options(json!({}))["standards"].as_array().unwrap() {
+        let versions = standard["compatibility"].as_array().unwrap();
+        let mut rules = |version: &Value| {
+            let listed = options(json!({"standard": standard["id"], "compatibility": version}));
+            listed["unavailable"].as_array().unwrap().clone()
+        };
+        let latest: Vec<Value> = rules(versions.last().unwrap()).iter().map(|rule| rule["key"].clone()).collect();
+        for rule in versions.iter().flat_map(rules) {
+            let reason = rule["reason"].as_str().unwrap();
+            if rule["value"].is_null() && reason.contains("or later") {
+                asked += 1;
+                let named = reason.contains(standard["name"].as_str().unwrap());
+                assert_eq!(latest.contains(&rule["key"]), named, "{}: {reason}", standard["id"]);
+            }
+        }
+    }
+    assert!(asked > 0);
+}
+
 #[test]
 fn separate_files_hold_one_page_each_and_replace_nothing_unasked() {
     let dir = tempfile::tempdir().unwrap();
