@@ -41,7 +41,7 @@ pub(super) fn download_document(app: &mut DesignApp, after: super::run::After) -
 fn download_as(app: &mut DesignApp, format: designcraft_engine::SaveFormat) -> Result<Value, String> {
     let name = app.session.active().map(|d| format!("{}.{}", d.doc.title, format.extension())).ok_or("no document")?;
     let ser = match format {
-        designcraft_engine::SaveFormat::Idml => app.run("file.exportIdml", json!({}))?,
+        designcraft_engine::SaveFormat::Idml => app.run("file.exportIdml", json!({"allowLoss": true}))?,
         designcraft_engine::SaveFormat::Designcraft => app.run("file.serialize", json!({}))?,
     };
     let bytes = designcraft_engine::cmd::base64_decode(ser["base64"].as_str().unwrap_or_default());

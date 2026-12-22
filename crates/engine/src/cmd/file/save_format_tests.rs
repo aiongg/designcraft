@@ -189,7 +189,10 @@ fn hyphenation_exceptions_are_reported_as_an_idml_loss() {
     assert!(e.to_string().starts_with(super::bytes::LOSSY_IDML_SAVE), "{e}");
     assert!(!path.exists(), "nothing written");
 
-    let exported = s.execute("file.exportIdml", &json!({})).unwrap();
+    let e = s.execute("file.exportIdml", &json!({"path": path.to_string_lossy()})).unwrap_err().to_string();
+    assert!(e.contains("1 hyphenation exception") && !path.exists(), "an export asks for `allowLoss` too: {e}");
+    let exported = s.execute("file.exportIdml", &json!({"allowLoss": true})).unwrap();
+    assert_eq!(exported["losses"]["hyphenationExceptions"], 1);
     let warnings = |v: &serde_json::Value| v["warnings"].to_string().matches("hyphenation exception").count();
     assert!(warnings(&exported) > warnings(&clean), "{}", exported["warnings"]);
     let _ = std::fs::remove_dir_all(&dir);

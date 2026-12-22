@@ -56,6 +56,7 @@ mod cjk;
 mod export;
 mod import;
 mod names;
+mod round_trip;
 mod ruby;
 mod xml;
 
@@ -65,11 +66,13 @@ mod tests;
 pub use check::{Checked, Problem, ProblemKind, check};
 pub use craft_idml::is_idml;
 pub use craft_idml::value::{base64_decode, base64_encode};
-pub use export::{ExportOptions, export_idml, export_idml_report, export_idml_with};
+pub use export::{ExportOptions, export_idml, export_idml_report, export_idml_steps, export_idml_with};
 pub use import::{
     GlyphChar, Imported, import_idml, import_idml_linked, import_idml_report, import_idml_report_with_fonts, import_idml_report_with_previews,
     import_idml_with,
 };
+
+pub use round_trip::{Difference, round_trip_diff};
 
 /// What an IDML package can't keep of a document (see [`unwritten`]): a save that writes IDML
 /// loses it.
