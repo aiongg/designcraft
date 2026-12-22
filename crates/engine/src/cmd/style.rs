@@ -4,7 +4,7 @@ use designcraft_color::{Swatch, SwatchValue};
 use designcraft_doc::{CharAttrs, CharacterStyle, Effects, Item, ObjectStyle, ParaAttrs, ParagraphStyle, Styles};
 use serde_json::{Value, json};
 
-use super::{CommandSpec, bad, cmd, has_doc, has_text_or_frames, has_text_or_selection, ok, str_param};
+use super::{CommandSpec, bad, cmd, has_doc, has_text_or_frames, has_text_or_selection, ok, str_param, typed_param};
 use crate::{Result, Session};
 
 mod color;
@@ -266,7 +266,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "New Color Swatch…",
             [],
             None,
-            "{name?, color: \"#rrggbb\"|{c,m,y,k}(0..100)|[r,g,b](0..255)|{model: rgb|cmyk|gray, …}(0..1)|{model: lab|hsb, …} (as object.color), spot?: bool, nameWithValue?: bool (the name is the colour's values and follows them; `name` is ignored)} | {name? (\"New Gradient Swatch\"), gradient: {kind?: linear|radial, stops: [{location: 0–100, swatch?: the name of a colour or tint swatch or [Paper] | color?, opacity?: 0–100, midpoint?: 13–87}]}} | {name? (\"<base> <n>%\"), base: a listed colour swatch or [Black] or a tint swatch (its own base is taken and the tints are multiplied), tint: 0–1} → {name, base?, tint?} — the name is numbered when taken by a listed swatch; `base` and `tint` are those of the tint swatch made; a [Paper] stop shows the paper colour and prints no ink; [None], [Registration] and gradients can't be stops",
+            "{name?, color: \"#rrggbb\"|{c,m,y,k}(0..100)|[r,g,b](0..255)|{model: rgb|cmyk|gray, …}(0..1)|{model: lab|hsb, …} (as object.color), spot?: bool, nameWithValue?: bool (the name is the colour's values and follows them; `name` is ignored)} | {name? (\"New Gradient Swatch\"), gradient: {kind?: linear|radial, stops: [{location: 0–100, swatch?: the name of a colour or tint swatch or [Paper] | color?, from?: the open document `swatch` is in (as object.applyPaint's), opacity?: 0–100, midpoint?: 13–87}]}} | {name? (\"<base> <n>%\"), base: a listed colour swatch or [Black] or a tint swatch (its own base is taken and the tints are multiplied), tint: 0–1} → {name, base?, tint?} — the name is numbered when taken by a listed swatch; `base` and `tint` are those of the tint swatch made; a [Paper] stop shows the paper colour and prints no ink; [None], [Registration] and gradients can't be stops",
             has_doc,
             create_swatch
         ),
@@ -284,7 +284,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Gradient",
             [],
             None,
-            "{kind?: linear|radial, stops?: [{location: 0–100, color: \"#rrggbb\"|{c,m,y,k}(0..100)|[r,g,b](0..255)|{model: rgb|cmyk|gray, …}(0..1) | swatch: a color or tint swatch's name or [Paper] (its color on screen, its inks in print; [Paper] prints none), from?: the open document `swatch` is in (as object.applyPaint's), opacity?: 0–100, midpoint?: 13–87}], reverse?: bool, angle?: degrees, from?: [x,y], to?: [x,y] (spread coords: the Gradient Swatch tool's drag), target?: fill|stroke, cells?: bool, ids?} → {swatch, kind, stops: [{location, color, value: {model, …}, swatch?, opacity, midpoint}], cells?} — edits the fill's (or the stroke's) gradient (an unnamed gradient unless it equals a gradient swatch); `cells`: the selected table cells' fill (the first cell's gradient is edited; each cell gets the swatch at full tint and `angle` when given; no from/to, fill only)",
+            "{kind?: linear|radial, stops?: [{location: 0–100, color: \"#rrggbb\"|{c,m,y,k}(0..100)|[r,g,b](0..255)|{model: rgb|cmyk|gray, …}(0..1) | swatch: a color or tint swatch's name or [Paper] (its color on screen, its inks in print; [Paper] prints none), from?: the open document `swatch` is in (as object.applyPaint's), opacity?: 0–100, midpoint?: 13–87}], reverse?: bool, angle?: degrees, from?: [x,y], to?: [x,y] (spread coords: the Gradient Swatch tool's drag), target?: fill|stroke, cells?: bool, ids?} → {swatch, kind, stops: [{location, color, value: {model, …}, swatch?, opacity, midpoint}], cells?} — edits the fill's (or the stroke's) gradient (an unnamed gradient unless it equals a gradient swatch), starting from white to black where there is none (in a print document no ink to 100 % black); no undo step when nothing changes; `cells`: the selected table cells' fill (the first cell's gradient is edited; each cell gets the swatch at full tint and `angle` when given; no from/to, fill only)",
             |s| if s.active().is_some_and(|d| d.selection.cells.is_some() || d.selection.anchored.is_some()) {
                 super::has_doc(s)
             } else {

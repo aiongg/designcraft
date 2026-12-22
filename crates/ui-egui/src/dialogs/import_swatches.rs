@@ -157,8 +157,7 @@ impl Listing {
             }
             groups.push(Group { name: group.name.clone(), members });
         }
-        let uses: Vec<Vec<usize>> =
-            read.swatches.iter().map(|w| w.uses.iter().filter_map(|name| at.get(name.as_str()).copied()).collect()).collect();
+        let uses: Vec<Vec<usize>> = read.swatches.iter().map(|w| w.uses.iter().filter_map(|name| at.get(name.as_str()).copied()).collect()).collect();
         let brought: Vec<Brings> = (0..uses.len())
             .map(|at| match brings(&uses, at).as_slice() {
                 [] => Brings::Nothing,
@@ -283,11 +282,7 @@ impl Checks {
     }
 
     fn all(listing: &Listing) -> Self {
-        Checks {
-            on: vec![true; listing.items.len()],
-            in_group: listing.groups.iter().map(|g| g.members.len()).collect(),
-            total: listing.items.len(),
-        }
+        Checks { on: vec![true; listing.items.len()], in_group: listing.groups.iter().map(|g| g.members.len()).collect(), total: listing.items.len() }
     }
 
     fn is_on(&self, at: usize) -> bool {
@@ -474,7 +469,11 @@ impl Picker {
         let mut folded = self.view.folded.clone();
         let groups = if change.all { 0..listing.groups.len() } else { group..group + 1 };
         for group in groups {
-            if change.open { folded.remove(&group) } else { folded.insert(group) };
+            if change.open {
+                folded.remove(&group)
+            } else {
+                folded.insert(group)
+            };
         }
         self.view = Arc::new(View::new(listing, folded));
         // The selected swatch went with its group.
@@ -642,7 +641,8 @@ fn body(app: &DesignApp, ui: &mut Ui, d: &Dialog, picker: &mut Picker) {
         note(ui, tr(lang, NO_SWATCHES).to_owned());
     } else {
         let before = picker.checks.total;
-        list(lang, ui, d.document.is_none(), picker, &listing);
+        let inks = app.session.active().is_some_and(|st| st.doc.settings.intent == designcraft_doc::Intent::Print);
+        list(lang, ui, d.document.is_none(), inks, picker, &listing);
         Row::new().id_salt("import_swatches_all").show(ui, |ui, _| {
             if Button::new(tr(lang, "Select All").to_owned()).id_salt("import_swatches_select_all").show(ui).clicked() {
                 picker.checks = Arc::new(Checks::all(&listing));
@@ -761,13 +761,11 @@ impl ItemSource<usize> for Rows<'_> {
 }
 
 /// The swatches under their groups, each with its check box. `defaults`: they go to the default swatches.
-fn list(lang: &str, ui: &mut Ui, defaults: bool, picker: &mut Picker, listing: &Listing) {
+/// `inks`: they go to a print document, which blends gradients with Lab stops as inks.
+fn list(lang: &str, ui: &mut Ui, defaults: bool, inks: bool, picker: &mut Picker, listing: &Listing) {
     let (view, checks, added) = (picker.view.clone(), picker.checks.clone(), picker.added.clone());
     let rows = Rows { listing, view: &view, checks: &checks };
-    let columns = vec![
-        ColumnSpec::toggle(CHECK, Label::Empty, ToggleColumn::default()),
-        ColumnSpec::new(NAME, Label::Empty, ColumnWidth::fill(1.0)),
-    ];
+    let columns = vec![ColumnSpec::toggle(CHECK, Label::Empty, ToggleColumn::default()), ColumnSpec::new(NAME, Label::Empty, ColumnWidth::fill(1.0))];
     let check_name = tr(lang, "Import {row}").to_owned();
     let find = |name: &str| listing.find(name);
     let mut selection = picker.row.map_or_else(Selection::default, Selection::single);
@@ -790,7 +788,7 @@ fn list(lang: &str, ui: &mut Ui, defaults: bool, picker: &mut Picker, listing: &
                 Key::Swatch(at) => {
                     let Some(item) = listing.items.get(at) else { return ListRow::spacer() };
                     let row = match listing.find(&item.name) {
-                        Some(w) => swatch_row(lang, w, &find),
+                        Some(w) => swatch_row(lang, w, &find, inks),
                         None => ListRow::new(item.name.clone()),
                     };
                     let row = row.depth(usize::from(item.group.is_some()));

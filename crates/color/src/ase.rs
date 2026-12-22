@@ -329,7 +329,8 @@ mod tests {
         let gray = |name: &str| color_block(name, b"Gray", &[0.5], 2);
         let start = |name: &str| block(GROUP_START, &name_bytes(name));
         let end = || block(GROUP_END, &[]);
-        let bytes = file(&[end(), gray("a"), start("Outer"), gray("b"), start("Inner"), gray("c"), end(), gray("d"), end(), start("Open"), gray("e")]);
+        let bytes =
+            file(&[end(), gray("a"), start("Outer"), gray("b"), start("Inner"), gray("c"), end(), gray("d"), end(), start("Open"), gray("e")]);
         let read = read(&bytes).unwrap();
         let names = |list: &[Swatch]| list.iter().map(|w| w.name.clone()).collect::<Vec<_>>().join(" ");
         assert_eq!(names(&read.loose), "a d");

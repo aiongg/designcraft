@@ -350,20 +350,27 @@ pub enum StopRefusal {
 
 /// The colour a gradient stop on swatch `name` shows: that of a colour, a tint or `[Paper]`.
 pub fn stop_color(swatches: &[Swatch], name: &str) -> Result<Color, StopRefusal> {
-    let find = |name: &str| swatches.iter().find(|s| s.name == name);
-    let w = find(name).ok_or(StopRefusal::Missing)?;
-    match w.color_source(&find).map(|s| &s.value) {
+    stop_color_with(&find_in(swatches), name)
+}
+
+/// [`stop_color`] in the list `find` looks in.
+pub fn stop_color_with(find: FindSwatch<'_, '_>, name: &str) -> Result<Color, StopRefusal> {
+    match find(name).ok_or(StopRefusal::Missing)?.color_source(find).map(|s| &s.value) {
         Some(SwatchValue::Gradient { .. }) => Err(StopRefusal::Gradient),
         Some(SwatchValue::None | SwatchValue::Registration) => Err(StopRefusal::Special),
-        Some(SwatchValue::Paper { .. } | SwatchValue::Color { .. }) => resolve(swatches, name, 1.0).ok_or(StopRefusal::NoColor),
+        Some(SwatchValue::Paper { .. } | SwatchValue::Color { .. }) => resolve_with(find, name, 1.0).ok_or(StopRefusal::NoColor),
         Some(SwatchValue::Tint { .. }) | None => Err(StopRefusal::NoColor),
     }
 }
 
 /// Whether swatch `name` is `[Paper]` or a tint of it: it shows the paper colour and prints no ink.
 pub fn is_paper(swatches: &[Swatch], name: &str) -> bool {
-    let find = |name: &str| swatches.iter().find(|s| s.name == name);
-    find(name).and_then(|w| w.color_source(&find)).is_some_and(|w| matches!(w.value, SwatchValue::Paper { .. }))
+    is_paper_with(&find_in(swatches), name)
+}
+
+/// [`is_paper`] in the list `find` looks in.
+pub fn is_paper_with(find: FindSwatch<'_, '_>, name: &str) -> bool {
+    find(name).and_then(|w| w.color_source(find)).is_some_and(|w| matches!(w.value, SwatchValue::Paper { .. }))
 }
 
 /// Tint = ink percentage: CMYK/Gray components scale; RGB and Lab mix towards white.
@@ -459,8 +466,22 @@ mod tests {
     #[test]
     fn tint_cycles_terminate() {
         let s = vec![
-            Swatch { name: "a".into(), value: SwatchValue::Tint { base: "b".into(), tint: 0.5 }, locked: false, named: true, hidden: false, imported: false },
-            Swatch { name: "b".into(), value: SwatchValue::Tint { base: "a".into(), tint: 0.5 }, locked: false, named: true, hidden: false, imported: false },
+            Swatch {
+                name: "a".into(),
+                value: SwatchValue::Tint { base: "b".into(), tint: 0.5 },
+                locked: false,
+                named: true,
+                hidden: false,
+                imported: false,
+            },
+            Swatch {
+                name: "b".into(),
+                value: SwatchValue::Tint { base: "a".into(), tint: 0.5 },
+                locked: false,
+                named: true,
+                hidden: false,
+                imported: false,
+            },
         ];
         assert_eq!(resolve(&s, "a", 1.0), None);
     }

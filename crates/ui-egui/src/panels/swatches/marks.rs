@@ -423,9 +423,10 @@ pub(super) fn with_marks<'r>(row: ListRow<'r>, lang: &str, marks: RowMarks) -> L
     })
 }
 
-/// The row of `sw` in a list outside the panel: its chip, its name and its marks. `find` looks up what it is made from.
-pub(crate) fn swatch_row<'r>(lang: &str, sw: &Swatch, find: FindSwatch<'_, '_>) -> ListRow<'r> {
-    let (color, gradient) = crate::widgets::swatch_colors_with(find, &sw.name, 1.0);
+/// The row of `sw` in a list outside the panel: its chip, its name and its marks. `find` looks up what it is made from;
+/// `inks`: a gradient with a Lab stop blends as a print document's does.
+pub(crate) fn swatch_row<'r>(lang: &str, sw: &Swatch, find: FindSwatch<'_, '_>, inks: bool) -> ListRow<'r> {
+    let (color, gradient) = crate::widgets::swatch_colors_with(find, &sw.name, 1.0, inks);
     let marks = row_marks(sw, find);
     let row = ListRow::new(sw.name.clone()).accessible_name(row_label(lang, &sw.name, marks));
     let row = row.lead_painter(move |cx: &ContentPainterCx<'_>, slot: Rect| {
