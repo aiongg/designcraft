@@ -14,7 +14,7 @@ use designcraft_engine::Session;
 use designcraft_engine::cmd::{UnknownOutputSetting, output_settings_from_params, print_stored_keys};
 use serde_json::{Map, Value, json};
 
-use super::{kept_params, print_seed, scope, settings_params};
+use super::{kept_params, names::Names, plain, print_seed, scope, settings_params};
 use crate::DesignApp;
 use crate::dialogs::Dialog;
 
@@ -87,7 +87,8 @@ pub(super) fn recall(app: &mut DesignApp, d: &mut Dialog) {
     if otherwise.is_empty() {
         return;
     }
-    let whys: Vec<&str> = otherwise.iter().map(|(_, why)| why.as_str()).collect();
+    let names = Names::of(app, d);
+    let whys: Vec<String> = otherwise.iter().map(|(_, why)| names.in_words(why)).collect();
     let said = "Some saved print settings could not be used here. They stay saved with the document until you change them: {message}";
     super::say(d, crate::i18n::tr(&app.ui.language, said).replace("{message}", &whys.join("; ")));
 }
@@ -179,7 +180,7 @@ fn usable(
             one.insert(key.clone(), value.clone());
             match output_settings_from_params(s, OutputKind::Print, "file.print", &Value::Object(one), UnknownOutputSetting::Refuse) {
                 Ok(valid) => usable.extend(valid.0.into_iter().filter(|(member, _)| member == key)),
-                Err(e) => refused.push((key.clone(), format!("`{key}` ({e})"))),
+                Err(e) => refused.push((key.clone(), format!("`{key}` ({})", plain(&e.to_string())))),
             }
         }
     }

@@ -417,7 +417,7 @@ fn a_stored_value_this_build_refuses_is_left_out() {
     crate::dialogs::open_print(&mut app);
     let d = app.ui.dialog.as_ref().unwrap();
     assert_eq!((d.s("copies"), d.s("duplex")), ("4".to_owned(), "default".to_owned()));
-    assert!(d.s(super::host::NOTICE).contains("sideways"), "{:?}", d.fields);
+    assert!(d.s(super::host::NOTICE).contains("Two-sided (unknown Two-sided `sideways`"), "{:?}", d.fields);
 }
 
 /// The Summary follows the other sections while the dialog is open.
@@ -1165,6 +1165,12 @@ fn save(app: &mut DesignApp) -> Result<Value, String> {
     crate::dialogs::confirm(app)
 }
 
+/// The setting `key` as the open dialog says it: by its row's name, or quoted when it has none.
+fn shown_name(app: &mut DesignApp, key: &str) -> String {
+    let d = app.ui.dialog.clone().unwrap();
+    super::names::in_words(app, &d, &format!("`{key}`"))
+}
+
 /// Changes one field of the open draft as the control channel does.
 fn set(app: &mut DesignApp, key: &str, value: Value) {
     app.ui.dialog.as_mut().unwrap().set_field(key, value);
@@ -1194,8 +1200,8 @@ fn a_refused_stored_value_survives_save() {
         store_unchecked(&mut app, &lost);
         crate::dialogs::open_print(&mut app);
         let notice = app.ui.dialog.as_ref().unwrap().s(super::host::NOTICE);
-        for key in ["duplex", "fromLater", "colorManagement"] {
-            assert!(notice.contains(key), "{key} is named: {notice}");
+        for name in ["Two-sided", "`fromLater`", "Color Management"] {
+            assert!(notice.contains(name), "{name} is named: {notice}");
         }
         set(&mut app, "copies", json!(5));
         if print {
@@ -1315,8 +1321,8 @@ fn a_refused_setting_gives_way_to_every_control_of_its_group() {
         settings[key] = lost.clone();
         store_unchecked(&mut app, &settings);
         crate::dialogs::open_print(&mut app);
-        let notice = app.ui.dialog.as_ref().unwrap().s(super::host::NOTICE);
-        assert!(notice.contains(key), "{key} is named: {notice}");
+        let (name, notice) = (shown_name(&mut app, key), app.ui.dialog.as_ref().unwrap().s(super::host::NOTICE));
+        assert!(notice.contains(&format!("{name} (")), "{key} is named: {notice}");
         set(&mut app, "copies", json!(5));
         save(&mut app).unwrap();
         let kept = stored(&mut app);
@@ -1521,7 +1527,8 @@ fn save_writes_the_groups_that_changed_and_no_others() {
                 let before = of_group(app);
                 let said = opened.s(super::host::NOTICE);
                 for key in settings.as_object().unwrap().keys() {
-                    assert_eq!(said.contains(&format!("`{key}` (")), named.contains(&key.as_str()), "{context}: `{key}` in {said}");
+                    let name = shown_name(app, key);
+                    assert_eq!(said.contains(&format!("{name} (")), named.contains(&key.as_str()), "{context}: `{key}` in {said}");
                 }
                 if edit != Edit::Another {
                     set(app, field, values[0].clone());
@@ -1615,8 +1622,8 @@ fn a_kept_partner_does_not_come_alive() {
         let mut app = kit::app(3, false);
         store_unchecked(&mut app, &settings);
         crate::dialogs::open_print(&mut app);
-        let notice = app.ui.dialog.as_ref().unwrap().s(super::host::NOTICE);
-        assert!(notice.contains(&format!("`{named}` (contradicts")), "{notice}");
+        let (name, notice) = (shown_name(&mut app, named), app.ui.dialog.as_ref().unwrap().s(super::host::NOTICE));
+        assert!(notice.contains(&format!("{name} (contradicts")), "{notice}");
         set(&mut app, field, value);
         let left = |settings: &Value| settings.get(named).filter(|v| !v.is_null()).map_or(json!(""), Value::clone);
         assert_eq!(left(&print_params(app.ui.dialog.as_ref().unwrap())), partner);
@@ -1668,8 +1675,8 @@ fn settings_understood_in_part_stay_until_their_control_changes() {
     store_unchecked(&mut app, &later);
     crate::dialogs::open_print(&mut app);
     let d = app.ui.dialog.as_ref().unwrap();
-    for key in ["marks", "bleed", "pageNumbering", "printer"] {
-        assert!(d.s(super::host::NOTICE).contains(key), "{key} is named: {}", d.s(super::host::NOTICE));
+    for name in ["Marks (", "Bleed (", "`pageNumbering` (", "Printer ("] {
+        assert!(d.s(super::host::NOTICE).contains(name), "{name} is named: {}", d.s(super::host::NOTICE));
     }
     assert_eq!((d.b("marksCrop"), d.b("bleed")), (true, false));
     // With the printers there, the draft has a printer of its own.

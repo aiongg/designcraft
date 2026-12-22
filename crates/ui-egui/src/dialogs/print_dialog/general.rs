@@ -16,7 +16,7 @@ use designcraft_geom::format_measure;
 use serde_json::{Value, json};
 
 use super::host::choice;
-use super::{SectionSpec, print_choice, scope, seed_field};
+use super::{SectionSpec, names::Names, print_choice, scope, seed_field};
 use crate::DesignApp;
 use crate::dialogs::{Dialog, typed_page_numbering};
 use crate::i18n::tr;
@@ -213,7 +213,7 @@ fn range_note(app: &DesignApp, d: &Dialog) -> Option<String> {
     }
     let pages = match chosen(app, d)? {
         Ok(pages) => pages,
-        Err(why) => return Some(format!("{} {why}", text("Error:"))),
+        Err(why) => return Some(format!("{} {}", text("Error:"), Names::without_rows(&app.ui.language).in_words(&why))),
     };
     let doc = &super::document(app, d)?.doc;
     let (count, one, many) = if d.b("spreads") {

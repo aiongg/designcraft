@@ -33,6 +33,10 @@ mod graphics;
 pub(crate) mod host;
 mod image_quality;
 mod marks_bleed;
+mod names;
+#[cfg(test)]
+#[cfg(not(target_arch = "wasm32"))]
+mod names_tests;
 mod output;
 mod parts;
 mod pass_through;
@@ -595,9 +599,11 @@ fn submit(app: &mut DesignApp, d: Dialog, params: Value) -> Result<Value, String
     finish(app, d, &params, result)
 }
 
-/// What the `result` of a job says it left out or changed, in the interface language where that is this module's text.
-fn notes(app: &DesignApp, result: &Value) -> Vec<String> {
-    let mut notes: Vec<String> = result["warnings"].as_array().into_iter().flatten().filter_map(Value::as_str).map(str::to_owned).collect();
+/// What the `result` of the job of the draft `d` says it left out or changed, by the names of the dialog's rows, and in the
+/// interface language where that is this module's text.
+fn notes(app: &mut DesignApp, d: &Dialog, result: &Value) -> Vec<String> {
+    let warnings = result["warnings"].as_array().into_iter().flatten().filter_map(Value::as_str);
+    let mut notes: Vec<String> = warnings.map(|warning| names::in_words(app, d, warning)).collect();
     let hidden = result["skippedHidden"].as_u64().unwrap_or(0);
     if hidden > 0 {
         let said = crate::i18n::tr(&app.ui.language, "Pages left out because their spread is hidden: {count}");
@@ -620,11 +626,12 @@ fn finish(app: &mut DesignApp, mut d: Dialog, params: &Value, result: Result<Val
     if let Some(printer) = params["printer"].as_str() {
         app.ui.print_printer = printer.to_owned();
     }
-    let mut notes = notes(app, &r);
+    let mut notes = notes(app, &d, &r);
     let preset = presets::direct(&d);
     if preset.is_none() {
         // The job is on its way: what couldn't be kept is said beside it.
-        notes.extend(settings::keep(app, &d).err());
+        let unkept = settings::keep(app, &d).err();
+        notes.extend(unkept.map(|why| names::in_words(app, &d, &why)));
     }
     let printer = r["printer"].as_str().unwrap_or_else(|| crate::i18n::tr(&app.ui.language, "the default printer"));
     let said = if preset.is_some() { "Submitted {count} page(s) to {printer} with preset {name}" } else { "Submitted {count} page(s) to {printer}" };

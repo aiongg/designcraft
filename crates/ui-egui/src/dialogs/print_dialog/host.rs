@@ -19,7 +19,7 @@ use serde_json::{Value, json};
 use super::preview::{self, Preview};
 use super::{
     CARRIED, DOCUMENT, ID, PRINT_SECTIONS, PRINTER_CHOSEN, SAVE, SectionSpec, advanced, blame, color, destination, edited, failed, forget_printer,
-    general, image_quality, listed, pass_through, pdf_preset, presets, same_document, say, scope, separations, settings, setup, system_printer,
+    general, image_quality, listed, names, pass_through, pdf_preset, presets, same_document, say, scope, separations, settings, setup, system_printer,
 };
 use crate::DesignApp;
 use crate::dialogs::print_controls::{Printers, Spooler};
@@ -141,7 +141,7 @@ fn pass(app: &mut DesignApp, ctx: &egui::Context, enabled: bool, host: &mut Runt
     if pass_through::settle(&mut d, &host.declined) {
         announce(ctx, tr("Printer takes PDF directly"), Politeness::Polite);
     }
-    let status = shown_error(&lang, &d.s("status"));
+    let status = shown_refusal(app, &d, &d.s("status"));
     let notice = d.s(NOTICE);
     if notice != host.noticed {
         if !notice.is_empty() {
@@ -293,7 +293,10 @@ fn pass(app: &mut DesignApp, ctx: &egui::Context, enabled: bool, host: &mut Runt
         match (result, app.ui.dialog.as_ref().is_some_and(|d| d.id == ID)) {
             // The message stands above the sections, with its buttons.
             (Err(_), true) if app.ui.dialog.as_ref().is_some_and(failed::is_shown) => hosted.release_ok(),
-            (Err(why), true) => hosted.answer_ok(Err(shown_error(&lang, &why).into())),
+            (Err(why), true) => {
+                let said = app.ui.dialog.clone().map_or_else(|| shown_error(&lang, &why), |d| shown_refusal(app, &d, &why));
+                hosted.answer_ok(Err(said.into()));
+            }
             // The app is asking for the file to save to.
             (Ok(_), true) => hosted.release_ok(),
             // Done, or another dialog asks something first; the draft it holds opens a new one.
@@ -384,6 +387,12 @@ pub(super) fn settle_fields(d: &mut Dialog) {
 /// `why`, a refusal or a failure, as the dialog shows it; empty without one.
 pub(in crate::dialogs) fn shown_error(lang: &str, why: &str) -> String {
     if why.is_empty() { String::new() } else { format!("{} {}", crate::i18n::tr(lang, "Error:"), crate::i18n::tr(lang, why)) }
+}
+
+/// [`shown_error`] by the names of the rows of the draft `d`.
+pub(super) fn shown_refusal(app: &mut DesignApp, d: &Dialog, why: &str) -> String {
+    let said = shown_error(&app.ui.language, why);
+    names::in_words(app, d, &said)
 }
 
 /// What the dialog says when the printers could not be read, an i18n key.

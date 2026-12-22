@@ -18,6 +18,7 @@ use designcraft_engine::cmd::{
 use designcraft_engine::presets::{Kind, KindOps as _, Source};
 use serde_json::{Map, Value, json};
 
+use super::names::Names;
 use super::setup::{PaperChoice, paper_choice};
 use super::{
     BOOKKEEPING, CARRIED, SectionSpec, blame, defaults, destination, document, draft, edited, general, host, kept_params, named_section, refusal,
@@ -135,11 +136,16 @@ fn stored(app: &DesignApp, d: &Dialog) -> Option<Map<String, Value>> {
     document(app, d)?.doc.settings.output.get(OutputKind::Print).map(|settings| settings.0.clone())
 }
 
-/// What to say of the options `keys` that the dialog shows otherwise than an entry has them: this build doesn't know all of
-/// them or refuses them, or they contradict another one. Nothing for none.
-pub(super) fn skipped(app: &DesignApp, keys: &[String]) -> Option<String> {
+/// What to say of the options `keys` that the dialog of the draft `d` shows otherwise than an entry has them: this build doesn't
+/// know all of them or refuses them, or they contradict another one. Nothing for none.
+pub(super) fn skipped(app: &mut DesignApp, d: &Dialog, keys: &[String]) -> Option<String> {
+    if keys.is_empty() {
+        return None;
+    }
+    let names = Names::of(app, d);
+    let named: Vec<String> = keys.iter().map(|key| names.name(key).unwrap_or_else(|| key.clone())).collect();
     let said = text(app, "{n} option(s) could not be used: {keys}.");
-    (!keys.is_empty()).then(|| said.replace("{n}", &keys.len().to_string()).replace("{keys}", &keys.join(", ")))
+    Some(said.replace("{n}", &keys.len().to_string()).replace("{keys}", &named.join(", ")))
 }
 
 /// Notes that the draft's settings are those of the entry `name`, stored as `settings`.
@@ -183,7 +189,7 @@ pub(super) fn take(app: &DesignApp, d: &mut Dialog, name: &str, settings: Map<St
 
 /// Notes what a new draft opens on: the settings stored with its document, which it holds already, else those of the
 /// default preset.
-pub(super) fn open(app: &DesignApp, d: &mut Dialog) {
+pub(super) fn open(app: &mut DesignApp, d: &mut Dialog) {
     if let Some(settings) = stored(app, d) {
         note(d, DOCUMENT_PRINT_SETTINGS, settings);
         return;
@@ -195,7 +201,7 @@ pub(super) fn open(app: &DesignApp, d: &mut Dialog) {
         return;
     }
     let keys = take(app, d, name, settings);
-    if let Some(skipped) = skipped(app, &keys) {
+    if let Some(skipped) = skipped(app, d, &keys) {
         say(d, format!("{} {skipped}", text(app, "Print settings from the preset {name}.").replace("{name}", &default)));
     }
 }
@@ -216,7 +222,7 @@ pub(super) fn choose(app: &mut DesignApp, d: &mut Dialog, name: &str) -> Result<
             preset(app, asked).ok_or_else(|| text(app, "There is no print preset named {name}.").replace("{name}", name.trim()))?;
         let (name, shown) = if of_document { (DOCUMENT_PRINT_SETTINGS, text(app, DOCUMENT_PRINT_SETTINGS)) } else { (found.as_str(), found.clone()) };
         let keys = take(app, d, name, settings);
-        let skipped = skipped(app, &keys);
+        let skipped = skipped(app, d, &keys);
         edited(d);
         (shown, skipped)
     };

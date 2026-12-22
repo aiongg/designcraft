@@ -18,7 +18,7 @@ use serde_json::{Value, json};
 
 use super::setup::{PaperChoice, paper_choice};
 use super::textures::{PagePicture, PageTextures, Pages};
-use super::{add_paper, destination, refusal, scope, setup};
+use super::{add_paper, destination, names, refusal, scope, setup};
 use crate::DesignApp;
 use crate::dialogs::Dialog;
 use crate::dialogs::print_controls::{PaperDraft, paper};
@@ -200,7 +200,12 @@ impl Preview {
                 };
                 PreviewModel::message(room, tr(lang, why).to_owned())
             }
-            Ok(layout) => {
+            Ok(mut layout) => {
+                for warning in layout.get_mut("warnings").and_then(Value::as_array_mut).into_iter().flatten() {
+                    if let Some(said) = warning.as_str().map(|warning| names::in_words(app, d, warning)) {
+                        *warning = json!(said);
+                    }
+                }
                 document = layout["document"].clone();
                 // Over how many sheets a page is tiled depends on the margins.
                 let tiled = matches!(source.params["tile"]["mode"].as_str(), Some("auto" | "autoJustified"));
@@ -218,7 +223,7 @@ impl Preview {
                     EngineError::BadParams { msg, .. } => msg,
                     other => other.to_string(),
                 };
-                let message = tr(lang, "No preview: {message}").replace("{message}", &why);
+                let message = tr(lang, "No preview: {message}").replace("{message}", &names::in_words(app, d, &why));
                 PreviewModel { refused: Some(why), ..PreviewModel::message(room, message) }
             }
         };

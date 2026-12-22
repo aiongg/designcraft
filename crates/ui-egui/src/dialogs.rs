@@ -32,6 +32,7 @@ pub(crate) mod marks_bleed;
 mod object_format;
 mod options;
 pub(crate) mod paragraph_forms;
+mod parameter_names;
 pub(crate) mod preferences;
 pub(crate) mod print_booklet;
 pub(crate) mod print_controls;

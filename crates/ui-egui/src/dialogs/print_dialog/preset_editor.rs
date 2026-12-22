@@ -92,7 +92,7 @@ fn open(app: &mut DesignApp, settings: Map<String, Value>, name: &str, edited: O
     }
     d.fields.insert(OPENING.into(), json!(OPENINGS.fetch_add(1, Ordering::Relaxed)));
     d.held = manager.map(Box::new);
-    if let Some(skipped) = presets::skipped(app, &keys) {
+    if let Some(skipped) = presets::skipped(app, &d, &keys) {
         let stay = tr(&app.ui.language, "They stay in the preset until you change the settings they belong to.");
         say(&mut d, format!("{skipped} {stay}"));
     }
@@ -162,7 +162,7 @@ pub(crate) fn show(app: &mut DesignApp, ctx: &egui::Context, enabled: bool) {
     if let Some(said) = separations::settle(app, &mut d) {
         announce(ctx, said, Politeness::Polite);
     }
-    let status = host::shown_error(&lang, &d.s("status"));
+    let status = host::shown_refusal(app, &d, &d.s("status"));
     let notice = d.s(host::NOTICE);
     if std::mem::take(&mut d.announce_status) && !status.is_empty() {
         announce(ctx, status.clone(), Politeness::Polite);

@@ -9,7 +9,8 @@ use designcraft_engine::cmd::print_file_params;
 use serde_json::{Value, json};
 
 use super::{
-    ID, advanced, choose_printer, edited, job_params, named_section, notes, objection, pdf_preset, refuse, same_document, scope, settings, unused,
+    ID, advanced, choose_printer, edited, job_params, named_section, names, notes, objection, pdf_preset, refuse, same_document, scope, settings,
+    unused,
 };
 use crate::DesignApp;
 use crate::dialogs::{Bound, Dialog, with_path};
@@ -166,8 +167,9 @@ fn save(app: &mut DesignApp, path: String, asked: Job) -> Result<Value, String> 
         (Err(why), Some(d)) => return refuse(app, d, named_section(&why), why),
         (Err(why), None) => return Err(why),
     };
-    let mut notes = notes(app, &result);
-    notes.extend(settings::keep(app, &job.draft).err());
+    let mut notes = notes(app, &job.draft, &result);
+    let unkept = settings::keep(app, &job.draft).err();
+    notes.extend(unkept.map(|why| names::in_words(app, &job.draft, &why)));
     let file = std::path::Path::new(&path).file_name().map_or_else(|| path.clone(), |name| name.to_string_lossy().into_owned());
     let mut said = tr(&app.ui.language, "Saved {pages} page(s) to {file}").replace("{pages}", &result["pages"].to_string()).replace("{file}", &file);
     if !notes.is_empty() {

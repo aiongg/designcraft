@@ -15,8 +15,8 @@ use super::{
     length, offered, offers, presets, signature_size,
 };
 use crate::DesignApp;
-use crate::dialogs::Dialog;
 use crate::dialogs::print_dialog::{PRINTER_CHOSEN, host};
+use crate::dialogs::{Dialog, parameter_names};
 use crate::i18n::tr;
 
 /// How many characters wide a measure asks to be.
@@ -237,7 +237,7 @@ fn rows(app: &DesignApp, d: &Dialog, state: &State) -> Vec<Param> {
 
 /// The label of each row, by its key.
 pub(super) fn row_names(app: &DesignApp, d: &Dialog) -> Vec<(String, String)> {
-    rows(app, d, &State::default()).into_iter().map(|row| (row.key, row.label.as_str().to_owned())).filter(|(_, label)| !label.is_empty()).collect()
+    parameter_names::of_rows(rows(app, d, &State::default()))
 }
 
 /// The printer, Copies and Two-sided; on the web, that there are none.
