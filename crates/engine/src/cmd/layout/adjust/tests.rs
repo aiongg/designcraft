@@ -84,6 +84,12 @@ fn a_picture_across_both_pages_goes_on_filling_them() {
     let id = frame_on(&mut s, 1, [0.0, 0.0, 1200.0, 800.0]);
     s.execute("layout.adjust", &json!({"width": 700, "height": 900})).unwrap();
     near_rect(bounds(&s, id), Rect::new(0.0, 0.0, 1400.0, 900.0));
+    undo(&mut s);
+    // Into the bleed on both outer sides, which grows with the change.
+    s.execute("layout.documentSetup", &json!({"bleed": 9})).unwrap();
+    let bled = frame_on(&mut s, 1, [-9.0, -9.0, 1209.0, 809.0]);
+    s.execute("layout.adjust", &json!({"width": 700, "bleed": 12})).unwrap();
+    near_rect(bounds(&s, bled), Rect::new(-12.0, -12.0, 1412.0, 812.0));
 }
 
 #[test]
