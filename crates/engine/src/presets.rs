@@ -40,6 +40,7 @@ use crate::preflight_profile::PreflightProfile;
 use crate::trapping::TrapSettings;
 use crate::{Result, Session};
 
+pub(crate) use transfer::replaceable;
 pub use transfer::{EntryError, Imported, Incoming, OnConflict, Renamed};
 
 /// Where user presets are kept.
