@@ -109,11 +109,11 @@ impl Exporter<'_> {
     /// RGB, colour management on).
     fn image_colour(&mut self, g: &designcraft_doc::Graphic) -> ImageColour {
         let cms = designcraft_color::cms::for_document(&self.doc.color_profiles);
-        if g.color.is_none() && cms.rgb_is_srgb() && cms.settings().enabled {
+        if g.color.is_none() && cms.rgb_is_srgb() && cms.settings().enabled && !crate::profiles::untags_cmyk(self.opts) {
             return ImageColour::STORED;
         }
         match self.asset_bytes(g.asset) {
-            Some((bytes, _)) => ImageColour::of(&bytes, g.color.as_ref(), &cms),
+            Some((bytes, _)) => ImageColour::of(&bytes, g.color.as_ref(), &cms).under_policy(&bytes, self.opts),
             None => ImageColour::STORED,
         }
     }
@@ -184,6 +184,7 @@ impl Exporter<'_> {
             placed,
             to_cmyk: if self.rgb_only { None } else { self.to_cmyk.clone() },
             rgb_only: self.rgb_only,
+            tagged_cmyk: crate::profiles::tags_cmyk_images(self.opts),
             unconverted: Default::default(),
             downsample_skipped: Default::default(),
         };
@@ -539,6 +540,7 @@ impl Exporter<'_> {
             placed: self.placed_widths.get(&g.asset).copied(),
             to_cmyk: None,
             rgb_only: false,
+            tagged_cmyk: false,
             unconverted: Default::default(),
             downsample_skipped: Default::default(),
         };

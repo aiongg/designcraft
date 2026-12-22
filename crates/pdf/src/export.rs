@@ -45,8 +45,8 @@ use graphics::CoverageImage;
 pub use grayscale::{GrayPage, gray_pdf};
 #[cfg(test)]
 use images::ConstantImageHasher;
-pub(crate) use images::SRGB_ICC;
 use images::{CmykImage, GreyImage, ImageContentCache, OrientedImage, RasterMode, SrgbImage, embedded_icc, is_grey, is_grey_icc};
+pub(crate) use images::{SRGB_ICC, icc_for_pdf17};
 pub(crate) use metadata::civil;
 #[cfg(test)]
 pub(crate) use pipeline::export_pdf_with_cms;

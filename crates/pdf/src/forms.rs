@@ -106,7 +106,7 @@ fn pdf_name(s: &str) -> String {
 }
 
 /// A PDF text string: literal for ASCII, UTF-16BE otherwise.
-fn pdf_string(s: &str) -> String {
+pub(crate) fn pdf_string(s: &str) -> String {
     if s.is_ascii() {
         let mut o = String::from("(");
         for c in s.chars() {
