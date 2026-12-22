@@ -2,7 +2,7 @@
 
 use designcraft_color::Color;
 use designcraft_doc::Document;
-use designcraft_pdf::PdfOptions;
+use designcraft_pdf::{PdfOptions, Standard};
 use serde_json::{Value, json};
 
 use super::super::bitmap;
@@ -12,10 +12,16 @@ use crate::{Result, Session};
 impl ColorPlan {
     /// The black text is drawn in with these PDF options, if any: the K ink, or RGB black where the
     /// pages end up RGB or grey, as colours or (`pictures`) as rendered images. K alone shows there as
-    /// a dark grey.
+    /// a dark grey. PDF/X-1a holds no RGB, so pages rendered from it have the text in all four inks,
+    /// the darkest it can hold; no press prints them.
     fn text_black(&self, opts: &PdfOptions, pictures: bool) -> Option<Color> {
-        let rgb = pictures || designcraft_pdf::rgb_output(opts);
-        self.text_as_black.then(|| if rgb { Color::rgb(0.0, 0.0, 0.0) } else { Color::cmyk(0.0, 0.0, 0.0, 1.0) })
+        let black = match (pictures, opts.standard) {
+            (true, Standard::PdfX1a) => Color::cmyk(1.0, 1.0, 1.0, 1.0),
+            (true, _) => Color::rgb(0.0, 0.0, 0.0),
+            (false, _) if designcraft_pdf::rgb_output(opts) => Color::rgb(0.0, 0.0, 0.0),
+            (false, _) => Color::cmyk(0.0, 0.0, 0.0, 1.0),
+        };
+        self.text_as_black.then_some(black)
     }
 
     /// The job's PDF for params `p` ([`Self::apply`]'s).
