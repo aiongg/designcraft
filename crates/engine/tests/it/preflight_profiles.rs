@@ -287,7 +287,8 @@ fn a_choice_is_neither_undone_nor_unsaved() {
 }
 
 /// A document keeps one profile. It wins over the user's of that name, goes with the file, and is
-/// replaced only when asked to be, in one undo step.
+/// replaced only when asked to be, in one undo step. One this version can't read, which a newer one may
+/// have written, is never replaced; removing it makes room.
 #[test]
 fn a_document_keeps_one_profile() {
     let mut s = new(json!({}));
@@ -306,6 +307,20 @@ fn a_document_keeps_one_profile() {
     assert_eq!(held(&s), ["Other"]);
     run(&mut s, "edit.undo", json!({}));
     assert_eq!(held(&s), ["Proof"], "one step");
+    let newer = json!({"links": {"missing": {"severity": "notice"}}});
+    edit(&mut s, |d| d.presets.0.get_mut("preflight").unwrap()[0].settings = newer.clone());
+    for name in ["Other", "Proof"] {
+        for (id, params) in
+            [("preflight.embed", json!({"name": name, "replace": true})), ("preset.embed", json!({"kind": "preflight", "name": name}))]
+        {
+            assert!(s.execute(id, &params).is_err(), "{id} {name}");
+            assert_eq!(s.doc().unwrap().doc.presets.get("preflight")[0].settings, newer, "{id} {name}");
+        }
+    }
+    let e = s.execute("preflight.embed", &json!({"name": "Other", "replace": true})).unwrap_err().to_string();
+    assert!(e.contains("Proof") && e.contains("can't be read"), "says which one and why: {e}");
+    run(&mut s, "preflight.unembed", json!({}));
+    run(&mut s, "preflight.embed", json!({"name": "Proof"}));
     run(&mut s, "preset.delete", json!({"kind": "preflight", "names": ["Proof"]}));
     reopen(&mut s);
     assert_eq!(run(&mut s, "preflight.profile", json!({}))["source"], "document", "the copy went with the file");

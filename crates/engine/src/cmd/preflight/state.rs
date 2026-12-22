@@ -325,7 +325,7 @@ pub(super) fn specs() -> Vec<CommandSpec> {
             "Embed Preflight Profile",
             [],
             None,
-            "{name?: a user profile (default: the document's profile), replace?: bool = false} → {name}: keeps a copy of the profile in the document, which has room for one; `replace` lets it take the place of another",
+            "{name?: a user profile (default: the document's profile), replace?: bool = false} → {name}: keeps a copy of the profile in the document, which has room for one; `replace` lets it take the place of another, but never of one this version can't read",
             has_doc,
             embed
         ),
@@ -461,6 +461,10 @@ fn embed(s: &mut Session, p: &Value) -> Result<Value> {
     };
     let held = embedded(&s.doc()?.doc).cloned();
     let same = held.as_ref().is_some_and(|e| same_name(&e.name, &name));
+    // The new copy takes the place of the first entry and of another one of its name.
+    for goes in held.iter().map(|e| e.name.as_str()).chain([name.as_str()]) {
+        presets::replaceable::<PreflightProfile>(s, CMD, goes)?;
+    }
     let found = match kind.get(s, CMD, &name, Some(Source::User)) {
         Ok(found) => found,
         // The document's own copy, with no user profile to renew it from.
@@ -476,10 +480,15 @@ fn embed(s: &mut Session, p: &Value) -> Result<Value> {
         return Ok(json!({"name": entry.name}));
     }
     s.edit(|d, _| {
-        // The first entry is the embedded one; what else an older file carries stays.
+        // The first entry is the embedded one. Only the entries checked above go; what else an older
+        // file carries stays.
         let list = d.presets.0.entry(PreflightProfile::ID.to_owned()).or_default();
-        list.drain(..list.len().min(1));
-        list.retain(|e| !same_name(&e.name, &entry.name));
+        if let Some(at) = list.iter().position(|e| same_name(&e.name, &entry.name)) {
+            list.remove(at);
+        }
+        if !same && !list.is_empty() {
+            list.remove(0);
+        }
         list.insert(0, entry);
         Ok(())
     })?;
