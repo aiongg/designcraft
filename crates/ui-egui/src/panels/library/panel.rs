@@ -91,7 +91,7 @@ impl Front {
         let menu_open = ctx.data(|d| d.get_temp::<bool>(menu_memory(list))).unwrap_or_default();
         let mut names = NameSelect::load(ctx, list, lang);
         let mut held = false;
-        if !measuring && !shown.places.is_empty() {
+        if !measuring && ui.is_enabled() && !shown.places.is_empty() {
             held = names.before(ui, area, list);
             names.clone().keep(ctx);
         }
@@ -134,9 +134,9 @@ pub(super) fn show(app: &mut DesignApp, ui: &mut Ui) {
 }
 
 impl Pass {
-    /// Whether `ui` shows the panel now: the body also runs to be measured.
+    /// Whether what is dropped in `ui` now is taken: the body also runs to be measured, and a disabled panel takes nothing.
     pub fn live(&self, ui: &Ui) -> bool {
-        !self.measuring && !measure::active(ui.ctx())
+        ui.is_enabled() && !self.measuring && !measure::active(ui.ctx())
     }
 
     fn of(app: &mut DesignApp, ui: &Ui, measuring: bool) -> Self {
@@ -148,7 +148,9 @@ impl Pass {
 
     fn finish(self, app: &mut DesignApp, ui: &Ui, outcome: Outcome) {
         let ctx = ui.ctx();
-        targets::remember(ctx, ui.layer_id(), ui.max_rect(), outcome.tabs);
+        // A disabled panel takes no objects from the canvas either.
+        let (panel, tabs) = if ui.is_enabled() { (ui.max_rect(), outcome.tabs) } else { (Rect::NOTHING, Vec::new()) };
+        targets::remember(ctx, ui.layer_id(), panel, tabs);
         if let Some((front, draft)) = self.front.zip(outcome.front) {
             let list = front.list_id();
             let mut picked = draft.picked;
