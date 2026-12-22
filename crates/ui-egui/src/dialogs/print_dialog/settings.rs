@@ -6,6 +6,8 @@
 //! is what it was when the dialog opened keeps what the document stores for it, as it is written there,
 //! known to this build or not. A group with another result is written from the draft, whole. What prints
 //! is always the draft; when the document says something else, the dialog says so as it opens.
+//!
+//! Print presets keep the same settings by the same rule ([`fill`], [`kept`]): see [`super::presets`].
 
 use designcraft_doc::OutputKind;
 use designcraft_engine::Session;
@@ -80,8 +82,7 @@ fn group(key: &str) -> Option<&'static [&'static str]> {
 /// shows the marks this build knows.
 pub(super) fn recall(app: &mut DesignApp, d: &mut Dialog) {
     let stored = stored(app);
-    let (shown, otherwise) = shown_by(&app.session, d, &stored);
-    print_seed(d, &Value::Object(shown));
+    let otherwise = fill(&app.session, d, &stored);
     note_opened(d);
     if otherwise.is_empty() {
         return;
@@ -89,6 +90,14 @@ pub(super) fn recall(app: &mut DesignApp, d: &mut Dialog) {
     let whys: Vec<&str> = otherwise.iter().map(|(_, why)| why.as_str()).collect();
     let said = "Some saved print settings could not be used here. They stay saved with the document until you change them: {message}";
     super::say(d, crate::i18n::tr(&app.ui.language, said).replace("{message}", &whys.join("; ")));
+}
+
+/// Fills the draft `d`, whose settings are at their defaults, from the settings `stored`. Returns those it shows otherwise
+/// than they are stored, each with why.
+pub(super) fn fill(s: &Session, d: &mut Dialog, stored: &Map<String, Value>) -> Vec<(String, String)> {
+    let (shown, otherwise) = shown_by(s, d, stored);
+    print_seed(d, &Value::Object(shown));
+    otherwise
 }
 
 /// The members of `stored` that a draft filled from them shows as they are stored, `marks` as far as this build knows them,
@@ -123,7 +132,7 @@ pub(super) fn note_opened(d: &mut Dialog) {
 
 /// What the draft `d` stands for: its parameters, with the ink settings its color mode has no use for. They are those of its
 /// controls, whether or not a file or a printer that takes PDF has a use for them, so where the job goes changes no group.
-fn result(d: &Dialog) -> Value {
+pub(super) fn result(d: &Dialog) -> Value {
     let mut params = settings_params(d);
     super::separations::stored(d, &mut params);
     params
@@ -296,7 +305,7 @@ fn without_nulls(value: &Value) -> Value {
 
 /// Whether two values are one setting, however their numbers are written. A field keeps the exact length
 /// it was given, so the least change of one counts.
-fn same(a: &Value, b: &Value) -> bool {
+pub(super) fn same(a: &Value, b: &Value) -> bool {
     match (a, b) {
         (Value::Number(a), Value::Number(b)) => a.as_f64().zip(b.as_f64()).is_some_and(|(a, b)| a == b),
         (Value::Array(a), Value::Array(b)) => a.len() == b.len() && a.iter().zip(b).all(|(a, b)| same(a, b)),
@@ -311,6 +320,18 @@ fn decided_by(group: &[&'static str]) -> impl Iterator<Item = &'static str> {
     group.iter().copied().chain(group.contains(&"paper").then_some("media"))
 }
 
+/// The names of the settings that stay as `stored` has them: those of a group that has some there while the draft `d` gives
+/// the group the result it had in `opened`, and those of no group. A name that `stored` lacks stays left out.
+pub(super) fn kept<'a>(d: &Dialog, opened: &Value, stored: &'a Map<String, Value>) -> Vec<&'a str> {
+    let now = result(d);
+    let stays =
+        |group: &[&'static str]| group.iter().any(|key| stored.contains_key(*key)) && decided_by(group).all(|key| same(&opened[key], &now[key]));
+    let of_groups = GROUPS.iter().copied().filter(|group| stays(group)).flatten().copied();
+    let mut keep: Vec<&str> = of_groups.collect();
+    keep.extend(stored.keys().map(String::as_str).filter(|key| group(key).is_none()));
+    keep
+}
+
 /// Keeps the settings of the draft `d` with the document. What is stored for a group
 /// stays, and nothing is added beside it, while the draft gives the group the result it had when the
 /// dialog opened; the other groups are written from the draft. A stored key of no group always stays. The
@@ -318,12 +339,7 @@ fn decided_by(group: &[&'static str]) -> impl Iterator<Item = &'static str> {
 pub(super) fn store(app: &mut DesignApp, d: &Dialog) -> Result<Value, String> {
     let params = &kept_params(app, d);
     let stored = stored(app);
-    let (now, opened) = (result(d), d.fields.get(OPENED).cloned().unwrap_or_default());
-    let stays =
-        |group: &[&'static str]| group.iter().any(|key| stored.contains_key(*key)) && decided_by(group).all(|key| same(&opened[key], &now[key]));
-    let of_groups = GROUPS.iter().copied().filter(|group| stays(group)).flatten().copied();
-    let mut keep: Vec<&str> = of_groups.collect();
-    keep.extend(stored.keys().map(String::as_str).filter(|key| group(key).is_none()));
+    let keep = kept(d, d.fields.get(OPENED).unwrap_or(&Value::Null), &stored);
     app.run(COMMAND, json!({"kind": OutputKind::Print.id(), "settings": to_store(d, params), "keep": keep}))
 }
 

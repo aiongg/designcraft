@@ -15,6 +15,7 @@ use super::color::{self, ColorMode, ColorPlan, Handling, PageColors, Pictures};
 use super::graphics::{Fonts, SendData};
 use super::paper::{Ask, SheetKeys, Sheets};
 use super::pdf_file::{PRINTER_KEYS, PdfFile};
+use super::presets::Named;
 use super::selection::{self, Jobs};
 use super::separation::{JobInk, Pages};
 use super::{PageOrder, bitmap, bool_opt, build_job, driver, groups, image_quality, run, scope};
@@ -200,7 +201,11 @@ pub(super) fn print_summary(s: &mut Session, given: &Value) -> Result<Value> {
         sheets: &sheets,
         laid,
     };
-    describe(&cx)
+    let mut out = describe(&cx)?;
+    if let Some(preset) = Named::of(s, given) {
+        preset.tell(&mut out);
+    }
+    Ok(out)
 }
 
 /// The groups and warnings of the print `cx`.
@@ -335,8 +340,9 @@ fn lines_setup(cx: &SummaryCx<'_>) -> Result<Vec<Line>> {
     Ok(lines)
 }
 
-fn lines_marks_and_bleed(cx: &SummaryCx<'_>) -> Result<Vec<Line>> {
-    let marks = &cx.opts.marks;
+/// The names of the marks that print.
+pub(super) fn mark_names(opts: &PdfOptions) -> Vec<&'static str> {
+    let marks = &opts.marks;
     let named = [
         (marks.crop, "Crop"),
         (marks.bleed, "Bleed"),
@@ -344,7 +350,12 @@ fn lines_marks_and_bleed(cx: &SummaryCx<'_>) -> Result<Vec<Line>> {
         (marks.color_bars, "Color Bars"),
         (marks.page_info, "Page Information"),
     ];
-    let on: Vec<&str> = named.into_iter().filter_map(|(on, name)| on.then_some(name)).collect();
+    named.into_iter().filter_map(|(on, name)| on.then_some(name)).collect()
+}
+
+fn lines_marks_and_bleed(cx: &SummaryCx<'_>) -> Result<Vec<Line>> {
+    let marks = &cx.opts.marks;
+    let on = mark_names(cx.opts);
     let style = match marks.style {
         MarkStyle::Default => "Default",
         MarkStyle::Japanese => "Japanese",
@@ -377,6 +388,17 @@ fn lines_marks_and_bleed(cx: &SummaryCx<'_>) -> Result<Vec<Line>> {
     ])
 }
 
+/// The color mode as the Color menu names it.
+pub(super) fn color_name(mode: ColorMode) -> &'static str {
+    match mode {
+        ColorMode::Unchanged => "Composite Leave Unchanged",
+        ColorMode::Gray => "Composite Gray",
+        ColorMode::Rgb => "Composite RGB",
+        ColorMode::Cmyk => "Composite CMYK",
+        ColorMode::Separations => "Separations",
+    }
+}
+
 fn lines_output(cx: &SummaryCx<'_>) -> Result<Vec<Line>> {
     let standard = match str_param(cx.params, "standard") {
         Some("x1a") => "PDF/X-1a:2003",
@@ -396,14 +418,11 @@ fn lines_output(cx: &SummaryCx<'_>) -> Result<Vec<Line>> {
         _ if cx.checked.pass_through => "Printer decides",
         ColorMode::Unchanged => match (cx.colors.sent.pictures, &cx.colors.sent.pages) {
             (Some(_), _) => "Written as RGB pictures",
-            (None, PageColors::Document) => "Composite Leave Unchanged",
+            (None, PageColors::Document) => color_name(ColorMode::Unchanged),
             (None, PageColors::Srgb) => "Written as sRGB",
             (None, PageColors::Cmyk(_)) => "Written as CMYK",
         },
-        ColorMode::Gray => "Composite Gray",
-        ColorMode::Rgb => "Composite RGB",
-        ColorMode::Cmyk => "Composite CMYK",
-        ColorMode::Separations => "Separations",
+        mode => color_name(mode),
     };
     let mut lines = vec![Line::new("colorMode", "Color", color)];
     if cx.checked.pass_through {

@@ -130,6 +130,12 @@ pub const UI_COMMANDS: &[(&str, &str, Option<&str>, &str)] = &[
         "{section?: general|setup|marksAndBleed|output|graphics|colorManagement|advanced|summary, scope?: {kind: \"book\", documents?: [indices]} (documents of the open book, all without documents) or {kind: \"pages\", pages?: [1-based positions], spreads?: bool, parents?: [parent page names]} (starts with those pages, whole spreads, or parents; pages win over parents)} — the Print dialog, on that section, else on the one shown last, or with a scope on General (file.print and book.print print without it)",
     ),
     (
+        "file.printWithPreset",
+        "Print with Preset",
+        None,
+        "{name} — prints the whole document with the print preset on the printer used last, without the dialog; the document's stored print settings stay as they are. When links are missing or the print is refused, a dialog says so (file.print {preset} prints without any)",
+    ),
+    (
         "app.printBooklet",
         "Print Booklet…",
         None,

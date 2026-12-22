@@ -91,6 +91,10 @@ pub(super) fn option_row(lang: &str, option: &craft_print::PrinterOption) -> Par
 
 /// The printer, its own options and whose settings count, then the bitmap and page-group rows every printer has.
 fn rows(app: &mut DesignApp, d: &Dialog) -> Vec<Param> {
+    // A preset is for any printer.
+    if d.id == super::preset_editor::ID {
+        return parts::rows(&app.ui.language, d);
+    }
     let mut rows = printer_info::rows(&app.ui.language, d);
     rows.extend(printer_rows(app, d));
     rows.extend(printer_info::note(&app.ui.language, d));

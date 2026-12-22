@@ -170,7 +170,7 @@ impl Dialog {
             "convertTableToText" => json!({"columnSeparator": "tab", "rowSeparator": "paragraph"}),
             "insertXref" => json!({"linkTo": "paragraph", "style": "", "target": "", "format": ""}),
             "findChange" => json!({"find": "", "change": "", "wholeWord": false, "scope": "document"}),
-            print_dialog::ID => print_dialog::defaults(),
+            print_dialog::ID | print_dialog::preset_editor::ID => print_dialog::defaults(),
             "documentSetup" => json!({}),
             "pdfExport" => {
                 json!({
@@ -3546,6 +3546,7 @@ pub(crate) fn dialog_title(app: &DesignApp, d: &Dialog) -> String {
         "pdfExport" => crate::i18n::tr(&app.ui.language, "Export PDF"),
         "epubExport" => crate::i18n::tr(&app.ui.language, "EPUB Export Options"),
         "exportImages" => crate::i18n::tr(&app.ui.language, "Export Images"),
+        print_dialog::preset_editor::ID => return print_dialog::preset_editor::title(&app.ui.language, d),
         "colorSettings" => crate::i18n::tr(&app.ui.language, "Color Settings"),
         "assignProfiles" => crate::i18n::tr(&app.ui.language, "Assign Profiles"),
         "imageColorSettings" => crate::i18n::tr(&app.ui.language, "Image Color Settings"),
@@ -3596,6 +3597,7 @@ pub(crate) fn footer_labels(app: &DesignApp, d: &Dialog) -> (String, &'static st
         "findFont" => crate::i18n::tr(&app.ui.language, "Replace All").to_string(),
         "newDocument" => format!("  {}  ", crate::i18n::tr(&app.ui.language, "Create")),
         crate::export_batch_dialog::ID => format!("  {}  ", crate::i18n::tr(&app.ui.language, "Export…")),
+        print_dialog::preset_editor::ID => crate::i18n::tr(&app.ui.language, "Save Preset").to_string(),
         crate::package_dialog::ID => crate::i18n::tr(&app.ui.language, "Package…").to_string(),
         crate::package_dialog::INSTRUCTIONS => crate::i18n::tr(&app.ui.language, "Continue").to_string(),
         _ => crate::i18n::tr(&app.ui.language, "  OK  ").to_string(),
@@ -3661,6 +3663,10 @@ pub fn show_in(app: &mut DesignApp, ctx: &egui::Context, enabled: bool) {
         if booklet {
             return;
         }
+    }
+    if app.ui.dialog.as_ref().is_some_and(|d| d.id == print_dialog::preset_editor::ID) {
+        print_dialog::preset_editor::show(app, ctx, enabled);
+        return;
     }
     if let Some(form) = app.ui.dialog.as_ref().and_then(|d| framework::form(&d.id)) {
         framework::show(app, ctx, form, enabled);
@@ -4052,6 +4058,9 @@ pub fn cancel(app: &mut DesignApp) {
     }
     if let Some(d) = d.as_ref().filter(|d| d.id == crate::presets_dialog::ID) {
         crate::presets_dialog::closed(app, d);
+    }
+    if let Some(d) = d.as_ref().filter(|d| d.id == print_dialog::preset_editor::ID) {
+        print_dialog::preset_editor::back(app, d, None);
     }
     crate::new_document::end_preview(app);
     if let Some(d) = d.as_mut()
@@ -4723,6 +4732,7 @@ fn confirm_part3(app: &mut DesignApp, d: Dialog) -> Result<Value, String> {
         "print" => print_dialog::confirm(app, d),
         print_booklet::ID => print_booklet::confirm(app, d),
         print_booklet::SETTINGS_ID => print_booklet::confirm_settings(app, d),
+        print_dialog::preset_editor::ID => print_dialog::preset_editor::confirm(app, d),
         "epubExport" => {
             // Missing or modified links are said before the export, before the document is changed.
             let d = match link_forms::hold_output(app, d) {
@@ -5366,7 +5376,7 @@ fn confirm_part6(app: &mut DesignApp, d: Dialog) -> Result<Value, String> {
         "alert" => Ok(Value::Null),
         crate::effects_dialog::ID => crate::effects_dialog::confirm(app, &d),
         crate::export_batch_dialog::ID => crate::export_batch_dialog::confirm(app, &d),
-        // Done: the manager has nothing to apply; it goes back to Export Layouts when it came from there.
+        // Done: the manager has nothing to apply; it goes back to the dialog it was opened from.
         crate::presets_dialog::ID => {
             crate::presets_dialog::closed(app, &d);
             Ok(Value::Null)

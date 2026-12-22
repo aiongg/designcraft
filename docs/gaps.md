@@ -147,11 +147,11 @@ Kind: **F** feature · **U** UI/UX · **T** typography · **FF** file format · 
 - **Doc:** [file-format-parity.md](file-format-parity.md)
 
 ### 10. Printing (H, F)
-- **Missing:** PostScript, print presets, or trapping.
+- **Missing:** PostScript or trapping.
 - **Have:** `file.print` exports selected pages/spreads with marks and bleed, then submits through
   craft-print: CUPS on macOS/Linux and the Windows PDF raster spooler. The Print dialog has sections,
   a preview, a summary, paper sizes, orientation, scale, tiling and thumbnails, the printer's own options
-  on CUPS, and settings kept with the document. Physical printer fidelity remains a hardware check.
+  on CUPS, settings kept with the document and named print presets. Physical printer fidelity remains a hardware check.
 - **Estimate:** 25–45 h. **Doc:** [hardware-parity.md](hardware-parity.md)
 
 ### 11. Paragraph and character style editing reliability (F)
@@ -204,7 +204,7 @@ Kind: **F** feature · **U** UI/UX · **T** typography · **FF** file format · 
   update commands, Convert Bullets/Numbering to Text, Object ▸ Clear
   Effects / Clear All Transparency / Rotate 180° / Reverse Path, Layout ▸ Go Back/Forward,
   Window ▸ Arrange (2-up … 6-up), Trap Presets, Overlays, Edit ▸ Assign Profiles / Convert to
-  Profile / Edit Original, File ▸ Open PDF / Document and Print Presets / User
+  Profile / Edit Original, File ▸ Open PDF / Document Presets / User
   Settings, Type ▸ Size presets, Table ▸ Table Options / Cell Options submenus, Paste Before/After,
   Convert Columns, Object ▸ Interactive ▸ Convert to (form fields),
   View ▸ Extras badges and Story Editor options (Show/Hide Depth Ruler, Show/Hide Style Name Column and Show/Hide Paragraph Break Marks are there). Overriding a

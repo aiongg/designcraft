@@ -499,7 +499,10 @@ fn the_layout_is_the_sheets_the_job_sends() {
     for (at, paper) in papers.iter().enumerate() {
         for way in &ways {
             // Grey pages are drawn, which takes long: one paper is enough for them.
-            cases.extend(looks.iter().filter(|look| at == 0 || look["colorMode"].is_null()).map(|look| (paper, way, look)));
+            let drawn = looks.iter().filter(|look| at == 0 || look["colorMode"].is_null());
+            // With nothing of Setup chosen the job sends the pages alone, and the printer fits them on its paper.
+            let on_sheets = drawn.filter(|look| !(paper.is_null() && way["scaling"] == "shrinkToFit" && look["orientation"].is_null()));
+            cases.extend(on_sheets.map(|look| (paper, way, look)));
         }
     }
     for (paper, way, look) in cases {
