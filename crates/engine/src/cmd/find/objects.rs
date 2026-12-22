@@ -7,7 +7,9 @@
 
 use designcraft_doc::color::BlendMode;
 use designcraft_doc::geom::corners::CornerOptions;
-use designcraft_doc::{Content, Document, Effects, Fill, Item, ItemId, LayerId, Shape, Stroke, StrokeType, TextWrap};
+use designcraft_doc::{
+    BevelDirection, BevelStyle, Content, Document, Effects, Fill, GlowTechnique, Item, ItemId, LayerId, Shape, Stroke, StrokeType, TextWrap,
+};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value};
@@ -129,6 +131,10 @@ impl Root {
                 fx.bevel.on = true;
                 fx.bevel.global_light = true;
                 fx.satin.on = true;
+                (fx.drop_shadow.knockout, fx.drop_shadow.honors_effects) = (true, true);
+                fx.outer_glow.technique = GlowTechnique::Precise;
+                (fx.bevel.style, fx.bevel.direction, fx.bevel.soften) = (BevelStyle::Emboss, BevelDirection::Down, 1.0);
+                fx.satin.mode = BlendMode::Normal;
                 fx.directional_feather.on = true;
                 to_json(&fx)
             }

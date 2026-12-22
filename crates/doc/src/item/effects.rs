@@ -388,7 +388,16 @@ fn is_satin_default(m: &BlendMode) -> bool {
 
 impl Default for Satin {
     fn default() -> Self {
-        Satin { on: false, color: designcraft_color::swatch::BLACK.into(), opacity: 0.5, angle: 120.0, distance: 7.0, size: 7.0, invert: false, mode: BlendMode::Multiply }
+        Satin {
+            on: false,
+            color: designcraft_color::swatch::BLACK.into(),
+            opacity: 0.5,
+            angle: 120.0,
+            distance: 7.0,
+            size: 7.0,
+            invert: false,
+            mode: BlendMode::Multiply,
+        }
     }
 }
 
