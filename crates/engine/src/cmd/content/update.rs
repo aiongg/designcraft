@@ -306,7 +306,8 @@ impl Job {
 fn move_text(d: &mut Document, from: StoryId, to: StoryId) -> Result<()> {
     let gone = |id: StoryId| designcraft_doc::DocError::NoStory(id);
     let st = d.story_mut(from).ok_or_else(|| gone(from))?;
-    let text = std::mem::replace(st, Story { frames: st.frames.clone(), ..Story::new(from) });
+    let empty = Story { frames: st.frames.clone(), ..Story::new(from) };
+    let text = std::mem::replace(st, empty);
     let st = d.story_mut(to).ok_or_else(|| gone(to))?;
     *st = Story {
         id: to,
