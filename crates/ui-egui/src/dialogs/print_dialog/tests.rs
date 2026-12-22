@@ -827,9 +827,8 @@ fn a_value_a_row_cannot_hold_shows_or_is_the_default() {
         app.ui.dialog = Some(super::draft(&mut app, json!({"copies": copies, "duplex": false, "sendData": false, "flatten": false})));
         let mut h = kit::harness(app);
         let shown = copies.as_str().map_or_else(|| copies.to_string(), str::to_owned);
-        let is_shown = |node: egui_kittest::Node<'_>| {
-            kit::FIELD.contains(&node.accesskit_node().role()) && node.value().as_deref() == Some(shown.as_str())
-        };
+        let is_shown =
+            |node: egui_kittest::Node<'_>| kit::FIELD.contains(&node.accesskit_node().role()) && node.value().as_deref() == Some(shown.as_str());
         assert!(h.query_all_by_label_contains("Copies").any(is_shown), "Copies shows {shown}");
         let params = print_params(kit::draft(&h));
         assert_eq!((&params["duplex"], &params["sendData"], &params["flatten"]), (&json!("default"), &json!("all"), &json!(false)));
