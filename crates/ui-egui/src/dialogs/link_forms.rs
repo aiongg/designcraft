@@ -55,6 +55,7 @@ fn fields(uid: u64, problems: &LinkProblems) -> serde_json::Map<String, Value> {
     let mut fields = serde_json::Map::new();
     fields.insert("uid".into(), json!(uid));
     fields.insert("missing".into(), json!(missing));
+    fields.insert("missingAssets".into(), json!(problems.missing.iter().map(|(asset, _)| asset).collect::<Vec<_>>()));
     fields.insert("modified".into(), json!(problems.modified));
     fields
 }
@@ -167,15 +168,36 @@ fn group(app: &DesignApp, ui: &mut Ui, salt: &str, sentence: String, all: &[Stri
     }
 }
 
+/// What an output draws for the missing graphics of the dialog's document, one sentence for each case there is. From the
+/// document as it is now: a preview can still be made for a graphic while the dialog shows.
+fn stand_in_sentences(app: &DesignApp, d: &Dialog) -> Vec<String> {
+    let uid = d.fields.get("uid").and_then(Value::as_u64);
+    let Some(st) = app.session.documents().iter().find(|st| Some(st.uid) == uid) else { return Vec::new() };
+    let missing = d.fields.get("missingAssets").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_u64);
+    let found = designcraft_engine::cmd::stand_ins(&st.doc, missing.map(designcraft_doc::AssetId));
+    [
+        (found.preview, "{n} will be output at preview resolution."),
+        (
+            found.preview_without_layers,
+            "{n} will be output at preview resolution, but left out of PDF files and print where Object Layer Options are set.",
+        ),
+        (found.kept, "{n} will be output from the image kept in the document, which may be a preview."),
+        (found.skipped, "{n} will be left out of the output: there is no preview to use."),
+    ]
+    .into_iter()
+    .filter(|(n, _)| *n > 0)
+    .map(|(n, sentence)| tr(app, sentence).replace("{n}", &n.to_string()))
+    .collect()
+}
+
 /// What is missing and what changed, in words and counts.
 fn problems_text(app: &DesignApp, ui: &mut Ui, d: &Dialog, salt: &str) {
     let (missing, modified) = (names(d, "missing"), names(d, "modified"));
     if !missing.is_empty() {
-        let sentence =
-            tr(app, "{n} linked graphics are missing. They show and export at preview resolution.").replace("{n}", &missing.len().to_string());
+        let sentence = tr(app, "{n} linked graphics are missing.").replace("{n}", &missing.len().to_string());
         group(app, ui, &format!("{salt}_missing"), sentence, &missing);
-        if d.id == OUTPUT {
-            Text::new(tr(app, "Missing graphics will be output at preview resolution.")).sizing(Sizing::FillWidth).show(ui);
+        for sentence in stand_in_sentences(app, d) {
+            Text::new(sentence).sizing(Sizing::FillWidth).show(ui);
         }
     }
     if !modified.is_empty() {

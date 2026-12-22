@@ -86,7 +86,7 @@ When that check finds missing graphics, Preferences › File Handling › Find M
 - **Ask First** searches only when "Search Near Document" is chosen in the warning.
 - **Don't Search** searches nothing.
 
-Then, with Check Links When Opening Documents on (the default), a document with missing or modified links opens the "Missing or Modified Links" warning once. It counts and names the problems and offers Update Modified Links, Find Missing Links…, Relink to Folder… and Close.
+Then, with Check Links When Opening Documents on (the default), a document with missing or modified links opens the "Missing or Modified Links" warning once. It counts and names the problems, says how many of the missing graphics an output draws from a preview and how many it leaves out, and offers Update Modified Links, Find Missing Links…, Relink to Folder… and Close.
 
 ## Old files with embedded images
 
@@ -97,7 +97,7 @@ The status line reports once: "N images will be saved as links to their files (L
 ## Packages, export and preflight
 
 - **Package** and **Copy Link(s) To** copy the original files disk to disk into `Links/` and relink to the copies, hash-checked. A linked asset stays linked, now to its copy. A missing or unreadable file is left as a missing link; no empty file is written in its place.
-- **Before PDF export, EPUB export and Print**, a document with missing or modified graphics asks first ("Links Need Attention"): Update and Continue, Continue Anyway, or Cancel back to the export settings. While links are still being checked the output goes ahead. Batch export, book export and commands run headless never ask; `links.summary` gives the same facts.
+- **Before PDF export, EPUB export and Print**, a document with missing or modified graphics asks first ("Links Need Attention"), with the same counts: Update and Continue, Continue Anyway, or Cancel back to the export settings. While links are still being checked the output goes ahead. Batch export, book export and commands run headless never ask; `links.summary` gives the same facts.
 - **Export** (PDF, flattened output, EPS and the other formats, alpha wraps) uses the file on disk. When the link is Modified, the export uses the current file and warns. When the file is Missing, the export uses the proxy (a preview of at most 1024 px); with no proxy the image is skipped. Either way it warns by name. A PDF export (also of a book, a batch and a package) warns once for each page the image is on, or for the parent page that shows it, and gives a preview's size and resolution; the results of `file.exportPdf`, `book.exportPdf` and `file.package` list the same as `missingLinks`. A placed PDF whose layers are hidden or overridden is left out instead of drawn from the proxy, which shows every layer. HTML, EPUB, PowerPoint and IDML read linked files the same way; Package and Copy Link(s) To warn when they copy a Modified file; a package warns for each page with a missing image that its PDF doesn't have, and once for a missing file that no page shows (on the pasteboard, or hidden).
 - **Preflight** reports `missingLink` (error) for Missing links, with the reason when the path is refused, and `modifiedLink` for Modified ones ("exports use the file as it is now").
 

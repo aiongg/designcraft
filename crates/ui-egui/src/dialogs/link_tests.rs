@@ -151,6 +151,69 @@ fn the_question_before_an_export_opens_find_missing_links() {
     assert!(app.find_missing.is_none() && app.session.last_export_job() == 0);
 }
 
+/// The question says of each missing graphic what the export does with it.
+#[test]
+fn the_question_before_an_export_counts_what_is_left_out() {
+    use egui_kittest::kittest::Queryable as _;
+    use std::sync::Arc;
+    let dir = tempfile::tempdir().unwrap();
+    let (doc, image) = linked_document(dir.path());
+    let bytes = std::fs::read(&image).unwrap();
+    std::fs::remove_file(&image).unwrap();
+    let mut app = opened(&doc, false);
+    app.ui.language = "en".into();
+    // Beside the graphic with a preview: two without one, three whose bytes are in the document, and a PDF with layers chosen.
+    app.session
+        .edit(|d, _| {
+            let item = d.spreads[0].items[0].clone();
+            let asset = d.assets.values().next().unwrap().clone();
+            assert!(asset.proxy.is_some());
+            for case in ["none", "none", "kept", "kept", "kept", "layers"] {
+                let (mut item, mut asset) = ((*item).clone(), (*asset).clone());
+                item.id = designcraft_doc::ItemId(d.alloc());
+                asset.id = designcraft_doc::AssetId(d.alloc());
+                let designcraft_doc::Content::Graphic(g) = &mut item.content else { panic!("a placed graphic") };
+                g.asset = asset.id;
+                match case {
+                    "none" => asset.proxy = None,
+                    "kept" => {
+                        asset.storage = designcraft_doc::Storage::Embedded;
+                        asset.link_hash = None;
+                        asset.data = designcraft_doc::AssetData::embedded(bytes.clone());
+                    }
+                    _ => {
+                        asset.mime = "application/pdf".into();
+                        item.pdf_layer_override = true;
+                    }
+                }
+                d.assets.insert(asset.id, Arc::new(asset));
+                Arc::make_mut(&mut d.spreads[0]).items.push(Arc::new(item));
+            }
+            Ok(())
+        })
+        .unwrap();
+    let ctx = crate::test_window::context();
+    settle(&mut app, &ctx, DesignApp::link_rows, |problems| problems.missing.len() == 7);
+
+    let export = app.session.execute("file.exportPdf", &json!({})).unwrap();
+    let used = |how: &str| export["missingLinks"].as_array().unwrap().iter().filter(|m| m["used"] == how).count();
+    assert_eq!((used("preview"), used("skipped")), (1, 3), "{}", export["missingLinks"]);
+
+    open_pdf_export(&mut app);
+    confirm(&mut app).unwrap();
+    assert_eq!(app.ui.dialog.as_ref().map(|d| d.id.as_str()), Some(link_forms::OUTPUT));
+    let h = super::table_layout_kit::harness(app);
+    for line in [
+        "7 linked graphics are missing.",
+        "1 will be output at preview resolution.",
+        "1 will be output at preview resolution, but left out of PDF files and print where Object Layer Options are set.",
+        "3 will be output from the image kept in the document",
+        "2 will be left out of the output",
+    ] {
+        assert!(h.query_all_by_label_contains(line).next().is_some(), "{line}");
+    }
+}
+
 /// Preflight errors are asked about before the file: Show Preflight, the default, writes nothing, and Continue goes
 /// on. With the preference off nothing is asked.
 #[test]

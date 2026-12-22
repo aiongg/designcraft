@@ -2,7 +2,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use designcraft_doc::{Asset, AssetId, Document, Unavailable};
+use designcraft_doc::{Asset, AssetId, Content, Document, Proxy, Unavailable};
 use designcraft_pdf::{PdfOptions, Place, PlacedImage};
 use serde_json::{Value, json};
 
@@ -11,6 +11,8 @@ use super::pdf::PrintPdf;
 
 /// The longest file path a warning shows, in characters.
 const MAX_SHOWN_PATH: usize = 260;
+
+const PDF: &str = "application/pdf";
 
 /// What an export draws for a missing image.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -95,12 +97,61 @@ fn not_found(a: &Asset) -> bool {
     }
 }
 
+/// The preview that stands in for `a` when its file is missing. It shows every layer of a PDF, so a placement that chooses
+/// layers has none.
+fn stand_in(a: &Asset, layers_chosen: bool) -> Option<&Proxy> {
+    a.proxy.as_ref().filter(|p| !p.data.is_empty() && !(layers_chosen && a.mime == PDF))
+}
+
+/// How many of a document's missing graphics an output draws, and from what ([`stand_ins`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct StandIns {
+    /// The document holds bytes for them: the file as it was placed, or the preview an imported document came with.
+    pub kept: usize,
+    /// Drawn from their preview.
+    pub preview: usize,
+    /// Drawn from their preview, except by PDF export and printing where a placement chooses layers.
+    pub preview_without_layers: usize,
+    /// Nothing to draw.
+    pub skipped: usize,
+}
+
+/// What stands in for the graphics `missing` of `d`, whose linked files aren't found. No file is looked for, and nothing is
+/// composed: it counts every graphic, also one outside the pages an output has.
+pub fn stand_ins(d: &Document, missing: impl IntoIterator<Item = AssetId>) -> StandIns {
+    let mut out = StandIns::default();
+    let mut pdfs = HashSet::new();
+    for a in missing.into_iter().filter_map(|id| d.assets.get(&id)) {
+        if !a.data.is_linked() && !a.data.is_empty() {
+            out.kept += 1;
+        } else if stand_in(a, false).is_none() {
+            out.skipped += 1;
+        } else if a.mime == PDF {
+            pdfs.insert(a.id);
+        } else {
+            out.preview += 1;
+        }
+    }
+    if !pdfs.is_empty() {
+        let layered = |it: &&designcraft_doc::Item| it.has_pdf_layer_override();
+        let chosen: HashSet<AssetId> = d
+            .placed_items()
+            .into_iter()
+            .filter(layered)
+            .filter_map(|it| match &it.content {
+                Content::Graphic(g) if pdfs.contains(&g.asset) => Some(g.asset),
+                _ => None,
+            })
+            .collect();
+        out.preview_without_layers = chosen.len();
+        out.preview += pdfs.len() - chosen.len();
+    }
+    out
+}
+
 /// What the export draws for the missing `image`: nothing, or the preview.
 fn used(a: &Asset, image: &PlacedImage) -> Used {
-    // A preview shows every layer of a PDF, so a placement that chooses layers is left out.
-    let Some(proxy) = a.proxy.as_ref().filter(|p| !p.data.is_empty() && !(image.layers_chosen && a.mime == "application/pdf")) else {
-        return Used::Skipped;
-    };
+    let Some(proxy) = stand_in(a, image.layers_chosen) else { return Used::Skipped };
     // The preview is of the whole page of a PDF that is placed cropped.
     let [l, t, r, b] = a.shown_box().unwrap_or([0.0, 0.0, 1.0, 1.0]);
     let along = |pixels: u32, part: f64, points: f64| (points > 0.0).then(|| f64::from(pixels) * part * 72.0 / points);
