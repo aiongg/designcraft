@@ -99,6 +99,11 @@ pub fn sheet_areas(doc: &Document, opts: &PdfOptions) -> Vec<(usize, Rect)> {
     sheets(doc, opts).map(|v| v.iter().map(|s| (s.spread, s.media)).collect()).unwrap_or_default()
 }
 
+/// What messages call each exported PDF page (in page order).
+pub fn sheet_labels(doc: &Document, opts: &PdfOptions) -> Vec<String> {
+    sheets(doc, opts).map(|v| v.into_iter().map(|s| s.label).collect()).unwrap_or_default()
+}
+
 fn sheets(doc: &Document, opts: &PdfOptions) -> Result<Vec<Sheet>> {
     let count = doc.page_count();
     let pages: Vec<usize> = match &opts.pages {
@@ -584,6 +589,9 @@ fn export_with_form_fields(
         // The field frames' text was left out for widgets that never arrived: export again with it
         // drawn, so the page shows the text rather than nothing (#2810).
         return export_with_form_fields(doc, cache, opts, cms, false);
+    }
+    if !ex.pdfs.is_empty() {
+        bytes = crate::flatten::plain_placed_pages(bytes);
     }
     // Before the CMYK profile is attached to the pages, so the flattener reads their CMYK numbers
     // as they are and the flattened pages get the profile too.
