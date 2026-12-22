@@ -841,7 +841,9 @@ fn parent_tiles(app: &mut DesignApp, ui: &mut Ui, doc: &designcraft_doc::Documen
         }
         let (_, new) = ui.allocate_space(vec2(ui.available_width(), NEW_PARENT_H));
         let label = crate::i18n::tr(&lang, "New Parent").to_owned();
-        if Button::new(label).id_salt("pages_new_parent").variant(Variant::GHOST).show_at(ui, new).clicked() && !p.tiles_naming.held {
+        let plus = IconSpec::svg(crate::icons::id("plus"));
+        let button = Button::new(label).icon(plus).id_salt("pages_new_parent").variant(Variant::GHOST);
+        if button.show_at(ui, new).clicked() && !p.tiles_naming.held {
             new_parent(app);
         }
     });
