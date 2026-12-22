@@ -5,6 +5,7 @@ use std::sync::Arc;
 
 use designcraft_compose::Cache;
 use designcraft_doc::{AssetRole, Document};
+use skrifa::raw::TableProvider as _;
 
 use crate::tests::{doc_with_text, extract_text, image_xobjects, place};
 use crate::*;
@@ -92,12 +93,30 @@ fn restricted(mut font: Vec<u8>) -> Vec<u8> {
     font
 }
 
+/// How many glyphs each font program in the PDF holds. The bundled and test fonts are TrueType, which goes in as a
+/// font file of its own.
+fn embedded_glyphs(bytes: &[u8]) -> Vec<u16> {
+    let pdf = craft_pdf::syntax::Pdf::new(bytes.to_vec()).unwrap();
+    let streams = pdf.objects().into_iter().filter_map(|o| o.into_stream());
+    streams.filter_map(|s| Some(skrifa::FontRef::new(&s.decoded().ok()?).ok()?.maxp().ok()?.num_glyphs())).collect()
+}
+
 #[test]
 fn complete_fonts_hold_more_than_the_text_and_restricted_ones_keep_their_subset() {
-    let d = doc_with_text("Only a few of the glyphs");
+    let in_font = |text: &str, family: &str| {
+        let mut d = doc_with_text(text);
+        let sid = *d.stories.keys().next().unwrap();
+        d.story_mut(sid).unwrap().format_chars(0..text.len(), |f| f.over.font_family = Some(family.into()));
+        d
+    };
+    let d = in_font("Only a few of the glyphs", designcraft_fonts::DEFAULT_FAMILY);
     let complete = PdfOptions { font_subset_percent: 0.0, ..Default::default() };
     let (subset, whole) = (export(&d, &PdfOptions::default()), export(&d, &complete));
-    assert!(whole.bytes.len() > subset.bytes.len() * 2, "{} and {}", subset.bytes.len(), whole.bytes.len());
+    let face = designcraft_fonts::FontDb::global().face(designcraft_fonts::DEFAULT_FAMILY, "Regular");
+    let all = face.skrifa().unwrap().maxp().unwrap().num_glyphs();
+    assert_eq!(embedded_glyphs(&whole.bytes), [all]);
+    let used = embedded_glyphs(&subset.bytes);
+    assert!(used.len() == 1 && used[0] < all, "{used:?} of {all}");
     assert_eq!(extract_text(&whole.bytes), extract_text(&subset.bytes), "the added glyphs are on no page");
     assert!(whole.subset_fallbacks.is_empty(), "{:?}", whole.subset_fallbacks);
     // Archiving forbids drawing .notdef and some character codes: every added glyph must pass.
@@ -107,12 +126,11 @@ fn complete_fonts_hold_more_than_the_text_and_restricted_ones_keep_their_subset(
     const FAMILY: &str = "DC Test PDF Restricted";
     let font = designcraft_fonts::testing::font_with(FAMILY, &['a', 'b']).unwrap();
     designcraft_fonts::FontDb::global().add_font(restricted(font));
-    let mut d = doc_with_text("ab");
-    let sid = *d.stories.keys().next().unwrap();
-    d.story_mut(sid).unwrap().format_chars(0..2, |f| f.over.font_family = Some(FAMILY.into()));
+    let d = in_font("ab", FAMILY);
     let kept = export(&d, &complete);
     assert_eq!(kept.subset_fallbacks.len(), 1);
     assert!(kept.subset_fallbacks[0].starts_with(FAMILY), "{:?}", kept.subset_fallbacks);
     assert!(kept.warnings.iter().any(|w| w.contains(FAMILY)), "{:?}", kept.warnings);
-    assert_eq!(kept.bytes.len(), export(&d, &PdfOptions::default()).bytes.len());
+    let used = embedded_glyphs(&kept.bytes);
+    assert_eq!((used.len(), used), (1, embedded_glyphs(&export(&d, &PdfOptions::default()).bytes)), "the same subset");
 }
