@@ -795,7 +795,7 @@ fn strings(value: &Value) -> Vec<String> {
 }
 
 /// What `swatch.convertMixedInk` did: `converted` swatches, and the spot inks `lost` that nothing uses any more.
-fn converted_words(lang: &str, converted: usize, lost: &[String]) -> String {
+pub(crate) fn converted_words(lang: &str, converted: usize, lost: &[String]) -> String {
     let text = groups::counted(lang, "Converted 1 swatch.", "Converted {n} swatches.", converted);
     let plates = match lost {
         [] => return text,

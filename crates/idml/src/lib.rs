@@ -93,8 +93,8 @@ pub struct Unwritten {
     pub ink_settings: usize,
     /// Spot swatches flagged as varnish: IDML has no place for the flag.
     pub varnishes: usize,
-    /// Mixed inks and mixed ink groups that lose something: an ink that is off with its percentage, the
-    /// series a group was made with, or, in a damaged document, inks that can't be written.
+    /// Mixed inks and mixed ink groups that lose something: an ink that is off with its percentage or, in a
+    /// damaged document, inks that can't be written.
     pub mixed_inks: usize,
     /// Words the document's dictionary removes: not written, so they are spelled correctly again
     /// when the package is opened.

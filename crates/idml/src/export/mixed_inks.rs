@@ -26,8 +26,8 @@ pub(crate) struct Mixes<'a> {
     groups: Vec<GroupOut<'a>>,
     /// Swatch → where its group is in `groups`.
     group_of: HashMap<&'a str, usize>,
-    /// Mixed inks and groups that lose something: inks that are off or that the document lacks, the
-    /// group's series, or the group itself.
+    /// Mixed inks and groups that lose something: inks that are off or that the document lacks, or the
+    /// group itself. The series a group was made with, which no colour depends on, doesn't count.
     pub(crate) reduced: usize,
     /// Mixed inks a file broke, written as process colours.
     pub(crate) as_process: usize,
@@ -73,8 +73,7 @@ impl<'a> Mixes<'a> {
             let own = if names.remove(g.name.as_str()) { members.remove(g.name.as_str()) } else { None };
             let inks: Vec<&InkRef> = g.inks.iter().filter(|i| i.included && known(&i.ink)).map(|i| &i.ink).collect();
             let own = own.filter(|_| check_inks(inks.iter().map(|i| (*i, true)), &|_| true).is_ok());
-            let series = g.inks.iter().any(|i| i.repeat > 0 || i.increment != 0.0);
-            out.reduced += usize::from(own.is_none() || inks.len() < g.inks.len() || series);
+            out.reduced += usize::from(own.is_none() || inks.len() < g.inks.len());
             let Some(own) = own else { continue };
             let mut left: HashSet<&str> = own.iter().copied().collect();
             let mut children: Vec<&str> = g.children.iter().map(String::as_str).filter(|n| left.remove(n)).collect();

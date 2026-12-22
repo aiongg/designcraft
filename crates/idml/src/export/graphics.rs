@@ -141,7 +141,7 @@ impl<'a> Ex<'a> {
         }
         if self.mixes.reduced > 0 {
             self.warnings.push(format!(
-                "{} mixed ink(s) and mixed ink group(s) are written to IDML without inks that are off or missing, or without the series the group was made with",
+                "{} mixed ink(s) and mixed ink group(s) are written to IDML without inks that are off or missing",
                 self.mixes.reduced
             ));
         }

@@ -15,7 +15,7 @@ fn printing(d: &Document, name: &str) -> Vec<InkPart> {
     mix.parts.iter().filter(|p| p.included).cloned().collect()
 }
 
-/// IDML has no place for an ink that is off or a group's series. The rest comes back, and what came back
+/// IDML has no place for an ink that is off, which counts as a loss, or for a group's series. The rest comes back, and what came back
 /// is then kept whole.
 #[test]
 fn mixed_inks_and_groups_round_trip_with_what_uses_them() {
