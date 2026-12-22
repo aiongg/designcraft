@@ -320,7 +320,7 @@ fn size_line(app: &DesignApp, ui: &Ui, d: &Dialog) -> Option<String> {
     let st = app.session.active()?;
     let params = image_export_params(app, d).ok();
     let key = format!("{} {} {} {params:?}", app.ui.language, st.uid, st.revision);
-    let (cache, said) = (egui::Id::new("image_export_size"), egui::Id::new("image_export_size_said"));
+    let (cache, said) = (egui::Id::unique("image_export_size"), egui::Id::unique("image_export_size_said"));
     let line = match ui.data(|m| m.get_temp::<(String, Option<String>)>(cache)) {
         Some((at, line)) if at == key => line,
         _ => {
@@ -448,7 +448,7 @@ fn report(app: &mut DesignApp, ended: crate::export_jobs::ExportDone) {
 mod tests {
     use super::super::table_layout_kit as kit;
     use egui::accesskit::Role;
-    use egui_kittest::kittest::Queryable as _;
+    use egui_kittest::kittest::{NodeT as _, Queryable as _};
     use serde_json::json;
 
     const RADIO: &[Role] = &[Role::RadioButton];
