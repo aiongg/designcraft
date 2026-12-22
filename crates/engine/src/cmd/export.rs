@@ -22,10 +22,12 @@ pub use booklet::booklet_spread_is_landscape;
 #[cfg(test)]
 use flatten::{rasterize_effects, shadow_coverage};
 pub use pdf::check_export_pdf;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+pub(crate) use pdf::pdf_export;
 pub(crate) use pdf::{check_pdf_options, pages_param, pdf_report, with_their_spreads};
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) use pdf::{content_warnings, pdf_export};
-pub(crate) use pdf::{flatten_ppi, options, print_pdf};
+pub(crate) use pdf::{content_warnings, pdf_report_with};
+pub(crate) use pdf::{flatten_settings, options, print_pdf};
 pub use presets::{pdf_preset, pdf_presets};
 pub use registry::specs;
 pub(crate) use settings::{Stored, book_page_numbering, book_params, effective_params, effective_params_with};

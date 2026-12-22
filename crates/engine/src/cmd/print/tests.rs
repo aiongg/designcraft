@@ -412,3 +412,131 @@ fn print_spreads_rejects_odd_even_sequence_and_counts_sheets() {
     assert_eq!(r["pages"], 3);
     assert_eq!(heights, [400, 300, 200], "reversed spreads keep spread order");
 }
+
+/// A page with a cyan box.
+fn colored_page() -> Session {
+    let mut s = Session::new();
+    s.execute("file.new", &json!({"width": 180, "height": 120, "pages": 1})).unwrap();
+    let id = s.execute("frame.create", &json!({"rect": [10, 10, 160, 50]})).unwrap()["id"].clone();
+    s.execute("object.fill", &json!({"ids": [id], "swatch": "C=100 M=0 Y=0 K=0"})).unwrap();
+    s
+}
+
+/// `colorMode: "gray"` is the older `grayscale: true`, and each composite mode asks the driver for
+/// colour while unchanged colours leave the queue's own choice alone.
+#[test]
+fn color_modes_print_their_pages_and_ask_the_driver() {
+    let mut s = colored_page();
+    let created = 1_700_000_000;
+    let mut sent = |params: Value| {
+        let mut pages = Vec::new();
+        let mut request = None;
+        let r = print_with(&mut s, &params, |pdf, job| {
+            pages = pdf.to_vec();
+            request = job.output_color();
+            Ok("ok".into())
+        })
+        .unwrap();
+        (pages, request, r)
+    };
+    let (gray, request, r) = sent(json!({"colorMode": "gray", "created": created}));
+    assert_eq!(request, Some(craft_print::OutputColor::Monochrome));
+    assert_eq!(r["colour"]["mode"], "gray");
+    let page = designcraft_render::render_pdf_page_checked(&gray, 0, 200).unwrap();
+    assert!(page.data().iter().all(|p| p.r == p.g && p.g == p.b));
+    let (old, request, _) = sent(json!({"grayscale": true, "created": created}));
+    assert_eq!(request, Some(craft_print::OutputColor::Monochrome));
+    let old = designcraft_render::render_pdf_page_checked(&old, 0, 200).unwrap();
+    assert!(page.data().iter().map(|p| p.r).eq(old.data().iter().map(|p| p.r)), "both forms print the same page");
+
+    let (unset, request, r) = sent(json!({"created": created}));
+    assert_eq!((request, &r["colour"]["mode"], &r["colour"]["destination"]), (None, &json!("unchanged"), &Value::Null));
+    assert!(unset == sent(json!({"colorMode": "unchanged", "created": created})).0);
+
+    for (mode, destination) in [("rgb", designcraft_color::cms::SRGB), ("cmyk", designcraft_color::cms::GENERIC_CMYK)] {
+        let params = json!({"colorMode": mode, "colorManagement": {"profile": destination}, "created": created});
+        let (pdf, request, r) = sent(params);
+        assert_eq!(request, Some(craft_print::OutputColor::Color), "{mode}");
+        assert_eq!(r["colour"]["destination"], destination);
+        assert_ne!(pdf, unset, "{mode} converts");
+        let twice = r["warnings"].as_array().unwrap().iter().filter(|w| *w == super::color::DOUBLE_CONVERSION).count();
+        assert_eq!(twice, 1, "the driver warning once: {r}");
+    }
+    let (_, _, r) = sent(json!({"colorMode": "cmyk", "colorManagement": {"handling": "printer"}}));
+    assert!(!r["warnings"].as_array().unwrap().iter().any(|w| w == super::color::DOUBLE_CONVERSION), "{r}");
+}
+
+/// A refused colour setting sends nothing and leaves the document as it was.
+#[test]
+fn refused_colors_send_nothing() {
+    let mut s = colored_page();
+    let before = s.doc().unwrap().doc.clone();
+    for (params, says) in [
+        (json!({"colorMode": "separations"}), "isn't available in this build"),
+        (json!({"colorMode": "rgb", "grayscale": true}), "disagree"),
+        (json!({"colorMode": "gray", "colorManagement": {"profile": "X"}}), "needs `colorMode` rgb or cmyk"),
+        (json!({"colorMode": "rgb", "colorManagement": {"profile": designcraft_color::cms::GENERIC_CMYK}}), "is a CMYK profile"),
+        (json!({"colorMode": "cmyk", "colorManagement": {"profile": designcraft_color::cms::SRGB}}), "isn't a CMYK profile"),
+        (json!({"colorMode": "cmyk", "colorManagement": {"profile": "Nope"}}), "isn't a profile the colour settings know"),
+        (json!({"colorMode": "cmyk", "standard": "a2b"}), "PDF/A"),
+        (json!({"colorMode": "rgb", "standard": "x4"}), "PDF/X"),
+        (json!({"colorMode": "cmyk", "colorManagement": {"intent": "perceptual"}}), "unknown `colorManagement.intent`"),
+        (json!({"colorMode": "cmyk", "output": "sRGB"}), "bad `output`"),
+    ] {
+        let refusal = print_with(&mut s, &params, |_, _| panic!("{params} must not spool")).unwrap_err().to_string();
+        assert!(refusal.contains(says), "{params}: {refusal}");
+    }
+    assert_eq!(s.doc().unwrap().doc, before);
+}
+
+/// Text As Black reaches text the PDF writer doesn't draw from the story itself: a table cell, a
+/// footnote, and a frame whose soft shadow makes it an image. The art keeps its colour.
+#[test]
+fn text_as_black_prints_no_colored_text() {
+    let mut s = Session::new();
+    s.execute("file.new", &json!({"width": 400, "height": 400, "pages": 1})).unwrap();
+    s.execute("swatch.create", &json!({"name": "Link", "color": "#0000ff"})).unwrap();
+    let frame = |s: &mut Session, y: i32| {
+        let r = s.execute("frame.create", &json!({"rect": [20, y, 380, y + 90], "content": "text", "text": "HHHHHHHH"})).unwrap();
+        s.execute("text.select", &json!({"story": r["story"], "anchor": 8, "focus": 8})).unwrap();
+        r["id"].clone()
+    };
+    frame(&mut s, 10);
+    s.execute("table.insert", &json!({"rows": 1, "cols": 2})).unwrap();
+    s.execute("table.setCell", &json!({"row": 0, "col": 1, "text": "HHHH"})).unwrap();
+    frame(&mut s, 110);
+    s.execute("footnote.insert", &json!({"text": "HHHH"})).unwrap();
+    let shadowed = frame(&mut s, 210);
+    s.execute("object.dropShadow", &json!({"ids": [shadowed], "on": true, "distance": 2, "size": 2})).unwrap();
+    let art = s.execute("frame.create", &json!({"rect": [20, 320, 380, 380]})).unwrap()["id"].clone();
+    s.execute("object.fill", &json!({"ids": [art], "swatch": "C=15 M=100 Y=100 K=0"})).unwrap();
+    s.edit(|d, _| {
+        for style in &mut d.styles_mut().paragraph {
+            style.chars.fill = Some("Link".into());
+        }
+        Ok(Value::Null)
+    })
+    .unwrap();
+    for mode in ["unchanged", "rgb", "cmyk"] {
+        // Blue pixels in each frame's band, and red ones in the art.
+        let mut colored = |black: bool| {
+            let mut seen = [0usize; 4];
+            print_with(&mut s, &json!({"colorMode": mode, "textAsBlack": black}), |pdf, _| {
+                let page = designcraft_render::render_pdf_page_checked(pdf, 0, 800).unwrap();
+                let width = usize::from(page.width());
+                for (i, p) in page.data().iter().enumerate() {
+                    let band = [100, 200, 310].iter().filter(|y| i / width >= **y * 2).count();
+                    let (r, b) = (i32::from(p.r), i32::from(p.b));
+                    seen[band] += usize::from(if band == 3 { r - b > 60 } else { b - r > 60 });
+                }
+                Ok("ok".into())
+            })
+            .unwrap();
+            seen
+        };
+        let (plain, black) = (colored(false), colored(true));
+        assert!(plain.iter().all(|n| *n > 0), "{mode}: every frame shows its colour: {plain:?}");
+        assert_eq!(black[..3], [0, 0, 0], "{mode}: no text is blue");
+        assert_eq!(black[3], plain[3], "{mode}: the art stays");
+    }
+}

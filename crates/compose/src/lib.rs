@@ -25,6 +25,7 @@ mod outline;
 mod overlay;
 mod parabox;
 mod placed;
+mod restyle;
 mod reuse;
 mod ruby;
 pub mod shape;

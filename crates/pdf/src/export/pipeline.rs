@@ -253,6 +253,10 @@ pub(super) fn destination_warning(warning: Option<String>, to_cmyk: Option<&crat
 /// are written in `doc`'s own colour context (its profiles and intents over the working settings),
 /// whichever document is shown.
 pub fn export_pdf_with_report(doc: &Document, cache: &Cache, opts: &PdfOptions) -> Result<ExportReport> {
+    if let Some(black) = opts.text_black {
+        let (doc, cache) = crate::text_as_black(doc, cache, black);
+        return export_pdf_with_report(&doc, &cache, &PdfOptions { text_black: None, ..opts.clone() });
+    }
     write::guard(|| export_pdf_with_report_inner(doc, cache, opts, &designcraft_color::cms::for_document(&doc.color_profiles)))
 }
 
