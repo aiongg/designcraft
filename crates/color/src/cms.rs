@@ -10,9 +10,11 @@
 //! * The **working settings** (Edit → Color Settings, [`working`]) are process-wide. A document's
 //!   own profiles and intents ([`DocProfiles`]) apply on top of them: [`for_document`] is that
 //!   document's context, and the **active** context ([`active`]) is the one of the document
-//!   shown, which [`crate::Color::to_rgb`] uses. Code that needs deterministic numbers builds its
+//!   shown, which [`crate::Color::to_rgb`] uses. A thread that writes a document in the background
+//!   runs in a [`Context`], which keeps the settings it started with. Code that needs deterministic numbers builds its
 //!   own [`Cms`] with [`Cms::new`].
 
+mod context;
 pub mod generic;
 pub mod icc;
 pub mod icc_out;
@@ -24,6 +26,7 @@ use std::sync::{Arc, Mutex, OnceLock, PoisonError, RwLock};
 
 use serde::{Deserialize, Serialize};
 
+pub use context::{Context, apart, current_context};
 pub use generic::GenericCmyk;
 pub use icc::IccProfile;
 pub use lab::{Lab, delta_e76, delta_e2000};
@@ -1006,13 +1009,18 @@ static CMYK_IS_DEVICE: AtomicBool = AtomicBool::new(false);
 static GENERATION: AtomicU64 = AtomicU64::new(0);
 
 /// A number that changes whenever the active settings change or a profile is registered: caches
-/// of colour-converted pixels compare it to know when to convert again.
+/// of colour-converted pixels compare it to know when to convert again. A thread in a [`Context`]
+/// gets that context's number.
 pub fn generation() -> u64 {
-    GENERATION.load(Ordering::Relaxed)
+    context::with(|c| c.generation).unwrap_or_else(|| GENERATION.load(Ordering::Relaxed))
 }
 
 /// The active colour-management context (Edit → Color Settings).
 pub fn active() -> Arc<Cms> {
+    context::with(|c| c.active.clone()).unwrap_or_else(process_active)
+}
+
+fn process_active() -> Arc<Cms> {
     if let Some(c) = ACTIVE.read().unwrap_or_else(PoisonError::into_inner).as_ref() {
         return c.clone();
     }
@@ -1025,10 +1033,12 @@ pub fn active_settings() -> ColorSettings {
 }
 
 /// Replace the active settings (fails, leaving them unchanged, if a profile is unknown). They are
-/// kept [`ColorSettings::conversion_only`].
+/// kept [`ColorSettings::conversion_only`]. On a thread in a [`Context`] this changes the context
+/// only.
 pub fn set_active(settings: &ColorSettings) -> Result<(), CmsError> {
     let settings = &settings.conversion_only();
     let cms = Cms::new(settings)?;
+    let Some(cms) = context::replace_active(cms) else { return Ok(()) };
     let changed = active().settings != *settings;
     RGB_IS_SRGB.store(cms.rgb_is_srgb(), Ordering::Relaxed);
     CMYK_IS_DEVICE.store(matches!(cms.cmyk, CmykSpace::Device), Ordering::Relaxed);
@@ -1046,6 +1056,10 @@ static WORKING: RwLock<Option<ColorSettings>> = RwLock::new(None);
 /// The working settings (Edit › Color Settings); documents' tags apply on top of them
 /// ([`ColorSettings::for_document`]). [`active`] is the context of the document shown.
 pub fn working() -> ColorSettings {
+    context::with(|c| c.working.clone()).unwrap_or_else(process_working)
+}
+
+fn process_working() -> ColorSettings {
     WORKING.read().unwrap_or_else(PoisonError::into_inner).clone().unwrap_or_default()
 }
 
@@ -1056,6 +1070,9 @@ pub fn set_working(settings: &ColorSettings) -> Result<(), CmsError> {
         return Err(CmsError::Unsupported("Preserve Numbers applies to CMYK only".into()));
     }
     Cms::new(settings)?;
+    if context::replace_working(settings) {
+        return Ok(());
+    }
     *WORKING.write().unwrap_or_else(PoisonError::into_inner) = Some(settings.clone());
     Ok(())
 }
@@ -1087,10 +1104,10 @@ pub fn for_document(d: &DocProfiles) -> Arc<Cms> {
 
 /// Fast path for [`Color::to_rgb`]: RGB colours need no conversion while the working space is sRGB.
 pub(crate) fn rgb_is_srgb() -> bool {
-    RGB_IS_SRGB.load(Ordering::Relaxed)
+    context::fast().map_or_else(|| RGB_IS_SRGB.load(Ordering::Relaxed), |f| f.rgb_is_srgb)
 }
 pub(crate) fn cmyk_is_device() -> bool {
-    CMYK_IS_DEVICE.load(Ordering::Relaxed)
+    context::fast().map_or_else(|| CMYK_IS_DEVICE.load(Ordering::Relaxed), |f| f.cmyk_is_device)
 }
 
 #[cfg(test)]
