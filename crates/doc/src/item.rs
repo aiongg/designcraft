@@ -633,7 +633,7 @@ mod tests {
             assert_eq!(light.global_light, want);
             // Each effect in turn, and all of them at every eighth of a turn.
             let one = tenths.unsigned_abs() as usize % angles.len();
-            for (_, (name, angle)) in angles.iter().enumerate().filter(|(n, _)| *n == one || tenths % 450 == 0) {
+            for (_, &(name, angle)) in angles.iter().enumerate().filter(|(n, _)| *n == one || tenths % 450 == 0) {
                 let mut read: Effects = serde_json::from_value(serde_json::json!({name: {"angle": given}})).unwrap();
                 let mut kept = Effects::default();
                 *angle(&mut kept) = given;

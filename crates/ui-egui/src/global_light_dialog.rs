@@ -263,8 +263,9 @@ mod tests {
         Edit(&'static str, f64),
     }
 
-    /// The document's light can change while the dialog is open and nothing is previewed, or by Undo, Redo and Revert, which
-    /// end the preview. OK sets the values the user edited over what the document has by then, leaves the others to the document, and makes one undo step or, with nothing to change, none.
+    /// The document's light can change under the open dialog: by a command while nothing is previewed, and by Undo, Redo
+    /// and Revert, which end the preview. OK sets the values the user edited over what the document has by then, leaves
+    /// the others to the document, and makes one undo step or, with nothing to change, none.
     #[test]
     fn ok_sets_only_the_values_edited_in_the_dialog() {
         let undo = || Step::Run("edit.undo", json!({}));
