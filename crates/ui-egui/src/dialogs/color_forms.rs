@@ -17,7 +17,7 @@ use craft_color_ui::AreaMode;
 use craft_color_ui::ui::{ColorPicker, ColorPickerLayout, ColorPopover, ColorWarning, PickedColor, ScreenPickGesture};
 use craft_theme::{Channel, ColorModel, DefaultOn, HsbModel, LabModel, MAX_CHANNELS, ModelValues, RgbModel, Srgba};
 use craft_ui_widgets::buttons::Button;
-use craft_ui_widgets::choice::Swatch;
+use craft_ui_widgets::choice::{Checkbox, Swatch};
 use craft_ui_widgets::contract::{Bind, Entry, Props as _, Show as _, ShowContainer as _};
 use craft_ui_widgets::display::{Shade, Text};
 use craft_ui_widgets::form::{Field, FieldGroup, SliderField, SliderFieldLayout};
@@ -351,6 +351,17 @@ fn swatch_options(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bo
                                 d.fields.insert("colorType".into(), json!(t));
                             }
                         });
+                        if d.s("colorType") == "spot" {
+                            let overprint = d.b("overprint");
+                            let out = Checkbox::new(Bind::given(overprint))
+                                .label(tr(app, "Overprint"))
+                                .id_salt(("color_check", "overprint"))
+                                .tooltip(tr(app, "Objects using this color overprint what is underneath."))
+                                .show(ui);
+                            if let Some(on) = edited(out.events, overprint) {
+                                d.fields.insert("overprint".into(), json!(on));
+                            }
+                        }
                     }
                     Field::new(tr(app, "Color Mode:")).id_salt("swatch_color_mode_field").show(ui, |ui, _| {
                         let entries =
@@ -641,6 +652,37 @@ mod tests {
         assert_eq!(w.undo_steps(), steps + 1, "one undo step");
         w.app.run("edit.undo", json!({})).unwrap();
         assert!(doc(&w).swatch("Brand").is_some());
+    }
+
+    /// The command refuses Overprint for a swatch that isn't a spot colour, so the dialog neither offers nor sends it
+    /// for one: OK after a change to Process goes through.
+    #[test]
+    fn swatch_options_offers_and_sends_overprint_for_a_spot_colour_only() {
+        let mut app = app();
+        app.run("swatch.create", json!({"name": "Gloss", "spot": true, "color": {"c": 0, "m": 20, "y": 80, "k": 10}})).unwrap();
+        crate::dialogs::open_swatch_options(&mut app, "Gloss").unwrap();
+        let mut w = Window::new(app);
+        let (steps, calls) = (w.undo_steps(), w.app.session.journal.len());
+        w.click(Role::CheckBox, "Overprint");
+        assert!(!doc(&w).swatch("Gloss").unwrap().overprint, "the box edits the draft only");
+        w.click(Role::Button, "OK");
+        let sent = &w.app.session.journal[calls..];
+        assert_eq!(sent.iter().map(|(id, _)| id.as_str()).collect::<Vec<_>>(), ["swatch.options"]);
+        assert_eq!(sent[0].1["overprint"], true);
+        assert!(doc(&w).swatch("Gloss").unwrap().overprint);
+        assert_eq!(w.undo_steps(), steps + 1);
+
+        crate::dialogs::open_swatch_options(&mut w.app, "Gloss").unwrap();
+        assert!(w.draft().b("overprint"));
+        w.app.ui.dialog.as_mut().unwrap().fields.insert("colorType".into(), json!("process"));
+        w.idle();
+        let offered = w.ax.as_ref().unwrap().nodes.iter().any(|(_, n)| n.role() == Role::CheckBox && n.label() == Some("Overprint"));
+        assert!(!offered);
+        w.click(Role::Button, "OK");
+        assert!(w.app.ui.dialog.is_none(), "OK is not refused");
+        assert!(w.app.session.journal.last().unwrap().1.get("overprint").is_none());
+        let gloss = doc(&w).swatch("Gloss").unwrap();
+        assert!(!gloss.is_spot() && !gloss.overprint);
     }
 
     #[test]
