@@ -885,6 +885,35 @@ fn the_page_tool_draws_liquid_guides_from_the_rulers() {
     assert!(!g[1].liquid);
 }
 
+/// The arrow keys take the Page tool from page to page, and the view with it; Escape selects none.
+#[test]
+fn the_page_tools_arrow_keys_select_pages_and_show_them() {
+    let mut app = DesignApp::new(designcraft_engine::Session::new(), crate::Services::default());
+    app.run("file.new", json!({"pages": 4, "facingPages": false})).unwrap();
+    app.session.set_tool("page");
+    let mut h = harness(app);
+    let selected = |h: &Harness<'_, DesignApp>| h.state().session.doc().unwrap().selection.page;
+    for (key, page) in [
+        (egui::Key::ArrowRight, 0),
+        (egui::Key::ArrowRight, 1),
+        (egui::Key::ArrowRight, 2),
+        (egui::Key::ArrowRight, 3),
+        (egui::Key::ArrowRight, 3),
+        (egui::Key::ArrowLeft, 2),
+    ] {
+        h.key_press(key);
+        h.run_steps(2);
+        assert_eq!(selected(&h), Some(page));
+        let app = h.state();
+        let at = app.session.active().unwrap().canvas_layout().page_rect(&app.session.doc().unwrap().doc, page).unwrap().center();
+        let r = app.canvas_rect.unwrap();
+        assert!(r.contains(Xf::new(r, app.view().unwrap()).to_screen(at)), "page {page} is in view");
+    }
+    h.key_press(egui::Key::Escape);
+    h.run_steps(2);
+    assert_eq!(selected(&h), None);
+}
+
 /// Dragging a column guide with the Selection tool moves its gutter (one undo step); with
 /// column guides locked the same drag leaves the columns alone.
 #[test]

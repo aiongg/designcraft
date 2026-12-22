@@ -602,7 +602,9 @@ impl PageTool {
             _ => 0.0,
         };
         let (w0, h0) = d.size;
-        let (mut w, mut h) = ((w0 + dx).max(1.0), (h0 + dy).max(1.0));
+        const LEAST: f64 = 1.0;
+        let most = designcraft_doc::MAX_PAGE_SIDE;
+        let (mut w, mut h) = ((w0 + dx).clamp(LEAST, most), (h0 + dy).clamp(LEAST, most));
         if shift {
             // The axis being dragged (the larger change at a corner) sets the scale.
             let k = match (col == 1, row == 1) {
@@ -611,15 +613,56 @@ impl PageTool {
                 _ if (w / w0 - 1.0).abs() >= (h / h0 - 1.0).abs() => w / w0,
                 _ => h / h0,
             };
-            (w, h) = ((w0 * k).max(1.0), (h0 * k).max(1.0));
+            // Neither side leaves its range, so the page keeps its proportions there too.
+            let k = k.max((LEAST / w0).max(LEAST / h0)).min((most / w0).min(most / h0));
+            (w, h) = (w0 * k, h0 * k);
         }
         (w, h)
     }
 }
 
+/// The command that selects page `page` of spread `sr` with the Page tool.
+fn select_page_command(doc: &designcraft_doc::Document, sr: designcraft_doc::SpreadRef, page: usize) -> Option<Action> {
+    Some(match sr {
+        designcraft_doc::SpreadRef::Doc(si) => Action::Exec("layout.selectPage".into(), json!({"page": doc.first_page_of_spread(si) + page + 1})),
+        designcraft_doc::SpreadRef::Parent(si) => {
+            Action::Exec("layout.selectParentPage".into(), json!({"parent": doc.parents.get(si)?.id.0, "page": page}))
+        }
+    })
+}
+
+/// Selects the page after the selected one on the canvas, or before it; past the end nothing changes. With none
+/// selected, the first page (or the last, going back).
+fn step_page(cx: &ToolContext, forward: bool) -> Vec<Action> {
+    let pages: Vec<_> = cx
+        .layout
+        .slots
+        .iter()
+        .flat_map(|slot| (0..cx.doc.spread(slot.spread).map_or(0, |sp| sp.pages.len())).map(move |page| (slot.spread, page)))
+        .collect();
+    let now = cx.layout.selected_page(cx.doc, cx.selection).and_then(|at| pages.iter().position(|p| *p == at));
+    let next = match (now, forward) {
+        (Some(i), true) => i + 1,
+        (Some(i), false) => i.wrapping_sub(1),
+        (None, true) => 0,
+        (None, false) => pages.len().wrapping_sub(1),
+    };
+    let step = pages.get(next).and_then(|(sr, page)| select_page_command(cx.doc, *sr, *page));
+    vec![step.unwrap_or(Action::Handled)]
+}
+
 impl Tool for PageTool {
     fn id(&self) -> &'static str {
         "page"
+    }
+    fn key(&mut self, cx: &ToolContext, key: crate::ToolKey, mods: Mods) -> Vec<Action> {
+        use crate::ToolKey;
+        match key {
+            // Without a drag, Escape deselects the page as it deselects everything else.
+            ToolKey::Escape if self.drag.take().is_some() => vec![Action::Cancel],
+            ToolKey::Left | ToolKey::Right if mods == Mods::default() && self.drag.is_none() => step_page(cx, key == ToolKey::Right),
+            _ => vec![],
+        }
     }
     fn pointer(&mut self, cx: &ToolContext, ev: &PointerEvent) -> Vec<Action> {
         match ev.kind {

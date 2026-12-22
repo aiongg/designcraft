@@ -633,6 +633,32 @@ fn page_tool_selects_a_page_and_opens_page_size_on_double_click() {
     assert!(matches!(o.as_slice(), [Overlay::PageHandles(_), Overlay::Tag { text, .. }] if text == "Off"), "{o:?}");
 }
 
+/// Left and Right step through the pages on the canvas in the document's order and stop at its ends; Escape without a
+/// drag is left to Deselect All.
+#[test]
+fn page_tool_arrows_step_through_the_pages() {
+    let d = Document::new(&NewDocument { pages: 4, facing_pages: true, ..Default::default() });
+    let (c, l) = (Cache::new(), CanvasLayout::new(&d, false));
+    let mut t = create("page");
+    let mut press = |page: Option<usize>, key| {
+        let s = Selection { page, ..Default::default() };
+        t.key(&ctx(&d, &s, &c, &l), key, Mods::default())
+    };
+    let selects = |page: usize| vec![Action::Exec("layout.selectPage".into(), serde_json::json!({"page": page}))];
+    for (from, key, to) in [
+        (None, ToolKey::Right, Some(1)),
+        (Some(0), ToolKey::Right, Some(2)),
+        (Some(2), ToolKey::Right, Some(4)),
+        (Some(3), ToolKey::Right, None),
+        (Some(3), ToolKey::Left, Some(3)),
+        (Some(0), ToolKey::Left, None),
+        (None, ToolKey::Left, Some(4)),
+    ] {
+        assert_eq!(press(from, key), to.map_or_else(|| vec![Action::Handled], selects), "{from:?} {key:?}");
+    }
+    assert!(press(Some(1), ToolKey::Escape).is_empty());
+}
+
 #[test]
 fn type_on_path_tool_targets_paths() {
     let mut d = Document::new(&NewDocument::default());

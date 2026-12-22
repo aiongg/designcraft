@@ -207,8 +207,8 @@ fn control_bar_menu(app: &mut DesignApp, ui: &mut egui::Ui, menu_rect: egui::Rec
 }
 
 /// The Control panel with the Page tool, as InDesign's: reference point, X/Y, W/H, page-size
-/// preset, orientation, Liquid Page Rule and Show Parent Page Overlay, for
-/// the page the Page tool selected (else the page in view). W/H keep the reference point in place.
+/// preset, orientation, Liquid Page Rule and Show Parent Page Overlay, for the page the Page tool
+/// selected. W/H keep the reference point in place.
 pub(super) fn control_page(app: &mut DesignApp, ui: &mut egui::Ui) {
     framework::page(app, ui);
 }
@@ -295,13 +295,15 @@ mod framework {
     }
 
     /// The Control panel with the Page tool: reference point, X/Y, W/H, page-size preset, orientation, Liquid Page
-    /// Rule and Show Parent Page Overlay, for the page the Page tool selected (else the page in view).
+    /// Rule and Show Parent Page Overlay, for the page the Page tool selected. With none selected it shows the page in
+    /// view, disabled, and says to click a page.
     pub(super) fn page(app: &mut DesignApp, ui: &mut Ui) {
         let lang = app.ui.language.clone();
         let tr = |s: &str| crate::i18n::tr(&lang, s).to_owned();
         let Some(st) = app.session.active() else { return };
         let units = st.doc.settings.horizontal_units;
         let Some((spread, page)) = crate::canvas::page_target(app) else { return };
+        let selected = crate::canvas::selected_page(app).is_some();
         let Some(st) = app.session.active() else { return };
         let d = st.doc.clone();
         let Some(sp) = d.spread(spread) else { return };
@@ -310,6 +312,8 @@ mod framework {
             designcraft_doc::SpreadRef::Doc(si) => Some(d.first_page_of_spread(si) + page + 1),
             _ => None,
         };
+        // Parent pages have no liquid rule and no overlay.
+        let ruled = n.is_some() && selected;
         let resize = |app: &mut DesignApp, params| {
             if let Some((cmd, params)) = designcraft_tools::layout::page_size_command(&d, spread, page, params) {
                 let _ = app.run(cmd, params);
@@ -331,7 +335,8 @@ mod framework {
                 .into_iter()
                 .enumerate()
             {
-                for (column, (caption, key, value, enabled)) in cells.into_iter().enumerate() {
+                for (column, (caption, key, value, editable)) in cells.into_iter().enumerate() {
+                    let enabled = editable && selected;
                     let at = column as f32 * 88.0;
                     cell(ui, rect, at, row, 14.0, true, |ui, r| kit::caption(ui, Some(r), &tr(caption)));
                     let name = tr(caption.trim_end_matches(':'));
@@ -355,7 +360,7 @@ mod framework {
             let choices: Vec<(usize, String)> = presets.iter().enumerate().map(|(k, (name, _, _))| (k, tr(name))).collect();
             let held = presets.iter().position(|(name, _, _)| *name == cur);
             let shown = tr(cur);
-            let picked = cell(ui, rect, 0.0, 0, 130.0, true, |ui, r| {
+            let picked = cell(ui, rect, 0.0, 0, 130.0, selected, |ui, r| {
                 kit::choice(ui, Some(r), id("page_preset"), &tr("Page Size"), held, &choices, Some(shown.as_str()))
             });
             if let Some((_, w, h)) = picked.and_then(|k| presets.get(k)) {
@@ -364,7 +369,7 @@ mod framework {
             }
             for (k, (icon, tip, want)) in [("orient-portrait", "Portrait", false), ("orient-landscape", "Landscape", true)].into_iter().enumerate() {
                 let on = landscape == want;
-                if cell(ui, rect, k as f32 * 24.0, 1, 20.0, true, |ui, r| kit::icon_button(ui, r, id(icon), icon, &tr(tip), on)) && !on {
+                if cell(ui, rect, k as f32 * 24.0, 1, 20.0, selected, |ui, r| kit::icon_button(ui, r, id(icon), icon, &tr(tip), on)) && !on {
                     resize(app, json!({"width": size.1, "height": size.0, "anchor": anchor}));
                 }
             }
@@ -372,12 +377,12 @@ mod framework {
         separator(ui);
         group(ui, "page_rule", 150.0, |ui, rect| {
             let label = tr("Liquid Page Rule:");
-            cell(ui, rect, 0.0, 0, 150.0, n.is_some(), |ui, r| kit::caption(ui, Some(r), &label));
+            cell(ui, rect, 0.0, 0, 150.0, ruled, |ui, r| kit::caption(ui, Some(r), &label));
             let rules = panels::interactive::LIQUID_RULES;
             let choices: Vec<(usize, String)> = rules.iter().enumerate().map(|(k, (_, l))| (k, tr(l))).collect();
             let held = rules.iter().position(|(r, _)| *r == pg.liquid);
             let shown = tr(panels::interactive::liquid_rule_label(pg.liquid));
-            let picked = cell(ui, rect, 0.0, 1, 150.0, n.is_some(), |ui, r| {
+            let picked = cell(ui, rect, 0.0, 1, 150.0, ruled, |ui, r| {
                 kit::choice(ui, Some(r), id("page_rule"), &label, held, &choices, Some(shown.as_str()))
             });
             if let Some((rule, _)) = picked.and_then(|k| rules.get(k))
@@ -388,7 +393,20 @@ mod framework {
             }
         });
         separator(ui);
-        let label = tr("Show Parent Page Overlay");
+        page_overlay(app, ui, &lang, &pg, n.filter(|_| selected));
+        if !selected {
+            separator(ui);
+            let hint = tr("Click a page to select it.");
+            let width = text_width(ui, &hint) + 8.0;
+            group(ui, "page_hint", width, |ui, rect| {
+                cell(ui, rect, 0.0, 0, width, true, |ui, r| kit::caption(ui, Some(r), &hint));
+            });
+        }
+    }
+
+    /// Show Parent Page Overlay, for document page `n` (from 1); off without one.
+    fn page_overlay(app: &mut DesignApp, ui: &mut Ui, lang: &str, pg: &designcraft_doc::Page, n: Option<usize>) {
+        let label = crate::i18n::tr(lang, "Show Parent Page Overlay").to_owned();
         let width = text_width(ui, &label) + 28.0;
         group(ui, "page_overlay", width, |ui, rect| {
             let toggled = cell(ui, rect, 0.0, 0, width, n.is_some(), |ui, r| {
