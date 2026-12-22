@@ -1,7 +1,9 @@
 //! Parent spreads.
 
+use super::super::parent_make::{duplicate, from_spread};
+use super::super::parent_use::{delete, show_items, unused};
 use super::super::parents::{new_parent, parent_options, parent_ref};
-use super::super::{CommandSpec, SpreadId, Value, bad, cmd, has_doc, json, ok};
+use super::super::{CommandSpec, Value, bad, cmd, has_doc, json};
 
 pub(super) fn specs() -> Vec<CommandSpec> {
     vec![
@@ -19,47 +21,45 @@ pub(super) fn specs() -> Vec<CommandSpec> {
             "Duplicate Parent Spread",
             ["Layout", "Pages"],
             None,
-            "{parent: id|\"A-Parent\"|\"A\"} — a copy with the next free prefix, its pages and items → {id, prefix}",
+            "{parent?: id|\"A-Parent\"|\"A\" | parents?: [id|\"A-Parent\"|\"A\"] (one of the two)} — a copy of each with the next free prefix, its pages, items and base → {id, prefix, parents: [{id, prefix}]}, in the order given; id and prefix are the last copy's",
             has_doc,
-            |s, p| {
-                const ID: &str = "layout.parents.duplicate";
-                let Some(Some(id)) = parent_ref(ID, &s.doc()?.doc, p.get("parent"))? else {
-                    return Err(bad(ID, "`parent` names the parent to duplicate"));
-                };
-                s.edit(|d, _| {
-                    let prefix = d.next_parent_prefix();
-                    let src = d.clone();
-                    let ids: Vec<_> =
-                        src.parent_index(id).and_then(|i| src.parents.get(i)).map(|sp| sp.items.iter().map(|i| i.id).collect()).unwrap_or_default();
-                    let (new, at) = d.duplicate_parent_shell(id, &prefix)?;
-                    crate::cmd::object::duplicate_from(d, &src, &ids, designcraft_doc::SpreadRef::Parent(at), designcraft_geom::Vec2::ZERO)?;
-                    Ok(json!({"id": new.0, "prefix": prefix}))
-                })
-            }
+            duplicate
+        ),
+        cmd!(
+            "layout.parents.fromSpread",
+            "Save As Parent",
+            ["Layout", "Pages"],
+            None,
+            "{pages: [0-based page indices] | 1-based range string (\"1-5, 8\", \"8-\", \"all\")} — a new parent from each spread that holds one of the pages: its pages with their margins, columns and guides, and a copy of its objects, based on the parent of the spread's first page. The document's pages stay as they are → {parents: [{id, prefix, label}], mixed: whether the pages of a spread have different parents}",
+            has_doc,
+            from_spread
+        ),
+        cmd!(
+            query "layout.parents.selectUnused",
+            "Select Unused Parents",
+            ["Layout", "Pages"],
+            None,
+            "{} → {ids} — the parents that no document page has and that no parent in use is based on, directly or through others",
+            has_doc,
+            unused
         ),
         cmd!(
             "layout.parents.delete",
             "Delete Parent",
             [],
             None,
-            "{id: parent spread id} — unapply the parent and keep local overrides as ordinary items",
+            "{id?: parent spread id | ids?: [parent spread ids] (one of the two)} — unapply the parents and keep local overrides as ordinary items; an unknown id deletes nothing → {deleted, unapplied: how many document pages had one of them}",
             has_doc,
-            |s, p| {
-                let id = p.get("id").and_then(Value::as_u64).map(SpreadId).ok_or_else(|| bad("layout.parents.delete", "missing parent id"))?;
-                s.edit(|d, sel| {
-                    d.delete_parent(id)?;
-                    *sel = Default::default();
-                    ok()
-                })?;
-                let st = s.doc_mut()?;
-                if st.doc.parents.is_empty() && st.editing_parents {
-                    // Back on the document's pages: the local overrides kept as items there may
-                    // reach past a page's stored pasteboard, as on any other view switch.
-                    st.editing_parents = false;
-                    st.refresh_pasteboards();
-                }
-                ok()
-            }
+            delete
+        ),
+        cmd!(
+            "layout.pages.parentItems",
+            "Hide Parent Items",
+            [],
+            None,
+            "{pages?: [0-based page indices] | 1-based range string (\"1-5, 8\", \"8-\", \"all\"), parent?: id|\"A-Parent\"|\"A\" (one of pages and parent), show: bool} — hide or show the parent's items on every page of the pages' spreads, or on the parent's own pages those of the parent it is based on; the pages keep their parent, margins and overrides → {changed: how many spreads changed}",
+            has_doc,
+            show_items
         ),
         cmd!(
             noundo "layout.parents.edit",
