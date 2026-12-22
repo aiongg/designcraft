@@ -167,7 +167,7 @@ impl DropTarget<PageDrag> for SpreadDropTarget<'_> {
             return None;
         }
         let insert_at = self.first.saturating_add(place);
-        if !copy && self.doc.is_noop_move(pages, insert_at) {
+        if !copy && !self.doc.moves_pages(pages, insert_at).unwrap_or(false) {
             return None;
         }
         let (x, y0, y1) = self.line_for(gap)?;
@@ -195,7 +195,7 @@ impl DropTarget<PageDrag> for TrailingDropTarget<'_> {
         };
         let copy = op == DropOperation::Copy;
         let insert_at = self.doc.page_count();
-        let taken = if copy { self.copyable } else { !self.doc.is_noop_move(pages, insert_at) };
+        let taken = if copy { self.copyable } else { self.doc.moves_pages(pages, insert_at).unwrap_or(false) };
         (taken && !pages.is_empty()).then(|| PageDrop::Reorder { pages: pages.clone(), insert_at, copy })
     }
 

@@ -429,3 +429,28 @@ fn hiding_single_pages_leaves_the_others_visible() {
         d.check().unwrap();
     }
 }
+
+/// Pages that go into a hidden spread are hidden with it, so the last visible ones can't: neither as
+/// a join nor as a move between the pages of one that shuffles.
+#[test]
+fn the_last_visible_pages_cannot_go_into_a_hidden_spread() {
+    // Pages 1 | 2-3 | 4-5, with 2-3 hidden.
+    let mut d = Document::new(&NewDocument { pages: 5, ..Default::default() });
+    d.set_spreads_hidden(&[1], true).unwrap();
+    let before = d.clone();
+    let all_visible = [0, 3, 4];
+    assert!(d.moves_pages(&all_visible, 2).is_err() && d.joins_spread(&all_visible, 1, 1).is_err());
+    for refusal in [d.move_pages(&all_visible, 2), d.pages_to_spread(&all_visible, 1, None)] {
+        assert!(refusal.unwrap_err().to_string().contains(ONE_VISIBLE));
+    }
+    assert!(d == before, "a refusal changes nothing");
+    // One page fewer leaves something to export, and moving past the hidden spread hides nothing.
+    d.move_pages(&all_visible, 0).unwrap();
+    assert_eq!(d.visible_pages(None).0.len(), 3);
+    let mut d = before.clone();
+    d.move_pages(&[0, 3], 2).unwrap();
+    assert_eq!((d.visible_pages(None).0.len(), d.hidden_pages().len()), (1, 4));
+    let mut d = before;
+    d.pages_to_spread(&[0, 3], 1, None).unwrap();
+    assert_eq!((d.visible_pages(None).0.len(), d.hidden_pages().len()), (1, 4));
+}
