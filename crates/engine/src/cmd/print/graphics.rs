@@ -136,6 +136,13 @@ impl Fonts {
     }
 }
 
+/// Refuses the graphics and font settings in `p` that `file.print` would refuse, for the Print
+/// dialog.
+pub fn check_print_graphics(p: &Value) -> Result<()> {
+    SendData::parse("file.print", p)?;
+    Fonts::parse("file.print", p).map(drop)
+}
+
 /// The number at `key` of `p`, refused outside `range`.
 pub(super) fn number(id: &str, p: &Value, key: &str, range: RangeInclusive<f64>) -> Result<Option<f64>> {
     match p.get(key) {

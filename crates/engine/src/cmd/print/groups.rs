@@ -6,6 +6,7 @@ use std::ops::RangeInclusive;
 use designcraft_doc::Document;
 use serde_json::Value;
 
+use super::{bitmap, build_job, color::ColorMode};
 use crate::Result;
 use crate::cmd::bad;
 
@@ -36,6 +37,16 @@ pub(crate) fn check_copies(id: &str, per_job: Option<usize>, job: &craft_print::
         return Err(bad(id, "`pagesPerJob` can't be combined with several collated copies; the sets would interleave"));
     }
     Ok(())
+}
+
+/// Refuses the bitmap and page-group settings in `p` that `file.print` would refuse, also for its
+/// copies and colours, for the Print dialog.
+pub fn check_print_parts(p: &Value) -> Result<()> {
+    const ID: &str = "file.print";
+    if bitmap::resolution(ID, p)?.is_some() {
+        bitmap::check_mode(ID, ColorMode::resolve(ID, p)?)?;
+    }
+    check_copies(ID, pages_per_job(ID, p)?, &build_job(ID, p, String::new(), None)?)
 }
 
 /// The pages of `pages` (0-based, in print order) on each sheet: one, or with `spreads` those of

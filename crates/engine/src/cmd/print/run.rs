@@ -38,10 +38,9 @@ pub(super) fn print(s: &mut Session, p: &Value) -> Result<Value> {
 /// Checks the keys that depend on the rest of `job`, and gives the resolution to print pages as
 /// bitmaps at and the most pages a job may hold, if set.
 fn check(p: &Value, job: &craft_print::Job) -> Result<(Option<f64>, Option<usize>)> {
-    let mode = color::ColorMode::resolve("file.print", p)?;
     let bitmap = bitmap::resolution("file.print", p)?;
     if bitmap.is_some() {
-        bitmap::check_mode("file.print", mode)?;
+        bitmap::check_mode("file.print", color::ColorMode::resolve("file.print", p)?)?;
     }
     let per_job = groups::pages_per_job("file.print", p)?;
     groups::check_copies("file.print", per_job, job)?;
