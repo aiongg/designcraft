@@ -735,20 +735,27 @@ fn sync_styles(s: &Session, p: &Value) -> Result<Value> {
     let styles = src.styles.clone();
     // A kind that is turned off copies nothing, so the chapter keeps its own.
     let swatches = if o.swatches { src.swatches.clone() } else { Vec::new() };
-    let trap = if o.trap_presets { trap_presets::source(&src) } else { Default::default() };
+    let mut trap = if o.trap_presets { trap_presets::source(&src) } else { Default::default() };
     drop(src);
     // A name the source defines twice keeps its last definition, at its last position.
     let paragraph = if o.paragraph_styles { keep_last(&styles.paragraph, |x| x.name.as_str()) } else { Vec::new() };
     let character = if o.character_styles { keep_last(&styles.character, |x| x.name.as_str()) } else { Vec::new() };
     let (paragraph_names, character_names): (HashSet<&str>, HashSet<&str>) =
         (paragraph.iter().map(|x| x.name.as_str()).collect(), character.iter().map(|x| x.name.as_str()).collect());
-    let mut n = 0;
+    let mut warnings = std::mem::take(&mut trap.warnings);
+    if paragraph.is_empty() && character.is_empty() && swatches.is_empty() && trap.is_empty() {
+        warnings.push("the style source has nothing of the kinds to synchronize, so no document changed".into());
+        let result = json!({"synced": 0, "unchanged": paths.len().saturating_sub(1), "categories": categories, "outsideFolder": outside, "warnings": warnings});
+        return Ok(result);
+    }
+    let (mut synced, mut unchanged) = (0, 0);
     for (i, path) in paths.iter().enumerate() {
         if i == b.style_source {
             continue;
         }
         writable_chapter(s, path, "book.syncStyles")?;
         let (mut d, loaded) = load_hashed(path)?;
+        let before = (d.styles.clone(), d.swatches.clone(), d.presets.clone());
         {
             // The source's styles replace the chapter's of the same names and go last, in the
             // source's order (one pass over each list, not one per style).
@@ -773,14 +780,19 @@ fn sync_styles(s: &Session, p: &Value) -> Result<Value> {
                 }
             }
         }
-        trap_presets::put(&mut d, &trap);
+        warnings.extend(trap_presets::put(&mut d, &b.documents[i], &trap));
+        // A document that already matches keeps its file as it is.
+        if before.0 == d.styles && before.1 == d.swatches && before.2 == d.presets {
+            unchanged += 1;
+            continue;
+        }
         batch.stage(path, &d, loaded)?;
-        n += 1;
+        synced += 1;
     }
     batch.commit()?;
-    let mut result = json!({"synced": n, "categories": categories, "outsideFolder": outside});
-    if !trap.warnings.is_empty() {
-        result["warnings"] = json!(trap.warnings);
+    let mut result = json!({"synced": synced, "unchanged": unchanged, "categories": categories, "outsideFolder": outside});
+    if !warnings.is_empty() {
+        result["warnings"] = json!(warnings);
     }
     Ok(result)
 }
@@ -1738,7 +1750,7 @@ pub fn specs() -> Vec<CommandSpec> {
         cmd!(noundo "book.saveAs", "Save Book As…", [], None,
         "{path, overwrite?: bool} — write the book to a new .dcbook file and keep working on that one; the old file is not touched, and stored document paths are rewritten to name the same files (an existing file needs overwrite). The book's own file is saved as book.save saves it, without overwrite → {path, bytes}", has_book, save_as),
         cmd!(noundo "book.syncOptions", "Synchronize Options", [], None,
-        "{paragraphStyles?: bool, characterStyles?: bool, swatches?: bool, trapPresets?: bool (off in a new book)} — the kinds book.syncStyles copies from the style source; stored in the book, at least one on (no params: the stored options) → {paragraphStyles, characterStyles, swatches, trapPresets}", has_book, |s, p| {
+        "{paragraphStyles?: bool, characterStyles?: bool, swatches?: bool, trapPresets?: bool (off in a new book; the window has no control for these options yet)} — the kinds book.syncStyles copies from the style source; stored in the book, at least one on (no params: the stored options) → {paragraphStyles, characterStyles, swatches, trapPresets}", has_book, |s, p| {
             let mut b = s.book.as_ref().ok_or_else(no_book)?.clone();
             let (mut given, mut changed) = (false, false);
             {
@@ -1788,7 +1800,7 @@ pub fn specs() -> Vec<CommandSpec> {
             }
             Ok(result)
         }),
-        cmd!(noundo "book.syncStyles", "Synchronize Book", [], None, "{allowOutside?: bool} — the kinds book.syncOptions turns on (paragraph styles, character styles, swatches, trap presets) go from the style source into every document (by name; no page is assigned a trap preset) (chapters outside the book's folder only with allowOutside, see book.outsideFolder) → {synced, categories, outsideFolder, warnings?: [the trap presets that were left out]}", has_book, |s, p| {
+        cmd!(noundo "book.syncStyles", "Synchronize Book", [], None, "{allowOutside?: bool} — the kinds book.syncOptions turns on (paragraph styles, character styles, swatches, trap presets) go from the style source into every document (by name; no page is assigned a trap preset) (chapters outside the book's folder only with allowOutside, see book.outsideFolder) → {synced: how many documents changed, unchanged: how many already matched (their files aren't written), categories, outsideFolder, warnings?: [text]}. A trap preset that this version can't read is neither copied nor replaced, and a warning names it", has_book, |s, p| {
             #[cfg(not(target_arch = "wasm32"))]
             {
                 let b = s.book.as_ref().ok_or_else(no_book)?;

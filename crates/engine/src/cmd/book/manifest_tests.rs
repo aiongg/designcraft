@@ -192,6 +192,56 @@ fn synchronize_copies_trap_presets_and_assigns_none() {
     assert_eq!(conflicts(&mut s), json!([]));
 }
 
+/// A preset that this build can't read is neither copied from the style source nor replaced in another document, and a
+/// warning names it. A document that already matches, or a source with nothing to give, leaves the files alone.
+#[test]
+fn synchronize_keeps_unreadable_trap_presets_and_writes_only_what_changes() {
+    let dir = tempfile::tempdir().unwrap();
+    let p = |n: &str| dir.path().join(n).to_string_lossy().into_owned();
+    let (newer, good) = (json!({"joinStyle": "made up later"}), |width: f64| json!({"widthDefault": width}));
+    let write = |name: &str, presets: &[(&str, &Value)]| {
+        let mut d = designcraft_doc::Document::new(&designcraft_doc::build::NewDocument::default());
+        for (preset, settings) in presets {
+            let entry = designcraft_doc::presets::PresetEntry { name: (*preset).to_owned(), settings: (*settings).clone() };
+            d.presets.put("trap", entry);
+        }
+        std::fs::write(p(name), crate::cmd::file_bytes(&d).unwrap()).unwrap();
+        // A time no write of the test gives.
+        let file = std::fs::File::options().write(true).open(p(name)).unwrap();
+        file.set_modified(std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000_000)).unwrap();
+    };
+    write("m.designcraft", &[("Coated", &good(0.3)), ("Web", &newer)]);
+    write("a.designcraft", &[("coated", &newer), ("Web", &good(2.0))]);
+    write("b.designcraft", &[]);
+    let mut s = Session::new();
+    s.execute("book.new", &json!({"path": p("book.dcbook")})).unwrap();
+    for name in ["m.designcraft", "a.designcraft", "b.designcraft"] {
+        s.execute("book.add", &json!({"path": p(name)})).unwrap();
+    }
+    s.execute("book.syncOptions", &json!({"trapPresets": true, "paragraphStyles": false, "characterStyles": false, "swatches": false})).unwrap();
+    let modified = |name: &str| std::fs::metadata(p(name)).unwrap().modified().unwrap();
+    let presets = |name: &str| load(&p(name)).unwrap().presets;
+    let (a, untouched) = (presets("a.designcraft"), modified("a.designcraft"));
+
+    let r = s.execute("book.syncStyles", &json!({})).unwrap();
+    assert_eq!((&r["synced"], &r["unchanged"]), (&json!(1), &json!(1)), "{r}");
+    let warned: Vec<&str> = r["warnings"].as_array().unwrap().iter().filter_map(Value::as_str).collect();
+    assert!(warned.iter().any(|w| w.contains("Web")) && warned.iter().any(|w| w.contains("coated") && w.contains("a.designcraft")), "{r}");
+    assert_eq!((presets("a.designcraft"), modified("a.designcraft")), (a, untouched));
+    let b: Vec<String> = presets("b.designcraft").get("trap").iter().map(|e| e.name.clone()).collect();
+    assert_eq!(b, ["Coated"]);
+
+    let written = modified("b.designcraft");
+    let r = s.execute("book.syncStyles", &json!({})).unwrap();
+    assert_eq!((&r["synced"], modified("b.designcraft")), (&json!(0), written), "nothing left to change: {r}");
+
+    write("m.designcraft", &[]);
+    write("b.designcraft", &[]);
+    let r = s.execute("book.syncStyles", &json!({})).unwrap();
+    assert_eq!((&r["synced"], modified("b.designcraft")), (&json!(0), untouched), "{r}");
+    assert!(r["warnings"][0].as_str().is_some_and(|w| w.contains("nothing")), "{r}");
+}
+
 /// Manifests come from other machines and builds: each opens with defaults or is refused, and later book commands
 /// on what opened don't panic. More hostile manifests go in this list.
 #[test]
