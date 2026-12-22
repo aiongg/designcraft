@@ -222,6 +222,7 @@ pub fn inspect(app: &DesignApp, ctx: &egui::Context) -> Value {
         "listSelections": app.ui.lists.report(app.session.active()),
         // The Links panel's rows, columns and options.
         "linksPanel": crate::panels::properties::links_report(app),
+        "libraryPanel": crate::panels::library::ui_commands::report(app),
     })
 }
 

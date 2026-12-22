@@ -1,5 +1,6 @@
 //! Panels and shared panel helpers.
 
+pub(crate) mod action_menu;
 pub mod cell_stroke;
 pub mod conditions;
 mod font_menu;

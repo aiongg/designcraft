@@ -1319,15 +1319,20 @@ fn preview(s: &mut Session, p: &Value) -> Result<Value> {
 /// A document holding copies of the selected items (and their stories) on spread 0.
 pub(crate) fn clip_doc(s: &Session) -> Result<designcraft_doc::Document> {
     let st = s.doc()?;
-    let mut d = (*st.doc).clone();
-    let keep: Vec<ItemId> = st.selection.items.clone();
+    Ok(clip_items(&st.doc, &st.selection.items, st.selection.content))
+}
+
+/// [`clip_doc`] of the objects `keep` of `doc`, whatever is selected. With `content` a placed graphic comes without its
+/// frame.
+pub(crate) fn clip_items(doc: &designcraft_doc::Document, keep: &[ItemId], content: bool) -> designcraft_doc::Document {
+    let mut d = doc.clone();
     // Gather the selected items (in their spread coordinates, nested ones too) into spread 0.
     let mut items = Vec::new();
-    for id in &keep {
-        let (Some(it), Some(loc)) = (st.doc.item(*id), st.doc.find(*id)) else { continue };
-        let parent = st.doc.parent_xf(&loc);
+    for id in keep {
+        let (Some(it), Some(loc)) = (doc.item(*id), doc.find(*id)) else { continue };
+        let parent = doc.parent_xf(&loc);
         items.push(Arc::new(match &it.content {
-            designcraft_doc::Content::Graphic(g) if st.selection.content => graphic_alone(it, g, parent),
+            designcraft_doc::Content::Graphic(g) if content => graphic_alone(it, g, parent),
             _ => designcraft_doc::Item { xf: parent * it.xf, ..it.clone() },
         }));
     }
@@ -1345,7 +1350,7 @@ pub(crate) fn clip_doc(s: &Session) -> Result<designcraft_doc::Document> {
     }
     // Spread 0 takes the pages of the spread the selection is on, so the items' spread
     // coordinates are measured against the pages they sat on (Paste in Place, the craft-objects page).
-    let source = keep.iter().find_map(|id| st.doc.find(*id)).and_then(|loc| st.doc.spread(loc.spread)).map(|sp| sp.pages.clone());
+    let source = keep.iter().find_map(|id| doc.find(*id)).and_then(|loc| doc.spread(loc.spread)).map(|sp| sp.pages.clone());
     if let Some(sp) = d.spreads.first_mut() {
         let sp = Arc::make_mut(sp);
         sp.items = items.into();
@@ -1394,7 +1399,7 @@ pub(crate) fn clip_doc(s: &Session) -> Result<designcraft_doc::Document> {
     d.assets.retain(|k, _| assets.contains(k));
     d.hyperlinks.clear();
     d.bookmarks.clear();
-    Ok(d)
+    d
 }
 
 /// A placed graphic on its own, as InDesign copies one selected with Direct Selection: a frame of
@@ -1416,7 +1421,7 @@ fn graphic_alone(frame: &designcraft_doc::Item, g: &designcraft_doc::Graphic, pa
 mod cells;
 mod cells_copy;
 mod copy_formats;
-pub(crate) use copy_formats::spread_png;
+pub(crate) use copy_formats::{copied_bounds, drawn_png, spread_png};
 pub use copy_formats::{ClipboardFormats, CopiedObjects, CopiedTable, copied_objects, copied_table};
 
 #[cfg(test)]

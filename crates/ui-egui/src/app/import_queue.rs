@@ -970,6 +970,7 @@ fn is_document(source: &Source) -> bool {
 fn is_placed(name: &str) -> bool {
     !opens_as_document(name)
         && !designcraft_engine::cmd::book::is_book_file(name)
+        && !crate::panels::library::is_library_file(name)
         && craft_file_formats::detect(name, &[]) != Some(craft_file_formats::Format::Ase)
 }
 

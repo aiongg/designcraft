@@ -19,6 +19,11 @@ use crate::Result;
 
 /// What every message about a file that can't be read as a snippet starts with.
 const NOT_A_SNIPPET: &str = "Not a snippet file";
+
+/// The reason in `error`, one of [`SnippetSource::read`], without what such messages start with.
+pub(crate) fn refused_for(error: &str) -> &str {
+    error.strip_prefix(NOT_A_SNIPPET).map_or(error, |reason| reason.trim_start_matches([':', ' ']))
+}
 const EMPTY: &str = "the snippet is empty";
 
 /// The extension of a snippet file.
@@ -93,6 +98,11 @@ impl SnippetSource {
     /// The width and height of the objects' union, in points.
     pub fn size(&self) -> (f64, f64) {
         (self.bounds.width(), self.bounds.height())
+    }
+
+    /// The objects' union where the snippet has them.
+    pub(crate) fn bounds(&self) -> Rect {
+        self.bounds
     }
 
     /// How far the objects move on spread `spread` of `d` when the top left of their union goes to `at`, or, without it,

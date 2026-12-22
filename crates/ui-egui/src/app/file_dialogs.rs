@@ -800,6 +800,7 @@ fn open_filters(purpose: &str) -> &'static [OpenFilter] {
         "xml" => &[OpenFilter { name: "XML", extensions: &["xml"] }],
         "dtd" => &[OpenFilter { name: "DTD", extensions: &["dtd"] }],
         "library" => &[OpenFilter { name: "Object Library", extensions: &["dclib"] }],
+        "librarySnippet" => &[OpenFilter { name: "Snippets", extensions: &["idms", "designcraft"] }],
         "relink" => RELINK_FILTERS.as_slice(),
         "dataMerge" => &[OpenFilter { name: "Data source (CSV, TSV, text, Excel)", extensions: &["csv", "tsv", "tab", "txt", "xlsx"] }],
         "place" => PLACE_FILTERS.as_slice(),
@@ -812,9 +813,10 @@ fn open_filters(purpose: &str) -> &'static [OpenFilter] {
             OpenFilter { name: "All files", extensions: &[ALL_FILES] },
         ],
         _ => &[
-            OpenFilter { name: "DesignCraft, Book, IDML or InDesign", extensions: &["designcraft", "dcbook", "idml", "indd", "indt"] },
+            OpenFilter { name: "DesignCraft, Book, Library, IDML or InDesign", extensions: &["designcraft", "dcbook", "dclib", "idml", "indd", "indt"] },
             OpenFilter { name: "DesignCraft", extensions: &["designcraft"] },
             OpenFilter { name: "Book", extensions: &["dcbook"] },
+            OpenFilter { name: "Object Library", extensions: &["dclib"] },
             OpenFilter { name: "InDesign Markup (IDML)", extensions: &["idml"] },
             OpenFilter { name: "InDesign document or template (INDD, INDT)", extensions: &["indd", "indt"] },
             // Files saved without an extension; `file.open` tells the formats apart by content.

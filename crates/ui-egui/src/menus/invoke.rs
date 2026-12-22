@@ -155,6 +155,13 @@ fn activate_inner(app: &mut DesignApp, id: &str, params: &Value) {
         crate::dialogs::open_move_pages_to_document(app, pages);
         return;
     }
+    // New Library asks where to save it, as every way to it in the window does.
+    if params.is_null() && id == "library.new" {
+        if let Err(e) = app.run("library.newDialog", json!({})) {
+            app.status_error("Library", e);
+        }
+        return;
+    }
     if params.is_null()
         && ui_label(id).is_none()
         && let Some(c) = designcraft_engine::find_command(id)

@@ -10,20 +10,25 @@ const UNSUPPORTED: &str = "This system can't drag files out of the window; use F
 #[cfg(not(target_arch = "wasm32"))]
 const NO_FILE: &str = "Could not create the snippet file: {reason}";
 
+/// Whether a selection tool is moving the selected objects now.
+pub(crate) fn moving_objects(app: &DesignApp) -> bool {
+    matches!(app.session.tool_id(), "selection" | "directSelection")
+        && app.session.active().is_some_and(|st| {
+            let selection = &st.selection;
+            st.interaction.as_ref().is_some_and(|i| i.tool && i.label == "Move")
+                && !selection.items.is_empty()
+                && selection.text.is_none()
+                && !selection.items.iter().all(|id| st.doc.is_locked(*id))
+        })
+}
+
 /// Turns a move whose pointer `at` has left the window into a file drag → whether it did, so the press is over for the
 /// canvas. Call it once the tool has seen the pointer there.
 pub(super) fn take(app: &mut DesignApp, ctx: &egui::Context, at: Pos2) -> bool {
     if !at.is_finite() || ctx.content_rect().distance_to_pos(at) < EDGE || super::input::modal_open(app) {
         return false;
     }
-    let moving = app.session.active().is_some_and(|st| {
-        let selection = &st.selection;
-        st.interaction.as_ref().is_some_and(|i| i.tool && i.label == "Move")
-            && !selection.items.is_empty()
-            && selection.text.is_none()
-            && !selection.items.iter().all(|id| st.doc.is_locked(*id))
-    });
-    if !moving || !matches!(app.session.tool_id(), "selection" | "directSelection") {
+    if !moving_objects(app) {
         return false;
     }
     if app.services.begin_file_drag.is_none() {

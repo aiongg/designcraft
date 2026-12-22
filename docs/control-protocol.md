@@ -48,7 +48,7 @@ are not checked; the package it writes is), as is input it queues that would, an
 | `engine.commands` | — | Every command: id, label, menu path, shortcut, params doc, enabled |
 | `document.inspect` | — | Pages, spreads, items (a graphic frame with its fitting options and display setting under `graphic`), stories (overset), styles, swatches, selection |
 | `object.levels` (through `engine.execute`) | `{ids?, content?}` | Transparency per level of the named or selected objects (with the Type tool and no `ids`: the frames showing the text): `{count, available, levels}`. `available` lists the levels every target has, in Effects panel order (`object`, `stroke`, `fill`, `text`; `graphic` alone for a Direct Selection of a placed graphic). `levels` has one entry per level any target has: `{level, opacity, blend, effects, mixed: {opacity, blend, effects}}`, where `effects` names the effects turned on (`dropShadow`, `innerGlow`, …) and a value the targets differ in is `null` with its `mixed` flag true. `content` stands for the Direct Selection of the graphic (default: the selection's). `object.opacity`, `object.effects`, the single-effect commands and `object.clearEffects` take `level` to edit one |
-| `ui.inspect` | — | Tool, UI state, view (zoom/origin), canvas rect, panel layout (`docking`), perf, Separations Preview (`separations`: plate, hidden and shown plates, ink limit, each separated spread's plates), interface theme (`appearance`: the `window.appearance` report), list panel selections (`listSelections`: `paragraphStyles`, `characterStyles`, `objectStyles`, `cellStyles`, `tableStyles`, `swatches` as names, `layers` as layer ids and `links` as the selectors the `links.*` commands take, each the active document's selected rows in the order they were picked; empty arrays when none), the Links panel's list (`linksPanel`, see [Links panel](#links-panel)), the Control panel's mode (`controlBar.mode`: `page`, `text`, `table` or `object`) |
+| `ui.inspect` | — | Tool, UI state, view (zoom/origin), canvas rect, panel layout (`docking`), perf, Separations Preview (`separations`: plate, hidden and shown plates, ink limit, each separated spread's plates), interface theme (`appearance`: the `window.appearance` report), list panel selections (`listSelections`: `paragraphStyles`, `characterStyles`, `objectStyles`, `cellStyles`, `tableStyles`, `swatches` as names, `layers` as layer ids and `links` as the selectors the `links.*` commands take, each the active document's selected rows in the order they were picked; empty arrays when none), the Links panel's list (`linksPanel`, see [Links panel](#links-panel)), the Library panel (`libraryPanel`, see [Library panel](#library-panel)), the Control panel's mode (`controlBar.mode`: `page`, `text`, `table` or `object`) |
 | `ui.docking` | — | The panel layout in use, the focused panel and the docking hit rects (see Shared panel docking) |
 | `ui.menu.list` / `ui.tool.list` | — | Menu tree / Tools panel groups |
 | `ui.tool.select` | `{tool}` | Select a tool (`selection`, `type`, `rectangleFrame`, …) |
@@ -160,6 +160,20 @@ report asks no disk or network share: a status is the one last found, `checking`
 Headless window screenshots (locked screen, hidden window): `cargo run -p designcraft-ui-egui --example ui_shot -- script.jsonl`, where each line is one of the requests above, `{"shot": "/abs/out.png"}` or `{"steps": n}` (renders the whole UI offscreen with wgpu).
 
 The MCP server (`designcraft-cli mcp`) wraps the same methods for Claude and other agents.
+
+### Library panel
+
+`ui.inspect` reports the Library panel as `libraryPanel`, also while it is hidden:
+
+```json
+{"libraries": [{"library": 1, "name": "brand", "view": "thumbnail", "sort": "name", "subset": {"shown": 3, "total": 12}, "selected": ["9f2c41d07be35a86"]}], "front": 1}
+```
+
+- `library` is the number the `library.*` commands take, `front` that of the tab in front (null without a library).
+- `view` is `thumbnail`, `large` or `list`, `sort` an order of `library.list`. `library.setView` and `library.setSort` set them; they are kept for each library file.
+- `subset` is null while every item shows. `library.showSubset {filter}` shows a subset, with `filter: null` everything.
+- `selected` has the ids of the selected items in the order they were picked.
+- `library.show {library}` brings a library to the front and shows the panel. `library.showInfo`, `library.confirmDelete` and `library.showSubset` without a filter open the dialogs. The items themselves are changed by the engine's commands ([object-libraries.md](object-libraries.md)).
 
 ### Click and drag limits
 

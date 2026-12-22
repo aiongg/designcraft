@@ -511,6 +511,19 @@ pub(super) fn handle_input(app: &mut DesignApp, ui: &mut egui::Ui, resp: &egui::
         events.push(PointerEvent { kind: PointerKind::Up, pos: p, mods: m, clicks: 1 });
         events.push(PointerEvent { kind: PointerKind::Down, pos: p, mods: Mods { alt: true, ..m }, clicks: 1 });
     }
+    // Objects let go over the Library panel go into a library and back to where they were.
+    if down
+        && released
+        && let Some(at) = drag_pos
+        && crate::panels::library::targets::add_moved(app, ui.ctx(), at)
+    {
+        ui.data_mut(|d| {
+            d.insert_temp(down_id, false);
+            d.remove::<CanvasPress>(press_id);
+        });
+        app.after_engine();
+        return;
+    }
     if down && released {
         note_release(ui, clicks_id, drag_pos, now, press.is_some_and(|st| st.dragging));
         let p = drag_pos.unwrap_or(rect.center());

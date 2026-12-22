@@ -11,8 +11,8 @@ fn library_failure(command: &str) {
     s.execute("frame.create", &json!({"rect": [0, 0, 50, 50]})).unwrap();
     s.execute("library.new", &json!({"path": file})).unwrap();
     s.execute("library.add", &json!({"name": "Keep"})).unwrap();
-    let before = serde_json::to_value(&s.library).unwrap();
-    let path = s.library.as_ref().unwrap().path.clone();
+    let before = s.execute("library.json", &json!({})).unwrap();
+    let path = s.libraries.front().unwrap().path.clone();
     let journal = s.journal.clone();
     let original_bytes = std::fs::read(&file).unwrap();
     let kept = temp.path().join("kept-library");
@@ -20,8 +20,8 @@ fn library_failure(command: &str) {
 
     assert!(s.execute(command, &json!({"name": "New", "index": 0})).is_err());
 
-    assert_eq!(before, serde_json::to_value(&s.library).unwrap(), "a failed library write must retain its original items");
-    assert_eq!(path, s.library.as_ref().unwrap().path);
+    assert_eq!(before, s.execute("library.json", &json!({})).unwrap(), "a failed library write must retain its original items");
+    assert_eq!(path, s.libraries.front().unwrap().path);
     assert_eq!(journal, s.journal);
     assert_eq!(original_bytes, std::fs::read(kept.join("items.dclib")).unwrap());
 }

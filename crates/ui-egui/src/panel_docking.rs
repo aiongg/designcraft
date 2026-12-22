@@ -1519,18 +1519,26 @@ impl DockPanels<String> for PanelContent<'_> {
         Some(rect.height())
     }
 
-    /// The Pages or Links panel's own menu, before its tab strip: its commands. The dock's own rows (Float, Dock Panel,
+    /// The Pages, Links or Library panel's own menu, before its tab strip: its commands. The dock's own rows (Float, Dock Panel,
     /// Move Panel To, Close, Collapse to Icons) are in the group's menu at the end of the strip. Its button is the
     /// small control the group's menu button is: the header's room past it is the tab strip's, and at the standard
     /// size the strip was short of the least of Properties · Pages · Layers, so Layers went to the overflow menu.
     fn group_header(&mut self, panels: &[String], active: usize, ui: &mut egui::Ui, _: &mut BodyCx<'_>) {
+        use crate::panels::library::{menu as library_menu, run as library_run};
         use crate::panels::properties::links_menu;
         use craft_ui::contract::{Props as _, Remember as _, Show as _, ShowContainer as _};
-        let (links, label, button) = match panels.get(active).map(String::as_str) {
-            Some("pages") => (false, "Pages Panel Menu", "designcraft-pages-panel-menu"),
-            Some("links") => (true, "Links Panel Menu", "designcraft-links-panel-menu"),
+        let panel = panels.get(active).map(String::as_str).unwrap_or_default();
+        let (label, button) = match panel {
+            "pages" => ("Pages Panel Menu", "designcraft-pages-panel-menu"),
+            "links" => ("Links Panel Menu", "designcraft-links-panel-menu"),
+            "library" => ("Library Panel Menu", "designcraft-library-panel-menu"),
             _ => return,
         };
+        /// What a row of a menu made of framework rows runs.
+        enum Chosen {
+            Links(links_menu::Run),
+            Library(library_run::Run),
+        }
         /// What the app looked like as far as the menu's rows can change it: the journal's length, the page count and
         /// the dialog open.
         type Effect = (usize, Option<usize>, Option<String>);
@@ -1557,7 +1565,7 @@ impl DockPanels<String> for PanelContent<'_> {
                 .tooltip(label.clone())
                 .show(ui);
             // The host owns the open state, as a framework menu bound to it expects: the opener toggles it. The Links
-            // rows are framework rows, which close the menu. The Pages panel's are its own egui rows, which close only
+            // and Library rows are framework rows, which close the menu. The Pages panel's are its own egui rows, which close only
             // their egui menu, and some run their command on a later pass, so a row that ran is seen by what it did since
             // the menu opened (a command in the journal, a page more or less, a dialog it opened), and that closes the
             // menu.
@@ -1575,11 +1583,14 @@ impl DockPanels<String> for PanelContent<'_> {
                 .open(Bind::bound(&mut open))
                 .opened_by(&opener, craft_ui::contract::Trigger::Click)
                 .show(ui, |ui, _| {
-                    if links {
-                        return links_menu::show(ui, &links_menu::panel_parts(app));
+                    match panel {
+                        "links" => links_menu::show(ui, &links_menu::panel_parts(app)).map(Chosen::Links),
+                        "library" => crate::panels::action_menu::show(ui, &library_menu::panel_parts(app)).map(Chosen::Library),
+                        _ => {
+                            crate::panels::pages::panel_menu(app, ui);
+                            None
+                        }
                     }
-                    crate::panels::pages::panel_menu(app, ui);
-                    None
                 });
             // Escape or a press outside closes it through the bound value.
             let state = cx.memory::<Open>();
@@ -1589,8 +1600,10 @@ impl DockPanels<String> for PanelContent<'_> {
             state.open = open;
             shown.inner.flatten()
         });
-        if let Some(run) = shown.inner.flatten() {
-            links_menu::run(app, run);
+        match shown.inner.flatten() {
+            Some(Chosen::Links(run)) => links_menu::run(app, run),
+            Some(Chosen::Library(run)) => library_run::run(app, ui.ctx(), run),
+            None => {}
         }
     }
 }

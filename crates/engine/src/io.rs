@@ -252,6 +252,26 @@ pub fn canonicalize(path: impl AsRef<Path>) -> std::io::Result<std::path::PathBu
     std::fs::canonicalize(path)
 }
 
+/// Whether [`write_file`] can be expected to replace the regular file at `path`: automation may write there, the file and
+/// its folder aren't marked read-only, and the file opens for writing. Nothing is written.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn writable(path: impl AsRef<Path>) -> bool {
+    let path = path.as_ref();
+    let marked = |path: &Path| std::fs::metadata(path).is_ok_and(|meta| meta.permissions().readonly());
+    if crate::file_access::check_write(path).is_err() || marked(path) {
+        return false;
+    }
+    let folder = path.parent().filter(|folder| !folder.as_os_str().is_empty()).unwrap_or_else(|| Path::new("."));
+    // On Windows the mark on a folder says nothing about the files in it.
+    if cfg!(unix) && marked(folder) {
+        return false;
+    }
+    match std::fs::OpenOptions::new().append(true).open(path) {
+        Ok(_) => true,
+        Err(e) => !matches!(e.kind(), std::io::ErrorKind::PermissionDenied | std::io::ErrorKind::ReadOnlyFilesystem),
+    }
+}
+
 /// What the file system says about `path` (links followed), inside the automation read root when
 /// there is one. A refused path is a `PermissionDenied` error carrying the roots' message.
 pub fn metadata(path: impl AsRef<Path>) -> std::io::Result<Metadata> {

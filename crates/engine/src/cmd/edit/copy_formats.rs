@@ -202,7 +202,7 @@ pub(super) fn copied_text(clip: &Document) -> Option<String> {
 }
 
 /// The visible bounds of the copied items (spread 0's); `None` with nothing copied or no area.
-fn copied_bounds(clip: &Document) -> Option<Rect> {
+pub(crate) fn copied_bounds(clip: &Document) -> Option<Rect> {
     clip.spreads.first()?.items.iter().map(|it| it.visible_bounds()).reduce(|a, b| a.union(b)).filter(|b| b.width() > 0.0 && b.height() > 0.0)
 }
 
@@ -275,13 +275,18 @@ fn png(clip: &Document, cache: &Cache) -> Option<Vec<u8>> {
 /// from the spread into its pixels.
 pub(crate) fn spread_png(doc: &Document, cache: &Cache, bounds: Rect) -> Option<(Vec<u8>, (u32, u32), Affine)> {
     let (w, h, scale) = png_size(bounds)?;
+    drawn_png(doc, cache, bounds, (w, h), scale)
+}
+
+/// [`spread_png`] at `scale` pixels per point in a picture of `size`.
+pub(crate) fn drawn_png(doc: &Document, cache: &Cache, bounds: Rect, size: (u32, u32), scale: f64) -> Option<(Vec<u8>, (u32, u32), Affine)> {
     let view = Affine::scale(scale) * Affine::translate(-bounds.origin().to_vec2());
     // No paper: the page's white would hide where the objects are transparent.
     let opts = designcraft_render::RenderOptions { printing_only: true, background: None, paper: false, ..Default::default() };
     let placed = [designcraft_render::Placed { spread: SpreadRef::Doc(0), xf: Affine::IDENTITY }];
-    let img = designcraft_render::Renderer::new().render(doc, cache, &placed, (w, h), view, &opts);
+    let img = designcraft_render::Renderer::new().render(doc, cache, &placed, size, view, &opts);
     let png = Some(img.to_png()).filter(|png| !png.is_empty())?;
-    Some((png, (w, h), view))
+    Some((png, size, view))
 }
 
 #[cfg(test)]

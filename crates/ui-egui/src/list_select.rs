@@ -87,6 +87,11 @@ impl<K: Clone + Eq + Hash> ListSelection<K> {
         }
     }
 
+    /// Forgets what is selected in the other documents: for a list that has one selection in all.
+    pub fn forget_others(&mut self) {
+        self.kept.clear();
+    }
+
     /// The selection a list binds (`List::selection(Bind::bound(..))`). Call [`Self::settle`] after the list.
     pub fn bound(&mut self) -> &mut Selection<K> {
         &mut self.selection
@@ -212,6 +217,9 @@ pub struct ListSelections {
     pub layer_picks: HashMap<DocKey, LayerPick>,
     /// The Links panel: graphics, single placements and linked text files.
     pub links: ListSelection<LinkKey>,
+    /// The Library panel: item ids, by library ([`crate::panels::library::key`]). Libraries aren't documents, so
+    /// [`Self::retain_docs`] leaves them alone.
+    pub library: ListSelection<String>,
 }
 
 /// What a document's picked layer rows were picked over: the Layers list shows them until either changes.
@@ -251,6 +259,12 @@ impl ListSelections {
         self.layers.retain_docs(live);
         self.links.retain_docs(live);
         self.layer_picks.retain(|doc, _| live.contains(doc));
+    }
+
+    /// Forgets the selections of libraries `live` no longer lists.
+    pub fn retain_libraries(&mut self, live: &[u32]) {
+        let live: Vec<DocKey> = live.iter().map(|library| crate::panels::library::key(*library)).collect();
+        self.library.retain_docs(&live);
     }
 
     /// The selectors of the Links panel's selected rows that the document `st` still has, in pick order.

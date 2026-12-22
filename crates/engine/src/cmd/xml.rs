@@ -953,16 +953,56 @@ fn move_element(s: &mut Session, p: &Value) -> Result<Value> {
     s.edit(|d, _| {
         d.materialize_structure();
         let node = node_param(d, p, "node", ID)?;
-        check_parent(d, parent, ID)?;
-        if holds(&d.xml, node, parent) {
-            return Err(bad(ID, "a structure element can't move into itself"));
-        }
-        let depth = if parent == 0 { 0 } else { depth_of(&d.xml, parent) + 1 };
-        check_depth(depth + height_of(&d.xml, node), ID)?;
-        detach(&mut d.xml, node);
-        attach(&mut d.xml, node, parent, index);
+        move_node(d, node, parent, index, ID)?;
         Ok(json!({"element": node}))
     })
+}
+
+/// Moves element `node` into `parent` (0: the root), to `index` among its children once `node` is out. The structure must be
+/// materialized.
+fn move_node(d: &mut Document, node: u64, parent: u64, index: usize, cmd: &str) -> Result<()> {
+    check_parent(d, parent, cmd)?;
+    if holds(&d.xml, node, parent) {
+        return Err(bad(cmd, "a structure element can't move into itself"));
+    }
+    let depth = if parent == 0 { 0 } else { depth_of(&d.xml, parent) + 1 };
+    check_depth(depth + height_of(&d.xml, node), cmd)?;
+    detach(&mut d.xml, node);
+    attach(&mut d.xml, node, parent, index);
+    Ok(())
+}
+
+/// The structure element of an object copied from another document: what it stands for here, and the tag and attributes
+/// it had there.
+pub(super) struct CopiedElement {
+    pub content: XmlContent,
+    pub tag: String,
+    pub attrs: Vec<(String, String)>,
+}
+
+/// Makes `copied`, elements of objects that are in `d` now, children of `parent` (0: the root) from `index` on, in this
+/// order: `xml.moveElement` for an edit that has just placed the objects.
+pub(super) fn adopt_elements(d: &mut Document, copied: Vec<CopiedElement>, parent: u64, index: usize, cmd: &str) -> Result<()> {
+    d.materialize_structure();
+    for (k, element) in copied.into_iter().enumerate() {
+        ensure_tag(d, &element.tag);
+        let stored = d.xml.elements.iter().find(|(_, stored)| stored.content == element.content).map(|(id, _)| *id);
+        let node = match stored {
+            Some(id) => id,
+            // Its frames have no tag of their own.
+            None => {
+                let id = next_id(&d.xml);
+                d.xml.elements.insert(id, XmlElement { tag: element.tag, content: element.content, ..Default::default() });
+                d.xml.root_children.push(id);
+                id
+            }
+        };
+        if let Some(stored) = d.xml.elements.get_mut(&node) {
+            stored.attrs = element.attrs;
+        }
+        move_node(d, node, parent, index.saturating_add(k), cmd)?;
+    }
+    Ok(())
 }
 
 fn delete_element(s: &mut Session, p: &Value) -> Result<Value> {

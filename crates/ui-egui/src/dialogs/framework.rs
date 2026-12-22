@@ -45,6 +45,8 @@ pub(crate) struct Form {
     /// The dialog keeps its content size in a window of its own: a short message or a yes/no prompt, which has nothing
     /// that more room would show.
     pub(crate) fixed_size: bool,
+    /// Cancel takes the focus and Enter: the accepting button destroys what can't be brought back.
+    pub(crate) cancel_default: bool,
 }
 
 impl Form {
@@ -59,6 +61,7 @@ impl Form {
             actions: &[],
             initial_focus: None,
             fixed_size: false,
+            cancel_default: false,
         }
     }
 
@@ -89,6 +92,11 @@ impl Form {
 
     pub(crate) const fn fixed_size(mut self) -> Self {
         self.fixed_size = true;
+        self
+    }
+
+    pub(crate) const fn cancel_default(mut self) -> Self {
+        self.cancel_default = true;
         self
     }
 }
@@ -337,7 +345,7 @@ pub(crate) fn form(id: &str) -> Option<Form> {
         crate::export_batch_dialog::ID => Some(crate::export_batch_dialog::FORM),
         "newDocument" => Some(crate::new_document::FORM),
         crate::package_dialog::INSTRUCTIONS => Some(crate::package_dialog::INSTRUCTIONS_FORM),
-        _ => None,
+        _ => super::library_forms::form(id),
     }
 }
 
@@ -360,13 +368,16 @@ pub(crate) fn show(app: &mut DesignApp, ctx: &egui::Context, form: Form, enabled
     // An Accept button that is off takes no Enter either: the dialog would close on it as cancelled.
     let refusal = super::refusal(&d, &lang);
     let accepts = enabled && refusal.is_none();
-    let accept = FooterButton::new(tr(&ok), DialogRole::Accept).enabled(accepts).stays_open(true);
+    // The framework gives the focus and Enter to the button in the accepting role.
+    let (proceeds, leaves) =
+        if form.cancel_default { (DialogRole::Destructive, DialogRole::Accept) } else { (DialogRole::Accept, DialogRole::Cancel) };
+    let accept = FooterButton::new(tr(&ok), proceeds).enabled(accepts).stays_open(true);
     let mut buttons = vec![match refusal {
         Some(reason) => accept.disabled_reason(reason),
         None => accept,
     }];
     if super::has_cancel(&d) {
-        buttons.push(FooterButton::new(tr(cancel), DialogRole::Cancel).enabled(enabled));
+        buttons.push(FooterButton::new(tr(cancel), leaves).enabled(enabled));
     }
     for (label, _) in form.extra.iter().chain(form.actions) {
         buttons.push(FooterButton::new(tr(label), DialogRole::Other).enabled(enabled).stays_open(true));
@@ -456,6 +467,7 @@ pub(crate) fn show(app: &mut DesignApp, ctx: &egui::Context, form: Form, enabled
         _ if !enabled => None,
         (_, Some(result)) => Some(result),
         (Some(0), _) => Some(true),
+        (Some(1), _) if form.cancel_default => Some(false),
         (Some(_), _) if picked_extra.is_some() => Some(true),
         _ if out.closed.is_some() => Some(false),
         _ => None,

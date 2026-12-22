@@ -122,6 +122,7 @@ fn tags_targets(app: &DesignApp) -> String {
 mod framework {
     use super::{Refocus, StructKey, TagsWorkflowDraft, ask_then_run, dest_text, tags_editable, tags_identity, tags_targets};
     use crate::DesignApp;
+    use crate::panels::library::{LibraryDrag, structure_drop};
     use craft_behavior::{DisplayOrder, ItemSource, Selection};
     use craft_theme::ControlSize;
     use craft_theme::Srgba;
@@ -782,11 +783,13 @@ mod framework {
                     }
                 }
             });
-            Text::new(structure["root"].as_str().unwrap_or("Root").to_owned())
+            let root = Text::new(structure["root"].as_str().unwrap_or("Root").to_owned())
                 .id_salt("tags_structure_root")
                 .role(TypeRole::Caption)
                 .shade(Shade::Muted)
                 .show(ui);
+            let root = structure_drop::on_root(app, ui, root.rect);
+            let mut into: Option<(LibraryDrag, u64)> = root.map(|drag| (drag, 0));
             if tree.is_empty() {
                 empty(ui, tr(&lang, "No structure yet. Tag frames, or click Add Untagged Items."));
             } else {
@@ -814,6 +817,9 @@ mod framework {
                     .natural_height(true)
                     .sizing(Sizing::FillWidth)
                     .enabled(enabled)
+                    .takes_drop(structure_drop::on_element(app, ui.ctx(), |id: &RowId| {
+                        rows.row(id).filter(|row| row.structural()).and_then(|row| row.element)
+                    }))
                     .selection(Bind::bound(&mut selection));
                 let list = match focus_at {
                     Some(at) => list.keyboard_lead(Bind::given(Some(rows.key(at)))).request_focus(FocusRequest::Take),
@@ -836,6 +842,15 @@ mod framework {
                 if focus_at.is_some() && out.response.has_focus() {
                     refocus = None;
                 }
+                for event in &out.events {
+                    if let CollectionEvent::Dropped { at, payload, .. } = event
+                        && let Some(element) = at.key().and_then(|id| rows.row(id)).and_then(|row| row.element)
+                        && let Some(drag) = payload.get::<LibraryDrag>()
+                    {
+                        into = Some((drag.clone(), element));
+                    }
+                }
+                structure_drop::hint(app, ui, out.response.rect);
                 let activated = out.events.iter().find_map(|event| match event {
                     CollectionEvent::Activate(id) => rows.row(id).filter(|row| !row.derived()),
                     _ => None,
@@ -851,6 +866,9 @@ mod framework {
                     let ids: Vec<u64> = row.frame.into_iter().collect();
                     let _ = app.run("selection.set", json!({"ids": ids}));
                 }
+            }
+            if let Some((drag, parent)) = into.filter(|_| editable && pass.current(app)) {
+                crate::panels::library::run::place_into(app, &drag, parent);
             }
             Row::new().id_salt("tags_structure_moves").fill_width().wrap(true).show(ui, |ui, _| {
                 let ready = editable && pass.current(app);
@@ -958,6 +976,10 @@ mod framework {
         });
         // Room under the last row, so the panel does not end at the window's edge.
         ui.add_space(8.0);
+        if editable {
+            let element = draft.selected.and_then(|key| if let StructKey::Element(element) = key { Some(element) } else { None });
+            app.ui.structure_element = element.map(|element| (document_key, element));
+        }
         if editable && tags_identity(app).map(|(uid, epoch, _)| (uid, epoch)) == document {
             draft.refocus = refocus;
             ui.data_mut(|d| d.insert_temp(memory, draft));
