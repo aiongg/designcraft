@@ -9,6 +9,7 @@ mod hyphen_ranks;
 mod para_grid;
 mod para_rules;
 mod para_tabs;
+mod path_type;
 mod zero_width_breaks;
 
 #[test]

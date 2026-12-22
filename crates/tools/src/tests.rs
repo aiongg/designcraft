@@ -651,8 +651,11 @@ fn type_on_path_tool_targets_paths() {
     let cx = ctx(&d, &s, &c, &l);
     let off = l.xf(SpreadRef::Doc(0)).translation();
     let mut t = create("typeOnPath");
+    assert!(t.pointer(&cx, &PointerEvent::new(PointerKind::Down, 200.0 + off.x, 100.0 + off.y)).is_empty());
     let a = t.pointer(&cx, &PointerEvent::new(PointerKind::Up, 200.0 + off.x, 100.0 + off.y));
-    assert_eq!(a, vec![Action::Exec("type.onPath".into(), serde_json::json!({"id": id.0})), Action::SwitchTool("type".into())]);
+    let [Action::Exec(cmd, p), Action::SwitchTool(next), Action::Status(..)] = a.as_slice() else { panic!("{a:?}") };
+    assert_eq!((cmd.as_str(), p["id"].as_u64(), next.as_str()), ("type.onPath", Some(id.0), "type"));
+    assert!((p["start"].as_f64().unwrap() - 100.0).abs() < 1e-6 && p["end"].is_null(), "{p}");
 }
 
 #[test]
@@ -2904,10 +2907,10 @@ fn the_selection_tool_drags_a_path_type_bracket_along_its_path() {
     let s = Selection { items: vec![id], ..Default::default() };
     let cx = ctx(&d, &s, &c, &l);
     let mut t = create("selection");
-    // Both brackets drawn across the path at 140 and 400 (a line and a tick each).
+    // Both brackets drawn across the path at 140 and 400 (a line and a tick each), and the mark halfway.
     let o = t.overlays(&cx);
-    let xs: Vec<f64> = o.iter().filter_map(|o| if let Overlay::Line { a, b, .. } = o { (a.x == b.x).then_some(a.x - off.x) } else { None }).collect();
-    assert_eq!(xs, [140.0, 400.0], "{o:?}");
+    let xs: Vec<f64> = o.iter().filter_map(|o| if let Overlay::Line { a, b, .. } = o { (a.x == b.x).then_some((a.x - off.x).round()) } else { None }).collect();
+    assert_eq!(xs, [140.0, 400.0, 270.0], "{o:?}");
     assert_eq!(t.cursor(&cx, at(140.0, 300.0), Mods::default()), Cursor::PathBracket);
     assert_ne!(t.cursor(&cx, at(250.0, 300.0), Mods::default()), Cursor::PathBracket);
     // Drag the start bracket: its distance along the path follows the pointer, off the path too.

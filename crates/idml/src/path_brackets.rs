@@ -81,3 +81,32 @@ fn read_closed(start: Option<f64>, end: Option<f64>, flip: bool, len: f64) -> (f
     let whole_loop = to_the_end || flipped_loop || (to < from && from - to <= 2.0 * STEP);
     (from, (!whole_loop).then_some(to))
 }
+
+#[cfg(test)]
+mod tests {
+    use designcraft_geom::{Point, Rect, shapes};
+
+    use super::*;
+
+    /// Flipped type on an open path runs down the numbers; one that would run up them comes from this
+    /// app's older exports, which wrote distances along the text, and keeps them.
+    #[test]
+    fn flipped_type_from_older_exports_keeps_its_distances() {
+        let line = shapes::line(Point::ZERO, Point::new(400.0, 0.0));
+        assert_eq!(read(Some(350.0), Some(200.0), true, &line), (50.0, Some(200.0)));
+        assert_eq!(read(Some(50.0), Some(200.0), true, &line), (50.0, Some(200.0)));
+        assert_eq!(read(Some(0.0), Some(400.0), true, &line), (0.0, None));
+    }
+
+    /// Type all the way round stays that when the file's length of the path is a little off ours.
+    #[test]
+    fn a_whole_loop_is_one_in_spite_of_another_measured_length() {
+        let circle = shapes::ellipse(Rect::new(0.0, 0.0, 84.0, 84.0));
+        let length = PathWarp::new(&circle.to_bezpath(), false).length();
+        for flip in [false, true] {
+            for off in [-0.004, 0.004] {
+                assert_eq!(read(Some(0.0), Some(length + off), flip, &circle), (0.0, None), "flip {flip}, {off}");
+            }
+        }
+    }
+}

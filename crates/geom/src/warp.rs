@@ -76,7 +76,7 @@ impl PathWarp {
         if !self.total.is_finite() || self.total <= 0.0 || !start.is_finite() {
             return 0.0;
         }
-        if self.closed && (start < 0.0 || start > self.total) {
+        if self.closed && (start < 0.0 || start > self.total + LOOP_EPS) {
             let r = start.rem_euclid(self.total);
             if r >= self.total { 0.0 } else { r }
         } else {
