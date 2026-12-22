@@ -18,6 +18,7 @@ pub mod colormgmt;
 #[cfg(not(target_arch = "wasm32"))]
 mod disk_version;
 pub mod dtd;
+mod export_job;
 pub mod file_access;
 pub mod flattener;
 pub mod guard;
@@ -819,6 +820,20 @@ impl Default for Prefs {
     }
 }
 
+/// `value` without its passwords: every text under a key that names one is left out, at any depth.
+/// Params go through it before anything keeps or shows them (the journal, an export's record).
+pub fn without_passwords(value: &Value) -> Value {
+    match value {
+        Value::Object(o) => o
+            .iter()
+            .filter(|(k, v)| !(v.is_string() && k.to_ascii_lowercase().contains("password")))
+            .map(|(k, v)| (k.clone(), without_passwords(v)))
+            .collect(),
+        Value::Array(a) => a.iter().map(without_passwords).collect(),
+        v => v.clone(),
+    }
+}
+
 /// Journaled commands that run on the button preview (`button_runtime`), beside the document: they
 /// change neither the document nor its selection.
 fn runs_beside_document(id: &str) -> bool {
@@ -947,6 +962,8 @@ pub struct Session {
     /// The user dictionaries and ignored words every open document uses
     /// ([`Document::dictionaries`]); see [`Session::set_user_dictionaries`].
     user_dictionaries: Arc<designcraft_doc::UserDictionaries>,
+    /// Background exports (`file.exportPdf {background: true}`), polled by `file.export.progress`.
+    pub(crate) export_jobs: export_job::Jobs,
 }
 
 impl Default for Session {
@@ -1019,6 +1036,7 @@ impl Session {
             untitled: 0,
             new_document_preview: None,
             user_dictionaries: Arc::default(),
+            export_jobs: Default::default(),
         }
     }
 
@@ -1131,6 +1149,15 @@ impl Session {
     }
     pub fn doc_mut(&mut self) -> Result<&mut DocState> {
         self.active_mut().ok_or(EngineError::NoDocument)
+    }
+    /// Is a background export running for the active document? While it is, the document is
+    /// frozen: mutating commands are refused so the file being written matches what the user saw.
+    pub fn exporting_active(&self) -> bool {
+        self.active().is_some_and(|st| self.export_jobs.is_running(st.uid))
+    }
+    /// The same check as [`Self::exporting_active`], as the reason a command is disabled.
+    pub fn check_not_exporting(&self) -> std::result::Result<(), String> {
+        if self.exporting_active() { Err(crate::cmd::EXPORTING.into()) } else { Ok(()) }
     }
     /// Release the transient Find/Change domain when its caller starts or closes a search.
     pub fn reset_find_scope(&mut self) {
@@ -1310,7 +1337,7 @@ impl Session {
                     result = unchanged(s, params);
                     if result.is_some() {
                         if spec.journal {
-                            s.journal.push((id.to_string(), params.clone()));
+                            s.journal.push((id.to_string(), without_passwords(params)));
                         }
                         s.discard_stale_find_scope();
                     }
@@ -1445,7 +1472,7 @@ impl Session {
             self.record_undo_step(spec, before, before_pb, nested);
         }
         if spec.journal {
-            self.journal.push((id.to_string(), params.clone()));
+            self.journal.push((id.to_string(), without_passwords(params)));
         }
         self.discard_stale_find_scope();
         // Colour settings and loaded profiles change outside any document edit (and an undo
@@ -1456,6 +1483,11 @@ impl Session {
 
     /// Fails with `Disabled` unless the command is enabled or names objects or a table it can act on.
     fn check_enabled(&self, spec: &CommandSpec, id: &str, params: &Value) -> Result<()> {
+        // A document being exported is frozen: an edit would not reach the file, so refuse it
+        // before the command runs (menus get the same answer from `CommandSpec::info`).
+        if spec.mutates && self.exporting_active() {
+            return Err(EngineError::Disabled(id.into(), crate::cmd::EXPORTING.into()));
+        }
         if let Err(e) = (spec.enabled)(self) {
             // Explicit story/frame targets do not need a selection. Keep menu enablement
             // selection-based; these handlers validate even malformed non-null targets.
