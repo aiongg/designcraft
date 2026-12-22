@@ -299,7 +299,7 @@ fn copy_layout(
     let src = d.clone();
     let last_parent = d.page_loc(n.saturating_sub(1)).and_then(|(si, pi)| d.spreads.get(si).and_then(|sp| sp.pages.get(pi))).and_then(|p| p.parent);
     let new = d.insert_pages(n.checked_sub(1), count, last_parent)?;
-    d.group_copies(&src.copy_groups(&(from.start..from.end).zip(new.iter().copied()).collect::<Vec<_>>()));
+    d.group_copies(&d.page_owners(), &src.copy_groups(&(from.start..from.end).zip(new.iter().copied()).collect::<Vec<_>>()));
     let n = d.page_positions(&new).first().copied().unwrap_or(n);
     // The new layout starts numbering at 1 and a spread of its own.
     d.sections.retain(|x| x.start != n);
@@ -316,7 +316,7 @@ fn copy_layout(
     d.repaginate();
     // The copies of pages on hidden spreads are hidden too.
     let hidden = src.hidden_pages().into_iter().filter(|p| (from.start..from.end).contains(p));
-    d.hide_pages(&hidden.map(|p| n.saturating_add(p.saturating_sub(from.start))).collect::<Vec<_>>());
+    d.hide_pages(&d.page_owners(), &hidden.map(|p| n.saturating_add(p.saturating_sub(from.start))).collect::<Vec<_>>());
     for k in 0..count {
         let i = from.start + k;
         let (Some((si, pi)), Some((ti, tj))) = (src.page_loc(i), d.page_loc(n + k)) else { continue };

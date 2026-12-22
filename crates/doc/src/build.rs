@@ -12,7 +12,7 @@ use crate::item::Item;
 use crate::page::{Columns, Guide, Margins, Orientation, Page, PageSide, ParentInfo, Section, Spread};
 use crate::page_moves::set_side;
 use crate::styles::Styles;
-use crate::{DataMerge, DocError, DocSettings, Document, Intent, LAYER_COLORS, Layer, ParaFormat, Result, SpreadRef};
+use crate::{DataMerge, DocError, DocSettings, Document, Intent, LAYER_COLORS, Layer, PageOwners, ParaFormat, Result, SpreadRef};
 
 /// Maximum number of pages in a spread, of the document or a parent.
 pub const MAX_SPREAD_PAGES: usize = 10;
@@ -159,11 +159,10 @@ impl NewDocument {
     }
 }
 
-/// Take the objects off `sp` into `out`, each with the page it is on and placed relative to it.
-pub(crate) fn lift_items(sp: &mut Spread, out: &mut Vec<(PageId, Arc<Item>)>) {
+/// Take the objects off `sp` into `out`, each with its page and placed relative to it.
+pub(crate) fn lift_items(sp: &mut Spread, owners: &PageOwners, out: &mut Vec<(PageId, Arc<Item>)>) {
     for mut it in std::mem::take(&mut sp.items) {
-        let x = it.bounds().center().x;
-        let Some((id, x)) = sp.page_at_x(x).and_then(|i| sp.pages.get(i)).map(|p| (p.id, p.x)) else { continue };
+        let Some((id, x)) = owners.page_on(sp, &it).and_then(|i| sp.pages.get(i)).map(|p| (p.id, p.x)) else { continue };
         let m = Arc::make_mut(&mut it);
         m.xf = Affine::translate((-x, 0.0)) * m.xf;
         out.push((id, it));
@@ -571,12 +570,18 @@ impl Document {
     /// a left page moves it to the right and the pages after it follow. Pages of hidden spreads stay
     /// hidden, so they never share a spread with visible ones.
     pub fn repaginate(&mut self) {
-        self.repaginate_spreads(None, Vec::new());
+        self.repaginate_owned(&self.page_owners());
+    }
+
+    /// [`Self::repaginate`] as a step of a command that recorded the objects' pages before it
+    /// changed any: `owners` says which page each goes with.
+    pub fn repaginate_owned(&mut self, owners: &PageOwners) {
+        self.repaginate_spreads(owners, None, Vec::new());
     }
 
     // An insertion can temporarily put a pasteboard guide over a new page. For that
     // spread use the owners recorded before the splice, even if its pages separate.
-    fn repaginate_spreads(&mut self, recorded: Option<SpreadId>, mut guide_owners: Vec<GuideOwner>) {
+    pub(crate) fn repaginate_spreads(&mut self, owners: &PageOwners, recorded: Option<SpreadId>, mut guide_owners: Vec<GuideOwner>) {
         let odd: Vec<bool> = self.page_numbers(self.page_count()).into_iter().map(|n| n % 2 == 1).collect();
         // A layout starts a spread of its own.
         let layout_starts: HashSet<usize> = self.sections.iter().filter(|s| s.layout.is_some() && s.start > 0).map(|s| s.start).collect();
@@ -619,8 +624,7 @@ impl Document {
             let mut sp = Arc::unwrap_or_clone(sp);
             let mut per: Vec<Vec<(usize, Arc<Item>)>> = vec![Vec::new(); sp.pages.len()];
             for it in std::mem::take(&mut sp.items) {
-                let cx = it.bounds().center().x;
-                let pi = sp.page_at_x(cx).unwrap_or(0);
+                let pi = owners.page_on(&sp, &it).unwrap_or(0);
                 let dx = sp.pages[pi].x;
                 let mut it = Arc::unwrap_or_clone(it);
                 it.xf = Affine::translate((-dx, 0.0)) * it.xf;
@@ -768,6 +772,17 @@ impl Document {
     /// otherwise they shuffle with the pages around them. So they need not start right after
     /// `after`: find them by the ids returned ([`Self::page_positions`]), which follow one another.
     pub fn insert_pages(&mut self, after: Option<usize>, count: usize, parent: Option<SpreadId>) -> Result<Vec<PageId>> {
+        self.insert_pages_owned(&self.page_owners(), after, count, parent)
+    }
+
+    /// [`Self::insert_pages`] as a step of a command, with the objects' pages before it.
+    pub fn insert_pages_owned(
+        &mut self,
+        owners: &PageOwners,
+        after: Option<usize>,
+        count: usize,
+        parent: Option<SpreadId>,
+    ) -> Result<Vec<PageId>> {
         if count == 0 {
             return Ok(vec![]);
         }
@@ -784,16 +799,11 @@ impl Document {
         let pages = self.make_inserted_pages(at, count, parent);
         let ids = pages.iter().map(|p| p.id).collect();
         let flows = |si: usize| self.settings.shuffle_pages && self.spreads.get(si).is_some_and(|sp| sp.allow_shuffle && !sp.hidden);
-        let (mut recorded, mut owners) = (None, Vec::new());
         match loc {
-            Some((si, pi)) if pi > 0 || flows(si) => {
-                recorded = self.spreads.get(si).map(|sp| sp.id);
-                owners = self.put_pages(si, pi, pages);
-            }
-            Some((si, _)) => self.put_spreads(si, pages),
-            None => self.put_spreads(self.spreads.len(), pages),
+            Some((si, pi)) if pi > 0 || flows(si) => self.put_pages(owners, si, pi, pages),
+            Some((si, _)) => self.put_spreads(owners, si, pages),
+            None => self.put_spreads(owners, self.spreads.len(), pages),
         }
-        self.repaginate_spreads(recorded, owners);
         Ok(ids)
     }
 

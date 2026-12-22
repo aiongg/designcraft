@@ -316,3 +316,30 @@ fn an_object_in_a_gap_survives_a_move_to_another_document() {
     let there: usize = s.documents()[1].doc.spreads.iter().map(|sp| sp.items.len()).sum();
     assert_eq!(usize::from(here) + there, 1, "the object is in neither document, or in both");
 }
+
+/// Insert pages with an object centred at `centre` of `spread`: it stays on its page, at its place.
+fn insert_beside(mut s: Session, spread: usize, centre: f64, insert: Value, count: usize) {
+    let first = s.doc().unwrap().doc.spreads[spread].pages[0].clone();
+    let rect = json!([centre - 10.0, 50.0, centre + 10.0, 80.0]);
+    let id = ItemId(s.execute("frame.create", &json!({"spread": spread, "rect": rect})).unwrap()["id"].as_u64().unwrap());
+    let was = s.doc().unwrap().doc.page_of_item(id).unwrap();
+    s.execute("layout.pages.insert", &insert).unwrap();
+    let d = &s.doc().unwrap().doc;
+    assert_eq!(d.page_of_item(id), Some(was + count), "the object is on another page");
+    let (_, _, pg) = d.pages().find(|(_, _, p)| p.id == first.id).unwrap();
+    let now = d.item(id).unwrap().bounds().center().x - pg.x;
+    assert!((now - (centre - first.x)).abs() < 1e-6, "{now} from its page, was {}", centre - first.x);
+}
+
+#[test]
+fn an_object_left_of_a_spread_stays_there_when_two_pages_are_inserted_before_it() {
+    // [1] [2 3] -> [1] [new new] [2 3]
+    insert_beside(session(3), 1, -50.0, json!({"after": 0, "count": 2}), 2);
+}
+
+#[test]
+fn an_object_left_of_a_single_sided_page_stays_there_when_a_page_is_inserted_before_it() {
+    let mut s = Session::new();
+    s.execute("file.new", &json!({"pages": 2, "facingPages": false})).unwrap();
+    insert_beside(s, 1, -50.0, json!({"after": 0}), 1);
+}

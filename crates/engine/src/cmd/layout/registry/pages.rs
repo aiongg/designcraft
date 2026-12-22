@@ -316,7 +316,7 @@ fn duplicate_spreads(d: &mut designcraft_doc::Document, requested_spreads: &[usi
             first_copy_id.get_or_insert(id);
         }
         // Pages that don't shuffle are inserted one to a spread: the copy is one spread.
-        d.group_copies(&[dst_ids.iter().copied().zip(sp.pages.iter().map(|pg| pg.side)).collect()]);
+        d.group_copies(&d.page_owners(), &[dst_ids.iter().copied().zip(sp.pages.iter().map(|pg| pg.side)).collect()]);
         copied.push((sp, dst_ids));
     }
     // Pass 2: settle every copied page's dimensions and spread layout first, then offset guides from final `pg.x`.
