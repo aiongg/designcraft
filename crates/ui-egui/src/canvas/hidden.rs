@@ -521,13 +521,9 @@ pub(crate) fn go_to_page_command(app: &mut DesignApp, p: &Value) -> Result<Value
         },
     };
     let (abs, name) = match p.get("page") {
-        Some(Value::Number(n)) => {
+        Some(page @ Value::Number(_)) => {
             let count = app.session.active().map_or(0, |d| d.doc.page_count());
-            let position = n.as_u64().and_then(|n| usize::try_from(n).ok()).filter(|n| (1..=count).contains(n));
-            let Some(abs) = position.map(|n| n - 1) else {
-                return Err(format!("no page {n} (the document has {count} pages, counted from 1)"));
-            };
-            (Some(abs), None)
+            (Some(crate::control::page_position(page, count)?), None)
         }
         Some(Value::String(s)) => match app.session.resolve_destination(s) {
             Some(Destination::Page(abs)) => (Some(abs), Some(s)),

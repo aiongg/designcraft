@@ -631,8 +631,9 @@ fn handle_request(app: &mut DesignApp, ctx: &egui::Context, req: &ControlRequest
             if let Some(z) = p.get("zoom").and_then(Value::as_f64) {
                 r = both(r, app.run("view.zoom", json!({"zoom": z})));
             }
-            if let Some(pg) = p.get("page").and_then(Value::as_u64) {
-                r = both(r, set_page(app, (pg as usize).saturating_sub(1)));
+            if let Some(page) = p.get("page").filter(|v| !v.is_null()) {
+                let count = app.session.active().map_or(0, |d| d.doc.page_count());
+                r = both(r, page_position(page, count).and_then(|abs| set_page(app, abs)));
             }
             if let Some(f) = s("fit") {
                 r = both(r, app.run(if f == "page" { "view.fitPage" } else { "view.fitSpread" }, json!({})));
@@ -791,6 +792,13 @@ pub fn save_screenshot(app: &mut DesignApp, image: &egui::ColorImage, path: Opti
         },
         None => json!({"ok": false, "error": "no writer configured"}),
     }
+}
+
+/// The absolute index of the page at 1-based position `page` of `count`: a whole number, however JSON writes it.
+pub(crate) fn page_position(page: &Value, count: usize) -> Result<usize, String> {
+    let whole = page.as_u64().or_else(|| page.as_f64().filter(|n| n.fract() == 0.0 && (0.0..=count as f64).contains(n)).map(|n| n as u64));
+    let position = whole.and_then(|n| usize::try_from(n).ok()).filter(|n| (1..=count).contains(n));
+    position.map(|n| n - 1).ok_or_else(|| format!("no page {page} (the document has {count} pages, counted from 1)"))
 }
 
 /// Parse explicit page indices without treating invalid values as omission.
