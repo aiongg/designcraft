@@ -282,6 +282,97 @@ mod tests {
         s.execute(ID, &json!({"pages": [1], "margins": {"top": 149, "bottom": 150}})).unwrap();
     }
 
+    /// A page as the rules describe it, without this module's code: margins (top, bottom, inside, outside), count, gutter
+    /// and direction.
+    #[derive(Clone, Debug, PartialEq)]
+    struct Sheet {
+        size: (f64, f64),
+        margins: [f64; 4],
+        count: f64,
+        gutter: f64,
+        vertical: bool,
+    }
+
+    impl Sheet {
+        fn of(pg: &Page) -> Sheet {
+            let m = &pg.margins;
+            Sheet {
+                size: (pg.width, pg.height),
+                margins: [m.top, m.bottom, m.inside, m.outside],
+                count: f64::from(pg.columns.count),
+                gutter: pg.columns.gutter,
+                vertical: pg.columns.vertical,
+            }
+        }
+
+        fn fits(&self) -> bool {
+            let [top, bottom, inside, outside] = self.margins;
+            let (w, h) = (self.size.0 - inside - outside, self.size.1 - top - bottom);
+            let along = if self.vertical { h } else { w };
+            let room = along - (self.count - 1.0) * self.gutter;
+            w >= 1.0 && h >= 1.0 && room >= self.count
+        }
+    }
+
+    /// Edits of random fields on random pages of different sizes: each page has what was sent and keeps the rest, the
+    /// columns fill the margin box, and an edit one page has no room for changes none.
+    #[test]
+    fn random_edits_follow_the_rules() {
+        let mut seed = 7_u64;
+        let mut below = move |n: u64| {
+            seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+            (seed >> 33) % n
+        };
+        let mut s = pages();
+        s.execute("layout.pageSize", &json!({"pages": [2], "width": 200, "height": 300})).unwrap();
+        s.execute("layout.pageSize", &json!({"pages": [3], "width": 900, "height": 150})).unwrap();
+        let (mut done, mut refused) = (0, 0);
+        for step in 0..600 {
+            let before = [0, 1, 2].map(|abs| Sheet::of(page(&s, abs)));
+            let mut expected = before.clone();
+            let chosen: Vec<usize> = (0..3).filter(|_| below(2) == 0).collect();
+            let targets = if chosen.is_empty() { vec![0, 1, 2] } else { chosen.clone() };
+            let mut p = json!({});
+            if !chosen.is_empty() {
+                p["pages"] = json!(chosen);
+            }
+            for (k, side) in ["top", "bottom", "inside", "outside"].into_iter().enumerate() {
+                if below(3) == 0 {
+                    let v = below(130) as f64 / 2.0;
+                    p["margins"][side] = json!(v);
+                    targets.iter().for_each(|&abs| expected[abs].margins[k] = v);
+                }
+            }
+            if below(3) == 0 {
+                let v = 1 + below(12);
+                p["columns"] = json!(v);
+                targets.iter().for_each(|&abs| expected[abs].count = v as f64);
+            }
+            if below(3) == 0 {
+                let v = below(30) as f64;
+                p["gutter"] = json!(v);
+                targets.iter().for_each(|&abs| expected[abs].gutter = v);
+            }
+            if below(3) == 0 {
+                let vertical = below(2) == 0;
+                p["columnDirection"] = json!(if vertical { "vertical" } else { "horizontal" });
+                targets.iter().for_each(|&abs| expected[abs].vertical = vertical);
+            }
+            let fits = targets.iter().all(|&abs| expected[abs].fits());
+            assert_eq!(s.execute(ID, &p).is_ok(), fits, "step {step}: {p} on {before:?}");
+            let after = [0, 1, 2].map(|abs| Sheet::of(page(&s, abs)));
+            assert_eq!(after, if fits { expected } else { before }, "step {step}: {p}");
+            (done, refused) = if fits { (done + 1, refused) } else { (done, refused + 1) };
+            for abs in 0..3 {
+                let (pg, columns) = (page(&s, abs), page(&s, abs).column_rects());
+                let hull = columns.iter().copied().reduce(|a, b| a.union(b)).unwrap();
+                let (m, near) = (pg.margin_rect(), |a: f64, b: f64| (a - b).abs() < 1e-6);
+                assert!(near(hull.x0, m.x0) && near(hull.y0, m.y0) && near(hull.x1, m.x1) && near(hull.y1, m.y1), "step {step}: {hull:?} in {m:?}");
+            }
+        }
+        assert!(done > 100 && refused > 20, "{done} done, {refused} refused");
+    }
+
     #[test]
     fn a_count_and_a_gutter_out_of_range_go_to_the_nearest_value() {
         let mut s = pages();

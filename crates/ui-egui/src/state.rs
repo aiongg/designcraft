@@ -946,6 +946,7 @@ impl Default for UiState {
             pending_urls: Vec::new(),
             status: String::new(),
             dialog: None,
+            adjust_options: None,
             table_cursor: None,
             palette: None,
             flyout: None,

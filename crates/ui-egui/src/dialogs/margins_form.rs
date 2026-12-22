@@ -98,7 +98,8 @@ impl Choice<'_> {
         };
         let measure = |value: fn(&Page) -> f64| json!(common(value).map(|points| format_measure(points, unit)));
         json!({
-            "pages": self.pages, "line": self.line,
+            // Every page needs no list, which can be long.
+            "pages": if self.key == "all" { Value::Null } else { json!(self.pages) }, "line": self.line,
             "values": {
                 "marginTop": measure(|pg| pg.margins.top), "marginBottom": measure(|pg| pg.margins.bottom),
                 "marginInside": measure(|pg| pg.margins.inside), "marginOutside": measure(|pg| pg.margins.outside),

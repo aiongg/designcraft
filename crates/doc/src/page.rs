@@ -677,6 +677,18 @@ mod tests {
         }
     }
 
+    /// A page without a parent offset or stacked columns is stored without them, as pages were before they had either.
+    #[test]
+    fn the_parent_offset_and_the_column_direction_are_stored_only_when_set() {
+        let plain = page(PageSide::Single, 0.0);
+        let stored = serde_json::to_value(&plain).unwrap();
+        assert!(stored.get("parentOffset").is_none() && stored["columns"].get("vertical").is_none(), "{stored}");
+        assert_eq!(serde_json::from_value::<Page>(stored).unwrap(), plain);
+        let mut set = plain;
+        (set.parent_offset, set.columns.vertical) = ([30.0, -10.0], true);
+        assert_eq!(serde_json::from_value::<Page>(serde_json::to_value(&set).unwrap()).unwrap(), set);
+    }
+
     #[test]
     fn margins_mirror_on_left_pages() {
         let l = page(PageSide::Left, 0.0);
