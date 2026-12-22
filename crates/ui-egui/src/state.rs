@@ -331,16 +331,26 @@ pub struct PdfExportSettings {
     /// own bleed.
     pub bleed: bool,
     /// The export's own bleed (top, bottom, inside, outside) with its unit, as the dialog last
-    /// used it; empty shows the document's.
+    /// used it; empty for none.
     pub bleed_top: String,
     pub bleed_bottom: String,
     pub bleed_inside: String,
     pub bleed_outside: String,
     /// Marks and Bleeds › Include Slug Area.
     pub slug: bool,
+    /// The export's own slug area with its unit; empty for the document's.
+    pub slug_top: String,
+    pub slug_bottom: String,
+    pub slug_inside: String,
+    pub slug_outside: String,
     pub marks_crop: bool,
     pub marks_bleed: bool,
+    pub marks_registration: bool,
+    pub marks_color_bars: bool,
     pub marks_page_info: bool,
+    /// `default` or `japanese`.
+    pub marks_type: String,
+    /// The weight and the offset with their unit; a bare number is in points.
     pub marks_weight: String,
     pub marks_offset: String,
     /// File › Export PDF › Advanced › Tagged PDF.
@@ -379,11 +389,18 @@ impl Default for PdfExportSettings {
             bleed_inside: String::new(),
             bleed_outside: String::new(),
             slug: false,
+            slug_top: String::new(),
+            slug_bottom: String::new(),
+            slug_inside: String::new(),
+            slug_outside: String::new(),
             marks_crop: false,
             marks_bleed: false,
+            marks_registration: false,
+            marks_color_bars: false,
             marks_page_info: false,
-            marks_weight: "0.25".into(),
-            marks_offset: "6".into(),
+            marks_type: "default".into(),
+            marks_weight: "0.25 pt".into(),
+            marks_offset: "6 pt".into(),
             tagged: true,
         }
     }

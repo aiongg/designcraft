@@ -11,6 +11,11 @@ pub const MAX_OWN_EDGE: f64 = 432.0;
 /// The largest distance of the marks from the page, in points (10 in).
 pub const MAX_MARK_OFFSET: f64 = 720.0;
 
+/// The heaviest line of a mark, and the weight and offset of marks that name none, in points.
+pub const MAX_MARK_WEIGHT: f64 = Marks::MAX_WEIGHT;
+pub const DEFAULT_MARK_WEIGHT: f64 = Marks::NONE.weight;
+pub const DEFAULT_MARK_OFFSET: f64 = Marks::NONE.offset;
+
 /// Top, bottom, inside, outside, in points.
 type Edges = [f64; 4];
 
@@ -41,8 +46,8 @@ pub(super) fn marks_param(id: &str, p: &Value) -> Result<Marks> {
             Some(_) => return Err(bad(id, "`marks.type` is default or japanese")),
         },
         // A thinner line than the least is drawn at the least.
-        weight: points("weight", Marks::NONE.weight, |n| n > 0.0 && n <= Marks::MAX_WEIGHT, format!("{} to {}", Marks::MIN_WEIGHT, Marks::MAX_WEIGHT))?,
-        offset: points("offset", Marks::NONE.offset, |n| (0.0..=MAX_MARK_OFFSET).contains(&n), format!("0 to {MAX_MARK_OFFSET}"))?,
+        weight: points("weight", DEFAULT_MARK_WEIGHT, |n| n > 0.0 && n <= MAX_MARK_WEIGHT, format!("{} to {MAX_MARK_WEIGHT}", Marks::MIN_WEIGHT))?,
+        offset: points("offset", DEFAULT_MARK_OFFSET, |n| (0.0..=MAX_MARK_OFFSET).contains(&n), format!("0 to {MAX_MARK_OFFSET}"))?,
     })
 }
 

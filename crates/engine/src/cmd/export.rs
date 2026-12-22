@@ -22,7 +22,7 @@ mod settings;
 pub use booklet::booklet_spread_is_landscape;
 #[cfg(test)]
 use flatten::{rasterize_effects, shadow_coverage};
-pub use marks_bleed::{MAX_MARK_OFFSET, MAX_OWN_EDGE};
+pub use marks_bleed::{DEFAULT_MARK_OFFSET, DEFAULT_MARK_WEIGHT, MAX_MARK_OFFSET, MAX_MARK_WEIGHT, MAX_OWN_EDGE};
 pub use pdf::check_export_pdf;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 pub(crate) use pdf::pdf_export;

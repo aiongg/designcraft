@@ -1784,10 +1784,6 @@ fn pdf_export_defaults() {
     // serde_json::Map keeps keys sorted.
     let expected = [
         "bleed",
-        "bleedBottom",
-        "bleedInside",
-        "bleedOutside",
-        "bleedTop",
         "colorAbove",
         "colorCompression",
         "colorConversion",
@@ -1802,9 +1798,12 @@ fn pdf_export_defaults() {
         "grayPpi",
         "grayQuality",
         "marksBleed",
+        "marksColorBars",
         "marksCrop",
         "marksOffset",
         "marksPageInfo",
+        "marksRegistration",
+        "marksType",
         "marksWeight",
         "monoAbove",
         "monoDownsample",
@@ -1830,82 +1829,78 @@ fn pdf_export_defaults() {
     assert_eq!(d.fields["marksCrop"].as_bool(), Some(false));
     assert_eq!(d.fields["marksBleed"].as_bool(), Some(false));
     assert_eq!(d.fields["marksPageInfo"].as_bool(), Some(false));
-    assert_eq!(d.fields["marksWeight"].as_str(), Some("0.25"));
-    assert_eq!(d.fields["marksOffset"].as_str(), Some("6"));
+    assert_eq!(d.fields["marksWeight"].as_str(), Some("0.25 pt"));
+    assert_eq!(d.fields["marksOffset"].as_str(), Some("6 pt"));
     assert_eq!(d.fields["tagged"].as_bool(), Some(true));
 }
 
-/// Use Document Bleed Settings sends `bleed: true`; off, the four amounts (a bare number in the
-/// document's units) go as points, an unreadable or negative one as 0, one past 18 in as 18 in.
-/// Include Slug Area sends `slug`.
+/// Use Document Bleed Settings sends `bleed: true`; off, the four amounts (a bare number in the document's units) go as
+/// points, and one the command can't take is sent as it is, so that it is refused. Include Slug Area sends `slug`.
 #[test]
 fn pdf_export_own_bleed_and_slug_params() {
     let mut d = Dialog::new("pdfExport", json!({}));
     d.unit = Unit::Points;
     let p = pdf_export_params(&d);
-    assert_eq!((p["bleed"].clone(), p["slug"].clone()), (json!(true), json!(false)));
-    for (k, v) in [("bleed", json!(false)), ("slug", json!(true))] {
+    assert_eq!((p["bleed"].clone(), p.get("slug")), (json!(true), None));
+    for (k, v) in [("bleed", json!(false)), ("slug", json!(true)), ("bleedTop", json!("9")), ("bleedBottom", json!("0p6"))] {
         d.fields.insert(k.into(), v);
     }
-    for (k, v) in [("bleedTop", "9"), ("bleedBottom", "0p6"), ("bleedInside", "x"), ("bleedOutside", "-3")] {
-        d.fields.insert(k.into(), json!(v));
-    }
     let p = pdf_export_params(&d);
-    assert_eq!(p["bleed"], json!([9.0, 6.0, 0.0, 0.0]));
-    assert_eq!(p["slug"], json!(true));
-    d.fields.insert("bleedTop".into(), json!("20in"));
-    assert_eq!(pdf_export_params(&d)["bleed"][0], json!(1296.0), "at most 18 in, as a document's bleed");
+    assert_eq!((&p["bleed"], &p["slug"]), (&json!([9.0, 6.0, 0.0, 0.0]), &json!(true)));
+    let mut app = crate::DesignApp::new(designcraft_engine::Session::new(), crate::Services::default());
+    app.session.execute("file.new", &json!({})).unwrap();
+    for bad in ["x", "-3", "20in"] {
+        d.fields.insert("bleedInside".into(), json!(bad));
+        assert!(super::marks_bleed::check(&d).is_some(), "{bad}");
+        let refused = app.session.execute("file.exportPdf", &pdf_export_params(&d)).unwrap_err().to_string();
+        assert!(refused.contains("`bleed`"), "{bad}: {refused}");
+    }
 }
 
-/// The own bleed fields open with the document's bleed in its units; an own bleed that was used
-/// is remembered with its unit (a document in other units shows the same amount), one that
-/// wasn't is not, so the next document shows its own.
+/// An own bleed starts at nothing, and once used is remembered with its unit (a document in other units shows the same
+/// amount), as is an own slug; the document's bleed and slug are not, so the next document shows its own.
 #[test]
-fn pdf_export_own_bleed_starts_from_the_document_and_is_remembered_when_used() {
+fn pdf_export_own_bleed_and_slug_are_remembered_when_used() {
     let mut app = crate::DesignApp::new(designcraft_engine::Session::new(), crate::Services::default());
-    app.session.execute("file.new", &json!({"bleed": 9, "units": "points"})).unwrap();
-    let units = app.session.active().unwrap().doc.settings.horizontal_units;
-    let bleed = app.session.active().unwrap().doc.settings.bleed;
-    crate::dialogs::open_pdf_export(&mut app);
-    let d = app.ui.dialog.as_ref().unwrap();
-    assert_eq!(d.s("bleedTop"), format_measure(bleed[0], units));
-    assert_eq!(d.s("bleedOutside"), format_measure(bleed[3], units));
-    assert!(d.b("bleed"));
-
     app.services.write = Some(Box::new(|_: &str, _: &[u8]| Ok(())));
-    app.answer_dialogs(crate::app::file_dialogs::testing::answer_with(Some("/tmp/designcraft-own-bleed.pdf".into())));
-    confirm(&mut app).unwrap();
-    app.settle_dialogs();
-    assert!(app.ui.pdf_export.bleed_top.is_empty(), "the document's bleed is not remembered as an own one");
+    app.session.execute("file.new", &json!({"bleed": 9, "slug": 18, "units": "points"})).unwrap();
+    let export = |app: &mut crate::DesignApp, fields: &[(&str, Value)]| {
+        app.answer_dialogs(crate::app::file_dialogs::testing::answer_with(Some("/tmp/designcraft-own-bleed.pdf".into())));
+        crate::dialogs::open_pdf_export(app);
+        let d = app.ui.dialog.as_mut().unwrap();
+        d.fields.extend(fields.iter().map(|(k, v)| ((*k).to_owned(), v.clone())));
+        confirm(app).unwrap();
+        app.settle_dialogs();
+    };
+    export(&mut app, &[("slug", json!(true))]);
+    let kept = &app.ui.pdf_export;
+    assert!(kept.bleed && kept.slug && kept.bleed_top.is_empty() && kept.slug_top.is_empty(), "the document's are not remembered as own ones");
 
-    app.answer_dialogs(crate::app::file_dialogs::testing::answer_with(Some("/tmp/designcraft-own-bleed.pdf".into())));
-    crate::dialogs::open_pdf_export(&mut app);
-    let d = app.ui.dialog.as_mut().unwrap();
-    d.fields.insert("bleed".into(), json!(false));
-    d.fields.insert("bleedTop".into(), json!("4"));
-    d.fields.insert("slug".into(), json!(true));
-    confirm(&mut app).unwrap();
-    app.settle_dialogs();
-    assert!(!app.ui.pdf_export.bleed && app.ui.pdf_export.slug);
-    assert_eq!(app.ui.pdf_export.bleed_top, format_measure(4.0, units), "remembered with its unit");
-    crate::dialogs::open_pdf_export(&mut app);
-    assert_eq!(app.ui.dialog.as_ref().unwrap().s("bleedTop"), format_measure(4.0, units));
+    export(&mut app, &[("bleed", json!(false)), ("bleedTop", json!("4")), ("slugTop", json!("30")), ("marksRegistration", json!(true))]);
+    let own = |app: &mut crate::DesignApp| {
+        crate::dialogs::open_pdf_export(app);
+        let p = pdf_export_params(app.ui.dialog.as_ref().unwrap());
+        cancel(app);
+        p
+    };
+    let first = own(&mut app);
+    assert_eq!((&first["bleed"], &first["slug"]), (&json!([4.0, 0.0, 0.0, 0.0]), &json!([30.0, 18.0, 18.0, 18.0])));
+    assert_eq!(first["marks"]["registration"], true);
 
     // A document in other units shows the same amount in its units, not 4 of them.
     app.session.execute("file.new", &json!({"bleed": 9, "units": "millimeters"})).unwrap();
-    let mm = app.session.active().unwrap().doc.settings.horizontal_units;
-    assert_ne!(mm, units);
-    crate::dialogs::open_pdf_export(&mut app);
-    let d = app.ui.dialog.as_ref().unwrap();
-    assert_eq!(d.s("bleedTop"), format_measure(4.0, mm));
-    assert!((d.m("bleedTop").unwrap() - 4.0).abs() < 1e-3, "{}", d.s("bleedTop"));
+    let there = own(&mut app);
+    for key in ["bleed", "slug"] {
+        for side in 0..4 {
+            let (a, b) = (there[key][side].as_f64().unwrap(), first[key][side].as_f64().unwrap());
+            assert!((a - b).abs() < 1e-3, "{key}: {there} {first}");
+        }
+    }
 
-    // Settings saved before the own bleed, with the document's bleed off, keep meaning no bleed.
-    app.ui.pdf_export = serde_json::from_value(json!({"bleed": false})).unwrap();
-    crate::dialogs::open_pdf_export(&mut app);
-    let d = app.ui.dialog.as_ref().unwrap();
-    assert!(!d.b("bleed"));
-    assert_eq!(pdf_export_params(d)["bleed"], json!([0.0, 0.0, 0.0, 0.0]));
+    // Settings saved before the own bleed, with the document's bleed off, mean no bleed, and a bare offset points.
+    app.ui.pdf_export = serde_json::from_value(json!({"bleed": false, "marksOffset": "6"})).unwrap();
+    let old = own(&mut app);
+    assert_eq!((&old["bleed"], old["marks"]["offset"].as_f64()), (&json!(false), Some(6.0)));
 }
 
 /// The `compression` option: a class without downsampling sends `none` and no resolutions, ZIP sends no quality,

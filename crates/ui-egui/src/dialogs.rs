@@ -26,6 +26,7 @@ pub(crate) mod framework;
 pub(crate) mod import_forms;
 mod layout_forms;
 pub(crate) mod link_forms;
+pub(crate) mod marks_bleed;
 #[cfg(test)]
 mod link_tests;
 mod object_format;
@@ -189,16 +190,15 @@ impl Dialog {
                     "flatten": "",
                     "spreads": false,
                     "bleed": true,
-                    "bleedTop": "0",
-                    "bleedBottom": "0",
-                    "bleedInside": "0",
-                    "bleedOutside": "0",
                     "slug": false,
                     "marksCrop": false,
                     "marksBleed": false,
+                    "marksRegistration": false,
+                    "marksColorBars": false,
                     "marksPageInfo": false,
-                    "marksWeight": "0.25",
-                    "marksOffset": "6",
+                    "marksType": "default",
+                    "marksWeight": "0.25 pt",
+                    "marksOffset": "6 pt",
                     "tagged": true
                 })
             }
@@ -1855,25 +1855,10 @@ pub fn open_pdf_export(app: &mut DesignApp) {
                 announce = !matches!(app.ui.pdf_export.color_conversion.as_str(), "" | "none");
             }
         }
-        // The export's own bleed shows in the document's units: a remembered amount (stored with
-        // its unit) keeps its size, and without one it starts as the document's bleed. Settings
-        // from before the own bleed, with the document's bleed off and no amounts, meant no
-        // bleed, and still do.
-        let s = &app.ui.pdf_export;
-        let no_bleed = !s.bleed && [&s.bleed_top, &s.bleed_bottom, &s.bleed_inside, &s.bleed_outside].iter().all(|v| v.trim().is_empty());
-        if let Some(st) = app.session.active() {
-            let units = st.doc.settings.horizontal_units;
-            for (key, amount) in PDF_BLEED_FIELDS.iter().zip(st.doc.settings.bleed) {
-                let remembered = m.get(*key).and_then(Value::as_str).and_then(|v| parse_measure(v, Unit::Points).ok());
-                let amount = remembered.filter(|v| v.is_finite() && *v >= 0.0).unwrap_or(if no_bleed { 0.0 } else { amount });
-                m.insert((*key).into(), json!(format_measure(amount, units)));
-            }
-        }
     }
     let mut d = Dialog::new("pdfExport", fields);
-    if let Some(st) = app.session.active() {
-        d.unit = st.doc.settings.horizontal_units;
-    }
+    d.unit = doc_unit(app);
+    marks_bleed::open(&mut d, app.session.active().map(|st| &*st.doc));
     d.announce_status = announce;
     app.ui.dialog = Some(d);
 }
@@ -1957,6 +1942,7 @@ pub fn open_book_pdf_export(app: &mut DesignApp) {
     if let Some(d) = app.ui.dialog.as_mut() {
         d.fields.insert("book".into(), json!(true));
         d.fields.insert("chapterPages".into(), json!(counts));
+        marks_bleed::open(d, None);
         // What File › Export PDF remembers is not the book's: no preset's standard, no standard, no tagging, whether or
         // not the range merges. They are chosen again, for a range that takes them.
         keep_merge_options_off(d);
@@ -2203,19 +2189,6 @@ fn set_epub_cover(app: &mut DesignApp, path: String) -> Result<Value, String> {
 const PDF_EXPORT_PRESETS: &[&str] =
     &["Desktop Printing", "Commercial Printing", "Screen and Email", "PDF/X-1a:2003", "PDF/X-4", "PDF/A-2b", "Custom"];
 
-/// The Export PDF dialog's own bleed fields: top, bottom, inside, outside.
-const PDF_BLEED_FIELDS: [&str; 4] = ["bleedTop", "bleedBottom", "bleedInside", "bleedOutside"];
-
-/// The `bleed` option: the document's (`true`), or the dialog's four amounts (a bare number in the
-/// document's units) as points. An empty, unreadable or negative amount is no bleed on that side,
-/// and one past 18 in is 18 in, the most a document's bleed can be.
-fn pdf_bleed_param(d: &Dialog) -> Value {
-    if d.b("bleed") {
-        return json!(true);
-    }
-    json!(PDF_BLEED_FIELDS.map(|k| d.m(k).filter(|v| v.is_finite() && *v >= 0.0).map_or(0.0, |v| v.min(1296.0))))
-}
-
 /// The image classes of Export PDF › Compression: field prefix and caption.
 const PDF_IMAGE_CLASSES: [(&str, &str); 3] = [("color", "Color Images"), ("gray", "Grayscale Images"), ("mono", "Monochrome Images")];
 
@@ -2300,27 +2273,15 @@ fn pdf_output_param(d: &Dialog) -> Option<Value> {
     })
 }
 
-fn marks_params(d: &Dialog) -> Value {
-    json!({
-        "crop": d.b("marksCrop"),
-        "bleed": d.b("marksBleed"),
-        "pageInfo": d.b("marksPageInfo"),
-        "weight": d.pt("marksWeight").unwrap_or(0.25),
-        "offset": d.pt("marksOffset").unwrap_or(6.0),
-    })
-}
-
 /// The `file.exportPdf` options the Export PDF dialog's fields stand for (pages and title aside).
 fn pdf_export_params(d: &Dialog) -> Value {
     let mut params = json!({
         "standard": d.s("standard"),
         "compression": pdf_images_param(d),
         "spreads": d.b("spreads"),
-        "bleed": pdf_bleed_param(d),
-        "slug": d.b("slug"),
         "tagged": d.b("tagged"),
-        "marks": marks_params(d),
     });
+    marks_bleed::params(d, &mut params);
     let flatten = d.s("flatten");
     params["flatten"] = if flatten.is_empty() { json!(false) } else { json!(flatten) };
     if let Some(output) = pdf_output_param(d) {
@@ -2409,6 +2370,8 @@ fn apply_pdf_preset(d: &mut Dialog, preset: &str) {
     d.fields.insert("standard".into(), json!(p.get("standard").and_then(Value::as_str).unwrap_or("none")));
     d.fields.insert("marksCrop".into(), json!(mark("crop")));
     d.fields.insert("marksBleed".into(), json!(mark("bleed")));
+    d.fields.insert("marksRegistration".into(), json!(mark("registration")));
+    d.fields.insert("marksColorBars".into(), json!(mark("colorBars")));
     d.fields.insert("marksPageInfo".into(), json!(mark("pageInfo")));
     d.fields.insert("flatten".into(), json!(p.get("flatten").and_then(Value::as_str).unwrap_or_default()));
     let srgb = designcraft_color::cms::SRGB;
@@ -4971,7 +4934,8 @@ fn confirm_part3(app: &mut DesignApp, d: Dialog) -> Result<Value, String> {
         "pdfExport" => {
             // Resolutions that don't read keep the dialog open to be fixed, rather than silently
             // not downsampling.
-            if let Some(e) = pdf_images_error(&d, &app.ui.language) {
+            let marks = || marks_bleed::check(&d).map(|why| crate::i18n::tr(&app.ui.language, &why).to_owned());
+            if let Some(e) = pdf_images_error(&d, &app.ui.language).or_else(marks) {
                 let mut d = d;
                 d.fields.insert("status".into(), json!(e));
                 d.announce_status = true;
@@ -5005,27 +4969,7 @@ fn confirm_part3(app: &mut DesignApp, d: Dialog) -> Result<Value, String> {
                 app.ui.pdf_export.flatten = d.s("flatten");
                 app.ui.pdf_export.flatten_chosen = true;
                 app.ui.pdf_export.spreads = d.b("spreads");
-                app.ui.pdf_export.bleed = d.b("bleed");
-                // The own bleed is remembered only when it was used, with its unit, so a document in
-                // other units reads the same amount; otherwise the next export starts from its
-                // document's bleed.
-                let own = |k: &str| {
-                    if d.b("bleed") {
-                        String::new()
-                    } else {
-                        d.m(k).filter(|v| v.is_finite() && *v >= 0.0).map(|v| format_measure(v, d.unit)).unwrap_or_default()
-                    }
-                };
-                app.ui.pdf_export.bleed_top = own("bleedTop");
-                app.ui.pdf_export.bleed_bottom = own("bleedBottom");
-                app.ui.pdf_export.bleed_inside = own("bleedInside");
-                app.ui.pdf_export.bleed_outside = own("bleedOutside");
-                app.ui.pdf_export.slug = d.b("slug");
-                app.ui.pdf_export.marks_crop = d.b("marksCrop");
-                app.ui.pdf_export.marks_bleed = d.b("marksBleed");
-                app.ui.pdf_export.marks_page_info = d.b("marksPageInfo");
-                app.ui.pdf_export.marks_weight = d.s("marksWeight");
-                app.ui.pdf_export.marks_offset = d.s("marksOffset");
+                marks_bleed::remember(&d, &mut app.ui.pdf_export);
                 app.ui.pdf_export.tagged = d.b("tagged");
             }
 
