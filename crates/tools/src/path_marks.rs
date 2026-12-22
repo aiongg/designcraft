@@ -64,6 +64,25 @@ impl PathMarks {
         self.stretch
     }
 
+    /// The path they stand on.
+    pub(crate) fn warp(&self) -> &PathWarp {
+        &self.warp
+    }
+
+    /// How far `p` is from the path at `distance` along it, towards the side the ascenders are on.
+    pub(crate) fn height(&self, distance: f64, p: Point) -> Option<f64> {
+        let Place { at, up, .. } = self.place(distance)?;
+        Some((p - at).dot(up))
+    }
+
+    /// The length of one point of the path there, in the space the marks are placed in.
+    pub(crate) fn scale(&self, distance: f64) -> f64 {
+        self.warp.at(distance).map_or(1.0, |(_, a)| {
+            let along = Vec2::new(a.cos(), a.sin());
+            (self.xf * along.to_point() - self.xf * Point::ZERO).hypot()
+        })
+    }
+
     fn place(&self, distance: f64) -> Option<Place> {
         let (p, a) = self.warp.at(distance)?;
         let at = self.xf * p;
@@ -145,8 +164,7 @@ fn marks_of(cx: &ToolContext, id: ItemId) -> Option<PathMarks> {
 
 /// The bracket or centre mark of a selected type-on-a-path object under `p` (canvas).
 pub fn mark_at(cx: &ToolContext, p: Point) -> Option<(ItemId, PathMark)> {
-    let editable = |id: ItemId| cx.doc.item(id).is_some_and(|it| !it.locked && !cx.doc.layer(it.layer).is_some_and(|l| l.locked));
-    cx.selection.items.iter().filter(|id| editable(**id)).find_map(|id| Some((*id, marks_of(cx, *id)?.hit(p)?)))
+    cx.selection.items.iter().filter(|id| !cx.doc.is_locked(**id)).find_map(|id| Some((*id, marks_of(cx, *id)?.hit(p)?)))
 }
 
 /// The brackets and the centre mark of object `id` in the colour of its layer; nothing when it
@@ -198,11 +216,7 @@ impl Placing {
     pub fn go_to(&mut self, p: Point) {
         let to = self.warp.nearest(p);
         let len = self.warp.length();
-        let mut step = to - self.last;
-        if self.warp.is_closed() {
-            step -= (step / len).round() * len;
-        }
-        self.travel = (self.travel + step).max(-len).min(len);
+        self.travel = (self.travel + self.warp.way(self.last, to)).max(-len).min(len);
         self.last = to;
     }
 

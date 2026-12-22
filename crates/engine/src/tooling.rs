@@ -6,6 +6,7 @@ use std::sync::Arc;
 use designcraft_doc::{CellAddr, StoryId};
 use designcraft_geom::Unit;
 pub use designcraft_tools::SnapView;
+use designcraft_tools::path_centre::{FLIP_TYPE, MOVE_TYPE, SLIDE_TYPE};
 use designcraft_tools::{Action, CanvasLayout, Cursor, Mods, Overlay, PointerEvent, PointerKind, ToolContext, ToolKey};
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -553,6 +554,7 @@ impl Session {
         // Not through `execute`: a preview is part of the gesture (an IME composition included),
         // not a command that ends it.
         let r = self.guarded(cmd, |s| s.execute_unguarded(cmd, &params, crate::find_command(cmd)));
+        let centre_drag = crate::cmd::path_type::centre_drag_label(&params);
         if let Some(st) = self.active_mut()
             && let Some(i) = st.interaction.as_mut()
         {
@@ -568,6 +570,8 @@ impl Session {
                 ("table.dragTracks", "Resize Row") => i.label = "Add or Remove Rows".into(),
                 ("table.resizeBorder", "Add or Remove Columns") => i.label = "Resize Column".into(),
                 ("table.resizeBorder", "Add or Remove Rows") => i.label = "Resize Row".into(),
+                // A drag of the centre mark slides type along its path, flips it across, or both.
+                ("type.pathOptions", SLIDE_TYPE | FLIP_TYPE | MOVE_TYPE) => i.label = centre_drag.into(),
                 _ => {}
             }
         }
