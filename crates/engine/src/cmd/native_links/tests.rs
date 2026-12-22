@@ -322,6 +322,25 @@ fn the_open_looks_for_files_in_the_background() {
     assert!(!s.doc().unwrap().is_dirty());
 }
 
+/// Before the open's check has said anything, `links.summary` tells a graphic whose file is gone from one still to be
+/// checked: what looks for missing links right after an open finds them.
+#[test]
+fn the_summary_knows_a_missing_file_before_the_check_does() {
+    let dir = Dir::new("summary-checking");
+    let (doc, id) = saved_linked(&dir);
+    let summary = |s: &mut Session| s.execute("links.summary", &json!({})).unwrap();
+    let there = summary(&mut opened(&doc));
+    assert_eq!((there["missing"].as_array().map(Vec::len), &there["checking"]), (Some(0), &json!(1)), "{there}");
+
+    std::fs::remove_file(dir.0.join("links/art.png")).unwrap();
+    let mut s = opened(&doc);
+    let gone = summary(&mut s);
+    assert_eq!(status(&s, id), Some(LinkStatus::Checking), "the check hasn't said yet");
+    assert_eq!((&gone["missing"][0]["asset"], &gone["checking"]), (&json!(id.0), &json!(0)), "{gone}");
+    wait(&mut s);
+    assert_eq!(summary(&mut s)["missing"], gone["missing"], "and the check agrees");
+}
+
 /// The open's statuses don't outlive a change to the file: Update reads a file edited since,
 /// and a file missing at the open counts once it is back.
 #[test]
