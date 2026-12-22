@@ -5,17 +5,17 @@
 //! craft-prepress composites inks: what it flattens is CMYK and spot colour, RGB converted. So
 //! only exports that blend in CMYK ([`crate::print_color`]) are flattened here.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet, VecDeque};
 
 use craft_pdf::write::backend::configure::PdfVersion;
-use craft_prepress::Fallback;
 use craft_prepress::flatten::pdf::{ReadOptions, read_page};
 use craft_prepress::flatten::raster::MAX_RASTER_PIXELS;
 use craft_prepress::flatten::write::WriteError;
 use craft_prepress::flatten::{
     ComplexReason, ComplexRegion, DisplayList, FlattenDocumentError, FlattenDocumentOptions, FlattenOptions, FlattenTotals, Flattened, GroupItem,
-    Item, Paint, flatten, flatten_document,
+    ImageSpace, Item, Paint, flatten, flatten_document,
 };
+use craft_prepress::{Fallback, InkColor, InkId};
 use designcraft_doc::FlattenerSettings;
 use designcraft_geom::kurbo::Shape as _;
 use designcraft_geom::{Affine, BezPath, Rect};
@@ -163,16 +163,17 @@ pub(crate) fn flatten_pages(
 ) -> crate::Result<(Vec<u8>, Vec<PageFlattening>)> {
     let label = |page: usize| run.labels.get(page).cloned().unwrap_or_else(|| page.saturating_add(1).to_string());
     let failed = |page: usize, why: String| PdfError::Unsupported(format!("page {} could not be flattened: {why}; nothing was written", label(page)));
+    let keeps = |page: usize, why: &str| format!("page {} keeps its transparency, because it could not be flattened: {why}", label(page));
     let mut done = vec![PageFlattening::default(); settings.len()];
     // Neighbouring pages with the same options are flattened together and share their fonts.
-    let mut jobs: Vec<(std::ops::Range<usize>, FlattenOptions, f32)> = Vec::new();
+    let mut jobs: VecDeque<(std::ops::Range<usize>, FlattenOptions, f32)> = VecDeque::new();
     for (page, s) in settings.iter().enumerate() {
         let Some(s) = s else { continue };
         let flattening = match analyze(&pdf, page, s, condition(run.cmyk_icc)) {
             Ok(f) => f,
             Err(why) if run.must => return Err(failed(page, why)),
             Err(why) => {
-                warnings.push(format!("page {} keeps its transparency, because it could not be flattened: {why}", label(page)));
+                warnings.push(keeps(page, &why));
                 continue;
             }
         };
@@ -181,19 +182,16 @@ pub(crate) fn flatten_pages(
         }
         let ppi = flattening.asked_ppi.unwrap_or(f64::from(s.line_art_ppi));
         let (cut, shading) = (cut_options(s, ppi), s.gradient_ppi as f32);
-        match jobs.last_mut() {
+        match jobs.back_mut() {
             Some((pages, c, g)) if pages.end == page && *c == cut && *g == shading => pages.end = page.saturating_add(1),
-            _ => jobs.push((page..page.saturating_add(1), cut, shading)),
+            _ => jobs.push_back((page..page.saturating_add(1), cut, shading)),
         }
         if let Some(slot) = done.get_mut(page) {
             *slot = flattening;
         }
     }
-    if jobs.is_empty() {
-        return Ok((pdf, done));
-    }
     let mut sources = Vec::with_capacity(jobs.len());
-    for (pages, cut, shading) in jobs {
+    while let Some((pages, cut, shading)) = jobs.pop_front() {
         let opts = FlattenDocumentOptions {
             read: ReadOptions { raster_dpi: shading, fallback: condition(run.cmyk_icc), ..ReadOptions::default() },
             flatten: cut,
@@ -202,9 +200,30 @@ pub(crate) fn flatten_pages(
             version: run.version,
             ..FlattenDocumentOptions::default()
         };
-        let (file, report) = flatten_document(&pdf, &opts).map_err(|e| flatten_error(e, &failed))?;
+        let (file, report) = match flatten_document(&pdf, &opts) {
+            Ok(done) => done,
+            Err(e) => {
+                let (page, why) = flatten_error(e);
+                let page = match page {
+                    Some(page) if !run.must && pages.contains(&page) => page,
+                    Some(page) => return Err(failed(page, why)),
+                    None => return Err(PdfError::Write(format!("the transparency flattener failed: {why}"))),
+                };
+                warnings.push(keeps(page, &why));
+                if let Some(slot) = done.get_mut(page) {
+                    *slot = PageFlattening::default();
+                }
+                // The other pages again, without it.
+                let rest = [pages.start..page, page.saturating_add(1)..pages.end];
+                jobs.extend(rest.into_iter().filter(|r| !r.is_empty()).map(|r| (r, cut, shading)));
+                continue;
+            }
+        };
         warnings.extend(lost(&report.totals));
         sources.push(replace::Source { file, pages: pages.enumerate().map(|(from, page)| (page, from)).collect() });
+    }
+    if sources.is_empty() {
+        return Ok((pdf, done));
     }
     let replaced =
         replace::replace_pages(pdf, sources).map_err(|e| PdfError::Write(format!("the flattened pages couldn't be put into the file: {e}")))?;
@@ -221,19 +240,20 @@ pub(crate) fn flatten_pages(
     Ok((replaced.bytes, done))
 }
 
-fn flatten_error(e: FlattenDocumentError, failed: &dyn Fn(usize, String) -> PdfError) -> PdfError {
+/// The page (from 0) `e` is about, if it is about one, and what is wrong.
+fn flatten_error(e: FlattenDocumentError) -> (Option<usize>, String) {
     match e {
-        FlattenDocumentError::Write { page, source: WriteError::SpotInks { inks, max, unseparated } } => failed(
-            page,
+        FlattenDocumentError::Write { page, source: WriteError::SpotInks { inks, max, unseparated } } => (
+            Some(page),
             format!(
                 "a region that becomes a picture paints {inks} spot inks, and at most {max} are separated (not {}); convert those inks to process in the Ink Manager",
                 unseparated.join(", ")
             ),
         ),
-        FlattenDocumentError::Read { page, source } => failed(page, source.to_string()),
-        FlattenDocumentError::Flatten { page, source } => failed(page, source.to_string()),
-        FlattenDocumentError::Write { page, source } => failed(page, source.to_string()),
-        e => PdfError::Write(format!("the transparency flattener failed: {e}")),
+        FlattenDocumentError::Read { page, source } => (Some(page), source.to_string()),
+        FlattenDocumentError::Flatten { page, source } => (Some(page), source.to_string()),
+        FlattenDocumentError::Write { page, source } => (Some(page), source.to_string()),
+        e => (None, e.to_string()),
     }
 }
 
@@ -259,9 +279,12 @@ pub fn has_transparency(pdf: &[u8]) -> bool {
 }
 
 /// `pdf`, written with the PDF 1.4 settings, as a PDF 1.3 file: an error, naming what is left,
-/// when anything in it is still transparent.
-pub fn to_pdf13(pdf: Vec<u8>) -> Result<Vec<u8>, String> {
+/// when anything in it is still transparent. `opaque`: the pages on which the flattener found
+/// nothing transparent as they were written. Settings without effect left on those (on an empty
+/// object, or an unused one of a placed file) are taken off.
+pub fn to_pdf13(pdf: Vec<u8>, opaque: &[bool]) -> Result<Vec<u8>, String> {
     let mut doc = replace::open(pdf)?;
+    replace::remove_leftovers(&mut doc, opaque)?;
     replace::remove_groups(&mut doc);
     let bytes = replace::save(&doc)?;
     let left = replace::transparency(&replace::open(bytes.clone())?);
@@ -269,6 +292,43 @@ pub fn to_pdf13(pdf: Vec<u8>) -> Result<Vec<u8>, String> {
         return Err(format!("the file still has {}", left.join(", ")));
     }
     crate::mark_pdf13(&bytes).ok_or_else(|| "its version couldn't be set".into())
+}
+
+/// The names of the spot inks page `page` (from 0) of `pdf` paints within `areas` (points from the
+/// page's top left corner); none for a page that can't be read.
+pub fn spots_within(pdf: &[u8], page: usize, areas: &[Rect]) -> Vec<String> {
+    fn paint(p: &Paint, out: &mut HashSet<InkId>) {
+        let mut color = |c: &InkColor| {
+            if let InkColor::Tints(tints) = c {
+                out.extend(tints.iter().filter(|(_, tint)| *tint > 0.0).map(|(id, _)| *id));
+            }
+        };
+        match p {
+            Paint::Solid(c) => color(c),
+            Paint::Gradient { stops, .. } => stops.iter().for_each(|(_, c)| color(c)),
+        }
+    }
+    fn walk(item: &Item, areas: &[Rect], out: &mut HashSet<InkId>) {
+        if !bounds(item).is_some_and(|b| areas.iter().any(|a| a.intersect(b).area() > 0.0)) {
+            return;
+        }
+        match item {
+            Item::Fill(f) => paint(&f.paint, out),
+            Item::Text(t) => paint(&t.paint, out),
+            Item::Image(im) => {
+                if let ImageSpace::Inks(inks) = &im.space {
+                    out.extend(inks.iter().copied());
+                }
+            }
+            Item::Group(g) => g.children.iter().for_each(|c| walk(c, areas, out)),
+        }
+    }
+    let Ok((list, _)) = read_page(pdf, page, &ReadOptions::default()) else { return Vec::new() };
+    let mut found = HashSet::new();
+    for item in &list.items {
+        walk(item, areas, &mut found);
+    }
+    found.into_iter().filter_map(|id| list.inks.get(id)).filter(|ink| ink.is_spot()).map(|ink| ink.name().to_string()).collect()
 }
 
 /// The regions of `flat`, made from `list`.

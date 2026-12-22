@@ -59,6 +59,7 @@ fn flattener_preview(s: &mut Session, p: &Value) -> Result<Value> {
         reason: crate::flattener::FlattenReason::Preview,
         spreads: previews.iter().map(|p| p.flattening.clone()).collect(),
         exact: false,
+        rgb_spots: Vec::new(),
     };
     let mut out = report.to_json();
     out["spreads"] = previews.iter().map(crate::flattener::PreviewedSpread::to_json).collect();

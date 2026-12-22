@@ -302,11 +302,12 @@ fn flattened_overrides(d: &designcraft_doc::Document, regions: &[super::flatten:
             designcraft_geom::Rect::new(b.x0 + dx, b.y0, b.x1 + dx, b.y1).intersect(c.reach).area() > 0.0
         };
         let mut seen = std::collections::HashSet::new();
-        let own = sp.items.iter().take(c.items).any(|it| reaches(it, 0.0) && item_overrides(d, it, 0, &mut seen) > 0);
+        let shown = |it: &designcraft_doc::Item| !c.above.contains(&it.id);
+        let own = sp.items.iter().any(|it| shown(it) && reaches(it, 0.0) && item_overrides(d, it, 0, &mut seen) > 0);
         own || (0..sp.pages.len()).any(|pi| {
             d.shown_parent_items(SpreadRef::Doc(c.spread), pi)
                 .iter()
-                .any(|shown| reaches(shown.item, shown.dx) && item_overrides(d, shown.item, 0, &mut seen) > 0)
+                .any(|s| shown(s.item) && reaches(s.item, s.dx) && item_overrides(d, s.item, 0, &mut seen) > 0)
         })
     })
 }
@@ -415,35 +416,67 @@ pub(crate) fn print_pdf_with(
         }
         write_print_pdf(d, cache, &opts, None)?
     } else {
-        let first = flatten(d, cache, &job, &Default::default());
-        let r = write_print_pdf(d, cache, &opts, Some(&first))?;
-        // What the document doesn't tell of (transparency inside a placed SVG or EPS, say) shows in
-        // the file: such a spread becomes one picture.
-        let left: std::collections::BTreeSet<usize> = sheets
+        let mut plans = std::collections::BTreeMap::new();
+        for (si, settings) in &job.per_spread {
+            plans.insert(*si, (crate::flattener::plan_spread(d, cache, &opts, *si)?, *settings));
+        }
+        let pictures = pictures.insert(flatten(d, cache, &plans));
+        write_print_pdf(d, cache, &opts, Some(pictures))?
+    };
+    // For each PDF page of a flattened spread, whether it is opaque as it was written or, if the
+    // PDF writer flattened it, by that.
+    let opaque: Vec<bool> = match &pictures {
+        Some(_) => sheets
             .iter()
             .enumerate()
-            .filter(|(i, (si, _))| {
-                job.settings(*si).is_some_and(|s| designcraft_pdf::analyze_page(&r.bytes, *i, s).map_or(pdf13, |page| page.transparent))
-            })
-            .map(|(_, (si, _))| *si)
-            .collect();
-        if left.is_empty() {
-            pictures = Some(first);
-            r
-        } else {
-            let whole = flatten(d, cache, &job, &left);
-            let r = write_print_pdf(d, cache, &opts, Some(&whole))?;
-            pictures = Some(whole);
-            r
-        }
+            .map(|(i, (si, _))| job.settings(*si).is_none_or(|s| designcraft_pdf::analyze_page(&r.bytes, i, s).is_ok_and(|page| !page.transparent)))
+            .collect(),
+        None => r.flattened.iter().map(|page| !page.transparent).collect(),
     };
     if pdf13 && !x1a {
-        r.bytes = designcraft_pdf::to_pdf13(r.bytes)
+        r.bytes = designcraft_pdf::to_pdf13(r.bytes, &opaque)
             .map_err(|e| EngineError::Other(format!("PDF 1.3 has no transparency, and it could not all be flattened: {e}; nothing was written")))?;
+    } else if pictures.is_some() && opaque.contains(&false) {
+        let n = opaque.iter().filter(|opaque| !**opaque).count();
+        r.warnings.push(format!("{n} page(s) still have transparency, or could not be checked for it, after flattening"));
     }
-    let report = flattener_report(d, &opts, &job, reason, &sheets, &r.flattened, pictures.as_ref());
-    r.warnings.extend(report.warnings(d));
+    let mut report = flattener_report(d, &opts, &job, reason, &sheets, &r.flattened, pictures.as_ref());
+    if let Some(pictures) = &pictures {
+        report.rgb_spots = pictured_spots(d, cache, &opts, &sheets, pictures);
+        if pictures.interactive > 0 {
+            r.warnings.push(format!("{} object(s) with buttons or form fields are part of a picture and no longer work", pictures.interactive));
+        }
+    }
+    r.warnings.extend(report.warnings());
     Ok(PrintPdf { bytes: r.bytes, pages: r.pages, warnings: r.warnings, flattening: report.to_json() })
+}
+
+/// The spot inks the exported pages of `d` paint within `pictures`, which are RGB. Read from the
+/// pages without flattening, so text, gradients and placed artwork count too.
+fn pictured_spots(
+    d: &designcraft_doc::Document,
+    cache: &designcraft_compose::Cache,
+    opts: &PdfOptions,
+    sheets: &[(usize, designcraft_geom::Rect)],
+    pictures: &Pictures,
+) -> Vec<String> {
+    // Only a spot swatch or placed artwork paints one.
+    let spots = designcraft_pdf::inks::ink_set(d).iter().any(|(_, ink)| ink.is_spot());
+    if pictures.regions.is_empty() || !(spots || d.assets.values().any(|a| a.mime.contains("pdf") || a.mime.contains("postscript"))) {
+        return Vec::new();
+    }
+    let mut names = std::collections::BTreeSet::new();
+    let live = PdfOptions { compatibility: None, standard: Standard::None, output: Default::default(), ..opts.clone() };
+    let spreads: std::collections::BTreeSet<usize> = pictures.regions.iter().map(|(si, _)| *si).collect();
+    for si in spreads {
+        let Ok(pdf) = pdf_to_analyze(d, cache, &live, si) else { continue };
+        for (page, (_, area)) in sheets.iter().enumerate().filter(|(_, (s, _))| *s == si) {
+            let origin = area.origin().to_vec2();
+            let areas: Vec<_> = pictures.regions.iter().filter(|(s, _)| *s == si).map(|(_, r)| r.rect - origin).collect();
+            names.extend(designcraft_pdf::spots_within(&pdf, page, &areas));
+        }
+    }
+    names.into_iter().collect()
 }
 
 /// What flattening did to the exported spreads: to the PDF pages `flattened`, which show `sheets`,
@@ -484,7 +517,7 @@ fn flattener_report(
             }
         }
     });
-    FlattenerReport { reason, spreads: spreads.collect(), exact: true }
+    FlattenerReport { reason, spreads: spreads.collect(), exact: true, rgb_spots: Vec::new() }
 }
 
 /// The PDF of `opts`' pages, whose transparent areas are `flattened` pictures (if any).

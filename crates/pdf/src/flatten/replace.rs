@@ -195,8 +195,7 @@ fn holds_objects(o: &Object) -> bool {
 
 /// Whether the contents of `page` use optional content.
 fn shows_layers(doc: &Document, page: &Dict) -> bool {
-    let is_layer = |d: &Dict| matches!(d.name(b"Type"), Some(b"OCG" | b"OCMD"));
-    page.get(b"Resources").is_some_and(|r| any_dict(doc, r, &mut |d| is_layer(d)))
+    page.get(b"Resources").is_some_and(|r| any_dict(doc, r, &mut |d| matches!(d.name(b"Type"), Some(b"OCG" | b"OCMD"))))
 }
 
 /// Removes what the structure tree says about the contents of `pages`, which are gone: marked
@@ -366,4 +365,67 @@ pub(super) fn remove_groups(doc: &mut Document) {
             _ => {}
         }
     }
+}
+
+/// Takes the transparency settings off everything the pages marked in `opaque` use.
+pub(super) fn remove_leftovers(doc: &mut Document, opaque: &[bool]) -> Result<(), String> {
+    let mut used = HashSet::new();
+    for (page, _) in pages(doc)?.into_iter().zip(opaque).filter(|(_, opaque)| **opaque) {
+        let mut todo = vec![Object::Ref(page)];
+        while let Some(o) = todo.pop() {
+            match o {
+                Object::Ref(r) => {
+                    if used.insert(r) {
+                        todo.push((*doc.get(r)).clone());
+                    }
+                }
+                Object::Array(a) => todo.extend(a.into_iter().filter(holds_objects)),
+                Object::Dict(_) | Object::Stream(_) => {
+                    // Not up to the page tree, nor to annotations, which the page doesn't paint.
+                    let up = |k: &[u8]| matches!(k, b"Parent" | b"P" | b"Pg" | b"Annots" | b"StructParent" | b"StructParents");
+                    let dict = o.as_dict().into_iter().flat_map(Dict::iter);
+                    todo.extend(dict.filter(|(k, v)| !up(k) && holds_objects(v)).map(|(_, v)| v.clone()));
+                }
+                _ => {}
+            }
+        }
+    }
+    for r in used {
+        let mut object = (*doc.get(r)).clone();
+        if make_opaque(doc, &mut object, 0) {
+            doc.set(r, object);
+        }
+    }
+    Ok(())
+}
+
+/// Takes the transparency settings off `o` and the arrays and dictionaries in it; whether it had any.
+fn make_opaque(doc: &Document, o: &mut Object, depth: usize) -> bool {
+    if depth > MAX_DEPTH {
+        return false;
+    }
+    let deeper = depth.saturating_add(1);
+    if let Object::Array(a) = o {
+        return a.iter_mut().fold(false, |changed, x| make_opaque(doc, x, deeper) | changed);
+    }
+    let Some(dict) = o.as_dict_mut() else { return false };
+    let mut changed = false;
+    for key in [b"SMask".as_slice(), b"SMaskInData", b"BM", b"ca", b"CA"] {
+        let set = match dict.get(key).map(|v| doc.resolve(v)).as_deref() {
+            None => false,
+            Some(Object::Dict(_) | Object::Stream(_)) => key == b"SMask",
+            Some(v) if key == b"BM" => !is_normal(v),
+            Some(v) if key == b"SMaskInData" => v.as_int() != Some(0),
+            Some(v) => key != b"SMask" && v.as_f64().is_some_and(|a| a < 1.0),
+        };
+        if set {
+            dict.remove(key);
+            changed = true;
+        }
+    }
+    let nested: Vec<Vec<u8>> = dict.iter().filter(|(_, v)| matches!(v, Object::Array(_) | Object::Dict(_))).map(|(k, _)| k.clone()).collect();
+    for key in nested {
+        changed |= dict.get_mut(&key).is_some_and(|v| make_opaque(doc, v, deeper));
+    }
+    changed
 }

@@ -313,3 +313,69 @@ fn flattening_replaces_page_contents_and_keeps_the_rest_of_the_file() {
     assert_eq!(flat.tagged_content(1), live.tagged_content(1));
     assert!(warned.contains("page(s) 1 are no longer tagged"), "{warned}");
 }
+
+/// Settings that make nothing visible transparent, on an object that paints nothing, are no reason
+/// to refuse PDF 1.3.
+#[test]
+fn an_empty_transparent_frame_does_not_stop_a_pdf_1_3_export() {
+    let mut s = page();
+    let empty = frame(&mut s, [20.0, 20.0, 80.0, 80.0]);
+    s.execute("object.fill", &json!({"swatch": "[None]", "ids": [empty]})).unwrap();
+    s.execute("object.stroke", &json!({"swatch": "[None]", "ids": [empty]})).unwrap();
+    s.execute("object.opacity", &json!({"ids": [empty], "opacity": 0.5})).unwrap();
+    filled(&mut s, [100.0, 100.0, 180.0, 180.0], "[Black]");
+    let (pdf, _) = export(&mut s, json!({"compatibility": "1.3"})).unwrap();
+    assert!(!designcraft_pdf::has_transparency(&pdf));
+}
+
+/// The page as printed: opaque pixels on white, 240 a side.
+fn printed(pdf: &[u8], page: usize) -> Vec<[u8; 3]> {
+    let image = designcraft_render::render_pdf_page(pdf, page, 240).unwrap();
+    let white = |v: u8, a: u8| v.saturating_add(255 - a);
+    image.data().iter().map(|p| [p.r, p.g, p.b].map(|v| white(v, p.a))).collect()
+}
+
+/// How many pixels of two printed pages differ clearly.
+fn apart(a: &[[u8; 3]], b: &[[u8; 3]]) -> usize {
+    a.iter().zip(b).filter(|(a, b)| a.iter().zip(b.iter()).any(|(x, y)| x.abs_diff(*y) > 40)).count()
+}
+
+/// Flattened to pictures, an RGB document prints as it does live: objects on a lower layer that
+/// come later in the spread show through, a story runs on from a frame that became a picture, and
+/// the object's link stays.
+#[test]
+fn rgb_pictures_keep_layers_threads_and_links() {
+    let mut s = Session::new();
+    s.execute("file.new", &json!({"pages": 2, "facingPages": false, "width": 240, "height": 240})).unwrap();
+    s.execute("edit.transparencyBlendSpace", &json!({"space": "rgb"})).unwrap();
+    let bottom = s.doc().unwrap().doc.layers[0].id.0;
+    s.execute("layer.new", &json!({"name": "Glass"})).unwrap();
+    let glass = filled(&mut s, [20.0, 20.0, 120.0, 120.0], "[Black]");
+    s.execute("object.opacity", &json!({"ids": [glass], "opacity": 0.5})).unwrap();
+    s.execute("hyperlink.create", &json!({"url": "https://example.com/", "ids": [glass]})).unwrap();
+    s.execute("layer.activate", &json!({"id": bottom})).unwrap();
+    let below = filled(&mut s, [40.0, 40.0, 160.0, 100.0], "C=100 M=0 Y=0 K=0");
+    let doc = &s.doc().unwrap().doc;
+    assert_eq!(doc.item(designcraft_doc::ItemId(below)).unwrap().layer.0, bottom, "drawn later, on the lower layer");
+
+    let words = "one two three four five six seven eight nine ten ".repeat(8);
+    let text = json!({"rect": [20, 140, 120, 220], "content": "text", "text": words, "caret": false});
+    let first = s.execute("frame.create", &text).unwrap()["id"].as_u64().unwrap();
+    let next = json!({"spread": {"kind": "doc", "index": 1}, "rect": [20, 20, 220, 220], "content": "text", "caret": false});
+    let second = s.execute("frame.create", &next).unwrap()["id"].as_u64().unwrap();
+    s.execute("text.thread", &json!({"from": first, "to": second})).unwrap();
+    let partner = filled(&mut s, [130.0, 150.0, 200.0, 210.0], "[Black]");
+    let group = s.execute("object.group", &json!({"ids": [first, partner]})).unwrap()["id"].clone();
+    s.execute("object.opacity", &json!({"ids": [group], "opacity": 0.5})).unwrap();
+
+    let live = export(&mut s, json!({})).unwrap().0;
+    let flat = export(&mut s, json!({"flatten": 300})).unwrap().0;
+    assert!(!designcraft_pdf::has_transparency(&flat));
+    let limit = 240 * 240 / 50;
+    for page in 0..2 {
+        let n = apart(&printed(&live, page), &printed(&flat, page));
+        assert!(n < limit, "page {page}: {n} pixels differ");
+    }
+    assert!(printed(&live, 1).iter().any(|p| p[0] < 100), "the story reaches the second page");
+    assert_eq!(Read::new(flat).annotations(0), Read::new(live).annotations(0), "the link");
+}
