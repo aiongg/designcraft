@@ -64,6 +64,13 @@ fn list_commands_are_one_undo_step_each() {
         ("swatch.sort", json!({"by": "name", "scope": "selected", "names": ["Spare", "Base 50%"]})),
         ("swatch.move", json!({"names": ["Spare"], "before": "Red"})),
         ("swatch.move", json!({"names": ["Red"], "group": null})),
+        ("swatch.moveToGroup", json!({"swatches": ["Spare"], "group": "G", "before": "Red"})),
+        ("swatch.newColorGroup", json!({"swatches": ["Spare", "Red"]})),
+        ("swatch.duplicateColorGroup", json!({"name": "G"})),
+        ("swatch.renameColorGroup", json!({"name": "G", "to": "g"})),
+        ("swatch.ungroupColorGroup", json!({"name": "G"})),
+        ("swatch.deleteColorGroup", json!({"name": "G", "unnamed": true})),
+        ("swatch.deleteColorGroup", json!({"names": ["G"], "replaceWith": "Spare"})),
     ] {
         let (before, steps) = (s.doc().unwrap().doc.clone(), undo_len(&s));
         run(&mut s, command, params.clone());
@@ -86,6 +93,7 @@ fn refused_and_empty_list_commands_leave_the_document_alone() {
         Ok(())
     })
     .unwrap();
+    run(&mut s, "swatch.newColorGroup", json!({"name": "Other"}));
     run(&mut s, "swatch.sort", json!({"by": "name", "scope": "all"}));
     let (before, steps) = (s.doc().unwrap().doc.clone(), undo_len(&s));
     for (command, params, says) in [
@@ -110,6 +118,23 @@ fn refused_and_empty_list_commands_leave_the_document_alone() {
         ("swatch.move", json!({"names": ["Spare"], "before": "[None]"}), "nothing can go before"),
         ("swatch.move", json!({"names": ["Spare"], "group": null, "before": "Red"}), "no swatch `Red` there"),
         ("swatch.move", json!({"names": ["Spare"], "group": "Missing"}), "no color group"),
+        ("swatch.moveToGroup", json!({"swatches": ["Spare"], "group": "Missing"}), "no color group `Missing`"),
+        ("swatch.moveToGroup", json!({"swatches": ["Spare", "[Black]"], "group": "G"}), "`[Black]` can't go in a group"),
+        ("swatch.moveToGroup", json!({"swatches": ["Missing"], "group": "G"}), "no swatch `Missing`"),
+        ("swatch.newColorGroup", json!({"name": " G "}), "a group named `G` exists"),
+        ("swatch.newColorGroup", json!({"name": 1}), "must be a string"),
+        ("swatch.newColorGroup", json!({"swatches": ["Spare", "[Black]"]}), "`[Black]` can't go in a group"),
+        ("swatch.newColorGroup", json!({"swatches": ["Missing"]}), "`Missing` can't go in a group"),
+        ("swatch.newColorGroup", json!({"fromItems": [999_999]}), "no object"),
+        ("swatch.duplicateColorGroup", json!({"name": "Missing"}), "no color group `Missing`"),
+        ("swatch.renameColorGroup", json!({"name": "G", "to": " "}), "can't be empty"),
+        ("swatch.renameColorGroup", json!({"name": "G", "to": "Other"}), "a group named `Other` exists"),
+        ("swatch.renameColorGroup", json!({"name": "Missing", "to": "New"}), "no color group"),
+        ("swatch.ungroupColorGroup", json!({"name": "g"}), "no color group `g`"),
+        ("swatch.deleteColorGroup", json!({"name": "G"}), "`Base` is in use; give replaceWith or unnamed"),
+        ("swatch.deleteColorGroup", json!({"names": ["Other", "Missing"]}), "no color group `Missing`"),
+        ("swatch.deleteColorGroup", json!({"name": "G", "replaceWith": "Red"}), "no swatch `Red` to replace with"),
+        ("swatch.deleteColorGroup", json!({"name": "G", "replaceWith": "[None]"}), "must be a colour swatch"),
         ("swatch.copy", json!({"names": ["Red"], "to": 0}), "choose another document"),
         ("swatch.copy", json!({"names": ["Red"], "to": 9}), "no such document"),
     ] {
@@ -119,6 +144,8 @@ fn refused_and_empty_list_commands_leave_the_document_alone() {
     }
     assert_eq!(run(&mut s, "swatch.sort", json!({"by": "name", "scope": "all"}))["moved"], 0);
     assert_eq!(run(&mut s, "swatch.move", json!({"names": ["Red"], "group": "G"}))["moved"], 0, "already the last of its group");
+    assert_eq!(run(&mut s, "swatch.moveToGroup", json!({"swatches": ["Red"], "group": "G"}))["moved"], 0);
+    assert_eq!(run(&mut s, "swatch.renameColorGroup", json!({"name": "G", "to": "G"}))["name"], "G");
     assert_eq!(run(&mut s, "swatch.addUnnamed", json!({}))["added"], 0);
     assert_eq!(run(&mut s, "swatch.delete", json!({"names": ["Missing"]}))["deleted"], 0);
     assert_eq!(undo_len(&s), steps);
@@ -157,6 +184,43 @@ fn add_unnamed_lists_only_the_colours_in_use() {
     assert_eq!(run(&mut s, "swatch.addUnnamed", json!({}))["names"], json!([used]));
     let hidden = |n: &str| s.doc().unwrap().doc.swatch(n).unwrap().hidden;
     assert!(hidden(&stale) && !hidden(&used));
+}
+
+/// A colour group made from objects holds what they and their text are painted with, styles, tint
+/// bases and unnamed colours included, in the panel's order, and nothing of the other objects.
+#[test]
+fn a_color_group_from_objects_holds_the_swatches_they_use() {
+    let (mut s, red) = palette();
+    for (name, c) in [("Text", 10), ("Edge", 15), ("Elsewhere", 5)] {
+        color(&mut s, name, c, false);
+    }
+    run(&mut s, "style.paragraph.create", json!({"name": "In text colour", "chars": {"fill": "Text"}}));
+    run(&mut s, "object.stroke", json!({"swatch": "Edge", "weight": 2, "ids": [red]}));
+    let tinted = filled(&mut s, "Base 50%");
+    let mixed = filled(&mut s, "[Paper]");
+    run(&mut s, "object.color", json!({"color": {"c": 20, "m": 80, "y": 0, "k": 0}, "ids": [mixed]}));
+    let unnamed = fill(&s, mixed);
+    let text = run(&mut s, "frame.create", json!({"rect": [72, 300, 300, 400], "content": "text", "text": "Hello"}));
+    run(&mut s, "text.select", json!({"story": text["story"], "anchor": 0, "focus": 5}));
+    run(&mut s, "style.paragraph.apply", json!({"name": "In text colour"}));
+    filled(&mut s, "Elsewhere");
+    let before = s.doc().unwrap().doc.clone();
+    assert!(before.swatch(&unnamed).unwrap().hidden);
+
+    let ids = json!([red, tinted, mixed, text["id"]]);
+    let made = run(&mut s, "swatch.newColorGroup", json!({"name": "Art", "fromItems": ids}));
+    let groups = run(&mut s, "swatch.colorGroups", json!({}))["groups"].clone();
+    // The top level first, then what group "G" held.
+    let mut held: Vec<String> = names(&s).into_iter().filter(|n| ["Base 50%", "Text", "Edge", unnamed.as_str()].contains(&n.as_str())).collect();
+    held.extend(["Base".to_string(), "Red".to_string()]);
+    assert_eq!(groups, json!([{"name": "G", "swatches": []}, {"name": "Art", "swatches": held}]));
+    assert_eq!(made["added"], held.len());
+    assert!(!s.doc().unwrap().doc.swatch(&unnamed).unwrap().hidden);
+    run(&mut s, "edit.undo", json!({}));
+    assert_eq!(*s.doc().unwrap().doc, *before);
+
+    run(&mut s, "selection.set", json!({"ids": [red]}));
+    assert_eq!(run(&mut s, "swatch.newColorGroup", json!({"fromItems": true}))["added"], 2, "the selected object's fill and stroke");
 }
 
 /// Swatches copied to another document: one it lacks is added, one it defines alike is reused, one
