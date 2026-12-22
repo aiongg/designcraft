@@ -531,6 +531,26 @@ pub fn word_list_conflicts(doc: &Document) -> usize {
     doc.hyphenation_exception_map().iter().filter(|(word, breaks)| user.iter().any(|map| map.get(*word).is_some_and(|b| b != *breaks))).count()
 }
 
+/// The words of the document's text that take their hyphenation from a user dictionary now, and so
+/// may break elsewhere where the document composes with its own exceptions only (File › Package).
+pub fn words_from_user_dictionaries(doc: &Document) -> usize {
+    use unicode_segmentation::UnicodeSegmentation;
+    if doc.settings.compose_using == designcraft_doc::ComposeUsing::Document || !doc.dictionaries.has_exceptions() {
+        return 0;
+    }
+    let own = doc.hyphenation_exception_map();
+    let (mut lists, mut words) = (std::collections::HashMap::new(), std::collections::HashSet::new());
+    super::fonts::for_each_story(doc, &mut |story| {
+        for (range, key) in language_spans_with(doc, story, story.para_ranges().into_iter().enumerate(), language_key) {
+            let key = key.unwrap_or_else(|| "*".to_owned());
+            let list = lists.entry(key).or_insert_with_key(|key| doc.hyphenation_exceptions_for(key));
+            let text = story.text.get(range).unwrap_or_default().to_lowercase();
+            words.extend(text.unicode_words().filter(|w| list.get(*w) != own.get(*w)).map(str::to_owned));
+        }
+    });
+    words.len()
+}
+
 /// Each run's key chain ([`language_chain`]), at story offsets, in story order.
 type Chains = [(Range<usize>, Vec<String>)];
 

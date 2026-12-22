@@ -16,7 +16,8 @@ use super::LINKS_FOLDER;
 use super::content::Used;
 use super::fonts::{self, FontCopies, FontRow};
 use super::links::{LinkCopies, Relink};
-use super::names::{Taken, safe_component, unique_base, unique_name};
+use super::component::safe_component;
+use super::names::{Taken, unique_base, unique_name};
 use super::options::Options;
 use super::progress::{Progress, Step};
 use super::report::{LinkLine, Report, Section, document_facts, print_settings};
@@ -392,7 +393,7 @@ impl PackageJob {
         progress.go_on()?;
         let links = if contents.copy_links { linked_assets(&doc, &used.assets) } else { Vec::new() };
         if self.options.document_hyphenation {
-            let n = spelling::word_list_conflicts(&doc);
+            let n = spelling::words_from_user_dictionaries(&doc);
             if n > 0 {
                 warnings.push(format!("Hyphenation in the package differs from the open document in {n} words"));
             }

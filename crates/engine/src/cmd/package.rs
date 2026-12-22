@@ -10,6 +10,8 @@ use serde_json::Value;
 use super::{CommandSpec, cmd, has_doc};
 use crate::{Result, Session};
 
+mod component;
+#[cfg(not(target_arch = "wasm32"))]
 mod names;
 #[cfg(not(target_arch = "wasm32"))]
 mod content;
@@ -34,7 +36,7 @@ mod report;
 #[cfg(not(target_arch = "wasm32"))]
 mod staging;
 
-pub(super) use names::safe_component;
+pub(super) use component::safe_component;
 #[cfg(not(target_arch = "wasm32"))]
 pub use {
     job::PackageJob,

@@ -1122,6 +1122,7 @@ pub struct LinkListChecks {
     text: TextChecks,
     images: ImageChecks,
     /// What the files themselves say ([`LinkListChecks::facts`]), by the identity of their bytes.
+    #[cfg(not(target_arch = "wasm32"))]
     facts: std::collections::HashMap<designcraft_doc::SourceKey, Arc<facts::FileFacts>>,
     /// Linked images the latest list read and found to hold the document's bytes, with the file's
     /// size and time then ([`LinkListChecks::take_verified`]).
@@ -1140,6 +1141,7 @@ impl LinkListChecks {
     pub fn absorb(&mut self, other: LinkListChecks) {
         self.text.extend(other.text);
         self.images.extend(other.images);
+        #[cfg(not(target_arch = "wasm32"))]
         self.facts.extend(other.facts);
     }
 
@@ -2165,6 +2167,7 @@ fn update(s: &mut Session, p: &Value) -> Result<Value> {
     r
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod facts;
 mod others;
 mod search;

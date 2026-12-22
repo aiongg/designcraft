@@ -3,7 +3,8 @@ use std::path::{Path, PathBuf};
 use serde_json::json;
 
 use super::fonts::{Copied, FontCopies};
-use super::names::{Taken, font_file_name, is_reserved_windows_name, report_name, safe_file_name, unique_name};
+use super::component::is_reserved_windows_name;
+use super::names::{Taken, font_file_name, report_name, safe_file_name, unique_name};
 use super::output::OutputRoot;
 use super::*;
 use crate::cmd::{base64_decode, base64_encode, from_bytes};
