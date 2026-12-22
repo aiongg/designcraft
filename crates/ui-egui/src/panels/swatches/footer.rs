@@ -149,7 +149,7 @@ pub(super) fn footer(app: &DesignApp, ui: &mut Ui, doc: &Document, identity: Doc
             if let Some(names) = zone_target::<ColorDrag, _>(ui, egui::Id::unique(("swatches-new-drop", identity)), zone, &target) {
                 acts.push(Act::Duplicate { names, spot: false });
             }
-            let targets: Vec<&str> = names.iter().copied().chain(state.groups.iter().map(String::as_str)).collect();
+            let targets: Vec<&str> = names.iter().copied().chain(state.groups.iter().chain(&state.mixed_groups).map(String::as_str)).collect();
             if button(ui, FooterAction::Delete, &targets, delete_label(lang, state), menu::can_delete_selected(state)).clicked() {
                 acts.push(menu::delete_selected(state));
             }
@@ -164,8 +164,11 @@ pub(super) fn footer(app: &DesignApp, ui: &mut Ui, doc: &Document, identity: Doc
 
 /// New Swatch copies the selected swatches; with none selected, the fill or stroke in front becomes a swatch, or with
 /// `spot` the dialog for a new spot colour opens. The one selected swatch, in front at a tint below 100 %, becomes a
-/// tint swatch.
+/// tint swatch. Mixed ink groups alone can't be copied.
 fn new_swatch(state: &PanelState, front: &'static str, spot: bool) -> Act {
+    if state.names.is_empty() && !state.mixed_groups.is_empty() {
+        return Act::Say(menu::GROUP_NOT_COPIED);
+    }
     match (state.names.is_empty(), spot) {
         (true, true) => return Act::Run(menu::NEW_DIALOG, json!({ "type": "spot" })),
         (true, false) => return Act::New(front),
@@ -191,10 +194,11 @@ fn new_group(app: &DesignApp, state: &PanelState, ask: bool) -> Act {
     }
 }
 
-/// The label of the delete of the selected swatches or colour groups, with their number when there are several.
+/// The label of the delete of the selected swatches and mixed ink groups, or of the colour groups, with their number when
+/// there are several.
 fn delete_label(lang: &str, state: &PanelState) -> String {
     let (count, one, many) = match state.groups.len() {
-        0 => (state.names.len(), "Delete Swatch", "Delete {n} Swatches"),
+        0 => (state.names.len() + state.mixed_groups.len(), "Delete Swatch", "Delete {n} Swatches"),
         groups => (groups, "Delete Color Group", "Delete {n} Color Groups"),
     };
     if count > 1 { tr(lang, many).replace("{n}", &count.to_string()) } else { tr(lang, one).to_owned() }

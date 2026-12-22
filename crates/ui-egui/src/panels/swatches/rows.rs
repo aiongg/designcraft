@@ -308,7 +308,8 @@ impl Rows {
         let Some(own) = mv.keys.iter().find_map(|key| self.mixed_group_of(key)) else { return false };
         let within = |key: &RowKey| self.mixed_group_of(key) == Some(own);
         let (next, prev) = self.beside(mv);
-        let lands_within = next.is_some_and(within) || prev.is_some_and(|key| within(key) || matches!(key, RowKey::MixedGroup(group) if group == own));
+        let parent = |key: &RowKey| matches!(key, RowKey::MixedGroup(group) if group == own);
+        let lands_within = next.is_some_and(within) || prev.is_some_and(|key| within(key) || parent(key));
         !(lands_within && mv.keys.iter().all(within))
     }
 
@@ -356,7 +357,9 @@ impl Rows {
         let (next, prev) = self.beside(mv);
         let around = next.and_then(|key| self.mixed_group_of(key));
         let next = match around {
-            Some(mixed) if self.holds_mixed_child(&mv.keys) => next.filter(|_| mv.keys.iter().any(|key| self.mixed_group_of(key) == Some(mixed))),
+            Some(mixed) if self.holds_mixed_child(&mv.keys) => {
+                next.filter(|_| mv.keys.iter().any(|key| self.mixed_group_of(key) == Some(mixed)))
+            }
             Some(mixed) => self.past_mixed_group(mixed, mv),
             None if self.holds_mixed_child(&mv.keys) => None,
             None => next,

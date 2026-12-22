@@ -205,7 +205,8 @@ fn cached_entries(ctx: &egui::Context, doc: &Arc<Document>, lang: &str) -> Arc<V
     entries
 }
 
-/// The listed swatches of `doc` that a stop can take: those outside colour groups, then each group's under its name.
+/// The listed swatches of `doc` that a stop can take: those outside colour groups, with a mixed ink group's together, then
+/// each colour group's under its name.
 fn swatch_entries(doc: &Document, lang: &str) -> Vec<Entry<String>> {
     let grouped: HashSet<&str> = doc.color_groups.iter().flat_map(|g| g.swatches.iter().map(String::as_str)).collect();
     let mut by_name: HashMap<&str, &Swatch> = HashMap::new();
@@ -219,7 +220,9 @@ fn swatch_entries(doc: &Document, lang: &str) -> Vec<Entry<String>> {
         let entry = Entry::new(w.name.clone(), label).swatch(srgba(&color));
         Some(if is_paper_with(&find, &w.name) { entry.description(tr(lang, PAPER_TIP).to_owned()) } else { entry })
     };
-    let mut entries: Vec<Entry<String>> = doc.swatches.iter().filter(|w| !grouped.contains(w.name.as_str())).filter_map(&entry).collect();
+    let order = doc.swatch_display_order();
+    let loose = order.iter().filter(|name| !grouped.contains(name.as_str()));
+    let mut entries: Vec<Entry<String>> = loose.filter_map(|name| find(name)).filter_map(&entry).collect();
     for group in &doc.color_groups {
         let members: Vec<Entry<String>> = group.swatches.iter().filter_map(|name| find(name)).filter_map(&entry).collect();
         if !members.is_empty() {

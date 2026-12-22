@@ -450,7 +450,7 @@ fn tile<'t>(lang: &str, name: &str, swatch: &SwatchRow, lines: &[String]) -> Til
                 paint_corner(&cx.painter, chip, mark);
             }
         });
-    let described: Vec<&str> = percent.into_iter().chain(spot).map(String::as_str).collect();
+    let described: Vec<&str> = percent.into_iter().chain(lines).map(String::as_str).collect();
     if described.is_empty() { tile } else { tile.description(described.join(", ")) }
 }
 
