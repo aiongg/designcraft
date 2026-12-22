@@ -53,6 +53,8 @@ fn last_close_detaches_in_flight_cache_without_invalidating_its_snapshot() {
 
 #[test]
 fn closing_another_document_keeps_open_history_and_cache() {
+    // Cataloging the installed fonts makes every story compose again, and another test can start it at any time.
+    designcraft_fonts::FontDb::global().load_system_fonts();
     let mut s = Session::new();
     let sid = text_document(&mut s, "A");
     let before = s.doc().unwrap().doc.clone();

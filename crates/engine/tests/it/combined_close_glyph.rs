@@ -68,6 +68,8 @@ fn edited_history_closes_without_retaining_source_or_layout_but_keeps_glyph_path
 
 #[test]
 fn in_flight_old_document_remains_valid_while_reopened_story_uses_a_new_cache() {
+    // Cataloging the installed fonts makes every story compose again, and another test can start it at any time.
+    designcraft_fonts::FontDb::global().load_system_fonts();
     let mut s = Session::new();
     let sid = text_document(&mut s, "Old in-flight text.");
     let mut renderer = serial_renderer();
