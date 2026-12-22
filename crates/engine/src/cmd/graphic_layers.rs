@@ -80,7 +80,7 @@ impl FileLayers {
             let named = |(name, visible): (String, bool)| FileLayer { key: name.clone(), name, depth: 0, visible };
             (designcraft_render::pdf_layers(bytes).into_iter().map(named).collect(), None, Source::Pdf(Arc::clone(bytes)))
         } else if designcraft_images::is_psd(bytes) {
-            match LayeredPicture::read(bytes) {
+            match LayeredPicture::read_shared(Arc::clone(bytes)) {
                 Ok(Some(picture)) => {
                     (picture.layers().iter().map(FileLayer::from).collect(), picture.problem(), Source::Picture(Box::new(picture)))
                 }
