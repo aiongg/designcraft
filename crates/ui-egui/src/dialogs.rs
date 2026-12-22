@@ -279,6 +279,7 @@ impl Dialog {
             }
             // A refusal is about the settings as they were.
             self.fields.remove("status");
+            self.fields.remove(print_dialog::host::NOTICE);
             self.fields.remove("statusSection");
             self.announce_status = false;
         }

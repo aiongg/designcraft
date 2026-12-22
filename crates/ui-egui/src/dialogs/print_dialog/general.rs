@@ -7,11 +7,11 @@
 use craft_ui::patterns::form_dialogs::{DialogFields, Enable, FieldValue, Param, ParamKind};
 use craft_ui::runtime::env::Label;
 use craft_ui_widgets::choice::Checkbox;
-use craft_ui_widgets::contract::{Bind, Props as _, Show as _, ShowContainer as _};
+use craft_ui_widgets::contract::{Bind, Politeness, Props as _, Show as _, ShowContainer as _, announce};
 use craft_ui_widgets::layout_components::Row;
 use designcraft_doc::Document;
 use designcraft_doc::page_range::{PageNumbering, format_page_range};
-use designcraft_engine::cmd::{page_sizes, print_range};
+use designcraft_engine::cmd::{is_print_sequence_refusal, page_sizes, print_range};
 use designcraft_geom::format_measure;
 use serde_json::{Value, json};
 
@@ -26,6 +26,8 @@ const ID: &str = "general";
 const CURRENT_PAGE: &str = "_currentPage";
 /// The guides the check box prints, as `file.print` takes them.
 const GUIDES: &str = "_guides";
+/// Why the chosen Sequence leaves no page, as the preview was told; missing while it leaves some.
+const NO_PAGE: &str = "_sequenceRefusal";
 /// The button that fills the range with every page of one size.
 const SAME_SIZE: &str = "sameSize";
 
@@ -61,6 +63,29 @@ pub(super) fn note_current_page(app: &DesignApp, d: &mut Dialog) {
     if let Some(page) = crate::canvas::current_page(app) {
         d.fields.insert(CURRENT_PAGE.into(), json!(page));
     }
+}
+
+/// Keeps `refusal`, why the job would be refused, for the line under Sequence when it is about that, and reads a new line out.
+pub(super) fn note_refusal(lang: &str, ctx: &egui::Context, d: &mut Dialog, refusal: Option<&str>) {
+    let refusal = refusal.filter(|why| is_print_sequence_refusal(why));
+    if d.fields.get(NO_PAGE).and_then(Value::as_str) == refusal {
+        return;
+    }
+    match refusal {
+        Some(why) => d.fields.insert(NO_PAGE.into(), json!(why)),
+        None => d.fields.remove(NO_PAGE),
+    };
+    if let Some(line) = no_page(lang, d) {
+        announce(ctx, line, Politeness::Polite);
+    }
+    // The rows of this pass were made without it.
+    ctx.request_repaint();
+}
+
+/// The line under Sequence that says why it leaves no page.
+fn no_page(lang: &str, d: &Dialog) -> Option<String> {
+    let why = d.fields.get(NO_PAGE)?.as_str()?;
+    Some(format!("{} {}", tr(lang, "Error:"), tr(lang, why)))
 }
 
 fn current_page(d: &Dialog) -> Option<usize> {
@@ -178,7 +203,10 @@ fn rows(app: &mut DesignApp, d: &Dialog) -> Vec<Param> {
         Param::new("collate", tr(&app.ui.language, "Collate").to_owned(), ParamKind::bool(true)),
     ];
     rows.extend(page_rows(app, d));
-    rows.extend(order_rows(&app.ui.language));
+    let [heading, sequence, reverse, spreads] = order_rows(&app.ui.language);
+    rows.extend([heading, sequence]);
+    rows.extend(no_page(&app.ui.language, d).map(|why| Param::content_line("sequenceError", why)));
+    rows.extend([reverse, spreads]);
     rows.extend(option_rows(app, d));
     rows
 }

@@ -110,6 +110,11 @@ impl Preview {
         }
     }
 
+    /// Why the job would be refused, as far as its pages' layout says.
+    pub(super) fn refusal(&self) -> Option<&str> {
+        self.shown.as_ref().and_then(|(_, model)| model.refused.as_deref())
+    }
+
     /// Takes what `hosted` reports of the pass that showed the sheet: the pager's step and the size of the drawing.
     pub(super) fn take_from(&mut self, ctx: &egui::Context, d: &mut Dialog, hosted: &mut HostedPrint) {
         self.paper_px = hosted.take_paper_px().or(self.paper_px);

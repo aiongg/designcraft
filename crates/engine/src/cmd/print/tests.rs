@@ -357,8 +357,10 @@ fn print_layouts_together_or_as_a_job_each() {
         if calls == 1 { Ok("job-1".into()) } else { Err(craft_print::Error::Spool("driver disconnected".into())) }
     })
     .unwrap_err();
-    assert!(partial.to_string().contains("acknowledged 1 of 2 jobs"));
-    assert!(partial.to_string().contains("driver disconnected"));
+    assert_eq!(
+        partial.to_string(),
+        "1 of 2 jobs were accepted before the error. Check the queue before printing again, to avoid duplicates. Details: driver disconnected"
+    );
     assert!(print_with(&mut s, &json!({"layouts": ["Nope"]}), |_, _| panic!("unknown layouts must not spool")).is_err());
     assert!(print_with(&mut s, &json!({"layouts": "Wide"}), |_, _| panic!("bad layouts must not spool")).is_err());
 }

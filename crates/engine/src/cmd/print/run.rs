@@ -7,6 +7,8 @@ use serde_json::Value;
 use serde_json::json;
 
 #[cfg(not(target_arch = "wasm32"))]
+use super::failure::{PrintStage, describe_failure};
+#[cfg(not(target_arch = "wasm32"))]
 use super::graphics::{Fonts, SendData};
 #[cfg(not(target_arch = "wasm32"))]
 use super::grayscale;
@@ -17,6 +19,10 @@ use super::separation::Separation;
 #[cfg(not(target_arch = "wasm32"))]
 use super::separation::{Pages, plates::PlateMaker};
 use super::{PageOrder, bitmap, build_job, color, groups, pass_through};
+#[cfg(not(target_arch = "wasm32"))]
+use super::{driver, failure};
+#[cfg(not(target_arch = "wasm32"))]
+use crate::EngineError;
 use crate::cmd::{bad, export};
 use crate::{Result, Session};
 
@@ -90,6 +96,7 @@ pub(super) fn print_with_backend(
 ) -> Result<Value> {
     #[cfg(windows)]
     let driver_settings = s.active_mut().and_then(|active| active.staged_print_driver_settings.0.take());
+    s.print_failure = None;
     // After the staged settings are taken, so a refused `preset` consumes them too.
     let (file, p) = PdfFile::split("file.print", &selection::params(s, p)?)?;
     let p = &p;
@@ -146,7 +153,7 @@ pub(super) fn print_with_backend(
         if let (Some(pages), Some(o)) = (&resolved_pages, params.as_object_mut()) {
             o.insert("pages".into(), json!(pages.iter().map(|p| p.saturating_add(1)).collect::<Vec<_>>()));
         }
-        let mut pdf = colors.export(s, d, &params)?;
+        let mut pdf = colors.export(s, d, &params).map_err(failure::preparing)?;
         if send == SendData::None {
             let opts = export::options(&params, page_count)?;
             replaced += designcraft_pdf::drawn_graphics(d, &s.cache, &opts).map_err(|e| bad("file.print", e.to_string()))?;
@@ -156,7 +163,8 @@ pub(super) fn print_with_backend(
                 subset_fallbacks.push(font);
             }
         }
-        pictures.convert(&mut pdf, &mut job, resolved_pages).map_err(|error| bad("file.print", error))?;
+        let stage = pictures.stage(&job);
+        pictures.convert(&mut pdf, &mut job, resolved_pages).map_err(|error| EngineError::Other(describe_failure(stage, None, &error)))?;
         for w in std::mem::take(&mut pdf.warnings) {
             if !warnings.contains(&w) {
                 warnings.push(w);
@@ -191,16 +199,11 @@ pub(super) fn print_with_backend(
         for (pdf, job) in &ready {
             match submit(pdf, job) {
                 Ok(receipt) => submissions.push(json!({"title": job.title, "receipt": receipt})),
-                Err(error) if submissions.is_empty() => return Err(bad("file.print", error.to_string())),
-                Err(error) => {
-                    return Err(bad(
-                        "file.print",
-                        format!("The spooler acknowledged {} of {} jobs before an error: {error}", submissions.len(), ready.len()),
-                    ));
-                }
+                Err(error) => return Err(failure::sending(s, &error, job, submissions.len(), ready.len())),
             }
         }
     }
+    warnings.extend(driver::layout_warnings(&base_job.options, separation.mode == color::ColorMode::Separations));
     if replaced > 0 {
         warnings.push(format!("Graphics are replaced by frames: {replaced} graphics"));
     }
@@ -278,6 +281,12 @@ struct Pictures<'a> {
 
 #[cfg(not(target_arch = "wasm32"))]
 impl Pictures<'_> {
+    /// What [`Self::convert`] does to `job`'s pages, for the message when it fails.
+    fn stage(&self, job: &craft_print::Job) -> PrintStage {
+        let only_grey = self.maker.settings.pages == Pages::Composite && self.bitmap.is_none() && job.grayscale;
+        if only_grey { PrintStage::Grey } else { PrintStage::Preparing }
+    }
+
     /// Replaces the pages of `pdf`, which are the document's `printed` ones (0-based; all without a
     /// list), where `job` prints pictures. `pdf` has no pages left when no plate of them prints.
     fn convert(
