@@ -22,12 +22,22 @@ const COMMAND: &str = "document.outputSettings";
 pub(super) const KEPT: &str = "keptSettings";
 
 /// What the controls of the stored member `key` stand for in the job `params`; null for a member
-/// without a control. The colour keys are one choice: a profile is for the mode it was stored with, and a
-/// conversion in `output` gives way to a mode that converts.
+/// without a control. Members that are one choice in the dialog share their controls:
+/// - the colour keys: a profile is for the mode it was stored with, and a conversion in `output` gives
+///   way to a mode that converts;
+/// - Paper Size names a size (`paper`) or the queue's own paper (`media`, which is never stored);
+/// - Scaling is `scaling` or, with percentages, `scale`;
+/// - Scale To Fit, tiles and thumbnails turn each other off.
 fn controls(params: &Value, key: &str) -> Value {
     match key {
         "colorMode" | "grayscale" | "colorManagement" => json!([params["colorMode"], params["colorManagement"]]),
         "output" => json!(matches!(params["colorMode"].as_str(), Some("rgb" | "cmyk"))),
+        "paper" => json!([params["paper"], params["media"]]),
+        "scaling" | "scale" => json!([params["scaling"], params["scale"]]),
+        "tile" | "thumbnails" => {
+            let fits = params["scale"].is_null() && params["scaling"] != "exact";
+            json!([params["tile"], params["thumbnails"], fits])
+        }
         _ => params[key].clone(),
     }
 }
@@ -95,11 +105,15 @@ pub(super) fn release_changed(d: &mut Dialog) {
 pub(super) fn store(app: &mut DesignApp, d: &Dialog, params: &Value) -> Result<Value, String> {
     let kept = d.fields.get(KEPT).and_then(Value::as_object).cloned().unwrap_or_default();
     let stays = |key: &str| kept.get(key).is_some_and(|then| controls(params, key) == *then);
-    let keep: Vec<&String> = kept.keys().filter(|key| stays(key)).collect();
+    let mut keep: Vec<&str> = kept.keys().map(String::as_str).filter(|key| stays(key)).collect();
+    if stays("scale") {
+        // Both are the Scaling control's, which nobody changed.
+        keep.push("scaling");
+    }
     let mut settings = stored_form(params);
     if let Some(settings) = settings.as_object_mut() {
         // The control shows its default for a member that stays, and the older `grayscale` is the colour mode's.
-        settings.retain(|key, _| !stays(key) && !(key == "colorMode" && stays("grayscale")));
+        settings.retain(|key, _| !keep.contains(&key.as_str()) && !(key == "colorMode" && stays("grayscale")));
     }
     app.run(COMMAND, json!({"kind": OutputKind::Print.id(), "settings": settings, "keep": keep}))
 }
