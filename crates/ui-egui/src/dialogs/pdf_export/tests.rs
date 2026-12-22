@@ -542,6 +542,31 @@ fn spread_overrides_are_ignored_only_where_there_are_any() {
     assert!(h.state().ui.pdf_export.ignore_spread_overrides);
 }
 
+/// Include Hidden Spreads is offered only for a document that has some, and for a book, whose documents aren't looked
+/// into.
+#[test]
+fn hidden_spreads_are_included_only_where_there_are_any() {
+    const INCLUDE: &str = "Include Hidden Spreads";
+    let (_dir, mut app, _) = app_with_folder();
+    app.run("file.new", json!({"pages": 3, "facingPages": false})).unwrap();
+    open_pdf_export(&mut app);
+    let h = kit::harness(app);
+    assert!(kit::disabled(&h, CHECK, INCLUDE, 0));
+
+    let mut app = h.into_state();
+    let st = app.session.active_mut().unwrap();
+    let doc = std::sync::Arc::make_mut(&mut st.doc);
+    std::sync::Arc::make_mut(&mut doc.spreads[1]).hidden = true;
+    open_pdf_export(&mut app);
+    let mut h = kit::harness(app);
+    kit::click(&mut h, CHECK, INCLUDE, 0);
+    assert_eq!(pdf_export_params(kit::draft(&h))["includeHiddenSpreads"], true);
+
+    let (_dir, mut app, _) = app_with_book(1);
+    crate::dialogs::open_book_pdf_export(&mut app);
+    assert!(!kit::disabled(&kit::harness(app), CHECK, INCLUDE, 0));
+}
+
 /// The spot overlap check box is a setting of the preset, and is sent and remembered as ticked.
 #[test]
 fn spot_overlaps_to_process_reaches_the_export() {

@@ -322,9 +322,14 @@ fn options_group(app: &DesignApp, ui: &mut Ui, d: &mut Dialog, tr: &impl Fn(&str
         _ => None,
     };
     check(ui, d, "bleed", tr("Include document bleed"), no_bleed);
-    let hidden = app.session.active().is_some_and(|st| st.doc.spreads.iter().any(|sp| sp.hidden));
-    check(ui, d, "includeHiddenSpreads", tr("Include Hidden Spreads"), (!hidden).then(|| tr("No spreads are hidden.")));
+    check(ui, d, "includeHiddenSpreads", tr("Include Hidden Spreads"), no_hidden_spreads(app).map(tr));
     check(ui, d, "simulateOverprint", tr("Simulate Overprint"), overprint_off(app, d).map(tr));
+}
+
+/// Why Include Hidden Spreads can't be used for the document in front, in English, if it can't.
+pub(in crate::dialogs) fn no_hidden_spreads(app: &DesignApp) -> Option<&'static str> {
+    let hidden = app.session.active().is_some_and(|st| st.doc.spreads.iter().any(|sp| sp.hidden));
+    (!hidden).then_some("No spreads are hidden.")
 }
 
 /// Why Simulate Overprint can't be used with the rest of the draft, if it can't.

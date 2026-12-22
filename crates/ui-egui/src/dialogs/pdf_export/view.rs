@@ -41,6 +41,7 @@ use super::{FLATTEN_NOTE, ID, KEEP, MERGE_LIFTED, MERGE_NOTE};
 use crate::DesignApp;
 use crate::dialogs::export_forms::has_spread_overrides;
 use crate::dialogs::find_forms::picker;
+use crate::dialogs::image_export::no_hidden_spreads;
 use crate::dialogs::{Dialog, ink_notes, marks_bleed};
 use crate::flattener_choice;
 use crate::i18n::tr;
@@ -281,6 +282,9 @@ struct Facts {
     spot_transparency: Option<String>,
     /// A spread has a flattening of its own. A book's documents aren't looked into, so it may.
     overrides: bool,
+    /// Why hidden spreads can't be included. `None` for a book, whose documents aren't looked into, and in the preset
+    /// editor.
+    no_hidden: Option<String>,
     /// The system can open a file.
     viewer: bool,
     /// What Check Before Export shows; `None` for a book and in the preset editor.
@@ -317,6 +321,7 @@ impl Facts {
                 .flatten(),
             // A preset may be used on a document that has some.
             overrides: book || super::is_editor(d) || has_spread_overrides(app),
+            no_hidden: if book || super::is_editor(d) { None } else { no_hidden_spreads(app).map(|why| tr(&lang, why).to_owned()) },
             viewer: app.services.open_path.is_some() && !super::is_editor(d),
             check,
         }
@@ -779,7 +784,8 @@ impl Host<'_> {
                 note(ui, reason);
             }
             self.flag(ui, "guides", "Visible Guides and Grids", None);
-            self.flag(ui, "includeHiddenSpreads", "Include Hidden Spreads", None);
+            let no_hidden = self.facts.no_hidden.as_deref();
+            self.flag(ui, "includeHiddenSpreads", "Include Hidden Spreads", no_hidden);
         });
         let title = self.tr("Accessibility");
         group(ui, "accessibility", &title, |ui| {
