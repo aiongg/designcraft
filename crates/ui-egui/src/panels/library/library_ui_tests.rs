@@ -161,8 +161,11 @@ fn enter_places_the_selected_item_once_and_a_double_click_opens_its_information(
     h.state_mut().run("edit.undo", json!({})).unwrap();
     assert_eq!(h.state().session.active().unwrap().doc.as_ref(), document.as_ref());
 
-    kit::click_at(&mut h, second);
-    kit::click_at(&mut h, second);
+    // A frame an event, so the presses are a tenth of a second apart; two `click_at` take longer than a double click may.
+    kit::event(&mut h, Event::PointerMoved(second));
+    for pressed in [true, false, true, false] {
+        kit::event(&mut h, Event::PointerButton { pos: second, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE });
+    }
     steps(&mut h, 2);
     let d = h.state().ui.dialog.as_ref().expect("the information opens");
     assert_eq!((d.id.as_str(), d.s("type").as_str()), (crate::dialogs::library_forms::INFORMATION, "geometry"));
