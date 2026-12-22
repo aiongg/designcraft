@@ -99,7 +99,7 @@ fn a_copy_reads_back_as_the_picture_that_was_drawn() {
                     (raster.cmyk, raster.alpha.unwrap_or_else(|| vec![255; 4]))
                 } else {
                     let rgba = pixels(&flat);
-                    (rgba.clone(), rgba.chunks_exact(4).map(|p| p[3]).collect())
+                    (rgba.clone(), rgba.as_chunks::<4>().0.iter().map(|p| p[3]).collect())
                 };
                 for (i, want) in px.iter().enumerate() {
                     assert_eq!(alpha[i], want[4], "{case}: alpha of pixel {i}");
