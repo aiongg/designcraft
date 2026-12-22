@@ -20,7 +20,7 @@ pub(super) fn specs() -> Vec<CommandSpec> {
                 ok()
             })
         }),
-        cmd!(noundo "layer.selectItems", "Select All on Layer", [], None, "{id}", has_doc, |s, p| {
+        cmd!(noundo "layer.selectItems", "Select All on Layer", [], None, "{id} — in a window, not the objects on hidden spreads it doesn't show", has_doc, |s, p| {
             let id = LayerId(p.get("id").and_then(Value::as_u64).unwrap_or(0));
             let st = s.doc_mut()?;
             let spreads = st.doc.spreads.iter().filter(|sp| st.lay_out_hidden || !sp.hidden);

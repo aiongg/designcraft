@@ -135,7 +135,7 @@ pub(super) fn paint_slots(painter: &egui::Painter, thumb: Rect, head: f32, slots
 
 /// The state of each page of `sr`.
 ///
-/// A document page uses transparency through its own items (those whose bounds have their centre in the page's width and
+/// A document page uses transparency through its own items (those that are on it by [`Spread::page_at_x`] and
 /// reach the page) and the parent items it shows; a parent page through its own items only. A spread's transition and
 /// rotation are its first page's, and every page of the spread has them, as it has its hidden mark; parents have none.
 pub(super) fn page_states(doc: &Document, sr: SpreadRef) -> Vec<PageState> {
@@ -153,8 +153,8 @@ pub(super) fn page_states(doc: &Document, sr: SpreadRef) -> Vec<PageState> {
     ];
     for item in sp.items.iter().filter(|item| shows_transparency(doc, item)) {
         let bounds = item.bounds();
-        let x = bounds.center().x;
-        if let Some(at) = sp.pages.iter().position(|p| x >= p.x && x < p.x + p.width && reaches(p, bounds)) {
+        let at = sp.page_at_x(bounds.center().x).filter(|at| sp.pages.get(*at).is_some_and(|p| reaches(p, bounds)));
+        if let Some(at) = at {
             states[at].transparency = true;
         }
     }

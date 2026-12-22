@@ -159,23 +159,11 @@ impl NewDocument {
     }
 }
 
-/// Horizontal distance to a page is zero inside it and grows into gaps and the pasteboard.
-fn nearest_page_at_x(pages: &[Page], x: f64) -> Option<usize> {
-    let gap = |p: &Page| (p.x - x).max(x - (p.x + p.width)).max(0.0);
-    (0..pages.len()).min_by(|a, b| gap(&pages[*a]).total_cmp(&gap(&pages[*b])))
-}
-
-/// The page the object with its centre at `x` is on: the one under it, else the nearest.
-pub(crate) fn page_of_x(pages: &[Page], x: f64) -> Option<usize> {
-    // At a shared edge both distances are zero. Keep the page starting there.
-    pages.iter().position(|p| x >= p.x && x < p.x + p.width).or_else(|| nearest_page_at_x(pages, x))
-}
-
 /// Take the objects off `sp` into `out`, each with the page it is on and placed relative to it.
 pub(crate) fn lift_items(sp: &mut Spread, out: &mut Vec<(PageId, Arc<Item>)>) {
     for mut it in std::mem::take(&mut sp.items) {
         let x = it.bounds().center().x;
-        let Some((id, x)) = page_of_x(&sp.pages, x).and_then(|i| sp.pages.get(i)).map(|p| (p.id, p.x)) else { continue };
+        let Some((id, x)) = sp.page_at_x(x).and_then(|i| sp.pages.get(i)).map(|p| (p.id, p.x)) else { continue };
         let m = Arc::make_mut(&mut it);
         m.xf = Affine::translate((-x, 0.0)) * m.xf;
         out.push((id, it));
@@ -392,7 +380,7 @@ impl Document {
             let mut deleted = HashSet::new();
             if let Some(sp) = self.parents.get(index) {
                 for item in &sp.items {
-                    if sp.owning_page_at_x(item.bounds().center().x).is_some_and(|k| k >= count) {
+                    if sp.page_at_x(item.bounds().center().x).is_some_and(|k| k >= count) {
                         roots.push(item.id);
                         item.walk(&mut |it| {
                             deleted.insert(it.id);
@@ -413,7 +401,7 @@ impl Document {
             let sp = self.parents.get(index).ok_or_else(|| DocError::Invalid(format!("no parent {id}")))?;
             let old_x: Vec<f64> = sp.pages.iter().take(keep).map(|p| p.x).collect();
             let was_left: Vec<bool> = sp.pages.iter().take(keep).map(|p| p.side == PageSide::Left).collect();
-            let item_pages: Vec<Option<usize>> = sp.items.iter().map(|it| sp.owning_page_at_x(it.bounds().center().x)).collect();
+            let item_pages: Vec<Option<usize>> = sp.items.iter().map(|it| sp.page_at_x(it.bounds().center().x)).collect();
             let template = sp.pages.last().cloned();
             (old_x, was_left, item_pages, template)
         };
@@ -839,11 +827,11 @@ impl Document {
     }
 
     /// Whether absolute page `abs` holds page items: the ones Delete Pages removes with it
-    /// (an item belongs to the page its centre is over, else to the nearest).
+    /// ([`Spread::page_at_x`] of its centre).
     pub fn page_has_items(&self, abs: usize) -> bool {
         let Some((si, pi)) = self.page_loc(abs) else { return false };
         let Some(sp) = self.spreads.get(si) else { return false };
-        sp.items.iter().any(|it| page_of_x(&sp.pages, it.bounds().center().x) == Some(pi))
+        sp.items.iter().any(|it| sp.page_at_x(it.bounds().center().x) == Some(pi))
     }
 
     /// Split spread `si` into one spread per page. Each page keeps its side (so its inside and
@@ -872,7 +860,7 @@ impl Document {
         }
         let mut per: Vec<Vec<Arc<Item>>> = vec![Vec::new(); sp.pages.len()];
         for it in std::mem::take(&mut sp.items) {
-            let pi = nearest_page_at_x(&sp.pages, it.bounds().center().x).unwrap_or(0);
+            let pi = sp.page_at_x(it.bounds().center().x).unwrap_or(0);
             per[pi].push(it);
         }
         // A spread guide is stored on the spread's first page whatever it crosses: a vertical one goes

@@ -509,20 +509,19 @@ impl Spread {
             _ => self.parent_page_for_side(side),
         }
     }
-    /// Index of the page under spread x (nearest page for the pasteboard).
+    /// Index of the page at spread x: the one under it, else the nearest (on the pasteboard, and in
+    /// a gap an imported spread keeps between its pages). An object is on the page at the centre of
+    /// its bounds, wherever that matters: page numbers, exports, and pages moved, copied or deleted.
     pub fn page_at_x(&self, x: f64) -> Option<usize> {
-        if self.pages.is_empty() {
-            return None;
-        }
-        self.pages.iter().position(|p| x >= p.x && x < p.x + p.width).or_else(|| {
-            // The pasteboard: the page nearest that side.
-            let (l, r) = self.outer_page_indices()?;
-            Some(if x < self.pages[l].x { l } else { r })
-        })
+        let gap = |p: &Page| (p.x - x).max(x - (p.x + p.width)).max(0.0);
+        // At a shared edge both distances are zero: the page that starts there has it.
+        let under = self.pages.iter().position(|p| x >= p.x && x < p.x + p.width);
+        under.or_else(|| self.pages.iter().enumerate().min_by(|(_, a), (_, b)| gap(a).total_cmp(&gap(b))).map(|(i, _)| i))
     }
-    /// Index of the page that owns spread x when pages move or go: the page under x; for a point
-    /// in a gap between pages, the next page to its right (the one that follows it, so the point
-    /// is never given to a page far away); for the pasteboard beyond the outer pages, the outer page.
+    /// Index of the page whose left edge carries spread x along when pages of the spread change
+    /// width: the page under x; for a point in a gap between pages, the next page to its right, so
+    /// a page that grows doesn't cover it; for the pasteboard beyond the outer pages, the outer
+    /// page. Which page an object is on is [`Self::page_at_x`].
     pub fn owning_page_at_x(&self, x: f64) -> Option<usize> {
         if let Some(i) = self.pages.iter().position(|p| x >= p.x && x < p.x + p.width) {
             return Some(i);
@@ -794,6 +793,19 @@ mod tests {
         sp.parent = Some(ParentInfo { prefix: "A".into(), name: "Parent".into(), based_on: None, color_label: None, origin: None });
         sp.relayout();
         assert!(sp.pages[0].x > sp.pages[1].x && sp.pages[1].x > sp.pages[2].x, "a parent spread is bound right to left");
+    }
+
+    #[test]
+    fn the_page_at_x_is_the_nearest_one_in_a_gap_and_on_the_pasteboard() {
+        // Listed from the right, as a right-to-left pair is.
+        let mut pages = vec![page(PageSide::Right, 700.0), page(PageSide::Left, 0.0)];
+        for p in &mut pages {
+            p.width = 100.0;
+        }
+        let s = Spread { id: SpreadId(1), pages, items: crate::ItemList::new(), parent: None, allow_shuffle: true, hidden: false };
+        for (x, want) in [(-500.0, 1), (0.0, 1), (100.0, 1), (399.0, 1), (401.0, 0), (700.0, 0), (5000.0, 0)] {
+            assert_eq!(s.page_at_x(x), Some(want), "{x}");
+        }
     }
 
     #[test]

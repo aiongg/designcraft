@@ -184,17 +184,10 @@ pub(super) fn copy_pages(d: &mut Document, src: &Document, pages: &[usize], at: 
     // One operation for the parents and the pages, so a button on one can name an object on the other.
     let (parents, parent_items, mut stories) = adopt_parents(d, src, &pages, op)?;
 
-    // The pages, one by one in their order, with the size, margins and columns they had.
-    let mut copies: Vec<(usize, PageId)> = Vec::with_capacity(pages.len());
-    for &abs in &pages {
-        let parent = src.page(abs).and_then(|pg| pg.parent).and_then(|id| parents.get(&id).copied());
-        // After the copy before it, which can have gone past a spread that is full.
-        let after = match copies.last() {
-            Some((_, id)) => d.page_positions(&[*id]).first().copied(),
-            None => at.checked_sub(1),
-        };
-        let id = d.insert_pages(after, 1, parent)?.first().copied().ok_or_else(|| bad(COPY, "inserting a page failed"))?;
-        copies.push((abs, id));
+    // The pages, in their order and together, with the size, margins and columns they had.
+    let copies: Vec<(usize, PageId)> = pages.iter().copied().zip(d.insert_pages(at.checked_sub(1), pages.len(), None)?).collect();
+    if copies.len() != pages.len() {
+        return Err(bad(COPY, "inserting a page failed"));
     }
     d.group_copies(&src.copy_groups(&copies));
     // A hidden spread that goes with all its pages stays hidden; single pages of one are shown.
@@ -213,6 +206,7 @@ pub(super) fn copy_pages(d: &mut Document, src: &Document, pages: &[usize], at: 
         }
         let Some((si, pi)) = page_loc_by_id(d, id) else { continue };
         let pg = &mut Arc::make_mut(&mut d.spreads[si]).pages[pi];
+        pg.parent = from.parent.and_then(|id| parents.get(&id).copied());
         let columns = pg.columns_from(from);
         (pg.margins, pg.local_margins, pg.columns, pg.liquid) = (from.margins, from.local_margins, columns, from.liquid);
         (pg.show_parent_items, pg.show_parent_overlay, pg.transition, pg.view_rotation) =
