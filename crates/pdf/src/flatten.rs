@@ -305,6 +305,8 @@ pub(crate) fn flatten_pages(
 pub(crate) fn x1a_options(settings: &[Option<FlattenerSettings>], opts: &PdfOptions) -> FlattenPagesOptions {
     let plain = FlattenSettings {
         cut: FlattenOptions { raster_dpi: opts.flatten_dpi, ..FlattenOptions::default() },
+        // The page's mesh and function shadings are sampled at it too.
+        gradient_dpi: Some(opts.flatten_dpi),
         over_limit: OverLimit::ToProcess,
         ..FlattenSettings::default()
     };

@@ -361,7 +361,8 @@ fn sheet_settings(opts: &PdfOptions, sheets: &[Sheet]) -> Vec<Option<designcraft
 }
 
 /// `bytes` with the pages of the spreads [`PdfOptions::flatten`] names flattened, and what was done
-/// to each page (nothing without such spreads). PDF/X-1a's own step flattens later. `cmyk_icc`: the CMYK profile of print output.
+/// to each page (nothing without such spreads). PDF/X-1a's own step flattens later. `cmyk_icc`: the
+/// CMYK profile of print output.
 fn flatten_sheets(
     doc: &Document,
     opts: &PdfOptions,
