@@ -1000,9 +1000,42 @@ fn ink_trapping_and_screens_round_trip() {
     assert_eq!(back.aliases, d.inks.aliases);
 
     // Written, an alias nobody uses would take effect in the package.
-    d.inks.disable_aliases = true;
-    let (back, _, warnings) = round_trip(&d);
-    assert!(back.aliases.is_empty() && warnings.iter().any(|w| w.contains("alias")), "{warnings:?}");
+    for (all_to_process, disable_aliases) in [(true, false), (false, true), (true, true)] {
+        (d.inks.all_to_process, d.inks.disable_aliases) = (all_to_process, disable_aliases);
+        let (back, _, warnings) = round_trip(&d);
+        assert!(back.aliases.is_empty() && warnings.iter().any(|w| w.contains("alias")), "{warnings:?}");
+    }
+}
+
+/// An ink with a frequency keeps its angle, also one that equals what a package holds for an unset ink: inks on screens
+/// of their own don't come back on the same one.
+#[test]
+fn an_angle_beside_a_frequency_survives() {
+    let mut d = Document::new(&NewDocument::default());
+    // Cyan and Magenta with their default angles swapped, Yellow and Black with their own.
+    for (name, angle) in [("Cyan", Some(75.0)), ("Magenta", Some(105.0)), ("Yellow", None), ("Black", None)] {
+        d.inks.set(name, |s| (s.angle, s.frequency) = (angle, Some(133.0)));
+    }
+    let back = import_idml_with(&export_idml(&d), &|_| None).unwrap();
+    for name in ["Cyan", "Magenta", "Yellow", "Black"] {
+        assert_eq!(back.inks.settings(name), d.inks.settings(name), "{name}");
+    }
+}
+
+/// A spot swatch whose name starts as the application's own names do keeps its ink settings and the aliases to it.
+#[test]
+fn a_spot_with_a_reserved_prefix_keeps_its_ink() {
+    use designcraft_color::ColorType;
+    let color = Color::cmyk(0.0, 0.2, 0.8, 0.1);
+    let mut d = Document::new(&NewDocument::default());
+    for name in ["$ID/Foil", "Gold"] {
+        d.swatches.push(Swatch { value: SwatchValue::Color { color, color_type: ColorType::Spot }, ..Swatch::color(name, color) });
+    }
+    d.inks.set("$ID/Foil", |s| s.ink_type = Some(designcraft_doc::inks::InkType::Opaque));
+    d.inks.aliases = vec![("Gold".into(), "$ID/Foil".into())];
+    let back = import_idml_with(&export_idml(&d), &|_| None).unwrap();
+    assert_eq!(back.inks.settings("$ID/Foil").and_then(|s| s.ink_type), Some(designcraft_doc::inks::InkType::Opaque));
+    assert_eq!(back.inks.aliases, d.inks.aliases);
 }
 
 fn assert_fixture_settings_and_pages(d: &Document) {

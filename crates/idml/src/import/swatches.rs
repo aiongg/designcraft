@@ -68,13 +68,14 @@ impl<'r> Importer<'r> {
         // Inks numbered as they are listed: nobody changed the order.
         let reordered = inks.iter().enumerate().any(|(i, e)| trap_order(e).is_some_and(|n| n as usize != i + 1));
         for e in inks {
-            let Some(raw) = e.name() else { continue };
-            let reserved = raw.starts_with("$ID/");
-            let raw = raw.strip_prefix("$ID/").unwrap_or(raw);
+            let Some(full) = e.name() else { continue };
+            let raw = full.strip_prefix("$ID/").unwrap_or(full);
+            let reserved = raw != full;
             // InDesign names its process inks `$ID/Process Cyan`; without `$ID/`, a spot swatch of that name is a spot ink.
             let process = raw.strip_prefix("Process ").filter(|p| designcraft_doc::is_process_ink(p) && (reserved || !is_spot(raw)));
-            let name = process.unwrap_or(raw);
-            if name.is_empty() || (process.is_none() && e.name().is_some_and(|n| n.starts_with("$ID/"))) {
+            // Any other `$ID/` name is the application's own, unless a spot swatch has it.
+            let name = process.unwrap_or(full);
+            if name.is_empty() || (process.is_none() && reserved && !is_spot(full)) {
                 continue;
             }
             if process.is_none() {
@@ -84,7 +85,7 @@ impl<'r> Importer<'r> {
                 if let Some(a) = e.alias().filter(|a| !a.is_empty() && *a != name) {
                     let bare = a.strip_prefix("$ID/").unwrap_or(a);
                     let ink = bare.strip_prefix("Process ").filter(|p| designcraft_doc::is_process_ink(p) && (bare != a || !is_spot(a)));
-                    if let Some(to) = ink.or((bare == a).then_some(a)) {
+                    if let Some(to) = ink.or((bare == a || is_spot(a)).then_some(a)) {
                         self.inks.aliases.push((name.to_string(), to.to_string()));
                     }
                 }
@@ -99,8 +100,9 @@ impl<'r> Importer<'r> {
             let print = e.values.get("PrintInk") != Some("false");
             let number = |key: &str| e.values.get(key).and_then(|v| v.trim().parse::<f64>().ok());
             let ink_type = e.values.get("InkType").and_then(|v| crate::INK_TYPES.iter().find(|(n, _)| *n == v)).map(|(_, t)| *t);
-            let angle = number("Angle").and_then(checked_angle).filter(|a| *a != crate::unset_angle(process));
             let frequency = number("Frequency").and_then(checked_frequency).filter(|f| *f != crate::UNSET_FREQUENCY);
+            // The angle every package holds for an unset ink was set all the same when the frequency beside it was.
+            let angle = number("Angle").and_then(checked_angle).filter(|a| frequency.is_some() || *a != crate::unset_angle(process));
             // An order alone doesn't list an ink that has no swatch.
             let set = density.is_some() || !print || angle.is_some() || frequency.is_some() || ink_type.is_some_and(|t| t != InkType::default());
             let order = trap_order(&e).filter(|_| reordered && (set || process.is_some() || is_spot(name)));
