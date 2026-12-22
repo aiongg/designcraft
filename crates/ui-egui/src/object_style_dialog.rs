@@ -16,13 +16,14 @@ pub const ID: &str = "objectStyle";
 
 /// Basic Attributes: (key, label), in InDesign's order. General isn't an attribute: it sums the
 /// style up.
-const ATTRIBUTES: [(&str, &str); 6] = [
+const ATTRIBUTES: [(&str, &str); 7] = [
     ("general", "General"),
     ("fill", "Fill"),
     ("stroke", "Stroke"),
     ("corners", "Stroke & Corner Options"),
     ("paragraph", "Paragraph Styles"),
     ("textFrame", "Text Frame General Options"),
+    ("frameFitting", "Frame Fitting Options"),
 ];
 
 /// The fields of the Paragraph Styles and Text Frame General Options pages: the style's paragraph
@@ -78,6 +79,7 @@ pub fn open_new(app: &mut DesignApp) {
     let from = it.is_some();
     // A text frame's options come along; its paragraph style is left to choose, as in InDesign.
     let frame = it.as_ref().and_then(|i| i.text_frame()).map(|t| t.options.clone());
+    let fitting = it.as_ref().and_then(|i| i.graphic()).map(designcraft_doc::Graphic::fitting_options).filter(|o| *o != Default::default());
     let mut fields = json!({
         "new": true,
         "doc": doc,
@@ -90,12 +92,14 @@ pub fn open_new(app: &mut DesignApp) {
         "corners": it.as_ref().map(|i| i.corners.path_to_named(&i.path)).unwrap_or_default(),
         "fx": crate::effects_dialog::effects_json(&it.map(|i| i.effects).unwrap_or_default()),
         "hadEffects": from,
-        "inc": {"fill": from, "stroke": from, "corners": from, "paragraph": from, "textFrame": frame.is_some()},
+        "inc": {"fill": from, "stroke": from, "corners": from, "paragraph": from, "textFrame": frame.is_some(), "frameFitting": fitting.is_some()},
         "page": "general",
         "apply": from,
     });
     text_fields(app, &mut fields, None, false, &frame.unwrap_or_default());
-    app.ui.dialog = Some(dialog(app, fields));
+    let mut d = dialog(app, fields);
+    crate::dialogs::fitting_form::put(&mut d, &fitting.unwrap_or_default());
+    app.ui.dialog = Some(d);
 }
 
 /// Object Style Options for style `name`; refused for a style the document doesn't have and for
@@ -121,12 +125,15 @@ pub fn open_edit(app: &mut DesignApp, name: &str) -> Result<(), String> {
         "inc": {
             "fill": os.fill.is_some(), "stroke": os.stroke.is_some(), "corners": os.corners.is_some(),
             "paragraph": os.paragraph_style.is_some(), "textFrame": os.text_frame.is_some(),
+            "frameFitting": os.frame_fitting.is_some(),
         },
         "page": "general",
         "apply": false,
     });
     text_fields(app, &mut fields, os.paragraph_style.as_deref(), os.apply_next_style, &os.text_frame.clone().unwrap_or_default());
-    app.ui.dialog = Some(dialog(app, fields));
+    let mut d = dialog(app, fields);
+    crate::dialogs::fitting_form::put(&mut d, &os.frame_fitting.unwrap_or_default());
+    app.ui.dialog = Some(d);
     Ok(())
 }
 
@@ -156,6 +163,8 @@ fn attrs(d: &Dialog) -> serde_json::Map<String, Value> {
     let paragraph = d.s("paragraphStyle");
     p.insert("paragraphStyle".into(), if included(d, "paragraph") && !paragraph.is_empty() { json!(paragraph) } else { Value::Null });
     p.insert("applyNextStyle".into(), json!(d.b("applyNext")));
+    let fitting = if included(d, "frameFitting") { crate::dialogs::fitting_form::given(d) } else { Value::Null };
+    p.insert("frameFitting".into(), fitting);
     p
 }
 
@@ -321,6 +330,10 @@ fn settings(app: &DesignApp, d: &Dialog) -> Vec<String> {
             d.s("gutter"),
             tr("Inset Spacing")
         ));
+    }
+    if included(d, "frameFitting") {
+        let auto = if d.b("autoFit") { "On" } else { "Off" };
+        out.push(format!("{}: {} {}", tr("Frame Fitting Options"), tr("Auto-Fit"), tr(auto)));
     }
     if sets_effects(d) {
         let fx = d.fields.get("fx").cloned().unwrap_or(Value::Null);
@@ -627,6 +640,9 @@ mod framework {
                 // Text Frame Options › General on the framework: `frame_forms` comes with the Text Frame Options port
                 // (wave2/dialogs-frame), merged together with this dialog.
                 ui.add_enabled_ui(included(d, "textFrame"), |ui| crate::dialogs::frame_forms::general(app, ui, d));
+            }
+            "frameFitting" => {
+                ui.add_enabled_ui(included(d, "frameFitting"), |ui| crate::dialogs::fitting_form::body(ui, d, lang, false));
             }
             p => crate::effects_dialog::form::page(app, ui, d, p),
         }

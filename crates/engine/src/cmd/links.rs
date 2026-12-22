@@ -1534,6 +1534,7 @@ fn relink(s: &mut Session, p: &Value) -> Result<Value> {
                 d.add_asset(replacement)
             };
 
+            let pictures = super::content_fit::Pictures::of(d);
             let it = d.item_mut(iid).ok_or_else(|| bad("links.relink", "no such item"))?;
             let frame = it.inner_bounds();
             let Content::Graphic(g) = &mut it.content else {
@@ -1547,7 +1548,7 @@ fn relink(s: &mut Session, p: &Value) -> Result<Value> {
             if flat {
                 g.layer_options = None;
             }
-            size::resize(g, designcraft_doc::assets::GraphicBox::Fixed(frame), natural, preserve);
+            size::resize(g, designcraft_doc::assets::GraphicBox::Fixed(frame), natural, preserve, &pictures);
             let mut warnings = chosen.warnings().to_vec();
             let hidden = import::keep_item_layers(it, &fresh, &old_mime, &mut files);
             // Whoever chose layers has seen which ones the file hides.
@@ -2745,6 +2746,9 @@ mod shared_asset_tests {
             clip: None,
             auto_fit: Default::default(),
             fit_align: 4,
+            content_aware: false,
+            center_in_frame: false,
+            display: Default::default(),
             crop: [1.0; 4],
             wrap: Default::default(),
             fill: Default::default(),
@@ -2793,6 +2797,9 @@ mod shared_asset_tests {
             clip: None,
             auto_fit: Default::default(),
             fit_align: 4,
+            content_aware: false,
+            center_in_frame: false,
+            display: Default::default(),
             crop: [1.0; 4],
             wrap: Default::default(),
             fill: Default::default(),
@@ -2832,6 +2839,9 @@ mod shared_asset_tests {
             clip: None,
             auto_fit: Default::default(),
             fit_align: 4,
+            content_aware: false,
+            center_in_frame: false,
+            display: Default::default(),
             crop: [1.0; 4],
             wrap: Default::default(),
             fill: Default::default(),

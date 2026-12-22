@@ -7,7 +7,7 @@ use designcraft_geom::{Affine, Anchor, AnchorKind, Point};
 use serde_json::{Value, json};
 
 use super::object::path_editable;
-use super::wrap_path::{wrap_off_when_empty, wrap_param, wrap_path_mut};
+use super::outline_points::OutlineOf;
 use super::{CommandSpec, bad, cmd, has_doc, has_selection, point_param};
 use crate::{Result, Session};
 
@@ -18,7 +18,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Add Anchor Point",
             [],
             None,
-            "{id, at: [x,y] (spread coords; the nearest point on the path), tolerance?: pt (default 4), wrap?: bool (on the object's text wrap outline instead), content?: bool (with wrap: prefer the placed graphic's wrap)} → {subpath, anchor}",
+            "{id, at: [x,y] (spread coords; the nearest point on the path), tolerance?: pt (default 4), wrap?: bool (on the object's text wrap outline instead), content?: bool (with wrap: prefer the placed graphic's wrap), clip?: bool (on the placed graphic's clipping path instead, which becomes a user-modified path)} → {subpath, anchor}",
             has_doc,
             add_anchor
         ),
@@ -27,7 +27,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Delete Anchor Point",
             [],
             None,
-            "{id, subpath, anchor, wrap?: bool (a point of the object's text wrap outline instead), content?: bool (with wrap: prefer the placed graphic's wrap)} — removes the point (and the object when no path is left; a wrap outline with no point left turns the wrap off)",
+            "{id, subpath, anchor, wrap?: bool (a point of the object's text wrap outline instead), content?: bool (with wrap: prefer the placed graphic's wrap), clip?: bool (a point of the placed graphic's clipping path instead)} — removes the point (and the object when no path is left; a wrap outline with no point left turns the wrap off, and a clipping path with none goes)",
             has_doc,
             delete_anchor
         ),
@@ -36,7 +36,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Convert Direction Point",
             [],
             None,
-            "{id, subpath, anchor, to?: [x,y] (spread coords: drag out symmetric handles to there), corner?: bool} — without `to`, a smooth point becomes a corner and a corner gets smooth handles",
+            "{id, subpath, anchor, to?: [x,y] (spread coords: drag out symmetric handles to there), corner?: bool, clip?: bool (a point of the placed graphic's clipping path instead)} — without `to`, a smooth point becomes a corner and a corner gets smooth handles",
             has_doc,
             convert_anchor
         ),
@@ -72,7 +72,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Delete Points",
             [],
             None,
-            "{points?: [[id, subpath, index]], wrap?: bool (points of the objects' text wrap outlines), content?: bool (with wrap: prefer the placed graphic's wrap; default: whether the selection is the frame's content)} — the Direct Selection tool's selected points by default (its selected wrap outline points when no path point is selected), in one undo step (Properties › Quick Actions › Delete Point(s)); a subpath left with one point goes, and an object with none is removed → {deleted, removed: [id]}",
+            "{points?: [[id, subpath, index]], wrap?: bool (points of the objects' text wrap outlines), content?: bool (with wrap: prefer the placed graphic's wrap; default: whether the selection is the frame's content), clip?: bool (points of the placed graphics' clipping paths)} — the Direct Selection tool's selected points by default (its selected wrap outline points when no path point is selected, else its selected clipping path points), in one undo step (Properties › Quick Actions › Delete Point(s)); a subpath left with one point goes, and an object with none is removed → {deleted, removed: [id]}",
             has_doc,
             delete_points
         ),
@@ -183,26 +183,28 @@ fn delete_points(s: &mut Session, p: &Value) -> Result<Value> {
             .collect(),
         None => s.doc()?.selection.anchors.clone(),
     };
-    // Text wrap outline points: given with `wrap`, or the selected ones when no path point is.
-    let mut wrap = wrap_param(p, ID)?;
+    // Points of a text wrap outline or a clipping path: given with `wrap` or `clip`, or the selected ones when no path
+    // point is.
+    let mut outline = OutlineOf::param(p, ID)?;
+    let selection = &s.doc()?.selection;
     // Selected wrap outline points are points of the wrap the selection's content flag names.
-    if wrap.is_some() && p.get("content").is_none() {
-        wrap = Some(s.doc()?.selection.content);
+    let wrap = OutlineOf::Wrap { content: selection.content };
+    if matches!(outline, Some(OutlineOf::Wrap { .. })) && p.get("content").is_none() {
+        outline = Some(wrap);
     }
-    let points = match (p.get("points"), wrap) {
-        (None, None) if points.is_empty() => {
-            let st = s.doc()?;
-            wrap = Some(st.selection.content);
-            st.selection.wrap_anchors.clone()
-        }
-        (None, Some(_)) => s.doc()?.selection.wrap_anchors.clone(),
+    if p.get("points").is_none() && points.is_empty() && outline.is_none() {
+        outline = Some(if selection.wrap_anchors.is_empty() { OutlineOf::Clip } else { wrap });
+    }
+    let points = match (p.get("points"), outline) {
+        (None, Some(OutlineOf::Wrap { .. })) => selection.wrap_anchors.clone(),
+        (None, Some(OutlineOf::Clip)) => selection.clip_anchors.clone(),
         _ => points,
     };
     if points.is_empty() {
         return Err(bad(ID, "no points selected"));
     }
-    if let Some(content) = wrap {
-        return delete_wrap_points(s, groups_by_subpath(points), content);
+    if let Some(outline) = outline {
+        return delete_outline_points(s, groups_by_subpath(points), outline);
     }
     let groups = groups_by_subpath(points);
     s.edit(|d, sel| {
@@ -257,9 +259,9 @@ fn groups_by_subpath(points: Vec<(ItemId, usize, usize)>) -> Vec<((ItemId, usize
     groups
 }
 
-/// Delete Point(s) on text wrap outlines: the objects stay, an outline left with no point turns
-/// its wrap off.
-fn delete_wrap_points(s: &mut Session, groups: Vec<((ItemId, usize), Vec<usize>)>, content: bool) -> Result<Value> {
+/// Delete Point(s) on text wrap outlines or clipping paths: the objects stay, an outline left with
+/// no point turns its wrap off or goes.
+fn delete_outline_points(s: &mut Session, groups: Vec<((ItemId, usize), Vec<usize>)>, outline: OutlineOf) -> Result<Value> {
     const ID: &str = "path.deletePoints";
     s.edit(|d, sel| {
         let mut deleted = 0usize;
@@ -267,9 +269,9 @@ fn delete_wrap_points(s: &mut Session, groups: Vec<((ItemId, usize), Vec<usize>)
             if d.item(id).is_none() {
                 continue;
             }
-            // Points that aren't there leave the wrap as it was (not stored, not user-modified).
+            // Points that aren't there leave the outline as it was (not stored, not user-modified).
             let before = d.item(id).ok_or(designcraft_doc::DocError::NoItem(id))?.clone();
-            let (path, _) = wrap_path_mut(d, id, content, ID)?;
+            let (path, _) = outline.path_mut(d, id, ID)?;
             let mut here = 0usize;
             if let Some(sp) = path.subpaths.get_mut(si) {
                 for ai in ais.into_iter().rev() {
@@ -293,9 +295,9 @@ fn delete_wrap_points(s: &mut Session, groups: Vec<((ItemId, usize), Vec<usize>)
             } else if closed && left < 3 {
                 sp.closed = false;
             }
-            wrap_off_when_empty(d, id, content, sel);
+            outline.drop_when_empty(d, id, sel);
         }
-        sel.wrap_anchors.clear();
+        outline.selected(sel).clear();
         Ok(json!({"deleted": deleted, "removed": []}))
     })
 }
@@ -473,14 +475,14 @@ fn add_anchor(s: &mut Session, p: &Value) -> Result<Value> {
     let id = super::id_param(p, "id").ok_or_else(|| bad("path.addAnchor", "missing id"))?;
     let at = point_param(p, "at").ok_or_else(|| bad("path.addAnchor", "missing at"))?;
     let tol = p.get("tolerance").and_then(Value::as_f64).unwrap_or(4.0);
-    let wrap = wrap_param(p, "path.addAnchor")?;
+    let outline = OutlineOf::param(p, "path.addAnchor")?;
     s.edit(|d, sel| {
         let mut other_wrap = Vec::new();
-        let (path, inv, picked) = match wrap {
-            Some(content) => {
-                let same = selected_wrap_is_edited(d, id, content, sel.content);
-                let (path, inv) = wrap_path_mut(d, id, content, "path.addAnchor")?;
-                (path, inv, if same { &mut sel.wrap_anchors } else { &mut other_wrap })
+        let (path, inv, picked) = match outline {
+            Some(outline) => {
+                let picked = outline.followers(d, id, sel).unwrap_or(&mut other_wrap);
+                let (path, inv) = outline.path_mut(d, id, "path.addAnchor")?;
+                (path, inv, picked)
             }
             None => {
                 path_editable(d, id, "path.addAnchor")?;
@@ -491,10 +493,10 @@ fn add_anchor(s: &mut Session, p: &Value) -> Result<Value> {
             }
         };
         let q = inv * at;
-        // Tolerance is in spread units; the item space may be scaled, and not evenly. A wrap's
+        // Tolerance is in spread units; the item space may be scaled, and not evenly. An outline's
         // nearest point is found on the outline as it lies on the spread, as the tools measure it;
         // segment and parameter carry over to the outline's own space.
-        let (si, seg, t, within) = if wrap.is_some() {
+        let (si, seg, t, within) = if outline.is_some() {
             let (si, seg, t, _, dist) = path.transformed(inv.inverse()).nearest(at).ok_or_else(|| bad("path.addAnchor", "the object has no path"))?;
             (si, seg, t, dist <= tol)
         } else {
@@ -544,14 +546,14 @@ fn remove_anchor(path: &mut designcraft_geom::PathData, picked: &mut Vec<(ItemId
 
 fn delete_anchor(s: &mut Session, p: &Value) -> Result<Value> {
     let (id, si, ai) = anchor_param(p, "path.deleteAnchor")?;
-    let wrap = wrap_param(p, "path.deleteAnchor")?;
+    let outline = OutlineOf::param(p, "path.deleteAnchor")?;
     s.edit(|d, sel| {
-        if let Some(content) = wrap {
-            let same = selected_wrap_is_edited(d, id, content, sel.content);
-            let (path, _) = wrap_path_mut(d, id, content, "path.deleteAnchor")?;
+        if let Some(outline) = outline {
             let mut other_wrap = Vec::new();
-            remove_anchor(path, if same { &mut sel.wrap_anchors } else { &mut other_wrap }, id, si, ai)?;
-            wrap_off_when_empty(d, id, content, sel);
+            let picked = outline.followers(d, id, sel).unwrap_or(&mut other_wrap);
+            let (path, _) = outline.path_mut(d, id, "path.deleteAnchor")?;
+            remove_anchor(path, picked, id, si, ai)?;
+            outline.drop_when_empty(d, id, sel);
             return Ok(json!({"deleted": false}));
         }
         path_editable(d, id, "path.deleteAnchor")?;
@@ -572,11 +574,22 @@ fn convert_anchor(s: &mut Session, p: &Value) -> Result<Value> {
     let (id, si, ai) = anchor_param(p, "path.convertAnchor")?;
     let to = point_param(p, "to");
     let corner = p.get("corner").and_then(Value::as_bool);
+    let outline = OutlineOf::param(p, "path.convertAnchor")?;
+    if matches!(outline, Some(OutlineOf::Wrap { .. })) {
+        return Err(bad("path.convertAnchor", "the points of a text wrap outline can't be converted"));
+    }
     s.edit(|d, _| {
-        path_editable(d, id, "path.convertAnchor")?;
-        let inv = to_inner(d, id).ok_or(designcraft_doc::DocError::NoItem(id))?;
-        let it = d.item_mut(id).ok_or(designcraft_doc::DocError::NoItem(id))?;
-        let sp = it.path.subpaths.get_mut(si).ok_or_else(|| bad("path.convertAnchor", "no such subpath"))?;
+        let (path, inv) = match outline {
+            Some(outline) => outline.path_mut(d, id, "path.convertAnchor")?,
+            None => {
+                path_editable(d, id, "path.convertAnchor")?;
+                let inv = to_inner(d, id).ok_or(designcraft_doc::DocError::NoItem(id))?;
+                let it = d.item_mut(id).ok_or(designcraft_doc::DocError::NoItem(id))?;
+                as_path(&mut it.shape);
+                (&mut it.path, inv)
+            }
+        };
+        let sp = path.subpaths.get_mut(si).ok_or_else(|| bad("path.convertAnchor", "no such subpath"))?;
         let n = sp.anchors.len();
         if ai >= n {
             return Err(bad("path.convertAnchor", "no such anchor"));
@@ -592,7 +605,6 @@ fn convert_anchor(s: &mut Session, p: &Value) -> Result<Value> {
             (None, None) => smooth_auto(&sp.anchors, ai, closed),
         };
         sp.anchors[ai] = new;
-        as_path(&mut it.shape);
         Ok(json!({"kind": if new.kind == AnchorKind::Smooth { "smooth" } else { "corner" }}))
     })
 }

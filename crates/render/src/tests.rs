@@ -521,6 +521,9 @@ fn display_performance_fast_draws_grey_boxes() {
         clip: None,
         auto_fit: Default::default(),
         fit_align: 4,
+        content_aware: false,
+        center_in_frame: false,
+        display: Default::default(),
         crop: [0.0; 4],
         wrap: Default::default(),
         fill: Default::default(),
@@ -536,6 +539,19 @@ fn display_performance_fast_draws_grey_boxes() {
     assert_eq!(px(DisplayQuality::High, &mut r)[..3], [255, 0, 0]);
     assert_eq!(px(DisplayQuality::Typical, &mut r)[..3], [255, 0, 0]);
     assert_eq!(px(DisplayQuality::Fast, &mut r)[..3], [178, 178, 178]);
+
+    // The graphic's own setting replaces the view's, while object-level settings are allowed.
+    let id = d.spreads[0].items.iter().next().unwrap().id;
+    let mut own = |display, quality, object_display| {
+        let Some(Content::Graphic(g)) = d.item_mut(id).map(|it| &mut it.content) else { panic!("graphic") };
+        g.display = display;
+        let opts = RenderOptions { quality, object_display, ..Default::default() };
+        r.render_page(&d, &cache, 0, 1.0, false, &opts).unwrap().pixel(150, 150)[..3] == [255, 0, 0]
+    };
+    use designcraft_doc::ObjectDisplay;
+    assert!(own(ObjectDisplay::High, DisplayQuality::Fast, true), "its picture in a Fast view");
+    assert!(!own(ObjectDisplay::High, DisplayQuality::Fast, false), "not while settings of its own aren't allowed");
+    assert!(!own(ObjectDisplay::Fast, DisplayQuality::High, true), "a grey box in a High Quality view");
 }
 
 #[test]
@@ -574,6 +590,9 @@ fn clipping_path_hides_the_image_outside_it() {
         xf: Affine::translate((100.0, 100.0)),
         auto_fit: Default::default(),
         fit_align: 4,
+        content_aware: false,
+        center_in_frame: false,
+        display: Default::default(),
         crop: [0.0; 4],
         wrap: Default::default(),
         clip: Some(Arc::new(clip.clone())),
@@ -1153,6 +1172,9 @@ fn images_in_view_are_decoded_together_before_drawing() {
             clip: None,
             auto_fit: Default::default(),
             fit_align: 4,
+            content_aware: false,
+            center_in_frame: false,
+            display: Default::default(),
             crop: [0.0; 4],
             wrap: Default::default(),
             fill: Default::default(),

@@ -127,6 +127,12 @@ fn point_json(p: designcraft_geom::Point) -> Value {
     json!([p.x, p.y])
 }
 
+/// The subpaths of `path`, which `m` maps to the spread: `[{closed, anchors: [{p, in, out}]}]`.
+pub(super) fn subpaths_json(path: &PathData, m: Affine) -> Vec<Value> {
+    let anchor = |a: &designcraft_geom::Anchor| json!({"p": point_json(m * a.p), "in": point_json(m * a.h_in), "out": point_json(m * a.h_out)});
+    path.subpaths.iter().map(|sp| json!({"closed": sp.closed, "anchors": sp.anchors.iter().map(anchor).collect::<Vec<Value>>()})).collect()
+}
+
 fn text_wrap_path(s: &mut Session, p: &Value) -> Result<Value> {
     const ID: &str = "object.textWrapPath";
     let id = super::id_param(p, "id").ok_or_else(|| bad(ID, "missing id"))?;
@@ -138,19 +144,7 @@ fn text_wrap_path(s: &mut Session, p: &Value) -> Result<Value> {
             let it = d.item(id).ok_or(designcraft_doc::DocError::NoItem(id))?;
             let w = it.wrap_of(target);
             let path = designcraft_compose::wrap_edit_path(d, it, parent, target).unwrap_or_default();
-            let subpaths: Vec<Value> = path
-                .subpaths
-                .iter()
-                .map(|sp| {
-                    let anchors: Vec<Value> = sp
-                        .anchors
-                        .iter()
-                        .map(|a| json!({"p": point_json(m * a.p), "in": point_json(m * a.h_in), "out": point_json(m * a.h_out)}))
-                        .collect();
-                    json!({"closed": sp.closed, "anchors": anchors})
-                })
-                .collect();
-            Ok(json!({"custom": w.user_modified, "mode": w.mode, "subpaths": subpaths}))
+            Ok(json!({"custom": w.user_modified, "mode": w.mode, "subpaths": subpaths_json(&path, m)}))
         }
         Some(Value::Null) => s.edit(|d, sel| {
             path_editable(d, id, ID)?;

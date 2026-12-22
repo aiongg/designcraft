@@ -16,6 +16,7 @@ use crate::{DesignApp, ScreenMode, View, theme::Tokens};
 
 mod badge_click;
 mod caret;
+mod clip_outline;
 mod column_guides;
 mod drag_out;
 mod frames;

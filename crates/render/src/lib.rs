@@ -177,6 +177,7 @@ impl Default for RenderOptions {
             tag_markers: false,
             plate: None,
             quality: DisplayQuality::High,
+            object_display: false,
             rich_black: false,
             overprint_preview: false,
             blend_space_view: false,

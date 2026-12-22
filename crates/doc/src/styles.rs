@@ -6,7 +6,7 @@ use designcraft_geom::corners::CornerOptions;
 use serde::{Deserialize, Serialize};
 
 use crate::attrs::{CharAttrs, CharProps, ParaAttrs, ParaProps};
-use crate::item::{Effects, Fill, Item, Stroke, TextFrameOptions};
+use crate::item::{Effects, Fill, FittingOptions, Item, Stroke, TextFrameOptions};
 use crate::story::{BASIC_PARAGRAPH, CharFormat, NO_CHAR_STYLE, ParaFormat, Story};
 
 mod groups;
@@ -102,11 +102,14 @@ pub struct ObjectStyle {
     /// those corners ([`CornerOptions::named_to_path`]).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub corners: Option<CornerOptions>,
+    /// Frame Fitting Options of a graphic frame.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub frame_fitting: Option<FittingOptions>,
 }
 
 impl ObjectStyle {
-    /// Gives `it` the fill, stroke, corners, effects and text frame General options this style
-    /// sets. A text frame keeps its baseline, auto-size, column rule and Type on a Path settings.
+    /// Gives `it` the fill, stroke, corners, effects, frame fitting and text frame General options
+    /// this style sets. A placed graphic stays where it is. A text frame keeps its baseline, auto-size, column rule and Type on a Path settings.
     pub fn apply_to(&self, it: &mut Item) {
         if let Some(c) = self.corners {
             it.corners = c.named_to_path(&it.path);
@@ -122,6 +125,9 @@ impl ObjectStyle {
         }
         if let (Some(tf), Some(o)) = (it.text_frame_mut(), &self.text_frame) {
             tf.options.set_general(o);
+        }
+        if let (crate::Content::Graphic(g), Some(o)) = (&mut it.content, self.frame_fitting) {
+            g.set_fitting_options(o);
         }
     }
 

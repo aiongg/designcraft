@@ -1,5 +1,8 @@
 //! Building a placed picture's clipping path from its file: from a path saved in it, or from the
-//! outline of its transparency or of one of its alpha channels.
+//! outline of its transparency or of one of its alpha channels. File › Place and a relink call it;
+//! Object › Clipping Path ([`super::clipping`]) shares its parts.
+
+use std::sync::Arc;
 
 use designcraft_doc::{ClippingKind, ClippingPath, MAX_CLIP_ANCHORS};
 use designcraft_geom::{Affine, Anchor, PathData, Point, SubPath};
@@ -7,18 +10,19 @@ use designcraft_images::AlphaSource;
 use serde_json::Value;
 
 use super::bad;
+use super::clip_trace::{Placing, outline};
+use super::file_kind::FileKind;
 
-/// The most cells the grid an outline is traced on has along a side.
-const GRID: f64 = 400.0;
-/// The part of the picture's area below which an outline encloses nothing: clipping to a point or
-/// a line would hide the whole picture.
-const MIN_AREA: f64 = 1e-9;
+/// What `source_name` calls the picture's own transparency.
+pub(super) const TRANSPARENCY: &str = "Transparency";
 
 /// What to build a placed picture's clipping path from.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ClipChoice {
-    /// No clipping path.
+    /// The path the file marks as its clipping path; none without one.
     #[default]
+    Auto,
+    /// No clipping path.
     None,
     /// A path saved in the file, by its position among them ([`designcraft_images::saved_paths`]).
     SavedPath(usize),
@@ -29,15 +33,14 @@ pub enum ClipChoice {
 }
 
 impl ClipChoice {
-    /// Reads the `clip` parameter of `command`: `"none"`, `{savedPath: n}` or
+    /// Reads the `clip` parameter of `command`: `"auto"`, `"none"`, `{savedPath: n}` or
     /// `{alphaChannel: n | "transparency"}`.
     pub fn parse(v: &Value, command: &str) -> crate::Result<Self> {
-        let refused = || {
-            let expected = r#""none", {"savedPath": n} or {"alphaChannel": n or "transparency"}"#;
-            bad(command, format!("`clip` must be {expected}, not {v}"))
-        };
-        if v.as_str() == Some("none") {
-            return Ok(Self::None);
+        let refused = || bad(command, format!(r#"clip must be auto, none, {{savedPath: n}} or {{alphaChannel: n|"transparency"}}, not {v}"#));
+        match v.as_str() {
+            Some("auto") => return Ok(Self::Auto),
+            Some("none") => return Ok(Self::None),
+            _ => {}
         }
         let index = |n: &Value| n.as_u64().and_then(|n| usize::try_from(n).ok());
         let Some(source) = v.as_object().filter(|o| o.len() == 1) else { return Err(refused()) };
@@ -49,26 +52,69 @@ impl ClipChoice {
         };
         choice.ok_or_else(refused)
     }
+
+    /// The `clip` of the parameters `p` of `command`; `None` without one.
+    pub(super) fn param(p: &Value, command: &str) -> crate::Result<Option<Self>> {
+        p.get("clip").filter(|v| !v.is_null()).map(|v| Self::parse(v, command)).transpose()
+    }
+
+    /// Refuses a path or channel asked for of a file of `kind` that isn't placed as a picture.
+    pub(super) fn check(choice: Option<Self>, kind: FileKind, command: &str) -> crate::Result<()> {
+        match choice {
+            None | Some(Self::Auto | Self::None) => Ok(()),
+            Some(_) if kind.is_picture() => Ok(()),
+            Some(_) => Err(bad(command, format!("`clip` doesn't apply to {}", kind.noun()))),
+        }
+    }
+}
+
+/// What [`build`] made.
+#[derive(Clone, Debug, Default)]
+pub struct Built {
+    pub clip: Option<ClippingPath>,
+    /// What had to be done differently, for the result.
+    pub warning: Option<String>,
 }
 
 /// The clipping path `choice` gives the picture in `bytes`, in the space of a placed graphic of
-/// natural `size`, where the picture is drawn upright. `None` for [`ClipChoice::None`]. The error
-/// says in English why the picture can't have that clip.
-pub fn build(bytes: &[u8], size: (f64, f64), choice: ClipChoice) -> Result<Option<ClippingPath>, String> {
-    let clip = match choice {
-        ClipChoice::None => return Ok(None),
+/// natural `size`, where the picture is drawn upright. No clip for [`ClipChoice::None`], and for
+/// [`ClipChoice::Auto`] when the file marks none of its paths. The error says in English why the
+/// picture can't have that clip.
+pub fn build(bytes: &[u8], size: (f64, f64), choice: ClipChoice) -> Result<Built, String> {
+    let choice = match choice {
+        ClipChoice::Auto => {
+            let (_, marked) = saved_paths(bytes)?;
+            marked.map_or(ClipChoice::None, ClipChoice::SavedPath)
+        }
+        choice => choice,
+    };
+    let (clip, warning) = match choice {
+        ClipChoice::None | ClipChoice::Auto => return Ok(Built::default()),
         _ if ![size.0, size.1].iter().all(|v| v.is_finite() && *v > 0.0) => return Err("The picture has no size.".into()),
-        ClipChoice::SavedPath(i) => saved_path(bytes, size, i)?,
+        ClipChoice::SavedPath(i) => (saved_path(bytes, size, i)?, None),
         ClipChoice::Alpha(i) => alpha_outline(bytes, size, AlphaSource::Channel(i))?,
         ClipChoice::Transparency => alpha_outline(bytes, size, AlphaSource::Transparency)?,
     };
-    Ok(Some(clip))
+    Ok(Built { clip: Some(clip), warning })
+}
+
+/// [`build`] for a placement, which an unreadable path or channel never stops: the clip, and what to say about it.
+pub(crate) fn build_or_warn(bytes: &[u8], size: (f64, f64), choice: ClipChoice) -> (Option<Arc<ClippingPath>>, Option<String>) {
+    match build(bytes, size, choice) {
+        Ok(built) => (built.clip.map(Arc::new), built.warning),
+        Err(reason) => (None, Some(reason)),
+    }
+}
+
+/// [`designcraft_images::saved_paths`], with the error as a sentence.
+pub(super) fn saved_paths(bytes: &[u8]) -> Result<(Vec<designcraft_images::SavedPath>, Option<usize>), String> {
+    designcraft_images::saved_paths(bytes).map_err(|e| format!("The saved path could not be read: {e}"))
 }
 
 /// The clip of the saved path at `index`: its closed subpaths, each in the direction it was drawn.
 /// A clip is filled non-zero, so a subpath drawn against the one around it is a hole.
-fn saved_path(bytes: &[u8], size: (f64, f64), index: usize) -> Result<ClippingPath, String> {
-    let (mut paths, _) = designcraft_images::saved_paths(bytes).map_err(|e| format!("The saved paths can't be read: {e}."))?;
+pub(super) fn saved_path(bytes: &[u8], size: (f64, f64), index: usize) -> Result<ClippingPath, String> {
+    let (mut paths, _) = saved_paths(bytes)?;
     if paths.is_empty() {
         return Err("The file has no saved paths.".into());
     }
@@ -78,14 +124,15 @@ fn saved_path(bytes: &[u8], size: (f64, f64), index: usize) -> Result<ClippingPa
     let path = paths.swap_remove(index);
     let closed = || path.subpaths.iter().filter(|s| s.closed);
     if closed().map(|s| s.knots.len()).sum::<usize>() > MAX_CLIP_ANCHORS {
-        return Err(too_detailed(&format!("The path “{}”", path.name)));
+        return Err(format!("The path “{}” has more than {MAX_CLIP_ANCHORS} points.", path.name));
     }
     // Knots are fractions of the picture as it is stored.
     let to_graphic = Affine::scale_non_uniform(size.0, size.1) * upright(designcraft_images::orientation(bytes));
     let at = |(x, y): (f64, f64)| to_graphic * Point::new(x, y);
+    let placing = Placing::natural(size);
     let subpaths: Vec<SubPath> = closed()
         .map(|s| SubPath::new(s.knots.iter().map(|k| Anchor::with_handles(at(k.anchor), at(k.pre), at(k.post))).collect(), true))
-        .filter(|s| s.area().abs() > MIN_AREA * size.0 * size.1)
+        .filter(|s| placing.encloses(s))
         .collect();
     if subpaths.is_empty() {
         return Err(format!("The path “{}” has no closed outline.", path.name));
@@ -97,72 +144,36 @@ fn saved_path(bytes: &[u8], size: (f64, f64), index: usize) -> Result<ClippingPa
 }
 
 /// The clip around the part of an alpha channel (or of the transparency) more opaque than the
-/// default threshold. Inside edges are off, as in a new clipping path: the holes are filled.
-fn alpha_outline(bytes: &[u8], size: (f64, f64), source: AlphaSource) -> Result<ClippingPath, String> {
+/// default threshold, with the default options, and the warning of [`outline`].
+fn alpha_outline(bytes: &[u8], size: (f64, f64), source: AlphaSource) -> Result<(ClippingPath, Option<String>), String> {
     let (name, index, what) = match source {
-        AlphaSource::Transparency => ("Transparency".to_owned(), -1, "The picture's transparency".to_owned()),
+        AlphaSource::Transparency => (TRANSPARENCY.to_owned(), -1, "The picture's transparency".to_owned()),
         AlphaSource::Channel(i) => {
-            let channels = designcraft_images::alpha_channels(bytes)?.channels;
-            let Some(name) = channels.get(i) else {
-                return Err(format!("The file has no alpha channel at index {i}; it has {}.", channels.len()));
-            };
-            (name.clone(), i32::try_from(i).unwrap_or(-1), format!("The channel “{name}”"))
+            let name = channel_name(bytes, i)?;
+            let what = format!("The channel “{name}”");
+            (name, i32::try_from(i).unwrap_or(-1), what)
         }
     };
     let plane = designcraft_images::alpha_plane(bytes, source)?;
     let mut clip = ClippingPath::new(ClippingKind::AlphaChannel, PathData::default());
-    let (width, height) = (plane.width as usize, plane.height as usize);
-    let opaque = |a: u8| f64::from(a) > clip.threshold;
-    let mut outside = 0usize;
-    let rings = trace_pixels((width, height), size, clip.tolerance, |x, y| {
-        let inside = plane.data.get(y.saturating_mul(width).saturating_add(x)).is_some_and(|a| opaque(*a));
-        outside += usize::from(!inside);
-        inside
-    });
-    if !plane.data.iter().any(|a| opaque(*a)) {
+    let opaque = |a: &u8| f64::from(*a) > clip.threshold;
+    if !plane.data.iter().any(opaque) {
         return Err(format!("{what} is empty."));
     }
-    if outside == 0 {
+    if plane.data.iter().all(opaque) {
         return Err(format!("{what} covers the whole picture."));
     }
-    // The outline of a hole runs the other way round, so its area is negative.
-    let subpaths: Vec<SubPath> = rings.iter().map(|ring| SubPath::polyline(ring, true)).filter(|s| s.area() > MIN_AREA * size.0 * size.1).collect();
-    if subpaths.is_empty() {
-        return Err(format!("{what} has no area large enough to trace."));
-    }
-    clip.path = PathData::new(subpaths);
-    if clip.path.anchor_count() > MAX_CLIP_ANCHORS {
-        return Err(too_detailed(&what));
-    }
+    let (path, warning) = outline(&plane, &Placing::natural(size), &clip).map_err(|_| format!("{what} has no area large enough to trace."))?;
+    clip.path = path;
     clip.source_name = name;
     clip.source_index = index;
-    Ok(clip)
+    Ok((clip, warning))
 }
 
-fn too_detailed(what: &str) -> String {
-    format!("{what} has more than {MAX_CLIP_ANCHORS} points.")
-}
-
-/// The outlines around the pixels of a `width` × `height` picture that `inside(x, y)` accepts, in
-/// the space of a graphic of natural `size`, simplified to within `tolerance` pixels. Traced on a
-/// grid of at most [`GRID`] cells along the long side, one pixel read for each. Holes have the
-/// opposite winding.
-pub(crate) fn trace_pixels(
-    (width, height): (usize, usize),
-    size: (f64, f64),
-    tolerance: f64,
-    mut inside: impl FnMut(usize, usize) -> bool,
-) -> Vec<Vec<Point>> {
-    let step = (width.max(height) as f64 / GRID).max(1.0);
-    let (w, h) = ((width as f64 / step).ceil() as usize, (height as f64 / step).ceil() as usize);
-    let pixel = |cell: usize, side: usize| ((cell as f64 * step) as usize).min(side.saturating_sub(1));
-    let mask: Vec<bool> = (0..w * h).map(|i| inside(pixel(i % w, width), pixel(i / w, height))).collect();
-    let (sx, sy) = (size.0 / w as f64, size.1 / h as f64);
-    // The tolerance is in pixels of the picture; the grid cells are `step` pixels.
-    designcraft_geom::trace::trace(&mask, w, h, tolerance / step, 4.0)
-        .into_iter()
-        .map(|ring| ring.into_iter().map(|q| Point::new(q.x * sx, q.y * sy)).collect())
-        .collect()
+/// The name of the alpha channel at `index` in `bytes`.
+pub(super) fn channel_name(bytes: &[u8], index: usize) -> Result<String, String> {
+    let channels = designcraft_images::alpha_channels(bytes)?.channels;
+    channels.get(index).cloned().ok_or_else(|| format!("The file has no alpha channel at index {index}; it has {}.", channels.len()))
 }
 
 /// Where a point of a picture stored under EXIF/TIFF orientation `o` lies once the picture is
@@ -181,23 +192,23 @@ fn upright(o: u16) -> Affine {
 }
 
 #[cfg(test)]
-mod tests {
+pub(in crate::cmd) mod tests {
     use super::*;
     use designcraft_geom::{Rect, Shape};
     use serde_json::json;
 
-    const W: u32 = 64;
-    const H: u32 = 32;
+    pub(in crate::cmd) const W: u32 = 64;
+    pub(in crate::cmd) const H: u32 = 32;
 
     /// A 64 × 32 plane, 255 inside the pixels of `r` (`[x0, y0, x1, y1]`) and 0 elsewhere.
-    fn plane(r: [u32; 4]) -> Vec<u8> {
+    pub(in crate::cmd) fn plane(r: [u32; 4]) -> Vec<u8> {
         (0..W * H).map(|i| (i % W, i / W)).map(|(x, y)| if x >= r[0] && y >= r[1] && x < r[2] && y < r[3] { 255 } else { 0 }).collect()
     }
 
     /// A saved path: whether each subpath is closed, and its rectangle in pixels, drawn from
     /// (x0, y0) to (x1, y0), so that x0 > x1 draws it the other way round. `bulge` moves the
     /// control points off the anchors.
-    fn path_records(subpaths: &[(bool, [u32; 4])], bulge: f64) -> Vec<u8> {
+    pub(in crate::cmd) fn path_records(subpaths: &[(bool, [u32; 4])], bulge: f64) -> Vec<u8> {
         let mut out = Vec::new();
         for (closed, [x0, y0, x1, y1]) in subpaths {
             let mut length = vec![0u8, if *closed { 0 } else { 3 }, 0, 4];
@@ -215,7 +226,7 @@ mod tests {
         out
     }
 
-    fn resource(id: u16, name: &str, data: &[u8]) -> Vec<u8> {
+    pub(in crate::cmd) fn resource(id: u16, name: &str, data: &[u8]) -> Vec<u8> {
         let mut out = b"8BIM".to_vec();
         out.extend(id.to_be_bytes());
         out.push(name.len() as u8);
@@ -229,7 +240,7 @@ mod tests {
 
     /// A grey 64 × 32 TIFF with `extra` samples of the given ExtraSamples kinds after the grey
     /// one, image resources, and an Orientation.
-    fn tiff(extra: &[(u16, Vec<u8>)], resources: &[Vec<u8>], orientation: u16) -> Vec<u8> {
+    pub(in crate::cmd) fn tiff(extra: &[(u16, Vec<u8>)], resources: &[Vec<u8>], orientation: u16) -> Vec<u8> {
         const BYTE: u16 = 1;
         const SHORT: u16 = 3;
         const LONG: u16 = 4;
@@ -280,12 +291,12 @@ mod tests {
         out
     }
 
-    fn names(names: &[&str]) -> Vec<u8> {
+    pub(in crate::cmd) fn names(names: &[&str]) -> Vec<u8> {
         resource(1006, "", &names.iter().flat_map(|n| std::iter::once(n.len() as u8).chain(n.bytes())).collect::<Vec<u8>>())
     }
 
     fn clip(file: &[u8], size: (f64, f64), choice: ClipChoice) -> ClippingPath {
-        build(file, size, choice).unwrap().unwrap()
+        build(file, size, choice).unwrap().clip.unwrap()
     }
 
     fn near(a: Rect, b: Rect) -> bool {
@@ -358,12 +369,13 @@ mod tests {
     #[test]
     fn the_clip_parameter_takes_one_source() {
         let parse = |v: Value| ClipChoice::parse(&v, "file.place");
+        assert_eq!(parse(json!("auto")).unwrap(), ClipChoice::Auto);
         assert_eq!(parse(json!("none")).unwrap(), ClipChoice::None);
         assert_eq!(parse(json!({"savedPath": 2})).unwrap(), ClipChoice::SavedPath(2));
         assert_eq!(parse(json!({"alphaChannel": 1})).unwrap(), ClipChoice::Alpha(1));
         assert_eq!(parse(json!({"alphaChannel": "transparency"})).unwrap(), ClipChoice::Transparency);
         let both = json!({"savedPath": 0, "alphaChannel": 0});
-        for v in [json!(null), json!("auto"), json!({}), json!({"savedPath": -1}), json!({"alphaChannel": "Mask"}), both] {
+        for v in [json!(null), json!("sideways"), json!({}), json!({"savedPath": -1}), json!({"alphaChannel": "Mask"}), both] {
             let e = parse(v.clone()).unwrap_err().to_string();
             assert!(e.contains(&v.to_string()), "{e}");
         }

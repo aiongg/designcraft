@@ -3,6 +3,7 @@ use designcraft_doc::Fitting;
 use super::selection::cell_at;
 use super::target::{clamp_selection, edit_table, target};
 use super::{CellAddr, CellRange, Result, Selection, Session, TableSel, TextSel, Value, bad, json};
+use crate::cmd::clip_source;
 
 pub(super) fn drop_cells(s: &mut Session, p: &Value) -> Result<Value> {
     const ID: &str = "table.dropCells";
@@ -128,18 +129,22 @@ pub(super) fn place_graphic(s: &mut Session, p: &Value) -> Result<Value> {
     };
     // The colour policy applies as it does to file.place.
     let color = crate::cmd::file::policy_color(bytes);
+    let (clip, warning) = clip_source::build_or_warn(bytes, (nw, nh), clip_source::ClipChoice::Auto);
     let pending = source.give(&mut asset, crate::cmd::file::document_of(s).as_deref());
-    let placed = s.edit(|d, sel| {
+    let mut placed = s.edit(|d, sel| {
         let fresh = designcraft_doc::AssetId(d.alloc());
         let aid = d.add_asset(designcraft_doc::Asset { id: fresh, ..asset });
         let st = d.story_mut(g.story).ok_or_else(|| bad(ID, "no story"))?;
         let t = st.find_table_mut(g.table).ok_or_else(|| bad(ID, "no table"))?;
         let cell = t.cell_mut(r, c).ok_or_else(|| bad(ID, format!("no cell {r},{c}")))?;
-        cell.graphic = Some(designcraft_doc::Graphic { color, ..cell_graphic(aid, (nw, nh), xf, fit) });
+        cell.graphic = Some(designcraft_doc::Graphic { color, clip, ..cell_graphic(aid, (nw, nh), xf, fit) });
         clamp_selection(d, sel);
         Ok(json!({"asset": aid.0, "row": r, "col": c}))
     })?;
     crate::cmd::file::prepare_placed(s, pending);
+    if let Some(warning) = warning {
+        placed["warnings"] = json!([warning]);
+    }
     Ok(placed)
 }
 
@@ -197,6 +202,9 @@ pub(crate) fn cell_graphic(
         clip: None,
         auto_fit: fit,
         fit_align: 4,
+        content_aware: false,
+        center_in_frame: false,
+        display: Default::default(),
         crop: [0.0; 4],
         wrap: Default::default(),
         fill: Default::default(),

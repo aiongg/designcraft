@@ -373,8 +373,17 @@ Use `execute` with `object.fit` to fit a selected graphic frame (or pass `ids`):
 | `fillProportionally` | Preserves aspect ratio, covers the frame and clips overflow. |
 | `fitProportionally` | Preserves aspect ratio, shows the whole image and may leave empty space. |
 | `fitContentToFrame` | Stretches the content to the frame's width and height. |
-| `centerContent` | Keeps the current size and positions content at the fitting alignment (center by default). |
+| `contentAwareFit` | Fills the frame as `fillProportionally` does, with the part of a raster image that stands out in view. Vector graphics, unreadable files and images over 40 megapixels are filled as `fillProportionally` fills them; the result then has `contentAware: false` and a `reason`. |
+| `centerContent` | Keeps the current size and moves the content to the middle of the frame, whatever the fitting alignment. |
 | `fitFrameToContent` | Resizes the frame to the content's bounds. |
+
+The result has `changed` (how many frames) and `skipped`, the frames that can't be fitted, each with a reason (`locked`,
+`no graphic`, …). With nothing but those the command fails. `object.fittingOptions` sets what Auto-Fit does when a frame is
+resized: `{autoFit, fitting, align, centerInFrame, crop}`. `document.inspect` shows each graphic's options under `graphic`.
+
+`object.displayQuality {mode: view|fast|typical|high}` sets how the screen draws single graphics, whatever the view's
+quality; pictures and PDFs a command renders or exports ignore it. `prefs.set {whenScaling: "adjustPercentage"}` makes
+scaling change an object's percentage instead of its text size and graphic.
 
 ## Tools
 

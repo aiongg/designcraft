@@ -105,8 +105,10 @@ impl DesignApp {
         match &r {
             Err(e) => {
                 self.status(e.clone());
-                // A refused paste happens away from the keyboard focus: say it aloud too.
-                if matches!(id, "edit.paste" | "edit.pasteInPlace" | "edit.pasteInto" | "edit.pasteSvg" | "edit.pasteImage") {
+                // A refused paste or fit happens away from the keyboard focus: say it aloud too.
+                if matches!(id, "edit.paste" | "edit.pasteInPlace" | "edit.pasteInto" | "edit.pasteSvg" | "edit.pasteImage")
+                    || crate::fitting::announces_refusal(id)
+                {
                     self.ui.status_announce = Some(e.clone());
                 }
             }
@@ -129,7 +131,10 @@ impl DesignApp {
                 self.paste_notice(dropped, v.get("warnings"))
             }
             Ok(v) if id == "edit.pasteImage" => self.refused_files_notice(v.get("refused")),
-            Ok(v) => self.row_start_notice(id, v),
+            Ok(v) => match crate::fitting::notice(&self.ui.language, id, v) {
+                Some(text) => self.status_announced(text),
+                None => self.row_start_notice(id, v),
+            },
         }
         self.note_dropped_actions(&r, status_before);
         if r.is_ok() && matches!(id, "file.open" | "file.openIdml" | "file.openBytes") {

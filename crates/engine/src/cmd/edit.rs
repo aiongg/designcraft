@@ -830,14 +830,15 @@ pub fn specs() -> Vec<CommandSpec> {
             let label = super::history::redo_once(s)?;
             Ok(json!({"redone": label}))
         }),
-        cmd!(noundo "selection.set", "Select", [], None, "{ids: [id], add?: bool, content?: bool, anchors?: [[id, subpath, index]] (Direct Selection: the selected anchor points; their paths are selected too), wrapAnchors?: [[id, subpath, index]] (Direct Selection: the selected points of the objects' text wrap outlines, as object.textWrapPath lists them; the objects are selected too)}", has_doc, |s, p| {
+        cmd!(noundo "selection.set", "Select", [], None, "{ids: [id], add?: bool, content?: bool, anchors?: [[id, subpath, index]] (Direct Selection: the selected anchor points; their paths are selected too), wrapAnchors?: [[id, subpath, index]] (Direct Selection: the selected points of the objects' text wrap outlines, as object.textWrapPath lists them; the objects are selected too), clipAnchors?: [[id, subpath, index]] (Direct Selection: the selected points of the placed graphics' clipping paths; the objects are selected too)}", has_doc, |s, p| {
             let mut ids = ids_param(p, "ids").unwrap_or_default();
             let add = bool_or(p, "add", false);
             let content = bool_or(p, "content", false);
             let st = s.doc_mut()?;
             let anchors = anchors_param(&st.doc, p);
             let wrap_anchors = wrap_anchors_param(&st.doc, p, if add { st.selection.content } else { content });
-            for (id, _, _) in anchors.iter().chain(&wrap_anchors) {
+            let clip_anchors = super::outline_points::clip_anchors_param(&st.doc, p);
+            for (id, _, _) in anchors.iter().chain(&wrap_anchors).chain(&clip_anchors) {
                 if !ids.contains(id) {
                     ids.push(*id);
                 }
@@ -846,9 +847,10 @@ pub fn specs() -> Vec<CommandSpec> {
             if add {
                 // Adding objects (no points) leaves no live points: Delete would otherwise remove
                 // the stale points instead of the objects.
-                if anchors.is_empty() && wrap_anchors.is_empty() {
+                if anchors.is_empty() && wrap_anchors.is_empty() && clip_anchors.is_empty() {
                     st.selection.anchors.clear();
                     st.selection.wrap_anchors.clear();
+                    st.selection.clip_anchors.clear();
                 }
                 for i in ids {
                     if !st.selection.items.contains(&i) {
@@ -865,8 +867,13 @@ pub fn specs() -> Vec<CommandSpec> {
                         st.selection.wrap_anchors.push(a);
                     }
                 }
+                for a in clip_anchors {
+                    if !st.selection.clip_anchors.contains(&a) {
+                        st.selection.clip_anchors.push(a);
+                    }
+                }
             } else {
-                st.selection = Selection { items: ids, content, anchors, wrap_anchors, ..Default::default() };
+                st.selection = Selection { items: ids, content, anchors, wrap_anchors, clip_anchors, ..Default::default() };
             }
             st.selection.text = None;
             st.selection.cells = None;
@@ -885,6 +892,7 @@ pub fn specs() -> Vec<CommandSpec> {
                 // Its points go with it: arrow keys and Delete act on the selected points.
                 st.selection.anchors.retain(|a| a.0 != id);
                 st.selection.wrap_anchors.retain(|a| a.0 != id);
+                st.selection.clip_anchors.retain(|a| a.0 != id);
                 // A key object needs another object to align to it.
                 if st.selection.key == Some(id) || st.selection.items.len() < 2 {
                     st.selection.key = None;
@@ -893,6 +901,7 @@ pub fn specs() -> Vec<CommandSpec> {
                 st.selection.items.push(id);
                 st.selection.anchors.clear();
                 st.selection.wrap_anchors.clear();
+                st.selection.clip_anchors.clear();
             }
             st.bump_revision();
             ok()
@@ -979,6 +988,16 @@ pub fn specs() -> Vec<CommandSpec> {
                         return s.execute("path.deletePoints", &json!({"points": points, "wrap": true, "content": content}));
                     }
                     s.doc_mut()?.selection.wrap_anchors.clear();
+                }
+                // The same of clipping path points.
+                if p.get("ids").is_none() && !s.doc()?.selection.clip_anchors.is_empty() {
+                    let st = s.doc()?;
+                    let live = super::outline_points::live_clip_anchors(&st.doc, st.selection.clip_anchors.iter().copied());
+                    if !live.is_empty() {
+                        let points: Vec<Value> = live.iter().map(|(i, si, ai)| json!([i.0, si, ai])).collect();
+                        return s.execute("path.deletePoints", &json!({"points": points, "clip": true}));
+                    }
+                    s.doc_mut()?.selection.clip_anchors.clear();
                 }
                 let ids = super::targets(s, p)?;
                 // With a placed graphic itself selected (Direct Selection), only the graphic goes: its

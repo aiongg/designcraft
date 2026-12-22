@@ -134,17 +134,14 @@ impl<'a> Ex<'a> {
                 }
             }
             Content::Graphic(g) => {
-                if g.auto_fit != designcraft_doc::Fitting::None || g.fit_align != 4 || g.crop != [0.0; 4] {
-                    el.push(
-                        El::new("FrameFittingOption")
-                            .attr("AutoFit", bool_s(g.auto_fit != designcraft_doc::Fitting::None))
-                            .attr("TopCrop", num(g.crop[0]))
-                            .attr("LeftCrop", num(g.crop[1]))
-                            .attr("BottomCrop", num(g.crop[2]))
-                            .attr("RightCrop", num(g.crop[3]))
-                            .attr("FittingOnEmptyFrame", names::fitting_out(g.auto_fit))
-                            .attr("FittingAlignment", names::anchor_out(g.fit_align)),
-                    );
+                let options = g.fitting_options();
+                // Default options are written too where the frame's object style gives others.
+                let styled = d.styles.object_style(&it.object_style).is_some_and(|os| os.frame_fitting.is_some());
+                if styled || options != designcraft_doc::FittingOptions::default() {
+                    el.push(self.fitting_el(&options));
+                }
+                if g.display != designcraft_doc::ObjectDisplay::UseView {
+                    self.warn_once("object-level display settings (Object › Display Performance) are not written to IDML");
                 }
                 // InDesign writes a graphic frame's export options after its fitting, before the image.
                 if let Some(x) = export_option {
@@ -390,6 +387,29 @@ impl<'a> Ex<'a> {
             ));
         }
         out
+    }
+
+    /// Adds the warning `text`, once for the document.
+    fn warn_once(&mut self, text: &str) {
+        if !self.warnings.iter().any(|w| w == text) {
+            self.warnings.push(text.to_owned());
+        }
+    }
+
+    /// Frame Fitting Options as IDML has them, with a warning for the two it has no setting for.
+    pub(super) fn fitting_el(&mut self, o: &designcraft_doc::FittingOptions) -> El {
+        if o.is_content_aware() || o.center_in_frame {
+            self.warn_once("Center In Frame and Content-Aware Fit are not written to IDML");
+        }
+        let [top, left, bottom, right] = o.crop;
+        El::new("FrameFittingOption")
+            .attr("AutoFit", bool_s(o.fitting != designcraft_doc::Fitting::None))
+            .attr("TopCrop", num(top))
+            .attr("LeftCrop", num(left))
+            .attr("BottomCrop", num(bottom))
+            .attr("RightCrop", num(right))
+            .attr("FittingOnEmptyFrame", names::fitting_out(o.fitting))
+            .attr("FittingAlignment", names::anchor_out(o.align))
     }
 
     fn image_el(&mut self, asset: &designcraft_doc::Asset, g: &designcraft_doc::Graphic) -> El {
