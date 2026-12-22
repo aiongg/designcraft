@@ -6,7 +6,7 @@ use designcraft_doc::{SpreadId, SpreadRef};
 use egui::Color32;
 use serde_json::json;
 
-use self::menu::{Act, MenuEntry, empty_entries, layout_entries, page_entries, parent_entries};
+use self::menu::{Act, MenuEntry, empty_entries, layout_entries, page_entries, parent_menu_entries};
 pub(super) use self::selection::{
     clear_page_selection, select_page_range, select_single_page, select_spread_pages, selected_pages, toggle_page_selection,
 };

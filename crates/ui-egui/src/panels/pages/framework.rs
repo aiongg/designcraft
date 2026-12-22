@@ -21,10 +21,9 @@ use craft_ui_widgets::contract::{
 };
 use craft_ui_widgets::display::{Divider, Shade, Text};
 use craft_ui_widgets::layout_components::Stack;
-use craft_ui_widgets::list::{List, ListRow};
+use craft_ui_widgets::list::{List, ListRow, ThumbAspect};
 use craft_ui_widgets::menu::{Menu, MenuItem};
-use craft_ui_widgets::primitives::IconSpec;
-use craft_ui_widgets::primitives::PaintShape;
+use craft_ui_widgets::primitives::{FacePaint, IconSpec, PaintShape};
 use craft_ui_widgets::runtime::drag::{self, DragPreview, DropZone};
 use craft_ui_widgets::runtime::env::{Direction, Label, with_env};
 use craft_ui_widgets::style::{ComponentStyle, Flags, FocusLook, StyleColor, StyleCx, TypeRole, Variant};
@@ -35,7 +34,7 @@ use serde_json::json;
 use super::{
     Act, BADGE, DIVIDER_H, FOOTER_H, LAYOUT_HEADER_H, MenuEntry, NEW_PARENT_H, PageDrag, PageDrop, ParentRow, Plan, SELECTED_TINT, ThumbOf,
     apply_drop, clear_page_selection, empty_entries, explicit_selection, is_noop_move, layout_entries, layout_index, layout_size,
-    open_create_alternate, open_layout_options, page_entries, parent_entries, select_page_range, select_parent, select_single_page,
+    open_create_alternate, open_layout_options, page_entries, parent_menu_entries, select_page_range, select_parent, select_single_page,
     select_spread_pages, spread_label, spread_range, thumb, tile_width, toggle_page_selection, truncate,
 };
 use crate::DesignApp;
@@ -502,6 +501,18 @@ fn menu_rows(ui: &mut Ui, entries: &[MenuEntry], picked: &mut Option<Act>) {
                     *picked = Some(act.clone());
                 }
             }
+            MenuEntry::Choice { label, enabled, chosen, rgb, act } => {
+                let mut item = MenuItem::new(crate::menus::row_label(label)).id_salt(at).enabled(*enabled).radio_mark(*chosen);
+                if let Some([r, g, b]) = *rgb {
+                    let chip = FacePaint::new([r, g, b], move |cx, rect| {
+                        cx.painter.rect_filled(rect, 0.0, Color32::from_rgb(r, g, b));
+                    });
+                    item = item.sample(ThumbAspect::SQUARE, chip);
+                }
+                if item.show(ui).ran {
+                    *picked = Some(act.clone());
+                }
+            }
             MenuEntry::Sub { label, enabled, items } => {
                 Menu::submenu_row_enabled(ui, label.clone(), *enabled, |ui, _| menu_rows(ui, items, picked));
             }
@@ -732,7 +743,7 @@ fn parents_list(app: &mut DesignApp, ui: &mut Ui, doc: &designcraft_doc::Documen
             .opened_by(&out.response, Trigger::Manual)
             .anchor(Anchor::Point(at))
             .open(Bind::bound(&mut open))
-            .show(ui, |ui, _| menu_rows(ui, &parent_entries(&lang, doc, Some(id), false), &mut chosen));
+            .show(ui, |ui, _| menu_rows(ui, &parent_menu_entries(&lang, doc, id), &mut chosen));
         if !open || chosen.is_some() {
             ctx.data_mut(|d| d.remove_temp::<(SpreadId, Pos2)>(menu_id));
         }
@@ -814,8 +825,7 @@ fn parent_tile(app: &mut DesignApp, ui: &mut Ui, doc: &designcraft_doc::Document
         }
     }
     if let Some(id) = id
-        && let Some(act) =
-            context_menu(ui, crate::i18n::tr(lang, "Parent Pages").to_owned(), &out.response, || parent_entries(lang, doc, Some(id), false))
+        && let Some(act) = context_menu(ui, crate::i18n::tr(lang, "Parent Pages").to_owned(), &out.response, || parent_menu_entries(lang, doc, id))
     {
         act.run(app, doc, &p.layouts);
     }
