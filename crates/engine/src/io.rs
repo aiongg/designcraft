@@ -337,7 +337,8 @@ fn put_files(files: Vec<(PathBuf, tempfile::TempPath)>, agreed: &Agreed, write: 
     for (path, _) in &files {
         check_replaceable(path).map_err(unchanged)?;
         let target = write_target(path).map_err(unchanged)?;
-        if target.existed && !agreed.covers(&target) {
+        // A link that leads nowhere is there too: its file would be made.
+        if would_replace(path).map_err(unchanged)? && !agreed.covers(&target) {
             return Err(unchanged(not_agreed(path)));
         }
         if !targets.insert(target.path.clone()) {
@@ -393,13 +394,14 @@ fn put_file(
             return Err(written_twice(path));
         }
     }
-    if !target.existed {
-        started.push(Replaced::Nothing(target.path));
-    } else if agreed.covers(&target) {
+    if would_replace(path)? && !agreed.covers(&target) {
+        return Err(not_agreed(path));
+    }
+    if target.existed {
         check_replaceable(path)?;
         started.push(Replaced::keep(target.path)?);
     } else {
-        return Err(not_agreed(path));
+        started.push(Replaced::Nothing(target.path));
     }
     write(path, &staged).map_err(|e| format!("{}: {e}", path.display()))
 }
@@ -852,6 +854,20 @@ mod put_tests {
         put_all_with(dir.path(), staged(&["a", "c"]), Replace::Only(&agreed), &write).unwrap_err();
         assert_eq!((std::fs::read(path("a")).unwrap(), std::fs::read(path("c")).unwrap()), (b"old".to_vec(), b"theirs".to_vec()));
         assert_eq!(names(dir.path()), ["a", "b", "c", "sub"]);
+    }
+
+    /// A link that leads nowhere is written through only when it was agreed to.
+    #[cfg(unix)]
+    #[test]
+    fn a_link_that_leads_nowhere_is_asked_about() {
+        let dir = tempfile::tempdir().unwrap();
+        let (link, file) = (dir.path().join("link"), dir.path().join("file"));
+        std::os::unix::fs::symlink("file", &link).unwrap();
+        let staged = || vec![Staged::file(&link, b"new").unwrap()];
+        put_all(dir.path(), staged(), Replace::Only(&[])).unwrap_err();
+        assert!(!file.exists());
+        put_all(dir.path(), staged(), Replace::Only(std::slice::from_ref(&link))).unwrap();
+        assert_eq!(std::fs::read(&file).unwrap(), b"new");
     }
 
     /// A link and the file it leads to are one target, and so are two names of one file.
