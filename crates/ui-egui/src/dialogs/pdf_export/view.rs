@@ -1264,7 +1264,7 @@ pub(in crate::dialogs) fn show(app: &mut DesignApp, ctx: &egui::Context, enabled
         after_edit(ctx, &lang, &mut d, &before);
     }
     if let Some(name) = &applied {
-        match dialog_presets::applied(&lang, &d, name) {
+        match dialog_presets::applied(&lang, &d, name, &before.s("preset")) {
             Ok(said) => announce(ctx, said, Politeness::Polite),
             Err(said) => {
                 d.fields.insert("status".into(), json!(said));

@@ -77,19 +77,26 @@ fn saved_as(d: &mut Dialog, name: &str) {
     model::protect(d, kept);
 }
 
-/// What to say of preset `name` just applied. `Err`: some of its settings can't be used here.
-pub(super) fn applied(lang: &str, d: &Dialog, name: &str) -> Result<String, String> {
+/// What to say of preset `name` just applied to a dialog that held preset `held`: the same one again is a reset. `Err`: some
+/// of its settings can't be used here.
+pub(super) fn applied(lang: &str, d: &Dialog, name: &str, held: &str) -> Result<String, String> {
+    let reset = held == name;
     let row = d.pdf_presets.get(name);
     let unusable = row.map(|row| row.unusable.as_slice()).unwrap_or_default();
     if unusable.is_empty() {
-        return Ok(tr(lang, "Preset {name} applied. Review the settings before exporting.").replace("{name}", name));
+        let said = if reset { "Options reset to {name}." } else { "Preset {name} applied. Review the settings before exporting." };
+        return Ok(tr(lang, said).replace("{name}", name));
     }
     let mut named = unusable.iter().take(MAX_NAMED).map(String::as_str).collect::<Vec<_>>().join(", ");
     if unusable.len() > MAX_NAMED {
         named.push('…');
     }
-    let text = tr(lang, "Preset {name} applied. {n} option(s) could not be used: {keys}. Review the settings before exporting.");
-    Err(text.replace("{name}", name).replace("{n}", &unusable.len().to_string()).replace("{keys}", &named))
+    let text = if reset {
+        "Options reset to {name}. {n} option(s) could not be used: {keys}. Review the settings before exporting."
+    } else {
+        "Preset {name} applied. {n} option(s) could not be used: {keys}. Review the settings before exporting."
+    };
+    Err(tr(lang, text).replace("{name}", name).replace("{n}", &unusable.len().to_string()).replace("{keys}", &named))
 }
 
 /// Carries out what the user did in the preset row of the open dialog. `before` is the preset it held.
@@ -197,7 +204,7 @@ pub(crate) fn export_at_once(app: &mut DesignApp, name: &str, path: Option<Strin
         return Ok(Value::Null);
     }
     // What can't be used here is looked at first: the file wouldn't be what the preset says.
-    if let Err(said) = applied(&app.ui.language, &d, name) {
+    if let Err(said) = applied(&app.ui.language, &d, name, "") {
         // An option by its key, with the name of what is missing after it.
         let first = d.pdf_presets.get(name).and_then(|row| row.unusable.first());
         let key = first.and_then(|first| first.split(' ').next());

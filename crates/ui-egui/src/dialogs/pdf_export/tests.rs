@@ -396,6 +396,22 @@ fn a_changed_preset_is_remembered_as_that_preset_modified() {
 
 // The dialog
 
+/// The held preset applied again is a reset, and is called one, also when some of its settings can't be used.
+#[test]
+fn going_back_to_the_held_preset_is_said_as_a_reset() {
+    let mut app = kit::app(1, false);
+    save_preset(&mut app, "Shop", json!({"spreads": true}));
+    save_preset(&mut app, "Lost", json!({"flatten": "No such flattener"}));
+    open_pdf_export(&mut app);
+    for name in ["Shop", "Lost"] {
+        let d = app.ui.dialog.as_mut().unwrap();
+        apply_pdf_preset(d, name);
+        let said = |held: &str| super::presets::applied("en", d, name, held).unwrap_or_else(|said| said);
+        assert!(said(name).starts_with(&format!("Options reset to {name}.")), "{}", said(name));
+        assert!(said("Desktop Printing").starts_with(&format!("Preset {name} applied.")), "{}", said("Desktop Printing"));
+    }
+}
+
 /// Picking a preset fills its settings, editing one marks the preset as modified, editing it back clears that, and
 /// Export writes the file and keeps the settings.
 #[test]
