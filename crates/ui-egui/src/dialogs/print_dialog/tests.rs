@@ -1783,7 +1783,7 @@ fn the_known_part_of_a_later_setting_prints() {
         store_unchecked(&mut app, settings);
         crate::dialogs::open_print(&mut app);
         let d = app.ui.dialog.as_ref().unwrap();
-        (print_params(d), d.s("status"))
+        (print_params(d), d.s(super::host::NOTICE))
     };
     let (plain, _) = opened(&json!({}));
     for (key, value, beside) in [
@@ -2076,7 +2076,7 @@ fn a_proof_is_stored_whole_and_document_takes_it_away() {
     app.ui.proof_setup.set_target(designcraft_color::cms::ProofTarget::Srgb);
     crate::dialogs::open_print(&mut app);
     let d = app.ui.dialog.as_ref().unwrap();
-    assert_eq!(d.s("status"), "");
+    assert_eq!(d.s(super::host::NOTICE), "");
     let params = print_params(d);
     assert_eq!((proof_keys(&params), &params["proofResolution"]), (proof_keys(&kept), &json!(150)), "the stored condition, not the window's");
     set(&mut app, "printSource", json!("document"));
@@ -2145,7 +2145,7 @@ fn a_stored_proof_that_cant_print_stays_until_print_changes() {
         store_unchecked(&mut app, &json!({"colorManagement": lost, "proofResolution": 150}));
         crate::dialogs::open_print(&mut app);
         let d = app.ui.dialog.as_ref().unwrap();
-        assert!(d.s("status").contains("colorManagement"), "{}", d.s("status"));
+        assert!(d.s(super::host::NOTICE).contains("colorManagement"), "{}", d.s(super::host::NOTICE));
         assert_eq!(d.s("printSource"), "document");
         set(&mut app, "copies", json!(5));
         save(&mut app).unwrap();
