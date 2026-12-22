@@ -61,6 +61,10 @@ pub const PRINT_KEYS: &[&str] = &[
     "asBitmap",
     "bitmapResolution",
     "pagesPerJob",
+    "layers",
+    "nonPrinting",
+    "printBlankPages",
+    "guides",
     "inks",
     "allSpotsToProcess",
     "flip",
@@ -150,6 +154,7 @@ pub fn from_params(s: &Session, kind: OutputKind, id: &str, v: &Value, unknown: 
     if kind == OutputKind::Print {
         let spreads = obj.get("spreads").and_then(Value::as_bool).unwrap_or(false);
         crate::cmd::print::PageOrder::parse(id, &obj, spreads)?;
+        crate::cmd::print::bool_opt(id, &obj, "printBlankPages", true)?;
         crate::cmd::print::bitmap::resolution(id, &obj)?;
         crate::cmd::print::groups::pages_per_job(id, &obj)?;
         crate::cmd::print::separation::Separation::parse(id, &obj)?;

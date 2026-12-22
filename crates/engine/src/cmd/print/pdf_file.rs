@@ -51,14 +51,9 @@ impl PdfFile {
         if jobs < 2 {
             return Ok(());
         }
-        Err(bad(
-            id,
-            if p.get("separateJobs").and_then(Value::as_bool) == Some(true) {
-                "`path` writes one file; use `separateJobs: false`"
-            } else {
-                "`path` writes one file; print the pages as one job"
-            },
-        ))
+        // One of the two keys has made more than one job.
+        let separate = ["separateJobs", "separateSizes"].into_iter().find(|key| p.get(key).and_then(Value::as_bool) == Some(true));
+        Err(bad(id, format!("`path` writes one file; use `{}: false`", separate.unwrap_or("separateJobs"))))
     }
 
     /// What the job's printer settings had no effect on, one text each.

@@ -771,7 +771,11 @@ struct Signature {
 fn shown_page(doc: &Document, on: ShownOn) -> (Option<String>, Option<usize>) {
     match on {
         ShownOn::Own => (None, None),
-        ShownOn::Page(p) => (Some(doc.page_name(p)), Some(p)),
+        // A parent page laid out for print reads as the parent page does.
+        ShownOn::Page(p) => match doc.laid_parent(p) {
+            Some(parent) => (Some(parent.prefix.clone()), None),
+            None => (Some(doc.page_name(p)), Some(p)),
+        },
         ShownOn::Parent(pi) => (doc.parents.get(pi).and_then(|sp| sp.parent.as_ref()).map(|i| i.prefix.clone()), None),
     }
 }

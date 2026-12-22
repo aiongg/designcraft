@@ -6,7 +6,7 @@
 //! [`PRINT_SECTIONS`] and one file here; a new one needs both and nothing else.
 
 use craft_ui::patterns::form_dialogs::Param;
-use designcraft_engine::cmd::{DEFAULT_PRINT_BITMAP_RESOLUTION, DEFAULT_PRINT_OUTPUT_RESOLUTION};
+use designcraft_engine::cmd::{DEFAULT_PRINT_BITMAP_RESOLUTION, DEFAULT_PRINT_OUTPUT_RESOLUTION, DEFAULT_PRINT_PLATE_RESOLUTION};
 use serde_json::{Map, Value, json};
 
 use super::{Dialog, link_forms, page_numbering_param};
@@ -27,11 +27,14 @@ mod output;
 mod parts;
 mod pass_through;
 mod pdf_preset;
+mod preview;
+mod separations;
 mod settings;
 mod setup;
 mod summary;
 #[cfg(test)]
 mod tests;
+mod textures;
 mod unused;
 
 /// The dialog's id.
@@ -62,6 +65,8 @@ pub(crate) struct SectionSpec {
     pub(crate) params: fn(&Dialog, &mut Value),
     /// Why its fields can't print, an i18n key: keeps the dialog open.
     pub(crate) check: fn(&Dialog) -> Option<String>,
+    /// Like `check`, for what takes the document to say: asked when the dialog is confirmed.
+    pub(crate) verify: fn(&DesignApp, &Dialog) -> Option<String>,
     /// Runs the action a button of its rows asked for ([`Param::action`]). The sections layout draws
     /// no title-row buttons, so a section's buttons stand in its rows.
     pub(crate) action: fn(&mut DesignApp, &mut Dialog, &str),
@@ -82,6 +87,7 @@ impl SectionSpec {
             seed: |_, _| {},
             params: |_, _| {},
             check: |_| None,
+            verify: |_, _| None,
             action: |_, _, _| {},
             announcement: |_, _, _| None,
         }
@@ -122,6 +128,12 @@ pub(super) fn defaults() -> Value {
         "sequence": "all",
         "reverseOrder": false,
         "spreads": false,
+        "separateSizes": false,
+        "parentPages": false,
+        "printBlankPages": true,
+        "layers": "visiblePrintable",
+        "nonPrinting": false,
+        "guidesOn": false,
         "scaling": "shrinkToFit",
         "duplex": "default",
         "bleed": false,
@@ -132,6 +144,13 @@ pub(super) fn defaults() -> Value {
         "marksOffset": "6 pt",
         "standard": "none",
         "flatten": "",
+        "separationsOutput": "plates",
+        "plateResolution": DEFAULT_PRINT_PLATE_RESOLUTION,
+        "screening": "default",
+        "inks": [],
+        "flip": "none",
+        "negative": false,
+        "simulateOverprint": false,
         "compressImages": false,
         "imageQuality": "",
         "downsample": "none",
@@ -154,6 +173,7 @@ pub fn open_print(app: &mut DesignApp) {
     let mut d = Dialog::new(ID, json!({"printers": printers["printers"], "defaultPrinter": printers["default"]}));
     d.unit = super::doc_unit(app);
     settings::recall(app, &mut d);
+    general::note_current_page(app, &mut d);
     let last = app.ui.print_printer.as_str();
     let printer = if !last.is_empty() && listed(&d, last) { last.to_owned() } else { system_printer(&d) };
     d.fields.insert("printer".into(), json!(printer));
@@ -273,6 +293,14 @@ pub(crate) fn print_seed(d: &mut Dialog, params: &Value) {
 fn job_params(app: &DesignApp, d: &Dialog) -> Value {
     let mut params = print_params(d);
     params["pageNumbering"] = page_numbering_param(app);
+    general::add_view_guides(app, d, &mut params);
+    params
+}
+
+/// What the document keeps of the draft.
+fn kept_params(app: &DesignApp, d: &Dialog) -> Value {
+    let mut params = settings_params(d);
+    general::add_view_guides(app, d, &mut params);
     params
 }
 
@@ -280,6 +308,11 @@ fn job_params(app: &DesignApp, d: &Dialog) -> Value {
 fn refusal(d: &Dialog) -> Option<(&'static SectionSpec, String)> {
     let d = &if destination::to_file(d) { destination::without_printer(d) } else { pass_through::as_sent(d) };
     PRINT_SECTIONS.iter().find_map(|spec| (spec.check)(d).map(|why| (spec, why)))
+}
+
+/// [`refusal`], or the first section that can't print in the active document, and why.
+fn objection(app: &DesignApp, d: &Dialog) -> Option<(&'static SectionSpec, String)> {
+    refusal(d).or_else(|| PRINT_SECTIONS.iter().find_map(|spec| (spec.verify)(app, d).map(|why| (spec, why))))
 }
 
 /// Keeps the dialog open, saying `why` on the section `spec`, or on the shown one.
@@ -312,12 +345,12 @@ fn named_section(why: &str) -> Option<&'static SectionSpec> {
 pub(super) fn confirm(app: &mut DesignApp, mut d: Dialog) -> Result<Value, String> {
     // Taken off the draft, so a refused Save doesn't turn the next Print into one.
     let save = d.fields.remove(SAVE).is_some_and(|v| v == true);
-    if let Some((spec, why)) = refusal(&d) {
+    if let Some((spec, why)) = objection(app, &d) {
         return refuse(app, d, Some(spec), why);
     }
     let params = job_params(app, &d);
     if save {
-        return match settings::store(app, &settings_params(&d)) {
+        return match settings::store(app, &kept_params(app, &d)) {
             Ok(stored) => {
                 app.status(crate::i18n::tr(&app.ui.language, "Print settings saved with the document").to_owned());
                 Ok(stored)
@@ -339,7 +372,7 @@ pub(super) fn confirm(app: &mut DesignApp, mut d: Dialog) -> Result<Value, Strin
 /// Sends the job `params`, then keeps its settings with the document. A refusal keeps the dialog
 /// open and stores nothing.
 fn submit(app: &mut DesignApp, d: Dialog, params: Value) -> Result<Value, String> {
-    let settings = settings_params(&d);
+    let kept = kept_params(app, &d);
     #[cfg(windows)]
     if let Some(error) = d.print_driver.error.clone() {
         return refuse(app, d, None, error);
@@ -356,7 +389,7 @@ fn submit(app: &mut DesignApp, d: Dialog, params: Value) -> Result<Value, String
     if let Some(printer) = params["printer"].as_str() {
         app.ui.print_printer = printer.to_owned();
     }
-    let stored = settings::store(app, &settings);
+    let stored = settings::store(app, &kept);
     let printer = r["printer"].as_str().unwrap_or_else(|| crate::i18n::tr(&app.ui.language, "the default printer"));
     let mut said = crate::i18n::tr(&app.ui.language, "Submitted {count} page(s) to {printer}")
         .replace("{count}", &r["pages"].to_string())

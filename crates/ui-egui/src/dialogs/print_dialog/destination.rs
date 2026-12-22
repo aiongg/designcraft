@@ -8,7 +8,7 @@ use craft_ui::patterns::form_dialogs::Param;
 use designcraft_engine::cmd::PRINT_PRINTER_KEYS;
 use serde_json::{Value, json};
 
-use super::{ID, advanced, forget_printer, job_params, named_section, pdf_preset, refusal, refuse, settings, settings_params, unused};
+use super::{ID, advanced, forget_printer, job_params, kept_params, named_section, objection, pdf_preset, refuse, settings, unused};
 use crate::DesignApp;
 use crate::dialogs::{Bound, Dialog, with_path};
 use crate::i18n::tr;
@@ -123,7 +123,7 @@ pub(super) fn ask(app: &mut DesignApp, d: Dialog) -> Result<Value, String> {
         let why = why.to_string();
         return refuse(app, d, named_section(&why), why);
     }
-    let job = (job_params(app, &d), settings_params(&d));
+    let job = (job_params(app, &d), kept_params(app, &d));
     app.ui.dialog = Some(d);
     let name = proposed_name(app);
     app.ask_save(&name, Bound::Document, move |app, path| save(app, path, job))
@@ -136,10 +136,10 @@ fn save(app: &mut DesignApp, path: String, asked: (Value, Value)) -> Result<Valu
     let draft = app.ui.dialog.take_if(|d| d.id == ID);
     let (params, kept) = match &draft {
         Some(d) if to_file(d) => {
-            if let Some((spec, why)) = refusal(d) {
+            if let Some((spec, why)) = objection(app, d) {
                 return refuse(app, d.clone(), Some(spec), why);
             }
-            (job_params(app, d), settings_params(d))
+            (job_params(app, d), kept_params(app, d))
         }
         _ => asked,
     };

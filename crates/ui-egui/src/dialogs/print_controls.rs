@@ -1,15 +1,44 @@
 //! What the Print dialog keeps of the chosen printer outside its fields: the answers of a CUPS queue, and the settings of
 //! a Windows driver.
 
+use designcraft_engine::cmd::PrintPaper;
+
+use super::Dialog;
 #[cfg(windows)]
-use super::{Dialog, print_dialog::print_params};
+use super::print_dialog::print_params;
 #[cfg(windows)]
 use crate::DesignApp;
 #[cfg(windows)]
 use serde_json::json;
 
+/// What the dialog knows of the paper the job prints on.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(super) struct PaperDraft {
+    /// `None`: not known, or not yet. Its margins are `None` in the same two cases.
+    pub(super) paper: Option<PrintPaper>,
+    /// The printer has yet to answer about the paper or its margins.
+    pub(super) waiting: bool,
+}
+
+/// The paper the draft `d` prints on, as far as the chosen printer has said.
+pub(super) fn paper(d: &Dialog) -> PaperDraft {
+    #[cfg(unix)]
+    {
+        d.print_queue.paper(&d.s("media"))
+    }
+    #[cfg(windows)]
+    {
+        d.print_driver.paper()
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        let _ = d;
+        PaperDraft::default()
+    }
+}
+
 /// One lookup about a queue, made on a thread of its own: it may wait for a printer on the network.
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 #[derive(Clone, Debug, Default)]
 pub(super) enum Lookup<T> {
     #[default]
@@ -20,10 +49,10 @@ pub(super) enum Lookup<T> {
     Failed,
 }
 
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 impl<T: Send + 'static> Lookup<T> {
     /// Asks `ask` about `printer`; the answer wakes the window.
-    fn start(ctx: &egui::Context, printer: &str, ask: fn(&str) -> T) -> Self {
+    fn start(ctx: &egui::Context, printer: &str, ask: impl FnOnce(&str) -> T + Send + 'static) -> Self {
         let (send, receive) = std::sync::mpsc::channel();
         let (repaint, printer) = (ctx.clone(), printer.to_owned());
         let started = std::thread::Builder::new().name("print-queue".into()).spawn(move || {
@@ -44,14 +73,44 @@ impl<T: Send + 'static> Lookup<T> {
     }
 }
 
+/// The papers of a CUPS queue.
+#[cfg(unix)]
+#[derive(Clone, Debug, Default)]
+struct Papers {
+    /// (key, label) of each.
+    names: Vec<(String, String)>,
+    /// Width and height of each in points, in the same order.
+    sizes: Vec<(f64, f64)>,
+    /// The key of the queue's default one.
+    default: Option<String>,
+}
+
+#[cfg(unix)]
+impl Papers {
+    fn of(printer: &str) -> Self {
+        let catalog = craft_print::cups::media_catalog(printer);
+        let sizes = catalog.sizes.iter().map(|size| (size.width, size.height)).collect();
+        Self { names: catalog.sizes.into_iter().map(|size| (size.key, size.label)).collect(), sizes, default: catalog.default }
+    }
+
+    /// The paper with the key `media`, or the default one when that is empty, and its key. Its margins are not known here.
+    fn chosen(&self, media: &str) -> Option<(&str, PrintPaper)> {
+        let key = if media.is_empty() { self.default.as_deref()? } else { media };
+        let ((key, label), (width, height)) = self.names.iter().zip(&self.sizes).find(|((name, _), _)| name == key)?;
+        Some((key.as_str(), PrintPaper { width: *width, height: *height, label: Some(label.clone()), margins: None }))
+    }
+}
+
 /// What the chosen CUPS queue offers. The answers belong to one queue and may outlive the frame that asked for them.
 #[cfg(unix)]
 #[derive(Clone, Debug, Default)]
 pub(super) struct QueueDraft {
     /// The queue the lookups are about; `None` before the first one.
     printer: Option<String>,
-    /// Its paper sizes as (key, label).
-    papers: Lookup<Vec<(String, String)>>,
+    papers: Lookup<Papers>,
+    /// The unprintable margins (left, top, right, bottom; points) of the paper with this key, `None` when the queue doesn't
+    /// say.
+    margins: Option<(String, Lookup<Option<[f64; 4]>>)>,
     /// The options of its driver that no other setting of the dialog is for.
     options: Lookup<Vec<craft_print::PrinterOption>>,
     /// Whether it takes a PDF as it is, when that is known.
@@ -70,9 +129,7 @@ impl QueueDraft {
             return;
         }
         if matches!(self.papers, Lookup::NotAsked) {
-            self.papers = Lookup::start(ctx, printer, |printer| {
-                craft_print::cups::media_catalog(printer).sizes.into_iter().map(|size| (size.key, size.label)).collect()
-            });
+            self.papers = Lookup::start(ctx, printer, Papers::of);
         }
         if matches!(self.options, Lookup::NotAsked) {
             self.options = Lookup::start(ctx, printer, |printer| own_options(craft_print::printer_options(printer)));
@@ -83,6 +140,40 @@ impl QueueDraft {
         self.papers.poll();
         self.options.poll();
         self.pdf.poll();
+    }
+
+    /// Asks for the margins of the paper `media` (empty: the queue's default one) once the queue has named its papers, and
+    /// takes the answer when it has come.
+    pub(super) fn poll_margins(&mut self, ctx: &egui::Context, media: &str) {
+        let (Some(printer), Lookup::Answered(papers)) = (&self.printer, &self.papers) else { return };
+        let Some((key, paper)) = papers.chosen(media) else { return };
+        if self.margins.as_ref().is_none_or(|(asked, _)| asked != key) {
+            let media = key.to_owned();
+            let ask = move |printer: &str| {
+                let margins = craft_print::cups::paper_margins(printer, &media, paper.width, paper.height);
+                margins.map(|[left, bottom, right, top]| [left, top, right, bottom])
+            };
+            self.margins = Some((key.to_owned(), Lookup::start(ctx, printer, ask)));
+        }
+        if let Some((_, margins)) = &mut self.margins {
+            margins.poll();
+        }
+    }
+
+    /// The paper `media`, or the queue's default one when that is empty, as far as the queue has answered.
+    fn paper(&self, media: &str) -> PaperDraft {
+        let papers = match &self.papers {
+            Lookup::Answered(papers) => papers,
+            Lookup::Waiting(_) => return PaperDraft { paper: None, waiting: true },
+            Lookup::NotAsked | Lookup::Failed => return PaperDraft::default(),
+        };
+        let Some((key, paper)) = papers.chosen(media) else { return PaperDraft::default() };
+        let (margins, waiting) = match self.margins.as_ref().filter(|(asked, _)| asked == key) {
+            Some((_, Lookup::Answered(margins))) => (*margins, false),
+            Some((_, Lookup::Failed)) => (None, false),
+            _ => (None, true),
+        };
+        PaperDraft { paper: Some(PrintPaper { margins, ..paper }), waiting }
     }
 
     /// The driver options of the queue, none before it has answered.
@@ -123,12 +214,26 @@ impl QueueDraft {
     /// The answers of the queue `printer`: its driver's `options`, no papers, and nothing about PDF.
     #[cfg(test)]
     pub(super) fn answered(printer: &str, options: Vec<craft_print::PrinterOption>) -> Self {
+        let papers = Lookup::Answered(Papers::default());
         Self {
             printer: Some(printer.to_owned()),
-            papers: Lookup::Answered(Vec::new()),
+            papers,
+            margins: None,
             options: Lookup::Answered(own_options(options)),
             pdf: Lookup::Answered(None),
         }
+    }
+
+    /// The queue offering one more paper, `width` × `height` points with `margins`; the first one is its default.
+    #[cfg(test)]
+    pub(super) fn offering(mut self, key: &str, (width, height): (f64, f64), margins: [f64; 4]) -> Self {
+        if let Lookup::Answered(papers) = &mut self.papers {
+            papers.names.push((key.to_owned(), key.to_owned()));
+            papers.sizes.push((width, height));
+            papers.default.get_or_insert_with(|| key.to_owned());
+        }
+        self.margins = Some((key.to_owned(), Lookup::Answered(Some(margins))));
+        self
     }
 
     /// Asks again at the next [`poll`](Self::poll).
@@ -138,7 +243,7 @@ impl QueueDraft {
 
     pub(super) fn papers(&self) -> &[(String, String)] {
         match &self.papers {
-            Lookup::Answered(papers) => papers,
+            Lookup::Answered(papers) => &papers.names,
             _ => &[],
         }
     }
@@ -160,6 +265,36 @@ pub(super) struct DriverDraft {
     requested: bool,
     pub(super) settings: Option<craft_print::DriverSettings>,
     pub(super) error: Option<String>,
+    /// The default paper of the queue of this name.
+    paper: Option<(String, Lookup<Option<PrintPaper>>)>,
+}
+
+#[cfg(windows)]
+impl DriverDraft {
+    /// Asks about the default paper of `printer` when it isn't the queue asked about, and takes the answer when it has come.
+    pub(super) fn poll_paper(&mut self, ctx: &egui::Context, printer: &str) {
+        // The system's default queue, chosen by no name, can't be asked.
+        if printer.is_empty() {
+            self.paper = None;
+            return;
+        }
+        if self.paper.as_ref().is_none_or(|(asked, _)| asked != printer) {
+            self.paper = Some((printer.to_owned(), Lookup::start(ctx, printer, PrintPaper::default_of)));
+        }
+        if let Some((_, paper)) = &mut self.paper {
+            paper.poll();
+        }
+    }
+
+    /// The queue's default paper, as far as the driver has answered. Settings accepted in the driver's own dialog may name
+    /// another paper, which is not read from them: then it is not known.
+    fn paper(&self) -> PaperDraft {
+        match &self.paper {
+            Some((_, Lookup::Answered(paper))) if self.settings.is_none() => PaperDraft { paper: paper.clone(), waiting: false },
+            Some((_, Lookup::Waiting(_))) if self.settings.is_none() => PaperDraft { paper: None, waiting: true },
+            _ => PaperDraft::default(),
+        }
+    }
 }
 
 #[cfg(windows)]

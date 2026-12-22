@@ -97,7 +97,9 @@ pub(crate) fn exported_items(doc: &Document, si: usize) -> Vec<(Affine, &Item)> 
 /// page shows, on an exported layer, neither hidden nor non-printing, paints anything on the page.
 /// Painting is a fill or a stroke, a placed graphic, or text with a visible character; an object
 /// that only partly lies on the page counts. The text isn't composed here, so every frame of a
-/// story with text counts as holding some. True for a page that doesn't exist.
+/// story with text counts as holding some. Guides and marks don't count. True for a page that
+/// doesn't exist. For an export with another [`ExportScope`](crate::ExportScope), ask about the
+/// document that scope makes.
 pub fn page_is_blank(doc: &Document, si: usize, pi: usize) -> bool {
     let Some(sp) = doc.spreads.get(si) else { return true };
     let Some(page) = sp.pages.get(pi) else { return true };
@@ -271,7 +273,8 @@ pub fn export_pdf_with_report(doc: &Document, cache: &Cache, opts: &PdfOptions) 
         let (doc, cache) = crate::text_as_black(doc, cache, black);
         return export_pdf_with_report(&doc, &cache, &PdfOptions { text_black: None, ..opts.clone() });
     }
-    write::guard(|| export_pdf_with_report_inner(doc, cache, opts, &designcraft_color::cms::for_document(&doc.color_profiles)))
+    let scoped = opts.scope.document(doc);
+    write::guard(|| export_pdf_with_report_inner(&scoped, cache, opts, &designcraft_color::cms::for_document(&doc.color_profiles)))
 }
 
 /// [`export_pdf_with_report`] with the colour settings of `cms` for the print output, rather than
@@ -596,6 +599,10 @@ fn export_with_form_fields(
         }
         if opts.tagged {
             s.start_tagged(ContentTag::Artifact(Artifact::new(ArtifactType::Page, None)));
+        }
+        let first = doc.first_page_of_spread(sh.spread);
+        for page in &sh.pages {
+            ex.guides(&mut s, sh.spread, page.saturating_sub(first));
         }
         ex.marks(&mut s, sh, &title, created);
         // Every glyph the pages use is drawn by now.
