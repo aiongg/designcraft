@@ -122,6 +122,11 @@ fn a_preset_keeps_every_setting_and_prints_as_its_settings() {
                         let e = e.to_string();
                         assert!(e.ends_with("(from the print preset `One`)") || e == given.to_string(), "{e}");
                     }
+                    // Kept settings that the job's colour mode has no use for are left out, where a given one is refused.
+                    (Ok(described), Err(given)) if given.to_string().contains("apply to") => {
+                        let plain = s.execute("file.printSummary", &json!({})).unwrap();
+                        assert_eq!(described["groups"], plain["groups"], "{settings}: {given}");
+                    }
                     (described, expected) => panic!("{settings}: {described:?}, not {expected:?}"),
                 }
             }

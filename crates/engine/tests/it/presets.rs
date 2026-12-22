@@ -302,7 +302,9 @@ fn user_presets_keep_clear_of_built_in_names_and_the_name_limit() {
         let count = |s: &Session| kind.list(s, false).len();
         let before = count(&s);
 
-        for name in [builtin.name.to_uppercase(), builtin.name.to_lowercase(), "[Mine]".to_owned()] {
+        // The user may have a `[Default]` of their own for printing, which stands for the built-in one.
+        let builtin_names = [builtin.name.to_uppercase(), builtin.name.to_lowercase()].into_iter().filter(|_| kind.id() != "print");
+        for name in builtin_names.chain(["[Mine]".to_owned()]) {
             assert!(kind.save(&mut s, "test", &name, &settings, true, Default::default()).is_err(), "{}: `{name}`", kind.id());
         }
         assert_eq!(count(&s), before, "{}", kind.id());
