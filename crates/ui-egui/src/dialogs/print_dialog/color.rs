@@ -7,34 +7,44 @@
 //! parameters carry it only where it applies.
 
 use craft_ui::patterns::form_dialogs::{Param, ParamKind};
-use craft_ui_widgets::runtime::env::Label;
+use craft_ui::runtime::env::Label;
 use designcraft_color::cms::{self, ProfileKind};
 use designcraft_engine::cmd::{PRINT_DOUBLE_CONVERSION, check_print_colors};
 use serde_json::{Map, Value, json};
 
+use super::host::choice;
+use super::{SectionSpec, print_choice};
 use crate::DesignApp;
 use crate::dialogs::Dialog;
 use crate::i18n::tr;
+
+pub(super) const SECTION: SectionSpec =
+    SectionSpec { keys: &["colorManagement"], seed, params, check, announcement, ..SectionSpec::new("colorManagement", "Color Management", rows) };
 
 const MODES: [(&str, &str); 4] =
     [("unchanged", "Composite Leave Unchanged"), ("gray", "Composite Gray"), ("rgb", "Composite RGB"), ("cmyk", "Composite CMYK")];
 const HANDLING: [(&str, &str); 2] = [("app", "Let DesignCraft Determine Colors"), ("printer", "Let Printer Determine Colors")];
 
-fn choices(lang: &str, options: &[(&str, &str)]) -> Vec<(String, Label)> {
-    options.iter().map(|(id, label)| ((*id).to_owned(), Label::from(tr(lang, label).to_owned()))).collect()
-}
-
 fn line(lang: &str, key: &str, text: &str) -> Param {
     Param::content_line(key, tr(lang, text).to_owned())
 }
 
-/// The field `key` of a choice, `default` when it is unset.
+/// The field `key` of a choice, `default` when it is unset or no text.
 fn chosen(d: &Dialog, key: &str, default: &'static str) -> String {
-    Some(d.s(key)).filter(|v| !v.is_empty()).unwrap_or_else(|| default.to_owned())
+    d.fields.get(key).and_then(Value::as_str).filter(|v| !v.is_empty()).unwrap_or(default).to_owned()
 }
 
 fn mode(d: &Dialog) -> String {
     chosen(d, "colorMode", "unchanged")
+}
+
+/// The older `grayscale: true` a draft was given through the control channel becomes Composite Gray, so the
+/// Color row shows it and can change it.
+pub(super) fn adopt_grayscale(d: &mut Dialog) {
+    if d.b("grayscale") {
+        d.fields.insert("colorMode".into(), json!("gray"));
+    }
+    d.fields.remove("grayscale");
 }
 
 /// The mode the PDF standard rules out, with the reason as the pane says it.
@@ -49,7 +59,7 @@ fn ruled_out(d: &Dialog) -> Option<(&'static str, &'static str)> {
 /// The colour rows of the Output section.
 pub(super) fn output_rows(app: &DesignApp, d: &Dialog) -> Vec<Param> {
     let lang = &app.ui.language;
-    let mut color = Param::new("colorMode", tr(lang, "Color:").to_owned(), ParamKind::choice(choices(lang, &MODES), Some("unchanged".to_owned())));
+    let mut color = Param::new("colorMode", tr(lang, "Color:").to_owned(), choice(lang, &MODES, ParamKind::choice));
     let ruled_out = ruled_out(d);
     if let Some((id, why)) = ruled_out {
         color = color.disabled_option(id, tr(lang, why).to_owned());
@@ -75,7 +85,7 @@ pub(super) fn output_seed(d: &mut Dialog, params: &Value) {
 }
 
 pub(super) fn output_params(d: &Dialog, params: &mut Value) {
-    params["colorMode"] = json!(mode(d));
+    params["colorMode"] = if d.b("grayscale") { json!("gray") } else { print_choice(d, "colorMode", json!("unchanged")) };
     params["textAsBlack"] = json!(d.b("textAsBlack"));
 }
 
@@ -94,7 +104,7 @@ fn takes_profile(d: &Dialog) -> bool {
 /// into are disabled; a chosen profile that is no longer loaded stays listed, so the row shows what
 /// the job is refused for.
 fn profile_row(lang: &str, d: &Dialog) -> Param {
-    let picked = d.s("printerProfile");
+    let picked = chosen(d, "printerProfile", "");
     let cmyk: Vec<String> = cms::profiles().into_iter().filter(|p| p.kind == ProfileKind::Cmyk).map(|p| p.name).collect();
     let mut options = vec![(String::new(), Label::from(tr(lang, "Same as Source").to_owned()))];
     let known = picked.is_empty() || picked == cms::SRGB || cmyk.contains(&picked);
@@ -115,12 +125,12 @@ fn profile_row(lang: &str, d: &Dialog) -> Param {
     row
 }
 
-pub(super) fn rows(app: &DesignApp, d: &Dialog) -> Vec<Param> {
+fn rows(app: &mut DesignApp, d: &Dialog) -> Vec<Param> {
     let lang = &app.ui.language;
     let (mode, by_app) = (mode(d), chosen(d, "colorHandling", "app") == "app");
     let mut rows = vec![
         Param::read_only_text("printSource", tr(lang, "Print:").to_owned(), tr(lang, "Document").to_owned()),
-        Param::new("colorHandling", tr(lang, "Color Handling:").to_owned(), ParamKind::choice(choices(lang, &HANDLING), Some("app".to_owned()))),
+        Param::new("colorHandling", tr(lang, "Color Handling:").to_owned(), choice(lang, &HANDLING, ParamKind::choice)),
         profile_row(lang, d),
     ];
     if let Some(why) = unavailable(&mode, by_app) {
@@ -155,7 +165,7 @@ fn unavailable(mode: &str, by_app: bool) -> Option<&'static str> {
 
 /// What to say through the polite live region when an edit turned `before` into `after`: that the
 /// printer profile became available or stopped being so, away from the control that changed.
-pub(super) fn announcement(lang: &str, before: &Dialog, after: &Dialog) -> Option<String> {
+fn announcement(lang: &str, before: &Dialog, after: &Dialog) -> Option<String> {
     let state = |d: &Dialog| (mode(d), chosen(d, "colorHandling", "app") == "app");
     let (old, new) = (state(before), state(after));
     if unavailable(&old.0, old.1) == unavailable(&new.0, new.1) {
@@ -169,40 +179,41 @@ pub(super) fn announcement(lang: &str, before: &Dialog, after: &Dialog) -> Optio
     Some(tr(lang, why).to_owned())
 }
 
-pub(super) fn seed(d: &mut Dialog, params: &Value) {
+fn seed(d: &mut Dialog, params: &Value) {
     let Some(management) = params.get("colorManagement").and_then(Value::as_object) else { return };
-    for (key, field) in
-        [("handling", "colorHandling"), ("profile", "printerProfile"), ("preserveRgb", "preserveRgb"), ("preserveCmyk", "preserveCmyk")]
-    {
-        if let Some(v) = management.get(key).filter(|v| !v.is_null()) {
-            d.fields.insert(field.into(), v.clone());
-        }
+    // The object says it all: a member it leaves out is at its default.
+    for (key, field, default) in [
+        ("handling", "colorHandling", json!("app")),
+        ("profile", "printerProfile", json!("")),
+        ("preserveRgb", "preserveRgb", json!(false)),
+        ("preserveCmyk", "preserveCmyk", json!(false)),
+    ] {
+        let value = management.get(key).filter(|v| !v.is_null()).cloned().unwrap_or(default);
+        d.fields.insert(field.into(), value);
     }
 }
 
-/// The settings that differ from the defaults and apply to the job; without any, no key.
-pub(super) fn params(d: &Dialog, params: &mut Value) {
+/// The handling, and what applies with it: a profile only in the modes that print into one.
+fn params(d: &Dialog, params: &mut Value) {
+    let handling = print_choice(d, "colorHandling", json!("app"));
     let mut management = Map::new();
-    if chosen(d, "colorHandling", "app") == "app" {
-        let profile = d.s("printerProfile");
-        if takes_profile(d) && !profile.is_empty() {
-            management.insert("profile".into(), json!(profile));
+    if handling == "app" {
+        let profile = print_choice(d, "printerProfile", Value::Null);
+        if takes_profile(d) && !profile.is_null() {
+            management.insert("profile".into(), profile);
         }
         for key in ["preserveRgb", "preserveCmyk"] {
             if d.b(key) {
                 management.insert(key.into(), json!(true));
             }
         }
-    } else {
-        management.insert("handling".into(), json!("printer"));
     }
-    if !management.is_empty() {
-        params["colorManagement"] = Value::Object(management);
-    }
+    management.insert("handling".into(), handling);
+    params["colorManagement"] = Value::Object(management);
 }
 
 /// The engine's refusal of these colours, apart from the standard, which Output's check says.
-pub(super) fn check(d: &Dialog) -> Option<String> {
+fn check(d: &Dialog) -> Option<String> {
     let mut job = json!({});
     output_params(d, &mut job);
     params(d, &mut job);

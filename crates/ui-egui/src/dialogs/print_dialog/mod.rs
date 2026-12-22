@@ -11,6 +11,7 @@ use serde_json::{Map, Value, json};
 use super::{Dialog, link_forms, page_numbering_param};
 use crate::DesignApp;
 
+mod color;
 mod general;
 pub(crate) mod host;
 mod marks_bleed;
@@ -52,17 +53,32 @@ pub(crate) struct SectionSpec {
     /// Runs the action a button of its rows asked for ([`Param::action`]). The sections layout draws
     /// no title-row buttons, so a section's buttons stand in its rows.
     pub(crate) action: fn(&mut DesignApp, &mut Dialog, &str),
+    /// What to say through the polite live region when an edit turned the first draft into the second: a
+    /// change of its rows away from the control edited, in the interface language given.
+    pub(crate) announcement: fn(&str, &Dialog, &Dialog) -> Option<String>,
 }
 
 impl SectionSpec {
     /// A section that is always listed, with no fields of its own yet.
     pub(crate) const fn new(id: &'static str, label: &'static str, rows: fn(&mut DesignApp, &Dialog) -> Vec<Param>) -> Self {
-        SectionSpec { id, label, keys: &[], shown: |_, _| true, rows, seed: |_, _| {}, params: |_, _| {}, check: |_| None, action: |_, _, _| {} }
+        SectionSpec {
+            id,
+            label,
+            keys: &[],
+            shown: |_, _| true,
+            rows,
+            seed: |_, _| {},
+            params: |_, _| {},
+            check: |_| None,
+            action: |_, _, _| {},
+            announcement: |_, _, _| None,
+        }
     }
 }
 
 /// The sections, in list order.
-pub(crate) const PRINT_SECTIONS: &[SectionSpec] = &[general::SECTION, setup::SECTION, marks_bleed::SECTION, output::SECTION, summary::SECTION];
+pub(crate) const PRINT_SECTIONS: &[SectionSpec] =
+    &[general::SECTION, setup::SECTION, marks_bleed::SECTION, output::SECTION, color::SECTION, summary::SECTION];
 
 /// The section listed under `id`.
 fn section(id: &str) -> Option<&'static SectionSpec> {
@@ -75,7 +91,12 @@ pub(super) fn defaults() -> Value {
         "section": "general",
         "copies": 1,
         "collate": true,
-        "grayscale": false,
+        "colorMode": "unchanged",
+        "textAsBlack": false,
+        "colorHandling": "app",
+        "printerProfile": "",
+        "preserveRgb": false,
+        "preserveCmyk": false,
         "range": "all",
         "pages": "1",
         "sequence": "all",

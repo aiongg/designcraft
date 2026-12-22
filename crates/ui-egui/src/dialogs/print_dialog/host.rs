@@ -13,7 +13,7 @@ use craft_ui_widgets::display::Text;
 use craft_ui_widgets::runtime::env::{Direction, WordsOverride, with_env};
 use serde_json::{Value, json};
 
-use super::{ID, PRINT_SECTIONS, SAVE, SectionSpec, forget_printer, listed, marks_bleed, system_printer};
+use super::{ID, PRINT_SECTIONS, SAVE, SectionSpec, color, forget_printer, listed, marks_bleed, system_printer};
 use crate::DesignApp;
 use crate::dialogs::Dialog;
 
@@ -133,7 +133,11 @@ fn pass(app: &mut DesignApp, ctx: &egui::Context, enabled: bool, host: &mut Runt
     {
         announce(ctx, tr("Sequence reset to All for spreads"), Politeness::Polite);
     }
+    let before = d.clone();
     if write_back(&mut d, &fields, &now) {
+        for said in specs.iter().filter_map(|spec| (spec.announcement)(&lang, &before, &d)) {
+            announce(ctx, said, Politeness::Polite);
+        }
         d.fields.remove("status");
         d.fields.remove("statusSection");
     }
@@ -180,6 +184,7 @@ fn pass(app: &mut DesignApp, ctx: &egui::Context, enabled: bool, host: &mut Runt
 /// the printer has answered since the last pass.
 fn settle(d: &mut Dialog, ctx: &egui::Context) {
     marks_bleed::expand_marks(d);
+    color::adopt_grayscale(d);
     if d.b("spreads") && d.s("sequence") != "all" {
         d.fields.insert("sequence".into(), json!("all"));
     }

@@ -26,14 +26,17 @@ pub(super) fn recall(app: &mut DesignApp, d: &mut Dialog) {
     }
 }
 
-/// The members of `stored` the command accepts, each judged alone, and why the first of the others
-/// was refused.
+/// The members of `stored` the command accepts, each judged alone (`colorManagement` with the colour
+/// mode its profile is for), and why the first of the others was refused.
 fn usable(stored: &Map<String, Value>) -> (Map<String, Value>, Option<String>) {
     let mut kept = Map::new();
     let mut refused = None;
     for (key, value) in stored {
         let mut one = Map::new();
         one.insert(key.clone(), value.clone());
+        if key == "colorManagement" {
+            one.extend(stored.iter().filter(|(k, _)| matches!(k.as_str(), "colorMode" | "grayscale")).map(|(k, v)| (k.clone(), v.clone())));
+        }
         match output_settings_from_params(OutputKind::Print, "file.print", &Value::Object(one), UnknownOutputSetting::Refuse) {
             Ok(valid) => kept.extend(valid.0),
             Err(e) => refused = refused.or_else(|| Some(e.to_string())),

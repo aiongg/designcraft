@@ -9,7 +9,7 @@ use designcraft_geom::format_measure;
 use designcraft_pdf::PdfOptions;
 use serde_json::{Value, json};
 
-use super::color::ColorMode;
+use super::color::{self, ColorMode, ColorPlan, Handling};
 use super::{PageOrder, build_job, run};
 use crate::cmd::{export, str_param};
 use crate::{Result, Session};
@@ -40,6 +40,7 @@ pub(super) struct SummaryCx<'a> {
     /// The parameters the job runs with.
     pub(super) params: &'a Value,
     pub(super) opts: &'a PdfOptions,
+    pub(super) colors: &'a ColorPlan,
     pub(super) order: &'a PageOrder,
     pub(super) job: &'a craft_print::Job,
     /// The 0-based pages of every job, in the order they print.
@@ -65,6 +66,7 @@ const GROUPS: &[(&str, &str, Lines)] = &[
     ("setup", "Setup", lines_setup),
     ("marksAndBleed", "Marks and Bleed", lines_marks_and_bleed),
     ("output", "Output", lines_output),
+    ("colorManagement", "Color Management", lines_color_management),
     ("advanced", "Advanced", lines_advanced),
 ];
 
@@ -74,7 +76,8 @@ pub(super) fn print_summary(s: &mut Session, given: &Value) -> Result<Value> {
     let p = &export::effective_params(s, "file.print", OutputKind::Print, given)?;
     let doc = &s.doc()?.doc;
     let page_count = doc.page_count();
-    let opts = export::options(p, page_count)?;
+    let colors = ColorPlan::parse("file.print", p)?;
+    let opts = export::options(&colors.apply(p), page_count)?;
     let order = PageOrder::parse("file.print", p, opts.spreads)?;
     let job = build_job("file.print", p, doc.title.clone(), craft_print::backend())?;
     let (mut pages, mut sheets) = (Vec::new(), 0);
@@ -84,7 +87,7 @@ pub(super) fn print_summary(s: &mut Session, given: &Value) -> Result<Value> {
         sheets += designcraft_pdf::sheet_spreads(doc, &sheet_opts).len();
         pages.extend(resolved.unwrap_or_else(|| (0..page_count).collect()));
     }
-    let cx = SummaryCx { doc, given, params: p, opts: &opts, order: &order, job: &job, pages: &pages, sheets };
+    let cx = SummaryCx { doc, given, params: p, opts: &opts, colors: &colors, order: &order, job: &job, pages: &pages, sheets };
     let mut groups = Vec::new();
     for (id, label, lines) in GROUPS {
         let lines = lines(&cx)?;
@@ -109,7 +112,6 @@ fn lines_printer(cx: &SummaryCx<'_>) -> Result<Vec<Line>> {
         Line::new("copies", "Copies", job.copies.to_string()),
         Line::on_off("collate", "Collate", job.collate),
         Line::new("duplex", "Two-sided", sides),
-        Line::on_off("grayscale", "Grayscale", ColorMode::resolve("file.print", cx.params)? == ColorMode::Gray),
     ])
 }
 
@@ -180,15 +182,43 @@ fn lines_output(cx: &SummaryCx<'_>) -> Result<Vec<Line>> {
         Some(Value::Number(ppi)) => format!("{ppi} ppi"),
         _ => "None".to_owned(),
     };
-    let mut lines = vec![
+    let color = match cx.colors.mode {
+        ColorMode::Unchanged => "Composite Leave Unchanged",
+        ColorMode::Gray => "Composite Gray",
+        ColorMode::Rgb => "Composite RGB",
+        ColorMode::Cmyk => "Composite CMYK",
+    };
+    let mut lines = vec![Line::new("colorMode", "Color", color)];
+    if cx.colors.text_as_black {
+        lines.push(Line::on_off("textAsBlack", "Text As Black", true));
+    }
+    lines.extend([
         Line::new("standard", "Standard", standard),
         Line::new("flatten", "Transparency flattener", flatten),
         Line::on_off("compressImages", "Compress images", cx.opts.compress_images),
-    ];
+    ]);
     // Settings stored with the document that have no control in the dialog still print.
     let others: Vec<&str> = ["compression", "output", "tagged"].into_iter().filter(|key| cx.params.get(key).is_some_and(|v| !v.is_null())).collect();
     if !others.is_empty() {
         lines.push(Line::new("otherSettings", "Other PDF settings", others.join(", ")));
+    }
+    Ok(lines)
+}
+
+/// Who converts the colours, and into which profile. Nothing converts unchanged colours, so they
+/// have no lines unless the printer is chosen to.
+fn lines_color_management(cx: &SummaryCx<'_>) -> Result<Vec<Line>> {
+    let colors = cx.colors;
+    if colors.mode == ColorMode::Unchanged && colors.handling == Handling::App {
+        return Ok(Vec::new());
+    }
+    let mut lines = vec![Line::new("colorHandling", "Color handling", if colors.handling == Handling::App { "DesignCraft" } else { "Printer" })];
+    if matches!(colors.mode, ColorMode::Rgb | ColorMode::Cmyk) {
+        lines.extend(color::destination(cx.doc, cx.opts).map(|name| Line::new("printerProfile", "Printer profile", name)));
+        if colors.preserve {
+            let kept = if colors.mode == ColorMode::Rgb { "RGB" } else { "CMYK" };
+            lines.push(Line::new("preserveNumbers", "Preserved numbers", kept));
+        }
     }
     Ok(lines)
 }
@@ -200,7 +230,7 @@ fn lines_advanced(cx: &SummaryCx<'_>) -> Result<Vec<Line>> {
 
 /// What to know before sending the job, one text each.
 fn warnings(cx: &SummaryCx<'_>) -> Vec<&'static str> {
-    let mut out = Vec::new();
+    let mut out = cx.colors.warnings();
     let marks = &cx.opts.marks;
     if (marks.crop || marks.bleed || marks.page_info) && cx.doc.settings.bleed.iter().all(|side| *side <= 0.0) {
         out.push("Marks are on but the document has no bleed set");
