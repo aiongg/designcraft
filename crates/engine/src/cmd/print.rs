@@ -34,7 +34,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Print…",
             ["File"],
             Some("Cmd+P"),
-            "{printer?, copies?: 1, collate?: true, duplex?: \"default\"|\"off\"|\"longEdge\"|\"shortEdge\", scaling?: \"shrinkToFit\"|\"exact\", grayscale?: false (convert pages to Rec.709 gray and request monochrome), media?: a paper key from file.printerMedia for the selected CUPS queue, sequence?: \"all\"|\"odd\"|\"even\" (1-based page positions; cannot be combined with `spreads`), reverseOrder?: false, driverOptions?: {ppdKey: value} (CUPS PPD options; refused on non-CUPS backends), pages?: \"1-3,5\", pageNumbering?: absolute|section (as file.exportPdf; the Print dialog sends section unless absolute page numbers are on), layouts?: [layout names] (their pages; instead of `pages`), separateJobs?: bool (a print job per layout, titled after it), dryRun?: bool (export and preview submission without printing or grayscale conversion), preset?: name (a built-in PDF preset, as file.exportPdf), useDocumentSettings?: bool (the print settings stored with the document, see document.outputSettings, under the keys given here; not with preset), …the PDF settings of file.exportPdf (flatten and ignoreSpreadOverrides included; the PDF it writes is what prints)} → {printer, copies, pages, command, bytes, warnings, jobs, submissions: [{title, receipt}]}",
+            "{printer?, copies?: 1, collate?: true, duplex?: \"default\"|\"off\"|\"longEdge\"|\"shortEdge\", scaling?: \"shrinkToFit\"|\"exact\", grayscale?: false (convert pages to Rec.709 gray and request monochrome), media?: a paper key from file.printerMedia for the selected CUPS queue, sequence?: \"all\"|\"odd\"|\"even\" (1-based page positions; cannot be combined with `spreads`), reverseOrder?: false, driverOptions?: {ppdKey: value} (CUPS PPD options; refused on non-CUPS backends), pages?: \"1-3,5\", pageNumbering?: absolute|section (as file.exportPdf; the Print dialog sends section unless absolute page numbers are on), layouts?: [layout names] (their pages; instead of `pages`), separateJobs?: bool (a print job per layout, titled after it), dryRun?: bool (export and preview submission without printing or grayscale conversion), preset?: name (a built-in PDF preset, as file.exportPdf), useDocumentSettings?: bool (the print settings stored with the document, see document.outputSettings, under the keys given here; not with preset), …the PDF settings of file.exportPdf (flatten and ignoreSpreadOverrides included; the PDF it writes is what prints)} → {printer, copies, pages, command, bytes, warnings, flattening: as file.exportPdf gives it, also with dryRun (several jobs: {jobs: [that, with the job's title]}), jobs, submissions: [{title, receipt}]}",
             has_doc,
             print
         ),
@@ -322,6 +322,8 @@ fn print_with_backend(
     let mut out = Value::Null;
     let (mut total_pages, mut total_bytes) = (0usize, 0usize);
     let (mut titles, mut warnings) = (Vec::new(), Vec::<String>::new());
+    // What flattening did to each job's PDF.
+    let mut flattening = Vec::new();
     // Every job's PDF first, so a failing one sends nothing.
     let mut ready = Vec::new();
     for (title, pages) in jobs {
@@ -347,6 +349,7 @@ fn print_with_backend(
                 warnings.push(w);
             }
         }
+        flattening.push(pdf.flattening);
         out = json!({"printer": job.printer, "copies": job.copies, "command": command});
         titles.push(title);
         ready.push((pdf.bytes, job));
@@ -369,6 +372,15 @@ fn print_with_backend(
     out["pages"] = json!(total_pages);
     out["bytes"] = json!(total_bytes);
     out["warnings"] = json!(warnings);
+    // One job: the report `file.exportPdf` gives. Several: one for each, with the job's title.
+    out["flattening"] = if flattening.len() == 1 {
+        flattening.remove(0)
+    } else {
+        for (report, title) in flattening.iter_mut().zip(&titles) {
+            report["title"] = json!(title);
+        }
+        json!({"jobs": flattening})
+    };
     out["jobs"] = json!(titles);
     out["submissions"] = json!(submissions);
     Ok(out)
@@ -744,6 +756,31 @@ mod tests {
         assert!(partial.to_string().contains("driver disconnected"));
         assert!(print_with(&mut s, &json!({"layouts": ["Nope"]}), |_, _| panic!("unknown layouts must not spool")).is_err());
         assert!(print_with(&mut s, &json!({"layouts": "Wide"}), |_, _| panic!("bad layouts must not spool")).is_err());
+    }
+
+    /// Each job reports the flattening that Export PDF reports for its pages.
+    #[test]
+    fn print_reports_the_flattening_of_each_job() {
+        let mut s = Session::new();
+        s.execute("file.new", &json!({"pages": 1, "facingPages": false, "title": "Mag"})).unwrap();
+        let id = s.execute("frame.create", &json!({"rect": [40, 40, 200, 200], "content": "unassigned"})).unwrap()["id"].clone();
+        s.execute("object.fill", &json!({"ids": [id], "swatch": "[Black]"})).unwrap();
+        s.execute("object.opacity", &json!({"ids": [id], "opacity": 0.5})).unwrap();
+        s.execute("layout.createAlternate", &json!({"name": "Wide", "width": 900, "height": 600})).unwrap();
+        let mut report = |id: &str, more: Value| {
+            let mut params = json!({"flatten": "low"});
+            params.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+            s.execute(id, &params).unwrap()["flattening"].clone()
+        };
+        let first = report("file.exportPdf", json!({"pages": "1"}));
+        assert_eq!(first["spreads"][0]["flattened"], true, "{first}");
+        assert_eq!(report("file.print", json!({"pages": "1", "dryRun": true})), first);
+        let jobs = report("file.print", json!({"layouts": [], "separateJobs": true, "dryRun": true}))["jobs"].clone();
+        let mut expected = [first, report("file.exportPdf", json!({"pages": "2"}))];
+        for (report, title) in expected.iter_mut().zip(["Mag - Layout 1", "Mag - Wide"]) {
+            report["title"] = json!(title);
+        }
+        assert_eq!(jobs, json!(expected));
     }
 
     #[test]

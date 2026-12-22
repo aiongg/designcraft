@@ -166,8 +166,10 @@ fn the_packaged_pdf_is_flattened_as_export_flattens_it() {
     s.execute("object.opacity", &json!({"ids": [id], "opacity": 0.5})).unwrap();
     // No vector pieces, so what was flattened is a picture.
     let settings = json!({"flatten": {"rasterVectorBalance": 0}});
-    let exported = super::super::base64_decode(s.execute("file.exportPdf", &settings).unwrap()["base64"].as_str().unwrap());
-    s.execute("file.package", &json!({"dir": dir.to_string_lossy(), "idml": false, "pdf": settings})).unwrap();
+    let export = s.execute("file.exportPdf", &settings).unwrap();
+    let exported = super::super::base64_decode(export["base64"].as_str().unwrap());
+    let package = s.execute("file.package", &json!({"dir": dir.to_string_lossy(), "idml": false, "pdf": settings})).unwrap();
+    assert_eq!(package["flattening"], export["flattening"], "the package reports what the export does");
     let packaged = std::fs::read(dir.join("Flat.pdf")).unwrap();
     let images = |pdf: &[u8]| {
         let file = craft_pdf::cos::Document::open(std::sync::Arc::new(pdf.to_vec())).unwrap();

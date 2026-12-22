@@ -114,6 +114,7 @@ fn print_booklet_impl(s: &mut Session, p: &Value, #[cfg(not(target_arch = "wasm3
         .map_err(|e| EngineError::Other(e.to_string()))?;
     let mut warnings = r.warnings.clone();
     warnings.extend(notes);
+    warnings.extend(booklet_flattening_warning(&st.doc));
     #[cfg(not(target_arch = "wasm32"))]
     if let Some(job) = job {
         let command = craft_print::command_preview(&job).map_err(|e| bad(ID, e.to_string()))?;
@@ -132,6 +133,15 @@ fn print_booklet_impl(s: &mut Session, p: &Value, #[cfg(not(target_arch = "wasm3
         }
         None => Ok(json!({"base64": crate::cmd::file::base64_encode(&r.bytes), "bytes": r.bytes.len(), "sheets": r.pages, "warnings": warnings})),
     }
+}
+
+/// Print Booklet leaves transparency live, whatever the spreads' own flattening asks for: the pages
+/// of the spreads that ask, as a warning.
+fn booklet_flattening_warning(doc: &designcraft_doc::Document) -> Option<String> {
+    let asks = doc.spreads.iter().flat_map(|sp| sp.pages.iter().map(move |_| sp.flatten.is_some()));
+    let pages: Vec<String> = asks.zip(1_usize..).filter(|(asks, _)| *asks).map(|(_, page)| page.to_string()).collect();
+    (!pages.is_empty())
+        .then(|| format!("Print Booklet doesn't flatten transparency; the Spread Flattening of page(s) {} has no effect", pages.join(", ")))
 }
 
 /// Print Booklet's sheet: `paper` (a page-size preset name, or `[width, height]` in points) turned
@@ -620,6 +630,21 @@ mod booklet_tests {
         let (ink, blank) = (at(612.0 + 200.0, 200.0), at(200.0, 200.0));
         assert!(ink.a > 200 && ink.r < 60, "right half has page 1: {ink:?}");
         assert!(blank.a < 30 || blank.r > 200, "left half (page 4) is empty: {blank:?}");
+    }
+
+    #[test]
+    fn a_booklet_says_that_it_ignores_spread_flattening() {
+        let mut s = Session::new();
+        s.execute("file.new", &json!({"pages": 4, "facingPages": true})).unwrap();
+        let flattening = |s: &mut Session| {
+            let r = s.execute("file.printBooklet", &json!({})).unwrap();
+            let warnings = r["warnings"].as_array().unwrap().iter().filter_map(Value::as_str);
+            warnings.filter(|w| w.contains("Spread Flattening")).map(str::to_string).collect::<Vec<_>>()
+        };
+        assert_eq!(flattening(&mut s), Vec::<String>::new());
+        s.execute("layout.spreadFlattening", &json!({"spreads": [1], "mode": "custom", "settings": {"lineArtPpi": 600}})).unwrap();
+        let said = flattening(&mut s);
+        assert!(matches!(said.as_slice(), [w] if w.contains("page(s) 2, 3 ")), "{said:?}");
     }
 
     /// A chosen paper size and orientation set each sheet's size; a printer spread larger than the paper
