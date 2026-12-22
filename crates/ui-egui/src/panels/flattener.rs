@@ -16,17 +16,17 @@ const PRESET_NAMES: [(&str, &str); 3] = [("high", "High Resolution"), ("medium",
 
 /// The preset the preview follows: the panel's choice, else the one PDF export uses, else Medium
 /// Resolution.
-pub(crate) fn preset(app: &DesignApp) -> &str {
+pub(crate) fn preset(app: &DesignApp) -> String {
     if !app.ui.flattener_preset.is_empty() {
-        return &app.ui.flattener_preset;
+        return app.ui.flattener_preset.clone();
     }
-    let export = app.ui.pdf_export.resolved_flatten(&app.ui.flattener);
-    if preset_ppi(export).is_some() { export } else { "medium" }
+    let export = crate::flattener_choice::export_value(app);
+    if preset_ppi(&export).is_some() { export } else { "medium".to_owned() }
 }
 
 /// The resolution of [`preset`].
 pub(crate) fn ppi(app: &DesignApp) -> f64 {
-    preset_ppi(preset(app)).unwrap_or(150.0)
+    preset_ppi(&preset(app)).unwrap_or(150.0)
 }
 
 /// The flattener preview of document spread `si` at `ppi`, worked out once for each version of
@@ -133,8 +133,9 @@ pub fn show(app: &mut DesignApp, ui: &mut egui::Ui) {
 
     let lang = app.ui.language.clone();
     let mode = app.ui.flattener_highlight;
-    let current_preset = preset(app).to_owned();
-    let live = app.ui.pdf_export.resolved_flatten(&app.ui.flattener).is_empty() || app.ui.pdf_export.standard == "x1a";
+    let current_preset = preset(app);
+    let export = crate::flattener_choice::export_value(app);
+    let live = export.is_empty() || app.ui.pdf_export.standard == "x1a";
     let summary = (mode != H::None).then(|| summary(app, ui.ctx(), &lang)).flatten();
     // The summary changes away from the focused choice (after a pick, or as the view moves on).
     let said = egui::Id::unique("flattener_summary_said");
@@ -144,7 +145,6 @@ pub fn show(app: &mut DesignApp, ui: &mut egui::Ui) {
             craft_ui_widgets::contract::announce(ui.ctx(), s.as_str(), craft_ui_widgets::contract::Politeness::Polite);
         }
     }
-    let export = app.ui.pdf_export.resolved_flatten(&app.ui.flattener).to_owned();
     let other_preset = !live && preset_ppi(&export).is_some() && export != current_preset;
     let note = |ui: &mut egui::Ui, text: &str| {
         Text::new(text.to_owned()).role(TypeRole::Caption).shade(Shade::Muted).sizing(Sizing::FillWidth).show(ui);

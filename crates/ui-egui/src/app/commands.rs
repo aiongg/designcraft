@@ -73,6 +73,9 @@ impl DesignApp {
         {
             self.adopt_export_job(job, &params);
         }
+        if id.starts_with("preset.") && r.is_ok() {
+            crate::flattener_choice::follow_default(self);
+        }
         if self.ask_paste_question(id, &params, &r, dropped) {
             return r;
         }

@@ -2092,7 +2092,7 @@ fn open_pdf_export_seeds_fields_from_settings() {
     app.ui.pdf_export.tagged = false;
     app.ui.pdf_export.marks_crop = true;
     app.ui.pdf_export.flatten = String::new();
-    app.ui.flattener = "medium".into();
+    app.run("preset.setDefault", json!({"kind": "flattener", "name": "[Medium Resolution]"})).unwrap();
     open_pdf_export(&mut app);
     let d = app.ui.dialog.as_ref().unwrap();
     assert_eq!(d.id, "pdfExport");
@@ -2113,7 +2113,7 @@ fn open_pdf_export_seeds_fields_from_settings() {
 
     // A non-empty persisted flatten is used verbatim, not the global fallback.
     app.ui.pdf_export.flatten = "low".into();
-    app.ui.flattener = "medium".into();
+    app.run("preset.setDefault", json!({"kind": "flattener", "name": "[Medium Resolution]"})).unwrap();
     open_pdf_export(&mut app);
     let d = app.ui.dialog.as_ref().unwrap();
     assert_eq!(d.s("flatten"), "low");
@@ -2121,7 +2121,7 @@ fn open_pdf_export_seeds_fields_from_settings() {
     // An explicit No Flattening choice (flatten = "", flatten_chosen = true) keeps "" without falling back to the global flattener.
     app.ui.pdf_export.flatten = String::new();
     app.ui.pdf_export.flatten_chosen = true;
-    app.ui.flattener = "medium".into();
+    app.run("preset.setDefault", json!({"kind": "flattener", "name": "[Medium Resolution]"})).unwrap();
     open_pdf_export(&mut app);
     let d = app.ui.dialog.as_ref().unwrap();
     assert_eq!(d.s("flatten"), "");

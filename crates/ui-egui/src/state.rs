@@ -383,10 +383,10 @@ pub struct PdfExportSettings {
     pub color_conversion: String,
     /// Output › Destination: a CMYK profile name or sRGB's; empty = the working CMYK.
     pub destination: String,
-    /// Transparency flattener preset (`""` = none, `high`, `medium`, `low`).
+    /// Transparency flattener preset (`""` = none, `high`, `medium`, `low`, or a user preset's name).
     pub flatten: String,
     /// Whether `flatten` was explicitly chosen (so `""` keeps live transparency rather than
-    /// falling back to `UiState.flattener`, while older builds still read `flatten = ""` cleanly).
+    /// falling back to the default flattener preset, while older builds still read `flatten = ""` cleanly).
     #[serde(default)]
     pub flatten_chosen: bool,
     pub spreads: bool,
@@ -438,17 +438,15 @@ impl Default for PdfExportSettings {
 }
 
 impl PdfExportSettings {
-    /// Whether the Export PDF dialog has not overridden the global flattener preset
-    /// (`UiState.flattener`).
+    /// Whether the Export PDF dialog has not overridden the default flattener preset.
     pub fn uses_global_flatten(&self) -> bool {
         !self.flatten_chosen && self.flatten.is_empty()
     }
 
-    /// The flattener preset to seed the Export PDF dialog, Separations Preview, and the
-    /// `Edit › Transparency Flattener Presets` menu checkmark with (`""` = live transparency,
-    /// `"high"`, `"medium"`, or `"low"`). An unchosen empty value (`""` with
-    /// `flatten_chosen == false`) falls back to `global` (`UiState.flattener`); once explicitly
-    /// chosen (or non-empty), the saved `flatten` value is kept.
+    /// The flattener preset to seed the Export PDF dialog and Separations Preview with (`""` =
+    /// live transparency). An unchosen empty value (`""` with `flatten_chosen == false`) falls
+    /// back to `global`, the default flattener preset; once explicitly chosen (or non-empty), the
+    /// saved `flatten` value is kept.
     pub fn resolved_flatten<'a>(&'a self, global: &'a str) -> &'a str {
         if self.uses_global_flatten() { global } else { &self.flatten }
     }
@@ -651,7 +649,8 @@ pub struct UiState {
     /// and optional `craft-i18n`-backed codes (such as `"tr"`) are accepted when their catalog is
     /// embedded (`i18n::is_supported_language`).
     pub language: String,
-    /// Edit › Transparency Flattener Presets: "" (none), "high", "medium" or "low" for PDF export.
+    /// The default flattener preset as builds without flattener presets read it: "high", "medium" or
+    /// "low", and "" for none or a user preset. The preset store holds the default itself.
     pub flattener: String,
     /// File › Export PDF… options (persisted; see `PdfExportSettings`).
     pub pdf_export: PdfExportSettings,

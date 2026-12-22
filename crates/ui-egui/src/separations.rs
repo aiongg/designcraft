@@ -288,11 +288,15 @@ impl Preview {
 /// The Export PDF settings the preview separates with.
 pub fn print_settings(app: &DesignApp) -> Print {
     let s = &app.ui.pdf_export;
-    let flatten = s.resolved_flatten(&app.ui.flattener);
+    let flatten = serde_json::json!(crate::flattener_choice::export_value(app));
     Print {
         standard: designcraft_engine::separations::Standard::parse(&s.standard).unwrap_or_default(),
         compress_images: s.compress_images,
-        flatten: designcraft_engine::flattener::builtin(flatten).map(|(_, settings)| settings),
+        // An empty value names no preset: transparency stays live.
+        flatten: designcraft_engine::flattener::resolve(&app.session, "view.separations", Some(&flatten))
+            .ok()
+            .flatten()
+            .map(|(_, settings)| settings),
     }
 }
 
@@ -644,7 +648,7 @@ mod tests {
     #[test]
     fn print_settings_respects_saved_no_flatten_and_screen_and_email_migration() {
         let mut app = crate::DesignApp::new(designcraft_engine::Session::new(), crate::Services::default());
-        app.ui.flattener = "low".into();
+        app.run("preset.setDefault", serde_json::json!({"kind": "flattener", "name": "[Low Resolution]"})).unwrap();
         // Unset flatten before any dialog choice falls back to global flattener.
         app.ui.pdf_export.flatten = String::new();
         app.ui.pdf_export.flatten_chosen = false;

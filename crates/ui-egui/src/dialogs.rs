@@ -124,6 +124,9 @@ pub struct Dialog {
     /// Whether `fields["status"]` holds a new refusal to announce once through the polite live region.
     #[serde(skip)]
     pub(crate) announce_status: bool,
+    /// The dialog this one was opened from, which shows again when this one closes (Flattener Preset Options).
+    #[serde(skip)]
+    pub(crate) under: Option<Box<Dialog>>,
     /// The document identity and page order when Move Pages… opened, so confirming after switching
     /// documents or reordering pages rejects cleanly without touching another target.
     #[serde(skip)]
@@ -260,6 +263,7 @@ impl Dialog {
             contents: None,
             document: None,
             announce_status: false,
+            under: None,
             move_pages_source: None,
             preferences: None,
             #[cfg(windows)]
@@ -1828,6 +1832,7 @@ mod color_theme_tests {
 pub fn open_print(app: &mut DesignApp) {
     let p = app.session.execute("file.printers", &json!({})).unwrap_or_default();
     let printer = p["default"].as_str().map(str::to_string).or_else(|| p["printers"][0].as_str().map(str::to_string)).unwrap_or_default();
+    let flatten = crate::flattener_choice::default_value(app);
     app.ui.dialog = Some(Dialog::new(
         "print",
         json!({
@@ -1851,7 +1856,7 @@ pub fn open_print(app: &mut DesignApp) {
             "marksWeight": "0.25 pt",
             "marksOffset": "6 pt",
             "standard": "none",
-            "flatten": "",
+            "flatten": flatten,
             "compressImages": false,
         }),
     ));
@@ -1870,8 +1875,11 @@ fn print_job_params(d: &Dialog) -> Value {
     })
 }
 
+/// The Export PDF draft's note that its remembered flattener preset is gone, until a flattener is chosen.
+pub(super) const FLATTEN_NOTE: &str = "flattenNote";
+
 /// File › Export PDF…: the "Export PDF" options dialog, seeded from the persisted settings
-/// (`UiState.pdf_export`). `pages` is per-job (not persisted); `flatten` falls back to the global
+/// (`UiState.pdf_export`). `pages` is per-job (not persisted); `flatten` falls back to the default
 /// flattener preset until the user has chosen a flattener in the dialog (`flatten_chosen`).
 /// `title` starts empty: a title given to the
 /// dialog is the PDF's title and names the file, and without one the file is named after the
@@ -1881,8 +1889,13 @@ pub fn open_pdf_export(app: &mut DesignApp) {
     let mut announce = false;
     if let Value::Object(m) = &mut fields {
         m.insert("pages".into(), json!("all"));
-        let flatten = app.ui.pdf_export.resolved_flatten(&app.ui.flattener);
-        m.insert("flatten".into(), json!(flatten));
+        let default = crate::flattener_choice::default_value(app);
+        let kept = app.ui.pdf_export.resolved_flatten(&default);
+        let flatten = designcraft_engine::flattener::choice(&app.session, kept);
+        if flatten.is_none() {
+            m.insert(FLATTEN_NOTE.into(), json!(crate::flattener_choice::missing_note(&app.ui.language, kept)));
+        }
+        m.insert("flatten".into(), json!(flatten.unwrap_or_default()));
         // A remembered destination that is no longer loaded (its file gone, or a profile loaded
         // in an earlier session) falls back to the working CMYK rather than failing the export;
         // so does the working CMYK named, which the menu lists once, as the working CMYK.
@@ -2561,8 +2574,7 @@ fn pdf_export_params(d: &Dialog) -> Value {
         "tagged": d.b("tagged"),
         "marks": marks_params(d),
     });
-    let flatten = d.s("flatten");
-    params["flatten"] = if flatten.is_empty() { json!(false) } else { json!(flatten) };
+    params["flatten"] = print_choice(d, "flatten", json!(false));
     if let Some(output) = pdf_output_param(d) {
         params["output"] = output;
     }
@@ -2599,7 +2611,7 @@ fn print_copies_error(d: &Dialog) -> Option<String> {
     }
 }
 
-/// A choice field as `file.print` takes it: a text as typed, a boolean or number as given, and `fallback` when it is
+/// A choice field as `file.print` and `file.exportPdf` take it: a text as typed, a boolean or number as given, and `fallback` when it is
 /// missing, null or empty.
 fn print_choice(d: &Dialog, k: &str, fallback: Value) -> Value {
     match d.fields.get(k) {
@@ -4046,6 +4058,7 @@ pub(crate) fn dialog_title(app: &DesignApp, d: &Dialog) -> String {
         crate::presets_dialog::ID => crate::i18n::tr(&app.ui.language, crate::presets_dialog::title(d)),
         crate::package_dialog::ID => crate::i18n::tr(&app.ui.language, "Package"),
         crate::ink_manager::ID => crate::i18n::tr(&app.ui.language, "Ink Manager"),
+        crate::flattener_options_dialog::ID => crate::i18n::tr(&app.ui.language, crate::flattener_options_dialog::title(d)),
         crate::package_dialog::INSTRUCTIONS => crate::i18n::tr(&app.ui.language, "Printing Instructions"),
         crate::object_style_dialog::ID => crate::i18n::tr(&app.ui.language, crate::object_style_dialog::title(d)),
         id => match id.strip_prefix("cmd:").and_then(designcraft_engine::find_command) {
@@ -4522,6 +4535,9 @@ pub fn cancel(app: &mut DesignApp) {
     }
     if let Some(d) = d.as_ref().filter(|d| d.id == crate::presets_dialog::ID) {
         crate::presets_dialog::closed(app, d);
+    }
+    if let Some(d) = d.as_mut().filter(|d| d.id == crate::flattener_options_dialog::ID) {
+        crate::flattener_options_dialog::closed(app, d);
     }
     crate::new_document::end_preview(app);
     if let Some(d) = d.as_mut()
@@ -5357,7 +5373,8 @@ fn confirm_part3(app: &mut DesignApp, d: Dialog) -> Result<Value, String> {
                 pe.mono_above = d.s("monoAbove");
                 pe.color_conversion = d.s("colorConversion");
                 pe.destination = d.s("destination");
-                app.ui.pdf_export.flatten = d.s("flatten");
+                // A preset is remembered; settings made for this export alone are not.
+                app.ui.pdf_export.flatten = d.fields.get("flatten").and_then(Value::as_str).unwrap_or_default().to_owned();
                 app.ui.pdf_export.flatten_chosen = true;
                 app.ui.pdf_export.spreads = d.b("spreads");
                 app.ui.pdf_export.bleed = d.b("bleed");
@@ -5941,6 +5958,7 @@ fn confirm_part6(app: &mut DesignApp, d: Dialog) -> Result<Value, String> {
             Ok(Value::Null)
         }
         crate::ink_manager::ID => crate::ink_manager::confirm(app, &d),
+        crate::flattener_options_dialog::ID => crate::flattener_options_dialog::confirm(app, d),
         crate::package_dialog::ID | crate::package_dialog::INSTRUCTIONS => {
             let r = if d.id == crate::package_dialog::ID {
                 crate::package_dialog::confirm(app, &d)
