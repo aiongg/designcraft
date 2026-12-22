@@ -3,10 +3,11 @@
 
 use std::sync::Arc;
 
-use designcraft_doc::{Content, Document, Fill, Item, ItemId, Selection, Shape, SpreadRef, Stroke};
+use designcraft_doc::{Content, Document, FEATHER_STOPS, FeatherStop, Fill, Item, ItemId, Selection, Shape, SpreadRef, Stroke};
 use designcraft_geom::{Affine, BezPath, PathData, Shape as _, SubPath};
 use serde_json::{Value, json};
 
+use super::object::effects::{STOP_COUNT, STOP_NUMBERS};
 use super::{CommandSpec, bad, cmd, has_selection, point_param, targets};
 use crate::{Result, Session};
 
@@ -53,7 +54,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Gradient Feather",
             ["Object", "Effects"],
             None,
-            "{on?: true, radial?, angle?, start?: opacity 0–100 (100), end?: (0), from?: [x,y], to?: [x,y] (spread coords: the Gradient Feather tool's drag), ids?}",
+            "{on?: true, radial?, angle?, stops?: [{location 0–100, opacity 0–100, midpoint?: 13–87 (50; halfway to the next stop's opacity)}…] (2 to 32, in any order), start?: opacity 0–100 (100) and end? (0) of the first and the last stop, reverse?: true (mirrors the stops, after the settings given with it), from?: [x,y], to?: [x,y] (spread coords: the Gradient Feather tool's drag), ids?}",
             has_selection,
             gradient_feather
         ),
@@ -186,7 +187,29 @@ fn pathfinder(s: &mut Session, p: &Value) -> Result<Value> {
     })
 }
 
+/// The `stops` of `object.gradientFeather`, in percent.
+fn stops_param(p: &Value) -> Result<Option<Vec<FeatherStop>>> {
+    const ID: &str = "object.gradientFeather";
+    let given = match p.get("stops") {
+        None | Some(Value::Null) => return Ok(None),
+        Some(v) => v.as_array().ok_or_else(|| bad(ID, "stops must be a list of {location, opacity, midpoint?}"))?,
+    };
+    if !FEATHER_STOPS.contains(&given.len()) {
+        return Err(bad(ID, STOP_COUNT));
+    }
+    let share = |v: &Value| v.as_f64().map(|n| (n / 100.0) as f32).filter(|n| n.is_finite());
+    let stop = |v: &Value| {
+        let midpoint = match v.get("midpoint") {
+            None | Some(Value::Null) => FeatherStop::default().midpoint,
+            Some(m) => share(m)?,
+        };
+        Some(FeatherStop { location: share(&v["location"])?, opacity: share(&v["opacity"])?, midpoint })
+    };
+    given.iter().map(stop).collect::<Option<Vec<_>>>().map(Some).ok_or_else(|| bad(ID, STOP_NUMBERS))
+}
+
 fn gradient_feather(s: &mut Session, p: &Value) -> Result<Value> {
+    let stops = stops_param(p)?;
     let ids = targets(s, p)?;
     let p = p.clone();
     s.edit(|d, _| {
@@ -202,11 +225,19 @@ fn gradient_feather(s: &mut Session, p: &Value) -> Result<Value> {
                 gf.angle = v;
                 gf.vector = None;
             }
+            if let Some(stops) = &stops {
+                gf.set_stops(stops.clone());
+            }
+            let was = gf.clone();
             if let Some(v) = p.get("start").and_then(Value::as_f64) {
                 gf.start = (v / 100.0).clamp(0.0, 1.0) as f32;
             }
             if let Some(v) = p.get("end").and_then(Value::as_f64) {
                 gf.end = (v / 100.0).clamp(0.0, 1.0) as f32;
+            }
+            gf.follow_ends(&was);
+            if p.get("reverse").and_then(Value::as_bool).unwrap_or(false) {
+                gf.reverse();
             }
             if let (Some(a), Some(b)) = (point_param(&p, "from"), point_param(&p, "to")) {
                 let inv = xf.inverse();
@@ -593,6 +624,35 @@ mod tests {
         let pdf = designcraft_pdf::export_pdf(&d, &s.cache, &Default::default()).unwrap();
         let t = String::from_utf8_lossy(&pdf);
         assert!(t.contains("/SMask") || t.contains("/Luminosity"), "a soft mask");
+    }
+
+    /// Stops off the ends, a midpoint off the middle and a hard step look the same in the PDF's soft mask as on screen.
+    #[test]
+    fn a_gradient_feather_of_several_stops_is_alike_on_screen_and_in_pdf() {
+        let mut s = Session::new();
+        s.execute("file.new", &json!({"width": 400, "height": 300})).unwrap();
+        let id = s.execute("frame.create", &json!({"rect": [100, 100, 300, 200]})).unwrap()["id"].as_u64().unwrap();
+        s.execute("object.fill", &json!({"ids": [id], "swatch": "[Black]"})).unwrap();
+        let stops = json!([{"location": 10, "opacity": 0, "midpoint": 25}, {"location": 50, "opacity": 100},
+            {"location": 70, "opacity": 30}, {"location": 70, "opacity": 90}, {"location": 90, "opacity": 0}]);
+        for radial in [false, true] {
+            s.execute("object.gradientFeather", &json!({"ids": [id], "stops": stops, "radial": radial})).unwrap();
+            let d = s.doc().unwrap().doc.clone();
+            let mut rr = designcraft_render::Renderer::new();
+            rr.threads = 0;
+            let img = rr.render_page(&d, &s.cache, 0, 1.0, false, &Default::default()).unwrap();
+            let pdf = designcraft_pdf::export_pdf(&d, &s.cache, &Default::default()).unwrap();
+            let pm = designcraft_render::render_pdf_page(&pdf, 0, 400).unwrap();
+            let mut seen = (255, 0);
+            for x in (104..300).step_by(7) {
+                let screen = i32::from(img.pixel(x, 150)[0]);
+                let c = pm.data()[150 * pm.width() as usize + x as usize];
+                let printed = i32::from(c.r) + 255 - i32::from(c.a);
+                assert!((screen - printed).abs() <= 24, "radial {radial}, x = {x}: {screen} on screen, {printed} in the PDF");
+                seen = (seen.0.min(screen), seen.1.max(screen));
+            }
+            assert!(seen.0 < 80 && seen.1 > 240, "radial {radial}: from opaque to clear: {seen:?}");
+        }
     }
 
     #[test]
