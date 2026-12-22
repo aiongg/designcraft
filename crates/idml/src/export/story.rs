@@ -1,4 +1,4 @@
-use super::common::{change_type, color_percent, uid, with_props, xref_format_self};
+use super::common::{change_type, uid, with_props, xref_format_self};
 use super::{CHAR_BUILTINS, CharFormat, El, Ex, ListType, NO_CHAR_ID, Node, PARA_BUILTINS, ParaAttrs, ParaFormat, Story, names, st};
 
 impl<'a> Ex<'a> {
@@ -44,6 +44,8 @@ impl<'a> Ex<'a> {
         // Custom marks: InDesign's nearest style is Symbols; the marks themselves go in a document
         // label (`FOOTNOTE_MARKS_LABEL`) for DesignCraft to read back.
         let style = if o.custom().is_some() { designcraft_doc::NumberStyle::Symbols } else { o.style };
+        // `RuleTint` is 0 to 100: -1 isn't a value of it.
+        let (rule_color, rule_tint) = self.paint(&o.rule.color, o.rule.tint, || true);
         let values = craft_idml::model::FootnotePreferences {
             start_at: Some(f64::from(o.start_at)),
             prefix: Some(o.prefix.clone()),
@@ -58,11 +60,11 @@ impl<'a> Ex<'a> {
             span_columns: Some(o.span_columns),
             rule_on: Some(o.rule.on),
             rule_weight: Some(o.rule.weight),
-            rule_tint: Some(color_percent(o.rule.tint)),
+            rule_tint: Some(rule_tint),
             rule_left_indent: Some(o.rule.left_indent),
             rule_width: Some(o.rule.width),
             rule_offset: Some(o.rule.offset),
-            rule_color: Some(self.sw(&o.rule.color)),
+            rule_color: Some(rule_color),
             numbering_style: Some(names::number_style_out(style).into()),
             restart_numbering: Some(restart.into()),
             show_prefix_suffix: Some(affix.into()),
@@ -394,7 +396,7 @@ impl<'a> Ex<'a> {
                     flush_text(&mut cur, &mut pending);
                     flush_content(&mut pending, &mut out);
                     if !out.is_empty() {
-                        let mut c = self.csr_el(&f);
+                        let mut c = self.csr_el(&f, &pf);
                         c.children.append(&mut out);
                         csrs.push(c);
                     }
@@ -402,7 +404,7 @@ impl<'a> Ex<'a> {
                     if let Some(x) = s.xrefs.get(k) {
                         let me = self.fresh();
                         let fmt = self.d.xref_formats.iter().position(|ff| ff.name == x.format).map_or("n".to_string(), xref_format_self);
-                        let mut c = self.csr_el(&f);
+                        let mut c = self.csr_el(&f, &pf);
                         self.xref_content(&mut c, x);
                         let src = crate::xml::from_craft(craft_idml::model::CrossReferenceSource::to_el(
                             &me,
@@ -434,13 +436,13 @@ impl<'a> Ex<'a> {
                     flush_text(&mut cur, &mut pending);
                     flush_content(&mut pending, &mut out);
                     if !out.is_empty() {
-                        let mut c = self.csr_el(&f);
+                        let mut c = self.csr_el(&f, &pf);
                         c.children.append(&mut out);
                         csrs.push(c);
                     }
                     let k = u32::try_from(s.endnotes_before(seg_start + ci)).unwrap_or(u32::MAX);
                     let n = self.d.endnote_start(s.id).saturating_add(k);
-                    let mut c = self.csr_el(&f);
+                    let mut c = self.csr_el(&f, &pf);
                     c.set("Position", names::position_out(designcraft_doc::Position::Superscript));
                     let mut content = El::new("Content");
                     content.children.push(Node::Text(self.d.endnote_options.label(n)));
@@ -451,12 +453,12 @@ impl<'a> Ex<'a> {
                     flush_text(&mut cur, &mut pending);
                     flush_content(&mut pending, &mut out);
                     if !out.is_empty() {
-                        let mut c = self.csr_el(&f);
+                        let mut c = self.csr_el(&f, &pf);
                         c.children.append(&mut out);
                         csrs.push(c);
                     }
                     if let Some(n) = s.notes.get(s.notes_before(seg_start + ci)) {
-                        let mut c = self.csr_el(&f);
+                        let mut c = self.csr_el(&f, &pf);
                         let pos = self.d.footnote_options.ref_position;
                         if pos != designcraft_doc::Position::Normal {
                             c.set("Position", names::position_out(pos));
@@ -468,11 +470,11 @@ impl<'a> Ex<'a> {
                     flush_text(&mut cur, &mut pending);
                     flush_content(&mut pending, &mut out);
                     if !out.is_empty() {
-                        let mut c = self.csr_el(&f);
+                        let mut c = self.csr_el(&f, &pf);
                         c.children.append(&mut out);
                         csrs.push(c);
                     }
-                    let mut c = self.csr_el(&f);
+                    let mut c = self.csr_el(&f, &pf);
                     c.set("ParagraphBreakType", bt);
                     c.push(El::new("Br"));
                     csrs.push(c);
@@ -486,7 +488,7 @@ impl<'a> Ex<'a> {
             // A break character that ends the paragraph was written as its `Br`.
             let para_br = is_last_seg && !last && !ends_with_break;
             if !out.is_empty() || csrs.is_empty() || para_br {
-                let mut c = self.csr_el(&f);
+                let mut c = self.csr_el(&f, &pf);
                 c.children.extend(out);
                 csrs.push(c);
             }
@@ -570,14 +572,16 @@ impl<'a> Ex<'a> {
     pub(super) fn psr_el(&mut self, pf: &ParaFormat) -> El {
         let mut el = El::new("ParagraphStyleRange").attr("AppliedParagraphStyle", names::style_self("ParagraphStyle", PARA_BUILTINS, &pf.style));
         let mut props = Vec::new();
-        let styles = &self.d.styles;
+        let d = self.d;
+        let styles = &d.styles;
         let pa = with_list_tab(pf.para.clone(), || (styles.resolve_para(pf).0, styles.resolve_para_style(&pf.style).0));
         self.para_attrs(&mut el, &mut props, &pa, Some(&pf.style));
-        self.char_attrs(&mut el, &mut props, &pf.chars);
+        let above = self.above(|| styles.resolve_para_style(&pf.style).1);
+        self.char_attrs(&mut el, &mut props, &pf.chars, &above);
         with_props(el, props)
     }
 
-    pub(super) fn csr_el(&mut self, f: &CharFormat) -> El {
+    pub(super) fn csr_el(&mut self, f: &CharFormat, pf: &ParaFormat) -> El {
         let id = if f.style.is_empty() || f.style == st::NO_CHAR_STYLE {
             NO_CHAR_ID.to_string()
         } else {
@@ -585,7 +589,12 @@ impl<'a> Ex<'a> {
         };
         let mut el = El::new("CharacterStyleRange").attr("AppliedCharacterStyle", id);
         let mut props = Vec::new();
-        self.char_attrs(&mut el, &mut props, &f.over);
+        let above = self.above(|| {
+            let styles = &self.d.styles;
+            let style_only = CharFormat { style: f.style.clone(), over: designcraft_doc::CharAttrs::default() };
+            styles.resolve_char(&styles.resolve_para(pf).1, &style_only)
+        });
+        self.char_attrs(&mut el, &mut props, &f.over, &above);
         with_props(el, props)
     }
 }

@@ -16,9 +16,9 @@ use designcraft_color::Color;
 use egui::Ui;
 use serde_json::json;
 
-use super::shared::{GRAD_SEL, RampSel, color_json, set_stop_color, stops_json};
 use crate::DesignApp;
 use crate::color_entry::{ColorEntry, EntryEdit, EntryMode, EntryOptions, EntryOutput, color_bar, mode_select, screen_color};
+use crate::gradient_stop::stops_json;
 use crate::i18n::tr;
 use crate::widgets::fill_stroke::FillStrokeProxy;
 
@@ -328,11 +328,7 @@ fn rgb8(c: Srgba) -> [u8; 3] {
 /// selected midpoint), in the panel's colour mode. The entry and its colour bar colour that stop.
 fn gradient_stop(app: &mut DesignApp, ui: &mut Ui, g: &designcraft_color::Gradient, stroke: bool) {
     let lang = app.ui.language.clone();
-    let sel: RampSel = ui.data(|d| d.get_temp(egui::Id::unique(GRAD_SEL))).unwrap_or(RampSel::Stop(0));
-    let i = match sel {
-        RampSel::Stop(i) | RampSel::Mid(i) => i,
-    }
-    .min(g.stops.len().saturating_sub(1));
+    let i = app.ui.gradient_stop.marker.on(g.stops.len()).stop();
     let Some(stop) = g.stops.get(i) else { return };
     let c = stop.color;
     let values = match c {
@@ -344,8 +340,11 @@ fn gradient_stop(app: &mut DesignApp, ui: &mut Ui, g: &designcraft_color::Gradie
     let target = edit_target(app, stroke, Some(i));
     let out = ColorEntry { color: c, mode: panel_mode(app), options, target, tandem: app.ui.color_sliders_tandem, lang: &lang }.show(ui);
     take(app, ui, out, stroke, |app, c| {
-        let mut stops = stops_json(g);
-        set_stop_color(&mut stops, i, color_json(&c));
+        let mut stops = g.stops.clone();
+        if let Some(stop) = stops.get_mut(i) {
+            (stop.color, stop.swatch) = (c, None);
+        }
+        let stops = stops_json(&stops);
         // `color_panel` shows no stops for a cell stroke, so a cell gradient here is the fill's.
         let params = if crate::panels::colors_affect_cells(app) {
             json!({"stops": stops, "target": "fill", "cells": true})

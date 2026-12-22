@@ -513,7 +513,7 @@ pub(super) mod framework {
     #[derive(craft_ui::contract::MemoProps)]
     struct Chip {
         color: Option<egui::Color32>,
-        gradient: Option<(egui::Color32, egui::Color32)>,
+        gradient: Option<widgets::ChipGradient>,
         stroke: bool,
         /// The "T" that marks a chip of the text's own colours.
         text: bool,

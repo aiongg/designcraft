@@ -1,5 +1,4 @@
-//! What more than one of the Swatches, Color and Gradient panels uses: colours and gradient stops in command form, and the
-//! selection on the gradient ramp.
+//! What the panels share with the Color Picker.
 
 use serde_json::json;
 
@@ -25,55 +24,4 @@ pub(crate) fn picker_fields(color: Option<designcraft_color::Color>, stroke: boo
         }
     }
     f
-}
-
-/// A colour of the document in command form: its own numbers in its own model, so a command stores what it was given.
-/// A colour taken off the screen goes through [`crate::color_entry::screen_color`] first.
-pub(super) fn color_json(c: &designcraft_color::Color) -> serde_json::Value {
-    json!(c.in_range())
-}
-
-/// Stops in `object.gradient` form: a stop on a swatch also names it, so it keeps its inks.
-pub(super) fn stops_json(g: &designcraft_color::Gradient) -> Vec<serde_json::Value> {
-    g.stops
-        .iter()
-        .map(|s| {
-            let mut v = json!({"location": s.offset as f64 * 100.0, "color": color_json(&s.color), "opacity": s.opacity as f64 * 100.0, "midpoint": s.midpoint as f64 * 100.0});
-            if let (Some(o), Some(w)) = (v.as_object_mut(), &s.swatch) {
-                o.insert("swatch".to_string(), json!(w));
-            }
-            v
-        })
-        .collect()
-}
-
-pub(super) fn color32(c: &designcraft_color::Color, alpha: f32) -> egui::Color32 {
-    let [r, g, b] = c.to_rgb();
-    egui::Color32::from_rgba_unmultiplied((r * 255.0) as u8, (g * 255.0) as u8, (b * 255.0) as u8, (alpha * 255.0) as u8)
-}
-
-/// Temp-data key of what's selected on the Gradient panel's ramp ([`RampSel`]): the Color panel
-/// edits that stop.
-pub(in crate::panels) const GRAD_SEL: &str = "grad_sel";
-
-/// What's selected on the ramp: a stop, or the midpoint after a stop.
-#[derive(Clone, Copy, PartialEq, Debug)]
-pub(in crate::panels) enum RampSel {
-    Stop(usize),
-    Mid(usize),
-}
-
-/// Sets `key` of stop `i` in `object.gradient` stops; nothing if there's no such stop.
-/// A new colour replaces the stop's swatch (`object.gradient` gives `swatch` precedence).
-pub(super) fn set_stop_color(stops: &mut [serde_json::Value], i: usize, color: serde_json::Value) {
-    if let Some(o) = stops.get_mut(i).and_then(serde_json::Value::as_object_mut) {
-        o.remove("swatch");
-    }
-    set_stop(stops, i, "color", color);
-}
-
-pub(super) fn set_stop(stops: &mut [serde_json::Value], i: usize, key: &str, v: serde_json::Value) {
-    if let Some(o) = stops.get_mut(i).and_then(serde_json::Value::as_object_mut) {
-        o.insert(key.to_string(), v);
-    }
 }

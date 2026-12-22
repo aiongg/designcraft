@@ -1,7 +1,7 @@
 //! Colour groups: making, naming, copying, dissolving and deleting them, and bringing them in from
-//! another document or a file. A swatch is in one group at most, special swatches are in none, and
-//! group names are unique. A document that breaks this is used as it is: a group is then the first
-//! of its name.
+//! another document or a file. A swatch is in one group at most and is listed there, special
+//! swatches are in none, and group names are unique. A document that breaks this is used as it is:
+//! a group is then the first of its name.
 
 use std::collections::{HashMap, HashSet};
 
@@ -55,6 +55,17 @@ impl SwatchList<'_> {
         self.groups.iter().any(|g| g.name == name)
     }
 
+    /// Lists the unnamed colours among `names`, as every swatch that joins a group is. Whether there
+    /// were any.
+    pub(super) fn list_all(&mut self, names: &HashSet<&str>) -> bool {
+        let mut any = false;
+        for w in self.swatches.iter_mut().filter(|w| w.hidden && names.contains(w.name.as_str())) {
+            w.hidden = false;
+            any = true;
+        }
+        any
+    }
+
     /// The swatches `names` in display order: the ones in no group, then each group's.
     fn in_display_order(&self, names: &HashSet<&str>) -> Vec<String> {
         let grouped = self.grouped();
@@ -81,9 +92,7 @@ impl SwatchList<'_> {
         for g in self.groups.iter_mut() {
             g.swatches.retain(|w| !wanted.contains(w.as_str()));
         }
-        for w in self.swatches.iter_mut().filter(|w| wanted.contains(w.name.as_str())) {
-            w.hidden = false;
-        }
+        self.list_all(&wanted);
         let added = swatches.len();
         self.groups.push(ColorGroup { name: name.clone(), swatches });
         Ok((name, added))
@@ -151,13 +160,15 @@ impl SwatchList<'_> {
     /// after the others, and returns the names they got. A group whose name is taken comes in as
     /// "<name> 2" and is never added to the one here. Left out of a group are swatches the list
     /// doesn't have, special ones, and those already in a group, also in an earlier one of
-    /// `incoming`; the group comes in even when that leaves it empty.
+    /// `incoming`; the group comes in even when that leaves it empty. An unnamed colour that joins
+    /// becomes a listed swatch.
     pub fn adopt_groups(&mut self, incoming: impl IntoIterator<Item = (String, Vec<String>)>) -> Vec<String> {
         let mut taken: HashSet<String> = self.groups.iter().map(|g| g.name.clone()).collect();
         let free: HashSet<&str> = self.swatches.iter().filter(|w| !w.locked).map(|w| w.name.as_str()).collect();
         let mut grouped = self.grouped();
         // The number to try next for a name, so many groups of one name don't each count from 2.
         let mut next: HashMap<String, usize> = HashMap::new();
+        let first = self.groups.len();
         let mut made = Vec::new();
         for (name, members) in incoming {
             let base = clean(&name).unwrap_or_else(|| "Color Group".to_string());
@@ -169,6 +180,8 @@ impl SwatchList<'_> {
             self.groups.push(ColorGroup { name: name.clone(), swatches });
             made.push(name);
         }
+        let joined: Vec<String> = self.groups[first..].iter().flat_map(|g| g.swatches.iter().cloned()).collect();
+        self.list_all(&joined.iter().map(String::as_str).collect());
         made
     }
 }

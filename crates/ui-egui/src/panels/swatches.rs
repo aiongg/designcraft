@@ -1,8 +1,9 @@
 //! The Swatches, Color and Gradient panels on the craft UI framework. The swatch list and its folders are one framework
 //! `List` (a tree, several picks, rename in place, rows reordered by dragging and dragged to the Gradient panel's ramp,
-//! drops of the Gradient panel's thumbnail, the row menus) or, without names, a `TileGrid`; the header, footer and panel
-//! menu are framework buttons, fields and menus, and the colour mode and gradient type are `Select`s. The ramp of the
-//! Gradient panel, its thumbnail and the channel track faces are app-defined components.
+//! drops of the Gradient panel's Gradient Fill box, the row menus) or, without names, a `TileGrid`; the header, footer and
+//! panel menu are framework buttons, fields and menus, and the colour mode and gradient type are `Select`s. The Gradient
+//! panel's ramp is the suite's gradient editor; its Gradient Fill box and the channel track faces are app-defined
+//! components.
 
 mod color_panel;
 mod defaults;
@@ -28,11 +29,12 @@ pub(crate) use marks::mode_icon;
 pub(crate) use marks::names_swatch;
 pub use rows::RowKey;
 pub(crate) use shared::picker_fields;
-#[cfg(test)]
-pub(super) use shared::{GRAD_SEL, RampSel};
 pub use view::{SwatchFilter, SwatchSize, SwatchesView};
 pub(crate) use view::{inspect_rows, set as set_view};
 
+/// Clicks on swatches that colour the gradient stop selected in the Gradient panel.
+#[cfg(test)]
+mod armed_stop_tests;
 /// The Color panel's colour entry, colour bar, gamut alert and Container and Text buttons.
 #[cfg(test)]
 mod color_entry_tests;
@@ -53,6 +55,7 @@ mod gradient_panel_tests;
 mod group_tests;
 #[cfg(test)]
 mod row_mark_tests;
+/// The Gradient panel's Stop Color controls.
 #[cfg(test)]
 mod stop_color_tests;
 #[cfg(test)]

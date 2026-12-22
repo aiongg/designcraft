@@ -273,8 +273,9 @@ impl SwatchList<'_> {
     }
 
     /// Moves swatches `names`, in that order, into colour group `group` (`None`: the top level),
-    /// in front of `before` or to the end. Returns how many moved: none when the list is then as
-    /// it was. Nothing moves in front of a special swatch.
+    /// in front of `before` or to the end. An unnamed colour that joins a group becomes a listed
+    /// swatch. Returns how many moved: none when the list is then as it was. Nothing moves in front
+    /// of a special swatch.
     ///
     /// Adapted from Skylar Taylor's `swatch.move` (storytold/designcraft#3957).
     pub fn move_to(&mut self, names: &[String], group: Option<&str>, before: Option<&str>) -> Result<usize, String> {
@@ -317,8 +318,10 @@ impl SwatchList<'_> {
         for g in self.groups.iter_mut() {
             g.swatches.retain(|w| !moving.contains(w.as_str()));
         }
+        let mut listed = false;
         match target {
             Some(g) => {
+                listed = self.list_all(&moving);
                 let members = &mut self.groups[g].swatches;
                 let at = anchor.and_then(|a| members.iter().position(|w| *w == a)).unwrap_or(members.len());
                 members.splice(at..at, names.iter().cloned());
@@ -332,7 +335,7 @@ impl SwatchList<'_> {
                 *self.swatches = rest;
             }
         }
-        let same = *self.groups == groups_were && self.swatches.iter().map(|w| &w.name).eq(&order_was);
+        let same = !listed && *self.groups == groups_were && self.swatches.iter().map(|w| &w.name).eq(&order_was);
         Ok(if same { 0 } else { names.len() })
     }
 

@@ -1,12 +1,20 @@
 //! The Swatches panel's bottom row: the filter buttons, New Color Group, New Swatch, Delete and the panel menu.
+//! Above it, while a gradient stop is armed, the line that says so.
 
-use craft_ui_widgets::buttons::IconButton;
+use craft_theme::ControlSize;
+use craft_ui_widgets::buttons::{Button, IconButton};
 use craft_ui_widgets::choice::{Segmented, SegmentedLayout};
-use craft_ui_widgets::contract::{Bind, DropOperation, Entry, PopupKind, Props as _, RowAlign, Show as _, ShowContainer as _, TooltipSpec, Trigger};
+use craft_ui_widgets::contract::{
+    Bind, DropOperation, Entry, Politeness, PopupKind, Props as _, RowAlign, Show as _, ShowContainer as _, Sizing, TooltipSpec, Trigger, announce,
+};
+use craft_ui_widgets::display::Text;
 use craft_ui_widgets::layout_components::Row;
 use craft_ui_widgets::menu::Menu;
 use craft_ui_widgets::primitives::IconSpec;
 use craft_ui_widgets::runtime::drag::{DropMark, DropTarget, DropZone, zone_target};
+use craft_ui_widgets::runtime::focus::{self, FocusTarget};
+use craft_ui_widgets::runtime::measure;
+use craft_ui_widgets::style::TypeRole;
 use designcraft_doc::Document;
 use egui::{Pos2, Rect, Ui};
 use serde_json::json;
@@ -14,10 +22,10 @@ use serde_json::json;
 use super::marks::{FooterAction, filter_icon};
 use super::menu::{self, Act, MenuCx, PANEL_MENU, PanelState};
 use super::view::SwatchFilter;
-use crate::DesignApp;
 use crate::i18n::tr;
 use crate::list_select::DocKey;
 use crate::widgets::color_drag::ColorDrag;
+use crate::{DesignApp, gradient_stop};
 
 /// The New Swatch button as a target of the list's own rows: a drop makes a copy of each swatch dragged.
 struct CopyDrop<'a> {
@@ -38,6 +46,51 @@ impl DropTarget<ColorDrag> for CopyDrop<'_> {
     fn mark(&self, _: &Vec<String>) -> DropMark {
         DropMark::Into(self.button)
     }
+}
+
+/// While a gradient stop is armed: which stop a click on a swatch of the list `list` colours, and Done, which disarms it.
+/// Its height, `None` with no stop armed.
+pub(super) fn armed_stop(app: &mut DesignApp, ui: &mut Ui, list: egui::Id) -> Option<f32> {
+    let (stop, _) = gradient_stop::armed(app)?;
+    let lang = app.ui.language.clone();
+    let text = tr(&lang, "Colouring stop {n} of Gradient. Click a swatch.").replace("{n}", &(stop + 1).to_string());
+    announce_shown(ui, list.with("armed-stop"), &text);
+    let shown = Row::new().id_salt("swatches-armed-stop").fill_width().show(ui, |ui, _| {
+        Text::new(text.clone()).role(TypeRole::Caption).sizing(Sizing::FillWidth).show(ui);
+        Button::new(tr(&lang, "Done").to_owned()).id(done_id(list)).size(ControlSize::Sm).show(ui).clicked()
+    });
+    let height = shown.output.rect.height();
+    if shown.inner.unwrap_or_default() {
+        disarm(app, ui.ctx(), list);
+    }
+    Some(height)
+}
+
+fn done_id(list: egui::Id) -> egui::Id {
+    list.with("armed-stop-done")
+}
+
+/// Disarms the stop. Done goes with it, so the focus it had goes to the list.
+pub(super) fn disarm(app: &mut DesignApp, ctx: &egui::Context, list: egui::Id) {
+    if focus::has(ctx, done_id(list)) {
+        focus::request(ctx, FocusTarget::Id(list));
+    }
+    gradient_stop::disarm(app);
+    ctx.request_repaint();
+}
+
+/// Announces `text`, shown this frame, unless the last frame showed the same.
+fn announce_shown(ui: &Ui, memory: egui::Id, text: &str) {
+    let ctx = ui.ctx();
+    if ui.is_sizing_pass() || measure::active(ctx) {
+        return;
+    }
+    let frame = ctx.cumulative_frame_nr();
+    let last = ctx.data(|d| d.get_temp::<(String, u64)>(memory));
+    if last.is_none_or(|(said, at)| said != text || at + 1 < frame) {
+        announce(ctx, text, Politeness::Polite);
+    }
+    ctx.data_mut(|d| d.insert_temp(memory, (text.to_owned(), frame)));
 }
 
 /// Shows the row for the selection `state`; its height, and what its buttons ask for.

@@ -4,6 +4,7 @@ use designcraft_color::{ColorType, Swatch, SwatchValue};
 use serde_json::{Map, Value, json};
 
 use super::Dialog;
+use super::gradient_form;
 use super::swatch_forms::{self, check_name, draft_color, draft_tint, is_spot, name_follows_color, set_color};
 use crate::DesignApp;
 use crate::color_entry::EntryMode;
@@ -58,6 +59,7 @@ pub fn open_swatch_options(app: &mut DesignApp, name: &str) -> Result<(), String
             f.insert("base".into(), json!(base));
             f.insert("tint".into(), json!((f64::from(*tint) * 100.0).round()));
         }
+        SwatchValue::Gradient { gradient } => gradient_form::set_gradient(app, &mut f, gradient),
         _ => {}
     }
     let mut d = swatch_forms::bound(app, swatch_forms::OPTIONS_ID, f);
@@ -106,6 +108,9 @@ fn options_params(app: &DesignApp, d: &Dialog) -> Result<Map<String, Value>, Ref
             if changed("base") {
                 p.insert("base".into(), d.fields.get("base").cloned().unwrap_or(Value::Null));
             }
+        }
+        "gradient" if changed("gradient") => {
+            p.insert("gradient".into(), gradient_form::params(d)?);
         }
         _ => {}
     }

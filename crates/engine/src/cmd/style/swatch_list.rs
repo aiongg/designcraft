@@ -74,7 +74,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Move Swatches",
             [],
             None,
-            "{names: [string], before?: swatch | null (the end), group?: colour group | null (top level; left out: where `before` is)} → {moved} — in the order given; special swatches don't move and nothing goes before them",
+            "{names: [string], before?: swatch | null (the end), group?: colour group | null (top level; left out: where `before` is)} → {moved} — in the order given; special swatches don't move and nothing goes before them; an unnamed colour that joins a group becomes a listed swatch",
             has_doc,
             move_swatches
         ),
