@@ -343,7 +343,30 @@ fn run(a: &RunArgs, io: &mut Io) -> Result<(), CliError> {
             }
         }
     }
-    Ok(())
+    finish_exports(&s, io)
+}
+
+/// Waits for the background exports the run started and reports each file, as a `--cmd` that writes one is reported.
+/// They would end with the process otherwise.
+fn finish_exports(s: &Session, io: &mut Io) -> Result<(), CliError> {
+    use designcraft_engine::cmd::JobState;
+    s.wait_for_exports();
+    let mut failed = None;
+    for job in s.export_jobs() {
+        match job.state {
+            JobState::Done => {
+                errln!(io, "wrote {} ({} bytes)", job.path, job.bytes.unwrap_or_default());
+                wrote(io, json!({"wrote": job.path, "bytes": job.bytes, "job": job.id, "warnings": job.warnings}))?;
+            }
+            JobState::Failed => {
+                let error = format!("export {} ({}): {}", job.id, job.title, job.error.unwrap_or_default());
+                errln!(io, "{error}");
+                failed.get_or_insert(error);
+            }
+            _ => {}
+        }
+    }
+    failed.map_or(Ok(()), |error| Err(CliError::Engine(error)))
 }
 
 fn handle_export(
@@ -510,6 +533,15 @@ fn script(a: &ScriptArgs, io: &mut Io) -> Result<(), CliError> {
     } else {
         designcraft_engine::script::run(&steps, |id, p| exec(b, id, p))
     };
+    // Background exports end with a headless session: wait for those the script started. In the open window they go on.
+    if a.connect.is_none() && steps.iter().any(|st| st.params["background"] == true) {
+        while exec(b, "file.export.jobs", json!({})).map_err(CliError::Engine)?["jobs"]
+            .as_array()
+            .is_some_and(|jobs| jobs.iter().any(|j| j["finishedAt"].is_null()))
+        {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+    }
     if report.failed.is_none() {
         if let Some(out) = &a.save {
             exec(b, "file.saveAs", json!({"path": unicode(out)?})).map_err(CliError::Engine)?;

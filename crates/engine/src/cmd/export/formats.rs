@@ -362,6 +362,13 @@ pub(super) fn export_pptx(s: &mut Session, p: &Value) -> Result<Value> {
     }
 }
 
+impl Session {
+    /// Whether text is selected, more than a caret: what Export Text can be limited to.
+    pub fn has_selected_text(&self) -> bool {
+        self.active().and_then(|st| st.selection.text.as_ref()).is_some_and(|t| !t.is_caret())
+    }
+}
+
 pub(super) fn has_story_target(s: &Session) -> std::result::Result<(), String> {
     crate::cmd::text::story_of(s, &Value::Null).map(|_| ()).ok_or_else(|| "edit text or select a text frame".into())
 }

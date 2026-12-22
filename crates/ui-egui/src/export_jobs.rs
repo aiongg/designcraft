@@ -86,9 +86,37 @@ impl DesignApp {
         }
     }
 
+    /// Runs an export that has no options dialog to `path`, asking before a file is replaced.
+    pub(crate) fn export_to(&mut self, request: ExportRequest, path: String) -> Result<Value, String> {
+        self.replace_then_export(request, path, false)
+    }
+
+    /// The folder File › Export proposes: the one the active document was exported to last, else the document's own, else
+    /// the last file's, else the user's documents.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn export_folder(&self) -> String {
+        let last = self.session.active().and_then(|st| self.exports.folders.get(&st.uid));
+        let folder = last.cloned().or_else(|| {
+            let beside = std::path::PathBuf::from(self.suggested_save_path("a"));
+            beside.parent().filter(|f| !f.as_os_str().is_empty()).map(|f| f.to_string_lossy().into_owned())
+        });
+        folder.or_else(|| Some(std::env::home_dir()?.join("Documents").to_string_lossy().into_owned())).unwrap_or_default()
+    }
+
+    /// A browser download has no folder.
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) fn export_folder(&self) -> String {
+        String::new()
+    }
+
     /// `asked`: a save dialog named `path`, and has asked about replacing it.
     fn replace_then_export(&mut self, request: ExportRequest, path: String, asked: bool) -> Result<Value, String> {
         let document = self.session.active().ok_or("no document")?.uid;
+        if let Some(folder) = std::path::Path::new(&path).parent().filter(|f| !f.as_os_str().is_empty()) {
+            self.exports.folders.insert(document, folder.to_string_lossy().into_owned());
+        }
+        // The name goes to the next export too, whether or not this one succeeds.
+        self.remember_pdf_export_name(&path);
         let params = with_path(&request.params, "path", path.clone());
         let mut files = request.files.map_or_else(|| vec![path.clone()], |files| files(self, &params));
         if asked {
@@ -169,9 +197,6 @@ impl DesignApp {
         let shown = self.session.active().is_some_and(|st| st.uid == ended.document);
         let answer = match &ended.end {
             ExportEnd::Written(result) => {
-                if shown {
-                    self.remember_pdf_export_name(&ended.path);
-                }
                 // A background export's warnings wait in Background Tasks: a dialog would interrupt.
                 if job.is_none() {
                     let message = crate::i18n::tr(&self.ui.language, "Exported {file}").replace("{file}", &file_name(&ended.path));
@@ -390,6 +415,8 @@ pub(crate) struct Exports {
     pub(crate) foreground: Option<u64>,
     quit: Option<QuitWait>,
     toasts: Vec<(toast::ToastId, u64)>,
+    /// The folder each document (its uid) was exported to last.
+    folders: std::collections::HashMap<u64, String>,
     /// The rows picked in Background Tasks.
     pub(crate) selection: Selection<u64>,
 }
