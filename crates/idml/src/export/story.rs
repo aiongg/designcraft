@@ -300,6 +300,26 @@ impl<'a> Ex<'a> {
         }
     }
 
+    /// Puts what `out` holds in a range of format `f` of its own, so that the next range starts after it.
+    fn end_range(&mut self, f: &CharFormat, out: &mut Vec<Node>, ranges: &mut Vec<El>) {
+        if !out.is_empty() {
+            let mut range = self.csr_el(f);
+            range.children.append(out);
+            ranges.push(range);
+        }
+    }
+
+    /// A range with the page number of the next or previous frame of a thread: the code of the current page number, and
+    /// `kind` on the range.
+    fn page_number_range(&mut self, f: &CharFormat, kind: &str) -> El {
+        let mut content = El::new("Content");
+        content.children.push(Node::Pi("ACE".into(), "18".into()));
+        let mut range = self.csr_el(f);
+        range.set("PageNumberType", kind);
+        range.push(content);
+        range
+    }
+
     fn story_para(
         &mut self,
         s: &Story,
@@ -371,17 +391,8 @@ impl<'a> Ex<'a> {
                     // The same code as the current page number; the range says which page it is.
                     flush_text(&mut cur, &mut pending);
                     flush_content(&mut pending, &mut out);
-                    if !out.is_empty() {
-                        let mut c = self.csr_el(&f);
-                        c.children.append(&mut out);
-                        csrs.push(c);
-                    }
-                    let mut content = El::new("Content");
-                    content.children.push(Node::Pi("ACE".into(), "18".into()));
-                    let mut c = self.csr_el(&f);
-                    c.set("PageNumberType", kind);
-                    c.push(content);
-                    csrs.push(c);
+                    self.end_range(&f, &mut out, &mut csrs);
+                    csrs.push(self.page_number_range(&f, kind));
                 } else if ch == designcraft_doc::ANCHOR_MARK {
                     flush_text(&mut cur, &mut pending);
                     flush_content(&mut pending, &mut out);
@@ -408,11 +419,7 @@ impl<'a> Ex<'a> {
                     // A source wrapping its current text (InDesign regenerates it on update).
                     flush_text(&mut cur, &mut pending);
                     flush_content(&mut pending, &mut out);
-                    if !out.is_empty() {
-                        let mut c = self.csr_el(&f);
-                        c.children.append(&mut out);
-                        csrs.push(c);
-                    }
+                    self.end_range(&f, &mut out, &mut csrs);
                     let k = marks.xref.partition_point(|&at| at < seg_start + ci);
                     if let Some(x) = s.xrefs.get(k) {
                         let me = self.fresh();
@@ -448,11 +455,7 @@ impl<'a> Ex<'a> {
                     // text, so the endnote's place isn't lost (#2753).
                     flush_text(&mut cur, &mut pending);
                     flush_content(&mut pending, &mut out);
-                    if !out.is_empty() {
-                        let mut c = self.csr_el(&f);
-                        c.children.append(&mut out);
-                        csrs.push(c);
-                    }
+                    self.end_range(&f, &mut out, &mut csrs);
                     let k = u32::try_from(s.endnotes_before(seg_start + ci)).unwrap_or(u32::MAX);
                     let n = self.d.endnote_start(s.id).saturating_add(k);
                     let mut c = self.csr_el(&f);
@@ -465,11 +468,7 @@ impl<'a> Ex<'a> {
                     // The reference: its own range carrying the reference position.
                     flush_text(&mut cur, &mut pending);
                     flush_content(&mut pending, &mut out);
-                    if !out.is_empty() {
-                        let mut c = self.csr_el(&f);
-                        c.children.append(&mut out);
-                        csrs.push(c);
-                    }
+                    self.end_range(&f, &mut out, &mut csrs);
                     if let Some(n) = s.notes.get(s.notes_before(seg_start + ci)) {
                         let mut c = self.csr_el(&f);
                         let pos = self.d.footnote_options.ref_position;
@@ -482,11 +481,7 @@ impl<'a> Ex<'a> {
                 } else if let Some(bt) = brk {
                     flush_text(&mut cur, &mut pending);
                     flush_content(&mut pending, &mut out);
-                    if !out.is_empty() {
-                        let mut c = self.csr_el(&f);
-                        c.children.append(&mut out);
-                        csrs.push(c);
-                    }
+                    self.end_range(&f, &mut out, &mut csrs);
                     let mut c = self.csr_el(&f);
                     c.set("ParagraphBreakType", bt);
                     c.push(El::new("Br"));
