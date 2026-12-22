@@ -766,7 +766,8 @@ mod tests {
     }
 }
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
+#[cfg(unix)]
 mod scheduler_tests {
     use std::io::{BufRead as _, BufReader, Read as _, Write as _};
 
