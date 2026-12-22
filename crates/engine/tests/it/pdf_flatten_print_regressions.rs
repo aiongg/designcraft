@@ -89,9 +89,9 @@ fn a_slug_stays_with_a_flattened_page() {
             let bytes = base64_decode(out["base64"].as_str().unwrap());
             let image = designcraft_render::render_pdf_page(&bytes, 0, SIDE as u32).unwrap();
             assert_eq!((usize::from(image.width()), usize::from(image.height())), (SIDE, SIDE), "{space}, {flatten}: the slug is part of the page");
-            let (left, top) = (x as usize + SLUG, y as usize + SLUG);
+            let (pixels, left, top) = (image.data(), x as usize + SLUG, y as usize + SLUG);
             // Within the object, off its edges.
-            let inside = (top + 3..top + 9).flat_map(|y| (left + 3..left + 37).map(move |x| image.data()[y * SIDE + x]));
+            let inside = (top + 3..top + 9).flat_map(|y| (left + 3..left + 37).map(move |x| pixels[y * SIDE + x]));
             inside.filter(|p| p.a > 200 && p.r < 100 && p.g < 100 && p.b < 100).count()
         };
         assert_eq!(read(json!(false)), 6 * 34, "{space}: the object shows without flattening");

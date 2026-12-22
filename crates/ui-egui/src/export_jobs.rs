@@ -798,7 +798,7 @@ pub(crate) fn retry(app: &mut DesignApp, d: Dialog) -> Result<Value, String> {
             Ok(_) => app.ui.dialog = open,
             Err(held) => {
                 if let Some(open) = open {
-                    let shown = std::mem::replace(&mut app.ui.dialog, Some(open));
+                    let shown = app.ui.dialog.replace(open);
                     crate::dialogs::make_way(app);
                     app.ui.dialog = shown;
                 }
