@@ -207,8 +207,8 @@ Kind: **F** feature · **U** UI/UX · **T** typography · **FF** file format · 
   Settings, Type ▸ Size presets, Table ▸ Table Options / Cell Options submenus, Paste Before/After,
   Convert Columns, Object ▸ Interactive ▸ Convert to (form fields),
   View ▸ Extras badges and Story Editor options (Show/Hide Depth Ruler, Show/Hide Style Name Column and Show/Hide Paragraph Break Marks are there). Overriding a
-  base parent's items on a parent spread itself (overrides work on document pages only); Move
-  Parent and Load Parent Pages; new parents for an alternate layout (its pages keep their source pages' parents).
+  base parent's items on a parent spread itself (overrides work on document pages only); new
+  parents for an alternate layout (its pages keep their source pages' parents).
 - **Estimate:** 40–70 h (most are thin wrappers over existing engine features).
 - **Doc:** [ui-parity.md](ui-parity.md)
 

@@ -297,7 +297,7 @@ pub(super) fn parent_menu_entries(app: &DesignApp, doc: &designcraft_doc::Docume
         label: tr("Move Parent…"),
         enabled: refused.is_none(),
         check: None,
-        hint: refused.map(|reason| tr(reason)),
+        hint: refused.map(tr),
         act: Act::Parent(ParentAct::Move(on.clone())),
     });
     entries.push(MenuEntry::item(tr("Select Unused Parents"), Act::Parent(ParentAct::SelectUnused)));

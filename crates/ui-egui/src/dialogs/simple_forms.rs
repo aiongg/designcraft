@@ -1761,8 +1761,12 @@ mod tests {
         assert_eq!(parents_of(h.state(), 0), named(&[("A-Parent", 1), ("B-Chapter", 1)]));
         assert_eq!(parents_of(h.state(), 1), named(&[("B-Chapter", 1)]), "it left this document");
 
-        // Cancel in the alert moves nothing.
+        // Cancel in the alert moves nothing. B-Chapter meets its own copy now.
+        let b = h.state().session.doc().unwrap().doc.parents[0].id;
+        crate::panels::pages::select_parent(h.state_mut(), Some(b));
         choose_move(&mut h);
+        click(&mut h, Role::Button, "OK");
+        assert_eq!(dialog(&h).id, "moveParentAlert");
         click(&mut h, Role::Button, "Cancel");
         assert!(h.state().ui.dialog.is_none());
         assert_eq!(parents_of(h.state(), 1).len(), 1);
