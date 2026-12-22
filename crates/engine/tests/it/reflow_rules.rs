@@ -330,6 +330,21 @@ fn a_parent_with_a_primary_frame_on_one_side_adds_no_pages_and_the_document_says
     assert_eq!((doc(&s).page_count(), why(&mut s)), (2, Value::Null));
 }
 
+/// The same when the story's last frame is on the side the parent has no primary frame for.
+#[test]
+fn a_story_that_ends_on_the_side_without_a_primary_frame_gets_no_pages_either() {
+    let mut s = Session::new();
+    s.execute("file.new", &json!({"pages": 3, "facingPages": true, "primaryTextFrame": true})).unwrap();
+    let sid = doc(&s).settings.primary_story.unwrap();
+    // Pages 1 and 3 are right pages.
+    let d = doc(&s);
+    let right = d.item(d.story(sid).unwrap().frames[2]).unwrap().overrides.unwrap();
+    s.execute("object.primaryTextFrame", &json!({"ids": [right.0], "on": false})).unwrap();
+    type_at_end(&mut s, sid, &["One", "Two", "Three", "Four"].join(&format!("{PAGE_BREAK}\n")));
+    assert_eq!(doc(&s).page_count(), 3);
+    assert!(s.execute("document.inspect", &json!({})).unwrap()["settings"]["primaryStoryNotReflowed"].is_string());
+}
+
 /// An empty frame the user threads to the story on a page of their own keeps the page.
 #[test]
 fn threading_an_empty_frame_on_a_new_page_removes_no_page() {

@@ -68,16 +68,16 @@ impl Document {
         None
     }
 
-    /// Whether the primary story of a document with facing pages ends in a frame that overrides its
-    /// parent's primary text frame while that parent has one for only one side: pages of the other
-    /// side have no frame for the story to go on in. A parent's own frames count, and those of the
-    /// parent it is based on.
+    /// Whether the primary story of a document with facing pages has frames that override primary
+    /// text frames of parents, and the parent of the last of them has one for only one side: pages
+    /// of the other side have no frame for the story to go on in. A parent's own frames count, and
+    /// those of the parent it is based on.
     pub fn primary_frame_missing_on_a_side(&self) -> bool {
-        let last = self.settings.primary_story.and_then(|sid| self.story(sid)?.frames.last().copied());
-        let Some(last) = last.filter(|_| self.settings.facing_pages) else { return false };
-        if !self.item(last).and_then(|it| it.overrides).is_some_and(|from| self.primary_parent_frames().contains_key(&from)) {
-            return false;
-        }
+        let Some(story) = self.settings.primary_story.filter(|_| self.settings.facing_pages).and_then(|sid| self.story(sid)) else { return false };
+        let primary = self.primary_parent_frames();
+        let follows = |f: &ItemId| self.item(*f).and_then(|it| it.overrides).is_some_and(|from| primary.contains_key(&from));
+        // Not just the story's last frame: that one can be on the side the parent has none for.
+        let Some(last) = story.frames.iter().copied().rfind(follows) else { return false };
         let parent = self.page_of_item(last).and_then(|p| self.page(p)?.parent).and_then(|id| self.parent_index(id));
         let Some((at, spread)) = parent.and_then(|at| Some((at, self.parents.get(at)?))) else { return false };
         [PageSide::Left, PageSide::Right].into_iter().any(|side| {
