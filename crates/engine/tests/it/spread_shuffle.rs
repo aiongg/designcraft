@@ -160,3 +160,14 @@ fn an_alternate_layout_keeps_its_spreads_when_pages_do_not_shuffle() {
     let sizes: Vec<usize> = s.doc().unwrap().doc.spreads.iter().map(|sp| sp.pages.len()).collect();
     assert_eq!(sizes, [1, 2, 2, 1, 2, 2]);
 }
+
+/// The delete half is refused, so the copy half must not have happened.
+#[test]
+fn moving_the_last_visible_pages_to_a_document_changes_neither() {
+    let mut s = session(3);
+    s.execute("layout.spreadVisibility", &json!({"pages": [2], "hidden": true})).unwrap();
+    s.execute("file.new", &json!({"pages": 1})).unwrap();
+    s.set_active(0);
+    assert!(s.execute("layout.pages.moveToDocument", &json!({"pages": [0], "document": 1})).is_err());
+    assert_eq!((s.documents()[0].doc.page_count(), s.documents()[1].doc.page_count()), (3, 1));
+}

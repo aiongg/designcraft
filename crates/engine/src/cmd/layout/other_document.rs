@@ -92,6 +92,10 @@ fn move_to_document(s: &mut Session, p: &Value) -> Result<Value> {
     if delete && distinct_pages(&pages) >= count {
         return Err(bad(MOVE, "a document keeps at least one page: leave one here, or copy the pages (deleteAfterMoving: false)"));
     }
+    // Refused here, or the other document would keep the copies.
+    if delete {
+        s.doc()?.doc.check_delete_pages(&pages).map_err(|e| bad(MOVE, e.to_string()))?;
+    }
     // A copy of a previewed state would outlive the preview, a deletion would be taken back with it.
     if s.doc()?.interaction.is_some() {
         return Err(bad(MOVE, "this document has a change in progress: finish or cancel it first"));
