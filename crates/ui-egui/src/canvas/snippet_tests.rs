@@ -1,7 +1,6 @@
 //! Snippets in the window: saved, waiting in the place cursor, and dragged out.
 
 use std::cell::RefCell;
-use std::path::PathBuf;
 use std::rc::Rc;
 
 use designcraft_doc::ItemId;
@@ -10,9 +9,6 @@ use egui_kittest::Harness;
 
 use super::*;
 use crate::Services;
-
-/// What a file drag was given: the file, its bytes then, and the call that ends it.
-type Carried = Option<(PathBuf, Vec<u8>, Box<dyn FnOnce()>)>;
 
 fn window(app: DesignApp) -> Harness<'static, DesignApp> {
     let mut h = crate::test_window::builder::<DesignApp>().with_size(vec2(1440.0, 900.0)).with_step_dt(0.25).build_ui_state(
@@ -141,29 +137,27 @@ fn drag(h: &mut Harness<'_, DesignApp>, to: Pos2) {
     }
 }
 
-/// Past the window's edge the objects go back and the system's drag gets a snippet file of them, which is gone when the
-/// drag is over. A drag that can't begin leaves no file and says why.
+/// Past the window's edge the objects go back and the system's drag gets a snippet file of them. A drag that can't begin
+/// says why.
 #[test]
 fn objects_dragged_out_become_a_snippet_file() {
     for fails in [false, true] {
         let mut app = two_objects();
-        let got: Rc<RefCell<Carried>> = Rc::default();
+        let got: Rc<RefCell<Option<(String, Vec<u8>)>>> = Rc::default();
         let sink = got.clone();
-        app.services.begin_file_drag = Some(Box::new(move |path, done| {
-            *sink.borrow_mut() = Some((path.to_path_buf(), std::fs::read(path).unwrap(), done));
+        app.services.begin_file_drag = Some(Box::new(move |name, bytes| {
+            *sink.borrow_mut() = Some((name.to_string(), bytes));
             if fails { Err("no drag today".into()) } else { Ok(()) }
         }));
         let (before, steps) = (selected(&app), app.session.active().unwrap().history.undo.len());
         let mut h = window(app);
         drag(&mut h, pos2(-40.0, 300.0));
-        let (path, bytes, done) = got.borrow_mut().take().expect("the drag began");
-        assert_eq!((path.extension().and_then(|e| e.to_str()), path.exists()), (Some("idms"), !fails));
+        let (name, bytes) = got.borrow_mut().take().expect("the drag began");
+        assert!(name.ends_with(".idms"), "{name}");
         let app = h.state_mut();
         assert!(near(selected(app).origin(), before.origin()) && app.session.active().unwrap().interaction.is_none());
         assert_eq!(app.session.active().unwrap().history.undo.len(), steps);
         assert_eq!(app.ui.status.contains("no drag today"), fails, "{}", app.ui.status);
-        done();
-        assert!(!path.exists());
         let placed = app.run("snippet.place", json!({"base64": designcraft_engine::cmd::base64_encode(&bytes), "position": "original"})).unwrap();
         assert_eq!(placed["items"], 2);
         assert!(near(selected(app).origin(), before.origin()));

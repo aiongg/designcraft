@@ -24,8 +24,8 @@ const NO_CAPTION: &str = "A snippet gets no caption.";
 pub(super) fn place_file(s: &mut Session, p: &Value, name: &str, bytes: &[u8]) -> Result<Value> {
     const ID: &str = "file.place";
     let given = |key: &str| p.get(key).is_some_and(|v| !v.is_null());
-    if given("width") {
-        return Err(bad(ID, "a snippet keeps its size: `width` doesn't apply"));
+    if let Some(key) = ["width", "height", "rect", "page"].into_iter().find(|key| given(key)) {
+        return Err(bad(ID, format!("a snippet keeps its size and goes to `x` and `y` of a `spread`: `{key}` doesn't apply")));
     }
     let snippet = SnippetSource::read(name, bytes, str_param(p, "path")).map_err(|e| bad(ID, e))?;
     let framed = id_param(p, "frame").is_some();
