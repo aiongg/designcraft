@@ -538,6 +538,10 @@ impl Act {
                 announce_refusal(app, moved);
             }
             Act::MoveToGroup { names, group } => {
+                // As a drag of them: in the list's order, not the order they were picked in.
+                let mut order = super::defaults::shown(app).0.swatch_display_order();
+                order.retain(|name| names.contains(name));
+                let names = order;
                 let params = json!({ "swatches": names, "group": group });
                 let moved = groups::move_swatches(app, "swatch.moveToGroup", params, &names, group.as_deref());
                 announce_refusal(app, moved);

@@ -60,14 +60,15 @@ pub fn request_groups(app: &mut DesignApp, groups: Vec<String>) {
     }
 }
 
-/// The swatches in the colour groups `groups` of the active document, each once.
+/// The swatches that go with the colour groups `groups` of the active document, each once. A special swatch that a damaged
+/// document has in a group stays.
 fn members(app: &DesignApp, groups: &[String]) -> Vec<String> {
     let Some(st) = app.session.active() else { return Vec::new() };
     let mut names: Vec<String> = Vec::new();
     for group in groups {
         let held = st.doc.color_groups.iter().find(|g| g.name == *group).map_or(&[][..], |g| g.swatches.as_slice());
         for name in held {
-            if !names.contains(name) {
+            if !names.contains(name) && st.doc.swatch(name).is_some_and(|w| !w.locked) {
                 names.push(name.clone());
             }
         }
@@ -355,6 +356,23 @@ mod tests {
         let d = doc(h.state());
         assert!(d.color_groups.is_empty() && d.swatch("Brand").is_none());
         assert_eq!(d.item(id).unwrap().fill.swatch, "Sea");
+    }
+
+    /// A special swatch that a damaged document has in the group doesn't keep the dialog from asking.
+    #[test]
+    fn a_group_with_a_special_swatch_in_it_still_asks_what_replaces_the_others() {
+        let (mut app, _) = app();
+        app.run("swatch.newColorGroup", json!({"name": "Kit", "swatches": ["Brand"]})).unwrap();
+        app.session
+            .edit(|d, _| {
+                d.color_groups[0].swatches.push("[Black]".into());
+                Ok(())
+            })
+            .unwrap();
+        request_groups(&mut app, vec!["Kit".to_owned()]);
+        assert_eq!(app.ui.dialog.as_ref().map(|d| d.id.as_str()), Some(ID));
+        crate::dialogs::confirm(&mut app).unwrap();
+        assert!(doc(&app).color_groups.is_empty() && doc(&app).swatch("[Black]").is_some());
     }
 
     #[test]

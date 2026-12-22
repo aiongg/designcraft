@@ -2,7 +2,8 @@
 //! keeps the selection and the folders in step, and says what happened.
 
 use craft_ui_widgets::contract::{DropAt, PendingDrop, request_rename};
-use egui::{Context, Id};
+use craft_ui_widgets::runtime::pointer;
+use egui::{Context, Id, Rect};
 use serde_json::{Value, json};
 
 use super::defaults::shown;
@@ -95,7 +96,8 @@ pub(super) fn ungroup(app: &mut DesignApp, name: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// `swatch.renameColorGroup`: the group's row stays selected, and folded if it was, under the new name.
+/// `swatch.renameColorGroup`: the group's row stays selected, and folded if it was, under the new name. The old name keeps
+/// its state too, for Undo.
 pub(crate) fn rename(app: &mut DesignApp, name: &str, to: &str) -> Result<Value, String> {
     let done = app.run("swatch.renameColorGroup", json!({"name": name, "to": to}))?;
     let now = done["name"].as_str().unwrap_or(name);
@@ -104,7 +106,6 @@ pub(crate) fn rename(app: &mut DesignApp, name: &str, to: &str) -> Result<Value,
     }
     if let Some(ctx) = &app.egui_ctx {
         set_group_open(ctx, now, group_open(ctx, name));
-        set_group_open(ctx, name, true);
     }
     let (_, doc) = shown(app);
     let list = app.ui.lists.swatches.of(doc);
@@ -179,12 +180,30 @@ pub(super) fn click_folder(ctx: &Context, list: Id, name: &str) {
     ctx.data_mut(|d| d.insert_temp(folded_id(list), name.to_owned()));
 }
 
-/// The last click on a folder in `list` was the first of a double click, which renames: the folder goes back to how it
-/// was.
-pub(super) fn unclick_folder(ctx: &Context, list: Id) {
-    let Some(name) = ctx.data(|d| d.get_temp::<String>(folded_id(list))) else { return };
+/// The click on the folder of the group `name` in `list` is the second of a double click, which renames: when the first
+/// one folded or opened it, it goes back to how it was.
+pub(super) fn unclick_folder(ctx: &Context, list: Id, name: &str) {
+    if ctx.data(|d| d.get_temp::<String>(folded_id(list))).is_some_and(|clicked| clicked == name) {
+        forget_click(ctx, list);
+        set_group_open(ctx, name, !group_open(ctx, name));
+    }
+}
+
+/// A click on a folder in `list` did something else than [`click_folder`], so the next one takes nothing back.
+pub(super) fn forget_click(ctx: &Context, list: Id) {
     ctx.data_mut(|d| d.remove::<String>(folded_id(list)));
-    set_group_open(ctx, &name, !group_open(ctx, &name));
+}
+
+/// Whether this pass brings the second press of a double click, on `rect`.
+pub(super) fn second_press_on(ctx: &Context, rect: Rect) -> bool {
+    let press = pointer::frame(ctx).press;
+    press.is_some_and(|press| press.button == craft_behavior::PointerButton::Primary && press.clicks == 2 && rect.contains(press.origin))
+}
+
+/// Whether the press that `list` holds has become a drag.
+pub(super) fn drag_held(ctx: &Context, list: Id) -> bool {
+    let frame = pointer::frame(ctx);
+    pointer::held_press_in(ctx, list).zip(frame.pos).is_some_and(|(press, at)| press.origin.distance(at) > frame.slop)
 }
 
 /// Opens the name field of the group row `key` in `list`.
