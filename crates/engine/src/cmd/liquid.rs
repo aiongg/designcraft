@@ -207,6 +207,7 @@ fn copy_layout(
         (pg.width, pg.height, pg.margins, pg.columns, pg.parent) =
             (from_pg.width, from_pg.height, from_pg.margins, from_pg.columns.clone(), from_pg.parent);
         pg.liquid = rule.unwrap_or(from_pg.liquid);
+        pg.overridden = from_pg.overridden.clone();
         pg.guides = from_pg
             .guides
             .iter()
@@ -218,7 +219,7 @@ fn copy_layout(
                 g
             })
             .collect();
-        sp.relayout();
+        sp.relayout_with_items(&owners);
         let Some((copy, to)) = sp.pages.get(tj).map(|p| (p.id, p.bounds())) else { continue };
         let new = super::object::duplicate_from(d, &src, &ids, SpreadRef::Doc(ti), designcraft_geom::Vec2::new(to.x0 - pb.x0, to.y0 - pb.y0))?;
         new.iter().for_each(|id| owners.record(*id, copy));

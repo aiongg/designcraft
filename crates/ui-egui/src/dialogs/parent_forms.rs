@@ -197,7 +197,7 @@ pub(crate) fn say_loaded(app: &mut DesignApp, result: &Value) {
 
 /// `text`, and what else the user should know of `result`: new prefixes, overrides that lost their parent object, button
 /// actions left out and warnings.
-fn say(app: &mut DesignApp, text: String, result: &Value) {
+pub(super) fn say(app: &mut DesignApp, text: String, result: &Value) {
     let count = |key: &str| result.get(key).and_then(Value::as_u64).unwrap_or(0);
     let mut notes = vec![text];
     let renamed = result.get("renamed").and_then(Value::as_array).into_iter().flatten();

@@ -17,7 +17,7 @@ fn home(doc: &Document, id: PageId) -> Option<&Spread> {
 }
 
 /// Settles the panel after a command moved `pages`, absolute indices in `was`, the document before it.
-pub(super) fn settle_moved(app: &mut DesignApp, was: &Document, pages: &[usize]) {
+pub(crate) fn settle_moved(app: &mut DesignApp, was: &Document, pages: &[usize]) {
     let ids: Vec<PageId> = pages.iter().filter_map(|abs| was.page(*abs)).map(|page| page.id).collect();
     let Some(first) = ids.first().copied() else { return };
     let Some(now) = app.session.active().map(|st| st.doc.clone()) else { return };
@@ -31,7 +31,7 @@ pub(super) fn settle_moved(app: &mut DesignApp, was: &Document, pages: &[usize])
 }
 
 /// Makes page `id` the target, bringing it into view when it is out of it.
-fn target(app: &mut DesignApp, doc: &Document, id: PageId) {
+pub(super) fn target(app: &mut DesignApp, doc: &Document, id: PageId) {
     // While parents are edited, the target is one of their pages.
     if app.session.active().is_none_or(|st| st.editing_parents) {
         return;

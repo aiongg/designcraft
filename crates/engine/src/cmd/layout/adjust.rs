@@ -184,6 +184,19 @@ impl LayoutSnapshot {
         LayoutSnapshot { doc: d.clone(), pages, items, ruled }
     }
 
+    /// Leave out the frames of the primary story that have another place or shape in `d`: a parent applied since gave them
+    /// those of its own primary text frame, which fit its lines.
+    pub fn leave_out_reflowed(&mut self, d: &Document) {
+        let Some(story) = d.settings.primary_story.and_then(|sid| d.story(sid)) else { return };
+        for id in &story.frames {
+            if let (Some(was), Some(now)) = (self.doc.item(*id), d.item(*id))
+                && (was.xf != now.xf || was.path != now.path)
+            {
+                self.items.remove(id);
+            }
+        }
+    }
+
     /// Whether [`adjust_layout`] moves this page's objects. A resize must not run the page's rule
     /// or anchor for them then.
     pub fn adjusts(&self, page: PageId) -> bool {

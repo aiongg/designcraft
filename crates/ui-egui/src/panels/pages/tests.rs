@@ -542,17 +542,44 @@ mod framework_path {
     fn the_page_menu_follows_indesigns_order() {
         let mut h = open(app_with(2, false), vec2(320.0, 700.0));
         right_click(&mut h, "Page 1");
-        let ys: Vec<f32> =
-            ["Insert Pages…", "Move Pages…", "Duplicate Spread", "Duplicate Spread at End of Document", "Delete Page", "Apply Parent to Pages…"]
-                .iter()
-                .map(|label| h.get_by_label(label).rect().center().y)
-                .collect();
+        let labels = [
+            "Insert Pages…",
+            "Move Pages…",
+            "Duplicate Page",
+            "Duplicate Spread",
+            "Duplicate Spread at End of Document",
+            "Delete Page",
+            "Apply Parent to Pages…",
+        ];
+        let ys: Vec<f32> = labels.iter().map(|label| h.get_by_label(label).rect().center().y).collect();
         assert!(ys.windows(2).all(|w| w[0] < w[1]), "{ys:?}");
         click(&mut h, "Duplicate Spread at End of Document");
         assert_eq!(document(&h).page_count(), 3);
         right_click(&mut h, "Page 1");
         click(&mut h, "Insert Pages…");
         assert!(h.state().ui.dialog.as_ref().is_some_and(|d| d.id == "insertPages"));
+    }
+
+    /// Duplicate Page copies the page the menu is opened on, which selects and targets the copy. On several selected pages it
+    /// is disabled and says why.
+    #[test]
+    fn duplicate_page_copies_one_page_of_a_spread_and_not_several() {
+        let mut h = open(app_with(5, true), vec2(320.0, 900.0));
+        let old: Vec<PageId> = document(&h).pages().map(|(_, _, p)| p.id).collect();
+        right_click(&mut h, "Page 3");
+        click(&mut h, "Duplicate Page");
+        steps(&mut h, 3);
+        let doc = document(&h);
+        let now: Vec<PageId> = doc.pages().map(|(_, _, p)| p.id).collect();
+        assert_eq!((now.len(), &now[..3], &now[4..]), (6, &old[..3], &old[3..]));
+        assert_eq!(explicit_selection(h.state(), &doc), Some(vec![3]));
+        assert_eq!(crate::canvas::current_page(h.state()), Some(3));
+        click(&mut h, "Page 2");
+        click_mods(&mut h, "Page 3", Modifiers::SHIFT);
+        right_click(&mut h, "Page 3");
+        let row = h.get_by_label("Duplicate Page");
+        assert!(row.accesskit_node().is_disabled());
+        assert!(row.accesskit_node().description().is_some_and(|why| why.contains("Select one page")));
     }
 
     /// Switching to a document whose thumbnails are all current stores that document in the clock, so the next frames do not
@@ -1410,7 +1437,7 @@ mod framework_path {
         assert_eq!(h.state().app.session.doc().unwrap().doc.page_count(), 4);
     }
 
-    /// Move Pages… from the page menu keeps `{from, to}` for a single/unselected page and opens `{pages}` for a multi-selection.
+    /// Move Pages… from the page menu opens on the page clicked, or on the selected pages when it is one of them.
     #[test]
     fn move_pages_from_menu_opens_group_dialog_for_multi_selection_and_moves_together() {
         let mut h = open(app_with(4, false), vec2(300.0, 760.0));
@@ -1427,8 +1454,7 @@ mod framework_path {
         right_click(&mut h, "Page 3");
         click(&mut h, "Move Pages…");
         let d = h.state().ui.dialog.as_ref().expect("single Move Pages dialog");
-        assert_eq!(d.id, "cmd:layout.pages.move");
-        assert_eq!((d.fields.get("from"), d.fields.get("to"), d.fields.get("pages")), (Some(&json!(2)), Some(&json!(2)), None));
+        assert_eq!((d.id.as_str(), d.s("pages").as_str()), ("movePages", "3"));
         h.state_mut().ui.dialog = None;
         steps(&mut h, 2);
 
@@ -1436,9 +1462,8 @@ mod framework_path {
         right_click(&mut h, "Page 2");
         click(&mut h, "Move Pages…");
         let d = h.state_mut().ui.dialog.as_mut().expect("group Move Pages dialog");
-        assert_eq!(d.id, "cmd:layout.pages.move");
-        assert_eq!((d.fields.get("pages"), d.fields.get("from")), (Some(&json!([1, 3])), None));
-        d.fields.insert("before".into(), json!("0"));
+        assert_eq!((d.id.as_str(), d.s("pages").as_str()), ("movePages", "2, 4"));
+        d.fields.insert("destination".into(), json!("start"));
         crate::dialogs::confirm(h.state_mut()).unwrap();
         steps(&mut h, 3);
         assert_eq!(ids(&h), [orig[1], orig[3], orig[0], orig[2]]);
@@ -1453,7 +1478,7 @@ mod framework_path {
         click_at(&mut h, empty_below, PointerButton::Secondary);
         click(&mut h, "Move Pages…");
         let d = h.state().ui.dialog.as_ref().expect("single selected Move Pages dialog from empty menu");
-        assert_eq!((d.fields.get("from"), d.fields.get("to"), d.fields.get("pages")), (Some(&json!(3)), Some(&json!(3)), None));
+        assert_eq!(d.s("pages"), "4");
         h.state_mut().ui.dialog = None;
         steps(&mut h, 2);
 
@@ -1463,7 +1488,7 @@ mod framework_path {
         click_at(&mut h, empty_below, PointerButton::Secondary);
         click(&mut h, "Move Pages…");
         let d = h.state().ui.dialog.as_ref().expect("fallback cur Move Pages dialog from empty menu");
-        assert_eq!((d.fields.get("from"), d.fields.get("to"), d.fields.get("pages")), (Some(&json!(0)), Some(&json!(0)), None));
+        assert_eq!(d.s("pages"), "1");
     }
 
     /// Move Pages to Document… opens on the page and the other open document, and OK moves the page there.
@@ -1477,9 +1502,9 @@ mod framework_path {
         right_click(&mut h, "Page 2");
         click(&mut h, "Move Pages to Document…");
         let d = h.state().ui.dialog.as_ref().expect("Move Pages to Document dialog");
-        assert_eq!(d.id, "cmd:layout.pages.moveToDocument");
+        assert_eq!(d.id, "movePages");
         let other = h.state().session.documents()[1].uid;
-        assert_eq!((d.s("pages"), d.fields.get(crate::dialogs::DOCUMENT_UID)), ("2".to_owned(), Some(&json!(other))));
+        assert_eq!((d.s("pages"), d.s("to")), ("2".to_owned(), other.to_string()));
         crate::dialogs::confirm(h.state_mut()).unwrap();
         steps(&mut h, 3);
         let docs = h.state().session.documents();
@@ -1507,7 +1532,7 @@ mod framework_path {
         right_click(&mut h, "Page 2");
         click(&mut h, "Move Pages…");
         let d = h.state_mut().ui.dialog.as_mut().expect("group Move Pages dialog");
-        d.fields.insert("before".into(), json!("0"));
+        d.fields.insert("destination".into(), json!("start"));
 
         h.state_mut().run("file.new", json!({"pages": 4, "facingPages": false})).unwrap();
         assert_eq!(h.state().session.documents().len(), 2);
@@ -1515,7 +1540,7 @@ mod framework_path {
         let err = crate::dialogs::confirm(h.state_mut()).unwrap_err();
         assert!(!err.is_empty());
         assert_eq!(doc_snaps(&h), before);
-        assert!(h.state().ui.dialog.as_ref().is_some_and(|d| d.id == "cmd:layout.pages.move" && !d.s("status").is_empty()));
+        assert!(h.state().ui.dialog.as_ref().is_some_and(|d| d.id == "movePages" && !d.s("status").is_empty()));
 
         // 2. Reordering pages in the same document while the grouped Move Pages… dialog is open.
         let mut h = open(app_with(4, false), vec2(300.0, 760.0));
@@ -1524,14 +1549,14 @@ mod framework_path {
         right_click(&mut h, "Page 2");
         click(&mut h, "Move Pages…");
         let d = h.state_mut().ui.dialog.as_mut().expect("group Move Pages dialog");
-        d.fields.insert("before".into(), json!("0"));
+        d.fields.insert("destination".into(), json!("start"));
 
         h.state_mut().run("layout.pages.move", json!({"from": 0, "to": 3})).unwrap();
         let before = doc_snaps(&h);
         let err = crate::dialogs::confirm(h.state_mut()).unwrap_err();
         assert!(!err.is_empty());
         assert_eq!(doc_snaps(&h), before);
-        assert!(h.state().ui.dialog.as_ref().is_some_and(|d| d.id == "cmd:layout.pages.move" && !d.s("status").is_empty()));
+        assert!(h.state().ui.dialog.as_ref().is_some_and(|d| d.id == "movePages" && !d.s("status").is_empty()));
     }
 
     /// Shift+clicking a page or spread badge after explicitly clearing selection selects only the clicked target rather than

@@ -75,9 +75,10 @@ mod framework {
             if let Some(uid) = selected {
                 strip = strip.selected(uid);
             }
-            strip.show(ui).events
+            strip.show(ui)
         });
-        let events = band.inner;
+        let events = band.inner.events;
+        panels::pages::take_pages_on_tabs(app, ui, band.response.rect, band.inner.hovered);
         // The rule along the band's bottom edge, in the border colour, as main's strip had it.
         ui.painter().line_segment([band.response.rect.left_bottom(), band.response.rect.right_bottom()], egui::Stroke::new(1.0, t.border));
         let index_of = |uid: u64| docs.iter().position(|d| d.0 == uid);
@@ -106,6 +107,8 @@ mod framework {
         Step(&'static str),
         PageBox(usize),
         Preflight,
+        /// Find Missing Links… in the open document of this uid.
+        FindMissing(u64),
     }
 
     /// A page step button beside the page box.
@@ -155,6 +158,7 @@ mod framework {
         let page_box = crate::canvas::page_box(app);
         let errors = if has_doc { panels::preflight_errors(app, ui.ctx()) } else { None };
         let status = app.ui.status.clone();
+        let find_missing = app.ui.missing_links_offer.as_ref().filter(|(_, said)| *said == status).map(|(uid, _)| *uid);
         let mut asks: Vec<Ask> = Vec::new();
         let preflight_count = match errors {
             // The active document's first check hasn't ended.
@@ -245,6 +249,11 @@ mod framework {
                         asks.push(Ask::Preflight);
                     }
                 });
+                if let Some(uid) = find_missing
+                    && Button::new(tr("Find Missing Links…")).id_salt("status_find_missing").variant(Variant::GHOST).show(ui).clicked()
+                {
+                    asks.push(Ask::FindMissing(uid));
+                }
                 Text::new(status.clone()).role(TypeRole::Caption).shade(Shade::Muted).sizing(Sizing::FillWidth).show(ui);
             });
         });
@@ -259,6 +268,13 @@ mod framework {
                 Ask::PageBox(i) => {
                     if let Some(b) = &page_box {
                         crate::canvas::page_box_go(app, b, i);
+                    }
+                }
+                Ask::FindMissing(uid) => {
+                    app.ui.missing_links_offer = None;
+                    if let Some(index) = app.session.documents().iter().position(|st| st.uid == uid) {
+                        let _ = app.run("file.activate", json!({"index": index}));
+                        let _ = app.run("links.findMissingDialog", json!({}));
                     }
                 }
                 Ask::Preflight => {

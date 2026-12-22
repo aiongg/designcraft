@@ -112,6 +112,8 @@ pub const MENUS: &[(&str, &[&str])] = &[
         "Layout",
         &[
             ">Pages",
+            "cmd:layout.pages.add",
+            "cmd:layout.pages.addAtEnd",
             "cmd:layout.pages.insert",
             "cmd:layout.pages.move",
             "cmd:layout.pages.moveToDocument",

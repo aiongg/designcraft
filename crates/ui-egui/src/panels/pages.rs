@@ -7,7 +7,9 @@ use designcraft_doc::{Document, PageId};
 use egui::Color32;
 use serde_json::json;
 
+pub(crate) use self::added::{active_page, add_page, chosen_pages, duplicate_page, settle_added};
 use self::menu::{Act, MenuEntry, empty_entries, layout_entries, page_entries, parent_menu_entries, select_by_name_entries};
+pub(crate) use self::moved::settle_moved;
 pub(crate) use self::names::NamedList;
 use self::names::{ByName, Naming};
 pub(crate) use self::parent_acts::activate as activate_parent_command;
@@ -19,6 +21,7 @@ pub(crate) use self::selection::{
 pub(super) use self::selection::{
     clear_page_selection, parent_selection, select_page_range, select_single_page, select_spread_pages, selected_pages, toggle_page_selection,
 };
+pub(crate) use self::tab_drop::take_pages_on_tabs;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 use self::thumbs::{MAX_IN_FLIGHT, begin, ended};
 #[cfg(test)]
@@ -614,6 +617,7 @@ pub(crate) fn open_parent_options(app: &mut DesignApp, doc: &designcraft_doc::Do
     app.ui.dialog = Some(d);
 }
 
+mod added;
 mod flow;
 mod framework;
 mod island;
@@ -626,6 +630,7 @@ mod selection;
 mod spread_drop;
 mod spread_rows;
 mod state_icons;
+mod tab_drop;
 mod thumbs;
 
 #[cfg(test)]

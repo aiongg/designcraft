@@ -390,9 +390,15 @@ impl Document {
             return Err(full(have, count));
         }
         let step = usize::from(!before);
-        let pages = self.make_inserted_pages(abs.saturating_add(step), count, parent);
-        let ids = pages.iter().map(|p| p.id).collect();
-        self.put_pages(&self.page_owners(), si, pi.saturating_add(step), pages);
+        let at = abs.saturating_add(step);
+        let owners = self.page_owners();
+        let resized = self.new_page_sizes(at, parent);
+        let pages = self.make_inserted_pages(at, count, parent);
+        let ids: Vec<PageId> = pages.iter().map(|p| p.id).collect();
+        self.put_pages(&owners, si, pi.saturating_add(step), pages);
+        if let Some(sizes) = resized {
+            self.size_like_parent(&owners, &ids, &sizes);
+        }
         Ok(ids)
     }
 

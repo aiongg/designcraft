@@ -1,10 +1,11 @@
 //! `links.unlink` (a graphic or text file stops following its file) and `links.summary` (what is
 //! missing or modified, for the warnings before output and on open).
 
+use std::collections::BTreeSet;
 use std::path::Path;
 use std::sync::Arc;
 
-use designcraft_doc::{Asset, AssetData, AssetId, Content, Document, ItemId, PdfCrop, Storage};
+use designcraft_doc::{Asset,AssetData, AssetId, Content, Document, ItemId, PdfCrop, Storage};
 use serde_json::{Value, json};
 
 use super::{ImageChecks, LinkSelector, embed, file_name, image_status, link_selector, session_rows};
@@ -124,20 +125,32 @@ fn unlinked(a: &Asset, document: Option<&Path>, images: &mut ImageChecks) -> Res
 /// changed, by the statuses of `links.list`, and how many are still being checked. An
 /// auto-embedded graphic whose file is missing isn't listed: the document has its bytes.
 pub(super) fn summary(s: &mut Session, _: &Value) -> Result<Value> {
+    let [missing, modified, checking] = problems(s, |_| true)?;
+    Ok(json!({"missing": missing, "modified": modified, "checking": checking.len()}))
+}
+
+/// `links.summary` of the graphics `assets` alone, for a command that brought them: `{missing, modified}`.
+pub(in crate::cmd) fn summary_of(s: &mut Session, assets: &BTreeSet<AssetId>) -> Result<Value> {
+    let brought = |row: &Value| row.get("asset").and_then(Value::as_u64).is_some_and(|id| assets.contains(&AssetId(id)));
+    // Looking at the document's files is only worth it when some of them came.
+    let [missing, modified, _] = if assets.is_empty() { Default::default() } else { problems(s, brought)? };
+    Ok(json!({"missing": missing, "modified": modified}))
+}
+
+/// The links `of` picks from `links.list`: the missing ones, the modified ones, and the names of those still being checked.
+fn problems(s: &mut Session, of: impl Fn(&Value) -> bool) -> Result<[Vec<Value>; 3]> {
     let rows = session_rows(s)?;
-    let mut missing = Vec::new();
-    let mut modified = Vec::new();
-    let mut checking = 0usize;
-    for row in &rows {
+    let (mut missing, mut modified, mut checking) = (Vec::new(), Vec::new(), Vec::new());
+    for row in rows.iter().filter(|row| of(row)) {
         let name = row.get("name").cloned().unwrap_or(Value::Null);
         let auto_embedded = row.get("autoEmbedded").and_then(Value::as_bool) == Some(true);
         match (row.get("status").and_then(Value::as_str), row.get("asset"), row.get("story")) {
-            (Some("checking"), ..) => checking += 1,
+            (Some("checking"), ..) => checking.push(name),
             (Some("missing"), Some(asset), _) if !auto_embedded => missing.push(json!({"asset": asset, "name": name})),
             (Some("modified"), Some(asset), _) => modified.push(json!({"asset": asset, "name": name})),
             (Some("modified"), None, Some(story)) => modified.push(json!({"story": story, "name": name})),
             _ => {}
         }
     }
-    Ok(json!({"missing": missing, "modified": modified, "checking": checking}))
+    Ok([missing, modified, checking])
 }
