@@ -172,6 +172,7 @@ enum Action {
     Run(&'static str, Value),
     ApplyStroke(String),
     ColorTheme,
+    RgbToCmyk,
     /// Select by Name: the list arms itself before the actions run.
     SelectByName,
 }
@@ -186,9 +187,28 @@ fn run_actions(app: &mut DesignApp, actions: Vec<Action>) {
                 let _ = crate::panels::apply_swatch(app, true, &name, None);
             }
             Action::ColorTheme => crate::menus::activate(app, "swatch.addColorTheme", &Value::Null),
+            Action::RgbToCmyk => rgb_to_cmyk(app),
             Action::SelectByName => {}
         }
     }
+}
+
+/// Convert RGB to CMYK, with what it did in the status bar.
+fn rgb_to_cmyk(app: &mut DesignApp) {
+    let Ok(done) = app.run("prepress.convertRgbToCmyk", json!({"scope": "swatches"})) else { return };
+    let lang = app.ui.language.clone();
+    let mut said = match done["swatches"].as_u64() {
+        None | Some(0) => tr(&lang, "No RGB swatches to convert").to_owned(),
+        Some(1) => tr(&lang, "1 RGB swatch converted to CMYK").to_owned(),
+        Some(n) => tr(&lang, "{n} RGB swatches converted to CMYK").replace("{n}", &n.to_string()),
+    };
+    if done["skippedLocked"].as_array().is_some_and(|names| !names.is_empty()) {
+        said = format!("{said}; {}", tr(&lang, "locked swatches stay RGB"));
+    }
+    if done["warnings"].is_array() {
+        said = format!("{said}; {}", tr(&lang, "color management is off, so no profile was used"));
+    }
+    app.status_announced(said);
 }
 
 /// Whether the row `key` still stands in `doc`'s list: a swatch at the top level or in its colour group, or a colour
@@ -555,8 +575,8 @@ fn footer(app: &mut DesignApp, ui: &mut Ui, doc: &designcraft_doc::Document, ide
     run_actions(app, actions);
 }
 
-/// The panel menu: Swatch Options of the swatch in front, Color Theme, the Ink Manager, New Color Group and the
-/// swatch files.
+/// The panel menu: Swatch Options of the swatch in front, Color Theme, the Ink Manager, Convert RGB to CMYK, New Color
+/// Group and the swatch files.
 fn panel_menu(ui: &mut Ui, lang: &str, identity: (u64, u64), current: Option<String>) -> Vec<Action> {
     let opener = IconButton::new(IconSpec::svg(crate::icons::id("menu")))
         .id_salt(("swatches-menu-opener", identity))
@@ -578,6 +598,9 @@ fn panel_menu(ui: &mut Ui, lang: &str, identity: (u64, u64), current: Option<Str
             }
             if item(ui, "Ink Manager…", true) {
                 picked.push(Action::Run("app.inkManager", json!({})));
+            }
+            if item(ui, "Convert RGB to CMYK", true) {
+                picked.push(Action::RgbToCmyk);
             }
             if item(ui, "New Color Group", true) {
                 picked.push(Action::Run("swatch.newColorGroup", json!({})));

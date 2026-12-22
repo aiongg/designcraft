@@ -467,6 +467,33 @@ impl Document {
         }
     }
 
+    /// The swatches `items` name: in their paint and effects, in what they hold, and in the text of
+    /// their frames with its tables, notes and anchored objects. Colours that come from a style are
+    /// the style's, not listed here.
+    pub fn swatches_named_by<'a>(&self, items: impl IntoIterator<Item = &'a Item>) -> BTreeSet<String> {
+        let used = RefCell::new(BTreeSet::new());
+        let collect = |v: &mut String| {
+            if !used.borrow().contains(v.as_str()) {
+                used.borrow_mut().insert(v.clone());
+            }
+        };
+        let n = Names { visit: &collect };
+        let mut seen = BTreeSet::new();
+        for item in items {
+            // A copy: collecting changes nothing, but the walk takes what it visits mutably.
+            n.item(&mut item.clone(), 0);
+            frame_stories(item, 0, &mut seen);
+        }
+        let mut todo: Vec<crate::StoryId> = seen.iter().copied().collect();
+        while let Some(id) = todo.pop() {
+            let Some(st) = self.story(id) else { continue };
+            let mut inner = BTreeSet::new();
+            collect_names(&n, st, 0, &mut inner);
+            todo.extend(inner.into_iter().filter(|s| seen.insert(*s)));
+        }
+        used.into_inner()
+    }
+
     /// How often objects and styles name each swatch. The walk works on a copy of every item, text
     /// and style, so this is for a command, not for every frame.
     fn swatch_ref_counts(&self) -> HashMap<String, (usize, usize)> {

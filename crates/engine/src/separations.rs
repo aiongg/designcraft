@@ -88,7 +88,7 @@ impl std::fmt::Debug for Sheet {
 
 /// The area spread `si`'s print PDF page covers, in spread coordinates (the trim and the bleed,
 /// as the PDF writer lays out a spread sheet).
-fn sheet_area(doc: &Document, si: usize) -> Option<Rect> {
+pub(crate) fn sheet_area(doc: &Document, si: usize) -> Option<Rect> {
     let sp = doc.spreads.get(si)?;
     let b = doc.settings.bleed.map(|v| if v.is_finite() { v.max(0.0) } else { 0.0 });
     // Bleed is top, bottom, inside, outside; single-sided pages read inside as left.

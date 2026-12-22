@@ -14,7 +14,7 @@ use super::{CommandSpec, LinkListChecks, bad, cmd, has_doc};
 use crate::{Result, Session};
 
 mod hyphenation;
-mod ink_limit;
+pub(crate) mod ink_limit;
 mod white_overprint;
 
 #[derive(Clone, Debug, Serialize)]
@@ -35,7 +35,7 @@ pub fn specs() -> Vec<CommandSpec> {
         "{minPpi?: 150, inkLimit?: percent (total ink; each spread is separated at 72 dpi as ink.separations does)} → issues [{severity, kind, message, item?, page?}]", has_doc, run)]
 }
 
-fn page_of(d: &Document, sr: SpreadRef, it: &Item, parent: Affine) -> Option<usize> {
+pub(crate) fn page_of(d: &Document, sr: SpreadRef, it: &Item, parent: Affine) -> Option<usize> {
     let SpreadRef::Doc(si) = sr else { return None };
     let sp = d.spreads.get(si)?;
     // Item bounds include its own transform; ancestors bring the frame into spread space.

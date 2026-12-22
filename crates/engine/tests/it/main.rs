@@ -26,6 +26,8 @@ mod find_codes;
 mod find_footnotes;
 mod find_objects;
 mod find_scope;
+#[cfg(not(target_arch = "wasm32"))]
+mod gradient_plates;
 mod hyperlink_cell_text;
 mod image_color_settings;
 mod insert_pages_bounds;
@@ -55,6 +57,7 @@ mod save_readability;
 mod save_state_atomicity;
 #[cfg(not(target_arch = "wasm32"))]
 mod scripting_guide;
+mod separation_check;
 #[cfg(not(target_arch = "wasm32"))]
 mod stored_lab;
 mod story_marks;

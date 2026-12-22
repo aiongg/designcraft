@@ -88,6 +88,15 @@ impl Exporter<'_> {
                 s.color = c.unwrap_or(s.color);
             }
         }
+        // [Paper] prints no ink, whatever color the screen shows it in: white, in the space of the others.
+        let paper = |s: &designcraft_color::GradientStop| s.swatch.as_deref() == Some(designcraft_color::swatch::PAPER);
+        if self.for_print() && g.stops.iter().any(paper) {
+            let rgb = g.stops.iter().any(|s| !paper(s) && matches!(s.color, Color::Rgb { .. }));
+            let white = if rgb { Color::WHITE } else { Color::cmyk(0.0, 0.0, 0.0, 0.0) };
+            for s in g.to_mut().stops.iter_mut().filter(|s| paper(s)) {
+                s.color = white;
+            }
+        }
         if out.to_cmyk.is_none() && g.stops.iter().any(|s| matches!(s.color, Color::Lab { .. })) {
             for s in &mut g.to_mut().stops {
                 s.color = out.resolve(&s.color);

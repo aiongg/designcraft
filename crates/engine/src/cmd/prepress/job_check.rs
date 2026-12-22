@@ -1,0 +1,237 @@
+//! `prepress.separationCheck`: what to look at in a document before its plates are made. The notes
+//! change nothing and stop nothing.
+
+use std::collections::BTreeSet;
+
+use craft_prepress::MAX_SPOT_INKS;
+use designcraft_color::{Color, ColorType, Swatch, SwatchValue};
+use designcraft_compose::Cache;
+use designcraft_doc::{Document, Item, StrokeType};
+use designcraft_pdf::inks::{DocInk, InkKind, ink_list};
+use serde_json::{Value, json};
+
+use super::printed::each_printed;
+use crate::cmd::preflight::ink_limit;
+use crate::cmd::{CommandSpec, bad, cmd, has_doc};
+use crate::{Result, Session, trapping};
+
+const ID: &str = "prepress.separationCheck";
+/// How many colours, inks, graphics or areas a note names; its count says how many there are.
+const MAX_ITEMS: usize = 10;
+
+pub(super) fn spec() -> CommandSpec {
+    cmd!(query "prepress.separationCheck", "Check Job for Separations", [], None,
+        "{inkLimit?: percent (total ink; separates every spread, as preflight.run), flatten?: high|medium|low|ppi (the flattener the job names, as file.exportPdf)} → {notes: [{kind, severity: warning|info, message, count?, items?: the first 10}]} — what to look at before separating the document; each kind once, warnings first, and nothing changes. Kinds: rgbColor (count = swatches + unnamed + locked; items {swatch}), spotDuplicate (items {inks: [a, b]}), spotLimit, inkLimit (items {message, page: from 1}), flattener, spotConverted (items {ink, target: an ink or \"process\"}), overprint (count of objects), trapping (count of trap presets in the document; absent once this version traps)",
+        has_doc, check)
+}
+
+/// The notes so far, warnings apart from the rest.
+#[derive(Default)]
+struct Notes {
+    warnings: Vec<Value>,
+    info: Vec<Value>,
+}
+
+impl Notes {
+    fn warn(&mut self, kind: &str, message: impl Into<String>) -> &mut Value {
+        push(&mut self.warnings, kind, "warning", message.into())
+    }
+
+    fn info(&mut self, kind: &str, message: impl Into<String>) -> &mut Value {
+        push(&mut self.info, kind, "info", message.into())
+    }
+}
+
+fn push<'a>(list: &'a mut Vec<Value>, kind: &str, severity: &str, message: String) -> &'a mut Value {
+    list.push(json!({"kind": kind, "severity": severity, "message": message}));
+    let last = list.len() - 1;
+    &mut list[last]
+}
+
+/// "1 object", "3 objects".
+fn counted(n: usize, one: &str, many: &str) -> String {
+    format!("{n} {}", if n == 1 { one } else { many })
+}
+
+/// `values`, as far as a note lists them.
+fn listed(values: impl IntoIterator<Item = Value>) -> Value {
+    values.into_iter().take(MAX_ITEMS).collect()
+}
+
+fn check(s: &mut Session, p: &Value) -> Result<Value> {
+    let limit = match p.get("inkLimit") {
+        None | Some(Value::Null) => None,
+        Some(v) => Some(v.as_f64().filter(|v| v.is_finite() && *v >= 0.0).ok_or_else(|| bad(ID, "`inkLimit`: a percentage"))? as f32),
+    };
+    let flattens = crate::cmd::export::flatten_ppi(ID, p)?.is_some();
+    let st = s.doc()?;
+    let (d, cache) = (&st.doc, &s.cache);
+    let mut overprinting = 0;
+    let mut top: Vec<Item> = Vec::new();
+    each_printed(d, cache, &mut |it, _, on_page| {
+        overprinting += usize::from(overprints(d, it));
+        if on_page {
+            top.push(it.clone());
+        }
+    });
+    let inks = ink_list(d);
+    let mut notes = Notes::default();
+    rgb_colors(d, &top, &mut notes);
+    spot_duplicates(&inks, &mut notes);
+    spot_limit(d, &inks, &mut notes);
+    if let Some(limit) = limit {
+        ink_over(d, cache, limit, &mut notes)?;
+    }
+    spots_converted(&inks, &mut notes);
+    if overprinting > 0 {
+        let verb = if overprinting == 1 { "overprints" } else { "overprint" };
+        let objects = counted(overprinting, "object", "objects");
+        notes.info("overprint", format!("{objects} {verb} what is beneath. Overprint is kept on the plates."))["count"] = json!(overprinting);
+    }
+    if !trapping::AVAILABLE {
+        let presets = trapping::stored(d);
+        let unused = match presets {
+            0 => String::new(),
+            n => format!(" The {} of this document {} no effect.", counted(n, "trap preset", "trap presets"), if n == 1 { "has" } else { "have" }),
+        };
+        notes.info("trapping", format!("This version does not trap; plates are made without trapping.{unused}"))["count"] = json!(presets);
+    }
+    if flattens {
+        let lost = "The transparency flattener makes pictures of transparent areas: spot inks in them print as process colours, and overprinting there is lost.";
+        notes.warn("flattener", lost);
+    } else {
+        notes.info("flattener", "Transparency is separated as it is, without a flattener, so spot inks and overprinting in it are kept.");
+    }
+    let Notes { mut warnings, info } = notes;
+    warnings.extend(info);
+    Ok(json!({"notes": warnings}))
+}
+
+/// Whether the fill, stroke or stroke gap `it` paints is set to overprint, by itself or by its swatch.
+fn overprints(d: &Document, it: &Item) -> bool {
+    let (fill, st) = (&it.fill, &it.stroke);
+    let stroked = !st.is_none() && st.weight > 0.0;
+    (!fill.is_none() && d.set_to_overprint(&fill.swatch, fill.overprint))
+        || (stroked && d.set_to_overprint(&st.swatch, st.overprint))
+        // The gap shows between dashes, dots and stripes only.
+        || (stroked
+            && st.gap_swatch != designcraft_color::swatch::NONE
+            && !matches!(d.stroke_kind(&st.kind), StrokeType::Solid)
+            && d.set_to_overprint(&st.gap_swatch, st.gap_overprint))
+}
+
+/// The RGB value of a process swatch.
+fn is_rgb(w: &Swatch) -> bool {
+    matches!(w.value, SwatchValue::Color { color: Color::Rgb { .. }, color_type: ColorType::Process })
+}
+
+/// The gradient stops of `w` in an RGB colour of their own: without a swatch, or with one that is gone.
+fn rgb_stops(d: &Document, w: &Swatch) -> usize {
+    let SwatchValue::Gradient { gradient } = &w.value else { return 0 };
+    let own = |name: Option<&str>| name.is_none_or(|name| d.swatch(name).is_none());
+    gradient.stops.iter().filter(|stop| matches!(stop.color, Color::Rgb { .. }) && own(stop.swatch.as_deref())).count()
+}
+
+/// The swatches that `items` or a style name, and those they are made from.
+fn used_swatches(d: &Document, items: &[Item]) -> BTreeSet<String> {
+    let mut used = d.swatches_named_by(items);
+    let names: Vec<String> = d.swatches.iter().map(|w| w.name.clone()).collect();
+    used.extend(d.swatch_usages(&names).into_iter().filter(|usage| usage.styles > 0).map(|usage| usage.name));
+    let mut todo: Vec<String> = used.iter().cloned().collect();
+    while let Some(name) = todo.pop() {
+        let made_from = d.swatch(&name).map(Swatch::references).unwrap_or_default();
+        todo.extend(made_from.into_iter().filter(|name| used.insert(name.clone())));
+    }
+    used
+}
+
+/// The RGB swatches of the document, and the RGB colours without one that print. The special
+/// swatches can't be edited, so a locked one counts only where it prints.
+fn rgb_colors(d: &Document, items: &[Item], notes: &mut Notes) {
+    let mut names: Vec<&str> = d.swatches.iter().filter(|w| is_rgb(w) && !w.hidden && !w.locked).map(|w| w.name.as_str()).collect();
+    let swatches = names.len();
+    let (mut unnamed, mut locked) = (0, 0);
+    if d.swatches.iter().any(|w| rgb_stops(d, w) > 0 || is_rgb(w) && (w.hidden || w.locked)) {
+        let used = used_swatches(d, items);
+        for w in d.swatches.iter().filter(|w| used.contains(&w.name)) {
+            unnamed += rgb_stops(d, w);
+            if is_rgb(w) && w.locked {
+                locked += 1;
+                names.push(&w.name);
+            } else if is_rgb(w) && w.hidden {
+                unnamed += 1;
+            }
+        }
+    }
+    let count = swatches + unnamed + locked;
+    if count == 0 {
+        return;
+    }
+    let colors = counted(count, "RGB colour", "RGB colours");
+    let note = notes.warn("rgbColor", format!("{colors} will be converted to CMYK through the press profile when separating."));
+    (note["count"], note["swatches"], note["unnamed"], note["locked"]) = (json!(count), json!(swatches), json!(unnamed), json!(locked));
+    note["items"] = listed(names.into_iter().map(|name| json!({"swatch": name})));
+}
+
+fn spot_duplicates(inks: &[DocInk], notes: &mut Notes) {
+    // Each pair is listed with both of its inks: once here, by the first.
+    let mut told: BTreeSet<&str> = BTreeSet::new();
+    let mut pairs: Vec<(&str, &str)> = Vec::new();
+    for ink in inks {
+        told.insert(&ink.name);
+        pairs.extend(ink.duplicates.iter().filter(|other| !told.contains(other.name.as_str())).map(|other| (ink.name.as_str(), other.name.as_str())));
+    }
+    let count = inks.iter().filter(|ink| !ink.duplicates.is_empty()).count();
+    let message = match pairs[..] {
+        [] => return,
+        [(a, b)] => format!("{a} and {b} print on separate plates."),
+        _ => format!("{count} spot inks print the same ink as another on separate plates."),
+    };
+    let note = notes.warn("spotDuplicate", message);
+    note["count"] = json!(count);
+    note["items"] = listed(pairs.into_iter().map(|(a, b)| json!({"inks": [a, b]})));
+}
+
+/// Spots over the number a page separates into, not counting swatches nothing uses: a swatch
+/// library is no output.
+fn spot_limit(d: &Document, inks: &[DocInk], notes: &mut Notes) {
+    let plates: Vec<&str> =
+        inks.iter().filter(|ink| !matches!(ink.kind, InkKind::Process(_)) && ink.own_plate()).map(|ink| ink.name.as_str()).collect();
+    if plates.len() <= MAX_SPOT_INKS {
+        return;
+    }
+    let unused: BTreeSet<String> = d.unused_swatches().into_iter().collect();
+    let count = plates.into_iter().filter(|name| !unused.contains(*name)).count();
+    if count > MAX_SPOT_INKS {
+        let message =
+            format!("This document uses {count} spot inks. A page separates into {MAX_SPOT_INKS} at most; the inks over that are not separated.");
+        notes.warn("spotLimit", message)["count"] = json!(count);
+    }
+}
+
+fn ink_over(d: &Document, cache: &Cache, limit: f32, notes: &mut Notes) -> Result<()> {
+    let over = ink_limit::check(d, cache, limit)?;
+    if !over.is_empty() {
+        let areas = counted(over.len(), "area has", "areas have");
+        let note = notes.warn("inkLimit", format!("{areas} more than {limit:.0}% ink in all."));
+        note["count"] = json!(over.len());
+        note["items"] = listed(over.into_iter().map(|issue| json!({"message": issue.message, "page": issue.page.map(|page| page + 1)})));
+    }
+    Ok(())
+}
+
+/// The spots without a plate of their own: aliased, or printed as process colour.
+fn spots_converted(inks: &[DocInk], notes: &mut Notes) {
+    let gone: Vec<&DocInk> = inks.iter().filter(|ink| !matches!(ink.kind, InkKind::Process(_)) && !ink.own_plate()).collect();
+    let message = match gone[..] {
+        [] => return,
+        [ink] => match &ink.plate {
+            Some(plate) => format!("{} prints on the {plate} plate.", ink.name),
+            None => format!("{} prints as process colour.", ink.name),
+        },
+        _ => format!("{} spot inks have no plate of their own: they print on another plate or as process colour.", gone.len()),
+    };
+    let note = notes.info("spotConverted", message);
+    note["count"] = json!(gone.len());
+    note["items"] = listed(gone.into_iter().map(|ink| json!({"ink": ink.name, "target": ink.plate.as_deref().unwrap_or("process")})));
+}

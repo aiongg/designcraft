@@ -428,6 +428,7 @@ fn export_with_form_fields(
         show_groups: HashMap::new(),
         #[cfg(test)]
         pdf_preparations: 0,
+        plate_spots: None,
         layer_error: None,
         version,
         too_new: Vec::new(),
