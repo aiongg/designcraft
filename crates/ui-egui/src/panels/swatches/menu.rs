@@ -68,6 +68,10 @@ pub(super) struct PanelState {
     gradients_and_colors: bool,
     /// No document is open: the items act on the default swatches.
     pub(super) defaults: bool,
+    /// There is a swatch a tint can be made of.
+    has_base: bool,
+    /// The one swatch selected is the one in front, which its object has at a tint below 100 %.
+    pub(super) front_tinted: bool,
 }
 
 impl PanelState {
@@ -82,6 +86,8 @@ impl PanelState {
             mixed,
             gradients_and_colors: gradients != 0 && gradients != found.len(),
             defaults,
+            has_base: crate::dialogs::swatch_forms::has_base(swatches),
+            front_tinted: false,
             names,
         }
     }
@@ -102,7 +108,8 @@ fn always(_: &PanelState) -> Option<Reason> {
 pub(super) const NEEDS_DOCUMENT: Reason = "Open a document first";
 
 /// The items that also act on the default swatches.
-const FOR_DEFAULTS: &[&str] = &["duplicate", "delete", "merge", "all-name", "selected-name", "all-value", "selected-value"];
+const FOR_DEFAULTS: &[&str] =
+    &["new-color", "new-tint", "options", "duplicate", "delete", "merge", "all-name", "selected-name", "all-value", "selected-value"];
 
 const SELECT_FIRST: Reason = "Select a swatch first";
 
@@ -172,9 +179,19 @@ pub(super) enum MenuRow {
     SelectByName,
 }
 
+/// Opens the New Color Swatch and New Tint Swatch dialogs.
+pub(super) const NEW_DIALOG: &str = "app.newColorSwatchDialog";
+
 /// The items that make a new swatch, at the head of the panel menu.
-pub(super) const NEW_SWATCH_ENTRIES: &[PanelMenuEntry] =
-    &[PanelMenuEntry { id: "new-color", label: "New Color Swatch…", command: |_| Act::Open("swatch.create"), enabled: always }];
+pub(super) const NEW_SWATCH_ENTRIES: &[PanelMenuEntry] = &[
+    PanelMenuEntry { id: "new-color", label: "New Color Swatch…", command: |_| Act::Run(NEW_DIALOG, json!({})), enabled: always },
+    PanelMenuEntry {
+        id: "new-tint",
+        label: "New Tint Swatch…",
+        command: |_| Act::Run(NEW_DIALOG, json!({ "kind": "tint" })),
+        enabled: |s| (!s.has_base).then_some("No color swatch to make a tint of"),
+    },
+];
 
 const DUPLICATE: PanelMenuEntry = PanelMenuEntry {
     id: "duplicate",

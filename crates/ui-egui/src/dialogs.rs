@@ -52,6 +52,7 @@ mod successor_pending_tests;
 #[cfg(not(target_arch = "wasm32"))]
 #[cfg(test)]
 mod successor_tests;
+pub(crate) mod swatch_forms;
 pub(crate) mod table_forms;
 #[cfg(test)]
 pub(crate) mod table_layout_kit;
@@ -59,6 +60,7 @@ pub(crate) mod table_sort_form;
 pub(crate) mod table_style_forms;
 pub(crate) mod text_forms;
 pub use options::{open_color_group_options, open_layer_options, open_swatch_options};
+pub(crate) use swatch_forms::open_new as open_new_swatch;
 pub(crate) use table_forms::{
     default_style_dialog, open_alternating_fills, open_alternating_strokes, open_insert_tracks, open_table_options, open_with_default_style,
 };
@@ -3803,7 +3805,7 @@ pub(crate) fn dialog_title(app: &DesignApp, d: &Dialog) -> String {
         "profileAlert" => crate::i18n::tr(&app.ui.language, colormgmt_forms::profile_alert_title(d)),
         "layerOptions" => crate::i18n::tr(&app.ui.language, "Object Layer Options"),
         "colorPicker" => crate::i18n::tr(&app.ui.language, "Color Picker"),
-        "swatchOptions" => crate::i18n::tr(&app.ui.language, "Swatch Options"),
+        swatch_forms::OPTIONS_ID | swatch_forms::NEW_ID => crate::i18n::tr(&app.ui.language, swatch_forms::title(d)),
         delete_swatch::ID => crate::i18n::tr(&app.ui.language, "Delete Swatch"),
         "colorGroupOptions" => crate::i18n::tr(&app.ui.language, "Color Group Options"),
         "layerSettings" => crate::i18n::tr(&app.ui.language, "Layer Options"),
@@ -3829,6 +3831,7 @@ pub(crate) fn has_cancel(d: &Dialog) -> bool {
         "alert" => false,
         "profileAlert" => colormgmt_forms::asks_paste(d),
         id if link_forms::is_link_dialog(id) => false,
+        swatch_forms::OPTIONS_ID => !swatch_forms::read_only(d),
         _ => true,
     }
 }
@@ -3836,6 +3839,9 @@ pub(crate) fn has_cancel(d: &Dialog) -> bool {
 /// The labels of the dialog's accept and cancel buttons.
 pub(crate) fn footer_labels(app: &DesignApp, d: &Dialog) -> (String, &'static str) {
     if let Some((ok, cancel)) = framework::style_forms::footer_labels(d) {
+        return (crate::i18n::tr(&app.ui.language, ok).to_string(), cancel);
+    }
+    if let Some((ok, cancel)) = swatch_forms::footer_labels(d) {
         return (crate::i18n::tr(&app.ui.language, ok).to_string(), cancel);
     }
     let ok_label = match d.id.as_str() {
@@ -4792,9 +4798,9 @@ fn confirm_part2(app: &mut DesignApp, d: Dialog) -> Result<Value, String> {
             r
         }
         delete_swatch::ID => delete_swatch::confirm(app, d),
-        "swatchOptions" | "colorGroupOptions" | "layerSettings" => {
+        swatch_forms::OPTIONS_ID | swatch_forms::NEW_ID => swatch_forms::confirm(app, d),
+        "colorGroupOptions" | "layerSettings" => {
             let r = match d.id.as_str() {
-                "swatchOptions" => options::confirm_swatch_options(app, &d),
                 "colorGroupOptions" => options::confirm_color_group_options(app, &d),
                 _ => options::confirm_layer_options(app, &d),
             };

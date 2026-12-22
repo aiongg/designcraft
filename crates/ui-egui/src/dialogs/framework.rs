@@ -100,6 +100,16 @@ impl Form {
         self
     }
 
+    pub(crate) const fn letters(mut self, letters: &'static [char]) -> Self {
+        self.letters = letters;
+        self
+    }
+
+    pub(crate) const fn accepts(mut self, accepts: fn(&Dialog) -> bool) -> Self {
+        self.accepts = Some(accepts);
+        self
+    }
+
     pub(crate) const fn description(mut self, description: fn(&DesignApp, &Dialog) -> String) -> Self {
         self.description = Some(description);
         self
@@ -323,7 +333,8 @@ pub(crate) fn form(id: &str) -> Option<Form> {
         super::table_sort_form::ID => Some(super::table_sort_form::FORM),
         "colorPicker" => Some(super::color_forms::COLOR_PICKER),
         super::delete_swatch::ID => Some(super::delete_swatch::FORM),
-        "swatchOptions" => Some(super::color_forms::SWATCH_OPTIONS),
+        super::swatch_forms::OPTIONS_ID => Some(super::swatch_forms::SWATCH_OPTIONS),
+        super::swatch_forms::NEW_ID => Some(super::swatch_forms::NEW_SWATCH),
         "colorGroupOptions" => Some(super::color_forms::COLOR_GROUP_OPTIONS),
         "layerSettings" => Some(super::color_forms::LAYER_SETTINGS),
         "colorTheme" => Some(super::color_forms::COLOR_THEME),
@@ -369,12 +380,20 @@ pub(crate) fn show(app: &mut DesignApp, ctx: &egui::Context, form: Form, enabled
     let (ok, cancel) = super::footer_labels(app, &d);
     let lang = app.ui.language.clone();
     let tr = |s: &str| crate::i18n::tr(&lang, s).trim().to_owned();
-    let mut buttons = vec![FooterButton::new(tr(&ok), DialogRole::Accept).enabled(enabled).stays_open(true)];
+    let accepts = enabled && form.accepts.is_none_or(|accepts| accepts(&d));
+    let mut buttons = vec![FooterButton::new(tr(&ok), DialogRole::Accept).enabled(accepts).stays_open(true)];
     if super::has_cancel(&d) {
         buttons.push(FooterButton::new(tr(cancel), DialogRole::Cancel).enabled(enabled));
     }
-    for (label, _) in form.extra.iter().chain(form.actions) {
+    for (label, _) in form.extra {
         buttons.push(FooterButton::new(tr(label), DialogRole::Other).enabled(enabled).stays_open(true));
+    }
+    for (at, (label, _)) in form.actions.iter().enumerate() {
+        let button = FooterButton::new(tr(label), DialogRole::Other).enabled(enabled).stays_open(true);
+        buttons.push(match form.letters.get(at) {
+            Some(letter) => button.letter(*letter),
+            None => button,
+        });
     }
     let description = form.description.map(|describe| describe(app, &d));
     let mut opened = true;
@@ -406,7 +425,7 @@ pub(crate) fn show(app: &mut DesignApp, ctx: &egui::Context, form: Form, enabled
             .drag_bounds(craft_ui::contract::overlay::DragBounds::TitleVisible)
             .closable(false)
             .outer_gesture(false)
-            .close_on_enter(enabled)
+            .close_on_enter(accepts)
             .button_place(form.button_place)
             .buttons(buttons);
         let dialog = in_own_window(dialog, own, !form.fixed_size);

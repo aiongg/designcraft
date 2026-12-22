@@ -17,7 +17,7 @@ use crate::list_select::DocKey;
 pub(super) const NO_DOCUMENT: DocKey = (0, 0);
 
 /// What the panel lists: the active document, or with none open a document that holds the default swatches.
-pub(super) fn shown(app: &DesignApp) -> (Arc<Document>, DocKey) {
+pub(crate) fn shown(app: &DesignApp) -> (Arc<Document>, DocKey) {
     if let Some(st) = app.session.active() {
         return (st.doc.clone(), (st.uid, st.identity_epoch));
     }
@@ -37,10 +37,22 @@ fn edit<T>(app: &mut DesignApp, f: impl FnOnce(&mut SwatchList<'_>) -> Result<T,
     Some(done)
 }
 
+/// Runs `swatch.create` or `swatch.options` on what the panel lists: the active document, or with none open the default
+/// swatches.
+pub(crate) fn run_on_shown(app: &mut DesignApp, id: &str, params: Value) -> Result<Value, String> {
+    if app.session.active().is_some() {
+        return app.run(id, params);
+    }
+    let mut doc = (*shown(app).0).clone();
+    let done = designcraft_engine::cmd::edit_swatches(&mut doc, id, &params).map_err(|e| e.to_string())?;
+    app.run("swatch.setDefaults", json!({ "swatches": doc.swatches }))?;
+    Ok(done)
+}
+
 /// Does what `act` asks for to the default swatches. What needs a document does nothing.
 pub(super) fn run(app: &mut DesignApp, act: Act) {
     match act {
-        Act::Run(id @ ("swatches.view" | "swatch.setDefaults"), params) => {
+        Act::Run(id @ ("swatches.view" | "swatch.setDefaults" | "app.newColorSwatchDialog" | "app.swatchOptionsDialog"), params) => {
             execute(app, id, params);
         }
         Act::New(_) => {

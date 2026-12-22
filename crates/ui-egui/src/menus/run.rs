@@ -1238,6 +1238,7 @@ fn run_ui_part3(app: &mut DesignApp, id: &str, p: &Value) -> Option<Result<Value
             Ok(json!(app.session.active_index()))
         }
         "app.layerOptionsDialog" => crate::dialogs::open_layer_options(app, p.get("id").and_then(Value::as_u64)).map(|()| Value::Null),
+        "app.newColorSwatchDialog" => crate::dialogs::open_new_swatch(app, p),
         "app.swatchOptionsDialog" => {
             crate::dialogs::open_swatch_options(app, p.get("name").and_then(Value::as_str).unwrap_or("")).map(|()| Value::Null)
         }
