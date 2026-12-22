@@ -29,7 +29,7 @@ pub(crate) fn fitting_ppi(area: Rect, ppi: f64) -> f64 {
 /// What becomes a picture on one spread.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct SpreadPlan {
-    /// The whole spread, bleed included, is one picture of this area.
+    /// The whole spread is one picture of this area: all that its exported pages show.
     pub whole: Option<Rect>,
     /// Otherwise the objects that become pictures, bottom to top in the spread's items, and what
     /// each paints (spread coordinates).
@@ -49,8 +49,8 @@ pub(crate) fn plan_spread(d: &Document, cache: &Cache, opts: &PdfOptions, si: us
     if !stack.iter().any(|s| may_be_transparent(d, s.item)) {
         return Ok(nothing);
     }
-    let bleed = d.settings.bleed.iter().copied().filter(|b| b.is_finite()).fold(0.0, f64::max);
-    let whole = SpreadPlan { whole: Some(sp.bounds().inflate(bleed, bleed)), objects: Vec::new() };
+    let Some(sheet) = areas.iter().copied().reduce(|a, b| a.union(b)) else { return Ok(nothing) };
+    let whole = SpreadPlan { whole: Some(sheet), objects: Vec::new() };
     let art = TransparentArt::new(d);
     let mut parents = (0..sp.pages.len()).flat_map(|pi| d.shown_parent_items(SpreadRef::Doc(si), pi));
     if parents.any(|s| prints(d, s.item) && art.in_item(s.item, 0)) {

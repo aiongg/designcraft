@@ -242,10 +242,7 @@ impl FlattenerReport {
         }
         let of = |rgb: bool| flattened.iter().filter(move |s| s.pictures_only == rgb).flat_map(|s| &s.affected);
         let outlined = named(of(false).filter(|a| a.outlined_text));
-        if flattened.iter().any(|s| s.settings.is_some_and(|x| x.outline_text) && !s.pictures_only) {
-            let pages: usize = flattened.iter().filter(|s| !s.pictures_only).map(|s| s.pages.len()).sum();
-            out.push(format!("all text on {pages} page(s) was converted to outlines (Convert All Text to Outlines)"));
-        } else if !outlined.is_empty() {
+        if !outlined.is_empty() {
             out.push(format!(
                 "{} text frame(s) were converted to outlines because they overlap transparency: ids {}. Outlined text can look slightly heavier at small sizes; bring the frames in front of the transparent objects to keep live text",
                 outlined.len(),
@@ -255,8 +252,9 @@ impl FlattenerReport {
         let overprint = named(of(false).filter(|a| a.overprint));
         if !overprint.is_empty() {
             out.push(format!(
-                "{} object(s) with overprint were flattened: their overlap areas print as composited, and overprint is not kept inside effect pictures",
-                overprint.len()
+                "{} object(s) with overprint were flattened: ids {}. Their overlap areas print as composited, a transparent object knocks out what is under it, and overprint is not kept inside effect pictures",
+                overprint.len(),
+                overprint.join(", ")
             ));
         }
         let risk = named(of(false).filter(|a| a.trap_risk));
@@ -282,6 +280,33 @@ impl FlattenerReport {
         out
     }
 
+    /// Which of the settings the flattened spreads ask for had no effect, or another one.
+    fn note(&self) -> Option<String> {
+        let in_inks: Vec<&SpreadFlattening> = self.spreads.iter().filter(|s| s.flattened && !s.pictures_only).collect();
+        let asked = |f: fn(&FlattenerSettings) -> bool| in_inks.iter().any(|s| s.settings.as_ref().is_some_and(f));
+        let mut out = Vec::new();
+        if self.spreads.iter().any(|s| s.flattened && s.pictures_only) {
+            out.push("This export blends in RGB: transparent areas are pictures at gradientPpi, and the other settings have no effect.");
+        }
+        if asked(|s| s.outline_text) {
+            out.push("outlineText has no effect yet: only text that overlaps transparency becomes outlines.");
+        }
+        if asked(|s| !s.clip_complex_regions) {
+            out.push("clipComplexRegions false has no effect yet: pictures are clipped to their regions.");
+        }
+        if !super::STROKES_OPTION && asked(|s| !s.outline_strokes) {
+            out.push("outlineStrokes false has no effect yet: every stroke on a flattened page becomes an outline.");
+        }
+        // Read from the regions: the settings differ in most presets, the pictures of a page don't.
+        let gradient = |r: &FlatRegion| r.reason == Some(RasterReason::Gradient);
+        if in_inks.iter().any(|s| {
+            s.settings.is_some_and(|x| x.line_art_ppi != x.gradient_ppi) && s.rasterized().any(gradient) && s.rasterized().any(|r| !gradient(r))
+        }) {
+            out.push("lineArtPpi has no effect yet on a page with a gradient in a picture: all its pictures are at gradientPpi.");
+        }
+        (!out.is_empty()).then(|| out.join(" "))
+    }
+
     pub fn to_json(&self) -> Value {
         let count = |flag: fn(&AffectedItem) -> bool| ids(self.spreads.iter().flat_map(|s| &s.affected).filter(|a| flag(a))).len();
         // Whole pixels of the pictures, from their size and resolution.
@@ -290,6 +315,7 @@ impl FlattenerReport {
         json!({
             "reason": self.reason.id(),
             "exact": self.exact,
+            "note": self.note(),
             "spreads": self.spreads.iter().map(SpreadFlattening::to_json).collect::<Vec<_>>(),
             "totals": {
                 "regionsVector": self.spreads.iter().map(SpreadFlattening::vector_pieces).sum::<usize>(),
@@ -405,7 +431,9 @@ pub(crate) fn rgb_regions(doc: &Document, regions: Vec<FlatRegion>, mut spread: 
 
 /// `spread` with `regions` and the objects they change. `areas`: its flattened pages.
 fn with_regions(doc: &Document, stack: &[Drawn<'_>], regions: Vec<FlatRegion>, areas: &[Rect], mut spread: SpreadFlattening) -> SpreadFlattening {
-    let Some(settings) = spread.settings else { return spread };
+    if spread.settings.is_none() {
+        return spread;
+    }
     let page = doc.spreads.get(spread.spread).map_or(Rect::ZERO, |sp| sp.bounds());
     spread.flattened = !regions.is_empty() || !areas.is_empty();
     let inks = designcraft_pdf::inks::ink_set(doc);
@@ -432,7 +460,7 @@ fn with_regions(doc: &Document, stack: &[Drawn<'_>], regions: Vec<FlatRegion>, a
         .filter_map(|(s, regions)| {
             let on_flattened_page = areas.iter().any(|area| s.rect.intersect(*area).area() > 0.0);
             let listed = s.item.involves_transparency() && s.rect.intersect(page).area() > 0.0;
-            affected(doc, &inks, s, regions, on_flattened_page, &settings).filter(|_| listed || on_flattened_page || !regions.is_empty())
+            affected(doc, &inks, s, regions, on_flattened_page).filter(|_| listed || on_flattened_page || !regions.is_empty())
         })
         .collect();
     spread.regions = regions;
@@ -481,20 +509,13 @@ fn any(it: &Item, f: &dyn Fn(&Item) -> bool) -> bool {
 
 /// The entry of an object drawn into `regions`, or transparent; `None` for another one that
 /// flattening leaves as it is.
-fn affected(
-    doc: &Document,
-    inks: &craft_prepress::InkSet,
-    s: &Drawn<'_>,
-    regions: &[&FlatRegion],
-    on_flattened_page: bool,
-    settings: &FlattenerSettings,
-) -> Option<AffectedItem> {
+fn affected(doc: &Document, inks: &craft_prepress::InkSet, s: &Drawn<'_>, regions: &[&FlatRegion], on_flattened_page: bool) -> Option<AffectedItem> {
     let it = s.item;
     let text = any(it, &|x| x.text_frame().is_some());
     let stroke = any(it, &|x| !x.stroke.is_none());
     // Drawn into pictures alone, they are no outlines.
     let cut = regions.iter().any(|r| r.kind == RegionKind::Vector);
-    let outlined_text = text && (cut || (settings.outline_text && on_flattened_page));
+    let outlined_text = text && cut;
     // The flattener outlines the strokes of every page it flattens.
     let outlined_strokes = stroke && (cut || on_flattened_page);
     let transparent = it.involves_transparency();

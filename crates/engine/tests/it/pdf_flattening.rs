@@ -404,3 +404,102 @@ fn transparency_on_a_parent_page_keeps_the_bleed() {
         assert!(apart(&live, &flat) < 240 * 240 / 50, "{space}");
     }
 }
+
+/// COL-T07-S04, S14: PDF/X-1a flattens by itself, the CMYK numbers of artwork that nothing
+/// transparent covers stay as they are, and a transparent object that overprints is named, since
+/// it knocks out as it does in the live file.
+#[test]
+fn pdf_x1a_keeps_cmyk_numbers_and_names_overprinting_objects() {
+    let mut s = page();
+    s.execute("swatch.create", &json!({"name": "Mix", "color": {"c": 20, "m": 40, "y": 60, "k": 10}})).unwrap();
+    filled(&mut s, [20.0, 20.0, 120.0, 120.0], "Mix");
+    let shade = filled(&mut s, [90.0, 90.0, 160.0, 160.0], "C=0 M=100 Y=0 K=0");
+    s.execute("object.opacity", &json!({"ids": [shade], "opacity": 0.5})).unwrap();
+    s.execute("object.attributes", &json!({"ids": [shade], "overprintFill": true})).unwrap();
+    let soft = filled(&mut s, [30.0, 180.0, 90.0, 220.0], "[Black]");
+    s.execute("object.feather", &json!({"ids": [soft], "width": 6})).unwrap();
+    let r = s.execute("file.exportPdf", &json!({"standard": "x1a"})).unwrap();
+    let file = Read::new(base64_decode(r["base64"].as_str().unwrap()));
+    let contents = String::from_utf8_lossy(&file.contents(0)).into_owned();
+    assert!(contents.contains("0.2 0.4 0.6 0.1 k"), "{contents}");
+    assert_eq!(r["flattening"]["reason"], json!("standard"));
+    let warnings = r["warnings"].to_string();
+    assert!(warnings.contains("soft effects") && warnings.contains(&format!("with overprint were flattened: ids {shade}.")), "{warnings}");
+}
+
+/// COL-T07-S09: an area too large for the resolution asked for is a picture at the highest one
+/// that fits, and the report says so.
+#[test]
+fn a_huge_gradient_is_reported_at_the_resolution_that_fits() {
+    let mut s = Session::new();
+    s.execute("file.new", &json!({"pages": 1, "facingPages": false, "width": 5760, "height": 4320})).unwrap();
+    let stops = json!([{"location": 0, "swatch": "[Black]"}, {"location": 100, "swatch": "[Paper]"}]);
+    s.execute("swatch.create", &json!({"name": "Fade", "gradient": {"stops": stops}})).unwrap();
+    let id = filled(&mut s, [0.0, 0.0, 5760.0, 4320.0], "Fade");
+    s.execute("object.opacity", &json!({"ids": [id], "opacity": 0.5})).unwrap();
+    let r = s.execute("file.flattenerPreview", &json!({"flatten": {"gradientPpi": 2400}})).unwrap();
+    let region = &r["spreads"][0]["regions"][0];
+    assert_eq!((&region["reason"], &region["tooLarge"]), (&json!("gradient"), &json!(true)), "{r}");
+    assert!(region["ppi"].as_f64().unwrap() < 2400.0 && r["totals"]["lowestPpi"] == region["ppi"], "{r}");
+}
+
+/// COL-T07-S15: an overprinting stroke away from transparency stays a stroke with its width; one
+/// thinner than a pixel of the picture it is drawn in is named.
+#[test]
+fn traps_survive_and_thin_ones_in_pictures_are_named() {
+    let trap = |s: &mut Session, rect: [f64; 4], weight: f64| {
+        let id = filled(s, rect, "[None]");
+        s.execute("object.stroke", &json!({"ids": [id], "swatch": "C=100 M=0 Y=0 K=0", "weight": weight})).unwrap();
+        s.execute("object.attributes", &json!({"ids": [id], "overprintStroke": true})).unwrap();
+        id
+    };
+    let mut s = page();
+    trap(&mut s, [20.0, 20.0, 120.0, 120.0], 0.5);
+    let pdf = export(&mut s, json!({"compatibility": "1.3"})).unwrap().0;
+    let text = String::from_utf8_lossy(&pdf).into_owned();
+    let contents = String::from_utf8_lossy(&Read::new(pdf).contents(0)).into_owned();
+    assert!(text.contains("/OP true") && contents.contains("0.5 w"), "{contents}");
+
+    let hairline = trap(&mut s, [40.0, 160.0, 200.0, 200.0], 0.1);
+    let soft = filled(&mut s, [30.0, 150.0, 210.0, 210.0], "[Black]");
+    s.execute("object.feather", &json!({"ids": [soft], "width": 6})).unwrap();
+    let (_, r) = flattening(&mut s, json!({"compatibility": "1.3", "flatten": 72}));
+    let risky: Vec<&Value> = r["spreads"][0]["items"].as_array().unwrap().iter().filter(|i| i["trapRisk"] == true).map(|i| &i["id"]).collect();
+    assert_eq!(risky, [&json!(hairline)], "{r}");
+}
+
+/// A one-page PDF whose only picture can't be decoded.
+fn broken_picture() -> Vec<u8> {
+    let mut out = b"%PDF-1.4\n".to_vec();
+    let mut at = Vec::new();
+    let page = "<</Type/Page/Parent 2 0 R/MediaBox[0 0 100 100]/Contents 4 0 R/Resources<</XObject<</I 5 0 R>>>>>>";
+    let image =
+        "<</Type/XObject/Subtype/Image/Width 8/Height 8/ColorSpace/DeviceRGB/BitsPerComponent 8/Filter/DCTDecode/Length 4>>\nstream\nnope\nendstream";
+    let content = "<</Length 28>>\nstream\nq 100 0 0 100 0 0 cm /I Do Q\nendstream";
+    for body in ["<</Type/Catalog/Pages 2 0 R>>", "<</Type/Pages/Kids[3 0 R]/Count 1>>", page, content, image] {
+        at.push(out.len());
+        out.extend_from_slice(format!("{} 0 obj\n{body}\nendobj\n", at.len()).as_bytes());
+    }
+    let xref = out.len();
+    out.extend_from_slice(b"xref\n0 6\n0000000000 65535 f\r\n");
+    for offset in at {
+        out.extend_from_slice(format!("{offset:010} 00000 n\r\n").as_bytes());
+    }
+    out.extend_from_slice(format!("trailer\n<</Size 6/Root 1 0 R>>\nstartxref\n{xref}\n%%EOF\n").as_bytes());
+    out
+}
+
+/// COL-T07-S17: a page the flattener can't read refuses PDF 1.3, which can't have transparency,
+/// and keeps it with a warning in a version that can.
+#[test]
+fn a_page_that_cannot_be_read_is_refused_or_kept_live() {
+    let mut s = page();
+    let placed = json!({"base64": designcraft_engine::cmd::base64_encode(&broken_picture()), "name": "broken.pdf", "x": 20, "y": 20, "width": 100});
+    s.execute("file.place", &placed).unwrap();
+    let glass = filled(&mut s, [60.0, 60.0, 160.0, 160.0], "[Black]");
+    s.execute("object.opacity", &json!({"ids": [glass], "opacity": 0.5})).unwrap();
+    let refused = export(&mut s, json!({"compatibility": "1.3"})).unwrap_err();
+    assert!(refused.contains("page 1 could not be flattened"), "{refused}");
+    let (pdf, warned) = export(&mut s, json!({"compatibility": "1.7", "flatten": "high"})).unwrap();
+    assert!(designcraft_pdf::has_transparency(&pdf) && warned.contains("page 1 keeps its transparency"), "{warned}");
+}
