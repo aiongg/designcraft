@@ -99,7 +99,11 @@ fn sorted(app: &DesignApp, given: &Map<String, Value>) -> Stored {
     for (key, why) in refused {
         // A setting the booklet leaves out anyway can't stop it.
         let used = given.get(&key).is_some_and(|value| !booklet_settings(&Map::from_iter([(key.clone(), value.clone())])).is_empty());
-        if used { sorted.refused.push(why) } else { sorted.unused.push(key) }
+        if used {
+            sorted.refused.push(why);
+        } else if !usable.contains_key(&key) {
+            sorted.unused.push(key);
+        }
     }
     sorted
 }
