@@ -12,8 +12,9 @@
 //! Tints are compared per ink, and a difference of [`TrapSettings::step`] or more makes an edge.
 //!
 //! - **Regions.** A pixel whose color lies between those on two opposite sides of it, as on an anti-aliased edge, or
-//!   that is unlike all its neighbors, belongs to the nearest flat color at most two pixels away. Gradients
-//!   that change by less than a step per pixel have no edges.
+//!   that is unlike all its neighbors, belongs to the nearest flat color at most two pixels away, of two as near the one
+//!   it is more like. Gradients that change by less than a step per pixel have no edges. A gap between two colors that is
+//!   narrower than about half a pixel is taken for their edge, and closed.
 //! - **Which edges.** Two colors get a trap when each has a step more of some ink than the other, and the ink
 //!   they share has less than half the neutral density of the lighter one.
 //! - **Direction.** The color with the lower neutral density spreads into the other. When their densities are closer
@@ -25,7 +26,9 @@
 //!   other inks in it stay `black_width` away from the edge, down to the tint the lighter color has of them, and
 //!   they don't spread.
 //! - **Thin regions.** A pixel takes the trap of its nearest boundary only, and the middle pixel between two
-//!   boundaries takes none, so a trap covers at most half of a thin line. Lines one pixel thin get no trap.
+//!   boundaries takes none, so a trap covers at most half of a thin line. Lines one pixel thin get no trap. The
+//!   color of a line one or two pixels wide can hold some of its background, as no pixel of it need be fully covered.
+//!   Which side spreads is judged without that share, so fine dark lines don't spread.
 //! - **Ink.** A trap adds the inks its color has more of, and takes none away.
 //!
 //! # Limits
@@ -256,7 +259,8 @@ pub struct TrapJob {
     /// The plates' inks, in plate order.
     pub inks: Vec<TrapInk>,
     /// The areas to trap. Where they overlap, the last one counts; pixels in none stay as they are. An area's
-    /// traps take account of what lies just outside it.
+    /// traps take account of what lies just outside it. Every area takes the time of its whole rectangle, also where
+    /// others cover it.
     pub areas: Vec<TrapArea>,
     /// The labels (see [`Trapper::push`]) of one-bit images.
     pub one_bit_labels: Vec<u16>,
@@ -500,8 +504,9 @@ impl Trapper {
     pub fn plan(&self, max_rows: u32) -> Result<TrapPlan, TrapError> {
         let most = (max_rows.max(1) as usize).min(self.height);
         let row = self.width as u64 * (self.planes.len() as u64 + LABEL_BYTES + MAP_BYTES);
-        let bytes = |rows: usize| (rows as u64 + 2 * self.halo as u64).saturating_mul(row).saturating_mul(3);
-        let fits = (self.memory / 3 / row).saturating_sub(2 * self.halo as u64);
+        let fixed = self.width as u64 * ROW_BYTES;
+        let bytes = |rows: usize| (rows as u64 + 2 * self.halo as u64).saturating_mul(row).saturating_add(fixed).saturating_mul(3);
+        let fits = ((self.memory / 3).saturating_sub(fixed) / row).saturating_sub(2 * self.halo as u64);
         let rows = most.min(usize::try_from(fits).unwrap_or(usize::MAX));
         let least = most.min((4 * self.halo).max(1));
         if rows < least {
@@ -544,7 +549,7 @@ impl Trapper {
     /// Ends the page: the counts of each of the job's areas. All rows have come back by then, the last ones from
     /// the [`push`](Self::push) that completed the page.
     pub fn finish(self) -> Result<Vec<TrapStats>, TrapError> {
-        match self.height - self.received {
+        match self.height - self.done {
             0 => Ok(self.stats),
             missing => Err(TrapError::MissingRows(missing as u32)),
         }

@@ -15,8 +15,6 @@ use designcraft_trap::{EndStyle, ImagePlacement, JoinStyle, TrapArea, TrapInk, T
 
 const QUICK_CASES: u64 = 600;
 const FIRST_SEED: u64 = 1;
-/// Pages whose traps depend on pixels at the far end of the rows the module holds around a band.
-const FAR_LOOKING_SEEDS: [u64; 2] = [7_000_078, 42_002_448];
 
 #[test]
 fn generated_pages_get_the_ink_and_counts_the_rules_give() {
@@ -24,8 +22,8 @@ fn generated_pages_get_the_ink_and_counts_the_rules_give() {
     let cases = number("CRAFT_TRAP_CASES").unwrap_or(QUICK_CASES);
     let first = number("CRAFT_TRAP_SEED").unwrap_or(FIRST_SEED);
     let mut seen = Effects::new();
-    for seed in FAR_LOOKING_SEEDS.into_iter().chain((0..cases).map(|n| first.wrapping_add(n))) {
-        for (effect, count) in check(&Case::generate(seed)) {
+    for n in 0..cases {
+        for (effect, count) in check(&Case::generate(first.wrapping_add(n))) {
             *seen.entry(effect).or_default() += count;
         }
     }
@@ -136,8 +134,27 @@ const BEVEL: &str = "a corner pixel a bevel leaves out";
 const SUPPORT: &str = "a rich black's support ink left out of the strip beside it";
 const SPECK: &str = "an isolated speck left alone";
 const NOT_JOINED: &str = "junction ink held back from a pixel not joined to it";
-const EFFECTS: [&str; 13] =
-    [STRIP, CENTRED, KEEPAWAY, KEEPAWAY_BLENDED, THIN, IMAGE_EDGE, OVERLAP, OWN_INK, MITER, BEVEL, SUPPORT, SPECK, NOT_JOINED];
+const REJUDGED: &str = "a fine line judged by another colour than its own, with another verdict";
+const REPICKED: &str = "a blended pixel in another colour than its nearest solid pixel by position";
+const NO_FAR_INK: &str = "own ink withheld where there is none of the far ink";
+const EFFECTS: [&str; 16] = [
+    STRIP,
+    CENTRED,
+    KEEPAWAY,
+    KEEPAWAY_BLENDED,
+    THIN,
+    IMAGE_EDGE,
+    OVERLAP,
+    OWN_INK,
+    MITER,
+    BEVEL,
+    SUPPORT,
+    SPECK,
+    NOT_JOINED,
+    REJUDGED,
+    REPICKED,
+    NO_FAR_INK,
+];
 
 const EPS: f64 = 1e-9;
 /// One of each pair of opposite neighbours.
@@ -252,6 +269,31 @@ fn level(fraction: f32) -> i32 {
     ((f64::from(fraction) * 255.0 - 1e-4).ceil() as i32).max(1)
 }
 
+fn density(ink: &TrapInk, tint: u8) -> f64 {
+    if !counts(ink) {
+        return 0.0;
+    }
+    -(1.0 - f64::from(tint) / 255.0 * (1.0 - 10f64.powf(-f64::from(ink.density)))).log10()
+}
+
+/// `own` as it would be at full strength if it were a mix with `other`.
+fn without_share(own: &[i32], other: &[i32]) -> Vec<i32> {
+    let strength = |(p, g): (&i32, &i32)| match p - g {
+        0 => 0.0,
+        less @ ..0 => f64::from(-less) / f64::from(*g),
+        more => f64::from(more) / f64::from(255 - g),
+    };
+    let k = own.iter().zip(other).map(strength).fold(0.0, f64::max);
+    if k == 0.0 {
+        return own.to_vec();
+    }
+    own.iter().zip(other).map(|(p, g)| (f64::from(*g) + f64::from(p - g) / k).round().clamp(0.0, 255.0) as i32).collect()
+}
+
+fn distance(p: Px, s: Px) -> i32 {
+    (s.0 - p.0) * (s.0 - p.0) + (s.1 - p.1) * (s.1 - p.1)
+}
+
 fn step(p: Px, by: Px, times: i32) -> Px {
     (p.0 + by.0 * times, p.1 + by.1 * times)
 }
@@ -264,6 +306,8 @@ struct Rules<'a> {
     black_tint: i32,
     /// Every offset within reach, nearest first, then smallest x, then smallest y.
     offsets: Vec<Px>,
+    /// Neutral density by ink and tint; 0 for the inks that don't count.
+    densities: Vec<Vec<f64>>,
     mixed: Vec<bool>,
     blended: Vec<bool>,
     /// Effective region colours; 0 for the inks that don't count.
@@ -271,6 +315,7 @@ struct Rules<'a> {
     /// Whether there is a boundary towards the right and the lower neighbour.
     right: Vec<bool>,
     below: Vec<bool>,
+    fine: Vec<bool>,
 }
 
 struct Outcome {
@@ -287,13 +332,18 @@ struct Side<'a> {
     opaque: bool,
 }
 
+/// The effective colours of both sides, and what the rules make of them.
 struct Pair<'a> {
-    a: Side<'a>,
-    b: Side<'a>,
+    a: &'a [i32],
+    b: &'a [i32],
     into_a: i32,
     into_b: i32,
     a_outranked: bool,
+    /// The depths would be others by `a` and `b` themselves.
+    rejudged: bool,
     keepaway: Option<Keepaway>,
+    /// Inks that are never spread from one side to the other.
+    unspread: Vec<usize>,
 }
 
 struct Keepaway {
@@ -310,11 +360,13 @@ impl<'a> Rules<'a> {
             step: level(set.step),
             black_tint: level(set.black_color),
             offsets: offsets(set),
+            densities: page.inks.iter().map(|ink| (0..=255).map(|tint| density(ink, tint)).collect()).collect(),
             mixed: Vec::new(),
             blended: Vec::new(),
             colours: Vec::new(),
             right: Vec::new(),
             below: Vec::new(),
+            fine: Vec::new(),
         };
         rules.mixed = page.pixels().map(|p| rules.between(p)).collect();
         rules.blended = page.pixels().map(|p| rules.mixed[page.at(p)] || rules.isolated(p)).collect();
@@ -322,6 +374,7 @@ impl<'a> Rules<'a> {
         rules.colours = region.iter().map(|c| rules.effective(c)).collect();
         rules.right = page.pixels().map(|p| rules.edge(p, (p.0 + 1, p.1))).collect();
         rules.below = page.pixels().map(|p| rules.edge(p, (p.0, p.1 + 1))).collect();
+        rules.fine = page.pixels().map(|p| rules.is_fine(p)).collect();
         rules
     }
 
@@ -342,17 +395,17 @@ impl<'a> Rules<'a> {
         let tints = |i: usize| (self.page.tint(i, p), self.page.tint(i, a), self.page.tint(i, b));
         let within = self.counting().all(|i| {
             let (p, a, b) = tints(i);
-            3 * a.min(b) <= 4 * (p + 1) && p <= a.max(b) + 1
+            2 * a.min(b) <= 5 * (p + 1) && p <= a.max(b) + 1
         });
         let strictly = self.counting().any(|i| {
             let (p, a, b) = tints(i);
             (a - b).abs() >= self.step && a.min(b) < p && p < a.max(b)
         });
-        within && strictly && (self.raw_apart(p, a) || self.raw_apart(p, b)) && self.keeps_three_quarters(p, a, b)
+        within && strictly && (self.raw_apart(p, a) || self.raw_apart(p, b)) && self.keeps_enough(p, a, b)
     }
 
     /// Whether `p` holds enough of the inks that change over from `a` to `b`; true when they don't go both ways.
-    fn keeps_three_quarters(&self, p: Px, a: Px, b: Px) -> bool {
+    fn keeps_enough(&self, p: Px, a: Px, b: Px) -> bool {
         // The least share of the inks that `from` has S or more of over `to`.
         let least_share = |from: Px, to: Px| {
             let tints = self.counting().map(|i| (self.page.tint(i, p), self.page.tint(i, from), self.page.tint(i, to)));
@@ -360,13 +413,18 @@ impl<'a> Rules<'a> {
             falling.map(|(p, from, to)| f64::from(p - to + 1) / f64::from(from - to)).reduce(f64::min)
         };
         match (least_share(a, b), least_share(b, a)) {
-            (Some(falling), Some(rising)) => falling + rising >= 0.75,
+            (Some(falling), Some(rising)) => falling + rising >= 0.4,
             _ => true,
         }
     }
 
     fn raw_apart(&self, p: Px, q: Px) -> bool {
-        self.counting().any(|i| (self.page.tint(i, p) - self.page.tint(i, q)).abs() >= self.step)
+        self.raw_difference(p, q) >= self.step
+    }
+
+    /// The greatest difference in one ink.
+    fn raw_difference(&self, p: Px, q: Px) -> i32 {
+        self.counting().map(|i| (self.page.tint(i, p) - self.page.tint(i, q)).abs()).max().unwrap_or(0)
     }
 
     fn isolated(&self, p: Px) -> bool {
@@ -378,10 +436,20 @@ impl<'a> Rules<'a> {
         if !self.blended[self.page.at(p)] {
             return self.page.tints(p);
         }
+        let order = |s: &Px| (distance(p, *s), self.raw_difference(p, *s), s.0, s.1);
+        self.page.tints(self.solid_around(p).into_iter().min_by_key(order).unwrap_or(p))
+    }
+
+    /// The solid pixels a blended pixel can take its colour from.
+    fn solid_around(&self, p: Px) -> Vec<Px> {
         let usable = |s: &Px| self.page.holds(*s) && !self.blended[self.page.at(*s)] && self.page.label(*s) == self.page.label(p);
-        let distance = |s: &Px| (s.0 - p.0) * (s.0 - p.0) + (s.1 - p.1) * (s.1 - p.1);
-        let solid = square(2).into_iter().map(|d| step(p, d, 1)).filter(usable).min_by_key(|s| (distance(s), s.0, s.1));
-        self.page.tints(solid.unwrap_or(p))
+        square(2).into_iter().map(|d| step(p, d, 1)).filter(usable).collect()
+    }
+
+    /// Whether a blended pixel has another colour than the solid pixel that is first by position alone.
+    fn is_repicked(&self, p: Px) -> bool {
+        let first = self.solid_around(p).into_iter().min_by_key(|s| (distance(p, *s), s.0, s.1));
+        first.is_some_and(|s| self.page.tints(s) != self.region_colour(p))
     }
 
     fn effective(&self, colour: &[i32]) -> Vec<i32> {
@@ -462,9 +530,20 @@ impl<'a> Rules<'a> {
         object_to_image.then_some(a != 0)
     }
 
+    /// Whether no 3 x 3 block without a boundary inside holds `p`.
+    fn is_fine(&self, p: Px) -> bool {
+        !square(1).into_iter().any(|d| self.is_open_block(step(p, d, 1)))
+    }
+
+    fn is_open_block(&self, centre: Px) -> bool {
+        square(1).into_iter().all(|(dx, dy)| {
+            let p = (centre.0 + dx, centre.1 + dy);
+            self.page.holds(p) && (dx == 1 || !self.boundary(p, (p.0 + 1, p.1))) && (dy == 1 || !self.boundary(p, (p.0, p.1 + 1)))
+        })
+    }
+
     fn density(&self, colour: &[i32]) -> f64 {
-        let inks = self.page.inks.iter().zip(colour).filter(|(ink, _)| counts(ink));
-        inks.map(|(ink, tint)| -(1.0 - f64::from(*tint) / 255.0 * (1.0 - 10f64.powf(-f64::from(ink.density)))).log10()).sum()
+        colour.iter().zip(&self.densities).map(|(tint, by_tint)| by_tint[*tint as usize]).sum()
     }
 
     fn is_black_ink(&self, ink: usize, tint: i32) -> bool {
@@ -472,10 +551,9 @@ impl<'a> Rules<'a> {
         counts(ink) && ink.density >= self.set.black_density && tint >= self.black_tint
     }
 
-    fn side(&self, p: Px) -> Side<'_> {
-        let tints = self.colour(p);
+    fn side<'t>(&self, tints: &'t [i32], opaque: bool) -> Side<'t> {
         let black = tints.iter().enumerate().any(|(i, tint)| self.is_black_ink(i, *tint));
-        Side { tints, nd: self.density(tints), black, opaque: self.is_opaque(tints) }
+        Side { tints, nd: self.density(tints), black, opaque }
     }
 
     /// `a` is the side of `q`, `b` the side of `s`; none when their kind of edge is switched off.
@@ -483,11 +561,26 @@ impl<'a> Rules<'a> {
         if !self.enabled(q, s) {
             return None;
         }
-        let (a, b) = (self.side(q), self.side(s));
-        let (into_a, into_b) = if self.needed(&a, &b) { self.depths(&a, &b, self.placed_image(q, s)) } else { (0, 0) };
-        let a_outranked = into_a > into_b || (into_a == into_b && into_a >= 1 && self.is_dark(&a, &b));
-        let keepaway = self.keepaway(&a, &b);
-        Some(Pair { a, b, into_a, into_b, a_outranked, keepaway })
+        let (a, b, image) = (self.colour(q), self.colour(s), self.placed_image(q, s));
+        let (own_a, own_b) = (self.side(a, self.is_opaque(a)), self.side(b, self.is_opaque(b)));
+        let judged = |p: Px, own: &[i32], other: &[i32]| if self.fine[self.page.at(p)] { without_share(own, other) } else { own.to_vec() };
+        let (tints_a, tints_b) = (judged(q, a, b), judged(s, b, a));
+        let (judged_a, judged_b) = (self.side(&tints_a, own_a.opaque), self.side(&tints_b, own_b.opaque));
+        let needed = self.needed(&own_a, &own_b);
+        let by_own = if needed { self.depths(&own_a, &own_b, image) } else { (0, 0) };
+        let (into_a, into_b) = if needed && self.needed(&judged_a, &judged_b) { self.depths(&judged_a, &judged_b, image) } else { (0, 0) };
+        let keepaway = self.keepaway(&own_a, &own_b, (a, b));
+        let by_judged = self.keepaway(&judged_a, &judged_b, (a, b));
+        Some(Pair {
+            a,
+            b,
+            into_a,
+            into_b,
+            a_outranked: into_a > into_b || (into_a == into_b && into_a >= 1 && self.is_dark(&judged_a, &judged_b)),
+            rejudged: (into_a, into_b) != by_own,
+            unspread: keepaway.iter().chain(&by_judged).flat_map(|k| &k.limits).map(|(ink, _)| *ink).collect(),
+            keepaway,
+        })
     }
 
     /// The place in the trapping sequence of the first ink in which `a` exceeds `b`.
@@ -537,18 +630,19 @@ impl<'a> Rules<'a> {
         if light.min(dark) <= f64::from(self.set.sliding) * dark + EPS { all_into_a(a_is_dark) } else { centred }
     }
 
-    fn keepaway(&self, a: &Side, b: &Side) -> Option<Keepaway> {
+    /// `a` and `b` say which side is black, which is lighter and which inks are black; `own` are the tints the inks are compared by.
+    fn keepaway(&self, a: &Side, b: &Side, own: (&[i32], &[i32])) -> Option<Keepaway> {
         let applies = |black: &Side, other: &Side| black.black && !black.opaque && !other.black && other.nd + EPS < black.nd;
         let a_is_black = applies(a, b);
         if !a_is_black && !applies(b, a) {
             return None;
         }
-        let (black, lighter) = if a_is_black { (a, b) } else { (b, a) };
+        let (black, own_black, own_lighter) = if a_is_black { (a, own.0, own.1) } else { (b, own.1, own.0) };
         let held_back = |i: &usize| {
             let normal = self.page.inks[*i].ink_type == TrapInkType::Normal;
-            normal && !self.is_black_ink(*i, black.tints[*i]) && black.tints[*i] > lighter.tints[*i]
+            normal && !self.is_black_ink(*i, black.tints[*i]) && own_black[*i] > own_lighter[*i]
         };
-        let limits = (0..black.tints.len()).filter(held_back).map(|i| (i, lighter.tints[i])).collect();
+        let limits = (0..own_black.len()).filter(held_back).map(|i| (i, own_lighter[i])).collect();
         Some(Keepaway { a_is_black, limits })
     }
 
@@ -597,11 +691,17 @@ impl<'a> Rules<'a> {
 
     fn outcome(&self, q: Px, junctions: &[Vec<Px>]) -> Outcome {
         let mut out = Outcome { tints: self.page.tints(q), trapped: false, thin: false, effects: Vec::new() };
+        if self.blended[self.page.at(q)] && self.is_repicked(q) {
+            out.effects.push(REPICKED);
+        }
         let near = self.near(q);
         let mid = near.is_some_and(|s| self.is_mid(q, s));
         if let Some(s) = near
             && let Some(pair) = self.judge(q, s)
         {
+            if pair.rejudged {
+                out.effects.push(REJUDGED);
+            }
             self.keep_away(q, s, &pair, &mut out);
             self.strip(q, s, &pair, mid, &mut out);
             self.own_ink(q, s, &pair, &mut out);
@@ -631,14 +731,14 @@ impl<'a> Rules<'a> {
         }
     }
 
-    /// Adds to `q` the ink of the far side, or with `own` raises the ink of its own side. Keepaway inks never spread.
+    /// Adds to `q` the ink of the far side, or with `own` raises the ink of its own side. Keepaway inks are left out.
     /// Returns whether a tint changed.
     fn add_ink(&self, tints: &mut [i32], pair: &Pair, own: bool) -> bool {
-        let (from, to) = if own { (pair.b.tints, pair.a.tints) } else { (pair.a.tints, pair.b.tints) };
+        let (from, to) = if own { (pair.b, pair.a) } else { (pair.a, pair.b) };
         let mut changed = false;
         for (ink, tint) in tints.iter_mut().enumerate() {
             let (from, to) = (from[ink], to[ink]);
-            if to > from && !pair.keeps_away(ink) {
+            if to > from && !pair.unspread.contains(&ink) {
                 let trap = (f64::from(from) + f64::from(self.set.reduction) * f64::from(to - from)).round() as i32;
                 changed |= trap > *tint;
                 *tint = trap.max(*tint);
@@ -667,7 +767,7 @@ impl<'a> Rules<'a> {
             out.trapped = true;
             self.add_ink(&mut out.tints, pair, false);
             out.effects.push(if pair.into_b >= 1 { CENTRED } else { STRIP });
-            if pair.keepaway.as_ref().is_some_and(|k| !k.a_is_black && !k.limits.is_empty()) {
+            if pair.unspread.iter().any(|ink| pair.b[*ink] > pair.a[*ink]) {
                 out.effects.push(SUPPORT);
             }
         }
@@ -680,12 +780,13 @@ impl<'a> Rules<'a> {
         if !within_two(q, s) || pair.into_b < 1 || !far_is_deep {
             return;
         }
-        if self.mixed(q) {
+        let holds_far_ink = (0..pair.a.len()).any(|i| self.page.tint(i, q) > pair.a[i] && pair.b[i] - pair.a[i] >= self.step);
+        if self.mixed(q) && holds_far_ink {
             if self.add_ink(&mut out.tints, pair, true) {
                 out.effects.push(OWN_INK);
             }
         } else if self.blended[self.page.at(q)] && self.add_ink(&mut out.tints.clone(), pair, true) {
-            out.effects.push(SPECK);
+            out.effects.push(if self.mixed(q) { NO_FAR_INK } else { SPECK });
         }
     }
 
@@ -745,12 +846,6 @@ impl<'a> Rules<'a> {
             at = next;
         }
         true
-    }
-}
-
-impl Pair<'_> {
-    fn keeps_away(&self, ink: usize) -> bool {
-        self.keepaway.as_ref().is_some_and(|k| k.limits.iter().any(|(held, _)| *held == ink))
     }
 }
 
@@ -1013,8 +1108,26 @@ impl Canvas {
 }
 
 type Scene = fn(&mut Rng, &mut Canvas, &[Colour]);
-const SCENES: [Scene; 13] =
-    [rectangles, thin_lines, meeting, squares, discs, slants, soft_lines, gradient, speckles, noise, crossing, faint_line, specks_near_an_edge];
+const SCENES: [Scene; 18] = [
+    rectangles,
+    thin_lines,
+    meeting,
+    squares,
+    discs,
+    slants,
+    soft_lines,
+    gradient,
+    speckles,
+    noise,
+    crossing,
+    faint_line,
+    specks_near_an_edge,
+    soft_fine_lines,
+    clipped_seam,
+    gradient_beside_an_edge,
+    meeting_on_paper,
+    fine_frames,
+];
 
 /// Full tints of one ink each, in random order; white for each ink there isn't.
 fn pure(rng: &mut Rng, inks: usize) -> [Colour; 4] {
@@ -1051,8 +1164,8 @@ fn two_shapes(rng: &mut Rng, palette: &[Colour]) -> [Colour; 2] {
 fn faint_line(rng: &mut Rng, canvas: &mut Canvas, palette: &[Colour]) {
     let [a, b] = two_shapes(rng, palette);
     let (seam, kind) = (rng.range(0, canvas.w), rng.range(0, 2));
-    let first = f64::from(rng.fraction()) * 0.75;
-    let second = if rng.chance(40) { 0.0 } else { 0.7 - first + f64::from(rng.fraction()) * 0.1 };
+    let first = f64::from(rng.fraction()) * rng.pick::<f64>(&[0.35, 0.8]);
+    let second = if rng.chance(40) { 0.0 } else { (0.35 - first).max(0.0) + f64::from(rng.fraction()) * 0.1 };
     let line: Colour = a.iter().zip(&b).map(|(a, b)| (f64::from(*a) * first + f64::from(*b) * second).round() as u8).collect();
     canvas.paint_with(|x, y, _| {
         let colour = match [x, y, x + y][kind as usize] - seam {
@@ -1061,6 +1174,101 @@ fn faint_line(rng: &mut Rng, canvas: &mut Canvas, palette: &[Colour]) {
             _ => &a,
         };
         Some(colour.clone())
+    });
+}
+
+/// A line one or two pixels wide that covers its pixels in part, on one background or between two.
+fn soft_fine_lines(rng: &mut Rng, canvas: &mut Canvas, palette: &[Colour]) {
+    let [a, b] = two_shapes(rng, palette);
+    let one_ink = pure(rng, a.len());
+    let ink = if rng.chance(50) { rng.pick(palette) } else { rng.pick(&one_ink) };
+    let (seam, kind, wide) = (rng.range(0, canvas.w), rng.range(0, 2), rng.chance(60));
+    let cover = f64::from(rng.range(20, 90)) / 100.0;
+    let covers = match rng.range(0, 2) {
+        _ if !wide => [cover, 0.0],
+        0 => [cover, cover],
+        1 => [0.5, 0.5],
+        _ => [cover, 1.0 - cover],
+    };
+    let right = if rng.chance(50) { a.clone() } else { b };
+    canvas.paint_with(|x, y, _| {
+        let across = [x, y, x + y][kind as usize] - seam;
+        // The backgrounds meet in the middle of a two-pixel line, and at the left of a one-pixel line.
+        let under = if across < i32::from(wide) { &a } else { &right };
+        let cover = if (0..2).contains(&across) { covers[across as usize] } else { 0.0 };
+        Some(mix(under, &ink, cover))
+    });
+}
+
+/// Frames, crossings and lines along the page's edges, one to three pixels wide and often covering them only in part.
+fn fine_frames(rng: &mut Rng, canvas: &mut Canvas, palette: &[Colour]) {
+    let [a, b] = two_shapes(rng, palette);
+    let one_ink = pure(rng, a.len());
+    let ink = if rng.chance(50) { rng.pick(palette) } else { rng.pick(&one_ink) };
+    let (thick, cover) = (rng.pick(&[1, 2, 2, 3]), rng.pick(&[0.3, 0.5, 0.5, 0.8, 1.0]));
+    let seam = if rng.chance(50) { canvas.w } else { rng.range(0, canvas.w) };
+    let (kind, cross) = (rng.range(0, 2), point_on(rng, canvas));
+    let frame = if kind == 0 {
+        canvas.block(rng)
+    } else {
+        // The sides moved off the page leave lines along the others.
+        let mut off = || if rng.chance(50) { thick } else { 0 };
+        Block { x0: -off(), y0: -off(), x1: canvas.w + off(), y1: canvas.h + off() }
+    };
+    let inner = Block { x0: frame.x0 + thick, y0: frame.y0 + thick, x1: frame.x1 - thick, y1: frame.y1 - thick };
+    canvas.paint_with(|x, y, _| {
+        let on_line = match kind {
+            2 => (0..thick).contains(&(x - cross.0)) || (0..thick).contains(&(y - cross.1)),
+            _ => frame.holds(x, y) && !inner.holds(x, y),
+        };
+        let under = if x < seam { &a } else { &b };
+        Some(if on_line { mix(under, &ink, cover) } else { under.clone() })
+    });
+}
+
+fn point_on(rng: &mut Rng, canvas: &Canvas) -> Px {
+    (rng.range(0, canvas.w - 1), rng.range(0, canvas.h - 1))
+}
+
+fn covering(depth: f64) -> f64 {
+    (depth + 0.5).clamp(0.0, 1.0)
+}
+
+/// Two shapes on paper that share an edge, each with its coverage applied twice.
+fn clipped_seam(rng: &mut Rng, canvas: &mut Canvas, palette: &[Colour]) {
+    let [a, b] = two_shapes(rng, palette);
+    let paper = if rng.chance(70) { vec![0; a.len()] } else { palette[0].clone() };
+    let ((cx, cy), (dx, dy)) = (point(rng, canvas), direction(rng));
+    canvas.paint_with(|x, y, _| {
+        let cover = covering((f64::from(x) - cx) * dx + (f64::from(y) - cy) * dy);
+        Some(mix(&mix(&paper, &a, (1.0 - cover).powi(2)), &b, cover.powi(2)))
+    });
+}
+
+/// A flat colour with a soft edge towards one that changes by a level or two per pixel.
+fn gradient_beside_an_edge(rng: &mut Rng, canvas: &mut Canvas, palette: &[Colour]) {
+    let [a, b] = two_shapes(rng, palette);
+    let (seam, turned, ink) = (rng.range(0, canvas.w), rng.chance(50), rng.range(0, a.len() as i32 - 1) as usize);
+    let (slope, soft) = (rng.pick(&[-2, -1, 1, 2]), f64::from(rng.range(1, 3)));
+    let offset = f64::from(rng.range(-4, 4)) / 8.0;
+    canvas.paint_with(|x, y, _| {
+        let across = if turned { y } else { x } - seam;
+        let mut far = b.clone();
+        far[ink] = (i32::from(far[ink]) + slope * across.max(0)).clamp(0, 255) as u8;
+        Some(mix(&a, &far, covering((f64::from(across) + offset) / soft)))
+    });
+}
+
+/// Two colours side by side that both end at a slanted edge with the paper.
+fn meeting_on_paper(rng: &mut Rng, canvas: &mut Canvas, palette: &[Colour]) {
+    let [a, b] = two_shapes(rng, palette);
+    let paper: Colour = vec![0; a.len()];
+    let ((cx, cy), (sx, sy), (ex, ey)) = (point(rng, canvas), direction(rng), direction(rng));
+    let apart = rng.chance(50);
+    canvas.paint_with(|x, y, _| {
+        let (x, y) = (f64::from(x) - cx, f64::from(y) - cy);
+        let (second, inked) = (covering(x * sx + y * sy), covering(x * ex + y * ey));
+        Some(if apart { mix(&mix(&paper, &a, (1.0 - second) * inked), &b, second * inked) } else { mix(&paper, &mix(&a, &b, second), inked) })
     });
 }
 

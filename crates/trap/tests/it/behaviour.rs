@@ -187,6 +187,30 @@ fn blended_edges_trap_like_sharp_ones() {
 }
 
 #[test]
+fn an_edge_beside_a_gradient_is_trapped_alike_from_both_sides() {
+    let gradient = |from_edge: u32| [200 + from_edge as u8, 0, 0, 0];
+    let left = Page::new(20, 5, |x, _| if x < 10 { YELLOW } else { gradient(x - 10) });
+    let right = Page::new(20, 5, |x, _| if x > 9 { YELLOW } else { gradient(9 - x) });
+    let strip = |page: &Page| changed(page, &page.trap(widths(2, 2)).0, Y);
+    assert_eq!((strip(&left), strip(&right)), (vec![10, 11], vec![8, 9]));
+}
+
+#[test]
+fn a_dark_hairline_does_not_get_fatter() {
+    // Lines that no pixel is fully covered by: 60% and 80% black, one of them half in each of two pixels.
+    for (ground, line, wide) in [(CYAN, [102, 0, 0, 153], 1), ([255, 255, 0, 0], [51, 51, 0, 204], 1), (CYAN, [128, 0, 0, 128], 2)] {
+        let page = Page::new(21, 5, |x, _| if (10..10 + wide).contains(&x) { line } else { ground });
+        let (trapped, _) = page.trap(widths(2, 4));
+        assert_eq!(trapped.planes[K], page.planes[K]);
+    }
+    // A line of a tint close to its ground, which needs no trap at any width.
+    for wide in [1, 2, 3] {
+        let page = Page::new(21, 5, |x, _| if (10..10 + wide).contains(&x) { [204, 51, 0, 0] } else { CYAN });
+        assert_eq!(page.trap(widths(2, 4)).0.planes, page.planes);
+    }
+}
+
+#[test]
 fn joins_and_ends_shape_the_trap() {
     let square = Page::new(40, 40, |x, y| if (12..28).contains(&x) && (12..28).contains(&y) { YELLOW } else { CYAN });
     let area = |join| square.trap(TrapSettings { join, ..widths(6, 6) }).0.inked(Y);
@@ -273,6 +297,17 @@ fn a_page_over_the_memory_limit_is_refused_before_any_work_and_the_plan_fits() {
     assert!(plan.rows < 900 && plan.memory <= job.memory && plan.bands * plan.rows >= 900, "{plan:?}");
     let (planes, _) = tall.run(job, plan.rows, None);
     assert_eq!(planes, tall.trap(widths(2, 4)).0.planes);
+
+    // Whatever is planned can be pushed, near the least memory too.
+    let untrapped = TrapJob::new(20, 900, process_inks());
+    for memory in (1_000..60_000).step_by(1_777) {
+        for mut job in [untrapped.clone(), tall.job(widths(1, 1))] {
+            job.memory = memory;
+            if let Ok(plan) = Trapper::new(job.clone()).unwrap().plan(900) {
+                tall.run(job, plan.rows, None);
+            }
+        }
+    }
 }
 
 #[test]

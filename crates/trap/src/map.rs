@@ -9,9 +9,10 @@ pub(super) const BLEND_REACH: i32 = 2;
 /// The bytes a [`Map`] holds per pixel.
 pub(super) const MAP_BYTES: u64 = 5;
 
-/// Rows (or columns) beyond a strip's reach that decide its shape: two for a corner's sides, two for the
-/// region color of those pixels, one for the neighbors that say whether a pixel is blended.
-pub(super) const MARGIN: u32 = 5;
+/// Rows (or columns) beyond a strip's reach that decide it: one to the pixels around a junction, two along a fine line
+/// or a corner's side from there, two for the region color of those pixels, and one for the neighbors that say whether
+/// a pixel is blended.
+pub(super) const MARGIN: u32 = 6;
 
 /// A pixel, from the top left of a [`Map`].
 pub(super) type Point = (i32, i32);
@@ -174,7 +175,27 @@ impl<'a> Map<'a> {
 
     /// The region color and label at `p`.
     pub fn side(&self, p: Point) -> Side {
-        Side { color: self.rules.seen(&self.color(self.region(p))), label: self.label(p) }
+        Side { color: self.rules.seen(&self.color(self.region(p))), label: self.label(p), fine: self.is_fine(p) }
+    }
+
+    /// Whether the region is too narrow at `p` for a block of 3 x 3 of its pixels. Such a line need not cover any pixel in full.
+    fn is_fine(&self, p: Point) -> bool {
+        let joins = |x: i32, y: i32, step: Point| self.boundary((p.0 + x, p.1 + y), step) == Some(false);
+        let holds_block = |left: i32, top: i32| {
+            let (columns, rows) = (left..left + 3, top..top + 3);
+            rows.clone().all(|y| (left..left + 2).all(|x| joins(x, y, (1, 0))))
+                && columns.clone().all(|x| (top..top + 2).all(|y| joins(x, y, (0, 1))))
+        };
+        !(-2..=0).any(|top| (-2..=0).any(|left| holds_block(left, top)))
+    }
+
+    /// Whether `p`'s own tints hold some of an ink that `far` has a step more of than `p`'s region.
+    pub fn holds_some_of(&self, p: Point, near: &Side, far: &Side) -> bool {
+        let at = self.source(p);
+        self.rules
+            .counting
+            .iter()
+            .any(|i| far.color[*i].saturating_sub(near.color[*i]) >= self.rules.step && self.rows.planes[*i][at] > near.color[*i])
     }
 
     /// Whether `p`'s color is a mix of those on two opposite sides of it.
@@ -254,13 +275,19 @@ impl<'a> Map<'a> {
         neighbors.peek().is_some() && neighbors.all(|neighbor| self.is_step(center, neighbor))
     }
 
+    /// The greatest difference between two pixels in one ink.
+    fn greatest_step(&self, a: usize, b: usize) -> u8 {
+        self.rules.counting.iter().map(|i| self.rows.planes[*i][a].abs_diff(self.rows.planes[*i][b])).max().unwrap_or(0)
+    }
+
     fn is_step(&self, a: usize, b: usize) -> bool {
         self.rules.counting.iter().any(|i| self.rows.planes[*i][a].abs_diff(self.rows.planes[*i][b]) >= self.rules.step)
     }
 
     /// Whether the color at `p` is a mix of those at `a` and `b`. Two edges painted one after the other let
-    /// paper through where they meet, up to a quarter: so much an ink both sides share may dip, and so much the
-    /// parts of the two sides may be short of a whole. A fainter pixel is a line of its own.
+    /// paper through where they meet: a quarter, or 0.56 when each shape is also clipped to its own outline. So much an
+    /// ink both sides share may dip, and so much the parts of the two sides may be short of a whole. A fainter
+    /// pixel is a line of its own.
     fn is_between(&self, p: usize, a: usize, b: usize) -> bool {
         let step = self.rules.step;
         let (mut inside, mut jump) = (false, false);
@@ -269,7 +296,7 @@ impl<'a> Map<'a> {
             let plane = self.rows.planes[ink];
             let (p, a, b) = (plane[p], plane[a], plane[b]);
             let (low, high) = (a.min(b), a.max(b));
-            if 3 * u16::from(low) > 4 * (u16::from(p) + 1) || u16::from(p) > u16::from(high) + 1 {
+            if 2 * u16::from(low) > 5 * (u16::from(p) + 1) || u16::from(p) > u16::from(high) + 1 {
                 return false;
             }
             inside |= high - low >= step && low < p && p < high;
@@ -280,24 +307,27 @@ impl<'a> Map<'a> {
                 *least = least.min(part);
             }
         }
-        inside && jump && part_of_a + part_of_b >= 0.75
+        inside && jump && part_of_a + part_of_b >= 0.4
     }
 
-    /// Gives each blended pixel the place of the nearest solid one with its label.
+    /// Gives each blended pixel the place of the nearest solid one with its label, the most alike of those as near.
     fn find_regions(&mut self) {
         let mut places: Vec<Point> = (-BLEND_REACH..=BLEND_REACH).flat_map(|dx| (-BLEND_REACH..=BLEND_REACH).map(move |dy| (dx, dy))).collect();
         places.retain(|p| *p != (0, 0));
-        // A stable sort: ties stay in order of x, then y.
-        places.sort_by_key(|(dx, dy)| dx * dx + dy * dy);
         for at in 0..self.marks.len() {
             if self.marks[at] != PENDING {
                 continue;
             }
             let p = ((at % self.w) as i32, (at / self.w) as i32);
             let label = self.label(p);
-            let place = places.iter().find(|(dx, dy)| {
+            let solid = places.iter().filter(|(dx, dy)| {
                 let q = (p.0 + dx, p.1 + dy);
                 self.holds(q) && matches!(self.marks[self.at(q)], QUIET | SOLID) && self.label(q) == label
+            });
+            // Of equals, the first is taken: the one further left, then further up.
+            let place = solid.min_by_key(|(dx, dy)| {
+                let apart = self.greatest_step(self.source(p), self.source((p.0 + dx, p.1 + dy)));
+                (dx * dx + dy * dy, apart)
             });
             self.marks[at] = place.map_or(LOST, |(dx, dy)| ((dy + BLEND_REACH) * 5 + dx + BLEND_REACH) as u8);
         }

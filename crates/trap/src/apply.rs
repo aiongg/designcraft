@@ -131,7 +131,8 @@ impl Brush<'_> {
     fn at_boundary(&mut self, q: Point, way: Point, near: &Side, middle: bool) -> Ink {
         let mut ink = Ink::UNCHANGED;
         let s = moved(q, way);
-        let verdict = self.judge.judge(near, &self.map.side(s));
+        let far = self.map.side(s);
+        let verdict = self.judge.judge(near, &far);
         let black_width = self.judge.rules.settings.black_width;
         let mixed = way.0.abs() <= BLEND_REACH && way.1.abs() <= BLEND_REACH && self.map.is_mixed(q);
         let kept_away = match verdict.keepaway {
@@ -149,7 +150,7 @@ impl Brush<'_> {
             ink.at_least(&verdict.strip);
         }
         // The blended edge of a color that spreads is inside its trap, so it takes that color's full ink.
-        if mixed && verdict.into_far > 0 && self.is_deep(s, way) {
+        if mixed && verdict.into_far > 0 && self.is_deep(s, way) && self.map.holds_some_of(q, near, &far) {
             ink.at_least(&verdict.own);
         }
         ink

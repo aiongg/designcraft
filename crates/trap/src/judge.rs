@@ -23,6 +23,8 @@ pub(super) fn image_label(label: u16) -> u16 {
 pub(super) struct Side {
     pub color: Color,
     pub label: u16,
+    /// Whether the region is a line so fine that its color can hold some of what is behind it.
+    pub fine: bool,
 }
 
 /// The side whose support inks are held back from the boundary.
@@ -75,11 +77,26 @@ enum Class {
     InsideImage,
 }
 
-/// A side's density and the rules that single it out.
+/// A side's density, and whether it is a black.
 struct Weight {
     density: f64,
     black: bool,
-    opaque: bool,
+}
+
+/// `color` without the share of `ground` in it: the strongest color that, laid over `ground` at some coverage, gives `color`.
+fn undiluted(color: &Color, ground: &Color) -> Color {
+    let share = |(p, g): (&u8, &u8)| {
+        let (part, whole) = if p < g { (g - p, *g) } else { (p - g, u8::MAX - g) };
+        if part == 0 { 0.0 } else { f64::from(part) / f64::from(whole) }
+    };
+    let coverage = color.iter().zip(ground).map(share).fold(0.0, f64::max);
+    if coverage == 0.0 {
+        return *color;
+    }
+    std::array::from_fn(|i| {
+        let (p, g) = (f64::from(color[i]), f64::from(ground[i]));
+        (g + (p - g) / coverage).round().clamp(0.0, 255.0) as u8
+    })
 }
 
 /// One area's settings with the job's inks, ready to compare colors.
@@ -195,7 +212,7 @@ impl Rules {
     }
 
     fn weigh(&self, color: &Color) -> Weight {
-        Weight { density: self.density_of(color), black: self.counting.iter().any(|i| self.is_black_ink(color, *i)), opaque: self.is_opaque(color) }
+        Weight { density: self.density_of(color), black: self.counting.iter().any(|i| self.is_black_ink(color, *i)) }
     }
 
     /// Where in the trapping sequence the first ink comes that `a` has a step more of than `b`.
@@ -210,20 +227,25 @@ impl Rules {
         if !self.is_on(class) {
             return verdict;
         }
-        let (a, b) = (self.weigh(&near.color), self.weigh(&far.color));
-        if self.keeps_away(&a, &b) {
+        if self.keeps_away(&near.color, &far.color) && !self.is_opaque(&near.color) {
             verdict.keepaway = Keepaway::Near;
             verdict.limit = self.support_limit(&near.color, &far.color);
-        } else if self.keeps_away(&b, &a) {
+        } else if self.keeps_away(&far.color, &near.color) && !self.is_opaque(&far.color) {
             verdict.keepaway = Keepaway::Far;
             verdict.limit = self.support_limit(&far.color, &near.color);
         }
 
-        let (Some(near_first), Some(far_first)) = (self.first_excess(&near.color, &far.color), self.first_excess(&far.color, &near.color)) else {
+        if !self.needs_trap(&near.color, &far.color) {
+            return verdict;
+        }
+        // A dark line finer than a pixel looks light. Judged by that it would spread, and get fatter.
+        let near_color = if near.fine { undiluted(&near.color, &far.color) } else { near.color };
+        let far_color = if far.fine { undiluted(&far.color, &near.color) } else { far.color };
+        let (a, b) = (self.weigh(&near_color), self.weigh(&far_color));
+        let (Some(near_first), Some(far_first)) = (self.first_excess(&near_color, &far_color), self.first_excess(&far_color, &near_color)) else {
             return verdict;
         };
-        let shared: f64 = self.counting.iter().map(|i| self.density[*i][usize::from(near.color[*i].min(far.color[*i]))]).sum();
-        if shared + EPS >= a.density.min(b.density) / 2.0 {
+        if !self.needs_trap(&near_color, &far_color) {
             return verdict;
         }
         let near_is_dark = if a.black != b.black {
@@ -233,12 +255,30 @@ impl Rules {
         } else {
             a.density > b.density
         };
-        (verdict.into_near, verdict.into_far) = self.depths(class, near.label != 0, near_is_dark, &a, &b);
+        let width = if a.black || b.black { self.settings.black_width } else { self.settings.width };
+        (verdict.into_near, verdict.into_far) = match (self.is_opaque(&near.color), self.is_opaque(&far.color)) {
+            (true, true) => (0, 0),
+            (true, false) => (0, width),
+            (false, true) => (width, 0),
+            (false, false) => {
+                let (dark, light) = if near_is_dark { (a.density, b.density) } else { (b.density, a.density) };
+                // A black is the dark side even next to a denser color.
+                let spreads = light.min(dark) <= f64::from(self.settings.sliding) * dark + EPS;
+                self.depths(class, near.label != 0, near_is_dark, spreads, width)
+            }
+        };
         verdict.near_yields =
             verdict.into_near > verdict.into_far || (verdict.into_near > 0 && verdict.into_near == verdict.into_far && near_is_dark);
+        // A black's other inks don't spread, those of a black line finer than a pixel included.
+        let support = if self.keeps_away(&near_color, &far_color) && !self.is_opaque(&near.color) {
+            self.support(&near_color, &near.color, &far.color)
+        } else if self.keeps_away(&far_color, &near_color) && !self.is_opaque(&far.color) {
+            self.support(&far_color, &far.color, &near.color)
+        } else {
+            Vec::new()
+        };
         for &i in &self.counting {
-            // An ink held back from the edge does not spread across it.
-            if verdict.limit[i] < u8::MAX {
+            if verdict.limit[i] < u8::MAX || support.contains(&i) {
                 continue;
             }
             let (n, f) = (near.color[i], far.color[i]);
@@ -257,43 +297,43 @@ impl Rules {
         (has + f64::from(self.settings.reduction) * (gets - has)).round().clamp(0.0, 255.0) as u8
     }
 
-    /// How deep the strips go into the near and into the far side.
-    fn depths(&self, class: Class, near_is_image: bool, near_is_dark: bool, near: &Weight, far: &Weight) -> (u32, u32) {
-        let width = if near.black || far.black { self.settings.black_width } else { self.settings.width };
-        match (near.opaque, far.opaque) {
-            (true, true) => return (0, 0),
-            (true, false) => return (0, width),
-            (false, true) => return (width, 0),
-            (false, false) => {}
-        }
+    /// How deep the strips go into the near and into the far side. `spreads`: by density the light side goes all the way.
+    fn depths(&self, class: Class, near_is_image: bool, near_is_dark: bool, spreads: bool, width: u32) -> (u32, u32) {
         let by_dark = |into_dark: u32, into_light: u32| if near_is_dark { (into_dark, into_light) } else { (into_light, into_dark) };
+        let into_near = |yes: bool| if yes { (width, 0) } else { (0, width) };
         let centered = by_dark(width.div_ceil(2), width / 2);
         let placement = if class == Class::ObjectToImage { self.settings.placement } else { ImagePlacement::NeutralDensity };
         match placement {
-            ImagePlacement::Center => centered,
-            ImagePlacement::Choke if near_is_image => (width, 0),
-            ImagePlacement::Choke => (0, width),
-            ImagePlacement::Spread if near_is_image => (0, width),
-            ImagePlacement::Spread => (width, 0),
-            ImagePlacement::NeutralDensity => {
-                let (dark, light) = if near_is_dark { (near.density, far.density) } else { (far.density, near.density) };
-                // A black is the dark side even next to a denser color.
-                if light.min(dark) <= f64::from(self.settings.sliding) * dark + EPS { by_dark(width, 0) } else { centered }
-            }
+            ImagePlacement::Choke => into_near(near_is_image),
+            ImagePlacement::Spread => into_near(!near_is_image),
+            ImagePlacement::NeutralDensity if spreads => into_near(near_is_dark),
+            ImagePlacement::Center | ImagePlacement::NeutralDensity => centered,
         }
     }
 
-    fn keeps_away(&self, black: &Weight, other: &Weight) -> bool {
-        black.black && !black.opaque && !other.black && other.density + EPS < black.density
+    /// Whether `black` is a black beside a lighter color that isn't.
+    fn keeps_away(&self, black: &Color, other: &Color) -> bool {
+        let (dark, light) = (self.weigh(black), self.weigh(other));
+        dark.black && !light.black && light.density + EPS < dark.density
+    }
+
+    /// The inks of a black beside a lighter color that don't make it black: those `ink` has more of than `lighter`. Which
+    /// inks make it black, `black` says.
+    fn support(&self, black: &Color, ink: &Color, lighter: &Color) -> Vec<usize> {
+        self.counting.iter().copied().filter(|i| ink[*i] > lighter[*i] && !self.is_black_ink(black, *i) && !self.opaque.contains(i)).collect()
+    }
+
+    /// Whether the colors each have an ink the other lacks, and share too little to hide a gap between them.
+    fn needs_trap(&self, a: &Color, b: &Color) -> bool {
+        let shared: f64 = self.counting.iter().map(|i| self.density[*i][usize::from(a[*i].min(b[*i]))]).sum();
+        self.first_excess(a, b).is_some() && self.first_excess(b, a).is_some() && shared + EPS < self.density_of(a).min(self.density_of(b)) / 2.0
     }
 
     /// The most tint `black`'s support inks keep beside `lighter`.
     fn support_limit(&self, black: &Color, lighter: &Color) -> Color {
         let mut limit = [u8::MAX; MAX_TRAP_INKS];
-        for &i in &self.counting {
-            if black[i] > lighter[i] && !self.is_black_ink(black, i) && !self.opaque.contains(&i) {
-                limit[i] = lighter[i];
-            }
+        for i in self.support(black, black, lighter) {
+            limit[i] = lighter[i];
         }
         limit
     }
@@ -319,6 +359,7 @@ impl<'a> Judge<'a> {
             mix((u64::from(near.color[i]) << 8) | u64::from(far.color[i]));
         }
         mix((u64::from(near.label) << 16) | u64::from(far.label));
+        mix((u64::from(near.fine) << 1) | u64::from(far.fine));
         let seat = &mut self.seats[(hash >> 32) as usize % SEATS];
         match seat {
             Some((n, f, verdict)) if n == near && f == far => *verdict,
