@@ -18,6 +18,7 @@ mod paths;
 mod png_facts;
 mod png_read;
 mod psd;
+mod psd_layers;
 mod resolution;
 mod tiff_reduced;
 mod tone;
@@ -32,6 +33,7 @@ pub use formats::{
 };
 pub use output::{baked_preview, output_bytes};
 pub use png_read::PngRead;
+pub use psd_layers::{FlatPicture, LayerProblem, LayeredPicture, PictureComp, PictureLayer};
 pub use tone::{Tone, is_bitmap, is_bitmap_as, tone, tone_as};
 pub use wmf::{WmfBitmap, is_wmf, wmf_bitmap};
 

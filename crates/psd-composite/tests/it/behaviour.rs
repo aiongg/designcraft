@@ -12,7 +12,9 @@ use craft_psd::{
     BlendMode, ChannelData, ColorMode, Compression, GroupSpec, ImageResource, LayerMask, LayerRecord, LayerSpec, MaskData, MaskParameters, MaskSpec,
     PixelData, PsdBuilder, PsdError, PsdFile, ReadAt, RealMask, Rect, SectionType, Source, TaggedBlock, Version,
 };
-use designcraft_psd_composite::{Composite, Error, LayerComps, Limits, MAX_GROUP_DEPTH, Reason, Samples, Visibility, composite, composite_within};
+use designcraft_psd_composite::{
+    Composite, Error, LayerComps, Limits, MAX_GROUP_DEPTH, Reason, Samples, Visibility, approximations, composite, composite_within,
+};
 
 const RED: [u8; 4] = [255, 0, 0, 255];
 const GREEN: [u8; 4] = [0, 255, 0, 255];
@@ -566,6 +568,25 @@ fn a_damaged_layer_is_left_out_and_reported() {
             check_damage(&file, index, change, name);
         }
     }
+}
+
+/// What drawing would report is told without it, except for pixels that turn out to be damaged.
+#[test]
+fn what_is_approximated_can_be_told_without_drawing() {
+    let mut b = PsdBuilder::new(1, 1);
+    b.push_layer(solid("red", 1, RED));
+    b.push_layer(empty("invert", *b"nvrt", Vec::new()));
+    b.push_layer(solid("blue", 1, BLUE));
+    let file = b.build().unwrap();
+    let told = |file: &PsdFile, v: &Visibility| approximations(file, v, Limits::default(), &|| false).unwrap();
+    let all = told(&file, &Visibility::saved(&file));
+    assert_eq!(all, saved(&file).approximated);
+    assert_eq!(all.iter().map(|a| a.layer).collect::<Vec<_>>(), [1]);
+    assert!(told(&file, &hiding(&file, "invert")).is_empty());
+    let broken = damaged(&file, 0, |r| r.channels[1].data.truncate(1));
+    assert_eq!(told(&broken, &Visibility::saved(&broken)), all);
+    assert_eq!(saved(&broken).approximated.iter().map(|a| a.layer).collect::<Vec<_>>(), [0, 1]);
+    assert_eq!(approximations(&file, &Visibility::saved(&file), Limits::default(), &|| true), Err(Error::Stopped));
 }
 
 /// The damage is in the last row, after most of the layer has been drawn.

@@ -22,7 +22,8 @@ const MAX_TONES: usize = 256;
 /// not done every frame.
 static TONES: Mutex<Option<Tones>> = Mutex::new(None);
 
-fn known_tone(key: SourceKey) -> Option<Option<Tone>> {
+/// The tone remembered for the pixels cached under `key` ([`Look::key`]); the outer `None`: not known.
+pub(crate) fn known_tone(key: SourceKey) -> Option<Option<Tone>> {
     TONES.lock().unwrap_or_else(PoisonError::into_inner).as_ref().and_then(|m| m.get(&key).copied())
 }
 
@@ -95,6 +96,16 @@ pub(crate) fn colorized(
         Prepared::Ready(None) | Prepared::Failed => Prepared::Ready(None),
         Prepared::Pending => Prepared::Pending,
     }
+}
+
+/// [`colorized`] for pixels cached under `key` ([`Look::key`]) of a colour or greyscale image whose bytes
+/// aren't in memory: [`Prepared::Failed`] when their tone isn't known any more.
+pub(crate) fn colorized_cached(doc: &Document, fill: &Fill, key: SourceKey, pm: &Arc<Pixmap>) -> Prepared<Option<Arc<Pixmap>>> {
+    if fill.is_none() {
+        return Prepared::Ready(None);
+    }
+    let Some(color) = doc.resolve_color(&fill.swatch, fill.tint) else { return Prepared::Ready(None) };
+    known_tone(key).map_or(Prepared::Failed, |tone| Prepared::Ready(tone.map(|tone| coloured(color, tone, pm))))
 }
 
 /// `pm`, a `tone` image, coloured `color`.

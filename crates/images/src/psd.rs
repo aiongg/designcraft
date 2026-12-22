@@ -7,7 +7,7 @@ use crate::CmykRaster;
 use crate::colour::{DisplayColour, Pixels, ReadAs};
 
 /// The largest decoded raster in RGBA bytes.
-const MAX_RGBA_BYTES: u64 = 512 << 20;
+pub(crate) const MAX_RGBA_BYTES: u64 = 512 << 20;
 
 /// The merged composite as straight RGBA8, read as `read` says in the colour context `display`;
 /// `None` when the file is damaged or unsupported.
@@ -78,6 +78,9 @@ pub(crate) fn open(bytes: &[u8]) -> Option<(craft_psd::PsdFile, usize)> {
     Some((file, pixels))
 }
 
+/// The composite's inks and alpha as they are stored. Transparent inks stored on white paper, as the
+/// format has them, keep the paper's share: [`crate::LayeredPicture::draw`] stores them without it for this
+/// reader, so a change here needs one there.
 fn cmyk(file: &craft_psd::PsdFile, pixels: usize) -> Option<CmykRaster> {
     let header = &file.header;
     if !matches!(header.depth, 8 | 16) || header.channels < 4 {

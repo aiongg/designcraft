@@ -6,23 +6,25 @@ use super::prepare::Prepared;
 use super::types::{DisplayQuality, Frame};
 use super::{
     Affine, BezPath, BlendMode, Compose, Item, Mix, Rect, RenderContext, Renderer, Shape, StrokeAlign, StrokeType, colorize, images, kurbo,
-    pdf_layers, peniko, vello_cpu,
+    pdf_layers, peniko, picture_layers, vello_cpu,
 };
 
 /// What a placed graphic takes from the image cache.
 pub(crate) enum Source {
     /// The pixels of these bytes.
     Want(images::Want),
-    /// The bytes to draw aren't known yet: a PDF layer variant is being made, or the crop of a
-    /// placed PDF measured, in the background. What is cached under `cached` (an earlier copy of
-    /// the variant) is drawn meanwhile, else a light box.
-    Waiting { cached: Option<designcraft_doc::SourceKey>, page: u32, width_pt: f64, on_screen: f64 },
+    /// The bytes to draw aren't known yet: a layer variant of a PDF or PSD is being made, or the crop
+    /// of a placed PDF measured, in the background. What is cached under `cached` (an earlier copy
+    /// of the variant) is drawn meanwhile, else a light box. With `tinted`, a picture, the graphic's
+    /// swatch colours it.
+    Waiting { cached: Option<designcraft_doc::SourceKey>, tinted: bool, page: u32, width_pt: f64, on_screen: f64 },
 }
 
 /// What drawing placed graphic `g` takes from the image cache, the page rectangle it covers in
 /// graphic space and that page's height (points). `None` for video and sound, Fast display and a
-/// PDF whose hidden layers can't be applied (none of these draw image pixels). A frame that
-/// doesn't wait for images reads no file and rewrites none here.
+/// PDF whose hidden layers can't be applied (none of these draw image pixels). A PSD whose layers
+/// can't be drawn as chosen draws as one without a choice. A frame that doesn't wait for images
+/// reads no file, and rewrites or draws none here.
 pub(crate) fn image_want(f: &Frame, asset: &designcraft_doc::Asset, g: &designcraft_doc::Graphic, xf: Affine) -> Option<(Source, Rect, f64)> {
     if designcraft_doc::media_kind(&asset.mime).is_some() || f.opts.quality == DisplayQuality::Fast {
         return None;
@@ -36,7 +38,7 @@ pub(crate) fn image_want(f: &Frame, asset: &designcraft_doc::Asset, g: &designcr
         Prepared::Ready(b) => b,
         Prepared::Failed => None,
         Prepared::Pending => {
-            let waiting = Source::Waiting { cached: None, page: asset.page, width_pt: g.size.0, on_screen };
+            let waiting = Source::Waiting { cached: None, tinted: false, page: asset.page, width_pt: g.size.0, on_screen };
             return Some((waiting, Rect::new(0.0, 0.0, g.size.0, g.size.1), g.size.1));
         }
     };
@@ -44,38 +46,98 @@ pub(crate) fn image_want(f: &Frame, asset: &designcraft_doc::Asset, g: &designcr
     let (page_w, page_h) = (g.size.0 / (r - l), g.size.1 / (b - t));
     let page = Rect::new(-l * page_w, -t * page_h, (1.0 - l) * page_w, (1.0 - t) * page_h);
     let hidden = HIDDEN_LAYERS.with(|h| h.borrow().clone());
-    // Linked bytes not in memory aren't loaded to ask: their type says.
-    let pdf = asset.data.resident().map_or(asset.mime == "application/pdf", |b| is_pdf(&b));
     let want = |bytes, look| Source::Want(images::Want { bytes, page: asset.page, width_pt: page_w, on_screen, look });
-    let source = match hidden.as_deref().filter(|_| pdf) {
+    let waiting = |cached, tinted| Source::Waiting { cached, tinted, page: asset.page, width_pt: page_w, on_screen };
+    let covered = |id| images::cached(id, asset.page, page_w, on_screen).is_some_and(|(_, exact)| exact);
+    let as_file = || as_file(f, asset, g, page_w, on_screen);
+    let source = match hidden.as_deref().map(|hidden| (hidden, layered_kind(asset))) {
         // An explicit choice (including all-on) that cannot be rewritten fails closed:
         // stale persisted/relinked choices must not reveal hidden source content.
-        Some(hidden) => {
-            let covered = |id| images::cached(id, asset.page, page_w, on_screen).is_some_and(|(_, exact)| exact);
-            match pdf_layers::layered(&asset.data, hidden, wait, covered) {
-                // A PDF page reads no Image Color Settings.
-                pdf_layers::Layered::Ready(v) => want(v, images::Look::STORED),
-                pdf_layers::Layered::Making(cached) => Source::Waiting { cached, page: asset.page, width_pt: page_w, on_screen },
-                pdf_layers::Layered::Failed => return None,
+        Some((hidden, LayeredKind::Pdf)) => match pdf_layers::layered(&asset.data, hidden, wait, covered) {
+            // A PDF page reads no Image Color Settings.
+            pdf_layers::Layered::Ready(v) => want(v, images::Look::STORED),
+            pdf_layers::Layered::Making(cached) => waiting(cached, false),
+            pdf_layers::Layered::Failed => return None,
+        },
+        Some((hidden, LayeredKind::Picture)) => {
+            let look = images::Look::of(g.color.as_ref(), asset.import_options());
+            // Under a swatch the cached pixels do only while it is known how they take it.
+            let covered = |id| covered(look.key(id)) && (g.fill.is_none() || colorize::known_tone(look.key(id)).is_some());
+            match picture_layers::chosen(asset, hidden, wait, covered) {
+                picture_layers::Chosen::Copy(copy) => want(copy, look),
+                picture_layers::Chosen::Making(cached) => waiting(cached.map(|id| look.key(id)), true),
+                picture_layers::Chosen::AsFile => as_file(),
             }
         }
-        // A proxy with the pixels this size needs stands in for the original, which isn't
-        // decoded. Not under a fill: the proxy is in colour, so it would lose the swatch a
-        // greyscale or 1-bit image is coloured with. Nor for a graphic with Image Color Settings
-        // or a PNG its import options change: the proxy's pixels were decoded as stored, so they
-        // would show the wrong colours.
-        None => match asset.proxy.as_ref().filter(|p| {
-            f.opts.proxies
-                && g.fill.is_none()
-                && g.color.is_none()
-                && !asset.import_options().changes_png()
-                && f64::from(p.pixels.0) >= page_w * on_screen
-        }) {
-            Some(p) => Source::Want(images::Want { bytes: p.data.clone(), page: 0, width_pt: page_w, on_screen, look: images::Look::display() }),
-            None => want(asset.data.clone(), images::Look::of(g.color.as_ref(), asset.import_options())),
-        },
+        Some((_, LayeredKind::None)) | None => as_file(),
     };
     Some((source, page, page_h))
+}
+
+/// What a graphic without a choice of layers draws. A proxy with the pixels this size needs stands in
+/// for the original, which isn't decoded. Not under a fill: the proxy is in colour, so it would lose
+/// the swatch a greyscale or 1-bit image is coloured with. Nor for a graphic with Image Color Settings
+/// or a PNG its import options change: the proxy's pixels were decoded as stored, so they would show
+/// the wrong colours.
+fn as_file(f: &Frame, asset: &designcraft_doc::Asset, g: &designcraft_doc::Graphic, width_pt: f64, on_screen: f64) -> Source {
+    let proxy = asset.proxy.as_ref().filter(|p| {
+        f.opts.proxies
+            && g.fill.is_none()
+            && g.color.is_none()
+            && !asset.import_options().changes_png()
+            && f64::from(p.pixels.0) >= width_pt * on_screen
+    });
+    Source::Want(match proxy {
+        Some(p) => images::Want { bytes: p.data.clone(), page: 0, width_pt, on_screen, look: images::Look::display() },
+        None => {
+            let look = images::Look::of(g.color.as_ref(), asset.import_options());
+            images::Want { bytes: asset.data.clone(), page: asset.page, width_pt, on_screen, look }
+        }
+    })
+}
+
+/// The pixels cached under `id` of a layer variant that is being made: those of a picture (`tinted`)
+/// take the graphic's swatch, unless it isn't known how, when they would show other colours.
+fn cached_variant(
+    f: &Frame,
+    g: &designcraft_doc::Graphic,
+    tinted: bool,
+    id: designcraft_doc::SourceKey,
+    (page, width_pt, on_screen): (u32, f64, f64),
+) -> Option<std::sync::Arc<vello_cpu::Pixmap>> {
+    let (pm, _) = images::cached(id, page, width_pt, on_screen)?;
+    if tinted {
+        match colorize::colorized_cached(f.doc, &g.fill, id, &pm) {
+            Prepared::Ready(None) => {}
+            // Already in the plate's inks.
+            Prepared::Ready(coloured) => return coloured,
+            Prepared::Pending | Prepared::Failed => return None,
+        }
+    }
+    Some(match PLATE.with(std::cell::Cell::get) {
+        Some(plate) => plate_pixmap(&pm, plate),
+        None => pm,
+    })
+}
+
+/// Whose layers a graphic's choice names.
+enum LayeredKind {
+    Pdf,
+    Picture,
+    None,
+}
+
+/// Linked bytes not in memory aren't loaded to ask: their type says.
+fn layered_kind(asset: &designcraft_doc::Asset) -> LayeredKind {
+    let (pdf, picture) = match asset.data.resident() {
+        Some(bytes) => (is_pdf(&bytes), designcraft_images::is_psd(&bytes)),
+        None => (asset.mime == "application/pdf", asset.mime == "image/vnd.adobe.photoshop"),
+    };
+    match (pdf, picture) {
+        (true, _) => LayeredKind::Pdf,
+        (_, true) => LayeredKind::Picture,
+        _ => LayeredKind::None,
+    }
 }
 
 /// What a placed graphic draws.
@@ -385,14 +447,9 @@ impl Renderer {
         };
         let want = match source {
             Source::Want(want) => want,
-            Source::Waiting { cached, page: pdf_page, width_pt, on_screen } => {
-                // A layer variant: a PDF, which takes no swatch.
-                match cached.and_then(|id| images::cached(id, pdf_page, width_pt, on_screen)) {
-                    Some((pm, _)) => {
-                        let pm = match PLATE.with(std::cell::Cell::get) {
-                            Some(plate) => plate_pixmap(&pm, plate),
-                            None => pm,
-                        };
+            Source::Waiting { cached, tinted, page: source_page, width_pt, on_screen } => {
+                match cached.and_then(|id| cached_variant(f, g, tinted, id, (source_page, width_pt, on_screen))) {
+                    Some(pm) => {
                         let to_image = image_space(page, width_pt, page_h, &pm);
                         paint_paper(ctx, f, asset, g, xf);
                         paint_pixels(ctx, f, g, xf, page, to_image, pm);

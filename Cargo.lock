@@ -2926,6 +2926,7 @@ dependencies = [
  "designcraft-color",
  "designcraft-doc",
  "designcraft-fonts",
+ "designcraft-psd-composite",
  "flate2",
  "image",
  "log",
@@ -3015,6 +3016,7 @@ dependencies = [
  "bytemuck",
  "craft-image-codecs",
  "craft-pdf",
+ "craft-psd",
  "designcraft-color",
  "designcraft-compose",
  "designcraft-doc",
@@ -3027,6 +3029,7 @@ dependencies = [
  "thiserror 2.0.21",
  "vello_common 0.2.0",
  "vello_cpu 0.2.0",
+ "web-time",
 ]
 
 [[package]]
