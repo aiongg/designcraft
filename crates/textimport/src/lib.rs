@@ -9,6 +9,7 @@
 #![forbid(unsafe_code)]
 
 mod docx;
+pub mod docx_export;
 pub mod export;
 mod html;
 pub use html::MAX_HTML_CELLS;

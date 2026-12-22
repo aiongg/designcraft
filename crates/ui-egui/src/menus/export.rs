@@ -141,11 +141,23 @@ fn write_image_files(app: &mut DesignApp, p: &Value) -> Result<Value, String> {
     }
     let cmd = image_command(p.get("format").and_then(Value::as_str).unwrap_or_default());
     let r = write_images(app, cmd, params)?;
-    let files = r["files"].as_array().map_or(0, Vec::len);
-    let msg = crate::i18n::tr(&app.ui.language, "Exported {count} image file(s)").replace("{count}", &files.to_string());
-    app.status(msg);
+    let said = image_export_summary(app, &r);
+    app.status(said);
     show_export_warnings(app, &path, &r);
     Ok(r)
+}
+
+/// What the status line says of an image export's `result`: the files written, and the pages left out.
+pub(crate) fn image_export_summary(app: &DesignApp, result: &Value) -> String {
+    let files = result["files"].as_array().map_or(0, Vec::len);
+    let said = crate::i18n::tr(&app.ui.language, "Exported {count} image file(s)").replace("{count}", &files.to_string());
+    match result["skippedHidden"].as_u64() {
+        None | Some(0) => said,
+        Some(n) => {
+            let left_out = crate::i18n::tr(&app.ui.language, "{n} pages on hidden spreads were left out.").replace("{n}", &n.to_string());
+            format!("{said}. {left_out}")
+        }
+    }
 }
 
 /// The images `cmd` makes with `params`, written at their `path` (named beside it when there are
