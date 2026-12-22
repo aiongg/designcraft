@@ -290,8 +290,7 @@ pub(super) fn slot_near_centre(v: &View, r: Rect, layout: &CanvasLayout) -> Opti
 pub fn keep_views_in_place(app: &mut DesignApp, uid: u64, old: &designcraft_engine::PasteboardBounds) {
     for pane in 0..2u8 {
         let key = if pane == 1 { uid ^ (1 << 63) } else { uid };
-        let rect = if app.pane == pane { app.canvas_rect } else { app.other_pane.as_ref().and_then(|o| o.1) };
-        let Some((view, rect)) = app.views.get(&key).zip(rect) else { continue };
+        let Some((view, rect)) = app.views.get(&key).zip(app.pane_canvas_rect(pane)) else { continue };
         let Some(st) = app.session.documents().iter().find(|d| d.uid == uid) else { return };
         let lay = hidden::lays_out(app, key);
         let old = CanvasLayout::with_extents(&st.doc, st.editing_parents, Some(old), lay);

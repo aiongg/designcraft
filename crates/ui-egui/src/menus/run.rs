@@ -69,7 +69,7 @@ fn toggle_tabs_panel(app: &mut DesignApp) {
             let _ = crate::panel_docking::command(app, "window.panel.dock", &json!({"panel": "tabs"}));
         }
     } else {
-        let at = app.canvas_rect.map_or(egui::pos2(300.0, 140.0), |r| r.min + egui::vec2(80.0, 60.0));
+        let at = app.main_canvas_rect().map_or(egui::pos2(300.0, 140.0), |r| r.min + egui::vec2(80.0, 60.0));
         let _ = crate::panel_docking::command(app, "window.panel.float", &json!({"panel": "tabs", "x": at.x, "y": at.y}));
         app.ui.tabs_panel.snap_request = 2;
     }

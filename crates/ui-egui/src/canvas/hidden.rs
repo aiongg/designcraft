@@ -145,7 +145,7 @@ pub(crate) fn shows_hidden_spreads(app: &DesignApp) -> bool {
 }
 
 /// Whether the view `key` lays hidden spreads out.
-pub(super) fn lays_out(app: &DesignApp, key: u64) -> bool {
+pub(crate) fn lays_out(app: &DesignApp, key: u64) -> bool {
     app.hidden_spreads.shown.contains(&key) && app.ui.screen_mode != ScreenMode::Presentation
 }
 
@@ -232,8 +232,7 @@ fn move_views(app: &mut DesignApp, uid: u64, second: bool, old: &Laid, new: &Lai
 
 /// The canvas rect of a pane; the current pane's for one that hasn't been drawn.
 fn pane_rect(app: &DesignApp, second: bool) -> Option<Rect> {
-    let own = if (app.pane == 1) == second { app.canvas_rect } else { app.other_pane.as_ref().and_then(|o| o.1) };
-    own.or(app.canvas_rect)
+    app.pane_canvas_rect(u8::from(second)).or(app.canvas_rect)
 }
 
 /// The origin that keeps `view` on the page nearest its centre when the layout goes from `old` to
