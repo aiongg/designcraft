@@ -3,11 +3,13 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
+use designcraft_doc::build::PRESETS;
 use designcraft_doc::{Document, LayoutRange, LiquidRule, Orientation, Page, PageId, PageOwners, Section, SpreadRef, StoryId};
 use designcraft_geom::Vec2;
 use serde_json::{Value, json};
 
 use super::page_rule::rule_param;
+use super::story_places::StoryPlaces;
 use super::{Adaptation, layout_name, layout_param, section_at, unique_layout_name};
 use crate::cmd::object::{CopiedFieldNames, duplicate_from_other_with_story_map};
 use crate::cmd::{bad, str_param};
@@ -24,20 +26,27 @@ pub(super) struct NewLayout {
     pub link: bool,
 }
 
+const ID: &str = "layout.createAlternate";
+
+/// The longest side of a page, in points.
+const MAX_SIDE: f64 = 15_552.0;
+
 /// `layout.createAlternate`.
 pub(super) fn create(s: &mut Session, p: &Value) -> Result<Value> {
-    const ID: &str = "layout.createAlternate";
-    let name = layout_name(ID, str_param(p, "name").unwrap_or("Alternate"))?;
-    let size = |k: &str| p.get(k).and_then(Value::as_f64).filter(|v| v.is_finite()).ok_or_else(|| bad(ID, format!("`{k}` is a number")));
-    let size = (size("width")?.clamp(1.0, 15_552.0), size("height")?.clamp(1.0, 15_552.0));
-    let rule = p.get("rule").map(|_| rule_param(p, ID)).transpose()?;
-    let link = flag(ID, p, "linkStories", true)?;
+    let new = NewLayout {
+        name: match given(p, "name") {
+            None => "Alternate".to_string(),
+            Some(v) => layout_name(ID, v.as_str().unwrap_or_default())?,
+        },
+        size: Some(oriented(size_param(p)?, orientation_param(p)?)),
+        rule: rule_choice(p)?,
+        link: flag(p, "linkStories", true)?,
+    };
     let from_name = str_param(p, "fromName").map(|v| layout_name(ID, v)).transpose()?;
-    let from = match p.get("from") {
-        None | Some(Value::Null) => s.doc()?.doc.layouts().into_iter().next().ok_or_else(|| bad(ID, "no layout"))?,
+    let from = match given(p, "from") {
+        None => s.doc()?.doc.layouts().into_iter().next().ok_or_else(|| bad(ID, "no layout"))?,
         v => layout_param(ID, &s.doc()?.doc, v)?,
     };
-    let new = NewLayout { name, size: Some(size), rule, link };
     let rules = Adaptation::new(s.prefs.scale_strokes);
     s.edit(|d, _| {
         if let Some(name) = from_name {
@@ -51,16 +60,90 @@ pub(super) fn create(s: &mut Session, p: &Value) -> Result<Value> {
     })
 }
 
-/// The option `key`, `default` when it isn't given.
-fn flag(id: &str, p: &Value, key: &str, default: bool) -> Result<bool> {
-    match p.get(key) {
-        None | Some(Value::Null) => Ok(default),
-        Some(v) => v.as_bool().ok_or_else(|| bad(id, format!("`{key}`: true or false"))),
+/// The parameter `key`; `null` counts as not given.
+fn given<'a>(p: &'a Value, key: &str) -> Option<&'a Value> {
+    p.get(key).filter(|v| !v.is_null())
+}
+
+/// The page rule every copy gets; `None` when each keeps its page's.
+fn rule_choice(p: &Value) -> Result<Option<LiquidRule>> {
+    match given(p, "rule") {
+        None => Ok(None),
+        Some(v) if v == "preserve" => Ok(None),
+        Some(_) => match rule_param(p, ID) {
+            Ok(rule) => Ok(Some(rule)),
+            Err(_) => Err(bad(ID, "`rule`: preserve|off|scale|reCenter|guideBased|objectBased|controlledByParent")),
+        },
     }
 }
 
+/// `preset`, a name of the page size list, or else `width` and `height`.
+fn size_param(p: &Value) -> Result<(f64, f64)> {
+    if let Some(v) = given(p, "preset") {
+        let name = v.as_str().ok_or_else(|| bad(ID, "`preset` is a name"))?;
+        let preset = PRESETS.iter().find(|x| x.name.eq_ignore_ascii_case(name)).ok_or_else(|| bad(ID, format!("no preset `{name}`")))?;
+        return Ok((preset.width, preset.height));
+    }
+    let side = |k: &str| {
+        let points = p.get(k).and_then(Value::as_f64).filter(|v| v.is_finite());
+        points.map(|v| v.clamp(1.0, MAX_SIDE)).ok_or_else(|| bad(ID, format!("`{k}` is a number")))
+    };
+    Ok((side("width")?, side("height")?))
+}
+
+/// Whether `orientation` asks for landscape; `None` when it isn't given.
+fn orientation_param(p: &Value) -> Result<Option<bool>> {
+    match given(p, "orientation").map(Value::as_str) {
+        None => Ok(None),
+        Some(Some("portrait")) => Ok(Some(false)),
+        Some(Some("landscape")) => Ok(Some(true)),
+        Some(_) => Err(bad(ID, "`orientation`: portrait|landscape")),
+    }
+}
+
+/// The size turned to the orientation asked for. A square stays as it is.
+fn oriented((width, height): (f64, f64), landscape: Option<bool>) -> (f64, f64) {
+    match landscape {
+        Some(true) if width < height => (height, width),
+        Some(false) if width > height => (height, width),
+        _ => (width, height),
+    }
+}
+
+/// `layout.alternate.list`: the layouts in page order, the size being the first page's.
+pub(super) fn list(d: &Document) -> Value {
+    let layouts = d.layouts();
+    let mut linked = vec![0_usize; layouts.len()];
+    let places = StoryPlaces::new(d);
+    for st in d.stories.values().filter(|st| st.link.is_some()) {
+        if let Some(n) = places.page_of(d, st.id).and_then(|abs| linked.get_mut(d.layout_of(abs))) {
+            *n += 1;
+        }
+    }
+    let row = |(l, linked): (&LayoutRange, usize)| {
+        let first = d.page(l.start);
+        let mut rules = (l.start..l.end).filter_map(|abs| d.page(abs)).map(|page| page.liquid);
+        let rule = rules.next().unwrap_or_default();
+        json!({
+            "name": l.name,
+            "firstPage": l.start.saturating_add(1),
+            "pages": l.end.saturating_sub(l.start),
+            "width": first.map(|page| page.width),
+            "height": first.map(|page| page.height),
+            "rule": if rules.all(|other| other == rule) { json!(rule) } else { json!("mixed") },
+            "linkedStories": linked,
+        })
+    };
+    Value::Array(layouts.iter().zip(linked).map(row).collect())
+}
+
+/// The option `key`, `default` when it isn't given.
+fn flag(p: &Value, key: &str, default: bool) -> Result<bool> {
+    given(p, key).map_or(Ok(default), |v| v.as_bool().ok_or_else(|| bad(ID, format!("`{key}`: true or false"))))
+}
+
 /// Copy the pages of layout `from` after the last page as the layout `new`, in one operation: a story that runs over
-/// several of them is one story that runs over the copies. → {layout, firstPage, pages, linked}
+/// several of them is one story that runs over the copies. → {layout, firstPage, pages, size, linked}
 pub(super) fn copy_layout(id: &str, d: &mut Document, from: &LayoutRange, new: &NewLayout, mut rules: Adaptation) -> Result<Value> {
     if from.start >= from.end || from.end > d.page_count() {
         return Err(bad(id, format!("layout {} has no pages", from.name)));
@@ -79,7 +162,8 @@ pub(super) fn copy_layout(id: &str, d: &mut Document, from: &LayoutRange, new: &
         crate::cmd::layout::resize_pages_owned(d, &owners, &pages, (Some(w), Some(h)), &mut rules);
     }
     let adapted = rules.finish(d);
-    let out = json!({"layout": name, "firstPage": first.saturating_add(1), "pages": copies.len(), "linked": linked});
+    let size = d.page(first).map(|page| [page.width, page.height]);
+    let out = json!({"layout": name, "firstPage": first.saturating_add(1), "pages": copies.len(), "size": size, "linked": linked});
     Ok(crate::cmd::layout::with_adapted(out, adapted))
 }
 

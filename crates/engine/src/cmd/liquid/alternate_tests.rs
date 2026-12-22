@@ -186,3 +186,123 @@ fn a_copied_page_keeps_what_is_set_on_it() {
     assert_eq!(d.page(3).unwrap().parent, Some(parent));
     assert_eq!(d.hidden_pages(), [2, 5]);
 }
+
+fn created(s: &mut Session, more: Value) -> Value {
+    let mut p = json!({"name": "New"});
+    p.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+    run(s, "layout.createAlternate", p)
+}
+
+#[test]
+fn a_preset_and_an_orientation_give_the_size() {
+    for (given, size) in [
+        (json!({"preset": "Tablet 1024 × 1366"}), [1024.0, 1366.0]),
+        (json!({"preset": "tablet 1024 × 1366", "orientation": "landscape", "width": 5, "height": 5}), [1366.0, 1024.0]),
+        (json!({"preset": "Web 1024 × 768", "orientation": "landscape"}), [1024.0, 768.0]),
+        (json!({"preset": "Web 1024 × 768", "orientation": "portrait"}), [768.0, 1024.0]),
+        (json!({"width": 900, "height": 300, "orientation": "portrait"}), [300.0, 900.0]),
+        (json!({"width": 500, "height": 500, "orientation": "landscape"}), [500.0, 500.0]),
+        (json!({"width": 20000, "height": 0}), [15552.0, 1.0]),
+        (json!({"width": 900, "height": 300, "preset": null, "orientation": null, "rule": null, "from": null}), [900.0, 300.0]),
+    ] {
+        let mut s = session(1);
+        let r = created(&mut s, given.clone());
+        assert_eq!(r["size"], json!(size), "{given}");
+        let page = doc(&s).page(1).unwrap();
+        assert_eq!([page.width, page.height], size, "{given}");
+    }
+}
+
+/// Two pages of 600 × 800 pt: an Object-based one with a frame pinned left and right, and a Scale one with a frame.
+fn with_rules() -> (Session, [ItemId; 2]) {
+    let mut s = session(2);
+    let ids = [0, 1].map(|spread| {
+        let r = run(&mut s, "frame.create", json!({"spread": spread, "rect": [100, 100, 300, 200]}));
+        ItemId(r["id"].as_u64().unwrap())
+    });
+    run(&mut s, "liquid.object", json!({"ids": [ids[0].0], "pinLeft": true, "pinRight": true, "resizeWidth": true, "resizeHeight": false}));
+    run(&mut s, "liquid.pageRule", json!({"rule": "objectBased", "pages": [1]}));
+    run(&mut s, "liquid.pageRule", json!({"rule": "scale", "pages": [2]}));
+    (s, ids)
+}
+
+fn rules(s: &Session) -> Vec<Value> {
+    doc(s).pages().map(|(_, _, p)| json!(p.liquid)).collect()
+}
+
+#[test]
+fn the_copies_keep_their_rules_or_take_the_one_chosen() {
+    let (mut s, ids) = with_rules();
+    let before = doc(&s).clone();
+    let only = |s: &Session, spread: usize| doc(s).spreads[spread].items.iter().next().unwrap().bounds();
+    for rule in [json!({}), json!({"rule": "preserve"})] {
+        let mut p = json!({"width": 1200, "height": 800});
+        p.as_object_mut().unwrap().extend(rule.as_object().unwrap().clone());
+        let r = created(&mut s, p);
+        assert_eq!(rules(&s), ["objectBased", "scale", "objectBased", "scale"]);
+        let (pinned, scaled) = (only(&s, 2), only(&s, 3));
+        // 100 pt from the left edge and 300 from the right one of a page twice as wide.
+        assert!((pinned.x0 - 100.0).abs() < 1e-6 && (pinned.x1 - 900.0).abs() < 1e-6, "{pinned:?}");
+        assert!((scaled.width() - 200.0).abs() < 1e-6, "scaled by 1: {scaled:?}");
+        assert_eq!(r["adapted"]["pages"], 2, "{r}");
+        run(&mut s, "edit.undo", json!({}));
+        assert_eq!(doc(&s), &before);
+    }
+    created(&mut s, json!({"width": 300, "height": 800, "rule": "scale"}));
+    assert_eq!(rules(&s), ["objectBased", "scale", "scale", "scale"], "the source keeps its own");
+    for spread in [2, 3] {
+        let b = only(&s, spread);
+        // Half the size about the centres (300, 400) and (150, 400).
+        assert!((b.width() - 100.0).abs() < 1e-6 && (b.x0 - 50.0).abs() < 1e-6 && (b.y0 - 250.0).abs() < 1e-6, "{b:?}");
+    }
+    for id in ids {
+        assert_eq!(doc(&s).item(id), before.item(id));
+    }
+}
+
+#[test]
+fn alternate_list_reads_the_layouts_back() {
+    let (mut s, _, _) = threaded();
+    run(&mut s, "liquid.pageRule", json!({"rule": "scale", "pages": [2]}));
+    created(&mut s, json!({"name": "Wide", "width": 900, "height": 600, "rule": "off"}));
+    created(&mut s, json!({"name": "Free", "preset": "Mobile 390 × 844", "linkStories": false}));
+    let row = |name: &str, first: usize, size: [f64; 2], rule: &str, linked: usize| {
+        json!({"name": name, "firstPage": first, "pages": 3, "width": size[0], "height": size[1], "rule": rule, "linkedStories": linked})
+    };
+    assert_eq!(
+        run(&mut s, "layout.alternate.list", json!({})),
+        json!([
+            row("Layout 1", 1, [600.0, 800.0], "mixed", 0),
+            row("Wide", 4, [900.0, 600.0], "off", 2),
+            row("Free", 7, [390.0, 844.0], "mixed", 0),
+        ])
+    );
+}
+
+#[test]
+fn bad_parameters_are_refused_before_anything_changes() {
+    let mut s = session(1);
+    let before = doc(&s).clone();
+    let long = "x".repeat(101);
+    for (given, says) in [
+        (json!({"name": ""}), "a layout name has 1 to 100 characters"),
+        (json!({"name": long}), "a layout name has 1 to 100 characters"),
+        (json!({"name": 7}), "a layout name has 1 to 100 characters"),
+        (json!({"width": null}), "`width` is a number"),
+        (json!({"height": "tall"}), "`height` is a number"),
+        (json!({"preset": "Nope"}), "no preset `Nope`"),
+        (json!({"orientation": "sideways"}), "`orientation`: portrait|landscape"),
+        (json!({"orientation": 1}), "`orientation`: portrait|landscape"),
+        (json!({"rule": "stretch"}), "`rule`: preserve|off|scale"),
+        (json!({"from": "Nope"}), "no layout"),
+        (json!({"from": 7}), "no layout"),
+        (json!({"linkStories": "yes"}), "`linkStories`: true or false"),
+    ] {
+        let mut p = json!({"name": "New", "width": 300, "height": 200, "fromName": "Renamed"});
+        p.as_object_mut().unwrap().extend(given.as_object().unwrap().clone());
+        let e = s.execute("layout.createAlternate", &p).unwrap_err().to_string();
+        assert!(e.contains(says), "{given}: {e}");
+        assert_eq!(doc(&s), &before, "{given}");
+        assert!(s.doc().unwrap().history.undo.is_empty(), "{given}");
+    }
+}

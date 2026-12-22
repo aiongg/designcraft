@@ -17,6 +17,7 @@ mod model_tests;
 mod page_rule;
 #[cfg(test)]
 mod rule_tests;
+mod story_places;
 
 pub(crate) use adapt::{Adaptation, Adapted};
 
@@ -71,16 +72,25 @@ pub fn specs() -> Vec<CommandSpec> {
             "Create Alternate Layout…",
             ["Layout"],
             None,
-            "{name, width, height, from?: source layout name|index (default: the first), fromName?: names the source layout, rule?: page rule for the copies (default: keep each page's), linkStories?: bool (default true: each copied story is linked to the one it copies, see story.links)} → {layout, firstPage, pages, linked: how many stories, adapted? (as for layout.pageSize)} — the source layout's pages copied after the last page at the new size (a layout of their own, its own column in the Pages panel), objects following the liquid rules; a story that runs over several pages is one story over the copies",
+            "{name, width?, height? (pt, 1 to 15552; needed without preset), preset?: a page size by name, as for layout.pageSize (wins over width and height), orientation?: portrait|landscape (turns the size when it has the other one), from?: source layout name|index (default: the first), fromName?: names the source layout, rule?: preserve (default: each copy keeps its page's rule)|off|scale|reCenter|guideBased|objectBased|controlledByParent (set on every copy before it is resized), linkStories?: bool (default true: each copied story is linked to the one it copies, see story.links)} → {layout, firstPage, pages, size: [width, height] of the first page, linked: how many stories, adapted? (as for layout.pageSize)} — the source layout's pages copied after the last page at the new size (a layout of their own, its own column in the Pages panel), objects following the liquid rules; a story that runs over several pages is one story over the copies",
             has_doc,
             alternate::create
+        ),
+        cmd!(
+            query "layout.alternate.list",
+            "Alternate Layouts",
+            [],
+            None,
+            "{} → [{name, firstPage: 1-based, pages: how many, width, height (pt, of the first page), rule: the pages' page rule, or mixed, linkedStories: how many of its stories are linked to another}] — in page order; a document without alternate layouts has one layout",
+            has_doc,
+            |s, _| Ok(alternate::list(&s.doc()?.doc))
         ),
         cmd!(
             "layout.alternate.duplicate",
             "Duplicate Alternate Layout",
             ["Layout"],
             None,
-            "{layout: name|index, name?: (default \"<layout> copy\")} → {layout, firstPage, pages, linked: how many stories} — the layout's pages and objects copied at the same size, their stories linked to the ones they copy",
+            "{layout: name|index, name?: (default \"<layout> copy\")} → {layout, firstPage, pages, size, linked: how many stories} — the layout's pages and objects copied at the same size, their stories linked to the ones they copy",
             has_doc,
             duplicate_alternate
         ),
