@@ -276,6 +276,9 @@ fn installed_modified_clicks_only_select_and_delete_takes_every_selected_swatch_
     assert_eq!(fill_swatch(&h), "Port Fill", "modified clicks only select");
     let selected = selected_swatches(&h.state().app);
     assert!(["Port Two", "Port Three"].iter().all(|name| selected.iter().any(|s| s == name)), "both picked: {selected:?}");
+    // Nothing uses the picked swatches, so Delete asks for no replacement.
+    h.state_mut().app.run("object.fill", json!({"swatch": "[None]"})).unwrap();
+    steps(&mut h, 2);
 
     let before = h.state().app.session.active().unwrap().doc.swatches.clone();
     let journal = h.state().app.session.journal.len();
@@ -366,4 +369,142 @@ fn installed_gradient_thumbnail_dropped_on_the_list_becomes_a_swatch() {
     let st = h.state().app.session.active().unwrap();
     assert!(matches!(st.doc.swatch("New Gradient Swatch").map(|w| &w.value), Some(SwatchValue::Gradient { .. })));
     assert_eq!(st.doc.item(st.selection.items[0]).unwrap().fill.swatch, "New Gradient Swatch");
+}
+
+/// The chip of a swatch's row: a click or drag there never starts the name's slow-click rename.
+fn chip(h: &Harness<'_, State>, name: &str) -> egui::Pos2 {
+    let rect = row(h, name).expect("the swatch's row");
+    egui::pos2(rect.left() + 10.0, rect.center().y)
+}
+
+/// The modifiers that select a row alone and apply nothing.
+fn options_only() -> Modifiers {
+    Modifiers::COMMAND | Modifiers::SHIFT | Modifiers::ALT
+}
+
+/// The type filter hides the rows of the other class and a colour group none of whose swatches it shows; [None] stays. A
+/// selected swatch it hides leaves the selection.
+#[test]
+fn installed_filter_hides_a_group_with_no_shown_swatch_and_drops_hidden_picks() {
+    let mut app = app_with_frame();
+    let stops = json!([{"location": 0, "color": "#ffffff"}, {"location": 100, "color": "#000000"}]);
+    app.run("swatch.create", json!({"name": "Sky", "gradient": {"stops": stops}})).unwrap();
+    app.run("swatch.newColorGroup", json!({"name": "Kit", "swatches": ["Sky"]})).unwrap();
+    let mut h = harness(app, vec![show as Panel]);
+    let at = chip(&h, "Sky");
+    click_holding(&mut h, at, options_only());
+    assert_eq!(selected_swatches(&h.state().app), ["Sky"]);
+    let undo = undo_len(&h);
+    let at = rect_of(&h, Role::RadioButton, "Show Color Swatches").center();
+    click_at(&mut h, at);
+    assert!(row(&h, "Port Fill").is_some() && row(&h, "[None]").is_some());
+    assert!(row(&h, "Sky").is_none() && row(&h, "Kit").is_none(), "the group goes with its last shown swatch");
+    assert!(selected_swatches(&h.state().app).is_empty(), "a hidden swatch is not selected");
+    let at = rect_of(&h, Role::RadioButton, "Show Gradient Swatches").center();
+    click_at(&mut h, at);
+    assert!(row(&h, "Sky").is_some() && row(&h, "Kit").is_some() && row(&h, "[None]").is_some());
+    assert!(row(&h, "Port Fill").is_none());
+    assert_eq!(undo_len(&h), undo, "a view is no undo step");
+}
+
+/// Shift+Alt+Cmd: a press selects its row alone, applies nothing and does not arm select-by-name; a double click opens
+/// Swatch Options, also without applying.
+#[test]
+fn installed_three_modifier_press_selects_alone_and_double_click_opens_options_without_applying() {
+    let mut app = app_with_frame();
+    app.run("swatch.create", json!({"name": "Port Two", "color": "#c03060"})).unwrap();
+    let mut h = harness(app, vec![show as Panel]);
+    let at = chip(&h, "Port Two");
+    click_holding(&mut h, at, Modifiers::COMMAND);
+    wait(&mut h);
+    let journal = h.state().app.session.journal.len();
+    let undo = undo_len(&h);
+    let mods = options_only();
+    let at = chip(&h, "Port Fill");
+    click_holding(&mut h, at, mods);
+    assert_eq!(selected_swatches(&h.state().app), ["Port Fill"]);
+    assert!(!crate::list_select::naming(&h.ctx), "select-by-name is not armed");
+    assert!(h.state().app.ui.dialog.is_none());
+    wait(&mut h);
+    event(&mut h, Event::ModifiersChanged(mods));
+    for pressed in [true, false, true, false] {
+        event(&mut h, Event::PointerButton { pos: at, button: PointerButton::Primary, pressed, modifiers: mods });
+    }
+    event(&mut h, Event::ModifiersChanged(Modifiers::NONE));
+    steps(&mut h, 2);
+    assert_eq!(h.state().app.ui.dialog.as_ref().map(|d| d.id.as_str()), Some("swatchOptions"));
+    assert!(calls(&h, journal, "object.fill").is_empty(), "neither gesture applies");
+    assert_eq!(undo_len(&h), undo);
+}
+
+/// The commands of a drag from `from` to `to` that change the swatch list.
+fn list_changes(h: &mut Harness<'_, State>, from: egui::Pos2, to: egui::Pos2) -> Vec<(String, Value)> {
+    let journal = h.state().app.session.journal.len();
+    drag(h, from, to);
+    let changes = ["swatch.move", "swatch.new", "swatch.create", "swatch.duplicate"];
+    h.state().app.session.journal[journal..].iter().filter(|(id, _)| changes.contains(&id.as_str())).cloned().collect()
+}
+
+/// A row dropped between or onto rows of its own list moves there in one `swatch.move` and is not taken as a dropped
+/// colour. Nothing goes ahead of a special swatch, and a special swatch stays.
+#[test]
+fn installed_row_dragged_in_its_own_list_only_moves() {
+    let mut h = harness(app_with_frame(), vec![show as Panel]);
+    let undo = undo_len(&h);
+    let (cyan, magenta) = ("C=100 M=0 Y=0 K=0", "C=0 M=100 Y=0 K=0");
+    let head = |h: &Harness<'_, State>, name: &str| {
+        let rect = row(h, name).expect("the row");
+        egui::pos2(rect.left() + 10.0, rect.top() + rect.height() * 0.2)
+    };
+    let (from, to) = (chip(&h, "Port Fill"), head(&h, cyan));
+    assert_eq!(list_changes(&mut h, from, to), [("swatch.move".to_owned(), json!({"names": ["Port Fill"], "before": cyan, "group": null}))]);
+    assert_eq!(undo_len(&h), undo + 1);
+    assert!(row(&h, "Port Fill").unwrap().top() < row(&h, cyan).unwrap().top());
+    // The middle of a row is no other target.
+    let (from, to) = (chip(&h, "Port Fill"), chip(&h, magenta));
+    let changes = list_changes(&mut h, from, to);
+    assert!(matches!(changes.as_slice(), [(id, _)] if id == "swatch.move"), "{changes:?}");
+    let (from, to) = (chip(&h, "Port Fill"), head(&h, "[Black]"));
+    assert!(list_changes(&mut h, from, to).is_empty(), "nothing goes ahead of a special swatch");
+    let (from, to) = (chip(&h, "[Black]"), head(&h, "Port Fill"));
+    assert!(list_changes(&mut h, from, to).is_empty(), "a special swatch stays");
+}
+
+/// A selected row dragged onto New Swatch copies the whole selection in one step; the drop moves nothing.
+#[test]
+fn installed_rows_dropped_on_new_swatch_are_copied() {
+    let mut app = app_with_frame();
+    app.run("swatch.create", json!({"name": "Port Two", "color": "#c03060"})).unwrap();
+    let mut h = harness(app, vec![show as Panel]);
+    for (name, mods) in [("Port Fill", options_only()), ("Port Two", Modifiers::COMMAND)] {
+        let at = chip(&h, name);
+        click_holding(&mut h, at, mods);
+        wait(&mut h);
+    }
+    let undo = undo_len(&h);
+    let (from, to) = (chip(&h, "Port Two"), rect_of(&h, Role::Button, "New Swatch").center());
+    assert_eq!(list_changes(&mut h, from, to), [("swatch.duplicate".to_owned(), json!({"names": ["Port Fill", "Port Two"]}))]);
+    assert_eq!(undo_len(&h), undo + 1);
+    assert_eq!(selected_swatches(&h.state().app), ["Port Fill copy", "Port Two copy"]);
+}
+
+/// In the chip sizes a tile applies on a click, and a tile dragged to the start edge of another lands before it.
+#[test]
+fn installed_tiles_apply_and_reorder() {
+    let mut app = app_with_frame();
+    app.run("swatches.view", json!({"size": "largeSwatch"})).unwrap();
+    let mut h = harness(app, vec![show as Panel]);
+    let tile = |h: &Harness<'_, State>, name: &str| {
+        h.get_by(|node| matches!(node.role(), Role::ListItem | Role::ListBoxOption) && node.label().is_some_and(|label| names_swatch(&label, name)))
+            .rect()
+    };
+    let cyan = "C=100 M=0 Y=0 K=0";
+    let at = tile(&h, "Port Fill").center();
+    click_at(&mut h, at);
+    let st = h.state().app.session.active().unwrap();
+    assert_eq!(st.doc.item(st.selection.items[0]).unwrap().fill.swatch, "Port Fill");
+    wait(&mut h);
+    let (from, to) = (tile(&h, "Port Fill").center(), tile(&h, cyan));
+    let to = egui::pos2(to.left() + to.width() * 0.2, to.center().y);
+    assert_eq!(list_changes(&mut h, from, to), [("swatch.move".to_owned(), json!({"names": ["Port Fill"], "before": cyan, "group": null}))]);
 }

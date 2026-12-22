@@ -595,6 +595,8 @@ pub struct UiState {
     /// View › Separations Preview: the plate shown and the ink limit; `None` is off.
     #[serde(skip)]
     pub separations: Option<separations::Separations>,
+    /// How the Swatches panel shows its list, in every document.
+    pub swatches_view: crate::panels::swatches::SwatchesView,
     /// View › Display Performance.
     pub display_quality: designcraft_render::DisplayQuality,
     /// Preferences › Interface › UI scaling (1 = 100%).
@@ -858,6 +860,7 @@ impl Default for UiState {
             style_current_shown: Default::default(),
             style_announcement: None,
             pages_panel: Default::default(),
+            swatches_view: Default::default(),
             special_characters_grid: false,
             paragraph_menu: None,
             paragraph_menu_asked: false,

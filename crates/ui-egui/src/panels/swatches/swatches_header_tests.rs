@@ -63,6 +63,9 @@ fn swatches_go_to_the_fill_or_stroke_in_front_and_the_bottom_row_deletes_the_one
     // Delete Swatch removes the swatch last clicked.
     h.get_by(|n| n.label().is_some_and(|l| crate::panels::swatches::names_swatch(&l, "Brand"))).click();
     h.run_steps(2);
+    // The click made it the stroke; a swatch in use would ask what replaces it.
+    h.state_mut().run("object.stroke", json!({"swatch": "[Black]"})).unwrap();
+    h.run_steps(2);
     h.get_by_label("Delete Swatch").click();
     h.run_steps(2);
     assert!(h.state().session.doc().unwrap().doc.swatch("Brand").is_none());
