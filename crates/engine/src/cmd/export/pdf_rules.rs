@@ -138,6 +138,15 @@ pub fn unavailable(s: &PdfState) -> Vec<Unavailable> {
         let reason = if converts { "Needs No Color Conversion." } else { "Needs a color conversion." };
         rule("output.profiles", Some(id), reason.into(), Some(format!("`output.profiles` `{id}` needs {needs}")));
     }
+    // After the values, whose refusals come first.
+    let fixed = match s.standard {
+        Standard::PdfA2b => Some(format!("{label} files hold the profiles the standard asks for.")),
+        standard if standard.flattens() => Some(format!("The colors of {label} files have no profiles.")),
+        _ => None,
+    };
+    if let Some(reason) = fixed {
+        rule("output.profiles", None, reason, None);
+    }
     if !s.standard.is_pdfx() {
         for key in ["output.outputIntent", "output.outputCondition", "output.outputConditionId", "output.registry"] {
             rule(key, None, "Output intent applies to PDF/X files.".into(), None);
@@ -165,6 +174,8 @@ pub(super) fn asked(p: &Value, rule: &Unavailable) -> bool {
         (Some(v), None) if rule.key == "security" => {
             ["openPassword", "permissionsPassword"].iter().any(|k| str_param(v, k).is_some_and(|s| !s.is_empty()))
         }
+        // As in the export's own warning: asking for no profiles asks for nothing that could be left out.
+        (Some(v), None) if rule.key == "output.profiles" => v.as_str() != Some(ProfilePolicy::None.id()),
         (Some(_), None) => true,
     }
 }

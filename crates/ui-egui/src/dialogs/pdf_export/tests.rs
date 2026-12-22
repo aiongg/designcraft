@@ -487,6 +487,31 @@ fn the_destination_note_outlasts_other_edits() {
     assert!(!kit::shows(&h, &note));
 }
 
+/// Where the standard decides which profiles a file holds, their row is greyed and shows that, and what was chosen comes
+/// back with the standard that takes it.
+#[test]
+fn a_standard_that_decides_the_profiles_greys_their_row() {
+    const POLICY: &str = "Profile Inclusion Policy";
+    let (_dir, mut app, _) = app_with_folder();
+    open_pdf_export(&mut app);
+    set(&mut app, "section", json!("output"));
+    set(&mut app, "profiles", json!("all"));
+    let mut h = kit::harness(app);
+    for (standard, greyed, shown) in [
+        ("x1a", true, "Don't Include Profiles"),
+        ("x3", true, "Don't Include Profiles"),
+        ("a2b", true, "Default"),
+        ("x4", false, "Include All Profiles"),
+        ("none", false, "Include All Profiles"),
+    ] {
+        set(h.state_mut(), "standard", json!(standard));
+        kit::steps(&mut h, 3);
+        assert_eq!(kit::disabled(&h, COMBO, POLICY, 0), greyed, "{standard}");
+        assert!(kit::picker_shows(&h, POLICY, shown), "{standard}");
+        assert_eq!(pdf_export_params(kit::draft(&h))["output"]["profiles"].is_null(), greyed, "{standard}");
+    }
+}
+
 /// Lowering the version below what encrypts a file takes a typed password away, and says so.
 #[test]
 fn a_version_without_encryption_removes_the_password_aloud() {

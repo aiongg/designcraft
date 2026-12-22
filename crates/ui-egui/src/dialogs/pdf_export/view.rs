@@ -402,6 +402,11 @@ fn caption_of(lang: &str, choices: &[(&str, &str)], value: String) -> String {
     choices.iter().find(|(id, _)| *id == value).map_or(value, |(_, caption)| tr(lang, caption).to_owned())
 }
 
+/// The engine's name for the standard of `settings`.
+fn standard_of(settings: &PdfSettings) -> designcraft_engine::separations::Standard {
+    designcraft_engine::separations::Standard::parse(settings.standard.id()).unwrap_or_default()
+}
+
 /// An entry of one of the app's menus.
 struct Offer {
     value: String,
@@ -418,7 +423,7 @@ impl Host<'_> {
     /// The engine's rules for `settings`.
     fn rules(&self, settings: &PdfSettings) -> Vec<Unavailable> {
         pdf_unavailable(&PdfState {
-            standard: designcraft_engine::separations::Standard::parse(settings.standard.id()).unwrap_or_default(),
+            standard: standard_of(settings),
             version: settings.compatibility,
             conversion: settings.output.conversion,
             tagged: self.d.b("tagged"),
@@ -625,7 +630,8 @@ impl Host<'_> {
         }
     }
 
-    /// Which profiles the file carries: a policy the conversion rules out is greyed with the reason.
+    /// Which profiles the file carries: a policy the conversion rules out is greyed with the reason. Where the standard
+    /// decides, the whole row is, and shows what the file gets, whatever the field holds.
     fn profiles(&mut self, ui: &mut Ui, settings: &PdfSettings) {
         let rules = self.rules(settings);
         let mut offers = self.offers(&POLICIES);
@@ -635,8 +641,13 @@ impl Host<'_> {
             offer.reason = rule.map(|rule| self.tr(&rule.reason));
         }
         let whole = self.ruled_out("output.profiles", settings);
+        let shown = match (&whole, standard_of(settings).flattens()) {
+            (None, _) => self.d.s("profiles"),
+            (Some(_), true) => "none".to_owned(),
+            (Some(_), false) => String::new(),
+        };
         let labels = ["Profile Inclusion Policy", "Profile Inclusion Policy"].map(|s| self.tr(s));
-        if let Some(next) = self.menu(ui, "profiles", labels, (self.d.s("profiles"), offers), whole.as_deref()) {
+        if let Some(next) = self.menu(ui, "profiles", labels, (shown, offers), whole.as_deref()) {
             self.d.fields.insert("profiles".into(), json!(next));
         }
     }

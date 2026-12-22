@@ -100,6 +100,29 @@ fn a_reason_asks_only_for_a_version_the_standard_takes() {
     assert!(asked > 0);
 }
 
+/// Profile Inclusion Policy is listed as ruled out for exactly the standards whose export leaves it out with a warning,
+/// and asking for no profiles, which those give, warns nowhere.
+#[test]
+fn the_profile_policy_is_ruled_out_where_the_export_leaves_it_out() {
+    let mut s = session(1);
+    let mut left_out = 0;
+    for standard in ["none", "x1a", "x3", "x4", "a2b"] {
+        let options = s.execute("file.pdfOptions", &json!({"standard": standard})).unwrap();
+        let ruled_out = options["unavailable"].as_array().unwrap().iter().any(|r| r["key"] == "output.profiles" && r["value"].is_null());
+        for (policy, warned) in [("all", ruled_out), ("none", false)] {
+            let p = json!({"standard": standard, "output": {"profiles": policy}});
+            let r = s.execute("file.exportPdf", &p).unwrap();
+            assert_eq!(r["warnings"].to_string().contains("output.profiles"), warned, "{standard} {policy}: {}", r["warnings"]);
+            let r = s.execute("file.pdfSummary", &p).unwrap();
+            let lines = r["categories"].as_array().unwrap().iter().flat_map(|c| c["lines"].as_array().unwrap());
+            let line = lines.into_iter().find(|l| l["label"] == "Profile Inclusion Policy").unwrap();
+            assert_eq!(line["warning"].is_string(), warned, "{standard} {policy}: {line}");
+        }
+        left_out += usize::from(ruled_out);
+    }
+    assert!(left_out > 0);
+}
+
 #[test]
 fn separate_files_hold_one_page_each_and_replace_nothing_unasked() {
     let dir = tempfile::tempdir().unwrap();
