@@ -89,6 +89,10 @@ fn activate_inner(app: &mut DesignApp, id: &str, params: &Value) {
         crate::dialogs::open_insert_pages(app, page);
         return;
     }
+    if params.is_null() && id == "layout.pages.duplicatePage" {
+        crate::panels::pages::duplicate_page(app);
+        return;
+    }
     if params.is_null() && id == "layout.pages.applyParent" {
         let cur = crate::dialogs::apply_parent_target_page(app);
         crate::dialogs::open_apply_parent(app, &[cur]);

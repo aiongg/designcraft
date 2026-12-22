@@ -1,5 +1,6 @@
-//! Commands for one page: Add Page, and Add Page at End of Document.
+//! Commands for one page: Add Page, Add Page at End of Document and Duplicate Page.
 
+use super::super::duplicate_pages::{Part, duplicate};
 use super::super::{CommandSpec, Result, Session, Value, bad, cmd, has_doc, json};
 use super::pages::insert;
 
@@ -47,5 +48,27 @@ pub(super) fn specs() -> Vec<CommandSpec> {
                 add_after(s, after)
             }
         ),
+        cmd!(
+            "layout.pages.duplicatePage",
+            "Duplicate Page",
+            ["Layout", "Pages"],
+            None,
+            "{page: 0-based index of the page to copy, atEnd?: bool (Duplicate Page at End of Document)} → {page: the copy (0-based)} — one page with all its settings and guides and the objects on it (each belongs to the page its centre is over; none beside the page), right after it or, when its spread doesn't shuffle, after that spread; hidden if the page's spread is. Its text is a copy of the stories, not part of their threads",
+            has_doc,
+            duplicate_page
+        ),
     ]
+}
+
+fn duplicate_page(s: &mut Session, p: &Value) -> Result<Value> {
+    const ID: &str = "layout.pages.duplicatePage";
+    let page = page_param(ID, s, p)?.ok_or_else(|| bad(ID, "missing `page`, the index of the page to copy"))?;
+    let at_end = match p.get("atEnd") {
+        None | Some(Value::Null) => false,
+        Some(v) => v.as_bool().ok_or_else(|| bad(ID, format!("`atEnd` is true or false, not {v}")))?,
+    };
+    if s.doc()?.interaction.is_some() {
+        return Err(bad(ID, "this document has a change in progress: finish or cancel it first"));
+    }
+    s.edit(|d, _| Ok(json!({"page": duplicate(d, ID, &[Part::Page(page)], at_end, None)?})))
 }

@@ -300,7 +300,8 @@ pub(super) fn walk_mut(it: &mut Item, f: &mut impl FnMut(&mut Item), depth: usiz
     }
 }
 
-fn page_loc_by_id(d: &Document, id: PageId) -> Option<(usize, usize)> {
+/// The spread and the place in it of page `id` of `d`.
+pub(super) fn page_loc_by_id(d: &Document, id: PageId) -> Option<(usize, usize)> {
     d.spreads.iter().enumerate().find_map(|(si, sp)| sp.pages.iter().position(|pg| pg.id == id).map(|pi| (si, pi)))
 }
 

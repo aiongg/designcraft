@@ -1012,17 +1012,17 @@ impl Document {
     pub fn sync_parent_margins(&mut self) {
         for si in 0..self.spreads.len() {
             for pi in 0..self.spreads[si].pages.len() {
-                let Some(page) = self.spreads[si].pages.get(pi) else { continue };
-                if page.local_margins {
-                    continue;
-                }
-                let Some(src) = self.parent_page(page).filter(|q| !q.same_margins(page)).map(|q| (q.margins, page.columns_from(q))) else {
-                    continue;
-                };
-                if let Some(page) = Arc::make_mut(&mut self.spreads[si]).pages.get_mut(pi) {
-                    (page.margins, page.columns) = src;
-                }
+                self.sync_page_margins(si, pi);
             }
+        }
+    }
+
+    /// [`Self::sync_parent_margins`] for page `pi` of spread `si`.
+    pub fn sync_page_margins(&mut self, si: usize, pi: usize) {
+        let Some(page) = self.spreads.get(si).and_then(|sp| sp.pages.get(pi)).filter(|page| !page.local_margins) else { return };
+        let Some(src) = self.parent_page(page).filter(|q| !q.same_margins(page)).map(|q| (q.margins, page.columns_from(q))) else { return };
+        if let Some(page) = self.spreads.get_mut(si).and_then(|sp| Arc::make_mut(sp).pages.get_mut(pi)) {
+            (page.margins, page.columns) = src;
         }
     }
 

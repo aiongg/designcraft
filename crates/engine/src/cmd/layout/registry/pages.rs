@@ -1,8 +1,7 @@
 //! Inserting, rotating, deleting, moving and duplicating pages, and applying parents to them.
 
-use std::sync::Arc;
-
 use super::super::adjust::{AdjustMode, AdjustOptions, LayoutSnapshot, adjust_layout, adjust_mode, with_report};
+use super::super::duplicate_pages::{Part, duplicate};
 use super::super::parents::parent_ref;
 use super::super::{CommandSpec, Result, Session, Value, bad, cmd, has_doc, json, ok};
 use super::{apply_parent_pages, distinct_pages, edit_spreads, page_indices};
@@ -125,7 +124,7 @@ pub(super) fn specs() -> Vec<CommandSpec> {
             "Duplicate Spread",
             ["Layout", "Pages"],
             None,
-            "{spread, atEnd?: bool (Duplicate Spread at End of Document; the Pages panel's New Page button takes a dropped page there), to?: page index the copied pages move to in the same undo step (the Pages panel's Alt-drag)} or {spreads: [0-based spread indices], atEnd?: bool (Duplicate Spreads at End of Document)} → {page: the copy's first page (0-based)} — the spread's pages (size, margins, columns, guides, liquid rule) and items",
+            "{spread, atEnd?: bool (Duplicate Spread at End of Document; the Pages panel's New Page button takes a dropped page there), to?: page index the copied pages move to in the same undo step (the Pages panel's Alt-drag)} or {spreads: [0-based spread indices], atEnd?: bool (Duplicate Spreads at End of Document)} → {page: the copy's first page (0-based)} — the spread's pages with all their settings and guides, hidden if the spread is, and its objects, those beside the pages too",
             has_doc,
             |s, p| {
                 const ID: &str = "layout.pages.duplicateSpread";
@@ -157,7 +156,8 @@ pub(super) fn specs() -> Vec<CommandSpec> {
                     false
                 };
                 let move_to = (!multi).then_some(to).flatten();
-                s.edit(|d, _| duplicate_spreads(d, &requested_spreads, at_end, move_to))
+                let parts: Vec<Part> = requested_spreads.into_iter().map(Part::Spread).collect();
+                s.edit(|d, _| Ok(json!({"page": duplicate(d, ID, &parts, at_end, move_to)?})))
             }
         ),
         cmd!(
@@ -257,117 +257,4 @@ pub(super) fn insert(s: &mut Session, p: &Value) -> Result<Value> {
         let page = d.page_positions(&ids).first().copied();
         Ok(json!({"page": page, "pages": ids.len(), "total": d.page_count()}))
     })
-}
-
-fn configure_copied_spread_pages(
-    d: &mut designcraft_doc::Document,
-    sp: &designcraft_doc::Spread,
-    dst_ids: &[designcraft_doc::PageId],
-    owners: &designcraft_doc::PageOwners,
-) {
-    for (src, &dst_id) in sp.pages.iter().zip(dst_ids) {
-        let Some((nsi, npi)) = d.spreads.iter().enumerate().find_map(|(si, nsp)| nsp.pages.iter().position(|pg| pg.id == dst_id).map(|pi| (si, pi)))
-        else {
-            continue;
-        };
-        let nsp = Arc::make_mut(&mut d.spreads[nsi]);
-        let pg = &mut nsp.pages[npi];
-        // A copy on the other side of the spine has its dragged columns mirrored.
-        let columns = pg.columns_from(src);
-        (pg.width, pg.height, pg.margins, pg.columns, pg.liquid) = (src.width, src.height, src.margins, columns, src.liquid);
-        nsp.relayout_with_items(owners);
-    }
-}
-
-fn copy_copied_spread_guides(d: &mut designcraft_doc::Document, sp: &designcraft_doc::Spread, dst_ids: &[designcraft_doc::PageId]) {
-    for (src, &dst_id) in sp.pages.iter().zip(dst_ids) {
-        let Some((nsi, npi)) = d.spreads.iter().enumerate().find_map(|(si, nsp)| nsp.pages.iter().position(|pg| pg.id == dst_id).map(|pi| (si, pi)))
-        else {
-            continue;
-        };
-        let nsp = Arc::make_mut(&mut d.spreads[nsi]);
-        let pg = &mut nsp.pages[npi];
-        let dx = pg.x - src.x;
-        pg.guides = src.guides.clone();
-        for g in pg.guides.iter_mut().filter(|g| g.orientation == designcraft_doc::Orientation::Vertical) {
-            g.position += dx;
-        }
-    }
-}
-
-fn duplicate_spreads(d: &mut designcraft_doc::Document, requested_spreads: &[usize], at_end: bool, to: Option<usize>) -> Result<Value> {
-    const ID: &str = "layout.pages.duplicateSpread";
-    if to.is_some_and(|t| t > d.page_count()) {
-        return Err(bad(ID, "no such page"));
-    }
-    let src_doc = d.clone();
-    let mut owners = d.page_owners();
-    let mut sources = Vec::with_capacity(requested_spreads.len());
-    for &si in requested_spreads {
-        let sp = src_doc.spreads.get(si).cloned().ok_or_else(|| bad(ID, "no such spread"))?;
-        sources.push(sp);
-    }
-    // Pass 1: insert every copied page before configuring or placing items so later insertions do not repaginate
-    // earlier copies out of their resolved placements.
-    let mut first_copy_id: Option<designcraft_doc::PageId> = None;
-    let mut copied = Vec::with_capacity(sources.len());
-    for sp in &sources {
-        let after = if at_end {
-            d.page_count().saturating_sub(1)
-        } else {
-            sp.pages
-                .last()
-                .and_then(|last| d.pages().find(|(_, _, pg)| pg.id == last.id).map(|(abs, _, _)| abs))
-                .unwrap_or_else(|| d.page_count().saturating_sub(1))
-        };
-        let parent = sp.pages.first().and_then(|pg| pg.parent);
-        let dst_ids = d.insert_pages_owned(&owners, Some(after), sp.pages.len(), parent)?;
-        if let Some(&id) = dst_ids.first() {
-            first_copy_id.get_or_insert(id);
-        }
-        // Pages that don't shuffle are inserted one to a spread: the copy is one spread.
-        d.group_copies(&owners, &[dst_ids.iter().copied().zip(sp.pages.iter().map(|pg| pg.side)).collect()]);
-        copied.push((sp, dst_ids));
-    }
-    // Pass 2: settle every copied page's dimensions and spread layout first, then offset guides from final `pg.x`.
-    for (sp, dst_ids) in &copied {
-        configure_copied_spread_pages(d, sp, dst_ids, &owners);
-    }
-    for (sp, dst_ids) in &copied {
-        copy_copied_spread_guides(d, sp, dst_ids);
-    }
-    // Pass 3: duplicate all copied items in a single batch so cross-spread threads and cross-references stay linked.
-    let (mut placed, mut on) = (Vec::new(), Vec::new());
-    for (sp, dst_ids) in &copied {
-        let mut dst_pages = Vec::with_capacity(dst_ids.len());
-        for &dst_id in dst_ids {
-            let loc = d
-                .spreads
-                .iter()
-                .enumerate()
-                .find_map(|(nsi, nsp)| nsp.pages.iter().find(|pg| pg.id == dst_id).map(|pg| (nsi, pg.x, dst_id)))
-                .ok_or_else(|| bad(ID, "insert failed"))?;
-            dst_pages.push(loc);
-        }
-        for it in &sp.items {
-            let pi = owners.page_on(sp, it).unwrap_or(0);
-            let Some(src_pg) = sp.pages.get(pi) else { continue };
-            let Some(&(nsi, dst_x, dst_id)) = dst_pages.get(pi) else { continue };
-            let dx = dst_x - src_pg.x;
-            placed.push((it.id, designcraft_doc::SpreadRef::Doc(nsi), designcraft_geom::Vec2::new(dx, 0.0)));
-            on.push(dst_id);
-        }
-    }
-    for (copy, page) in crate::cmd::object::duplicate_from_placed(d, &src_doc, &placed)?.into_iter().zip(on) {
-        owners.record(copy, page);
-    }
-    if let (Some(to), Some((_, dst_ids))) = (to, copied.first()) {
-        let copy = d.page_positions(dst_ids);
-        // `to` counts pages without the copy.
-        let gap = if copy.first().is_some_and(|first| to < *first) { to } else { to + copy.len() };
-        d.move_pages_owned(&owners, &copy, gap)?;
-        return Ok(json!({"page": to}));
-    }
-    let page = first_copy_id.and_then(|id| d.pages().find(|(_, _, pg)| pg.id == id).map(|(abs, _, _)| abs)).unwrap_or(0);
-    Ok(json!({"page": page}))
 }

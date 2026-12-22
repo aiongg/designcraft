@@ -543,7 +543,7 @@ mod framework_path {
         let mut h = open(app_with(2, false), vec2(320.0, 700.0));
         right_click(&mut h, "Page 1");
         let ys: Vec<f32> =
-            ["Insert Pages…", "Move Pages…", "Duplicate Spread", "Duplicate Spread at End of Document", "Delete Page", "Apply Parent to Pages…"]
+            ["Insert Pages…", "Move Pages…", "Duplicate Page", "Duplicate Spread", "Duplicate Spread at End of Document", "Delete Page"]
                 .iter()
                 .map(|label| h.get_by_label(label).rect().center().y)
                 .collect();
@@ -553,6 +553,28 @@ mod framework_path {
         right_click(&mut h, "Page 1");
         click(&mut h, "Insert Pages…");
         assert!(h.state().ui.dialog.as_ref().is_some_and(|d| d.id == "insertPages"));
+    }
+
+    /// Duplicate Page copies the page the menu is opened on, which selects and targets the copy. On several selected pages it
+    /// is disabled and says why.
+    #[test]
+    fn duplicate_page_copies_one_page_of_a_spread_and_not_several() {
+        let mut h = open(app_with(5, true), vec2(320.0, 900.0));
+        let old: Vec<PageId> = document(&h).pages().map(|(_, _, p)| p.id).collect();
+        right_click(&mut h, "Page 3");
+        click(&mut h, "Duplicate Page");
+        steps(&mut h, 3);
+        let doc = document(&h);
+        let now: Vec<PageId> = doc.pages().map(|(_, _, p)| p.id).collect();
+        assert_eq!((now.len(), &now[..3], &now[4..]), (6, &old[..3], &old[3..]));
+        assert_eq!(explicit_selection(h.state(), &doc), Some(vec![3]));
+        assert_eq!(crate::canvas::current_page(h.state()), Some(3));
+        click(&mut h, "Page 2");
+        click_mods(&mut h, "Page 3", Modifiers::SHIFT);
+        right_click(&mut h, "Page 3");
+        let row = h.get_by_label("Duplicate Page");
+        assert!(row.accesskit_node().is_disabled());
+        assert!(row.accesskit_node().description().is_some_and(|why| why.contains("Select one page")));
     }
 
     /// Switching to a document whose thumbnails are all current stores that document in the clock, so the next frames do not

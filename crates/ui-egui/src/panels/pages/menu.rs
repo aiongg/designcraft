@@ -3,6 +3,7 @@
 use designcraft_doc::SpreadId;
 use serde_json::json;
 
+use super::added::ONE_PAGE;
 use super::names::NamedList;
 use super::parent_acts::{ParentAct, items_state, move_refusal, pages_to_save, panel_target};
 use super::selection::selected_parents;
@@ -35,6 +36,10 @@ pub(super) enum Act {
     InsertPages(usize),
     MovePages(Vec<usize>),
     MovePagesToDocument(Vec<usize>),
+    DuplicatePage {
+        page: usize,
+        at_end: bool,
+    },
     DuplicateSpread {
         spreads: Vec<usize>,
         at_end: bool,
@@ -80,6 +85,10 @@ impl Act {
             }
             Act::MovePagesToDocument(pages) => {
                 crate::dialogs::open_move_pages_to_document(app, pages);
+            }
+            Act::DuplicatePage { page, at_end } => {
+                let params = if at_end { json!({"page": page, "atEnd": true}) } else { json!({"page": page}) };
+                let _ = app.run("layout.pages.duplicatePage", params);
             }
             Act::DuplicateSpread { spreads, at_end } => {
                 let params = match spreads.as_slice() {
@@ -370,10 +379,19 @@ pub(super) fn page_entries(
         target_spreads.push(si);
     }
     let multi_spreads = target_spreads.len() > 1;
+    let duplicate_page = |label: &str, at_end: bool| MenuEntry::Item {
+        label: tr(label),
+        enabled: !multi,
+        check: None,
+        hint: multi.then(|| tr(ONE_PAGE)),
+        act: Act::DuplicatePage { page: abs, at_end },
+    };
     let mut entries = vec![
         MenuEntry::item(tr("Insert Pages…"), Act::InsertPages(target_pages.last().copied().unwrap_or(abs))),
         MenuEntry::item(tr("Move Pages…"), Act::MovePages(target_pages.clone())),
         MenuEntry::item(tr("Move Pages to Document…"), Act::MovePagesToDocument(target_pages.clone())).enabled(app.session.documents().len() > 1),
+        duplicate_page("Duplicate Page", false),
+        duplicate_page("Duplicate Page at End of Document", true),
         MenuEntry::item(
             if multi_spreads { tr("Duplicate Spreads") } else { tr("Duplicate Spread") },
             Act::DuplicateSpread { spreads: target_spreads.clone(), at_end: false },

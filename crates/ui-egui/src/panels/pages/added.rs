@@ -1,5 +1,5 @@
-//! Adding pages from the panel, the menus and the shortcut: which page they follow, and what follows a new page. It is
-//! selected, it is the target, and the live region names it.
+//! Adding and duplicating a page from the panel, the menus and the shortcut: which page is meant, and what follows a new
+//! page. It is selected, it is the target, and the live region names it.
 
 use designcraft_doc::{Document, PageId};
 use serde_json::{Value, json};
@@ -21,9 +21,24 @@ pub(crate) fn add_page(app: &mut DesignApp, after: usize) {
     let _ = app.run("layout.pages.add", json!({"page": after}));
 }
 
+/// Why Duplicate Page can't run on several pages.
+pub(super) const ONE_PAGE: &str = "Select one page, or use Duplicate Spread";
+
+/// Duplicate Page where no page is named (Quick Apply, a shortcut): the selected page, else the current one.
+pub(crate) fn duplicate_page(app: &mut DesignApp) {
+    let picked = app.session.active().and_then(|st| explicit_selection(app, &st.doc)).filter(|pages| !pages.is_empty());
+    let pages = picked.unwrap_or_else(|| crate::canvas::current_page(app).into_iter().collect());
+    if let [page] = pages.as_slice() {
+        let _ = app.run("layout.pages.duplicatePage", json!({"page": page}));
+    } else {
+        let why = crate::i18n::tr(&app.ui.language, ONE_PAGE).to_owned();
+        app.status_announced(why);
+    }
+}
+
 /// Settles the panel after command `id`, which gave `done`, when it is one that adds a page.
 pub(crate) fn settle_added(app: &mut DesignApp, id: &str, done: &Value) {
-    if !matches!(id, "layout.pages.add" | "layout.pages.addAtEnd") {
+    if !matches!(id, "layout.pages.add" | "layout.pages.addAtEnd" | "layout.pages.duplicatePage") {
         return;
     }
     let Some(page) = done.get("page").and_then(Value::as_u64).and_then(|page| usize::try_from(page).ok()) else { return };

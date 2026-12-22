@@ -7,6 +7,7 @@ use super::{CommandSpec, bad, cmd, has_doc, ok, str_param};
 use crate::{Result, Session};
 
 pub(crate) mod adjust;
+mod duplicate_pages;
 mod incoming_parents;
 mod layers;
 mod load_parents;
