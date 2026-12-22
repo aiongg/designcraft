@@ -110,48 +110,23 @@ impl<'r> Importer<'r> {
         a.underline = appearance.underline;
         a.strikethrough = appearance.strikethrough;
         a.ligatures = appearance.ligatures;
-        // Underline / strikethrough options (-9999 = automatic).
-        let parse_num = |key: &str| e.prop(key).and_then(|raw| raw.trim().parse::<f64>().ok()).filter(|v| v.is_finite() && *v > -9000.0);
-        for (underline, values) in [(true, appearance.underline_options), (false, appearance.strikethrough_options)] {
+        // Underline and strikethrough options. Of the strikethrough only the switch is `StrikeThru`;
+        // its options are `StrikeThrough*`, with `StrikeThru*` read for files that spell them so.
+        for (underline, prefixes) in [(true, &["Underline"][..]), (false, &["StrikeThrough", "StrikeThru"])] {
+            let keys = |suffix: &'static str| prefixes.iter().map(move |prefix| format!("{prefix}{suffix}"));
+            // -9999 is automatic, said outright: it replaces a value the style inherits.
+            let length = |suffix| keys(suffix).find_map(|key| e.num(&key)).map(|v| (v > -9000.0).then_some(v));
+            let (weight, offset) = (length("Weight"), length("Offset"));
+            let tint = tint(keys("Tint").find_map(|key| e.num(&key)));
             // An explicit Text Color resets an inherited swatch; absence still inherits.
             // Resolve the sentinel before swatch_ref, which maps unknown names to [None].
-            let color_raw = values.color.or_else(|| (!underline).then(|| e.prop("StrikeThroughColor")).flatten());
-            let color = color_raw.map(|r| if r.trim() == "Text Color" { String::new() } else { self.swatch_ref(r.trim()) });
-            let weight = values.weight.or_else(|| (!underline).then(|| parse_num("StrikeThroughWeight")).flatten());
-            let offset = values.offset.or_else(|| (!underline).then(|| parse_num("StrikeThroughOffset")).flatten());
-            let tint_raw = values.tint.or_else(|| (!underline).then(|| parse_num("StrikeThroughTint")).flatten());
-            let tint = tint(tint_raw);
+            let color = keys("Color").find_map(|key| e.prop(&key));
+            let color = color.map(|r| if r.trim() == "Text Color" { String::new() } else { self.swatch_ref(r.trim()) });
             if underline {
-                a.underline_weight = weight.map(Some);
-                a.underline_offset = offset.map(Some);
-                a.underline_color = color;
-                a.underline_tint = tint;
+                (a.underline_weight, a.underline_offset, a.underline_color, a.underline_tint) = (weight, offset, color, tint);
             } else {
-                a.strikethrough_weight = weight.map(Some);
-                a.strikethrough_offset = offset.map(Some);
-                a.strikethrough_color = color;
-                a.strikethrough_tint = tint;
+                (a.strikethrough_weight, a.strikethrough_offset, a.strikethrough_color, a.strikethrough_tint) = (weight, offset, color, tint);
             }
-        }
-        // Schema form (#4080): strikethrough options are `StrikeThrough*` attributes and
-        // `StrikeThroughColor` is a `<Properties>` child; the shared model reads the older
-        // `StrikeThru*` spellings, so fill any gaps from the schema spellings here.
-        // Same numeric contract as the legacy spelling: non-finite values are
-        // dropped and -9999 (anything at or below -9000) means automatic.
-        let schema_number =
-            |name: &str| e.get(name).and_then(|v| v.parse::<f64>().ok()).filter(|v| v.is_finite()).map(|v| (v > -9000.0).then_some(v));
-        if a.strikethrough_weight.is_none() {
-            a.strikethrough_weight = schema_number("StrikeThroughWeight");
-        }
-        if a.strikethrough_offset.is_none() {
-            a.strikethrough_offset = schema_number("StrikeThroughOffset");
-        }
-        if a.strikethrough_tint.is_none() {
-            a.strikethrough_tint = tint(e.get("StrikeThroughTint").and_then(|v| v.parse().ok()));
-        }
-        if a.strikethrough_color.is_none() {
-            a.strikethrough_color =
-                e.prop("StrikeThroughColor").map(|r| if r.trim() == "Text Color" { String::new() } else { self.swatch_ref(r.trim()) });
         }
         read_otf_features(e, &mut a);
         a.glyph_form = special.glyph_form;
