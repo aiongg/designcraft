@@ -338,18 +338,14 @@ fn add_new<T: PartialEq>(all: &mut Vec<T>, more: Vec<T>) {
 }
 
 /// Refuses an export that would replace files other than those `agreed` to.
+#[cfg(not(target_arch = "wasm32"))]
 fn refuse_existing(files: &[String], agreed: &[std::path::PathBuf]) -> Result<()> {
-    #[cfg(not(target_arch = "wasm32"))]
     let agreed = crate::io::Replace::Only(agreed).agreed();
-    #[cfg(not(target_arch = "wasm32"))]
     let covered = |file: &str| crate::io::write_target(std::path::Path::new(file)).is_ok_and(|target| agreed.covers(&target));
-    #[cfg(target_arch = "wasm32")]
-    let covered = |file: &str| agreed.iter().any(|one| one == std::path::Path::new(file));
     let mut there = Vec::new();
     for file in files {
-        // Asked first: a file outside the automation roots isn't looked for.
-        crate::file_access::check_write(file).map_err(EngineError::Other)?;
-        if std::path::Path::new(file).exists() && !covered(file) {
+        // A file outside the automation roots is refused, not looked for.
+        if crate::io::would_replace(file).map_err(EngineError::Other)? && !covered(file) {
             there.push(file.as_str());
         }
     }
@@ -358,6 +354,12 @@ fn refuse_existing(files: &[String], agreed: &[std::path::PathBuf]) -> Result<()
         [one] => Err(bad(ID, format!("{one} exists already: give `overwrite: true` to replace it"))),
         [first, rest @ ..] => Err(bad(ID, format!("{first} and {} more exist already: give `overwrite: true` to replace them", rest.len()))),
     }
+}
+
+/// The web has no files to replace.
+#[cfg(target_arch = "wasm32")]
+fn refuse_existing(_files: &[String], _agreed: &[std::path::PathBuf]) -> Result<()> {
+    Ok(())
 }
 
 /// The last pass over the PDF of `opts`' pages in `d`: thumbnails, the codec of 1-bit images, fast web

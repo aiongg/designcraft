@@ -1839,6 +1839,7 @@ mod nested_layer_tests {
     fn external(location: &str) {
         let (mut session, _, ids) = fixture(location);
         // Each choice alone must reject the export, including a legacy nonempty hidden list.
+        // `allowLoss`: an endnote is one, which is refused first.
         for active in ids {
             let original = session.doc().unwrap().doc.clone();
             let mut one = (*original).clone();
@@ -1852,7 +1853,7 @@ mod nested_layer_tests {
             let mut single = Session::new();
             single.add_document(DocState::new(one, None));
             let before = single.doc().unwrap().doc.clone();
-            let err = single.execute("file.exportIdml", &json!({"embedImages": false})).unwrap_err().to_string();
+            let err = single.execute("file.exportIdml", &json!({"embedImages": false, "allowLoss": true})).unwrap_err().to_string();
             assert!(err.contains("embedded images"), "{location}: {err}");
             assert!(Arc::ptr_eq(&before, &single.doc().unwrap().doc));
         }
@@ -1863,7 +1864,7 @@ mod nested_layer_tests {
                 i.pdf_hidden_layers.clear();
             },
         );
-        session.execute("file.exportIdml", &json!({"embedImages": false})).unwrap();
+        session.execute("file.exportIdml", &json!({"embedImages": false, "allowLoss": true})).unwrap();
     }
 
     // Duplicating a text frame that holds an anchored placed PDF copies the placement under a

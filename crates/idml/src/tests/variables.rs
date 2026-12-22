@@ -151,6 +151,13 @@ fn a_custom_text_variable_reads_its_contents_from_properties() {
 #[test]
 fn predefined_variables_round_trip() {
     let mut d = Document::new(&NewDocument::default());
+    // A style the document doesn't have would be written as no style.
+    std::sync::Arc::make_mut(&mut d.styles).character.push(designcraft_doc::CharacterStyle {
+        name: "Strong".into(),
+        based_on: None,
+        chars: Default::default(),
+        shortcut: String::new(),
+    });
     d.text_variables.push(designcraft_doc::vars::TextVariable::new(
         "Chapter Head",
         VarKind::RunningHeader { style: "Strong".into(), use_: Use::FirstOnPage, character: true },

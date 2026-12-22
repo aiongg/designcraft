@@ -2687,6 +2687,8 @@ fn pdf_export_presets_keep_full_png_resolution_with_effects_and_blending() {
 
 #[test]
 fn pdf_export_interactive_keeps_transparency_after_print_export() {
+    // PDF/X-1a takes the working CMYK space's profile only as ICC v2, which other tests' spaces aren't.
+    let _settings = designcraft_engine::colormgmt::lock_settings();
     use std::sync::{Arc, Mutex};
     let b64_blend = make_checker_png_b64(400);
 
@@ -2762,6 +2764,8 @@ fn pdf_export_interactive_keeps_transparency_after_print_export() {
 
 #[test]
 fn pdf_export_scripted_does_not_inherit_dialog_flattener() {
+    // PDF/X-1a takes the working CMYK space's profile only as ICC v2, which other tests' spaces aren't.
+    let _settings = designcraft_engine::colormgmt::lock_settings();
     use std::sync::{Arc, Mutex};
     let b64_blend = make_checker_png_b64(400);
 

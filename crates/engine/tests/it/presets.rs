@@ -290,14 +290,15 @@ fn defaults_follow_what_other_windows_wrote() {
     assert!(presets::get::<ExportJob>(&s, "Client").is_none(), "deleted");
 }
 
-/// A user preset can't take a built-in's name in any case or a name in square brackets; a delete
+/// A user preset can't take a built-in's name in any case or a name in square brackets (but PDF export's `[Default]`, which
+/// a user preset may replace); a delete
 /// that names a built-in deletes nothing; copies of a name at the length limit stay within it.
 #[test]
 fn user_presets_keep_clear_of_built_in_names_and_the_name_limit() {
     let mut s = Session::new();
     for kind in presets::kinds() {
         let builtins: Vec<_> = kind.list(&s, true).into_iter().filter(|l| l.source == Source::BuiltIn).collect();
-        let builtin = &builtins[0];
+        let builtin = builtins.iter().find(|l| !l.name.starts_with('[')).unwrap_or(&builtins[0]);
         let settings = builtin.settings.clone().unwrap();
         let count = |s: &Session| kind.list(s, false).len();
         let before = count(&s);

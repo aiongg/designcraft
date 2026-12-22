@@ -591,6 +591,23 @@ pub fn exists(path: impl AsRef<Path>) -> bool {
     metadata(path).is_ok()
 }
 
+/// Is there a folder at `path`, for files to be written to? Asked under the write authority, so a folder the automation
+/// read roots don't cover counts.
+pub fn is_write_dir(path: impl AsRef<Path>) -> Result<bool, String> {
+    let path = path.as_ref();
+    touch(path);
+    crate::file_access::check_write(path)?;
+    Ok(std::fs::metadata(path).is_ok_and(|m| m.is_dir()))
+}
+
+/// One spelling for a file: links followed as far as it exists. Not checked against the automation roots: it is for
+/// comparing files only, and messages show the path that was given, never this one.
+pub(crate) fn real_path(path: &Path) -> PathBuf {
+    let absolute = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
+    let real = |p: &Path| std::fs::canonicalize(p).ok();
+    real(&absolute).or_else(|| Some(real(absolute.parent()?)?.join(absolute.file_name()?))).unwrap_or(absolute)
+}
+
 /// The entries of the folder at `path`, inside the automation read root when there is one.
 pub fn read_dir(path: impl AsRef<Path>) -> std::io::Result<std::fs::ReadDir> {
     let path = path.as_ref();

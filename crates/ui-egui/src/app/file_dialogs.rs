@@ -25,6 +25,18 @@ pub(crate) type ThenMany = Box<dyn FnOnce(&mut DesignApp, Vec<String>) -> Result
 /// What runs when a save dialog is cancelled, for an asker that goes on without the file.
 pub(crate) type Cancelled = Box<dyn FnOnce(&mut DesignApp)>;
 
+/// Whether something is at `file` that a write would replace, also when that can't be told. The browser has no files.
+pub(crate) fn file_on_disk(file: &str) -> bool {
+    #[cfg(not(target_arch = "wasm32"))]
+    let there = designcraft_engine::io::would_replace(file).unwrap_or(true);
+    #[cfg(target_arch = "wasm32")]
+    let there = {
+        let _ = file;
+        false
+    };
+    there
+}
+
 /// Whether an answer still needs the document that was active when the dialog was asked for.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Bound {
@@ -675,11 +687,7 @@ impl DesignApp {
     /// Those of `files` that are there, as the engine sees it when it writes them (a link that leads
     /// nowhere is), or that a waiting export is to write.
     pub(crate) fn files_there(&self, files: &[String]) -> Vec<String> {
-        #[cfg(not(target_arch = "wasm32"))]
-        let on_disk = |file: &str| designcraft_engine::io::would_replace(file).unwrap_or(true);
-        #[cfg(target_arch = "wasm32")]
-        let on_disk = |_: &str| false;
-        files.iter().filter(|file| on_disk(file) || self.exports.will_write(file)).cloned().collect()
+        files.iter().filter(|file| file_on_disk(file) || self.exports.will_write(file)).cloned().collect()
     }
 
     /// Asks once before a save replaces those of the `files` it is about to write that exist, files
