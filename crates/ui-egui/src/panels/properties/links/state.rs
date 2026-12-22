@@ -80,6 +80,15 @@ impl RowSize {
     }
 }
 
+/// What is selected on the canvas, as the panel's rows follow it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Canvas {
+    /// The items, the anchored object and the story holding the caret. Items and stories share one id counter.
+    pub ids: Vec<u64>,
+    /// The graphic each of the objects shows.
+    pub graphics: Vec<Option<AssetId>>,
+}
+
 /// One document's Links panel, for the session.
 #[derive(Clone, Debug, Default)]
 pub struct LinksView {
@@ -88,7 +97,7 @@ pub struct LinksView {
     /// The column the rows are sorted by; `None` is the document's order.
     pub sort: Option<ColumnSort>,
     /// The canvas selection the rows last followed.
-    pub followed: Option<Vec<u64>>,
+    pub followed: Option<Canvas>,
     /// A placement whose row the next pass selects and scrolls to ([`show_placement`]).
     pub show: Option<(AssetId, ItemId)>,
     /// The rows the panel last showed, for its next pass and for the panel menu, which the dock draws outside the panel.

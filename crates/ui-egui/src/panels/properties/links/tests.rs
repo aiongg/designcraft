@@ -717,6 +717,13 @@ fn links_rows_name_their_status_and_follow_a_placement_selected_on_the_canvas() 
     assert_eq!(picked(&h), [LinkKey::Asset(assets[1])]);
     show(&mut h, assets[0]);
     assert_eq!(picked(&h), [LinkKey::Item(items[1])]);
+    // With another row picked beside it, as for Unlink of the last one picked: both stay.
+    let doc = h.state().session.active().map(|st| (st.uid, st.identity_epoch)).unwrap();
+    h.state_mut().ui.lists.links.of(doc).set(vec![LinkKey::Item(items[0]), LinkKey::Item(items[1])]);
+    show(&mut h, assets[1]);
+    assert_eq!(picked(&h), [LinkKey::Asset(assets[0]), LinkKey::Asset(assets[1])]);
+    show(&mut h, assets[0]);
+    assert_eq!(picked(&h), [LinkKey::Item(items[1])]);
 
     pick(&mut h, "photo.svg");
     assert_eq!(picked(&h), [LinkKey::Asset(assets[0])]);
