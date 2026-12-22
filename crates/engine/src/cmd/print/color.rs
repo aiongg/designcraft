@@ -199,9 +199,9 @@ impl ColorPlan {
         let sent = SentColors::of(standard, &settings, mode, bool_opt(id, p, "asBitmap", false)?);
         if handling == Handling::Printer && sent.rules_printer_out() {
             let by = match standard {
+                _ if sent.by_output => "`output.conversion`, which converts the colours before the printer gets them",
                 Standard::PdfA2b => "`standard` `a2b`, which writes every colour as RGB",
-                Standard::PdfX1a => "`standard` `x1a`, which writes every colour as CMYK",
-                _ => "`output.conversion`, which converts the colours before the printer gets them",
+                _ => "`standard` `x1a`, which writes every colour as CMYK",
             };
             return Err(bad(id, format!("`colorManagement.handling` `printer` can't be used with {by}")));
         }

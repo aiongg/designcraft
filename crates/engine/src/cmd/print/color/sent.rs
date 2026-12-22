@@ -37,6 +37,8 @@ pub struct SentColors {
     pub(crate) preserved: Option<&'static str>,
     /// The colour mode asks for what the pages are written as.
     by_mode: bool,
+    /// The job's own `output` converts them.
+    pub(super) by_output: bool,
 }
 
 impl SentColors {
@@ -63,10 +65,16 @@ impl SentColors {
             ColorMode::Gray => Some(Pictures::Gray),
             _ => as_bitmap.then_some(Pictures::Rgb),
         };
-        let preserved = (output.conversion == ColorConversion::PreserveNumbers && pictures.is_none())
-            .then_some(if into_srgb { Some("RGB") } else { into_cmyk.then_some("CMYK") })
-            .flatten();
-        Self { pages, pictures, preserved, by_mode: mode.converts() }
+        let keeps = output.conversion == ColorConversion::PreserveNumbers;
+        let preserved = match pages {
+            _ if pictures.is_some() => None,
+            // Only Convert to Destination converts RGB; the inks PDF/A turns into RGB leave it alone.
+            PageColors::Srgb => (keeps || !into_srgb).then_some("RGB"),
+            PageColors::Cmyk(_) => (keeps && into_cmyk).then_some("CMYK"),
+            PageColors::Document => None,
+        };
+        let by_mode = mode.converts();
+        Self { pages, pictures, preserved, by_mode, by_output: !by_mode && (into_srgb || into_cmyk) }
     }
 
     /// Whether DesignCraft converts the document's colours. Pictures of unconverted pages in RGB don't
@@ -76,9 +84,10 @@ impl SentColors {
     }
 
     /// Whether the PDF settings convert the colours without a colour mode asking for it, so the printer
-    /// can't be left to determine them.
+    /// can't be left to determine them: `output` does, or the standard of the file. Pictures of the
+    /// pages are sent without that standard.
     pub fn rules_printer_out(&self) -> bool {
-        self.pages != PageColors::Document && !self.by_mode
+        self.by_output || (self.pages != PageColors::Document && self.pictures.is_none() && !self.by_mode)
     }
 
     /// The profile the sent colours are in, by name, for a job of `doc`; `None` for the document's own

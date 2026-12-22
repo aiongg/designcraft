@@ -319,8 +319,8 @@ fn resolve(
 }
 
 /// The document's stored settings of `kind`, as the base `given`'s keys merge over. They are checked
-/// as the command they are stored for reads them, whichever command `id` uses them: one that takes
-/// fewer of them, as a booklet does, leaves the others out itself. A stored value
+/// as the command they are stored for reads them, whichever command `id` uses them. A booklet takes
+/// fewer of them and leaves the others out itself, so they can't stop it. A stored value
 /// this build refuses (a profile that isn't installed, say) is refused only while it stays in
 /// effect: when `given`'s keys of `kind` replace or remove it, the stored settings are the base as
 /// they are, and the later merge of `given` leaves the result valid.
@@ -341,6 +341,10 @@ fn stored_base(s: &Session, kind: OutputKind, id: &str, stored: &Map<String, Val
         if k != "preset" && k != "useDocumentSettings" && keys(kind).contains(&k.as_str()) {
             merge_setting(&mut trial, k, v);
         }
+    }
+    if id == super::booklet::ID {
+        let print = given.get("print") == Some(&Value::Bool(true));
+        trial.retain(|k, _| super::booklet::uses(k, print));
     }
     match from_params(s, kind, command, &Value::Object(trial), Unknown::Refuse) {
         Ok(_) => Ok(stored.clone()),
