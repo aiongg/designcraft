@@ -300,18 +300,8 @@ impl Look {
 }
 
 fn copy_effects(src: &Effects, dst: &mut Effects, on: Attrs) {
-    let Effects {
-        drop_shadow,
-        feather,
-        feather_options,
-        inner_shadow,
-        outer_glow,
-        gradient_feather,
-        inner_glow,
-        bevel,
-        satin,
-        directional_feather,
-    } = src;
+    let Effects { drop_shadow, feather, feather_options, inner_shadow, outer_glow, gradient_feather, inner_glow, bevel, satin, directional_feather } =
+        src;
     if on.has(Attr::DropShadow) {
         dst.drop_shadow = drop_shadow.clone();
     }

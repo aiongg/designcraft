@@ -158,7 +158,11 @@ impl EyedropperTool {
         if let Some((spread, at)) = image_under(cx, p) {
             return Some(Under::Graphic { spread, at, id: hit });
         }
-        if let Some((frame, point, true)) = text_under(cx, p) {
+        // With text selected, a click anywhere in a text frame picks up its type.
+        let anywhere = picking && cx.selection.text.is_some();
+        if let Some((frame, point, over_text)) = text_under(cx, p)
+            && (over_text || anywhere)
+        {
             return Some(Under::Text { frame, point });
         }
         hit.map(Under::Object)

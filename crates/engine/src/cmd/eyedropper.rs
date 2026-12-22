@@ -16,8 +16,8 @@ use designcraft_tools::EyedropperLoad;
 use serde_json::{Value, json};
 
 pub(crate) use look::Look;
-use options::{Attr, Attrs};
 pub use options::{ATTRIBUTES, Attribute, AttributeSet, EyedropperOptions};
+use options::{Attr, Attrs};
 use type_look::TypeLook;
 
 use super::text::Target;
@@ -270,9 +270,16 @@ fn state(s: &Session) -> Value {
 /// What a click points at.
 enum Place {
     Objects(Vec<ItemId>),
-    Text { frame: ItemId, point: Point },
+    Text {
+        frame: ItemId,
+        point: Point,
+    },
     /// A point over a placed graphic, and the object clicked there.
-    Graphic { spread: SpreadRef, at: Point, id: Option<ItemId> },
+    Graphic {
+        spread: SpreadRef,
+        at: Point,
+        id: Option<ItemId>,
+    },
 }
 
 impl Place {
@@ -547,7 +554,8 @@ fn apply_color_to_text(s: &mut Session, l: &Loaded, look: &Look, slot: Slot) -> 
         with == f.over
     };
     let changed = targets.iter().any(|t| {
-        d.text_story(t.story, t.cell).is_some_and(|st| st.runs().any(|(r, f)| (r.start < t.range.end && r.end > t.range.start || st.is_empty()) && !has(f)))
+        d.text_story(t.story, t.cell)
+            .is_some_and(|st| st.runs().any(|(r, f)| (r.start < t.range.end && r.end > t.range.start || st.is_empty()) && !has(f)))
     });
     super::text::apply_char_attrs(&mut d, &targets, &attrs, &[]);
     finish(s, d, changed, None)?;
@@ -617,12 +625,11 @@ fn is_source(s: &Session, l: &Loaded, to: &Place) -> bool {
     match (to, &l.source) {
         (Place::Objects(ids), _) => matches!(ids.as_slice(), [id] if object(*id)),
         (Place::Graphic { id, .. }, _) => id.is_some_and(object),
-        (Place::Text { frame, point }, Source::Text { story, cell, para, format }) => {
-            super::text::char_under(s, *frame, *point, "eyedropper.apply").is_ok_and(|(at_story, at, at_cell)| {
+        (Place::Text { frame, point }, Source::Text { story, cell, para, format }) => super::text::char_under(s, *frame, *point, "eyedropper.apply")
+            .is_ok_and(|(at_story, at, at_cell)| {
                 (at_story, at_cell) == (*story, *cell)
                     && st.doc.text_story(at_story, at_cell).is_some_and(|t| t.para_at(at) == *para && t.char_format_at(at) == format)
-            })
-        }
+            }),
         (Place::Text { frame, .. }, _) => object(*frame),
     }
 }
@@ -675,7 +682,8 @@ fn apply(s: &mut Session, p: &Value) -> Result<Value> {
                 Some(Place::Text { frame, point }) => {
                     let selected = s.doc()?.selection.text.filter(|t| !t.is_caret());
                     let over = selected.is_some_and(|t| {
-                        super::text::char_under(s, frame, point, ID).is_ok_and(|(story, at, cell)| (story, cell) == (t.story, t.cell) && t.range().contains(&at))
+                        super::text::char_under(s, frame, point, ID)
+                            .is_ok_and(|(story, at, cell)| (story, cell) == (t.story, t.cell) && t.range().contains(&at))
                     });
                     if over { apply_color_to_text(s, &l, &look, mode.slot)? } else { apply_to_objects(s, &l, &look, &[frame], true)? }
                 }

@@ -221,23 +221,75 @@ pub(super) fn char_option(field: &str) -> Option<Attr> {
         "kerning" | "tracking" | "tsume" | "jidori" | "leading_aki" | "trailing_aki" => Attr::CharKerning,
         "capitalization" | "position" | "baseline_shift" | "skew" => Attr::CharCase,
         "fill" | "fill_tint" | "stroke" | "stroke_tint" | "stroke_weight" | "stroke_behind_fill" => Attr::CharColor,
-        "underline" | "underline_weight" | "underline_offset" | "underline_color" | "underline_tint" | "strikethrough" | "strikethrough_weight"
-        | "strikethrough_offset" | "strikethrough_color" | "strikethrough_tint" => Attr::CharUnderline,
+        "underline"
+        | "underline_weight"
+        | "underline_offset"
+        | "underline_color"
+        | "underline_tint"
+        | "strikethrough"
+        | "strikethrough_weight"
+        | "strikethrough_offset"
+        | "strikethrough_color"
+        | "strikethrough_tint" => Attr::CharUnderline,
         "ligatures" | "otf_features" | "glyph_form" | "positional_form" | "digits" => Attr::CharOpenType,
         "language" | "no_break" | "character_alignment" | "character_direction" | "allow_kashidas" => Attr::CharLanguage,
         "diacritic_position" | "diacritic_x_offset" | "diacritic_y_offset" => Attr::CharLanguage,
         "tate_chu_yoko" | "tate_chu_yoko_x_offset" | "tate_chu_yoko_y_offset" => Attr::CharLanguage,
-        "warichu" | "warichu_lines" | "warichu_size" | "warichu_line_spacing" | "warichu_alignment" | "warichu_chars_before_break"
+        "warichu"
+        | "warichu_lines"
+        | "warichu_size"
+        | "warichu_line_spacing"
+        | "warichu_alignment"
+        | "warichu_chars_before_break"
         | "warichu_chars_after_break" => Attr::CharLanguage,
         "shatai_magnification" | "shatai_angle" | "shatai_adjust_rotation" | "shatai_adjust_tsume" => Attr::CharLanguage,
-        "kenten" | "kenten_kind" | "kenten_character" | "kenten_character_set" | "kenten_font" | "kenten_font_style" | "kenten_size"
-        | "kenten_x_scale" | "kenten_y_scale" | "kenten_distance" | "kenten_position" | "kenten_alignment" | "kenten_fill" | "kenten_fill_tint"
-        | "kenten_stroke" | "kenten_stroke_tint" | "kenten_stroke_weight" | "kenten_overprint_fill" | "kenten_overprint_stroke" => Attr::CharLanguage,
-        "ruby_type" | "ruby_alignment" | "ruby_position" | "ruby_x_offset" | "ruby_y_offset" | "ruby_font" | "ruby_font_style" | "ruby_font_size"
-        | "ruby_x_scale" | "ruby_y_scale" | "ruby_open_type_pro" | "ruby_auto_tcy_digits" | "ruby_auto_tcy_include_roman"
-        | "ruby_auto_tcy_auto_scale" | "ruby_overhang" | "ruby_overhang_amount" | "ruby_parent_spacing" | "ruby_auto_align" | "ruby_auto_scaling"
-        | "ruby_scaling_min" | "ruby_adjust_leading" | "ruby_fill" | "ruby_fill_tint" | "ruby_stroke" | "ruby_stroke_tint" | "ruby_stroke_weight"
-        | "ruby_overprint_fill" | "ruby_overprint_stroke" => Attr::CharLanguage,
+        "kenten"
+        | "kenten_kind"
+        | "kenten_character"
+        | "kenten_character_set"
+        | "kenten_font"
+        | "kenten_font_style"
+        | "kenten_size"
+        | "kenten_x_scale"
+        | "kenten_y_scale"
+        | "kenten_distance"
+        | "kenten_position"
+        | "kenten_alignment"
+        | "kenten_fill"
+        | "kenten_fill_tint"
+        | "kenten_stroke"
+        | "kenten_stroke_tint"
+        | "kenten_stroke_weight"
+        | "kenten_overprint_fill"
+        | "kenten_overprint_stroke" => Attr::CharLanguage,
+        "ruby_type"
+        | "ruby_alignment"
+        | "ruby_position"
+        | "ruby_x_offset"
+        | "ruby_y_offset"
+        | "ruby_font"
+        | "ruby_font_style"
+        | "ruby_font_size"
+        | "ruby_x_scale"
+        | "ruby_y_scale"
+        | "ruby_open_type_pro"
+        | "ruby_auto_tcy_digits"
+        | "ruby_auto_tcy_include_roman"
+        | "ruby_auto_tcy_auto_scale"
+        | "ruby_overhang"
+        | "ruby_overhang_amount"
+        | "ruby_parent_spacing"
+        | "ruby_auto_align"
+        | "ruby_auto_scaling"
+        | "ruby_scaling_min"
+        | "ruby_adjust_leading"
+        | "ruby_fill"
+        | "ruby_fill_tint"
+        | "ruby_stroke"
+        | "ruby_stroke_tint"
+        | "ruby_stroke_weight"
+        | "ruby_overprint_fill"
+        | "ruby_overprint_stroke" => Attr::CharLanguage,
         _ => return None,
     })
 }
@@ -268,17 +320,62 @@ pub(super) fn para_option(field: &str) -> Option<Attr> {
         }
         "span_columns" | "split_inside_gutter" | "split_outside_gutter" | "span_space_before" | "span_space_after" => Attr::ParaKeep,
         "kinsoku" | "kinsoku_type" | "kinsoku_hang" | "mojikumi" | "bunri_kinshi" | "rensuuji" | "treat_ideographic_space_as_space" => Attr::ParaKeep,
-        "drop_cap_lines" | "drop_cap_chars" | "drop_cap_style" | "drop_cap_align_left" | "drop_cap_scale_descenders" | "nested_styles"
-        | "nested_line_styles" | "grep_styles" => Attr::ParaDropCaps,
+        "drop_cap_lines"
+        | "drop_cap_chars"
+        | "drop_cap_style"
+        | "drop_cap_align_left"
+        | "drop_cap_scale_descenders"
+        | "nested_styles"
+        | "nested_line_styles"
+        | "grep_styles" => Attr::ParaDropCaps,
         "rule_above" | "rule_below" => Attr::ParaRules,
-        "shading_on" | "shading_color" | "shading_tint" | "shading_overprint" | "shading_offsets" | "shading_corners" | "shading_width"
-        | "shading_top" | "shading_bottom" | "shading_clip" | "shading_nonprinting" => Attr::ParaBorders,
-        "border_on" | "border_weights" | "border_color" | "border_tint" | "border_overprint" | "border_offsets" | "border_type" | "border_cap"
-        | "border_join" | "border_corners" | "border_width" | "border_top" | "border_bottom" | "border_display_if_splits" | "border_merge"
-        | "border_gap_color" | "border_gap_tint" | "border_gap_overprint" => Attr::ParaBorders,
-        "list_type" | "list_name" | "list_level" | "list_separator" | "list_hang" | "list_tab" | "start_at" | "restart_numbers"
-        | "restart_after_level" | "bullet_char" | "bullet_char_style" | "bullet_align" | "bullet_font" | "bullet_font_style" | "number_style"
-        | "number_expression" | "number_char_style" | "number_align" => Attr::ParaLists,
+        "shading_on"
+        | "shading_color"
+        | "shading_tint"
+        | "shading_overprint"
+        | "shading_offsets"
+        | "shading_corners"
+        | "shading_width"
+        | "shading_top"
+        | "shading_bottom"
+        | "shading_clip"
+        | "shading_nonprinting" => Attr::ParaBorders,
+        "border_on"
+        | "border_weights"
+        | "border_color"
+        | "border_tint"
+        | "border_overprint"
+        | "border_offsets"
+        | "border_type"
+        | "border_cap"
+        | "border_join"
+        | "border_corners"
+        | "border_width"
+        | "border_top"
+        | "border_bottom"
+        | "border_display_if_splits"
+        | "border_merge"
+        | "border_gap_color"
+        | "border_gap_tint"
+        | "border_gap_overprint" => Attr::ParaBorders,
+        "list_type"
+        | "list_name"
+        | "list_level"
+        | "list_separator"
+        | "list_hang"
+        | "list_tab"
+        | "start_at"
+        | "restart_numbers"
+        | "restart_after_level"
+        | "bullet_char"
+        | "bullet_char_style"
+        | "bullet_align"
+        | "bullet_font"
+        | "bullet_font_style"
+        | "number_style"
+        | "number_expression"
+        | "number_char_style"
+        | "number_align" => Attr::ParaLists,
         "grid_align" | "grid_reference" | "grid_gyoudori" | "paragraph_gyoudori" => Attr::ParaGrid,
         _ => return None,
     })
