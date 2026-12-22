@@ -781,6 +781,9 @@ fn tool_key(app: &mut DesignApp, key: egui::Key, modifiers: egui::Modifiers, vi:
         egui::Key::PageDown => ToolKey::PageDown,
         _ => return,
     };
+    if k == ToolKey::Enter && app.session.tool_id() == "placeGun" && super::place_cursor::place_snippet_by_key(app, modifiers.alt) {
+        return;
+    }
     let m = Mods { shift: modifiers.shift, alt: modifiers.alt, cmd: modifiers.command, ctrl: modifiers.ctrl, space: false };
     // An Escape the tool did not take deselects, as everywhere else, only with no gesture in progress.
     let busy = app.session.tool_busy();

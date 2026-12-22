@@ -55,6 +55,7 @@ use input::{press_count, release_clicks};
 use page_decor::{MAX_BASELINES, baseline_grid_lines};
 use page_decor::{dashed, draw_flattener_preview, draw_guides, shown_area};
 use render::render_texture;
+pub(crate) use place_cursor::placed_message as placed_snippet_message;
 pub use render::{DisplayKey, color_at};
 #[cfg(test)]
 use render::{c32, invalidate_on_display_change, screen_options};
@@ -462,9 +463,10 @@ pub fn show(app: &mut DesignApp, ui: &mut egui::Ui) {
         let icon = crate::cursors::show(ui.ctx(), &mut app.cursors, c, p);
         ui.ctx().set_cursor_icon(icon);
         draw_cursor_badge(&painter, p, c);
-        place_cursor::draw(app, ui.ctx(), &painter, p, c);
+        place_cursor::draw(app, ui.ctx(), &painter, &xf, p, c);
     }
     place_cursor::announce_caption(app, ui.ctx());
+    place_cursor::announce_snippet(app, ui.ctx());
     table_cursor::draw(app, &painter, &xf);
     // A second viewport has no panels, dialogs or Quick Apply after its canvas: observe here,
     // once, as the end of its pass. The root viewport observes at the end of `DesignApp::ui`.

@@ -8,8 +8,8 @@ use std::collections::BTreeSet;
 use std::path::Path;
 use std::sync::Arc;
 
-use designcraft_doc::{Document, Item, ItemId, LayerId, StoryId, StrokeType, StyleKind};
-use designcraft_geom::Rect;
+use designcraft_doc::{Document, Item, ItemId, LayerId, SpreadRef, StoryId, StrokeType, StyleKind};
+use designcraft_geom::{Point, Rect, Vec2};
 
 use super::load_styles::{Asked, Conflict, Conflicts, cell_stroke_styles, compare, load_styles, named_stroke, no_style, para_stroke_styles, table_stroke_styles};
 use super::{interchange, native_links};
@@ -93,12 +93,20 @@ impl SnippetSource {
         (self.bounds.width(), self.bounds.height())
     }
 
-    pub(crate) fn bounds(&self) -> Rect {
-        self.bounds
+    /// How far the objects move on spread `spread` of `d` when the top left of their union goes to `at`, or, without it,
+    /// when they go where they were on their own spread. `None` when `d` has no such spread.
+    pub(crate) fn offset(&self, d: &Document, spread: SpreadRef, at: Option<Point>) -> Option<Vec2> {
+        let target = d.spread(spread)?;
+        Some(match at {
+            Some(at) => at - self.bounds.origin(),
+            None if self.from_origin => Vec2::from(designcraft_idml::spread_origin(target, d.settings.facing_pages)),
+            None => Vec2::ZERO,
+        })
     }
 
-    pub(crate) fn from_origin(&self) -> bool {
-        self.from_origin
+    /// The part of spread `spread` of `d` the objects cover once placed there ([`Self::offset`]'s `at`).
+    pub fn landing(&self, d: &Document, spread: SpreadRef, at: Option<Point>) -> Option<Rect> {
+        self.offset(d, spread, at).map(|off| self.bounds + off)
     }
 
     pub(crate) fn document(&self) -> &Arc<Document> {

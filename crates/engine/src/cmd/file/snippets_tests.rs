@@ -27,12 +27,10 @@ fn source() -> Session {
     let mut s = session();
     run(&mut s, "swatch.create", json!({"name": "Brand Red", "color": "#ff0000"}));
     run(&mut s, "swatch.create", json!({"name": "Unused", "color": "#00ff00"}));
-    for name in ["Text", "Art"] {
-        run(&mut s, "layer.new", json!({"name": name}));
-    }
+    let [text, art] = ["Text", "Art"].map(|name| run(&mut s, "layer.new", json!({"name": name}))["id"].clone());
+    run(&mut s, "layer.activate", json!({"id": art}));
     run(&mut s, "frame.create", json!({"rect": [60, 70, 160, 130]}));
     run(&mut s, "object.fill", json!({"swatch": "Brand Red"}));
-    let text = document(&s).layers.iter().find(|l| l.name == "Text").unwrap().id.0;
     run(&mut s, "layer.activate", json!({"id": text}));
     run(&mut s, "style.paragraph.create", json!({"name": "Heading"}));
     run(&mut s, "style.paragraph.create", json!({"name": "Unused"}));

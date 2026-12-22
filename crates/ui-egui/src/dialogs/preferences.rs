@@ -295,6 +295,10 @@ pub(crate) const SECTIONS: &[Section] = &[
             "Default Relink Folder",
             "Find Missing Links When Opening",
             "Check Links When Opening Documents",
+            "Snippet Import",
+            "Position at:",
+            "Cursor Location",
+            "Original Location",
             "Saving",
             "Save documents as:",
             "DesignCraft (.designcraft)",
@@ -309,6 +313,7 @@ pub(crate) const SECTIONS: &[Section] = &[
             "relinkFolder",
             "findMissingLinks",
             "checkLinksOnOpen",
+            "snippetImportOriginalLocation",
             "saveFormat",
         ],
     ),
@@ -1052,7 +1057,7 @@ fn autocorrect(ui: &mut Ui, d: &mut Dialog, lang: &str) {
 }
 
 /// File Handling: how often recovery data is saved, how many recent items show, and how links are made, relinked and
-/// checked.
+/// checked, and where snippets are placed.
 fn files(ui: &mut Ui, d: &mut Dialog, lang: &str) {
     let tr = |s: &str| crate::i18n::tr(lang, s).to_owned();
     group(ui, &tr("Document Recovery Data"), |ui| {
@@ -1084,6 +1089,10 @@ fn files(ui: &mut Ui, d: &mut Dialog, lang: &str) {
             lang,
         );
         check(ui, d, "checkLinksOnOpen", &tr("Check Links When Opening Documents"));
+    });
+    group(ui, &tr("Snippet Import"), |ui| {
+        let captions = ["Cursor Location", "Original Location"];
+        choose_bool(ui, d, "snippetImportOriginalLocation", &tr("Position at:"), captions, lang);
     });
     group(ui, &tr("Saving"), |ui| {
         let save_format = d.s("saveFormat");

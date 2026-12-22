@@ -10,7 +10,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use designcraft_doc::{Selection, SpreadRef};
-use designcraft_geom::{Point, Vec2};
+use designcraft_geom::Point;
 
 use super::bytes::{base64_encode, to_bytes};
 use super::place::{read_source, with_warnings};
@@ -176,14 +176,9 @@ fn source(p: &Value) -> Result<SnippetSource> {
 pub(crate) fn place_source(s: &mut Session, source: &SnippetSource, place: Placement, command: &str) -> Result<Value> {
     let st = s.doc()?;
     let (doc, active) = (Arc::clone(&st.doc), st.active_layer);
-    let target = doc.spread(place.spread).ok_or_else(|| bad(command, "no page to place on"))?;
-    let bounds = source.bounds();
-    let off = match place.at {
-        Some(at) => at - bounds.origin(),
-        None if source.from_origin() => Vec2::from(designcraft_idml::spread_origin(target, doc.settings.facing_pages)),
-        None => Vec2::ZERO,
-    };
-    crate::cmd::finite_rect(command, bounds + off)?;
+    let no_page = || bad(command, "no page to place on");
+    let off = source.offset(&doc, place.spread, place.at).ok_or_else(no_page)?;
+    crate::cmd::finite_rect(command, source.landing(&doc, place.spread, place.at).ok_or_else(no_page)?)?;
     let conflicts = source.conflicts(&doc);
     // A snippet is no saved document: its button actions keep only targets inside it.
     let mut op = CopiedFieldNames::from_source(CopySource::other(source.document(), None, None));
