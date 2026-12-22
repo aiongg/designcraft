@@ -36,7 +36,7 @@ pub(crate) fn shown(app: &DesignApp) -> (Arc<Document>, DocKey) {
 fn edit<T>(app: &mut DesignApp, f: impl FnOnce(&mut SwatchList<'_>) -> Result<T, String>) -> Option<T> {
     let before = app.session.prefs.new_document_swatches();
     let (mut swatches, mut groups) = (before.clone(), Vec::new());
-    let done = f(&mut SwatchList { swatches: &mut swatches, groups: &mut groups }).map_err(|e| app.status_announced(e)).ok()?;
+    let done = f(&mut SwatchList { swatches: &mut swatches, groups: &mut groups, mixed_groups: &mut Vec::new() }).map_err(|e| app.status_announced(e)).ok()?;
     if swatches != before {
         execute(app, "swatch.setDefaults", json!({ "swatches": swatches }))?;
     }

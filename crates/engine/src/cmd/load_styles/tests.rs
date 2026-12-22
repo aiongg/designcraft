@@ -49,6 +49,7 @@ fn client() -> Session {
             named: true,
             hidden: false,
             imported: false,
+            mixed: None,
         });
         d.swatches.push(Swatch::color("Unused Red", Color::cmyk(0.0, 1.0, 1.0, 0.0)));
         let st = d.styles_mut();
@@ -276,6 +277,7 @@ fn a_loaded_gradient_takes_the_documents_colour_for_a_swatch_it_already_has() {
             named: true,
             hidden: false,
             imported: false,
+            mixed: None,
         });
         let mut faded = para("Faded", None, 9.0);
         faded.chars.fill = Some("Brand Fade".into());
@@ -482,6 +484,7 @@ fn a_gradient_swatch_brings_the_swatches_of_its_stops() {
             named: true,
             hidden: false,
             imported: false,
+            mixed: None,
         });
         let mut ruled = para("Faded", None, 9.0);
         ruled.para.rule_below = Some(Rule { on: true, color: "Fade".into(), ..Default::default() });

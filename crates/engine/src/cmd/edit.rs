@@ -1940,6 +1940,7 @@ mod paste_swatch_tests {
                 named: true,
                 hidden: false,
                 imported: false,
+                mixed: None,
             });
             Ok(())
         })
@@ -2005,6 +2006,7 @@ mod paste_swatch_tests {
                     named: true,
                     hidden: false,
                     imported: false,
+                    mixed: None,
                 });
                 Ok(())
             })
@@ -2109,6 +2111,7 @@ mod paste_swatch_tests {
                 named: true,
                 hidden: false,
                 imported: false,
+                mixed: None,
             });
             Ok(())
         })

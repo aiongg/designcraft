@@ -83,9 +83,11 @@ pub enum SwatchSite {
     Style,
     /// The colours new objects are drawn with.
     NewObject,
-    /// Another swatch: a tint's base or a gradient's stop.
+    /// Another swatch: a tint's base, a gradient's stop or a mixed ink's spot ink.
     Swatch,
     ColorGroup,
+    /// A mixed ink group's swatches and spot inks.
+    MixedInkGroup,
     /// The Ink Manager's settings.
     Ink,
 }
@@ -99,14 +101,21 @@ pub struct SwatchUsage {
     pub objects: usize,
     /// References from styles.
     pub styles: usize,
-    /// The swatches made from it, except gradients: a gradient keeps a deleted stop swatch's colour.
+    /// The tints made from it. A gradient doesn't count: it keeps a deleted stop swatch's colour.
     pub tint_bases: Vec<String>,
+    /// The mixed inks that hold it as a spot ink, included or not.
+    pub mixes: Vec<String>,
     /// A placed graphic uses it ([`Document::placed_spot_swatches`]).
     pub placed: bool,
 }
 
 impl SwatchUsage {
     pub fn in_use(&self) -> bool {
+        self.is_named() || !self.mixes.is_empty()
+    }
+
+    /// Whether anything but mixed inks uses the swatch.
+    pub fn is_named(&self) -> bool {
         self.objects + self.styles > 0 || !self.tint_bases.is_empty() || self.placed
     }
 }
@@ -384,13 +393,15 @@ impl Names<'_> {
 
 impl Document {
     /// Give gradient stops that name a color swatch that swatch's current color, after a
-    /// swatch edit. Stops whose swatch is gone or isn't a color keep the color they have.
+    /// swatch edit. Stops whose swatch is gone or isn't a color keep the color they have. Mixed inks
+    /// get the process color nearest to them, and mixed ink groups the swatches that name them.
     pub fn refresh_gradient_stops(&mut self) {
+        crate::mixed_inks::settle_groups(&mut self.swatches, &mut self.mixed_ink_groups);
         crate::swatch_list::refresh_gradient_stops(&mut self.swatches);
     }
 
     /// Point every reference to swatch `from` at `to`: tints based on it, colour groups, inks,
-    /// styles, new-object defaults, page items (fills, strokes, gaps, effects, column rules, the
+    /// mixed inks and their groups, styles, new-object defaults, page items (fills, strokes, gaps, effects, column rules, the
     /// swatch an image is coloured with), text, kenten and ruby colours, rules, shading, borders
     /// and border gaps, tables (with stroke gaps, diagonal lines and cell images), footnotes,
     /// gradient stops, endnotes and the footnote rule. The swatch itself is renamed by the caller.
@@ -435,6 +446,11 @@ impl Document {
             for w in &mut g.swatches {
                 n.s(w);
             }
+        }
+        site.set(SwatchSite::MixedInkGroup);
+        for g in &mut self.mixed_ink_groups {
+            g.children.iter_mut().for_each(|w| n.s(w));
+            g.map_spots(&mut |v| n.s(v));
         }
         site.set(SwatchSite::Ink);
         for w in &mut self.inks.to_process {
@@ -501,9 +517,11 @@ impl Document {
         let counts = self.swatch_ref_counts();
         let placed = self.placed_spot_swatches();
         let mut made_from: HashMap<String, Vec<String>> = HashMap::new();
+        let mut mixed_from: HashMap<String, Vec<String>> = HashMap::new();
         for w in self.swatches.iter().filter(|w| w.kind().class() != SwatchClass::Gradient) {
+            let from = if w.mixed.is_some() { &mut mixed_from } else { &mut made_from };
             for base in w.references() {
-                made_from.entry(base).or_default().push(w.name.clone());
+                from.entry(base).or_default().push(w.name.clone());
             }
         }
         names
@@ -515,6 +533,7 @@ impl Document {
                     objects,
                     styles,
                     tint_bases: made_from.get(name).cloned().unwrap_or_default(),
+                    mixes: mixed_from.get(name).cloned().unwrap_or_default(),
                     placed: placed.contains(name),
                 }
             })
@@ -523,12 +542,13 @@ impl Document {
 
     /// The listed swatches nothing uses, in the Swatches panel's order: neither named by an object
     /// or a style nor part of what a swatch in use is made from. Special swatches are left out. A
-    /// hidden tint keeps its base, so deleting these leaves no tint without one.
+    /// hidden tint keeps its base and a hidden mixed ink its spot inks, so deleting these leaves neither
+    /// without them.
     pub fn unused_swatches(&self) -> Vec<String> {
         let counts = self.swatch_ref_counts();
         let placed = self.placed_spot_swatches();
         let by_name: HashMap<&str, &Swatch> = self.swatches.iter().rev().map(|w| (w.name.as_str(), w)).collect();
-        let keeps_base = |w: &Swatch| w.hidden && matches!(w.value, SwatchValue::Tint { .. });
+        let keeps_base = |w: &Swatch| w.hidden && (w.mixed.is_some() || matches!(w.value, SwatchValue::Tint { .. }));
         let mut todo: Vec<&Swatch> =
             self.swatches.iter().filter(|w| counts.contains_key(&w.name) || placed.contains(&w.name) || keeps_base(w)).collect();
         let mut used: HashSet<&str> = HashSet::new();
@@ -606,14 +626,20 @@ impl Document {
     }
 
     /// The names of the listed swatches as the Swatches panel shows them: the ones in no colour
-    /// group, then each group's, each once.
+    /// group, then each group's, each once. A mixed ink group's swatches stand together, in the group's
+    /// order, where the first of them is.
     pub fn swatch_display_order(&self) -> Vec<String> {
         let listed: HashSet<&str> = self.swatches.iter().filter(|w| !w.hidden).map(|w| w.name.as_str()).collect();
         let grouped: HashSet<&str> = self.color_groups.iter().flat_map(|g| &g.swatches).map(String::as_str).collect();
-        let loose = self.swatches.iter().map(|w| w.name.as_str()).filter(|n| !grouped.contains(n));
-        let members = self.color_groups.iter().flat_map(|g| &g.swatches).map(String::as_str);
+        let children: HashMap<&str, Vec<String>> =
+            self.mixed_ink_groups.iter().rev().map(|g| (g.name.as_str(), self.mixed_ink_children(&g.name))).collect();
+        let loose = self.swatches.iter().filter(|w| !grouped.contains(w.name.as_str())).flat_map(|w| {
+            let group = w.mixed.as_ref().and_then(|m| children.get(m.group.as_deref()?));
+            group.map_or(std::slice::from_ref(&w.name), Vec::as_slice)
+        });
+        let members = self.color_groups.iter().flat_map(|g| &g.swatches);
         let mut seen = HashSet::new();
-        loose.chain(members).filter(|n| listed.contains(n) && seen.insert(*n)).map(str::to_string).collect()
+        loose.chain(members).filter(|n| listed.contains(n.as_str()) && seen.insert(n.as_str())).cloned().collect()
     }
 
     /// Copy from `src` what `items` of this document (pasted from `src`) name and this document
@@ -782,7 +808,8 @@ impl Document {
     /// Bring the swatches `names` of `src` into this document, with the swatches they are made
     /// from (a tint's base, a gradient's stop swatches), after its own and in `src`'s order.
     ///
-    /// - One this document has none of that name for comes in as it is.
+    /// - One this document has none of that name for comes in as it is. A mixed ink comes without its
+    ///   group, and as a process colour when `src` or this document lacks one of its spot inks.
     /// - One this document defines alike, once its base and stops have their names here, is not
     ///   added; a listed one shows this document's if that was hidden.
     /// - One this document defines differently follows `op.clash`; a numbered name, of a swatch
@@ -838,6 +865,13 @@ impl Document {
         for (i, w) in order {
             let mut w = w.clone();
             w.map_references(&mut |v| op.follow(v));
+            if let Some(mix) = &mut w.mixed {
+                mix.group = None;
+                // Without its spot inks it comes as the process colour it is nearest to.
+                if mix.spots().any(|n| !mine.get(n).is_some_and(Swatch::is_spot_color)) {
+                    w.mixed = None;
+                }
+            }
             let same = match mine.get(&w.name) {
                 None => None,
                 Some(here) if here.locked || w.is_special() || op_keeps(op.clash, &w) => {
@@ -846,7 +880,7 @@ impl Document {
                 }
                 Some(here) if here.same_definition(&w) => Some(w.name.clone()),
                 Some(here)
-                    if replace && !here.hidden && !placed.contains(&w.name) && made_from.get(&w.name).is_none_or(|user| user.takes(&w.value)) =>
+                    if replace && !here.hidden && !placed.contains(&w.name) && made_from.get(&w.name).is_none_or(|user| user.takes(&w)) =>
                 {
                     w.hidden = false;
                     mine.insert(w.name.clone(), w.clone());
@@ -909,7 +943,11 @@ impl Document {
     fn made_from(&self) -> HashMap<String, MadeFrom> {
         let mut out: HashMap<String, MadeFrom> = HashMap::new();
         for w in &self.swatches {
-            let user = if matches!(w.value, SwatchValue::Tint { .. }) { MadeFrom::Tint } else { MadeFrom::Stop };
+            let user = match &w.value {
+                _ if w.mixed.is_some() => MadeFrom::Mix,
+                SwatchValue::Tint { .. } => MadeFrom::Tint,
+                _ => MadeFrom::Stop,
+            };
             for name in w.references() {
                 let by = out.entry(name).or_insert(user);
                 *by = (*by).max(user);
@@ -955,14 +993,16 @@ enum MadeFrom {
     Stop,
     /// A tint, whose base is a colour.
     Tint,
+    /// A mixed ink, which holds spot colours.
+    Mix,
 }
 
 impl MadeFrom {
-    fn takes(self, value: &SwatchValue) -> bool {
-        match value {
-            SwatchValue::Color { .. } => true,
-            SwatchValue::Tint { .. } => self == MadeFrom::Stop,
-            SwatchValue::Gradient { .. } | SwatchValue::None | SwatchValue::Paper { .. } | SwatchValue::Registration => false,
+    fn takes(self, w: &Swatch) -> bool {
+        match self {
+            MadeFrom::Stop => matches!(w.value, SwatchValue::Color { .. } | SwatchValue::Tint { .. }),
+            MadeFrom::Tint => w.is_base_color(),
+            MadeFrom::Mix => w.is_spot_color(),
         }
     }
 }

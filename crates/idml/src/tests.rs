@@ -15,6 +15,7 @@ mod frame_grid;
 mod hostile;
 mod index_sort;
 mod liquid_guides;
+mod mixed_inks;
 mod object_styles;
 mod override_pairs;
 mod rtl_binding;
@@ -1239,6 +1240,7 @@ fn small_doc() -> Document {
         named: true,
         hidden: false,
         imported: false,
+        mixed: None,
     });
     let lid = d.default_layer();
     let (f1, sid) = d.add_text_frame(SpreadRef::Doc(0), Rect::new(40.0, 40.0, 300.0, 200.0), lid, "One\ttwo\nThree", ParaFormat::default()).unwrap();
@@ -1671,6 +1673,7 @@ fn a_cell_gradient_angle_round_trips() {
         named: true,
         hidden: false,
         imported: false,
+        mixed: None,
     });
     let (_, sid) = d.add_text_frame(SpreadRef::Doc(0), Rect::new(40.0, 40.0, 400.0, 400.0), d.default_layer(), "", ParaFormat::default()).unwrap();
     let mut t = designcraft_doc::Table::new(d.alloc(), 1, 2, 0, 0, 200.0);

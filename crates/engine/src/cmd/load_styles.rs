@@ -5,7 +5,7 @@
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
-use designcraft_color::{Swatch, SwatchValue};
+use designcraft_color::Swatch;
 use designcraft_doc::{
     AltFillsAttrs, AltStrokesAttrs, CellStroke, CellStrokeAttrs, CellStyle, CharAttrs, CharacterStyle, Document, Effects, MAX_GROUP_DEPTH,
     NO_CELL_STYLE, NO_CHAR_STYLE, NO_OBJECT_STYLE, NO_PARA_STYLE, NO_TABLE_STYLE, NumberedList, ObjectStyle, ParaAttrs, ParagraphStyle,
@@ -658,6 +658,7 @@ impl Loaded {
             // A copied gradient's stops cache the source's colours; a stop naming a swatch this
             // document already had takes this document's colour.
             d.refresh_gradient_stops();
+            d.settle_mixed_inks();
         }
         d.stroke_styles.extend(self.stroke_styles);
         d.settings.lists.extend(self.lists);
@@ -1022,18 +1023,13 @@ impl<'a> Merge<'a> {
 }
 
 /// The swatches of the file that the loaded styles name and the document lacks, in the file's
-/// order; a tint brings its base colour, a gradient its stops' swatches.
+/// order; a tint brings its base colour, a gradient its stops' swatches, a mixed ink its spot inks.
 fn missing_swatches(doc: &Document, src: &Document, mut used: HashSet<String>) -> Vec<Swatch> {
     let mut todo: Vec<String> = used.iter().cloned().collect();
     while let Some(name) = todo.pop() {
-        let built_from: Vec<&String> = match src.swatch(&name).map(|w| &w.value) {
-            Some(SwatchValue::Tint { base, .. }) => vec![base],
-            Some(SwatchValue::Gradient { gradient }) => gradient.stops.iter().filter_map(|s| s.swatch.as_ref()).collect(),
-            _ => vec![],
-        };
-        for n in built_from {
+        for n in src.swatch(&name).map(Swatch::references).unwrap_or_default() {
             if used.insert(n.clone()) {
-                todo.push(n.clone());
+                todo.push(n);
             }
         }
     }

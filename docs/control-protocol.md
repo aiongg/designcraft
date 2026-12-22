@@ -279,8 +279,8 @@ Panels on (off by default; a column bar's menu toggles it), Escape or a click ou
 closes it too.
 
 `app.newColorSwatchDialog {kind?, type?, base?, name?}` opens New Color Swatch (`type` `process` or `spot`), or
-with `kind` `tint` New Tint Swatch (`base`: the colour swatch it is a tint of), or with `kind` `gradient` New
-Gradient Swatch. Its Add and OK run one `swatch.create` each. That command makes a tint swatch from `{base, tint}` (0 to 1) and a swatch named by its
+with `kind` `tint` New Tint Swatch (`base`: the colour swatch it is a tint of), with `kind` `gradient` New
+Gradient Swatch, or with `kind` `mixed` New Mixed Ink Swatch. Its Add and OK run one `swatch.create` each. That command makes a tint swatch from `{base, tint}` (0 to 1) and a swatch named by its
 values with `nameWithValue`. `swatch.new` and `swatch.addToSwatches` make a tint swatch of a colour that the
 selection has at a tint below 1, and apply it, so the page looks the same.
 
@@ -309,6 +309,17 @@ gradient of the selected characters, `{fit: "selection"}` lays it from the first
 across their frame. The character attributes `fillGradient` and `strokeGradient` (in `type.selectionAttrs`) hold the result,
 `[x0, y0, x1, y1]` in the text space of the frame that shows the character, or null. `document.inspect` gives an object's own
 as `gradientVectors: {fill?, stroke?, feather?}` in the object's space.
+
+A mixed ink is a swatch that prints as percentages of a spot ink with process inks or other spots.
+`swatch.create {mixedInk: {parts: [{ink: "Gold", percent: 50}, {process: "cyan", percent: 20}]}}` makes one, and
+`swatch.createMixedInkGroup {name, inks: [{ink | process, initial, repeat, increment}]}` a group with a swatch for every
+combination of its inks' percentages (`plan: true` lists them and changes nothing). `swatch.mixedInkGroup` replaces the
+group's inks or turns them off and on, `swatch.options {name, mixedInk}` edits one swatch, `swatch.convertMixedInk` makes
+process colours of mixed inks, and `swatch.delete {groups}` deletes groups with their swatches. `swatch.inkMix {name}` reads
+the ink percentages a swatch prints with under the Ink Manager's settings, and `swatch.mixedInkGroups` lists the groups.
+`app.mixedInkDialog {group?}`, `app.mixedInkGroupDialog` and `app.mixedInkGroupOptions {name}` open the dialogs, the last two
+also `ui.dialog.open` with the ids `newMixedInkGroup {name?, inks?}` and `mixedInkGroupOptions {name}`. When a percentage of
+a new group passes 100, `ui.dialog.confirm` returns `{asks}` and opens the question; a second confirm limits them to 100.
 
 `app.colorEntryMode {mode?}` sets the Color panel's colour model (`cmyk`, `rgb`, `hsb`, `lab`, or
 `next` for the next of CMYK, RGB and Lab, also the default) and returns `{mode}`.

@@ -88,7 +88,7 @@ impl ColorDrag {
             DragPaint::Gradient { swatch: Some(swatch.to_owned()), gradient: gradient.clone(), angle }
         } else {
             match doc.swatch(swatch) {
-                Some(w) if w.hidden => match &w.value {
+                Some(w) if w.hidden && w.mixed.is_none() => match &w.value {
                     SwatchValue::Color { color, .. } => DragPaint::Colour(color.in_range()),
                     _ => DragPaint::Swatch(swatch.to_owned()),
                 },
@@ -127,7 +127,9 @@ impl ColorDrag {
             DragPaint::Swatch(name) => doc.swatch(name),
             // The unnamed swatch the dragged box shows, before an equal named one: that one is on objects.
             DragPaint::Colour(color) => {
-                let same = |w: &&designcraft_color::swatch::Swatch| matches!(&w.value, SwatchValue::Color { color: c, .. } if c.in_range() == *color);
+                let same = |w: &&designcraft_color::swatch::Swatch| {
+                    w.mixed.is_none() && matches!(&w.value, SwatchValue::Color { color: c, .. } if c.in_range() == *color)
+                };
                 doc.swatches.iter().filter(|w| w.hidden).find(same).or_else(|| doc.swatches.iter().find(same))
             }
             DragPaint::Gradient { swatch, gradient, .. } => swatch
@@ -351,7 +353,7 @@ mod tests {
         let stop = |offset: f32, color| GradientStop { offset, color, opacity: 1.0, midpoint: 0.5, swatch: None };
         let gradient = Gradient { stops: vec![stop(0.0, wild[0]), stop(1.0, wild[1])], ..Default::default() };
         let mut hidden = |name: &str, value| {
-            doc.swatches.push(Swatch { name: name.into(), value, locked: false, named: false, hidden: true, imported: false });
+            doc.swatches.push(Swatch { name: name.into(), value, locked: false, named: false, hidden: true, imported: false, mixed: None });
         };
         hidden("Wild ink", SwatchValue::Color { color: wild[0], color_type: ColorType::Process });
         hidden("Wild fade", SwatchValue::Gradient { gradient });

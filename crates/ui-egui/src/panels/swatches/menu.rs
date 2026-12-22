@@ -7,12 +7,12 @@ use craft_ui_widgets::contract::{Props as _, Show as _};
 use craft_ui_widgets::display::Divider;
 use craft_ui_widgets::menu::{Menu, MenuItem};
 use designcraft_color::{Swatch, SwatchClass, SwatchKind, SwatchValue};
-use designcraft_doc::ColorGroup;
+use designcraft_doc::{ColorGroup, Document};
 use egui::Ui;
 use serde_json::{Value, json};
 
 use super::groups;
-use super::rows::{Landing, RowKey, row_key};
+use super::rows::{Landing, RowKey, group_names, mixed_group_names, row_key, swatch_names};
 use super::view::{SwatchSize, SwatchesView};
 use crate::DesignApp;
 use crate::i18n::tr;
@@ -33,6 +33,13 @@ pub(super) enum Act {
         spot: bool,
     },
     Delete(Vec<String>),
+    /// Mixed ink groups with their swatches, and the swatches `names`.
+    DeleteMixedGroups {
+        names: Vec<String>,
+        groups: Vec<String>,
+    },
+    /// `swatch.convertMixedInk` with these parameters.
+    ConvertMixed(Value),
     /// Into the first of them.
     Merge(Vec<String>),
     SelectUnused,
@@ -65,10 +72,12 @@ pub(super) enum Act {
     },
     /// Arms the list, which it does itself before the acts run.
     SelectByName,
+    /// Says why nothing happens: an English text for the status line and the live region.
+    Say(&'static str),
 }
 
-/// What the items act on, and which of them can run: the selected swatches and colour groups, or for a row's menu the ones
-/// it is for.
+/// What the items act on, and which of them can run: the selected swatches, colour groups and mixed ink groups, or for a
+/// row's menu the ones it is for.
 #[derive(Clone, Debug, Default)]
 pub(super) struct PanelState {
     /// In pick order.
@@ -81,6 +90,16 @@ pub(super) struct PanelState {
     pub(super) options: Option<String>,
     /// The colour groups, in pick order.
     pub(super) groups: Vec<String>,
+    /// The mixed ink groups, in pick order.
+    pub(super) mixed_groups: Vec<String>,
+    /// Those of `names` that are mixed inks.
+    pub(super) mixes: Vec<String>,
+    /// Some of `mixes` are in a mixed ink group, which they stay in.
+    in_mixed_group: bool,
+    /// The one mixed ink group that all of the selection is in, or is: it takes a new swatch.
+    adds_to: Option<String>,
+    /// There is a spot swatch, which a mixed ink needs.
+    has_spot: bool,
     /// A placed graphic defines a swatch of `names`, which can't be deleted while it is placed.
     placed: bool,
     /// The document has placed graphics, whose spot inks Add Spot Colors From Placed Graphics adds.
@@ -98,15 +117,11 @@ pub(super) struct PanelState {
 }
 
 impl PanelState {
-    /// `placed`: the swatches of the document that a placed graphic defines.
-    pub(super) fn new(
-        swatches: &[Swatch],
-        placed: &BTreeSet<String>,
-        names: Vec<String>,
-        groups: Vec<String>,
-        options: Option<String>,
-        defaults: bool,
-    ) -> Self {
+    /// The state for the rows `keys` of `doc`. `placed`: the swatches a placed graphic defines. `options`: the swatch Swatch
+    /// Options opens unless `keys` are mixed ink groups alone.
+    pub(super) fn new(doc: &Document, placed: &BTreeSet<String>, keys: &[RowKey], options: Option<String>, defaults: bool) -> Self {
+        let swatches = &doc.swatches;
+        let (names, groups, mixed_groups) = (swatch_names(keys), group_names(keys), mixed_group_names(keys));
         let mut by_name: HashMap<&str, &Swatch> = HashMap::new();
         if !names.is_empty() {
             swatches.iter().for_each(|w| {
@@ -115,12 +130,23 @@ impl PanelState {
         }
         let found: Vec<&Swatch> = names.iter().filter_map(|name| by_name.get(name.as_str()).copied()).collect();
         let of = |test: &dyn Fn(&Swatch) -> bool| found.iter().filter(|w| test(w)).map(|w| w.name.clone()).collect::<Vec<_>>();
+        let group_of = |w: &Swatch| {
+            let group = w.mixed.as_ref()?.group.as_ref()?;
+            doc.mixed_ink_group(group).map(|group| group.name.clone())
+        };
+        let mut held: Vec<Option<String>> = found.iter().map(|w| group_of(w)).chain(mixed_groups.iter().cloned().map(Some)).collect();
+        held.dedup();
         let gradients = found.iter().filter(|w| w.kind().class() == SwatchClass::Gradient).count();
         PanelState {
             ordinary: of(&|w| !w.locked),
             duplicable: of(&duplicable),
-            options,
+            mixes: of(&|w| w.mixed.is_some()),
+            in_mixed_group: found.iter().any(|w| group_of(w).is_some()),
+            adds_to: if let [Some(group)] = held.as_slice() { Some(group.clone()).filter(|_| groups.is_empty()) } else { None },
+            has_spot: swatches.iter().any(Swatch::is_spot_color),
+            options: options.filter(|_| !names.is_empty() || mixed_groups.is_empty()),
             groups,
+            mixed_groups,
             placed: names.iter().any(|name| placed.contains(name)),
             graphics: false,
             gradients_and_colors: gradients != 0 && gradients != found.len(),
@@ -132,14 +158,19 @@ impl PanelState {
         }
     }
 
-    /// Colour groups are selected beside swatches.
-    fn mixed(&self) -> bool {
-        !self.names.is_empty() && !self.groups.is_empty()
+    /// Colour groups are selected beside swatches or mixed ink groups.
+    fn groups_and_others(&self) -> bool {
+        !self.groups.is_empty() && !(self.names.is_empty() && self.mixed_groups.is_empty())
     }
 
     /// The one colour group selected, when nothing else is.
     fn group(&self) -> Option<&String> {
-        self.groups.first().filter(|_| self.groups.len() == 1 && self.names.is_empty())
+        self.groups.first().filter(|_| self.groups.len() == 1 && !self.groups_and_others())
+    }
+
+    /// The one mixed ink group selected, when nothing else is.
+    fn mixed_group(&self) -> Option<&String> {
+        self.mixed_groups.first().filter(|_| self.mixed_groups.len() == 1 && self.names.is_empty() && self.groups.is_empty())
     }
 }
 
@@ -163,7 +194,15 @@ const FOR_DEFAULTS: &[&str] =
 
 const SELECT_FIRST: Reason = "Select a swatch first";
 
+/// Why a mixed ink group's swatches don't go elsewhere.
+pub(super) const STAY_IN_GROUP: Reason = "A mixed ink group's swatches stay in the group";
+
+pub(super) const GROUP_NOT_COPIED: Reason = "A mixed ink group can't be duplicated";
+
 fn can_duplicate(s: &PanelState) -> Option<Reason> {
+    if !s.mixed_groups.is_empty() {
+        return Some(GROUP_NOT_COPIED);
+    }
     match (s.names.is_empty(), s.duplicable.is_empty()) {
         (true, _) => Some(SELECT_FIRST),
         (false, true) => Some("[None] and [Registration] can't be duplicated"),
@@ -178,7 +217,7 @@ fn has_group(s: &PanelState) -> Option<Reason> {
 }
 
 fn can_delete_groups(s: &PanelState) -> Option<Reason> {
-    match (s.mixed(), s.groups.is_empty()) {
+    match (s.groups_and_others(), s.groups.is_empty()) {
         (true, _) => Some(NOT_BOTH),
         (false, true) => Some("Select a color group first"),
         (false, false) => None,
@@ -192,13 +231,22 @@ pub(super) fn can_delete_selected(s: &PanelState) -> Option<Reason> {
 
 /// What the footer's Delete does.
 pub(super) fn delete_selected(s: &PanelState) -> Act {
-    if s.groups.is_empty() { Act::Delete(s.names.clone()) } else { Act::DeleteGroups(s.groups.clone()) }
+    if s.groups.is_empty() { delete(s) } else { Act::DeleteGroups(s.groups.clone()) }
+}
+
+/// Deletes the swatches and the mixed ink groups selected.
+fn delete(s: &PanelState) -> Act {
+    if s.mixed_groups.is_empty() {
+        Act::Delete(s.names.clone())
+    } else {
+        Act::DeleteMixedGroups { names: s.names.clone(), groups: s.mixed_groups.clone() }
+    }
 }
 
 fn can_delete(s: &PanelState) -> Option<Reason> {
-    if s.mixed() {
+    if s.groups_and_others() {
         Some(NOT_BOTH)
-    } else if s.names.is_empty() {
+    } else if s.names.is_empty() && s.mixed_groups.is_empty() {
         Some(SELECT_FIRST)
     } else if s.ordinary.len() < s.names.len() {
         Some("Special swatches can't be deleted")
@@ -210,7 +258,9 @@ fn can_delete(s: &PanelState) -> Option<Reason> {
 }
 
 fn can_merge(s: &PanelState) -> Option<Reason> {
-    if s.ordinary.len() < 2 {
+    if !s.mixes.is_empty() || !s.mixed_groups.is_empty() {
+        Some("Mixed inks can't be merged")
+    } else if s.ordinary.len() < 2 {
         Some("Select two or more swatches to merge")
     } else if s.ordinary.len() < s.names.len() {
         Some("Special swatches can't be merged")
@@ -226,7 +276,37 @@ fn has_selection(s: &PanelState) -> Option<Reason> {
 }
 
 fn has_options(s: &PanelState) -> Option<Reason> {
-    s.options.is_none().then_some(SELECT_FIRST)
+    (s.options.is_none() && s.mixed_group().is_none()).then_some(SELECT_FIRST)
+}
+
+fn has_mixed_group(s: &PanelState) -> Option<Reason> {
+    s.mixed_group().is_none().then_some("Select one mixed ink group first")
+}
+
+fn needs_spot(s: &PanelState) -> Option<Reason> {
+    (!s.has_spot).then_some("Add a spot color first")
+}
+
+fn can_tint(s: &PanelState) -> Option<Reason> {
+    let any_mix = !s.mixes.is_empty() || !s.mixed_groups.is_empty();
+    if any_mix && s.names.len() == s.mixes.len() {
+        Some("A tint can't be made of a mixed ink")
+    } else {
+        (!s.has_base).then_some("No color swatch to make a tint of")
+    }
+}
+
+/// Opens the options of the mixed ink group `name`.
+pub(super) fn mixed_group_options(name: &str) -> Act {
+    Act::Run("app.mixedInkGroupOptions", json!({ "name": name }))
+}
+
+/// Opens the options of the swatch or the mixed ink group selected.
+fn options(s: &PanelState) -> Act {
+    match s.mixed_group() {
+        Some(name) => mixed_group_options(name),
+        None => Act::Run("app.swatchOptionsDialog", json!({ "name": s.options })),
+    }
 }
 
 /// An item of the panel's menus.
@@ -250,6 +330,8 @@ pub(super) enum MenuRow {
     ResetDefaults,
     /// Move to Color Group, with the top level and each group.
     ColorGroups,
+    /// Entries for mixed inks; nothing when none is selected.
+    MixedInks(&'static [PanelMenuEntry]),
     /// Copy to Document, with each other open document; nothing when there is none.
     Documents,
     SelectByName,
@@ -258,14 +340,33 @@ pub(super) enum MenuRow {
 /// Opens the New Color Swatch, New Tint Swatch and New Gradient Swatch dialogs.
 pub(super) const NEW_DIALOG: &str = "app.newColorSwatchDialog";
 
+/// Opens the New Mixed Ink Swatch dialog, with `group` for a swatch of that mixed ink group.
+const MIXED_DIALOG: &str = "app.mixedInkDialog";
+
 /// The items that make a new swatch, at the head of the panel menu.
 pub(super) const NEW_SWATCH_ENTRIES: &[PanelMenuEntry] = &[
-    PanelMenuEntry { id: "new-color", label: "New Color Swatch…", command: |_| Act::Run(NEW_DIALOG, json!({})), enabled: always },
+    PanelMenuEntry {
+        id: "new-color",
+        label: "New Color Swatch…",
+        // Among a mixed ink group's swatches the new one is another of them.
+        command: |s| match &s.adds_to {
+            Some(group) => Act::Run(MIXED_DIALOG, json!({ "group": group })),
+            None => Act::Run(NEW_DIALOG, json!({})),
+        },
+        enabled: always,
+    },
+    PanelMenuEntry { id: "new-mixed-ink", label: "New Mixed Ink Swatch…", command: |_| Act::Run(MIXED_DIALOG, json!({})), enabled: needs_spot },
+    PanelMenuEntry {
+        id: "new-mixed-ink-group",
+        label: "New Mixed Ink Group…",
+        command: |_| Act::Run("app.mixedInkGroupDialog", json!({})),
+        enabled: needs_spot,
+    },
     PanelMenuEntry {
         id: "new-tint",
         label: "New Tint Swatch…",
         command: |_| Act::Run(NEW_DIALOG, json!({ "kind": "tint" })),
-        enabled: |s| (!s.has_base).then_some("No color swatch to make a tint of"),
+        enabled: can_tint,
     },
     PanelMenuEntry {
         id: "new-gradient",
@@ -282,20 +383,14 @@ const DUPLICATE: PanelMenuEntry = PanelMenuEntry {
     enabled: can_duplicate,
 };
 
-const DELETE: PanelMenuEntry =
-    PanelMenuEntry { id: "delete", label: "Delete Swatch", command: |s| Act::Delete(s.names.clone()), enabled: can_delete };
+const DELETE: PanelMenuEntry = PanelMenuEntry { id: "delete", label: "Delete Swatch", command: delete, enabled: can_delete };
 
 const MERGE: PanelMenuEntry = PanelMenuEntry { id: "merge", label: "Merge Swatches", command: |s| Act::Merge(s.names.clone()), enabled: can_merge };
 
 const SELECT_UNUSED: PanelMenuEntry =
     PanelMenuEntry { id: "select-unused", label: "Select All Unused", command: |_| Act::SelectUnused, enabled: always };
 
-const OPTIONS: PanelMenuEntry = PanelMenuEntry {
-    id: "options",
-    label: "Swatch Options…",
-    command: |s| Act::Run("app.swatchOptionsDialog", json!({ "name": s.options })),
-    enabled: has_options,
-};
+const OPTIONS: PanelMenuEntry = PanelMenuEntry { id: "options", label: "Swatch Options…", command: options, enabled: has_options };
 
 pub(super) const ADD_PLACED_SPOTS: &str = "swatch.addPlacedSpots";
 
@@ -388,8 +483,31 @@ pub(super) const PANEL_MENU: &[MenuRow] = &[
 pub(super) const GROUP_ROW_MENU: &[MenuRow] =
     &[MenuRow::Entries(GROUP_ENTRIES), MenuRow::Entries(&[NEW_GROUP]), MenuRow::Separator, MenuRow::SelectByName];
 
+/// The menu of a mixed ink group's parent row.
+pub(super) const MIXED_GROUP_ROW_MENU: &[MenuRow] = &[
+    MenuRow::Entries(&[
+        PanelMenuEntry { id: "mixed-group-options", label: "Mixed Ink Group Options…", command: options, enabled: has_mixed_group },
+        PanelMenuEntry {
+            id: "convert-mixed-group",
+            label: "Convert Mixed Ink Swatches to Process",
+            command: |s| Act::ConvertMixed(json!({ "group": s.mixed_group() })),
+            enabled: has_mixed_group,
+        },
+        DELETE,
+    ]),
+    MenuRow::Separator,
+    MenuRow::SelectByName,
+];
+
 pub(super) const SWATCH_ROW_MENU: &[MenuRow] = &[
-    MenuRow::Entries(&[OPTIONS, DUPLICATE, DELETE, MERGE]),
+    MenuRow::Entries(&[OPTIONS]),
+    MenuRow::MixedInks(&[PanelMenuEntry {
+        id: "convert-mixed",
+        label: "Convert to Process",
+        command: |s| Act::ConvertMixed(json!({ "names": s.mixes })),
+        enabled: always,
+    }]),
+    MenuRow::Entries(&[DUPLICATE, DELETE, MERGE]),
     MenuRow::Submenu("Sort", SORT_ENTRIES),
     MenuRow::Entries(&[SELECT_UNUSED]),
     MenuRow::ColorGroups,
@@ -398,7 +516,11 @@ pub(super) const SWATCH_ROW_MENU: &[MenuRow] = &[
             id: "new-group-with",
             label: "New Color Group from Selection",
             command: |s| Act::NewGroup(json!({ "swatches": s.ordinary })),
-            enabled: |s| s.ordinary.is_empty().then_some("Special swatches stay at the top of the list"),
+            enabled: |s| match (s.ordinary.is_empty(), s.in_mixed_group) {
+                (true, _) => Some("Special swatches stay at the top of the list"),
+                (false, true) => Some(STAY_IN_GROUP),
+                (false, false) => None,
+            },
         },
         PanelMenuEntry {
             id: "apply-stroke",
@@ -450,6 +572,11 @@ pub(super) fn draw(ui: &mut Ui, cx: &MenuCx<'_>, state: &PanelState, rows: &[Men
     for row in rows {
         match row {
             MenuRow::Entries(list) => chosen = entries(ui, lang, state, list).or(chosen),
+            MenuRow::MixedInks(list) => {
+                if !state.mixes.is_empty() {
+                    chosen = entries(ui, lang, state, list).or(chosen);
+                }
+            }
             MenuRow::Submenu(label, list) => {
                 let _ = Menu::submenu_row(ui, tr(lang, label).to_owned(), |ui, _| chosen = entries(ui, lang, state, list).or(chosen.take()));
             }
@@ -469,12 +596,12 @@ pub(super) fn draw(ui: &mut Ui, cx: &MenuCx<'_>, state: &PanelState, rows: &[Men
                 }
             }
             MenuRow::ColorGroups => {
-                // Special swatches stay where they are.
+                // Special swatches and those of a mixed ink group stay where they are.
                 let to = |group: Option<&str>| Act::MoveToGroup { names: state.ordinary.clone(), group: group.map(str::to_owned) };
                 let _ = Menu::submenu_row_enabled(
                     ui,
                     tr(lang, "Move to Color Group").to_owned(),
-                    !state.ordinary.is_empty() && !state.defaults,
+                    !state.ordinary.is_empty() && !state.in_mixed_group && !state.defaults,
                     |ui, _| {
                         if named_item(ui, tr(lang, "(Top Level)").to_owned(), "top-level") {
                             chosen = Some(to(None));
@@ -544,6 +671,15 @@ impl Act {
                 }
             }
             Act::Delete(names) => crate::dialogs::delete_swatch::request(app, names),
+            Act::DeleteMixedGroups { names, groups } => crate::dialogs::delete_swatch::request_mixed_groups(app, names, groups),
+            Act::ConvertMixed(params) => {
+                let Some(done) = execute(app, "swatch.convertMixedInk", params) else { return };
+                let converted = strings(&done["converted"]);
+                select(app, converted.iter().map(String::as_str));
+                let text = converted_words(&app.ui.language, converted.len(), &strings(&done["spotPlatesLost"]));
+                app.status_announced(text);
+            }
+            Act::Say(text) => say(app, text),
             Act::Merge(names) => {
                 let into = names.first().cloned();
                 if let Some(done) = execute(app, "swatch.merge", json!({ "names": names, "into": into })) {
@@ -554,10 +690,15 @@ impl Act {
                 let filter = app.ui.swatches_view.filter.id();
                 let Some(found) = execute(app, "swatch.selectUnused", json!({ "filter": filter })) else { return };
                 if names_in(&found).next().is_none() {
-                    say(app, "No unused swatches.");
-                } else {
-                    select(app, names_in(&found));
+                    return say(app, "No unused swatches.");
                 }
+                select(app, names_in(&found));
+                // Ahead of the swatches, the last of which stays in front.
+                let parents = strings(&found["mixedInkGroups"]).into_iter().map(RowKey::MixedGroup);
+                let (_, identity) = super::defaults::shown(app);
+                let list = app.ui.lists.swatches.of(identity);
+                let keys = parents.chain(list.keys().iter().cloned()).collect();
+                list.set(keys);
             }
             Act::AddUnnamed => {
                 let Some(done) = execute(app, "swatch.addUnnamed", json!({})) else { return };
@@ -646,6 +787,25 @@ fn say_added(app: &mut DesignApp, count: usize) {
     }
     let text = tr(&app.ui.language, "Added {n} swatches.").replace("{n}", &count.to_string());
     app.status_announced(text);
+}
+
+/// The names in the list `value`.
+fn strings(value: &Value) -> Vec<String> {
+    value.as_array().into_iter().flatten().filter_map(Value::as_str).map(str::to_owned).collect()
+}
+
+/// What `swatch.convertMixedInk` did: `converted` swatches, and the spot inks `lost` that nothing uses any more.
+pub(crate) fn converted_words(lang: &str, converted: usize, lost: &[String]) -> String {
+    let text = groups::counted(lang, "Converted 1 swatch.", "Converted {n} swatches.", converted);
+    let plates = match lost {
+        [] => return text,
+        [ink] => tr(lang, "The {name} plate is no longer used by mixed inks.").replace("{name}", &crate::rtl::isolate(ink)),
+        inks => {
+            let names = inks.iter().map(|ink| crate::rtl::isolate(ink)).collect::<Vec<_>>().join(", ");
+            tr(lang, "The {names} plates are no longer used by mixed inks.").replace("{names}", &names)
+        }
+    };
+    format!("{text} {plates}")
 }
 
 /// The swatches a result lists in `names`, or the one in `name`.

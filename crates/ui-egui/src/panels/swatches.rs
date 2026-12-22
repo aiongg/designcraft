@@ -30,6 +30,7 @@ pub use list::show;
 #[cfg(test)]
 pub(crate) use marks::names_swatch;
 pub(crate) use marks::{group_row, mode_icon, swatch_row};
+pub(crate) use menu::converted_words;
 pub use rows::RowKey;
 pub(crate) use shared::picker_fields;
 pub use view::{SwatchFilter, SwatchSize, SwatchesView};
@@ -56,6 +57,8 @@ mod framework_panel_tests;
 mod gradient_panel_tests;
 #[cfg(test)]
 mod group_tests;
+#[cfg(test)]
+mod mixed_ink_tests;
 #[cfg(test)]
 mod row_mark_tests;
 #[cfg(test)]
