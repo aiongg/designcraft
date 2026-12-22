@@ -44,14 +44,21 @@ impl Request {
 enum Drawable {
     /// A PDF, an .ai file or a picture.
     Graphic(std::sync::Arc<Vec<u8>>),
+    /// A DesignCraft, IDML or INDD document.
+    Document(designcraft_engine::cmd::LayoutSource),
 }
 
 impl Drawable {
-    fn open(source: &Source) -> Result<Self, String> {
-        Ok(Self::Graphic(match source {
-            Source::Path(path) => std::sync::Arc::new(designcraft_engine::io::read_file(path)?),
-            Source::Bytes { bytes, .. } => bytes.clone(),
-        }))
+    /// Reads the file, a layout document when `document`.
+    fn open(source: &Source, document: bool) -> Result<Self, String> {
+        let (bytes, path) = match source {
+            Source::Path(path) => (std::sync::Arc::new(designcraft_engine::io::read_file(path)?), Some(path.as_str())),
+            Source::Bytes { bytes, .. } => (bytes.clone(), None),
+        };
+        if !document {
+            return Ok(Self::Graphic(bytes));
+        }
+        designcraft_engine::cmd::LayoutSource::read(&source.name(), &bytes, path).map(Self::Document).map_err(|e| e.to_string())
     }
 
     /// The page or picture of `request`, whole, at most [`SIDE`] pixels a side.
@@ -60,6 +67,7 @@ impl Drawable {
             Self::Graphic(bytes) => {
                 designcraft_render::import_preview(bytes, request.page, u32::from(SIDE), &request.options, request.hidden.as_deref())?
             }
+            Self::Document(document) => document.preview(request.page, u32::from(SIDE))?,
         };
         let [width, height] = [drawn.width as usize, drawn.height as usize];
         if drawn.pixels.is_empty() || width.checked_mul(height).and_then(|n| n.checked_mul(4)) != Some(drawn.pixels.len()) {
@@ -70,7 +78,7 @@ impl Drawable {
 
     /// What the crop of `request` keeps of its page.
     fn kept(&self, request: &Request) -> Option<[f64; 4]> {
-        let Self::Graphic(bytes) = self;
+        let Self::Graphic(bytes) = self else { return None };
         designcraft_render::pdf_crop_box(bytes, usize::try_from(request.page).ok()?, request.crop?).map(|(kept, _)| kept)
     }
 
@@ -96,6 +104,8 @@ pub(crate) struct Preview {
     /// The dialog it belongs to ([`crate::app::import_queue::JOB`]).
     pub(super) job: u64,
     source: Option<Source>,
+    /// The file is a layout document.
+    document: bool,
     /// The thread that draws, once something was asked of it. It ends when the sender goes.
     #[cfg(not(target_arch = "wasm32"))]
     worker: Option<(std::sync::mpsc::Sender<Request>, std::sync::mpsc::Receiver<Drawn>)>,
@@ -114,8 +124,8 @@ pub(crate) struct Preview {
 
 /// Reads the file and draws the newest request each time, until the preview is gone.
 #[cfg(not(target_arch = "wasm32"))]
-fn serve(source: &Source, requests: &std::sync::mpsc::Receiver<Request>, results: &std::sync::mpsc::Sender<Drawn>, repaint: impl Fn()) {
-    let drawable = Drawable::open(source);
+fn serve(source: &Source, document: bool, requests: &std::sync::mpsc::Receiver<Request>, results: &std::sync::mpsc::Sender<Drawn>, repaint: impl Fn()) {
+    let drawable = Drawable::open(source, document);
     let mut before: Option<Request> = None;
     while let Ok(mut request) = requests.recv() {
         while let Ok(newer) = requests.try_recv() {
@@ -141,6 +151,7 @@ impl Preview {
         Self {
             job,
             source,
+            document: false,
             #[cfg(not(target_arch = "wasm32"))]
             worker: None,
             #[cfg(target_arch = "wasm32")]
@@ -166,10 +177,10 @@ impl Preview {
             if self.worker.is_none() {
                 let (request_tx, request_rx) = std::sync::mpsc::channel();
                 let (result_tx, result_rx) = std::sync::mpsc::channel();
-                let (source, repaint) = (source.clone(), ctx.clone());
+                let (source, document, repaint) = (source.clone(), self.document, ctx.clone());
                 let spawned = std::thread::Builder::new()
                     .name("import-preview".into())
-                    .spawn(move || serve(&source, &request_rx, &result_tx, || repaint.request_repaint()));
+                    .spawn(move || serve(&source, document, &request_rx, &result_tx, || repaint.request_repaint()));
                 match spawned {
                     Ok(_) => self.worker = Some((request_tx, result_rx)),
                     Err(e) => self.unavailable = Some(e.to_string()),
@@ -184,7 +195,7 @@ impl Preview {
         }
         #[cfg(target_arch = "wasm32")]
         {
-            let drawn = match self.drawable.get_or_insert_with(|| Drawable::open(source)) {
+            let drawn = match self.drawable.get_or_insert_with(|| Drawable::open(source, self.document)) {
                 Ok(drawable) => drawable.draw(request.clone(), self.shown.as_ref().map(|(shown, _)| shown)),
                 Err(e) => Drawn { request: request.clone(), picture: Some(Err(e.clone())), kept: None },
             };
@@ -235,6 +246,7 @@ impl Preview {
     fn picture(&mut self, ui: &mut Ui, d: &Dialog, facts: &Facts, lang: &str) {
         #[cfg(not(target_arch = "wasm32"))]
         self.poll(ui.ctx());
+        self.document = facts.document();
         // A page number the file doesn't have leaves the last page on show.
         if let Ok(page) = previewed_page(d, facts) {
             let mut options = ImportOptions { pdf_transparent: !facts.pdf() || d.b("transparent"), ..ImportOptions::STORED };

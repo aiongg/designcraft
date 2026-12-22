@@ -58,7 +58,7 @@ pub(crate) fn changes_param(v: &Value, command: &str) -> Result<BTreeMap<String,
 /// the file does). `None` when that is how the file shows them, which takes no choice of its own.
 pub(crate) fn hidden_after(layers: &[FileLayer], current: Option<&[String]>, changes: &BTreeMap<String, bool>) -> Option<Vec<String>> {
     let current: Option<HashSet<&str>> = current.map(|hidden| hidden.iter().map(String::as_str).collect());
-    let (mut names, mut hidden, mut off) = (Vec::new(), HashSet::new(), HashSet::new());
+    let (mut names, mut hidden, mut as_file) = (Vec::new(), HashSet::new(), true);
     for layer in layers {
         let name = layer.name.as_str();
         let shown = match (changes.get(name), &current) {
@@ -69,11 +69,10 @@ pub(crate) fn hidden_after(layers: &[FileLayer], current: Option<&[String]>, cha
         if !shown && hidden.insert(name) {
             names.push(layer.name.clone());
         }
-        if !layer.visible {
-            off.insert(name);
-        }
+        // Layer by layer and not by name: the file can show one of two layers with the same name.
+        as_file &= shown == layer.visible;
     }
-    (hidden != off).then_some(names)
+    (!as_file).then_some(names)
 }
 
 /// Refuses to hide the layers `hidden` of `bytes`, and show its others, when the file can't be drawn that way: its
@@ -94,4 +93,23 @@ pub(crate) fn still_applies(bytes: &[u8], hidden: &[String]) -> bool {
     let layers = file_layers(bytes);
     let named = if hidden.is_empty() { !layers.is_empty() } else { layers.iter().any(|layer| hidden.contains(&layer.name)) };
     named && designcraft_render::pdf_hide_layers(bytes, hidden).is_some()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Two layers can share a name while the file shows only one of them: hiding or showing both is a choice of its own,
+    /// and leaving both alone is none.
+    #[test]
+    fn layers_of_one_name_change_together() {
+        let layer = |name: &str, visible| FileLayer { name: name.into(), depth: 0, visible };
+        let layers = [layer("Notes", true), layer("Notes", false), layer("Art", true)];
+        let after = |current: Option<&[String]>, name: &str, shown| hidden_after(&layers, current, &BTreeMap::from([(name.to_string(), shown)]));
+        let both = vec!["Notes".to_string()];
+        assert_eq!(after(None, "Notes", false), Some(both.clone()));
+        assert_eq!(after(None, "Notes", true), Some(Vec::new()));
+        assert_eq!(after(None, "Art", true), None, "as the file has it");
+        assert_eq!(after(Some(both.as_slice()), "Notes", true), Some(Vec::new()));
+    }
 }
