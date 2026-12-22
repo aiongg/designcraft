@@ -23,6 +23,7 @@ fn swatch(name: &str, color: Color) -> Swatch {
         locked: false,
         named: true,
         hidden: false,
+        imported: false,
     }
 }
 
@@ -124,7 +125,7 @@ fn a_cell_gradient_keeps_its_angle_through_copy_and_paste() {
         kind: GradientKind::Linear,
         stops: vec![GradientStop::new(0.0, Color::rgb(1.0, 0.0, 0.0)), GradientStop::new(1.0, Color::rgb(0.0, 0.0, 1.0))],
     };
-    d.swatches.push(Swatch { name: "Fade".into(), value: SwatchValue::Gradient { gradient: fade }, locked: false, named: true, hidden: false });
+    d.swatches.push(Swatch { name: "Fade".into(), value: SwatchValue::Gradient { gradient: fade }, locked: false, named: true, hidden: false, imported: false });
     let layer = d.default_layer();
     let (_, sid) = d.add_text_frame(SpreadRef::Doc(0), Rect::new(36.0, 36.0, 436.0, 436.0), layer, "", ParaFormat::default()).unwrap();
     let mut source = Table::new(7, 2, 2, 0, 0, 300.0);

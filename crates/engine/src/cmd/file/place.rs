@@ -128,6 +128,7 @@ pub(super) fn file_place(s: &mut Session, p: &Value) -> Result<Value> {
     // The graphic's natural size: the box in points (the whole page when the box can't be found,
     // and then the document says so).
     let cropped = crop_pdf_from(&mut asset, &bytes);
+    crate::cmd::read_spots(&mut asset, &bytes);
     let color = color.or_else(|| policy_color(&bytes));
     let pending = give_placed(&mut asset, bytes, file, embed, document.as_deref());
     let (bw, bh) = match cropped {
@@ -314,6 +315,7 @@ pub(crate) fn pdf_page(s: &mut Session, p: &Value) -> Result<Value> {
                 proxy: None,
                 ..(*old).clone()
             };
+            crate::cmd::read_spots(&mut asset, &bytes);
             let size = match crop_pdf_from(&mut asset, &bytes) {
                 Some(size) => size,
                 None => {
@@ -555,6 +557,7 @@ pub(super) fn place_load(s: &mut Session, p: &Value) -> Result<Value> {
             pixels: Some((pw, ph)),
             ..Default::default()
         };
+        crate::cmd::read_spots(&mut asset, bytes);
         let pending = source.give(&mut asset, document.as_deref());
         let r = load_cursor(s, asset, natural, append)?;
         prepare_placed(s, pending);
@@ -581,6 +584,7 @@ pub(super) fn place_load(s: &mut Session, p: &Value) -> Result<Value> {
             pixels: Some((pw, ph)),
             ..Default::default()
         };
+        crate::cmd::read_spots(&mut asset, bytes);
         pending.extend(source.give(&mut asset, document.as_deref()));
         images.push((asset, size));
     }

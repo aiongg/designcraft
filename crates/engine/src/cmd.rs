@@ -67,6 +67,9 @@ pub mod params;
 mod paste_image;
 mod paste_svg;
 pub(crate) mod paste_swatches;
+mod placed_spots;
+pub use placed_spots::{Formula, formula};
+pub(crate) use placed_spots::{SpotReport, read_spots};
 mod path_type;
 pub(crate) mod paths;
 mod pdflayers;
@@ -279,6 +282,7 @@ pub fn command_specs() -> &'static [CommandSpec] {
         v.extend(thread::specs());
         v.extend(tabs::specs());
         v.extend(style::specs());
+        v.extend(placed_spots::specs());
         v.extend(style::swatch_list::specs());
         v.extend(style::swatch_files::specs());
         v.extend(prepress::specs());

@@ -9,10 +9,12 @@ use designcraft_color::swatch::MAX_TINT_DEPTH;
 use designcraft_doc::{ColorGroup, Document, MAX_GROUP_NAME};
 
 use super::{Result, Swatch, SwatchValue, Value, bad, json, str_param};
-use crate::cmd::file::{DOCUMENT_SNIFF_BYTES, base64_decode, from_bytes};
+use crate::cmd::file::{DOCUMENT_SNIFF_BYTES, base64_decode, from_bytes, spots_of};
 
 /// The longest swatch exchange file that is read.
 const MAX_ASE_BYTES: u64 = 32 << 20;
+/// The most pages of a PDF searched for spot colours.
+const MAX_PDF_PAGES: usize = 32;
 /// The most swatches taken from a document.
 const MAX_SWATCHES: usize = ase::MAX_ENTRIES;
 
@@ -21,6 +23,8 @@ pub enum SourceKind {
     /// A swatch exchange file.
     Ase,
     Document,
+    /// A PDF, which gives its spot colours. An `.ai` file is one when it was saved with PDF content.
+    Graphics,
 }
 
 impl SourceKind {
@@ -28,6 +32,7 @@ impl SourceKind {
         match self {
             SourceKind::Ase => "ase",
             SourceKind::Document => "document",
+            SourceKind::Graphics => "graphics",
         }
     }
 }
@@ -66,7 +71,7 @@ impl SwatchSource {
 
 fn offers(kind: SourceKind, w: &Swatch) -> bool {
     match kind {
-        SourceKind::Ase => true,
+        SourceKind::Ase | SourceKind::Graphics => true,
         SourceKind::Document => !w.hidden && !w.locked && !w.is_special(),
     }
 }
@@ -92,6 +97,9 @@ pub fn read_source(id: &str, p: &Value) -> Result<SwatchSource> {
         }
         return from_ase(&bytes, file).map_err(|e| bad(id, e.to_string()));
     }
+    if designcraft_render::is_pdf(&bytes) {
+        return from_pdf(&bytes, file).map_err(|e| bad(id, e));
+    }
     let doc = document(name, &bytes).map_err(|e| bad(id, e))?;
     Ok(from_document(&doc, file))
 }
@@ -108,6 +116,7 @@ fn file_name(name: &str) -> String {
 /// and the name for content that says nothing.
 fn recognized(name: &str, bytes: &[u8]) -> bool {
     bytes.starts_with(ase::SIGNATURE)
+        || designcraft_render::is_pdf(bytes)
         || matches!(craft_file_formats::detect(name, bytes), Some(Format::DesignCraft | Format::DesignCraftJson | Format::Idml | Format::Indd))
 }
 
@@ -171,6 +180,39 @@ fn from_ase(bytes: &[u8], file: String) -> std::result::Result<SwatchSource, ase
     };
     let skipped = read.skipped.into_iter().map(|s| (s.name, reason(s.reason))).collect();
     Ok(SwatchSource { kind: SourceKind::Ase, file, swatches, groups, skipped, warnings: Vec::new() })
+}
+
+/// The spot colours that the pages of a PDF paint with. The first page to use an ink defines it.
+fn from_pdf(bytes: &[u8], file: String) -> std::result::Result<SwatchSource, String> {
+    let Some(pages) = designcraft_render::pdf_page_count(bytes) else {
+        let why = if designcraft_render::pdf_needs_password(bytes) { "it opens only with a password" } else { "the PDF is damaged" };
+        return Err(format!("can't read `{file}`: {why}"));
+    };
+    let mut warnings: Vec<String> = Vec::new();
+    let mut names = HashSet::new();
+    let mut swatches = Vec::new();
+    for page in 0..pages.min(MAX_PDF_PAGES) {
+        let (spots, more) = spots_of(&file, bytes, u32::try_from(page).unwrap_or(u32::MAX));
+        for w in more {
+            if !warnings.contains(&w) {
+                warnings.push(w);
+            }
+        }
+        for spot in spots {
+            if names.insert(spot.name.clone()) {
+                let value = spot.color.swatch_value();
+                swatches.push(Swatch { name: spot.name, value, locked: false, named: true, hidden: false, imported: false });
+            }
+        }
+    }
+    if pages > MAX_PDF_PAGES {
+        warnings.push(format!("only the first {MAX_PDF_PAGES} of the PDF's {pages} pages were searched for spot colors"));
+    }
+    if swatches.is_empty() {
+        let none = std::iter::once("no spot colors in this file".to_string());
+        return Err(none.chain(warnings).collect::<Vec<_>>().join("; "));
+    }
+    Ok(SwatchSource { kind: SourceKind::Graphics, file, swatches, groups: Vec::new(), skipped: Vec::new(), warnings })
 }
 
 /// The names one file has given. A name already given gets the first free number ("Red 2").
@@ -271,6 +313,8 @@ fn sound(list: &[Swatch]) -> (Vec<Swatch>, Vec<(String, &'static str)>) {
         }
         let mut w = w.clone();
         w.locked = w.is_special();
+        // The graphic that defines it there isn't placed here.
+        w.imported = false;
         if let SwatchValue::Gradient { gradient } = &mut w.value {
             for stop in &mut gradient.stops {
                 stop.swatch = stop.swatch.take().filter(|n| colored(n).is_some());

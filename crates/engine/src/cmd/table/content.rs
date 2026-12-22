@@ -128,6 +128,7 @@ pub(super) fn place_graphic(s: &mut Session, p: &Value) -> Result<Value> {
     };
     // The colour policy applies as it does to file.place.
     let color = crate::cmd::file::policy_color(bytes);
+    crate::cmd::read_spots(&mut asset, bytes);
     let pending = source.give(&mut asset, crate::cmd::file::document_of(s).as_deref());
     let placed = s.edit(|d, sel| {
         let fresh = designcraft_doc::AssetId(d.alloc());

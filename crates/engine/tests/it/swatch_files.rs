@@ -1,4 +1,4 @@
-//! Loading swatches from swatch exchange files and other documents, and saving them, checked on generated
+//! Loading swatches from swatch exchange files, other documents and PDFs, and saving them, checked on generated
 //! palettes against a list of what each file was made with. How arriving swatches settle among the ones here is
 //! tested in `designcraft-doc`, and the bytes of a swatch exchange file in `designcraft-color`.
 
@@ -78,7 +78,7 @@ fn swatch(all: &[Made], i: usize) -> Swatch {
         },
         _ => SwatchValue::Color { color, color_type: if m.spot { ColorType::Spot } else { ColorType::Process } },
     };
-    Swatch { name: m.name.clone(), value, locked: false, named: !m.hidden, hidden: m.hidden }
+    Swatch { name: m.name.clone(), value, locked: false, named: !m.hidden, hidden: m.hidden, imported: false }
 }
 
 /// The groups of a palette, the empty ones too.
@@ -442,4 +442,57 @@ fn a_saved_file_has_the_extension() {
     let saved = s.execute("swatch.save", &json!({"path": dir.path().join("Brand").to_string_lossy()})).unwrap();
     assert_eq!(std::fs::read(dir.path().join("Brand.ase")).unwrap(), bytes);
     assert_eq!(saved["path"], json!(dir.path().join("Brand.ase").to_string_lossy()));
+}
+
+/// A PDF with a page for each content stream; `/Gold` and `/Sea` are spot inks.
+fn pdf(pages: &[&str]) -> Vec<u8> {
+    let ink = |name: &str, cmyk: &str| {
+        let look = format!("<</FunctionType 2/Domain[0 1]/C0[0 0 0 0]/C1[{cmyk}]/N 1>>");
+        format!("/{name}[/Separation/{name}/DeviceCMYK {look}]")
+    };
+    let spaces = ink("Gold", "0 0.25 1 0") + &ink("Sea", "1 0.5 0 0");
+    let kids: String = (0..pages.len()).map(|i| format!("{} 0 R ", 3 + i * 2)).collect();
+    let mut objects = vec!["<</Type/Catalog/Pages 2 0 R>>".to_string(), format!("<</Type/Pages/Kids[{kids}]/Count {}>>", pages.len())];
+    for (i, content) in pages.iter().enumerate() {
+        let contents = 4 + i * 2;
+        objects.push(format!("<</Type/Page/Parent 2 0 R/MediaBox[0 0 50 50]/Resources<</ColorSpace<<{spaces}>>>>/Contents {contents} 0 R>>"));
+        objects.push(format!("<</Length {}>>\nstream\n{content}\nendstream", content.len()));
+    }
+    let mut out = "%PDF-1.4\n".to_string();
+    let mut at = Vec::new();
+    for (i, object) in objects.iter().enumerate() {
+        at.push(out.len());
+        out.push_str(&format!("{} 0 obj\n{object}\nendobj\n", i + 1));
+    }
+    let xref = out.len();
+    out.push_str(&format!("xref\n0 {}\n0000000000 65535 f \n", at.len() + 1));
+    at.iter().for_each(|at| out.push_str(&format!("{at:010} 00000 n \n")));
+    out.push_str(&format!("trailer\n<</Size {}/Root 1 0 R>>\nstartxref\n{xref}\n%%EOF\n", at.len() + 1));
+    out.into_bytes()
+}
+
+/// A PDF gives the spot colours its pages paint with, each once. While it is placed it defines them, so a file
+/// that has another of that name can't replace it.
+#[test]
+fn a_pdf_gives_its_spot_colors() {
+    let bytes = pdf(&["/Gold cs 1 scn 0 0 9 9 re f", "/Sea cs 1 scn 0 0 9 9 re f /Gold cs 1 scn 9 9 9 9 re f"]);
+    let params = json!({"base64": base64_encode(&bytes), "name": "Art.ai"});
+    let mut s = session(&[], false);
+    let done = s.execute("swatch.load", &params).unwrap();
+    assert_eq!(done["names"], json!(["Gold", "Sea"]));
+    assert_eq!(look(doc(&s), "Gold"), format!("{} Spot", text(Color::cmyk(0.0, 0.25, 1.0, 0.0))));
+    assert_eq!(look(doc(&s), "Sea"), format!("{} Spot", text(Color::cmyk(1.0, 0.5, 0.0, 0.0))));
+
+    let was = doc(&s).clone();
+    let plain = json!({"base64": base64_encode(&pdf(&["1 0 0 rg 0 0 9 9 re f"])), "name": "Plain.pdf"});
+    let e = s.execute("swatch.load", &plain).unwrap_err().to_string();
+    assert!(e.contains("no spot colors") && *doc(&s) == was, "{e}");
+
+    let mut placed = session(&[], false);
+    placed.execute("file.place", &json!({"base64": base64_encode(&bytes), "name": "Art.pdf", "x": 0, "y": 0})).unwrap();
+    let gold = look(doc(&placed), "Gold");
+    let other = AseFile { loose: vec![Swatch::color("Gold", Color::rgb(1.0, 0.0, 0.0))], ..Default::default() };
+    let other = json!({"base64": base64_encode(&ase::write(&other).unwrap()), "replace": true});
+    let done = placed.execute("swatch.load", &other).unwrap();
+    assert_eq!((look(doc(&placed), "Gold"), &done["renamed"]), (gold, &json!({"Gold": "Gold 2"})));
 }
