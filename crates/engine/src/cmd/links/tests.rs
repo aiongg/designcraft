@@ -2086,3 +2086,14 @@ fn relink_one_placement_to_a_linked_file_already_placed_takes_its_graphic() {
     assert_eq!(AssetId(r["asset"].as_u64().unwrap()), existing_b, "{r}");
     assert_eq!(s.doc().unwrap().doc.assets.len(), assets, "no second graphic for b.png");
 }
+
+/// A selector of the wrong type is refused: it named nothing, so every link was updated.
+#[test]
+fn an_update_with_a_selector_of_the_wrong_type_updates_nothing() {
+    let mut s = Session::new();
+    s.execute("file.new", &json!({})).unwrap();
+    for p in [json!({"asset": "5"}), json!({"story": "5"}), json!({"asset": -1}), json!({"assets": 5}), json!({"assets": ["5"]})] {
+        assert!(s.execute("links.update", &p).is_err(), "{p}");
+    }
+    assert_eq!(s.execute("links.update", &json!({"asset": null})).unwrap()["updated"], 0, "null is no selector");
+}

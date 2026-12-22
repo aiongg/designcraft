@@ -9,6 +9,55 @@ use super::pipeline::{relabel_catalog_version, relabel_pdf_header};
 use super::*;
 use designcraft_doc::Unavailable;
 
+/// How a placed PDF goes into a file of some version.
+enum Fit {
+    AsIs(krilla::pdf::Pdf),
+    /// A PDF 1.7 read as 1.6.
+    Relabelled(krilla::pdf::Pdf),
+    /// It can't: its version.
+    TooNew(&'static str),
+    Unreadable,
+}
+
+/// See [`Exporter::placed_pdf`].
+fn fit(data: &Arc<Vec<u8>>, version: PdfVersion) -> Fit {
+    use craft_pdf::syntax::PdfVersion as V;
+    let Ok(pdf) = krilla::pdf::Pdf::new(data.clone()) else { return Fit::Unreadable };
+    let max = match version {
+        PdfVersion::Pdf14 => V::Pdf14,
+        PdfVersion::Pdf15 => V::Pdf15,
+        PdfVersion::Pdf16 => V::Pdf16,
+        PdfVersion::Pdf17 => V::Pdf17,
+        PdfVersion::Pdf20 => V::Pdf20,
+    };
+    let have = pdf.version();
+    if have <= max {
+        return Fit::AsIs(pdf);
+    }
+    if have == V::Pdf17
+        && max == V::Pdf16
+        && let bytes = relabel_pdf_header(data, b"%PDF-1.7", b"%PDF-1.6").unwrap_or_else(|| data.to_vec())
+        && let Ok(pdf) = krilla::pdf::Pdf::new(Arc::new(relabel_catalog_version(bytes)))
+        && pdf.version() <= max
+    {
+        return Fit::Relabelled(pdf);
+    }
+    Fit::TooNew(match have {
+        V::Pdf17 => "PDF 1.7",
+        V::Pdf20 => "PDF 2.0",
+        _ => "a newer PDF",
+    })
+}
+
+/// The version of the placed PDF `data` when it is too new for an export with `opts`, which is then refused if it is
+/// embedded. `None` when it fits, or can't be read.
+pub fn too_new(data: &Arc<Vec<u8>>, opts: &PdfOptions) -> Option<&'static str> {
+    match fit(data, super::pipeline::written_version(opts)) {
+        Fit::TooNew(version) => Some(version),
+        _ => None,
+    }
+}
+
 impl Exporter<'_> {
     /// A placed PDF as krilla embeds it. krilla refuses a PDF newer than the file it writes (the
     /// export fails at the end with `VersionMismatch(Pdf17)`), and PDF/X-4 is PDF 1.6 while
@@ -18,40 +67,23 @@ impl Exporter<'_> {
     /// file is left out and the export fails naming it ([`Exporter::check_placed_versions`]).
     /// Returns the document with its page count.
     fn placed_pdf(&mut self, asset: &designcraft_doc::Asset, data: Arc<Vec<u8>>) -> Option<(krilla::pdf::PdfDocument, usize)> {
-        use craft_pdf::syntax::PdfVersion as V;
-        let Ok(pdf) = krilla::pdf::Pdf::new(data.clone()) else {
-            self.warn(format!("{}: can't read the placed PDF", asset.name));
-            return None;
+        let (pdf, relabelled) = match fit(&data, self.version) {
+            Fit::AsIs(pdf) => (pdf, false),
+            Fit::Relabelled(pdf) => (pdf, true),
+            Fit::TooNew(v) => {
+                self.too_new.push(format!("{} is {v}", asset.name));
+                return None;
+            }
+            Fit::Unreadable => {
+                self.warn(format!("{}: can't read the placed PDF", asset.name));
+                return None;
+            }
         };
-        let max = match self.version {
-            PdfVersion::Pdf14 => V::Pdf14,
-            PdfVersion::Pdf15 => V::Pdf15,
-            PdfVersion::Pdf16 => V::Pdf16,
-            PdfVersion::Pdf17 => V::Pdf17,
-            PdfVersion::Pdf20 => V::Pdf20,
-        };
-        let have = pdf.version();
-        if have <= max {
-            let pages = pdf.pages().len();
-            return Some((krilla::pdf::PdfDocument::new(Arc::new(pdf)), pages));
-        }
-        if have == V::Pdf17
-            && max == V::Pdf16
-            && let bytes = relabel_pdf_header(&data, b"%PDF-1.7", b"%PDF-1.6").unwrap_or_else(|| data.to_vec())
-            && let Ok(pdf) = krilla::pdf::Pdf::new(Arc::new(relabel_catalog_version(bytes)))
-            && pdf.version() <= max
-        {
+        if relabelled {
             self.warn(format!("{}: a PDF 1.7 placed in a PDF 1.6 file, embedded as PDF 1.6", asset.name));
-            let pages = pdf.pages().len();
-            return Some((krilla::pdf::PdfDocument::new(Arc::new(pdf)), pages));
         }
-        let v = match have {
-            V::Pdf17 => "PDF 1.7",
-            V::Pdf20 => "PDF 2.0",
-            _ => "a newer PDF",
-        };
-        self.too_new.push(format!("{} is {v}", asset.name));
-        None
+        let pages = pdf.pages().len();
+        Some((krilla::pdf::PdfDocument::new(Arc::new(pdf)), pages))
     }
 
     /// Fail with the names of placed PDFs too new for this export (see [`Exporter::placed_pdf`]).

@@ -111,7 +111,7 @@ pub fn sheet_areas(doc: &Document, opts: &PdfOptions) -> Vec<(usize, Rect)> {
     sheets(doc, opts).map(|v| v.iter().map(|s| (s.spread, s.media)).collect()).unwrap_or_default()
 }
 
-pub(super) fn sheets(doc: &Document, opts: &PdfOptions) -> Result<Vec<Sheet>> {
+pub(crate) fn sheets(doc: &Document, opts: &PdfOptions) -> Result<Vec<Sheet>> {
     let count = doc.page_count();
     let pages: Vec<usize> = match &opts.pages {
         Some(v) => v.clone(),
@@ -399,7 +399,7 @@ fn left_out_warning(doc: &Document, sheets: &[Sheet], opts: &PdfOptions, failed:
 }
 
 /// The PDF version the pages are first written as.
-fn written_version(opts: &PdfOptions) -> PdfVersion {
+pub(super) fn written_version(opts: &PdfOptions) -> PdfVersion {
     match opts.version() {
         // PDF/X-1a starts as the PDF/X-4 print file, then is flattened.
         _ if opts.standard.flattens() => PdfVersion::Pdf16,
@@ -605,6 +605,7 @@ fn export_with_form_fields(
     let mut link_tags: HashMap<(designcraft_doc::StoryId, usize), Vec<Identifier>> = HashMap::new();
     let guides = super::guides::by_spread(&opts.guides);
     let mut links_left_out = 0usize;
+    let links = crate::links::Links::of(doc, cache, &sheets, opts.hyperlinks, should_cancel)?;
     for (sheet_idx, sh) in sheets.iter().enumerate() {
         if should_cancel() {
             return Err(PdfError::Cancelled);
@@ -642,7 +643,7 @@ fn export_with_form_fields(
         s.pop();
         ex.complete_fonts(&mut s, sheets.len() - sheet_idx - 1);
         s.finish();
-        let (plain, linked) = crate::links::annotations(doc, cache, &sheets, sheet_idx, opts.hyperlinks, interactive);
+        let (plain, linked) = links.annotations(sheet_idx, interactive);
         // PDF/X allows no annotation inside the bleed box, where a link always is, and no action at all.
         let (plain, linked) = if opts.standard.is_pdfx() {
             links_left_out += plain.len() + linked.len();
