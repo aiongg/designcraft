@@ -1,6 +1,13 @@
 use super::common::{bool_s, color_percent, p, pct, tint_value};
 use super::{CHAR_BUILTINS, CharAttrs, El, Ex, ListType, ParaAttrs, SpanColumns, escape_id, names, num, st};
 
+/// A gradient's start and end as the attributes `prefix` names: start, length and angle.
+fn gradient_vector(el: &mut El, prefix: &str, [x0, y0, x1, y1]: [f64; 4]) {
+    el.set(&format!("{prefix}Start"), format!("{} {}", num(x0), num(y0)));
+    el.set(&format!("{prefix}Length"), num((x1 - x0).hypot(y1 - y0)));
+    el.set(&format!("{prefix}Angle"), num((-(y1 - y0)).atan2(x1 - x0).to_degrees()));
+}
+
 impl<'a> Ex<'a> {
     pub(super) fn char_attrs(&mut self, el: &mut El, props: &mut Vec<El>, a: &CharAttrs) {
         if let Some(v) = a.leading_aki {
@@ -28,11 +35,17 @@ impl<'a> Ex<'a> {
         if let Some(v) = a.fill_tint {
             el.set("FillTint", tint_value(v));
         }
+        if let Some(Some(vector)) = a.fill_gradient {
+            gradient_vector(el, "GradientFill", vector);
+        }
         if let Some(v) = &a.stroke {
             el.set("StrokeColor", self.sw(v));
         }
         if let Some(v) = a.stroke_tint {
             el.set("StrokeTint", tint_value(v));
+        }
+        if let Some(Some(vector)) = a.stroke_gradient {
+            gradient_vector(el, "GradientStroke", vector);
         }
         if let Some(v) = a.stroke_weight {
             el.set("StrokeWeight", num(v));

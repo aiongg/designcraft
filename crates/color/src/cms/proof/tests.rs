@@ -83,7 +83,10 @@ fn every_condition_shows_the_colour_the_device_gives() {
                     for c in colours {
                         let shown = doc.proof_srgb(c, &proof);
                         let expected = model(case, &proof, rgb, fogra, c);
-                        assert!(shown.iter().zip(&expected).all(|(a, b)| (a - b).abs() < 0.003), "{proof:?}: {c:?} shows {shown:?}, not {expected:?}");
+                        assert!(
+                            shown.iter().zip(&expected).all(|(a, b)| (a - b).abs() < 0.003),
+                            "{proof:?}: {c:?} shows {shown:?}, not {expected:?}"
+                        );
                         let without = [
                             ProofSetup { simulate_paper: false, ..proof.clone() },
                             ProofSetup { simulate_black: false, ..proof.clone() },

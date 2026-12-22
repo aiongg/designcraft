@@ -140,11 +140,7 @@ impl Gradient {
 
     /// [`Self::expanded_stops`] in the caller's colours: `own` gives a stop's colour, and `blend` the
     /// colour that part of the way from one stop's colour to the next one's.
-    pub fn expanded_with<C>(
-        &self,
-        own: &impl Fn(&GradientStop) -> C,
-        blend: &impl Fn(&GradientStop, &GradientStop, f32) -> C,
-    ) -> Vec<(f32, C, f32)> {
+    pub fn expanded_with<C>(&self, own: &impl Fn(&GradientStop) -> C, blend: &impl Fn(&GradientStop, &GradientStop, f32) -> C) -> Vec<(f32, C, f32)> {
         let ends = self.window_ends();
         let mut out = Vec::new();
         for (i, s) in self.stops.iter().enumerate() {

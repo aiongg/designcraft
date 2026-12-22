@@ -1278,7 +1278,10 @@ fn units(ui: &mut Ui, d: &mut Dialog, lang: &str) {
 mod tests {
     use super::*;
     use egui::{Event, Key, Modifiers, PointerButton, accesskit::Role, vec2};
-    use egui_kittest::{Harness, kittest::{NodeT as _, Queryable}};
+    use egui_kittest::{
+        Harness,
+        kittest::{NodeT as _, Queryable},
+    };
 
     type Window = Harness<'static, DesignApp>;
 
@@ -1410,7 +1413,9 @@ mod tests {
             steps(&mut h, 2);
             let said = h.get_by_role_and_label(Role::ComboBox, "Default View:").accesskit_node().description().unwrap_or_default();
             assert!(said.contains("does not remove them from output"), "{level}: {said}");
-            let shown = |text: &str| h.query_all_by_role(Role::Label).any(|node| node.value().is_some_and(|value| !value.is_empty() && text.contains(&value)));
+            let shown = |text: &str| {
+                h.query_all_by_role(Role::Label).any(|node| node.value().is_some_and(|value| !value.is_empty() && text.contains(&value)))
+            };
             assert!(shown(&said), "the description is on the pane too");
             told.insert(said);
         }

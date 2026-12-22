@@ -9,5 +9,6 @@ mod image_colour;
 mod image_content_cache;
 mod lab_colors;
 mod marks;
+mod mixed_inks;
 mod page_entry_search_contract;
 mod spot_gradients;

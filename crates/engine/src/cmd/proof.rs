@@ -56,11 +56,9 @@ pub fn proof_condition(base: &ProofSetup, p: &Map<String, Value>) -> Result<Proo
     if let Some(on) = flag("simulatePaper")? {
         proof.set_simulate_paper(on);
     }
-    for (key, field) in [
-        ("simulateBlack", &mut proof.simulate_black),
-        ("preserveCmyk", &mut proof.preserve_cmyk),
-        ("preserveRgb", &mut proof.preserve_rgb),
-    ] {
+    for (key, field) in
+        [("simulateBlack", &mut proof.simulate_black), ("preserveCmyk", &mut proof.preserve_cmyk), ("preserveRgb", &mut proof.preserve_rgb)]
+    {
         if let Some(on) = flag(key)? {
             *field = on;
         }

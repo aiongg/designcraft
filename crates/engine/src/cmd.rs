@@ -37,6 +37,7 @@ pub use edit::{ClipboardFormats, CopiedObjects, CopiedTable, copied_objects, cop
 pub use find::same_find_domain;
 pub(crate) mod flex;
 mod fonts;
+pub(crate) mod gradient_drag;
 pub(crate) mod guides;
 mod index;
 mod ink_notes;
@@ -94,8 +95,8 @@ pub use print::color::{DOUBLE_CONVERSION as PRINT_DOUBLE_CONVERSION, check_print
 pub use print::graphics::{
     DEFAULT_OUTPUT_RESOLUTION as DEFAULT_PRINT_OUTPUT_RESOLUTION, OUTPUT_RESOLUTIONS as PRINT_OUTPUT_RESOLUTIONS, check_print_graphics,
 };
-pub use print::ink_notes::print_ink_notes;
 pub use print::groups::{PAGES_PER_JOB as PRINT_PAGES_PER_JOB, check_print_parts};
+pub use print::ink_notes::print_ink_notes;
 #[cfg(not(target_arch = "wasm32"))]
 pub use print::job_options as print_job_options;
 pub use print::layout::{OVERFLOW_WARNINGS as PRINT_OVERFLOW_WARNINGS, PrintPaper, drawn_document as print_drawn_document};

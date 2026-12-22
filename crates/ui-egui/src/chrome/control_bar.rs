@@ -461,6 +461,19 @@ mod framework {
             cell(ui, rect, 0.0, 1, 170.0, true, |ui, _| panels::font_style_picker(app, ui, &fam, &sty, egui::vec2(170.0, crate::widgets::FIELD_H)));
         });
         separator(ui);
+        // The colours of the text and of its outline: any swatch, a gradient too.
+        group(ui, "text_colors", 30.0, |ui, rect| {
+            for (row, (key, label)) in [("fill", "Text Fill"), ("stroke", "Text Stroke")].into_iter().enumerate() {
+                let (label, current, stroke) = (tr(label), chars[key].as_str().map(str::to_owned), row == 1);
+                let picked = cell(ui, rect, 0.0, row, 30.0, true, |ui, at| {
+                    crate::object_control::framework::chip(app, ui, at, id(("text_color", key)), stroke, current.as_deref(), &label)
+                });
+                if let Some(name) = picked {
+                    let _ = app.run("type.char", json!({"attrs": {key: name}}));
+                }
+            }
+        });
+        separator(ui);
         // Size and leading, each with the list of common values.
         group(ui, "size_leading", 106.0, |ui, rect| {
             let size_label = tr("Font Size");

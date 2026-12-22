@@ -230,10 +230,8 @@ fn device(ui: &mut Ui, lang: &str, d: &Dialog, missing: Option<&str>, focus: boo
     let label = tr("Device to Simulate:");
     let mut picked = None;
     field(ui, &label, "proof_device", |ui| {
-        let mut picker = Select::new(label.clone(), Bind::given(current.clone()), &entries)
-            .keeps_name(true)
-            .enter_submits(true)
-            .id_salt("proof_device_picker");
+        let mut picker =
+            Select::new(label.clone(), Bind::given(current.clone()), &entries).keeps_name(true).enter_submits(true).id_salt("proof_device_picker");
         if let Some(why) = missing {
             let name = unavailable(d).unwrap_or_default();
             picker = picker.unlisted_label(tr("{name} (not available)").replace("{name}", &name)).description(why.to_owned());
@@ -318,11 +316,8 @@ fn intent(ui: &mut Ui, lang: &str, proof: &ProofSetup, focus: bool) -> Edited {
 fn simulate(ui: &mut Ui, lang: &str, proof: &ProofSetup, focus: &str) -> Edited {
     let target = &proof.target;
     let no_paper = (!target.has_paper()).then_some("Needs a CMYK device or an RGB profile");
-    let no_black = if target.is_cmyk() {
-        proof.simulate_paper.then_some("Simulate Paper Color shows the printed black too")
-    } else {
-        Some(NEEDS_CMYK)
-    };
+    let no_black =
+        if target.is_cmyk() { proof.simulate_paper.then_some("Simulate Paper Color shows the printed black too") } else { Some(NEEDS_CMYK) };
     let paper = option_box(ui, lang, "simulatePaper", "Simulate Paper Color", proof.simulate_paper, no_paper, focus);
     let black = option_box(ui, lang, "simulateBlack", "Simulate Black Ink", proof.simulate_black, no_black, focus);
     if let Some(note) = ink_note(target) {

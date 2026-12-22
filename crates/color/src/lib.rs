@@ -10,10 +10,12 @@ pub mod blend;
 pub mod cms;
 pub mod gradient;
 pub mod harmony;
+pub mod mixed;
 pub mod swatch;
 
 pub use blend::BlendMode;
 pub use gradient::{Gradient, GradientGeom, GradientKind, GradientPaint, GradientStop};
+pub use mixed::{GroupInk, InkPart, InkRef, MixedInk, MixedInkGroup, ProcessInk};
 pub use swatch::{ColorType, GradientShape, Swatch, SwatchClass, SwatchKind, SwatchMode, SwatchValue, default_swatches};
 
 use serde::{Deserialize, Serialize};

@@ -25,23 +25,26 @@ use crate::{Frame, Renderer, color_of, rect_overlaps, screen_color};
 #[derive(Clone)]
 enum TextPaint {
     Solid(peniko::Color),
-    Gradient(designcraft_doc::Fill),
+    /// With the box it is laid out in, in text space.
+    Gradient(designcraft_doc::Fill, Rect),
 }
 
 impl TextPaint {
-    fn of(doc: &designcraft_doc::Document, swatch: &str, tint: f32) -> Option<Self> {
+    /// `vector`: where a gradient starts and ends, else it spans `area`, the frame's box (both in text space).
+    fn of(doc: &designcraft_doc::Document, swatch: &str, tint: f32, vector: Option<[f64; 4]>, area: Rect) -> Option<Self> {
         if designcraft_color::swatch::resolve_gradient(&doc.swatches, swatch).is_some() {
-            return Some(TextPaint::Gradient(designcraft_doc::Fill { swatch: swatch.into(), tint, ..designcraft_doc::Fill::none() }));
+            let (fill, area) = designcraft_doc::Fill::on_text(swatch, tint, vector, area);
+            return Some(TextPaint::Gradient(fill, area));
         }
         doc.resolve_color(swatch, tint).map(|c| TextPaint::Solid(color_of(&c, 1.0)))
     }
 
-    /// Make this the context's paint; a gradient runs across `area` (text space).
-    fn set(&self, ctx: &mut RenderContext, doc: &designcraft_doc::Document, area: Rect) {
+    /// Make this the context's paint.
+    fn set(&self, ctx: &mut RenderContext, doc: &designcraft_doc::Document) {
         match self {
             TextPaint::Solid(c) => ctx.set_paint(*c),
-            TextPaint::Gradient(fill) => {
-                crate::set_fill_paint(ctx, doc, fill, area);
+            TextPaint::Gradient(fill, area) => {
+                crate::set_fill_paint(ctx, doc, fill, *area);
             }
         }
     }
@@ -50,11 +53,8 @@ impl TextPaint {
 /// The box a gradient on a frame's text spans: the frame's, in text space (the union of its lines
 /// when the frame is gone).
 fn text_area(doc: &designcraft_doc::Document, ft: &FrameText) -> Rect {
-    if let Some(it) = doc.item(ft.frame) {
-        let local = doc.text_local(it);
-        if local.determinant().abs() > 1e-12 {
-            return local.inverse().transform_rect_bbox(it.inner_bounds());
-        }
+    if let Some(area) = doc.item(ft.frame).and_then(|it| doc.text_gradient_box(it)) {
+        return area;
     }
     ft.lines.iter().filter_map(line_box).reduce(|a, b| a.union(b)).unwrap_or(Rect::new(0.0, 0.0, 1.0, 1.0))
 }
@@ -489,7 +489,7 @@ impl Renderer {
                 fills[si as usize]
                     .get_or_insert_with(|| {
                         let st = &cs.styles[si as usize];
-                        TextPaint::of(doc, &st.fill, st.fill_tint)
+                        TextPaint::of(doc, &st.fill, st.fill_tint, st.fill_gradient, area)
                     })
                     .clone()
             };
@@ -510,8 +510,8 @@ impl Renderer {
                 for (si, bp) in &lg.runs {
                     let st = &cs.styles[*si as usize];
                     let fill = fill_of(*si).map(|c| (c, crate::overprints(f, &st.fill, st.fill_tint, st.overprint_fill)));
-                    let stroke = stroke_of(doc, st).map(|c| (c, crate::overprints(f, &st.stroke, st.stroke_tint, st.overprint_stroke)));
-                    paint_glyphs(ctx, doc, area, bp, fill, stroke, st.stroke_weight, st.stroke_behind_fill);
+                    let stroke = stroke_of(doc, st, area).map(|c| (c, crate::overprints(f, &st.stroke, st.stroke_tint, st.overprint_stroke)));
+                    paint_glyphs(ctx, doc, bp, fill, stroke, st.stroke_weight, st.stroke_behind_fill);
                 }
             }
             for &i in &shown {
@@ -758,11 +758,11 @@ pub fn edge_marks(
 }
 
 /// A run's stroke colour, if it has one.
-fn stroke_of(doc: &designcraft_doc::Document, st: &designcraft_compose::RunStyle) -> Option<TextPaint> {
+fn stroke_of(doc: &designcraft_doc::Document, st: &designcraft_compose::RunStyle, area: Rect) -> Option<TextPaint> {
     if st.stroke == designcraft_color::swatch::NONE {
         return None;
     }
-    TextPaint::of(doc, &st.stroke, st.stroke_tint)
+    TextPaint::of(doc, &st.stroke, st.stroke_tint, st.stroke_gradient, area)
 }
 
 /// Run `paint` in a Multiply layer when `overprint` is set.
@@ -780,22 +780,20 @@ fn overprinting(ctx: &mut RenderContext, overprint: bool, paint: impl FnOnce(&mu
 /// (`(colour, overprint)`). With stroke behind fill a double-width stroke goes first and the fill
 /// covers its inner half; with no fill to cover it, the glyph shapes are cut out of the stroke
 /// instead.
-#[allow(clippy::too_many_arguments)]
 fn paint_glyphs(
     ctx: &mut RenderContext,
     doc: &designcraft_doc::Document,
-    area: Rect,
     bp: &BezPath,
     fill: Option<(TextPaint, bool)>,
     stroke: Option<(TextPaint, bool)>,
     weight: f64,
     behind: bool,
 ) {
-    // A gradient paint runs across `area`; reset its transform after each use.
+    // A gradient paint has a transform, which is reset after each use.
     let paint_fill = |ctx: &mut RenderContext| {
         let Some((c, overprint)) = &fill else { return };
         overprinting(ctx, *overprint, |ctx| {
-            c.set(ctx, doc, area);
+            c.set(ctx, doc);
             ctx.fill_path(bp);
             ctx.reset_paint_transform();
         });
@@ -806,7 +804,7 @@ fn paint_glyphs(
     };
     let paint_stroke = |ctx: &mut RenderContext, width: f64| {
         overprinting(ctx, stroke_overprint, |ctx| {
-            sc.set(ctx, doc, area);
+            sc.set(ctx, doc);
             ctx.set_stroke(kurbo::Stroke::new(width));
             ctx.stroke_path(bp);
             ctx.reset_paint_transform();
@@ -823,7 +821,7 @@ fn paint_glyphs(
     } else {
         overprinting(ctx, stroke_overprint, |ctx| {
             ctx.push_layer(None, None, None, None, None);
-            sc.set(ctx, doc, area);
+            sc.set(ctx, doc);
             ctx.set_stroke(kurbo::Stroke::new(weight * 2.0));
             ctx.stroke_path(bp);
             ctx.push_layer(None, Some(peniko::BlendMode::new(peniko::Mix::Normal, peniko::Compose::DestOut)), None, None, None);
@@ -862,8 +860,8 @@ impl Renderer {
         }
         for (si, bp) in designcraft_compose::path_glyphs(cs, ft, path, pt) {
             let st = &cs.styles[si as usize];
-            let fill = TextPaint::of(doc, &st.fill, st.fill_tint).map(|c| (c, false));
-            paint_glyphs(ctx, doc, area, &bp, fill, stroke_of(doc, st).map(|c| (c, false)), st.stroke_weight, st.stroke_behind_fill);
+            let fill = TextPaint::of(doc, &st.fill, st.fill_tint, st.fill_gradient, area).map(|c| (c, false));
+            paint_glyphs(ctx, doc, &bp, fill, stroke_of(doc, st, area).map(|c| (c, false)), st.stroke_weight, st.stroke_behind_fill);
             self.stats.glyphs += 1;
         }
     }

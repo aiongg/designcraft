@@ -55,8 +55,10 @@ pub(super) fn simulate_overprint_row(app: &DesignApp, ui: &mut Ui, d: &mut Dialo
         let spots = doc.and_then(|doc| simulate_note(doc, |text| tr(lang, text).to_owned()));
         says.push(spots.unwrap_or_else(|| tr(lang, "Do not use this for separations or final production.").to_owned()));
     }
-    let mut row =
-        Checkbox::new(Bind::given(on)).label(tr(lang, "Simulate Overprint").to_owned()).id_salt("pdf_export_simulate_overprint").enabled(ruled_out.is_none());
+    let mut row = Checkbox::new(Bind::given(on))
+        .label(tr(lang, "Simulate Overprint").to_owned())
+        .id_salt("pdf_export_simulate_overprint")
+        .enabled(ruled_out.is_none());
     if !says.is_empty() {
         row = row.description(says.join(" "));
     }

@@ -31,6 +31,7 @@ pub mod index;
 pub mod item;
 pub mod items;
 pub mod marks;
+mod mixed_inks;
 pub mod mojikumi;
 pub mod notes;
 pub mod numbering;
@@ -62,9 +63,7 @@ use std::sync::Arc;
 
 pub use anchored::{AnchorPosition, AnchoredObject, OBJECT_MARK};
 pub use asset_data::{AssetData, LinkedSource, SourceKey, Unavailable, WeakAssetData};
-pub use assets::{
-    AssetIndex, PLACEHOLDER_WEIGHT, crossbar, find_same_asset, insert_asset, learn_spots, remap_story_assets, story_asset_refs,
-};
+pub use assets::{AssetIndex, PLACEHOLDER_WEIGHT, crossbar, find_same_asset, insert_asset, learn_spots, remap_story_assets, story_asset_refs};
 pub use attrs::*;
 pub use datamerge::{
     DataField, DataFieldKind, DataMerge, DataSource, Delimiter, DelimiterOrigin, Fingerprint, MergeOptions, Placeholder, PlaceholderAnchor,
@@ -85,6 +84,7 @@ pub use items::{ItemFlags, ItemList};
 pub use marks::{
     AttrSpan, POINT_MARKS, PointAt, PointKind, PointPath, TextMove, is_bound_marker, is_standalone_marker, is_story_marker, without_markers,
 };
+pub use mixed_inks::{GroupInkEdit, InkReplacement};
 pub use notes::{
     CustomMarks, FOOTNOTE_REF, FOOTNOTE_TABLE, Footnote, FootnoteOptions, MAX_CUSTOM_MARKS, MAX_MARK_CHARS, MAX_MARK_STYLE_CHARS, MarksAfter,
     NoteMark,
@@ -1489,6 +1489,9 @@ pub struct Document {
     /// the top level.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub color_groups: Vec<ColorGroup>,
+    /// Mixed ink groups: rows of the Swatches panel that hold swatches ([`Swatch::mixed`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub mixed_ink_groups: Vec<designcraft_color::MixedInkGroup>,
     /// XML: the tags (Tags panel) and the paragraph style → tag map (Map Styles to Tags).
     #[serde(default, skip_serializing_if = "XmlSettings::is_empty")]
     pub xml: XmlSettings,

@@ -126,6 +126,7 @@ fn colours_keep_their_space() {
         named: true,
         hidden: false,
         imported: false,
+        mixed: None,
     });
     add_box(&mut d, Rect::new(320.0, 400.0, 420.0, 500.0), "PANTONE Test");
     let s = uncompressed(&d, PdfOptions::default());
@@ -289,6 +290,7 @@ fn table_gradient_fill_exports_a_shading() {
         named: true,
         hidden: false,
         imported: false,
+        mixed: None,
     });
     let (_, sid) = d.add_text_frame(SpreadRef::Doc(0), Rect::new(36.0, 36.0, 336.0, 300.0), d.default_layer(), "", ParaFormat::default()).unwrap();
     let mut t = designcraft_doc::Table::new(1, 1, 2, 0, 0, 200.0);
@@ -2167,6 +2169,7 @@ fn a_swatch_colours_a_greyscale_image() {
             named: true,
             hidden: false,
             imported: false,
+            mixed: None,
         });
         place(&mut d, file.to_vec(), (3, 1));
         if let Some(sw) = swatch {
@@ -2658,6 +2661,7 @@ fn compression_downsamples_images_coloured_by_a_swatch() {
         named: true,
         hidden: false,
         imported: false,
+        mixed: None,
     });
     place(&mut d, grey, (8, 8));
     let id = d.spreads[0].items.last().unwrap().id;
@@ -2948,6 +2952,7 @@ fn compressed_images_include_greyscale_tiffs_coloured_by_a_swatch() {
             named: true,
             hidden: false,
             imported: false,
+            mixed: None,
         });
         place(&mut d, tif.clone(), (64, 32));
         let id = d.spreads[0].items.last().unwrap().id;
@@ -3185,6 +3190,7 @@ fn srgb_output_writes_no_cmyk_and_no_cmyk_profile() {
         named: true,
         hidden: false,
         imported: false,
+        mixed: None,
     });
     let mut gradient = designcraft_color::Gradient::default();
     gradient.stops[0].color = Color::Gray { k: 0.8 };
@@ -3197,6 +3203,7 @@ fn srgb_output_writes_no_cmyk_and_no_cmyk_profile() {
         named: true,
         hidden: false,
         imported: false,
+        mixed: None,
     });
     add_box(&mut d, Rect::new(36.0, 36.0, 136.0, 136.0), "Ink");
     add_box(&mut d, Rect::new(36.0, 200.0, 136.0, 300.0), "Gold");
@@ -3344,6 +3351,7 @@ fn gradient_stops_convert_into_the_destination_once() {
         named: true,
         hidden: false,
         imported: false,
+        mixed: None,
     });
     add_box(&mut d, Rect::new(36.0, 36.0, 136.0, 136.0), "Ink");
     add_box(&mut d, Rect::new(36.0, 200.0, 136.0, 300.0), "Blend");
@@ -3574,7 +3582,14 @@ fn text_black_changes_only_visible_text() {
         d.swatches.push(Swatch::color("Lab White", Color::lab(100.0, 0.0, 0.0)));
         let mut gradient = designcraft_color::Gradient::default();
         gradient.stops[1].color = blue;
-        d.swatches.push(Swatch { name: "Fade".into(), value: SwatchValue::Gradient { gradient }, locked: false, named: true, hidden: false, imported: false });
+        d.swatches.push(Swatch {
+            name: "Fade".into(),
+            value: SwatchValue::Gradient { gradient },
+            locked: false,
+            named: true,
+            hidden: false,
+            imported: false,
+        });
         for style in &mut d.styles_mut().paragraph {
             style.chars.fill = Some(swatch.into());
         }

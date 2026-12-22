@@ -55,6 +55,8 @@ pub(crate) struct Form {
     /// Why the draft can't be accepted, in the interface language: the accept button is disabled with the reason and
     /// Enter does nothing. The form shows the reason too.
     pub(crate) blocked: Option<fn(&DesignApp, &Dialog) -> Option<String>>,
+    /// The `actions` take the draft as the accept button does (Add): they are off with it.
+    pub(crate) actions_need_acceptance: bool,
 }
 
 impl Form {
@@ -73,6 +75,7 @@ impl Form {
             fixed_size: false,
             description: None,
             blocked: None,
+            actions_need_acceptance: false,
         }
     }
 
@@ -130,6 +133,16 @@ impl Form {
         self.blocked = Some(blocked);
         self
     }
+
+    pub(crate) const fn actions_need_acceptance(mut self) -> Self {
+        self.actions_need_acceptance = true;
+        self
+    }
+}
+
+/// The reason `why` (an i18n key) in the interface language, for [`Form::blocked`].
+pub(crate) fn blocked_by(app: &DesignApp, why: Option<&'static str>) -> Option<String> {
+    why.map(|why| crate::i18n::tr(&app.ui.language, why).to_owned())
 }
 
 /// The captions of a section list, one row each, keyed by position.
@@ -353,6 +366,9 @@ pub(crate) fn form(id: &str) -> Option<Form> {
         super::swatch_forms::OPTIONS_ID => Some(super::swatch_forms::SWATCH_OPTIONS),
         super::swatch_forms::NEW_ID => Some(super::swatch_forms::NEW_SWATCH),
         super::new_color_group::ID => Some(super::new_color_group::FORM),
+        super::mixed_ink_groups::NEW_ID => Some(super::mixed_ink_groups::NEW_GROUP),
+        super::mixed_ink_groups::OPTIONS_ID => Some(super::mixed_ink_groups::GROUP_OPTIONS),
+        super::mixed_ink_groups::LIMIT_ID => Some(super::mixed_ink_groups::LIMIT),
         super::import_swatches::ID => Some(super::import_swatches::FORM),
         "colorGroupOptions" => Some(super::color_forms::COLOR_GROUP_OPTIONS),
         "layerSettings" => Some(super::color_forms::LAYER_SETTINGS),
@@ -414,11 +430,14 @@ pub(crate) fn show(app: &mut DesignApp, ctx: &egui::Context, form: Form, enabled
     let tr = |s: &str| crate::i18n::tr(&lang, s).trim().to_owned();
     let blocked = form.blocked.and_then(|blocked| blocked(app, &d));
     let accepts = enabled && blocked.is_none() && form.accepts.is_none_or(|accepts| accepts(&d));
-    let mut accept = FooterButton::new(tr(&ok), DialogRole::Accept).enabled(accepts).stays_open(true);
-    if let Some(reason) = blocked {
-        accept = accept.disabled_reason(reason);
-    }
-    let mut buttons = vec![accept];
+    let accepting = |label: String, role: DialogRole| {
+        let button = FooterButton::new(label, role).enabled(accepts).stays_open(true);
+        match &blocked {
+            Some(why) => button.disabled_reason(why.clone()),
+            None => button,
+        }
+    };
+    let mut buttons = vec![accepting(tr(&ok), DialogRole::Accept)];
     if super::has_cancel(&d) {
         buttons.push(FooterButton::new(tr(cancel), DialogRole::Cancel).enabled(enabled));
     }
@@ -426,7 +445,11 @@ pub(crate) fn show(app: &mut DesignApp, ctx: &egui::Context, form: Form, enabled
         buttons.push(FooterButton::new(tr(label), DialogRole::Other).enabled(enabled).stays_open(true));
     }
     for (at, (label, _)) in form.actions.iter().enumerate() {
-        let button = FooterButton::new(tr(label), DialogRole::Other).enabled(enabled).stays_open(true);
+        let button = if form.actions_need_acceptance {
+            accepting(tr(label), DialogRole::Other)
+        } else {
+            FooterButton::new(tr(label), DialogRole::Other).enabled(enabled).stays_open(true)
+        };
         buttons.push(match form.letters.get(at) {
             Some(letter) => button.letter(*letter),
             None => button,

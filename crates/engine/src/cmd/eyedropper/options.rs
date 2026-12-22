@@ -220,7 +220,9 @@ pub(super) fn char_option(field: &str) -> Option<Attr> {
         "size" | "leading" | "leading_model" | "h_scale" | "v_scale" => Attr::CharSize,
         "kerning" | "tracking" | "tsume" | "jidori" | "leading_aki" | "trailing_aki" => Attr::CharKerning,
         "capitalization" | "position" | "baseline_shift" | "skew" => Attr::CharCase,
-        "fill" | "fill_tint" | "stroke" | "stroke_tint" | "stroke_weight" | "stroke_behind_fill" => Attr::CharColor,
+        "fill" | "fill_tint" | "fill_gradient" | "stroke" | "stroke_tint" | "stroke_gradient" | "stroke_weight" | "stroke_behind_fill" => {
+            Attr::CharColor
+        }
         "underline"
         | "underline_weight"
         | "underline_offset"
