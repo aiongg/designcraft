@@ -21,6 +21,7 @@ mod marks_bleed;
 mod output;
 mod parts;
 mod preview;
+mod scope;
 mod separations;
 mod settings;
 mod setup;
@@ -157,21 +158,36 @@ pub(super) fn defaults() -> Value {
 /// File › Print: the document's stored print settings over the defaults, on the printer and the
 /// section used last.
 pub fn open_print(app: &mut DesignApp) {
+    open(app, None);
+}
+
+/// The dialog, for `scope` when there is one ([`scope::read`]). A book has no document whose settings to start from.
+fn open(app: &mut DesignApp, scope: Option<Value>) {
     let printers = app.session.execute("file.printers", &json!({})).unwrap_or_default();
     let mut d = Dialog::new(ID, json!({"printers": printers["printers"], "defaultPrinter": printers["default"]}));
     d.unit = super::doc_unit(app);
-    settings::recall(app, &mut d);
-    general::note_current_page(app, &mut d);
+    let of_book = scope.as_ref().is_some_and(|scope| scope["kind"] == "book");
+    if !of_book {
+        settings::recall(app, &mut d);
+        general::note_current_page(app, &mut d);
+    }
     let last = app.ui.print_printer.as_str();
     let printer = if !last.is_empty() && listed(&d, last) { last.to_owned() } else { system_printer(&d) };
     d.fields.insert("printer".into(), json!(printer));
-    if let Some(spec) = section(&app.ui.print_section).filter(|spec| (spec.shown)(app, &d)) {
-        d.fields.insert("section".into(), json!(spec.id));
+    match scope {
+        // Opens on General, where the pages are.
+        Some(scope) => scope::seed(&mut d, scope),
+        None => {
+            if let Some(spec) = section(&app.ui.print_section).filter(|spec| (spec.shown)(app, &d)) {
+                d.fields.insert("section".into(), json!(spec.id));
+            }
+        }
     }
     app.ui.dialog = Some(d);
 }
 
-/// `file.printDialog {section?}`: opens the dialog, on `section` when one is named.
+/// `file.printDialog {section?, scope?}`: opens the dialog, on `section` when one is named, for the documents or pages of
+/// `scope`.
 pub(crate) fn open_command(app: &mut DesignApp, p: &Value) -> Result<Value, String> {
     const COMMAND: &str = "file.printDialog";
     let named = match p.get("section") {
@@ -181,11 +197,12 @@ pub(crate) fn open_command(app: &mut DesignApp, p: &Value) -> Result<Value, Stri
             format!("{COMMAND}: `section` is one of {}, not {v}", ids.join(", "))
         })?),
     };
-    if app.session.active().is_none() {
+    let scope = scope::read(app, p.get("scope")).map_err(|why| format!("{COMMAND}: {why}"))?;
+    if app.session.active().is_none() && scope.is_none() {
         return Err(format!("{COMMAND}: no document is open"));
     }
     super::cancel(app);
-    open_print(app);
+    open(app, scope);
     if let (Some(spec), Some(d)) = (named, app.ui.dialog.as_mut()) {
         d.fields.insert("section".into(), json!(spec.id));
     }
@@ -261,11 +278,14 @@ pub(crate) fn print_seed(d: &mut Dialog, params: &Value) {
     }
 }
 
-/// The parameters of the job the draft stands for in the active document, whose page names a typed
-/// range may use.
+/// The parameters of the job the draft stands for: `file.print`'s for the active document, whose page names a typed range
+/// may use, or `book.print`'s.
 fn job_params(app: &DesignApp, d: &Dialog) -> Value {
     let mut params = print_params(d);
-    params["pageNumbering"] = page_numbering_param(app);
+    match scope::documents(d) {
+        Some(documents) => params["documents"] = documents,
+        None => params["pageNumbering"] = page_numbering_param(app),
+    }
     general::add_view_guides(app, d, &mut params);
     params
 }
@@ -312,6 +332,9 @@ pub(super) fn confirm(app: &mut DesignApp, mut d: Dialog) -> Result<Value, Strin
         return refuse(app, d, Some(spec), why);
     }
     let params = job_params(app, &d);
+    if save && scope::is_book(&d) {
+        return refuse(app, d, None, "A book has no document to keep print settings with.".to_owned());
+    }
     if save {
         return match settings::store(app, &params) {
             Ok(stored) => {
@@ -321,6 +344,9 @@ pub(super) fn confirm(app: &mut DesignApp, mut d: Dialog) -> Result<Value, Strin
             Err(why) => refuse(app, d, named_section(&why), why),
         };
     }
+    if scope::is_book(&d) {
+        return submit(app, d, params);
+    }
     // Missing or modified links are said before printing, not after.
     let d = match link_forms::hold_output(app, d) {
         Ok(d) => d,
@@ -329,8 +355,8 @@ pub(super) fn confirm(app: &mut DesignApp, mut d: Dialog) -> Result<Value, Strin
     submit(app, d, params)
 }
 
-/// Sends the job `params`, then keeps its settings with the document. A refusal keeps the dialog
-/// open and stores nothing.
+/// Sends the job `params`, then keeps its settings with the document; a book keeps none. A refusal
+/// keeps the dialog open and stores nothing.
 fn submit(app: &mut DesignApp, d: Dialog, params: Value) -> Result<Value, String> {
     #[cfg(windows)]
     if let Some(error) = d.print_driver.error.clone() {
@@ -338,7 +364,8 @@ fn submit(app: &mut DesignApp, d: Dialog, params: Value) -> Result<Value, String
     }
     #[cfg(windows)]
     app.session.stage_print_driver_settings(d.print_driver.settings.clone());
-    let result = app.run("file.print", params.clone());
+    let of_book = scope::is_book(&d);
+    let result = app.run(if of_book { "book.print" } else { "file.print" }, params.clone());
     #[cfg(windows)]
     app.session.stage_print_driver_settings(None);
     let r = match result {
@@ -348,7 +375,7 @@ fn submit(app: &mut DesignApp, d: Dialog, params: Value) -> Result<Value, String
     if let Some(printer) = params["printer"].as_str() {
         app.ui.print_printer = printer.to_owned();
     }
-    let stored = settings::store(app, &params);
+    let stored = if of_book { Ok(Value::Null) } else { settings::store(app, &params) };
     let printer = r["printer"].as_str().unwrap_or_else(|| crate::i18n::tr(&app.ui.language, "the default printer"));
     let mut said = crate::i18n::tr(&app.ui.language, "Submitted {count} page(s) to {printer}")
         .replace("{count}", &r["pages"].to_string())

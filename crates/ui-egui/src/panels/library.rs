@@ -187,6 +187,16 @@ fn book_action_focus(app: &DesignApp, ui: &mut egui::Ui, salt: &'static str, lab
     button.show(ui).clicked()
 }
 
+/// Print Book…, or Print Selected Documents… while some of the book's `count` documents are `selected`, not all. A document
+/// that can't be read doesn't dim it: the print is refused with its name.
+fn book_print_button(app: &DesignApp, ui: &mut egui::Ui, selected: &[usize], count: usize) -> bool {
+    use craft_ui_widgets::contract::{Props as _, Show as _};
+    let tr = |s: &str| crate::i18n::tr(&app.ui.language, s).to_owned();
+    let some = !selected.is_empty() && selected.len() < count;
+    let button = craft_ui_widgets::buttons::Button::new(tr(if some { "Print Selected Documents…" } else { "Print Book…" }));
+    button.id(book_button_id(app, ui, "book_print")).tooltip(tr("Print the book's documents in one job")).enabled(count > 0).show(ui).clicked()
+}
+
 /// Set by Close Book: the next frame focuses Open….
 const BOOK_FOCUS_OPEN: &str = "book_focus_open";
 /// Set by Replace Document… and by a move while the list has focus: the next frame focuses the document list with that
@@ -295,6 +305,8 @@ enum BookAction {
     Paginate,
     Sync,
     Export,
+    /// The Print dialog for these documents.
+    Print(Vec<usize>),
     RefreshToc,
     StyleSource(usize),
     /// The list changed the selection to these documents; `by_key` announces it.
@@ -565,6 +577,10 @@ fn book_framework(app: &mut DesignApp, ui: &mut egui::Ui) {
             if book_button(app_ref, ui, "book_export", &tr("Export PDF…")) {
                 acts.push(BookAction::Export);
             }
+            if book_print_button(app_ref, ui, &selected, documents.len()) {
+                let whole = selected.is_empty();
+                acts.push(BookAction::Print(if whole { (0..documents.len()).collect() } else { selected.clone() }));
+            }
         });
     });
     for act in acts {
@@ -639,6 +655,11 @@ fn book_framework(app: &mut DesignApp, ui: &mut egui::Ui) {
             }
             BookAction::Export => {
                 crate::dialogs::open_book_pdf_export(app);
+            }
+            BookAction::Print(documents) => {
+                if let Err(e) = app.run("file.printDialog", json!({"scope": {"kind": "book", "documents": documents}})) {
+                    app.status_error("Book", e);
+                }
             }
             BookAction::RefreshToc => update_book(app, "book.refreshToc"),
             BookAction::Move { from, to } => {
