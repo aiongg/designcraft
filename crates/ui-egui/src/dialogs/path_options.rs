@@ -1,7 +1,7 @@
 //! Type › Type on a Path › Type on a Path Options: the options of the selected type on a path, with a live preview.
 //!
-//! The form opens with the options of the first one selected and sends `type.pathOptions` only what was edited, so the
-//! others keep the rest of theirs and a value left alone keeps the digits its field doesn't show.
+//! A field in which the selected objects differ is blank. The form sends `type.pathOptions` only what was edited, so each
+//! object keeps the rest of its own and a value left alone keeps the digits its field doesn't show.
 
 use craft_ui_widgets::contract::{Props as _, ShowContainer as _};
 use craft_ui_widgets::layout_components::Stack;
@@ -31,9 +31,10 @@ const SIDES: [(&str, &str); 3] = [("top", "Top"), ("center", "Center"), ("bottom
 /// The fields typed into, and their captions.
 const NUMBERS: [(&str, &str); 3] = [("spacing", "Spacing (pt):"), ("start", "Start (pt):"), ("end", "End (pt):")];
 
-/// The object whose options the form shows, and those options, as they were when it opened.
-const OBJECT: &str = "_object";
+/// The selected objects and their options, as they were when the dialog opened.
 const OPENED: &str = "_opened";
+/// What the fields showed before they were edited ([`super::edited`]).
+const SHOWN: &str = "_shown";
 /// The value of Flip the Start and End fields are measured for.
 const MEASURED: &str = "_measuredFlip";
 /// The status line is about a field that holds no number.
@@ -61,58 +62,71 @@ fn bracket_texts((start, end): (f64, Option<f64>)) -> (String, String) {
     (number_text(start, 2), end.map(|e| number_text(e, 2)).unwrap_or_default())
 }
 
-/// The name `type.pathOptions` has for an option.
-fn name(option: impl serde::Serialize) -> String {
-    serde_json::to_value(option).ok().and_then(|v| v.as_str().map(str::to_owned)).unwrap_or_default()
+/// The objects the dialog opened on and their options then.
+fn opened(d: &Dialog) -> Vec<(ItemId, PathType)> {
+    d.fields.get(OPENED).and_then(|v| serde_json::from_value(v.clone()).ok()).unwrap_or_default()
 }
 
-/// The options the dialog opened with; `None` when there was no type on a path to read them from.
-fn opened(d: &Dialog) -> Option<PathType> {
-    serde_json::from_value(d.fields.get(OPENED)?.clone()).ok()
-}
-
-/// The path of the object whose options the form shows.
-fn measured_path(app: &DesignApp, d: &Dialog) -> Option<PathWarp> {
-    let id = ItemId(d.fields.get(OBJECT)?.as_u64()?);
+/// The path of object `id` in the document the dialog is about.
+fn path_of(app: &DesignApp, d: &Dialog, id: ItemId) -> Option<PathWarp> {
     let previewed = d.fields.get(PREVIEW_DOC).and_then(Value::as_u64);
     let st = app.session.documents().iter().find(|st| Some(st.uid) == previewed).or_else(|| app.session.active())?;
     let it = st.doc.item(id)?;
     Some(st.doc.path_type_warp(it, it.text_frame()?.options.path.as_ref()?))
 }
 
-/// The brackets the dialog opened with, measured for the direction of `flip`.
-fn opened_brackets(app: &DesignApp, d: &Dialog, was: &PathType, flip: bool) -> (f64, Option<f64>) {
-    match measured_path(app, d).filter(|_| flip != was.flip) {
+/// Flip as the draft has it; `None` while it is mixed.
+fn flip(d: &Dialog) -> Option<bool> {
+    d.fields.get("flip").and_then(Value::as_bool)
+}
+
+/// The brackets object `id` had when the dialog opened, measured for the direction `flip` gives it.
+fn opened_brackets(app: &DesignApp, d: &Dialog, (id, was): &(ItemId, PathType), flip: Option<bool>) -> (f64, Option<f64>) {
+    match path_of(app, d, *id).filter(|_| flip.is_some_and(|flip| flip != was.flip)) {
         Some(path) => path.mirrored(was.start, was.end),
         None => (was.start, was.end),
     }
 }
 
-/// Fills the draft, once, from the first selected type on a path. A field the dialog was opened with keeps its value.
+/// The options of the objects as fields, the brackets measured for `flip`; blank where the objects differ.
+fn shown_fields(app: &DesignApp, d: &Dialog, flip: Option<bool>) -> Map<String, Value> {
+    let fields = opened(d).into_iter().map(|object| {
+        let (start, end) = bracket_texts(opened_brackets(app, d, &object, flip));
+        let was = object.1;
+        json!({
+            "effect": was.effect,
+            "flip": was.flip,
+            "align": was.align,
+            "toPath": was.to_path,
+            "spacing": number_text(was.spacing, 1),
+            "start": start,
+            "end": end,
+        })
+    });
+    match super::shared_fields(fields) {
+        Some(Value::Object(shown)) => shown,
+        _ => Map::new(),
+    }
+}
+
+/// Fills the draft, once, from the selected type on a path. A field the dialog was opened with keeps its value.
 fn seed(app: &DesignApp, d: &mut Dialog) {
     if d.fields.contains_key(OPENED) {
         return;
     }
-    let first = designcraft_engine::cmd::path_type::selected(&app.session).first().copied();
-    let options = |id: ItemId| app.session.active()?.doc.item(id)?.text_frame()?.options.path.clone();
-    let Some((id, was)) = first.and_then(|id| Some((id, options(id)?))) else { return };
-    d.fields.insert(OBJECT.into(), json!(id.0));
-    d.fields.insert(OPENED.into(), json!(was));
-    let flip = d.fields.get("flip").and_then(Value::as_bool).unwrap_or(was.flip);
-    let (start, end) = bracket_texts(opened_brackets(app, d, &was, flip));
-    for (key, value) in [
-        ("effect", json!(name(was.effect))),
-        ("flip", json!(flip)),
-        ("align", json!(name(was.align))),
-        ("toPath", json!(name(was.to_path))),
-        ("spacing", json!(number_text(was.spacing, 1))),
-        ("start", json!(start)),
-        ("end", json!(end)),
-        ("preview", json!(true)),
-        (MEASURED, json!(flip)),
-    ] {
-        d.fields.entry(key).or_insert(value);
+    let options = |id: ItemId| Some((id, app.session.active()?.doc.item(id)?.text_frame()?.options.path.clone()?));
+    let objects: Vec<_> = designcraft_engine::cmd::path_type::selected(&app.session).into_iter().filter_map(options).collect();
+    if objects.is_empty() {
+        return;
     }
+    d.fields.insert(OPENED.into(), json!(objects));
+    let shown = shown_fields(app, d, flip(d));
+    for (key, value) in &shown {
+        d.fields.entry(key.clone()).or_insert_with(|| value.clone());
+    }
+    d.fields.entry("preview").or_insert(json!(true));
+    d.fields.insert(MEASURED.into(), json!(flip(d)));
+    d.fields.insert(SHOWN.into(), Value::Object(shown));
 }
 
 /// The field `key` holds no number.
@@ -146,37 +160,54 @@ fn drafted_brackets(d: &Dialog, was: (f64, Option<f64>)) -> Result<(f64, Option<
     Ok((if d.s("start") == texts.0 { was.0 } else { points(d, "start")? }, if d.s("end") == texts.1 { was.1 } else { end(d)? }))
 }
 
-/// Once Flip has changed, Start and End show the brackets as they are measured from the path's other end, edited ones
-/// too: what the command makes of them.
+/// Once Flip has changed, Start and End show the brackets as they are measured from the path's other end, an edited one
+/// too: what the command makes of them. With several objects an edited one stays as typed, since each path has a
+/// length of its own.
 fn turn_brackets(app: &DesignApp, d: &mut Dialog) {
-    let (flip, measured) = (d.b("flip"), d.b(MEASURED));
+    let (flip, measured) = (flip(d), d.fields.get(MEASURED).and_then(Value::as_bool));
     if flip == measured {
         return;
     }
-    let (Some(was), Some(path)) = (opened(d), measured_path(app, d)) else { return };
-    // A text that is no number waits, with its direction, until it is one.
-    let Ok((start, end)) = drafted_brackets(d, opened_brackets(app, d, &was, measured)) else { return };
-    let (turned, exact) = (path.mirrored(start, end), opened_brackets(app, d, &was, flip));
-    let same = |a: f64, b: f64| (a - b).abs() < 1e-6;
-    let start = if same(turned.0, exact.0) { exact.0 } else { turned.0 };
-    let end = if turned.1.zip(exact.1).is_some_and(|(a, b)| same(a, b)) { exact.1 } else { turned.1 };
-    let (start, end) = bracket_texts((start, end));
-    d.fields.insert("start".into(), json!(start));
-    d.fields.insert("end".into(), json!(end));
+    let objects = opened(d);
+    let shown = shown_fields(app, d, flip);
+    let now = |key: &str| shown.get(key).cloned().unwrap_or_default();
+    let mut turned = [("start", now("start")), ("end", now("end"))];
+    if let [object] = &objects[..] {
+        // A text that is no number waits, with its direction, until it is one.
+        let Ok((start, end)) = drafted_brackets(d, opened_brackets(app, d, object, measured)) else { return };
+        let Some(path) = path_of(app, d, object.0) else { return };
+        let (to, exact) = (path.mirrored(start, end), opened_brackets(app, d, object, flip));
+        let same = |a: f64, b: f64| (a - b).abs() < 1e-6;
+        let start = if same(to.0, exact.0) { exact.0 } else { to.0 };
+        let end = if to.1.zip(exact.1).is_some_and(|(a, b)| same(a, b)) { exact.1 } else { to.1 };
+        let (start, end) = bracket_texts((start, end));
+        turned = [("start", json!(start)), ("end", json!(end))];
+    } else {
+        for (key, value) in &mut turned {
+            if super::edited(d, key) {
+                *value = json!(d.s(key));
+            }
+        }
+    }
+    for (key, value) in turned {
+        if let Some(Value::Object(before)) = d.fields.get_mut(SHOWN) {
+            before.insert(key.into(), now(key));
+        }
+        d.fields.insert(key.into(), value);
+    }
     d.fields.insert(MEASURED.into(), json!(flip));
 }
 
 /// A field left after an edit shows the value the command takes from it: a spacing in its range, and brackets on the
 /// path that don't cross. With several objects the brackets stay as typed, for each path to stop them.
 fn settle(app: &DesignApp, d: &mut Dialog, key: &str) {
-    let Some(was) = opened(d) else { return };
     let settled = if key == "spacing" {
         spacing(d).ok().map(|v| number_text(v, 1))
-    } else if designcraft_engine::cmd::path_type::selected(&app.session).len() > 1 {
-        None
     } else {
-        let exact = opened_brackets(app, d, &was, d.b(MEASURED));
-        let (Some(path), Ok((start, end))) = (measured_path(app, d), drafted_brackets(d, exact)) else { return };
+        let objects = opened(d);
+        let [object] = &objects[..] else { return };
+        let exact = opened_brackets(app, d, object, flip(d));
+        let (Some(path), Ok((start, end))) = (path_of(app, d, object.0), drafted_brackets(d, exact)) else { return };
         let on_path = |v: f64| v.max(0.0).min(path.length());
         let last = end.map_or(path.length(), on_path);
         match (key, end) {
@@ -193,29 +224,30 @@ fn settle(app: &DesignApp, d: &mut Dialog, key: &str) {
 }
 
 /// `type.pathOptions`' params: the options that were edited, or `delete` alone.
-fn params(app: &DesignApp, d: &Dialog) -> Result<Map<String, Value>, NoNumber> {
+fn params(d: &Dialog) -> Result<Map<String, Value>, NoNumber> {
     let mut p = Map::new();
     if d.b("delete") {
         p.insert("delete".into(), json!(true));
         return Ok(p);
     }
-    let Some(was) = opened(d) else { return Ok(p) };
-    for (key, was) in [("effect", name(was.effect)), ("align", name(was.align)), ("toPath", name(was.to_path))] {
-        if d.s(key) != was {
+    if !d.fields.contains_key(OPENED) {
+        return Ok(p);
+    }
+    for key in ["effect", "align", "toPath"] {
+        if super::edited(d, key) {
             p.insert(key.into(), json!(d.s(key)));
         }
     }
-    if d.b("flip") != was.flip {
-        p.insert("flip".into(), json!(d.b("flip")));
+    if let Some(flip) = flip(d).filter(|_| super::edited(d, "flip")) {
+        p.insert("flip".into(), json!(flip));
     }
-    if d.s("spacing") != number_text(was.spacing, 1) {
+    if super::edited(d, "spacing") {
         p.insert("spacing".into(), json!(spacing(d)?));
     }
-    let texts = bracket_texts(opened_brackets(app, d, &was, d.b(MEASURED)));
-    if d.s("start") != texts.0 {
+    if super::edited(d, "start") {
         p.insert("start".into(), json!(points(d, "start")?));
     }
-    if d.s("end") != texts.1 {
+    if super::edited(d, "end") {
         p.insert("end".into(), json!(end(d)?));
     }
     Ok(p)
@@ -262,7 +294,7 @@ fn choice(ui: &mut Ui, d: &mut Dialog, lang: &str, key: &str, caption: &str, opt
 
 /// Preview on: the edited options show on the page, again after each change; off, or nothing edited: the page is as it was.
 fn preview(app: &mut DesignApp, d: &mut Dialog) {
-    let params = match params(app, d) {
+    let params = match params(d) {
         Ok(p) => p,
         Err(e) => {
             d.fields.insert("status".into(), json!(e.message(&app.ui.language)));
@@ -317,7 +349,7 @@ pub(super) fn confirm(app: &mut DesignApp, mut d: Dialog) -> Result<Value, Strin
     }
     seed(app, &mut d);
     turn_brackets(app, &mut d);
-    let result = match params(app, &d) {
+    let result = match params(&d) {
         Ok(p) if p.is_empty() => Ok(Value::Null),
         Ok(p) => app.run(COMMAND, Value::Object(p)),
         Err(e) => {

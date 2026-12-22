@@ -2544,8 +2544,12 @@ fn options_frames_fields(app: &DesignApp, units: Unit) -> Value {
         let vertical = app.session.active()?.doc.frame_vertical(item);
         Some(text_frame_fields(&item.text_frame()?.options, units, Some(item.column_measure(vertical)), &grid))
     };
-    let mut all = options_frames(app).into_iter().filter_map(fields);
-    let Some(mut shown) = all.next() else { return text_frame_fields(&Default::default(), units, None, &grid) };
+    shared_fields(options_frames(app).into_iter().filter_map(fields)).unwrap_or_else(|| text_frame_fields(&Default::default(), units, None, &grid))
+}
+
+/// The fields of the first of `all`, those in which another one differs blank (a flag null); `None` for none.
+fn shared_fields(mut all: impl Iterator<Item = Value>) -> Option<Value> {
+    let mut shown = all.next()?;
     for other in all {
         if let Value::Object(shown) = &mut shown {
             for (_, value) in shown.iter_mut().filter(|(key, value)| other.get(key.as_str()) != Some(&**value)) {
@@ -2553,7 +2557,7 @@ fn options_frames_fields(app: &DesignApp, units: Unit) -> Value {
             }
         }
     }
-    shown
+    Some(shown)
 }
 
 /// True when every text frame the dialog changes has the same inset on all four sides: the

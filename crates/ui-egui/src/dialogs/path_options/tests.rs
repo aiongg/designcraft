@@ -109,22 +109,26 @@ fn flip_turns_the_brackets_in_the_fields() {
     }
 }
 
-/// With several objects only the edited option goes to all of them; each keeps the rest of its own.
+/// A field in which the selected objects differ is blank. One set to what the first object has already goes to the others
+/// too; each keeps its own value of those left alone.
 #[test]
-fn an_edited_option_goes_to_every_selected_object() {
+fn fields_in_which_the_objects_differ_stay_each_objects_own() {
     let mut app = kit::app(1, false);
-    let a = type_on_line(&mut app, 300.0, json!({"start": 50, "end": 200, "align": "center"}));
-    let b = type_on_line(&mut app, 400.0, json!({"start": 10, "flip": true, "effect": "gravity"}));
+    let a = type_on_line(&mut app, 300.0, json!({"start": 50, "end": 200, "align": "center", "spacing": 4}));
+    let b = type_on_line(&mut app, 400.0, json!({"start": 10, "flip": true, "align": "descender", "spacing": 4}));
     app.run("selection.set", json!({"ids": [a, b]})).unwrap();
     kit::open(&mut app, "type.pathOptions");
     let mut h = kit::harness(app);
     assert!(kit::shows(&h, "Type on a Path Options (2 objects)"));
+    let d = kit::draft(&h);
+    assert_eq!((d.s("align"), d.s("start"), d.s("spacing")), (String::new(), String::new(), "4".to_owned()));
+    assert!(d.fields["flip"].is_null(), "neither on nor off");
     let (first, second, steps) = (options(&h, a), options(&h, b), kit::undo_steps(&h));
-    kit::pick(&mut h, "Align:", "Ascender");
+    let after = |was: &PathType| PathType { align: PathAlign::Center, ..was.clone() };
+    kit::pick(&mut h, "Align:", "Center");
+    assert_eq!((options(&h, a), options(&h, b), kit::undo_steps(&h)), (after(&first), after(&second), steps), "the preview");
     kit::click(&mut h, &[Role::Button], "OK", 0);
-    assert_eq!(options(&h, a), PathType { align: PathAlign::Ascender, ..first });
-    assert_eq!(options(&h, b), PathType { align: PathAlign::Ascender, ..second });
-    assert_eq!(kit::undo_steps(&h), steps + 1);
+    assert_eq!((options(&h, a), options(&h, b), kit::undo_steps(&h)), (after(&first), after(&second), steps + 1));
 }
 
 /// With the caret in the path of a threaded story the form shows that path's options, not those of the story's first

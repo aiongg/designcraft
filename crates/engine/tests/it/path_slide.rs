@@ -213,23 +213,64 @@ fn dragging_the_centre_mark_slides_and_flips() {
     }
 }
 
-/// On a closed path the type goes on over the first point with the pointer; in a document of the first
-/// composition rules it stays between that point and itself, as on an open path.
+/// Numbers from a fixed seed (xorshift).
+struct Numbers(u64);
+
+impl Numbers {
+    fn below(&mut self, n: u64) -> f64 {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        (self.0 % n) as f64
+    }
+}
+
+/// `type.pathSlide` and a drag of the centre mark move type alike, whichever way it reads: round a
+/// closed path, and between the ends of an open one. In a document of the first composition rules
+/// type doesn't run over the first point of a closed path, so there it stops as on an open one.
 #[test]
-fn the_centre_mark_goes_round_a_closed_path() {
-    for (revision, start, end) in [(1, 0.0, 80.0), (2, 580.0, 60.0)] {
+fn slides_stop_where_type_can_not_run_on() {
+    let mut numbers = Numbers(0x2545_F491_4F6C_DD1D);
+    for revision in [1, 2] {
         let mut s = new_document();
-        let id = empty_frame(&mut s, 400.0);
         s.edit(|d, _| {
             d.settings.composition_revision = revision;
             Ok(())
         })
         .unwrap();
-        set_type(&mut s, id, 480.0, Some(560.0));
-        let points: Vec<Point> = [560.0, 595.0, 20.0].iter().map(|at| along(&s, id, *at)).collect();
-        let from = along(&s, id, 520.0);
-        hand(&mut s, 1.0).drag(from, &points);
-        assert!(is_at(&s, id, start, Some(end), false), "revision {revision}: {:?}", path_type(&s, id));
+        // 400 pt long, and 600 pt round.
+        for (closed, length) in [(false, 400.0), (true, 600.0)] {
+            let id = if closed { empty_frame(&mut s, 400.0) } else { line(&mut s, 300.0) };
+            set_type(&mut s, id, 0.0, None);
+            let round = closed && doc(&s).wraps_type_on_paths();
+            assert_eq!(round, closed && revision == 2);
+            for case in 0..30 {
+                let (span, flip) = (80.0 + numbers.below(200), numbers.below(2) == 1.0);
+                // A quarter point off, so that no bracket lands on the first point of the closed path.
+                let start = numbers.below(if round { 600 } else { (length - span) as u64 }) + 0.25;
+                let by = (10.5 + numbers.below(380)) * if numbers.below(2) == 1.0 { -1.0 } else { 1.0 };
+                let on_path = |v: f64| if round { v.rem_euclid(length) } else { v };
+                let set = json!({"id": id.0, "flip": flip, "start": start, "end": on_path(start + span)});
+                let from = if round { on_path(start + by) } else { (start + by).min(length - span).max(0.0) };
+                let to = Some(on_path(from + span)).filter(|to| round || *to < length - 0.01);
+                let what = format!("revision {revision}, closed {closed}, case {case}: {set} by {by}");
+
+                run(&mut s, "type.pathOptions", set.clone());
+                run(&mut s, "type.pathSlide", json!({"id": id.0, "by": by}));
+                assert!(is_at(&s, id, from, to, flip), "{what}: {:?}", path_type(&s, id));
+
+                run(&mut s, "type.pathOptions", set);
+                // The pointer goes along the path, over the first point of the closed one.
+                let place = |by: f64| {
+                    let at = start + span / 2.0 + by;
+                    along(&s, id, if flip { length - at } else { at })
+                };
+                let points: Vec<Point> = (1..=8).map(|step| place(by * f64::from(step) / 8.0)).collect();
+                let press = place(0.0);
+                hand(&mut s, 1.0).drag(press, &points);
+                assert!(is_at(&s, id, from, to, flip), "{what}, dragged: {:?}", path_type(&s, id));
+            }
+        }
     }
 }
 
