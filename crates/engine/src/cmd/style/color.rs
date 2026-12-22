@@ -62,10 +62,27 @@ fn gradient_stops(doc: &designcraft_doc::Document, stops: &[Value], cmd: &str) -
     Ok(v)
 }
 
+/// [`gradient_stops`] of the active document, with the swatches of stops that name one `from` another
+/// document brought in: then the document's swatches with them too, for the edit to store.
+fn brought_stops(s: &Session, stops: &[Value], cmd: &str) -> Result<(Vec<designcraft_color::GradientStop>, Option<Vec<Swatch>>)> {
+    let doc = &s.doc()?.doc;
+    if stops.iter().all(|st| st.get("from").is_none_or(Value::is_null)) {
+        return Ok((gradient_stops(doc, stops, cmd)?, None));
+    }
+    let mut next = (**doc).clone();
+    let mut named = stops.to_vec();
+    for st in &mut named {
+        if let Some(name) = super::bring_swatch(s, &mut next, st, cmd)? {
+            st["swatch"] = json!(name);
+        }
+    }
+    Ok((gradient_stops(&next, &named, cmd)?, Some(next.swatches)))
+}
+
 /// The gradient `{kind?, stops}` of `cmd`'s params.
 pub(crate) fn gradient_param(doc: &designcraft_doc::Document, p: &Value, cmd: &str) -> Result<designcraft_color::Gradient> {
     let stops = p.get("stops").and_then(Value::as_array).ok_or_else(|| bad(cmd, "a gradient needs stops"))?;
-    let edit = GradientEdit { kind: gradient_kind(p, cmd)?, stops: Some(gradient_stops(doc, stops, cmd)?), reverse: false };
+    let edit = GradientEdit { kind: gradient_kind(p, cmd)?, stops: Some(gradient_stops(doc, stops, cmd)?), reverse: false, swatches: None };
     Ok(edit.apply(None))
 }
 
@@ -77,12 +94,15 @@ pub(crate) fn gradient_swatch_of(d: &mut designcraft_doc::Document, g: &designcr
 pub(super) fn apply_gradient(s: &mut Session, p: &Value) -> Result<Value> {
     const ID: &str = "object.gradient";
     let kind = gradient_kind(p, ID)?;
-    let stops = match p.get("stops").and_then(Value::as_array) {
-        Some(a) => Some(gradient_stops(&s.doc()?.doc, a, ID)?),
-        None => None,
+    let (stops, swatches) = match p.get("stops").and_then(Value::as_array) {
+        Some(a) => {
+            let (stops, swatches) = brought_stops(s, a, ID)?;
+            (Some(stops), swatches)
+        }
+        None => (None, None),
     };
     let reverse = p.get("reverse").and_then(Value::as_bool).unwrap_or(false);
-    let edit = GradientEdit { kind, stops, reverse };
+    let edit = GradientEdit { kind, stops, reverse, swatches };
     let angle = p.get("angle").and_then(Value::as_f64);
     let stroke = match str_param(p, "target") {
         None | Some("fill") => false,
@@ -105,6 +125,7 @@ pub(super) fn apply_gradient(s: &mut Session, p: &Value) -> Result<Value> {
         return Err(bad(ID, "a gradient vector applies to objects on a page; use angle for an anchored object"));
     }
     s.edit(|d, _| {
+        edit.bring(d);
         let mut out = Value::Null;
         for target in &objects {
             let Some(it) = target.item(d) else { continue };
@@ -145,9 +166,18 @@ struct GradientEdit {
     kind: Option<designcraft_color::GradientKind>,
     stops: Option<Vec<designcraft_color::GradientStop>>,
     reverse: bool,
+    /// The document's swatches with those the stops brought from another document.
+    swatches: Option<Vec<Swatch>>,
 }
 
 impl GradientEdit {
+    /// Stores the swatches the stops brought, before the edit names them.
+    fn bring(&self, d: &mut designcraft_doc::Document) {
+        if let Some(swatches) = &self.swatches {
+            d.swatches.clone_from(swatches);
+        }
+    }
+
     fn apply(&self, cur: Option<&designcraft_color::Gradient>) -> designcraft_color::Gradient {
         let mut g = cur.cloned().unwrap_or_default();
         if let Some(k) = self.kind {
@@ -209,6 +239,7 @@ fn gradient_cells(s: &mut Session, edit: &GradientEdit, angle: Option<f64>) -> R
         return Ok(out);
     }
     s.edit(|d, _| {
+        edit.bring(d);
         let (owners, cur_name, cur, g, _) = plan(d)?;
         let name = gradient_swatch(d, cur_name, cur.as_ref(), &g);
         let t = d.story_mut(sel.story).and_then(|x| x.find_table_mut(sel.table)).ok_or_else(|| bad(ID, "no table"))?;

@@ -99,7 +99,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Copy Swatches to Document",
             [],
             None,
-            "{names: [string], to: index of an open document, or its [uid, epoch] (ui.inspect)} → {added: [names there], reused: [names], renamed: {name: name there}, unknown: [names]} — with the swatches they are made from; one that document defines alike is reused, one it defines differently comes in as \"<name> 2\"; special swatches are skipped; one undo step in that document",
+            "{names: [string], from?: document (default the active one), to: document (its index among the open ones, or its [uid, epoch] (ui.inspect))} → {added: [names there], reused: [names], renamed: {name: name there}, unknown: [names]} — with the swatches they are made from; one that document defines alike is reused, one it defines differently comes in as \"<name> 2\"; an unnamed color or gradient is listed there, a gradient as \"New Gradient Swatch\"; special swatches are skipped; one undo step in that document",
             has_doc,
             copy
         ),
@@ -331,23 +331,80 @@ fn document_param(s: &Session, id: &str, to: Option<&Value>) -> Result<usize> {
     found.ok_or_else(|| bad(id, "no such document"))
 }
 
+/// Lists the unnamed swatches among `names`, which `op` and `done` say how they came into `d`: a
+/// gradient as "New Gradient Swatch", a colour under its values. The names that changed: (old, new).
+fn list_unnamed(
+    d: &mut Document,
+    names: &BTreeSet<String>,
+    op: &mut SwatchAdoption,
+    done: &mut designcraft_doc::AdoptedSwatches,
+) -> Result<Vec<(String, String)>> {
+    let mut changed = Vec::new();
+    for name in names {
+        let here = op.renamed.get(name).unwrap_or(name).clone();
+        let Some(w) = d.swatches.iter_mut().find(|w| w.name == here && w.hidden) else { continue };
+        w.hidden = false;
+        let mut new = here.clone();
+        if matches!(w.value, designcraft_color::SwatchValue::Gradient { .. }) {
+            check_text_nesting(d, "swatch.copy")?;
+            new = designcraft_doc::Styles::unique_name(|n| d.swatch(n).is_some(), "New Gradient Swatch");
+            if let Some(w) = d.swatches.iter_mut().find(|w| w.name == here) {
+                (w.name, w.named) = (new.clone(), true);
+            }
+            d.rename_swatch_refs(&here, &new);
+            changed.push((here.clone(), new.clone()));
+        }
+        // It is new in the list, also where the document had it unlisted.
+        done.added.retain(|n| *n != here);
+        done.reused.retain(|n| *n != here);
+        done.added.push(new.clone());
+        if new != *name {
+            op.renamed.insert(name.clone(), new);
+        }
+    }
+    Ok(changed)
+}
+
+/// The name in `d` of the swatch `v.swatch`, brought in from the open document `v.from` with what it is
+/// made from (as `swatch.copy` does); `None` when `v` names no other document.
+pub(crate) fn bring_swatch(s: &Session, d: &mut Document, v: &Value, id: &str) -> Result<Option<String>> {
+    let Some(from) = v.get("from").filter(|v| !v.is_null()) else { return Ok(None) };
+    let from = document_param(s, id, Some(from))?;
+    if s.active_index() == Some(from) {
+        return Ok(None);
+    }
+    let name = str_param(v, "swatch").ok_or_else(|| bad(id, "`from` needs `swatch`"))?;
+    let src = &s.documents()[from].doc;
+    if src.swatch(name).is_none() {
+        return Err(crate::EngineError::Other(crate::cmd::paint::SWATCH_GONE.into()));
+    }
+    let mut op = SwatchAdoption::new(SwatchClash::Number);
+    d.adopt_swatches(&src.swatches, BTreeSet::from([name.to_string()]), &mut op);
+    Ok(Some(op.renamed.remove(name).unwrap_or_else(|| name.to_string())))
+}
+
 fn copy(s: &mut Session, p: &Value) -> Result<Value> {
     const ID: &str = "swatch.copy";
     let names = some_names(ID, p)?;
     let to = document_param(s, ID, p.get("to"))?;
-    if s.active_index() == Some(to) {
+    let from = match p.get("from").filter(|v| !v.is_null()) {
+        Some(from) => document_param(s, ID, Some(from))?,
+        None => s.active_index().ok_or(crate::EngineError::NoDocument)?,
+    };
+    if from == to {
         return Err(bad(ID, "choose another document"));
     }
     if s.documents().get(to).is_some_and(|st| st.interaction.is_some()) {
         return Err(bad(ID, "the other document has a change in progress: finish or cancel it first"));
     }
-    let src = s.doc()?.doc.clone();
+    let src = s.documents()[from].doc.clone();
     let (known, unknown): (BTreeSet<String>, BTreeSet<String>) = names.into_iter().partition(|n| src.swatch(n).is_some());
     let known: BTreeSet<String> = known.into_iter().filter(|n| src.swatch(n).is_some_and(|w| !w.locked)).collect();
     // On a copy first: a copy that brings nothing leaves no undo step there.
     let mut there: Document = (*s.documents()[to].doc).clone();
     let mut op = SwatchAdoption::new(SwatchClash::Number);
-    let mut done = there.adopt_swatches(&src.swatches, known, &mut op);
+    let mut done = there.adopt_swatches(&src.swatches, known.clone(), &mut op);
+    let listed = list_unnamed(&mut there, &known, &mut op, &mut done)?;
     done.reused.retain(|n| src.swatch(n).is_some_and(|w| !w.locked));
     if there.swatches != s.documents()[to].doc.swatches {
         s.in_document(to, |s| -> Result<()> {
@@ -359,9 +416,12 @@ fn copy(s: &mut Session, p: &Value) -> Result<Value> {
                 pasteboard_bounds: st.pasteboard_bounds.clone(),
             };
             s.edit(|d, _| {
-                d.swatches = there.swatches;
+                *d = there;
                 Ok(())
             })?;
+            for (old, new) in &listed {
+                crate::cmd::text::rename_typing_swatch(s, old, new);
+            }
             s.record_undo_entry(before);
             Ok(())
         })?;

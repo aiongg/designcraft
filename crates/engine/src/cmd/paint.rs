@@ -9,7 +9,7 @@ use super::{CommandSpec, bad, cmd, has_doc, str_param, targets};
 use crate::{EngineError, Result, Session};
 
 const LOCKED: &str = "That object is locked";
-const SWATCH_GONE: &str = "That swatch is no longer in the document.";
+pub(super) const SWATCH_GONE: &str = "That swatch is no longer in the document.";
 const NO_IMAGE_STROKE: &str = "A placed image takes no stroke. Select the frame to stroke it.";
 const NO_IMAGE_GRADIENT: &str = "A gradient can't colour an image. Use the frame's fill.";
 const NO_IMAGE_COLOUR: &str = "Only greyscale and bitmap images take a colour. Select the frame to colour the area behind it.";
@@ -279,13 +279,17 @@ fn apply_paint(s: &mut Session, p: &Value) -> Result<Value> {
     };
     let d = &s.doc()?.doc;
     let target = painted_param(d, p.get("to").ok_or_else(|| bad(ID, "missing to"))?, ID, "to")?;
-    let name = str_param(v, "swatch");
+    // Applied to a copy first: a drop that changes nothing leaves no undo step and no swatch behind.
+    let mut next = (**d).clone();
+    let asked = str_param(v, "swatch");
+    let brought = super::style::bring_swatch(s, &mut next, v, ID)?;
+    let name = brought.or_else(|| asked.filter(|n| d.swatch(n).is_some()).map(str::to_string));
     let gradient = v.get("gradient").filter(|g| !g.is_null());
-    let paint = match (name.filter(|n| d.swatch(n).is_some()), v.get("color").filter(|c| !c.is_null()), gradient) {
-        (Some(name), _, _) => Paint::Swatch(name.to_string()),
+    let paint = match (name, v.get("color").filter(|c| !c.is_null()), gradient) {
+        (Some(name), _, _) => Paint::Swatch(name),
         (None, Some(c), _) => Paint::Colour(super::style::read_color(c).map_err(|e| bad(ID, format!("paint.color: {e}")))?),
         (None, None, Some(g)) => Paint::Gradient(super::style::gradient_param(d, g, ID)?),
-        (None, None, None) if name.is_some() => return Err(refusal(SWATCH_GONE)),
+        (None, None, None) if asked.is_some() => return Err(refusal(SWATCH_GONE)),
         (None, None, None) => return Err(bad(ID, "paint needs a swatch, a color or a gradient")),
     };
     // An angle that comes with the paint replaces the target's own, and the Gradient Swatch tool's vector with it.
@@ -298,8 +302,6 @@ fn apply_paint(s: &mut Session, p: &Value) -> Result<Value> {
         return Err(refusal(LOCKED));
     }
     let anchored = target.is_anchored(d);
-    // Applied to a copy first: a drop that changes nothing leaves no undo step and no swatch behind.
-    let mut next = (**d).clone();
     let swatch = match &paint {
         Paint::Swatch(name) => name.clone(),
         Paint::Colour(c) => super::style::color_swatch(&mut next, *c),
@@ -340,7 +342,7 @@ pub(super) fn specs() -> Vec<CommandSpec> {
         "Apply Swatch",
         [],
         None,
-        "{to: id | {story, index, id (default the anchored object, else a member of its group), table, row, col (for an object in a table cell), note (for one in a footnote)}, slot: fill|stroke, paint: {swatch?: name, color? (as object.color), gradient?: {kind, stops (as object.gradient), angle?}, angle?: degrees or null, tint?: 0..1 (default 1)}} → {changed: 0|1, swatch, target: object|anchored} — what a color dropped on an object does: one object's fill or stroke takes the paint, selected or not, and the selection stays. `swatch` is used while the document has it, else `color` or `gradient`; a stroke without weight gets the default one; an `angle` replaces the object's own gradient angle and vector. A locked object, or one in a locked group, frame or layer, is refused",
+        "{to: id | {story, index, id (default the anchored object, else a member of its group), table, row, col (for an object in a table cell), note (for one in a footnote)}, slot: fill|stroke, paint: {swatch?: name, from?: the open document `swatch` is in when it isn't the active one (its index or [uid, epoch], as swatch.copy), color? (as object.color), gradient?: {kind, stops (as object.gradient), angle?}, angle?: degrees or null, tint?: 0..1 (default 1)}} → {changed: 0|1, swatch, target: object|anchored} — what a color dropped on an object does: one object's fill or stroke takes the paint, selected or not, and the selection stays. `swatch` is used while the document has it, else `color` or `gradient`; a swatch `from` another document is brought in first as swatch.copy does, in the same undo step; a stroke without weight gets the default one; an `angle` replaces the object's own gradient angle and vector. A locked object, or one in a locked group, frame or layer, is refused",
         has_doc,
         apply_paint
     )]

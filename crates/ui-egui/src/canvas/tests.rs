@@ -6368,6 +6368,46 @@ mod swatch_drop_tests {
         assert_eq!(h.state().session.active().unwrap().selection.items, [designcraft_doc::ItemId(source)], "the selection stays");
     }
 
+    /// The Fill box dragged while another document comes to the front, as a rest on its tab does, gives the object there
+    /// the swatch of the document the drag started in, not that document's own of the same name. Once the first document
+    /// is closed, the drop changes nothing and says so.
+    #[test]
+    fn a_box_dropped_in_another_document_brings_its_own_swatch() {
+        for close in [false, true] {
+            let (mut app, target) = app();
+            app.run("swatch.create", json!({"name": "Accent", "color": "#c02010"})).unwrap();
+            app.run("file.new", json!({})).unwrap();
+            app.run("swatch.create", json!({"name": "Accent", "color": "#1020c0"})).unwrap();
+            app.run("object.fill", json!({"swatch": "Accent"})).unwrap();
+            let mut h = harness(app);
+            let accent = h.state().session.active().unwrap().doc.swatch("Accent").unwrap().clone();
+            let well = h.get_by_label("Fill").rect().center();
+            press_and_move(&mut h, well, well + vec2(200.0, 0.0));
+            h.state_mut().run("file.activate", json!({"index": 0})).unwrap();
+            if close {
+                h.state_mut().run("file.close", json!({"index": 1})).unwrap();
+            }
+            steps(&mut h, 2);
+            let (before, undo) = (h.state().session.active().unwrap().doc.clone(), undo_len(&h));
+            let to = on_screen(&h, before.item(target).unwrap().bounds().center());
+            event(&mut h, Event::PointerMoved(to));
+            event(&mut h, Event::PointerButton { pos: to, button: PointerButton::Primary, pressed: false, modifiers: Modifiers::NONE });
+            steps(&mut h, 4);
+            let doc = h.state().session.active().unwrap().doc.clone();
+            if close {
+                assert_eq!(doc.item(target), before.item(target));
+                assert_eq!(doc.swatches, before.swatches);
+                assert_eq!(undo_len(&h), undo, "no undo step");
+                assert!(h.state().ui.status.contains("no longer open"), "{:?}", h.state().ui.status);
+            } else {
+                let fill = doc.item(target).unwrap().fill.swatch.clone();
+                assert_ne!(fill, "Accent", "not the swatch of the same name here");
+                assert!(doc.swatch(&fill).is_some_and(|w| w.same_definition(&accent)));
+                assert_eq!(undo_len(&h), undo + 1, "one undo step");
+            }
+        }
+    }
+
     /// Boxes of a selection whose fills differ show no one paint, so a drag from the Fill box carries nothing.
     #[test]
     fn a_mixed_fill_box_drags_nothing() {
