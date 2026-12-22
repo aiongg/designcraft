@@ -146,27 +146,28 @@ fn pages_of_several_sizes_are_refused_only_when_imposed_together() {
     assert!(near(parts[0].0.0, 400.0) && near(parts[2].0.0, 500.0), "each imposition's sheet follows its pages: {parts:?}");
 }
 
-/// Perfect bound pages reach into the gap by the bleed between pages, and never show the page they
-/// face in the document there.
+/// Perfect bound pages reach into the gap by the bleed between pages: an object across the spine of
+/// two facing pages goes on past each page's edge.
 #[test]
 fn bleed_between_pages_crosses_into_the_gap() {
-    let mut s = document(8, json!({"facingPages": false}));
-    // Page 3 is a right-hand page: its spine is at its left edge.
+    let mut s = document(8, json!({}));
+    // Pages 2 and 3 face each other; the box lies 20 pt on page 3 and 6 pt on page 2.
     ink(&mut s, 3, -6.0, 20.0);
+    // The box on the printer spread of pages 6 and 3, and on the one of 2 and 7.
     let gap = |s: &mut Session, bleed: f64, creep: f64| {
         let params = json!({"type": "perfectBound", "signatureSize": 8, "spaceBetween": 12, "bleedBetween": bleed, "creep": creep});
-        let runs = &sheets(s, params)[2].1;
-        assert_eq!(runs.len(), 1, "{runs:?}");
-        runs[0].0
+        let drawn = sheets(s, params);
+        let (on_3, on_2) = (&drawn[2].1, &drawn[1].1);
+        assert!(on_3.len() == 1 && on_2.len() == 1, "{drawn:?}");
+        (on_3[0].0, on_2[0].1)
     };
-    let (none, some, all) = (gap(&mut s, 0.0, 0.0), gap(&mut s, 4.0, 0.0), gap(&mut s, 6.0, 0.0));
-    assert!(near(none, 212.0) && near(some, 208.0) && near(all, 206.0), "{none} {some} {all}");
+    // Page 3 starts at 212 and page 2 ends at 200, with the gap between them.
+    for (bleed, from, to) in [(0.0, 212.0, 200.0), (4.0, 208.0, 204.0), (6.0, 206.0, 206.0)] {
+        let (start, end) = gap(&mut s, bleed, 0.0);
+        assert!(near(start, from) && near(end, to), "{bleed}: {start} {end}");
+    }
     // Creep closes the inner sheet's gap: the pages meet in the middle without crossing it.
-    assert!(near(gap(&mut s, 6.0, -12.0), 206.0));
-    let mut facing = document(8, json!({}));
-    ink(&mut facing, 2, 0.0, 200.0);
-    let params = json!({"type": "perfectBound", "signatureSize": 8, "spaceBetween": 12, "bleedBetween": 6});
-    assert!(sheets(&mut facing, params)[2].1.is_empty(), "page 3 doesn't repeat page 2 in its strip");
+    assert!(near(gap(&mut s, 6.0, -12.0).0, 206.0));
 }
 
 #[test]

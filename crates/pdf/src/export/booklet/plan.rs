@@ -594,27 +594,20 @@ fn points(v: f64) -> String {
 
 /// What cell `cell` of `spread` draws of its page at `(si, pi)`, in the coordinates of the page's
 /// document spread: the page; the document bleed above, below and at the printer spread's outer
-/// edges; and for perfect bound a strip past the edge at the spine, without the area of the other
-/// pages of the document spread and never past the middle of the gap that creep leaves.
-pub(super) fn cell_area(doc: &Document, opts: &BookletOptions, spread: &BookletSpread, cell: usize, (si, pi): (usize, usize)) -> Vec<Rect> {
-    let Some(sp) = doc.spreads.get(si) else { return Vec::new() };
-    let Some(page) = sp.pages.get(pi) else { return Vec::new() };
+/// edges; and for perfect bound a strip past the edge at the spine, with whatever the document
+/// spread has there (the facing page's edge too), never past the middle of the gap creep leaves.
+pub(super) fn cell_area(doc: &Document, opts: &BookletOptions, spread: &BookletSpread, cell: usize, (si, pi): (usize, usize)) -> Option<Rect> {
+    let page = doc.spreads.get(si)?.pages.get(pi)?;
     let bleed = used_bleed(doc, &opts.pdf);
-    let (l, r) = bleed_lr(page.side, bleed);
+    let (outer_left, outer_right) = bleed_lr(page.side, bleed);
+    let spine = if opts.kind == BookletKind::PerfectBound {
+        let toward = spread.shifts.first().copied().unwrap_or(0.0);
+        opts.bleed_between.min(opts.space_between / 2.0 - toward).max(0.0)
+    } else {
+        0.0
+    };
+    let left = if cell == 0 { outer_left } else { spine };
+    let right = if cell + 1 == spread.cells.len() { outer_right } else { spine };
     let trim = page.bounds();
-    let last = cell + 1 == spread.cells.len();
-    let area = Rect::new(trim.x0 - if cell == 0 { l } else { 0.0 }, trim.y0 - bleed[0], trim.x1 + if last { r } else { 0.0 }, trim.y1 + bleed[1]);
-    let toward = spread.shifts.first().copied().unwrap_or(0.0);
-    let width = opts.bleed_between.min(opts.space_between / 2.0 - toward);
-    if opts.kind != BookletKind::PerfectBound || width <= TOLERANCE {
-        return vec![area];
-    }
-    let strip = if cell == 0 { Rect::new(trim.x1, area.y0, trim.x1 + width, area.y1) } else { Rect::new(trim.x0 - width, area.y0, trim.x0, area.y1) };
-    let others = sp.pages.iter().enumerate().filter(|(i, _)| *i != pi);
-    let free = others.fold(vec![strip], |free, (_, other)| cut(&free, other.bounds()));
-    if free == [strip] {
-        // One rectangle, so no seam shows at the page's edge.
-        return vec![area.union(strip)];
-    }
-    std::iter::once(area).chain(free).collect()
+    Some(Rect::new(trim.x0 - left, trim.y0 - bleed[0], trim.x1 + right, trim.y1 + bleed[1]))
 }

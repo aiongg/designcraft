@@ -152,17 +152,16 @@ fn write_booklet_inner(doc: &Document, cache: &Cache, opts: &BookletOptions, pla
     };
     let locate = |cell: Option<usize>| cell.and_then(|abs| doc.page_loc(abs));
     // Each page with the area of its document spread it draws, by printer spread and cell.
-    type Drawn = (usize, (usize, usize), Vec<Rect>);
+    type Drawn = (usize, (usize, usize), Rect);
     let drawn: Vec<Vec<Drawn>> = plan
         .spreads
         .iter()
         .map(|spread| {
             let pages = spread.cells.iter().enumerate().filter_map(|(cell, page)| Some((cell, locate(*page)?)));
-            pages.map(|(cell, at)| (cell, at, plan::cell_area(doc, opts, spread, cell, at))).collect()
+            pages.filter_map(|(cell, at)| Some((cell, at, plan::cell_area(doc, opts, spread, cell, at)?))).collect()
         })
         .collect();
-    let bounds = |areas: &[Rect]| areas.iter().copied().reduce(|a, b| a.union(b)).unwrap_or(Rect::ZERO);
-    let views: Vec<(usize, Rect)> = drawn.iter().flatten().map(|(_, (si, _), areas)| (*si, bounds(areas))).collect();
+    let views: Vec<(usize, Rect)> = drawn.iter().flatten().map(|(_, (si, _), area)| (*si, *area)).collect();
     ex.placed_widths = ex.placed_widths_on(&views);
     let title = pdf_opts.title.clone().unwrap_or_else(|| doc.title.clone());
     let created = pdf_opts.created.or_else(export_time);
@@ -181,11 +180,11 @@ fn write_booklet_inner(doc: &Document, cache: &Cache, opts: &BookletOptions, pla
         if let Some(clip) = &margins {
             s.push_clip_path(clip, &FillRule::NonZero);
         }
-        for (cell, (si, pi), areas) in pages {
+        for (cell, (si, pi), area) in pages {
             let Some(p) = doc.spreads.get(*si).and_then(|sp| sp.pages.get(*pi)) else { continue };
             let x = part.cell_x(*cell, spread.shifts.get(*cell).copied().unwrap_or(0.0));
-            ex.clip = bounds(areas);
-            draw_clipped(&mut s, Affine::translate((x - p.x, 0.0)), areas, |s| ex.spread(s, *si));
+            ex.clip = *area;
+            draw_clipped(&mut s, Affine::translate((x - p.x, 0.0)), *area, |s| ex.spread(s, *si));
         }
         if pdf_opts.marks.any() {
             let names: Vec<String> = spread.cells.iter().flatten().map(|abs| doc.page_name(*abs)).collect();
