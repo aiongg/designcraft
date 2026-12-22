@@ -1,6 +1,6 @@
 //! Import options of a placed graphic: which pages of a PDF, an .ai file or a layout document, the box a page is cropped
 //! to and its paper, with a preview beside them. The same dialog shows another page of placed PDFs (Object › Placed PDF
-//! Page).
+//! Page), and has the options of the file a graphic is relinked to.
 
 mod general;
 mod image;
@@ -8,6 +8,7 @@ mod layers;
 #[cfg(test)]
 pub(super) mod option_tests;
 mod preview;
+mod relink;
 
 use super::Dialog;
 use super::framework::{Form, body_room, main_window_rect};
@@ -29,6 +30,7 @@ use serde_json::{Map, Value, json};
 
 pub(crate) use general::crop_label;
 pub(crate) use preview::Preview;
+pub(crate) use relink::ask_relink;
 
 pub(crate) const ID: &str = "graphicImport";
 /// The name scripts opened the dialog by when it served PDFs alone.
@@ -52,7 +54,7 @@ enum Job {
     Place,
     /// Shows another page of the placed PDFs `ids`.
     ReplacePage,
-    /// Relinks placed graphics to the file.
+    /// Relinks a placed graphic to the file.
     Relink,
 }
 
@@ -60,7 +62,7 @@ impl Job {
     fn of(d: &Dialog) -> Self {
         if d.b("replace") {
             Self::ReplacePage
-        } else if d.b("relink") {
+        } else if d.fields.get(relink::GRAPHIC).is_some_and(Value::is_object) {
             Self::Relink
         } else {
             Self::Place
@@ -143,6 +145,9 @@ pub(crate) fn place_dialog(options: &crate::place_options::PlaceOptions, source:
 pub(crate) fn scripted_dialog(app: &mut DesignApp, fields: Value) -> Dialog {
     let Value::Object(mut fields) = fields else { return Dialog::new(ID, json!({})) };
     fields.remove(JOB);
+    if fields.get(relink::GRAPHIC).is_some_and(Value::is_object) {
+        return relink::scripted(app, &fields).unwrap_or_else(|| Dialog::new(ID, Value::Object(fields)));
+    }
     if fields.get("replace").and_then(Value::as_bool) != Some(true)
         && let Some(path) = fields.get("path").and_then(Value::as_str).map(str::to_string)
         && app.ask_scripted(&path, &fields)
@@ -257,14 +262,19 @@ fn previewed_page(d: &Dialog, facts: &Facts) -> Result<u32, Problem> {
     }
 }
 
+/// Which pages OK takes, `pageChoice`. A graphic that is placed already shows one: the page in the preview.
+fn page_choice(d: &Dialog) -> String {
+    if Job::of(d) == Job::Place { d.s("pageChoice") } else { "previewed".into() }
+}
+
 /// How many pages OK places.
 fn chosen(d: &Dialog, facts: &Facts) -> Result<usize, Problem> {
     if !facts.paged() {
         return Ok(1);
     }
-    let list = match d.s("pageChoice").as_str() {
-        "all" if Job::of(d) != Job::ReplacePage => "all".to_string(),
-        "range" if Job::of(d) != Job::ReplacePage => d.s("range"),
+    let list = match page_choice(d).as_str() {
+        "all" => "all".to_string(),
+        "range" => d.s("range"),
         _ => return previewed_page(d, facts).map(|_| 1),
     };
     parse_page_list(&list, facts.pages).map(|pages| pages.len()).map_err(|e| Problem::List(e, facts.artboards))
@@ -279,7 +289,7 @@ pub(super) fn problem(d: &Dialog) -> Option<Problem> {
 fn import_param(d: &Dialog, facts: &Facts) -> Value {
     let mut import = Map::new();
     if facts.paged() {
-        let pages = match d.s("pageChoice").as_str() {
+        let pages = match page_choice(d).as_str() {
             "all" => json!("all"),
             "range" => json!(d.s("range").trim()),
             _ => json!(previewed_page(d, facts).unwrap_or(0).saturating_add(1)),
@@ -317,8 +327,7 @@ pub(super) fn confirm(app: &mut DesignApp, d: Dialog) -> Result<Value, String> {
     match Job::of(&d) {
         Job::Place => confirm_place(app, d),
         Job::ReplacePage => confirm_page(app, d),
-        // Links › Relink opens no import options.
-        Job::Relink => keep(app, d, "Relinking doesn't take import options".into()),
+        Job::Relink => relink::confirm(app, d),
     }
 }
 

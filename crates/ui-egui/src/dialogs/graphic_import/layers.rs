@@ -4,7 +4,7 @@
 use super::super::Dialog;
 use super::super::frame_forms::{captioned, field, select};
 use super::super::layer_list::{self, Layer};
-use super::Facts;
+use super::{Facts, Job, relink};
 use crate::DesignApp;
 use crate::i18n::tr;
 use craft_ui_widgets::contract::{Props as _, ShowContainer as _};
@@ -28,11 +28,32 @@ pub(super) fn add_defaults(info: &Value, fields: &mut Map<String, Value>) {
     }
 }
 
-/// The file's layers with the choices made. The draft's rows are matched by place and name, else by name alone: a
-/// script gives some rows only, and the file can change while the dialog is open.
+/// The draft fields of a file that takes the place of one of its type, whose placements hide the layers `hidden` (`None`:
+/// they show them as the file does) and keep to `update`. A choice of layers this file has none of ends with the old one.
+pub(super) fn add_choices(info: &Value, hidden: Option<&[String]>, update: UpdateLayers, fields: &mut Map<String, Value>) {
+    let mut layers = file_layers(info);
+    if layers.is_empty() {
+        return;
+    }
+    if let Some(hidden) = hidden.filter(|hidden| hidden.is_empty() || layers.iter().any(|layer| hidden.contains(&layer.name))) {
+        for layer in &mut layers {
+            layer.visible = !hidden.contains(&layer.name);
+        }
+    }
+    fields.insert("layers".into(), layers.iter().map(Layer::draft).collect());
+    fields.insert("updateLayers".into(), json!(update.name()));
+}
+
+/// The file's layers with the choices made.
 fn layers(d: &Dialog) -> Vec<Layer> {
+    with_rows(d, d.fields.get("layers"))
+}
+
+/// The file's layers, shown and hidden as `rows` say. The rows are matched by place and name, else by name alone: a
+/// script gives some rows only, and the file can change while the dialog is open.
+fn with_rows(d: &Dialog, rows: Option<&Value>) -> Vec<Layer> {
     let mut layers = d.fields.get("info").map(file_layers).unwrap_or_default();
-    let Some(rows) = d.fields.get("layers").and_then(Value::as_array) else { return layers };
+    let Some(rows) = rows.and_then(Value::as_array) else { return layers };
     let by_name: HashMap<&str, bool> = rows.iter().filter_map(|row| Some((row["name"].as_str()?, row["visible"].as_bool()?))).collect();
     for (at, layer) in layers.iter_mut().enumerate() {
         let own = rows.get(at).filter(|row| row["name"].as_str() == Some(layer.name.as_str())).and_then(|row| row["visible"].as_bool());
@@ -67,11 +88,16 @@ pub(super) fn add_params(d: &Dialog, import: &mut Map<String, Value>) {
     if !shown(d) {
         return;
     }
-    let changes: Vec<Value> = layers(d).iter().filter(|layer| layer.visible != layer.original).map(Layer::change).collect();
-    if !changes.is_empty() {
+    let layers = layers(d);
+    let changes: Vec<Value> = layers.iter().filter(|layer| layer.visible != layer.original).map(Layer::change).collect();
+    // A graphic that is relinked has a choice already. Left alone here, each of its placements goes on with its own; an
+    // empty list goes back to what the file shows.
+    let relinks = Job::of(d) == Job::Relink;
+    let chosen = if relinks { layers != with_rows(d, d.fields.get(relink::OPENED).map(|opened| &opened["layers"])) } else { !changes.is_empty() };
+    if chosen {
         import.insert("layers".into(), json!(changes));
     }
-    if let Some(update) = UpdateLayers::from_name(&d.s("updateLayers")).filter(|update| *update != UpdateLayers::default()) {
+    if let Some(update) = UpdateLayers::from_name(&d.s("updateLayers")).filter(|update| relinks || *update != UpdateLayers::default()) {
         import.insert("updateLayers".into(), json!(update.name()));
     }
 }

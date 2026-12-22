@@ -1,5 +1,6 @@
 use super::{DesignApp, FIELD_H, Tokens, Value, block, divider, json, sel_info, sub, units};
 use crate::app::file_dialogs::Bound;
+use crate::app::import_queue::Source;
 
 mod clip;
 pub(crate) mod columns;
@@ -128,7 +129,7 @@ fn relink_placement(app: &mut DesignApp, item: u64, asset: u64) {
 }
 
 /// Asks for the new file of `target`, the selector of `links.relink`; `asset` is the graphic it shows, `None` for a
-/// linked story.
+/// linked story. With File › Place Options › Show Import Options on, a graphic's file is asked about first.
 fn relink_target(app: &mut DesignApp, mut target: Value, asset: Option<u64>) {
     if asset.is_some() && app.ui.relink_search_folder {
         target["findOthers"] = json!(true);
@@ -136,6 +137,9 @@ fn relink_target(app: &mut DesignApp, mut target: Value, asset: Option<u64>) {
     let start = app.relink_start_folder(asset);
     let asked = app.ask_open_at("relink", Bound::Document, start, move |app, path| {
         app.remember_relink_pick(&path);
+        if asset.is_some() && crate::dialogs::graphic_import::ask_relink(app, &target, &Source::Path(path.clone())) {
+            return Ok(Value::Null);
+        }
         if let Ok(r) = app.run("links.relink", crate::app::file_dialogs::with_path(&target, "path", path)) {
             crate::dialogs::relink_forms::relink_status(app, &r);
         }

@@ -13,9 +13,9 @@ use egui::Ui;
 use serde_json::json;
 
 pub(super) fn show(ui: &mut Ui, d: &mut Dialog, facts: &Facts, lang: &str) {
-    let placing = Job::of(d) != Job::ReplacePage;
+    let job = Job::of(d);
     Stack::new().id_salt("graphic_import_general").show(ui, |ui, _| {
-        if placing && facts.pages > 1 {
+        if job == Job::Place && facts.pages > 1 {
             pages(ui, d, facts, lang);
         }
         if facts.pdf() {
@@ -25,7 +25,7 @@ pub(super) fn show(ui: &mut Ui, d: &mut Dialog, facts: &Facts, lang: &str) {
                     d.fields.insert("crop".into(), json!(next));
                 }
             });
-            if placing {
+            if job != Job::ReplacePage {
                 check(ui, d, "transparent", tr(lang, "Transparent Background"), true);
             }
         } else {

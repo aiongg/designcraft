@@ -785,6 +785,15 @@ impl DesignApp {
             if self.activate_import_target(&request).is_err() {
                 continue;
             }
+            let one = request.purpose.strip_prefix("relink:").and_then(|a| a.parse::<u64>().ok());
+            if let (Some(aid), Some(file)) = (one, batch.first())
+                && self.ui.place_options.show_import_options
+            {
+                let source = Source::Bytes { name: file_name_of(&file.name).to_string(), bytes: std::sync::Arc::new(file.bytes.clone()) };
+                if dialogs::graphic_import::ask_relink(self, &json!({"asset": aid}), &source) {
+                    continue;
+                }
+            }
             // A file from a chosen folder is named by its path in it (which tells same-named
             // files apart).
             let list: Vec<Value> = batch
@@ -792,32 +801,34 @@ impl DesignApp {
                 .map(|f| json!({"name": file_name_of(&f.name), "path": f.name, "base64": designcraft_engine::cmd::base64_encode(&f.bytes)}))
                 .collect();
             let mut params = json!({"files": list});
-            if let Some(aid) = request.purpose.strip_prefix("relink:").and_then(|a| a.parse::<u64>().ok()) {
+            if let Some(aid) = one {
                 params["asset"] = json!(aid);
             }
             match self.run("links.relinkFiles", params) {
-                Ok(v) => {
-                    let n = v["relinked"].as_u64().unwrap_or(0);
-                    let unsure = v["ambiguous"].as_array().map_or(0, Vec::len);
-                    if v["failed"].as_array().is_some_and(|f| !f.is_empty()) {
-                        // Matching files that couldn't be used: their graphics stay missing.
-                        self.status(dialogs::relink_forms::relinked_text(self, &v));
-                    } else if unsure > 0 {
-                        // Files named like graphics they couldn't be told apart for: neither
-                        // relinked nor placed.
-                        self.status(
-                            crate::i18n::tr(&self.ui.language, "Relinked {count}; {unsure} left missing: same-named files couldn't be told apart")
-                                .replace("{count}", &n.to_string())
-                                .replace("{unsure}", &unsure.to_string()),
-                        );
-                    } else {
-                        self.status(crate::i18n::tr(&self.ui.language, "Relinked {count}").replace("{count}", &n.to_string()));
-                    }
-                }
+                Ok(v) => self.relinked_files_status(&v),
                 Err(e) => self.status(e),
             }
         }
         rest
+    }
+
+    /// The status line after a `links.relinkFiles`, which answered `v`.
+    pub(crate) fn relinked_files_status(&mut self, v: &Value) {
+        let n = v["relinked"].as_u64().unwrap_or(0);
+        let unsure = v["ambiguous"].as_array().map_or(0, Vec::len);
+        if v["failed"].as_array().is_some_and(|f| !f.is_empty()) {
+            // Matching files that couldn't be used: their graphics stay missing.
+            self.status(dialogs::relink_forms::relinked_text(self, v));
+        } else if unsure > 0 {
+            // Files named like graphics they couldn't be told apart for: neither relinked nor placed.
+            self.status(
+                crate::i18n::tr(&self.ui.language, "Relinked {count}; {unsure} left missing: same-named files couldn't be told apart")
+                    .replace("{count}", &n.to_string())
+                    .replace("{unsure}", &unsure.to_string()),
+            );
+        } else {
+            self.status(crate::i18n::tr(&self.ui.language, "Relinked {count}").replace("{count}", &n.to_string()));
+        }
     }
 
     /// Applies what the background checks of linked files found, shows the notice about images

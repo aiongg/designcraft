@@ -76,6 +76,7 @@ are not checked; the package it writes is), as is input it queues that would, an
 - `pngTransparency` (default true), `pngBackground` (`none`, `white` or `file`), `pngGammaOn` and `pngGamma` (0.01 to 3.0): how a PNG is read. The gamma defaults to the file's.
 - `layers`: `[{name, visible}]`, the layers of a PDF or .ai file to show and hide; the ones left out show as in the file. Read back, each row also has its `depth` and `original`, what the file shows. `updateLayers`: `keep` or `file`, what Update Link does with the choice.
 - `tab`: `general`, `image` or `layers`, the tab shown.
+- `relink`: `{asset}` or `{item}`, with `findOthers?`, as `links.relink` takes them. OK then relinks that graphic to the file at `path` instead of placing it. The fields not given are the graphic's own, for a file of the same type.
 - `target`: the document's uid. `append`: queue after what the place cursor holds. `frame`: the frame to place into.
 
 `ui.dialog.confirm` with pages the file doesn't have, or a gamma out of range, returns the reason and keeps the dialog open. `{replace: true, ids, page, crop, pages}` shows another page in placed PDFs (Object > Placed PDF Page). With **Show Import Options** on, each placed file opens this dialog in turn: `ui.dialog.confirm` places it and `ui.dialog.cancel` skips it, and either goes on to the next file. `ui.dialog.open` ends the files that wait.

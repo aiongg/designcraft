@@ -3,7 +3,7 @@
 
 use super::super::Dialog;
 use super::super::frame_forms::field;
-use super::{Problem, line};
+use super::{Job, Problem, line, relink};
 use crate::DesignApp;
 use crate::i18n::tr;
 use craft_ui_panels::sections::{HeaderStrength, Section};
@@ -12,7 +12,7 @@ use craft_ui_widgets::contract::{Bind, Entry, Props, Show as _, ShowContainer as
 use craft_ui_widgets::layout_components::Stack;
 use craft_ui_widgets::pickers::Select;
 use craft_ui_widgets::text::NumberField;
-use designcraft_doc::{ImportOptions, PngBackground};
+use designcraft_doc::{ClippingKind, ClippingPath, ImportOptions, PngBackground};
 use egui::Ui;
 use serde_json::{Map, Value, json};
 
@@ -63,6 +63,28 @@ pub(super) fn add_defaults(info: &Value, fields: &mut Map<String, Value>) {
     // A colour-managed file is drawn by its profile, whatever gamma it names.
     fields.insert("pngGammaOn".into(), json!(gamma.is_some() && png["colourManaged"] != true));
     fields.insert("pngGamma".into(), json!(gamma.unwrap_or(ImportOptions::NEUTRAL_GAMMA)));
+}
+
+/// The draft fields of a file that takes the place of one of its type, which was read with `options` and clipped to
+/// `clip`. A clip made from the path or channel of the same name is made anew; the dialog can't show any other.
+pub(super) fn add_choices(info: &Value, clip: Option<&ClippingPath>, options: &ImportOptions, fields: &mut Map<String, Value>) {
+    let from = |kind: ClippingKind| clip.filter(|clip| clip.kind == kind);
+    let path = marked_path(info).and_then(|marked| info["savedPaths"].as_array()?.iter().find(|path| path["index"] == marked)?["name"].as_str());
+    fields.insert("clip".into(), json!(from(ClippingKind::PhotoshopPath).is_some_and(|clip| path == Some(clip.source_name.as_str()))));
+    let channel = from(ClippingKind::AlphaChannel).and_then(|clip| {
+        // The picture's own transparency has no index, and a name that a channel can have too.
+        let own = clip.source_index < 0 && clip.source_name == "Transparency";
+        let same = |name: Option<&str>| if own { name.is_none() } else { name == Some(clip.source_name.as_str()) };
+        channels(info).into_iter().find(|(_, name)| same(*name)).map(|(channel, _)| channel)
+    });
+    fields.insert("alpha".into(), channel.unwrap_or_else(|| json!("none")));
+    let png = &info["png"];
+    if png.is_object() {
+        fields.insert("pngTransparency".into(), json!(options.png_transparency));
+        fields.insert("pngBackground".into(), json!(options.png_background.name()));
+        fields.insert("pngGammaOn".into(), json!(options.png_gamma.is_some()));
+        fields.insert("pngGamma".into(), json!(options.png_gamma.or_else(|| file_gamma(png)).unwrap_or(ImportOptions::NEUTRAL_GAMMA)));
+    }
 }
 
 /// Whether the file has anything to choose here.
@@ -141,22 +163,29 @@ pub(super) fn add_params(d: &Dialog, import: &mut Map<String, Value>) {
             (None, Some(channel)) => json!({"alphaChannel": channel}),
             (None, None) => json!("none"),
         };
-        import.insert("clip".into(), clip);
-    }
-    let Some(png) = png(d) else { return };
-    let mut settings = json!({"gamma": gamma(d).ok().flatten()});
-    if png["transparency"] == true {
-        settings["transparency"] = json!(transparent(d, png));
-        if transparent(d, png) {
-            settings["background"] = json!(background(d, png).name());
+        // A clip the graphic has and the dialog doesn't show stays, unless one is chosen or turned off.
+        let opened = d.fields.get(relink::OPENED);
+        let had = opened.is_some_and(|opened| opened["clip"] == true || opened["alpha"] != "none");
+        if Job::of(d) != Job::Relink || clip != "none" || had {
+            import.insert("clip".into(), clip);
         }
     }
+    let Some(png) = png(d) else { return };
+    // Every setting: one left out would stay as the relinked graphic has it.
+    let mut options = ImportOptions::STORED;
+    read_png(d, png, &mut options);
+    let settings = json!({"transparency": options.png_transparency, "background": options.png_background.name(), "gamma": options.png_gamma});
     import.insert("png".into(), settings);
 }
 
 /// Writes the choices the preview shows into `options`.
 pub(super) fn read_into(d: &Dialog, options: &mut ImportOptions) {
-    let Some(png) = png(d) else { return };
+    if let Some(png) = png(d) {
+        read_png(d, png, options);
+    }
+}
+
+fn read_png(d: &Dialog, png: &Value, options: &mut ImportOptions) {
     options.png_transparency = png["transparency"] != true || transparent(d, png);
     options.png_background = background(d, png);
     options.png_gamma = gamma(d).ok().flatten();

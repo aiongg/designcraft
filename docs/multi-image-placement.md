@@ -30,7 +30,7 @@ With a picture selected, **Replace Image** in the Properties panel puts another 
 
 ## Import options
 
-With **Show Import Options** on, a dialog opens for each PDF, .ai, PSD, TIFF, JPEG, PNG, DesignCraft, IDML or INDD file placed with File > Place or dropped. **File > Place with Import Options…** does the same for the files you choose this once. Word, RTF and spreadsheet files open their own options. Any other file is placed at once, and the status line says that its format has no import options. A pasted file is not asked about.
+With **Show Import Options** on, a dialog opens for each PDF, .ai, PSD, TIFF, JPEG, PNG, DesignCraft, IDML or INDD file placed with File > Place or dropped. **File > Place with Import Options…** does the same for the files you choose this once. Word, RTF and spreadsheet files open their own options. Any other file is placed at once, and the status line says that its format has no import options. A pasted file is not asked about. Links › Relink… asks for the options of the new file ([linked-artwork.md](linked-artwork.md#import-options)).
 
 - **Previewed Page**, **All** or **Range** chooses the pages; typing a range such as `3, 1-2` chooses Range. Up and Down in the page number, or the arrows beside it, turn the preview. Several pages load the place cursor in the order given, at most 1000 at a time; with a frame to place into, the first page fills it. OK is off while a page doesn't exist, and the dialog says why.
 - **Crop to** is the box of the page to show, for a PDF or .ai file. The pages of a document keep their own sizes.
