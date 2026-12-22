@@ -1,13 +1,15 @@
 use super::{DesignApp, FIELD_H, Tokens, Value, block, divider, json, sel_info, sub, units};
 use crate::app::file_dialogs::Bound;
 
-mod columns;
+pub(crate) mod columns;
+mod inspect;
 mod navigate;
 mod rows;
 mod state;
 mod table;
 #[cfg(test)]
 mod tests;
+pub(crate) use inspect::report;
 pub(crate) use state::show_placement;
 pub use state::{LinkKey, LinksViews, RowSize};
 

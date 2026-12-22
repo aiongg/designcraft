@@ -215,6 +215,8 @@ pub fn inspect(app: &DesignApp, ctx: &egui::Context) -> Value {
         "frameworkOpacity": framework_opacity(app),
         // The rows selected in the list panels for the active document, in pick order.
         "listSelections": app.ui.lists.report(app.session.active()),
+        // The Links panel's rows, columns and options.
+        "linksPanel": crate::panels::properties::links_report(app),
     })
 }
 

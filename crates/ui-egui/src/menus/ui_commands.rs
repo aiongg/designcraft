@@ -619,6 +619,12 @@ pub const UI_COMMANDS: &[(&str, &str, Option<&str>, &str)] = &[
         None,
         "{on?: bool (toggles without it)} → {on} — whether Relink… also relinks the other missing links found beside the new file, and Relink to Folder… relinks only missing links",
     ),
+    (
+        "links.panelOptions",
+        "Links Panel Options…",
+        None,
+        "{rowSize?: small|regular|large, thumbName?: bool, thumbInfo?: bool, columns?: [ids of the columns shown, in order: name|status|page|layer|type|colorSpace|actualPpi|effectivePpi|size|modified]} → {rowSize, thumbName, thumbInfo, columns} — sets the row height, the thumbnails in the Name column and in Link Info, and the columns, all of them or none; `columns` must list name; without parameters it opens the dialog",
+    ),
     ("window.controlBar", "Control", Some("Cmd+Alt+6"), "{}"),
     (
         "window.controlBarMode",

@@ -28,6 +28,7 @@ mod layout_forms;
 pub(crate) mod link_forms;
 #[cfg(test)]
 mod link_tests;
+pub(crate) mod links_options;
 mod object_format;
 mod options;
 pub(crate) mod paragraph_forms;
@@ -3790,6 +3791,7 @@ pub(crate) fn dialog_title(app: &DesignApp, d: &Dialog) -> String {
         ),
         link_forms::WARNING | link_forms::OUTPUT => crate::i18n::tr(&app.ui.language, link_forms::title(&d.id)),
         relink_forms::EXTENSION | relink_forms::UNLINK_MISSING => crate::i18n::tr(&app.ui.language, relink_forms::title(&d.id)),
+        links_options::ID => crate::i18n::tr(&app.ui.language, links_options::TITLE),
         "pdfExport" => crate::i18n::tr(&app.ui.language, "Export PDF"),
         "epubExport" => crate::i18n::tr(&app.ui.language, "EPUB Export Options"),
         "exportImages" => crate::i18n::tr(&app.ui.language, "Export Images"),
@@ -5085,6 +5087,7 @@ fn confirm_part3(app: &mut DesignApp, d: Dialog) -> Result<Value, String> {
         link_forms::OUTPUT => link_forms::confirm_output(app, d),
         relink_forms::EXTENSION => relink_forms::confirm_extension(app, d),
         relink_forms::UNLINK_MISSING => relink_forms::confirm_unlink(app, d),
+        links_options::ID => links_options::confirm(app, d),
         "pdfExport" => {
             // Resolutions that don't read keep the dialog open to be fixed, rather than silently
             // not downsampling.

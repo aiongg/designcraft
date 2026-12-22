@@ -1560,6 +1560,7 @@ fn run_ui_part5(app: &mut DesignApp, id: &str, p: &Value) -> Option<Result<Value
         "links.reveal" => open_link(app, p, true),
         "links.findMissingDialog" => crate::dialogs::find_missing::open(app),
         "links.relinkExtensionDialog" => crate::dialogs::relink_forms::open_relink_extension(app, p),
+        "links.panelOptions" => crate::dialogs::links_options::run(app, p),
         "links.searchChosenFolder" => {
             let on = p.get("on").and_then(Value::as_bool).unwrap_or(!app.ui.relink_search_folder);
             app.ui.relink_search_folder = on;

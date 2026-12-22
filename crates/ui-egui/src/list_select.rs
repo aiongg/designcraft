@@ -251,6 +251,12 @@ impl ListSelections {
         self.layer_picks.retain(|doc, _| live.contains(doc));
     }
 
+    /// The selectors of the Links panel's selected rows that the document `st` still has, in pick order.
+    pub(crate) fn selected_links(&self, st: &designcraft_engine::DocState) -> Vec<Value> {
+        let picked = self.links.keys_of(Some((st.uid, st.identity_epoch)));
+        picked.iter().filter(|link| link.exists(&st.doc)).map(|link| link.selector()).collect()
+    }
+
     /// `ui.inspect`'s `listSelections`: the rows of `doc` in pick order (style and swatch names, layer ids, link selectors) that the
     /// document still has, also while their panel is hidden. Layer rows count only while their pick holds
     /// ([`LayerPick::holds`]), as the Layers list shows them.
@@ -273,7 +279,7 @@ impl ListSelections {
             "tableStyles": styles(&self.table_styles, StyleKind::Table),
             "swatches": self.swatches.keys_of(Some(key)).iter().filter_map(RowKey::swatch).filter(|name| d.swatch(name).is_some()).collect::<Vec<_>>(),
             "layers": self.layers.keys_of(Some(key)).iter().filter(|id| picks_hold && d.layer(**id).is_some()).map(|id| id.0).collect::<Vec<_>>(),
-            "links": self.links.keys_of(Some(key)).iter().filter(|link| link.exists(d)).map(|link| link.selector()).collect::<Vec<_>>(),
+            "links": self.selected_links(st),
         })
     }
 }
