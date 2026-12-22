@@ -499,6 +499,31 @@ mod ui_preflight_navigation_tests {
         assert_quiet(app, before, Some(st.uid));
     }
 
+    /// The menu chooses the profile the document is checked with, and the button beside it keeps that profile in the
+    /// document, then offers to remove it.
+    #[test]
+    fn ui_preflight_profile_menu_and_embed_button_act_on_the_document() {
+        use egui::accesskit::Role;
+        let (mut app, _) = fixture();
+        let quiet = json!({"text": {"overset": {"on": false}}});
+        app.run("preset.save", json!({"kind": "preflight", "name": "Proof", "settings": quiet})).unwrap();
+        let mut h = harness(app);
+        let embed =
+            |h: &Harness<'_, DesignApp>, label: &str| h.query_by_role_and_label(Role::Button, label).map(|n| n.accesskit_node().is_disabled());
+        assert_eq!(embed(&h, "Embed this profile"), Some(true), "a built-in is not embedded");
+        click(&mut h, "Profile: [Basic]");
+        let row = h.query_all_by(|n| n.label().as_deref() == Some("Proof")).next().expect("the user profile's row").rect().center();
+        frame(&mut h, Some(Event::PointerMoved(row)));
+        pointer(&mut h, row, true);
+        pointer(&mut h, row, false);
+        idle(&mut h, 3);
+        assert_eq!(resolved(&h.state().session).name, "Proof");
+        assert!(h.query_all_by(|n| n.label().is_some_and(|l| l.contains("Overset"))).next().is_none(), "the profile's rules are in force");
+        click(&mut h, "Embed this profile");
+        assert_eq!(resolved(&h.state().session).source, Source::Document);
+        assert_eq!(embed(&h, "Remove embedded profile"), Some(false));
+    }
+
     #[test]
     fn ui_preflight_sdk_pointer_targets_duplicate_messages_on_distinct_pages_without_editing() {
         let (mut app, items) = fixture();
