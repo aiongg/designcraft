@@ -67,11 +67,6 @@ pub fn first_page(e: &designcraft_doc::Effects) -> Option<&'static str> {
     applied_pages(e).first().copied()
 }
 
-/// The pages whose feathers fade from the frame's edge on the Stroke and Text levels.
-const FEATHER_PAGES: [&str; 3] = ["feather", "directionalFeather", "gradientFeather"];
-/// The note those pages show while the Stroke or Text level is shown.
-pub(crate) const FEATHER_NOTE: &str = "On the Stroke and Text levels, feathers fade from the frame's edge.";
-
 /// The pages whose effects run along the edge of a closed shape.
 const EDGE_PAGES: [&str; 4] = ["innerShadow", "innerGlow", "bevel", "satin"];
 /// The note those pages show while no object the dialog edits is one.
@@ -355,7 +350,30 @@ pub(crate) fn effects_json(e: &designcraft_doc::Effects) -> Value {
     fx
 }
 
-/// Turn the effect of `page` on, as choosing it does (Basic Feather: its default width).
+/// Whether the four widths of a directional feather change together (its Lock box), for each level by its id. Only the
+/// dialog knows it: a level is locked at first when its widths are equal.
+const LOCKED: &str = "_locked";
+
+/// Whether the shown level's directional feather widths are locked together.
+fn widths_locked(d: &mut Dialog) -> bool {
+    let level = d.fields.get("level").and_then(Value::as_str).unwrap_or("object").to_owned();
+    let widths = &d.fields.get("fx").unwrap_or(&Value::Null)["directionalFeather"]["widths"];
+    let equal = (1..4).all(|side| widths[side].as_f64() == widths[0].as_f64());
+    let all = d.fields.entry(LOCKED).or_insert_with(|| json!({}));
+    if !all[&level].is_boolean() {
+        all[&level] = json!(equal);
+    }
+    all[&level] == json!(true)
+}
+
+/// Locks the shown level's directional feather widths together, or lets each change alone.
+fn lock_widths(d: &mut Dialog, on: bool) {
+    let level = d.fields.get("level").and_then(Value::as_str).unwrap_or("object").to_owned();
+    d.fields.entry(LOCKED).or_insert_with(|| json!({}))[&level] = json!(on);
+}
+
+/// Turn the effect of `page` on, as choosing it does (Basic Feather: its default width; Directional Feather: that on
+/// every side when it has no width).
 pub(crate) fn turn_on(fx: &mut Value, page: &str) {
     match page {
         "transparency" => {}
@@ -367,6 +385,9 @@ pub(crate) fn turn_on(fx: &mut Value, page: &str) {
         _ => {
             if fx[page].is_object() {
                 fx[page]["on"] = json!(true);
+            }
+            if page == "directionalFeather" && (0..4).all(|side| fx[page]["widths"][side].as_f64().unwrap_or(0.0) <= 0.0) {
+                fx[page]["widths"] = json!([9.0; 4]);
             }
         }
     }

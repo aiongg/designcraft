@@ -30,6 +30,8 @@ fn every_control_writes_a_setting_of_its_effect() {
     e.outer_glow.technique = designcraft_doc::GlowTechnique::Precise;
     (e.bevel.style, e.bevel.direction, e.bevel.soften) = (designcraft_doc::BevelStyle::Emboss, designcraft_doc::BevelDirection::Down, 1.0);
     e.satin.mode = designcraft_color::BlendMode::Normal;
+    let df = &mut e.directional_feather;
+    (df.choke, df.shape, df.angle) = (1.0, designcraft_doc::DirectionalShape::AllEdges, 1.0);
     let fx = effects_json(&e);
     for (page, _) in PAGES.iter().skip(1) {
         let paths: Vec<_> = form::controls_of(page).into_iter().filter_map(|c| c.writes(page)).collect();
@@ -270,6 +272,30 @@ mod framework_form {
         app.run("object.fill", json!({"swatch": "[Paper]"})).unwrap();
         app.run("selection.set", json!({"ids": [id]})).unwrap();
         (Window::new(app), id)
+    }
+
+    /// Lock is on for equal widths and sets all four at once; off, or with widths that differ when the dialog opens, a
+    /// field sets its own side.
+    #[test]
+    fn lock_sets_the_four_directional_widths_together() {
+        let (mut w, id) = window();
+        let open_and_type = |w: &mut Window, unlock: bool, field: &str, points: &str| {
+            crate::menus::activate(&mut w.app, "object.directionalFeather", &Value::Null);
+            w.idle();
+            if unlock {
+                w.click(Role::CheckBox, "Lock");
+            }
+            w.click(Role::TextInput, field);
+            w.key_with(Key::A, Modifiers::COMMAND);
+            w.frame(vec![Event::Text(format!("{points} pt"))]);
+            w.key_with(Key::Tab, Modifiers::NONE);
+            w.idle();
+            w.click(Role::Button, "OK");
+            effects(&w.app, id).directional_feather.widths.map(|v| (v * 1000.0).round() / 1000.0)
+        };
+        assert_eq!(open_and_type(&mut w, false, "Top:", "24"), [24.0; 4]);
+        assert_eq!(open_and_type(&mut w, true, "Left:", "6"), [24.0, 6.0, 24.0, 24.0]);
+        assert_eq!(open_and_type(&mut w, false, "Bottom:", "12"), [24.0, 6.0, 12.0, 24.0], "opened on unequal widths, it is off");
     }
 
     #[test]

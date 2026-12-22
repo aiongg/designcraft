@@ -189,6 +189,36 @@ fn a_groups_feathers_fade_the_shape_its_objects_make() {
     assert!(start < 0.15 && (0.3..0.7).contains(&mid) && past > 0.95, "{start}, {mid}, {past}");
 }
 
+/// A shadow that honors other effects is cast by the group as its feathers leave it, each kind of them.
+#[test]
+fn a_groups_shadow_honors_all_its_feathers() {
+    let shadow = |honors_effects: bool, basic: f64, left: f64| {
+        let mut d = doc();
+        let it = item(&mut d, shapes::rectangle(Rect::new(40.0, 10.0, 120.0, 60.0)));
+        let mut g = group(&mut d, vec![it]);
+        g.effects.feather = basic;
+        g.effects.directional_feather = DirectionalFeather { on: true, widths: [0.0, left, 0.0, 0.0], ..Default::default() };
+        // Straight below the group, at y = 85 to 135.
+        g.effects.drop_shadow = designcraft_doc::DropShadow {
+            on: true,
+            color: "[Black]".into(),
+            opacity: 1.0,
+            angle: 90.0,
+            distance: 75.0,
+            size: 0.0,
+            honors_effects,
+            ..Default::default()
+        };
+        add(&mut d, g);
+        draw(&d)
+    };
+    for (name, basic, left) in [("basic", 20.0, 0.0), ("directional", 0.0, 30.0)] {
+        let (whole, faded) = (shadow(false, basic, left), shadow(true, basic, left));
+        assert!(ink(&whole, 42, 110) > 0.9 && ink(&faded, 42, 110) < 0.3, "{name}: {} and {}", ink(&whole, 42, 110), ink(&faded, 42, 110));
+        assert!(ink(&faded, 90, 110) > 0.9, "{name}: past the fade the shadow is whole");
+    }
+}
+
 /// Feathered groups inside each other: each needs the shape of all within it, which must not draw that again for every
 /// group on the way down. Were it to, this would not end.
 #[test]

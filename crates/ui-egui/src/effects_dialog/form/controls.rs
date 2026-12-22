@@ -9,10 +9,10 @@ use craft_ui_widgets::runtime::env::UnitKind;
 use egui::Ui;
 use serde_json::{Value, json};
 
-use super::super::{mark_edited, num, set};
+use super::super::{lock_widths, mark_edited, num, set, widths_locked};
 use super::{
-    PageCx, altitude_field, angle, choose, distance, field, flag, fx, measure, mode, noise_field, number, offset, option, percent, percent_of_one,
-    section, slid, swatch,
+    PageCx, altitude_field, angle, check, choose, distance, field, flag, fx, measure, mode, noise_field, number, offset, option, percent,
+    percent_of_one, section, slid, swatch,
 };
 use crate::dialogs::Dialog;
 
@@ -61,6 +61,8 @@ pub(in crate::effects_dialog) enum Control {
     FeatherWidth,
     /// The directional feather's width at one side: the side's place in `widths` and its label.
     SideWidth(usize, &'static str),
+    /// The directional feather's Lock: its four widths change together. The effect does not store it.
+    LockWidths,
 }
 
 /// A value a [`Control::Choice`] sets.
@@ -125,6 +127,7 @@ impl Control {
             Control::Noise => "Noise:",
             Control::GlowTechnique => "Technique:",
             Control::Soften => "Soften:",
+            Control::LockWidths => "Lock",
             Control::FeatherWidth => "Feather Width:",
         }
     }
@@ -134,7 +137,7 @@ impl Control {
     #[cfg(test)]
     pub(in crate::effects_dialog) fn writes(self, page: &'static str) -> Option<Vec<&'static str>> {
         let key = match self {
-            Control::LevelMode | Control::LevelOpacity | Control::XOffset | Control::YOffset => return None,
+            Control::LevelMode | Control::LevelOpacity | Control::XOffset | Control::YOffset | Control::LockWidths => return None,
             Control::FeatherWidth => return Some(vec!["feather"]),
             Control::Mode(_, key)
             | Control::Color(_, key)
@@ -161,6 +164,12 @@ impl Control {
         match self {
             Control::Flag(_, key) => flag(ui, d, &path(page, key), &label),
             Control::GlobalLight => flag(ui, d, &path(page, "globalLight"), &label),
+            Control::LockWidths => {
+                let locked = widths_locked(d);
+                if let Some(on) = check(ui, "fx_lock_widths", &label, locked) {
+                    lock_widths(d, on);
+                }
+            }
             _ => field(ui, &label, |ui| self.edit(cx, ui, d, page, &label)),
         }
     }
@@ -219,12 +228,16 @@ impl Control {
                 let widths = [page, "widths"];
                 let mut all: Vec<f64> = (0..4).map(|k| fx(d, &widths)[k].as_f64().unwrap_or(0.0)).collect();
                 if let Some(v) = measure(ui, ("fx_width", side), label, all[side], cx.unit, Some((0.0, 10_000.0))) {
-                    all[side] = v;
+                    if widths_locked(d) {
+                        all.fill(v);
+                    } else {
+                        all[side] = v;
+                    }
                     set(d, &widths, json!(all));
                 }
             }
             // Drawn with their own labels.
-            Control::Flag(..) | Control::GlobalLight => {}
+            Control::Flag(..) | Control::GlobalLight | Control::LockWidths => {}
         }
     }
 }
