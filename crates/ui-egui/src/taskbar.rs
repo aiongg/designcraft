@@ -68,6 +68,49 @@ pub fn show(app: &mut DesignApp, ctx: &egui::Context, sel: Rect, canvas: Rect) {
     });
 }
 
+/// The start bar of an empty page: Start with Image, until the page holds an object or its X closes it for the session.
+/// It hangs centred below the page, as the task bar hangs below a selection, since over the page it would take the
+/// presses and the wheel meant for the canvas. It shows with a selection tool only: a drawing tool or a loaded place
+/// cursor has a use for the page already. `page` is the page's rect on screen.
+pub fn show_start(app: &mut DesignApp, ctx: &egui::Context, page: Rect, canvas: Rect) {
+    let choosing = matches!(app.session.tool_id(), "selection" | "directSelection");
+    if !app.ui.task_bar || app.ui.start_bar_closed || !choosing || ctx.input(|i| i.pointer.any_down()) && !ctx.is_pointer_over_egui() {
+        return;
+    }
+    if !page.intersects(canvas) {
+        return;
+    }
+    let t = Tokens::get(ctx);
+    let id = egui::Id::unique(("start_bar", ctx.viewport_id(), app.pane));
+    let w = ctx.memory(|m| m.area_rect(id).map(|r| r.width())).unwrap_or(180.0);
+    let at = inside(pos2(page.center().x - w / 2.0, page.max.y + 14.0), w, canvas);
+    egui::Area::new(id).order(egui::Order::Middle).fixed_pos(at).show(ctx, |ui| {
+        egui::Frame::NONE
+            .fill(t.panel)
+            .stroke(Stroke::new(1.0, t.border))
+            .corner_radius(6)
+            .shadow(egui::epaint::Shadow { offset: [0, 2], blur: 8, spread: 0, color: t.shadow })
+            .inner_margin(egui::Margin { left: 8, right: 4, top: 0, bottom: 0 })
+            .show(ui, |ui| {
+                ui.set_height(HEIGHT);
+                framework::start_body(app, ui);
+            });
+    });
+}
+
+/// Whether page `page` of `spread` holds no object: nothing on the spread reaches onto it.
+pub(crate) fn page_is_empty(doc: &designcraft_doc::Document, spread: designcraft_doc::SpreadRef, page: usize) -> bool {
+    let Some(sp) = doc.spread(spread) else { return false };
+    let Some(bounds) = sp.pages.get(page).map(|p| p.bounds()) else { return false };
+    !sp.items.iter().any(|it| {
+        let on = it.bounds().intersect(bounds);
+        // An object with no width or height (a line) still counts where it touches the page.
+        let b = it.bounds();
+        on.width() > 0.0 && on.height() > 0.0
+            || (b.width() == 0.0 || b.height() == 0.0) && b.x1 >= bounds.x0 && b.x0 <= bounds.x1 && b.y1 >= bounds.y0 && b.y0 <= bounds.y1
+    })
+}
+
 /// `at` moved as little as needed for a bar `w` wide to sit inside `canvas` (8 pt in).
 fn inside(at: egui::Pos2, w: f32, canvas: Rect) -> egui::Pos2 {
     let x = at.x.min(canvas.max.x - w - 8.0).max(canvas.min.x + 8.0);
@@ -105,6 +148,7 @@ mod framework {
         Run(&'static str, serde_json::Value),
         Hide,
         Dialog(&'static str),
+        PlaceInto(designcraft_doc::ItemId),
         Font(panels::FontPick),
     }
 
@@ -223,8 +267,37 @@ mod framework {
                 }
                 Ask::Hide => app.ui.task_bar = false,
                 Ask::Dialog(id) => app.ui.dialog = Some(crate::dialogs::Dialog::new(id, json!({}))),
+                Ask::PlaceInto(frame) => {
+                    if let Err(e) = app.pick_into_frame(frame) {
+                        app.status(e);
+                    }
+                }
                 Ask::Font(f) => panels::apply_font(app, &f),
             }
+        }
+    }
+
+    pub(super) fn start_body(app: &mut DesignApp, ui: &mut Ui) {
+        let lang = app.ui.language.clone();
+        let tr = |s: &str| crate::i18n::tr(&lang, s).to_string();
+        let (mut place, mut close) = (false, false);
+        ui.horizontal_centered(|ui| {
+            Row::new().id_salt("start_bar_row").gap(Gap::Tight).show(ui, |ui, _| {
+                place = Button::new(tr("Start with Image")).id_salt("start_with_image").size(ControlSize::Sm).show(ui).clicked();
+                close = IconButton::new(IconSpec::svg(craft_behavior::IconId::new("close")))
+                    .id_salt("start_bar_close")
+                    .label(tr("Close"))
+                    .tooltip(tr("Close"))
+                    .size(ControlSize::Sm)
+                    .show(ui)
+                    .clicked();
+            });
+        });
+        if close {
+            app.ui.start_bar_closed = true;
+        }
+        if place && let Err(e) = app.run("app.placeDialog", json!({})) {
+            app.status(e);
         }
     }
 
@@ -312,6 +385,20 @@ mod framework {
     fn object_controls(app: &mut DesignApp, ui: &mut Ui, tr: &dyn Fn(&str) -> String, asks: &mut Vec<Ask>) {
         let Some(i) = panels::sel_info(app) else { return };
         let Some(doc) = app.session.active().map(|d| d.doc.clone()) else { return };
+        if i.count == 1
+            && let Some((frame, locked)) = app.session.active().and_then(|st| {
+                let id = *st.selection.items.first()?;
+                let it = st.doc.item(id)?;
+                it.is_empty_graphic_frame().then_some((id, it.locked))
+            })
+        {
+            let button = Button::new(tr("Import Image")).id_salt("task_bar_import_image").size(ControlSize::Sm).enabled(!locked);
+            let button = if locked { button.tooltip(tr("The frame is locked")) } else { button };
+            if button.show(ui).clicked() {
+                asks.push(Ask::PlaceInto(frame));
+            }
+            Divider::vertical().show(ui);
+        }
         if i.is_graphic {
             for (glyph, mode, tip) in [
                 ("fit-fill", "fillProportionally", "Fill Frame Proportionally"),
@@ -363,7 +450,7 @@ mod framework {
 mod tests {
     use egui::{pos2, vec2};
     use egui_kittest::Harness;
-    use egui_kittest::kittest::Queryable;
+    use egui_kittest::kittest::{NodeT as _, Queryable as _};
     use serde_json::json;
 
     use crate::test_window::{self, Window, click_at};
@@ -377,6 +464,45 @@ mod tests {
         app.run("selection.set", json!({"ids": [id]})).unwrap();
         h.run_steps(4);
         (h, id)
+    }
+
+    /// An empty page offers Start with Image until it holds an object; the bar of the empty frame drawn there then offers
+    /// Import Image, greyed while the frame is locked.
+    #[test]
+    fn an_empty_page_and_an_empty_frame_offer_a_picture() {
+        let app = crate::DesignApp::new(designcraft_engine::Session::new(), crate::Services::default());
+        let mut h = test_window::open(app, vec2(1440.0, 900.0));
+        h.state_mut().app.run("edit.deselectAll", json!({})).unwrap();
+        h.run_steps(4);
+        assert!(h.query_by_label("Start with Image").is_some());
+        let app = &mut h.state_mut().app;
+        let id = app.run("frame.create", json!({"rect": [72, 72, 300, 200]})).unwrap()["id"].as_u64().unwrap();
+        app.run("edit.deselectAll", json!({})).unwrap();
+        h.run_steps(4);
+        assert!(h.query_by_label("Start with Image").is_none(), "the page holds an object");
+        h.state_mut().app.run("selection.set", json!({"ids": [id]})).unwrap();
+        h.run_steps(4);
+        assert!(!h.get_by_label("Import Image").accesskit_node().is_disabled());
+        h.state_mut().app.run("object.lock", json!({"ids": [id]})).unwrap();
+        h.state_mut().app.session.doc_mut().unwrap().selection.items = vec![designcraft_doc::ItemId(id)];
+        h.run_steps(4);
+        assert!(h.get_by_label("Import Image").accesskit_node().is_disabled());
+    }
+
+    /// The start bar's X closes it on every empty page.
+    #[test]
+    fn a_closed_start_bar_stays_closed() {
+        let app = crate::DesignApp::new(designcraft_engine::Session::new(), crate::Services::default());
+        let mut h = test_window::open(app, vec2(1440.0, 900.0));
+        h.run_steps(4);
+        // Other bars of the window have a Close of their own.
+        let bar = h.ctx.memory(|m| m.area_rect(egui::Id::unique(("start_bar", h.ctx.viewport_id(), h.state().app.pane)))).unwrap();
+        let close = h.query_all_by_label("Close").map(|n| n.rect().center()).find(|at| bar.contains(*at)).unwrap();
+        click_at(&mut h, close);
+        h.run_steps(4);
+        h.state_mut().app.run("file.new", json!({})).unwrap();
+        h.run_steps(4);
+        assert!(h.query_by_label("Start with Image").is_none());
     }
 
     fn bar(h: &Harness<'static, Window>) -> egui::Rect {

@@ -167,11 +167,14 @@ pub enum IdmlError {
 pub type Result<T> = std::result::Result<T, IdmlError>;
 
 /// MIME and size metadata for a placed image, delegated to the shared format registry and image
-/// boundary. The application keeps its EPS proxy pixel-size policy and types a PDF-compatible
-/// Illustrator file (one starting with `%PDF`) as `application/pdf`, overriding the registry's MIME.
+/// boundary. The application keeps its EPS proxy pixel-size policy and overrides the registry's
+/// MIME for a PDF-compatible Illustrator file (`application/pdf`) and a HEIC/HEIF (`image/heic`).
 pub(crate) fn sniff_image(b: &[u8]) -> (Option<&'static str>, Option<(u32, u32)>) {
-    let Some(format) = craft_file_formats::detect("", b) else { return (None, None) };
-    let mime = if format == craft_file_formats::Format::Illustrator && b.starts_with(b"%PDF") { Some("application/pdf") } else { format.mime_type() };
+    if designcraft_images::is_pdf(b) {
+        return (Some("application/pdf"), None);
+    }
+    let Some(format) = designcraft_images::file_format(b) else { return (None, None) };
+    let mime = if format == craft_file_formats::Format::Heif { Some(designcraft_images::mime(b)) } else { format.mime_type() };
     let pixels = if format == craft_file_formats::Format::Eps {
         designcraft_images::eps_pixel_size(b)
     } else if mime.is_some_and(|mime| mime.starts_with("image/")) {

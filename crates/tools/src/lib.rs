@@ -17,7 +17,7 @@ mod frame;
 mod gradient;
 pub mod layout;
 mod nav;
-pub use nav::{LOCK_OFFSET_PX, PIN_OFFSET_PX, PLACE_DRAG_MIN};
+pub use nav::{LOCK_OFFSET_PX, PIN_OFFSET_PX, PLACE_DRAG_MIN, fit_grid};
 mod pen;
 mod pencil;
 pub mod select;
@@ -220,6 +220,31 @@ pub struct SnapRequest<'a> {
     pub pointer: Point,
 }
 
+/// What the place cursor holds, as its tool needs to know it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LoadedCursor {
+    pub kind: LoadedKind,
+    /// The natural size of the item a click places, in points.
+    pub size: (f64, f64),
+    /// How many files wait to be placed, this one included.
+    pub count: usize,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LoadedKind {
+    /// A graphic of a file with this many pages to place.
+    Graphic { pages: u32 },
+    /// The caption of the picture placed last; `size` is the frame a click makes.
+    Caption,
+}
+
+impl LoadedCursor {
+    /// One graphic of natural `size`, of a file with one page.
+    pub fn graphic(size: (f64, f64)) -> Self {
+        Self { kind: LoadedKind::Graphic { pages: 1 }, size, count: 1 }
+    }
+}
+
 /// Read-only context a tool sees.
 pub struct ToolContext<'a> {
     pub doc: &'a Document,
@@ -234,8 +259,8 @@ pub struct ToolContext<'a> {
     pub unit: Unit,
     /// The toolbox's Stroke box is in front: sampled colours go to strokes (the Eyedropper).
     pub stroke_in_front: bool,
-    /// Natural size, in points, of the graphic loaded in the place cursor.
-    pub loaded: Option<(f64, f64)>,
+    /// What the place cursor holds.
+    pub loaded: Option<LoadedCursor>,
 }
 
 impl ToolContext<'_> {

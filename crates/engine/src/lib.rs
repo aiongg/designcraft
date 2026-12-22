@@ -24,6 +24,7 @@ pub mod guard;
 pub mod io;
 pub mod links;
 pub mod math;
+mod place_cursor;
 pub mod presets;
 pub mod profile;
 pub mod recovery;
@@ -69,6 +70,8 @@ impl From<designcraft_doc::DocError> for EngineError {
 }
 
 pub type Result<T> = std::result::Result<T, EngineError>;
+
+pub use place_cursor::{LoadedGraphic, LoadedPlace, NAMED_STEPS, PendingCaption, STEP_PLACE, STEP_REPLACE};
 
 #[derive(Clone, Debug)]
 pub struct HistoryEntry {
@@ -198,15 +201,6 @@ fn snapshot_pasteboards(doc: &Document) -> std::collections::HashMap<designcraft
 /// session ended.
 #[derive(Debug)]
 pub struct FontScope(pub u32);
-
-/// A graphic loaded in the place cursor (`place.load`, File › Place with no frame to fill).
-#[derive(Clone, Copy, Debug)]
-pub struct LoadedGraphic {
-    pub asset: designcraft_doc::AssetId,
-    /// Natural size in points: the Image Import Options › Crop to box for a PDF page (the asset's
-    /// `pdf_box`).
-    pub size: (f64, f64),
-}
 
 impl Drop for FontScope {
     fn drop(&mut self) {
@@ -893,10 +887,14 @@ pub struct Session {
     /// pasteboards (the oldest one until the UI takes it): a refresh can push later spreads down,
     /// so the UI uses it to keep each saved view on the same part of the canvas.
     pub view_shifts: Vec<(u64, designcraft_tools::CanvasLayout)>,
-    /// Graphic loaded in the place cursor.
-    pub loaded: Option<LoadedGraphic>,
-    /// Remaining graphics, in source-selection order, after `loaded`.
-    pub loaded_queue: std::collections::VecDeque<LoadedGraphic>,
+    /// The item loaded in the place cursor.
+    pub loaded: Option<LoadedPlace>,
+    /// The items after it, in the order the files were chosen.
+    pub loaded_queue: std::collections::VecDeque<LoadedPlace>,
+    /// The caption the next click places ([`Session::waiting_caption`]).
+    pub(crate) pending_caption: Option<PendingCaption>,
+    /// Something to say about the last place from the cursor, whose result nobody reads; the UI takes it.
+    pub place_note: Option<&'static str>,
     pub(crate) untitled: u32,
     /// Transforms applied to the current selection, oldest first (Transform Again / Sequence
     /// Again), with the selection they were applied to and whether the last one came from a
@@ -1003,6 +1001,8 @@ impl Session {
             view_shifts: Vec::new(),
             loaded: None,
             loaded_queue: Default::default(),
+            pending_caption: None,
+            place_note: None,
             transforms: Default::default(),
             text_drag: false,
             text_unit: None,
@@ -1448,6 +1448,7 @@ impl Session {
             self.journal.push((id.to_string(), params.clone()));
         }
         self.discard_stale_find_scope();
+        self.drop_stale_caption();
         // Colour settings and loaded profiles change outside any document edit (and an undo
         // brings back outlines traced under older ones): retrace what they changed.
         self.refresh_outlines();

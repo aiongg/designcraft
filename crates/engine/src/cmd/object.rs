@@ -1522,12 +1522,26 @@ pub(in crate::cmd) fn clip_source(s: &Session) -> CopySource {
         // elsewhere since.
         return CopySource::other_with_anchors(origin.anchors.clone(), origin.path.as_deref(), to_doc);
     }
-    let mut matching = s.docs.iter().enumerate().filter(|(_, st)| st.doc.created == clip.doc.created && st.doc.title == clip.doc.title);
-    let from = matching.clone().find(|(i, _)| Some(*i) == s.active).or_else(|| matching.next());
-    match from {
-        Some((_, st)) => CopySource::other(&st.doc, st.path.as_deref(), to_doc),
+    match open_source(s, clip) {
+        Some(st) => CopySource::other(&st.doc, st.path.as_deref(), to_doc),
         None => unknown(),
     }
+}
+
+/// The open document a clipping from another process was copied from, as [`clip_source`] finds it.
+fn open_source<'a>(s: &'a Session, clip: &crate::clipboard::ClipSnapshot) -> Option<&'a crate::DocState> {
+    let mut matching = s.docs.iter().enumerate().filter(|(_, st)| st.doc.created == clip.doc.created && st.doc.title == clip.doc.title);
+    matching.clone().find(|(i, _)| Some(*i) == s.active).or_else(|| matching.next()).map(|(_, st)| st)
+}
+
+/// The objects on the session's clipboard, `clip`, with their links as the active document records them
+/// ([`for_paste`](super::native_links::for_paste)).
+pub(in crate::cmd) fn clip_links_here(s: &Session, clip: Arc<Document>) -> Arc<Document> {
+    let from = s.clipboard.as_ref().and_then(|snap| match s.clip_origin.as_ref().filter(|o| o.is_of(snap)) {
+        Some(origin) => origin.path.as_deref(),
+        None => open_source(s, snap).and_then(|st| st.path.as_deref()),
+    });
+    super::native_links::for_paste(s, clip, from.map(std::path::Path::new))
 }
 
 /// The buttons of the objects anchored in `st` (and in its table cells and notes, down to [`MAX_COPY_DEPTH`]

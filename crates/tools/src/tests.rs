@@ -2056,7 +2056,7 @@ fn a_place_click_on_a_cell_nested_in_turned_text_places_into_it() {
     cell.text.insert_table(0, designcraft_doc::Table::new(inner, 1, 1, 0, 0, 40.0));
     let (s, c, l) = (Selection::default(), Cache::new(), CanvasLayout::new(&d, false));
     let mut cx = ctx(&d, &s, &c, &l);
-    cx.loaded = Some((40.0, 20.0));
+    cx.loaded = Some(LoadedCursor::graphic((40.0, 20.0)));
     let at = {
         let cs = c.get(&d, sid, None);
         let f = designcraft_compose::find_cell_placed(&cs, inner, 0, 0).expect("the nested table is composed");
@@ -3560,7 +3560,7 @@ fn place_gun_escape_skips_and_arrows_cycle_between_drags() {
     let d = Document::new(&NewDocument::default());
     let (s, c, l) = (Selection::default(), Cache::new(), CanvasLayout::new(&d, false));
     let mut cx = ctx(&d, &s, &c, &l);
-    cx.loaded = Some((40.0, 20.0));
+    cx.loaded = Some(LoadedCursor::graphic((40.0, 20.0)));
     let mut t = create("placeGun");
     let exec = |cmd: &str, p: serde_json::Value| vec![Action::Exec(cmd.into(), p)];
     assert_eq!(t.key(&cx, ToolKey::Escape, Mods::default()), exec("place.skip", serde_json::json!({})));
@@ -3575,6 +3575,108 @@ fn place_gun_escape_skips_and_arrows_cycle_between_drags() {
     assert_eq!(t.key(&cx, ToolKey::Escape, Mods::default()), vec![Action::SwitchTool("selection".into())]);
 }
 
+/// Alt-click asks for every page of a file that has several, also over a frame a plain click would fill; for a file of
+/// one page it places as a click does.
+#[test]
+fn place_gun_alt_click_places_all_pages() {
+    let mut d = Document::new(&NewDocument::default());
+    let layer = d.layers[0].id;
+    let id = ItemId(d.alloc());
+    d.insert_item(SpreadRef::Doc(0), Item::new(id, layer, Shape::Rectangle, shapes::rectangle(Rect::new(0.0, 0.0, 200.0, 200.0))), None).unwrap();
+    let (s, c, l) = (Selection::default(), Cache::new(), CanvasLayout::new(&d, false));
+    let mut cx = ctx(&d, &s, &c, &l);
+    let click = |cx: &ToolContext, alt: bool| {
+        let mut t = create("placeGun");
+        let mods = Mods { alt, ..Default::default() };
+        let _ = t.pointer(cx, &PointerEvent { mods, ..PointerEvent::new(PointerKind::Down, 50.0, 60.0) });
+        match t.pointer(cx, &PointerEvent { mods, ..PointerEvent::new(PointerKind::Up, 50.0, 60.0) }).as_slice() {
+            [Action::Exec(cmd, params)] if cmd == "place.drop" => params.clone(),
+            other => panic!("{other:?}"),
+        }
+    };
+    for pages in [1, 3] {
+        cx.loaded = Some(LoadedCursor { kind: LoadedKind::Graphic { pages }, ..LoadedCursor::graphic((40.0, 20.0)) });
+        let plain = click(&cx, false);
+        assert!(plain["frame"].is_u64() && plain["allPages"].is_null());
+        let alt = click(&cx, true);
+        assert_eq!(alt["allPages"].as_bool(), (pages > 1).then_some(true), "{pages} pages");
+        assert_eq!(alt["frame"].is_u64(), pages == 1);
+    }
+}
+
+/// A waiting caption takes the next click, drag, Enter or Escape for itself, and the arrows neither cycle the images
+/// after it nor nudge its picture.
+#[test]
+fn place_gun_with_a_waiting_caption_places_or_skips_it() {
+    let d = Document::new(&NewDocument::default());
+    let (s, c, l) = (Selection::default(), Cache::new(), CanvasLayout::new(&d, false));
+    let mut cx = ctx(&d, &s, &c, &l);
+    cx.loaded = Some(LoadedCursor { kind: LoadedKind::Caption, size: (40.0, 24.0), count: 2 });
+    let mut t = create("placeGun");
+    let command = |actions: Vec<Action>| match actions.as_slice() {
+        [Action::Exec(cmd, params)] => (cmd.clone(), params.clone()),
+        other => panic!("{other:?}"),
+    };
+    let release = |t: &mut Box<dyn Tool>, to: (f64, f64)| {
+        let _ = t.pointer(&cx, &PointerEvent::new(PointerKind::Down, 10.0, 10.0));
+        let _ = t.pointer(&cx, &PointerEvent::new(PointerKind::Drag, to.0, to.1));
+        command(t.pointer(&cx, &PointerEvent::new(PointerKind::Up, to.0, to.1)))
+    };
+    let (cmd, params) = release(&mut t, (10.0, 10.0));
+    assert_eq!((cmd.as_str(), params["rect"].is_null(), params["x"].as_f64()), ("place.caption", true, Some(10.0)));
+    let (cmd, params) = release(&mut t, (90.0, 60.0));
+    assert_eq!((cmd.as_str(), params["rect"].clone()), ("place.caption", serde_json::json!([10.0, 10.0, 90.0, 60.0])));
+    let _ = t.pointer(&cx, &PointerEvent::new(PointerKind::Move, 33.0, 44.0));
+    let (cmd, params) = command(t.key(&cx, ToolKey::Enter, Mods::default()));
+    assert_eq!((cmd.as_str(), params["x"].as_f64(), params["y"].as_f64()), ("place.caption", Some(33.0), Some(44.0)));
+    assert_eq!(t.key(&cx, ToolKey::Right, Mods::default()), vec![Action::Handled]);
+    assert_eq!(command(t.key(&cx, ToolKey::Escape, Mods::default())).0, "place.cancelCaption");
+}
+
+/// Shift+Cmd in a drag shows and places a cell for every image; without the keys, or with one image, the same drag
+/// draws one frame.
+#[test]
+fn place_gun_shift_cmd_drag_fits_every_image() {
+    let d = Document::new(&NewDocument::default());
+    let (s, c, l) = (Selection::default(), Cache::new(), CanvasLayout::new(&d, false));
+    let mut cx = ctx(&d, &s, &c, &l);
+    for (count, held) in [(6, true), (6, false), (1, true)] {
+        cx.loaded = Some(LoadedCursor { count, ..LoadedCursor::graphic((40.0, 20.0)) });
+        let mods = Mods { shift: held, cmd: held, ..Default::default() };
+        let mut t = create("placeGun");
+        let _ = t.pointer(&cx, &PointerEvent { mods, ..PointerEvent::new(PointerKind::Down, 50.0, 50.0) });
+        let _ = t.pointer(&cx, &PointerEvent { mods, ..PointerEvent::new(PointerKind::Drag, 550.0, 450.0) });
+        let shown = t.overlays(&cx).iter().filter(|o| matches!(o, Overlay::Marquee(_))).count();
+        let out = t.pointer(&cx, &PointerEvent { mods, ..PointerEvent::new(PointerKind::Up, 550.0, 450.0) });
+        let [Action::Exec(cmd, params)] = out.as_slice() else { panic!("{out:?}") };
+        if count > 1 && held {
+            let cells = params["columns"].as_u64().unwrap() * params["rows"].as_u64().unwrap();
+            assert_eq!((cmd.as_str(), shown as u64), ("place.grid", cells));
+            assert!(cells >= 6);
+        } else {
+            assert_eq!((cmd.as_str(), shown), ("place.drop", 1), "{count} images, keys held: {held}");
+        }
+    }
+}
+
+/// Every count and shape of area gets enough cells within the limits, with no empty row and no more columns than
+/// images; a square area gets as many rows as columns, or one fewer.
+#[test]
+fn fitted_grids_hold_every_image() {
+    for count in (1..=120).chain([499, 500, 999, 1000]) {
+        for (w, h) in [(500.0, 400.0), (400.0, 500.0), (1000.0, 1.0), (1.0, 1000.0), (300.0, 300.0), (1e-9, 700.0), (700.0, 0.0), (0.0, 0.0)] {
+            let (columns, rows) = fit_grid(count, w, h);
+            let case = format!("{count} images in {w} × {h}: {columns} × {rows}");
+            assert!((1..=100).contains(&columns) && (1..=100).contains(&rows), "{case}");
+            assert!(columns * rows >= count && columns <= count, "{case}");
+            assert!((rows - 1) * columns < count, "no empty row: {case}");
+            if w == h && w > 0.0 {
+                assert!(columns >= rows && columns - rows <= 1, "a square area: {case}");
+            }
+        }
+    }
+}
+
 /// A place-cursor grid drag too thin for its cells shows and places the single frame an ordinary
 /// drag would; one with room shows its cells and places the grid.
 #[test]
@@ -3582,7 +3684,7 @@ fn place_gun_grid_too_small_for_its_cells_previews_and_places_one_frame() {
     let d = Document::new(&NewDocument::default());
     let (s, c, l) = (Selection::default(), Cache::new(), CanvasLayout::new(&d, false));
     let mut cx = ctx(&d, &s, &c, &l);
-    cx.loaded = Some((40.0, 20.0));
+    cx.loaded = Some(LoadedCursor::graphic((40.0, 20.0)));
     // Drag from (10, 10) to `to`, pressing ↑ (two rows) when `grid`: the overlay before release,
     // and the release.
     let drag = |to: (f64, f64), grid: bool| {

@@ -288,7 +288,7 @@ mod framework {
         section(ui, crate::i18n::tr(&lang, "Quick Actions"), true);
         let b = block(ui, widgets::BUTTON_H);
         let id = cid(ui, "page-import");
-        if button(ui, Some(sub(b, 0.0, 0.0, fw, widgets::BUTTON_H)), id, crate::i18n::tr(&lang, "Import File"), true).clicked() {
+        if button(ui, Some(sub(b, 0.0, 0.0, fw, widgets::BUTTON_H)), id, crate::i18n::tr(&lang, "Place Image"), true).clicked() {
             let _ = app.run("app.placeDialog", json!({}));
         }
     }
@@ -469,7 +469,7 @@ mod framework {
         let half = (fw - 10.0) / 2.0;
         let b = block(ui, h);
         let id = cid(ui, "import-file");
-        if button(ui, Some(sub(b, 0.0, 0.0, half, h)), id, crate::i18n::tr(&lang, "Import File"), true).clicked() {
+        if button(ui, Some(sub(b, 0.0, 0.0, half, h)), id, crate::i18n::tr(&lang, "Place Image"), true).clicked() {
             let _ = app.run("app.placeDialog", json!({}));
         }
         let id = cid(ui, "quick-insert-page");

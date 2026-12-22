@@ -100,8 +100,7 @@ pub fn specs() -> Vec<CommandSpec> {
                 let poster = match p.get("poster") {
                     Some(Value::Object(_)) => {
                         let source = super::file::read_source(&p["poster"])?;
-                        let px =
-                            designcraft_render::image_size(&source.bytes).ok_or_else(|| bad("media.options", "the poster isn't a readable image"))?;
+                        let px = designcraft_render::placeable_size(&source.name, &source.bytes).map_err(|e| bad("media.options", e))?;
                         let mut poster = Asset {
                             name: source.name.clone(),
                             mime: designcraft_render::image_mime(&source.bytes).to_string(),

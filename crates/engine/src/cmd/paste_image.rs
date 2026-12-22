@@ -1,12 +1,15 @@
-//! Paste a bitmap from the system clipboard (a screenshot, an image copied in a web browser or an
-//! image editor, an image file copied in a file manager) as a placed image. The pixels are
-//! embedded in the document, so a save and reopen or an IDML export keeps them.
+//! Paste a picture from the system clipboard as a placed graphic. A bitmap, PDF or EPS (a
+//! screenshot, an image copied in a web browser or an image editor) has no file, so it is embedded
+//! in the document, and a save and reopen or an IDML export keeps it. Files copied in a file
+//! manager are placed as File › Place places them, linked.
 
-use designcraft_doc::Content;
+use std::path::Path;
+
+use designcraft_doc::{Content, ItemId, Selection, SpreadRef};
 use designcraft_geom::Point;
 use serde_json::{Value, json};
 
-use super::{CommandSpec, Result, Session, bad, cmd, has_doc, spread_param};
+use super::{CommandSpec, EngineError, Result, Session, bad, cmd, has_doc, spread_param};
 
 const ID: &str = "edit.pasteImage";
 
@@ -22,8 +25,49 @@ pub const IMAGE_EXTENSIONS: [&str; 8] = ["png", "jpg", "jpeg", "gif", "webp", "t
 /// The extensions a pasted vector graphic's name may end in (a PDF page or an EPS).
 pub const VECTOR_EXTENSIONS: [&str; 2] = ["pdf", "eps"];
 
+/// The extensions of HEIC/HEIF photos: pictures, though Paste can only say that it doesn't take them.
+const HEIF_EXTENSIONS: [&str; 3] = ["heic", "heif", "hif"];
+
 /// The name a pasted bitmap gets in the Links panel when it comes with none.
 pub const PASTED_IMAGE_NAME: &str = "Pasted image.png";
+
+/// The most files one paste places.
+pub const MAX_PASTED_FILES: usize = 1000;
+
+/// Why a pasted file that holds no picture is refused (`refused` of [`edit.pasteImage`](specs)).
+pub const NOT_AN_IMAGE: &str = "not an image";
+
+/// How many refused files a message names before it counts the rest.
+pub const NAMED_REFUSALS: usize = 5;
+
+/// How far each of several pasted files is moved right and down from the one before it, in points.
+const FILE_OFFSET: f64 = 12.0;
+
+/// Which of a PDF (or EPS) and a bitmap on the clipboard Paste takes when it holds both.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum PastePrefer {
+    #[default]
+    Pdf,
+    Bitmap,
+}
+
+impl PastePrefer {
+    /// The `prefer` param of [`edit.pasteImage`](specs); `None` when it isn't given.
+    pub fn from_params(p: &Value) -> std::result::Result<Option<Self>, String> {
+        match p.get("prefer") {
+            None | Some(Value::Null) => Ok(None),
+            Some(Value::String(s)) if s == "pdf" => Ok(Some(PastePrefer::Pdf)),
+            Some(Value::String(s)) if s == "bitmap" => Ok(Some(PastePrefer::Bitmap)),
+            Some(_) => Err("`prefer` must be \"pdf\" or \"bitmap\"".into()),
+        }
+    }
+}
+
+/// Whether a file's name says it is a picture: one Paste places, or a HEIC/HEIF photo, which it refuses with the reason.
+pub fn is_image_file(path: &Path) -> bool {
+    let ext = path.extension().and_then(|e| e.to_str()).map(str::to_ascii_lowercase).unwrap_or_default();
+    HEIF_EXTENSIONS.contains(&ext.as_str()) || designcraft_render::placeable_by_name(&path.to_string_lossy()).is_some()
+}
 
 pub fn specs() -> Vec<CommandSpec> {
     vec![cmd!(
@@ -31,7 +75,7 @@ pub fn specs() -> Vec<CommandSpec> {
         "Paste Image",
         [],
         None,
-        "{base64: an image file (PNG/JPEG/GIF/WebP/TIFF/BMP) or a PDF or EPS as base64, name?: its name in the Links panel ending in an image extension (.pdf or .eps for a PDF or EPS; default \"Pasted image.png\"), spread?, at?: [x, y] (spread coords of the image's center; default the first page's center)} → {id, asset} — embedded; a selected empty frame takes the image, otherwise a new frame holds it at the size File › Place gives it (the resolution stored in the file, or one point per pixel when the file stores none) and at most 60% of the page width",
+        "{base64?: an image file (PNG/JPEG/GIF/WebP/TIFF/BMP) or a PDF or EPS as base64, name?: its name in the Links panel ending in an image extension (.pdf or .eps for a PDF or EPS; default \"Pasted image.png\"), files?: [paths of 1 to 1000 image files, instead of base64], prefer?: pdf|bitmap (in an application window, with neither base64 nor files, the picture is read from the clipboard; this says which to take when it holds both a PDF or EPS and a bitmap; default pdf), spread?, at?: [x, y] (spread coords of the image's center; default the first page's center)} → {id, asset} — embedded; a selected empty frame takes the image, otherwise a new frame holds it at the size File › Place gives it (the resolution stored in the file, or one point per pixel when the file stores none) and at most 60% of the page width. With `files` → {ids, refused?: [{name, reason}]} — each file is placed as File › Place places it (linked) at its actual size, the first centered at `at` and each later one 12 points right and down of the one before, all in one undo step; one image file fills a selected empty frame. A file that isn't an image, or is over 256 MB or 64 million pixels, is refused by name; the command fails when every file is",
         has_doc,
         paste_image
     )]
@@ -97,6 +141,10 @@ fn raster_size(bytes: &[u8]) -> Option<(u32, u32)> {
 }
 
 fn paste_image(s: &mut Session, p: &Value) -> Result<Value> {
+    PastePrefer::from_params(p).map_err(|e| bad(ID, e))?;
+    if let Some(files) = p.get("files").filter(|v| !v.is_null()) {
+        return paste_files(s, p, files);
+    }
     let b64 = match p.get("base64") {
         Some(Value::String(b)) if !b.is_empty() => b,
         Some(_) => return Err(bad(ID, "`base64` must be a non-empty string")),
@@ -108,6 +156,10 @@ fn paste_image(s: &mut Session, p: &Value) -> Result<Value> {
         Some(Value::String(n)) if !n.trim().is_empty() => n.as_str(),
         Some(_) => return Err(bad(ID, "`name` must be a non-empty string")),
     };
+    let bytes = super::base64_decode(b64);
+    if let Some(reason) = designcraft_images::heif_refusal(&bytes) {
+        return Err(bad(ID, format!("{name}: {reason}")));
+    }
     // File › Place picks text and layout import by the name's extension: keep it a graphic's.
     let ext = name.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase()).unwrap_or_default();
     if !IMAGE_EXTENSIONS.contains(&ext.as_str()) && !VECTOR_EXTENSIONS.contains(&ext.as_str()) {
@@ -120,7 +172,6 @@ fn paste_image(s: &mut Session, p: &Value) -> Result<Value> {
             ),
         ));
     }
-    let bytes = super::base64_decode(b64);
     let vector = designcraft_images::is_pdf(&bytes) || designcraft_images::is_eps(&bytes);
     if vector != VECTOR_EXTENSIONS.contains(&ext.as_str()) {
         return Err(bad(ID, "`name`'s extension doesn't match the file's type"));
@@ -138,34 +189,12 @@ fn paste_image(s: &mut Session, p: &Value) -> Result<Value> {
         }
         (pw, ph)
     };
-    let sr = spread_param(p, ID)?;
-    let at = match p.get("at") {
-        None | Some(Value::Null) => None,
-        Some(_) => {
-            let at = super::point_param(p, "at").ok_or_else(|| bad(ID, "`at` must be [x, y]"))?;
-            if !(at.x.is_finite() && at.y.is_finite()) {
-                return Err(bad(ID, "`at` must be finite"));
-            }
-            Some(at)
-        }
-    };
-    // A selected empty frame takes the image, as File › Place fills it.
-    let st = s.doc()?;
-    let empty_frame = match st.selection.items.as_slice() {
-        [only] if st.doc.item(*only).is_some_and(|it| !it.locked && it.path.encloses_area() && matches!(it.content, Content::Unassigned)) => {
-            Some(only.0)
-        }
-        _ => None,
-    };
-    if let Some(frame) = empty_frame {
+    let (sr, at) = (spread_param(p, ID)?, at_param(p)?);
+    if let Some(frame) = empty_frame(s)? {
         return place(s, &json!({"base64": b64, "name": name, "frame": frame}));
     }
+    let center = paste_center(s, sr, at)?;
     let d = &s.doc()?.doc;
-    let sp = d.spread(sr).ok_or_else(|| bad(ID, "no such spread"))?;
-    let center = match at {
-        Some(at) => at,
-        None => sp.pages.first().map_or(Point::ZERO, |pg| pg.bounds().center()),
-    };
     // The size File › Place gives it (`designcraft_render::natural_size`): a PDF page's or an EPS's
     // size in points, the resolution stored in a raster, or one point per pixel when it stores none,
     // at most 60% of the page width.
@@ -182,6 +211,144 @@ fn paste_image(s: &mut Session, p: &Value) -> Result<Value> {
     place(s, &json!({"base64": b64, "name": name, "spread": spread, "x": center.x - w / 2.0, "y": center.y - h / 2.0}))
 }
 
+/// The `at` param: where the picture's center goes.
+fn at_param(p: &Value) -> Result<Option<Point>> {
+    if p.get("at").is_none_or(Value::is_null) {
+        return Ok(None);
+    }
+    let at = super::point_param(p, "at").ok_or_else(|| bad(ID, "`at` must be [x, y]"))?;
+    if !(at.x.is_finite() && at.y.is_finite()) {
+        return Err(bad(ID, "`at` must be finite"));
+    }
+    Ok(Some(at))
+}
+
+/// The selected empty frame, which takes the picture as File › Place fills it.
+fn empty_frame(s: &Session) -> Result<Option<u64>> {
+    let st = s.doc()?;
+    Ok(match st.selection.items.as_slice() {
+        [only] if st.doc.item(*only).is_some_and(|it| !it.locked && it.path.encloses_area() && matches!(it.content, Content::Unassigned)) => {
+            Some(only.0)
+        }
+        _ => None,
+    })
+}
+
+/// Where a picture pasted on spread `sr` is centered: `at`, else the first page's center.
+fn paste_center(s: &Session, sr: SpreadRef, at: Option<Point>) -> Result<Point> {
+    let sp = s.doc()?.doc.spread(sr).ok_or_else(|| bad(ID, "no such spread"))?;
+    Ok(at.unwrap_or_else(|| sp.pages.first().map_or(Point::ZERO, |pg| pg.bounds().center())))
+}
+
+/// `edit.pasteImage {files}`: each image file placed through `file.place {path}`, one undo step
+/// named as File › Place's.
+fn paste_files(s: &mut Session, p: &Value, files: &Value) -> Result<Value> {
+    if ["base64", "name"].iter().any(|key| p.get(*key).is_some_and(|v| !v.is_null())) {
+        return Err(bad(ID, "give `files` or `base64`, not both"));
+    }
+    let paths = files
+        .as_array()
+        .and_then(|list| list.iter().map(|v| v.as_str().filter(|path| !path.is_empty())).collect::<Option<Vec<&str>>>())
+        .ok_or_else(|| bad(ID, "`files` must be a list of file paths"))?;
+    if paths.is_empty() || paths.len() > MAX_PASTED_FILES {
+        return Err(bad(ID, format!("paste between 1 and {MAX_PASTED_FILES} files at a time")));
+    }
+    if cfg!(target_arch = "wasm32") {
+        return Err(bad(ID, "the web version can't read copied files; use File › Place"));
+    }
+    let (sr, at) = (spread_param(p, ID)?, at_param(p)?);
+    let center = paste_center(s, sr, at)?;
+    let mut refused: Vec<(String, String)> = Vec::new();
+    let mut images: Vec<(&str, (f64, f64))> = Vec::new();
+    for path in paths {
+        match file_size(path) {
+            Ok(size) => images.push((path, size)),
+            Err(reason) => refused.push((file_name(path), reason)),
+        }
+    }
+    let frame = if images.len() == 1 { empty_frame(s)? } else { None };
+    let spread = p.get("spread").cloned().unwrap_or(Value::Null);
+    let mut corner = None;
+    let mut ids: Vec<ItemId> = Vec::new();
+    for (path, (w, h)) in images {
+        // Aligned by their top left corners, each shows a strip of the one below it whatever their sizes.
+        let (x, y) = corner.unwrap_or((center.x - w / 2.0, center.y - h / 2.0));
+        let placed = match frame {
+            Some(frame) => place(s, &json!({"path": path, "frame": frame})),
+            None => place(s, &json!({"path": path, "spread": spread, "x": x, "y": y, "width": w})),
+        };
+        match placed {
+            Ok(r) => {
+                corner = Some((x + FILE_OFFSET, y + FILE_OFFSET));
+                ids.extend(r.get("id").and_then(Value::as_u64).map(ItemId));
+            }
+            Err(e) => refused.push((file_name(path), reason(e))),
+        }
+    }
+    if ids.is_empty() {
+        let mut list: Vec<String> = refused.iter().take(NAMED_REFUSALS).map(|(name, reason)| format!("{name}: {reason}")).collect();
+        if refused.len() > NAMED_REFUSALS {
+            list.push(format!("and {} more", refused.len() - NAMED_REFUSALS));
+        }
+        return Err(bad(ID, list.join("; ")));
+    }
+    s.doc_mut()?.selection = Selection::items(ids.clone());
+    s.step_label = Some("Place");
+    let mut out = json!({"ids": ids.iter().map(|id| id.0).collect::<Vec<_>>()});
+    if !refused.is_empty() {
+        out["refused"] = refused.iter().map(|(name, reason)| json!({"name": name, "reason": reason})).collect();
+    }
+    Ok(out)
+}
+
+/// The size in points of the picture in the file at `path`, or why it can't be pasted. The file is
+/// known by its contents and read within the limits a pasted picture has.
+fn file_size(path: &str) -> std::result::Result<(f64, f64), String> {
+    let meta = crate::io::metadata(path).map_err(|e| e.to_string())?;
+    if !crate::io::is_file(path) {
+        return Err(NOT_AN_IMAGE.into());
+    }
+    let too_large = || format!("larger than {} MB; use File › Place", MAX_PASTED_BYTES >> 20);
+    if meta.len() > MAX_PASTED_BYTES as u64 {
+        return Err(too_large());
+    }
+    let name = file_name(path);
+    // File › Place flows text files and plays media, whatever they hold.
+    if designcraft_textimport::is_text_file(&name) || designcraft_doc::media_mime(&name).is_some() {
+        return Err(NOT_AN_IMAGE.into());
+    }
+    let bytes = crate::io::read_capped(path, MAX_PASTED_BYTES as u64).map_err(|e| e.to_string())?;
+    if bytes.len() > MAX_PASTED_BYTES {
+        return Err(too_large());
+    }
+    if let Some(reason) = designcraft_render::heif_refusal(&bytes) {
+        return Err(reason.into());
+    }
+    let Some((w, h)) = designcraft_render::image_size(&bytes) else {
+        // A damaged or protected picture says so; anything else is no picture.
+        return Err(if is_image_file(Path::new(path)) { designcraft_render::unreadable_reason(&bytes) } else { NOT_AN_IMAGE }.into());
+    };
+    if designcraft_images::placeable_by_content(&bytes).is_none() {
+        return Err("DesignCraft can't place this kind of file".into());
+    }
+    if raster_size(&bytes).is_some() && u64::from(w) * u64::from(h) > MAX_PASTED_PIXELS {
+        return Err(format!("{w} × {h} pixels, over the 64 million that can be pasted; use File › Place"));
+    }
+    Ok(designcraft_render::natural_size(&bytes, 0).unwrap_or((f64::from(w), f64::from(h))))
+}
+
+fn file_name(path: &str) -> String {
+    Path::new(path).file_name().map_or_else(|| path.to_string(), |n| n.to_string_lossy().into_owned())
+}
+
+/// `e` without the name of the command it came from.
+fn reason(e: EngineError) -> String {
+    match e {
+        EngineError::BadParams { msg, .. } => msg,
+        e => e.to_string(),
+    }
+}
+
 /// Runs `file.place` inside this command. Only `edit.pasteImage` stays in the journal, so a
 /// replay of the journal places the image once.
 fn place(s: &mut Session, params: &Value) -> Result<Value> {
@@ -195,7 +362,6 @@ fn place(s: &mut Session, params: &Value) -> Result<Value> {
 mod tests {
     use super::*;
     use crate::cmd::{base64_decode, base64_encode};
-    use designcraft_doc::{ItemId, SpreadRef};
 
     /// A `w × h` PNG whose pixels count up, so a changed pixel shows.
     fn png(w: u32, h: u32) -> Vec<u8> {
@@ -344,11 +510,51 @@ mod tests {
             (json!({"base64": ok, "name": "png"}), "`name` must end in an image extension"),
             (json!({"base64": ok, "at": [1]}), "`at` must be [x, y]"),
             (json!({"base64": ok, "spread": 9}), "no such spread"),
+            (json!({"base64": ok, "prefer": "svg"}), "`prefer` must be"),
+            (json!({"files": []}), "between 1 and 1000 files"),
+            (json!({"files": ["a.png", 3]}), "`files` must be a list of file paths"),
+            (json!({"files": ["a.png"], "base64": ok}), "not both"),
         ] {
             let e = s.execute(ID, &p).unwrap_err().to_string();
             assert!(e.contains(want), "{p}: {e}");
         }
         assert_eq!(s.doc().unwrap().history.undo.len(), undo, "nothing changed");
+    }
+
+    #[test]
+    fn pasted_files_are_placed_as_links_in_one_step_and_the_others_are_named() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let path = |name: &str| dir.path().join(name).to_string_lossy().into_owned();
+        std::fs::write(path("small.png"), png(40, 30)).unwrap();
+        std::fs::write(path("wide.png"), png(900, 20)).unwrap();
+        std::fs::write(path("notes.txt"), "words").unwrap();
+        std::fs::write(path("cut.png"), b"\x89PNG\r\n").unwrap();
+        std::fs::create_dir(path("folder.png")).unwrap();
+        let mut s = doc();
+        let undo = s.doc().unwrap().history.undo.len();
+        let files = ["small.png", "notes.txt", "wide.png", "folder.png", "gone.png", "cut.png"].map(path);
+        let r = s.execute(ID, &json!({"files": files, "at": [300, 400]})).unwrap();
+        let st = s.doc().unwrap();
+        assert_eq!(st.history.undo.len(), undo + 1, "one undo step");
+        assert_eq!(st.history.undo.last().unwrap().label, "Place");
+        let ids: Vec<ItemId> = r["ids"].as_array().unwrap().iter().map(|id| ItemId(id.as_u64().unwrap())).collect();
+        assert_eq!(st.selection.items, ids);
+        let [small, wide] = [ids[0], ids[1]].map(|id| st.doc.item(id).unwrap());
+        for (item, name, width) in [(small, "small.png", 40.0), (wide, "wide.png", 900.0)] {
+            let Content::Graphic(g) = &item.content else { panic!("a graphic") };
+            assert_eq!(st.doc.assets[&g.asset].link.as_deref(), Some(path(name).as_str()));
+            assert!((item.bounds().width() - width).abs() < 1e-6, "{name} at its actual size: {:?}", item.bounds());
+        }
+        assert!((small.bounds().center().x - 300.0).abs() < 1e-6 && (small.bounds().center().y - 400.0).abs() < 1e-6);
+        assert!(wide.bounds().x0 > small.bounds().x0 && wide.bounds().y0 > small.bounds().y0, "the lower one still shows");
+        let refused = r["refused"].as_array().unwrap();
+        assert_eq!(refused.iter().map(|f| f["name"].as_str().unwrap()).collect::<Vec<_>>(), ["notes.txt", "folder.png", "gone.png", "cut.png"]);
+        assert_eq!((refused[0]["reason"].as_str(), refused[1]["reason"].as_str()), (Some(NOT_AN_IMAGE), Some(NOT_AN_IMAGE)));
+
+        // Nothing but refusals is an error, and leaves no step.
+        let e = s.execute(ID, &json!({"files": [path("notes.txt")]})).unwrap_err().to_string();
+        assert!(e.contains("notes.txt: not an image"), "{e}");
+        assert_eq!(s.doc().unwrap().history.undo.len(), undo + 1);
     }
 
     #[test]

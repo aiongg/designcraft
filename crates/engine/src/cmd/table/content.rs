@@ -109,7 +109,7 @@ pub(super) fn place_graphic(s: &mut Session, p: &Value) -> Result<Value> {
     let g = target(s, p, ID)?;
     let source = crate::cmd::file::read_source(p)?;
     let bytes = &source.bytes;
-    let (pw, ph) = designcraft_render::image_size(bytes).ok_or_else(|| bad(ID, designcraft_render::unreadable_reason(bytes)))?;
+    let (pw, ph) = designcraft_render::placeable_size(&source.name, bytes).map_err(|e| bad(ID, e))?;
     let (nw, nh) = designcraft_render::natural_size(bytes, 0).ok_or_else(|| bad(ID, "invalid image dimensions"))?;
     let fit = match p.get("fit").and_then(Value::as_str) {
         Some("fill") => Fitting::FillProportionally,

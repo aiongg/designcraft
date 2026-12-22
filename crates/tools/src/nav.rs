@@ -118,6 +118,44 @@ pub struct PlaceGun {
     rows: usize,
     column_gutter: f64,
     row_gutter: f64,
+    /// Shift+Cmd (Shift+Ctrl) is held in the drag: a cell for every image loaded.
+    fit_all: bool,
+}
+
+impl PlaceGun {
+    /// The columns and rows a drag over `r` draws: the arrow keys' or, with every image to fit, as many as they need.
+    fn grid(&self, cx: &ToolContext, r: designcraft_geom::Rect) -> (usize, usize) {
+        match cx.loaded {
+            Some(l) if self.fit_all && l.count > 1 => fit_grid(l.count, r.width(), r.height()),
+            _ => (self.columns, self.rows),
+        }
+    }
+
+    /// The frame of the waiting caption: a click's or a drag's.
+    fn caption(cx: &ToolContext, a: Point, b: Point, click: bool) -> Vec<Action> {
+        let Some((sr, sa)) = cx.layout.spread_at(a) else { return vec![] };
+        let mut params = json!({"spread": crate::spread_json(sr), "x": sa.x, "y": sa.y});
+        if !click {
+            let r = designcraft_geom::Rect::from_points(sa, cx.layout.to_spread(sr, b));
+            params["rect"] = json!([r.x0, r.y0, r.x1, r.y1]);
+        }
+        vec![Action::Exec("place.caption".into(), params)]
+    }
+}
+
+fn caption_waits(cx: &ToolContext) -> bool {
+    cx.loaded.is_some_and(|l| l.kind == crate::LoadedKind::Caption)
+}
+
+/// The columns and rows of a grid that gives each of `count` images a cell of a `width` × `height` area, the cells
+/// about as wide as they are high; each from 1 to 100.
+pub fn fit_grid(count: usize, width: f64, height: f64) -> (usize, usize) {
+    let count = count.max(1);
+    let across = (count as f64 * width / height).sqrt().ceil();
+    let columns = if across.is_finite() { across as usize } else { 1 };
+    // No more columns than images, and enough that the rows stay within their limit.
+    let columns = columns.clamp(count.div_ceil(100).min(100), count.min(100));
+    (columns, count.div_ceil(columns).clamp(1, 100))
 }
 
 impl Tool for PlaceGun {
@@ -133,10 +171,12 @@ impl Tool for PlaceGun {
                 self.column_gutter = PLACE_GRID_GUTTER;
                 self.row_gutter = PLACE_GRID_GUTTER;
                 self.cur = ev.pos;
+                self.fit_all = false;
                 vec![]
             }
             PointerKind::Drag => {
                 self.cur = ev.pos;
+                self.fit_all = ev.mods.shift && ev.mods.cmd;
                 vec![]
             }
             PointerKind::Move => {
@@ -147,6 +187,19 @@ impl Tool for PlaceGun {
                 self.hover = Some(ev.pos);
                 let Some(a) = self.start.take() else { return vec![] };
                 let click = (ev.pos - a).hypot() < cx.tol(3.0);
+                self.fit_all = ev.mods.shift && ev.mods.cmd;
+                if caption_waits(cx) {
+                    return Self::caption(cx, a, ev.pos, click);
+                }
+                // Alt-click places every page of the file at the point, whatever is under it.
+                if click
+                    && ev.mods.alt
+                    && matches!(cx.loaded.map(|l| l.kind), Some(crate::LoadedKind::Graphic { pages: 2.. }))
+                    && let Some((sr, sa)) = cx.layout.spread_at(a)
+                {
+                    let params = json!({"spread": crate::spread_json(sr), "x": sa.x, "y": sa.y, "allPages": true});
+                    return vec![Action::Exec("place.drop".into(), params)];
+                }
                 // A click on a table cell places into the cell; a drag from one draws a frame on
                 // the page as anywhere else.
                 if click && let Some(cell) = cell_drop_at(cx, a) {
@@ -171,12 +224,13 @@ impl Tool for PlaceGun {
                 // Arrow keys during the drag set a grid: the queued images fill its cells. A drag
                 // too small for the grid's cells places one frame instead, as the overlay shows.
                 let r = designcraft_geom::Rect::from_points(sa, b);
-                if !grid_cells(r, self.columns, self.rows, self.column_gutter, self.row_gutter).is_empty() {
+                let (columns, rows) = self.grid(cx, r);
+                if !grid_cells(r, columns, rows, self.column_gutter, self.row_gutter).is_empty() {
                     let mut params = json!({
                         "spread": crate::spread_json(sr),
                         "rect": [r.x0, r.y0, r.x1, r.y1],
-                        "columns": self.columns,
-                        "rows": self.rows,
+                        "columns": columns,
+                        "rows": rows,
                         "columnGutter": self.column_gutter,
                         "rowGutter": self.row_gutter,
                     });
@@ -186,7 +240,7 @@ impl Tool for PlaceGun {
                     return vec![Action::Exec("place.grid".into(), params)];
                 }
                 // The frame the drag drew: at the graphic's proportions from where it started.
-                let r = cx.loaded.map_or_else(|| designcraft_geom::Rect::from_points(sa, b), |size| proportional(sa, b, size).0);
+                let r = cx.loaded.map_or_else(|| designcraft_geom::Rect::from_points(sa, b), |l| proportional(sa, b, l.size).0);
                 vec![Action::Exec(
                     "place.drop".into(),
                     json!({"spread": crate::spread_json(sr), "x": sa.x, "y": sa.y, "rect": [r.x0, r.y0, r.x1, r.y1]}),
@@ -204,10 +258,23 @@ impl Tool for PlaceGun {
         // nothing loaded there is nothing to drop: Escape only leaves the tool.
         if key == ToolKey::Escape {
             self.start = None;
+            if caption_waits(cx) {
+                return vec![Action::Exec("place.cancelCaption".into(), json!({}))];
+            }
             if cx.loaded.is_none() {
                 return vec![Action::SwitchTool("selection".into())];
             }
             return vec![Action::Exec("place.skip".into(), json!({}))];
+        }
+        // Enter places a waiting caption where the pointer is, or beside its picture with the pointer elsewhere. The
+        // arrows have no images to cycle yet, and don't nudge the picture.
+        if caption_waits(cx) {
+            return match (key, self.start, self.hover) {
+                (ToolKey::Enter, None, Some(at)) => Self::caption(cx, at, at, true),
+                (ToolKey::Enter, None, None) => vec![Action::Exec("place.caption".into(), json!({}))],
+                (ToolKey::Left | ToolKey::Right | ToolKey::Up | ToolKey::Down, ..) => vec![Action::Handled],
+                _ => vec![],
+            };
         }
         // During a drag the arrow keys change the grid (or its gutters with Cmd/Ctrl), and are
         // handled even at a limit, so they don't go on to nudge the selection.
@@ -248,7 +315,10 @@ impl Tool for PlaceGun {
         let Some(a) = self.start else {
             // Hovering with an image loaded: the dashed outline of the cell a click places into,
             // so the target shows by its outline as well as its colour.
-            let (Some(_), Some(h)) = (cx.loaded, self.hover) else { return vec![] };
+            let (Some(loaded), Some(h)) = (cx.loaded, self.hover) else { return vec![] };
+            if loaded.kind == crate::LoadedKind::Caption {
+                return vec![];
+            }
             return cell_drop_at(cx, h)
                 .map(|cell| vec![crate::Overlay::Path { path: cell.outline, role: crate::OverlayRole::PlaceTarget, dashed: true }])
                 .unwrap_or_default();
@@ -256,17 +326,16 @@ impl Tool for PlaceGun {
         // Under the drag threshold the release is a click (actual size where it was pressed):
         // no frame is drawn yet, the loaded cursor shows what lands.
         let click = (self.cur - a).hypot() < cx.tol(3.0);
+        if caption_waits(cx) {
+            return if click { vec![] } else { vec![crate::Overlay::Marquee(designcraft_geom::Rect::from_points(a, self.cur))] };
+        }
         // A grid draws its cells; one too small for them falls back to the single frame, as the
         // release does. The cells are the release's, worked out on the spread: on a rotated spread
         // its columns don't run across the canvas.
         if !click && let Some((sr, sa)) = cx.layout.spread_at(a) {
-            let cells = grid_cells(
-                designcraft_geom::Rect::from_points(sa, cx.layout.to_spread(sr, self.cur)),
-                self.columns,
-                self.rows,
-                self.column_gutter,
-                self.row_gutter,
-            );
+            let r = designcraft_geom::Rect::from_points(sa, cx.layout.to_spread(sr, self.cur));
+            let (columns, rows) = self.grid(cx, r);
+            let cells = grid_cells(r, columns, rows, self.column_gutter, self.row_gutter);
             if !cells.is_empty() {
                 let on_canvas = |x: f64, y: f64| cx.layout.to_canvas(sr, Point::new(x, y));
                 return cells
@@ -275,7 +344,7 @@ impl Tool for PlaceGun {
                     .collect();
             }
         }
-        let Some(size) = cx.loaded else {
+        let Some(crate::LoadedCursor { size, .. }) = cx.loaded else {
             return vec![crate::Overlay::Marquee(designcraft_geom::Rect::from_points(a, self.cur))];
         };
         if click {
@@ -301,7 +370,11 @@ Y: {pct}"
         // thumbnail stays, as the overlay does. With no graphic loaded there's no thumbnail to
         // show: the crosshair throughout.
         let drawing = cx.loaded.is_none() || self.start.is_some_and(|a| (self.cur - a).hypot() >= cx.tol(3.0));
-        if drawing { Cursor::Crosshair } else { Cursor::LoadedGraphic }
+        match drawing {
+            true => Cursor::Crosshair,
+            false if caption_waits(cx) => Cursor::LoadedText,
+            false => Cursor::LoadedGraphic,
+        }
     }
 }
 

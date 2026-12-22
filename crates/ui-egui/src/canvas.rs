@@ -458,6 +458,7 @@ pub fn show(app: &mut DesignApp, ui: &mut egui::Ui) {
     {
         crate::taskbar::show(app, &ui.ctx().clone(), r, screen);
     }
+    start_bar(app, ui.ctx(), &doc, &layout, &xf, screen);
     // Cursor.
     if let Some(p) = resp.hover_pos().filter(|p| screen.contains(*p) && !elsewhere) {
         let c = pointer_cursor(app, ui, &xf, p);
@@ -466,15 +467,29 @@ pub fn show(app: &mut DesignApp, ui: &mut egui::Ui) {
         let icon = crate::cursors::show(ui.ctx(), &mut app.cursors, c, p);
         ui.ctx().set_cursor_icon(icon);
         draw_cursor_badge(&painter, p, c);
-        if c == Cursor::LoadedGraphic {
-            draw_loaded_thumbnail(app, &painter, p);
-        }
+        place_cursor::draw(app, ui.ctx(), &painter, p, c);
     }
+    place_cursor::announce_caption(app, ui.ctx());
     table_cursor::draw(app, &painter, &xf);
     // A second viewport has no panels, dialogs or Quick Apply after its canvas: observe here,
     // once, as the end of its pass. The root viewport observes at the end of `DesignApp::ui`.
     if ui.ctx().viewport_id() != egui::ViewportId::ROOT {
         ime_observe(app, ui.ctx());
+    }
+}
+
+/// The start bar of the page in view while that holds no object and nothing is selected.
+fn start_bar(app: &mut DesignApp, ctx: &egui::Context, doc: &Document, layout: &CanvasLayout, xf: &Xf, screen: Rect) {
+    let nothing_selected = app.session.active().is_some_and(|st| st.selection.items.is_empty() && st.selection.text.is_none());
+    if app.ui.screen_mode != ScreenMode::Normal || !nothing_selected {
+        return;
+    }
+    let Some((spread @ SpreadRef::Doc(_), page)) = view::current_spread_page(app) else { return };
+    let Some(bounds) = doc.spread(spread).and_then(|sp| sp.pages.get(page)).map(|p| p.bounds()) else { return };
+    if crate::taskbar::page_is_empty(doc, spread, page) {
+        let corner = |x: f64, y: f64| xf.to_screen(layout.to_canvas(spread, Point::new(x, y)));
+        let page = Rect::from_two_pos(corner(bounds.x0, bounds.y0), corner(bounds.x1, bounds.y1));
+        crate::taskbar::show_start(app, ctx, page, screen);
     }
 }
 
@@ -519,45 +534,6 @@ fn pointer_cursor(app: &mut DesignApp, ui: &egui::Ui, xf: &Xf, p: Pos2) -> Curso
         Some(designcraft_doc::Orientation::Vertical) => Cursor::ResizeH,
         None => c,
     }
-}
-
-/// Longest side of the loaded place cursor's thumbnail, in points.
-const LOADED_THUMB: f32 = 128.0;
-
-/// The loaded place cursor's thumbnail, as InDesign shows it: the graphic, at most 128 pt on its
-/// longer side, hanging from the pointer, with an image badge in its corner.
-fn draw_loaded_thumbnail(app: &DesignApp, painter: &egui::Painter, p: Pos2) {
-    let (Some(l), Ok(st)) = (app.session.loaded.as_ref(), app.session.doc()) else { return };
-    let (w, h) = (l.size.0 as f32, l.size.1 as f32);
-    if !(w.is_finite() && h.is_finite() && w > 0.0 && h > 0.0) {
-        return;
-    }
-    let k = LOADED_THUMB / w.max(h);
-    let r = Rect::from_min_size(p + vec2(2.0, 2.0), vec2(w * k, h * k));
-    if let Some(tex) = loaded_thumb_texture(painter.ctx(), &st.doc, l.asset, l.size) {
-        painter.image(tex.id(), r, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::from_white_alpha(225));
-    } else {
-        // Not drawable here (an unreadable file): its frame only.
-        painter.rect_stroke(r, 0.0, Stroke::new(1.0, marks::MEASURE_TEXT), StrokeKind::Inside);
-    }
-    let badge = Rect::from_min_size(r.min + vec2(6.0, 6.0), vec2(16.0, 12.0));
-    painter.rect_filled(badge, 2.0, marks::MEASURE_BG);
-    let ink = Stroke::new(1.2, marks::MEASURE_TEXT);
-    let inner = badge.shrink2(vec2(3.0, 2.5));
-    painter.rect_stroke(inner, 0.5, ink, StrokeKind::Middle);
-    painter.add(egui::Shape::line(
-        vec![pos2(inner.min.x, inner.max.y), pos2(inner.min.x + 3.5, inner.min.y + 2.5), pos2(inner.max.x, inner.max.y)],
-        ink,
-    ));
-    place_cursor::draw_loaded_count(app, painter, badge);
-}
-
-/// The loaded graphic's thumbnail texture, cached per image data.
-fn loaded_thumb_texture(ctx: &egui::Context, doc: &Document, asset: designcraft_doc::AssetId, size: (f64, f64)) -> Option<egui::TextureHandle> {
-    let a = doc.assets.get(&asset)?;
-    // Twice the thumbnail's size in pixels, for high-density screens.
-    let scale = (2.0 * f64::from(LOADED_THUMB) / size.0.max(size.1)).min(1.0);
-    proxy_texture(ctx, "loaded_thumb", &a.data, a.page, size.0, scale, 1024)
 }
 
 /// A texture of `data` drawn `width_pt` wide at `scale` device pixels per point for an overlay,

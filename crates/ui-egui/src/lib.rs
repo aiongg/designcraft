@@ -45,6 +45,7 @@ pub mod package_dialog;
 mod page_history;
 mod panel_docking;
 pub mod panels;
+pub mod place_options;
 mod preflight_worker;
 mod prefs;
 mod presets_dialog;
@@ -100,12 +101,12 @@ mod state;
 
 #[cfg(test)]
 use app::browser_import_tests;
-pub use app::opens_as_document;
+pub use app::{graphic_extensions, opens_as_document, place_extensions};
 pub use clock::now_ms;
 pub use key_names::{drop_key_name_text, is_key_name};
 pub use services::{
-    CLIPBOARD_WAIT, ClipboardFn, ClipboardImage, ClipboardImageFn, ClipboardObjectsFn, ClipboardOwnFn, ClipboardSvgFn, ClipboardWriteFn, DownloadFn,
-    Inbox, OpenAsyncFn, PointerFn, ReadFn, ScreenCaptureFn, Services, WindowFrameFn, WriteFn,
+    CLIPBOARD_WAIT, ClipboardFilesFn, ClipboardFn, ClipboardImage, ClipboardImageFn, ClipboardObjectsFn, ClipboardOwnFn, ClipboardSvgFn,
+    ClipboardWriteFn, DownloadFn, Inbox, OpenAsyncFn, PointerFn, ReadFn, ScreenCaptureFn, Services, WindowFrameFn, WriteFn,
 };
 pub use state::{
     CanvasCache, ControlBarDock, HiddenPanels, ImportRequest, ImportedFile, PdfExportSettings, Perf, PresentationBackground, PropertiesMore,

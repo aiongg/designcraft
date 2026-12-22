@@ -2046,7 +2046,7 @@ fn image_quick_actions_open_the_link_and_embed_it() {
     app.run("file.place", json!({"path": path.to_string_lossy(), "frame": id, "link": true})).unwrap();
     app.run("selection.set", json!({"ids": [id]})).unwrap();
     let mut h = panel(app);
-    let _ = h.get_by_label("Import File");
+    let _ = h.get_by_label("Replace Image");
     h.get_by_label("Edit Original").click();
     h.run_steps(2);
     h.get_by_label("Reveal in File Manager").click();

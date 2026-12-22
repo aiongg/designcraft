@@ -1,3 +1,4 @@
+use std::path::PathBuf;
 #[cfg(not(target_arch = "wasm32"))]
 use std::sync::{
     Arc,
@@ -5,7 +6,7 @@ use std::sync::{
 };
 
 use designcraft_engine::clipboard::{ClipSnapshot, OBJECTS_MIME, OwnCopy, PRIVATE_MIME};
-use designcraft_engine::cmd::ClipboardFormats;
+use designcraft_engine::cmd::{ClipboardFormats, NAMED_REFUSALS, NOT_AN_IMAGE, PastePrefer, is_image_file};
 
 use super::{DesignApp, Value, canvas, json};
 use crate::services::{CLIPBOARD_WAIT, ClipboardImage};
@@ -17,6 +18,8 @@ pub(super) enum Pasted {
     Params { params: Value, dropped: Vec<String> },
     /// An image, pasted as a placed image instead.
     Image(ClipboardImage),
+    /// Files copied in a file manager: the images among them are placed instead.
+    Files(Vec<PathBuf>),
     /// The clipboard holds another app's copy that nothing here can paste: Paste doesn't fall back
     /// on a copy made here before it ([`DesignApp::nothing_to_paste`]).
     Nothing,
@@ -54,14 +57,62 @@ fn is_bare_address(text: &str) -> bool {
             .any(|scheme| t.get(..scheme.len()).is_some_and(|s| s.eq_ignore_ascii_case(scheme)))
 }
 
+/// Whether `text` is only what a file manager puts beside the copied `files`: their paths, names
+/// or addresses (and the header lines of a GNOME Files list). True of no text.
+fn names_files(text: &str, files: &[PathBuf]) -> bool {
+    text.split(['\n', '\r']).map(str::trim).filter(|line| !line.is_empty()).all(|line| {
+        line.get(..7).is_some_and(|scheme| scheme.eq_ignore_ascii_case("file://"))
+            || matches!(line, "x-special/nautilus-clipboard" | "copy" | "cut")
+            || files.iter().any(|file| [Some(file.as_os_str()), file.file_name(), file.file_stem()].contains(&Some(std::ffi::OsStr::new(line))))
+    })
+}
+
 impl DesignApp {
+    /// Which of a PDF and a bitmap on the clipboard Paste takes. The Clipboard Handling
+    /// preference "Prefer PDF When Pasting" plugs in here; without it, the PDF.
+    fn paste_prefers(&self) -> PastePrefer {
+        PastePrefer::Pdf
+    }
+
+    /// Whether Copy puts a PDF of the copied objects on the clipboard. The Clipboard Handling
+    /// preference "Copy PDF to Clipboard" plugs in here; without it, it does.
+    fn copies_pdf(&self) -> bool {
+        true
+    }
+
+    /// The files copied in a file manager, read within `wait`.
+    fn copied_files(&mut self, wait: std::time::Duration) -> Option<Vec<PathBuf>> {
+        self.services.clipboard_files.as_mut().and_then(|read| read(wait))
+    }
+
+    /// The PDF, EPS or bitmap on the clipboard, read within `wait`.
+    fn clipboard_image(&mut self, wait: std::time::Duration) -> Option<Pasted> {
+        let prefer = self.paste_prefers();
+        self.services.clipboard_image.as_mut().and_then(|read| read(prefer, wait)).map(Pasted::Image)
+    }
+
+    /// Paste Image's picture: the one in its params, else the one on the clipboard. A `prefer`
+    /// that is neither choice goes to the command, which refuses it.
+    fn given_image(&mut self, params: Value) -> Pasted {
+        let given = ["base64", "files"].iter().any(|key| params.get(*key).is_some_and(|v| !v.is_null()));
+        let default = self.paste_prefers();
+        if !given
+            && let Ok(prefer) = PastePrefer::from_params(&params)
+            && let Some(read) = self.services.clipboard_image.as_mut()
+        {
+            return read(prefer.unwrap_or(default), CLIPBOARD_WAIT).map_or(Pasted::Nothing, Pasted::Image);
+        }
+        Pasted::Params { params, dropped: Vec::new() }
+    }
+
     /// Paste from the system clipboard. Paste, Paste in Place and Paste Into with no insertion
     /// point take objects, best first: the copy made in this process while the clipboard still
     /// holds it, another DesignCraft's copy, another Craft app's (craft-objects). Each becomes the
     /// session's clipboard for the command. Otherwise Paste reads the clipboard's text here when
     /// the paste keys didn't bring it (a menu); with no insertion point, SVG pastes as paths, text
     /// becomes a new text frame centered in the view, and an image (when there is no text, or the
-    /// text is only an address) becomes a placed image. At an insertion point, Paste, Paste in
+    /// text is only an address) becomes a placed image. Image files copied in a file manager are
+    /// placed, ahead of the text that only names them. At an insertion point, Paste, Paste in
     /// Place and Paste Into take the objects copied here as anchored objects, the text copied here
     /// while the clipboard still holds it, and formatted text from another Craft app. With
     /// Clipboard Handling set to text only, another Craft app's formatted text is not read. At a
@@ -86,6 +137,9 @@ impl DesignApp {
                 o.insert("clipboard".into(), Value::String(read().unwrap_or_default()));
             }
             return Pasted::Params { params, dropped: Vec::new() };
+        }
+        if id == "edit.pasteImage" {
+            return self.given_image(params);
         }
         let started = web_time::Instant::now();
         let typing = self.session.active().is_some_and(|d| d.selection.text.is_some());
@@ -184,6 +238,14 @@ impl DesignApp {
         {
             o.remove("text");
         }
+        // Copied image files beat the text that names them.
+        let files = if typing { None } else { self.copied_files(left()) };
+        let images = files.as_ref().is_some_and(|files| files.iter().any(|file| is_image_file(file)));
+        if let Some(files) = files.as_ref().filter(|_| images)
+            && names_files(params.get("text").and_then(Value::as_str).unwrap_or_default(), files)
+        {
+            return Pasted::Files(files.clone());
+        }
         // SVG under its own type beats the text beside it: it pastes as paths (the markup takes the
         // text's place). One wait covers all of Paste's clipboard reads.
         if !typing
@@ -193,14 +255,16 @@ impl DesignApp {
         {
             o.insert("text".into(), Value::String(svg));
         }
-        // A PDF or EPS, else a bitmap or copied files, when there is no text or only an address:
+        // A PDF or EPS, or a bitmap, else copied files, when there is no text or only an address:
         // word processors put a PDF beside the text they copy, and that text pastes as text.
         let text = params.get("text").and_then(Value::as_str);
-        if !typing
-            && text.is_none_or(|t| t.trim().is_empty() || is_bare_address(t))
-            && let Some(image) = self.services.clipboard_image.as_mut().and_then(|f| f(left()))
-        {
-            return Pasted::Image(image);
+        let blank = text.is_none_or(|t| t.trim().is_empty());
+        if !typing && (blank || text.is_some_and(is_bare_address)) {
+            // With no text either, files that aren't images are refused by name.
+            let files = files.filter(|_| images || blank);
+            if let Some(picture) = self.clipboard_image(left()).or(files.map(Pasted::Files)) {
+                return picture;
+            }
         }
         if !typing
             && params.get("text").and_then(Value::as_str).is_some_and(|t| !t.is_empty())
@@ -469,7 +533,10 @@ impl DesignApp {
         }
     }
 
-    fn write_clipboard(&mut self, formats: ClipboardFormats, own: Option<OwnCopy>) {
+    fn write_clipboard(&mut self, mut formats: ClipboardFormats, own: Option<OwnCopy>) {
+        if !self.copies_pdf() {
+            formats.pdf = None;
+        }
         if let Some(write) = self.services.clipboard_write.as_mut() {
             write(formats, own);
         }
@@ -493,6 +560,80 @@ impl DesignApp {
     /// of objects copied here (the paste keys deliver it when the copy has no text) pastes those
     /// objects instead.
     pub(crate) fn paste_clipboard_image(&mut self, image: ClipboardImage) -> Result<Value, String> {
+        let place = self.paste_place(&Value::Null);
+        self.paste_image_at(image, place)
+    }
+
+    /// An image egui delivered with the paste keys. egui sees only the clipboard's text and
+    /// bitmap, so what Paste takes ahead of a bitmap is looked for here: copied image files, and
+    /// a PDF or EPS when Paste prefers it.
+    pub(crate) fn paste_key_image(&mut self, image: &egui::ColorImage) -> Result<Value, String> {
+        const VECTOR_FLAVOURS: &[&str] = &["application/pdf", "application/postscript"];
+        let user = !self.in_control && !self.control_input_frame.load(std::sync::atomic::Ordering::Relaxed);
+        let typing = self.session.active().is_some_and(|d| d.selection.text.is_some());
+        if user && !typing && !self.take_own_copy() {
+            let started = web_time::Instant::now();
+            if let Some(files) = self.copied_files(CLIPBOARD_WAIT).filter(|files| files.iter().any(|file| is_image_file(file))) {
+                let place = self.paste_place(&Value::Null);
+                return self.paste_files(&files, place);
+            }
+            if self.paste_prefers() == PastePrefer::Pdf
+                && let Some(read) = self.services.clipboard_objects.as_mut()
+                && let Some((mime, bytes)) = read(VECTOR_FLAVOURS, CLIPBOARD_WAIT.saturating_sub(started.elapsed()))
+                && designcraft_engine::cmd::is_readable_vector(&bytes)
+            {
+                let name = if mime.eq_ignore_ascii_case("application/pdf") { "Pasted graphic.pdf" } else { "Pasted graphic.eps" };
+                return self.paste_clipboard_image(ClipboardImage::File { name: name.into(), bytes });
+            }
+        }
+        self.paste_clipboard_image(ClipboardImage::from_color_image(image))
+    }
+
+    /// The `spread` and `at` a picture is pasted at: those of the Paste's own params when it has
+    /// some, else the middle of the view.
+    pub(super) fn paste_place(&self, given: &Value) -> serde_json::Map<String, Value> {
+        let mut place: serde_json::Map<String, Value> =
+            ["spread", "at"].iter().filter_map(|key| Some(((*key).to_string(), given.get(*key).filter(|v| !v.is_null())?.clone()))).collect();
+        if place.is_empty()
+            && let Some((spread, at)) = canvas::view_centre(self)
+            && let Ok(spread) = serde_json::to_value(spread)
+        {
+            place.insert("spread".into(), spread);
+            place.insert("at".into(), json!([at.x, at.y]));
+        }
+        place
+    }
+
+    /// Place the images among files copied in a file manager, linked to the files. The command
+    /// reads them, so a request from an agent reaches only the files its folders allow.
+    pub(super) fn paste_files(&mut self, files: &[PathBuf], mut place: serde_json::Map<String, Value>) -> Result<Value, String> {
+        place.insert("files".into(), files.iter().map(|file| Value::String(file.to_string_lossy().into_owned())).collect());
+        self.run("edit.pasteImage", Value::Object(place))
+    }
+
+    /// Name the pasted files that were refused (`refused` of `edit.pasteImage`) on the status line.
+    pub(super) fn refused_files_notice(&mut self, refused: Option<&Value>) {
+        let Some(refused) = refused.and_then(Value::as_array).filter(|list| !list.is_empty()) else { return };
+        let mut notes: Vec<String> = refused
+            .iter()
+            .take(NAMED_REFUSALS)
+            .filter_map(|file| {
+                let (name, reason) = (file.get("name")?.as_str()?, file.get("reason")?.as_str()?);
+                Some(if reason == NOT_AN_IMAGE {
+                    crate::i18n::tr(&self.ui.language, "{name}: not an image").replace("{name}", name)
+                } else {
+                    format!("{name}: {reason}")
+                })
+            })
+            .collect();
+        if refused.len() > NAMED_REFUSALS {
+            notes.push(crate::i18n::tr(&self.ui.language, "and {n} more").replace("{n}", &(refused.len() - NAMED_REFUSALS).to_string()));
+        }
+        self.status_announced(notes.join("; "));
+    }
+
+    /// [`Self::paste_clipboard_image`] at `place` ([`Self::paste_place`]).
+    pub(super) fn paste_image_at(&mut self, image: ClipboardImage, mut place: serde_json::Map<String, Value>) -> Result<Value, String> {
         let user = !self.in_control && !self.control_input_frame.load(std::sync::atomic::Ordering::Relaxed);
         if user && self.take_own_copy() {
             return self.run("edit.paste", json!({}));
@@ -515,15 +656,9 @@ impl DesignApp {
                 return Err(e);
             }
         };
-        let mut params = json!({"base64": designcraft_engine::cmd::base64_encode(&bytes), "name": name});
-        if let Some((spread, at)) = canvas::view_centre(self)
-            && let Ok(spread) = serde_json::to_value(spread)
-            && let Some(o) = params.as_object_mut()
-        {
-            o.insert("spread".into(), spread);
-            o.insert("at".into(), json!([at.x, at.y]));
-        }
-        self.run("edit.pasteImage", params)
+        place.insert("base64".into(), Value::String(designcraft_engine::cmd::base64_encode(&bytes)));
+        place.insert("name".into(), Value::String(name));
+        self.run("edit.pasteImage", Value::Object(place))
     }
 
     /// Keep widget clipboard output private while a queued control event is running.

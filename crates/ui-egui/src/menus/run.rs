@@ -461,6 +461,7 @@ fn run_ui_part1(app: &mut DesignApp, id: &str, p: &Value) -> Option<Result<Value
             },
             (None, None) => app.pick_and_open("place"),
         },
+        "place.options" => crate::place_options::run(app, p),
         "app.contactSheetDialog" => {
             crate::dialogs::open_contact_sheet(app);
             Ok(Value::Null)
@@ -997,6 +998,7 @@ pub(crate) fn preferences_draft(app: &mut DesignApp, source: Source) -> Map<Stri
         f[format!("quickApply.{}", kind.key())] = json!(listed.contains(&kind));
     }
     f["autoCollapseIconicPanels"] = json!(ui.dock_auto_collapse);
+    f["showThumbnailsOnPlace"] = json!(ui.show_thumbnails_on_place);
     f["toolsColumns"] = json!(if ui.tools_double_column { "double" } else { "single" });
     f["controlBarDock"] = json!(ui.control_bar_dock);
     f["richBlack"] = json!(ui.rich_black);
@@ -1787,11 +1789,12 @@ fn set_interface_preferences(app: &mut DesignApp, p: &Value) -> Result<Value, St
         Value::Object(m) => m,
         _ => return Err("window.preferences: expected an object of preferences".to_owned()),
     };
-    let (mut spelling, mut size, mut collapse) = (None, None, None);
+    let (mut spelling, mut size, mut collapse, mut thumbnails) = (None, None, None, None);
     for (key, v) in keys {
         match key.as_str() {
             "dynamicSpelling" => spelling = Some(v.as_bool().ok_or("window.preferences: dynamicSpelling must be true or false")?),
             "autoCollapseIconicPanels" => collapse = Some(v.as_bool().ok_or("window.preferences: autoCollapseIconicPanels must be true or false")?),
+            "showThumbnailsOnPlace" => thumbnails = Some(v.as_bool().ok_or("window.preferences: showThumbnailsOnPlace must be true or false")?),
             // A size that isn't finite is saved as `null`, and ui.json then fails to load.
             "storyEditorSize" => {
                 size = Some(
@@ -1813,10 +1816,14 @@ fn set_interface_preferences(app: &mut DesignApp, p: &Value) -> Result<Value, St
     if let Some(on) = collapse {
         app.ui.dock_auto_collapse = on;
     }
+    if let Some(on) = thumbnails {
+        app.ui.show_thumbnails_on_place = on;
+    }
     Ok(json!({
         "dynamicSpelling": app.ui.dynamic_spelling,
         "storyEditorSize": app.ui.story_editor_size,
         "autoCollapseIconicPanels": app.ui.dock_auto_collapse,
+        "showThumbnailsOnPlace": app.ui.show_thumbnails_on_place,
     }))
 }
 

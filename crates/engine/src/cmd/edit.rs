@@ -314,6 +314,7 @@ fn paste_text(s: &mut Session, p: &Value, text: Option<String>, formatted: bool)
         && let Some(items) = s.clipboard.as_ref().map(|c| c.doc.clone())
         && items.spreads.first().is_some_and(|sp| !sp.items.is_empty())
     {
+        let items = super::object::clip_links_here(s, items);
         let items = match clip_in_profiles(s, p, items, "edit.paste")? {
             Ok(items) => items,
             Err(question) => return Ok(question),
@@ -615,7 +616,8 @@ pub(crate) fn fresh_pasted_tables(
     Ok(())
 }
 
-/// Copied text `slice` and its [`text_source`] as Paste puts them into the active document: the
+/// Copied text `slice` and its [`text_source`] as Paste puts them into the active document: its
+/// graphics' links are as this document records them ([`super::native_links::for_paste`]), the
 /// source's colours follow the colour policy as an object copy's do ([`clip_in_profiles`]), and
 /// `Err` holds the question when Paste asks first. The slice goes through the conversion as a
 /// story of the source, so a converted unnamed swatch's new name reaches the text that uses it.
@@ -625,13 +627,14 @@ fn text_clip_in_profiles(
     slice: designcraft_doc::Story,
     source: &Arc<designcraft_doc::Document>,
 ) -> Result<std::result::Result<(designcraft_doc::Story, Arc<designcraft_doc::Document>), Value>> {
-    let mut doc = (**source).clone();
+    let source = super::native_links::for_paste(s, source.clone(), None);
+    let mut doc = (*source).clone();
     let sid = designcraft_doc::StoryId(doc.alloc());
     doc.stories.insert(sid, Arc::new(slice.clone()));
     let doc = Arc::new(doc);
     Ok(match clip_in_profiles(s, p, doc.clone(), "edit.paste")? {
         Err(question) => Err(question),
-        Ok(out) if Arc::ptr_eq(&out, &doc) => Ok((slice, source.clone())),
+        Ok(out) if Arc::ptr_eq(&out, &doc) => Ok((slice, source)),
         Ok(out) => {
             let mut out = Arc::unwrap_or_clone(out);
             let slice = out.stories.remove(&sid).map_or(slice, Arc::unwrap_or_clone);
@@ -1069,6 +1072,7 @@ pub fn specs() -> Vec<CommandSpec> {
                 let Some(crate::clipboard::ClipSnapshot { doc: clip, origin: from, .. }) = s.clipboard.clone() else {
                     return Err(super::bad("edit.paste", "clipboard is empty"));
                 };
+                let clip = super::object::clip_links_here(s, clip);
                 let clip = match clip_in_profiles(s, p, clip, "edit.paste")? {
                     Ok(clip) => clip,
                     Err(question) => return Ok(question),
@@ -1399,6 +1403,8 @@ pub use copy_formats::{ClipboardFormats, CopiedObjects, CopiedTable, copied_obje
 #[cfg(test)]
 mod cells_paste_tests;
 #[cfg(test)]
+mod graphic_paste_tests;
+#[cfg(test)]
 mod object_cut_clipboard_tests;
 #[cfg(test)]
 mod text_clipboard_tests;
@@ -1426,6 +1432,7 @@ fn paste_into(s: &mut Session, p: &Value) -> Result<Value> {
     if ids.is_empty() {
         return Err(super::bad("edit.pasteInto", "the clipboard holds no objects"));
     }
+    let clip = super::object::clip_links_here(s, clip);
     let clip = match clip_in_profiles(s, p, clip, "edit.pasteInto")? {
         Ok(clip) => clip,
         Err(question) => return Ok(question),

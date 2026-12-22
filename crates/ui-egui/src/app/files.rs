@@ -6,6 +6,9 @@ use crate::Inbox;
 #[cfg(test)]
 use crate::test_window;
 
+/// The status line when the frame a file was chosen for was locked by the time it arrived.
+const FRAME_LOCKED: &str = "The frame is locked, so the file is not placed into it";
+
 impl DesignApp {
     /// Ask the host for a file to open (`open`) or place (`place`). A native dialog answers on a
     /// later frame ([`Self::open_picked`]); in a browser the file arrives through the inbox.
@@ -29,6 +32,20 @@ impl DesignApp {
         }
         let purpose_owned = purpose.to_string();
         self.ask_open_at(purpose, file_dialogs::Bound::App, directory, move |app, path| app.open_picked(&purpose_owned, path))
+    }
+
+    /// Replace Image and Import Image: ask for one file and place it into `frame`, whatever File › Place Options say.
+    #[track_caller]
+    pub(crate) fn pick_into_frame(&mut self, frame: designcraft_doc::ItemId) -> Result<Value, String> {
+        if self.services.open_async.is_some() {
+            let request = ImportRequest { frame: Some(frame.0), ..self.import_request("place") };
+            if let Some(open) = self.services.open_async.as_mut() {
+                open(request);
+            }
+            return Ok(Value::Null);
+        }
+        let directory = self.open_dialog_document_folder();
+        self.ask_open_at("place", file_dialogs::Bound::Document, directory, move |app, path| app.place_path_in(&path, false, Some(frame.0)))
     }
 
     /// Open (`open`) or place (`place`) the file at `path`, chosen in a dialog or passed by a script.
@@ -92,6 +109,11 @@ impl DesignApp {
     /// With `append`, an image that loads the cursor queues after the ones already loaded rather
     /// than replacing them.
     pub(crate) fn place_path(&mut self, path: &str, append: bool) -> Result<Value, String> {
+        self.place_path_in(path, append, None)
+    }
+
+    /// [`Self::place_path`] into the frame named, when one is.
+    fn place_path_in(&mut self, path: &str, append: bool, frame: Option<u64>) -> Result<Value, String> {
         // Image Import Options: a multi-page PDF asks which page, a multi-artboard .ai which artboard.
         let lower = path.to_ascii_lowercase();
         let artboards = lower.ends_with(".ai");
@@ -108,12 +130,12 @@ impl DesignApp {
             if pages > 1 {
                 self.ui.dialog = Some(dialogs::Dialog::new(
                     "pdfImport",
-                    json!({"path": path, "page": "1", "pages": pages, "target": target, "append": append, "artboards": artboards}),
+                    json!({"path": path, "page": "1", "pages": pages, "target": target, "append": append, "artboards": artboards, "frame": frame}),
                 ));
                 return Ok(Value::Null);
             }
         }
-        self.place_file(if append { json!({"path": path, "append": true}) } else { json!({"path": path}) })
+        self.place_file(json!({"path": path, "append": append, "frame": frame}))
     }
 
     /// Place an ordered batch of files, as File › Place with several chosen. A multi-page PDF's
@@ -123,7 +145,57 @@ impl DesignApp {
     /// loaded, in the order the files were chosen (images in a row load together, before the file
     /// after them). A file that can't be placed gets an alert and stops the batch; its error is
     /// returned, so automation doesn't carry on as if the batch had loaded.
+    /// A HEIC/HEIF picture, which this build doesn't open, is left out instead: an alert names it once the rest is
+    /// placed.
     pub(crate) fn place_paths(&mut self, paths: Vec<String>) -> Result<(), String> {
+        let count = paths.len();
+        let refused = self.place_rest(paths)?;
+        if count > 0 && refused.len() == count { Err(refused.join("\n")) } else { Ok(()) }
+    }
+
+    /// [`Self::place_paths`] for the files after one that is placed already; the reasons of those left out.
+    pub(crate) fn place_rest(&mut self, paths: Vec<String>) -> Result<Vec<String>, String> {
+        let mut refused = Vec::new();
+        let placed = self.place_batch(paths, &mut refused);
+        self.show_refused(&refused);
+        placed.map(|()| refused)
+    }
+
+    /// The alert for the pictures `refused` of a batch, or the status line while another dialog is open.
+    fn show_refused(&mut self, refused: &[String]) {
+        if refused.is_empty() {
+            return;
+        }
+        let reasons = refused.join("\n");
+        if self.ui.dialog.is_none() {
+            self.ui.dialog = Some(dialogs::Dialog::new("alert", json!({"title": "Can't Place the File", "file": "", "message": reasons})));
+        } else {
+            self.status_announced(refused.join(" "));
+        }
+    }
+
+    /// `placed` of one step of a batch. When a HEIC/HEIF picture was all that refused it, its alert is taken back and
+    /// the reason kept in `refused`, so the batch goes on.
+    fn hold_refused(&mut self, placed: Result<Value, String>, refused: &mut Vec<String>) -> Result<Value, String> {
+        match placed {
+            Ok(done) => {
+                refused.extend(done["refused"].as_array().into_iter().flatten().filter_map(Value::as_str).map(str::to_string));
+                Ok(done)
+            }
+            Err(e) if e.contains(designcraft_render::HEIF_REASON) => {
+                if self.ui.dialog.as_ref().is_some_and(|d| d.id == "alert") {
+                    self.ui.dialog = None;
+                }
+                // Without the engine's "invalid parameters for `…`: ".
+                let reasons = e.split_once("`: ").map_or(e.as_str(), |(_, reasons)| reasons);
+                refused.extend(reasons.lines().map(str::to_string));
+                Ok(Value::Null)
+            }
+            Err(e) => Err(e),
+        }
+    }
+
+    fn place_batch(&mut self, paths: Vec<String>, refused: &mut Vec<String>) -> Result<(), String> {
         let mut images = Vec::new();
         // Several files go to the place cursor, even a PDF first with a frame selected.
         let batch = paths.len() > 1;
@@ -147,11 +219,13 @@ impl DesignApp {
                 return Ok(());
             }
             if !images.is_empty() {
-                let r = self.load_place_cursor(std::mem::take(&mut images), loaded)?;
+                let r = self.load_place_cursor(std::mem::take(&mut images), loaded);
+                let r = self.hold_refused(r, refused)?;
                 loaded |= r.get("loaded").and_then(Value::as_bool) == Some(true);
             }
             let Some(p) = path else { return Ok(()) };
-            let r = self.place_path(&p, batch || loaded)?;
+            let r = self.place_path(&p, batch || loaded);
+            let r = if batch { self.hold_refused(r, refused)? } else { r? };
             loaded |= r.get("loaded").and_then(Value::as_bool) == Some(true);
             if let Some(d) = self.ui.dialog.as_mut().filter(|d| d.id == "pdfImport") {
                 d.fields.insert(dialogs::PDF_IMPORT_REST.into(), json!(paths.collect::<Vec<_>>()));
@@ -163,7 +237,8 @@ impl DesignApp {
     /// `place.load` of `files` (`{path}` or `{name, base64}` each), queued after the images
     /// already loaded when `append`. An image that can't be read gets an alert, as a placed one does.
     fn load_place_cursor(&mut self, files: Vec<Value>, append: bool) -> Result<Value, String> {
-        self.open_named_file("place.load", json!({"files": files, "append": append}), String::new())
+        let caption = self.ui.place_options.caption();
+        self.open_named_file("place.load", json!({"files": files, "append": append, "caption": caption}), String::new())
     }
 
     /// Load Styles: ask the host for a document whose styles to load; `kind` is `paragraph`, `character`, `object`,
@@ -386,7 +461,7 @@ impl DesignApp {
                 self.run("selection.set", json!({ "ids": usable }))?;
             }
             if locked {
-                self.status(crate::i18n::tr(&self.ui.language, "The frame is locked, so the file is not placed into it"));
+                self.status(crate::i18n::tr(&self.ui.language, FRAME_LOCKED));
             }
         }
         Ok(())
@@ -418,7 +493,14 @@ impl DesignApp {
         let file = self.pending_pdf.take().ok_or("PDF import cancelled: no pending file")?;
         let rest = std::mem::take(&mut self.pending_pdf_rest);
         self.activate_import_target(&file.request)?;
-        let params = json!({"name": file.name, "base64": designcraft_engine::cmd::base64_encode(&file.bytes), "pdfPage": page, "pdfCrop": crop, "append": append});
+        let params = json!({
+            "name": file.name,
+            "base64": designcraft_engine::cmd::base64_encode(&file.bytes),
+            "pdfPage": page,
+            "pdfCrop": crop,
+            "append": append,
+            "frame": file.request.frame,
+        });
         if file.request.purpose != "place" {
             return self.open_file("file.place", params);
         }
@@ -468,6 +550,7 @@ impl DesignApp {
                 && !file.name.to_ascii_lowercase().ends_with(".pdf")
                 && (is_cursor_image(&file.name) || designcraft_render::image_size(&file.bytes).is_some())
         };
+        let mut refused = Vec::new();
         // Consecutive images for the same document load the place cursor together.
         let mut files = files.into_iter().peekable();
         while let Some(file) = files.next() {
@@ -505,7 +588,8 @@ impl DesignApp {
                     .collect();
                 // They queue after images already in the cursor, as a native batch's do.
                 let queue_after = append || self.session.loaded.is_some();
-                if self.load_place_cursor(sources, queue_after).is_ok() {
+                let r = self.load_place_cursor(sources, queue_after);
+                if self.hold_refused(r, &mut refused).is_ok_and(|r| !r.is_null()) {
                     append = true;
                 }
                 continue;
@@ -519,8 +603,12 @@ impl DesignApp {
             }
             let name = file.name.clone();
             let target = file.request.target;
-            match self.import_file(file, append) {
-                Ok(_) if placing => append = true,
+            let mut r = self.import_file(file, append);
+            if placing {
+                r = self.hold_refused(r, &mut refused);
+            }
+            match r {
+                Ok(r) if placing => append |= !r.is_null() || self.pending_pdf.is_some(),
                 Ok(_) => {}
                 Err(e) => self.status(format!("{name}: {e}")),
             }
@@ -530,6 +618,7 @@ impl DesignApp {
                 }
             }
         }
+        self.show_refused(&refused);
     }
 
     /// `style.load` of a delivered file (`params`: its name and bytes) for the kinds `kind` asked for (`""` or
@@ -604,9 +693,9 @@ impl DesignApp {
         if format == Some(craft_file_formats::Format::Ase) || file.request.purpose == "swatches" {
             self.run("swatch.load", json!({"base64": b64}))
         } else if file.request.purpose == "place" {
-            self.place_file(json!({"name": file.name, "base64": b64, "append": append}))
+            self.place_file(json!({"name": file.name, "base64": b64, "append": append, "frame": file.request.frame}))
         } else if place {
-            self.open_file("file.place", json!({"name": file.name, "base64": b64}))
+            self.open_file("file.place", json!({"name": file.name, "base64": b64, "caption": self.ui.place_options.caption()}))
         } else {
             self.open_file("file.openBytes", json!({"name": file.name, "base64": b64}))
         }
@@ -635,6 +724,7 @@ impl DesignApp {
         // Only the first graphic of a drop fills the frame under the pointer.
         let mut frame_free = true;
         let mut images = Vec::new();
+        let mut refused = Vec::new();
         // `None` at the end flushes the images left.
         for drop in drops.into_iter().map(Some).chain([None]) {
             if several
@@ -646,15 +736,17 @@ impl DesignApp {
             }
             // A file that can't be placed has its alert, which cancels the rest below.
             if !images.is_empty() {
-                let _ = self.place_paths(std::mem::take(&mut images));
+                let _ = self.place_batch(std::mem::take(&mut images), &mut refused);
             }
             let Some((path, pointer)) = drop else { break };
             if self.ui.dialog.is_some() {
                 self.status(crate::i18n::tr(&self.ui.language, "Place cancelled while a dialog is open"));
-                return;
+                break;
             }
-            let _ = self.place_dropped(&path, pointer, &mut frame_free);
+            let placed = self.place_dropped(&path, pointer, &mut frame_free);
+            let _ = self.hold_refused(placed, &mut refused);
         }
+        self.show_refused(&refused);
     }
 
     /// [`Self::open_dropped`] at the pointer: a graphic dropped on an empty or graphic frame fills
@@ -687,7 +779,8 @@ impl DesignApp {
         let is_text = designcraft_textimport::is_text_file(path);
         let frame = if *frame_free && !is_text { canvas::drop_frame(self, pointer) } else { None };
         if let Some(frame) = frame {
-            let placed = self.open_file("file.place", json!({"path": path, "frame": frame.0}));
+            let caption = self.ui.place_options.caption();
+            let placed = self.open_file("file.place", json!({"path": path, "frame": frame.0, "caption": caption}));
             if placed.is_ok() {
                 *frame_free = false;
             }
@@ -697,9 +790,9 @@ impl DesignApp {
         // already holds images: it then queues after them. Several images load the cursor in
         // `open_dropped_batch`.
         if is_cursor_image(path) && self.session.loaded.is_some() {
-            return self.open_file("place.load", json!({"path": path, "append": true}));
+            return self.open_file("place.load", json!({"path": path, "append": true, "caption": self.ui.place_options.caption()}));
         }
-        let mut params = json!({"path": path});
+        let mut params = json!({"path": path, "caption": self.ui.place_options.caption()});
         if let (Some((sr, at)), Some(o)) = (canvas::drop_point(self, pointer), params.as_object_mut()) {
             o.insert("spread".into(), serde_json::to_value(sr).unwrap_or(Value::Null));
             o.insert("x".into(), json!(at.x));
@@ -733,13 +826,23 @@ impl DesignApp {
         }
     }
 
-    /// File › Place: the file fills the selected empty or graphic frame; with none, an image loads
-    /// into the place cursor (click to place at its natural size, drag to draw the frame).
+    /// File › Place as File › Place Options say: the file goes into the `frame` named or, with Replace Selected Item on,
+    /// the one frame selected; otherwise an image loads into the place cursor (click to place at its natural size, drag
+    /// to draw the frame), and the status line says why the selection didn't take it.
     pub(crate) fn place_file(&mut self, mut params: Value) -> Result<Value, String> {
         if let Some(o) = params.as_object_mut() {
             o.insert("loadCursor".into(), json!(true));
+            o.insert("replace".into(), json!(self.ui.place_options.replace_selected));
+            o.insert("caption".into(), self.ui.place_options.caption());
         }
-        self.open_file("file.place", params)
+        let locked = crate::i18n::tr(&self.ui.language, FRAME_LOCKED).to_owned();
+        let placed = self.open_file("file.place", params)?;
+        if let Some(note) = placed.get("note").and_then(Value::as_str)
+            && self.ui.status != locked
+        {
+            self.status_announced(crate::i18n::tr(&self.ui.language, note).to_owned());
+        }
+        Ok(placed)
     }
 
     /// Open (`file.open`, `file.openBytes`) or place (`file.place`) a file the user chose. A file
@@ -1059,11 +1162,9 @@ fn file_name_of(name: &str) -> &str {
 }
 
 /// Graphics that can wait in the place cursor, several at a time: raster images, SVG, PSD and
-/// EPS. A PDF can't (it may ask which page), nor can text, media or documents.
+/// EPS. A PDF or AI file can't (it may ask which page), nor can text, media or documents.
 pub(crate) fn is_cursor_image(name: &str) -> bool {
-    std::path::Path::new(name).extension().and_then(|e| e.to_str()).is_some_and(|e| {
-        matches!(e.to_ascii_lowercase().as_str(), "png" | "jpg" | "jpeg" | "gif" | "webp" | "bmp" | "tif" | "tiff" | "svg" | "psd" | "eps")
-    })
+    designcraft_render::placeable_by_name(name).is_some_and(|f| !f.paged)
 }
 
 /// Files that open as documents (when dropped or picked) rather than being placed: DesignCraft,
@@ -1394,7 +1495,7 @@ pub(crate) mod browser_import_tests {
     }
 
     /// A place asked for with a frame selected fills that frame, even if the selection changed
-    /// while the file was being chosen (Properties › Import File on the web).
+    /// while the file was being chosen (Properties › Replace Image on the web).
     #[test]
     fn delayed_place_fills_the_frame_selected_when_it_was_asked_for() {
         let mut app = app();
@@ -1662,7 +1763,7 @@ pub(crate) mod browser_import_tests {
     /// The names of the images in the place cursor, the one a click places first.
     fn loaded_names(app: &DesignApp) -> Vec<String> {
         let doc = &app.session.doc().unwrap().doc;
-        app.session.loaded.iter().chain(app.session.loaded_queue.iter()).map(|g| doc.assets[&g.asset].name.clone()).collect()
+        app.session.loaded.iter().chain(app.session.loaded_queue.iter()).map(|g| g.name(doc).to_string()).collect()
     }
 
     #[test]
@@ -1955,13 +2056,39 @@ pub(crate) mod browser_import_tests {
         app.ui.dialog = None;
         let b64 = designcraft_engine::cmd::base64_encode(&image());
         app.run("place.load", json!({"base64": b64, "name": "a.svg"})).unwrap();
-        let first = app.session.loaded.as_ref().unwrap().asset;
+        let first = app.session.loaded.as_ref().unwrap().asset();
         let files = json!([{"base64": b64, "name": "b.svg"}, {"base64": b64, "name": "c.svg"}]);
         app.run("place.load", json!({"files": files, "append": true})).unwrap();
-        assert_eq!(app.session.loaded.as_ref().unwrap().asset, first);
+        assert_eq!(app.session.loaded.as_ref().unwrap().asset(), first);
         assert_eq!(app.session.loaded_queue.len(), 2);
         app.run("place.load", json!({"files": files})).unwrap();
         assert_eq!(app.session.loaded_queue.len(), 1);
+    }
+
+    /// A HEIC picture in a batch is named at the end, whatever it is called and wherever it comes, and the files around
+    /// it still load; a batch of nothing else is an error.
+    #[test]
+    fn a_batch_places_the_files_around_a_heic_picture() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = |name: &str, bytes: &[u8]| {
+            let path = dir.path().join(name).to_string_lossy().to_string();
+            std::fs::write(&path, bytes).unwrap();
+            path
+        };
+        let heic = b"\0\0\0\x18ftypheic\0\0\0\0mif1heic";
+        let (first, last) = (file("a.svg", &image()), file("z.svg", &image()));
+        let (named, disguised) = (file("photo.heic", heic), file("photo.jpg", heic));
+        for refused in [&named, &disguised] {
+            let mut app = app();
+            app.place_paths(vec![refused.clone(), first.clone(), refused.clone(), last.clone()]).unwrap();
+            assert_eq!(loaded_names(&app), ["a.svg", "z.svg"], "{refused}");
+            let alert = app.ui.dialog.as_ref().unwrap();
+            let name = std::path::Path::new(refused).file_name().unwrap().to_string_lossy().to_string();
+            assert!(alert.id == "alert" && alert.fields["message"].as_str().unwrap().starts_with(&format!("{name}: ")), "{:?}", alert.fields);
+        }
+        let mut app = app();
+        assert!(app.place_paths(vec![named, disguised]).is_err());
+        assert!(app.session.loaded.is_none());
     }
 
     /// Images around a single-page PDF load into the cursor in the order they were chosen.

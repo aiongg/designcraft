@@ -844,6 +844,46 @@ fn rewrite(d: &Document, from: Option<&Path>, destination: &Path, recovery: bool
     Some(saved)
 }
 
+/// `clip`, content copied from the document whose file is `from` (`None`: never saved, or not
+/// known), as the active document records its links: each asset keeps the file it links to, with
+/// the path relative to this document's folder (none while it has no file; its first save records
+/// one), so a relative path of the source never finds another file here. A missing file stays
+/// missing.
+pub(crate) fn for_paste(s: &Session, clip: Arc<Document>, from: Option<&Path>) -> Arc<Document> {
+    let to = s.active().and_then(|st| st.path.as_deref()).map(Path::new);
+    if from.is_some() && from == to {
+        return clip;
+    }
+    let mut moved: Vec<Asset> = Vec::new();
+    for asset in clip.assets.values() {
+        let Some(link) = asset.link.as_deref() else { continue };
+        let named = crate::io::document_path(link, from).ok();
+        let mut a = Asset::clone(asset);
+        // An absolute link stays as it is written: assets of one file are told apart by it.
+        if let Some(file) = named.as_ref().filter(|_| !Path::new(link).is_absolute()) {
+            a.link = Some(file.to_string_lossy().into_owned());
+        }
+        let file = named.or_else(|| crate::io::document_path(asset.link_relative.as_deref()?, from).ok());
+        a.link_relative = file.as_deref().zip(to).and_then(|(file, to)| relative_to(to, file));
+        let source = if a.data.is_linked() { LinkedSource::of(&a, to) } else { None };
+        let rebased = source.is_some() && source.as_ref() != a.data.linked_source();
+        if let Some(source) = source.filter(|_| rebased) {
+            a.data = AssetData::linked_under(a.data.key(), source);
+        }
+        if rebased || a.link != asset.link || a.link_relative != asset.link_relative {
+            moved.push(a);
+        }
+    }
+    if moved.is_empty() {
+        return clip;
+    }
+    let mut out = Arc::unwrap_or_clone(clip);
+    for a in moved {
+        out.assets.insert(a.id, Arc::new(a));
+    }
+    Arc::new(out)
+}
+
 /// Whether a file still has the size and time `a`'s link recorded when its bytes were found in it
 /// (a time that can vouch for them, [`super::links::settled`]).
 fn still_there(a: &Asset, document: Option<&Path>) -> bool {

@@ -2,6 +2,7 @@ use super::bytes::{base64_encode, to_bytes};
 use super::new::{file_new, file_sample, save_preset};
 use super::open::{file_open, file_open_bytes, file_open_recent, has_recent, recent_entry};
 use super::place::{file_place, place_contact_sheet, place_cycle, place_drop, place_grid, place_load, place_skip, read_source};
+use super::place_captions::{cancel_caption, pending as caption_waits, place_caption};
 use super::save::{FolderAccess, can_revert, file_revert, file_save, file_save_a_copy, recovery_dir};
 use super::snippets::{snippet_export, snippet_place};
 use super::{CommandSpec, NewDocument, PRESETS, Value, always, bad, cmd, has_doc, json, ok, str_param};
@@ -156,7 +157,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Load Place Cursor",
             [],
             None,
-            "{path | base64, name?, files?: [{path | base64, name?, embed?}], append? (keep the images already loaded and queue these after them), embed? (keep every image's bytes in the document; default: images read from a path link to their files)} — load up to 1000 images into the place cursor, in order (then click/drag with the placeGun tool)",
+            "{path | base64, name?, files?: [{path | base64, name?, embed?}], append? (keep the images already loaded and queue these after them), embed? (keep every image's bytes in the document; default: images read from a path link to their files), caption?: bool (a caption waits for a click after each one is placed)} — load up to 1000 images into the place cursor, in order (then click/drag with the placeGun tool); a PDF is one of them, showing its first page → {remaining, loaded, refused?: why each HEIC/HEIF picture among the files was left out}",
             has_doc,
             place_load
         ),
@@ -165,7 +166,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Place Loaded Graphic",
             [],
             None,
-            "{spread?, x, y, rect?: [x0,y0,x1,y1], frame?: id, story?, table?, row?, col? (all four or none: a table cell; an empty or graphic cell becomes a graphic cell, a cell with text gets an inline anchored graphic), pos?: cell text byte for an inline graphic (default: the end of the cell's text)}",
+            "{spread?, x, y, rect?: [x0,y0,x1,y1], frame?: id, allPages?: bool (each page of the loaded PDF in a frame of its own size, all with the top left at x/y whatever is there, the first page at the back → {ids, pages}; refused for a file of one page), caption?: false|true|{text?, position?, offset?, height?, style?}|\"click\" (true or options as object.caption's: beside the picture at once → captionIds; click: place.caption places it next; default: as loaded; none in a table cell), story?, table?, row?, col? (all four or none: a table cell; an empty or graphic cell becomes a graphic cell, a cell with text gets an inline anchored graphic), pos?: cell text byte for an inline graphic (default: the end of the cell's text)}",
             has_doc,
             place_drop
         ),
@@ -174,7 +175,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Place Image Grid",
             [],
             None,
-            "{spread?, rect: [x0,y0,x1,y1], columns?: 1, rows?: 1, gutter?: 6, columnGutter?, rowGutter?} — place queued images in row order",
+            "{spread?, rect: [x0,y0,x1,y1], columns?: 1, rows?: 1, fitAll?: bool (columns and rows not given are chosen so that every loaded image gets a cell shaped like the rect, up to 100 of each), gutter?: 6, columnGutter?, rowGutter?, caption?: bool|{…} as place.drop's} → {ids, remaining, captionIds?, note? (captions lie over other pictures)} — place queued images in row order",
             has_doc,
             place_grid
         ),
@@ -183,24 +184,33 @@ pub fn specs() -> Vec<CommandSpec> {
             "Place Contact Sheet",
             ["File"],
             None,
-            "{columns?: 3, rows?: 4, gutter?: 6, columnGutter?, rowGutter?, margin?: 36} — place all loaded images on new pages",
+            "{columns?: 3, rows?: 4, gutter?: 6, columnGutter?, rowGutter?, margin?: 36, caption?: bool|{…} as place.grid's} — place all loaded images on new pages",
             has_doc,
             place_contact_sheet
         ),
         cmd!(noundo "place.skip", "Skip Loaded Image", [], None, "{} — drops the current loaded image without placing it and loads the next; the last one ends placing", has_doc, place_skip),
         cmd!(noundo "place.cycle", "Cycle Loaded Images", [], None, "{dir: 1|-1} — makes the next (1) or previous (-1) loaded image the current one", has_doc, place_cycle),
-        cmd!(noundo "place.cancel", "Cancel Image Placement", [], None, "{} — clears every loaded image", has_doc, |s, _| {
-            s.loaded = None;
-            s.loaded_queue.clear();
+        cmd!(noundo "place.cancel", "Cancel Image Placement", [], None, "{} — clears every loaded image, and a caption waiting to be placed", has_doc, |s, _| {
+            s.unload_place_cursor();
             s.set_tool("selection");
             ok()
         }),
+        cmd!(
+            "place.caption",
+            "Place Caption",
+            [],
+            None,
+            "{spread?, x?, y?, rect?: [x0,y0,x1,y1]} → {id} — places the caption waiting for the picture placed last: in rect, or as wide as the picture with its top left at x/y, or beside the picture",
+            caption_waits,
+            place_caption
+        ),
+        cmd!(noundo "place.cancelCaption", "Skip Caption", [], None, "{} — the picture placed last gets no caption, and the next image loads", caption_waits, cancel_caption),
         cmd!(
             "file.place",
             "Place…",
             ["File"],
             Some("Cmd+D"),
-            "{path?|base64?, name?, embed? (keep the file's bytes in the document; default: a graphic placed from a path links to its file, base64 bytes and the web always embed), frame?: id (place into), spread?, x?, y?, width?: finite number > 0 (null: absent), height? (video/audio), pdfPage?: n (1-based, Image Import Options), pdfCrop?: crop|art|trim|bleed|media|contentVisible|contentAll (the box the graphic shows; `width` is the whole page's), loadCursor? (with no frame to fill and no x/y, an image loads into the place cursor, as File › Place), append? (with loadCursor: queue the image after those already loaded instead of replacing them), layoutPage?: n (IDML / .designcraft: that page's objects as a group; the result's droppedActions? counts the button actions they lost because what they act on was not placed), page?, rect?: [x0,y0,x1,y1] (text: a new frame there), autoflow? (threads one frame per page column from the first frame on, adding pages until the text fits), removeStyles?, styleMap?: {imported name: document style}, styleConflicts?: useExisting|redefine|autoRename, link? (keep the file linked in the Links panel; default: the linkTextFiles preference), sheet?: {sheet? (a worksheet by its exact name; default: the first), range? (\"A1:G15\", \"B3\" or a range name; default: the used range), hidden? (include hidden rows and columns; default true), table?: formatted|unformatted|tabbedText|formattedOnce (default unformatted; formattedOnce: Update Link changes only the cell texts), tableStyle? (with unformatted; default [Basic Table]), align?: current|left|center|right (default current), pictures? (pictures in or over cells become graphic cells; default false), decimals?: 0-15 (fraction digits numbers keep; default: as the spreadsheet's General form shows them), quotes? (typographer's quotes in text cells; default false)} (Spreadsheet Import Options; other files ignore it; place.sheets lists a workbook's sheets and range names), colorProfile?: default|embedded|profile name, renderingIntent?: document|perceptual|relative|saturation|absolute (raster images only, not with loadCursor; without them the Color Settings policy for the image's colour model applies)} — places an image into `frame` when given; otherwise any explicit x/y/spread/width creates a new frame; otherwise uses the selected empty or graphic frame, or creates a new frame; text files (.txt, .docx, .rtf, .md) and spreadsheets (.xlsx, .xls, .ods) go into the insertion point, the selected frame or a new frame on `page`/`rect`; with the insertion point or a text selection in a table cell, into that cell, where every table (a spreadsheet's too) becomes tabbed text: one paragraph per row, cells joined by tabs. Text placed at an insertion point or in a cell is not linked (a warning says so) → for text, {story, pagesAdded, overset, warnings, cell?: {table, row, col} when it went into a cell}",
+            "{path?|base64?, name?, embed? (keep the file's bytes in the document; default: a graphic placed from a path links to its file, base64 bytes and the web always embed), frame?: id (place into), replace?: bool (default true: with no `frame` and no placement, the picture goes into the one selected frame, in place of its own; false ignores the selection), caption?: true|{text?, position?, offset?, height?, style?}|\"click\" (pictures: beside the picture in the same step → captionIds, or placed next by place.caption; a picture that loads the cursor asks for it once placed), spread?, x?, y?, width?: finite number > 0 (null: absent), height? (video/audio), pdfPage?: n (1-based, Image Import Options), pdfCrop?: crop|art|trim|bleed|media|contentVisible|contentAll (the box the graphic shows; `width` is the whole page's), loadCursor? (with no frame to fill and no x/y, an image loads into the place cursor, as File › Place), append? (with loadCursor: queue the image after those already loaded instead of replacing them), layoutPage?: n (IDML / .designcraft: that page's objects as a group; the result's droppedActions? counts the button actions they lost because what they act on was not placed), page?, rect?: [x0,y0,x1,y1] (text: a new frame there), autoflow? (threads one frame per page column from the first frame on, adding pages until the text fits), removeStyles?, styleMap?: {imported name: document style}, styleConflicts?: useExisting|redefine|autoRename, link? (keep the file linked in the Links panel; default: the linkTextFiles preference), sheet?: {sheet? (a worksheet by its exact name; default: the first), range? (\"A1:G15\", \"B3\" or a range name; default: the used range), hidden? (include hidden rows and columns; default true), table?: formatted|unformatted|tabbedText|formattedOnce (default unformatted; formattedOnce: Update Link changes only the cell texts), tableStyle? (with unformatted; default [Basic Table]), align?: current|left|center|right (default current), pictures? (pictures in or over cells become graphic cells; default false), decimals?: 0-15 (fraction digits numbers keep; default: as the spreadsheet's General form shows them), quotes? (typographer's quotes in text cells; default false)} (Spreadsheet Import Options; other files ignore it; place.sheets lists a workbook's sheets and range names), colorProfile?: default|embedded|profile name, renderingIntent?: document|perceptual|relative|saturation|absolute (raster images only, not with loadCursor; without them the Color Settings policy for the image's colour model applies)} — places an image into `frame` when given; otherwise any explicit x/y/spread/width creates a new frame; otherwise uses the selected empty or graphic frame when it is the only object selected and isn't locked (the frame keeps its size, fitting options and swatch, and a picture nothing else shows leaves the document), or creates a new frame; a graphic's result has replaced: whether a frame took it, and note: why the selection didn't; text files (.txt, .docx, .rtf, .md) and spreadsheets (.xlsx, .xls, .ods) go into the insertion point, the selected frame or a new frame on `page`/`rect`; with the insertion point or a text selection in a table cell, into that cell, where every table (a spreadsheet's too) becomes tabbed text: one paragraph per row, cells joined by tabs. Text placed at an insertion point or in a cell is not linked (a warning says so) → for text, {story, pagesAdded, overset, warnings, cell?: {table, row, col} when it went into a cell}",
             has_doc,
             file_place
         ),

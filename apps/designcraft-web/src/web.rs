@@ -4,39 +4,15 @@ use super::browser_policy::{deliver_dropped_folder, has_package_extension, has_q
 use super::prefs_store;
 use crate::graphics::{GraphicsState, RecoveryDocument, recovery_documents};
 use designcraft_engine::Session;
-use designcraft_ui_egui::{DesignApp, ImportRequest, ImportedFile, Inbox, PrefsSync, Services, next_import_batch};
+use designcraft_ui_egui::{
+    DesignApp, ImportRequest, ImportedFile, Inbox, PrefsSync, Services, graphic_extensions, next_import_batch, place_extensions,
+};
 use wasm_bindgen::JsCast as _;
 
 /// What Open… offers: the documents, and a zipped package (a document with its Document Fonts).
 const DOC_EXTS: &[&str] = &["designcraft", "idml", "indd", "indt", "zip"];
 /// What Import… in the preset manager offers: a preset file, or a document whose embedded presets it takes.
 const PRESET_EXTS: &[&str] = &["json", "designcraft", "dcdoc"];
-const IMAGE_EXTS: &[&str] = &[
-    "png",
-    "jpg",
-    "jpeg",
-    "gif",
-    "webp",
-    "tif",
-    "tiff",
-    "bmp",
-    "psd",
-    "svg",
-    "pdf",
-    "ai",
-    "txt",
-    "docx",
-    "rtf",
-    "md",
-    "markdown",
-    "xlsx",
-    "xls",
-    "ods",
-    "idml",
-    "designcraft",
-];
-/// Graphics a relink reads (the image and vector formats placing accepts).
-const GRAPHIC_EXTS: &[&str] = &["png", "jpg", "jpeg", "gif", "webp", "tif", "tiff", "bmp", "psd", "svg", "pdf", "ai"];
 const CANVAS_ID: &str = "designcraft_canvas";
 const LOADING_ID: &str = "designcraft_loading";
 
@@ -636,9 +612,9 @@ fn services(inbox: Inbox, ctx: egui::Context) -> Services {
             } else if request.purpose.starts_with("presets:") {
                 rfd::AsyncFileDialog::new().add_filter("DesignCraft presets", PRESET_EXTS)
             } else if request.purpose.starts_with("relink") {
-                rfd::AsyncFileDialog::new().add_filter("Graphics", GRAPHIC_EXTS)
+                rfd::AsyncFileDialog::new().add_filter("Graphics", graphic_extensions())
             } else if request.purpose == "place" {
-                rfd::AsyncFileDialog::new().add_filter("Graphics", IMAGE_EXTS)
+                rfd::AsyncFileDialog::new().add_filter("Graphics", place_extensions())
             } else {
                 rfd::AsyncFileDialog::new().add_filter("DesignCraft, IDML or InDesign", DOC_EXTS)
             };
@@ -659,8 +635,8 @@ fn services(inbox: Inbox, ctx: egui::Context) -> Services {
                 return;
             }
             wasm_bindgen_futures::spawn_local(async move {
-                // Place takes several files, loaded into the place cursor in the order chosen.
-                let handles = if request.purpose == "place" {
+                // Place takes several files, loaded into the place cursor in the order chosen; a frame named takes one.
+                let handles = if request.purpose == "place" && request.frame.is_none() {
                     dialog.pick_files().await.unwrap_or_default()
                 } else {
                     dialog.pick_file().await.into_iter().collect()
@@ -733,7 +709,7 @@ async fn pick_folder_files(wanted: &[String]) -> Vec<(String, Vec<u8>)> {
     for i in 0..list.length() {
         let Some(file) = list.get(i) else { continue };
         let name = file.name();
-        let graphic = name.rsplit_once('.').is_some_and(|(_, ext)| GRAPHIC_EXTS.iter().any(|e| e.eq_ignore_ascii_case(ext)));
+        let graphic = name.rsplit_once('.').is_some_and(|(_, ext)| graphic_extensions().iter().any(|e| e.eq_ignore_ascii_case(ext)));
         if !graphic || !(wanted.is_empty() || wanted.contains(&name.to_lowercase())) {
             continue;
         }

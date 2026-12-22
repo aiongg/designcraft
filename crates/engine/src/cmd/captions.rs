@@ -64,43 +64,99 @@ pub(crate) fn fill(d: &Document, it: &Item, xf: designcraft_geom::Affine, templa
     out
 }
 
+/// What a caption says and where it goes beside its object.
+#[derive(Clone, Debug)]
+pub(crate) struct Setup {
+    template: String,
+    position: String,
+    offset: f64,
+    pub(crate) height: f64,
+    style: Option<String>,
+}
+
+/// The caption a place makes when it is told nothing else. The document's Caption Setup decides it once there is one;
+/// this is where it goes in.
+pub(crate) fn default_setup(_d: &Document) -> Setup {
+    Setup { template: "{name}".into(), position: "below".into(), offset: 0.0, height: 24.0, style: None }
+}
+
+/// The caption `p` asks for (`text`, `position`, `offset`, `height`, `style`), the rest from [`default_setup`].
+pub(crate) fn setup_param(d: &Document, p: &Value, command: &str) -> Result<Setup> {
+    let mut setup = default_setup(d);
+    if let Some(text) = str_param(p, "text") {
+        setup.template = text.to_string();
+    }
+    if let Some(position) = str_param(p, "position") {
+        if !["below", "above", "left", "right"].contains(&position) {
+            return Err(bad(command, format!("unknown position `{position}`")));
+        }
+        setup.position = position.to_string();
+    }
+    if let Some(offset) = p.get("offset").and_then(Value::as_f64) {
+        setup.offset = offset;
+    }
+    if let Some(height) = p.get("height").and_then(Value::as_f64) {
+        setup.height = height.max(1.0);
+    }
+    if let Some(style) = str_param(p, "style") {
+        if d.styles.para(style).is_none() {
+            return Err(bad(command, format!("no paragraph style `{style}`")));
+        }
+        setup.style = Some(style.to_string());
+    }
+    Ok(setup)
+}
+
+/// The bounds of object `id` on its spread; `None` for one that is on none (anchored in text, or gone).
+pub(crate) fn object_bounds(d: &Document, id: ItemId) -> Option<(designcraft_doc::SpreadRef, Rect)> {
+    let loc = d.find(id)?;
+    let it = d.item_at(&loc)?;
+    Some((loc.spread, (d.parent_xf(&loc) * it.xf).transform_rect_bbox(it.inner_bounds())))
+}
+
+/// Where the caption of an object with bounds `b` goes.
+fn beside(b: Rect, setup: &Setup) -> Rect {
+    let Setup { offset, height, .. } = *setup;
+    match setup.position.as_str() {
+        "above" => Rect::new(b.x0, b.y0 - offset - height, b.x1, b.y0 - offset),
+        "left" => Rect::new(b.x0 - offset - 144.0, b.y0, b.x0 - offset, b.y1),
+        "right" => Rect::new(b.x1 + offset, b.y0, b.x1 + offset + 144.0, b.y1),
+        _ => Rect::new(b.x0, b.y1 + offset, b.x1, b.y1 + offset + height),
+    }
+}
+
+/// Adds the caption of object `id` on `layer`, at `at` or else beside the object; `None` when the object is on no
+/// spread.
+pub(crate) fn add(
+    d: &mut Document,
+    id: ItemId,
+    setup: &Setup,
+    layer: designcraft_doc::LayerId,
+    at: Option<(designcraft_doc::SpreadRef, Rect)>,
+    command: &str,
+) -> Result<Option<ItemId>> {
+    let Some(loc) = d.find(id) else { return Ok(None) };
+    let Some(it) = d.item_at(&loc) else { return Ok(None) };
+    let xf = d.parent_xf(&loc) * it.xf;
+    let text = fill(d, it, xf, &setup.template);
+    let (spread, rect) = at.unwrap_or_else(|| (loc.spread, beside(xf.transform_rect_bbox(it.inner_bounds()), setup)));
+    let rect = super::finite_rect(command, rect)?;
+    let para = ParaFormat { style: setup.style.clone().unwrap_or_else(|| d.styles.default_paragraph.clone()), ..Default::default() };
+    Ok(Some(d.add_text_frame(spread, rect, layer, &text, para)?.0))
+}
+
 fn caption(s: &mut Session, p: &Value) -> Result<Value> {
     const ID: &str = "object.caption";
     let ids = targets(s, p)?;
-    let template = str_param(p, "text").unwrap_or("{name}").to_string();
-    let pos = str_param(p, "position").unwrap_or("below").to_string();
-    if !["below", "above", "left", "right"].contains(&pos.as_str()) {
-        return Err(bad(ID, format!("unknown position `{pos}`")));
-    }
-    let offset = p.get("offset").and_then(Value::as_f64).unwrap_or(0.0);
-    let height = p.get("height").and_then(Value::as_f64).unwrap_or(24.0).max(1.0);
-    let style = str_param(p, "style").map(str::to_string);
+    let setup = setup_param(&s.doc()?.doc, p, ID)?;
     let live = p.get("live").and_then(Value::as_bool).unwrap_or(false);
-    if let Some(st) = &style
-        && s.doc()?.doc.styles.para(st).is_none()
-    {
-        return Err(bad(ID, format!("no paragraph style `{st}`")));
-    }
     let lid = s.doc()?.active_layer;
     s.edit(|d, sel| {
         let mut made = Vec::new();
         for id in &ids {
-            let Some(loc) = d.find(*id) else { continue };
-            let Some(it) = d.item_at(&loc) else { continue };
-            let xf = d.parent_xf(&loc) * it.xf;
-            let b = xf.transform_rect_bbox(it.inner_bounds());
-            let text = fill(d, it, xf, &template);
-            let r = match pos.as_str() {
-                "above" => Rect::new(b.x0, b.y0 - offset - height, b.x1, b.y0 - offset),
-                "left" => Rect::new(b.x0 - offset - 144.0, b.y0, b.x0 - offset, b.y1),
-                "right" => Rect::new(b.x1 + offset, b.y0, b.x1 + offset + 144.0, b.y1),
-                _ => Rect::new(b.x0, b.y1 + offset, b.x1, b.y1 + offset + height),
-            };
-            let para = ParaFormat { style: style.clone().unwrap_or_else(|| d.styles.default_paragraph.clone()), ..Default::default() };
-            let source = *id;
-            let (cid, _) = d.add_text_frame(loc.spread, r, lid, &text, para)?;
+            let Some(cid) = add(d, *id, &setup, lid, None, ID)? else { continue };
             if live && let Some(c) = d.item_mut(cid) {
-                c.live_caption = Some(designcraft_doc::LiveCaption { source, template: template.clone() });
+                c.live_caption = Some(designcraft_doc::LiveCaption { source: *id, template: setup.template.clone() });
             }
             made.push(cid);
         }

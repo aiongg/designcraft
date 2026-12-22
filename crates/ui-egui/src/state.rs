@@ -11,6 +11,9 @@ pub struct ImportRequest {
     /// if the selection changed while the file was being chosen (the web's file picker). `None`
     /// leaves the document's selection as it is.
     pub selection: Option<Vec<u64>>,
+    /// The frame whose picture a "place" replaces, whatever is selected and whatever File › Place
+    /// Options say (Replace Image). `None`: as File › Place places.
+    pub frame: Option<u64>,
     /// File names wanted, lower case (Relink to Folder: the missing graphics' names), so the host
     /// reads only those from a chosen folder. Empty: any.
     pub wanted: Vec<String>,
@@ -480,6 +483,10 @@ pub struct UiState {
     pub text_threads: bool,
     /// View › Extras › Show Link Badge: the chain on frames showing a linked file.
     pub link_badge: bool,
+    /// The place cursor shows the picture it holds, not only its badge.
+    pub show_thumbnails_on_place: bool,
+    /// File › Place Options.
+    pub place_options: crate::place_options::PlaceOptions,
     pub hidden_characters: bool,
     /// View › Structure › Show Tagged Frames.
     pub tagged_frames: bool,
@@ -750,6 +757,9 @@ pub struct UiState {
     /// Where the Contextual Task Bar is pinned: its top-left, in points from the canvas's top-left
     /// (`None`: it follows the selection).
     pub task_bar_pin: Option<[f32; 2]>,
+    /// The start bar on empty pages was closed, for the session.
+    #[serde(skip)]
+    pub start_bar_closed: bool,
     /// Where the Contextual Task Bar was last shown, like [`Self::task_bar_pin`].
     #[serde(skip)]
     pub task_bar_at: Option<[f32; 2]>,
@@ -824,6 +834,8 @@ impl Default for UiState {
             document_grid: false,
             text_threads: false,
             link_badge: true,
+            show_thumbnails_on_place: true,
+            place_options: Default::default(),
             hidden_characters: false,
             tagged_frames: false,
             hidden_menu_items: Vec::new(),
@@ -930,6 +942,7 @@ impl Default for UiState {
             task_bar: true,
             task_bar_pin: None,
             task_bar_at: None,
+            start_bar_closed: false,
             about: false,
             about_tab: 0,
             pending_urls: Vec::new(),

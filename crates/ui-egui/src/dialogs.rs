@@ -4866,9 +4866,13 @@ fn confirm_pdf_import_options(app: &mut DesignApp, d: Dialog) -> Result<Value, S
     if let Some(target) = d.fields.get("target").and_then(Value::as_u64) {
         app.activate_import_target(&crate::ImportRequest { purpose: "place".into(), target: Some(target), ..Default::default() })?;
     }
-    let placed = app.place_file(
-        json!({"path": d.s("path"), "pdfPage": page, "pdfCrop": if crop.is_empty() { "crop".to_string() } else { crop }, "append": d.b("append")}),
-    )?;
+    let placed = app.place_file(json!({
+        "path": d.s("path"),
+        "pdfPage": page,
+        "pdfCrop": if crop.is_empty() { "crop".to_string() } else { crop },
+        "append": d.b("append"),
+        "frame": d.fields.get("frame"),
+    }))?;
     // The files chosen after this PDF, which waited for its options.
     let rest: Vec<String> = d
         .fields
@@ -4876,7 +4880,7 @@ fn confirm_pdf_import_options(app: &mut DesignApp, d: Dialog) -> Result<Value, S
         .and_then(Value::as_array)
         .map(|paths| paths.iter().filter_map(Value::as_str).map(str::to_string).collect())
         .unwrap_or_default();
-    app.place_paths(rest)?;
+    app.place_rest(rest)?;
     Ok(placed)
 }
 
@@ -5364,6 +5368,9 @@ fn confirm_part4(app: &mut DesignApp, mut d: Dialog) -> Result<Value, String> {
             }
             if let Some(on) = d.fields.get("autoCollapseIconicPanels").and_then(Value::as_bool) {
                 interface.insert("autoCollapseIconicPanels".to_owned(), json!(on));
+            }
+            if let Some(on) = d.fields.get("showThumbnailsOnPlace").and_then(Value::as_bool) {
+                interface.insert("showThumbnailsOnPlace".to_owned(), json!(on));
             }
             interface.extend(page.ui);
             app.run("window.preferences", Value::Object(interface))?;

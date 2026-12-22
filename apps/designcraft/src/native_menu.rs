@@ -226,7 +226,18 @@ impl NativeMenu {
         for (cmd, params, h) in self.items.values() {
             let en = menus::native_menu_enabled(app, ctx, cmd);
             match h {
-                Handle::Plain(i) => i.set_enabled(en),
+                Handle::Plain(i) => {
+                    i.set_enabled(en);
+                    if matches!(cmd.as_str(), "edit.undo" | "edit.redo") {
+                        // With a text field focused the row acts on the field, not on the document's last step.
+                        let step = if ctx.text_edit_focused() { None } else { menus::history_row_label(app, cmd) };
+                        let plain = if cmd == "edit.undo" { "Undo" } else { "Redo" };
+                        let label = step.map_or_else(|| menu_title(app, plain), |step| menus::native_label(&step));
+                        if i.text() != label {
+                            i.set_text(label);
+                        }
+                    }
+                }
                 Handle::Check(c) => {
                     c.set_enabled(en);
                     c.set_checked(menus::checked(app, cmd, params).unwrap_or(false));

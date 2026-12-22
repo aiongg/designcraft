@@ -128,6 +128,21 @@ pub fn shortcut_text(sc: &str) -> String {
     }
 }
 
+/// What Edit › Undo and Redo read when the step they act on is one Place made ("Undo Replace"); `None` for the plain
+/// row.
+pub fn history_row_label(app: &DesignApp, id: &str) -> Option<String> {
+    let history = &app.session.active()?.history;
+    let (step, row) = match id {
+        "edit.undo" => (history.undo.last()?, "Undo {label}"),
+        "edit.redo" => (history.redo.last()?, "Redo {label}"),
+        _ => return None,
+    };
+    let lang = &app.ui.language;
+    designcraft_engine::NAMED_STEPS
+        .contains(&step.label.as_str())
+        .then(|| crate::i18n::tr(lang, row).replace("{label}", crate::i18n::tr(lang, &step.label)))
+}
+
 /// Check state of a toggle command (None = not a toggle).
 pub fn checked(app: &DesignApp, id: &str, params: &Value) -> Option<bool> {
     Some(match id {
@@ -168,6 +183,7 @@ pub fn checked(app: &DesignApp, id: &str, params: &Value) -> Option<bool> {
         "view.documentGrid" => app.ui.document_grid,
         "view.textThreads" => app.ui.text_threads,
         "view.linkBadge" => app.ui.link_badge,
+        "place.options" => return crate::place_options::checked(app, params),
         "view.hiddenCharacters" => app.ui.hidden_characters,
         "view.taggedFrames" => app.ui.tagged_frames,
         "view.storyEditorStyleColumn" => app.ui.story_editor_style_column,

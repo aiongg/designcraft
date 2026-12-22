@@ -286,7 +286,11 @@ fn services(ctx: &egui::Context, opener_failures: &OpenerFailures) -> Services {
         })),
         clipboard_image: Some(Box::new({
             let clip = clip.clone();
-            move |wait| clip.image(wait)
+            move |prefer, wait| clip.image(prefer, wait)
+        })),
+        clipboard_files: Some(Box::new({
+            let clip = clip.clone();
+            move |wait| clip.files(wait)
         })),
         clipboard_write: Some(Box::new({
             let clip = clip.clone();

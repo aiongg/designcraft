@@ -11,7 +11,11 @@
 //! inbox, and Save hands the suggested name to `Services::download`.
 
 use std::path::PathBuf;
+#[cfg(not(target_arch = "wasm32"))]
+use std::sync::LazyLock;
 
+#[cfg(not(target_arch = "wasm32"))]
+use super::place_formats::{TEXT, graphic_extensions, place_extensions};
 use super::{DesignApp, Value, json};
 
 /// What runs with the chosen path, on the frame the answer arrives.
@@ -758,8 +762,23 @@ struct OpenFilter {
     extensions: &'static [&'static str],
 }
 
+/// Video and sound Place puts in a media frame.
 #[cfg(not(target_arch = "wasm32"))]
-const GRAPHICS: &[&str] = &["png", "jpg", "jpeg", "gif", "webp", "tif", "tiff", "bmp", "psd", "svg", "pdf", "ai", "eps"];
+const MEDIA: &[&str] = &["mp4", "m4v", "mov", "webm", "mp3", "m4a", "wav", "ogg"];
+
+#[cfg(not(target_arch = "wasm32"))]
+static RELINK_FILTERS: LazyLock<Vec<OpenFilter>> = LazyLock::new(|| vec![OpenFilter { name: "Graphics", extensions: graphic_extensions() }]);
+
+#[cfg(not(target_arch = "wasm32"))]
+static PLACE_FILTERS: LazyLock<Vec<OpenFilter>> = LazyLock::new(|| {
+    static EVERYTHING: LazyLock<Vec<&'static str>> = LazyLock::new(|| [place_extensions(), MEDIA].concat());
+    vec![
+        OpenFilter { name: "Graphics and text", extensions: EVERYTHING.as_slice() },
+        OpenFilter { name: "Graphics", extensions: graphic_extensions() },
+        OpenFilter { name: "Text (Word, RTF, plain, Excel, ODS)", extensions: TEXT },
+        OpenFilter { name: "Video and sound", extensions: MEDIA },
+    ]
+});
 
 #[cfg(not(target_arch = "wasm32"))]
 fn open_filters(purpose: &str) -> &'static [OpenFilter] {
@@ -779,49 +798,9 @@ fn open_filters(purpose: &str) -> &'static [OpenFilter] {
         "xml" => &[OpenFilter { name: "XML", extensions: &["xml"] }],
         "dtd" => &[OpenFilter { name: "DTD", extensions: &["dtd"] }],
         "library" => &[OpenFilter { name: "Object Library", extensions: &["dclib"] }],
-        "relink" => &[OpenFilter { name: "Graphics", extensions: GRAPHICS }],
+        "relink" => RELINK_FILTERS.as_slice(),
         "dataMerge" => &[OpenFilter { name: "Data source (CSV, TSV, text, Excel)", extensions: &["csv", "tsv", "tab", "txt", "xlsx"] }],
-        "place" => &[
-            OpenFilter {
-                name: "Graphics and text",
-                extensions: &[
-                    "png",
-                    "jpg",
-                    "jpeg",
-                    "gif",
-                    "webp",
-                    "tif",
-                    "tiff",
-                    "bmp",
-                    "psd",
-                    "svg",
-                    "pdf",
-                    "ai",
-                    "eps",
-                    "txt",
-                    "docx",
-                    "rtf",
-                    "md",
-                    "markdown",
-                    "xlsx",
-                    "xls",
-                    "ods",
-                    "idml",
-                    "designcraft",
-                    "mp4",
-                    "m4v",
-                    "mov",
-                    "webm",
-                    "mp3",
-                    "m4a",
-                    "wav",
-                    "ogg",
-                ],
-            },
-            OpenFilter { name: "Graphics", extensions: GRAPHICS },
-            OpenFilter { name: "Text (Word, RTF, plain, Excel, ODS)", extensions: &["docx", "rtf", "txt", "md", "markdown", "xlsx", "xls", "ods"] },
-            OpenFilter { name: "Video and sound", extensions: &["mp4", "m4v", "mov", "webm", "mp3", "m4a", "wav", "ogg"] },
-        ],
+        "place" => PLACE_FILTERS.as_slice(),
         // A document the Book panel adds, or a document to load styles from: a book is not one.
         "document" | "styles" => &[
             OpenFilter { name: "DesignCraft, IDML or InDesign", extensions: &["designcraft", "idml", "indd", "indt"] },
