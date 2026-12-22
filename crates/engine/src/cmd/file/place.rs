@@ -576,8 +576,8 @@ pub(crate) fn shown_graphic(frame: &Item) -> Option<(&Graphic, Affine)> {
 }
 
 /// A new graphic for `asset` placed with `xf` into a frame. Replacing the one `frame` shows, it
-/// keeps that one's Frame Fitting Options (Auto-Fit, Align From, Crop Amount), its swatch and its
-/// graphic-level transparency. Its clipping path and its own text wrap are not kept: both can be
+/// keeps that one's Frame Fitting Options, its display setting, its swatch and its graphic-level
+/// transparency. Its clipping path and its own text wrap are not kept: both can be
 /// traced from the old image.
 fn replacing_graphic(frame: &Item, asset: AssetId, size: (f64, f64), xf: Affine) -> Graphic {
     let base = new_graphic(asset, size, xf, None);
@@ -586,6 +586,9 @@ fn replacing_graphic(frame: &Item, asset: AssetId, size: (f64, f64), xf: Affine)
             transparency: old.transparency.clone(),
             auto_fit: old.auto_fit,
             fit_align: old.fit_align,
+            content_aware: old.content_aware,
+            center_in_frame: old.center_in_frame,
+            display: old.display,
             crop: old.crop,
             fill: old.fill.clone(),
             ..base
@@ -605,6 +608,9 @@ pub(super) fn new_graphic(asset: AssetId, size: (f64, f64), xf: Affine, color: O
         clip: None,
         auto_fit: Default::default(),
         fit_align: 4,
+        content_aware: false,
+        center_in_frame: false,
+        display: Default::default(),
         crop: [0.0; 4],
         wrap: Default::default(),
         fill: Default::default(),
@@ -1093,6 +1099,9 @@ fn drop_into_cell(
             clip: None,
             auto_fit: Default::default(),
             fit_align: 4,
+            content_aware: false,
+            center_in_frame: false,
+            display: Default::default(),
             crop: [0.0; 4],
             wrap: Default::default(),
             fill: Default::default(),

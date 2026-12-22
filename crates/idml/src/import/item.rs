@@ -572,6 +572,9 @@ impl<'r> Importer<'r> {
                 clip: clip.clone(),
                 auto_fit: Default::default(),
                 fit_align: 4,
+                content_aware: false,
+                center_in_frame: false,
+                display: Default::default(),
                 crop: [0.0; 4],
                 // A wrap set on the placed graphic (Direct Selection) is stored on the graphic element,
                 // over the graphic's own object style when it names one.

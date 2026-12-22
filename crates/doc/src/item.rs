@@ -28,7 +28,7 @@ pub use effects::{
 };
 pub use graphic::{
     ClippingKind, ClippingPath, ExportOptions, FieldKind, Fitting, FormField, GRAPHIC_LAYER_RENDERING_WARNING, Graphic, GraphicLayerOptions,
-    ImageColor, ImageProfile, LiveCaption, MAX_CLIP_ANCHORS, MediaOptions, ObjectLiquid, media_kind, media_mime,
+    ImageColor, ImageProfile, LiveCaption, MAX_CLIP_ANCHORS, MIN_FITTING_SIDE, MediaOptions, ObjectDisplay, ObjectLiquid, media_kind, media_mime,
 };
 pub use paint::{
     Arrowhead, Cap, Fill, Join, MAX_DASH, MAX_DASH_ENTRIES, MAX_DASH_PERIODS, MIN_DASH, Stroke, StrokeAlign, StrokeStyleDef, StrokeType,
@@ -601,6 +601,9 @@ mod tests {
             clip: None,
             auto_fit: Fitting::None,
             fit_align: 4,
+            content_aware: false,
+            center_in_frame: false,
+            display: Default::default(),
             crop: [0.0; 4],
             wrap: Default::default(),
             fill: Default::default(),
@@ -608,7 +611,7 @@ mod tests {
         };
         let v = serde_json::to_value(&g).unwrap();
         assert!(v.get("layerOptions").is_none(), "legacy graphics keep their existing representation");
-        assert!(v.get("clip").is_none(), "{v}");
+        assert!(["clip", "contentAware", "centerInFrame", "display"].iter().all(|k| v.get(k).is_none()), "{v}");
         assert_eq!(serde_json::from_value::<Graphic>(v.clone()).unwrap(), g);
         // A clip written with only its type and path gets the default options.
         let mut v = v;
