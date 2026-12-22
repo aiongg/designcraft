@@ -1337,6 +1337,70 @@ fn unnamed_colours_that_share_a_name_stay_apart_through_a_round_trip() {
     }
 }
 
+/// Swatches the panel doesn't list stay told apart from the listed ones, of every kind, and what uses them keeps
+/// its look and its inks. One that nothing uses is left out.
+#[test]
+fn unlisted_swatches_stay_unlisted_through_a_round_trip() {
+    use designcraft_color::{ColorType, Gradient, GradientKind, GradientStop, InkPart, InkRef, MixedInk, ProcessInk};
+    let mut d = Document::new(&NewDocument::default());
+    let gold = Color::cmyk(0.0, 0.3, 0.9, 0.1);
+    let fade = |names: [&str; 2]| {
+        let stops = names.into_iter().zip([0.0, 1.0]).map(|(n, at)| GradientStop { swatch: Some(n.into()), ..GradientStop::new(at, Color::BLACK) });
+        SwatchValue::Gradient { gradient: Gradient { kind: GradientKind::Linear, stops: stops.collect() } }
+    };
+    let mix = MixedInk::new(vec![InkPart::new(InkRef::Spot("Gold".into()), 60.0), InkPart::new(InkRef::Process(ProcessInk::Cyan), 20.0)]);
+    let unlisted = |name: &str, value| Swatch { value, named: false, hidden: true, ..Swatch::color(name, gold) };
+    let plain = |color| SwatchValue::Color { color, color_type: ColorType::Process };
+    d.swatches.extend([
+        Swatch { value: SwatchValue::Color { color: gold, color_type: ColorType::Spot }, ..Swatch::color("Gold", gold) },
+        unlisted("Color", plain(Color::cmyk(0.1, 0.2, 0.3, 0.4))),
+        unlisted("Unused", plain(Color::cmyk(0.5, 0.6, 0.7, 0.0))),
+        unlisted("Tint", SwatchValue::Tint { base: "Gold".into(), tint: 0.4 }),
+        Swatch { mixed: Some(mix.clone()), ..unlisted("Mix", plain(mix.as_process(&|_| Some(gold)))) },
+        unlisted("Fade", fade(["Tint", "Gold"])),
+        Swatch { value: fade(["Mix", "Tint"]), ..Swatch::color("Listed fade", gold) },
+    ]);
+    d.refresh_gradient_stops();
+    let used = ["Color", "Tint", "Mix", "Fade", "Listed fade"];
+    let lid = d.default_layer();
+    for (i, name) in used.into_iter().enumerate() {
+        let x = 40.0 + 60.0 * i as f64;
+        let id = designcraft_doc::ItemId(d.alloc());
+        let mut box_ = designcraft_doc::Item::new(id, lid, Shape::Rectangle, shapes::rectangle(Rect::new(x, 40.0, x + 50.0, 90.0)));
+        box_.fill = Fill::swatch(name);
+        d.insert_item(SpreadRef::Doc(0), box_, None).unwrap();
+    }
+
+    let read = import_idml_report(&export_idml(&d), &|_| None).unwrap();
+    let back = &read.document;
+    let mut boxes: Vec<_> = back.spreads[0].items.iter().collect();
+    boxes.sort_by(|a, b| a.bounds().x0.total_cmp(&b.bounds().x0));
+    let fills: Vec<&str> = boxes.iter().map(|b| b.fill.swatch.as_str()).collect();
+    assert_eq!(fills.len(), used.len());
+
+    let mut expected = fills[..4].to_vec();
+    let mut got: Vec<&str> = read.unlisted_swatches.iter().map(String::as_str).collect();
+    expected.sort_unstable();
+    got.sort_unstable();
+    assert_eq!(got, expected);
+    let listed = |d: &Document| -> Vec<String> {
+        d.swatches.iter().filter(|w| !w.hidden && !w.is_special() && !got.contains(&w.name.as_str())).map(|w| w.name.clone()).collect()
+    };
+    assert_eq!(listed(back), listed(&d));
+
+    let SwatchValue::Color { color, .. } = back.swatch(fills[0]).unwrap().value else { panic!("a colour") };
+    assert!(designcraft_color::swatch::same_unnamed(color, Color::cmyk(0.1, 0.2, 0.3, 0.4)), "{color:?}");
+    assert_eq!(back.swatch(fills[1]).unwrap().value, SwatchValue::Tint { base: "Gold".into(), tint: 0.4 });
+    assert_eq!(back.swatch(fills[2]).unwrap().mixed.as_ref(), Some(&mix));
+    for (fill, on) in [(fills[3], [fills[1], "Gold"]), (fills[4], [fills[2], fills[1]])] {
+        let SwatchValue::Gradient { gradient } = &back.swatch(fill).unwrap().value else { panic!("a gradient") };
+        assert_eq!(gradient.stops.iter().map(|s| s.swatch.as_deref()).collect::<Vec<_>>(), on.map(Some));
+        for stop in &gradient.stops {
+            assert_ne!(stop.color, Color::BLACK, "{fill}: a stop has its swatch's colour");
+        }
+    }
+}
+
 #[test]
 fn gradient_stops_keep_their_swatches_through_a_round_trip() {
     use designcraft_color::{ColorType, Gradient, GradientKind, GradientStop};

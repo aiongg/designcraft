@@ -32,7 +32,8 @@ fn session() -> Session {
 fn new_document(s: &mut Session) {
     s.execute("file.new", &json!({})).unwrap();
     let d = doc_mut(s);
-    let stops = vec![GradientStop { swatch: Some(BRAND.into()), ..GradientStop::new(0.0, Color::rgb(1.0, 0.0, 0.0)) }, GradientStop::new(1.0, Color::WHITE)];
+    let stops =
+        vec![GradientStop { swatch: Some(BRAND.into()), ..GradientStop::new(0.0, Color::rgb(1.0, 0.0, 0.0)) }, GradientStop::new(1.0, Color::WHITE)];
     d.swatches.extend([
         Swatch::color(BRAND, Color::rgb(1.0, 0.0, 0.0)),
         Swatch::color(ACCENT, Color::rgb(0.0, 0.0, 1.0)),
@@ -110,7 +111,12 @@ fn model() -> impl Strategy<Value = Model> {
 }
 
 fn look() -> impl Strategy<Value = Look> {
-    (any::<bool>(), any::<bool>(), any::<bool>(), any::<bool>()).prop_map(|(objects, text, styles, defaults)| Look { objects, text, styles, defaults })
+    (any::<bool>(), any::<bool>(), any::<bool>(), any::<bool>()).prop_map(|(objects, text, styles, defaults)| Look {
+        objects,
+        text,
+        styles,
+        defaults,
+    })
 }
 
 const TEXT: &str = "aabb";
@@ -419,7 +425,8 @@ fn change_all_leaves_the_color_nowhere() {
 #[test]
 fn styled_text_follows_the_changed_style() {
     let mut s = session();
-    let story = s.execute("frame.create", &json!({"rect": [36, 36, 300, 300], "content": "text", "text": "Title"})).unwrap()["story"].as_u64().unwrap();
+    let story =
+        s.execute("frame.create", &json!({"rect": [36, 36, 300, 300], "content": "text", "text": "Title"})).unwrap()["story"].as_u64().unwrap();
     s.execute("style.paragraph.create", &json!({"name": "Heads"})).unwrap();
     let d = doc_mut(&mut s);
     d.styles_mut().paragraph.iter_mut().find(|p| p.name == "Heads").unwrap().chars.fill = Some(BRAND.into());
@@ -438,7 +445,8 @@ fn styled_text_follows_the_changed_style() {
 #[test]
 fn change_and_find_next_go_one_use_at_a_time() {
     let mut s = session();
-    let mut frame = |x: f64| s.execute("frame.create", &json!({"rect": [x, 36.0, x + 50.0, 86.0], "content": "unassigned"})).unwrap()["id"].as_u64().unwrap();
+    let mut frame =
+        |x: f64| s.execute("frame.create", &json!({"rect": [x, 36.0, x + 50.0, 86.0], "content": "unassigned"})).unwrap()["id"].as_u64().unwrap();
     let ids = [frame(36.0), frame(120.0)];
     s.execute("style.paragraph.create", &json!({"name": "Heads"})).unwrap();
     s.execute("selection.set", &json!({"ids": []})).unwrap();
@@ -472,7 +480,8 @@ fn change_and_find_next_go_one_use_at_a_time() {
 #[test]
 fn a_selection_stays_the_scope_while_find_next_steps_through_it() {
     let mut s = session();
-    let mut frame = |x: f64| s.execute("frame.create", &json!({"rect": [x, 36.0, x + 50.0, 86.0], "content": "unassigned"})).unwrap()["id"].as_u64().unwrap();
+    let mut frame =
+        |x: f64| s.execute("frame.create", &json!({"rect": [x, 36.0, x + 50.0, 86.0], "content": "unassigned"})).unwrap()["id"].as_u64().unwrap();
     let ids = [frame(36.0), frame(120.0), frame(200.0)];
     let d = doc_mut(&mut s);
     ids.iter().for_each(|id| d.item_mut(ItemId(*id)).unwrap().fill = Fill::swatch(BRAND));

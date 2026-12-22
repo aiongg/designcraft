@@ -712,8 +712,10 @@ impl Request {
 
     /// Changes the style definitions among `uses`; true when one changed.
     fn change_styles(&self, d: &mut Document, uses: &[(Place, Use)], paint: &Paint, done: &mut Done) -> bool {
-        let mut styles: Vec<(StyleKind, &str, Tally)> =
-            uses.iter().filter_map(|(_, u)| if let Use::Style(kind, name) = u { Some((*kind, name.as_str(), Tally::default())) } else { None }).collect();
+        let mut styles: Vec<(StyleKind, &str, Tally)> = uses
+            .iter()
+            .filter_map(|(_, u)| if let Use::Style(kind, name) = u { Some((*kind, name.as_str(), Tally::default())) } else { None })
+            .collect();
         if styles.is_empty() {
             return false;
         }

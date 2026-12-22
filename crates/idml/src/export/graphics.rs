@@ -195,6 +195,15 @@ impl<'a> Ex<'a> {
         let rest = root.children.split_off(after_inks);
         root.children.extend(self.mixed_ink_els().into_iter().map(craft_xml::Node::El));
         root.children.extend(rest);
+        let unlisted = self.unlisted_ids();
+        for node in &mut root.children {
+            if let craft_xml::Node::El(e) = node
+                && e.attr("Self").is_some_and(|id| unlisted.contains(id))
+            {
+                e.set_attr("Name", "$ID/");
+                e.set_attr("Visible", "false");
+            }
+        }
         craft_idml::part_xml(&root)
     }
 }

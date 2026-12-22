@@ -180,7 +180,8 @@ pub(super) fn section(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog, lang: &s
 fn picker(ui: &mut Ui, d: &mut Dialog, key: &str, label: &str, entries: &[Entry<String>]) {
     field(ui, label, key, |ui| {
         let current = d.s(key);
-        let mut select = Select::new(label.to_owned(), Bind::given(current.clone()), entries).keeps_name(true).id_salt(("find_color", key)).searchable();
+        let mut select =
+            Select::new(label.to_owned(), Bind::given(current.clone()), entries).keeps_name(true).id_salt(("find_color", key)).searchable();
         if !entries.iter().any(|e| e.value() == Some(&current)) {
             select = select.placeholder(current.clone());
         }

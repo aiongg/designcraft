@@ -212,7 +212,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Gradient",
             [],
             None,
-            "{from, to: [x,y] (spread coords: the Gradient Swatch tool's drag) | fit: selection|frame, target?: fill|stroke} → {changed: bool, weightless?} — where the gradient of the selected text's fill or stroke starts and ends: along a drag, which gives text without a gradient the default one; from the first to the last character selected (selection); or across its frame, whatever that is (frame; also reset: true). Sets the character attribute fillGradient or strokeGradient, [x0, y0, x1, y1] in the text space of the frame that shows the character, null across the frame. With text frames selected instead, their whole text. Refused with only a caret, and but for frame on text in table cells and footnotes",
+            "{from, to: [x,y] (spread coords: the Gradient Swatch tool's drag) | fit: selection|frame | reset: true, target?: fill|stroke} → {changed: bool, weightless?} — where the gradient of the selected text's fill or stroke starts and ends: along a drag, which gives text without a gradient the default one; from the first to the last character selected (selection); or across its frame, whatever that is (frame; reset does the same). Sets the character attribute fillGradient or strokeGradient, [x0, y0, x1, y1] in the text space of the frame that shows the character, null across the frame. With text frames selected instead, their whole text. Refused with only a caret, and but for frame on text in table cells and footnotes",
             super::has_text_or_selection,
             gradient::text_gradient
         ),

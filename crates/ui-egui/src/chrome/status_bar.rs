@@ -180,7 +180,7 @@ mod framework {
         let cur = crate::canvas::current_page(app).unwrap_or(0);
         let page_box = crate::canvas::page_box(app);
         let errors = if has_doc { panels::preflight_errors(app, ui.ctx()) } else { None };
-        let status = app.ui.status.clone();
+        let status = crate::panels::color_theme::hover_text(app).unwrap_or(&app.ui.status).to_owned();
         let mut asks: Vec<Ask> = Vec::new();
         let preflight_count = match errors {
             // The active document's first check hasn't ended.

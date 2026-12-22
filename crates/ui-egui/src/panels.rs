@@ -1,6 +1,7 @@
 //! Panels and shared panel helpers.
 
 pub mod cell_stroke;
+pub mod color_theme;
 pub mod conditions;
 mod font_menu;
 pub use font_menu::{FontMenu, FontPick, SAMPLES as FONT_SAMPLES, font_menu_header, font_menu_list};

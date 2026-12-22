@@ -49,7 +49,7 @@ fn activate_inner(app: &mut DesignApp, id: &str, params: &Value) {
         return;
     }
     if params.is_null() && id == "swatch.addColorTheme" {
-        crate::dialogs::open_color_theme(app, json!({}));
+        let _ = crate::panels::color_theme::open(app);
         return;
     }
     if params.is_null() && id == "file.close" {

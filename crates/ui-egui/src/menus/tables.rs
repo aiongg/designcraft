@@ -644,6 +644,7 @@ pub const MENUS: &[(&str, &[&str])] = &[
             "ui:window.panel|Articles|{\"panel\": \"articles\"}",
             ">Color",
             "ui:window.panel|Color|{\"panel\": \"color\"}",
+            "ui:window.panel|Color Theme|{\"panel\": \"colorTheme\"}",
             "ui:window.panel|Gradient|{\"panel\": \"gradient\"}",
             "ui:window.panel|Swatches|{\"panel\": \"swatches\"}",
             "<",

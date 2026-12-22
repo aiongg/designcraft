@@ -403,6 +403,7 @@ impl DesignApp {
             }
             self.show_profile_notices(&ctx);
             self.show_eyedropper_notices(&ctx);
+            crate::panels::color_theme::follow(self, &ctx);
         }
         let t0 = now_ms();
         let t = theme::Tokens::get(&ctx);

@@ -10,10 +10,11 @@ use designcraft_color::{Swatch, SwatchClass, SwatchValue};
 
 use crate::attrs::{CharAttrs, ParaAttrs};
 use crate::item::{Fill, Item, Stroke, TextFrameOptions};
+use crate::notes::NoteRule;
 use crate::story::Story;
 use crate::styles::{AltFillsAttrs, AltStrokesAttrs, CellStrokeAttrs};
 use crate::table::{AltFills, AltStrokes, Cell, CellStroke, DiagonalLines, Table, TableOptions};
-use crate::{Document, ItemId, NewObjectColors, NoteRule, StyleKind, Styles};
+use crate::{Document, ItemId, NewObjectColors, StyleKind, Styles};
 
 /// The paragraph and character styles a paste or copy from another document brought in, by name.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -113,10 +114,7 @@ impl SwatchSite {
     /// Whether [`SwatchUsage::objects`] counts the place: an item, a text, table or note, or the footnote rule.
     fn in_objects(self) -> bool {
         use SwatchSite as S;
-        matches!(
-            self,
-            S::Fill | S::Stroke | S::Effect | S::Frame | S::Graphic | S::Table | S::Text | S::Paragraph | S::Anchored | S::FootnoteRule
-        )
+        matches!(self, S::Fill | S::Stroke | S::Effect | S::Frame | S::Graphic | S::Table | S::Text | S::Paragraph | S::Anchored | S::FootnoteRule)
     }
 }
 
@@ -342,14 +340,8 @@ impl<'a> Names<'a> {
                 self.paint(part, true, v);
             }
         }
-        for v in [
-            &mut c.underline_color,
-            &mut c.strikethrough_color,
-            &mut c.kenten_fill,
-            &mut c.kenten_stroke,
-            &mut c.ruby_fill,
-            &mut c.ruby_stroke,
-        ] {
+        for v in [&mut c.underline_color, &mut c.strikethrough_color, &mut c.kenten_fill, &mut c.kenten_stroke, &mut c.ruby_fill, &mut c.ruby_stroke]
+        {
             self.o(v);
         }
     }

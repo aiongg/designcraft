@@ -164,23 +164,22 @@ impl<'r> Importer<'r> {
             let Some(id) = e.values.self_id() else { continue };
             let base = e.base_color().map(|b| self.swatch_ref(b)).unwrap_or_else(|| swatch::BLACK.to_string());
             let t = e.tint_value().unwrap_or(100.0);
-            let name = match e.values.name() {
-                Some(n) if !n.is_empty() && n != "$ID/" => n.to_string(),
-                _ => format!("{base} {}%", names::num(t)),
+            let given = e.values.name().filter(|n| e.values.visible() && !n.is_empty() && *n != "$ID/");
+            let sw = Swatch {
+                name: given.map_or_else(|| format!("{base} {}%", names::num(t)), str::to_string),
+                value: SwatchValue::Tint { base, tint: (t / 100.0) as f32 },
+                locked: false,
+                named: true,
+                hidden: false,
+                imported: false,
+                mixed: None,
             };
-            self.swatch_names.insert(id.to_string(), name.clone());
-            order.push((
-                id.to_string(),
-                Swatch {
-                    name,
-                    value: SwatchValue::Tint { base, tint: (t / 100.0) as f32 },
-                    locked: false,
-                    named: true,
-                    hidden: false,
-                    imported: false,
-                    mixed: None,
-                },
-            ));
+            if given.is_none() {
+                self.hidden_swatches.insert(id.to_string(), sw);
+            } else {
+                self.swatch_names.insert(id.to_string(), sw.name.clone());
+                order.push((id.to_string(), sw));
+            }
         }
         self.read_stroke_styles(top);
         self.read_inks(top, &order);
@@ -190,10 +189,11 @@ impl<'r> Importer<'r> {
             for s in e.stops_in_order() {
                 let r = s.color.as_deref();
                 let c = r.map_or(Color::BLACK, |r| mixed.colors.get(r).copied().unwrap_or_else(|| self.color_for_ref(r, &order)));
-                // A stop on a named swatch (a spot, a tint, [Paper]) keeps it for its inks;
-                // unnamed colors stay plain. The id becomes the swatch's name below, once
-                // repeated names are numbered.
-                let swatch = r.filter(|r| self.swatch_names.get(*r).is_some_and(|n| n != swatch::NONE)).map(str::to_string);
+                // A stop on a named swatch (a spot, a tint, [Paper]), an unnamed tint or an unnamed
+                // mixed ink keeps it for its inks; unnamed colors stay plain. The id becomes the
+                // swatch's name in `name_stops`, once repeated names are numbered.
+                let inked = |r: &str| self.hidden_swatches.get(r).is_some_and(|w| !matches!(w.value, SwatchValue::Gradient { .. }));
+                let swatch = r.filter(|r| self.swatch_names.get(*r).is_some_and(|n| n != swatch::NONE) || inked(r)).map(str::to_string);
                 let loc = s.location.unwrap_or(0.0) / 100.0;
                 if let (Some(prev), Some(m)) = (stops.last_mut(), s.midpoint) {
                     prev.midpoint = (m / 100.0) as f32;
@@ -244,14 +244,12 @@ impl<'r> Importer<'r> {
             self.swatches.push(s);
         }
         self.name_mixed_inks();
-        let stop_names = |stops: &mut Vec<GradientStop>, ids: &HashMap<String, String>| {
-            for stop in stops {
-                stop.swatch = stop.swatch.take().and_then(|id| ids.get(&id).cloned());
-            }
-        };
-        for s in self.swatches.iter_mut().skip(first_new).chain(self.hidden_swatches.values_mut()) {
-            if let SwatchValue::Gradient { gradient } = &mut s.value {
-                stop_names(&mut gradient.stops, &self.swatch_names);
+        for i in first_new..self.swatches.len() {
+            let gradient = self.swatches.get(i).filter(|w| matches!(w.value, SwatchValue::Gradient { .. }));
+            let Some(mut value) = gradient.map(|w| w.value.clone()) else { continue };
+            self.name_stops(&mut value);
+            if let Some(w) = self.swatches.get_mut(i) {
+                w.value = value;
             }
         }
         // Colour groups other than the root one become Swatches panel folders. A file may give two
@@ -264,6 +262,15 @@ impl<'r> Importer<'r> {
             .adopt_groups(incoming);
     }
 
+    /// Puts the names of the swatches that a gradient's stops are on in place of their ids. One that isn't
+    /// listed becomes a swatch here.
+    fn name_stops(&mut self, value: &mut SwatchValue) {
+        let SwatchValue::Gradient { gradient } = value else { return };
+        for stop in &mut gradient.stops {
+            stop.swatch = stop.swatch.take().map(|id| self.swatch_ref(&id));
+        }
+    }
+
     fn color_for_ref(&self, r: &str, pending: &[(String, Swatch)]) -> Color {
         if let Some(c) = self.hidden_colors.get(r) {
             return *c;
@@ -274,7 +281,7 @@ impl<'r> Importer<'r> {
             "Color/Registration" => return Color::cmyk(1.0, 1.0, 1.0, 1.0),
             _ => {}
         }
-        if let Some((_, s)) = pending.iter().find(|(id, _)| id == r) {
+        if let Some(s) = pending.iter().find(|(id, _)| id == r).map(|(_, s)| s).or_else(|| self.hidden_swatches.get(r)) {
             match &s.value {
                 SwatchValue::Color { color, .. } => return *color,
                 SwatchValue::Tint { base, tint } => {
@@ -312,6 +319,7 @@ impl<'r> Importer<'r> {
                 self.swatch_names.insert(r.to_string(), name.clone());
                 return name;
             }
+            self.name_stops(&mut sw.value);
             sw.name = Styles::unique_name(|n| self.swatches.iter().any(|s| s.name == n), &sw.name);
             self.swatch_names.insert(r.to_string(), sw.name.clone());
             let name = sw.name.clone();
