@@ -15,6 +15,7 @@ pub mod button_runtime;
 pub mod clipboard;
 pub mod cmd;
 pub mod colormgmt;
+mod deselect;
 #[cfg(not(target_arch = "wasm32"))]
 mod disk_version;
 pub mod dtd;
@@ -75,7 +76,7 @@ pub struct HistoryEntry {
     pub label: String,
     pub doc: Arc<Document>,
     pub selection: Selection,
-    pub pasteboard_bounds: Arc<std::collections::HashMap<designcraft_doc::SpreadId, designcraft_geom::Rect>>,
+    pub pasteboard_bounds: PasteboardBounds,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -92,7 +93,7 @@ pub struct Interaction {
     pub label: String,
     pub doc: Arc<Document>,
     pub selection: Selection,
-    pub pasteboard_bounds: Arc<std::collections::HashMap<designcraft_doc::SpreadId, designcraft_geom::Rect>>,
+    pub pasteboard_bounds: PasteboardBounds,
     pub preview: Option<(String, Value)>,
     /// The document's revision when the gesture began: a cancel puts it back.
     pub revision: u64,
@@ -102,6 +103,9 @@ pub struct Interaction {
     /// A tool's gesture opened it, not a dialog's preview.
     pub tool: bool,
 }
+
+/// Item bounds per spread (spread coordinates) that pasteboards are laid out from.
+pub type PasteboardBounds = Arc<std::collections::HashMap<designcraft_doc::SpreadId, designcraft_geom::Rect>>;
 
 #[derive(Clone, Debug)]
 pub struct DocState {
@@ -123,6 +127,9 @@ pub struct DocState {
     pub interaction: Option<Interaction>,
     /// Editing parent spreads (Pages panel double-click on a parent).
     pub editing_parents: bool,
+    /// View state: spreads hidden by Hide Spread are laid out like the others, so the tools reach
+    /// them. True until a window that shows the document says otherwise for its view.
+    pub lay_out_hidden: bool,
     pub uid: u64,
     /// Changes whenever this document state is recreated, even if [`Self::uid`] is preserved
     /// (File › Revert keeps the uid for recovery but replaces the document).
@@ -158,7 +165,7 @@ pub struct DocState {
     /// (switching documents or views) snapshots them anew; committed edits, undo and redo only
     /// shrink or remap and restore them, and a failed script puts the earlier value back. So a
     /// pasteboard enlarges on a view switch, never while objects are dragged in the margins.
-    pub pasteboard_bounds: Arc<std::collections::HashMap<designcraft_doc::SpreadId, designcraft_geom::Rect>>,
+    pub pasteboard_bounds: PasteboardBounds,
     /// Incremented whenever [`Self::pasteboard_bounds`] changes, so canvas caches re-render.
     pub pasteboard_revision: u64,
     /// Ephemeral print options travel with a desktop worker's document snapshot.
@@ -253,6 +260,7 @@ impl DocState {
             active_layer,
             interaction: None,
             editing_parents: false,
+            lay_out_hidden: true,
             uid: identity_epoch,
             identity_epoch,
             recovery_entries: Vec::new(),
@@ -281,7 +289,17 @@ impl DocState {
 
     /// Canvas layout for either parent spreads (`parents == true`) or document spreads.
     pub fn canvas_layout_for(&self, parents: bool) -> designcraft_tools::CanvasLayout {
-        designcraft_tools::CanvasLayout::with_extents(&self.doc, parents, Some(&self.pasteboard_bounds))
+        self.canvas_layout_with(parents, self.lay_out_hidden)
+    }
+
+    /// Canvas layout of the document spreads that aren't hidden: the ones Presentation shows.
+    pub fn canvas_layout_visible(&self) -> designcraft_tools::CanvasLayout {
+        self.canvas_layout_with(false, false)
+    }
+
+    /// Canvas layout for parent or document spreads, with the hidden document spreads or without.
+    pub fn canvas_layout_with(&self, parents: bool, hidden: bool) -> designcraft_tools::CanvasLayout {
+        designcraft_tools::CanvasLayout::with_extents(&self.doc, parents, Some(&self.pasteboard_bounds), hidden)
     }
 
     /// Recompute each spread's pasteboard extent from the document's committed items (called when
@@ -299,9 +317,9 @@ impl DocState {
         true
     }
 
-    /// [`Self::refresh_pasteboards`], giving the canvas layout from before when it changed.
-    pub fn refresh_pasteboards_shifting(&mut self) -> Option<designcraft_tools::CanvasLayout> {
-        let before = self.canvas_layout();
+    /// [`Self::refresh_pasteboards`], giving the pasteboard bounds from before when they changed.
+    pub fn refresh_pasteboards_shifting(&mut self) -> Option<PasteboardBounds> {
+        let before = self.pasteboard_bounds.clone();
         self.refresh_pasteboards().then_some(before)
     }
 
@@ -401,6 +419,7 @@ impl DocState {
             active_layer: self.active_layer,
             interaction: self.interaction.clone(),
             editing_parents: self.editing_parents,
+            lay_out_hidden: self.lay_out_hidden,
             uid: self.uid,
             identity_epoch: self.identity_epoch,
             recovery_entries: self.recovery_entries.clone(),
@@ -900,10 +919,10 @@ pub struct Session {
     pub copied_tracks: Option<clipboard::TrackCopy>,
     /// Requests for the UI (dialogs, view changes) produced by tools/commands.
     pub ui_requests: Vec<UiRequest>,
-    /// Document uid and the canvas layout it had before a document switch or close refreshed its
+    /// Document uid and the pasteboard bounds it had before a document switch or close refreshed its
     /// pasteboards (the oldest one until the UI takes it): a refresh can push later spreads down,
     /// so the UI uses it to keep each saved view on the same part of the canvas.
-    pub view_shifts: Vec<(u64, designcraft_tools::CanvasLayout)>,
+    pub view_shifts: Vec<(u64, PasteboardBounds)>,
     /// Graphic loaded in the place cursor.
     pub loaded: Option<LoadedGraphic>,
     /// Remaining graphics, in source-selection order, after `loaded`.
@@ -1189,7 +1208,7 @@ impl Session {
         self.staged_open = Some(read);
     }
 
-    /// Refresh document `i`'s pasteboards as it becomes the one shown, noting its layout from
+    /// Refresh document `i`'s pasteboards as it becomes the one shown, noting the bounds from
     /// before for [`Self::view_shifts`] when they changed.
     fn refresh_pasteboards_of(&mut self, i: usize) {
         let Some(st) = self.docs.get_mut(i) else { return };
