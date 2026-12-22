@@ -1,6 +1,8 @@
 use super::{DesignApp, FIELD_H, Tokens, Value, block, divider, json, sel_info, sub, units, vec2};
 use crate::app::file_dialogs::Bound;
 
+mod columns;
+mod rows;
 mod sort;
 mod state;
 pub(crate) use state::show_placement;

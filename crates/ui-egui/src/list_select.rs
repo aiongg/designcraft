@@ -14,6 +14,7 @@ use craft_ui_widgets::display::{Shade, Text};
 use craft_ui_widgets::list::List;
 use craft_ui_widgets::runtime::focus::{self, FocusTarget};
 use craft_ui_widgets::style::TypeRole;
+use craft_ui_widgets::table::Table;
 use designcraft_doc::{LayerId, StyleKind};
 use serde_json::{Value, json};
 
@@ -501,6 +502,11 @@ pub fn select_one_to_apply(ctx: &egui::Context, lang: &str) -> String {
 /// The list settings every adopting panel uses: several rows, arrows select, type-ahead only while armed.
 pub fn multi<'a, K: Clone + Eq + Hash + Send + Sync + 'static>(list: List<'a, K>, names: &NameSelect) -> List<'a, K> {
     list.select(SelectMode::Multi).arrows_select(true).type_ahead(names.armed())
+}
+
+/// [`multi`] for a list with columns.
+pub fn multi_table<'a, K: Clone + Eq + Hash + Send + Sync + 'static>(table: Table<'a, K>, names: &NameSelect) -> Table<'a, K> {
+    table.select(SelectMode::Multi).arrows_select(true).type_ahead(names.armed())
 }
 
 /// Whether an activation applies (a plain click or Enter): false while Shift or Cmd is held, which only select.
