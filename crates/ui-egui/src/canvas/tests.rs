@@ -450,6 +450,8 @@ fn clicks_on_link_badges_update_and_relink_and_never_reach_the_tool() {
         frames.push(designcraft_doc::ItemId(id));
     }
     app.run("selection.set", json!({"ids": []})).unwrap();
+    // The window first sees the document with its files already changed: its warning would lie over the canvas.
+    app.session.prefs.check_links_on_open = false;
     std::fs::write(dir.path().join("changed.png"), png(20)).unwrap();
     std::fs::write(dir.path().join("other.png"), png(30)).unwrap();
     std::fs::remove_file(dir.path().join("gone.png")).unwrap();
