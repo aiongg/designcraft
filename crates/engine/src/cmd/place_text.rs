@@ -621,9 +621,10 @@ pub(super) fn place_text(
     before: Option<designcraft_doc::Fingerprint>,
 ) -> Result<Value> {
     let spreadsheet = designcraft_textimport::is_spreadsheet(name, bytes);
-    // A frame of its own leaves the insertion point and the selected text alone, as it does the selected frame.
+    // A frame of its own, a frame named and a place named leave the insertion point and the selected text alone.
     let own_frame = super::bool_or(p, "newFrame", false);
-    let caret = s.doc()?.selection.text.filter(|_| !own_frame);
+    let elsewhere = own_frame || super::id_param(p, "frame").is_some() || super::place_target::named_place(p).is_some();
+    let caret = s.doc()?.selection.text.filter(|_| !elsewhere);
     let (options, forced) = sheet_options(s, p, caret, spreadsheet)?;
     let mut imp = designcraft_textimport::import_with(name, bytes, &options).map_err(|e| bad("file.place", e.to_string()))?;
     let remove = p.get("removeStyles").and_then(Value::as_bool).unwrap_or(false);

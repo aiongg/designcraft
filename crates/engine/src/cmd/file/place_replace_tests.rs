@@ -1,6 +1,6 @@
 //! Which selection a place replaces the picture of, and what a replacement leaves behind.
 
-use designcraft_doc::{Asset, Content, ItemId};
+use designcraft_doc::{Asset, Content, ItemId, StoryId};
 use serde_json::{Value, json};
 
 use super::base64_encode;
@@ -226,6 +226,52 @@ fn a_cursor_never_holds_a_file_undo_took_away() {
             }
             let placed = s.execute("place.drop", &json!({"x": 90, "y": 90})).unwrap()["id"].as_u64().unwrap();
             assert_eq!(shown(&s, placed).as_deref(), Some("new.png"), "{steps:?}, then a click");
+        }
+    }
+}
+
+/// Every parameter that names a place wins over what is selected and over the insertion point, for a picture and a text
+/// file, and so does a frame named outright: nothing that was there changes, and the file gets an object of its own.
+#[test]
+fn a_named_place_wins_over_the_selection() {
+    let places = [
+        ("x", json!(300)),
+        ("y", json!(300)),
+        ("spread", json!(0)),
+        ("page", json!(1)),
+        ("rect", json!([300, 300, 400, 400])),
+        ("width", json!(50)),
+        ("height", json!(50)),
+        ("frame", Value::Null),
+    ];
+    for (name, data) in [("b.png", png(10, 20)), ("notes.txt", base64_encode(b"New words"))] {
+        for (key, value) in &places {
+            for selected in ["text frame", "empty frame", "insertion point"] {
+                let case = format!("{name}, {key} given, {selected}");
+                let mut s = session();
+                let made = s.execute("frame.create", &json!({"rect": [50, 100, 150, 160], "content": "text", "text": "Old words"})).unwrap();
+                let (empty, named) = (frame(&mut s, 200.0, "unassigned"), frame(&mut s, 300.0, "unassigned"));
+                let story = StoryId(made["story"].as_u64().unwrap());
+                match selected {
+                    "text frame" => s.execute("selection.set", &json!({"ids": [made["id"]]})).unwrap(),
+                    "empty frame" => s.execute("selection.set", &json!({"ids": [empty]})).unwrap(),
+                    _ => s.execute("text.select", &json!({"story": story.0, "anchor": 3, "focus": 3})).unwrap(),
+                };
+                let mut p = json!({"base64": data, "name": name});
+                p[*key] = if *key == "frame" { json!(named) } else { value.clone() };
+                let r = s.execute("file.place", &p).unwrap();
+
+                let d = &s.doc().unwrap().doc;
+                assert_eq!(d.story(story).unwrap().text.trim_end(), "Old words", "{case}");
+                assert!(matches!(d.item(ItemId(empty)).unwrap().content, Content::Unassigned), "{case}");
+                assert_eq!(matches!(d.item(ItemId(named)).unwrap().content, Content::Unassigned), *key != "frame", "{case}");
+                assert_eq!(d.spreads[0].items.len(), if *key == "frame" { 3 } else { 4 }, "{case}");
+                assert_eq!((&r["replaced"], &r["note"]), (&json!(*key == "frame"), &Value::Null), "{case}");
+                if (name, *key) == ("notes.txt", "rect") {
+                    let there = designcraft_geom::Rect::new(300.0, 300.0, 400.0, 400.0);
+                    assert!(d.spreads[0].items.iter().any(|item| item.bounds() == there), "{case}");
+                }
+            }
         }
     }
 }

@@ -19,7 +19,7 @@ use crate::cmd::graphic_layers::FileLayers;
 use crate::cmd::import_param::ImportParam;
 use crate::cmd::links::{FileLink, flat_raster, give_placed};
 use crate::cmd::native_links::Pending;
-use crate::cmd::place_target::{Holds, check_named, refuse_locked, target};
+use crate::cmd::place_target::{Holds, check_named, named_place, refuse_locked, target};
 use crate::cmd::{imagecolor, page_list};
 use crate::place_cursor::{PlacementChoices, STEP_LOAD, STEP_PLACE, STEP_REPLACE};
 
@@ -173,7 +173,7 @@ pub(super) fn file_place(s: &mut Session, p: &Value) -> Result<Value> {
 /// `frame` is named, which goes into it. One undo step.
 fn place_several(s: &mut Session, p: &Value, incoming: Incoming) -> Result<Value> {
     const ID: &str = "file.place";
-    if let Some(key) = ["x", "y", "spread", "width"].into_iter().find(|key| p.get(*key).is_some_and(|v| !v.is_null())) {
+    if let Some(key) = named_place(p) {
         return Err(bad(ID, format!("several pages wait in the place cursor, so `{key}` doesn't apply; place.drop says where each goes")));
     }
     let append = p.get("append").and_then(Value::as_bool) == Some(true);

@@ -12,6 +12,15 @@ const SELECT_ONE_FRAME: &str = "select one frame to replace its picture";
 /// The same for text.
 const SELECT_ONE_TEXT_FRAME: &str = "select one text frame or empty frame to place the text into it";
 
+/// The parameters of `file.place` that name a place for a new object.
+const PLACE: [&str; 7] = ["x", "y", "spread", "page", "rect", "width", "height"];
+
+/// The first parameter of `file.place {p}` that names a place, if any does: then neither the selection nor the insertion
+/// point says where the file goes.
+pub(crate) fn named_place(p: &Value) -> Option<&'static str> {
+    PLACE.into_iter().find(|key| p.get(*key).is_some_and(|v| !v.is_null()))
+}
+
 /// What a frame has to be able to hold.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Holds {
@@ -85,19 +94,18 @@ pub(crate) fn check_named(d: &Document, frame: Option<ItemId>, holds: Holds, com
     }
 }
 
-/// Where the file of `file.place {p}` goes: the `frame` named; else, with `replace` and no place given for it, the one
-/// object selected when that can hold it and isn't locked.
+/// Where the file of `file.place {p}` goes: the `frame` named; else, with `replace` and no place named ([`named_place`]), the
+/// one object selected when that can hold it and isn't locked.
 pub(crate) fn target(s: &Session, p: &Value, replace: bool, holds: Holds) -> Result<Target> {
     const ID: &str = "file.place";
     let st = s.doc()?;
-    let given = |key: &str| p.get(key).is_some_and(|v| !v.is_null());
     if let Some(id) = super::id_param(p, "frame") {
         check_named(&st.doc, Some(id), holds, ID)?;
         return Ok(Target { frame: Some(id), note: None });
     }
     // A file joining the place cursor's queue goes after the ones already there, whatever is selected.
     let queued = ["loadCursor", "append"].iter().all(|key| super::bool_or(p, key, false));
-    if !replace || queued || ["x", "y", "spread", "width"].into_iter().any(given) {
+    if !replace || queued || named_place(p).is_some() {
         return Ok(Target { frame: None, note: None });
     }
     let frame = match st.selection.items.as_slice() {

@@ -51,7 +51,7 @@ pub(super) fn place_document(s: &mut Session, p: &Value, import: Option<&ImportP
     let framed = id_param(p, "frame").is_some();
     let to_cursor = framed || bool_or(p, "loadCursor", false);
     if listed.len() > 1 {
-        if let Some(key) = ["x", "y", "spread", "width"].into_iter().find(|key| given(key)) {
+        if let Some(key) = crate::cmd::place_target::named_place(p) {
             return Err(bad(ID, format!("several pages wait in the place cursor, so `{key}` doesn't apply; place.drop says where each goes")));
         }
         if !to_cursor {
