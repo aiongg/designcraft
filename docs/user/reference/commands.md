@@ -248,6 +248,14 @@ How to read an entry:
 {discard?: bool} — refused while the book has unsaved changes, unless discard closes it without saving them
 ```
 
+### `book.exportIdml`
+
+**Export Book to IDML…**
+
+```text
+{dir, documents?: [index] (default: the whole book), embedImages?: true, allowLoss?, overwrite?} — writes each document of the book as an IDML file named after it into the folder `dir` (made if it isn't there); documents of one name get -2, -3 → {dir, files: [{document, index, path, bytes, warnings, losses (as file.idmlLosses)}], warnings}. IDML has no form for a book, so the book itself is not written. An open document with unsaved changes is exported as it was saved, with a warning. Nothing is written when a document is missing, when a file is there already (unless overwrite; a document of the book or an open one is never replaced) or when IDML can't keep some of a document (unless allowLoss)
+```
+
 ### `book.exportPdf`
 
 **Export Book to PDF…**

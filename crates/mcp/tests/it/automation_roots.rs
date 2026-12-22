@@ -239,10 +239,11 @@ fn every_writing_command_is_refused_outside_the_write_root() {
         ("book.exportPdf", "path"),
         ("book.new", "path"),
         ("file.package", "dir"),
+        ("book.exportIdml", "dir"),
         ("links.copyTo", "dir"),
         ("file.recovery.save", "dir"),
     ];
-    // A book with a chapter to export, so `book.exportPdf` gets as far as its path.
+    // A book with a chapter to export, so the book exports get as far as their path.
     run_ok(&mut server, "book.new", json!({"path": inside("first.dcbook")}));
     run_ok(&mut server, "book.add", json!({"path": s(&base.join("in/doc.designcraft"))}));
     // Saved, so `book.new` below is refused for its path rather than for the open book's unsaved change.
