@@ -276,6 +276,76 @@ fn separate_files_with_names_too_long_write_nothing() {
     assert_eq!(names(dir.path()).len(), 1);
 }
 
+/// A password in the wrong place never gives an open file, also through the commands that take the options of
+/// file.exportPdf in an object of their own. A refusal quotes no value.
+#[test]
+fn a_misplaced_password_never_gives_an_open_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("open.pdf");
+    let mut s = session(1);
+    let secret = json!("hunter2");
+    let misplaced = [
+        json!({"openPassword": secret}),
+        json!({"password": secret}),
+        json!({"Security": {"openPassword": secret}}),
+        json!({"marks": {"crop": true, "openPassword": secret}}),
+        json!({"compression": {"color": {"password": secret}}}),
+        json!({"bleed": {"openPassword": secret}}),
+        json!({"pages": [{"openPassword": secret}]}),
+        json!({"security": {"password": secret}}),
+        json!({"security": "hunter2"}),
+    ];
+    for options in misplaced {
+        let folder = dir.path().join("package");
+        let mut export = options.clone();
+        export["path"] = json!(path);
+        let commands = [
+            ("file.exportPdf", export),
+            ("file.export", json!({"format": "pdf", "path": path, "options": options})),
+            ("file.package", json!({"dir": folder, "pdf": options})),
+            ("file.pdfSummary", options.clone()),
+            ("document.outputSettings", json!({"kind": "pdfExport", "settings": options})),
+        ];
+        for (id, params) in commands {
+            let e = match s.execute(id, &params) {
+                Ok(r) => panic!("{id} takes {params}: {r}"),
+                Err(e) => e.to_string(),
+            };
+            assert!(!e.contains("hunter2"), "{id}: {e}");
+        }
+        assert!(!path.exists() && !folder.exists(), "{options}");
+    }
+    let empty = s.execute("file.exportPdf", &json!({"security": {"openPassword": ""}})).unwrap();
+    assert!(empty["encrypted"] == false && empty["warnings"].to_string().contains("isn't protected"), "{empty}");
+}
+
+/// A value of the wrong type is refused by its key, not passed over or quoted.
+#[test]
+fn a_value_of_the_wrong_type_is_refused_by_its_key() {
+    let mut s = session(1);
+    let texts = ["path", "title", "author", "standard", "compatibility", "view", "pageLayout", "fileSuffix", "exportLayers"];
+    let flags = [
+        "spreads",
+        "bleed",
+        "tagged",
+        "media",
+        "compressImages",
+        "fullScreen",
+        "bookmarksPanel",
+        "thumbnails",
+        "createLayers",
+        "ignoreSpreadOverrides",
+    ];
+    let wrong = texts.map(|k| (k, json!(4711))).into_iter().chain(flags.map(|k| (k, json!("s3cret"))));
+    let inside = [("marks", json!("s3cret")), ("marks", json!({"weight": "s3cret"})), ("marks", json!({"corner": true}))];
+    let numbers = [("advanceSeconds", json!("s3cret")), ("fontSubsetPercent", json!("s3cret")), ("created", json!("s3cret"))];
+    let objects = [("compression", json!({"color": {"ppi": "s3cret"}})), ("output", json!({"conversion": "s3cret"})), ("output", json!("s3cret"))];
+    for (key, value) in wrong.chain(inside).chain(numbers).chain(objects) {
+        let e = refusal(&mut s, json!({key: value}));
+        assert!(e.contains(key) && !e.contains("s3cret") && !e.contains("4711"), "{key}: {e}");
+    }
+}
+
 /// Layers and non-printing objects reach the file only as asked; a flattened picture can't hide a layer.
 #[test]
 fn layer_choices_reach_the_file() {

@@ -46,7 +46,7 @@ pub(crate) use pdf::{check_pdf_options, pages_param, pdf_report, with_their_spre
 pub(crate) use pdf::{flatten_settings, options, pdf_to_analyze, print_pdf};
 pub(crate) use pdf_job::page_limit;
 pub use pdf_job::{export_pdf_files, oversized_pages};
-pub(crate) use pdf_options::refuse_file_export_only;
+pub(crate) use pdf_options::{refuse_file_export_only, refuse_for_print};
 pub use pdf_rules::{PdfState, Unavailable, unavailable as pdf_unavailable};
 pub use presets::{DEFAULT_PRESET, find as find_pdf_preset, pdf_preset, pdf_preset_description, pdf_presets};
 pub use registry::specs;
