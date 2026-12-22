@@ -132,7 +132,7 @@ impl ItemPages {
             let (w, h) = to(k, pg);
             let wider = w.is_some_and(|w| w != pg.width);
             let resized = wider || h.is_some_and(|h| h != pg.height);
-            (wider && !anchor.is_multiple_of(3)) || (resized && crate::cmd::liquid::effective_rule(d, sr, k) != designcraft_doc::LiquidRule::Off)
+            (wider && !anchor.is_multiple_of(3)) || (resized && d.effective_page_rule(sr, k) != designcraft_doc::LiquidRule::Off)
         };
         let places: Vec<bool> = sp.pages.iter().enumerate().map(places).collect();
         let pages = |it: &designcraft_doc::Item| {

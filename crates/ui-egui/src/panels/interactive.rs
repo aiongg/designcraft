@@ -1043,34 +1043,8 @@ pub fn buttons(app: &mut DesignApp, ui: &mut egui::Ui) {
     bottom_inset(ui);
 }
 
-/// Liquid page rules in InDesign's order, with their menu labels.
-pub const LIQUID_RULES: [(designcraft_doc::LiquidRule, &str); 5] = [
-    (designcraft_doc::LiquidRule::Off, "Off"),
-    (designcraft_doc::LiquidRule::Scale, "Scale"),
-    (designcraft_doc::LiquidRule::ReCenter, "Re-center"),
-    (designcraft_doc::LiquidRule::ObjectBased, "Object-based"),
-    (designcraft_doc::LiquidRule::GuideBased, "Guide-based"),
-];
-
-/// A liquid page rule's menu label.
-pub fn liquid_rule_label(rule: designcraft_doc::LiquidRule) -> &'static str {
-    LIQUID_RULES.iter().find(|(r, _)| *r == rule).map_or("Off", |(_, l)| l)
-}
-
-/// Whether page `abs` follows the object-based rule (its own, or its parent page's).
-fn object_based(d: &designcraft_doc::Document, abs: usize) -> bool {
-    use designcraft_doc::LiquidRule as L;
-    let Some((si, pi)) = d.page_loc(abs) else { return false };
-    match d.spreads[si].pages[pi].liquid {
-        L::ObjectBased => true,
-        L::ControlledByParent => {
-            d.parent_page_for(abs).and_then(|(ppi, ppg)| d.parents.get(ppi)?.pages.get(ppg).map(|p| p.liquid == L::ObjectBased)).unwrap_or(false)
-        }
-        _ => false,
-    }
-}
-
-/// Liquid Layout panel, laid out as InDesign's: the page's Liquid Page Rule (with "Page: n"),
+/// Liquid Layout panel, laid out as InDesign's: the page's Liquid Page Rule (with "Page: n", or the
+/// parent page's name),
 /// Content › Auto-Fit, and Object Constraints › Resize with Page (Height, Width) and Pin (Top,
 /// Left, Bottom, Right) for the selected object on an object-based page. The page's liquid
 /// guides follow (Create Alternate Layout is in the Layout menu).
@@ -2874,6 +2848,7 @@ mod ui223_liquid_workflow_tests {
             (LiquidRule::ReCenter, "Re-center"),
             (LiquidRule::ObjectBased, "Object-based"),
             (LiquidRule::GuideBased, "Guide-based"),
+            (LiquidRule::ControlledByParent, "Based on Parent"),
             (LiquidRule::Off, "Off"),
         ] {
             let before = undo(&h);
@@ -2889,7 +2864,7 @@ mod ui223_liquid_workflow_tests {
         assert_eq!((journal(&h), undo(&h)), before, "current rule remains a no-op");
         h.state_mut().app.run("edit.undo", json!({})).unwrap();
         idle(&mut h, 3);
-        assert_eq!(rule(&h.state().app, 1), LiquidRule::GuideBased);
+        assert_eq!(rule(&h.state().app, 1), LiquidRule::ControlledByParent);
         no_replay(&mut h);
     }
 
@@ -2962,7 +2937,7 @@ mod ui223_liquid_workflow_tests {
         }
         app.after_engine();
         let mut h = fixture(app);
-        assert!(object_based(&h.state().app.session.active().unwrap().doc, 0));
+        assert_eq!(h.state().app.session.active().unwrap().doc.effective_page_rule(designcraft_doc::SpreadRef::Doc(0), 0), LiquidRule::ObjectBased);
         assert!(!node(&h, "Checkbox", "Right").facts.unwrap().disabled);
         click(&mut h, "Right");
         last(&h, "liquid.object", json!({"pinRight":true}));

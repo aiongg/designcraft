@@ -68,6 +68,19 @@ fn a_page_follows_its_parent_page_one_level_deep() {
 }
 
 #[test]
+fn parents_named_together_take_the_rule_on_all_their_pages_in_one_step() {
+    let mut s = open(json!({"pages": 1, "facingPages": true}));
+    s.execute("layout.parents.new", &json!({"prefix": "B", "name": "Second"})).unwrap();
+    let (ids, steps) = ([parent(&s, 0), parent(&s, 1)], undo_steps(&s));
+    let pages: usize = s.doc().unwrap().doc.parents.iter().map(|sp| sp.pages.len()).sum();
+    assert_eq!(s.execute("liquid.pageRule", &json!({"rule": "reCenter", "parents": ids})).unwrap()["pages"], pages);
+    assert_eq!(undo_steps(&s), steps + 1);
+    let d = &s.doc().unwrap().doc;
+    assert!(d.parents.iter().flat_map(|sp| &sp.pages).all(|pg| pg.liquid == designcraft_doc::LiquidRule::ReCenter));
+    assert_eq!(d.spreads[0].pages[0].liquid, designcraft_doc::LiquidRule::Off);
+}
+
+#[test]
 fn a_call_that_names_no_page_or_no_rule_is_refused_and_changes_nothing() {
     let mut s = open(json!({"pages": 2, "facingPages": false}));
     let id = parent(&s, 0);
@@ -86,7 +99,10 @@ fn a_call_that_names_no_page_or_no_rule_is_refused_and_changes_nothing() {
         (json!({"rule": "scale", "pages": []}), "page numbers"),
         (json!({"rule": "scale", "pages": 1}), "page numbers"),
         (json!({"rule": "scale", "page": 0}), "`parent`"),
-        (json!({"rule": "scale", "pages": [1], "parent": id, "page": 0}), "not both"),
+        (json!({"rule": "scale", "pages": [1], "parent": id, "page": 0}), "only one of"),
+        (json!({"rule": "scale", "parents": [id], "pages": [1]}), "only one of"),
+        (json!({"rule": "scale", "parents": []}), "names no parent"),
+        (json!({"rule": "scale", "parents": [id, 999_999]}), "999999"),
         (json!({"rule": "scale", "parent": 999_999, "page": 0}), "no such parent"),
         (json!({"rule": "scale", "parent": id, "page": 9}), "no such parent page"),
         (json!({"rule": "scale", "parent": id}), "no such parent page"),

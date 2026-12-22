@@ -355,6 +355,12 @@ pub const UI_COMMANDS: &[(&str, &str, Option<&str>, &str)] = &[
         "{} — the Parent Options dialog for the parent selected in the Pages panel (or shown), else the first",
     ),
     ("app.alternateLayoutOptions", "Alternate Layout Options…", None, "{} — the Alternate Layout Options dialog for the layout of the page in view"),
+    (
+        "app.liquidRule",
+        "Liquid Page Rule",
+        None,
+        "{rule: off|scale|reCenter|guideBased|objectBased|controlledByParent} — the liquid page rule of the page the Page tool selected, else of the pages or parents selected in the Pages panel, else of the page in view",
+    ),
     ("app.tablePanel", "Table Panel", Some("Shift+F9"), "{}"),
     ("app.tabsPanel", "Tabs", Some("Cmd+Shift+T"), "{} — show or hide the Tabs panel (it opens above the selected text frame)"),
     ("app.characterPanel", "Character", Some("Cmd+T"), "{} — the Character panel"),

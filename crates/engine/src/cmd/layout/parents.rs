@@ -43,7 +43,7 @@ pub(super) fn parent_ref(cmd: &str, d: &designcraft_doc::Document, v: Option<&Va
 
 /// The parents a command was given as `parent` or as the list `parents`, each once, in the order given; `None` with
 /// neither. Every one of them must exist.
-pub(super) fn parents_param(cmd: &str, d: &designcraft_doc::Document, p: &Value) -> Result<Option<Vec<SpreadId>>> {
+pub(in crate::cmd) fn parents_param(cmd: &str, d: &designcraft_doc::Document, p: &Value) -> Result<Option<Vec<SpreadId>>> {
     let one = |v: &Value| parent_ref(cmd, d, Some(v))?.flatten().ok_or_else(|| bad(cmd, "[None] is not a parent: each one names a parent"));
     let given = |k: &str| p.get(k).filter(|v| !v.is_null());
     match (given("parent"), given("parents")) {

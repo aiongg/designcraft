@@ -2526,10 +2526,10 @@ How to read an entry:
 
 ### `liquid.pageRule`
 
-**Liquid Page Rule** · menu: Layout › Liquid Layout
+**Liquid Page Rule**
 
 ```text
-{rule: off|scale|reCenter|guideBased|objectBased|controlledByParent (the parent page's rule), pages?: [1-based page numbers] | parent?: spread id, page?: 0-based page index in that parent (neither `pages` nor `parent`: every document page)} → {pages: how many, rule} — how objects follow when the pages change size; nothing moves now
+{rule: off|scale|reCenter|guideBased|objectBased|controlledByParent (the parent page's rule), pages?: [1-based page numbers] | parents?: [id|"A-Parent"|"A"] (each of their pages) | parent?: spread id, page?: 0-based page index in that parent (none of these: every document page)} → {pages: how many, rule} — how objects follow when the pages change size; nothing moves now
 ```
 
 ### `liquid.pageRules`

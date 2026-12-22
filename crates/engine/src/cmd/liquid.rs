@@ -68,7 +68,7 @@ fn target(rule: LiquidRule, b: Rect, old: Rect, new: Rect, liquid: Option<Object
 pub(crate) fn apply_with_owners(d: &mut Document, sr: SpreadRef, pi: usize, old: Rect, item_pages: &[Option<usize>]) {
     let Some(sp) = d.spread(sr) else { return };
     let Some(pg) = sp.pages.get(pi) else { return };
-    let (rule, new) = (effective_rule(d, sr, pi), pg.bounds());
+    let (rule, new) = (d.effective_page_rule(sr, pi), pg.bounds());
     if rule == LiquidRule::Off || old == new || old.width() < 1e-6 || old.height() < 1e-6 {
         return;
     }
@@ -107,17 +107,6 @@ pub(crate) fn apply_with_owners(d: &mut Document, sr: SpreadRef, pi: usize, old:
                 }
             }
         }
-    }
-}
-
-/// The rule page `pi` of spread `sr` follows: its own, or its parent page's when it's controlled
-/// by the parent (Off when that's unset too).
-pub(crate) fn effective_rule(d: &Document, sr: SpreadRef, pi: usize) -> LiquidRule {
-    let Some(pg) = d.spread(sr).and_then(|sp| sp.pages.get(pi)) else { return LiquidRule::Off };
-    match sr {
-        SpreadRef::Doc(_) => d.page_rule(pg),
-        _ if pg.liquid == LiquidRule::ControlledByParent => LiquidRule::Off,
-        _ => pg.liquid,
     }
 }
 

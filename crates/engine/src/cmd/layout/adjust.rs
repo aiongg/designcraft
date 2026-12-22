@@ -159,7 +159,7 @@ impl LayoutSnapshot {
         if mode == AdjustMode::Automatic {
             for r in d.spread_refs() {
                 for (pi, pg) in d.spread(r).into_iter().flat_map(|sp| sp.pages.iter().enumerate()) {
-                    if crate::cmd::liquid::effective_rule(d, r, pi) != designcraft_doc::LiquidRule::Off {
+                    if d.effective_page_rule(r, pi) != designcraft_doc::LiquidRule::Off {
                         ruled.insert(pg.id);
                     }
                 }

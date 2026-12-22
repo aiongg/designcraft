@@ -5,8 +5,7 @@ use std::collections::HashSet;
 use designcraft_doc::{Document, LiquidRule, Page, SpreadRef};
 use serde_json::{Value, json};
 
-use super::effective_rule;
-use crate::cmd::layout::parent_page_target;
+use crate::cmd::layout::{parent_page_target, parents_param};
 use crate::cmd::{CommandSpec, bad, cmd, has_doc};
 use crate::{Result, Session};
 
@@ -23,9 +22,9 @@ pub(super) fn specs() -> Vec<CommandSpec> {
         cmd!(
             "liquid.pageRule",
             "Liquid Page Rule",
-            ["Layout", "Liquid Layout"],
+            [],
             None,
-            "{rule: off|scale|reCenter|guideBased|objectBased|controlledByParent (the parent page's rule), pages?: [1-based page numbers] | parent?: spread id, page?: 0-based page index in that parent (neither `pages` nor `parent`: every document page)} → {pages: how many, rule} — how objects follow when the pages change size; nothing moves now",
+            "{rule: off|scale|reCenter|guideBased|objectBased|controlledByParent (the parent page's rule), pages?: [1-based page numbers] | parents?: [id|\"A-Parent\"|\"A\"] (each of their pages) | parent?: spread id, page?: 0-based page index in that parent (none of these: every document page)} → {pages: how many, rule} — how objects follow when the pages change size; nothing moves now",
             has_doc,
             set_rule
         ),
@@ -60,19 +59,32 @@ fn set_rule(s: &mut Session, p: &Value) -> Result<Value> {
     })
 }
 
-/// The pages a call names: document pages by number, one parent page, or every document page.
+/// The pages a call names, each once: document pages by number, the pages of parents, one parent page, or every document
+/// page.
 fn target_pages(d: &Document, p: &Value) -> Result<Vec<(SpreadRef, usize)>> {
     let given = |key: &str| p.get(key).filter(|v| !v.is_null());
-    let numbers = match (given("pages"), given("parent")) {
-        (Some(_), Some(_)) => return Err(bad(ID, "give `pages` or `parent`, not both")),
-        (None, Some(_)) => {
-            let (si, pi) = parent_page_target(d, p, ID)?;
-            return Ok(vec![(SpreadRef::Parent(si), pi)]);
-        }
-        _ if given("page").is_some() => return Err(bad(ID, "`page` goes with `parent`; document pages are `pages`")),
-        (None, None) => return Ok(every_document_page(d)),
-        (Some(numbers), None) => numbers,
+    let (pages, parents, parent) = (given("pages"), given("parents"), given("parent"));
+    if [pages, parents, parent].iter().flatten().count() > 1 {
+        return Err(bad(ID, "give only one of `pages`, `parent` and `parents`"));
+    }
+    if parent.is_some() {
+        let (si, pi) = parent_page_target(d, p, ID)?;
+        return Ok(vec![(SpreadRef::Parent(si), pi)]);
+    }
+    if given("page").is_some() {
+        return Err(bad(ID, "`page` goes with `parent`; document pages are `pages`"));
+    }
+    let mut found = match (pages, parents) {
+        (Some(numbers), _) => numbered_pages(d, numbers)?,
+        (None, Some(_)) => pages_of_parents(d, p)?,
+        (None, None) => every_document_page(d),
     };
+    let mut seen = HashSet::new();
+    found.retain(|at| seen.insert(*at));
+    Ok(found)
+}
+
+fn numbered_pages(d: &Document, numbers: &Value) -> Result<Vec<(SpreadRef, usize)>> {
     let numbers = numbers.as_array().filter(|a| !a.is_empty()).ok_or_else(|| bad(ID, "`pages` are page numbers"))?;
     let mut pages = Vec::with_capacity(numbers.len());
     for n in numbers {
@@ -83,9 +95,13 @@ fn target_pages(d: &Document, p: &Value) -> Result<Vec<(SpreadRef, usize)>> {
         let (si, pi) = index.and_then(|i| d.page_loc(i)).ok_or_else(|| bad(ID, format!("no page {n}")))?;
         pages.push((SpreadRef::Doc(si), pi));
     }
-    let mut seen = HashSet::new();
-    pages.retain(|at| seen.insert(*at));
     Ok(pages)
+}
+
+fn pages_of_parents(d: &Document, p: &Value) -> Result<Vec<(SpreadRef, usize)>> {
+    let ids = parents_param(ID, d, p)?.unwrap_or_default();
+    let found = ids.iter().filter_map(|id| d.parent_index(*id)).filter_map(|si| Some((si, d.parents.get(si)?.pages.len())));
+    Ok(found.flat_map(|(si, count)| (0..count).map(move |pi| (SpreadRef::Parent(si), pi))).collect())
 }
 
 fn every_document_page(d: &Document) -> Vec<(SpreadRef, usize)> {
@@ -94,7 +110,7 @@ fn every_document_page(d: &Document) -> Vec<(SpreadRef, usize)> {
 
 /// The stored and the effective rule of every document page and parent page.
 fn page_rules(d: &Document) -> Vec<Value> {
-    let row = |page: Value, sr: SpreadRef, pi: usize, pg: &Page| json!({"page": page, "rule": pg.liquid, "effective": effective_rule(d, sr, pi)});
+    let row = |page: Value, sr: SpreadRef, pi: usize, pg: &Page| json!({"page": page, "rule": pg.liquid, "effective": d.effective_page_rule(sr, pi)});
     let mut rows = Vec::new();
     for (si, sp) in d.spreads.iter().enumerate() {
         for (pi, pg) in sp.pages.iter().enumerate() {

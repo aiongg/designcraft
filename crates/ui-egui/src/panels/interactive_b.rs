@@ -3,8 +3,9 @@
 //! Each panel draws only framework components and collects its commands while drawing; they run once the pass
 //! has drawn, so the engine, the selection and Undo see the commands each panel ran.
 
-use super::{InteractiveDraft, InteractiveFields, LIQUID_RULES, ask_then_run, liquid_rule_label, object_based, track_identity, track_row_name};
+use super::{InteractiveDraft, InteractiveFields, ask_then_run, track_identity, track_row_name};
 use crate::DesignApp;
+use crate::page_rules;
 use craft_behavior::ColumnWidth;
 use craft_behavior::{ColumnKey, DisplayOrder, EditEvent, ItemSource, Selection};
 use craft_behavior::{Flow, Metrics, Sense};
@@ -27,7 +28,9 @@ use craft_ui_widgets::runtime::env::Label;
 use craft_ui_widgets::style::{ComponentStyle, FocusLook, Stateful, States, StyleColor, StyleCx};
 use craft_ui_widgets::style::{TypeRole, Variant};
 use craft_ui_widgets::text::{NumberField, TextField};
-use designcraft_doc::{ActionEntry, ButtonAction, ButtonEvent, ExportTarget, IssueReason, ItemId, ViewZoom, VisibilityTarget, Zoom};
+use designcraft_doc::{
+    ActionEntry, ButtonAction, ButtonEvent, ExportTarget, IssueReason, ItemId, LiquidRule, SpreadRef, ViewZoom, VisibilityTarget, Zoom,
+};
 use egui::Ui;
 use serde_json::{Value, json};
 use std::sync::Arc;
@@ -1387,17 +1390,12 @@ pub(super) fn buttons(app: &mut DesignApp, ui: &mut Ui) {
 }
 
 /// The Liquid Page Rule menu: the rule committed this pass when it differs from the page's own.
-fn rule_select(ui: &mut Ui, id: egui::Id, rule: designcraft_doc::LiquidRule, lang: &str) -> Option<designcraft_doc::LiquidRule> {
+fn rule_select(ui: &mut Ui, id: egui::Id, rule: LiquidRule, entries: &[Entry<usize>], lang: &str) -> Option<LiquidRule> {
     let enabled = InteractiveFields::editable(ui);
-    let current = LIQUID_RULES.iter().position(|(r, _)| *r == rule).unwrap_or(usize::MAX);
-    let entries: Vec<_> = LIQUID_RULES.iter().enumerate().map(|(i, (_, text))| Entry::new(i, crate::i18n::tr(lang, text).to_string())).collect();
-    let out = Select::new(crate::i18n::tr(lang, "Liquid Page Rule").to_string(), Bind::given(current), &entries)
-        .id(id)
-        .enabled(enabled)
-        .placeholder(crate::i18n::tr(lang, liquid_rule_label(rule)).to_string())
-        .show(ui);
+    let current = page_rules::index_of(rule).unwrap_or(usize::MAX);
+    let out = Select::new(crate::i18n::tr(lang, "Liquid Page Rule").to_string(), Bind::given(current), entries).id(id).enabled(enabled).show(ui);
     // Proposed entries are not page edits; Escape must leave the real rule and Undo alone.
-    out.events.committed().and_then(|i| LIQUID_RULES.get(*i)).map(|(r, _)| *r).filter(|r| enabled && *r != rule)
+    out.events.committed().and_then(|i| page_rules::LIQUID_RULES.get(*i)).copied().filter(|r| enabled && *r != rule)
 }
 
 /// Liquid Layout: the page's Liquid Page Rule, Content › Auto-Fit and Object Constraints for the selected object
@@ -1407,30 +1405,42 @@ pub(super) fn liquid(app: &mut DesignApp, ui: &mut Ui) {
 
     let lang = app.ui.language.clone();
     let t = |text: &str| crate::i18n::tr(&lang, text).to_string();
-    // The Page tool's page, the page in view, or (before the canvas lays out) the first.
-    let Some(page) = app.session.active().map(|s| s.selection.page.or_else(|| crate::canvas::current_page(app)).unwrap_or(0)) else {
+    // The Page tool's page, the page in view, or (before the canvas lays out) the first; a parent page while parents show.
+    let Some(st) = app.session.active() else {
         // The notice alone, with no container: there is nothing else to show or act on.
         hint(ui, "liquid_empty", t("No document."));
         return;
     };
-    let Some(d) = app.session.active().map(|d| d.doc.clone()) else { return };
-    let Some((si, pi)) = d.page_loc(page) else { return };
-    let pg = d.spreads[si].pages[pi].clone();
+    let d = st.doc.clone();
+    let shown = if st.editing_parents {
+        crate::canvas::page_target(app)
+    } else {
+        let page = st.selection.page.or_else(|| crate::canvas::current_page(app)).unwrap_or(0);
+        d.page_loc(page).map(|(si, pi)| (SpreadRef::Doc(si), pi))
+    };
+    let Some((sr, pi)) = shown else { return };
+    let Some((sp, pg)) = d.spread(sr).and_then(|sp| Some((sp, sp.pages.get(pi)?.clone()))) else { return };
+    // "3", or "A-Parent" with the page's place in it when it has several.
+    let page_name = match (sr, sp.parent.as_ref()) {
+        (SpreadRef::Doc(si), _) => d.page_name(d.first_page_of_spread(si).saturating_add(pi)),
+        (_, Some(info)) if sp.pages.len() > 1 => format!("{} {}", info.label(), pi.saturating_add(1)),
+        (_, info) => info.map(designcraft_doc::ParentInfo::label).unwrap_or_default(),
+    };
     let document = app.session.active().map(|st| (st.uid, st.identity_epoch));
     let targets = app.session.active().map(|st| st.selection.items.iter().map(|id| id.0).collect::<Vec<_>>());
-    let inherited = d.parent_page_for(page).and_then(|(si, pi)| d.parents.get(si)?.pages.get(pi).map(|pg| (pg.id.0, pg.liquid as u8)));
+    let inherited = d.parent_page(&pg).map(|pg| (pg.id.0, pg.liquid as u8));
     // Page IDs survive reordering; indices still bind the exact existing command payload.
-    let identity = ui.make_persistent_id(("liquid-workflow", document, (page, si, pi, pg.id.0), targets, pg.liquid as u8, inherited));
+    let identity = ui.make_persistent_id(("liquid-workflow", document, (sr, pi, pg.id.0), targets, pg.liquid as u8, inherited));
     // The selected object (one on this page).
     let item = app
         .session
         .active()
         .and_then(|s| s.selection.items.first().copied())
         .and_then(|id| d.item(id))
-        .filter(|it| d.page_of_item(it.id) == Some(page));
+        .filter(|it| d.find(it.id).is_some_and(|loc| loc.spread == sr) && sp.page_at_x(it.bounds().center().x) == Some(pi));
     let graphic = item.and_then(|it| if let Content::Graphic(g) = &it.content { Some(g.auto_fit) } else { None });
     let mut auto = graphic.is_some_and(|f| f != Fitting::None);
-    let on = item.is_some() && object_based(&d, page);
+    let on = item.is_some() && d.effective_page_rule(sr, pi) == LiquidRule::ObjectBased;
     let l = item
         .filter(|_| on)
         .map(|it| it.liquid.unwrap_or(ObjectLiquid { resize_width: true, resize_height: true, ..Default::default() }))
@@ -1452,14 +1462,18 @@ pub(super) fn liquid(app: &mut DesignApp, ui: &mut Ui) {
     let rows: Vec<_> = pg.guides.iter().map(|g| (g.orientation as u8, g.position.to_bits(), g.spread, g.locked, g.layer.map(|id| id.0))).collect();
     let guide_identity = identity.with(("guides", rows));
 
+    let spread = match sr {
+        SpreadRef::Doc(si) => json!(si),
+        SpreadRef::Parent(_) => json!(sr),
+    };
     let mut rule_pick = None;
     let mut commands: Vec<(&'static str, Value)> = Vec::new();
     Stack::new().id_salt(("interactive_liquid", document)).fill_width().show(ui, |ui, _| {
         Row::new().id_salt("liquid_rule_header").fill_width().align(RowAlign::SpaceBetween).show(ui, |ui, _| {
             caption(ui, "liquid_rule_caption", t("Liquid Page Rule:"));
-            caption(ui, "liquid_rule_page", format!("{} {}", t("Page:"), d.page_name(page)));
+            caption(ui, "liquid_rule_page", format!("{} {page_name}", t("Page:")));
         });
-        rule_pick = rule_select(ui, identity.with("rule"), pg.liquid, &lang);
+        rule_pick = rule_select(ui, identity.with("rule"), pg.liquid, &page_rules::entries(&lang, &d, sr, pi), &lang);
         Divider::horizontal().show(ui);
         caption(ui, "liquid_content_caption", t("Content:"));
         Stack::new().id_salt("liquid_content").fill_width().indent(2).show(ui, |ui, _| {
@@ -1489,14 +1503,16 @@ pub(super) fn liquid(app: &mut DesignApp, ui: &mut Ui) {
         hint(ui, "liquid_guides", t("Liquid guides"));
         for (gi, g) in pg.guides.iter().enumerate() {
             let mut on = g.liquid;
-            let label = format!("{} {}: {:?} at {} ({} {})", t("Liquid guide"), gi + 1, g.orientation, g.position, t("Page"), d.page_name(page));
+            let label = format!("{} {}: {:?} at {} ({} {})", t("Liquid guide"), gi + 1, g.orientation, g.position, t("Page"), page_name);
             if check_at(ui, guide_identity.with(gi), &label, &mut on, true) {
-                commands.push(("guide.liquid", json!({"spread": si, "page": pi, "index": gi, "on": on})));
+                commands.push(("guide.liquid", json!({"spread": spread, "page": pi, "index": gi, "on": on})));
             }
         }
     });
-    if let Some(rule) = rule_pick {
-        let _ = app.run("liquid.pageRule", json!({"rule": rule, "pages": [page + 1]}));
+    if let Some(rule) = rule_pick
+        && let Some(pages) = page_rules::RulePages::one(&d, sr, pi)
+    {
+        let _ = page_rules::set(app, rule, &pages);
     }
     for (command, params) in commands {
         let _ = app.run(command, params);

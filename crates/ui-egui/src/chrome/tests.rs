@@ -935,10 +935,8 @@ fn the_page_tool_has_its_own_control_panel() {
     app.session.set_tool("page");
     let mut h = test_window::open(app, vec2(1800.0, 600.0));
     let _ = h.get_by_role_and_label(egui::accesskit::Role::ComboBox, "Liquid Page Rule:");
-    // Pages don't move within their spread, so there is no "Objects Move with Page" option, and
-    // no "Controlled by Parent" rule until parent pages have rules of their own.
+    // Pages don't move within their spread, so there is no "Objects Move with Page" option.
     assert!(h.query_by_label("Objects Move with Page").is_none());
-    assert!(!crate::panels::interactive::LIQUID_RULES.iter().any(|(r, _)| *r == designcraft_doc::LiquidRule::ControlledByParent));
     assert_eq!(crate::panels::properties::preset_name(252.0, 144.0), "US Business Card");
     h.get_by_label("Show Parent Page Overlay").click();
     h.run_steps(4);

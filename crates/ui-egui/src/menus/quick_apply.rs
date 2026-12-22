@@ -481,6 +481,8 @@ const NOT_SEARCHED: &[&str] = &[
     "view.presentationBackground",
     // Section or absolute, which View › Page Numbering offers.
     "view.pageNumbering",
+    // The rule to give the pages, which Layout › Liquid Layout offers.
+    "app.liquidRule",
     // The workspace to switch to or delete.
     "window.workspace",
     "window.deleteWorkspace",
