@@ -129,7 +129,7 @@ mod framework {
     use super::{DesignApp, Rect, Sense, Tokens, Ui, inside, json, panels, vec2, widgets};
     use craft_theme::ControlSize;
     use craft_ui_widgets::buttons::{Button, IconButton, SplitButton};
-    use craft_ui_widgets::contract::{Bind, Entry, Gap, Props as _, Show as _, ShowContainer as _, Trigger};
+    use craft_ui_widgets::contract::{Bind, Entry, Gap, Props as _, Show as _, ShowContainer as _, TooltipSpec, Trigger};
     use craft_ui_widgets::display::{Divider, Picture};
     use craft_ui_widgets::layout_components::Row;
     use craft_ui_widgets::list::ThumbAspect;
@@ -399,7 +399,8 @@ mod framework {
             })
         {
             let button = Button::new(tr("Import Image")).id_salt("task_bar_import_image").size(ControlSize::Sm).enabled(!locked);
-            let button = if locked { button.tooltip(tr("The frame is locked")) } else { button };
+            let why = tr("The frame is locked");
+            let button = if locked { button.tooltip(TooltipSpec::new(why.clone()).disabled_text(why)) } else { button };
             if button.show(ui).clicked() {
                 asks.push(Ask::PlaceInto(frame));
             }
@@ -551,6 +552,22 @@ mod tests {
             h.run_steps(4);
             assert!(shows(&h), "caption: {caption}: the bar is back");
         }
+    }
+
+    /// Import Image greyed by a locked frame takes the keyboard, which then shows why, as a greyed control with a reason does.
+    #[test]
+    fn a_greyed_import_image_takes_the_keyboard() {
+        use egui::accesskit::Action;
+        let app = crate::DesignApp::new(designcraft_engine::Session::new(), crate::Services::default());
+        let mut h = test_window::open(app, vec2(1440.0, 900.0));
+        let app = &mut h.state_mut().app;
+        let id = app.run("frame.create", json!({"rect": [72, 72, 300, 200]})).unwrap()["id"].as_u64().unwrap();
+        app.run("object.lock", json!({"ids": [id]})).unwrap();
+        app.session.doc_mut().unwrap().selection.items = vec![designcraft_doc::ItemId(id)];
+        h.run_steps(4);
+        let node = h.get_by_label("Import Image");
+        assert!(node.accesskit_node().is_disabled());
+        assert!(node.accesskit_node().data().supports_action(Action::Focus), "a Tab stop while greyed");
     }
 
     fn grip(h: &Harness<'static, Window>) -> egui::Pos2 {
