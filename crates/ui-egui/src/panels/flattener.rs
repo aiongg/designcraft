@@ -66,10 +66,12 @@ pub(crate) fn run(app: &mut DesignApp, p: &Value) -> Result<Value, String> {
     if let Some(value) = preset {
         app.ui.flattener_preset = value;
     }
+    // Turning Auto Refresh on also takes back an earlier Cancel.
+    let resumed = auto == Some(true) && !app.ui.flattener_auto_refresh;
     app.ui.flattener_auto_refresh = auto.unwrap_or(app.ui.flattener_auto_refresh);
     app.ui.flattener_ignore_overrides = ignore.unwrap_or(app.ui.flattener_ignore_overrides);
     app.ui.flattener_highlight = next;
-    if now == H::None && next != H::None {
+    if next != H::None && (now == H::None || resumed) {
         app.flattener_preview.wake();
     }
     if cancel {

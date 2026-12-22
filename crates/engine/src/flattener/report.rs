@@ -2,12 +2,12 @@
 //! change. An export returns the report of its own flattening; Flattener Preview gets one from the
 //! same reading and cutting of the exported pages, without the pictures.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use designcraft_color::SwatchValue;
 use designcraft_compose::Cache;
-use designcraft_doc::{Document, FlattenerSettings, Item, ItemId, SpreadRef, Story};
+use designcraft_doc::{Document, FlattenerSettings, Item, ItemId, LayerId, SpreadRef, Story};
 use designcraft_geom::{Rect, Vec2};
 use designcraft_pdf::{PageFlattening, PageRegion, PdfOptions, RasterReason, RegionKind};
 use serde_json::{Value, json};
@@ -240,6 +240,18 @@ impl FlattenerReport {
     fn converted_spots(&self) -> Vec<&str> {
         let names: std::collections::BTreeSet<&str> = self.spreads.iter().flat_map(|s| &s.converted_spots).map(String::as_str).collect();
         names.into_iter().collect()
+    }
+
+    /// Names the objects by the ids they have in the user's document: `originals` has those of the
+    /// objects that are copies in the document that was output.
+    pub(crate) fn restore_ids(&mut self, originals: &HashMap<ItemId, ItemId>) {
+        let ids = self.spreads.iter_mut().flat_map(|s| {
+            let sources = s.regions.iter_mut().filter_map(|r| r.source.as_mut());
+            s.affected.iter_mut().map(|a| &mut a.id).chain(sources)
+        });
+        for id in ids {
+            *id = originals.get(id).copied().unwrap_or(*id);
+        }
     }
 
     /// The lowest resolution a picture was made at.
@@ -505,6 +517,12 @@ pub(super) fn drawn(doc: &Document, si: usize) -> Vec<Drawn<'_>> {
     // `layers` lists the front one first; the sort keeps the order within a layer.
     all.sort_by_key(|s| std::cmp::Reverse(doc.layers.iter().position(|l| l.id == s.item.layer)));
     all
+}
+
+/// Whether spread `si` draws anything within `area` that isn't on `layer`, apart from the objects
+/// `above`.
+pub(crate) fn draws_off_layer(doc: &Document, si: usize, area: Rect, layer: LayerId, above: &[ItemId]) -> bool {
+    drawn(doc, si).iter().any(|s| s.item.layer != layer && !above.contains(&s.item.id) && s.rect.intersect(area).area() > 0.0)
 }
 
 /// Whether `f` holds for `it` or an object drawn inside it.

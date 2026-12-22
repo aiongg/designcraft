@@ -139,6 +139,7 @@ impl DesignApp {
             {
                 self.paste_notice(dropped, v.get("warnings"))
             }
+            Ok(v) if v.get("flatteningLost").is_some() => self.paste_notice(&[], v.get("warnings")),
             Ok(v) => self.row_start_notice(id, v),
         }
         self.note_dropped_actions(&r, status_before);

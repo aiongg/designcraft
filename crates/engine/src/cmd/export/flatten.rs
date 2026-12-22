@@ -75,7 +75,7 @@ pub(super) fn flatten(
                 let _ = out.doc.insert_item(SpreadRef::Doc(si), new, None);
                 out.interactive += sp.items.iter().filter(|it| interactive_within(it)).count();
             }
-            out.covered.push(Covered { spread: si, above, reach: region.rect });
+            out.covered.push(Covered { spread: si, above, reach: region.rect, layer });
             out.regions.push((si, region));
         }
     }
@@ -140,6 +140,8 @@ pub(super) struct Covered {
     pub(super) spread: usize,
     pub(super) above: Vec<designcraft_doc::ItemId>,
     pub(super) reach: designcraft_geom::Rect,
+    /// The layer the picture is on.
+    pub(super) layer: designcraft_doc::LayerId,
 }
 
 /// A text frame in a story that runs through other frames (replacing it would reflow the story).

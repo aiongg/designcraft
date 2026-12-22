@@ -282,11 +282,11 @@ pub(crate) fn flatten_settings(s: &Session, id: &str, p: &Value) -> Result<Optio
 /// their choice.
 fn layer_overrides(d: &designcraft_doc::Document) -> usize {
     let mut seen = std::collections::HashSet::new();
-    let mut n: usize = d.spreads.iter().flat_map(|sp| &sp.items).map(|it| item_overrides(d, it, 0, &mut seen)).sum();
+    let mut n: usize = d.spreads.iter().flat_map(|sp| &sp.items).map(|it| placements(d, it, 0, &mut seen, &graphic_chosen)).sum();
     for (si, sp) in d.spreads.iter().enumerate() {
         for pi in 0..sp.pages.len() {
             for shown in d.shown_parent_items(designcraft_doc::SpreadRef::Doc(si), pi) {
-                n += item_overrides(d, shown.item, 0, &mut seen);
+                n += placements(d, shown.item, 0, &mut seen, &graphic_chosen);
             }
         }
     }
@@ -299,21 +299,29 @@ fn layer_overrides(d: &designcraft_doc::Document) -> usize {
 /// still holds the placement (a threaded frame stays under its image, and so does everything the
 /// image covers below the object it replaced).
 fn flattened_overrides(d: &designcraft_doc::Document, regions: &[super::flatten::Covered]) -> bool {
+    regions.iter().any(|c| picture_shows(d, c, c.reach, &graphic_chosen))
+}
+
+/// Whether picture `c` shows, within `area`, a placement `pick` holds for.
+fn picture_shows(
+    d: &designcraft_doc::Document,
+    c: &super::flatten::Covered,
+    area: designcraft_geom::Rect,
+    pick: &dyn Fn(&designcraft_doc::Graphic) -> bool,
+) -> bool {
     use designcraft_doc::SpreadRef;
-    regions.iter().any(|c| {
-        let Some(sp) = d.spreads.get(c.spread) else { return false };
-        let reaches = |it: &designcraft_doc::Item, dx: f64| {
-            let b = it.bounds();
-            designcraft_geom::Rect::new(b.x0 + dx, b.y0, b.x1 + dx, b.y1).intersect(c.reach).area() > 0.0
-        };
-        let mut seen = std::collections::HashSet::new();
-        let shown = |it: &designcraft_doc::Item| !c.above.contains(&it.id);
-        let own = sp.items.iter().any(|it| shown(it) && reaches(it, 0.0) && item_overrides(d, it, 0, &mut seen) > 0);
-        own || (0..sp.pages.len()).any(|pi| {
-            d.shown_parent_items(SpreadRef::Doc(c.spread), pi)
-                .iter()
-                .any(|s| shown(s.item) && reaches(s.item, s.dx) && item_overrides(d, s.item, 0, &mut seen) > 0)
-        })
+    let Some(sp) = d.spreads.get(c.spread) else { return false };
+    let reaches = |it: &designcraft_doc::Item, dx: f64| {
+        let b = it.bounds();
+        designcraft_geom::Rect::new(b.x0 + dx, b.y0, b.x1 + dx, b.y1).intersect(area).area() > 0.0
+    };
+    let mut seen = std::collections::HashSet::new();
+    let shown = |it: &designcraft_doc::Item| !c.above.contains(&it.id);
+    let own = sp.items.iter().any(|it| shown(it) && reaches(it, 0.0) && placements(d, it, 0, &mut seen, pick) > 0);
+    own || (0..sp.pages.len()).any(|pi| {
+        d.shown_parent_items(SpreadRef::Doc(c.spread), pi)
+            .iter()
+            .any(|s| shown(s.item) && reaches(s.item, s.dx) && placements(d, s.item, 0, &mut seen, pick) > 0)
     })
 }
 
@@ -321,43 +329,46 @@ fn graphic_chosen(g: &designcraft_doc::Graphic) -> bool {
     g.layer_options.as_deref().is_some_and(designcraft_doc::GraphicLayerOptions::has_visibility_overrides)
 }
 
-fn item_overrides(
+/// How many placements `pick` holds for `it` draws, on itself, inside it and in its text.
+fn placements(
     d: &designcraft_doc::Document,
     it: &designcraft_doc::Item,
     depth: usize,
     seen: &mut std::collections::HashSet<designcraft_doc::StoryId>,
+    pick: &dyn Fn(&designcraft_doc::Graphic) -> bool,
 ) -> usize {
     if it.hidden || it.nonprinting || depth > MAX_OVERRIDE_DEPTH {
         return 0;
     }
-    let own = usize::from(it.graphic().is_some_and(graphic_chosen));
-    let inside: usize = it.children().iter().map(|child| item_overrides(d, child, depth + 1, seen)).sum();
+    let own = usize::from(it.graphic().is_some_and(pick));
+    let inside: usize = it.children().iter().map(|child| placements(d, child, depth + 1, seen, pick)).sum();
     let text = it.text_frame().map_or(0, |frame| {
         if !seen.insert(frame.story) {
             return 0;
         }
-        d.story(frame.story).map_or(0, |st| story_overrides(d, st, depth + 1, seen))
+        d.story(frame.story).map_or(0, |st| story_placements(d, st, depth + 1, seen, pick))
     });
     own + inside + text
 }
 
-fn story_overrides(
+fn story_placements(
     d: &designcraft_doc::Document,
     st: &designcraft_doc::Story,
     depth: usize,
     seen: &mut std::collections::HashSet<designcraft_doc::StoryId>,
+    pick: &dyn Fn(&designcraft_doc::Graphic) -> bool,
 ) -> usize {
     if depth > MAX_OVERRIDE_DEPTH {
         return 0;
     }
-    let anchored: usize = st.objects.iter().map(|o| item_overrides(d, &o.item, depth + 1, seen)).sum();
+    let anchored: usize = st.objects.iter().map(|o| placements(d, &o.item, depth + 1, seen, pick)).sum();
     let cells: usize = st
         .tables
         .values()
         .flat_map(|t| &t.cells)
-        .map(|c| usize::from(c.graphic.as_ref().is_some_and(graphic_chosen)) + story_overrides(d, &c.text, depth + 1, seen))
+        .map(|c| usize::from(c.graphic.as_ref().is_some_and(pick)) + story_placements(d, &c.text, depth + 1, seen, pick))
         .sum();
-    let notes: usize = st.notes.iter().chain(&st.endnotes).map(|n| story_overrides(d, &n.text, depth + 1, seen)).sum();
+    let notes: usize = st.notes.iter().chain(&st.endnotes).map(|n| story_placements(d, &n.text, depth + 1, seen, pick)).sum();
     anchored + cells + notes
 }
 
@@ -409,7 +420,7 @@ pub(crate) fn print_pdf_with(
     let sheets = designcraft_pdf::sheet_areas(d, &opts);
     // Only the spreads exported.
     let per_spread = sheets.iter().filter_map(|(si, _)| Some((*si, job.settings(*si).copied().or(always)?))).collect();
-    let job = FlattenJob { default: None, per_spread };
+    let job = FlattenJob { default: None, per_spread, originals: job.originals.clone() };
     let in_inks = designcraft_pdf::print_color(d, &opts);
     let mut pictures = None;
     let mut r = if in_inks || job.is_empty() {
@@ -448,7 +459,14 @@ pub(crate) fn print_pdf_with(
         if pictures.interactive > 0 {
             r.warnings.push(format!("{} object(s) with buttons or form fields are part of a picture and no longer work", pictures.interactive));
         }
+        let labels = designcraft_pdf::sheet_labels(d, &opts);
+        let pages: Vec<&str> =
+            unlayered(d, &r.bytes, &sheets, pictures).into_iter().filter_map(|page| labels.get(page)).map(String::as_str).collect();
+        if !pages.is_empty() {
+            r.warnings.push(designcraft_pdf::layers_warning(&pages.join(", "), false));
+        }
     }
+    report.restore_ids(&job.originals);
     r.warnings.extend(report.warnings());
     Ok(PrintPdf { bytes: r.bytes, pages: r.pages, warnings: r.warnings, flattening: report.to_json() })
 }
@@ -479,6 +497,31 @@ fn pictured_spots(
         }
     }
     names.into_iter().collect()
+}
+
+/// The pages (from 0) of the written file `pdf` where one of `pictures` shows something that would
+/// switch with a layer the picture isn't on: an object of another document layer, when the file
+/// has the document's layers, or a placed PDF with layers of its own.
+fn unlayered(d: &designcraft_doc::Document, pdf: &[u8], sheets: &[(usize, designcraft_geom::Rect)], pictures: &Pictures) -> Vec<usize> {
+    let mut asked = std::collections::HashMap::new();
+    for asset in pictures.covered.first().into_iter().flat_map(|_| d.assets.values()) {
+        let layered = asset.output_bytes().is_ok_and(|out| {
+            designcraft_render::is_pdf(&out.bytes) && !designcraft_pdf::page_layers(out.bytes.to_vec(), asset.page as usize).is_empty()
+        });
+        asked.insert(asset.id, layered);
+    }
+    let layered = |g: &designcraft_doc::Graphic| asked.get(&g.asset) == Some(&true);
+    let shown = |page: usize, si: usize, sheet: designcraft_geom::Rect| {
+        let names = std::cell::OnceCell::new();
+        // A picture is on its layer in the file, if the file has the document's layers.
+        let on_layer = |own: &designcraft_doc::Layer| names.get_or_init(|| designcraft_pdf::page_layers(pdf.to_vec(), page)).contains(&own.name);
+        pictures.covered.iter().filter(|c| c.spread == si).any(|c| {
+            let area = c.reach.intersect(sheet);
+            let mixed = || crate::flattener::draws_off_layer(d, si, area, c.layer, &c.above) && d.layer(c.layer).is_some_and(on_layer);
+            area.area() > 0.0 && (picture_shows(d, c, area, &layered) || mixed())
+        })
+    };
+    sheets.iter().enumerate().filter(|(page, (si, sheet))| shown(*page, *si, *sheet)).map(|(page, _)| page).collect()
 }
 
 /// What flattening did to the exported spreads: to the PDF pages `flattened`, which show `sheets`,
@@ -625,6 +668,7 @@ pub(crate) fn pdf_report(s: &Session, doc: &designcraft_doc::Document, cache: &d
     let mut flattening = crate::flattener::job(doc, preset.as_ref().map(|r| &r.settings), ignore);
     let exported = flattening.document(doc, cache)?;
     let mut r = print_pdf_with(&exported, cache, &opts, &flattening.job)?;
+    r.warnings.extend(flattening.kept_warning());
     let ignored = flattening.describe(&mut r.flattening);
     if ignored > 0 {
         r.warnings.push(format!("{ignored} spread flattening override(s) were ignored (Ignore Spread Overrides)"));
