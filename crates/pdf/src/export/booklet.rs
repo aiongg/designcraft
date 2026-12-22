@@ -1,7 +1,7 @@
 use super::common::{tf, to_path};
 use super::images::ImageContentCache;
 use super::metadata::{export_time, file_info_metadata};
-use super::pipeline::{destination_warning, print_color};
+use super::pipeline::{destination_warning, marks_extent, outset, print_color};
 use super::sheets::draw_clipped;
 use super::*;
 
@@ -76,7 +76,8 @@ pub fn export_booklet(doc: &Document, cache: &Cache, opts: &BookletOptions) -> R
 /// The imposed PDF of `plan`, which [`plan_booklet`] made of `doc` and `opts`: a page per printer
 /// spread, in the order the plan lists them (a caller may drop or reorder them).
 pub fn write_booklet(doc: &Document, cache: &Cache, opts: &BookletOptions, plan: &BookletPlan) -> Result<ExportReport> {
-    write::guard(|| write_booklet_inner(doc, cache, opts, plan))
+    let scoped = opts.pdf.scope.document(doc);
+    write::guard(|| write_booklet_inner(&scoped, cache, opts, plan))
 }
 
 fn write_booklet_inner(doc: &Document, cache: &Cache, opts: &BookletOptions, plan: &BookletPlan) -> Result<ExportReport> {
@@ -169,14 +170,23 @@ fn write_booklet_inner(doc: &Document, cache: &Cache, opts: &BookletOptions, pla
         let part = plan.parts.get(spread.part).ok_or(PdfError::NoPages)?;
         let size = Size::from_wh(part.sheet_size.0 as f32, part.sheet_size.1 as f32).ok_or(PdfError::NoPages)?;
         let trim = Rect::new(0.0, 0.0, part.trim.0, part.trim.1);
-        let outset = |[top, bottom, left, right]: [f64; 4]| Rect::new(trim.x0 - left, trim.y0 - top, trim.x1 + right, trim.y1 + bottom);
-        let mut page = pdf.start_page_with(PageSettings::new(size));
+        let mut settings = PageSettings::new(size);
+        // Without marks and bleed the sheet's own box says all there is to say.
+        if pdf_opts.marks.any() || part.bleed.iter().any(|side| *side > 0.0) {
+            let paper = Rect::new(0.0, 0.0, part.sheet_size.0, part.sheet_size.1);
+            let on_paper = |r: Rect| {
+                let r = part.placement.matrix().transform_rect_bbox(r).intersect(paper);
+                krilla::geom::Rect::from_ltrb(r.x0 as f32, r.y0 as f32, r.x1 as f32, r.y1 as f32)
+            };
+            settings = settings.with_trim_box(on_paper(trim)).with_bleed_box(on_paper(outset(trim, part.bleed)));
+        }
+        let mut page = pdf.start_page_with(settings);
         let mut s = page.surface();
         #[cfg(all(test, not(target_arch = "wasm32")))]
         unwind_tests::inject(&mut s);
         s.push_transform(&tf(part.placement.matrix()));
         // Paper wider than the spread and its margins would show what the margins cut off.
-        let margins = if part.clipped { to_path(&outset(part.margins).to_path(0.1)) } else { None };
+        let margins = if part.clipped { to_path(&outset(trim, part.margins).to_path(0.1)) } else { None };
         if let Some(clip) = &margins {
             s.push_clip_path(clip, &FillRule::NonZero);
         }
@@ -184,18 +194,24 @@ fn write_booklet_inner(doc: &Document, cache: &Cache, opts: &BookletOptions, pla
             let Some(p) = doc.spreads.get(*si).and_then(|sp| sp.pages.get(*pi)) else { continue };
             let x = part.cell_x(*cell, spread.shifts.get(*cell).copied().unwrap_or(0.0));
             ex.clip = *area;
-            draw_clipped(&mut s, Affine::translate((x - p.x, 0.0)), *area, |s| ex.spread(s, *si));
+            draw_clipped(&mut s, Affine::translate((x - p.x, 0.0)), *area, |s| {
+                ex.spread(s, *si);
+                ex.guides(s, *si, *pi);
+            });
         }
         if pdf_opts.marks.any() {
             let names: Vec<String> = spread.cells.iter().flatten().map(|abs| doc.page_name(*abs)).collect();
             let sheet = Sheet {
                 spread: pages.first().map_or(0, |(_, (si, _), _)| *si),
+                pages: spread.cells.iter().flatten().copied().collect(),
                 trim,
-                bleed: outset(part.bleed),
-                media: outset(part.margins),
+                bleed: outset(trim, part.bleed),
+                slug: None,
+                marks: marks_extent(&pdf_opts.marks, trim, part.bleed),
+                media: outset(trim, part.margins),
                 label: names.join("–"),
             };
-            ex.marks_outside(&mut s, &sheet, part.bleed, &title, created);
+            ex.marks(&mut s, &sheet, &title, created);
         }
         if margins.is_some() {
             s.pop();

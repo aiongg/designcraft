@@ -472,7 +472,7 @@ fn refused_colors_send_nothing() {
     let mut s = colored_page();
     let before = s.doc().unwrap().doc.clone();
     for (params, says) in [
-        (json!({"colorMode": "separations"}), "isn't available in this build"),
+        (json!({"colorMode": "inRipSeparations"}), "In-RIP separations aren't available"),
         (json!({"colorMode": "rgb", "grayscale": true}), "disagree"),
         (json!({"colorMode": "gray", "colorManagement": {"profile": "X"}}), "needs `colorMode` rgb or cmyk"),
         (json!({"colorMode": "rgb", "colorManagement": {"profile": designcraft_color::cms::GENERIC_CMYK}}), "is a CMYK profile"),

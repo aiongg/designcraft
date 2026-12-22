@@ -2,7 +2,7 @@
 
 use std::sync::{Arc, Mutex, PoisonError};
 
-use craft_cms::proof::{Dichromacy, legacy_mac_rgb};
+use craft_cms::proof::{CmykLut, Dichromacy, legacy_mac_rgb};
 use serde::{Deserialize, Serialize};
 
 use super::{Cms, CmykSpace, IccProfile, Intent, ProfileKind, RgbSpace, cmyk_space, rgb_space};
@@ -36,23 +36,32 @@ impl Cms {
         })
     }
 
+    /// The intent colours convert into the device of `proof` with: [`ProofSetup::effective_intent`],
+    /// or relative colorimetric for a profile whose paper can't be measured.
+    pub fn proof_intent(&self, proof: &ProofSetup) -> Intent {
+        let measured = match self.proof_device(proof) {
+            Some(Device::Cmyk(CmykSpace::Icc(p)) | Device::Rgb(RgbSpace::Icc(p))) => has_absolute(&p),
+            _ => true,
+        };
+        match proof.effective_intent() {
+            Intent::AbsoluteColorimetric if !measured => Intent::RelativeColorimetric,
+            intent => intent,
+        }
+    }
+
     /// Soft-proof one display sRGB colour. This context is the document's: its CMYK is
     /// [`ProofTarget::WorkingCmyk`], and with preserved numbers the colour's numbers are read back
     /// through its profiles, which finds the original CMYK numbers up to the profile's black
     /// generation.
     pub fn proof_srgb(&self, srgb: [f32; 3], proof: &ProofSetup) -> [f32; 3] {
         let srgb = srgb.map(|v| v.clamp(0.0, 1.0));
-        let intent = proof.effective_intent();
+        let intent = self.proof_intent(proof);
         let bpc = self.settings.bpc;
         match self.proof_device(proof) {
             Some(Device::Cmyk(space)) => {
                 let cmyk = if proof.preserve_cmyk {
                     self.srgb_to_cmyk(srgb, Intent::RelativeColorimetric)
                 } else {
-                    let intent = match &space {
-                        CmykSpace::Icc(p) if intent == Intent::AbsoluteColorimetric && !has_absolute(p) => Intent::RelativeColorimetric,
-                        _ => intent,
-                    };
                     Self::srgb_to_cmyk_in(&space, srgb, intent, bpc)
                 };
                 self.press_srgb(&space, cmyk, proof)
@@ -61,17 +70,16 @@ impl Cms {
                 let RgbSpace::Icc(p) = &space else {
                     return if proof.preserve_rgb { self.srgb_to_rgb(srgb) } else { srgb };
                 };
-                let absolute = has_absolute(p);
-                let usable = |i: Intent| if i == Intent::AbsoluteColorimetric && !absolute { Intent::RelativeColorimetric } else { i };
                 let numbers = if proof.preserve_rgb {
                     self.srgb_to_rgb(srgb)
                 } else {
-                    match p.from_srgb(srgb, usable(intent), false).as_deref() {
+                    match p.from_srgb(srgb, intent, false).as_deref() {
                         Some(&[r, g, b]) => [r, g, b],
                         _ => return srgb,
                     }
                 };
-                let shown = if proof.simulate_paper { usable(Intent::AbsoluteColorimetric) } else { Intent::RelativeColorimetric };
+                // With the paper simulated the intent is absolute colorimetric where the profile allows it.
+                let shown = if proof.simulate_paper { intent } else { Intent::RelativeColorimetric };
                 p.to_srgb(&numbers, shown, false).unwrap_or(srgb)
             }
             None => match proof.target {
@@ -96,6 +104,14 @@ impl Cms {
             Some(Device::Cmyk(space)) => self.press_srgb(&space, cmyk, proof),
             _ => self.press_srgb(&self.cmyk, cmyk, proof),
         }
+    }
+
+    /// A table of [`Cms::proof_cmyk_to_srgb`] for 8-bit inks.
+    pub fn press_table(&self, proof: &ProofSetup) -> PressTable {
+        PressTable(CmykLut::build(|inks| {
+            let [r, g, b] = self.proof_cmyk_to_srgb(inks, proof);
+            [r, g, b, 0.0]
+        }))
     }
 
     /// A cached 3-D lookup table implementing [`Cms::proof_srgb`] for 8-bit pixels.
@@ -426,6 +442,20 @@ impl ProofLut {
         }
     }
 
+    /// Proof opaque RGB8 pixels in place, as [`Self::apply_premul`] does.
+    pub fn apply_rgb(&self, pixels: &mut [u8]) {
+        let mut last: Option<([u8; 3], [u8; 3])> = None;
+        for px in pixels.as_chunks_mut::<3>().0 {
+            let input = *px;
+            let out = match last {
+                Some((seen, out)) if seen == input => out,
+                _ => self.lookup8(input),
+            };
+            last = Some((input, out));
+            *px = out;
+        }
+    }
+
     /// [`Self::apply8`] on the fixed-point nodes.
     fn lookup8(&self, rgb: [u8; 3]) -> [u8; 3] {
         let n = LUT_N;
@@ -455,6 +485,29 @@ impl ProofLut {
         // acc is the value × NODE_ONE × FRAC_ONE³: clamped as `apply8` clamps, to 8 bits rounded.
         let one = NODE_ONE * FRAC_ONE * FRAC_ONE * FRAC_ONE;
         acc.map(|v| ((v.clamp(0, one) * 255 + one / 2) / one) as u8)
+    }
+}
+
+/// Display sRGB of a press's inks: [`Cms::press_table`].
+pub struct PressTable(CmykLut);
+
+impl PressTable {
+    /// The RGB8 pixels of `inks`, four bytes a pixel.
+    pub fn rgb(&self, inks: &[u8]) -> Vec<u8> {
+        let mut last: Option<([u8; 4], [u8; 3])> = None;
+        let mut out = Vec::with_capacity(inks.len() / 4 * 3);
+        for px in inks.as_chunks::<4>().0 {
+            let rgb = match last {
+                Some((seen, rgb)) if seen == *px => rgb,
+                _ => {
+                    let [r, g, b, _] = self.0.apply8(*px);
+                    [r, g, b]
+                }
+            };
+            last = Some((*px, rgb));
+            out.extend_from_slice(&rgb);
+        }
+        out
     }
 }
 

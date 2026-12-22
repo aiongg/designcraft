@@ -69,33 +69,3 @@ pub(super) fn page_images_pdf(pages: impl IntoIterator<Item = Result<PageImage>>
         writer.finish().map_err(PdfError::from)
     })
 }
-
-/// An RGB PDF page in points and an 8-bit sRGB raster, three bytes a pixel, in top-to-bottom order.
-pub struct RgbPage {
-    pub points: (f32, f32),
-    pub size: (u32, u32),
-    pub pixels: Vec<u8>,
-}
-
-/// Assemble RGB page images into a print PDF, as [`gray_pdf`](super::gray_pdf) does grey ones.
-pub fn rgb_pdf(pages: impl IntoIterator<Item = Result<RgbPage>>, title: &str) -> Result<Vec<u8>> {
-    let pages = pages
-        .into_iter()
-        .map(|page| page.map(|RgbPage { points, size, pixels }| PageImage { points, size, space: ImageColorspace::Rgb, samples: pixels }));
-    page_images_pdf(pages, title)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_page_without_pixels_or_with_too_few_is_refused_and_so_is_an_empty_pdf() {
-        let none: Vec<Result<RgbPage>> = Vec::new();
-        assert!(matches!(rgb_pdf(none, "Empty"), Err(PdfError::NoPages)));
-        for (size, bytes) in [((2, 2), 11), ((0, 2), 0)] {
-            let page = RgbPage { points: (10.0, 10.0), size, pixels: vec![0; bytes] };
-            assert!(matches!(rgb_pdf([Ok(page)], "Bad"), Err(PdfError::Write(_))), "{size:?}");
-        }
-    }
-}
