@@ -58,7 +58,7 @@ pub fn fit(d: &mut Document, mut todo: Vec<(ItemId, StoryId)>) -> bool {
 }
 
 /// Auto-size frames (id, story) whose story, styles or item changed since `before` (all of them
-/// without it, or when the composition rules changed).
+/// without it, or when the composition rules or the spacing of the default tab stops changed).
 pub fn candidates(d: &Document, before: Option<&Document>) -> Vec<(ItemId, StoryId)> {
     fn walk_item(it: &Item, out: &mut Vec<(ItemId, StoryId)>) {
         if let Some(tf) = it.text_frame()
@@ -78,7 +78,7 @@ pub fn candidates(d: &Document, before: Option<&Document>) -> Vec<(ItemId, Story
         return all;
     }
     let Some(b) = before else { return all };
-    if d.composition_revision() != b.composition_revision() {
+    if d.composition_revision() != b.composition_revision() || d.default_tab_interval() != b.default_tab_interval() {
         return all;
     }
     let styles_same = Arc::ptr_eq(&d.styles, &b.styles);

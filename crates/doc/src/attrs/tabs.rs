@@ -1,4 +1,5 @@
 use super::{Deserialize, Serialize};
+use designcraft_geom::{Unit, units};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -37,6 +38,32 @@ pub const MAX_TAB_LEADER: usize = 8;
 
 /// Stops closer than this share a position.
 pub const SAME_TAB_POSITION: f64 = 0.01;
+
+/// The spacing of the default tab stops under the first composition rules, in points.
+const FIRST_TAB_INTERVAL: f64 = 36.0;
+
+/// The spacing of the default tab stops where the horizontal ruler counts in `unit`, in points: a
+/// round distance on that ruler, near half an inch. It has no wildcard arm, so that a new unit
+/// needs a spacing to compile.
+fn tab_interval_in(unit: Unit) -> f64 {
+    let points = match unit {
+        Unit::Points | Unit::Picas | Unit::Inches | Unit::InchesDecimal | Unit::Pixels => FIRST_TAB_INTERVAL,
+        Unit::Millimeters => 10.0 * units::PT_PER_MM,
+        Unit::Centimeters => units::PT_PER_CM,
+        Unit::Ciceros => 3.0 * units::PT_PER_CICERO,
+        Unit::Agates => 7.0 * units::PT_PER_AGATE,
+        Unit::Q | Unit::Ha => 40.0 * units::PT_PER_Q,
+    };
+    (points * 100.0).round() / 100.0
+}
+
+impl crate::Document {
+    /// The spacing of the default tab stops, in points: it follows the unit of the horizontal ruler
+    /// from composition revision 2 on, and is 36 pt in documents with earlier rules.
+    pub fn default_tab_interval(&self) -> f64 {
+        if self.composition_revision() >= 2 { tab_interval_in(self.settings.horizontal_units) } else { FIRST_TAB_INTERVAL }
+    }
+}
 
 /// Smallest type size the engine accepts, in points.
 pub const MIN_TYPE_SIZE: f64 = 0.1;

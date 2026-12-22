@@ -1860,8 +1860,6 @@ fn compose_story_at(
     wrap::compose_among(doc, sid, opts, &others)
 }
 
-const DEFAULT_TAB: f64 = 36.0;
-
 /// Compose `story` into `frames`.
 pub fn compose(doc: &Document, story: &Story, frames: &[FrameSpec], opts: &ComposeOptions) -> ComposedStory {
     compose_with_db(doc, story, frames, opts, FontDb::global())
@@ -2505,7 +2503,9 @@ struct NestedLineStyleInput<'a, 'b, 'font> {
     base_cap: f64,
     drop_grid: Option<f64>,
     drop_align: bool,
-    drop_tabs: (&'a [designcraft_doc::TabStop], f64),
+    /// What a tab in a line reaches, and one in the drop cap.
+    tabs: TabRule<'a>,
+    drop_tabs: TabRule<'a>,
     cursor: &'a Cursor,
     frames: &'a [FrameSpec],
     columns: &'a [Vec<Rect>],
@@ -2535,6 +2535,7 @@ fn apply_nested_line_styles(input: NestedLineStyleInput<'_, '_, '_>) {
         base_cap,
         drop_grid,
         drop_align,
+        tabs,
         drop_tabs,
         cursor: cur,
         frames,
@@ -2587,8 +2588,8 @@ fn apply_nested_line_styles(input: NestedLineStyleInput<'_, '_, '_>) {
             let breaks = match line_breaker(pp, &gl, gl.iter().any(|g| g.ch == '\t'), &spacing) {
                 LineBreaker::FirstFit => {
                     let tab = |j: usize, x: f64, i: usize| {
-                        let ind = pp.left_indent + if j == 0 { pp.first_line_indent } else { 0.0 };
-                        tab_advance(&pp.tabs, pp.left_indent, ind + x, gl.get(i + 1..).unwrap_or_default()).0
+                        let ind = tabs.indent + if j == 0 { pp.first_line_indent } else { 0.0 };
+                        tab_advance(tabs, ind + x, gl.get(i + 1..).unwrap_or_default()).0
                     };
                     breaker::greedy(&story.text, &gl, &hy, &spacing, &width, &tab)
                 }
@@ -3003,6 +3004,7 @@ struct BreakInput<'a> {
     glyphs: &'a [Glyph],
     hyphens: &'a [u8],
     props: &'a designcraft_doc::ParaProps,
+    tabs: TabRule<'a>,
     slots: &'a [(f64, f64)],
     column: Rect,
     drop_cap: Option<&'a DropCap>,
@@ -3014,7 +3016,7 @@ struct BreakInput<'a> {
 }
 
 fn choose_paragraph_breaks(input: BreakInput<'_>) -> Vec<Break> {
-    let BreakInput { text, glyphs, hyphens, props: pp, slots, column: col, drop_cap, line_no, col_first_line, rtl, has_tabs, spacing } = input;
+    let BreakInput { text, glyphs, hyphens, props: pp, tabs, slots, column: col, drop_cap, line_no, col_first_line, rtl, has_tabs, spacing } = input;
     let width = |j: usize| -> f64 {
         let (x0, x1) = slots.get(j).copied().unwrap_or((col.x0, col.x1));
         let indent = pp.left_indent
@@ -3029,11 +3031,12 @@ fn choose_paragraph_breaks(input: BreakInput<'_>) -> Vec<Break> {
     match line_breaker(pp, glyphs, has_tabs, spacing) {
         LineBreaker::FirstFit => {
             let tab = |j: usize, x: f64, i: usize| {
-                let x0 = slots.get(j).map_or(col.x0, |s| s.0);
-                let indent = pp.left_indent
+                let (x0, x1) = slots.get(j).copied().unwrap_or((col.x0, col.x1));
+                let (start, origin) = if tabs.from_right { (-x1, -col.x1) } else { (x0, col.x0) };
+                let indent = tabs.indent
                     + match drop_cap {
                         Some(dc) if line_no + j < dc.lines && col_first_line == 0 => {
-                            if rtl {
+                            if rtl && !tabs.from_right {
                                 0.0
                             } else {
                                 dc.indent()
@@ -3042,7 +3045,7 @@ fn choose_paragraph_breaks(input: BreakInput<'_>) -> Vec<Break> {
                         _ if line_no + j == 0 => pp.first_line_indent,
                         _ => 0.0,
                     };
-                tab_advance(&pp.tabs, pp.left_indent, x0 + indent + x - col.x0, glyphs.get(i + 1..).unwrap_or_default()).0
+                tab_advance(tabs, start + indent + x - origin, glyphs.get(i + 1..).unwrap_or_default()).0
             };
             breaker::greedy(text, glyphs, hyphens, spacing, &width, &tab)
         }
@@ -3431,7 +3434,7 @@ fn place_paragraph_lines(shared: PlacementShared<'_, '_>, paragraph: ParagraphLi
     let mut hyphen_at: Option<usize> = None;
     let has_tabs = glyphs.iter().any(|g| g.ch == '\t');
     let mut first_line_rect: Option<(usize, f64, f64, f64)> = None; // frame, baseline, ascent, x-span
-    let rtl = lines_rtl(para_props);
+    let rtl = para_props.lines_rtl();
     // The paragraph's settings with the start-side indent an Indent to Here character set for
     // the lines after it (InDesign's ^i): those lines start where the character sits.
     let mut indented: Option<designcraft_doc::ParaProps> = None;
@@ -3472,6 +3475,7 @@ fn place_paragraph_lines(shared: PlacementShared<'_, '_>, paragraph: ParagraphLi
             });
         }
         let pp = indented.as_ref().unwrap_or(para_props);
+        let tabs = TabRule::of(doc, pp);
         // The Indent to Here character sits past the drop cap, so the lines that start at it
         // aren't indented by the drop cap again.
         let beside_cap = drop_cap.filter(|_| indented.is_none());
@@ -3504,6 +3508,7 @@ fn place_paragraph_lines(shared: PlacementShared<'_, '_>, paragraph: ParagraphLi
             glyphs: &glyphs[g0..],
             hyphens: &hyph_after[g0..],
             props: pp,
+            tabs,
             slots: &slots,
             column: col,
             drop_cap: beside_cap,
@@ -3708,7 +3713,7 @@ fn place_paragraph_lines(shared: PlacementShared<'_, '_>, paragraph: ParagraphLi
             let beside = beside_cap.filter(|dc| line_no < dc.lines && col_first_line == 0).map(|dc| dc.indent());
             let hang_left = beside.is_none() && x0 <= col.x0;
             let (mut placed, end_x, ratio, pinned_to_start) =
-                layout_line(glyphs, s, e, b.hyphen, lx0, lx1, col.x0, pp, spacing, ends_para, forced_mid, f.left_page, hang_left, bidi_info);
+                layout_line(glyphs, s, e, b.hyphen, lx0, lx1, (col.x0, col.x1), pp, tabs, spacing, ends_para, forced_mid, f.left_page, hang_left, bidi_info);
             let end_x = if line_no == 0 && s == 0 { align_label(&mut placed, label_aligned, label_tab, list_align, end_x) } else { end_x };
             // Warichu runs before ruby so a reading is placed over the stacked note, and before
             // the trimmed spaces and the drop cap join the line, so neither is stacked.
@@ -4030,17 +4035,19 @@ fn shape_paragraph(input: ParagraphShapeInput<'_, '_>) -> ShapedParagraph {
     };
     let drop_grid = cur_frame.and_then(FrameSpec::countable_grid).filter(|_| pp.grid_align == GridAlign::AllLines).map(|g| g.1);
     // Align Left Edge (lines set left to right).
-    let drop_align = pp.drop_cap_align_left && !lines_rtl(pp);
-    // Tab stops for the drop cap, with the start-side indent (the right one, right to left).
-    let drop_tab_indent = if lines_rtl(pp) { pp.right_indent } else { pp.left_indent };
+    let drop_align = pp.drop_cap_align_left && !pp.lines_rtl();
+    let tabs = TabRule::of(doc, pp);
+    // In the drop cap the indent is the start-side one (the right one, right to left) under every
+    // composition revision.
+    let drop_tabs = TabRule { indent: if pp.lines_rtl() { pp.right_indent } else { pp.left_indent }, ..tabs };
     // In a table cell the Tab key moves to the next cell, so a decimal tab is rarely typed: a
     // paragraph without one, a list label or a drop cap lines up on the character-aligned stop its
     // first line reaches as if it began with a tab.
     let cell_tab = opts.cell
         && pp.list_type == designcraft_doc::ListType::None
         && drop_end == prange.start
-        && aligns_on_cell_tab(pp, &story.text[prange.clone()], cur_frame.is_some_and(|f| f.left_page))
-        && paragraph_column(columns, cursor, pp).is_some_and(|col| cell_tab_fits(pp, &sp.glyphs, col.width()));
+        && aligns_on_cell_tab(pp, tabs, &story.text[prange.clone()], cur_frame.is_some_and(|f| f.left_page))
+        && paragraph_column(columns, cursor, pp).is_some_and(|col| cell_tab_fits(pp, tabs, &sp.glyphs, col.width()));
     apply_nested_line_styles(NestedLineStyleInput {
         db,
         doc,
@@ -4055,7 +4062,8 @@ fn shape_paragraph(input: ParagraphShapeInput<'_, '_>) -> ShapedParagraph {
         base_cap,
         drop_grid,
         drop_align,
-        drop_tabs: (&pp.tabs[..], drop_tab_indent),
+        tabs,
+        drop_tabs,
         cursor,
         frames,
         columns,
@@ -4088,7 +4096,7 @@ fn shape_paragraph(input: ParagraphShapeInput<'_, '_>) -> ShapedParagraph {
         base_cap,
         drop_grid,
         drop_align,
-        (&pp.tabs[..], drop_tab_indent),
+        drop_tabs,
     );
     // List labels take the default super/subscript settings.
     let label_env = shape::TypeEnv { adv: Default::default(), ..env };
@@ -4163,7 +4171,7 @@ fn shape_paragraph(input: ParagraphShapeInput<'_, '_>) -> ShapedParagraph {
         label_aligned = 0;
     }
     let list_align = match pp.list_type {
-        _ if label_aligned == 0 || lines_rtl(pp) => designcraft_doc::ListAlign::Left,
+        _ if label_aligned == 0 || pp.lines_rtl() => designcraft_doc::ListAlign::Left,
         designcraft_doc::ListType::Bullets => pp.bullet_align,
         _ => pp.number_align,
     };
@@ -6763,26 +6771,57 @@ pub fn hj_severity(ratio: f64, min: f64, max: f64) -> u8 {
     }
 }
 
+/// What the tabs of a paragraph's lines advance to.
+#[derive(Clone, Copy)]
+struct TabRule<'a> {
+    stops: &'a [designcraft_doc::TabStop],
+    /// The indent that is a stop of its own.
+    indent: f64,
+    /// The spacing of the default stops.
+    interval: f64,
+    /// A default stop at most this far past the pen counts as reached: a pen on a stop can lie a
+    /// rounding error before it when the spacing isn't a whole number of points.
+    slack: f64,
+    /// The stops count from the column's right edge, where the lines start.
+    from_right: bool,
+}
+
+impl<'a> TabRule<'a> {
+    /// The rule of paragraph `pp`. Under the first composition revision the stops of a right-to-left
+    /// paragraph are measured as in a left-to-right one, from its left indent.
+    fn of(doc: &Document, pp: &'a ParaProps) -> Self {
+        let current = doc.composition_revision() >= 2;
+        let from_right = current && pp.lines_rtl();
+        TabRule {
+            stops: &pp.tabs,
+            indent: if from_right { pp.right_indent } else { pp.left_indent },
+            interval: doc.default_tab_interval(),
+            slack: if current { 0.01 } else { 0.0 },
+            from_right,
+        }
+    }
+}
+
 /// The explicit tab stop a tab that starts `abs` from the tab origin reaches: the first past it
-/// (none: the left indent or the next default stop, left aligned).
+/// (none: the start-side indent or the next default stop, left aligned).
 ///
-/// The left indent is a left stop of its own: in a hanging indent, the tab after a bullet or
-/// number reaches it unless an explicit stop comes first.
-fn tab_stop(tabs: &[designcraft_doc::TabStop], left_indent: f64, abs: f64) -> Option<&designcraft_doc::TabStop> {
-    let indent_ahead = left_indent > abs + 0.01;
-    tabs.iter().find(|t| t.position > abs + 0.01).filter(|t| !indent_ahead || t.position <= left_indent)
+/// The indent is a left stop of its own: in a hanging indent, the tab after a bullet or number
+/// reaches it unless an explicit stop comes first.
+fn tab_stop<'a>(tabs: TabRule<'a>, abs: f64) -> Option<&'a designcraft_doc::TabStop> {
+    let indent_ahead = tabs.indent > abs + 0.01;
+    tabs.stops.iter().find(|t| t.position > abs + 0.01).filter(|t| !indent_ahead || t.position <= tabs.indent)
 }
 
 /// Advance of a tab that starts `abs` from the tab origin and is followed by `after`, and the
 /// explicit tab stop it reaches ([`tab_stop`]). Right, centre and character alignment look at the
 /// text up to the next tab or forced break.
-fn tab_advance<'a>(tabs: &'a [designcraft_doc::TabStop], left_indent: f64, abs: f64, after: &[Glyph]) -> (f64, Option<&'a designcraft_doc::TabStop>) {
-    let indent_ahead = left_indent > abs + 0.01;
-    let stop = tab_stop(tabs, left_indent, abs);
+fn tab_advance<'a>(tabs: TabRule<'a>, abs: f64, after: &[Glyph]) -> (f64, Option<&'a designcraft_doc::TabStop>) {
+    let indent_ahead = tabs.indent > abs + 0.01;
+    let stop = tab_stop(tabs, abs);
     let (pos, align) = match stop {
         Some(t) => (t.position, t.align),
-        None if indent_ahead => (left_indent, TabAlign::Left),
-        None => (((abs / DEFAULT_TAB).floor() + 1.0) * DEFAULT_TAB, TabAlign::Left),
+        None if indent_ahead => (tabs.indent, TabAlign::Left),
+        None => ((((abs + tabs.slack) / tabs.interval).floor() + 1.0) * tabs.interval, TabAlign::Left),
     };
     let seg = after.iter().take_while(|g| g.ch != '\t' && !breaker::is_forced(g.ch));
     let gap = pos - abs;
@@ -6798,15 +6837,18 @@ fn tab_advance<'a>(tabs: &'a [designcraft_doc::TabStop], left_indent: f64, abs: 
     (w.max(0.0), stop)
 }
 
-/// Geometry needed to measure tabs on a line with hanging edge glyphs.
+/// Geometry needed to measure tabs on a line with hanging edge glyphs: positions that grow along
+/// the line, so in lines whose stops count from the right edge ([`TabRule::from_right`]) they are
+/// the negated x positions.
 struct TabMeasure {
-    x0: f64,
-    x1: f64,
-    tab_origin: f64,
-    hl: f64,
-    optical_right: f64,
-    cjk_right: f64,
-    regular_hang: bool,
+    /// Where the line starts and ends.
+    start: f64,
+    end: f64,
+    /// The column's edge the stops count from.
+    origin: f64,
+    /// How far the line hangs out at its start and at its end.
+    hang_start: f64,
+    hang_end: f64,
 }
 
 /// Does paragraph `pp` with text `text`, in a table cell on a left page or not (`left_page`), line
@@ -6817,22 +6859,22 @@ struct TabMeasure {
 /// tab is set like. The stop a tab at the start of its first line reaches ([`tab_stop`], from its
 /// left and first-line indents) aligns on a character. The caller also leaves out a paragraph with
 /// a list label or a drop cap.
-fn aligns_on_cell_tab(pp: &ParaProps, text: &str, left_page: bool) -> bool {
+fn aligns_on_cell_tab(pp: &ParaProps, tabs: TabRule<'_>, text: &str, left_page: bool) -> bool {
     !text.is_empty()
         && !text.contains(['\t', story::RIGHT_INDENT_TAB])
         && unjustified_alignment(page_alignment(pp.align, left_page)) == Align::Left
         && pp.direction != designcraft_doc::TextDirection::RightToLeft
-        && tab_stop(&pp.tabs, pp.left_indent, pp.left_indent + pp.first_line_indent).is_some_and(|t| t.align == TabAlign::Char)
+        && tab_stop(tabs, pp.left_indent + pp.first_line_indent).is_some_and(|t| t.align == TabAlign::Char)
 }
 
 /// Does the first word of a table cell's paragraph (its `glyphs` up to the first space or break
 /// the breaker may take) fit on its first line, in a column `width` wide, once a tab at its start
 /// has lined it up on its stop ([`aligns_on_cell_tab`])? One that doesn't would leave the tab on a
 /// line of its own and push the number to the next.
-fn cell_tab_fits(pp: &ParaProps, glyphs: &[Glyph], width: f64) -> bool {
+fn cell_tab_fits(pp: &ParaProps, tabs: TabRule<'_>, glyphs: &[Glyph], width: f64) -> bool {
     let start = pp.left_indent + pp.first_line_indent;
     let measure = (width - start - pp.right_indent).max(1.0);
-    let tab = tab_advance(&pp.tabs, pp.left_indent, start, glyphs).0;
+    let tab = tab_advance(tabs, start, glyphs).0;
     let breaks = |g: &&Glyph| (g.is_space() && !g.no_break && g.break_after != Some(false)) || breaker::is_forced(g.ch);
     let word: f64 = glyphs.iter().take_while(|g| !breaks(g)).map(|g| g.adv).sum();
     tab + word <= measure + 0.01
@@ -6864,18 +6906,18 @@ fn prepend_cell_tab(
     }
 }
 
-/// Measure tabs left to right while preserving their stops across hanging margins.
-fn layout_tabs(line: &mut [Glyph], pp: &ParaProps, geometry: TabMeasure) -> (Vec<(usize, String)>, Option<(usize, bool)>) {
-    let TabMeasure { x0, x1, tab_origin, hl, optical_right, cjk_right, regular_hang } = geometry;
-    let measure = x1 - x0;
-    let mut x = -hl;
+/// Measure tabs from the line's start while preserving their stops across hanging margins.
+fn layout_tabs(line: &mut [Glyph], tabs: TabRule<'_>, geometry: TabMeasure) -> (Vec<(usize, String)>, Option<(usize, bool)>) {
+    let TabMeasure { start, end, origin, hang_start, hang_end } = geometry;
+    let measure = end - start;
+    let mut x = -hang_start;
     let mut i = 0;
     let mut leaders: Vec<(usize, String)> = Vec::new();
     // The line's last tab and whether it is a left tab (only text after a left tab justifies).
     let mut last_tab: Option<(usize, bool)> = None;
     while i < line.len() {
         if line[i].ch == '\t' {
-            let (w, stop) = tab_advance(&pp.tabs, pp.left_indent, x0 + x - tab_origin, line.get(i + 1..).unwrap_or_default());
+            let (w, stop) = tab_advance(tabs, start + x - origin, line.get(i + 1..).unwrap_or_default());
             if let Some(t) = stop
                 && !t.leader.is_empty()
             {
@@ -6885,21 +6927,20 @@ fn layout_tabs(line: &mut [Glyph], pp: &ParaProps, geometry: TabMeasure) -> (Vec
             // A default tab stop is a left tab.
             last_tab = Some((i, stop.as_ref().is_none_or(|t| t.align == TabAlign::Left)));
         } else if line[i].ch == story::RIGHT_INDENT_TAB {
-            // Use the first stop past the right margin, or the last stop at/before it.
+            // Use the first stop past the margin the line ends at, or the last stop at/before it.
             // Choose the stop before checking its leader: an empty leader takes precedence too.
-            let right = x1 - tab_origin;
-            let stop = pp
-                .tabs
+            let margin = end - origin;
+            let stop = tabs
+                .stops
                 .iter()
-                .filter(|t| t.position > right)
+                .filter(|t| t.position > margin)
                 .min_by(|a, b| a.position.total_cmp(&b.position))
-                .or_else(|| pp.tabs.iter().filter(|t| t.position <= right).max_by(|a, b| a.position.total_cmp(&b.position)));
+                .or_else(|| tabs.stops.iter().filter(|t| t.position <= margin).max_by(|a, b| a.position.total_cmp(&b.position)));
             if let Some(t) = stop.filter(|t| !t.leader.is_empty()) {
                 leaders.push((i, t.leader.clone()));
             }
             let rest: f64 = line[i + 1..].iter().map(|g| g.adv).sum();
-            let hr = if regular_hang { optical_right } else { optical_right.max(cjk_right) };
-            line[i].adv = (measure + hr - x - rest).max(0.0);
+            line[i].adv = (measure + hang_end - x - rest).max(0.0);
             last_tab = Some((i, false));
         }
         x += line[i].adv;
@@ -7027,7 +7068,7 @@ fn squeezed_placement(measure: f64, width: f64, last_align: Align, hang_left: bo
     (0.0, width > measure && matches!(last_align, Align::Center | Align::Right))
 }
 
-/// Position glyphs `s..e` within `[x0, x1]`; returns (glyphs, end x, word-space ratio, whether the
+/// Position glyphs `s..e` within `[x0, x1]` of the column between the x positions `column`; returns (glyphs, end x, word-space ratio, whether the
 /// line is set from the start of its measure though its alignment would put it elsewhere).
 ///
 /// Justified lines distribute the difference to the measure in priority order: word spaces up to
@@ -7041,8 +7082,9 @@ fn layout_line(
     hyphen: bool,
     x0: f64,
     x1: f64,
-    tab_origin: f64,
+    column: (f64, f64),
     pp: &ParaProps,
+    tabs: TabRule<'_>,
     sp: &Spacing,
     last: bool,
     forced_mid: bool,
@@ -7079,8 +7121,13 @@ fn layout_line(
     let cjk_right = lastg.map_or(0.0, |g| g.cjk_hang);
     let track_last = lastg.map_or(0.0, |g| g.track_hang);
     let regular_hang = pp.kinsoku_hang == designcraft_doc::cjk::KinsokuHang::Regular;
-    let tab_measure = TabMeasure { x0, x1, tab_origin, hl, optical_right, cjk_right, regular_hang };
-    let (leaders, last_tab) = layout_tabs(&mut line, pp, tab_measure);
+    let hr = if regular_hang { optical_right } else { optical_right.max(cjk_right) };
+    let tab_measure = if tabs.from_right {
+        TabMeasure { start: -x1, end: -x0, origin: -column.1, hang_start: hr, hang_end: hl }
+    } else {
+        TabMeasure { start: x0, end: x1, origin: column.0, hang_start: hl, hang_end: hr }
+    };
+    let (leaders, last_tab) = layout_tabs(&mut line, tabs, tab_measure);
     // Justification adjusts only the text after the last tab (InDesign keeps tab stops aligned);
     // a line whose last tab is a right, centre, character or right-indent tab is not justified.
     let seg = last_tab.map_or(0, |(i, _)| i + 1);
@@ -7107,9 +7154,9 @@ fn layout_line(
     // How a line that isn't justified aligns: a justified paragraph's last line by its last-line
     // alignment. Justify All Lines has no last-line alignment of its own (its last line is
     // justified too), so a line it leaves unjustified starts at the right edge in a right-to-left
-    // paragraph without a tab, and at the left edge otherwise (a line with a tab keeps its tab
-    // stops, in either direction).
-    let last_align = last_line_align(align, last_tab.is_some(), pp.direction);
+    // paragraph without a tab, and at the left edge otherwise. A line with a tab starts at the edge
+    // its tab stops count from, so it keeps them.
+    let last_align = last_line_align(align, last_tab.is_some() && !tabs.from_right, pp.direction);
     // A justified paragraph's last line may have been composed with shrunk spaces: shrink it too.
     let squeeze_last = !justify_this
         && seg_justifies
@@ -7218,24 +7265,16 @@ fn layout_line(
     }
     for (i, leader) in &leaders {
         if let Some((g, p)) = line.get(*i).zip(out.get(*i)) {
-            tab_leader(g, leader, p.x, p.adv, tab_origin, &mut out);
+            tab_leader(g, leader, p.x, p.adv, column.0, &mut out);
         }
     }
     append_kashidas(&line, &mut out, kashidas);
     (out, x, ratio, pinned)
 }
 
-/// Whether the paragraph's lines run right to left: a World-Ready right-to-left paragraph. A
-/// paragraph that isn't World-Ready sets its lines left to right whatever its direction, as
-/// InDesign's Paragraph Composer does, so its start edge (first-line indent, drop cap, list label)
-/// is the left one and beside an object the left segment fills first.
-fn lines_rtl(pp: &designcraft_doc::ParaProps) -> bool {
-    pp.is_world_ready() && pp.direction == designcraft_doc::TextDirection::RightToLeft
-}
-
-/// The paragraph's base bidi level ([`lines_rtl`]).
+/// The paragraph's base bidi level ([`ParaProps::lines_rtl`]).
 fn bidi_level(pp: &designcraft_doc::ParaProps) -> unicode_bidi::Level {
-    if lines_rtl(pp) { unicode_bidi::Level::rtl() } else { unicode_bidi::Level::ltr() }
+    if pp.lines_rtl() { unicode_bidi::Level::rtl() } else { unicode_bidi::Level::ltr() }
 }
 
 /// The paragraph's bidi input ([`bidi::paragraph_text`]), with its mirrored characters resolved
@@ -7669,8 +7708,8 @@ fn drop_cap_stroke_top(outline: &designcraft_geom::kurbo::BezPath) -> Option<f64
 /// size when that is smaller. On a baseline grid of increment `grid`, lines are that many grid
 /// steps apart. With `align_left` its first letter's ink starts at the indent (see [`DropCap::lsb`]); marks below it
 /// also take the lines they reach beside it (see [`DropCap::lines`]). Tabs inside
-/// it advance to the stops of `tabs` (stops and the start-side indent; in right-to-left paragraphs
-/// both measured from the column's right edge). Spaces right after it join it at its size without
+/// it advance to the stops of `tabs` (whose indent is the start-side one; in right-to-left paragraphs
+/// both are measured from the column's right edge). Spaces right after it join it at its size without
 /// widening it. A CJK drop cap, which has no cap height, is sized by its ink instead.
 #[allow(clippy::too_many_arguments)]
 fn split_drop_cap(
@@ -7682,7 +7721,7 @@ fn split_drop_cap(
     base_cap: f64,
     grid: Option<f64>,
     align_left: bool,
-    tabs: (&[designcraft_doc::TabStop], f64),
+    tabs: TabRule<'_>,
 ) -> Option<DropCap> {
     let n = glyphs.iter().take_while(|g| g.byte < end).count();
     if n == 0 {
@@ -7842,11 +7881,10 @@ fn split_drop_cap(
     };
     // Tabs advance to the paragraph's stops, measured from the column's start edge. Right to left,
     // its glyphs run from that (right) edge in this order (see `place_drop_cap`).
-    let (stops, indent) = tabs;
-    let mut x = indent - lsb;
+    let mut x = tabs.indent - lsb;
     for i in 0..dc.len() {
         let tab = match dc.get(i) {
-            Some(g) if g.ch == '\t' => Some(tab_advance(stops, indent, x, dc.get(i + 1..).unwrap_or_default()).0),
+            Some(g) if g.ch == '\t' => Some(tab_advance(tabs, x, dc.get(i + 1..).unwrap_or_default()).0),
             _ => None,
         };
         if let (Some(w), Some(g)) = (tab, dc.get_mut(i)) {
