@@ -56,6 +56,26 @@ fn browsing_stops_at_the_ends_and_the_current_item_says_so() {
     assert_eq!(current(&h), ["Item 1, Current"], "the last item takes its place");
 }
 
+/// The panel that opens with a tool leaves the keyboard to the page: the arrows browse the items at once, and nothing is
+/// placed.
+#[test]
+fn the_arrows_browse_right_after_the_placer_is_chosen() {
+    let mut h = window(3);
+    h.state_mut().app.run("window.panel.close", json!({"panel": PANEL})).unwrap();
+    h.run_steps(4);
+    h.state_mut().app.run("tool.select", json!({"tool": PLACER})).unwrap();
+    h.run_steps(6);
+    assert!(crate::panel_docking::showing(&h.state().app, PANEL));
+    for (key, current) in [(egui::Key::ArrowRight, 1), (egui::Key::ArrowRight, 2), (egui::Key::ArrowLeft, 1)] {
+        for pressed in [true, false] {
+            h.event(egui::Event::Key { key, physical_key: None, pressed, repeat: false, modifiers: egui::Modifiers::NONE });
+            h.run_steps(2);
+        }
+        assert_eq!(h.state().app.session.conveyor.current(), current, "{key:?}");
+    }
+    assert_eq!(h.state().app.session.conveyor.entries().len(), 3);
+}
+
 /// Choosing one of the tools brings the panel up once, and it stays closed when the user closes it. The options come back
 /// with the app's preferences.
 #[test]

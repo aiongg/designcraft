@@ -62,19 +62,30 @@ pub(crate) fn restore_options(app: &mut DesignApp) {
     }
 }
 
-/// After a command: keeps the options it changed for the next start, and brings the panel into view once when one of its
-/// tools is chosen.
+/// After a command: keeps the options it changed for the next start, and opens the panel once when one of its tools is
+/// chosen.
 pub(crate) fn follow(app: &mut DesignApp) {
     restore_options(app);
     app.ui.conveyor = app.session.conveyor.options;
     let tool = matches!(app.session.tool_id(), COLLECTOR | PLACER);
     if tool && !std::mem::replace(&mut app.conveyor_panel.tool, tool) {
-        bring_up(app);
+        open_beside(app);
     }
     app.conveyor_panel.tool = tool;
 }
 
-/// Opens the panel, or brings it to the front.
+/// Opens the panel for a tool that was chosen. The keyboard stays with the page, whose arrows the Content Placer browses
+/// the items with: a panel that a command raises takes it.
+fn open_beside(app: &mut DesignApp) {
+    if app.ui.hidden_panels == 0 && crate::panel_docking::showing(app, PANEL) {
+        return;
+    }
+    let raised = app.ui.docking_raise.take();
+    bring_up(app);
+    app.ui.docking_raise = raised;
+}
+
+/// Opens the panel, or brings it to the front, and gives it the keyboard.
 pub(crate) fn bring_up(app: &mut DesignApp) {
     if let Err(e) = app.run("window.panel", json!({"panel": PANEL})) {
         app.status_error("Content Conveyor", e);
