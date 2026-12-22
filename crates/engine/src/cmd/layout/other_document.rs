@@ -4,7 +4,7 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
-use designcraft_doc::{Content, Document, Item, ItemId, LayerId, PageId, SpreadId, SpreadRef, Story, StoryId, StyleKind};
+use designcraft_doc::{Content, Document, Item, ItemId, LayerId, PageId, SpreadId, SpreadRef, Story, StoryId, StyleKind, SwatchAdoption};
 use designcraft_geom::Vec2;
 
 use super::registry::{apply_parent_pages, distinct_pages};
@@ -233,7 +233,7 @@ pub(super) fn copy_pages(d: &mut Document, src: &Document, pages: &[usize], at: 
     let mut roots = new;
     let copies_of_parents: HashSet<SpreadId> = copied_parents.iter().filter_map(|id| parents.get(id).copied()).collect();
     roots.extend(d.parents.iter().filter(|sp| copies_of_parents.contains(&sp.id)).flat_map(|sp| sp.items.iter().map(|it| it.id)));
-    let dropped = adopt_styles(d, src, &roots)?;
+    let dropped = adopt_styles(d, src, &roots, op.swatches())?;
     let first = copies
         .first()
         .and_then(|(_, id)| d.pages().find(|(_, _, pg)| pg.id == *id).map(|(abs, _, _)| abs))
@@ -507,7 +507,7 @@ fn adopt_parents(d: &mut Document, src: &Document, pages: &[usize], op: &mut Cop
 /// anchored objects: the ones `d` has no style of that name for come from `src`, with the styles
 /// they are based on or name and the swatches those use. Returns a sentence for each shortcut of an
 /// incoming cell or table style that was not kept.
-fn adopt_styles(d: &mut Document, src: &Document, roots: &[ItemId]) -> Result<Vec<String>> {
+fn adopt_styles(d: &mut Document, src: &Document, roots: &[ItemId], swatches: &mut SwatchAdoption) -> Result<Vec<String>> {
     let mut used = UsedStyles::default();
     let mut stories: Vec<StoryId> = Vec::new();
     for id in roots {
@@ -570,7 +570,7 @@ fn adopt_styles(d: &mut Document, src: &Document, roots: &[ItemId]) -> Result<Ve
     let paragraph: Vec<String> = used.paragraph.into_iter().collect();
     let character: Vec<String> = used.character.into_iter().collect();
     crate::cmd::load_styles::adopt_used(d, src, &paragraph, &character, &[], &[], COPY)?;
-    d.adopt_style_swatches(src, &mine);
+    d.adopt_swatches_of_styles_since(src, &mine, swatches);
     // The conditions of the text, and of the paragraph and character styles that came with it.
     let mut conditions = used.conditions;
     let new_paragraph = d.styles.paragraph.iter().filter(|s| mine.para(&s.name).is_none());

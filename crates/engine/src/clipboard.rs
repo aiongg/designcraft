@@ -165,6 +165,49 @@ pub(crate) struct TableCopy {
     pub(crate) regions: Arc<Vec<Vec<String>>>,
 }
 
+/// The document a copy was made in, by its [`crate::DocState::uid`] and
+/// [`crate::DocState::identity_epoch`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct MadeIn {
+    uid: u64,
+    epoch: u64,
+}
+
+impl MadeIn {
+    pub(crate) fn new(st: &crate::DocState) -> Self {
+        MadeIn { uid: st.uid, epoch: st.identity_epoch }
+    }
+
+    /// What the copy's swatches do in the active document `st` when it defines their names
+    /// differently: in the document the copy was made in, its swatches as they are now are used.
+    pub(crate) fn clash_in(self, st: Option<&crate::DocState>) -> designcraft_doc::SwatchClash {
+        if st.is_some_and(|st| MadeIn::new(st) == self) { designcraft_doc::SwatchClash::Keep } else { designcraft_doc::SwatchClash::Number }
+    }
+}
+
+/// Where this session's own text copy came from. It belongs to the copy whose document `source`
+/// points at, so a text clipboard filled from elsewhere has no origin.
+#[derive(Clone, Debug)]
+pub(crate) struct TextOrigin {
+    source: std::sync::Weak<Document>,
+    made_in: MadeIn,
+}
+
+impl TextOrigin {
+    pub(crate) fn new(source: &Arc<Document>, st: &crate::DocState) -> Self {
+        TextOrigin { source: Arc::downgrade(source), made_in: MadeIn::new(st) }
+    }
+}
+
+/// What the swatches of the text on the session's clipboard do in the active document when it
+/// defines their names differently ([`MadeIn::clash_in`]).
+pub(crate) fn text_clash(s: &crate::Session) -> designcraft_doc::SwatchClash {
+    match (&s.text_clipboard, &s.text_origin) {
+        (Some((_, _, source)), Some(origin)) if std::ptr::eq(origin.source.as_ptr(), Arc::as_ptr(source)) => origin.made_in.clash_in(s.active()),
+        _ => designcraft_doc::SwatchClash::Number,
+    }
+}
+
 /// Whether a [`TrackCopy`] holds rows or columns.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TrackKind {
@@ -184,6 +227,7 @@ pub struct TrackCopy {
     /// The region style names each cell of `table` had where it was copied from, row by row
     /// ([`designcraft_doc::Styles::region_names`]).
     pub regions: Arc<Vec<Vec<String>>>,
+    pub(crate) made_in: MadeIn,
 }
 
 #[cfg(test)]

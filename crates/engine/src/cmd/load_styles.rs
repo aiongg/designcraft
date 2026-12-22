@@ -596,9 +596,10 @@ pub(crate) fn load_styles(doc: &mut Document, src: &Document, asked: &Asked, con
 }
 
 /// Bring the paragraph, character, cell and table styles named `paragraph`, `character`, `cell`
-/// and `table` that `src` has into `doc`, with the styles, swatches and lists they name, where
-/// `doc` has none of that name: a style `doc` already has keeps its definition (pages moved from
-/// another document, cells pasted from one).
+/// and `table` that `src` has into `doc`, with the styles and lists they name, where `doc` has
+/// none of that name: a style `doc` already has keeps its definition (pages moved from another
+/// document, cells pasted from one). The swatches they name are the caller's to bring
+/// ([`Document::adopt_swatches_of_styles_since`]).
 pub(crate) fn adopt_used(
     doc: &mut Document,
     src: &Document,
@@ -618,7 +619,8 @@ pub(crate) fn adopt_used(
         .with(StyleKind::Cell, Some(cell))
         .with(StyleKind::Table, Some(table));
     // The copied text names the styles as `src` does, so they come in under those names, however deep their groups.
-    let loaded = merge(doc, src, &asked, &Conflicts::all(Conflict::UseExisting), &HashMap::new(), false)?;
+    let mut loaded = merge(doc, src, &asked, &Conflicts::all(Conflict::UseExisting), &HashMap::new(), false)?;
+    loaded.swatches.clear();
     if let Some(looped) = &loaded.looped {
         return Err(bad(command, format!("{looped} would be based on itself here: change what it is based on in the document it comes from first")));
     }

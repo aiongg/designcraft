@@ -1071,7 +1071,7 @@ fn place_layout_page(s: &mut Session, p: &Value, bytes: &[u8], format: Option<cr
     };
     // Button actions of the placed objects keep only targets placed with them.
     let source = crate::cmd::object::CopySource::other(&src, str_param(p, "path"), s.doc()?.path.as_deref());
-    let mut op = crate::cmd::object::CopiedFieldNames::from_source(source);
+    let mut op = crate::cmd::object::CopiedFieldNames::from_source(source).keeping_swatches();
     let (placed, warnings) = s.edit(|d, sel| {
         for sw in &src.swatches {
             if d.swatch(&sw.name).is_none() {

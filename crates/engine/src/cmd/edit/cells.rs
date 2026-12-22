@@ -268,6 +268,7 @@ fn paste_copied_cells(s: &mut Session, slice: &Arc<Story>, source: &Arc<Document
     let chains = source.styles.copied_chains(&regions, &copy.cells);
     let (mut slice, source) = ((**slice).clone(), source.clone());
     let story = target.story;
+    let clash = crate::clipboard::text_clash(s);
     paste_over_with(
         s,
         &target,
@@ -283,7 +284,7 @@ fn paste_copied_cells(s: &mut Session, slice: &Arc<Story>, source: &Arc<Document
                     Arc::make_mut(t).style.clear();
                 }
             }
-            super::adopt_text(d, &mut slice, &source);
+            super::adopt_text(d, &mut slice, &source, clash);
             let mut copy = super::lone_table(&slice).ok_or_else(|| bad("the copied table is gone"))?;
             d.fresh_cell_table_ids(story, Arc::make_mut(&mut copy));
             Ok(copy)

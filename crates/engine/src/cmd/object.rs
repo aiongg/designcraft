@@ -7,7 +7,7 @@ use std::sync::Arc;
 use designcraft_color::BlendMode;
 use designcraft_doc::{
     AssetId, Content, Document, Effects, Fill, Guide, GuideSel, Item, ItemId, ItemLoc, Level, Orientation, ParaFormat, Selection, Shape, SpreadRef,
-    Story, StoryId, Stroke, TextFrame, TextFrameOptions, TextSel, Transparency,
+    Story, StoryId, Stroke, SwatchAdoption, SwatchClash, TextFrame, TextFrameOptions, TextSel, Transparency,
     styles::{BASIC_GRAPHICS_FRAME, BASIC_TEXT_FRAME, NO_OBJECT_STYLE},
 };
 use designcraft_geom::{Affine, Point, Rect, Vec2, shapes};
@@ -1360,7 +1360,7 @@ fn duplicate_placed_with_story_map(
     retarget_copied_buttons(dst, src, &item_ids, &story_map, buttons, &mut field_names.buttons);
     // Objects from another document keep their named swatches (#1743) and text styles; a chord
     // a style here holds stays with it.
-    let adopted = dst.adopt_styles_and_swatches(src, &out);
+    let adopted = dst.adopt_styles_and_swatches(src, &out, &mut field_names.swatches);
     super::style::drop_adopted_taken_shortcuts(dst, &adopted);
     Ok((out, story_map))
 }
@@ -1408,19 +1408,44 @@ pub(in crate::cmd) fn rename_copied_fields(dst: &Document, it: &mut Item, names:
 }
 
 /// What the calls of one copy operation share. The form-field names it works with: `dst`'s own names (read once,
-/// when a copy first carries a field, and gaining each new name) and the new name given to each old name. And what
-/// the copies' button actions are retargeted from ([`retarget_copied_buttons`]).
-#[derive(Default)]
+/// when a copy first carries a field, and gaining each new name) and the new name given to each old name. What the
+/// copies' button actions are retargeted from ([`retarget_copied_buttons`]). And the swatches that came in.
 pub(in crate::cmd) struct CopiedFieldNames {
     taken: Option<HashSet<String>>,
     renamed: HashMap<String, String>,
     buttons: CopiedButtons,
+    swatches: SwatchAdoption,
+}
+
+impl Default for CopiedFieldNames {
+    /// Copies within one document.
+    fn default() -> Self {
+        CopiedFieldNames { taken: None, renamed: HashMap::new(), buttons: CopiedButtons::default(), swatches: SwatchAdoption::new(SwatchClash::Keep) }
+    }
 }
 
 impl CopiedFieldNames {
-    /// For one copy of objects from `source`.
+    /// For one copy of objects from `source`. A swatch of another document that this one defines
+    /// differently comes in under a numbered name.
     pub(in crate::cmd) fn from_source(source: CopySource) -> Self {
-        CopiedFieldNames { buttons: CopiedButtons { source, ..CopiedButtons::default() }, ..CopiedFieldNames::default() }
+        let clash = if matches!(source, CopySource::SameDocument) { SwatchClash::Keep } else { SwatchClash::Number };
+        CopiedFieldNames {
+            buttons: CopiedButtons { source, ..CopiedButtons::default() },
+            swatches: SwatchAdoption::new(clash),
+            ..CopiedFieldNames::default()
+        }
+    }
+
+    /// This document keeps its own swatch wherever it has one of the name, as when a snippet or a
+    /// file's page is placed.
+    pub(in crate::cmd) fn keeping_swatches(mut self) -> Self {
+        self.swatches.clash = SwatchClash::Keep;
+        self
+    }
+
+    /// The swatches the copies bring in, shared by the operation's calls.
+    pub(in crate::cmd) fn swatches(&mut self) -> &mut SwatchAdoption {
+        &mut self.swatches
     }
 
     /// How many button actions the copies lost: across documents, those whose objects weren't copied with them,

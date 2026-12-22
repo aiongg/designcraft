@@ -14,7 +14,7 @@ pub mod swatch;
 
 pub use blend::BlendMode;
 pub use gradient::{Gradient, GradientGeom, GradientKind, GradientPaint, GradientStop};
-pub use swatch::{ColorType, Swatch, SwatchValue, default_swatches};
+pub use swatch::{ColorType, GradientShape, Swatch, SwatchClass, SwatchKind, SwatchMode, SwatchValue, default_swatches};
 
 use serde::{Deserialize, Serialize};
 
