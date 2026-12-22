@@ -399,7 +399,7 @@ fn left_out_warning(doc: &Document, sheets: &[Sheet], opts: &PdfOptions, failed:
 }
 
 /// The PDF version the pages are first written as.
-fn written_version(opts: &PdfOptions) -> PdfVersion {
+pub(super) fn written_version(opts: &PdfOptions) -> PdfVersion {
     match opts.version() {
         // PDF/X-1a starts as the PDF/X-4 print file, then is flattened.
         _ if opts.standard.flattens() => PdfVersion::Pdf16,

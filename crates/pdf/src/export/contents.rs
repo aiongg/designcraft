@@ -3,9 +3,10 @@
 use std::collections::{HashMap, HashSet};
 
 use designcraft_doc::{ItemId, StoryId, media_kind};
+use designcraft_geom::convex;
 
 use super::pipeline::{buttons_interactive, sheets};
-use super::walk::{Drawn, Walk, cell_graphics, drawn_graphic};
+use super::walk::{Clip, Drawn, Walk, cell_graphics, drawn_graphic};
 use super::*;
 
 /// Where an image shows: a page of the document by its position (0-based), or a parent spread by
@@ -26,6 +27,8 @@ pub struct PlacedImage {
     pub size: (f64, f64),
     /// The placement chooses the layers a placed PDF shows.
     pub layers_chosen: bool,
+    /// It shows at least once where nothing makes a picture of it, unless the page is flattened to pictures.
+    pub embedded: bool,
 }
 
 /// How many of the document's jumps an export with some options carries.
@@ -39,43 +42,54 @@ pub struct Contents {
     pub button_links: usize,
 }
 
+/// Composes stories once each for a walk: asking the cache checks every frame of a story again.
+fn composer<'a>(doc: &'a Document, cache: &'a Cache) -> impl FnMut(StoryId, Option<usize>) -> Arc<designcraft_compose::ComposedStory> + 'a {
+    let mut composed: HashMap<(StoryId, Option<usize>), Arc<designcraft_compose::ComposedStory>> = HashMap::new();
+    move |story, page| composed.entry((story, page)).or_insert_with(|| cache.get(doc, story, page)).clone()
+}
+
 /// The images an export of `doc` with `opts` draws, in page order: one entry per image, place and
-/// layer choice. Video and sound without a poster aren't images. `opts.pages` are the pages of
-/// the sheets; what is on none of them is left out.
-pub fn placed_images(doc: &Document, cache: &Cache, opts: &PdfOptions) -> Result<Vec<PlacedImage>> {
+/// layer choice. An image is on a page when some of it shows there, inside the page's bleed, its frame and everything
+/// else that clips it (a frame that is no rectangle clips by its box here). Video and sound without a poster aren't images.
+/// Ends with [`PdfError::Cancelled`] once `stop` says so.
+pub fn placed_images(doc: &Document, cache: &Cache, opts: &PdfOptions, stop: &dyn Fn() -> bool) -> Result<Vec<PlacedImage>> {
     let sheets = sheets(doc, opts)?;
     let pages: Vec<usize> = opts.pages.clone().unwrap_or_else(|| (0..doc.page_count()).collect());
-    let exported: HashSet<usize> = pages.iter().copied().collect();
     let parents: HashMap<ItemId, usize> = doc.parents.iter().enumerate().flat_map(|(i, sp)| sp.items.iter().map(move |it| (it.id, i))).collect();
-    let mut composed: HashMap<(StoryId, Option<usize>), Arc<designcraft_compose::ComposedStory>> = HashMap::new();
-    let mut walk = Walk::new(doc, |story, page| composed.entry((story, page)).or_insert_with(|| cache.get(doc, story, page)).clone());
+    let mut walk = Walk::new(doc, composer(doc, cache));
     let mut found = Found::default();
     for (i, sh) in sheets.iter().enumerate() {
-        let first = doc.first_page_of_spread(sh.spread);
+        if stop() {
+            return Err(PdfError::Cancelled);
+        }
         // A sheet of one page shows that page.
         let own_page = if opts.spreads { None } else { pages.get(i).copied() };
-        let place = |d: &Drawn, center: f64| {
+        let place = |d: &Drawn, shown: Rect| {
             let top = d.inside.first().copied().unwrap_or(d.item.id);
             if d.page.is_some()
                 && let Some(parent) = parents.get(&top)
             {
                 return Place::Parent(*parent);
             }
-            // An image across two pages is on the one its middle is on, whichever sheet shows it.
-            let middle = doc.spreads.get(sh.spread).and_then(|sp| sp.page_at_x(center)).map_or(first, |pi| first.saturating_add(pi));
-            Place::Page(own_page.filter(|_| !exported.contains(&middle)).unwrap_or(middle))
+            // On a sheet of several pages, the one its middle is on.
+            Place::Page(own_page.unwrap_or_else(|| {
+                let pi = doc.spreads.get(sh.spread).and_then(|sp| sp.page_at_x(shown.center().x)).unwrap_or(0);
+                doc.first_page_of_spread(sh.spread).saturating_add(pi)
+            }))
         };
         walk.sheet(sh.spread, sh.bleed, &mut |d| {
             if let Content::Graphic(g) = &d.item.content {
                 let g = drawn_graphic(d.item, g, doc);
-                let center = d.xf.transform_rect_bbox(d.item.local_bounds()).center().x;
-                found.add(doc, &g, d.xf, place(&d, center), d.item.has_pdf_layer_override());
+                let clips = d.clips.iter().copied().chain([(d.item.inner_bounds(), d.xf)]);
+                if let Some(shown) = visible(&g, d.xf, clips, sh.bleed) {
+                    let embedded = !d.transparent && !d.item.involves_transparency();
+                    found.add(doc, &g, d.xf, place(&d, shown), d.item.has_pdf_layer_override(), embedded);
+                }
             }
             let Some((_, text)) = d.text else { return };
-            for (g, xf, cell) in cell_graphics(text, d.xf * doc.text_local(d.item)) {
-                let shown = cell.intersect(sh.bleed);
-                if shown.width() > 0.0 && shown.height() > 0.0 {
-                    found.add(doc, g, xf, place(&d, cell.center().x), false);
+            for (g, xf, clips) in cell_graphics(text, d.xf * doc.text_local(d.item)) {
+                if let Some(shown) = visible(g, xf, d.clips.iter().copied().chain(clips), sh.bleed) {
+                    found.add(doc, g, xf, place(&d, shown), false, !d.transparent);
                 }
             }
         });
@@ -88,6 +102,19 @@ pub fn placed_images(doc: &Document, cache: &Cache, opts: &PdfOptions) -> Result
     Ok(out)
 }
 
+/// The box (spread space) of the part of `g` that shows inside `clips` and its clipping path on a sheet with the bleed box
+/// `bleed`. `None` when none does. `xf`: the space `g` is placed in → spread.
+fn visible(g: &designcraft_doc::Graphic, xf: Affine, clips: impl Iterator<Item = Clip>, bleed: Rect) -> Option<Rect> {
+    let placed = xf * g.xf;
+    let mut shape = convex::outline(Rect::new(0.0, 0.0, g.size.0, g.size.1)).map(|p| placed * p).to_vec();
+    let path = g.clip_region().map(|(region, _)| (region.bounding_box(), xf));
+    for (to, space) in clips.chain(path).chain([(bleed, Affine::IDENTITY)]) {
+        shape = convex::cut(&shape, to, space);
+    }
+    let first = *shape.first()?;
+    convex::has_area(&shape).then(|| shape.iter().fold(Rect::from_points(first, first), |r, p| r.union_pt(*p)))
+}
+
 /// The images found so far, and where each is in them.
 #[derive(Default)]
 struct Found {
@@ -96,20 +123,19 @@ struct Found {
 }
 
 impl Found {
-    fn add(&mut self, doc: &Document, g: &designcraft_doc::Graphic, xf: Affine, place: Place, layers_chosen: bool) {
+    fn add(&mut self, doc: &Document, g: &designcraft_doc::Graphic, xf: Affine, place: Place, layers_chosen: bool, embedded: bool) {
         if doc.assets.get(&g.asset).is_none_or(|a| media_kind(&a.mime).is_some()) {
             return;
         }
         let [a, b, c, d, ..] = (xf * g.xf).as_coeffs();
         let size = (g.size.0 * a.hypot(b), g.size.1 * c.hypot(d));
         let at = *self.index.entry((g.asset, place, layers_chosen)).or_insert_with(|| {
-            self.images.push(PlacedImage { asset: g.asset, place, size: (0.0, 0.0), layers_chosen });
+            self.images.push(PlacedImage { asset: g.asset, place, size: (0.0, 0.0), layers_chosen, embedded: false });
             self.images.len().saturating_sub(1)
         });
-        if let Some(image) = self.images.get_mut(at)
-            && size.0.is_finite()
-            && size.1.is_finite()
-        {
+        let Some(image) = self.images.get_mut(at) else { return };
+        image.embedded |= embedded;
+        if size.0.is_finite() && size.1.is_finite() {
             image.size = (image.size.0.max(size.0), image.size.1.max(size.1));
         }
     }
@@ -118,14 +144,17 @@ impl Found {
 /// The spot inks an export of `doc` with `opts` writes as spot colours, for the colours of its
 /// objects and text, by name: those the Ink Manager converts are left out, aliases count as the ink they print
 /// on, and output in sRGB has none. Spot colours inside placed files aren't looked for.
-pub fn spot_inks(doc: &Document, cache: &Cache, opts: &PdfOptions) -> Result<Vec<String>> {
+pub fn spot_inks(doc: &Document, cache: &Cache, opts: &PdfOptions, stop: &dyn Fn() -> bool) -> Result<Vec<String>> {
     let sheets = sheets(doc, opts)?;
     if crate::srgb_destination(&opts.output) && crate::rgb_output(opts) {
         return Ok(Vec::new());
     }
     let mut used: HashSet<String> = HashSet::new();
-    let mut walk = Walk::new(doc, |story, page| cache.get(doc, story, page));
+    let mut walk = Walk::new(doc, composer(doc, cache));
     for sh in &sheets {
+        if stop() {
+            return Err(PdfError::Cancelled);
+        }
         walk.sheet(sh.spread, sh.bleed, &mut |d| {
             let mut add = |name: &str| {
                 if !name.is_empty() && !used.contains(name) {
@@ -236,10 +265,10 @@ fn text_swatches(story: &designcraft_compose::ComposedStory, frame: &designcraft
 }
 
 /// The bookmarks and links an export of `doc` with `opts` writes, whichever of them `opts` leaves out.
-pub fn export_contents(doc: &Document, cache: &Cache, opts: &PdfOptions) -> Result<Contents> {
+pub fn export_contents(doc: &Document, cache: &Cache, opts: &PdfOptions, stop: &dyn Fn() -> bool) -> Result<Contents> {
     let sheets = sheets(doc, opts)?;
     let interactive = buttons_interactive(opts);
-    let buttons = crate::links::Links::of(doc, cache, &sheets, false, &|| false)?;
+    let buttons = crate::links::Links::of(doc, cache, &sheets, false, stop)?;
     let button_links = (0..sheets.len())
         .map(|i| {
             let (plain, _) = buttons.annotations(i, interactive);
@@ -248,7 +277,7 @@ pub fn export_contents(doc: &Document, cache: &Cache, opts: &PdfOptions) -> Resu
         .sum();
     Ok(Contents {
         bookmarks: crate::links::outline_count(doc, &sheets),
-        hyperlinks: crate::links::Links::of(doc, cache, &sheets, true, &|| false)?.count(),
+        hyperlinks: crate::links::Links::of(doc, cache, &sheets, true, stop)?.count(),
         button_links,
     })
 }

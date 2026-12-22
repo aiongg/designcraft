@@ -303,7 +303,7 @@ fn a_check_on_its_own_thread_answers_as_the_command() {
     rx.recv_timeout(std::time::Duration::from_secs(60)).unwrap();
     assert_eq!(running.end().expect("it woke with the result there").result.unwrap(), expected);
 
-    let refused = ExportCheck::start(&s, json!({"pages": "99"}), Default::default(), || ()).unwrap();
+    let refused = ExportCheck::start(&s, json!({"preset": "No Such Preset"}), Default::default(), || ()).unwrap();
     let end = loop {
         match refused.end() {
             Some(end) => break end,
@@ -311,4 +311,102 @@ fn a_check_on_its_own_thread_answers_as_the_command() {
         }
     };
     assert!(end.result.is_err());
+}
+
+/// The check and the export refuse the same: every option with values of every kind, alone.
+#[test]
+fn the_check_is_ready_exactly_when_the_export_goes_on() {
+    const OPTIONS: [&str; 33] = [
+        "pages",
+        "pageNumbering",
+        "flatten",
+        "ignoreSpreadOverrides",
+        "spreads",
+        "fullScreen",
+        "bookmarksPanel",
+        "pageLayout",
+        "view",
+        "bleed",
+        "marks",
+        "standard",
+        "compatibility",
+        "compressImages",
+        "compression",
+        "output",
+        "tagged",
+        "media",
+        "title",
+        "author",
+        "created",
+        "thumbnails",
+        "fastWebView",
+        "createLayers",
+        "exportLayers",
+        "bookmarks",
+        "hyperlinks",
+        "guides",
+        "includeNonPrinting",
+        "includeHiddenSpreads",
+        "fontSubsetPercent",
+        "security",
+        "oversized",
+    ];
+    let values = [json!("nope"), json!(""), json!(10), json!(-1), json!(true), json!([]), json!({"noSuchKey": 1}), Value::Null];
+    let mut s = session(1);
+    let (mut refused, mut taken) = (0, 0);
+    for option in OPTIONS {
+        for value in &values {
+            let params = json!({option: value});
+            let export = s.execute("file.exportPdf", &with(&params, &json!({"dryRun": true})));
+            let ready = s.execute("file.exportCheck", &params).is_ok_and(|r| r["ready"] == true);
+            assert_eq!(ready, export.is_ok(), "{params}: {:?}", export.err().map(|e| e.to_string()));
+            *(if ready { &mut taken } else { &mut refused }) += 1;
+        }
+    }
+    assert!(refused > 100 && taken > 50, "{refused} refused, {taken} taken");
+    // Those that need a document or a second option.
+    for params in [
+        json!({"view": "fitPage", "standard": "x4"}),
+        json!({"fullScreen": true, "bookmarksPanel": 3}),
+        json!({"security": {"openPassword": "a", "permissionsPassword": "a"}}),
+        json!({"tagged": true, "security": {"screenReader": false}}),
+        json!({"pages": "9", "view": "sideways"}),
+    ] {
+        assert!(s.execute("file.exportPdf", &params).is_err(), "{params}");
+        assert_eq!(check(&mut s, &params)["ready"], false, "{params}");
+    }
+    s.execute("layout.documentSetup", &json!({"width": 14_500})).unwrap();
+    assert!(s.execute("file.exportPdf", &json!({})).is_err());
+    let r = check(&mut s, &json!({}));
+    assert_eq!((about(&r, "pages.size"), &r["ready"]), (vec!["error".to_owned()], &json!(false)));
+    assert_eq!(check(&mut s, &json!({"oversized": "crop"}))["ready"], true);
+}
+
+/// A placed PDF newer than the file is refused by the export, and so by the check.
+#[test]
+fn a_placed_pdf_too_new_for_the_file_is_not_ready() {
+    let mut s = session(2);
+    let pdf = s.execute("file.exportPdf", &json!({"pages": "1"})).unwrap()["base64"].as_str().map(designcraft_engine::cmd::base64_decode).unwrap();
+    assert!(pdf.starts_with(b"%PDF-1.7"));
+    let logo = designcraft_engine::cmd::base64_encode(&pdf);
+    s.execute("file.place", &json!({"base64": logo, "name": "logo.pdf", "x": 72, "y": 72})).unwrap();
+    // PDF 1.7 goes into 1.6 as such.
+    for (params, fits) in [
+        (json!({}), true),
+        (json!({"compatibility": "1.6"}), true),
+        (json!({"compatibility": "1.5"}), false),
+        (json!({"compatibility": "1.5", "pages": "2"}), true),
+    ] {
+        assert_eq!(s.execute("file.exportPdf", &params).is_ok(), fits, "{params}");
+        let r = check(&mut s, &params);
+        assert_eq!((&r["ready"], about(&r, "placed.version").len()), (&json!(fits), usize::from(!fits)), "{params}: {r}");
+    }
+}
+
+/// Options that can't be read are items too, not a failed command.
+#[test]
+fn a_check_of_unreadable_options_names_them() {
+    let mut s = session(1);
+    let r = check(&mut s, &json!({"pages": "99", "view": "sideways", "workflow": "review"}));
+    assert_eq!((&r["workflow"], &r["ready"], about(&r, "options").len()), (&json!("review"), &json!(false), 2), "{r}");
 }

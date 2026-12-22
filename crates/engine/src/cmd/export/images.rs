@@ -5,6 +5,7 @@ use std::collections::HashSet;
 
 use designcraft_compose::{Cache, FrameText};
 use designcraft_doc::{AnchoredSel, Content, Document, Fitting, Graphic, Item, ItemId, SpreadRef};
+use designcraft_geom::convex::{cut, has_area, outline};
 use designcraft_geom::units::format_measure_prec;
 use designcraft_geom::{Affine, Point, Rect, Shape as _, Unit};
 use designcraft_render::{ImageColor, ImageFileOptions, MAX_PAGE_PIXELS, MAX_SIDE, Renderer, TiffCompression};
@@ -452,41 +453,6 @@ fn compression_param(id: &str, p: &Value) -> Result<TiffCompression> {
 fn size_text((width, height): (f64, f64), unit: Unit) -> String {
     let (w, h) = (format_measure_prec(width, unit, 2), format_measure_prec(height, unit, 2));
     format!("{}x{h}", w.strip_suffix(unit.suffix()).unwrap_or(&w)).replace(' ', "")
-}
-
-/// The part of the outline `shape` inside the box `to` of the space `xf` maps from: both are convex,
-/// so what is left is too.
-fn cut(shape: &[Point], to: Rect, xf: Affine) -> Vec<Point> {
-    if xf.determinant().abs() < 1e-12 {
-        return Vec::new();
-    }
-    let into = xf.inverse();
-    let mut left: Vec<Point> = shape.iter().map(|p| into * *p).collect();
-    // How far inside each edge of the box a point is.
-    let edges: [fn(Rect, Point) -> f64; 4] = [|r, p| p.x - r.x0, |r, p| r.x1 - p.x, |r, p| p.y - r.y0, |r, p| r.y1 - p.y];
-    for inside in edges {
-        let from = std::mem::take(&mut left);
-        for (at, a) in from.iter().enumerate() {
-            let b = from[(at + 1) % from.len()];
-            let (in_a, in_b) = (inside(to, *a), inside(to, b));
-            if in_a >= 0.0 {
-                left.push(*a);
-            }
-            if (in_a >= 0.0) != (in_b >= 0.0) {
-                left.push(a.lerp(b, in_a / (in_a - in_b)));
-            }
-        }
-    }
-    left.into_iter().map(|p| xf * p).collect()
-}
-
-fn outline(r: Rect) -> [Point; 4] {
-    [Point::new(r.x0, r.y0), Point::new(r.x1, r.y0), Point::new(r.x1, r.y1), Point::new(r.x0, r.y1)]
-}
-
-fn has_area(shape: &[Point]) -> bool {
-    let twice: f64 = shape.iter().zip(shape.iter().cycle().skip(1)).map(|(a, b)| a.x * b.y - b.x * a.y).sum();
-    twice.abs() > 1e-6
 }
 
 /// The highest resolution, in ppi, of the placed raster images that show in `targets`, at the size

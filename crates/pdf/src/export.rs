@@ -48,6 +48,7 @@ pub(crate) use common::{norm, q, registration, regular, solid_fill, tf, to_path}
 pub use contents::{Contents, Place, PlacedImage, export_contents, placed_images, spot_inks};
 pub(crate) use failure::kind as failure_kind;
 use graphics::CoverageImage;
+pub use graphics::too_new;
 pub use grayscale::{GrayPage, gray_pdf};
 #[cfg(test)]
 use images::ConstantImageHasher;

@@ -3,6 +3,7 @@ use super::flatten::{
     undecodable_in_effects,
 };
 use super::missing_links::MissingLink;
+use super::pdf_job::page_limit;
 use super::pdf_options::{flag, number, text};
 use super::{EngineError, Marks, PdfOptions, Result, Session, Standard, Value, bad, json};
 use crate::flattener::{FlattenJob, FlattenReason, FlattenerReport, SpreadFlattening};
@@ -340,10 +341,28 @@ fn warned_pages(d: &designcraft_doc::Document, p: &Value) -> Result<Option<Vec<u
     Ok(opts.pages.as_deref().map(|pages| if opts.spreads { with_their_spreads(d, pages) } else { pages.to_vec() }))
 }
 
+/// One thing `file.exportPdf` can refuse in its params (`preset`, `useDocumentSettings` and `pageNumbering` applied) for a
+/// document.
+type Refusal = fn(&Session, &designcraft_doc::Document, &Value) -> Result<()>;
+
+/// Everything an export refuses before it makes a page, with the id `file.exportCheck` gives it. The export stops at the
+/// first; the check lists them all. A new refusal goes here, so that neither can miss it. Not here: what only a `path` or
+/// making the file can tell.
+pub(super) const REFUSALS: [(&str, Refusal); 5] = [
+    ("output.flattener", |s, _, p| crate::flattener::resolve_preset(s, "file.exportPdf", p.get("flatten")).map(drop)),
+    ("options", |_, d, p| document_options(d, p).map(drop)),
+    ("options", |_, _, p| view_options("file.exportPdf", p).map(drop)),
+    ("options", |_, _, p| super::settings::ignore_spread_overrides("file.exportPdf", p).map(drop)),
+    ("pages.size", |_, d, p| page_limit("file.exportPdf", d, p).map(drop)),
+];
+
 pub(super) fn export_pdf(s: &mut Session, p: &Value) -> Result<Value> {
     let stored = super::settings::Stored::Document(s, &s.doc()?.doc);
     let resolved = super::settings::effective_params_with(stored, "file.exportPdf", designcraft_doc::OutputKind::PdfExport, p)?;
     let p = &resolved.params;
+    for (_, refusal) in REFUSALS {
+        refusal(s, &s.doc()?.doc, p)?;
+    }
     let flatten = crate::flattener::resolve_preset(s, "file.exportPdf", p.get("flatten"))?;
     let source = super::pdf_job::Source { doc: &s.doc()?.doc, cache: &s.cache, flatten: flatten.as_ref() };
     let mut result = super::pdf_job::run(&source, p, &mut super::jobs::pdf_progress, &super::jobs::cancelled)?;
@@ -777,7 +796,7 @@ pub(crate) fn pdf_report_with_progress(
     if let Some(preset) = preset {
         r.flattening["preset"] = json!({"name": preset.name, "source": preset.source});
     }
-    super::missing_links::report(&exported, cache, &opts, &mut r)?;
+    super::missing_links::report(&exported, cache, &opts, &mut r, should_cancel)?;
     let spreads = designcraft_pdf::sheet_spreads(doc, &opts);
     let mut cat = cat;
     if let Some(dest) = dest

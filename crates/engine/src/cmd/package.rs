@@ -12,7 +12,7 @@ use super::export::missing_links;
 use super::{CommandSpec, bad, cmd, has_doc, str_param};
 use crate::{EngineError, Result, Session};
 use designcraft_compose::ComposedStory;
-use designcraft_doc::{AssetId, Document, Fingerprint, LinkedSource, Storage};
+use designcraft_doc::{AssetId, Document, Fingerprint, LinkedSource, Storage, Unavailable};
 use designcraft_fonts::{FaceRef, FontFace, FontSource};
 use serde_json::{Value, json};
 
@@ -231,7 +231,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Package…",
             ["File"],
             None,
-            "{dir: folder to create, idml?: true, pdf?: false|true|{…options of file.exportPdf, pageNumbering?, preset? and useDocumentSettings? included (the document's sections and stored PDF export settings)}, instructions?: text} — the document (its placed files relinked to Links/), Links/, the font files that draw its text in Document Fonts/ (fallback fonts included; unless their licence restricts it), an IDML copy (linking the files in Links/, nothing embedded), an optional PDF and a report → {dir, files, report, warnings: link, IDML and PDF export warnings (without a PDF, also each image whose linked file wasn't found; the IDML copy's include settings it can't hold, such as those of inks without a swatch), and each Bounding Box crop of a PDF that can't be read, which the IDML copy writes with only its size, missingLinks: as file.exportPdf (without a PDF, used \"none\"), preset: as file.exportPdf (with a `preset` in `pdf`)}",
+            "{dir: folder to create, idml?: true, pdf?: false|true|{…options of file.exportPdf, pageNumbering?, preset? and useDocumentSettings? included (the document's sections and stored PDF export settings)}, instructions?: text} — the document (its placed files relinked to Links/), Links/, the font files that draw its text in Document Fonts/ (fallback fonts included; unless their licence restricts it), an IDML copy (linking the files in Links/, nothing embedded), an optional PDF and a report → {dir, files, report, warnings: link, IDML and PDF export warnings (each used file that wasn't found or can't be read, which the package lacks; the IDML copy's include settings it can't hold, such as those of inks without a swatch), and each Bounding Box crop of a PDF that can't be read, which the IDML copy writes with only its size, missingLinks: as file.exportPdf for the images its PDF draws; every other used file the package lacks has used \"none\" and page null when no page shows it, preset: as file.exportPdf (with a `preset` in `pdf`)}",
             has_doc,
             package
         ),
@@ -323,22 +323,27 @@ fn unique_name(base: String, taken: &mut Taken) -> String {
     n
 }
 
+/// What [`write_links`] did.
+struct CopiedLinks {
+    /// The document with its placed files linked to the copies.
+    doc: Document,
+    written: Vec<PathBuf>,
+    warnings: Vec<String>,
+    /// The files that couldn't be copied, and why; their links are as they were.
+    left_out: Vec<(AssetId, Unavailable)>,
+}
+
 /// Write each asset's bytes into `dir`; returns the relinked document and the paths written.
 /// `relative_to` names the folder `dir` is, beside the saved document: the links then read
 /// `Links/logo.png`, so a package holds no path from the machine that made it (#340). `None` links
 /// the copies by their full paths (Links › Copy Link(s) To, which relinks the open document).
-fn write_links(
-    d: &Document,
-    root: &OutputRoot,
-    dir: &Path,
-    only: Option<&[AssetId]>,
-    relative_to: Option<&str>,
-) -> Result<(Document, Vec<PathBuf>, Vec<String>)> {
+fn write_links(d: &Document, root: &OutputRoot, dir: &Path, only: Option<&[AssetId]>, relative_to: Option<&str>) -> Result<CopiedLinks> {
     root.validate_directory(dir)?;
     let mut out = d.clone();
     let mut taken = Taken::default();
     let mut written = Vec::new();
     let mut warnings = Vec::new();
+    let mut left_out = Vec::new();
     // Only files something places; the saved document leaves the others out.
     let ids = d.used_assets();
     for id in ids {
@@ -354,8 +359,16 @@ fn write_links(
         // keeps its old (missing) path instead.
         // Bytes that can't be had are left like a missing link.
         // A changed file is copied as it is on disk now, with a warning.
-        let Some((bytes, modified)) = a.data.load_for_output().ok().filter(|(b, _)| !b.is_empty()) else {
-            continue;
+        let (bytes, modified) = match a.data.load_for_output() {
+            Ok((bytes, modified)) if !bytes.is_empty() => (bytes, modified),
+            Ok(_) => {
+                left_out.push((id, Unavailable::Missing));
+                continue;
+            }
+            Err(why) => {
+                left_out.push((id, why));
+                continue;
+            }
         };
         if modified {
             warnings.push(format!("the linked file `{}` has changed; the file on disk is copied", a.name));
@@ -401,7 +414,7 @@ fn write_links(
         out.assets.insert(id, Arc::new(na));
         written.push(path);
     }
-    Ok((out, written, warnings))
+    Ok(CopiedLinks { doc: out, written, warnings, left_out })
 }
 
 /// Copy the font file of `face` into `dir` (created when first needed) unless its licence
@@ -523,7 +536,7 @@ fn package(s: &mut Session, p: &Value) -> Result<Value> {
     let pre = s.execute("preflight.run", &json!({})).unwrap_or(Value::Null);
     let d = s.doc()?.doc.clone();
     let links_dir = root.child(LINKS_FOLDER)?;
-    let (packed, mut files, mut warnings) = write_links(&d, &root, &links_dir, None, Some(LINKS_FOLDER))?;
+    let CopiedLinks { doc: packed, written: mut files, mut warnings, left_out } = write_links(&d, &root, &links_dir, None, Some(LINKS_FOLDER))?;
     let doc_path = package_output_path(&dir, &title, "designcraft")?;
     root.write(&doc_path, &super::to_bytes(&packed)?)?;
     files.insert(0, doc_path);
@@ -574,7 +587,7 @@ fn package(s: &mut Session, p: &Value) -> Result<Value> {
             idml_layer_note = "\nPlaced PDF layers\nThe IDML copy links the placed PDFs, so it shows their file defaults. The DesignCraft document keeps each placement's Object Layer Options choice.\n";
         }
     }
-    let missing_links;
+    let mut drawn = Vec::new();
     if let Some(params) = pdf {
         let path = package_output_path(&dir, &title, "pdf")?;
         let pdf = super::export::pdf_report(s, &packed, &s.cache, &params)?;
@@ -585,13 +598,18 @@ fn package(s: &mut Session, p: &Value) -> Result<Value> {
             warnings.push(format!("The PDF leaves out {hidden} page(s) on hidden spreads"));
         }
         warnings.extend(pdf.warnings);
-        missing_links = missing_links::values(&pdf.missing_links);
+        drawn = pdf.missing_links;
         warnings.extend(preset.iter().flat_map(super::export::PresetUse::warnings));
         files.push(path);
-    } else {
-        let missing = missing_links::find(&packed, &s.cache, &designcraft_pdf::PdfOptions::default(), &Default::default())?;
-        warnings.extend(missing.iter().map(missing_links::MissingLink::package_warning));
-        missing_links = missing_links::package_values(&missing);
+    }
+    // Every file the package lacks, whatever its PDF shows: what the PDF drew instead says it for the images on its pages.
+    let mut missing_links = missing_links::values(&drawn);
+    let lacking: Vec<_> = left_out.into_iter().filter(|(id, _)| !drawn.iter().any(|m| m.asset() == *id)).collect();
+    for (_, warning, entry) in missing_links::not_copied(&d, &s.cache, &lacking, "it isn't in the package")? {
+        warnings.push(warning);
+        if let Some(list) = missing_links.as_array_mut() {
+            list.push(entry);
+        }
     }
     // The printing instructions first, as the form gave them; then the report: fonts (missing
     // first), links, preflight.
@@ -639,7 +657,9 @@ fn copy_links(s: &mut Session, p: &Value) -> Result<Value> {
     let only: Option<Vec<AssetId>> = p.get("assets").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_u64).map(AssetId).collect());
     let d = s.doc()?.doc.clone();
     let root = OutputRoot::new(dir.clone())?;
-    let (relinked, written, warnings) = write_links(&d, &root, &dir, only.as_deref(), None)?;
+    let CopiedLinks { doc: relinked, written, mut warnings, left_out } = write_links(&d, &root, &dir, only.as_deref(), None)?;
+    let not_copied = missing_links::not_copied(&d, &s.cache, &left_out, "it wasn't copied")?;
+    warnings.extend(not_copied.into_iter().map(|(_, warning, _)| warning));
     s.edit(|doc, _| {
         doc.assets = relinked.assets;
         Ok(())
