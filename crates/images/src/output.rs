@@ -12,11 +12,12 @@ use crate::PngRead;
 /// beneath ([`Asset::opaque_paper`]).
 pub fn output_bytes(asset: &Asset) -> Result<OutputBytes, Unavailable> {
     let out = asset.output_bytes()?;
-    let options = asset.import_options();
-    let read = match (out.proxied, asset.mime.as_str()) {
-        (false, _) => PngRead::of(options),
-        (true, "image/png") => PngRead::of_preview(options),
-        (true, _) => asset.opaque_paper().then_some(PngRead::ON_PAPER),
+    let read = if !out.proxied {
+        PngRead::of(asset.import_options())
+    } else if asset.opaque_paper() {
+        Some(PngRead::ON_PAPER)
+    } else {
+        PngRead::of_preview(asset)
     };
     let Some(read) = read.filter(|r| r.changes(&out.bytes)) else { return Ok(out) };
     Ok(match read.reencoded(&out.bytes) {

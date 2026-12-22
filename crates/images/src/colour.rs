@@ -16,7 +16,7 @@
 use std::sync::Arc;
 
 use designcraft_color::{Color, cms::Cms};
-use designcraft_doc::ImportOptions;
+use designcraft_doc::{Asset, ImportOptions};
 use image::RgbaImage;
 
 pub use craft_cms::{Builtin, ColorSpace, Intent, Profile, Transform, TransformOptions};
@@ -111,9 +111,9 @@ impl ReadAs {
         ReadAs { png: PngRead::of(options), ..ReadAs::STORED }
     }
 
-    /// The preview of such an image, whose asset has `options`: its pixels are display sRGB.
-    pub fn preview(options: &ImportOptions) -> ReadAs {
-        ReadAs { png: PngRead::of_preview(options), ..ReadAs::STORED }
+    /// The preview of `asset`, with its import options.
+    pub fn preview(asset: &Asset) -> ReadAs {
+        ReadAs { png: PngRead::of_preview(asset), ..ReadAs::STORED }
     }
 
     /// These choices without a PNG's import options.

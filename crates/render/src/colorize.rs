@@ -12,6 +12,7 @@ use designcraft_images::Tone;
 use vello_cpu::Pixmap;
 use vello_cpu::color::PremulRgba8;
 
+use crate::images::Look;
 use crate::prepare::Prepared;
 
 type Tones = HashMap<SourceKey, Option<Tone>>;
@@ -25,9 +26,10 @@ fn known_tone(key: SourceKey) -> Option<Option<Tone>> {
     TONES.lock().unwrap_or_else(PoisonError::into_inner).as_ref().and_then(|m| m.get(&key).copied())
 }
 
-/// Find the tone of `bytes` (named by `key`, outside the lock) and remember it.
-fn find_tone(key: SourceKey, bytes: &[u8]) -> Option<Tone> {
-    let tone = designcraft_images::tone(bytes);
+/// Find the tone of `bytes` read as `look` says (named by `key`, outside the lock) and remember
+/// it.
+fn find_tone(key: SourceKey, bytes: &[u8], look: &Look) -> Option<Tone> {
+    let tone = designcraft_images::tone_as(bytes, &look.read);
     let mut guard = TONES.lock().unwrap_or_else(PoisonError::into_inner);
     let map = guard.get_or_insert_with(HashMap::new);
     if map.len() >= MAX_TONES {
@@ -37,11 +39,11 @@ fn find_tone(key: SourceKey, bytes: &[u8]) -> Option<Tone> {
     tone
 }
 
-/// The tone of `data`. With `wait` it is found here (reading a linked file); without, in the
+/// The tone of `data` read as `look` says. With `wait` it is found here (reading a linked file); without, in the
 /// background. A linked file that can't be had isn't asked for again until the links change
 /// ([`crate::images::unavailable`]).
-fn tone_of(data: &AssetData, wait: bool) -> Prepared<Option<Tone>> {
-    let key = data.key();
+fn tone_of(data: &AssetData, look: &Look, wait: bool) -> Prepared<Option<Tone>> {
+    let key = look.key(data.key());
     if let Some(t) = known_tone(key) {
         return Prepared::Ready(t);
     }
@@ -49,12 +51,12 @@ fn tone_of(data: &AssetData, wait: bool) -> Prepared<Option<Tone>> {
         return Prepared::Failed;
     }
     if wait {
-        return crate::images::load_bytes(data, false).map_or(Prepared::Failed, |bytes| Prepared::Ready(find_tone(key, &bytes)));
+        return crate::images::load_bytes(data, false).map_or(Prepared::Failed, |bytes| Prepared::Ready(find_tone(key, &bytes, look)));
     }
-    let source = data.clone();
+    let (source, look) = (data.clone(), look.clone());
     let queued = crate::prepare::later(crate::prepare::job_key(("tone", key)), move || {
         if let Some(bytes) = crate::images::load_bytes(&source, true) {
-            find_tone(key, &bytes);
+            find_tone(key, &bytes, &look);
         }
     });
     match queued {
@@ -63,12 +65,19 @@ fn tone_of(data: &AssetData, wait: bool) -> Prepared<Option<Tone>> {
     }
 }
 
-/// `pm` (decoded from `data`) coloured by `fill`, cached per image and on-screen colour; `None`
+/// `pm` (decoded from `data` as `look` reads it) coloured by `fill`, cached per image and on-screen colour; `None`
 /// when the image keeps its own colours: a colour image, an uncoloured greyscale image, or one
 /// whose file can't be had. A 1-bit (bitmap mode) raster always has transparent white pixels and
 /// draws its black pixels in `[Black]` when no swatch applies. Without `wait`, a coloured image
 /// whose tone isn't known yet is [`Prepared::Pending`] while it is found in the background.
-pub(crate) fn colorized(doc: &Document, fill: &Fill, data: &AssetData, pm: &Arc<Pixmap>, bitmap: bool, wait: bool) -> Prepared<Option<Arc<Pixmap>>> {
+pub(crate) fn colorized(
+    doc: &Document,
+    fill: &Fill,
+    (data, look): (&AssetData, &Look),
+    pm: &Arc<Pixmap>,
+    bitmap: bool,
+    wait: bool,
+) -> Prepared<Option<Arc<Pixmap>>> {
     if bitmap {
         let color = (!fill.is_none())
             .then(|| doc.resolve_color(&fill.swatch, fill.tint))
@@ -81,7 +90,7 @@ pub(crate) fn colorized(doc: &Document, fill: &Fill, data: &AssetData, pm: &Arc<
         return Prepared::Ready(None);
     }
     let Some(color) = doc.resolve_color(&fill.swatch, fill.tint) else { return Prepared::Ready(None) };
-    match tone_of(data, wait) {
+    match tone_of(data, look, wait) {
         Prepared::Ready(Some(tone)) => Prepared::Ready(Some(coloured(color, tone, pm))),
         Prepared::Ready(None) | Prepared::Failed => Prepared::Ready(None),
         Prepared::Pending => Prepared::Pending,
@@ -170,8 +179,8 @@ mod tests {
         let generation = designcraft_doc::asset_data::link_generation();
         let missing = linked::file("mem:/missing-tone.png", None, 100);
         for _ in 0..5 {
-            assert!(matches!(tone_of(&missing, true), Prepared::Failed));
-            assert!(matches!(tone_of(&missing, false), Prepared::Failed));
+            assert!(matches!(tone_of(&missing, &Look::STORED, true), Prepared::Failed));
+            assert!(matches!(tone_of(&missing, &Look::STORED, false), Prepared::Failed));
         }
         if designcraft_doc::asset_data::link_generation() == generation {
             assert_eq!(linked::reads("mem:/missing-tone.png"), 1);
@@ -181,7 +190,7 @@ mod tests {
         let data = linked::file("mem:/grey-tone.png", Some(grey.clone()), grey.len() as u64);
         let mut tone = None;
         for _ in 0..500 {
-            match tone_of(&data, false) {
+            match tone_of(&data, &Look::STORED, false) {
                 Prepared::Ready(t) => {
                     tone = t;
                     break;

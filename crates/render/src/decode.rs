@@ -1,3 +1,4 @@
+use designcraft_doc::Asset;
 use designcraft_images::colour::ReadAs;
 
 use super::pdf_raster::{is_pdf, pdf_page_size, render_pdf_page};
@@ -73,7 +74,9 @@ pub fn decode_pixmap_page(bytes: &[u8], page: u32) -> Option<Pixmap> {
 pub fn decode_pixmap_page_as(bytes: &[u8], page: u32, read: &ReadAs) -> Option<Pixmap> {
     // Documents retain the EPS source; only display its TIFF preview or placeholder.
     let proxy = if designcraft_images::is_eps(bytes) { Some(designcraft_images::eps_proxy(bytes)?.0) } else { None };
-    let bytes = proxy.as_deref().unwrap_or(bytes);
+    // The placeholder is a PNG, but not the one import options are for.
+    let plain = proxy.is_some().then(|| read.without_png());
+    let (bytes, read) = (proxy.as_deref().unwrap_or(bytes), plain.as_ref().unwrap_or(read));
     if is_pdf(bytes) {
         return render_pdf_page(bytes, page as usize, VECTOR_SIDE);
     }
@@ -83,6 +86,28 @@ pub fn decode_pixmap_page_as(bytes: &[u8], page: u32, read: &ReadAs) -> Option<P
     }
     let img = designcraft_images::decode_rgba_as(bytes, read)?;
     premultiplied(img.width(), img.height(), img.into_raw())
+}
+
+/// What the file of `asset` shows, its import options applied: a PDF page at its full crop box,
+/// on white when its paper is opaque.
+pub fn asset_pixels(asset: &Asset) -> Option<Pixmap> {
+    let pm = decode_pixmap_page_as(&asset.data.load().ok()?, asset.page, &ReadAs::imported(asset.import_options()))?;
+    Some(if asset.opaque_paper() { on_white(pm) } else { pm })
+}
+
+/// `pm` on opaque white.
+pub fn on_white(pm: Pixmap) -> Pixmap {
+    let (w, h) = (pm.width(), pm.height());
+    let data = pm
+        .data()
+        .iter()
+        .map(|p| {
+            let white = 255 - p.a;
+            let on = |v: u8| v.saturating_add(white);
+            vello_cpu::color::PremulRgba8 { r: on(p.r), g: on(p.g), b: on(p.b), a: 255 }
+        })
+        .collect();
+    Pixmap::from_parts(data, w, h)
 }
 
 /// [`decode_pixmap`] of a JPEG or TIFF at 1/2^`shrink` of its size, `shrink` 1 to

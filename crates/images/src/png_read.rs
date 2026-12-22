@@ -3,7 +3,7 @@
 //! the file itself writes [`PngRead::reencoded`].
 
 use craft_image_codecs::{Format, Image, SampleType};
-use designcraft_doc::{ImportOptions, PngBackground};
+use designcraft_doc::{Asset, ImportOptions, PngBackground};
 
 use crate::png_facts::is_png;
 
@@ -40,9 +40,10 @@ impl PngRead {
         })
     }
 
-    /// [`PngRead::of`] for the preview of a PNG.
-    pub fn of_preview(options: &ImportOptions) -> Option<Self> {
-        Self::of(options).map(|read| Self { preview: true, ..read })
+    /// How the preview of `asset`, a PNG, is read: as the options read the file, as far as the
+    /// preview's pixels allow. `None` for another kind of asset too.
+    pub fn of_preview(asset: &Asset) -> Option<Self> {
+        Self::of(asset.import_options()).filter(|_| asset.mime == "image/png").map(|read| Self { preview: true, ..read })
     }
 
     /// The preview of a page that lies on opaque white.
