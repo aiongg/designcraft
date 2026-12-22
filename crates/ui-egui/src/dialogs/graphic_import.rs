@@ -183,7 +183,11 @@ fn reopen(app: &mut DesignApp, d: &mut Dialog, source: &Source, info: Value) {
     let opened = d.fields.get(OPENED).cloned().unwrap_or_default();
     let changed_layers = layers::changed(d);
     let fresh = match Job::of(d) {
-        Job::Relink => relink::fresh(app, &d.fields.get(relink::GRAPHIC).cloned().unwrap_or_default(), source, info.clone()),
+        Job::Relink => {
+            let graphic = d.fields.get(relink::GRAPHIC).cloned().unwrap_or_default();
+            let target = d.fields.get("target").and_then(Value::as_u64);
+            target.and_then(|target| relink::fresh(app, target, &graphic, source, info.clone()))
+        }
         _ => Some(place_dialog(&app.ui.place_options, source, info.clone(), None)),
     };
     d.fields.insert("info".into(), info);
