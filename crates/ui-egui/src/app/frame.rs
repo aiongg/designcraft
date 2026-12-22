@@ -53,6 +53,7 @@ impl DesignApp {
             self.show_queued_open_dialog();
             self.poll_link_checks(ctx);
             self.poll_link_open(ctx);
+            self.tell_placed_eps();
         }
         if self.host_order_pending() {
             ctx.request_repaint();

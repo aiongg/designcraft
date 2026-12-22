@@ -4,6 +4,7 @@ use crate::app::import_queue::Source;
 
 mod clip;
 pub(crate) mod columns;
+mod eps;
 mod footer;
 mod info;
 mod inspect;

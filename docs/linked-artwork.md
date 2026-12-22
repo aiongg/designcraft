@@ -49,6 +49,25 @@ Status comes from the content hash. A file with the recorded size and modificati
 
 A Modified file's bytes are never adopted silently. The proxy stays on screen until you update or relink.
 
+## EPS artwork
+
+A placed EPS is drawn from its artwork: DesignCraft runs the file's PostScript and draws and exports the result as it does a placed PDF, as vectors with their CMYK and spot colours. The frame has the size of the bounding box whatever the file holds, and the document and an IDML export keep the EPS itself.
+
+| Drawn | When | `epsMode` |
+|---|---|---|
+| As vector artwork | The artwork could be read. | `vector` |
+| As vector artwork, with warnings | Something in it is replaced or missing: a font the file names but doesn't hold is replaced by the default document font, and artwork that stops at an error or a limit shows up to there. | `vectorWarnings` |
+| From its preview | The artwork can't be read, it paints nothing, or it is less than 1 pt wide or high. The TIFF preview in the file shows. | `preview` |
+| As a placeholder | The same, and the file has no preview. | `placeholder` |
+
+A file may use 50 million PostScript operations and 512 MiB of memory (20 million and 256 MiB on the web). Files are converted one at a time, in the background in a window: until then an EPS shows its preview, or the grey box of a picture that is still being read, and nothing in the document changes when the artwork appears. A command run without a window waits for it.
+
+The Links panel says after the name how an EPS is drawn, with a warning icon unless all of its artwork is. Link Info adds the reason, the replaced fonts and the other warnings. The status line says it after placing. An export that uses the preview warns: "x.eps: EPS drawn from its preview."
+
+PDF/A, HTML, EPUB and PowerPoint take the artwork as an image. An Output conversion or a PDF/X export treats it as a placed PDF.
+
+Not drawn: binary tokens of PostScript Level 2, CID fonts with Type 1 or Type 3 glyphs, OPI images and the plates of a separated (DCS) file.
+
 ## Links panel
 
 Window › Links lists the document's linked and embedded graphics, then its linked text files, one row each.
@@ -135,7 +154,9 @@ With link badges shown (View › Extras), a click on a frame's badge acts on its
 
 In all of these commands a null `asset`, `item`, `story`, `assets` or `stories` counts as not given.
 
-`links.list` reports each asset's `storage` (`linked` or `embedded`), `status` (`ok`, `checking`, `modified`, `missing`, `embedded`) and, for an auto-embedded graphic, `autoEmbedded: true`. Each of its `uses` has the placed graphic's `id`, which the `item` selector takes; `links.relink` and `links.unlink` don't take a graphic anchored in text: give its `asset` instead. A use also has the object's `name`, its `layer`, whether it is `anchored` (in a story's text, a table cell, a footnote or an endnote; the text of endnotes shows without its graphics, so one there has no page) and the first words of the story it is `anchoredIn`, its `scale` across and down (1 is 100 %) and its effective resolution, `ppi`, with `ppiY` when the one down the image differs. These are measured along the image, whatever its rotation. The picture of a graphic cell is a use without an `id` (null), with its `cell`: `{story, table, row, col}`. A use whose placement overrides the file's layer visibility also has `layers`, a list of `{name, visible}`.
+`links.list` reports each asset's `storage` (`linked` or `embedded`), `status` (`ok`, `checking`, `modified`, `missing`, `embedded`) and, for an auto-embedded graphic, `autoEmbedded: true`. Each of its `uses` has the placed graphic's `id`, which the `item` selector takes; `links.relink` and `links.unlink` don't take a graphic anchored in text: give its `asset` instead. A use also has the object's `name`, its `layer`, whether it is `anchored` (in a story's text, a table cell, a footnote or an endnote; the text of endnotes shows without its graphics, so one there has no page) and the first words of the story it is `anchoredIn`, its `scale` across and down (1 is 100 %) and its effective resolution, `ppi`, with `ppiY` when the one down the image differs. These are measured along the image, whatever its rotation. A PDF, an SVG and an EPS drawn from its artwork have no `ppi` (null). The picture of a graphic cell is a use without an `id` (null), with its `cell`: `{story, table, row, col}`. A use whose placement overrides the file's layer visibility also has `layers`, a list of `{name, visible}`.
+
+The row of an EPS has `epsMode` ([EPS artwork](#eps-artwork)), `epsWarnings` and `substitutedFonts`, `epsReason` when it isn't drawn from its artwork, and `epsPending: true` while a window still converts it (`epsMode` is `preview` meanwhile). They are left out when the file can't be read.
 
 Each row also has the file's `type`, its size in `bytes` and the time it was last `modifiedAt`, as the document recorded them. With `details: true` it adds `createdAt` and, from the graphic's bytes, `colorSpace`, `profile` and `actualPpi` (the resolution the file records), null where the file has none. A linked file isn't read for these: until its bytes are in memory, because the graphic was drawn or loaded, they are left out.
 

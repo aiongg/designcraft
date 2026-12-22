@@ -10,7 +10,7 @@ use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, PoisonError};
 
-use designcraft_doc::{Asset, AssetData, Document, SourceKey};
+use designcraft_doc::{Asset, AssetData, Document, ItemId, SourceKey};
 use designcraft_images::{EpsFacts, EpsMode, EpsNotes};
 use serde_json::{Value, json};
 
@@ -58,13 +58,17 @@ fn facts(data: &AssetData, wait: bool) -> Option<EpsFacts> {
         Some(Known::Unavailable(at)) if at == generation => return None,
         _ => {}
     }
+    let pending = || EpsFacts { mode: EpsMode::Preview, pending: true, reason: None, notes: Arc::<EpsNotes>::default() };
+    if !wait && is_requested(data.key()) {
+        return Some(pending());
+    }
     let bytes = if wait { data.load().ok() } else { data.resident() };
     let Some(bytes) = bytes else {
         if wait {
             remember(data.key(), Known::Unavailable(generation));
             return None;
         }
-        return Some(EpsFacts { mode: EpsMode::Preview, pending: true, reason: None, notes: Arc::<EpsNotes>::default() });
+        return Some(pending());
     };
     let facts = designcraft_images::eps_facts(&bytes, wait)?;
     if !facts.pending {
@@ -126,6 +130,47 @@ pub(super) fn place_warnings(s: &Session, a: &Asset) -> Vec<String> {
         Some(why) => vec![why],
         None => facts.notes.warnings.clone(),
     })
+}
+
+/// Graphic `id` was just placed: a window tells how it is drawn once that is known.
+pub(super) fn placed(s: &mut Session, id: ItemId) {
+    if !s.defer_eps {
+        return;
+    }
+    let placed = s.active().and_then(|st| {
+        let a = st.doc.assets.get(&st.doc.item(id)?.graphic()?.asset).filter(|a| a.mime == MIME)?;
+        Some((a.name.clone(), a.data.clone()))
+    });
+    s.placed_eps.extend(placed);
+}
+
+/// How an EPS that was just placed is drawn.
+#[derive(Debug)]
+pub struct PlacedEps {
+    pub name: String,
+    /// Why it isn't drawn from its artwork; `None` when it is.
+    pub reason: Option<String>,
+    /// Whether there is nothing else to show of it either.
+    pub placeholder: bool,
+    /// How many things about its artwork aren't as the file describes them.
+    pub warnings: usize,
+}
+
+/// The EPS placed last of those whose artwork has been read since they were placed, for the status
+/// line of a window ([`Session::defer_eps`]).
+pub fn take_placed_eps(s: &mut Session) -> Option<PlacedEps> {
+    let mut last = None;
+    s.placed_eps.retain(|(name, data)| {
+        let Some(facts) = facts(data, false) else { return false };
+        if facts.pending {
+            request(data);
+            return true;
+        }
+        let placeholder = facts.mode == EpsMode::Placeholder;
+        last = Some(PlacedEps { name: name.clone(), reason: facts.reason, placeholder, warnings: facts.notes.warnings.len() });
+        false
+    });
+    last
 }
 
 /// Add how the graphic `a` is drawn to its row of `links.list`, when it is an EPS.
@@ -207,6 +252,19 @@ fn request(data: &AssetData) {
     let _ = data;
 }
 
+/// Whether a [`request`] for the bytes `key` names is still to be done.
+fn is_requested(key: SourceKey) -> bool {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        background::is_requested(key)
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        let _ = key;
+        false
+    }
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 mod background {
     //! One thread, as conversions run one at a time anyway; it ends when nothing is left to convert.
@@ -237,10 +295,20 @@ mod background {
         QUEUE.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
+    impl Queue {
+        fn holds(&self, key: SourceKey) -> bool {
+            self.busy == Some(key) || self.jobs.iter().any(|job| job.data.key() == key)
+        }
+    }
+
+    pub(super) fn is_requested(key: SourceKey) -> bool {
+        queue().holds(key)
+    }
+
     pub(super) fn request(data: &AssetData) {
         let key = data.key();
         let mut q = queue();
-        if q.busy == Some(key) || q.jobs.iter().any(|job| job.data.key() == key) {
+        if q.holds(key) {
             return;
         }
         q.jobs.push_back(Job { data: data.clone(), roots: current() });

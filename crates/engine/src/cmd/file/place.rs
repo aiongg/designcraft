@@ -162,8 +162,11 @@ pub(super) fn file_place(s: &mut Session, p: &Value) -> Result<Value> {
     prepare_placed(s, pending);
     // Another Place gives up a caption still waiting for its click.
     s.end_caption();
-    if caption_on_click && let Some(id) = crate::cmd::id_param(&r, "id") {
-        offer(s, id);
+    if let Some(id) = crate::cmd::id_param(&r, "id") {
+        if caption_on_click {
+            offer(s, id);
+        }
+        crate::cmd::eps::placed(s, id);
     }
     Ok(with_outcome(r))
 }
@@ -1020,6 +1023,7 @@ fn finish_drop(s: &mut Session, id: ItemId, caption_on_click: bool, r: Value) ->
     if caption_on_click {
         offer(s, id);
     }
+    crate::cmd::eps::placed(s, id);
     advance_place_cursor(s);
     r
 }

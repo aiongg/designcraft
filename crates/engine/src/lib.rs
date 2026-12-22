@@ -936,6 +936,9 @@ pub struct Session {
     /// A window draws this session: commands don't wait while a placed EPS is converted, but report
     /// it as `epsPending` and have it converted in the background.
     pub defer_eps: bool,
+    /// EPS files just placed, by name, until a window has said how each is drawn
+    /// ([`cmd::take_placed_eps`]).
+    pub(crate) placed_eps: Vec<(String, designcraft_doc::AssetData)>,
     /// Per-nesting-level history rollback logs while [`Session::guarded`] is active.
     pub(crate) guard_history: Vec<guard::GuardFrame>,
     /// The background image loads [`Session::refresh_outlines`] last saw
@@ -997,6 +1000,7 @@ impl Session {
             copied_tracks: None,
             link_checks: Default::default(),
             defer_eps: false,
+            placed_eps: Vec::new(),
             guard_history: Vec::new(),
             outline_images: 0,
             outlines_deferred: false,
