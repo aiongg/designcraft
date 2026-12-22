@@ -395,6 +395,12 @@ pub(crate) fn over_rgba_budget(w: u32, h: u32) -> bool {
     u64::from(w).saturating_mul(u64::from(h)).saturating_mul(4) > MAX_RGBA_BYTES
 }
 
+/// The opaque RGBA image `rgba` of `from` pixels at `to` pixels, its sides scaled apart. `None` when `rgba` isn't that size.
+pub fn scale_rgba(rgba: Vec<u8>, from: (u32, u32), to: (u32, u32)) -> Option<Vec<u8>> {
+    let image = image::RgbaImage::from_raw(from.0, from.1, rgba)?;
+    Some(image::imageops::resize(&image, to.0, to.1, image::imageops::FilterType::Triangle).into_raw())
+}
+
 /// Straight (non-premultiplied) RGBA8 of a raster in display sRGB: an embedded ICC profile is
 /// applied, and CMYK goes through its own profile or the working CMYK space ([`colour`]).
 pub fn decode_rgba(bytes: &[u8]) -> Option<image::RgbaImage> {

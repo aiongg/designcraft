@@ -590,6 +590,7 @@ pub struct ImageExportSettings {
     pub embed_profile: bool,
     pub anti_alias: bool,
     pub include_hidden_spreads: bool,
+    pub simulate_overprint: bool,
 }
 
 impl Default for ImageExportSettings {
@@ -609,6 +610,7 @@ impl Default for ImageExportSettings {
             embed_profile: true,
             anti_alias: true,
             include_hidden_spreads: false,
+            simulate_overprint: false,
         }
     }
 }

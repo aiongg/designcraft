@@ -12,6 +12,7 @@ mod command;
 pub use command::{ExportFormat, export_formats};
 mod flatten;
 mod formats;
+mod image_overprint;
 mod images;
 pub(crate) mod jobs;
 pub use images::{image_export_parts, image_export_size, image_files};

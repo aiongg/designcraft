@@ -2211,6 +2211,9 @@ fn image_export_params(app: &DesignApp, d: &Dialog) -> Result<Value, ImageExport
     if format != "jpeg" {
         params["transparent"] = json!(d.b(image_export::transparent_key(d)) && d.s("colorSpace") != "cmyk");
     }
+    if image_export::simulates_overprint(app, d) {
+        params["simulateOverprint"] = json!(true);
+    }
     if format != "png" {
         params["embedProfile"] = json!(d.b("embedProfile"));
     }

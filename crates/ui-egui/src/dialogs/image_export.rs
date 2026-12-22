@@ -324,7 +324,36 @@ fn options_group(app: &DesignApp, ui: &mut Ui, d: &mut Dialog, tr: &impl Fn(&str
     check(ui, d, "bleed", tr("Include document bleed"), no_bleed);
     let hidden = app.session.active().is_some_and(|st| st.doc.spreads.iter().any(|sp| sp.hidden));
     check(ui, d, "includeHiddenSpreads", tr("Include Hidden Spreads"), (!hidden).then(|| tr("No spreads are hidden.")));
-    check(ui, d, "simulateOverprint", tr("Simulate Overprint"), Some(tr("Needs overprint preview.")));
+    check(ui, d, "simulateOverprint", tr("Simulate Overprint"), overprint_off(app, d).map(tr));
+}
+
+/// Why Simulate Overprint can't be used with the rest of the draft, if it can't.
+fn overprint_off(app: &DesignApp, d: &Dialog) -> Option<&'static str> {
+    use designcraft_doc::SpreadRef;
+    let st = app.session.active();
+    let on_parent = |sr: SpreadRef| matches!(sr, SpreadRef::Parent(_));
+    let parent_page = match part(d) {
+        "selection" => st.is_some_and(|st| st.selection.items.iter().filter_map(|i| st.doc.find(*i)).any(|at| on_parent(at.spread))),
+        "area" => d.fields.get("spread").and_then(super::parse_spread_ref).or_else(|| super::default_image_export_spread(app)).is_some_and(on_parent),
+        _ => false,
+    };
+    let anchored = part(d) == "selection" && st.is_some_and(|st| st.selection.items.is_empty() && st.selection.anchored.is_some());
+    if parent_page {
+        Some("Not available on a parent page.")
+    } else if anchored {
+        Some("Not available for an object anchored in text: select the text frame.")
+    } else if d.s("format") != "jpeg" && d.s("colorSpace") != "cmyk" && d.b(transparent_key(d)) {
+        Some("Turn off Transparent background first: inks are shown on white paper.")
+    } else if !d.b("antiAlias") {
+        Some("Turn on Anti-Alias first.")
+    } else {
+        None
+    }
+}
+
+/// Whether the draft exports with Simulate Overprint.
+pub(super) fn simulates_overprint(app: &DesignApp, d: &Dialog) -> bool {
+    d.b("simulateOverprint") && overprint_off(app, d).is_none()
 }
 
 /// How large the first image will be, in pixels and on paper; nothing while the export would refuse the draft. A change
@@ -503,7 +532,19 @@ mod tests {
         assert!(!kit::disabled(&h, combo, "Quality:", 0));
         kit::pick(&mut h, "Format:", "TIFF");
         assert!(!kit::disabled(&h, CHECK, "Transparent background", 0) && !kit::disabled(&h, combo, "TIFF Compression:", 0));
+        // Objects start on a transparent background, which the simulation can't have.
+        let simulated = |h: &egui_kittest::Harness<'_, crate::DesignApp>| {
+            crate::dialogs::image_export_params(h.state(), kit::draft(h)).ok().and_then(|p| p["simulateOverprint"].as_bool()).unwrap_or_default()
+        };
         assert!(kit::disabled(&h, CHECK, "Simulate Overprint", 0));
+        kit::click(&mut h, CHECK, "Transparent background", 0);
+        kit::click(&mut h, CHECK, "Simulate Overprint", 0);
+        assert!(!kit::disabled(&h, CHECK, "Simulate Overprint", 0) && simulated(&h));
+        kit::click(&mut h, CHECK, "Anti-Alias", 0);
+        assert!(kit::disabled(&h, CHECK, "Simulate Overprint", 0) && !simulated(&h), "what rules it out turns it off");
+        kit::click(&mut h, CHECK, "Anti-Alias", 0);
+        kit::click(&mut h, CHECK, "Transparent background", 0);
+        assert!(!simulated(&h));
         for (roles, label) in [(combo, "Quality:"), (combo, "Format Method:"), (combo, "Resolution:")] {
             if label == "Resolution:" {
                 kit::type_and_commit(&mut h, "Width (px):", 0, "400");

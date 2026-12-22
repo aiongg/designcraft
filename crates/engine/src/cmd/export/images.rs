@@ -11,7 +11,8 @@ use designcraft_geom::{Affine, Point, Rect, Shape as _, Unit};
 use designcraft_render::{ImageColor, ImageFileOptions, MAX_PAGE_PIXELS, MAX_SIDE, Renderer, TiffCompression};
 
 use super::formats::write_file;
-use super::jobs::{ExportErrorKind, Step, blame, staged, step_named};
+use super::image_overprint::{self, Picture};
+use super::jobs::{ExportErrorKind, Step, blame, cancelled, staged, step_named};
 use super::names::{NameParts, check_lengths, file_names};
 use super::pdf::pages_param;
 use super::{Result, Session, Value, bad, json};
@@ -370,6 +371,8 @@ struct Plan {
     compression: TiffCompression,
     embed_profile: bool,
     anti_alias: bool,
+    /// Simulate Overprint.
+    overprint: bool,
     color: ImageColor,
     transparent: bool,
     path: Option<String>,
@@ -607,8 +610,9 @@ fn plan(s: &Session, p: &Value, id: &str, kind: Kind) -> Result<Plan> {
     let compression = compression_param(id, p)?;
     let (embed_profile, anti_alias) = (flag_or(id, p, "embedProfile", true)?, flag_or(id, p, "antiAlias", true)?);
     let color = color_param(id, p, kind)?;
-    if flag(id, p, "simulateOverprint")? {
-        return Err(bad(id, "simulateOverprint isn't available yet"));
+    let overprint = flag(id, p, "simulateOverprint")?;
+    if overprint && !anti_alias {
+        return Err(bad(id, "simulateOverprint can't be combined with antiAlias false: its edges are always smooth"));
     }
     let include_hidden = flag(id, p, "includeHiddenSpreads")?;
     let left_out = |sr: SpreadRef| !include_hidden && st.doc.spread(sr).is_some_and(|sp| sp.hidden);
@@ -656,11 +660,14 @@ fn plan(s: &Session, p: &Value, id: &str, kind: Kind) -> Result<Plan> {
     // Objects on their own have no paper behind them, unless white is asked for or the format
     // has no alpha.
     let transparent = match p.get("transparent") {
-        None | Some(Value::Null) => objects.is_some() && kind.has_alpha(color),
+        None | Some(Value::Null) => objects.is_some() && kind.has_alpha(color) && !overprint,
         _ => flag(id, p, "transparent")?,
     };
     if transparent && !kind.has_alpha(color) {
         return Err(bad(id, "a CMYK image has no transparency: export it in rgb or gray, or leave out transparent"));
+    }
+    if overprint && transparent {
+        return Err(bad(id, "simulateOverprint can't be combined with transparent: it shows inks on white paper"));
     }
     let mut plan_warnings = Vec::new();
     let mut skipped_hidden = 0;
@@ -824,6 +831,15 @@ fn plan(s: &Session, p: &Value, id: &str, kind: Kind) -> Result<Plan> {
             out
         }
     };
+    if overprint {
+        if targets.iter().any(|t| matches!(t.spread, SpreadRef::Parent(_))) {
+            return Err(bad(id, "simulateOverprint isn't available on a parent page: export a page that uses it"));
+        }
+        if targets.iter().any(|t| t.only_anchored.is_some()) {
+            return Err(bad(id, "simulateOverprint isn't available for an object anchored in text: export the text frame"));
+        }
+        plan_warnings.extend(targets.iter().filter_map(|t| image_overprint::enlarged(&t.subject, t.rect, t.ppi)));
+    }
     let unit = st.doc.settings.horizontal_units;
     let names = targets
         .iter()
@@ -843,6 +859,7 @@ fn plan(s: &Session, p: &Value, id: &str, kind: Kind) -> Result<Plan> {
         compression,
         embed_profile,
         anti_alias,
+        overprint,
         color,
         transparent,
         path,
@@ -961,8 +978,8 @@ fn export_images(s: &mut Session, p: &Value, id: &str, kind: Kind) -> Result<Val
     let st = s.doc()?;
     let plan = plan(s, p, id, kind)?;
     let files = plan.path.as_deref().map(|path| plan.files(path));
-    let (shown, warnings) = (plan.shown(), plan.all_warnings(&st.doc, &s.cache));
-    let Plan { targets, quality, progressive, compression, embed_profile, anti_alias, color, transparent, skipped_hidden, .. } = plan;
+    let (shown, mut warnings) = (plan.shown(), plan.all_warnings(&st.doc, &s.cache));
+    let Plan { targets, quality, progressive, compression, embed_profile, anti_alias, overprint, color, transparent, skipped_hidden, .. } = plan;
     let cms = designcraft_color::cms::for_document(&st.doc.color_profiles);
 
     let file_options =
@@ -990,10 +1007,21 @@ fn export_images(s: &mut Session, p: &Value, id: &str, kind: Kind) -> Result<Val
             // The rendered pixels are let go once encoded, before the file is written or turned
             // into base64, so an image never holds both at once.
             let (width, height, bytes) = {
-                let img = renderer.render_spread_rect_size(&st.doc, &s.cache, t.spread, t.rect, t.pixels, &opts).ok_or_else(|| {
-                    blame(ExportErrorKind::Memory, None);
-                    bad(id, format!("{subject} is too large to render at {}\u{00d7}{} pixels", t.pixels.0, t.pixels.1))
-                })?;
+                let img = if let (true, SpreadRef::Doc(spread)) = (overprint, t.spread) {
+                    let picture = Picture { spread, rect: t.rect, pixels: t.pixels, ppi: t.ppi, only: t.only.as_deref(), subject };
+                    let (img, told) = image_overprint::render(id, &st.doc, &s.cache, &picture, &cancelled)?;
+                    for warning in told {
+                        if !warnings.contains(&warning) {
+                            warnings.push(warning);
+                        }
+                    }
+                    img
+                } else {
+                    renderer.render_spread_rect_size(&st.doc, &s.cache, t.spread, t.rect, t.pixels, &opts).ok_or_else(|| {
+                        blame(ExportErrorKind::Memory, None);
+                        bad(id, format!("{subject} is too large to render at {}\u{00d7}{} pixels", t.pixels.0, t.pixels.1))
+                    })?
+                };
                 let bytes = match kind {
                     Kind::Png => img.to_png_with_dpi(color, t.dpi),
                     Kind::Jpeg => img.to_jpeg_with(color, &cms, &file_options(t.dpi)),
