@@ -18,9 +18,11 @@ pub(crate) mod refs;
 mod save;
 pub(crate) mod shortcut;
 mod sort;
+pub(crate) mod swatch_list;
 mod swatches;
 
 use color::{apply_color, apply_gradient, sample_color};
+pub(crate) use color::{color_swatch, gradient_param, gradient_swatch_of, sampled_color};
 pub(crate) use object::follow_style as follow_object_style;
 use object::{apply_object, clear_object_overrides, create_object, delete_object, duplicate_object, edit_object};
 use paragraph::{apply_char, apply_para, create_char, create_para, delete_char, delete_para, edit_char, edit_para, export_tag_key, redefine};
@@ -28,8 +30,8 @@ pub(crate) use paragraph::{apply_char_style, apply_para_style, check_grep_styles
 use save::save_styles;
 pub(crate) use shortcut::drop_adopted_taken as drop_adopted_taken_shortcuts;
 pub(crate) use shortcut::drop_taken as drop_taken_shortcuts;
-pub use swatches::parse_color;
 use swatches::{add_to_swatches, create_swatch, load_swatches, new_swatch, save_swatches, swatch_options};
+pub use swatches::{parse_color, read_color};
 
 pub fn specs() -> Vec<CommandSpec> {
     vec![
@@ -261,7 +263,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "New Color Swatch…",
             [],
             None,
-            "{name?, color: \"#rrggbb\"|{c,m,y,k}(0..100)|[r,g,b](0..255)|{model: rgb|cmyk|gray, …}(0..1), spot?: bool} | {name? (\"New Gradient Swatch\"), gradient: {kind?: linear|radial, stops: [{location: 0–100, swatch?: a colour swatch's name | color?, opacity?: 0–100, midpoint?: 13–87}]}} → {name}",
+            "{name?, color: \"#rrggbb\"|{c,m,y,k}(0..100)|[r,g,b](0..255)|{model: rgb|cmyk|gray, …}(0..1)|{model: lab|hsb, …} (as object.color), spot?: bool} | {name? (\"New Gradient Swatch\"), gradient: {kind?: linear|radial, stops: [{location: 0–100, swatch?: a colour swatch's name | color?, opacity?: 0–100, midpoint?: 13–87}]}} → {name}",
             has_doc,
             create_swatch
         ),
@@ -270,7 +272,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "New Swatch",
             [],
             None,
-            "{swatch?: name, target?: fill|stroke} → {name} — the Swatches panel's New Swatch: `swatch` (default: the selection's fill or stroke) as a new swatch. An unnamed colour or gradient becomes a named one (a gradient: \"New Gradient Swatch\"), still applied; a named swatch is duplicated (\"… copy\"); with nothing selected and no `swatch`, a new colour swatch",
+            "{swatch?: name, target?: fill|stroke} → {name} — the Swatches panel's New Swatch: `swatch` (default: the selection's fill or stroke) as a new swatch. An unnamed colour or gradient becomes a named one (a gradient: \"New Gradient Swatch\"), still applied; a named swatch is duplicated as swatch.duplicate does (→ {name, names}); with nothing selected and no `swatch`, a new colour swatch",
             has_doc,
             new_swatch
         ),
@@ -280,7 +282,11 @@ pub fn specs() -> Vec<CommandSpec> {
             [],
             None,
             "{kind?: linear|radial, stops?: [{location: 0–100, color: \"#rrggbb\"|{c,m,y,k}(0..100)|[r,g,b](0..255)|{model: rgb|cmyk|gray, …}(0..1) | swatch: a color swatch's name (as dropped on the Gradient panel: its color on screen, its inks in print), opacity?: 0–100, midpoint?: 13–87}], reverse?: bool, angle?: degrees, from?: [x,y], to?: [x,y] (spread coords: the Gradient Swatch tool's drag), target?: fill|stroke, cells?: bool, ids?} → {swatch, kind, stops: [{location, color, swatch?, opacity, midpoint}], cells?} — edits the fill's (or the stroke's) gradient (an unnamed gradient unless it equals a gradient swatch); `cells`: the selected table cells' fill (the first cell's gradient is edited; each cell gets the swatch at full tint and `angle` when given; no from/to, fill only)",
-            |s| if s.active().is_some_and(|d| d.selection.cells.is_some()) { super::has_doc(s) } else { super::has_selection(s) },
+            |s| if s.active().is_some_and(|d| d.selection.cells.is_some() || d.selection.anchored.is_some()) {
+                super::has_doc(s)
+            } else {
+                super::has_selection(s)
+            },
             apply_gradient
         ),
         cmd!(
@@ -387,7 +393,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Apply Color",
             [],
             None,
-            "{color: \"#rrggbb\"|{c,m,y,k}(0..100)|[r,g,b](0..255)|{model: rgb|cmyk|gray, r,g,b|c,m,y,k|k}(0..1), target?: fill|stroke, text?: bool, cells?: bool, edges? (as table.setCell stroke edges), ids?} — an unnamed colour (not in the Swatches panel until Add to Swatches) on the selection (with nothing selected, the colour of new shapes); `text`: on the selected text, or the text of the selected frames (Formatting Affects Text); `cells`: with table cells selected, the cells' fill (target fill) or the chosen edges' stroke colour",
+            "{color: \"#rrggbb\"|{c,m,y,k}(0..100)|[r,g,b](0..255)|{model: rgb|cmyk|gray, r,g,b|c,m,y,k|k}(0..1)|{model: lab, l: 0–100, a, b: -128–127}|{model: hsb, h: 0–360, s, b: 0–1}, target?: fill|stroke, text?: bool, cells?: bool, edges? (as table.setCell stroke edges), ids?, anchored?: {story, index}, content?: bool} — an unnamed colour (not in the Swatches panel until Add to Swatches) on the selection (with nothing selected, the colour of new shapes); `text`: on the selected text, or the text of the selected frames (Formatting Affects Text); `cells`: with table cells selected, the cells' fill (target fill) or the chosen edges' stroke colour; `anchored` and `content`: as object.fill",
             has_doc,
             apply_color
         ),
@@ -396,7 +402,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Sample Color (Eyedropper)",
             [],
             None,
-            "{at: [x,y] (spread coords), spread?, target?: fill|stroke, ids?, matchFrom?: id} → {color: \"#rrggbb\", swatch, from: image id} — the Eyedropper on a placed image: the colour the page shows at the point as the canvas draws it in Normal view (an unnamed colour; Preview mode and Proof Colors are not followed, so non-printing objects over the image are sampled too) fills the selected text, else the selected objects. With no opaque image pixel there, `matchFrom` gives the object whose attributes apply instead (object.matchAttributes)",
+            "{at: [x,y] (spread coords), spread?, target?: fill|stroke, ids?, matchFrom?: id} → {color: \"#rrggbb\", swatch, from: graphic id} — the Eyedropper on a placed graphic (raster image, SVG or PDF): the colour the page shows at the point as the canvas draws it in Normal view (an unnamed colour; Preview mode and Proof Colors are not followed, so non-printing objects over the graphic are sampled too) fills the selected text, else the selected objects. With no opaque graphic pixel there, `matchFrom` gives the object whose attributes apply instead (object.matchAttributes)",
             has_text_or_selection,
             sample_color
         ),
@@ -414,49 +420,9 @@ pub fn specs() -> Vec<CommandSpec> {
             "Swatch Options…",
             [],
             None,
-            "{name, to?: new name, nameWithValue?: bool, color?: \"#rrggbb\"|{c,m,y,k}(0..100)|[r,g,b]|{gray}(0..100), spot?: bool, tint?: 0–1 (tint swatches), base?: colour swatch (tint swatches)} → {name} — every use follows a rename; [None], [Registration], [Black] and [Paper] keep their names",
+            "{name, to?: new name, nameWithValue?: bool, color?: \"#rrggbb\"|{c,m,y,k}(0..100)|[r,g,b]|{gray}(0..100)|{model: …} (as object.color), spot?: bool, tint?: 0–1 (tint swatches), base?: colour swatch (tint swatches)} → {name} — every use follows a rename; [None], [Registration], [Black] and [Paper] keep their names",
             has_doc,
             swatch_options
-        ),
-        cmd!("swatch.addUnnamed", "Add Unnamed Colors", [], None, "{} — every unnamed colour used becomes a swatch", has_doc, |s, _| {
-            s.edit(|d, _| {
-                let mut n = 0;
-                for w in &mut d.swatches {
-                    if w.hidden {
-                        w.hidden = false;
-                        n += 1;
-                    }
-                }
-                Ok(json!({"added": n}))
-            })
-        }),
-        cmd!(
-            "swatch.delete",
-            "Delete Swatch",
-            [],
-            None,
-            "{name?: string, names?: [string]} — exactly one of them → {deleted}; unknown names are skipped, special swatches refuse; a deleted spot swatch's ink settings go with it",
-            has_doc,
-            |s, p| {
-                let names = swatch_names_param(p)?;
-                s.edit(|d, _| {
-                    if names.iter().any(|name| d.swatch(name).is_some_and(|w| w.locked)) {
-                        return Err(bad("swatch.delete", "special swatches can't be deleted"));
-                    }
-                    let spot: Vec<String> =
-                        names.iter().filter(|n| d.swatch(n).is_some_and(is_spot_swatch) && !designcraft_doc::is_process_ink(n)).cloned().collect();
-                    d.inks.inks.retain(|s| !spot.contains(&s.name));
-                    let before = d.swatches.len();
-                    d.swatches.retain(|w| !names.contains(&w.name));
-                    for name in &names {
-                        d.forget_gradient_stop_swatch(name);
-                    }
-                    for g in &mut d.color_groups {
-                        g.swatches.retain(|w| !names.contains(w));
-                    }
-                    Ok(json!({"deleted": before - d.swatches.len()}))
-                })
-            }
         ),
         cmd!(
             query "ink.list",
@@ -513,28 +479,6 @@ pub fn specs() -> Vec<CommandSpec> {
                 })
             }
         ),
-        cmd!("swatch.moveToGroup", "Move to Color Group", [], None, "{swatches: [names], group: name | null (top level)}", has_doc, |s, p| {
-            let names: Vec<String> = p
-                .get("swatches")
-                .and_then(Value::as_array)
-                .map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_string)).collect())
-                .unwrap_or_default();
-            let group = str_param(p, "group").map(str::to_string);
-            s.edit(|d, _| {
-                if let Some(g) = &group
-                    && !d.color_groups.iter().any(|x| x.name == *g)
-                {
-                    return Err(bad("swatch.moveToGroup", format!("no color group `{g}`")));
-                }
-                for g in &mut d.color_groups {
-                    g.swatches.retain(|w| !names.contains(w));
-                }
-                if let Some(g) = group.and_then(|g| d.color_groups.iter_mut().find(|x| x.name == g)) {
-                    g.swatches.extend(names.iter().filter(|n| d.swatches.iter().any(|w| w.name == **n && !w.locked)).cloned());
-                }
-                ok()
-            })
-        }),
         cmd!("swatch.ungroupColorGroup", "Ungroup Color Group", [], None, "{name} — its swatches go back to the top level", has_doc, |s, p| {
             let name = str_param(p, "name").unwrap_or("").to_string();
             s.edit(|d, _| {
@@ -562,19 +506,6 @@ pub fn specs() -> Vec<CommandSpec> {
             })
         }),
     ]
-}
-
-/// `swatch.delete`'s targets: `name` or `names`, exactly one of them.
-fn swatch_names_param(p: &Value) -> Result<Vec<String>> {
-    let give = || bad("swatch.delete", "give name or names");
-    match (p.get("name"), p.get("names")) {
-        (Some(name), None) => name.as_str().map(|n| vec![n.to_owned()]).ok_or_else(|| bad("swatch.delete", "names must be strings")),
-        (None, Some(names)) => {
-            let names = names.as_array().filter(|a| !a.is_empty()).ok_or_else(give)?;
-            names.iter().map(|n| n.as_str().map(str::to_owned).ok_or_else(|| bad("swatch.delete", "names must be strings"))).collect()
-        }
-        _ => Err(give()),
-    }
 }
 
 fn is_spot_swatch(w: &Swatch) -> bool {

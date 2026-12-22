@@ -47,6 +47,8 @@ are not checked; the package it writes is), as is input it queues that would, an
 | `engine.execute` / `ui.menu.invoke` | `{command, params}` | Run any engine or UI command (see `engine.commands`). `ui.menu.invoke` without `params` acts like choosing the menu item: a command labelled "…" that takes parameters opens its dialog. A key the command's params description doesn't name is an error (`unknown parameter …`), not ignored |
 | `engine.commands` | — | Every command: id, label, menu path, shortcut, params doc, enabled |
 | `document.inspect` | — | Pages, spreads, items, stories (overset), styles, swatches, selection |
+| `document.hit` (through `engine.execute`) | `{at: [x, y], spread?, tolerance?, printing?}` | The object and slot a colour dropped at a spread point lands on: `{target, id, slot: "fill"\|"stroke", anchored}`, `{target: null}` over no object, or `{target: null, refused: "locked", id}`. An object anchored in text comes before the frame around it; its `target` is `{story, index, id}`, with `table, row, col` in a table cell or `note` in a footnote |
+| `object.applyPaint` (through `engine.execute`) | `{to, slot, paint: {swatch?\|color?\|gradient?, angle?, tint?}}` | What that drop does: `to` is an object id or the `target` of `document.hit`. One undo step (none when nothing changes); the selection stays; a locked object is refused. `object.fill`, `object.stroke` and `object.color` name one anchored object as `anchored`, and colour the image inside a frame with `content: true` (greyscale and bitmap images, fill only) |
 | `object.levels` (through `engine.execute`) | `{ids?, content?}` | Transparency per level of the named or selected objects (with the Type tool and no `ids`: the frames showing the text): `{count, available, levels}`. `available` lists the levels every target has, in Effects panel order (`object`, `stroke`, `fill`, `text`; `graphic` alone for a Direct Selection of a placed graphic). `levels` has one entry per level any target has: `{level, opacity, blend, effects, mixed: {opacity, blend, effects}}`, where `effects` names the effects turned on (`dropShadow`, `innerGlow`, …) and a value the targets differ in is `null` with its `mixed` flag true. `content` stands for the Direct Selection of the graphic (default: the selection's). `object.opacity`, `object.effects`, the single-effect commands and `object.clearEffects` take `level` to edit one |
 | `ui.inspect` | — | Tool, UI state, view (zoom/origin), canvas rect, panel layout (`docking`), perf, Separations Preview (`separations`: plate, hidden and shown plates, ink limit, each separated spread's plates), interface theme (`appearance`: the `window.appearance` report), list panel selections (`listSelections`: `paragraphStyles`, `characterStyles`, `objectStyles`, `swatches` as names and `layers` as layer ids, each the active document's selected rows in the order they were picked; empty arrays when none), the Control panel's mode (`controlBar.mode`: `page`, `text`, `table` or `object`) |
 | `ui.docking` | — | The panel layout in use, the focused panel and the docking hit rects (see Shared panel docking) |
@@ -258,6 +260,16 @@ Clicking an icon in an iconic column opens its group as a flyout beside the colu
 canvas side; clicking the icon again, or another icon, closes it. With Auto-Collapse Iconic
 Panels on (off by default; a column bar's menu toggles it), Escape or a click outside the flyout
 closes it too.
+
+`app.colorEntryMode {mode?}` sets the Color panel's colour model (`cmyk`, `rgb`, `hsb`, `lab`, or
+`next` for the next of CMYK, RGB and Lab, also the default) and returns `{mode}`.
+`app.colorSlidersTandem {on?}` makes its CMYK, RGB and Lab sliders move together without Shift
+(toggled without `on`) and returns `{on}`. Both are kept in the preferences. Wherever a command takes
+a colour, `{"model":"lab","l":60,"a":40,"b":-30}` (L 0 to 100, a and b -128 to 127) stores a Lab
+colour and `{"model":"hsb","h":200,"s":0.8,"b":0.7}` (h 0 to 360, s and b 0 to 1) an RGB one; a value
+out of range is an error that names it. `color.gamut {color}` returns `{outOfGamut, error, nearest}`:
+whether the document's CMYK can print the colour, how far off its best print is (ΔE2000), and the
+closest printable CMYK colour or null.
 
 `ui.docking` returns the panel layout in use; `ui.inspect` includes the same object as
 `docking`:

@@ -1,10 +1,10 @@
-//! What more than one of the Swatches, Color and Gradient panels uses: the drag payloads, colours and gradient stops in command form, and the
+//! What more than one of the Swatches, Color and Gradient panels uses: colours and gradient stops in command form, and the
 //! selection on the gradient ramp.
 
 use serde_json::json;
 
 /// The Color Picker's fields for `color` (`None`: black): its values in its own model, so OK
-/// keeps a CMYK colour CMYK.
+/// keeps a CMYK colour CMYK and a Lab colour Lab.
 pub(crate) fn picker_fields(color: Option<designcraft_color::Color>, stroke: bool) -> serde_json::Value {
     let color = color.unwrap_or(designcraft_color::Color::BLACK);
     let mut f = json!({"target": if stroke { "stroke" } else { "fill" }, "hex": color.to_hex()});
@@ -18,18 +18,14 @@ pub(crate) fn picker_fields(color: Option<designcraft_color::Color>, stroke: boo
             f["rgb"] = json!([r, g, b].map(|v| f64::from(v) * 255.0));
         }
         designcraft_color::Color::Gray { .. } => f["model"] = json!("rgb"),
+        designcraft_color::Color::Lab { l, a, b } => {
+            f["model"] = json!("lab");
+            f["_lab"] = json!([l, a, b]);
+            f["_kept"] = json!({"model": "lab", "values": [l, a, b]});
+        }
     }
     f
 }
-
-/// A swatch dragged out of the Swatches panel (the Gradient panel's ramp takes it as a stop).
-#[derive(Clone, Debug)]
-pub struct SwatchDrag(pub String);
-
-/// The selection's gradient dragged from the Gradient panel's thumbnail (its swatch name): the
-/// Swatches panel takes it as a new gradient swatch.
-#[derive(Clone, Debug)]
-pub struct GradientDrag(pub String);
 
 /// A colour in `object.gradient` form, keeping its model (CMYK stays CMYK).
 pub(super) fn color_json(c: &designcraft_color::Color) -> serde_json::Value {
@@ -39,6 +35,7 @@ pub(super) fn color_json(c: &designcraft_color::Color) -> serde_json::Value {
         Color::Cmyk { c, m, y, k } => json!({"model": "cmyk", "c": c, "m": m, "y": y, "k": k}),
         Color::Gray { k } => json!({"model": "gray", "k": k}),
         Color::Rgb { .. } => json!(c.to_hex()),
+        Color::Lab { l, a, b } => json!({"model": "lab", "l": l, "a": a, "b": b}),
     }
 }
 

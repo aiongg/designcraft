@@ -37,7 +37,7 @@ impl Models {
         match c {
             Color::Rgb { .. } => self.rgb,
             Color::Cmyk { .. } => self.cmyk,
-            Color::Gray { .. } => false,
+            Color::Gray { .. } | Color::Lab { .. } => false,
         }
     }
 }

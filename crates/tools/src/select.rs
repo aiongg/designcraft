@@ -2320,6 +2320,7 @@ mod anchored_content_tests {
             unit: Unit::Points,
             stroke_in_front: false,
             loaded: None,
+            eyedropper: None,
         }
     }
 

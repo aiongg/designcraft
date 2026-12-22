@@ -48,6 +48,7 @@ fn prints_no_ink(d: &Document, name: &str, tint: f32) -> bool {
         Some(Color::Cmyk { c, m, y, k }) => [c, m, y, k].iter().all(|v| *v <= INK),
         Some(Color::Gray { k }) => k <= INK,
         Some(Color::Rgb { r, g, b }) => [r, g, b].iter().all(|v| *v >= 1.0 - INK),
+        Some(Color::Lab { l, a, b }) => l >= 100.0 * (1.0 - INK) && [a, b].iter().all(|v| v.abs() <= 100.0 * INK),
         None => false,
     }
 }

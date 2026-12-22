@@ -1,3 +1,4 @@
+mod apply_paint;
 #[cfg(not(target_arch = "wasm32"))]
 mod book_export;
 #[cfg(not(target_arch = "wasm32"))]
@@ -36,6 +37,7 @@ mod layer_merge_descendants;
 mod list_deletes;
 #[cfg(not(target_arch = "wasm32"))]
 mod output_settings;
+mod paint_target;
 mod param_keys;
 mod paste_levels;
 mod pdf_backend;
@@ -51,12 +53,15 @@ mod save_readability;
 mod save_state_atomicity;
 #[cfg(not(target_arch = "wasm32"))]
 mod scripting_guide;
+#[cfg(not(target_arch = "wasm32"))]
+mod stored_lab;
 mod story_marks;
 mod stroke_tint_range;
 mod structure;
 mod style_delete;
 mod style_groups;
 mod style_load_save;
+mod swatch_list;
 mod table_layout;
 mod table_rows_columns;
 mod table_style_apply;

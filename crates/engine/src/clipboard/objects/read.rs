@@ -132,6 +132,10 @@ fn untint(c: Color, t: f32) -> Color {
         Color::Cmyk { c, m, y, k } => Color::cmyk(ink(c), ink(m), ink(y), ink(k)),
         Color::Gray { k } => Color::gray(ink(k)),
         Color::Rgb { r, g, b } => Color::rgb(light(r), light(g), light(b)),
+        Color::Lab { l, a, b } => {
+            let ab = |v: f32| (v / t).clamp(-128.0, 127.0);
+            Color::lab((100.0 - (100.0 - l) / t).clamp(0.0, 100.0), ab(a), ab(b))
+        }
     }
 }
 
@@ -315,11 +319,9 @@ impl<'a> Reader<'a> {
             co::ColourSpace::Rgb => Color::rgb(v(0), v(1), v(2)),
             co::ColourSpace::Cmyk => Color::cmyk(v(0), v(1), v(2), v(3)),
             co::ColourSpace::Gray => Color::gray((1.0 - v(0)).clamp(0.0, 1.0)),
-            // As IDML import converts Lab swatches.
             co::ColourSpace::Lab => {
-                use designcraft_color::cms::lab;
-                let [r, g, b] = lab::xyz_to_srgb(lab::lab_to_xyz(lab::Lab::new(v(0), v(1), v(2))));
-                Color::rgb(r, g, b)
+                let designcraft_color::cms::Lab { l, a, b } = designcraft_color::cms::Lab::stored(v(0), v(1), v(2));
+                Color::lab(l, a, b)
             }
             _ => Color::BLACK,
         }

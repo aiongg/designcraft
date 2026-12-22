@@ -1249,6 +1249,7 @@ fn change(s: &mut Session, p: &Value) -> Result<Value> {
     let ChangeClip { plain, slice, mut left_out } = clip;
     let clip_text = ClipText { plain: &plain, formatted_len: slice.as_ref().map(|(sl, _)| sl.text.len()) };
     let whole = context.domain != Domain::Selection;
+    let clash = crate::clipboard::text_clash(s);
     let (count, changed, clipped, tables_as_text, removed) = s.edit(|d, sel| {
         let styles = d.styles.clone();
         let mut count = 0usize;
@@ -1298,7 +1299,7 @@ fn change(s: &mut Session, p: &Value) -> Result<Value> {
                 && clips.iter().any(|c| !c.is_empty())
                 && let Some(source) = source.take()
             {
-                super::edit::adopt_text(d, sl, &source);
+                super::edit::adopt_text(d, sl, &source, clash);
             }
             let clips_here = clips.iter().any(|c| !c.is_empty());
             let in_note = cell.is_some_and(|c| c.footnote_id().is_some());

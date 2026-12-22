@@ -7,19 +7,22 @@ mod color_panel;
 mod gradient_panel;
 mod list;
 mod marks;
-mod proxy;
 mod shared;
 
-pub use color_panel::{ColorMode, color_panel};
+pub use color_panel::color_panel;
+pub(crate) use color_panel::set_mode;
 pub use gradient_panel::gradient_panel;
 pub use list::{RowKey, show};
+pub(crate) use marks::mode_icon;
 #[cfg(test)]
 pub(crate) use marks::names_swatch;
 pub(crate) use shared::picker_fields;
 #[cfg(test)]
 pub(super) use shared::{GRAD_SEL, RampSel};
-pub use shared::{GradientDrag, SwatchDrag};
 
+/// The Color panel's colour entry, colour bar, gamut alert and Container and Text buttons.
+#[cfg(test)]
+mod color_entry_tests;
 #[cfg(test)]
 mod color_panel_defaults_tests;
 #[cfg(test)]
