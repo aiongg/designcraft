@@ -24,6 +24,8 @@ const MAX_PARENT_NAMES: usize = 1000;
 const SAME_SIZE: f64 = 0.01;
 
 const SEPARATOR: &str = "`pages`: `;` separates impositions and only file.printBooklet takes it";
+/// The refusal of a range with nothing in it, such as `,` or an empty list.
+const NO_PAGE: &str = "`pages` names no page";
 /// The refusal of a print whose pages are all on hidden spreads.
 const ALL_HIDDEN: &str = "every page of the range is on a hidden spread";
 const ALL_BLANK: &str = "no pages to print: every page in the range is blank";
@@ -31,12 +33,17 @@ const ALL_BLANK_OR_HIDDEN: &str = "no pages to print: every page in the range is
 /// Said when one job holds pages of several sizes.
 pub(super) const SIZES_DIFFER: &str = "The pages differ in size; the printer's scaling is applied to each";
 
-/// The parameters a print of the active document runs with for `given`: stored settings and page names resolved.
+/// The parameters a print of the active document runs with for `given`: stored settings and page names resolved. A range that
+/// names no page is refused here; what else is wrong with one is left to the command that reads it.
 pub(super) fn params(s: &Session, given: &Value) -> Result<Value> {
     if str_param(given, "pages").is_some_and(|text| text.contains(';')) {
         return Err(bad(PRINT, SEPARATOR));
     }
-    export::effective_params(s, PRINT, OutputKind::Print, given)
+    let p = export::effective_params(s, PRINT, OutputKind::Print, given)?;
+    if export::pages_param(PRINT, &p, s.doc()?.doc.page_count()).is_ok_and(|pages| pages.is_some_and(|pages| pages.is_empty())) {
+        return Err(bad(PRINT, NO_PAGE));
+    }
+    Ok(p)
 }
 
 /// The document `p` prints from: `doc`, or with `parentPages` a copy with those parent pages after its own
@@ -106,8 +113,9 @@ pub(super) struct Jobs {
 }
 
 /// The jobs `p` asks for, on the document [`printed_document`] gives for it. Pages on hidden spreads leave first, then with
-/// `printBlankPages: false` blank ones, then those `sequence` doesn't take. A layout with none left is no job; a print with
-/// none left is refused, as is one with a page larger than a PDF page can be. `separateSizes` makes a job for each size.
+/// `printBlankPages: false` blank ones, then those `sequence` doesn't take. A layout with none left, whichever of these took
+/// them, is no job, and a print without a job is refused. So is one with a page larger than a PDF page can be.
+/// `separateSizes` makes a job for each size.
 pub(super) fn visible_jobs(d: &Document, p: &Value, opts: &PdfOptions, order: &PageOrder) -> Result<Jobs> {
     let keep_blank = keeps_blank(p)?;
     let by_size = bool_opt(PRINT, p, "separateSizes", false)?;
@@ -267,7 +275,8 @@ pub fn print_range(doc: &Document, text: &str, numbering: PageNumbering) -> std:
     if text.contains(';') {
         return Err(SEPARATOR.to_owned());
     }
-    resolve_page_range(Some(doc), text, doc.page_count(), numbering).map_err(|e| e.to_string())
+    let pages = resolve_page_range(Some(doc), text, doc.page_count(), numbering).map_err(|e| e.to_string())?;
+    if pages.is_empty() { Err(NO_PAGE.to_owned()) } else { Ok(pages) }
 }
 
 /// `file.pageSizes`.
@@ -279,6 +288,9 @@ pub(super) fn sizes(s: &mut Session, p: &Value) -> Result<Value> {
     let spreads = bool_opt(PAGE_SIZES, p, "spreads", false)?;
     let d = &s.doc()?.doc;
     let pages = export::pages_param(PAGE_SIZES, p, d.page_count())?;
+    if pages.as_ref().is_some_and(Vec::is_empty) {
+        return Err(bad(PAGE_SIZES, NO_PAGE));
+    }
     let mut sizes = page_sizes(d, pages.as_deref(), spreads);
     for size in &mut sizes {
         if spreads {
