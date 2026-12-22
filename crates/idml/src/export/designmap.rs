@@ -6,7 +6,7 @@ impl<'a> Ex<'a> {
 
     /// `designmap.xml`: the document's root element, its parts, and the settings InDesign has no
     /// place for (custom footnote marks) as document labels.
-    pub(super) fn designmap(&mut self, masters: &[(String, Vec<u8>)], spreads: &[(String, Vec<u8>)], stories: &[(String, Vec<u8>)]) -> Vec<u8> {
+    pub(super) fn designmap(&mut self, masters: &[(String, Vec<u8>)], spreads: &[(String, Vec<u8>)], stories: &[(String, Vec<u8>)]) -> El {
         let d = self.d;
         let story_list: Vec<String> = d.stories.keys().map(|k| uid(k.0)).collect();
         let [x, y] = d.zero_point();
@@ -210,7 +210,7 @@ impl<'a> Ex<'a> {
         let prefix = format!("u{:x}", self.next + 1);
         self.next += 1;
         root.push(crate::xml::from_craft(craft_idml::model::root_color_group_el(&swatch_ids, &prefix)));
-        craft_idml::designmap_xml(&crate::xml::to_craft(&root))
+        root
     }
 }
 

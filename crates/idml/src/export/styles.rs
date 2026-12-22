@@ -3,12 +3,12 @@ use designcraft_doc::StyleKind;
 use super::common::{bool_s, color_percent, p, pkg_root, tint_value, with_props};
 use super::item::text_frame_pref;
 use super::story::with_list_tab;
-use super::{CHAR_BUILTINS, El, Ex, NO_PARA_ID, Node, OBJECT_BUILTINS, PARA_BUILTINS, Rule, TOC_STYLE_ID, TOC_STYLE_NAME, document, names, num, st};
+use super::{CHAR_BUILTINS, El, Ex, NO_PARA_ID, Node, OBJECT_BUILTINS, PARA_BUILTINS, Rule, TOC_STYLE_ID, TOC_STYLE_NAME, names, num, st};
 
 impl<'a> Ex<'a> {
     // ---------- Styles.xml ----------
 
-    pub(super) fn styles_part(&mut self) -> Vec<u8> {
+    pub(super) fn styles_part(&mut self) -> El {
         let d = self.d;
         let styles = d.styles.clone();
         let mut root = pkg_root("Styles");
@@ -162,7 +162,7 @@ impl<'a> Ex<'a> {
             let el = self.toc_style_el(i);
             root.push(el);
         }
-        document(&root)
+        root
     }
 
     fn object_style_transparency(&mut self, name: &str, e: &designcraft_doc::Effects) -> El {

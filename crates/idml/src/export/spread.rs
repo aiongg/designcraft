@@ -3,8 +3,9 @@ use std::collections::{HashMap, VecDeque};
 use super::common::{bool_s, uid};
 use super::{Affine, Document, El, Ex, PageSide, Spread, names, num};
 
-/// The IDML spread origin in our spread coordinates.
-pub(crate) fn spread_origin(sp: &Spread, facing: bool) -> (f64, f64) {
+/// The IDML spread origin in our spread coordinates: the binding spine (`facing`) or the middle of the spread, half
+/// way down its tallest page.
+pub fn spread_origin(sp: &Spread, facing: bool) -> (f64, f64) {
     let h = sp.pages.iter().map(|p| p.height).fold(0.0, f64::max);
     let b = sp.bounds();
     let ox = if facing {

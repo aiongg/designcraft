@@ -18,6 +18,7 @@ mod designmap;
 mod fonts_prefs;
 mod graphics;
 mod item;
+mod snippet;
 mod spread;
 mod story;
 mod styles;
@@ -30,6 +31,8 @@ use designmap::{CONTAINER, metadata_xmp};
 pub(crate) use item::corner_names;
 #[cfg(test)]
 pub(crate) use item::path_to_uri;
+pub(crate) use snippet::snippet_root;
+pub use spread::spread_origin;
 
 const NO_PARA_ID: &str = "ParagraphStyle/$ID/[No paragraph style]";
 /// The default TOC style, written for the first table of contents that has no saved TOC style of
@@ -203,7 +206,7 @@ impl<'a> Ex<'a> {
             let el = self.story_el(s);
             story_parts.push((name, document(&pkg_root("Story").child(el))));
         }
-        let styles = self.styles_part();
+        let styles = document(&self.styles_part());
         let mut masters = Vec::new();
         for sp in &d.parents {
             let name = format!("MasterSpreads/MasterSpread_{}.xml", uid(sp.id.0));
@@ -216,10 +219,10 @@ impl<'a> Ex<'a> {
             let el = self.spread_el_doc(sp, si);
             spreads.push((name, document(&pkg_root("Spread").child(el))));
         }
-        let graphic = self.graphic_part();
-        let fonts = self.fonts_part();
+        let graphic = craft_idml::part_xml(&self.graphic_part());
+        let fonts = craft_idml::part_xml(&self.fonts_part());
         let prefs = self.prefs_part();
-        let designmap = self.designmap(&masters, &spreads, &story_parts);
+        let designmap = craft_idml::designmap_xml(&crate::xml::to_craft(&self.designmap(&masters, &spreads, &story_parts)));
 
         parts.push(("META-INF/container.xml".to_string(), CONTAINER.as_bytes().to_vec()));
         parts.push(("META-INF/metadata.xml".to_string(), metadata_xmp(d).into_bytes()));
