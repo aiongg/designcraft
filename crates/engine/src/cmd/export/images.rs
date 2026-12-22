@@ -5,7 +5,8 @@ use std::collections::HashSet;
 
 use designcraft_compose::FrameText;
 use designcraft_doc::{AnchoredSel, Content, Document, Item, ItemId, SpreadRef};
-use designcraft_geom::{Affine, Rect, Unit, format_measure_prec};
+use designcraft_geom::units::format_measure_prec;
+use designcraft_geom::{Affine, Rect, Unit};
 use designcraft_render::{ImageColor, ImageFileOptions, MAX_PAGE_PIXELS, MAX_SIDE, Renderer};
 
 use super::formats::write_file;
@@ -359,6 +360,8 @@ struct Plan {
     warnings: Vec<String>,
     /// For an export of objects, every object it draws.
     drawn: Option<HashSet<ItemId>>,
+    /// How many pages asked for were left out because their spread is hidden.
+    skipped_hidden: usize,
 }
 
 impl Plan {
@@ -509,11 +512,11 @@ fn plan(s: &Session, p: &Value, id: &str, kind: Kind) -> Result<Plan> {
     let (quality, progressive, suffix) = (quality_param(id, p)?, progressive_param(id, p)?, suffix_param(id, p)?);
     let (embed_profile, anti_alias) = (flag_or(id, p, "embedProfile", true)?, flag_or(id, p, "antiAlias", true)?);
     let color = color_param(id, p, kind)?;
-    for key in ["includeHiddenSpreads", "simulateOverprint"] {
-        if flag(id, p, key)? {
-            return Err(bad(id, format!("{key} isn't available yet")));
-        }
+    if flag(id, p, "simulateOverprint")? {
+        return Err(bad(id, "simulateOverprint isn't available yet"));
     }
+    let include_hidden = flag(id, p, "includeHiddenSpreads")?;
+    let left_out = |sr: SpreadRef| !include_hidden && st.doc.spread(sr).is_some_and(|sp| sp.hidden);
     let (bleed, spreads) = (flag(id, p, "bleed")?, flag(id, p, "spreads")?);
     let width = pixel_dim_param(id, p, "width")?;
     let height = pixel_dim_param(id, p, "height")?;
@@ -562,8 +565,10 @@ fn plan(s: &Session, p: &Value, id: &str, kind: Kind) -> Result<Plan> {
         _ => flag(id, p, "transparent")?,
     };
     let mut plan_warnings = Vec::new();
+    let mut skipped_hidden = 0;
     let mut drawn = None;
     let targets: Vec<Target> = if let Some(objects) = objects {
+        const HIDDEN: &str = "the selection is on a hidden spread";
         const NOTHING: &str = "nothing to export: the selected objects are hidden or don't print";
         let bounds_opts = designcraft_render::RenderOptions { printing_only: true, ..Default::default() };
         let (ids, anchored) = match objects {
@@ -577,6 +582,9 @@ fn plan(s: &Session, p: &Value, id: &str, kind: Kind) -> Result<Plan> {
             let Some((sr, rect)) = designcraft_render::anchored_visual_bounds(&st.doc, &s.cache, anchored, &bounds_opts) else {
                 return Err(bad(id, NOTHING));
             };
+            if left_out(sr) {
+                return Err(bad(id, HIDDEN));
+            }
             let pages = spread_pages(&st.doc, sr);
             let label = target_label(sr, &pages, "selection");
             let size = (rect.width(), rect.height());
@@ -601,10 +609,17 @@ fn plan(s: &Session, p: &Value, id: &str, kind: Kind) -> Result<Plan> {
                 SpreadRef::Doc(i) => (0u8, i),
                 SpreadRef::Parent(i) => (1u8, i),
             });
+            if by_spread.iter().all(|(sr, _)| left_out(*sr)) {
+                return Err(bad(id, HIDDEN));
+            }
             let mut out = Vec::new();
             for (sr, spread_ids) in by_spread {
                 let pages = spread_pages(&st.doc, sr);
                 let label = target_label(sr, &pages, "selection");
+                if left_out(sr) {
+                    plan_warnings.push(format!("Selection on {label} is on a hidden spread and was skipped."));
+                    continue;
+                }
                 let Some(rect) = designcraft_render::items_visual_bounds(&st.doc, &s.cache, sr, &spread_ids, &bounds_opts) else {
                     plan_warnings.push(format!("Selection on {label} has nothing printable and was skipped."));
                     continue;
@@ -644,6 +659,9 @@ fn plan(s: &Session, p: &Value, id: &str, kind: Kind) -> Result<Plan> {
             }
             (sr, area, spread_pages(&st.doc, sr))
         };
+        if left_out(sr) {
+            return Err(bad(id, "the area is on a hidden spread"));
+        }
         let label = target_label(sr, &pages, "area");
         let subject = "the area".to_string();
         let pixels = target_pixels(rect, ppi, width, height).ok_or_else(|| bad(id, size_error(&subject, ppi, width, height)))?;
@@ -656,6 +674,16 @@ fn plan(s: &Session, p: &Value, id: &str, kind: Kind) -> Result<Plan> {
         if pages.is_empty() {
             return Err(bad(id, "no pages to export"));
         }
+        let pages = if include_hidden {
+            pages
+        } else {
+            let (visible, skipped) = st.doc.visible_pages(Some(&pages));
+            if visible.is_empty() {
+                return Err(bad(id, "every page of the range is on a hidden spread"));
+            }
+            skipped_hidden = skipped;
+            visible
+        };
         if spreads {
             let mut by_spread: std::collections::BTreeMap<usize, Vec<usize>> = std::collections::BTreeMap::new();
             for &abs in &pages {
@@ -711,7 +739,7 @@ fn plan(s: &Session, p: &Value, id: &str, kind: Kind) -> Result<Plan> {
         })
         .collect();
     let warnings = plan_warnings;
-    Ok(Plan { targets, names, suffix, quality, progressive, embed_profile, anti_alias, color, transparent, path, warnings, drawn })
+    Ok(Plan { targets, names, suffix, quality, progressive, embed_profile, anti_alias, color, transparent, path, warnings, drawn, skipped_hidden })
 }
 
 /// The files the image export `command` (`file.exportPng`, …) writes with `p`, in order, once its
@@ -747,7 +775,7 @@ pub(super) fn image_preview(s: &mut Session, p: &Value) -> Result<Value> {
     let targets = plan(s, p, ID, kind)?.targets;
     let t = targets.first().ok_or_else(|| bad(ID, "no pages to export"))?;
     Ok(json!({
-        "width": t.pixels.0, "height": t.pixels.1, "widthPt": t.rect.width(), "heightPt": t.rect.height(), "ppi": t.ppi.0, "images": targets.len()
+        "width": t.pixels.0, "height": t.pixels.1, "widthPt": t.rect.width(), "heightPt": t.rect.height(), "ppi": t.ppi.0, "ppiVertical": t.ppi.1, "images": targets.len()
     }))
 }
 
@@ -755,7 +783,8 @@ fn export_images(s: &mut Session, p: &Value, id: &str, kind: Kind) -> Result<Val
     let st = s.doc()?;
     let plan = plan(s, p, id, kind)?;
     let files = plan.path.as_deref().map(|path| plan.files(path));
-    let Plan { targets, quality, progressive, embed_profile, anti_alias, color, transparent, warnings: plan_warnings, drawn, .. } = plan;
+    let Plan { targets, quality, progressive, embed_profile, anti_alias, color, transparent, warnings: plan_warnings, drawn, skipped_hidden, .. } =
+        plan;
     let cms = designcraft_color::cms::for_document(&st.doc.color_profiles);
 
     let shown: Vec<usize> = targets.iter().flat_map(|t| t.pages.iter().copied()).collect();
@@ -803,7 +832,7 @@ fn export_images(s: &mut Session, p: &Value, id: &str, kind: Kind) -> Result<Val
             let page = pages.first().copied().map(Value::from).unwrap_or(Value::Null);
             let mut entry = json!({
                 "page": page, "pages": pages, "label": label, "bytes": bytes.len(), "width": width, "height": height,
-                "ppi": t.ppi.0, "colorSpace": color_name(color)
+                "ppi": t.ppi.0, "ppiVertical": t.ppi.1, "colorSpace": color_name(color)
             });
             if t.only.is_some() || t.only_anchored.is_some() {
                 let anchored = t.only_anchored.and_then(|a| a.object(&st.doc)).map(|o| o.item.id);
@@ -832,7 +861,7 @@ fn export_images(s: &mut Session, p: &Value, id: &str, kind: Kind) -> Result<Val
         }
     }
     let key = if files.is_some() { "files" } else { "images" };
-    Ok(json!({key: out, "pages": shown.len(), "warnings": warnings}))
+    Ok(json!({key: out, "pages": shown.len(), "skippedHidden": skipped_hidden, "warnings": warnings}))
 }
 
 /// Whether `path` ends in a separator, `.` or `..`.
@@ -1204,6 +1233,13 @@ mod tests {
         let mut s = pages_with_a_box(1);
         let item = s.execute("frame.create", &json!({"rect": [20, 5, 50.5, 25.2]})).unwrap()["id"].clone();
         s.execute("object.fill", &json!({"ids": [item], "swatch": "[Black]"})).unwrap();
+        // An object on a parent has no page, and nothing of the parent's own pages is drawn.
+        let on_parent = s.execute("frame.create", &json!({"spread": {"kind": "parent", "index": 0}, "rect": [0, 0, 10, 10]})).unwrap()["id"].clone();
+        s.execute("object.fill", &json!({"ids": [on_parent], "swatch": "[Black]"})).unwrap();
+        let r = s.execute("file.exportPng", &json!({"items": [on_parent], "ppi": 72})).unwrap();
+        assert_eq!((r["images"][0]["width"].as_u64(), r["images"][0]["page"].clone()), (Some(10), serde_json::Value::Null), "{r}");
+        s.execute("edit.clear", &json!({"ids": [on_parent]})).unwrap();
+
         // A second object on top leaves no mark: only the first is asked for.
         let over = s.execute("frame.create", &json!({"rect": [20, 5, 30, 25]})).unwrap()["id"].clone();
         s.execute("object.fill", &json!({"ids": [over], "swatch": "[Paper]"})).unwrap();
@@ -1260,6 +1296,128 @@ mod tests {
         };
         assert!(warnings(&mut s, &full) > 0);
         assert_eq!(warnings(&mut s, &plain), 0);
+    }
+
+    /// `^P` follows `pageNumbering`, `^S` is the size in the document's units, and an export with
+    /// a `path` writes the files [`image_files`] names.
+    #[test]
+    fn several_files_are_named_by_the_suffix() {
+        let dir = temp_dir("suffix");
+        let mut s = Session::new();
+        s.execute("file.new", &json!({"pages": 3, "facingPages": false, "width": 72, "height": 36})).unwrap();
+        s.execute("layout.section", &json!({"page": 1, "prefix": "App:", "includePrefix": true, "startNumber": 1})).unwrap();
+        s.edit(|doc, _| {
+            doc.settings.horizontal_units = designcraft_geom::Unit::Inches;
+            Ok(serde_json::Value::Null)
+        })
+        .unwrap();
+        let path = dir.join("Out.png").to_string_lossy().into_owned();
+        let names = |s: &Session, more: serde_json::Value| -> Vec<String> {
+            let mut p = json!({"path": path, "ppi": 72});
+            p.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+            let files = super::image_files(s, "file.exportPng", &p).unwrap();
+            files.iter().map(|f| std::path::Path::new(f).file_name().unwrap().to_string_lossy().into_owned()).collect()
+        };
+        assert_eq!(names(&s, json!({})), ["Out-1.png", "Out-2.png", "Out-3.png"], "positions, as `pages` names them");
+        assert_eq!(names(&s, json!({"pageNumbering": "section"})), ["Out-1.png", "Out-App-1.png", "Out-App-2.png"]);
+        assert_eq!(names(&s, json!({"suffix": "-^S", "pages": "1-2"})), ["Out-1x0.5in.png", "Out-1x0.5in-2.png"]);
+        assert_eq!(names(&s, json!({"suffix": "-^S", "pages": "3"})), ["Out.png"], "one file keeps its name");
+
+        let r = s.execute("file.exportPng", &json!({"path": path, "ppi": 72, "suffix": "-v^#"})).unwrap();
+        assert_eq!(r["files"].as_array().unwrap().len(), 3);
+        for name in names(&s, json!({"suffix": "-v^#"})) {
+            assert!(dir.join(&name).is_file(), "{name}");
+        }
+        assert!(s.execute("file.exportPng", &json!({"suffix": "x".repeat(80), "ppi": 72})).is_ok());
+        for (suffix, says) in [(json!("x".repeat(10_000)), "limited to 80 characters"), (json!(5), "suffix must be text")] {
+            let err = s.execute("file.exportPng", &json!({"suffix": suffix})).unwrap_err().to_string();
+            assert!(err.contains(says), "{err}");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Named qualities are their numbers, progressive and baseline files show the same picture,
+    /// and the profile is embedded unless it is turned off or the image is grey.
+    #[test]
+    fn jpeg_options_reach_the_file() {
+        let mut s = pages_with_a_box(1);
+        let jpeg = |s: &mut Session, p: serde_json::Value| {
+            let r = s.execute("file.exportJpeg", &p).unwrap();
+            base64_decode(r["images"][0]["base64"].as_str().unwrap())
+        };
+        assert_eq!(jpeg(&mut s, json!({"quality": "medium"})), jpeg(&mut s, json!({"quality": 70})));
+        let baseline = jpeg(&mut s, json!({"ppi": 72}));
+        let progressive = jpeg(&mut s, json!({"ppi": 72, "jpegFormat": "progressive"}));
+        let scans = |b: &[u8]| b.windows(2).filter(|w| *w == [0xFF, 0xDA]).count();
+        assert!(scans(&baseline) == 1 && scans(&progressive) > 1);
+        let picture = |b: &[u8]| designcraft_images::decode_rgba(b).unwrap().into_raw();
+        assert_eq!(picture(&baseline), picture(&progressive));
+        let profile = |b: &[u8]| b.windows(11).any(|w| w == b"ICC_PROFILE");
+        for (p, embedded) in [
+            (json!({"ppi": 72}), true),
+            (json!({"ppi": 72, "embedProfile": false}), false),
+            (json!({"ppi": 72, "colorSpace": "cmyk"}), true),
+            (json!({"ppi": 72, "colorSpace": "gray"}), false),
+        ] {
+            assert_eq!(profile(&jpeg(&mut s, p.clone())), embedded, "{p}");
+        }
+        let err = s.execute("file.exportJpeg", &json!({"jpegFormat": "optimized"})).unwrap_err().to_string();
+        assert!(err.contains("jpegFormat must be baseline or progressive"), "{err}");
+    }
+
+    /// `ppi: "images"` is the sharpest placed image of what is exported: scaling an image down
+    /// raises it, a page without images has the default.
+    #[test]
+    fn the_resolution_can_be_that_of_the_sharpest_placed_image() {
+        let mut s = Session::new();
+        s.execute("file.new", &json!({"pages": 2, "facingPages": false, "width": 300, "height": 200})).unwrap();
+        let png = designcraft_images::png_from_rgba(100, 100, vec![128; 100 * 100 * 4]).unwrap();
+        let placed = |s: &mut Session, x: f64, side: f64| {
+            let p = json!({"name": "a.png", "base64": crate::cmd::base64_encode(&png), "x": x, "y": 10, "width": side});
+            s.execute("file.place", &p).unwrap()["id"].clone()
+        };
+        let small = placed(&mut s, 10.0, 24.0);
+        let large = placed(&mut s, 60.0, 72.0);
+        let ppi = |s: &mut Session, mut p: serde_json::Value| {
+            p["ppi"] = json!("images");
+            p["format"] = json!("png");
+            s.execute("file.imagePreview", &p).unwrap()["ppi"].as_f64().unwrap()
+        };
+        let (sharp, soft) = (ppi(&mut s, json!({"items": [small]})), ppi(&mut s, json!({"items": [large]})));
+        assert!(sharp > soft, "{sharp} / {soft}");
+        assert_eq!(ppi(&mut s, json!({"pages": "1"})), sharp, "the sharpest one counts");
+        assert_eq!(ppi(&mut s, json!({"area": [50, 0, 200, 100]})), soft, "outside the area");
+        let default = s.execute("file.imagePreview", &json!({"format": "png"})).unwrap()["ppi"].as_f64().unwrap();
+        assert_eq!(ppi(&mut s, json!({"pages": "2"})), default);
+    }
+
+    /// Pages on hidden spreads stay out, and are counted, unless they are asked for.
+    #[test]
+    fn hidden_spreads_are_left_out_unless_included() {
+        let mut s = pages_with_a_box(3);
+        let on_second = s.execute("frame.create", &json!({"spread": 1, "rect": [10, 10, 40, 40]})).unwrap()["id"].clone();
+        s.execute("object.fill", &json!({"ids": [on_second], "swatch": "[Black]"})).unwrap();
+        s.edit(|doc, _| {
+            std::sync::Arc::make_mut(&mut doc.spreads[1]).hidden = true;
+            Ok(serde_json::Value::Null)
+        })
+        .unwrap();
+        let pages = |r: &serde_json::Value| r["images"].as_array().unwrap().iter().map(|i| i["page"].as_u64().unwrap()).collect::<Vec<_>>();
+        let r = s.execute("file.exportPng", &json!({"ppi": 72, "pages": "2-3"})).unwrap();
+        assert_eq!((pages(&r), r["skippedHidden"].as_u64()), (vec![3], Some(1)));
+        let r = s.execute("file.exportPng", &json!({"ppi": 72, "pages": "2-3", "includeHiddenSpreads": true})).unwrap();
+        assert_eq!((pages(&r), r["skippedHidden"].as_u64()), (vec![2, 3], Some(0)));
+        for (p, says) in [
+            (json!({"pages": "2"}), "every page of the range is on a hidden spread"),
+            (json!({"items": [on_second]}), "the selection is on a hidden spread"),
+            (json!({"spread": 1, "area": [0, 0, 10, 10]}), "the area is on a hidden spread"),
+        ] {
+            let err = s.execute("file.exportPng", &p).unwrap_err().to_string();
+            assert!(err.contains(says), "{p}: {err}");
+            let mut included = p.clone();
+            included["includeHiddenSpreads"] = json!(true);
+            assert!(s.execute("file.exportPng", &included).is_ok(), "{p}");
+        }
     }
 
     /// Custom area export renders only the requested rectangle on the chosen page or spread.
