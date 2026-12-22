@@ -388,7 +388,8 @@ pub(crate) fn select_parent_row(app: &mut DesignApp, id: SpreadId) {
 /// that the page commands act on the current page. The ones that delete don't while a parent stays selected
 /// ([`selected_pages`]).
 pub(crate) fn follow_parent(app: &mut DesignApp) {
-    let Some(st) = app.session.active() else { return };
+    // The current parent is the focused pane's: drawing the other pane, which runs this too, changes no row.
+    let Some(st) = app.session.active().filter(|_| app.pane == app.focus_pane) else { return };
     let uid = st.uid;
     let picked = explicit_selection(app, &st.doc);
     if !st.editing_parents {

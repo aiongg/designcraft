@@ -225,7 +225,7 @@ fn paint_render(app: &DesignApp, painter: &egui::Painter, xf: &Xf, doc: &Documen
 fn present_click(app: &mut DesignApp, ui: &egui::Ui, resp: &egui::Response, rect: Rect) {
     if resp.secondary_clicked() {
         step_spread(app, -1);
-        present_fit(app, rect);
+        present_fit(app, rect, None);
     } else if resp.clicked() {
         // The release that made the click says which modifiers were down.
         let mac = ui.ctx().os() == egui::os::OperatingSystem::Mac;
@@ -238,7 +238,7 @@ fn present_click(app: &mut DesignApp, ui: &egui::Ui, resp: &egui::Response, rect
             back(&release.unwrap_or(i.modifiers))
         });
         step_spread(app, if back { -1 } else { 1 });
-        present_fit(app, rect);
+        present_fit(app, rect, None);
     }
 }
 
@@ -330,6 +330,10 @@ pub fn show(app: &mut DesignApp, ui: &mut egui::Ui) {
     let rulers = app.ui.rulers && !presenting && rot == 0;
     let screen = if rulers { Rect::from_min_max(full.min + vec2(RULER, RULER), full.max) } else { full };
     let rect = view_rect(screen, rot);
+    // A view keeps its top left corner when its canvas changes size, so its middle moves, zoomed out to another spread.
+    // Presentation goes on with the spread that was current before, also when it starts and takes the whole screen.
+    let resized = presenting && app.canvas_rect.is_some_and(|before| before.size() != rect.size());
+    let presented = if resized { current_spread(app) } else { None };
     app.canvas_rect = Some(rect);
     // Not a Tab stop: egui's Tab traversal never lands on the canvas (the framework's panels cycle among themselves and Tab on
     // the page hides them). A widget that is not `FOCUSABLE` cannot hold focus either (egui drops it where the widget is
@@ -349,7 +353,7 @@ pub fn show(app: &mut DesignApp, ui: &mut egui::Ui) {
         // The view kept for the end of Presentation is that of the pane with the focus, so no other is fitted: one is
         // drawn once more when Presentation starts in the middle of a pass.
         if input::keyboard_pane(app) {
-            present_fit(app, rect);
+            present_fit(app, rect, presented);
             present_click(app, ui, &resp, rect);
         }
     } else {
