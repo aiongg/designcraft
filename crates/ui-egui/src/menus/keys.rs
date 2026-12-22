@@ -88,9 +88,20 @@ pub fn window_escape(app: &mut DesignApp, ctx: &egui::Context) {
         app.ui.palette = None;
     } else if app.ui.screen_mode == ScreenMode::Presentation {
         let _ = app.run("view.togglePresentation", json!({}));
+    } else if escape_is_the_place_cursors(app) {
+        // The canvas never saw this press.
+        if app.ui.flyout.is_none() {
+            crate::canvas::escape_to_tool(app);
+        }
     } else if !app.session.wants_text() && app.session.tool_id() != "selection" && !app.session.tool_busy() && app.ui.flyout.is_none() {
         app.select_tool("selection");
     }
+}
+
+/// Whether Escape is for what waits in the place cursor: its tool drops the current file, or the caption that waits, and
+/// goes back to the Selection tool itself after the last one. Another tool would empty the whole cursor.
+fn escape_is_the_place_cursors(app: &DesignApp) -> bool {
+    app.session.tool_id() == "placeGun"
 }
 
 /// Whether something other than the shortcuts has the keyboard: a dialog or Quick Apply, an input
@@ -299,8 +310,14 @@ fn run_keys(app: &mut DesignApp, ctx: &egui::Context, keys: Keys, typing: bool) 
             }
         }
     }
-    // Esc with no shortcut of its own goes back to the Selection tool.
-    if keys.escape && !typing && app.session.tool_id() != "selection" && !app.session.tool_busy() && app.ui.flyout.is_none() {
+    // Esc with no shortcut of its own goes back to the Selection tool. The place cursor's stays in the input for the canvas.
+    if keys.escape
+        && !typing
+        && !escape_is_the_place_cursors(app)
+        && app.session.tool_id() != "selection"
+        && !app.session.tool_busy()
+        && app.ui.flyout.is_none()
+    {
         app.select_tool("selection");
     }
 }
