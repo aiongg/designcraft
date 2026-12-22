@@ -494,6 +494,54 @@ fn control_paste(app: &mut DesignApp, ctx: &egui::Context, p: &Value) -> Outcome
     ok(Value::Null)
 }
 
+/// `ui.key`: a key pressed and released with its modifiers, and the text it types.
+fn control_key(app: &mut DesignApp, ctx: &egui::Context, p: &Value) -> Outcome {
+    let s = |k: &str| p.get(k).and_then(Value::as_str);
+    let Some(k) = s("key").and_then(key_from) else { return err("unknown or missing `key`") };
+    let b = |n: &str| p.get(n).and_then(Value::as_bool).unwrap_or(false);
+    let m = egui::Modifiers { alt: b("alt"), ctrl: b("ctrl"), shift: b("shift"), mac_cmd: b("cmd") && cfg!(target_os = "macos"), command: b("cmd") };
+    app.control_synthetic.push(egui::Event::Key { key: k, physical_key: None, pressed: true, repeat: false, modifiers: m });
+    app.control_synthetic.push(egui::Event::Key { key: k, physical_key: None, pressed: false, repeat: false, modifiers: m });
+    if let Some(t) = s("text") {
+        app.control_synthetic.push(egui::Event::Text(t.to_string()));
+    }
+    ctx.request_repaint();
+    ok(Value::Null)
+}
+
+/// `ui.text`: text typed into the focused field, or at the document's insertion point.
+fn control_text(app: &mut DesignApp, ctx: &egui::Context, p: &Value) -> Outcome {
+    let s = |k: &str| p.get(k).and_then(Value::as_str);
+    let Some(text) = s("text") else { return err("missing `text`") };
+    // Focused widgets retain the synthetic keyboard route. Document automation uses
+    // the explicit caret independently of the active tool, unlike ordinary typing.
+    if ctx.text_edit_focused() || app.ui.dialog.is_some() || app.ui.palette.is_some() {
+        app.control_synthetic.push(egui::Event::Text(text.to_string()));
+        ctx.request_repaint();
+        ok(Value::Null)
+    } else {
+        if app.session.active().is_none_or(|st| st.selection.text.is_none_or(|t| st.doc.text_story(t.story, t.cell).is_none())) {
+            return err("no valid text insertion point: use text.select or text.placeCaret first");
+        }
+        wrap(app.run("text.insert", json!({"text": text})))
+    }
+}
+
+/// `ui.ime`: an input method's preedit text, its commit, or both.
+fn control_ime(app: &mut DesignApp, ctx: &egui::Context, p: &Value) -> Outcome {
+    let s = |k: &str| p.get(k).and_then(Value::as_str);
+    let n = |v: &Value| v.as_u64().and_then(|n| usize::try_from(n).ok());
+    if let Some(text) = s("preedit") {
+        let active = p.get("active").and_then(Value::as_array).and_then(|a| Some(n(a.first()?)?..n(a.get(1)?)?));
+        app.control_synthetic.push(egui::Event::Ime(egui::ImeEvent::Preedit { text: text.to_string(), active_range_chars: active }));
+    }
+    if let Some(text) = s("commit") {
+        app.control_synthetic.push(egui::Event::Ime(egui::ImeEvent::Commit(text.to_string())));
+    }
+    ctx.request_repaint();
+    ok(Value::Null)
+}
+
 fn handle_request(app: &mut DesignApp, ctx: &egui::Context, req: &ControlRequest) -> Outcome {
     let p = &req.params;
     let s = |k: &str| p.get(k).and_then(Value::as_str);
@@ -523,24 +571,7 @@ fn handle_request(app: &mut DesignApp, ctx: &egui::Context, req: &ControlRequest
         "ui.tool.select" => wrap(app.run("tool.select", json!({"tool": s("tool").unwrap_or("")}))),
         "ui.tool.list" => ok(serde_json::to_value(designcraft_tools::TOOL_GROUPS).unwrap_or_default()),
         "ui.pointer" => control_pointer(app, ctx, p),
-        "ui.key" => {
-            let Some(k) = s("key").and_then(key_from) else { return err("unknown or missing `key`") };
-            let b = |n: &str| p.get(n).and_then(Value::as_bool).unwrap_or(false);
-            let m = egui::Modifiers {
-                alt: b("alt"),
-                ctrl: b("ctrl"),
-                shift: b("shift"),
-                mac_cmd: b("cmd") && cfg!(target_os = "macos"),
-                command: b("cmd"),
-            };
-            app.control_synthetic.push(egui::Event::Key { key: k, physical_key: None, pressed: true, repeat: false, modifiers: m });
-            app.control_synthetic.push(egui::Event::Key { key: k, physical_key: None, pressed: false, repeat: false, modifiers: m });
-            if let Some(t) = s("text") {
-                app.control_synthetic.push(egui::Event::Text(t.to_string()));
-            }
-            ctx.request_repaint();
-            ok(Value::Null)
-        }
+        "ui.key" => control_key(app, ctx, p),
         // What Ctrl/Cmd+V delivers from the system clipboard: text, SVG markup copied in an
         // illustration app (pasted as editable paths when no text is being edited), or an image
         // (`image`: an image file as base64, pasted as a placed image).
@@ -562,33 +593,8 @@ fn handle_request(app: &mut DesignApp, ctx: &egui::Context, req: &ControlRequest
             ok(Value::Null)
         }
         "ui.click" | "ui.drag" => control_click(app, ctx, req),
-        "ui.text" => {
-            let Some(text) = s("text") else { return err("missing `text`") };
-            // Focused widgets retain the synthetic keyboard route. Document automation uses
-            // the explicit caret independently of the active tool, unlike ordinary typing.
-            if ctx.text_edit_focused() || app.ui.dialog.is_some() || app.ui.palette.is_some() {
-                app.control_synthetic.push(egui::Event::Text(text.to_string()));
-                ctx.request_repaint();
-                ok(Value::Null)
-            } else {
-                if app.session.active().is_none_or(|st| st.selection.text.is_none_or(|t| st.doc.text_story(t.story, t.cell).is_none())) {
-                    return err("no valid text insertion point: use text.select or text.placeCaret first");
-                }
-                wrap(app.run("text.insert", json!({"text": text})))
-            }
-        }
-        "ui.ime" => {
-            let n = |v: &Value| v.as_u64().and_then(|n| usize::try_from(n).ok());
-            if let Some(text) = s("preedit") {
-                let active = p.get("active").and_then(Value::as_array).and_then(|a| Some(n(a.first()?)?..n(a.get(1)?)?));
-                app.control_synthetic.push(egui::Event::Ime(egui::ImeEvent::Preedit { text: text.to_string(), active_range_chars: active }));
-            }
-            if let Some(text) = s("commit") {
-                app.control_synthetic.push(egui::Event::Ime(egui::ImeEvent::Commit(text.to_string())));
-            }
-            ctx.request_repaint();
-            ok(Value::Null)
-        }
+        "ui.text" => control_text(app, ctx, p),
+        "ui.ime" => control_ime(app, ctx, p),
         "ui.set" => {
             let mut r = Ok(Value::Null);
             r = both(r, set_theme(app, p).map(|()| Value::Null));

@@ -276,6 +276,252 @@ fn separate_files_with_names_too_long_write_nothing() {
     assert_eq!(names(dir.path()).len(), 1);
 }
 
+/// A password in the wrong place never gives an open file, also through the commands that take the options of
+/// file.exportPdf in an object of their own. A refusal quotes no value.
+#[test]
+fn a_misplaced_password_never_gives_an_open_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("open.pdf");
+    let mut s = session(1);
+    let secret = json!("hunter2");
+    let misplaced = [
+        json!({"openPassword": secret}),
+        json!({"password": secret}),
+        json!({"Security": {"openPassword": secret}}),
+        json!({"marks": {"crop": true, "openPassword": secret}}),
+        json!({"compression": {"color": {"password": secret}}}),
+        json!({"bleed": {"openPassword": secret}}),
+        json!({"pages": [{"openPassword": secret}]}),
+        json!({"security": {"password": secret}}),
+        json!({"security": "hunter2"}),
+    ];
+    for options in misplaced {
+        let folder = dir.path().join("package");
+        let mut export = options.clone();
+        export["path"] = json!(path);
+        let commands = [
+            ("file.exportPdf", export),
+            ("file.export", json!({"format": "pdf", "path": path, "options": options})),
+            ("file.package", json!({"dir": folder, "pdf": options})),
+            ("file.pdfSummary", options.clone()),
+            ("document.outputSettings", json!({"kind": "pdfExport", "settings": options})),
+        ];
+        for (id, params) in commands {
+            let e = match s.execute(id, &params) {
+                Ok(r) => panic!("{id} takes {params}: {r}"),
+                Err(e) => e.to_string(),
+            };
+            assert!(!e.contains("hunter2"), "{id}: {e}");
+        }
+        assert!(!path.exists() && !folder.exists(), "{options}");
+    }
+    let empty = s.execute("file.exportPdf", &json!({"security": {"openPassword": ""}})).unwrap();
+    assert!(empty["encrypted"] == false && empty["warnings"].to_string().contains("isn't protected"), "{empty}");
+}
+
+/// A value of the wrong type is refused by its key, not passed over or quoted.
+#[test]
+fn a_value_of_the_wrong_type_is_refused_by_its_key() {
+    let mut s = session(1);
+    let texts = ["path", "title", "author", "standard", "compatibility", "view", "pageLayout", "fileSuffix", "exportLayers"];
+    let flags = [
+        "spreads",
+        "bleed",
+        "tagged",
+        "media",
+        "compressImages",
+        "fullScreen",
+        "bookmarksPanel",
+        "thumbnails",
+        "createLayers",
+        "ignoreSpreadOverrides",
+    ];
+    let wrong = texts.map(|k| (k, json!(4711))).into_iter().chain(flags.map(|k| (k, json!("s3cret"))));
+    let inside = [("marks", json!("s3cret")), ("marks", json!({"weight": "s3cret"})), ("marks", json!({"corner": true}))];
+    let numbers = [("advanceSeconds", json!("s3cret")), ("fontSubsetPercent", json!("s3cret")), ("created", json!("s3cret"))];
+    let objects = [("compression", json!({"color": {"ppi": "s3cret"}})), ("output", json!({"conversion": "s3cret"})), ("output", json!("s3cret"))];
+    for (key, value) in wrong.chain(inside).chain(numbers).chain(objects) {
+        let e = refusal(&mut s, json!({key: value}));
+        assert!(e.contains(key) && !e.contains("s3cret") && !e.contains("4711"), "{key}: {e}");
+    }
+}
+
+/// A link on the page is an action and an annotation inside the bleed box, which no PDF/X file may have: it is left out
+/// with a warning, and the checker finds one in a file from elsewhere.
+#[test]
+fn a_pdfx_file_has_no_links_and_says_so() {
+    let mut s = session(1);
+    let id = s.execute("frame.create", &json!({"rect": [72, 300, 200, 400]})).unwrap()["id"].clone();
+    s.execute("hyperlink.create", &json!({"url": "https://example.com/", "ids": [id]})).unwrap();
+    let mut export = |standard: &str| {
+        let r = s.execute("file.exportPdf", &json!({"standard": standard, "compatibility": "1.4"})).unwrap();
+        let pdf = designcraft_engine::cmd::base64_decode(r["base64"].as_str().unwrap());
+        (pdf.windows(7).any(|w| w == b"/Annots"), r["warnings"].to_string().contains("link(s) were left out"), pdf)
+    };
+    for standard in ["x4", "x1a", "x3"] {
+        let (linked, said, _) = export(standard);
+        assert_eq!((linked, said), (false, true), "{standard}");
+    }
+    let (linked, said, pdf) = export("none");
+    assert_eq!((linked, said), (true, false));
+    for check in [designcraft_pdf::check_pdfx4, designcraft_pdf::check_pdfx1a, designcraft_pdf::check_pdfx3] {
+        let issues = check(&pdf);
+        assert!(issues.iter().any(|i| i.contains("annotation")) && issues.iter().any(|i| i.contains("actions")), "{issues:?}");
+    }
+}
+
+/// A PDF/A file is written only when it meets the standard, whatever is chosen for a miss: the error says what is wrong and
+/// which file is at fault.
+#[test]
+fn a_pdfa_file_that_misses_the_standard_is_never_written() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("a.pdf");
+    let mut s = session(1);
+    let logo = designcraft_engine::cmd::base64_encode(&interpolating_pdf());
+    s.execute("file.place", &json!({"base64": logo, "name": "logo.pdf", "x": 72, "y": 300})).unwrap();
+    for choice in ["warn", "cancel", "ask"] {
+        let e = refusal(&mut s, json!({"path": path, "standard": "a2b", "onStandardFailure": choice}));
+        assert!(e.contains("doesn't meet PDF/A-2b") && e.contains("logo.pdf"), "{choice}: {e}");
+    }
+    assert!(!path.exists());
+}
+
+/// Files 1 and 2 are on disk when page 3 can't be exported: the message names them.
+#[test]
+fn a_failure_after_some_separate_files_says_what_was_written() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = session(3);
+    let mut newer = interpolating_pdf();
+    newer[5..8].copy_from_slice(b"2.0");
+    let newer = designcraft_engine::cmd::base64_encode(&newer);
+    s.execute("file.place", &json!({"base64": newer, "name": "logo.pdf", "spread": 2, "x": 72, "y": 300})).unwrap();
+    let e = refusal(&mut s, json!({"path": dir.path().join("a.pdf"), "separateFiles": true, "compatibility": "1.6"}));
+    assert!(e.contains("logo.pdf"), "{e}");
+    let there = names(dir.path());
+    assert_eq!(there.len(), 2, "{there:?}");
+    assert!(e.contains("2 file(s)") && there.iter().all(|name| e.contains(name)), "{e}");
+}
+
+/// A layout whose spreads are all hidden is left out of a batch, with a word; the others are exported.
+#[test]
+fn a_hidden_layout_does_not_stop_a_batch() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = session(1);
+    s.execute("layout.createAlternate", &json!({"name": "Tablet H", "width": 400, "height": 300})).unwrap();
+    let doc = Arc::make_mut(&mut s.active_mut().unwrap().doc);
+    let last = doc.spreads.len() - 1;
+    Arc::make_mut(&mut doc.spreads[last]).hidden = true;
+    let version = json!({"name": "PDF Screen", "format": "pdf"});
+    let r = s.execute("file.exportBatch", &json!({"job": {"versions": [version]}, "dir": dir.path()}));
+    let r = r.unwrap_or_else(|e| panic!("{e}; written so far: {:?}", names(dir.path())));
+    assert_eq!(r["files"].as_array().unwrap().len(), 1, "{r}");
+    assert!(r["warnings"].to_string().contains("hidden"), "{r}");
+}
+
+/// A thumbnail shows the page as it opens: a layer that starts hidden isn't in it.
+#[test]
+fn a_thumbnail_does_not_show_a_layer_that_starts_hidden() {
+    let mut s = session(1);
+    s.execute("layer.new", &json!({"name": "Notes"})).unwrap();
+    let id = s.execute("frame.create", &json!({"rect": [100, 300, 500, 700]})).unwrap()["id"].clone();
+    s.execute("object.fill", &json!({"swatch": "[Black]", "ids": [id]})).unwrap();
+    let doc = Arc::make_mut(&mut s.active_mut().unwrap().doc);
+    doc.layers.iter_mut().find(|l| l.name == "Notes").unwrap().visible = false;
+    let mut thumbnail = |layers: &str| {
+        let r = s.execute("file.exportPdf", &json!({"thumbnails": true, "createLayers": true, "exportLayers": layers})).unwrap();
+        let pdf = open(&designcraft_engine::cmd::base64_decode(r["base64"].as_str().unwrap()), None).unwrap();
+        let found = pdf.scan_objects().find_map(|(_, o)| o.as_dict().and_then(|d| d.reference(b"Thumb")));
+        let image = pdf.get(found.expect("a thumbnail"));
+        let craft_pdf::cos::Object::Stream(image) = &*image else { panic!("no picture") };
+        image.decoded().unwrap()
+    };
+    assert_eq!(thumbnail("all"), thumbnail("visible"));
+}
+
+/// In a document that blends in RGB, a flattened area is one picture of several layers: the result says that they no
+/// longer switch there, as it does for CMYK.
+#[test]
+fn flattened_layers_are_named_in_both_blend_spaces() {
+    for blend in ["cmyk", "rgb"] {
+        let mut s = session(1);
+        s.execute("edit.transparencyBlendSpace", &json!({"space": blend})).unwrap();
+        let under = s.execute("frame.create", &json!({"rect": [100, 300, 300, 500]})).unwrap()["id"].clone();
+        s.execute("object.fill", &json!({"swatch": "[Black]", "ids": [under]})).unwrap();
+        s.execute("layer.new", &json!({"name": "Glass"})).unwrap();
+        let glass = s.execute("frame.create", &json!({"rect": [200, 400, 400, 600]})).unwrap()["id"].clone();
+        s.execute("object.fill", &json!({"swatch": "[Black]", "ids": [glass]})).unwrap();
+        s.execute("object.opacity", &json!({"ids": [glass], "opacity": 0.5})).unwrap();
+        let r = s.execute("file.exportPdf", &json!({"createLayers": true, "exportLayers": "visible", "flatten": "high"})).unwrap();
+        assert!(r["warnings"].to_string().contains("layers"), "{blend}: {}", r["warnings"]);
+    }
+}
+
+/// The limit of a PDF page holds for every command that writes one.
+#[test]
+fn a_batch_refuses_a_page_over_the_limit_too() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = Session::new();
+    s.execute("file.new", &json!({"width": 15_000, "height": 800, "pages": 1, "facingPages": false, "margins": 0})).unwrap();
+    let version = json!({"name": "PDF Screen", "format": "pdf"});
+    let r = s.execute("file.exportBatch", &json!({"job": {"versions": [version]}, "dir": dir.path()}));
+    assert!(r.is_err_and(|e| e.to_string().contains("200 x 200 in")));
+}
+
+/// A job of separate files says which of them failed. A PDF/X-1a file is refused by its flattener or the placed PDF check.
+#[test]
+fn a_job_of_separate_files_names_the_page_that_failed() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = session(3);
+    let mut newer = interpolating_pdf();
+    newer[5..8].copy_from_slice(b"2.0");
+    let newer = designcraft_engine::cmd::base64_encode(&newer);
+    s.execute("file.place", &json!({"base64": newer, "name": "logo.pdf", "spread": 2, "x": 72, "y": 300})).unwrap();
+    let params = json!({"path": dir.path().join("a.pdf"), "separateFiles": true, "compatibility": "1.6", "background": true});
+    let id = s.execute("file.exportPdf", &params).unwrap()["job"].clone();
+    s.wait_for_exports();
+    let job = s.execute("file.export.job", &json!({"id": id})).unwrap();
+    assert!(names(dir.path()).is_empty(), "a job leaves no part of itself");
+    assert_eq!(job["failedPage"], json!(3), "{job}");
+}
+
+/// Only an open password: nothing opens the file without it, and two exports share no key material.
+#[test]
+fn an_open_password_alone_leaves_no_way_in() {
+    let mut s = session(1);
+    for version in ["1.6", "1.7"] {
+        let mut export = || {
+            let r = s.execute("file.exportPdf", &json!({"compatibility": version, "created": 0, "security": {"openPassword": "open-1"}})).unwrap();
+            designcraft_engine::cmd::base64_decode(r["base64"].as_str().unwrap())
+        };
+        let (a, b) = (export(), export());
+        for password in [None, Some(""), Some(" "), Some("open-2")] {
+            assert!(open(&a, password).is_none(), "{version}: {password:?}");
+        }
+        assert!(open(&a, Some("open-1")).is_some());
+        assert_ne!(a, b, "{version}: fresh salts and keys");
+    }
+}
+
+/// What the last pass adds keeps to the standard as well: no RGB thumbnails in a CMYK file, and a page cut to the limit
+/// has a thumbnail of what is left.
+#[test]
+fn thumbnails_follow_the_standard_and_the_cut() {
+    let mut s = session(1);
+    for standard in ["x1a", "x3"] {
+        let r = s.execute("file.exportPdf", &json!({"standard": standard, "thumbnails": true})).unwrap();
+        let pdf = designcraft_engine::cmd::base64_decode(r["base64"].as_str().unwrap());
+        assert!(!pdf.windows(6).any(|w| w == b"/Thumb") && r["warnings"].to_string().contains("thumbnails were left out"), "{standard}: {r}");
+    }
+    // A spread four times as wide as high, of which the first 14 400 of 20 000 points are left.
+    s.execute("file.new", &json!({"width": 10_000, "height": 5_000, "pages": 3, "facingPages": true, "margins": 0})).unwrap();
+    let r = s.execute("file.exportPdf", &json!({"thumbnails": true, "oversized": "crop", "spreads": true, "pages": "2-3"})).unwrap();
+    let pdf = open(&designcraft_engine::cmd::base64_decode(r["base64"].as_str().unwrap()), None).unwrap();
+    let found = pdf.scan_objects().find_map(|(_, o)| o.as_dict().and_then(|d| d.reference(b"Thumb"))).expect("a thumbnail");
+    let image = pdf.dict(&craft_pdf::cos::Object::Ref(found)).unwrap();
+    let (width, height) = (image.int(b"Width").unwrap(), image.int(b"Height").unwrap());
+    assert!(width < height * 7 / 2 && width > height * 2, "{width} x {height}");
+}
+
 /// Layers and non-printing objects reach the file only as asked; a flattened picture can't hide a layer.
 #[test]
 fn layer_choices_reach_the_file() {

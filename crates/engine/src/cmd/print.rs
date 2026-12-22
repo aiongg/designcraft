@@ -34,7 +34,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Print…",
             ["File"],
             Some("Cmd+P"),
-            "{printer?, copies?: 1, collate?: true, duplex?: \"default\"|\"off\"|\"longEdge\"|\"shortEdge\", scaling?: \"shrinkToFit\"|\"exact\", grayscale?: false (convert pages to Rec.709 gray and request monochrome), media?: a paper key from file.printerMedia for the selected CUPS queue, sequence?: \"all\"|\"odd\"|\"even\" (1-based page positions; cannot be combined with `spreads`), reverseOrder?: false, driverOptions?: {ppdKey: value} (CUPS PPD options; refused on non-CUPS backends), pages?: \"1-3,5\", pageNumbering?: absolute|section (as file.exportPdf; the Print dialog sends section unless absolute page numbers are on), layouts?: [layout names] (their pages; instead of `pages`), separateJobs?: bool (a print job per layout, titled after it), dryRun?: bool (export and preview submission without printing or grayscale conversion), preset?: name (a built-in PDF preset, as file.exportPdf), useDocumentSettings?: bool (the print settings stored with the document, see document.outputSettings, under the keys given here; not with preset), …the PDF settings of file.exportPdf (flatten and ignoreSpreadOverrides included; the PDF it writes is what prints)} → {printer, copies, pages, command, bytes, warnings, jobs, submissions: [{title, receipt}]}",
+            "{printer?, copies?: 1, collate?: true, duplex?: \"default\"|\"off\"|\"longEdge\"|\"shortEdge\", scaling?: \"shrinkToFit\"|\"exact\", grayscale?: false (convert pages to Rec.709 gray and request monochrome), media?: a paper key from file.printerMedia for the selected CUPS queue, sequence?: \"all\"|\"odd\"|\"even\" (1-based page positions; cannot be combined with `spreads`), reverseOrder?: false, driverOptions?: {ppdKey: value} (CUPS PPD options; refused on non-CUPS backends), pages?: \"1-3,5\", pageNumbering?: absolute|section (as file.exportPdf; the Print dialog sends section unless absolute page numbers are on), layouts?: [layout names] (their pages; instead of `pages`), separateJobs?: bool (a print job per layout, titled after it), dryRun?: bool (export and preview submission without printing or grayscale conversion), preset?: name (a built-in PDF preset, as file.exportPdf), useDocumentSettings?: bool (the print settings stored with the document, see document.outputSettings, under the keys given here; not with preset), …the PDF settings of file.exportPdf (flatten and ignoreSpreadOverrides included; the PDF it writes is what prints; security, permissions, separateFiles, fileSuffix, overwrite, onStandardFailure, thumbnails and fastWebView are refused)} → {printer, copies, pages, command, bytes, warnings, jobs, submissions: [{title, receipt}]}",
             has_doc,
             print
         ),
@@ -244,6 +244,7 @@ pub fn job_options(p: &Value) -> Result<craft_print::Job> {
 fn print(s: &mut Session, p: &Value) -> Result<Value> {
     #[cfg(target_arch = "wasm32")]
     {
+        super::export::refuse_for_print("file.print", p)?;
         let p = &super::export::effective_params(s, "file.print", designcraft_doc::OutputKind::Print, p)?;
         let page_count = s.doc()?.doc.page_count();
         let opts = super::export::options(p, page_count)?;
@@ -286,7 +287,8 @@ fn print_with_backend(
 ) -> Result<Value> {
     #[cfg(windows)]
     let driver_settings = s.active_mut().and_then(|active| active.staged_print_driver_settings.0.take());
-    // After the staged settings are taken, so a refused `preset` consumes them too.
+    // After the staged settings are taken, so a refused option or `preset` consumes them too.
+    super::export::refuse_for_print("file.print", p)?;
     let p = &super::export::effective_params(s, "file.print", designcraft_doc::OutputKind::Print, p)?;
     let d = &s.doc()?.doc;
     let page_count = d.page_count();
@@ -377,6 +379,33 @@ fn print_with_backend(
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
     use super::*;
+
+    /// No printer can open an encrypted file, and what is for a file on disk alone is refused rather than passed over.
+    #[test]
+    fn a_print_job_is_never_encrypted() {
+        let mut s = Session::new();
+        s.execute("file.new", &json!({"pages": 1})).unwrap();
+        let refused = [
+            ("security", json!({"openPassword": "hunter2"})),
+            ("openPassword", json!("hunter2")),
+            ("permissions", json!({"copyContent": false})),
+            ("separateFiles", json!(true)),
+            ("onStandardFailure", json!("ask")),
+            ("thumbnails", json!(true)),
+            ("fastWebView", json!(true)),
+        ];
+        for (key, value) in refused {
+            let params = json!({"printer": "Office", key: value});
+            let e = print_with_backend(&mut s, &params, Some(craft_print::Backend::Cups), |_, _| panic!("{key} went to the printer")).unwrap_err();
+            assert!(e.to_string().contains(key) && !e.to_string().contains("hunter2"), "{e}");
+        }
+        let params = json!({"printer": "Office", "thumbnails": false, "security": null, "dryRun": true});
+        assert!(print_with_backend(&mut s, &params, Some(craft_print::Backend::Cups), |_, _| Ok(String::new())).is_ok());
+        // A preset made for files prints, without what it sets for the file alone.
+        let preset = json!({"preset": "Review Copy"});
+        let kept = crate::cmd::export::effective_params(&s, "file.print", designcraft_doc::OutputKind::Print, &preset).unwrap();
+        assert!(kept.get("fastWebView").is_none() && kept.get("compression").is_some(), "{kept}");
+    }
 
     #[test]
     fn print_builds_the_spool_command() {

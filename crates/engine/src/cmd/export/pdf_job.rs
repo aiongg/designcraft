@@ -1,6 +1,8 @@
 //! `file.exportPdf`: which files an export writes, what happens when one misses its standard, and
 //! the last pass over each (thumbnails, fast web view, passwords).
 
+use std::borrow::Cow;
+
 use designcraft_doc::Document;
 use designcraft_pdf::{Failure, Finish, MAX_PAGE_SIDE, MonoCodec, PdfError, PdfOptions, Protection, SheetSize, Standard, Thumbnail};
 
@@ -60,7 +62,9 @@ pub fn export_pdf_files(s: &Session, p: &Value) -> Result<Vec<String>> {
     let d = &s.doc()?.doc;
     let (opts, _) = document_options(d, &p)?;
     let names: Vec<NameParts> = parts(d, &all_pages(d, &opts), opts.spreads).into_iter().map(|p| p.name).collect();
-    Ok(file_names(path, &pattern, &names, true))
+    let files = file_names(path, &pattern, &names, true);
+    super::names::check_lengths(&files).map_err(|e| bad(ID, e))?;
+    Ok(files)
 }
 
 /// The pages of an export with `p` that are larger than a PDF page can be.
@@ -87,7 +91,11 @@ pub(super) fn failure(e: PdfError) -> EngineError {
         };
         jobs::blame(kind, item.as_deref());
     }
-    EngineError::Other(e.to_string())
+    match e {
+        // A sentence of its own.
+        PdfError::Failed { on: Failure::Standard, message, .. } => EngineError::Other(message),
+        e => EngineError::Other(e.to_string()),
+    }
 }
 
 /// `v` points in inches, without needless decimals.
@@ -145,7 +153,7 @@ pub(crate) fn run(
         (Some(pattern), _) => {
             let parts = parts(d, &pages, opts.spreads);
             let names: Vec<NameParts> = parts.iter().map(|p| p.name.clone()).collect();
-            (path.map(|path| file_names(path, pattern, &names, true)), parts.into_iter().map(|p| Some(p.pages)).collect())
+            (path.map(|path| file_names(path, pattern, &names, true)), parts.into_iter().map(Some).collect())
         }
         (None, _) => (path.map(|path| vec![path.to_owned()]), vec![None]),
     };
@@ -163,11 +171,21 @@ pub(crate) fn run(
     let mut flattening = Value::Null;
     let of = parts.len();
     for (i, part) in parts.into_iter().enumerate() {
-        if of > 1 {
-            jobs::step(Step::Page { number: i.saturating_add(1), of })?;
-        }
-        let params = part.map_or_else(|| p.clone(), |pages| with_pages(p, &pages));
-        let r = pdf_report_with_progress(d, source.cache, &params, source.flatten, progress, should_cancel)?;
+        let r = match part {
+            Some(part) if of > 1 => {
+                let number = i.saturating_add(1);
+                // The writer would count the pages of this one file.
+                let made = jobs::step_named(Step::Page { number, of }, &part.name.page).and_then(|()| {
+                    pdf_report_with_progress(d, source.cache, &with_pages(p, &part.pages), source.flatten, &mut |_| {}, should_cancel)
+                });
+                made.inspect_err(|_| jobs::at_page(number, &part.name.page))
+            }
+            part => {
+                let params = part.map_or_else(|| p.clone(), |part| with_pages(p, &part.pages));
+                pdf_report_with_progress(d, source.cache, &params, source.flatten, progress, should_cancel)
+            }
+        };
+        let r = r.map_err(|e| after(e, &written))?;
         add_new(&mut warnings, r.warnings);
         add_new(&mut issues, r.standard_issues);
         add_new(&mut missing_links, r.missing_links);
@@ -210,7 +228,7 @@ pub(crate) fn run(
         written.push(file);
     }
 
-    add_new(&mut warnings, content_warnings(d, source.cache, p)?);
+    add_new(&mut warnings, content_warnings(d, source.cache, p).map_err(|e| after(e, &written))?);
     add_new(&mut warnings, crate::cmd::buttons::export_warnings(d, designcraft_doc::ExportTarget::Pdf));
     let mut out = json!({
         "bytes": size,
@@ -247,15 +265,25 @@ pub(crate) fn run(
     Ok(out)
 }
 
-/// Writes one file of an export; a failure says that the files before it stay, which a job's don't.
+/// Writes one file of an export.
 fn write(file: &str, bytes: &[u8], written: &[String]) -> Result<()> {
-    super::formats::write_file(file, bytes).map_err(|e| {
-        if written.is_empty() || jobs::staged() {
-            e
-        } else {
-            EngineError::Other(format!("{e}; the {} file(s) before it were written", written.len()))
-        }
-    })
+    super::formats::write_file(file, bytes).map_err(|e| after(e, written))
+}
+
+/// How many files an error names.
+const NAMED_FILES: usize = 5;
+
+/// `e`, which stopped an export after it had written `written`: it says that they are there. A job keeps none.
+fn after(e: EngineError, written: &[String]) -> EngineError {
+    if written.is_empty() || jobs::staged() {
+        return e;
+    }
+    let mut names: Vec<_> =
+        written.iter().take(NAMED_FILES).map(|f| std::path::Path::new(f).file_name().unwrap_or_default().to_string_lossy()).collect();
+    if written.len() > NAMED_FILES {
+        names.push("…".into());
+    }
+    EngineError::Other(format!("{e}; the {} file(s) before it were written: {}", written.len(), names.join(", ")))
 }
 
 /// The start of a file, where its version is.
@@ -336,7 +364,9 @@ pub(super) fn finish(d: &Document, cache: &designcraft_compose::Cache, opts: &Pd
     }
     jobs::step(Step::Finishing)?;
     let mut options = Finish { mono, fast_web_view: job.fast_web_view, ..Default::default() };
-    if job.thumbnails {
+    if job.thumbnails && opts.standard.flattens() {
+        r.warnings.push(format!("{}: page thumbnails were left out (they are RGB pictures)", opts.standard.label()));
+    } else if job.thumbnails {
         options.thumbnails = thumbnails(d, cache, opts);
         let missing = options.thumbnails.iter().filter(|t| t.is_none()).count();
         if missing > 0 {
@@ -354,8 +384,50 @@ pub(super) fn finish(d: &Document, cache: &designcraft_compose::Cache, opts: &Pd
     Ok(())
 }
 
-/// A small picture of each output page, drawn from the document.
+/// `d` with the layers hidden that start hidden in the PDF.
+fn as_opened<'a>(d: &'a Document, opts: &PdfOptions) -> Cow<'a, Document> {
+    let hidden: Vec<_> = opts.layers.iter().flat_map(|groups| groups.iter()).filter(|g| !g.visible).map(|g| g.layer).collect();
+    let mut out = Cow::Borrowed(d);
+    if !hidden.is_empty() {
+        out.to_mut().layers.iter_mut().filter(|l| hidden.contains(&l.id)).for_each(|l| l.visible = false);
+    }
+    out
+}
+
+/// The share of the page's width and height that is left of each output page when `oversized: "crop"` cuts it.
+fn shares_left(d: &Document, opts: &PdfOptions) -> Vec<(f64, f64)> {
+    if !opts.crop_oversized {
+        return Vec::new();
+    }
+    let pages = if opts.spreads { Vec::new() } else { all_pages(d, opts) };
+    let shown = |(i, (si, area)): (usize, (usize, designcraft_geom::Rect))| {
+        let whole = match pages.get(i).and_then(|abs| d.page(*abs)) {
+            Some(page) => page.bounds(),
+            None => d.spreads.get(si).map(|sp| sp.bounds())?,
+        };
+        let share = |left: f64, all: f64| if all > 0.0 { (left / all).clamp(0.0, 1.0) } else { 1.0 };
+        Some((share(area.x1 - whole.x0, whole.width()), share(area.y1 - whole.y0, whole.height())))
+    };
+    designcraft_pdf::sheet_areas(d, opts).into_iter().enumerate().map(|sheet| shown(sheet).unwrap_or((1.0, 1.0))).collect()
+}
+
+/// The top left part of picture `t`: `share` of its width and height.
+fn cut(t: Thumbnail, share: (f64, f64)) -> Thumbnail {
+    let part = |all: u32, share: f64| ((f64::from(all) * share).round() as u32).clamp(1, all.max(1));
+    let (width, height) = (part(t.width, share.0), part(t.height, share.1));
+    if (width, height) == (t.width, t.height) {
+        return t;
+    }
+    let row = t.width as usize * 3;
+    let rgb = t.rgb.chunks_exact(row.max(1)).take(height as usize).flat_map(|r| r.iter().take(width as usize * 3).copied()).collect();
+    Thumbnail { rgb, width, height }
+}
+
+/// A small picture of each output page as the PDF opens, drawn from the document.
 fn thumbnails(d: &Document, cache: &designcraft_compose::Cache, opts: &PdfOptions) -> Vec<Option<Thumbnail>> {
+    let shares = shares_left(d, opts);
+    let opened = as_opened(d, opts);
+    let d: &Document = &opened;
     let mut renderer = designcraft_render::Renderer::new();
     let look = designcraft_render::RenderOptions { printing_only: true, ..Default::default() };
     // Rounding to whole pixels adds up to one.
@@ -376,13 +448,15 @@ fn thumbnails(d: &Document, cache: &designcraft_compose::Cache, opts: &PdfOption
     };
     drawn
         .into_iter()
-        .map(|image| {
+        .enumerate()
+        .map(|(at, image)| {
             // On a white canvas every pixel is opaque.
-            image.map(|i| Thumbnail {
+            let whole = image.map(|i| Thumbnail {
                 rgb: i.pixels.as_chunks::<4>().0.iter().flat_map(|p| [p[0], p[1], p[2]]).collect(),
                 width: i.width,
                 height: i.height,
-            })
+            });
+            whole.map(|t| cut(t, shares.get(at).copied().unwrap_or((1.0, 1.0))))
         })
         .collect()
 }

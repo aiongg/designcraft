@@ -67,16 +67,17 @@ pub(crate) fn files_in(folder: &Path, names: &[String], extension: &str) -> Resu
     Ok(files)
 }
 
-/// The longest file name every common file system takes, in bytes of UTF-8.
-const MAX_NAME_BYTES: usize = 255;
+/// The longest file name common file systems take: in UTF-16 units on Windows, in bytes elsewhere.
+const MAX_NAME: usize = 255;
 
 /// Refuses a file whose name is too long to be written: before the work of making it.
 pub(crate) fn check_lengths(files: &[impl AsRef<Path>]) -> Result<(), String> {
     for file in files {
         let name = file.as_ref().file_name().unwrap_or_default().to_string_lossy();
-        if name.len() > MAX_NAME_BYTES {
+        let (length, unit) = if cfg!(windows) { (name.encode_utf16().count(), "UTF-16 units") } else { (name.len(), "bytes") };
+        if length > MAX_NAME {
             let start: String = name.chars().take(40).collect();
-            return Err(format!("the file name \"{start}…\" is too long: it can have {MAX_NAME_BYTES} bytes and has {}", name.len()));
+            return Err(format!("the file name \"{start}…\" is too long: it can have {MAX_NAME} {unit} and has {length}"));
         }
     }
     Ok(())
@@ -234,9 +235,10 @@ mod tests {
         let files = named(&["nul", "Com1.draft", "COM10", "Part 1. ", "...", "a:b"]).unwrap();
         let files: Vec<_> = files.iter().map(|f| f.file_name().unwrap().to_string_lossy().into_owned()).collect();
         assert_eq!(files, ["_nul.idml", "_Com1.draft.idml", "COM10.idml", "Part 1.idml", "export.idml", "a-b.idml"]);
-        // The limit is in bytes: these are two each.
-        assert!(named(&[&"é".repeat(125)]).is_ok());
-        assert!(named(&[&"é".repeat(126)]).unwrap_err().contains("too long"));
+        // With ".idml". An é is two bytes and one UTF-16 unit.
+        let longest = if cfg!(windows) { 250 } else { 125 };
+        assert!(named(&[&"é".repeat(longest)]).is_ok());
+        assert!(named(&[&"é".repeat(longest + 1)]).unwrap_err().contains("too long"));
         assert!(check_lengths(&[Path::new(&"d".repeat(300)).join("a.idml")]).is_ok(), "the folder is not part of the name");
     }
 }

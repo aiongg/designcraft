@@ -15,7 +15,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use designcraft_color::SwatchValue;
 use designcraft_doc::{
     CharFormat, ColumnsKind, Content, Document, HyperlinkDest, Item, Leading, Level, ListType, NumberStyle, ParaFormat, ParaProps, Shape, Spread,
-    Story, StoryId, StrokeType, Styles, Table, TextFrameOptions, story as st,
+    SpreadFlatten, Story, StoryId, StrokeType, Styles, Table, TextFrameOptions, story as st,
 };
 use designcraft_geom::{Affine, Point, Rect};
 use serde_json::Value;
@@ -24,7 +24,7 @@ use crate::export::{range_attrs, range_overlays};
 
 /// What [`round_trip_diff`] compares, in words for the interface.
 pub const COMPARED: &[&str] = &[
-    "pages, margins, columns, bleed and slug",
+    "pages, margins, columns, bleed and slug, and how spreads are flattened",
     "sections and chapter numbering",
     "the names of layers, swatches, styles and conditions",
     "the place, size, outline, corners, colours, stroke and opacity of items",
@@ -266,6 +266,19 @@ impl<'d> Diff<'d> {
 
     fn pages(&mut self) {
         let (a, b) = (self.a, self.b);
+        for (i, (sa, sb)) in a.spreads.iter().zip(&b.spreads).enumerate() {
+            if sa.flatten != sb.flatten {
+                let mode = |s: &Spread| match s.flatten {
+                    None => "default".to_string(),
+                    Some(SpreadFlatten::None) => "none".into(),
+                    Some(SpreadFlatten::Custom { settings: s }) => format!(
+                        "custom: {} {} {} {} {} {}",
+                        s.raster_vector_balance, s.line_art_ppi, s.gradient_ppi, s.outline_text, s.outline_strokes, s.clip_complex_regions
+                    ),
+                };
+                self.push(&format!("page {}", a.first_page_of_spread(i) + 1), "spread flattening", mode(sa), mode(sb));
+            }
+        }
         let pairs = a.spreads.iter().flat_map(|s| &s.pages).zip(b.spreads.iter().flat_map(|s| &s.pages));
         let names: Vec<_> = (1..).zip(pairs).map(|(n, pair)| (format!("page {n}"), pair)).collect();
         let parents = a.parents.iter().zip(&b.parents).flat_map(|(sa, sb)| {

@@ -3,7 +3,8 @@ use super::flatten::{
     undecodable_in_effects,
 };
 use super::missing_links::MissingLink;
-use super::{EngineError, Marks, PdfOptions, Result, Session, Standard, Value, bad, json, str_param};
+use super::pdf_options::{flag, number, text};
+use super::{EngineError, Marks, PdfOptions, Result, Session, Standard, Value, bad, json};
 use crate::flattener::{FlattenJob, FlattenReason, FlattenerReport, SpreadFlattening};
 use designcraft_doc::FlattenerSettings;
 use designcraft_doc::page_range::{PageNumbering, resolve_page_range};
@@ -24,7 +25,7 @@ pub(crate) fn pages_param(id: &str, p: &Value, page_count: usize) -> Result<Opti
                     .as_u64()
                     .and_then(|n| usize::try_from(n).ok())
                     .filter(|n| *n >= 1 && *n <= page_count)
-                    .ok_or_else(|| bad(id, format!("bad page {x}")))?;
+                    .ok_or_else(|| bad(id, format!("`pages`: each page is a number from 1 to {page_count}")))?;
                 // A page named twice is one page, as `"2,2"` already is: the list says which
                 // pages to export, not how many times. `[2, 2]` exported two copies of page 2
                 // while `"2,2"` exported one.
@@ -40,10 +41,10 @@ pub(crate) fn pages_param(id: &str, p: &Value, page_count: usize) -> Result<Opti
                 .as_u64()
                 .and_then(|n| usize::try_from(n).ok())
                 .filter(|n| *n >= 1 && *n <= page_count)
-                .ok_or_else(|| bad(id, format!("bad page {n}")))?;
+                .ok_or_else(|| bad(id, format!("`pages`: a page is a number from 1 to {page_count}")))?;
             Some(vec![n - 1])
         }
-        Some(v) => return Err(bad(id, format!("bad `pages`: {v}"))),
+        Some(_) => return Err(bad(id, "`pages` must be a range as text, a list of page numbers or one number")),
     })
 }
 
@@ -56,7 +57,7 @@ pub(super) fn without_nulls(v: &Value) -> Value {
 }
 
 /// `v` (at `path`) deserialized as craft-pdf settings type `T`; an unknown key, an unknown choice
-/// id or a value of the wrong type is an error naming its key.
+/// id or a value of the wrong type is an error naming its key and what it takes, not the value.
 fn settings_object<T: Default + serde::Serialize + serde::de::DeserializeOwned>(id: &str, path: &str, v: &Value) -> Result<T> {
     let Value::Object(m) = v else { return Err(bad(id, format!("`{path}` must be an object"))) };
     let known = match serde_json::to_value(T::default()) {
@@ -69,10 +70,16 @@ fn settings_object<T: Default + serde::Serialize + serde::de::DeserializeOwned>(
             return Err(bad(id, format!("unknown `{path}.{k}` (one of {})", keys.join(", "))));
         }
         if let Err(e) = serde_json::from_value::<T>(json!({ k: v })) {
-            return Err(bad(id, format!("bad `{path}.{k}`: {e}")));
+            return Err(bad(id, format!("bad `{path}.{k}`{}", expected(&e))));
         }
     }
-    serde_json::from_value(v.clone()).map_err(|e| bad(id, format!("bad `{path}`: {e}")))
+    serde_json::from_value(v.clone()).map_err(|e| bad(id, format!("bad `{path}`{}", expected(&e))))
+}
+
+/// What serde says it expected, without the value it was given.
+fn expected(e: &serde_json::Error) -> String {
+    let said = e.to_string();
+    said.rsplit_once(", expected ").map(|(_, what)| format!(": expected {what}")).unwrap_or_default()
 }
 
 /// The `compression` parameter (Compression), craft-pdf's settings model. A class that gives
@@ -83,7 +90,7 @@ fn compression_param(id: &str, p: &Value, legacy_jpeg: bool) -> Result<Compressi
     let mut v = match p.get("compression") {
         None | Some(Value::Null) => return Ok(CompressionSettings::default()),
         Some(v @ Value::Object(_)) => without_nulls(v),
-        Some(v) => return Err(bad(id, format!("bad `compression`: {v} (an object with color, gray and mono classes)"))),
+        Some(_) => return Err(bad(id, "`compression` must be an object with color, gray and mono classes")),
     };
     // Not of craft-pdf's model: see `crop_to_frames`.
     if let Some(o) = v.as_object_mut() {
@@ -137,7 +144,7 @@ fn output_param(id: &str, p: &Value) -> Result<OutputSettings> {
         None | Some(Value::Null) => return Ok(OutputSettings::default()),
         // Its profile policies are more than craft-pdf's: see `profiles_param`.
         Some(v @ Value::Object(_)) => without_nulls(&crate::cmd::with_param(v, "profiles", Value::Null)),
-        Some(v) => return Err(bad(id, format!("bad `output`: {v} (an object with conversion and destination)"))),
+        Some(_) => return Err(bad(id, "`output` must be an object with conversion and destination")),
     };
     let mut output: OutputSettings = settings_object(id, "output", &v)?;
     designcraft_pdf::check_output(&output).map_err(|e| bad(id, e.to_string()))?;
@@ -165,7 +172,7 @@ fn profiles_param(id: &str, p: &Value, output: &OutputSettings) -> Result<Option
         Some(v) => v
             .as_str()
             .and_then(ProfilePolicy::from_id)
-            .ok_or_else(|| bad(id, format!("`output.profiles` must be one of {}, not {v}", ProfilePolicy::ALL.map(ProfilePolicy::id).join(", "))))?,
+            .ok_or_else(|| bad(id, format!("`output.profiles` must be one of {}", ProfilePolicy::ALL.map(ProfilePolicy::id).join(", "))))?,
     };
     designcraft_pdf::check_profiles(Some(policy), output.conversion).map_err(|e| bad(id, e.to_string()))?;
     Ok(Some(policy))
@@ -181,7 +188,7 @@ fn compatibility_param(id: &str, p: &Value, standard: Standard) -> Result<Option
     let all = Standard::None.versions();
     let version = v.as_str().and_then(Compatibility::from_id).filter(|c| all.contains(c)).ok_or_else(|| {
         let ids: Vec<&str> = all.iter().map(|c| c.id()).collect();
-        bad(id, format!("`compatibility` must be one of {} (as text), not {v}", ids.join(", ")))
+        bad(id, format!("`compatibility` must be one of {} (as text)", ids.join(", ")))
     })?;
     standard.check_version(version).map_err(|e| bad(id, e))?;
     Ok(Some(version))
@@ -193,25 +200,14 @@ pub(crate) fn options(p: &Value, page_count: usize) -> Result<PdfOptions> {
 
 /// [`options`], naming command `id` in what it refuses.
 pub(crate) fn options_for(id: &str, p: &Value, page_count: usize) -> Result<PdfOptions> {
+    // Before anything that quotes a value.
+    crate::passwords::refuse_misplaced(id, p)?;
     let pages = pages_param(id, p, page_count)?;
-    let spreads = p.get("spreads").and_then(Value::as_bool).unwrap_or(false);
-    let bleed = p.get("bleed").and_then(Value::as_bool).unwrap_or(false);
-    let marks = match p.get("marks") {
-        Some(Value::Bool(true)) => Marks::ALL,
-        Some(Value::Object(m)) => {
-            let b = |k: &str| m.get(k).and_then(Value::as_bool).unwrap_or(false);
-            Marks {
-                crop: b("crop"),
-                bleed: b("bleed"),
-                page_info: b("pageInfo"),
-                weight: m.get("weight").and_then(Value::as_f64).unwrap_or(0.25),
-                offset: m.get("offset").and_then(Value::as_f64).unwrap_or(6.0),
-            }
-        }
-        _ => Marks::NONE,
-    };
-    let standard = match str_param(p, "standard") {
-        Some(s) => Standard::parse(s).ok_or_else(|| bad(id, format!("unknown standard `{s}` (none, x4, x1a, x3, a2b)")))?,
+    let marks = marks_param(id, p)?;
+    // Read by the job, which has no command to refuse them.
+    text(id, p, "path")?;
+    let standard = match text(id, p, "standard")? {
+        Some(s) => Standard::parse(s).ok_or_else(|| bad(id, "`standard` must be one of none, x4, x1a, x3, a2b"))?,
         None => Standard::None,
     };
     let compatibility = compatibility_param(id, p, standard)?;
@@ -220,13 +216,13 @@ pub(crate) fn options_for(id: &str, p: &Value, page_count: usize) -> Result<PdfO
         None | Some(Value::Null) => None,
         Some(v) => Some(v.as_i64().ok_or_else(|| bad(id, "`created`: Unix seconds, an integer"))?),
     };
-    let compress_images = p.get("compressImages").and_then(Value::as_bool).unwrap_or(false);
+    let compress_images = flag(id, p, "compressImages", false)?;
     let compression = compression_param(id, p, compress_images)?;
     let output = output_param(id, p)?;
     let mut opts = PdfOptions {
         pages,
-        spreads,
-        bleed,
+        spreads: flag(id, p, "spreads", false)?,
+        bleed: flag(id, p, "bleed", false)?,
         marks,
         standard,
         compatibility,
@@ -236,15 +232,44 @@ pub(crate) fn options_for(id: &str, p: &Value, page_count: usize) -> Result<PdfO
         crop_to_frames: crop_to_frames(id, p)?,
         profiles: profiles_param(id, p, &output)?,
         output,
-        title: str_param(p, "title").map(str::to_string),
-        author: str_param(p, "author").map(str::to_string),
-        tagged: p.get("tagged").and_then(Value::as_bool).unwrap_or(false),
-        media: p.get("media").and_then(Value::as_bool).unwrap_or(false),
+        title: text(id, p, "title")?.map(str::to_string),
+        author: text(id, p, "author")?.map(str::to_string),
+        tagged: flag(id, p, "tagged", false)?,
+        media: flag(id, p, "media", false)?,
         created,
         ..PdfOptions::default()
     };
     super::pdf_options::apply(id, p, &mut opts)?;
+    // Written into the finished file, by functions without a command to refuse them.
+    view_options(id, p)?;
+    number(id, p, "advanceSeconds")?;
     Ok(opts)
+}
+
+/// The `marks` parameter: all or none, or an object that names each.
+fn marks_param(id: &str, p: &Value) -> Result<Marks> {
+    match p.get("marks") {
+        None | Some(Value::Null | Value::Bool(false)) => Ok(Marks::NONE),
+        Some(Value::Bool(true)) => Ok(Marks::ALL),
+        Some(v @ Value::Object(m)) => {
+            const KEYS: [&str; 5] = ["crop", "bleed", "pageInfo", "weight", "offset"];
+            if let Some(k) = m.keys().find(|k| !KEYS.contains(&k.as_str())) {
+                return Err(bad(id, format!("unknown `marks.{k}` (one of {})", KEYS.join(", "))));
+            }
+            let within = |e| match e {
+                EngineError::BadParams { cmd, msg } => EngineError::BadParams { cmd, msg: msg.replacen('`', "`marks.", 1) },
+                e => e,
+            };
+            Ok(Marks {
+                crop: flag(id, v, "crop", false).map_err(within)?,
+                bleed: flag(id, v, "bleed", false).map_err(within)?,
+                page_info: flag(id, v, "pageInfo", false).map_err(within)?,
+                weight: number(id, v, "weight").map_err(within)?.unwrap_or(0.25),
+                offset: number(id, v, "offset").map_err(within)?.unwrap_or(6.0),
+            })
+        }
+        Some(_) => Err(bad(id, "`marks` must be true, false or an object of marks")),
+    }
 }
 
 /// The refusal of an export whose pages are all on hidden spreads.
@@ -524,6 +549,13 @@ pub(crate) fn print_pdf_with(
     let mut report = flattener_report(d, &opts, &job, reason, &sheets, &r.flattened, pictures.as_ref());
     if let Some(pictures) = &pictures {
         report.rgb_spots = pictured_spots(d, cache, &opts, &sheets, pictures);
+        // The PDF writer says it of the pages it flattens itself.
+        if opts.layers.is_some() && !pictures.regions.is_empty() {
+            let named = designcraft_pdf::sheet_sizes(d, &opts).map_err(super::pdf_job::failure)?;
+            let pictured = |si: usize| pictures.regions.iter().any(|(s, _)| *s == si);
+            let pages: Vec<&str> = sheets.iter().zip(&named).filter(|((si, _), _)| pictured(*si)).map(|(_, size)| size.label.as_str()).collect();
+            r.warnings.push(designcraft_pdf::layers_flattened(&pages));
+        }
         if pictures.interactive > 0 {
             r.warnings.push(format!("{} object(s) with buttons or form fields are part of a picture and no longer work", pictures.interactive));
         }
@@ -737,6 +769,7 @@ pub(crate) fn pdf_report_with_progress(
     let mut flattening = crate::flattener::job(doc, preset.map(|r| &r.settings), ignore);
     let exported = flattening.document(doc, cache)?;
     let mut r = print_pdf_with(&exported, cache, &opts, &flattening.job, progress, should_cancel)?;
+    let checked = r.bytes.len();
     let ignored = flattening.describe(&mut r.flattening);
     if ignored > 0 {
         r.warnings.push(format!("{ignored} spread flattening override(s) were ignored (Ignore Spread Overrides)"));
@@ -776,6 +809,15 @@ pub(crate) fn pdf_report_with_progress(
         }
     }
     super::pdf_job::finish(&exported, cache, &opts, &job, &mut r)?;
+    // What was added since the writer checked the file can miss the standard too.
+    if r.bytes.len() != checked {
+        for issue in designcraft_pdf::standard_issues(opts.standard, &r.bytes) {
+            if !r.standard_issues.contains(&issue) {
+                r.warnings.push(format!("{}: {issue}", opts.standard.label()));
+                r.standard_issues.push(issue);
+            }
+        }
+    }
     Ok(r)
 }
 
@@ -783,27 +825,28 @@ pub(crate) fn pdf_report_with_progress(
 /// destination the first page opens at (`view`); unknown values are refused.
 fn view_options(id: &str, p: &Value) -> Result<(String, Option<&'static str>)> {
     let mut cat = String::new();
-    if p.get("fullScreen").and_then(Value::as_bool) == Some(true) {
+    let bookmarks_panel = flag(id, p, "bookmarksPanel", false)?;
+    if flag(id, p, "fullScreen", false)? {
         cat.push_str("/PageMode/FullScreen");
-    } else if p.get("bookmarksPanel").and_then(Value::as_bool) == Some(true) {
+    } else if bookmarks_panel {
         cat.push_str("/PageMode/UseOutlines");
     }
-    match str_param(p, "pageLayout") {
+    match text(id, p, "pageLayout")? {
         Some("single") => cat.push_str("/PageLayout/SinglePage"),
         Some("continuous") => cat.push_str("/PageLayout/OneColumn"),
         Some("twoUp") => cat.push_str("/PageLayout/TwoPageLeft"),
         Some("twoUpCover") => cat.push_str("/PageLayout/TwoPageRight"),
         Some("twoUpContinuous") => cat.push_str("/PageLayout/TwoColumnRight"),
-        Some(o) => return Err(bad(id, format!("unknown pageLayout `{o}`"))),
+        Some(_) => return Err(bad(id, "`pageLayout` must be one of single, continuous, twoUp, twoUpCover, twoUpContinuous")),
         None => {}
     }
     // The first page opens with this view (pages are objects in order, so refer by index 0).
-    let dest = match str_param(p, "view") {
+    let dest = match text(id, p, "view")? {
         None => None,
         Some("fitPage") => Some("/Fit"),
         Some("fitWidth") => Some("/FitH null"),
         Some("actual") => Some("/XYZ null null 1"),
-        Some(o) => return Err(bad(id, format!("unknown view `{o}` (fitPage, fitWidth, actual)"))),
+        Some(_) => return Err(bad(id, "`view` must be one of fitPage, fitWidth, actual")),
     };
     Ok((cat, dest))
 }
@@ -1064,6 +1107,24 @@ mod page_list_tests {
         // A page that does not exist is still refused, and an empty list still exports nothing.
         assert!(s.execute("file.exportPdf", &json!({"pages": [5]})).is_err());
         assert!(s.execute("file.exportPdf", &json!({"pages": []})).is_err());
+    }
+
+    /// A PDF leaves out the pages on hidden spreads, says how many, and is refused when no page is left.
+    #[test]
+    fn pages_on_hidden_spreads_stay_out_of_a_pdf() {
+        let mut s = doc(3);
+        let d = std::sync::Arc::make_mut(&mut s.active_mut().unwrap().doc);
+        std::sync::Arc::make_mut(&mut d.spreads[1]).hidden = true;
+        for (params, pages, skipped) in [
+            (json!({}), 2, json!(1)),
+            (json!({"pages": "1-2"}), 1, json!(1)),
+            (json!({"pages": "3"}), 1, Value::Null),
+            (json!({"includeHiddenSpreads": true}), 3, Value::Null),
+        ] {
+            let r = s.execute("file.exportPdf", &params).unwrap();
+            assert_eq!((&r["pages"], &r["skippedHidden"]), (&json!(pages), &skipped), "{params}");
+        }
+        assert!(s.execute("file.exportPdf", &json!({"pages": "2"})).unwrap_err().to_string().contains("hidden spread"));
     }
 }
 

@@ -35,14 +35,33 @@ pub(crate) struct PdfJob {
     pub thumbnails: bool,
     pub fast_web_view: bool,
     pub security: SecuritySettings,
+    /// A password was given with no text, and no other: the file is written open.
+    pub empty_password: bool,
 }
 
 /// The boolean `key` of `p`; `default` when it is absent or null.
-fn flag(id: &str, p: &Value, key: &str, default: bool) -> Result<bool> {
+pub(super) fn flag(id: &str, p: &Value, key: &str, default: bool) -> Result<bool> {
     match p.get(key) {
         None | Some(Value::Null) => Ok(default),
         Some(Value::Bool(b)) => Ok(*b),
         Some(_) => Err(bad(id, format!("`{key}` must be true or false"))),
+    }
+}
+
+/// The text `key` of `p`; `None` when it is absent or null.
+pub(super) fn text<'a>(id: &str, p: &'a Value, key: &str) -> Result<Option<&'a str>> {
+    match p.get(key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(s)) => Ok(Some(s)),
+        Some(_) => Err(bad(id, format!("`{key}` must be text"))),
+    }
+}
+
+/// The number `key` of `p`; `None` when it is absent or null.
+pub(super) fn number(id: &str, p: &Value, key: &str) -> Result<Option<f64>> {
+    match p.get(key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(v) => v.as_f64().map(Some).ok_or_else(|| bad(id, format!("`{key}` must be a number"))),
     }
 }
 
@@ -60,6 +79,7 @@ impl PdfJob {
     /// The job options in `p`, refused as command `id`. Values only: what a standard or version rules
     /// out is [`apply`]'s to refuse.
     pub(crate) fn parse(id: &str, p: &Value) -> Result<Self> {
+        crate::passwords::refuse_misplaced(id, p)?;
         let on_failure = choice(
             id,
             p,
@@ -68,7 +88,10 @@ impl PdfJob {
         )?;
         let pattern = suffix_pattern(id, p)?;
         let guides = guides(id, p)?;
+        let security = security(id, p)?;
+        let given = |key: &str| p.get("security").and_then(|s| s.get(key)).is_some_and(Value::is_string);
         Ok(Self {
+            empty_password: !security.protected() && (given("openPassword") || given("permissionsPassword")),
             on_failure: on_failure.unwrap_or_default(),
             separate: flag(id, p, "separateFiles", false)?.then_some(pattern),
             overwrite: flag(id, p, "overwrite", false)?,
@@ -82,7 +105,7 @@ impl PdfJob {
             },
             thumbnails: flag(id, p, "thumbnails", false)?,
             fast_web_view: flag(id, p, "fastWebView", false)?,
-            security: security(id, p)?,
+            security,
         })
     }
 
@@ -90,6 +113,9 @@ impl PdfJob {
     pub(crate) fn warnings(&self) -> Vec<String> {
         let s = &self.security;
         let mut out = Vec::new();
+        if self.empty_password {
+            out.push("The password is empty: the file isn't protected.".to_owned());
+        }
         if s.permissions_password.is_empty() && s.restricts() {
             out.push("Permissions need a password; none were applied.".to_owned());
         }
@@ -266,6 +292,23 @@ fn security(id: &str, p: &Value) -> Result<SecuritySettings> {
         Some(_) => return Err(bad(id, "`permissions` must be an object")),
     }
     Ok(out)
+}
+
+/// Options of `file.exportPdf` for the file on disk: protection, several files, the answer to a missed standard and
+/// what only a viewer shows. A preset used for printing goes without them.
+pub(super) const NOT_PRINTED: [&str; 8] =
+    ["security", "permissions", "separateFiles", "fileSuffix", "overwrite", "onStandardFailure", "thumbnails", "fastWebView"];
+
+/// Refuses in the params `p` of command `id`, which prints the PDF, what makes no sense on paper or no printer can
+/// open: an encrypted file above all. A key that is null or false asks for nothing. Of `thumbnails` only `true` is an
+/// option of file.exportPdf.
+pub(crate) fn refuse_for_print(id: &str, p: &Value) -> Result<()> {
+    crate::passwords::refuse_misplaced(id, p)?;
+    let asked = |key: &str, v: &Value| if key == "thumbnails" { *v == Value::Bool(true) } else { !v.is_null() && *v != Value::Bool(false) };
+    match NOT_PRINTED.iter().find(|k| p.get(**k).is_some_and(|v| asked(k, v))) {
+        Some(key) => Err(bad(id, format!("`{key}` is an option of file.exportPdf that printing doesn't take"))),
+        None => Ok(()),
+    }
 }
 
 /// Refuses the job options a command that writes its own file (`file.package`, `book.exportPdf`)

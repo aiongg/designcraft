@@ -153,6 +153,10 @@ fn a_standard_brings_the_engines_version_and_clears_the_passwords() {
     let engine = designcraft_engine::separations::Standard::parse("x1a").unwrap().default_version();
     assert_eq!((settings(d).compatibility, d.s("standard")), (engine, "x1a".to_owned()));
     assert!(!model::protected(d) && !d.b("createLayers") && !d.b("tagged"));
+    let ask = "Ask when a file doesn't meet the standard";
+    assert!(kit::disabled(&h, CHECK, "Hyperlinks", 0) && !kit::disabled(&h, CHECK, ask, 0));
+    kit::pick(&mut h, "Standard", "PDF/A-2b");
+    assert!(!kit::disabled(&h, CHECK, "Hyperlinks", 0) && kit::disabled(&h, CHECK, ask, 0), "PDF/A is written only when it is met");
 
     // Set by automation, with a version it doesn't take.
     let mut d = Dialog::new(ID, json!({"compatibility": "1.3", "permissionsPassword": "secret", "profiles": "destination"}));
@@ -182,11 +186,15 @@ fn automation_gets_the_engines_version_for_a_standard() {
 #[test]
 fn a_value_the_writer_does_not_have_is_refused_not_replaced() {
     let (_dir, app, _) = app_with_folder();
-    for (key, value) in [("colorCompression", "jpeg2000"), ("compatibility", "2.0"), ("profiles", "destination")] {
+    for (key, value, option) in [
+        ("colorCompression", "jpeg2000", "compression.color"),
+        ("compatibility", "2.0", "`compatibility`"),
+        ("profiles", "destination", "`output.profiles`"),
+    ] {
         let mut d = Dialog::new(ID, json!({}));
         d.fields.insert(key.into(), json!(value));
         let e = designcraft_engine::cmd::check_export_pdf(&app.session, &pdf_export_params(&d)).unwrap_err().to_string();
-        assert!(e.contains(value), "{key}: {e}");
+        assert!(e.contains(option), "{key}: {e}");
     }
 }
 

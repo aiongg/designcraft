@@ -290,10 +290,51 @@ pub fn check_pdfx4(pdf: &[u8]) -> Vec<String> {
     }
     if let Some(f) = file.as_ref() {
         issues.extend(box_nesting(f));
+        issues.extend(interactive(f));
     }
     issues.extend(device_rgb(file.as_ref()));
     issues.extend(fonts::unembedded_fonts(pdf));
     issues
+}
+
+/// Annotations inside the bleed box (else the trim or media box) and actions, which PDF/X doesn't allow: a trap network
+/// and printer's marks aside, an annotation lies outside. Each problem is named once.
+pub(crate) fn interactive(file: &craft_pdf::syntax::Pdf) -> Vec<String> {
+    use craft_pdf::syntax::object::Rect;
+    let (mut inside, mut actions) = (0usize, false);
+    for page in file.pages().iter() {
+        let raw = page.raw();
+        let own = |key: &[u8]| raw.get::<Rect>(key).filter(|_| is_rect(raw, key));
+        let area = own(b"BleedBox").or_else(|| own(b"TrimBox")).unwrap_or_else(|| page.media_box());
+        actions |= raw.contains_key(b"AA");
+        let annotations = raw.get::<Array<'_>>(b"Annots");
+        for annotation in annotations.iter().flat_map(|a| a.iter::<Dict<'_>>()) {
+            actions |= annotation.contains_key(b"A") || annotation.contains_key(b"AA");
+            let kind = annotation.get::<Name<'_>>(b"Subtype");
+            if kind.is_some_and(|k| *k == *b"TrapNet" || *k == *b"PrinterMark") {
+                continue;
+            }
+            // One without a readable place counts as on the page.
+            inside += usize::from(annotation.get::<Rect>(b"Rect").is_none_or(|r| {
+                let (x0, x1, y0, y1) = (r.x0.min(r.x1), r.x0.max(r.x1), r.y0.min(r.y1), r.y0.max(r.y1));
+                x0 < area.x1 && x1 > area.x0 && y0 < area.y1 && y1 > area.y0
+            }));
+        }
+    }
+    let xref = file.xref();
+    if let Some(catalog) = xref.get::<Dict<'_>>(xref.root_id()) {
+        // An open action that is an array only names a view.
+        actions |= catalog.contains_key(b"AA") || catalog.get::<Dict<'_>>(b"OpenAction").is_some();
+        actions |= catalog.get::<Dict<'_>>(b"Names").is_some_and(|n| n.contains_key(b"JavaScript"));
+    }
+    let mut out = Vec::new();
+    if inside > 0 {
+        out.push(format!("{inside} link(s), form field(s) or other annotation(s) lie on the pages"));
+    }
+    if actions {
+        out.push("the file has actions".into());
+    }
+    out
 }
 
 /// Page boxes that don't nest as PDF/X requires (#2947, #2948): the CropBox and the BleedBox within the MediaBox,

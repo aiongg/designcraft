@@ -68,6 +68,29 @@ pub fn removed_password(value: &Value) -> Option<String> {
     }
 }
 
+/// Where `params` have a key that names a password outside the object `security`: the keys down to it.
+fn misplaced(params: &Value) -> Option<String> {
+    fn at(value: &Value, top: bool) -> Option<String> {
+        match value {
+            Value::Object(o) => o
+                .iter()
+                .filter(|(k, _)| !(top && k.as_str() == "security"))
+                .find_map(|(k, v)| if names_password(k) { Some(k.clone()) } else { at(v, false).map(|rest| format!("{k}.{rest}")) }),
+            Value::Array(a) => a.iter().enumerate().find_map(|(i, v)| at(v, false).map(|rest| format!("{i}.{rest}"))),
+            _ => None,
+        }
+    }
+    at(params, true)
+}
+
+/// Refuses params of command `id`, which takes passwords in `security`, that have one anywhere else: passed over, it
+/// would leave the file open. The refusal quotes no value.
+pub(crate) fn refuse_misplaced(id: &str, params: &Value) -> Result<()> {
+    let Some(key) = misplaced(params) else { return Ok(()) };
+    let msg = format!("`{key}`: passwords go in `security` (openPassword, permissionsPassword)");
+    Err(EngineError::BadParams { cmd: id.into(), msg })
+}
+
 /// Refuses params of command `id` that were recorded without a password they had.
 pub(crate) fn refuse_removed(id: &str, params: &Value) -> Result<()> {
     removed_password(params).map_or(Ok(()), |key| Err(EngineError::BadParams { cmd: id.into(), msg: give_again(&key) }))

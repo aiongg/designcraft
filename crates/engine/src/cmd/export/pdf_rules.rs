@@ -3,6 +3,7 @@
 
 use designcraft_pdf::{ColorConversion, Compatibility, ProfilePolicy, Standard};
 
+use super::pdf_options::{flag, text};
 use super::{Result, Value, bad, json, str_param};
 
 /// The choices the rules depend on.
@@ -30,20 +31,27 @@ pub struct Unavailable {
 
 /// The choices of export params `p`, refused as command `id` when a value is none the command knows.
 pub(super) fn state(id: &str, p: &Value) -> Result<PdfState> {
-    let standard = match str_param(p, "standard") {
-        Some(name) => Standard::parse(name).ok_or_else(|| bad(id, format!("unknown standard `{name}`")))?,
-        None => Standard::None,
-    };
-    let version = match str_param(p, "compatibility") {
-        Some(v) => Compatibility::from_id(v).ok_or_else(|| bad(id, format!("unknown compatibility `{v}`")))?,
+    let standard = standard_of(id, p)?;
+    let version = match text(id, p, "compatibility")? {
+        Some(v) => Compatibility::from_id(v).ok_or_else(|| bad(id, "`compatibility` must be one of 1.3, 1.4, 1.5, 1.6, 1.7 (as text)"))?,
         None => standard.default_version(),
     };
-    let conversion = match p.get("output").and_then(|o| o.get("conversion")).and_then(Value::as_str) {
-        Some(c) => ColorConversion::from_id(c).ok_or_else(|| bad(id, format!("unknown conversion `{c}`")))?,
+    let conversion = match p.get("output").and_then(|o| o.get("conversion")).filter(|c| !c.is_null()) {
+        Some(c) => conversion_of(id, "output.conversion", c)?,
         None => ColorConversion::None,
     };
-    let tagged = p.get("tagged").and_then(Value::as_bool).unwrap_or(false);
-    Ok(PdfState { standard, version, conversion, tagged })
+    Ok(PdfState { standard, version, conversion, tagged: flag(id, p, "tagged", false)? })
+}
+
+/// The `standard` of `p`.
+fn standard_of(id: &str, p: &Value) -> Result<Standard> {
+    let Some(name) = text(id, p, "standard")? else { return Ok(Standard::None) };
+    Standard::parse(name).ok_or_else(|| bad(id, format!("`standard` must be one of {}", STANDARDS.map(|s| s.0).join(", "))))
+}
+
+fn conversion_of(id: &str, key: &str, value: &Value) -> Result<ColorConversion> {
+    let known = value.as_str().and_then(ColorConversion::from_id);
+    known.ok_or_else(|| bad(id, format!("`{key}` must be one of none, destination, preserveNumbers")))
 }
 
 /// PDF layers need PDF 1.5, and a standard that has them.
@@ -89,12 +97,19 @@ pub fn unavailable(s: &PdfState) -> Vec<Unavailable> {
             Some("Screen reader access can't be turned off for a tagged PDF.".into()),
         );
     }
+    if s.standard == Standard::PdfA2b {
+        rule("onStandardFailure", None, "A PDF/A file is written only when it meets the standard.".into(), None);
+    }
     // The viewer entry exists in every version, so the command writes it.
     if matches!(s.version, Compatibility::Pdf13 | Compatibility::Pdf14) {
         rule("pageLayout", None, "Layout needs PDF 1.5 or later.".into(), None);
     }
     if s.standard.flattens() {
         rule("tagged", None, format!("{label} files aren't tagged."), None);
+        rule("thumbnails", None, format!("{label} files have no page thumbnails, which are RGB pictures."), None);
+    }
+    if s.standard.is_pdfx() {
+        rule("hyperlinks", None, "PDF/X files have no links.".into(), None);
     }
     let converts = s.conversion != ColorConversion::None;
     if !converts {
@@ -158,21 +173,21 @@ pub(super) fn standard_id(standard: Standard) -> &'static str {
 /// asked-for combination rules out.
 pub(super) fn options_value(p: &Value) -> Result<Value> {
     const ID: &str = "file.pdfOptions";
-    let standard = match str_param(p, "standard") {
-        Some(s) => Standard::parse(s).ok_or_else(|| bad(ID, format!("unknown standard `{s}` ({})", STANDARDS.map(|s| s.0).join(", "))))?,
-        None => Standard::None,
-    };
-    let version = match str_param(p, "compatibility") {
-        Some(v) => Compatibility::from_id(v)
-            .filter(|v| standard.versions().contains(v))
-            .ok_or_else(|| bad(ID, format!("`compatibility` {v} doesn't fit standard {}", standard.label())))?,
+    let standard = standard_of(ID, p)?;
+    let version = match text(ID, p, "compatibility")? {
+        Some(v) => Compatibility::from_id(v).filter(|v| standard.versions().contains(v)).ok_or_else(|| {
+            bad(ID, {
+                let fits: Vec<&str> = standard.versions().iter().map(|v| v.id()).collect();
+                format!("`compatibility` must be one of {} for standard {}", fits.join(", "), standard.label())
+            })
+        })?,
         None => standard.default_version(),
     };
-    let conversion = match str_param(p, "conversion") {
-        Some(c) => ColorConversion::from_id(c).ok_or_else(|| bad(ID, format!("unknown conversion `{c}` (none, destination, preserveNumbers)")))?,
+    let conversion = match p.get("conversion").filter(|c| !c.is_null()) {
+        Some(c) => conversion_of(ID, "conversion", c)?,
         None => ColorConversion::None,
     };
-    let tagged = p.get("tagged").and_then(Value::as_bool).unwrap_or(false);
+    let tagged = flag(ID, p, "tagged", false)?;
     let rules: Vec<Value> = unavailable(&PdfState { standard, version, conversion, tagged })
         .into_iter()
         .map(|r| json!({"key": r.key, "value": r.value, "reason": r.reason, "refused": r.refusal.is_some()}))

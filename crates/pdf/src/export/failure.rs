@@ -24,11 +24,56 @@ impl Exporter<'_> {
             },
             _ => None,
         };
+        if let WriteError::Serialization(e) = &error
+            && let K::Validation(errors) = &**e
+        {
+            let placed = self.pdfs.iter().filter(|(_, p)| p.is_some()).filter_map(|(key, _)| asset(key.0)).collect();
+            return not_archival(errors.iter().map(|(e, _)| e), placed);
+        }
         match PdfError::from(error) {
             PdfError::Failed { on, message, .. } => PdfError::Failed { on, item, message },
             e => e,
         }
     }
+}
+
+/// The error of a PDF/A file that misses its standard, which isn't written: every problem once, with the names of the
+/// `placed` PDFs, each of which is one.
+fn not_archival<'a>(errors: impl Iterator<Item = &'a krilla::configure::ValidationError>, mut placed: Vec<String>) -> PdfError {
+    use krilla::configure::ValidationError as V;
+    placed.sort();
+    placed.dedup();
+    let mut problems: Vec<String> = Vec::new();
+    for error in errors {
+        let problem = match error {
+            V::EmbeddedPDF(_) => format!("placed PDF files can't be checked against the standard: {}. Place them as images", placed.join(", ")),
+            V::ContainsNotDefGlyph(_, _, text) => format!("a font has no glyph for `{}`", text.trim()),
+            V::NoCodepointMapping(..) | V::InvalidCodepointMapping(..) => "a glyph stands for no character, so its text can't be read back".into(),
+            V::UnicodePrivateArea(..) => "a character of a font's private area is used".into(),
+            V::RestrictedLicense(_) => "a font's licence doesn't allow embedding it".into(),
+            V::ContainsPostScript(_) => "a color or gradient needs a PostScript function".into(),
+            V::MissingCMYKProfile => "CMYK colors have no output intent profile".into(),
+            V::InconsistentSeparationFallback(_) => "one spot color has two different process colors".into(),
+            V::Transparency(_) => "it has transparency".into(),
+            V::ImageInterpolation(_) => "an image asks for interpolation".into(),
+            V::EmbeddedFile(..) => "a file is attached".into(),
+            V::OptionalContent(_) => "it has PDF layers".into(),
+            V::TooManyIndirectObjects
+            | V::TooHighQNestingLevel
+            | V::TooLongString
+            | V::TooLongName
+            | V::TooLongArray
+            | V::TooLongDictionary
+            | V::TooLargeFloat => "it is larger or nested deeper than the standard allows".into(),
+            _ => "it misses another requirement of the standard".into(),
+        };
+        if !problems.contains(&problem) {
+            problems.push(problem);
+        }
+    }
+    let count = if problems.len() == 1 { "1 problem".to_owned() } else { format!("{} problems", problems.len()) };
+    let message = format!("The file doesn't meet PDF/A-2b, so it wasn't written: {count}\n{}", problems.join("\n"));
+    PdfError::Failed { on: Failure::Standard, item: placed.into_iter().next(), message }
 }
 
 /// What a writer error is about, as far as its kind says.
