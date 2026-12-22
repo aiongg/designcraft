@@ -18,7 +18,7 @@ use super::paper::{Ask, Sheets};
 use super::selection::{self, visible_jobs};
 use super::separation::Separation;
 #[cfg(not(target_arch = "wasm32"))]
-use super::separation::{Pages, plates::PlateMaker};
+use super::separation::{self, Pages, plates::PlateMaker};
 use super::{PageOrder, bitmap, build_job, color, groups};
 use crate::cmd::{bad, export};
 use crate::{Result, Session};
@@ -109,6 +109,7 @@ pub(super) fn print_within(
     #[cfg(windows)]
     let driver_settings = s.active_mut().and_then(|active| active.staged_print_driver_settings.0.take());
     // After the staged settings are taken, so a refused `preset` consumes them too.
+    let base = separation::base(s, p);
     let p = &selection::params(s, p)?;
     let colors = color::ColorPlan::parse("file.print", p)?;
     let p = &colors.apply(p);
@@ -151,6 +152,7 @@ pub(super) fn print_within(
     let mut paper = Value::Null;
     let (mut titles, mut warnings) = (Vec::new(), colors.warnings().into_iter().map(str::to_owned).collect::<Vec<_>>());
     warnings.extend(selection::plate_warnings(p, &opts)?.into_iter().map(str::to_owned));
+    warnings.extend(separation::left_out(base.as_ref(), p, &separation).map(str::to_owned));
     if jobs.mixed {
         warnings.push(sheet_keys.sizes_differ().to_owned());
     }

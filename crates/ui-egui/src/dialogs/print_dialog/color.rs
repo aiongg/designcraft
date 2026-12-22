@@ -13,7 +13,7 @@ use designcraft_engine::cmd::{DOCUMENT_CMYK, PRINT_DOUBLE_CONVERSION, check_prin
 use serde_json::{Map, Value, json};
 
 use super::host::choice;
-use super::{SectionSpec, print_choice};
+use super::{SectionSpec, print_choice, separations};
 use crate::DesignApp;
 use crate::dialogs::Dialog;
 use crate::i18n::tr;
@@ -92,8 +92,10 @@ pub(super) fn output_seed(d: &mut Dialog, params: &Value) {
 pub(super) fn output_params(d: &Dialog, params: &mut Value) {
     params["colorMode"] = if d.b("grayscale") { json!("gray") } else { print_choice(d, "colorMode", json!("unchanged")) };
     params["textAsBlack"] = json!(d.b("textAsBlack"));
-    // A conversion stored with the document gives way to a mode that converts: they are one choice.
-    if converts(d)
+    // A conversion stored with the document gives way to a mode that converts: they are one choice. One into
+    // RGB also gives way to pages made from plates, which need the document's inks.
+    let to_rgb = params["output"]["destination"].as_str().is_some_and(|name| name.trim() == cms::SRGB);
+    if (converts(d) || (to_rgb && separations::from_plates(d)))
         && let Some(output) = params.get_mut("output").and_then(Value::as_object_mut)
     {
         output.remove("conversion");

@@ -110,12 +110,20 @@ pub(super) fn store(app: &mut DesignApp, d: &Dialog, params: &Value) -> Result<V
         // Both are the Scaling control's, which nobody changed.
         keep.push("scaling");
     }
-    let mut settings = stored_form(params);
+    let mut settings = to_store(d, params);
     if let Some(settings) = settings.as_object_mut() {
         // The control shows its default for a member that stays, and the older `grayscale` is the colour mode's.
         settings.retain(|key, _| !keep.contains(&key.as_str()) && !(key == "colorMode" && stays("grayscale")));
     }
     app.run(COMMAND, json!({"kind": OutputKind::Print.id(), "settings": settings, "keep": keep}))
+}
+
+/// The settings a document keeps of the draft `d` that prints with `params`: its parameters, and what the job has no use
+/// for in its color mode.
+pub(super) fn to_store(d: &Dialog, params: &Value) -> Value {
+    let mut settings = stored_form(params);
+    super::separations::stored(d, &mut settings);
+    settings
 }
 
 /// The members of `params` a document keeps.
