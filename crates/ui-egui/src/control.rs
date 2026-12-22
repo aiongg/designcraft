@@ -466,6 +466,40 @@ fn control_click(app: &mut DesignApp, ctx: &egui::Context, req: &ControlRequest)
     ok(Value::Null)
 }
 
+/// The dialog `ui.dialog.open` opens for `id`, as the app's own menus start it.
+fn dialog_to_open(app: &mut DesignApp, id: &str, fields: Value) -> Result<crate::dialogs::Dialog, String> {
+    Ok(match id {
+        "frameSize" => crate::dialogs::frame_size_dialog(app, fields),
+        // Bound to the target cells and document, as Table › Cell Options opens it.
+        "cellOptions" => crate::dialogs::cell_options_dialog(app, fields)?,
+        "diagonalLines" => crate::dialogs::diagonal_lines_dialog(app, fields)?,
+        "contactSheet" => crate::dialogs::contact_sheet_dialog(app, fields),
+        "print" => crate::dialogs::print_dialog::draft(app, fields),
+        "printBooklet" => crate::dialogs::print_booklet_dialog(app, fields),
+        "applyParent" => crate::dialogs::apply_parent_dialog(app, fields),
+        "newParent" | "parentOptions" => crate::dialogs::parent_dialog(app, id, fields),
+        "fittingOptions" => {
+            let mut d = crate::dialogs::Dialog::new(id, fields);
+            d.unit = app.session.active().map_or(designcraft_geom::Unit::Picas, |s| s.doc.settings.horizontal_units);
+            d.vertical_unit = Some(d.unit);
+            d
+        }
+        // The Table Style starts on the document's default table style, as the menu opens them.
+        "insertTable" | "convertTextToTable" => crate::dialogs::default_style_dialog(app, id, &fields),
+        "deleteObjectStyle" => {
+            let mut d = crate::dialogs::Dialog::new(id, fields);
+            d.fields.insert("doc".into(), crate::object_style_dialog::document_key(app));
+            d
+        }
+        "deleteSwatch" => crate::dialogs::delete_swatch::dialog(app, fields)?,
+        crate::dialogs::new_color_group::ID => crate::dialogs::new_color_group::dialog(app, fields)?,
+        crate::dialogs::import_swatches::ID => crate::dialogs::import_swatches::from_fields(app, fields)?,
+        crate::dialogs::eyedropper_form::ID => crate::dialogs::eyedropper_form::dialog(app, fields),
+        "preferences" => crate::dialogs::preferences_dialog(app, fields),
+        _ => crate::dialogs::Dialog::new(id, fields),
+    })
+}
+
 fn handle_request(app: &mut DesignApp, ctx: &egui::Context, req: &ControlRequest) -> Outcome {
     let p = &req.params;
     let s = |k: &str| p.get(k).and_then(Value::as_str);
@@ -660,50 +694,9 @@ fn handle_request(app: &mut DesignApp, ctx: &egui::Context, req: &ControlRequest
                 app.session.reset_find_scope();
             }
             let fields = p.get("fields").cloned().unwrap_or(Value::Null);
-            let d = match id {
-                "frameSize" => crate::dialogs::frame_size_dialog(app, fields),
-                // Bound to the target cells and document, as Table › Cell Options opens it.
-                "cellOptions" => match crate::dialogs::cell_options_dialog(app, fields) {
-                    Ok(d) => d,
-                    Err(e) => return err(e),
-                },
-                "diagonalLines" => match crate::dialogs::diagonal_lines_dialog(app, fields) {
-                    Ok(d) => d,
-                    Err(e) => return err(e),
-                },
-                "contactSheet" => crate::dialogs::contact_sheet_dialog(app, fields),
-                "print" => crate::dialogs::print_dialog::draft(app, fields),
-                "printBooklet" => crate::dialogs::print_booklet_dialog(app, fields),
-                "applyParent" => crate::dialogs::apply_parent_dialog(app, fields),
-                "newParent" | "parentOptions" => crate::dialogs::parent_dialog(app, id, fields),
-                "fittingOptions" => {
-                    let mut d = crate::dialogs::Dialog::new(id, fields);
-                    d.unit = app.session.active().map_or(designcraft_geom::Unit::Picas, |s| s.doc.settings.horizontal_units);
-                    d.vertical_unit = Some(d.unit);
-                    d
-                }
-                // The Table Style starts on the document's default table style, as the menu opens them.
-                "insertTable" | "convertTextToTable" => crate::dialogs::default_style_dialog(app, id, &fields),
-                "deleteObjectStyle" => {
-                    let mut d = crate::dialogs::Dialog::new(id, fields);
-                    d.fields.insert("doc".into(), crate::object_style_dialog::document_key(app));
-                    d
-                }
-                "deleteSwatch" => match crate::dialogs::delete_swatch::dialog(app, fields) {
-                    Ok(d) => d,
-                    Err(e) => return err(e),
-                },
-                crate::dialogs::new_color_group::ID => match crate::dialogs::new_color_group::dialog(app, fields) {
-                    Ok(d) => d,
-                    Err(e) => return err(e),
-                },
-                crate::dialogs::import_swatches::ID => match crate::dialogs::import_swatches::from_fields(app, fields) {
-                    Ok(d) => d,
-                    Err(e) => return err(e),
-                },
-                crate::dialogs::eyedropper_form::ID => crate::dialogs::eyedropper_form::dialog(app, fields),
-                "preferences" => crate::dialogs::preferences_dialog(app, fields),
-                _ => crate::dialogs::Dialog::new(id, fields),
+            let d = match dialog_to_open(app, id, fields) {
+                Ok(d) => d,
+                Err(e) => return err(e),
             };
             let v = serde_json::to_value(&d).unwrap_or_default();
             app.ui.dialog = Some(d);

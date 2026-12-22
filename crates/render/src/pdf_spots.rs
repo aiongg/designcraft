@@ -256,9 +256,7 @@ impl<'a> Device<'a> for Walk {
         match &image {
             Image::Raster(r) => {
                 let mut inks: Option<Option<ImageInks>> = None;
-                self.record(true, |ink| {
-                    inks.get_or_insert_with(|| ImageInks::of(r.stream().dict())).as_ref()?.alternate(ink)
-                });
+                self.record(true, |ink| inks.get_or_insert_with(|| ImageInks::of(r.stream().dict())).as_ref()?.alternate(ink));
             }
             // A stencil's paint is only available with its decoded pixels: its look has to do.
             Image::Stencil(_) => self.record(true, |_| None),

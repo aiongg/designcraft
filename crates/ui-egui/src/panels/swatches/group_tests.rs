@@ -1,16 +1,22 @@
 //! Colour groups in the Swatches panel, driven by real pointer and key events: drags onto and among them, the view that
 //! shows only them, and the name edited in place.
 
-use egui::{Key, Modifiers, Pos2, pos2};
+use craft_ui_widgets::contract::ReorderMove;
+use designcraft_color::{Color, Swatch};
+use designcraft_doc::ColorGroup;
+use egui::accesskit::Role;
+use egui::{Event, Key, Modifiers, PointerButton, Pos2, Rect, pos2};
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
 use serde_json::json;
 
 use super::framework_panel_tests::{
-    Panel, State, app_with_frame, chip, click_at, click_holding, drag, harness, key, options_only, row, undo_len, wait,
+    Panel, State, app_with_frame, chip, click_at, click_holding, drag, event, harness, key, options_only, press, row, steps, undo_len, wait,
 };
-use super::rows::group_open;
-use super::show;
+use super::menu::{self, Act};
+use super::rows::{Landing, RowKey, group_open, rows};
+use super::view::SwatchFilter;
+use super::{names_swatch, show};
 use crate::DesignApp;
 
 /// Top level "Port Fill", "Port Two" and "Port Three"; group "Kit" with "In One" and "In Two"; empty group "Spare".

@@ -118,7 +118,7 @@ fn edited(mut g: Gradient, edit: Begun) -> Gradient {
         Begun::Opacity => stop.opacity = 0.4,
         Begun::Location => stop.offset = 0.7,
         Begun::Midpoint => stop.midpoint = 0.3,
-        Begun::Drag => unreachable!("where it ends depends on the ramp's width"),
+        Begun::Drag => panic!("where it ends depends on the ramp's width"),
         Begun::Delete => {
             g.stops.remove(0);
         }

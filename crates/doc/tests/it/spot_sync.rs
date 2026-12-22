@@ -178,7 +178,7 @@ fn apply(change: &Change, d: &mut Document, items: &mut Vec<ItemId>, m: &mut Mod
             m.files.insert(*f, inks.clone());
         }
         Change::Define(n, ink, spot) if !before.placed(*n) => {
-            let made = Swatch { value: value(*ink, *spot), ..Swatch::color(name(*n), Color::WHITE) };
+            let made = Swatch { value: value(*ink, *spot), ..Swatch::color(&name(*n), Color::WHITE) };
             match d.swatches.iter_mut().find(|w| w.name == made.name) {
                 Some(w) => *w = made,
                 None => d.swatches.push(made),
