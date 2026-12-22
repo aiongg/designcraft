@@ -2,7 +2,7 @@ use super::common::{TagEntry, blend, norm, rects_overlap, solid_fill, tf, to_pat
 use super::graphics::draw_coverage;
 use super::pipeline::{drawn_children, item_exported, layer_exported, shown_parent_items};
 use super::*;
-use designcraft_doc::{ItemId, ParaRole, StoryId, StructNode, StructRole, XmlContent, pdf_para_role};
+use designcraft_doc::{ItemId, Level, ParaRole, StoryId, StructNode, StructRole, XmlContent, pdf_para_role};
 
 impl Exporter<'_> {
     /// Story `sid` composed for `page` ([`Cache::get`]), asked of the cache once per export.
@@ -557,6 +557,16 @@ impl Exporter<'_> {
             && let Some(p) = path
             && let Some(c) = self.swatch_color(&ds.color, 1.0)
         {
+            let translucent =
+                [Level::Fill, Level::Stroke, Level::Text, Level::Graphic].iter().any(|l| it.transparency(*l).is_some_and(|t| t.opacity < 1.0));
+            let fx = &it.effects;
+            let faded = fx.feather > 0.0 || fx.directional_feather.on || fx.gradient_feather.on;
+            if ds.knockout && translucent {
+                self.warn("Object Knocks Out Shadow was left out: a drop shadow drawn without an image shows through its translucent object");
+            }
+            if ds.honors_effects && faded {
+                self.warn("Shadow Honors Other Effects was left out: a drop shadow drawn without an image doesn't fade with its object");
+            }
             let a = self.doc.light_angle(ds.angle, ds.global_light).to_radians();
             let off = Vec2::new(-a.cos() * ds.distance, a.sin() * ds.distance);
             s.push_transform(&tf(Affine::translate(off) * xf));

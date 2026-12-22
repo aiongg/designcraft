@@ -568,6 +568,9 @@ mod tests {
             serde_json::from_str(r#"{"on": true, "color": "[Black]", "opacity": 0.75, "angle": 120, "distance": 7, "size": 5, "spread": 0}"#)
                 .unwrap();
         assert_eq!(old.mode, BlendMode::Normal);
+        assert!(!old.knockout);
+        assert_eq!(old.noise, 0.0);
+        assert!(!old.honors_effects);
         let old: OuterGlow = serde_json::from_str(r#"{"on": true, "color": "[Black]", "opacity": 0.75, "size": 7, "spread": 0}"#).unwrap();
         assert_eq!(old.mode, BlendMode::Normal);
         assert_eq!(DropShadow::default().mode, BlendMode::Multiply);
@@ -642,6 +645,8 @@ mod tests {
         let new: Effects = serde_json::from_value(given).unwrap();
         assert_eq!((new.bevel.style, new.bevel.direction, new.bevel.soften), (BevelStyle::PillowEmboss, BevelDirection::Down, MAX_SOFTEN));
         assert_eq!(serde_json::from_value::<Effects>(serde_json::to_value(&new).unwrap()).unwrap(), new, "round trip");
+        let other_name: DropShadow = serde_json::from_value(serde_json::json!({"honorOtherEffects": true, "knockedOut": false})).unwrap();
+        assert!(other_name.honors_effects && !other_name.knockout, "the names another build saved them under");
         // In memory: held to the limits, and a value that is no number refused by name.
         let mut e = Effects::default();
         (e.bevel.soften, e.bevel.depth) = (-1.0, 0.0);

@@ -5,7 +5,7 @@ use super::{
     Affine, Anchor, Arc, Asset, AssetId, Content, Corner, CornerOptions, El, Fill, Importer, Item, ItemId, OBJECT_BUILTINS, PathData, Point, Shape,
     Story, StoryId, Stroke, SubPath, TextFrame, TextFrameOptions, names, sniff_image, swatch, unescape_id,
 };
-use designcraft_doc::{Level, Transparency};
+use designcraft_doc::{DropShadow, Level, Transparency};
 
 /// InDesign's corner size when a corner shape is set without an explicit radius.
 const INDESIGN_CORNER_SIZE: f64 = 12.0;
@@ -150,9 +150,7 @@ impl<'r> Importer<'r> {
             }
         }
         // Transparency: the object level, and a group's Isolate Blending and Knockout Group.
-        if let Some(t) = self.with_style(e, "TransparencySetting") {
-            self.read_object_transparency(&t, tag == "Group", &mut it);
-        }
+        self.read_object_transparency(e, tag == "Group", &mut it);
         // Text wrap.
         if let Some(w) = self.with_style(e, "TextWrapPreference") {
             let mut tw = text_wrap(&w);
@@ -247,11 +245,13 @@ impl<'r> Importer<'r> {
     /// graphic element has no `TransparencySetting` of its own.
     // Kept out of the item reader: its settings are large, and nested items recurse through it.
     #[inline(never)]
-    fn read_object_transparency(&mut self, t: &El, group: bool, it: &mut Item) {
-        let object = self.transparency_in(t, it.transparency(Level::Object).unwrap_or_default());
+    fn read_object_transparency(&mut self, e: &El, group: bool, it: &mut Item) {
+        const SETTING: &str = "TransparencySetting";
+        let Some(t) = self.with_style(e, SETTING) else { return };
+        let object = self.transparency_in(e, SETTING, &t, it.transparency(Level::Object).unwrap_or_default());
         it.set_transparency(Level::Object, object);
         if group {
-            let flags = craft_idml::model::BlendingGroup::from_el(&crate::xml::to_craft(t));
+            let flags = craft_idml::model::BlendingGroup::from_el(&crate::xml::to_craft(&t));
             it.isolate = flags.isolate_blending.unwrap_or(false);
             it.knockout = flags.knockout_group.unwrap_or(false);
         }
@@ -275,9 +275,9 @@ impl<'r> Importer<'r> {
                 (level, _) => (level, None),
             };
             let current = it.transparency(level).filter(|_| unread.is_none());
-            let read = self.transparency_in(&t, current.clone().unwrap_or_default());
+            let read = self.transparency_in(e, name, &t, current.clone().unwrap_or_default());
             if current.is_none() {
-                if !read.is_default() {
+                if read.any() {
                     let why = unread.unwrap_or("the object has no such part");
                     let w = format!("{name} of {} is not read: {why}", model_item.self_id().unwrap_or("an item"));
                     self.warnings.push(w);
@@ -288,10 +288,10 @@ impl<'r> Importer<'r> {
         }
     }
 
-    /// One level's opacity, blend mode and effects from its IDML element (`TransparencySetting`,
-    /// `FillTransparencySetting`, ...) over `t`. An opacity outside 0–100 % is clamped; one that
-    /// isn't a finite number is left out.
-    fn transparency_in(&mut self, el: &El, mut t: Transparency) -> Transparency {
+    /// One level's opacity, blend mode and effects from `el`, the IDML element `setting` (`TransparencySetting`,
+    /// `FillTransparencySetting`, ...) of the page item or graphic `e` over its object style chain, over `t`. An
+    /// opacity outside 0–100 % is clamped; one that isn't a finite number is left out.
+    fn transparency_in(&mut self, e: &El, setting: &str, el: &El, mut t: Transparency) -> Transparency {
         let settings = craft_idml::model::TransparencySetting::from_el(&crate::xml::to_craft(el));
         if let Some(o) = settings.opacity.filter(|o| o.is_finite()) {
             t.opacity = (o / 100.0).clamp(0.0, 1.0) as f32;
@@ -300,7 +300,34 @@ impl<'r> Importer<'r> {
             t.blend = names::blend_in(m);
         }
         self.effects_from_model(&settings, el, &mut t.effects);
+        self.settle_item_shadow(e, setting, el, &mut t.effects.drop_shadow);
         t
+    }
+
+    /// What `el`, the merged `setting` of `e`, doesn't tell about its drop shadow `ds`. One that is off counts as a
+    /// setting only where the object has it, or on the object level a style other than `[None]`: InDesign writes
+    /// its defaults on `[None]`. The own angle of an object's shadow on the global light is in a label, on the
+    /// object or its style.
+    fn settle_item_shadow(&self, e: &El, setting: &str, el: &El, ds: &mut DropShadow) {
+        let dormant = !ds.on && *ds != DropShadow::default();
+        if !dormant && !ds.global_light && ds.distance.abs() > 1e-6 {
+            return;
+        }
+        // Stroke, fill and text levels have no label.
+        let chain = if setting == "TransparencySetting" { self.object_style_chain(e) } else { Vec::new() };
+        let enabled = |s: &El| s.find("ObjectStyleObjectEffectsCategorySettings").and_then(|c| c.boolean("EnableDropShadow"));
+        let sets_shadow = |s: &El| s.find(setting).is_some_and(|t| t.find("DropShadowSetting").is_some());
+        let styled = |s: &El| s.get("Self") != Some("ObjectStyle/$ID/[None]") && enabled(s) != Some(false) && sets_shadow(s);
+        if dormant && !sets_shadow(e) && !chain.iter().any(styled) {
+            *ds = DropShadow::default();
+            return;
+        }
+        let own = (setting == "TransparencySetting").then(|| {
+            let from_style = chain.iter().find_map(enabled).unwrap_or(true);
+            let levels: Vec<&El> = std::iter::once(e).chain(chain.iter().filter(|_| from_style)).collect();
+            super::object_style::drop_shadow_local_angle_in(&levels)
+        });
+        self.settle_shadow_angle(ds, own.flatten(), el);
     }
 
     /// Alt text and decoration from an `ObjectExportOption`, as InDesign writes them. Typed-in
@@ -559,7 +586,7 @@ impl<'r> Importer<'r> {
         // object style when it names one.
         let transparency_el =
             if model.applied_object_style().is_some() { self.with_style(g, "TransparencySetting") } else { g.find("TransparencySetting").cloned() };
-        let transparency = transparency_el.map(|el| self.transparency_in(&el, Transparency::default())).unwrap_or_default();
+        let transparency = transparency_el.map(|el| self.transparency_in(g, "TransparencySetting", &el, Transparency::default())).unwrap_or_default();
         let uri = model.link().and_then(|link| link.uri()).map(uri_to_path);
         let color = if g.local() == "Image" { self.image_color(g) } else { None };
         let graphic = |asset, size| {

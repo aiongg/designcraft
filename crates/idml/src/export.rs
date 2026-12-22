@@ -86,8 +86,9 @@ pub(crate) fn export_with_limit(doc: &Document, opts: &ExportOptions, embed_limi
     if exceptions > 0 {
         ex.warnings.push(format!("{exceptions} hyphenation exception(s) are not written to IDML: the words they cover can break differently"));
     }
-    if ex.lost_effect_settings.get() {
-        ex.warnings.push("effect noise, and a bevel's altitude, technique and blend modes, are not written to IDML".into());
+    let lost = ex.lost_effect_settings.take();
+    if !lost.is_empty() {
+        ex.warnings.push(format!("not written to IDML: {}", lost.join(", ")));
     }
     let lost: Vec<&str> = ex.lost_directional.take().into_iter().collect();
     if !lost.is_empty() {
@@ -122,8 +123,8 @@ struct Ex<'a> {
     embed_limit: usize,
     /// Images written as links because the embed limit was reached (one line per placement).
     warnings: Vec<String>,
-    /// An effect written had noise, or a bevel shading, that the package leaves out.
-    lost_effect_settings: std::cell::Cell<bool>,
+    /// The settings of the effects written that the package leaves out, each named once.
+    lost_effect_settings: std::cell::RefCell<Vec<&'static str>>,
     /// The settings of directional feathers written that the package leaves out.
     lost_directional: std::cell::RefCell<BTreeSet<&'static str>>,
     /// Object style name → whether its chain or `[None]` sets corners, found once per style.

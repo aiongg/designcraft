@@ -1,4 +1,4 @@
-use designcraft_doc::{Level, Transparency};
+use designcraft_doc::{BevelStyle, Level, Transparency};
 
 use super::common::{affine_s, bool_s, color_percent, p, tint_value, uid, with_props};
 use super::{Affine, ColumnsKind, Content, El, Ex, Item, Node, OBJECT_BUILTINS, PathData, Shape, TextFrameOptions, base64_encode, names, num, pt};
@@ -97,6 +97,7 @@ impl<'a> Ex<'a> {
         if tag != "Group" && !it.path.is_empty() {
             props.push(path_geometry(&it.path));
         }
+        props.extend(super::common::drop_shadow_local_angle_label(&it.effects.drop_shadow));
         let mut el = with_props(el, props);
         self.append_transparency(&mut el, it, os);
         if let Content::Text(t) = &it.content {
@@ -199,7 +200,7 @@ impl<'a> Ex<'a> {
         let id = uid(it.id.0);
         let group_flags = it.is_group() && (it.isolate || it.knockout);
         let object = it.transparency(Level::Object).unwrap_or_default();
-        if object.any() || styled || group_flags {
+        if object.any() || styled || group_flags || has_dormant_drop_shadow(&object.effects.drop_shadow) {
             let mut t = self.transparency_el("TransparencySetting", &object, styled, &id);
             if group_flags {
                 let mut c = crate::xml::to_craft(&t);
@@ -253,7 +254,7 @@ impl<'a> Ex<'a> {
         let transparency = craft_idml::model::TransparencySetting {
             blend_mode: Some(names::blend_out(t.blend).into()),
             opacity: Some(f64::from(t.opacity) * 100.0),
-            drop_shadow: (ds.on || styled).then(|| {
+            drop_shadow: (ds.on || has_dormant_drop_shadow(ds) || styled).then(|| {
                 let a = self.d.light_angle(ds.angle, ds.global_light).to_radians();
                 craft_idml::model::DropShadowValues {
                     mode: Some(if ds.on { "Drop" } else { "None" }.into()),
@@ -303,7 +304,7 @@ impl<'a> Ex<'a> {
                     blend_mode: Some(names::blend_out(g.mode).into()),
                     color: Some(self.sw(&g.color)),
                     opacity: Some(f64::from(g.opacity) * 100.0),
-                    technique: None,
+                    technique: Some(glow_technique_out(g.technique).into()),
                     spread: Some(g.spread),
                     size: Some(g.size),
                 }
@@ -325,7 +326,7 @@ impl<'a> Ex<'a> {
                 let b = &fx.bevel;
                 craft_idml::model::BevelAndEmbossValues {
                     applied: true,
-                    style: Some("InnerBevel".into()),
+                    style: Some(bevel_style_out(b.style).into()),
                     size: Some(b.size),
                     depth: Some(b.depth),
                     angle: Some(self.d.light_angle(b.angle, b.global_light)),
@@ -340,8 +341,7 @@ impl<'a> Ex<'a> {
                 let s = &fx.satin;
                 craft_idml::model::SatinValues {
                     applied: true,
-                    // The model's satin has no blend mode; InDesign's default applies.
-                    blend_mode: None,
+                    blend_mode: Some(names::blend_out(s.mode).into()),
                     color: Some(self.sw(&s.color)),
                     opacity: Some(f64::from(s.opacity) * 100.0),
                     angle: Some(s.angle),
@@ -364,13 +364,16 @@ impl<'a> Ex<'a> {
                 stop_el.set("Midpoint", craft_idml::value::num(percent(before.midpoint)));
             }
         }
+        if let Some(ds_el) = el.find_mut("DropShadowSetting") {
+            set_drop_shadow_attrs(ds_el, ds);
+        }
         el
     }
 
-    /// Notes whether an effect of `e` that is on has settings the package has no value for: the export says so once.
+    /// Notes the settings of the effects of `e` that are on that the package has no value for: the export names each
+    /// once.
     fn note_lost_settings(&self, e: &designcraft_doc::Effects) {
         let noise = [
-            (e.drop_shadow.on, e.drop_shadow.noise),
             (e.inner_shadow.on, e.inner_shadow.noise),
             (e.outer_glow.on, e.outer_glow.noise),
             (e.inner_glow.on, e.inner_glow.noise),
@@ -378,11 +381,19 @@ impl<'a> Ex<'a> {
             (e.directional_feather.on, e.directional_feather.noise),
         ];
         let (b, plain) = (&e.bevel, designcraft_doc::Bevel::default());
-        let shading = (self.d.light_altitude(b.altitude, b.global_light), b.technique, b.highlight_mode, b.shadow_mode);
-        let lost = noise.iter().any(|(on, noise)| *on && *noise > 0.0)
-            || b.on && shading != (plain.altitude, plain.technique, plain.highlight_mode, plain.shadow_mode);
-        if lost {
-            self.lost_effect_settings.set(true);
+        let lost = [
+            ("effect noise", noise.iter().any(|(on, noise)| *on && *noise > 0.0)),
+            ("bevel technique", b.on && b.technique != plain.technique),
+            ("bevel softening", b.on && b.soften > 0.0),
+            ("bevel direction", b.on && b.direction != plain.direction),
+            ("bevel altitude", b.on && self.d.light_altitude(b.altitude, b.global_light) != plain.altitude),
+            ("bevel blend modes", b.on && (b.highlight_mode, b.shadow_mode) != (plain.highlight_mode, plain.shadow_mode)),
+        ];
+        let mut noted = self.lost_effect_settings.borrow_mut();
+        for (name, _) in lost.iter().filter(|(_, lost)| *lost) {
+            if !noted.contains(name) {
+                noted.push(*name);
+            }
         }
         let df = &e.directional_feather;
         if df.on {
@@ -397,9 +408,9 @@ impl<'a> Ex<'a> {
         let mut out = Vec::new();
         self.note_lost_settings(e);
         let ds = &e.drop_shadow;
-        if ds.on || all {
+        if ds.on || has_dormant_drop_shadow(ds) || all {
             let a = self.d.light_angle(ds.angle, ds.global_light).to_radians();
-            out.push(crate::xml::from_craft(
+            let mut ds_el = crate::xml::from_craft(
                 craft_idml::model::DropShadowValues {
                     mode: Some(if ds.on { "Drop" } else { "None" }.into()),
                     x_offset: Some(-ds.distance * a.cos()),
@@ -411,7 +422,9 @@ impl<'a> Ex<'a> {
                     blend_mode: Some(names::blend_out(ds.mode).into()),
                 }
                 .to_el(),
-            ));
+            );
+            set_drop_shadow_attrs(&mut ds_el, ds);
+            out.push(ds_el);
         }
         if e.feather > 0.0 || all {
             let corners = match e.feather_options.corners {
@@ -732,6 +745,15 @@ fn glow_technique_out(t: designcraft_doc::GlowTechnique) -> &'static str {
     }
 }
 
+fn bevel_style_out(style: BevelStyle) -> &'static str {
+    match style {
+        BevelStyle::InnerBevel => "InnerBevel",
+        BevelStyle::OuterBevel => "OuterBevel",
+        BevelStyle::Emboss => "Emboss",
+        BevelStyle::PillowEmboss => "PillowEmboss",
+    }
+}
+
 /// IDML's `ImageRenderingIntent` value for an image's own intent.
 fn rendering_intent_out(intent: designcraft_color::cms::Intent) -> &'static str {
     use designcraft_color::cms::Intent;
@@ -741,6 +763,18 @@ fn rendering_intent_out(intent: designcraft_color::cms::Intent) -> &'static str 
         Intent::RelativeColorimetric => "RelativeColorimetric",
         Intent::AbsoluteColorimetric => "AbsoluteColorimetric",
     }
+}
+
+/// Whether a drop shadow that is off has settings to keep for when it is turned on.
+fn has_dormant_drop_shadow(ds: &designcraft_doc::DropShadow) -> bool {
+    !ds.on && *ds != designcraft_doc::DropShadow::default()
+}
+
+fn set_drop_shadow_attrs(ds_el: &mut El, ds: &designcraft_doc::DropShadow) {
+    ds_el.set("Noise", names::num(ds.noise));
+    ds_el.set("KnockedOut", ds.knockout);
+    ds_el.set("UseGlobalLight", ds.global_light);
+    ds_el.set("HonorOtherEffects", ds.honors_effects);
 }
 
 #[cfg(test)]

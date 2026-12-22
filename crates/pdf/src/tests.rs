@@ -3326,3 +3326,24 @@ fn a_fill_level_gets_its_own_group_and_the_stroke_stays_opaque() {
     let strokes: Vec<f32> = ops.iter().filter(|(op, _)| op == "stroke path").map(|(_, a)| *a).collect();
     assert!(!strokes.is_empty() && strokes.iter().all(|a| *a > 0.999), "the stroke stays opaque: {ops:?}");
 }
+
+/// The writer's own drop shadow (of an object no image stands in for) has neither Object Knocks Out Shadow nor Shadow
+/// Honors Other Effects: the export says so where that shows, and only there.
+#[test]
+fn a_shadow_the_writer_draws_names_the_options_it_leaves_out() {
+    for (opacity, feather, options, left_out) in
+        [(0.5, 0.0, true, [true, false]), (1.0, 9.0, true, [false, true]), (1.0, 0.0, true, [false, false]), (0.5, 9.0, false, [false, false])]
+    {
+        let mut d = doc_with_text("");
+        add_box(&mut d, Rect::new(72.0, 72.0, 172.0, 172.0), "C=0 M=100 Y=0 K=0");
+        let id = d.spreads[0].items.iter().find(|it| !it.is_text_frame()).unwrap().id;
+        let it = d.item_mut(id).unwrap();
+        it.levels.fill.opacity = opacity;
+        it.effects.feather = feather;
+        let ds = &mut it.effects.drop_shadow;
+        (ds.on, ds.knockout, ds.honors_effects) = (true, options, options);
+        let said = export_pdf_with_report(&d, &Cache::new(), &PdfOptions::default()).unwrap().warnings;
+        let names = ["Object Knocks Out Shadow", "Shadow Honors Other Effects"].map(|name| said.iter().any(|w| w.contains(name)));
+        assert_eq!(names, left_out, "opacity {opacity}, feather {feather}, options {options}: {said:?}");
+    }
+}
