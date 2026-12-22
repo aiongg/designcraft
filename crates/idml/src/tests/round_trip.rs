@@ -403,6 +403,8 @@ fn known_losses_are_not_differences() {
     d.bookmarks.push(bookmark(true, vec![bookmark(false, vec![])]));
     first_item(&mut d).label = "for a script".into();
     let back = import_idml(&export_idml(&d)).unwrap();
+    d.user_words.push("designcraft".into());
+    assert!(unwritten_kinds(&small_doc()).is_empty() && unwritten_kinds(&d).len() == 1);
     assert_eq!(unwritten(&d), Unwritten { endnotes: 1, bookmarks: 1, script_labels: 1, ..Default::default() });
     assert!(unwritten(&back).is_empty());
     let found = round_trip_diff(&d, &back);

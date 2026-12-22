@@ -69,6 +69,8 @@ layer survive interchange; literal XML and round-trip tests are in
 IDML can't hold everything a document has. `file.idmlLosses` counts editorial notes, endnotes (kept as plain text),
 hyphenation exceptions, colour profiles, output settings, ink settings without a swatch, removed words, Compose Using,
 bookmarks and Script Labels; an export or a save as IDML that would lose any of them is refused without `allowLoss`.
+What else the writer leaves out (File Info, articles, XML tags, media options, object states, buttons and others) is
+named in one of the export's warnings.
 `file.idmlRoundTrip` compares pages, items, text and styles; it does not compare blend modes and effects, text wrap,
 tabs, paragraph rules and spacing, or where anchored objects sit, so an empty list is not proof that two documents are
 identical.

@@ -221,8 +221,8 @@ fn with_pdf_layer_variants(doc: &Document, embed: bool) -> Result<Option<Documen
 }
 
 /// `doc` as an IDML package, with its placed PDFs' layer choices (as Export IDML and an IDML save
-/// write it). The warnings also say when buttons and form fields are left out, for a save as much
-/// as an export.
+/// write it). The warnings also name what else is left out, such as buttons and form fields, for a
+/// save as much as an export.
 pub(crate) fn idml_bytes(doc: &Document, opts: &designcraft_idml::ExportOptions) -> Result<(Vec<u8>, Vec<String>)> {
     write_idml(doc, opts, true)
 }
@@ -249,8 +249,9 @@ fn write_idml(doc: &Document, opts: &designcraft_idml::ExportOptions, layer_choi
     let layered = if layer_choices { with_pdf_layer_variants(doc, opts.embed_images)? } else { None };
     let (bytes, mut warnings) = write_steps(layered.as_ref().unwrap_or(doc), opts)?;
     warnings.extend(unread);
-    if doc.placed_items().into_iter().any(|it| it.button.is_some() || it.form_field.is_some()) {
-        warnings.push("buttons and form fields are not written to IDML".into());
+    let kinds = designcraft_idml::unwritten_kinds(doc);
+    if !kinds.is_empty() {
+        warnings.push(format!("not written to IDML: {}", kinds.join(", ")));
     }
     Ok((bytes, warnings))
 }
