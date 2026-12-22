@@ -92,7 +92,8 @@ fn a_reason_asks_only_for_a_version_the_standard_takes() {
             let reason = rule["reason"].as_str().unwrap();
             if rule["value"].is_null() && reason.contains("or later") {
                 asked += 1;
-                let named = reason.contains(standard["name"].as_str().unwrap());
+                // Without a standard the name is "PDF", which every reason has.
+                let named = reason.contains(&format!("{} files", standard["name"].as_str().unwrap()));
                 assert_eq!(latest.contains(&rule["key"]), named, "{}: {reason}", standard["id"]);
             }
         }
