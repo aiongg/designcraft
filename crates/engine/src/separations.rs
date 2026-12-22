@@ -140,8 +140,10 @@ pub fn separate(doc: &Document, cache: &Cache, si: usize, dpi: f32, print: &Prin
     let asked = dpi;
     let dpi = if dpi.is_finite() { dpi.clamp(MIN_DPI, MAX_DPI) } else { MIN_DPI };
     let (fallback, cms) = printing_condition();
-    let plates = craft_prepress::plates(&report.bytes, 0, dpi, &Options { overprint: true, fallback })
+    let mut plates = craft_prepress::plates(&report.bytes, 0, dpi, &Options { overprint: true, fallback })
         .map_err(|e| EngineError::Other(format!("separations: {e}")))?;
+    // The PDF gives every spot a CMYK alternate; the composite shows Lab spots by their Lab values when asked to.
+    plates.inks = designcraft_pdf::inks::with_lab_spots(doc, plates.inks);
     let mut warnings = report.warnings;
     // Total-ink checks depend on resolution (a thin rich-black rule averages under the limit at a
     // low one), so a resolution lowered to fit the plate size is said, not only reported.
