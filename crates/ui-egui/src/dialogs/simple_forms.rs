@@ -1569,6 +1569,23 @@ mod tests {
         );
     }
 
+    /// #4020: To Pages names pages as the Pages panel shows them, section names included, and `+n` is the n-th page.
+    #[test]
+    fn apply_parent_names_pages_as_the_panel_does() {
+        let mut app = app_of(5);
+        app.run("layout.section", json!({"page": 3, "startNumber": 1, "style": "upperLetters"})).unwrap();
+        crate::dialogs::open_apply_parent(&mut app, &[3]);
+        let shown = app.ui.dialog.as_ref().unwrap().s("pages");
+        assert_eq!(shown, app.session.page_label(3), "the name under the page's thumbnail");
+        let applied = |app: &DesignApp| (0..5).filter(|i| app.session.doc().unwrap().doc.page(*i).unwrap().parent.is_none()).collect::<Vec<_>>();
+        for (text, pages) in [("A-B", vec![2, 3]), ("+5", vec![4]), ("1, C", vec![0, 4])] {
+            app.ui.dialog = Some(crate::dialogs::apply_parent_dialog(&app, json!({"parent": "", "pages": text})));
+            crate::dialogs::confirm(&mut app).unwrap();
+            assert_eq!(applied(&app), pages, "{text}");
+            app.run("edit.undo", json!({})).unwrap();
+        }
+    }
+
     #[test]
     fn apply_parent_refuses_switched_document_and_keeps_bound_choices() {
         let mut app = app_of(3);

@@ -321,6 +321,8 @@ mod framework_path {
 
     use egui::Key;
 
+    mod parents;
+
     use super::*;
 
     type Installed = Harness<'static, DesignApp>;
