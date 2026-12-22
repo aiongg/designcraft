@@ -18,7 +18,6 @@ fn panel(color: Color, mode: &str) -> Harness<'static, State> {
 
 /// The modifiers held from now on.
 fn hold(h: &mut Harness<'_, State>, modifiers: Modifiers) {
-    h.input_mut().modifiers = modifiers;
     event(h, Event::ModifiersChanged(modifiers));
 }
 

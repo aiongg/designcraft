@@ -314,7 +314,8 @@ fn color_picker(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bool
 fn channel(ui: &mut Ui, d: &mut Dialog, key: &str, label: &str, range: std::ops::RangeInclusive<f64>, percent: bool) {
     let value = d.n(key).unwrap_or(0.0);
     Field::new(label.to_owned()).id_salt(("swatch_channel_field", key.to_owned())).show(ui, |ui, _| {
-        let field = NumberField::new(label.to_owned(), Bind::given(Some(value))).id_salt(("swatch_channel", key.to_owned())).range(range).step(1.0);
+        let field =
+            NumberField::new(label.to_owned(), Bind::given(Some(value))).id_salt(("swatch_channel", key.to_owned())).range(range.clone()).step(1.0);
         let field = if percent { field.unit_kind(UnitKind::Percent) } else { field };
         let out = field.commit_decimals(1).show(ui);
         if let Some(Some(v)) = edited(out.edit.events, Some(value)).filter(|v| v.is_some_and(f64::is_finite)) {

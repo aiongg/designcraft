@@ -10,7 +10,7 @@ mod marks;
 mod shared;
 
 pub use color_panel::color_panel;
-pub(crate) use color_panel::{panel_mode, set_mode};
+pub(crate) use color_panel::set_mode;
 pub use gradient_panel::gradient_panel;
 pub use list::{RowKey, show};
 pub(crate) use marks::mode_icon;

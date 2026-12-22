@@ -370,7 +370,7 @@ fn dim_stroke(ui: &Ui, pair: Rect, stroke_front: bool) {
         return;
     }
     let (side, step) = (Vec2::splat(well * scale), step * scale);
-    let rtl = env.direction().is_rtl();
+    let rtl = env.direction.is_rtl();
     let left = if rtl { pair.right() - width + edge } else { pair.left() + edge + step };
     let stroke = Rect::from_min_size(egui::pos2(left, pair.bottom() - edge - side.y), side);
     let panel = crate::theme::Tokens::get(ui.ctx()).panel;

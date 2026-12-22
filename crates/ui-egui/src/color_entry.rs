@@ -470,8 +470,12 @@ impl ColorEntry<'_> {
             entered = Some((false, d.moved));
         }
         ui.data_mut(|d| match drag {
-            Some(drag) => d.insert_temp(drag_id, drag),
-            None => d.remove::<Drag>(drag_id),
+            Some(drag) => {
+                d.insert_temp(drag_id, drag);
+            }
+            None => {
+                d.remove::<Drag>(drag_id);
+            }
         });
         entered
     }
