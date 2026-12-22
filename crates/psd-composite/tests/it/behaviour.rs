@@ -130,6 +130,23 @@ fn layers_clip_to_groups_and_adjustments() {
     assert_eq!(picture.approximated.len(), 1);
 }
 
+/// A type layer stored without pixels is missed only when it has text.
+#[test]
+fn type_without_pixels_is_missed_when_it_has_text() {
+    let reasons = |text: &str| {
+        // Version 1, the transform, text version 50 and descriptor version 16.
+        let mut data = vec![0, 1];
+        data.extend([1.0f64, 0.0, 0.0, 1.0, 0.0, 0.0].iter().flat_map(|v| v.to_be_bytes()));
+        data.extend([0, 50, 0, 0, 0, 16]);
+        data.extend(Descriptor::new("TxLr").with("Txt ", Value::Text(UnicodeString::new_nul(text))).to_bytes());
+        let mut b = PsdBuilder::new(1, 1);
+        b.push_layer(empty("type", *b"TySh", data));
+        saved(&b.build().unwrap()).approximated.iter().flat_map(|a| a.reasons.clone()).collect::<Vec<_>>()
+    };
+    assert_eq!(reasons(" \r"), []);
+    assert_eq!(reasons("word"), [Reason::MissingPixels]);
+}
+
 /// A pass-through group that holds an adjustment layer and is the base of a clipping group leaves
 /// the layers beneath it alone, whatever the modes inside.
 #[test]

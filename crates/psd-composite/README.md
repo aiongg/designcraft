@@ -90,13 +90,14 @@ canvas, in 8-bit RGB:
 | 2 | 6 | 37, 9 |
 | 3 | 10 | 23, 5 |
 
-**Time.** There is no limit in this crate, which reads no clock. A small file can claim many layers on
-a large canvas, so a program that has to go on calls `composite_within` with a stop check. It is asked
-before every step, and once it says `true` the call ends with `Error::Stopped`. A step is a layer
-record (or 4096 of its blocks), looking at one layer or group, parsing one block of a visible layer's
-settings, opening one channel, decoding about 1 MiB of a channel's rows, or drawing a strip of about 65,000 pixels; rows are not split. The number of
-steps grows with the layers times the strips, however groups are nested, and doubles when a layer
-turns out to be damaged, because the picture is then drawn a second time.
+**Time.** There is no limit in this crate, which reads no clock. A small file can claim many layers
+on a large canvas, so a program that has to go on calls `composite_within` with a stop check. It is
+asked before every step, and once it says `true` the call ends with `Error::Stopped`. A step is a
+layer record (or 4096 of its blocks), looking at one layer or group, parsing one block of a visible
+layer's settings, opening one channel, decoding about 1 MiB of a channel's rows, or drawing a strip
+of about 65,000 pixels; rows are not split. The number of steps grows with the layers times the
+strips, however groups are nested, and doubles when a layer turns out to be damaged, because the
+picture is then drawn a second time.
 
 A strip is drawn onto every buffer that needs it, at most one for the canvas and one for each group
 around the layer. What `craft-psd` does in one call can't be interrupted. The longest is opening a ZIP
