@@ -283,7 +283,7 @@ fn apply_paint(s: &mut Session, p: &Value) -> Result<Value> {
     let gradient = v.get("gradient").filter(|g| !g.is_null());
     let paint = match (name.filter(|n| d.swatch(n).is_some()), v.get("color").filter(|c| !c.is_null()), gradient) {
         (Some(name), _, _) => Paint::Swatch(name.to_string()),
-        (None, Some(c), _) => Paint::Colour(super::style::parse_color(c).ok_or_else(|| bad(ID, "paint.color isn't a color"))?),
+        (None, Some(c), _) => Paint::Colour(super::style::read_color(c).map_err(|e| bad(ID, format!("paint.color: {e}")))?),
         (None, None, Some(g)) => Paint::Gradient(super::style::gradient_param(d, g, ID)?),
         (None, None, None) if name.is_some() => return Err(refusal(SWATCH_GONE)),
         (None, None, None) => return Err(bad(ID, "paint needs a swatch, a color or a gradient")),
