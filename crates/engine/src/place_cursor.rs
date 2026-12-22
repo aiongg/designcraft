@@ -1,7 +1,9 @@
 //! What the place cursor holds between File › Place and the click that places it, and the names
 //! of the undo steps Place makes.
 
-use designcraft_doc::{AssetId, Document, ItemId};
+use std::sync::Arc;
+
+use designcraft_doc::{AssetId, ClippingPath, Content, Document, Item, ItemId};
 use designcraft_tools::{LoadedCursor, LoadedKind};
 
 /// The undo step of a graphic put in a new frame, an empty frame or a grid.
@@ -14,8 +16,38 @@ pub(crate) const STEP_LOAD: &str = "Load Place Cursor";
 /// The undo steps Edit › Undo and Redo name in their menu rows ("Undo Replace").
 pub const NAMED_STEPS: [&str; 4] = [STEP_PLACE, STEP_REPLACE, "Place Caption", "Place Contact Sheet"];
 
+/// What Import Options chose for a placement rather than for its file: every item made from the loaded graphic gets it.
+#[derive(Clone, Debug, Default)]
+pub struct PlacementChoices {
+    /// The layers not shown ([`Item::pdf_hidden_layers`]); `None` shows them as the file does.
+    pub hidden_layers: Option<Vec<String>>,
+    /// The layers were chosen, though it be to show them as the file does: a frame the graphic goes into gives up the
+    /// choice made for its old picture.
+    pub layers_chosen: bool,
+    pub clip: Option<Arc<ClippingPath>>,
+}
+
+impl PlacementChoices {
+    /// Gives `item`, which shows the graphic, these choices.
+    pub(crate) fn give(&self, item: &mut Item) {
+        if self.layers_chosen || self.hidden_layers.is_some() {
+            item.pdf_layer_override = self.hidden_layers.is_some();
+            item.pdf_hidden_layers = self.hidden_layers.clone().unwrap_or_default();
+        }
+        if let Content::Graphic(graphic) = &mut item.content {
+            if self.layers_chosen {
+                // The older choice of an imported document, which stands in while the item has none.
+                graphic.layer_options = None;
+            }
+            if let Some(clip) = &self.clip {
+                graphic.clip = Some(Arc::clone(clip));
+            }
+        }
+    }
+}
+
 /// A graphic loaded in the place cursor (`place.load`, File › Place with no frame to fill).
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub struct LoadedGraphic {
     pub asset: AssetId,
     /// Natural size in points: the Image Import Options › Crop to box for a PDF page (the asset's
@@ -28,6 +60,8 @@ pub struct LoadedGraphic {
     pub pages: u32,
     /// Placing it asks for a caption: Create Static Captions was on when it was loaded.
     pub caption: bool,
+    /// What its items get from Import Options; `None` for nothing.
+    pub choices: Option<Arc<PlacementChoices>>,
 }
 
 /// A caption the next click places, before the file after its picture. The picture is placed already.
@@ -51,13 +85,15 @@ pub enum LoadedPlace {
 impl LoadedPlace {
     pub fn as_graphic(&self) -> Option<LoadedGraphic> {
         match self {
-            Self::Graphic(graphic) => Some(*graphic),
+            Self::Graphic(graphic) => Some(graphic.clone()),
         }
     }
 
     /// The asset the item keeps in the document while it waits.
     pub fn asset(&self) -> Option<AssetId> {
-        self.as_graphic().map(|g| g.asset)
+        match self {
+            Self::Graphic(graphic) => Some(graphic.asset),
+        }
     }
 
     /// The file it was read from.

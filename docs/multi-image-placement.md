@@ -62,3 +62,21 @@ All placement behavior is available through the engine, CLI, control channel and
 `caption: true` (or `{text, position, offset, height, style}`, as `object.caption` takes them) in `file.place`, `place.drop`, `place.grid` and `place.contactSheet` makes the captions with the pictures and answers their `captionIds`. `caption: "click"`, or `caption: true` in `place.load`, leaves each one for `place.caption {x, y}` (or `rect`); `place.cancelCaption` skips it.
 
 Each source can instead supply `base64` and `name`, including on the web. `append` queues the images after those already loaded instead of replacing them. `place.grid` consumes only the images that fit; `place.contactSheet` consumes the entire queue. Undo removes placed frames/pages together, while the cursor remains at its current position in the queue: Undo does not put a placed image back on the cursor. The UI command `app.placeDialog` takes `paths` for a File > Place of several files without the dialog.
+
+### Import options
+
+`import.inspect {path}` (or `{base64, name}`) says what a file offers without placing it: its pages and their sizes, layers, alpha channels, saved paths and PNG settings. `import` in `file.place` and `place.load` chooses among them; in `place.load {files}` each file can have its own, which stands in for the one given for all.
+
+```json
+{"command":"import.inspect","params":{"path":"/files/brochure.pdf"}}
+{"command":"file.place","params":{"path":"/files/brochure.pdf","import":{"pages":"3, 1-2","crop":"trim"}}}
+{"command":"file.place","params":{"path":"/files/map.pdf","import":{"layers":[{"name":"Roads","visible":false}],"transparentBackground":false}}}
+{"command":"file.place","params":{"path":"/files/cut-out.tif","import":{"clip":{"savedPath":0}}}}
+{"command":"file.place","params":{"path":"/files/chart.png","import":{"png":{"background":"white","gamma":1.8}}}}
+```
+
+- **Pages** are numbers and ranges separated by commas (`3, 1-2`), or `all`. They are placed in the order listed, and may repeat. One page places as any picture does. Several load the place cursor, one entry each; with a `frame`, the first page fills it and the others wait. At most 1000 pages are taken at a time.
+- **Crop** takes the names of `pdfCrop`. A PDF shows its crop box by default, and an `.ai` file what is drawn on the artboard. A page without the trim, bleed or art box chosen shows its crop box, and `warnings` says so.
+- **Layers** are shown and hidden by name; the ones not named show as the file saves them. Every picture made from the loaded file gets the choice, apart from one in a table cell, which shows the file's own layers. `object.graphicLayers` lists the layers of a placed graphic and `object.layerOptions {layers}` changes them.
+- **A clipping path** that can't be made (an empty channel, a damaged path) leaves the picture without one, with the reason in `warnings`.
+- An option that a file's format doesn't have is refused, and nothing is placed. A DesignCraft or IDML document takes only `pages`, with one number.

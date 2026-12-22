@@ -669,3 +669,34 @@ fn pdf_layer_options_ignore_non_pdf_targets_in_mixed_selection() {
     assert!(s.execute("object.layerOptions", &json!({"ids":[placed["id"]],"hidden":["Red"],"useDefaults":true})).is_err());
     assert!(s.execute("object.layerOptions", &json!({"ids":[placed["id"]],"useDefaults":"false"})).is_err());
 }
+
+/// `layers` changes a layer by name wherever the selection has it and keeps the rest of each graphic's choice; back to
+/// what the file shows, no choice is left. A graphic without layers is left alone among others, and refused alone.
+#[test]
+fn layers_are_changed_by_name_in_every_graphic_that_has_them() {
+    let mut s = Session::new();
+    s.execute("file.new", &json!({"width": 400, "height": 100, "pages": 1})).unwrap();
+    let flat = super::super::file::base64_decode(s.execute("file.exportPdf", &json!({})).unwrap()["base64"].as_str().unwrap());
+    let (a, b, plain) = (place(&mut s, &two_layer_pdf(), 0.0), place(&mut s, &two_layer_pdf(), 100.0), place(&mut s, &flat, 200.0));
+    s.execute("object.layerOptions", &json!({"ids": [b], "hidden": ["Blue"]})).unwrap();
+    let change = |s: &mut Session, ids: serde_json::Value, name: &str, visible: bool| {
+        s.execute("object.layerOptions", &json!({"ids": ids, "layers": [{"name": name, "visible": visible}]}))
+    };
+    let shown = |s: &mut Session, id: &serde_json::Value| {
+        let r = s.execute("object.graphicLayers", &json!({"ids": [id]})).unwrap();
+        [0usize, 1].map(|i| r["layers"][i]["visible"].as_bool().unwrap())
+    };
+    let overridden = |s: &Session, id: &serde_json::Value| {
+        let id = serde_json::from_value(id.clone()).unwrap();
+        s.doc().unwrap().doc.item(id).unwrap().has_pdf_layer_override()
+    };
+    change(&mut s, json!([plain, a, b]), "Red", false).unwrap();
+    assert_eq!((shown(&mut s, &a), shown(&mut s, &b), overridden(&s, &plain)), ([true, false], [false, false], false));
+    change(&mut s, json!([a, b]), "Red", true).unwrap();
+    assert_eq!((shown(&mut s, &a), overridden(&s, &a), shown(&mut s, &b)), ([true, true], false, [false, true]));
+
+    assert!(change(&mut s, json!([a]), "Green", false).unwrap_err().to_string().contains("Green"));
+    assert!(change(&mut s, json!([plain]), "Red", false).unwrap_err().to_string().contains("this graphic has no layers"));
+    assert!(s.execute("object.graphicLayers", &json!({"ids": [plain]})).unwrap_err().to_string().contains("this graphic has no layers"));
+    assert!(s.execute("object.layerOptions", &json!({"ids": [a], "hidden": [], "layers": []})).is_err());
+}

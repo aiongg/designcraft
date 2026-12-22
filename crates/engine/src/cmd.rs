@@ -28,6 +28,7 @@ pub use export::{
 pub mod export_batch;
 mod file;
 mod file_info;
+mod file_kind;
 pub(crate) mod find;
 pub(crate) mod history;
 pub(crate) use edit::spread_png;
@@ -35,7 +36,10 @@ pub use edit::{ClipboardFormats, CopiedObjects, CopiedTable, copied_objects, cop
 pub use find::same_find_domain;
 pub(crate) mod flex;
 mod fonts;
+mod graphic_layers;
 pub(crate) mod guides;
+mod import_inspect;
+mod import_param;
 mod index;
 mod inspect;
 mod interactive;
@@ -61,6 +65,7 @@ pub(crate) use object::MAX_FRAME_COLUMNS;
 pub use object::text_frame_options_frames;
 mod overrides;
 mod package;
+mod page_list;
 pub mod params;
 mod paste_image;
 mod paste_svg;
@@ -453,6 +458,7 @@ pub use file::{
 #[cfg(not(target_arch = "wasm32"))]
 pub use file::{ReadDocument, read_document};
 pub use layout::chapter_numbering;
+pub use page_list::{PageListError, parse_page_list};
 pub use paste_image::{
     IMAGE_EXTENSIONS, MAX_PASTED_BYTES, MAX_PASTED_FILES, MAX_PASTED_PIXELS, NAMED_REFUSALS, NOT_AN_IMAGE, PASTED_IMAGE_NAME, PastePrefer,
     VECTOR_EXTENSIONS, check_pasted_base64, check_pasted_size, is_image_file, is_readable_vector, pasted_pixels, pasted_png,
