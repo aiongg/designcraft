@@ -285,7 +285,10 @@ values with `nameWithValue`. `swatch.new` and `swatch.addToSwatches` make a tint
 selection has at a tint below 1, and apply it, so the page looks the same.
 
 `app.gradientStop {index?, midpoint?, done?}` selects a marker on the Gradient panel's ramp. A stop is then armed: the
-next swatch clicked in the Swatches panel colours it, until `done` or another selection. `app.gradientStopSwatch {swatch}`
+next swatch clicked in the Swatches panel colours it. That ends with `done`, a midpoint selected, a stop removed, another
+selection, the other of Fill and Stroke in front, and any change of the gradient made elsewhere than in the Gradient panel,
+the Color panel or by a swatch the stop takes (undo and `object.gradient` included). While colour edits go to text no stop
+takes a swatch. `app.gradientStopSwatch {swatch}`
 gives the selected stop a swatch, as Alt-click does. `app.gradientPanelOptions {show?}` shows or hides the panel's fields.
 `swatch.gradient {name}` reads a gradient swatch's type and stops, and `swatch.options {name, gradient: {kind?, stops?}}`
 edits them for every use; `object.gradient` edits the selected objects' gradient only.

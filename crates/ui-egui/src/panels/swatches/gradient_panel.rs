@@ -330,7 +330,8 @@ fn run(app: &mut DesignApp, shown: &Shown, act: Act) {
         (Act::Reverse, Ok(_)) => {
             if edit(app, json!({ "reverse": true }), Tracked::reversed) {
                 let stops = Target::of(app).ok().and_then(|t| t.gradient).map_or(0, |g| g.stops.len());
-                gradient_stop::follow(app, app.ui.gradient_stop.marker.reversed(stops));
+                let marker = app.ui.gradient_stop.marker.reversed(stops);
+                gradient_stop::follow(app, marker);
             }
         }
     }

@@ -442,7 +442,7 @@ pub const UI_COMMANDS: &[(&str, &str, Option<&str>, &str)] = &[
         "app.gradientStop",
         "Select Gradient Stop",
         None,
-        "{index?: from 0, midpoint?: bool (the one after stop `index`), done?: bool} — selects a marker on the Gradient panel's ramp; a stop is armed: the next swatch clicked in the Swatches panel colours it, until `done` or another selection → {index, midpoint, armed}",
+        "{index?: from 0, midpoint?: bool (the one after stop `index`), done?: bool} — selects a marker on the Gradient panel's ramp; a stop is armed: the next swatch clicked in the Swatches panel colours it, until `done`, another marker or selection, the other of Fill and Stroke in front, a stop removed, or a change of the gradient from elsewhere (undo, object.gradient) → {index, midpoint, armed}",
     ),
     (
         "app.gradientStopSwatch",

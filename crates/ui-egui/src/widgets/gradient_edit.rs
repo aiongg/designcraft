@@ -175,8 +175,14 @@ impl Tracked {
     /// stops, a midpoint at that part of the span between its stops. With the marker as it is then.
     pub(crate) fn move_marker(&self, marker: RampSel, share: f32) -> Option<(Tracked, RampSel)> {
         match marker {
-            RampSel::Stop(i) => self.by_rule(false, |s, rules| stops::move_to(s, StopRow::Color, i, share, rules)).map(|(g, i)| (g, RampSel::Stop(i))),
-            RampSel::Mid(i) => self.by_rule(false, |s, rules| stops::set_midpoint(s, StopRow::Color, i, share, rules)).map(|(g, i)| (g, RampSel::Mid(i))),
+            RampSel::Stop(i) => {
+                let moved = self.by_rule(false, |s, rules| stops::move_to(s, StopRow::Color, i, share, rules))?;
+                Some((moved.0, RampSel::Stop(moved.1)))
+            }
+            RampSel::Mid(i) => {
+                let moved = self.by_rule(false, |s, rules| stops::set_midpoint(s, StopRow::Color, i, share, rules))?;
+                Some((moved.0, RampSel::Mid(moved.1)))
+            }
         }
     }
 

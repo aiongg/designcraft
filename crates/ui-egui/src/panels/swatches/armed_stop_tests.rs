@@ -84,3 +84,20 @@ fn an_alt_click_colours_the_selected_stop_and_never_the_fill() {
     assert_eq!(undo_len(&h), undo, "nothing changed");
     assert_eq!(h.state().app.ui.status, "Select an object with a gradient first");
 }
+
+/// The same place on a gradient changed elsewhere is another stop: a click after an undo fills the object.
+#[test]
+fn undoing_the_armed_stop_disarms_it() {
+    let mut h = panel();
+    let object = selected(&h);
+    let before = stop_swatches(&h, object);
+    let stops = json!([{"location": 0, "color": "#ffffff"}, {"location": 50, "color": "#808080"}, {"location": 100, "color": "#c03060"}]);
+    h.state_mut().app.run("object.gradient", json!({"stops": stops})).unwrap();
+    h.state_mut().app.run("app.gradientStop", json!({"index": 1})).unwrap();
+    steps(&mut h, 2);
+    h.state_mut().app.run("edit.undo", json!({})).unwrap();
+    steps(&mut h, 2);
+    assert_eq!(stop_swatches(&h, object), before);
+    click_swatch(&mut h, "Port Fill", Modifiers::NONE);
+    assert_eq!(fill_swatch(&h, object), "Port Fill", "the click fills the object");
+}

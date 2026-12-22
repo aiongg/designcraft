@@ -59,6 +59,8 @@ mod row_mark_tests;
 #[cfg(test)]
 mod stop_color_tests;
 #[cfg(test)]
+mod stop_edit_tests;
+#[cfg(test)]
 mod swatches_header_tests;
 #[cfg(test)]
 mod ui223_swatches_rename_apply_tests;

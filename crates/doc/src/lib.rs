@@ -2041,7 +2041,8 @@ impl Document {
         gradient
     }
 
-    /// `gradient` as the canvas blends it: in a print document its Lab stops as inks.
+    /// `gradient` as the canvas blends it: in a print document its Lab stops as inks, as a print PDF that keeps inks
+    /// prints them. One for sRGB or PDF/A blends them in RGB.
     pub fn blended_gradient<'a>(&self, gradient: &'a designcraft_color::Gradient) -> std::borrow::Cow<'a, designcraft_color::Gradient> {
         match self.settings.intent {
             Intent::Print => gradient.lab_as_inks(&designcraft_color::cms::active()),
