@@ -139,6 +139,16 @@ fn look(d: &Document, name: &str) -> Vec<Option<Color>> {
     }
 }
 
+/// `d` with its generated swatches under the names `to` gives them.
+fn renamed(mut d: Document, to: &dyn Fn(usize) -> String) -> Document {
+    let own = d.swatches.iter().position(|w| w.name == name(0)).unwrap_or(d.swatches.len());
+    for i in (0..d.swatches.len() - own).filter(|&i| to(i) != name(i)) {
+        d.swatches[own + i].name = to(i);
+        d.rename_swatch_refs(&name(i), &to(i));
+    }
+    d
+}
+
 /// Every tint and stop names a swatch of the document, and every group member is one.
 fn nothing_dangles(d: &Document) -> bool {
     d.swatches.iter().flat_map(Swatch::references).chain(d.color_groups.iter().flat_map(|g| g.swatches.clone())).all(|n| d.swatch(&n).is_some())
@@ -223,10 +233,12 @@ proptest! {
     }
 
     /// Swatches brought into a document that has some of their names look as they did where they
-    /// came from, and the document's own look as they did.
+    /// came from, and the document's own look as they did. Brought again they change nothing.
+    /// A third of the names are another's with a number, as clashes make them.
     #[test]
     fn adopted_swatches_keep_their_look(theirs in prop::collection::vec(made(), 1..8), mine in prop::collection::vec(made(), 0..8)) {
-        let (src, mut d) = (with_swatches(&theirs), with_swatches(&mine));
+        let name = |i: usize| if i % 3 == 2 { format!("S{} 2", i - 2) } else { name(i) };
+        let (src, mut d) = (renamed(with_swatches(&theirs), &name), renamed(with_swatches(&mine), &name));
         let own: BTreeMap<String, _> = (0..mine.len()).map(|i| (name(i), look(&d, &name(i)))).collect();
         let before = d.swatches.len();
         let mut op = SwatchAdoption::default();
@@ -239,6 +251,12 @@ proptest! {
         prop_assert!(own.iter().all(|(n, was)| look(&d, n) == *was));
         prop_assert_eq!(d.swatches.len(), before + done.added.len());
         prop_assert_eq!(d.swatches.iter().map(|w| &w.name).collect::<BTreeSet<_>>().len(), d.swatches.len(), "names stay unique");
+
+        let (once, mut again) = (d.clone(), SwatchAdoption::default());
+        let done = d.adopt_swatches(&src.swatches, (0..theirs.len()).map(name).collect(), &mut again);
+        prop_assert_eq!(&d, &once);
+        prop_assert!(done.added.is_empty());
+        prop_assert_eq!(again.renamed, op.renamed, "under the same names");
     }
 
     /// Sorting is stable against a model that sorts by a word and a number, or by the colour's parts as whole

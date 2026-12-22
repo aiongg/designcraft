@@ -99,7 +99,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Copy Swatches to Document",
             [],
             None,
-            "{names: [string], from?: document (default the active one), to: document (its index among the open ones, or its [uid, epoch] (ui.inspect))} → {added: [names there], reused: [names], renamed: {name: name there}, unknown: [names]} — with the swatches they are made from; one that document defines alike is reused, one it defines differently comes in as \"<name> 2\"; an unnamed color or gradient is listed there, a gradient as \"New Gradient Swatch\"; special swatches are skipped; one undo step in that document",
+            "{names: [string], from?: document (default the active one), to: document (its index among the open ones, or its [uid, epoch] (ui.inspect))} → {added: [names there], reused: [names], renamed: {name: name there}, unknown: [names]} — with the swatches they are made from; one that document defines alike is reused, one it defines differently comes in as \"<name> 2\", or is that one when it is there already; an unnamed color or gradient is listed there, a gradient as \"New Gradient Swatch\"; special swatches are skipped; one undo step in that document",
             has_doc,
             copy
         ),
@@ -410,7 +410,7 @@ fn copy(s: &mut Session, p: &Value) -> Result<Value> {
     let mut op = SwatchAdoption::new(SwatchClash::Number);
     let mut done = there.adopt_swatches(&src.swatches, known.clone(), &mut op);
     let listed = list_unnamed(&mut there, &known, &mut op, &mut done)?;
-    done.reused.retain(|n| src.swatch(n).is_some_and(|w| !w.locked));
+    done.reused.retain(|n| there.swatch(n).is_some_and(|w| !w.locked));
     if there.swatches != s.documents()[to].doc.swatches {
         s.in_document(to, |s| -> Result<()> {
             let st = s.doc()?;

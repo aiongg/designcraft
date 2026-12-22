@@ -178,6 +178,9 @@ fn copies_to_another_document_number_a_name_clash() {
     assert_eq!(r["reused"], json!(["Match"]));
     assert_eq!(r["renamed"], json!({"Brand": "Brand 2"}));
     assert_eq!(r["unknown"], json!(["brand"]), "names are compared exactly");
+    let again = run(&mut s, "swatch.copy", copied);
+    assert_eq!((&again["added"], &again["renamed"]), (&json!([]), &r["renamed"]), "copied again, the same swatches are used");
+    assert!(again["reused"].as_array().unwrap().contains(&json!("Brand 2")));
     assert_eq!((s.active_index(), undo_len(&s)), (Some(1), steps));
     let brand = s.doc().unwrap().doc.resolve_color("Brand", 1.0);
 
@@ -187,7 +190,7 @@ fn copies_to_another_document_number_a_name_clash() {
     assert_ne!(d.resolve_color("Brand", 1.0), brand, "this document's own keeps its colour");
     assert!(d.swatch("Accent").is_some());
     run(&mut s, "edit.undo", json!({}));
-    assert_eq!(names(&s), theirs, "one undo step");
+    assert_eq!(names(&s), theirs, "one undo step for both copies");
 
     // Copying only what is there already leaves no undo step.
     let steps = undo_len(&s);
