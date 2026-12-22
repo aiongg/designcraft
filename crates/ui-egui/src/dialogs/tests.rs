@@ -4111,6 +4111,7 @@ fn print_booklet_dialog_refuses_a_malformed_paper() {
     }
     let e = app.run("app.printBooklet", json!({"path": "/tmp/zz.pdf", "print": true, "dryRun": true})).unwrap_err();
     assert!(e.contains("can't be combined"), "{e}");
+    app.run("app.printBooklet", json!({"print": true, "dryRun": true, "printer": "Office", "colorMode": "gray"})).unwrap();
     app.run("app.printBooklet", json!({"path": null, "type": "twoUp", "orientation": null})).unwrap();
     assert_eq!(app.ui.dialog.as_ref().unwrap().s("type"), "twoUpConsecutive");
     app.run("app.printBooklet", json!({"path": null, "paper": [500, 400]})).unwrap();
