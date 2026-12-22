@@ -99,7 +99,7 @@ fn checklist(app: &mut DesignApp, d: &Dialog, lang: &str) -> Vec<String> {
             "notReady" => "Not ready",
             _ => "Info",
         };
-        format!("{}: {}. {}", tr(lang, &of("label")), tr(lang, state), tr(lang, &of("text")))
+        format!("{}: {} — {}", tr(lang, &of("label")), tr(lang, state), tr(lang, &of("text")))
     };
     list["items"].as_array().into_iter().flatten().map(line).collect()
 }
