@@ -27,6 +27,7 @@ mod find_codes;
 mod find_footnotes;
 mod find_objects;
 mod find_scope;
+mod flattener_presets;
 mod hyperlink_cell_text;
 mod image_color_settings;
 mod insert_pages_bounds;
@@ -45,6 +46,7 @@ mod pdf_backend;
 mod pdf_flatten_print_regressions;
 #[cfg(not(target_arch = "wasm32"))]
 mod pdf_flattening;
+mod pdf_presets;
 mod preflight_resolution;
 mod presets;
 mod primary_frame_columns;

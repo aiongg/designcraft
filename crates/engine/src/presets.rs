@@ -29,6 +29,7 @@ use craft_settings::presets::{MAX_FILE_BYTES, MAX_NAME_CHARS, PresetFolder, Pres
 use designcraft_color::cms::ColorSettings;
 use designcraft_doc::build::NewDocument;
 use designcraft_doc::presets::{PresetEntry, same_name};
+use designcraft_doc::{FlattenerSettings, PdfExportOutput};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -37,7 +38,7 @@ use crate::cmd::bad;
 use crate::cmd::export_batch::ExportJob;
 use crate::{Result, Session};
 
-pub use transfer::{EntryError, Imported, Incoming, OnConflict, Renamed};
+pub use transfer::{Converted, EntryError, Imported, Incoming, OnConflict, Renamed};
 
 /// Where user presets are kept.
 pub enum Place {
@@ -87,9 +88,40 @@ pub trait PresetKind: Clone + PartialEq + Default + Serialize + DeserializeOwned
     const BUILTIN_OVERRIDE: bool = false;
     /// The built-in presets, in the order lists show them.
     fn builtins() -> Vec<(String, Self)>;
-    /// Normalises the settings in place, or says why they can't be a preset.
+    /// A name no user preset may take besides the built-ins' own, such as a short id that means a
+    /// built-in. An import under such a name takes another one.
+    fn reserved(_name: &str) -> bool {
+        false
+    }
+    /// What the built-in preset `_builtin` is for: an English sentence a manager shows with it.
+    fn description(_builtin: &str) -> Option<&'static str> {
+        None
+    }
+    /// Normalises the settings in place, or says why they can't be a preset. Presets already
+    /// stored pass through it too, and one it refuses is hidden: what only a new preset must meet
+    /// is for [`PresetKind::check_new`].
     fn check(&mut self) -> std::result::Result<(), String> {
         Ok(())
+    }
+    /// Why `preset.save` can't take these settings, called before [`PresetKind::check`].
+    fn check_new(&self, _s: &Session) -> std::result::Result<(), String> {
+        Ok(())
+    }
+    /// Makes the settings of an imported preset file ones this session can keep, called before
+    /// [`PresetKind::check`], and says what it left out and what isn't available here.
+    fn adapt_import(&mut self, _s: &Session) -> std::result::Result<Adapted, String> {
+        Ok(Adapted::default())
+    }
+    /// The `format` of `preset.import` for another program's settings files that
+    /// [`PresetKind::from_foreign`] reads.
+    const FOREIGN: Option<&'static str> = None;
+    /// Reads such a file: `file_name` is for its messages and what the preset says of itself.
+    fn from_foreign(_s: &Session, file_name: &str, _bytes: &[u8]) -> std::result::Result<(Self, Adapted), String> {
+        Err(format!("`{file_name}` is not a preset file of {}", Self::LABEL))
+    }
+    /// The description the preset keeps in its settings.
+    fn own_description(&self) -> Option<&str> {
+        None
     }
     /// Called with the preset's name whenever settings are stored under a name, for a kind that
     /// keeps its name inside its settings too.
@@ -100,6 +132,15 @@ pub trait PresetKind: Clone + PartialEq + Default + Serialize + DeserializeOwned
     }
     /// The lines a manager shows for the preset: English label, value.
     fn summary(&self) -> Vec<(&'static str, String)>;
+}
+
+/// What reading an imported preset did with its settings.
+#[derive(Clone, Debug, Default)]
+pub struct Adapted {
+    /// How many settings the preset has.
+    pub applied: usize,
+    /// `<setting>: <what was done>`, for each setting left out, changed or not available here.
+    pub notes: Vec<String>,
 }
 
 /// Which list a preset is in.
@@ -121,6 +162,9 @@ pub struct Listed {
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub overridden: bool,
     pub is_default: bool,
+    /// What the preset is for: a built-in's sentence in English, or a user preset's own text.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub settings: Option<Value>,
 }
@@ -135,6 +179,8 @@ pub trait KindOps: Sync {
     fn max_user(&self) -> usize;
     /// The manager's lines for `settings`; `None` when they are not settings of this kind.
     fn summary(&self, settings: &Value) -> Option<Vec<(&'static str, String)>>;
+    /// What built-in preset `name` is for, in English.
+    fn description(&self, name: &str) -> Option<&'static str>;
     /// Built-ins in their order, then the active document's entries (travelling kinds) in stored
     /// order, then user presets sorted ignoring case. User presets are read from the place once
     /// per [`Session::presets_revision`] and shared by every reader.
@@ -147,7 +193,8 @@ pub trait KindOps: Sync {
     /// Saves a user preset; `replace: false` refuses a name a user preset has. Returns the name.
     fn save(&self, s: &mut Session, cmd: &str, name: &str, settings: &Value, replace: bool) -> Result<String>;
     /// The name a copy of preset `name` takes unless the user names it: the first free one of
-    /// `<name> copy`, `<name> copy 2`, … within the name limit.
+    /// `<name> copy`, `<name> copy 2`, … within the name limit, a built-in's name without its
+    /// square brackets and with `-` for the characters a preset name can't hold.
     fn copy_name(&self, s: &Session, name: &str) -> Option<String>;
     /// Copies a preset to a user preset named `new_name`, or [`KindOps::copy_name`]. Returns the
     /// new name.
@@ -173,6 +220,8 @@ pub trait KindOps: Sync {
     fn embed(&self, s: &mut Session, cmd: &str, name: &str, source: Option<Source>) -> Result<String>;
     /// Removes the active document's entry `name`.
     fn unembed(&self, s: &mut Session, cmd: &str, name: &str) -> Result<()>;
+    /// The `format` of the other settings files [`KindOps::import`] reads ([`Incoming::Foreign`]).
+    fn foreign(&self) -> Option<&'static str>;
 }
 
 /// The [`KindOps`] of a [`PresetKind`].
@@ -183,9 +232,22 @@ impl<T> Kind<T> {
 }
 
 #[cfg(not(any(test, feature = "testing")))]
-static KINDS: &[&dyn KindOps] = &[&Kind::<NewDocument>::NEW, &Kind::<ExportJob>::NEW, &Kind::<ColorSettings>::NEW];
+static KINDS: &[&dyn KindOps] = &[
+    &Kind::<NewDocument>::NEW,
+    &Kind::<ExportJob>::NEW,
+    &Kind::<ColorSettings>::NEW,
+    &Kind::<FlattenerSettings>::NEW,
+    &Kind::<PdfExportOutput>::NEW,
+];
 #[cfg(any(test, feature = "testing"))]
-static KINDS: &[&dyn KindOps] = &[&Kind::<NewDocument>::NEW, &Kind::<ExportJob>::NEW, &Kind::<ColorSettings>::NEW, &Kind::<testing::Travelling>::NEW];
+static KINDS: &[&dyn KindOps] = &[
+    &Kind::<NewDocument>::NEW,
+    &Kind::<ExportJob>::NEW,
+    &Kind::<ColorSettings>::NEW,
+    &Kind::<FlattenerSettings>::NEW,
+    &Kind::<PdfExportOutput>::NEW,
+    &Kind::<testing::Travelling>::NEW,
+];
 
 /// Every registered kind.
 pub fn kinds() -> &'static [&'static dyn KindOps] {
@@ -501,15 +563,20 @@ fn bad_name(name: &str) -> String {
 /// `name` checked as the name of a user preset: also not a built-in's name (unless the kind lets
 /// user presets shadow built-ins) and not in square brackets, which built-ins such as `[Default]`
 /// use. A kind that lets user presets shadow built-ins also takes its own built-in's bracketed
-/// name, so print's `[Default]` can be edited.
-fn user_name<T: PresetKind>(name: &str) -> std::result::Result<String, String> {
+/// name, so print's `[Default]` can be edited. A name the kind reserves ([`PresetKind::reserved`]) is
+/// refused too.
+pub fn user_name<T: PresetKind>(name: &str) -> std::result::Result<String, String> {
     let name = checked_name(name)?;
-    let shadows = T::BUILTIN_OVERRIDE && builtin::<T>(&name).is_some();
+    let built_in = builtin::<T>(&name).is_some();
+    let shadows = T::BUILTIN_OVERRIDE && built_in && !T::reserved(&name);
     if name.starts_with('[') && name.ends_with(']') && !shadows {
         return Err(format!("`{name}`: names in square brackets are kept for built-in presets"));
     }
-    if !T::BUILTIN_OVERRIDE && builtin::<T>(&name).is_some() {
+    if built_in && !shadows {
         return Err(format!("`{name}` is a built-in preset"));
+    }
+    if T::reserved(&name) {
+        return Err(format!("`{name}` is a reserved name"));
     }
     Ok(name)
 }
@@ -616,6 +683,11 @@ fn find<T: PresetKind>(s: &Session, name: &str, source: Option<Source>) -> Optio
 }
 
 // ---------- typed API ----------
+
+/// User preset `name` and its name as stored; names match ignoring case.
+pub fn user<T: PresetKind>(s: &Session, name: &str) -> Option<(String, T)> {
+    load_user::<T>(s, name).map(|v| (stored_name::<T>(s, name), v))
+}
 
 /// Preset `name`: the active document's entry (travelling kinds), then the user preset, then the
 /// built-in; names match ignoring case.
@@ -724,6 +796,10 @@ impl<T: PresetKind> KindOps for Kind<T> {
         decode::<T>(settings).map(|v| v.summary())
     }
 
+    fn description(&self, name: &str) -> Option<&'static str> {
+        T::description(name)
+    }
+
     fn list(&self, s: &Session, with_settings: bool) -> Vec<Listed> {
         let stored = stored::<T>(s);
         // A preset that fails the kind's check is hidden, as an unreadable file is.
@@ -734,7 +810,14 @@ impl<T: PresetKind> KindOps for Kind<T> {
         let mut out = Vec::new();
         for (name, v) in T::builtins() {
             let overridden = user.iter().any(|u| same_name(&u.name, &name));
-            out.push(Listed { is_default: !overridden && is_default(&name), overridden, settings: encode(&v), source: Source::BuiltIn, name });
+            out.push(Listed {
+                is_default: !overridden && is_default(&name),
+                overridden,
+                description: T::description(&name).map(str::to_owned),
+                settings: encode(&v),
+                source: Source::BuiltIn,
+                name,
+            });
         }
         if T::TRAVELS {
             out.extend(doc_entries(s, T::ID).iter().map(|e| Listed {
@@ -742,6 +825,7 @@ impl<T: PresetKind> KindOps for Kind<T> {
                 source: Source::Document,
                 overridden: false,
                 is_default: false,
+                description: None,
                 settings: with_settings.then(|| e.settings.clone()),
             }));
         }
@@ -751,6 +835,7 @@ impl<T: PresetKind> KindOps for Kind<T> {
                 name: u.name.clone(),
                 source: Source::User,
                 overridden: false,
+                description: u.value.own_description().map(str::to_owned),
                 settings: encode(&u.value),
             });
         }
@@ -762,7 +847,8 @@ impl<T: PresetKind> KindOps for Kind<T> {
         let name = if source == Source::User { stored_name::<T>(s, &name) } else { name };
         let settings = serde_json::to_value(&v).map_err(|e| bad(cmd, e.to_string()))?;
         let is_default = source != Source::Document && s.preset_defaults.get(T::ID).is_some_and(|d| same_name(d, &name));
-        Ok(Listed { name, source, overridden: false, is_default, settings: Some(settings) })
+        let description = v.own_description().or_else(|| T::description(&name).filter(|_| source == Source::BuiltIn)).map(str::to_owned);
+        Ok(Listed { name, source, overridden: false, is_default, description, settings: Some(settings) })
     }
 
     fn normalise(&self, cmd: &str, settings: &Value) -> Result<Value> {
@@ -773,12 +859,15 @@ impl<T: PresetKind> KindOps for Kind<T> {
 
     fn save(&self, s: &mut Session, cmd: &str, name: &str, settings: &Value, replace: bool) -> Result<String> {
         let v: T = serde_json::from_value(settings.clone()).map_err(|e| bad(cmd, format!("bad `settings`: {e}")))?;
+        v.check_new(s).map_err(|e| bad(cmd, e))?;
         save::<T>(s, name, v, replace).map_err(|e| bad(cmd, e))
     }
 
     fn copy_name(&self, s: &Session, name: &str) -> Option<String> {
         let folder = folder::<T>(s);
-        free_name(name, "copy", |n| builtin::<T>(n).is_some() || user_exists(&folder, n))
+        // `[Default]` and `PDF/X-4` can't start a user preset's name as they are.
+        let base = legacy_mapped(name);
+        free_name(&base, "copy", |n| user_name::<T>(n).is_err() || builtin::<T>(n).is_some() || user_exists(&folder, n))
     }
 
     fn duplicate(&self, s: &mut Session, cmd: &str, name: &str, source: Option<Source>, new_name: Option<&str>) -> Result<String> {
@@ -853,6 +942,10 @@ impl<T: PresetKind> KindOps for Kind<T> {
 
     fn unembed(&self, s: &mut Session, cmd: &str, name: &str) -> Result<()> {
         transfer::unembed::<T>(s, cmd, name)
+    }
+
+    fn foreign(&self) -> Option<&'static str> {
+        T::FOREIGN
     }
 }
 

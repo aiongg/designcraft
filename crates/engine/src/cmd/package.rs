@@ -230,7 +230,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Package…",
             ["File"],
             None,
-            "{dir: folder to create, idml?: true, pdf?: false|true|{…options of file.exportPdf, pageNumbering?, preset? and useDocumentSettings? included (the document's sections and stored PDF export settings)}, instructions?: text} — the document (its placed files relinked to Links/), Links/, the font files that draw its text in Document Fonts/ (fallback fonts included; unless their licence restricts it), an IDML copy (linking the files in Links/, nothing embedded), an optional PDF and a report → {dir, files, report, warnings: link, IDML and PDF export warnings (the IDML copy's include settings it can't hold, such as those of inks without a swatch), and each Bounding Box crop of a PDF that can't be read, which the IDML copy writes with only its size}",
+            "{dir: folder to create, idml?: true, pdf?: false|true|{…options of file.exportPdf, pageNumbering?, preset? and useDocumentSettings? included (the document's sections and stored PDF export settings)}, instructions?: text} — the document (its placed files relinked to Links/), Links/, the font files that draw its text in Document Fonts/ (fallback fonts included; unless their licence restricts it), an IDML copy (linking the files in Links/, nothing embedded), an optional PDF and a report → {dir, files, report, warnings: link, IDML and PDF export warnings (the IDML copy's include settings it can't hold, such as those of inks without a swatch), and each Bounding Box crop of a PDF that can't be read, which the IDML copy writes with only its size, preset: as file.exportPdf (with a `preset` in `pdf`)}",
             has_doc,
             package
         ),
@@ -489,18 +489,21 @@ fn package(s: &mut Session, p: &Value) -> Result<Value> {
     let st = s.doc()?;
     // The PDF: with the default settings, or with the options of a PDF preset, made as
     // file.exportPdf makes it. Read first, so that bad options write nothing.
+    let mut preset = None;
     let pdf = match p.get("pdf") {
         None | Some(Value::Null) | Some(Value::Bool(false)) => None,
         Some(Value::Bool(true)) => Some(json!({})),
         Some(o @ Value::Object(_)) => {
             // `pageNumbering`, `preset` and `useDocumentSettings` resolve here; the packaged copy has the document's
             // sections and stored settings.
-            let o = super::export::effective_params_with(
+            let resolved = super::export::effective_params_with(
                 super::export::Stored::Document(s, &st.doc),
                 "file.package",
                 designcraft_doc::OutputKind::PdfExport,
                 o,
             )?;
+            preset = resolved.preset;
+            let o = resolved.params;
             super::export::check_pdf_options(s, "file.exportPdf", &o, st.doc.page_count())?;
             super::export::refuse_file_export_only("file.package", &o)?;
             super::export::page_limit("file.package", &st.doc, &o)?;
@@ -568,6 +571,7 @@ fn package(s: &mut Session, p: &Value) -> Result<Value> {
         root.write(&path, &pdf.bytes)?;
         warnings.extend(super::export::page_limit("file.package", &packed, &params)?);
         warnings.extend(pdf.warnings);
+        warnings.extend(preset.iter().flat_map(super::export::PresetUse::warnings));
         files.push(path);
     }
     // The printing instructions first, as the form gave them; then the report: fonts (missing
@@ -603,9 +607,12 @@ fn package(s: &mut Session, p: &Value) -> Result<Value> {
     let report = dir.join("Instructions.txt");
     root.write(&report, r.as_bytes())?;
     files.push(report);
-    Ok(
-        json!({"dir": dir.to_string_lossy(), "files": files.iter().map(|f| f.to_string_lossy().to_string()).collect::<Vec<_>>(), "report": r, "warnings": warnings}),
-    )
+    let mut out = json!({"dir": dir.to_string_lossy(), "files": files.iter().map(|f| f.to_string_lossy().to_string()).collect::<Vec<_>>(), "report": r, "warnings": warnings});
+    // Its warnings are in the report already.
+    if let Some(preset) = preset {
+        out["preset"] = preset.value();
+    }
+    Ok(out)
 }
 
 fn copy_links(s: &mut Session, p: &Value) -> Result<Value> {

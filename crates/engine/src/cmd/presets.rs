@@ -19,7 +19,7 @@ pub fn specs() -> Vec<CommandSpec> {
             Ok(Value::Array(kinds))
         }),
         cmd!(query "preset.list", "Presets", [], None,
-        "{kind, settings?: bool} → [{name, source: builtIn|user|document, overridden?: bool, isDefault: bool, settings? (with `settings: true`)}]: the built-in presets, then the active document's, then the user's (sorted ignoring case)",
+        "{kind, settings?: bool} → [{name, source: builtIn|user|document, overridden?: bool, isDefault: bool, description?, settings? (with `settings: true`)}]: the built-in presets, then the active document's, then the user's (sorted ignoring case)",
         always, |s, p| {
             let k = kind_param(p, "preset.list")?;
             let with_settings = p.get("settings").and_then(Value::as_bool).unwrap_or(false);
@@ -103,7 +103,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Import Presets",
             [],
             None,
-            "{kind?, path?|base64?, name? (the file name; its stem names the preset), onConflict?: rename|replace|skip = rename, into?: user|document = user} → {kind, added, replaced, renamed: [{from, to}], skipped, unchanged, errors: [{name, message}]}: a preset file (`kind` defaults to the file's), or the presets of `kind` a DesignCraft document keeps. A name a built-in has is always renamed; a preset with the same name and settings is left (`unchanged`). Importing into the document is an undo step",
+            "{kind?, path?|base64?, name? (the file name; its stem names the preset), format?: json|joboptions (without it, the content decides), onConflict?: rename|replace|skip = rename, into?: user|document = user} → {kind, added, replaced, renamed: [{from, to}], skipped, unchanged, errors: [{name, message}], converted?: [{name, applied: number of settings, notes: [string]}]}: a preset file (`kind` defaults to the file's), a print provider's PDF job-options file (kind `pdfExport`; `notes` says what became of each setting that was left out, changed or isn't available here), or the presets of `kind` a DesignCraft document keeps. A name a built-in has is always renamed; a preset with the same name and settings is left (`unchanged`). Importing into the document is an undo step",
             always,
             import
         ),
@@ -137,6 +137,9 @@ pub fn specs() -> Vec<CommandSpec> {
         ),
     ]
 }
+
+/// The `format` of `preset.import` for preset files.
+const PRESET_FILE: &str = "json";
 
 fn kind_param(p: &Value, cmd: &str) -> Result<&'static dyn KindOps> {
     let id = str_param(p, "kind").ok_or_else(|| bad(cmd, "missing `kind`"))?;
@@ -189,6 +192,10 @@ fn is_native(bytes: &[u8]) -> bool {
     matches!(craft_file_formats::detect("", bytes), Some(craft_file_formats::Format::DesignCraft | craft_file_formats::Format::DesignCraftJson))
 }
 
+fn has_extension(name: &str, extension: &str) -> bool {
+    Path::new(name).extension().is_some_and(|e| e.eq_ignore_ascii_case(extension))
+}
+
 /// A file name with a DesignCraft document's extension.
 fn native_name(name: &str) -> bool {
     Path::new(name)
@@ -224,6 +231,32 @@ fn import_source(p: &Value, cmd: &str) -> Result<(String, Vec<u8>, bool)> {
             Ok((named.unwrap_or_else(|| file_name.to_owned()), bytes, document))
         }
         (None, None) => Err(bad(cmd, "give `path` or `base64`")),
+    }
+}
+
+/// Whether `bytes` start as a preset file does, with the `{` of a JSON object, after a UTF-8 byte
+/// order mark and white space.
+fn starts_as_json(bytes: &[u8]) -> bool {
+    let text = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(bytes);
+    text.iter().find(|b| !b.is_ascii_whitespace()) == Some(&b'{')
+}
+
+/// The kind that reads another program's settings files of `format`.
+fn foreign_kind(format: &str) -> Option<&'static dyn KindOps> {
+    presets::kinds().iter().copied().find(|k| k.foreign() == Some(format))
+}
+
+/// The format `preset.import` is told: `None` when the file's content decides.
+fn format_param(p: &Value, cmd: &str) -> Result<Option<&'static str>> {
+    let formats: Vec<&'static str> = std::iter::once(PRESET_FILE).chain(presets::kinds().iter().filter_map(|k| k.foreign())).collect();
+    match p.get("format") {
+        None | Some(Value::Null) => Ok(None),
+        Some(v) => formats
+            .iter()
+            .copied()
+            .find(|f| v.as_str() == Some(*f))
+            .map(Some)
+            .ok_or_else(|| bad(cmd, format!("`format` is {}", formats.join(" or ")))),
     }
 }
 
@@ -267,6 +300,20 @@ fn import(s: &mut Session, p: &Value) -> Result<Value> {
     }
     if file_name.trim().is_empty() {
         return Err(bad(CMD, "give `name`, the file name: its stem names the preset"));
+    }
+    // The format decides, or the content: a kind that reads another program's settings files takes for one whatever
+    // isn't a preset file, and says what is wrong with it.
+    let foreign = match (format_param(p, CMD)?, given) {
+        (Some(PRESET_FILE), _) => None,
+        (Some(format), None) => foreign_kind(format),
+        (Some(format), Some(k)) if k.foreign() == Some(format) => Some(k),
+        (Some(format), Some(k)) => return Err(bad(CMD, format!("{} aren't read from {format} files", k.label()))),
+        (None, _) if starts_as_json(&bytes) => None,
+        (None, Some(k)) => k.foreign().map(|_| k),
+        (None, None) => presets::kinds().iter().copied().find(|k| k.foreign().is_some_and(|f| has_extension(&file_name, f))),
+    };
+    if let Some(k) = foreign {
+        return to_json(CMD, &k.import(s, CMD, Incoming::Foreign { name: &file_name, bytes: &bytes }, on_conflict, into)?);
     }
     let k = match given {
         Some(k) => k,

@@ -46,6 +46,9 @@ pub(crate) struct Form {
     /// The dialog keeps its content size in a window of its own: a short message or a yes/no prompt, which has nothing
     /// that more room would show.
     pub(crate) fixed_size: bool,
+    /// Whether the accept button is enabled for the draft; always when `None`. `confirm` still checks the draft: the
+    /// control channel reaches it without the button.
+    pub(crate) accepts: Option<fn(&DesignApp, &Dialog) -> bool>,
 }
 
 impl Form {
@@ -60,6 +63,7 @@ impl Form {
             actions: &[],
             initial_focus: None,
             fixed_size: false,
+            accepts: None,
         }
     }
 
@@ -85,6 +89,11 @@ impl Form {
 
     pub(crate) const fn initial_focus(mut self, initial: Initial) -> Self {
         self.initial_focus = Some(initial);
+        self
+    }
+
+    pub(crate) const fn accepts(mut self, accepts: fn(&DesignApp, &Dialog) -> bool) -> Self {
+        self.accepts = Some(accepts);
         self
     }
 
@@ -343,6 +352,7 @@ pub(crate) fn form(id: &str) -> Option<Form> {
         crate::package_dialog::ID => Some(crate::package_dialog::FORM),
         crate::export_batch_dialog::ID => Some(crate::export_batch_dialog::FORM),
         "newDocument" => Some(crate::new_document::FORM),
+        crate::flattener_options_dialog::ID => Some(crate::flattener_options_dialog::FORM),
         crate::package_dialog::INSTRUCTIONS => Some(crate::package_dialog::INSTRUCTIONS_FORM),
         _ => None,
     }
@@ -364,7 +374,8 @@ pub(crate) fn show(app: &mut DesignApp, ctx: &egui::Context, form: Form, enabled
     let (ok, cancel) = super::footer_labels(app, &d);
     let lang = app.ui.language.clone();
     let tr = |s: &str| crate::i18n::tr(&lang, s).trim().to_owned();
-    let mut buttons = vec![FooterButton::new(tr(&ok), DialogRole::Accept).enabled(enabled).stays_open(true)];
+    let accepts = form.accepts.is_none_or(|accepts| accepts(app, &d));
+    let mut buttons = vec![FooterButton::new(tr(&ok), DialogRole::Accept).enabled(enabled && accepts).stays_open(true)];
     if super::has_cancel(&d) {
         buttons.push(FooterButton::new(tr(cancel), DialogRole::Cancel).enabled(enabled));
     }
@@ -400,7 +411,7 @@ pub(crate) fn show(app: &mut DesignApp, ctx: &egui::Context, form: Form, enabled
             .drag_bounds(craft_ui::contract::overlay::DragBounds::TitleVisible)
             .closable(false)
             .outer_gesture(false)
-            .close_on_enter(enabled)
+            .close_on_enter(enabled && accepts)
             .button_place(form.button_place)
             .buttons(buttons);
         let dialog = in_own_window(dialog, own, !form.fixed_size);
