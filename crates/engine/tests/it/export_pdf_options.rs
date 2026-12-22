@@ -225,3 +225,23 @@ fn hidden_spreads_stay_out_unless_asked_for() {
     s.execute("file.exportPdf", &json!({"path": dir.path().join("a.pdf"), "separateFiles": true})).unwrap();
     assert_eq!(names(dir.path()), ["a_1.pdf", "a_2.pdf", "a_4.pdf", "a_5.pdf", "a_6.pdf"]);
 }
+
+#[test]
+fn the_summary_says_every_setting_and_warns_of_what_an_export_refuses() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("summary.txt");
+    let mut s = session(1);
+    let refused = json!({"compatibility": "1.4", "createLayers": true, "marks": true, "security": {"openPassword": "secret-1"}});
+    refusal(&mut s, refused.clone());
+    let mut params = refused;
+    params["path"] = json!(path);
+    let r = s.execute("file.pdfSummary", &params).unwrap();
+    let lines: Vec<&Value> = r["categories"].as_array().unwrap().iter().flat_map(|c| c["lines"].as_array().unwrap()).collect();
+    let line = |label: &str| *lines.iter().find(|l| l["label"] == label).unwrap_or_else(|| panic!("no line {label}"));
+    assert!(!line("Create PDF Layers")["warning"].is_null() && !line("Open password")["warning"].is_null());
+    assert_eq!(line("Crop Marks")["changed"], json!(true));
+    assert_eq!(line("Bookmarks")["changed"], json!(false));
+    assert!(!r.to_string().contains("secret-1"), "{r}");
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), r["text"].as_str().unwrap());
+    assert_eq!(s.execute("file.pdfSummary", &json!({})).unwrap()["warnings"], json!(0));
+}

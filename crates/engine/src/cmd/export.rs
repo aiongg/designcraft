@@ -20,6 +20,7 @@ mod pdf;
 mod pdf_job;
 mod pdf_options;
 mod pdf_rules;
+mod pdf_summary;
 mod presets;
 mod registry;
 mod settings;

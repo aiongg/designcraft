@@ -102,7 +102,7 @@ pub fn unavailable(s: &PdfState) -> Vec<Unavailable> {
 }
 
 /// Whether `p` asks for what `rule` rules out.
-fn asked(p: &Value, rule: &Unavailable) -> bool {
+pub(super) fn asked(p: &Value, rule: &Unavailable) -> bool {
     let v = match rule.key.split_once('.') {
         Some((object, key)) => p.get(object).and_then(|o| o.get(key)),
         None => p.get(rule.key),
