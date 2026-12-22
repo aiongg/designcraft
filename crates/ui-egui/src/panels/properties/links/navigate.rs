@@ -14,12 +14,18 @@ use crate::DesignApp;
 use crate::i18n::tr;
 use crate::list_select::ListSelection;
 
-/// What is selected on the canvas, as the rows follow it: the items, the anchored object and the story holding the
-/// caret. Items and stories share one id counter. The caret's place is left out, so typing in a linked story doesn't
-/// take the selection back from a row picked in the panel.
+/// What is selected on the canvas, as the rows follow it: the items and the anchored object, each with the graphic it
+/// shows, and the story holding the caret. Items, graphics and stories share one id counter. The graphic is there
+/// because Replace and a relink of one placement give the same item another. The caret's place is left out, so typing in
+/// a linked story doesn't take the selection back from a row picked in the panel.
 fn canvas_selection(st: &DocState) -> Vec<u64> {
-    let anchored = anchored_item(st).map(|item| item.id.0);
-    st.selection.items.iter().map(|item| item.0).chain(anchored).chain(caret_story(st)).collect()
+    let with_graphic = |id: ItemId, item: Option<&Item>| {
+        let graphic = item.and_then(showing).and_then(|item| item.graphic()).map(|graphic| graphic.asset.0);
+        std::iter::once(id.0).chain(graphic)
+    };
+    let items = st.selection.items.iter().flat_map(|id| with_graphic(*id, st.doc.item(*id)));
+    let anchored = anchored_item(st).into_iter().flat_map(|item| with_graphic(item.id, Some(item)));
+    items.chain(anchored).chain(caret_story(st)).collect()
 }
 
 fn anchored_item(st: &DocState) -> Option<&Item> {
@@ -30,17 +36,21 @@ fn caret_story(st: &DocState) -> Option<u64> {
     st.selection.text.as_ref().map(|text| text.story.0).or_else(|| st.selection.cells.as_ref().map(|cells| cells.story.0))
 }
 
+/// The object that shows what a selected `item` holds: itself, or the one object pasted into it.
+fn showing(item: &Item) -> Option<&Item> {
+    match &item.content {
+        Content::Group { items } if item.has_nested_items() => match items.as_slice() {
+            [child] => Some(&**child),
+            _ => None,
+        },
+        _ => Some(item),
+    }
+}
+
 /// The row of a selected object: a graphic, a frame holding one graphic pasted into it, or a frame of a linked text
 /// file.
 fn row_of_item(model: &Model, item: &Item) -> Option<LinkKey> {
-    let shown = match &item.content {
-        Content::Group { items } if item.has_nested_items() => match items.as_slice() {
-            [child] => child.id,
-            _ => return None,
-        },
-        _ => item.id,
-    };
-    model.row_showing(shown)
+    model.row_showing(showing(item)?.id)
 }
 
 /// The rows of everything linked that is selected on the canvas, in the order it was selected.
