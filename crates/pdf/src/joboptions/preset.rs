@@ -73,11 +73,14 @@ const SAME: [(&str, &str); 9] = [
 /// Settings of the file itself, which ask nothing of an export.
 const ABOUT_THE_FILE: [&str; 5] = ["CoreDistVersion", "Description", "Namespace", "OtherNamespaces", "sRGBProfile"];
 
-/// `text` as a note shows it: cut, and without control characters and marks that turn the
-/// direction of the text around them.
+/// Whether `c` is an invisible mark that turns the direction of the text around it.
+pub fn turns_text(c: char) -> bool {
+    matches!(c, '\u{61c}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+}
+
+/// `text` as a note shows it: cut, and without control characters and marks that turn text.
 fn shown(text: &str) -> String {
-    let hidden = |c: char| c.is_control() || matches!(c, '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}');
-    let mut out: String = text.trim().chars().filter(|c| !hidden(*c)).take(MAX_SHOWN + 1).collect();
+    let mut out: String = text.trim().chars().filter(|c| !c.is_control() && !turns_text(*c)).take(MAX_SHOWN + 1).collect();
     if out.chars().count() > MAX_SHOWN {
         out.pop();
         out.push('…');
@@ -85,8 +88,9 @@ fn shown(text: &str) -> String {
     out
 }
 
-/// Whether a key is about passwords or what they allow. Its value is never shown or kept.
-fn is_security(key: &str) -> bool {
+/// Whether a setting's key, of a job-options file or of a preset, is about passwords or what they allow. Its value is
+/// never shown or kept.
+pub fn is_security(key: &str) -> bool {
     let key = key.to_lowercase();
     ["password", "permission", "encrypt", "security"].iter().any(|word| key.contains(word))
 }
@@ -114,6 +118,8 @@ struct Reader<'a> {
     /// The blocks the settings are in, in the order they are looked up.
     blocks: Vec<&'a BTreeMap<String, Value>>,
     read: RefCell<BTreeSet<String>>,
+    /// The settings read that two blocks have with different values.
+    doubled: RefCell<BTreeSet<String>>,
     notes: RefCell<Vec<String>>,
 }
 
@@ -124,7 +130,12 @@ impl<'a> Reader<'a> {
 
     fn value(&self, key: &str) -> Option<&'a Value> {
         self.read.borrow_mut().insert(key.to_owned());
-        self.blocks.iter().find_map(|map| map.get(key))
+        let mut values = self.blocks.iter().filter_map(|map| map.get(key));
+        let first = values.next()?;
+        if values.any(|other| other != first) {
+            self.doubled.borrow_mut().insert(key.to_owned());
+        }
+        Some(first)
     }
 
     /// `value` of `key` when it has the type `read` wants, else a note.
@@ -309,14 +320,20 @@ fn images(r: &Reader, class: &str) -> Map<String, Json> {
 fn downsampling(r: &Reader, class: &str, out: &mut Map<String, Json>) {
     let kinds = [("Average", "average"), ("Bicubic", "bicubic"), ("Subsample", "subsample"), ("None", "none")];
     let kind = r.choice(&format!("{class}ImageDownsampleType"), &kinds);
-    match r.flag(&format!("Downsample{class}Images")) {
-        Some(true) => out.insert("downsample".into(), json!(kind.unwrap_or("bicubic"))),
-        Some(false) => out.insert("downsample".into(), json!("none")),
-        None => None,
-    };
     let threshold_key = format!("{class}ImageDownsampleThreshold");
     let threshold = r.number(&threshold_key, THRESHOLD, "");
-    let Some(ppi) = r.number(&format!("{class}ImageResolution"), PPI, " ppi") else { return };
+    let ppi = r.number(&format!("{class}ImageResolution"), PPI, " ppi");
+    // A file that says how to downsample, but not whether to, does: that is the setting's default.
+    let on = r.flag(&format!("Downsample{class}Images")).or((kind.is_some() || ppi.is_some()).then_some(true));
+    if let Some(on) = on {
+        out.insert("downsample".into(), json!(if on { kind.unwrap_or("bicubic") } else { "none" }));
+    }
+    let Some(ppi) = ppi else {
+        if threshold.is_some() && on != Some(false) {
+            r.note(&threshold_key, "the file has no resolution it applies to, not used");
+        }
+        return;
+    };
     let above = (ppi * threshold.unwrap_or(1.5)).round();
     if above > PPI.1 && threshold.is_some() {
         r.note(&threshold_key, format!("images above {} ppi are downsampled, not above {above}", PPI.1));
@@ -392,6 +409,37 @@ enum Target {
     Rgb,
 }
 
+/// Where a file takes a CMYK profile from. An export takes it by name, or uses the document's.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Selector {
+    Unset,
+    Name,
+    Document,
+    Working,
+    Rgb,
+}
+
+const SELECTORS: [(&str, Selector); 6] = [
+    ("NA", Selector::Unset),
+    ("UseName", Selector::Name),
+    ("WorkingCMYK", Selector::Working),
+    ("DocumentCMYK", Selector::Document),
+    ("WorkingRGB", Selector::Rgb),
+    ("DocumentRGB", Selector::Rgb),
+];
+
+impl Selector {
+    /// What is done instead, when no profile is named and this asks for another than the document's.
+    fn not_followed(self) -> Option<&'static str> {
+        match self {
+            Selector::Unset | Selector::Document => None,
+            Selector::Name => Some("no profile is named, the document's CMYK profile is used"),
+            Selector::Working => Some("the document's CMYK profile is used, not the working space"),
+            Selector::Rgb => Some("the profile has to be a CMYK one, the document's is used"),
+        }
+    }
+}
+
 /// Whether a colour profile of that name is here, and whether it is a CMYK one.
 fn profile(name: &str) -> Option<bool> {
     profiles().into_iter().find(|p| p.name == name).map(|p| p.kind == ProfileKind::Cmyk)
@@ -415,17 +463,17 @@ fn colours(r: &Reader) -> Map<String, Json> {
             ("CMYK", (Target::Cmyk, false)),
         ],
     );
-    // The strategy counts where the two contradict each other.
-    let common = strategy.map(|s| s.0).filter(|s| convert.is_none_or(|c| *s != Target::Keep && *s != c));
+    // The strategy counts where the two contradict each other: the design applications then drop their own key.
+    let common = strategy.map(|s| s.0).filter(|s| convert != Some(*s));
     let Some(target) = common.or(convert) else { return out };
+    if common.is_some() && convert.is_some_and(|c| c != Target::Keep) {
+        r.note("ConvertColors", format!("{STRATEGY} says otherwise and decides, not used"));
+    }
     let leaves_cmyk = r.choice("UntaggedCMYKHandling", &[("LeaveUntagged", true), ("UseDocumentProfile", false)]);
     let leaves_rgb = r.choice("UntaggedRGBHandling", &[("LeaveUntagged", true), ("UseDocumentProfile", false)]);
     let include = r.flag("IncludeProfiles");
-    let selector = r.choice(
-        "DestinationProfileSelector",
-        &[("NA", ""), ("UseName", "name"), ("WorkingCMYK", ""), ("DocumentCMYK", ""), ("WorkingRGB", "rgb"), ("DocumentRGB", "rgb")],
-    );
-    let named = r.profile_name("DestinationProfileName").filter(|_| matches!(selector, None | Some("name")));
+    let selector = r.choice("DestinationProfileSelector", &SELECTORS);
+    let named = r.profile_name("DestinationProfileName").filter(|_| matches!(selector, None | Some(Selector::Name)));
 
     let preserves = leaves_cmyk.unwrap_or(common.is_some());
     out.insert(
@@ -441,7 +489,7 @@ fn colours(r: &Reader) -> Map<String, Json> {
         (Target::Rgb, name) => {
             if let Some(name) = name.filter(|name| *name != SRGB) {
                 r.note("DestinationProfileName", format!("RGB colors are converted to {SRGB}, not {}", shown(name)));
-            } else if selector == Some("rgb") {
+            } else if selector.is_some_and(|s| !matches!(s, Selector::Unset | Selector::Name)) {
                 r.note("DestinationProfileSelector", format!("RGB colors are converted to {SRGB}"));
             }
             out.insert("destination".into(), json!(SRGB));
@@ -453,7 +501,11 @@ fn colours(r: &Reader) -> Map<String, Json> {
                 out.insert("destination".into(), json!(name));
             }
         }
-        (Target::Cmyk, None) => {}
+        (Target::Cmyk, None) => {
+            if let Some(why) = selector.and_then(Selector::not_followed) {
+                r.note("DestinationProfileSelector", why);
+            }
+        }
     }
     let policy = match include {
         None if target == Target::Keep && strategy.is_some_and(|s| s.1) => ProfilePolicy::All,
@@ -473,10 +525,7 @@ fn output_intent(r: &Reader, standard: Standard, out: &mut Map<String, Json>) {
     const PROFILE: &str = "PDFXOutputIntentProfile";
     let texts =
         [("PDFXOutputCondition", "outputCondition"), ("PDFXOutputConditionIdentifier", "outputConditionId"), ("PDFXRegistryName", "registry")];
-    let selector = r.choice(
-        "PDFXOutputIntentProfileSelector",
-        &[("NA", ""), ("UseName", "name"), ("WorkingCMYK", ""), ("DocumentCMYK", ""), ("WorkingRGB", "rgb"), ("DocumentRGB", "rgb")],
-    );
+    let selector = r.choice("PDFXOutputIntentProfileSelector", &SELECTORS);
     let named = r.profile_name(PROFILE);
     if !standard.is_pdfx() {
         let given = texts.iter().map(|t| t.0).filter(|key| r.value(key).is_some_and(|v| !asks_nothing(v)));
@@ -485,10 +534,10 @@ fn output_intent(r: &Reader, standard: Standard, out: &mut Map<String, Json>) {
         }
         return;
     }
-    if selector == Some("rgb") {
-        r.note("PDFXOutputIntentProfileSelector", "the output intent is a CMYK profile, the document's is used");
+    if let Some(why) = selector.and_then(Selector::not_followed).filter(|_| selector != Some(Selector::Name) || named.is_none()) {
+        r.note("PDFXOutputIntentProfileSelector", why);
     }
-    if let Some(name) = named.filter(|_| matches!(selector, None | Some("name"))) {
+    if let Some(name) = named.filter(|_| matches!(selector, None | Some(Selector::Name))) {
         if profile(name) == Some(false) {
             r.note(PROFILE, format!("{} is not a CMYK profile, not used", shown(name)));
         } else {
@@ -616,6 +665,9 @@ fn leftovers(r: &Reader, jo: &JobOptions) {
     if !foreign.is_empty() {
         r.note("OtherNamespaces", format!("settings of other applications are not used ({})", listed(&foreign)));
     }
+    for key in r.doubled.borrow().iter().filter(|key| !ABOUT_THE_FILE.contains(&key.as_str())) {
+        r.note(key, "the file sets it twice with different values, the first is used");
+    }
     let mut security = false;
     let mut rest = BTreeSet::new();
     for (key, value) in r.blocks.iter().copied().flatten() {
@@ -637,7 +689,7 @@ fn leftovers(r: &Reader, jo: &JobOptions) {
 /// The options of a PDF export preset that `jo` asks for. The result is one `file.exportPdf`
 /// takes, apart from the names of profiles and flattener presets that aren't on this computer.
 pub fn to_preset(jo: &JobOptions) -> Imported {
-    let r = &Reader { blocks: jo.blocks(), read: RefCell::default(), notes: RefCell::default() };
+    let r = &Reader { blocks: jo.blocks(), read: RefCell::default(), doubled: RefCell::default(), notes: RefCell::default() };
     let mut params = Map::new();
 
     let asked = standard(r);
@@ -682,10 +734,13 @@ pub fn to_preset(jo: &JobOptions) -> Imported {
     if standard.flattens() || (old && standard == Standard::None) {
         params.insert("flatten".into(), json!(flattener(r)));
     } else {
-        // A file with live transparency keeps the flattener it isn't using.
-        r.inactive("FlattenerPreset");
+        // A file with live transparency keeps the flattener it isn't using. One that says neither version nor standard may
+        // have meant it.
+        let given = r.value("FlattenerPreset").is_some_and(|v| !asks_nothing(v));
         if version.is_some() || standard != Standard::None {
             params.insert("flatten".into(), json!(false));
+        } else if given {
+            r.note("FlattenerPreset", "the file names no PDF version or standard that needs one, not used");
         }
     }
 
