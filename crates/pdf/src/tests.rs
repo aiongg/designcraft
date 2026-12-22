@@ -7,7 +7,7 @@ use designcraft_geom::Rect;
 
 use crate::*;
 
-fn doc_with_text(text: &str) -> Document {
+pub(crate) fn doc_with_text(text: &str) -> Document {
     let mut d = Document::new(&NewDocument { pages: 2, ..NewDocument::default() });
     let lid = d.default_layer();
     d.add_text_frame(SpreadRef::Doc(0), Rect::new(36.0, 36.0, 576.0, 300.0), lid, text, ParaFormat::default()).unwrap();
@@ -386,7 +386,7 @@ pub(crate) fn blank_png(side: u32) -> Vec<u8> {
     png
 }
 
-fn place(d: &mut Document, data: Vec<u8>, px: (u32, u32)) {
+pub(crate) fn place(d: &mut Document, data: Vec<u8>, px: (u32, u32)) {
     place_at(d, data, px, designcraft_geom::Affine::translate((72.0, 72.0)) * designcraft_geom::Affine::scale(50.0));
 }
 
@@ -478,7 +478,7 @@ fn an_image_past_the_decode_budget_is_skipped_with_a_warning() {
 }
 
 /// Every image XObject in a PDF: its /ColorSpace name (`?` when not a name) and decoded samples.
-fn image_xobjects(bytes: &[u8]) -> Vec<(String, Vec<u8>)> {
+pub(crate) fn image_xobjects(bytes: &[u8]) -> Vec<(String, Vec<u8>)> {
     use craft_pdf::syntax::object::Name;
     let pdf = craft_pdf::syntax::Pdf::new(bytes.to_vec()).expect("parse");
     pdf.objects()

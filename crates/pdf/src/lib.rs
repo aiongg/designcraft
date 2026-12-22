@@ -74,8 +74,8 @@ mod transitions;
 pub use craft_pages::imposition::Binding;
 pub use export::{
     BookletConflict, BookletKind, BookletOptions, BookletPart, BookletPlan, BookletSpread, ConflictCode, ConflictLevel, Face, GrayPage,
-    MAX_BOOKLET_PARTS, RgbPage, drawn_children, export_booklet, export_pdf, export_pdf_with_report, gray_pdf, item_exported, layer_exported,
-    merge_pdfs, page_is_blank, plan_booklet, print_color, rgb_pdf, sheet_spreads, shown_parent_items, write_booklet,
+    MAX_BOOKLET_PARTS, RgbPage, drawn_children, drawn_graphics, export_booklet, export_pdf, export_pdf_with_report, gray_pdf, item_exported,
+    layer_exported, merge_pdfs, page_is_blank, plan_booklet, print_color, rgb_pdf, sheet_spreads, shown_parent_items, write_booklet,
 };
 pub use marks::print_margins;
 pub use pdfx::{check_pdfx4, has_rgb_groups, make_pdfx4, pdfx_version};
@@ -250,6 +250,16 @@ pub struct PdfOptions {
     /// codecs this writer produces). Its `compress_text` is not read here: [`Self::compress`]
     /// carries it.
     pub compression: CompressionSettings,
+    /// Compression of placed images when it differs from [`Self::compression`], which the
+    /// pictures an exporter made itself ([`designcraft_doc::AssetRole::Rendered`]) keep to:
+    /// Print's Send Data.
+    pub placed_compression: Option<CompressionSettings>,
+    /// Draw every placed graphic as its crossed frame
+    /// ([`designcraft_doc::Document::with_placeholder_graphics`]).
+    pub placeholder_graphics: bool,
+    /// Embed a font with all its glyphs when more than this share of them (percent) is used;
+    /// otherwise, and for the fonts [`ExportReport::subset_fallbacks`] names, only those used.
+    pub font_subset_percent: f64,
     /// Output: colour conversion to a CMYK destination or to sRGB, craft-pdf's settings model
     /// ([`check_output`] lists what this export honours).
     pub output: OutputSettings,
@@ -278,6 +288,16 @@ pub struct PdfOptions {
     pub shadows: std::sync::Arc<std::collections::HashMap<designcraft_doc::ItemId, ShadowMask>>,
 }
 
+impl PdfOptions {
+    /// The compression an image of an asset with `role` takes.
+    pub(crate) fn compression_of(&self, role: designcraft_doc::AssetRole) -> &CompressionSettings {
+        match role {
+            designcraft_doc::AssetRole::Rendered => &self.compression,
+            _ => self.placed_compression.as_ref().unwrap_or(&self.compression),
+        }
+    }
+}
+
 /// A soft drop shadow's coverage over `rect` (spread coordinates): `width` × `height` greys,
 /// 255 = the shadow color at full strength. Its opacity is in the coverage.
 #[derive(Clone, Debug, PartialEq)]
@@ -298,6 +318,9 @@ impl Default for PdfOptions {
             standard: Standard::None,
             compress_images: false,
             compression: CompressionSettings::default(),
+            placed_compression: None,
+            placeholder_graphics: false,
+            font_subset_percent: 100.0,
             output: OutputSettings::default(),
             text_black: None,
             compress: true,
@@ -318,6 +341,9 @@ pub struct ExportReport {
     pub bytes: Vec<u8>,
     pub pages: usize,
     pub warnings: Vec<String>,
+    /// The fonts [`PdfOptions::font_subset_percent`] asked to embed whole that kept their subset:
+    /// their licence, a collection, a variable font or colour glyphs don't allow it.
+    pub subset_fallbacks: Vec<String>,
 }
 
 #[derive(Debug, thiserror::Error, PartialEq)]
@@ -345,6 +371,8 @@ impl From<craft_pdf::write::WriteError> for PdfError {
 mod print_tests;
 #[cfg(test)]
 mod rtl_tests;
+#[cfg(test)]
+mod send_data_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]

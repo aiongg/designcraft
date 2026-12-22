@@ -43,7 +43,7 @@ impl ColorPlan {
         // A composite device has no spot plates: spots print as process colour.
         let spots_as_process = (self.mode == ColorMode::Cmyk && !doc.inks.all_to_process).then(|| {
             let mut doc = doc.clone();
-            doc.inks.all_to_process = true;
+            std::sync::Arc::make_mut(&mut doc.inks).all_to_process = true;
             doc
         });
         crate::cmd::export::pdf_report_with(s, spots_as_process.as_ref().unwrap_or(doc), &s.cache, p, |opts| opts.text_black = self.text_black(opts))

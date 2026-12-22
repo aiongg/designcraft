@@ -62,6 +62,7 @@ pub(crate) use pipeline::{MARK_CLEARANCE, MARK_LEN, Sheet, exported_items, mark_
 pub use pipeline::{
     drawn_children, export_pdf, export_pdf_with_report, item_exported, layer_exported, page_is_blank, print_color, sheet_spreads, shown_parent_items,
 };
+pub use walk::drawn_graphics;
 #[cfg(test)]
 impl std::hash::Hasher for ConstantImageHasher {
     fn finish(&self) -> u64 {
@@ -121,6 +122,8 @@ pub(crate) struct Exporter<'a> {
     svgs: HashMap<AssetId, Option<Arc<craft_pdf::write::svg::Document>>>,
     pub fonts: HashMap<(u32, bool), Option<krilla::text::Font>>,
     pub reverse_cmaps: HashMap<u32, Arc<HashMap<u32, char>>>,
+    /// What the pages use of each font in `fonts`, kept only when fonts may be embedded whole.
+    pub(crate) used_fonts: HashMap<(u32, bool), crate::text::UsedFont>,
     /// Convert CMYK to RGB (PDF/A: krilla needs a CMYK output profile we don't ship yet).
     pub rgb_only: bool,
     /// Output into sRGB: as `rgb_only`, and spot colours (whatever the Ink Manager says) and

@@ -135,6 +135,7 @@ fn write_booklet_inner(doc: &Document, cache: &Cache, opts: &BookletOptions, pla
         svgs: HashMap::new(),
         fonts: HashMap::new(),
         reverse_cmaps: HashMap::new(),
+        used_fonts: HashMap::new(),
         rgb_only: crate::rgb_output(pdf_opts),
         srgb,
         to_cmyk,
@@ -215,5 +216,5 @@ fn write_booklet_inner(doc: &Document, cache: &Cache, opts: &BookletOptions, pla
     let mut warnings = ex.warnings;
     bytes = crate::default_cmyk::attach(bytes, cmyk_icc.as_deref(), &cms, Standard::None, &mut warnings)?;
     warnings.dedup();
-    Ok(ExportReport { bytes, pages: plan.spreads.len(), warnings })
+    Ok(ExportReport { bytes, pages: plan.spreads.len(), warnings, subset_fallbacks: Vec::new() })
 }

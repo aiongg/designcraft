@@ -505,6 +505,11 @@ impl Exporter<'_> {
 
     fn draw_leaf_item(&mut self, s: &mut Surface, it: &Item, parent: Affine, page: Option<usize>, bp: &BezPath, path: Option<&Path>) {
         let xf = parent * it.xf;
+        if let Content::Graphic(g) = &it.content
+            && self.doc.is_placeholder(g)
+        {
+            return self.placeholder_item(s, it, g, xf, bp, path);
+        }
         let pushes = Self::push_group(s, it.opacity, it.blend);
         let frame_art = self.tag_story.is_some();
         if frame_art {
@@ -540,6 +545,55 @@ impl Exporter<'_> {
                 Self::pop_n(s, n);
             }
         }
+    }
+
+    /// A frame whose graphic is a placeholder: its fill and the crossed frame. Its own stroke and
+    /// drop shadow are left out.
+    fn placeholder_item(&mut self, s: &mut Surface, it: &Item, g: &designcraft_doc::Graphic, xf: Affine, bp: &BezPath, path: Option<&Path>) {
+        let frame_art = self.tag_story.is_some();
+        if frame_art {
+            s.start_tagged(ContentTag::Artifact(Artifact::new(ArtifactType::Other, None)));
+        }
+        if !it.fill.is_none()
+            && let Some(p) = path
+            && let Some(paint) = self.fill_paint(&it.fill, bp.bounding_box())
+        {
+            s.push_transform(&tf(xf));
+            self.fill_item_path(s, &it.fill, paint, p);
+            s.pop();
+        }
+        self.crossed_frame(s, xf, bp, g.clip_region());
+        if frame_art {
+            s.end_tagged();
+        }
+    }
+
+    /// What stands in for a graphic left out: the outline of `frame` and the diagonals of its box,
+    /// which show inside the frame and inside `clip` (with its even-odd rule), the graphic's
+    /// clipping path. `xf` maps both to the page, where the lines have their weight.
+    pub(crate) fn crossed_frame(&mut self, s: &mut Surface, xf: Affine, frame: &BezPath, clip: Option<(BezPath, bool)>) {
+        let Some(outline) = to_path(&(xf * frame.clone())) else { return };
+        let color =
+            self.swatch_color(designcraft_color::swatch::BLACK, 1.0).unwrap_or_else(|| device(&Color::cmyk(0.0, 0.0, 0.0, 1.0), self.color_out()));
+        let clip = clip.map(|(region, even_odd)| (to_path(&(xf * region)), even_odd));
+        // A degenerate clipping path shows nothing, or everything when inverted.
+        let crossed = !matches!(clip, Some((None, false)));
+        let clip = clip.and_then(|(region, even_odd)| Some((region?, even_odd)));
+        s.set_fill(None);
+        s.set_stroke(Some(Stroke { paint: color.into(), width: designcraft_doc::PLACEHOLDER_WEIGHT as f32, ..Default::default() }));
+        if crossed && let Some(diagonals) = to_path(&(xf * designcraft_doc::crossbar(frame.bounding_box()))) {
+            s.push_clip_path(&outline, &FillRule::NonZero);
+            if let Some((region, even_odd)) = &clip {
+                s.push_clip_path(region, if *even_odd { &FillRule::EvenOdd } else { &FillRule::NonZero });
+            }
+            s.draw_path(&diagonals);
+            if clip.is_some() {
+                s.pop();
+            }
+            s.pop();
+        }
+        s.draw_path(&outline);
+        s.set_stroke(None);
     }
 
     /// Draw a cached coverage mask or the offset item silhouette as the drop shadow.
@@ -735,46 +789,85 @@ impl Exporter<'_> {
     /// composed text under the frame's transform. `f` gets the item, its transform (item →
     /// spread) and the ids of the items it is drawn inside, outermost first.
     pub(super) fn visit_drawn(&mut self, views: &[(usize, Rect)], f: &mut dyn FnMut(&Item, Affine, &[ItemId])) {
-        let mut stack = Vec::new();
-        for &(si, clip) in views {
-            for (xf, it, page) in spread_items(self.doc, si) {
-                self.visit_item(it, xf, page, clip, &mut stack, f);
-            }
+        let doc = self.doc;
+        visit_drawn(doc, &mut |sid, page| self.composed(sid, page), views, f);
+    }
+}
+
+/// A story composed for the page it is shown on.
+type Composer<'a> = dyn FnMut(StoryId, Option<usize>) -> Arc<designcraft_compose::ComposedStory> + 'a;
+
+/// [`Exporter::visit_drawn`], with `composed` giving the stories' compositions.
+fn visit_drawn(doc: &Document, composed: &mut Composer<'_>, views: &[(usize, Rect)], f: &mut dyn FnMut(&Item, Affine, &[ItemId])) {
+    let mut stack = Vec::new();
+    for &(si, clip) in views {
+        for (xf, it, page) in spread_items(doc, si) {
+            visit_item(doc, composed, it, xf, page, clip, &mut stack, f);
         }
     }
+}
 
-    /// [`Exporter::visit_drawn`] for `it` under `parent`, as [`Exporter::item`] draws it.
-    fn visit_item(
-        &mut self,
-        it: &Item,
-        parent: Affine,
-        page: Option<usize>,
-        clip: Rect,
-        stack: &mut Vec<ItemId>,
-        f: &mut dyn FnMut(&Item, Affine, &[ItemId]),
-    ) {
-        if stack.len() >= 64 || stack.contains(&it.id) || !item_exported(it) || !reaches(it, parent, clip) {
-            return;
+/// [`visit_drawn`] for `it` under `parent`, as [`Exporter::item`] draws it.
+#[allow(clippy::too_many_arguments)]
+fn visit_item(
+    doc: &Document,
+    composed: &mut Composer<'_>,
+    it: &Item,
+    parent: Affine,
+    page: Option<usize>,
+    clip: Rect,
+    stack: &mut Vec<ItemId>,
+    f: &mut dyn FnMut(&Item, Affine, &[ItemId]),
+) {
+    if stack.len() >= 64 || stack.contains(&it.id) || !item_exported(it) || !reaches(it, parent, clip) {
+        return;
+    }
+    let xf = parent * it.xf;
+    f(it, xf, stack);
+    stack.push(it.id);
+    if !it.children().is_empty() {
+        for child in drawn_children(it) {
+            visit_item(doc, composed, child, xf, page, clip, stack, f);
         }
-        let xf = parent * it.xf;
-        f(it, xf, stack);
-        stack.push(it.id);
-        if !it.children().is_empty() {
-            for child in drawn_children(it) {
-                self.visit_item(child, xf, page, clip, stack, f);
-            }
-        } else if let Content::Text(tfr) = &it.content {
-            let cs = self.composed(tfr.story, page);
-            if let Some(ft) = cs.frame(it.id) {
-                for (object, transform, _, clips) in anchored_objects(ft, xf * self.doc.text_local(it)) {
-                    if !hidden_by_cells(&clips) {
-                        self.visit_item(object, transform, page, clip, stack, f);
-                    }
+    } else if let Content::Text(tfr) = &it.content {
+        let cs = composed(tfr.story, page);
+        if let Some(ft) = cs.frame(it.id) {
+            for (object, transform, _, clips) in anchored_objects(ft, xf * doc.text_local(it)) {
+                if !hidden_by_cells(&clips) {
+                    visit_item(doc, composed, object, transform, page, clip, stack, f);
                 }
             }
         }
-        stack.pop();
     }
+    stack.pop();
+}
+
+/// How many placed graphics an export with `opts` draws, each counted on every sheet it shows on:
+/// the items [`visit_drawn`] visits and the graphic cells of the tables in them.
+pub fn drawn_graphics(doc: &Document, cache: &Cache, opts: &PdfOptions) -> Result<usize> {
+    let views: Vec<(usize, Rect)> = super::pipeline::sheets(doc, opts)?.iter().map(|sh| (sh.spread, sh.bleed)).collect();
+    let mut n = 0;
+    visit_drawn(doc, &mut |sid, page| cache.get(doc, sid, page), &views, &mut |it, _, _| match &it.content {
+        Content::Graphic(_) => n += 1,
+        Content::Text(tfr) => n += cache.get(doc, tfr.story, None).frame(it.id).map_or(0, cell_graphics),
+        _ => {}
+    });
+    Ok(n)
+}
+
+/// The graphic cells of `ft`'s tables, with those of the tables nested in their cells and in its
+/// notes.
+fn cell_graphics(ft: &designcraft_compose::FrameText) -> usize {
+    let mut n = 0;
+    let mut pending = vec![ft];
+    while let Some(frame) = pending.pop() {
+        for cell in frame.tables.iter().flat_map(|t| &t.cells) {
+            n += usize::from(cell.graphic.is_some());
+            pending.extend(cell.text.frames.first());
+        }
+        pending.extend(frame.notes.iter().filter_map(|note| note.text.frames.first()));
+    }
+    n
 }
 
 /// Whether the cells that clip an anchored object (`clips`, from [`anchored_objects`]) hide it

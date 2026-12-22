@@ -6,8 +6,11 @@ use serde_json::Value;
 use serde_json::json;
 
 #[cfg(not(target_arch = "wasm32"))]
+use super::graphics::{Fonts, SendData};
+#[cfg(not(target_arch = "wasm32"))]
 use super::grayscale;
-use super::{PageOrder, build_job, color};
+use super::order::ALL_HIDDEN;
+use super::{PageOrder, bitmap, build_job, color, groups};
 use crate::cmd::{bad, export, export_batch};
 use crate::{Result, Session};
 
@@ -16,15 +19,31 @@ pub(super) fn print(s: &mut Session, p: &Value) -> Result<Value> {
     {
         let p = &export::effective_params(s, "file.print", designcraft_doc::OutputKind::Print, p)?;
         let p = &color::ColorPlan::parse("file.print", p)?.apply(p);
-        let page_count = s.doc()?.doc.page_count();
-        let opts = export::options(p, page_count)?;
+        let d = &s.doc()?.doc;
+        let opts = export::options(p, d.page_count())?;
         let order = PageOrder::parse("file.print", p, opts.spreads)?;
-        order.apply(opts.pages.as_deref(), page_count)?;
-        let _ = build_job("file.print", p, String::new(), craft_print::backend())?;
+        let job_pages = order.job_pages(d, opts.pages.as_deref())?;
+        let job = build_job("file.print", p, String::new(), craft_print::backend())?;
+        check(p, &job)?;
+        if job_pages.all_hidden() {
+            return Err(bad("file.print", ALL_HIDDEN));
+        }
         Err(bad("file.print", "printing isn't available on the web: export a PDF and print it"))
     }
     #[cfg(not(target_arch = "wasm32"))]
     print_with(s, p, craft_print::submit)
+}
+
+/// Checks the keys that depend on the rest of `job`, and gives the resolution to print pages as
+/// bitmaps at and the most pages a job may hold, if set.
+fn check(p: &Value, job: &craft_print::Job) -> Result<(Option<f64>, Option<usize>)> {
+    let bitmap = bitmap::resolution("file.print", p)?;
+    if bitmap.is_some() {
+        bitmap::check_mode("file.print", color::ColorMode::resolve("file.print", p)?)?;
+    }
+    let per_job = groups::pages_per_job("file.print", p)?;
+    groups::check_copies("file.print", per_job, job)?;
+    Ok((bitmap, per_job))
 }
 
 #[cfg(windows)]
@@ -66,6 +85,8 @@ pub(super) fn print_with_backend(
     let opts = export::options(p, page_count)?;
     let order = PageOrder::parse("file.print", p, opts.spreads)?;
     let base_job = build_job("file.print", p, d.title.clone(), backend)?;
+    let (send, fonts) = (SendData::parse("file.print", p)?, Fonts::parse("file.print", p)?);
+    let (bitmap, per_job) = check(p, &base_job)?;
     #[cfg(unix)]
     if let Some((_, requested)) = base_job.options.iter().find(|(key, _)| key == "media")
         && let Some(printer) = &base_job.printer
@@ -79,15 +100,30 @@ pub(super) fn print_with_backend(
         craft_print::Job { driver_settings, ..base_job }
     };
     let jobs = jobs(d, p)?;
+    // The visible pages of each job in print order, in groups of `pagesPerJob`. A layout with
+    // none is left out.
+    let mut parts = Vec::new();
+    let mut skipped_hidden = 0;
+    for (title, pages) in jobs {
+        let job = order.job_pages(d, pages.as_deref().or(opts.pages.as_deref()))?;
+        skipped_hidden += job.skipped;
+        if !job.all_hidden() {
+            parts.extend(groups::split(d, title, job.pages, per_job, opts.spreads));
+        }
+    }
+    if parts.is_empty() && skipped_hidden > 0 {
+        return Err(bad("file.print", ALL_HIDDEN));
+    }
     let dry = p.get("dryRun").and_then(Value::as_bool).unwrap_or(false);
     let mut out = Value::Null;
     let (mut total_pages, mut total_bytes) = (0usize, 0usize);
     let (mut titles, mut warnings) = (Vec::new(), colors.warnings());
     // Every job's PDF first, so a failing one sends nothing.
     let mut ready = Vec::new();
-    for (title, pages) in jobs {
-        let base_pages = pages.as_deref().or(opts.pages.as_deref());
-        let resolved_pages = order.apply(base_pages, page_count)?;
+    let mut replaced = 0;
+    let mut subset_fallbacks = Vec::new();
+    let mut bitmap_pages = Vec::new();
+    for (title, resolved_pages) in parts {
         let mut job = craft_print::Job { title: title.clone(), ..base_job.clone() };
         // The PDF that Export PDF writes with these settings, on the job's pages, in the job's colours.
         let mut params = p.clone();
@@ -95,7 +131,28 @@ pub(super) fn print_with_backend(
             o.insert("pages".into(), json!(pages.iter().map(|p| p.saturating_add(1)).collect::<Vec<_>>()));
         }
         let mut pdf = colors.export(s, &params)?;
-        if job.grayscale && !dry {
+        if send == SendData::None {
+            let opts = export::options(&params, page_count)?;
+            replaced += designcraft_pdf::drawn_graphics(d, &s.cache, &opts).map_err(|e| bad("file.print", e.to_string()))?;
+        }
+        for font in pdf.subset_fallbacks {
+            if !subset_fallbacks.contains(&font) {
+                subset_fallbacks.push(font);
+            }
+        }
+        if let Some(dpi) = bitmap {
+            let done = bitmap::convert(&pdf.bytes, &title, dpi, job.grayscale).map_err(|error| bad("file.print", error.to_string()))?;
+            pdf.bytes = done.pdf;
+            job.grey_pages = job.grayscale;
+            let printed = resolved_pages.clone().unwrap_or_else(|| (0..page_count).collect());
+            for (sheet, drawn) in groups::sheets(d, &printed, opts.spreads).iter().zip(done.dpi) {
+                let page = sheet.iter().map(|&page| d.page_name(page)).collect::<Vec<_>>().join("–");
+                if drawn < dpi - 0.5 {
+                    pdf.warnings.push(format!("page {page} printed at {drawn:.0} dpi, not {dpi:.0}: the page is too large at that resolution"));
+                }
+                bitmap_pages.push(json!({"page": page, "dpi": drawn.round()}));
+            }
+        } else if job.grayscale && !dry {
             pdf.bytes = grayscale::convert(&pdf.bytes, &title).map_err(|error| bad("file.print", error.to_string()))?;
             // The pages are neutral now: the driver's grayscale request must not make the job refuse.
             job.grey_pages = true;
@@ -127,7 +184,25 @@ pub(super) fn print_with_backend(
             }
         }
     }
+    if replaced > 0 {
+        warnings.push(format!("Graphics are replaced by frames: {replaced} graphics"));
+    }
+    if dry && matches!(send, SendData::Optimized(_) | SendData::Proxy) {
+        warnings.push(format!("Images are sent at reduced quality (Send Data: {})", send.label()));
+    }
+    if bitmap.is_some() {
+        let spots = if base_job.grayscale { "grey" } else { "RGB" };
+        warnings.push(format!("Print as Bitmap: pages are printed as pictures; text is not selectable and spot colours are {spots}"));
+        if opts.standard != designcraft_pdf::Standard::None {
+            warnings.push("Print as Bitmap: the printed pages don't keep the PDF standard".into());
+        }
+    }
+    warnings.extend(groups::size_warning(ready.iter().map(|(pdf, _)| pdf.len()).max().unwrap_or(0), ready.len()));
+    out["graphics"] = json!({"sendData": send.id(), "replaced": replaced});
+    out["fonts"] = json!({"mode": fonts.id(), "subsetFallbacks": subset_fallbacks});
+    out["bitmap"] = bitmap.map_or(Value::Null, |dpi| json!({"dpi": dpi, "pages": bitmap_pages}));
     out["pages"] = json!(total_pages);
+    out["skippedHidden"] = json!(skipped_hidden);
     out["bytes"] = json!(total_bytes);
     out["warnings"] = json!(warnings);
     out["jobs"] = json!(titles);

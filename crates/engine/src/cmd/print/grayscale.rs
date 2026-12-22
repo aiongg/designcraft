@@ -1,5 +1,10 @@
 use designcraft_pdf::{GrayPage, PdfError};
 
+/// The Rec. 709 luma of an opaque pixel.
+pub(super) fn luma([r, g, b]: [u8; 3]) -> u8 {
+    ((u32::from(r) * 2126 + u32::from(g) * 7152 + u32::from(b) * 722 + 5000) / 10_000) as u8
+}
+
 /// Render and paint the selected print pages like the network path in #1097, independently of
 /// whether the target queue honors the driver's color hint.
 pub(crate) fn convert(pdf: &[u8], title: &str) -> designcraft_pdf::Result<Vec<u8>> {
@@ -15,7 +20,7 @@ pub(crate) fn convert(pdf: &[u8], title: &str) -> designcraft_pdf::Result<Vec<u8
             .map(|px| {
                 // Composite the premultiplied samples onto white before applying Rec. 709 luma.
                 let over_white = |channel: u8| (u32::from(channel) + (255 - u32::from(px.a))).min(255);
-                ((over_white(px.r) * 2126 + over_white(px.g) * 7152 + over_white(px.b) * 722 + 5000) / 10_000) as u8
+                luma([px.r, px.g, px.b].map(|c| over_white(c) as u8))
             })
             .collect();
         Ok(GrayPage { points: (w as f32, h as f32), size: (u32::from(raster.width()), u32::from(raster.height())), pixels })

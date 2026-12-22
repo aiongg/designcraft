@@ -73,7 +73,12 @@ pub mod prefs;
 mod prepress;
 mod presets;
 mod print;
+pub use print::bitmap::{BITMAP_RESOLUTIONS as PRINT_BITMAP_RESOLUTIONS, DEFAULT_BITMAP_RESOLUTION as DEFAULT_PRINT_BITMAP_RESOLUTION};
 pub use print::color::{DOUBLE_CONVERSION as PRINT_DOUBLE_CONVERSION, check_print_colors};
+pub use print::graphics::{
+    DEFAULT_OUTPUT_RESOLUTION as DEFAULT_PRINT_OUTPUT_RESOLUTION, OUTPUT_RESOLUTIONS as PRINT_OUTPUT_RESOLUTIONS, check_print_graphics,
+};
+pub use print::groups::{PAGES_PER_JOB as PRINT_PAGES_PER_JOB, check_print_parts};
 #[cfg(not(target_arch = "wasm32"))]
 pub use print::job_options as print_job_options;
 mod qr;

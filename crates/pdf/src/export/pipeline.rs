@@ -168,7 +168,7 @@ pub fn sheet_spreads(doc: &Document, opts: &PdfOptions) -> Vec<usize> {
     sheets(doc, opts).map(|v| v.iter().map(|s| s.spread).collect()).unwrap_or_default()
 }
 
-fn sheets(doc: &Document, opts: &PdfOptions) -> Result<Vec<Sheet>> {
+pub(super) fn sheets(doc: &Document, opts: &PdfOptions) -> Result<Vec<Sheet>> {
     let count = doc.page_count();
     let pages: Vec<usize> = match &opts.pages {
         Some(v) => v.clone(),
@@ -338,7 +338,8 @@ fn add_form_fields(
 }
 
 fn export_pdf_with_report_inner(doc: &Document, cache: &Cache, opts: &PdfOptions, cms: &designcraft_color::cms::Cms) -> Result<ExportReport> {
-    export_with_form_fields(doc, cache, opts, cms, true)
+    let placeholders = opts.placeholder_graphics.then(|| doc.with_placeholder_graphics());
+    export_with_form_fields(placeholders.as_ref().unwrap_or(doc), cache, opts, cms, true)
 }
 
 /// The optional content groups of the items buttons show or hide, made before the pages draw them,
@@ -526,6 +527,7 @@ fn export_with_form_fields(
         svgs: HashMap::new(),
         fonts: HashMap::new(),
         reverse_cmaps: HashMap::new(),
+        used_fonts: HashMap::new(),
         rgb_only: crate::rgb_output(opts),
         srgb: srgb && crate::rgb_output(opts),
         to_cmyk,
@@ -555,6 +557,7 @@ fn export_with_form_fields(
     }
     // Link annotations on tagged text by (story, paragraph), for the structure tree.
     let mut link_tags: HashMap<(designcraft_doc::StoryId, usize), Vec<Identifier>> = HashMap::new();
+    let mut subset_fallbacks = Vec::new();
     for (sheet_idx, sh) in sheets.iter().enumerate() {
         let size = Size::from_wh(sh.media.width().max(1.0) as f32, sh.media.height().max(1.0) as f32).ok_or(PdfError::NoPages)?;
         let local = |r: Rect| {
@@ -581,6 +584,10 @@ fn export_with_form_fields(
             s.start_tagged(ContentTag::Artifact(Artifact::new(ArtifactType::Page, None)));
         }
         ex.marks(&mut s, sh, &title, created);
+        // Every glyph the pages use is drawn by now.
+        if sheet_idx + 1 == sheets.len() {
+            subset_fallbacks = ex.complete_fonts(&mut s);
+        }
         if opts.tagged {
             s.end_tagged();
         }
@@ -647,7 +654,7 @@ fn export_with_form_fields(
         }
     }
     warnings.dedup();
-    Ok(ExportReport { bytes, pages: sheets.len(), warnings })
+    Ok(ExportReport { bytes, pages: sheets.len(), warnings, subset_fallbacks })
 }
 
 /// Each sheet's name and the names of the graphics placed on it, for PDF/X-1a's errors.
