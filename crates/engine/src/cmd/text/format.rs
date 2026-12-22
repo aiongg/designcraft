@@ -1,8 +1,7 @@
 use super::asian::bool_param;
-use super::caret::hit_byte_with;
 use super::story::selection_attrs;
 use super::{
-    CellAddr, CharAttrs, ParaAttrs, Result, Session, StoryId, TextSel, Value, bad, compose, floor_char_boundary, id_param, json, ok, point_param,
+    CellAddr, CharAttrs, ParaAttrs, Result, Session, StoryId, TextSel, Value, bad, compose, id_param, json, ok, point_param,
 };
 
 /// The Eyedropper with text selected: the formatting of the text under `point` in `frame` goes to
@@ -12,21 +11,18 @@ pub(super) fn pick_up_format(s: &mut Session, p: &Value) -> Result<Value> {
     const ID: &str = "type.pickUpFormat";
     let frame = id_param(p, "frame").ok_or_else(|| bad(ID, "missing frame"))?;
     let pt = point_param(p, "point").ok_or_else(|| bad(ID, "missing point"))?;
-    let (sid, b, cell) = hit_byte_with(s, frame, pt, compose::hit_char).ok_or_else(|| super::caret::miss(s, frame, pt, ID))?;
+    let (sid, at, cell) = super::char_under(s, frame, pt, ID)?;
+    let paragraph_only = super::bool_or(p, "paragraphOnly", false);
     let st = s.doc()?;
     let sel = st.selection.text.ok_or_else(|| bad(ID, "select the text to format"))?;
     let src = st.doc.text_story(sid, cell).ok_or(designcraft_doc::DocError::NoStory(sid))?;
-    let b = floor_char_boundary(&src.text, b);
-    // The character under the pointer (at the end of a line, the one before it).
-    let at = if b >= src.text.len() || src.text[b..].starts_with('\n') { b.saturating_sub(1) } else { b };
-    let at = floor_char_boundary(&src.text, at);
     let chars = src.char_format_at(at).clone();
     let para = src.paras.get(src.para_at(at)).cloned().ok_or(designcraft_doc::DocError::NoStory(sid))?;
     let (a, e) = (sel.anchor.min(sel.focus), sel.anchor.max(sel.focus));
     s.typing_format = None;
     s.edit(|d, _| {
         let story = d.text_story_mut(sel.story, sel.cell).ok_or(designcraft_doc::DocError::NoStory(sel.story))?;
-        if e > a {
+        if e > a && !paragraph_only {
             story.format_chars(a..e, |f| *f = chars.clone());
         }
         story.format_paras(a..e, |f| {

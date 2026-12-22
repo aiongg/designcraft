@@ -188,7 +188,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Apply Attributes (Eyedropper)",
             [],
             None,
-            "{from: id, ids?, target?: fill|stroke} — copy fill, stroke, corners, opacity, effects, wrap; with text selected, no ids or id and no objects selected, the text takes from's fill colour (its stroke colour with target stroke)",
+            "{from: id, ids?, target?: fill|stroke} — copy fill, stroke, corners, opacity, blend mode and effects; with text selected, no ids or id and no objects selected, the text takes from's fill colour (its stroke colour with target stroke)",
             has_text_or_selection,
             match_attributes
         ),
@@ -3358,6 +3358,7 @@ pub(super) fn match_attributes(s: &mut Session, p: &Value) -> Result<Value> {
         let attrs = if stroke { json!({"stroke": swatch, "strokeTint": tint}) } else { json!({"fill": swatch, "fillTint": tint}) };
         return crate::cmd::text::format_chars(s, &attrs);
     }
+    let look = super::eyedropper::Look::matching(&src);
     set_flag(
         s,
         p,
@@ -3365,17 +3366,8 @@ pub(super) fn match_attributes(s: &mut Session, p: &Value) -> Result<Value> {
             if i.id == src.id {
                 return;
             }
-            i.fill = src.fill.clone();
-            i.stroke = src.stroke.clone();
-            i.corners = src.corners;
-            i.opacity = src.opacity;
-            i.blend = src.blend;
-            i.effects = src.effects.clone();
-            i.levels.fill = src.levels.fill.clone();
-            i.levels.stroke = src.levels.stroke.clone();
-            if i.is_text_frame() && src.is_text_frame() {
-                i.levels.text = src.levels.text.clone();
-            }
+            look.put(i);
+            (i.fill.gradient_vector, i.stroke.gradient_vector) = (src.fill.gradient_vector, src.stroke.gradient_vector);
         },
         false,
     )

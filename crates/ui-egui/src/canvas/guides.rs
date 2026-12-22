@@ -144,6 +144,7 @@ pub(super) fn guide_spot(app: &DesignApp, xf: &Xf, g: &GuideDrag) -> Option<Guid
         unit: app.ui.units,
         stroke_in_front: false,
         loaded: None,
+        eyedropper: None,
     };
     let s = designcraft_tools::snap::snap(
         &cx,

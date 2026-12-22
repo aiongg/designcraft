@@ -1,18 +1,23 @@
-//! Eyedropper (I): click an object to apply its attributes to the selection, or a placed image to colour the selection
-//! (text or objects) with the image's colour under the pointer.
+//! Eyedropper (I). Empty, a click picks up the attributes of the object, text or placed graphic under it and applies them
+//! to the selection; it is then loaded, and further clicks, or drags over text, apply them to what is under the pointer.
+//! With Alt held it is empty: a click only picks up. Shift takes or gives only the colour of the box in front in the
+//! toolbox, or only the paragraph attributes of text. What it holds is kept by the session, not here.
 
-use designcraft_doc::SpreadRef;
-use designcraft_geom::Point;
-use serde_json::json;
+use designcraft_compose as compose;
+use designcraft_doc::{Item, ItemId, SpreadRef, item::Content};
+use designcraft_geom::{Affine, Point};
+use serde_json::{Value, json};
 
-use crate::{Action, Cursor, Mods, PointerEvent, PointerKind, Tool, ToolContext};
+use crate::{Action, Cursor, EyedropperLoad, Mods, PointerEvent, PointerKind, Tool, ToolContext, ToolKey};
+
+/// Screen pixels the pointer moves before a press on text is a drag.
+const DRAG_PX: f64 = 3.0;
 
 /// The spread and spread point under `p` when a placed graphic (raster image, SVG, PDF or EPS)
-/// shows there. Other graphic frames (media, missing or unrecognised assets) still block a graphic
-/// behind them, but use attribute matching instead of pixel sampling.
+/// shows there; the engine takes an EPS's frame instead of sampling it. Other graphic frames (media,
+/// missing or unrecognised assets) still block a graphic behind them, but have no colour to sample.
 fn image_under(cx: &ToolContext, p: Point) -> Option<(SpreadRef, Point)> {
-    use designcraft_doc::{Content, Item};
-    fn shows(d: &designcraft_doc::Document, it: &Item, outer: designcraft_geom::Affine, at: Point, depth: usize) -> Option<bool> {
+    fn shows(d: &designcraft_doc::Document, it: &Item, outer: Affine, at: Point, depth: usize) -> Option<bool> {
         if it.hidden || depth > 64 {
             return None;
         }
@@ -31,81 +36,264 @@ fn image_under(cx: &ToolContext, p: Point) -> Option<(SpreadRef, Point)> {
             return None;
         }
         Some(match &it.content {
-            Content::Graphic(g) => d.assets.get(&g.asset).is_some_and(|a| a.is_graphic()),
+            Content::Graphic(g) => d.assets.get(&g.asset).is_some_and(|a| a.is_graphic() || a.is_eps()),
             _ => false,
         })
     }
     let (sr, at) = cx.layout.spread_at(p)?;
-    let sp = cx.doc.spread(sr)?;
-    let mut items: Vec<&Item> = sp.items.iter().map(|i| &**i).collect();
-    items.sort_by_key(|i| cx.doc.layer_rank(i.layer));
-    let image = items
-        .into_iter()
-        .rev()
-        .filter(|it| cx.doc.layer(it.layer).is_none_or(|l| l.visible))
-        .find_map(|it| shows(cx.doc, it, designcraft_geom::Affine::IDENTITY, at, 0))?;
+    let image = stack(cx, sr).into_iter().find_map(|it| shows(cx.doc, it, Affine::IDENTITY, at, 0))?;
     image.then_some((sr, at))
 }
 
+/// The items of spread `sr` on visible layers, front to back, locked ones included: a locked object can be picked up from,
+/// and a click that would change it says so.
+fn stack<'a>(cx: &ToolContext<'a>, sr: SpreadRef) -> Vec<&'a Item> {
+    let mut items: Vec<&Item> = cx.doc.spread(sr).map(|sp| sp.items.iter().map(|i| &**i).collect()).unwrap_or_default();
+    items.sort_by_key(|i| cx.doc.layer_rank(i.layer));
+    items.into_iter().rev().filter(|it| !it.hidden && cx.doc.layer(it.layer).is_none_or(|l| l.visible)).collect()
+}
+
+/// The frontmost object under `p` (in `it`'s parent space) that `want` accepts: a member of `it`, else `it`. An unfilled
+/// empty shape is under it only near its outline.
+fn member(it: &Item, p: Point, tol: f64, want: &dyn Fn(&Item) -> bool, depth: usize) -> Option<ItemId> {
+    if it.hidden || depth > 64 || !designcraft_doc::edit_pick(it, p, tol) {
+        return None;
+    }
+    let inner = it.xf.inverse() * p;
+    let shown: Vec<_> = it.shown_children().collect();
+    shown.into_iter().rev().find_map(|c| member(c, inner, tol, want, depth + 1)).or_else(|| want(it).then_some(it.id))
+}
+
+/// What is under the pointer.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Under {
+    Graphic {
+        spread: SpreadRef,
+        at: Point,
+        id: Option<ItemId>,
+    },
+    /// Over the characters of a text frame.
+    Text {
+        frame: ItemId,
+        point: Point,
+    },
+    Object(ItemId),
+}
+
+impl Under {
+    /// As `from` of `eyedropper.pickUp` and `to` of `eyedropper.apply`.
+    fn json(self) -> Value {
+        match self {
+            Under::Graphic { spread, at, id } => json!({"at": [at.x, at.y], "spread": spread, "id": id.map(|i| i.0)}),
+            Under::Text { frame, point } => json!({"frame": frame.0, "point": [point.x, point.y]}),
+            Under::Object(id) => json!(id.0),
+        }
+    }
+
+    fn id(self) -> Option<ItemId> {
+        match self {
+            Under::Graphic { id, .. } => id,
+            Under::Text { frame, .. } => Some(frame),
+            Under::Object(id) => Some(id),
+        }
+    }
+}
+
+/// The text frame under `p`, the point in its spread, and whether the pointer is over its characters.
+fn text_under(cx: &ToolContext, p: Point) -> Option<(ItemId, Point, bool)> {
+    let tol = cx.tol(4.0);
+    let (sr, sp) = cx.layout.spread_containing(p, tol)?;
+    let top = stack(cx, sr).into_iter().find(|it| designcraft_doc::edit_pick(it, sp, tol))?;
+    let frame = member(top, sp, tol, &|c| c.is_text_frame(), 0)?;
+    let at = cx.layout.to_spread(sr, p);
+    let over = || {
+        let it = cx.doc.item(frame)?;
+        let cs = cx.cache.get(cx.doc, it.text_frame()?.story, None);
+        let fi = cs.frames.iter().position(|f| f.frame == frame)?;
+        let xf = cx.item_canvas_xf(frame)? * cx.doc.text_xf(it);
+        let det = xf.determinant().abs();
+        if !(det.is_finite() && det > 1e-12) {
+            return None;
+        }
+        let inner = xf.inverse() * p;
+        // Type on a path is over its path; the line it was composed on gives where along it.
+        let inner = cs.frames.get(fi).and_then(|ft| compose::PathTextMap::new(it, ft)).map_or(inner, |m| m.to_line(inner));
+        Some(compose::over_text(&cs, fi, inner, tol / det.sqrt()))
+    };
+    Some((frame, at, over().unwrap_or(false)))
+}
+
+/// A press on text with type attributes loaded.
+#[derive(Clone, Copy, Debug)]
+struct TextPress {
+    /// The press on the canvas.
+    canvas: Point,
+    frame: ItemId,
+    point: Point,
+    over_text: bool,
+    shift: bool,
+    dragging: bool,
+}
+
 #[derive(Default)]
-pub struct EyedropperTool;
+pub struct EyedropperTool {
+    press: Option<TextPress>,
+}
+
+impl EyedropperTool {
+    /// What a click at `p` means, to pick up from or to apply to.
+    fn under(cx: &ToolContext, p: Point, picking: bool) -> Option<Under> {
+        let tol = cx.tol(4.0);
+        let hit = cx.layout.spread_containing(p, tol).and_then(|(sr, sp)| {
+            let top = stack(cx, sr).into_iter().find(|it| designcraft_doc::edit_pick(it, sp, tol))?;
+            let front = member(top, sp, tol, &|c| !c.is_group(), 0).unwrap_or(top.id);
+            if !picking {
+                return Some(front);
+            }
+            // Over a group, the frontmost member that has the wanted colour.
+            let stroke = cx.stroke_in_front;
+            let colored = |c: &Item| !c.is_group() && if stroke { !c.stroke.is_none() } else { !c.fill.is_none() };
+            Some(member(top, sp, tol, &colored, 0).unwrap_or(front))
+        });
+        if let Some((spread, at)) = image_under(cx, p) {
+            return Some(Under::Graphic { spread, at, id: hit });
+        }
+        if let Some((frame, point, true)) = text_under(cx, p) {
+            return Some(Under::Text { frame, point });
+        }
+        hit.map(Under::Object)
+    }
+
+    /// The parameters both commands take.
+    fn params(cx: &ToolContext, shift: bool) -> Value {
+        let mut p = json!({"target": if cx.stroke_in_front { "stroke" } else { "fill" }});
+        if shift {
+            p["shift"] = json!(true);
+        }
+        p
+    }
+
+    fn apply(cx: &ToolContext, to: Value, shift: bool) -> Action {
+        let mut p = Self::params(cx, shift);
+        p["to"] = to;
+        p["onSource"] = json!("pickUp");
+        Action::Exec("eyedropper.apply".into(), p)
+    }
+
+    /// The text from the press to the pointer at `p`, which may be over another frame.
+    fn range(cx: &ToolContext, press: &TextPress, p: Point) -> Option<Value> {
+        let (end_frame, end) = match text_under(cx, p) {
+            Some((frame, at, _)) => (frame, at),
+            None => (press.frame, cx.layout.to_spread(cx.doc.find(press.frame)?.spread, p)),
+        };
+        Some(json!({
+            "frame": press.frame.0,
+            "point": [press.point.x, press.point.y],
+            "end": [end.x, end.y],
+            "endFrame": end_frame.0,
+        }))
+    }
+}
 
 impl Tool for EyedropperTool {
     fn id(&self) -> &'static str {
         "eyedropper"
     }
+
     fn pointer(&mut self, cx: &ToolContext, ev: &PointerEvent) -> Vec<Action> {
-        if ev.kind != PointerKind::Down {
+        let shift = ev.mods.shift;
+        match ev.kind {
+            PointerKind::Down => {
+                let picking = ev.mods.alt || cx.eyedropper.is_none();
+                if !picking
+                    && cx.eyedropper == Some(EyedropperLoad::Text)
+                    && let Some((frame, point, over_text)) = text_under(cx, ev.pos)
+                {
+                    self.press = Some(TextPress { canvas: ev.pos, frame, point, over_text, shift, dragging: false });
+                    return vec![Action::Handled];
+                }
+                let Some(under) = Self::under(cx, ev.pos, picking) else { return vec![] };
+                if !picking {
+                    return vec![Self::apply(cx, under.json(), shift)];
+                }
+                let mut p = Self::params(cx, shift);
+                p["from"] = under.json();
+                if ev.mods.alt {
+                    p["apply"] = json!(false);
+                }
+                vec![Action::Exec("eyedropper.pickUp".into(), p)]
+            }
+            PointerKind::Drag => {
+                let Some(press) = self.press.as_mut() else { return vec![] };
+                let mut actions = Vec::new();
+                if !press.dragging {
+                    if press.canvas.distance(ev.pos) < cx.tol(DRAG_PX) {
+                        return vec![];
+                    }
+                    press.dragging = true;
+                    // The selection follows the pointer as a preview, which the release takes back before it applies.
+                    actions.push(Action::Begin("Eyedropper".into()));
+                }
+                if let Some(range) = Self::range(cx, press, ev.pos) {
+                    actions.push(Action::Preview("eyedropper.selectText".into(), range));
+                }
+                actions
+            }
+            PointerKind::Up => {
+                let Some(press) = self.press.take() else { return vec![] };
+                if press.dragging {
+                    let mut actions = vec![Action::Cancel];
+                    actions.extend(Self::range(cx, &press, ev.pos).map(|range| Self::apply(cx, range, press.shift)));
+                    return actions;
+                }
+                // A click beside the characters is on the frame.
+                let under = if press.over_text { Under::Text { frame: press.frame, point: press.point } } else { Under::Object(press.frame) };
+                vec![Self::apply(cx, under.json(), press.shift)]
+            }
+            _ => vec![],
+        }
+    }
+
+    fn key(&mut self, cx: &ToolContext, key: ToolKey, _mods: Mods) -> Vec<Action> {
+        if key != ToolKey::Escape {
             return vec![];
         }
-        let selected = !cx.selection.items.is_empty() || cx.selection.text.is_some() || cx.selection.cells.is_some();
-        let hit = cx.hit(ev.pos);
-        // A placed image under the pointer is sampled (its layer may be locked: sampling changes nothing).
-        if selected && let Some((sr, at)) = image_under(cx, ev.pos) {
-            // Where the image shows no opaque pixel, the engine matches the clicked object instead.
-            let mut p = json!({"at": [at.x, at.y], "spread": sr});
-            if let Some((_, id)) = hit {
-                p["matchFrom"] = json!(id.0);
-            }
-            // To the fill or stroke in front in the toolbox, as in InDesign.
-            if cx.stroke_in_front {
-                p["target"] = json!("stroke");
-            }
-            return vec![Action::Exec("color.sample".into(), p)];
+        if let Some(press) = self.press.take() {
+            return if press.dragging { vec![Action::Cancel] } else { vec![Action::Handled] };
         }
-        let Some((_, id)) = hit else { return vec![] };
-        if !selected {
-            return vec![Action::Exec("selection.set".into(), json!({"ids": [id.0]}))];
-        }
-        // With text selected, clicking text picks up its formatting (InDesign's Eyedropper).
-        // A text frame inside a group counts too.
-        if cx.selection.text.is_some()
-            && let Some((fsr, frame)) = cx.hit_text_frame(ev.pos)
-        {
-            let p = cx.layout.to_spread(fsr, ev.pos);
-            return vec![Action::Exec("type.pickUpFormat".into(), json!({"frame": frame.0, "point": [p.x, p.y]}))];
-        }
-        // With text selected, the text takes the object's fill colour, or its stroke colour when
-        // the Stroke box is in front.
-        // Over a group the colour comes from the frontmost shape under the pointer that has one.
-        let stroke = cx.stroke_in_front;
-        let mut from = id;
-        if cx.selection.items.is_empty()
-            && let Some(it) = cx.doc.item(id)
-            && let Some((_, sp)) = cx.layout.spread_at(ev.pos)
-        {
-            let has_colour = |c: &designcraft_doc::Item| if stroke { !c.stroke.is_none() } else { !c.fill.is_none() };
-            if let Some(found) = designcraft_doc::hit_descendant(it, sp, cx.tol(4.0), &|c| !c.is_group() && has_colour(c)) {
-                from = found;
-            }
-        }
-        let mut p = json!({"from": from.0});
-        if stroke {
-            p["target"] = json!("stroke");
-        }
-        vec![Action::Exec("object.matchAttributes".into(), p)]
+        if cx.eyedropper.is_some() { vec![Action::Exec("eyedropper.clear".into(), json!({}))] } else { vec![] }
     }
-    fn cursor(&self, _cx: &ToolContext, _p: Point, _m: Mods) -> Cursor {
-        Cursor::Eyedropper
+
+    fn cursor(&self, cx: &ToolContext, p: Point, mods: Mods) -> Cursor {
+        let Some(load) = cx.eyedropper.filter(|_| !mods.alt) else { return Cursor::Eyedropper };
+        if self.press.is_some() {
+            return Cursor::EyedropperLoadedText;
+        }
+        let text = (load == EyedropperLoad::Text).then(|| text_under(cx, p)).flatten().filter(|t| t.2).map(|t| t.0);
+        let Some(target) = text.or_else(|| Self::under(cx, p, false).and_then(Under::id)) else { return Cursor::EyedropperLoaded };
+        if locked(cx, target) {
+            Cursor::NotAllowed
+        } else if text.is_some() {
+            Cursor::EyedropperLoadedText
+        } else {
+            Cursor::EyedropperLoaded
+        }
     }
+
+    fn busy(&self) -> bool {
+        self.press.is_some()
+    }
+
+    fn clear_document_gesture(&mut self) -> bool {
+        self.press.take().is_some_and(|press| press.dragging)
+    }
+}
+
+/// Whether object `id`, an object it sits in, or the layer of one is locked.
+fn locked(cx: &ToolContext, id: ItemId) -> bool {
+    let Some(loc) = cx.doc.find(id) else { return false };
+    (1..=loc.path.len()).any(|n| {
+        let at = designcraft_doc::ItemLoc { spread: loc.spread, path: loc.path[..n].to_vec() };
+        cx.doc.item_at(&at).is_some_and(|it| it.locked || cx.doc.layer(it.layer).is_some_and(|l| l.locked))
+    })
 }

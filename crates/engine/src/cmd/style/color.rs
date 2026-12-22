@@ -278,7 +278,7 @@ fn color_cells(s: &mut Session, p: &Value, color: designcraft_color::Color, stro
 /// A process swatch holding this colour to the precision its name shows (whole CMYK percents,
 /// 0-255 RGB), else a new unnamed one (hidden from the Swatches panel until Add to Swatches):
 /// values a fraction of a percent apart would otherwise add hidden "C=0 M=50 Y=100 K=0 2" twins.
-fn color_swatch(d: &mut designcraft_doc::Document, color: designcraft_color::Color) -> String {
+pub(crate) fn color_swatch(d: &mut designcraft_doc::Document, color: designcraft_color::Color) -> String {
     if let Some(n) = existing_color_swatch(d, color) {
         return n;
     }
@@ -335,12 +335,12 @@ pub(super) fn sample_color(s: &mut Session, p: &Value) -> Result<Value> {
     let st = s.doc()?;
     // The objects being coloured are left out, so a selected object over the point doesn't block
     // discovery of a graphic beneath it or tint its own sample.
-    let mut hidden = if p.get("ids").is_some() || p.get("id").is_some() || st.selection.text.is_none() {
+    let hidden = if p.get("ids").is_some() || p.get("id").is_some() || st.selection.text.is_none() {
         crate::cmd::targets(s, p).unwrap_or_default()
     } else {
         vec![]
     };
-    let Some((from, file_color)) = image_color_at(&st.doc, sr, at, &hidden) else {
+    let Some((from, color)) = sampled_color(&st.doc, &s.cache, sr, at, hidden) else {
         // No opaque image pixel there (an empty part of an image frame, a transparent pixel): the
         // Eyedropper applies the clicked object's attributes instead.
         return match p.get("matchFrom") {
@@ -352,17 +352,6 @@ pub(super) fn sample_color(s: &mut Session, p: &Value) -> Result<Value> {
             None => Err(bad(ID, "no placed image under the point")),
         };
     };
-    // The sampled image, and every group or frame holding it, stays: leaving it out would sample
-    // the bare paper instead of the image.
-    if let Some(loc) = st.doc.find(from) {
-        let mut keep = vec![from];
-        keep.extend(
-            (1..=loc.path.len())
-                .filter_map(|n| st.doc.item_at(&designcraft_doc::ItemLoc { spread: loc.spread, path: loc.path[..n].to_vec() }).map(|it| it.id)),
-        );
-        hidden.retain(|id| !keep.contains(id));
-    }
-    let color = shown_color_at(&st.doc, &s.cache, sr, at, hidden).unwrap_or(file_color);
     let hex = color.to_hex();
     let mut params = p.clone();
     params["color"] = json!(hex);
@@ -370,6 +359,29 @@ pub(super) fn sample_color(s: &mut Session, p: &Value) -> Result<Value> {
     result["color"] = json!(hex);
     result["from"] = json!(from.0);
     Ok(result)
+}
+
+/// The colour the page shows at `at` on spread `sr` where a placed graphic shows an opaque pixel, and the graphic's frame,
+/// with objects `hidden` left out.
+pub(crate) fn sampled_color(
+    d: &designcraft_doc::Document,
+    cache: &designcraft_compose::Cache,
+    sr: designcraft_doc::SpreadRef,
+    at: designcraft_geom::Point,
+    mut hidden: Vec<designcraft_doc::ItemId>,
+) -> Option<(designcraft_doc::ItemId, designcraft_color::Color)> {
+    let (from, file_color) = image_color_at(d, sr, at, &hidden)?;
+    // The sampled image, and every group or frame holding it, stays: leaving it out would sample
+    // the bare paper instead of the image.
+    if let Some(loc) = d.find(from) {
+        let mut keep = vec![from];
+        keep.extend(
+            (1..=loc.path.len())
+                .filter_map(|n| d.item_at(&designcraft_doc::ItemLoc { spread: loc.spread, path: loc.path[..n].to_vec() }).map(|it| it.id)),
+        );
+        hidden.retain(|id| !keep.contains(id));
+    }
+    Some((from, shown_color_at(d, cache, sr, at, hidden).unwrap_or(file_color)))
 }
 
 /// One pixel an eighth of a point wide: inside a single image pixel up to 576 ppi, so the colour is
@@ -461,7 +473,7 @@ fn fill_covers(d: &designcraft_doc::Document, fill: &designcraft_doc::Fill, bp: 
     d.resolve_color(&fill.swatch, fill.tint).is_some()
 }
 
-/// The pixel of the placed graphic (raster image, SVG, PDF or EPS) at `at` on spread `sr`, as its
+/// The pixel of the placed graphic (raster image, SVG or PDF) at `at` on spread `sr`, as its
 /// preview draws it: the frontmost visible graphic whose frame shows that point (locked ones too,
 /// as sampling changes nothing). `(frame, colour)`; `None` when a covering fill or non-graphic
 /// asset blocks the point, or no opaque graphic pixel lies under it. Items in `excluded` do not

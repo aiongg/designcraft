@@ -25,6 +25,7 @@ pub use export::{
     pdf_presets,
 };
 pub mod export_batch;
+pub mod eyedropper;
 mod file;
 mod file_info;
 pub(crate) mod find;
@@ -228,6 +229,7 @@ pub fn command_specs() -> &'static [CommandSpec] {
         v.extend(interchange::specs());
         v.extend(export::specs());
         v.extend(export_batch::specs());
+        v.extend(eyedropper::specs());
         v.extend(presets::specs());
         v.extend(edit::specs());
         v.extend(history::specs());

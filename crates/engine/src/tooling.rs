@@ -209,6 +209,7 @@ impl Session {
             unit: view.unit,
             stroke_in_front: view.stroke_in_front,
             loaded: self.loaded.map(|l| l.size),
+            eyedropper: self.eyedropper_load(),
         };
         Some(f(self, &cx))
     }

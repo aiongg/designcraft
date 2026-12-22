@@ -1379,10 +1379,15 @@ impl Asset {
         )
     }
 
-    /// A placed graphic whose preview is drawn as pixels (a raster image, SVG, PDF or EPS),
-    /// as opposed to media (video/audio) or an unrecognised blob.
+    /// A placed graphic whose colours can be sampled (a raster image, SVG or PDF), as opposed to an EPS, media
+    /// (video/audio) or an unrecognised blob.
     pub fn is_graphic(&self) -> bool {
-        self.is_raster() || matches!(self.mime.as_str(), "image/svg+xml" | "application/pdf" | "application/postscript")
+        self.is_raster() || matches!(self.mime.as_str(), "image/svg+xml" | "application/pdf")
+    }
+
+    /// An EPS file.
+    pub fn is_eps(&self) -> bool {
+        self.mime == "application/postscript"
     }
 }
 

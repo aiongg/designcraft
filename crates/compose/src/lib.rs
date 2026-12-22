@@ -9039,6 +9039,22 @@ pub fn hit_char(cs: &ComposedStory, fi: usize, p: Point) -> Option<usize> {
     Some(under.map_or(l.range.start, |g| g.byte))
 }
 
+/// Whether point `p` (frame inner space) is over text in frame `fi`, within `tol`: on a line, on its drop cap, in a table
+/// cell or in a footnote. Not beside a short line, between columns, or below the last line.
+pub fn over_text(cs: &ComposedStory, fi: usize, p: Point, tol: f64) -> bool {
+    let Some(ft) = cs.frames.get(fi) else { return false };
+    if hit_cell(cs, fi, p).is_some() || hit_note(cs, fi, p).is_some() {
+        return true;
+    }
+    ft.lines.iter().any(|l| {
+        let drop_cap = l.drop_cap.is_some_and(|dc| dc.rect.contains(p));
+        // Down from the line before it, however far apart the lines are set.
+        let above = if l.first_in_para { l.ascent } else { l.leading.max(l.ascent) };
+        let (left, right) = l.glyphs.iter().fold((l.end_x, l.end_x), |(a, b), g| (a.min(g.x).min(g.x + g.adv), b.max(g.x).max(g.x + g.adv)));
+        drop_cap || p.y >= l.baseline - above - tol && p.y <= l.baseline + l.descent + tol && p.x >= left - tol && p.x <= right + tol
+    })
+}
+
 /// Story byte nearest to point `p` (frame inner space) in frame `fi`.
 pub fn hit(cs: &ComposedStory, fi: usize, p: Point) -> Option<usize> {
     let ft = cs.frames.get(fi)?;
