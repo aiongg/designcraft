@@ -11,6 +11,7 @@ use designcraft_pdf::{PageSheet, PdfOptions, page_sheets};
 use serde_json::{Value, json};
 
 use super::color::{ColorMode, ColorPlan};
+use super::pdf_file::PdfFile;
 use super::selection::{self, Jobs};
 use super::separation::Film;
 use super::{PageOrder, build_job, run, scope};
@@ -81,7 +82,8 @@ pub(super) fn print_layout(s: &mut Session, given: &Value) -> Result<Value> {
 }
 
 fn layout(s: &Session, given: &Value) -> Result<Value> {
-    let p = &selection::params(s, given)?;
+    let (file, p) = PdfFile::split("file.print", &selection::params(s, given)?)?;
+    let p = &p;
     let doc = &selection::printed_document(&s.doc()?.doc, p)?;
     let colors = ColorPlan::parse("file.print", p)?;
     let opts = export::options(&colors.apply(p), doc.page_count())?;
@@ -93,7 +95,8 @@ fn layout(s: &Session, given: &Value) -> Result<Value> {
     let sheet = sheets.get(shown).ok_or_else(|| bad(ID, "nothing to print"))?;
     let given_paper = paper(p)?;
     let mut warnings = Vec::new();
-    if given_paper.is_none() {
+    // A PDF file has no paper: its pages are the sheets.
+    if given_paper.is_none() && file.is_none() {
         warnings.push(PAPER_UNKNOWN);
     }
     let paper = given_paper.as_ref();

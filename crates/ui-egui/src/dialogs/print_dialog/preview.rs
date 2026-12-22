@@ -16,7 +16,7 @@ use egui::{Pos2, Rect, Vec2, pos2, vec2};
 use serde_json::{Value, json};
 
 use super::textures::{PagePicture, PageTextures, Pages};
-use super::{job_params, refusal};
+use super::{destination, refusal};
 use crate::DesignApp;
 use crate::dialogs::Dialog;
 use crate::dialogs::print_controls::{PaperDraft, paper};
@@ -123,7 +123,7 @@ impl Preview {
 
     /// Makes the model again when something it depends on changed. While a field holds what can't be read, the last one stays.
     fn update(&mut self, app: &mut DesignApp, d: &mut Dialog) {
-        let mut params = job_params(app, d);
+        let mut params = destination::query_params(app, d);
         let choice = PAGE_KEYS.map(|key| params.get(key).cloned().unwrap_or_default());
         if self.choice.as_ref().is_some_and(|before| *before != choice) {
             d.fields.insert(SHEET.into(), json!(1));
@@ -137,7 +137,8 @@ impl Preview {
         if self.shown.is_some() && refusal(d).is_some() {
             return;
         }
-        let paper = paper(d);
+        // A file has the size of its pages.
+        let paper = if destination::to_file(d) { PaperDraft::default() } else { paper(d) };
         params["previewSheet"] = json!(d.n(SHEET).unwrap_or(1.0).round());
         // The dialog has asked the printer already; with its name, the query would ask again and wait.
         params["printer"] = Value::Null;
@@ -289,8 +290,9 @@ impl PreviewModel {
             .replace("{names}", &named.join("–"));
         let mode_id = layout["outputMode"].as_str().unwrap_or_default();
         let mode = tr(lang, mode_name(mode_id));
+        let to_file = source.params.get("path").is_some();
         let label = source.paper.paper.as_ref().and_then(|paper| paper.label.clone());
-        let paper_name = label.unwrap_or_else(|| tr(lang, if known { "Paper" } else { "Paper unknown" }).to_owned());
+        let paper_name = label.unwrap_or_else(|| tr(lang, if known { "Paper" } else if to_file { "PDF file" } else { "Paper unknown" }).to_owned());
         let on = |mark: &str| source.params["marks"] == true || source.params["marks"][mark] == true;
         let texts: Vec<&str> = list(&layout["warnings"]).iter().filter_map(Value::as_str).collect();
         // While the printer is asked, that its paper isn't known is no news. craft-print itself says that a sheet doesn't fit.
