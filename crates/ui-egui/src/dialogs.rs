@@ -5777,13 +5777,7 @@ fn confirm_part6(app: &mut DesignApp, d: Dialog) -> Result<Value, String> {
 
 /// Why a generic command form's OK is refused before the command runs, if it is: the text selection
 /// an index reference was opened on changed, its topic is empty, or the document picked has closed.
-fn command_form_refusal(
-    app: &DesignApp,
-    d: &Dialog,
-    index_source: Option<&Value>,
-    p: &Map<String, Value>,
-    picked_closed: bool,
-) -> Option<String> {
+fn command_form_refusal(app: &DesignApp, d: &Dialog, index_source: Option<&Value>, p: &Map<String, Value>, picked_closed: bool) -> Option<String> {
     let tr = |text: &str| crate::i18n::tr(&app.ui.language, text).to_string();
     if index_source.is_some() && index_source != index_reference_source(app).as_ref() {
         Some(tr("The text selection changed. Reopen New Page Reference to use the current selection."))

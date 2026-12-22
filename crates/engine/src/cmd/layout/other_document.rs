@@ -5,11 +5,11 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::Path;
 use std::sync::Arc;
 
-use designcraft_doc::{
-    AssetId, CharAttrs, Content, Document, FollowGroup, Item, ItemId, LayerId, Page, PageId, ParaAttrs, SpreadId, SpreadRef, Story, StoryId, StyleKind,
-    Styles,
-};
 use designcraft_doc::vars::{TextVariable, VarKind};
+use designcraft_doc::{
+    AssetId, CharAttrs, Content, Document, FollowGroup, Item, ItemId, LayerId, Page, PageId, ParaAttrs, SpreadId, SpreadRef, Story, StoryId,
+    StyleKind, Styles,
+};
 use designcraft_geom::Vec2;
 
 use super::incoming_parents::{Clash, Plan, bring};
@@ -142,14 +142,7 @@ pub(super) fn no_change_in_progress(id: &str, s: &Session, other: usize) -> Resu
 
 /// Runs `copy`, a command and its parameters, in the open document `to`, which copies `what` from this one, and then `delete`
 /// here: an undo step in each document. Returns what `copy` did.
-pub(super) fn copy_across(
-    s: &mut Session,
-    id: &str,
-    what: &str,
-    to: usize,
-    copy: (&str, Value),
-    delete: Option<(&str, Value)>,
-) -> Result<Value> {
+pub(super) fn copy_across(s: &mut Session, id: &str, what: &str, to: usize, copy: (&str, Value), delete: Option<(&str, Value)>) -> Result<Value> {
     let from = s.active_index().ok_or_else(|| bad(id, "no document"))?;
     // Only the command that asked stays in the journal, so a replay of it copies once.
     let journal = s.journal.len();

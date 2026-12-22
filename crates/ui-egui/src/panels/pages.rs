@@ -14,14 +14,14 @@ pub(crate) use self::names::NamedList;
 use self::names::{ByName, Naming};
 pub(crate) use self::override_acts::{on_selected as on_selected_overrides, override_one, selected_overrides};
 pub(crate) use self::parent_acts::activate as activate_parent_command;
-#[cfg(test)]
-pub(crate) use self::selection::{selected_parent, selected_parents};
-pub(crate) use self::selection::{
-    explicit_selection, follow_parent, reconcile_selection, select_parent, select_parent_row, select_parents, target_parent,
-};
 pub(super) use self::selection::{
     clear_page_selection, parent_selection, select_page_range, select_single_page, select_spread_pages, selected_pages, toggle_page_selection,
 };
+pub(crate) use self::selection::{
+    explicit_selection, follow_parent, reconcile_selection, select_parent, select_parent_row, select_parents, target_parent,
+};
+#[cfg(test)]
+pub(crate) use self::selection::{selected_parent, selected_parents};
 pub(crate) use self::tab_drop::take_pages_on_tabs;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 use self::thumbs::{MAX_IN_FLIGHT, begin, ended};

@@ -65,9 +65,12 @@ pub(crate) fn named_gap(app: &DesignApp, doc: &Document, d: &Dialog, key: &str) 
 
 /// The text `shown` of a field, invalid with `refused` as the reason unless that is empty.
 fn checked(shown: String, refused: String) -> Bind<'static, String> {
-    Bind::given(shown).check_with(refused, |refused: &String, _: &String| {
-        if refused.is_empty() { Validity::Ok } else { Validity::Error(Message::new(refused.clone())) }
-    })
+    Bind::given(shown).check_with(
+        refused,
+        |refused: &String, _: &String| {
+            if refused.is_empty() { Validity::Ok } else { Validity::Error(Message::new(refused.clone())) }
+        },
+    )
 }
 
 /// The page field: a page of `doc`, typed or picked. It takes one while the draft's place `key` is before or after a page,
@@ -214,13 +217,8 @@ fn move_pages(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bool> 
     let places = PLACES.map(|(value, caption)| (value.to_owned(), tr(app, caption)));
     let mut documents = vec![(String::new(), tr(app, "This Document"))];
     documents.extend(other_documents(app).into_iter().map(|(uid, title)| (uid.to_string(), title)));
-    let (title, pages, destination, to, delete) = (
-        tr(app, "Move Pages"),
-        tr(app, "Move Pages:"),
-        tr(app, "Destination:"),
-        tr(app, "Move to:"),
-        tr(app, "Delete Pages After Moving"),
-    );
+    let (title, pages, destination, to, delete) =
+        (tr(app, "Move Pages"), tr(app, "Move Pages:"), tr(app, "Destination:"), tr(app, "Move to:"), tr(app, "Delete Pages After Moving"));
     let help = tr(app, "Page names as the Pages panel shows them, e.g. 1-5, 8 or all; +3 is the third page");
     let target = target(app, d);
     Stack::new().id_salt("page_forms_move").fill_width().show(ui, |ui, _| {

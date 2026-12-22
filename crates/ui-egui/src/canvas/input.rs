@@ -781,13 +781,7 @@ fn announce_table_move(app: &DesignApp, ctx: &egui::Context, before: TableSelect
 
 /// A key for the active tool (caret movement, nudging, Backspace); Escape it leaves alone
 /// deselects. A page the Page tool selects by it is shown and named, for `ctx`'s screen reader.
-fn tool_key(
-    app: &mut DesignApp,
-    key: egui::Key,
-    modifiers: egui::Modifiers,
-    vi: designcraft_engine::ViewInfo,
-    ctx: Option<&egui::Context>,
-) {
+fn tool_key(app: &mut DesignApp, key: egui::Key, modifiers: egui::Modifiers, vi: designcraft_engine::ViewInfo, ctx: Option<&egui::Context>) {
     let k = match key {
         egui::Key::ArrowLeft => ToolKey::Left,
         egui::Key::ArrowRight => ToolKey::Right,

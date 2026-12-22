@@ -11,14 +11,8 @@ use crate::DesignApp;
 use crate::i18n::tr;
 
 /// The page rules in the order pickers and menus list them.
-pub(crate) const LIQUID_RULES: [LiquidRule; 6] = [
-    LiquidRule::Off,
-    LiquidRule::Scale,
-    LiquidRule::ReCenter,
-    LiquidRule::GuideBased,
-    LiquidRule::ObjectBased,
-    LiquidRule::ControlledByParent,
-];
+pub(crate) const LIQUID_RULES: [LiquidRule; 6] =
+    [LiquidRule::Off, LiquidRule::Scale, LiquidRule::ReCenter, LiquidRule::GuideBased, LiquidRule::ObjectBased, LiquidRule::ControlledByParent];
 
 /// The rule stored on page `pi` of spread `sr`, and for Based on Parent the one it comes down to.
 pub(crate) fn shown(lang: &str, d: &Document, sr: SpreadRef, pi: usize) -> String {

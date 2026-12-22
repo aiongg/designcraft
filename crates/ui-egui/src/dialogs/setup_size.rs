@@ -137,8 +137,7 @@ pub(super) fn fields(ui: &mut Ui, d: &mut Dialog, lang: &str) {
         }
         field(ui, &caption("Orientation:"), "orientation", |ui| {
             let entries = super::document_forms::orientation_entries(lang);
-            let out =
-                Segmented::new(caption("Orientation:"), Bind::given(now.to_owned()), &entries).id_salt("document_setup_orientation").show(ui);
+            let out = Segmented::new(caption("Orientation:"), Bind::given(now.to_owned()), &entries).id_salt("document_setup_orientation").show(ui);
             if out.events.committed().is_some_and(|next| next != now) {
                 turn(d);
             }

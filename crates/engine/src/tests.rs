@@ -144,7 +144,8 @@ fn cmd_shift_click_with_the_type_tool_puts_the_caret_in_the_override() {
     s.execute("file.new", &json!({"facingPages": false})).unwrap();
     let parent = json!({"kind": "parent", "index": 0});
     let folio =
-        s.execute("frame.create", &json!({"spread": parent, "rect": [100, 100, 300, 200], "content": "text", "text": "Chapter"})).unwrap()["id"].clone();
+        s.execute("frame.create", &json!({"spread": parent, "rect": [100, 100, 300, 200], "content": "text", "text": "Chapter"})).unwrap()["id"]
+            .clone();
     s.execute("edit.deselectAll", &json!({})).unwrap();
     s.execute("tool.select", &json!({"tool": "type"})).unwrap();
     let off = s.doc().unwrap().canvas_layout().xf(designcraft_doc::SpreadRef::Doc(0)).translation();

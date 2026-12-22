@@ -400,8 +400,7 @@ fn a_page_rule_and_an_anchor_place_an_object_of_the_page_that_is_in_a_gap() {
 fn a_member_of_a_moved_group_is_on_the_page_it_is_drawn_on() {
     let mut s = session(3);
     let w = s.doc().unwrap().doc.spreads[1].pages[0].width;
-    let mut frame =
-        |x: f64| s.execute("frame.create", &json!({"spread": 1, "rect": [x, 100.0, x + 50.0, 150.0]})).unwrap()["id"].as_u64().unwrap();
+    let mut frame = |x: f64| s.execute("frame.create", &json!({"spread": 1, "rect": [x, 100.0, x + 50.0, 150.0]})).unwrap()["id"].as_u64().unwrap();
     let (a, b) = (frame(100.0), frame(200.0));
     let group = s.execute("object.group", &json!({"ids": [a, b]})).unwrap()["id"].as_u64().unwrap();
     s.execute("transform.move", &json!({"ids": [group], "dx": w, "dy": 0})).unwrap();

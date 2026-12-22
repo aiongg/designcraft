@@ -271,16 +271,12 @@ fn alternate_list_reads_the_layouts_back() {
     run(&mut s, "liquid.pageRule", json!({"rule": "scale", "pages": [2]}));
     created(&mut s, json!({"name": "Wide", "width": 900, "height": 600, "rule": "off"}));
     created(&mut s, json!({"name": "Free", "preset": "Mobile 390 × 844", "linkStories": false}));
-    let row = |name: &str, first: usize, size: [f64; 2], rule: &str, linked: usize| {
-        json!({"name": name, "firstPage": first, "pages": 3, "width": size[0], "height": size[1], "rule": rule, "linkedStories": linked})
-    };
+    let row = |name: &str, first: usize, size: [f64; 2], rule: &str, linked: usize| json!({"name": name, "firstPage": first, "pages": 3, "width": size[0], "height": size[1], "rule": rule, "linkedStories": linked});
     assert_eq!(
         run(&mut s, "layout.alternate.list", json!({})),
-        json!([
-            row("Layout 1", 1, [600.0, 800.0], "mixed", 0),
-            row("Wide", 4, [900.0, 600.0], "off", 2),
-            row("Free", 7, [390.0, 844.0], "mixed", 0),
-        ])
+        json!(
+            [row("Layout 1", 1, [600.0, 800.0], "mixed", 0), row("Wide", 4, [900.0, 600.0], "off", 2), row("Free", 7, [390.0, 844.0], "mixed", 0),]
+        )
     );
 }
 

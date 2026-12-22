@@ -24,12 +24,8 @@ fn fixture(corner: (f64, f64), page: &str) -> (Document, Vec<String>) {
         r#"<Document {NS} Self="d"><idPkg:Preferences src="Resources/Preferences.xml"/><Layer Self="L1" Name="Layer 1"/><idPkg:MasterSpread src="MasterSpreads/m1.xml"/><idPkg:Spread src="Spreads/sp0.xml"/></Document>"#
     );
     let prefs = format!(r#"<idPkg:Preferences {NS}><DocumentPreference PageWidth="400" PageHeight="600" FacingPages="false"/></idPkg:Preferences>"#);
-    let file = zip_files(&[
-        ("designmap.xml", &map),
-        ("Resources/Preferences.xml", &prefs),
-        ("MasterSpreads/m1.xml", &master),
-        ("Spreads/sp0.xml", &spread),
-    ]);
+    let file =
+        zip_files(&[("designmap.xml", &map), ("Resources/Preferences.xml", &prefs), ("MasterSpreads/m1.xml", &master), ("Spreads/sp0.xml", &spread)]);
     let imported = import_idml_report(&file, &|_| None).unwrap();
     (imported.document, imported.warnings)
 }

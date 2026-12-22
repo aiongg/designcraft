@@ -106,9 +106,7 @@ fn reflow_sentence(lang: &str, counts: &Value) -> Option<String> {
     let breaks = named("lineBreaks", "{n} line break", "{n} line breaks");
     let hyphens = named("hyphens", "{n} hyphen", "{n} hyphens");
     let removed = match (breaks, hyphens) {
-        (Some(breaks), Some(hyphens)) => {
-            Some(tr(lang, "{breaks} and {hyphens} removed").replace("{breaks}", &breaks).replace("{hyphens}", &hyphens))
-        }
+        (Some(breaks), Some(hyphens)) => Some(tr(lang, "{breaks} and {hyphens} removed").replace("{breaks}", &breaks).replace("{hyphens}", &hyphens)),
         (breaks, hyphens) => breaks.or(hyphens).map(|what| tr(lang, "{what} removed").replace("{what}", &what)),
     };
     let reset = named("kerning", "{n} kerning value reset", "{n} kerning values reset");

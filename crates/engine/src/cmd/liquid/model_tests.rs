@@ -14,14 +14,8 @@ use crate::Session;
 
 const PAGE: (f64, f64) = (600.0, 800.0);
 
-const RULES: [LiquidRule; 6] = [
-    LiquidRule::Off,
-    LiquidRule::Scale,
-    LiquidRule::ReCenter,
-    LiquidRule::GuideBased,
-    LiquidRule::ObjectBased,
-    LiquidRule::ControlledByParent,
-];
+const RULES: [LiquidRule; 6] =
+    [LiquidRule::Off, LiquidRule::Scale, LiquidRule::ReCenter, LiquidRule::GuideBased, LiquidRule::ObjectBased, LiquidRule::ControlledByParent];
 
 const SIZES: [(f64, f64); 7] = [(900.0, 800.0), (600.0, 1000.0), (800.0, 600.0), (400.0, 500.0), (1200.0, 1600.0), (601.0, 400.0), (3.0, 4.0)];
 

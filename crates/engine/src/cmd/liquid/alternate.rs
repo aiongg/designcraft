@@ -4,7 +4,9 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use designcraft_doc::build::PRESETS;
-use designcraft_doc::{Document, LayoutRange, LayoutText, LineFitting, LiquidRule, Orientation, Page, PageId, PageOwners, Section, SpreadRef, StoryId};
+use designcraft_doc::{
+    Document, LayoutRange, LayoutText, LineFitting, LiquidRule, Orientation, Page, PageId, PageOwners, Section, SpreadRef, StoryId,
+};
 use designcraft_geom::Vec2;
 use serde_json::{Value, json};
 
@@ -232,15 +234,7 @@ fn set_up_pages(d: &mut Document, src: &Document, copies: &[CopiedPage], rule: O
         let Some(page) = d.spreads.get_mut(si).and_then(|sp| Arc::make_mut(sp).pages.get_mut(pi)) else { continue };
         // A copy on the other side of the spine has its dragged columns mirrored.
         let columns = page.columns_from(from);
-        *page = Page {
-            id: page.id,
-            x: page.x,
-            side: page.side,
-            columns,
-            liquid: rule.unwrap_or(from.liquid),
-            guides: Vec::new(),
-            ..from.clone()
-        };
+        *page = Page { id: page.id, x: page.x, side: page.side, columns, liquid: rule.unwrap_or(from.liquid), guides: Vec::new(), ..from.clone() };
         if changed.last() != Some(&si) {
             changed.push(si);
         }

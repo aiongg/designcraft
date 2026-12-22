@@ -335,9 +335,8 @@ fn a_linked_graphic_is_found_beside_the_template() {
     let t = tempfile::Builder::new().prefix("dc-parents-link-").tempdir().unwrap();
     let (was, now) = (t.path().join("was"), t.path().join("now"));
     std::fs::create_dir(&was).unwrap();
-    let png = designcraft_engine::cmd::base64_decode(
-        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==",
-    );
+    let png =
+        designcraft_engine::cmd::base64_decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==");
     std::fs::write(was.join("logo.png"), &png).unwrap();
     let svg = r#"<svg xmlns="http://www.w3.org/2000/svg" width="40" height="20"><rect width="40" height="20"/></svg>"#;
     std::fs::write(was.join("art.svg"), svg).unwrap();
@@ -483,8 +482,7 @@ fn generated_moves_find_the_copies_the_rule_names() {
             going.truncate(1 + r.below(2));
             let named: Vec<u64> = going.iter().map(|i| here[*i].id.0).collect();
             loop {
-                let bases: Vec<usize> =
-                    going.iter().filter_map(|i| here[*i].base).filter_map(|b| here.iter().position(|row| row.id == b)).collect();
+                let bases: Vec<usize> = going.iter().filter_map(|i| here[*i].base).filter_map(|b| here.iter().position(|row| row.id == b)).collect();
                 let more: Vec<usize> = bases.into_iter().filter(|b| !going.contains(b)).collect();
                 if more.is_empty() {
                     break;

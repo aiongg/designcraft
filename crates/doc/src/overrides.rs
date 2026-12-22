@@ -165,7 +165,8 @@ impl Item {
     pub fn take_group(&mut self, parent: &Item, group: FollowGroup, shift: Vec2) {
         match group {
             FollowGroup::Content => {
-                (self.graphic_type, self.pdf_layer_override, self.active_state) = (parent.graphic_type, parent.pdf_layer_override, parent.active_state);
+                (self.graphic_type, self.pdf_layer_override, self.active_state) =
+                    (parent.graphic_type, parent.pdf_layer_override, parent.active_state);
                 self.pdf_hidden_layers.clone_from(&parent.pdf_hidden_layers);
                 self.states.clone_from(&parent.states);
                 self.media.clone_from(&parent.media);

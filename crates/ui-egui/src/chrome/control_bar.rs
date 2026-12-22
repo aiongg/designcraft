@@ -407,9 +407,8 @@ mod framework {
         let moved = n.is_some() && pg.parent_offset != [0.0; 2];
         let (width, button) = (text_width(ui, &label) + 28.0, kit::button_width(ui, &reset));
         group(ui, "page_overlay", width.max(button), |ui, rect| {
-            let toggled = cell(ui, rect, 0.0, 0, width, shows, |ui, r| {
-                kit::check(ui, Some(r), id("page_overlay"), &label, pg.show_parent_overlay, shows)
-            });
+            let toggled =
+                cell(ui, rect, 0.0, 0, width, shows, |ui, r| kit::check(ui, Some(r), id("page_overlay"), &label, pg.show_parent_overlay, shows));
             let clicked = cell(ui, rect, 0.0, 1, button, moved, |ui, r| kit::button(ui, Some(r), id("page_parent_reset"), &reset, moved).clicked());
             let Some(n) = n else { return };
             if let Some(overlay) = toggled {

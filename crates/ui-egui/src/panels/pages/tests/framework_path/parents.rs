@@ -525,10 +525,7 @@ fn the_label_and_the_hidden_items_are_set_on_every_selected_parent() {
         let of = |test: fn(&designcraft_doc::Spread) -> bool| {
             doc.parents.iter().filter(|sp| test(sp)).filter_map(|sp| sp.parent.as_ref().map(|info| info.prefix.clone())).collect()
         };
-        [
-            of(|sp| sp.pages.iter().all(|page| !page.show_parent_items)),
-            of(|sp| sp.parent.as_ref().is_some_and(|info| info.color_label.is_some())),
-        ]
+        [of(|sp| sp.pages.iter().all(|page| !page.show_parent_items)), of(|sp| sp.parent.as_ref().is_some_and(|info| info.color_label.is_some()))]
     }
     let none = ["", ""];
     for vertical in [true, false] {

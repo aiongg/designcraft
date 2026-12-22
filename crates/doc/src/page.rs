@@ -367,11 +367,7 @@ impl Page {
     /// margin on the same physical side, mirrored across `src`'s margin box when one is a left
     /// page and the other is not, as InDesign mirrors dragged column guides across the spine.
     pub fn columns_from(&self, src: &Page) -> Columns {
-        if (self.side == PageSide::Left) == (src.side == PageSide::Left) {
-            src.columns.clone()
-        } else {
-            src.columns.mirrored(src.column_extent())
-        }
+        if (self.side == PageSide::Left) == (src.side == PageSide::Left) { src.columns.clone() } else { src.columns.mirrored(src.column_extent()) }
     }
     /// The live area inside the margins.
     pub fn margin_rect(&self) -> Rect {
@@ -872,7 +868,8 @@ mod tests {
         // The second time listed from the right, as a right-to-left pair is.
         for order in ["left to right", "from the right"] {
             // The page to the right has the exact middle of the gap, 400.
-            for (x, left) in [(-500.0, 0.0), (0.0, 0.0), (100.0, 0.0), (399.0, 0.0), (400.0, 700.0), (401.0, 700.0), (700.0, 700.0), (5000.0, 700.0)] {
+            for (x, left) in [(-500.0, 0.0), (0.0, 0.0), (100.0, 0.0), (399.0, 0.0), (400.0, 700.0), (401.0, 700.0), (700.0, 700.0), (5000.0, 700.0)]
+            {
                 assert_eq!(s.page_at_x(x).map(|i| s.pages[i].x), Some(left), "{x}, listed {order}");
             }
             s.pages.reverse();

@@ -1705,9 +1705,7 @@ pub(crate) fn frame_specs_placed(doc: &Document, sid: StoryId, placed: &[(ItemId
                 (Some(doc.first_page_of_spread(si) + pi), sp.pages.get(pi).map(|p| p.side))
             }
             // The side of the parent page under the frame, so a folio there aligns to the spine of its own page.
-            (Some(designcraft_doc::SpreadRef::Parent(_)), Some(sp)) => {
-                (None, sp.page_at_x(center_x).and_then(|pi| sp.pages.get(pi)).map(|p| p.side))
-            }
+            (Some(designcraft_doc::SpreadRef::Parent(_)), Some(sp)) => (None, sp.page_at_x(center_x).and_then(|pi| sp.pages.get(pi)).map(|p| p.side)),
             _ => (None, None),
         };
         let shown = names.names((sid, fid), spread_ref.map(|spread| Spot { spread, bounds }), neighbours);

@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 use std::path::Path;
 use std::sync::Arc;
 
-use designcraft_doc::{Asset,AssetData, AssetId, Content, Document, ItemId, PdfCrop, Storage};
+use designcraft_doc::{Asset, AssetData, AssetId, Content, Document, ItemId, PdfCrop, Storage};
 use serde_json::{Value, json};
 
 use super::{ImageChecks, LinkSelector, embed, file_name, image_status, link_selector, session_rows};

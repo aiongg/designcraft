@@ -284,9 +284,8 @@ mod tests {
         let mut d = Document::new(&crate::build::NewDocument { pages: 1, ..Default::default() });
         let layer = d.default_layer();
         let text = "one\u{2028}t\u{AD}wo th\u{AD}ree";
-        let (_, sid) = d
-            .add_text_frame(crate::SpreadRef::Doc(0), crate::geom::Rect::new(0.0, 0.0, 100.0, 100.0), layer, text, Default::default())
-            .unwrap();
+        let (_, sid) =
+            d.add_text_frame(crate::SpreadRef::Doc(0), crate::geom::Rect::new(0.0, 0.0, 100.0, 100.0), layer, text, Default::default()).unwrap();
         for word in ["t\u{AD}wo", "th\u{AD}ree"] {
             let start = text.find(word).unwrap();
             d.hyperlinks.push(Hyperlink {

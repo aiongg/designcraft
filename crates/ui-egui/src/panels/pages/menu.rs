@@ -476,7 +476,12 @@ pub(super) fn parents_of(entries: &[MenuEntry]) -> Vec<SpreadId> {
             MenuEntry::Sub { items, .. } => parents_of(items),
             MenuEntry::Item { act, .. } | MenuEntry::Choice { act, .. } => match act {
                 Act::Parent(ParentAct::Options(id)) => vec![*id],
-                Act::Parent(ParentAct::Duplicate(ids) | ParentAct::Delete(ids) | ParentAct::Move(ids) | ParentAct::Items { target: LabelTarget::Parents(ids), .. })
+                Act::Parent(
+                    ParentAct::Duplicate(ids)
+                    | ParentAct::Delete(ids)
+                    | ParentAct::Move(ids)
+                    | ParentAct::Items { target: LabelTarget::Parents(ids), .. },
+                )
                 | Act::ColorLabel { target: LabelTarget::Parents(ids), .. } => ids.clone(),
                 _ => Vec::new(),
             },
