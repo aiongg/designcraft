@@ -5,27 +5,27 @@
 //! numbers the page shows. What a word-processor document has no place for (custom-positioned objects, drop caps, nested
 //! and GREP styles, change tracking) is left out or kept as plain text, with one warning per kind.
 
+mod lists;
+
 use std::collections::{BTreeMap, HashMap};
 use std::ops::Range;
 use std::sync::Arc;
 
-use craft_wordmodel::numbering::{AbstractNum, Level, LevelSuffix, Num};
 use craft_wordmodel::para::{self, InlineObject, NoteKind, Paragraph, Run};
 use craft_wordmodel::props::{self, LineSpacing, NumRef, TextColor, Underline, VMerge, VertAlign};
-use craft_wordmodel::section::NumFormat;
 use craft_wordmodel::styles::{Style, StyleKind};
 use craft_wordmodel::{Block, Blocks, Cell, Part, PartKind, Row, Table as WordTable, para_block};
 use designcraft_doc::anchored::{AnchorPosition, OBJECT_MARK};
 use designcraft_doc::endnotes::ENDNOTE_REF;
-use designcraft_doc::generated::{MAX_GENERATED_BYTES, StoryXrefs, XrefTargets};
+use designcraft_doc::generated::{ListLabels, MAX_GENERATED_BYTES, StoryXrefs, XrefTargets};
 use designcraft_doc::notes::FOOTNOTE_REF;
-use designcraft_doc::numbering::NumberStarts;
+use designcraft_doc::numbering::{ListCounters, NumberStarts};
 use designcraft_doc::story::{
-    COLUMN_BREAK, EVEN_PAGE_BREAK, FORCED_LINE_BREAK, FRAME_BREAK, NEXT_PAGE_NUMBER, NO_CHAR_STYLE, ODD_PAGE_BREAK, PAGE_BREAK, PAGE_NUMBER,
-    PREV_PAGE_NUMBER, RIGHT_INDENT_TAB, TABLE_ANCHOR,
+    COLUMN_BREAK, EVEN_PAGE_BREAK, FORCED_LINE_BREAK, FRAME_BREAK, INDENT_HERE, NEXT_PAGE_NUMBER, NO_CHAR_STYLE, ODD_PAGE_BREAK, PAGE_BREAK,
+    PAGE_NUMBER, PREV_PAGE_NUMBER, RIGHT_INDENT_TAB, SECTION_MARKER, TABLE_ANCHOR,
 };
 use designcraft_doc::{
-    Align, Capitalization, ChangeMark, CharFormat, CharProps, Document, HyperlinkDest, HyperlinkSource, Leading, ListCounter, ListType, NumberStyle,
+    ANCHOR_MARK, Align, Capitalization, ChangeMark, CharFormat, CharProps, Document, HyperlinkDest, HyperlinkSource, INDEX_MARK, Leading, NOTE_MARK,
     ParaProps, Position, Story, StoryId, TabAlign, TextDirection, XREF_MARK,
 };
 
@@ -54,26 +54,38 @@ pub fn docx(doc: &Document, story: &Story, from: Option<(StoryId, usize)>) -> Re
         doc,
         out: craft_wordmodel::Document::new(),
         styles: HashMap::new(),
-        lists: HashMap::new(),
+        items: Vec::new(),
+        texts: 0,
         targets: XrefTargets::new(doc),
         starts: std::cell::OnceCell::new(),
         left: MAX_GENERATED_BYTES,
         lost: Lost::default(),
         next_part: 1,
     };
-    let body = w.blocks(story, from, 0);
+    let body = w.blocks(story, from, 0, None);
     w.out.body = body;
+    let parts = w.out.parts.values_mut().map(|part| &mut part.blocks);
+    let as_text = lists::number(&w.items, Arc::make_mut(&mut w.out.numbering), std::iter::once(&mut w.out.body).chain(parts));
     let bytes = craft_docx::write(&w.out).map_err(|e| e.to_string())?;
-    Ok((bytes, w.lost.warnings()))
+    let mut warnings = w.lost.warnings();
+    match as_text {
+        0 => {}
+        1 => warnings.push("1 list label exported as text".into()),
+        n => warnings.push(format!("{n} list labels exported as text")),
+    }
+    Ok((bytes, warnings))
 }
 
 struct Writer<'a> {
     doc: &'a Document,
     out: craft_wordmodel::Document,
-    /// Style ids in the file, by kind and name.
-    styles: HashMap<(StyleKind, String), String>,
-    /// The numbering of each list, by the name it counts under.
-    lists: HashMap<String, List>,
+    /// The styles written, by kind and name: the id in the file and the character attributes.
+    styles: HashMap<(StyleKind, String), (String, props::CharProps)>,
+    /// The list paragraphs of the file, in its order. Until all are known each paragraph holds the place of its own here,
+    /// from 1, as its list.
+    items: Vec<lists::Item>,
+    /// The texts begun: the story, cells and notes.
+    texts: usize,
     targets: XrefTargets<'a>,
     starts: std::cell::OnceCell<NumberStarts>,
     /// Generated text (cross-references) still allowed.
@@ -82,32 +94,32 @@ struct Writer<'a> {
     next_part: u32,
 }
 
-/// One list's counting, as the page does it and as Word will.
-#[derive(Default)]
-struct List {
-    counter: ListCounter,
-    /// The numbers the page shows, by level.
-    shown: [Option<u32>; 9],
-    /// The definition and instance in use, and what Word has counted in it.
-    current: Option<(u32, u32)>,
-    word: [Option<u32>; 9],
-}
-
 impl Writer<'_> {
-    fn blocks(&mut self, story: &Story, from: Option<(StoryId, usize)>, depth: usize) -> Blocks {
+    /// The paragraphs and tables of `story`: the story exported, or the text of a cell or a note. `host`: the scope and the
+    /// counts of the named lists a cell goes on with.
+    fn blocks(&mut self, story: &Story, from: Option<(StoryId, usize)>, depth: usize, host: Option<(usize, &ListCounters)>) -> Blocks {
         let mut out: Blocks = Vec::new();
+        self.texts += 1;
+        let own = self.texts;
+        let named = host.map_or(own, |(scope, _)| scope);
+        let ranges = story.para_ranges();
+        let mut labels = ListLabels::new(self.doc, story, &ranges);
+        if let Some((_, counters)) = host {
+            labels = labels.starting_from(counters);
+        }
         let links = self.links(from, story.text.len());
         let xrefs = StoryXrefs::new(story);
         let mut marks = Marks::default();
         let runs: Vec<_> = story.runs().collect();
-        for (i, r) in story.para_ranges().into_iter().enumerate() {
+        for (i, r) in ranges.iter().cloned().enumerate() {
             let format = story.paras.get(i).cloned().unwrap_or_default();
             let (pp, base) = self.doc.styles.resolve_para(&format);
             let (style_pp, style_cp) = self.doc.styles.resolve_para_style(&format.style);
+            let (style, style_chars) = self.para_style(&format.style);
             let mut p = Paragraph::new();
-            p.props = para_props(&pp, &base, Some((&style_pp, &style_cp)));
-            p.props.style = Some(self.para_style(&format.style));
-            p.mark = self.char_props(&base, Some(&style_cp));
+            p.props = para_changes(para_props(&pp, &base), &para_props(&style_pp, &style_cp));
+            p.props.style = Some(style);
+            p.mark = char_changes(self.char_props(&base), &style_chars);
             self.note_losses(&pp);
             let mut table = None;
             let first = runs.partition_point(|(rr, _)| rr.end <= r.start);
@@ -117,8 +129,14 @@ impl Writer<'_> {
                 if cp.change != ChangeMark::None {
                     self.lost.add("tracked change");
                 }
-                let mut run = self.char_props(&cp, Some(&style_cp));
-                run.style = self.char_style(f);
+                let mut run = self.char_props(&cp);
+                match self.char_style(f) {
+                    Some((id, chars)) => {
+                        run = char_changes(run, &both_styles(&style_chars, &chars));
+                        run.style = Some(id);
+                    }
+                    None => run = char_changes(run, &style_chars),
+                }
                 for (at, c) in story.text[rr.start.max(r.start)..rr.end.min(r.end)].char_indices() {
                     let at = rr.start.max(r.start) + at;
                     // Counted when hidden too: the next one is the next in the list.
@@ -142,19 +160,24 @@ impl Writer<'_> {
                     }
                 }
             }
-            // An empty paragraph has no number on the page either.
-            if !p.text.is_empty() && table.is_none() {
-                p.props.numbering = self.numbering(&pp);
-            }
+            // The page numbers what it counts, whether or not all of it is in the file.
+            let doc = self.doc;
+            let item = labels.visit(i, &r, &|| self.starts.get_or_init(|| doc.number_starts()), |pp, counter| {
+                let scope = if pp.list_name.is_empty() { own } else { named };
+                lists::Item::new(scope, pp, counter, &mut self.left)
+            });
             let table = table.and_then(|id| story.tables.get(&id));
             if let Some(t) = table {
                 // Word joins two tables with nothing between them.
                 if out.last().is_some_and(|b| b.as_table().is_some()) {
                     out.push(para_block(Paragraph::new()));
                 }
-                if let Some(t) = self.table(t, depth) {
+                if let Some(t) = self.table(t, depth, (named, labels.cell_starts(t.id))) {
                     out.push(Arc::new(Block::Table(t)));
                 }
+            } else if let Some(item) = item {
+                self.items.push(item);
+                p.props.numbering = Some(NumRef { num: self.items.len() as u32, level: 0 });
             }
             if table.is_none() || !p.text.is_empty() {
                 out.push(para_block(p));
@@ -202,11 +225,20 @@ impl Writer<'_> {
         match c {
             PAGE_NUMBER => push_object(p, field("PAGE"), props),
             // Word has no field for the page a story goes on to or came from.
-            NEXT_PAGE_NUMBER | PREV_PAGE_NUMBER => push_text(p, "#", props),
+            NEXT_PAGE_NUMBER | PREV_PAGE_NUMBER => {
+                self.lost.add("jump page number");
+                push_text(p, "#", props);
+            }
             FORCED_LINE_BREAK => push_char(p, para::LINE_BREAK, props),
             PAGE_BREAK | ODD_PAGE_BREAK | EVEN_PAGE_BREAK => push_char(p, para::PAGE_BREAK, props),
             COLUMN_BREAK | FRAME_BREAK => self.lost.add("column or frame break"),
             RIGHT_INDENT_TAB | '\t' => push_char(p, '\t', props),
+            SECTION_MARKER => self.lost.add("section marker"),
+            INDENT_HERE => self.lost.add("indent to here character"),
+            INDEX_MARK => self.lost.add("index marker"),
+            ANCHOR_MARK => self.lost.add("text anchor"),
+            NOTE_MARK => self.lost.add("editorial note"),
+            c if designcraft_doc::vars::var_index(c).is_some() => self.lost.add("text variable"),
             c if designcraft_doc::is_story_marker(c) => {}
             // The model gives the object character a meaning of its own, and XML has no place for the controls.
             c if c.is_control() || matches!(c, para::OBJ | '\u{FFFE}' | '\u{FFFF}') => {}
@@ -245,10 +277,7 @@ impl Writer<'_> {
     fn note(&mut self, text: &Story, kind: PartKind, depth: usize) -> u32 {
         let id = self.next_part;
         self.next_part += 1;
-        // Notes count their lists on their own.
-        let lists = std::mem::take(&mut self.lists);
-        let blocks = self.blocks(text, None, depth + 1);
-        self.lists = lists;
+        let blocks = self.blocks(text, None, depth + 1, None);
         self.out.parts.insert(id, Part { kind, blocks, ..Default::default() });
         id
     }
@@ -280,7 +309,8 @@ impl Writer<'_> {
         })
     }
 
-    fn table(&mut self, t: &designcraft_doc::Table, depth: usize) -> Option<WordTable> {
+    /// `named`: the scope of the named lists, and their counts at each cell that goes on with one.
+    fn table(&mut self, t: &designcraft_doc::Table, depth: usize, named: (usize, &[Option<Arc<ListCounters>>])) -> Option<WordTable> {
         if depth >= MAX_DEPTH {
             self.lost.add("nested table");
             return None;
@@ -291,6 +321,7 @@ impl Writer<'_> {
         }
         let headers = t.header_rows();
         let mut out = WordTable { grid: t.columns.iter().take(columns).map(|c| c.width as f32).collect(), ..Default::default() };
+        out.props.bidi_visual = t.options.direction == TextDirection::RightToLeft;
         for r in 0..t.nrows() {
             let mut row = Row::default();
             row.props.header = r < headers;
@@ -308,7 +339,13 @@ impl Writer<'_> {
                     (true, false) => VMerge::Continue,
                 };
                 word.props.shading = t.drawn_fill(or, oc).and_then(|(swatch, tint)| self.rgb(swatch, tint));
-                word.blocks = if or == r { self.blocks(&cell.text, None, depth + 1) } else { vec![para_block(Paragraph::new())] };
+                word.blocks = if or == r {
+                    let none = ListCounters::new();
+                    let counters = named.1.get(or * t.ncols() + oc).and_then(Option::as_deref).unwrap_or(&none);
+                    self.blocks(&cell.text, None, depth + 1, Some((named.0, counters)))
+                } else {
+                    vec![para_block(Paragraph::new())]
+                };
                 row.cells.push(word);
                 c += span;
             }
@@ -324,34 +361,36 @@ impl Writer<'_> {
 
     // ---------- styles ----------
 
-    /// The id of paragraph style `name` in the file, written with its resolved attributes.
-    fn para_style(&mut self, name: &str) -> String {
-        if let Some(id) = self.styles.get(&(StyleKind::Paragraph, name.to_owned())) {
-            return id.clone();
+    /// Paragraph style `name` in the file, written with its resolved attributes: its id and character attributes.
+    fn para_style(&mut self, name: &str) -> (String, props::CharProps) {
+        if let Some(style) = self.styles.get(&(StyleKind::Paragraph, name.to_owned())) {
+            return style.clone();
         }
         let (pp, cp) = self.doc.styles.resolve_para_style(name);
-        let style = Style { para: para_props(&pp, &cp, None), chr: self.char_props(&cp, None), ..Default::default() };
+        let style = Style { para: para_props(&pp, &cp), chr: self.char_props(&cp), ..Default::default() };
         self.add_style(StyleKind::Paragraph, name, style)
     }
 
-    /// The id of the character style of a run, if it has one.
-    fn char_style(&mut self, f: &CharFormat) -> Option<String> {
+    /// The character style of a run, if it has one, as [`Self::para_style`] gives one.
+    fn char_style(&mut self, f: &CharFormat) -> Option<(String, props::CharProps)> {
         if f.style == NO_CHAR_STYLE || f.style.is_empty() {
             return None;
         }
-        if let Some(id) = self.styles.get(&(StyleKind::Character, f.style.clone())) {
-            return Some(id.clone());
+        if let Some(style) = self.styles.get(&(StyleKind::Character, f.style.clone())) {
+            return Some(style.clone());
         }
         let plain = CharProps::default();
         let own = self.doc.styles.resolve_char(&plain, &CharFormat { style: f.style.clone(), ..Default::default() });
-        let style = Style { chr: self.char_props(&own, Some(&plain)), ..Default::default() };
+        let style = Style { chr: char_changes(self.char_props(&own), &self.char_props(&plain)), ..Default::default() };
         Some(self.add_style(StyleKind::Character, &f.style, style))
     }
 
-    /// Adds `style` under `name`, in place of a built-in style of that name.
-    fn add_style(&mut self, kind: StyleKind, name: &str, style: Style) -> String {
+    /// Adds `style` under `name`. The first one named like a built-in style takes its place; Word reads the names of
+    /// those without case, and of all others with it.
+    fn add_style(&mut self, kind: StyleKind, name: &str, style: Style) -> (String, props::CharProps) {
+        let taken = |id: &str| self.styles.iter().any(|((k, _), (used, _))| *k == kind && used == id);
         let sheet = Arc::make_mut(&mut self.out.styles);
-        let at = sheet.styles.iter().position(|s| s.kind == kind && s.name.eq_ignore_ascii_case(name));
+        let at = sheet.styles.iter().position(|s| s.kind == kind && s.builtin && s.name.eq_ignore_ascii_case(name) && !taken(&s.id));
         let id = at.map_or_else(
             || {
                 // Free of every id there is: built-in ids are names without spaces.
@@ -363,112 +402,87 @@ impl Writer<'_> {
             },
             |at| sheet.styles[at].id.clone(),
         );
-        let style = Style { id: id.clone(), name: name.to_owned(), kind, quick: true, ..style };
+        let written = (id.clone(), style.chr.clone());
+        let style = Style { id, name: name.to_owned(), kind, quick: true, ..style };
         match at {
-            Some(at) => sheet.styles[at] = Style { default: sheet.styles[at].default, builtin: sheet.styles[at].builtin, ..style },
+            Some(at) => sheet.styles[at] = Style { default: sheet.styles[at].default, builtin: true, ..style },
             None => sheet.styles.push(style),
         }
-        self.styles.insert((kind, name.to_owned()), id.clone());
-        id
+        self.styles.insert((kind, name.to_owned()), written.clone());
+        written
     }
 
-    /// `cp` as Word's properties: all of them, or what differs from `than`.
-    fn char_props(&self, cp: &CharProps, than: Option<&CharProps>) -> props::CharProps {
-        let other = |same: fn(&CharProps, &CharProps) -> bool| than.is_none_or(|t| !same(cp, t));
-        let mut out = props::CharProps::default();
-        if other(|a, b| a.font_family == b.font_family) {
-            out.font = Some(cp.font_family.clone());
-        }
-        if other(|a, b| weight(a) == weight(b)) {
-            let (bold, italic) = weight(cp);
-            (out.bold, out.italic) = (Some(bold), Some(italic));
-        }
-        if other(|a, b| a.size == b.size) {
-            out.size = Some(cp.size as f32);
-        }
-        if other(|a, b| a.underline == b.underline) {
-            out.underline = Some(if cp.underline { Underline::Single } else { Underline::None });
-        }
-        if other(|a, b| a.strikethrough == b.strikethrough) {
-            out.strike = Some(cp.strikethrough);
-        }
-        if other(|a, b| a.fill == b.fill && a.fill_tint == b.fill_tint) {
-            // Black is the reader's own text colour, as in a document typed there.
-            let black = cp.fill == "[Black]" && cp.fill_tint >= 1.0;
-            out.color = if black { Some(TextColor::Auto) } else { self.rgb(&cp.fill, cp.fill_tint).map(TextColor::Rgb) };
-        }
-        if other(|a, b| a.capitalization == b.capitalization) {
-            out.caps = Some(cp.capitalization == Capitalization::AllCaps);
-            out.small_caps = Some(matches!(cp.capitalization, Capitalization::SmallCaps | Capitalization::OpenTypeAllSmallCaps));
-        }
-        if other(|a, b| a.position == b.position) {
-            out.vert_align = Some(match cp.position {
+    /// `cp` as Word's properties, all of them.
+    fn char_props(&self, cp: &CharProps) -> props::CharProps {
+        let (bold, italic) = weight(cp);
+        // Black is the reader's own text colour, as in a document typed there.
+        let black = cp.fill == "[Black]" && cp.fill_tint >= 1.0;
+        props::CharProps {
+            font: Some(cp.font_family.clone()),
+            bold: Some(bold),
+            italic: Some(italic),
+            size: Some(cp.size as f32),
+            underline: Some(if cp.underline { Underline::Single } else { Underline::None }),
+            strike: Some(cp.strikethrough),
+            color: if black { Some(TextColor::Auto) } else { self.rgb(&cp.fill, cp.fill_tint).map(TextColor::Rgb) },
+            caps: Some(cp.capitalization == Capitalization::AllCaps),
+            small_caps: Some(matches!(cp.capitalization, Capitalization::SmallCaps | Capitalization::OpenTypeAllSmallCaps)),
+            vert_align: Some(match cp.position {
                 Position::Superscript | Position::OtSuperscript => VertAlign::Superscript,
                 Position::Subscript | Position::OtSubscript => VertAlign::Subscript,
                 _ => VertAlign::Baseline,
-            });
+            }),
+            lang: designcraft_doc::language_tag(&cp.language).map(str::to_owned),
+            ..Default::default()
         }
-        if other(|a, b| a.language == b.language) {
-            out.lang = designcraft_doc::language_tag(&cp.language).map(str::to_owned);
-        }
-        out
     }
+}
 
-    // ---------- lists ----------
-
-    /// The numbering of a paragraph with text: an instance that shows the number the page does.
-    fn numbering(&mut self, pp: &ParaProps) -> Option<NumRef> {
-        if pp.list_type == ListType::None {
-            return None;
-        }
-        let level = (pp.list_level.clamp(1, 9) - 1) as usize;
-        let def = list_level(pp, level);
-        // Bullets and numbers never share a definition.
-        let name = format!("{:?} {}", pp.list_type, pp.list_name);
-        let numbering = Arc::make_mut(&mut self.out.numbering);
-        let list = self.lists.entry(name).or_default();
-        let shown = (pp.list_type == ListType::Numbers).then(|| list.counter.advance(pp));
-
-        let counted = list.word[level].map_or(1, |n| n.saturating_add(1));
-        let fits = list.current.is_some_and(|(abs, _)| {
-            let known = numbering.abstracts.iter().find(|a| a.id == abs).and_then(|a| a.levels.get(level));
-            known.is_some_and(|l| *l == def || l.text.is_empty())
-        });
-        if !fits {
-            let id = numbering.abstracts.iter().map(|a| a.id).max().unwrap_or(0) + 1;
-            // An empty text marks a level no paragraph has used yet.
-            let unused = Level { text: String::new(), format: NumFormat::None, ..Default::default() };
-            let mut levels = vec![unused; 9];
-            // Levels above keep how they number, which this one's text can refer to.
-            if let Some(old) = list.current.and_then(|(abs, _)| numbering.abstracts.iter().find(|a| a.id == abs)) {
-                levels[..level].clone_from_slice(&old.levels[..level]);
-            }
-            numbering.abstracts.push(AbstractNum { id, levels, ..Default::default() });
-            list.current = Some((id, 0));
-        }
-        let (abs, mut num) = list.current?;
-        if let Some(l) = numbering.abstracts.iter_mut().find(|a| a.id == abs).and_then(|a| a.levels.get_mut(level)) {
-            *l = def;
-        }
-        if num == 0 || shown.is_some_and(|n| n != counted) {
-            num = numbering.nums.iter().map(|n| n.id).max().unwrap_or(0) + 1;
-            // Its levels start where the page's numbers are.
-            let above = (0..level).filter_map(|k| Some((k as u8, list.shown[k]?)));
-            let start_overrides = above.chain(shown.map(|n| (level as u8, n))).collect();
-            numbering.nums.push(Num { id: num, abstract_id: abs, start_overrides, ..Default::default() });
-            list.current = Some((abs, num));
-            list.word = [None; 9];
-            list.word[..level].copy_from_slice(&list.shown[..level]);
-        }
-        list.word[level] = Some(shown.unwrap_or(1));
-        list.shown[level] = shown;
-        // A new item starts the levels below it again, as `Level::restart` has Word do.
-        for below in level + 1..9 {
-            list.word[below] = None;
-            list.shown[below] = None;
-        }
-        Some(NumRef { num, level: level as u8 })
+/// What a run gets from its paragraph style and its character style; `None` where that can't be relied on. Bold,
+/// italic, capitals and strikethrough are toggles in Word: set in both styles, they cancel out (ECMA-376 Part 1, 17.7.3).
+fn both_styles(para: &props::CharProps, character: &props::CharProps) -> props::CharProps {
+    let toggle = |para: Option<bool>, character: Option<bool>| match (para, character) {
+        (Some(true), Some(_)) => None,
+        (para, character) => character.or(para),
+    };
+    props::CharProps {
+        font: character.font.clone().or_else(|| para.font.clone()),
+        bold: toggle(para.bold, character.bold),
+        italic: toggle(para.italic, character.italic),
+        size: character.size.or(para.size),
+        underline: character.underline.or(para.underline),
+        strike: toggle(para.strike, character.strike),
+        color: character.color.or(para.color),
+        caps: toggle(para.caps, character.caps),
+        small_caps: toggle(para.small_caps, character.small_caps),
+        vert_align: character.vert_align.or(para.vert_align),
+        lang: character.lang.clone().or_else(|| para.lang.clone()),
+        ..Default::default()
     }
+}
+
+fn drop_same<T: PartialEq>(own: &mut Option<T>, base: &Option<T>) {
+    if own == base {
+        *own = None;
+    }
+}
+
+/// What of `own` a run or style has to say itself when it gets `base` from its styles.
+fn char_changes(mut own: props::CharProps, base: &props::CharProps) -> props::CharProps {
+    // One font style, here and when the file is placed again.
+    if (own.bold, own.italic) == (base.bold, base.italic) {
+        (own.bold, own.italic) = (None, None);
+    }
+    drop_same(&mut own.font, &base.font);
+    drop_same(&mut own.size, &base.size);
+    drop_same(&mut own.underline, &base.underline);
+    drop_same(&mut own.strike, &base.strike);
+    drop_same(&mut own.color, &base.color);
+    drop_same(&mut own.caps, &base.caps);
+    drop_same(&mut own.small_caps, &base.small_caps);
+    drop_same(&mut own.vert_align, &base.vert_align);
+    drop_same(&mut own.lang, &base.lang);
+    own
 }
 
 /// How many objects and notes the text has had: they are listed in the order of their marks.
@@ -533,111 +547,77 @@ fn spacing(pp: &ParaProps, cp: &CharProps) -> LineSpacing {
     }
 }
 
-/// `pp` as Word's properties: all of them, or what differs from the paragraph style's.
-fn para_props(pp: &ParaProps, cp: &CharProps, than: Option<(&ParaProps, &CharProps)>) -> props::ParaProps {
-    let other = |same: fn(&ParaProps, &ParaProps) -> bool| than.is_none_or(|(t, _)| !same(pp, t));
-    let mut out = props::ParaProps::default();
-    if other(|a, b| a.align == b.align) {
-        out.align = Some(match pp.align {
-            Align::Center => props::Align::Center,
-            Align::Right => props::Align::Right,
-            a if a.is_justified() => props::Align::Justify,
-            _ => props::Align::Left,
-        });
-    }
-    if other(|a, b| a.left_indent == b.left_indent) {
-        out.indent_left = Some(pp.left_indent as f32);
-    }
-    if other(|a, b| a.right_indent == b.right_indent) {
-        out.indent_right = Some(pp.right_indent as f32);
-    }
-    if other(|a, b| a.first_line_indent == b.first_line_indent) {
-        out.indent_first = Some(pp.first_line_indent as f32);
-    }
-    if other(|a, b| a.space_before == b.space_before) {
-        out.space_before = Some(pp.space_before as f32);
-    }
-    if other(|a, b| a.space_after == b.space_after) {
-        out.space_after = Some(pp.space_after as f32);
-    }
-    let lines = spacing(pp, cp);
-    if than.is_none_or(|(tp, tc)| spacing(tp, tc) != lines) {
-        out.line_spacing = Some(lines);
-    }
-    if other(|a, b| a.keep_with_next == b.keep_with_next) {
-        out.keep_next = Some(pp.keep_with_next > 0);
-    }
-    if other(|a, b| a.tabs == b.tabs) && !pp.tabs.is_empty() {
-        let stop = |t: &designcraft_doc::TabStop| props::TabStop {
-            pos: t.position as f32,
-            align: match t.align {
-                TabAlign::Left => props::TabAlign::Left,
-                TabAlign::Center => props::TabAlign::Center,
-                TabAlign::Right => props::TabAlign::Right,
-                TabAlign::Char => props::TabAlign::Decimal,
-            },
-            leader: match t.leader.trim().chars().next() {
-                Some('.' | '…') => props::TabLeader::Dot,
-                Some('-' | '–' | '—') => props::TabLeader::Hyphen,
-                Some('_') => props::TabLeader::Underscore,
-                Some('·') => props::TabLeader::MiddleDot,
-                _ => props::TabLeader::None,
-            },
-        };
-        out.tabs = Some(pp.tabs.iter().filter(|t| t.position.is_finite()).map(stop).collect());
-    }
-    if other(|a, b| a.direction == b.direction) && (than.is_some() || pp.direction == TextDirection::RightToLeft) {
-        out.bidi = Some(pp.direction == TextDirection::RightToLeft);
-    }
-    out
+/// Whether the lines of a paragraph run from right to left, as composition decides it.
+fn right_to_left(pp: &ParaProps) -> bool {
+    pp.is_world_ready() && pp.direction == TextDirection::RightToLeft
 }
 
-/// The Word level that labels a paragraph of `pp` at `level` (from 0).
-fn list_level(pp: &ParaProps, level: usize) -> Level {
-    let base = Level { indent: pp.left_indent as f32, hanging: -pp.first_line_indent as f32, ..Default::default() };
-    if pp.list_type == ListType::Bullets {
-        let suffix = match pp.list_separator.as_str() {
-            "" => LevelSuffix::Nothing,
-            " " => LevelSuffix::Space,
-            _ => LevelSuffix::Tab,
-        };
-        return Level { format: NumFormat::Bullet, text: pp.bullet_char.clone(), suffix, ..base };
-    }
-    let mut expression = pp.number_expression.as_str();
-    let mut suffix = LevelSuffix::Nothing;
-    if let Some(rest) = expression.strip_suffix("^t").or(expression.strip_suffix('\t')) {
-        (expression, suffix) = (rest, LevelSuffix::Tab);
-    } else if let Some(rest) = expression.strip_suffix(' ') {
-        (expression, suffix) = (rest, LevelSuffix::Space);
-    }
-    let mut text = String::new();
-    let mut chars = expression.chars();
-    while let Some(c) = chars.next() {
-        match (c, if c == '^' { chars.next() } else { None }) {
-            ('^', Some('#')) => text.push_str(&format!("%{}", level + 1)),
-            ('^', Some(d @ '1'..='9')) => text.push_str(&format!("%{d}")),
-            ('^', Some('^')) => text.push('^'),
-            ('^', Some('t')) => text.push(' '),
-            ('^', _) => {}
-            (c, _) => text.push(c),
-        }
-    }
-    let format = match pp.number_style {
-        NumberStyle::UpperRoman => NumFormat::UpperRoman,
-        NumberStyle::LowerRoman => NumFormat::LowerRoman,
-        NumberStyle::UpperLetters => NumFormat::UpperLetter,
-        NumberStyle::LowerLetters => NumFormat::LowerLetter,
-        NumberStyle::ArabicLeadingZero => NumFormat::DecimalZero,
-        NumberStyle::Symbols => NumFormat::Chicago,
-        _ => NumFormat::Decimal,
+/// `pp` as Word's properties, all of them. In a right-to-left paragraph Word's left is the side where lines start, for
+/// the alignment and the indents (`w:bidi`, ECMA-376 Part 1, 17.3.1.6); here left is left.
+fn para_props(pp: &ParaProps, cp: &CharProps) -> props::ParaProps {
+    let bidi = right_to_left(pp);
+    let (start, end) = if bidi { (pp.right_indent, pp.left_indent) } else { (pp.left_indent, pp.right_indent) };
+    let stop = |t: &designcraft_doc::TabStop| props::TabStop {
+        pos: t.position as f32,
+        align: match t.align {
+            TabAlign::Left => props::TabAlign::Left,
+            TabAlign::Center => props::TabAlign::Center,
+            TabAlign::Right => props::TabAlign::Right,
+            TabAlign::Char => props::TabAlign::Decimal,
+        },
+        leader: match t.leader.trim().chars().next() {
+            Some('.' | '…') => props::TabLeader::Dot,
+            Some('-' | '–' | '—') => props::TabLeader::Hyphen,
+            Some('_') => props::TabLeader::Underscore,
+            Some('·') => props::TabLeader::MiddleDot,
+            _ => props::TabLeader::None,
+        },
     };
-    Level { format, text, suffix, restart: pp.restart_numbers, restart_after: u8::try_from(pp.restart_after_level).ok().filter(|m| *m > 0), ..base }
+    props::ParaProps {
+        align: Some(match pp.align {
+            Align::Center => props::Align::Center,
+            a if a.is_justified() => props::Align::Justify,
+            a if (a == Align::Right) != bidi => props::Align::Right,
+            _ => props::Align::Left,
+        }),
+        indent_left: Some(start as f32),
+        indent_right: Some(end as f32),
+        indent_first: Some(pp.first_line_indent as f32),
+        space_before: Some(pp.space_before as f32),
+        space_after: Some(pp.space_after as f32),
+        line_spacing: Some(spacing(pp, cp)),
+        keep_next: Some(pp.keep_with_next > 0),
+        tabs: Some(pp.tabs.iter().filter(|t| t.position.is_finite()).map(stop).collect()),
+        bidi: Some(bidi),
+        ..Default::default()
+    }
+}
+
+/// What of `own` a paragraph has to say itself when it gets `base` from its style.
+fn para_changes(mut own: props::ParaProps, base: &props::ParaProps) -> props::ParaProps {
+    drop_same(&mut own.align, &base.align);
+    drop_same(&mut own.indent_left, &base.indent_left);
+    drop_same(&mut own.indent_right, &base.indent_right);
+    drop_same(&mut own.indent_first, &base.indent_first);
+    drop_same(&mut own.space_before, &base.space_before);
+    drop_same(&mut own.space_after, &base.space_after);
+    drop_same(&mut own.line_spacing, &base.line_spacing);
+    drop_same(&mut own.keep_next, &base.keep_next);
+    drop_same(&mut own.tabs, &base.tabs);
+    drop_same(&mut own.bidi, &base.bidi);
+    // A paragraph's stops are added to its style's: one it doesn't have is cleared.
+    if let Some(tabs) = &mut own.tabs {
+        let gone = |stop: &&props::TabStop| !tabs.iter().any(|t| t.pos == stop.pos);
+        let cleared: Vec<_> = base.tabs.iter().flatten().filter(gone).map(|t| props::TabStop { align: props::TabAlign::Clear, ..*t }).collect();
+        tabs.extend(cleared);
+    }
+    own
 }
 
 #[cfg(test)]
 mod tests {
     use designcraft_doc::build::NewDocument;
-    use designcraft_doc::{CharAttrs, ParaAttrs, ParaFormat, ParagraphStyle, Table};
+    use designcraft_doc::{CharAttrs, CharacterStyle, ListType, ParaAttrs, ParaFormat, ParagraphStyle, Table};
 
     use super::*;
 
@@ -722,6 +702,76 @@ mod tests {
         assert_eq!(lines(&theirs), lines(&ours));
     }
 
+    /// The file as Word reads it, not as our importer does.
+    fn word(doc: &Document, story: &Story) -> craft_wordmodel::Document {
+        craft_docx::read(&docx(doc, story, None).unwrap().0).unwrap()
+    }
+
+    /// Two styles of a document stay two in the file, also when only case tells them apart or both are named like a
+    /// built-in one.
+    #[test]
+    fn styles_that_differ_in_case_stay_apart() {
+        let mut doc = document();
+        let names = ["Body", "BODY", "Heading 1", "heading 1"];
+        for (name, size) in names.into_iter().zip([10.0, 44.0, 20.0, 30.0]).skip(1) {
+            let other = ParagraphStyle { name: name.into(), ..doc.styles.para("Body").unwrap().clone() };
+            doc.styles_mut().paragraph.push(ParagraphStyle { chars: CharAttrs { size: Some(size), ..Default::default() }, ..other });
+        }
+        let mut st = Story::with_text(StoryId(1), "a\nb\nc\nd", ParaFormat::default());
+        for (r, name) in st.para_ranges().into_iter().zip(names) {
+            st.format_paras(r.start..r.start, |p| p.style = name.into());
+        }
+        let word = word(&doc, &st);
+        let sizes: Vec<_> = (0..4)
+            .map(|i| {
+                let id = word.body[i].as_para().unwrap().props.style.clone().unwrap();
+                word.styles.styles.iter().find(|s| s.id == id).and_then(|s| s.chr.size)
+            })
+            .collect();
+        assert_eq!(sizes, [Some(10.0), Some(44.0), Some(20.0), Some(30.0)]);
+    }
+
+    /// Where both styles of a run set a toggle the run says the value itself, and so does a run that goes back to what
+    /// its paragraph style says against its character style. One that looks like its styles says nothing.
+    #[test]
+    fn a_run_says_what_its_two_styles_do_not_settle() {
+        let mut doc = document();
+        let bold = || CharAttrs { font_style: Some("Bold".into()), ..Default::default() };
+        let strong = CharacterStyle { name: "Strong".into(), based_on: None, chars: bold(), shortcut: String::new() };
+        doc.styles_mut().character.push(strong);
+        doc.styles_mut().paragraph.iter_mut().find(|s| s.name == "Title").unwrap().chars = bold();
+        let mut st = Story::with_text(StoryId(1), "both\nplain undone", ParaFormat::default());
+        st.format_paras(0..1, |p| p.style = "Title".into());
+        st.format_paras(5..6, |p| p.style = "Body".into());
+        st.format_chars(0..st.len(), |f| f.style = "Strong".into());
+        st.format_chars(11..st.len(), |f| f.over = CharAttrs { font_style: Some("Regular".into()), ..Default::default() });
+        let word = word(&doc, &st);
+        let bold = |p: usize, run: usize| word.body[p].as_para().unwrap().runs[run].props.bold;
+        assert_eq!([bold(0, 0), bold(1, 0), bold(1, 1)], [Some(true), None, Some(false)]);
+    }
+
+    /// Word measures a right-to-left paragraph from its right edge. One that differs from its style in the direction
+    /// alone says the sides that changes, and a table keeps its first column on the right.
+    #[test]
+    fn right_to_left_text_keeps_its_sides() {
+        let mut doc = document();
+        let sides = ParaAttrs { align: Some(Align::Right), left_indent: Some(6.0), right_indent: Some(24.0), ..Default::default() };
+        doc.styles_mut().paragraph.iter_mut().find(|s| s.name == "Body").unwrap().para = sides;
+        let mut st = Story::with_text(StoryId(1), "\u{5E9}\u{5DC}\u{5D5}\u{5DD}", ParaFormat::default());
+        st.format_paras(0..1, |p| {
+            p.style = "Body".into();
+            p.para.direction = Some(TextDirection::RightToLeft);
+        });
+        let mut t = Table::new(1, 1, 2, 0, 0, 200.0);
+        t.options.direction = TextDirection::RightToLeft;
+        st.insert_table(st.len(), t);
+        let word = word(&doc, &st);
+        let p = &word.body[0].as_para().unwrap().props;
+        assert_eq!((p.bidi, p.align), (Some(true), Some(props::Align::Left)));
+        assert_eq!((p.indent_left, p.indent_right), (Some(24.0), Some(6.0)));
+        assert!(word.body.iter().find_map(|b| b.as_table()).unwrap().props.bidi_visual);
+    }
+
     /// Merged cells keep their place, and a table that ends the story still has its text.
     #[test]
     fn tables_keep_their_cells() {
@@ -753,9 +803,10 @@ mod tests {
             st.insert(0, &OBJECT_MARK.to_string());
         }
         st.objects = vec![Arc::default(), Arc::default()];
+        st.insert(st.len(), &format!("{SECTION_MARKER}{SECTION_MARKER}{INDENT_HERE}"));
         let (got, warnings) = back(&doc, &st);
         assert_eq!(got.story.notes.first().map(|n| n.text.text.as_str()), Some("a note"));
-        assert_eq!(warnings, ["2 anchored objects not exported"]);
+        assert_eq!(warnings, ["2 anchored objects not exported", "1 indent to here character not exported", "2 section markers not exported"]);
     }
 
     /// Control characters, the model's own object character and a very long paragraph still give a file that opens.
