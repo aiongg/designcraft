@@ -120,23 +120,3 @@ fn an_inset_takes_the_width_off_every_edge() {
         }
     }
 }
-
-/// The shape of something painted at half opacity, or half of it so, is that of an opaque one: only the pixels its edge
-/// crosses are partly covered.
-#[test]
-fn a_painted_shape_does_not_depend_on_opacity() {
-    let (w, h) = (9, 5);
-    // Columns 1 to 7 painted, the first of them half covered; from column 4 on at half opacity.
-    let row = |solid: u32, thin: u32| [0, solid / 2, solid, solid, thin, thin, thin, thin, 0].map(|v| v as u8);
-    let picture = |solid, thin| -> Vec<u8> { (0..h).flat_map(|y| if y == 0 || y == h - 1 { [0; 9] } else { row(solid, thin) }).collect() };
-    let opaque = shape_cover(&picture(255, 255), w, h);
-    assert_eq!(opaque[2 * w..3 * w], [0, 127, 255, 255, 255, 255, 255, 255, 0]);
-    for (solid, thin) in [(128, 128), (3, 3)] {
-        let other = shape_cover(&picture(solid, thin), w, h);
-        assert!(other.iter().zip(&opaque).all(|(a, b)| a.abs_diff(*b) <= 45), "{solid}, {thin}: {other:?}");
-    }
-    // Where the two meet, away from the outer edge, there is no edge; nor does a trace of paint vanish.
-    let mixed = shape_cover(&picture(255, 128), w, h);
-    assert_eq!(mixed[2 * w + 2..2 * w + 8], [255; 6]);
-    assert!(shape_cover(&[0, 1, 0, 0, 255, 0], 3, 2).iter().filter(|c| **c > 0).count() == 2);
-}

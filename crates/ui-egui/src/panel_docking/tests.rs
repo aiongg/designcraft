@@ -2010,6 +2010,63 @@ fn paragraph_panel_menu_is_on_its_tab_strip() {
     assert!(convert.accesskit_node().is_disabled(), "a row the app does not do yet is disabled");
 }
 
+/// The Effects panel's menu on its tab strip: Show Options is checked once chosen and then reads Hide Options, Clear
+/// Effects can run only while a selected level has effects, and a level of Copy Effects To runs with that level.
+#[test]
+fn effects_panel_menu_is_on_its_tab_strip() {
+    use egui::accesskit::Toggled;
+    let mut app = app();
+    app.run("file.new", json!({})).unwrap();
+    let id = app.run("frame.create", json!({"rect": [72, 72, 300, 200]})).unwrap()["id"].as_u64().unwrap();
+    app.run("selection.set", json!({"ids": [id]})).unwrap();
+    app.run("window.panel.float", json!({"panel": "effects", "x": 150, "y": 170, "width": 300, "height": 380})).unwrap();
+    let mut h = shipping_window(app);
+    let window = floating_windows(&h.state().app)
+        .into_iter()
+        .find(|(groups, _)| groups.iter().any(|(panels, _)| panels.iter().any(|p| p == "effects")))
+        .expect("the Effects window")
+        .1;
+    let click = |h: &mut Harness<'static, Shipping>, at: Pos2| {
+        h.event(Event::PointerMoved(at));
+        shipping_steps(h, 1);
+        for pressed in [true, false] {
+            h.event(Event::PointerButton { pos: at, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE });
+            shipping_steps(h, 1);
+        }
+        shipping_steps(h, 3);
+    };
+    let open_menu = |h: &mut Harness<'static, Shipping>| {
+        let opener = h
+            .query_all_by_role_and_label(Role::Button, "Panel Menu")
+            .map(|node| node.rect())
+            .find(|r| window.contains(r.center()))
+            .expect("a Panel Menu button");
+        click(h, opener.center());
+    };
+    let row = |h: &Harness<'static, Shipping>, name: &str| {
+        let node = shown_node(h, name).unwrap_or_else(|| panic!("the menu lists {name}: {:?}", named_nodes(h, name)));
+        (node.rect().center(), node.accesskit_node().toggled(), node.accesskit_node().is_disabled())
+    };
+    open_menu(&mut h);
+    assert!(row(&h, "Clear Effects").2, "nothing to clear");
+    let (at, checked, _) = row(&h, "Show Options");
+    assert_eq!(checked, Some(Toggled::False));
+    click(&mut h, at);
+    assert!(h.state().app.ui.effects_show_options);
+    h.state_mut().app.run("object.dropShadow", json!({"on": true})).unwrap();
+    shipping_steps(&mut h, 2);
+    open_menu(&mut h);
+    assert_eq!(row(&h, "Hide Options").1, Some(Toggled::True));
+    assert!(!row(&h, "Clear Effects").2, "the object has a shadow");
+    let to = row(&h, "Copy Effects To").0;
+    click(&mut h, to);
+    let fill = row(&h, "Fill").0;
+    click(&mut h, fill);
+    let item = h.state().app.session.active().unwrap().doc.item(designcraft_doc::ItemId(id)).unwrap().clone();
+    assert!(item.transparency(designcraft_doc::Level::Fill).unwrap().effects.drop_shadow.on, "copied to the fill");
+    assert!(item.effects.drop_shadow.on, "and kept on the object");
+}
+
 /// A column of named icon groups is wide enough to show its longest panel name in full, in a language whose names are
 /// longer than English's.
 #[test]

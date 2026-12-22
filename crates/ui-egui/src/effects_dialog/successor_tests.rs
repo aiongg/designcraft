@@ -171,3 +171,110 @@ fn effects_form_angle_dial_turns_with_the_keyboard() {
     assert_eq!(wrap_angle(-180.0), 180.0);
     assert_eq!(wrap_angle(540.0), 180.0);
 }
+
+/// For a group the Transparency page has Isolate Blending and Knockout Group, which OK sets with the other edits in one undo
+/// step; for an object that is no group it has neither.
+#[test]
+fn effects_form_sets_a_groups_options_with_its_other_edits() {
+    let (mut app, a) = app_with_frame();
+    let b = app.run("frame.create", json!({"rect": [400, 100, 500, 200]})).unwrap()["id"].as_u64().unwrap();
+    let group = app.run("object.group", json!({"ids": [a, b]})).unwrap()["id"].as_u64().unwrap();
+    app.run("selection.set", json!({"ids": [group]})).unwrap();
+    open(&mut app, "transparency").unwrap();
+    let mut h = kit::harness_sized(app, vec2(1400.0, 1000.0));
+    let u0 = kit::undo_steps(&h);
+    for option in ["Isolate Blending", "Knockout Group"] {
+        kit::click(&mut h, &[Role::CheckBox], option, 0);
+    }
+    kit::type_and_commit(&mut h, "Opacity:", 0, "40");
+    kit::click(&mut h, &[Role::Button], "OK", 0);
+    assert!(h.state().ui.dialog.is_none());
+    let it = h.state().session.doc().unwrap().doc.item(designcraft_doc::ItemId(group)).unwrap().clone();
+    assert!(it.isolate && it.knockout && it.opacity < 0.5, "{} {} {}", it.isolate, it.knockout, it.opacity);
+    assert_eq!(kit::undo_steps(&h), u0 + 1, "one undo step");
+    st(&mut h).run("selection.set", json!({"ids": [a]})).unwrap();
+    open(st(&mut h), "transparency").unwrap();
+    kit::steps(&mut h, 4);
+    assert!(h.query_all_by_label_contains("Knockout Group").next().is_none(), "a frame has no group options");
+}
+
+/// The notes the dialog shows under a blend mode: the caution for a spot color, and the advice about the blend space.
+fn blend_notes(h: &egui_kittest::Harness<'static, DesignApp>) -> (Option<String>, bool) {
+    let caution = h
+        .query_all_by_label_contains("unwanted colors")
+        .next()
+        .and_then(|n| n.accesskit_node().label().map(|l| l.to_string()).or_else(|| n.value().map(|v| v.to_string())));
+    (caution, h.query_all_by_label_contains("blend space changes").next().is_some())
+}
+
+/// What is said aloud over a few frames.
+fn said(h: &mut egui_kittest::Harness<'static, DesignApp>) -> Vec<String> {
+    let mut said = Vec::new();
+    for _ in 0..4 {
+        kit::steps(h, 1);
+        said.extend(craft_ui::runtime::frame::take_output(&h.ctx).announcements);
+    }
+    said
+}
+
+/// A blend mode that can add unwanted colors to a spot color has a caution under it, said aloud when an edit brings it;
+/// Difference and Exclusion have the blend space advice, with or without a spot color. A spot color converted to process
+/// has no caution.
+#[test]
+fn effects_form_cautions_a_blend_mode_on_a_spot_color() {
+    let (mut app, id) = app_with_frame();
+    app.run("swatch.create", json!({"name": "Brand Gold", "spot": true, "color": {"c": 0, "m": 40, "y": 80, "k": 10}})).unwrap();
+    app.run("object.fill", json!({"swatch": "Brand Gold"})).unwrap();
+    open(&mut app, "transparency").unwrap();
+    let mut h = kit::harness_sized(app, vec2(1400.0, 1000.0));
+    for (mode, cautioned, advised) in
+        [("Difference", true, true), ("Multiply", false, false), ("Luminosity", true, false), ("Normal", false, false), ("Exclusion", true, true)]
+    {
+        let _ = said(&mut h);
+        let d = st(&mut h).ui.dialog.as_mut().unwrap();
+        d.fields.insert("blend".into(), json!(mode));
+        mark_edited(d, &["blend"]);
+        let heard: Vec<String> = said(&mut h).into_iter().filter(|s| s.starts_with("Caution:")).collect();
+        let (caution, advice) = blend_notes(&h);
+        assert_eq!((caution.is_some(), advice), (cautioned, advised), "{mode}: {caution:?}");
+        assert_eq!(heard.len(), usize::from(cautioned), "{mode}: {heard:?}");
+        assert!(caution.is_none_or(|c| c.starts_with(mode) && c.contains("Brand Gold") && heard[0].contains(&c)), "{mode}: {heard:?}");
+    }
+    kit::click(&mut h, &[Role::Button], "OK", 0);
+    let blend = h.state().session.doc().unwrap().doc.item(designcraft_doc::ItemId(id)).unwrap().blend;
+    assert_eq!(blend, designcraft_color::BlendMode::Exclusion, "a caution never refuses the mode");
+    // The mode stands as the dialog opens: the caution is shown, and not said as if an edit had brought it.
+    open(st(&mut h), "transparency").unwrap();
+    let heard = said(&mut h);
+    assert!(blend_notes(&h).0.is_some() && !heard.iter().any(|s| s.starts_with("Caution:")), "{heard:?}");
+    kit::click(&mut h, &[Role::Button], "Cancel", 0);
+    st(&mut h).run("ink.options", json!({"ink": "Brand Gold", "toProcess": true})).unwrap();
+    open(st(&mut h), "transparency").unwrap();
+    kit::steps(&mut h, 4);
+    assert_eq!(blend_notes(&h), (None, true), "converted to process");
+}
+
+/// An effect's own Mode has the caution on its own page only, while the effect is on; OK sets it all the same.
+#[test]
+fn effects_form_cautions_an_effects_mode_on_its_page() {
+    let (mut app, id) = app_with_frame();
+    app.run("swatch.create", json!({"name": "Brand Gold", "spot": true, "color": {"c": 0, "m": 40, "y": 80, "k": 10}})).unwrap();
+    app.run("object.fill", json!({"swatch": "Brand Gold"})).unwrap();
+    open(&mut app, "dropShadow").unwrap();
+    let mut h = kit::harness_sized(app, vec2(1400.0, 1000.0));
+    assert_eq!(blend_notes(&h), (None, false), "a shadow starts in Multiply");
+    set(st(&mut h).ui.dialog.as_mut().unwrap(), &["dropShadow", "mode"], json!("Exclusion"));
+    kit::steps(&mut h, 4);
+    let (caution, advice) = blend_notes(&h);
+    assert!(advice && caution.is_some_and(|c| c.starts_with("Exclusion") && c.contains("Brand Gold")));
+    for (page, on, noted) in [("transparency", true, false), ("dropShadow", false, false), ("dropShadow", true, true)] {
+        let d = st(&mut h).ui.dialog.as_mut().unwrap();
+        d.fields.insert("page".into(), json!(page));
+        set(d, &["dropShadow", "on"], json!(on));
+        kit::steps(&mut h, 4);
+        let (caution, advice) = blend_notes(&h);
+        assert_eq!((caution.is_some(), advice), (noted, noted), "{page}, shadow on: {on}");
+    }
+    kit::click(&mut h, &[Role::Button], "OK", 0);
+    assert_eq!(fx(&h, id).drop_shadow.mode, designcraft_color::BlendMode::Exclusion);
+}

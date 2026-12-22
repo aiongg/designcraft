@@ -105,6 +105,12 @@ pub fn blend_cautions(doc: &Document, cache: &Cache, item: &Item, level: Level) 
     modes.into_iter().map(|(effect, mode)| BlendCaution { item: item.id, level, effect, mode, spots: spots.clone() }).collect()
 }
 
+/// Whether `mode` looks clearly different in another transparency blend space, with or without a
+/// spot color: the advice `differenceBlendSpace` of `object.blendCaution`.
+pub fn depends_on_blend_space(mode: BlendMode) -> bool {
+    matches!(mode, BlendMode::Difference | BlendMode::Exclusion)
+}
+
 fn blend_caution(s: &mut Session, p: &Value) -> Result<Value> {
     const ID: &str = "object.blendCaution";
     let blend = match p.get("blend") {
@@ -120,7 +126,7 @@ fn blend_caution(s: &mut Session, p: &Value) -> Result<Value> {
         if let Some(b) = blend {
             t.blend = b;
         }
-        difference |= modes(&t).iter().any(|(_, m)| matches!(m, BlendMode::Difference | BlendMode::Exclusion));
+        difference |= modes(&t).iter().any(|(_, m)| depends_on_blend_space(*m));
         it.set_transparency(level, t);
         cautions.extend(blend_cautions(d, &s.cache, &it, level).iter().map(BlendCaution::json));
     }

@@ -164,6 +164,48 @@ pub(crate) fn targets(app: &DesignApp) -> Vec<designcraft_doc::ItemId> {
     designcraft_engine::cmd::text_frame_options_frames(&app.session)
 }
 
+/// The current level follows the selection: Text when the Type tool starts a text selection, Graphic when Direct
+/// Selection selects a placed graphic, Object when the selection lacks the level. The Effects panel and the Control bar
+/// both call it in every pass; the one that sees the change first says it aloud, in a pass that is shown. `group`:
+/// the first selected object is a group.
+pub(crate) fn follow_level(app: &mut DesignApp, ui: &egui::Ui, info: &LevelsInfo, group: bool) {
+    // An announcement waiting for a pass that is shown.
+    let waiting = egui::Id::unique("effects-level-announcement");
+    if crate::panels::properties::effects_menu::follow(app, &info.available) {
+        let level = crate::i18n::tr(&app.ui.language, level_label(app.ui.effects_level, group));
+        let said = crate::i18n::tr(&app.ui.language, "Effects level: {level}").replace("{level}", level);
+        ui.data_mut(|d| d.insert_temp(waiting, said));
+    }
+    if !ui.is_sizing_pass()
+        && !craft_ui_widgets::runtime::measure::active(ui.ctx())
+        && let Some(said) = ui.data_mut(|d| d.remove_temp::<String>(waiting))
+    {
+        craft_ui_widgets::contract::announce(ui.ctx(), said, craft_ui_widgets::contract::Politeness::Polite);
+    }
+}
+
+/// What the fx menu of the Effects panel and of the Control bar shows for one level.
+pub(crate) struct FxMenu {
+    /// The effects turned on there, as their pages.
+    pub(crate) applied: Vec<&'static str>,
+    /// Every effect: its page and its name.
+    pub(crate) effects: Vec<(&'static str, String)>,
+    /// The button's accessible name: "Effects" and the names of the effects turned on.
+    pub(crate) name: String,
+}
+
+impl FxMenu {
+    /// The menu for `level` as `first`, the first selected object, has it: the dialog a row opens starts from that object.
+    pub(crate) fn of(lang: &str, first: Option<&designcraft_doc::Item>, level: Level) -> FxMenu {
+        let tr = |s: &str| crate::i18n::tr(lang, s).to_owned();
+        let applied = first.and_then(|it| it.transparency(level)).map(|t| applied_pages(&t.effects)).unwrap_or_default();
+        let effects: Vec<(&'static str, String)> = PAGES.iter().skip(1).map(|(page, label)| (*page, tr(label))).collect();
+        let on = effects.iter().filter(|(page, _)| applied.contains(page)).map(|(_, name)| name.clone());
+        let name = std::iter::once(tr("Effects")).chain(on).collect::<Vec<_>>().join(", ");
+        FxMenu { applied, effects, name }
+    }
+}
+
 /// The page an effect command opens (Object › Effects › Drop Shadow…, its shortcut).
 pub fn page_of_command(id: &str) -> Option<&'static str> {
     Some(match id {
@@ -192,13 +234,30 @@ const FINISH_INTERACTION: &str = "Finish the action in progress before you open 
 pub fn open(app: &mut DesignApp, page: &str) -> Result<(), String> {
     // The current level follows the selection here too, for a menu choice made before the panel showed it.
     if let Some(info) = levels_info(app) {
-        let (text, content) =
-            app.session.active().map(|st| (st.selection.items.is_empty() && st.selection.text.is_some(), st.selection.content)).unwrap_or_default();
-        let doc = app.session.active().map(|st| st.identity_epoch);
-        app.ui.follow_effects_level(doc, text, content, &info.available);
+        follow_selection(app, &info);
     }
     let level = app.ui.effects_level;
     open_at(app, Some(page), level)
+}
+
+/// The UI command `effects.dialog {page?, level?}`: the dialog on `page` (default Transparency) at `level`, or without
+/// one at the Effects panel's current level. A level the selection lacks is an error, not another level's settings.
+pub(crate) fn command(app: &mut DesignApp, p: &Value) -> Result<Value, String> {
+    let page = p.get("page").and_then(Value::as_str).unwrap_or("transparency");
+    let asked = match p.get("level") {
+        None | Some(Value::Null) => return open(app, page).map(|()| Value::Null),
+        Some(v) => v,
+    };
+    let Some(level) = asked.as_str().and_then(Level::parse) else {
+        return Err(format!("unknown level {asked}: object, stroke, fill, text or graphic"));
+    };
+    if levels_info(app).is_some_and(|info| !info.available.contains(&level)) {
+        let e = crate::i18n::tr(&app.ui.language, "The selection has no {level} level.");
+        let e = e.replace("{level}", crate::i18n::tr(&app.ui.language, level.label()));
+        app.status(e.clone());
+        return Err(e);
+    }
+    open_at(app, Some(page), level).map(|()| Value::Null)
 }
 
 /// Open the dialog as [`open`] does, showing `level` (the first level the selection has when it
@@ -222,6 +281,7 @@ pub fn open_at(app: &mut DesignApp, page: Option<&str>, level: Level) -> Result<
         return Err("Select an object.".into());
     };
     let (uid, state, content) = (st.uid, doc_state(st, &ids), st.selection.content);
+    let (isolate, knockout) = (it.isolate, it.knockout);
     let available: Vec<Level> =
         levels_info(app).map(|info| info.available).filter(|a| !a.is_empty()).unwrap_or_else(|| it.levels_available(content).to_vec());
     let level = if available.contains(&level) { level } else { available.first().copied().unwrap_or_default() };
@@ -241,7 +301,7 @@ pub fn open_at(app: &mut DesignApp, page: Option<&str>, level: Level) -> Result<
     };
     let shown = levels.get(level.id()).cloned().unwrap_or(Value::Null);
     let fields = json!({"ids": ids, "levels": levels, "level": level.id(), "group": it.is_group(), "fx": shown["fx"],
-        "opacity": shown["opacity"], "blend": shown["blend"], "preview": true, "page": page});
+        "opacity": shown["opacity"], "blend": shown["blend"], "preview": true, "page": page, "isolate": isolate, "knockout": knockout});
     let mut d = Dialog::new(ID, fields);
     d.fields.insert(DOC.into(), json!(uid));
     d.fields.insert(DOC_STATE.into(), state);
@@ -262,7 +322,8 @@ pub fn open_at(app: &mut DesignApp, page: Option<&str>, level: Level) -> Result<
 const OPENED: &str = "_opened";
 
 /// The settings the user edited, each as its level and its path in that level's draft:
-/// `["fill", "fx", "dropShadow", "size"]`, `["object", "opacity"]`, `["text", "blend"]`. The
+/// `["fill", "fx", "dropShadow", "size"]`, `["object", "opacity"]`, `["text", "blend"]`, or a group's
+/// own option, `["object", "isolate"]`. The
 /// dialog opens on the first object's values, so an edit that ends on the value that object has
 /// leaves the draft equal to what it opened with; [`params`] still sends each edited setting, for
 /// the other objects of the selection.
@@ -282,6 +343,14 @@ fn mark_edited(d: &mut Dialog, path: &[&str]) {
     {
         all.push(key);
     }
+}
+
+/// A group's own options in the draft, which `object.effects` takes by the same names.
+const GROUP_OPTIONS: [&str; 2] = ["isolate", "knockout"];
+
+/// Whether the shown level takes the group options: a group's object level, which is the only one it has.
+fn takes_group_options(d: &Dialog) -> bool {
+    d.fields.get("group").and_then(Value::as_bool).unwrap_or(false) && d.fields.get("level").and_then(Value::as_str) == Some(Level::Object.id())
 }
 
 /// Records the user's switch of `page`'s effect on or off on the shown level (by its box, by
@@ -417,7 +486,7 @@ pub(crate) fn switch(fx: &mut Value, page: &str, on: bool) {
 /// blend mode that differ or were edited. The dialog opens on the first object's values, so a
 /// setting the user left alone stays as each object has it, and one the user edited is set on
 /// every object, also where it ended on the first object's value. A level the dialog has no opened
-/// values for gets all three.
+/// values for gets all three. Isolate Blending and Knockout Group are sent once the user edited them.
 pub fn params(d: &Dialog) -> Value {
     let opened = d.fields.get(OPENED).and_then(Value::as_object);
     let edited: Vec<Vec<&str>> = d
@@ -475,6 +544,13 @@ pub fn params(d: &Dialog) -> Value {
     if let Some(a) = d.fields.get(GLOBAL_ALTITUDE).and_then(Value::as_f64) {
         p["globalAltitude"] = json!(a);
     }
+    for option in GROUP_OPTIONS {
+        if edited.iter().any(|path| *path == [Level::Object.id(), option])
+            && let Some(on) = d.fields.get(option).and_then(Value::as_bool)
+        {
+            p[option] = json!(on);
+        }
+    }
     p
 }
 
@@ -491,9 +567,10 @@ fn changed_fields(now: &Value, was: &Value) -> Option<Value> {
     }
 }
 
-/// Whether `params` change anything: a level or the global light.
+/// Whether `params` change anything: a level, the global light or a group option.
 fn changes(p: &Value) -> bool {
-    p["levels"].as_object().is_some_and(|l| !l.is_empty()) || p.get("globalLight").is_some() || p.get("globalAltitude").is_some()
+    p["levels"].as_object().is_some_and(|l| !l.is_empty())
+        || [GLOBAL_LIGHT, GLOBAL_ALTITUDE].iter().chain(&GROUP_OPTIONS).any(|key| p.get(*key).is_some())
 }
 
 /// The global light angle as changed in the dialog (an Angle field with Use Global Light on).
@@ -685,6 +762,7 @@ fn summary(lang: &str, d: &Dialog) -> String {
 /// The Effects dialog's form under the framework's dialog host.
 pub(crate) const FORM: crate::dialogs::framework::Form = crate::dialogs::framework::Form::new(form::show).width(720.0);
 
+pub(crate) mod caution;
 pub(crate) mod form;
 
 #[cfg(test)]

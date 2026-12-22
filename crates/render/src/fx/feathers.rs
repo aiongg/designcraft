@@ -14,6 +14,7 @@ use vello_cpu::color::PremulRgba8;
 use vello_cpu::peniko::{self, BlendMode, Compose, Mix};
 use vello_cpu::{Pixmap, RenderContext, kurbo};
 
+use super::groups::outside;
 use super::noise::{Grain, GrainKind, apply_fade_noise};
 use super::shadows::dilate;
 use super::{Caster, MAX_BLUR_SPREAD, blur, bound, drawn_as_group, max_scale, painted_reach, text_margin};
@@ -88,32 +89,13 @@ fn window(c: &RenderContext) -> Rect {
 /// What an object paints, pixel by pixel, on a grid along the object's own axes (or turned from them), so that the
 /// fades keep to those axes when the object is turned on the page.
 struct Cover {
-    /// How much of each pixel the painted shape covers ([`shape_cover`]), row by row.
+    /// How much of each pixel the painted shape covers, however opaque the paint is, row by row.
     pixels: Vec<u8>,
     w: usize,
     h: usize,
     /// Pixels to a point of the object's space.
     scale: f64,
     to_spread: Affine,
-}
-
-/// How much of each pixel lies inside the shape painted as `alpha` (`w` × `h`). How opaque the paint is does not count:
-/// only a pixel beside an unpainted one is an edge, covered as much as its alpha against the most opaque one next to
-/// it says. A half-transparent object has the shape of an opaque one, and there is no edge where two objects overlap.
-fn shape_cover(alpha: &[u8], w: usize, h: usize) -> Vec<u8> {
-    let mut out = alpha.to_vec();
-    for (i, o) in out.iter_mut().enumerate().filter(|(_, o)| !matches!(**o, 0 | 255)) {
-        let (x, y) = (i % w, i / w);
-        let (mut least, mut most) = (*o, *o);
-        for ny in y.saturating_sub(1)..=(y + 1).min(h - 1) {
-            for nx in x.saturating_sub(1)..=(x + 1).min(w - 1) {
-                let a = alpha[ny * w + nx];
-                (least, most) = (least.min(a), most.max(a));
-            }
-        }
-        *o = if least > 0 { 255 } else { ((u32::from(*o) * 255 + u32::from(most) / 2) / u32::from(most)).max(1) as u8 };
-    }
-    out
 }
 
 /// One of the four directions a directional feather fades in, in the order of its widths.
@@ -435,7 +417,7 @@ impl Renderer {
         let (alpha, w, h, to_spread) = silhouette?.pixels();
         // The grid is not stretched, so one number says how large its pixels are.
         let point = max_scale(who.xf.inverse() * to_spread).filter(|k| *k > 0.0)?;
-        Some(Cover { pixels: shape_cover(&alpha, w, h), w, h, scale: 1.0 / point, to_spread })
+        Some(Cover { pixels: outside(&alpha, w, h).into_iter().map(|a| 255 - a).collect(), w, h, scale: 1.0 / point, to_spread })
     }
 
     /// What `who` paints, inset for its basic feather.

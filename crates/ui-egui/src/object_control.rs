@@ -47,10 +47,13 @@ pub(crate) mod framework {
     use crate::panels::{self, properties};
     use craft_theme::ControlSize;
     use craft_ui_widgets::buttons::IconButton;
-    use craft_ui_widgets::contract::{Bind, Props as _, Show as _};
+    use craft_ui_widgets::contract::{Bind, PopupKind, Props as _, Show as _, ShowContainer as _, Trigger};
     use craft_ui_widgets::display::Divider;
+    use craft_ui_widgets::menu::{Menu, MenuItem};
     use craft_ui_widgets::primitives::IconSpec;
-    use craft_ui_widgets::runtime::env::with_env;
+    use craft_ui_widgets::runtime::env::{UnitKind, with_env};
+    use craft_ui_widgets::text::{NumberField, StepArrows};
+    use designcraft_doc::Level;
     use designcraft_geom::{Unit, corners::CornerShape};
     use egui::{Rect, Sense, Ui, vec2};
     use serde_json::{Value, json};
@@ -149,6 +152,161 @@ pub(crate) mod framework {
         picked.filter(|picked| Some(picked) != held.as_ref())
     }
 
+    /// The icon of the level button while `level` is the current one; `group`: the object level is a group's.
+    fn level_icon(level: Level, group: bool) -> &'static str {
+        match level {
+            Level::Object if group => "pf-add",
+            Level::Object => "shape-rect",
+            Level::Stroke => "panel-stroke",
+            Level::Fill => "fill-proxy",
+            Level::Text => "tool-type",
+            Level::Graphic => "tool-rect-frame",
+        }
+    }
+
+    /// What the Control bar's fx menu runs.
+    #[derive(Clone, Copy)]
+    enum FxRow {
+        /// Drop Shadow on or off, without the dialog.
+        DropShadow,
+        /// The Effects dialog on this page, its effect turned on.
+        Page(&'static str),
+        ClearEffects,
+        ClearAll,
+    }
+
+    /// The transparency controls of the selected objects at the Effects panel's current level, which they share with
+    /// the panel: the level button with its menu, the level's opacity, and the fx menu. Without a selection all three
+    /// are disabled.
+    fn effects_cells(app: &mut DesignApp, ui: &mut Ui, rect: Rect, selected: bool) {
+        use crate::effects_dialog::{self as effects, FxMenu, level_label};
+        let language = app.ui.language.clone();
+        let tr = |text: &str| crate::i18n::tr(&language, text).to_owned();
+        let info = if selected { effects::levels_info(app) } else { None };
+        let on = info.is_some();
+        fn first(app: &DesignApp) -> Option<&designcraft_doc::Item> {
+            let st = app.session.active()?;
+            st.doc.item(*st.selection.items.first()?)
+        }
+        let group = on && first(app).is_some_and(|it| it.is_group());
+        if let Some(info) = &info {
+            effects::follow_level(app, ui, info, group);
+        }
+        let level = if on { app.ui.effects_level } else { Level::Object };
+        let label = tr("Apply Effects To: {level}").replace("{level}", &tr(level_label(level, group)));
+        let picked = cell(ui, rect, 138.0, 0, 20.0, on, |ui, at| {
+            let opener = IconButton::new(IconSpec::svg(crate::icons::id(level_icon(level, group))))
+                .id(id("effects_level"))
+                .label(label.clone())
+                .tooltip(label.clone())
+                .glyphs(craft_ui_widgets::style::GlyphRole::Tool)
+                .popup(PopupKind::Menu)
+                .show_at(ui, crate::icons::small_button_at(ui, at));
+            let menu = id("effects_level_menu");
+            Menu::new(tr("Apply Effects To"))
+                .id(menu)
+                .opened_by(&opener, Trigger::Click)
+                .show(ui, |ui, _| {
+                    let mut picked = None;
+                    for each in info.iter().flat_map(|info| info.available.iter().copied()) {
+                        if MenuItem::new(tr(level_label(each, group))).id(menu.with(each.id())).radio_mark(each == level).show(ui).ran {
+                            picked = Some(each);
+                        }
+                    }
+                    picked
+                })
+                .inner
+                .flatten()
+        });
+        let values = info.as_ref().and_then(|info| info.values(level));
+        // Objects whose opacities differ show "Mixed", and a typed value sets them all.
+        let opacity = values.map(|v| v.opacity.map(|o| (f64::from(o) * 100.0).round()));
+        let mixed = opacity == Some(None);
+        let shown = if mixed { craft_behavior::Mixed::Mixed } else { craft_behavior::Mixed::Same(opacity.flatten()) };
+        let typed = cell(ui, rect, 158.0, 0, 66.0, on, |ui, at| {
+            let field = NumberField::new(tr("Opacity"), Bind::given(shown))
+                .id(id("opacity"))
+                .enabled(on)
+                .unit_kind(UnitKind::Percent)
+                .range(0.0..=100.0)
+                .step_arrows(StepArrows::Leading)
+                .mixed_word(mixed);
+            // An unfinished edit belongs to these objects and this level: it never lands on another.
+            let field = match kit::object_edit_target(app) {
+                Some(target) => field.edit_target(target.with(level.id())),
+                None => field,
+            };
+            field.show_at(ui, at).edit.events.committed().copied()
+        });
+        let editable = on && crate::menus::enabled(app, "object.clearEffects");
+        let fx = FxMenu::of(&language, first(app), level);
+        let ran = cell(ui, rect, 138.0, 1, 20.0, editable, |ui, at| {
+            let opener = IconButton::new(IconSpec::svg(crate::icons::id("fx")))
+                .id(id("effects"))
+                .label(fx.name.clone())
+                .tooltip(tr("Effects"))
+                .selected(on && !fx.applied.is_empty())
+                .glyphs(craft_ui_widgets::style::GlyphRole::Tool)
+                .popup(PopupKind::Menu)
+                .show_at(ui, crate::icons::small_button_at(ui, at));
+            let rows: Vec<(FxRow, String, bool)> = fx
+                .effects
+                .iter()
+                .map(|(page, name)| {
+                    let applied = fx.applied.contains(page);
+                    if *page == "dropShadow" {
+                        (FxRow::DropShadow, name.clone(), applied)
+                    } else {
+                        (FxRow::Page(*page), format!("{name}…"), applied)
+                    }
+                })
+                .collect();
+            let rows: Vec<_> = rows
+                .iter()
+                .map(|(key, label, applied)| kit::MenuRow { key: *key, label, checked: Some(*applied), enabled: true, shortcut: None })
+                .collect();
+            let (clear, clear_all) = (tr("Clear Effects"), tr("Clear All Transparency"));
+            let clears = vec![
+                kit::MenuRow {
+                    key: FxRow::ClearEffects,
+                    label: &clear,
+                    checked: None,
+                    enabled: values.is_some_and(|v| v.has_effects()),
+                    shortcut: None,
+                },
+                kit::MenuRow { key: FxRow::ClearAll, label: &clear_all, checked: None, enabled: true, shortcut: None },
+            ];
+            kit::menu(ui, id("effects_menu"), &tr("Effects"), &opener, &[rows, clears])
+        });
+        if let Some(Some(percent)) = typed
+            && percent.is_finite()
+        {
+            let _ = app.run("object.opacity", json!({"opacity": (percent / 100.0).clamp(0.0, 1.0), "level": level.id()}));
+        }
+        match ran {
+            Some(FxRow::DropShadow) => {
+                let _ = app.run("object.dropShadow", json!({"on": !fx.applied.contains(&"dropShadow"), "level": level.id()}));
+            }
+            Some(FxRow::Page(page)) => {
+                // A refusal is on the status line.
+                let _ = effects::open(app, page);
+            }
+            Some(FxRow::ClearEffects) => {
+                let _ = app.run("object.clearEffects", json!({"level": level.id()}));
+            }
+            Some(FxRow::ClearAll) => {
+                // A Direct-Selected graphic shows only its Graphic level: that one is cleared.
+                let p = if level == Level::Graphic { json!({"level": level.id(), "opaque": true}) } else { json!({"opaque": true}) };
+                let _ = app.run("object.clearEffects", p);
+            }
+            None => {}
+        }
+        // Last: what was typed in this pass belongs to the level the field showed.
+        if let Some(level) = picked {
+            app.ui.select_effects_level(level);
+        }
+    }
+
     /// The four text-frame vertical justification buttons of the object Control panel: Top and
     /// Center on the first row, Bottom and Justify on the second.
     const VERTICAL_JUSTIFICATIONS: [(designcraft_doc::VerticalJustification, &str, &str); 4] = [
@@ -184,8 +342,8 @@ pub(crate) mod framework {
         Some(same.then_some(first))
     }
 
-    /// The object Control panel: reference point, X/Y/W/H, scale, rotation and shear, rotate and flip, fill, stroke
-    /// and opacity, text wrap, corners, fitting, alignment, and a text frame's columns and gutter, vertical justification, inset and auto-size.
+    /// The object Control panel: reference point, X/Y/W/H, scale, rotation and shear, rotate and flip, fill, stroke,
+    /// the effects level with its opacity and effects, text wrap, corners, fitting, alignment, and a text frame's columns and gutter, vertical justification, inset and auto-size.
     pub(super) fn show(app: &mut DesignApp, ui: &mut Ui) {
         let language = app.ui.language.clone();
         let tr = |text: &str| crate::i18n::tr(&language, text).to_owned();
@@ -314,35 +472,7 @@ pub(crate) mod framework {
             }
             let kind = info.as_ref().map_or("solid", |i| i.stroke_kind.as_str()).to_owned();
             cell(ui, rect, 36.0, 1, 94.0, selected, |ui, at| properties::stroke_type_select(app, ui, at, id("stroke_type"), &kind));
-            let opacity_label = tr("Opacity");
-            cell(ui, rect, 138.0, 0, 16.0, selected, |ui, at| kit::icon(ui, at, "opacity", Some(opacity_label.as_str()), selected));
-            if let Some(v) = cell(ui, rect, 158.0, 0, 66.0, selected, |ui, at| {
-                number(
-                    ui,
-                    at,
-                    "opacity",
-                    Number::new(&opacity_label, info.as_ref().map(|i| i.opacity * 100.0), Quantity::Percent).range(0.0, 100.0).enabled(selected),
-                )
-            }) {
-                let _ = app.run("object.opacity", json!({"opacity": v / 100.0}));
-            }
-            let shadow = info.as_ref().is_some_and(|i| i.shadow);
-            let effects = tr("Effects");
-            let ran = cell(ui, rect, 138.0, 1, 20.0, selected, |ui, at| {
-                let opener = IconButton::new(IconSpec::svg(crate::icons::id("fx")))
-                    .id(id("effects"))
-                    .label(effects.clone())
-                    .tooltip(effects.clone())
-                    .selected(shadow)
-                    .glyphs(craft_ui_widgets::style::GlyphRole::Tool)
-                    .show_at(ui, crate::icons::small_button_at(ui, at));
-                let drop_shadow = tr("Drop Shadow");
-                let rows = [vec![kit::MenuRow { key: (), label: &drop_shadow, checked: Some(shadow), enabled: true, shortcut: None }]];
-                kit::menu(ui, id("effects_menu"), &effects, &opener, &rows)
-            });
-            if ran.is_some() {
-                let _ = app.run("object.dropShadow", json!({}));
-            }
+            effects_cells(app, ui, rect, selected);
         });
         separator(ui);
         group(ui, "wrap", 68.0, |ui, rect| {

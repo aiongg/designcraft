@@ -81,6 +81,10 @@ impl DesignApp {
         use craft_ui_widgets::runtime::commands::{FirePhase, FireSource};
         for f in fired {
             let Some((_, feature)) = APP_DISPATCHED.iter().find(|(id, _)| *id == f.command.id) else { continue };
+            // Quick Apply runs the Effects… it lists itself; the panel's menu names a page.
+            if f.command.id == "effects.dialog" && f.command.params.is_null() {
+                continue;
+            }
             if f.phase == FirePhase::Press
                 && f.source != FireSource::Key
                 && let Some(Err(e)) = crate::menus::run_ui(self, &f.command.id, &f.command.params)
@@ -96,6 +100,12 @@ impl DesignApp {
     fn read_paragraph_menu(&mut self) {
         let asked = self.ui.paragraph_menu_asked;
         self.ui.paragraph_menu = asked.then(|| crate::panels::properties::paragraph_menu::panel_menu(self));
+    }
+
+    /// Reads the Effects panel menu for this frame, as [`Self::read_paragraph_menu`] does the Paragraph panel's.
+    fn read_effects_menu(&mut self) {
+        let asked = self.ui.effects_menu_asked;
+        self.ui.effects_menu = asked.then(|| crate::panels::properties::effects_menu::panel_menu(self));
     }
 
     /// Inject synthetic events (one pointer event per host iteration), retaining control
@@ -119,6 +129,7 @@ impl DesignApp {
             }
             self.run_fired(output.fired);
             self.read_paragraph_menu();
+            self.read_effects_menu();
             let mut input = self.frame_input();
             self.appearance.frame(ctx, &mut input);
             set_input(ctx, input);
@@ -389,10 +400,17 @@ const APP_DISPATCHED: &[(&str, &str)] = &[
     (crate::panels::special_characters::VIEW_COMMAND, "Special Characters"),
     (crate::panels::properties::paragraph_menu::MENU_COMMAND, "Paragraph"),
     ("effects.globalLight", "Global Light"),
+    ("effects.dialog", "Effects"),
+    (crate::panels::properties::effects_menu::SHOW_OPTIONS, "Effects"),
+    (crate::panels::properties::effects_menu::CLEAR, "Effects"),
+    (crate::panels::properties::effects_menu::CLEAR_ALL, "Effects"),
+    (crate::panels::properties::effects_menu::COPY, "Effects"),
+    (crate::panels::properties::effects_menu::PASTE, "Effects"),
+    (crate::panels::properties::effects_menu::TRANSFER, "Effects"),
 ];
 
 /// Runs `with` on the state of the board's commands for this frame: the Special Characters view that is on is checked,
-/// and the Paragraph panel menu's rows have their labels, checks and enabled states. The same `Tracked` every frame
+/// and the Paragraph and Effects panel menus' rows have their labels, checks and enabled states. The same `Tracked` every frame
 /// while these hold, so the framework reads the states again only when one changes.
 fn with_framework_command_states<R>(
     ui: &crate::state::UiState,
@@ -403,11 +421,13 @@ fn with_framework_command_states<R>(
     use craft_ui_widgets::runtime::commands::{CommandState, CommandStates};
     use std::sync::{Mutex, PoisonError};
     type Paragraph = Option<Vec<Vec<crate::panels::properties::paragraph_menu::MenuEntry>>>;
-    static HELD: Mutex<Option<(bool, Paragraph, Tracked<CommandStates>)>> = Mutex::new(None);
+    type Effects = Option<Vec<crate::panels::properties::effects_menu::MenuEntry>>;
+    static HELD: Mutex<Option<(bool, Paragraph, Effects, Tracked<CommandStates>)>> = Mutex::new(None);
     let mut held = HELD.lock().unwrap_or_else(PoisonError::into_inner);
-    if let Some((grid, paragraph, states)) = held.as_ref()
+    if let Some((grid, paragraph, effects, states)) = held.as_ref()
         && *grid == ui.special_characters_grid
         && *paragraph == ui.paragraph_menu
+        && *effects == ui.effects_menu
     {
         return with(states);
     }
@@ -419,6 +439,9 @@ fn with_framework_command_states<R>(
     if let Some(menu) = &ui.paragraph_menu {
         crate::panels::properties::paragraph_menu::set_menu_states(menu, &mut states);
     }
-    let (_, _, states) = held.insert((ui.special_characters_grid, ui.paragraph_menu.clone(), Tracked::new(states)));
+    if let Some(menu) = &ui.effects_menu {
+        crate::panels::properties::effects_menu::set_states(menu, &mut states);
+    }
+    let (_, _, _, states) = held.insert((ui.special_characters_grid, ui.paragraph_menu.clone(), ui.effects_menu.clone(), Tracked::new(states)));
     with(states)
 }

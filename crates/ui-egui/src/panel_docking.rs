@@ -1485,13 +1485,24 @@ impl DockPanels<String> for PanelContent<'_> {
     }
 
     /// The panels' own rows in their menu, ahead of the dock's: the Special Characters panel's List and Grid, and the
-    /// Paragraph panel's menu. The Paragraph rows are those read at the start of the frame, whose states the board has;
+    /// Effects and Paragraph panels' menus. The rows of these two are those read at the start of the frame, whose states the board has;
     /// when the last pass did not ask for them, they are read here, and the next frame puts their states on the board.
     fn panel_rows(&mut self, panel: &String) -> Vec<craft_ui_widgets::menu::PanelRow> {
-        use crate::panels::properties::paragraph_menu;
+        use crate::panels::properties::{effects_menu, paragraph_menu};
         match panel.as_str() {
             "specialCharacters" => crate::panels::special_characters::menu_rows(),
-            "effects" => crate::panels::properties::effects_menu_rows(),
+            "effects" => {
+                self.app.ui.effects_menu_asked = true;
+                let menu = match &self.app.ui.effects_menu {
+                    Some(menu) => menu.clone(),
+                    None => {
+                        let menu = effects_menu::panel_menu(self.app);
+                        self.app.ui.effects_menu = Some(menu.clone());
+                        menu
+                    }
+                };
+                effects_menu::panel_rows(&menu)
+            }
             "paragraph" => {
                 self.app.ui.paragraph_menu_asked = true;
                 let menu = match &self.app.ui.paragraph_menu {

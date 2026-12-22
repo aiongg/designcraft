@@ -465,10 +465,10 @@ fn letter_depth(l: &crate::Line, g: &crate::PlacedGlyph, style: Option<&crate::R
     bottom + stroke - l.baseline
 }
 
-/// Does a cell's text show something of the page it is set on: a page number (this page's, the
-/// next or the previous), a section marker or a text variable, in the cell, its footnotes and
+/// Does a story's text show something of the page it is set on: a page number (this page's, the
+/// next or the previous), a section marker or a text variable, in the story, its footnotes and
 /// endnotes, or a table inside it?
-fn shows_its_page(text: &designcraft_doc::Story) -> bool {
+pub fn shows_its_page(text: &designcraft_doc::Story) -> bool {
     use designcraft_doc::story::{NEXT_PAGE_NUMBER, PAGE_NUMBER, PREV_PAGE_NUMBER, SECTION_MARKER};
     fn any(st: &designcraft_doc::Story, depth: usize) -> bool {
         st.text.contains([PAGE_NUMBER, NEXT_PAGE_NUMBER, PREV_PAGE_NUMBER, SECTION_MARKER])

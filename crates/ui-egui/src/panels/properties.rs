@@ -14,6 +14,8 @@ use crate::widgets::{self, FIELD_H, divider, full_width, rule, section, selectio
 use crate::{DesignApp, icons};
 
 mod document;
+pub(crate) mod effects_drag;
+pub mod effects_menu;
 mod flex;
 #[cfg(test)]
 mod framework_test_kit;
@@ -38,9 +40,7 @@ pub(crate) use object::align_to_icon;
 use object::{align_row, appearance_section, guide_section, object_style_section, quick_actions_object, transform_section, wrap_section};
 #[cfg(test)]
 pub(crate) use object_panels::WRAP_MODES;
-pub use object_panels::{
-    EFFECTS_MENU, align_panel, attributes_panel, effects_menu_defs, effects_menu_rows, effects_panel, pathfinder_panel, stroke_panel, wrap_panel,
-};
+pub use object_panels::{align_panel, attributes_panel, effects_panel, pathfinder_panel, stroke_panel, wrap_panel};
 use object_panels::{anchor_point_sections, pathfinder_row};
 pub(crate) use text::LANGUAGES;
 use text::{
