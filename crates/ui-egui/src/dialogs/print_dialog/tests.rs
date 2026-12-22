@@ -392,3 +392,18 @@ fn the_summary_lists_the_draft() {
     go(&mut h, "Summary");
     assert!(says(&h, "no bleed"));
 }
+
+/// With alternate layouts, Print each of them unless the ticks say otherwise: the ticks shown are the ones that print.
+#[test]
+fn every_layout_prints_until_one_is_unticked() {
+    let mut app = kit::app(2, false);
+    app.run("layout.createAlternate", json!({"name": "Wide", "width": 900, "height": 600})).unwrap();
+    crate::dialogs::open_print(&mut app);
+    let mut h = kit::harness(app);
+    kit::click(&mut h, RADIO, "Layouts:", 0);
+    let all = print_params(kit::draft(&h))["layouts"].clone();
+    assert!(all.as_array().is_some_and(|names| names.len() == 2 && names.contains(&json!("Wide"))), "{all}");
+    kit::click(&mut h, CHECK, "Wide", 0);
+    let left = print_params(kit::draft(&h))["layouts"].clone();
+    assert!(left.as_array().is_some_and(|names| names.len() == 1 && !names.contains(&json!("Wide"))), "{left}");
+}
