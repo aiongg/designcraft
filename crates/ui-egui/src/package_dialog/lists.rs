@@ -205,7 +205,7 @@ pub(super) fn page_table(lang: &str, d: &Dialog, page: &str) -> Option<Listed> {
                 line(at.to_string(), name, document(f), cells, status(lang, f), None)
             };
             let rows = shown("fonts").enumerate().map(row).collect();
-            Listed { id: "package_fonts", header: headers(&["Name", "Source", "Used In", "Licence", "Status"]), rows }
+            Listed { id: "package_fonts", header: headers(&["Name", "Source", "Used In", "License", "Status"]), rows }
         }
         "links" => {
             let row = |l: &Value| {

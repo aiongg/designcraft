@@ -22,7 +22,7 @@ use super::{Plate, State, Typed, density_text, number_text, parse_density};
 const DENSITY_GUIDANCE: [&str; 4] = [
     "Density only changes trapping. It never changes how the ink looks.",
     "Metallic or opaque inks: set a value well above the default so they do not spread.",
-    "Pastel inks: set a value below the default so darker neighbours spread into them.",
+    "Pastel inks: set a value below the default so darker neighbors spread into them.",
     "Other inks that look very different from their CMYK equivalent, such as turquoise or neon orange: compare printed swatches and adjust.",
 ];
 
