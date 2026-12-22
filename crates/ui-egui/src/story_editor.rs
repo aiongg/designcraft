@@ -1567,6 +1567,13 @@ pub fn show(app: &mut DesignApp, _ctx: &egui::Context) {
 /// The contents of the window in dock panel `panel`.
 pub fn body(app: &mut DesignApp, ui: &mut egui::Ui, panel: &str) {
     let Some(k) = windows::in_panel(app, panel) else { return };
+    // The dock runs a panel's body more than once in a pass to find its size. The editor fills the room it is given, so
+    // such a run only takes that: it knows neither the focus nor the selection of the field, and what it noted of them
+    // (no focus, no selection) the run that is drawn would go on from.
+    if ui.is_sizing_pass() || craft_ui_widgets::runtime::measure::active(ui.ctx()) {
+        ui.allocate_rect(ui.available_rect_before_wrap(), egui::Sense::hover());
+        return;
+    }
     let Some(n) = app.story_editors.get(k).map(|w| w.n) else { return };
     for key in field_keys::taken(ui.ctx(), n) {
         run_key(app, k, key);
