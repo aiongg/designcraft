@@ -55,8 +55,8 @@ impl PrintPaper {
     }
 }
 
-/// `file.printLayout`. The parameters are read by the functions `file.print` reads them with, in the same order, so what
-/// that command refuses is refused here in the same words, under this command's name.
+/// `file.printLayout`. The parameters are read by the functions `file.print` reads them with, in the same order, so the
+/// ones that command refuses are refused here in the same words, under this command's name.
 pub(super) fn print_layout(s: &mut Session, given: &Value) -> Result<Value> {
     layout(s, given).map_err(|e| match e {
         EngineError::BadParams { msg, .. } => bad(ID, msg),
