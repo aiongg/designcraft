@@ -335,6 +335,45 @@ fn a_failed_unembed_leaves_no_files_behind() {
     assert_eq!(files(), ["new.png", "there.png"], "kept once it succeeds");
 }
 
+/// A link has its name whatever it leads to: Unembed neither writes through one nor takes it for
+/// a file it wrote, also when it leads nowhere or to the same bytes.
+#[cfg(unix)]
+#[test]
+fn unembed_leaves_links_in_the_folder_alone() {
+    use std::os::unix::fs::symlink;
+    let dir = TempDir::new("unembed-links");
+    let folder = dir.0.join("folder");
+    std::fs::create_dir(&folder).unwrap();
+    let mut s = session(json!({}));
+    let ids = [("nowhere.png", 10), ("other.png", 11), ("bad.png", 12)].map(|(name, width)| place_bytes(&mut s, name, &png(width, 10)).1);
+    s.edit(|d, _| {
+        // Longer than any file system takes.
+        Arc::make_mut(d.assets.get_mut(&ids[2]).unwrap()).name = format!("{}.png", "x".repeat(4000));
+        Ok(())
+    })
+    .unwrap();
+    std::fs::write(dir.0.join("other"), png(20, 10)).unwrap();
+    symlink(dir.0.join("nothing"), folder.join("nowhere.png")).unwrap();
+    symlink(dir.0.join("other"), folder.join("other.png")).unwrap();
+    let names = |dir: &Path| {
+        let mut names: Vec<_> = std::fs::read_dir(dir).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
+        names.sort();
+        names
+    };
+    let params = |ids: &[AssetId]| json!({"assets": ids.iter().map(|id| id.0).collect::<Vec<_>>(), "dir": folder.to_string_lossy()});
+    s.execute("links.unembed", &params(&ids)).unwrap_err();
+    assert_eq!(names(&folder), ["nowhere.png", "other.png"], "the links stay when it fails");
+    s.execute("links.unembed", &params(&ids[..2])).unwrap();
+    assert_eq!(names(&folder), ["nowhere-1.png", "nowhere.png", "other-1.png", "other.png"]);
+    assert_eq!(names(&dir.0), ["folder", "other"], "nothing is written through a link");
+    assert_eq!(std::fs::read(dir.0.join("other")).unwrap(), png(20, 10));
+
+    // Put there by someone else while the command ran.
+    let bytes = Arc::new(png(20, 10));
+    drop(CreatedFiles(vec![(folder.join("other.png"), bytes)]));
+    assert!(names(&folder).contains(&"other.png".to_string()));
+}
+
 /// Go To reaches a graphic anchored in text by its item or its asset: the object itself where
 /// its text shows, a frame of the story where it is overset. Relink and Unlink of that one
 /// placement stay refused.

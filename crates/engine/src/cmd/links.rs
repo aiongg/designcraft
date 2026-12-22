@@ -1922,8 +1922,8 @@ fn embedded(a: &Asset, document: Option<&Path>, cmd: &str) -> Result<Asset> {
 }
 
 /// The file in `folder` named like the original (or `name` with an extension for `mime`) that
-/// holds `bytes`: an existing one with exactly these bytes, else a new one written there and
-/// added to `created`.
+/// holds `bytes`: an existing one with exactly these bytes, else a new one written there under a
+/// name nothing has, and added to `created`.
 #[cfg(not(target_arch = "wasm32"))]
 fn write_into(folder: &Path, name: &str, mime: &str, bytes: &Arc<Vec<u8>>, created: &mut CreatedFiles) -> Result<std::path::PathBuf> {
     const ID: &str = "links.unembed";
@@ -1950,9 +1950,11 @@ fn write_into(folder: &Path, name: &str, mime: &str, bytes: &Arc<Vec<u8>>, creat
     let ext = file.extension().map(|e| e.to_string_lossy().into_owned()).unwrap_or_default();
     for n in 0..1000u32 {
         let candidate = if n == 0 { folder.join(&file) } else { folder.join(format!("{stem}-{n}.{ext}")) };
-        if !crate::io::exists(&candidate) {
-            crate::io::write_file(&candidate, bytes).map_err(EngineError::Other)?;
+        // A name is taken by whatever is there, a link that leads nowhere included.
+        if crate::io::entry(&candidate).map_err(EngineError::Other)?.is_none() {
+            // Listed first: a write can fail after the file is there.
             created.0.push((candidate.clone(), Arc::clone(bytes)));
+            crate::io::write_file(&candidate, bytes).map_err(EngineError::Other)?;
             return Ok(candidate);
         }
         if file_holds(&candidate, bytes) {
@@ -2062,8 +2064,8 @@ fn unembed_target<'a>(a: &Asset, document: Option<&Path>, p: &'a Value, cmd: &st
     Ok((bytes, to))
 }
 
-/// The files a command wrote, with their bytes: removed again when it is dropped before
-/// [`CreatedFiles::keep`], so a command that fails partway leaves none behind.
+/// The files a command writes, at names nothing had, with their bytes: removed again when it is
+/// dropped before [`CreatedFiles::keep`], so a command that fails partway leaves none behind.
 #[cfg(not(target_arch = "wasm32"))]
 #[derive(Default)]
 struct CreatedFiles(Vec<(std::path::PathBuf, Arc<Vec<u8>>)>);
@@ -2079,8 +2081,10 @@ impl CreatedFiles {
 impl Drop for CreatedFiles {
     fn drop(&mut self) {
         for (path, bytes) in &self.0 {
-            // Another program may have saved something else there since.
-            if file_holds(path, bytes)
+            // Another program may have put something else there since: other bytes, or a link.
+            let file = crate::io::entry(path).ok().flatten().is_some_and(|entry| crate::io::Metadata::is_file(&entry));
+            if file
+                && file_holds(path, bytes)
                 && let Err(e) = crate::io::remove_file(path)
             {
                 log::warn!("{}: can't be removed again: {e}", path.display());
