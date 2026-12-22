@@ -132,8 +132,8 @@ pub(crate) fn disabled(h: &Harness<'_, DesignApp>, roles: &[Role], label: &str, 
     found.get(nth).unwrap_or_else(|| panic!("no {roles:?} named {label:?} (number {nth})")).accesskit_node().is_disabled()
 }
 
-/// The roles a text-like field can report: a plain text field, a number field and an editable picker.
-pub(crate) const FIELD: &[Role] = &[Role::TextInput, Role::SpinButton, Role::ComboBox];
+/// The roles a text-like field can report: a plain text field, one that masks its text, a number field and an editable picker.
+pub(crate) const FIELD: &[Role] = &[Role::TextInput, Role::PasswordInput, Role::SpinButton, Role::ComboBox];
 
 /// Types `text` over whatever the `nth` field named `label` holds, as a user does: click, select all, type.
 pub(crate) fn type_into(h: &mut Harness<'_, DesignApp>, label: &str, nth: usize, text: &str) {
