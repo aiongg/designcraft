@@ -284,6 +284,8 @@ fn command_row(app: &DesignApp, ui: &mut egui::Ui, label: &str, id: &str, params
     let label = match id {
         "window.workspace" => format!("[{}]", crate::i18n::workspace_name(lang, label)),
         "window.resetWorkspace" => format!("{} {}", crate::i18n::tr(lang, "Reset"), crate::i18n::workspace_name(lang, &app.ui.workspace)),
+        // With a text field focused, Undo and Redo act on the field.
+        "edit.undo" | "edit.redo" if ui.ctx().text_edit_focused() => crate::i18n::tr(lang, label).to_owned(),
         _ => history_row_label(app, id).unwrap_or_else(|| crate::i18n::tr(lang, label).to_owned()),
     };
     let mut row = MenuItem::new(row_label(&label)).enabled(menu_item_enabled(app, id, params));

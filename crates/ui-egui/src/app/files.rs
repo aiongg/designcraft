@@ -148,26 +148,30 @@ impl DesignApp {
     /// A HEIC/HEIF picture, which this build doesn't open, is left out instead: an alert names it once the rest is
     /// placed.
     pub(crate) fn place_paths(&mut self, paths: Vec<String>) -> Result<(), String> {
-        let (count, mut refused) = (paths.len(), Vec::new());
-        let placed = self.place_batch(paths, &mut refused);
-        let nothing = count > 0 && refused.len() == count;
-        let reasons = self.show_refused(refused);
-        placed?;
-        if nothing { Err(reasons) } else { Ok(()) }
+        let count = paths.len();
+        let refused = self.place_rest(paths)?;
+        if count > 0 && refused.len() == count { Err(refused.join("\n")) } else { Ok(()) }
     }
 
-    /// The alert for the pictures `refused` of a batch, or the status line while another dialog is open; the reasons.
-    fn show_refused(&mut self, refused: Vec<String>) -> String {
-        let reasons = refused.join("\n");
+    /// [`Self::place_paths`] for the files after one that is placed already; the reasons of those left out.
+    pub(crate) fn place_rest(&mut self, paths: Vec<String>) -> Result<Vec<String>, String> {
+        let mut refused = Vec::new();
+        let placed = self.place_batch(paths, &mut refused);
+        self.show_refused(&refused);
+        placed.map(|()| refused)
+    }
+
+    /// The alert for the pictures `refused` of a batch, or the status line while another dialog is open.
+    fn show_refused(&mut self, refused: &[String]) {
         if refused.is_empty() {
-            return reasons;
+            return;
         }
+        let reasons = refused.join("\n");
         if self.ui.dialog.is_none() {
             self.ui.dialog = Some(dialogs::Dialog::new("alert", json!({"title": "Can't Place the File", "file": "", "message": reasons})));
         } else {
             self.status_announced(refused.join(" "));
         }
-        reasons
     }
 
     /// `placed` of one step of a batch. When a HEIC/HEIF picture was all that refused it, its alert is taken back and
@@ -614,7 +618,7 @@ impl DesignApp {
                 }
             }
         }
-        self.show_refused(refused);
+        self.show_refused(&refused);
     }
 
     /// `style.load` of a delivered file (`params`: its name and bytes) for the kinds `kind` asked for (`""` or
@@ -742,7 +746,7 @@ impl DesignApp {
             let placed = self.place_dropped(&path, pointer, &mut frame_free);
             let _ = self.hold_refused(placed, &mut refused);
         }
-        self.show_refused(refused);
+        self.show_refused(&refused);
     }
 
     /// [`Self::open_dropped`] at the pointer: a graphic dropped on an empty or graphic frame fills
@@ -1491,7 +1495,7 @@ pub(crate) mod browser_import_tests {
     }
 
     /// A place asked for with a frame selected fills that frame, even if the selection changed
-    /// while the file was being chosen (Properties › Import File on the web).
+    /// while the file was being chosen (Properties › Replace Image on the web).
     #[test]
     fn delayed_place_fills_the_frame_selected_when_it_was_asked_for() {
         let mut app = app();
@@ -2061,7 +2065,6 @@ pub(crate) mod browser_import_tests {
         assert_eq!(app.session.loaded_queue.len(), 1);
     }
 
-    /// Images around a single-page PDF load into the cursor in the order they were chosen.
     /// A HEIC picture in a batch is named at the end, whatever it is called and wherever it comes, and the files around
     /// it still load; a batch of nothing else is an error.
     #[test]
@@ -2088,6 +2091,7 @@ pub(crate) mod browser_import_tests {
         assert!(app.session.loaded.is_none());
     }
 
+    /// Images around a single-page PDF load into the cursor in the order they were chosen.
     #[test]
     fn native_batch_keeps_the_chosen_order() {
         let dir = tempfile::tempdir().unwrap();

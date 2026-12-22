@@ -68,22 +68,22 @@ pub fn show(app: &mut DesignApp, ctx: &egui::Context, sel: Rect, canvas: Rect) {
     });
 }
 
-/// The start bar over an empty page: Start with Image at the page's centre, until the page holds an object or its X closes
-/// it for the session. With a drawing tool chosen or files on the place cursor it would be in the way, so it shows only
-/// with a selection tool. `page` is the page's rect on screen.
+/// The start bar of an empty page: Start with Image, until the page holds an object or its X closes it for the session.
+/// It hangs centred below the page, as the task bar hangs below a selection, since over the page it would take the
+/// presses and the wheel meant for the canvas. It shows with a selection tool only: a drawing tool or a loaded place
+/// cursor has a use for the page already. `page` is the page's rect on screen.
 pub fn show_start(app: &mut DesignApp, ctx: &egui::Context, page: Rect, canvas: Rect) {
     let choosing = matches!(app.session.tool_id(), "selection" | "directSelection");
     if !app.ui.task_bar || app.ui.start_bar_closed || !choosing || ctx.input(|i| i.pointer.any_down()) && !ctx.is_pointer_over_egui() {
         return;
     }
-    let centre = page.intersect(canvas).center();
-    if !canvas.contains(centre) {
+    if !page.intersects(canvas) {
         return;
     }
     let t = Tokens::get(ctx);
     let id = egui::Id::unique(("start_bar", ctx.viewport_id(), app.pane));
     let w = ctx.memory(|m| m.area_rect(id).map(|r| r.width())).unwrap_or(180.0);
-    let at = inside(centre - vec2(w, HEIGHT) / 2.0, w, canvas);
+    let at = inside(pos2(page.center().x - w / 2.0, page.max.y + 14.0), w, canvas);
     egui::Area::new(id).order(egui::Order::Middle).fixed_pos(at).show(ctx, |ui| {
         egui::Frame::NONE
             .fill(t.panel)
@@ -284,7 +284,7 @@ mod framework {
         ui.horizontal_centered(|ui| {
             Row::new().id_salt("start_bar_row").gap(Gap::Tight).show(ui, |ui, _| {
                 place = Button::new(tr("Start with Image")).id_salt("start_with_image").size(ControlSize::Sm).show(ui).clicked();
-                close = IconButton::new(IconSpec::svg(craft_ui_widgets::primitives::IconId::new("close")))
+                close = IconButton::new(IconSpec::svg(craft_behavior::IconId::new("close")))
                     .id_salt("start_bar_close")
                     .label(tr("Close"))
                     .tooltip(tr("Close"))
@@ -450,7 +450,7 @@ mod framework {
 mod tests {
     use egui::{pos2, vec2};
     use egui_kittest::Harness;
-    use egui_kittest::kittest::Queryable;
+    use egui_kittest::kittest::{NodeT as _, Queryable as _};
     use serde_json::json;
 
     use crate::test_window::{self, Window, click_at};

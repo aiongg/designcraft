@@ -635,8 +635,8 @@ fn services(inbox: Inbox, ctx: egui::Context) -> Services {
                 return;
             }
             wasm_bindgen_futures::spawn_local(async move {
-                // Place takes several files, loaded into the place cursor in the order chosen.
-                let handles = if request.purpose == "place" {
+                // Place takes several files, loaded into the place cursor in the order chosen; a frame named takes one.
+                let handles = if request.purpose == "place" && request.frame.is_none() {
                     dialog.pick_files().await.unwrap_or_default()
                 } else {
                     dialog.pick_file().await.into_iter().collect()

@@ -457,17 +457,8 @@ pub fn show(app: &mut DesignApp, ui: &mut egui::Ui) {
         && r.intersects(screen)
     {
         crate::taskbar::show(app, &ui.ctx().clone(), r, screen);
-    } else if sel_rect.is_none()
-        && !preview
-        && let Some((spread, page)) = view::current_spread_page(app)
-        && matches!(spread, SpreadRef::Doc(_))
-        && crate::taskbar::page_is_empty(&doc, spread, page)
-        && let Some(bounds) = doc.spread(spread).and_then(|sp| sp.pages.get(page)).map(|p| p.bounds())
-    {
-        let corner = |x: f64, y: f64| xf.to_screen(layout.to_canvas(spread, Point::new(x, y)));
-        let page = Rect::from_two_pos(corner(bounds.x0, bounds.y0), corner(bounds.x1, bounds.y1));
-        crate::taskbar::show_start(app, &ui.ctx().clone(), page, screen);
     }
+    start_bar(app, ui.ctx(), &doc, &layout, &xf, screen);
     // Cursor.
     if let Some(p) = resp.hover_pos().filter(|p| screen.contains(*p) && !elsewhere) {
         let c = pointer_cursor(app, ui, &xf, p);
@@ -476,9 +467,7 @@ pub fn show(app: &mut DesignApp, ui: &mut egui::Ui) {
         let icon = crate::cursors::show(ui.ctx(), &mut app.cursors, c, p);
         ui.ctx().set_cursor_icon(icon);
         draw_cursor_badge(&painter, p, c);
-        if matches!(c, Cursor::LoadedGraphic | Cursor::LoadedText) {
-            place_cursor::draw(app, ui.ctx(), &painter, p);
-        }
+        place_cursor::draw(app, ui.ctx(), &painter, p, c);
     }
     place_cursor::announce_caption(app, ui.ctx());
     table_cursor::draw(app, &painter, &xf);
@@ -486,6 +475,21 @@ pub fn show(app: &mut DesignApp, ui: &mut egui::Ui) {
     // once, as the end of its pass. The root viewport observes at the end of `DesignApp::ui`.
     if ui.ctx().viewport_id() != egui::ViewportId::ROOT {
         ime_observe(app, ui.ctx());
+    }
+}
+
+/// The start bar of the page in view while that holds no object and nothing is selected.
+fn start_bar(app: &mut DesignApp, ctx: &egui::Context, doc: &Document, layout: &CanvasLayout, xf: &Xf, screen: Rect) {
+    let nothing_selected = app.session.active().is_some_and(|st| st.selection.items.is_empty() && st.selection.text.is_none());
+    if app.ui.screen_mode != ScreenMode::Normal || !nothing_selected {
+        return;
+    }
+    let Some((spread @ SpreadRef::Doc(_), page)) = view::current_spread_page(app) else { return };
+    let Some(bounds) = doc.spread(spread).and_then(|sp| sp.pages.get(page)).map(|p| p.bounds()) else { return };
+    if crate::taskbar::page_is_empty(doc, spread, page) {
+        let corner = |x: f64, y: f64| xf.to_screen(layout.to_canvas(spread, Point::new(x, y)));
+        let page = Rect::from_two_pos(corner(bounds.x0, bounds.y0), corner(bounds.x1, bounds.y1));
+        crate::taskbar::show_start(app, ctx, page, screen);
     }
 }
 

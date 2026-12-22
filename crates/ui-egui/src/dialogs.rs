@@ -4880,7 +4880,7 @@ fn confirm_pdf_import_options(app: &mut DesignApp, d: Dialog) -> Result<Value, S
         .and_then(Value::as_array)
         .map(|paths| paths.iter().filter_map(Value::as_str).map(str::to_string).collect())
         .unwrap_or_default();
-    app.place_paths(rest)?;
+    app.place_rest(rest)?;
     Ok(placed)
 }
 

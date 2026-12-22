@@ -3,14 +3,17 @@
 use designcraft_doc::{AssetId, Document};
 use designcraft_engine::{LoadedGraphic, LoadedPlace};
 
-use super::{Color32, DesignApp, Pos2, Rect, Stroke, StrokeKind, marks, pos2, proxy_texture, vec2};
+use super::{Color32, Cursor, DesignApp, Pos2, Rect, Stroke, StrokeKind, marks, pos2, proxy_texture, vec2};
 
 /// Longest side of the thumbnail, in points.
 const THUMB: f32 = 128.0;
 
-/// Draws the item a click at `p` places. While Alt is held over a file of several pages, the badge is a stack and the
+/// Draws the item a click at `p` places, while `cursor` is the loaded one. While Alt is held over a file of several pages, the badge is a stack and the
 /// status line says what Alt-click does.
-pub(super) fn draw(app: &mut DesignApp, ctx: &egui::Context, painter: &egui::Painter, p: Pos2) {
+pub(super) fn draw(app: &mut DesignApp, ctx: &egui::Context, painter: &egui::Painter, p: Pos2, cursor: Cursor) {
+    if !matches!(cursor, Cursor::LoadedGraphic | Cursor::LoadedText) {
+        return;
+    }
     if let Some(caption) = app.session.waiting_caption() {
         // The caption icon is the cursor's own badge (`draw_cursor_badge`); this names the picture beside it.
         let label = crate::i18n::tr(&app.ui.language, "Caption: {name}").replace("{name}", &caption.name);
@@ -37,11 +40,12 @@ pub(super) fn draw(app: &mut DesignApp, ctx: &egui::Context, painter: &egui::Pai
 pub(super) fn announce_caption(app: &mut DesignApp, ctx: &egui::Context) {
     let said = egui::Id::unique("place_caption_announced");
     let Some(caption) = app.session.waiting_caption() else {
-        ctx.data_mut(|d| d.remove::<(u64, u64)>(said));
+        ctx.data_mut(|d| d.remove::<(u64, u64, String)>(said));
         return;
     };
-    let this = (caption.doc, caption.item.0);
-    if ctx.data(|d| d.get_temp::<(u64, u64)>(said)) == Some(this) {
+    // The name too: another picture may go into the same frame within one frame of the window.
+    let this = (caption.doc, caption.item.0, caption.name.clone());
+    if ctx.data(|d| d.get_temp::<(u64, u64, String)>(said)).as_ref() == Some(&this) {
         return;
     }
     let text = crate::i18n::tr(&app.ui.language, "Click or drag to place the caption for {name}. Esc skips it.").replace("{name}", &caption.name);

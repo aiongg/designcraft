@@ -494,6 +494,16 @@ fn control_click(app: &mut DesignApp, ctx: &egui::Context, req: &ControlRequest)
     ok(Value::Null)
 }
 
+fn set_control_clipboard(app: &mut DesignApp, p: &Value) -> Outcome {
+    match foreign_copy(p) {
+        Ok(copy) => {
+            app.control_clipboard.set_from_elsewhere(copy);
+            ok(Value::Null)
+        }
+        Err(e) => err(e),
+    }
+}
+
 fn handle_request(app: &mut DesignApp, ctx: &egui::Context, req: &ControlRequest) -> Outcome {
     let p = &req.params;
     let s = |k: &str| p.get(k).and_then(Value::as_str);
@@ -567,13 +577,7 @@ fn handle_request(app: &mut DesignApp, ctx: &egui::Context, req: &ControlRequest
         }
         // Another application's copy: Paste commands run afterwards by control read it, until a
         // Copy or Cut under control replaces it. The system clipboard is never touched.
-        "ui.clipboard.set" => {
-            match foreign_copy(p) {
-                Ok(copy) => app.control_clipboard.set_from_elsewhere(copy),
-                Err(e) => return err(e),
-            }
-            ok(Value::Null)
-        }
+        "ui.clipboard.set" => set_control_clipboard(app, p),
         // What the control clipboard holds: the text of the last Copy or Cut under control, or of
         // `ui.clipboard.set`.
         "ui.clipboard.get" => ok(json!({"text": app.control_clipboard.text()})),
