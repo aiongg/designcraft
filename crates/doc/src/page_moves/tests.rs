@@ -91,7 +91,8 @@ impl Model {
     }
 
     /// Sections after pages `moved` changed places: on the first page of each old span that
-    /// stayed, or on its first page when all of them moved.
+    /// stayed, or on its first page when all of them moved. The one that opened the document still
+    /// does when no other opens it.
     fn reanchor(&mut self, old: &Model, moved: &BTreeSet<usize>) {
         let (was, now) = (old.ids(), self.ids());
         let ends = old.sections.iter().skip(1).map(|s| s.0).chain([was.len()]);
@@ -104,8 +105,10 @@ impl Model {
                 (now.iter().position(|id| *id == page).unwrap(), number)
             })
             .collect();
+        if self.sections.iter().all(|s| s.0 > 0) {
+            self.sections[0].0 = 0;
+        }
         self.sections.sort_by_key(|s| s.0);
-        self.sections[0].0 = 0;
     }
 
     /// `None`: refused.
@@ -353,6 +356,20 @@ proptest! {
             prop_assert_eq!(content(&d, &frames), Ok(()), "{:?} on {:?}", s, before);
         }
     }
+}
+
+/// The first section's first page left behind ends up after the second section: the first section
+/// still opens the document, and the second keeps its place on the page it moved with.
+#[test]
+fn the_section_that_opens_the_document_still_does_after_a_move() {
+    let mut d = Document::new(&NewDocument { pages: 8, facing_pages: false, ..Default::default() });
+    d.sections[0].start_number = Some(1);
+    let second = Section { start: 6, start_number: None, ..d.sections[0].clone() };
+    d.sections.push(second);
+    let (moving, model) = (BTreeSet::from([0, 2, 3, 6, 7]), Model::of(&d));
+    d.move_pages(&[0, 2, 3, 6, 7], 0).unwrap();
+    assert_eq!(Model::of(&d).sections, [(0, Some(1)), (3, None)]);
+    assert_eq!(Some(Model::of(&d)), model.moved(&moving, 0));
 }
 
 /// Six facing pages, 2 to 4 of them an island.
