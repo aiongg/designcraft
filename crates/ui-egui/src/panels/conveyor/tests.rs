@@ -16,7 +16,7 @@ fn window(count: usize) -> Harness<'static, Window> {
     app.run("file.new", json!({})).unwrap();
     for at in 0..count {
         let id = app.run("frame.create", json!({"rect": [10 + 60 * at, 10, 60 + 60 * at, 40]})).unwrap()["id"].as_u64().unwrap();
-        app.run("object.setLabel", json!({"id": id, "label": format!("Item {at}")})).unwrap();
+        app.run("object.label", json!({"ids": [id], "label": format!("Item {at}")})).unwrap();
         app.run("conveyor.collect", json!({"ids": [id]})).unwrap();
     }
     app.run("app.contentConveyor", json!({})).unwrap();
@@ -64,7 +64,7 @@ fn a_tool_opens_the_panel_and_the_options_are_kept_with_the_app() {
     app.run("file.new", json!({})).unwrap();
     app.run("tool.select", json!({"tool": COLLECTOR})).unwrap();
     assert!(crate::panel_docking::showing(&app, PANEL));
-    app.run("window.panel", json!({"panel": PANEL})).unwrap();
+    app.run("window.panel.close", json!({"panel": PANEL})).unwrap();
     app.run("tool.select", json!({"tool": PLACER})).unwrap();
     assert!(!crate::panel_docking::showing(&app, PANEL), "it was closed while the other tool was chosen");
     app.run("conveyor.options", json!({"createLink": true, "place": "next"})).unwrap();

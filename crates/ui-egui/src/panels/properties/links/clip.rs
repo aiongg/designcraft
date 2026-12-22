@@ -48,10 +48,12 @@ pub(crate) fn copy_info(app: &mut DesignApp, p: &Value) -> Result<Value, String>
 
 /// The selected rows from top to bottom, those in closed groups too.
 fn picked_in_order(app: &mut DesignApp, doc: DocKey) -> Vec<LinkKey> {
-    let values = listed(app);
+    let files = listed(app);
+    let values = crate::content_links::known_with_content(app, &files);
     let sort = app.ui.links_views.get(doc).and_then(|view| view.sort.clone());
     let model = Model::new(&values, sort.as_ref(), &app.ui.language);
-    app.ui.lists.links.of(doc).keys_in(model.in_order())
+    // Linked objects and stories and placed pages have no path of a linked file.
+    app.ui.lists.links.of(doc).keys_in(model.in_order()).into_iter().filter(|key| key.is_file()).collect()
 }
 
 /// The links as the panel lists them; before it was shown, as the document alone gives them. No file is asked.

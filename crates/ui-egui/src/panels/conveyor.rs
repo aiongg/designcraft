@@ -74,12 +74,8 @@ pub(crate) fn follow(app: &mut DesignApp) {
     app.conveyor_panel.tool = tool;
 }
 
-/// Opens the panel, or leaves it as it is when it shows.
+/// Opens the panel, or brings it to the front.
 pub(crate) fn bring_up(app: &mut DesignApp) {
-    // `window.panel` on a panel that shows closes it.
-    if app.ui.hidden_panels == 0 && crate::panel_docking::showing(app, PANEL) {
-        return;
-    }
     if let Err(e) = app.run("window.panel", json!({"panel": PANEL})) {
         app.status_error("Content Conveyor", e);
     }

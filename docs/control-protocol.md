@@ -157,6 +157,24 @@ for a placement in a group, whose group has it. Only groups have `open`. `sort` 
 report asks no disk or network share: a status is the one last found, `checking` until there is one. Without a document,
 `rows` and `selected` are empty.
 
+A key of linked content also has `contentLink: true` and is the selector of the `content.*` commands: `{"story": 40,
+"contentLink": true}`. The group of a placed page has `placedPage: true` beside its `item`, and a link listed inside it
+has `inPage`, that item, beside its `asset` or `story`.
+
+### Content Conveyor
+
+`app.contentConveyor` brings the panel into view, `app.collectSelection` collects what is selected, and `app.loadConveyor`,
+`app.linkOptions {ids?, newLinks?}` and `app.customStyleMapping {source?}` open dialogs. The `conveyor.*`, `content.*` and
+`style.mapping.*` commands do all of it without the window, and never ask before an update replaces local edits.
+
+`ui.inspect` reports the conveyor as `conveyor`, also while the panel is hidden: what `conveyor.state` returns, and `tool`,
+which is `contentCollector`, `contentPlacer` or null:
+
+```json
+{"entries": [{"id": 3, "name": "Rectangle", "set": false, "link": false, "objects": 1}], "current": 0,
+ "options": {"createLink": false, "mapStyles": true, "collectThreaded": true, "place": "remove"}, "tool": "contentPlacer"}
+```
+
 Headless window screenshots (locked screen, hidden window): `cargo run -p designcraft-ui-egui --example ui_shot -- script.jsonl`, where each line is one of the requests above, `{"shot": "/abs/out.png"}` or `{"steps": n}` (renders the whole UI offscreen with wgpu).
 
 The MCP server (`designcraft-cli mcp`) wraps the same methods for Claude and other agents.
