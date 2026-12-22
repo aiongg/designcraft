@@ -19,6 +19,7 @@ mod designmap;
 mod fonts_prefs;
 mod graphics;
 mod item;
+mod missing_styles;
 mod spread;
 mod story;
 mod styles;
@@ -113,6 +114,7 @@ fn export_steps(doc: &Document, opts: &ExportOptions, embed_limit: usize, step: 
         ex.warnings.push(format!("{exceptions} hyphenation exception(s) are not written to IDML: the words they cover can break differently"));
     }
     let mut warnings = ex.warnings;
+    warnings.extend(ex.styles.warning());
     let (parts, version) = lowered(parts, opts.version, &mut warnings);
     Some(Exported { bytes: zip_parts(&parts), warnings, version })
 }
@@ -199,6 +201,7 @@ struct Ex<'a> {
     style_corners: HashMap<String, bool>,
     /// The TOC styles to write, with the stories generated from each.
     toc_styles: Vec<styles::TocOut>,
+    styles: missing_styles::StyleIds,
 }
 
 /// Image bytes one export embeds, counting each placement (IDML holds a copy per placement): past
@@ -224,6 +227,7 @@ impl<'a> Ex<'a> {
             warnings: Vec::new(),
             style_corners: HashMap::new(),
             toc_styles: styles::toc_styles_out(d),
+            styles: missing_styles::StyleIds::of(d),
         };
         ex.assign_swatch_ids();
         for s in d.stories.values() {
@@ -289,6 +293,7 @@ impl<'a> Ex<'a> {
             next()?;
             let name = format!("Stories/Story_{}.xml", uid(s.id.0));
             let el = self.story_el(s);
+            let el = self.styles.settle(el);
             story_parts.push((name, document(&pkg_root("Story").child(el))));
         }
         let styles = self.styles_part();
@@ -297,6 +302,7 @@ impl<'a> Ex<'a> {
             next()?;
             let name = format!("MasterSpreads/MasterSpread_{}.xml", uid(sp.id.0));
             let el = self.spread_el(sp, true);
+            let el = self.styles.settle(el);
             masters.push((name, document(&pkg_root("MasterSpread").child(el))));
         }
         let mut spreads = Vec::new();
@@ -304,6 +310,7 @@ impl<'a> Ex<'a> {
             next()?;
             let name = format!("Spreads/Spread_{}.xml", uid(sp.id.0));
             let el = self.spread_el_doc(sp, si);
+            let el = self.styles.settle(el);
             spreads.push((name, document(&pkg_root("Spread").child(el))));
         }
         let graphic = self.graphic_part();
