@@ -11,7 +11,7 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use designcraft_color::{Swatch, SwatchValue};
-use designcraft_compose::{Cache, ComposedStory, FrameText, RunStyle};
+use designcraft_compose::{Cache, ComposedStory, FrameText, PlacedGlyph, RunStyle};
 use designcraft_doc::{CellStroke, Content, Document, Effects, Graphic, Item, ItemId, Level, StrokeType};
 
 use super::{Issue, drawn, rules, scope, white_overprint};
@@ -64,10 +64,15 @@ fn inks(tint: f32) -> bool {
     tint > 0.0 || tint.is_nan()
 }
 
-/// The styles of the glyphs `frame` draws, by their place in the story's styles.
-fn glyph_styles(frame: &FrameText) -> impl Iterator<Item = usize> {
-    let drawn = frame.lines.iter().flat_map(|l| &l.glyphs).filter(|g| g.visible && !g.rendered_char.is_whitespace());
-    drawn.map(|g| g.style as usize)
+/// The glyphs `frame` draws. A glyph's `style` is its style's place in the story's styles.
+fn drawn_glyphs(frame: &FrameText) -> impl Iterator<Item = &PlacedGlyph> {
+    frame.lines.iter().flat_map(|l| &l.glyphs).filter(|g| g.visible && !g.rendered_char.is_whitespace())
+}
+
+/// Whether `g` is a ruby character: set for no text of its own, in a style made for it. The text it
+/// stands over has the ruby's paint in its style, and is what names it.
+fn is_ruby(g: &PlacedGlyph) -> bool {
+    g.len == 0 && !g.list_label && g.generated_text.is_none()
 }
 
 /// The names of the swatches that print on every plate: [Registration], its tints, and gradients
@@ -132,7 +137,7 @@ pub(super) fn check(d: &Document, cache: &Cache, profile: &PreflightProfile, out
             match story.frame(it.id) {
                 // Of text on a path the export draws the letters' fill only.
                 Some(frame) if tf.options.path.is_some() => {
-                    if glyph_styles(frame).any(|g| story.styles.get(g).is_some_and(|s| finder.is(&s.fill, s.fill_tint))) {
+                    if drawn_glyphs(frame).any(|g| story.styles.get(g.style as usize).is_some_and(|s| finder.is(&s.fill, s.fill_tint))) {
                         parts.insert(Part::Text);
                     }
                 }
@@ -240,8 +245,8 @@ impl Finder<'_> {
         // What a glyph of each style draws, and the bars across it. Most text uses none of it.
         let styles: Vec<(Parts, bool)> = story.styles.iter().map(|s| (self.glyph(s, &story.styles, scale), self.bars(s, scale))).collect();
         if styles.iter().any(|(glyph, bars)| *bars || !glyph.is_empty()) {
-            for style in glyph_styles(frame) {
-                parts.extend(styles.get(style).into_iter().flat_map(|(glyph, _)| glyph));
+            for g in drawn_glyphs(frame).filter(|g| !is_ruby(g)) {
+                parts.extend(styles.get(g.style as usize).into_iter().flat_map(|(glyph, _)| glyph));
             }
             let mut ruled = frame.lines.iter().flat_map(|l| &l.glyphs).filter(|g| g.spans_rules());
             if ruled.any(|g| styles.get(g.style as usize).is_some_and(|(_, bars)| *bars)) {

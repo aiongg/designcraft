@@ -355,7 +355,7 @@ fn the_scope_decides_which_objects_are_checked() {
     edit(&mut s, |d| d.item_mut(ItemId(marker.as_u64().unwrap())).unwrap().layer = d.item(shown).unwrap().layer);
     let group = run(&mut s, "object.group", json!({"ids": [nonprinting.0, marker]}))["id"].as_u64().unwrap();
     edit(&mut s, |d| d.item_mut(ItemId(group)).unwrap().nonprinting = true);
-    run(&mut s, "swatch.create", json!({"name": "Screen", "color": {"r": 10, "g": 20, "b": 200}}));
+    run(&mut s, "swatch.create", json!({"name": "Screen", "color": [10, 20, 200]}));
 
     let mut expected = vec![shown];
     for (params, added) in [

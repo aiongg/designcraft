@@ -399,11 +399,20 @@ mod ui_preflight_navigation_tests {
     }
     /// Tab to the tree, then Down to the row.
     fn keys_to(h: &mut Harness<'_, DesignApp>, label: &str) {
+        let mut came_by = Vec::new();
+        let mut note = |h: &Harness<'_, DesignApp>| {
+            came_by.push(
+                h.query_all_by(|n| n.is_focused())
+                    .map(|n| format!("{:?} {:?}", n.accesskit_node().role(), n.accesskit_node().label()))
+                    .collect::<Vec<_>>(),
+            );
+        };
         for _ in 0..12 {
             if h.query_all_by_role(Role::TreeItem).any(|n| n.is_focused()) {
                 break;
             }
             key(h, Key::Tab);
+            note(h);
         }
         key(h, Key::Home);
         for _ in 0..12 {
@@ -411,8 +420,9 @@ mod ui_preflight_navigation_tests {
                 return;
             }
             key(h, Key::ArrowDown);
+            note(h);
         }
-        panic!("the keys never reach {label}");
+        panic!("the keys never reach {label}: {came_by:#?}");
     }
     fn issue_rows(h: &Harness<'_, DesignApp>) -> usize {
         h.query_all_by_role(Role::TreeItem).count()
@@ -728,7 +738,7 @@ mod ui_preflight_navigation_tests {
             assert!(h.state_mut().run("app.preflightPageRange", json!({"text": bad})).is_err());
             idle(&mut h, 3);
             assert_eq!(shown(&h), [true, false, true], "{bad}");
-            assert!(h.query_by_label(&format!("Page range not understood: {bad}")).is_some());
+            assert!(h.query_all_by_label(&format!("Page range not understood: {bad}")).next().is_some());
         }
         h.state_mut().run("app.preflightPageRange", json!({"text": ""})).unwrap();
         idle(&mut h, 3);
