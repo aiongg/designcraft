@@ -265,8 +265,13 @@ pub(crate) fn adjust_layout(id: &str, d: &mut Document, before: &LayoutSnapshot,
             }
             let carried = it.xf.translation() - placed.at;
             let follow = Affine::translate(page.shift() - carried);
-            if !page.changed || held.holds(it) {
-                if page.changed {
+            let from = it.bounds() - carried;
+            let neighbours = spreads.get(&page.old.spread).map(Vec::as_slice).unwrap_or_default();
+            let edges = [from.x0, from.x1].map(|x| page_under(x, page, neighbours, &pages));
+            // A change of any page an edge lies over moves that edge, whichever page has the centre.
+            let changed = page.changed || edges.iter().any(|p| p.changed);
+            if !changed || held.holds(it) {
+                if changed {
                     report.kept_hidden += usize::from(held.hides(it));
                     report.kept_locked += usize::from(!held.hides(it));
                 }
@@ -274,9 +279,7 @@ pub(crate) fn adjust_layout(id: &str, d: &mut Document, before: &LayoutSnapshot,
                 continue;
             }
             report.kept_locked += locked_members(it, &held);
-            let from = it.bounds() - carried;
-            let neighbours = spreads.get(&page.old.spread).map(Vec::as_slice).unwrap_or_default();
-            let place = placement(from, page, neighbours, &pages, &guides, opts, opts.allow_resize || it.is_text_frame());
+            let place = placement(from, page, edges, &guides, opts, opts.allow_resize || it.is_text_frame());
             let m = place.transform(from, keeps_proportions(it));
             if !m.is_finite() {
                 moves.push((i, follow, follow));
@@ -341,28 +344,30 @@ fn locked_members(it: &Item, held: &Held) -> usize {
     n
 }
 
-/// Where an object of `page` with bounds `from` goes. An edge over another page of the spread
-/// keeps to that page's lines, so a picture across both pages goes on filling them, as long as the
-/// pages stay together.
+/// The page an upright edge at `x` of an object of `page` goes by. An edge over another page of the
+/// spread keeps to that page's lines, so a picture across both pages goes on filling them, as long
+/// as the pages stay together.
+fn page_under<'a>(x: f64, page: &'a PageChange<'a>, neighbours: &[&PageBox], pages: &'a Pages<'a>) -> &'a PageChange<'a> {
+    if x >= page.old.bleed.x0 - SAME && x <= page.old.bleed.x1 + SAME {
+        return page;
+    }
+    // The nearest one, so that a bleed past the neighbour's outer edge counts as its own.
+    let other = page_for_x(neighbours, x).and_then(|p| pages.get(&p.id));
+    other.filter(|p| p.new.spread == page.new.spread).unwrap_or(page)
+}
+
+/// Where an object of `page` with bounds `from` goes; `edges` are the pages its left and right
+/// edges go by.
 fn placement(
     from: Rect,
     page: &PageChange<'_>,
-    neighbours: &[&PageBox],
-    pages: &Pages<'_>,
+    edges: [&PageChange<'_>; 2],
     guides: &GuideLines,
     opts: &AdjustOptions,
     resize: bool,
 ) -> Placement {
-    let under = |x: f64| {
-        if x >= page.old.bleed.x0 - SAME && x <= page.old.bleed.x1 + SAME {
-            return page;
-        }
-        // The nearest one, so that a bleed past the neighbour's outer edge counts as its own.
-        let other = page_for_x(neighbours, x).and_then(|p| pages.get(&p.id));
-        other.filter(|p| p.new.spread == page.new.spread).unwrap_or(page)
-    };
-    let (low, _) = near(under(from.x0), guides);
-    let (high, _) = near(under(from.x1), guides);
+    let (low, _) = near(edges[0], guides);
+    let (high, _) = near(edges[1], guides);
     let (_, level) = near(page, guides);
     let zone = opts.snap_zone;
     Placement {

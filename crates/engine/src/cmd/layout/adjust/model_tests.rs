@@ -512,22 +512,26 @@ impl<'a> Check<'a> {
         pages.first().copied().filter(|_| clear)
     }
 
-    /// The table an upright edge at `x` goes by: its object's page's, or the neighbour's it lies over
-    /// while both pages stay in one spread.
     fn edge_table(&self, page: usize, x: f64) -> Option<&Table> {
+        self.edge_page(page, x).map(|i| &self.tables[i][0])
+    }
+
+    /// The page an upright edge at `x` goes by: its object's, or the neighbour it lies over while
+    /// both pages stay in one spread.
+    fn edge_page(&self, page: usize, x: f64) -> Option<usize> {
         let reach = |i: usize| (self.old[i].bled().x0 - EQUAL, self.old[i].bled().x1 + EQUAL);
         let own = reach(page);
         if x >= own.0 && x <= own.1 {
-            return Some(&self.tables[page][0]);
+            return Some(page);
         }
         let together = |i: usize| i != page && self.new[i].spread == self.new[page].spread;
         let others: Vec<usize> = self.pages_of(self.old[page].spread).into_iter().filter(|&i| together(i)).collect();
         if let Some(&i) = others.iter().find(|&&i| x >= reach(i).0 && x <= reach(i).1) {
-            return Some(&self.tables[i][0]);
+            return Some(i);
         }
         // Past the outer edge of a neighbour the rules say nothing.
         let past_neighbour = others.iter().any(|&i| (x < own.0) == (self.old[i].x < self.old[page].x));
-        (!past_neighbour).then_some(&self.tables[page][0])
+        (!past_neighbour).then_some(page)
     }
 
     /// Nothing but the page's own move happened to these.
@@ -605,7 +609,10 @@ impl<'a> Check<'a> {
             self.kept_locked += u64::from(self.changed[page]);
             return Ok(());
         }
-        if !self.changed[page] {
+        // A page one of its edges lies over counts too; past a neighbour that is open.
+        let edges = [from.x0, from.x1].map(|x| self.edge_page(page, x));
+        let reached = |e: &Option<usize>| e.map_or_else(|| pages.iter().any(|&i| self.changed[i]), |i| self.changed[i]);
+        if !self.changed[page] && !edges.iter().any(reached) {
             return if self.followed(page, spread, was.iter().zip(&is)) {
                 Ok(())
             } else {

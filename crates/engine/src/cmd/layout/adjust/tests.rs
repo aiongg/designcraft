@@ -616,3 +616,15 @@ fn an_auto_size_frame_follows_the_margins_and_keeps_the_height_of_its_text() {
     near_rect(bounds(&s, id), Rect::new(36.0, 36.0, 664.0, was.y1));
     assert_eq!(r["adjusted"]["resized"], 1);
 }
+
+#[test]
+fn a_picture_across_the_spread_fills_it_when_its_other_page_grows() {
+    for page in [3, 2] {
+        let mut s = open(json!({"pages": 3, "facingPages": true, "width": 600, "height": 800, "margins": 36}));
+        let id = frame_on(&mut s, 1, [0.0, 0.0, 1200.0, 800.0]);
+        s.execute("layout.pageSize", &json!({"pages": [page], "width": 700, "adjustLayout": true})).unwrap();
+        let spread = s.doc().unwrap().doc.spreads[1].bounds();
+        near(bounds(&s, id).x0, spread.x0);
+        near(bounds(&s, id).x1, spread.x1);
+    }
+}
