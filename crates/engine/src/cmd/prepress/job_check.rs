@@ -8,11 +8,13 @@ use designcraft_color::{Color, ColorType, Swatch, SwatchValue};
 use designcraft_compose::Cache;
 use designcraft_doc::{AssetId, Content, Document, Item, StrokeType, media_kind};
 use designcraft_images::colour::PlacedSpace;
+use designcraft_pdf::Standard;
 use designcraft_pdf::inks::{DocInk, InkKind, ink_list};
 use serde_json::{Value, json};
 
 use super::printed::{Printed, each_printed};
 use crate::cmd::preflight::ink_limit;
+use crate::cmd::print::color::with_all_spots;
 use crate::cmd::{CommandSpec, bad, cmd, has_doc};
 use crate::{Result, Session, trapping};
 
@@ -22,7 +24,7 @@ const MAX_ITEMS: usize = 10;
 
 pub(super) fn spec() -> CommandSpec {
     cmd!(query "prepress.separationCheck", "Check Job for Separations", [], None,
-        "{inkLimit?: percent (total ink; separates every spread, as preflight.run), flatten?: high|medium|low|ppi (the flattener the job names, as file.exportPdf)} → {notes: [{kind, severity: warning|info, message, count?, items?: the first 10}]} — what to look at before separating the document; each kind once, warnings first, and nothing changes. Kinds: rgbColor (count = swatches + unnamed + locked; items {swatch}), rgbImage, labImage, grayImage and unknownImageMode (placed graphics by the colour space of their file; items {name, page: from 1}), spotDuplicate (items {inks: [a, b]}), spotLimit, inkLimit (items {message, page: from 1}), flattener, spotConverted (items {ink, target: an ink or \"process\"}), overprint (count of objects), trapping (count of trap presets in the document; absent once this version traps)",
+        "{inkLimit?: percent (total ink; separates every spread, as preflight.run), flatten?: high|medium|low|ppi and standard? (what the job names, as file.exportPdf), allSpotsToProcess?: bool (the job's; default the Ink Manager's)} → {notes: [{kind, severity: warning|info, message, count?, items?: the first 10}]} — what to look at before separating the document; each kind once, warnings first, and nothing changes. Kinds: rgbColor (count = swatches + unnamed + locked; items {swatch}), rgbImage, labImage, grayImage and unknownImageMode (placed graphics by the colour space of their file; items {name, page: from 1}), spotDuplicate (items {inks: [a, b]}), spotLimit, inkLimit (items {message, page: from 1}), flattener, spotConverted (items {ink, target: an ink or \"process\"}), overprint (count of objects), trapping (count of trap presets in the document; absent once this version traps)",
         has_doc, check)
 }
 
@@ -65,9 +67,18 @@ fn check(s: &mut Session, p: &Value) -> Result<Value> {
         Some(v) => Some(v.as_f64().filter(|v| v.is_finite() && *v >= 0.0).ok_or_else(|| bad(ID, "`inkLimit`: a percentage"))? as f32),
     };
     let flattens = crate::cmd::export::flatten_ppi(ID, p)?.is_some();
+    let standard = match crate::cmd::str_param(p, "standard") {
+        Some(name) => Standard::parse(name).ok_or_else(|| bad(ID, format!("unknown standard `{name}`")))?,
+        None => Standard::None,
+    };
+    let all_spots = match p.get("allSpotsToProcess") {
+        None | Some(Value::Null) => None,
+        Some(v) => Some(v.as_bool().ok_or_else(|| bad(ID, "`allSpotsToProcess` must be true or false"))?),
+    };
     let placed = placed_graphics(s)?;
     let st = s.doc()?;
-    let (d, cache) = (&st.doc, &s.cache);
+    let d = &with_all_spots(&st.doc, all_spots.unwrap_or(st.doc.inks.all_to_process));
+    let cache = &s.cache;
     let mut overprinting = 0;
     let mut top: Vec<Item> = Vec::new();
     each_printed(d, cache, &mut |printed, _| {
@@ -100,15 +111,23 @@ fn check(s: &mut Session, p: &Value) -> Result<Value> {
         };
         notes.info("trapping", format!("This version does not trap; plates are made without trapping.{unused}"))["count"] = json!(presets);
     }
-    if flattens {
-        let lost = "The transparency flattener makes pictures of transparent areas: spot inks in them print as process colours, and overprinting there is lost.";
-        notes.warn("flattener", lost);
-    } else {
-        notes.info("flattener", "Transparency is separated as it is, without a flattener, so spot inks and overprinting in it are kept.");
-    }
+    flattener(flattens, standard, &mut notes);
     let Notes { mut warnings, info } = notes;
     warnings.extend(info);
     Ok(json!({"notes": warnings}))
+}
+
+/// What becomes of transparent areas, as `file.print` makes the plates.
+fn flattener(named: bool, standard: Standard, notes: &mut Notes) {
+    if standard == Standard::PdfX1a {
+        notes.info("flattener", "PDF/X-1a flattens transparency in its inks: spot inks and overprinting in transparent areas are kept.");
+    } else if named {
+        let lost = "The transparency flattener makes pictures of transparent areas: spot inks in them print as process colors, and overprinting there is lost.";
+        notes.warn("flattener", lost);
+    } else {
+        let kept = "Transparency is separated without a flattener. Opacity, gradient feathers and a drop shadow on its own print in their inks; objects with other soft effects, such as glows, print as pictures in process colors.";
+        notes.info("flattener", kept);
+    }
 }
 
 /// Whether the fill, stroke or stroke gap `it` paints is set to overprint, by itself or by its swatch.
@@ -171,7 +190,7 @@ fn rgb_colors(d: &Document, items: &[Item], notes: &mut Notes) {
     if count == 0 {
         return;
     }
-    let colors = counted(count, "RGB colour", "RGB colours");
+    let colors = counted(count, "RGB color", "RGB colors");
     let note = notes.warn("rgbColor", format!("{colors} will be converted to CMYK through the press profile when separating."));
     (note["count"], note["swatches"], note["unnamed"], note["locked"]) = (json!(count), json!(swatches), json!(unnamed), json!(locked));
     note["items"] = listed(names.into_iter().map(|name| json!({"swatch": name})));
@@ -246,15 +265,15 @@ fn image_modes(placed: &[PlacedGraphic], notes: &mut Notes) {
         of(&[PlacedSpace::Gray]),
         "grayImage",
         false,
-        "placed graphic is in greyscale and prints on the Black plate, or in the swatch it is coloured with.",
-        "placed graphics are in greyscale and print on the Black plate, or in the swatch they are coloured with.",
+        "placed graphic is in grayscale and prints on the Black plate, or in the swatch it is colored with.",
+        "placed graphics are in grayscale and print on the Black plate, or in the swatch they are colored with.",
     );
     tell(
         of(&[PlacedSpace::Other, PlacedSpace::Unknown]),
         "unknownImageMode",
         false,
-        "placed graphic is in a colour mode this check can't tell. Look at its plates in Separations Preview.",
-        "placed graphics are in a colour mode this check can't tell. Look at their plates in Separations Preview.",
+        "placed graphic is in a color mode this check can't tell. Look at its plates in Separations Preview.",
+        "placed graphics are in a color mode this check can't tell. Look at their plates in Separations Preview.",
     );
 }
 
@@ -312,9 +331,9 @@ fn spots_converted(inks: &[DocInk], notes: &mut Notes) {
         [] => return,
         [ink] => match &ink.plate {
             Some(plate) => format!("{} prints on the {plate} plate.", ink.name),
-            None => format!("{} prints as process colour.", ink.name),
+            None => format!("{} prints as process color.", ink.name),
         },
-        _ => format!("{} spot inks have no plate of their own: they print on another plate or as process colour.", gone.len()),
+        _ => format!("{} spot inks have no plate of their own: they print on another plate or as process color.", gone.len()),
     };
     let note = notes.info("spotConverted", message);
     note["count"] = json!(gone.len());

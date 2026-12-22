@@ -241,6 +241,7 @@ pub(super) fn print_within(
     }
     let Pictures { bitmap_pages, plate_pages, .. } = pictures;
     warnings.extend(picture_warnings(&separation, bitmap.is_some(), opts.standard));
+    warnings.extend(separation.shape_warnings(&inks));
     warnings.extend(groups::size_warning(ready.iter().map(|(pdf, _)| pdf.len()).max().unwrap_or(0), ready.len()));
     out["graphics"] = json!({"sendData": send.id(), "replaced": replaced});
     out["fonts"] = json!({"mode": fonts.id(), "subsetFallbacks": subset_fallbacks});

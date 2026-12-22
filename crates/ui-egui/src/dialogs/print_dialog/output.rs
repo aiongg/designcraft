@@ -22,6 +22,7 @@ pub(super) const SECTION: SectionSpec = SectionSpec {
         separations::KEYS[4],
         separations::KEYS[5],
         separations::KEYS[6],
+        separations::KEYS[7],
     ],
     seed,
     params,

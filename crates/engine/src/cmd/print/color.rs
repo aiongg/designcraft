@@ -286,7 +286,7 @@ pub(super) fn destination(doc: &Document, conversion: ColorConversion, name: &st
 }
 
 /// `doc` with All Spots to Process `on`.
-pub(super) fn with_all_spots(doc: &Arc<Document>, on: bool) -> Arc<Document> {
+pub(crate) fn with_all_spots(doc: &Arc<Document>, on: bool) -> Arc<Document> {
     let mut doc = doc.clone();
     if doc.inks.all_to_process != on {
         Arc::make_mut(&mut doc).inks.all_to_process = on;

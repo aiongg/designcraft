@@ -17,8 +17,8 @@ use serde_json::{Value, json};
 
 use super::super::color::ColorMode;
 use super::super::grayscale::{luma, page_name};
-use super::{Film, JobInk, PIXELS_PER_CELL, Pages, Separation, same_ink};
-use crate::halftone::Screen;
+use super::{DOT_SHAPES, Film, JobInk, PIXELS_PER_CELL, Pages, Separation, same_ink};
+use crate::halftone::{DotShape, Screen};
 use crate::separations::{lowered, printing_condition};
 
 /// A refusal in plain text; the command that asked puts its name to it.
@@ -176,7 +176,7 @@ impl<'a> PageSink<'a> {
     }
 
     fn open(&mut self, band: &Band) -> Result<Page> {
-        let Separation { pages, film, mode, .. } = *self.maker.settings;
+        let Separation { pages, film, mode, shape, .. } = *self.maker.settings;
         let plates = &band.plates;
         let PagePlates { plates: printed, absent } = match pages {
             Pages::Plates | Pages::Proof => PagePlates::new(self.maker.doc, self.maker.inks, &plates.inks),
@@ -199,7 +199,10 @@ impl<'a> PageSink<'a> {
             .map(|(id, ink)| {
                 let own_page = pages == Pages::Plates;
                 let screen = match ink.frequency.filter(|_| own_page) {
-                    Some(lpi) => Some(Screen::new(plates.dpi, lpi, ink.angle).map_err(|e| format!("{}: {e}", ink.name))?),
+                    Some(lpi) => {
+                        let screen = Screen::new(plates.dpi, lpi, ink.angle).map_err(|e| format!("{}: {e}", ink.name))?;
+                        Some(screen.with_shape(ink.shape.unwrap_or(shape)))
+                    }
                     None => None,
                 };
                 let space = if screen.is_some() { RasterSpace::Bilevel } else { RasterSpace::Gray };
@@ -253,7 +256,7 @@ impl<'a> PageSink<'a> {
         let Some(page) = self.page.filter(|page| page.height == self.next) else {
             return Err("some of the page's rows were not separated".into());
         };
-        let Separation { pages, film, dpi, .. } = *self.maker.settings;
+        let Separation { pages, film, dpi, shape, .. } = *self.maker.settings;
         let mut warnings = Vec::new();
         warnings.extend(lowered(page.dpi as f32, dpi as f32, &format!("the {dpi} dpi asked for"), "page", MAX_BANDED_PIXELS, "across"));
         if !page.unseparated.is_empty() {
@@ -280,6 +283,10 @@ impl<'a> PageSink<'a> {
             if let Some(lpi) = plate.ink.frequency.filter(|_| plate.screen.is_some()) {
                 report["frequency"] = json!(lpi);
                 report["angle"] = json!(plate.ink.angle);
+                let shape = plate.ink.shape.unwrap_or(shape);
+                if let Some((word, _)) = DOT_SHAPES.iter().find(|(_, listed)| *listed == shape && shape != DotShape::Round) {
+                    report["dotShape"] = json!(word);
+                }
                 // Slack for a resolution that isn't a whole number in `f32`.
                 if page.dpi / lpi < PIXELS_PER_CELL - 0.001 {
                     warnings.push(format!("has fewer than 17 grey levels at {lpi} lpi and {:.0} dpi", page.dpi));

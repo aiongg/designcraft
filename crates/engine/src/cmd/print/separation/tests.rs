@@ -102,6 +102,23 @@ fn mentions(result: &Value, text: &str) -> bool {
     result["warnings"].as_array().unwrap().iter().any(|w| w.as_str().unwrap().contains(text))
 }
 
+/// The Ink Manager's screen applies until the job has its own.
+#[test]
+fn a_plate_takes_the_documents_screen_unless_the_job_sets_one() {
+    let mut s = four_inks();
+    s.execute("ink.options", &json!({"ink": "Gold", "frequency": 60, "angle": 30})).unwrap();
+    let gold = |s: &mut Session, inks: Value| {
+        let result = printed(s, json!({"colorMode": "separations", "inks": inks})).1;
+        let plates = result["separations"]["pages"][0]["plates"].as_array().unwrap().clone();
+        assert_eq!(plates.iter().filter(|plate| plate["screened"] == true).count(), 1, "only Gold has a screen: {result}");
+        plates.into_iter().find(|plate| plate["ink"] == "Gold").unwrap()
+    };
+    let own = gold(&mut s, json!([]));
+    assert_eq!((own["frequency"].as_f64(), own["angle"].as_f64()), (Some(60.0), Some(30.0)));
+    let set = gold(&mut s, json!([{"ink": "Gold", "frequency": 75}]));
+    assert_eq!((set["frequency"].as_f64(), set["angle"].as_f64()), (Some(75.0), Some(30.0)));
+}
+
 /// S01 to S04.
 #[test]
 fn each_ink_prints_on_a_grey_page_of_its_own_unless_the_job_or_the_document_leaves_it_out() {
@@ -247,6 +264,40 @@ fn a_print_stops_at_the_page_whose_pictures_pass_the_limit() {
         }
         assert_eq!(within(bytes * 3 / 4, json!({"dryRun": true})).is_err(), dry_makes_pages, "{what}");
         assert_eq!(sent, 2, "only the two whole prints are sent: {what}");
+    }
+}
+
+/// The job's dot shape, an ink's own, and what has none.
+#[test]
+fn dot_shapes_change_the_dots_and_not_the_ink() {
+    let mut s = session(1);
+    swatch(&mut s, "Tints", [40, 40, 0, 40], false);
+    fill(&mut s, [10.0, 10.0, 110.0, 110.0], "Tints");
+    let screen = |ink: &str, shape: Value| json!({"ink": ink, "frequency": 60, "angle": 45, "dotShape": shape});
+    let job = |all: &str, cyan: Value| json!({"colorMode": "separations", "dotShape": all, "inks": [screen("Cyan", cyan), screen("Magenta", json!(null))]});
+    let (pdf, result) = printed(&mut s, job("line", json!("diamond")));
+    let plates = &result["separations"]["pages"][0]["plates"];
+    assert_eq!((&plates[0]["dotShape"], &plates[1]["dotShape"]), (&json!("diamond"), &json!("line")), "{result}");
+    assert!(plates[2].get("dotShape").is_none() && !mentions(&result, "dotShape"), "Black has no screen and nothing of its own: {result}");
+    // One angle, so only the shape tells the plates apart.
+    let mut seen: Vec<Vec<u8>> = Vec::new();
+    for (word, _) in super::DOT_SHAPES {
+        let (share, cut) = inked(&printed(&mut s, job(word, json!(null))).0, 1, (60.0, 60.0));
+        assert!((share - 0.4).abs() < 0.06, "{word}: {share}");
+        assert!(!seen.contains(&cut), "{word} is a shape of its own");
+        seen.push(cut);
+    }
+    let same = printed(&mut s, job("round", json!("diamond"))).0;
+    assert!(inked(&pdf, 0, (60.0, 60.0)).1 == inked(&same, 0, (60.0, 60.0)).1, "an ink's own shape wins over the job's");
+
+    let mut vain = job("round", json!(null));
+    vain["inks"].as_array_mut().unwrap().push(json!({"ink": "Black", "dotShape": "square"}));
+    assert!(mentions(&printed(&mut s, vain).1, "dotShape has no effect on Black: no frequency"));
+    let unscreened = json!({"colorMode": "separations", "dotShape": "line"});
+    assert!(mentions(&printed(&mut s, unscreened).1, "no ink has a frequency"));
+    for bad in [json!("star"), json!(3), json!(["line"])] {
+        assert!(refusal(&mut s, json!({"colorMode": "separations", "dotShape": bad})).contains("round, ellipse, line, square or diamond"));
+        assert!(refusal(&mut s, json!({"colorMode": "separations", "inks": [{"ink": "Cyan", "dotShape": bad}]})).contains("diamond"));
     }
 }
 
