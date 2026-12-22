@@ -14,17 +14,25 @@ use crate::DesignApp;
 
 mod advanced;
 mod color;
+mod destination;
+#[cfg(test)]
+#[cfg(not(target_arch = "wasm32"))]
+mod destination_tests;
 mod general;
 mod graphics;
 pub(crate) mod host;
+mod image_quality;
 mod marks_bleed;
 mod output;
 mod parts;
+mod pass_through;
+mod pdf_preset;
 mod settings;
 mod setup;
 mod summary;
 #[cfg(test)]
 mod tests;
+mod unused;
 
 /// The dialog's id.
 pub(crate) const ID: &str = "print";
@@ -125,6 +133,10 @@ pub(super) fn defaults() -> Value {
         "standard": "none",
         "flatten": "",
         "compressImages": false,
+        "imageQuality": "",
+        "downsample": "none",
+        "downsamplePpi": 300.0,
+        "downsampleAbove": 450.0,
         "sendData": "all",
         "outputResolution": DEFAULT_PRINT_OUTPUT_RESOLUTION,
         "fonts": "subset",
@@ -145,6 +157,7 @@ pub fn open_print(app: &mut DesignApp) {
     let last = app.ui.print_printer.as_str();
     let printer = if !last.is_empty() && listed(&d, last) { last.to_owned() } else { system_printer(&d) };
     d.fields.insert("printer".into(), json!(printer));
+    destination::recall(app, &mut d);
     if let Some(spec) = section(&app.ui.print_section).filter(|spec| (spec.shown)(app, &d)) {
         d.fields.insert("section".into(), json!(spec.id));
     }
@@ -183,10 +196,12 @@ fn system_printer(d: &Dialog) -> String {
     default.or_else(|| d.fields.get("printers")?.as_array()?.first()?.as_str()).unwrap_or_default().to_owned()
 }
 
-/// What belongs to the printer the draft leaves: its paper, its options and its driver settings.
+/// What belongs to the printer the draft leaves: its paper, its options, its driver settings and whether it gets the PDF as
+/// it is.
 pub(super) fn forget_printer(d: &mut Dialog) {
     d.fields.remove("media");
     d.fields.remove("driverOptions");
+    d.fields.remove(pass_through::FIELD);
     #[cfg(windows)]
     d.forget_printer_driver();
 }
@@ -208,8 +223,20 @@ fn seed_field(d: &mut Dialog, p: &Value, key: &str) {
     }
 }
 
-/// The `file.print` parameters the draft stands for: the printer, then each section's own.
+/// The `file.print` parameters the draft stands for: those of [`settings_params`] its destination has a use for. A file's
+/// `path` is chosen when the job is saved.
 pub(crate) fn print_params(d: &Dialog) -> Value {
+    let mut params = settings_params(d);
+    if destination::to_file(d) {
+        destination::trim(&mut params);
+    } else if pass_through::on(d) {
+        pass_through::trim(&mut params);
+    }
+    params
+}
+
+/// The printer, then each section's own settings, whether or not this job uses them: what a document keeps.
+fn settings_params(d: &Dialog) -> Value {
     let mut params = d.fields.get(CARRIED).filter(|v| v.is_object()).cloned().unwrap_or_else(|| json!({}));
     let printer = d.s("printer");
     params["printer"] = if printer.is_empty() { Value::Null } else { json!(printer) };
@@ -251,6 +278,7 @@ fn job_params(app: &DesignApp, d: &Dialog) -> Value {
 
 /// The first section, in table order, whose fields can't print, and why.
 fn refusal(d: &Dialog) -> Option<(&'static SectionSpec, String)> {
+    let d = &if destination::to_file(d) { destination::without_printer(d) } else { pass_through::as_sent(d) };
     PRINT_SECTIONS.iter().find_map(|spec| (spec.check)(d).map(|why| (spec, why)))
 }
 
@@ -289,7 +317,7 @@ pub(super) fn confirm(app: &mut DesignApp, mut d: Dialog) -> Result<Value, Strin
     }
     let params = job_params(app, &d);
     if save {
-        return match settings::store(app, &params) {
+        return match settings::store(app, &settings_params(&d)) {
             Ok(stored) => {
                 app.status(crate::i18n::tr(&app.ui.language, "Print settings saved with the document").to_owned());
                 Ok(stored)
@@ -302,12 +330,16 @@ pub(super) fn confirm(app: &mut DesignApp, mut d: Dialog) -> Result<Value, Strin
         Ok(d) => d,
         Err(held) => return held,
     };
+    if destination::to_file(&d) {
+        return destination::ask(app, d);
+    }
     submit(app, d, params)
 }
 
 /// Sends the job `params`, then keeps its settings with the document. A refusal keeps the dialog
 /// open and stores nothing.
 fn submit(app: &mut DesignApp, d: Dialog, params: Value) -> Result<Value, String> {
+    let settings = settings_params(&d);
     #[cfg(windows)]
     if let Some(error) = d.print_driver.error.clone() {
         return refuse(app, d, None, error);
@@ -324,7 +356,7 @@ fn submit(app: &mut DesignApp, d: Dialog, params: Value) -> Result<Value, String
     if let Some(printer) = params["printer"].as_str() {
         app.ui.print_printer = printer.to_owned();
     }
-    let stored = settings::store(app, &params);
+    let stored = settings::store(app, &settings);
     let printer = r["printer"].as_str().unwrap_or_else(|| crate::i18n::tr(&app.ui.language, "the default printer"));
     let mut said = crate::i18n::tr(&app.ui.language, "Submitted {count} page(s) to {printer}")
         .replace("{count}", &r["pages"].to_string())

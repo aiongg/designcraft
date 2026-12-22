@@ -54,6 +54,8 @@ pub(super) struct QueueDraft {
     papers: Lookup<Vec<(String, String)>>,
     /// The options of its driver that no other setting of the dialog is for.
     options: Lookup<Vec<craft_print::PrinterOption>>,
+    /// Whether it takes a PDF as it is, when that is known.
+    pdf: Lookup<Option<bool>>,
 }
 
 #[cfg(unix)]
@@ -75,8 +77,12 @@ impl QueueDraft {
         if matches!(self.options, Lookup::NotAsked) {
             self.options = Lookup::start(ctx, printer, |printer| own_options(craft_print::printer_options(printer)));
         }
+        if matches!(self.pdf, Lookup::NotAsked) {
+            self.pdf = Lookup::start(ctx, printer, designcraft_engine::cmd::printer_accepts_pdf);
+        }
         self.papers.poll();
         self.options.poll();
+        self.pdf.poll();
     }
 
     /// The driver options of the queue, none before it has answered.
@@ -95,14 +101,34 @@ impl QueueDraft {
         matches!(self.options, Lookup::Failed)
     }
 
+    /// Whether the queue takes a PDF as it is; `None` while or when that isn't known.
+    pub(super) fn takes_pdf(&self) -> Option<bool> {
+        if let Lookup::Answered(pdf) = &self.pdf { *pdf } else { None }
+    }
+
+    pub(super) fn takes_pdf_loading(&self) -> bool {
+        matches!(self.pdf, Lookup::Waiting(_))
+    }
+
     pub(super) fn ask_options_again(&mut self) {
         self.options = Lookup::NotAsked;
     }
 
-    /// The answers of the queue `printer`: its driver's `options`, no papers.
+    /// These answers, with whether the queue takes a PDF.
+    #[cfg(test)]
+    pub(super) fn with_pdf(self, pdf: Option<bool>) -> Self {
+        Self { pdf: Lookup::Answered(pdf), ..self }
+    }
+
+    /// The answers of the queue `printer`: its driver's `options`, no papers, and nothing about PDF.
     #[cfg(test)]
     pub(super) fn answered(printer: &str, options: Vec<craft_print::PrinterOption>) -> Self {
-        Self { printer: Some(printer.to_owned()), papers: Lookup::Answered(Vec::new()), options: Lookup::Answered(own_options(options)) }
+        Self {
+            printer: Some(printer.to_owned()),
+            papers: Lookup::Answered(Vec::new()),
+            options: Lookup::Answered(own_options(options)),
+            pdf: Lookup::Answered(None),
+        }
     }
 
     /// Asks again at the next [`poll`](Self::poll).

@@ -31,7 +31,7 @@ fn with(params: &Value, more: &Value) -> Value {
 /// Two small pages with text and a coloured frame.
 fn session() -> Session {
     let mut s = Session::new();
-    s.execute("file.new", &json!({"pages": 2, "facingPages": false, "width": 144, "height": 108})).unwrap();
+    s.execute("file.new", &json!({"pages": 2, "facingPages": false, "width": 144, "height": 108, "margins": 9})).unwrap();
     s.execute("frame.create", &json!({"rect": [10, 10, 100, 60], "content": "text", "text": "Two pages of text"})).unwrap();
     s.execute("frame.create", &json!({"rect": [20, 40, 60, 40]})).unwrap();
     s
