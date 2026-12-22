@@ -30,7 +30,7 @@ pub(crate) use pdf::pdf_export;
 pub(crate) use pdf::{check_pdf_options, pages_param, pdf_report, with_their_spreads};
 pub(crate) use pdf::{flatten_ppi, options, print_pdf};
 pub use picture_layers::with_picture_layers;
-pub(crate) use drawn_choices::{Choices, choices_in_table, choices_on, every_choice};
+pub(crate) use drawn_choices::{Choices, choices_in_table, choices_on, choices_shown, every_choice};
 pub(crate) use picture_layers::{Pictures, add_warnings, with_layer_options, with_pictures_of, with_saved_pictures};
 pub use presets::{pdf_preset, pdf_presets};
 pub use registry::specs;

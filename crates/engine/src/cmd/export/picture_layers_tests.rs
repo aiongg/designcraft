@@ -348,3 +348,17 @@ fn choosing_layers_replaces_the_options_kept_from_an_import() {
         assert!(kept(&s), "{params}: undone");
     }
 }
+
+/// The preview of a page of another document shows the layers chosen, of a nonprinting PSD too; one that isn't wanted any
+/// more gives no picture.
+#[test]
+fn the_preview_of_a_layout_page_shows_the_layers_chosen() {
+    let mut s = new_page();
+    let id = place(&mut s, &blue_over(RED), 0, "doc");
+    choose(&mut s, id, &["Blue"]);
+    document(&mut s).item_mut(id).unwrap().nonprinting = true;
+    let file = base64_decode(s.execute("file.serialize", &json!({})).unwrap()["base64"].as_str().unwrap());
+    let layout = crate::cmd::LayoutSource::read("a.designcraft", &file, None).unwrap();
+    assert_eq!(colours(&layout.preview(0, 200, &|| false).unwrap().to_png(), true), [true, false, false]);
+    assert!(layout.preview(0, 200, &|| true).is_err());
+}

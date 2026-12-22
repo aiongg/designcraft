@@ -8,7 +8,7 @@ use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
-use designcraft_doc::{Asset, AssetData, AssetId, Content, Document, GraphicLayerOptions, Item, Storage, UpdateLayers};
+use designcraft_doc::{Asset, AssetData, AssetId, Content, Document, GraphicLayerOptions, Item, Storage, Unavailable, UpdateLayers};
 use designcraft_images::{LayerProblem, LayeredPicture};
 use designcraft_render::PictureLayers;
 
@@ -19,8 +19,9 @@ const PSD_MIME: &str = "image/vnd.adobe.photoshop";
 /// Bytes of pictures one export holds at once.
 const MAX_HELD: u64 = if cfg!(target_pointer_width = "64") { 4 << 30 } else { 512 << 20 };
 
-/// Said of a missing file that left no preview.
+/// Said of a file that left no preview.
 const MISSING: &str = "The linked file is missing, so its layers can't be drawn as chosen.";
+const TOO_LARGE: &str = "The linked file is too large to load, so its layers can't be drawn as chosen.";
 const NO_LAYERS: &str = "The file has no layers, so none of them is hidden as chosen.";
 const NO_ROOM: &str = "The layers chosen in this export take up too much memory. The picture saved in the file is used.";
 
@@ -30,8 +31,12 @@ fn psd_output(asset: &Asset) -> Option<Result<(Arc<Vec<u8>>, Option<String>), &'
     let placed_psd = asset.mime == PSD_MIME;
     match asset.output_bytes() {
         Ok(out) if !out.proxied && designcraft_images::is_psd(&out.bytes) => Some(Ok((out.bytes, out.warning))),
-        Ok(out) => placed_psd.then(|| Err(if out.proxied { LayerProblem::Missing.text() } else { NO_LAYERS })),
-        Err(_) => placed_psd.then_some(Err(MISSING)),
+        Ok(out) if !out.proxied => placed_psd.then_some(Err(NO_LAYERS)),
+        Ok(_) => placed_psd.then(|| {
+            let too_large = matches!(asset.data.load_for_output(), Err(Unavailable::TooLarge));
+            Err(if too_large { LayerProblem::TooLarge } else { LayerProblem::Missing }.text())
+        }),
+        Err(why) => placed_psd.then_some(Err(if matches!(why, Unavailable::TooLarge) { TOO_LARGE } else { MISSING })),
     }
 }
 
@@ -262,7 +267,7 @@ fn named_layers(asset: &Asset) -> Option<Result<Vec<NamedLayer>, &'static str>> 
     let picture = match psd_output(asset)? {
         Ok((bytes, _)) => LayeredPicture::read_shared(bytes),
         Err(NO_LAYERS) => return Some(Err("the file has no layers")),
-        Err(_) => return Some(Err("the linked file is missing")),
+        Err(_) => return Some(Err("the linked file can't be read")),
     };
     let picture = match picture {
         Ok(Some(picture)) => picture,

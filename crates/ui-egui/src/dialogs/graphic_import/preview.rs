@@ -98,7 +98,7 @@ impl Drawable {
                 let problem = shown.problem.map(|problem| problem.text());
                 (shown.picture, LeftOut { approximated: shown.approximated, unreadable: shown.unreadable, problem })
             }
-            Self::Document(document) => (document.preview(request.page, u32::from(SIDE))?, LeftOut::default()),
+            Self::Document(document) => (document.preview(request.page, u32::from(SIDE), stop)?, LeftOut::default()),
         };
         let [width, height] = [drawn.width as usize, drawn.height as usize];
         if drawn.pixels.is_empty() || width.checked_mul(height).and_then(|n| n.checked_mul(4)) != Some(drawn.pixels.len()) {

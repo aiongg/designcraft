@@ -32,7 +32,7 @@ The reason stands in the dialog, over the list when no layers can be chosen and 
 - A warning names each picture that an export doesn't show as chosen, and says why: a reason above, layers that are only approximated or are damaged, a linked file that is missing or has no layers any more. When two graphics have the same name, it adds the link, or the number of an embedded one. An export of several files puts the file's path before it.
 - One export holds up to 4 GB of drawn pictures (512 MB in the browser). Past that, the saved picture is used, with a warning.
 - IDML holds the PSD itself and names the chosen layers beside it. When the file is missing or its layers can't be read, a warning says that the choice is not written.
-- A trial run of a print, a booklet or a batch export (`dryRun`) draws no layers. The picture of the first page saved in a document doesn't wait for a drawing either.
+- A trial run of a print, a booklet or a batch export (`dryRun`) draws no layers. The preview of a page of another document, in Import Options, draws them, except in the browser.
 
 ## Automation
 

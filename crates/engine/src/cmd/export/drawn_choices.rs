@@ -39,6 +39,11 @@ pub(crate) fn every_choice(d: &Document) -> Choices {
 /// frame of its story reaches the page, and one with a custom position also when a frame is
 /// elsewhere on the spread.
 pub(crate) fn choices_on(d: &Document, pages: Option<&[usize]>) -> Choices {
+    choices_shown(d, pages, true)
+}
+
+/// [`choices_on`], with what doesn't print too unless `printing`: a picture of a page as the screen shows it.
+pub(crate) fn choices_shown(d: &Document, pages: Option<&[usize]>, printing: bool) -> Choices {
     if !d.has_pdf_layer_overrides() {
         return Choices::new();
     }
@@ -57,7 +62,7 @@ pub(crate) fn choices_on(d: &Document, pages: Option<&[usize]>) -> Choices {
             areas.entry(si).or_default().push(page.bounds().inflate(bleed, bleed));
         }
     }
-    let mut shown = Shown::new(d);
+    let mut shown = Shown::new(d, printing);
     for (si, areas) in areas {
         shown.areas = areas;
         shown.spread(si);
@@ -67,7 +72,7 @@ pub(crate) fn choices_on(d: &Document, pages: Option<&[usize]>) -> Choices {
 
 /// The choices in the cells of `table`, which may be a copy that is in no story of `d`.
 pub(crate) fn choices_in_table(d: &Document, table: &Table) -> Choices {
-    let mut shown = Shown::new(d);
+    let mut shown = Shown::new(d, true);
     for cell in &table.cells {
         shown.story(&cell.text, None, 0);
     }
@@ -84,6 +89,8 @@ struct Place {
 
 struct Shown<'a> {
     d: &'a Document,
+    /// Nonprinting items and layers are left out.
+    printing: bool,
     /// The pages shown of the spread at hand, with their bleed.
     areas: Vec<Rect>,
     /// The stories whose objects all count.
@@ -92,23 +99,24 @@ struct Shown<'a> {
 }
 
 impl<'a> Shown<'a> {
-    fn new(d: &'a Document) -> Self {
-        Self { d, areas: Vec::new(), whole: HashSet::new(), choices: Choices::new() }
+    fn new(d: &'a Document, printing: bool) -> Self {
+        Self { d, printing, areas: Vec::new(), whole: HashSet::new(), choices: Choices::new() }
     }
 
     fn spread(&mut self, si: usize) {
         let d = self.d;
         let Some(spread) = d.spreads.get(si) else { return };
-        let exported = |it: &Item| d.layer(it.layer).is_some_and(designcraft_pdf::layer_exported);
+        let printing = self.printing;
+        let on_shown_layer = |it: &Item| d.layer(it.layer).is_some_and(|layer| layer.visible && (layer.printable || !printing));
         for it in &spread.items {
-            if exported(it) {
+            if on_shown_layer(it) {
                 self.item(it, Some(Place { parent: Affine::IDENTITY, reach: 0.0 }), 0);
             }
         }
         // Of every page of the spread: a parent item can reach over the page next to its own.
         for pi in 0..spread.pages.len() {
             for shown in d.shown_parent_items(SpreadRef::Doc(si), pi) {
-                if exported(shown.item) {
+                if on_shown_layer(shown.item) {
                     self.item(shown.item, Some(Place { parent: Affine::translate((shown.dx, 0.0)), reach: 0.0 }), 0);
                 }
             }
@@ -123,7 +131,7 @@ impl<'a> Shown<'a> {
 
     /// `it` and what is in it; `at` is `None` where all of it counts.
     fn item(&mut self, it: &Item, at: Option<Place>, depth: usize) {
-        if depth >= MAX_DEPTH || !designcraft_pdf::item_exported(it) {
+        if depth >= MAX_DEPTH || it.hidden || self.printing && it.nonprinting {
             return;
         }
         let at = at.map(|at| Place { reach: at.reach + effects_reach(it), ..at });
