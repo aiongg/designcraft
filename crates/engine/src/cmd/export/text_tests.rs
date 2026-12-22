@@ -542,7 +542,7 @@ fn a_switched_off_level_effect_keeps_the_native_shadow() {
     let d = &s.doc().unwrap().doc;
     let it = d.item(designcraft_doc::ItemId(f)).unwrap();
     assert!(!it.levels.is_default() && !it.levels.any(), "the fill level keeps the glow's settings, switched off");
-    assert!(super::flatten::shadow_masks(d, &s.cache, 72.0).contains_key(&it.id), "the PDF draws the shadow itself");
+    assert!(super::flatten::shadow_masks(d, &s.cache, |_| 72.0).contains_key(&it.id), "the PDF draws the shadow itself");
 }
 
 /// The renderer moves and blurs a shadow in spread space, so a shadowed object scaled down inside

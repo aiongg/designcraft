@@ -350,9 +350,10 @@ fn shadow_only(it: &designcraft_doc::Item) -> bool {
         && !it.has_nested_items()
 }
 
-/// For PDF/X-1a: the coverage of each spread object's soft drop shadow at `ppi`, so the PDF draws
-/// the shadow in its own swatch's inks through a mask (which craft-prepress flattens per ink)
-/// instead of an RGB image of the object. Objects whose only soft effect is the drop shadow.
+/// For PDF/X-1a: the coverage of each spread object's soft drop shadow, at the `ppi` of its spread
+/// (by index), so the PDF draws the shadow in its own swatch's inks through a mask (which
+/// craft-prepress flattens per ink) instead of an RGB image of the object. Objects whose only soft
+/// effect is the drop shadow.
 ///
 /// The coverage comes from the object drawn alone, at full opacity and Normal blending, with its
 /// shadow and without it ([`shadow_coverage`]): the shadow's own alpha, its opacity included. The
@@ -360,7 +361,7 @@ fn shadow_only(it: &designcraft_doc::Item) -> bool {
 pub(super) fn shadow_masks(
     d: &designcraft_doc::Document,
     cache: &designcraft_compose::Cache,
-    ppi: f64,
+    ppi: impl Fn(usize) -> f64,
 ) -> std::collections::HashMap<designcraft_doc::ItemId, designcraft_pdf::ShadowMask> {
     use designcraft_doc::SpreadRef;
     let mut out = std::collections::HashMap::new();
@@ -375,8 +376,8 @@ pub(super) fn shadow_masks(
     }
     let mut rr = designcraft_render::Renderer::new();
     rr.threads = designcraft_render::default_threads();
-    let k = ppi.clamp(36.0, 1200.0) / 72.0;
     for (si, id) in todo {
+        let k = ppi(si).clamp(36.0, 1200.0) / 72.0;
         let Some(it) = d.item(id) else { continue };
         let reach = effects_reach(it);
         let (w, h) = ((reach.width() * k).ceil().max(1.0), (reach.height() * k).ceil().max(1.0));
