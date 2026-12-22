@@ -149,6 +149,7 @@ pub(crate) fn run(
         }
         (None, _) => (path.map(|path| vec![path.to_owned()]), vec![None]),
     };
+    super::names::check_lengths(files.as_deref().unwrap_or_default()).map_err(|e| bad(ID, e))?;
     if job.separate.is_some() && !job.overwrite && !job.dry_run {
         refuse_existing(files.as_deref().unwrap_or_default())?;
     }
