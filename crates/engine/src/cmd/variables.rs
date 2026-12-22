@@ -203,7 +203,7 @@ fn holds(st: &designcraft_doc::Story, i: usize, depth: usize) -> bool {
 }
 
 /// Byte offset in `st` of the anchor of table `id`.
-fn table_anchor(st: &designcraft_doc::Story, id: u64) -> Option<usize> {
+pub(super) fn table_anchor(st: &designcraft_doc::Story, id: u64) -> Option<usize> {
     let (pi, _) = st.paras.iter().enumerate().find(|(_, p)| p.table == Some(id))?;
     let r = st.para_ranges().into_iter().nth(pi)?;
     Some(r.start + st.text.get(r)?.find(designcraft_doc::story::TABLE_ANCHOR)?)
