@@ -11,7 +11,7 @@ mod flatten;
 mod formats;
 mod images;
 pub(crate) mod jobs;
-pub use images::image_files;
+pub use images::{image_export_size, image_files};
 mod names;
 pub use names::{NameParts, file_names};
 mod pdf;

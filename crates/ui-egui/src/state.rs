@@ -501,6 +501,51 @@ impl FlattenerHighlight {
     }
 }
 
+/// File › Export Images…: the options of the last export, by the names of the dialog's fields. What
+/// was exported (pages, objects or an area) and the size in pixels belong to that export only.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct ImageExportSettings {
+    /// `jpeg`, `png` or `tiff`.
+    pub format: String,
+    pub spreads: bool,
+    /// A number, or `images` for the highest resolution of the placed images.
+    pub ppi: String,
+    pub quality: String,
+    pub color_space: String,
+    pub bleed: bool,
+    pub transparent: bool,
+    /// `page`, `number`, `size` or `custom`, which is `suffix`.
+    pub suffix_choice: String,
+    pub suffix: String,
+    pub jpeg_format: String,
+    pub compression: String,
+    pub embed_profile: bool,
+    pub anti_alias: bool,
+    pub include_hidden_spreads: bool,
+}
+
+impl Default for ImageExportSettings {
+    fn default() -> Self {
+        Self {
+            format: "jpeg".into(),
+            spreads: false,
+            ppi: "300".into(),
+            quality: "85".into(),
+            color_space: "rgb".into(),
+            bleed: false,
+            transparent: false,
+            suffix_choice: "page".into(),
+            suffix: "-^P".into(),
+            jpeg_format: "baseline".into(),
+            compression: "none".into(),
+            embed_profile: true,
+            anti_alias: true,
+            include_hidden_spreads: false,
+        }
+    }
+}
+
 /// Export Images dialog fields preserved while the user drags a custom area on the canvas,
 /// tagged with the originating document `(uid, identity_epoch)`.
 #[derive(Clone, Debug)]
@@ -655,6 +700,8 @@ pub struct UiState {
     pub flattener: String,
     /// File › Export PDF… options (persisted; see `PdfExportSettings`).
     pub pdf_export: PdfExportSettings,
+    /// File › Export Images… options (persisted; see `ImageExportSettings`).
+    pub image_export: ImageExportSettings,
     /// Use Document Name as Output Filename, one choice for every export format, for this session.
     #[serde(skip)]
     pub export_use_doc_name: bool,
@@ -947,6 +994,7 @@ impl Default for UiState {
             language: String::new(),
             flattener: String::new(),
             pdf_export: PdfExportSettings::default(),
+            image_export: ImageExportSettings::default(),
             export_use_doc_name: true,
             export_batch: None,
             export_jobs: Vec::new(),

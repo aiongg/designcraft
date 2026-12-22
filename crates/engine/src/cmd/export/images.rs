@@ -806,6 +806,11 @@ fn color_name(color: ImageColor) -> &'static str {
 /// `file.imagePreview`: how large the first file of an image export is, without rendering it. An
 /// export it can't size is refused as the export is.
 pub(super) fn image_preview(s: &mut Session, p: &Value) -> Result<Value> {
+    image_export_size(s, p)
+}
+
+/// [`image_preview`] for the dialog, which only reads the session.
+pub fn image_export_size(s: &Session, p: &Value) -> Result<Value> {
     const ID: &str = "file.imagePreview";
     let kind = match p.get("format").and_then(Value::as_str) {
         Some("png") => Kind::Png,

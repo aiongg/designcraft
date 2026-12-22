@@ -22,7 +22,8 @@ pub use export::booklet_spread_is_landscape;
 pub(crate) use export::pdf_export_report_with_progress;
 pub(crate) use export::print_pdf;
 pub use export::{
-    Unknown as UnknownOutputSetting, check_export_pdf, from_params as output_settings_from_params, image_files, pdf_preset, pdf_presets,
+    Unknown as UnknownOutputSetting, check_export_pdf, from_params as output_settings_from_params, image_export_size, image_files, pdf_preset,
+    pdf_presets,
 };
 pub mod export_batch;
 mod file;

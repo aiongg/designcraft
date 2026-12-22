@@ -517,7 +517,14 @@ fn run_ui_part1(app: &mut DesignApp, id: &str, p: &Value) -> Option<Result<Value
         // From the menu, the Export Images dialog first; with a path, straight to the files.
         "app.exportImages" if p.get("path").is_some() => export_images(app, p),
         "app.exportImages" => {
-            crate::dialogs::open_image_export(app);
+            // A format given opens the dialog with it.
+            match p.get("format") {
+                None => crate::dialogs::open_image_export(app),
+                Some(format) => {
+                    app.ui.image_export_draft = None;
+                    crate::dialogs::open_image_export_with(app, json!({"format": format}));
+                }
+            }
             Ok(Value::Null)
         }
         "app.exportArea" => match app.session.doc() {
