@@ -330,19 +330,26 @@ fn a_parent_with_a_primary_frame_on_one_side_adds_no_pages_and_the_document_says
     assert_eq!((doc(&s).page_count(), why(&mut s)), (2, Value::Null));
 }
 
-/// The same when the story's last frame is on the side the parent has no primary frame for.
+/// The same when the story's last frame, or its only one, is on the side the parent has no primary
+/// frame for. A parent without any is an ordinary parent: the story gets its pages.
 #[test]
 fn a_story_that_ends_on_the_side_without_a_primary_frame_gets_no_pages_either() {
-    let mut s = Session::new();
-    s.execute("file.new", &json!({"pages": 3, "facingPages": true, "primaryTextFrame": true})).unwrap();
-    let sid = doc(&s).settings.primary_story.unwrap();
-    // Pages 1 and 3 are right pages.
-    let d = doc(&s);
-    let right = d.item(d.story(sid).unwrap().frames[2]).unwrap().overrides.unwrap();
-    s.execute("object.primaryTextFrame", &json!({"ids": [right.0], "on": false})).unwrap();
-    type_at_end(&mut s, sid, &["One", "Two", "Three", "Four"].join(&format!("{PAGE_BREAK}\n")));
-    assert_eq!(doc(&s).page_count(), 3);
-    assert!(s.execute("document.inspect", &json!({})).unwrap()["settings"]["primaryStoryNotReflowed"].is_string());
+    for pages in [1, 3] {
+        let mut s = Session::new();
+        s.execute("file.new", &json!({"pages": pages, "facingPages": true, "primaryTextFrame": true})).unwrap();
+        let sid = doc(&s).settings.primary_story.unwrap();
+        // Pages 1 and 3 are right pages.
+        let d = doc(&s);
+        let right = d.item(*d.story(sid).unwrap().frames.last().unwrap()).unwrap().overrides.unwrap();
+        let left = d.parents[0].items.iter().map(|it| it.id).find(|id| *id != right).unwrap();
+        s.execute("object.primaryTextFrame", &json!({"ids": [right.0], "on": false})).unwrap();
+        type_at_end(&mut s, sid, &vec!["Part"; pages + 1].join(&format!("{PAGE_BREAK}\n")));
+        assert_eq!(doc(&s).page_count(), pages);
+        let why = |s: &mut Session| s.execute("document.inspect", &json!({})).unwrap()["settings"]["primaryStoryNotReflowed"].clone();
+        assert!(why(&mut s).is_string());
+        s.execute("object.primaryTextFrame", &json!({"ids": [left.0], "on": false})).unwrap();
+        assert_eq!((doc(&s).page_count(), why(&mut s)), (pages + 1, Value::Null));
+    }
 }
 
 /// Pages inserted in the middle of the story take its text and leave its last pages empty. Those stay:

@@ -68,27 +68,28 @@ impl Document {
         None
     }
 
-    /// Whether the primary story of a document with facing pages has frames that override primary
-    /// text frames of parents, and the parent of the last of them has one for only one side: pages
-    /// of the other side have no frame for the story to go on in. A parent's own frames count, and
-    /// those of the parent it is based on.
+    /// Whether the primary story of a document with facing pages runs through frames of parent pages,
+    /// and the parent of the last of them has a primary text frame for only one side: pages of the
+    /// other side have no frame for the story to go on in. A parent's own frames count, and those of
+    /// the parent it is based on. The story's frames may stand on the side without one.
     pub fn primary_frame_missing_on_a_side(&self) -> bool {
         let Some(story) = self.settings.primary_story.filter(|_| self.settings.facing_pages).and_then(|sid| self.story(sid)) else { return false };
-        let primary = self.primary_parent_frames();
-        let follows = |f: &ItemId| self.item(*f).and_then(|it| it.overrides).is_some_and(|from| primary.contains_key(&from));
-        // Not just the story's last frame: that one can be on the side the parent has none for.
+        let on_parent = |id: ItemId| matches!(self.find(id).map(|l| l.spread), Some(SpreadRef::Parent(_)));
+        let follows = |f: &ItemId| self.item(*f).and_then(|it| it.overrides).is_some_and(on_parent);
         let Some(last) = story.frames.iter().copied().rfind(follows) else { return false };
         let parent = self.page_of_item(last).and_then(|p| self.page(p)?.parent).and_then(|id| self.parent_index(id));
         let Some((at, spread)) = parent.and_then(|at| Some((at, self.parents.get(at)?))) else { return false };
-        [PageSide::Left, PageSide::Right].into_iter().any(|side| {
-            let Some(pi) = spread.parent_page_at(side, 0) else { return true };
+        let has_frame = |side: PageSide| {
+            let Some(pi) = spread.parent_page_at(side, 0) else { return false };
             let mut pages = Vec::new();
             if spread.pages.get(pi).is_some_and(|pg| pg.show_parent_items) {
                 pages = self.shown_parent_pages(SpreadRef::Parent(at), pi);
             }
             pages.push((at, pi));
-            self.front_primary_frame(&pages).is_none()
-        })
+            self.front_primary_frame(&pages).is_some()
+        };
+        // A parent without any is an ordinary parent, and the story goes on in the live area.
+        has_frame(PageSide::Left) != has_frame(PageSide::Right)
     }
 
     /// New Document's Primary Text Frame: a margin-sized frame on each page of the first parent,
