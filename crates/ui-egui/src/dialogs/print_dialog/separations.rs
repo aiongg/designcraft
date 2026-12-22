@@ -386,7 +386,8 @@ fn angle_fits(typed: &str) -> bool {
 }
 
 /// The ink list: a print toggle, the name, the type, and the screen's frequency, angle and dot shape. The
-/// fields show the document's values until something is typed, and the shape the job's. The table is one Tab stop: Up and Down move
+/// fields show the document's values until something is typed, and the shape shows the job's. The table is
+/// one Tab stop: Up and Down move
 /// between inks, Space flips the selected one's toggle, and Right moves into its fields.
 fn ink_table(lang: &str, ui: &mut egui::Ui, fields: &mut DialogFields, list: &[Ink], own: &mut Vec<Entry>, proof: bool) -> egui::Response {
     use columns::{ANGLE, FREQUENCY, NAME, PRINT, SHAPE, TYPE};

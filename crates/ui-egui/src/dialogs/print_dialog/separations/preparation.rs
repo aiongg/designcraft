@@ -246,7 +246,7 @@ mod tests {
     use super::super::super::tests::click_announcements;
     use crate::dialogs::table_layout_kit as kit;
 
-    /// Print › Output on Separations, over a document with an RGB swatch and a locked one.
+    /// Print › Output on Separations, over a document with an RGB swatch.
     fn output() -> egui_kittest::Harness<'static, crate::DesignApp> {
         let mut app = kit::app(1, false);
         app.run("swatch.create", json!({"name": "Brand", "color": [200, 40, 30]})).unwrap();
