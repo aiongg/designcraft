@@ -560,6 +560,58 @@ fn a_gradient_drawn_across_an_object_follows_it() {
     }
 }
 
+#[test]
+fn a_gradient_feather_drawn_across_an_object_follows_it() {
+    let mut s = page();
+    let picture = frame(&mut s, [100.0, 100.0, 200.0, 200.0]);
+    place_image(&mut s, picture, (100.0, 100.0), Affine::translate((100.0, 100.0)));
+    let made = s.execute("frame.create", &json!({"rect": [300, 100, 400, 200], "content": "text", "text": "Text"})).unwrap();
+    let text = ItemId(made["id"].as_u64().unwrap());
+    let members = [[100.0, 300.0, 200.0, 400.0], [300.0, 300.0, 400.0, 400.0]].map(|r| frame(&mut s, r));
+    s.execute("object.group", &json!({"ids": [members[0].0, members[1].0]})).unwrap();
+    let group = s.doc().unwrap().doc.spreads[0].items.iter().find(|it| it.is_group()).unwrap().id;
+    // Corner to corner of what the object covers, in its own space.
+    let corners = |it: &Item| {
+        let (back, b) = (it.xf.inverse(), it.bounds());
+        let (p, q) = (back * Point::new(b.x0, b.y0), back * Point::new(b.x1, b.y1));
+        [p.x, p.y, q.x, q.y]
+    };
+    for id in [picture, text, group] {
+        change(&mut s, id, |it| {
+            let v = Some(corners(it));
+            it.effects.gradient_feather.vector = v;
+            it.levels.fill.effects.gradient_feather.vector = v;
+            it.levels.stroke.effects.gradient_feather.vector = v;
+            it.levels.text.effects.gradient_feather.vector = v;
+            if let Content::Graphic(g) = &mut it.content {
+                g.transparency.effects.gradient_feather.vector = v;
+            }
+        });
+    }
+    s.execute("layout.adjust", &json!({"width": 900, "height": 1000})).unwrap();
+    let mut wrong = Vec::new();
+    for (name, id) in [("picture", picture), ("text", text), ("group", group)] {
+        let it = s.doc().unwrap().doc.item(id).unwrap();
+        let want = corners(it);
+        let mut levels = vec![("object", &it.effects)];
+        if !it.is_group() {
+            levels.extend([("fill", &it.levels.fill.effects), ("stroke", &it.levels.stroke.effects)]);
+        }
+        if it.is_text_frame() {
+            levels.push(("text", &it.levels.text.effects));
+        }
+        if let Some(g) = it.graphic() {
+            levels.push(("graphic", &g.transparency.effects));
+        }
+        for (level, effects) in levels {
+            let got = effects.gradient_feather.vector.unwrap();
+            if got.iter().zip(want).any(|(a, b)| (a - b).abs() > 1e-6) {
+                wrong.push(format!("{name}, {level} level: {got:?}, not {want:?}"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
 
 #[test]
 fn type_on_a_path_starts_and_ends_at_the_same_part_of_it() {
