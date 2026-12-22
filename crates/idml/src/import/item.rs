@@ -420,7 +420,7 @@ impl<'r> Importer<'r> {
                     if let Some(tf) = item.text_frame_mut() {
                         tf.options = TextFrameOptions { path: path_from_textpath, ..options };
                     }
-                    let (previous, next) = thread_names(&model_item, model_item.text_path().as_ref());
+                    let (previous, next) = thread_names(model_item, model_item.text_path().as_ref());
                     self.ctx.threads.push((id, path_story_self, previous, next));
                     return;
                 }
@@ -440,7 +440,7 @@ impl<'r> Importer<'r> {
                 let same_story = textpath_story_self.as_ref().map(|tps| tps == &story_self).unwrap_or(false);
                 let path = if same_story { path_from_textpath } else { None };
                 item.content = Content::Text(TextFrame { story, options: TextFrameOptions { path, ..options } });
-                let (previous, next) = thread_names(&model_item, model_item.text_path().filter(|_| same_story).as_ref());
+                let (previous, next) = thread_names(model_item, model_item.text_path().filter(|_| same_story).as_ref());
                 self.ctx.threads.push((id, story_self, previous, next));
             }
             "Group" => {

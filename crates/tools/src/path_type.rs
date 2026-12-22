@@ -63,7 +63,7 @@ impl Press {
     fn new(cx: &ToolContext, id: ItemId, at: Point) -> Option<Self> {
         let it = cx.doc.item(id)?;
         let xf = cx.item_canvas_xf(id)? * it.xf;
-        let inverse = Some(xf.inverse()).filter(|_| xf.determinant().abs() > 1e-12)?;
+        let inverse = (xf.determinant().abs() > 1e-12).then(|| xf.inverse())?;
         Some(Self { id, at, inverse, placing: Placing::at(cx.doc, it, inverse * at), dragged: false, pointer: at })
     }
 
