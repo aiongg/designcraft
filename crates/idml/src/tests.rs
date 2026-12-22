@@ -4584,6 +4584,21 @@ fn ruler_units_in_q_and_ha_round_trip_and_unknown_units_are_reported() {
 }
 
 #[test]
+fn round_trips_shuffle_and_hidden_spreads() {
+    let mut d = Document::new(&NewDocument { pages: 5, ..Default::default() });
+    d.settings.shuffle_pages = false;
+    Arc::make_mut(&mut d.spreads[1]).allow_shuffle = false;
+    Arc::make_mut(&mut d.spreads[2]).hidden = true;
+    let flags = |d: &Document| (d.settings.shuffle_pages, d.spreads.iter().map(|sp| (sp.allow_shuffle, sp.hidden)).collect::<Vec<_>>());
+    assert_eq!(flags(&import_idml(&export_idml(&d)).unwrap()), flags(&d));
+    // A file that hides every spread opens with all of them shown, and says so.
+    d.spreads.iter_mut().for_each(|sp| Arc::make_mut(sp).hidden = true);
+    let r = import_idml_report(&export_idml(&d), &|_| None).unwrap();
+    assert!(r.document.spreads.iter().all(|sp| !sp.hidden));
+    assert!(r.warnings.iter().any(|w| w.contains("Every spread was hidden")), "{:?}", r.warnings);
+}
+
+#[test]
 fn round_trips_lock_column_guides() {
     let mut d = Document::new(&NewDocument::default());
     assert!(zip_text(&export_idml(&d), "Resources/Preferences.xml").contains(r#"ColumnGuideLocked="true""#));

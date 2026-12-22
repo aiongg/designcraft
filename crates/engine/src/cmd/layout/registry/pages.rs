@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use super::super::parents::parent_ref;
 use super::super::{CommandSpec, Result, Value, bad, cmd, has_doc, json, ok};
-use super::{apply_parent_pages, distinct_pages, page_indices};
+use super::{apply_parent_pages, distinct_pages, edit_spreads, page_indices};
 
 pub(super) fn specs() -> Vec<CommandSpec> {
     vec![
@@ -13,7 +13,7 @@ pub(super) fn specs() -> Vec<CommandSpec> {
             "Insert Pages…",
             ["Layout", "Pages"],
             Some("Cmd+Shift+P"),
-            "{count?: 1 (1 to 9999), after?: 0-based page index (default: the last page; past it: at the end), before?: 0-based page index (instead of `after`; 0: at the start), parent?: id|\"A-Parent\"|\"A\"|null (default: the parent of the page they follow, or of the first page)}",
+            "{count?: 1 (1 to 9999), after?: 0-based page index (default: the last page; past it: at the end), before?: 0-based page index (instead of `after`; 0: at the start), parent?: id|\"A-Parent\"|\"A\"|null (default: the parent of the page they follow, or of the first page), join?: bool (default true: next to a page named by `after` or `before` in a spread that doesn't shuffle, they go into that spread, up to 10 pages; false: after or before the whole spread)}",
             has_doc,
             |s, p| {
                 const ID: &str = "layout.pages.insert";
@@ -49,6 +49,25 @@ pub(super) fn specs() -> Vec<CommandSpec> {
                     (_, Some(b)) => b.checked_sub(1),
                     (a, None) => Some(a.unwrap_or(n.saturating_sub(1))),
                 };
+                // The page whose spread they join when it doesn't shuffle, and whether they go before
+                // it. The start and the end of the document always get spreads of their own.
+                let join = match p.get("join") {
+                    None | Some(Value::Null) => true,
+                    Some(v) => v.as_bool().ok_or_else(|| bad(ID, format!("`join` must be true or false, not {v}")))?,
+                };
+                let named = match (p.get("after").and_then(Value::as_u64), p.get("before").and_then(Value::as_u64)) {
+                    (_, Some(b)) if b > 0 => usize::try_from(b).ok().map(|b| (b, true)),
+                    (Some(a), None) => usize::try_from(a).ok().filter(|a| *a < n).map(|a| (a, false)),
+                    _ => None,
+                };
+                let island = named.and_then(|(page, before)| {
+                    let (si, pi) = st.doc.page_loc(page)?;
+                    let sp = st.doc.spreads.get(si).filter(|sp| !sp.allow_shuffle)?;
+                    let first = page.saturating_sub(pi);
+                    // The page the new ones follow when they stay out of the spread.
+                    let outside = if before { first.checked_sub(1) } else { first.checked_add(sp.pages.len())?.checked_sub(1) };
+                    Some((page, before, outside))
+                });
                 // No parent given: the new pages continue the page they follow (the first page when
                 // they go at the start), [None] included (#2788); in a document without pages, the
                 // first parent.
@@ -57,7 +76,13 @@ pub(super) fn specs() -> Vec<CommandSpec> {
                     None => st.doc.parents.first().map(|x| x.id),
                 });
                 s.edit(|d, _| {
-                    let ids = d.insert_pages(after, count, parent)?;
+                    let ids = match island {
+                        Some((page, before, _)) if join => {
+                            d.insert_pages_in_spread(page, before, count, parent).map_err(|e| bad(ID, e.to_string()))?
+                        }
+                        Some((_, _, outside)) => d.insert_pages(outside, count, parent)?,
+                        None => d.insert_pages(after, count, parent)?,
+                    };
                     Ok(json!({"pages": ids.len(), "total": d.page_count()}))
                 })
             }
@@ -98,7 +123,7 @@ pub(super) fn specs() -> Vec<CommandSpec> {
                 let pages = page_indices(ID, s.doc()?.doc.page_count(), p)?;
                 let deleted = distinct_pages(&pages);
                 s.edit(|d, sel| {
-                    d.delete_pages(&pages)?;
+                    d.delete_pages(&pages).map_err(|e| bad(ID, e.to_string()))?;
                     sel.items.retain(|i| d.item(*i).is_some());
                     sel.text = sel.text.filter(|t| d.story(t.story).is_some());
                     Ok(json!({"deleted": deleted}))
@@ -110,7 +135,7 @@ pub(super) fn specs() -> Vec<CommandSpec> {
             "Move Pages…",
             ["Layout", "Pages"],
             None,
-            "{from, to} or {pages: [0-based page indices], before?: 0..=pageCount, after?: 0-based page index, to?: final start index}",
+            "{from, to} or {pages: [0-based page indices], before?: 0..=pageCount, after?: 0-based page index, to?: final start index} — a spread moved with all its pages stays together; a page that leaves a spread that doesn't shuffle becomes a spread of its own. A place inside such a spread is refused (`layout.pages.toSpread` adds pages there)",
             has_doc,
             |s, p| {
                 const ID: &str = "layout.pages.move";
@@ -148,8 +173,8 @@ pub(super) fn specs() -> Vec<CommandSpec> {
                     } else {
                         return Err(bad(ID, "missing target"));
                     };
-                    return s.edit(|d, _| {
-                        d.move_pages(&pages, insert_at)?;
+                    return edit_spreads(s, |d| {
+                        d.move_pages(&pages, insert_at).map_err(|e| bad(ID, e.to_string()))?;
                         ok()
                     });
                 }
@@ -158,8 +183,8 @@ pub(super) fn specs() -> Vec<CommandSpec> {
                 }
                 let from = p.get("from").and_then(Value::as_u64).ok_or_else(|| bad(ID, "missing from"))? as usize;
                 let to = p.get("to").and_then(Value::as_u64).ok_or_else(|| bad(ID, "missing to"))? as usize;
-                s.edit(|d, _| {
-                    d.move_page(from, to)?;
+                edit_spreads(s, |d| {
+                    d.move_page(from, to).map_err(|e| bad(ID, e.to_string()))?;
                     ok()
                 })
             }
@@ -286,6 +311,12 @@ fn duplicate_spreads(d: &mut designcraft_doc::Document, requested_spreads: &[usi
         if let Some(&id) = dst_ids.first() {
             first_copy_id.get_or_insert(id);
         }
+        // Pages that don't shuffle are inserted one to a spread: the copy keeps them together.
+        let home = dst_ids.first().and_then(|id| d.pages().find(|(_, _, pg)| pg.id == *id).map(|(abs, si, _)| (abs, si)));
+        if let Some((abs, si)) = home.filter(|_| !d.settings.shuffle_pages && dst_ids.len() > 1) {
+            let rest: Vec<usize> = (1..dst_ids.len()).map(|k| abs.saturating_add(k)).collect();
+            d.pages_to_spread(&rest, si, None)?;
+        }
         single_after.get_or_insert(after);
         copied.push((sp, dst_ids));
     }
@@ -320,17 +351,10 @@ fn duplicate_spreads(d: &mut designcraft_doc::Document, requested_spreads: &[usi
     crate::cmd::object::duplicate_from_placed(d, &src_doc, &placed)?;
     if let (Some(to), Some(sp), Some(after)) = (to, sources.first(), single_after) {
         let first = after + 1;
-        // Moving a page shifts the ones between; order the moves so each copy keeps its place among the others.
         let n = sp.pages.len();
-        if first < to {
-            for k in (0..n).rev() {
-                d.move_page(first + k, to + k)?;
-            }
-        } else {
-            for k in 0..n {
-                d.move_page(first + k, to + k)?;
-            }
-        }
+        let copy: Vec<usize> = (first..first + n).collect();
+        // `to` counts pages without the copy.
+        d.move_pages(&copy, if to < first { to } else { to + n })?;
         return Ok(json!({"page": to}));
     }
     let page = first_copy_id.and_then(|id| d.pages().find(|(_, _, pg)| pg.id == id).map(|(abs, _, _)| abs)).unwrap_or(0);
