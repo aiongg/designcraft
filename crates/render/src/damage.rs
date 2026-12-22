@@ -459,6 +459,29 @@ mod tests {
         assert!(changed_frame_areas(&anchored, &on_spread, fid).is_none(), "anchor to spread");
     }
 
+    /// Moving a frame of a thread to another page repaints the jump line that names its page, on
+    /// a spread where nothing else changed.
+    #[test]
+    fn a_jump_line_repaints_when_its_thread_goes_on_to_another_page() {
+        let mut d = Document::new(&NewDocument { pages: 3, facing_pages: false, ..Default::default() });
+        let lid = d.default_layer();
+        let mut add = |page: usize, rect: Rect, text: &str| d.add_text_frame(SpreadRef::Doc(page), rect, lid, text, ParaFormat::default()).unwrap();
+        let (f1, _) = add(0, Rect::new(72.0, 72.0, 300.0, 200.0), "The thread");
+        let (f2, _) = add(2, Rect::new(72.0, 72.0, 300.0, 200.0), "");
+        let foot = Rect::new(72.0, 200.0, 300.0, 220.0);
+        let (_, jump) = add(0, foot, &designcraft_doc::story::NEXT_PAGE_NUMBER.to_string());
+        d.thread(f1, f2).unwrap();
+        let cache = designcraft_compose::Cache::new();
+        let _ = cache.get(&d, jump, None);
+        let old = d.clone();
+        let frame = d.remove_item_keep_story(f2).unwrap();
+        d.insert_item(SpreadRef::Doc(1), frame, None).unwrap();
+        for cache in [None, Some(&cache)] {
+            let areas = damage_with(&old, &d, cache).unwrap();
+            assert!(areas.iter().any(|(sr, r)| *sr == SpreadRef::Doc(0) && r.contains(foot.center())), "{areas:?}");
+        }
+    }
+
     #[test]
     fn only_changed_frames_of_a_thread_are_damaged() {
         let mut d = Document::new(&NewDocument { pages: 3, facing_pages: false, ..Default::default() });
