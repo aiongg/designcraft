@@ -639,7 +639,7 @@ fn sample_item(
 
 /// Renaming a swatch walks every text inside a story (table cells, notes): refuse the whole edit
 /// for nesting deeper than 32 levels rather than leave deeper references at a removed name.
-pub(super) fn check_text_nesting(d: &designcraft_doc::Document, id: &str) -> Result<()> {
+pub(crate) fn check_text_nesting(d: &designcraft_doc::Document, id: &str) -> Result<()> {
     fn within(st: &designcraft_doc::Story, depth: usize) -> bool {
         depth <= 32
             && st.tables.values().all(|t| t.cells.iter().all(|c| within(&c.text, depth + 1)))
