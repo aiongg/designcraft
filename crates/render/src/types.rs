@@ -64,6 +64,10 @@ pub struct RenderOptions {
     pub plate: Option<u8>,
     /// View › Display Performance.
     pub quality: DisplayQuality,
+    /// View › Display Performance › Allow Object-Level Display Settings: a graphic with a display
+    /// setting of its own is drawn at that quality (screen view). Off, as in every export, each
+    /// graphic is drawn at `quality`.
+    pub object_display: bool,
     /// Preferences › Appearance of Black: show 100% K as rich (pure) black instead of the
     /// accurate dark grey.
     pub rich_black: bool,
@@ -101,6 +105,19 @@ pub enum DisplayQuality {
     /// Full resolution.
     #[default]
     High,
+}
+
+impl RenderOptions {
+    /// The quality `g` is drawn at.
+    pub fn quality_of(&self, g: &designcraft_doc::Graphic) -> DisplayQuality {
+        use designcraft_doc::ObjectDisplay;
+        match g.display {
+            ObjectDisplay::Fast if self.object_display => DisplayQuality::Fast,
+            ObjectDisplay::Typical if self.object_display => DisplayQuality::Typical,
+            ObjectDisplay::High if self.object_display => DisplayQuality::High,
+            _ => self.quality,
+        }
+    }
 }
 
 /// A spread placed on the canvas: canvas = xf × spread (a translation, turned for a rotated spread view).

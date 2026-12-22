@@ -85,7 +85,7 @@ pub fn fitting_name(g: &Graphic) -> &'static str {
 
 /// Why a command leaves a frame as it is.
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Skip {
+pub(super) enum Skip {
     Locked,
     LayerLocked,
     NoGraphic,
@@ -121,22 +121,22 @@ impl Skip {
 
 /// A frame a command acts on.
 #[derive(Clone, Copy)]
-enum Place {
+pub(super) enum Place {
     Frame(ItemId),
     Anchored(AnchoredSel),
 }
 
 /// What a command does to one frame.
-enum Change {
+pub(super) enum Change {
     Graphic(Box<Graphic>),
     Frame(PathData),
 }
 
 /// What a command does to one frame (`None`: it is as the command would leave it), or why nothing.
-type Planned = std::result::Result<Option<Change>, Skip>;
+pub(super) type Planned = std::result::Result<Option<Change>, Skip>;
 
 /// The `ids` or `id` of the call, else the selected anchored object, else the selected frames.
-fn places(s: &Session, p: &Value, cmd: &str) -> Result<Vec<Place>> {
+pub(super) fn places(s: &Session, p: &Value, cmd: &str) -> Result<Vec<Place>> {
     let named = ["ids", "id"].iter().any(|key| p.get(key).is_some_and(|v| !v.is_null()));
     if !named && let Some(anchor) = s.doc()?.selection.anchored {
         check_unlocked(s, anchor, cmd)?;
@@ -170,13 +170,13 @@ fn no_anchored() -> EngineError {
 
 /// What a command did.
 #[derive(Default)]
-struct Outcome {
+pub(super) struct Outcome {
     changed: usize,
     skipped: Vec<(ItemId, Skip)>,
 }
 
 impl Outcome {
-    fn json(&self) -> Value {
+    pub(super) fn json(&self) -> Value {
         let skipped: Vec<Value> = self.skipped.iter().map(|(id, why)| json!({"id": id.0, "reason": why.reason()})).collect();
         json!({"changed": self.changed, "skipped": skipped})
     }
@@ -197,7 +197,12 @@ impl Outcome {
 /// Plans `plan` for each of `places`, then applies the plans in one edit; nothing changes (and no
 /// undo step is recorded) when no frame would change. With `must_act`, a call whose frames are all
 /// skipped fails with the first one's reason.
-fn change_each(s: &mut Session, places: &[Place], must_act: bool, mut plan: impl FnMut(&Document, &Item) -> Result<Planned>) -> Result<Outcome> {
+pub(super) fn change_each(
+    s: &mut Session,
+    places: &[Place],
+    must_act: bool,
+    mut plan: impl FnMut(&Document, &Item) -> Result<Planned>,
+) -> Result<Outcome> {
     let mut out = Outcome::default();
     let mut unchanged = 0;
     let mut changes = Vec::new();

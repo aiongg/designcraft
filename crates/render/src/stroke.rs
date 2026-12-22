@@ -24,13 +24,14 @@ pub(crate) enum Source {
 /// PDF whose hidden layers can't be applied (none of these draw image pixels). A frame that
 /// doesn't wait for images reads no file and rewrites none here.
 pub(crate) fn image_want(f: &Frame, asset: &designcraft_doc::Asset, g: &designcraft_doc::Graphic, xf: Affine) -> Option<(Source, Rect, f64)> {
-    if designcraft_doc::media_kind(&asset.mime).is_some() || f.opts.quality == DisplayQuality::Fast {
+    let quality = f.opts.quality_of(g);
+    if designcraft_doc::media_kind(&asset.mime).is_some() || quality == DisplayQuality::Fast {
         return None;
     }
     let wait = !f.opts.defer_images;
     // Pick a mip level close to the on-screen size (Typical: a 72 ppi proxy).
     let on_screen = (f.view * xf * g.xf).determinant().abs().sqrt();
-    let on_screen = if f.opts.quality == DisplayQuality::Typical { on_screen.min(1.0) } else { on_screen };
+    let on_screen = if quality == DisplayQuality::Typical { on_screen.min(1.0) } else { on_screen };
     // A placed PDF cropped to a box: the whole page, placed so that the box spans graphic space.
     let shown = match shown_box_now(asset, wait) {
         Prepared::Ready(b) => b,
@@ -371,7 +372,7 @@ impl Renderer {
             ctx.fill_path(&tri);
             return;
         }
-        if f.opts.quality == DisplayQuality::Fast {
+        if f.opts.quality_of(g) == DisplayQuality::Fast {
             ctx.set_transform(f.view * xf * g.xf);
             ctx.set_paint(screen_color([178, 178, 178], 255));
             ctx.fill_rect(&Rect::new(0.0, 0.0, g.size.0, g.size.1));
