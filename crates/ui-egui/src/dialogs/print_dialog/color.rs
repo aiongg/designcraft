@@ -259,8 +259,9 @@ fn seed(d: &mut Dialog, params: &Value) {
         ("preserveCmyk", "preserveCmyk", json!(false)),
     ] {
         let value = management.get(key).filter(|v| !v.is_null()).cloned().unwrap_or(default);
-        // Same as Source, by the name the engine gives it.
-        let value = if key == "profile" && value == DOCUMENT_CMYK { json!("") } else { value };
+        // Same as Source, left blank or by the name the engine gives it.
+        let source = |name: &str| name.trim().is_empty() || name == DOCUMENT_CMYK;
+        let value = if key == "profile" && value.as_str().is_some_and(source) { json!("") } else { value };
         d.fields.insert(field.into(), value);
     }
 }

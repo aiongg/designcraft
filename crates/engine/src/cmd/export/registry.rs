@@ -16,7 +16,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Document Output Settings",
             [],
             None,
-            "{kind: pdfExport|print, settings?: object (the keys a document keeps of file.exportPdf (pdfExport) or file.print (print): spreads, bleed, marks, standard, compressImages, compression, output, flatten, tagged; pdfExport also media, fullScreen, bookmarksPanel, pageLayout, view; print also copies, collate, duplex, scaling, colorMode, textAsBlack, colorManagement, grayscale, sequence, reverseOrder, sendData, outputResolution, fonts, asBitmap, bitmapResolution, pagesPerJob; each value one the command accepts), keep?: [names of members stored now] (with settings: those members stay as they are, whether or not this build knows or accepts them; a name nothing is stored under is ignored, and one that settings has too, not as null, takes the value there), clear?: bool (remove them)} — output settings stored with the document, which file.exportPdf and file.print use with useDocumentSettings; without settings or clear, a query → {kind, settings: object|null}",
+            "{kind: pdfExport|print, settings?: object (the keys a document keeps of file.exportPdf (pdfExport) or file.print (print): spreads, bleed, marks, standard, compressImages, compression, output, flatten, tagged; pdfExport also media, fullScreen, bookmarksPanel, pageLayout, view; print also copies, collate, duplex, scaling, colorMode, textAsBlack, colorManagement, grayscale, sequence, reverseOrder, sendData, outputResolution, fonts, asBitmap, bitmapResolution, pagesPerJob; each value one the command accepts), keep?: [setting names] (with settings: those stay as they are stored, whether or not this build knows or accepts them, and those nothing is stored for stay without; a value settings has for one is only checked, together with the others), clear?: bool (remove them)} — output settings stored with the document, which file.exportPdf and file.print use with useDocumentSettings; without settings or clear, a query → {kind, settings: object|null}",
             has_doc,
             output_settings
         ),
@@ -108,9 +108,13 @@ fn output_settings_plan(s: &Session, p: &Value) -> Result<OutputSettingsPlan> {
         (Some(_), true) => return Err(bad(ID, "choose `settings` or `clear`")),
         (Some(v), false) => {
             let mut new = from_params(s, kind, ID, v, Unknown::Refuse)?;
-            // Only what is stored already is kept without a check, so nothing unknown gets in this way.
-            for (key, value) in current.iter().flat_map(|stored| &stored.0).filter(|(key, _)| keep.contains(key)) {
-                new.0.entry(key.clone()).or_insert_with(|| value.clone());
+            // The settings were checked as a whole. Only what is stored already is kept without a check, so nothing
+            // unknown gets in this way.
+            for key in keep {
+                match current.as_ref().and_then(|stored| stored.0.get(&key)) {
+                    Some(value) => new.0.insert(key, value.clone()),
+                    None => new.0.remove(&key),
+                };
             }
             Some(Some(new).filter(|o| !o.is_empty()))
         }

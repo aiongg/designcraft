@@ -58,18 +58,19 @@ fn group(key: &str) -> Option<&'static [&'static str]> {
 /// shows the marks this build knows.
 pub(super) fn recall(app: &mut DesignApp, d: &mut Dialog) {
     let stored = stored(app);
-    let (mut usable, mut otherwise) = usable(&app.session, &stored);
     let given_back = |settings: &Map<String, Value>| {
         let mut untouched = d.clone();
         print_seed(&mut untouched, &Value::Object(settings.clone()));
         print_params(&untouched)
     };
+    let (mut usable, mut otherwise) = usable(&app.session, &stored, given_back);
     let shown = given_back(&usable);
     for (key, value) in stored.iter().filter(|(key, _)| usable.contains_key(*key)) {
         if understood(key, value, &shown) {
             continue;
         }
-        let alone: Map<String, Value> = std::iter::once((key.clone(), value.clone())).collect();
+        let mut alone = partners(key, &shown);
+        alone.insert(key.clone(), value.clone());
         let why =
             if understood(key, value, &given_back(&alone)) { "contradicts another saved setting" } else { "this version doesn't know all of it" };
         otherwise.push((key.clone(), format!("`{key}` ({why})")));
@@ -92,20 +93,36 @@ fn stored(app: &mut DesignApp) -> Map<String, Value> {
     answer["settings"].as_object().cloned().unwrap_or_default()
 }
 
-/// The members of `stored` the command accepts, each judged alone (`colorManagement` with the colour
-/// mode its profile is for), and the others with why each was refused.
-fn usable(s: &Session, stored: &Map<String, Value>) -> (Map<String, Value>, Vec<(String, String)>) {
+/// The settings that say whether the setting `key` applies.
+fn judged_with(key: &str) -> &'static [&'static str] {
+    match key {
+        // A profile is for one color mode.
+        "colorManagement" => &["colorMode"],
+        _ => &[],
+    }
+}
+
+/// The settings `key` is [`judged_with`], as a draft with the parameters `shown` has them.
+fn partners(key: &str, shown: &Value) -> Map<String, Value> {
+    judged_with(key).iter().map(|partner| ((*partner).to_owned(), shown[*partner].clone())).collect()
+}
+
+/// The members of `stored` the command accepts, each judged by itself or with its [`partners`], and the
+/// others with why each was refused. `given_back` says which parameters a draft of some of them has.
+fn usable(s: &Session, stored: &Map<String, Value>, given_back: impl Fn(&Map<String, Value>) -> Value) -> (Map<String, Value>, Vec<(String, String)>) {
     let mut usable = Map::new();
     let mut refused = Vec::new();
-    for (key, value) in stored {
-        let mut one = Map::new();
-        one.insert(key.clone(), value.clone());
-        if key == "colorManagement" {
-            one.extend(stored.iter().filter(|(k, _)| matches!(k.as_str(), "colorMode" | "grayscale")).map(|(k, v)| (k.clone(), v.clone())));
-        }
-        match output_settings_from_params(s, OutputKind::Print, "file.print", &Value::Object(one), UnknownOutputSetting::Refuse) {
-            Ok(valid) => usable.extend(valid.0),
-            Err(e) => refused.push((key.clone(), format!("`{key}` ({e})"))),
+    let (paired, alone): (Vec<_>, Vec<_>) = stored.iter().partition(|(key, _)| !judged_with(key).is_empty());
+    for members in [alone, paired] {
+        // The draft shows one of two settings that contradict each other: that one is the partner.
+        let shown = given_back(&usable);
+        for (key, value) in members {
+            let mut one = partners(key, &shown);
+            one.insert(key.clone(), value.clone());
+            match output_settings_from_params(s, OutputKind::Print, "file.print", &Value::Object(one), UnknownOutputSetting::Refuse) {
+                Ok(valid) => usable.extend(valid.0.into_iter().filter(|(member, _)| member == key)),
+                Err(e) => refused.push((key.clone(), format!("`{key}` ({e})"))),
+            }
         }
     }
     (usable, refused)
@@ -120,7 +137,12 @@ fn understood(key: &str, value: &Value, shown: &Value) -> bool {
     }
     let value = in_full(key, value);
     // Nothing in it, nothing to show.
-    value.is_null() || value == "" || value.as_object().is_some_and(Map::is_empty) || same(&value, &in_full(key, &shown[key]))
+    value.is_null() || is_blank(&value) || value.as_object().is_some_and(Map::is_empty) || same(&value, &in_full(key, &shown[key]))
+}
+
+/// Whether `value` is a text with nothing to read in it.
+fn is_blank(value: &Value) -> bool {
+    value.as_str().is_some_and(|text| text.trim().is_empty())
 }
 
 /// `value` of the setting `key` as the dialog writes it: without null members, those that `marks` or
@@ -131,6 +153,7 @@ fn in_full(key: &str, value: &Value) -> Value {
         "marks" => json!({"crop": false, "bleed": false, "pageInfo": false, "weight": 0.25, "offset": 6.0}),
         "colorManagement" => json!({"handling": "app", "preserveRgb": false, "preserveCmyk": false}),
         "output" => json!({}),
+        "standard" if *value == json!(false) => return json!("none"),
         _ => return without_nulls(value),
     };
     match without_nulls(value) {
@@ -141,9 +164,9 @@ fn in_full(key: &str, value: &Value) -> Value {
         }
         Value::Object(given) => {
             let none = |member: &str, v: &Value| match member {
-                "profile" => *v == "" || *v == designcraft_engine::cmd::DOCUMENT_CMYK,
+                "profile" => is_blank(v) || *v == designcraft_engine::cmd::DOCUMENT_CMYK,
                 "conversion" => *v == "none",
-                "destination" => *v == "",
+                "destination" => is_blank(v),
                 _ => false,
             };
             for (member, v) in given.into_iter().filter(|(member, v)| !none(member, v)) {
@@ -165,11 +188,11 @@ fn without_nulls(value: &Value) -> Value {
     }
 }
 
-/// Whether two values are one setting: numbers by their amount, as a field shows a length with three
-/// decimals.
+/// Whether two values are one setting, however their numbers are written. A field keeps the exact length
+/// it was given, so the least change of one counts.
 fn same(a: &Value, b: &Value) -> bool {
     match (a, b) {
-        (Value::Number(a), Value::Number(b)) => a.as_f64().zip(b.as_f64()).is_some_and(|(a, b)| (a - b).abs() < 0.005),
+        (Value::Number(a), Value::Number(b)) => a.as_f64().zip(b.as_f64()).is_some_and(|(a, b)| a == b),
         (Value::Array(a), Value::Array(b)) => a.len() == b.len() && a.iter().zip(b).all(|(a, b)| same(a, b)),
         (Value::Object(a), Value::Object(b)) => a.len() == b.len() && a.iter().all(|(key, v)| b.get(key).is_some_and(|other| same(v, other))),
         _ => a == b,
@@ -178,17 +201,15 @@ fn same(a: &Value, b: &Value) -> bool {
 
 /// Keeps the settings of the job `params` of the draft `d` with the document. What is stored for a group
 /// stays, and nothing is added beside it, while the draft gives the group the result it had when the
-/// dialog opened; the other groups are written from `params`. A stored key of no group always stays.
+/// dialog opened; the other groups are written from `params`. A stored key of no group always stays. The
+/// command gets the draft's settings whole, so whatever the draft can print can be stored.
 pub(super) fn store(app: &mut DesignApp, d: &Dialog, params: &Value) -> Result<Value, String> {
     let stored = stored(app);
     let (now, opened) = (print_params(d), d.fields.get(OPENED).cloned().unwrap_or_default());
     let stays = |group: &[&str]| group.iter().any(|key| stored.contains_key(*key)) && group.iter().all(|key| same(&opened[*key], &now[*key]));
-    let keep: Vec<&String> = stored.keys().filter(|key| group(key).is_none_or(stays)).collect();
-    let mut settings = stored_form(params);
-    if let Some(settings) = settings.as_object_mut() {
-        settings.retain(|key, _| !group(key).is_some_and(stays));
-    }
-    app.run(COMMAND, json!({"kind": OutputKind::Print.id(), "settings": settings, "keep": keep}))
+    let of_groups = GROUPS.iter().copied().filter(|group| stays(group)).flatten().copied();
+    let keep: Vec<&str> = of_groups.chain(stored.keys().map(String::as_str).filter(|key| group(key).is_none())).collect();
+    app.run(COMMAND, json!({"kind": OutputKind::Print.id(), "settings": stored_form(params), "keep": keep}))
 }
 
 /// The members of `params` a document keeps.
