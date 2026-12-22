@@ -458,7 +458,7 @@ pub(crate) fn turn_on(fx: &mut Value, page: &str) {
                 fx[page]["on"] = json!(true);
             }
             if page == "directionalFeather" && (0..4).all(|side| fx[page]["widths"][side].as_f64().unwrap_or(0.0) <= 0.0) {
-                fx[page]["widths"] = json!([9.0; 4]);
+                fx[page]["widths"] = json!([9.0, 9.0, 9.0, 9.0]);
             }
         }
     }
