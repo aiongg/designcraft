@@ -184,6 +184,92 @@ fn package_and_copy_links_create_nothing_outside_the_write_root() {
     let _ = std::fs::remove_dir_all(base);
 }
 
+/// Makes the package `out/Job` of the active document over what is there, within `roots`.
+fn package_over(s: &mut Session, base: &Path, roots: &Arc<AutomationRoots>) -> Result<Value, String> {
+    std::fs::create_dir_all(base.join("out/Job")).unwrap();
+    std::fs::write(base.join("out/Job/note.txt"), b"keep").unwrap();
+    let p = json!({"dir": p(&base.join("out")), "folderName": "Job", "overwrite": true, "created": "today"});
+    confine(Some(roots), || s.execute("file.package", &p)).map_err(|e| e.to_string())
+}
+
+/// Whether a package may replace a folder depends on the files in use, whose paths an agent can
+/// choose. The answer is the same whether or not something is at a path outside the roots.
+#[test]
+fn a_package_over_a_folder_does_not_tell_what_is_outside_the_roots() {
+    let (base, roots) = folders("package-over");
+    let closed = base.join("outside/One.designcraft");
+    let mut s = Session::new();
+    s.execute("file.new", &json!({})).unwrap();
+    s.execute("file.saveAs", &json!({"path": p(&closed)})).unwrap();
+    s.execute("file.close", &json!({})).unwrap();
+    s.execute("book.new", &json!({"path": p(&base.join("in/Guide.dcbook"))})).unwrap();
+    s.execute("book.add", &json!({"paths": [p(&closed)]})).unwrap();
+    s.execute("file.new", &json!({})).unwrap();
+    let there = package_over(&mut s, &base, &roots).unwrap_err();
+    std::fs::remove_file(&closed).unwrap();
+    assert_eq!(package_over(&mut s, &base, &roots).unwrap_err(), there, "a document of the open book");
+    assert!(there.contains("outside the folders automation may read"), "{there}");
+    assert!(base.join("out/Job/note.txt").exists(), "what it uses can't be told, so the folder stays");
+
+    let picture = base.join("outside/pic.png");
+    std::fs::write(&picture, PNG).unwrap();
+    let mut s = linked_picture(&base.join("outside"));
+    let there = package_over(&mut s, &base, &roots).unwrap();
+    std::fs::remove_file(&picture).unwrap();
+    assert_eq!(package_over(&mut s, &base, &roots).unwrap(), there, "a placed file");
+
+    // A link outside, by way of one in the folder, to a file outside.
+    #[cfg(unix)]
+    {
+        let way = base.join("out/Job/way.png");
+        let through = || {
+            std::fs::create_dir_all(base.join("out/Job")).unwrap();
+            std::os::unix::fs::symlink(base.join("outside/real.png"), &way).unwrap();
+        };
+        std::fs::write(base.join("outside/real.png"), PNG).unwrap();
+        through();
+        std::os::unix::fs::symlink(&way, &picture).unwrap();
+        let mut s = linked_picture(&base.join("outside"));
+        let there = package_over(&mut s, &base, &roots).unwrap();
+        std::fs::remove_file(&picture).unwrap();
+        through();
+        assert_eq!(package_over(&mut s, &base, &roots).unwrap(), there, "a link");
+    }
+    let _ = std::fs::remove_dir_all(base);
+}
+
+/// The roots take nothing from the protection of files in use that are in the folder, or that a
+/// link outside leads to there.
+#[test]
+fn a_package_within_the_roots_keeps_a_folder_with_a_file_in_use() {
+    let mut rows: Vec<(&str, fn(&Path) -> PathBuf)> = vec![("a file in the folder", |base| {
+        std::fs::write(base.join("out/Job/pic.png"), PNG).unwrap();
+        base.join("out/Job")
+    })];
+    #[cfg(unix)]
+    {
+        rows.push(("a link outside to a file in the folder", |base| {
+            std::fs::write(base.join("out/Job/theirs.png"), PNG).unwrap();
+            std::os::unix::fs::symlink(base.join("out/Job/theirs.png"), base.join("outside/pic.png")).unwrap();
+            base.join("outside")
+        }));
+        rows.push(("a link in the folder to a file outside", |base| {
+            std::fs::write(base.join("outside/real.png"), PNG).unwrap();
+            std::os::unix::fs::symlink(base.join("outside/real.png"), base.join("out/Job/pic.png")).unwrap();
+            base.join("out/Job")
+        }));
+    }
+    for (n, (what, put)) in rows.into_iter().enumerate() {
+        let (base, roots) = folders(&format!("package-keeps-{n}"));
+        std::fs::create_dir(base.join("out/Job")).unwrap();
+        let mut s = linked_picture(&put(&base));
+        let why = package_over(&mut s, &base, &roots).expect_err(what);
+        assert!(why.contains("in use"), "{what}: {why}");
+        assert!(base.join("out/Job/note.txt").exists(), "{what}");
+        let _ = std::fs::remove_dir_all(base);
+    }
+}
+
 #[test]
 fn recovery_folders_named_by_a_command_are_checked() {
     let (base, roots) = folders("recovery");

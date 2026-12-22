@@ -260,7 +260,10 @@ fn publication(app: &DesignApp, from: &Dialog, instructions: Value) -> Dialog {
     let file =
         if of_document(from) { app.session.active().and_then(|st| st.path.as_deref()) } else { app.session.book.as_ref().map(|b| b.path.as_str()) };
     let base = stem(file).or_else(|| app.session.active().map(|st| st.doc.title.clone())).unwrap_or_default();
-    let beside = file.and_then(|f| Path::new(f).parent()).filter(|folder| folder.is_dir()).map(|folder| folder.to_string_lossy().into_owned());
+    let beside = file
+        .and_then(|f| Path::new(f).parent())
+        .filter(|folder| designcraft_engine::io::is_dir(folder))
+        .map(|folder| folder.to_string_lossy().into_owned());
     let location = beside.or_else(|| app.ui.last_save_folder.clone()).unwrap_or_default();
     let last = &app.ui.pdf_export.preset;
     let preset = crate::dialogs::pdf_presets().find(|p| p == last).unwrap_or("Desktop Printing");
@@ -303,7 +306,7 @@ fn ask_again(app: &mut DesignApp, mut d: Dialog, why: &str) {
 /// Choose…: asks for the folder the package's folder is made in.
 fn choose_location(app: &mut DesignApp, d: &mut Dialog) {
     let title = tr(app, "Choose Location");
-    let start = Some(std::path::PathBuf::from(d.s("location"))).filter(|folder| folder.is_absolute() && folder.is_dir());
+    let start = Some(std::path::PathBuf::from(d.s("location"))).filter(|folder| folder.is_absolute() && designcraft_engine::io::is_dir(folder));
     let asked = app.ask_folder_at(&title, bound(d), start, |app, folder| {
         if let Some(d) = app.ui.dialog.as_mut().filter(|d| d.id == PUBLICATION) {
             let times = d.fields.get(form::CHOSEN).and_then(Value::as_u64).unwrap_or(0);

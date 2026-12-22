@@ -47,7 +47,7 @@ pub(super) fn follow_active(app: &DesignApp, d: &mut Dialog) {
     if of_document(d) || d.fields.get(ACTIVE) == Some(&active) {
         return;
     }
-    let real = |path: &str| std::fs::canonicalize(path).unwrap_or_else(|_| path.into());
+    let real = |path: &str| designcraft_engine::io::canonicalize(path).unwrap_or_else(|_| path.into());
     let path = app.session.active().and_then(|st| st.path.as_deref()).map(real);
     let here = documents(d).iter().find(|doc| path.is_some() && doc["file"].as_str().map(real) == path).map(|doc| doc["index"].clone());
     d.fields.insert(HERE.into(), here.unwrap_or_default());
