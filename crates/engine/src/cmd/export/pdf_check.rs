@@ -2,7 +2,8 @@
 //! screen, or a review. It reads the document and writes nothing, and it stops no export.
 
 use std::collections::{BTreeSet, HashMap};
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, mpsc};
 
 use designcraft_doc::presets::same_name;
 use designcraft_doc::{AssetId, Document, OutputKind};
@@ -12,7 +13,7 @@ use super::pdf::document_options;
 use super::pdf_job::Source;
 use super::pdf_options::PdfJob;
 use super::{Result, Session, Stored, Value, bad, json, missing_links};
-use crate::cmd::with_param;
+use crate::cmd::{LinkListChecks, with_param};
 
 const ID: &str = "file.exportCheck";
 
@@ -140,7 +141,88 @@ struct Checked<'a> {
     images: &'a [PlacedImage],
 }
 
+/// `file.exportCheck` on a thread of its own, on the document as it is now: linked files can be on a slow
+/// share, and `estimate` makes the whole file. Dropped, it stops an estimate before its next page.
+/// In a browser it has run once [`ExportCheck::start`] returns.
+pub struct ExportCheck {
+    end: mpsc::Receiver<ExportCheckEnd>,
+    stop: Arc<AtomicBool>,
+}
+
+/// How an [`ExportCheck`] ended.
+pub struct ExportCheckEnd {
+    /// What the command returns, or why it refused.
+    pub result: std::result::Result<Value, String>,
+    /// The linked files it read, for the next check: that one doesn't read them again.
+    pub files: LinkListChecks,
+}
+
+impl ExportCheck {
+    /// Starts the check of the active document with `params`. `files`: what the check before it read.
+    /// `wake` runs on the thread once the result is there.
+    pub fn start(s: &Session, params: Value, files: LinkListChecks, wake: impl FnOnce() + Send + 'static) -> Result<Self> {
+        let snapshot = crate::snapshot::Snapshot::of(s)?;
+        let colour = designcraft_color::cms::Context::for_document(&snapshot.document().color_profiles);
+        let roots = crate::file_access::current();
+        let (tx, end) = mpsc::channel();
+        let stop = Arc::new(AtomicBool::new(false));
+        let stopped = Arc::clone(&stop);
+        let work = move || {
+            let run = std::panic::AssertUnwindSafe(|| {
+                let run = || {
+                    let mut s = snapshot.into_session();
+                    s.link_checks = files;
+                    let result = check_with(&mut s, &params, &|| stopped.load(Ordering::Relaxed)).map_err(|e| message_of(&e));
+                    ExportCheckEnd { result, files: std::mem::take(&mut s.link_checks) }
+                };
+                colour.run(|| match &roots {
+                    Some(roots) => crate::file_access::confine(Some(roots), run),
+                    // Not left to the process's own roots, which didn't hold where the check was started.
+                    None => crate::file_access::unconfined(run),
+                })
+            });
+            let end = std::panic::catch_unwind(run)
+                .unwrap_or_else(|payload| ExportCheckEnd { result: Err(crate::guard::panic_message(payload.as_ref())), files: Default::default() });
+            designcraft_render::images::forget_apart();
+            // Nobody waits for the result of a check that was dropped.
+            if tx.send(end).is_ok() {
+                wake();
+            }
+        };
+        #[cfg(not(target_arch = "wasm32"))]
+        std::thread::Builder::new()
+            .name("designcraft-export-check".into())
+            .spawn(work)
+            .map_err(|e| crate::EngineError::Other(format!("the check couldn't start: {e}")))?;
+        #[cfg(target_arch = "wasm32")]
+        work();
+        Ok(Self { end, stop })
+    }
+
+    /// How it ended; `None` while it runs.
+    pub fn end(&self) -> Option<ExportCheckEnd> {
+        match self.end.try_recv() {
+            Ok(end) => Some(end),
+            Err(mpsc::TryRecvError::Empty) => None,
+            Err(mpsc::TryRecvError::Disconnected) => {
+                Some(ExportCheckEnd { result: Err("the check ended without a result".into()), files: Default::default() })
+            }
+        }
+    }
+}
+
+impl Drop for ExportCheck {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+    }
+}
+
 pub(super) fn check(s: &mut Session, p: &Value) -> Result<Value> {
+    check_with(s, p, &|| false)
+}
+
+/// [`check`], whose estimate stops when `stop` says so.
+fn check_with(s: &mut Session, p: &Value, stop: &dyn Fn() -> bool) -> Result<Value> {
     let asked = Workflow::param(p)?;
     let estimate = crate::cmd::print::bool_opt(ID, p, "estimate", false)?;
     let mut given = p.clone();
@@ -183,7 +265,7 @@ pub(super) fn check(s: &mut Session, p: &Value) -> Result<Value> {
     let mut out = json!({"workflow": workflow.id(), "inferred": asked.is_none()});
     if estimate {
         let refused = items.iter().any(|i| i.severity == Severity::Error && i.id != "links.missing");
-        let estimated = (!refused).then(|| checked.estimate(s));
+        let estimated = (!refused).then(|| checked.estimate(s, stop));
         match estimated {
             Some(Ok((bytes, pages))) => {
                 out["estimate"] = json!({"bytes": bytes, "pages": pages});
@@ -409,12 +491,12 @@ impl Checked<'_> {
     }
 
     /// The size and page count of the file, or files, the export would write, made in memory.
-    fn estimate(&self, s: &Session) -> Result<(usize, usize)> {
+    fn estimate(&self, s: &Session, stop: &dyn Fn() -> bool) -> Result<(usize, usize)> {
         let flatten = crate::flattener::resolve_preset(s, ID, self.params.get("flatten"))?;
         let params = with_param(&with_param(self.params, "dryRun", json!(true)), "onStandardFailure", json!("warn"));
         // The document as it is: the run applies the layer and object choices itself.
         let source = Source { doc: &s.doc()?.doc, cache: self.cache, flatten: flatten.as_ref() };
-        let r = super::pdf_job::run(&source, &params, &mut |_| {}, &|| false)?;
+        let r = super::pdf_job::run(&source, &params, &mut |_| {}, stop)?;
         let number = |key: &str| r[key].as_u64().and_then(|n| usize::try_from(n).ok()).unwrap_or(0);
         Ok((number("bytes"), number("pages")))
     }

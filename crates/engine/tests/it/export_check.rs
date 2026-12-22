@@ -276,3 +276,30 @@ fn many_missing_links_with_long_paths_stay_bounded() {
     let r = s.execute("file.exportPdf", &json!({})).unwrap();
     assert!(r["missingLinks"].as_array().unwrap().len() == 2000 && r["warnings"].to_string().len() < 2000 * 1000);
 }
+
+/// The window's check runs beside the session: it answers as the command does, for the document as it was.
+#[test]
+fn a_check_on_its_own_thread_answers_as_the_command() {
+    use designcraft_engine::cmd::ExportCheck;
+    let dir = tempfile::tempdir().unwrap();
+    let image = dir.path().join("a.png");
+    picture(&image, 400);
+    let mut s = session(3);
+    place(&mut s, &image);
+    let params = json!({"preset": "Screen and Email", "estimate": true, "created": 0});
+    let expected = check(&mut s, &params);
+    let (tx, rx) = std::sync::mpsc::channel();
+    let running = ExportCheck::start(&s, params, Default::default(), move || tx.send(()).unwrap()).unwrap();
+    s.execute("layout.pages.insert", &json!({"count": 1})).unwrap();
+    rx.recv_timeout(std::time::Duration::from_secs(60)).unwrap();
+    assert_eq!(running.end().expect("it woke with the result there").result.unwrap(), expected);
+
+    let refused = ExportCheck::start(&s, json!({"pages": "99"}), Default::default(), || ()).unwrap();
+    let end = loop {
+        match refused.end() {
+            Some(end) => break end,
+            None => std::thread::yield_now(),
+        }
+    };
+    assert!(end.result.is_err());
+}

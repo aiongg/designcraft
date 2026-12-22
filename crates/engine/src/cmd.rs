@@ -27,6 +27,7 @@ pub use export::{
     from_params as output_settings_from_params, image_export_parts, image_export_size, image_files, pdf_preset, pdf_preset_description, pdf_presets,
     unusable_pdf_settings,
 };
+pub use export::{ExportCheck, ExportCheckEnd};
 pub use export::{ExportErrorKind, ExportFormat, JobInfo, JobProgress, JobState, JobWatch, export_formats, export_hints};
 pub use export::{PdfState, Unavailable, export_pdf_files, oversized_pages, pdf_unavailable};
 pub(crate) use export::{drawn_as_effects_image, effects_reach, pdf_to_analyze, print_pdf};
