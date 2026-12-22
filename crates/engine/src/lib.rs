@@ -21,6 +21,7 @@ pub mod dtd;
 pub mod file_access;
 pub mod flattener;
 pub mod guard;
+pub mod halftone;
 pub mod io;
 pub mod links;
 pub mod math;

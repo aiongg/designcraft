@@ -94,6 +94,8 @@ pub struct PackageJob {
     /// What the check before output said.
     preflight: Option<String>,
     profiles: Profiles,
+    /// The user's presets, which the PDF's options may name.
+    presets: crate::presets::Place,
     scope: Scope,
     dictionaries: Arc<UserDictionaries>,
     roots: Option<Arc<AutomationRoots>>,
@@ -116,7 +118,7 @@ pub(super) fn begin(s: &mut Session, p: &Value) -> Result<PackageJob> {
     // Read first, so that bad options write nothing. The packaged copy has the document's sections
     // and stored settings.
     if let Some(raw) = &options.pdf {
-        pdf_options(CMD, &st.doc, raw)?;
+        pdf_options(s, CMD, &st.doc, raw)?;
     }
     let name = st.title();
     options.folder = options.folder.map(|f| if f.trim().is_empty() { format!("{base} Folder") } else { f });
@@ -127,9 +129,9 @@ pub(super) fn begin(s: &mut Session, p: &Value) -> Result<PackageJob> {
 }
 
 /// The options `file.exportPdf` runs with for `raw` and `d`, refused when it would refuse them.
-fn pdf_options(cmd: &str, d: &Document, raw: &Value) -> Result<Value> {
-    let options = export::effective_params_with(export::Stored::Document(d), cmd, OutputKind::PdfExport, raw)?;
-    export::check_pdf_options("file.exportPdf", &options, d.page_count())?;
+fn pdf_options(s: &Session, cmd: &str, d: &Document, raw: &Value) -> Result<Value> {
+    let options = export::effective_params_with(export::Stored::Document(s, d), cmd, OutputKind::PdfExport, raw)?;
+    export::check_pdf_options(s, "file.exportPdf", &options, d.page_count())?;
     Ok(options)
 }
 
@@ -185,6 +187,7 @@ impl PackageJob {
             book: None,
             preflight: None,
             profiles: Profiles::of(s),
+            presets: s.preset_place.clone(),
             scope: s.prefs.preflight.scope(),
             dictionaries: Arc::clone(s.user_dictionaries()),
             roots: crate::file_access::current(),
@@ -196,6 +199,13 @@ impl PackageJob {
     pub(in crate::cmd) fn with(mut self, members: Vec<Member>, book: BookFile, preflight: Option<String>, files: Vec<PathBuf>) -> Self {
         self.open.extend(files);
         PackageJob { members, book: Some(book), preflight, ..self }
+    }
+
+    /// A session without documents that has the user's presets: the job runs away from the one that began it.
+    fn preset_session(&self) -> Session {
+        let mut s = Session::new();
+        s.set_preset_place(self.presets.clone());
+        s
     }
 
     /// The folder the package will be.
@@ -380,7 +390,7 @@ impl PackageJob {
             }
         };
         let file = path.as_deref().map(Path::new);
-        let pdf = self.options.pdf.as_ref().map(|raw| pdf_options(self.cmd, &doc, raw)).transpose()?;
+        let pdf = self.options.pdf.as_ref().map(|raw| pdf_options(&self.preset_session(), self.cmd, &doc, raw)).transpose()?;
         let contents = self.options.contents;
         let mut checks = LinkListChecks::default();
         let rows = list_document_links(&doc, &cache, file, &mut checks, &progress.cancel);
@@ -491,7 +501,7 @@ impl PackageJob {
             progress.step(Step::Pdf)?;
             let path = stage.path().join(format!("{base}.pdf"));
             let cache = Cache::over(Arc::clone(&m.cache));
-            let pdf = export::pdf_report(&packed, &cache, params).map_err(during("PDF"))?;
+            let pdf = export::pdf_report(&self.preset_session(), &packed, &cache, params).map_err(during("PDF"))?;
             root.write(&path, &pdf.bytes).map_err(during("PDF"))?;
             out.warnings.extend(pdf.warnings);
             files.push(path);

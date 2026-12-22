@@ -243,7 +243,14 @@ impl Document {
         let parent_id = d.add_parent("A", "Parent", nd.columns, nd.gutter, nd.margins);
         // Document pages.
         let pages: Vec<Page> = (0..nd.pages.max(1)).map(|_| d.make_page(Some(parent_id), nd.columns, nd.gutter, nd.margins)).collect();
-        d.spreads = vec![Arc::new(Spread { id: SpreadId(d.alloc()), pages, items: crate::ItemList::new(), parent: None, allow_shuffle: true })];
+        d.spreads = vec![Arc::new(Spread {
+            id: SpreadId(d.alloc()),
+            pages,
+            items: crate::ItemList::new(),
+            parent: None,
+            allow_shuffle: true,
+            hidden: false,
+        })];
         d.repaginate();
         if nd.primary_text_frame {
             d.add_primary_frames(nd.columns, nd.gutter);
@@ -337,6 +344,7 @@ impl Document {
             items: crate::ItemList::new(),
             parent: Some(ParentInfo { prefix: prefix.into(), name: name.into(), based_on: None }),
             allow_shuffle: true,
+            hidden: false,
         };
         sp.relayout();
         self.parents.push(Arc::new(sp));
@@ -616,7 +624,7 @@ impl Document {
             if cur.is_empty() {
                 return;
             }
-            let mut sp = Spread { id, pages: vec![], items: crate::ItemList::new(), parent: None, allow_shuffle: true };
+            let mut sp = Spread { id, pages: vec![], items: crate::ItemList::new(), parent: None, allow_shuffle: true, hidden: false };
             let n = cur.len();
             let mut all_items = Vec::new();
             for (i, (mut p, items)) in cur.drain(..).enumerate() {
@@ -791,7 +799,7 @@ impl Document {
         let loc = match self.page_loc(at) {
             Some((si, 0)) if !self.spreads[si].allow_shuffle => {
                 let id = SpreadId(self.alloc());
-                let mut sp = Spread { id, pages: new_pages, items: crate::ItemList::new(), parent: None, allow_shuffle: true };
+                let mut sp = Spread { id, pages: new_pages, items: crate::ItemList::new(), parent: None, allow_shuffle: true, hidden: false };
                 sp.relayout();
                 self.spreads.insert(si, Arc::new(sp));
                 self.repaginate();
@@ -818,7 +826,7 @@ impl Document {
             }
             None => {
                 let id = SpreadId(self.alloc());
-                let mut sp = Spread { id, pages: new_pages, items: crate::ItemList::new(), parent: None, allow_shuffle: true };
+                let mut sp = Spread { id, pages: new_pages, items: crate::ItemList::new(), parent: None, allow_shuffle: true, hidden: false };
                 sp.relayout();
                 self.spreads.push(Arc::new(sp));
             }
@@ -1130,7 +1138,7 @@ impl Document {
                 })
                 .collect();
             let id = SpreadId(self.alloc());
-            singles.push(Arc::new(Spread { id, pages: vec![page], items: items.into(), parent: None, allow_shuffle: false }));
+            singles.push(Arc::new(Spread { id, pages: vec![page], items: items.into(), parent: None, allow_shuffle: false, hidden: false }));
         }
         self.spreads.splice(si..si, singles);
         Ok(si)

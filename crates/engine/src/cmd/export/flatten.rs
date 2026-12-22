@@ -41,6 +41,7 @@ pub(super) fn flatten(
                     name: format!("flattened-{}.png", aid.0),
                     mime: "image/png".into(),
                     data: designcraft_doc::AssetData::embedded(img.to_png()),
+                    role: designcraft_doc::AssetRole::Rendered,
                     pixels: Some((w, h)),
                     ..Default::default()
                 }),
@@ -495,6 +496,7 @@ fn rasterize_where_with_links(
                 name: format!("effects-{}.png", id.0),
                 mime: "image/png".into(),
                 data: designcraft_doc::AssetData::embedded(img.to_png()),
+                role: designcraft_doc::AssetRole::Rendered,
                 pixels: Some((w, h)),
                 ..Default::default()
             }),
@@ -712,6 +714,7 @@ pub(super) fn rasterize_layered(d: &designcraft_doc::Document) -> Result<(Option
                 name: format!("{}.png", a.name),
                 mime: "image/png".into(),
                 data: designcraft_doc::AssetData::embedded(png),
+                role: designcraft_doc::AssetRole::Rendered,
                 pixels: px,
                 ..Default::default()
             }),

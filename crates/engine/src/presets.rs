@@ -43,7 +43,8 @@ use crate::{Result, Session};
 pub(crate) use transfer::replaceable;
 pub use transfer::{EntryError, Imported, Incoming, OnConflict, Renamed};
 
-/// Where user presets are kept.
+/// Where user presets are kept. A clone is the same place, for a session on another thread.
+#[derive(Clone)]
 pub enum Place {
     /// One file per preset in `<config>/presets/<kind>/`, under this config folder; `None` keeps
     /// nothing (every save fails). Desktop.

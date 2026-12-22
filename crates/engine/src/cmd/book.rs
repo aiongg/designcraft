@@ -974,7 +974,7 @@ fn export_pdf_inner(
     // A preset resolves here, once it is known whether chapters merge.
     let resolved = super::export::book_params(p, merge)?;
     let p = &resolved;
-    super::export::check_pdf_options(ID, p, total)?;
+    super::export::check_pdf_options(s, ID, p, total)?;
     if merge {
         refuse_unmergeable(p)?;
     }
@@ -1002,7 +1002,7 @@ fn export_pdf_inner(
         for name in crate::colormgmt::register_unrecorded(&d) {
             warnings.push(format!("{path}: profile {name} isn't available; the working space is used"));
         }
-        let r = super::export::pdf_report(&d, &cache, &options)
+        let r = super::export::pdf_report(s, &d, &cache, &options)
             .map_err(|e| EngineError::Other(format!("Book PDF preparation failed for {path}: {e}")))?;
         let unfit = super::export::content_warnings(&d, &cache, &options)?;
         warnings.extend(r.warnings.into_iter().chain(unfit).map(|w| format!("{path}: {w}")));
@@ -1893,7 +1893,7 @@ pub fn specs() -> Vec<CommandSpec> {
                 Err(bad("book.package", "books need a file system"))
             }
         }),
-        cmd!(noundo "book.exportPdf", "Export Book to PDF…", [], None, "{preflight?: off (default)|warn|block (check the documents whose pages are exported first, each with the preflight profile it opens with: warn adds a warning that counts the errors and warnings, block writes nothing when there are errors or a document can't be checked), path?, pages?: \"1-3,5\" or [n] (counted through the book, in book order), pageNumbering?: absolute (section is refused: a book has no single set of sections), preset?: name (a built-in PDF preset, as file.exportPdf; when pages of several chapters are merged, its tagging is left out and a preset with a standard is refused unless standard is given; useDocumentSettings is refused: a book has no single document's settings), …the options of file.exportPdf (bleed, marks, spreads, flatten, compressImages, title; standard, tagged, media, author, created, view, pageLayout, fullScreen, bookmarksPanel and advanceSeconds only when the pages come from one chapter)} — every document in order as one PDF; refused while numberingNeedsUpdate is set (reordered, or an Entire Book table of contents not yet saved: Update Numbering or save it first) and while the Book has an Entire Book table of contents that is out of date, see book.tocFreshness → {path, bytes, pages, warnings} (no path: {base64, …})", has_book, |s, p| {
+        cmd!(noundo "book.exportPdf", "Export Book to PDF…", [], None, "{preflight?: off (default)|warn|block (check the documents whose pages are exported first, each with the preflight profile it opens with: warn adds a warning that counts the errors and warnings, block writes nothing when there are errors or a document can't be checked), path?, pages?: \"1-3,5\" or [n] (counted through the book, in book order), pageNumbering?: absolute (section is refused: a book has no single set of sections), preset?: name (a built-in PDF preset, as file.exportPdf; when pages of several chapters are merged, its tagging is left out and a preset with a standard is refused unless standard is given; useDocumentSettings is refused: a book has no single document's settings), …the options of file.exportPdf (bleed, slug, marks, spreads, flatten, compressImages, title; standard, tagged, media, author, created, view, pageLayout, fullScreen, bookmarksPanel and advanceSeconds only when the pages come from one chapter)} — every document in order as one PDF; refused while numberingNeedsUpdate is set (reordered, or an Entire Book table of contents not yet saved: Update Numbering or save it first) and while the Book has an Entire Book table of contents that is out of date, see book.tocFreshness → {path, bytes, pages, warnings} (no path: {base64, …})", has_book, |s, p| {
             let b = s.book.as_ref().ok_or_else(no_book)?;
             // Chapters numbered in an old order print wrong page numbers, with or without a table of contents.
             if b.numbering_needs_update {

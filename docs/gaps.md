@@ -147,12 +147,13 @@ Kind: **F** feature · **U** UI/UX · **T** typography · **FF** file format · 
 - **Doc:** [file-format-parity.md](file-format-parity.md)
 
 ### 10. Printing (H, F)
-- **Missing:** PostScript, a printer-driver options UI, separations to device, print presets, or trapping (trap presets can be set up and assigned to pages, and are saved with the document, but change no output).
+- **Missing:** PostScript, print presets, or trapping (trap presets can be set up and assigned to pages, and are saved with the document, but change no output).
   Opening an IDML or INDD file reads neither trap presets nor the pages' assignments, and gives no
   warning. The window has no control for a book's synchronize options, trap presets among them.
 - **Have:** `file.print` exports selected pages/spreads with marks and bleed, then submits through
-  craft-print: CUPS on macOS/Linux and the Windows PDF raster spooler. Physical printer fidelity
-  remains a hardware check.
+  craft-print: CUPS on macOS/Linux and the Windows PDF raster spooler. The Print dialog has sections,
+  a preview, a summary, paper sizes, orientation, scale, tiling and thumbnails, the printer's own options
+  on CUPS, and settings kept with the document. Physical printer fidelity remains a hardware check.
 - **Estimate:** 25–45 h. **Doc:** [hardware-parity.md](hardware-parity.md)
 
 ### 11. Paragraph and character style editing reliability (F)

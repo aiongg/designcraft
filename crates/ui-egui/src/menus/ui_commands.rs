@@ -136,6 +136,12 @@ pub const UI_COMMANDS: &[(&str, &str, Option<&str>, &str)] = &[
     ),
     ("app.exportXml", "Export XML…", None, "{path?} — the tagged content"),
     (
+        "file.printDialog",
+        "Print Dialog…",
+        None,
+        "{section?: general|setup|marksAndBleed|output|advanced|summary} — the Print dialog, on that section, else on the one shown last (file.print prints without it)",
+    ),
+    (
         "app.printBooklet",
         "Print Booklet…",
         None,

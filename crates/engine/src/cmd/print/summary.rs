@@ -1,0 +1,400 @@
+//! `file.printSummary`: every setting a print job would run with, as lines to read, grouped as the
+//! Print dialog's sections are. Nothing is exported or sent.
+//!
+//! A section's lines come from one `lines_<section>` function, listed in [`GROUPS`]; a setting added
+//! to `file.print` adds its line to the function of its section.
+
+use std::sync::Arc;
+
+use designcraft_doc::Document;
+use designcraft_geom::{Unit, format_measure};
+use designcraft_pdf::{MarkStyle, PageSheet, PdfOptions, Slug, mark_warnings, page_sheets};
+use serde_json::{Value, json};
+
+use super::color::{self, ColorMode, ColorPlan, Handling};
+use super::graphics::{Fonts, SendData};
+use super::paper::{Ask, SheetKeys, Sheets};
+use super::selection::{self, Jobs};
+use super::separation::Pages;
+use super::{PageOrder, bitmap, bool_opt, build_job, groups, run, scope};
+use crate::cmd::{export, str_param};
+use crate::{Result, Session};
+
+/// One line: a stable key, its label and its value. Both texts are English, with lengths in the
+/// document's ruler unit; the interface translates them.
+pub(super) struct Line {
+    key: &'static str,
+    label: &'static str,
+    value: String,
+}
+
+impl Line {
+    pub(super) fn new(key: &'static str, label: &'static str, value: impl Into<String>) -> Self {
+        Self { key, label, value: value.into() }
+    }
+
+    pub(super) fn on_off(key: &'static str, label: &'static str, on: bool) -> Self {
+        Self::new(key, label, if on { "On" } else { "Off" })
+    }
+}
+
+/// The job the lines describe, read as `file.print` reads it.
+pub(super) struct SummaryCx<'a> {
+    pub(super) doc: &'a Arc<Document>,
+    /// The parameters as given, before stored settings and page names are resolved.
+    pub(super) given: &'a Value,
+    /// The parameters the job runs with.
+    pub(super) params: &'a Value,
+    pub(super) opts: &'a PdfOptions,
+    pub(super) colors: &'a ColorPlan,
+    pub(super) checked: &'a run::Checked,
+    pub(super) order: &'a PageOrder,
+    pub(super) job: &'a craft_print::Job,
+    /// The paper and how the pages go on it.
+    pub(super) keys: &'a SheetKeys,
+    pub(super) jobs: &'a Jobs,
+    /// The PDF pages of the jobs together: a spread is one when spreads print.
+    pub(super) sheets: &'a [PageSheet],
+    /// How many sheets of paper they take and what the user should know of them, when the engine makes them and that needs
+    /// no answer of the printer.
+    pub(super) laid: Option<(usize, Vec<String>)>,
+}
+
+impl SummaryCx<'_> {
+    /// `points` in the document's ruler unit.
+    pub(super) fn measure(&self, points: f64) -> String {
+        format_measure(points, self.doc.settings.horizontal_units)
+    }
+}
+
+type Lines = fn(&SummaryCx<'_>) -> Result<Vec<Line>>;
+
+/// The groups in order: the dialog's section id, the heading and its lines. A group without lines is
+/// left out.
+const GROUPS: &[(&str, &str, Lines)] = &[
+    ("printer", "Printer", lines_printer),
+    ("general", "General", lines_general),
+    ("setup", "Setup", lines_setup),
+    ("marksAndBleed", "Marks and Bleed", lines_marks_and_bleed),
+    ("output", "Output", lines_output),
+    ("graphics", "Graphics", lines_graphics),
+    ("colorManagement", "Color Management", lines_color_management),
+    ("advanced", "Advanced", lines_advanced),
+];
+
+/// `file.printSummary`. The parameters are read by the functions `file.print` reads them with, in the
+/// same order, so what that command refuses is refused here with its message.
+pub(super) fn print_summary(s: &mut Session, given: &Value) -> Result<Value> {
+    let p = &selection::params(s, given)?;
+    let doc = &selection::printed_document(&s.doc()?.doc, p)?;
+    let colors = ColorPlan::parse("file.print", p)?;
+    let keys = &SheetKeys::parse("file.print", p)?;
+    let p = &keys.page_params(p);
+    let opts = export::options_for("file.print", &colors.apply(p), doc.page_count())?;
+    let order = PageOrder::parse("file.print", p, opts.spreads)?;
+    let job = build_job("file.print", p, doc.title.clone(), craft_print::backend())?;
+    let checked = &run::check(p, &job)?;
+    let on_paper = Sheets::find("file.print", p, keys, Ask::Nobody, craft_print::backend())?;
+    let jobs = &selection::visible_jobs(doc, p, &opts, &order)?;
+    let mut laid = None;
+    if let Some(on_paper) = on_paper {
+        let (mut count, mut warnings) = (0, Vec::new());
+        for (_, pages) in jobs.list.iter().cloned().flat_map(|(title, pages)| groups::split(doc, title, pages, checked.per_job, opts.spreads)) {
+            let plan = on_paper.lay_out(doc, &PdfOptions { pages, ..opts.clone() }, checked.separation.film, None)?.plan;
+            count += plan.sheets.len();
+            warnings.extend(plan.warnings);
+        }
+        laid = Some((count, warnings));
+    }
+    let mut sheets = Vec::new();
+    for (_, pages) in &jobs.list {
+        let sheet_opts = PdfOptions { pages: pages.clone(), ..opts.clone() };
+        sheets.extend(page_sheets(doc, &sheet_opts).unwrap_or_default());
+    }
+    let cx = SummaryCx { doc, given, params: p, opts: &opts, colors: &colors, checked, order: &order, job: &job, keys, jobs, sheets: &sheets, laid };
+    let mut groups = Vec::new();
+    for (id, label, lines) in GROUPS {
+        let lines = lines(&cx)?;
+        if !lines.is_empty() {
+            let lines: Vec<Value> = lines.into_iter().map(|l| json!({"key": l.key, "label": l.label, "value": l.value})).collect();
+            groups.push(json!({"id": id, "label": label, "lines": lines}));
+        }
+    }
+    Ok(json!({"groups": groups, "warnings": warnings(&cx)}))
+}
+
+fn lines_printer(cx: &SummaryCx<'_>) -> Result<Vec<Line>> {
+    let job = cx.job;
+    let sides = match job.duplex {
+        None => "Printer default",
+        Some(craft_print::Duplex::Off) => "One-sided",
+        Some(craft_print::Duplex::LongEdge) => "Long edge",
+        Some(craft_print::Duplex::ShortEdge) => "Short edge",
+    };
+    Ok(vec![
+        Line::new("printer", "Printer", job.printer.as_deref().filter(|name| !name.is_empty()).unwrap_or("System default")),
+        Line::new("copies", "Copies", job.copies.to_string()),
+        Line::on_off("collate", "Collate", job.collate),
+        Line::new("duplex", "Two-sided", sides),
+    ])
+}
+
+fn lines_general(cx: &SummaryCx<'_>) -> Result<Vec<Line>> {
+    let layouts: Option<Vec<String>> = cx.params.get("layouts").and_then(|v| serde_json::from_value(v.clone()).ok());
+    // The range as typed: page names are positions by the time the job reads them.
+    let typed = str_param(cx.given, "pages").map(str::trim).filter(|text| !text.is_empty() && layouts.is_none());
+    let sheets = cx.sheets.len();
+    let count = if sheets == 1 { "1 page".to_owned() } else { format!("{} pages", sheets) };
+    let blank = match cx.jobs.skipped_blank.len() {
+        0 => None,
+        1 => Some("1 blank page skipped".to_owned()),
+        n => Some(format!("{n} blank pages skipped")),
+    };
+    let pages = match (typed, blank) {
+        (None, None) => sheets.to_string(),
+        (Some(text), None) => format!("{} ({text})", sheets),
+        (None, Some(blank)) => format!("{count} ({blank})"),
+        (Some(text), Some(blank)) => format!("{count} ({text}; {blank})"),
+    };
+    let mut lines = vec![
+        Line::new("pages", "Pages", pages),
+        Line::new("sequence", "Sequence", cx.order.sequence_label()),
+        Line::on_off("reverseOrder", "Reverse order", cx.order.reversed()),
+        Line::on_off("spreads", "Spreads", cx.opts.spreads),
+    ];
+    if let Some(names) = layouts {
+        lines.push(Line::new("layouts", "Layouts", if names.is_empty() { "All".to_owned() } else { names.join(", ") }));
+        if cx.params.get("separateJobs").and_then(Value::as_bool).unwrap_or(false) {
+            lines.push(Line::on_off("separateJobs", "Print each layout separately", true));
+        }
+    }
+    let p = cx.params;
+    if bool_opt("file.print", p, "separateSizes", false)? {
+        lines.push(Line::on_off("separateSizes", "Print each page size as its own job", true));
+    }
+    match p.get("parentPages") {
+        Some(Value::Bool(true)) => lines.push(Line::new("parentPages", "Parent pages", "All")),
+        Some(Value::Array(names)) => {
+            lines.push(Line::new("parentPages", "Parent pages", names.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(", ")));
+        }
+        _ => {}
+    }
+    let guides = match (cx.opts.guides.rulers, cx.opts.guides.baseline_grid) {
+        (false, false) => "Off",
+        (true, false) => "Guides",
+        (false, true) => "Baseline grid",
+        (true, true) => "Guides and baseline grid",
+    };
+    lines.extend([
+        Line::on_off("blankPages", "Print Blank Pages", bool_opt("file.print", p, "printBlankPages", true)?),
+        Line::new("layers", "Print Layers", scope::layers_label(cx.opts.scope.layers)),
+        Line::on_off("nonPrinting", "Print Non-printing Objects", cx.opts.scope.non_printing),
+        Line::new("guides", "Print Visible Guides and Baseline Grids", guides),
+    ]);
+    Ok(lines)
+}
+
+fn lines_setup(cx: &SummaryCx<'_>) -> Result<Vec<Line>> {
+    let (keys, measure) = (cx.keys, |points: f64| cx.measure(points));
+    let mut lines = vec![
+        match keys.paper_label(measure) {
+            Some(paper) => Line::new("paper", "Paper Size", paper),
+            None => Line::new("media", "Paper Size", str_param(cx.params, "media").unwrap_or("Printer default")),
+        },
+        Line::new("orientation", "Orientation", keys.orientation_label()),
+        Line::new("scale", "Scale", keys.scale_label()),
+    ];
+    lines.extend(keys.position_label().map(|position| Line::new("position", "Page Position", position)));
+    lines.extend(keys.tile_label(measure).map(|tile| Line::new("tile", "Tile", tile)));
+    lines.extend(keys.thumbnails_label().map(|thumbnails| Line::new("thumbnails", "Thumbnails", thumbnails)));
+    if let Some((count, _)) = &cx.laid {
+        lines.push(Line::new("sheets", "Sheets of paper", count.to_string()));
+    }
+    Ok(lines)
+}
+
+fn lines_marks_and_bleed(cx: &SummaryCx<'_>) -> Result<Vec<Line>> {
+    let marks = &cx.opts.marks;
+    let named = [
+        (marks.crop, "Crop"),
+        (marks.bleed, "Bleed"),
+        (marks.registration, "Registration"),
+        (marks.color_bars, "Color Bars"),
+        (marks.page_info, "Page Information"),
+    ];
+    let on: Vec<&str> = named.into_iter().filter_map(|(on, name)| on.then_some(name)).collect();
+    let style = match marks.style {
+        MarkStyle::Default => "Default",
+        MarkStyle::Japanese => "Japanese",
+    };
+    let bleed = cx.opts.bleed_amounts(cx.doc);
+    let start = cx.sheets.iter().map(|sheet| sheet.mark_start(marks)).fold(marks.offset, f64::max);
+    let mut offset = cx.measure(marks.offset);
+    // More than the rounding of the boxes.
+    if marks.any() && start > marks.offset + 0.001 {
+        offset = format!("{offset} (raised to {} to clear the bleed)", cx.measure(start));
+    }
+    let sides = |whose: &str, sides: [f64; 4]| format!("{whose}: {}", sides.map(|side| cx.measure(side)).join(" "));
+    let bleed = match (cx.opts.bleed, cx.opts.bleed_override) {
+        (false, _) => "Off".to_owned(),
+        (true, None) => sides("Document", bleed),
+        (true, Some(own)) => sides("Own", own),
+    };
+    let slug = match cx.opts.slug {
+        Slug::Off => "Not printed".to_owned(),
+        Slug::Document => sides("Document", cx.doc.settings.slug),
+        Slug::Own(own) => sides("Own", own),
+    };
+    Ok(vec![
+        Line::new("marks", "Marks", if on.is_empty() { "None".to_owned() } else { on.join(", ") }),
+        Line::new("marksType", "Mark type", style),
+        Line::new("marksWeight", "Mark weight", format_measure(marks.weight, Unit::Points)),
+        Line::new("marksOffset", "Mark offset", offset),
+        Line::new("bleed", "Bleed", bleed),
+        Line::new("slug", "Slug", slug),
+    ])
+}
+
+fn lines_output(cx: &SummaryCx<'_>) -> Result<Vec<Line>> {
+    let standard = match str_param(cx.params, "standard") {
+        Some("x1a") => "PDF/X-1a:2003",
+        Some("x4") => "PDF/X-4",
+        Some("a2b") => "PDF/A-2b",
+        _ => "None",
+    };
+    let flatten = match cx.params.get("flatten") {
+        Some(Value::String(preset)) => match preset.as_str() {
+            "high" => "High Resolution".to_owned(),
+            "medium" => "Medium Resolution".to_owned(),
+            "low" => "Low Resolution".to_owned(),
+            other => other.to_owned(),
+        },
+        Some(Value::Number(ppi)) => format!("{ppi} ppi"),
+        _ => "None".to_owned(),
+    };
+    let color = match cx.colors.mode {
+        ColorMode::Unchanged => "Composite Leave Unchanged",
+        ColorMode::Gray => "Composite Gray",
+        ColorMode::Rgb => "Composite RGB",
+        ColorMode::Cmyk => "Composite CMYK",
+        ColorMode::Separations => "Separations",
+    };
+    let mut lines = vec![Line::new("colorMode", "Color", color)];
+    if cx.colors.text_as_black {
+        lines.push(Line::on_off("textAsBlack", "Text As Black", true));
+    }
+    lines.extend(lines_separation(cx)?);
+    lines.extend([Line::new("standard", "Standard", standard), Line::new("flatten", "Transparency flattener", flatten)]);
+    // Settings stored with the document that have no control in the dialog still print.
+    let others: Vec<&str> = ["compression", "output", "tagged"].into_iter().filter(|key| cx.params.get(key).is_some_and(|v| !v.is_null())).collect();
+    if !others.is_empty() {
+        lines.push(Line::new("otherSettings", "Other PDF settings", others.join(", ")));
+    }
+    Ok(lines)
+}
+
+/// Separations, Simulate Overprint, and Flip and Negative, where the job uses them.
+fn lines_separation(cx: &SummaryCx<'_>) -> Result<Vec<Line>> {
+    let separation = &cx.checked.separation;
+    let doc = color::with_all_spots(cx.doc, cx.colors.all_spots(cx.doc));
+    let inks = separation.inks("file.print", &doc)?;
+    let mut lines = Vec::new();
+    let dpi = separation.dpi;
+    match separation.pages {
+        Pages::Composite => {}
+        Pages::Overprint => lines.push(Line::new("simulateOverprint", "Simulate Overprint", format!("{dpi} dpi"))),
+        Pages::Plates | Pages::Proof => {
+            let plates = inks.iter().filter(|ink| ink.print && ink.own_plate).count();
+            let plates = if plates == 1 { "1 plate".to_owned() } else { format!("{plates} plates") };
+            let proof = if separation.pages == Pages::Proof { ", proof" } else { "" };
+            lines.push(Line::new("separations", "Separations", format!("{plates}, {dpi} dpi{proof}")));
+            if separation.pages == Pages::Plates {
+                lines.push(Line::new("screening", "Screening", separation.screening(&inks)));
+            }
+        }
+    }
+    if separation.pages == Pages::Plates || separation.mode == ColorMode::Gray {
+        lines.push(Line::new("flip", "Flip", separation.film.flip_label()));
+        lines.push(Line::on_off("negative", "Negative", separation.film.negative));
+        lines.push(Line::new("film", "Film", separation.film.reading()));
+    }
+    Ok(lines)
+}
+
+fn lines_graphics(cx: &SummaryCx<'_>) -> Result<Vec<Line>> {
+    let send = SendData::parse("file.print", cx.params)?;
+    let mut lines = vec![Line::new("sendData", "Send Data", send.label())];
+    if let SendData::Optimized(dpi) = send {
+        lines.push(Line::new("outputResolution", "Output Resolution", format!("{dpi} dpi")));
+    }
+    lines.push(Line::on_off("compressImages", "Compress images", cx.opts.compress_images));
+    lines.push(Line::new("fonts", "Fonts", Fonts::parse("file.print", cx.params)?.label()));
+    Ok(lines)
+}
+
+/// Who converts the colours, and into which profile. Nothing converts unchanged colours, so they
+/// have no lines unless the printer is chosen to.
+fn lines_color_management(cx: &SummaryCx<'_>) -> Result<Vec<Line>> {
+    let colors = cx.colors;
+    if colors.mode == ColorMode::Unchanged && colors.handling == Handling::App {
+        return Ok(Vec::new());
+    }
+    let mut lines = vec![Line::new("colorHandling", "Color handling", if colors.handling == Handling::App { "DesignCraft" } else { "Printer" })];
+    if matches!(colors.mode, ColorMode::Rgb | ColorMode::Cmyk) {
+        let (conversion, name) = colors.written(cx.opts);
+        lines.extend(color::destination(cx.doc, conversion, name).map(|name| Line::new("printerProfile", "Printer profile", name)));
+        if colors.preserve {
+            let kept = if colors.mode == ColorMode::Rgb { "RGB" } else { "CMYK" };
+            lines.push(Line::new("preserveNumbers", "Preserved numbers", kept));
+        }
+    }
+    Ok(lines)
+}
+
+fn lines_advanced(cx: &SummaryCx<'_>) -> Result<Vec<Line>> {
+    let mut lines = Vec::new();
+    let changed = cx.params.get("driverOptions").and_then(Value::as_object).map_or(0, |options| options.len());
+    if changed > 0 {
+        lines.push(Line::new("driverOptions", "Printer options changed", changed.to_string()));
+    }
+    if let Some(dpi) = cx.checked.bitmap {
+        lines.push(Line::new("asBitmap", "Print as Bitmap", format!("{dpi} dpi")));
+    }
+    if let Some(pages) = cx.checked.per_job {
+        lines.push(Line::new("pagesPerJob", "Pages in each job", pages.to_string()));
+    }
+    Ok(lines)
+}
+
+/// What to know before sending the job, one text each.
+fn warnings(cx: &SummaryCx<'_>) -> Vec<String> {
+    let mut out: Vec<String> = cx.keys.warnings();
+    for warning in cx.laid.iter().flat_map(|(_, warnings)| warnings) {
+        if !out.contains(warning) {
+            out.push(warning.clone());
+        }
+    }
+    out.extend(job_warnings(cx).into_iter().map(str::to_owned));
+    out
+}
+
+/// The warnings that aren't about the paper.
+fn job_warnings(cx: &SummaryCx<'_>) -> Vec<&'static str> {
+    let mut out = cx.colors.warnings();
+    // Already read without a refusal when the jobs were made.
+    out.extend(selection::plate_warnings(cx.params, cx.opts).unwrap_or_default());
+    let without = |bleed: &[f64; 4]| bleed.iter().all(|side| *side <= 0.0);
+    if cx.opts.marks.any() && without(&cx.doc.settings.bleed) && without(&cx.opts.bleed_amounts(cx.doc)) {
+        out.push("Marks are on but the document has no bleed set");
+    }
+    out.extend(mark_warnings(cx.opts, cx.sheets));
+    if cx.jobs.mixed {
+        out.push(cx.keys.sizes_differ());
+    }
+    if let (Ok(Some(dpi)), Some(printer)) = (bitmap::resolution("file.print", cx.params), bitmap::printer_resolution(cx.job))
+        && printer < dpi
+    {
+        out.push("Printer resolution is lower than the bitmap resolution");
+    }
+    out
+}

@@ -6,6 +6,7 @@ mod book_package;
 mod book_preflight;
 #[cfg(not(target_arch = "wasm32"))]
 mod book_safety;
+mod booklet;
 #[cfg(target_arch = "wasm32")]
 mod browser_print;
 mod button_commands;
@@ -55,6 +56,7 @@ mod preflight_profiles;
 mod preflight_resolution;
 mod presets;
 mod primary_frame_columns;
+mod print_summary;
 mod removed_words;
 #[cfg(not(target_arch = "wasm32"))]
 mod save_readability;
