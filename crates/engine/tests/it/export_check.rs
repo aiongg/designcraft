@@ -14,10 +14,13 @@ fn session(pages: usize) -> Session {
     s
 }
 
+/// A picture file `width` pixels wide, too large for the document to keep a copy of. Another width is another size.
 fn picture(path: &Path, width: u32) {
     let (w, h) = (width, 60u32);
     let pixels = (0..w * h).flat_map(|i| [(i % 251) as u8, (i % 13) as u8, 90, 255]).collect();
-    std::fs::write(path, designcraft_render::Rendered { width: w, height: h, pixels }.to_png()).unwrap();
+    let mut png = designcraft_render::Rendered { width: w, height: h, pixels }.to_png();
+    png.resize(100_000 + w as usize, 0);
+    std::fs::write(path, png).unwrap();
 }
 
 /// The file `path` placed 72 pt wide on the first page.
