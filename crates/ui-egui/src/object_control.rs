@@ -185,7 +185,7 @@ pub(crate) mod framework {
     }
 
     /// The object Control panel: reference point, X/Y/W/H, scale, rotation and shear, rotate and flip, fill, stroke
-    /// and opacity, text wrap, corners, fitting, alignment, and a text frame's columns and gutter, vertical justification, inset and auto-size.
+    /// and opacity, container and content selection, text wrap, corners, fitting, alignment, and a text frame's columns and gutter, vertical justification, inset and auto-size.
     pub(super) fn show(app: &mut DesignApp, ui: &mut Ui) {
         let language = app.ui.language.clone();
         let tr = |text: &str| crate::i18n::tr(&language, text).to_owned();
@@ -343,6 +343,23 @@ pub(crate) mod framework {
             if ran.is_some() {
                 let _ = app.run("object.dropShadow", json!({}));
             }
+            // Select Container and Select Content, in the room beside Effects: the bar is full in a 1440 point window.
+            use designcraft_engine::cmd::{AT_TOP_LEVEL, NO_CONTENT, has_container, has_content};
+            for (x, icon, command, name, can, why) in [
+                (180.0, "select-container", "select.container", "Select Container", has_container(&app.session), AT_TOP_LEVEL),
+                (204.0, "select-content", "select.content", "Select Content", has_content(&app.session), NO_CONTENT),
+            ] {
+                let reason = (!can).then(|| tr(why));
+                if cell(ui, rect, x, 1, 20.0, can, |ui, at| kit::icon_button_with_reason(ui, at, id(icon), icon, &tr(name), reason)) {
+                    let _ = app.run(command, json!({}));
+                    // The canvas takes the keyboard back, for what is selected now.
+                    ui.memory_mut(|m| {
+                        if let Some(focused) = m.focused() {
+                            m.surrender_focus(focused);
+                        }
+                    });
+                }
+            }
         });
         separator(ui);
         group(ui, "wrap", 68.0, |ui, rect| {
@@ -388,11 +405,12 @@ pub(crate) mod framework {
             cell(ui, rect, 0.0, 1, 102.0, selected, |ui, at| properties::corner_shape_select(app, ui, at, id("corner_shape"), shape, size));
         });
         separator(ui);
-        // The fitting buttons over Auto-Fit, then Select Container over Select Content.
-        group(ui, "fitting", 168.0, |ui, rect| {
+        // The fitting buttons over Auto-Fit. They stand close, so that a text frame's vertical justification still fits
+        // beside the panel menu in a 1440 point window.
+        group(ui, "fitting", 130.0, |ui, rect| {
             let graphic = info.as_ref().is_some_and(|i| i.is_graphic);
             for (index, (icon, mode, tip)) in properties::FITTINGS.into_iter().enumerate() {
-                if cell(ui, rect, index as f32 * 24.0, 0, 20.0, graphic, |ui, at| kit::icon_button(ui, at, id(icon), icon, &tr(tip), false)) {
+                if cell(ui, rect, index as f32 * 22.0, 0, 20.0, graphic, |ui, at| kit::icon_button(ui, at, id(icon), icon, &tr(tip), false)) {
                     let _ = app.run("object.fit", json!({"mode": mode}));
                 }
             }
@@ -405,25 +423,6 @@ pub(crate) mod framework {
                 .is_some_and(|g| g.auto_fit != designcraft_doc::Fitting::None);
             if cell(ui, rect, 0.0, 1, 116.0, graphic, |ui, _| super::auto_fit_checkbox(app, ui, &mut auto, &tr("Auto-Fit"))) {
                 let _ = app.run("object.fittingOptions", json!({"autoFit": auto}));
-            }
-            use designcraft_engine::cmd::{AT_TOP_LEVEL, NO_CONTENT, has_container, has_content};
-            for (row, (icon, command, name, can, why)) in [
-                ("select-container", "select.container", "Select Container", has_container(&app.session), AT_TOP_LEVEL),
-                ("select-content", "select.content", "Select Content", has_content(&app.session), NO_CONTENT),
-            ]
-            .into_iter()
-            .enumerate()
-            {
-                let reason = (!can).then(|| tr(why));
-                if cell(ui, rect, 148.0, row, 20.0, can, |ui, at| kit::icon_button_with_reason(ui, at, id(icon), icon, &tr(name), reason)) {
-                    let _ = app.run(command, json!({}));
-                    // The canvas takes the keyboard back, for what is selected now.
-                    ui.memory_mut(|m| {
-                        if let Some(focused) = m.focused() {
-                            m.surrender_focus(focused);
-                        }
-                    });
-                }
             }
         });
         separator(ui);
