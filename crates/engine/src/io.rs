@@ -360,7 +360,11 @@ impl Replaced {
     fn put_back(self) -> Result<(), String> {
         match self {
             Replaced::Folder => Ok(()),
-            Replaced::Nothing(path) => std::fs::remove_file(&path).map_err(|e| format!("{} could not be removed again: {e}", path.display())),
+            Replaced::Nothing(path) => match std::fs::remove_file(&path) {
+                // Two of the files had this path.
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(format!("{} could not be removed again: {e}", path.display())),
+                _ => Ok(()),
+            },
             Replaced::File(path, old) => old.persist(&path).map_err(|e| {
                 let why = e.error.to_string();
                 match e.path.keep() {
@@ -662,6 +666,16 @@ mod put_tests {
         assert_eq!(state(dir.path()), before);
         put_all(&dir.path().join("made/deep"), staged(&dir.path().join("made/deep"), "b")).unwrap_err();
         assert_eq!(state(dir.path()), before);
+        let with_folder = |broken: &str| {
+            let folder = dir.path().join("made/deep");
+            let files = staged(&folder, broken);
+            std::iter::once(Staged::Folder(folder)).chain(files).collect()
+        };
+        put_all(Path::new(""), with_folder("b")).unwrap_err();
+        assert_eq!(state(dir.path()), before);
+        put_all(Path::new(""), with_folder("")).unwrap();
+        assert_eq!(state(&dir.path().join("made/deep")).len(), 3);
+        std::fs::remove_dir_all(dir.path().join("made")).unwrap();
 
         put_all(dir.path(), staged(dir.path(), "")).unwrap();
         assert!(state(dir.path()).len() == 3 && state(dir.path()).iter().all(|(_, bytes)| bytes == b"new"), "nothing kept is left");
