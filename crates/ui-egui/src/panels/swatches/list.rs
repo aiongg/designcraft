@@ -14,7 +14,7 @@ use craft_ui_widgets::list::{List, ListRow, RowEvent, ThumbAspect, ThumbPoints, 
 use craft_ui_widgets::menu::Menu;
 use craft_ui_widgets::primitives::{ContentPainterCx, IconSpec};
 use craft_ui_widgets::runtime::env::{Env, UnitKind};
-use craft_ui_widgets::runtime::{focus, pointer};
+use craft_ui_widgets::runtime::{drag, focus, pointer};
 use craft_ui_widgets::style::TypeRole;
 use craft_ui_widgets::text::NumberField;
 use craft_ui_widgets::tile_grid::{CaptionPlace, GridEvent, Tile, TileGrid, TilePartEvent};
@@ -224,15 +224,12 @@ struct Frame<'a> {
     natural: bool,
 }
 
-/// Whether a move in the list is a drag's, held or just let go, not a key's.
-fn dragged(ui: &Ui) -> bool {
-    ui.input(|i| i.pointer.any_down() || i.pointer.any_released())
-}
-
-/// Whether the list's rows `drag` may land ahead of row `insert`, over the row `over`, by a drag (`dragged`) or a key. A
-/// drag takes the place right under a folder as a drop onto the folder, which [`Rows::takes_into`] accepts instead.
-fn accepts(rows: &Rows, dragged: bool, drag: &ListDrag<RowKey>, over: Option<&RowKey>, insert: usize) -> bool {
-    rows.takes(&drag.keys, insert) && !(dragged && rows.under_folder(over, insert))
+/// Whether the list's rows `moved` may land ahead of row `insert`, over the row `over`, by a drag or a key. A drag takes
+/// the place right under a folder as a drop onto the folder, which [`Rows::takes_into`] accepts instead. The drag's
+/// session tells it from a key: the drop is delivered in the pass after the button goes up, and the session lasts till then.
+fn accepts(ctx: &egui::Context, rows: &Rows, moved: &ListDrag<RowKey>, over: Option<&RowKey>, insert: usize) -> bool {
+    let onto_folder = || rows.under_folder(over, insert) && drag::active::<ListDrag<RowKey>>(ctx).is_some();
+    rows.takes(&moved.keys, insert) && !onto_folder()
 }
 
 /// A drop of the list's own rows onto a colour group's folder.
@@ -269,7 +266,7 @@ fn tree(
     // swatch the user has picked renames it. A click on a picked folder folds it. While a gradient stop is armed, a second
     // click colours another stop.
     let slow_rename = !armed && !picked.items.is_empty() && picked.items.iter().all(|key| key.swatch().is_some());
-    let dragged = dragged(ui);
+    let ctx = ui.ctx().clone();
     list.rename(true)
         .slow_click_rename(slow_rename)
         .can_rename(|key: &RowKey| match key {
@@ -280,7 +277,7 @@ fn tree(
         .drag_payload(move |drag: &ListDrag<RowKey>| rows_drag(identity, drag))
         .reorder(ReorderRule::new().into_groups().keys(ReorderKeys::AltArrows))
         .can_drag(|key: &RowKey| key.swatch().is_some())
-        .accepts(|drag: &ListDrag<RowKey>, over: Option<&RowKey>, insert: usize| accepts(rows, dragged, drag, over, insert))
+        .accepts(|drag: &ListDrag<RowKey>, over: Option<&RowKey>, insert: usize| accepts(&ctx, rows, drag, over, insert))
         // Where only groups show there is no top level to land at.
         .accepts_move(|mv: &ReorderMove<RowKey>| !rows.groups_only() || mv.parent.is_some())
         .takes_drop(into_group(rows))
@@ -352,13 +349,13 @@ fn grid(
         Some(tile) => grid.reveal(tile),
         None => grid,
     };
-    let dragged = dragged(ui);
+    let ctx = ui.ctx().clone();
     let grid = if frame.natural { grid.natural_height(true).sizing(Sizing::FillWidth) } else { grid.sizing(Sizing::Fill) };
     let out = grid
         .current(frame.current.clone())
         .drag_payload(move |drag: &ListDrag<RowKey>| rows_drag(identity, drag))
         .reorder(ReorderRule::new().keys(ReorderKeys::AltArrows))
-        .accepts(|drag: &ListDrag<RowKey>, over: Option<&RowKey>, insert: usize| accepts(rows, dragged, drag, over, insert))
+        .accepts(|drag: &ListDrag<RowKey>, over: Option<&RowKey>, insert: usize| accepts(&ctx, rows, drag, over, insert))
         .takes_drop(into_group(rows))
         .takes_drop(DropKind::new::<ColorDrag>(DropPlace::Onto, takes_paint(identity)))
         .takes_drop(DropKind::new::<ColorDrag>(DropPlace::Between, takes_paint(identity)))
