@@ -29,6 +29,7 @@ pub mod presets;
 pub mod profile;
 pub mod recovery;
 pub mod sample;
+pub mod screens;
 pub mod script;
 pub mod separations;
 mod tooling;
