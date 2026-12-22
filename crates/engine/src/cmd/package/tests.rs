@@ -1,3 +1,4 @@
+use super::names::is_reserved_windows_name;
 use super::*;
 
 #[cfg(not(target_arch = "wasm32"))]
