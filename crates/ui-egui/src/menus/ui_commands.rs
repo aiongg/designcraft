@@ -135,7 +135,12 @@ pub const UI_COMMANDS: &[(&str, &str, Option<&str>, &str)] = &[
     ("app.menus", "Menus…", None, "{} — show or hide menu items"),
     ("window.hideMenuItem", "Hide Menu Item", None, "{item: \"Menu/Label\", hidden?: bool}"),
     ("edit.dynamicSpelling", "Dynamic Spelling", None, "{on?: bool} — underline misspelled words on the canvas"),
-    ("preflight.live", "Live Preflight", None, "{on?: bool (default: toggle)} — run live preflight checks in the background"),
+    (
+        "app.preflightForAll",
+        "Enable Preflight for All Documents",
+        None,
+        "{on?: bool (default: toggle)} — whether documents opened or created from now on are checked while they are edited (`preflight.options` enableForAll)",
+    ),
     (
         "app.language",
         "Interface Language",

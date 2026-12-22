@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 use designcraft_compose::Cache;
 use designcraft_doc::Document;
 use designcraft_engine::cmd::LinkListChecks;
-use designcraft_engine::cmd::preflight::{Issue, Scope, check_document_with};
+use designcraft_engine::cmd::preflight::{Issue, Scope, check_document_with, resolved};
 use designcraft_engine::preflight_profile::PreflightProfile;
 
 use crate::DesignApp;
@@ -44,9 +44,16 @@ const RETRY_AFTER: Duration = Duration::from_secs(30);
 #[cfg(not(target_arch = "wasm32"))]
 const FORGET_AFTER: Duration = Duration::from_secs(60);
 
+/// What a check looks for: the document's profile and the objects in scope.
+#[derive(PartialEq)]
+struct Rules {
+    profile: PreflightProfile,
+    scope: Scope,
+}
+
 /// A state of a document as a check sees it: which document, which state of it with which
-/// compositions (a font reload replaces the cache and bumps the revision), and where it is saved
-/// (relative links resolve against that). The state isn't kept alive: once it is dropped, no
+/// compositions (a font reload replaces the cache and bumps the revision), where it is saved
+/// (relative links resolve against that), and what is looked for in it. The state isn't kept alive: once it is dropped, no
 /// later state can pass for it.
 #[derive(Clone, Default)]
 struct Checked {
@@ -55,6 +62,13 @@ struct Checked {
     doc: Weak<Document>,
     cache: Weak<Cache>,
     path: Option<String>,
+    rules: Arc<Rules>,
+}
+
+impl Default for Rules {
+    fn default() -> Self {
+        Rules { profile: PreflightProfile::default(), scope: Scope::default() }
+    }
 }
 
 impl Checked {
@@ -66,6 +80,7 @@ impl Checked {
             doc: Arc::downgrade(&st.doc),
             cache: Arc::downgrade(&app.session.cache),
             path: st.path.clone(),
+            rules: Arc::new(Rules { profile: resolved(&app.session).profile, scope: app.session.prefs.preflight.scope() }),
         };
         Some((of, Arc::clone(&st.doc)))
     }
@@ -74,6 +89,7 @@ impl Checked {
         self.uid == other.uid
             && self.revision == other.revision
             && self.path == other.path
+            && self.rules == other.rules
             && Weak::ptr_eq(&self.cache, &other.cache)
             && self.doc.upgrade().zip(other.doc.upgrade()).is_some_and(|(a, b)| Arc::ptr_eq(&a, &b))
     }
@@ -120,15 +136,22 @@ impl State {
     }
 }
 
+/// Whether the active document is checked while it is edited. Without a document: whether one
+/// opened now would be.
+pub(crate) fn live(app: &DesignApp) -> bool {
+    app.session.active().map_or(app.session.prefs.preflight.enable_for_all, |st| st.preflight.on)
+}
+
 /// The issues of the active document: those last found, which may be of an earlier state of it
-/// while the worker checks the current one. `None` until the first check of the document ends.
+/// while the worker checks the current one. `None` while the document is not checked, and until the
+/// first check of it under its profile ends.
 pub(crate) fn issues(app: &mut DesignApp, ctx: &egui::Context) -> Option<Arc<Vec<Issue>>> {
     let now = ctx.input(|i| i.time);
     issues_at(app, ctx, now)
 }
 
 fn issues_at(app: &mut DesignApp, ctx: &egui::Context, now: f64) -> Option<Arc<Vec<Issue>>> {
-    if !app.ui.live_preflight {
+    if !live(app) {
         app.preflight.stop();
         return None;
     }
@@ -184,15 +207,16 @@ fn issues_at(app: &mut DesignApp, ctx: &egui::Context, now: f64) -> Option<Arc<V
     }
     #[cfg(not(target_arch = "wasm32"))]
     if state.worker.ask(ctx, of.clone(), Arc::clone(&doc), &cache, false) {
-        return state.found.iter().find(|f| f.of.uid == of.uid).map(|f| Arc::clone(&f.issues));
+        // Issues found under another profile or scope are not this one's.
+        return state.found.iter().find(|f| f.of.uid == of.uid && f.of.rules == of.rules).map(|f| Arc::clone(&f.issues));
     }
     let _ = (ctx, now);
     let issues = Arc::new(check_document_with(
         &doc,
         &cache,
         of.path.as_deref().map(std::path::Path::new),
-        &PreflightProfile::default(),
-        Scope::default(),
+        &of.rules.profile,
+        of.rules.scope,
         &mut LinkListChecks::default(),
     ));
     #[cfg(test)]
@@ -459,8 +483,8 @@ fn check(own: &mut Option<(u64, Cache)>, links: &mut LinkListChecks, job: Job) -
         &job.doc,
         reader(own, &job),
         job.of.path.as_deref().map(std::path::Path::new),
-        &PreflightProfile::default(),
-        Scope::default(),
+        &job.of.rules.profile,
+        job.of.rules.scope,
         links,
     );
     // The checked state isn't kept alive by its check once the result is sent.

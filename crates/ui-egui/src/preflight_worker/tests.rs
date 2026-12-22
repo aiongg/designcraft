@@ -377,7 +377,8 @@ fn stopping_the_worker_discards_buffered_jobs() {
     assert!(super::issues(&mut app, &ctx).is_some());
     assert!(app.preflight.worker.waiting.is_some());
 
-    assert_eq!(app.run("preflight.live", json!({"on": false})).unwrap(), json!(false));
+    app.run("preflight.setOn", json!({"on": false})).unwrap();
+    assert!(super::issues(&mut app, &ctx).is_none());
     assert!(cancel.load(std::sync::atomic::Ordering::Acquire));
     assert!(app.preflight.found.is_empty());
     assert!(app.preflight.worker.waiting.is_none());
@@ -429,13 +430,33 @@ fn worker_cap_waits_without_polling_and_wakes_when_a_slot_frees() {
     app.preflight.stop();
 }
 
+/// The global default decides for the documents opened or created after it changes; a document's
+/// own switch stays with it.
 #[test]
-fn preflight_live_menu_is_enabled_without_a_document() {
-    let mut empty = crate::DesignApp::new(designcraft_engine::Session::new(), crate::Services::default());
-    assert!(empty.session.active().is_none());
-    assert!(crate::menus::menu_enabled(&empty, "preflight.live"));
-    assert_eq!(empty.run("preflight.live", json!({"on": false})).unwrap(), json!(false));
-    assert!(!empty.ui.live_preflight);
+fn the_global_default_applies_to_later_documents_only() {
+    let (mut app, _) = overset_app();
+    let ctx = crate::test_window::context();
+    app.run("app.preflightForAll", json!({"on": false})).unwrap();
+    assert!(super::issues(&mut app, &ctx).is_some(), "the open document is still checked");
+    app.run("file.new", json!({})).unwrap();
+    assert!(super::issues(&mut app, &ctx).is_none(), "a new document starts unchecked");
+    app.run("preflight.setOn", json!({"on": true})).unwrap();
+    assert!(super::issues(&mut app, &ctx).is_some(), "its own switch turns it on");
+    let empty = crate::DesignApp::new(designcraft_engine::Session::new(), crate::Services::default());
+    assert!(crate::menus::menu_enabled(&empty, "app.preflightForAll"), "the default can be set with no document open");
+}
+
+/// Issues found under one profile are not shown as another's while the worker checks again.
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn a_profile_change_drops_the_issues_of_the_profile_before() {
+    let (mut app, _) = overset_app();
+    let ctx = crate::test_window::context();
+    assert!(super::issues(&mut app, &ctx).is_some());
+    let (jobs, _done) = stalled_worker(&mut app);
+    app.run("preflight.setProfile", json!({"name": "[Print Ready]"})).unwrap();
+    assert!(super::issues(&mut app, &ctx).is_none(), "nothing found yet under the new profile");
+    assert!(jobs.try_recv().is_ok_and(|job| job.of.same(&current(&app))), "the document is checked again");
 }
 
 #[test]
@@ -445,9 +466,9 @@ fn turning_live_preflight_off_stops_checks_and_clears_cached_issues() {
     assert_eq!(super::issues(&mut app, &ctx).unwrap().iter().filter(|i| i.severity == "error").count(), 1);
     assert_eq!(app.preflight.inline_checks, 1);
 
-    assert_eq!(app.run("preflight.live", json!({"on": false})).unwrap(), json!(false));
+    app.run("preflight.setOn", json!({"on": false})).unwrap();
+    assert!(super::issues(&mut app, &ctx).is_none());
     assert!(app.preflight.found.is_empty());
-    assert_eq!(crate::menus::checked(&app, "preflight.live", &json!({})), Some(false));
     for _ in 0..3 {
         ctx.run_ui(egui::RawInput::default(), |_| {}).textures_delta.clear();
     }
@@ -464,15 +485,10 @@ fn turning_live_preflight_off_stops_checks_and_clears_cached_issues() {
     let manual = app.run("preflight.run", json!({})).unwrap();
     assert!(manual["issues"].as_array().unwrap().iter().any(|i| i["severity"] == "error"));
 
-    assert!(app.run("preflight.live", json!({"on": "yes"})).is_err());
-    assert!(!app.ui.live_preflight);
+    assert!(app.run("preflight.setOn", json!({"on": "yes"})).is_err());
+    assert!(!super::live(&app));
 
-    assert!(crate::UiState::from_preferences_json(b"{}").unwrap().live_preflight);
-    let saved = serde_json::to_vec(&app.ui).unwrap();
-    assert!(!crate::UiState::from_preferences_json(&saved).unwrap().live_preflight);
-
-    assert_eq!(app.run("preflight.live", json!({})).unwrap(), json!(true));
-    assert_eq!(crate::menus::checked(&app, "preflight.live", &json!({})), Some(true));
+    app.run("preflight.setOn", json!({"on": true})).unwrap();
     assert_eq!(super::issues(&mut app, &ctx).unwrap().iter().filter(|i| i.severity == "error").count(), 1);
 }
 
@@ -497,9 +513,9 @@ fn preflight_toggle_updates_panel_and_status_bar_and_skips_edits() {
     let on_box = h.get_by_role_and_label(Role::CheckBox, "On").rect().center();
     test_window::click_at(&mut h, on_box);
 
-    assert!(!h.state().app.ui.live_preflight);
+    assert!(!super::live(&h.state().app));
     assert_eq!(h.get_by_role_and_label(Role::CheckBox, "On").accesskit_node().toggled(), Some(Toggled::False));
-    assert!(h.query_by_label("Preflight off").is_some());
+    assert!(h.query_by_label("Preflight is off").is_some());
     assert!(h.query_all_by(|n| n.role() == Role::Button && n.label().is_some_and(|l| l.contains("Overset"))).next().is_none());
     assert!(painted(&h, "Preflight off ▾"));
     assert_eq!(h.state().app.session.active().unwrap().is_dirty(), before_dirty);
@@ -519,12 +535,12 @@ fn preflight_toggle_updates_panel_and_status_bar_and_skips_edits() {
         .unwrap()
         .center();
     test_window::click_at(&mut h, status_btn);
-    let enable_item = h.get_by_role_and_label(Role::MenuItemCheckBox, "Enable Preflight for All Documents");
+    let enable_item = h.get_by_role_and_label(Role::MenuItemCheckBox, "Preflight Document");
     assert_eq!(enable_item.accesskit_node().toggled(), Some(Toggled::False));
     let enable_pos = enable_item.rect().center();
     test_window::click_at(&mut h, enable_pos);
 
-    assert!(h.state().app.ui.live_preflight);
+    assert!(super::live(&h.state().app));
     assert!(painted(&h, "1 error ▾"));
     assert_eq!(h.get_by_role_and_label(Role::CheckBox, "On").accesskit_node().toggled(), Some(Toggled::True));
     assert!(h.query_all_by(|n| n.role() == Role::Button && n.label().is_some_and(|l| l.contains("Overset"))).next().is_some());
@@ -535,7 +551,7 @@ fn preflight_toggle_updates_panel_and_status_bar_and_skips_edits() {
     assert!(h.get_by_role_and_label(Role::CheckBox, "On").is_focused());
     h.key_press(egui::Key::Space);
     h.run_steps(4);
-    assert!(!h.state().app.ui.live_preflight);
+    assert!(!super::live(&h.state().app));
     h.key_press(egui::Key::Tab);
     h.run_steps(2);
     assert!(!h.get_by_role_and_label(Role::CheckBox, "On").is_focused());
