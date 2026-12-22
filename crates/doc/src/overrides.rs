@@ -607,7 +607,8 @@ impl Document {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{NewDocument, Shape};
+    use crate::Shape;
+    use crate::build::NewDocument;
     use designcraft_geom::{Rect, shapes};
 
     /// A document whose page 1 overrides a square of its parent, and the override.
