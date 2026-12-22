@@ -19,6 +19,7 @@ mod object_styles;
 mod override_pairs;
 mod rtl_binding;
 mod spread_rotation;
+mod tint_swatches;
 mod variables;
 mod wrap;
 
@@ -912,17 +913,16 @@ fn color_and_tint_export_preserves_decimal_values_and_round_trips() {
         for attr in [format!(r#"ColorValue="{cmyk}""#), format!(r#"ColorValue="{rgb}""#), format!(r#"TintValue="{tint}""#)] {
             assert!(graphics.contains(&attr), "missing {attr}");
         }
-        assert!(zip_text(&output, "Spreads/").contains(&format!(r#"FillTint="{tint}""#)));
         let back = import_idml_with(&output, &|_| None).unwrap();
         for name in ["Process Ink", "Brand", "Brand 50%"] {
             assert_eq!(back.swatch(name).unwrap().value, original.swatch(name).unwrap().value);
         }
-        for doc in [&original, &back] {
+        let fill = |doc: &Document| {
             let frame = doc.stories.values().next().unwrap().frames[0];
             let fill = &doc.item(frame).unwrap().fill;
-            assert_eq!(fill.swatch, "Brand 50%");
-            assert_eq!(fill.tint, (tint.parse::<f64>().unwrap() / 100.0) as f32);
-        }
+            doc.resolve_color(&fill.swatch, fill.tint)
+        };
+        assert_eq!(fill(&back), fill(&original));
     }
 }
 

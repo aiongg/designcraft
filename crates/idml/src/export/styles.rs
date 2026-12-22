@@ -1,7 +1,6 @@
 use designcraft_doc::StyleKind;
 
-use super::common::{bool_s, color_percent, p, pkg_root, tint_value, with_props};
-use super::item::text_frame_pref;
+use super::common::{bool_s, not_full, p, pkg_root, with_props};
 use super::story::with_list_tab;
 use super::{CHAR_BUILTINS, El, Ex, NO_PARA_ID, Node, OBJECT_BUILTINS, PARA_BUILTINS, Rule, TOC_STYLE_ID, TOC_STYLE_NAME, document, names, num, st};
 
@@ -26,7 +25,12 @@ impl<'a> Ex<'a> {
                     Some(b) => props.push(p("BasedOn", "object", names::style_self("CharacterStyle", CHAR_BUILTINS, b))),
                     None => props.push(p("BasedOn", "string", "$ID/[No character style]")),
                 }
-                self.char_attrs(&mut el, &mut props, &cs.chars);
+                let above = self.above(|| {
+                    let mut above = designcraft_doc::CharProps::default();
+                    above.apply(&styles.char_style_attrs(based.unwrap_or(st::NO_CHAR_STYLE)));
+                    above
+                });
+                self.char_attrs(&mut el, &mut props, &cs.chars, &above);
             }
             let mut el = with_props(el, props);
             if let Some(t) = styles.export_tag(&cs.name, true) {
@@ -60,13 +64,13 @@ impl<'a> Ex<'a> {
                 (ps.para.clone(), ps.chars.clone())
             };
             let parent = (ps.name != designcraft_doc::NO_PARA_STYLE).then(|| ps.based_on.as_deref().unwrap_or(designcraft_doc::NO_PARA_STYLE));
-            let parent_props = match ps.based_on.as_deref() {
-                Some(b) if ps.name != designcraft_doc::NO_PARA_STYLE => styles.resolve_para_style(b).0,
-                _ => designcraft_doc::ParaProps::default(),
+            let (parent_props, parent_chars) = match ps.based_on.as_deref() {
+                Some(b) if ps.name != designcraft_doc::NO_PARA_STYLE => styles.resolve_para_style(b),
+                _ => Default::default(),
             };
             let pa = with_list_tab(pa, || (styles.resolve_para_style(&ps.name).0, parent_props));
             self.para_attrs(&mut el, &mut props, &pa, parent);
-            self.char_attrs(&mut el, &mut props, &ca);
+            self.char_attrs(&mut el, &mut props, &ca, &parent_chars);
             let tag = styles.export_tag(&ps.name, false);
             if tag.is_some_and(|t| t.split) {
                 el.set("SplitDocument", "true");
@@ -125,12 +129,14 @@ impl<'a> Ex<'a> {
                     el.set(&format!("{n}CornerRadius"), num(c.size));
                 }
             }
+            let base = os.based_on.as_deref().unwrap_or(designcraft_doc::NO_OBJECT_STYLE);
             if let Some(f) = &os.fill {
-                el.set("FillColor", self.sw(&f.swatch));
-                el.set("FillTint", tint_value(f.tint));
+                let (fill, tint) = self.paint(&f.swatch, f.tint, || self.style_gives_tint(base, |s| s.fill.as_ref().map(|f| f.tint)));
+                el.set("FillColor", fill);
+                el.set("FillTint", tint);
             }
             if let Some(s) = &os.stroke {
-                self.stroke_attrs(&mut el, s);
+                self.stroke_attrs(&mut el, s, base);
             }
             if let Some(ps) = &os.paragraph_style {
                 el.set("AppliedParagraphStyle", names::style_self("ParagraphStyle", PARA_BUILTINS, ps));
@@ -150,7 +156,7 @@ impl<'a> Ex<'a> {
                 el.push(self.object_style_transparency(&os.name, e));
             }
             if let Some(tf) = &os.text_frame {
-                el.push(text_frame_pref(tf, &self.sw(&tf.column_rule_color)));
+                el.push(self.text_frame_pref(tf));
             }
             // Effects: a style with effects sets the drop shadow and feather, never blending.
             let has_fx = os.effects.is_some();
@@ -190,60 +196,75 @@ impl<'a> Ex<'a> {
         crate::xml::from_craft(model.to_el(&self.fresh()))
     }
 
-    fn cell_stroke_values(&self, s: &designcraft_doc::CellStroke) -> craft_idml::model::StrokeValues {
-        let mut out = craft_idml::model::StrokeValues {
-            weight: Some(s.weight),
-            color: Some(self.sw(&s.color)),
-            tint: Some(color_percent(s.tint)),
-            kind: Some(names::stroke_type_out(&s.kind)),
-            ..craft_idml::model::StrokeValues::default()
-        };
-        if s.gap_color != designcraft_color::swatch::NONE || s.gap_tint != 1.0 {
-            out.gap_color = Some(self.sw(&s.gap_color));
-            out.gap_tint = Some(color_percent(s.gap_tint));
+    /// The stroke a cell or table style writes for one edge: the settings of `side` over the stroke
+    /// `whole` it sets on every edge. `above` is the edge as the styles it is based on give it.
+    fn style_stroke_values(
+        &self,
+        whole: Option<&designcraft_doc::CellStroke>,
+        side: &designcraft_doc::CellStrokeAttrs,
+        above: &designcraft_doc::CellStrokeAttrs,
+    ) -> craft_idml::model::StrokeValues {
+        let mut out = craft_idml::model::StrokeValues::default();
+        let whole = whole.map(|s| {
+            let mut attrs = designcraft_doc::CellStrokeAttrs::from_stroke(s);
+            if s.gap_color == designcraft_color::swatch::NONE && s.gap_tint == 1.0 {
+                (attrs.gap_color, attrs.gap_tint) = (None, None);
+            }
+            attrs
+        });
+        if let Some(whole) = &whole {
+            self.apply_partial_cell_stroke(&mut out, whole, above);
         }
+        self.apply_partial_cell_stroke(&mut out, side, whole.as_ref().unwrap_or(above));
         out
     }
 
-    fn apply_partial_cell_stroke(&self, out: &mut craft_idml::model::StrokeValues, attrs: &designcraft_doc::CellStrokeAttrs) {
+    fn apply_partial_cell_stroke(
+        &self,
+        out: &mut craft_idml::model::StrokeValues,
+        attrs: &designcraft_doc::CellStrokeAttrs,
+        above: &designcraft_doc::CellStrokeAttrs,
+    ) {
+        let (color, tint) = self.paint_own(attrs.color.as_deref(), attrs.tint, given(&above.color, above.tint));
+        let (gap_color, gap_tint) = self.paint_own(attrs.gap_color.as_deref(), attrs.gap_tint, given(&above.gap_color, above.gap_tint));
         if let Some(value) = attrs.weight {
             out.weight = Some(value);
         }
-        if let Some(value) = &attrs.color {
-            out.color = Some(self.sw(value));
-        }
-        if let Some(value) = attrs.tint {
-            out.tint = Some(color_percent(value));
-        }
+        out.color = color.or(out.color.take());
+        out.tint = tint.or(out.tint);
         if let Some(value) = &attrs.kind {
             out.kind = Some(names::stroke_type_out(value));
         }
-        if let Some(value) = &attrs.gap_color {
-            out.gap_color = Some(self.sw(value));
-        }
-        if let Some(value) = attrs.gap_tint {
-            out.gap_tint = Some(color_percent(value));
-        }
+        out.gap_color = gap_color.or(out.gap_color.take());
+        out.gap_tint = gap_tint.or(out.gap_tint);
     }
 
-    fn map_alt_fill_attrs(&self, attrs: &designcraft_doc::AltFillsAttrs) -> craft_idml::model::AlternatingFillValues {
+    fn map_alt_fill_attrs(
+        &self,
+        attrs: &designcraft_doc::AltFillsAttrs,
+        above: &designcraft_doc::AltFillsAttrs,
+    ) -> craft_idml::model::AlternatingFillValues {
+        let (first_color, first_tint) = self.paint_own(attrs.first_color.as_deref(), attrs.first_tint, given(&above.first_color, above.first_tint));
+        let (next_color, next_tint) = self.paint_own(attrs.next_color.as_deref(), attrs.next_tint, given(&above.next_color, above.next_tint));
         craft_idml::model::AlternatingFillValues {
             first_count: attrs.first.map(f64::from),
-            first_color: attrs.first_color.as_deref().map(|c| self.sw(c)),
-            first_tint: attrs.first_tint.map(color_percent),
+            first_color,
+            first_tint,
             next_count: attrs.next.map(f64::from),
-            next_color: attrs.next_color.as_deref().map(|c| self.sw(c)),
-            next_tint: attrs.next_tint.map(color_percent),
+            next_color,
+            next_tint,
             skip_first: attrs.skip_first.map(f64::from),
             skip_last: attrs.skip_last.map(f64::from),
         }
     }
 
-    fn map_alt_stroke_attrs(&self, attrs: &designcraft_doc::AltStrokesAttrs) -> craft_idml::model::AlternatingStrokeValues {
-        let mut first = craft_idml::model::StrokeValues::default();
-        self.apply_partial_cell_stroke(&mut first, &attrs.first_stroke);
-        let mut next = craft_idml::model::StrokeValues::default();
-        self.apply_partial_cell_stroke(&mut next, &attrs.next_stroke);
+    fn map_alt_stroke_attrs(
+        &self,
+        attrs: &designcraft_doc::AltStrokesAttrs,
+        above: &designcraft_doc::AltStrokesAttrs,
+    ) -> craft_idml::model::AlternatingStrokeValues {
+        let first = self.style_stroke_values(None, &attrs.first_stroke, &above.first_stroke);
+        let next = self.style_stroke_values(None, &attrs.next_stroke, &above.next_stroke);
         craft_idml::model::AlternatingStrokeValues {
             first_count: attrs.first.map(f64::from),
             next_count: attrs.next.map(f64::from),
@@ -265,27 +286,16 @@ impl<'a> Ex<'a> {
                     *slot = Some(value);
                 }
             }
-            let mut edge_strokes = [
-                craft_idml::model::StrokeValues::default(),
-                craft_idml::model::StrokeValues::default(),
-                craft_idml::model::StrokeValues::default(),
-                craft_idml::model::StrokeValues::default(),
-            ];
-            if let Some(st) = &cs.stroke {
-                for slot in &mut edge_strokes {
-                    *slot = self.cell_stroke_values(st);
-                }
-            }
-            for (slot, attrs) in edge_strokes.iter_mut().zip(&cs.strokes) {
-                self.apply_partial_cell_stroke(slot, attrs);
-            }
             let base = cs.based_on.as_deref().unwrap_or(designcraft_doc::NO_CELL_STYLE);
+            let above = self.above(|| designcraft_doc::resolve_cell_style(&styles.cell, base));
+            let edge_strokes = std::array::from_fn(|i| self.style_stroke_values(cs.stroke.as_ref(), &cs.strokes[i], &above.strokes[i]));
+            let (fill, fill_tint) = self.paint_own(cs.fill.as_deref(), cs.fill_tint, given(&above.fill, above.fill_tint));
             let model = craft_idml::model::CellStyleValues {
                 self_id: Some(names::style_self("CellStyle", names::CELL_BUILTINS, &cs.name)),
                 name: Some(names::style_name_out(names::CELL_BUILTINS, &cs.name)),
                 based_on: (base != designcraft_doc::NO_CELL_STYLE).then(|| names::style_self("CellStyle", names::CELL_BUILTINS, base)),
-                fill: cs.fill.as_deref().map(|f| self.sw(f)),
-                fill_tint: cs.fill_tint.map(color_percent),
+                fill,
+                fill_tint,
                 insets,
                 vertical_justification: cs.vj.map(|vj| names::vj_out(vj).into()),
                 first_baseline: cs.first_baseline.map(|fb| names::first_baseline_out(fb).into()),
@@ -317,30 +327,15 @@ impl<'a> Ex<'a> {
         }
         for ts in &styles.table {
             let cell_ref = |opt: &Option<String>| opt.as_deref().map(|n| names::style_self("CellStyle", names::CELL_BUILTINS, n));
-            let mut border_strokes = [
-                craft_idml::model::StrokeValues::default(),
-                craft_idml::model::StrokeValues::default(),
-                craft_idml::model::StrokeValues::default(),
-                craft_idml::model::StrokeValues::default(),
-            ];
-            if let Some(b) = &ts.border {
-                for slot in &mut border_strokes {
-                    *slot = self.cell_stroke_values(b);
-                }
-            }
-            for (slot, attrs) in border_strokes.iter_mut().zip(&ts.borders) {
-                self.apply_partial_cell_stroke(slot, attrs);
-            }
-            let mut row_fills = craft_idml::model::AlternatingFillValues::default();
-            if let Some(a) = &ts.alt_rows {
-                row_fills.first_color = Some(self.sw(&a.first_color));
-                row_fills.first_count = Some(f64::from(a.first));
-                row_fills.first_tint = Some(color_percent(a.first_tint));
-                row_fills.next_color = Some(self.sw(&a.next_color));
-                row_fills.next_count = Some(f64::from(a.next));
-                row_fills.next_tint = Some(color_percent(a.next_tint));
-            }
-            let overlay = self.map_alt_fill_attrs(&ts.row_fills);
+            let above = self.above(|| styles.resolve_table_style(ts.based_on.as_deref().unwrap_or(designcraft_doc::NO_TABLE_STYLE)));
+            let border_strokes = std::array::from_fn(|i| self.style_stroke_values(ts.border.as_ref(), &ts.borders[i], &above.borders[i]));
+            let whole = ts.alt_rows.as_ref().map(|a| designcraft_doc::AltFillsAttrs {
+                skip_first: None,
+                skip_last: None,
+                ..designcraft_doc::AltFillsAttrs::from_fills(a)
+            });
+            let mut row_fills = whole.as_ref().map(|a| self.map_alt_fill_attrs(a, &above.row_fills)).unwrap_or_default();
+            let overlay = self.map_alt_fill_attrs(&ts.row_fills, whole.as_ref().unwrap_or(&above.row_fills));
             row_fills.first_count = overlay.first_count.or(row_fills.first_count);
             row_fills.first_color = overlay.first_color.or(row_fills.first_color);
             row_fills.first_tint = overlay.first_tint.or(row_fills.first_tint);
@@ -373,9 +368,9 @@ impl<'a> Ex<'a> {
                 space_after: ts.space_after,
                 border_strokes,
                 row_fills,
-                column_fills: self.map_alt_fill_attrs(&ts.column_fills),
-                row_strokes: self.map_alt_stroke_attrs(&ts.row_strokes),
-                column_strokes: self.map_alt_stroke_attrs(&ts.column_strokes),
+                column_fills: self.map_alt_fill_attrs(&ts.column_fills, &above.column_fills),
+                row_strokes: self.map_alt_stroke_attrs(&ts.row_strokes, &above.row_strokes),
+                column_strokes: self.map_alt_stroke_attrs(&ts.column_strokes, &above.column_strokes),
             };
             let self_id = names::style_self("TableStyle", names::TABLE_BUILTINS, &ts.name);
             let mut el = crate::xml::from_craft(model.to_el(&self_id));
@@ -438,10 +433,13 @@ impl<'a> Ex<'a> {
         el
     }
 
-    pub(super) fn rule(&mut self, el: &mut El, props: &mut Vec<El>, k: &str, r: &Rule) {
+    /// `above` is the rule the paragraph style above gives.
+    pub(super) fn rule(&mut self, el: &mut El, props: &mut Vec<El>, k: &str, r: &Rule, above: &Rule) {
+        let (color, tint) = self.paint(&r.color, r.tint, || not_full(above.tint));
+        let (gap_color, gap_tint) = self.paint(&r.gap_color, r.gap_tint, || not_full(above.gap_tint));
         el.set(k, bool_s(r.on));
         el.set(&format!("{k}LineWeight"), num(r.weight));
-        el.set(&format!("{k}Tint"), tint_value(r.tint));
+        el.set(&format!("{k}Tint"), tint);
         el.set(&format!("{k}Width"), if r.column_width { "ColumnWidth" } else { "TextWidth" });
         el.set(&format!("{k}Offset"), num(r.offset));
         el.set(&format!("{k}LeftIndent"), num(r.left_indent));
@@ -451,23 +449,26 @@ impl<'a> Ex<'a> {
         if r.gap_color == designcraft_doc::TEXT_COLOR {
             props.push(p(&format!("{k}GapColor"), "string", designcraft_doc::TEXT_COLOR));
         } else {
-            el.set(&format!("{k}GapColor"), self.sw(&r.gap_color));
+            el.set(&format!("{k}GapColor"), gap_color);
         }
-        el.set(&format!("{k}GapTint"), tint_value(r.gap_tint));
+        el.set(&format!("{k}GapTint"), gap_tint);
         if k == "RuleAbove" {
             el.set("KeepRuleAboveInFrame", bool_s(r.keep_in_frame));
         }
         props.push(if r.color == designcraft_doc::TEXT_COLOR {
             p(&format!("{k}Color"), "string", designcraft_doc::TEXT_COLOR)
         } else {
-            p(&format!("{k}Color"), "object", self.sw(&r.color))
+            p(&format!("{k}Color"), "object", color)
         });
     }
 
-    pub(super) fn stroke_attrs(&self, el: &mut El, s: &designcraft_doc::Stroke) {
-        el.set("StrokeColor", self.sw(&s.swatch));
+    /// `style` is the object style above the stroke.
+    pub(super) fn stroke_attrs(&self, el: &mut El, s: &designcraft_doc::Stroke, style: &str) {
+        let (color, tint) = self.paint(&s.swatch, s.tint, || self.style_gives_tint(style, |o| o.stroke.as_ref().map(|s| s.tint)));
+        let (gap_color, gap_tint) = self.paint(&s.gap_swatch, s.gap_tint, || self.style_gives_tint(style, |o| o.stroke.as_ref().map(|s| s.gap_tint)));
+        el.set("StrokeColor", color);
         el.set("StrokeWeight", num(if s.is_none() { 0.0 } else { s.weight }));
-        el.set("StrokeTint", tint_value(s.tint));
+        el.set("StrokeTint", tint);
         el.set("StrokeType", names::stroke_type_out(&s.kind));
         el.set("StrokeAlignment", names::stroke_align_out(s.align));
         el.set("EndCap", names::cap_out(s.cap));
@@ -475,11 +476,16 @@ impl<'a> Ex<'a> {
         el.set("MiterLimit", num(s.miter_limit));
         el.set("LeftLineEnd", names::arrow_out(s.start));
         el.set("RightLineEnd", names::arrow_out(s.end));
-        el.set("GapColor", self.sw(&s.gap_swatch));
-        el.set("GapTint", tint_value(s.gap_tint));
+        el.set("GapColor", gap_color);
+        el.set("GapTint", gap_tint);
         el.set("OverprintStroke", bool_s(s.overprint));
         el.set("OverprintGap", bool_s(s.gap_overprint));
     }
+}
+
+/// A colour and tint a style may leave unset, as [`Ex::paint_own`] takes the pair above a level.
+fn given(color: &Option<String>, tint: Option<f32>) -> (&str, f32) {
+    (color.as_deref().unwrap_or_default(), tint.unwrap_or(1.0))
 }
 
 /// craft-idml's kind for ours.
