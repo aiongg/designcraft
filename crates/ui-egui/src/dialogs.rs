@@ -2785,6 +2785,31 @@ pub(crate) fn end_open_dialog_preview(app: &mut DesignApp) {
     }
 }
 
+/// Runs `command` while a dialog may be open. When it opens another dialog (`opens`), the preview of
+/// the open one is taken off first, so the command reads the document and not the preview; the
+/// dialog shows it again if it stays open after all. Whatever the command was, the preview of a
+/// dialog it replaced ends with that dialog.
+pub(crate) fn over_open_dialog<T>(app: &mut DesignApp, opens: bool, command: impl FnOnce(&mut DesignApp) -> T) -> T {
+    if opens && let Some(mut open) = app.ui.dialog.take() {
+        take_off_dialog_preview(app, &mut open);
+        app.ui.dialog = Some(open);
+    }
+    let interaction = |app: &DesignApp| app.ui.dialog.as_ref().and_then(|d| d.fields.get(PREVIEW_INTERACTION).cloned());
+    let before = interaction(app).and_then(|_| {
+        let d = app.ui.dialog.as_ref()?;
+        let kept = [PREVIEW_DOC, PREVIEW_INTERACTION].iter().filter_map(|k| Some(((*k).to_owned(), d.fields.get(*k)?.clone())));
+        Some(Dialog::new(&d.id, Value::Object(kept.collect())))
+    });
+    let done = command(app);
+    if let Some(mut old) = before
+        && app.ui.dialog.is_some()
+        && interaction(app).as_ref() != old.fields.get(PREVIEW_INTERACTION)
+    {
+        end_dialog_preview(app, &mut old);
+    }
+    done
+}
+
 /// Records the document and the interaction a dialog's preview was just begun in.
 pub(crate) fn record_preview_owner(app: &DesignApp, d: &mut Dialog) {
     let st = app.session.active();

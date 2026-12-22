@@ -287,6 +287,9 @@ pub struct DropCapBox {
     pub baseline: f64,
     /// The area it covers: from its line's top down to the text below its baseline.
     pub rect: Rect,
+    /// How far right of `rect`'s left edge the text starts: the first letter's left side bearing
+    /// with Align Left Edge, which puts its ink at the paragraph's indent.
+    lsb: f64,
 }
 
 /// A paragraph rule, border or shading in frame inner space: `rect` filled, or `path` (non-zero
@@ -1463,6 +1466,11 @@ pub struct FrameSpec {
     pub right_page: bool,
     /// The page and its margins in the frame's inner space (custom anchored objects).
     pub page_rect: Option<(Rect, Rect)>,
+    /// How far down its inner space the frame's text shows, when that isn't the frame's to decide:
+    /// a table cell's text is set in a far taller frame and cut at the cell's depth. Keep In Frame
+    /// makes no room that would take a line below it ([`keep_rule_baseline`]). Infinite for a frame
+    /// of the document; negative infinity for text that gets no such room at all.
+    pub text_limit: f64,
 }
 
 impl FrameSpec {
@@ -1805,6 +1813,7 @@ pub(crate) fn frame_specs_placed(doc: &Document, sid: StoryId, placed: &[(ItemId
             left_page,
             right_page,
             page_rect,
+            text_limit: f64::INFINITY,
         });
     }
     out
@@ -2065,16 +2074,18 @@ fn rule_color(doc: &Document, r: &designcraft_doc::Rule, text: &(String, f32)) -
     }
 }
 
-/// Where a paragraph rule on line `l` starts and ends before its indents: at the column's edges, or
-/// (Width: Text) from the first visible glyph to the end of the text. At composition revision 1 a
-/// Text width rule starts at the column's edge.
-fn rule_ends(doc: &Document, r: &designcraft_doc::Rule, l: &Line) -> (f64, f64) {
+/// Where a paragraph rule on line `l` starts and ends, its indents applied: at the column's edges, or
+/// (Width: Text) from the first visible glyph to the end of the text. `None` when a Text width rule
+/// has no length: its line shows no glyph, or its indents take all of it. At composition revision 1
+/// a Text width rule starts at the column's edge and is drawn whatever its length.
+fn rule_ends(doc: &Document, r: &designcraft_doc::Rule, l: &Line) -> Option<(f64, f64)> {
+    let indented = |x0: f64, x1: f64| (x0 + r.left_indent, x1 - r.right_indent);
     if r.column_width {
-        (l.x0, l.x1)
+        Some(indented(l.x0, l.x1))
     } else if doc.composition_revision() >= 2 {
-        (text_start(l).unwrap_or(l.end_x), l.end_x)
+        Some(indented(text_start(l)?, l.end_x)).filter(|(x0, x1)| x0 < x1)
     } else {
-        (l.x0, l.end_x)
+        Some(indented(l.x0, l.end_x))
     }
 }
 
@@ -2084,16 +2095,24 @@ fn frame_top(f: &FrameSpec) -> f64 {
     f.area.y0 - if f.vertical { 0.0 } else { f.opts.inset[0] }
 }
 
+/// Whether a paragraph's first line, where it opens a column, moves down to make room for its Rule
+/// Above (Keep In Frame). At composition revision 1, and where the First Baseline Offset (`first`)
+/// is Fixed, the rule moves instead.
+fn makes_rule_room(doc: &Document, first: FirstBaseline, pp: &ParaProps) -> bool {
+    pp.rule_above.on && pp.rule_above.keep_in_frame && doc.composition_revision() >= 2 && first != FirstBaseline::Fixed
+}
+
 /// The highest baseline that leaves room in frame `f` for the Rule Above of a paragraph whose first
-/// line opens a column, when Keep In Frame is on. `None` when nothing has to make room: at
-/// composition revision 1, and where the First Baseline Offset is Fixed, the rule moves instead. So
-/// it does in a column too short for both ([`LineFit::NoRuleRoom`]).
+/// line opens a column ([`makes_rule_room`]). The room is never made where it would hide that line:
+/// the line stays, and the rule comes down over it. This function rules out a line below the
+/// frame's [`FrameSpec::text_limit`], [`LineFit::NoRuleRoom`] one that no longer fits its column,
+/// and `table::compose_cell` and `table::place_table` one that a cell or a table would cut.
 fn keep_rule_baseline(doc: &Document, f: &FrameSpec, pp: &ParaProps, line_no: usize, cur: &Cursor) -> Option<f64> {
     let r = &pp.rule_above;
     let opens = line_no == 0 && cur.last_baseline.is_none();
-    (opens && r.on && r.keep_in_frame && doc.composition_revision() >= 2 && f.opts.first_baseline != FirstBaseline::Fixed)
+    (opens && makes_rule_room(doc, f.opts.first_baseline, pp))
         .then(|| frame_top(f) + r.offset + r.weight)
-        .filter(|b| b.is_finite())
+        .filter(|b| b.is_finite() && *b <= f.text_limit + 0.01)
 }
 
 fn forced_break_start(forced: bool, has_more_lines: bool, break_char: Option<char>) -> Option<StartParagraph> {
@@ -3172,8 +3191,9 @@ fn fit_line(input: LineFitInput<'_>) -> LineFit {
     // baseline is on its top.
     let fits_above = |bottom: f64| f.area.height() > 0.0 && baseline + fit_descent <= bottom - reserve + 0.01;
     let fits = fits_above(col.y1) && !capped;
-    // A rule never sends its text on: in a column too short for both, the text stays and the rule
-    // comes down over it. A bottom a balancing trial shortens is the trial's to give up.
+    // A rule never sends its paragraph's first line on: in a column too short for both, the line
+    // stays and the rule comes down over it. The lines after it move down with it, so the column may
+    // hold fewer of them. A bottom a balancing trial shortens is the trial's to give up.
     if !fits && rule_room.is_some_and(|bottom| !fits_above(bottom)) {
         return LineFit::NoRuleRoom;
     }
@@ -3750,6 +3770,7 @@ fn place_paragraph_lines(shared: PlacementShared<'_, '_>, paragraph: ParagraphLi
                     baseline: baseline + dc.drop,
                     // From its line's top, or its own top when it rises above that line.
                     rect: Rect::new(at, (baseline - asc).min(baseline + dc.drop - dc.cap), at + dc.width, baseline + dc.drop + desc.max(dc.below)),
+                    lsb: if rtl { 0.0 } else { dc.lsb },
                 });
             }
             ruby::annotate(db, styles_tab, &story.text, &mut placed, doc.settings.glyph_fallback, f.vertical);
@@ -4373,14 +4394,15 @@ fn finish_paragraph(input: ParagraphFinishInput<'_>) -> ParagraphFinish {
             let r = &pp.rule_above;
             // The offset runs from the first line's baseline up to the rule's bottom edge.
             let y = bl - r.offset;
-            let col = ft.lines.iter().find(|l| l.para == pi && l.first_in_para).map(|l| rule_ends(doc, r, l)).unwrap_or((0.0, 0.0));
+            let first = ft.lines.iter().find(|l| l.para == pi && l.first_in_para);
+            let ends = first.map_or(Some((r.left_indent, -r.right_indent)), |l| rule_ends(doc, r, l));
             let (color, tint) = rule_color(doc, r, above);
             // Keep In Frame: not above the frame. The line has left room where it could
             // ([`keep_rule_baseline`]); elsewhere the rule comes down over it.
             let top = frames.get(fi).map_or(f64::NEG_INFINITY, frame_top);
             let y = if r.keep_in_frame && y - r.weight < top { top + r.weight } else { y };
-            let rect = Rect::new(col.0 + r.left_indent, y - r.weight, col.1 - r.right_indent, y);
-            ft.decos.extend(rule_decos(doc, r, rect, (color, tint), above).into_iter().map(|d| Deco {
+            let rect = ends.map(|(x0, x1)| Rect::new(x0, y - r.weight, x1, y));
+            ft.decos.extend(rect.into_iter().flat_map(|rect| rule_decos(doc, r, rect, (color.clone(), tint), above)).map(|d| Deco {
                 paras: Some(pi..pi + 1),
                 role: DecoRole::RuleAbove,
                 ..d
@@ -4393,10 +4415,9 @@ fn finish_paragraph(input: ParagraphFinishInput<'_>) -> ParagraphFinish {
     {
         let r = &pp.rule_below;
         let y = l.baseline + r.offset;
-        let (x0, x1) = rule_ends(doc, r, l);
+        let rect = rule_ends(doc, r, l).map(|(x0, x1)| Rect::new(x0, y, x1, y + r.weight));
         let (color, tint) = rule_color(doc, r, below);
-        let rect = Rect::new(x0 + r.left_indent, y, x1 - r.right_indent, y + r.weight);
-        ft.decos.extend(rule_decos(doc, r, rect, (color, tint), below).into_iter().map(|d| Deco {
+        ft.decos.extend(rect.into_iter().flat_map(|rect| rule_decos(doc, r, rect, (color.clone(), tint), below)).map(|d| Deco {
             paras: Some(pi..pi + 1),
             role: DecoRole::RuleBelow,
             ..d
@@ -4447,10 +4468,11 @@ fn finish_paragraph(input: ParagraphFinishInput<'_>) -> ParagraphFinish {
     ParagraphFinish::Done(ends_split)
 }
 
-/// Where a line's text starts: its first visible glyph, past the indent. `None` for a line without
-/// one.
+/// Where a line's text starts: its first visible glyph, past the indent; a drop cap's is where its
+/// first letter's ink is aligned ([`DropCapBox::lsb`]). `None` for a line without one.
 fn text_start(l: &Line) -> Option<f64> {
-    l.glyphs.iter().filter(|g| g.visible).map(advance_start).reduce(f64::min).filter(|x| x.is_finite())
+    let cap = |g: &PlacedGlyph| l.drop_cap.filter(|dc| g.len > 0 && g.byte < dc.end).map_or(0.0, |dc| dc.lsb);
+    l.glyphs.iter().filter(|g| g.visible).map(|g| advance_start(g) + cap(g)).reduce(f64::min).filter(|x| x.is_finite())
 }
 
 /// Where a glyph's advance starts: `x` is where it is drawn, `dx` after its pen position (CJK aki,
@@ -9581,6 +9603,7 @@ mod column_allocation_safety_tests {
             right_page: false,
             page_rect: None,
             outline: None,
+            text_limit: f64::INFINITY,
         }
     }
     fn check(kind: designcraft_doc::ColumnsKind) {
