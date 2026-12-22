@@ -361,15 +361,21 @@ pub fn spot_names_of(doc: &Document, item: &Item, level: Level) -> Vec<String> {
 
 /// [`spot_names_of`] with the text composed through `cache`.
 pub fn spot_names_in(doc: &Document, cache: &Cache, item: &Item, level: Level) -> Vec<String> {
-    // No spot has a plate: nothing to look for, so no text is composed.
-    let mut own = doc.swatches.iter().filter(|w| is_spot(w));
-    let any_swatch = if doc.inks.all_to_process { own.any(|w| doc.is_varnish(&w.name)) } else { own.next().is_some() };
-    if !any_swatch && doc.assets.values().all(|a| plate_inks(a).next().is_none()) {
+    // Nothing to look for, so no text is composed.
+    if !any_spot_plate(doc) {
         return Vec::new();
     }
     let mut search = SpotSearch { doc, cache, set: ink_set(doc), swatches: HashSet::new(), frames: HashSet::new(), names: Vec::new() };
     search.level(item, level, 0);
     search.names
+}
+
+/// Whether `doc` may print on a spot plate: it has a spot swatch that isn't converted to process with all others, or
+/// a placed PDF with spot inks.
+pub(crate) fn any_spot_plate(doc: &Document) -> bool {
+    let mut own = doc.swatches.iter().filter(|w| is_spot(w));
+    let any_swatch = if doc.inks.all_to_process { own.any(|w| doc.is_varnish(&w.name)) } else { own.next().is_some() };
+    any_swatch || doc.assets.values().any(|a| plate_inks(a).next().is_some())
 }
 
 struct SpotSearch<'a> {

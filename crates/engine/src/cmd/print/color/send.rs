@@ -8,7 +8,7 @@ use designcraft_pdf::PdfOptions;
 use serde_json::{Value, json};
 
 use super::super::{bitmap, paper::SheetKeys};
-use super::{ColorMode, ColorPlan, destination, with_all_spots};
+use super::{ColorMode, ColorPlan, destination};
 use crate::{Result, Session};
 
 impl ColorPlan {
@@ -18,13 +18,6 @@ impl ColorPlan {
     fn text_black(&self, opts: &PdfOptions, pictures: bool) -> Option<Color> {
         let rgb = !self.from_plates && (pictures || designcraft_pdf::rgb_output(opts));
         self.text_as_black.then(|| if rgb { Color::rgb(0.0, 0.0, 0.0) } else { Color::cmyk(0.0, 0.0, 0.0, 1.0) })
-    }
-
-    /// `doc` with the inks this job prints. A composite device has no spot plates: spots print as
-    /// process colour in Composite CMYK, except where the pages are made from their plates.
-    pub(crate) fn document(&self, doc: &Arc<Document>) -> Arc<Document> {
-        let composite = self.mode == ColorMode::Cmyk && !self.from_plates;
-        with_all_spots(doc, composite || self.all_spots(doc))
     }
 
     /// The job's PDF of `doc` for params `p` ([`Self::apply`]'s). Guides have no plate to print on.

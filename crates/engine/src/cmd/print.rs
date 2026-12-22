@@ -8,6 +8,7 @@ pub(crate) mod graphics;
 #[cfg(not(target_arch = "wasm32"))]
 mod grayscale;
 pub(crate) mod groups;
+pub(crate) mod ink_notes;
 mod job;
 pub(crate) mod layout;
 #[cfg(test)]

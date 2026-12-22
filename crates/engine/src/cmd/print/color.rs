@@ -27,7 +27,7 @@ pub const DOUBLE_CONVERSION: &str =
 const GRAY_PAGES: &str = "Composite Gray prints each page as an image, placed graphics included.";
 
 /// The warning for plates of pages that a transparency flattener goes over first.
-const FLATTENED_INKS: &str =
+pub(crate) const FLATTENED_INKS: &str =
     "The transparency flattener makes pictures of transparent areas: spot inks in them print as process colors, and overprinting there is lost.";
 
 /// `colorMode`: what the sent pages' colours are written as.
@@ -252,6 +252,13 @@ impl ColorPlan {
     /// Whether every spot ink of `doc` prints as process colour in this job's plates.
     pub(super) fn all_spots(&self, doc: &Document) -> bool {
         self.all_spots.unwrap_or(doc.inks.all_to_process)
+    }
+
+    /// `doc` with the inks this job prints. A composite device has no spot plates: spots print as
+    /// process colour in Composite CMYK, except where the pages are made from their plates.
+    pub(crate) fn document(&self, doc: &Arc<Document>) -> Arc<Document> {
+        let composite = self.mode == ColorMode::Cmyk && !self.from_plates;
+        with_all_spots(doc, composite || self.all_spots(doc))
     }
 
     /// `p` with the mode's conversion in `output`, whose other members stay.

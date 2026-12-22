@@ -20,6 +20,8 @@ use super::separation::Separation;
 #[cfg(not(target_arch = "wasm32"))]
 use super::separation::{Pages, plates::PlateMaker};
 use super::{PageOrder, bitmap, build_job, color, groups};
+#[cfg(not(target_arch = "wasm32"))]
+use super::ink_notes;
 use crate::cmd::{bad, export};
 use crate::{Result, Session};
 
@@ -136,6 +138,7 @@ pub(super) fn print_within(
     let sheets = Sheets::find("file.print", p, &sheet_keys, Ask::Printer, backend)?;
     // In groups of `pagesPerJob`.
     let jobs = visible_jobs(d, p, &opts, &order)?;
+    let ink_warnings = ink_notes::warnings(&ink_notes::of_job(s, d, p, &colors, &opts, &jobs.list)?);
     let mut parts: Vec<_> = jobs.list.into_iter().flat_map(|(title, pages)| groups::split(d, title, pages, per_job, opts.spreads)).collect();
     groups::tell_apart(&mut parts);
     let dry = p.get("dryRun").and_then(Value::as_bool).unwrap_or(false);
@@ -155,6 +158,7 @@ pub(super) fn print_within(
         warnings.push(sheet_keys.sizes_differ().to_owned());
     }
     warnings.extend(sheet_keys.warnings());
+    warnings.extend(ink_warnings);
     // Every job's PDF first, so a failing one sends nothing.
     let mut ready = Vec::new();
     let mut replaced = 0;

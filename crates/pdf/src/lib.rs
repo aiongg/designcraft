@@ -75,8 +75,8 @@ mod transitions;
 pub use craft_pages::imposition::Binding;
 pub use export::{
     BookletConflict, BookletKind, BookletOptions, BookletPart, BookletPlan, BookletSpread, ConflictCode, ConflictLevel, Face, GrayPage, GuideLine,
-    MAX_BOOKLET_PARTS, Mirror, RasterBudget, RasterPdf, RasterRows, RasterSpace, Sheet as PageSheet, drawn_children, drawn_graphics, export_booklet,
-    export_pdf, export_pdf_with_report, gray_pdf, item_exported, layer_exported, merge_pdfs, page_guide_lines, page_is_blank, page_sheets,
+    MAX_BOOKLET_PARTS, Mirror, OutputGuidance, RasterBudget, RasterPdf, RasterRows, RasterSpace, Sheet as PageSheet, SpotObject, drawn_children, drawn_graphics, export_booklet,
+    export_pdf, export_pdf_with_report, gray_pdf, item_exported, layer_exported, merge_pdfs, output_guidance, page_guide_lines, page_is_blank, page_sheets,
     plan_booklet, print_color, sheet_spreads, sheets, shown_parent_items, write_booklet,
 };
 pub use marks::{mark_warnings, print_margins};

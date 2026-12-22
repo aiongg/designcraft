@@ -501,7 +501,7 @@ fn package(s: &mut Session, p: &Value) -> Result<Value> {
                 designcraft_doc::OutputKind::PdfExport,
                 o,
             )?;
-            super::export::check_pdf_options(s, "file.exportPdf", &o, st.doc.page_count())?;
+            super::export::check_export_options(s, "file.exportPdf", &o, st.doc.page_count())?;
             Some(o)
         }
         Some(v) => return Err(bad("file.package", format!("`pdf` is true, false or PDF export options, not {v}"))),

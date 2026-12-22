@@ -801,10 +801,10 @@ pub(super) enum Drawn<'a> {
 }
 
 /// A story composed for the page it is shown on.
-type Composer<'a> = dyn FnMut(StoryId, Option<usize>) -> Arc<designcraft_compose::ComposedStory> + 'a;
+pub(super) type Composer<'a> = dyn FnMut(StoryId, Option<usize>) -> Arc<designcraft_compose::ComposedStory> + 'a;
 
 /// [`Exporter::visit_drawn`], with `composed` giving the stories' compositions.
-fn visit_drawn(doc: &Document, composed: &mut Composer<'_>, views: &[(usize, Rect)], f: &mut dyn FnMut(Drawn<'_>)) {
+pub(super) fn visit_drawn(doc: &Document, composed: &mut Composer<'_>, views: &[(usize, Rect)], f: &mut dyn FnMut(Drawn<'_>)) {
     let mut stack = Vec::new();
     for &(si, clip) in views {
         for (xf, it, page) in spread_items(doc, si) {

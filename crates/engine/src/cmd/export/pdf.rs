@@ -1,6 +1,7 @@
 use super::flatten::{flatten, interactive_effects_kept, rasterize_effects, rasterize_layered, shadow_masks, transparent, undecodable_in_effects};
 use super::formats::write_file;
 use super::marks_bleed::{bleed_param, marks_param, slug_param};
+use super::simulate_overprint::{for_plates, into_pictures, simulates_overprint};
 use super::{EngineError, PdfOptions, Result, Session, Standard, Value, bad, json, str_param};
 use crate::cmd::print::graphics::{Fonts, SendData};
 use crate::cmd::print::scope;
@@ -227,19 +228,36 @@ pub(crate) fn with_their_spreads(d: &designcraft_doc::Document, pages: &[usize])
 }
 
 /// What the pages exported with options `p` lose or draw wrongly, as warnings: the text they have
-/// no room for (#1465) and the characters drawn as the font's missing-glyph box (#3339).
+/// no room for (#1465), the characters drawn as the font's missing-glyph box (#3339) and the objects
+/// a white box can print around (transparency over spot colours).
 ///
 /// Text the pages have no room for is not in the file: say so, as preflight does. A spread export puts the whole spread on the sheet, so choosing page 2
 /// exports page 3 as well and page 3's overset is as absent from the file as page 2's would be.
 /// The selection is widened to the spreads it touches before the warnings are collected (noted
 /// in review).
 pub(crate) fn content_warnings(d: &designcraft_doc::Document, cache: &designcraft_compose::Cache, p: &Value) -> Result<Vec<String>> {
+    let white_box = crate::cmd::ink_notes::spot_warning(&export_guidance(d, cache, p)?);
     let d = &*options(p, d.page_count())?.scope.document(d);
     let pages = warned_pages(d, p)?;
     let mut out = crate::cmd::preflight::overset_warnings_in(d, cache, pages.as_deref());
     // Characters drawn as the font's missing-glyph box are in the file as boxes (#3339).
     out.extend(crate::cmd::preflight::missing_glyph_warnings_in(d, cache, pages.as_deref()));
+    out.extend(white_box);
     Ok(out)
+}
+
+/// What there is to say of the inks an export of `d` with options `p` writes: nothing of the pictures Simulate Overprint
+/// makes, which hold no spot inks.
+pub(crate) fn export_guidance(
+    d: &designcraft_doc::Document,
+    cache: &designcraft_compose::Cache,
+    p: &Value,
+) -> Result<designcraft_pdf::OutputGuidance> {
+    const ID: &str = "file.exportPdf";
+    if simulates_overprint(ID, p)? {
+        return Ok(Default::default());
+    }
+    crate::cmd::ink_notes::guidance(&job_document(d, ID, p)?, cache, &options(p, d.page_count())?)
 }
 
 /// The pages (0-based) whose problems an export with options `p` warns about, `None` for all:
@@ -457,6 +475,7 @@ pub(crate) fn print_pdf(
 /// dialog says it before asking where to save.
 pub fn check_export_pdf(s: &Session, p: &Value) -> Result<()> {
     let p = super::settings::effective_params(s, "file.exportPdf", designcraft_doc::OutputKind::PdfExport, p)?;
+    simulates_overprint("file.exportPdf", &p)?;
     options(&p, s.doc()?.doc.page_count()).map(drop)
 }
 
@@ -474,8 +493,21 @@ pub(crate) fn pdf_report(
     cache: &designcraft_compose::Cache,
     p: &Value,
 ) -> Result<designcraft_pdf::ExportReport> {
-    let job = job_document(doc, "file.exportPdf", p)?;
-    pdf_report_with(s, &job, cache, p, |_| {})
+    const ID: &str = "file.exportPdf";
+    let pictures = simulates_overprint(ID, p)?;
+    let doc: &designcraft_doc::Document = &job_document(doc, ID, p)?;
+    if !pictures {
+        return pdf_report_with(s, doc, cache, p, |_| {});
+    }
+    let opts = for_plates(options(p, doc.page_count())?);
+    let flatten_with = flatten_settings(s, ID, p)?;
+    let view = view_options(ID, p)?;
+    let mut report = print_pdf(doc, cache, &opts, flatten_with.as_ref())?;
+    if flatten_with.is_some() {
+        report.warnings.push(crate::cmd::print::color::FLATTENED_INKS.into());
+    }
+    let report = into_pictures(ID, doc, &opts, report)?;
+    Ok(with_view(doc, &opts, p, view, report))
 }
 
 /// [`pdf_report`] with `adjust` applied to the options read from `p`: what File › Print sets that
@@ -572,6 +604,12 @@ pub(crate) fn check_pdf_options(s: &Session, id: &str, p: &Value, pages: usize) 
     flatten_settings(s, id, p)?;
     view_options(id, p)?;
     Ok(())
+}
+
+/// [`check_pdf_options`] with the options only an export has, not the PDF of a print job.
+pub(crate) fn check_export_options(s: &Session, id: &str, p: &Value, pages: usize) -> Result<()> {
+    simulates_overprint(id, p)?;
+    check_pdf_options(s, id, p, pages)
 }
 
 #[cfg(test)]

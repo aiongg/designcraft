@@ -21,8 +21,9 @@ mod export;
 pub use export::booklet_spread_is_landscape;
 pub(crate) use export::print_pdf;
 pub use export::{
-    DEFAULT_MARK_OFFSET, DEFAULT_MARK_WEIGHT, MAX_MARK_OFFSET, MAX_MARK_WEIGHT, MAX_OWN_EDGE, Unknown as UnknownOutputSetting, check_export_pdf,
-    from_params as output_settings_from_params, image_file_name, image_labels, pdf_preset, pdf_presets, print_stored_keys,
+    DEFAULT_MARK_OFFSET, DEFAULT_MARK_WEIGHT, MAX_MARK_OFFSET, MAX_MARK_WEIGHT, MAX_OWN_EDGE, OverprintRuledOut, Unknown as UnknownOutputSetting,
+    check_export_pdf, from_params as output_settings_from_params, image_file_name, image_labels, pdf_preset, pdf_presets, print_stored_keys,
+    simulate_overprint_ruled_out,
 };
 pub mod export_batch;
 pub mod eyedropper;
@@ -38,6 +39,8 @@ pub(crate) mod flex;
 mod fonts;
 pub(crate) mod guides;
 mod index;
+mod ink_notes;
+pub use ink_notes::{InkNotes, PAPER_NOTE, SIMULATE_NOTE, SIMULATE_NOTE_MORE, export_ink_notes, simulate_note};
 mod inspect;
 mod interactive;
 pub mod interchange;
@@ -86,6 +89,7 @@ pub use print::color::{DOUBLE_CONVERSION as PRINT_DOUBLE_CONVERSION, check_print
 pub use print::graphics::{
     DEFAULT_OUTPUT_RESOLUTION as DEFAULT_PRINT_OUTPUT_RESOLUTION, OUTPUT_RESOLUTIONS as PRINT_OUTPUT_RESOLUTIONS, check_print_graphics,
 };
+pub use print::ink_notes::print_ink_notes;
 pub use print::groups::{PAGES_PER_JOB as PRINT_PAGES_PER_JOB, check_print_parts};
 #[cfg(not(target_arch = "wasm32"))]
 pub use print::job_options as print_job_options;
@@ -302,6 +306,7 @@ pub fn command_specs() -> &'static [CommandSpec] {
         v.extend(tabs::specs());
         v.extend(style::specs());
         v.extend(placed_spots::specs());
+        v.extend(ink_notes::specs());
         v.extend(style::swatch_list::specs());
         v.extend(style::swatch_files::specs());
         v.extend(prepress::specs());

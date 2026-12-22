@@ -16,7 +16,7 @@ use super::graphics::{Fonts, SendData};
 use super::paper::{Ask, SheetKeys, Sheets};
 use super::selection::{self, Jobs};
 use super::separation::Pages;
-use super::{PageOrder, bitmap, bool_opt, build_job, groups, run, scope};
+use super::{PageOrder, bitmap, bool_opt, build_job, groups, ink_notes, run, scope};
 use crate::cmd::{export, str_param};
 use crate::{Result, Session};
 
@@ -162,7 +162,9 @@ pub(super) fn print_summary(s: &mut Session, given: &Value) -> Result<Value> {
             groups.push(json!({"id": id, "label": label, "lines": lines}));
         }
     }
-    Ok(json!({"groups": groups, "warnings": warnings(&cx)}))
+    let mut warnings = warnings(&cx);
+    warnings.extend(ink_notes::warnings(&ink_notes::of_job(s, doc, &applied, &colors, &opts, &jobs.list)?));
+    Ok(json!({"groups": groups, "warnings": warnings}))
 }
 
 fn lines_printer(cx: &SummaryCx<'_>) -> Result<Vec<Line>> {

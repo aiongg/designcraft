@@ -11,7 +11,7 @@ use designcraft_doc::page_range::{PageNumbering, resolve_page_range};
 use designcraft_doc::{Document, OutputKind, OutputParams};
 use serde_json::{Map, Value};
 
-use super::pdf::{check_pdf_options, without_nulls};
+use super::pdf::{check_export_options, check_pdf_options, without_nulls};
 use super::presets::{pdf_preset, preset_names};
 use super::{EngineError, Result, Session, bad};
 
@@ -26,6 +26,7 @@ pub const PDF_KEYS: &[&str] = &[
     "compression",
     "output",
     "allSpotsToProcess",
+    "simulateOverprint",
     "flatten",
     "tagged",
     "media",
@@ -161,8 +162,10 @@ pub fn from_params(s: &Session, kind: OutputKind, id: &str, v: &Value, unknown: 
     if kind == OutputKind::Print {
         obj = crate::cmd::print::color::ColorPlan::parse(id, &obj)?.apply(&obj);
     }
-    check_pdf_options(s, id, &obj, 1)?;
-    if kind == OutputKind::Print {
+    if kind == OutputKind::PdfExport {
+        check_export_options(s, id, &obj, 1)?;
+    } else {
+        check_pdf_options(s, id, &obj, 1)?;
         let spreads = obj.get("spreads").and_then(Value::as_bool).unwrap_or(false);
         crate::cmd::print::PageOrder::parse(id, &obj, spreads)?;
         crate::cmd::print::bool_opt(id, &obj, "printBlankPages", true)?;
@@ -326,8 +329,7 @@ fn resolve(
         },
         (None, false) => Map::new(),
     };
-    crate::cmd::print::color::settle_stored(&mut merged, given);
-    crate::cmd::print::paper::settle_stored(&mut merged, given);
+    settle_stored(kind, &mut merged, given);
     for (k, v) in given {
         if k != "preset" && k != "useDocumentSettings" {
             merge_setting(&mut merged, k, v);
@@ -354,8 +356,7 @@ fn stored_base(s: &Session, kind: OutputKind, id: &str, stored: &Map<String, Val
     // Only `given`'s keys of `kind` merge here: its per-job keys aren't settings, and a stored key
     // this build doesn't know stays in the trial so it is still refused.
     let mut trial = stored.clone();
-    crate::cmd::print::color::settle_stored(&mut trial, given);
-    crate::cmd::print::paper::settle_stored(&mut trial, given);
+    settle_stored(kind, &mut trial, given);
     for (k, v) in given {
         if k != "preset" && k != "useDocumentSettings" && keys(kind).contains(&k.as_str()) {
             merge_setting(&mut trial, k, v);
@@ -364,6 +365,15 @@ fn stored_base(s: &Session, kind: OutputKind, id: &str, stored: &Map<String, Val
     match from_params(s, kind, command, &Value::Object(trial), Unknown::Refuse) {
         Ok(_) => Ok(stored.clone()),
         Err(_) => Err(from_document(err, id, kind)),
+    }
+}
+
+/// Makes stored settings `base` of `kind` ready for the explicit keys `given` to merge over them: the keys of a print job
+/// that rule each other out. An export's keys don't.
+fn settle_stored(kind: OutputKind, base: &mut Map<String, Value>, given: &Map<String, Value>) {
+    if kind == OutputKind::Print {
+        crate::cmd::print::color::settle_stored(base, given);
+        crate::cmd::print::paper::settle_stored(base, given);
     }
 }
 
