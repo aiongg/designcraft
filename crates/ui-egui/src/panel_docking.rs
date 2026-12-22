@@ -984,13 +984,15 @@ fn keep_float_only(app: &mut DesignApp) {
 }
 
 /// The Tabs panel asks to move over the text frame it edits, at the column's width (`tabs::PanelState::place`, set
-/// when it opens and by its magnet): its floating window takes that place, at the height it has.
+/// when it opens and by its magnet): its floating window takes that place, at the height it has or the one the panel asks
+/// for (`PanelState::place_height`), beside vertical text.
 fn place_float_only(app: &mut DesignApp) {
     let Some((at, width)) = app.ui.tabs_panel.place.take() else { return };
+    let height = app.ui.tabs_panel.place_height.take();
     let key = "tabs".to_string();
-    let Some(height) = layout_of(app).floating.iter().find(|w| w.contains(&key)).map(|w| w.rect.height()) else { return };
+    let Some(had) = layout_of(app).floating.iter().find(|w| w.contains(&key)).map(|w| w.rect.height()) else { return };
     let Ok(mut txn) = Transaction::begin(app) else { return };
-    if txn.apply(Action::move_floating(key, Rect::from_min_size(at, vec2(width, height)))).is_ok() {
+    if txn.apply(Action::move_floating(key, Rect::from_min_size(at, vec2(width, height.unwrap_or(had))))).is_ok() {
         txn.commit(app, Vec::new(), None);
     }
 }
@@ -1447,7 +1449,7 @@ pub(crate) const DOCK_LABELS: &[(&str, &str)] = &[
 ];
 
 /// The size a panel floats at (tab strip included), whatever the size of the dock it left.
-fn floating_size(panel: &str) -> egui::Vec2 {
+pub(crate) fn floating_size(panel: &str) -> egui::Vec2 {
     match panel {
         "properties" | "pages" | "layers" => egui::vec2(300.0, 420.0),
         "characterStyles" | "paragraphStyles" => egui::vec2(290.0, 340.0),

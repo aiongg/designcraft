@@ -56,7 +56,7 @@ fn cycling_a_stop_goes_through_every_alignment_and_back() {
 
 /// `type.tabs.indent` puts a marker where it is asked for and the text follows it: the lines of the page start at the
 /// first-line marker and the marker of the indent below it, on the right in a right-to-left paragraph. A position the
-/// marker can't have takes the nearest it can.
+/// marker can't have takes the nearest it can, in the column of a table cell too.
 #[test]
 fn an_indent_marker_goes_where_the_lines_start() {
     for rtl in [false, true] {
@@ -77,12 +77,7 @@ fn an_indent_marker_goes_where_the_lines_start() {
                 let what = format!("rtl {rtl}, {marker:?} to {position}: {old:?}, then {new:?}");
                 // Only the marker's own indent changes, so the first line goes along with the marker below it.
                 for other in Marker::ALL.into_iter().filter(|m| *m != marker) {
-                    let same = |i: Indents| match other {
-                        Marker::First => i.first_line,
-                        Marker::Left => i.left,
-                        Marker::Right => i.right,
-                    };
-                    assert_eq!(same(old), same(new), "{what}");
+                    assert_eq!(old.value(other), new.value(other), "{what}");
                 }
                 if old.clamp(marker, position) == position {
                     assert!((new.position(marker) - position).abs() < 1e-6, "{what}");
@@ -115,11 +110,8 @@ fn an_indent_marker_goes_where_the_lines_start() {
             assert!(s.execute("type.tabs.indent", &bad).is_err(), "{bad}");
         }
     }
-}
 
-/// In a table cell the ruler is as wide as the cell's text, so the right marker counts from the cell's edge.
-#[test]
-fn a_table_cells_ruler_is_as_wide_as_its_text() {
+    // In a table cell the end marker counts from the edge of the cell's text, not of the frame's.
     let (mut s, id, story) = session("");
     let table = s.execute("table.insert", &json!({"rows": 1, "cols": 3})).unwrap()["table"].clone();
     let frame = s.doc().unwrap().doc.item(id).unwrap().inner_bounds().width();

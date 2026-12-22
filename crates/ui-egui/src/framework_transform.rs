@@ -441,9 +441,14 @@ fn step_halves(ui: &mut egui::Ui, at: Rect, id: egui::Id, label: &str, step: f64
 /// named for `label`. The step a click asked for this pass, in points (the unit's step, ten with Shift). The framework's
 /// text field has no step arrows of its own; a dialog's measure field shows these in a row with it.
 pub(crate) fn measure_steps(ui: &mut egui::Ui, id: egui::Id, label: &str, unit: Unit, enabled: bool) -> Option<f64> {
+    steps_of(ui, id, label, crate::widgets::NumKind::Measure(unit).step(), enabled)
+}
+
+/// [`measure_steps`] of `step` points.
+pub(crate) fn steps_of(ui: &mut egui::Ui, id: egui::Id, label: &str, step: f64, enabled: bool) -> Option<f64> {
     let height = ui.spacing().interact_size.y.max(crate::widgets::FIELD_H);
     let (at, _) = ui.allocate_exact_size(vec2(STEP_W, height), egui::Sense::hover());
-    step_halves(ui, at, id, label, crate::widgets::NumKind::Measure(unit).step(), enabled)
+    step_halves(ui, at, id, label, step, enabled)
 }
 
 /// The chevron of a step half: up, or down.
@@ -462,13 +467,18 @@ impl Glyph for StepChevron {
 }
 
 /// The step an Up or Down Arrow pressed in the measure field `id` asks for this pass, in points: the unit's step, ten
+/// with Shift, down for Down.
+fn measure_step(ui: &mut egui::Ui, id: egui::Id, unit: Unit) -> Option<f64> {
+    arrow_steps(ui, id, crate::widgets::NumKind::Measure(unit).step())
+}
+
+/// What the Up and Down Arrows pressed in the text field `id` add to its value this pass: `step` each, ten times that
 /// with Shift, down for Down. The field has the keyboard (as of the last pass), so the keys are its: they are taken
 /// before it runs, and the canvas does not nudge the selection with them.
-fn measure_step(ui: &mut egui::Ui, id: egui::Id, unit: Unit) -> Option<f64> {
+pub(crate) fn arrow_steps(ui: &mut egui::Ui, id: egui::Id, step: f64) -> Option<f64> {
     if !craft_ui_widgets::runtime::focus::has(ui.ctx(), id) {
         return None;
     }
-    let step = crate::widgets::NumKind::Measure(unit).step();
     ui.input_mut(|input| {
         let mut by = 0.0;
         for (key, sign) in [(egui::Key::ArrowUp, 1.0), (egui::Key::ArrowDown, -1.0)] {

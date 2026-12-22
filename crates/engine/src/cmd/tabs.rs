@@ -322,14 +322,29 @@ impl Indents {
         position.clamp(lo, hi)
     }
 
-    /// The value of `marker`'s attribute with the marker at `position`, or as near as it can go.
-    pub fn value_at(&self, marker: Marker, position: f64) -> f64 {
-        let position = self.clamp(marker, position);
+    /// The indent `marker` shows.
+    pub fn value(&self, marker: Marker) -> f64 {
         match marker {
+            Marker::First => self.first_line,
+            Marker::Left => self.left,
+            Marker::Right => self.right,
+        }
+    }
+
+    /// The indents with `marker` at `position`, or as near as it can go ([`Indents::clamp`]).
+    pub fn moved(mut self, marker: Marker, position: f64) -> Self {
+        let position = self.clamp(marker, position);
+        let value = match marker {
             Marker::First => position - self.start(),
             m if self.at_start(m) => position,
             _ => self.width - position,
+        };
+        match marker {
+            Marker::First => self.first_line = value,
+            Marker::Left => self.left = value,
+            Marker::Right => self.right = value,
         }
+        self
     }
 }
 
@@ -477,7 +492,7 @@ fn indent(s: &mut Session, p: &Value) -> Result<Value> {
     let position = position_param(p, c)?;
     let style = str_param(p, "style").map(str::to_string);
     let (_, m) = current(s, style.as_deref(), c)?;
-    write(s, style.as_deref(), c, marker.attr(), json!(m.value_at(marker, position)))?;
+    write(s, style.as_deref(), c, marker.attr(), json!(m.moved(marker, position).value(marker)))?;
     let (_, m) = current(s, style.as_deref(), c)?;
     Ok(json!({"leftIndent": m.left, "firstLineIndent": m.first_line, "rightIndent": m.right}))
 }
