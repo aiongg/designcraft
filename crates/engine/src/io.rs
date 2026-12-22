@@ -255,8 +255,9 @@ pub fn canonicalize(path: impl AsRef<Path>) -> std::io::Result<std::path::PathBu
 /// Whether [`write_file`] can be expected to replace the regular file at `path`: automation may write there, the file and
 /// its folder aren't marked read-only, and the file opens for writing. Nothing is written.
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) fn writable(path: impl AsRef<Path>) -> bool {
+pub(crate) fn replaceable(path: impl AsRef<Path>) -> bool {
     let path = path.as_ref();
+    touch(path);
     let marked = |path: &Path| std::fs::metadata(path).is_ok_and(|meta| meta.permissions().readonly());
     if crate::file_access::check_write(path).is_err() || marked(path) {
         return false;

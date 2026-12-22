@@ -92,7 +92,7 @@ fn open_file(s: &mut Session, path: &str, name: &str) -> Result<Value> {
     let text = String::from_utf8(bytes).map_err(|_| bad(ID, "not a library: it isn't text"))?;
     let (mut library, warnings) = format::read(name, &text).map_err(|e| bad(ID, e))?;
     library.path = Some(path.to_string());
-    library.read_only = !crate::io::writable(path);
+    library.read_only = !crate::io::replaceable(path);
     library.disk = disk;
     let handle = match here {
         Some((handle, revision, _)) => {
