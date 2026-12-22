@@ -468,6 +468,15 @@ fn control_click(app: &mut DesignApp, ctx: &egui::Context, req: &ControlRequest)
     ok(Value::Null)
 }
 
+/// `ui.set {page}`: show page `abs`, refused on a hidden spread.
+fn set_page(app: &mut DesignApp, abs: usize) -> Result<Value, String> {
+    if let Some(refused) = crate::canvas::hidden::refusal(app, abs) {
+        return Err(refused);
+    }
+    crate::canvas::go_to_page(app, abs);
+    Ok(Value::Null)
+}
+
 fn handle_request(app: &mut DesignApp, ctx: &egui::Context, req: &ControlRequest) -> Outcome {
     let p = &req.params;
     let s = |k: &str| p.get(k).and_then(Value::as_str);
@@ -623,11 +632,7 @@ fn handle_request(app: &mut DesignApp, ctx: &egui::Context, req: &ControlRequest
                 r = both(r, app.run("view.zoom", json!({"zoom": z})));
             }
             if let Some(pg) = p.get("page").and_then(Value::as_u64) {
-                let abs = (pg as usize).saturating_sub(1);
-                match crate::canvas::hidden::refusal(app, abs) {
-                    Some(e) => r = both(r, Err(e)),
-                    None => crate::canvas::go_to_page(app, abs),
-                }
+                r = both(r, set_page(app, (pg as usize).saturating_sub(1)));
             }
             if let Some(f) = s("fit") {
                 r = both(r, app.run(if f == "page" { "view.fitPage" } else { "view.fitSpread" }, json!({})));

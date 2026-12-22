@@ -1087,7 +1087,7 @@ impl Told<'_> {
             let pattern = if from == LabelSource::Parent { "colour label {name} from parent" } else { "colour label {name}" };
             tr(pattern).replace("{name}", &tr(label.name()))
         });
-        let icons = StateIcon::ALL.into_iter().zip(self.icons).filter_map(|(icon, on)| on.then(|| tr(icon.words())));
+        let icons = StateIcon::ALL.into_iter().zip(self.icons).filter(|(_, on)| *on).map(|(icon, _)| tr(icon.words()));
         let mut words: Vec<String> = Vec::new();
         words.extend(self.selected.then(|| tr("selected")));
         words.extend(self.targeted.then(|| tr("targeted")));
@@ -1211,10 +1211,8 @@ fn section_marker(app: &mut DesignApp, ui: &mut Ui, p: &Plan, abs: usize, center
             painter.add(egui::Shape::convex_polygon(vec![c + vec2(-4.5, -3.0), c + vec2(4.5, -3.0), c + vec2(0.0, 3.0)], ink, Stroke::NONE));
         })
         .show_at(ui, Rect::from_center_size(center, vec2(12.0, 8.0)));
-    if out.click.is_some_and(|click| click.double || click.by_key) && !p.pages_naming.held {
-        if go_to_page_clicked(app, abs) {
-            crate::menus::activate(app, "layout.section", &serde_json::Value::Null);
-        }
+    if out.click.is_some_and(|click| click.double || click.by_key) && !p.pages_naming.held && go_to_page_clicked(app, abs) {
+        crate::menus::activate(app, "layout.section", &serde_json::Value::Null);
     }
 }
 
