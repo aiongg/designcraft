@@ -6,7 +6,7 @@ use crate::dialogs::{Dialog, cancel, confirm, open_pdf_export};
 use craft_pdf::settings::{ColorConversion, Compatibility, CompressionSettings, Downsample, ImageCodec};
 use egui::accesskit::Role;
 use egui_kittest::Harness;
-use egui_kittest::kittest::Queryable;
+use egui_kittest::kittest::{NodeT as _, Queryable};
 use serde_json::{Value, json};
 use std::path::PathBuf;
 
@@ -1122,7 +1122,6 @@ fn book_export_offers_no_layouts_of_the_open_document() {
     let (_dir, mut app, _pdf) = app_with_book(1);
     app.run("layout.alternate.duplicate", json!({"layout": 0})).unwrap();
     assert_eq!(app.session.active().unwrap().doc.layouts().len(), 2);
-    use egui_kittest::kittest::NodeT;
     let layout_picker =
         |h: &Harness<'_, DesignApp>| h.query_all_by_label_contains("Layout\u{2026}").any(|n| n.accesskit_node().role() == Role::ComboBox);
     crate::dialogs::open_pdf_export(&mut app);
