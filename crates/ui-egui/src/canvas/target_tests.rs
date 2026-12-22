@@ -402,19 +402,20 @@ fn every_reader_names_the_same_parent_whatever_changed_it() {
 /// In a view turned by a quarter, a page is in view where the screen shows it.
 #[test]
 fn a_target_in_a_turned_view_holds_while_the_screen_shows_it() {
-    let mut h = zoomed_out(8);
+    // Spreads far enough from page 7 to be off one side of the view and on the other.
+    let mut h = zoomed_out(14);
     h.state_mut().view_mut().unwrap().rotation = 1;
     h.run_steps(2);
-    go_to_page(h.state_mut(), 3);
+    go_to_page(h.state_mut(), 6);
     h.run_steps(2);
     let app = h.state();
     let xf = Xf::new(app.canvas_rect.unwrap(), app.view().unwrap());
     // The turned view's screen area: the unrotated one with its sides swapped.
     let screen = view_rect(app.canvas_rect.unwrap(), 1);
-    let far: Vec<usize> = (0..8).filter(|abs| ![3, 4].contains(abs)).collect();
-    for abs in far {
+    // All but its own spread, which holds a target wherever its page is.
+    for abs in (0..14).filter(|abs| ![5, 6].contains(abs)) {
         let app = h.state_mut();
-        go_to_page(app, 3);
+        go_to_page(app, 6);
         let (si, b) = page_bounds(app, abs);
         let layout = app.session.active().unwrap().canvas_layout();
         super::view::target_pressed_page(app, layout.to_canvas(SpreadRef::Doc(si), b.center()), None);

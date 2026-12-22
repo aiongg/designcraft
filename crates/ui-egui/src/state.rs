@@ -511,6 +511,9 @@ pub struct UiState {
     /// document it belongs to (a selection never carries over to another document or session).
     #[serde(skip)]
     pub pages_selected_parent: Option<(u64, designcraft_doc::SpreadId)>,
+    /// The document (its uid) whose parents were being edited when it was last active, to notice that they are left.
+    #[serde(skip)]
+    pub pages_parents_edited: Option<u64>,
     /// Pages selected in the Pages panel for one document (session-only; never carries over to
     /// another document or session).
     #[serde(skip)]
@@ -849,6 +852,7 @@ impl Default for UiState {
             skip_delete_pages_warning: false,
             pages_parents_height: None,
             pages_selected_parent: None,
+            pages_parents_edited: None,
             pages_selection: None,
             pages_select_by_name: None,
             lists: Default::default(),
