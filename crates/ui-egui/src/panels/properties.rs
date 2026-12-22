@@ -14,6 +14,8 @@ use crate::widgets::{self, FIELD_H, divider, full_width, rule, section, selectio
 use crate::{DesignApp, icons};
 
 mod document;
+#[cfg(test)]
+pub(crate) use document::margin_target;
 mod flex;
 #[cfg(test)]
 mod framework_test_kit;

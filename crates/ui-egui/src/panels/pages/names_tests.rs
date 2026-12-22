@@ -199,3 +199,25 @@ fn a_parent_picked_while_parents_are_edited_is_the_selected_row() {
         }
     }
 }
+
+/// Leaving Edit Parents without picking a page: the parent's row stays selected and the page commands act on the current
+/// page; a page picked meanwhile stays selected.
+#[test]
+fn leaving_the_parents_gives_the_page_commands_the_current_page_back() {
+    for pick in [false, true] {
+        let mut app = DesignApp::new_for_panel_tests(designcraft_engine::Session::new(), crate::Services::default());
+        app.run("file.new", json!({"pages": 3, "facingPages": false})).unwrap();
+        app.run("layout.parents.edit", json!({"on": true})).unwrap();
+        let mut h = open(app);
+        let app = h.state_mut();
+        let doc = app.session.doc().unwrap().doc.clone();
+        select_parent(app, Some(doc.parents[0].id));
+        if pick {
+            select_parent(app, None);
+            select_single_page(app, &doc, 2);
+        }
+        app.run("layout.parents.edit", json!({"on": false})).unwrap();
+        assert_eq!(explicit_selection(app, &doc), pick.then(|| vec![2]));
+        assert_eq!(target_parent(app, &doc), (!pick).then(|| doc.parents[0].id));
+    }
+}

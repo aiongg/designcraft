@@ -8,6 +8,7 @@ pub fn fit(app: &mut DesignApp, rect: Rect, what: &str) {
     let cur = current_slot(app, &layout).unwrap_or(0);
     let Some(slot) = layout.slots.get(cur) else { return };
     let mut b = slot.bounds;
+    let mut to = None;
     if what == "page"
         && let Some(sp) = st.doc.spread(slot.spread)
     {
@@ -38,8 +39,12 @@ pub fn fit(app: &mut DesignApp, rect: Rect, what: &str) {
             return;
         };
         b = u.inflate(u.width().max(u.height()) * 0.05 + 1.0, u.width().max(u.height()) * 0.05 + 1.0);
+        to = st.selection.items.iter().find_map(|id| layout.slot(st.doc.find(*id)?.spread)).map(|s| s.spread);
     }
     fit_bounds(app, rect, b);
+    if let Some(sr) = to {
+        went_to(app, sr);
+    }
 }
 
 /// Zoom and scroll so canvas rectangle `b` fills the canvas `rect`.
@@ -58,8 +63,7 @@ fn fit_bounds(app: &mut DesignApp, rect: Rect, b: DRect) {
 pub fn show_spread(app: &mut DesignApp, r: SpreadRef) {
     let Some(st) = app.session.active() else { return };
     let Some(b) = st.canvas_layout().slot(r).map(|s| s.bounds) else { return };
-    clear_target(app);
-    took_parent(app, r);
+    went_to(app, r);
     match app.canvas_rect {
         Some(rect) => fit_bounds(app, rect, b),
         None => {
@@ -72,7 +76,13 @@ pub fn show_spread(app: &mut DesignApp, r: SpreadRef) {
 
 /// Index of the slot of the targeted page, else of the slot nearest the view centre.
 pub fn current_slot(app: &DesignApp, layout: &CanvasLayout) -> Option<usize> {
-    held_target(app, layout).map(|h| h.slot).or_else(|| slot_near_centre(app.view()?, app.canvas_rect?, layout))
+    held_target(app, layout).map(|h| h.slot).or_else(|| middle_slot(app, layout))
+}
+
+/// Index of the slot in the middle of the view, whichever page is current: what measures the canvas
+/// as it is seen goes by it (the rulers, the zero point, a guide's readout).
+pub(super) fn middle_slot(app: &DesignApp, layout: &CanvasLayout) -> Option<usize> {
+    slot_near_centre(app.view()?, app.canvas_rect?, layout)
 }
 
 /// Where a target that still holds is in a layout.
@@ -112,13 +122,12 @@ fn held_target(app: &DesignApp, layout: &CanvasLayout) -> Option<Held> {
     (target.kept || in_middle || (unmoved() && seen())).then_some(Held { slot: i, page: pi, in_middle })
 }
 
-/// The part of canvas rectangle `b` that `view`, in a canvas of size `rect`, shows.
+/// The part of canvas rectangle `b` that `view` shows. `rect` is the unrotated view, as `Xf::new`
+/// takes it, so its sides are already those of a view turned by a quarter.
 fn part_in_view(view: &View, rect: Rect, b: DRect) -> Option<DRect> {
     let (w, h) = (rect.width() as f64 / view.zoom, rect.height() as f64 / view.zoom);
-    let c = Point::new(view.origin.x + w / 2.0, view.origin.y + h / 2.0);
-    // A quarter turn of the view swaps its sides about its centre.
-    let (w, h) = if view.rotation % 2 == 1 { (h, w) } else { (w, h) };
-    let part = DRect::new(b.x0.max(c.x - w / 2.0), b.y0.max(c.y - h / 2.0), b.x1.min(c.x + w / 2.0), b.y1.min(c.y + h / 2.0));
+    let o = view.origin;
+    let part = DRect::new(b.x0.max(o.x), b.y0.max(o.y), b.x1.min(o.x + w), b.y1.min(o.y + h));
     (part.x1 > part.x0 && part.y1 > part.y0).then_some(part)
 }
 
@@ -183,12 +192,20 @@ fn took_parent(app: &mut DesignApp, sr: SpreadRef) {
     crate::panels::pages::select_parent_row(app, id);
 }
 
+/// The view went to something on spread `sr`, and no page of it in particular.
+fn went_to(app: &mut DesignApp, sr: SpreadRef) {
+    clear_target(app);
+    took_parent(app, sr);
+}
+
 /// Parent `id` was picked in the Pages panel: while parents are edited it is the current one, though
 /// the view stays.
 pub(crate) fn keep_parent(app: &mut DesignApp, id: designcraft_doc::SpreadId) {
     let Some(st) = app.session.active().filter(|st| st.editing_parents) else { return };
     let Some((i, sp)) = st.doc.parents.iter().enumerate().find(|(_, p)| p.id == id) else { return };
-    let page = sp.pages.first().map(|p| p.id);
+    // The page the Page tool holds on that parent stays the one.
+    let held = st.selection.parent_page.filter(|(parent, _)| *parent == id).map_or(0, |(_, pi)| pi);
+    let page = sp.pages.get(held).or(sp.pages.first()).map(|p| p.id);
     took_parent(app, SpreadRef::Parent(i));
     if let Some(page) = page {
         target_page(app, page);
@@ -585,8 +602,7 @@ fn centre_spread_rect(app: &mut DesignApp, spread: SpreadRef, r: DRect) {
         let x = if b.x1 > v.origin.x && b.x0 < v.origin.x + w { v.origin.x } else { b.center().x - w / 2.0 };
         v.origin = Point::new(x, b.center().y - h / 2.0);
     }
-    clear_target(app);
-    took_parent(app, spread);
+    went_to(app, spread);
 }
 
 /// Screen points kept between the caret and the edge of the view when the view follows it.
@@ -632,11 +648,14 @@ pub(crate) fn follow_caret(app: &mut DesignApp, ctx: &egui::Context, rect: Rect)
     };
     let dx = shift(a.x.min(b.x), a.x.max(b.x), area.min.x, area.max.x);
     let dy = shift(a.y.min(b.y), a.y.max(b.y), area.min.y, area.max.y);
-    if (dx == 0.0 && dy == 0.0) || !dx.is_finite() || !dy.is_finite() || v.zoom <= 0.0 {
-        return;
-    }
-    if let Some(v) = app.view_mut() {
+    let off = (dx != 0.0 || dy != 0.0) && dx.is_finite() && dy.is_finite() && v.zoom > 0.0;
+    if let Some(v) = app.view_mut().filter(|_| off) {
         v.origin = Point::new(v.origin.x + f64::from(dx) / v.zoom, v.origin.y + f64::from(dy) / v.zoom);
+    }
+    // The parent the caret went to is the current one, in view already or not.
+    let on = app.session.active().filter(|st| st.editing_parents).and_then(|st| st.canvas_layout().spread_at(top));
+    if on.is_some_and(|(sr, _)| current_spread(app) != Some(sr)) {
+        target_pressed_page(app, top, None);
     }
 }
 
@@ -746,8 +765,7 @@ fn centre_spread(app: &mut DesignApp, delta: isize) {
     let layout = st.canvas_layout();
     let Some((sr, b)) = layout.slots.get(to).map(|s| (s.spread, s.bounds)) else { return };
     centre_on(app, b.center());
-    clear_target(app);
-    took_parent(app, sr);
+    went_to(app, sr);
 }
 
 pub fn zoom_at(app: &mut DesignApp, screen: Pos2, factor: f64) {

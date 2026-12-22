@@ -290,15 +290,29 @@ pub(crate) fn select_parent_row(app: &mut DesignApp, id: SpreadId) {
     }
 }
 
-/// While parents are edited and no pages are selected, the current parent's row is the selected one, so that it still is
-/// after they are left.
+/// Keeps the parents list in step with Edit Parents. While parents are edited and no pages are selected, the current
+/// parent's row is the selected one, so that it still is after they are left. Leaving them without a page picked leaves
+/// the page selection unset, so that the page commands act on the current page.
 pub(crate) fn follow_parent(app: &mut DesignApp) {
-    let Some(st) = app.session.active().filter(|st| st.editing_parents) else { return };
-    if explicit_selection(app, &st.doc).is_some_and(|pages| !pages.is_empty()) {
+    let Some(st) = app.session.active() else { return };
+    let uid = st.uid;
+    let picked = explicit_selection(app, &st.doc);
+    if !st.editing_parents {
+        if app.ui.pages_parents_edited == Some(uid) {
+            app.ui.pages_parents_edited = None;
+            if picked.is_some_and(|pages| pages.is_empty()) {
+                app.ui.pages_selection = None;
+            }
+        }
         return;
     }
-    if let Some(id) = target_parent(app, &st.doc) {
-        app.ui.pages_selected_parent = Some((st.uid, id));
+    let row = target_parent(app, &st.doc);
+    app.ui.pages_parents_edited = Some(uid);
+    if picked.is_none_or(|pages| pages.is_empty())
+        && let Some(id) = row
+        && selected_parent(app) != Some(id)
+    {
+        select_parent_row(app, id);
     }
 }
 

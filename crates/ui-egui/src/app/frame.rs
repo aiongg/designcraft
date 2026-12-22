@@ -252,6 +252,8 @@ impl DesignApp {
                 self.focus_pane = 0;
             }
             canvas::show(self, ui);
+            // The panels drawn after it act on the pane the commands do.
+            self.switch_pane(self.focus_pane);
         }
     }
 }
