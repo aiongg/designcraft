@@ -421,7 +421,7 @@ pub fn menu_item_enabled(app: &DesignApp, id: &str, params: &Value) -> bool {
 }
 
 /// Why a menu row can't be chosen, where the row says it (its tooltip and accessible description).
-pub(crate) fn menu_row_refusal(app: &DesignApp, id: &str, params: &Value) -> Option<String> {
+pub fn menu_row_refusal(app: &DesignApp, id: &str, params: &Value) -> Option<String> {
     let why = crate::soft_proof::row_refusal(app, id, params)?;
     Some(crate::i18n::tr(&app.ui.language, why).to_owned())
 }

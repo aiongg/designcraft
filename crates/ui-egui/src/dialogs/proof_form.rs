@@ -253,8 +253,12 @@ fn preserve(ui: &mut Ui, lang: &str, proof: &ProofSetup, focus: &str) -> Edited 
     let no_rgb = (!target.is_rgb_device()).then_some("Needs an RGB device: sRGB or an RGB profile");
     let cmyk = option_box(ui, lang, "preserveCmyk", "Preserve CMYK Numbers", proof.preserve_cmyk, no_cmyk, focus);
     let rgb = option_box(ui, lang, "preserveRgb", "Preserve RGB Numbers", proof.preserve_rgb, no_rgb, focus);
-    if proof.preserve_cmyk || proof.preserve_rgb {
-        let note = "On screen, preserved numbers are recovered from the displayed colors. A printed proof uses the exact numbers.";
+    let note = if proof.preserve_cmyk {
+        Some("On screen, preserved numbers are recovered from the displayed colors. A printed proof uses the exact numbers.")
+    } else {
+        proof.preserve_rgb.then_some("Preserved numbers are recovered from the displayed colors, on screen and in a printed proof.")
+    };
+    if let Some(note) = note {
         message(ui, crate::i18n::tr(lang, note));
     }
     cmyk.or(rgb)
