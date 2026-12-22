@@ -108,6 +108,7 @@ impl Renderer {
             }
             _ => RenderContext::new_with(w, h, vello_cpu::RenderSettings { num_threads: self.threads, ..Default::default() }),
         };
+        opts.set_smoothing(&mut ctx);
         let mt = ctx.render_settings().num_threads > 0;
         RICH_BLACK.with(|r| r.set(opts.rich_black));
         PLATE.with(|p| p.set(opts.plate));

@@ -45,6 +45,8 @@ pub struct RenderOptions {
     /// When `Some`, draw only this anchored object (when it composes in a visible, printable text
     /// frame on the spread), preserving its ancestor clips.
     pub only_anchored: Option<designcraft_doc::AnchoredSel>,
+    /// Smooth the edges of text and shapes. Off, a pixel is painted or not.
+    pub anti_alias: bool,
     /// Draw text smaller than this many pixels as grey bars ("greeking"); 0 = never.
     pub greek_below_px: f64,
     /// Drop shadow on pages (screen view).
@@ -94,6 +96,14 @@ pub struct RenderOptions {
     /// embedded, when the proxy has the pixels the size drawn needs, without decoding the
     /// original (the Pages panel's thumbnails).
     pub proxies: bool,
+}
+
+impl RenderOptions {
+    /// Turns edge smoothing in `ctx` on or off, for each context edges are drawn into.
+    pub(crate) fn set_smoothing(&self, ctx: &mut vello_cpu::RenderContext) {
+        // Half covered or more is painted.
+        ctx.set_aliasing_threshold((!self.anti_alias).then_some(127));
+    }
 }
 
 /// View › Display Performance: how placed graphics and effects are drawn on screen.

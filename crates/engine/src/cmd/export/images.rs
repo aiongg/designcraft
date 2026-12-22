@@ -3,12 +3,14 @@
 
 use std::collections::HashSet;
 
+use designcraft_compose::FrameText;
 use designcraft_doc::{AnchoredSel, Content, Document, Item, ItemId, SpreadRef};
-use designcraft_geom::Rect;
-use designcraft_render::{ImageColor, MAX_PAGE_PIXELS, MAX_SIDE, Renderer};
+use designcraft_geom::{Affine, Rect, Unit, format_measure_prec};
+use designcraft_render::{ImageColor, ImageFileOptions, MAX_PAGE_PIXELS, MAX_SIDE, Renderer};
 
 use super::formats::write_file;
 use super::jobs::{ExportErrorKind, Step, blame, step};
+use super::names::{NameParts, file_names};
 use super::pdf::pages_param;
 use super::{Result, Session, Value, bad, json};
 use crate::cmd::preflight;
@@ -17,6 +19,10 @@ const MIN_PPI: f64 = 72.0;
 const MAX_PPI: f64 = 1200.0;
 const DEFAULT_PPI: f64 = 300.0;
 const DEFAULT_QUALITY: u8 = 85;
+/// The JPEG qualities that have a name.
+const QUALITIES: [(&str, u8); 4] = [("maximum", 100), ("high", DEFAULT_QUALITY), ("medium", 70), ("low", 50)];
+const DEFAULT_SUFFIX: &str = "-^P";
+const MAX_SUFFIX_CHARS: usize = 80;
 
 /// Base64 an export with no `path` returns in all. Every image is held in the response at once,
 /// where a path export holds one image at a time and lets go: a text-filled letter page is 5 MiB
@@ -63,6 +69,8 @@ struct Target {
     label: String,
     /// What it shows, as a message names it (`page 3`, `the selection`).
     subject: String,
+    /// The size of what was asked for, in points: `rect` without the part pixels it was grown by.
+    size: (f64, f64),
 }
 
 fn page_range_label(pages: &[usize]) -> Option<String> {
@@ -279,8 +287,13 @@ pub(super) fn export_jpeg(s: &mut Session, p: &Value) -> Result<Value> {
 /// A switch given as anything but true or false is refused: `"true"` or `1` read as false
 /// exported without what was asked for.
 fn flag(id: &str, p: &Value, k: &str) -> Result<bool> {
+    flag_or(id, p, k, false)
+}
+
+/// [`flag`] for a switch that is `default` when it isn't given.
+fn flag_or(id: &str, p: &Value, k: &str, default: bool) -> Result<bool> {
     match p.get(k) {
-        None | Some(Value::Null) => Ok(false),
+        None | Some(Value::Null) => Ok(default),
         Some(Value::Bool(b)) => Ok(*b),
         Some(v) => Err(bad(id, format!("{k} must be true or false, not {v}"))),
     }
@@ -333,7 +346,13 @@ fn color_param(id: &str, p: &Value, kind: Kind) -> Result<ImageColor> {
 /// What an image export asks for, checked: the images it makes and the options of each.
 struct Plan {
     targets: Vec<Target>,
+    /// What the targets are called in file names.
+    names: Vec<NameParts>,
+    suffix: String,
     quality: u8,
+    progressive: bool,
+    embed_profile: bool,
+    anti_alias: bool,
     color: ImageColor,
     transparent: bool,
     path: Option<String>,
@@ -342,7 +361,141 @@ struct Plan {
     drawn: Option<HashSet<ItemId>>,
 }
 
+impl Plan {
+    /// The files written at `path`, one per target.
+    fn files(&self, path: &str) -> Vec<String> {
+        file_names(path, &self.suffix, &self.names, false)
+    }
+}
+
+/// `suffix`: what several files are named by.
+fn suffix_param(id: &str, p: &Value) -> Result<String> {
+    match p.get("suffix") {
+        None | Some(Value::Null) => Ok(DEFAULT_SUFFIX.into()),
+        Some(Value::String(v)) if v.chars().count() <= MAX_SUFFIX_CHARS => Ok(v.clone()),
+        Some(Value::String(_)) => Err(bad(id, format!("suffix is limited to {MAX_SUFFIX_CHARS} characters"))),
+        Some(v) => Err(bad(id, format!("suffix must be text, not {v}"))),
+    }
+}
+
+fn quality_param(id: &str, p: &Value) -> Result<u8> {
+    let given = match p.get("quality") {
+        None | Some(Value::Null) => return Ok(DEFAULT_QUALITY),
+        Some(v) => v,
+    };
+    let number = given.as_u64().filter(|q| (1..=100).contains(q)).map(|q| q as u8);
+    let named = || QUALITIES.iter().find(|(name, _)| given.as_str().is_some_and(|v| v.eq_ignore_ascii_case(name))).map(|(_, q)| *q);
+    number
+        .or_else(named)
+        .ok_or_else(|| bad(id, format!("quality must be a whole number from 1 to 100, or maximum, high, medium or low, not {given}")))
+}
+
+fn progressive_param(id: &str, p: &Value) -> Result<bool> {
+    match p.get("jpegFormat") {
+        None | Some(Value::Null) => Ok(false),
+        Some(v) => match v.as_str() {
+            Some("baseline") => Ok(false),
+            Some("progressive") => Ok(true),
+            _ => Err(bad(id, format!("jpegFormat must be baseline or progressive, not {v}"))),
+        },
+    }
+}
+
+/// A size as `^S` writes it: `210x297mm`, up to two decimals.
+fn size_text((width, height): (f64, f64), unit: Unit) -> String {
+    let (w, h) = (format_measure_prec(width, unit, 2), format_measure_prec(height, unit, 2));
+    format!("{}x{h}", w.strip_suffix(unit.suffix()).unwrap_or(&w)).replace(' ', "")
+}
+
+/// The highest resolution, in ppi, of the placed raster images `targets` draw, at the size each is
+/// placed. `drawn` limits it to those objects.
+fn highest_image_ppi(s: &Session, doc: &Document, targets: &[Target], drawn: Option<&HashSet<ItemId>>) -> Option<f64> {
+    struct Search<'a> {
+        s: &'a Session,
+        doc: &'a Document,
+        drawn: Option<&'a HashSet<ItemId>>,
+        best: Option<f64>,
+    }
+    impl Search<'_> {
+        /// `area`: the part of the spread exported; `None` inside text, which is where its frame is.
+        fn item(&mut self, it: &Item, parent: Affine, area: Option<Rect>, depth: usize) {
+            if depth >= 64 || it.hidden || it.nonprinting {
+                return;
+            }
+            let xf = parent * it.xf;
+            let shown = area.is_none_or(|a| {
+                let seen = a.intersect(xf.transform_rect_bbox(it.inner_bounds()));
+                seen.width() > 0.0 && seen.height() > 0.0
+            });
+            if shown {
+                match &it.content {
+                    Content::Graphic(g) if self.drawn.is_none_or(|d| d.contains(&it.id)) => {
+                        let asset = self.doc.assets.get(&g.asset);
+                        // The pixels of a vector graphic are only its preview's.
+                        let vector = |mime: &str| matches!(mime, "application/pdf" | "image/svg+xml" | "application/postscript");
+                        let [xx, yx, ..] = (xf * g.xf).as_coeffs();
+                        let inches = xx.hypot(yx) * g.size.0 / 72.0;
+                        if let Some((across, _)) = asset.filter(|a| !vector(&a.mime)).and_then(|a| a.pixels)
+                            && inches > 0.0
+                        {
+                            let ppi = f64::from(across) / inches;
+                            self.best = Some(self.best.map_or(ppi, |best| best.max(ppi)));
+                        }
+                    }
+                    Content::Text(tf) => {
+                        let composed = self.s.cache.get(self.doc, tf.story, None);
+                        if let Some(text) = composed.frame(it.id) {
+                            self.text(text, xf, depth + 1);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            for child in it.shown_children() {
+                self.item(child, xf, area, depth + 1);
+            }
+        }
+
+        /// The objects in `text`, at the scale of `xf`; where they are makes no difference.
+        fn text(&mut self, text: &FrameText, xf: Affine, depth: usize) {
+            if depth >= 64 {
+                return;
+            }
+            for o in &text.objects {
+                self.item(&o.object.item, xf, None, depth + 1);
+            }
+            let cells = text.tables.iter().flat_map(|t| t.cells.iter().map(|c| &c.text));
+            for inner in cells.chain(text.notes.iter().map(|n| &n.text)).filter_map(|t| t.frames.first()) {
+                self.text(inner, xf, depth + 1);
+            }
+        }
+    }
+    let mut search = Search { s, doc, drawn, best: None };
+    let printed = |it: &Item| doc.layer(it.layer).is_none_or(|l| l.visible && l.printable);
+    for t in targets {
+        let Some(sp) = doc.spread(t.spread) else { continue };
+        for it in sp.items.iter().filter(|it| printed(it)) {
+            search.item(it, Affine::IDENTITY, Some(t.rect), 0);
+        }
+        // Objects exported on their own have no parent items around them.
+        for page in (0..sp.pages.len()).filter(|_| drawn.is_none()) {
+            for shown in doc.shown_parent_items(t.spread, page).iter().filter(|p| printed(p.item)) {
+                search.item(shown.item, Affine::translate((shown.dx, 0.0)), Some(t.rect), 0);
+            }
+        }
+    }
+    search.best
+}
+
 fn plan(s: &Session, p: &Value, id: &str, kind: Kind) -> Result<Plan> {
+    if p.get("ppi").and_then(Value::as_str) == Some("images") {
+        // What is exported doesn't depend on the resolution: it is found at the lowest one.
+        let lowest = plan(s, &crate::cmd::with_param(p, "ppi", json!(MIN_PPI)), id, kind)?;
+        let highest = highest_image_ppi(s, &s.doc()?.doc, &lowest.targets, lowest.drawn.as_ref());
+        let ppi = highest.map_or(DEFAULT_PPI, |ppi| ppi.round().clamp(MIN_PPI, MAX_PPI));
+        return plan(s, &crate::cmd::with_param(p, "ppi", json!(ppi)), id, kind);
+    }
+    let by_name = p.get("pageNumbering").and_then(Value::as_str) == Some("section");
     let p = &super::settings::page_numbering(s, id, p)?;
     let st = s.doc()?;
     let count = st.doc.page_count();
@@ -351,16 +504,10 @@ fn plan(s: &Session, p: &Value, id: &str, kind: Kind) -> Result<Plan> {
         Some(v) => v
             .as_f64()
             .filter(|v| v.is_finite() && (MIN_PPI..=MAX_PPI).contains(v))
-            .ok_or_else(|| bad(id, format!("ppi must be a number from {MIN_PPI} to {MAX_PPI}, not {v}")))?,
+            .ok_or_else(|| bad(id, format!("ppi must be a number from {MIN_PPI} to {MAX_PPI}, or \"images\", not {v}")))?,
     };
-    let quality = match p.get("quality") {
-        None | Some(Value::Null) => DEFAULT_QUALITY,
-        Some(v) => v
-            .as_u64()
-            .filter(|q| (1..=100).contains(q))
-            .map(|q| q as u8)
-            .ok_or_else(|| bad(id, format!("quality must be a whole number from 1 to 100, not {v}")))?,
-    };
+    let (quality, progressive, suffix) = (quality_param(id, p)?, progressive_param(id, p)?, suffix_param(id, p)?);
+    let (embed_profile, anti_alias) = (flag_or(id, p, "embedProfile", true)?, flag_or(id, p, "antiAlias", true)?);
     let color = color_param(id, p, kind)?;
     for key in ["includeHiddenSpreads", "simulateOverprint"] {
         if flag(id, p, key)? {
@@ -432,11 +579,12 @@ fn plan(s: &Session, p: &Value, id: &str, kind: Kind) -> Result<Plan> {
             };
             let pages = spread_pages(&st.doc, sr);
             let label = target_label(sr, &pages, "selection");
+            let size = (rect.width(), rect.height());
             let (rect, pixels) = selection_pixels(rect, ppi, width, height).ok_or_else(|| bad(id, size_error(subject, ppi, width, height)))?;
             let ppi = target_dpi(rect, pixels, ppi, width, height);
             let dpi = checked_dpi(subject, ppi, kind, color, &mut plan_warnings);
             let subject = subject.to_string();
-            vec![Target { spread: sr, rect, pixels, ppi, dpi, only: None, only_anchored: Some(anchored), paper: false, pages, label, subject }]
+            vec![Target { spread: sr, rect, pixels, ppi, dpi, only: None, only_anchored: Some(anchored), paper: false, pages, label, subject, size }]
         } else {
             let mut by_spread: Vec<(SpreadRef, Vec<ItemId>)> = Vec::new();
             for item_id in ids {
@@ -461,11 +609,12 @@ fn plan(s: &Session, p: &Value, id: &str, kind: Kind) -> Result<Plan> {
                     plan_warnings.push(format!("Selection on {label} has nothing printable and was skipped."));
                     continue;
                 };
+                let size = (rect.width(), rect.height());
                 let (rect, pixels) = selection_pixels(rect, ppi, width, height).ok_or_else(|| bad(id, size_error(subject, ppi, width, height)))?;
                 let ppi = target_dpi(rect, pixels, ppi, width, height);
                 let dpi = checked_dpi(subject, ppi, kind, color, &mut plan_warnings);
                 let (only, subject) = (Some(spread_ids), subject.to_string());
-                out.push(Target { spread: sr, rect, pixels, ppi, dpi, only, only_anchored: None, paper: false, pages, label, subject });
+                out.push(Target { spread: sr, rect, pixels, ppi, dpi, only, only_anchored: None, paper: false, pages, label, subject, size });
             }
             if out.is_empty() {
                 return Err(bad(id, NOTHING));
@@ -500,7 +649,8 @@ fn plan(s: &Session, p: &Value, id: &str, kind: Kind) -> Result<Plan> {
         let pixels = target_pixels(rect, ppi, width, height).ok_or_else(|| bad(id, size_error(&subject, ppi, width, height)))?;
         let ppi = target_dpi(rect, pixels, ppi, width, height);
         let dpi = checked_dpi(&subject, ppi, kind, color, &mut plan_warnings);
-        vec![Target { spread: sr, rect, pixels, ppi, dpi, only: None, only_anchored: None, paper: !transparent, pages, label, subject }]
+        let (paper, size) = (!transparent, (rect.width(), rect.height()));
+        vec![Target { spread: sr, rect, pixels, ppi, dpi, only: None, only_anchored: None, paper, pages, label, subject, size }]
     } else {
         let pages = pages_param(id, p, count)?.unwrap_or_else(|| (0..count).collect());
         if pages.is_empty() {
@@ -528,8 +678,8 @@ fn plan(s: &Session, p: &Value, id: &str, kind: Kind) -> Result<Plan> {
                 let pixels = target_pixels(rect, ppi, width, height).ok_or_else(|| bad(id, size_error(&subject, ppi, width, height)))?;
                 let ppi = target_dpi(rect, pixels, ppi, width, height);
                 let dpi = checked_dpi(&subject, ppi, kind, color, &mut plan_warnings);
-                let paper = !transparent;
-                out.push(Target { spread: sr, rect, pixels, ppi, dpi, only: None, only_anchored: None, paper, pages: shown, label, subject });
+                let (paper, size) = (!transparent, (rect.width(), rect.height()));
+                out.push(Target { spread: sr, rect, pixels, ppi, dpi, only: None, only_anchored: None, paper, pages: shown, label, subject, size });
             }
             out
         } else {
@@ -542,22 +692,39 @@ fn plan(s: &Session, p: &Value, id: &str, kind: Kind) -> Result<Plan> {
                 let pixels = target_pixels(rect, ppi, width, height).ok_or_else(|| bad(id, size_error(&subject, ppi, width, height)))?;
                 let ppi = target_dpi(rect, pixels, ppi, width, height);
                 let dpi = checked_dpi(&subject, ppi, kind, color, &mut plan_warnings);
-                let paper = !transparent;
-                out.push(Target { spread: sr, rect, pixels, ppi, dpi, only: None, only_anchored: None, paper, pages: shown, label, subject });
+                let (paper, size) = (!transparent, (rect.width(), rect.height()));
+                out.push(Target { spread: sr, rect, pixels, ppi, dpi, only: None, only_anchored: None, paper, pages: shown, label, subject, size });
             }
             out
         }
     };
-    Ok(Plan { targets, quality, color, transparent, path, warnings: plan_warnings, drawn })
+    let unit = st.doc.settings.horizontal_units;
+    let names = targets
+        .iter()
+        .map(|t| {
+            let page = match (t.pages.first(), t.pages.last()) {
+                (Some(a), Some(b)) if by_name && a != b => format!("{}-{}", st.doc.page_name(*a), st.doc.page_name(*b)),
+                (Some(a), _) if by_name => st.doc.page_name(*a),
+                _ => t.label.clone(),
+            };
+            NameParts { page, size: size_text(t.size, unit) }
+        })
+        .collect();
+    let warnings = plan_warnings;
+    Ok(Plan { targets, names, suffix, quality, progressive, embed_profile, anti_alias, color, transparent, path, warnings, drawn })
 }
 
-/// The labels (`3`, `2-3`) the images of an export of `p` are numbered by, once its options are
-/// checked: the same refusals as running `file.exportPng` (`png`) or `file.exportJpeg`, and
-/// nothing is rendered or written. With several images, [`file_name`] puts each label into the
-/// file's name.
-pub fn image_labels(s: &Session, png: bool, p: &Value) -> Result<Vec<String>> {
-    let (id, kind) = if png { ("file.exportPng", Kind::Png) } else { ("file.exportJpeg", Kind::Jpeg) };
-    Ok(plan(s, p, id, kind)?.targets.into_iter().map(|t| t.label).collect())
+/// The files the image export `command` (`file.exportPng`, …) writes with `p`, in order, once its
+/// options are checked: the same refusals as running it, and nothing is rendered or written.
+/// Without a `path` they are named beside `image`.
+pub fn image_files(s: &Session, command: &'static str, p: &Value) -> Result<Vec<String>> {
+    let kind = match command {
+        "file.exportPng" => Kind::Png,
+        "file.exportJpeg" => Kind::Jpeg,
+        _ => return Err(bad(command, "not an image export")),
+    };
+    let plan = plan(s, p, command, kind)?;
+    Ok(plan.files(plan.path.as_deref().unwrap_or("image")))
 }
 
 fn color_name(color: ImageColor) -> &'static str {
@@ -586,7 +753,10 @@ pub(super) fn image_preview(s: &mut Session, p: &Value) -> Result<Value> {
 
 fn export_images(s: &mut Session, p: &Value, id: &str, kind: Kind) -> Result<Value> {
     let st = s.doc()?;
-    let Plan { targets, quality, color, transparent, path, warnings: plan_warnings, drawn } = plan(s, p, id, kind)?;
+    let plan = plan(s, p, id, kind)?;
+    let files = plan.path.as_deref().map(|path| plan.files(path));
+    let Plan { targets, quality, progressive, embed_profile, anti_alias, color, transparent, warnings: plan_warnings, drawn, .. } = plan;
+    let cms = designcraft_color::cms::for_document(&st.doc.color_profiles);
 
     let shown: Vec<usize> = targets.iter().flat_map(|t| t.pages.iter().copied()).collect();
     let mut warnings = plan_warnings;
@@ -595,10 +765,10 @@ fn export_images(s: &mut Session, p: &Value, id: &str, kind: Kind) -> Result<Val
         warnings.extend(preflight::missing_glyph_warnings_among(&st.doc, &s.cache, Some(&shown), drawn.as_ref()));
     }
 
+    let file_options = |dpi| ImageFileOptions { dpi, jpeg_quality: quality, jpeg_progressive: progressive, embed_profile };
     let mut renderer = Renderer::new();
     let mut out = Vec::new();
     let mut inline = 0;
-    let numbered = targets.len() > 1;
     for (at, t) in targets.iter().enumerate() {
         let made = (|| -> Result<Value> {
             let (label, subject) = (&t.label, &t.subject);
@@ -612,6 +782,7 @@ fn export_images(s: &mut Session, p: &Value, id: &str, kind: Kind) -> Result<Val
                 background: (!transparent).then_some([255, 255, 255, 255]),
                 only: t.only.clone(),
                 only_anchored: t.only_anchored,
+                anti_alias,
                 ..Default::default()
             };
             // The rendered pixels are let go once encoded, before the file is written or turned
@@ -623,7 +794,7 @@ fn export_images(s: &mut Session, p: &Value, id: &str, kind: Kind) -> Result<Val
                 })?;
                 let bytes = match kind {
                     Kind::Png => img.to_png_with_dpi(color, t.dpi),
-                    Kind::Jpeg => img.to_jpeg_with_dpi(quality, color, t.dpi, &designcraft_color::cms::for_document(&st.doc.color_profiles)),
+                    Kind::Jpeg => img.to_jpeg_with(color, &cms, &file_options(t.dpi)),
                 }
                 .map_err(|e| bad(id, format!("{subject}: {e}")))?;
                 (img.width, img.height, bytes)
@@ -639,12 +810,11 @@ fn export_images(s: &mut Session, p: &Value, id: &str, kind: Kind) -> Result<Val
                 entry["items"] = t.only.iter().flatten().copied().chain(anchored).map(|i| i.0).collect();
                 entry["rect"] = json!([t.rect.x0, t.rect.y0, t.rect.x1, t.rect.y1]);
             }
-            match &path {
-                Some(path) => {
-                    let file = file_name(path, label, numbered);
+            match files.as_ref().and_then(|files| files.get(at)) {
+                Some(file) => {
                     // Through the helper, which says there is no file system on the web.
-                    write_file(&file, &bytes)?;
-                    entry["path"] = file.into();
+                    write_file(file, &bytes)?;
+                    entry["path"] = file.as_str().into();
                 }
                 None => {
                     // Before keeping it: an export with no path holds every image's base64 at once.
@@ -657,11 +827,11 @@ fn export_images(s: &mut Session, p: &Value, id: &str, kind: Kind) -> Result<Val
         match made {
             Ok(entry) => out.push(entry),
             // The files before it stay on disk.
-            Err(e) if path.is_some() && !out.is_empty() => return Err(bad(id, format!("{e}; the {} file(s) before it were written", out.len()))),
+            Err(e) if files.is_some() && !out.is_empty() => return Err(bad(id, format!("{e}; the {} file(s) before it were written", out.len()))),
             Err(e) => return Err(e),
         }
     }
-    let key = if path.is_some() { "files" } else { "images" };
+    let key = if files.is_some() { "files" } else { "images" };
     Ok(json!({key: out, "pages": shown.len(), "warnings": warnings}))
 }
 
@@ -670,30 +840,11 @@ fn names_a_folder(path: &str) -> bool {
     matches!(path.rsplit(std::path::is_separator).next(), Some("" | "." | ".."))
 }
 
-/// `page.jpg` for one image, `page-3.jpg` for page 3 of several (`page-2-3.jpg` for the spread of
-/// pages 2 and 3): the number goes before the extension, as other layout applications name a
-/// range of pages exported as images.
-pub fn file_name(path: &str, label: &str, numbered: bool) -> String {
-    if !numbered {
-        return path.to_string();
-    }
-    // The host's path rules: a backslash is a file name character on Unix and a separator on
-    // Windows, and a dot in a folder name is no extension.
-    let file = std::path::Path::new(path);
-    match (file.file_stem(), file.extension()) {
-        (Some(stem), Some(ext)) => {
-            let name = format!("{}-{label}.{}", stem.to_string_lossy(), ext.to_string_lossy());
-            file.with_file_name(name).to_string_lossy().into_owned()
-        }
-        _ => format!("{path}-{label}"),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use serde_json::json;
 
-    use super::{MAX_INLINE_BYTES, file_name, inline_total};
+    use super::{MAX_INLINE_BYTES, inline_total};
     use crate::Session;
     use crate::cmd::base64_decode;
 
@@ -833,7 +984,7 @@ mod tests {
         refused(&mut s, "file.exportPng", json!({"quality": 50}), "unknown parameter `quality`");
         refused(&mut s, "file.exportJpeg", json!({"transparent": true}), "unknown parameter `transparent`");
         refused(&mut s, "file.exportJpeg", json!({"colorSpace": "lab"}), "colorSpace must be");
-        for q in [json!(0), json!(101), json!(2.5), json!("high")] {
+        for q in [json!(0), json!(101), json!(2.5), json!("fine")] {
             refused(&mut s, "file.exportJpeg", json!({"quality": q}), "quality must be");
         }
         refused(&mut s, "file.exportJpeg", json!({"ppi": 5000}), "ppi must be");
@@ -995,19 +1146,6 @@ mod tests {
         assert!(err.contains("1 file(s) before it were written"), "{err}");
         assert!(dir.join("out-1.jpg").is_file());
         let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    /// The page number goes before the extension; a dot in a folder name is not an extension.
-    #[test]
-    fn file_names_carry_the_page_number_only_when_there_are_several() {
-        assert_eq!(file_name("out.png", "3", true), "out-3.png");
-        assert_eq!(file_name("out.png", "1", false), "out.png");
-        assert_eq!(file_name("out.png", "2-3", true), "out-2-3.png");
-        assert_eq!(file_name("dir.v2/out", "2", true), "dir.v2/out-2");
-        assert_eq!(file_name("out", "2", true), "out-2");
-        assert_eq!(file_name("dir/.png", "2", true), "dir/.png-2", "a name that is only an extension has no stem");
-        #[cfg(unix)]
-        assert_eq!(file_name("weird\\.png", "1", true), "weird\\-1.png", "a backslash is part of the name on Unix");
     }
 
     /// Selection export renders only the selected objects (single, multiple, grouped, or direct-
