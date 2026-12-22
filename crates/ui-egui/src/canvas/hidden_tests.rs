@@ -97,6 +97,22 @@ fn unhiding_a_spread_whose_pages_regroup_keeps_the_view_and_says_so() {
     assert!(!app.ui.status.contains("Spread hidden"), "{}", app.ui.status);
 }
 
+/// The page hidden pairs with a hidden one, which is no page moved into a hidden spread.
+#[test]
+fn hiding_a_page_beside_a_hidden_one_says_so_and_so_does_undo() {
+    let mut h = with_hidden_spread(6);
+    let app = h.state_mut();
+    // Pages 1 | 2-3 | 4 | (5) | (6) | 7 | 8-9.
+    app.run("layout.pages.insert", json!({"after": 0})).unwrap();
+    let spreads = app.session.active().unwrap().doc.spreads.len();
+    app.status("");
+    app.run("layout.spreadVisibility", json!({"pages": [4], "hidden": true})).unwrap();
+    assert_eq!(app.session.active().unwrap().doc.spreads.len(), spreads - 1, "4 and 5 share a spread");
+    assert!(app.ui.status.contains("Show Hidden Spreads"), "{}", app.ui.status);
+    app.run("edit.undo", json!({})).unwrap();
+    assert_eq!(app.ui.status, "Spread shown");
+}
+
 #[test]
 fn hiding_the_spread_in_view_goes_to_the_next_one_and_deselects_what_was_on_it() {
     let mut h = zoomed_out(8);
