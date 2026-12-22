@@ -1,6 +1,6 @@
 //! Islands, standalone pages, the document's shuffle setting and hidden spreads, through the
 //! commands. What each page change does to spreads is tested against a model in designcraft-doc.
-use designcraft_doc::PageId;
+use designcraft_doc::{ItemId, PageId};
 use designcraft_engine::Session;
 use serde_json::{Value, json};
 
@@ -170,4 +170,36 @@ fn moving_the_last_visible_pages_to_a_document_changes_neither() {
     s.set_active(0);
     assert!(s.execute("layout.pages.moveToDocument", &json!({"pages": [0], "document": 1})).is_err());
     assert_eq!((s.documents()[0].doc.page_count(), s.documents()[1].doc.page_count()), (3, 1));
+}
+
+fn two_frames_one_hidden(lay_out_hidden: bool) -> (Session, u64, u64) {
+    let mut s = session(3);
+    let mut frame =
+        |spread: usize| s.execute("frame.create", &json!({"spread": spread, "rect": [50, 50, 150, 150]})).unwrap()["id"].as_u64().unwrap();
+    let (shown, hidden) = (frame(0), frame(1));
+    s.execute("layout.spreadVisibility", &json!({"spreads": [1], "hidden": true})).unwrap();
+    s.execute("edit.deselectAll", &json!({})).unwrap();
+    s.doc_mut().unwrap().lay_out_hidden = lay_out_hidden;
+    (s, shown, hidden)
+}
+
+/// With Show Hidden Spreads off, Select All then Delete must not delete what nobody sees.
+#[test]
+fn select_all_leaves_out_hidden_spreads_the_view_does_not_show() {
+    let layer = |s: &Session| s.doc().unwrap().doc.default_layer().0;
+    for on_layer in [false, true] {
+        let (mut s, shown, hidden) = two_frames_one_hidden(false);
+        let id = layer(&s);
+        let (command, params) = if on_layer { ("layer.selectItems", json!({"id": id})) } else { ("edit.selectAll", json!({})) };
+        s.execute(command, &params).unwrap();
+        assert_eq!(s.doc().unwrap().selection.items, [ItemId(shown)], "layer {on_layer}");
+        assert!(s.doc().unwrap().doc.item(ItemId(hidden)).is_some());
+    }
+}
+
+#[test]
+fn select_all_reaches_hidden_spreads_the_view_shows() {
+    let (mut s, ..) = two_frames_one_hidden(true);
+    s.execute("edit.selectAll", &json!({})).unwrap();
+    assert_eq!(s.doc().unwrap().selection.items.len(), 2);
 }

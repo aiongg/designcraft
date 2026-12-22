@@ -23,7 +23,8 @@ pub(super) fn specs() -> Vec<CommandSpec> {
         cmd!(noundo "layer.selectItems", "Select All on Layer", [], None, "{id}", has_doc, |s, p| {
             let id = LayerId(p.get("id").and_then(Value::as_u64).unwrap_or(0));
             let st = s.doc_mut()?;
-            let ids: Vec<_> = st.doc.spreads.iter().flat_map(|sp| sp.items.iter().filter(|i| i.layer == id && !i.locked).map(|i| i.id)).collect();
+            let spreads = st.doc.spreads.iter().filter(|sp| st.lay_out_hidden || !sp.hidden);
+            let ids: Vec<_> = spreads.flat_map(|sp| sp.items.iter().filter(|i| i.layer == id && !i.locked).map(|i| i.id)).collect();
             st.selection = designcraft_doc::Selection::items(ids);
             st.bump_revision();
             ok()
