@@ -9,6 +9,7 @@ use crate::{EngineError, Result, Session};
 
 mod flatten;
 mod formats;
+mod hidden;
 mod images;
 pub use images::file_name as image_file_name;
 pub use images::image_labels;

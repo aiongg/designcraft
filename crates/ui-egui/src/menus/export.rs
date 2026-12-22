@@ -269,7 +269,7 @@ pub(super) fn export_bytes(app: &mut DesignApp, p: &Value, ext: &str, cmd: &str)
     // `warnings` is always a list, empty when nothing was reported: the engine's export
     // contract pins `"warnings": []` for the page reports, and a format that has no report
     // of its own (text, XML) would otherwise answer `null` — the same thing said two ways.
-    let out = json!({"path": path, "bytes": bytes.len(), "warnings": r["warnings"].as_array().cloned().unwrap_or_default()});
+    let out = keep_skipped(json!({"path": path, "bytes": bytes.len(), "warnings": r["warnings"].as_array().cloned().unwrap_or_default()}), &r);
     show_export_warnings(app, &path, &out);
     Ok(out)
 }
@@ -279,6 +279,19 @@ pub(super) fn export_bytes(app: &mut DesignApp, p: &Value, ext: &str, cmd: &str)
 fn show_export_warnings(app: &mut DesignApp, path: &str, result: &Value) {
     let file = std::path::Path::new(path).file_name().map_or_else(|| path.to_string(), |n| n.to_string_lossy().to_string());
     app.show_warnings("Export Warnings", &file, result);
+    if result["skippedHidden"].as_u64().is_some_and(|n| n > 0) {
+        // Without warnings the status line still holds an earlier message.
+        let warned = result["warnings"].as_array().is_some_and(|w| !w.is_empty());
+        app.status(app.with_hidden_note(if warned { app.ui.status.as_str() } else { "" }, result));
+    }
+}
+
+/// `out`, a result made for the caller, with what the engine's result `r` says of hidden spreads.
+fn keep_skipped(mut out: Value, r: &Value) -> Value {
+    if let Some(n) = r.get("skippedHidden") {
+        out["skippedHidden"] = n.clone();
+    }
+    out
 }
 
 /// View › Separations Preview (`view.separations`): updates the plate, the hidden plates and the

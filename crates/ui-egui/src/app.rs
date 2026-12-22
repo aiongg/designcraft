@@ -239,6 +239,14 @@ impl DesignApp {
         self.ui.status = s.into();
     }
 
+    /// `status`, saying after it how many pages on hidden spreads the export or print `result` left
+    /// out, if any.
+    pub(crate) fn with_hidden_note(&self, status: &str, result: &Value) -> String {
+        let Some(n) = result.get("skippedHidden").and_then(Value::as_u64).filter(|n| *n > 0) else { return status.to_string() };
+        let note = crate::i18n::tr(&self.ui.language, "{n} pages on hidden spreads were left out.").replace("{n}", &n.to_string());
+        if status.is_empty() { note } else { format!("{}. {note}", status.trim_end_matches('.')) }
+    }
+
     /// [`DesignApp::status`] for a message that comes away from the keyboard focus: the status
     /// line shows it and the polite live region says it on the next frame.
     pub fn status_announced(&mut self, s: impl Into<String>) {
