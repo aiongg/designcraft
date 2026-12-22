@@ -29,6 +29,7 @@ mod file;
 mod file_info;
 pub(crate) mod find;
 pub(crate) mod history;
+mod hit;
 pub(crate) use edit::spread_png;
 pub use edit::{ClipboardFormats, CopiedObjects, CopiedTable, copied_objects, copied_table};
 pub use find::same_find_domain;
@@ -238,6 +239,7 @@ pub fn command_specs() -> &'static [CommandSpec] {
         v.extend(editorial::specs());
         v.extend(object::specs());
         v.extend(paint::specs());
+        v.extend(hit::specs());
         v.extend(anchors::specs());
         v.extend(wrap_path::specs());
         v.extend(articles::specs());
