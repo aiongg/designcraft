@@ -641,6 +641,9 @@ fn handle_request(app: &mut DesignApp, ctx: &egui::Context, req: &ControlRequest
         "ui.dialog.set" => match app.ui.dialog.as_mut() {
             Some(d) => {
                 let Some(f) = s("field") else { return err("missing `field`") };
+                if d.id == crate::dialogs::print_dialog::ID && crate::dialogs::print_dialog::is_note(f) {
+                    return err(format!("`{f}` is the dialog's own note and can't be set"));
+                }
                 let value = p.get("value").cloned().unwrap_or(Value::Null);
                 if d.set_field(f, value) {
                     app.session.reset_find_scope();
@@ -651,6 +654,10 @@ fn handle_request(app: &mut DesignApp, ctx: &egui::Context, req: &ControlRequest
         },
         "ui.dialog.open" => {
             let Some(id) = s("id") else { return err("missing `id`") };
+            let note = p.get("fields").and_then(Value::as_object).and_then(|fields| fields.keys().find(|f| crate::dialogs::print_dialog::is_note(f)));
+            if let Some(f) = note.filter(|_| id == crate::dialogs::print_dialog::ID) {
+                return err(format!("`{f}` is the dialog's own note and can't be set"));
+            }
             // Replacing a modal cancels its transaction just like its Cancel button.
             // In particular, an uncommitted style preview must not leak into the new dialog.
             crate::dialogs::cancel(app);
@@ -854,6 +861,20 @@ mod automation_contract_tests {
         assert_eq!(call(&mut app, &ctx, "ui.dialog.confirm", json!({}))["ok"], true);
         let kept = app.run("document.outputSettings", json!({"kind": "print"})).unwrap();
         assert_eq!((&kept["settings"]["copies"], &kept["settings"]["scaling"]), (&json!(6), &json!("exact")));
+    }
+
+    /// The Print draft's own notes say which document it belongs to and what stays stored: a client can't set them.
+    #[test]
+    fn the_print_dialogs_own_notes_are_refused() {
+        let mut app = app();
+        let ctx = crate::test_window::context();
+        call(&mut app, &ctx, "ui.dialog.open", json!({"id": "print"}));
+        let before = app.ui.dialog.as_ref().unwrap().fields.clone();
+        for note in ["doc", "keptSettings", "carriedSettings", "printerChosen"] {
+            assert_eq!(call(&mut app, &ctx, "ui.dialog.set", json!({"field": note, "value": {"copies": 9}}))["ok"], false, "{note}");
+            assert_eq!(call(&mut app, &ctx, "ui.dialog.open", json!({"id": "print", "fields": { note: 1 }}))["ok"], false, "{note}");
+        }
+        assert_eq!(app.ui.dialog.as_ref().unwrap().fields, before);
     }
 
     /// `ui.dialog.open` opens Place Contact Sheet as the menu does: bare numbers are in the

@@ -272,10 +272,13 @@ impl Dialog {
     pub(crate) fn set_field(&mut self, key: &str, value: Value) -> bool {
         let before =
             (self.id == "findChange" && matches!(key, "scope" | "story" | "mode")).then(|| (find_mode(self) == "object", find_change_params(self)));
-        let print_edit = self.id == print_dialog::ID && !matches!(key, "section" | "status") && self.fields.get(key) != Some(&value);
-        if print_edit && key == "printer" {
-            print_dialog::leave_printer(self);
+        if self.id == print_dialog::ID && key == "printer" {
+            // Null and an empty name are both the system's default queue.
+            let name = value.as_str().map_or_else(|| if value.is_null() { String::new() } else { value.to_string() }, str::to_owned);
+            print_dialog::choose_printer(self, &name);
+            return false;
         }
+        let print_edit = self.id == print_dialog::ID && !matches!(key, "section" | "status") && self.fields.get(key) != Some(&value);
         if self.id == "applyParent" && matches!(key, "parent" | "pages") && self.fields.get(key) != Some(&value) {
             self.fields.remove("status");
             self.announce_status = false;
@@ -291,6 +294,10 @@ impl Dialog {
                 if let Some(Value::Object(diagonal)) = self.fields.get_mut("diagonal") {
                     diagonal.insert(k.into(), value);
                 }
+            }
+            // As in `file.print`, null leaves a print setting out.
+            _ if self.id == print_dialog::ID && value.is_null() => {
+                self.fields.remove(key);
             }
             _ => {
                 self.fields.insert(key.into(), value);
