@@ -341,6 +341,26 @@ fn links_out_of_a_root_are_refused() {
     let _ = std::fs::remove_dir_all(base);
 }
 
+/// A file in the write root that no read root covers is there all the same: a book's export doesn't
+/// replace it unasked, nor the open document it is the file of when told to.
+#[test]
+fn a_book_export_sees_the_files_of_the_write_root() {
+    let (mut server, base) = confined("book-idml", true, true);
+    let (book, out) = (base.join("in/book.dcbook"), base.join("out"));
+    let mut made = Session::new();
+    made.execute("book.new", &json!({"path": s(&book)})).unwrap();
+    made.execute("book.add", &json!({"paths": [s(&base.join("in/doc.designcraft"))]})).unwrap();
+    made.execute("book.save", &json!({})).unwrap();
+    std::fs::write(out.join("doc.idml"), b"mine").unwrap();
+    run_ok(&mut server, "book.open", json!({"path": s(&book)}));
+    refused(&mut server, "book.exportIdml", json!({"dir": s(&out)}), "already exists");
+    assert_eq!(std::fs::read(out.join("doc.idml")).unwrap(), b"mine");
+
+    run_ok(&mut server, "file.saveAs", json!({"path": s(&out.join("doc.idml"))}));
+    refused(&mut server, "book.exportIdml", json!({"dir": s(&out), "overwrite": true}), "a document of the book or open");
+    let _ = std::fs::remove_dir_all(base);
+}
+
 #[test]
 fn without_roots_nothing_is_confined() {
     let base = std::env::temp_dir().join(format!("dc-mcp-roots-none-{}", std::process::id()));
