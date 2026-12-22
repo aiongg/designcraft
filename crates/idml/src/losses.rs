@@ -123,7 +123,7 @@ fn text_kinds(d: &Document) -> Kinds {
     });
     d.styles.character.iter().for_each(|s| lost.chars(&s.chars));
     for story in d.stories.values() {
-        story.for_each_text(&mut |s| lost.story(s));
+        story.for_each_text(&mut |s: &Story| lost.story(s));
     }
     vec![
         (lost.tags, "XML tags"),
