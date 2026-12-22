@@ -2281,7 +2281,7 @@ pub(crate) fn scale_item(it: &mut Item, m: Affine, k: f64, strokes: bool) {
 
 /// Scale the object `id` and its content by `m` (see [`scale_item`]); a text frame's text takes the
 /// scale as [`scale_text_frame`] sets it.
-fn scale_object(d: &mut Document, id: ItemId, m: Affine, k: f64, strokes: bool) {
+pub(super) fn scale_object(d: &mut Document, id: ItemId, m: Affine, k: f64, strokes: bool) {
     if scale_text_frame(d, id, m, k, strokes) {
         return;
     }
@@ -3015,7 +3015,7 @@ fn reorder(s: &mut Session, p: &Value) -> Result<Value> {
 }
 
 /// Sets the layer of `it` and its group members (nesting is bounded).
-fn set_layer_deep(it: &mut Item, l: designcraft_doc::LayerId, depth: usize) {
+pub(super) fn set_layer_deep(it: &mut Item, l: designcraft_doc::LayerId, depth: usize) {
     it.layer = l;
     if depth < 64
         && let Some(kids) = it.children_mut()
@@ -3103,30 +3103,36 @@ fn can_group(s: &Session) -> std::result::Result<(), String> {
 fn group(s: &mut Session, p: &Value) -> Result<Value> {
     let ids = targets(s, p)?;
     s.edit(|d, sel| {
-        let plan = group_plan(d, &ids).map_err(|e| bad("object.group", e))?;
-        let missing = || bad("object.group", "the objects to group are gone");
-        let mut siblings = siblings_mut(d, plan.spread, &plan.parent).ok_or_else(missing)?;
-        let (Some(&back), Some(&front)) = (plan.indices.first(), plan.indices.last()) else { return Err(missing()) };
-        let layer = siblings.get(back).ok_or_else(missing)?.layer;
-        // Keep stacking order: remove front to back, then restore back-to-front order.
-        let mut kids = Vec::with_capacity(plan.indices.len());
-        for &i in plan.indices.iter().rev() {
-            if i >= siblings.len() {
-                return Err(missing());
-            }
-            kids.push(siblings.remove(i));
-        }
-        kids.reverse();
-        let gid = ItemId(d.alloc());
-        let mut g = Item::new(gid, layer, Shape::Group, designcraft_geom::PathData::default());
-        let at = (front + 1).saturating_sub(kids.len());
-        g.content = Content::Group { items: kids };
-        let mut siblings = siblings_mut(d, plan.spread, &plan.parent).ok_or_else(missing)?;
-        let len = siblings.len();
-        siblings.insert(at.min(len), Arc::new(g));
+        let gid = group_items(d, &ids)?;
         *sel = Selection::items(vec![gid]);
         Ok(json!({"id": gid.0}))
     })
+}
+
+/// Puts the objects `ids` of `d` into a new group, in their stacking order.
+pub(super) fn group_items(d: &mut Document, ids: &[ItemId]) -> Result<ItemId> {
+    let plan = group_plan(d, ids).map_err(|e| bad("object.group", e))?;
+    let missing = || bad("object.group", "the objects to group are gone");
+    let mut siblings = siblings_mut(d, plan.spread, &plan.parent).ok_or_else(missing)?;
+    let (Some(&back), Some(&front)) = (plan.indices.first(), plan.indices.last()) else { return Err(missing()) };
+    let layer = siblings.get(back).ok_or_else(missing)?.layer;
+    // Keep stacking order: remove front to back, then restore back-to-front order.
+    let mut kids = Vec::with_capacity(plan.indices.len());
+    for &i in plan.indices.iter().rev() {
+        if i >= siblings.len() {
+            return Err(missing());
+        }
+        kids.push(siblings.remove(i));
+    }
+    kids.reverse();
+    let gid = ItemId(d.alloc());
+    let mut g = Item::new(gid, layer, Shape::Group, designcraft_geom::PathData::default());
+    let at = (front + 1).saturating_sub(kids.len());
+    g.content = Content::Group { items: kids };
+    let mut siblings = siblings_mut(d, plan.spread, &plan.parent).ok_or_else(missing)?;
+    let len = siblings.len();
+    siblings.insert(at.min(len), Arc::new(g));
+    Ok(gid)
 }
 
 fn ungroup(s: &mut Session, p: &Value) -> Result<Value> {
@@ -4480,7 +4486,7 @@ fn clipping_path(s: &mut Session, p: &Value) -> Result<Value> {
             let Some(it) = d.item(*id) else { continue };
             let Some(g) = it.graphic() else { continue };
             let Some(asset) = d.assets.get(&g.asset) else { continue };
-            let Some(px) = asset.data.load().ok().and_then(|b| designcraft_render::decode_pixmap_page(&b, asset.page)) else { continue };
+            let Some(px) = designcraft_render::asset_pixels(asset) else { continue };
             // A placed PDF cropped to a box: trace that box, which graphic space spans.
             let px = match designcraft_render::shown_box(asset) {
                 // A crop too big to trace is skipped, as a graphic that fails to decode is: tracing
@@ -4492,33 +4498,24 @@ fn clipping_path(s: &mut Session, p: &Value) -> Result<Value> {
                 None => px,
             };
             let (pw, ph) = (px.width() as usize, px.height() as usize);
-            // A grid of at most 400 cells on the long side.
-            let step = (pw.max(ph) as f64 / 400.0).max(1.0);
-            let (w, h) = (((pw as f64) / step).ceil() as usize, ((ph as f64) / step).ceil() as usize);
-            let mask: Vec<bool> = (0..w * h)
-                .map(|i| {
-                    let (x, y) = (((i % w) as f64 * step) as u16, ((i / w) as f64 * step) as u16);
-                    let c = px.sample(x.min(pw as u16 - 1), y.min(ph as u16 - 1));
-                    if edges {
-                        // Un-premultiply over white: anything darker than the threshold is inside.
-                        let a = c.a as f64 / 255.0;
-                        let lum = (0.299 * c.r as f64 + 0.587 * c.g as f64 + 0.114 * c.b as f64) + 255.0 * (1.0 - a);
-                        lum < 255.0 - threshold
-                    } else {
-                        c.a as f64 > threshold
-                    }
-                })
-                .collect();
-            // The tolerance is in image pixels; the grid cells are `step` pixels.
-            let rings = designcraft_geom::trace::trace(&mask, w, h, tol / step, 4.0);
+            let rings = super::clip_source::trace_pixels((pw, ph), g.size, tol, |x, y| {
+                let c = px.sample(x as u16, y as u16);
+                if edges {
+                    // Un-premultiply over white: anything darker than the threshold is inside.
+                    let a = c.a as f64 / 255.0;
+                    let lum = (0.299 * c.r as f64 + 0.587 * c.g as f64 + 0.114 * c.b as f64) + 255.0 * (1.0 - a);
+                    lum < 255.0 - threshold
+                } else {
+                    c.a as f64 > threshold
+                }
+            });
             if rings.is_empty() {
                 return Err(bad(ID, "nothing to trace (the image is empty at this threshold)"));
             }
-            let (sx, sy) = (g.size.0 / w as f64, g.size.1 / h as f64);
             let subpaths = rings
                 .into_iter()
                 .map(|r| {
-                    let pts: Vec<Point> = r.into_iter().map(|q| g.xf * Point::new(q.x * sx, q.y * sy)).collect();
+                    let pts: Vec<Point> = r.into_iter().map(|q| g.xf * q).collect();
                     designcraft_geom::path::SubPath::polyline(&pts, true)
                 })
                 .collect();

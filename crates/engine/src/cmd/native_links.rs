@@ -126,7 +126,7 @@ enum Work {
         key: SourceKey,
         #[cfg(not(target_arch = "wasm32"))]
         bytes: PendingBytes,
-        hash: Option<String>,
+        hash: SharedHash,
         page: u32,
         proxy: bool,
     },
@@ -170,13 +170,22 @@ pub(crate) struct Pending {
     key: SourceKey,
     #[cfg(not(target_arch = "wasm32"))]
     bytes: PendingBytes,
-    hash: Option<String>,
+    hash: SharedHash,
     page: u32,
     proxy: bool,
 }
 
+/// The content hash of a file, made by the first work that needs it and shared by the works for its other pages.
+type SharedHash = Arc<std::sync::OnceLock<String>>;
+
+#[cfg(not(target_arch = "wasm32"))]
+fn shared_hash(known: Option<String>) -> SharedHash {
+    Arc::new(known.map_or_else(Default::default, std::sync::OnceLock::from))
+}
+
 /// The bytes a [`Pending`] work is made from.
 #[cfg(not(target_arch = "wasm32"))]
+#[derive(Clone)]
 enum PendingBytes {
     /// Held until the work is done.
     Held(Arc<Vec<u8>>),
@@ -189,13 +198,26 @@ impl Pending {
     /// The work for `a`, linked with `bytes` just read from its file. Video and sound get no proxy.
     #[cfg(not(target_arch = "wasm32"))]
     pub(super) fn of(a: &Asset, bytes: Arc<Vec<u8>>) -> Self {
-        Pending { key: a.data.key(), bytes: PendingBytes::Held(bytes), hash: a.link_hash.clone(), page: a.page, proxy: !media(a) }
+        Pending { key: a.data.key(), bytes: PendingBytes::Held(bytes), hash: shared_hash(a.link_hash.clone()), page: a.page, proxy: !media(a) }
     }
 
     /// The work for `a`, linked to its file, whose bytes the worker loads ([`PendingBytes::Load`]).
     #[cfg(not(target_arch = "wasm32"))]
     pub(super) fn loading(a: &Asset) -> Self {
-        Pending { key: a.data.key(), bytes: PendingBytes::Load(a.data.clone()), hash: a.link_hash.clone(), page: a.page, proxy: !media(a) }
+        let hash = shared_hash(a.link_hash.clone());
+        Pending { key: a.data.key(), bytes: PendingBytes::Load(a.data.clone()), hash, page: a.page, proxy: !media(a) }
+    }
+
+    /// The work for another `page` of the same file, linked under the same key: its proxy.
+    pub(crate) fn for_page(&self, page: u32) -> Self {
+        Pending {
+            key: self.key,
+            #[cfg(not(target_arch = "wasm32"))]
+            bytes: self.bytes.clone(),
+            hash: Arc::clone(&self.hash),
+            page,
+            proxy: self.proxy,
+        }
     }
 
     /// Whether `other` makes the same results: the same bytes, the same page's proxy.
@@ -517,7 +539,13 @@ fn check(work: Work, cancel: &AtomicBool) -> Option<Outcome> {
                     }
                 },
             };
-            let hash = hash.or_else(|| hash_bytes(&bytes, cancel))?;
+            let hash = match hash.get() {
+                Some(hash) => hash.clone(),
+                None => {
+                    let made = hash_bytes(&bytes, cancel)?;
+                    hash.get_or_init(|| made).clone()
+                }
+            };
             if cancel.load(Ordering::Relaxed) {
                 return None;
             }
@@ -1000,12 +1028,17 @@ pub(crate) fn embed_linked(d: &mut Document, command: &str) -> Result<()> {
         }
         let bytes =
             asset.data.load().map_err(|e| bad(command, format!("{}: {e}; relink or update it to save a copy with its linked files", asset.name)))?;
-        let a = Arc::make_mut(asset);
-        a.data = AssetData::embedded(bytes);
-        a.storage = Storage::Embedded;
-        a.proxy = None;
+        embed(asset, bytes);
     }
     Ok(())
+}
+
+/// Has `asset` keep `bytes`, those of the file it links to, in the document.
+pub(super) fn embed(asset: &mut Arc<Asset>, bytes: Arc<Vec<u8>>) {
+    let a = Arc::make_mut(asset);
+    a.data = AssetData::embedded(bytes);
+    a.storage = Storage::Embedded;
+    a.proxy = None;
 }
 
 /// On the web, a save keeps linked files as links only: it can't read them to embed them.

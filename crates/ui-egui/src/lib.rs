@@ -203,9 +203,10 @@ pub(crate) struct AskedPaste {
 }
 
 pub struct DesignApp {
-    pending_pdf: Option<ImportedFile>,
-    /// The files of the batch after `pending_pdf`, which wait for its Import Options.
-    pending_pdf_rest: Vec<ImportedFile>,
+    /// The files a Place, a drop or a delivery handed over that wait for their turn (see `app/import_queue.rs`).
+    imports: app::import_queue::ImportQueue,
+    /// The preview of the import options open.
+    import_preview: Option<dialogs::graphic_import::Preview>,
     /// File and message dialogs: asked for during a frame, shown by the host at its end, answered
     /// on a later frame (see `app/file_dialogs.rs`).
     #[cfg(not(target_arch = "wasm32"))]

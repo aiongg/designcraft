@@ -89,17 +89,19 @@ pub fn pdf_page_png(bytes: &[u8], page: usize, max_side: u32, hidden: &[String],
 /// Rasterize a placed page for export, preserving available interpreter diagnostics.
 /// This cannot detect backend approximations that do not emit an interpreter warning.
 pub fn pdf_page_png_checked(bytes: &[u8], page: usize, max_side: u32, hidden: &[String], shown: Option<[f64; 4]>) -> Result<Vec<u8>, PdfRasterError> {
-    pdf_page_png_options_checked(bytes, page, max_side, (!hidden.is_empty()).then_some(hidden), shown)
+    pdf_page_png_options_checked(bytes, page, max_side, (!hidden.is_empty()).then_some(hidden), shown, false)
 }
 
 /// Rasterize with an explicit visibility override: `Some(&[])` enables every layer;
-/// `None` retains file defaults. The legacy entry point keeps its empty-list semantics.
+/// `None` retains file defaults. The legacy entry point keeps its empty-list semantics. With
+/// `opaque_paper` the page lies on white ([`designcraft_doc::Asset::opaque_paper`]).
 pub fn pdf_page_png_options_checked(
     bytes: &[u8],
     page: usize,
     max_side: u32,
     hidden: Option<&[String]>,
     shown: Option<[f64; 4]>,
+    opaque_paper: bool,
 ) -> Result<Vec<u8>, PdfRasterError> {
     check_pdf_input_size(bytes.len())?;
     let data = if let Some(hidden) = hidden {
@@ -112,6 +114,7 @@ pub fn pdf_page_png_options_checked(
         Some(frac) => crop_pixmap(&pm, frac).ok_or(PdfRasterError::InvalidPage)?,
         None => pm,
     };
+    let pm = if opaque_paper { crate::on_white(&pm) } else { pm };
     let pixels = pm.data().iter().flat_map(|p| [p.r, p.g, p.b, p.a]).collect();
     Ok(Rendered { width: u32::from(pm.width()), height: u32::from(pm.height()), pixels }.to_png())
 }
@@ -140,7 +143,7 @@ pub fn render_pdf_page(bytes: &[u8], page: usize, max_side: u32) -> Option<Pixma
     Some(raster_pixmap(&raster))
 }
 
-fn raster_pixmap(raster: &craft_pdf::raster::Raster) -> Pixmap {
+pub(crate) fn raster_pixmap(raster: &craft_pdf::raster::Raster) -> Pixmap {
     let data = raster.bytes().as_chunks::<4>().0.iter().map(|c| vello_cpu::color::PremulRgba8 { r: c[0], g: c[1], b: c[2], a: c[3] }).collect();
     Pixmap::from_parts(data, raster.width as u16, raster.height as u16)
 }
@@ -151,7 +154,7 @@ thread_local! {
     pub(crate) static PDF_RENDERS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-fn render_pdf_raster(bytes: &[u8], page: usize, max_side: u32) -> Result<craft_pdf::raster::Raster, PdfRasterError> {
+pub(crate) fn render_pdf_raster(bytes: &[u8], page: usize, max_side: u32) -> Result<craft_pdf::raster::Raster, PdfRasterError> {
     let pdf = craft_pdf::open_slice(bytes, None).map_err(|e| match e {
         craft_pdf::OpenError::Load(_) => PdfRasterError::InvalidPage,
         other => PdfRasterError::Input(other),
@@ -191,6 +194,22 @@ pub fn pdf_page_box(bytes: &[u8], page: usize, kind: &str) -> Option<(f64, f64, 
     let transform = Affine::new(p.initial_transform(true).as_coeffs());
     let b = transform.transform_rect_bbox(Rect::new(page_box.x0, page_box.y0, page_box.x1, page_box.y1));
     b.is_finite().then_some((b.x0, b.y0, b.width(), b.height()))
+}
+
+/// Whether each of `pages` (0-based) of a PDF defines the box `crop` names. One that doesn't shows its crop box
+/// instead ([`pdf_page_box`]). Only the trim, bleed and art boxes can be missing; a page that can't be read isn't
+/// missing one.
+pub fn pdf_pages_define_box(bytes: &[u8], pages: &[u32], crop: designcraft_doc::PdfCrop) -> Vec<bool> {
+    use craft_pdf::syntax::object::{Rect as PRect, dict::keys};
+    use designcraft_doc::PdfCrop;
+    let key: &[u8] = match crop {
+        PdfCrop::Trim => keys::TRIM_BOX,
+        PdfCrop::Bleed => keys::BLEED_BOX,
+        PdfCrop::Art => keys::ART_BOX,
+        PdfCrop::Crop | PdfCrop::Media | PdfCrop::ContentVisible | PdfCrop::ContentAll => return vec![true; pages.len()],
+    };
+    let Ok(pdf) = craft_pdf::open_slice(bytes, None) else { return vec![true; pages.len()] };
+    pages.iter().map(|page| pdf.pages().get(*page as usize).is_none_or(|p| p.raw().get::<PRect>(key).is_some())).collect()
 }
 
 /// The part of PDF page `page` that `crop` shows: its left, top, right and bottom edges as

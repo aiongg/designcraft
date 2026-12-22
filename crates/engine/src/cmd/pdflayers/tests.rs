@@ -608,8 +608,8 @@ fn a_placement_under_a_flattened_region_still_warns_of_its_layer_choice() {
     assert!(!warned(Rect::new(300.0, 300.0, 340.0, 340.0)), "the image is elsewhere");
 }
 
-/// Relinking a placed PDF to an image leaves the item's layer fields behind. They are no longer a
-/// placed-PDF choice: the package report asks for a graphic whose asset is a PDF, the same thing
+/// A document can hold a choice of layers on an item that shows an image (a missing PDF was unlinked,
+/// or an earlier version relinked it). It is no placed-PDF choice: the package report asks for a graphic whose asset is a PDF, the same thing
 /// the export walks ask for, so it does not name the stale field, and exports run unaffected.
 #[test]
 fn a_stale_choice_on_a_non_pdf_placement_is_not_a_placed_pdf_choice() {
@@ -621,7 +621,7 @@ fn a_stale_choice_on_a_non_pdf_placement_is_not_a_placed_pdf_choice() {
         .unwrap()["id"]
         .clone();
     let item = designcraft_doc::ItemId(id.as_u64().unwrap());
-    // The state a relink from a PDF leaves behind: fields set, asset no longer a PDF.
+    // Fields set, asset no PDF.
     std::sync::Arc::make_mut(&mut s.doc_mut().unwrap().doc).item_mut(item).unwrap().pdf_hidden_layers = vec!["Red".into()];
     let d = &s.doc().unwrap().doc;
     assert!(d.item(item).unwrap().has_pdf_layer_override(), "the stale field is on the item");
@@ -668,4 +668,35 @@ fn pdf_layer_options_ignore_non_pdf_targets_in_mixed_selection() {
     assert!(!s.doc().unwrap().doc.item(designcraft_doc::ItemId(other["id"].as_u64().unwrap())).unwrap().has_pdf_layer_override());
     assert!(s.execute("object.layerOptions", &json!({"ids":[placed["id"]],"hidden":["Red"],"useDefaults":true})).is_err());
     assert!(s.execute("object.layerOptions", &json!({"ids":[placed["id"]],"useDefaults":"false"})).is_err());
+}
+
+/// `layers` changes a layer by name wherever the selection has it and keeps the rest of each graphic's choice; back to
+/// what the file shows, no choice is left. A graphic without layers is left alone among others, and refused alone.
+#[test]
+fn layers_are_changed_by_name_in_every_graphic_that_has_them() {
+    let mut s = Session::new();
+    s.execute("file.new", &json!({"width": 400, "height": 100, "pages": 1})).unwrap();
+    let flat = super::super::file::base64_decode(s.execute("file.exportPdf", &json!({})).unwrap()["base64"].as_str().unwrap());
+    let (a, b, plain) = (place(&mut s, &two_layer_pdf(), 0.0), place(&mut s, &two_layer_pdf(), 100.0), place(&mut s, &flat, 200.0));
+    s.execute("object.layerOptions", &json!({"ids": [b], "hidden": ["Blue"]})).unwrap();
+    let change = |s: &mut Session, ids: serde_json::Value, name: &str, visible: bool| {
+        s.execute("object.layerOptions", &json!({"ids": ids, "layers": [{"name": name, "visible": visible}]}))
+    };
+    let shown = |s: &mut Session, id: &serde_json::Value| {
+        let r = s.execute("object.graphicLayers", &json!({"ids": [id]})).unwrap();
+        [0usize, 1].map(|i| r["layers"][i]["visible"].as_bool().unwrap())
+    };
+    let overridden = |s: &Session, id: &serde_json::Value| {
+        let id = serde_json::from_value(id.clone()).unwrap();
+        s.doc().unwrap().doc.item(id).unwrap().has_pdf_layer_override()
+    };
+    change(&mut s, json!([plain, a, b]), "Red", false).unwrap();
+    assert_eq!((shown(&mut s, &a), shown(&mut s, &b), overridden(&s, &plain)), ([true, false], [false, false], false));
+    change(&mut s, json!([a, b]), "Red", true).unwrap();
+    assert_eq!((shown(&mut s, &a), overridden(&s, &a), shown(&mut s, &b)), ([true, true], false, [false, true]));
+
+    assert!(change(&mut s, json!([a]), "Green", false).unwrap_err().to_string().contains("Green"));
+    assert!(change(&mut s, json!([plain]), "Red", false).unwrap_err().to_string().contains("this graphic has no layers"));
+    assert!(s.execute("object.graphicLayers", &json!({"ids": [plain]})).unwrap_err().to_string().contains("this graphic has no layers"));
+    assert!(s.execute("object.layerOptions", &json!({"ids": [a], "hidden": [], "layers": []})).is_err());
 }

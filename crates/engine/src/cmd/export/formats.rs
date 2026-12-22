@@ -250,7 +250,8 @@ fn story_export_doc<'a>(
 }
 
 /// HTML and reflowable EPUB read embedded bytes only: every used linked asset gets its output
-/// bytes embedded, and EPS its preview. The session's own assets stay as they are.
+/// bytes embedded, a PNG its import options change is encoded as they show it, and EPS gets its
+/// preview. The session's own assets stay as they are.
 fn eps_previews(d: &designcraft_doc::Document) -> (Cow<'_, designcraft_doc::Document>, Vec<String>) {
     // Match the exporter's reading order and visible story content (including Article exclusions),
     // not every asset in the document: unused or hidden graphics must not prevent an export.
@@ -260,7 +261,7 @@ fn eps_previews(d: &designcraft_doc::Document) -> (Cow<'_, designcraft_doc::Docu
     for id in used {
         let Some(a) = d.assets.get(&id) else { continue };
         let linked = a.data.is_linked();
-        let got = match a.output_bytes() {
+        let got = match designcraft_images::output_bytes(a) {
             Ok(got) => got,
             Err(e) => {
                 if linked {
@@ -273,7 +274,7 @@ fn eps_previews(d: &designcraft_doc::Document) -> (Cow<'_, designcraft_doc::Docu
         let eps = designcraft_images::is_eps(&bytes);
         // Embedded bytes the writers read as they are; a linked asset's bytes are read here
         // (the writers only see embedded data), and EPS is replaced by its preview.
-        if !eps && !linked {
+        if !eps && !linked && !a.import_options().changes_png() {
             continue;
         }
         warnings.extend(got.warning);
@@ -290,10 +291,8 @@ fn eps_previews(d: &designcraft_doc::Document) -> (Cow<'_, designcraft_doc::Docu
             let a = Arc::make_mut(a);
             if eps {
                 a.mime = "image/png".into();
-            } else if got.proxied
-                && let Some(proxy) = &a.proxy
-            {
-                a.mime = proxy.mime.clone();
+            } else if got.proxied {
+                a.mime = designcraft_images::mime(&data).into();
             }
             a.data = designcraft_doc::AssetData::embedded(data);
         }

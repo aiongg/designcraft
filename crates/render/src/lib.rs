@@ -38,6 +38,7 @@ mod decode;
 mod draw;
 mod driver;
 mod export_image;
+mod import_preview;
 mod pdf_raster;
 mod placeable;
 mod prepare;
@@ -50,16 +51,17 @@ use color::{PLATE, rect_overlaps, set_fill_paint};
 pub use color::{blend_mode, color_of, proof_view};
 pub(crate) use color::{overprints, screen_color};
 use decode::halve;
-pub use decode::{decode_pixmap, decode_pixmap_page, image_mime, image_size, natural_size};
+pub use decode::{asset_pixels, decode_pixmap, decode_pixmap_page, image_mime, image_size, natural_size, on_white};
 pub use designcraft_images::{HEIF_REASON, PlaceableFormat, heif_refusal, is_heif, is_picture_name, placeable_by_name, placeable_formats};
 pub use export_image::ImageColor;
+pub use import_preview::import_preview;
 pub use fx::level_proxy;
 #[cfg(test)]
 use pdf_raster::PDF_RENDERS;
 pub use pdf_raster::{
     PASSWORD_PROTECTED, PdfBoxes, PdfRasterError, check_pdf_input_size, crop_pixmap, is_pdf, pdf_crop_box, pdf_crop_box_recorded, pdf_needs_password,
-    pdf_page_box, pdf_page_count, pdf_page_png, pdf_page_png_checked, pdf_page_png_options_checked, pdf_page_size, pdf_page_sizes, pdf_user_box,
-    render_pdf_page, render_pdf_page_checked, shown_box, unreadable_reason,
+    pdf_page_box, pdf_page_count, pdf_page_png, pdf_page_png_checked, pdf_page_png_options_checked, pdf_page_size, pdf_page_sizes,
+    pdf_pages_define_box, pdf_user_box, render_pdf_page, render_pdf_page_checked, shown_box, unreadable_reason,
 };
 pub use placeable::placeable_size;
 pub(crate) use types::Frame;

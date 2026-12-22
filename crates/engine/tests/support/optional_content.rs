@@ -103,6 +103,7 @@ pub fn document(bytes: Vec<u8>, hidden_sets: &[&[&str]]) -> Document {
         pdf_crop: Default::default(),
         pdf_box: None,
         pdf_recorded_box: None,
+        import: None,
         auto_embedded: false,
     });
     for (index, hidden) in hidden_sets.iter().enumerate() {

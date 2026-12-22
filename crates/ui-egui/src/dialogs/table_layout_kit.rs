@@ -108,6 +108,18 @@ pub(crate) fn click(h: &mut Harness<'_, DesignApp>, roles: &[Role], label: &str,
     click_at(h, at);
 }
 
+/// [`click`] on a control in view with `modifiers` held.
+pub(crate) fn click_held(h: &mut Harness<'_, DesignApp>, roles: &[Role], label: &str, nth: usize, modifiers: Modifiers) {
+    let pos = centre(h, roles, label, nth);
+    event(h, Event::PointerMoved(pos));
+    event(h, Event::ModifiersChanged(modifiers));
+    for pressed in [true, false] {
+        event(h, Event::PointerButton { pos, button: PointerButton::Primary, pressed, modifiers });
+    }
+    event(h, Event::ModifiersChanged(Modifiers::NONE));
+    steps(h, 3);
+}
+
 /// Opens the picker named `label` and picks the entry named `choice`.
 pub(crate) fn pick(h: &mut Harness<'_, DesignApp>, label: &str, choice: &str) {
     click(h, &[Role::ComboBox], label, 0);

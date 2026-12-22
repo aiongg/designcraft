@@ -863,7 +863,7 @@ fn pdf_relink_and_update_preserve_selected_page_size() {
 }
 
 #[test]
-fn pdf_reload_rejects_missing_page_without_edit() {
+fn a_file_without_the_page_shown_changes_nothing() {
     let full = pdf(&[(10, 10), (20, 30)]);
     let short = pdf(&[(10, 10)]);
     let dir = std::env::temp_dir().join(format!("dc-links-pdf-page-{}", std::process::id()));
@@ -896,6 +896,11 @@ fn pdf_reload_rejects_missing_page_without_edit() {
             let r = s.execute(command, &params).unwrap();
             assert_eq!(r["relinked"], 0, "{r}");
             assert!(r["failed"][0]["error"].as_str().is_some_and(|e| e.contains("PDF page 2")), "{r}");
+        } else if command == "links.update" {
+            // The graphic keeps what it shows; the page of the new version is said to be gone.
+            let r = s.execute(command, &params).unwrap();
+            assert_eq!(r["updated"], 0, "{r}");
+            assert!(r["warnings"][0].as_str().is_some_and(|w| w.contains("book.pdf") && w.contains("page 2 no longer exists")), "{r}");
         } else {
             let err = s.execute(command, &params).unwrap_err();
             assert!(err.to_string().contains("PDF page 2"), "{command}: {err}");
@@ -949,11 +954,11 @@ fn link_status_relink_update_embed() {
 
 /// A temporary folder, removed when dropped.
 #[cfg(not(target_arch = "wasm32"))]
-struct TempDir(std::path::PathBuf);
+pub(super) struct TempDir(pub(super) std::path::PathBuf);
 
 #[cfg(not(target_arch = "wasm32"))]
 impl TempDir {
-    fn new(name: &str) -> Self {
+    pub(super) fn new(name: &str) -> Self {
         let dir = std::env::temp_dir().join(format!("dc-links-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();

@@ -384,6 +384,26 @@ fn a_pdf_placement_reads_its_page_number() {
     }
 }
 
+/// A PDF's white paper is chosen per placement and survives IDML; without
+/// `PDFAttribute/@TransparentBackground` the paper is transparent.
+#[test]
+fn a_pdf_placement_keeps_its_paper_through_idml() {
+    let bytes = b"%PDF-1.7\n% fixture".to_vec();
+    let reader = |p: &str| p.ends_with("insert.pdf").then(|| bytes.clone());
+    let white = pdf_frame(2, 100.0, 1, "CropMedia").replace(r#"TransparentBackground="true""#, r#"TransparentBackground="false""#);
+    let unsaid = pdf_frame(3, 200.0, 1, "CropMedia").replace(r#" TransparentBackground="true""#, "");
+    let d = import_idml_with(&package(&[pdf_frame(1, 0.0, 1, "CropMedia"), white, unsaid]), &reader).unwrap();
+    let paper = |d: &Document| {
+        placements(d).iter().map(|(id, _, _)| d.assets.get(id).map(|a| a.import_options().pdf_transparent)).collect::<Vec<_>>()
+    };
+    assert_eq!(paper(&d), vec![Some(true), Some(false), Some(true)]);
+    for embed_images in [false, true] {
+        let out = export_idml_with(&d, &ExportOptions { embed_images, ..Default::default() });
+        let back = import_idml_with(&out, &reader).unwrap();
+        assert_eq!(paper(&back), paper(&d), "embed_images: {embed_images}");
+    }
+}
+
 /// Two crops of one linked PDF page are two assets, so each frame keeps its own crop; the same
 /// page and crop placed again shares an asset, and the file is read once per page and crop.
 #[test]

@@ -509,7 +509,7 @@ fn adopt_parents(d: &mut Document, src: &Document, pages: &[usize], op: &mut Cop
 /// anchored objects: the ones `d` has no style of that name for come from `src`, with the styles
 /// they are based on or name and the swatches those use. Returns a sentence for each shortcut of an
 /// incoming cell or table style that was not kept.
-fn adopt_styles(d: &mut Document, src: &Document, roots: &[ItemId]) -> Result<Vec<String>> {
+pub(in crate::cmd) fn adopt_styles(d: &mut Document, src: &Document, roots: &[ItemId]) -> Result<Vec<String>> {
     let mut used = UsedStyles::default();
     let mut stories: Vec<StoryId> = Vec::new();
     for id in roots {

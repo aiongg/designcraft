@@ -200,7 +200,7 @@ The two flags (VectorCraft, PhotoCraft and the other Craft apps take the same on
 config works across the suite) keep the agent to the folders you give it:
 
 - Every file a command reads must lie inside a **read root**: `open_document`, `file.open`,
-  `file.openIdml`, `place_image` and `file.place` / `place.load` / `media.options` with a `path`, `edit.pasteImage` with `files`,
+  `file.openIdml`, `place_image` and `file.place` / `place.load` / `import.inspect` / `media.options` with a `path`, `edit.pasteImage` with `files`,
   `links.relink`, `links.relinkFolder`, `links.findMissing` with `dirs` (and every file its search reads), `links.metadata`, `color.loadProfile`, `swatch.load`, `library.open`,
   `book.open`, `book.replace`, `data.source.select`, `data.merge` and `file.importXml` / `xml.loadDtd` with a `path`,
   and `file.recovery.list` / `file.recovery.open` with a `dir`. A DesignCraft document names more
@@ -330,7 +330,7 @@ and the rows that didn't fit in any frame.
 
 Every link action runs headless through `execute`: `links.list`, `links.summary` (the missing and modified links, and
 how many are still being checked, the facts the window's warnings show), `links.relink` with `asset`, `item` (one placed
-graphic, an id from `links.list`'s `uses`) or `story` and optional `findOthers`, `links.relinkFolder` (also with
+graphic, an id from `links.list`'s `uses`) or `story` and optional `findOthers` and `import`, `links.relinkFolder` (also with
 `extension`), `links.findMissing {dirs?}`, `links.update`, `links.unlink`, `links.embed` and `links.unembed` (update,
 embed and unembed also take a list, `assets`, and update one of text files, `stories`), and `links.goTo`. `links.list {"details": true}` adds what the files
 record (colour space, profile, resolution), `links.info` gives one link's row, `links.pathText` its path as text, and
@@ -438,6 +438,11 @@ into a new frame (`file.place`, `place_image`, the loaded place cursor, a grid o
 also takes the default graphic frame style, and so does a video or sound file that `file.place`
 places into a new frame. An image placed into an existing frame keeps
 that frame's own formatting.
+
+`file.place` with a DesignCraft, IDML or INDD document places one page of it (`layoutPage`, or
+`import: {"pages": 2}`) as a group of its objects. With `loadCursor: true` it takes several pages,
+which `place.drop` then places one by one (see
+[multi-image-placement.md](multi-image-placement.md#pages-of-other-documents)).
 
 Or with the Type tool, the way a user would:
 

@@ -26,6 +26,7 @@ pub mod flex;
 pub mod framegrid;
 pub mod generated;
 pub mod ids;
+pub mod import_options;
 pub mod index;
 pub mod item;
 pub mod items;
@@ -70,6 +71,7 @@ pub use file_info::FileInfo;
 pub use flex::{FlexAlign, FlexDirection, FlexJustify, FlexLayout, FlexSize};
 pub use framegrid::FrameGrid;
 pub use ids::*;
+pub use import_options::{ImportOptions, PngBackground, UpdateLayers};
 pub use index::{INDEX_MARK, IndexRef};
 pub use item::*;
 pub use items::{ItemFlags, ItemList};
@@ -1099,6 +1101,10 @@ pub struct Asset {
     /// (`designcraft_render::shown_box`); a file that changed since is measured.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pdf_recorded_box: Option<[f64; 4]>,
+    /// How the file is read, when not as it is stored ([`Asset::set_import`]). Readers that don't
+    /// know the field show the file as it is stored.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub import: Option<Box<ImportOptions>>,
 }
 
 /// An asset's bytes for output ([`Asset::output_bytes`]) and what to tell the user about them.
@@ -1304,8 +1310,8 @@ pub struct AlphaOutline {
     pub outer: designcraft_geom::PathData,
     /// The boundaries of transparent holes those areas enclose (wound the other way).
     pub holes: designcraft_geom::PathData,
-    /// The image data it was traced from: a relink or link update replaces the asset's data
-    /// under the same id, and the outline is traced again.
+    /// The pixels it was traced from ([`Asset::pixels_key`]): a relink, a link update or other
+    /// import options replace them under the same asset id, and the outline is traced again.
     pub source: SourceKey,
     /// Detect Edges: the colour settings generation (`designcraft_color::cms::generation`) it was
     /// traced under, since a CMYK image's colours over white depend on them; 0 for Alpha Channel.
@@ -1329,9 +1335,9 @@ impl AlphaOutline {
         NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
     }
 
-    /// Traced from `data`, the asset's current image data.
-    pub fn traced_from(&self, data: &AssetData) -> bool {
-        self.source == data.key()
+    /// Traced from the pixels `asset` shows.
+    pub fn traced_from(&self, asset: &Asset) -> bool {
+        self.source == asset.pixels_key()
     }
 }
 

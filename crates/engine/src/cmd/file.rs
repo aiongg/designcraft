@@ -16,6 +16,8 @@ mod open;
 mod package;
 mod place;
 mod place_captions;
+mod place_incoming;
+mod place_layout;
 mod place_pages;
 mod registry;
 mod save;
@@ -32,6 +34,7 @@ pub(crate) use place::{
     crop_pdf, crop_pdf_from, document_of, natural_size, pdf_page, pdf_page_info, policy_color, prepare_placed, read_source, shown_graphic,
     validate_placement,
 };
+pub(crate) use place_incoming::{default_crop, missing_box};
 pub use registry::specs;
 pub(crate) use save::keep_title;
 pub(crate) use snippets::{snippet_bytes, snippet_place};
@@ -46,6 +49,10 @@ thread_local! {
 pub(crate) mod eps_place_tests;
 #[cfg(test)]
 mod place_captions_tests;
+#[cfg(test)]
+mod place_import_tests;
+#[cfg(test)]
+mod place_layout_tests;
 #[cfg(test)]
 mod place_pages_tests;
 #[cfg(test)]

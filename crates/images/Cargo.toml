@@ -13,6 +13,7 @@ craft-eps = { workspace = true }
 craft-ps = { workspace = true }
 craft-svg = { workspace = true }
 designcraft-color = { workspace = true }
+designcraft-doc = { workspace = true }
 designcraft-fonts = { workspace = true }
 image = { workspace = true, features = ["png"] }
 skrifa = { workspace = true }

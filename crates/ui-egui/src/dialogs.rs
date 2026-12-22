@@ -23,7 +23,9 @@ mod find_glyph;
 pub(crate) mod find_missing;
 pub(crate) mod frame_forms;
 pub(crate) mod framework;
+pub(crate) mod graphic_import;
 pub(crate) mod import_forms;
+mod layer_list;
 mod layout_forms;
 pub(crate) mod link_file_info;
 pub(crate) mod link_forms;
@@ -31,8 +33,10 @@ pub(crate) mod link_forms;
 mod link_tests;
 pub(crate) mod links_options;
 mod object_format;
+pub(crate) mod object_layers;
 mod options;
 pub(crate) mod paragraph_forms;
+mod placements;
 pub(crate) mod preferences;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod print_controls;
@@ -148,12 +152,14 @@ pub struct Dialog {
 impl Dialog {
     /// Dialog `id` with the fields `params` gives (an object), over the dialog's defaults.
     pub fn new(id: &str, params: Value) -> Self {
+        let id = if id == graphic_import::PDF_ALIAS { graphic_import::ID } else { id };
         let mut fields = match params {
             Value::Object(m) => m,
             _ => Map::new(),
         };
         let defaults = match id {
             "newDocument" => crate::new_document::defaults(),
+            graphic_import::ID => graphic_import::defaults(&fields),
             "contactSheet" => json!({"columns": 3, "rows": 4, "gutter": "6pt", "margin": "36pt"}),
             "goToPage" => json!({"page": "1"}),
             "applyParent" => json!({"parent": "", "pages": "1"}),
@@ -3109,9 +3115,6 @@ fn text_frame_targets(app: &DesignApp, d: &Dialog) -> Result<Option<Value>, &'st
     Ok(Some(ids))
 }
 
-/// In a native batch's `pdfImport` dialog: the paths chosen after its PDF, placed once it is confirmed.
-pub(crate) const PDF_IMPORT_REST: &str = "rest";
-
 /// The Preferences dialog over `fields`. A bare number in one of its measures is read in the horizontal unit it opens
 /// with: the draft's `horizontalUnits`, else the document's, else the one new documents start with.
 pub(crate) fn preferences_dialog(app: &DesignApp, fields: Value) -> Dialog {
@@ -3790,15 +3793,7 @@ pub(crate) fn dialog_title(app: &DesignApp, d: &Dialog) -> String {
         "preferences" => crate::i18n::tr(&app.ui.language, "Preferences"),
         "print" => crate::i18n::tr(&app.ui.language, "Print"),
         "contactSheet" => crate::i18n::tr(&app.ui.language, "Place Contact Sheet"),
-        "pdfImport" => crate::i18n::tr(
-            &app.ui.language,
-            match (d.b("replace"), d.b("artboards")) {
-                (true, true) => "Placed Artboard",
-                (true, false) => "Placed PDF Page",
-                (false, true) => "Place Artboard",
-                (false, false) => "Place PDF",
-            },
-        ),
+        graphic_import::ID => crate::i18n::tr(&app.ui.language, graphic_import::title(d)),
         link_forms::WARNING | link_forms::OUTPUT => crate::i18n::tr(&app.ui.language, link_forms::title(&d.id)),
         relink_forms::EXTENSION | relink_forms::UNLINK_MISSING => crate::i18n::tr(&app.ui.language, relink_forms::title(&d.id)),
         links_options::ID => crate::i18n::tr(&app.ui.language, links_options::TITLE),
@@ -3841,6 +3836,11 @@ pub(crate) fn has_cancel(d: &Dialog) -> bool {
     }
 }
 
+/// Why the dialog can't be accepted as it is, in the language `lang`: import options name pages the file doesn't have.
+pub(crate) fn refusal(d: &Dialog, lang: &str) -> Option<String> {
+    (d.id == graphic_import::ID).then(|| graphic_import::problem(d))?.map(|problem| problem.text(lang))
+}
+
 /// The labels of the dialog's accept and cancel buttons.
 pub(crate) fn footer_labels(app: &DesignApp, d: &Dialog) -> (String, &'static str) {
     if let Some((ok, cancel)) = framework::style_forms::footer_labels(d) {
@@ -3876,6 +3876,7 @@ pub fn show(app: &mut DesignApp, ctx: &egui::Context) {
 
 /// [`show`] for an app whose Ui is `enabled` or not: a framework dialog of a disabled app takes no input.
 pub fn show_in(app: &mut DesignApp, ctx: &egui::Context, enabled: bool) {
+    graphic_import::release_preview(app);
     let shortcuts = app.ui.dialog.as_ref().is_some_and(|d| d.id == crate::shortcuts_dialog::DIALOG_ID);
     if shortcuts || app.shortcut_dialog.is_some() {
         // Also the frames after the dialog was closed from outside, and after another dialog took its place (its edits are
@@ -4305,7 +4306,7 @@ pub fn cancel(app: &mut DesignApp) {
         // A previewing dialog names the document its preview is in.
         end_dialog_preview(app, d);
     }
-    app.cancel_pdf_import();
+    app.import_dialog_cancelled(d.as_ref());
     // The open's profile alert keeps its defaults; what the open queued behind it shows now.
     if let Some(d) = d.as_ref().filter(|d| d.id == "profileAlert") {
         app.asked_paste = None;
@@ -4452,8 +4453,8 @@ pub fn confirm(app: &mut DesignApp) -> Result<Value, String> {
         // keeps the document the preview was shown in, so a refused value does not move it.
         take_off_dialog_preview(app, &mut d);
     }
-    if d.id != "pdfImport" || !d.b("async") {
-        app.cancel_pdf_import();
+    if !app.owns_import_dialog(&d) {
+        app.end_imports();
     }
     confirm_part1(app, d)
 }
@@ -4817,86 +4818,6 @@ fn confirm_part2(app: &mut DesignApp, d: Dialog) -> Result<Value, String> {
     }
 }
 
-/// The PDF Import Options dialog's OK: place the chosen page, or replace the page of the placements it was opened for.
-fn confirm_pdf_import_options(app: &mut DesignApp, d: Dialog) -> Result<Value, String> {
-    let crop = d.s("crop");
-    // One page number, 1 or more; a blank field is page 1. A range or list ("4-5", "2,5"), a
-    // fraction or a negative is refused rather than placing some other page.
-    let raw = if d.fields.get("page").is_none_or(Value::is_null) { String::new() } else { d.s("page") };
-    let page = match raw.trim() {
-        "" => 1,
-        t => match t.parse::<u64>() {
-            Ok(n) if n >= 1 => n,
-            _ => {
-                let e = if d.b("artboards") {
-                    "Enter a single artboard number; one artboard is placed at a time"
-                } else {
-                    "Enter a single page number; one page is placed at a time"
-                }
-                .to_string();
-                let mut d = d;
-                d.fields.insert("status".into(), json!(e));
-                app.ui.dialog = Some(d);
-                return Err(e);
-            }
-        },
-    };
-    if d.b("replace") {
-        // The placements and document the dialog was opened for, not whatever is selected or active now.
-        let mut params = json!({"page": page, "crop": if crop.is_empty() { Value::Null } else { json!(crop) }});
-        if let Some(ids) = d.fields.get("ids").filter(|v| v.is_array()) {
-            params["ids"] = ids.clone();
-        }
-        let target = d.fields.get("target").and_then(Value::as_u64);
-        let index = target.map(|uid| app.session.documents().iter().position(|doc| doc.uid == uid));
-        let r = match index {
-            Some(None) => Err("The document this dialog was opened for has closed".to_string()),
-            Some(Some(index)) => {
-                // Undo puts back the document's id counter, so a frame made after it can take a stored id.
-                // Checked before activating, which would empty another document's place cursor.
-                let revision = d.fields.get("revision").and_then(Value::as_u64);
-                if revision.is_some() && revision != app.session.documents().get(index).map(|doc| doc.revision) {
-                    Err("The document changed while the dialog was open".to_string())
-                } else {
-                    app.run("file.activate", json!({"index": index})).and_then(|_| app.run("object.pdfPage", params))
-                }
-            }
-            None => app.run("object.pdfPage", params),
-        };
-        return match r {
-            Ok(v) => Ok(v),
-            Err(e) => {
-                let mut d = d;
-                d.fields.insert("status".into(), json!(e));
-                app.ui.dialog = Some(d);
-                Err(e)
-            }
-        };
-    }
-    if d.b("async") {
-        return app.confirm_pdf_import(page, if crop.is_empty() { "crop".into() } else { crop }, d.b("append"));
-    }
-    if let Some(target) = d.fields.get("target").and_then(Value::as_u64) {
-        app.activate_import_target(&crate::ImportRequest { purpose: "place".into(), target: Some(target), ..Default::default() })?;
-    }
-    let placed = app.place_file(json!({
-        "path": d.s("path"),
-        "pdfPage": page,
-        "pdfCrop": if crop.is_empty() { "crop".to_string() } else { crop },
-        "append": d.b("append"),
-        "frame": d.fields.get("frame"),
-    }))?;
-    // The files chosen after this PDF, which waited for its options.
-    let rest: Vec<String> = d
-        .fields
-        .get(PDF_IMPORT_REST)
-        .and_then(Value::as_array)
-        .map(|paths| paths.iter().filter_map(Value::as_str).map(str::to_string).collect())
-        .unwrap_or_default();
-    app.place_rest(rest)?;
-    Ok(placed)
-}
-
 /// One slice of the dialogs' Apply; later slices take the ids this one doesn't.
 fn confirm_part3(app: &mut DesignApp, d: Dialog) -> Result<Value, String> {
     match d.id.as_str() {
@@ -4918,20 +4839,7 @@ fn confirm_part3(app: &mut DesignApp, d: Dialog) -> Result<Value, String> {
             }
             app.run("object.color", params)
         }
-        "layerOptions" => {
-            let hidden: Vec<Value> = d
-                .fields
-                .get("layers")
-                .and_then(Value::as_array)
-                .map(|a| a.iter().filter(|l| l["visible"] == false).map(|l| l["name"].clone()).collect())
-                .unwrap_or_default();
-            // A dialog opened without the menu's fields has no `useDefaults` at all: confirming it
-            // with no layer unticked resets file defaults, as it did before all-on existed, rather
-            // than making every layer explicitly visible. Only an explicit `false` means all-on.
-            let use_defaults = d.fields.get("useDefaults").and_then(Value::as_bool).unwrap_or(hidden.is_empty());
-            let hidden = if use_defaults { Vec::new() } else { hidden };
-            app.run("object.layerOptions", json!({"hidden": hidden, "useDefaults": use_defaults}))
-        }
+        "layerOptions" => object_layers::confirm(app, d),
         "colorSettings" => {
             let mut params = json!({"rgb": d.s("rgb"), "cmyk": d.s("cmyk"), "intent": d.s("intent"), "bpc": d.b("bpc")});
             for key in ["enabled", "rgbPolicy", "cmykPolicy", "askOpenMismatch", "askPasteMismatch", "askOpenMissing"] {
@@ -4968,7 +4876,7 @@ fn confirm_part3(app: &mut DesignApp, d: Dialog) -> Result<Value, String> {
             }
             result
         }
-        "pdfImport" => confirm_pdf_import_options(app, d),
+        graphic_import::ID => graphic_import::confirm(app, d),
         "print" => {
             if let Some(e) = print_marks_error(&d).or_else(|| print_copies_error(&d)) {
                 // Keep the dialog open, saying why, rather than print with a default weight, offset or copy count.
@@ -5568,10 +5476,13 @@ fn confirm_part5(app: &mut DesignApp, d: Dialog) -> Result<Value, String> {
             crate::menus::save_then(app, close)
         }
         "loadStyles" => framework::style_forms::confirm_load(app, d),
-        "importOptions" => app.open_file(
-            "file.place",
-            json!({"path": d.s("path"), "removeStyles": d.b("removeStyles"), "styleConflicts": d.s("styleConflicts"), "styleMap": d.fields.get("map").cloned().unwrap_or(json!({}))}),
-        ),
+        "importOptions" => {
+            let choices = json!({"removeStyles": d.b("removeStyles"), "styleConflicts": d.s("styleConflicts"), "styleMap": d.fields.get("map").cloned().unwrap_or(json!({}))});
+            match app.place_asked(&d, choices, 1) {
+                Ok(placed) => app.go_on(placed),
+                Err(e) => app.go_on_without(e),
+            }
+        }
         "spreadsheetImportOptions" => {
             // A refusal or a placing error keeps the dialog, with the choices and why, in its status line.
             let refuse = |app: &mut DesignApp, mut d: Dialog, e: String| -> Result<Value, String> {
@@ -5604,13 +5515,8 @@ fn confirm_part5(app: &mut DesignApp, d: Dialog) -> Result<Value, String> {
                 "decimals": d.fields.get("decimals").and_then(Value::as_u64).map_or(Value::Null, |n| json!(n)),
                 "quotes": d.b("quotes"),
             });
-            let path = d.s("path");
-            match app.run("file.place", json!({"path": path, "sheet": sheet})) {
-                Ok(placed) => {
-                    let file = std::path::Path::new(&path).file_name().map_or_else(|| path.clone(), |n| n.to_string_lossy().to_string());
-                    app.show_warnings("Import Warnings", &file, &placed);
-                    Ok(placed)
-                }
+            match app.place_asked(&d, json!({"sheet": sheet}), 1) {
+                Ok(placed) => app.go_on(placed),
                 Err(e) => refuse(app, d, e),
             }
         }

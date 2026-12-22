@@ -1,7 +1,7 @@
 //! The loaded place cursor: what hangs from the pointer while files wait to be placed.
 
 use designcraft_doc::{AssetId, Document};
-use designcraft_engine::{LoadedGraphic, LoadedPlace};
+use designcraft_engine::{LoadedGraphic, LoadedPage, LoadedPlace};
 
 use super::{Color32, Cursor, DesignApp, Pos2, Rect, Stroke, StrokeKind, marks, pos2, proxy_texture, vec2};
 
@@ -23,7 +23,7 @@ pub(super) fn draw(app: &mut DesignApp, ctx: &egui::Context, painter: &egui::Pai
     match app.session.loaded.clone() {
         Some(LoadedPlace::Graphic(graphic)) => {
             let all_pages = graphic.pages > 1 && ctx.input(|i| i.modifiers.alt);
-            draw_graphic(app, painter, p, graphic, all_pages);
+            draw_graphic(app, painter, p, &graphic, all_pages);
             if all_pages {
                 let hint = crate::i18n::tr(&app.ui.language, "Alt-click places all {pages} pages overlapped.")
                     .replace("{pages}", &graphic.pages.to_string());
@@ -32,8 +32,27 @@ pub(super) fn draw(app: &mut DesignApp, ctx: &egui::Context, painter: &egui::Pai
                 }
             }
         }
+        Some(LoadedPlace::Page(page)) => draw_page(app, painter, p, &page),
         None => {}
     }
+}
+
+/// The page of a document a click places: a sheet of its proportions, at most [`THUMB`] on its longer side, and the
+/// document's name; the name alone with Show Thumbnails on Place off.
+fn draw_page(app: &DesignApp, painter: &egui::Painter, p: Pos2, page: &LoadedPage) {
+    let pages = u32::try_from(page.source.page_count()).unwrap_or(u32::MAX);
+    let waiting = loaded_label(app.session.loaded_queue.len().saturating_add(1), page.page, pages);
+    let label = waiting.map_or_else(|| page.source.name().to_string(), |waiting| format!("{} {waiting}", page.source.name()));
+    let (w, h) = (page.size.0 as f32, page.size.1 as f32);
+    if !(app.ui.show_thumbnails_on_place && w.is_finite() && h.is_finite() && w > 0.0 && h > 0.0) {
+        draw_text(painter, p + vec2(38.0, 20.0), label);
+        return;
+    }
+    let k = THUMB / w.max(h);
+    let sheet = Rect::from_min_size(p + vec2(2.0, 2.0), vec2(w * k, h * k));
+    painter.rect_filled(sheet, 0.0, Color32::from_white_alpha(225));
+    painter.rect_stroke(sheet, 0.0, Stroke::new(1.0, marks::MEASURE_TEXT), StrokeKind::Inside);
+    draw_text(painter, sheet.min + vec2(6.0, 14.0), label);
 }
 
 /// Says once, in the status line and aloud, that the next click places a caption.
@@ -55,7 +74,7 @@ pub(super) fn announce_caption(app: &mut DesignApp, ctx: &egui::Context) {
 
 /// The graphic, at most [`THUMB`] on its longer side, hanging from the pointer, with an image badge in its corner and
 /// how much waits beside it; the badge alone with Show Thumbnails on Place off.
-fn draw_graphic(app: &DesignApp, painter: &egui::Painter, p: Pos2, graphic: LoadedGraphic, all_pages: bool) {
+fn draw_graphic(app: &DesignApp, painter: &egui::Painter, p: Pos2, graphic: &LoadedGraphic, all_pages: bool) {
     let Ok(st) = app.session.doc() else { return };
     if !app.ui.show_thumbnails_on_place {
         let badge = Rect::from_min_size(p + vec2(12.0, 12.0), vec2(16.0, 12.0));
@@ -100,7 +119,7 @@ fn draw_image_badge(painter: &egui::Painter, badge: Rect, stack: bool) {
 }
 
 /// How many items wait and which page of how many this is, beside `badge`.
-fn draw_label(app: &DesignApp, painter: &egui::Painter, badge: Rect, graphic: LoadedGraphic) {
+fn draw_label(app: &DesignApp, painter: &egui::Painter, badge: Rect, graphic: &LoadedGraphic) {
     let Some(label) = loaded_label(app.session.loaded_queue.len().saturating_add(1), graphic.page, graphic.pages) else { return };
     draw_text(painter, pos2(badge.max.x + 10.0, badge.center().y), label);
 }
@@ -129,7 +148,7 @@ fn thumb_texture(ctx: &egui::Context, doc: &Document, asset: AssetId, size: (f64
     let a = doc.assets.get(&asset)?;
     // Twice the thumbnail's size in pixels, for high-density screens.
     let scale = (2.0 * f64::from(THUMB) / size.0.max(size.1)).min(1.0);
-    proxy_texture(ctx, "loaded_thumb", &a.data, a.page, size.0, scale, 1024)
+    proxy_texture(ctx, "loaded_thumb", a, size.0, scale, 1024)
 }
 
 #[cfg(test)]

@@ -232,7 +232,7 @@ pub(crate) fn groups(value: &Value, key: LinkKey, lang: &str) -> Vec<MetadataGro
     let scales: Vec<(f64, f64)> = uses.iter().filter_map(|used| used.scale).collect();
     image.push(row("Scale", over_uses(&scales, scale_text, |low, high| format!("{} – {}", percent(low), percent(high)))));
     if short == "PDF" {
-        let crop = value["pdfCrop"].as_str().map(|name| tr(lang, crate::dialogs::import_forms::crop_label(name)).to_owned());
+        let crop = value["pdfCrop"].as_str().map(|name| tr(lang, crate::dialogs::graphic_import::crop_label(name)).to_owned());
         image.push(row("PDF Page", value["pdfPage"].as_u64().map(|page| page.to_string())));
         image.push(row("PDF Crop", crop));
     }

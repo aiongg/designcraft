@@ -15,23 +15,26 @@
 //! remembered apart from failed decodes: it is asked for again once
 //! [`designcraft_doc::asset_data::link_generation`] has advanced (a relink, an update).
 //!
-//! A placement with its own Image Color Settings ([`Look`]) reads the same bytes into other
-//! pixels: its decodes are cached under a key of their own ([`Look::key`]).
+//! A placement with its own Image Color Settings, or a PNG with import options, reads the same
+//! bytes into other pixels ([`Look`]): its decodes are cached under a key of their own
+//! ([`Look::key`]).
 
 use std::collections::{HashMap, HashSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 
-use designcraft_doc::{AssetData, ImageColor, ImageProfile, SourceKey, Unavailable};
+use designcraft_doc::{Asset, AssetData, ImageColor, ImageProfile, ImportOptions, SourceKey, Unavailable};
+use designcraft_images::PngRead;
 use designcraft_images::colour::{Profile, ReadAs, SourceChoice};
 use vello_cpu::Pixmap;
 
 use crate::decode::{decode_pixmap_page_as, decode_pixmap_reduced_as, decode_sizes, drawn_pixels};
 use crate::halve;
 
-/// How one placement reads its image's pixels (Object › Image Color Settings), and the hash of
-/// those settings its decodes are cached under: 0 for an image without settings.
+/// How one placement reads its image's pixels (Object › Image Color Settings and the asset's
+/// import options), and the hash of those settings its decodes are cached under: 0 for an image
+/// without settings.
 #[derive(Clone, Debug)]
 pub struct Look {
     pub read: ReadAs,
@@ -48,15 +51,15 @@ impl Default for Look {
 }
 
 impl Look {
-    /// An image without Image Color Settings.
+    /// An image without Image Color Settings and import options.
     pub const STORED: Look = Look { read: ReadAs::STORED, hash: 0, resolved_at: None };
 
-    /// The look of a graphic with Image Color Settings `color`. A profile name that resolves to
-    /// no profile reads the pixels with the document default.
-    pub fn of(color: Option<&ImageColor>) -> Look {
-        let Some(c) = color else { return Look::STORED };
+    /// The look of a graphic with Image Color Settings `color` whose asset has import `options`. A
+    /// profile name that resolves to no profile reads the pixels with the document default.
+    pub fn of(color: Option<&ImageColor>, options: &ImportOptions) -> Look {
+        let Some(c) = color else { return Look { read: ReadAs::imported(options), hash: options.png_key(), resolved_at: None } };
         let mut h = DefaultHasher::new();
-        c.hash(&mut h);
+        (c, options.png_key()).hash(&mut h);
         // Read before resolving: a change in between leaves the look stale, never mislabelled.
         let generation = designcraft_color::cms::generation();
         let (choice, resolved_at) = match &c.profile {
@@ -64,7 +67,7 @@ impl Look {
             ImageProfile::Embedded => (SourceChoice::Embedded, None),
             ImageProfile::Named(name) => (resolved_profile(name).map_or(SourceChoice::Default, SourceChoice::Profile), Some(generation)),
         };
-        Look { read: ReadAs { choice, intent: c.intent.map(Into::into) }, hash: h.finish().max(1), resolved_at }
+        Look { read: ReadAs { choice, intent: c.intent.map(Into::into), png: PngRead::of(options) }, hash: h.finish().max(1), resolved_at }
     }
 
     /// Pixels already in display sRGB (proxies, which are made from decoded pixels): read as sRGB,
@@ -75,9 +78,21 @@ impl Look {
             .get_or_init(|| {
                 let srgb = SourceChoice::Profile(Arc::new(designcraft_images::colour::Builtin::Srgb.profile().clone()));
                 // Any fixed hash but 0: these decodes are kept apart from the file read as stored.
-                Look { read: ReadAs { choice: srgb, intent: None }, hash: 0x7372_6762, resolved_at: None }
+                Look { read: ReadAs { choice: srgb, intent: None, png: None }, hash: 0x7372_6762, resolved_at: None }
             })
             .clone()
+    }
+
+    /// The look of `asset`'s proxy, which was made from the file as stored.
+    pub fn preview(asset: &Asset) -> Look {
+        let look = Look::display();
+        match PngRead::of_preview(asset) {
+            Some(png) => {
+                let hash = look.key(SourceKey(asset.import_options().png_key())).0;
+                Look { read: ReadAs { png: Some(png), ..look.read }, hash, ..look }
+            }
+            None => look,
+        }
     }
 
     /// The colour settings generation this look's decodes are cached under: the one its named
@@ -89,14 +104,7 @@ impl Look {
     /// The key this look's decodes of the bytes `id` names are cached under: `id` itself for an
     /// image without settings.
     pub fn key(&self, id: SourceKey) -> SourceKey {
-        if self.hash == 0 {
-            return id;
-        }
-        let mut h = DefaultHasher::new();
-        (id, self.hash).hash(&mut h);
-        // Keys of bytes count up from 1 and never reach the top bit, so a mixed key can't name
-        // other bytes.
-        SourceKey(h.finish() | (1 << 63))
+        if self.hash == 0 { id } else { id.read_as(self.hash) }
     }
 }
 
@@ -383,7 +391,7 @@ fn decode_full(id: SourceKey, bytes: &[u8], page: u32, read: &ReadAs) -> Option<
     log_decode(id);
     match pm {
         Some(pm) => {
-            let bitmap = page == 0 && designcraft_images::is_bitmap(bytes);
+            let bitmap = page == 0 && designcraft_images::is_bitmap_as(bytes, read);
             set_dims(id, page, (u32::from(pm.width()), u32::from(pm.height())), true);
             Some((Arc::new(pm), bitmap))
         }
@@ -1400,7 +1408,7 @@ fn reduced(id: SourceKey, bytes: &[u8], page: u32, level: u8, gate: Option<usize
                 None => None,
             };
             let p = decode_pixmap_reduced_as(bytes, shrink, read)?;
-            let bitmap = designcraft_images::is_bitmap(bytes);
+            let bitmap = designcraft_images::is_bitmap_as(bytes, read);
             log_decode(id);
             let p = Arc::new(crop(p, sw, sh)?);
             store(id, page, shrink, p.clone(), colour, bitmap);
@@ -2076,7 +2084,7 @@ pub(crate) mod tests {
     fn a_look_resolved_under_old_colour_settings_is_not_cached() {
         let bytes = png_sized(8, 8);
         let color = designcraft_doc::ImageColor { profile: ImageProfile::Named(designcraft_color::cms::ADOBE_RGB.into()), intent: None };
-        let mut look = Look::of(Some(&color));
+        let mut look = Look::of(Some(&color), &ImportOptions::STORED);
         look.resolved_at = Some(designcraft_color::cms::generation().wrapping_sub(1));
         assert!(decoded_as(&bytes, 0, &look).is_some());
         assert!(!is_cached((look.key(bytes.key()), 0, 0)), "decoded with a profile that may have been replaced");

@@ -1048,7 +1048,7 @@ pub(super) fn with_own_profile(
                 Some(p) => SourceChoice::Profile(Arc::new(p)),
                 None => SourceChoice::Default,
             };
-            let shown = || designcraft_images::decode_rgba_in(data, &ReadAs { choice: source.clone(), intent }, &display);
+            let shown = || designcraft_images::decode_rgba_in(data, &ReadAs { choice: source.clone(), intent, png: None }, &display);
             let resampled = |rgba: image::RgbaImage| {
                 let plan = c.plan(Class::Color, rgba.dimensions(), is_jpeg);
                 plan.resample(image::DynamicImage::ImageRgba8(rgba)).map(|i| i.into_rgba8())
@@ -1076,7 +1076,7 @@ pub(super) fn with_own_profile(
             }
             // As stored: read through sRGB itself, which leaves the values as they are.
             let srgb = SourceChoice::Profile(Arc::new(craft_cms::Builtin::Srgb.profile().clone()));
-            let raw = || designcraft_images::decode_rgba_in(data, &ReadAs { choice: srgb.clone(), intent: None }, &display);
+            let raw = || designcraft_images::decode_rgba_in(data, &ReadAs { choice: srgb.clone(), intent: None, png: None }, &display);
             // Unconverted pixels take the Compression class they fall in, as on the stored path
             // (neutral RGB pixels keep their RGB profile, with the grey settings): resampled and
             // at the JPEG quality of that class. A JPEG passes through without being decoded when

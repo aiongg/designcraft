@@ -159,7 +159,7 @@ pub const UI_COMMANDS: &[(&str, &str, Option<&str>, &str)] = &[
         "app.placeWithOptions",
         "Place with Import Options…",
         Some("Cmd+Shift+D"),
-        "{path?} — Word/RTF style mapping before placing; a multi-page PDF opens the page dialog and returns null rather than placing anything",
+        "{path?|paths?} — File › Place with Show Import Options on this once: each file's import options open before it is placed (Word and RTF: styles; spreadsheets: worksheet and cells; graphics: graphicImport). The command returns null while a dialog waits; a file without options is placed at once",
     ),
     ("app.exportText", "Export Text…", None, "{path?} — the story being edited, as Text Only (.txt) or Rich Text Format (.rtf)"),
     ("app.exportPdf", "Export PDF…", None, "{path?, …file.exportPdf options} — asks for a path when none is given"),
@@ -491,7 +491,7 @@ pub const UI_COMMANDS: &[(&str, &str, Option<&str>, &str)] = &[
     ("window.hidePanelsExceptTools", "Show/Hide Panels Except Tools", Some("Shift+Tab"), "{}"),
     ("window.nextDocument", "Next Document", Some("Cmd+F6"), "{}"),
     ("window.previousDocument", "Previous Document", Some("Cmd+Shift+F6"), "{}"),
-    ("app.layerOptions", "Object Layer Options…", None, "{} — show or hide the layers of the selected placed PDF"),
+    ("app.layerOptions", "Object Layer Options…", None, "{} — show or hide the layers of the selected placed graphics; refused when none has layers"),
     ("app.pdfPage", "Placed PDF Page…", None, "{} — choose which page or artboard the selected placed PDF shows"),
     (
         "app.layerOptionsDialog",

@@ -2917,6 +2917,7 @@ dependencies = [
  "craft-psd",
  "craft-svg",
  "designcraft-color",
+ "designcraft-doc",
  "designcraft-fonts",
  "flate2",
  "image",

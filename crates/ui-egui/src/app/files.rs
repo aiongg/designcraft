@@ -1,3 +1,4 @@
+use super::import_queue::{Placement, Source, Way, cursor_image};
 use super::{DesignApp, ImportRequest, ImportedFile, Value, canvas, dialogs, file_dialogs, json, shortcut_import};
 #[cfg(test)]
 use super::{Services, Session};
@@ -45,7 +46,7 @@ impl DesignApp {
             return Ok(Value::Null);
         }
         let directory = self.open_dialog_document_folder();
-        self.ask_open_at("placeGraphic", file_dialogs::Bound::Document, directory, move |app, path| app.place_path_in(&path, false, Some(frame.0)))
+        self.ask_open_at("placeGraphic", file_dialogs::Bound::Document, directory, move |app, path| app.place_path_into(&path, frame.0))
     }
 
     /// Open (`open`) or place (`place`) the file at `path`, chosen in a dialog or passed by a script.
@@ -105,141 +106,18 @@ impl DesignApp {
         self.services.open_in_background && !self.in_control
     }
 
-    /// File › Place of the file at `path`, asking a multi-page PDF's Image Import Options first.
-    /// With `append`, an image that loads the cursor queues after the ones already loaded rather
-    /// than replacing them.
-    pub(crate) fn place_path(&mut self, path: &str, append: bool) -> Result<Value, String> {
-        self.place_path_in(path, append, None)
-    }
-
-    /// [`Self::place_path`] into the frame named, when one is.
-    fn place_path_in(&mut self, path: &str, append: bool, frame: Option<u64>) -> Result<Value, String> {
-        // Image Import Options: a multi-page PDF asks which page, a multi-artboard .ai which artboard.
-        let lower = path.to_ascii_lowercase();
-        let artboards = lower.ends_with(".ai");
-        if artboards || lower.ends_with(".pdf") {
-            let target = self.session.active().map(|d| d.uid);
-            let pages = self
-                .services
-                .read
-                .as_mut()
-                .and_then(|r| r(path).ok())
-                .filter(|b| !artboards || designcraft_render::is_pdf(b))
-                .and_then(|b| designcraft_render::pdf_page_count(&b))
-                .unwrap_or(1);
-            if pages > 1 {
-                self.ui.dialog = Some(dialogs::Dialog::new(
-                    "pdfImport",
-                    json!({"path": path, "page": "1", "pages": pages, "target": target, "append": append, "artboards": artboards, "frame": frame}),
-                ));
-                return Ok(Value::Null);
+    /// File › Place with Import Options…: ask the host for files to place, each with its import options first.
+    #[track_caller]
+    pub(crate) fn pick_with_options(&mut self) -> Result<Value, String> {
+        if self.services.open_async.is_some() {
+            let request = ImportRequest { options: true, ..self.import_request("place") };
+            if let Some(open) = self.services.open_async.as_mut() {
+                open(request);
             }
+            return Ok(Value::Null);
         }
-        self.place_file(json!({"path": path, "append": append, "frame": frame}))
-    }
-
-    /// Place an ordered batch of files, as File › Place with several chosen. A multi-page PDF's
-    /// Import Options pause the batch: the files after it wait in the dialog and carry on when it
-    /// is confirmed, and Cancel ends the batch. Any other dialog (an alert, one already open) stops
-    /// it, as the inbox's does. Every file that loads the cursor adds to what the earlier ones
-    /// loaded, in the order the files were chosen (images in a row load together, before the file
-    /// after them). A file that can't be placed is left out: an alert names each with the reason once
-    /// the rest is placed. With no file placed that is the error returned, so automation doesn't carry
-    /// on as if the batch had loaded.
-    pub(crate) fn place_paths(&mut self, paths: Vec<String>) -> Result<(), String> {
-        let count = paths.len();
-        let refused = self.place_rest(paths)?;
-        if count > 0 && refused.len() == count { Err(refused.join("\n")) } else { Ok(()) }
-    }
-
-    /// [`Self::place_paths`] for the files after one that is placed already; the reasons of those left out.
-    pub(crate) fn place_rest(&mut self, paths: Vec<String>) -> Result<Vec<String>, String> {
-        let mut refused = Vec::new();
-        let placed = self.place_batch(paths, &mut refused);
-        self.show_refused(&refused);
-        placed.map(|()| refused)
-    }
-
-    /// The alert for the pictures `refused` of a batch, or the status line while another dialog is open.
-    fn show_refused(&mut self, refused: &[String]) {
-        if refused.is_empty() {
-            return;
-        }
-        let reasons = refused.join("\n");
-        if self.ui.dialog.is_none() {
-            self.ui.dialog = Some(dialogs::Dialog::new("alert", json!({"title": "Can't Place the File", "file": "", "message": reasons})));
-        } else {
-            self.status_announced(refused.join(" "));
-        }
-    }
-
-    /// `placed` of one step of a batch, which `file` names when it is one file. The alert of a file refused is
-    /// taken back and the reason kept in `refused`, so the batch goes on; null then. An error that showed none (the
-    /// document has closed) stays one.
-    fn hold_refused(&mut self, placed: Result<Value, String>, file: Option<&str>, refused: &mut Vec<String>) -> Result<Value, String> {
-        match placed {
-            Ok(done) => {
-                refused.extend(done["refused"].as_array().into_iter().flatten().filter_map(Value::as_str).map(str::to_string));
-                Ok(done)
-            }
-            Err(e) if self.ui.dialog.as_ref().is_some_and(|d| d.id == "alert") => {
-                self.ui.dialog = None;
-                // Without the engine's "invalid parameters for `…`: ".
-                let reasons = e.split_once("`: ").map_or(e.as_str(), |(_, reasons)| reasons);
-                match file.filter(|name| !reasons.starts_with(*name)) {
-                    Some(name) => refused.push(format!("{name}: {reasons}")),
-                    None => refused.extend(reasons.lines().map(str::to_string)),
-                }
-                Ok(Value::Null)
-            }
-            Err(e) => Err(e),
-        }
-    }
-
-    fn place_batch(&mut self, paths: Vec<String>, refused: &mut Vec<String>) -> Result<(), String> {
-        let mut images = Vec::new();
-        // Several files go to the place cursor, even a PDF first with a frame selected.
-        let batch = paths.len() > 1;
-        // Images already in the place cursor stay: the batch queues after them.
-        let mut loaded = self.session.loaded.is_some();
-        let mut paths = paths.into_iter();
-        loop {
-            // `None` at the end loads the images left.
-            let path = paths.next();
-            if let Some(p) = &path
-                && is_cursor_image(p)
-            {
-                images.push(json!({"path": p}));
-                continue;
-            }
-            if path.is_none() && images.is_empty() {
-                return Ok(());
-            }
-            if self.ui.dialog.is_some() {
-                self.status(crate::i18n::tr(&self.ui.language, "Place cancelled while a dialog is open"));
-                return Ok(());
-            }
-            if !images.is_empty() {
-                let r = self.load_place_cursor(std::mem::take(&mut images), loaded);
-                let r = self.hold_refused(r, None, refused)?;
-                loaded |= r.get("loaded").and_then(Value::as_bool) == Some(true);
-            }
-            let Some(p) = path else { return Ok(()) };
-            let r = self.place_path(&p, batch || loaded);
-            let r = if batch { self.hold_refused(r, Some(file_name_of(&p)), refused)? } else { r? };
-            loaded |= r.get("loaded").and_then(Value::as_bool) == Some(true);
-            if let Some(d) = self.ui.dialog.as_mut().filter(|d| d.id == "pdfImport") {
-                d.fields.insert(dialogs::PDF_IMPORT_REST.into(), json!(paths.collect::<Vec<_>>()));
-                return Ok(());
-            }
-        }
-    }
-
-    /// `place.load` of `files` (`{path}` or `{name, base64}` each), queued after the images
-    /// already loaded when `append`. An image that can't be read gets an alert, as a placed one does.
-    fn load_place_cursor(&mut self, files: Vec<Value>, append: bool) -> Result<Value, String> {
-        let caption = self.ui.place_options.caption();
-        self.open_named_file("place.load", json!({"files": files, "append": append, "caption": caption}), String::new())
+        let directory = self.open_dialog_document_folder();
+        self.ask_open_many("place", file_dialogs::Bound::Document, directory, |app, paths| app.place_with_options(paths))
     }
 
     /// Load Styles: ask the host for a document whose styles to load; `kind` is `paragraph`, `character`, `object`,
@@ -478,55 +356,10 @@ impl DesignApp {
         Ok(index)
     }
 
-    pub(crate) fn cancel_pdf_import(&mut self) {
-        self.release_pending_pdf();
-    }
-
-    fn release_pending_pdf(&mut self) {
-        self.pending_pdf = None;
-        self.pending_pdf_rest = Vec::new();
-    }
-
-    /// Import Options confirmed for the delivered PDF; a placed one is added to the place cursor
-    /// when `append`, so the images loaded before it stay. The files of its batch that waited for
-    /// the options carry on; if it can't be placed, the batch ends, as a native one does.
-    pub(crate) fn confirm_pdf_import(&mut self, page: u64, crop: String, append: bool) -> Result<Value, String> {
-        let file = self.pending_pdf.take().ok_or("PDF import cancelled: no pending file")?;
-        let rest = std::mem::take(&mut self.pending_pdf_rest);
-        self.activate_import_target(&file.request)?;
-        let params = json!({
-            "name": file.name,
-            "base64": designcraft_engine::cmd::base64_encode(&file.bytes),
-            "pdfPage": page,
-            "pdfCrop": crop,
-            "append": append,
-            "frame": file.request.frame,
-        });
-        if file.request.purpose != "place" {
-            return self.open_file("file.place", params);
-        }
-        let placed = self.place_file(params)?;
-        self.import_delivered(rest, true);
-        Ok(placed)
-    }
-
-    /// A single unresolved PDF owns its bytes. Later deliveries cancel explicitly rather than
-    /// replacing its options. Cancellation, replacement and target closure release its payload.
+    /// Takes the files the host delivered: folders, relinked graphics, shortcuts and presets go where they were asked
+    /// for, the others wait their turn in the import queue.
     pub(super) fn drain_inbox(&mut self) {
-        if let Some(file) = &self.pending_pdf {
-            let target_exists = self.session.documents().iter().any(|d| Some(d.uid) == file.request.target);
-            let owns_dialog =
-                self.ui.dialog.as_ref().is_some_and(|d| d.id == "pdfImport" && d.fields.get("async").and_then(Value::as_bool) == Some(true));
-            if !target_exists || !owns_dialog {
-                self.release_pending_pdf();
-                if !target_exists {
-                    if owns_dialog {
-                        self.ui.dialog = None;
-                    }
-                    self.status(crate::i18n::tr(&self.ui.language, "PDF import cancelled: the originating document has closed"));
-                }
-            }
-        }
+        self.settle_imports();
         let Some(inbox) = self.services.inbox.clone() else { return };
         if self.ui.screen_mode == crate::ScreenMode::Presentation {
             // Presentation is for viewing: files and folders dropped on it in the browser are let go.
@@ -534,92 +367,20 @@ impl DesignApp {
         }
         self.import_folders(&inbox);
         let files = std::mem::take(&mut *inbox.lock().unwrap_or_else(std::sync::PoisonError::into_inner));
-        let files = self.relink_from_inbox(files);
-        // A browser delivers one Place's files together. Several go to the place cursor, even a
-        // PDF first with a frame selected, as a native batch's do.
-        let batch = files.iter().filter(|f| f.request.purpose == "place").count() > 1;
-        self.import_delivered(files, batch);
-    }
-
-    /// Imports `files` in the order they came; placed ones are added to the place cursor when
-    /// `append`, and after the first that loads it. A multi-page PDF's Import Options pause a
-    /// Place: the files after it wait with it and carry on when it is confirmed, and Cancel ends
-    /// the batch.
-    fn import_delivered(&mut self, files: Vec<ImportedFile>, mut append: bool) {
-        let cursor_image = |file: &ImportedFile| {
-            matches!(file.request.purpose.as_str(), "place" | "drop")
-                && !file.name.to_ascii_lowercase().ends_with(".pdf")
-                && (is_cursor_image(&file.name) || designcraft_render::image_size(&file.bytes).is_some())
-        };
-        let mut refused = Vec::new();
-        // Consecutive images for the same document load the place cursor together.
-        let mut files = files.into_iter().peekable();
-        while let Some(file) = files.next() {
+        let mut waiting = Vec::new();
+        for file in self.relink_from_inbox(files) {
             if file.request.purpose == "shortcuts" {
                 shortcut_import::import_delivered(self, &file.bytes);
-                continue;
-            }
-            // The preset manager asked for it, and is open while it arrives.
-            if let Some(kind) = file.request.purpose.strip_prefix("presets:") {
+            } else if let Some(kind) = file.request.purpose.strip_prefix("presets:") {
+                // The preset manager asked for it, and is open while it arrives.
                 crate::presets_dialog::import_delivered(self, kind, &file.name, &file.bytes);
-                continue;
-            }
-            let placing = matches!(file.request.purpose.as_str(), "place" | "drop");
-            let mut group = vec![];
-            if cursor_image(&file) {
-                while let Some(next) =
-                    files.next_if(|n| cursor_image(n) && n.request.target == file.request.target && n.request.purpose == file.request.purpose)
-                {
-                    group.push(next);
-                }
-            }
-            // Several images, or one dropped (a browser drop has no position to place it at or
-            // frame to fill): into the place cursor.
-            if !group.is_empty() || (file.request.purpose == "drop" && cursor_image(&file)) {
-                if self.ui.dialog.is_some() {
-                    self.status(crate::i18n::tr(&self.ui.language, "Image import cancelled while a dialog is open"));
-                    continue;
-                }
-                if self.activate_import_target(&file.request).is_err() {
-                    continue;
-                }
-                let sources: Vec<_> = std::iter::once(file)
-                    .chain(group)
-                    .map(|f| json!({"name": f.name, "base64": designcraft_engine::cmd::base64_encode(&f.bytes)}))
-                    .collect();
-                // They queue after images already in the cursor, as a native batch's do.
-                let queue_after = append || self.session.loaded.is_some();
-                let r = self.load_place_cursor(sources, queue_after);
-                if self.hold_refused(r, None, &mut refused).is_ok_and(|r| !r.is_null()) {
-                    append = true;
-                }
-                continue;
-            }
-            if self.ui.dialog.is_some() {
-                self.status(
-                    crate::i18n::tr(&self.ui.language, "{name}: import cancelled while a dialog is open; choose the file again")
-                        .replace("{name}", &file.name),
-                );
-                continue;
-            }
-            let name = file.name.clone();
-            let target = file.request.target;
-            let mut r = self.import_file(file, append);
-            if placing {
-                r = self.hold_refused(r, Some(&name), &mut refused);
-            }
-            match r {
-                Ok(r) if placing => append |= !r.is_null() || self.pending_pdf.is_some(),
-                Ok(_) => {}
-                Err(e) => self.status(format!("{name}: {e}")),
-            }
-            if placing && self.pending_pdf.is_some() {
-                while let Some(next) = files.next_if(|n| n.request.purpose == "place" && n.request.target == target) {
-                    self.pending_pdf_rest.push(next);
-                }
+            } else {
+                waiting.push(file);
             }
         }
-        self.show_refused(&refused);
+        if !waiting.is_empty() {
+            self.queue_delivered(waiting);
+        }
     }
 
     /// `style.load` of a delivered file (`params`: its name and bytes) for the kinds `kind` asked for (`""` or
@@ -652,8 +413,9 @@ impl DesignApp {
         self.run("style.load", params)
     }
 
-    /// Imports `file`; a placed one is added to the place cursor when `append`.
-    fn import_file(&mut self, file: ImportedFile, append: bool) -> Result<Value, String> {
+    /// Imports `file`; a placed one is added to the place cursor when `append`, with its import options asked for first
+    /// when `ask`.
+    pub(super) fn import_file(&mut self, file: ImportedFile, append: bool, ask: bool) -> Result<Value, String> {
         let format = craft_file_formats::detect(&file.name, &file.bytes);
         if let Some(kind) = file.request.purpose.strip_prefix("styles") {
             self.activate_import_target(&file.request)?;
@@ -677,34 +439,25 @@ impl DesignApp {
         if place || format == Some(craft_file_formats::Format::Ase) || file.request.purpose == "swatches" {
             self.activate_import_target(&file.request)?;
         }
-        let detected = craft_file_formats::detect(&file.name, &file.bytes);
-        let artboards = detected == Some(craft_file_formats::Format::Illustrator) && designcraft_render::is_pdf(&file.bytes);
-        if place && (detected == Some(craft_file_formats::Format::Pdf) || artboards) {
-            let pages = designcraft_render::pdf_page_count(&file.bytes).unwrap_or(1);
-            if pages > 1 {
-                self.ui.dialog = Some(dialogs::Dialog::new(
-                    "pdfImport",
-                    json!({"async": true, "name": file.name.clone(), "page": "1", "pages": pages, "append": append, "artboards": artboards}),
-                ));
-                self.pending_pdf = Some(file);
-                return Ok(Value::Null);
-            }
-        }
-        let b64 = designcraft_engine::cmd::base64_encode(&file.bytes);
         if format == Some(craft_file_formats::Format::Ase) || file.request.purpose == "swatches" {
-            self.run("swatch.load", json!({"base64": b64}))
-        } else if file.request.purpose == "place" {
-            self.place_file(json!({"name": file.name, "base64": b64, "append": append, "frame": file.request.frame}))
-        } else if place && file.request.purpose == "drop" {
-            // A browser says no more than that a file was dropped, not where: it is placed as File › Place does.
-            self.place_file(json!({"name": file.name, "base64": b64, "append": append}))
-        } else if place {
-            let options = self.ui.place_options;
-            let params = json!({"name": file.name, "base64": b64, "replace": options.replace_selected, "caption": options.caption()});
-            self.open_file("file.place", params)
-        } else {
-            self.open_file("file.openBytes", json!({"name": file.name, "base64": b64}))
+            return self.run("swatch.load", json!({"base64": designcraft_engine::cmd::base64_encode(&file.bytes)}));
         }
+        if !place {
+            return self.open_file("file.openBytes", json!({"name": file.name, "base64": designcraft_engine::cmd::base64_encode(&file.bytes)}));
+        }
+        let (way, params) = if file.request.purpose == "place" {
+            (Way::Place, json!({"append": append, "frame": file.request.frame}))
+        } else if cursor_image(&file) {
+            (Way::Load, json!({}))
+        } else if file.request.purpose == "drop" {
+            // A browser says no more than that a file was dropped, not where: it is placed as File › Place does.
+            (Way::Place, json!({"append": append}))
+        } else {
+            (Way::Drop, json!({}))
+        };
+        let ImportedFile { request, name, bytes } = file;
+        let source = Source::Bytes { name, bytes: std::sync::Arc::new(bytes) };
+        self.place_or_ask(source, Placement { request: Some(request), way, params, takes_frame: false }, ask)
     }
 
     /// A file dropped on the window: documents open, a book opens in the Book panel, the swatches
@@ -716,96 +469,66 @@ impl DesignApp {
         self.open_dropped_at(path, None)
     }
 
-    /// Files dropped on the window together, each with the pointer it was dropped at, handled in
-    /// the order they came. Each that isn't an image opens or is placed as
-    /// [`Self::open_dropped_at`] does at its own pointer. One image is dropped as that does too
-    /// (filling the frame under the pointer, else placed where it lands, or queued when the place cursor holds images); several load the place
-    /// cursor, each run of them where it came in the order, after any images it already holds,
-    /// whatever is under the pointer: click to place them one by one, drag with the arrow keys for
-    /// a grid. The rest of the drop is cancelled once a file opens a dialog (a multi-page PDF's
-    /// Import Options, an alert): unlike File › Place with several chosen, nothing waits for a
-    /// PDF's options to be confirmed.
-    pub fn open_dropped_batch(&mut self, drops: Vec<(String, Option<egui::Pos2>)>) {
-        let several = drops.iter().filter(|(p, _)| is_cursor_image(p)).count() > 1;
-        // Only the first graphic of a drop fills the frame under the pointer.
-        let mut frame_free = true;
-        let mut images = Vec::new();
-        let mut refused = Vec::new();
-        // `None` at the end flushes the images left.
-        for drop in drops.into_iter().map(Some).chain([None]) {
-            if several
-                && let Some((path, _)) = &drop
-                && is_cursor_image(path)
-            {
-                images.push(path.clone());
-                continue;
-            }
-            // A file that can't be placed has its alert, which cancels the rest below.
-            if !images.is_empty() {
-                let _ = self.place_batch(std::mem::take(&mut images), &mut refused);
-            }
-            let Some((path, pointer)) = drop else { break };
-            if self.ui.dialog.is_some() {
-                self.status(crate::i18n::tr(&self.ui.language, "Place cancelled while a dialog is open"));
-                break;
-            }
-            let placed = self.place_dropped(&path, pointer, &mut frame_free);
-            let _ = self.hold_refused(placed, Some(file_name_of(&path)), &mut refused);
-        }
-        self.show_refused(&refused);
-    }
-
-    /// [`Self::open_dropped`] at the pointer: a graphic dropped on an empty or graphic frame fills
-    /// it; elsewhere an image is placed where it lands (or queued when the place cursor holds images), and another graphic's top left lands
-    /// where the file was dropped on the canvas; text goes to a new frame on the document page there.
-    pub fn open_dropped_at(&mut self, path: &str, pointer: Option<egui::Pos2>) -> Result<Value, String> {
-        self.place_dropped(path, pointer, &mut true)
-    }
-
-    /// [`Self::open_dropped_at`] for one file of a drop. `frame_free` is whether the frame under the
-    /// pointer can still be filled: the first graphic of a drop takes it, or a frame of its own at
-    /// the pointer when there is none, and clears the flag, so the files after it land at the
+    /// [`Self::open_dropped_at`] for one file of a drop, with a graphic's import options asked for first when `ask`.
+    /// `frame_free` is whether the frame under the pointer can still be filled: the first graphic of a drop takes it, or
+    /// a frame of its own at the pointer when there is none, and clears the flag, so the files after it land at the
     /// pointer instead of replacing that graphic.
-    pub(crate) fn place_dropped(&mut self, path: &str, pointer: Option<egui::Pos2>, frame_free: &mut bool) -> Result<Value, String> {
+    pub(crate) fn place_dropped(&mut self, path: &str, pointer: Option<egui::Pos2>, frame_free: &mut bool, ask: bool) -> Result<Value, String> {
+        if let Some(opened) = self.open_dropped_other(path) {
+            return opened;
+        }
+        let to = self.drop_placement(path, pointer, *frame_free);
+        let takes_frame = to.takes_frame;
+        let placed = self.place_or_ask(Source::Path(path.to_string()), to, ask);
+        // A file whose options are open takes the frame once it is placed.
+        if takes_frame && placed.as_ref().is_ok_and(|placed| !placed.is_null()) {
+            *frame_free = false;
+        }
+        placed
+    }
+
+    /// Opens a dropped document or book and loads the swatches of an exchange file; `None` for a file to place.
+    fn open_dropped_other(&mut self, path: &str) -> Option<Result<Value, String>> {
         if craft_file_formats::detect(path, &[]) == Some(craft_file_formats::Format::Ase) {
-            return self.run("swatch.load", json!({"path": path}));
+            return Some(self.run("swatch.load", json!({"path": path})));
         }
         if designcraft_engine::cmd::book::is_book_file(path) {
-            return self.open_path(path);
+            return Some(self.open_path(path));
         }
         let document = opens_as_document(path)
             || (std::path::Path::new(path).extension().is_none()
                 && designcraft_engine::io::read_capped(path, designcraft_engine::cmd::DOCUMENT_SNIFF_BYTES)
                     .is_ok_and(|b| designcraft_engine::cmd::is_document(&b)));
-        if document {
-            return self.open_document(path.to_string());
+        if !document {
+            return None;
         }
-        // A graphic dropped on a frame that takes one fills it, as File > Place does. Text keeps
-        // getting a frame of its own, so it never replaces the image in a graphic frame.
+        self.imports.follow_opened_document();
+        Some(self.open_document(path.to_string()))
+    }
+
+    /// Where a graphic or text dropped at `pointer` goes. A graphic dropped on a frame that takes one fills it, as
+    /// File › Place does, while the frame is free. Text keeps getting a frame of its own, so it never replaces the image
+    /// in a graphic frame. A single image dropped anywhere else is placed where it lands, unless the place cursor
+    /// already holds images: it then queues after them.
+    fn drop_placement(&self, path: &str, pointer: Option<egui::Pos2>, frame_free: bool) -> Placement {
+        let request = self.session.active().map(|d| ImportRequest { purpose: "drop".into(), target: Some(d.uid), ..Default::default() });
         let is_text = designcraft_textimport::is_text_file(path);
-        let frame = if *frame_free && !is_text { canvas::drop_frame(self, pointer) } else { None };
+        let frame = if frame_free && !is_text { canvas::drop_frame(self, pointer) } else { None };
         if let Some(frame) = frame {
-            let caption = self.ui.place_options.caption();
-            let placed = self.open_file("file.place", json!({"path": path, "frame": frame.0, "caption": caption}));
-            if placed.is_ok() {
-                *frame_free = false;
-            }
-            return placed;
+            return Placement { request, way: Way::Drop, params: json!({"frame": frame.0}), takes_frame: true };
         }
-        // A single image dropped anywhere else is placed where it lands, unless the place cursor
-        // already holds images: it then queues after them. Several images load the cursor in
-        // `open_dropped_batch`.
         if is_cursor_image(path) && self.session.loaded.is_some() {
-            return self.open_file("place.load", json!({"path": path, "append": true, "caption": self.ui.place_options.caption()}));
+            return Placement { request, way: Way::Load, params: json!({}), takes_frame: false };
         }
-        let mut params = json!({"path": path, "caption": self.ui.place_options.caption()});
+        let mut params = json!({});
         let point = canvas::drop_point(self, pointer);
         if point.is_none() {
             // Dropped where there is no page: as File › Place places it, save that dropped text never goes into a frame.
+            // The files after the first queue: the frame selected is that one's.
             return if is_text {
-                self.open_file("file.place", json!({"path": path, "replace": false}))
+                Placement { request, way: Way::Drop, params: json!({"replace": false}), takes_frame: false }
             } else {
-                self.place_file(json!({"path": path}))
+                Placement { request, way: Way::Place, params: json!({"append": !frame_free}), takes_frame: true }
             };
         }
         if let (Some((sr, at)), Some(o)) = (point, params.as_object_mut()) {
@@ -817,13 +540,9 @@ impl DesignApp {
                 o.insert("page".into(), json!(st.doc.first_page_of_spread(si) + pi + 1));
             }
         }
-        let placed = self.open_file("file.place", params);
-        // A graphic placed in a frame of its own (dropped on a line or on the page) is under the
-        // pointer too, so the next file of the drop must not replace it (#2290).
-        if placed.is_ok() && !is_text {
-            *frame_free = false;
-        }
-        placed
+        // A graphic placed in a frame of its own (dropped on a line or on the page) is under the pointer too, so the
+        // next file of the drop must not replace it (#2290).
+        Placement { request, way: Way::Drop, params, takes_frame: !is_text }
     }
 
     /// Queue files the operating system asked the app to open. They can arrive before the window
@@ -862,6 +581,7 @@ impl DesignApp {
         let placed = self.open_file("file.place", params)?;
         if let Some(note) = placed.get("note").and_then(Value::as_str)
             && self.ui.status != locked
+            && placed.get("warnings").is_none()
         {
             self.status_announced(crate::i18n::tr(&self.ui.language, note).to_owned());
         }
@@ -939,7 +659,12 @@ impl DesignApp {
             }
             self.ui.dialog = Some(dialogs::Dialog::new("alert", json!({"title": title, "file": file, "message": e})));
         } else if let Ok(result) = &r {
-            self.show_warnings("Import Warnings", &file, result);
+            // What a graphic could not keep needs no answer, and an alert would stop the files after it.
+            match graphic_warnings(cmd, result, &self.ui.language) {
+                Some(warnings) if file.is_empty() => self.status_announced(warnings),
+                Some(warnings) => self.status_announced(format!("{file}: {warnings}")),
+                None => self.show_warnings("Import Warnings", &file, result),
+            }
             self.ask_open_profiles(&file, result);
         }
         r
@@ -1175,12 +900,21 @@ fn asks_paste_profiles(id: &str) -> bool {
 }
 
 /// The last component of a delivered file's name (either kind of separator).
-fn file_name_of(name: &str) -> &str {
+pub(super) fn file_name_of(name: &str) -> &str {
     name.rsplit(['/', '\\']).next().unwrap_or(name)
 }
 
+/// The warnings of a graphic `cmd` placed or loaded, in the interface language; `None` when `result` has none or is about
+/// text or a document.
+pub(super) fn graphic_warnings(cmd: &str, result: &Value, lang: &str) -> Option<String> {
+    let graphic = matches!(cmd, "file.place" | "place.load") && ["asset", "assets", "loaded"].iter().any(|key| result.get(*key).is_some());
+    let warnings: Vec<&str> = result.get("warnings").filter(|_| graphic)?.as_array()?.iter().filter_map(Value::as_str).collect();
+    (!warnings.is_empty()).then(|| warnings.iter().map(|warning| crate::i18n::tr(lang, warning)).collect::<Vec<_>>().join(" "))
+}
+
 /// Graphics that can wait in the place cursor, several at a time: raster images, SVG, PSD and
-/// EPS. A PDF or AI file can't (it may ask which page), nor can text, media or documents.
+/// EPS. A PDF or AI file is loaded by itself, with its pages on offer; text, media
+/// and documents aren't loaded.
 pub(crate) fn is_cursor_image(name: &str) -> bool {
     designcraft_render::placeable_by_name(name).is_some_and(|f| !f.paged)
 }
@@ -1312,6 +1046,13 @@ pub(crate) mod browser_import_tests {
     fn app() -> DesignApp {
         let mut app = DesignApp::new(Session::new(), Services { inbox: Some(Inbox::default()), ..Default::default() });
         app.run("file.new", json!({"title": "A"})).unwrap();
+        app
+    }
+
+    /// [`app`] with Show Import Options on.
+    fn asking_app() -> DesignApp {
+        let mut app = app();
+        app.ui.place_options.show_import_options = true;
         app
     }
     /// The placed graphic's link made missing, as an IDML opened in the browser without its
@@ -1498,7 +1239,7 @@ pub(crate) mod browser_import_tests {
         assert!(app.session.documents().iter().all(|d| d.doc.assets.is_empty()));
         deliver(&mut app, request, "broken.pdf", b"not a PDF".to_vec());
         assert!(app.session.documents().iter().all(|d| d.doc.assets.is_empty()));
-        assert!(app.pending_pdf.is_none());
+        assert!(app.imports.is_empty());
     }
 
     #[test]
@@ -1605,12 +1346,12 @@ pub(crate) mod browser_import_tests {
 
     #[test]
     fn pdf_options_keep_bytes_target_and_selected_page() {
-        let mut app = app();
+        let mut app = asking_app();
         let bytes = pdf();
         let request = app.import_request("place");
         deliver(&mut app, request, "three.pdf", bytes.clone());
         assert!(app.session.doc().unwrap().doc.assets.is_empty());
-        assert_eq!(app.ui.dialog.as_ref().unwrap().id, "pdfImport");
+        assert_eq!(app.ui.dialog.as_ref().unwrap().id, "graphicImport");
         app.run("file.new", json!({"title": "B"})).unwrap();
         app.ui.dialog.as_mut().unwrap().fields.insert("page".into(), json!("2"));
         dialogs::confirm(&mut app).unwrap();
@@ -1618,7 +1359,7 @@ pub(crate) mod browser_import_tests {
         let asset = app.session.doc().unwrap().doc.assets.values().next().unwrap();
         assert_eq!(asset.page, 1);
         assert_eq!(**asset.data.embedded_bytes().unwrap(), bytes);
-        assert!(app.pending_pdf.is_none());
+        assert!(app.imports.is_empty());
         assert!(app.session.documents()[1].doc.assets.is_empty());
         app.run("place.drop", json!({"x": 36, "y": 36})).unwrap();
         let exported = app.run("file.exportPdf", json!({})).unwrap();
@@ -1631,13 +1372,13 @@ pub(crate) mod browser_import_tests {
     #[test]
     fn pdf_options_refuse_a_page_range_instead_of_placing_page_one() {
         for spec in ["4-5", "2,5", "2-3", "2.5", "-3", "0", "nan", "inf"] {
-            let mut app = app();
+            let mut app = asking_app();
             let request = app.import_request("place");
             deliver(&mut app, request, "three.pdf", pdf());
             app.ui.dialog.as_mut().unwrap().fields.insert("page".into(), json!(spec));
             assert!(dialogs::confirm(&mut app).is_err(), "{spec}");
             assert!(app.session.doc().unwrap().doc.assets.is_empty(), "{spec}");
-            assert_eq!(app.ui.dialog.as_ref().unwrap().id, "pdfImport", "{spec}");
+            assert_eq!(app.ui.dialog.as_ref().unwrap().id, "graphicImport", "{spec}");
         }
     }
 
@@ -1673,28 +1414,93 @@ pub(crate) mod browser_import_tests {
         assert!(matches!(frame.content, designcraft_doc::Content::Graphic(_)));
     }
 
+    /// A page the file doesn't have is refused before the document the file is for is made active: another document
+    /// keeps its place cursor, and the dialog keeps the file and those after it. A corrected page places them.
     #[test]
-    fn pdf_options_reject_oversized_page_without_editing() {
-        let mut app = app();
-        for page in [0_u64, 4, 4_294_967_296, 4_294_967_297, u64::MAX] {
-            let request = app.import_request("place");
-            deliver(&mut app, request, "three.pdf", pdf());
-            app.ui.dialog.as_mut().unwrap().fields.insert("page".into(), json!(page.to_string()));
-            // The native dialog clamps zero to one; positive invalid pages must fail.
-            if page == 0 {
-                assert!(app.confirm_pdf_import(page, "crop".into(), false).is_err());
-            } else {
-                assert!(dialogs::confirm(&mut app).is_err());
-            }
-            app.ui.dialog = None;
-            assert!(app.session.doc().unwrap().doc.assets.is_empty());
-            assert!(app.pending_pdf.is_none());
-        }
+    fn a_refused_page_keeps_the_dialog_its_files_and_the_other_cursor() {
+        let mut app = asking_app();
         let request = app.import_request("place");
-        deliver(&mut app, request, "three.pdf", pdf());
+        for (name, bytes) in [("three.pdf", pdf()), ("red.svg", image())] {
+            app.services.inbox.as_ref().unwrap().lock().unwrap().push(ImportedFile { request: request.clone(), name: name.into(), bytes });
+        }
+        app.drain_inbox();
+        app.run("file.new", json!({"title": "B"})).unwrap();
+        app.run("place.load", json!({"base64": designcraft_engine::cmd::base64_encode(&image()), "name": "b.svg"})).unwrap();
+        for page in [0_u64, 4, 4_294_967_296, 4_294_967_297, u64::MAX] {
+            app.ui.dialog.as_mut().unwrap().fields.insert("page".into(), json!(page.to_string()));
+            assert!(dialogs::confirm(&mut app).is_err(), "{page}");
+            assert!(!app.ui.dialog.as_ref().unwrap().s("status").is_empty(), "{page}: the dialog says why");
+            assert_eq!((app.session.active_index(), loaded_names(&app)), (Some(1), vec!["b.svg".to_string()]), "{page}");
+            assert_eq!((app.imports.asking_name().as_deref(), app.imports.waiting()), (Some("three.pdf"), 1), "{page}");
+        }
         app.ui.dialog.as_mut().unwrap().fields.insert("page".into(), json!("2"));
         dialogs::confirm(&mut app).unwrap();
-        assert_eq!(app.session.doc().unwrap().doc.assets.values().next().unwrap().page, 1);
+        assert_eq!((app.session.active_index(), loaded_names(&app)), (Some(0), vec!["three.pdf".to_string(), "red.svg".to_string()]));
+        assert!(app.session.doc().unwrap().doc.assets.values().any(|a| a.name == "three.pdf" && a.page == 1));
+    }
+
+    /// With Show Import Options off no file asks: a PDF of several pages loads its first with all of them on offer, in
+    /// the crop last confirmed for PDFs, and the status line says where the others are chosen.
+    #[test]
+    fn with_the_switch_off_the_first_page_loads_and_nothing_asks() {
+        let mut app = app();
+        app.ui.place_options.remember_crop(false, designcraft_doc::PdfCrop::Media);
+        let request = app.import_request("place");
+        for (name, bytes) in [("a.png", png(200)), ("three.pdf", pdf())] {
+            app.services.inbox.as_ref().unwrap().lock().unwrap().push(ImportedFile { request: request.clone(), name: name.into(), bytes });
+        }
+        app.drain_inbox();
+        assert!(app.ui.dialog.is_none());
+        assert_eq!(loaded_names(&app), ["a.png", "three.pdf"]);
+        let doc = &app.session.doc().unwrap().doc;
+        let asset = doc.assets.values().find(|a| a.name == "three.pdf").unwrap();
+        assert_eq!((asset.page, asset.pdf_crop), (0, designcraft_doc::PdfCrop::Media));
+        assert_eq!(app.session.loaded_queue.back().and_then(|g| g.as_graphic()).map(|g| g.pages), Some(3), "Alt-click places every page");
+        assert!(app.ui.status.contains("three.pdf") && app.ui.status.contains("page 1 of 3"), "{}", app.ui.status);
+    }
+
+    /// With Show Import Options on each file asks in its turn, by path as delivered: a cancelled one is left out and the
+    /// others keep their order, and a file without options says so. Several pages load in the order of the range.
+    #[test]
+    fn files_ask_in_order_and_a_cancelled_one_leaves_the_others() {
+        let dir = tempfile::tempdir().unwrap();
+        let gif = b"GIF89a\x01\0\x01\0\x80\0\0\xff\0\0\0\0\0,\0\0\0\0\x01\0\x01\0\0\x02\x02D\x01\0;".to_vec();
+        let files = [("three.pdf", pdf()), ("a.png", png(200)), ("still.gif", gif), ("two.pdf", pdf_pages(2))];
+        for delivered in [false, true] {
+            let mut app = asking_app();
+            if delivered {
+                let request = app.import_request("place");
+                for (name, bytes) in &files {
+                    let file = ImportedFile { request: request.clone(), name: (*name).into(), bytes: bytes.clone() };
+                    app.services.inbox.as_ref().unwrap().lock().unwrap().push(file);
+                }
+                app.drain_inbox();
+            } else {
+                let paths = files.iter().map(|(name, bytes)| {
+                    let path = dir.path().join(name);
+                    std::fs::write(&path, bytes).unwrap();
+                    path.to_string_lossy().to_string()
+                });
+                let paths = paths.collect();
+                app.place_paths(paths).unwrap();
+            }
+            assert_eq!(app.imports.asking_name().as_deref(), Some("three.pdf"));
+            let d = app.ui.dialog.as_mut().unwrap();
+            d.fields.insert("pageChoice".into(), json!("range"));
+            d.fields.insert("range".into(), json!("3, 1"));
+            dialogs::confirm(&mut app).unwrap();
+            assert_eq!(app.imports.asking_name().as_deref(), Some("a.png"));
+            dialogs::cancel(&mut app);
+            assert_eq!(app.imports.asking_name().as_deref(), Some("two.pdf"), "the GIF asks nothing");
+            assert!(app.ui.status.contains("still.gif"), "{}", app.ui.status);
+            dialogs::confirm(&mut app).unwrap();
+            assert!(app.ui.dialog.is_none() && app.imports.is_empty());
+            assert_eq!(loaded_names(&app), ["three.pdf", "three.pdf", "still.gif", "two.pdf"], "delivered: {delivered}");
+            let doc = &app.session.doc().unwrap().doc;
+            let loaded = app.session.loaded.iter().chain(app.session.loaded_queue.iter());
+            let pages: Vec<u32> = loaded.filter_map(|g| doc.assets.get(&g.asset()?)).map(|a| a.page).collect();
+            assert_eq!(pages, [2, 0, 0, 0]);
+        }
     }
 
     #[test]
@@ -1712,7 +1518,7 @@ pub(crate) mod browser_import_tests {
         let request = app.import_request("open");
         deliver(&mut app, request, "single.pdf", pdf_pages(1));
         assert_eq!(app.session.documents().len(), 2);
-        assert!(app.pending_pdf.is_none());
+        assert!(app.imports.is_empty());
         assert!(app.ui.dialog.is_none());
     }
 
@@ -1736,7 +1542,7 @@ pub(crate) mod browser_import_tests {
 
     #[test]
     fn native_pdf_dialog_keeps_path_and_uid_at_confirmation() {
-        let mut app = app();
+        let mut app = asking_app();
         let path = std::env::temp_dir().join(format!("designcraft-native-import-{}-{}.pdf", std::process::id(), app.session.doc().unwrap().uid));
         std::fs::write(&path, pdf()).unwrap();
         let pick_path = path.to_string_lossy().to_string();
@@ -1744,7 +1550,7 @@ pub(crate) mod browser_import_tests {
         app.services.read = Some(Box::new(|path| std::fs::read(path).map_err(|e| e.to_string())));
         app.pick_and_open("place").unwrap();
         app.settle_dialogs();
-        assert_eq!(app.ui.dialog.as_ref().unwrap().id, "pdfImport");
+        assert_eq!(app.ui.dialog.as_ref().unwrap().id, "graphicImport");
         app.run("file.new", json!({"title": "B"})).unwrap();
         app.ui.dialog.as_mut().unwrap().fields.insert("page".into(), json!("2"));
         dialogs::confirm(&mut app).unwrap();
@@ -1754,27 +1560,29 @@ pub(crate) mod browser_import_tests {
         std::fs::remove_file(path).unwrap();
     }
 
+    /// A file delivered while another one's options are open waits after it. Both go, with their bytes, when the dialog
+    /// is gone or replaced and when their document closes.
     #[test]
-    fn pending_pdf_cancel_close_supersession_and_second_delivery_release_bytes() {
-        let mut app = app();
+    fn a_dialog_gone_replaced_or_without_its_document_releases_the_waiting_files() {
+        let mut app = asking_app();
         let request = app.import_request("place");
         deliver(&mut app, request.clone(), "first.pdf", pdf());
         deliver(&mut app, request.clone(), "second.svg", image());
-        assert_eq!(app.pending_pdf.as_ref().unwrap().name, "first.pdf");
+        assert_eq!((app.imports.asking_name().as_deref(), app.imports.waiting()), (Some("first.pdf"), 1));
         assert!(app.session.doc().unwrap().doc.assets.is_empty());
         app.ui.dialog = None;
         app.drain_inbox();
-        assert!(app.pending_pdf.is_none());
+        assert!(app.imports.is_empty());
         deliver(&mut app, request.clone(), "first.pdf", pdf());
         app.ui.dialog = Some(dialogs::Dialog::new("newDocument", json!({})));
         app.drain_inbox();
-        assert!(app.pending_pdf.is_none());
+        assert!(app.imports.is_empty());
         app.ui.dialog = None;
         deliver(&mut app, request, "first.pdf", pdf());
         app.run("file.close", json!({})).unwrap();
         app.run("file.new", json!({})).unwrap();
         assert!(dialogs::confirm(&mut app).is_err());
-        assert!(app.pending_pdf.is_none());
+        assert!(app.imports.is_empty());
         assert!(app.session.doc().unwrap().doc.assets.is_empty());
     }
 
@@ -1857,8 +1665,8 @@ pub(crate) mod browser_import_tests {
         doc.assets[&g.asset].name.clone()
     }
 
-    /// #3685: Place with Import Options asks a multi-page PDF's page, as File › Place does, rather
-    /// than placing its first page.
+    /// #3685: Place with Import Options asks a multi-page PDF's page with Show Import Options off too, rather than
+    /// placing its first page.
     #[test]
     fn place_with_options_asks_a_multi_page_pdf_its_page() {
         let dir = tempfile::tempdir().unwrap();
@@ -1867,7 +1675,7 @@ pub(crate) mod browser_import_tests {
         let mut app = app();
         app.services.read = Some(Box::new(|p| std::fs::read(p).map_err(|e| e.to_string())));
         app.run("app.placeWithOptions", json!({"path": path})).unwrap();
-        assert_eq!(app.ui.dialog.as_ref().map(|d| d.id.as_str()), Some("pdfImport"));
+        assert_eq!(app.ui.dialog.as_ref().map(|d| d.id.as_str()), Some("graphicImport"));
         assert!(app.session.doc().unwrap().doc.assets.is_empty(), "nothing is placed before the page is chosen");
     }
 
@@ -1922,39 +1730,38 @@ pub(crate) mod browser_import_tests {
     /// second such PDF too, keep their order and don't replace what the cursor holds.
     #[test]
     fn inbox_batch_continues_after_a_multi_page_pdf_is_confirmed() {
-        let mut app = app();
+        let mut app = asking_app();
         let request = app.import_request("place");
         let files =
-            [("a.png", png(200)), ("three.pdf", pdf_pages(3)), ("b.png", png(90)), ("c.png", png(40)), ("two.pdf", pdf_pages(2)), ("d.png", png(20))];
+            [("a.svg", image()), ("three.pdf", pdf_pages(3)), ("b.svg", image()), ("c.svg", image()), ("two.pdf", pdf_pages(2)), ("d.svg", image())];
         for (name, bytes) in files {
             app.services.inbox.as_ref().unwrap().lock().unwrap().push(ImportedFile { request: request.clone(), name: name.into(), bytes });
         }
         app.drain_inbox();
-        assert_eq!(loaded_names(&app), ["a.png"], "waiting for the first PDF's options");
-        assert_eq!(app.pending_pdf_rest.len(), 4);
+        assert_eq!(loaded_names(&app), ["a.svg"], "waiting for the first PDF's options");
+        assert_eq!(app.imports.waiting(), 4);
         dialogs::confirm(&mut app).unwrap();
-        assert_eq!(app.ui.dialog.as_ref().map(|d| d.id.as_str()), Some("pdfImport"), "the second PDF asks in its turn");
-        assert_eq!(loaded_names(&app), ["a.png", "three.pdf", "b.png", "c.png"]);
+        assert_eq!(app.ui.dialog.as_ref().map(|d| d.id.as_str()), Some("graphicImport"), "the second PDF asks in its turn");
+        assert_eq!(loaded_names(&app), ["a.svg", "three.pdf", "b.svg", "c.svg"]);
         dialogs::confirm(&mut app).unwrap();
         assert!(app.ui.dialog.is_none());
-        assert_eq!(loaded_names(&app), ["a.png", "three.pdf", "b.png", "c.png", "two.pdf", "d.png"]);
-        assert!(app.pending_pdf.is_none() && app.pending_pdf_rest.is_empty());
+        assert_eq!(loaded_names(&app), ["a.svg", "three.pdf", "b.svg", "c.svg", "two.pdf", "d.svg"]);
+        assert!(app.imports.is_empty());
     }
 
-    /// Cancel ends a delivered batch, as a native one's does: what it loaded stays, the waiting
-    /// files are released.
+    /// Cancel leaves out the file of a delivered batch it is about, as a native one's does.
     #[test]
-    fn inbox_batch_ends_when_a_multi_page_pdf_is_cancelled() {
-        let mut app = app();
+    fn inbox_batch_goes_on_when_a_multi_page_pdf_is_cancelled() {
+        let mut app = asking_app();
         let request = app.import_request("place");
-        for (name, bytes) in [("a.png", png(200)), ("three.pdf", pdf_pages(3)), ("b.png", png(90))] {
+        for (name, bytes) in [("a.svg", image()), ("three.pdf", pdf_pages(3)), ("b.svg", image())] {
             app.services.inbox.as_ref().unwrap().lock().unwrap().push(ImportedFile { request: request.clone(), name: name.into(), bytes });
         }
         app.drain_inbox();
-        assert_eq!(app.pending_pdf_rest.len(), 1);
+        assert_eq!(app.imports.waiting(), 1);
         dialogs::cancel(&mut app);
-        assert!(app.pending_pdf.is_none() && app.pending_pdf_rest.is_empty());
-        assert_eq!(loaded_names(&app), ["a.png"]);
+        assert!(app.ui.dialog.is_none() && app.imports.is_empty());
+        assert_eq!(loaded_names(&app), ["a.svg", "b.svg"]);
     }
 
     /// A multi-page PDF after images in a native batch asks which page, then queues after them.
@@ -1965,10 +1772,10 @@ pub(crate) mod browser_import_tests {
         std::fs::write(path("a.svg"), image()).unwrap();
         std::fs::write(path("b.svg"), image()).unwrap();
         std::fs::write(path("three.pdf"), pdf_pages(3)).unwrap();
-        let mut app = app();
+        let mut app = asking_app();
         app.services.read = Some(Box::new(|p| std::fs::read(p).map_err(|e| e.to_string())));
         app.place_paths(vec![path("a.svg"), path("b.svg"), path("three.pdf")]).unwrap();
-        assert_eq!(app.ui.dialog.as_ref().map(|d| d.id.as_str()), Some("pdfImport"));
+        assert_eq!(app.ui.dialog.as_ref().map(|d| d.id.as_str()), Some("graphicImport"));
         dialogs::confirm(&mut app).unwrap();
         assert_eq!(loaded_names(&app), ["a.svg", "b.svg", "three.pdf"]);
     }
@@ -1976,15 +1783,15 @@ pub(crate) mod browser_import_tests {
     /// The same for files delivered by the host (a browser's Place): the images stay.
     #[test]
     fn inbox_keeps_its_images_when_a_multi_page_pdf_is_confirmed() {
-        let mut app = app();
+        let mut app = asking_app();
         let request = app.import_request("place");
-        for (name, bytes) in [("a.png", png(200)), ("b.png", png(90)), ("three.pdf", pdf_pages(3))] {
+        for (name, bytes) in [("a.svg", image()), ("b.svg", image()), ("three.pdf", pdf_pages(3))] {
             app.services.inbox.as_ref().unwrap().lock().unwrap().push(ImportedFile { request: request.clone(), name: name.into(), bytes });
         }
         app.drain_inbox();
-        assert_eq!(app.ui.dialog.as_ref().map(|d| d.id.as_str()), Some("pdfImport"));
+        assert_eq!(app.ui.dialog.as_ref().map(|d| d.id.as_str()), Some("graphicImport"));
         dialogs::confirm(&mut app).unwrap();
-        assert_eq!(loaded_names(&app), ["a.png", "b.png", "three.pdf"]);
+        assert_eq!(loaded_names(&app), ["a.svg", "b.svg", "three.pdf"]);
     }
 
     /// The files after a multi-page PDF in a native batch wait for its Import Options, through a
@@ -1998,29 +1805,28 @@ pub(crate) mod browser_import_tests {
         }
         std::fs::write(path("three.pdf"), pdf_pages(3)).unwrap();
         std::fs::write(path("two.pdf"), pdf_pages(2)).unwrap();
-        let mut app = app();
+        let mut app = asking_app();
         app.services.read = Some(Box::new(|p| std::fs::read(p).map_err(|e| e.to_string())));
         let batch = ["a.svg", "three.pdf", "b.svg", "c.svg", "two.pdf", "d.svg"].map(path).to_vec();
         app.place_paths(batch).unwrap();
         assert_eq!(loaded_names(&app), ["a.svg"], "waiting for the first PDF's options");
         dialogs::confirm(&mut app).unwrap();
-        assert_eq!(app.ui.dialog.as_ref().map(|d| d.id.as_str()), Some("pdfImport"), "the second PDF asks in its turn");
+        assert_eq!(app.ui.dialog.as_ref().map(|d| d.id.as_str()), Some("graphicImport"), "the second PDF asks in its turn");
         assert_eq!(loaded_names(&app), ["a.svg", "three.pdf", "b.svg", "c.svg"]);
         dialogs::confirm(&mut app).unwrap();
         assert!(app.ui.dialog.is_none());
         assert_eq!(loaded_names(&app), ["a.svg", "three.pdf", "b.svg", "c.svg", "two.pdf", "d.svg"]);
     }
 
-    /// A refused page number keeps the rest of the batch waiting; Cancel ends the batch, and what
-    /// loaded before the PDF stays.
+    /// A refused page number keeps the rest of the batch waiting; Cancel leaves out the PDF alone.
     #[test]
-    fn native_batch_waits_through_a_refused_page_and_ends_at_cancel() {
+    fn native_batch_waits_through_a_refused_page_and_goes_on_at_cancel() {
         let dir = tempfile::tempdir().unwrap();
         let path = |n: &str| dir.path().join(n).to_string_lossy().to_string();
         std::fs::write(path("a.svg"), image()).unwrap();
         std::fs::write(path("b.svg"), image()).unwrap();
         std::fs::write(path("three.pdf"), pdf_pages(3)).unwrap();
-        let mut app = app();
+        let mut app = asking_app();
         app.services.read = Some(Box::new(|p| std::fs::read(p).map_err(|e| e.to_string())));
         let batch = ["a.svg", "three.pdf", "b.svg"].map(path).to_vec();
         app.place_paths(batch.clone()).unwrap();
@@ -2030,12 +1836,12 @@ pub(crate) mod browser_import_tests {
         dialogs::confirm(&mut app).unwrap();
         assert_eq!(loaded_names(&app), ["a.svg", "three.pdf", "b.svg"]);
 
-        let mut app = self::app();
+        let mut app = asking_app();
         app.services.read = Some(Box::new(|p| std::fs::read(p).map_err(|e| e.to_string())));
         app.place_paths(batch).unwrap();
         dialogs::cancel(&mut app);
         assert!(app.ui.dialog.is_none());
-        assert_eq!(loaded_names(&app), ["a.svg"]);
+        assert_eq!(loaded_names(&app), ["a.svg", "b.svg"]);
     }
 
     /// File › Place again while files wait adds to them, also when the file asks for its page first.
@@ -2044,7 +1850,7 @@ pub(crate) mod browser_import_tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("three.pdf").to_string_lossy().to_string();
         std::fs::write(&path, pdf_pages(3)).unwrap();
-        let mut app = app();
+        let mut app = asking_app();
         app.services.read = Some(Box::new(|p| std::fs::read(p).map_err(|e| e.to_string())));
         let b64 = designcraft_engine::cmd::base64_encode(&image());
         app.run("place.load", json!({"base64": b64, "name": "a.svg"})).unwrap();
@@ -2101,8 +1907,9 @@ pub(crate) mod browser_import_tests {
         let (first, last) = (file("a.svg", &image()), file("z.svg", &image()));
         let (named, disguised) = (file("photo.heic", heic), file("photo.jpg", heic));
         let (damaged, damaged_pdf) = (file("cut.png", b"\x89PNG\r\n\x1a\n"), file("cut.pdf", b"not a PDF"));
-        for refused in [&named, &disguised, &damaged, &damaged_pdf] {
-            let mut app = app();
+        let each = [&named, &disguised, &damaged, &damaged_pdf];
+        for (refused, ask) in each.into_iter().flat_map(|refused| [(refused, false), (refused, true)]) {
+            let mut app = if ask { asking_app() } else { app() };
             app.place_paths(vec![refused.clone(), first.clone(), refused.clone(), last.clone()]).unwrap();
             assert_eq!(loaded_names(&app), ["a.svg", "z.svg"], "{refused}");
             let alert = app.ui.dialog.as_ref().unwrap();
@@ -2155,15 +1962,18 @@ pub(crate) mod browser_import_tests {
         }
     }
 
-    /// Replace Image takes a picture: a text file is refused, by any route, and the frame keeps its picture.
+    /// Replace Image takes a picture: a text file is refused, by any route, without asking for its import options, and
+    /// the frame keeps its picture.
     #[test]
     fn replace_image_refuses_a_text_file() {
-        let mut app = app();
-        let frame = select_a_graphic_frame(&mut app);
-        let request = ImportRequest { frame: Some(frame), ..app.import_request("place") };
-        deliver(&mut app, request, "notes.txt", b"Words".to_vec());
-        assert_eq!(frame_asset(&app, frame), "old.svg");
-        assert_eq!(app.ui.dialog.as_ref().map(|d| d.id.as_str()), Some("alert"));
+        for (ask, name, bytes) in [(false, "notes.txt", &b"Words"[..]), (true, "notes.rtf", &br"{\rtf1 Words}"[..])] {
+            let mut app = if ask { asking_app() } else { app() };
+            let frame = select_a_graphic_frame(&mut app);
+            let request = ImportRequest { frame: Some(frame), ..app.import_request("place") };
+            deliver(&mut app, request, name, bytes.to_vec());
+            assert_eq!(frame_asset(&app, frame), "old.svg", "{name}");
+            assert_eq!(app.ui.dialog.as_ref().map(|d| d.id.as_str()), Some("alert"), "{name}");
+        }
     }
 
     /// Images around a single-page PDF load into the cursor in the order they were chosen.
@@ -2708,6 +2518,7 @@ mod book_open_tests {
         let (pdf, ai) = (dir.join("two.pdf"), dir.join("two.ai"));
         let mut app = DesignApp::new(Session::new(), Services::default());
         app.services.read = Some(Box::new(|p| std::fs::read(p).map_err(|e| e.to_string())));
+        app.ui.place_options.show_import_options = true;
         app.run("file.new", json!({"pages": 2, "facingPages": false})).unwrap();
         app.run("file.exportPdf", json!({"path": pdf.to_string_lossy()})).unwrap();
         let mut bytes = std::fs::read(&pdf).unwrap();
@@ -2716,7 +2527,7 @@ mod book_open_tests {
 
         app.place_path(&ai.to_string_lossy(), false).unwrap();
         let d = app.ui.dialog.as_ref().expect("the dialog asks which artboard");
-        assert_eq!((d.id.as_str(), d.b("artboards")), ("pdfImport", true));
+        assert_eq!((d.id.as_str(), d.b("artboards")), ("graphicImport", true));
         app.ui.dialog = None;
 
         app.place_file(json!({"path": ai.to_string_lossy(), "x": 20, "y": 30})).unwrap();

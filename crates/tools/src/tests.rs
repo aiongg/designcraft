@@ -2474,6 +2474,7 @@ fn eyedropper_samples_a_placed_image_and_matches_other_objects() {
             pdf_crop: Default::default(),
             pdf_box: None,
             pdf_recorded_box: None,
+            import: None,
             auto_embedded: false,
         }),
     );
@@ -3601,6 +3602,12 @@ fn place_gun_alt_click_places_all_pages() {
         let alt = click(&cx, true);
         assert_eq!(alt["allPages"].as_bool(), (pages > 1).then_some(true), "{pages} pages");
         assert_eq!(alt["frame"].is_u64(), pages == 1);
+    }
+    // A page of a document goes over the frame.
+    cx.loaded = Some(LoadedCursor { kind: LoadedKind::Page, ..LoadedCursor::graphic((40.0, 20.0)) });
+    for alt in [false, true] {
+        let over = click(&cx, alt);
+        assert!(over["frame"].is_null() && over["allPages"].is_null() && over["x"].is_number(), "{over}");
     }
 }
 

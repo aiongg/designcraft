@@ -531,20 +531,20 @@ fn pointer_cursor(app: &mut DesignApp, ui: &egui::Ui, xf: &Xf, p: Pos2) -> Curso
     }
 }
 
-/// A texture of `data` drawn `width_pt` wide at `scale` device pixels per point for an overlay,
-/// cached per image data, without waiting for a decode: an image still decoding in the
-/// background shows another cached level of it (redrawn as decodes finish), or nothing yet.
+/// A texture of what `asset` shows, drawn `width_pt` wide at `scale` device pixels per point for an
+/// overlay, cached per image data and import options, without waiting for a decode: an image still
+/// decoding in the background shows another cached level of it (redrawn as decodes finish), or
+/// nothing yet.
 pub(super) fn proxy_texture(
     ctx: &egui::Context,
     name: &str,
-    data: &designcraft_doc::AssetData,
-    page: u32,
+    asset: &designcraft_doc::Asset,
     width_pt: f64,
     scale: f64,
     max_side: usize,
 ) -> Option<egui::TextureHandle> {
-    use designcraft_render::images::{Mip, generation, mip_now};
-    let key = egui::Id::unique((name, data.key(), page));
+    use designcraft_render::images::{Look, Mip, generation, mip_now_as};
+    let key = egui::Id::unique((name, asset.pixels_key(), asset.page, asset.opaque_paper()));
     // `None`: the level asked for; else the generation a stand-in was drawn at.
     let cached = ctx.data(|d| d.get_temp::<(egui::TextureHandle, Option<u64>)>(key));
     if let Some((t, stand_in)) = &cached
@@ -553,7 +553,7 @@ pub(super) fn proxy_texture(
         return Some(t.clone());
     }
     let shown = generation();
-    let (pm, ready) = match mip_now(data, page, width_pt, scale) {
+    let (pm, ready) = match mip_now_as(&asset.data, asset.page, width_pt, scale, &Look::of(None, asset.import_options())) {
         Mip::Ready(pm) => (pm, true),
         Mip::Pending(Some(pm)) => (pm, false),
         Mip::Pending(None) => return cached.map(|(t, _)| t),
@@ -566,7 +566,8 @@ pub(super) fn proxy_texture(
     if pw == 0 || ph == 0 {
         return None;
     }
-    let ci = egui::ColorImage::from_rgba_premultiplied([pw, ph], pm.data_as_u8_slice());
+    let paper = asset.opaque_paper().then(|| designcraft_render::on_white(&pm));
+    let ci = egui::ColorImage::from_rgba_premultiplied([pw, ph], paper.as_ref().unwrap_or(&pm).data_as_u8_slice());
     let max = ctx.input(|i| i.max_texture_side).min(max_side);
     let t = ctx.load_texture(name, crate::widgets::fit_texture(ci, max), egui::TextureOptions::LINEAR);
     ctx.data_mut(|d| d.insert_temp(key, (t.clone(), (!ready).then_some(shown))));

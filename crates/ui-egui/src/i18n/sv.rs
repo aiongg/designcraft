@@ -37,6 +37,7 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("Undo {label}", "Ångra {label}"),
     ("Redo {label}", "Gör om {label}"),
     ("Place Options", "Placeringsalternativ"),
+    ("Show Import Options", "Visa importalternativ"),
     ("Replace Selected Item", "Ersätt markerat objekt"),
     ("Create Static Captions", "Skapa statiska bildtexter"),
     ("Place Caption", "Placera bildtext"),

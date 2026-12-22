@@ -337,6 +337,23 @@ pub(crate) fn same_existing_write_file(original: &WriteTarget, target: &WriteTar
     }
 }
 
+/// Whether `a` and `b` name one file, however each is spelled and through whatever links. A file outside the read roots
+/// is no other's.
+pub(crate) fn same_file(a: impl AsRef<Path>, b: impl AsRef<Path>) -> bool {
+    let (Ok(a), Ok(b)) = (canonicalize(a), canonicalize(b)) else { return false };
+    if a == b {
+        return true;
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        same_existing_write_file(&WriteTarget { path: a, existed: true }, &WriteTarget { path: b, existed: true })
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        false
+    }
+}
+
 /// Resolve using write authority only. Genuine Save As need not read an existing destination
 /// outside the read roots; own-file verification separately requires write authority.
 #[cfg(not(target_arch = "wasm32"))]

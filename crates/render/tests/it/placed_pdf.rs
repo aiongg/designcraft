@@ -40,7 +40,7 @@ fn stream(dict: &str, data: &[u8]) -> Vec<u8> {
 
 /// A one-page PDF whose page dictionary holds the `page` entries (boxes, resources) and whose page
 /// draws `content`. The `objects` are numbered from 5.
-fn pdf(page: &str, content: &str, objects: &[Vec<u8>]) -> Vec<u8> {
+pub(crate) fn pdf(page: &str, content: &str, objects: &[Vec<u8>]) -> Vec<u8> {
     let mut bodies = vec![
         b"<</Type/Catalog/Pages 2 0 R>>".to_vec(),
         b"<</Type/Pages/Kids[3 0 R]/Count 1>>".to_vec(),

@@ -12,8 +12,8 @@ fn invalid() -> PdfError {
     PdfError::Write("the placed PDF's optional-content state could not be preserved safely".into())
 }
 
-/// A layer hidden in Object Layer Options that the placed file doesn't have (relinked, say):
-/// exporting would be a guess at what was meant to stay hidden.
+/// Layers are hidden in Object Layer Options and the placed file has none: exporting would be a
+/// guess at what was meant to stay hidden.
 fn missing_layer() -> PdfError {
     PdfError::Write("a layer hidden in Object Layer Options is not in the placed PDF; relink it or reset its layer options".into())
 }
@@ -220,6 +220,8 @@ pub(crate) fn append(bytes: &[u8], changes: &[(ObjectIdentifier, Vec<u8>)], root
 pub(crate) struct Variant {
     pub data: Arc<Vec<u8>>,
     pub hidden: Vec<ObjectIdentifier>,
+    /// The names chosen to be hidden that none of the file's layers has. They have no effect.
+    pub absent: Vec<String>,
     pub warning: Option<String>,
     pub has_optional_content: bool,
 }
@@ -240,7 +242,7 @@ pub(crate) fn prepare(bytes: &Arc<Vec<u8>>, choice: Option<&[String]>) -> Result
         if !hidden.is_empty() {
             return Err(missing_layer());
         }
-        return Ok(Variant { data: bytes.clone(), hidden: Vec::new(), warning: None, has_optional_content });
+        return Ok(Variant { data: bytes.clone(), hidden: Vec::new(), absent: Vec::new(), warning: None, has_optional_content });
     }
     let properties = root.get::<Dict<'_>>(b"OCProperties").ok_or_else(invalid)?;
     let mut groups = references(&properties, b"OCGs")?;
@@ -275,6 +277,9 @@ pub(crate) fn prepare(bytes: &Arc<Vec<u8>>, choice: Option<&[String]>) -> Result
     groups.extend(on.iter().chain(&off).copied());
     groups.sort();
     groups.dedup();
+    if groups.is_empty() && !hidden.is_empty() {
+        return Err(missing_layer());
+    }
     // Aggregating applications use the default state, not /AS usage-event adjustments.
     let mut changes = Vec::new();
     let mut effective = Vec::new();
@@ -305,18 +310,16 @@ pub(crate) fn prepare(bytes: &Arc<Vec<u8>>, choice: Option<&[String]>) -> Result
         renamed |= generated;
         changes.push((id, body));
     }
-    if found.contains(&false) {
-        return Err(missing_layer());
-    }
+    let absent = hidden.iter().zip(&found).filter(|(_, found)| !**found).map(|(name, _)| name.clone()).collect();
     effective.sort();
     effective.dedup();
     let data = if changes.is_empty() { bytes.clone() } else { Arc::new(append(bytes, &changes, xref.root_id())?) };
     let warning = layer_warning(fallback, incomplete, renamed);
-    Ok(Variant { data, hidden: effective, warning, has_optional_content: true })
+    Ok(Variant { data, hidden: effective, absent, warning, has_optional_content: true })
 }
 
 /// Whether the layer called `name` is one of the `hidden` choices. Each choice it matches is
-/// recorded in `found`, so a choice that names no layer can be reported.
+/// recorded in `found`, so a choice that names no layer can be told.
 fn matches_hidden(hidden: &[String], found: &mut [bool], name: &[u8]) -> bool {
     let name = String::from_utf8_lossy(name);
     let mut is_hidden = false;
