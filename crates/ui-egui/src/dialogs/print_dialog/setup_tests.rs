@@ -194,6 +194,21 @@ fn stored_paper_settings_survive_the_dialog() {
     }
 }
 
+/// The dialog opens on what a document keeps of the paper, and says nothing of settings it could not use.
+#[test]
+fn the_dialog_opens_on_the_stored_paper() {
+    let mut app = kit::app(2, false);
+    let settings = json!({"paper": {"size": "a5"}, "scaling": "exact", "tile": {"mode": "auto", "overlap": 18.0}, "orientation": "portrait"});
+    app.run("document.outputSettings", json!({"kind": "print", "settings": settings})).unwrap();
+    crate::dialogs::open_print(&mut app);
+    let d = app.ui.dialog.as_ref().unwrap();
+    assert_eq!(d.s("status"), "");
+    let kept = stored_form(&print_params(d));
+    for (key, value) in settings.as_object().unwrap() {
+        assert_eq!(&kept[key], value, "`{key}`");
+    }
+}
+
 /// A paper of the queue's own goes with the job as its key, never into the document, and is forgotten with the queue.
 #[test]
 fn a_queues_own_paper_is_its_key() {
