@@ -298,6 +298,39 @@ pub(crate) fn set_fill_paint(ctx: &mut RenderContext, doc: &Document, fill: &des
     }
 }
 
+/// `doc` with its Lab spot swatches in the colours Overprint Preview shows them in
+/// ([`designcraft_doc::InkManager::spot_color`]), and the gradient stops on them. `None` when it
+/// shows them as they are. Stories, styles, spreads and assets are shared with `doc`.
+pub(crate) fn with_spot_equivalents(doc: &Document) -> Option<Document> {
+    use designcraft_color::swatch::{ColorType, SwatchValue, resolve};
+    let shown = |value: &SwatchValue| match value {
+        SwatchValue::Color { color, color_type: ColorType::Spot } => Some(doc.inks.spot_color(*color)).filter(|c| c != color),
+        _ => None,
+    };
+    if !doc.swatches.iter().any(|w| shown(&w.value).is_some()) {
+        return None;
+    }
+    let mut out = doc.clone();
+    for w in &mut out.swatches {
+        if let (Some(c), SwatchValue::Color { color, .. }) = (shown(&w.value), &mut w.value) {
+            *color = c;
+        }
+    }
+    let solid = out.swatches.clone();
+    for w in &mut out.swatches {
+        let SwatchValue::Gradient { gradient } = &mut w.value else { continue };
+        for s in &mut gradient.stops {
+            // Only a stop whose swatch changed: any other keeps the colour it holds.
+            let Some(name) = &s.swatch else { continue };
+            let color = resolve(&solid, name, 1.0);
+            if color != resolve(&doc.swatches, name, 1.0) {
+                s.color = color.unwrap_or(s.color);
+            }
+        }
+    }
+    Some(out)
+}
+
 /// Overprint Preview: does this paint overprint ([`Document::overprints`])? It's then multiplied
 /// over what's beneath.
 pub(crate) fn overprints(f: &Frame, swatch: &str, tint: f32, flag: bool) -> bool {

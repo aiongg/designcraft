@@ -81,6 +81,13 @@ impl Exporter<'_> {
         // Lab and a CMYK stop is then ink like both. With an Output conversion every stop becomes
         // the destination's CMYK below.
         let mut g = std::borrow::Cow::Borrowed(g);
+        // A stop holds its swatch's own colour; an ink alias may print it as another.
+        let aliased: Vec<Option<Color>> = g.stops.iter().map(|s| self.aliased_stop(s)).collect();
+        if aliased.iter().any(Option::is_some) {
+            for (s, c) in g.to_mut().stops.iter_mut().zip(aliased) {
+                s.color = c.unwrap_or(s.color);
+            }
+        }
         if out.to_cmyk.is_none() && g.stops.iter().any(|s| matches!(s.color, Color::Lab { .. })) {
             for s in &mut g.to_mut().stops {
                 s.color = out.resolve(&s.color);

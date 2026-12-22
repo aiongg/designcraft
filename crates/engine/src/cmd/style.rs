@@ -1,6 +1,7 @@
 //! Paragraph / character styles and swatches.
 
 use designcraft_color::{Swatch, SwatchValue};
+use designcraft_doc::inks::{InkType, TrapSlot, move_in_trap_sequence};
 use designcraft_doc::{CharAttrs, CharacterStyle, Effects, Item, ObjectStyle, ParaAttrs, ParagraphStyle, Styles};
 use serde_json::{Value, json};
 
@@ -429,7 +430,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Ink Manager",
             [],
             None,
-            "{} → {allToProcess, inks: [{name, kind: process|spot|other, spot: bool, print: bool, neutralDensity: number|null, defaultNeutralDensity: number|null, plate: ink|null (null: prints as process), process: bool (prints as process), alias?, aliasEnd? (the spot swatch its alias chain ends at, converted or not, when not itself), toProcess: bool, duplicates: [{name, reason: sameName|sameColor}], moreDuplicates: number}]} — every ink: the process inks, the spot swatches in Swatches panel order, then other inks with settings (a placed graphic's spot inks); `duplicates`: spot inks printing the same ink on plates of their own, at most 8, with `moreDuplicates` counting the rest",
+            "{} → {allToProcess, disableAliases, useLabForSpots, inks: [{name, kind: process|spot|other, spot: bool, print: bool, neutralDensity: number|null, defaultNeutralDensity: number|null, plate: ink|null (null: prints as process), process: bool (prints as process), alias? (one output can follow), aliasEnd? (the ink its alias chain ends at, converted or not, when not itself; absent while aliases aren't used), toProcess: bool, inkType, defaultInkType: normal|transparent|opaque|opaqueIgnore, sequence: number|null (its number in the trapping sequence, from 1; null: no plate of its own), storedSequence: number|null (what the sequence sorts it by once moved; null: its place in this list), angle, defaultAngle: degrees, frequency: lines per inch|null (null: the output device screens it), duplicates: [{name, reason: sameName|sameColor}], moreDuplicates: number}]} — every ink: the process inks, the spot swatches in Swatches panel order, then other inks with settings (a placed graphic's spot inks); `duplicates`: spot inks printing the same ink on plates of their own, at most 8, with `moreDuplicates` counting the rest",
             has_doc,
             |s, _| Ok(ink_list_json(&s.doc()?.doc))
         ),
@@ -438,7 +439,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Ink Manager",
             [],
             None,
-            "{allToProcess?: bool, ink?: name, print?: bool, neutralDensity?: number|null, toProcess?: bool, alias?: spot swatch|null, inks?: [{ink, print?, neutralDensity?, toProcess?, alias?}]} — output settings per ink, as one undo step: `print` (the Ink Manager's print setting: whether separated output, which doesn't exist yet, makes the ink's plate; composite PDF and Separations Preview still show it) and `neutralDensity` (0.001–10, three decimals; null: the default) for a process ink (any case), a spot swatch or another colorant name of 1–127 bytes; `toProcess` and `alias` (Ink Alias) for a spot swatch. `ink` or `inks`, not both; nothing changes when any entry is refused",
+            "{allToProcess?: bool, disableAliases?: bool, useLabForSpots?: bool, ink?: name, print?: bool, neutralDensity?: number|null, toProcess?: bool, alias?: spot swatch or process ink|null, type?: normal|transparent|opaque|opaqueIgnore|null, sequence?: number|null, angle?: number|null, frequency?: number|null, inks?: [{ink, print?, neutralDensity?, toProcess?, alias?, type?, sequence?, angle?, frequency?}]} — output settings per ink, as one undo step: `print` (the Ink Manager's print setting: whether separated output, which doesn't exist yet, makes the ink's plate; composite PDF and Separations Preview still show it), `neutralDensity` (0.001–10, three decimals), `type` (how trapping treats the ink), `sequence` (its number in the trapping sequence, 1 to the number of inks with plates of their own; the others move along), `angle` (degrees, kept within one turn) and `frequency` (10–400 lines per inch; null: the output device screens the ink) for a process ink (any case), a spot swatch or another colorant name of 1–127 bytes; null: the default; `toProcess` and `alias` (Ink Alias) for a spot swatch. Trapping isn't built yet, so type, sequence and density change no output. `allToProcess` and `disableAliases` leave the aliases stored and unused; `useLabForSpots`: Overprint Preview and plate composites show Lab spots by their Lab values, not their CMYK equivalents. `ink` or `inks`, not both; the entries of `inks` count as one change, and nothing changes when any is refused",
             has_doc,
             ink_options
         ),
@@ -539,11 +540,18 @@ fn ink_list_json(d: &designcraft_doc::Document) -> Value {
                 "kind": kind,
                 "spot": !matches!(i.kind, InkKind::Process(_)),
                 "print": i.print,
-                "neutralDensity": i.neutral_density.map(density_json),
-                "defaultNeutralDensity": i.default_neutral_density.map(density_json),
+                "neutralDensity": i.neutral_density.map(thousandths),
+                "defaultNeutralDensity": i.default_neutral_density.map(thousandths),
                 "process": i.plate.is_none() || matches!(i.kind, InkKind::Process(_)),
                 "plate": i.plate,
                 "toProcess": i.to_process,
+                "inkType": i.ink_type.key(),
+                "defaultInkType": i.default_ink_type.key(),
+                "sequence": i.sequence,
+                "storedSequence": i.stored_sequence,
+                "angle": thousandths(i.angle),
+                "defaultAngle": thousandths(i.default_angle),
+                "frequency": i.frequency.map(thousandths),
                 "duplicates": duplicates,
                 "moreDuplicates": i.more_duplicates,
             });
@@ -559,23 +567,36 @@ fn ink_list_json(d: &designcraft_doc::Document) -> Value {
             v
         })
         .collect();
-    json!({"allToProcess": d.inks.all_to_process, "inks": inks})
+    json!({
+        "allToProcess": d.inks.all_to_process,
+        "disableAliases": d.inks.disable_aliases,
+        "useLabForSpots": d.inks.use_lab_for_spots,
+        "inks": inks,
+    })
 }
 
-/// A neutral density as JSON: its three decimals, without the noise of widening the `f32`.
-fn density_json(v: f32) -> f64 {
+/// A setting as JSON: its three decimals, without the noise of widening the `f32`.
+fn thousandths(v: f32) -> f64 {
     (f64::from(v) * 1000.0).round() / 1000.0
 }
 
-/// One ink's changes in an `ink.options` call. `None` leaves a setting as it is.
+/// The settings an `ink.options` entry can carry.
+const INK_KEYS: [&str; 8] = ["print", "neutralDensity", "toProcess", "alias", "type", "sequence", "angle", "frequency"];
+
+/// One ink's changes in an `ink.options` call. `None` leaves a setting as it is, `Some(None)`
+/// puts it back to its default.
 struct InkChange {
     ink: String,
     print: Option<bool>,
-    /// `Some(None)`: back to the default.
     neutral_density: Option<Option<f32>>,
     to_process: Option<bool>,
     /// `Some(None)`: no alias.
     alias: Option<Option<String>>,
+    ink_type: Option<Option<InkType>>,
+    /// A number the document has no such place for is refused when the change is made.
+    sequence: Option<Option<u32>>,
+    angle: Option<Option<f32>>,
+    frequency: Option<Option<f32>>,
 }
 
 /// Reads one `ink.options` entry (`p` itself, or an element of `inks`), checking each value's
@@ -592,13 +613,10 @@ fn ink_change(p: &Value) -> Result<InkChange> {
         Some(Value::Bool(b)) => Ok(Some(*b)),
         Some(_) => Err(err(format!("`{key}`: true or false"))),
     };
-    let neutral_density = match p.get("neutralDensity") {
-        None => None,
-        Some(Value::Null) => Some(None),
-        Some(v) => {
-            let d = v.as_f64().and_then(craft_prepress::checked_neutral_density);
-            Some(Some(d.ok_or_else(|| err("`neutralDensity`: 0.001–10, or null for the default".into()))?))
-        }
+    let number = |key: &str, check: fn(f64) -> Option<f32>, wanted: &str| match p.get(key) {
+        None => Ok(None),
+        Some(Value::Null) => Ok(Some(None)),
+        Some(v) => v.as_f64().and_then(check).map(|v| Some(Some(v))).ok_or_else(|| err(format!("`{key}`: {wanted}"))),
     };
     let alias = match p.get("alias") {
         None => None,
@@ -606,82 +624,160 @@ fn ink_change(p: &Value) -> Result<InkChange> {
         Some(Value::String(to)) => Some(Some(to.clone())),
         Some(v) => return Err(err(format!("can't alias to `{v}`"))),
     };
-    Ok(InkChange { ink, print: flag("print")?, neutral_density, to_process: flag("toProcess")?, alias })
+    let ink_type = match p.get("type") {
+        None => None,
+        Some(Value::Null) => Some(None),
+        Some(v) => {
+            let ty = v.as_str().and_then(InkType::from_key);
+            Some(Some(ty.ok_or_else(|| err("`type`: normal, transparent, opaque or opaqueIgnore".into()))?))
+        }
+    };
+    let sequence = match p.get("sequence") {
+        None => None,
+        Some(Value::Null) => Some(None),
+        // What isn't a whole number becomes 0, which the sequence refuses too, saying how far its numbers go.
+        Some(v) => Some(Some(v.as_f64().filter(|n| n.fract() == 0.0 && (1.0..=65_536.0).contains(n)).map_or(0, |n| n as u32))),
+    };
+    Ok(InkChange {
+        ink,
+        print: flag("print")?,
+        neutral_density: number("neutralDensity", craft_prepress::checked_neutral_density, "0.001–10, or null for the default")?,
+        to_process: flag("toProcess")?,
+        alias,
+        ink_type,
+        sequence,
+        angle: number("angle", designcraft_doc::inks::checked_angle, "a number within ±1000000, or null")?,
+        frequency: number("frequency", designcraft_doc::inks::checked_frequency, "10-400, or null")?,
+    })
 }
 
-/// Whether `name` can carry print and density settings: a process ink in any case, a spot
-/// swatch, or another colorant name a PDF can hold (1–127 bytes, not `All` or `None`).
+/// Whether `name` can carry ink settings: a process ink in any case, a spot swatch, or another
+/// colorant name a PDF can hold (1–127 bytes, not `All` or `None`).
 fn is_ink_name(d: &designcraft_doc::Document, name: &str) -> bool {
     designcraft_doc::process_ink_name(name).is_some()
         || d.swatch(name).is_some_and(is_spot_swatch)
         || ((1..=127).contains(&name.len()) && name != "All" && name != "None")
 }
 
-/// Applies one checked entry to `d`. An error leaves `d` half changed; the caller's
-/// `Session::edit` discards it.
-fn apply_ink_change(d: &mut designcraft_doc::Document, c: InkChange) -> Result<()> {
-    // A name output reads as a process ink (`/Cyan`, `/C#79an`) is that process ink, as is a
-    // process name in another case unless a spot swatch has that name.
-    let decoded = craft_prepress::normalize_name(&c.ink).into_owned();
-    let name = if designcraft_doc::is_process_ink(&decoded) {
-        decoded
-    } else {
-        match designcraft_doc::process_ink_name(&c.ink) {
-            Some(p) if !d.swatch(&c.ink).is_some_and(is_spot_swatch) => p.to_string(),
-            _ => c.ink,
-        }
-    };
-    if c.to_process.is_some() || c.alias.is_some() {
-        if !d.swatch(&name).is_some_and(is_spot_swatch) {
-            return Err(bad("ink.options", format!("`{name}` isn't a spot ink")));
-        }
-    } else if !is_ink_name(d, &name) {
-        return Err(bad("ink.options", format!("`{name}` isn't an ink name")));
+/// The ink a command calls `name`. A name output reads as a process ink (`/Cyan`, `/C#79an`) is
+/// that process ink, as is a process name in another case unless a spot swatch has that name.
+fn ink_called(d: &designcraft_doc::Document, name: String) -> String {
+    let decoded = craft_prepress::normalize_name(&name).into_owned();
+    if designcraft_doc::is_process_ink(&decoded) {
+        return decoded;
     }
-    if c.print.is_some() || c.neutral_density.is_some() {
-        d.inks.set(&name, |s| {
-            if let Some(v) = c.print {
-                s.print = v;
+    match designcraft_doc::process_ink_name(&name) {
+        Some(p) if !d.swatch(&name).is_some_and(is_spot_swatch) => p.to_string(),
+        _ => name,
+    }
+}
+
+/// Applies the entries of one `ink.options` call to `d`. What an entry may set can depend on the
+/// others (an alias one of them removes, a plate another gives back), so they go in turn by
+/// setting, not by entry: conversions and aliases, then types and screens, then the trapping
+/// sequence over the plates that leaves. An error leaves `d` half changed; the caller's
+/// `Session::edit` discards it.
+fn apply_ink_changes(d: &mut designcraft_doc::Document, mut changes: Vec<InkChange>) -> Result<()> {
+    for c in &mut changes {
+        c.ink = ink_called(d, std::mem::take(&mut c.ink));
+        let name = &c.ink;
+        if c.to_process.is_some() || c.alias.is_some() {
+            // A spot swatch named as a process ink is that ink.
+            if designcraft_doc::is_process_ink(name) || !d.swatch(name).is_some_and(is_spot_swatch) {
+                return Err(bad("ink.options", format!("`{name}` isn't a spot ink")));
             }
-            if let Some(v) = c.neutral_density {
-                s.neutral_density = v;
+        } else if !is_ink_name(d, name) {
+            return Err(bad("ink.options", format!("`{name}` isn't an ink name")));
+        }
+        if let Some(v) = c.to_process {
+            d.inks.to_process.retain(|x| x != name);
+            if v {
+                d.inks.to_process.push(name.clone());
             }
+        }
+        if c.alias.is_some() {
+            d.inks.aliases.retain(|(a, _)| a != name);
+        }
+    }
+    for c in &mut changes {
+        if let Some(Some(to)) = c.alias.take() {
+            add_ink_alias(d, &c.ink, to)?;
+        }
+    }
+    let needs_plate = changes.iter().any(|c| c.ink_type.is_some() || c.sequence.is_some());
+    let slots = if needs_plate { designcraft_pdf::inks::trap_slots(d) } else { Vec::new() };
+    for c in &changes {
+        // A name not listed yet is a placed graphic's ink: it has a plate unless every spot converts.
+        let own = slots.iter().find(|(n, _)| *n == c.ink).map_or(!d.inks.all_to_process, |(_, s)| s.own_plate);
+        if (c.ink_type.is_some() || c.sequence.is_some()) && !own {
+            return Err(bad("ink.options", format!("`{}` has no plate of its own", c.ink)));
+        }
+        d.inks.set(&c.ink, |s| {
+            s.print = c.print.unwrap_or(s.print);
+            s.neutral_density = c.neutral_density.unwrap_or(s.neutral_density);
+            s.ink_type = c.ink_type.unwrap_or(s.ink_type);
+            s.angle = c.angle.unwrap_or(s.angle);
+            s.frequency = c.frequency.unwrap_or(s.frequency);
         });
     }
-    if let Some(v) = c.to_process {
-        d.inks.to_process.retain(|x| *x != name);
-        if v {
-            d.inks.to_process.push(name.clone());
+    for c in &changes {
+        match c.sequence {
+            Some(Some(to)) => move_ink(d, &c.ink, to)?,
+            Some(None) => d.inks.set(&c.ink, |s| s.trap_sequence = None),
+            None => {}
         }
     }
-    match c.alias {
-        Some(Some(to)) => {
-            if !d.swatch(&to).is_some_and(is_spot_swatch) || to == name {
-                return Err(bad("ink.options", format!("can't alias to `{to}`")));
-            }
-            let mut set = designcraft_pdf::inks::ink_set(d);
-            if let (Some(from), Some(target)) = (set.lookup(&name), set.lookup(&to))
-                && !set.alias(from, target)
-            {
-                return Err(bad("ink.options", format!("aliasing `{name}` to `{to}` would make a loop")));
-            }
-            d.inks.aliases.retain(|(a, _)| *a != name);
-            d.inks.aliases.push((name, to));
+    Ok(())
+}
+
+/// Prints spot ink `name`, which has no alias, on the plate of ink `to`.
+fn add_ink_alias(d: &mut designcraft_doc::Document, name: &str, to: String) -> Result<()> {
+    let target = ink_called(d, to.clone());
+    let process = designcraft_doc::is_process_ink(&target);
+    if target == name || !(process || d.swatch(&target).is_some_and(is_spot_swatch)) {
+        return Err(bad("ink.options", format!("can't alias to `{to}`")));
+    }
+    let mut set = designcraft_pdf::inks::aliased_set(d);
+    if let (Some(from), Some(end)) = (set.lookup(name), set.lookup(&target))
+        && !set.alias(from, end)
+    {
+        return Err(bad("ink.options", format!("aliasing `{name}` to `{target}` would make a loop")));
+    }
+    d.inks.aliases.push((name.to_string(), target));
+    Ok(())
+}
+
+/// Moves ink `name` to number `to` of the trapping sequence and stores what that changes.
+fn move_ink(d: &mut designcraft_doc::Document, name: &str, to: u32) -> Result<()> {
+    let mut slots = designcraft_pdf::inks::trap_slots(d);
+    let at = slots.iter().position(|(n, _)| n == name).unwrap_or_else(|| {
+        slots.push((name.to_string(), TrapSlot { own_plate: true, stored: None }));
+        slots.len() - 1
+    });
+    let mut moved: Vec<TrapSlot> = slots.iter().map(|(_, s)| *s).collect();
+    if !move_in_trap_sequence(&mut moved, at, to) {
+        let count = moved.iter().filter(|s| s.own_plate).count();
+        return Err(bad("ink.options", format!("`sequence`: 1-{count}")));
+    }
+    for ((name, before), after) in slots.iter().zip(moved) {
+        if after != *before {
+            d.inks.set(name, |s| s.trap_sequence = after.stored);
         }
-        Some(None) => d.inks.aliases.retain(|(a, _)| *a != name),
-        None => {}
     }
     Ok(())
 }
 
 fn ink_options(s: &mut Session, p: &Value) -> Result<Value> {
-    let all = match p.get("allToProcess") {
-        None => None,
-        Some(Value::Bool(b)) => Some(*b),
-        Some(_) => return Err(bad("ink.options", "`allToProcess`: true or false")),
+    let flag = |key: &str| match p.get(key) {
+        None => Ok(None),
+        Some(Value::Bool(b)) => Ok(Some(*b)),
+        Some(_) => Err(bad("ink.options", format!("`{key}`: true or false"))),
     };
-    if p.get("ink").is_none() && ["print", "neutralDensity", "toProcess", "alias"].iter().any(|k| p.get(*k).is_some()) {
-        return Err(bad("ink.options", "`print`, `neutralDensity`, `toProcess` and `alias` need `ink`, or go in each entry of `inks`"));
+    let (all, disable_aliases, lab) = (flag("allToProcess")?, flag("disableAliases")?, flag("useLabForSpots")?);
+    if p.get("ink").is_none()
+        && let Some(key) = INK_KEYS.into_iter().find(|k| p.get(*k).is_some())
+    {
+        return Err(bad("ink.options", format!("`{key}` needs `ink`, or goes in each entry of `inks`")));
     }
     let changes = match (p.get("ink"), p.get("inks")) {
         (Some(_), Some(_)) => return Err(bad("ink.options", "give `ink` or `inks`, not both")),
@@ -691,12 +787,10 @@ fn ink_options(s: &mut Session, p: &Value) -> Result<Value> {
         (None, None) => Vec::new(),
     };
     s.edit(|d, _| {
-        if let Some(v) = all {
-            d.inks.all_to_process = v;
-        }
-        for c in changes {
-            apply_ink_change(d, c)?;
-        }
+        d.inks.all_to_process = all.unwrap_or(d.inks.all_to_process);
+        d.inks.disable_aliases = disable_aliases.unwrap_or(d.inks.disable_aliases);
+        d.inks.use_lab_for_spots = lab.unwrap_or(d.inks.use_lab_for_spots);
+        apply_ink_changes(d, changes)?;
         ok()
     })
 }

@@ -6,28 +6,48 @@
 //! stale copy.
 //!
 //! [`ink_list`] resolves every ink the Ink Manager shows: its kind, print flag, neutral
-//! density with its default, the plate it prints on, and spot inks that would print as
-//! duplicate plates (#2949).
+//! density with its default, trapping type and sequence, screen, the plate it prints on, and
+//! spot inks that would print as duplicate plates (#2949).
 
 use std::collections::HashSet;
 
 use craft_prepress::{Alternate, CmsConversion, Ink, InkId, InkSet, Process, Spot, neutral_density_from_l, normalize_name};
 use designcraft_color::Color;
 use designcraft_color::swatch::{ColorType, Swatch, SwatchValue};
-use designcraft_doc::{Document, is_process_ink};
+use designcraft_doc::inks::{InkType, TrapSlot, cmyk_equivalent, trap_sequence};
+use designcraft_doc::{Document, InkSettings, is_process_ink};
 
 fn is_spot(w: &Swatch) -> bool {
     matches!(w.value, SwatchValue::Color { color_type: ColorType::Spot, .. })
 }
 
-/// The inks of `doc` with its Ink Manager settings applied. An alias whose target isn't a spot
-/// swatch, or that would make a loop, is left out: that spot prints on its own plate.
+/// The inks of `doc` with its Ink Manager settings applied. An alias whose target is neither a
+/// process ink nor a spot swatch, or that would make a loop, is left out: that spot prints on
+/// its own plate. So is every alias while [`designcraft_doc::InkManager::uses_aliases`] says no.
 pub fn ink_set(doc: &Document) -> InkSet {
+    let mut set = spot_set(doc);
+    if doc.inks.uses_aliases() {
+        add_aliases(doc, &mut set);
+    }
+    set.set_all_to_process(doc.inks.all_to_process);
+    set
+}
+
+/// The inks of `doc` with the aliases it stores, whether or not output uses them: what a new
+/// alias must not make a loop with.
+pub fn aliased_set(doc: &Document) -> InkSet {
+    let mut set = spot_set(doc);
+    add_aliases(doc, &mut set);
+    set
+}
+
+/// The process inks and the spot swatches, each converted to process as the document says.
+fn spot_set(doc: &Document) -> InkSet {
     let mut set = InkSet::new();
     for w in doc.swatches.iter().filter(|w| is_spot(w)) {
         let SwatchValue::Color { color, .. } = w.value else { continue };
-        let alternate = match color {
-            designcraft_color::Color::Cmyk { c, m, y, k } => Alternate::Cmyk([c, m, y, k]),
+        let alternate = match doc.inks.spot_color(color) {
+            Color::Cmyk { c, m, y, k } => Alternate::Cmyk([c, m, y, k]),
             other => {
                 let lab = other.to_lab();
                 Alternate::Lab([lab.l, lab.a, lab.b])
@@ -35,29 +55,78 @@ pub fn ink_set(doc: &Document) -> InkSet {
         };
         set.add(Ink::Spot(Spot { name: w.name.clone(), alternate, solidity: None }));
     }
-    let spot_id = |set: &InkSet, name: &str| doc.swatch(name).filter(|w| is_spot(w)).and_then(|_| set.lookup(name));
     for name in &doc.inks.to_process {
-        if let Some(id) = spot_id(&set, name) {
+        if let Some(id) = spot_id(doc, &set, name) {
             set.set_to_process(id, true);
         }
     }
-    for (from, to) in &doc.inks.aliases {
-        if let (Some(from), Some(to)) = (spot_id(&set, from), spot_id(&set, to)) {
-            set.alias(from, to);
-        }
-    }
-    set.set_all_to_process(doc.inks.all_to_process);
     set
 }
 
-/// How spot swatch `name` prints: the spot swatch whose plate (or, converted, whose color) it
-/// takes after aliases, and whether it prints as process color. A name the set doesn't hold
-/// prints as itself on its own plate.
+fn spot_id(doc: &Document, set: &InkSet, name: &str) -> Option<InkId> {
+    doc.swatch(name).filter(|w| is_spot(w)).and_then(|_| set.lookup(name))
+}
+
+fn add_aliases(doc: &Document, set: &mut InkSet) {
+    for (from, to) in &doc.inks.aliases {
+        let target = Process::from_name(to).map(InkId::process).or_else(|| spot_id(doc, set, to));
+        if let (Some(from), Some(to)) = (spot_id(doc, set, from), target) {
+            set.alias(from, to);
+        }
+    }
+}
+
+/// How spot swatch `name` prints: the ink whose plate (or, converted, whose color) it takes
+/// after aliases, and whether it prints as process color. That ink is a spot swatch, or a
+/// process ink by name ([`process_alias`]). A name the set doesn't hold prints as itself on its
+/// own plate.
 pub fn spot_output<'a>(doc: &'a Document, set: &InkSet, name: &'a str) -> (&'a str, bool) {
     let Some(id) = set.lookup(name) else { return (name, false) };
-    let end = std::iter::successors(Some(id), |i| set.alias_of(*i)).take(set.len()).last().unwrap_or(id);
-    let target = if end == id { name } else { swatch_of(doc, set, end).unwrap_or(name) };
+    let end = set.alias_end(id).unwrap_or(id);
+    let target = match set.get(end) {
+        _ if end == id => name,
+        Some(Ink::Process(p)) => p.name(),
+        _ => swatch_of(doc, set, end).unwrap_or(name),
+    };
     (target, set.plate_of(id).is_none())
+}
+
+/// The process ink whose plate spot swatch `name` prints on through its alias.
+pub fn process_alias(set: &InkSet, name: &str) -> Option<Process> {
+    let id = set.lookup(name)?;
+    match set.get(set.alias_end(id).filter(|end| *end != id)?)? {
+        Ink::Process(p) => Some(*p),
+        Ink::Spot(_) => None,
+    }
+}
+
+/// `tint` of process ink `p` alone, as CMYK.
+pub(crate) fn process_tint(p: Process, tint: f32) -> Color {
+    let mut inks = [0.0f32; 4];
+    if let Some(v) = inks.get_mut(p.index()) {
+        *v = if tint.is_finite() { tint.clamp(0.0, 1.0) } else { 1.0 };
+    }
+    let [c, m, y, k] = inks;
+    Color::cmyk(c, m, y, k)
+}
+
+/// `inks`, a page's inks as separated from its PDF, with the Lab values of the document's Lab spots
+/// as their alternates when Use Standard Lab Values For Spots is on. Every ink keeps its id.
+pub fn with_lab_spots(doc: &Document, inks: InkSet) -> InkSet {
+    if !doc.inks.use_lab_for_spots {
+        return inks;
+    }
+    let mut out = InkSet::new();
+    for (_, spot) in inks.spots() {
+        let lab = doc.swatches.iter().filter(|w| is_spot(w) && w.name == spot.name).find_map(|w| match w.value {
+            SwatchValue::Color { color: Color::Lab { l, a, b }, .. } => Some(Alternate::Lab([l, a, b])),
+            _ => None,
+        });
+        // The set holds decoded names and `add` decodes what it gets: written out as a PDF name, each comes back as it was.
+        let name = format!("/{}", spot.name.replace('#', "#23"));
+        out.add(Ink::Spot(Spot { name, alternate: lab.unwrap_or(spot.alternate), solidity: spot.solidity }));
+    }
+    if out.len() == inks.len() { out } else { inks }
 }
 
 /// The first spot swatch that is ink `id`.
@@ -107,7 +176,8 @@ pub struct DocInk {
     /// The ink whose plate it prints on: itself or the end of its alias chain. `None` when it
     /// prints as process colour.
     pub plate: Option<String>,
-    /// Its own Ink Alias setting.
+    /// Its own Ink Alias setting, whether or not output uses aliases now. `None` for one no output
+    /// can follow: to an ink that is gone, or closing a loop.
     pub alias: Option<String>,
     /// Its own Convert to Process setting (All Spots to Process is the document's).
     pub to_process: bool,
@@ -116,6 +186,82 @@ pub struct DocInk {
     pub duplicates: Vec<Duplicate>,
     /// How many more such inks there are beyond `duplicates`.
     pub more_duplicates: usize,
+    /// How trapping treats it: the chosen type, else the default.
+    pub ink_type: InkType,
+    pub default_ink_type: InkType,
+    /// Its number in the trapping sequence, from 1. `None` without a plate of its own.
+    pub sequence: Option<u32>,
+    /// The value the sequence sorts it by when the user moved it ([`TrapSlot`]).
+    pub stored_sequence: Option<u32>,
+    /// Screen angle in degrees: the typed one, else the default.
+    pub angle: f32,
+    pub default_angle: f32,
+    /// Screen frequency in lines per inch. `None` leaves the screen to the output device.
+    pub frequency: Option<f32>,
+}
+
+impl DocInk {
+    /// Whether it prints on a plate of its own.
+    pub fn own_plate(&self) -> bool {
+        self.plate.as_deref() == Some(self.name.as_str())
+    }
+}
+
+/// An ink's place in the Ink Manager and the plate it prints on, before its settings are read.
+struct Row<'a> {
+    name: &'a str,
+    kind: InkKind,
+    /// A spot swatch's ink and colour.
+    spot: Option<(InkId, Color)>,
+    /// As [`DocInk::plate`].
+    plate: Option<String>,
+}
+
+/// The rows of [`ink_list`], in its order.
+fn rows<'a>(doc: &'a Document, set: &InkSet) -> Vec<Row<'a>> {
+    let mut out: Vec<Row<'a>> =
+        Process::ALL.into_iter().map(|p| Row { name: p.name(), kind: InkKind::Process(p), spot: None, plate: Some(p.name().into()) }).collect();
+    let mut seen = HashSet::new();
+    for w in doc.swatches.iter().filter(|w| is_spot(w)) {
+        let SwatchValue::Color { color, .. } = w.value else { continue };
+        let Some(id) = set.lookup(&w.name) else { continue };
+        if matches!(set.get(id), Some(Ink::Process(_))) || !seen.insert(id.index()) {
+            continue;
+        }
+        let (target, converted) = spot_output(doc, set, &w.name);
+        out.push(Row { name: &w.name, kind: InkKind::Spot, spot: Some((id, color)), plate: (!converted).then(|| target.to_string()) });
+    }
+    for s in &doc.inks.inks {
+        if is_process_ink(&s.name) || out.iter().any(|i| i.name == s.name) {
+            continue;
+        }
+        // All Spots to Process converts a placed graphic's spot inks too.
+        let plate = (!doc.inks.all_to_process).then(|| s.name.clone());
+        out.push(Row { name: &s.name, kind: InkKind::Other, spot: None, plate });
+    }
+    out
+}
+
+/// Every ink of [`ink_list`] by name, with what the trapping sequence needs of it.
+pub fn trap_slots(doc: &Document) -> Vec<(String, TrapSlot)> {
+    let rows = rows(doc, &ink_set(doc));
+    rows.into_iter().map(|r| (r.name.to_string(), slot(doc, &r))).collect()
+}
+
+fn slot(doc: &Document, row: &Row<'_>) -> TrapSlot {
+    TrapSlot {
+        own_plate: row.plate.as_deref() == Some(row.name),
+        stored: doc.inks.settings(row.name).and_then(|s| s.trap_sequence),
+    }
+}
+
+/// An ink's screen, as printing separations applies it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Screen {
+    /// Degrees, 0 up to 360.
+    pub angle: f32,
+    /// Lines per inch. `None` leaves the screen to the output device.
+    pub frequency: Option<f32>,
 }
 
 /// Every ink of `doc`: the four process inks, the spot swatches in Swatches panel order, then
@@ -123,85 +269,78 @@ pub struct DocInk {
 /// set. A spot swatch named exactly as a process ink is that process ink and has no row.
 pub fn ink_list(doc: &Document) -> Vec<DocInk> {
     let set = ink_set(doc);
-    let typed = |name: &str| doc.inks.settings(name).and_then(|s| s.neutral_density);
-    let mut out: Vec<DocInk> = Process::ALL
-        .into_iter()
-        .map(|p| {
-            let default = Some(p.neutral_density());
-            DocInk {
-                name: p.name().to_string(),
-                kind: InkKind::Process(p),
-                print: doc.inks.prints(p.name()),
-                neutral_density: typed(p.name()).or(default),
-                default_neutral_density: default,
-                plate: Some(p.name().to_string()),
-                alias: None,
-                to_process: false,
-                duplicates: Vec::new(),
-                more_duplicates: 0,
-            }
-        })
-        .collect();
-
+    let aliases = aliased_set(doc);
+    let rows = rows(doc, &set);
+    let slots: Vec<TrapSlot> = rows.iter().map(|r| slot(doc, r)).collect();
     let mut cms: Option<CmsConversion> = None;
-    let mut seen = HashSet::new();
     // Each spot row's colour, for duplicate detection.
     let mut colors: Vec<(usize, Color)> = Vec::new();
-    for w in doc.swatches.iter().filter(|w| is_spot(w)) {
-        let SwatchValue::Color { color, .. } = w.value else { continue };
-        let Some(id) = set.lookup(&w.name) else { continue };
-        if matches!(set.get(id), Some(Ink::Process(_))) || !seen.insert(id.index()) {
-            continue;
+    let mut out: Vec<DocInk> = Vec::with_capacity(rows.len());
+    for (row, (slot, sequence)) in rows.into_iter().zip(slots.iter().zip(trap_sequence(&slots))) {
+        let settings = doc.inks.settings(row.name).cloned().unwrap_or_else(|| InkSettings::named(row.name));
+        let default = match (row.kind, row.spot) {
+            (InkKind::Process(p), _) => Some(p.neutral_density()),
+            (_, Some((id, color))) => Some(spot_density(&set, id, color, cms.get_or_insert_with(printing_cms))),
+            _ => None,
+        };
+        if let Some((_, color)) = row.spot {
+            colors.push((out.len(), color));
         }
-        let default = spot_density(&set, id, color, cms.get_or_insert_with(printing_cms));
-        let (target, converted) = spot_output(doc, &set, &w.name);
-        colors.push((out.len(), color));
         out.push(DocInk {
-            name: w.name.clone(),
-            kind: InkKind::Spot,
-            print: doc.inks.prints(&w.name),
-            neutral_density: typed(&w.name).or(Some(default)),
-            default_neutral_density: Some(default),
-            plate: (!converted).then(|| target.to_string()),
-            alias: doc.inks.aliases.iter().find(|(a, _)| *a == w.name).map(|(_, t)| t.clone()),
-            to_process: doc.inks.to_process.contains(&w.name),
+            name: row.name.to_string(),
+            kind: row.kind,
+            print: settings.print,
+            neutral_density: settings.neutral_density.or(default),
+            default_neutral_density: default,
+            plate: row.plate,
+            alias: row.spot.and_then(|(id, _)| alias_name(doc, &aliases, id)),
+            to_process: row.spot.is_some() && doc.inks.to_process.iter().any(|n| n == row.name),
             duplicates: Vec::new(),
             more_duplicates: 0,
+            ink_type: settings.resolved_ink_type(),
+            default_ink_type: settings.default_ink_type(),
+            sequence,
+            stored_sequence: slot.stored,
+            angle: settings.resolved_angle(),
+            default_angle: settings.default_angle(),
+            frequency: settings.resolved_frequency(),
         });
     }
     mark_duplicates(&mut out, &colors);
-
-    for s in &doc.inks.inks {
-        if is_process_ink(&s.name) || out.iter().any(|i| i.name == s.name) {
-            continue;
-        }
-        // All Spots to Process converts a placed graphic's spot inks too.
-        let converted = doc.inks.all_to_process;
-        out.push(DocInk {
-            name: s.name.clone(),
-            kind: InkKind::Other,
-            print: s.print,
-            neutral_density: s.neutral_density,
-            default_neutral_density: None,
-            plate: (!converted).then(|| s.name.clone()),
-            alias: None,
-            to_process: false,
-            duplicates: Vec::new(),
-            more_duplicates: 0,
-        });
-    }
     out
 }
 
-/// Whether output makes a plate for ink `name`, a plate name as [`craft_prepress::Plates`]
-/// lists it: process names as [`designcraft_doc::InkManager::prints`] matches them, spot names
-/// compared after [`normalize_name`].
-pub fn prints(doc: &Document, name: &str) -> bool {
+/// The ink that ink `id` is aliased to, by name.
+fn alias_name(doc: &Document, set: &InkSet, id: InkId) -> Option<String> {
+    let to = set.alias_of(id)?;
+    match set.get(to)? {
+        Ink::Process(p) => Some(p.name().to_string()),
+        Ink::Spot(_) => swatch_of(doc, set, to).map(str::to_string),
+    }
+}
+
+/// The settings of the ink output calls `name`, a plate name as [`craft_prepress::Plates`] lists
+/// it: process names as [`designcraft_doc::InkManager::prints`] matches them, spot names compared
+/// after [`normalize_name`].
+fn plate_settings<'a>(doc: &'a Document, name: &str) -> Option<&'a InkSettings> {
     let name = normalize_name(name);
     if is_process_ink(&name) {
-        return doc.inks.prints(&name);
+        return doc.inks.settings(&name);
     }
-    doc.inks.inks.iter().find(|s| !is_process_ink(&s.name) && normalize_name(&s.name) == name).is_none_or(|s| s.print)
+    doc.inks.inks.iter().find(|s| !is_process_ink(&s.name) && normalize_name(&s.name) == name)
+}
+
+/// Whether output makes a plate for ink `name`, matched as `plate_settings` does.
+pub fn prints(doc: &Document, name: &str) -> bool {
+    plate_settings(doc, name).is_none_or(|s| s.print)
+}
+
+/// The screen the document gives ink `name`, a plate name matched as [`prints`] does.
+pub fn screen(doc: &Document, name: &str) -> Screen {
+    match plate_settings(doc, name) {
+        Some(s) => Screen { angle: s.resolved_angle(), frequency: s.resolved_frequency() },
+        None => Screen { angle: designcraft_doc::inks::default_angle(&normalize_name(name)), frequency: None },
+    }
 }
 
 /// The working CMYK space as output converts to it, built as the Separations Preview builds
@@ -217,6 +356,10 @@ fn printing_cms() -> CmsConversion {
 /// A spot ink's default neutral density: from the L\* of the CMYK it prints as when converted
 /// to process colour, or of its swatch colour when that conversion fails.
 fn spot_density(set: &InkSet, id: InkId, color: Color, cms: &CmsConversion) -> f32 {
+    // The same whichever values a Lab spot shows with.
+    if matches!(color, Color::Lab { .. }) {
+        return neutral_density_from_l(cmyk_equivalent(color).to_lab().l);
+    }
     let lab = match set.spot_cmyk(id, cms) {
         Some([c, m, y, k]) => Color::Cmyk { c, m, y, k }.to_lab(),
         None => color.to_lab(),

@@ -27,6 +27,7 @@ pub mod framegrid;
 pub mod generated;
 pub mod ids;
 pub mod index;
+pub mod inks;
 pub mod item;
 pub mod items;
 pub mod marks;
@@ -526,6 +527,12 @@ pub struct InkManager {
     pub to_process: Vec<String>,
     /// Ink Alias: (spot ink, the ink it prints on).
     pub aliases: Vec<(String, String)>,
+    /// Use Ink Aliases turned off: each spot prints on its own plate and the aliases are kept.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub disable_aliases: bool,
+    /// Use Standard Lab Values For Spots: see [`InkManager::spot_color`].
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub use_lab_for_spots: bool,
     /// Per-ink settings that differ from the defaults, in the order they were first set.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub inks: Vec<InkSettings>,
@@ -543,17 +550,29 @@ pub struct InkSettings {
     /// Neutral density typed by the user; `None` uses the ink's default.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub neutral_density: Option<f32>,
+    /// How trapping treats the ink; `None` is [`InkSettings::default_ink_type`].
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ink_type: Option<inks::InkType>,
+    /// What the trapping sequence sorts the ink by, as [`inks::TrapSlot`] says; `None` is its place among the inks.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub trap_sequence: Option<u32>,
+    /// Screen angle in degrees; `None` is [`InkSettings::default_angle`].
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub angle: Option<f32>,
+    /// Screen frequency in lines per inch; `None` leaves the screen to the output device.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub frequency: Option<f32>,
 }
 
 impl Default for InkSettings {
     fn default() -> Self {
-        InkSettings { name: String::new(), print: true, neutral_density: None }
+        InkSettings { name: String::new(), print: true, neutral_density: None, ink_type: None, trap_sequence: None, angle: None, frequency: None }
     }
 }
 
 impl InkSettings {
     fn is_default(&self) -> bool {
-        self.print && self.neutral_density.is_none()
+        *self == Self::named(&self.name)
     }
 }
 
@@ -597,6 +616,7 @@ impl InkManager {
             }
         };
         f(&mut self.inks[i]);
+        self.inks[i].drop_defaults();
         if self.inks[i].is_default() {
             self.inks.remove(i);
         }
@@ -607,10 +627,25 @@ impl InkManager {
         self.settings(name).is_none_or(|s| s.print)
     }
 
-    /// Whether `self` and `other` print the same colours: they differ at most in per-ink print
-    /// and density settings, which change neither rendering nor composite output.
+    /// Whether output follows the ink aliases: All Spots to Process and Use Ink Aliases turned off both leave them unused.
+    pub fn uses_aliases(&self) -> bool {
+        !self.all_to_process && !self.disable_aliases
+    }
+
+    /// The colour a spot swatch defined as `color` has in Overprint Preview and in composites made from plates: a Lab one
+    /// is its CMYK equivalent in the working space unless Use Standard Lab Values For Spots is on. Any other is itself.
+    pub fn spot_color(&self, color: designcraft_color::Color) -> designcraft_color::Color {
+        if self.use_lab_for_spots { color } else { inks::cmyk_equivalent(color) }
+    }
+
+    /// Whether `self` and `other` print the same colours: they differ at most in the per-ink settings (print, density,
+    /// type, sequence and screen), which change neither rendering nor composite output.
     pub fn same_output_colors(&self, other: &InkManager) -> bool {
-        self.all_to_process == other.all_to_process && self.to_process == other.to_process && self.aliases == other.aliases
+        self.all_to_process == other.all_to_process
+            && self.to_process == other.to_process
+            && self.aliases == other.aliases
+            && self.disable_aliases == other.disable_aliases
+            && self.use_lab_for_spots == other.use_lab_for_spots
     }
 }
 

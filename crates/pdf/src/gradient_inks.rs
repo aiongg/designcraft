@@ -28,7 +28,7 @@ enum Ink {
 
 /// Inks of a plain color: CMYK as it is, gray as black. RGB and Lab have none
 /// ([`crate::color_out::ColorOut::resolve`] gives a print export's Lab colors theirs).
-fn process_inks(c: Color) -> Option<[f32; 4]> {
+fn plain_inks(c: Color) -> Option<[f32; 4]> {
     let tint = |v: f32| if v.is_finite() { v.clamp(0.0, 1.0) } else { 0.0 };
     match c {
         Color::Cmyk { c, m, y, k } => Some([tint(c), tint(m), tint(y), tint(k)]),
@@ -49,7 +49,7 @@ impl Exporter<'_> {
     fn stop_ink(&self, stop: &designcraft_color::GradientStop) -> Option<Ink> {
         // Output conversion: an RGB stop prints as the destination's process inks.
         let out = self.color_out();
-        let process_inks = |c: Color| process_inks(out.resolve(&c));
+        let process_inks = |c: Color| plain_inks(out.resolve(&c));
         let Some(mut n) = stop.swatch.as_deref() else { return process_inks(stop.color).map(Ink::Process) };
         let mut t = 1.0f32;
         for _ in 0..8 {
@@ -62,6 +62,9 @@ impl Exporter<'_> {
                     n = base;
                 }
                 SwatchValue::Color { color_type: ColorType::Spot, .. } => {
+                    if let Some(p) = crate::inks::process_alias(&self.inks, &sw.name) {
+                        return plain_inks(crate::inks::process_tint(p, t)).map(Ink::Process);
+                    }
                     let (ink, process) = crate::inks::spot_output(self.doc, &self.inks, &sw.name);
                     let target =
                         self.doc.swatch(ink).filter(|w| matches!(w.value, SwatchValue::Color { color_type: ColorType::Spot, .. })).unwrap_or(sw);
@@ -79,6 +82,35 @@ impl Exporter<'_> {
         None
     }
 
+    /// The colour of a stop on a spot swatch (or a tint of one) that an ink alias turns into
+    /// process colour: a tint of the process ink it prints on, or the converted spot it ends at.
+    /// `None` for every other stop, which keeps its own.
+    pub(crate) fn aliased_stop(&self, stop: &designcraft_color::GradientStop) -> Option<Color> {
+        let mut n = stop.swatch.as_deref()?;
+        let mut t = 1.0f32;
+        for _ in 0..8 {
+            let sw = self.doc.swatch(n)?;
+            match &sw.value {
+                SwatchValue::Tint { base, tint } => {
+                    t *= tint;
+                    n = base;
+                }
+                SwatchValue::Color { color_type: ColorType::Spot, .. } => {
+                    if let Some(p) = crate::inks::process_alias(&self.inks, &sw.name) {
+                        return Some(crate::inks::process_tint(p, t));
+                    }
+                    let (ink, process) = crate::inks::spot_output(self.doc, &self.inks, &sw.name);
+                    let SwatchValue::Color { color, .. } = &self.doc.swatch(ink).filter(|w| process && w.name != sw.name)?.value else {
+                        return None;
+                    };
+                    return Some(apply_tint(*color, t));
+                }
+                _ => return None,
+            }
+        }
+        None
+    }
+
     /// The gradient's stops in its inks, or `None` to write it in device colors (no spot, or
     /// inks that can't share one shading space, which is warned about). `overprint`: the paint
     /// overprints.
@@ -91,7 +123,9 @@ impl Exporter<'_> {
         let inks: Vec<Option<Ink>> = g.stops.iter().map(|s| self.stop_ink(s)).collect();
         let has_spot = inks.iter().any(|i| matches!(i, Some(Ink::Spot { .. })));
         let on_paper = g.stops.iter().any(|s| s.swatch.as_deref() == Some(designcraft_color::swatch::PAPER));
-        if !(has_spot || overprint || on_paper && self.for_print() && !self.rgb_only) {
+        // A spot printing on a process plate keeps that ink's tint, whatever the Output destination.
+        let on_process_plate = !self.rgb_only && g.stops.iter().any(|s| self.aliased_stop(s).is_some());
+        if !(has_spot || overprint || on_process_plate || on_paper && self.for_print() && !self.rgb_only) {
             return None;
         }
         let Some(inks) = inks.into_iter().collect::<Option<Vec<Ink>>>() else {
