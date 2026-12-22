@@ -611,7 +611,7 @@ fn services(inbox: Inbox, ctx: egui::Context) -> Services {
                 rfd::AsyncFileDialog::new().add_filter("Shortcut set (JSON, InDesign text)", &["json", "txt"])
             } else if request.purpose.starts_with("presets:") {
                 rfd::AsyncFileDialog::new().add_filter("DesignCraft presets", PRESET_EXTS)
-            } else if request.purpose.starts_with("relink") {
+            } else if request.purpose.starts_with("relink") || request.frame.is_some() {
                 rfd::AsyncFileDialog::new().add_filter("Graphics", graphic_extensions())
             } else if request.purpose == "place" {
                 rfd::AsyncFileDialog::new().add_filter("Graphics", place_extensions())

@@ -157,7 +157,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Load Place Cursor",
             [],
             None,
-            "{path | base64, name?, files?: [{path | base64, name?, embed?}], append? (keep the images already loaded and queue these after them), embed? (keep every image's bytes in the document; default: images read from a path link to their files), caption?: bool (a caption waits for a click after each one is placed)} — load up to 1000 images into the place cursor, in order (then click/drag with the placeGun tool); a PDF is one of them, showing its first page → {remaining, loaded, refused?: why each HEIC/HEIF picture among the files was left out}",
+            "{path | base64, name?, files?: [{path | base64, name?, embed?}], append? (keep the images already loaded and queue these after them), embed? (keep every image's bytes in the document; default: images read from a path link to their files), caption?: bool (a caption waits for a click after each one is placed)} — load up to 1000 images into the place cursor, in order (then click/drag with the placeGun tool); a PDF is one of them, showing its first page → {remaining, loaded, refused?: [why each file that can't be placed was left out, starting with its name]}; fails when none can be loaded",
             has_doc,
             place_load
         ),

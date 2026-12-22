@@ -331,7 +331,7 @@ fn file_size(path: &str) -> std::result::Result<(f64, f64), String> {
     Ok(designcraft_render::natural_size(&bytes, 0).unwrap_or((f64::from(w), f64::from(h))))
 }
 
-fn file_name(path: &str) -> String {
+pub(crate) fn file_name(path: &str) -> String {
     Path::new(path).file_name().map_or_else(|| path.to_string(), |n| n.to_string_lossy().into_owned())
 }
 

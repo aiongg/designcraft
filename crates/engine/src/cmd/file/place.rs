@@ -645,25 +645,25 @@ pub(super) fn place_load(s: &mut Session, p: &Value) -> Result<Value> {
     let mut images = Vec::with_capacity(sources.len());
     let mut pending = Vec::new();
     let mut refused = Vec::new();
-    for source in sources {
-        let mut source = read_source(source)?;
-        source.embed |= embed;
-        let bytes = &source.bytes;
-        // A photo in a format this build doesn't read isn't damaged: the others load without it.
-        if let Some(reason) = designcraft_render::heif_refusal(bytes) {
-            refused.push(format!("{}: {reason}", source.name));
-            continue;
-        }
-        let (pw, ph) = designcraft_render::placeable_size(&source.name, bytes).map_err(|e| bad("place.load", e))?;
-        let size = eps_size(bytes, "place.load")?.or_else(|| designcraft_render::natural_size(bytes, 0)).unwrap_or((pw as f64, ph as f64));
-        validate_placement(size, Rect::new(0.0, 0.0, size.0, size.1), Affine::IDENTITY, "place.load")?;
-        let mut asset = Asset {
-            name: source.name.clone(),
-            mime: designcraft_render::image_mime(bytes).to_string(),
-            pixels: Some((pw, ph)),
-            ..Default::default()
+    for entry in sources {
+        let mut source = match (read_source(entry), str_param(entry, "path")) {
+            (Ok(source), _) => source,
+            (Err(e), Some(path)) => {
+                refused.push(format!("{}: {}", crate::cmd::paste_image::file_name(path), reason(e)));
+                continue;
+            }
+            (Err(e), None) => return Err(e),
         };
-        let pages = page_count(&asset, bytes);
+        source.embed |= embed;
+        // A file that can't be placed is named and left out: the others load.
+        let (mut asset, size) = match loadable(&source) {
+            Ok(loadable) => loadable,
+            Err(why) => {
+                refused.push(why);
+                continue;
+            }
+        };
+        let pages = page_count(&asset, &source.bytes);
         pending.extend(source.give(&mut asset, document.as_deref()));
         images.push((asset, size, pages));
     }
@@ -693,6 +693,27 @@ pub(super) fn place_load(s: &mut Session, p: &Value) -> Result<Value> {
         r["refused"] = json!(refused);
     }
     Ok(r)
+}
+
+/// The asset and natural size of a file for the place cursor, or why it can't be loaded: a message that starts with its
+/// name.
+fn loadable(source: &Source) -> std::result::Result<(Asset, (f64, f64)), String> {
+    const ID: &str = "place.load";
+    let (name, bytes) = (&source.name, &source.bytes);
+    let px = designcraft_render::placeable_size(name, bytes)?;
+    let named = |e| format!("{name}: {}", reason(e));
+    let size = natural_size(bytes, eps_size(bytes, ID).map_err(named)?, 0, px);
+    validate_placement(size, Rect::new(0.0, 0.0, size.0, size.1), Affine::IDENTITY, ID).map_err(named)?;
+    let mime = designcraft_render::image_mime(bytes).to_string();
+    Ok((Asset { name: name.clone(), mime, pixels: Some(px), ..Default::default() }, size))
+}
+
+/// What went wrong, without the command that says it.
+fn reason(e: crate::EngineError) -> String {
+    match e {
+        crate::EngineError::BadParams { msg, .. } => msg,
+        e => e.to_string(),
+    }
 }
 
 /// Most images the place cursor holds, and so most one `place.load` takes.

@@ -784,6 +784,7 @@ static PLACE_FILTERS: LazyLock<Vec<OpenFilter>> = LazyLock::new(|| {
 fn open_filters(purpose: &str) -> &'static [OpenFilter] {
     match purpose {
         "swatches" => &[OpenFilter { name: "Swatch Exchange (ASE)", extensions: &["ase"] }],
+        "placeGraphic" => RELINK_FILTERS.as_slice(),
         "script" => &[OpenFilter { name: "Script", extensions: &["dcscript", "txt", "json"] }],
         "shortcuts" => &[OpenFilter { name: "Shortcut set (JSON, InDesign text)", extensions: &["json", "txt"] }],
         // A preset file, or a document whose embedded presets Import… takes: every extension

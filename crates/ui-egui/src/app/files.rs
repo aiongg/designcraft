@@ -45,7 +45,7 @@ impl DesignApp {
             return Ok(Value::Null);
         }
         let directory = self.open_dialog_document_folder();
-        self.ask_open_at("place", file_dialogs::Bound::Document, directory, move |app, path| app.place_path_in(&path, false, Some(frame.0)))
+        self.ask_open_at("placeGraphic", file_dialogs::Bound::Document, directory, move |app, path| app.place_path_in(&path, false, Some(frame.0)))
     }
 
     /// Open (`open`) or place (`place`) the file at `path`, chosen in a dialog or passed by a script.
@@ -143,10 +143,9 @@ impl DesignApp {
     /// is confirmed, and Cancel ends the batch. Any other dialog (an alert, one already open) stops
     /// it, as the inbox's does. Every file that loads the cursor adds to what the earlier ones
     /// loaded, in the order the files were chosen (images in a row load together, before the file
-    /// after them). A file that can't be placed gets an alert and stops the batch; its error is
-    /// returned, so automation doesn't carry on as if the batch had loaded.
-    /// A HEIC/HEIF picture, which this build doesn't open, is left out instead: an alert names it once the rest is
-    /// placed.
+    /// after them). A file that can't be placed is left out: an alert names each with the reason once
+    /// the rest is placed. With no file placed that is the error returned, so automation doesn't carry
+    /// on as if the batch had loaded.
     pub(crate) fn place_paths(&mut self, paths: Vec<String>) -> Result<(), String> {
         let count = paths.len();
         let refused = self.place_rest(paths)?;
@@ -174,21 +173,23 @@ impl DesignApp {
         }
     }
 
-    /// `placed` of one step of a batch. When a HEIC/HEIF picture was all that refused it, its alert is taken back and
-    /// the reason kept in `refused`, so the batch goes on.
-    fn hold_refused(&mut self, placed: Result<Value, String>, refused: &mut Vec<String>) -> Result<Value, String> {
+    /// `placed` of one step of a batch, which `file` names when it is one file. The alert of a file refused is
+    /// taken back and the reason kept in `refused`, so the batch goes on; null then. An error that showed none (the
+    /// document has closed) stays one.
+    fn hold_refused(&mut self, placed: Result<Value, String>, file: Option<&str>, refused: &mut Vec<String>) -> Result<Value, String> {
         match placed {
             Ok(done) => {
                 refused.extend(done["refused"].as_array().into_iter().flatten().filter_map(Value::as_str).map(str::to_string));
                 Ok(done)
             }
-            Err(e) if e.contains(designcraft_render::HEIF_REASON) => {
-                if self.ui.dialog.as_ref().is_some_and(|d| d.id == "alert") {
-                    self.ui.dialog = None;
-                }
+            Err(e) if self.ui.dialog.as_ref().is_some_and(|d| d.id == "alert") => {
+                self.ui.dialog = None;
                 // Without the engine's "invalid parameters for `…`: ".
                 let reasons = e.split_once("`: ").map_or(e.as_str(), |(_, reasons)| reasons);
-                refused.extend(reasons.lines().map(str::to_string));
+                match file.filter(|name| !reasons.starts_with(*name)) {
+                    Some(name) => refused.push(format!("{name}: {reasons}")),
+                    None => refused.extend(reasons.lines().map(str::to_string)),
+                }
                 Ok(Value::Null)
             }
             Err(e) => Err(e),
@@ -220,12 +221,12 @@ impl DesignApp {
             }
             if !images.is_empty() {
                 let r = self.load_place_cursor(std::mem::take(&mut images), loaded);
-                let r = self.hold_refused(r, refused)?;
+                let r = self.hold_refused(r, None, refused)?;
                 loaded |= r.get("loaded").and_then(Value::as_bool) == Some(true);
             }
             let Some(p) = path else { return Ok(()) };
             let r = self.place_path(&p, batch || loaded);
-            let r = if batch { self.hold_refused(r, refused)? } else { r? };
+            let r = if batch { self.hold_refused(r, Some(file_name_of(&p)), refused)? } else { r? };
             loaded |= r.get("loaded").and_then(Value::as_bool) == Some(true);
             if let Some(d) = self.ui.dialog.as_mut().filter(|d| d.id == "pdfImport") {
                 d.fields.insert(dialogs::PDF_IMPORT_REST.into(), json!(paths.collect::<Vec<_>>()));
@@ -589,7 +590,7 @@ impl DesignApp {
                 // They queue after images already in the cursor, as a native batch's do.
                 let queue_after = append || self.session.loaded.is_some();
                 let r = self.load_place_cursor(sources, queue_after);
-                if self.hold_refused(r, &mut refused).is_ok_and(|r| !r.is_null()) {
+                if self.hold_refused(r, None, &mut refused).is_ok_and(|r| !r.is_null()) {
                     append = true;
                 }
                 continue;
@@ -605,7 +606,7 @@ impl DesignApp {
             let target = file.request.target;
             let mut r = self.import_file(file, append);
             if placing {
-                r = self.hold_refused(r, &mut refused);
+                r = self.hold_refused(r, Some(&name), &mut refused);
             }
             match r {
                 Ok(r) if placing => append |= !r.is_null() || self.pending_pdf.is_some(),
@@ -694,8 +695,13 @@ impl DesignApp {
             self.run("swatch.load", json!({"base64": b64}))
         } else if file.request.purpose == "place" {
             self.place_file(json!({"name": file.name, "base64": b64, "append": append, "frame": file.request.frame}))
+        } else if place && file.request.purpose == "drop" {
+            // A browser says no more than that a file was dropped, not where: it is placed as File › Place does.
+            self.place_file(json!({"name": file.name, "base64": b64, "append": append}))
         } else if place {
-            self.open_file("file.place", json!({"name": file.name, "base64": b64, "caption": self.ui.place_options.caption()}))
+            let options = self.ui.place_options;
+            let params = json!({"name": file.name, "base64": b64, "replace": options.replace_selected, "caption": options.caption()});
+            self.open_file("file.place", params)
         } else {
             self.open_file("file.openBytes", json!({"name": file.name, "base64": b64}))
         }
@@ -744,7 +750,7 @@ impl DesignApp {
                 break;
             }
             let placed = self.place_dropped(&path, pointer, &mut frame_free);
-            let _ = self.hold_refused(placed, &mut refused);
+            let _ = self.hold_refused(placed, Some(file_name_of(&path)), &mut refused);
         }
         self.show_refused(&refused);
     }
@@ -793,7 +799,16 @@ impl DesignApp {
             return self.open_file("place.load", json!({"path": path, "append": true, "caption": self.ui.place_options.caption()}));
         }
         let mut params = json!({"path": path, "caption": self.ui.place_options.caption()});
-        if let (Some((sr, at)), Some(o)) = (canvas::drop_point(self, pointer), params.as_object_mut()) {
+        let point = canvas::drop_point(self, pointer);
+        if point.is_none() {
+            // Dropped where there is no page: as File › Place places it, save that dropped text never goes into a frame.
+            return if is_text {
+                self.open_file("file.place", json!({"path": path, "replace": false}))
+            } else {
+                self.place_file(json!({"path": path}))
+            };
+        }
+        if let (Some((sr, at)), Some(o)) = (point, params.as_object_mut()) {
             o.insert("spread".into(), serde_json::to_value(sr).unwrap_or(Value::Null));
             o.insert("x".into(), json!(at.x));
             o.insert("y".into(), json!(at.y));
@@ -834,6 +849,14 @@ impl DesignApp {
             o.insert("loadCursor".into(), json!(true));
             o.insert("replace".into(), json!(self.ui.place_options.replace_selected));
             o.insert("caption".into(), self.ui.place_options.caption());
+            // Replace Image and Import Image name the frame they are for: it takes a picture and nothing else.
+            if o.get("frame").is_some_and(|frame| !frame.is_null()) {
+                o.insert("graphic".into(), json!(true));
+            } else if self.session.loaded.is_some() || self.session.waiting_caption().is_some() {
+                // Files placed one after another add up. What is selected then is the picture placed last.
+                o.insert("append".into(), json!(true));
+                o.insert("replace".into(), json!(false));
+            }
         }
         let locked = crate::i18n::tr(&self.ui.language, FRAME_LOCKED).to_owned();
         let placed = self.open_file("file.place", params)?;
@@ -2015,9 +2038,9 @@ pub(crate) mod browser_import_tests {
         assert_eq!(loaded_names(&app), ["a.svg"]);
     }
 
-    /// A single multi-page PDF still replaces what the cursor holds, as any single Place does.
+    /// File › Place again while files wait adds to them, also when the file asks for its page first.
     #[test]
-    fn a_single_multi_page_pdf_replaces_the_cursor_when_confirmed() {
+    fn a_single_multi_page_pdf_joins_the_files_waiting() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("three.pdf").to_string_lossy().to_string();
         std::fs::write(&path, pdf_pages(3)).unwrap();
@@ -2027,7 +2050,7 @@ pub(crate) mod browser_import_tests {
         app.run("place.load", json!({"base64": b64, "name": "a.svg"})).unwrap();
         app.open_picked("place", path).unwrap();
         dialogs::confirm(&mut app).unwrap();
-        assert_eq!(loaded_names(&app), ["three.pdf"]);
+        assert_eq!(loaded_names(&app), ["a.svg", "three.pdf"]);
     }
 
     #[test]
@@ -2064,10 +2087,10 @@ pub(crate) mod browser_import_tests {
         assert_eq!(app.session.loaded_queue.len(), 1);
     }
 
-    /// A HEIC picture in a batch is named at the end, whatever it is called and wherever it comes, and the files around
-    /// it still load; a batch of nothing else is an error.
+    /// A file that can't be placed, a HEIC picture or a damaged one, is named at the end of its batch wherever it comes,
+    /// and the files around it still load; a batch of nothing else is an error.
     #[test]
-    fn a_batch_places_the_files_around_a_heic_picture() {
+    fn a_batch_places_the_files_around_one_it_cannot() {
         let dir = tempfile::tempdir().unwrap();
         let file = |name: &str, bytes: &[u8]| {
             let path = dir.path().join(name).to_string_lossy().to_string();
@@ -2077,7 +2100,8 @@ pub(crate) mod browser_import_tests {
         let heic = b"\0\0\0\x18ftypheic\0\0\0\0mif1heic";
         let (first, last) = (file("a.svg", &image()), file("z.svg", &image()));
         let (named, disguised) = (file("photo.heic", heic), file("photo.jpg", heic));
-        for refused in [&named, &disguised] {
+        let (damaged, damaged_pdf) = (file("cut.png", b"\x89PNG\r\n\x1a\n"), file("cut.pdf", b"not a PDF"));
+        for refused in [&named, &disguised, &damaged, &damaged_pdf] {
             let mut app = app();
             app.place_paths(vec![refused.clone(), first.clone(), refused.clone(), last.clone()]).unwrap();
             assert_eq!(loaded_names(&app), ["a.svg", "z.svg"], "{refused}");
@@ -2088,6 +2112,58 @@ pub(crate) mod browser_import_tests {
         let mut app = app();
         assert!(app.place_paths(vec![named, disguised]).is_err());
         assert!(app.session.loaded.is_none());
+    }
+
+    /// Places one after another add up: a picture placed from the cursor keeps its frame when the next file comes, though
+    /// it is what is selected, and the files still waiting stay.
+    #[test]
+    fn placing_again_while_files_wait_adds_to_them() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = |name: &str| {
+            let path = dir.path().join(name).to_string_lossy().to_string();
+            std::fs::write(&path, image()).unwrap();
+            path
+        };
+        let mut app = app();
+        app.place_paths(vec![path("a.svg"), path("b.svg")]).unwrap();
+        let placed = app.run("place.drop", json!({"x": 50, "y": 50})).unwrap()["id"].as_u64().unwrap();
+        app.open_picked("place", path("c.svg")).unwrap();
+        assert_eq!((loaded_names(&app), frame_asset(&app, placed)), (vec!["b.svg".to_string(), "c.svg".to_string()], "a.svg".to_string()));
+    }
+
+    /// With Replace Selected Item off, no drop whose place isn't known goes into the frame selected: a browser's, and one
+    /// off the pages.
+    #[test]
+    fn a_drop_without_a_place_follows_replace_selected_item() {
+        let dir = tempfile::tempdir().unwrap();
+        let pdf = dir.path().join("one.pdf").to_string_lossy().to_string();
+        std::fs::write(&pdf, pdf_pages(1)).unwrap();
+        for on in [false, true] {
+            for browser in [true, false] {
+                let mut app = app();
+                let frame = select_a_graphic_frame(&mut app);
+                app.run("place.options", json!({"replaceSelected": on})).unwrap();
+                if browser {
+                    let request = app.import_request("drop");
+                    deliver(&mut app, request, "one.pdf", pdf_pages(1));
+                } else {
+                    app.open_dropped(&pdf).unwrap();
+                }
+                assert_eq!(frame_asset(&app, frame) == "one.pdf", on, "in a browser: {browser}");
+                assert_eq!(app.session.loaded.is_some(), !on, "in a browser: {browser}");
+            }
+        }
+    }
+
+    /// Replace Image takes a picture: a text file is refused, by any route, and the frame keeps its picture.
+    #[test]
+    fn replace_image_refuses_a_text_file() {
+        let mut app = app();
+        let frame = select_a_graphic_frame(&mut app);
+        let request = ImportRequest { frame: Some(frame), ..app.import_request("place") };
+        deliver(&mut app, request, "notes.txt", b"Words".to_vec());
+        assert_eq!(frame_asset(&app, frame), "old.svg");
+        assert_eq!(app.ui.dialog.as_ref().map(|d| d.id.as_str()), Some("alert"));
     }
 
     /// Images around a single-page PDF load into the cursor in the order they were chosen.
