@@ -46,7 +46,7 @@ use super::{
     Act, BADGE, ByName, DIVIDER_H, FOOTER_H, LAYOUT_HEADER_H, MenuEntry, NEW_PARENT_H, NamedList, Naming, PageDrag, ParentRow, Plan, SELECTED_TINT,
     ThumbOf, clear_page_selection, empty_entries, explicit_selection, layout_entries, layout_index, layout_size, open_create_alternate,
     open_layout_options, page_entries, parent_menu_entries, select_by_name_entries, select_page_range, select_parent, select_single_page,
-    select_spread_pages, spread_range, thumb, tile_width, toggle_page_selection, truncate,
+    select_spread_pages, selected_pages, spread_range, thumb, tile_width, toggle_page_selection, truncate,
 };
 use crate::DesignApp;
 use crate::theme::Tokens;
@@ -750,9 +750,7 @@ fn parents_list(app: &mut DesignApp, ui: &mut Ui, doc: &designcraft_doc::Documen
             CollectionEvent::Activate(ParentKey::Parent(id)) if keyed && !mods.alt => {
                 pick_parents(app, clicked_parents(&was, &rows, id, (mods.shift, mods.cmd)));
             }
-            CollectionEvent::Delete(keys) => {
-                parent_acts::delete_key(app, keys.iter().find_map(ParentKey::parent));
-            }
+            CollectionEvent::Delete(_) => parent_acts::delete_key(app),
             CollectionEvent::ContextMenu(request) => menu = Some(request),
             _ => {}
         }
@@ -802,6 +800,7 @@ fn new_parent(app: &mut DesignApp) {
 /// button under them.
 fn parent_tiles(app: &mut DesignApp, ui: &mut Ui, doc: &designcraft_doc::Document, p: &mut Plan) {
     let lang = app.ui.language.clone();
+    app.ui.pages_parent_focus = None;
     let mut by_name = ByName::begin(app, ui, NamedList::Parents, p.parents_h);
     // As in the list, [None] has no name to type.
     let label = |at: usize| p.rows.get(at).filter(|row| row.parent.is_some()).map(|row| row.label.clone()).unwrap_or_default();
@@ -900,7 +899,7 @@ fn parent_tile(app: &mut DesignApp, ui: &mut Ui, doc: &designcraft_doc::Document
         }
     }
     if out.delete && !held {
-        parent_acts::delete_key(app, id);
+        parent_acts::delete_key(app);
     }
     if let Some(id) = id
         && let Some(act) = context_menu(ui, crate::i18n::tr(lang, "Parent Pages").to_owned(), &out.response, || parent_menu_entries(app, doc, id))
@@ -1439,7 +1438,8 @@ pub(super) fn footer(app: &mut DesignApp, ui: &mut Ui, doc: &designcraft_doc::Do
 
 fn footer_contents(app: &mut DesignApp, ui: &mut Ui, doc: &designcraft_doc::Document, cur: usize) {
     let explicit = explicit_selection(app, doc);
-    let delete_targets: Vec<usize> = explicit.clone().unwrap_or_else(|| vec![cur]);
+    let editing_parents = app.session.active().is_some_and(|st| st.editing_parents);
+    let delete_targets = selected_pages(app, doc, cur, editing_parents);
     let can_delete = !delete_targets.is_empty();
     // With parents selected and no page, the trash is theirs.
     let parents = if explicit.as_ref().is_none_or(Vec::is_empty) { selected_parents(app) } else { Vec::new() };

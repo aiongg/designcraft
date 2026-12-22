@@ -892,20 +892,25 @@ fn run_ui_part2(app: &mut DesignApp, id: &str, p: &Value) -> Option<Result<Value
             let Some(spread) = guide_spread(app) else { return Some(Err("no document open".into())) };
             return Some(app.run("guide.deleteAll", json!({"spread": spread})));
         }
-        "app.deletePage" | "app.duplicateSpread" => {
+        "app.deletePage" => {
+            if app.session.active().is_none() {
+                return Some(Err("no document open".into()));
+            }
+            let pages = crate::panels::pages::pages_to_delete(app);
+            if pages.is_empty() {
+                return Some(Err(crate::i18n::tr(&app.ui.language, "Select the pages to delete in the Pages panel.").to_owned()));
+            }
+            return Some(crate::dialogs::delete_pages(app, pages));
+        }
+        "app.duplicateSpread" => {
             let Some(st) = app.session.active() else { return Some(Err("no document open".into())) };
             let page = match crate::canvas::current_page(app) {
                 Some(page) => page,
                 None if !st.editing_parents => 0,
                 None => return Some(Err("select a document page".into())),
             };
-            let r = if id == "app.deletePage" {
-                crate::dialogs::delete_pages(app, vec![page])
-            } else {
-                let spread = st.doc.page_loc(page).map_or(0, |l| l.0);
-                app.run("layout.pages.duplicateSpread", json!({"spread": spread}))
-            };
-            return Some(r);
+            let spread = st.doc.page_loc(page).map_or(0, |l| l.0);
+            return Some(app.run("layout.pages.duplicateSpread", json!({"spread": spread})));
         }
         "app.exportBatch" => return Some(open_export_batch(app, p)),
         "app.parentOptions" | "app.alternateLayoutOptions" => return Some(open_layout_options(app, id)),

@@ -102,13 +102,16 @@ pub(super) fn delete(app: &mut DesignApp, ids: &[SpreadId]) {
     app.status_announced(text);
 }
 
-/// Delete in the parents list or on a parent's tile: deletes the selected parents, and `focused`, the one with the focus,
-/// only when none is selected.
-pub(super) fn delete_key(app: &mut DesignApp, focused: Option<SpreadId>) {
-    let selected = selected_parents(app);
-    let ids = if selected.is_empty() { focused.into_iter().collect() } else { selected };
+/// Delete in the parents list or on a parent's tile: deletes the parents that show as selected, not the one with the focus.
+pub(super) fn delete_key(app: &mut DesignApp) {
+    let ids = selected_parents(app);
+    if ids.is_empty() {
+        say(app, SELECT_A_PARENT);
+    }
     delete(app, &ids);
 }
+
+const SELECT_A_PARENT: &str = "Select a parent in the Pages panel.";
 
 /// Makes a parent of each spread that holds one of `pages`, and selects them.
 pub(super) fn from_pages(app: &mut DesignApp, pages: &[usize]) {
@@ -309,7 +312,7 @@ pub(crate) fn activate(app: &mut DesignApp, id: &str) -> bool {
     if let ParentAct::Duplicate(ids) | ParentAct::Delete(ids) = &act
         && ids.is_empty()
     {
-        return say(app, "Select a parent in the Pages panel.");
+        return say(app, SELECT_A_PARENT);
     }
     act.run(app, &doc);
     true

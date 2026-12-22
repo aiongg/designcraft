@@ -346,7 +346,7 @@ pub const UI_COMMANDS: &[(&str, &str, Option<&str>, &str)] = &[
     ("app.findFontDialog", "Find/Replace Font…", None, "{} — fonts used (missing ones flagged) and replacing them"),
     ("app.insertXrefDialog", "Insert Cross-Reference…", None, "{} — New Cross-Reference dialog (paragraph or text anchor, format)"),
     ("app.deleteAllGuides", "Delete All Guides on Spread", None, "{} — the current spread"),
-    ("app.deletePage", "Delete Page", None, "{} — deletes the page in view"),
+    ("app.deletePage", "Delete Page", None, "{} — deletes the pages selected in the Pages panel, or the page in view when nothing is selected there; refused while only parents are selected or edited"),
     ("app.duplicateSpread", "Duplicate Spread", None, "{} — duplicates the current spread (pages and items)"),
     (
         "app.parentOptions",

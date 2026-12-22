@@ -338,7 +338,8 @@ fn page_attributes(lang: &str, doc: &designcraft_doc::Document, target: LabelTar
 
 /// The entries of the menu of page `abs` in spread `si`, in InDesign's order: pages, parents, layouts and numbering,
 /// spreads. `apply_parent_pages` are the 0-based pages Apply Parent to Pages… opens with when they differ from the
-/// pages the other entries act on (the panel menu without a Pages panel selection).
+/// pages the other entries act on (the panel menu without a Pages panel selection). Without `allow_delete` the entries that
+/// delete pages are disabled.
 pub(super) fn page_entries(
     app: &DesignApp,
     (doc, layouts): (&designcraft_doc::Document, &[designcraft_doc::LayoutRange]),
@@ -410,7 +411,14 @@ pub(super) fn page_entries(
     );
     entries.push(MenuEntry::Sub { label: tr("Parent Pages"), enabled: true, items: parents });
     entries.push(MenuEntry::Sep);
-    entries.extend(layout_entries(lang, layouts.len(), layout_index(layouts, abs)));
+    let layout = layout_index(layouts, abs);
+    let mut layout_rows = layout_entries(lang, layouts.len(), layout);
+    if !allow_delete {
+        // It deletes the layout's pages.
+        layout_rows.pop();
+        layout_rows.push(MenuEntry::item(tr("Delete Alternate Layout"), Act::DeleteAlternate(layout)).enabled(false));
+    }
+    entries.extend(layout_rows);
     entries.push(MenuEntry::item(tr("Numbering & Section Options…"), Act::Section(abs)));
     entries.push(page_attributes(lang, doc, target));
     entries.push(MenuEntry::Sep);
