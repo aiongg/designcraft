@@ -14,6 +14,7 @@ use super::bool_opt;
 use super::color::ColorMode;
 use super::graphics::number;
 use crate::cmd::bad;
+use crate::halftone::DotShape;
 use crate::{Result, Session};
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -31,6 +32,22 @@ pub const SCREEN_FREQUENCIES: RangeInclusive<f64> = 10.0..=400.0;
 
 /// The Screening menu's choices besides Default: a frequency for every ink and a `plateResolution`.
 pub const SCREEN_PRESETS: [(f64, f64); 3] = [(60.0, 600.0), (85.0, 1200.0), (150.0, 2400.0)];
+
+/// The words of `dotShape`.
+pub const DOT_SHAPES: [(&str, DotShape); 5] = [
+    ("round", DotShape::Round),
+    ("ellipse", DotShape::Ellipse),
+    ("line", DotShape::Line),
+    ("square", DotShape::Square),
+    ("diamond", DotShape::Diamond),
+];
+
+/// The `dotShape` of `p`, a job or an entry of its `inks`.
+fn dot_shape(id: &str, p: &Value) -> Result<Option<DotShape>> {
+    let Some(given) = p.get("dotShape").filter(|v| !v.is_null()) else { return Ok(None) };
+    let known = DOT_SHAPES.into_iter().find(|(word, _)| given.as_str() == Some(word));
+    known.map(|(_, shape)| Some(shape)).ok_or_else(|| bad(id, format!("`dotShape`: round, ellipse, line, square or diamond, not {given}")))
+}
 
 /// Pixels a halftone cell needs a side for 17 grey levels.
 #[cfg(not(target_arch = "wasm32"))]
@@ -126,11 +143,12 @@ struct InkChoice {
     print: Option<bool>,
     frequency: Option<f64>,
     angle: Option<f64>,
+    shape: Option<DotShape>,
 }
 
 impl InkChoice {
     fn parse(id: &str, entry: &Value) -> Result<Self> {
-        const KEYS: [&str; 4] = ["ink", "print", "frequency", "angle"];
+        const KEYS: [&str; 5] = ["ink", "print", "frequency", "angle", "dotShape"];
         let object = entry.as_object().ok_or_else(|| bad(id, format!("bad entry of `inks`: {entry} (an object with {})", KEYS.join(", "))))?;
         if let Some(key) = object.keys().find(|key| !KEYS.contains(&key.as_str())) {
             return Err(bad(id, format!("unknown `inks` setting `{key}` (one of {})", KEYS.join(", "))));
@@ -152,7 +170,7 @@ impl InkChoice {
                 Some(v.as_f64().filter(|a| a.is_finite()).map(turn).ok_or_else(|| bad(id, format!("`angle` is a number of degrees, not {v}")))?)
             }
         };
-        Ok(Self { ink, print, frequency, angle })
+        Ok(Self { ink, print, frequency, angle, shape: dot_shape(id, entry)? })
     }
 }
 
@@ -191,6 +209,8 @@ pub(crate) struct Separation {
     pub(crate) film: Film,
     /// `plateResolution`, in dpi.
     pub(crate) dpi: f64,
+    /// The dots of the plates whose ink has no shape of its own.
+    pub(crate) shape: DotShape,
     choices: Vec<InkChoice>,
 }
 
@@ -202,7 +222,7 @@ impl Separation {
         let choices = match p.get("inks") {
             None | Some(Value::Null) => Vec::new(),
             Some(Value::Array(entries)) => entries.iter().map(|entry| InkChoice::parse(id, entry)).collect::<Result<Vec<_>>>()?,
-            Some(v) => return Err(bad(id, format!("`inks` is a list of {{ink, print, frequency, angle}}, not {v}"))),
+            Some(v) => return Err(bad(id, format!("`inks` is a list of {{ink, print, frequency, angle, dotShape}}, not {v}"))),
         };
         for (at, choice) in choices.iter().enumerate() {
             if choices.iter().take(at).any(|before| same_ink(&before.ink, &choice.ink)) {
@@ -211,6 +231,7 @@ impl Separation {
         }
         let film = Film::parse(id, p)?;
         let dpi = number(id, p, "plateResolution", PLATE_RESOLUTIONS)?.unwrap_or(DEFAULT_PLATE_RESOLUTION);
+        let shape = dot_shape(id, p)?.unwrap_or_default();
         let proof = asks_for_proof(id, p)?;
         let overprint = bool_opt(id, p, "simulateOverprint", false)?;
         let pages = match (mode, overprint) {
@@ -239,7 +260,7 @@ impl Separation {
         if pages == Pages::Plates {
             choices.iter().try_for_each(|choice| check_frequency(id, choice.frequency, dpi))?;
         }
-        Ok(Self { mode, pages, film, dpi, choices })
+        Ok(Self { mode, pages, film, dpi, shape, choices })
     }
 
     /// The inks of the job on `doc`, whose Ink Manager settings are the job's, in the order their
@@ -273,6 +294,7 @@ impl Separation {
             ink.print = choice.print.unwrap_or(ink.print);
             ink.frequency = choice.frequency.or(ink.frequency);
             ink.angle = choice.angle.unwrap_or(ink.angle);
+            ink.shape = choice.shape;
         }
         if self.pages == Pages::Plates {
             out.iter().filter(|ink| ink.print).try_for_each(|ink| check_frequency(id, ink.frequency, self.dpi))?;
@@ -287,8 +309,27 @@ impl Separation {
         if every(None) {
             return "Default".into();
         }
-        let preset = SCREEN_PRESETS.into_iter().find(|&(lpi, dpi)| dpi == self.dpi && every(Some(lpi)));
+        // The presets are round dots.
+        let round = self.shape == DotShape::Round && inks.iter().all(|ink| ink.shape.is_none_or(|shape| shape == DotShape::Round));
+        let preset = SCREEN_PRESETS.into_iter().find(|&(lpi, dpi)| round && dpi == self.dpi && every(Some(lpi)));
         preset.map_or_else(|| "Custom".into(), |(lpi, dpi)| format!("{lpi} lpi / {dpi} dpi"))
+    }
+}
+
+impl Separation {
+    /// Says which dot shapes the job asks for in vain, because only a plate with a frequency has dots.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn shape_warnings(&self, inks: &[JobInk]) -> Vec<String> {
+        if self.pages != Pages::Plates {
+            return Vec::new();
+        }
+        let printed = || inks.iter().filter(|ink| ink.print && ink.own_plate);
+        let unscreened = printed().filter(|ink| ink.shape.is_some() && ink.frequency.is_none());
+        let mut out: Vec<String> = unscreened.map(|ink| format!("dotShape has no effect on {}: no frequency", ink.name)).collect();
+        if self.shape != DotShape::Round && printed().all(|ink| ink.frequency.is_none()) {
+            out.push("dotShape has no effect: no ink has a frequency".into());
+        }
+        out
     }
 }
 
@@ -351,13 +392,15 @@ pub(crate) struct JobInk {
     /// Lines per inch of its halftone; `None` leaves screening to the device.
     pub(crate) frequency: Option<f64>,
     pub(crate) angle: f64,
+    /// Its dots, when the job sets them for this ink: else they are the job's.
+    pub(crate) shape: Option<DotShape>,
 }
 
 impl JobInk {
     fn new(doc: &Document, name: String, kind: InkKind) -> Self {
         let (frequency, angle) = document_screen(doc, &name);
         let print = inks::prints(doc, &name);
-        Self { name, kind, print, own_plate: true, frequency, angle }
+        Self { name, kind, print, own_plate: true, frequency, angle, shape: None }
     }
 }
 

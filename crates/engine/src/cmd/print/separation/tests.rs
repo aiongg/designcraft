@@ -267,6 +267,40 @@ fn a_print_stops_at_the_page_whose_pictures_pass_the_limit() {
     }
 }
 
+/// The job's dot shape, an ink's own, and what has none.
+#[test]
+fn dot_shapes_change_the_dots_and_not_the_ink() {
+    let mut s = session(1);
+    swatch(&mut s, "Tints", [40, 40, 0, 40], false);
+    fill(&mut s, [10.0, 10.0, 110.0, 110.0], "Tints");
+    let screen = |ink: &str, shape: Value| json!({"ink": ink, "frequency": 60, "angle": 45, "dotShape": shape});
+    let job = |all: &str, cyan: Value| json!({"colorMode": "separations", "dotShape": all, "inks": [screen("Cyan", cyan), screen("Magenta", json!(null))]});
+    let (pdf, result) = printed(&mut s, job("line", json!("diamond")));
+    let plates = &result["separations"]["pages"][0]["plates"];
+    assert_eq!((&plates[0]["dotShape"], &plates[1]["dotShape"]), (&json!("diamond"), &json!("line")), "{result}");
+    assert!(plates[2].get("dotShape").is_none() && !mentions(&result, "dotShape"), "Black has no screen and nothing of its own: {result}");
+    // One angle, so only the shape tells the plates apart.
+    let mut seen: Vec<Vec<u8>> = Vec::new();
+    for (word, _) in super::DOT_SHAPES {
+        let (share, cut) = inked(&printed(&mut s, job(word, json!(null))).0, 1, (60.0, 60.0));
+        assert!((share - 0.4).abs() < 0.06, "{word}: {share}");
+        assert!(!seen.contains(&cut), "{word} is a shape of its own");
+        seen.push(cut);
+    }
+    let same = printed(&mut s, job("round", json!("diamond"))).0;
+    assert!(inked(&pdf, 0, (60.0, 60.0)).1 == inked(&same, 0, (60.0, 60.0)).1, "an ink's own shape wins over the job's");
+
+    let mut vain = job("round", json!(null));
+    vain["inks"].as_array_mut().unwrap().push(json!({"ink": "Black", "dotShape": "square"}));
+    assert!(mentions(&printed(&mut s, vain).1, "dotShape has no effect on Black: no frequency"));
+    let unscreened = json!({"colorMode": "separations", "dotShape": "line"});
+    assert!(mentions(&printed(&mut s, unscreened).1, "no ink has a frequency"));
+    for bad in [json!("star"), json!(3), json!(["line"])] {
+        assert!(refusal(&mut s, json!({"colorMode": "separations", "dotShape": bad})).contains("round, ellipse, line, square or diamond"));
+        assert!(refusal(&mut s, json!({"colorMode": "separations", "inks": [{"ink": "Cyan", "dotShape": bad}]})).contains("diamond"));
+    }
+}
+
 /// S08, S10.
 #[test]
 fn an_ink_with_a_frequency_prints_as_dots_of_its_tint() {
