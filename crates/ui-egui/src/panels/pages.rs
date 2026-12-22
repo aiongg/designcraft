@@ -9,10 +9,12 @@ use serde_json::json;
 use self::menu::{Act, MenuEntry, empty_entries, layout_entries, page_entries, parent_menu_entries, select_by_name_entries};
 pub(crate) use self::names::NamedList;
 use self::names::{ByName, Naming};
+#[cfg(test)]
+pub(crate) use self::selection::selected_parent;
+pub(crate) use self::selection::{canvas_took_parent, explicit_selection, reconcile_selection, select_parent, target_parent};
 pub(super) use self::selection::{
     clear_page_selection, select_page_range, select_single_page, select_spread_pages, selected_pages, toggle_page_selection,
 };
-pub(crate) use self::selection::{explicit_selection, reconcile_selection, select_parent, selected_parent, target_parent};
 #[cfg(all(test, not(target_arch = "wasm32")))]
 use self::thumbs::{MAX_IN_FLIGHT, begin, ended};
 #[cfg(test)]
@@ -251,10 +253,9 @@ impl ParentRow {
         }
     }
 
-    /// Whether the row's parent is the one the panel has chosen: the targeted one while parents are edited, else the one
-    /// clicked.
+    /// Whether the row's parent is the one the panel's commands act on.
     fn chosen(&self, p: &Plan) -> bool {
-        self.parent.is_some_and(|(i, id)| p.cur_parent == Some(i) || p.selected_parent == Some(id))
+        self.parent.is_some_and(|(_, id)| p.chosen_parent == Some(id))
     }
 
     fn none(aspect: f32) -> ParentRow {
@@ -291,8 +292,8 @@ struct Plan {
     selected_pages: Vec<usize>,
     /// The parent (index in `doc.parents`) targeted while parents are edited.
     cur_parent: Option<usize>,
-    /// Outside Edit Parents, the parent clicked in the list (the panel menu acts on it).
-    selected_parent: Option<SpreadId>,
+    /// The parent whose row is selected: the one the panel menu acts on ([`target_parent`]).
+    chosen_parent: Option<SpreadId>,
     tallest: f64,
     /// A page thumbnail's height.
     th: f32,
@@ -312,9 +313,7 @@ fn tile_width(icon_h: f32, unit_w: f32) -> f32 {
 impl Plan {
     fn new(app: &DesignApp, ui: &egui::Ui, doc: &designcraft_doc::Document, version: (u64, u64), editing_parents: bool) -> Plan {
         let aspect = (doc.settings.page_width / doc.settings.page_height.max(1.0)) as f32;
-        // While parents are edited, the row of the targeted parent is selected.
-        let cur_parent = editing_parents.then(|| crate::canvas::current_parent_page(app)).flatten().map(|(i, _)| i);
-        let selected_parent = selected_parent(app).filter(|id| !editing_parents && doc.parent_index(*id).is_some());
+        let cur_parent = crate::canvas::current_parent(app).filter(|_| editing_parents);
         let mut rows = vec![ParentRow::none(aspect)];
         rows.extend(doc.parents.iter().enumerate().map(|(i, p)| ParentRow::new(i, p, aspect)));
         let parent_labels = doc.parents.iter().any(|p| p.parent.as_ref().and_then(|i| i.color_label.as_ref()).is_some_and(|l| l.rgb().is_some()));
@@ -390,7 +389,7 @@ impl Plan {
             cur_spread,
             selected_pages,
             cur_parent,
-            selected_parent,
+            chosen_parent: target_parent(app, doc),
             tallest,
             th,
             thumbnails,

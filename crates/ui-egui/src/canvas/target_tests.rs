@@ -134,3 +134,22 @@ fn a_paste_lands_on_the_targeted_page_away_from_the_middle() {
     let pasted = doc.spreads[si].items.iter().last().unwrap().bounds().center();
     assert!(page7.contains(pasted), "{pasted:?} on {page7:?}");
 }
+
+/// A page of A stays selected by the Page tool while Next Page goes on to B: the page box names B, and the panel's
+/// commands act on it.
+#[test]
+fn a_parent_step_goes_past_the_page_tools_selection() {
+    let mut h = zoomed_out(4);
+    let app = h.state_mut();
+    app.run("layout.parents.new", json!({"prefix": "B", "name": "Cover"})).unwrap();
+    app.run("layout.parents.edit", json!({"on": true})).unwrap();
+    let parents: Vec<_> = app.session.active().unwrap().doc.parents.iter().map(|p| p.id).collect();
+    app.run("layout.selectParentPage", json!({"parent": parents[0].0, "page": 0})).unwrap();
+    crate::panels::pages::select_parent(app, Some(parents[0]));
+    app.run("view.nextPage", json!({})).unwrap();
+    h.run_steps(2);
+    let app = h.state();
+    assert_eq!(page_box(app).unwrap().current_name(), "B-Cover");
+    let doc = &app.session.active().unwrap().doc;
+    assert_eq!(crate::panels::pages::target_parent(app, doc), Some(parents[1]));
+}

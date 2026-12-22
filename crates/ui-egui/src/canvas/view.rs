@@ -59,6 +59,9 @@ pub fn show_spread(app: &mut DesignApp, r: SpreadRef) {
     let Some(st) = app.session.active() else { return };
     let Some(b) = st.canvas_layout().slot(r).map(|s| s.bounds) else { return };
     clear_target(app);
+    if matches!(r, SpreadRef::Parent(_)) {
+        crate::panels::pages::canvas_took_parent(app);
+    }
     match app.canvas_rect {
         Some(rect) => fit_bounds(app, rect, b),
         None => {
@@ -155,6 +158,9 @@ pub(super) fn target_pressed_page(app: &mut DesignApp, p: Point, picked: Option<
     let page = st.doc.spread(sr).and_then(|sp| sp.pages.iter().min_by(|a, b| gap(a).total_cmp(&gap(b)))).map(|pg| pg.id);
     if let Some(page) = page {
         target_page(app, page);
+        if matches!(sr, SpreadRef::Parent(_)) {
+            crate::panels::pages::canvas_took_parent(app);
+        }
     }
 }
 
@@ -286,7 +292,16 @@ pub fn current_spread_page(app: &DesignApp) -> Option<(SpreadRef, usize)> {
     Some((slot.spread, pg))
 }
 
-/// The selected parent page, or the parent page under the view centre.
+/// The parent (index in `doc.parents`) of the targeted parent page, else the one under the view
+/// centre, while parents are edited: what the page box and the Pages panel show as current. A page
+/// the Page tool holds selected doesn't count.
+pub fn current_parent(app: &DesignApp) -> Option<usize> {
+    let (SpreadRef::Parent(i), _) = current_spread_page(app)? else { return None };
+    Some(i)
+}
+
+/// The parent page a command on the selected page acts on: the one the Page tool selected, else the
+/// current one.
 pub fn current_parent_page(app: &DesignApp) -> Option<(usize, usize)> {
     let (SpreadRef::Parent(si), pi) = page_target(app)? else { return None };
     Some((si, pi))
@@ -315,8 +330,8 @@ pub fn page_box(app: &DesignApp) -> Option<PageBox> {
     let pages = st.doc.page_count();
     let mut names: Vec<String> = (0..pages).map(|i| app.session.page_label(i)).collect();
     names.extend(st.doc.parents.iter().map(|p| p.parent.as_ref().map(|i| i.label()).unwrap_or_default()));
-    let current = match current_parent_page(app) {
-        Some((pi, _)) => pages + pi,
+    let current = match current_parent(app) {
+        Some(pi) => pages + pi,
         None => current_page(app).unwrap_or(0).min(pages.saturating_sub(1)),
     };
     Some(PageBox { names, current, pages, parents: st.doc.parents.iter().map(|p| p.id).collect() })
@@ -404,12 +419,7 @@ pub enum PageStep {
 fn step_position(app: &DesignApp) -> Option<(usize, usize)> {
     let st = app.session.active()?;
     Some(if st.editing_parents {
-        // Not `current_parent_page`: a parent page the Page tool holds selected would pin the steps.
-        let cur = match current_spread_page(app) {
-            Some((SpreadRef::Parent(i), _)) => i,
-            _ => 0,
-        };
-        (cur, st.doc.parents.len())
+        (current_parent(app).unwrap_or(0), st.doc.parents.len())
     } else {
         (current_page(app).unwrap_or(0), st.doc.page_count())
     })
@@ -452,6 +462,7 @@ pub fn step_page(app: &mut DesignApp, step: PageStep) -> Option<String> {
         let id = app.session.active()?.doc.parents.get(to)?.id;
         let (page, label) = parent_page_and_label(app, id)?;
         centre_spread_page(app, SpreadRef::Parent(to), 0);
+        crate::panels::pages::canvas_took_parent(app);
         if let Some(page) = page {
             target_page(app, page);
         }

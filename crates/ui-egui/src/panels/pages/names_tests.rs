@@ -162,3 +162,32 @@ fn an_arming_press_on_a_spreads_label_drags_nothing() {
     assert!(h.query_by_label(TYPE_A_NAME).is_some(), "the press arms the thumbnails");
     assert_eq!(page_ids(&h), pages, "and moves or copies nothing");
 }
+
+/// While parents are edited, the row picked by a click or a typed name is the selected one, though the canvas still
+/// shows another parent, so a repeated letter goes on from it.
+#[test]
+fn a_parent_picked_while_parents_are_edited_is_the_selected_row() {
+    for vertical in [true, false] {
+        let mut app = DesignApp::new_for_panel_tests(designcraft_engine::Session::new(), crate::Services::default());
+        app.run("file.new", json!({"pages": 2})).unwrap();
+        for name in ["Chapter", "Opener"] {
+            app.run("layout.parents.new", json!({"prefix": "B", "name": name})).unwrap();
+        }
+        app.ui.pages_panel.parents_vertical = vertical;
+        app.run("layout.parents.edit", json!({"on": true, "parent": "A"})).unwrap();
+        let mut h = open(app);
+        let selected = |h: &Panel| {
+            let chosen = |label: &&str| h.get_by_label(label).accesskit_node().is_selected() == Some(true);
+            ["A-Parent", "B-Chapter", "B-Opener"].into_iter().filter(chosen).collect::<Vec<_>>()
+        };
+        assert_eq!(selected(&h), ["A-Parent"], "the parent shown (list: {vertical})");
+        click(&mut h, "B-Opener", PointerButton::Primary, Modifiers::NONE);
+        assert_eq!(selected(&h), ["B-Opener"], "list: {vertical}");
+        click(&mut h, "B-Opener", PointerButton::Secondary, Modifiers::NONE);
+        click(&mut h, SELECT_BY_NAME, PointerButton::Primary, Modifiers::NONE);
+        for wanted in ["B-Chapter", "B-Opener"] {
+            key(&mut h, Key::B, Some("b"));
+            assert_eq!(selected(&h), [wanted], "list: {vertical}");
+        }
+    }
+}

@@ -282,8 +282,14 @@ pub(crate) fn select_parent(app: &mut DesignApp, id: Option<SpreadId>) {
     }
 }
 
-/// The parent the panel menu's parent commands act on: the one selected in the list, or the one
-/// the canvas shows while parents are edited.
+/// The canvas turned to a parent (it was opened, stepped to or pressed), which takes over from the
+/// one selected in the list.
+pub(crate) fn canvas_took_parent(app: &mut DesignApp) {
+    app.ui.pages_selected_parent = None;
+}
+
+/// The parent the panel menu's parent commands act on, whose row is selected: the one selected in
+/// the list, or the one the canvas shows while parents are edited.
 pub(crate) fn target_parent(app: &DesignApp, doc: &designcraft_doc::Document) -> Option<SpreadId> {
     if let Some(id) = selected_parent(app).filter(|id| doc.parent_index(*id).is_some()) {
         return Some(id);
