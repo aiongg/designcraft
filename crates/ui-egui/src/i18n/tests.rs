@@ -574,7 +574,11 @@ fn interface_strings() -> HashSet<&'static str> {
     // The Attributes panel's About overprint popover.
     keys.extend(crate::panels::properties::OVERPRINT_GUIDANCE);
     // The Print dialog's note under Simulate Overprint.
-    keys.extend([designcraft_engine::cmd::SIMULATE_NOTE, designcraft_engine::cmd::SIMULATE_NOTE_MORE]);
+    keys.extend([
+        designcraft_engine::cmd::SIMULATE_NOTE,
+        designcraft_engine::cmd::SIMULATE_NOTE_MORE,
+        designcraft_engine::cmd::SIMULATE_NOTE_VARNISHES,
+    ]);
     // UI labels passed to `tr` that no other catalog has yet.
     // The text context menu's spelling rows.
     keys.extend([crate::menus::spelling::NO_SUGGESTIONS, crate::menus::spelling::UNCHECKED]);

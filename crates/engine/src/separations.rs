@@ -334,8 +334,18 @@ pub fn separate_trapped(doc: &Document, cache: &Cache, si: usize, area: Rect, dp
     Ok(Sheet { spread: si, area, plates, varnish, cms, warnings })
 }
 
+/// Takes the varnishes out of `drawn`, the plates a picture mixes, both indexed by [`InkId::index`]: over other plates a
+/// varnish is clear. A plate that is drawn alone stays, so that the picture shows where the varnish goes.
+pub(crate) fn clear_varnishes(drawn: &mut [bool], varnish: &[bool]) {
+    if drawn.iter().filter(|on| **on).count() > 1 {
+        for (on, varnish) in drawn.iter_mut().zip(varnish) {
+            *on &= !varnish;
+        }
+    }
+}
+
 /// Which of `inks`, a page's, are varnishes of `doc`: [`Sheet::varnish`].
-fn varnish_plates(doc: &Document, inks: &InkSet) -> Vec<bool> {
+pub(crate) fn varnish_plates(doc: &Document, inks: &InkSet) -> Vec<bool> {
     let mut varnish = vec![false; inks.len()];
     for id in designcraft_pdf::inks::varnishes(doc).filter_map(|name| inks.lookup(name)) {
         // The process inks come first and are never varnishes.
@@ -445,12 +455,12 @@ impl Sheet {
             plane.iter().flat_map(|t| [255 - t; 3]).collect()
         } else {
             let mut drawn = vec![false; p.inks.len()];
-            let clear = |i: &usize| on.len() > 1 && self.varnish.get(*i).copied().unwrap_or(false);
-            for i in on.iter().map(|id| id.index()).filter(|i| !clear(i)) {
-                if let Some(d) = drawn.get_mut(i) {
+            for id in &on {
+                if let Some(d) = drawn.get_mut(id.index()) {
                     *d = true;
                 }
             }
+            clear_varnishes(&mut drawn, &self.varnish);
             p.composite(&drawn, &self.cms)
         };
         if let Some(marked) = overlay.marked(p) {
