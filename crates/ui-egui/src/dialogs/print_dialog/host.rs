@@ -17,11 +17,11 @@ use serde_json::{Value, json};
 
 use super::preview::{self, Preview};
 use super::{
-    ID, PRINT_SECTIONS, SAVE, SectionSpec, advanced, color, destination, failed, forget_printer, general, image_quality, listed, marks_bleed,
-    pass_through, pdf_preset, separations, system_printer,
+    ID, PRINT_SECTIONS, SAVE, SectionSpec, advanced, color, destination, failed, forget_printer, general, image_quality, listed, pass_through,
+    pdf_preset, scope, separations, system_printer,
 };
 use crate::DesignApp;
-use crate::dialogs::Dialog;
+use crate::dialogs::{Dialog, marks_bleed};
 
 /// The hosted dialog, while the draft is open.
 #[derive(Default)]
@@ -55,7 +55,7 @@ pub(in crate::dialogs) const NOTICE: &str = "notice";
 
 /// Draft fields that no row has under their own name: the hosted dialog gets the others. The printer options' rows have
 /// one key each ([`advanced::row_key`]).
-const OWN_FIELDS: [&str; 13] = [
+const OWN_FIELDS: [&str; 14] = [
     NOTICE,
     "driverOptions",
     "printers",
@@ -69,6 +69,7 @@ const OWN_FIELDS: [&str; 13] = [
     destination::FIELD,
     image_quality::KEY,
     preview::SHEET,
+    scope::FIELD,
 ];
 
 /// `options`, as (id, i18n key), for a choice or radio row.
@@ -126,7 +127,9 @@ fn pass(app: &mut DesignApp, ctx: &egui::Context, enabled: bool, host: &mut Runt
         }
     }
 
+    let captions = scope::captions(app, &d);
     if !host.is_open() {
+        say_scope(ctx, &captions);
         let mut hosted =
             HostedPrint::new(State::default(), DialogFields::default(), Vec::new()).layout(PrintLayout::Sections).title(tr("Print")).held_ok();
         // The first pass would ask for the printers, which the draft opened with.
@@ -137,7 +140,7 @@ fn pass(app: &mut DesignApp, ctx: &egui::Context, enabled: bool, host: &mut Runt
     let Some(hosted) = host.dialogs.get_mut::<HostedPrint>() else { return };
     // A refusal of Print or Save already stands under the rows.
     let in_notice = matches!(hosted.held_state(), Some(HeldOk::Refused(reason)) if reason.as_str() == status);
-    let mut header = Vec::new();
+    let mut header: Vec<Param> = captions.into_iter().enumerate().map(|(at, caption)| Param::content_line(format!("scope.{at}"), caption)).collect();
     let to_file = destination::to_file(&d);
     if no_printers(&d) && !to_file {
         header.push(Param::content_line("noPrinters", tr("No printers found. The job goes to the system default queue.")));
@@ -257,10 +260,17 @@ fn pass(app: &mut DesignApp, ctx: &egui::Context, enabled: bool, host: &mut Runt
     }
 }
 
+/// Says what the dialog opens for, when it isn't the document as a whole.
+fn say_scope(ctx: &egui::Context, captions: &[String]) {
+    if !captions.is_empty() {
+        announce(ctx, captions.join(". "), Politeness::Polite);
+    }
+}
+
 /// Makes the draft consistent before it is shown: what the control channel may have set, and what
 /// the printer has answered since the last pass.
 fn settle(d: &mut Dialog, ctx: &egui::Context) {
-    marks_bleed::expand_marks(d);
+    marks_bleed::settle(d);
     color::adopt_grayscale(d);
     if d.b("spreads") && d.s("sequence") != "all" {
         d.fields.insert("sequence".into(), json!("all"));
@@ -355,6 +365,7 @@ fn fields_of(d: &Dialog) -> DialogFields {
         }
         fields.set(key.as_str(), field_value(key, value));
     }
+    marks_bleed::shown(d, &mut fields);
     fields
 }
 

@@ -1,6 +1,7 @@
 use super::flatten::{flatten, interactive_effects_kept, rasterize_effects, rasterize_layered, shadow_masks, transparent, undecodable_in_effects};
 use super::formats::write_file;
-use super::{EngineError, Marks, PdfOptions, Result, Session, Standard, Value, bad, json, str_param};
+use super::marks_bleed::{bleed_param, marks_param, slug_param};
+use super::{EngineError, PdfOptions, Result, Session, Standard, Value, bad, json, str_param};
 use crate::cmd::print::graphics::{Fonts, SendData};
 use crate::cmd::print::scope;
 use designcraft_doc::FlattenerSettings;
@@ -149,21 +150,9 @@ pub(crate) fn options(p: &Value, page_count: usize) -> Result<PdfOptions> {
 pub(crate) fn options_for(id: &str, p: &Value, page_count: usize) -> Result<PdfOptions> {
     let pages = pages_param(id, p, page_count)?;
     let spreads = p.get("spreads").and_then(Value::as_bool).unwrap_or(false);
-    let bleed = p.get("bleed").and_then(Value::as_bool).unwrap_or(false);
-    let marks = match p.get("marks") {
-        Some(Value::Bool(true)) => Marks::ALL,
-        Some(Value::Object(m)) => {
-            let b = |k: &str| m.get(k).and_then(Value::as_bool).unwrap_or(false);
-            Marks {
-                crop: b("crop"),
-                bleed: b("bleed"),
-                page_info: b("pageInfo"),
-                weight: m.get("weight").and_then(Value::as_f64).unwrap_or(0.25),
-                offset: m.get("offset").and_then(Value::as_f64).unwrap_or(6.0),
-            }
-        }
-        _ => Marks::NONE,
-    };
+    let (bleed, bleed_override) = bleed_param(id, p)?;
+    let slug = slug_param(id, p)?;
+    let marks = marks_param(id, p)?;
     let standard = match str_param(p, "standard") {
         Some(s) => Standard::parse(s).ok_or_else(|| bad(id, format!("unknown standard `{s}` (none, x4, x1a, a2b)")))?,
         None => Standard::None,
@@ -179,6 +168,8 @@ pub(crate) fn options_for(id: &str, p: &Value, page_count: usize) -> Result<PdfO
         pages,
         spreads,
         bleed,
+        bleed_override,
+        slug,
         marks,
         standard,
         compress_images,

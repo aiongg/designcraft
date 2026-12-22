@@ -19,6 +19,8 @@ pub struct Sheet {
     pub trim: Rect,
     /// `trim` with the bleed the export draws: the BleedBox.
     pub bleed: Rect,
+    /// `trim` with the slug area and the bleed, when the export includes the slug: what lies in it prints.
+    pub slug: Option<Rect>,
     /// What the marks reach, when any is on.
     pub marks: Option<Rect>,
     /// The whole output page: the MediaBox.
@@ -27,9 +29,29 @@ pub struct Sheet {
     pub label: String,
 }
 
+impl Sheet {
+    /// The part that page content is drawn in: the slug area when it is included, else the bleed.
+    pub(crate) fn shown(&self) -> Rect {
+        self.slug.unwrap_or(self.bleed)
+    }
+
+    /// Distance from the page to its marks: their offset, but never inside the bleed.
+    pub fn mark_start(&self, marks: &crate::Marks) -> f64 {
+        let (trim, bleed) = (self.trim, self.bleed);
+        mark_start(marks, [trim.y0 - bleed.y0, bleed.y1 - trim.y1, trim.x0 - bleed.x0, bleed.x1 - trim.x1])
+    }
+}
+
+/// How long a crop mark is, and how deep the band around the page that holds the marks.
 pub(crate) const MARK_LEN: f64 = 18.0;
-/// Room left between the end of the marks and the sheet's edge.
-pub(crate) const MARK_CLEARANCE: f64 = 6.0;
+
+/// The longest side of a PDF page, in points (200 in).
+const MAX_PAGE_SIDE: f64 = 14_400.0;
+
+/// `r` grown on each side (top, bottom, left, right).
+pub(super) fn outset(r: Rect, [top, bottom, left, right]: [f64; 4]) -> Rect {
+    Rect::new(r.x0 - left, r.y0 - top, r.x1 + right, r.y1 + bottom)
+}
 
 /// Whether a layer's items go into the PDF.
 pub fn layer_exported(layer: &designcraft_doc::Layer) -> bool {
@@ -194,12 +216,14 @@ pub fn page_sheets(doc: &Document, opts: &PdfOptions) -> Result<Vec<Sheet>> {
         return Err(PdfError::BadPage(bad.saturating_add(1)));
     }
     let b = used_bleed(doc, opts);
+    let slug = opts.slug_amounts(doc);
     let mut out: Vec<Sheet> = Vec::new();
     let mut seen_spreads: Vec<usize> = Vec::new();
     for abs in pages {
         let (si, pi) = doc.page_loc(abs).ok_or(PdfError::BadPage(abs.saturating_add(1)))?;
         let sp: &Spread = &doc.spreads[si];
-        let (pages, trim, l, r, label) = if opts.spreads {
+        // The sides of the pages at the left and right edges: inside and outside amounts follow them.
+        let (pages, trim, left_side, right_side, label) = if opts.spreads {
             if seen_spreads.contains(&si) {
                 continue;
             }
@@ -207,28 +231,39 @@ pub fn page_sheets(doc: &Document, opts: &PdfOptions) -> Result<Vec<Sheet>> {
             let first = doc.first_page_of_spread(si);
             // The outer edges by position: a right-to-left spread lists its right page first.
             let outer = sp.outer_page_indices();
-            let (l, _) = outer.and_then(|(l, _)| sp.pages.get(l)).map(|p| bleed_lr(p.side, b)).unwrap_or((b[2], b[3]));
-            let (_, r) = outer.and_then(|(_, r)| sp.pages.get(r)).map(|p| bleed_lr(p.side, b)).unwrap_or((b[2], b[3]));
+            let left = outer.and_then(|(l, _)| sp.pages.get(l)).map_or(PageSide::Single, |p| p.side);
+            let right = outer.and_then(|(_, r)| sp.pages.get(r)).map_or(PageSide::Single, |p| p.side);
             let pages: Vec<usize> = (first..first + sp.pages.len()).collect();
             let names: Vec<String> = pages.iter().map(|&page| doc.page_name(page)).collect();
-            (pages, sp.bounds(), l, r, names.join("–"))
+            (pages, sp.bounds(), left, right, names.join("–"))
         } else {
             let p = &sp.pages[pi];
-            let (l, r) = bleed_lr(p.side, b);
-            (vec![abs], p.bounds(), l, r, doc.page_name(abs))
+            (vec![abs], p.bounds(), p.side, p.side, doc.page_name(abs))
         };
-        let bleed = Rect::new(trim.x0 - l, trim.y0 - b[0], trim.x1 + r, trim.y1 + b[1]);
-        let marks = marks_extent(&opts.marks, trim, b);
-        let media = marks.map_or(bleed, |marks| marks.inflate(MARK_CLEARANCE, MARK_CLEARANCE));
-        out.push(Sheet { spread: si, pages, trim, bleed, marks, media, label });
+        let by_side = |amounts: [f64; 4]| [amounts[0], amounts[1], bleed_lr(left_side, amounts).0, bleed_lr(right_side, amounts).1];
+        let (bleed, slug) = (by_side(b), slug.map(by_side));
+        let media = outset(trim, crate::marks::print_margins(&opts.marks, bleed, slug));
+        if media != trim && media.width().max(media.height()) > MAX_PAGE_SIDE {
+            return Err(PdfError::PageTooLarge);
+        }
+        out.push(Sheet {
+            spread: si,
+            pages,
+            trim,
+            bleed: outset(trim, bleed),
+            slug: slug.map(|slug| outset(trim, slug).union(outset(trim, bleed))),
+            marks: marks_extent(&opts.marks, trim, bleed),
+            media,
+            label,
+        });
     }
     Ok(out)
 }
 
-/// The bleed this export draws around a page (top, bottom, inside, outside): the document's, or
-/// none.
+/// The bleed this export draws around a page (top, bottom, inside, outside): the document's, its
+/// own, or none.
 pub(crate) fn used_bleed(doc: &Document, opts: &PdfOptions) -> [f64; 4] {
-    doc.settings.bleed.map(|v| if opts.bleed { v.max(0.0) } else { 0.0 })
+    opts.bleed_amounts(doc)
 }
 
 /// Distance from the trim edge where marks start: the offset, but never inside the bleed.
@@ -409,7 +444,7 @@ fn never_shown_warnings(doc: &Document, sheets: &[Sheet]) -> Vec<String> {
 fn never_hidden_warnings(ex: &mut Exporter, doc: &Document, sheets: &[Sheet]) -> Vec<String> {
     let starts_off: std::collections::HashSet<designcraft_doc::ItemId> =
         crate::forms::actions::show_groups(doc, sheets).into_iter().filter(|&(_, visible)| !visible).map(|(id, _)| id).collect();
-    let views: Vec<(usize, Rect)> = sheets.iter().map(|sh| (sh.spread, sh.bleed)).collect();
+    let views: Vec<(usize, Rect)> = sheets.iter().map(|sh| (sh.spread, sh.shown())).collect();
     let mut seen = std::collections::HashSet::new();
     let mut out = Vec::new();
     ex.visit_drawn(&views, &mut |it, _, outer| {
@@ -559,7 +594,7 @@ fn export_with_form_fields(
         text_area: None,
         para_tags: HashMap::new(),
     };
-    let views: Vec<(usize, Rect)> = sheets.iter().map(|sh| (sh.spread, sh.bleed)).collect();
+    let views: Vec<(usize, Rect)> = sheets.iter().map(|sh| (sh.spread, sh.shown())).collect();
     ex.placed_widths = ex.placed_widths_on(&views);
     if archival.is_some() {
         ex.warn("PDF/A: CMYK colours were converted to RGB (no CMYK output intent profile is available yet)");
@@ -591,8 +626,8 @@ fn export_with_form_fields(
         #[cfg(all(test, not(target_arch = "wasm32")))]
         unwind_tests::inject(&mut s);
         s.push_transform(&tf(Affine::translate(-sh.media.origin().to_vec2())));
-        ex.clip = sh.bleed;
-        if let Some(clip) = to_path(&sh.bleed.to_path(0.1)) {
+        ex.clip = sh.shown();
+        if let Some(clip) = to_path(&sh.shown().to_path(0.1)) {
             s.push_clip_path(&clip, &FillRule::NonZero);
             ex.spread(&mut s, sh.spread);
             s.pop();

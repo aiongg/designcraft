@@ -26,7 +26,7 @@ pub(super) fn rows(app: &DesignApp, d: &Dialog) -> Vec<Param> {
     let lang = &app.ui.language;
     let text = |s: &str| tr(lang, s).to_owned();
     let mut options: Vec<(String, Label)> = std::iter::once(CUSTOM).chain(pdf_presets()).map(|name| (name.to_owned(), text(name).into())).collect();
-    if document_settings(app).is_some() {
+    if document_settings(app).is_some() && !super::scope::is_book(d) {
         options.push((DOCUMENT.to_owned(), text("Export PDF settings of this document").into()));
     }
     vec![Param::new(FIELD, text("PDF Preset:"), ParamKind::choice(options, Some(CUSTOM.to_owned())))]

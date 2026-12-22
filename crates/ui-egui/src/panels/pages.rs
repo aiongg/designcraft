@@ -1251,6 +1251,8 @@ enum Act {
     AlternateOptions(usize),
     ExportLayout(usize),
     DeleteAlternate(usize),
+    /// The Print dialog for `scope` (`file.printDialog`'s).
+    Print(serde_json::Value),
     /// Numbering & Section Options… for the page named: the page the menu was opened on.
     Section(usize),
     Shuffle {
@@ -1318,6 +1320,9 @@ impl Act {
                 if app.run("layout.alternate.delete", json!({"layout": k})).is_ok() {
                     app.views.clear();
                 }
+            }
+            Act::Print(scope) => {
+                let _ = app.run("file.printDialog", json!({"scope": scope}));
             }
             Act::Section(page) => {
                 // The dialog opens on the page in view, so the clicked page is brought into view first, leaving Edit Parents
@@ -1430,6 +1435,35 @@ fn parent_entries(lang: &str, doc: &designcraft_doc::Document, target: Option<Sp
     entries
 }
 
+/// Print Page… and Print Spread… for the 0-based `pages`; without any, for the parent `parent`, or dimmed.
+fn print_entries(lang: &str, doc: &designcraft_doc::Document, pages: &[usize], parent: Option<SpreadId>) -> [MenuEntry; 2] {
+    let tr = |label: &str| crate::i18n::tr(lang, label).to_owned();
+    let entry = |label: &str, scope: serde_json::Value| MenuEntry::item(tr(label), Act::Print(scope));
+    if !pages.is_empty() {
+        let mut spreads: Vec<usize> = pages.iter().filter_map(|&page| doc.page_loc(page)).map(|(si, _)| si).collect();
+        spreads.sort_unstable();
+        spreads.dedup();
+        let positions: Vec<usize> = pages.iter().map(|page| page + 1).collect();
+        let scope = |spreads: bool| json!({"kind": "pages", "pages": positions, "spreads": spreads});
+        return [
+            entry(if pages.len() > 1 { "Print Pages…" } else { "Print Page…" }, scope(false)),
+            entry(if spreads.len() > 1 { "Print Spreads…" } else { "Print Spread…" }, scope(true)),
+        ];
+    }
+    let parent = parent.and_then(|id| doc.parent_index(id)).and_then(|i| doc.parents.get(i)).and_then(|sp| sp.parent.as_ref());
+    if let Some(parent) = parent {
+        let scope = |spreads: bool| json!({"kind": "pages", "parents": [parent.label()], "spreads": spreads});
+        return [entry("Print Parent Page…", scope(false)), entry("Print Parent Spread…", scope(true))];
+    }
+    ["Print Page…", "Print Spread…"].map(|label| MenuEntry::Item {
+        label: tr(label),
+        enabled: false,
+        check: None,
+        hint: Some(tr("Select a page first")),
+        act: Act::Print(serde_json::Value::Null),
+    })
+}
+
 /// The entries of the menu of page `abs` in spread `si`, in InDesign's order: pages, parents, layouts and numbering,
 /// shuffling. `apply_parent_pages` are the 0-based pages Apply Parent to Pages… opens with when they differ from the
 /// pages the other entries act on (the panel menu without a Pages panel selection).
@@ -1474,6 +1508,9 @@ fn page_entries(
         let spread_pages = if allow_delete { (first..first.saturating_add(pages_in_spread)).collect() } else { Vec::new() };
         entries.push(MenuEntry::item(tr("Delete Spread"), Act::DeletePages(spread_pages)).enabled(allow_delete));
     }
+    // The panel menu with no page selected prints the parent selected, or the one shown while parents are edited.
+    let print_pages: &[usize] = if apply_parent_pages.is_some() && selected.is_empty() { &[] } else { &target_pages };
+    entries.extend(print_entries(lang, doc, print_pages, target_parent(app, doc)));
     entries.push(MenuEntry::Sep);
     entries.extend(parent_entries(lang, doc, target_parent(app, doc), true));
     let apply_parent_pages = apply_parent_pages.unwrap_or_else(|| target_pages.clone());

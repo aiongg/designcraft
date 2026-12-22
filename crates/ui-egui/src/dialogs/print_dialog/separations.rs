@@ -16,7 +16,7 @@ use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
 use super::host::choice;
-use super::{print_choice, seed_field};
+use super::{print_choice, scope, seed_field};
 use crate::DesignApp;
 use crate::dialogs::Dialog;
 use crate::i18n::tr;
@@ -196,6 +196,10 @@ fn pick_screening(entries: &mut Vec<Entry>, list: &[Ink], picked: &str) -> Optio
 /// Makes the draft consistent before its rows are made, and reads the inks where the list shows. Returns
 /// what to say through the polite live region.
 pub(super) fn settle(app: &mut DesignApp, d: &mut Dialog) -> Option<String> {
+    // A book has an ink list for each document, which its plates go by.
+    if scope::is_book(d) {
+        return None;
+    }
     let separations = mode(d) == "separations";
     let document_all = app.session.active()?.doc.inks.all_to_process;
     // The document's setting shows until the job has one of its own.
@@ -233,7 +237,14 @@ pub(super) fn rows(lang: &str, d: &Dialog) -> Vec<Param> {
     let resolution =
         Param::new("plateResolution", text("Resolution (dpi):"), ParamKind::number(Some(least), Some(most), DEFAULT_PRINT_PLATE_RESOLUTION, 1.0, 0));
     let mut rows = Vec::new();
-    if mode(d) == "separations" {
+    if mode(d) == "separations" && scope::is_book(d) {
+        rows.extend([
+            Param::content_line("platesNote", text("DesignCraft makes the plates itself and prints or saves them as PDF pages.")),
+            Param::new("separationsOutput", text("Output:"), choice(lang, &OUTPUTS, ParamKind::radio)),
+            resolution,
+            Param::content_line("bookInks", text("Each document prints with the settings of its own Ink Manager.")),
+        ]);
+    } else if mode(d) == "separations" {
         rows.extend([
             Param::content_line("platesNote", text("DesignCraft makes the plates itself and prints or saves them as PDF pages.")),
             Param::new("separationsOutput", text("Output:"), choice(lang, &OUTPUTS, ParamKind::radio)),

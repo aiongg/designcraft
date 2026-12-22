@@ -22,7 +22,7 @@ const ID: &str = "file.printLayout";
 
 /// The warning for a job whose paper nobody named.
 const PAPER_UNKNOWN: &str = "The paper size is not known; the preview assumes paper that exactly fits the page";
-const OFF_PAPER: &str = "The page, bleed or marks do not fit the paper";
+const OFF_PAPER: &str = "The page, bleed, slug or marks do not fit the paper";
 const OFF_PRINTABLE: &str = "Part of the page falls outside the printable area";
 /// The warnings that say what a sheet's `overflow` shows.
 pub const OVERFLOW_WARNINGS: [&str; 2] = [OFF_PAPER, OFF_PRINTABLE];
@@ -81,22 +81,43 @@ pub(super) fn print_layout(s: &mut Session, given: &Value) -> Result<Value> {
     })
 }
 
-fn layout(s: &Session, given: &Value) -> Result<Value> {
+fn layout(s: &mut Session, given: &Value) -> Result<Value> {
+    #[cfg(not(target_arch = "wasm32"))]
+    if given.get("documents").is_some() {
+        return super::book::print_layout(s, given);
+    }
     let (file, p) = PdfFile::split("file.print", &selection::params(s, given)?)?;
     let p = &p;
     let doc = &selection::printed_document(&s.doc()?.doc, p)?;
     let colors = ColorPlan::parse("file.print", p)?;
-    let opts = export::options(&colors.apply(p), doc.page_count())?;
+    let opts = export::options_for("file.print", &colors.apply(p), doc.page_count())?;
     let order = PageOrder::parse("file.print", p, opts.spreads)?;
     let job = build_job("file.print", p, String::new(), craft_print::backend())?;
     let film = run::check(p, &job)?.separation.film;
     let (sheets, jobs) = job_sheets(doc, p, &opts, &order)?;
+    describe(doc, p, &Laid { colors: &colors, job: &job, to_file: file.is_some(), film, sheets: &sheets, jobs: &jobs })
+}
+
+/// The sheets of a print, and the settings that place them on the paper.
+pub(super) struct Laid<'a> {
+    pub(super) colors: &'a ColorPlan,
+    pub(super) job: &'a craft_print::Job,
+    /// The print is saved as a PDF.
+    pub(super) to_file: bool,
+    pub(super) film: Film,
+    pub(super) sheets: &'a [PageSheet],
+    pub(super) jobs: &'a Jobs,
+}
+
+/// The layout of the sheet that `p` shows of those of `doc`.
+pub(super) fn describe(doc: &Document, p: &Value, laid: &Laid<'_>) -> Result<Value> {
+    let Laid { colors, job, to_file, film, sheets, jobs } = *laid;
     let shown = shown_sheet(p, sheets.len())?;
     let sheet = sheets.get(shown).ok_or_else(|| bad(ID, "nothing to print"))?;
     let given_paper = paper(p)?;
     let mut warnings = Vec::new();
     // A PDF file has no paper: its pages are the sheets.
-    if given_paper.is_none() && file.is_none() {
+    if given_paper.is_none() && !to_file {
         warnings.push(PAPER_UNKNOWN);
     }
     let paper = given_paper.as_ref();
@@ -109,7 +130,7 @@ fn layout(s: &Session, given: &Value) -> Result<Value> {
     };
     let imageable = given_paper.as_ref().and_then(|paper| paper.printable().and(paper.margins));
     Ok(json!({
-        "outputMode": output_mode(&colors),
+        "outputMode": output_mode(colors),
         "flip": {"horizontal": film.horizontal, "vertical": film.vertical},
         "paper": paper,
         "imageable": imageable.map(|[left, top, right, bottom]| json!({"left": left, "top": top, "right": right, "bottom": bottom})),
@@ -119,6 +140,8 @@ fn layout(s: &Session, given: &Value) -> Result<Value> {
         "skippedHidden": jobs.skipped_hidden,
         "skippedBlank": jobs.skipped_blank.iter().map(|&page| selection::position(doc, page)).collect::<Vec<_>>(),
         "sizes": jobs.sizes,
+        // Of a book print, the document these are the sheets of.
+        "document": null,
         "warnings": warnings,
         // PRT-P05: the limits and offsets of a custom paper size.
         "custom": null,
@@ -157,7 +180,8 @@ fn sheet_entry(
     let (to_paper, scale) = place(sheet.media, paper, shrink);
     let to_paper = to_paper * mirror(sheet.media, film);
     let on_paper = |r: Rect| to_paper.transform_rect_bbox(r);
-    let printed = on_paper(sheet.marks.unwrap_or(sheet.bleed));
+    let extents = [sheet.slug, sheet.marks].into_iter().flatten().fold(sheet.bleed, |all, extent| all.union(extent));
+    let printed = on_paper(extents);
     let (overflow, warning) = match paper {
         None => (Vec::new(), None),
         Some(paper) => {
@@ -175,8 +199,7 @@ fn sheet_entry(
         "trim": xywh(on_paper(sheet.trim)),
         "bleed": xywh(on_paper(sheet.bleed)),
         "marks": sheet.marks.map(|marks| xywh(on_paper(marks))),
-        // PRT-P07: the slug area.
-        "slug": null,
+        "slug": sheet.slug.map(|slug| xywh(on_paper(slug))),
         "content": xywh(on_paper(sheet.media)),
         "scale": scale,
         // PRT-P05: a rectangle for each tile, and for each page of a sheet of thumbnails.

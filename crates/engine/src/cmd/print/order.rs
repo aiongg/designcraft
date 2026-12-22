@@ -92,6 +92,19 @@ impl PageOrder {
         self.reverse_order
     }
 
+    /// Whether `sequence` takes the page at `position` (from 0) of the job.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn takes(&self, position: usize) -> bool {
+        self.sequence.matches(position)
+    }
+
+    /// The refusal of a print of several documents of whose pages `sequence` takes none.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn none_taken(&self) -> crate::EngineError {
+        let (lead, word) = if self.sequence == PageSequence::Even { (NO_EVEN_PAGE, "even") } else { (NO_ODD_PAGE, "odd") };
+        bad("file.print", format!("{lead}: the chosen documents contain no {word} page."))
+    }
+
     /// The pages of a job that asks for `base` (0-based; every page without a list), in print order, without those on hidden
     /// spreads and those `is_blank`. Odd and even count the document's visible pages, blank ones too, so leaving a blank page
     /// out moves no other page; among parent pages laid out to print they count those alone.

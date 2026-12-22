@@ -92,6 +92,7 @@ fn table() -> Vec<Key> {
         // Stored with the document.
         row("spreads", json!(true), Applied, Applied),
         row("bleed", json!(true), Applied, Applied),
+        row("slug", json!(true), Applied, Applied),
         row("marks", json!(true), Applied, Applied),
         row("standard", json!("x4"), Applied, Applied),
         row("compressImages", json!(true), Applied, Applied),

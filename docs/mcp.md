@@ -213,7 +213,7 @@ config works across the suite) keep the agent to the folders you give it:
   `file.exportPng`, `file.exportJpeg`, `file.exportEpub`, `file.exportFixedEpub`, `file.exportHtml`, `file.exportText`, `file.exportXml`,
   `file.exportIdml`, `file.printBooklet`, `snippet.export`, `swatch.save`, `library.new` and the
   library's saves, `book.new`, `book.add` and `book.replace` with `convertTo`, `book.save`,
-  `book.saveAs`, `book.paginate`, `book.syncStyles`, `book.exportPdf`,
+  `book.saveAs`, `book.paginate`, `book.syncStyles`, `book.exportPdf`, `book.print` with a `path`,
   `file.package`, `links.copyTo` and `file.recovery.save` / `file.recovery.open` with a `dir`
   (reopening removes the entries it read). `file.package` and `links.copyTo` check their folder
   before they create anything.
@@ -259,8 +259,9 @@ What the roots do not cover: commands that take no path still read and change th
 and `inspect_document` returns it. The system font scan, the installed fonts that `file.package`
 copies, and the app's own recovery folder are fixed paths, not agent input, and are not checked. A
 `Document Fonts` folder and each font file in it are checked before they are opened, so a link that
-leads out of the read root is skipped with a note. `file.print` hands a PDF to the system's print
-spooler, which is not a path the agent names.
+leads out of the read root is skipped with a note. `file.print` and `book.print` hand a PDF to the
+system's print spooler, which is not a path the agent names; the documents `book.print` reads are
+checked like any other file a document names.
 Anything that reads or writes a path goes through one place in the engine (the `io` module). The
 crates below the engine have no file access of their own: the IDML import and the font folders take
 a reader or an access check from the engine, and ICC profiles arrive as bytes. A test scans the

@@ -318,7 +318,8 @@ pub fn check_print_separations(p: &Value) -> Result<()> {
 }
 
 /// The screen the document sets for ink `name`: its frequency in lines per inch and its angle.
-/// Documents hold neither, so the output device screens the plate, at the ink's default angle.
+/// Documents hold neither, so the output device screens the plate, at the ink's default angle. Once they
+/// do, this is `designcraft_pdf::inks::screen`, its `f32`s rounded as [`InkChoice`] rounds the job's.
 fn document_screen(_doc: &Document, _name: &str) -> (Option<f64>, Option<f64>) {
     (None, None)
 }

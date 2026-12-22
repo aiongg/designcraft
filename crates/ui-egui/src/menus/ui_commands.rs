@@ -127,7 +127,7 @@ pub const UI_COMMANDS: &[(&str, &str, Option<&str>, &str)] = &[
         "file.printDialog",
         "Print Dialog…",
         None,
-        "{section?: general|setup|marksAndBleed|output|advanced|summary} — the Print dialog, on that section, else on the one shown last (file.print prints without it)",
+        "{section?: general|setup|marksAndBleed|output|advanced|summary, scope?: {kind: \"book\", documents?: [indices]} (documents of the open book, all without documents) or {kind: \"pages\", pages?: [1-based positions], spreads?: bool, parents?: [parent page names]} (starts with those pages, whole spreads, or parents; pages win over parents)} — the Print dialog, on that section, else on the one shown last, or with a scope on General (file.print and book.print print without it)",
     ),
     (
         "app.printBooklet",

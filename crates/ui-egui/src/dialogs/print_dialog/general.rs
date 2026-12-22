@@ -16,7 +16,7 @@ use designcraft_geom::format_measure;
 use serde_json::{Value, json};
 
 use super::host::choice;
-use super::{SectionSpec, print_choice, seed_field};
+use super::{SectionSpec, print_choice, scope, seed_field};
 use crate::DesignApp;
 use crate::dialogs::{Dialog, typed_page_numbering};
 use crate::i18n::tr;
@@ -133,6 +133,9 @@ fn chosen(app: &DesignApp, d: &Dialog) -> Option<Result<Vec<usize>, String>> {
 /// The line under the range: how many pages (or spreads) it names and how it names them, or what is wrong with it.
 fn range_note(app: &DesignApp, d: &Dialog) -> Option<String> {
     let text = |s: &str| tr(&app.ui.language, s).to_owned();
+    if scope::is_book(d) {
+        return None;
+    }
     if prints_parents(d) {
         return Some(text("Range is not used for parent pages"));
     }
@@ -215,6 +218,12 @@ fn rows(app: &mut DesignApp, d: &Dialog) -> Vec<Param> {
 fn page_rows(app: &DesignApp, d: &Dialog) -> Vec<Param> {
     let lang = app.ui.language.as_str();
     let text = |s: &str| tr(lang, s).to_owned();
+    let separate_sizes = || Param::new("separateSizes", text("Print each page size as its own job"), ParamKind::bool(false));
+    let parents = || Param::new("parentPages", text("Print Parent Pages"), ParamKind::bool(false));
+    // Every page of a book's documents prints; the header says of which.
+    if scope::is_book(d) {
+        return vec![separate_sizes(), parents()];
+    }
     // The notes are worked out from the document, so only while they show.
     let shown = d.s("section") == ID;
     let doc = app.session.active().map(|st| &st.doc);
@@ -283,8 +292,8 @@ fn page_rows(app: &DesignApp, d: &Dialog) -> Vec<Param> {
         Some(page_sizes(doc?, Some(&pages), d.b("spreads")).len() > 1)
     };
     let mixed = shown && !prints_parents(d) && mixed().unwrap_or(false);
-    rows.push(Param::new("separateSizes", text("Print each page size as its own job"), ParamKind::bool(false)).shown(mixed));
-    let mut parents = Param::new("parentPages", text("Print Parent Pages"), ParamKind::bool(false));
+    rows.push(separate_sizes().shown(mixed));
+    let mut parents = parents();
     if doc.is_none_or(|doc| doc.parents.is_empty()) {
         parents = parents.tooltip(text("The document has no parent pages"));
         parents.enable = Enable::Off;
@@ -389,7 +398,7 @@ fn params(d: &Dialog, p: &mut Value) {
     p["collate"] = d.fields.get("collate").filter(|v| !v.is_null()).cloned().unwrap_or(json!(true));
     p["pages"] = Value::Null;
     if prints_parents(d) {
-        p["parentPages"] = d.fields.get("parentPages").cloned().unwrap_or_default();
+        p["parentPages"] = scope::parents(d).or_else(|| d.fields.get("parentPages").cloned()).unwrap_or_default();
     } else {
         match d.s("range").as_str() {
             "range" => p["pages"] = json!(d.s("pages")),

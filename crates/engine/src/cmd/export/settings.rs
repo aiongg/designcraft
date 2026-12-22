@@ -19,6 +19,7 @@ use super::{EngineError, Result, Session, bad};
 pub const PDF_KEYS: &[&str] = &[
     "spreads",
     "bleed",
+    "slug",
     "marks",
     "standard",
     "compressImages",
@@ -38,6 +39,7 @@ pub const PDF_KEYS: &[&str] = &[
 pub const PRINT_KEYS: &[&str] = &[
     "spreads",
     "bleed",
+    "slug",
     "marks",
     "standard",
     "compressImages",
@@ -269,6 +271,18 @@ pub(crate) fn book_params(p: &Value, merges: bool) -> Result<Value> {
             )),
             _ => Ok(()),
         }
+    })
+}
+
+/// `book.print`'s parameters for `p`, see [`effective_params_with`]. A preset's `tagged` is left out: pages merged from
+/// several documents keep no tags.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn book_print_params(p: &Value) -> Result<Value> {
+    const ID: &str = "book.print";
+    book_page_numbering(ID, p)?;
+    resolve(Stored::Book, ID, OutputKind::Print, p, |_, base| {
+        base.remove("tagged");
+        Ok(())
     })
 }
 

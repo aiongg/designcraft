@@ -48,30 +48,41 @@ pub(super) struct Bitmaps {
 }
 
 /// The pages of `pdf` as pictures at `dpi`, or lower where a page would be too large; grey ones
-/// with `gray`, turned as it says. The pages keep their size in points.
+/// with `gray`, turned as it says. The pages keep their size in points. `names` names them for an
+/// error, and their data counts towards `budget`.
 #[cfg(not(target_arch = "wasm32"))]
-pub(super) fn convert(pdf: &[u8], title: &str, dpi: f64, gray: Option<Film>) -> designcraft_pdf::Result<Bitmaps> {
+pub(super) fn convert(
+    pdf: &[u8],
+    title: &str,
+    dpi: f64,
+    gray: Option<Film>,
+    names: &[String],
+    budget: &designcraft_pdf::RasterBudget,
+) -> std::result::Result<Bitmaps, String> {
+    use super::grayscale::{add_page, luma, page_name};
     use craft_print::raster::{RasterLimits, raster_grid};
-    use designcraft_pdf::{GrayPage, PdfError, RgbPage};
+    use designcraft_pdf::{Mirror, RasterPdf, RasterRows, RasterSpace};
 
     const LIMITS: RasterLimits = RasterLimits { max_pixels: 120.0e6, max_side: 16_384 };
-    let source = designcraft_render::PrintPages::open(pdf).map_err(|e| PdfError::Write(format!("cannot read print pages: {e}")))?;
-    let sizes = source.sizes();
-    let grids = sizes.iter().map(|&(w, h)| raster_grid(w, h, dpi, LIMITS).map_err(PdfError::Write)).collect::<designcraft_pdf::Result<Vec<_>>>()?;
-    let pages = sizes.iter().zip(&grids).enumerate().map(|(index, (&(w, h), grid))| {
-        let size = (grid.width, grid.height);
-        let pixels = source.render_rgb(index, size).map_err(|e| PdfError::Write(format!("cannot render page {} as a bitmap: {e}", index + 1)))?;
-        Ok(RgbPage { points: (w as f32, h as f32), size, pixels })
-    });
-    let pdf = if let Some(film) = gray {
-        let gray = |page: RgbPage| {
-            let mut pixels: Vec<u8> = page.pixels.as_chunks::<3>().0.iter().map(|&rgb| super::grayscale::luma(rgb)).collect();
-            film.apply(&mut pixels, page.size.0 as usize);
-            GrayPage { points: page.points, size: page.size, pixels }
+    let source = designcraft_render::PrintPages::open(pdf).map_err(|e| format!("cannot read print pages: {e}"))?;
+    let mut out = RasterPdf::default();
+    let mut drawn = Vec::new();
+    for (index, (w, h)) in source.sizes().into_iter().enumerate() {
+        let name = page_name(names, index);
+        let grid = raster_grid(w, h, dpi, LIMITS)?;
+        let mut pixels = source.render_rgb(index, (grid.width, grid.height)).map_err(|e| format!("cannot render page {name} as a bitmap: {e}"))?;
+        let added = if let Some(film) = gray {
+            pixels = pixels.as_chunks::<3>().0.iter().map(|&rgb| luma(rgb)).collect();
+            film.apply(&mut pixels, grid.width as usize);
+            add_page(&mut out, (w, h), grid.width, &pixels, budget)
+        } else {
+            RasterRows::new(grid.width, RasterSpace::Rgb, budget).and_then(|mut rows| {
+                rows.push(&pixels)?;
+                out.page((w, h), rows, Mirror::default())
+            })
         };
-        designcraft_pdf::gray_pdf(pages.map(|page| page.map(gray)), title)?
-    } else {
-        designcraft_pdf::rgb_pdf(pages, title)?
-    };
-    Ok(Bitmaps { pdf, dpi: grids.iter().map(|grid| grid.dpi()).collect() })
+        added.map_err(|e| format!("page {name}: {e}"))?;
+        drawn.push(grid.dpi());
+    }
+    Ok(Bitmaps { pdf: out.finish(title).map_err(|e| e.to_string())?, dpi: drawn })
 }

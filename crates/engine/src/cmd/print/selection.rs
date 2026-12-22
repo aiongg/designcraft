@@ -6,7 +6,7 @@ use std::sync::Arc;
 use designcraft_doc::page_range::{PageNumbering, resolve_page_range};
 use designcraft_doc::{Document, OutputKind};
 use designcraft_geom::format_measure;
-use designcraft_pdf::{PdfOptions, page_is_blank};
+use designcraft_pdf::{PdfError, PdfOptions, page_is_blank, page_sheets};
 use serde_json::{Value, json};
 
 use super::bool_opt;
@@ -25,9 +25,9 @@ const SAME_SIZE: f64 = 0.01;
 
 const SEPARATOR: &str = "`pages`: `;` separates impositions and only file.printBooklet takes it";
 /// The refusal of a print whose pages are all on hidden spreads.
-const ALL_HIDDEN: &str = "every page of the range is on a hidden spread";
-const ALL_BLANK: &str = "no pages to print: every page in the range is blank";
-const ALL_BLANK_OR_HIDDEN: &str = "no pages to print: every page in the range is blank or on a hidden spread";
+pub(super) const ALL_HIDDEN: &str = "every page of the range is on a hidden spread";
+pub(super) const ALL_BLANK: &str = "no pages to print: every page in the range is blank";
+pub(super) const ALL_BLANK_OR_HIDDEN: &str = "no pages to print: every page in the range is blank or on a hidden spread";
 /// Said when one job holds pages of several sizes.
 pub(super) const SIZES_DIFFER: &str = "The pages differ in size; the printer's scaling is applied to each";
 
@@ -53,34 +53,59 @@ pub(super) fn printed_document(doc: &Arc<Document>, p: &Value) -> Result<Arc<Doc
     Ok(Arc::new(doc.with_parent_pages(&parents)))
 }
 
+/// What `parentPages` asks for.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) enum ParentPages {
+    /// Document pages print, not parent pages.
+    Off,
+    All,
+    /// The parents of these names, as given.
+    Named(Vec<String>),
+}
+
+impl ParentPages {
+    pub(super) fn parse(p: &Value) -> Result<Self> {
+        match p.get("parentPages") {
+            None | Some(Value::Null | Value::Bool(false)) => Ok(Self::Off),
+            Some(Value::Bool(true)) => Ok(Self::All),
+            Some(Value::Array(names)) if names.is_empty() => Err(bad(PRINT, "`parentPages` is empty; use true for all or leave it out")),
+            Some(Value::Array(names)) if names.len() > MAX_PARENT_NAMES => {
+                Err(bad(PRINT, format!("too many `parentPages` (at most {MAX_PARENT_NAMES})")))
+            }
+            Some(v) => {
+                let names: Option<Vec<String>> = v.as_array().and_then(|names| names.iter().map(|name| name.as_str().map(str::to_owned)).collect());
+                Ok(Self::Named(names.ok_or_else(|| bad(PRINT, "`parentPages` must be true, false or a list of parent page names"))?))
+            }
+        }
+    }
+}
+
+/// A parent's name as `parentPages` compares it.
+pub(super) fn parent_key(name: &str) -> String {
+    name.trim().to_lowercase()
+}
+
+/// The [`parent_key`] of each parent of `doc`, in its order.
+pub(super) fn parent_keys(doc: &Document) -> Vec<String> {
+    doc.parents.iter().map(|sp| sp.parent.as_ref().map(|parent| parent_key(&parent.label())).unwrap_or_default()).collect()
+}
+
 /// The parent spreads `parentPages` names, in the document's order; `None` to print document pages.
 fn parent_spreads(doc: &Document, p: &Value) -> Result<Option<Vec<usize>>> {
-    let names = match p.get("parentPages") {
-        None | Some(Value::Null | Value::Bool(false)) => return Ok(None),
-        Some(Value::Bool(true)) => None,
-        Some(Value::Array(names)) if names.is_empty() => {
-            return Err(bad(PRINT, "`parentPages` is empty; use true for all or leave it out"));
-        }
-        Some(Value::Array(names)) if names.len() > MAX_PARENT_NAMES => {
-            return Err(bad(PRINT, format!("too many `parentPages` (at most {MAX_PARENT_NAMES})")));
-        }
-        Some(v) => {
-            let lower = |name: &Value| Some(name.as_str()?.trim().to_lowercase());
-            let names: Option<Vec<String>> = v.as_array().and_then(|names| names.iter().map(lower).collect());
-            Some(names.ok_or_else(|| bad(PRINT, "`parentPages` must be true, false or a list of parent page names"))?)
-        }
-    };
-    if doc.parents.is_empty() {
+    let asked = ParentPages::parse(p)?;
+    if asked != ParentPages::Off && doc.parents.is_empty() {
         return Err(bad(PRINT, "the document has no parent pages"));
     }
-    let Some(names) = names else { return Ok(Some((0..doc.parents.len()).collect())) };
-    let labels: Vec<String> =
-        doc.parents.iter().map(|sp| sp.parent.as_ref().map(|parent| parent.label().trim().to_lowercase()).unwrap_or_default()).collect();
-    if let Some(at) = names.iter().position(|name| !labels.contains(name)) {
-        let typed = p["parentPages"][at].as_str().unwrap_or_default();
+    let names = match asked {
+        ParentPages::Off => return Ok(None),
+        ParentPages::All => return Ok(Some((0..doc.parents.len()).collect())),
+        ParentPages::Named(names) => names,
+    };
+    let (keys, wanted) = (parent_keys(doc), names.iter().map(|name| parent_key(name)).collect::<Vec<_>>());
+    if let Some((typed, _)) = names.iter().zip(&wanted).find(|(_, key)| !keys.contains(key)) {
         return Err(bad(PRINT, format!("no parent page `{typed}`")));
     }
-    Ok(Some((0..labels.len()).filter(|&i| names.contains(&labels[i])).collect()))
+    Ok(Some((0..keys.len()).filter(|&i| wanted.contains(&keys[i])).collect()))
 }
 
 /// The number (from 1) by which a print reports page `abs`: its place in the document, or among the parent pages it prints.
@@ -107,7 +132,7 @@ pub(super) struct Jobs {
 
 /// The jobs `p` asks for, on the document [`printed_document`] gives for it. Pages on hidden spreads leave first, then with
 /// `printBlankPages: false` blank ones, then those `sequence` doesn't take. A layout with none left is no job; a print with
-/// none left is refused. `separateSizes` makes a job for each page size.
+/// none left is refused, as is one with a page larger than a PDF page can be. `separateSizes` makes a job for each size.
 pub(super) fn visible_jobs(d: &Document, p: &Value, opts: &PdfOptions, order: &PageOrder) -> Result<Jobs> {
     let keep_blank = keeps_blank(p)?;
     let by_size = bool_opt(PRINT, p, "separateSizes", false)?;
@@ -140,6 +165,11 @@ pub(super) fn visible_jobs(d: &Document, p: &Value, opts: &PdfOptions, order: &P
         }
     }
     out.sizes = sizes.len();
+    for (_, pages) in &out.list {
+        if let Err(e @ PdfError::PageTooLarge) = page_sheets(d, &PdfOptions { pages: pages.clone(), ..opts.clone() }) {
+            return Err(bad(PRINT, e.to_string()));
+        }
+    }
     match (out.list.is_empty(), out.skipped_blank.is_empty(), out.skipped_hidden) {
         (true, false, 0) => Err(bad(PRINT, ALL_BLANK)),
         (true, false, _) => Err(bad(PRINT, ALL_BLANK_OR_HIDDEN)),
@@ -170,7 +200,7 @@ fn separates(p: &Value) -> Result<bool> {
     Ok(ColorMode::resolve(PRINT, p)? == ColorMode::Separations)
 }
 
-fn keeps_blank(p: &Value) -> Result<bool> {
+pub(super) fn keeps_blank(p: &Value) -> Result<bool> {
     Ok(bool_opt(PRINT, p, "printBlankPages", true)? || separates(p)?)
 }
 
@@ -189,7 +219,7 @@ pub(super) fn plate_warnings(p: &Value, opts: &PdfOptions) -> Result<Vec<&'stati
 }
 
 /// Whether nothing prints on page `abs`, or with `spreads` on any page of its spread, which prints whole.
-fn prints_blank(d: &Document, abs: usize, spreads: bool) -> bool {
+pub(super) fn prints_blank(d: &Document, abs: usize, spreads: bool) -> bool {
     let Some((si, pi)) = d.page_loc(abs) else { return false };
     if spreads { (0..d.spreads[si].pages.len()).all(|pi| page_is_blank(d, si, pi)) } else { page_is_blank(d, si, pi) }
 }
@@ -205,7 +235,7 @@ pub struct PageSize {
 }
 
 impl PageSize {
-    fn is(&self, width: f64, height: f64) -> bool {
+    pub(super) fn is(&self, width: f64, height: f64) -> bool {
         (self.width - width).abs() <= SAME_SIZE && (self.height - height).abs() <= SAME_SIZE
     }
 

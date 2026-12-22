@@ -3,6 +3,7 @@
 use std::sync::Arc;
 
 use designcraft_color::Color;
+use designcraft_compose::Cache;
 use designcraft_doc::Document;
 use designcraft_pdf::PdfOptions;
 use serde_json::{Value, json};
@@ -26,10 +27,10 @@ impl ColorPlan {
         with_all_spots(doc, composite || self.all_spots(doc))
     }
 
-    /// The job's PDF of `doc` for params `p` ([`Self::apply`]'s). Guides have no plate to print on.
-    pub(crate) fn export(&self, s: &Session, doc: &Arc<Document>, p: &Value) -> Result<designcraft_pdf::ExportReport> {
+    /// The job's PDF of `doc`, composed in `cache`, for params `p` ([`Self::apply`]'s). Guides have no plate to print on.
+    pub(crate) fn export(&self, s: &Session, doc: &Arc<Document>, cache: &Cache, p: &Value) -> Result<designcraft_pdf::ExportReport> {
         let doc = self.document(doc);
-        crate::cmd::export::pdf_report_with(s, &doc, &s.cache, p, |opts| {
+        crate::cmd::export::pdf_report_with(s, &doc, cache, p, |opts| {
             opts.text_black = self.text_black(opts);
             opts.ink_shadows = self.from_plates;
             if self.mode == ColorMode::Separations {

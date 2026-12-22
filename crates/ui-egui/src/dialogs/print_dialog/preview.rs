@@ -8,6 +8,7 @@ use craft_ui::dialog::StackDialog as _;
 use craft_ui::runtime::env::Label;
 use craft_ui_widgets::contract::{Politeness, announce};
 use craft_ui_widgets::runtime::env::UnitKind;
+use designcraft_compose::Cache;
 use designcraft_doc::Document;
 use designcraft_engine::EngineError;
 use designcraft_engine::cmd::{PRINT_OVERFLOW_WARNINGS, print_drawn_document};
@@ -16,7 +17,7 @@ use egui::{Pos2, Rect, Vec2, pos2, vec2};
 use serde_json::{Value, json};
 
 use super::textures::{PagePicture, PageTextures, Pages};
-use super::{destination, refusal};
+use super::{destination, refusal, scope};
 use crate::DesignApp;
 use crate::dialogs::Dialog;
 use crate::dialogs::print_controls::{PaperDraft, paper};
@@ -69,9 +70,11 @@ struct Source {
 }
 
 struct Drawn {
-    /// The open document and its revision, and the values of [`DRAWN_KEYS`].
-    from: ((u64, u64), [Value; DRAWN_KEYS.len()]),
+    /// The [`scope::source`], the values of [`DRAWN_KEYS`], and which document of a book it is.
+    from: ((u64, u64), [Value; DRAWN_KEYS.len()], Value),
     doc: Arc<Document>,
+    /// The compositions of a book's document; the open document's are the session's.
+    cache: Option<Arc<Cache>>,
     version: u64,
 }
 
@@ -94,7 +97,8 @@ impl Preview {
         self.pictures.begin(ctx);
         let mut pictures = Vec::new();
         if let Some(drawn) = &self.drawn {
-            let of = Pages { doc: &drawn.doc, cache: &app.session.cache, version: drawn.version };
+            let cache = drawn.cache.as_ref().unwrap_or(&app.session.cache);
+            let of = Pages { doc: &drawn.doc, cache, version: drawn.version };
             for page in &model.pages {
                 let side = picture_side(page.at, model.paper, self.paper_px);
                 pictures.push(self.pictures.get(of, drawn.page(page.position), side, model.gray));
@@ -135,7 +139,7 @@ impl Preview {
             self.said.sheet = None;
         }
         self.choice = Some(choice);
-        let Some(doc) = app.session.active().map(|st| (st.uid, st.revision)) else {
+        let Some(doc) = scope::source(app, d) else {
             self.shown = None;
             return;
         };
@@ -157,8 +161,12 @@ impl Preview {
         if self.shown.as_ref().is_some_and(|(made_from, _)| *made_from == source) {
             return;
         }
+        let mut document = Value::Null;
         let model = match app.session.execute("file.printLayout", &source.params) {
-            Ok(layout) => PreviewModel::new(&layout, &source, d.unit),
+            Ok(layout) => {
+                document = layout["document"].clone();
+                PreviewModel::new(&layout, &source, d.unit)
+            }
             Err(why) => {
                 let why = match why {
                     EngineError::BadParams { msg, .. } => msg,
@@ -168,7 +176,7 @@ impl Preview {
             }
         };
         if model.refused.is_none() {
-            self.draw_from(app, &source);
+            self.draw_from(app, &source, document);
             // A number past the last sheet is the last one.
             d.fields.insert(SHEET.into(), json!(model.number));
         }
@@ -176,17 +184,35 @@ impl Preview {
     }
 
     /// Keeps the document whose pages the job `source` draws. The layout has taken the parameters, so they are not refused here.
-    fn draw_from(&mut self, app: &DesignApp, source: &Source) {
-        let from = (source.doc, DRAWN_KEYS.map(|key| source.params.get(key).cloned().unwrap_or_default()));
+    /// `document` is the document of the book it shows, null for the open one.
+    fn draw_from(&mut self, app: &mut DesignApp, source: &Source, document: Value) {
+        let of_book = !document.is_null();
+        let from = (source.doc, DRAWN_KEYS.map(|key| source.params.get(key).cloned().unwrap_or_default()), document);
         if self.drawn.as_ref().is_some_and(|drawn| drawn.from == from) {
             return;
         }
         let version = self.drawn.as_ref().map_or(0, |drawn| drawn.version + 1);
-        let doc = app.session.active().and_then(|st| print_drawn_document(&st.doc, &source.params).ok());
+        let doc = if of_book {
+            drawn_member(app, &source.params)
+        } else {
+            app.session.active().and_then(|st| print_drawn_document(&st.doc, &source.params).ok())
+        };
         if let Some(doc) = doc {
-            self.drawn = Some(Drawn { from, doc, version });
+            self.drawn = Some(Drawn { from, doc, cache: of_book.then(|| Arc::new(Cache::new())), version });
         }
     }
+}
+
+/// The document of the book whose sheets the preview shows.
+#[cfg(not(target_arch = "wasm32"))]
+fn drawn_member(app: &mut DesignApp, params: &Value) -> Option<Arc<Document>> {
+    designcraft_engine::cmd::book_print_drawn_document(&mut app.session, params).ok()
+}
+
+/// The web has no files to print a book from.
+#[cfg(target_arch = "wasm32")]
+fn drawn_member(_: &mut DesignApp, _: &Value) -> Option<Arc<Document>> {
+    None
 }
 
 /// How many pixels the longer side of the picture of a page at `at` takes when the paper is drawn at `paper_px`; the most
@@ -220,6 +246,9 @@ struct PreviewModel {
     /// The bleed, when the sheet has any.
     bleed: Option<Rect>,
     crop_marks: bool,
+    registration_marks: bool,
+    /// The strokes in the middle of each side, which Japanese crop marks have.
+    center_marks: bool,
     page_information: bool,
     slug: Option<Rect>,
     /// A rectangle for each sheet of paper of a tiled page.
@@ -251,6 +280,8 @@ impl PreviewModel {
             gray: false,
             bleed: None,
             crop_marks: false,
+            registration_marks: false,
+            center_marks: false,
             page_information: false,
             slug: None,
             tiles: Vec::new(),
@@ -316,6 +347,9 @@ impl PreviewModel {
         let warned = |text: &&str| known || !source.paper.waiting || PRINT_OVERFLOW_WARNINGS.contains(text);
         let mut notes: Vec<String> =
             texts.iter().copied().filter(warned).filter(|text| !PRINT_OVERFLOW_WARNINGS.contains(text)).map(|text| warning(lang, text)).collect();
+        if let Some(name) = layout["document"]["name"].as_str() {
+            notes.push(tr(lang, "Preview shows the first document: {name}").replace("{name}", name));
+        }
         if mode_id != "composite" {
             notes.push(tr(lang, "Preview thumbnails are not color proofs").to_owned());
         }
@@ -332,6 +366,8 @@ impl PreviewModel {
             gray: mode_id == "gray",
             bleed: rect(&sheet["bleed"]).filter(|_| sheet["bleed"] != sheet["trim"]),
             crop_marks: on("crop"),
+            registration_marks: source.params["marks"]["registration"] == true,
+            center_marks: on("crop") && source.params["marks"]["type"] == "japanese",
             page_information: on("pageInfo"),
             slug: rect(&sheet["slug"]),
             tiles: rects(&sheet["tiles"]).collect(),
@@ -375,6 +411,8 @@ impl PreviewModel {
             .notes(self.notes.iter().map(|note| note.clone().into()).collect());
         sheet.printable = self.printable;
         sheet.marks.corner_crop = self.crop_marks;
+        sheet.marks.center_crop = self.center_marks;
+        sheet.marks.registration = self.registration_marks;
         sheet.marks.description = self.page_information;
         let mut rows = self.rows.clone();
         if pictures.contains(&PagePicture::Failed) {

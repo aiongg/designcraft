@@ -1,6 +1,6 @@
 //! File › Export PDF (Print).
 
-use designcraft_pdf::{Marks, PdfOptions, Standard};
+use designcraft_pdf::{PdfOptions, Standard};
 use serde_json::{Value, json};
 use std::{borrow::Cow, sync::Arc};
 
@@ -13,6 +13,7 @@ mod formats;
 mod images;
 pub use images::file_name as image_file_name;
 pub use images::image_labels;
+mod marks_bleed;
 mod pdf;
 mod presets;
 mod registry;
@@ -21,6 +22,7 @@ mod settings;
 pub use booklet::booklet_spread_is_landscape;
 #[cfg(test)]
 use flatten::{rasterize_effects, shadow_coverage};
+pub use marks_bleed::{DEFAULT_MARK_OFFSET, DEFAULT_MARK_WEIGHT, MAX_MARK_OFFSET, MAX_MARK_WEIGHT, MAX_OWN_EDGE};
 pub use pdf::check_export_pdf;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 pub(crate) use pdf::pdf_export;
@@ -30,6 +32,8 @@ pub(crate) use pdf::{content_warnings, pdf_report_with};
 pub(crate) use pdf::{flatten_settings, options, options_for, print_pdf};
 pub use presets::{pdf_preset, pdf_presets};
 pub use registry::specs;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) use settings::book_print_params;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 pub(crate) use settings::{PER_JOB_KEYS, PRINT_KEYS};
 pub(crate) use settings::{Stored, book_page_numbering, book_params, effective_params, effective_params_with, page_numbering};

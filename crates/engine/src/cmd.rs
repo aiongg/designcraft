@@ -21,8 +21,8 @@ mod export;
 pub use export::booklet_spread_is_landscape;
 pub(crate) use export::print_pdf;
 pub use export::{
-    Unknown as UnknownOutputSetting, check_export_pdf, from_params as output_settings_from_params, image_file_name, image_labels, pdf_preset,
-    pdf_presets, print_stored_keys,
+    DEFAULT_MARK_OFFSET, DEFAULT_MARK_WEIGHT, MAX_MARK_OFFSET, MAX_MARK_WEIGHT, MAX_OWN_EDGE, Unknown as UnknownOutputSetting, check_export_pdf,
+    from_params as output_settings_from_params, image_file_name, image_labels, pdf_preset, pdf_presets, print_stored_keys,
 };
 pub mod export_batch;
 mod file;
@@ -74,6 +74,10 @@ mod prepress;
 mod presets;
 mod print;
 pub use print::bitmap::{BITMAP_RESOLUTIONS as PRINT_BITMAP_RESOLUTIONS, DEFAULT_BITMAP_RESOLUTION as DEFAULT_PRINT_BITMAP_RESOLUTION};
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) use print::book::BookPages;
+#[cfg(not(target_arch = "wasm32"))]
+pub use print::book::{book_print_drawn_document, book_print_revision};
 pub use print::color::{DOUBLE_CONVERSION as PRINT_DOUBLE_CONVERSION, check_print_colors};
 pub use print::graphics::{
     DEFAULT_OUTPUT_RESOLUTION as DEFAULT_PRINT_OUTPUT_RESOLUTION, OUTPUT_RESOLUTIONS as PRINT_OUTPUT_RESOLUTIONS, check_print_graphics,

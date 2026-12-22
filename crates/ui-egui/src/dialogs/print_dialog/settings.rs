@@ -7,7 +7,7 @@ use designcraft_engine::Session;
 use designcraft_engine::cmd::{UnknownOutputSetting, output_settings_from_params, print_stored_keys};
 use serde_json::{Map, Value, json};
 
-use super::print_seed;
+use super::{print_seed, scope};
 use crate::DesignApp;
 use crate::dialogs::Dialog;
 
@@ -57,6 +57,11 @@ fn usable(s: &Session, stored: &Map<String, Value>) -> (Map<String, Value>, Opti
 /// ones chosen per job.
 pub(super) fn store(app: &mut DesignApp, params: &Value) -> Result<Value, String> {
     app.run(COMMAND, json!({"kind": OutputKind::Print.id(), "settings": stored_form(params)}))
+}
+
+/// [`store`]s the settings `kept` of a job that was sent or saved from the draft `d`; a book has no document to keep them.
+pub(super) fn keep(app: &mut DesignApp, d: &Dialog, kept: &Value) -> Result<Value, String> {
+    if scope::is_book(d) { Ok(Value::Null) } else { store(app, kept) }
 }
 
 /// The members of `params` a document keeps.

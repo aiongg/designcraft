@@ -846,7 +846,7 @@ fn visit_item(
 /// the items [`visit_drawn`] visits and the graphic cells of the tables in them.
 pub fn drawn_graphics(doc: &Document, cache: &Cache, opts: &PdfOptions) -> Result<usize> {
     let doc = &*opts.scope.document(doc);
-    let views: Vec<(usize, Rect)> = super::pipeline::page_sheets(doc, opts)?.iter().map(|sh| (sh.spread, sh.bleed)).collect();
+    let views: Vec<(usize, Rect)> = super::pipeline::page_sheets(doc, opts)?.iter().map(|sh| (sh.spread, sh.shown())).collect();
     let mut n = 0;
     visit_drawn(doc, &mut |sid, page| cache.get(doc, sid, page), &views, &mut |it, _, _| match &it.content {
         Content::Graphic(_) => n += 1,
