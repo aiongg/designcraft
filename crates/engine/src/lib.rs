@@ -1642,6 +1642,7 @@ impl Session {
 
     /// The same post-edit layout sequence for ordinary edits and isolated Book TOC candidates.
     fn layout_after_edit(&mut self, spec: &CommandSpec, before: Option<&(u64, Arc<Document>, Selection)>) {
+        self.recount_columns(spec, before);
         if spec.undoable && self.active().is_some_and(|st| st.doc.settings.smart_text_reflow.enabled) {
             let old = before.filter(|(uid, _, _)| self.active().is_some_and(|st| st.uid == *uid)).map(|(_, doc, _)| doc.as_ref());
             if !self.active().is_some_and(|st| cmd::primary_frame::keeps_pages(spec.id, old, &st.doc)) {
@@ -1663,6 +1664,26 @@ impl Session {
             }
         }
         self.autosize_changed(spec, before);
+    }
+
+    /// Fixed Width and Flexible Width frames the command resized get the columns that fit them, in
+    /// the same undo step. It runs before the passes that lay text out. A size auto-size gives a
+    /// frame doesn't come through here: that size is worked out from the count.
+    fn recount_columns(&mut self, spec: &CommandSpec, before: Option<&(u64, Arc<Document>, Selection)>) {
+        if spec.undoable
+            && let Some((uid, old, _)) = before
+            && let Some(st) = self.active_mut()
+            && st.uid == *uid
+            && !Arc::ptr_eq(old, &st.doc)
+        {
+            let counts = cmd::frame_columns::recounts(&st.doc, old);
+            if !counts.is_empty() {
+                let mut d = (*st.doc).clone();
+                cmd::frame_columns::store(&mut d, &counts);
+                st.doc = Arc::new(d);
+                st.bump_revision();
+            }
+        }
     }
 
     /// Auto-size frames fit the text the command changed, in the same undo step.

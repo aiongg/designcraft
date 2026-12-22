@@ -36,6 +36,7 @@ pub use find::same_find_domain;
 pub(crate) mod flex;
 pub(crate) mod flow;
 mod fonts;
+pub(crate) mod frame_columns;
 pub(crate) mod guides;
 mod index;
 mod inspect;
