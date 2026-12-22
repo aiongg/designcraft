@@ -22,6 +22,7 @@ const _: fn(&Document) = |v| {
         // Written and read back; the comparison says nothing about them.
         title: _,
         color_groups: _,
+        mixed_ink_groups: _,
         assets: _,
         text_variables: _,
         footnote_options: _,
@@ -52,6 +53,7 @@ const _: fn(&Document) = |v| {
         modified: _,       // set anew
         next_id: _,        // ids are given anew
         id_floor: _,       // ids are given anew
+        laid_parents: _,   // spreads laid for printing
         font_scope: _,     // of the session
     } = v;
 };
@@ -237,6 +239,8 @@ const _: fn(&CharAttrs) = |v| {
         ruby_type: _,
         conditions: _,
         // Written and read back; the comparison says nothing about them.
+        fill_gradient: _,
+        stroke_gradient: _,
         kerning: _,
         tracking: _,
         leading_aki: _,
