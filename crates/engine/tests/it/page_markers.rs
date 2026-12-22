@@ -128,11 +128,7 @@ fn a_jump_line_follows_the_topmost_thread_it_touches() {
     assert_eq!(shown(&mut s, jump), ("2".into(), Some(x.id)), "the other thread is on top");
     undo(&mut s);
     // An object that doesn't show isn't followed.
-    s.edit(|d, _| {
-        d.item_mut(designcraft_doc::ItemId(y.id)).unwrap().hidden = true;
-        Ok(())
-    })
-    .unwrap();
+    s.execute("object.hide", &json!({"ids": [y.id]})).unwrap();
     assert_eq!(shown(&mut s, jump), ("2".into(), Some(x.id)), "the frame on top is hidden");
     undo(&mut s);
     // Grouped, the frame is where its group is.
