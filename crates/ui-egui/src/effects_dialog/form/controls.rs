@@ -3,7 +3,7 @@
 //! not in its list, so it is not shown at all. The settings several effects share (Noise, Altitude, Angle, Use Global
 //! Light) are drawn here only.
 
-use craft_ui_widgets::contract::{Entry, ShowContainer as _};
+use craft_ui_widgets::contract::{Entry, Props as _, ShowContainer as _};
 use craft_ui_widgets::layout_components::Row;
 use craft_ui_widgets::runtime::env::UnitKind;
 use egui::Ui;
