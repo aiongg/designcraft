@@ -114,7 +114,8 @@ impl Amount {
     }
 }
 
-/// The total ink of every pixel, row by row.
+/// The total ink of every pixel, row by row. A varnish counts as any ink does: it is laid down wet
+/// on the others and has to dry with them.
 fn totals(plates: &Plates) -> Vec<Amount> {
     let mut totals = vec![Amount::default(); plates.planes.first().map_or(0, Vec::len)];
     for plane in &plates.planes {

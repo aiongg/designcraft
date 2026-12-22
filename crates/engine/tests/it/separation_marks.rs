@@ -51,9 +51,10 @@ fn the_ends_of_the_ranges_are_taken_and_past_them_refused() {
     }
 }
 
-/// Black overprinting a spot, with no Cyan, Magenta or Yellow under it, is no rich black; its total counts both inks.
+/// Black overprinting a spot, with no Cyan, Magenta or Yellow under it, is no rich black; its total counts both inks,
+/// also when the spot is a varnish, and preflight's ink limit counts the same.
 #[test]
-fn black_over_a_spot_alone_is_not_rich() {
+fn black_over_a_spot_or_a_varnish_is_not_rich_and_counts_both_inks() {
     let mut s = squares(&[]);
     run(&mut s, "swatch.create", json!({"name": "Gold", "spot": true, "color": {"c": 0, "m": 20, "y": 80, "k": 10}}));
     for swatch in ["Gold", "[Black]"] {
@@ -61,6 +62,14 @@ fn black_over_a_spot_alone_is_not_rich() {
         run(&mut s, "object.fill", json!({"swatch": swatch, "ids": [id]}));
         run(&mut s, "object.attributes", json!({"overprintFill": true, "ids": [id]}));
     }
-    assert!(marked(&mut s, "richBlack", 50.0).is_empty());
-    assert_eq!(marked(&mut s, "inkLimit", 150.0), [0], "both inks lie there");
+    for varnish in [false, true] {
+        run(&mut s, "ink.options", json!({"ink": "Gold", "varnish": varnish}));
+        assert!(marked(&mut s, "richBlack", 50.0).is_empty(), "varnish {varnish}");
+        assert_eq!(marked(&mut s, "inkLimit", 150.0), [0], "both inks lie there, varnish {varnish}");
+        let total = run(&mut s, "ink.separations", json!({}))["maxTotal"].as_f64().unwrap();
+        assert!((total - 200.0).abs() < 1.0, "{total}, varnish {varnish}");
+        let r = run(&mut s, "preflight.run", json!({"inkLimit": 150}));
+        let over = r["issues"].as_array().unwrap().iter().filter(|i| i["kind"] == "inkLimit").count();
+        assert_eq!(over, 1, "varnish {varnish}: {r}");
+    }
 }
