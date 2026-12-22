@@ -379,3 +379,28 @@ fn rgb_pictures_keep_layers_threads_and_links() {
     assert!(printed(&live, 1).iter().any(|p| p[0] < 100), "the story reaches the second page");
     assert_eq!(Read::new(flat).annotations(0), Read::new(live).annotations(0), "the link");
 }
+
+/// #4839: with something transparent on the parent page, what an object paints in the bleed is still
+/// in the flattened file, in inks and as pictures.
+#[test]
+fn transparency_on_a_parent_page_keeps_the_bleed() {
+    for space in ["cmyk", "rgb"] {
+        let mut s = Session::new();
+        s.execute("file.new", &json!({"pages": 1, "facingPages": false, "width": 240, "height": 240, "bleed": 20})).unwrap();
+        s.execute("edit.transparencyBlendSpace", &json!({"space": space})).unwrap();
+        let rect = json!({"spread": {"kind": "parent", "index": 0}, "rect": [100, 100, 160, 160], "content": "unassigned"});
+        let glass = s.execute("frame.create", &rect).unwrap()["id"].clone();
+        s.execute("object.fill", &json!({"swatch": "[Black]", "ids": [glass]})).unwrap();
+        s.execute("object.opacity", &json!({"ids": [glass], "opacity": 0.5})).unwrap();
+        filled(&mut s, [-20.0, 60.0, 40.0, 180.0], "[Black]");
+        let live = export(&mut s, json!({"bleed": true})).unwrap().0;
+        let flat = export(&mut s, json!({"bleed": true, "flatten": 300})).unwrap().0;
+        assert!(designcraft_pdf::has_transparency(&live) && !designcraft_pdf::has_transparency(&flat), "{space}");
+        // The page is 280 pt wide with its bleed; the leftmost pixels are in the bleed.
+        let (live, flat) = (printed(&live, 0), printed(&flat, 0));
+        let in_bleed = |page: &[[u8; 3]]| (0..240).filter(|y| page[y * 240 + 5].iter().all(|v| *v < 100)).count();
+        assert!(in_bleed(&live) > 80, "{space}: the frame reaches the bleed");
+        assert!(in_bleed(&live).abs_diff(in_bleed(&flat)) < 4, "{space}: {} and {}", in_bleed(&live), in_bleed(&flat));
+        assert!(apart(&live, &flat) < 240 * 240 / 50, "{space}");
+    }
+}
