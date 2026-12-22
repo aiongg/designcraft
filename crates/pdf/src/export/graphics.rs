@@ -1,9 +1,9 @@
 use super::common::{device, tf, to_path};
 use super::crop::{Crop, Visible};
 use super::images::{
-    CMYK_FALLBACK_CONVERTED_WARNING, CMYK_FALLBACK_WARNING, Class, Compression, ConvertedImage, DOWNSAMPLE_SKIPPED_WARNING, ImageColour,
-    MONO_CODEC_UNUSED_WARNING, OrientedImage, RasterMode, UNCONVERTED_VECTORS_WARNING, UNCONVERTED_WARNING, cmyk_psd, cmyk_tiff, kept_inks_warning,
-    lossless, own_intent_count, own_intent_warning, raster, upright_placement, with_own_profile,
+    CMYK_FALLBACK_CONVERTED_WARNING, CMYK_FALLBACK_WARNING, Class, Compression, ConvertedImage, ImageColour, OrientedImage, RasterMode,
+    UNCONVERTED_VECTORS_WARNING, cmyk_psd, cmyk_tiff, kept_inks_warning, lossless, own_intent_count, own_intent_warning, raster, upright_placement,
+    with_own_profile,
 };
 use super::pipeline::{relabel_catalog_version, relabel_pdf_header};
 use super::*;
@@ -271,17 +271,9 @@ impl Exporter<'_> {
             }
             _ => raster(data, fmt, mode, &compression),
         };
-        if img.is_some() && compression.unconverted.get() {
-            warnings.push(UNCONVERTED_WARNING);
-            self.warn(format!("{}: {UNCONVERTED_WARNING}", asset.name));
-        }
-        if img.is_some() && compression.downsample_skipped.get() {
-            warnings.push(DOWNSAMPLE_SKIPPED_WARNING);
-            self.warn(format!("{}: {DOWNSAMPLE_SKIPPED_WARNING}", asset.name));
-        }
-        if img.is_some() && compression.mono_codec_unused.get() {
-            warnings.push(MONO_CODEC_UNUSED_WARNING);
-            self.warn(format!("{}: {MONO_CODEC_UNUSED_WARNING}", asset.name));
+        for note in compression.notes().filter(|_| img.is_some()) {
+            warnings.push(note);
+            self.warn(format!("{}: {note}", asset.name));
         }
         if img.is_none() {
             if data.is_empty() {
@@ -628,14 +620,15 @@ impl Exporter<'_> {
         };
         let class = if tone == designcraft_images::Tone::Bitmap { Class::Mono } else { Class::Gray };
         let plan = compression.plan(class, rgba.dimensions(), false);
-        if compression.downsample_skipped.get()
-            && let Some(asset) = self.doc.assets.get(&g.asset)
-        {
-            let w = format!("{}: {DOWNSAMPLE_SKIPPED_WARNING}", asset.name);
-            self.warn(w);
-        }
         let Some(coverage) = CoverageImage::new(&rgba).and_then(|c| c.resampled(&plan)) else { return false };
         drop(rgba);
+        compression.note_mono_codec(class, &plan, || coverage.grey.iter().all(|v| matches!(v, 0 | 255)));
+        let doc = self.doc;
+        if let Some(asset) = doc.assets.get(&g.asset) {
+            for note in compression.notes() {
+                self.warn(format!("{}: {note}", asset.name));
+            }
+        }
         let interpolate = RasterMode::for_file(self.opts, self.version).interpolate;
         let mask = match plan.quality {
             Some(q) if tone == designcraft_images::Tone::Gray => coverage.jpeg(q, interpolate),

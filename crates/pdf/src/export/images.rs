@@ -66,10 +66,10 @@ pub(super) const CMYK_FALLBACK_CONVERTED_WARNING: &str =
 
 /// An image Output colour conversion couldn't decode (or one past the decoding budget) goes in
 /// as it is.
-pub(super) const DOWNSAMPLE_SKIPPED_WARNING: &str = "not downsampled: resampling an image this large needs more memory than an export may use";
-pub(super) const MONO_CODEC_UNUSED_WARNING: &str =
+const DOWNSAMPLE_SKIPPED_WARNING: &str = "not downsampled: resampling an image this large needs more memory than an export may use";
+const MONO_CODEC_UNUSED_WARNING: &str =
     "downsampling made this black-and-white image gray, so it is compressed with ZIP: use Subsample to keep it black and white";
-pub(super) const UNCONVERTED_WARNING: &str = "not converted to the Output destination (it couldn't be decoded for it), so it keeps its own colours";
+const UNCONVERTED_WARNING: &str = "not converted to the Output destination (it couldn't be decoded for it), so it keeps its own colours";
 
 /// A placed PDF or SVG in an export with an Output conversion: drawn as it is.
 pub(super) const UNCONVERTED_VECTORS_WARNING: &str =
@@ -662,6 +662,25 @@ impl Compression<'_> {
         plan
     }
 
+    /// Notes in `mono_codec_unused` a picture of `class` that `plan` resampled, when a fax or
+    /// run-length codec is chosen and its pixels are no longer `black_and_white`.
+    pub(super) fn note_mono_codec(&self, class: Class, plan: &RasterPlan, black_and_white: impl FnOnce() -> bool) {
+        if class == Class::Mono && self.settings.mono.compression != crate::MonoCodec::Zip && plan.target().is_some() && !black_and_white() {
+            self.mono_codec_unused.set(true);
+        }
+    }
+
+    /// The warnings for what was noted while a picture went in.
+    pub(super) fn notes(&self) -> impl Iterator<Item = &'static str> {
+        [
+            (self.unconverted.get(), UNCONVERTED_WARNING),
+            (self.downsample_skipped.get(), DOWNSAMPLE_SKIPPED_WARNING),
+            (self.mono_codec_unused.get(), MONO_CODEC_UNUSED_WARNING),
+        ]
+        .into_iter()
+        .filter_map(|(noted, warning)| noted.then_some(warning))
+    }
+
     /// [`Self::plan`], noting nothing: the plan, and whether it keeps the image's size only
     /// because resampling it would pass [`MAX_RESIZE_SCRATCH`].
     pub(super) fn sized_plan(&self, class: Class, px: (u32, u32), source_jpeg: bool) -> (RasterPlan, bool) {
@@ -869,9 +888,7 @@ pub(super) fn raster(data: &Arc<Vec<u8>>, fmt: Option<craft_image_codecs::Format
     let Some(img) = plan.resample(img) else {
         return unchanged();
     };
-    if class == Class::Mono && mono_codec && plan.size.is_some() && classify(&img) != Class::Mono {
-        c.mono_codec_unused.set(true);
-    }
+    c.note_mono_codec(class, &plan, || classify(&img) == Class::Mono);
     if let Some(conv) = conv.filter(|_| converting) {
         // A converted raster is CMYK JPEG only at its class's own Image Quality: the legacy
         // `compressImages` alone never makes a CMYK raster JPEG.
@@ -1257,7 +1274,11 @@ pub(super) fn with_own_profile(
                             .and_then(|i| Image::from_custom(i, mode.interpolate).ok())
                     };
                     let quality = plan.quality;
-                    let img = plan.resample(img).and_then(|img| rgb_jpeg_or(img.into_rgba8(), Some(icc.as_slice()), quality, mode, tagged));
+                    let img = plan.resample(img);
+                    if let Some(img) = &img {
+                        c.note_mono_codec(class, &plan, || classify(img) == Class::Mono);
+                    }
+                    let img = img.and_then(|img| rgb_jpeg_or(img.into_rgba8(), Some(icc.as_slice()), quality, mode, tagged));
                     (img.map(|image| OrientedImage::part(image, plan.crop)), false)
                 }
                 None => {
@@ -1276,7 +1297,11 @@ pub(super) fn with_own_profile(
                         Some(Image::from_rgba8(rgba.into_raw(), w, h))
                     };
                     let quality = plan.quality;
-                    let img = plan.resample(img).and_then(|img| rgb_jpeg_or(img.into_rgba8(), None, quality, mode, lossless));
+                    let img = plan.resample(img);
+                    if let Some(img) = &img {
+                        c.note_mono_codec(class, &plan, || classify(img) == Class::Mono);
+                    }
+                    let img = img.and_then(|img| rgb_jpeg_or(img.into_rgba8(), None, quality, mode, lossless));
                     (img.map(|image| OrientedImage::part(image, plan.crop)), false)
                 }
             }
