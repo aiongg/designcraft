@@ -226,6 +226,8 @@ pub(crate) fn open(app: &mut DesignApp) -> Result<Value, String> {
     let all = list.get("allToProcess").and_then(Value::as_bool).unwrap_or(false);
     let mut d = Dialog::new(ID, json!({"list": list, "rows": rows, "allToProcess": all, "selected": 0}));
     d.document = Some(document);
+    // Export PDF opens it over itself, and shows again when it closes.
+    d.under = app.ui.dialog.take_if(|open| open.id == crate::dialogs::pdf_export::ID).map(Box::new);
     crate::dialogs::replace_dialog(app, d);
     Ok(Value::Null)
 }

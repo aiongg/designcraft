@@ -1313,6 +1313,9 @@ fn run_ui_part4(app: &mut DesignApp, id: &str, p: &Value) -> Option<Result<Value
         "app.assignProfiles" => crate::dialogs::colormgmt_forms::open_assign_profiles(app),
         "app.imageColorSettings" => crate::dialogs::colormgmt_forms::open_image_color_settings(app),
         "app.inkManager" => crate::ink_manager::open(app),
+        "app.saveExportSummary" => crate::dialogs::pdf_export::save_summary(app, p),
+        "app.loadExportProfile" => crate::dialogs::pdf_export::load_profile(app, p),
+        "app.openFile" => crate::dialogs::pdf_export::open_file(app, p),
         "view.separations" => separations_view(app, p),
         "view.firstPage" | "view.previousPage" | "view.nextPage" | "view.lastPage" => {
             let n = app.session.active().map_or(0, |d| d.doc.page_count());

@@ -70,7 +70,9 @@ impl DesignApp {
         match chosen.map(str::to_owned) {
             Some(path) => self.replace_then_export(request, path, false),
             None => {
-                let name = self.export_file_name(request.extension).ok_or("no document")?;
+                // A title given to the export names its file.
+                let title = request.params["title"].as_str().filter(|title| !title.is_empty()).map(|title| format!("{title}.{}", request.extension));
+                let name = title.or_else(|| self.export_file_name(request.extension)).ok_or("no document")?;
                 self.ask_save(&name, Bound::Document, move |app, path| app.replace_then_export(request, path, true))
             }
         }
