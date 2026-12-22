@@ -1,7 +1,7 @@
 //! Type on a Path: a story set along any path (lines, curves, shapes), with Type on a Path
 //! Options (start, flip, alignment) and Delete Type from Path.
 
-use designcraft_doc::{Content, Document, Item, ItemId, PathAlign, PathType, Selection, Story, StoryId, TextFrame, TextSel};
+use designcraft_doc::{Content, Document, Item, ItemId, PathAlign, PathEffect, PathSide, PathType, Selection, Story, StoryId, TextFrame, TextSel};
 use designcraft_geom::warp::PathWarp;
 use designcraft_geom::{Affine, Point};
 use designcraft_tools::path_marks::{PathMark, PathMarks, Placing};
@@ -36,7 +36,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Type on a Path Options…",
             ["Type", "Type on a Path"],
             None,
-            "{id?, start?, end?: distance along the path or null (the path's end; on a closed path all the way round to start), flip?, align?: baseline|ascender|descender|center, delete?: true (Delete Type from Path: from id, or from every selected type on a path)} — start and end are the brackets, both on the path: start ≤ end on an open path; on a closed path start > end wraps across its first point. → {start, end, flip, align}, or for delete {deleted: true, objects: their ids, invisible: how many of them have neither a fill nor a stroke}. Deleting keeps the text of a story that has other frames",
+            "{id?, start?, end?: distance along the path or null (the path's end; on a closed path all the way round to start), flip?, align?: baseline|ascender|descender|center, effect?: rainbow|skew|ribbon3d|stairStep|gravity (how the letters follow the path), toPath?: top|center|bottom (the side of the path's stroke the type is aligned to), spacing?: 0 to 100 points the letters close up where the path bends sharply, delete?: true (Delete Type from Path: from id, or from every selected type on a path)} — start and end are the brackets, both on the path: start ≤ end on an open path; on a closed path start > end wraps across its first point. → {start, end, flip, align, effect, toPath, spacing}, or for delete {deleted: true, objects: their ids, invisible: how many of them have neither a fill nor a stroke}. Deleting keeps the text of a story that has other frames",
             has_doc,
             path_options
         ),
@@ -63,6 +63,29 @@ pub fn specs() -> Vec<CommandSpec> {
 
 fn align_param(p: &Value, cmd: &str) -> Result<Option<PathAlign>> {
     p.get("align").map(|v| serde_json::from_value(v.clone()).map_err(|e| bad(cmd, format!("align: {e}")))).transpose()
+}
+
+/// The options for how the letters stand on the path that `type.pathOptions` is given.
+struct LetterOptions {
+    effect: Option<PathEffect>,
+    to_path: Option<PathSide>,
+    spacing: Option<f64>,
+}
+
+impl LetterOptions {
+    fn read(p: &Value) -> Result<Self> {
+        fn named<T: serde::de::DeserializeOwned>(p: &Value, key: &str) -> Result<Option<T>> {
+            p.get(key).map(|v| serde_json::from_value(v.clone()).map_err(|_| bad(OPTIONS, format!("{key}: unknown value")))).transpose()
+        }
+        let points = |v: &Value| v.as_f64().filter(|v| v.is_finite()).ok_or_else(|| bad(OPTIONS, "spacing: a number of points"));
+        Ok(Self { effect: named(p, "effect")?, to_path: named(p, "toPath")?, spacing: p.get("spacing").map(points).transpose()? })
+    }
+
+    fn apply(&self, pt: &mut PathType) {
+        pt.effect = self.effect.unwrap_or(pt.effect);
+        pt.to_path = self.to_path.unwrap_or(pt.to_path);
+        pt.spacing = self.spacing.map_or(pt.spacing, PathType::spacing_in_range);
+    }
 }
 
 /// The `end` param: `None` when it isn't given, else a distance or null.
@@ -168,6 +191,7 @@ fn path_options(s: &mut Session, p: &Value) -> Result<Value> {
     let start = p.get("start").and_then(Value::as_f64).filter(|v| v.is_finite());
     let end = end_param(p, OPTIONS)?;
     let flip = p.get("flip").and_then(Value::as_bool);
+    let letters = LetterOptions::read(p)?;
     s.edit(|d, _| {
         let wraps = d.wraps_type_on_paths();
         let it = d.item_mut(id).ok_or(designcraft_doc::DocError::NoItem(id))?;
@@ -180,7 +204,16 @@ fn path_options(s: &mut Session, p: &Value) -> Result<Value> {
         if let Some(a) = align {
             pt.align = a;
         }
-        Ok(json!({"start": pt.start, "end": pt.end, "flip": pt.flip, "align": pt.align}))
+        letters.apply(pt);
+        Ok(json!({
+            "start": pt.start,
+            "end": pt.end,
+            "flip": pt.flip,
+            "align": pt.align,
+            "effect": pt.effect,
+            "toPath": pt.to_path,
+            "spacing": pt.spacing,
+        }))
     })
 }
 

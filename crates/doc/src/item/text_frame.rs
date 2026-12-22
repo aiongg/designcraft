@@ -241,6 +241,59 @@ pub struct PathType {
     /// Run the other way (the text sits on the other side).
     pub flip: bool,
     pub align: PathAlign,
+    /// How the letters follow the path.
+    #[serde(deserialize_with = "lenient", skip_serializing_if = "is_default")]
+    pub effect: PathEffect,
+    /// Which side of the path's stroke the type is aligned to.
+    #[serde(deserialize_with = "lenient", skip_serializing_if = "is_default")]
+    pub to_path: PathSide,
+    /// How far the letters close up where the path bends sharply, in points: 0 to
+    /// [`PathType::MAX_SPACING`].
+    #[serde(deserialize_with = "lenient_spacing", skip_serializing_if = "is_default")]
+    pub spacing: f64,
+}
+
+impl PathType {
+    pub const MAX_SPACING: f64 = 100.0;
+
+    /// `v` as a [`Self::spacing`]: into its range, and 0 when it is no number.
+    pub fn spacing_in_range(v: f64) -> f64 {
+        if v.is_finite() { v.clamp(0.0, Self::MAX_SPACING) } else { 0.0 }
+    }
+}
+
+/// As [`lenient`], and a spacing out of range is brought into it.
+fn lenient_spacing<'de, D: serde::Deserializer<'de>>(d: D) -> Result<f64, D::Error> {
+    lenient::<D, f64>(d).map(PathType::spacing_in_range)
+}
+
+/// How the letters of type on a path follow it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum PathEffect {
+    /// Each letter turns with the path.
+    #[default]
+    Rainbow,
+    /// Upright edges stay upright, level ones run along the path.
+    Skew,
+    /// Level edges stay level, upright ones stand across the path.
+    Ribbon3d,
+    /// Letters stay upright, each with its left edge on the path.
+    StairStep,
+    /// Letters stand in line with the middle of the path's box.
+    Gravity,
+}
+
+/// The side of the path's stroke type on a path is aligned to.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum PathSide {
+    /// The edge of the stroke the letters rise from.
+    Top,
+    #[default]
+    Center,
+    /// The edge of the stroke below the letters.
+    Bottom,
 }
 
 /// Which part of the type sits on the path.

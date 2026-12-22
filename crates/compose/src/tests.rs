@@ -6306,7 +6306,7 @@ fn path_text_keeps_the_original_vertical_fit_limit() {
             it.shape = designcraft_doc::Shape::Path;
             it.path = designcraft_geom::shapes::line(Point::ZERO, Point::new(200.0, 0.0));
             it.text_frame_mut().unwrap().options.path =
-                Some(designcraft_doc::PathType { start: 0.0, end: None, flip: false, align: designcraft_doc::PathAlign::Baseline });
+                Some(designcraft_doc::PathType { start: 0.0, end: None, flip: false, align: designcraft_doc::PathAlign::Baseline, ..Default::default() });
             d.story_mut(sid).unwrap().format_chars(0..text.len(), |f| {
                 f.over.font_family = Some("Source Serif 4".into());
                 f.over.size = Some(20.0);
@@ -6328,7 +6328,7 @@ fn path_text_with_a_nan_length_composes() {
     it.shape = designcraft_doc::Shape::Path;
     it.path = designcraft_geom::shapes::line(Point::ZERO, Point::new(f64::NAN, 0.0));
     it.text_frame_mut().unwrap().options.path =
-        Some(designcraft_doc::PathType { start: 0.0, end: Some(50.0), flip: false, align: designcraft_doc::PathAlign::Baseline });
+        Some(designcraft_doc::PathType { start: 0.0, end: Some(50.0), flip: false, align: designcraft_doc::PathAlign::Baseline, ..Default::default() });
     let _ = compose_story(&d, sid, &ComposeOptions::default());
 }
 
@@ -6349,7 +6349,7 @@ fn path_text_on_closed_path_wraps_span_and_maps_across_the_seam() {
     // Flipped span starting at u = 178 (s_fwd = 122, just up the left edge) and wrapping past
     // u = 300 (anchor 0) to u = 2 (s_fwd = 298, just up the right edge): span = 124 pt centered on seg 0.
     it.text_frame_mut().unwrap().options.path =
-        Some(designcraft_doc::PathType { start: 178.0, end: Some(2.0), flip: true, align: designcraft_doc::PathAlign::Baseline });
+        Some(designcraft_doc::PathType { start: 178.0, end: Some(2.0), flip: true, align: designcraft_doc::PathAlign::Baseline, ..Default::default() });
 
     let cs = compose_story(&d, sid, &ComposeOptions::default());
     assert!(cs.overset_at.is_none(), "wrapped span of 124 pt fits 'en veille'");
@@ -6376,7 +6376,7 @@ fn path_text_on_closed_path_wraps_span_and_maps_across_the_seam() {
     for seam_start in [0.0, 300.0] {
         let seam_map = PathTextMap::on_path(
             &it.path.to_bezpath(),
-            &designcraft_doc::PathType { start: seam_start, end: None, flip: true, align: designcraft_doc::PathAlign::Baseline },
+            &designcraft_doc::PathType { start: seam_start, end: None, flip: true, align: designcraft_doc::PathAlign::Baseline, ..Default::default() },
             ft,
         );
         assert!(seam_map.to_line(seam).x.abs() < 1e-6, "flipped seam at start={seam_start} maps to x=0");
@@ -6386,7 +6386,7 @@ fn path_text_on_closed_path_wraps_span_and_maps_across_the_seam() {
     for flip in [true, false] {
         let term_map = PathTextMap::on_path(
             &it.path.to_bezpath(),
-            &designcraft_doc::PathType { start: 135.0, end: None, flip, align: designcraft_doc::PathAlign::Baseline },
+            &designcraft_doc::PathType { start: 135.0, end: None, flip, align: designcraft_doc::PathAlign::Baseline, ..Default::default() },
             ft,
         );
         assert!((term_map.to_line(seam).x - 165.0).abs() < 0.05, "terminal seam (flip={flip}) maps to 300 - 135 = 165");
@@ -6398,19 +6398,19 @@ fn path_text_on_closed_path_wraps_span_and_maps_across_the_seam() {
     // (`warp.span`) and `PathTextMap`, while exact `start == len, end == len` stays empty.
     let unnorm = PathTextMap::on_path(
         &it.path.to_bezpath(),
-        &designcraft_doc::PathType { start: 5000.0, end: None, flip: false, align: designcraft_doc::PathAlign::Baseline },
+        &designcraft_doc::PathType { start: 5000.0, end: None, flip: false, align: designcraft_doc::PathAlign::Baseline, ..Default::default() },
         ft,
     );
     let p = unnorm.to_path(Point::new(10.0, ft.lines[0].baseline));
     assert!((unnorm.to_line(p).x - 10.0).abs() < 0.05, "normalized closed-path start round-trips");
 
     d.item_mut(fid).unwrap().text_frame_mut().unwrap().options.path =
-        Some(designcraft_doc::PathType { start: 5000.0, end: Some(2.0), flip: false, align: designcraft_doc::PathAlign::Baseline });
+        Some(designcraft_doc::PathType { start: 5000.0, end: Some(2.0), flip: false, align: designcraft_doc::PathAlign::Baseline, ..Default::default() });
     let cs_wrapped = compose_story(&d, sid, &ComposeOptions::default());
     assert!(cs_wrapped.overset_at.is_none(), "start=5000 mod 300 = 200, end=2 gives a 102 pt span that fits 'en veille'");
 
     d.item_mut(fid).unwrap().text_frame_mut().unwrap().options.path =
-        Some(designcraft_doc::PathType { start: 300.0, end: Some(300.0), flip: false, align: designcraft_doc::PathAlign::Baseline });
+        Some(designcraft_doc::PathType { start: 300.0, end: Some(300.0), flip: false, align: designcraft_doc::PathAlign::Baseline, ..Default::default() });
     let cs_empty = compose_story(&d, sid, &ComposeOptions::default());
     assert!(cs_empty.overset_at.is_some(), "exact terminal empty span (start = end = len) stays empty and oversets");
 }
@@ -17919,7 +17919,7 @@ fn a_table_skips_a_path_frame_in_its_thread() {
     it.shape = designcraft_doc::Shape::Path;
     it.path = designcraft_geom::shapes::line(designcraft_geom::Point::ZERO, designcraft_geom::Point::new(200.0, 0.0));
     it.text_frame_mut().unwrap().options.path =
-        Some(designcraft_doc::PathType { start: 0.0, end: None, flip: false, align: designcraft_doc::PathAlign::Baseline });
+        Some(designcraft_doc::PathType { start: 0.0, end: None, flip: false, align: designcraft_doc::PathAlign::Baseline, ..Default::default() });
     let lid = d.default_layer();
     let (boxed, _) = d.add_text_frame(SpreadRef::Doc(0), Rect::new(0.0, 200.0, 300.0, 500.0), lid, "", ParaFormat::default()).unwrap();
     d.thread(on_path, boxed).unwrap();
@@ -17952,7 +17952,7 @@ fn a_row_starting_on_an_even_page_skips_a_path_frame_there_and_keeps_parity() {
     it.shape = designcraft_doc::Shape::Path;
     it.path = designcraft_geom::shapes::line(designcraft_geom::Point::new(36.0, 36.0), designcraft_geom::Point::new(300.0, 36.0));
     it.text_frame_mut().unwrap().options.path =
-        Some(designcraft_doc::PathType { start: 0.0, end: None, flip: false, align: designcraft_doc::PathAlign::Baseline });
+        Some(designcraft_doc::PathType { start: 0.0, end: None, flip: false, align: designcraft_doc::PathAlign::Baseline, ..Default::default() });
     let mut t = filled(2, 1, 0, 100.0);
     for row in &mut t.rows {
         row.height = 20.0;

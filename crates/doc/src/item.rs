@@ -37,7 +37,7 @@ pub use paint::{
 };
 pub use text_frame::{
     AutoSize, ColumnRuleLength, ColumnRuleType, ColumnsKind, ContourType, DEFAULT_ALPHA_THRESHOLD, FirstBaseline, FrameBaselineGrid, FrameGridRelative,
-    PathAlign, PathType, TextFrame, TextFrameOptions, TextWrap, VerticalJustification, WrapMode, WrapSide, vertical_text_xf,
+    PathAlign, PathEffect, PathSide, PathType, TextFrame, TextFrameOptions, TextWrap, VerticalJustification, WrapMode, WrapSide, vertical_text_xf,
 };
 pub use transparency::{Level, Levels, Transparency};
 
