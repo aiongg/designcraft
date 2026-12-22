@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use crate::build::MAX_SPREAD_PAGES;
 use crate::ids::{ItemId, PageId, SpreadId};
-use crate::{DocError, Document, Item, ItemList, LiquidRule, Page, ParentInfo, Result, Spread};
+use crate::{DocError, Document, Item, ItemList, LiquidRule, Page, ParentInfo, Result, Spread, SpreadRef};
 
 impl Document {
     /// The parents no page needs, in document order: applied to no document page, and not what a
@@ -38,6 +38,16 @@ impl Document {
         let Some(sp) = self.spreads.get(si) else { return (None, false) };
         let base = sp.pages.first().and_then(applied);
         (base, sp.pages.iter().any(|p| applied(p) != base))
+    }
+
+    /// Whether spread `r` has parent items to hide or show: a page of it has a parent, or, for a
+    /// parent, it is based on one.
+    pub fn takes_parent_items(&self, r: SpreadRef) -> bool {
+        let exists = |id: SpreadId| self.parent_index(id).is_some();
+        self.spread(r).is_some_and(|sp| match r {
+            SpreadRef::Doc(_) => sp.pages.iter().any(|p| p.parent.is_some_and(exists)),
+            SpreadRef::Parent(_) => sp.parent.as_ref().and_then(|info| info.based_on).is_some_and(exists),
+        })
     }
 
     /// The liquid rule `page` of a document spread follows: its own, or its parent page's when it

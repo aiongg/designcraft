@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 
 use craft_ui_widgets::contract::{DropMark, DropOperation, DropTarget};
 use craft_ui_widgets::runtime::drag::{self, DropZone};
-use designcraft_doc::{Document, SpreadId};
+use designcraft_doc::{Document, SpreadId, SpreadRef};
 use egui::{Pos2, Rect, Ui};
 use serde_json::{Value, json};
 
@@ -166,22 +166,22 @@ pub(super) fn panel_target(app: &DesignApp, doc: &Document, current: usize) -> L
     if parents.is_empty() { LabelTarget::Pages(vec![current]) } else { LabelTarget::Parents(parents) }
 }
 
-/// Whether Hide Parent Items has something to act on (a page with a parent, a parent with a base), and whether it
-/// hides: some of the spreads show their parent items.
-pub(super) fn items_state(doc: &Document, target: &LabelTarget) -> (bool, bool) {
-    match target {
+/// Why Hide Parent Items has nothing to act on, if so (no page with a parent, no parent with a base), and whether it
+/// hides: some of the spreads show their parent items. Every entry point asks this.
+pub(super) fn items_state(doc: &Document, target: &LabelTarget) -> (Option<&'static str>, bool) {
+    let (spreads, reason): (Vec<SpreadRef>, _) = match target {
         LabelTarget::Pages(pages) => {
             let spreads: BTreeSet<usize> = pages.iter().filter_map(|abs| doc.page_loc(*abs)).map(|(si, _)| si).collect();
-            let held =
-                |test: fn(&designcraft_doc::Page) -> bool| spreads.iter().filter_map(|si| doc.spreads.get(*si)).any(|sp| sp.pages.iter().any(test));
-            (held(|page| page.parent.is_some()), held(|page| page.show_parent_items))
+            (spreads.into_iter().map(SpreadRef::Doc).collect(), "None of these pages has a parent.")
         }
         LabelTarget::Parents(ids) => {
-            let parents = || ids.iter().filter_map(|id| doc.parent_index(*id)).filter_map(|i| doc.parents.get(i));
-            let based = parents().any(|sp| sp.parent.as_ref().is_some_and(|info| info.based_on.is_some()));
-            (based, parents().any(|sp| sp.pages.iter().any(|page| page.show_parent_items)))
+            let parents = ids.iter().filter_map(|id| doc.parent_index(*id)).map(SpreadRef::Parent).collect();
+            (parents, if ids.len() > 1 { "None of these parents is based on another one." } else { "This parent is not based on another one." })
         }
-    }
+    };
+    let shows = spreads.iter().filter_map(|r| doc.spread(*r)).any(|sp| sp.pages.iter().any(|page| page.show_parent_items));
+    let applies = spreads.iter().any(|r| doc.takes_parent_items(*r));
+    ((!applies).then_some(reason), shows)
 }
 
 /// A click on `pressed` with Alt (None: [None]): it applies to the selected `pages`, or, with none selected, the one
@@ -264,6 +264,13 @@ pub(super) fn take_spreads(app: &mut DesignApp, ui: &Ui, doc: &Document, rect: R
     drag::zone_target::<PageDrag, _>(ui, ui.scope_id().with("pages_parents_drop"), zone, &ParentsSection { doc, rect })
 }
 
+/// Says why a command picked in a menu does nothing. True: the command was taken.
+fn say(app: &mut DesignApp, reason: &str) -> bool {
+    let text = crate::i18n::tr(&app.ui.language, reason).to_owned();
+    app.status_announced(text);
+    true
+}
+
 /// A parent command picked in Layout › Pages, Quick Apply or by its shortcut, without parameters: it acts on what the
 /// Pages panel has selected. False when `id` is no such command.
 pub(crate) fn activate(app: &mut DesignApp, id: &str) -> bool {
@@ -279,7 +286,10 @@ pub(crate) fn activate(app: &mut DesignApp, id: &str) -> bool {
         "layout.parents.selectUnused" => ParentAct::SelectUnused,
         "layout.pages.parentItems" => {
             let target = panel_target(app, &doc, crate::canvas::current_page(app).unwrap_or(0));
-            let (_, shows) = items_state(&doc, &target);
+            let (refused, shows) = items_state(&doc, &target);
+            if let Some(reason) = refused {
+                return say(app, reason);
+            }
             ParentAct::Items { target, show: !shows }
         }
         _ => return false,
@@ -287,9 +297,7 @@ pub(crate) fn activate(app: &mut DesignApp, id: &str) -> bool {
     if let ParentAct::Duplicate(ids) | ParentAct::Delete(ids) = &act
         && ids.is_empty()
     {
-        let text = crate::i18n::tr(&app.ui.language, "Select a parent in the Pages panel.").to_owned();
-        app.status_announced(text);
-        return true;
+        return say(app, "Select a parent in the Pages panel.");
     }
     act.run(app, &doc);
     true

@@ -275,17 +275,12 @@ fn parent_entries(lang: &str, doc: &designcraft_doc::Document, on: &[SpreadId], 
 
 /// Hide Parent Items, or Show Parent Items when none of the spreads of `target` shows them.
 fn items_entry(lang: &str, doc: &designcraft_doc::Document, target: LabelTarget) -> MenuEntry {
-    let (enabled, shows) = items_state(doc, &target);
-    let reason = match &target {
-        LabelTarget::Pages(_) => "None of these pages has a parent.",
-        LabelTarget::Parents(ids) if ids.len() > 1 => "None of these parents is based on another one.",
-        LabelTarget::Parents(_) => "This parent is not based on another one.",
-    };
+    let (refused, shows) = items_state(doc, &target);
     MenuEntry::Item {
         label: crate::i18n::tr(lang, if shows { "Hide Parent Items" } else { "Show Parent Items" }).to_owned(),
-        enabled,
+        enabled: refused.is_none(),
         check: None,
-        hint: (!enabled).then(|| crate::i18n::tr(lang, reason).to_owned()),
+        hint: refused.map(|reason| crate::i18n::tr(lang, reason).to_owned()),
         act: Act::Parent(ParentAct::Items { target, show: !shows }),
     }
 }

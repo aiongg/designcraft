@@ -362,7 +362,11 @@ fn parent_items_are_hidden_on_whole_spreads() {
     run(&mut s, "edit.undo", json!({}));
     assert_eq!(hidden(&s), [false, false, true, false]);
 
+    // With no parent items behind any of them there is nothing to hide.
+    run(&mut s, "layout.pages.applyParent", json!({"pages": [0], "parent": null}));
     for (params, why) in [
+        (json!({"pages": [0], "show": false}), "none of these pages has a parent"),
+        (json!({"parent": "A", "show": false}), "none of these parents is based on another one"),
         (json!({"pages": [0], "parent": "B", "show": true}), "not both"),
         (json!({"pages": [0], "parents": ["B"], "show": true}), "not both"),
         (json!({"parent": "B", "parents": ["C"], "show": true}), "not both"),

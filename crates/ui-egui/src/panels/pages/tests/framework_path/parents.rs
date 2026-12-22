@@ -398,6 +398,30 @@ fn the_layout_menu_acts_on_the_selection_of_the_panel() {
     assert_eq!(pages(&h), [true; 4], "a page picked while a parent is edited goes before that parent");
 }
 
+/// Layout › Pages › Hide or Show Parent Items changes nothing where the panel's row is disabled, and says why.
+#[test]
+fn the_layout_row_hides_nothing_without_a_parent_behind() {
+    let mut h = panel(2, false, 2, true);
+    h.state_mut().run("layout.pages.applyParent", json!({"pages": [1], "parent": null})).unwrap();
+    steps(&mut h, 3);
+    let before = document(&h);
+    for (picked, why) in [(&["Page 2"][..], "has a parent"), (&["A-Parent"], "This parent"), (&["A-Parent", "B-Parent"], "None of these parents")] {
+        click(&mut h, picked[0]);
+        for more in &picked[1..] {
+            click_mods(&mut h, more, Modifiers::SHIFT);
+        }
+        crate::menus::activate(h.state_mut(), "layout.pages.parentItems", &serde_json::Value::Null);
+        steps(&mut h, 4);
+        assert_eq!(document(&h), before, "{picked:?}: {}", status(&h));
+        assert!(status(&h).contains(why), "{picked:?}: {}", status(&h));
+        let open = if picked[0] == "Page 2" { parent_pages_menu } else { right_click };
+        open(&mut h, picked[0]);
+        assert!(h.get_by_label("Hide Parent Items").accesskit_node().is_disabled(), "{picked:?}");
+        key(&mut h, Key::Escape);
+        key(&mut h, Key::Escape);
+    }
+}
+
 /// Color Label and Hide Parent Items act on every selected parent in one step, from the menu of one of them and from
 /// Layout › Pages; the menu of a parent that is not selected acts on that one alone.
 #[test]
