@@ -216,3 +216,39 @@ fn with_no_document_the_dialogs_edit_the_default_swatches() {
     h.state_mut().run("file.new", json!({})).unwrap();
     assert!(doc(&h).swatch("House Red").is_some() && doc(&h).swatch("House").is_none());
 }
+
+/// Add keeps the stops for a variation and numbers its name; Gradient Options changes the swatch itself, so what it fills
+/// follows, and a stop on a swatch stays on it.
+#[test]
+fn gradient_swatches_are_added_as_variations_and_edited_for_every_use() {
+    let _settings = designcraft_engine::colormgmt::lock_settings();
+    let gradient = |h: &Harness<'_, DesignApp>, name: &str| match swatch(h, name).value {
+        SwatchValue::Gradient { gradient } => gradient,
+        other => panic!("{name}: {other:?}"),
+    };
+    let mut h = new_dialog(app(), json!({"kind": "gradient", "name": "Sky"}));
+    let steps = kit::undo_steps(&h);
+    kit::click(&mut h, BUTTON, "Add", 0);
+    assert!(is_open(&h));
+    kit::type_and_commit(&mut h, "Opacity", 0, "40");
+    kit::click(&mut h, BUTTON, "Add", 0);
+    kit::click(&mut h, BUTTON, "Done", 0);
+    assert!(!is_open(&h));
+    assert_eq!(kit::undo_steps(&h), steps + 2);
+    let (sky, varied) = (gradient(&h, "Sky"), gradient(&h, "Sky 2"));
+    assert!(varied.stops[0].opacity < sky.stops[0].opacity);
+    assert_eq!(varied.stops[1], sky.stops[1]);
+
+    let mut app = app();
+    app.run("object.fill", json!({"swatch": "Fade"})).unwrap();
+    app.run("app.swatchOptionsDialog", json!({"name": "Fade"})).unwrap();
+    let mut h = kit::harness(app);
+    let before = gradient(&h, "Fade");
+    kit::type_and_commit(&mut h, "Opacity", 0, "40");
+    kit::click(&mut h, BUTTON, "OK", 0);
+    let after = gradient(&h, "Fade");
+    assert!(after.stops[0].opacity < before.stops[0].opacity);
+    assert_eq!((after.stops[0].swatch.as_deref(), &after.stops[1]), (Some("Brand"), &before.stops[1]));
+    let id = h.state().session.doc().unwrap().selection.items[0];
+    assert_eq!(doc(&h).item(id).unwrap().fill.swatch, "Fade");
+}

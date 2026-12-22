@@ -6,7 +6,9 @@
 
 pub mod color_drag;
 pub mod fill_stroke;
+pub(crate) mod gradient_ramp;
 pub(crate) mod printable_chip;
+pub(crate) mod stop_color;
 
 use designcraft_geom::Unit;
 use designcraft_geom::units::{format_measure, parse_measure};

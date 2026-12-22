@@ -1,4 +1,5 @@
-//! The swatch dialogs: New Color Swatch and New Tint Swatch, which add swatches until Done, and Swatch Options. They
+//! The swatch dialogs: New Color Swatch, New Tint Swatch and New Gradient Swatch, which add swatches until Done, and
+//! Swatch Options. They
 //! share one body, [`swatch_body`]: the name, then the fields of the swatch's kind ([`extension_body`]).
 //!
 //! A new kind of swatch joins with an arm in `extension_body` for its fields, one in `options::swatch_kind_of` and
@@ -7,6 +8,7 @@
 use super::Dialog;
 use super::color_forms::{flag, status, tr};
 use super::framework::Form;
+use super::gradient_form;
 use super::options::{Refusal, confirm_swatch_options};
 use crate::DesignApp;
 use crate::color_entry::{ColorEntry, EntryEdit, EntryMode, EntryOptions, EntryOutput, srgba};
@@ -34,7 +36,7 @@ const ADD: &str = "add";
 /// The draft field naming the field that takes the focus in the next pass.
 const FOCUS: &str = "focusField";
 
-/// New Color Swatch and New Tint Swatch. It opens with the focus in the name, or in the first channel while the name
+/// New Color Swatch, New Tint Swatch and New Gradient Swatch. It opens with the focus in the name, or in the first channel while the name
 /// follows the colour.
 pub(crate) const NEW_SWATCH: Form =
     Form::new(new_swatch).width(WIDTH).actions(&[("Add", ADD)]).letters(&['a']).accepts(accepts).initial_focus(Initial::Field);
@@ -58,16 +60,18 @@ pub(super) enum Mode {
 pub(crate) enum NewKind {
     Color,
     Tint,
+    Gradient,
 }
 
 impl NewKind {
-    const ALL: [NewKind; 2] = [NewKind::Color, NewKind::Tint];
+    const ALL: [NewKind; 3] = [NewKind::Color, NewKind::Tint, NewKind::Gradient];
 
     /// The draft's `kind`, which [`extension_body`] picks the fields by.
     pub(crate) fn id(self) -> &'static str {
         match self {
             NewKind::Color => "color",
             NewKind::Tint => "tint",
+            NewKind::Gradient => "gradient",
         }
     }
 
@@ -79,6 +83,7 @@ impl NewKind {
         match self {
             NewKind::Color => "New Color Swatch",
             NewKind::Tint => "New Tint Swatch",
+            NewKind::Gradient => "New Gradient Swatch",
         }
     }
 
@@ -87,6 +92,7 @@ impl NewKind {
         match self {
             NewKind::Color => color_draft(app, doc, p),
             NewKind::Tint => tint_draft(app, doc, p),
+            NewKind::Gradient => Ok(gradient_form::draft(app, doc, p)),
         }
     }
 
@@ -104,6 +110,7 @@ impl NewKind {
                 }
                 Ok(json!({"base": base, "tint": draft_tint(d)}))
             }
+            NewKind::Gradient => Ok(json!({"gradient": gradient_form::params(d)?})),
         }
     }
 }
@@ -112,6 +119,7 @@ impl NewKind {
 pub(super) fn title(d: &Dialog) -> &'static str {
     match NewKind::parse(&d.s("kind")) {
         Some(kind) if d.id == NEW_ID => kind.title(),
+        Some(NewKind::Gradient) => "Gradient Options",
         _ => "Swatch Options",
     }
 }
@@ -142,7 +150,7 @@ fn accepts(d: &Dialog) -> bool {
 pub(crate) fn open_new(app: &mut DesignApp, p: &Value) -> Result<Value, String> {
     let kind = match p.get("kind").and_then(Value::as_str) {
         None => NewKind::Color,
-        Some(id) => NewKind::parse(id).ok_or_else(|| format!("unknown kind {id} (color or tint)"))?,
+        Some(id) => NewKind::parse(id).ok_or_else(|| format!("unknown kind {id} (color, tint or gradient)"))?,
     };
     let (doc, _) = crate::panels::swatches::shown(app);
     let mut fields = kind.draft(app, &doc, p)?;
@@ -288,7 +296,7 @@ fn derive_name(d: &mut Dialog, mode: Mode) {
     }
 }
 
-fn say(d: &mut Dialog, text: String) {
+pub(super) fn say(d: &mut Dialog, text: String) {
     d.fields.insert("status".into(), json!(text));
     d.announce_status = true;
 }
@@ -303,7 +311,7 @@ fn refuse(d: &mut Dialog, refusal: Refusal) {
 // ---------- the body ----------
 
 /// The body can run to measure it, when it takes nothing from the draft.
-fn measuring(ui: &Ui) -> bool {
+pub(super) fn measuring(ui: &Ui) -> bool {
     ui.is_sizing_pass() || craft_ui_widgets::runtime::measure::active(ui.ctx())
 }
 
@@ -342,7 +350,7 @@ fn extension_body(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog, kind: &str, 
     let note = match kind {
         "color" | "paper" => return color_fields(app, ui, d),
         "tint" => return tint_fields(app, ui, d, mode),
-        "gradient" => "Edit the gradient's stops in the Gradient panel.",
+        "gradient" => return gradient_form::fields(app, ui, d),
         "fixed" => "This swatch can't be edited.",
         _ => "This swatch can't be edited here.",
     };
@@ -540,7 +548,11 @@ fn add_and_stay(app: &mut DesignApp, ui: &Ui, d: &mut Dialog) {
         Ok(made) => {
             let name = made.get("name").and_then(Value::as_str).unwrap_or_default();
             say(d, tr(app, "Added {name}").replace("{name}", &crate::rtl::isolate(name)));
-            if !name_follows_color(d) {
+            if d.s("kind") == "gradient" {
+                // The stops stay for a variation, whose name is the next number.
+                let (doc, _) = crate::panels::swatches::shown(app);
+                d.fields.insert("swatchName".into(), json!(gradient_form::next_name(&doc, name)));
+            } else if !name_follows_color(d) {
                 d.fields.insert("swatchName".into(), json!(""));
                 d.fields.insert("nameTyped".into(), json!(false));
             }
@@ -564,7 +576,7 @@ fn add_and_stay(app: &mut DesignApp, ui: &Ui, d: &mut Dialog) {
 /// What the draft would add, without a name made from the rest.
 fn content(d: &Dialog) -> Value {
     let name = if name_derived(d, Mode::New) { Value::Null } else { json!(d.s("swatchName").trim()) };
-    json!([name, d.fields.get("color"), d.s("colorType"), d.fields.get("base"), d.fields.get("tint")])
+    json!([name, d.fields.get("color"), d.s("colorType"), d.fields.get("base"), d.fields.get("tint"), d.fields.get("gradient")])
 }
 
 /// Adds the draft's swatch.

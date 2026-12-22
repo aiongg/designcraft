@@ -1,4 +1,4 @@
-//! The paint every colour drag carries: a swatch row, a Fill or Stroke box, the Gradient panel's thumbnail and box, or a
+//! The paint every colour drag carries: a swatch row, a Fill or Stroke box, the Gradient panel's Gradient Fill box, or a
 //! single colour. The canvas, the Swatches list and the gradient ramp take it. A swatch's name means something only in the
 //! document it was dragged from, which the drag carries: a target in another document has the swatch brought in. Rows of
 //! the Swatches list also carry the names of every row dragged, which another document's tab takes as a copy.

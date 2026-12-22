@@ -466,9 +466,7 @@ impl<'a> Ex<'a> {
             el.set("ImageRenderingIntent", rendering_intent_out(intent));
         }
         // The swatch that colours a greyscale or bitmap image; written only when it exists.
-        if !g.fill.is_none()
-            && self.swatch_ids.contains_key(&g.fill.swatch)
-        {
+        if !g.fill.is_none() && self.swatch_ids.contains_key(&g.fill.swatch) {
             let (fill, tint) = self.paint(&g.fill.swatch, g.fill.tint, || false);
             el.set("FillColor", fill);
             el.set("FillTint", tint);

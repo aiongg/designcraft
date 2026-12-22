@@ -25,6 +25,7 @@ mod find_glyph;
 pub(crate) mod find_missing;
 pub(crate) mod frame_forms;
 pub(crate) mod framework;
+mod gradient_form;
 pub(crate) mod import_forms;
 mod layout_forms;
 pub(crate) mod link_forms;
