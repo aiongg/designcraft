@@ -148,7 +148,9 @@ fn copy_from_document(s: &mut Session, p: &Value) -> Result<Value> {
     if s.doc()?.interaction.is_some() {
         return Err(bad(COPY, "this document has a change in progress: finish or cancel it first"));
     }
-    let source = crate::cmd::object::CopySource::other(&src, s.documents().get(from).and_then(|st| st.path.as_deref()), s.doc()?.path.as_deref());
+    let from_file = s.documents().get(from).and_then(|st| st.path.as_deref());
+    let source = crate::cmd::object::CopySource::other(&src, from_file, s.doc()?.path.as_deref());
+    let src = crate::cmd::native_links::for_paste(s, src, from_file.map(std::path::Path::new));
     s.edit(|d, _| {
         let mut op = CopiedFieldNames::from_source(source);
         let (page, warnings) = copy_pages(d, &src, &pages, at, &mut op)?;

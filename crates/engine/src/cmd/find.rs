@@ -835,7 +835,7 @@ fn change_clipboard(s: &Session, p: &Value, rep: &Replacement) -> Result<ChangeC
             sl.delete(i..i + n);
         }
         out.left_out = sl.text.len() < slice.text.len();
-        out.slice = Some((sl, source.clone()));
+        out.slice = Some((sl, super::native_links::for_paste(s, source.clone(), None)));
     }
     if unformatted || out.slice.is_none() {
         // An empty `clipboard` is a clipboard without text: the copy made here was replaced.

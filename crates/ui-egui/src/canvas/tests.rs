@@ -1641,6 +1641,45 @@ fn objects_copied_here_still_paste_as_objects_until_another_image_is_copied() {
     assert_eq!(pasted_image(&app).map(|(px, _)| px), Some((40, 30)), "an image copied since then");
 }
 
+#[test]
+fn image_files_copied_in_a_file_manager_are_placed_ahead_of_the_text_that_names_them() {
+    let dir = tempfile::TempDir::new().unwrap();
+    let (photo, other, notes) = (dir.path().join("my photo.png"), dir.path().join("b.png"), dir.path().join("notes.txt"));
+    for path in [&photo, &other] {
+        std::fs::write(path, designcraft_engine::cmd::pasted_png(4, 4, vec![200; 64]).unwrap()).unwrap();
+    }
+    std::fs::write(&notes, "words").unwrap();
+    let (clip, services) = fake_clipboard(None, None);
+    let mut app = DesignApp::new(designcraft_engine::Session::new(), services);
+    app.native_menu = true;
+    app.run("file.new", json!({})).unwrap();
+    let mut paste = |text: &str, image, files: &[&std::path::PathBuf]| {
+        copy_elsewhere(&clip, Some(text), image);
+        clip.borrow_mut().files = files.iter().map(|file| (*file).clone()).collect();
+        let before = app.session.doc().unwrap().doc.spreads[0].items.len();
+        crate::menus::activate(&mut app, "edit.paste", &Value::Null);
+        let st = app.session.doc().unwrap();
+        let graphics = st.selection.items.iter().filter(|id| matches!(st.doc.item(**id).unwrap().content, designcraft_doc::Content::Graphic(_)));
+        (graphics.count(), st.doc.spreads[0].items.len() - before, app.ui.status.clone())
+    };
+    // Paths as text, and the icon some file managers add: every image, and the other file by name.
+    let paths = format!("{}\n{}\n{}", photo.display(), other.display(), notes.display());
+    let (graphics, added, status) = paste(&paths, Some((8, 6)), &[&photo, &other, &notes]);
+    assert_eq!((graphics, added), (2, 2));
+    assert!(status.contains("notes.txt: not an image"), "{status}");
+    // Names only.
+    assert_eq!(paste("my photo.png", None, &[&photo]).0, 1);
+    // Text of its own, and files that are no images beside their path, paste as text.
+    let (graphics, added, _) = paste("Some words", None, &[&photo]);
+    assert_eq!((graphics, added), (0, 1));
+    let (graphics, added, _) = paste(&notes.display().to_string(), None, &[&notes]);
+    assert_eq!((graphics, added), (0, 1));
+    // With no text either, they are refused by name.
+    let (_, added, status) = paste("", None, &[&notes]);
+    assert_eq!(added, 0);
+    assert!(status.contains("notes.txt: not an image"), "{status}");
+}
+
 /// The path or graphic the last paste selected: its shape and whether it holds a graphic.
 fn selected_shape(app: &DesignApp) -> (designcraft_doc::Shape, bool) {
     let st = app.session.doc().unwrap();

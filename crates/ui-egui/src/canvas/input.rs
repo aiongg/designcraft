@@ -648,7 +648,7 @@ fn canvas_events(app: &mut DesignApp, ui: &egui::Ui, wants_text: bool, vi: desig
             }
             // A clipboard image with no text (a screenshot, an image copied in a browser).
             egui::Event::PasteImage(image) => {
-                let _ = app.paste_clipboard_image(crate::ClipboardImage::from_color_image(&image));
+                let _ = app.paste_key_image(&image);
             }
             egui::Event::Copy | egui::Event::Cut if wants_text => {
                 // `run` puts the copied text on the system clipboard.
@@ -811,7 +811,7 @@ pub(crate) fn forwarded_keys(app: &mut DesignApp, events: Vec<egui::Event>, modi
             (egui::Event::Cut, _) if !app.native_menu => ("edit.cut", serde_json::Value::Null),
             (egui::Event::Paste(t), _) if !app.native_menu => ("edit.paste", json!({"text": t})),
             (egui::Event::PasteImage(image), _) => {
-                let _ = app.paste_clipboard_image(crate::ClipboardImage::from_color_image(&image));
+                let _ = app.paste_key_image(&image);
                 continue;
             }
             (egui::Event::Key { key, pressed: true, modifiers, .. }, _) => {

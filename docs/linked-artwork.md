@@ -9,7 +9,8 @@ A graphic placed from a file is linked to it. The document stores the link, a sm
 | A file on disk (`file.place {path}`): rasters, PDF, EPS, SVG, PSD, and the other file types Place accepts | Linked |
 | A PNG, JPEG, GIF, WebP, BMP or TIFF file of at most 48 KiB, by the type read from its bytes | Auto-embedded: the bytes are saved in the document and the link still follows the file |
 | `file.place {path, embed: true}` | Embedded |
-| Bytes with no file: paste, drag of bytes, base64 placements | Embedded |
+| Image files copied in a file manager and pasted | As `file.place {path}` stores them |
+| Bytes with no file: a pasted bitmap, PDF or EPS, drag of bytes, base64 placements | Embedded |
 | Any placement on the web build | Embedded |
 | IDML and INDD imports | Linked, using the graphics the file references; the stored preview is the proxy when it shows the whole image, else the proxy is made from the file (a partial preview stands in only when that fails) |
 
@@ -18,6 +19,13 @@ Video and audio link as well, but have no image proxy (the poster frame is used 
 Placing reads each file once and links the graphic to it at once. The bytes just read stay in memory for drawing. When the file has a usable size and modification time, Place leaves both hashing and proxy generation to the background. If the time is missing or too recent to identify the bytes (within 2 seconds), Place records a hash from the bytes it already read so an immediate Save can still find the unchanged original. The background job makes any deferred hashes and proxies in placement order. Opening an IDML or INDD file does the same: its graphics link to their files at once, and the job makes their proxies after the document shows, except those whose package preview shows only part of the image, whose proxies are made during the open. A save before that job finishes makes any missing proxies; links with a usable fingerprint may still be saved without a hash. When reopened, those links are checked by size and time and hashed in the background.
 
 Linked bytes are read when a render, export or check needs them. They are held in a shared cache of 512 MiB; a file larger than the cache is read for one use and not kept. A linked file larger than 1 GiB is not loaded.
+
+## Copy and paste
+
+- **Between DesignCraft documents and windows** a graphic keeps everything it carries: its link and status, fitting options, crop, clipping path, layer options, wrap and swatch. The link's relative path is recorded for the folder of the document it is pasted into; a document that was never saved records it at its first save. A missing link pastes as missing.
+- **Into another app**, a Craft app included, the copy is a picture only, without the link and these attributes. Place the file there to bring in the full file.
+- **From another app**, a PDF or EPS on the clipboard pastes ahead of a bitmap of the same copy. `edit.pasteImage {prefer: "bitmap"}` in an application window takes the bitmap instead. Either is embedded.
+- **Files copied in a file manager**: each image file is placed at its actual size, all in one undo step, each a little right and down of the one before. Files that aren't images, over 256 MB or over 64 million pixels are named on the status line and left out. The image files paste ahead of text that only names them.
 
 ## Proxies
 
