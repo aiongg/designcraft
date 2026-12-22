@@ -69,6 +69,7 @@ mod pdfx;
 mod pdfx1a;
 mod svg_options;
 mod transitions;
+mod version;
 pub use export::{
     BookletKind, BookletOptions, GrayPage, booklet_pairs, drawn_children, export_booklet, export_pdf, export_pdf_with_report, gray_pdf,
     item_exported, layer_exported, merge_pdfs, print_color, sheet_spreads, shown_parent_items,
@@ -76,6 +77,7 @@ pub use export::{
 pub use pdfx::{check_pdfx4, has_rgb_groups, make_pdfx4, pdfx_version};
 pub use pdfx1a::check_pdfx1a;
 pub use transitions::{add_blend_space, add_catalog_entries, add_page_entries, add_transitions, first_page_ref};
+pub use version::mark_pdf13;
 
 /// PDF standard to target.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -150,8 +152,8 @@ impl Default for Marks {
 }
 
 pub use craft_pdf::settings::{
-    ColorConversion, CompressionSettings, DOCUMENT_CMYK, Downsample, ImageCodec, ImageCompression, JpegQuality, MonoCodec, MonoCompression,
-    OutputSettings,
+    ColorConversion, Compatibility, CompressionSettings, DOCUMENT_CMYK, Downsample, ImageCodec, ImageCompression, JpegQuality, MonoCodec,
+    MonoCompression, OutputSettings,
 };
 
 /// The JPEG quality (1–100) an Image Quality choice is written at.
@@ -234,6 +236,10 @@ pub struct PdfOptions {
     pub bleed: bool,
     pub marks: Marks,
     pub standard: Standard,
+    /// The PDF version asked for; `None` is the standard's. Read [`Self::version`]. PDF 1.3 has no
+    /// transparency and this writer doesn't flatten (except for PDF/X-1a): it writes the file with
+    /// the PDF 1.4 settings, and the caller flattens it and then calls [`mark_pdf13`].
+    pub compatibility: Option<Compatibility>,
     /// Write colour and greyscale images whose class's codec is `auto` as JPEG quality 90 when
     /// they have no transparency. A JPEG is passed through unchanged unless it is downsampled or
     /// converted; a CMYK raster (placed, or converted into the Output destination) is never made
@@ -285,6 +291,7 @@ impl Default for PdfOptions {
             bleed: false,
             marks: Marks::NONE,
             standard: Standard::None,
+            compatibility: None,
             compress_images: false,
             compression: CompressionSettings::default(),
             output: OutputSettings::default(),

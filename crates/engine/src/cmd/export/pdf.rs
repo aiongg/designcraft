@@ -3,7 +3,7 @@ use super::formats::write_file;
 use super::{EngineError, Marks, PdfOptions, Result, Session, Standard, Value, bad, json, str_param};
 use designcraft_doc::FlattenerSettings;
 use designcraft_doc::page_range::{PageNumbering, resolve_page_range};
-use designcraft_pdf::{CompressionSettings, ImageCodec, ImageCompression, MonoCompression, OutputSettings};
+use designcraft_pdf::{Compatibility, CompressionSettings, ImageCodec, ImageCompression, MonoCompression, OutputSettings};
 
 /// The `pages` parameter: a range string of positions ("1-3,5"), a list or a number of 1-based
 /// positions. A range of section page names is turned into positions before this, by
@@ -139,6 +139,22 @@ fn output_param(id: &str, p: &Value) -> Result<OutputSettings> {
     Ok(output)
 }
 
+/// The `compatibility` parameter: the PDF version of the file, one `standard` can be. `None` is
+/// the standard's own.
+fn compatibility_param(id: &str, p: &Value, standard: Standard) -> Result<Option<Compatibility>> {
+    let v = match p.get("compatibility") {
+        None | Some(Value::Null) => return Ok(None),
+        Some(v) => v,
+    };
+    let all = Standard::None.versions();
+    let version = v.as_str().and_then(Compatibility::from_id).filter(|c| all.contains(c)).ok_or_else(|| {
+        let ids: Vec<&str> = all.iter().map(|c| c.id()).collect();
+        bad(id, format!("`compatibility` must be one of {} (as text), not {v}", ids.join(", ")))
+    })?;
+    standard.check_version(version).map_err(|e| bad(id, e))?;
+    Ok(Some(version))
+}
+
 pub(crate) fn options(p: &Value, page_count: usize) -> Result<PdfOptions> {
     options_for("file.exportPdf", p, page_count)
 }
@@ -166,6 +182,7 @@ pub(crate) fn options_for(id: &str, p: &Value, page_count: usize) -> Result<PdfO
         Some(s) => Standard::parse(s).ok_or_else(|| bad(id, format!("unknown standard `{s}` (none, x4, x1a, a2b)")))?,
         None => Standard::None,
     };
+    let compatibility = compatibility_param(id, p, standard)?;
     let created = match p.get("created") {
         None | Some(Value::Null) => None,
         Some(v) => Some(v.as_i64().ok_or_else(|| bad(id, "`created`: Unix seconds, an integer"))?),
@@ -178,6 +195,7 @@ pub(crate) fn options_for(id: &str, p: &Value, page_count: usize) -> Result<PdfO
         bleed,
         marks,
         standard,
+        compatibility,
         compress_images,
         compress: compression.compress_text,
         compression,
@@ -344,6 +362,9 @@ pub(crate) fn print_pdf(
 ) -> Result<designcraft_pdf::ExportReport> {
     // PDF/X-1a: craft-prepress flattens the PDF in its inks, at the settings' resolution.
     let x1a = opts.standard == Standard::PdfX1a;
+    if opts.version() == Compatibility::Pdf13 && !x1a {
+        return Err(EngineError::Other("PDF 1.3 has no transparency, and this build can't flatten a file for it yet: use PDF 1.4 or later".into()));
+    }
     let ppi = flatten_with.map(crate::flattener::renderer_ppi);
     let mut opts = opts.clone();
     if x1a {

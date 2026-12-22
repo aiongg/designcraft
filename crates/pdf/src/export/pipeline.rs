@@ -2,6 +2,7 @@ use super::common::{tf, to_path};
 use super::images::ImageContentCache;
 use super::metadata::{date_time, export_time, file_info_metadata};
 use super::*;
+use crate::Compatibility;
 
 /// Export `doc` as PDF bytes.
 pub fn export_pdf(doc: &Document, cache: &Cache, opts: &PdfOptions) -> Result<Vec<u8>> {
@@ -176,9 +177,10 @@ pub(crate) fn form_fields_exported(standard: Standard) -> bool {
 }
 
 /// Whether buttons carry their actions as push-button fields with event actions: an interactive
-/// PDF of a standard that takes form fields. Otherwise a button keeps one link annotation.
+/// PDF of a standard that takes form fields, at a version with optional content (PDF 1.5), which
+/// showing and hiding objects needs. Otherwise a button keeps one link annotation.
 pub(crate) fn buttons_interactive(opts: &PdfOptions) -> bool {
-    opts.media && form_fields_exported(opts.standard)
+    opts.media && opts.version().has_layers() && form_fields_exported(opts.standard)
 }
 
 /// Form fields (Buttons and Forms) and, for interactive PDF, video and sound; not in PDF/X
@@ -199,7 +201,12 @@ fn add_form_fields(
     interactive: bool,
 ) -> bool {
     let fields = crate::forms::collect(doc, sheets);
-    let media = if opts.media { crate::forms::collect_media(doc, sheets) } else { Vec::new() };
+    let mut media = if opts.media { crate::forms::collect_media(doc, sheets) } else { Vec::new() };
+    // Screen annotations and the renditions they play are PDF 1.5.
+    if !media.is_empty() && !opts.version().has_layers() && form_fields_exported(opts.standard) {
+        warnings.push(format!("PDF {}: video and sound were left out (they need PDF 1.5 or later)", opts.version().id()));
+        media.clear();
+    }
     let buttons = interactive && crate::forms::actions::any(doc, sheets);
     // The button pass also hides the widgets of form fields that start hidden.
     let actions = buttons || (interactive && crate::forms::actions::any_hidden_field(doc, sheets));
@@ -320,7 +327,9 @@ fn left_out_warning(doc: &Document, sheets: &[Sheet], opts: &PdfOptions, failed:
         });
     }
     (n > 0).then(|| {
-        if form_fields_exported(opts.standard) {
+        if form_fields_exported(opts.standard) && opts.media && !opts.version().has_layers() {
+            format!("PDF {}: {n} button actions were left out (they need PDF 1.5 or later)", opts.version().id())
+        } else if form_fields_exported(opts.standard) {
             format!("{n} button actions were left out: only an interactive PDF carries them")
         } else {
             format!("{}: {n} button actions were left out", opts.standard.label())
@@ -341,12 +350,15 @@ fn export_with_form_fields(
     crate::check_compression(&opts.compression)?;
     crate::check_output(&opts.output)?;
     let sheets = sheets(doc, opts)?;
-    let (version, archival) = match opts.standard {
-        Standard::None => (PdfVersion::Pdf17, None),
+    let version = match opts.version() {
         // PDF/X-1a starts as the PDF/X-4 print file, then is flattened.
-        Standard::PdfX4 | Standard::PdfX1a => (PdfVersion::Pdf16, None),
-        Standard::PdfA2b => (PdfVersion::Pdf17, Some(Archival::A2_B)),
+        _ if opts.standard == Standard::PdfX1a => PdfVersion::Pdf16,
+        Compatibility::Pdf13 | Compatibility::Pdf14 => PdfVersion::Pdf14,
+        Compatibility::Pdf15 => PdfVersion::Pdf15,
+        Compatibility::Pdf16 => PdfVersion::Pdf16,
+        Compatibility::Pdf17 | Compatibility::Pdf20 => PdfVersion::Pdf17,
     };
+    let archival = (opts.standard == Standard::PdfA2b).then_some(Archival::A2_B);
     let configuration = write::configuration(version, archival)?;
     let mut warnings = Vec::new();
     // Output: colour conversion to a CMYK destination; PDF/A stays RGB. Into sRGB the export
@@ -554,6 +566,9 @@ fn export_with_form_fields(
             None => warnings.push("the PDF document title viewer preference couldn't be set".into()),
         }
     }
+    if opts.standard == Standard::PdfX1a && opts.version() == Compatibility::Pdf13 {
+        bytes = crate::mark_pdf13(&bytes).ok_or_else(|| PdfError::Write("PDF/X-1a: the file couldn't be marked as PDF 1.3".into()))?;
+    }
     warnings.dedup();
     Ok(ExportReport { bytes, pages: sheets.len(), warnings })
 }
@@ -578,7 +593,7 @@ fn page_graphics(doc: &Document, sheets: &[Sheet]) -> Vec<crate::pdfx1a::PageGra
 
 /// `data` with its `%PDF-x.y` header (within the first 1024 bytes, where readers look for it)
 /// changed from `from` to `to`, both the same length. `None` when the header isn't `from`.
-pub(super) fn relabel_pdf_header(data: &[u8], from: &[u8], to: &[u8]) -> Option<Vec<u8>> {
+pub(crate) fn relabel_pdf_header(data: &[u8], from: &[u8], to: &[u8]) -> Option<Vec<u8>> {
     if from.len() != to.len() {
         return None;
     }

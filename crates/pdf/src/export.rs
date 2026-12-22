@@ -50,6 +50,7 @@ use images::{CmykImage, GreyImage, ImageContentCache, OrientedImage, RasterMode,
 pub(crate) use metadata::civil;
 #[cfg(test)]
 pub(crate) use pipeline::export_pdf_with_cms;
+pub(crate) use pipeline::relabel_pdf_header;
 pub(crate) use pipeline::{MARK_LEN, Sheet, exported_items, mark_start};
 pub use pipeline::{
     drawn_children, export_pdf, export_pdf_with_report, item_exported, layer_exported, print_color, sheet_spreads, shown_parent_items,
@@ -212,8 +213,9 @@ impl krilla::image::CustomImage for CoverageImage {
 }
 
 impl RasterMode {
-    fn for_standard(standard: Standard) -> Self {
-        Self { interpolate: standard == Standard::None, tag_rgb: standard.is_pdfx() }
+    /// For a file of `standard` that is written as `version`.
+    fn for_file(standard: Standard, version: PdfVersion) -> Self {
+        Self { interpolate: standard == Standard::None, tag_rgb: standard.is_pdfx() || version < PdfVersion::Pdf17, version }
     }
 }
 
