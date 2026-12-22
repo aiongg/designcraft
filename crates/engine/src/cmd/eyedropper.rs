@@ -10,7 +10,8 @@ mod type_look;
 
 use std::sync::Arc;
 
-use designcraft_doc::{CellAddr, CharAttrs, CharFormat, Document, ItemId, Selection, SpreadRef, StoryId, SwatchClash, TextSel};
+use designcraft_color::Swatch;
+use designcraft_doc::{CellAddr, CharAttrs, CharFormat, Document, ItemId, Selection, SpreadRef, StoryId, SwatchAdoption, SwatchClash, TextSel};
 use designcraft_geom::Point;
 use designcraft_tools::EyedropperLoad;
 use serde_json::{Value, json};
@@ -20,6 +21,7 @@ pub use options::{ATTRIBUTES, Attribute, AttributeSet, EyedropperOptions};
 use options::{Attr, Attrs};
 use type_look::TypeLook;
 
+use super::paint::Painted;
 use super::text::Target;
 use super::{CommandSpec, always, bad, bool_or, cmd, has_doc, id_param, point_param, spread_param, str_param};
 use crate::{EngineError, Result, Session};
@@ -31,6 +33,9 @@ const TYPE_ONLY: &str = "The loaded attributes are type attributes. Click or dra
 const ONE_STORY: &str = "Select within one story";
 const EMPTY: &str = "The Eyedropper is empty. Click an object or text to load it.";
 const NO_EPS: &str = "EPS graphics can't be sampled. Place a PDF or SVG instead.";
+const NOT_HELD: &str = "The Eyedropper doesn't hold the attributes to apply";
+const UNCHANGED: &str = "Nothing changed: the attributes were already there";
+const SOME_LOCKED: &str = "Locked objects were left as they are";
 const NOT_ONE: &str = "Select one object, or text, to pick up its attributes";
 const NO_FILL: &str = "That object has no fill color";
 const NO_STROKE: &str = "That object has no stroke color";
@@ -111,6 +116,34 @@ impl Loaded {
         if s.active().is_some_and(|d| d.uid == self.doc) { SwatchClash::Keep } else { SwatchClash::Number }
     }
 
+    /// The adoption that brings the swatches of one command into the active document `d`, shared by all its targets. In the
+    /// source document a swatch gone by name was renamed when `d` has one the source hadn't with the same definition.
+    fn adoption(&self, s: &Session, d: &Document) -> SwatchAdoption {
+        let mut op = SwatchAdoption::new(self.clash(s));
+        if op.clash != SwatchClash::Keep {
+            return op;
+        }
+        let mut gone: Vec<Swatch> = self.library.swatches.iter().filter(|w| d.swatch(&w.name).is_none()).cloned().collect();
+        let new: Vec<&Swatch> = d.swatches.iter().filter(|w| self.library.swatch(&w.name).is_none()).collect();
+        // A tint or gradient is found once what it is made from is.
+        loop {
+            let found: Vec<(String, String)> =
+                gone.iter().filter_map(|w| new.iter().find(|n| n.same_definition(w)).map(|n| (w.name.clone(), n.name.clone()))).collect();
+            if found.is_empty() {
+                return op;
+            }
+            gone.retain(|w| !found.iter().any(|(was, _)| *was == w.name));
+            for w in &mut gone {
+                w.map_references(&mut |name| {
+                    if let Some((_, now)) = found.iter().find(|(was, _)| was == name) {
+                        name.clone_from(now);
+                    }
+                });
+            }
+            op.renamed.extend(found);
+        }
+    }
+
     fn on(&self) -> Attrs {
         match &self.load {
             Load::Object(l) => l.on,
@@ -155,14 +188,14 @@ impl Session {
         AttributeSet::ALL.into_iter().filter(|set| on.list().any(|a| a.set == *set)).map(AttributeSet::name).collect()
     }
 
-    /// What the Eyedropper did since the last call.
+    /// What the last Eyedropper command did, unless it was taken already.
     pub fn take_eyedropper_notices(&mut self) -> Vec<EyedropperNotice> {
         std::mem::take(&mut self.eyedropper.notices)
     }
 
     pub(crate) fn empty_eyedropper(&mut self) {
         if self.eyedropper.loaded.take().is_some() {
-            self.eyedropper.notices.push("Eyedropper empty".into());
+            self.eyedropper.notices = vec!["Eyedropper empty".into()];
         }
     }
 }
@@ -183,7 +216,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Load Eyedropper",
             [],
             None,
-            "{from?: id | {frame, point} (the text there) | {at: [x,y] (spread coords), spread?, id?} (the colour of the placed graphic there, with the attributes of its frame; where none shows, the attributes of object `id`), doc?: index of the open document `from` is in, target?: fill|stroke (which colour `shift` and a sampled colour mean, default fill), shift?: bool (only that colour, or of text only the paragraph attributes), apply?: bool (to the selection; with nothing selected, to new objects; default: when the Eyedropper is empty)} → {loaded: {object, text, colour}, applied: n} — loads the Eyedropper with the attributes chosen in tool.eyedropperSettings; without `from`, those of the selected object or the start of the selected text, applied to nothing",
+            "{from?: id | {frame, point} (the text there) | {at: [x,y] (spread coords), spread?, id?} (the colour of the placed graphic there, with the attributes of its frame; where none shows, the attributes of object `id`), doc?: index of the open document `from` is in, target?: fill|stroke (which colour `shift` and a sampled colour mean, default fill), shift?: bool (only that colour, or of text only the paragraph attributes), apply?: bool (to the selection; with nothing selected, to new objects; default: when the Eyedropper is empty)} → {loaded: {object, text, colour}, applied: how many objects or texts changed} — loads the Eyedropper with the attributes chosen in tool.eyedropperSettings; without `from`, those of the selected object or the start of the selected text, applied to nothing",
             has_doc,
             pick_up
         ),
@@ -192,7 +225,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Eyedropper",
             [],
             None,
-            "{to?: id | [ids] | {frame, point} (the paragraph there) | {frame, point, end, endFrame?} (the text between two points) | {at, spread?, id} (as id), target?: fill|stroke (the colour `shift` means, default fill), shift?: bool (only that colour, or of type attributes only the paragraph's), onSource?: pickUp (on the very object or text the attributes came from: load it again and apply it to the selection)} → {applied: n} — gives the loaded attributes to `to`, which becomes the selection, or without `to` to the selection",
+            "{to?: id | [ids] | {frame, point} (the paragraph there) | {frame, point, end, endFrame?} (the text between two points) | {at, spread?, id} (as id), target?: fill|stroke (the colour `shift` means, default fill), shift?: bool (only that colour, or of type attributes only the paragraph's), onSource?: pickUp (on the very object or text the attributes came from: load it again and apply it to the selection)} → {applied: how many objects or texts changed} — gives the loaded attributes to `to`, which becomes the selection, or without `to` to the selection",
             has_doc,
             apply
         ),
@@ -333,6 +366,12 @@ fn chosen(on: Attrs) -> Result<Attrs> {
     if on.is_empty() { Err(EngineError::Other(NONE_CHOSEN.into())) } else { Ok(on) }
 }
 
+/// The attributes to apply: the `ticked` ones the Eyedropper holds.
+fn held(holds: Attrs, ticked: Attrs) -> Result<Attrs> {
+    let on = chosen(ticked)?.and(holds);
+    if on.is_empty() { Err(EngineError::Other(NOT_HELD.into())) } else { Ok(on) }
+}
+
 fn pick_up(s: &mut Session, p: &Value) -> Result<Value> {
     const ID: &str = "eyedropper.pickUp";
     let from = Place::param(p, "from", ID)?;
@@ -353,7 +392,7 @@ fn pick_up(s: &mut Session, p: &Value) -> Result<Value> {
 fn load_and_apply(s: &mut Session, from: Option<&Place>, other: Option<usize>, mode: Mode, apply: bool) -> Result<Value> {
     s.step_label = Some("Eyedropper");
     // The objects about to be coloured don't tint the colour sampled for them.
-    let hidden = if apply && other.is_none() { s.doc()?.selection.items.clone() } else { vec![] };
+    let hidden = if apply && other.is_none() { selected_objects(s.doc()?).into_iter().flatten().map(Painted::id).collect() } else { vec![] };
     let mut notices = Vec::new();
     let loaded = match other {
         Some(i) => s.in_document(i, |s| load(s, from, mode, vec![], &mut notices)),
@@ -364,8 +403,8 @@ fn load_and_apply(s: &mut Session, from: Option<&Place>, other: Option<usize>, m
     notices.insert(0, "Eyedropper loaded".into());
     let applied = if apply {
         match apply_to_selection(s, &loaded, mode.slot) {
-            Ok((n, notice)) => {
-                notices.extend(notice);
+            Ok((n, said)) => {
+                notices.extend(said);
                 n
             }
             // The Eyedropper is loaded all the same.
@@ -378,7 +417,7 @@ fn load_and_apply(s: &mut Session, from: Option<&Place>, other: Option<usize>, m
     } else {
         0
     };
-    s.eyedropper.notices.append(&mut notices);
+    s.eyedropper.notices = notices;
     Ok(json!({
         "loaded": {
             "object": matches!(loaded.load, Load::Object(_)),
@@ -394,9 +433,14 @@ fn load(s: &Session, from: Option<&Place>, mode: Mode, hidden: Vec<ItemId>, noti
     let st = s.doc()?;
     let d = &st.doc;
     let (load, source) = match from {
-        None => match (st.selection.items.as_slice(), st.selection.text) {
-            ([id], _) => (object_load(s, d, *id, mode, None, notices)?, Source::Object(*id)),
-            ([], Some(t)) => type_load(s, d, (t.story, t.range().start, t.cell), mode)?,
+        None => match (selected_objects(st).as_deref(), st.selection.text) {
+            (Some([one]), _) => (object_load(s, d, one.id(), mode, None, notices)?, Source::Object(one.id())),
+            (None, Some(t)) => {
+                // The first selected character, or the one a caret is at.
+                let text = &d.text_story(t.story, t.cell).ok_or(designcraft_doc::DocError::NoStory(t.story))?.text;
+                let at = if t.is_caret() { super::text::char_shown_at(text, t.focus) } else { t.range().start };
+                type_load(s, d, (t.story, at, t.cell), mode)?
+            }
             _ => return Err(EngineError::Other(NOT_ONE.into())),
         },
         Some(Place::Objects(ids)) => {
@@ -408,7 +452,7 @@ fn load(s: &Session, from: Option<&Place>, mode: Mode, hidden: Vec<ItemId>, noti
             None => {
                 let id = id.ok_or_else(|| bad("eyedropper.pickUp", "no placed graphic shows at the point"))?;
                 let load = object_load(s, d, id, mode, None, notices)?;
-                let eps = d.item(id).and_then(|it| it.graphic()).and_then(|g| d.assets.get(&g.asset)).is_some_and(|a| a.is_eps());
+                let eps = Painted::Item(id).item(d).and_then(|it| it.graphic()).and_then(|g| d.assets.get(&g.asset)).is_some_and(|a| a.is_eps());
                 if eps {
                     notices.push(NO_EPS.into());
                 }
@@ -429,7 +473,7 @@ fn type_load(s: &Session, d: &Document, (story, at, cell): (StoryId, usize, Opti
     let on = chosen(mode.text(s))?;
     let text = d.text_story(story, cell).ok_or(designcraft_doc::DocError::NoStory(story))?;
     let look = TypeLook::of(d, text, at, on).ok_or(designcraft_doc::DocError::NoStory(story))?;
-    Ok((Load::Text(Box::new(look)), Source::Text { story, cell, para: text.para_at(at), format: Box::new(text.char_format_at(at).clone()) }))
+    Ok((Load::Text(Box::new(look)), Source::Text { story, cell, para: text.para_at(at), format: Box::new(text.char_format_of(at).clone()) }))
 }
 
 /// The attributes of object `id`, its front colour replaced by `sampled`.
@@ -438,10 +482,10 @@ fn object_load(
     d: &Document,
     id: ItemId,
     mode: Mode,
-    sampled: Option<designcraft_color::Color>,
+    sampled: Option<super::style::ScreenColor>,
     notices: &mut Vec<EyedropperNotice>,
 ) -> Result<Load> {
-    let src = d.item(id).ok_or(designcraft_doc::DocError::NoItem(id))?;
+    let src = Painted::Item(id).item(d).ok_or(designcraft_doc::DocError::NoItem(id))?;
     let mut on = chosen(mode.objects(s))?;
     let sampled = sampled.filter(|_| on.has(mode.slot.attrs().0)).map(|c| (mode.slot, c));
     // A shape can still name a deleted swatch.
@@ -469,20 +513,23 @@ fn object_load(
 // ---------------------------------------------------------------------------------------------------------------------
 // Applying
 
-/// What an apply changed: how many objects or texts, and what to say about it.
-type Applied = (usize, Option<EyedropperNotice>);
+/// How many objects or texts an apply changed, and what to say about it.
+type Applied = (usize, Vec<EyedropperNotice>);
 
-fn applied_to_objects(n: usize) -> Applied {
-    let notice = match n {
-        0 => None,
-        1 => Some("Applied to 1 object".into()),
-        _ => Some(EyedropperNotice { text: "Applied to {} objects", value: Some(n.to_string()) }),
-    };
-    (n, notice)
+fn applied_to_objects(changed: usize, locked: bool) -> Applied {
+    let mut said = vec![match changed {
+        0 => UNCHANGED.into(),
+        1 => "Applied to 1 object".into(),
+        _ => EyedropperNotice { text: "Applied to {} objects", value: Some(changed.to_string()) },
+    }];
+    if locked {
+        said.push(SOME_LOCKED.into());
+    }
+    (changed, said)
 }
 
-fn applied_to_text(n: usize) -> Applied {
-    (n, (n > 0).then(|| "Applied to the text".into()))
+fn applied_to_text(changed: usize) -> Applied {
+    (changed, vec![if changed == 0 { UNCHANGED } else { "Applied to the text" }.into()])
 }
 
 /// Make `doc` the document, when it `changed`, and `selection` the selection. Nothing changed leaves no undo step.
@@ -504,30 +551,47 @@ fn finish(s: &mut Session, doc: Document, changed: bool, selection: Option<Selec
     Ok(())
 }
 
-/// Whether object `id`, one it sits in, or its layer is locked.
-fn locked(d: &Document, id: ItemId) -> bool {
-    // An anchored frame isn't on a spread, and has no lock of its own.
-    d.find(id).is_some() && super::object::path_editable(d, id, "eyedropper.apply").is_err()
+/// The selected objects: those on spreads, else the one anchored in text (none when it is gone). None with no object
+/// selected.
+fn selected_objects(st: &crate::DocState) -> Option<Vec<Painted>> {
+    let sel = &st.selection;
+    if !sel.items.is_empty() {
+        return Some(sel.items.iter().copied().map(Painted::Item).collect());
+    }
+    let anchored = sel.anchored?;
+    Some(anchored.object(&st.doc).map(|o| Painted::Anchored { sel: anchored, id: o.item.id }).into_iter().collect())
 }
 
-/// Give objects `ids` the look, leaving out the locked ones and the one it came from.
-fn apply_to_objects(s: &mut Session, l: &Loaded, look: &Look, ids: &[ItemId], select: bool) -> Result<Applied> {
-    let clash = l.clash(s);
+/// Refuses `targets` when a frame their text runs through is locked, itself, by what holds it or by its layer.
+fn check_text_unlocked(s: &Session, targets: &[Target]) -> Result<()> {
+    let d = &s.doc()?.doc;
+    let locked = |t: &Target| d.story(t.story).is_some_and(|st| st.frames.iter().any(|f| super::anchored::paint_locked(d, &s.cache, *f)));
+    if targets.iter().any(locked) { Err(EngineError::Other(TEXT_LOCKED.into())) } else { Ok(()) }
+}
+
+/// Give `targets` the look, leaving out the locked ones and the one it came from. With `select`, those on spreads become
+/// the selection.
+fn apply_to_objects(s: &mut Session, l: &Loaded, look: &Look, targets: &[Painted], select: bool) -> Result<Applied> {
     let st = s.doc()?;
     let from_here = st.uid == l.doc;
     let source = |id: ItemId| from_here && matches!(l.source, Source::Object(src) | Source::Graphic(src) if src == id);
-    if let Some(gone) = ids.iter().find(|id| st.doc.item(**id).is_none()) {
-        return Err(designcraft_doc::DocError::NoItem(*gone).into());
+    if let Some(gone) = targets.iter().find(|t| t.item(&st.doc).is_none()) {
+        return Err(designcraft_doc::DocError::NoItem(gone.id()).into());
     }
-    let others: Vec<ItemId> = ids.iter().copied().filter(|id| !source(*id)).collect();
-    let open: Vec<ItemId> = others.iter().copied().filter(|id| !locked(&st.doc, *id)).collect();
+    let others: Vec<Painted> = targets.iter().copied().filter(|t| !source(t.id())).collect();
+    if others.is_empty() {
+        return Ok((0, Vec::new()));
+    }
+    let open: Vec<Painted> = others.iter().copied().filter(|t| !super::anchored::paint_locked(&st.doc, &s.cache, t.id())).collect();
     if open.is_empty() {
-        return if others.is_empty() { Ok((0, None)) } else { Err(EngineError::Other(LOCKED.into())) };
+        return Err(EngineError::Other(LOCKED.into()));
     }
     let mut d = (*st.doc).clone();
-    let changed = look.apply(&mut d, &l.library, clash, &open);
-    finish(s, d, changed, select.then(|| Selection::items(open.clone())))?;
-    Ok(applied_to_objects(open.len()))
+    let on_spreads: Vec<ItemId> = open.iter().filter(|t| !t.is_anchored(&d)).map(|t| t.id()).collect();
+    let mut swatches = l.adoption(s, &d);
+    let changed = look.apply(&mut d, &l.library, &mut swatches, &open);
+    finish(s, d, changed > 0, (select && !on_spreads.is_empty()).then(|| Selection::items(on_spreads)))?;
+    Ok(applied_to_objects(changed, open.len() < others.len()))
 }
 
 /// Give the selected text (characters or cells) the look's fill or stroke colour.
@@ -538,14 +602,15 @@ fn apply_color_to_text(s: &mut Session, l: &Loaded, look: &Look, slot: Slot) -> 
             Slot::Stroke => NO_STROKE.into(),
         }));
     }
-    let clash = l.clash(s);
     let targets = super::text::format_targets_pub(s);
+    check_text_unlocked(s, &targets)?;
     let mut d = (*s.doc()?.doc).clone();
-    let swatches = d.swatches.len();
-    let (swatch, tint) = look.text_color(&mut d, &l.library, clash, slot).ok_or_else(|| EngineError::Other(NONE_CHOSEN.into()))?;
+    let mut swatches = l.adoption(s, &d);
+    let swatches_before = d.swatches.len();
+    let (swatch, tint) = look.text_color(&mut d, &l.library, &mut swatches, slot).ok_or_else(|| EngineError::Other(NOT_HELD.into()))?;
     if matches!(targets.as_slice(), [t] if t.range.is_empty()) {
         // A caret: the colour is for the next typing, once its swatch exists.
-        let added = d.swatches.len() != swatches;
+        let added = d.swatches.len() != swatches_before;
         finish(s, d, added, None)?;
         let (color_key, tint_key) = if slot == Slot::Fill { ("fill", "fillTint") } else { ("stroke", "strokeTint") };
         let mut attrs = serde_json::Map::from_iter([(color_key.to_string(), json!(swatch))]);
@@ -564,60 +629,57 @@ fn apply_color_to_text(s: &mut Session, l: &Loaded, look: &Look, slot: Slot) -> 
         with.merge(&attrs);
         with == f.over
     };
-    let changed = targets.iter().any(|t| {
+    let changes = |t: &&Target| {
         d.text_story(t.story, t.cell)
             .is_some_and(|st| st.runs().any(|(r, f)| (r.start < t.range.end && r.end > t.range.start || st.is_empty()) && !has(f)))
-    });
+    };
+    let changed = targets.iter().filter(changes).count();
     super::text::apply_char_attrs(&mut d, &targets, &attrs, &[]);
-    finish(s, d, changed, None)?;
-    Ok(applied_to_text(targets.len()))
+    finish(s, d, changed > 0, None)?;
+    Ok(applied_to_text(changed))
 }
 
 /// Give `targets` the type attributes in `on`.
 fn apply_to_text(s: &mut Session, l: &Loaded, look: &TypeLook, on: Attrs, targets: &[Target], selection: Option<Selection>) -> Result<Applied> {
-    let clash = l.clash(s);
-    let st = s.doc()?;
-    // A story is locked with its first frame.
-    let frame = |t: &Target| st.doc.story(t.story).and_then(|story| story.frames.first().copied());
-    if targets.iter().filter_map(frame).any(|f| locked(&st.doc, f)) {
-        return Err(EngineError::Other(TEXT_LOCKED.into()));
-    }
-    let mut d = (*st.doc).clone();
-    let mut changed = false;
-    for t in targets {
-        changed |= look.apply(&mut d, &l.library, clash, t, on);
-    }
-    if changed {
+    check_text_unlocked(s, targets)?;
+    let mut d = (*s.doc()?.doc).clone();
+    let mut swatches = l.adoption(s, &d);
+    let changed = targets.iter().filter(|t| look.apply(&mut d, &l.library, &mut swatches, t, on)).count();
+    if changed > 0 {
         s.typing_format = None;
     }
-    finish(s, d, changed, selection)?;
-    Ok(applied_to_text(targets.len()))
+    finish(s, d, changed > 0, selection)?;
+    Ok(applied_to_text(changed))
 }
 
 /// Apply what was just loaded to the selection. `slot` is the box in front.
 fn apply_to_selection(s: &mut Session, l: &Loaded, slot: Slot) -> Result<Applied> {
     let sel = s.doc()?.selection.clone();
     let slot = l.color_only.unwrap_or(slot);
+    if let Some(objects) = selected_objects(s.doc()?) {
+        return match &l.load {
+            Load::Object(look) => apply_to_objects(s, l, look, &objects, false),
+            Load::Text(_) => Err(EngineError::Other(TYPE_ONLY.into())),
+        };
+    }
     match &l.load {
-        Load::Object(look) if !sel.items.is_empty() => apply_to_objects(s, l, look, &sel.items, false),
         Load::Object(look) if sel.text.is_some() || sel.cells.is_some() => apply_color_to_text(s, l, look, slot),
         Load::Object(look) => {
-            let clash = l.clash(s);
             let mut d = (*s.doc()?.doc).clone();
-            let changed = look.apply_to_new_objects(&mut d, &l.library, clash);
+            let mut swatches = l.adoption(s, &d);
+            let changed = look.apply_to_new_objects(&mut d, &l.library, &mut swatches);
             finish(s, d, changed, None)?;
-            Ok((0, changed.then(|| "New objects take its fill and stroke".into())))
+            Ok((0, changed.then(|| "New objects take its fill and stroke".into()).into_iter().collect()))
         }
         Load::Text(look) if sel.text.is_some() || sel.cells.is_some() => {
             let targets = super::text::format_targets_pub(s);
             // A caret has no text to format.
             if sel.cells.is_none() && targets.iter().all(|t| t.range.is_empty()) {
-                return Ok((0, None));
+                return Ok((0, Vec::new()));
             }
             apply_to_text(s, l, look, look.on, &targets, None)
         }
-        Load::Text(_) if sel.items.is_empty() => Ok((0, None)),
-        Load::Text(_) => Err(EngineError::Other(TYPE_ONLY.into())),
+        Load::Text(_) => Ok((0, Vec::new())),
     }
 }
 
@@ -647,7 +709,7 @@ fn is_source(s: &Session, l: &Loaded, to: &Place) -> bool {
         (Place::Text { frame, point }, Source::Text { story, cell, para, format }) => super::text::char_under(s, *frame, *point, "eyedropper.apply")
             .is_ok_and(|(at_story, at, at_cell)| {
                 (at_story, at_cell) == (*story, *cell)
-                    && st.doc.text_story(at_story, at_cell).is_some_and(|t| t.para_at(at) == *para && t.char_format_at(at) == &**format)
+                    && st.doc.text_story(at_story, at_cell).is_some_and(|t| t.para_at(at) == *para && t.char_format_of(at) == &**format)
             }),
         (Place::Text { frame, .. }, _) => object(*frame),
     }
@@ -673,22 +735,23 @@ fn apply(s: &mut Session, p: &Value) -> Result<Value> {
         let sel = &s.doc()?.selection;
         let others = sel.text.is_some()
             || sel.cells.is_some()
+            || sel.anchored.is_some()
             || sel.items.iter().any(|id| !matches!(l.source, Source::Object(src) | Source::Graphic(src) if src == *id));
         return load_and_apply(s, Some(to), None, mode, others);
     }
     // Loaded with only one colour: that one, whichever box is in front.
     let mode = Mode { slot: l.color_only.unwrap_or(mode.slot), ..mode };
-    let (n, notice) = match &l.load {
+    let (n, notices) = match &l.load {
         Load::Object(look) => {
-            let look = look.only(chosen(look.on.and(mode.objects(s)))?);
+            let look = look.only(held(look.on, mode.objects(s))?);
             apply_look(s, &l, &look, mode.slot, to)?
         }
         Load::Text(look) => {
-            let on = chosen(look.on.and(mode.text(s)))?;
+            let on = held(look.on, mode.text(s))?;
             apply_type(s, &l, look, on, to, drag)?
         }
     };
-    s.eyedropper.notices.extend(notice);
+    s.eyedropper.notices = notices;
     Ok(json!({"applied": n}))
 }
 
@@ -697,15 +760,14 @@ fn apply_look(s: &mut Session, l: &Loaded, look: &Look, slot: Slot, to: Option<P
     const ID: &str = "eyedropper.apply";
     let ids = match to {
         None => {
+            if let Some(objects) = selected_objects(s.doc()?) {
+                return apply_to_objects(s, l, look, &objects, false);
+            }
             let sel = &s.doc()?.selection;
-            if sel.items.is_empty() && (sel.text.is_some() || sel.cells.is_some()) {
+            if sel.text.is_some() || sel.cells.is_some() {
                 return apply_color_to_text(s, l, look, slot);
             }
-            if sel.items.is_empty() {
-                return Err(bad(ID, "select objects or text, or give `to`"));
-            }
-            let ids = sel.items.clone();
-            return apply_to_objects(s, l, look, &ids, false);
+            return Err(bad(ID, "select objects or text, or give `to`"));
         }
         Some(Place::Objects(ids)) => ids,
         Some(Place::Graphic { id, .. }) => vec![id.ok_or_else(|| bad(ID, "missing `to.id`"))?],
@@ -722,7 +784,8 @@ fn apply_look(s: &mut Session, l: &Loaded, look: &Look, slot: Slot, to: Option<P
             vec![frame]
         }
     };
-    apply_to_objects(s, l, look, &ids, true)
+    let targets: Vec<Painted> = ids.into_iter().map(Painted::Item).collect();
+    apply_to_objects(s, l, look, &targets, true)
 }
 
 /// `eyedropper.apply` with type attributes; `drag` is its `to` when that is the text between two points.
@@ -744,10 +807,6 @@ fn apply_type(s: &mut Session, l: &Loaded, look: &TypeLook, on: Attrs, to: Optio
         }
     };
     let d = &s.doc()?.doc;
-    let end_frame = drag.and_then(|to| id_param(to, "endFrame")).unwrap_or(frame);
-    if locked(d, frame) || locked(d, end_frame) {
-        return Err(EngineError::Other(TEXT_LOCKED.into()));
-    }
     if t.is_caret()
         && let Some(text) = d.text_story(t.story, t.cell)
         && let Some((_, r)) = text.paras_touching(t.anchor..t.anchor).into_iter().next()

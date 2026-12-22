@@ -22,8 +22,8 @@ pub(crate) mod swatch_list;
 mod swatch_tint;
 mod swatches;
 
+pub(crate) use color::{ScreenColor, color_swatch, gradient_param, gradient_swatch_of, sampled_color};
 use color::{apply_color, apply_gradient, sample_color};
-pub(crate) use color::{color_swatch, gradient_param, gradient_swatch_of, sampled_color};
 pub(crate) use object::follow_style as follow_object_style;
 use object::{apply_object, clear_object_overrides, create_object, delete_object, duplicate_object, edit_object};
 use paragraph::{apply_char, apply_para, create_char, create_para, delete_char, delete_para, edit_char, edit_para, export_tag_key, redefine};
@@ -31,9 +31,9 @@ pub(crate) use paragraph::{apply_char_style, apply_para_style, check_grep_styles
 use save::save_styles;
 pub(crate) use shortcut::drop_adopted_taken as drop_adopted_taken_shortcuts;
 pub(crate) use shortcut::drop_taken as drop_taken_shortcuts;
-pub(crate) use swatch_list::{Brought, bring_swatch};
+pub(crate) use swatch_list::{Brought, SwatchHere, bring_swatch};
 use swatches::{add_to_swatches, create_swatch, load_swatches, new_swatch, save_swatches, swatch_options};
-pub use swatches::{parse_color, read_color};
+pub use swatches::{edit_swatches, parse_color, read_color};
 
 pub fn specs() -> Vec<CommandSpec> {
     vec![
@@ -265,7 +265,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "New Color Swatch…",
             [],
             None,
-            "{name?, color: \"#rrggbb\"|{c,m,y,k}(0..100)|[r,g,b](0..255)|{model: rgb|cmyk|gray, …}(0..1)|{model: lab|hsb, …} (as object.color), spot?: bool} | {name? (\"New Gradient Swatch\"), gradient: {kind?: linear|radial, stops: [{location: 0–100, swatch?: the name of a colour or tint swatch or [Paper] | color?, opacity?: 0–100, midpoint?: 13–87}]}} | {name? (\"<base> <n>%\"), base: a listed colour swatch or [Black] or a tint swatch (its own base is taken and the tints are multiplied), tint: 0–1} → {name, base?, tint?} — the name is numbered when taken; `base` and `tint` are those of the tint swatch made; a [Paper] stop shows the paper colour and prints no ink, and [None], [Registration] and gradients can't be stops",
+            "{name?, color: \"#rrggbb\"|{c,m,y,k}(0..100)|[r,g,b](0..255)|{model: rgb|cmyk|gray, …}(0..1)|{model: lab|hsb, …} (as object.color), spot?: bool, nameWithValue?: bool (the name is the colour's values and follows them; `name` is ignored)} | {name? (\"New Gradient Swatch\"), gradient: {kind?: linear|radial, stops: [{location: 0–100, swatch?: the name of a colour or tint swatch or [Paper] | color?, opacity?: 0–100, midpoint?: 13–87}]}} | {name? (\"<base> <n>%\"), base: a listed colour swatch or [Black] or a tint swatch (its own base is taken and the tints are multiplied), tint: 0–1} → {name, base?, tint?} — the name is numbered when taken by a listed swatch; `base` and `tint` are those of the tint swatch made; a [Paper] stop shows the paper colour and prints no ink, and [None], [Registration] and gradients can't be stops",
             has_doc,
             create_swatch
         ),
