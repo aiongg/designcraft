@@ -18,7 +18,7 @@ fn session(pages: usize) -> Session {
 fn used(job: &craft_print::Job, name: &str) -> Option<String> {
     let args = craft_print::lp_args(job);
     let given = args.iter().zip(args.iter().skip(1)).filter(|(flag, _)| *flag == "-o").filter_map(|(_, option)| option.split_once('='));
-    given.filter(|(key, _)| key.eq_ignore_ascii_case(name)).last().map(|(_, value)| value.to_owned())
+    given.filter(|(key, _)| key.eq_ignore_ascii_case(name)).next_back().map(|(_, value)| value.to_owned())
 }
 
 /// Every setting a job has a key for, at each of its values, against every kind of driver option: the job's value prints,
@@ -50,7 +50,7 @@ fn a_jobs_own_settings_win_over_driver_options() {
     ];
     let mut jobs: Vec<Vec<&Setting>> = vec![Vec::new()];
     for values in settings {
-        jobs = jobs.iter().flat_map(|job| values.iter().map(|value| job.iter().copied().chain([value]).collect())).collect();
+        jobs = jobs.iter().flat_map(|job| values.iter().map(move |value| job.iter().copied().chain([value]).collect())).collect();
     }
     let refused = [
         ("Duplex", "None"),
@@ -100,14 +100,17 @@ fn a_jobs_own_settings_win_over_driver_options() {
 #[test]
 fn a_driver_option_that_rearranges_pages_gives_a_warning() {
     let mut s = session(2);
+    s.execute("frame.create", &json!({"rect": [40, 40, 300, 100], "content": "text", "text": "Ink"})).unwrap();
     let mut warned = |options: Value, mode: &str| -> Vec<String> {
-        let p = json!({"driverOptions": options, "colorMode": mode, "dryRun": true});
+        let mut p = json!({"driverOptions": options, "colorMode": mode});
+        let summary = s.execute("file.printSummary", &p);
+        p["dryRun"] = json!(true);
         let job = print_with_backend(&mut s, &p, CUPS, |_, _| panic!("a dry run sends nothing")).unwrap();
         let warnings: Vec<String> = serde_json::from_value(job["warnings"].clone()).unwrap();
         let mine: Vec<String> = warnings.into_iter().filter(|text| text.contains("rearranges pages")).collect();
-        #[cfg(unix)]
-        {
-            let summary: Vec<String> = serde_json::from_value(s.execute("file.printSummary", &p).unwrap()["warnings"].clone()).unwrap();
+        // The summary is that of this system's own backend.
+        if craft_print::backend() == CUPS {
+            let summary: Vec<String> = serde_json::from_value(summary.unwrap()["warnings"].clone()).unwrap();
             assert_eq!(summary.into_iter().filter(|text| text.contains("rearranges pages")).collect::<Vec<_>>(), mine);
         }
         mine
@@ -121,21 +124,21 @@ fn a_driver_option_that_rearranges_pages_gives_a_warning() {
 /// Odd or even pages of a range without one are refused in the same words by the job, its summary and its layout.
 #[test]
 fn a_sequence_without_a_page_names_the_pages_it_looked_at() {
-    let mut six = session(6);
-    let mut one = session(1);
-    for (s, range, sequence, says) in [
-        (&mut six, json!("2"), "odd", "Odd pages only leaves no page: the selected pages (2) contain no odd page."),
-        (&mut six, json!([1, 3, 5]), "even", "Even pages only leaves no page: the selected pages (1, 3, 5) contain no even page."),
-        (&mut one, Value::Null, "even", "Even pages only leaves no page: the selected pages (all pages) contain no even page."),
+    for (pages, range, sequence, says) in [
+        (6, json!("2"), "odd", "Odd pages only leaves no page: the selected pages (2) contain no odd page."),
+        (6, json!([1, 3, 5]), "even", "Even pages only leaves no page: the selected pages (1, 3, 5) contain no even page."),
+        (1, Value::Null, "even", "Even pages only leaves no page: the selected pages (all pages) contain no even page."),
     ] {
+        let mut s = session(pages);
         let p = json!({"pages": range, "sequence": sequence});
-        let job = print_with(s, &p, |_, _| panic!("{p} must not spool")).unwrap_err().to_string();
+        let job = print_with(&mut s, &p, |_, _| panic!("{p} must not spool")).unwrap_err().to_string();
         assert!(job.ends_with(says), "{job}");
         for query in ["file.printSummary", "file.printLayout"] {
             let refused = s.execute(query, &p).unwrap_err().to_string();
             assert!(refused.ends_with(says), "{query}: {refused}");
         }
     }
+    let mut six = session(6);
     assert_eq!(print_with(&mut six, &json!({"pages": "1-3", "sequence": "odd"}), |_, _| Ok(String::new())).unwrap()["pages"], 2);
 
     // Odd and even count the pages that show.
