@@ -231,10 +231,12 @@ enum Way {
     GoToObject,
     /// The row of the parent whose page the Page tool holds.
     PickHeldRow,
+    /// Started and left.
+    Presentation,
 }
 
 impl Way {
-    const ALL: [Way; 27] = [
+    const ALL: [Way; 28] = [
         Way::PickRow,
         Way::OpenRow,
         Way::PageBox,
@@ -262,12 +264,14 @@ impl Way {
         Way::FitSelectionOnTwo,
         Way::GoToObject,
         Way::PickHeldRow,
+        Way::Presentation,
     ];
 
     /// Goes this way from parent `cur` of `count`, to another one where it can. The parent it must lead to; `None` where
     /// the readers only have to agree.
-    fn go(self, app: &mut DesignApp, cur: usize, count: usize) -> Option<usize> {
+    fn go(self, h: &mut Harness<'_, DesignApp>, cur: usize, count: usize) -> Option<usize> {
         let to = (cur + 1) % count;
+        let app = h.state_mut();
         let id = app.session.active().unwrap().doc.parents[to].id;
         let sr = SpreadRef::Parent(to);
         match self {
@@ -368,9 +372,9 @@ impl Way {
                 return None;
             }
             Way::OtherDocument => {
-                for index in [1, 0] {
-                    app.run("file.activate", json!({"index": index})).unwrap();
-                }
+                app.run("file.activate", json!({"index": 1})).unwrap();
+                h.step();
+                h.state_mut().run("file.activate", json!({"index": 0})).unwrap();
                 return Some(cur);
             }
             Way::SelectPage => {
@@ -410,12 +414,24 @@ impl Way {
                 crate::panels::pages::select_parent(app, Some(held.id));
                 return Some(cur);
             }
+            Way::Presentation => {
+                let pane = app.focus_pane;
+                app.run("view.screenMode", json!({"mode": "presentation"})).unwrap();
+                h.step();
+                let app = h.state_mut();
+                assert!(app.focus_pane == pane && presents_the_focused_pane(app), "Presentation shows pane {pane}, which had the focus");
+                agreed(app, "in Presentation");
+                app.run("view.screenMode", json!({"mode": "normal"})).unwrap();
+                h.step();
+                return None;
+            }
         }
         Some(to)
     }
 }
 
-/// The parent every reader names; the rulers alone measure the spread in the middle of the view. The page commands act on
+/// The parent every reader names; the rulers and a dragged guide's readout alone measure the spread in the middle of the
+/// view. The page commands act on
 /// the pages picked in the panel, and on none without.
 fn agreed(app: &mut DesignApp, after: &str) -> usize {
     assert_eq!(app.pane, app.focus_pane, "the panels and the commands act on one pane, {after}");
@@ -425,7 +441,14 @@ fn agreed(app: &mut DesignApp, after: &str) -> usize {
     let (v, r) = (*app.view().unwrap(), app.canvas_rect.unwrap());
     let middle = &layout.slots[super::view::slot_near_centre(&v, r, &layout).unwrap()];
     let zero = doc.zero_point();
-    assert_eq!(ruler_pieces(app, &doc, &layout, zero), rulers::ruler_pieces_of(&doc, middle, zero), "the rulers, {after}");
+    let pieces = rulers::ruler_pieces_of(&doc, middle, zero);
+    assert_eq!(ruler_pieces(app, &doc, &layout, zero), pieces, "the rulers, {after}");
+    // A guide dragged beside every pasteboard, level with that spread, reads as the rulers do.
+    let (xf, beside) = (Xf::new(r, &v), Point::new(-1e5, middle.bounds.center().y));
+    let (orientation, mods) = (designcraft_doc::Orientation::Horizontal, egui::Modifiers::COMMAND);
+    let guide = GuideDrag { orientation, from: None, at: Some(xf.to_screen(beside)), mods };
+    let (_, reads, _) = guide_measure(app, &xf, &guide).unwrap();
+    assert!((reads - (beside.y - pieces[0].2.y)).abs() < 0.1, "the guide's readout is {reads}, {after}");
 
     let index = |id| doc.parent_index(id).unwrap();
     let row = crate::panels::pages::target_parent(app, &doc).map(index);
@@ -467,8 +490,8 @@ fn walk_every_pair(h: &mut Harness<'_, DesignApp>, ways: &[Way]) {
         let app = h.state_mut();
         let cur = agreed(app, &format!("before {way:?}, {after}"));
         let count = app.session.active().unwrap().doc.parents.len();
-        let expected = way.go(app, cur, count);
-        let reached = agreed(app, &after);
+        let expected = way.go(h, cur, count);
+        let reached = agreed(h.state_mut(), &after);
         if let Some(expected) = expected {
             assert_eq!(reached, expected, "{after}");
         }
@@ -545,7 +568,7 @@ fn every_reader_names_the_same_parent_with_a_second_window() {
     app.run("file.new", json!({"pages": 2, "facingPages": true})).unwrap();
     three_parents(&mut app);
     let mut h = with_second_window(app);
-    walk_every_pair(&mut h, &[Way::PickRow, Way::PageTool, Way::Deselect, Way::NextPage, Way::Scroll, Way::OtherPane]);
+    walk_every_pair(&mut h, &[Way::PickRow, Way::PageTool, Way::Deselect, Way::NextPage, Way::Scroll, Way::OtherPane, Way::Presentation]);
 }
 
 /// The zoom at which Presentation shows the current spread in the pane the commands act on.
