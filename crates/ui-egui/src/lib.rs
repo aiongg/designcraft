@@ -56,6 +56,7 @@ mod selection_context;
 pub mod separations;
 mod shortcut_import;
 mod shortcuts_dialog;
+mod spread_flattener_dialog;
 pub mod story_editor;
 pub mod taskbar;
 pub mod theme;

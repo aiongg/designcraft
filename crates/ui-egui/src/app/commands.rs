@@ -61,6 +61,14 @@ impl DesignApp {
         {
             p.entry("spread").or_insert(json!(spread));
         }
+        // Without `spreads`, the Pages panel's selection: from the menus, their form and control clients alike.
+        if id == "layout.spreadFlattening"
+            && let Some(p) = params.as_object_mut()
+            && p.get("spreads").is_none_or(Value::is_null)
+            && let Some(spreads) = crate::panels::pages::flattening_spreads(self)
+        {
+            p.insert("spreads".into(), spreads);
+        }
         Self::ask_paste_profiles(id, &mut params, !self.in_control);
         let r = self.session.execute(id, &params).map_err(|e| e.to_string());
         self.after_engine();

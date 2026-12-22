@@ -42,6 +42,15 @@ fn spread_index(id: &str, d: &Document, v: &Value) -> Result<usize> {
     usize::try_from(n).ok().filter(|si| *si < d.spreads.len()).ok_or_else(|| bad(id, format!("no such spread: {n}")))
 }
 
+/// The document spreads that `spreads` in `p`, the parameters of command `id`, lists: in order, each once.
+pub fn flattening_spreads(id: &str, d: &Document, p: &Value) -> Result<Vec<usize>> {
+    let list = p.get("spreads").and_then(Value::as_array).filter(|l| !l.is_empty()).ok_or_else(|| bad(id, "`spreads`: a list of spreads"))?;
+    let mut spreads = list.iter().map(|v| spread_index(id, d, v)).collect::<Result<Vec<usize>>>()?;
+    spreads.sort_unstable();
+    spreads.dedup();
+    Ok(spreads)
+}
+
 /// The override `p` asks for; `None` is Default.
 fn wanted(s: &Session, p: &Value) -> Result<Option<SpreadFlatten>> {
     let given = |k: &str| p.get(k).filter(|v| !v.is_null());
@@ -65,10 +74,7 @@ fn wanted(s: &Session, p: &Value) -> Result<Option<SpreadFlatten>> {
 
 fn set(s: &mut Session, p: &Value) -> Result<Value> {
     let d = &s.doc()?.doc;
-    let list = p.get("spreads").and_then(Value::as_array).filter(|l| !l.is_empty()).ok_or_else(|| bad(SET, "`spreads`: a list of spreads"))?;
-    let mut spreads = list.iter().map(|v| spread_index(SET, d, v)).collect::<Result<Vec<usize>>>()?;
-    spreads.sort_unstable();
-    spreads.dedup();
+    let spreads = flattening_spreads(SET, d, p)?;
     let flatten = wanted(s, p)?;
     let changes = spreads.iter().any(|si| d.spreads.get(*si).is_some_and(|sp| sp.flatten != flatten));
     // Without a change there is no undo step.

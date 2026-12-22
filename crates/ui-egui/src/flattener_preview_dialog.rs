@@ -29,7 +29,8 @@ pub(crate) fn open(app: &mut DesignApp) {
     let stored = app.ui.flattener_preset.clone();
     // A preset that is gone shows as what the preview uses in its place.
     let now = if stored == NO_PRESET { stored } else { flattener::choice(&app.session, &stored).unwrap_or_default() };
-    app.ui.dialog = Some(Dialog::new(ID, json!({PRESET: now})));
+    crate::dialogs::end_open_dialog_preview(app);
+    crate::dialogs::replace_dialog(app, Dialog::new(ID, json!({PRESET: now})));
 }
 
 fn show(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bool> {

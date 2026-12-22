@@ -641,6 +641,7 @@ fn run_ui_part1(app: &mut DesignApp, id: &str, p: &Value) -> Option<Result<Value
             crate::flattener_preview_dialog::open(app);
             Ok(Value::Null)
         }
+        "app.spreadFlattenerSettings" => crate::spread_flattener_dialog::command(app, p),
         "app.graphicCell" => match p.get("path").and_then(Value::as_str) {
             Some(path) => app.run("table.placeGraphic", json!({"path": path})),
             None => rerun_with_path(app, "place", id, p, "path"),

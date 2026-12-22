@@ -344,6 +344,7 @@ pub(crate) fn form(id: &str) -> Option<Form> {
         "newDocument" => Some(crate::new_document::FORM),
         crate::flattener_options_dialog::ID => Some(crate::flattener_options_dialog::FORM),
         crate::flattener_preview_dialog::ID => Some(crate::flattener_preview_dialog::FORM),
+        crate::spread_flattener_dialog::ID => Some(crate::spread_flattener_dialog::FORM),
         crate::package_dialog::INSTRUCTIONS => Some(crate::package_dialog::INSTRUCTIONS_FORM),
         _ => None,
     }

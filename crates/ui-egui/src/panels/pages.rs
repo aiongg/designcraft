@@ -501,6 +501,9 @@ const THUMB_H: f32 = 37.0;
 const ROW_H: f32 = 29.0;
 /// The New Parent row under the parents.
 const NEW_PARENT_H: f32 = 20.0;
+/// The line under a spread's label that names its flattening override: its height and its text's size.
+const FLATTEN_BADGE_H: f32 = 13.0;
+const FLATTEN_BADGE_TEXT: f32 = 10.0;
 /// An alternate layout's column: its header's height and the narrowest column.
 const LAYOUT_HEADER_H: f32 = 34.0;
 const LAYOUT_COL_MIN: f32 = 96.0;
@@ -782,6 +785,28 @@ pub(super) fn selected_pages(app: &DesignApp, doc: &designcraft_doc::Document, c
         return indices;
     }
     if !editing_parents && cur < doc.page_count() { vec![cur] } else { Vec::new() }
+}
+
+/// The spreads a flattening command run without any acts on, as its `spreads`: those of the pages selected in the Pages
+/// panel, else the one in view. A parent spread in view is in it as one, for the command to refuse.
+pub(crate) fn flattening_spreads(app: &DesignApp) -> Option<serde_json::Value> {
+    let st = app.session.active()?;
+    let doc = &st.doc;
+    if let Some(pages) = explicit_selection(app, doc).filter(|pages| !pages.is_empty()) {
+        return Some(json!(spreads_of(doc, &pages)));
+    }
+    if st.editing_parents {
+        return Some(json!([SpreadRef::Parent(0)]));
+    }
+    Some(json!(spreads_of(doc, &[crate::canvas::current_page(app).unwrap_or(0)])))
+}
+
+/// The spreads pages `pages` are on: in order, each once.
+fn spreads_of(doc: &designcraft_doc::Document, pages: &[usize]) -> Vec<usize> {
+    let mut spreads: Vec<usize> = pages.iter().filter_map(|&p| doc.page_loc(p).map(|(si, _)| si)).collect();
+    spreads.sort_unstable();
+    spreads.dedup();
+    spreads
 }
 
 fn live_selection_ids(
@@ -1257,6 +1282,11 @@ enum Act {
         si: usize,
         allow: bool,
     },
+    /// How `spreads` are flattened: `layout.spreadFlattening`'s mode; `custom` opens its dialog.
+    Flattening {
+        spreads: Vec<usize>,
+        mode: &'static str,
+    },
     ToPreviousSpread {
         page: usize,
         si: usize,
@@ -1334,6 +1364,12 @@ impl Act {
             Act::Shuffle { si, allow } => {
                 let _ = app.run("layout.spreadShuffle", json!({"spread": si, "allow": allow}));
             }
+            Act::Flattening { spreads, mode: "custom" } => {
+                let _ = app.run("app.spreadFlattenerSettings", json!({"spreads": spreads}));
+            }
+            Act::Flattening { spreads, mode } => {
+                let _ = app.run("layout.spreadFlattening", json!({"spreads": spreads, "mode": mode}));
+            }
             Act::ToPreviousSpread { page, si } => {
                 let _ = app.run("layout.pages.toSpread", json!({"page": page + 1, "spread": si.saturating_sub(1)}));
             }
@@ -1352,6 +1388,12 @@ enum MenuEntry {
         enabled: bool,
         check: Option<bool>,
         hint: Option<String>,
+        act: Act,
+    },
+    /// One of several choices, marked while it is the current one.
+    Radio {
+        label: String,
+        on: bool,
         act: Act,
     },
     Sep,
@@ -1430,6 +1472,34 @@ fn parent_entries(lang: &str, doc: &designcraft_doc::Document, target: Option<Sp
     entries
 }
 
+/// The Spread Flattening submenu for `spreads`: the choice they share is marked, none when they differ.
+fn flattening_entry(lang: &str, doc: &designcraft_doc::Document, spreads: &[usize]) -> MenuEntry {
+    let of = |si: &usize| doc.spreads.get(*si).map(|sp| designcraft_engine::flattener::override_id(sp.flatten));
+    let shared = spreads.first().and_then(of).filter(|mode| spreads.iter().all(|si| of(si) == Some(*mode)));
+    let choices = [("default", "Default"), ("none", "None (Ignore Transparency)"), ("custom", "Custom…")];
+    MenuEntry::Sub {
+        label: crate::i18n::tr(lang, "Spread Flattening").to_owned(),
+        enabled: true,
+        items: choices
+            .into_iter()
+            .map(|(mode, label)| MenuEntry::Radio {
+                label: crate::i18n::tr(lang, label).to_owned(),
+                on: shared == Some(mode),
+                act: Act::Flattening { spreads: spreads.to_vec(), mode },
+            })
+            .collect(),
+    }
+}
+
+/// What the Pages panel says about a spread that doesn't follow the output's flattener preset.
+fn flattening_badge(lang: &str, flatten: Option<designcraft_doc::SpreadFlatten>) -> Option<String> {
+    let said = match flatten? {
+        designcraft_doc::SpreadFlatten::None => "Flattening: None",
+        designcraft_doc::SpreadFlatten::Custom { .. } => "Flattening: Custom",
+    };
+    Some(crate::i18n::tr(lang, said).to_owned())
+}
+
 /// The entries of the menu of page `abs` in spread `si`, in InDesign's order: pages, parents, layouts and numbering,
 /// shuffling. `apply_parent_pages` are the 0-based pages Apply Parent to Pages… opens with when they differ from the
 /// pages the other entries act on (the panel menu without a Pages panel selection).
@@ -1447,10 +1517,7 @@ fn page_entries(
     let target_pages = if multi { selected.to_vec() } else { vec![abs] };
     let delete_pages = if allow_delete { target_pages.clone() } else { Vec::new() };
     let pages_in_spread = doc.spreads.get(si).map_or(1, |sp| sp.pages.len());
-    let mut target_spreads: Vec<usize> =
-        if multi { target_pages.iter().filter_map(|&p| doc.page_loc(p).map(|(s, _)| s)).collect() } else { vec![si] };
-    target_spreads.sort_unstable();
-    target_spreads.dedup();
+    let mut target_spreads = if multi { spreads_of(doc, &target_pages) } else { vec![si] };
     if target_spreads.is_empty() {
         target_spreads.push(si);
     }
@@ -1465,7 +1532,7 @@ fn page_entries(
         ),
         MenuEntry::item(
             if multi_spreads { tr("Duplicate Spreads at End of Document") } else { tr("Duplicate Spread at End of Document") },
-            Act::DuplicateSpread { spreads: target_spreads, at_end: true },
+            Act::DuplicateSpread { spreads: target_spreads.clone(), at_end: true },
         ),
         MenuEntry::item(if multi { tr("Delete Pages") } else { tr("Delete Page") }, Act::DeletePages(delete_pages)).enabled(allow_delete),
     ];
@@ -1499,6 +1566,7 @@ fn page_entries(
         hint: None,
         act: Act::Shuffle { si, allow: !shuffle },
     });
+    entries.push(flattening_entry(lang, doc, &target_spreads));
     // Not in InDesign's menu (it drags pages into spreads): kept for spreads of up to 10 pages.
     if si > 0 {
         entries.push(MenuEntry::Item {
