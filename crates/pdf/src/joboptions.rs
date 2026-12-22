@@ -14,7 +14,7 @@
 use std::collections::BTreeMap;
 
 mod preset;
-pub use preset::{Imported, to_preset};
+pub use preset::{Imported, is_security, to_preset, turns_text};
 
 /// Files larger than this are refused: a real settings file is under 10 KB.
 pub const MAX_BYTES: usize = 1_000_000;
@@ -101,11 +101,11 @@ pub fn parse(text: &str) -> Result<JobOptions, JobOptionsError> {
     if text.len() > MAX_BYTES {
         return Err(JobOptionsError::TooLarge);
     }
-    read(text)
+    read(text.as_bytes())
 }
 
-fn read(text: &str) -> Result<JobOptions, JobOptionsError> {
-    let mut parser = Parser { lex: Lexer { bytes: text.as_bytes(), at: 0 } };
+fn read(bytes: &[u8]) -> Result<JobOptions, JobOptionsError> {
+    let mut parser = Parser { lex: Lexer { bytes, at: 0 } };
     loop {
         match parser.lex.token()? {
             None => return Err(JobOptionsError::NoDict),
@@ -116,7 +116,7 @@ fn read(text: &str) -> Result<JobOptions, JobOptionsError> {
 }
 
 /// Read the bytes of a settings file. A file with a UTF-16 byte order mark (`FF FE` or `FE FF`)
-/// is decoded as UTF-16; anything else is read as UTF-8, with bad bytes replaced.
+/// is decoded as UTF-16. In any other file each string and name has an encoding of its own, see [`decoded`].
 pub fn parse_bytes(bytes: &[u8]) -> Result<JobOptions, JobOptionsError> {
     if bytes.len() > MAX_BYTES {
         return Err(JobOptionsError::TooLarge);
@@ -125,12 +125,11 @@ pub fn parse_bytes(bytes: &[u8]) -> Result<JobOptions, JobOptionsError> {
         let units = rest.as_chunks::<2>().0.iter().map(|pair| unit(*pair));
         char::decode_utf16(units).map(|r| r.unwrap_or('\u{FFFD}')).collect::<String>()
     };
-    let text = match bytes {
-        [0xFF, 0xFE, rest @ ..] => utf16(rest, u16::from_le_bytes),
-        [0xFE, 0xFF, rest @ ..] => utf16(rest, u16::from_be_bytes),
-        _ => String::from_utf8_lossy(bytes).into_owned(),
-    };
-    read(&text)
+    match bytes {
+        [0xFF, 0xFE, rest @ ..] => read(utf16(rest, u16::from_le_bytes).as_bytes()),
+        [0xFE, 0xFF, rest @ ..] => read(utf16(rest, u16::from_be_bytes).as_bytes()),
+        _ => read(bytes),
+    }
 }
 
 #[derive(Debug)]
@@ -215,7 +214,7 @@ impl Lexer<'_> {
         while self.peek(0).is_some_and(|c| !is_delim(c)) {
             self.at += 1;
         }
-        String::from_utf8_lossy(self.bytes.get(from..self.at).unwrap_or_default()).into_owned()
+        utf8_or_latin1(self.bytes.get(from..self.at).unwrap_or_default())
     }
 
     /// Skips a `{ … }` procedure and the ones in it.
@@ -246,8 +245,8 @@ impl Lexer<'_> {
         }
     }
 
-    /// A `<hex>` string: UTF-16 with a byte order mark (`<FEFF…>`), else UTF-8. Characters that are
-    /// not hex digits are skipped.
+    /// A `<hex>` string, its bytes as [`decoded`] reads them. Characters that are not hex digits are
+    /// skipped.
     fn hex_string(&mut self, start: usize) -> Result<String, JobOptionsError> {
         self.at += 1;
         let mut bytes: Vec<u8> = Vec::new();
@@ -327,10 +326,14 @@ impl Lexer<'_> {
     }
 }
 
-/// The text of a string's bytes: UTF-16BE after its byte order mark, else UTF-8 with bad bytes
-/// replaced.
+/// Bytes as UTF-8, or as Latin-1 when they aren't.
+fn utf8_or_latin1(bytes: &[u8]) -> String {
+    std::str::from_utf8(bytes).map_or_else(|_| bytes.iter().copied().map(char::from).collect(), str::to_owned)
+}
+
+/// The text of a string's bytes: UTF-16BE after its byte order mark, else [`utf8_or_latin1`].
 fn decoded(bytes: &[u8]) -> String {
-    let Some(utf16) = bytes.strip_prefix(&[0xFE, 0xFF]) else { return String::from_utf8_lossy(bytes).into_owned() };
+    let Some(utf16) = bytes.strip_prefix(&[0xFE, 0xFF]) else { return utf8_or_latin1(bytes) };
     let units = utf16.chunks(2).map(|pair| match pair {
         [a, b] => u16::from_be_bytes([*a, *b]),
         [a] => u16::from_be_bytes([*a, 0]),

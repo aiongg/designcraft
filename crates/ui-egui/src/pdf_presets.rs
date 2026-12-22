@@ -119,6 +119,26 @@ mod tests {
         assert_eq!(app.ui.dialog.as_ref().map(|d| d.id.as_str()), Some("pdfExport"));
     }
 
+    /// Export PDF opened from the menu holds the settings of the preset it names, a saved one included.
+    #[test]
+    fn the_dialog_a_row_opens_has_the_presets_settings() {
+        let mut app = app();
+        save(&mut app, "Shop", json!({"standard": "x4", "marks": {"crop": true}}));
+        app.run(EXPORT_WITH_PRESET, json!({"name": "Shop", "review": true})).unwrap();
+        let d = app.ui.dialog.take().expect("Export PDF is open");
+        assert_eq!((d.s("preset"), d.s("standard"), d.b("marksCrop")), ("Shop".to_owned(), "x4".to_owned(), true));
+    }
+
+    /// A page larger than a PDF page can be is refused before a file name is asked for, in Export PDF.
+    #[test]
+    fn a_row_refuses_a_page_too_large_before_it_asks_where_to() {
+        let mut app = app();
+        app.run("file.new", json!({"pages": 1, "width": 15000, "height": 800})).unwrap();
+        let e = app.run(EXPORT_WITH_PRESET, json!({"name": "Desktop Printing"})).unwrap_err();
+        let d = app.ui.dialog.take().expect("Export PDF is open");
+        assert!(d.id == "pdfExport" && d.s("status") == e && e.contains("200"), "{e}");
+    }
+
     /// Export PDF opened by a row ends the dialog that was up as its Cancel does: Preferences puts
     /// back the interface language it was previewing. An export at once leaves that dialog open.
     #[test]

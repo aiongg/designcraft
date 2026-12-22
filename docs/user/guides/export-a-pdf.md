@@ -66,7 +66,7 @@ Choose **File > PDF Presets**, then a preset. DesignCraft asks where to save and
 Print shops often send their PDF settings as a job-options file (`.joboptions`).
 
 1. In **Export PDF**, open **General** and click **Load Job Options…**.
-2. Choose the file. It becomes a preset with the file's name.
+2. Choose the file. It becomes a preset with the file's name, or the nearest one a preset can have.
 3. Read the message: it names what DesignCraft couldn't use. The whole list is in the preset's description, which **File > PDF Presets > Define…** shows.
 
 DesignCraft never takes passwords from such a file, and doesn't write job-options files. If the file names a color profile you don't have, load the profile or choose another **Destination** before you export.

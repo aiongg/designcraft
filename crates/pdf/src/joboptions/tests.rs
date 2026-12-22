@@ -119,6 +119,19 @@ fn utf16_files_are_read_with_or_without_the_byte_order_mark() {
     }
 }
 
+/// Each string has an encoding of its own: Latin-1 where it isn't UTF-8, and UTF-16 also as raw bytes in brackets.
+#[test]
+fn names_in_other_encodings_are_read() {
+    for (bytes, expected) in [
+        (&b"<< /DestinationProfileName (Papier couch\xE9) >>"[..], "Papier couché"),
+        (&b"<< /DestinationProfileName (\xFE\xFF\x00H\x00\xE9) >>"[..], "Hé"),
+        (&b"<< /B (\xC3\xA9) /DestinationProfileName <636F756368E9> /A (\xE9) >>"[..], "couché"),
+        ("<< /B (\\351) /DestinationProfileName (couché) >>".as_bytes(), "couché"),
+    ] {
+        assert_eq!(parse_bytes(bytes).unwrap().get("DestinationProfileName"), Some(&string(expected)));
+    }
+}
+
 const INTERIOR: &str = include_str!("../../tests/fixtures/joboptions/provider-interior.joboptions");
 const COVER: &str = include_str!("../../tests/fixtures/joboptions/provider-cover.joboptions");
 const TEMPLATE: &str = include_str!("../../tests/fixtures/joboptions/template-x3.joboptions");
@@ -202,6 +215,13 @@ fn each_setting_becomes_an_option_or_a_note() {
             &[("compression.color", json!({"downsample": "none", "ppi": 200.0, "abovePpi": 400.0}))],
             &[],
         ),
+        // Whether to downsample is left out: the documented default is yes.
+        (
+            "/ColorImageDownsampleType /Average /ColorImageResolution 150",
+            &[("compression.color", json!({"downsample": "average", "ppi": 150.0, "abovePpi": 225.0}))],
+            &[],
+        ),
+        ("/GrayImageDownsampleThreshold 2", &[("compression", no.clone())], &["GrayImageDownsampleThreshold"]),
         (
             "/DownsampleMonoImages true /MonoImageDownsampleType /Subsample /MonoImageResolution 1200 /MonoImageDownsampleThreshold 3",
             &[("compression.mono", json!({"downsample": "subsample", "ppi": 1200.0, "abovePpi": 2400.0}))],
@@ -225,6 +245,13 @@ fn each_setting_becomes_an_option_or_a_note() {
         // Colours: the strategy counts where it contradicts the design applications' key.
         ("/ColorConversionStrategy /CMYK", &[("output", json!({"conversion": "preserveNumbers"}))], &[]),
         ("/ColorConversionStrategy /sRGB /ConvertColors /NoConversion", &[("output.conversion", json!("destination"))], &[]),
+        ("/ColorConversionStrategy /LeaveColorUnchanged /ConvertColors /ConvertToCMYK", &[("output.conversion", json!("none"))], &["ConvertColors"]),
+        (
+            "/ConvertColors /ConvertToCMYK /DestinationProfileSelector /WorkingCMYK",
+            &[("output", json!({"conversion": "destination"}))],
+            &["DestinationProfileSelector"],
+        ),
+        ("/ConvertColors /ConvertToCMYK /DestinationProfileSelector /DocumentCMYK", &[("output", json!({"conversion": "destination"}))], &[]),
         (
             "/ConvertColors /ConvertToCMYK /UntaggedCMYKHandling /UseDocumentProfile /IncludeProfiles true /DestinationProfileSelector /UseName /DestinationProfileName (Press Hall 7)",
             &[("output", json!({"conversion": "destination", "destination": "Press Hall 7", "profiles": "destination"}))],
@@ -249,6 +276,7 @@ fn each_setting_becomes_an_option_or_a_note() {
         // The output intent of PDF/X, and its texts.
         ("/PDFXOutputIntentProfile (Press Hall 7)", &[("output", no.clone())], &["PDFXOutputIntentProfile"]),
         ("/PDFXOutputIntentProfile (None)", &[("output", no.clone())], &[]),
+        ("/PDFX1aCheck true /PDFXOutputIntentProfileSelector /WorkingCMYK", &[("output", no.clone())], &["PDFXOutputIntentProfileSelector"]),
         (
             "/PDFX1aCheck true /PDFXOutputConditionIdentifier (CGATS TR 001) /PDFXRegistryName (http://www.color.org)",
             &[("output", json!({"outputConditionId": "CGATS TR 001", "registry": "http://www.color.org"}))],
@@ -258,6 +286,13 @@ fn each_setting_becomes_an_option_or_a_note() {
         ("/CompatibilityLevel 1.4 /FlattenerPreset << /PresetSelector /LowResolution >>", &[("flatten", json!(false))], &[]),
         ("/PDFX1aCheck true /FlattenerPreset << /PresetSelector /LowResolution >>", &[("flatten", json!("low"))], &[]),
         ("/PDFX1aCheck true /FlattenerPreset << /PresetSelector /UseName /PresetName (Client) >>", &[("flatten", json!("Client"))], &[]),
+        ("/FlattenerPreset << /PresetSelector /LowResolution >>", &[("flatten", no.clone())], &["FlattenerPreset"]),
+        // One setting in two blocks.
+        (
+            "/AddCropMarks true /AddPageInfo true /OtherNamespaces [ << /Namespace [ (Adobe) (CreativeSuite) (2.0) ] /AddCropMarks false /AddPageInfo true >> ]",
+            &[("marks", json!({"crop": true, "pageInfo": true}))],
+            &["AddCropMarks"],
+        ),
         // The rest.
         ("/IncludeLayers true", &[("createLayers", json!(true))], &[]),
         ("/IncludeLayers true /CompatibilityLevel 1.4", &[("createLayers", json!(false))], &["IncludeLayers"]),

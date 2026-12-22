@@ -212,7 +212,24 @@ pub(crate) fn repair(app: &mut DesignApp) -> Result<Value, String> {
         }
         let result = app.run("file.idmlRoundTrip", json!({"allowLoss": true}))?;
         let differences: Vec<String> = result["differences"].as_array().into_iter().flatten().map(|d| line(app, d)).collect();
-        let mut fields = json!({"differences": differences, "warnings": result["warnings"]});
+        let faults: Vec<String> = result["problems"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|p| {
+                format!(
+                    "{} {} {}",
+                    p["part"].as_str().unwrap_or_default(),
+                    p["id"].as_str().unwrap_or_default(),
+                    p["message"].as_str().unwrap_or_default()
+                )
+            })
+            .map(|line| line.split_whitespace().collect::<Vec<_>>().join(" "))
+            .collect();
+        let mut fields = json!({
+            "differences": differences, "warnings": result["warnings"], "compared": result["compared"],
+            "faults": faults, "moreFaults": result["more"],
+        });
         if let (Some(fields), Some(losses)) = (fields.as_object_mut(), result["losses"].as_object()) {
             fields.extend(losses.clone());
         }
@@ -255,6 +272,19 @@ fn repaired(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bool> {
         d.fields.get(key).and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).map(str::to_owned).collect()
     };
     let (differences, warnings, losses) = (list("differences"), list("warnings"), idml_loss_lines(app, d));
+    let mut faults = list("faults");
+    let more_faults = d.fields.get("moreFaults").and_then(Value::as_u64).unwrap_or(0) + faults.len().saturating_sub(SHOWN) as u64;
+    faults.truncate(SHOWN);
+    if more_faults > 0 {
+        faults.push(tr("and {k} more").replace("{k}", &more_faults.to_string()));
+    }
+    let compared: Vec<String> = list("compared").iter().map(|what| tr(what)).collect();
+    // An empty list is not "identical".
+    let compared = format!(
+        "{} {}",
+        tr("Compared: {list}.").replace("{list}", &compared.join("; ")),
+        tr("Anything else can differ without being listed, for example effects, text wrap and tabs.")
+    );
     let count = match differences.len() {
         0 => tr("No differences found in what is compared."),
         n => tr("{n} difference(s) between the document and the copy:").replace("{n}", &n.to_string()),
@@ -278,9 +308,13 @@ fn repaired(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bool> {
                 Text::new(tr("and {k} more").replace("{k}", &(differences.len() - SHOWN).to_string())).show(ui);
             }
         }
-        // An empty list is not "identical".
-        let not_compared = "Not compared: blend modes and effects, text wrap, tabs, paragraph rules and spacing, and where anchored objects sit.";
-        Text::new(tr(not_compared)).shade(Shade::Muted).sizing(Sizing::FillWidth).show(ui);
+        Text::new(compared.clone()).shade(Shade::Muted).sizing(Sizing::FillWidth).show(ui);
+        if !faults.is_empty() {
+            Text::new(tr("The IDML has faults, so other applications may refuse it or read it differently:")).sizing(Sizing::FillWidth).show(ui);
+            for fault in &faults {
+                Text::new(format!("•  {fault}")).shade(Shade::Muted).sizing(Sizing::FillWidth).show(ui);
+            }
+        }
         if !losses.is_empty() {
             Text::new(tr("IDML can't keep these, so the copy lacks them:")).sizing(Sizing::FillWidth).show(ui);
             for loss in &losses {
@@ -292,7 +326,8 @@ fn repaired(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bool> {
         }
         Text::new(tr("The copy is unsaved. Save it to keep the repaired document.")).sizing(Sizing::FillWidth).show(ui);
         if Button::new(tr("Copy")).id_salt("idml_repaired_copy").show(ui).clicked() {
-            let text: Vec<String> = std::iter::once(count.clone()).chain(differences.iter().chain(&losses).chain(&warnings).cloned()).collect();
+            let lines = differences.iter().chain([&compared]).chain(&faults).chain(&losses).chain(&warnings);
+            let text: Vec<String> = std::iter::once(count.clone()).chain(lines.cloned()).collect();
             ui.ctx().copy_text(text.join("\n"));
         }
     });
@@ -336,8 +371,16 @@ mod tests {
         app.ui.dialog = None;
         crate::menus::answer_idml_loss(&mut app, LossyAnswer::SaveAnyway).unwrap();
         assert_eq!(app.session.documents().len(), open + 1);
+        if let Some(d) = &mut app.ui.dialog {
+            assert_eq!(d.fields["faults"], json!([]));
+            d.fields.insert("faults".into(), json!(["Stories/a.xml: a fault"]));
+            d.fields.insert("moreFaults".into(), json!(2));
+        }
         let h = kit::harness_sized(app, egui::vec2(900.0, 900.0));
-        for text in ["No differences found", "Not compared", "hyphenation exception", "unsaved"] {
+        for text in ["a fault", "and 2 more"] {
+            assert!(h.query_by_label_contains(text).is_some(), "{text}");
+        }
+        for text in ["No differences found", "Anything else can differ", "hyphenation exception", "unsaved"] {
             assert!(h.query_by_label_contains(text).is_some(), "{text}");
         }
     }

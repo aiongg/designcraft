@@ -1,5 +1,6 @@
 //! `round_trip_diff` against generated documents. What it finds is checked by [`dump`], a second
-//! and simpler account of the same properties: a flat list of lines, no matching, no tolerance.
+//! and simpler account of the same properties: a flat list of lines, no matching, no tolerance, and
+//! its own way through the styles ([`own`]).
 
 use designcraft_doc::{AutoSize, CharFormat, ColumnsKind, Content, Item, ItemId, Leading, Story, StoryId, Table};
 use designcraft_geom::corners::{CornerOptions, CornerShape};
@@ -67,10 +68,18 @@ fn generated(seed: u64) -> Document {
         let chars = CharAttrs { font_style: Some("Bold".into()), size: r.one_in(2).then_some(17.5), ..Default::default() };
         styles.character.push(designcraft_doc::CharacterStyle { name: (*name).into(), based_on: None, chars, shortcut: String::new() });
     }
+    for name in ["Print only", "EU"] {
+        d.conditions.push(designcraft_doc::Condition { name: name.into(), color: [0; 3], visible: r.one_in(2) });
+    }
+    let over = designcraft_doc::Layer { id: designcraft_doc::LayerId(d.alloc()), name: "Over: 1".into(), ..d.layers[0].clone() };
+    d.layers.push(over);
     for spread in 0..d.spreads.len() {
         for _ in 0..1 + r.below(4) {
-            add_item(&mut d, spread, r);
+            add_item(&mut d, SpreadRef::Doc(spread), r);
         }
+    }
+    if r.one_in(2) {
+        add_item(&mut d, SpreadRef::Parent(0), r);
     }
     if r.one_in(2) {
         d.color_groups.push(designcraft_doc::ColorGroup { name: "Coast: 1".into(), swatches: vec!["Sea".into(), "Moss 40%".into()] });
@@ -87,17 +96,26 @@ fn generated(seed: u64) -> Document {
     d
 }
 
-fn add_item(d: &mut Document, spread: usize, r: &mut Rng) {
-    let page = r.below(d.spreads[spread].pages.len());
-    let (left, width) = (d.spreads[spread].pages[page].x, d.spreads[spread].pages[page].width);
+fn add_item(d: &mut Document, on: SpreadRef, r: &mut Rng) {
+    let pages = match on {
+        SpreadRef::Doc(i) => &d.spreads[i].pages,
+        SpreadRef::Parent(i) => &d.parents[i].pages,
+    };
+    let page = &pages[r.below(pages.len())];
+    let (left, width) = (page.x, page.width);
     let x = left + 10.0 + r.below(8) as f64 * 5.5;
     let rect = Rect::new(x, 20.0 + r.below(20) as f64 * 10.0, x + 60.0 + r.below(10) as f64 * (width - 160.0) / 10.0, 330.0);
     let layer = d.default_layer();
     let id = match r.below(5) {
         0 | 1 => {
-            let (id, story) = d.add_text_frame(SpreadRef::Doc(spread), rect, layer, "", ParaFormat::default()).unwrap();
+            let (id, story) = d.add_text_frame(on, rect, layer, "", ParaFormat::default()).unwrap();
             let table = d.alloc();
             write_text(d.story_mut(story).unwrap(), r, table);
+            if r.one_in(4) {
+                let below = Rect::new(rect.x0, 340.0, rect.x1, 380.0);
+                let (next, _) = d.add_text_frame(on, below, layer, "", ParaFormat::default()).unwrap();
+                d.thread(id, next).unwrap();
+            }
             if let Content::Text(t) = &mut d.item_mut(id).unwrap().content {
                 t.options.columns = 1 + r.below(3) as u32;
                 t.options.gutter = 9.0 + r.below(4) as f64;
@@ -120,7 +138,7 @@ fn add_item(d: &mut Document, spread: usize, r: &mut Rng) {
             let mut group = Item::new(ItemId(0), layer, Shape::Group, Default::default());
             group.content = Content::Group { items: members.collect() };
             group.id = ItemId(d.alloc());
-            d.insert_item(SpreadRef::Doc(spread), group, None).unwrap()
+            d.insert_item(on, group, None).unwrap()
         }
         shape => {
             let id = ItemId(d.alloc());
@@ -129,9 +147,10 @@ fn add_item(d: &mut Document, spread: usize, r: &mut Rng) {
             } else {
                 Item::new(id, layer, Shape::Polygon, shapes::polygon(rect.center(), 40.0, 5, 0.0))
             };
-            d.insert_item(SpreadRef::Doc(spread), it, None).unwrap()
+            d.insert_item(on, it, None).unwrap()
         }
     };
+    let over = d.layers[1].id;
     let it = d.item_mut(id).unwrap();
     if r.one_in(2) {
         it.name = r.pick(&["Logo", "Box: 1", "50%"]).into();
@@ -142,7 +161,11 @@ fn add_item(d: &mut Document, spread: usize, r: &mut Rng) {
     if !r.one_in(3) {
         it.opacity = 0.25 * (1 + r.below(4)) as f32;
     }
+    (it.hidden, it.locked, it.nonprinting) = (r.one_in(5), r.one_in(5), r.one_in(5));
     if it.shape != Shape::Group {
+        if r.one_in(3) {
+            it.layer = over;
+        }
         it.fill = Fill { tint: 0.1 * (1 + r.below(10)) as f32, ..Fill::swatch(r.pick(SWATCHES)) };
         it.stroke = designcraft_doc::Stroke { swatch: r.pick(SWATCHES).into(), weight: 0.5 * (1 + r.below(6)) as f64, ..Default::default() };
         it.levels.fill.opacity = 0.2 * (1 + r.below(5)) as f32;
@@ -171,14 +194,20 @@ fn write_text(s: &mut Story, r: &mut Rng, table: u64) {
             s.insert(start, r.pick(WORDS));
             let (style, size, fill) =
                 (r.pick(CHAR_STYLES), r.one_in(3).then(|| 20.0 + r.below(5) as f64), r.one_in(3).then(|| r.pick(&SWATCHES[..4]).to_string()));
+            let conditions = r.one_in(4).then(|| if r.one_in(2) { vec!["Print only".to_string(), "EU".into()] } else { vec!["Print only".into()] });
             let end = s.len();
             s.format_chars(start..end, |f| {
-                *f = CharFormat { style: style.into(), over: CharAttrs { size, fill: fill.clone(), ..Default::default() } }
+                let over = CharAttrs { size, fill: fill.clone(), conditions: conditions.clone(), ..Default::default() };
+                *f = CharFormat { style: style.into(), over }
             });
         }
         let end = s.len();
         let style = r.pick(PARA_STYLES);
-        s.format_paras(end..end, |p| p.style = style.into());
+        let (align, indent) = (r.one_in(3).then_some(designcraft_doc::Align::Center), r.one_in(3).then(|| 6.0 * r.below(4) as f64));
+        s.format_paras(end..end, |p| {
+            p.style = style.into();
+            (p.para.align, p.para.left_indent) = (align, indent);
+        });
     }
     if r.one_in(3) {
         s.insert_note(0, "a note", ParaFormat::default());
@@ -188,6 +217,9 @@ fn write_text(s: &mut Story, r: &mut Rng, table: u64) {
         t.cell_mut(0, 0).unwrap().text.insert(0, r.pick(WORDS));
         t.cell_mut(1, 1).unwrap().fill = "Moss 40%".into();
         t.cell_mut(1, 1).unwrap().fill_tint = 0.5;
+        if r.one_in(2) {
+            t.merge(designcraft_doc::CellRange { r0: 0, c0: 0, r1: 0, c1: 1 }).unwrap();
+        }
         let end = s.len();
         s.insert_table(end, t);
     }
@@ -197,6 +229,25 @@ fn write_text(s: &mut Story, r: &mut Rng, table: u64) {
 /// them off the places where rounding turns, so noise in the last digits doesn't show.
 fn tenth(v: f64) -> String {
     format!("{:.1}", v + 0.013)
+}
+
+/// What the text of format `f` in paragraph `p` has for the attribute `get` reads, or `default`: set
+/// on the text, in its character style and those that is based on, on the paragraph, or in its
+/// style and those that is based on.
+fn own<T: Clone>(d: &Document, p: &ParaFormat, f: &CharFormat, get: fn(&CharAttrs) -> &Option<T>, default: T) -> T {
+    let mut sets = vec![f.over.clone()];
+    let mut style = Some(f.style.clone());
+    while let Some(s) = style.and_then(|name| d.styles.character.iter().find(|s| s.name == name)) {
+        sets.push(s.chars.clone());
+        style = s.based_on.clone();
+    }
+    sets.push(p.chars.clone());
+    let mut style = Some(p.style.clone());
+    while let Some(s) = style.and_then(|name| d.styles.paragraph.iter().find(|s| s.name == name)) {
+        sets.push(s.chars.clone());
+        style = s.based_on.clone();
+    }
+    sets.iter().find_map(|set| get(set).clone()).unwrap_or(default)
 }
 
 /// Every property the generator varies, as lines in document order.
@@ -209,6 +260,8 @@ fn dump(d: &Document) -> Vec<String> {
             let corner = it.corners.corners[0];
             let corner = if corner.is_none() { "square".into() } else { format!("{:?}{}", corner.shape, corner.size) };
             out.push(format!("item {:?} {:.2} {corner} {}", it.name, it.opacity, points.join(" ")));
+            let layer = d.layers.iter().find(|l| l.id == it.layer).map(|l| &l.name);
+            out.push(format!("  on {layer:?}, hidden {}, locked {}, nonprinting {}", it.hidden, it.locked, it.nonprinting));
             if it.shape != Shape::Group {
                 let tint = |swatch: &str, tint: f32| if swatch == "[None]" { 1.0 } else { tint };
                 let weight = if it.stroke.swatch == "[None]" { 0.0 } else { it.stroke.weight };
@@ -228,18 +281,34 @@ fn dump(d: &Document) -> Vec<String> {
     fn text(out: &mut Vec<String>, d: &Document, s: &Story) {
         let ranges = s.para_ranges();
         for (i, range) in ranges.into_iter().enumerate() {
-            out.push(format!("  paragraph {}", s.paras[i].style));
-            let base = d.styles.resolve_para(&s.paras[i]).1;
+            let p = &s.paras[i];
+            out.push(format!("  paragraph {} {:?} {}", p.style, p.para.align.unwrap_or_default(), p.para.left_indent.unwrap_or(0.0)));
             for (at, c) in s.text[range.clone()].char_indices() {
                 let at = range.start + at;
                 let f = s.runs().find(|(r, _)| r.contains(&at)).map(|(_, f)| f.clone()).unwrap_or_default();
-                let p = d.styles.resolve_char(&base, &f);
-                out.push(format!("    {c:?} {} {} {} {} {:?} {}", f.style, p.font_family, p.font_style, p.size, p.leading, p.fill));
+                out.push(format!(
+                    "    {c:?} {} {} {} {} {:?} {} {:?}",
+                    f.style,
+                    own(d, p, &f, |a| &a.font_family, "Source Serif 4".into()),
+                    own(d, p, &f, |a| &a.font_style, "Regular".into()),
+                    own(d, p, &f, |a| &a.size, 12.0),
+                    own(d, p, &f, |a| &a.leading, Leading::Auto),
+                    own(d, p, &f, |a| &a.fill, "[Black]".into()),
+                    own(d, p, &f, |a| &a.conditions, Vec::new()),
+                ));
             }
         }
         for t in s.tables.values() {
-            for c in &t.cells {
-                out.push(format!("  cell {} {:.2}", c.fill, if c.fill == "[None]" { 1.0 } else { c.fill_tint }));
+            // The generator merges only the first row: its second cell is covered then.
+            let covered = |i: usize| i == 1 && t.cells[0].col_span > 1;
+            for (_, c) in t.cells.iter().enumerate().filter(|(i, _)| !covered(*i)) {
+                out.push(format!(
+                    "  cell {} {:.2} {}x{}",
+                    c.fill,
+                    if c.fill == "[None]" { 1.0 } else { c.fill_tint },
+                    c.row_span.max(1),
+                    c.col_span.max(1)
+                ));
                 text(out, d, &c.text);
             }
         }
@@ -255,6 +324,13 @@ fn dump(d: &Document) -> Vec<String> {
             out.push(format!("page {} {} {} {:?} {}", tenth(p.x), tenth(p.width), tenth(p.height), p.margins, p.columns.count));
         }
         items(&mut out, d, &s.items.iter().map(|i| &**i).collect::<Vec<_>>(), Affine::IDENTITY);
+    }
+    for s in &d.parents {
+        out.push("parent".into());
+        items(&mut out, d, &s.items.iter().map(|i| &**i).collect::<Vec<_>>(), Affine::IDENTITY);
+    }
+    for c in &d.conditions {
+        out.push(format!("condition {} {}", c.name, c.visible));
     }
     out
 }
@@ -481,6 +557,123 @@ fn one_change_is_found_and_named() {
         }
     }
     assert!(tried.iter().all(|n| *n > 3), "every change was tried: {tried:?}");
+}
+
+/// An item that is gone is the one reported, whether it had a name or not, and one that only lost
+/// its name is no other item.
+#[test]
+fn an_item_that_is_gone_is_the_one_reported() {
+    let add = |d: &mut Document, name: &str, x: f64| {
+        let id = ItemId(d.alloc());
+        let mut it = Item::new(id, d.default_layer(), Shape::Rectangle, shapes::rectangle(Rect::new(x, 50.0, x + 40.0, 90.0)));
+        it.name = name.into();
+        d.insert_item(SpreadRef::Doc(0), it, None).unwrap();
+    };
+    let page = |items: &[(&str, f64)]| {
+        let mut d = Document::new(&NewDocument::default());
+        items.iter().for_each(|(name, x)| add(&mut d, name, *x));
+        d
+    };
+    let whole = page(&[("Logo", 50.0), ("", 150.0), ("", 250.0)]);
+    // What is there after, and which item is reported (none: only a name is gone).
+    let cases: [(&[(&str, f64)], Option<&str>); 4] = [
+        (&[("", 150.0), ("", 250.0)], Some("item 1 (Logo)")),
+        (&[("Logo", 50.0), ("", 250.0)], Some("item 2")),
+        // The one left has moved a little as well.
+        (&[("Logo", 50.0), ("", 251.0)], Some("item 2")),
+        (&[("", 50.0), ("", 150.0), ("", 250.0)], None),
+    ];
+    for (left, gone) in cases {
+        let found = round_trip_diff(&whole, &page(left));
+        let missing: Vec<&str> = found.iter().filter(|f| f.property == "item").map(|f| f.path.as_str()).collect();
+        assert!(missing.len() == usize::from(gone.is_some()) && gone.is_none_or(|gone| missing[0].ends_with(gone)), "{left:?}: {found:?}");
+    }
+}
+
+/// What changes how a document looks or behaves is found where it was changed, and nothing else.
+#[test]
+fn each_kind_of_change_is_found() {
+    let mut d = small_doc();
+    let link = |id, name: &str, page| designcraft_doc::Hyperlink {
+        id,
+        name: name.into(),
+        source: designcraft_doc::HyperlinkSource::Item { id: ItemId(1) },
+        dest: designcraft_doc::HyperlinkDest::Page(page),
+        visible: true,
+    };
+    d.hyperlinks = vec![link(901, "Home", 0), link(902, "Home", 1), link(903, "Next", 2)];
+    let format = |d: &mut Document, change: fn(&mut designcraft_doc::ParaAttrs)| {
+        let story = *d.stories.keys().next().unwrap();
+        change(&mut d.story_mut(story).unwrap().paras[0].para);
+    };
+    let pick = |n: usize| -> Box<dyn Fn(&mut Document)> {
+        match n {
+            0 => Box::new(move |d| format(d, |p| p.align = Some(designcraft_doc::Align::Center))),
+            1 => Box::new(move |d| format(d, |p| p.left_indent = Some(12.0))),
+            2 => Box::new(move |d| format(d, |p| p.space_after = Some(6.0))),
+            3 => Box::new(move |d| format(d, |p| p.list_type = Some(designcraft_doc::ListType::Numbers))),
+            4 => Box::new(|d| first_item(d).hidden = true),
+            5 => Box::new(|d| first_item(d).locked = true),
+            6 => Box::new(|d| first_item(d).nonprinting = true),
+            // The other order of two links of one name is no change.
+            7 => Box::new(|d| {
+                d.hyperlinks.swap(0, 1);
+                d.hyperlinks[2].dest = designcraft_doc::HyperlinkDest::Url("https://example.com".into());
+            }),
+            _ => Box::new(|d| {
+                let story = *d.stories.keys().next().unwrap();
+                d.story_mut(story).unwrap().format_chars(0..2, |f| f.over.ruby = Some("reading".into()));
+            }),
+        }
+    };
+    for (n, property) in ["alignment", "left indent", "space after", "list", "hidden", "locked", "nonprinting", "target", "ruby"].iter().enumerate() {
+        let mut changed = d.clone();
+        pick(n)(&mut changed);
+        let found: Vec<String> = round_trip_diff(&d, &changed).into_iter().map(|f| f.property).collect();
+        assert_eq!(found, [*property]);
+    }
+}
+
+/// What the writer leaves out is named, wherever in the document it is, and only then.
+#[test]
+fn what_is_left_out_is_named() {
+    use designcraft_doc::StrokeType;
+    let named = |change: &dyn Fn(&mut Document)| {
+        let mut d = small_doc();
+        change(&mut d);
+        unwritten_kinds(&d)
+    };
+    let in_cell = |d: &mut Document, change: fn(&mut Story)| {
+        let mut table = Table::new(900, 1, 1, 0, 0, 100.0);
+        change(&mut table.cell_mut(0, 0).unwrap().text);
+        let story = *d.stories.keys().next().unwrap();
+        d.story_mut(story).unwrap().insert_table(0, table);
+    };
+    assert!(named(&|_| ()).is_empty());
+    assert!(named(&|d| in_cell(d, |_| ())).is_empty());
+    let cases: [(&dyn Fn(&mut Document), &str); 9] = [
+        (&|d| in_cell(d, |s| s.paras[0].para.korean_char_breaks = Some(true)), "Korean"),
+        (&|d| std::sync::Arc::make_mut(&mut d.styles).paragraph[0].chars.ruby_adjust_leading = Some(true), "Ruby Adjusts Leading"),
+        (&|d| std::sync::Arc::make_mut(&mut d.styles).paragraph[0].shortcut = "Ctrl+1".into(), "shortcuts"),
+        (&|d| d.settings.track_changes = true, "Track Changes"),
+        (&|d| d.settings.margin_color = [1, 2, 3], "colours of guides"),
+        (&|d| first_item(d).stroke = designcraft_doc::Stroke { kind: StrokeType::Dashed { pattern: vec![7.0, 1.0] }, ..black() }, "dashes"),
+        (&|d| first_item(d).export_options.align = "left".into(), "Object Export Options"),
+        (&|d| first_item(d).hidden_until_triggered = true, "Hidden Until Triggered"),
+        (&|d| d.endnote_options.prefix = "(".into(), "Endnote Options"),
+    ];
+    for (change, what) in cases {
+        let names = named(change);
+        assert!(names.len() == 1 && names[0].contains(what), "{what}: {names:?}");
+    }
+    let plain = |d: &mut Document| {
+        first_item(d).stroke = designcraft_doc::Stroke { kind: StrokeType::ThickThin, ..black() };
+    };
+    assert!(named(&plain).is_empty(), "a built-in stroke type comes back");
+}
+
+fn black() -> designcraft_doc::Stroke {
+    designcraft_doc::Stroke { swatch: "[Black]".into(), ..Default::default() }
 }
 
 /// The chapter number a document starts at, its style and where it comes from come back, and a

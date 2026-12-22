@@ -28,7 +28,7 @@ pub use export::{
     unusable_pdf_settings,
 };
 pub use export::{ExportCheck, ExportCheckEnd};
-pub use export::{ExportErrorKind, ExportFormat, JobInfo, JobProgress, JobState, JobWatch, export_formats, export_hints};
+pub use export::{ExportErrorKind, ExportFormat, JobInfo, JobProgress, JobState, JobWatch, export_formats, export_hints, valid_file_name};
 pub use export::{PdfState, Unavailable, export_pdf_files, oversized_pages, pdf_unavailable};
 pub(crate) use export::{drawn_as_effects_image, effects_reach, pdf_to_analyze, print_pdf};
 pub mod export_batch;
