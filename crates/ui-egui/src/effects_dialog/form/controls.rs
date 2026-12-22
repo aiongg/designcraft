@@ -9,7 +9,7 @@ use craft_ui_widgets::runtime::env::UnitKind;
 use egui::Ui;
 use serde_json::{Value, json};
 
-use super::super::{mark_edited, num, set};
+use super::super::{mark_edited, set};
 use super::{
     PageCx, altitude_field, angle, choose, distance, field, flag, fx, measure, mode, noise_field, number, offset, option, percent, percent_of_one,
     section, swatch,
@@ -123,7 +123,7 @@ impl Control {
     /// Where the control writes in the draft's effects. None for one that writes elsewhere (the level's own settings) or
     /// under another's key (the offsets).
     #[cfg(test)]
-    pub(super) fn writes(self, page: &'static str) -> Option<Vec<&'static str>> {
+    pub(in crate::effects_dialog) fn writes(self, page: &'static str) -> Option<Vec<&'static str>> {
         let key = match self {
             Control::LevelMode | Control::LevelOpacity | Control::XOffset | Control::YOffset => return None,
             Control::FeatherWidth => return Some(vec!["feather"]),
