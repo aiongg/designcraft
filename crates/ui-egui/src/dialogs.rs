@@ -6608,6 +6608,7 @@ fn hyphenation_edits(d: &Dialog) -> Map<String, Value> {
     HYPH_ATTRS.iter().filter_map(|k| d.fields.get(*k).map(|v| (k.to_string(), v.clone()))).collect()
 }
 
+/// The Hyphenation dialog's preview ([`para_attrs_preview`]).
 fn hyphenation_preview(app: &mut DesignApp, d: &mut Dialog) {
     let attrs = hyphenation_edits(d);
     para_attrs_preview(app, d, "Hyphenation", attrs);
