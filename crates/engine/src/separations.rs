@@ -211,16 +211,14 @@ pub struct Print {
     pub flatten: Option<FlattenerSettings>,
 }
 
-/// Exports spread `si` as Export PDF prints it with `print` (one page for the spread, with
-/// the document bleed, without printer's marks) and separates it at `dpi`, clamped to
-/// [`MIN_DPI`]–[`MAX_DPI`]. A spread larger than [`craft_prepress::MAX_PLATE_PIXELS`] at that
-/// resolution is separated at a lower one; `plates.dpi` says which, and a warning says it was
-/// lowered (#2945). A request outside that range is clamped, and a warning says that too.
-pub fn separate(doc: &Document, cache: &Cache, si: usize, dpi: f32, print: &Print) -> Result<Sheet> {
-    let sp = doc.spreads.get(si).ok_or_else(|| EngineError::Other(format!("spread {si} does not exist")))?;
+/// Spread `si` as Export PDF prints it with `print`: one page for the spread, with the document bleed, without printer's
+/// marks. With the area the page covers.
+fn printed(doc: &Document, cache: &Cache, si: usize, print: &Print) -> Result<(Rect, designcraft_pdf::ExportReport)> {
+    let missing = || EngineError::Other(format!("spread {si} does not exist"));
+    let sp = doc.spreads.get(si).ok_or_else(missing)?;
     let first = doc.first_page_of_spread(si);
     let pages: Vec<usize> = (first..first.saturating_add(sp.pages.len())).collect();
-    let area = sheet_area(doc, si).ok_or_else(|| EngineError::Other(format!("spread {si} does not exist")))?;
+    let area = sheet_area(doc, si).ok_or_else(missing)?;
     let opts = PdfOptions {
         pages: Some(pages),
         spreads: true,
@@ -229,7 +227,114 @@ pub fn separate(doc: &Document, cache: &Cache, si: usize, dpi: f32, print: &Prin
         compress_images: print.compress_images,
         ..PdfOptions::default()
     };
-    let report = crate::cmd::print_pdf(doc, cache, &opts, print.flatten.as_ref())?;
+    Ok((area, crate::cmd::print_pdf(doc, cache, &opts, print.flatten.as_ref())?))
+}
+
+/// The resolutions traps are shown at, in dpi: at a lower one most are thinner than a pixel.
+pub const TRAP_DPI: std::ops::RangeInclusive<f32> = 600.0..=2400.0;
+/// The side in points of the largest square view whose traps can be shown: what fits a plate at the lowest of [`TRAP_DPI`],
+/// less what [`trap_view`] adds around it.
+pub const TRAP_VIEW_SIDE: f64 = 200.0;
+/// What is separated around a view, so that the traps at its edge are whole: more than the widest trap reaches at a corner.
+const TRAP_EDGE: f64 = 6.0;
+/// The areas separated start and end at multiples of this, so that a small move of the view keeps them.
+const TRAP_GRID: f64 = 12.0;
+
+/// What to separate to show the traps in a view.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum TrapView {
+    /// This part of the spread's sheet, in spread coordinates.
+    Area(Rect),
+    /// The view shows more than a plate holds at the resolution traps need.
+    TooLarge,
+    /// The view shows nothing of the sheet.
+    OffSheet,
+}
+
+/// The largest resolution up to `dpi` at which a plate holds `area`.
+fn fitting_dpi(area: Rect, dpi: f64) -> f64 {
+    // The margin is craft-prepress's own rounding.
+    let most = f64::from(craft_prepress::MAX_PLATE_PIXELS) * 0.998;
+    dpi.min((most / (area.width() * area.height()).max(1.0)).sqrt() * 72.0)
+}
+
+/// What of spread `si` to separate for the traps in the view `seen`, in spread coordinates.
+pub fn trap_view(doc: &Document, si: usize, seen: Rect) -> TrapView {
+    let Some(sheet) = sheet_area(doc, si) else { return TrapView::OffSheet };
+    let seen = seen.intersect(sheet);
+    // Also for a view that isn't finite.
+    if !(seen.width() > 0.0 && seen.height() > 0.0) {
+        return TrapView::OffSheet;
+    }
+    let grown = seen.inflate(TRAP_EDGE, TRAP_EDGE);
+    let (down, up) = (|v: f64| (v / TRAP_GRID).floor() * TRAP_GRID, |v: f64| (v / TRAP_GRID).ceil() * TRAP_GRID);
+    let area = Rect::new(down(grown.x0), down(grown.y0), up(grown.x1), up(grown.y1)).intersect(sheet);
+    let least = f64::from(*TRAP_DPI.start());
+    if fitting_dpi(area, least) < least { TrapView::TooLarge } else { TrapView::Area(area) }
+}
+
+/// The part `area` of the one page of `pdf`, which covers `sheet`, as a PDF of its own.
+fn cut_out(pdf: Vec<u8>, sheet: Rect, area: Rect) -> Result<Vec<u8>> {
+    use designcraft_geom::{Affine, Point};
+    use designcraft_pdf::sheets::{Cell, PageBox, PaperSheet, SheetPlan, export_sheets};
+    let whole = Rect::from_origin_size(Point::ZERO, sheet.size());
+    let shown = Rect::from_origin_size(Point::ZERO, area.size());
+    let page = PageBox { size: [sheet.width(), sheet.height()], trim: whole, printed: whole, flip: [false; 2], zero: [0.0; 2] };
+    let cell = Cell { page: 0, matrix: Affine::translate(sheet.origin() - area.origin()), clip: shown, tile: None, outline: None };
+    let cut = PaperSheet { size: [area.width(), area.height()], area: shown, cells: vec![cell], grid: None };
+    let plan = SheetPlan { sheets: vec![cut], ..SheetPlan::default() };
+    export_sheets(pdf, &[page], &plan, "").map_err(|e| EngineError::Other(format!("separations: {e}")))
+}
+
+/// The part `area` of spread `si` (from [`trap_view`]) separated as [`separate`] does, with the traps its pages' presets
+/// make in separations printed with traps. The resolution is `dpi` within [`TRAP_DPI`], lowered to fit a plate.
+pub fn separate_trapped(doc: &Document, cache: &Cache, si: usize, area: Rect, dpi: f32, print: &Print) -> Result<Sheet> {
+    use crate::trapping::plates::{BandTrapper, Sheet as TrapSheet, width_warnings};
+    let failed = |e: String| EngineError::Other(format!("the traps can't be shown: {e}"));
+    let (sheet, report) = printed(doc, cache, si, print)?;
+    let pdf = cut_out(report.bytes, sheet, area)?;
+    let dpi = if dpi.is_finite() { dpi.clamp(*TRAP_DPI.start(), *TRAP_DPI.end()) } else { *TRAP_DPI.start() };
+    let (fallback, cms) = printing_condition(&designcraft_color::cms::active());
+    let options = Options { overprint: true, fallback: fallback.clone() };
+    let mut plates = craft_prepress::plates(&pdf, 0, fitting_dpi(area, f64::from(dpi)) as f32, &options).map_err(|e| failed(e.to_string()))?;
+    let mut warnings = report.warnings;
+    let areas = crate::trapping::sheet_areas(doc, si).into_iter().map(|part| {
+        let rect = part.rect.intersect(area);
+        crate::trapping::SheetArea { rect, ..part }
+    });
+    let traps = TrapSheet { areas: areas.collect(), origin: area.origin(), size: (area.width(), area.height()) };
+    let made_at = f64::from(plates.dpi);
+    for settings in traps.areas.iter().filter_map(|part| part.effective.settings.as_ref()) {
+        for warning in width_warnings(settings, made_at) {
+            if !warnings.contains(&warning) {
+                warnings.push(warning);
+            }
+        }
+    }
+    if traps.traps(made_at) {
+        let photos = crate::trapping::photos::Photos::read(&pdf, 0, fallback).map_err(failed)?;
+        let mut step = BandTrapper::new(doc, &traps, photos);
+        let mut planes = vec![Vec::new(); plates.planes.len()];
+        let page = craft_prepress::Band { top: 0, page_height: plates.height, plates };
+        let join = |band: &craft_prepress::Band| {
+            planes.iter_mut().zip(&band.plates.planes).for_each(|(plane, rows)| plane.extend_from_slice(rows));
+            Ok(())
+        };
+        step.band(&page, join).map_err(failed)?;
+        plates = page.plates;
+        plates.planes = planes;
+    }
+    plates.inks = designcraft_pdf::inks::with_lab_spots(doc, plates.inks);
+    Ok(Sheet { spread: si, area, plates, cms, warnings })
+}
+
+/// Exports spread `si` as Export PDF prints it with `print` (one page for the spread, with
+/// the document bleed, without printer's marks) and separates it at `dpi`, clamped to
+/// [`MIN_DPI`]–[`MAX_DPI`]. A spread larger than [`craft_prepress::MAX_PLATE_PIXELS`] at that
+/// resolution is separated at a lower one; `plates.dpi` says which, and a warning says it was
+/// lowered (#2945). A request outside that range is clamped, and a warning says that too.
+pub fn separate(doc: &Document, cache: &Cache, si: usize, dpi: f32, print: &Print) -> Result<Sheet> {
+    let (area, report) = printed(doc, cache, si, print)?;
     let asked = dpi;
     let dpi = if dpi.is_finite() { dpi.clamp(MIN_DPI, MAX_DPI) } else { MIN_DPI };
     let (fallback, cms) = printing_condition(&designcraft_color::cms::active());
@@ -747,5 +852,36 @@ mod tests {
         assert_eq!(black(&s), [true, false], "the nonprinting object is left out");
         s.execute("layer.set", &json!({"id": layer, "printable": false})).unwrap();
         assert_eq!(black(&s), [false, false], "and the layer that doesn't print");
+    }
+
+    /// Yellow left of cyan, meeting at x = 200, away from the middle of the sheet both ways, with 2 pt traps.
+    #[test]
+    fn a_view_shows_the_traps_of_its_part_of_the_sheet() {
+        let mut s = Session::new();
+        s.execute("file.new", &json!({})).unwrap();
+        for (name, color) in [("Y", json!({"c": 0, "m": 0, "y": 100, "k": 0})), ("C", json!({"c": 100, "m": 0, "y": 0, "k": 0}))] {
+            s.execute("swatch.create", &json!({"name": name, "color": color})).unwrap();
+        }
+        for (rect, swatch) in [([150, 100, 200, 180], "Y"), ([200, 100, 250, 180], "C")] {
+            let id = s.execute("frame.create", &json!({"rect": rect})).unwrap()["id"].clone();
+            s.execute("object.fill", &json!({"swatch": swatch, "ids": [id]})).unwrap();
+        }
+        s.execute("trap.presetSave", &json!({"name": "[Default]", "settings": {"widthDefault": 2}})).unwrap();
+        let doc = &s.doc().unwrap().doc;
+        let TrapView::Area(area) = trap_view(doc, 0, Rect::new(180.0, 90.0, 230.0, 140.0)) else { panic!("the view fits") };
+        assert!(area.width() < 100.0 && area.contains(designcraft_geom::Point::new(180.0, 90.0)));
+        let trapped = separate_trapped(doc, &s.cache, 0, area, 600.0, &Print::default()).unwrap();
+        assert!(trapped.plates.dpi >= 599.0);
+        let ink = |name: &str, x: f64, y: f64| tint(&trapped, name, x, y);
+        assert!(ink("Yellow", 190.0, 120.0) > 250 && ink("Yellow", 201.0, 120.0) > 250 && ink("Yellow", 204.0, 120.0) == 0);
+        assert!(ink("Cyan", 201.0, 120.0) > 250 && ink("Cyan", 199.0, 120.0) == 0);
+        assert!(ink("Cyan", 210.0, 95.0) == 0 && ink("Cyan", 210.0, 105.0) > 250, "the part is the right way up");
+
+        // The preview without traps, and the document, are as they were.
+        assert_eq!(tint(&sheet(&s), "Yellow", 210.0, 120.0), 0);
+        assert_eq!(trap_view(doc, 0, Rect::new(0.0, 0.0, 400.0, 400.0)), TrapView::TooLarge);
+        let side = TRAP_VIEW_SIDE;
+        assert!(matches!(trap_view(doc, 0, Rect::new(101.0, 101.0, 101.0 + side, 101.0 + side)), TrapView::Area(_)), "as the message says");
+        assert_eq!(trap_view(doc, 0, Rect::new(-900.0, 0.0, -800.0, 50.0)), TrapView::OffSheet);
     }
 }

@@ -22,7 +22,7 @@ const ID: &str = "ink.separations";
 pub fn specs() -> Vec<CommandSpec> {
     vec![
         cmd!(query "ink.separations", "Separations Preview", [], None,
-        "{page?: 1-based page position (default 1; its spread is separated), dpi?: 9–300 (default 72; lowered to fit 4 megapixels and 8192 pixels a side per plate, as for an A5 page or larger at 300; `dpi` then gives the value used, and a warning says so when it is more than 0.1 dpi lower), inkLimit?: percent (0–3600; inks entered at percentages that add up to it are not over it, though a plate, which holds 255 steps per ink, can read a little more), richBlack?: percent (50–100; marks areas with Black from this percentage and any Cyan, Magenta or Yellow under it; not with inkLimit), standard?: none|x4|a2b, compressImages?: bool, flatten?: high|medium|low|ppi (as file.exportPdf), show?: [ink names] (only these count as shown; statistics, the ink limit and rich black still cover every ink)} — the spread exported as Export PDF prints it and separated → {spread, dpi, width, height, conversion, inks: [{name, spot, print (the Ink Manager's print setting, which separated output will honour; this preview still shows and measures the plate), max, mean, area} (percent)], shown?: [names of the plates `show` shows], unseparated: [spot names past 32], maxTotal, maxTotalAt?: [x, y] (pt, spread), overLimit?: {limit, pixels, severe (pixels 50 points or more over), worst (the highest total percent over the limit; null when none is), regions: [{x, y, width, height}] (pt, spread; the largest 256)}, richBlack?: {start, pixels, regions (as overLimit)}, warnings}",
+        "{page?: 1-based page position (default 1; its spread is separated), traps?: bool (the plates with the traps each page's preset makes, as separations printed with traps have them; of `area` alone), area?: [x, y, width, height] (pt, in the spread; with traps, at most about 200 x 200 pt; the result covers a little more), dpi?: 9–300, with traps 600–2400 (default 72, with traps 600; lowered to fit 4 megapixels and 8192 pixels a side per plate, as for an A5 page or larger at 300; `dpi` then gives the value used, and a warning says so when it is more than 0.1 dpi lower), inkLimit?: percent (0–3600; inks entered at percentages that add up to it are not over it, though a plate, which holds 255 steps per ink, can read a little more), richBlack?: percent (50–100; marks areas with Black from this percentage and any Cyan, Magenta or Yellow under it; not with inkLimit), standard?: none|x4|a2b, compressImages?: bool, flatten?: high|medium|low|ppi (as file.exportPdf), show?: [ink names] (only these count as shown; statistics, the ink limit and rich black still cover every ink)} — the spread exported as Export PDF prints it and separated → {spread, dpi, width, height, conversion, inks: [{name, spot, print (the Ink Manager's print setting, which separated output will honour; this preview still shows and measures the plate), max, mean, area} (percent)], shown?: [names of the plates `show` shows], unseparated: [spot names past 32], maxTotal, maxTotalAt?: [x, y] (pt, spread), overLimit?: {limit, pixels, severe (pixels 50 points or more over), worst (the highest total percent over the limit; null when none is), regions: [{x, y, width, height}] (pt, spread; the largest 256)}, richBlack?: {start, pixels, regions (as overLimit)}, warnings}",
         has_doc, separations),
         cmd!(query "file.flattenerPreview", "Flattener Preview", [], None,
         "{flatten?: high|medium|low|ppi (as file.exportPdf; default medium), page?: 1-based page position (default: every spread)} — what Export PDF's transparency flattener rasterises → {ppi, spreads: [{spread, whole (every page an image, for transparent parent items), regions: [{x, y, width, height}] (pt, spread), transparent: [ids], affected: [ids] (drawn into the regions)}]}; parent items are listed by their ids on the parent; an object on a layer that doesn't print makes no region (export's image of it doesn't print), though export's warning counts it",
@@ -96,12 +96,25 @@ fn separations(s: &mut Session, p: &Value) -> Result<Value> {
             .ok_or_else(|| bad(ID, format!("bad page {v}")))?,
     };
     let (si, _) = d.page_loc(page).ok_or_else(|| bad(ID, "the document has no pages"))?;
+    let traps = super::bool_or(p, "traps", false);
+    let range = if traps { crate::separations::TRAP_DPI } else { crate::separations::MIN_DPI..=crate::separations::MAX_DPI };
     let dpi = match p.get("dpi") {
+        None | Some(Value::Null) if traps => *range.start(),
         None | Some(Value::Null) => 72.0,
         Some(v) => v
             .as_f64()
-            .filter(|v| (f64::from(crate::separations::MIN_DPI)..=f64::from(crate::separations::MAX_DPI)).contains(v))
-            .ok_or_else(|| bad(ID, "`dpi`: 9–300"))? as f32,
+            .map(|v| v as f32)
+            .filter(|v| range.contains(v))
+            .ok_or_else(|| bad(ID, format!("`dpi`: {}–{}", range.start(), range.end())))?,
+    };
+    let seen = match p.get("area") {
+        None | Some(Value::Null) => None,
+        Some(_) if !traps => return Err(bad(ID, "`area` is for `traps`: without them the whole spread is separated")),
+        Some(_) => {
+            // The third and fourth numbers are the width and height.
+            let given = super::rect_param(p, "area").ok_or_else(|| bad(ID, "`area`: [x, y, width, height] in points"))?;
+            Some(designcraft_geom::Rect::new(given.x0, given.y0, given.x0 + given.x1, given.y0 + given.y1))
+        }
     };
     let overlay = overlay(p)?;
     let standard = match super::str_param(p, "standard") {
@@ -121,7 +134,19 @@ fn separations(s: &mut Session, p: &Value) -> Result<Value> {
                 .ok_or_else(|| bad(ID, format!("`show`: a list of ink names, not {v}")))?,
         ),
     };
-    let sheet = crate::separations::separate(d, &s.cache, si, dpi, &print)?;
+    let sheet = if traps {
+        use crate::separations::{TRAP_VIEW_SIDE, TrapView, separate_trapped, sheet_area, trap_view};
+        let seen = seen.or_else(|| sheet_area(d, si)).ok_or_else(|| bad(ID, "the spread has no pages"))?;
+        match trap_view(d, si, seen) {
+            TrapView::Area(area) => separate_trapped(d, &s.cache, si, area, dpi, &print)?,
+            TrapView::TooLarge => {
+                return Err(bad(ID, format!("`area` is too large to show traps: at most about {TRAP_VIEW_SIDE} x {TRAP_VIEW_SIDE} pt")));
+            }
+            TrapView::OffSheet => return Err(bad(ID, "`area` shows nothing of the spread")),
+        }
+    } else {
+        crate::separations::separate(d, &s.cache, si, dpi, &print)?
+    };
     let pl = &sheet.plates;
     let stats = pl.stats(&[]);
     let inks: Vec<Value> = pl

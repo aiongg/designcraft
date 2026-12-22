@@ -1,36 +1,39 @@
-//! Where a page of the print PDF shows photos, so that no trap is made in one or at its edge.
+//! Which image each pixel of a page of the print PDF shows, for the rules a trap preset has for images.
 //!
 //! The page's paint list says where its images are, placed directly or inside text, tables, parent
-//! pages and placed PDFs. An opaque fill painted over one hides it, so what lies on that fill traps
-//! again. The marks are coarse: an image takes a pixel more on each side, and a fill a pixel less.
-//! Text and strokes over an image don't hide it. An image of one color, as a shadow is, is no photo.
+//! pages and placed PDFs, and what is painted over them. A pixel shows an image when its middle does and no
+//! opaque fill, stroke or text is over it there. What is over an image without hiding it, transparent or
+//! overprinting, is part of the image. An image of one color, as a shadow is, counts as artwork.
 
-use craft_prepress::flatten::kurbo::{self, Affine, BezPath, PathEl, Point};
+use craft_prepress::flatten::kurbo::{self, BezPath, PathEl, Point};
 use craft_prepress::flatten::pdf::{ReadOptions, read_page};
 use craft_prepress::flatten::{BlendMode, FillRule, GroupItem, ImageItem, ImageSpace, Item};
 use craft_prepress::{Fallback, Plates};
 
-/// The label of a photo's pixels; [`designcraft_trap`] takes 0 for artwork.
-const PHOTO: u16 = 1;
+/// The label of images past the last number: [`designcraft_trap`] traps them as artwork, whose label is 0.
+const TOO_MANY: u16 = u16::MAX;
 
 /// How far flattened curves may lie from the true ones, in points.
 const TOLERANCE: f64 = 0.02;
 
-/// The photos of a page and the fills that hide parts of them, in painting order.
+/// The images of a page and what hides parts of them, in painting order.
 #[derive(Clone, Debug, Default)]
 pub struct Photos {
     layers: Vec<Layer>,
+    /// How many images there are. Their labels count from 1.
     count: usize,
+    /// The labels of the images with two colors.
+    one_bit: Vec<u16>,
 }
 
 #[derive(Clone, Debug)]
 struct Layer {
-    photo: bool,
+    /// The image's label; 0 for what hides the images under it.
+    label: u16,
     /// The layer is where all of these are.
     outlines: Vec<Outline>,
-    /// The first and the last row line of all outlines, in points.
-    top: f64,
-    bottom: f64,
+    /// What holds the layer, in points.
+    bounds: kurbo::Rect,
 }
 
 /// A path's straight pieces, in points from the page's top left corner.
@@ -66,8 +69,9 @@ impl Outline {
         Self { lines, rule }
     }
 
-    fn rows(&self) -> (f64, f64) {
-        self.lines.iter().flat_map(|(a, b)| [a.y, b.y]).fold((f64::INFINITY, f64::NEG_INFINITY), |(top, bottom), y| (top.min(y), bottom.max(y)))
+    fn bounds(&self) -> kurbo::Rect {
+        let points = self.lines.iter().flat_map(|(a, b)| [*a, *b]);
+        points.map(|p| kurbo::Rect::from_points(p, p)).reduce(|all, p| all.union(p)).unwrap_or_default()
     }
 
     /// Where the inside crosses the row line at `y`, left to right.
@@ -96,10 +100,9 @@ fn common(a: &[(f64, f64)], b: &[(f64, f64)]) -> Vec<(f64, f64)> {
 }
 
 impl Layer {
-    fn new(photo: bool, outlines: Vec<Outline>) -> Self {
-        let rows = outlines.iter().map(Outline::rows);
-        let (top, bottom) = rows.fold((f64::NEG_INFINITY, f64::INFINITY), |(top, bottom), (t, b)| (top.max(t), bottom.min(b)));
-        Self { photo, outlines, top, bottom }
+    fn new(label: u16, outlines: Vec<Outline>) -> Self {
+        let bounds = outlines.iter().map(Outline::bounds).reduce(|all, outline| all.intersect(outline)).unwrap_or_default();
+        Self { label, outlines, bounds }
     }
 
     fn spans(&self, y: f64) -> Vec<(f64, f64)> {
@@ -108,32 +111,21 @@ impl Layer {
         outlines.fold(first, |spans, outline| common(&spans, &outline.spans(y)))
     }
 
-    /// Marks the pixels of row `y`, where a point is `scale` pixels.
+    /// Labels the pixels of row `y` whose middle the layer covers, where a point is `scale` pixels.
     fn mark(&self, labels: &mut [u16], y: f64, scale: f64) {
-        // The middle of the row and of its neighbours.
-        let near = [y - 0.5, y + 0.5, y + 1.5].map(|line| self.spans(line / scale));
-        let mut set = |from: f64, to: f64, label: u16| {
-            // A cast saturates, and a range past the row's end is cut.
-            let (from, to) = (from.max(0.0) as usize, (to.max(0.0) as usize).min(labels.len()));
+        for (from, to) in self.spans((y + 0.5) / scale) {
+            // The first pixel whose middle isn't left of the edge. A cast saturates, and a range past the row's end is cut.
+            let pixel = |x: f64| ((x * scale - 0.5).ceil().max(0.0) as usize).min(labels.len());
+            let (from, to) = (pixel(from), pixel(to));
             if let Some(pixels) = labels.get_mut(from..to) {
-                pixels.fill(label);
-            }
-        };
-        if self.photo {
-            for (from, to) in near.iter().flatten() {
-                set((from * scale).floor() - 1.0, (to * scale).ceil() + 1.0, PHOTO);
-            }
-        } else {
-            let [above, here, below] = &near;
-            for (from, to) in common(&common(above, here), below) {
-                set((from * scale).ceil() + 1.0, (to * scale).floor() - 1.0, 0);
+                pixels.fill(self.label);
             }
         }
     }
 }
 
 impl Photos {
-    /// The photos of page `page` (from 0) of `pdf`, separated with `fallback`; or why they can't be told.
+    /// The images of page `page` (from 0) of `pdf`, separated with `fallback`; or why they can't be told.
     pub fn read(pdf: &[u8], page: usize, fallback: Fallback) -> Result<Self, String> {
         let options = ReadOptions { fallback, ..ReadOptions::default() };
         let (list, report) = read_page(pdf, page, &options).map_err(|e| e.to_string())?;
@@ -149,13 +141,9 @@ impl Photos {
     fn add(&mut self, items: &[Item], clips: &mut Vec<Outline>, opaque: bool) {
         for item in items {
             match item {
-                Item::Image(image) if is_photo(image) => {
-                    let square = kurbo::Shape::to_path(&kurbo::Rect::new(0.0, 0.0, 1.0, 1.0), TOLERANCE);
-                    self.push(true, &on_page(image.transform, square), FillRule::NonZero, clips);
-                    self.count += 1;
-                }
-                // Before the first photo there is nothing to hide.
-                Item::Fill(fill) if opaque && self.count > 0 && !fill.overprint.fill => self.push(false, &fill.path, fill.rule, clips),
+                Item::Image(image) => self.add_image(image, clips, opaque),
+                Item::Fill(fill) if opaque && !fill.overprint.fill => self.hide(&fill.path, fill.rule, clips),
+                Item::Text(text) if opaque && !text.overprint.fill => self.hide(&text.outlines, FillRule::NonZero, clips),
                 Item::Group(group) => {
                     let clip = group.clip.as_ref().map(|clip| Outline::new(clip, group.clip_rule));
                     let clipped = clip.is_some();
@@ -165,22 +153,53 @@ impl Photos {
                         clips.pop();
                     }
                 }
-                Item::Image(_) | Item::Fill(_) | Item::Text(_) => {}
+                Item::Fill(_) | Item::Text(_) => {}
             }
         }
     }
 
-    fn push(&mut self, photo: bool, path: &BezPath, rule: FillRule, clips: &[Outline]) {
-        let outlines = std::iter::once(Outline::new(path, rule)).chain(clips.iter().cloned()).collect();
-        self.layers.push(Layer::new(photo, outlines));
+    fn add_image(&mut self, image: &ImageItem, clips: &[Outline], opaque: bool) {
+        let square = image.transform * kurbo::Shape::to_path(&kurbo::Rect::new(0.0, 0.0, 1.0, 1.0), TOLERANCE);
+        let colors = colors(image);
+        if colors < 2 {
+            // Artwork, which hides the images under it when nothing shows through it.
+            if opaque && image.smask.is_none() && !image.overprint.fill {
+                self.hide(&square, FillRule::NonZero, clips);
+            }
+            return;
+        }
+        self.count += 1;
+        let label = u16::try_from(self.count).unwrap_or(TOO_MANY);
+        if colors == 2 && label != TOO_MANY {
+            self.one_bit.push(label);
+        }
+        self.layers.push(Layer::new(label, outlines(&square, FillRule::NonZero, clips)));
     }
 
-    /// How many photos the page shows.
+    /// Notes what hides the images it is painted over; nothing where there is none.
+    fn hide(&mut self, path: &BezPath, rule: FillRule, clips: &[Outline]) {
+        let over = |bounds: kurbo::Rect| self.layers.iter().any(|layer| layer.label != 0 && meets(layer.bounds, bounds));
+        // Its control points' box first, which takes no flattening.
+        if self.count == 0 || !over(path.control_box()) {
+            return;
+        }
+        let layer = Layer::new(0, outlines(path, rule, clips));
+        if over(layer.bounds) {
+            self.layers.push(layer);
+        }
+    }
+
+    /// How many images the page shows, those of one color left out.
     pub fn count(&self) -> usize {
         self.count
     }
 
-    /// The labels of the rows of `plates`, which start at page row `top`; `None` for a page without photos.
+    /// The labels of images that have two colors: one-bit images, for the trap rules.
+    pub fn one_bit(&self) -> &[u16] {
+        &self.one_bit
+    }
+
+    /// The labels of the rows of `plates`, which start at page row `top`; `None` for a page without images.
     pub fn labels(&self, plates: &Plates, top: u32) -> Option<Vec<u16>> {
         if self.count == 0 {
             return None;
@@ -190,24 +209,27 @@ impl Photos {
         let mut labels = vec![0; width * plates.height as usize];
         for (row, labels) in labels.chunks_mut(width.max(1)).enumerate() {
             let y = f64::from(top) + row as f64;
-            // A layer marks at most a row past its own.
-            let near = |layer: &&Layer| layer.top * scale < y + 2.0 && layer.bottom * scale > y - 1.0;
+            let near = |layer: &&Layer| layer.bounds.y0 * scale < y + 1.0 && layer.bounds.y1 * scale > y;
             self.layers.iter().filter(near).for_each(|layer| layer.mark(labels, y, scale));
         }
         Some(labels)
     }
 }
 
-fn on_page(transform: Affine, path: BezPath) -> BezPath {
-    transform * path
+fn outlines(path: &BezPath, rule: FillRule, clips: &[Outline]) -> Vec<Outline> {
+    std::iter::once(Outline::new(path, rule)).chain(clips.iter().cloned()).collect()
+}
+
+fn meets(a: kurbo::Rect, b: kurbo::Rect) -> bool {
+    a.x0 < b.x1 && b.x0 < a.x1 && a.y0 < b.y1 && b.y0 < a.y1
 }
 
 fn is_plain(group: &GroupItem) -> bool {
     group.opacity >= 1.0 && group.blend == BlendMode::Normal && group.mask.is_none()
 }
 
-/// Whether the image has more than one color.
-fn is_photo(image: &ImageItem) -> bool {
+/// How many colors the image has, counted up to three.
+fn colors(image: &ImageItem) -> usize {
     let components = match &image.space {
         ImageSpace::Gray => 1,
         ImageSpace::Rgb => 3,
@@ -215,50 +237,98 @@ fn is_photo(image: &ImageItem) -> bool {
         ImageSpace::Inks(inks) => inks.len().max(1),
     };
     let mut pixels = image.samples.chunks_exact(components);
-    pixels.next().is_some_and(|first| pixels.any(|pixel| pixel != first))
+    let Some(first) = pixels.next() else { return 0 };
+    let Some(second) = pixels.find(|pixel| *pixel != first) else { return 1 };
+    if pixels.any(|pixel| pixel != first && pixel != second) { 3 } else { 2 }
 }
 
 #[cfg(test)]
 mod tests {
-    use craft_prepress::{Options, plates};
+    use craft_prepress::{Options, Process, plates};
+    use designcraft_doc::Document;
+    use designcraft_doc::build::NewDocument;
+    use designcraft_geom::{Point as At, Rect};
 
     use super::*;
+    use crate::trapping::plates::{BandTrapper, Sheet};
+    use crate::trapping::{Effective, Placement, SheetArea, TrapSettings};
 
-    /// A 40 pt page, 1 pixel a point, with a photo from (10, 22) to (30, 36) counted from the top left, an image of a
-    /// single colour, and `content` after them.
-    fn marks(content: &str) -> (Vec<u16>, usize) {
-        let content = format!("q 20 0 0 14 10 4 cm /Photo Do Q q 6 0 0 6 32 32 cm /Flat Do Q {content}");
+    /// A 40 pt page with a photo from (10, 22) to (30, 36) counted from the top left, `more` after it. `/Two` is an image with
+    /// two colours and `/Flat` one with a single one.
+    fn page(more: &str) -> Vec<u8> {
+        let content = format!("q 20 0 0 14 10 4 cm /Photo Do Q {more}");
         let image = |id: u32, data: &str| {
             format!(
-                "{id} 0 obj << /Type /XObject /Subtype /Image /Width 2 /Height 1 /BitsPerComponent 8 /ColorSpace /DeviceGray /Filter /ASCIIHexDecode /Length {} >> stream\n{data}\nendstream endobj\n",
+                "{id} 0 obj << /Type /XObject /Subtype /Image /Width {} /Height 1 /BitsPerComponent 8 /ColorSpace /DeviceGray /Filter /ASCIIHexDecode /Length {} >> stream\n{data}\nendstream endobj\n",
+                data.len() / 2,
                 data.len()
             )
         };
-        let pdf = format!(
+        let images = [image(5, "602040>"), image(6, "00FF>"), image(7, "8080>")].concat();
+        format!(
             "%PDF-1.7\n1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\n2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj\n\
-             3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 40 40] /Contents 4 0 R /Resources << /XObject << /Photo 5 0 R /Flat 6 0 R >> >> >> endobj\n\
-             4 0 obj << /Length {} >> stream\n{content}\nendstream endobj\n{}{}trailer << /Root 1 0 R >>\n%%EOF",
+             3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 40 40] /Contents 4 0 R /Resources << /XObject << /Photo 5 0 R /Two 6 0 R /Flat 7 0 R >> >> >> endobj\n\
+             4 0 obj << /Length {} >> stream\n{content}\nendstream endobj\n{images}trailer << /Root 1 0 R >>\n%%EOF",
             content.len(),
-            image(5, "20E0>"),
-            image(6, "8080>")
-        );
-        let photos = Photos::read(pdf.as_bytes(), 0, Fallback::default()).unwrap();
-        let page = plates(pdf.as_bytes(), 0, 72.0, &Options::default()).unwrap();
-        (photos.labels(&page, 0).unwrap(), photos.count())
+        )
+        .into_bytes()
+    }
+
+    /// The labels at one pixel a point.
+    fn labels(more: &str) -> Vec<u16> {
+        let pdf = page(more);
+        let plates = plates(&pdf, 0, 72.0, &Options::default()).unwrap();
+        Photos::read(&pdf, 0, Fallback::default()).unwrap().labels(&plates, 0).unwrap()
     }
 
     #[test]
-    fn a_photo_is_marked_and_an_opaque_box_on_it_is_not() {
-        let at = |marks: &[u16], x: usize, y: usize| marks[y * 40 + x];
-        let (alone, count) = marks("");
-        assert_eq!(count, 1, "an image of one colour is no photo");
-        assert!([(20, 29), (9, 29), (30, 29), (20, 21), (20, 36)].iter().all(|(x, y)| at(&alone, *x, *y) == PHOTO), "with a pixel on each side");
-        assert!([(5, 29), (20, 15), (20, 38), (35, 5)].iter().all(|(x, y)| at(&alone, *x, *y) == 0));
+    fn each_image_is_numbered_where_it_shows_and_what_hides_it_is_artwork() {
+        let at = |labels: &[u16], x: usize, y: usize| labels[y * 40 + x];
+        let alone = labels("");
+        assert!([(10, 22), (29, 35), (20, 29)].iter().all(|(x, y)| at(&alone, *x, *y) == 1));
+        assert!([(9, 29), (30, 29), (20, 21), (20, 36), (20, 10)].iter().all(|(x, y)| at(&alone, *x, *y) == 0));
 
-        let (boxed, _) = marks("0 0 1 0 k 15 6 10 8 re f");
-        assert_eq!(at(&boxed, 20, 30), 0, "inside the box");
-        assert!(at(&boxed, 15, 30) == PHOTO && at(&boxed, 20, 26) == PHOTO, "not at its edge");
-        let (clipped, _) = marks("0 0 1 0 k q 15 6 5 8 re W n 15 6 10 8 re f Q");
-        assert!(at(&clipped, 17, 30) == 0 && at(&clipped, 23, 30) == PHOTO, "only where the clip shows the box");
+        let boxed = labels("0 0 1 0 k 15 6 10 8 re f");
+        assert!(at(&boxed, 15, 26) == 0 && at(&boxed, 24, 33) == 0 && at(&boxed, 14, 30) == 1 && at(&boxed, 25, 30) == 1, "an opaque box");
+        let line = labels("0 0 0 1 K 2 w 0 11 m 40 11 l S");
+        assert!(at(&line, 20, 28) == 0 && at(&line, 20, 29) == 0 && at(&line, 20, 27) == 1 && at(&line, 20, 30) == 1, "a stroke");
+        let clipped = labels("0 0 1 0 k q 15 6 5 8 re W n 15 6 10 8 re f Q");
+        assert!(at(&clipped, 17, 30) == 0 && at(&clipped, 23, 30) == 1, "only where the clip shows the box");
+        let flat = labels("q 10 0 0 8 15 6 cm /Flat Do Q");
+        assert_eq!(at(&flat, 20, 30), 0, "an image of one colour is artwork");
+        let second = labels("q 10 0 0 8 25 6 cm /Two Do Q");
+        assert!(at(&second, 24, 30) == 1 && at(&second, 26, 30) == 2 && at(&second, 33, 30) == 2, "another image has its own number");
+        let two = Photos::read(&page("q 10 0 0 8 25 6 cm /Two Do Q"), 0, Fallback::default()).unwrap();
+        assert_eq!((two.count(), two.one_bit()), (2, &[2][..]));
+    }
+
+    /// A cyan box right of the photo, and a yellow one on it: what the preset says of objects and images decides their edges.
+    #[test]
+    fn the_presets_image_settings_decide_the_edges_of_a_photo_and_of_what_lies_on_it() {
+        let pdf = page("1 0 0 0 k 30 4 10 14 re f 0 0 1 0 k 14 8 8 6 re f");
+        let doc = Document::new(&NewDocument::default());
+        let trapped = |objects_to_images, placement| {
+            let settings = TrapSettings { width_default: 2.0, width_black: 2.0, objects_to_images, placement, ..TrapSettings::default() };
+            let effective = Effective { preset: "P".into(), settings: Some(settings), fault: None, default_unreadable: false };
+            let areas = vec![SheetArea { page: 1, rect: Rect::new(0.0, 0.0, 40.0, 40.0), effective }];
+            let sheet = Sheet { areas, origin: At::ZERO, size: (40.0, 40.0) };
+            let page = plates(&pdf, 0, 72.0, &Options::default()).unwrap();
+            let mut planes = vec![Vec::new(); page.planes.len()];
+            let band = craft_prepress::Band { top: 0, page_height: page.height, plates: page };
+            let mut step = BandTrapper::new(&doc, &sheet, Photos::read(&pdf, 0, Fallback::default()).unwrap());
+            step.band(&band, |rows| {
+                planes.iter_mut().zip(&rows.plates.planes).for_each(|(plane, rows)| plane.extend_from_slice(rows));
+                Ok(())
+            })
+            .unwrap();
+            (band.plates.planes, planes)
+        };
+        let (before, off) = trapped(false, Placement::Choke);
+        assert_eq!(off, before, "no traps between objects and images");
+        let (_, choke) = trapped(true, Placement::Choke);
+        let ink = |planes: &[Vec<u8>], ink: Process, x: usize| planes[ink.index()][29 * 40 + x];
+        assert!([28, 29].iter().all(|x| ink(&choke, Process::Cyan, *x) > 250) && ink(&choke, Process::Cyan, 27) == 0, "the box runs into the photo");
+        assert!([12, 13].iter().all(|x| ink(&choke, Process::Yellow, *x) > 250) && ink(&choke, Process::Yellow, 11) == 0, "also one on it");
+        assert_eq!(choke[Process::Black.index()], before[Process::Black.index()], "the photo stays as it is");
     }
 }

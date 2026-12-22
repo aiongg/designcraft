@@ -38,11 +38,10 @@ fn at_resolution(settings: &TrapSettings, dpi: f64) -> designcraft_trap::TrapSet
             Placement::Spread => designcraft_trap::ImagePlacement::Spread,
             Placement::NeutralDensity => designcraft_trap::ImagePlacement::NeutralDensity,
         },
-        // [`Photos`] says only roughly where images are, so their edges get no traps whatever the preset says.
-        objects_to_images: false,
-        images_to_images: false,
-        images_internally: false,
-        one_bit_images: false,
+        objects_to_images: settings.objects_to_images,
+        images_to_images: settings.images_to_images,
+        images_internally: settings.images_internally,
+        one_bit_images: settings.one_bit_images,
         step: share(settings.step),
         black_color: share(settings.black_color),
         black_density: settings.black_density as f32,
@@ -170,7 +169,7 @@ impl Estimate {
     pub fn new(sheet: &Sheet, dpi: f64, ink_count: usize) -> Result<Self, String> {
         let (size, dpi) = plate_size(sheet.size, dpi);
         let ink = TrapInk { density: 1.0, ink_type: TrapInkType::Normal, order: 0 };
-        let trapper = trapper(sheet, dpi, size, vec![ink; ink_count.clamp(1, MAX_TRAP_INKS)])?;
+        let trapper = trapper(sheet, dpi, size, vec![ink; ink_count.clamp(1, MAX_TRAP_INKS)], &[])?;
         let plan = trapper.plan(most_band_rows(size.0)).map_err(|e| too_large(e, sheet, dpi))?;
         Ok(Self { band_rows: plan.rows, bands: plan.bands, memory: plan.memory })
     }
@@ -185,9 +184,10 @@ fn most_band_rows(width: u32) -> u32 {
     (craft_prepress::MAX_PLATE_PIXELS as u32 / width.max(1)).max(1)
 }
 
-fn trapper(sheet: &Sheet, dpi: f64, (width, height): (u32, u32), inks: Vec<TrapInk>) -> Result<Trapper, String> {
+fn trapper(sheet: &Sheet, dpi: f64, (width, height): (u32, u32), inks: Vec<TrapInk>, one_bit: &[u16]) -> Result<Trapper, String> {
     let mut job = TrapJob::new(width, height, inks);
     job.areas = sheet.on_plates(dpi, (width, height));
+    job.one_bit_labels = one_bit.to_vec();
     job.memory = MEMORY;
     job.threads = std::thread::available_parallelism().map_or(1, |n| n.get());
     Trapper::new(job).map_err(|e| e.to_string())
@@ -222,11 +222,6 @@ impl<'a> BandTrapper<'a> {
         Self { doc, sheet, photos, page: None }
     }
 
-    /// Whether the page shows photos, which get no traps.
-    pub fn has_photos(&self) -> bool {
-        self.photos.count() > 0
-    }
-
     /// The bands that are finished with `band`, handed to `each` in order.
     pub fn band(&mut self, band: &Band, mut each: impl FnMut(&Band) -> Result<(), String>) -> Result<(), String> {
         let plates = &band.plates;
@@ -234,7 +229,8 @@ impl<'a> BandTrapper<'a> {
         let (trapper, rows) = match &mut self.page {
             Some(page) => page,
             None => {
-                let trapper = trapper(self.sheet, dpi, (plates.width, band.page_height), inks(self.doc, &plates.inks))?;
+                let inks = inks(self.doc, &plates.inks);
+                let trapper = trapper(self.sheet, dpi, (plates.width, band.page_height), inks, self.photos.one_bit())?;
                 let rows = trapper.plan(most_band_rows(plates.width)).map_err(|e| too_large(e, self.sheet, dpi))?.rows;
                 self.page.insert((trapper, rows))
             }
