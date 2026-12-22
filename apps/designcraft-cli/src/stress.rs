@@ -157,6 +157,7 @@ pub fn synthetic(spec: &Spec) -> Result<Document, String> {
         named: true,
         hidden: false,
         imported: false,
+        mixed: None,
     });
     let mut rng = Rng(0x5eed);
     let (aw, ah) = (800u32, 600u32);

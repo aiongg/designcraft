@@ -33,8 +33,13 @@ attr_set! {
         skew: f64 = 0.0,
         fill: String = "[Black]".into(),
         fill_tint: f32 = 1.0,
+        /// Where a gradient fill starts and ends, `[x0, y0, x1, y1]` in the text space of the frame that shows the
+        /// character (of a radial one, the centre and a point on its edge); `None` lays it across the frame's box.
+        fill_gradient: Option<[f64; 4]> = None => "deserialize_explicit_value",
         stroke: String = "[None]".into(),
         stroke_tint: f32 = 1.0,
+        /// The same for a gradient stroke.
+        stroke_gradient: Option<[f64; 4]> = None => "deserialize_explicit_value",
         stroke_weight: f64 = 1.0,
         /// Stroke behind fill: the stroke is painted under the fill and lies wholly outside the
         /// letters at its full weight, so the letters keep their shape. Off, it straddles the outline.

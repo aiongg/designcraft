@@ -158,7 +158,7 @@ fn unnumbered(name: &str) -> Option<&str> {
 impl Stored {
     fn new(d: &Document) -> Self {
         let mut colors: HashMap<String, Vec<(String, SwatchValue)>> = HashMap::new();
-        for w in d.swatches.iter().filter(|w| matches!(w.value, SwatchValue::Color { .. })) {
+        for w in d.swatches.iter().filter(|w| w.is_base_color()) {
             for key in [Some(w.name.as_str()), unnumbered(&w.name)].into_iter().flatten() {
                 colors.entry(key.to_string()).or_default().push((w.name.clone(), w.value.clone()));
             }
@@ -321,6 +321,7 @@ fn kind_id(w: &Swatch) -> &'static str {
         SwatchKind::Spot => "spot",
         SwatchKind::Tint => "tint",
         SwatchKind::Gradient(_) => "gradient",
+        SwatchKind::MixedInk => "mixedInk",
         _ => "process",
     }
 }

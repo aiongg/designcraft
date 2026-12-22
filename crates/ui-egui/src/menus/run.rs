@@ -1223,6 +1223,9 @@ fn run_ui_part3(app: &mut DesignApp, id: &str, p: &Value) -> Option<Result<Value
         }
         "app.layerOptionsDialog" => crate::dialogs::open_layer_options(app, p.get("id").and_then(Value::as_u64)).map(|()| Value::Null),
         "app.newColorSwatchDialog" => crate::dialogs::open_new_swatch(app, p),
+        "app.mixedInkDialog" => crate::dialogs::swatch_forms::open_mixed_ink(app, p),
+        "app.mixedInkGroupDialog" => crate::dialogs::mixed_ink_groups::open(app, p),
+        "app.mixedInkGroupOptions" => crate::dialogs::mixed_ink_groups::open_options(app, p),
         "app.swatchOptionsDialog" => {
             crate::dialogs::open_swatch_options(app, p.get("name").and_then(Value::as_str).unwrap_or("")).map(|()| Value::Null)
         }

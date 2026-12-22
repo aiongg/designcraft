@@ -160,7 +160,7 @@ fn add_objects(d: &mut Document, swatch: &str, own: f32, n: usize) -> (ItemId, d
 /// The colour of the text at `at` in paragraph `para`.
 fn text_color(d: &Document, s: &designcraft_doc::Story, para: usize, at: usize) -> Option<Color> {
     let base = d.styles.resolve_para(&s.paras[para]).1;
-    let chars = d.styles.resolve_char(&base, s.char_format_at(at));
+    let chars = d.styles.resolve_char(&base, s.format_after(at));
     d.resolve_color(&chars.fill, chars.fill_tint)
 }
 
@@ -406,7 +406,7 @@ fn kenten_and_ruby_keep_their_strength_over_tinted_text() {
     let back = import_idml(&export_idml(&d)).unwrap();
     // As crates/compose draws them (kenten.rs `mark_props`, ruby.rs `ruby_style`).
     let drawn = |d: &Document, s: &designcraft_doc::Story, para: usize, at: usize| {
-        let c = d.styles.resolve_char(&d.styles.resolve_para(&s.paras[para]).1, s.char_format_at(at));
+        let c = d.styles.resolve_char(&d.styles.resolve_para(&s.paras[para]).1, s.format_after(at));
         let kenten = if c.kenten_fill.is_empty() { &c.fill } else { &c.kenten_fill };
         let ruby = if c.ruby_fill.is_empty() { (&c.fill, c.fill_tint) } else { (&c.ruby_fill, 1.0) };
         [d.resolve_color(kenten, c.kenten_fill_tint.unwrap_or(c.fill_tint)), d.resolve_color(ruby.0, c.ruby_fill_tint.unwrap_or(ruby.1))]
@@ -444,7 +444,7 @@ fn a_rules_gap_in_the_texts_colour_keeps_its_strength() {
     let gaps = |d: &Document, s: &designcraft_doc::Story, n: usize| {
         let (para, base) = d.styles.resolve_para(&s.paras[n]);
         [(&para.rule_above, n * 3), (&para.rule_below, n * 3 + 1)].map(|(rule, at)| {
-            let text = d.styles.resolve_char(&base, s.char_format_at(at)).fill;
+            let text = d.styles.resolve_char(&base, s.format_after(at)).fill;
             d.resolve_color(if rule.gap_color == designcraft_doc::TEXT_COLOR { &text } else { &rule.gap_color }, rule.gap_tint)
         })
     };
@@ -484,6 +484,6 @@ fn a_colour_set_without_a_tint_comes_back_without_one() {
     let mut d = red_and_tint();
     add_paragraphs(&mut d, &[(NO_PARA_STYLE.into(), String::new(), fill((Some("Black 20%"), None)))]);
     let back = import_idml(&export_idml(&d)).unwrap();
-    let over = &back.stories.values().next().unwrap().char_format_at(0).over;
+    let over = &back.stories.values().next().unwrap().format_after(0).over;
     assert_eq!((over.fill.as_deref(), over.fill_tint), (Some("Black 20%"), None));
 }

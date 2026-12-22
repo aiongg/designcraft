@@ -1,6 +1,6 @@
-//! The swatch dialogs: New Color Swatch, New Tint Swatch and New Gradient Swatch, which add swatches until Done, and
-//! Swatch Options. They
-//! share one body, [`swatch_body`]: the name, then the fields of the swatch's kind ([`extension_body`]).
+//! The swatch dialogs: New Color Swatch, New Tint Swatch, New Gradient Swatch and New Mixed Ink Swatch, which add
+//! swatches until Done, and Swatch Options. They share one body, [`swatch_body`]: the name, then the fields of the
+//! swatch's kind ([`extension_body`]).
 //!
 //! A new kind of swatch joins with an arm in `extension_body` for its fields, one in `options::swatch_kind_of` and
 //! `options::options_params` for Swatch Options, and a [`NewKind`] for its New dialog.
@@ -9,6 +9,7 @@ use super::Dialog;
 use super::color_forms::{flag, status, tr};
 use super::framework::Form;
 use super::gradient_form;
+use super::mixed_inks;
 use super::options::{Refusal, confirm_swatch_options};
 use crate::DesignApp;
 use crate::color_entry::{ColorEntry, EntryEdit, EntryMode, EntryOptions, EntryOutput, mode_select_or, srgba};
@@ -38,12 +39,18 @@ const LIBRARY: &str = "otherLibrary";
 /// The draft field naming the field that takes the focus in the next pass.
 const FOCUS: &str = "focusField";
 
-/// New Color Swatch, New Tint Swatch and New Gradient Swatch. It opens with the focus in the name, or in the first channel while the name
-/// follows the colour.
-pub(crate) const NEW_SWATCH: Form =
-    Form::new(new_swatch).width(WIDTH).actions(&[("Add", ADD)]).letters(&['a']).accepts(accepts).initial_focus(Initial::Field);
+/// New Color Swatch and the dialogs of the other kinds. It opens with the focus in the name, or in the first channel while
+/// the name follows the colour.
+pub(crate) const NEW_SWATCH: Form = Form::new(new_swatch)
+    .width(WIDTH)
+    .actions(&[("Add", ADD)])
+    .letters(&['a'])
+    .accepts(accepts)
+    .refusal(refusal)
+    .actions_need_acceptance()
+    .initial_focus(Initial::Field);
 /// Swatch Options: the swatch's name and what its kind lets the user change.
-pub(crate) const SWATCH_OPTIONS: Form = Form::new(swatch_options).width(WIDTH).accepts(accepts);
+pub(crate) const SWATCH_OPTIONS: Form = Form::new(swatch_options).width(WIDTH).accepts(accepts).refusal(refusal);
 
 const WIDTH: f32 = 460.0;
 
@@ -63,10 +70,11 @@ pub(crate) enum NewKind {
     Color,
     Tint,
     Gradient,
+    Mixed,
 }
 
 impl NewKind {
-    const ALL: [NewKind; 3] = [NewKind::Color, NewKind::Tint, NewKind::Gradient];
+    const ALL: [NewKind; 4] = [NewKind::Color, NewKind::Tint, NewKind::Gradient, NewKind::Mixed];
 
     /// The draft's `kind`, which [`extension_body`] picks the fields by.
     pub(crate) fn id(self) -> &'static str {
@@ -74,6 +82,7 @@ impl NewKind {
             NewKind::Color => "color",
             NewKind::Tint => "tint",
             NewKind::Gradient => "gradient",
+            NewKind::Mixed => mixed_inks::KIND,
         }
     }
 
@@ -86,6 +95,7 @@ impl NewKind {
             NewKind::Color => "New Color Swatch",
             NewKind::Tint => "New Tint Swatch",
             NewKind::Gradient => "New Gradient Swatch",
+            NewKind::Mixed => "New Mixed Ink Swatch",
         }
     }
 
@@ -95,6 +105,7 @@ impl NewKind {
             NewKind::Color => color_draft(app, doc, p),
             NewKind::Tint => tint_draft(app, doc, p),
             NewKind::Gradient => Ok(gradient_form::draft(app, doc, p)),
+            NewKind::Mixed => mixed_inks::draft(app, doc, p),
         }
     }
 
@@ -113,6 +124,7 @@ impl NewKind {
                 Ok(json!({"base": base, "tint": draft_tint(d)}))
             }
             NewKind::Gradient => Ok(json!({"gradient": gradient_form::params(app, d)?})),
+            NewKind::Mixed => Ok(mixed_inks::create_params(d)),
         }
     }
 }
@@ -143,7 +155,17 @@ pub(super) fn footer_labels(d: &Dialog) -> Option<(&'static str, &'static str)> 
 
 /// Whether the dialog knows what to do with the draft's kind of swatch.
 fn accepts(d: &Dialog) -> bool {
-    matches!(d.s("kind").as_str(), "color" | "tint" | "paper" | "gradient" | "fixed")
+    matches!(d.s("kind").as_str(), "color" | "tint" | "paper" | "gradient" | "fixed" | mixed_inks::KIND)
+}
+
+/// What the draft still needs before OK or Add can take it, a translation key.
+fn refusal(d: &Dialog) -> Option<&'static str> {
+    if d.s("kind") == mixed_inks::KIND { mixed_inks::refusal(d) } else { None }
+}
+
+/// Refuses a draft that OK and Add are off for: a control channel confirms without the buttons.
+fn check_complete(app: &DesignApp, d: &Dialog) -> Result<(), Refusal> {
+    refusal(d).map_or(Ok(()), |why| Err(Refusal::new(tr(app, why))))
 }
 
 // ---------- opening ----------
@@ -152,8 +174,17 @@ fn accepts(d: &Dialog) -> bool {
 pub(crate) fn open_new(app: &mut DesignApp, p: &Value) -> Result<Value, String> {
     let kind = match text_param(app, p, "kind")? {
         None => NewKind::Color,
-        Some(id) => NewKind::parse(id).ok_or_else(|| tr(app, "unknown kind {name} (color, tint or gradient)").replace("{name}", id))?,
+        Some(id) => NewKind::parse(id).ok_or_else(|| tr(app, "unknown kind {name} (color, tint, gradient or mixed)").replace("{name}", id))?,
     };
+    open_kind(app, kind, p)
+}
+
+/// `app.mixedInkDialog {group?, name?}`: with `group` the swatch joins that mixed ink group.
+pub(crate) fn open_mixed_ink(app: &mut DesignApp, p: &Value) -> Result<Value, String> {
+    open_kind(app, NewKind::Mixed, p)
+}
+
+fn open_kind(app: &mut DesignApp, kind: NewKind, p: &Value) -> Result<Value, String> {
     let (doc, _) = crate::panels::swatches::shown(app);
     let mut fields = kind.draft(app, &doc, p)?;
     fields.insert("kind".into(), json!(kind.id()));
@@ -162,7 +193,7 @@ pub(crate) fn open_new(app: &mut DesignApp, p: &Value) -> Result<Value, String> 
 }
 
 /// The text parameter `key`; one that isn't text is refused.
-fn text_param<'a>(app: &DesignApp, p: &'a Value, key: &str) -> Result<Option<&'a str>, String> {
+pub(super) fn text_param<'a>(app: &DesignApp, p: &'a Value, key: &str) -> Result<Option<&'a str>, String> {
     match p.get(key) {
         None | Some(Value::Null) => Ok(None),
         Some(v) => v.as_str().map(Some).ok_or_else(|| tr(app, "{name} must be text").replace("{name}", key)),
@@ -242,7 +273,7 @@ fn bases(doc: &Document, own: &str) -> Vec<(String, Color)> {
     let listed = doc.swatches.iter().filter(|w| !w.hidden && w.name != own);
     listed
         .filter_map(|w| match w.value {
-            SwatchValue::Color { color, .. } => Some((w.name.clone(), color)),
+            SwatchValue::Color { color, .. } if w.is_base_color() => Some((w.name.clone(), color)),
             _ => None,
         })
         .collect()
@@ -250,7 +281,7 @@ fn bases(doc: &Document, own: &str) -> Vec<(String, Color)> {
 
 /// Whether the panel lists a swatch a tint can be made of.
 pub(crate) fn has_base(swatches: &[designcraft_color::Swatch]) -> bool {
-    swatches.iter().any(|w| !w.hidden && matches!(w.value, SwatchValue::Color { .. }))
+    swatches.iter().any(|w| !w.hidden && w.is_base_color())
 }
 
 // ---------- the draft ----------
@@ -315,7 +346,7 @@ pub(super) fn say(d: &mut Dialog, text: String) {
     d.announce_status = true;
 }
 
-fn refuse(d: &mut Dialog, refusal: Refusal) {
+pub(super) fn refuse(d: &mut Dialog, refusal: Refusal) {
     say(d, refusal.text);
     if let Some(field) = refusal.field {
         d.fields.insert(FOCUS.into(), json!(field));
@@ -335,9 +366,9 @@ fn swatch_options(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bo
 }
 
 fn new_swatch(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bool> {
-    before_add(ui, d);
+    settle_fields(ui, d, ADD);
     swatch_body(app, ui, d, Mode::New);
-    if add_due(ui, d) {
+    if action_due(ui, d, ADD) {
         add_and_stay(app, ui, d);
     }
     // The chooser's answer comes in a later pass, when this draft is the open dialog's again.
@@ -362,7 +393,12 @@ pub(super) fn swatch_body(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog, mode
             }
             extension_body(app, ui, d, &kind, mode);
         });
-        status(app, ui, d);
+        if kind == mixed_inks::KIND {
+            let why = refusal(d);
+            mixed_inks::state_line(app, ui, d, why);
+        } else {
+            status(app, ui, d);
+        }
     });
 }
 
@@ -372,6 +408,7 @@ fn extension_body(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog, kind: &str, 
         "color" | "paper" => return unless_placed(ui, d, "swatch_color_fields", |ui, d| color_fields(app, ui, d)),
         "tint" => return tint_fields(app, ui, d, mode),
         "gradient" => return gradient_form::fields(app, ui, d),
+        mixed_inks::KIND => return mixed_inks::fields(app, ui, d, mode),
         "fixed" => "This swatch can't be edited.",
         _ => "This swatch can't be edited here.",
     };
@@ -387,7 +424,7 @@ fn unless_placed(ui: &mut Ui, d: &mut Dialog, id_salt: &'static str, mut fields:
 }
 
 /// Takes the request that `field` gets the focus.
-fn takes_focus(ui: &Ui, d: &mut Dialog, field: &str) -> bool {
+pub(super) fn takes_focus(ui: &Ui, d: &mut Dialog, field: &str) -> bool {
     let asked = !measuring(ui) && d.fields.get(FOCUS).and_then(Value::as_str) == Some(field);
     if asked {
         d.fields.remove(FOCUS);
@@ -550,15 +587,15 @@ fn tint_fields(app: &DesignApp, ui: &mut Ui, d: &mut Dialog, mode: Mode) {
 
 // ---------- Add, OK and Done ----------
 
-/// What had the focus when Add was pressed.
+/// What had the focus when an action button was pressed.
 fn held_focus() -> egui::Id {
     egui::Id::unique("swatch-dialog-add-focus")
 }
 
-/// Add can be pressed from a field whose text isn't in the draft yet. The field gives up the focus first, which commits
-/// its text, and the swatch is added a pass later ([`add_due`]).
-fn before_add(ui: &Ui, d: &mut Dialog) {
-    if measuring(ui) || !d.b(ADD) {
+/// An action button, which sets the draft field `action`, can be pressed from a field whose text isn't in the draft yet.
+/// The field gives up the focus first, which commits its text, and the action runs a pass later ([`action_due`]).
+pub(super) fn settle_fields(ui: &Ui, d: &mut Dialog, action: &str) {
+    if measuring(ui) || !d.b(action) {
         return;
     }
     let held = ui.memory(|m| m.focused());
@@ -566,21 +603,22 @@ fn before_add(ui: &Ui, d: &mut Dialog) {
         ui.memory_mut(|m| m.surrender_focus(id));
     }
     ui.data_mut(|m| m.insert_temp(held_focus(), held));
-    d.fields.insert(ADD.into(), json!(2));
+    d.fields.insert(action.into(), json!(2));
 }
 
-fn add_due(ui: &Ui, d: &mut Dialog) -> bool {
+/// Whether `action` runs in this pass.
+pub(super) fn action_due(ui: &Ui, d: &mut Dialog, action: &str) -> bool {
     if measuring(ui) {
         return false;
     }
-    match d.fields.get(ADD).and_then(Value::as_u64) {
+    match d.fields.get(action).and_then(Value::as_u64) {
         Some(2) => {
-            d.fields.insert(ADD.into(), json!(1));
+            d.fields.insert(action.into(), json!(1));
             ui.ctx().request_repaint();
             false
         }
         Some(_) => {
-            d.fields.remove(ADD);
+            d.fields.remove(action);
             true
         }
         None => false,
@@ -594,6 +632,16 @@ pub(super) fn last_added(d: &Dialog) -> Option<&str> {
     d.fields.get(LAST_ADDED).and_then(Value::as_str)
 }
 
+/// After an action the focus goes to the field the draft asks for, else back to where it was.
+pub(super) fn return_focus(ui: &Ui, d: &Dialog) {
+    if !d.fields.contains_key(FOCUS)
+        && let Some(id) = ui.data(|m| m.get_temp::<Option<egui::Id>>(held_focus())).flatten()
+    {
+        ui.memory_mut(|m| m.request_focus(id));
+    }
+    ui.ctx().request_repaint();
+}
+
 /// Add: the swatch joins the list and the dialog stays for the next one, which needs a name of its own.
 fn add_and_stay(app: &mut DesignApp, ui: &Ui, d: &mut Dialog) {
     derive_name(d, Mode::New);
@@ -602,10 +650,11 @@ fn add_and_stay(app: &mut DesignApp, ui: &Ui, d: &mut Dialog) {
             let name = made.get("name").and_then(Value::as_str).unwrap_or_default();
             d.fields.insert(LAST_ADDED.into(), json!(name));
             say(d, tr(app, "Added {name}").replace("{name}", &crate::rtl::isolate(name)));
-            if d.s("kind") == "gradient" {
-                // The stops stay for a variation, whose name is the next number.
+            if matches!(d.s("kind").as_str(), "gradient" | mixed_inks::KIND) {
+                // The stops or inks stay for a variation, whose name is the next number.
                 let (doc, _) = crate::panels::swatches::shown(app);
-                d.fields.insert("swatchName".into(), json!(gradient_form::next_name(&doc, name)));
+                let next = mixed_inks::next_child(&doc, d).unwrap_or_else(|| gradient_form::next_name(&doc, name));
+                d.fields.insert("swatchName".into(), json!(next));
             } else if !name_follows_color(d) {
                 d.fields.insert("swatchName".into(), json!(""));
                 d.fields.insert("nameTyped".into(), json!(false));
@@ -617,25 +666,24 @@ fn add_and_stay(app: &mut DesignApp, ui: &Ui, d: &mut Dialog) {
         Err(refusal) => refuse(d, refusal),
     }
     let to_name = d.fields.get(FOCUS).and_then(Value::as_str) == Some("name");
-    if (to_name && name_fixed(d).is_some()) || !d.fields.contains_key(FOCUS) {
-        // A name made from the colour takes no focus: it goes back to where it was.
+    if to_name && name_fixed(d).is_some() {
+        // A name made from the colour takes no focus.
         d.fields.remove(FOCUS);
-        if let Some(id) = ui.data(|m| m.get_temp::<Option<egui::Id>>(held_focus())).flatten() {
-            ui.memory_mut(|m| m.request_focus(id));
-        }
     }
-    ui.ctx().request_repaint();
+    return_focus(ui, d);
 }
 
 /// What the draft would add, without a name made from the rest.
 fn content(d: &Dialog) -> Value {
     let name = if name_derived(d, Mode::New) { Value::Null } else { json!(d.s("swatchName").trim()) };
-    json!([name, d.fields.get("color"), d.s("colorType"), d.fields.get("base"), d.fields.get("tint"), d.fields.get("gradient")])
+    let fields = ["color", "base", "tint", "gradient", mixed_inks::INKS].map(|key| d.fields.get(key));
+    json!([name, d.s("colorType"), fields])
 }
 
 /// Adds the draft's swatch.
 fn add(app: &mut DesignApp, d: &Dialog) -> Result<Value, Refusal> {
     check_document(app, d)?;
+    check_complete(app, d)?;
     let kind = NewKind::parse(&d.s("kind")).ok_or_else(|| Refusal::new(tr(app, "This swatch can't be edited here.")))?;
     let (doc, _) = crate::panels::swatches::shown(app);
     let mut p = kind.create_params(app, &doc, d)?;
@@ -653,7 +701,7 @@ pub(super) fn confirm(app: &mut DesignApp, mut d: Dialog) -> Result<Value, Strin
         // OK right after Add closes: the swatch is there.
         if d.fields.get("added").is_some_and(|added| *added == content(&d)) { Ok(Value::Null) } else { add(app, &d) }
     } else {
-        check_document(app, &d).and_then(|()| confirm_swatch_options(app, &d))
+        check_document(app, &d).and_then(|()| check_complete(app, &d)).and_then(|()| confirm_swatch_options(app, &d))
     };
     // Find/Change comes back from under New Color Swatch.
     if let Ok(made) = &done

@@ -18,6 +18,7 @@ mod designmap;
 mod fonts_prefs;
 mod graphics;
 mod item;
+mod mixed_inks;
 mod spread;
 mod story;
 mod styles;
@@ -31,6 +32,7 @@ use designmap::{CONTAINER, metadata_xmp};
 pub(crate) use item::corner_names;
 #[cfg(test)]
 pub(crate) use item::path_to_uri;
+pub(crate) use mixed_inks::Mixes;
 
 const NO_PARA_ID: &str = "ParagraphStyle/$ID/[No paragraph style]";
 /// The default TOC style, written for the first table of contents that has no saved TOC style of
@@ -100,6 +102,7 @@ struct Ex<'a> {
     next: u64,
     swatch_ids: HashMap<String, String>,
     tints: Tints,
+    mixes: Mixes<'a>,
     fonts: BTreeMap<String, BTreeSet<String>>,
     /// Item id → (prev frame, next frame) for threaded text frames.
     threads: HashMap<u64, (Option<u64>, Option<u64>)>,
@@ -136,6 +139,7 @@ impl<'a> Ex<'a> {
             next: d.next_id.saturating_add(0x100),
             swatch_ids: HashMap::new(),
             tints: tint_bases(d),
+            mixes: Mixes::of(d),
             fonts: BTreeMap::new(),
             threads: HashMap::new(),
             xref_sources: Vec::new(),
@@ -178,6 +182,7 @@ impl<'a> Ex<'a> {
                 SwatchValue::Tint { .. } => "Tint",
                 SwatchValue::Gradient { .. } => "Gradient",
                 SwatchValue::None => "Swatch",
+                _ if s.mixed.is_some() && self.mixes.writes(&s.name) => "MixedInk",
                 _ => "Color",
             };
             let base = format!("{kind}/{}", escape_id(&s.name));

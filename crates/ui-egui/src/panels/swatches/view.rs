@@ -162,31 +162,33 @@ fn mode_id(mode: SwatchMode) -> &'static str {
 }
 
 /// `ui.inspect`'s `swatchRows`: the rows the panel lists for the active document under the current filter, in display
-/// order, whether or not the panel is open. A folded colour group lists its own row only; its `memberCount` counts every
-/// swatch in it.
+/// order, whether or not the panel is open. A folded group lists its own row only; its `memberCount` counts every swatch in
+/// it. A mixed ink that stands under its group has it in `mixedInkGroup`.
 pub(crate) fn inspect_rows(app: &DesignApp) -> Value {
     let Some(st) = app.session.active() else { return json!([]) };
     let (swatches, groups) = (&st.doc.swatches, &st.doc.color_groups);
-    let open = |group: &str| app.egui_ctx.as_ref().is_none_or(|ctx| rows::group_open(ctx, group));
+    let open = |key: &RowKey| app.egui_ctx.as_ref().is_none_or(|ctx| rows::row_open(ctx, key));
     let selected: HashSet<&RowKey> = app.ui.lists.swatches.keys_of(Some((st.uid, st.identity_epoch))).iter().collect();
     let by_name: HashMap<&str, &designcraft_color::Swatch> = swatches.iter().rev().map(|w| (w.name.as_str(), w)).collect();
     let inks = st.doc.settings.intent == designcraft_doc::Intent::Print;
     // The marks and tooltips, which the spots are for, are no part of this.
-    let shown = rows::rows(swatches, groups, inks, app.ui.swatches_view.filter, &open, Default::default());
+    let shown = rows::rows(swatches, groups, &rows::mixed_runs(&st.doc), inks, app.ui.swatches_view.filter, &open, Default::default());
     shown
         .iter()
         .map(|row| {
             let picked = selected.contains(&row.key);
             match &row.key {
-                RowKey::Group(name) => {
-                    let (open, members) = match row.kind {
-                        RowKind::Group { open, members } => (open, members),
-                        RowKind::Swatch(_) => (false, 0),
+                RowKey::Group(name) | RowKey::MixedGroup(name) => {
+                    let (kind, open, members) = match row.kind {
+                        RowKind::Group { open, members } => ("group", open, members),
+                        RowKind::MixedGroup { open, members, .. } => ("mixedInkGroup", open, members),
+                        RowKind::Swatch(_) => ("group", false, 0),
                     };
-                    json!({"key": name, "kind": "group", "mode": null, "selected": picked, "open": open, "memberCount": members})
+                    json!({"key": name, "kind": kind, "mode": null, "selected": picked, "open": open, "memberCount": members})
                 }
                 RowKey::Swatch { group, name } => {
                     let swatch = by_name.get(name.as_str()).copied();
+                    let mixed_group = if let RowKind::Swatch(shown) = &row.kind { shown.mixed_group.as_deref() } else { None };
                     let mut row = json!({
                         "key": name,
                         "kind": swatch.map(|w| kind_id(w.kind())),
@@ -195,6 +197,9 @@ pub(crate) fn inspect_rows(app: &DesignApp) -> Value {
                     });
                     if let Some(group) = group {
                         row["group"] = json!(group);
+                    }
+                    if let Some(group) = mixed_group {
+                        row["mixedInkGroup"] = json!(group);
                     }
                     row
                 }

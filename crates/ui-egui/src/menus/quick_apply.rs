@@ -524,6 +524,10 @@ const NOT_SEARCHED: &[&str] = &[
     // `swatch.create` opens it under the same label.
     "app.newColorSwatchDialog",
     "app.swatchOptionsDialog",
+    // The Swatches panel's menu has them: they need a spot swatch, or a group's name.
+    "app.mixedInkDialog",
+    "app.mixedInkGroupDialog",
+    "app.mixedInkGroupOptions",
     "app.deleteSwatchDialog",
     "app.colorGroupOptionsDialog",
     // Without a value these clear the flattener preset, go to Normal screen mode or 100% zoom.
@@ -532,6 +536,9 @@ const NOT_SEARCHED: &[&str] = &[
     "view.zoom",
     // Without a size or a filter it changes nothing.
     "swatches.view",
+    // The stop to select on the Gradient panel's ramp, and the swatch it takes.
+    "app.gradientStop",
+    "app.gradientStopSwatch",
     // Where to pin the Contextual Task Bar.
     "window.taskBarPin",
     // Shared docking commands DesignCraft doesn't provide, those that need a panel or a name,

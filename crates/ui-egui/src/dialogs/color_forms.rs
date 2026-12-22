@@ -651,8 +651,7 @@ mod tests {
         crate::dialogs::open_swatch_options(&mut app, "[Black]").unwrap();
         let mut w = Window::new(app);
         let before = doc(&w).clone();
-        let (disabled, _) = w.node(Role::TextInput, "[Black]", |n| n.value() == Some("[Black]"));
-        assert!(disabled, "the name field is disabled");
+        assert!(w.named(Role::TextInput, "Swatch Name:").0, "the name field is disabled");
         w.click(Role::Button, "Close");
         assert!(w.app.ui.dialog.is_none());
         assert_eq!(doc(&w), &before);
@@ -780,7 +779,8 @@ mod tests {
         app.ui.dialog = Some(Dialog::new("colorPicker", crate::panels::swatches::picker_fields(Some(vivid), false)));
         let mut w = Window::new(app);
         w.click(Role::Button, "Add Lab Swatch");
-        let added = doc(&w).swatch("L=70 a=80 b=60 2").or_else(|| doc(&w).swatches.iter().rfind(|s| !s.hidden)).unwrap();
+        // The fill's own colour isn't in the list, so it gives up the name.
+        let added = doc(&w).swatch("L=70 a=80 b=60").unwrap();
         assert!(!added.hidden && matches!(added.value, designcraft_color::SwatchValue::Color { color, .. } if color == vivid), "{added:?}");
         // The warning beside the colours: an icon and the closest colour, whose swatch is the innermost node.
         let bounds =

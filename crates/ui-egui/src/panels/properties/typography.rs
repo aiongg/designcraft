@@ -500,15 +500,17 @@ mod framework {
         if let Some(d) = choice(ui, Some(field), id, &tr("Digits"), Some(held), &choices, None) {
             let _ = app.run("type.char", json!({"attrs": {"digits": d}}));
         }
-        // The text colour.
+        // The colours of the text and of its outline.
         if let Some(doc) = app.session.active().map(|d| d.doc.clone()) {
-            let label_w = caption_width(app, ui, &["Color:"]);
-            let b = block(ui, row);
-            let (cap, field) = cells(b, 0.0, 0.0, label_w + 6.0 + 180.0, label_w);
-            cell_label(ui, Some(cap), &tr("Color:"));
-            let id = cid(ui, "fill");
-            if let Some(n) = swatch_select(ui, Some(field), id, &tr("Color:"), &doc, c["fill"].as_str(), c["fill"].as_str()) {
-                let _ = app.run("type.char", json!({"attrs": {"fill": n}}));
+            let label_w = caption_width(app, ui, &["Color:", "Stroke:"]);
+            let b = block(ui, 2.0 * row);
+            for (y, key, label) in [(0.0, "fill", "Color:"), (row, "stroke", "Stroke:")] {
+                let (cap, field) = cells(b, 0.0, y, label_w + 6.0 + 180.0, label_w);
+                cell_label(ui, Some(cap), &tr(label));
+                let id = cid(ui, key);
+                if let Some(n) = swatch_select(ui, Some(field), id, &tr(label), &doc, c[key].as_str(), c[key].as_str()) {
+                    let _ = app.run("type.char", json!({"attrs": {key: n}}));
+                }
             }
         }
         // Bold and Italic pick the family's own styles (style linking); then the case and line buttons.

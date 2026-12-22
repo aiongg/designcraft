@@ -52,6 +52,11 @@ pub(crate) struct Form {
     pub(crate) fixed_size: bool,
     /// What the dialog asks, for its accessible description.
     pub(crate) description: Option<fn(&DesignApp, &Dialog) -> String>,
+    /// What the draft still needs before it can be accepted (an i18n key): while it needs something the accept button and
+    /// Enter are off, and the button says what.
+    pub(crate) refusal: Option<fn(&Dialog) -> Option<&'static str>>,
+    /// The `actions` take the draft as the accept button does (Add): they are off with it.
+    pub(crate) actions_need_acceptance: bool,
 }
 
 impl Form {
@@ -69,6 +74,8 @@ impl Form {
             initial_focus: None,
             fixed_size: false,
             description: None,
+            refusal: None,
+            actions_need_acceptance: false,
         }
     }
 
@@ -119,6 +126,16 @@ impl Form {
 
     pub(crate) const fn description(mut self, description: fn(&DesignApp, &Dialog) -> String) -> Self {
         self.description = Some(description);
+        self
+    }
+
+    pub(crate) const fn refusal(mut self, refusal: fn(&Dialog) -> Option<&'static str>) -> Self {
+        self.refusal = Some(refusal);
+        self
+    }
+
+    pub(crate) const fn actions_need_acceptance(mut self) -> Self {
+        self.actions_need_acceptance = true;
         self
     }
 }
@@ -344,6 +361,9 @@ pub(crate) fn form(id: &str) -> Option<Form> {
         super::swatch_forms::OPTIONS_ID => Some(super::swatch_forms::SWATCH_OPTIONS),
         super::swatch_forms::NEW_ID => Some(super::swatch_forms::NEW_SWATCH),
         super::new_color_group::ID => Some(super::new_color_group::FORM),
+        super::mixed_ink_groups::NEW_ID => Some(super::mixed_ink_groups::NEW_GROUP),
+        super::mixed_ink_groups::OPTIONS_ID => Some(super::mixed_ink_groups::GROUP_OPTIONS),
+        super::mixed_ink_groups::LIMIT_ID => Some(super::mixed_ink_groups::LIMIT),
         super::import_swatches::ID => Some(super::import_swatches::FORM),
         "colorGroupOptions" => Some(super::color_forms::COLOR_GROUP_OPTIONS),
         "layerSettings" => Some(super::color_forms::LAYER_SETTINGS),
@@ -403,8 +423,16 @@ pub(crate) fn show(app: &mut DesignApp, ctx: &egui::Context, form: Form, enabled
     let (ok, cancel) = super::footer_labels(app, &d);
     let lang = app.ui.language.clone();
     let tr = |s: &str| crate::i18n::tr(&lang, s).trim().to_owned();
-    let accepts = enabled && form.accepts.is_none_or(|accepts| accepts(&d));
-    let mut buttons = vec![FooterButton::new(tr(&ok), DialogRole::Accept).enabled(accepts).stays_open(true)];
+    let refusal = form.refusal.and_then(|refusal| refusal(&d)).map(tr);
+    let accepts = enabled && refusal.is_none() && form.accepts.is_none_or(|accepts| accepts(&d));
+    let accepting = |label: String, role: DialogRole| {
+        let button = FooterButton::new(label, role).enabled(accepts).stays_open(true);
+        match &refusal {
+            Some(why) => button.disabled_reason(why.clone()),
+            None => button,
+        }
+    };
+    let mut buttons = vec![accepting(tr(&ok), DialogRole::Accept)];
     if super::has_cancel(&d) {
         buttons.push(FooterButton::new(tr(cancel), DialogRole::Cancel).enabled(enabled));
     }
@@ -412,7 +440,11 @@ pub(crate) fn show(app: &mut DesignApp, ctx: &egui::Context, form: Form, enabled
         buttons.push(FooterButton::new(tr(label), DialogRole::Other).enabled(enabled).stays_open(true));
     }
     for (at, (label, _)) in form.actions.iter().enumerate() {
-        let button = FooterButton::new(tr(label), DialogRole::Other).enabled(enabled).stays_open(true);
+        let button = if form.actions_need_acceptance {
+            accepting(tr(label), DialogRole::Other)
+        } else {
+            FooterButton::new(tr(label), DialogRole::Other).enabled(enabled).stays_open(true)
+        };
         buttons.push(match form.letters.get(at) {
             Some(letter) => button.letter(*letter),
             None => button,
