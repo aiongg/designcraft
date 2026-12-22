@@ -3,6 +3,7 @@
 use craft_ui::patterns::form_dialogs::Param;
 use serde_json::Value;
 
+use super::separations::PlacedInks;
 use super::setup::{paper_choice, papers};
 use super::{SectionSpec, add_paper, job_params, same_document};
 use crate::DesignApp;
@@ -22,6 +23,7 @@ fn rows(app: &mut DesignApp, d: &Dialog) -> Vec<Param> {
         return vec![Param::content_line("summary.error", crate::i18n::tr(&app.ui.language, &why).to_owned())];
     }
     let mut params = job_params(app, d);
+    params["placedInks"] = PlacedInks::Known.id().into();
     add_paper(&paper(d, &paper_choice(d)), &mut params);
     let summary = match app.session.execute("file.printSummary", &params) {
         Ok(summary) => summary,

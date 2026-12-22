@@ -23,7 +23,8 @@ pub fn unwritten_kinds(d: &Document) -> Vec<&'static str> {
 type Kinds = Vec<(bool, &'static str)>;
 
 fn document_kinds(d: &Document) -> Kinds {
-    let InkManager { all_to_process, to_process, aliases, inks: _ } = &d.inks;
+    // What else the Ink Manager loses is counted by unwritten.
+    let InkManager { all_to_process, to_process, aliases, inks: _, disable_aliases: _, use_lab_for_spots: _ } = &d.inks;
     let spot = |name: &str| {
         d.swatch(name)
             .is_some_and(|s| matches!(s.value, designcraft_color::SwatchValue::Color { color_type: designcraft_color::ColorType::Spot, .. }))
@@ -48,7 +49,6 @@ fn document_kinds(d: &Document) -> Kinds {
         (!d.xml.is_empty(), "XML tags"),
         (!d.user_words.is_empty(), "words added to the document's dictionary"),
         (!d.data_merge.is_empty(), "Data Merge settings"),
-        (!d.presets.is_empty(), "presets kept with the document"),
         (d.index.is_some(), "Generate Index settings"),
         (d.endnote_options != designcraft_doc::EndnoteOptions::default(), "Endnote Options"),
         (

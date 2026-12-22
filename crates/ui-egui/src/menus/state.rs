@@ -40,6 +40,9 @@ fn ui_command_available(app: &DesignApp, id: &str) -> Option<bool> {
     if matches!(id, "app.exportBookPdf" | "app.exportBookIdml") {
         return Some(app.session.book.is_some());
     }
+    if matches!(id, "app.preflightBook" | "app.openBookMemberWithErrors") {
+        return Some(app.session.book.as_ref().is_some_and(|b| !b.documents.is_empty()));
+    }
     if id == "app.proofSetupDialog" {
         return Some(app.session.active().is_some() && crate::soft_proof::available());
     }
@@ -48,6 +51,11 @@ fn ui_command_available(app: &DesignApp, id: &str) -> Option<bool> {
     }
     if matches!(id, "app.inkManager" | "app.export" | "app.exportIdmlRepair" | super::EXPORT_WITH_PRESET) {
         return Some(app.session.active().is_some());
+    }
+    if matches!(id, "app.packageDialog" | "app.packageBook" | "package.repairAll") {
+        let book = || app.session.book.as_ref().is_some_and(|b| !b.documents.is_empty());
+        let has = if id == "app.packageBook" { book() } else { app.session.active().is_some() };
+        return Some(has && needs_desktop(id).is_none());
     }
     if matches!(id, "links.editOriginal" | "links.reveal") {
         return Some(app.services.open_path.is_some() && app.session.active().is_some());
@@ -80,6 +88,12 @@ fn ui_command_available(app: &DesignApp, id: &str) -> Option<bool> {
     };
     let runs = designcraft_engine::find_command(engine_id).is_some_and(|c| (c.enabled)(&app.session).is_ok());
     Some(runs && (id != "app.imageColorSettings" || designcraft_engine::cmd::selection_has_raster(&app.session)))
+}
+
+/// Why command `id` can't run in this build, for its greyed menu item: an i18n key.
+pub(super) fn needs_desktop(id: &str) -> Option<&'static str> {
+    let packages = matches!(id, "app.packageDialog" | "app.packageBook" | "package.repairAll");
+    (cfg!(target_arch = "wasm32") && packages).then_some(crate::package_dialog::NEEDS_DESKTOP)
 }
 
 /// Is a command enabled (for menu greying)?
@@ -158,8 +172,13 @@ pub fn checked(app: &DesignApp, id: &str, params: &Value) -> Option<bool> {
             super::shown_types(&app.ui).contains(&kind)
         }
         "view.frameEdges" => app.ui.frame_edges,
+        "app.trapPresetsSmallRows" => app.ui.trap_presets_small_rows,
         "view.overprintPreview" => app.ui.overprint_preview,
+        _ if id == "view.separationsAll" || id.starts_with(crate::separations::PLATE_COMMAND) => crate::separations::plate_command_checked(app, id),
         "view.separations" => {
+            if let Some(view) = params.get("view").and_then(Value::as_str) {
+                return Some(crate::separations::View::of(&app.ui).name() == view);
+            }
             let sep = app.ui.separations.as_ref();
             if let Some(ink) = params.get("toggle").and_then(Value::as_str) {
                 return Some(sep.is_some_and(|x| x.shows(ink, crate::separations::cached_sheet(app).as_deref())));
@@ -250,6 +269,8 @@ pub fn checked(app: &DesignApp, id: &str, params: &Value) -> Option<bool> {
         },
         "app.proofSetupDialog" => !crate::soft_proof::in_a_menu_row(app),
         "edit.dynamicSpelling" => app.ui.dynamic_spelling,
+        "app.preflightForAll" => app.session.prefs.preflight.enable_for_all,
+        "app.preflightBeforeOutput" => app.session.prefs.preflight.check_before_output,
         "app.language" => app.ui.language == params.get("lang").and_then(Value::as_str).unwrap_or(""),
         "app.flattener" => crate::flattener_choice::export_value(app) == params.get("preset").and_then(Value::as_str).unwrap_or(""),
         "window.taskBar" => app.ui.task_bar,

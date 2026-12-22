@@ -75,6 +75,7 @@ designcraft-pptx = { path = "crates/pptx" }
 designcraft-textimport = { path = "crates/textimport" }
 designcraft-format = { path = "crates/format" }
 designcraft-tools = { path = "crates/tools" }
+designcraft-trap = { path = "crates/trap" }
 designcraft-engine = { path = "crates/engine" }
 designcraft-ui-egui = { path = "crates/ui-egui" }
 designcraft-mcp = { path = "crates/mcp" }

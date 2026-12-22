@@ -147,6 +147,7 @@ fn colours_keep_their_space() {
         locked: false,
         named: true,
         hidden: false,
+        overprint: false,
         imported: false,
         mixed: None,
     });
@@ -228,6 +229,7 @@ fn slug_area_widens_the_media_box_and_prints() {
         locked: false,
         named: true,
         hidden: false,
+        overprint: false,
         imported: false,
         mixed: None,
     });
@@ -312,6 +314,7 @@ fn table_gradient_fill_exports_a_shading() {
         locked: false,
         named: true,
         hidden: false,
+        overprint: false,
         imported: false,
         mixed: None,
     });
@@ -2191,6 +2194,7 @@ fn a_swatch_colours_a_greyscale_image() {
             locked: false,
             named: true,
             hidden: false,
+            overprint: false,
             imported: false,
             mixed: None,
         });
@@ -2683,6 +2687,7 @@ fn compression_downsamples_images_coloured_by_a_swatch() {
         locked: false,
         named: true,
         hidden: false,
+        overprint: false,
         imported: false,
         mixed: None,
     });
@@ -2974,6 +2979,7 @@ fn compressed_images_include_greyscale_tiffs_coloured_by_a_swatch() {
             locked: false,
             named: true,
             hidden: false,
+            overprint: false,
             imported: false,
             mixed: None,
         });
@@ -3212,6 +3218,7 @@ fn srgb_output_writes_no_cmyk_and_no_cmyk_profile() {
         locked: false,
         named: true,
         hidden: false,
+        overprint: false,
         imported: false,
         mixed: None,
     });
@@ -3225,6 +3232,7 @@ fn srgb_output_writes_no_cmyk_and_no_cmyk_profile() {
         locked: false,
         named: true,
         hidden: false,
+        overprint: false,
         imported: false,
         mixed: None,
     });
@@ -3373,6 +3381,7 @@ fn gradient_stops_convert_into_the_destination_once() {
         locked: false,
         named: true,
         hidden: false,
+        overprint: false,
         imported: false,
         mixed: None,
     });
@@ -3611,6 +3620,7 @@ fn text_black_changes_only_visible_text() {
             locked: false,
             named: true,
             hidden: false,
+            overprint: false,
             imported: false,
             mixed: None,
         });

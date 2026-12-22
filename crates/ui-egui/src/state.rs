@@ -496,6 +496,37 @@ impl PdfExportSettings {
     }
 }
 
+/// File › Package…: the choices of Package Publication last used. Serialised as `package`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct PackageSettings {
+    pub copy_fonts: bool,
+    pub copy_links: bool,
+    /// Has a meaning only with `copy_links`.
+    pub update_links: bool,
+    pub include_hidden: bool,
+    pub idml: bool,
+    pub pdf: bool,
+    pub document_hyphenation: bool,
+    pub view_report: bool,
+}
+
+impl Default for PackageSettings {
+    /// As `file.package` packages without these parameters.
+    fn default() -> Self {
+        PackageSettings {
+            copy_fonts: true,
+            copy_links: true,
+            update_links: true,
+            include_hidden: true,
+            idml: true,
+            pdf: false,
+            document_hyphenation: false,
+            view_report: false,
+        }
+    }
+}
+
 /// The viewport of New Window's OS window, which shows pane 1.
 pub(crate) fn second_window_viewport() -> egui::ViewportId {
     egui::ViewportId::from_hash_of("designcraft_second_window")
@@ -710,6 +741,9 @@ pub struct UiState {
     /// The rows selected in the list panels (styles, swatches, layers), per document (session-only).
     #[serde(skip)]
     pub lists: crate::list_select::ListSelections,
+    /// The Preflight panel's closed categories, selected issue and page range (session-only).
+    #[serde(skip)]
+    pub(crate) preflight_list: crate::panels::preflight::PanelState,
     /// The marker selected on the Gradient panel's ramp, and whether its stop takes the next swatch clicked (session-only).
     #[serde(skip)]
     pub gradient_stop: crate::gradient_stop::StopSelection,
@@ -741,6 +775,20 @@ pub struct UiState {
     /// first pass starts).
     #[serde(skip)]
     pub paragraph_menu_asked: bool,
+    /// The Trap Presets panel shows the names alone, in lower rows.
+    pub trap_presets_small_rows: bool,
+    /// The trap preset the panel scrolls to in its next pass.
+    #[serde(skip)]
+    pub trap_presets_reveal: Option<String>,
+    /// The Trap Presets panel menu with its states for the framework's board, read as `paragraph_menu` is.
+    #[serde(skip)]
+    pub trap_presets_menu: Option<Vec<Vec<panels::trap_presets::MenuEntry>>>,
+    /// The dock asked for the Trap Presets panel's menu rows in the last frame that drew the window.
+    #[serde(skip)]
+    pub trap_presets_menu_asked: bool,
+    /// The file Load Trap Presets reads once its question about taken names is answered: `trap.presetLoad`'s parameters.
+    #[serde(skip)]
+    pub trap_load: Option<std::sync::Arc<serde_json::Value>>,
     /// Edit › Color Settings (re-applied at start).
     pub color_settings: Option<designcraft_color::cms::ColorSettings>,
     /// ICC files loaded with Edit › Color Settings › Load Profile… (loaded again at start, before
@@ -804,6 +852,8 @@ pub struct UiState {
     /// The format (`file.export.formats`) File › Export used last, for this session.
     #[serde(skip)]
     pub export_format: String,
+    /// File › Package… (persisted; see `PackageSettings`).
+    pub package: PackageSettings,
     /// File › Export Layouts and Versions…: the last job exported (persisted).
     pub export_batch: Option<designcraft_engine::cmd::export_batch::ExportJob>,
     /// The Preview checkbox of Paragraph/Character Style Options, remembered between openings.
@@ -811,6 +861,12 @@ pub struct UiState {
     /// View › Separations Preview: the plate shown and the ink limit; `None` is off.
     #[serde(skip)]
     pub separations: Option<separations::Separations>,
+    /// The percentages the preview's Ink Limit and Rich Black were last used at.
+    #[serde(skip)]
+    pub separations_kept: separations::Kept,
+    /// Separations Preview: a plate shown alone is a black film; off, it shows in its ink's color.
+    /// A varnish is film either way.
+    pub separations_single_black: bool,
     /// How the Swatches panel shows its list, in every document.
     pub swatches_view: crate::panels::swatches::SwatchesView,
     /// View › Display Performance.
@@ -1080,6 +1136,7 @@ impl Default for UiState {
             pages_selected_parent: None,
             pages_selection: None,
             lists: Default::default(),
+            preflight_list: Default::default(),
             gradient_stop: Default::default(),
             color_theme: Default::default(),
             style_groups_open: Default::default(),
@@ -1090,6 +1147,11 @@ impl Default for UiState {
             special_characters_grid: false,
             paragraph_menu: None,
             paragraph_menu_asked: false,
+            trap_presets_small_rows: false,
+            trap_presets_reveal: None,
+            trap_presets_menu: None,
+            trap_presets_menu_asked: false,
+            trap_load: None,
             color_settings: None,
             color_profiles: Vec::new(),
             last_relink_folder: None,
@@ -1105,9 +1167,12 @@ impl Default for UiState {
             idml_embed_images: true,
             idml_compatibility: "current".into(),
             export_format: String::new(),
+            package: PackageSettings::default(),
             export_batch: None,
             style_preview: false,
             separations: None,
+            separations_kept: Default::default(),
+            separations_single_black: true,
             display_quality: designcraft_render::DisplayQuality::High,
             ui_scale: 1.0,
             rich_black: true,

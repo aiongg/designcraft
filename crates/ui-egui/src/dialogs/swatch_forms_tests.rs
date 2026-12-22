@@ -216,7 +216,7 @@ fn swatch_options_of_a_placed_swatch_sends_only_its_type() {
     crate::dialogs::open_swatch_options(&mut app, "Gold").unwrap();
     let mut h = kit::harness(app);
     let before = swatch(&h, "Gold");
-    assert!(kit::shows(&h, "This color comes from a placed graphic. Only its type and varnish setting can be changed."));
+    assert!(kit::shows(&h, "This color comes from a placed graphic. Only its type, varnish and overprint settings can be changed."));
     assert!(kit::disabled(&h, FIELD, "Swatch Name:", 0) && kit::disabled(&h, FIELD, "C", 0));
     kit::pick(&mut h, "Color Type:", "Process");
     kit::click(&mut h, BUTTON, "OK", 0);

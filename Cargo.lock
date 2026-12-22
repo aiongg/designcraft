@@ -2822,6 +2822,7 @@ dependencies = [
  "designcraft-render",
  "designcraft-textimport",
  "designcraft-tools",
+ "designcraft-trap",
  "getrandom 0.4.3",
  "hayro-cmap",
  "hayro-interpret",
@@ -2830,6 +2831,7 @@ dependencies = [
  "kurbo",
  "log",
  "proptest",
+ "rustix 1.1.6",
  "same-file",
  "serde",
  "serde_json",
@@ -3053,6 +3055,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "designcraft-trap"
+version = "0.23.0"
+dependencies = [
+ "craft-prepress",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "designcraft-ui-egui"
 version = "0.23.0"
 dependencies = [
@@ -3076,6 +3086,7 @@ dependencies = [
  "craft-theme-store",
  "craft-ui",
  "craft-ui-panels",
+ "craft-ui-patterns",
  "craft-ui-shell",
  "craft-ui-widgets",
  "craft-update",

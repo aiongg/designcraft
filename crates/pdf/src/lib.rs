@@ -94,7 +94,7 @@ pub use export::{
 pub use finish::{Finish, Finished, Protection, Thumbnail, finish};
 pub use flatten::{PageFlattening, PageRegion, RasterReason, RegionKind, analyze_page, has_transparency, layers_flattened, spots_within, to_pdf13};
 pub use marks::{mark_warnings, print_margins};
-pub use pdfx::{check_pdfx4, has_rgb_groups, make_pdfx4, pdfx_version};
+pub use pdfx::{check_pdfx4, first_page_components, has_rgb_groups, make_pdfx4, pdfx_version, unembedded_font_names};
 pub use pdfx1a::check_pdfx1a;
 pub use pdfx3::check_pdfx3;
 pub use profiles::{ProfilePolicy, check_profiles};
@@ -657,6 +657,8 @@ impl From<craft_pdf::write::WriteError> for PdfError {
     }
 }
 
+#[cfg(test)]
+mod para_rule_tests;
 #[cfg(test)]
 mod print_tests;
 #[cfg(test)]

@@ -398,7 +398,8 @@ fn export_pdf_with_report_inner(
     should_cancel: &dyn Fn() -> bool,
 ) -> Result<ExportReport> {
     let placeholders = opts.placeholder_graphics.then(|| doc.with_placeholder_graphics());
-    export_with_form_fields(placeholders.as_ref().unwrap_or(doc), cache, opts, cms, true, progress, should_cancel)
+    let drawing = Drawing { hide_field_text: true, sheet_spots: Default::default() };
+    export_with_form_fields(placeholders.as_ref().unwrap_or(doc), cache, opts, cms, drawing, progress, should_cancel)
 }
 
 /// The optional content groups of the items buttons show or hide, made before the pages draw them,
@@ -591,15 +592,22 @@ fn print_output(
     Ok((krilla::SerializeSettings { pdfx_version, ..settings }, icc, process))
 }
 
-/// `hide_field_text`: leave a form-field frame's text out of the page for its widget, and draw it
-/// instead when the fields can't be added (the export is redone once without this). The redo
-/// also writes buttons as links, without push-button fields or show/hide groups.
+/// What an earlier drawing of the sheets says of the next one.
+struct Drawing {
+    /// Leave a form-field frame's text out of the page for its widget, and draw it instead when the
+    /// fields can't be added (the export is redone once without this). The redo also writes buttons as
+    /// links, without push-button fields or show/hide groups.
+    hide_field_text: bool,
+    /// What the earlier drawing painted, if one was needed.
+    sheet_spots: crate::gradient_inks::SheetSpots,
+}
+
 fn export_with_form_fields(
     doc: &Document,
     cache: &Cache,
     opts: &PdfOptions,
     cms: &designcraft_color::cms::Cms,
-    hide_field_text: bool,
+    Drawing { hide_field_text, sheet_spots }: Drawing,
     progress: &mut dyn FnMut(ExportProgress),
     should_cancel: &dyn Fn() -> bool,
 ) -> Result<ExportReport> {
@@ -660,6 +668,7 @@ fn export_with_form_fields(
         show_groups: HashMap::new(),
         #[cfg(test)]
         pdf_preparations: 0,
+        sheet_spots,
         layer_error: None,
         version,
         too_new: Vec::new(),
@@ -724,6 +733,7 @@ fn export_with_form_fields(
         unwind_tests::inject(&mut s);
         s.push_transform(&tf(Affine::translate(-sh.media.origin().to_vec2())));
         ex.clip = sh.shown();
+        ex.sheet_spots.next_sheet();
         if let Some(clip) = to_path(&sh.shown().to_path(0.1)) {
             s.push_clip_path(&clip, &FillRule::NonZero);
             ex.spread_in_layers(&mut s, sh.spread, &layer_groups);
@@ -794,6 +804,9 @@ fn export_with_form_fields(
     if should_cancel() {
         return Err(PdfError::Cancelled);
     }
+    if let Some(spots) = ex.sheet_spots.again() {
+        return export_with_form_fields(doc, cache, opts, cms, Drawing { hide_field_text, sheet_spots: spots }, progress, should_cancel);
+    }
     progress(ExportProgress::phase("finishing"));
     let mut bytes = writer.finish().map_err(|e| ex.failure(e))?;
     bytes = crate::whole_fonts::drop_subset_tags(bytes, &ex.font_use, &mut ex.warnings);
@@ -809,7 +822,8 @@ fn export_with_form_fields(
     if !added && hide_field_text {
         // The field frames' text was left out for widgets that never arrived: export again with it
         // drawn, so the page shows the text rather than nothing (#2810).
-        return export_with_form_fields(doc, cache, opts, cms, false, progress, should_cancel);
+        let drawing = Drawing { hide_field_text: false, sheet_spots: Default::default() };
+        return export_with_form_fields(doc, cache, opts, cms, drawing, progress, should_cancel);
     }
     // Before the CMYK profile is attached to the pages, so the flattener reads their CMYK numbers
     // as they are and the flattened pages get the profile too.

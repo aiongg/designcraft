@@ -129,10 +129,11 @@ impl Exporter<'_> {
         self.doc.settings.intent == designcraft_doc::Intent::Print || self.opts.standard.is_pdfx()
     }
 
-    /// Whether a paint overprints: its own attribute, or 100% [Black] when Preferences ›
-    /// Appearance of Black overprints it (not in PDF/A, whose RGB output has no overprint).
+    /// Whether a paint overprints ([`Document::overprints`]). RGB output (PDF/A, sRGB) has no
+    /// overprint: only a paint set to overprint counts there, for [`Self::push_overprint`] to warn
+    /// about, and not 100% [Black], which nobody asked for.
     pub(crate) fn overprints(&self, swatch: &str, tint: f32, flag: bool) -> bool {
-        flag || (!self.rgb_only && self.doc.settings.overprint_black && swatch == designcraft_color::swatch::BLACK && tint >= 0.999)
+        if self.rgb_only { self.doc.set_to_overprint(swatch, flag) } else { self.doc.overprints(swatch, tint, flag) }
     }
 
     /// Overprint for what is painted until the matching pop: `/op` for fills, `/OP` for strokes,
@@ -188,6 +189,10 @@ impl Exporter<'_> {
                 SwatchValue::Registration => return Some(registration(t, self.color_out())),
                 SwatchValue::Color { color: _, color_type: ColorType::Spot } => {
                     // Ink Manager: an alias prints on another ink; converted inks go to process.
+                    if let Some(p) = crate::inks::process_alias(&self.inks, &sw.name) {
+                        // Its plate's tint, whatever the Output destination.
+                        return Some(device(&crate::inks::process_tint(p, t), ColorOut { to_cmyk: None, ..self.color_out() }));
+                    }
                     let (ink, process) = crate::inks::spot_output(self.doc, &self.inks, &sw.name);
                     let target =
                         self.doc.swatch(ink).filter(|w| matches!(w.value, SwatchValue::Color { color_type: ColorType::Spot, .. })).unwrap_or(sw);
@@ -196,6 +201,7 @@ impl Exporter<'_> {
                     if process || self.srgb {
                         return Some(self.process(&designcraft_color::swatch::apply_tint(*color, t)));
                     }
+                    self.sheet_spots.paint(&target.name, *color);
                     let space = SeparationSpace::new(SeparationColorant::Custom(target.name.clone()), regular(color, self.color_out()));
                     return Some(SepColor::new(q(t), space).into());
                 }
@@ -208,7 +214,14 @@ impl Exporter<'_> {
     /// `c` as the process inks this export writes: converted as its colours are, and one that would
     /// stay RGB as the CMYK nearest to it.
     pub(crate) fn process_inks_of(&self, c: &Color) -> [f32; 4] {
-        designcraft_color::mixed::process_equivalent(&self.color_out().resolve(c))
+        let inks = match self.color_out().resolve(c) {
+            c @ (Color::Rgb { .. } | Color::Lab { .. }) => {
+                let [c, m, y, k] = self.cms.to_cmyk(&c, self.cms.settings().intent);
+                Color::cmyk(c, m, y, k)
+            }
+            inks => inks,
+        };
+        designcraft_color::mixed::process_equivalent(&inks)
     }
 
     /// Mixed ink `name` at `tint` in the inks it prints with: DeviceN, `/Separation` when that is one
@@ -223,6 +236,7 @@ impl Exporter<'_> {
         let spots: Vec<(String, Color)> = mix.spots.iter().filter_map(|(n, _)| Some((n.clone(), self.spot_color(n)?))).collect();
         let process: Vec<usize> = (0..4).filter(|j| mix.process.get(*j).is_some_and(|v| *v > 1e-6)).collect();
         if let ([(n, color)], [(_, v)], true) = (spots.as_slice(), mix.spots.as_slice(), process.is_empty()) {
+            self.sheet_spots.paint(n, *color);
             let space = SeparationSpace::new(SeparationColorant::Custom(n.clone()), regular(color, self.color_out()));
             return Some(SepColor::new(q(*v), space).into());
         }
@@ -231,6 +245,9 @@ impl Exporter<'_> {
             && let Some(space) = self.ink_space(&process, &spots)
             && let Some(color) = krilla::color::device_n::Color::new(tints, space)
         {
+            for (n, color) in &spots {
+                self.sheet_spots.paint(n, *color);
+            }
             return Some(color.into());
         }
         // No spot ink prints, or more inks than one space holds.

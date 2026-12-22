@@ -23,6 +23,7 @@ fn swatch(name: &str, color: Color) -> Swatch {
         locked: false,
         named: true,
         hidden: false,
+        overprint: false,
         imported: false,
         mixed: None,
     }
@@ -132,6 +133,7 @@ fn a_cell_gradient_keeps_its_angle_through_copy_and_paste() {
         locked: false,
         named: true,
         hidden: false,
+        overprint: false,
         imported: false,
         mixed: None,
     });

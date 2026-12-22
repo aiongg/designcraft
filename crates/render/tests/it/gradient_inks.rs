@@ -18,6 +18,7 @@ fn halfway(intent: Intent, a: Color, b: Color) -> [u8; 4] {
         locked: false,
         named: true,
         hidden: false,
+        overprint: false,
         imported: false,
         mixed: None,
     });

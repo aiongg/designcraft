@@ -605,6 +605,7 @@ pub(crate) fn pdf_presets() -> impl Iterator<Item = &'static str> {
 }
 
 /// The `file.exportPdf` options of PDF preset `preset`: the engine's, which the Export PDF dialog sets too.
+#[cfg(test)]
 pub(crate) fn pdf_preset_params(preset: &str) -> Value {
     match designcraft_engine::cmd::pdf_preset(preset) {
         Some(params) => Value::Object(params.0),

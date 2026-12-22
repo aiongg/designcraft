@@ -621,6 +621,37 @@ mod tests {
         assert!(doc(&w).swatch("Brand").is_some());
     }
 
+    /// The command refuses Overprint for a swatch that isn't a spot colour, so the dialog neither offers nor sends it
+    /// for one: OK after a change to Process goes through.
+    #[test]
+    fn swatch_options_offers_and_sends_overprint_for_a_spot_colour_only() {
+        let mut app = app();
+        app.run("swatch.create", json!({"name": "Gloss", "spot": true, "color": {"c": 0, "m": 20, "y": 80, "k": 10}})).unwrap();
+        crate::dialogs::open_swatch_options(&mut app, "Gloss").unwrap();
+        let mut w = Window::new(app);
+        let (steps, calls) = (w.undo_steps(), w.app.session.journal.len());
+        w.click(Role::CheckBox, "Overprint");
+        assert!(!doc(&w).swatch("Gloss").unwrap().overprint, "the box edits the draft only");
+        w.click(Role::Button, "OK");
+        let sent = &w.app.session.journal[calls..];
+        assert_eq!(sent.iter().map(|(id, _)| id.as_str()).collect::<Vec<_>>(), ["swatch.options"]);
+        assert_eq!(sent[0].1["overprint"], true);
+        assert!(doc(&w).swatch("Gloss").unwrap().overprint);
+        assert_eq!(w.undo_steps(), steps + 1);
+
+        crate::dialogs::open_swatch_options(&mut w.app, "Gloss").unwrap();
+        assert!(w.draft().b("overprint"));
+        w.app.ui.dialog.as_mut().unwrap().fields.insert("colorType".into(), json!("process"));
+        w.idle();
+        let offered = w.ax.as_ref().unwrap().nodes.iter().any(|(_, n)| n.role() == Role::CheckBox && n.label() == Some("Overprint"));
+        assert!(!offered);
+        w.click(Role::Button, "OK");
+        assert!(w.app.ui.dialog.is_none(), "OK is not refused");
+        assert!(w.app.session.journal.last().unwrap().1.get("overprint").is_none());
+        let gloss = doc(&w).swatch("Gloss").unwrap();
+        assert!(!gloss.is_spot_color() && !gloss.overprint);
+    }
+
     #[test]
     fn a_system_swatchs_name_cant_be_edited_and_close_changes_nothing() {
         let mut app = app();

@@ -176,6 +176,8 @@ fn print_refuses_a_mark_weight_that_is_not_a_measure() {
 /// Clicks the control named `label` of `role` and collects all live-region announcements emitted during the click
 /// and its settle frames.
 pub(super) fn click_announcements(h: &mut egui_kittest::Harness<'_, DesignApp>, role: Role, label: &str) -> Vec<String> {
+    h.get_by_role_and_label(role, label).scroll_to_me();
+    kit::steps(h, 2);
     let _ = craft_ui::runtime::frame::take_output(&h.ctx);
     let at = h.get_by_role_and_label(role, label).rect().center();
     let mut out = Vec::new();
@@ -250,7 +252,9 @@ fn stored_settings_survive_the_dialog() {
         ("duplex", &[json!("default"), json!("off"), json!("longEdge"), json!("shortEdge")]),
         ("scaling", &[json!("shrinkToFit"), json!("exact")]),
         ("colorMode", &[json!("unchanged"), json!("gray"), json!("rgb"), json!("cmyk"), json!("separations")]),
-        ("inks", &[json!([{"ink": "Gold", "print": false}, {"ink": "Cyan", "frequency": 62.5, "angle": 15}])]),
+        ("inks", &[json!([{"ink": "Gold", "print": false}, {"ink": "Cyan", "frequency": 62.5, "angle": 15, "dotShape": "diamond"}])]),
+        // Round is left out of the job.
+        ("dotShape", &[json!("line")]),
         ("allSpotsToProcess", &[json!(false), json!(true)]),
         ("plateResolution", &[json!(150), json!(1200)]),
         ("separationsOutput", &[json!("plates"), json!("proof")]),
@@ -330,7 +334,7 @@ fn stored_settings_survive_the_dialog() {
         d.fields.insert(super::DOCUMENT.into(), crate::object_style_dialog::document_key(&app));
         print_seed(&mut d, &given);
         // As the dialog does before it shows the draft and before it stores it.
-        super::separations::settle(&mut app, &mut d);
+        super::separations::settle(&mut app, &mut d, super::separations::PlacedInks::Known);
         let back = to_store(&d, &print_params(&d));
         for (key, value) in given.as_object().unwrap() {
             let expected = if key == "marks" { whole(value) } else { value.clone() };
@@ -532,12 +536,49 @@ fn separations_screen_and_choose_inks_for_the_job() {
     kit::click(&mut h, CHECK, "Negative", 0);
     kit::steps(&mut h, 1);
     assert!(says(&h, "Film: wrong reading (mirrored), negative"));
+
+    assert_eq!(print_params(kit::draft(&h))["trapping"], "off");
+    kit::pick_named_like(&mut h, "Trapping", 0, "Application Built-In");
+    kit::steps(&mut h, 2);
+    assert!(says(&h, "MB of memory"));
+    kit::click(&mut h, CHECK, "Show Trapping Checklist", 0);
+    kit::steps(&mut h, 2);
+    assert!(says(&h, "Color: Ready") && says(&h, "Ink settings: "));
     kit::click(&mut h, BUTTON, "Save", 0);
     crate::dialogs::open_print(h.state_mut());
     let d = h.state().ui.dialog.as_ref().unwrap();
     assert!(d.s("status").is_empty(), "every stored choice is used: {}", d.s("status"));
     assert_eq!((d.s("colorMode"), d.s("flip"), d.b("negative")), ("separations".to_owned(), "horizontal".to_owned(), true));
-    assert!(d.b("allSpotsToProcess"));
+    assert!(d.b("allSpotsToProcess") && d.s("trapping") == "builtIn");
+
+    kit::steps(&mut h, 2);
+    go(&mut h, "Output");
+    kit::pick_named_like(&mut h, "Color", 0, "Composite CMYK");
+    kit::steps(&mut h, 2);
+    assert!(says(&h, "Trapping applies to separations only."));
+    assert!(print_params(kit::draft(&h)).get("trapping").is_none(), "a composite print isn't refused for the stored choice");
+}
+
+/// Under Simulate Overprint the dialog names the spots that print as process, as the Ink Manager has them now.
+#[test]
+fn simulate_overprint_names_the_spots_it_converts() {
+    let mut app = kit::app(1, false);
+    for name in ["Gold", "Navy"] {
+        app.run("swatch.create", json!({"name": name, "spot": true, "color": {"c": 0, "m": 20, "y": 80, "k": 10}})).unwrap();
+    }
+    crate::dialogs::open_print(&mut app);
+    let mut h = kit::harness(app);
+    go(&mut h, "Output");
+    kit::steps(&mut h, 2);
+    assert!(!says(&h, "print as process colors"), "Leave Unchanged can't simulate it");
+    kit::pick_named_like(&mut h, "Color", 0, "Composite RGB");
+    kit::steps(&mut h, 2);
+    assert!(says(&h, "Spot colors (Gold, Navy) print as process colors"));
+    for (options, noted) in [(json!({"ink": "Gold", "toProcess": true}), true), (json!({"allToProcess": true}), false)] {
+        h.state_mut().run("ink.options", options).unwrap();
+        kit::steps(&mut h, 2);
+        assert!(!says(&h, "(Gold") && says(&h, "Spot colors (Navy)") == noted);
+    }
 }
 
 /// What is set for an ink counts only while the job makes plates, and never blocks it where no field shows it.
@@ -1158,6 +1199,8 @@ fn good(key: &str) -> Value {
         "flip" => json!("both"),
         "plateResolution" => json!(1200),
         "separationsOutput" => json!("proof"),
+        "trapping" => json!("builtIn"),
+        "dotShape" => json!("diamond"),
         "paper" => json!({"size": "a5"}),
         "orientation" => json!("landscape"),
         "position" => json!("topLeft"),
@@ -1185,6 +1228,9 @@ fn each_refusal_leads_to_the_section_of_its_row() {
         (json!({"colorMode": "gray", "flip": "diagonal"}), "output"),
         (json!({"colorMode": "separations", "plateResolution": 600, "inks": [{"ink": "Cyan", "frequency": 400}]}), "output"),
         (json!({"colorMode": "separations", "inks": [{"ink": "Cyan", "angle": "steep"}]}), "output"),
+        (json!({"colorMode": "separations", "inks": [{"ink": "Cyan", "dotShape": "star"}]}), "output"),
+        (json!({"colorMode": "separations", "dotShape": "star"}), "output"),
+        (json!({"colorMode": "separations", "trapping": "inRip"}), "output"),
         (json!({"scaling": "marks"}), "setup"),
         (json!({"flatten": "marks"}), "output"),
         (json!({"sendData": "copies"}), "graphics"),
@@ -1215,6 +1261,8 @@ fn a_refused_setting_gives_way_to_every_control_of_its_group() {
         ("flip", json!("diagonal"), &gray, "colorMode", json!("cmyk")),
         ("negative", json!("yes"), &gray, "negative", json!(true)),
         ("simulateOverprint", json!("yes"), &rgb, "simulateOverprint", json!(true)),
+        ("trapping", json!("inRip"), &plates, "trapping", json!("builtIn")),
+        ("dotShape", json!("star"), &plates, "dotShape", json!("line")),
     ] {
         let mut app = kit::app(1, false);
         let mut settings = beside.clone();
@@ -1244,7 +1292,7 @@ fn every_stored_setting_is_in_one_group() {
 }
 
 /// The settings that decide together what the colors print as.
-const COLOR: [&str; 13] = [
+const COLOR: [&str; 15] = [
     "colorMode",
     "grayscale",
     "output",
@@ -1258,6 +1306,8 @@ const COLOR: [&str; 13] = [
     "plateResolution",
     "separationsOutput",
     "simulateOverprint",
+    "trapping",
+    "dotShape",
 ];
 
 /// A field that changes what the draft writes for the group of `key`, with values to try; none for a setting without a
@@ -1329,6 +1379,7 @@ fn variants() -> Vec<Variant> {
         match key {
             // They apply to some color modes, and to pages with a scale of their own.
             "flip" | "negative" | "simulateOverprint" => settings["colorMode"] = json!("gray"),
+            "trapping" => settings["colorMode"] = json!("separations"),
             "tile" => settings["scaling"] = json!("exact"),
             _ => {}
         }
@@ -1367,6 +1418,9 @@ fn variants() -> Vec<Variant> {
     add("colorMode", json!({"standard": -7, "colorMode": "gray"}), &["standard"]);
     add("colorMode", json!({"colorMode": "separations", "output": to_srgb}), &["output"]);
     add("inks", json!({"colorMode": "separations", "inks": [{"ink": "Cyan", "frequency": 85}, {"ink": "Black"}]}), &[]);
+    // What a job leaves out says nothing in a mode that has no traps, nor do round dots.
+    add("trapping", json!({"colorMode": "cmyk", "trapping": "off", "dotShape": "round"}), &[]);
+    add("trapping", json!({"colorMode": "cmyk", "trapping": "builtIn"}), &["trapping"]);
     add("scaling", json!({"scaling": "shrinkToFit", "scale": {"width": 50}}), &["scaling"]);
     add("thumbnails", json!({"scale": {"width": 50}, "thumbnails": {"perSheet": 4}}), &["scale"]);
     add("thumbnails", json!({"scaling": "exact", "tile": {"mode": "auto"}, "thumbnails": {"perSheet": 4}}), &["scaling", "tile"]);

@@ -752,17 +752,7 @@ impl Renderer {
         }
         // Stroke, its gap colour and arrowheads.
         if !it.stroke.is_none() {
-            self.draw_level(ctx, f, body, Level::Stroke, |me, ctx| {
-                let op = overprints(f, &it.stroke.swatch, it.stroke.tint, it.stroke.overprint);
-                if op {
-                    ctx.set_transform(f.view * xf);
-                    ctx.push_layer(None, Some(BlendMode::new(Mix::Multiply, Compose::SrcOver)), None, None, None);
-                }
-                me.draw_stroke(ctx, f, it, bp, xf);
-                if op {
-                    ctx.pop_layer();
-                }
-            });
+            self.draw_level(ctx, f, body, Level::Stroke, |me, ctx| me.draw_stroke(ctx, f, it, bp, xf));
         }
     }
 

@@ -150,3 +150,42 @@ fn the_question_before_an_export_opens_find_missing_links() {
     assert_eq!((d.id.as_str(), &d.fields), ("pdfExport", &export));
     assert!(app.find_missing.is_none() && app.session.last_export_job() == 0);
 }
+
+/// Preflight errors are asked about before the file: Show Preflight, the default, writes nothing, and Continue goes
+/// on. With the preference off nothing is asked.
+#[test]
+fn pdf_export_asks_about_preflight_errors_before_the_file() {
+    use crate::preflight_output::ALERT;
+    let dir = tempfile::tempdir().unwrap();
+    let pdf = dir.path().join("out.pdf");
+    let mut app = DesignApp::new(designcraft_engine::Session::new(), crate::Services::default());
+    app.services.write = Some(Box::new(|path: &str, bytes: &[u8]| std::fs::write(path, bytes).map_err(|e| e.to_string())));
+    app.run("file.new", json!({"pages": 1})).unwrap();
+    let text = "Words that do not fit the frame. ".repeat(40);
+    app.run("frame.create", json!({"rect": [72, 72, 200, 100], "content": "text", "text": text})).unwrap();
+    let answer = pdf.clone();
+    app.answer_dialogs(move |request| match request {
+        craft_dialogs::Request::File(_) => craft_dialogs::Answer::Paths(vec![answer.clone()]),
+        craft_dialogs::Request::Message(_) => craft_dialogs::Answer::Cancelled,
+    });
+    let asked = |app: &DesignApp| app.ui.dialog.as_ref().is_some_and(|d| d.id == ALERT);
+
+    open_pdf_export(&mut app);
+    confirm(&mut app).unwrap();
+    assert!(asked(&app));
+    confirm(&mut app).unwrap();
+    app.settle_dialogs();
+    assert!(app.ui.dialog.is_none() && !pdf.exists(), "Show Preflight exports nothing");
+
+    open_pdf_export(&mut app);
+    confirm(&mut app).unwrap();
+    app.ui.dialog.as_mut().unwrap().fields.insert("action".into(), json!("continue"));
+    confirm(&mut app).unwrap();
+    app.settle_dialogs();
+    assert!(!asked(&app) && pdf.exists(), "Continue exports: {:?}", app.ui.status);
+
+    app.run("preflight.options", json!({"checkBeforeOutput": false})).unwrap();
+    open_pdf_export(&mut app);
+    confirm(&mut app).unwrap();
+    assert!(!asked(&app), "the preference is off");
+}

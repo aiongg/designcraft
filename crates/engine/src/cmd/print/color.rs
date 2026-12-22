@@ -227,10 +227,7 @@ impl ColorPlan {
             };
             return Err(bad(id, format!("`colorManagement.handling` `printer` can't be used with {by}")));
         }
-        let all_spots = match p.get("allSpotsToProcess") {
-            None | Some(Value::Null) => None,
-            Some(_) => Some(bool_opt(id, p, "allSpotsToProcess", false)?),
-        };
+        let all_spots = export::all_spots_param(id, p)?;
         let mixes = mode == ColorMode::Separations || bool_opt(id, p, "simulateOverprint", false)?;
         if mixes {
             super::separation::check_keeps_inks(id, p, mode)?;
@@ -270,7 +267,8 @@ impl ColorPlan {
     }
 
     /// `doc` with the inks this job prints. A composite device has no spot plates: spots print as
-    /// process colour in Composite CMYK, except where the pages are made from their plates.
+    /// process colour in Composite CMYK, except where the pages are made from their plates. A varnish
+    /// stays a spot ink in the PDF, as it does whatever converts the others.
     pub(crate) fn document(&self, doc: &Arc<Document>) -> Arc<Document> {
         let composite = self.mode == ColorMode::Cmyk && !self.from_plates;
         with_all_spots(doc, composite || self.all_spots(doc))
@@ -387,7 +385,7 @@ fn two_conversions(id: &str, mode: ColorMode) -> EngineError {
 }
 
 /// `doc` with All Spots to Process `on`.
-pub(super) fn with_all_spots(doc: &Arc<Document>, on: bool) -> Arc<Document> {
+pub(crate) fn with_all_spots(doc: &Arc<Document>, on: bool) -> Arc<Document> {
     let mut doc = doc.clone();
     if doc.inks.all_to_process != on {
         Arc::make_mut(&mut doc).inks.all_to_process = on;

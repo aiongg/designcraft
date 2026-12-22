@@ -97,6 +97,8 @@ pub(crate) struct Exporter<'a> {
     pub doc: &'a Document,
     /// The document's inks with its Ink Manager settings.
     pub(crate) inks: craft_prepress::InkSet,
+    /// What a gradient with a `[Registration]` stop prints on besides the process inks.
+    pub(crate) sheet_spots: crate::gradient_inks::SheetSpots,
     pub cache: &'a Cache,
     /// Each story's composition per page it is shown on, for this export: the document doesn't
     /// change while it runs, and asking the cache checks every frame of the story again.

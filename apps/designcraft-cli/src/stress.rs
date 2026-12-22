@@ -156,6 +156,7 @@ pub fn synthetic(spec: &Spec) -> Result<Document, String> {
         locked: false,
         named: true,
         hidden: false,
+        overprint: false,
         imported: false,
         mixed: None,
     });

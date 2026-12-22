@@ -131,6 +131,17 @@ fn a_placed_swatch_only_takes_another_colour_type() {
     assert_eq!(locked(&s), ["Brand Gold", "Brand Navy"]);
 }
 
+/// Overprinting is the document's setting, not the graphic's: the swatch takes it and the graphic still defines it.
+#[test]
+fn a_placed_swatch_that_overprints_is_still_the_graphics() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = new_document();
+    place(&mut s, &two_spots(dir.path()), 50);
+    run(&mut s, "swatch.options", json!({"name": "Brand Gold", "overprint": true}));
+    assert!(document(&s).swatch("Brand Gold").unwrap().overprint);
+    assert_eq!(locked(&s), ["Brand Gold", "Brand Navy"]);
+}
+
 #[test]
 fn deleting_the_graphic_makes_its_swatches_ordinary_until_undo() {
     let dir = tempfile::tempdir().unwrap();

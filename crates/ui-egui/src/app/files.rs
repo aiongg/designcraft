@@ -475,6 +475,15 @@ impl DesignApp {
                 shortcut_import::import_delivered(self, &file.bytes);
                 continue;
             }
+            // The Trap Presets panel asked for it, for the document that was active then.
+            if file.request.purpose == crate::dialogs::trap_forms::LOAD_PURPOSE {
+                if self.activate_import_target(&file.request).is_ok() {
+                    let bytes = designcraft_engine::cmd::base64_encode(&file.bytes);
+                    // `load_from` has already said why when it fails.
+                    let _ = crate::dialogs::trap_forms::load_from(self, json!({"base64": bytes, "name": file.name}));
+                }
+                continue;
+            }
             // The preset manager asked for it, and is open while it arrives.
             if let Some(kind) = file.request.purpose.strip_prefix("presets:") {
                 crate::presets_dialog::import_delivered(self, kind, &file.name, &file.bytes);

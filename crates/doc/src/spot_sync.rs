@@ -113,7 +113,16 @@ impl Document {
                 let Some(i) = at.get(name).copied() else {
                     at.insert(name.to_string(), self.swatches.len());
                     let (value, name) = (spot_value(ink), name.to_string());
-                    self.swatches.push(Swatch { name: name.clone(), value, locked: false, named: true, hidden: false, imported: true, mixed: None });
+                    self.swatches.push(Swatch {
+                        name: name.clone(),
+                        value,
+                        locked: false,
+                        named: true,
+                        hidden: false,
+                        overprint: false,
+                        imported: true,
+                        mixed: None,
+                    });
                     out.added.push(name);
                     settled.insert(&spot.name);
                     changed = true;

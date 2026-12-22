@@ -90,6 +90,9 @@ fn a_mixed_fill_names_the_inks_it_prints_with() {
     check(&d, &PdfOptions::default(), &["Cyan", "Gold"], &[0.08, 0.2]);
     d.inks.aliases = vec![("Gold".into(), "Navy".into())];
     check(&d, &x4, &["Cyan", "Navy"], &[0.08, 0.2]);
+    // On the plate of a process ink the amounts add up.
+    d.inks.aliases = vec![("Gold".into(), "Cyan".into())];
+    check(&d, &x4, &["k"], &[0.28, 0.0, 0.0, 0.0]);
 
     // Without a spot plate the inks are plain CMYK; with one ink left, it is that ink's Separation.
     let mut d = document("Gold Sky", 1.0, Vec::new());
@@ -134,4 +137,22 @@ fn a_gradient_with_a_mixed_stop_shades_in_its_inks() {
     assert_eq!(family, "DeviceN");
     assert_eq!(inks.iter().filter(|n| ["Navy", "Gold"].contains(&n.as_str())).count(), 2, "{inks:?}");
     assert!(inks.iter().any(|n| n == "Cyan") && !inks.iter().any(|n| n == "Gold Sky"), "{inks:?}");
+}
+
+/// A mixed ink stop keeps the amounts of its inks when none of them has a spot plate, as the fill does.
+#[test]
+fn a_mixed_stop_without_a_spot_plate_shades_in_its_process_inks() {
+    let on = |name: &str, offset| GradientStop { swatch: Some(name.into()), ..GradientStop::new(offset, Color::BLACK) };
+    let mut d = document("Fade", 1.0, vec![on("Gold Sky", 0.0), GradientStop::new(1.0, Color::cmyk(0.0, 0.0, 0.0, 0.5))]);
+    d.inks.aliases = vec![("Gold".into(), "Cyan".into())];
+    let options = PdfOptions { standard: Standard::PdfX4, compress: false, ..Default::default() };
+    let pdf = Pdf::new(export_pdf_with_report(&d, &Cache::new(), &options).unwrap().bytes).unwrap();
+    let patterns = &pdf.pages()[0].resources().patterns;
+    let (name, _) = patterns.entries().next().expect("the gradient is a shading");
+    let shading = patterns.get::<Dict<'_>>(name.as_ref()).unwrap().get::<Dict<'_>>(b"Shading").unwrap();
+    assert_eq!(shading.get::<Name<'_>>(b"ColorSpace").unwrap().as_ref(), b"DeviceCMYK");
+    let function = shading.get::<Dict<'_>>(b"Function").unwrap();
+    let first = function.get::<Array<'_>>(b"Functions").and_then(|parts| parts.iter::<Dict<'_>>().next()).unwrap_or(function);
+    let start: Vec<f32> = first.get::<Array<'_>>(b"C0").unwrap().iter::<f32>().collect();
+    assert!(near(&start, &[0.7, 0.0, 0.0, 0.0]), "{start:?}");
 }

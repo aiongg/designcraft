@@ -1,6 +1,9 @@
 mod apply_paint;
 #[cfg(not(target_arch = "wasm32"))]
 mod book_export;
+mod book_package;
+#[cfg(not(target_arch = "wasm32"))]
+mod book_preflight;
 #[cfg(not(target_arch = "wasm32"))]
 mod book_safety;
 mod booklet;
@@ -53,7 +56,10 @@ mod list_deletes;
 #[cfg(not(target_arch = "wasm32"))]
 mod mixed_inks;
 mod output_settings;
+mod overprint;
+mod package;
 mod paint_target;
+mod para_rules;
 mod param_keys;
 mod paste_levels;
 mod pdf_backend;
@@ -64,6 +70,8 @@ mod pdf_flattening;
 mod pdf_presets;
 #[cfg(not(target_arch = "wasm32"))]
 mod placed_spots;
+mod preflight_panel;
+mod preflight_profiles;
 mod preflight_resolution;
 mod presets;
 mod primary_frame_columns;
@@ -75,12 +83,14 @@ mod save_readability;
 mod save_state_atomicity;
 #[cfg(not(target_arch = "wasm32"))]
 mod scripting_guide;
+mod separation_check;
 #[cfg(not(target_arch = "wasm32"))]
 mod simulate_overprint;
 #[cfg(not(target_arch = "wasm32"))]
 mod spot_transparency;
 #[cfg(not(target_arch = "wasm32"))]
 mod stored_lab;
+mod separation_marks;
 mod story_marks;
 mod stroke_tint_range;
 mod structure;
@@ -105,6 +115,9 @@ mod text_insert_memory;
 mod text_move_markers;
 mod text_thread_regressions;
 mod thread_color_safety;
+mod trapping;
+mod trapping_assign;
+mod trapping_check;
 
 #[cfg(not(target_arch = "wasm32"))]
 mod save_conflict;

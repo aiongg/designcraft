@@ -151,6 +151,7 @@ impl<'r> Importer<'r> {
                 transition: None,
                 view_rotation: if i == 0 { view_rotation } else { 0 },
                 show_parent_overlay: false,
+                trap_preset: None,
             });
         }
         let mut items = Vec::new();

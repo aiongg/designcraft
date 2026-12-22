@@ -17,6 +17,7 @@ use craft_pdf::write::print::{self, PrintColor};
 use crate::transitions::{Xref, find, int_after, object, rfind};
 
 mod fonts;
+pub use fonts::unembedded_font_names;
 
 /// [`print_settings_and_profile_with`] without the ICC bytes, kept for tests.
 #[cfg(test)]
@@ -232,6 +233,29 @@ pub fn has_rgb_groups(pdf: &[u8]) -> bool {
     pdf.windows(b"/CS/DeviceRGB".len()).enumerate().any(|(i, w)| {
         w == b"/CS/DeviceRGB" && pdf.get(i.saturating_sub(64)..i).is_some_and(|before| before.windows(15).any(|b| b == b"/S/Transparency"))
     })
+}
+
+/// The number of colour components the first page of `pdf` is composed in: 1 grey, 3 RGB, 4 CMYK.
+/// `None` when the page doesn't say, which most pages without transparency don't.
+pub fn first_page_components(pdf: &[u8]) -> Option<u8> {
+    let file = craft_pdf::syntax::Pdf::new(pdf.to_vec()).ok()?;
+    let page = file.pages().first()?;
+    let group = page.raw().get::<Dict<'_>>(b"Group")?;
+    if let Some(name) = group.get::<Name<'_>>(b"CS") {
+        return match name.as_ref() {
+            b"DeviceGray" | b"CalGray" => Some(1),
+            b"DeviceRGB" | b"CalRGB" => Some(3),
+            b"DeviceCMYK" => Some(4),
+            _ => None,
+        };
+    }
+    let mut space = group.get::<Array<'_>>(b"CS")?.flex_iter();
+    match space.next::<Name<'_>>()?.as_ref() {
+        b"CalGray" => Some(1),
+        b"CalRGB" => Some(3),
+        b"ICCBased" => u8::try_from(space.next::<Stream<'_>>()?.dict().get::<i32>(b"N")?).ok().filter(|n| matches!(n, 1 | 3 | 4)),
+        _ => None,
+    }
 }
 
 /// PDF/X-4 checks on an exported file: what's missing or not allowed, device RGB under the CMYK

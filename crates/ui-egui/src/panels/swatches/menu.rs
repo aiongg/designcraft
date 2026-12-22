@@ -26,6 +26,8 @@ pub(super) enum Act {
     /// As a menu item of that id, so a command that needs values opens its dialog.
     Open(&'static str),
     ApplyStroke(String),
+    /// Convert RGB to CMYK, for every swatch.
+    RgbToCmyk,
     /// The fill or stroke in front ("fill" or "stroke") becomes a swatch; with no object selected, a new colour.
     New(&'static str),
     Duplicate {
@@ -436,6 +438,7 @@ const DIALOG_ENTRIES: &[PanelMenuEntry] = &[
     FIND_COLOR,
     PanelMenuEntry { id: "color-theme", label: "Color Theme…", command: |_| Act::Open("swatch.addColorTheme"), enabled: always },
     PanelMenuEntry { id: "ink-manager", label: "Ink Manager…", command: |_| Act::Run("app.inkManager", json!({})), enabled: always },
+    PanelMenuEntry { id: "rgb-to-cmyk", label: "Convert RGB to CMYK", command: |_| Act::RgbToCmyk, enabled: always },
     PanelMenuEntry { id: "load", label: "Load Swatches…", command: |_| Act::Run("app.loadSwatches", json!({})), enabled: always },
     PanelMenuEntry { id: "import", label: "Import Swatches…", command: |_| Act::Run("app.importSwatchesDialog", json!({})), enabled: always },
     PanelMenuEntry {
@@ -662,6 +665,7 @@ impl Act {
             Act::ApplyStroke(name) => {
                 let _ = crate::panels::apply_swatch(app, true, &name, None);
             }
+            Act::RgbToCmyk => rgb_to_cmyk(app),
             Act::New(target) => {
                 let Ok(params) = crate::panels::paint_params(app, target == "stroke") else { return };
                 if let Some(made) = execute(app, "swatch.new", params) {
@@ -774,6 +778,24 @@ impl Act {
 /// Runs a command; a refusal goes to the status line and the live region.
 pub(super) fn execute(app: &mut DesignApp, id: &str, params: Value) -> Option<Value> {
     app.run(id, params).map_err(|e| app.status_announced(e)).ok()
+}
+
+/// Convert RGB to CMYK, with what it did in the status bar.
+fn rgb_to_cmyk(app: &mut DesignApp) {
+    let Some(done) = execute(app, "prepress.convertRgbToCmyk", json!({"scope": "swatches", "images": false})) else { return };
+    let lang = app.ui.language.clone();
+    let mut said = match done["swatches"].as_u64() {
+        None | Some(0) => tr(&lang, "No RGB swatches to convert").to_owned(),
+        Some(1) => tr(&lang, "1 RGB swatch converted to CMYK").to_owned(),
+        Some(n) => tr(&lang, "{n} RGB swatches converted to CMYK").replace("{n}", &n.to_string()),
+    };
+    if done["skippedLocked"].as_array().is_some_and(|names| !names.is_empty()) {
+        said = format!("{said}; {}", tr(&lang, "locked swatches stay RGB"));
+    }
+    if done["warnings"].is_array() {
+        said = format!("{said}; {}", tr(&lang, "color management is off, so no profile was used"));
+    }
+    app.status_announced(said);
 }
 
 /// A refusal goes to the status line and the live region.

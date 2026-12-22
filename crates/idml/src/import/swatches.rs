@@ -1,8 +1,13 @@
+use designcraft_doc::inks::{InkType, checked_angle, checked_frequency};
+
 use super::frame::{Prefs, text_frame_options};
 use super::{
     Color, ColorType, El, Gradient, GradientKind, GradientStop, HashMap, HashSet, Importer, Styles, Swatch, SwatchValue, TextFrameOptions,
     TopLevelNode, names, swatch,
 };
+
+/// The highest trap order read: an ink set holds no more inks.
+const MAX_TRAP_ORDER: u32 = 65_536;
 
 /// Names given out once each: a repeated one is numbered from 2.
 #[derive(Default)]
@@ -79,26 +84,37 @@ impl<'r> Importer<'r> {
         }
     }
 
-    /// Ink Manager settings: inks converted to process, ink aliases, neutral densities and the
-    /// print flag. `swatches` are the imported colour swatches: a spot swatch named `Process Cyan`
+    /// Ink Manager settings: inks converted to process, ink aliases, neutral densities, the print
+    /// flag, trapping types and order, and screens. `swatches` are the imported colour swatches: a spot swatch named `Process Cyan`
     /// keeps its own ink. Every in-range spot density is kept; the engine drops those equal to the
-    /// default it computes through the working CMYK space.
+    /// default it computes through the working CMYK space, and trap orders equal to an ink's place.
     fn read_inks(&mut self, top: &[TopLevelNode], swatches: &[(String, Swatch)]) {
         let model_top: Vec<_> = top.iter().map(TopLevelNode::to_el).collect();
-        for e in craft_idml::model::inks(&model_top) {
-            let Some(own) = e.name() else { continue };
-            let raw = own.strip_prefix("$ID/").unwrap_or(own);
-            let process = process_ink_name(own, &|n| swatches.iter().any(|(_, s)| s.name == n && s.is_spot_color()));
-            let name = process.unwrap_or(raw);
-            if name.is_empty() || (process.is_none() && own.starts_with("$ID/")) {
+        let is_spot = |name: &str| swatches.iter().any(|(_, s)| s.name == name && s.is_spot_color());
+        let inks = craft_idml::model::inks(&model_top);
+        let trap_order = |e: &craft_idml::model::Ink| {
+            e.values.get("TrapOrder").and_then(|v| v.trim().parse::<u32>().ok()).filter(|n| (1..=MAX_TRAP_ORDER).contains(n))
+        };
+        // Inks numbered as they are listed: nobody changed the order.
+        let reordered = inks.iter().enumerate().any(|(i, e)| trap_order(e).is_some_and(|n| n as usize != i + 1));
+        for e in inks {
+            let Some(full) = e.name() else { continue };
+            let process = process_ink_name(full, &is_spot);
+            // Any other `$ID/` name is the application's own, unless a spot swatch has it.
+            let name = process.unwrap_or(full);
+            if name.is_empty() || (process.is_none() && full.starts_with("$ID/") && !is_spot(full)) {
                 continue;
             }
             if process.is_none() {
                 if e.convert_to_process() {
                     self.inks.to_process.push(name.to_string());
                 }
-                if let Some(a) = e.alias().filter(|a| !a.is_empty() && *a != name && !a.starts_with("$ID/")) {
-                    self.inks.aliases.push((name.to_string(), a.to_string()));
+                if let Some(a) = e.alias().filter(|a| !a.is_empty() && *a != name) {
+                    let bare = a.strip_prefix("$ID/").unwrap_or(a);
+                    let ink = bare.strip_prefix("Process ").filter(|p| designcraft_doc::is_process_ink(p) && (bare != a || !is_spot(a)));
+                    if let Some(to) = ink.or((bare == a || is_spot(a)).then_some(a)) {
+                        self.inks.aliases.push((name.to_string(), to.to_string()));
+                    }
                 }
             }
             let default = process.and_then(|p| craft_prepress::Process::ALL.into_iter().find(|q| q.name() == p)).map(|p| p.neutral_density());
@@ -109,12 +125,23 @@ impl<'r> Importer<'r> {
                 .and_then(craft_prepress::checked_neutral_density)
                 .filter(|d| default.is_none_or(|def| (d - def).abs() > 0.0005));
             let print = e.values.get("PrintInk") != Some("false");
-            if density.is_some() || !print {
-                self.inks.set(name, |s| {
-                    s.neutral_density = density;
-                    s.print = print;
-                });
-            }
+            let number = |key: &str| e.values.get(key).and_then(|v| v.trim().parse::<f64>().ok());
+            // Transparent doesn't make an ink a varnish: die lines have that type too.
+            let ink_type = e.values.get("InkType").and_then(|v| crate::INK_TYPES.iter().find(|(n, _)| *n == v)).map(|(_, t)| *t);
+            let frequency = number("Frequency").and_then(checked_frequency).filter(|f| *f != crate::UNSET_FREQUENCY);
+            // The angle every package holds for an unset ink was set all the same when the frequency beside it was.
+            let angle = number("Angle").and_then(checked_angle).filter(|a| frequency.is_some() || *a != crate::unset_angle(process));
+            // An order alone doesn't list an ink that has no swatch.
+            let set = density.is_some() || !print || angle.is_some() || frequency.is_some() || ink_type.is_some_and(|t| t != InkType::default());
+            let order = trap_order(&e).filter(|_| reordered && (set || process.is_some() || is_spot(name)));
+            self.inks.set(name, |s| {
+                s.neutral_density = density;
+                s.print = print;
+                s.ink_type = ink_type;
+                s.angle = angle;
+                s.frequency = frequency;
+                s.trap_sequence = order;
+            });
         }
     }
 
@@ -151,6 +178,7 @@ impl<'r> Importer<'r> {
                     locked: false,
                     named,
                     hidden: false,
+                    overprint: false,
                     imported: false,
                     mixed: None,
                 },
@@ -171,6 +199,7 @@ impl<'r> Importer<'r> {
                 locked: false,
                 named: true,
                 hidden: false,
+                overprint: false,
                 imported: false,
                 mixed: None,
             };
@@ -209,6 +238,7 @@ impl<'r> Importer<'r> {
                 locked: false,
                 named: !unnamed,
                 hidden: false,
+                overprint: false,
                 imported: false,
                 mixed: None,
             };
@@ -352,6 +382,7 @@ impl<'r> Importer<'r> {
                         locked: false,
                         named: false,
                         hidden: false,
+                        overprint: false,
                         imported: false,
                         mixed: None,
                     });

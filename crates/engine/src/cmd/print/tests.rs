@@ -863,6 +863,7 @@ fn a_plain_print_is_the_exported_file() {
                 locked: false,
                 named: true,
                 hidden: false,
+                overprint: false,
                 imported: false,
                 mixed: None,
             });

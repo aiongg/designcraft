@@ -571,6 +571,14 @@ fn interface_strings() -> HashSet<&'static str> {
     // Eyedropper Options lists the engine's attributes.
     keys.extend(designcraft_engine::cmd::eyedropper::AttributeSet::ALL.iter().map(|set| set.label()));
     keys.extend(designcraft_engine::cmd::eyedropper::ATTRIBUTES.iter().map(|attribute| attribute.label));
+    // The Attributes panel's About overprint popover.
+    keys.extend(crate::panels::properties::OVERPRINT_GUIDANCE);
+    // The Print dialog's note under Simulate Overprint.
+    keys.extend([
+        designcraft_engine::cmd::SIMULATE_NOTE,
+        designcraft_engine::cmd::SIMULATE_NOTE_MORE,
+        designcraft_engine::cmd::SIMULATE_NOTE_VARNISHES,
+    ]);
     // The Color Theme panel lists the engine's variations and rules, and the ways a theme's colours are stored.
     keys.extend(designcraft_engine::cmd::color_theme::ThemeVariation::ALL.iter().map(|variation| variation.label()));
     keys.extend(designcraft_engine::cmd::color_theme::ThemeConversion::ALL.iter().map(|convert| convert.label()));
@@ -579,14 +587,24 @@ fn interface_strings() -> HashSet<&'static str> {
     // The text context menu's spelling rows.
     keys.extend([crate::menus::spelling::NO_SUGGESTIONS, crate::menus::spelling::UNCHECKED]);
     keys.extend([
+        "About overprint",
         "Auto-Sizing",
+        "Changes how some text composes in documents made with earlier versions: {changes}.",
         "Color Theme",
+        "Composition rules updated",
         "Enter a topic for this page reference.",
         "Imported {count} shortcuts from “{set}”; {unmatched} items not matched, {unreadable} unreadable.",
         "Minimum Height",
         "Minimum Width",
         "No Line Breaks",
+        "No composition rules differ yet.",
+        "Objects using this color overprint what is underneath.",
+        "Overprints",
+        "Preview off",
+        "Preview on",
+        "Preview removed",
         "Reference Point",
+        "This document already uses the current rules",
         "This document uses unavailable fonts. Choose replacements, or select Done to continue with fallback fonts.",
         "180°",
         "Create Links When Placing Text Files",
@@ -602,6 +620,8 @@ fn interface_strings() -> HashSet<&'static str> {
         "The selected fonts have no OpenType features.",
         "This story was edited in the layout: you'll be asked before those edits are replaced",
         "This style is in use. Text using it will be reassigned to:",
+        "Use current composition rules",
+        "paragraph rules, borders and shading follow the text and its font, and Keep In Frame moves the text down",
         "VA",
         "Y:",
         "“{}” has been edited in this layout. Updating replaces those edits with the text from the file.",

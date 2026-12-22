@@ -134,6 +134,8 @@ fn same_document(old: &Document, new: &Document) -> bool {
         next_id,
         // Which ids new objects get: nothing drawn depends on it.
         id_floor: _,
+        // How the document is preflighted: nothing drawn depends on it.
+        preflight_state: _,
         font_scope,
         alpha_outlines,
         laid_parents,

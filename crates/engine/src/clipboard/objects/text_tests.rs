@@ -47,6 +47,7 @@ fn text_document() -> (Document, StoryId, StoryId, [ItemId; 3]) {
         locked: false,
         named: true,
         hidden: false,
+        overprint: false,
         imported: false,
         mixed: None,
     });
@@ -292,6 +293,7 @@ fn a_pasted_gradient_keeps_its_stops_beside_a_hidden_gradient_of_the_same_name()
             locked: false,
             named: false,
             hidden: true,
+            overprint: false,
             imported: false,
             mixed: None,
         });
@@ -358,6 +360,7 @@ fn a_paragraph_styles_character_settings_round_trip_and_leave_only_true_override
         locked: false,
         named: true,
         hidden: false,
+        overprint: false,
         imported: false,
         mixed: None,
     });

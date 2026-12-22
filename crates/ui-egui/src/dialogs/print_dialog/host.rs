@@ -14,6 +14,7 @@ use craft_ui_widgets::runtime::env::{Direction, WordsOverride, with_env};
 use serde_json::{Value, json};
 
 use super::preview::{self, Preview};
+use super::separations::PlacedInks;
 use super::{
     CARRIED, DOCUMENT, ID, PRINT_SECTIONS, PRINTER_CHOSEN, SAVE, SectionSpec, advanced, choose_printer, color, edited, forget_printer, general,
     ink_notes, listed, same_document, say, separations, settings, setup, system_printer,
@@ -82,7 +83,9 @@ fn pass(app: &mut DesignApp, ctx: &egui::Context, enabled: bool, host: &mut Runt
     let lang = app.ui.language.clone();
     let tr = |s: &str| crate::i18n::tr(&lang, s).to_owned();
     settle(&lang, &mut d, ctx, &host.spooler);
-    for said in [separations::settle(app, &mut d), ink_notes::settle(app, &mut d)].into_iter().flatten() {
+    let inks = separations::settle(app, &mut d, PlacedInks::Known);
+    let job = separations::check_job(app, ctx, &mut d).or(inks);
+    for said in [job, ink_notes::settle(app, &mut d)].into_iter().flatten() {
         announce(ctx, said, Politeness::Polite);
     }
     let status = tr(&d.s("status"));

@@ -1503,6 +1503,7 @@ mod image_content_cache_tests {
             has_optional_content: false,
             show_groups: HashMap::new(),
             pdf_preparations: 0,
+            sheet_spots: Default::default(),
             layer_error: None,
             version: PdfVersion::Pdf17,
             too_new: Vec::new(),

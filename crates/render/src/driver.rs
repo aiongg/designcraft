@@ -1,4 +1,4 @@
-use super::color::{PLATE, RICH_BLACK, blend_space_view, proof_pass, rect_overlaps};
+use super::color::{PLATE, RICH_BLACK, blend_space_view, proof_pass, rect_overlaps, with_spot_equivalents};
 use super::decode::now;
 use super::draw::wanted_images;
 use super::types::{Frame, FrameStats, MAX_PAGE_PIXELS, MAX_SIDE, Placed, RenderOptions, Rendered, default_threads};
@@ -71,6 +71,8 @@ impl Renderer {
 
     fn render_view(&mut self, doc: &Document, cache: &Cache, spreads: &[Placed], target: RenderView, opts: &RenderOptions) -> Rendered {
         let start = now();
+        let equivalents = if opts.overprint_preview { with_spot_equivalents(doc) } else { None };
+        let doc = equivalents.as_ref().unwrap_or(doc);
         let (width, height) = target.size;
         let view = target.view;
         // Capture before drawing: publication during a render must not tag earlier fallback

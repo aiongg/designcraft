@@ -146,6 +146,7 @@ fn build() -> designcraft_doc::Result<Document> {
         locked: false,
         named: true,
         hidden: false,
+        overprint: false,
         imported: false,
         mixed: None,
     });

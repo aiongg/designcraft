@@ -20,6 +20,7 @@ fn portrait(vector: Option<[f64; 4]>) -> Document {
         locked: false,
         named: true,
         hidden: false,
+        overprint: false,
         imported: false,
         mixed: None,
     });

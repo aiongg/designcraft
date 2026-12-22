@@ -57,6 +57,8 @@ mod framework {
     use craft_ui_widgets::style::{TypeRole, Variant};
     use craft_ui_widgets::tabs::{Tab, TabStrip};
     use craft_ui_widgets::text::{NumberField, NumberPick};
+    use designcraft_doc::presets::same_name;
+    use designcraft_engine::cmd::preflight::{resolved, working_name};
     use std::borrow::Cow;
 
     /// Zoom percentage bounds, matching `canvas::view`'s `0.05..=40.0` clamp.
@@ -180,6 +182,9 @@ mod framework {
         Zoom(f64),
         Page(usize),
         PageBox(usize),
+        PreflightOn(bool),
+        PreflightForAll,
+        PreflightProfile(panels::preflight::ProfileAsk),
         Preflight,
     }
 
@@ -193,22 +198,34 @@ mod framework {
         let pages = app.session.active().map(|d| d.doc.page_count()).unwrap_or(1);
         let cur = crate::canvas::current_page(app).unwrap_or(0);
         let page_box = crate::canvas::page_box(app);
+        let live_preflight = crate::preflight_worker::live(app);
+        let for_all = app.session.prefs.preflight.enable_for_all;
+        let profile = resolved(&app.session);
+        let profile_caption = if profile.unreadable.is_some() {
+            tr("{name} (the document's own can't be read) ▾").replace("{name}", &profile.name)
+        } else if same_name(&profile.name, &working_name(&app.session)) {
+            tr("{name} (working) ▾").replace("{name}", &profile.name)
+        } else {
+            format!("{} ▾", profile.name)
+        };
         let errors = if has_doc { panels::preflight_errors(app, ui.ctx()) } else { None };
         let status = crate::panels::color_theme::hover_text(app).unwrap_or(&app.ui.status).to_owned();
         let proof = crate::soft_proof::status_label(app);
         let mut asks: Vec<Ask> = Vec::new();
-        let preflight_count = match errors {
-            // The active document's first check hasn't ended.
-            None => format!("{} ▾", tr("Checking")),
-            Some(0) => format!("{} ▾", tr("No errors")),
-            Some(n) => {
-                format!("{} ▾", crate::i18n::count_label(&lang, if n == 1 && !crate::i18n::category_first(&lang) { "error" } else { "errors" }, n))
+        let preflight_count = if !live_preflight {
+            format!("{} ▾", tr("Off"))
+        } else {
+            match errors {
+                // The active document's first check hasn't ended.
+                None => format!("{} ▾", tr("Checking")),
+                Some(0) => format!("{} ▾", tr("No errors")),
+                Some(n) => {
+                    format!(
+                        "{} ▾",
+                        crate::i18n::count_label(&lang, if n == 1 && !crate::i18n::category_first(&lang) { "error" } else { "errors" }, n)
+                    )
+                }
             }
-        };
-        let dot = match errors {
-            None => t.text_dim,
-            Some(0) => t.good,
-            Some(_) => t.bad,
         };
         // The bar is as tall as its small controls: a panel given less (the native bar's 17 pt) hides members that don't fit it whole.
         egui::Panel::bottom("status_bar").frame(egui::Frame::NONE).resizable(false).show(ui, |ui| {
@@ -274,10 +291,10 @@ mod framework {
                     asks.push(Ask::Page(pages.saturating_sub(1)));
                 }
                 Divider::vertical().show(ui);
-                Text::new(tr("[Basic] (working) ▾")).role(TypeRole::Caption).show(ui);
+                asks.extend(panels::preflight::profile_menu(app, ui, &profile, &profile_caption, "status_profile").map(Ask::PreflightProfile));
                 // Preflight: overset text is an error.
                 Picture::painter("", ThumbAspect::SQUARE, move |cx, rect| {
-                    cx.painter.circle_filled(rect.center(), 4.0, dot);
+                    panels::preflight::dot(&cx.painter, &t, rect.center(), errors, live_preflight);
                 })
                 .id_salt("status_preflight_light")
                 .show(ui);
@@ -290,6 +307,16 @@ mod framework {
                     asks.push(Ask::Preflight);
                 }
                 let _ = Menu::new(count_label).id_salt("status_preflight_menu").opened_by(&count.response, Trigger::Click).show(ui, |ui, _| {
+                    if MenuItem::new(tr("Preflight Document")).id_salt("preflight_on").check(live_preflight).show(ui).ran {
+                        asks.push(Ask::PreflightOn(!live_preflight));
+                    }
+                    if MenuItem::new(tr("Enable Preflight for All Documents")).id_salt("preflight_enable").check(for_all).show(ui).ran {
+                        asks.push(Ask::PreflightForAll);
+                    }
+                    Divider::horizontal().show(ui);
+                    if MenuItem::new(tr("Define Profiles…")).id_salt("preflight_define").show(ui).ran {
+                        asks.push(Ask::PreflightProfile(panels::preflight::ProfileAsk::Define));
+                    }
                     if MenuItem::new(tr("Preflight Panel…")).id_salt("preflight_panel").show(ui).ran {
                         asks.push(Ask::Preflight);
                     }
@@ -315,6 +342,13 @@ mod framework {
                         crate::canvas::page_box_go(app, b, i);
                     }
                 }
+                Ask::PreflightOn(on) => {
+                    let _ = app.run("preflight.setOn", json!({"on": on}));
+                }
+                Ask::PreflightForAll => {
+                    let _ = app.run(panels::preflight::FOR_ALL_COMMAND, json!({}));
+                }
+                Ask::PreflightProfile(ask) => panels::preflight::run_profile_ask(app, ask),
                 Ask::Preflight => {
                     // A double click on the count shows the panel at once and leaves no menu open behind it (the first click
                     // opened it; the second would close it, but the click that shows the panel is the one the menu keeps).

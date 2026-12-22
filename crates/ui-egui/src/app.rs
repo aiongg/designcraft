@@ -135,6 +135,9 @@ impl DesignApp {
             export_check: None,
             preflight: crate::preflight_worker::State::default(),
             flattener_preview: crate::flattener_preview::State::default(),
+            placed_files: Default::default(),
+            book_preflight: Default::default(),
+            package: Default::default(),
             canvas_rect: None,
             screen_pick: Default::default(),
             split: false,
@@ -369,6 +372,7 @@ impl DesignApp {
         // minimized window) keeps what the last one asked.
         if ctx.current_pass_index() == 0 {
             self.ui.paragraph_menu_asked = false;
+            self.ui.trap_presets_menu_asked = false;
         }
         // The Transform pilot's field rects are this frame's only: a frame that draws no pilot field
         // (bespoke units, no selection, Properties hidden) reports none rather than the last ones.

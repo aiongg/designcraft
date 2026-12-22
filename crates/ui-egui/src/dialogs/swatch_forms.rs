@@ -14,7 +14,7 @@ use super::options::{Refusal, confirm_swatch_options};
 use crate::DesignApp;
 use crate::color_entry::{ColorEntry, EntryEdit, EntryMode, EntryOptions, EntryOutput, mode_select_or, srgba};
 use crate::effects_dialog::form::{choose, edited};
-use craft_ui_widgets::choice::Swatch;
+use craft_ui_widgets::choice::{Checkbox, Swatch};
 use craft_ui_widgets::contract::{Bind, Entry, Politeness, Props as _, Show as _, ShowContainer as _, TooltipSpec, announce};
 use craft_ui_widgets::display::Text;
 use craft_ui_widgets::form::{Field, FieldGroup, SliderField, SliderFieldLayout};
@@ -496,6 +496,17 @@ fn name_and_type(app: &DesignApp, ui: &mut Ui, d: &mut Dialog, mode: Mode) {
     // The flag is an ink setting of the document's: the default swatches have none.
     if mode == Mode::Edit && is_spot(d) && !d.b("forDefaults") {
         flag(ui, d, "varnish", tr(app, "Varnish"));
+    }
+    if mode == Mode::Edit && is_spot(d) {
+        let overprint = d.b("overprint");
+        let out = Checkbox::new(Bind::given(overprint))
+            .label(tr(app, "Overprint"))
+            .id_salt(("color_check", "overprint"))
+            .tooltip(tr(app, "Objects using this color overprint what is underneath."))
+            .show(ui);
+        if let Some(on) = edited(out.events, overprint) {
+            d.fields.insert("overprint".into(), json!(on));
+        }
     }
 }
 

@@ -16,13 +16,13 @@ of in-scope menu items (75% against the documented menu tree) (see [target-app-p
 bound.
 
 <!-- SUMMARY -->
-**Weighted breadth parity: 99%** over 280 features.
+**Weighted breadth parity: 99%** over 281 features.
 
 | Priority | Features | Done | Partial | Missing | Parity |
 |---|---|---|---|---|---|
 | P0 | 104 | 102 | 2 | 0 | 99% |
 | P1 | 100 | 100 | 0 | 0 | 100% |
-| P2 | 76 | 72 | 4 | 0 | 97% |
+| P2 | 77 | 72 | 5 | 0 | 97% |
 
 | Area | Parity |
 |---|---|
@@ -40,7 +40,7 @@ bound.
 | Tables | 100% |
 | Long documents | 100% |
 | Interactivity & digital | 100% |
-| Output & production | 92% |
+| Output & production | 90% |
 | XML & automation | 100% |
 | View & navigation | 100% |
 | Undo, history, saving | 100% |
@@ -48,7 +48,7 @@ bound.
 
 Open P0 items: Vector/page formats (PDF/AI/SVG/EPS place), Export to PDF (print).
 
-**Headless ([RFC-0052](https://github.com/storytold/craft-contrib/blob/main/rfcs/0052-headless-reach.md)): 0 yes, 2 no (window 2, os 0, engine-gap 0), 7 partial, 271 unknown.** The rows name no command ids yet, so none can be `yes`. A row may add a fifth `Headless` cell, `no (<reach>)` or `partial (<reach>)` with a reach of `window`, `os` or `engine-gap`; a row without one is `unknown`.
+**Headless ([RFC-0052](https://github.com/storytold/craft-contrib/blob/main/rfcs/0052-headless-reach.md)): 0 yes, 2 no (window 2, os 0, engine-gap 0), 10 partial, 269 unknown.** The rows name no command ids yet, so none can be `yes`. A row may add a fifth `Headless` cell, `no (<reach>)` or `partial (<reach>)` with a reach of `window`, `os` or `engine-gap`; a row without one is `unknown`.
 
 ## Rows
 
@@ -191,7 +191,7 @@ Open P0 items: Vector/page formats (PDF/AI/SVG/EPS place), Export to PDF (print)
 | Placing & links | Links panel | P0 | D | partial (window) |
 | Placing & links | Effective/actual PPI | P0 | D |
 | Placing & links | Relink to folder / extension | P1 | D |
-| Placing & links | Copy Links To / Package | P1 | D |
+| Placing & links | Copy Links To / Package | P1 | D | partial (window) |
 | Placing & links | Captions | P2 | D |
 | Placing & links | Image import options | P1 | D |
 | Placing & links | Linked text/stories | P2 | D |
@@ -298,7 +298,7 @@ Open P0 items: Vector/page formats (PDF/AI/SVG/EPS place), Export to PDF (print)
 | Output & production | Interactive PDF | P2 | D |
 | Output & production | Print dialog | P1 | D |
 | Output & production | Print booklet | P2 | D |
-| Output & production | Package | P1 | D |
+| Output & production | Package | P1 | D | partial (window) |
 | Output & production | Preflight | P1 | D |
 | Output & production | Export JPEG/PNG | P1 | D |
 | Output & production | Export IDML | P0 | D |
@@ -306,6 +306,7 @@ Open P0 items: Vector/page formats (PDF/AI/SVG/EPS place), Export to PDF (print)
 | Output & production | Export RTF/TXT/Tagged text | P2 | D |
 | Output & production | Export XML | P2 | D |
 | Output & production | Separations / Flattener / Ink limit preview | P2 | D |
+| Output & production | Trap presets | P2 | P | partial (window) |
 | XML & automation | Tags panel, Structure | P2 | D |
 | XML & automation | Import/Export XML | P2 | D |
 | XML & automation | Data Merge | P2 | D |

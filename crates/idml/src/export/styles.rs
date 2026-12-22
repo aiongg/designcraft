@@ -131,6 +131,7 @@ impl<'a> Ex<'a> {
             if let Some(f) = &os.fill {
                 el.set("FillColor", self.sw(&f.swatch));
                 el.set("FillTint", tint_value(f.tint));
+                el.set("OverprintFill", bool_s(f.overprint));
             }
             if let Some(s) = &os.stroke {
                 self.stroke_attrs(&mut el, s);
@@ -312,6 +313,9 @@ impl<'a> Ex<'a> {
                 edge_strokes,
             };
             let mut el = crate::xml::from_craft(model.to_el());
+            if let Some(on) = cs.fill.as_deref().and_then(|f| self.swatch_overprint(f)) {
+                el.set("OverprintFill", on);
+            }
             for (attrs, side) in cs.strokes.iter().zip(["TopEdge", "LeftEdge", "BottomEdge", "RightEdge"]) {
                 set_stroke_overprints(&mut el, side, cs.stroke.as_ref(), attrs);
             }
@@ -400,6 +404,9 @@ impl<'a> Ex<'a> {
             for (attrs, side) in ts.borders.iter().zip(["TopBorder", "LeftBorder", "BottomBorder", "RightBorder"]) {
                 set_stroke_overprints(&mut el, side, ts.border.as_ref(), attrs);
             }
+            let (first, next) = ts.alt_rows.as_ref().map(|a| (&a.first_color, &a.next_color)).unzip();
+            self.alt_fill_overprints(&mut el, "Row", ts.row_fills.first_color.as_ref().or(first), ts.row_fills.next_color.as_ref().or(next));
+            self.alt_fill_overprints(&mut el, "Column", ts.column_fills.first_color.as_ref(), ts.column_fills.next_color.as_ref());
             for (strokes, kind) in [(&ts.row_strokes, "Row"), (&ts.column_strokes, "Column")] {
                 set_stroke_overprints(&mut el, &format!("Start{kind}"), None, &strokes.first_stroke);
                 set_stroke_overprints(&mut el, &format!("End{kind}"), None, &strokes.next_stroke);
@@ -472,6 +479,8 @@ impl<'a> Ex<'a> {
             el.set(&format!("{k}GapColor"), self.sw(&r.gap_color));
         }
         el.set(&format!("{k}GapTint"), tint_value(r.gap_tint));
+        el.set(&format!("{k}Overprint"), bool_s(r.overprint));
+        el.set(&format!("{k}GapOverprint"), bool_s(r.gap_overprint));
         if k == "RuleAbove" {
             el.set("KeepRuleAboveInFrame", bool_s(r.keep_in_frame));
         }

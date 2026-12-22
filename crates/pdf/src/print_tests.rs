@@ -145,7 +145,7 @@ fn output_intent_is_the_cmyk_working_space() {
 }
 
 /// The overprint entries of every ExtGState that has them: (`/op`, `/OP`, `/OPM`).
-fn overprint_states(bytes: &[u8]) -> Vec<(bool, bool, i32)> {
+pub(crate) fn overprint_states(bytes: &[u8]) -> Vec<(bool, bool, i32)> {
     let pdf = Pdf::new(bytes.to_vec()).unwrap();
     pdf.objects()
         .into_iter()
@@ -320,6 +320,7 @@ fn default_cmyk_profile_is_written_where_appropriate() {
         locked: false,
         named: true,
         hidden: false,
+        overprint: false,
         imported: false,
         mixed: None,
     });
@@ -495,6 +496,7 @@ fn rgb_blend_spot_only_document_with_cmyk_alternate_attaches_default_cmyk() {
         locked: false,
         named: true,
         hidden: false,
+        overprint: false,
         imported: false,
         mixed: None,
     });

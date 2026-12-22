@@ -4,7 +4,7 @@
 
 use designcraft_compose::Cache;
 use designcraft_doc::{Document, ItemId, OutputKind};
-use designcraft_pdf::{OutputGuidance, PdfOptions, inks::ink_list};
+use designcraft_pdf::{OutputGuidance, PdfOptions};
 use serde_json::{Value, json};
 
 use super::{CommandSpec, cmd, export, has_doc};
@@ -17,11 +17,6 @@ const NAMED: usize = 5;
 
 /// Said of a job that prints objects in `[Paper]`.
 pub const PAPER_NOTE: &str = "The Paper swatch prints as unprinted paper, not as white ink.";
-
-/// How [`simulate_note`] names the spot inks.
-pub const SIMULATE_NOTE: &str = "Spot colors ({spots}) print as process colors. Do not use this for separations or final production.";
-/// The inks of [`SIMULATE_NOTE`] when there are more than it names.
-pub const SIMULATE_NOTE_MORE: &str = "{names} and {count} more";
 
 pub(super) fn specs() -> Vec<CommandSpec> {
     vec![cmd!(
@@ -81,21 +76,4 @@ impl From<&OutputGuidance> for InkNotes {
 pub fn export_ink_notes(s: &Session, p: &Value) -> Result<InkNotes> {
     let p = export::effective_params(s, "file.exportPdf", OutputKind::PdfExport, p)?;
     Ok(InkNotes::from(&export::export_guidance(&s.doc()?.doc, &s.cache, &p)?))
-}
-
-/// What Simulate Overprint does to the spot inks of `doc`, which stop being spots; `None` when it has none with a plate
-/// of its own. `tr` translates [`SIMULATE_NOTE`] and [`SIMULATE_NOTE_MORE`].
-pub fn simulate_note(doc: &Document, tr: impl Fn(&str) -> String) -> Option<String> {
-    let spots: Vec<String> = ink_list(doc)
-        .into_iter()
-        .filter(|ink| !matches!(ink.kind, designcraft_pdf::inks::InkKind::Process(_)) && ink.plate.as_ref() == Some(&ink.name))
-        .map(|ink| ink.name)
-        .collect();
-    let (named, more) = spots.split_at(spots.len().min(NAMED));
-    let names = match (named, more.len()) {
-        ([], _) => return None,
-        (_, 0) => named.join(", "),
-        (_, count) => tr(SIMULATE_NOTE_MORE).replace("{count}", &count.to_string()).replace("{names}", &named.join(", ")),
-    };
-    Some(tr(SIMULATE_NOTE).replace("{spots}", &names))
 }

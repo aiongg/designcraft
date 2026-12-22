@@ -91,7 +91,9 @@ pub const PRINT_KEYS: &[&str] = &[
     "flip",
     "negative",
     "plateResolution",
+    "dotShape",
     "separationsOutput",
+    "trapping",
     "simulateOverprint",
     "paper",
     "orientation",
@@ -111,6 +113,7 @@ pub(super) const PER_JOB_KEYS: &[&str] = &[
     "tileZeroPoint",
     "paperSize",
     "imageable",
+    "placedInks",
     "pages",
     "pageNumbering",
     "layouts",
@@ -132,6 +135,7 @@ pub(super) const PER_JOB_KEYS: &[&str] = &[
     "onStandardFailure",
     "security",
     "permissions",
+    "preflight",
 ];
 
 /// Whether `key` is chosen for one job of `kind`, so nothing stores it.
@@ -312,7 +316,7 @@ pub(crate) fn effective_params_with(stored: Stored<'_>, id: &str, kind: OutputKi
 }
 
 /// The page numbering `p` asks for: `pageNumbering`, absolute when left out.
-pub(super) fn numbering(id: &str, p: &Value) -> Result<PageNumbering> {
+pub(crate) fn numbering(id: &str, p: &Value) -> Result<PageNumbering> {
     match p.get("pageNumbering") {
         None | Some(Value::Null) => Ok(PageNumbering::Absolute),
         Some(Value::String(v)) if v == "absolute" => Ok(PageNumbering::Absolute),

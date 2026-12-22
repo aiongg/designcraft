@@ -63,6 +63,35 @@ fn compose_using_picks_the_exceptions_that_break_a_word() {
     assert!(opened["wordListConflicts"].as_u64().is_some_and(|n| n > 0), "{opened}");
 }
 
+/// A package that keeps to the document's exceptions composes with them wherever it opens, says
+/// how many words that changes, and leaves the open document as it is.
+#[test]
+fn a_package_can_keep_to_the_documents_exceptions() {
+    let mut s = Session::new();
+    s.set_user_dictionaries(user_dictionary());
+    s.execute("file.new", &json!({"title": "Own"})).unwrap();
+    let text = format!("{WORD} and more");
+    let story = s.execute("frame.create", &json!({"rect": [72, 72, 202, 400], "content": "text", "text": text})).unwrap()["story"].as_u64().unwrap();
+    let before = first_line_end(&mut s, story);
+    let dir = tempfile::tempdir().unwrap();
+    let package = |s: &mut Session, name: &str| {
+        let out = dir.path().join(name);
+        let r = s.execute("file.package", &json!({"dir": out, "documentHyphenationOnly": true, "idml": false})).unwrap();
+        (out.join("Own.designcraft"), r["warnings"].to_string())
+    };
+    let (path, warnings) = package(&mut s, "One");
+    assert!(warnings.contains("differs from the open document in 1 words"), "{warnings}");
+    assert_eq!(first_line_end(&mut s, story), before, "the open document still uses both lists");
+    let mut reader = Session::new();
+    reader.set_user_dictionaries(user_dictionary());
+    reader.execute("file.open", &json!({"path": path})).unwrap();
+    assert_ne!(first_line_end(&mut reader, story), before, "the user dictionary there breaks nothing in it");
+    // The document's own entry for the word wins already: nothing changes for it.
+    s.execute("hyphenation.addException", &json!({"word": "quillfeather~brookmeadowlarkfen"})).unwrap();
+    let (_, warnings) = package(&mut s, "Two");
+    assert!(!warnings.contains("Hyphenation"), "{warnings}");
+}
+
 #[test]
 fn new_document_defaults_name_compose_using_as_a_new_document_has_it() {
     let mut s = Session::new();

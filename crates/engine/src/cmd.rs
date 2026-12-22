@@ -10,6 +10,7 @@ pub(crate) mod captions;
 pub(crate) mod changes;
 pub mod color_theme;
 mod colorsettings;
+mod composition;
 pub(crate) mod imagecolor;
 pub use imagecolor::selection_has_raster;
 mod conditions;
@@ -47,7 +48,7 @@ pub(crate) mod gradient_drag;
 pub(crate) mod guides;
 mod index;
 mod ink_notes;
-pub use ink_notes::{InkNotes, PAPER_NOTE, SIMULATE_NOTE, SIMULATE_NOTE_MORE, export_ink_notes, simulate_note};
+pub use ink_notes::{InkNotes, PAPER_NOTE, export_ink_notes};
 mod inspect;
 mod interactive;
 pub mod interchange;
@@ -87,11 +88,13 @@ mod place_text;
 pub mod preflight;
 pub mod prefs;
 mod prepress;
+pub use prepress::PlacedFiles;
 mod presets;
 mod print;
 mod proof;
 /// The name an `output.destination` or a printer profile gives the document's own CMYK.
 pub use designcraft_pdf::DOCUMENT_CMYK;
+pub use designcraft_pdf::inks::{SIMULATE_NOTE, SIMULATE_NOTE_MORE, SIMULATE_NOTE_VARNISHES, simulate_note};
 pub use print::bitmap::{BITMAP_RESOLUTIONS as PRINT_BITMAP_RESOLUTIONS, DEFAULT_BITMAP_RESOLUTION as DEFAULT_PRINT_BITMAP_RESOLUTION};
 pub use print::color::proof::{
     CMYK_NUMBERS as PRINT_PROOF_CMYK_NUMBERS, DEFAULT_PROOF_RESOLUTION as DEFAULT_PRINT_PROOF_RESOLUTION, PICTURES as PRINT_PROOF_PICTURES,
@@ -138,6 +141,7 @@ pub mod text;
 mod thread;
 pub(crate) mod toc;
 mod transitions;
+mod trapping;
 mod variables;
 mod wrap_path;
 mod xml;
@@ -267,17 +271,31 @@ macro_rules! cmd {
 }
 pub(crate) use cmd;
 
+/// `specs` for commands that can succeed without an edit: they keep user presets, find nothing to
+/// change or only look. The passes after a command (Smart Text Reflow, live captions, the undo
+/// step) then run only when the document changed; else they would settle work that was waiting in
+/// the open document and record it as this command's step.
+fn settle_only_edits(mut specs: Vec<CommandSpec>) -> Vec<CommandSpec> {
+    for spec in specs.iter_mut().filter(|spec| spec.undoable) {
+        if matches!(spec.success_passes, SuccessPasses::Always) {
+            spec.success_passes = SuccessPasses::IfDocumentChanged(|_, _| None);
+        }
+    }
+    specs
+}
+
 pub fn command_specs() -> &'static [CommandSpec] {
     static SPECS: std::sync::OnceLock<Vec<CommandSpec>> = std::sync::OnceLock::new();
     SPECS.get_or_init(|| {
         let mut v = Vec::new();
         v.extend(file::specs());
         v.extend(file_info::specs());
+        v.extend(composition::specs());
         v.extend(interchange::specs());
         v.extend(export::specs());
         v.extend(export_batch::specs());
         v.extend(eyedropper::specs());
-        v.extend(presets::specs());
+        v.extend(settle_only_edits(presets::specs()));
         v.extend(edit::specs());
         v.extend(history::specs());
         v.extend(paste_image::specs());
@@ -330,6 +348,9 @@ pub fn command_specs() -> &'static [CommandSpec] {
         v.extend(style::swatch_list::specs());
         v.extend(style::swatch_files::specs());
         v.extend(prepress::specs());
+        v.extend(settle_only_edits(trapping::specs()));
+        v.extend(settle_only_edits(trapping::assign::specs()));
+        v.extend(trapping::check::specs());
         v.extend(load_styles::specs());
         v.extend(table::specs());
         v.extend(layout::specs());
@@ -350,7 +371,7 @@ pub fn command_specs() -> &'static [CommandSpec] {
         v.extend(spelling::specs());
         v.extend(datamerge::specs());
         v.extend(interactive::specs());
-        v.extend(preflight::specs());
+        v.extend(settle_only_edits(preflight::specs()));
         #[cfg(test)]
         v.extend(test_support::specs());
         v
@@ -515,6 +536,12 @@ pub use file::{
 #[cfg(not(target_arch = "wasm32"))]
 pub use file::{ReadDocument, read_document};
 pub use layout::{chapter_numbering, flattening_spreads};
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) use package::Deferred as DeferredPackage;
+#[cfg(not(target_arch = "wasm32"))]
+pub use package::{
+    CANCELLED as PACKAGE_CANCELLED, InventoryJob as PackageInventoryJob, PackageJob, Progress as PackageProgress, Step as PackageStep,
+};
 pub use paste_image::{
     IMAGE_EXTENSIONS, MAX_PASTED_BYTES, MAX_PASTED_PIXELS, PASTED_IMAGE_NAME, VECTOR_EXTENSIONS, check_pasted_base64, check_pasted_size,
     is_readable_vector, pasted_pixels, pasted_png,

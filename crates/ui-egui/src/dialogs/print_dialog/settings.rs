@@ -38,6 +38,8 @@ pub(super) const GROUPS: &[&[&str]] = &[
         "plateResolution",
         "separationsOutput",
         "simulateOverprint",
+        "trapping",
+        "dotShape",
     ],
     // Odd and even pages, which spreads have none of.
     &["spreads", "sequence"],
@@ -132,6 +134,7 @@ fn judged_with(key: &str) -> &'static [&'static str] {
         "colorManagement" | "simulateOverprint" => &["colorMode"],
         "flip" | "negative" => &["colorMode", "separationsOutput"],
         "inks" => &["colorMode", "plateResolution", "separationsOutput"],
+        "trapping" => &["colorMode"],
         "tile" => &["scaling", "scale"],
         _ => &[],
     }
@@ -210,6 +213,8 @@ fn left_out(key: &str) -> Value {
         "orientation" => json!("auto"),
         "position" => json!("center"),
         "flip" => json!("none"),
+        "trapping" => json!("off"),
+        "dotShape" => json!("round"),
         "paper" | "tile" => json!({}),
         "inks" => json!([]),
         _ => Value::Null,

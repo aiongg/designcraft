@@ -201,7 +201,7 @@ fn compatibility_param(id: &str, p: &Value, standard: Standard) -> Result<Option
 
 /// The `allSpotsToProcess` parameter: whether this job writes every spot ink but a varnish as
 /// process colour; `None` leaves it to the document's Ink Manager.
-fn all_spots_param(id: &str, p: &Value) -> Result<Option<bool>> {
+pub(crate) fn all_spots_param(id: &str, p: &Value) -> Result<Option<bool>> {
     match p.get("allSpotsToProcess") {
         None | Some(Value::Null) => Ok(None),
         Some(Value::Bool(all)) => Ok(Some(*all)),
@@ -875,7 +875,8 @@ pub(crate) fn pdf_report_with_progress(
 }
 
 /// The PDF `file.print` sends for `p`: [`pdf_report`] with `adjust` applied to the options read from `p`, for what
-/// Export PDF has no key for. `doc` already has the job's inks.
+/// Export PDF has no key for. `doc` already has the job's inks ([`job_document`]), so `allSpotsToProcess` isn't
+/// read here. A print job settles its inks itself: composite CMYK converts every spot but a varnish.
 pub(crate) fn pdf_report_with(
     s: &Session,
     doc: &designcraft_doc::Document,
@@ -926,6 +927,10 @@ fn write_report(
         let mut r = print_pdf_with(&opened, cache, &plates, &flattening.job, progress, should_cancel)?;
         if !flattening.job.is_empty() {
             r.warnings.push(crate::cmd::print::color::FLATTENED_INKS.into());
+        }
+        // The spots that print as process colours, as File › Print says it.
+        if let Some(note) = designcraft_pdf::inks::simulate_note(doc, str::to_owned) {
+            r.warnings.insert(0, note);
         }
         progress(designcraft_pdf::ExportProgress::phase("rasterizing"));
         into_pictures(id, &opened, &plates, opts.version(), r, should_cancel)?

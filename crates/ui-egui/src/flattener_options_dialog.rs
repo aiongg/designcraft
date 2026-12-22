@@ -326,7 +326,8 @@ pub(crate) fn confirm(app: &mut DesignApp, mut d: Dialog) -> Result<Value, Strin
                 (Some(name), Some(manager)) => {
                     crate::presets_dialog::select_user(manager, KIND, name);
                     let message = tr(&app.ui.language, "Saved {name}.").replace("{name}", name);
-                    crate::presets_dialog::report(app, crate::presets_dialog::with_warning(message, &saved));
+                    let message = crate::presets_dialog::with_warning(&app.ui.language, message, &saved);
+                    crate::presets_dialog::report(app, message);
                 }
                 (None, Some(caller)) => crate::flattener_choice::give_settings(caller, &settings),
                 _ => {}

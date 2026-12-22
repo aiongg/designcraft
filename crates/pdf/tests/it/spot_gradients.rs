@@ -145,6 +145,16 @@ fn gradient_stops_follow_ink_aliases_as_fills_do() {
     assert!(close(&shadings[0].start, &[1.0]), "{:?}", shadings[0].start);
 }
 
+/// Stops on a spot aliased to a process ink shade in that ink, not in the colour the stops hold for the spot.
+#[test]
+fn stops_aliased_to_a_process_ink_shade_in_that_ink() {
+    let mut d = document(&[(Ok("Gold"), 0.0), (Ok("Gold 40%"), 1.0)], 0.5);
+    d.inks.aliases = vec![("Gold".into(), "Cyan".into())];
+    let (shadings, _) = export(&d, Standard::PdfX4);
+    assert_eq!(shadings[0].family, "DeviceCMYK");
+    assert!(close(&shadings[0].start, &[1.0, 0.0, 0.0, 0.0]) && close(&shadings[0].end, &[0.4, 0.0, 0.0, 0.0]), "{:?}", shadings[0].start);
+}
+
 #[test]
 fn a_spot_to_cyan_gradient_is_a_device_n_shading() {
     let (shadings, warnings) = export(&document(&[(Ok("Gold"), 0.0), (Ok(CYAN), 1.0)], 0.5), Standard::PdfX4);
@@ -225,6 +235,37 @@ fn plain_color_stops_keep_their_device_space() {
     no_conversion(&warnings);
     assert_eq!(shadings[0].family, "DeviceCMYK");
     assert!(close(&shadings[0].start, &[0.0, 0.3, 0.9, 0.1]));
+}
+
+/// A gradient written in its inks (here for its `[Paper]` stop) has the midpoint between two RGB stops where the same
+/// colour as a stop has it: halfway in RGB and then converted, not halfway between the converted inks.
+#[test]
+fn a_midpoint_between_rgb_stops_converts_as_a_stop_does() {
+    let (red, cyan, middle) = (Color::rgb(1.0, 0.0, 0.0), Color::rgb(0.0, 1.0, 1.0), Color::rgb(0.5, 0.5, 0.5));
+    let output = designcraft_pdf::OutputSettings {
+        conversion: designcraft_pdf::ColorConversion::Destination,
+        destination: designcraft_color::cms::GENERIC_CMYK.into(),
+        ..Default::default()
+    };
+    let opts = PdfOptions { output, ..Default::default() };
+    // The space and the ends of the first span of the gradient's shading.
+    let first_span = |stops: [Color; 2], midpoint: f32| {
+        let d = document(&[(Err(stops[0]), 0.0), (Err(stops[1]), 0.5), (Ok("[Paper]"), 1.0)], midpoint);
+        let pdf = Pdf::new(export_pdf_with_report(&d, &Cache::new(), &opts).unwrap().bytes).unwrap();
+        let patterns = &pdf.pages()[0].resources().patterns;
+        let (name, _) = patterns.entries().next().expect("a shading pattern");
+        let shading = patterns.get::<Dict<'_>>(name.as_ref()).unwrap().get::<Dict<'_>>(b"Shading").unwrap();
+        assert_eq!(shading.get::<Name<'_>>(b"ColorSpace").unwrap().as_ref(), b"DeviceCMYK");
+        let functions = shading.get::<Dict<'_>>(b"Function").unwrap().get::<Array<'_>>(b"Functions").unwrap();
+        let first = functions.iter::<Dict<'_>>().next().unwrap();
+        (endpoint(&first, true), endpoint(&first, false))
+    };
+    let (start, midpoint) = first_span([red, cyan], 0.25);
+    let (stop, _) = first_span([middle, middle], 0.5);
+    let (other, _) = first_span([cyan, cyan], 0.5);
+    let half: Vec<f32> = start.iter().zip(&other).map(|(a, b)| (a + b) / 2.0).collect();
+    assert!(!close(&stop, &half), "the two ways differ for these colours: {stop:?}");
+    assert!(close(&midpoint, &stop), "the midpoint {midpoint:?}, the same colour as a stop {stop:?}");
 }
 
 /// The kinds of stop the generated gradients are made of.
@@ -384,35 +425,4 @@ fn every_kind_of_stop_prints_its_own_inks() {
             assert!(got.iter().zip(want).all(|(a, b)| near(*a, b)), "the plates get {got:?}, not {want:?}: {what}");
         }
     }
-}
-
-/// A gradient written in its inks (here for its `[Paper]` stop) has the midpoint between two RGB stops where the same
-/// colour as a stop has it: halfway in RGB and then converted, not halfway between the converted inks.
-#[test]
-fn a_midpoint_between_rgb_stops_converts_as_a_stop_does() {
-    let (red, cyan, middle) = (Color::rgb(1.0, 0.0, 0.0), Color::rgb(0.0, 1.0, 1.0), Color::rgb(0.5, 0.5, 0.5));
-    let output = designcraft_pdf::OutputSettings {
-        conversion: designcraft_pdf::ColorConversion::Destination,
-        destination: designcraft_color::cms::GENERIC_CMYK.into(),
-        ..Default::default()
-    };
-    let opts = PdfOptions { output, ..Default::default() };
-    // The space and the ends of the first span of the gradient's shading.
-    let first_span = |stops: [Color; 2], midpoint: f32| {
-        let d = document(&[(Err(stops[0]), 0.0), (Err(stops[1]), 0.5), (Ok("[Paper]"), 1.0)], midpoint);
-        let pdf = Pdf::new(export_pdf_with_report(&d, &Cache::new(), &opts).unwrap().bytes).unwrap();
-        let patterns = &pdf.pages()[0].resources().patterns;
-        let (name, _) = patterns.entries().next().expect("a shading pattern");
-        let shading = patterns.get::<Dict<'_>>(name.as_ref()).unwrap().get::<Dict<'_>>(b"Shading").unwrap();
-        assert_eq!(shading.get::<Name<'_>>(b"ColorSpace").unwrap().as_ref(), b"DeviceCMYK");
-        let functions = shading.get::<Dict<'_>>(b"Function").unwrap().get::<Array<'_>>(b"Functions").unwrap();
-        let first = functions.iter::<Dict<'_>>().next().unwrap();
-        (endpoint(&first, true), endpoint(&first, false))
-    };
-    let (start, midpoint) = first_span([red, cyan], 0.25);
-    let (stop, _) = first_span([middle, middle], 0.5);
-    let (other, _) = first_span([cyan, cyan], 0.5);
-    let half: Vec<f32> = start.iter().zip(&other).map(|(a, b)| (a + b) / 2.0).collect();
-    assert!(!close(&stop, &half), "the two ways differ for these colours: {stop:?}");
-    assert!(close(&midpoint, &stop), "the midpoint {midpoint:?}, the same colour as a stop {stop:?}");
 }

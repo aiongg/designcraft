@@ -47,6 +47,9 @@ pub mod new_color_group;
 mod object_format;
 mod options;
 pub(crate) mod paragraph_forms;
+#[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
+mod paragraph_preview_tests;
 pub(crate) mod pdf_export;
 pub(crate) mod preferences;
 pub(crate) mod print_controls;
@@ -76,10 +79,12 @@ pub(crate) mod table_layout_kit;
 pub(crate) mod table_sort_form;
 pub(crate) mod table_style_forms;
 pub(crate) mod text_forms;
+pub(crate) mod trap_assign_form;
+pub(crate) mod trap_forms;
 pub use options::{open_color_group_options, open_layer_options, open_swatch_options};
+pub(crate) use pdf_export::model::fill_legacy_pdf_compression;
 #[cfg(test)]
 use pdf_export::model::pdf_presets;
-pub(crate) use pdf_export::model::{fill_legacy_pdf_compression, pdf_preset_params};
 pub(crate) use pdf_export::{FLATTEN_NOTE, rename_flattener_held};
 pub use pdf_export::{open_book_pdf_export, open_pdf_export};
 pub use print_dialog::open_print;
@@ -622,12 +627,12 @@ fn confirm_parent_options(app: &mut DesignApp, d: &Dialog) -> Result<Value, Stri
 
 /// How Print, Export PDF and Export Images read a typed page range: as the page box names pages,
 /// unless the preference shows absolute page numbers.
-fn typed_page_numbering(app: &DesignApp) -> PageNumbering {
+pub(crate) fn typed_page_numbering(app: &DesignApp) -> PageNumbering {
     if app.session.prefs.absolute_page_numbers { PageNumbering::Absolute } else { PageNumbering::Section }
 }
 
 /// [`typed_page_numbering`] as the `pageNumbering` parameter.
-fn page_numbering_param(app: &DesignApp) -> Value {
+pub(crate) fn page_numbering_param(app: &DesignApp) -> Value {
     json!(match typed_page_numbering(app) {
         PageNumbering::Absolute => "absolute",
         PageNumbering::Section => "section",
@@ -2572,8 +2577,8 @@ fn text_frame_preview(app: &mut DesignApp, d: &mut Dialog) {
 
 /// A dialog's preview goes from the document it was shown in, also when another document is
 /// active now. An interaction begun there since the preview, which replaced the preview's own,
-/// stays open.
-pub(crate) fn end_dialog_preview(app: &mut DesignApp, d: &mut Dialog) {
+/// stays open. Returns whether a preview was taken off.
+pub(crate) fn end_dialog_preview(app: &mut DesignApp, d: &mut Dialog) -> bool {
     let uid = d.fields.get(PREVIEW_DOC).and_then(Value::as_u64).or_else(|| app.session.active().map(|st| st.uid));
     // After Undo or Redo ended the preview, the document is still named but its interaction (if
     // any) is not the preview's.
@@ -2585,6 +2590,7 @@ pub(crate) fn end_dialog_preview(app: &mut DesignApp, d: &mut Dialog) {
     if ours && let Some(uid) = uid {
         app.session.cancel_interaction_of(uid);
     }
+    ours
 }
 
 /// Takes a dialog's preview off the page while Preview stays on (a field OK would refuse, or every
@@ -3234,6 +3240,9 @@ pub fn open_document_setup(app: &mut DesignApp) {
     // The size as shown: OK sends it only when edited, so resized pages and parents keep theirs.
     f["widthShown"] = f["width"].clone();
     f["heightShown"] = f["height"].clone();
+    if has_earlier_composition_rules(app) {
+        f[document_forms::USE_CURRENT_RULES] = json!(false);
+    }
     let mut d = Dialog::new("documentSetup", f);
     d.unit = units;
     d.under = app.ui.dialog.take_if(|open| open.id == pdf_export::ID).map(Box::new);
@@ -3328,6 +3337,12 @@ fn setup_measure(d: &Dialog, key: &str) -> Option<f64> {
     d.m(key).filter(|v| v.is_finite())
 }
 
+/// Whether the active document composes with earlier rules than a new one, so Document Setup
+/// offers the current ones.
+fn has_earlier_composition_rules(app: &DesignApp) -> bool {
+    app.session.active().is_some_and(|s| s.doc.composition_revision() < designcraft_doc::CURRENT_COMPOSITION_REVISION)
+}
+
 /// Document Setup's OK: `layout.documentSetup` with what was typed; a value that can't be read is
 /// refused before anything changes. The margins (the first page's, shown) go to every page only
 /// when they were edited, and so does the size, so pages keep their own margins and sizes otherwise.
@@ -3353,7 +3368,16 @@ fn confirm_document_setup(app: &mut DesignApp, d: &Dialog) -> Result<Value, Stri
     if edited {
         p["margins"] = json!({"top": margins[0], "bottom": margins[1], "inside": margins[2], "outside": margins[3]});
     }
-    app.run("layout.documentSetup", p)
+    let update_rules = d.b(document_forms::USE_CURRENT_RULES) && has_earlier_composition_rules(app);
+    if update_rules {
+        p["compositionRevision"] = json!(designcraft_doc::CURRENT_COMPOSITION_REVISION);
+    }
+    let setup = app.run("layout.documentSetup", p)?;
+    if update_rules {
+        let said = crate::i18n::tr(&app.ui.language, "Composition rules updated").to_owned();
+        app.status_announced(said);
+    }
+    Ok(setup)
 }
 
 /// Seed and open the Adjust Layout dialog from the active document's setup.
@@ -3583,6 +3607,8 @@ pub(crate) fn dialog_title(app: &DesignApp, d: &Dialog) -> String {
         "paragraphStyleOptions" => crate::i18n::tr(&app.ui.language, "Paragraph Style Options"),
         id if framework::style_forms::IDS.contains(&id) => crate::i18n::tr(&app.ui.language, framework::style_forms::title(d)),
         id if table_style_forms::IDS.contains(&id) => crate::i18n::tr(&app.ui.language, table_style_forms::title(d)),
+        trap_assign_form::ID => crate::i18n::tr(&app.ui.language, trap_assign_form::TITLE),
+        trap_forms::OPTIONS_ID | trap_forms::DELETE_ID | trap_forms::LOAD_ID => crate::i18n::tr(&app.ui.language, trap_forms::title(d)),
         "characterStyleOptions" if d.b("new") => crate::i18n::tr(&app.ui.language, "New Character Style"),
         "characterStyleOptions" => crate::i18n::tr(&app.ui.language, "Character Style Options"),
         "footnoteOptions" => crate::i18n::tr(&app.ui.language, "Footnote Options"),
@@ -3619,6 +3645,8 @@ pub(crate) fn dialog_title(app: &DesignApp, d: &Dialog) -> String {
         "newParent" => crate::i18n::tr(&app.ui.language, "New Parent"),
         "parentOptions" => crate::i18n::tr(&app.ui.language, "Parent Options"),
         "updateLink" => crate::i18n::tr(&app.ui.language, "Update Link"),
+        crate::panels::preflight::REPLACE_DIALOG => crate::i18n::tr(&app.ui.language, "Embed Preflight Profile"),
+        crate::panels::preflight::REMOVE_DIALOG => crate::i18n::tr(&app.ui.language, "Remove Embedded Preflight Profile"),
         "menus" => crate::i18n::tr(&app.ui.language, "Menu Customization"),
         "importOptions" => crate::i18n::tr(&app.ui.language, "Import Options"),
         "spreadsheetImportOptions" => crate::i18n::tr(&app.ui.language, "Spreadsheet Import Options"),
@@ -3669,7 +3697,14 @@ pub(crate) fn dialog_title(app: &DesignApp, d: &Dialog) -> String {
         crate::flattener_options_dialog::ID => crate::i18n::tr(&app.ui.language, crate::flattener_options_dialog::title(d)),
         crate::flattener_preview_dialog::ID => crate::i18n::tr(&app.ui.language, crate::flattener_preview_dialog::TITLE),
         crate::spread_flattener_dialog::ID => crate::i18n::tr(&app.ui.language, "Custom Spread Flattener Settings"),
+        crate::preflight_profile_dialog::ID => crate::i18n::tr(&app.ui.language, "Preflight Profile Editor"),
+        crate::preflight_options_dialog::ID => crate::i18n::tr(&app.ui.language, "Preflight Options"),
+        crate::book_preflight::ID => crate::i18n::tr(&app.ui.language, "Preflight Book Options"),
+        crate::preflight_output::ALERT => crate::i18n::tr(&app.ui.language, "Preflight Errors"),
+        crate::preflight_output::ROW_LIMIT => crate::i18n::tr(&app.ui.language, "Limit Number Of Rows Per Error"),
         crate::package_dialog::INSTRUCTIONS => crate::i18n::tr(&app.ui.language, "Printing Instructions"),
+        crate::package_dialog::PUBLICATION => crate::i18n::tr(&app.ui.language, "Package Publication"),
+        crate::package_dialog::PROGRESS => return crate::package_dialog::progress_title(app, d),
         crate::object_style_dialog::ID => crate::i18n::tr(&app.ui.language, crate::object_style_dialog::title(d)),
         id => match id.strip_prefix("cmd:").and_then(designcraft_engine::find_command) {
             Some(c) => crate::i18n::tr(&app.ui.language, c.label.trim_end_matches('…')),
@@ -3709,8 +3744,14 @@ pub(crate) fn footer_labels(app: &DesignApp, d: &Dialog) -> (String, &'static st
         export::PROGRESS => crate::i18n::tr(&app.ui.language, "Cancel").to_string(),
         export::DETAILS => crate::i18n::tr(&app.ui.language, "Close").to_string(),
         "updateLink" => crate::i18n::tr(&app.ui.language, "  Update  ").to_string(),
+        crate::panels::preflight::REPLACE_DIALOG => crate::i18n::tr(&app.ui.language, "Replace").to_string(),
+        crate::book_preflight::ID => crate::i18n::tr(&app.ui.language, "Preflight").to_string(),
+        crate::panels::preflight::REMOVE_DIALOG => crate::i18n::tr(&app.ui.language, "Remove").to_string(),
+        crate::preflight_output::ALERT => crate::i18n::tr(&app.ui.language, "Show Preflight").to_string(),
         link_forms::WARNING | link_forms::OUTPUT => crate::i18n::tr(&app.ui.language, link_forms::accept_label(&d.id)).to_string(),
         relink_forms::UNLINK_MISSING => crate::i18n::tr(&app.ui.language, "Unlink").to_string(),
+        trap_forms::DELETE_ID => crate::i18n::tr(&app.ui.language, "Yes").to_string(),
+        trap_assign_form::ID => crate::i18n::tr(&app.ui.language, "Assign").to_string(),
         "bookOutsideFolder" => crate::i18n::tr(&app.ui.language, "Update Anyway").to_string(),
         idml_export::OPTIONS => crate::i18n::tr(&app.ui.language, "Export…").to_string(),
         idml_export::LOSS if d.s("purpose") == "repair" => crate::i18n::tr(&app.ui.language, "Repair Anyway").to_string(),
@@ -3724,12 +3765,13 @@ pub(crate) fn footer_labels(app: &DesignApp, d: &Dialog) -> (String, &'static st
         crate::package_dialog::ID => crate::i18n::tr(&app.ui.language, "Package…").to_string(),
         crate::package_dialog::INSTRUCTIONS | mixed_ink_groups::LIMIT_ID => crate::i18n::tr(&app.ui.language, "Continue").to_string(),
         pdf_export::STANDARD_ID => crate::i18n::tr(&app.ui.language, "Create Non-Compliant File").to_string(),
+        crate::package_dialog::PUBLICATION => crate::i18n::tr(&app.ui.language, "Package").to_string(),
         _ => crate::i18n::tr(&app.ui.language, "  OK  ").to_string(),
     };
     let cancel_label = match d.id.as_str() {
         pdf_export::STANDARD_ID => "Cancel Export",
         "newDocument" => "Close",
-        "findFont" | import_swatches::ID => "Done",
+        "findFont" | trap_assign_form::ID | import_swatches::ID => "Done",
         export::QUIT => "Don't Quit",
         idml_export::REPAIRED => "Close",
         _ => "Cancel",
@@ -3777,6 +3819,10 @@ pub fn show_in(app: &mut DesignApp, ctx: &egui::Context, enabled: bool) {
     }
     if app.ui.dialog.as_ref().is_some_and(|d| d.id == crate::ink_manager::ID) {
         crate::ink_manager::show(app, ctx, enabled);
+        return;
+    }
+    if app.ui.dialog.as_ref().is_some_and(|d| d.id == crate::package_dialog::PROGRESS) {
+        crate::package_dialog::show_progress(app, ctx, enabled);
         return;
     }
     let print = app.ui.dialog.as_ref().is_some_and(|d| d.id == print_dialog::ID);
@@ -4177,10 +4223,14 @@ pub(crate) fn make_way(app: &mut DesignApp) {
 
 /// Close the open dialog without applying it (Cancel, Esc, the control channel): a previewing
 /// dialog puts the document back as it was, and Preferences puts back the interface language it
-/// opened with, since choosing one previews it at once.
+/// opened with, since choosing one previews it at once. Printing Instructions goes back to the
+/// Package dialog, and the progress of a package stays until the package has ended.
 pub fn cancel(app: &mut DesignApp) {
     if app.ui.dialog.as_ref().is_some_and(|d| d.id == export::PROGRESS) {
         app.cancel_foreground_export();
+    }
+    if crate::package_dialog::cancelled(app) {
+        return;
     }
     if app.ui.dialog.as_ref().is_some_and(|d| d.id == "findChange") {
         app.session.reset_find_scope();
@@ -4202,6 +4252,12 @@ pub fn cancel(app: &mut DesignApp) {
     if let Some(d) = d.as_mut().filter(|d| d.id == crate::flattener_options_dialog::ID) {
         crate::flattener_options_dialog::closed(app, d);
     }
+    if let Some(d) = &d {
+        trap_forms::cancelled(app, d);
+    }
+    if let Some(d) = d.take_if(|d| d.id == crate::preflight_profile_dialog::ID) {
+        crate::preflight_profile_dialog::cancelled(app, d);
+    }
     if let Some(print) = d.as_mut().filter(|d| d.id == proof_form::ID).and_then(|d| d.held.take()) {
         print_dialog::give_back(app, *print);
     }
@@ -4210,7 +4266,11 @@ pub fn cancel(app: &mut DesignApp) {
         && d.fields.contains_key(PREVIEWED)
     {
         // A previewing dialog names the document its preview is in.
-        end_dialog_preview(app, d);
+        let restored = end_dialog_preview(app, d);
+        if restored && let Some(ctx) = &app.egui_ctx {
+            let said = crate::i18n::tr(&app.ui.language, "Preview removed");
+            craft_ui::runtime::access::announce(ctx, said, craft_ui::runtime::access::Politeness::Polite);
+        }
     }
     app.cancel_pdf_import();
     // The open's profile alert keeps its defaults; what the open queued behind it shows now.
@@ -4361,10 +4421,12 @@ pub fn confirm(app: &mut DesignApp) -> Result<Value, String> {
             | "hyphenation"
             | "paragraphStyleOptions"
             | "characterStyleOptions"
+            | "paragraphRules"
             | CORNER_OPTIONS
             | STEP_AND_REPEAT
             | crate::effects_dialog::ID
-    ) {
+    ) || shows_paragraph_boxes(&d)
+    {
         d = refuse_ok_during_interaction(app, d)?;
     }
     if matches!(d.id.as_str(), "paragraphStyleOptions" | "characterStyleOptions") && d.fields.contains_key(PREVIEWED) {
@@ -4610,30 +4672,21 @@ fn confirm_part2(app: &mut DesignApp, d: Dialog) -> Result<Value, String> {
     match d.id.as_str() {
         id if framework::style_forms::IDS.contains(&id) => framework::style_forms::confirm(app, d),
         id if table_style_forms::IDS.contains(&id) => table_style_forms::confirm(app, d),
+        trap_assign_form::ID => trap_assign_form::confirm(app, d),
+        trap_forms::OPTIONS_ID | trap_forms::DELETE_ID | trap_forms::LOAD_ID => trap_forms::confirm(app, d),
         "paragraphLocal" => {
-            let attrs: Map<String, Value> = d.fields.iter().filter_map(|(k, v)| k.strip_prefix("p.").map(|a| (a.to_string(), v.clone()))).collect();
+            let attrs = paragraph_edits(&d);
+            if shows_paragraph_boxes(&d) {
+                return confirm_previewed_attrs(app, d, attrs);
+            }
             if attrs.is_empty() {
                 return Ok(Value::Null);
             }
             app.run("type.para", json!({"attrs": attrs}))
         }
         "hyphenation" => {
-            // The preview goes from its document; the edits are made once, as one undo step. The
-            // dialog keeps that document, so a refused value does not move the preview elsewhere.
-            let mut d = d;
-            if d.fields.contains_key(PREVIEWED) {
-                take_off_dialog_preview(app, &mut d);
-            }
             let attrs = hyphenation_edits(&d);
-            if attrs.is_empty() {
-                return Ok(Value::Null);
-            }
-            app.run("type.para", json!({"attrs": attrs})).inspect_err(|e| {
-                // The dialog stays open, with the reason, to be corrected.
-                app.status(e.clone());
-                d.fields.insert("status".into(), json!(e));
-                app.ui.dialog = Some(d);
-            })
+            confirm_previewed_attrs(app, d, attrs)
         }
         "justification" => {
             let current = d.fields.get("current").cloned().unwrap_or_default();
@@ -4653,10 +4706,7 @@ fn confirm_part2(app: &mut DesignApp, d: Dialog) -> Result<Value, String> {
         }
         "paragraphRules" => {
             let attrs = rule_edits(&d, "");
-            if attrs.is_empty() {
-                return Ok(Value::Null);
-            }
-            app.run("type.para", json!({"attrs": attrs}))
+            confirm_previewed_attrs(app, d, attrs)
         }
         "characterStyleOptions" => {
             let name = d.s("name");
@@ -4891,8 +4941,8 @@ fn confirm_part3(app: &mut DesignApp, d: Dialog) -> Result<Value, String> {
                     return Err(e);
                 }
             };
-            // Missing or modified links are said before the booklet is printed or saved.
-            let d = match link_forms::hold_output(app, d) {
+            // Missing or modified links and preflight errors are said before the booklet is printed or saved.
+            let d = match crate::preflight_output::hold_links_and_preflight(app, d) {
                 Ok(d) => d,
                 Err(held) => return held,
             };
@@ -4942,6 +4992,8 @@ fn confirm_part3(app: &mut DesignApp, d: Dialog) -> Result<Value, String> {
         "exportImages" => image_export::confirm(app, d),
         link_forms::WARNING => link_forms::confirm_warning(app, d),
         link_forms::OUTPUT => link_forms::confirm_output(app, d),
+        crate::preflight_output::ALERT => crate::preflight_output::confirm_alert(app, &d),
+        crate::preflight_output::ROW_LIMIT => crate::preflight_output::confirm_row_limit(app, &d),
         relink_forms::EXTENSION => relink_forms::confirm_extension(app, d),
         relink_forms::UNLINK_MISSING => relink_forms::confirm_unlink(app, d),
         pdf_export::ID => pdf_export::confirm(app, d),
@@ -5178,8 +5230,8 @@ fn confirm_part5(app: &mut DesignApp, d: Dialog) -> Result<Value, String> {
                     return Err(why);
                 }
                 let done = app.run(command, json!({"allowOutside": true}));
-                if done.is_ok() {
-                    crate::panels::library::book_updated(app, command);
+                if let Ok(result) = &done {
+                    crate::panels::library::book_updated(app, command, result);
                 }
                 done
             }
@@ -5248,6 +5300,8 @@ fn confirm_part5(app: &mut DesignApp, d: Dialog) -> Result<Value, String> {
             o.resize = PanelResize::from_key(&d.s("resize")).unwrap_or(o.resize);
             Ok(Value::Null)
         }
+        crate::panels::preflight::REPLACE_DIALOG => crate::panels::preflight::embed_profile(app, &d.s("name")),
+        crate::panels::preflight::REMOVE_DIALOG => crate::panels::preflight::unembed_profile(app),
         "updateLink" => crate::panels::properties::run_update_links(app, d.fields.get("target").cloned().unwrap_or_else(|| json!({}))),
         idml_export::OPTIONS | idml_export::REPAIRED => idml_export::confirm(app, d),
         "idmlLoss" | idml_export::LOSS => {
@@ -5393,7 +5447,7 @@ fn confirm_footnote_options(app: &mut DesignApp, d: Dialog) -> Result<Value, Str
         "spaceBefore": pt("spaceBefore"), "spaceBetween": pt("spaceBetween"), "firstBaseline": d.s("firstBaseline"),
         "firstBaselineMin": pt("firstBaselineMin"), "spanColumns": d.b("spanColumns"),
         "rule": {"on": d.b("rule.on"), "weight": pt("rule.weight"), "color": d.s("rule.color"), "width": pt("rule.width"),
-            "offset": pt("rule.offset"), "leftIndent": pt("rule.leftIndent")},
+            "offset": pt("rule.offset"), "leftIndent": pt("rule.leftIndent"), "overprint": d.b("rule.overprint")},
     });
     // Unparsable measures keep their current values.
     if let Some(o) = p.as_object_mut() {
@@ -5460,14 +5514,17 @@ fn confirm_part6(app: &mut DesignApp, d: Dialog) -> Result<Value, String> {
         crate::flattener_options_dialog::ID => crate::flattener_options_dialog::confirm(app, d),
         crate::flattener_preview_dialog::ID => crate::flattener_preview_dialog::confirm(app, &d),
         crate::spread_flattener_dialog::ID => crate::spread_flattener_dialog::confirm(app, d),
+        crate::preflight_profile_dialog::ID => crate::preflight_profile_dialog::confirm(app, &d),
+        crate::preflight_options_dialog::ID => crate::preflight_options_dialog::confirm(app, &d),
+        crate::book_preflight::ID => crate::book_preflight::confirm(app, &d),
         crate::package_dialog::ID | crate::package_dialog::INSTRUCTIONS => {
             let r = if d.id == crate::package_dialog::ID {
                 crate::package_dialog::confirm(app, &d)
             } else {
                 crate::package_dialog::confirm_instructions(app, &d)
             };
-            // Packaging failed: the dialog stays open with its options and instructions, and the
-            // status line says why.
+            // Refused: the dialog stays open with its options and instructions, and the status line
+            // says why.
             if let Err(e) = &r
                 && app.ui.dialog.is_none()
             {
@@ -5476,6 +5533,9 @@ fn confirm_part6(app: &mut DesignApp, d: Dialog) -> Result<Value, String> {
             }
             r
         }
+        crate::package_dialog::PUBLICATION => crate::package_dialog::confirm_publication(app, d),
+        // Its only button is Cancel.
+        crate::package_dialog::PROGRESS => crate::package_dialog::confirm_progress(app, d),
         crate::object_style_dialog::ID => {
             let r = crate::object_style_dialog::confirm(app, &d);
             if let Err(e) = &r {
@@ -6357,9 +6417,57 @@ fn hyphenation_edits(d: &Dialog) -> Map<String, Value> {
     HYPH_ATTRS.iter().filter_map(|k| d.fields.get(*k).map(|v| (k.to_string(), v.clone()))).collect()
 }
 
-/// Preview on: the edits show on the page (redone when a field changes) without an undo step;
-/// off, the paragraphs go back.
+/// The Hyphenation dialog's preview ([`para_attrs_preview`]).
 fn hyphenation_preview(app: &mut DesignApp, d: &mut Dialog) {
+    let attrs = hyphenation_edits(d);
+    para_attrs_preview(app, d, "Hyphenation", attrs);
+}
+
+/// The attributes edited in the dialog of the Paragraph Style Options sections (`p.<attribute>`).
+fn paragraph_edits(d: &Dialog) -> Map<String, Value> {
+    d.fields.iter().filter_map(|(k, v)| k.strip_prefix("p.").map(|a| (a.to_string(), v.clone()))).collect()
+}
+
+/// Whether the dialog is Paragraph Borders and Shading: `paragraphLocal` also hosts sections that
+/// have no preview.
+fn shows_paragraph_boxes(d: &Dialog) -> bool {
+    d.id == "paragraphLocal" && !matches!(d.s("section").as_str(), "span" | "keep" | "nested" | "grep" | "bullets")
+}
+
+/// The preview of Paragraph Rules or Paragraph Borders and Shading. Until something is edited
+/// there is none. Returns the reason when the edits were refused just now.
+fn paragraph_dialog_preview(app: &mut DesignApp, d: &mut Dialog, title: &str) -> Option<String> {
+    let attrs = if d.id == "paragraphRules" { rule_edits(d, "") } else { paragraph_edits(d) };
+    if attrs.is_empty() && d.b("preview") && !d.fields.contains_key(PREVIEW_DOC) {
+        return None;
+    }
+    let refused = |d: &Dialog| d.fields.get(PREVIEW_FAILED).cloned();
+    let before = refused(d);
+    para_attrs_preview(app, d, title, attrs);
+    (refused(d).is_some() && refused(d) != before).then(|| d.s("status"))
+}
+
+/// OK in a dialog that previews `type.para` attributes: the preview goes from its document and the
+/// edits are made once, as one undo step. The dialog keeps that document, so a refused value does
+/// not move the preview elsewhere.
+fn confirm_previewed_attrs(app: &mut DesignApp, mut d: Dialog, attrs: Map<String, Value>) -> Result<Value, String> {
+    if d.fields.contains_key(PREVIEWED) {
+        take_off_dialog_preview(app, &mut d);
+    }
+    if attrs.is_empty() {
+        return Ok(Value::Null);
+    }
+    app.run("type.para", json!({"attrs": attrs})).inspect_err(|e| {
+        // The dialog stays open, with the reason, to be corrected.
+        app.status(e.clone());
+        d.fields.insert("status".into(), json!(e));
+        app.ui.dialog = Some(d);
+    })
+}
+
+/// Preview on: the edits show on the page (redone when a field changes) without an undo step, in
+/// an interaction named `title`; off, the paragraphs go back.
+fn para_attrs_preview(app: &mut DesignApp, d: &mut Dialog, title: &str, attrs: Map<String, Value>) {
     let shown = d.fields.get(PREVIEWED).cloned();
     if !d.b("preview") {
         if shown.is_some() || d.fields.contains_key(PREVIEW_DOC) {
@@ -6371,7 +6479,7 @@ fn hyphenation_preview(app: &mut DesignApp, d: &mut Dialog) {
         clear_preview_replaced(d);
         return;
     }
-    let params = json!({"attrs": hyphenation_edits(d)});
+    let params = json!({"attrs": attrs});
     if preview_in_other_document(app, d) || shown.as_ref() == Some(&params) {
         return;
     }
@@ -6384,7 +6492,7 @@ fn hyphenation_preview(app: &mut DesignApp, d: &mut Dialog) {
         return;
     }
     if shown.is_none()
-        && let Err(e) = app.session.begin_interaction("Hyphenation")
+        && let Err(e) = app.session.begin_interaction(title)
     {
         d.fields.insert("status".into(), json!(e.to_string()));
         return;
@@ -6409,7 +6517,7 @@ fn hyphenation_preview(app: &mut DesignApp, d: &mut Dialog) {
     }
 }
 
-/// The hyphenation settings a preview was refused for (not tried again until they change, or until
+/// The paragraph settings a preview was refused for (not tried again until they change, or until
 /// the status line no longer shows the reason they were refused with).
 const PREVIEW_FAILED: &str = "previewFailed";
 

@@ -211,6 +211,7 @@ fn doc_signature(doc: &Document) -> u64 {
     sections_hash(doc).hash(&mut h);
     // The compositions the indexes are built from also depend on these (see `signature`).
     let g = &doc.settings.baseline_grid;
+    doc.composition_revision().hash(&mut h);
     (doc.font_scope, g.relative_to == designcraft_doc::GridRelative::TopMargin, g.start.to_bits(), g.increment.to_bits()).hash(&mut h);
     outlines_hash(doc).hash(&mut h);
     // Hyphenation moves text between lines and pages: the document's exceptions and the lists
@@ -701,6 +702,7 @@ fn signature(doc: &Document, story: &Arc<Story>) -> (Vec<usize>, Vec<Arc<Item>>)
         Arc::as_ptr(&doc.styles) as usize,
         sections_hash(doc) as usize,
         doc.font_scope as usize,
+        doc.composition_revision() as usize,
         // Capture readiness before composing, not when publishing the entry: a scan finishing
         // in between must not label an earlier fallback composition as catalog-complete.
         usize::from(designcraft_fonts::FontDb::global().system_fonts_cataloged()),

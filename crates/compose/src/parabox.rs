@@ -1,6 +1,8 @@
 //! Paragraph border and shading: one box per column a paragraph (or a run of consecutive
 //! paragraphs with the same settings) sits in, drawn once the lines are in place.
 
+use std::collections::HashMap;
+
 use designcraft_doc::{BoxBottom, BoxTop, BoxWidth, Cap, Document, Join, ParaProps, StrokeType};
 use designcraft_geom::corners::{Corner, box_outline};
 use designcraft_geom::{BezPath, Rect, Shape, kurbo};
@@ -19,6 +21,11 @@ pub(crate) struct ParaBox {
     shading: Option<Shading>,
     border: Option<Border>,
     merge: bool,
+    /// Composition revision 2: the box runs from the font's typographic ascender to its descender,
+    /// a border's stroke is centred on the box edge and only borders merge. Holds that ascender and
+    /// descender (points from the baseline) of the paragraph mark, for a line with no visible
+    /// character. `None` at revision 1.
+    typo: Option<(f64, f64)>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -61,7 +68,7 @@ fn finite(v: f64) -> f64 {
 }
 
 impl ParaBox {
-    pub(crate) fn of(doc: &Document, pp: &ParaProps) -> Option<ParaBox> {
+    pub(crate) fn of(doc: &Document, pp: &ParaProps, typo: Option<(f64, f64)>) -> Option<ParaBox> {
         if !pp.shading_on && !pp.border_on {
             return None;
         }
@@ -95,7 +102,15 @@ impl ParaBox {
             overprint: pp.border_overprint,
             gap_overprint: pp.border_gap_overprint,
         });
-        Some(ParaBox { shading, border, merge: pp.border_merge })
+        Some(ParaBox { shading, border, merge: pp.border_merge, typo })
+    }
+
+    /// Whether `next`, the paragraph after this one, continues this one's box.
+    fn joins(&self, next: &ParaBox) -> bool {
+        if self.typo.is_none() {
+            return self.merge && self == next;
+        }
+        self.merge && next.merge && self.border.is_some() && self.border == next.border
     }
 }
 
@@ -104,33 +119,69 @@ impl ParaBox {
 struct Part<'a> {
     fi: usize,
     lines: Vec<&'a Line>,
+    /// Composition revision 2: the typographic ascender of the first line and descender of the last.
+    typo: Option<(f64, f64)>,
 }
 
 /// Draw the boxes of `boxes` (one entry per paragraph) into `out`.
 pub(crate) fn draw(out: &mut ComposedStory, boxes: &[Option<ParaBox>], frames: &[FrameSpec]) {
-    let mut pi = 0;
-    while pi < boxes.len() {
-        let Some(b) = boxes.get(pi).and_then(Option::as_ref) else {
-            pi += 1;
-            continue;
-        };
-        let mut end = pi;
-        while b.merge && boxes.get(end + 1).and_then(Option::as_ref).is_some_and(|n| n == b) {
-            end += 1;
-        }
-        let decos = group_decos(out, pi..=end, b, frames);
-        for (fi, under, d) in decos {
-            if let Some(ft) = out.frames.get_mut(fi) {
-                if under { ft.decos.insert(0, d) } else { ft.decos.push(d) }
+    // Shadings go under the frame's other decorations, borders over them: collected here and put in
+    // place once, so a long run of paragraphs does not shift the list for each box.
+    let mut under: Vec<Vec<Deco>> = vec![Vec::new(); out.frames.len()];
+    let mut over: Vec<Vec<Deco>> = vec![Vec::new(); out.frames.len()];
+    {
+        // The lines of each paragraph in each frame, found once instead of by scanning every frame
+        // for every box.
+        let mut index: Vec<HashMap<usize, Vec<&Line>>> = Vec::with_capacity(out.frames.len());
+        for ft in &out.frames {
+            let mut by_para: HashMap<usize, Vec<&Line>> = HashMap::new();
+            for l in &ft.lines {
+                by_para.entry(l.para).or_default().push(l);
             }
+            index.push(by_para);
         }
-        pi = end + 1;
+        let mut pi = 0;
+        while pi < boxes.len() {
+            let Some(b) = boxes.get(pi).and_then(Option::as_ref) else {
+                pi += 1;
+                continue;
+            };
+            let mut end = pi;
+            while boxes.get(end + 1).and_then(Option::as_ref).is_some_and(|n| b.joins(n)) {
+                end += 1;
+            }
+            let decos = if b.typo.is_none() {
+                group_decos(&index, boxes, pi..=end, (b.shading.as_ref(), b.border.as_ref()), frames)
+            } else {
+                // Each paragraph's shading is a box of its own, so the page shows between two of
+                // them; the border goes around them all.
+                let shadings = (pi..=end).flat_map(|p| {
+                    let shading = boxes.get(p).and_then(Option::as_ref).and_then(|b| b.shading.as_ref());
+                    group_decos(&index, boxes, p..=p, (shading, None), frames)
+                });
+                shadings.chain(group_decos(&index, boxes, pi..=end, (None, b.border.as_ref()), frames)).collect()
+            };
+            for (fi, is_under, d) in decos {
+                let list = if is_under { under.get_mut(fi) } else { over.get_mut(fi) };
+                if let Some(list) = list {
+                    list.push(d);
+                }
+            }
+            pi = end + 1;
+        }
+    }
+    for (fi, ft) in out.frames.iter_mut().enumerate() {
+        // Inserting each shading at the front put the last one first.
+        let mut decos: Vec<Deco> = under.get_mut(fi).map(|u| std::mem::take(u).into_iter().rev().collect()).unwrap_or_default();
+        decos.append(&mut ft.decos);
+        decos.extend(over.get_mut(fi).map(std::mem::take).unwrap_or_default());
+        ft.decos = decos;
     }
 }
 
 /// The shading box for one part of a paragraph run, if it has any area.
 fn shading_deco(s: &Shading, part: &Part<'_>, frames: &[FrameSpec], first_part: bool, last_part: bool) -> Option<Deco> {
-    let r = inner_rect(&part.lines, s.width, s.top, s.bottom)?;
+    let r = inner_rect(part, s.width, s.top, s.bottom)?;
     let [t, l, bo, rr] = s.offsets;
     let mut rect = Rect::new(r.x0 - l, r.y0 - t, r.x1 + rr, r.y1 + bo);
     if s.clip
@@ -158,12 +209,23 @@ fn shading_deco(s: &Shading, part: &Part<'_>, frames: &[FrameSpec], first_part: 
 
 /// The border strokes (and plain edges) for one part of a paragraph run, pushed onto `decos`.
 fn border_decos(bd: &Border, part: &Part<'_>, first_part: bool, last_part: bool, decos: &mut Vec<(usize, bool, Deco)>) {
-    let Some(r) = inner_rect(&part.lines, bd.width, bd.top, bd.bottom) else { return };
+    let Some(r) = inner_rect(part, bd.width, bd.top, bd.bottom) else { return };
     let [t, l, bo, rr] = bd.offsets;
     let o = Rect::new(r.x0 - l, r.y0 - t, r.x1 + rr, r.y1 + bo);
     let open_top = !first_part && !bd.display_if_splits;
     let open_bottom = !last_part && !bd.display_if_splits;
-    for (path, gap) in border_paths(bd, o, open_top, open_bottom) {
+    // At composition revision 2 the stroke is centred on the edge of the offset box. The drawing
+    // below puts it outside the box it is given, so that box is half a stroke in.
+    let centred = part.typo.is_some();
+    let o = if centred {
+        let [wt, wl, wb, wr] = bd.weights;
+        let [top, right, bottom, left] = edges(bd, open_top, open_bottom);
+        let half = |on: bool, w: f64| if on { w / 2.0 } else { 0.0 };
+        Rect::new(o.x0 + half(left, wl), o.y0 + half(top, wt), o.x1 - half(right, wr), o.y1 - half(bottom, wb))
+    } else {
+        o
+    };
+    for (path, gap) in border_paths(bd, o, open_top, open_bottom, centred) {
         let (color, tint, overprint) =
             if gap { (bd.gap_color.clone(), bd.gap_tint, bd.gap_overprint) } else { (bd.color.clone(), bd.tint, bd.overprint) };
         decos.push((
@@ -173,7 +235,9 @@ fn border_decos(bd: &Border, part: &Part<'_>, first_part: bool, last_part: bool,
         ));
     }
     if is_plain(bd, open_top, open_bottom) {
-        decos.extend(plain_edges(bd, o, open_top, open_bottom).into_iter().map(|rect| {
+        // Between strokes heavier than the box is tall, a centred side has no length left.
+        let edges = plain_edges(bd, o, open_top, open_bottom).into_iter().filter(|r| !centred || r.width() > 0.0 && r.height() > 0.0);
+        decos.extend(edges.map(|rect| {
             (
                 part.fi,
                 false,
@@ -192,25 +256,32 @@ fn border_decos(bd: &Border, part: &Part<'_>, first_part: bool, last_part: bool,
     }
 }
 
-/// The decorations of paragraphs `paras` sharing box `b`: (frame, drawn under the rest, deco).
-fn group_decos(out: &ComposedStory, paras: std::ops::RangeInclusive<usize>, b: &ParaBox, frames: &[FrameSpec]) -> Vec<(usize, bool, Deco)> {
+/// The decorations of paragraphs `paras` sharing the box of `shading` and `border`: (frame, drawn
+/// under the rest, deco).
+fn group_decos(
+    index: &[HashMap<usize, Vec<&Line>>],
+    boxes: &[Option<ParaBox>],
+    paras: std::ops::RangeInclusive<usize>,
+    (shading, border): (Option<&Shading>, Option<&Border>),
+    frames: &[FrameSpec],
+) -> Vec<(usize, bool, Deco)> {
     let mut parts: Vec<Part<'_>> = Vec::new();
-    for (fi, ft) in out.frames.iter().enumerate() {
-        let lines: Vec<&Line> = ft.lines.iter().filter(|l| paras.contains(&l.para)).collect();
+    for (fi, by_para) in index.iter().enumerate() {
+        let lines: Vec<&Line> = paras.clone().filter_map(|p| by_para.get(&p)).flatten().copied().collect();
         for part in lines.chunk_by(|a, b| a.column == b.column && b.baseline > a.baseline) {
-            parts.push(Part { fi, lines: part.to_vec() });
+            parts.push(Part { fi, lines: part.to_vec(), typo: typo_extent(part, boxes) });
         }
     }
     let n = parts.len();
     let mut decos = Vec::new();
     for (k, part) in parts.iter().enumerate() {
         let (first_part, last_part) = (k == 0, k + 1 == n);
-        if let Some(s) = &b.shading
+        if let Some(s) = shading
             && let Some(deco) = shading_deco(s, part, frames, first_part, last_part)
         {
             decos.push((part.fi, true, deco));
         }
-        if let Some(bd) = &b.border {
+        if let Some(bd) = border {
             border_decos(bd, part, first_part, last_part, &mut decos);
         }
     }
@@ -250,18 +321,39 @@ fn em_box(l: &Line) -> Option<(f64, f64)> {
     })
 }
 
-/// The box around `lines` before offsets: the column or the text across, from the top edge of the
-/// first line to the bottom edge of the last.
-fn inner_rect(lines: &[&Line], width: BoxWidth, top: BoxTop, bottom: BoxBottom) -> Option<Rect> {
+/// The visible glyphs a box's top and bottom come from: not the line's drop cap, which is set far
+/// larger than its line and hangs below it.
+fn body_glyphs(l: &Line) -> impl Iterator<Item = &crate::PlacedGlyph> {
+    let cap_end = l.drop_cap.map_or(0, |d| d.end);
+    l.glyphs.iter().filter(move |g| g.visible && g.sy.is_finite() && g.sy > 0.0 && !(g.len > 0 && g.byte < cap_end))
+}
+
+/// How far a box around `lines` reaches at composition revision 2: the typographic ascender (the
+/// one the Ascent first baseline offset uses) of the first line's tallest glyph above its baseline,
+/// and the typographic descender of the last line's deepest below its own. A line with no visible
+/// glyph takes its paragraph mark's.
+fn typo_extent(lines: &[&Line], boxes: &[Option<ParaBox>]) -> Option<(f64, f64)> {
+    let (a, z) = (lines.first()?, lines.last()?);
+    let mark = |l: &Line| boxes.get(l.para).and_then(Option::as_ref).and_then(|b| b.typo);
+    let up = body_glyphs(a).map(|g| g.face.typo_ascent * g.sy).reduce(f64::max);
+    let down = body_glyphs(z).map(|g| g.face.typo_descent * g.sy).reduce(f64::max);
+    let (mark_up, mark_down) = (mark(a)?.0, mark(z)?.1);
+    Some((up.unwrap_or(mark_up), down.unwrap_or(mark_down)))
+}
+
+/// The box around the lines of `part` before offsets: the column or the text across, from the top
+/// edge of the first line to the bottom edge of the last.
+fn inner_rect(part: &Part<'_>, width: BoxWidth, top: BoxTop, bottom: BoxBottom) -> Option<Rect> {
+    let lines = &part.lines;
     let (a, z) = (lines.first()?, lines.last()?);
     let y0 = match top {
-        BoxTop::Ascent => a.baseline - a.ascent,
+        BoxTop::Ascent => a.baseline - part.typo.map_or(a.ascent, |t| t.0),
         BoxTop::Baseline => a.baseline,
         BoxTop::EmBox => a.baseline - em_box(a).map_or(a.ascent, |e| e.0),
         BoxTop::Leading => a.baseline - a.leading.max(a.ascent),
     };
     let y1 = match bottom {
-        BoxBottom::Descent => z.baseline + z.descent,
+        BoxBottom::Descent => z.baseline + part.typo.map_or(z.descent, |t| t.1),
         BoxBottom::Baseline => z.baseline,
         BoxBottom::EmBox => z.baseline + em_box(z).map_or(z.descent, |e| e.1),
     };
@@ -269,7 +361,8 @@ fn inner_rect(lines: &[&Line], width: BoxWidth, top: BoxTop, bottom: BoxBottom) 
     let (x0, x1) = match width {
         BoxWidth::Column => column(),
         BoxWidth::Text => {
-            let start = lines.iter().flat_map(|l| l.glyphs.iter().filter(|g| g.visible).map(|g| g.x.min(g.x + g.adv))).fold(f64::INFINITY, f64::min);
+            let start_of = |g: &crate::PlacedGlyph| if part.typo.is_some() { crate::advance_start(g) } else { g.x.min(g.x + g.adv) };
+            let start = lines.iter().flat_map(|l| l.glyphs.iter().filter(|g| g.visible).map(start_of)).fold(f64::INFINITY, f64::min);
             let end = lines.iter().filter(|l| l.glyphs.iter().any(|g| g.visible)).map(|l| l.end_x).fold(f64::NEG_INFINITY, f64::max);
             if start.is_finite() && end.is_finite() && end > start { (start, end) } else { column() }
         }
@@ -320,15 +413,16 @@ fn plain_edges(bd: &Border, o: Rect, open_top: bool, open_bottom: bool) -> Vec<R
 }
 
 /// The stroked outlines of a border that isn't plain, each with whether it is the gap colour
-/// (drawn first, under the dashes). The stroke lies outside the offset box `o`.
-fn border_paths(bd: &Border, o: Rect, open_top: bool, open_bottom: bool) -> Vec<(BezPath, bool)> {
+/// (drawn first, under the dashes). The stroke lies outside the box `o`; `centred`, the box is
+/// half a stroke in on the edges drawn, and only those are moved back out.
+fn border_paths(bd: &Border, o: Rect, open_top: bool, open_bottom: bool, centred: bool) -> Vec<(BezPath, bool)> {
     if is_plain(bd, open_top, open_bottom) {
         return Vec::new();
     }
     let drawn = edges(bd, open_top, open_bottom);
     let mut out = Vec::new();
     let mut add = |path: &BezPath, w: f64, perimeter: f64| {
-        if bd.kind != StrokeType::Solid {
+        if bd.kind.leaves_gaps(w, perimeter) {
             let gap = stroke_outline(path, w, &StrokeType::Solid, Cap::Butt, bd.join, perimeter);
             out.push((gap, true));
         }
@@ -337,7 +431,8 @@ fn border_paths(bd: &Border, o: Rect, open_top: bool, open_bottom: bool) -> Vec<
     match equal_weight(bd, drawn) {
         Some(w) => {
             // One outline along the stroke's centre, corners shaped where two edges meet.
-            let c = Rect::new(o.x0 - w / 2.0, o.y0 - w / 2.0, o.x1 + w / 2.0, o.y1 + w / 2.0);
+            let [top, right, bottom, left] = drawn.map(|on| if on || !centred { w / 2.0 } else { 0.0 });
+            let c = Rect::new(o.x0 - left, o.y0 - top, o.x1 + right, o.y1 + bottom);
             let corners = cut_corners(bd.corners, open_top, open_bottom);
             add(&box_outline(c, &corners, drawn), w, 2.0 * (c.width() + c.height()));
         }
@@ -351,7 +446,7 @@ fn border_paths(bd: &Border, o: Rect, open_top: bool, open_bottom: bool) -> Vec<
                 (drawn[3], wl, (o.x0 - wl / 2.0, o.y0), (o.x0 - wl / 2.0, o.y1)),
             ];
             for (on, w, a, b) in lines {
-                if on {
+                if on && (!centred || a.0 < b.0 || a.1 < b.1) {
                     let mut p = BezPath::new();
                     p.move_to(a);
                     p.line_to(b);
@@ -390,11 +485,8 @@ fn stroke_outline(path: &BezPath, w: f64, kind: &StrokeType, cap: Cap, join: Joi
         },
         _ => None,
     };
-    if let Some(d) = dashes {
-        let period: f64 = d.iter().sum();
-        if period > 1e-3 && length / period < MAX_DASHES {
-            st = st.with_dashes(0.0, d);
-        }
+    if let Some(d) = dashes.filter(|d| StrokeType::expandable_dashes(d, length)) {
+        st = st.with_dashes(0.0, d);
     }
     kurbo::stroke(path.iter(), &st, &kurbo::StrokeOpts::default(), TOL)
 }

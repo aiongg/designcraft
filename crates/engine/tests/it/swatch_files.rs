@@ -78,7 +78,7 @@ fn swatch(all: &[Made], i: usize) -> Swatch {
         },
         _ => SwatchValue::Color { color, color_type: if m.spot { ColorType::Spot } else { ColorType::Process } },
     };
-    Swatch { name: m.name.clone(), value, locked: false, named: !m.hidden, hidden: m.hidden, imported: false, mixed: None }
+    Swatch { name: m.name.clone(), value, locked: false, named: !m.hidden, hidden: m.hidden, overprint: false, imported: false, mixed: None }
 }
 
 /// The groups of a palette, the empty ones too.
@@ -463,6 +463,21 @@ fn a_saved_file_has_the_extension() {
     let saved = s.execute("swatch.save", &json!({"path": dir.path().join("Brand").to_string_lossy()})).unwrap();
     assert_eq!(std::fs::read(dir.path().join("Brand.ase")).unwrap(), bytes);
     assert_eq!(saved["path"], json!(dir.path().join("Brand.ase").to_string_lossy()));
+}
+
+/// A replaced spot swatch keeps the document's overprint default; one that becomes a process colour has none.
+#[test]
+fn a_replaced_swatch_keeps_the_documents_overprint_default() {
+    let color = Color::rgb(1.0, 0.0, 0.0);
+    for (color_type, overprints) in [(ColorType::Spot, true), (ColorType::Process, false)] {
+        let mut s = session(&[Made { name: "Sea".into(), kind: 0, parts: [3; 4], spot: true, of: 0, hidden: false, group: None }], false);
+        s.execute("swatch.options", &json!({"name": "Sea", "overprint": true})).unwrap();
+        let sea = Swatch { value: SwatchValue::Color { color, color_type }, ..Swatch::color("Sea", color) };
+        let file = ase::write(&AseFile { loose: vec![sea], ..Default::default() }).unwrap();
+        let done = s.execute("swatch.load", &json!({"base64": base64_encode(&file), "replace": true})).unwrap();
+        assert_eq!(done["replaced"], 1);
+        assert_eq!(doc(&s).swatch("Sea").unwrap().overprint, overprints);
+    }
 }
 
 /// A PDF with a page for each content stream; `/Gold` and `/Sea` are spot inks.

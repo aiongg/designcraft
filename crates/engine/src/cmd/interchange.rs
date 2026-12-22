@@ -137,10 +137,14 @@ pub(crate) fn idml_ink_densities(doc: &Document) -> std::collections::BTreeMap<S
     designcraft_pdf::inks::ink_list(doc).into_iter().filter_map(|i| i.neutral_density.map(|d| (i.name, d))).collect()
 }
 
-/// Drops imported densities equal to the ink's default as the Ink Manager computes it (through the
-/// working CMYK space), which the IDML reader can only approximate for spots not defined in CMYK.
-fn drop_default_densities(d: &mut Document) {
-    for ink in designcraft_pdf::inks::ink_list(d) {
+/// Drops imported ink settings equal to the ink's default as the Ink Manager computes it: densities
+/// (through the working CMYK space), which the IDML reader can only approximate for spots not
+/// defined in CMYK, and trap orders, which count the inks as the Ink Manager lists them.
+fn drop_default_ink_settings(d: &mut Document) {
+    for (ink, place) in designcraft_pdf::inks::ink_list(d).into_iter().zip(1u32..) {
+        if ink.stored_sequence == Some(place) {
+            d.inks.set(&ink.name, |s| s.trap_sequence = None);
+        }
         let typed = d.inks.settings(&ink.name).and_then(|s| s.neutral_density);
         if let (Some(t), Some(def)) = (typed, ink.default_neutral_density)
             && (t - def).abs() <= 0.0005
@@ -365,7 +369,7 @@ pub(crate) fn import_idml_confined_report(
     let imported = designcraft_idml::import_idml_report_with_fonts(bytes, &read, &std::collections::HashMap::new(), &glyph)?;
     let mut d = imported.document;
     resolve_pdf_crops(&mut d, &std::collections::HashMap::new());
-    drop_default_densities(&mut d);
+    drop_default_ink_settings(&mut d);
     Ok((d, imported.story_warnings))
 }
 
@@ -555,7 +559,7 @@ fn import_within(
     }
     #[cfg(not(target_arch = "wasm32"))]
     resolve_pdf_crops(&mut document, &crop_sizes.borrow());
-    drop_default_densities(&mut document);
+    drop_default_ink_settings(&mut document);
     #[cfg(target_arch = "wasm32")]
     resolve_pdf_crops(&mut document, &std::collections::HashMap::new());
     #[cfg(not(target_arch = "wasm32"))]
@@ -874,6 +878,8 @@ pub(crate) fn open_idml(s: &mut Session, p: &Value) -> Result<Value> {
     }
     let Some(path) = str_param(p, "path") else { return Err(bad("file.openIdml", "missing `path` or `base64`")) };
     #[cfg(not(target_arch = "wasm32"))]
+    let stamp = crate::disk_version::FileStamp::of(path);
+    #[cfg(not(target_arch = "wasm32"))]
     let b = crate::io::read_file(path).map_err(EngineError::Other)?;
     #[cfg(target_arch = "wasm32")]
     let b: Vec<u8> = Vec::new();
@@ -886,7 +892,9 @@ pub(crate) fn open_idml(s: &mut Session, p: &Value) -> Result<Value> {
     {
         // Keep the source version even when the save preference leaves the import pathless:
         // an explicit Save As/Copy to that source must not overwrite another writer.
-        s.doc_mut()?.disk_version = Some(disk_version);
+        let st = s.doc_mut()?;
+        st.disk_version = Some(disk_version);
+        st.saved_stamp = stamp;
     }
     Ok(result)
 }

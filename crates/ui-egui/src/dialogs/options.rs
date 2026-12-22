@@ -40,8 +40,8 @@ fn swatch_kind_of(w: &Swatch) -> &'static str {
 }
 
 /// Swatch Options for `name`, of the document or with none open of the default swatches: its name, and what its kind
-/// lets the user change. A swatch a placed graphic defines is `placed`: only its type and varnish setting can change,
-/// which the status line says. `was` keeps the fields it opens with, so OK sends only what changed.
+/// lets the user change. A swatch a placed graphic defines is `placed`: only its type, varnish and overprint settings can
+/// change, which the status line says. `was` keeps the fields it opens with, so OK sends only what changed.
 pub fn open_swatch_options(app: &mut DesignApp, name: &str) -> Result<(), String> {
     let (doc, _) = crate::panels::swatches::shown(app);
     let w = doc.swatch(name).ok_or_else(|| format!("no swatch `{name}`"))?;
@@ -61,6 +61,7 @@ pub fn open_swatch_options(app: &mut DesignApp, name: &str) -> Result<(), String
             f.insert("nameWithValue".into(), json!(!w.named));
             f.insert("colorType".into(), json!(if *color_type == ColorType::Spot { "spot" } else { "process" }));
             f.insert("varnish".into(), json!(doc.is_varnish(name)));
+            f.insert("overprint".into(), json!(w.overprint && w.is_spot_color()));
             set_color(&mut f, *color, EntryMode::of(color));
         }
         SwatchValue::Paper { color } => set_color(&mut f, *color, EntryMode::of(color)),
@@ -74,7 +75,7 @@ pub fn open_swatch_options(app: &mut DesignApp, name: &str) -> Result<(), String
     let mut d = swatch_forms::bound(app, swatch_forms::OPTIONS_ID, f);
     d.fields.insert("was".into(), Value::Object(d.fields.clone()));
     if placed {
-        swatch_forms::say(&mut d, "This color comes from a placed graphic. Only its type and varnish setting can be changed.".to_owned());
+        swatch_forms::say(&mut d, "This color comes from a placed graphic. Only its type, varnish and overprint settings can be changed.".to_owned());
     }
     app.ui.dialog = Some(d);
     Ok(())
@@ -114,6 +115,10 @@ fn options_params(app: &DesignApp, d: &Dialog) -> Result<Map<String, Value>, Ref
                 // The command clears the flag of a swatch that stops being a spot ink.
                 if changed("varnish") && is_spot(d) {
                     p.insert("varnish".into(), json!(d.b("varnish")));
+                }
+                // Refused for a swatch that isn't a spot colour.
+                if changed("overprint") && is_spot(d) {
+                    p.insert("overprint".into(), json!(d.b("overprint")));
                 }
             }
         }

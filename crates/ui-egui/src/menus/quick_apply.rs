@@ -457,8 +457,9 @@ pub fn quick_apply_items(session: &designcraft_engine::Session, query: &str, cjk
 }
 
 /// UI commands search leaves out: they only run with a parameter search can't supply and have no
-/// dialog to ask for it, or without one they reset a setting. Each stays in the menu, panel or
-/// dialog that gives it the value (the workspace menus, Keyboard Shortcuts, Preferences…).
+/// dialog to ask for it, or without one they reset a setting, or their names would come before the
+/// user's styles. Each stays in the menu, panel or dialog that gives it the value (the workspace
+/// menus, Keyboard Shortcuts, Preferences…).
 const NOT_SEARCHED: &[&str] = &[
     "app.exportRetry",
     "app.exportElsewhere",
@@ -488,10 +489,19 @@ const NOT_SEARCHED: &[&str] = &[
     // The Special Characters panel's view and the Paragraph panel's menu rows, which their panel menus run.
     "window.specialCharactersView",
     "window.paragraphMenu",
+    // The Trap Presets panel's commands for the presets selected in it.
+    "window.trapPresetsMenu",
+    "app.trapPresetDelete",
+    // It changes how that panel lists them, which the panel's menu offers.
+    "app.trapPresetsSmallRows",
+    // The Preflight panel's Pages field, which takes the pages.
+    "app.preflightPageRange",
     // A Story Editor table block's view, which its header row and context menu set.
     "app.storyEditorTable",
     // The Presentation background, which B, W and G set while presenting.
     "view.presentationBackground",
+    // The document to open, by its place in the book, which a double-click in the Book panel gives.
+    "app.openBookMemberWithErrors",
     // The workspace to switch to or delete.
     "window.workspace",
     "window.deleteWorkspace",
@@ -549,6 +559,15 @@ const NOT_SEARCHED: &[&str] = &[
     "app.flattener",
     "view.screenMode",
     "view.zoom",
+    // One plate of Separations Preview: an ink's bare name ("Magenta") would come before a style named for the color.
+    // The View menu, the panel and the keys show them; Show All Plates is searched.
+    "view.separationsPlate1",
+    "view.separationsPlate2",
+    "view.separationsPlate3",
+    "view.separationsPlate4",
+    "view.separationsPlate5",
+    "view.separationsPlate6",
+    "view.separationsPlate7",
     // Without a size or a filter it changes nothing.
     "swatches.view",
     // The stop to select on the Gradient panel's ramp, and the swatch it takes.

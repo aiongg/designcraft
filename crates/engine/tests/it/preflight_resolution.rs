@@ -95,7 +95,7 @@ fn warning_on_page(s: &mut Session, id: ItemId, params: Value, ppi: u32, thresho
     assert_eq!(
         resolutions(s, params),
         vec![json!({
-            "severity": "warning", "kind": "lowResolution", "item": id.0, "page": page,
+            "severity": "warning", "category": "images", "rule": "lowResolution", "kind": "lowResolution", "item": id.0, "page": page,
             "message": format!("photo.png: effective {ppi} ppi (< {threshold})")
         })]
     );
@@ -144,7 +144,8 @@ fn translating_group_changes_warning_page_without_changing_resolution() {
     let (mut s, id) = facing_raster();
     // A nonidentity frame transform also detects applying the frame transform twice.
     transform(&mut s, id, Affine::translate((-240.0, 0.0)), Affine::IDENTITY);
-    warning_on_page(&mut s, id, json!({"minPpi": 301}), 300, 301, 1);
+    // Beside the page now.
+    warning_on_page(&mut s, id, json!({"minPpi": 301, "pasteboard": true}), 300, 301, 1);
     group(&mut s, id, Affine::translate((880.0, 0.0)));
     // Translation moves the center to x=712, but does not change either image axis.
     assert!(resolutions(&mut s, json!({})).is_empty());

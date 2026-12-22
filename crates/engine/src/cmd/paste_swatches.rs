@@ -51,7 +51,16 @@ impl PasteSwatches {
     fn push_hidden(&mut self, d: &mut Document, base: &str, value: SwatchValue) -> String {
         let name = designcraft_doc::Styles::unique_name(|n| self.names.contains(n), base);
         self.names.insert(name.clone());
-        d.swatches.push(Swatch { name: name.clone(), value, locked: false, named: false, hidden: true, imported: false, mixed: None });
+        d.swatches.push(Swatch {
+            name: name.clone(),
+            value,
+            locked: false,
+            named: false,
+            hidden: true,
+            overprint: false,
+            imported: false,
+            mixed: None,
+        });
         name
     }
 
@@ -93,7 +102,16 @@ impl PasteSwatches {
             if let SwatchValue::Gradient { gradient } = &value {
                 self.gradients.push((gradient.clone(), name.to_string()));
             }
-            d.swatches.push(Swatch { name: name.to_string(), value, locked: false, named: true, hidden: false, imported: false, mixed: None });
+            d.swatches.push(Swatch {
+                name: name.to_string(),
+                value,
+                locked: false,
+                named: true,
+                hidden: false,
+                overprint: false,
+                imported: false,
+                mixed: None,
+            });
         }
         name.to_string()
     }

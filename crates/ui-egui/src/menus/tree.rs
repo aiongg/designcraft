@@ -1,7 +1,7 @@
 use std::borrow::Cow;
 
 use super::bar::{Pick, row_label};
-use super::state::{checked, menu_item_enabled, menu_row_refusal, shortcut_label};
+use super::state::{checked, menu_item_enabled, menu_row_refusal, needs_desktop, shortcut_label};
 use super::tables::{MENUS, WORKSPACES};
 use super::ui_commands::shown;
 use super::{DesignApp, EXPORT_WITH_PRESET, Item, Value, cmd_item, json, pdf_preset_items};
@@ -303,6 +303,9 @@ fn command_row(app: &DesignApp, ui: &mut egui::Ui, label: &str, id: &str, params
     }
     if let Some(sc) = shortcut_label(app, id, params) {
         row = row.shortcut(sc);
+    }
+    if let Some(why) = needs_desktop(id) {
+        row = row.disabled_reason(crate::i18n::tr(lang, why).to_owned());
     }
     row.show(ui).ran
 }

@@ -20,6 +20,8 @@ use super::{CommandSpec, bad, cmd, has_doc, id_param, ok, str_param};
 use crate::{DocState, Result, Session};
 use fill::{FillReport, ImageCache, Maps, MissingImage, Sources, copy_item, fill_row, identity_map};
 pub(crate) use parse::relative_between;
+#[cfg(not(target_arch = "wasm32"))]
+pub(super) use parse::image_candidates;
 use parse::{Table, TileInput, select_records, status_of, table_from_bytes, table_from_grid, table_from_objects, tile};
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -297,7 +299,10 @@ fn merge_cmd(s: &mut Session, p: &Value) -> Result<Value> {
     let overset = overset_count(&merged);
     let records = selected.len();
     let missing_json: Vec<Value> = missing.iter().map(|m| json!({"record": m.record, "field": m.field, "path": m.path})).collect();
+    // Checked as its template is, saved or not.
+    let preflight = s.doc()?.preflight.clone();
     s.add_document(DocState::new(merged, None));
+    s.doc_mut()?.preflight.copy_from(&preflight);
     // The merged document opens on its first spread: left to the fresh default view, the canvas
     // centres wherever that view puts it, which lands past spread 0 on a multi-spread result
     // (#3049).
@@ -518,6 +523,7 @@ fn assign_page(dst: &mut Document, loc: Option<(usize, usize)>, from: &Page) {
     p.margins = from.margins;
     p.columns = p.columns_from(from);
     p.local_margins = from.local_margins;
+    p.trap_preset = from.trap_preset.clone();
     p.width = from.width;
     p.height = from.height;
     if size_changed {

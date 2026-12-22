@@ -96,10 +96,10 @@ pub(super) fn to_bytes_with_preview(d: &Document, cache: &crate::Cache) -> Resul
 /// The bytes a save to `path` writes: an IDML package (images embedded) for a `.idml` name, else
 /// DesignCraft's own format with its first-page picture (Preferences › File Handling › Save
 /// documents as). An IDML save that would lose content IDML can't hold (editorial notes,
-/// endnotes, hyphenation exceptions, the document's colour profiles, stored output settings, settings of inks without a swatch, varnish flags, inks of mixed ink groups that are off, removed words, Compose Using, bookmarks, Script Labels) is refused unless `allow_loss`: the save marks the document saved and drops its
+/// endnotes, hyphenation exceptions, the document's colour profiles, stored output settings, ink settings IDML has no place for, varnish flags, inks of mixed ink groups that are off, removed words, Compose Using, embedded presets, the trap presets assigned to pages, bookmarks, Script Labels) is refused unless `allow_loss`: the save marks the document saved and drops its
 /// recovery copy, so the loss would be silent and for good. Also → the warnings an IDML export
 /// gives (images written as links past the embedded-image limit, Bounding Box crops of PDFs that
-/// can't be read, and hyphenation exceptions that are not written).
+/// can't be read, and hyphenation exceptions, embedded presets and trap preset assignments that are not written).
 pub fn bytes_for_path(d: &Document, path: &str, cache: &crate::Cache, allow_loss: bool) -> Result<(Vec<u8>, Vec<String>)> {
     match crate::SaveFormat::of_path(path) {
         crate::SaveFormat::Idml => {
@@ -119,10 +119,12 @@ pub(crate) fn idml_losses_text(lost: &designcraft_idml::Unwritten) -> String {
         (lost.editorial_notes, "editorial note(s)"),
         (lost.hyphenation_exceptions, "hyphenation exception(s)"),
         (lost.output_settings, "kind(s) of stored output settings"),
-        (lost.ink_settings, "ink setting(s) of inks without a swatch"),
+        (lost.ink_settings, "ink setting(s) IDML has no place for"),
         (lost.varnishes, "varnish flag(s)"),
         (lost.mixed_inks, "mixed ink(s) or mixed ink group(s) in full (their inks that are off)"),
         (lost.removed_words, "removed word(s)"),
+        (lost.presets, "embedded preset(s)"),
+        (lost.trap_assignments, "page(s) with a trap preset assigned"),
         (lost.bookmarks, "bookmark(s)"),
         (lost.script_labels, "Script Label(s)"),
     ];
@@ -157,6 +159,8 @@ pub(crate) fn idml_losses_json(lost: &designcraft_idml::Unwritten) -> serde_json
         "mixedInks": lost.mixed_inks,
         "removedWords": lost.removed_words,
         "composeUsing": lost.compose_using,
+        "presets": lost.presets,
+        "trapAssignments": lost.trap_assignments,
         "bookmarks": lost.bookmarks,
         "scriptLabels": lost.script_labels,
     })

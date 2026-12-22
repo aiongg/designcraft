@@ -83,7 +83,7 @@ fn combined(doc: &Document, cache: &Cache, it: &Item) -> Option<(Vec<String>, Ve
     let mut printed = None;
     for level in Level::ALL {
         let Some(own) = it.transparency(level).filter(Transparency::any) else { continue };
-        let printed = printed.get_or_insert_with(|| knocking_out(it, 0));
+        let printed = printed.get_or_insert_with(|| knocking_out(doc, it, 0));
         let inks = inks::spot_names_in(doc, cache, printed, level).into_iter().filter(|name| !doc.is_varnish(name));
         let mut inked = false;
         for ink in inks {
@@ -102,7 +102,7 @@ fn combined(doc: &Document, cache: &Cache, it: &Item) -> Option<(Vec<String>, Ve
 }
 
 /// `it` with only the descendants that are drawn, and in `[Black]` where it overprints.
-fn knocking_out(it: &Item, depth: u32) -> Item {
+fn knocking_out(doc: &Document, it: &Item, depth: u32) -> Item {
     let mut out = it.clone();
     if depth > MAX_DEPTH {
         return out;
@@ -112,12 +112,12 @@ fn knocking_out(it: &Item, depth: u32) -> Item {
         (out.stroke.overprint, &mut out.stroke.swatch),
         (out.stroke.gap_overprint, &mut out.stroke.gap_swatch),
     ] {
-        if overprints && name.as_str() != swatch::NONE {
+        if doc.set_to_overprint(name, overprints) && name.as_str() != swatch::NONE {
             *name = swatch::BLACK.into();
         }
     }
     if let Some(children) = out.children_mut() {
-        *children = drawn_children(it).filter(|child| item_exported(child)).map(|child| Arc::new(knocking_out(child, depth + 1))).collect();
+        *children = drawn_children(it).filter(|child| item_exported(child)).map(|child| Arc::new(knocking_out(doc, child, depth + 1))).collect();
     }
     out
 }

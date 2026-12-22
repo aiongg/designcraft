@@ -52,6 +52,8 @@ pub(crate) struct Form {
     /// The dialog keeps its content size in a window of its own: a short message or a yes/no prompt, which has nothing
     /// that more room would show.
     pub(crate) fixed_size: bool,
+    /// Escape keeps what was typed in the focused field: a dialog that asks before it drops changes must see them all.
+    pub(crate) escape_keeps_typing: bool,
     /// What the dialog asks, for its accessible description.
     pub(crate) description: Option<fn(&DesignApp, &Dialog) -> String>,
     /// Why the draft can't be accepted, in the interface language: the accept button is disabled with the reason and
@@ -60,6 +62,10 @@ pub(crate) struct Form {
     /// The `actions` take the draft as the accept button does (Add): they are off with it.
     pub(crate) actions_need_acceptance: bool,
 }
+
+/// A form sets this field to an `action` to accept the dialog by itself, with no click. It counts only in a frame in
+/// which the dialog isn't answered or closed, so Escape and Cancel go first.
+pub(crate) const AUTO_ANSWER: &str = "autoAnswer";
 
 impl Form {
     pub(crate) const fn new(show: fn(&mut DesignApp, &mut Ui, &mut Dialog) -> Option<bool>) -> Self {
@@ -75,6 +81,7 @@ impl Form {
             accepts: None,
             initial_focus: None,
             fixed_size: false,
+            escape_keeps_typing: false,
             description: None,
             blocked: None,
             actions_need_acceptance: false,
@@ -118,6 +125,11 @@ impl Form {
 
     pub(crate) const fn fixed_size(mut self) -> Self {
         self.fixed_size = true;
+        self
+    }
+
+    pub(crate) const fn escape_keeps_typing(mut self) -> Self {
+        self.escape_keeps_typing = true;
         self
     }
 
@@ -316,6 +328,7 @@ pub(crate) fn form(id: &str) -> Option<Form> {
         super::idml_export::OPTIONS => Some(super::idml_export::OPTIONS_FORM),
         super::idml_export::REPAIRED => Some(super::idml_export::REPAIRED_FORM),
         "updateLink" => Some(simple_forms::UPDATE_LINK),
+        crate::panels::preflight::REPLACE_DIALOG | crate::panels::preflight::REMOVE_DIALOG => Some(simple_forms::PREFLIGHT_EMBEDDED),
         super::link_forms::WARNING => Some(super::link_forms::LINK_WARNING),
         super::link_forms::OUTPUT => Some(super::link_forms::LINK_CHECK_OUTPUT),
         super::relink_forms::EXTENSION => Some(super::relink_forms::RELINK_EXTENSION),
@@ -399,6 +412,10 @@ pub(crate) fn form(id: &str) -> Option<Form> {
         style_forms::COPY_TO_GROUP_ID => Some(style_forms::COPY_TO_GROUP),
         style_forms::DELETE_GROUP_ID => Some(style_forms::DELETE_STYLE_GROUP),
         "ruby" => Some(style_forms::RUBY),
+        super::trap_assign_form::ID => Some(super::trap_assign_form::FORM),
+        super::trap_forms::OPTIONS_ID => Some(super::trap_forms::OPTIONS),
+        super::trap_forms::DELETE_ID => Some(super::trap_forms::DELETE),
+        super::trap_forms::LOAD_ID => Some(super::trap_forms::LOAD),
         super::STEP_AND_REPEAT => Some(super::special_forms::STEP_AND_REPEAT),
         super::CORNER_OPTIONS => Some(super::special_forms::CORNER_OPTIONS),
         super::TOC => Some(super::special_forms::TOC),
@@ -410,6 +427,12 @@ pub(crate) fn form(id: &str) -> Option<Form> {
         crate::flattener_preview_dialog::ID => Some(crate::flattener_preview_dialog::FORM),
         crate::spread_flattener_dialog::ID => Some(crate::spread_flattener_dialog::FORM),
         crate::package_dialog::INSTRUCTIONS => Some(crate::package_dialog::INSTRUCTIONS_FORM),
+        crate::package_dialog::PUBLICATION => Some(crate::package_dialog::PUBLICATION_FORM),
+        crate::preflight_profile_dialog::ID => Some(crate::preflight_profile_dialog::FORM),
+        crate::preflight_options_dialog::ID => Some(crate::preflight_options_dialog::FORM),
+        crate::book_preflight::ID => Some(crate::book_preflight::FORM),
+        crate::preflight_output::ALERT => Some(crate::preflight_output::ALERT_FORM),
+        crate::preflight_output::ROW_LIMIT => Some(crate::preflight_output::ROW_LIMIT_FORM),
         _ => None,
     }
 }
@@ -495,6 +518,7 @@ pub(crate) fn show(app: &mut DesignApp, ctx: &egui::Context, form: Form, enabled
             .closable(false)
             .outer_gesture(false)
             .close_on_enter(accepts)
+            .escape_keeps_typing(form.escape_keeps_typing)
             .button_place(form.button_place)
             .buttons(buttons);
         let dialog = in_own_window(dialog, own, !form.fixed_size);
@@ -545,6 +569,10 @@ pub(crate) fn show(app: &mut DesignApp, ctx: &egui::Context, form: Form, enabled
         d.fields.insert((*field).into(), serde_json::json!(true));
         ctx.request_repaint();
     }
+    let auto = d.fields.remove(AUTO_ANSWER).filter(|_| out.picked.is_none() && out.closed.is_none());
+    if let Some(action) = &auto {
+        d.fields.insert("action".into(), action.clone());
+    }
     app.ui.dialog = Some(d);
     let result = match (out.picked, from_form) {
         _ if !enabled => None,
@@ -552,6 +580,7 @@ pub(crate) fn show(app: &mut DesignApp, ctx: &egui::Context, form: Form, enabled
         (Some(0), _) => Some(true),
         (Some(_), _) if picked_extra.is_some() => Some(true),
         _ if out.closed.is_some() => Some(false),
+        _ if auto.is_some() => Some(true),
         _ => None,
     };
     match result {

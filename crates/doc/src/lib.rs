@@ -28,6 +28,7 @@ pub mod framegrid;
 pub mod generated;
 pub mod ids;
 pub mod index;
+pub mod inks;
 pub mod item;
 pub mod items;
 pub mod marks;
@@ -40,6 +41,7 @@ pub mod output;
 pub mod page;
 pub mod page_range;
 mod placed_spots;
+pub mod preflight;
 pub mod presets;
 mod printed_parents;
 pub mod ruby;
@@ -555,6 +557,12 @@ pub struct InkManager {
     pub to_process: Vec<String>,
     /// Ink Alias: (spot ink, the ink it prints on).
     pub aliases: Vec<(String, String)>,
+    /// Use Ink Aliases turned off: each spot prints on its own plate and the aliases are kept.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub disable_aliases: bool,
+    /// Use Standard Lab Values For Spots: see [`InkManager::spot_color`].
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub use_lab_for_spots: bool,
     /// Per-ink settings that differ from the defaults, in the order they were first set.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub inks: Vec<InkSettings>,
@@ -572,6 +580,18 @@ pub struct InkSettings {
     /// Neutral density typed by the user; `None` uses the ink's default.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub neutral_density: Option<f32>,
+    /// How trapping treats the ink; `None` is [`InkSettings::default_ink_type`].
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ink_type: Option<inks::InkType>,
+    /// What the trapping sequence sorts the ink by, as [`inks::TrapSlot`] says; `None` is its place among the inks.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub trap_sequence: Option<u32>,
+    /// Screen angle in degrees; `None` is [`InkSettings::default_angle`].
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub angle: Option<f32>,
+    /// Screen frequency in lines per inch; `None` leaves the screen to the output device.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub frequency: Option<f32>,
     /// A clear coating: it keeps its own plate whatever converts spot inks to process, and
     /// composites of the plates draw it clear. Counts for a spot swatch only
     /// ([`Document::is_varnish`]).
@@ -581,19 +601,28 @@ pub struct InkSettings {
 
 impl Default for InkSettings {
     fn default() -> Self {
-        InkSettings { name: String::new(), print: true, neutral_density: None, varnish: false }
+        InkSettings {
+            name: String::new(),
+            print: true,
+            neutral_density: None,
+            ink_type: None,
+            trap_sequence: None,
+            angle: None,
+            frequency: None,
+            varnish: false,
+        }
     }
 }
 
 impl InkSettings {
     fn is_default(&self) -> bool {
-        !self.has_plate_settings() && !self.varnish
+        *self == Self::named(&self.name)
     }
 
-    /// Whether the print or density setting differs from the defaults: the settings an ink
-    /// without a spot swatch can have.
+    /// Whether a setting other than varnish differs from the defaults (print, density, type,
+    /// trapping sequence or screen): the settings an ink without a spot swatch can have.
     pub fn has_plate_settings(&self) -> bool {
-        !self.print || self.neutral_density.is_some()
+        *self != InkSettings { varnish: self.varnish, ..Self::named(&self.name) }
     }
 }
 
@@ -637,6 +666,7 @@ impl InkManager {
             }
         };
         f(&mut self.inks[i]);
+        self.inks[i].drop_defaults();
         if self.inks[i].is_default() {
             self.inks.remove(i);
         }
@@ -652,12 +682,31 @@ impl InkManager {
         self.inks.iter().filter(|s| s.varnish).map(|s| s.name.as_str())
     }
 
-    /// Whether `self` and `other` print the same colours: they differ at most in per-ink print
-    /// and density settings, which change neither rendering nor composite output.
+    /// Whether output follows the ink aliases: All Spots to Process and Use Ink Aliases turned off both leave them unused.
+    pub fn uses_aliases(&self) -> bool {
+        !self.all_to_process && !self.disable_aliases
+    }
+
+    /// The colour a spot swatch defined as `color` has in Overprint Preview and in composites made from plates: a Lab one
+    /// is its CMYK equivalent in the working space unless Use Standard Lab Values For Spots is on. Any other is itself.
+    pub fn spot_color(&self, color: designcraft_color::Color) -> designcraft_color::Color {
+        if self.use_lab_for_spots { color } else { inks::cmyk_equivalent(color) }
+    }
+
+    /// Whether `self` and `other` give every spot swatch the same [`InkManager::spot_color`]: the one thing a view of the
+    /// pages takes from the Ink Manager. Aliases and conversions change output and the plates only.
+    pub fn same_spot_colors(&self, other: &InkManager) -> bool {
+        self.use_lab_for_spots == other.use_lab_for_spots
+    }
+
+    /// Whether `self` and `other` print the same colours: they differ at most in the per-ink settings (print, density,
+    /// type, sequence and screen) other than varnish, which change neither rendering nor composite output.
     pub fn same_output_colors(&self, other: &InkManager) -> bool {
         self.all_to_process == other.all_to_process
             && self.to_process == other.to_process
             && self.aliases == other.aliases
+            && self.disable_aliases == other.disable_aliases
+            && self.use_lab_for_spots == other.use_lab_for_spots
             && self.varnishes().eq(other.varnishes())
     }
 }
@@ -820,6 +869,13 @@ pub struct DocSettings {
     /// Documents saved before the setting existed read as on, the way they were drawn.
     #[serde(default = "yes")]
     pub glyph_fallback: bool,
+    /// Which composition rules lay out the document's text; read it through
+    /// [`Document::composition_revision`]. 1 is what the current release draws: files without the
+    /// key read as 1, and so do ones whose value isn't a positive whole number. New documents take
+    /// [`CURRENT_COMPOSITION_REVISION`]. A value above that, from a file a later version saved,
+    /// is kept.
+    #[serde(default = "first_composition_revision", deserialize_with = "lenient_composition_revision")]
+    pub composition_revision: u32,
     /// What the rulers measure from before the zero point moves it.
     pub ruler_origin: RulerOrigin,
     /// The rulers' zero point: points right of and below the ruler origin (`ruler_origin`).
@@ -851,6 +907,20 @@ pub struct DocSettings {
 
 fn is_true(b: &bool) -> bool {
     *b
+}
+
+/// The composition rules this version lays out new documents with
+/// ([`DocSettings::composition_revision`]).
+pub const CURRENT_COMPOSITION_REVISION: u32 = 2;
+
+fn first_composition_revision() -> u32 {
+    1
+}
+
+/// Reads any JSON value, so a malformed revision can't keep the document from opening.
+fn lenient_composition_revision<'de, D: serde::Deserializer<'de>>(d: D) -> std::result::Result<u32, D::Error> {
+    let stored = serde_json::Value::deserialize(d)?;
+    Ok(stored.as_u64().and_then(|n| u32::try_from(n).ok()).filter(|n| *n > 0).unwrap_or_else(first_composition_revision))
 }
 
 fn is_origin(p: &[f64; 2]) -> bool {
@@ -1021,6 +1091,7 @@ impl Default for DocSettings {
             overprint_black: true,
             track_changes: false,
             glyph_fallback: false,
+            composition_revision: CURRENT_COMPOSITION_REVISION,
             ruler_origin: RulerOrigin::Spread,
             zero_point: [0.0, 0.0],
             zero_point_locked: false,
@@ -1508,6 +1579,10 @@ pub struct Document {
     /// Named presets kept with the document, by preset kind (kinds that travel).
     #[serde(default, skip_serializing_if = "presets::DocPresets::is_empty")]
     pub presets: presets::DocPresets,
+    /// The preflight switch and profile chosen for the document, as last saved. An open document's
+    /// live choice is the session's (`designcraft_engine::cmd::preflight::DocPreflight`).
+    #[serde(default, skip_serializing_if = "preflight::PreflightState::is_empty", deserialize_with = "preflight::readable")]
+    pub preflight_state: preflight::PreflightState,
     /// Ink Manager: spot inks printed as process, and spot inks aliased to others.
     #[serde(default, skip_serializing_if = "InkManager::is_default")]
     pub inks: InkManager,
@@ -1877,6 +1952,14 @@ pub struct Bookmark {
 }
 
 impl Document {
+    /// Which composition rules the document's text is laid out with
+    /// ([`DocSettings::composition_revision`]): 1 is what the current release draws. A change that
+    /// can move text in the documents it saved goes behind `composition_revision() >= 2`. A value
+    /// above [`CURRENT_COMPOSITION_REVISION`] passes every such gate.
+    pub fn composition_revision(&self) -> u32 {
+        self.settings.composition_revision
+    }
+
     /// The table of contents whose text is `story`.
     pub fn toc_of_story(&self, story: StoryId) -> Option<&Toc> {
         self.tocs.iter().find(|t| t.story == story)
@@ -2108,13 +2191,11 @@ impl Document {
         gradient
     }
 
-    /// `gradient` as the canvas blends it: in a print document its Lab stops as inks, as a print PDF that keeps inks
-    /// prints them. One for sRGB or PDF/A blends them in RGB.
+    /// `gradient` as the canvas blends it ([`designcraft_color::swatch::blended_gradient`]): in a print document its Lab
+    /// stops as inks, as a print PDF that keeps inks prints them, but those on spot swatches as solids in them show. A PDF
+    /// for sRGB or PDF/A blends every Lab stop in RGB.
     pub fn blended_gradient<'a>(&self, gradient: &'a designcraft_color::Gradient) -> std::borrow::Cow<'a, designcraft_color::Gradient> {
-        match self.settings.intent {
-            Intent::Print => gradient.lab_as_inks(&designcraft_color::cms::active()),
-            _ => std::borrow::Cow::Borrowed(gradient),
-        }
+        designcraft_color::swatch::blended_gradient(&|name| self.swatch(name), gradient, self.settings.intent == Intent::Print)
     }
 
     /// Resolve a swatch reference to a display colour.
@@ -2125,6 +2206,20 @@ impl Document {
 
     pub fn resolve_color(&self, swatch: &str, tint: f32) -> Option<designcraft_color::Color> {
         designcraft_color::swatch::resolve(&self.swatches, swatch, tint)
+    }
+
+    /// Whether a paint is set to overprint: by its own attribute (`own`), or because its swatch
+    /// overprints by default. An object can't knock out such a swatch. Both hold whichever plate the
+    /// Ink Manager prints the swatch on, an alias's or, converted, the process ones.
+    pub fn set_to_overprint(&self, swatch: &str, own: bool) -> bool {
+        own || designcraft_color::swatch::overprints_by_default(&self.swatches, swatch)
+    }
+
+    /// Whether a paint overprints, on screen and in output alike: it is set to
+    /// ([`Self::set_to_overprint`]), or it is 100% [Black] and Preferences › Appearance of Black
+    /// overprints that.
+    pub fn overprints(&self, swatch: &str, tint: f32, own: bool) -> bool {
+        self.set_to_overprint(swatch, own) || (self.settings.overprint_black && swatch == designcraft_color::swatch::BLACK && tint >= 0.999)
     }
 
     /// Drop from each story's thread the frames that aren't a text frame of that story: a frame

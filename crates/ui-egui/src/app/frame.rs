@@ -55,6 +55,9 @@ impl DesignApp {
             self.show_queued_open_dialog();
             self.poll_link_checks(ctx);
             self.poll_link_open(ctx);
+            #[cfg(not(target_arch = "wasm32"))]
+            crate::book_preflight::poll(self);
+            crate::package_dialog::poll(self);
         }
         if self.host_order_pending() {
             ctx.request_repaint();

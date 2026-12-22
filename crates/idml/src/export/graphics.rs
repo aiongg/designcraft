@@ -4,6 +4,12 @@ use craft_idml::model::{
     ColorDefinition, ColorGroupDefinition, ColorGroupMember, GradientDefinition, GradientStopDefinition, GraphicPart, InkDefinition,
     StrokeDefinition, TintDefinition,
 };
+use designcraft_doc::inks::{TrapSlot, trap_sequence};
+
+/// A stored setting to its three decimals, without the noise of widening the `f32`.
+fn thousandths(v: f32) -> String {
+    num((f64::from(v) * 1000.0).round() / 1000.0)
+}
 
 impl<'a> Ex<'a> {
     /// A `Gradient` element. `by_value` holds the unnamed colours written for stops so far.
@@ -51,7 +57,38 @@ impl<'a> Ex<'a> {
     /// `default`.
     fn ink_density(&self, name: &str, default: f32) -> String {
         let d = self.opts.ink_densities.get(name).copied().or_else(|| self.d.inks.settings(name).and_then(|s| s.neutral_density)).unwrap_or(default);
-        num((f64::from(d) * 1000.0).round() / 1000.0)
+        thousandths(d)
+    }
+
+    /// The definition of ink `name`, a process ink's name or a spot swatch's, without its id, name
+    /// and trap order. `density` is the default neutral density.
+    fn ink_definition(&self, name: &str, process: bool, density: f32) -> InkDefinition {
+        let inks = &self.d.inks;
+        let settings = self.d.ink_settings(name);
+        let frequency = settings.resolved_frequency();
+        // Beside a frequency of its own, an ink's default angle is one it prints with, so it is written too.
+        let screened = settings.angle.is_some() || frequency.is_some();
+        let angle = if screened { settings.resolved_angle() } else { crate::unset_angle(process.then_some(name)) };
+        let ink_type = settings.resolved_ink_type();
+        // Neither a process ink nor a varnish, which prints on its own plate whatever its other settings say.
+        let converts = !process && !settings.varnish;
+        let alias = inks
+            .aliases
+            .iter()
+            // Of two aliases of one ink, output follows the last.
+            .rfind(|(a, _)| converts && inks.uses_aliases() && a == name)
+            .map(|(_, to)| if designcraft_doc::is_process_ink(to) { format!("$ID/Process {to}") } else { to.clone() });
+        InkDefinition {
+            self_id: String::new(),
+            name: String::new(),
+            alias,
+            angle: thousandths(angle),
+            convert_to_process: converts && (inks.all_to_process || inks.to_process.iter().any(|n| n == name)),
+            frequency: thousandths(frequency.unwrap_or(crate::UNSET_FREQUENCY)),
+            neutral_density: self.ink_density(name, density),
+            trap_order: 0,
+            ink_type: crate::INK_TYPES.iter().find(|(_, t)| *t == ink_type).map_or("Normal", |(n, _)| *n).to_string(),
+        }
     }
 
     pub(super) fn graphic_part(&mut self) -> Vec<u8> {
@@ -73,24 +110,17 @@ impl<'a> Ex<'a> {
             "Specialregistration",
             (false, false, true),
         ));
-        for (i, ink) in [("Cyan", 75), ("Magenta", 15), ("Yellow", 0), ("Black", 45)].iter().enumerate() {
-            let process = craft_prepress::Process::ALL[i];
-            let density = self.ink_density(ink.0, process.neutral_density());
-            let self_id = format!("Ink/$ID/Process {}", ink.0);
-            if !d.inks.prints(ink.0) {
+        // Each definition's ink, for the trap orders.
+        let mut listed: Vec<&str> = Vec::new();
+        for process in craft_prepress::Process::ALL {
+            let name = process.name();
+            let id = format!("$ID/Process {name}");
+            let self_id = format!("Ink/{id}");
+            if !d.inks.prints(name) {
                 graphic.non_printing_inks.insert(self_id.clone());
             }
-            graphic.inks.push(InkDefinition {
-                self_id,
-                name: format!("$ID/Process {}", ink.0),
-                alias: None,
-                angle: ink.1.to_string(),
-                convert_to_process: false,
-                frequency: "70".to_string(),
-                neutral_density: density,
-                trap_order: i + 1,
-                ink_type: "Normal".to_string(),
-            });
+            graphic.inks.push(InkDefinition { self_id, name: id, ..self.ink_definition(name, true, process.neutral_density()) });
+            listed.push(name);
         }
         for s in &d.swatches {
             if s.is_special() || (s.mixed.is_some() && self.mixes.writes(&s.name)) {
@@ -102,26 +132,13 @@ impl<'a> Ex<'a> {
                     let model = if *color_type == ColorType::Spot { "Spot" } else { "Process" };
                     graphic.colors.push(color_el(&id, &s.name, model, color, "Normal", (true, true, true)));
                     if *color_type == ColorType::Spot {
-                        // A varnish prints on its own plate, whatever its other settings say.
-                        let own_plate = d.is_varnish(&s.name);
-                        let alias = d.inks.aliases.iter().find(|(a, _)| *a == s.name && !own_plate).map(|(_, to)| to.clone());
-                        let convert = !own_plate && (d.inks.all_to_process || d.inks.to_process.contains(&s.name));
-                        let density = self.ink_density(&s.name, craft_prepress::neutral_density_from_l(color.to_lab().l));
+                        let density = craft_prepress::neutral_density_from_l(color.to_lab().l);
                         let self_id = format!("Ink/{}", escape_id(&s.name));
                         if !d.inks.prints(&s.name) {
                             graphic.non_printing_inks.insert(self_id.clone());
                         }
-                        graphic.inks.push(InkDefinition {
-                            self_id,
-                            name: s.name.clone(),
-                            alias,
-                            angle: "45".to_string(),
-                            convert_to_process: convert,
-                            frequency: "70".to_string(),
-                            neutral_density: density,
-                            trap_order: graphic.inks.len() + 1,
-                            ink_type: "Normal".to_string(),
-                        });
+                        graphic.inks.push(InkDefinition { self_id, name: s.name.clone(), ..self.ink_definition(&s.name, false, density) });
+                        listed.push(&s.name);
                     }
                 }
                 SwatchValue::Tint { base, tint } => {
@@ -134,6 +151,20 @@ impl<'a> Ex<'a> {
                 }
                 _ => {}
             }
+        }
+        // Every definition has a number, inks that print on no plate of their own too.
+        let slots: Vec<TrapSlot> =
+            listed.iter().map(|n| TrapSlot { own_plate: true, stored: d.inks.settings(n).and_then(|s| s.trap_sequence) }).collect();
+        for (ink, order) in graphic.inks.iter_mut().zip(trap_sequence(&slots)) {
+            ink.trap_order = order.unwrap_or(1) as usize;
+        }
+        let unused = crate::unwritten_aliases(d);
+        if unused > 0 {
+            let why = if d.inks.all_to_process { "All Spots to Process is on" } else { "Use Ink Aliases is off" };
+            self.warnings.push(format!("{unused} ink alias(es) not used while {why} are not written to IDML"));
+        }
+        if d.inks.use_lab_for_spots {
+            self.warnings.push("Use Standard Lab Values For Spots is not written to IDML".into());
         }
         let unwritten = crate::unwritten_ink_settings(d);
         if unwritten > 0 {

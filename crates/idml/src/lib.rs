@@ -96,10 +96,12 @@ pub struct Unwritten {
     pub color_profiles: bool,
     /// Output settings kinds stored with the document (`pdfExport`, `print`): not written at all.
     pub output_settings: usize,
-    /// Print and density settings of inks without a spot swatch (a placed graphic's inks): IDML
-    /// keeps ink settings only on an ink definition, which these don't have.
+    /// Ink Manager settings: those of inks without a spot swatch (a placed graphic's inks), which
+    /// have no ink definition to hold them, aliases that a switch leaves unused, and Use Standard Lab
+    /// Values For Spots.
     pub ink_settings: usize,
-    /// Spot swatches flagged as varnish: IDML has no place for the flag.
+    /// Spot swatches flagged as varnish: IDML has no place for the flag. Their trapping type is written, so a varnish
+    /// comes back as a spot of the type Transparent.
     pub varnishes: usize,
     /// Mixed inks and mixed ink groups that lose something: an ink that is off with its percentage or, in a
     /// damaged document, inks that can't be written.
@@ -114,6 +116,10 @@ pub struct Unwritten {
     pub bookmarks: usize,
     /// Items with a Script Label: the labels are not written.
     pub script_labels: usize,
+    /// Named presets kept in the document (a preflight profile): not written.
+    pub presets: usize,
+    /// Pages assigned a trap preset, or `[No Trap Preset]`: not written, so every page uses `[Default]`.
+    pub trap_assignments: usize,
 }
 
 impl Unwritten {
@@ -125,8 +131,8 @@ impl Unwritten {
 
 /// What [`export_idml`] leaves out of `d`. Editorial notes and endnotes are anchored only in
 /// stories (not in table cells or footnotes), so the stories are all there is to count;
-/// hyphenation exceptions, colour profiles, stored output settings, removed words and Compose
-/// Using belong to the document.
+/// hyphenation exceptions, colour profiles, stored output settings, removed words, Compose
+/// Using, presets and their assignment to pages belong to the document.
 pub fn unwritten(d: &designcraft_doc::Document) -> Unwritten {
     let document_default = || {
         d.placed_items()
@@ -141,13 +147,15 @@ pub fn unwritten(d: &designcraft_doc::Document) -> Unwritten {
         hyphenation_exceptions: d.hyphenation_exceptions.len(),
         color_profiles,
         output_settings: usize::from(output.pdf_export.is_some()) + usize::from(output.print.is_some()),
-        ink_settings: unwritten_ink_settings(d),
+        ink_settings: unwritten_ink_settings(d) + unwritten_aliases(d) + usize::from(d.inks.use_lab_for_spots),
         varnishes: varnishes(d),
         mixed_inks: unwritten_mixed_inks(d),
         removed_words: d.removed_words.len(),
         compose_using: !d.settings.compose_using.is_both(),
         bookmarks: unwritten_bookmarks(d),
         script_labels: d.placed_items().iter().filter(|it| !it.label.is_empty()).count(),
+        presets: d.presets.0.values().map(Vec::len).sum(),
+        trap_assignments: unwritten_trap_assignments(d),
         ..Unwritten::default()
     };
     d.stories.values().fold(all, |u, st| Unwritten {
@@ -167,6 +175,39 @@ fn unwritten_bookmarks(d: &designcraft_doc::Document) -> usize {
     }
     count
 }
+
+/// How many trap preset assignments the IDML writer leaves out: one for each document page that has
+/// one.
+pub(crate) fn unwritten_trap_assignments(d: &designcraft_doc::Document) -> usize {
+    d.pages().filter(|(_, _, page)| page.assigned_trap_preset().is_some()).count()
+}
+
+/// How many ink aliases the IDML writer leaves out: all of them while All Spots to Process, or Use Ink
+/// Aliases turned off, leaves them unused. A package has neither switch, so written ones would take
+/// effect when it is opened. An alias of a varnish has no effect with either switch, so it is no loss.
+pub(crate) fn unwritten_aliases(d: &designcraft_doc::Document) -> usize {
+    if d.inks.uses_aliases() { 0 } else { d.inks.aliases.iter().filter(|(from, _)| !d.is_varnish(from)).count() }
+}
+
+/// The screen angle an ink definition carries for an ink nobody set one for, which is not the
+/// angle DesignCraft prints with. `process` is a process ink's name, `None` for a spot.
+pub(crate) fn unset_angle(process: Option<&str>) -> f32 {
+    match process {
+        Some("Cyan") => 75.0,
+        Some("Magenta") => 15.0,
+        Some("Yellow") => 0.0,
+        _ => 45.0,
+    }
+}
+
+/// The screen frequency an ink definition carries for an ink nobody set one for.
+pub(crate) const UNSET_FREQUENCY: f32 = 70.0;
+
+/// The `InkType` names, with the types they mean.
+pub(crate) const INK_TYPES: [(&str, designcraft_doc::inks::InkType); 4] = {
+    use designcraft_doc::inks::InkType;
+    [("Normal", InkType::Normal), ("Transparent", InkType::Transparent), ("Opaque", InkType::Opaque), ("OpaqueIgnore", InkType::OpaqueIgnore)]
+};
 
 /// How many ink settings the IDML writer leaves out: those of inks that are neither a process ink
 /// nor a spot swatch.

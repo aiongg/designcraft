@@ -183,12 +183,15 @@ pub(crate) fn missing_ink_warning(d: &Document) -> Option<String> {
     })
 }
 
-/// The colour each spot swatch of `d` prints as: its alias's.
+/// The colour each spot swatch of `d` prints as: its alias's, which can be a process ink.
 pub(super) fn printed_colors(d: &Document) -> HashMap<String, Color> {
     let set = designcraft_pdf::inks::ink_set(d);
     let spots = d.swatches.iter().filter(|w| w.is_spot_color());
     spots
         .filter_map(|w| {
+            if let Some(ink) = designcraft_pdf::inks::process_alias(&set, &w.name) {
+                return Some((w.name.clone(), designcraft_pdf::inks::process_tint(ink, 1.0)));
+            }
             let end = d.swatch(designcraft_pdf::inks::spot_output(d, &set, &w.name).0).filter(|w| w.is_spot_color()).unwrap_or(w);
             if let SwatchValue::Color { color, .. } = end.value { Some((w.name.clone(), color)) } else { None }
         })

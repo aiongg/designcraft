@@ -22,6 +22,7 @@ fn document(colors: &[Color], kind: GradientKind, midpoint: f32, opacity: f32) -
         locked: false,
         named: true,
         hidden: false,
+        overprint: false,
         imported: false,
         mixed: None,
     });

@@ -373,6 +373,10 @@ fn indesign_text_defaults() -> Vec<AttrRow> {
         "RuleBelowType": "StrokeStyle/$ID/Solid" => designcraft_doc::StrokeType::Solid, "StrokeStyle/$ID/Wavy" => designcraft_doc::StrokeType::Wavy, |r| r.0.rule_below.kind;
         "RuleBelowGapColor": "Swatch/None" => "[None]", "Color/Black" => "[Black]", |r| r.0.rule_below.gap_color;
         "RuleBelowGapTint": "-1" => 1.0f32, "50" => 0.5f32, |r| r.0.rule_below.gap_tint;
+        "RuleAboveOverprint": "false" => false, "true" => true, |r| r.0.rule_above.overprint;
+        "RuleAboveGapOverprint": "false" => false, "true" => true, |r| r.0.rule_above.gap_overprint;
+        "RuleBelowOverprint": "false" => false, "true" => true, |r| r.0.rule_below.overprint;
+        "RuleBelowGapOverprint": "false" => false, "true" => true, |r| r.0.rule_below.gap_overprint;
         "KeepRuleAboveInFrame": "false" => false, "true" => true, |r| r.0.rule_above.keep_in_frame;
         "ParagraphShadingOn": "false" => false, "true" => true, |r| r.0.shading_on;
         "ParagraphShadingColor": "Color/Black" => "[Black]", "Swatch/None" => "[None]", |r| r.0.shading_color;
@@ -507,7 +511,8 @@ fn minus_one_tint_is_the_colours_own() {
     assert_eq!((c.fill_tint, c.strokes[0].tint), (1.0, 1.0));
 }
 
-/// Rules in Text Color take the colour of the paragraph's text; they round-trip as Text Color.
+/// Rules in Text Color take the colour of the paragraph's text; they round-trip as Text Color, with
+/// their overprint settings.
 #[test]
 fn text_color_rules_round_trip() {
     let mut d = Document::new(&NewDocument::default());
@@ -515,8 +520,8 @@ fn text_color_rules_round_trip() {
     let rule = designcraft_doc::Rule { on: true, ..Default::default() };
     assert_eq!(rule.color, designcraft_doc::TEXT_COLOR);
     let para = designcraft_doc::ParaAttrs {
-        rule_above: Some(rule.clone()),
-        rule_below: Some(designcraft_doc::Rule { color: "[Black]".into(), ..rule }),
+        rule_above: Some(designcraft_doc::Rule { overprint: true, ..rule.clone() }),
+        rule_below: Some(designcraft_doc::Rule { color: "[Black]".into(), gap_overprint: true, ..rule }),
         kashidas: Some(false),
         ..Default::default()
     };
@@ -966,6 +971,106 @@ fn ink_density_and_print_flag_round_trip() {
     check(&import_idml_with(output, &|_| None).unwrap());
 }
 
+/// A package holds each ink's trapping type, order and screen, and an alias to a process ink. A document that set none
+/// of them writes what a package holds for an unset ink, which reads back as nothing.
+#[test]
+fn ink_trapping_and_screens_round_trip() {
+    use designcraft_color::ColorType;
+    use designcraft_doc::inks::InkType;
+    let color = Color::cmyk(0.0, 0.2, 0.8, 0.1);
+    let mut d = Document::new(&NewDocument::default());
+    for name in ["Gold", "Navy"] {
+        d.swatches.push(Swatch { value: SwatchValue::Color { color, color_type: ColorType::Spot }, ..Swatch::color(name, color) });
+    }
+    let round_trip = |d: &Document| {
+        let (bytes, warnings) = export_idml_report(d, &ExportOptions::default());
+        (import_idml_with(&bytes, &|_| None).unwrap().inks, zip_text(&bytes, "Resources/Graphic.xml"), warnings)
+    };
+    let (unset, _, _) = round_trip(&d);
+    assert!(unset.inks.iter().all(|s| s.ink_type.is_none() && s.trap_sequence.is_none() && s.angle.is_none() && s.frequency.is_none()), "{unset:?}");
+
+    // Gold before the four process inks.
+    for (name, order) in [("Gold", 1), ("Cyan", 2), ("Magenta", 3), ("Yellow", 4), ("Black", 5)] {
+        d.inks.set(name, |s| s.trap_sequence = Some(order));
+    }
+    d.inks.set("Gold", |s| {
+        s.ink_type = Some(InkType::Opaque);
+        s.angle = Some(15.0);
+        s.frequency = Some(133.3);
+    });
+    d.inks.aliases = vec![("Navy".into(), "Cyan".into())];
+    let (back, xml, _) = round_trip(&d);
+    let gold = back.settings("Gold").unwrap();
+    assert_eq!((gold.ink_type, gold.trap_sequence, gold.angle, gold.frequency), (Some(InkType::Opaque), Some(1), Some(15.0), Some(133.3)), "{xml}");
+    assert_eq!(back.settings("Cyan").unwrap().trap_sequence, Some(2));
+    assert_eq!(back.aliases, d.inks.aliases);
+
+    // Written, an alias nobody uses would take effect in the package.
+    for (all_to_process, disable_aliases) in [(true, false), (false, true), (true, true)] {
+        (d.inks.all_to_process, d.inks.disable_aliases) = (all_to_process, disable_aliases);
+        let (back, _, warnings) = round_trip(&d);
+        assert!(back.aliases.is_empty() && warnings.iter().any(|w| w.contains("alias")), "{warnings:?}");
+    }
+}
+
+/// A package has no varnish flag, but it has the ink's trapping type: Transparent for a varnish nobody chose a type for.
+/// What a varnish doesn't follow, its own alias and conversion, isn't written: without the flag it would take effect.
+#[test]
+fn a_varnish_keeps_its_trapping_type_and_its_plate() {
+    use designcraft_color::ColorType;
+    use designcraft_doc::inks::InkType;
+    let color = Color::cmyk(0.0, 0.0, 0.0, 0.1);
+    let mut d = Document::new(&NewDocument::default());
+    for name in ["Gloss", "Gold"] {
+        d.swatches.push(Swatch { value: SwatchValue::Color { color, color_type: ColorType::Spot }, ..Swatch::color(name, color) });
+    }
+    d.inks.to_process = vec!["Gloss".into()];
+    d.inks.aliases = vec![("Gloss".into(), "Gold".into()), ("Gold".into(), "Gloss".into())];
+    for (chosen, kept) in [(None, InkType::Transparent), (Some(InkType::Normal), InkType::Normal), (Some(InkType::Opaque), InkType::Opaque)] {
+        d.inks.set("Gloss", |s| (s.varnish, s.ink_type) = (true, chosen));
+        let (bytes, warnings) = export_idml_report(&d, &ExportOptions::default());
+        assert!(warnings.iter().any(|w| w.starts_with("1 varnish flag(s)")), "{warnings:?}");
+        let back = import_idml_with(&bytes, &|_| None).unwrap();
+        let gloss = back.ink_settings("Gloss");
+        assert_eq!((gloss.varnish, gloss.resolved_ink_type()), (false, kept), "{chosen:?}");
+        assert!(back.inks.to_process.is_empty());
+        assert_eq!(back.inks.aliases, [("Gold".to_owned(), "Gloss".to_owned())]);
+    }
+    d.inks.disable_aliases = true;
+    assert_eq!(crate::unwritten(&d).ink_settings, 1, "Gold's alias is lost; the varnish's had no effect");
+}
+
+/// An ink with a frequency keeps its angle, also one that equals what a package holds for an unset ink: inks on screens
+/// of their own don't come back on the same one.
+#[test]
+fn an_angle_beside_a_frequency_survives() {
+    let mut d = Document::new(&NewDocument::default());
+    // Cyan and Magenta with their default angles swapped, Yellow and Black with their own.
+    for (name, angle) in [("Cyan", Some(75.0)), ("Magenta", Some(105.0)), ("Yellow", None), ("Black", None)] {
+        d.inks.set(name, |s| (s.angle, s.frequency) = (angle, Some(133.0)));
+    }
+    let back = import_idml_with(&export_idml(&d), &|_| None).unwrap();
+    for name in ["Cyan", "Magenta", "Yellow", "Black"] {
+        assert_eq!(back.inks.settings(name), d.inks.settings(name), "{name}");
+    }
+}
+
+/// A spot swatch whose name starts as the application's own names do keeps its ink settings and the aliases to it.
+#[test]
+fn a_spot_with_a_reserved_prefix_keeps_its_ink() {
+    use designcraft_color::ColorType;
+    let color = Color::cmyk(0.0, 0.2, 0.8, 0.1);
+    let mut d = Document::new(&NewDocument::default());
+    for name in ["$ID/Foil", "Gold"] {
+        d.swatches.push(Swatch { value: SwatchValue::Color { color, color_type: ColorType::Spot }, ..Swatch::color(name, color) });
+    }
+    d.inks.set("$ID/Foil", |s| s.ink_type = Some(designcraft_doc::inks::InkType::Opaque));
+    d.inks.aliases = vec![("Gold".into(), "$ID/Foil".into())];
+    let back = import_idml_with(&export_idml(&d), &|_| None).unwrap();
+    assert_eq!(back.inks.settings("$ID/Foil").and_then(|s| s.ink_type), Some(designcraft_doc::inks::InkType::Opaque));
+    assert_eq!(back.inks.aliases, d.inks.aliases);
+}
+
 fn assert_fixture_settings_and_pages(d: &Document) {
     assert_eq!(d.title, "Fixture");
     assert!(d.settings.facing_pages);
@@ -1244,6 +1349,7 @@ fn small_doc() -> Document {
         locked: false,
         named: true,
         hidden: false,
+        overprint: false,
         imported: false,
         mixed: None,
     });
@@ -1741,6 +1847,7 @@ fn a_cell_gradient_angle_round_trips() {
         locked: false,
         named: true,
         hidden: false,
+        overprint: false,
         imported: false,
         mixed: None,
     });

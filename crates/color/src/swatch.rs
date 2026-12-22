@@ -3,10 +3,12 @@
 //! colours, tints of a base swatch and gradient swatches. The default set's composition is ours;
 //! the CMYK naming convention (`C=100 M=0 Y=0 K=0`) is a plain description of the ink values.
 
+use std::borrow::Cow;
+
 use serde::{Deserialize, Serialize};
 
 use crate::mixed::{MixedInk, spot_color};
-use crate::{Color, Gradient, GradientKind};
+use crate::{Color, Gradient, GradientKind, GradientStop};
 
 pub const NONE: &str = "[None]";
 pub const PAPER: &str = "[Paper]";
@@ -58,6 +60,10 @@ pub struct Swatch {
     /// listed in the Swatches panel until Add to Swatches.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub hidden: bool,
+    /// Every paint in this spot colour overprints what is beneath it. Read through
+    /// [`overprints_by_default`]: it means nothing on a swatch that isn't a spot colour.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub overprint: bool,
     /// Made from a placed graphic's spot ink. While a graphic with an ink of this name is placed,
     /// the graphic defines the swatch; without one it is a swatch like any other.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -234,6 +240,8 @@ impl Swatch {
     /// Whether two swatches are defined alike, whatever their names. A gradient stop that takes
     /// its colour from a swatch is compared by that swatch, not by the colour it last had, and a
     /// mixed ink by its inks, whatever group it is in.
+    /// [`Swatch::overprint`] isn't compared: a spot ink that comes from another document prints on
+    /// the plate of the one here, with this document's setting, rather than on a second plate.
     pub fn same_definition(&self, other: &Swatch) -> bool {
         if self.mixed.is_some() || other.mixed.is_some() {
             return self.mixed.as_ref().map(|m| &m.parts) == other.mixed.as_ref().map(|m| &m.parts);
@@ -259,6 +267,7 @@ impl Swatch {
             locked: false,
             named: true,
             hidden: false,
+            overprint: false,
             imported: false,
             mixed: None,
         }
@@ -271,6 +280,7 @@ impl Swatch {
             locked: false,
             named: false,
             hidden: false,
+            overprint: false,
             imported: false,
             mixed: None,
         }
@@ -279,7 +289,7 @@ impl Swatch {
     pub fn is_base_color(&self) -> bool {
         matches!(self.value, SwatchValue::Color { .. }) && self.mixed.is_none()
     }
-    /// Whether the swatch is a spot ink a mixed ink can hold.
+    /// Whether the swatch is a spot ink, which prints on a plate of its own and which a mixed ink can hold.
     pub fn is_spot_color(&self) -> bool {
         matches!(self.value, SwatchValue::Color { color_type: ColorType::Spot, .. }) && self.mixed.is_none()
     }
@@ -345,6 +355,24 @@ fn resolve_depth(find: FindSwatch<'_, '_>, name: &str, tint: f32, depth: u8) -> 
     Some(apply_tint(base, tint))
 }
 
+/// Whether paint in swatch `name` overprints because of the swatch: a spot colour set to overprint,
+/// a tint of one, or a gradient that prints no other ink (each stop is one of these or `[Paper]`).
+pub fn overprints_by_default(swatches: &[Swatch], name: &str) -> bool {
+    overprints_by_default_with(&find_in(swatches), name)
+}
+
+/// [`overprints_by_default`] in the list `find` looks in.
+pub fn overprints_by_default_with(find: FindSwatch<'_, '_>, name: &str) -> bool {
+    let color = |n: &str| find(n).and_then(|s| s.color_source(find)).is_some_and(|s| s.overprint && s.is_spot_color());
+    match find(name).map(|s| &s.value) {
+        Some(SwatchValue::Gradient { gradient }) => {
+            let mut stops = gradient.stops.iter().map(|s| s.swatch.as_deref()).filter(|s| *s != Some(PAPER)).peekable();
+            stops.peek().is_some() && stops.all(|s| s.is_some_and(color))
+        }
+        _ => color(name),
+    }
+}
+
 /// How far apart each value of two Lab colours may be for them to share an unnamed swatch.
 const LAB_SAME: f32 = 0.05;
 
@@ -366,6 +394,18 @@ pub fn resolve_gradient<'a>(swatches: &'a [Swatch], name: &str) -> Option<&'a Gr
         SwatchValue::Gradient { gradient } => Some(gradient),
         _ => None,
     }
+}
+
+/// `gradient`, whose stops name swatches of the list `find` looks in, as the canvas, the chips and the gradient ramps blend
+/// it. In a `print` document its Lab stops are inks ([`Gradient::lab_as_inks`]), but one on a spot swatch, or on a tint of
+/// one, keeps its colour, so that it matches a solid in that swatch. The Ink Manager's aliases and conversions change
+/// neither the solid nor the stop. A mixed ink is no spot swatch: a Lab stop on one is ink.
+pub fn blended_gradient<'g>(find: FindSwatch<'_, '_>, gradient: &'g Gradient, print: bool) -> Cow<'g, Gradient> {
+    if !print {
+        return Cow::Borrowed(gradient);
+    }
+    let on_spot = |s: &GradientStop| s.swatch.as_deref().and_then(find).and_then(|w| w.color_type_with(find)) == Some(ColorType::Spot);
+    gradient.lab_as_inks_but(&crate::cms::active(), &on_spot)
 }
 
 /// Why a gradient stop can't take its colour from a swatch ([`stop_color`]).
@@ -425,8 +465,16 @@ pub fn apply_tint(c: Color, tint: f32) -> Color {
 /// colours (cyan, magenta, yellow, red, green and blue as C=15 M=100 Y=100, C=75 M=5 Y=100 and
 /// C=100 M=90 Y=10).
 pub fn default_swatches() -> Vec<Swatch> {
-    let special =
-        |name: &str, value: SwatchValue| Swatch { name: name.into(), value, locked: true, named: true, hidden: false, imported: false, mixed: None };
+    let special = |name: &str, value: SwatchValue| Swatch {
+        name: name.into(),
+        value,
+        locked: true,
+        named: true,
+        hidden: false,
+        overprint: false,
+        imported: false,
+        mixed: None,
+    };
     let mut v = vec![
         special(NONE, SwatchValue::None),
         special(REGISTRATION, SwatchValue::Registration),
@@ -489,6 +537,7 @@ mod tests {
             locked: false,
             named: true,
             hidden: false,
+            overprint: false,
             imported: false,
             mixed: None,
         });
@@ -497,6 +546,53 @@ mod tests {
         assert_eq!(resolve(&s, BLACK, 0.4), Some(Color::cmyk(0.0, 0.0, 0.0, 0.4)));
         assert_eq!(resolve(&s, "Half cyan", 0.5), Some(Color::cmyk(0.25, 0.0, 0.0, 0.0)));
         assert_eq!(resolve(&s, "missing", 1.0), None);
+    }
+
+    /// On the canvas of a print document a Lab stop on a spot swatch, or on a tint that leads to one, keeps its colour;
+    /// every other Lab stop is ink, and a stop in another model stays as it is.
+    #[test]
+    fn only_lab_stops_on_spot_swatches_keep_their_colour_in_print() {
+        let lab = Color::lab(60.0, 90.0, 70.0);
+        let swatch = |name: &str, value| Swatch { value, ..Swatch::color(name, lab) };
+        let tint = |base: &str| SwatchValue::Tint { base: base.into(), tint: 0.5 };
+        let colored = |color, color_type| SwatchValue::Color { color, color_type };
+        let mixed = Some(MixedInk { parts: Vec::new(), group: None });
+        let list = [
+            swatch("Spot", colored(lab, ColorType::Spot)),
+            swatch("Ink spot", colored(Color::cmyk(0.0, 0.8, 0.9, 0.0), ColorType::Spot)),
+            swatch("Process", colored(lab, ColorType::Process)),
+            swatch("Spot tint", tint("Spot")),
+            swatch("Tint of tint", tint("Spot tint")),
+            swatch("Process tint", tint("Process")),
+            swatch("Orphan", tint("Gone")),
+            swatch("Loop", tint("Loop")),
+            Swatch { mixed, ..swatch("Mixed", colored(lab, ColorType::Spot)) },
+        ];
+        let cases = [
+            (Some("Spot"), true),
+            (Some("Spot tint"), true),
+            (Some("Tint of tint"), true),
+            (Some("Process"), false),
+            (Some("Process tint"), false),
+            (Some("Mixed"), false),
+            (Some("Orphan"), false),
+            (Some("Loop"), false),
+            (Some("Gone"), false),
+            (None, false),
+        ];
+        let inks = Color::cmyk(0.0, 0.8, 0.9, 0.0);
+        let stop = |offset, color, name: Option<&str>| GradientStop { swatch: name.map(str::to_owned), ..GradientStop::new(offset, color) };
+        for (name, kept) in cases {
+            let g = Gradient { kind: GradientKind::Linear, stops: vec![stop(0.0, lab, name), stop(1.0, inks, Some("Ink spot"))] };
+            let shown = blended_gradient(&find_in(&list), &g, true);
+            if kept {
+                assert_eq!(*shown, g, "{name:?}");
+            } else {
+                assert!(matches!(shown.stops[0].color, Color::Cmyk { .. }), "{name:?}: {:?}", shown.stops[0].color);
+                assert_eq!(shown.stops[1], g.stops[1], "{name:?}");
+            }
+            assert_eq!(*blended_gradient(&find_in(&list), &g, false), g, "{name:?}, not for print");
+        }
     }
 
     #[test]
@@ -508,6 +604,7 @@ mod tests {
                 locked: false,
                 named: true,
                 hidden: false,
+                overprint: false,
                 imported: false,
                 mixed: None,
             },
@@ -517,6 +614,7 @@ mod tests {
                 locked: false,
                 named: true,
                 hidden: false,
+                overprint: false,
                 imported: false,
                 mixed: None,
             },

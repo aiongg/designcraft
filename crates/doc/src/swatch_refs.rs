@@ -622,7 +622,10 @@ impl Document {
         }
         for (a, b) in &mut self.inks.aliases {
             n.s(a);
-            n.s(b);
+            // An alias to a process ink names the ink, whatever swatch has that name.
+            if !crate::is_process_ink(b) {
+                n.s(b);
+            }
         }
         for ink in &mut self.inks.inks {
             if !crate::is_process_ink(&ink.name) {
@@ -645,6 +648,33 @@ impl Document {
                 }
             }
         }
+    }
+
+    /// The swatches `items` name: in their paint and effects, in what they hold, and in the text of
+    /// their frames with its tables, notes and anchored objects. Colours that come from a style are
+    /// the style's, not listed here.
+    pub fn swatches_named_by<'a>(&self, items: impl IntoIterator<Item = &'a Item>) -> BTreeSet<String> {
+        let used = RefCell::new(BTreeSet::new());
+        let collect = |_: SwatchSlot, v: &mut String| {
+            if !used.borrow().contains(v.as_str()) {
+                used.borrow_mut().insert(v.clone());
+            }
+        };
+        let n = Names::new(&collect);
+        let mut seen = BTreeSet::new();
+        for item in items {
+            // A copy: collecting changes nothing, but the walk takes what it visits mutably.
+            n.item(&mut item.clone(), 0);
+            frame_stories(item, 0, &mut seen);
+        }
+        let mut todo: Vec<crate::StoryId> = seen.iter().copied().collect();
+        while let Some(id) = todo.pop() {
+            let Some(st) = self.story(id) else { continue };
+            let mut inner = BTreeSet::new();
+            collect_names(&n, st, 0, &mut inner);
+            todo.extend(inner.into_iter().filter(|s| seen.insert(*s)));
+        }
+        used.into_inner()
     }
 
     /// Visits, and lets `visit` change, the swatches that what comes later takes: the colours new objects are drawn with
@@ -1049,6 +1079,8 @@ impl Document {
                 }
                 Some(here) if here.same_definition(&w) => Some(w.name.clone()),
                 Some(here) if replace && !here.hidden && !placed.contains(&w.name) && made_from.get(&w.name).is_none_or(|user| user.takes(&w)) => {
+                    // The setting is this document's, as in `Swatch::same_definition`.
+                    w.overprint = here.overprint && w.is_spot_color();
                     w.hidden = false;
                     mine.insert(w.name.clone(), w.clone());
                     replaced.push((i, w));

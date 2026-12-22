@@ -7,7 +7,7 @@ use craft_ui_widgets::list::ListRow;
 use craft_ui_widgets::primitives::{ContentPainterCx, Glyph, IconSpec};
 use craft_ui_widgets::style::UiTokens;
 use designcraft_color::mixed::percent_text;
-use designcraft_color::swatch::FindSwatch;
+use designcraft_color::swatch::{FindSwatch, overprints_by_default_with};
 use designcraft_color::{ColorType, GradientShape, InkPart, InkRef, MixedInk, Swatch, SwatchKind, SwatchMode};
 use egui::{Color32, Pos2, Rect, Vec2, pos2, vec2};
 
@@ -23,6 +23,8 @@ pub(super) struct RowMarks {
     pub(super) not_editable: bool,
     pub(super) kind: Option<ColorType>,
     pub(super) mode: Option<RowMode>,
+    /// Paint in the swatch overprints because of the swatch.
+    pub(super) overprints: bool,
 }
 
 /// The colour-mode column: the ink model, how a gradient runs, or the special swatches' own glyphs.
@@ -64,8 +66,10 @@ fn type_label(color_type: ColorType) -> &'static str {
 
 const NOT_EDITABLE_LABEL: &str = "Cannot be edited";
 
+const OVERPRINTS_LABEL: &str = "Overprints";
+
 /// The marks of `sw`, which a placed graphic defines when `placed`; a tint has the type and mode of its base in
-/// `swatches`.
+/// `swatches`, and a tint or gradient overprints as the spot colours it uses do.
 pub(super) fn row_marks(sw: &Swatch, placed: bool, find: FindSwatch<'_, '_>) -> RowMarks {
     let kind = sw.kind();
     let mode = match kind {
@@ -84,14 +88,24 @@ pub(super) fn row_marks(sw: &Swatch, placed: bool, find: FindSwatch<'_, '_>) -> 
         },
     };
     // Paper's colour can be edited, whatever the swatch is called (as the options dialog allows).
-    RowMarks { not_editable: placed || sw.locked && kind != SwatchKind::Paper, kind: sw.color_type_with(find), mode }
+    RowMarks {
+        not_editable: placed || sw.locked && kind != SwatchKind::Paper,
+        kind: sw.color_type_with(find),
+        mode,
+        overprints: overprints_by_default_with(find, &sw.name),
+    }
 }
 
 /// A row's accessible name: the swatch's name, then what its marks show (colour type, colour
-/// mode, that it can't be edited). [None] and [Registration] say their mode by name.
+/// mode, that it can't be edited, that it overprints). [None] and [Registration] say their mode by name.
 pub(super) fn row_label(lang: &str, name: &str, marks: RowMarks) -> String {
     let mode = marks.mode.filter(|mode| !matches!(mode, RowMode::None | RowMode::Registration));
-    let parts = [marks.kind.map(type_label), mode.map(RowMode::label), marks.not_editable.then_some(NOT_EDITABLE_LABEL)];
+    let parts = [
+        marks.kind.map(type_label),
+        mode.map(RowMode::label),
+        marks.not_editable.then_some(NOT_EDITABLE_LABEL),
+        marks.overprints.then_some(OVERPRINTS_LABEL),
+    ];
     parts.into_iter().flatten().fold(name.to_owned(), |label, part| format!("{label}, {}", tr(lang, part)))
 }
 
@@ -182,6 +196,16 @@ fn paint_color_type(p: &egui::Painter, r: egui::Rect, kind: ColorType, ink: egui
             }
         }
     }
+}
+
+/// An ink over another: two squares that overlap, the overlap in both inks and so the darkest part.
+fn paint_overprints(p: &egui::Painter, r: egui::Rect, ink: egui::Color32) {
+    let sq = egui::Rect::from_center_size(r.center(), vec2(11.0, 11.0));
+    let side = vec2(7.0, 7.0);
+    let (under, over) = (egui::Rect::from_min_size(sq.min, side), egui::Rect::from_min_size(sq.max - side, side));
+    p.rect_filled(under, 0.0, ink.gamma_multiply(0.35));
+    p.rect_filled(under.intersect(over), 0.0, ink);
+    p.rect_stroke(over, 0.0, egui::Stroke::new(1.0, ink), egui::StrokeKind::Inside);
 }
 
 /// A drop of ink with its round part, of radius `r`, around `c` and its tip above.
@@ -400,6 +424,7 @@ enum Mark {
     Radial,
     NoColor,
     Registration,
+    Overprints,
     MixedInk,
     MixedGroup,
     Blank,
@@ -411,6 +436,7 @@ impl Glyph for Mark {
             Mark::NotEditable => return paint_not_editable(painter, rect, color),
             Mark::Process => return paint_color_type(painter, rect, ColorType::Process, color),
             Mark::Spot => return paint_color_type(painter, rect, ColorType::Spot, color),
+            Mark::Overprints => return paint_overprints(painter, rect, color),
             Mark::MixedGroup => return paint_mixed_group(painter, rect, color),
             Mark::Blank => return,
             Mark::Cmyk => RowMode::Cmyk,
@@ -449,6 +475,8 @@ static NO_COLOR: Mark = Mark::NoColor;
 
 static REGISTRATION: Mark = Mark::Registration;
 
+static OVERPRINTS: Mark = Mark::Overprints;
+
 static MIXED_INK: Mark = Mark::MixedInk;
 
 static MIXED_GROUP: Mark = Mark::MixedGroup;
@@ -460,11 +488,12 @@ pub(super) fn mixed_group_icon() -> IconSpec<'static> {
     IconSpec::glyph(&MIXED_GROUP)
 }
 
-/// The marks at the end of a swatch row, outermost first: the colour mode, the colour type and whether it can be
-/// edited. A row with any mark keeps every column, so the marks stand in line from row to row. Each has a tooltip; the
-/// row's accessible name ([`row_label`]) says them all, so they are no part of its description.
+/// The marks at the end of a swatch row, outermost first: the colour mode, the colour type, whether it can be edited
+/// and whether it overprints. A row with any mark keeps the first three columns, so the marks stand in line from row to
+/// row; the overprint mark is the innermost and takes room only in the rows that have it. Each has a tooltip; the row's
+/// accessible name ([`row_label`]) says them all, so they are no part of its description.
 pub(super) fn with_marks<'r>(row: ListRow<'r>, lang: &str, marks: RowMarks) -> ListRow<'r> {
-    if marks.mode.is_none() && marks.kind.is_none() && !marks.not_editable {
+    if marks.mode.is_none() && marks.kind.is_none() && !marks.not_editable && !marks.overprints {
         return row;
     }
     let mode = marks.mode.map(|mode| {
@@ -489,10 +518,14 @@ pub(super) fn with_marks<'r>(row: ListRow<'r>, lang: &str, marks: RowMarks) -> L
         (glyph, type_label(color_type))
     });
     let not_editable = marks.not_editable.then_some((&NOT_EDITABLE, NOT_EDITABLE_LABEL));
-    [mode, color_type, not_editable].into_iter().fold(row, |row, column| match column {
-        Some((glyph, name)) => row.trailing_field(Icon::new(IconSpec::glyph(glyph)).tooltip(tr(lang, name).to_owned()), |_| {}),
+    let mark = |row: ListRow<'r>, (glyph, name): (&'static Mark, &str)| {
+        row.trailing_field(Icon::new(IconSpec::glyph(glyph)).tooltip(tr(lang, name).to_owned()), |_| {})
+    };
+    let row = [mode, color_type, not_editable].into_iter().fold(row, |row, column| match column {
+        Some(column) => mark(row, column),
         None => row.trailing_space(Icon::new(IconSpec::glyph(&BLANK))),
-    })
+    });
+    if marks.overprints { mark(row, (&OVERPRINTS, OVERPRINTS_LABEL)) } else { row }
 }
 
 /// The row of `sw` in a list outside the panel: its chip, its name and its marks. `find` looks up what it is made from;

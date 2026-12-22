@@ -3,6 +3,7 @@ use super::color::{
 };
 use super::pdf_raster::{is_pdf, shown_box_now};
 use super::prepare::Prepared;
+use super::text::overprinting;
 use super::types::{DisplayQuality, Frame};
 use super::{
     Affine, BezPath, BlendMode, Compose, Item, Mix, Rect, RenderContext, Renderer, Shape, StrokeAlign, StrokeType, colorize, images, kurbo,
@@ -207,11 +208,10 @@ pub fn stroke_geometry(st: &designcraft_doc::Stroke, kind: &designcraft_doc::Str
     }
 }
 
-/// Whether the renderer paints a stroke's undashed gap band: a stroke type with a gap whose colour resolves, on a path it
-/// does not cut to one side of the outline.
-pub fn gap_band_painted(kind: &designcraft_doc::StrokeType, gap: bool, closed: bool, align: designcraft_doc::StrokeAlign) -> bool {
-    use designcraft_doc::{StrokeAlign, StrokeType};
-    gap && !matches!(kind, StrokeType::Solid) && !matches!(align, StrokeAlign::Inside | StrokeAlign::Outside if closed)
+/// Whether the renderer paints `st`'s undashed gap band when its gap colour resolves: a stroke that leaves gaps, on a path
+/// it does not cut to one side of the outline.
+fn gap_band_painted(st: &designcraft_doc::Stroke, kind: &StrokeType, length: f64, closed: bool) -> bool {
+    kind.leaves_gaps(st.weight, length) && !matches!(st.align, StrokeAlign::Inside | StrokeAlign::Outside if closed)
 }
 
 /// One region of a stroke's painted band, filled by the nonzero rule, kept to the inside (`Some(true)`) or outside
@@ -277,7 +277,7 @@ fn bands_along(
     let stroke = stroke_geometry(st, kind, length);
     let outline = |stroke: &kurbo::Stroke| kurbo::stroke(bp.iter(), stroke, &kurbo::StrokeOpts::default(), 0.05);
     let mut bands = Vec::new();
-    if gap_band_painted(kind, gap, closed, st.align) {
+    if gap && gap_band_painted(st, kind, length, closed) {
         let undashed = kurbo::Stroke { dash_pattern: Default::default(), start_cap: kurbo::Cap::Butt, end_cap: kurbo::Cap::Butt, ..stroke.clone() };
         bands.push(StrokeBand { region: outline(&undashed), side: None });
     }
@@ -318,33 +318,64 @@ impl Renderer {
         // Arrowheads: the path is shortened under them; they're drawn after it.
         let arrows = designcraft_doc::arrow::apply(bp, st, closed);
         let bp = arrows.as_ref().map_or(bp, |a| &a.0);
-        // Gap colour under dashes and dots: the whole path, undashed.
-        let gap = if matches!(kind, StrokeType::Solid) { None } else { f.doc.resolve_color(&st.gap_swatch, st.gap_tint) };
-        if let Some(g) = gap
-            && !matches!(st.align, StrokeAlign::Inside | StrokeAlign::Outside if closed)
+        // Gap colour under dashes, dots and stripes: the whole path, undashed.
+        if gap_band_painted(st, &kind, length, closed)
+            && let Some(g) = f.doc.resolve_color(&st.gap_swatch, st.gap_tint)
         {
-            let op = overprints(f, &st.gap_swatch, st.gap_tint, st.gap_overprint);
-            if op {
-                ctx.set_transform(Affine::IDENTITY);
-                ctx.push_layer(None, Some(BlendMode::new(Mix::Multiply, Compose::SrcOver)), None, None, None);
-                ctx.set_transform(f.view * xf);
-            }
-            ctx.set_paint(color_of(&g, 1.0));
-            ctx.set_stroke(kurbo::Stroke {
-                dash_pattern: Default::default(),
-                start_cap: kurbo::Cap::Butt,
-                end_cap: kurbo::Cap::Butt,
-                ..stroke.clone()
+            overprinting(ctx, overprints(f, &st.gap_swatch, st.gap_tint, st.gap_overprint), |ctx| {
+                ctx.set_paint(color_of(&g, 1.0));
+                ctx.set_stroke(kurbo::Stroke {
+                    dash_pattern: Default::default(),
+                    start_cap: kurbo::Cap::Butt,
+                    end_cap: kurbo::Cap::Butt,
+                    ..stroke.clone()
+                });
+                ctx.stroke_path(bp);
             });
-            ctx.stroke_path(bp);
-            if op {
-                ctx.pop_layer();
-            }
             set_fill_paint(ctx, f.doc, &paint, bounds);
         }
-        // Stripes, wavy and hash strokes are fills (along the path's centre line).
-        if let Some(o) = kind.outline(bp, st.weight, 0.05 * f.px) {
-            ctx.fill_path(&o);
+        // Overprint Stroke covers the stroke and its arrowheads, not the gap colour, which has its own setting.
+        overprinting(ctx, overprints(f, &st.swatch, st.tint, st.overprint), |ctx| {
+            // Stripes, wavy and hash strokes are fills (along the path's centre line).
+            if let Some(o) = kind.outline(bp, st.weight, 0.05 * f.px) {
+                ctx.fill_path(&o);
+                for h in arrows.iter().flat_map(|a| &a.1) {
+                    match h.outline {
+                        Some(w) => {
+                            ctx.set_stroke(kurbo::Stroke::new(w).with_join(kurbo::Join::Miter));
+                            ctx.stroke_path(&h.path);
+                        }
+                        None => ctx.fill_path(&h.path),
+                    }
+                }
+                return;
+            }
+            match st.align {
+                StrokeAlign::Inside if closed => {
+                    // Clip a double-width stroke to the path.
+                    ctx.push_clip_layer(bp);
+                    ctx.set_stroke(kurbo::Stroke { width: st.weight * 2.0, ..stroke });
+                    ctx.stroke_path(bp);
+                    ctx.pop_layer();
+                }
+                StrokeAlign::Outside if closed => {
+                    // Subtract the filled path from a double-width stroke. Combining a stroked
+                    // outline (already hollow) with the path using even-odd would paint its centre.
+                    // Isolate the stroke so the subtraction leaves the item's fill/content and
+                    // backdrop intact; the same nonzero fill rule also preserves compound holes.
+                    ctx.push_layer(None, None, None, None, None);
+                    ctx.set_stroke(kurbo::Stroke { width: st.weight * 2.0, ..stroke });
+                    ctx.stroke_path(bp);
+                    ctx.push_layer(None, Some(BlendMode::new(Mix::Normal, Compose::DestOut)), None, None, None);
+                    ctx.fill_path(bp);
+                    ctx.pop_layer();
+                    ctx.pop_layer();
+                }
+                _ => {
+                    ctx.set_stroke(stroke);
+                    ctx.stroke_path(bp);
+                }
+            }
             for h in arrows.iter().flat_map(|a| &a.1) {
                 match h.outline {
                     Some(w) => {
@@ -354,43 +385,7 @@ impl Renderer {
                     None => ctx.fill_path(&h.path),
                 }
             }
-            return;
-        }
-        match st.align {
-            StrokeAlign::Inside if closed => {
-                // Clip a double-width stroke to the path.
-                ctx.push_clip_layer(bp);
-                ctx.set_stroke(kurbo::Stroke { width: st.weight * 2.0, ..stroke });
-                ctx.stroke_path(bp);
-                ctx.pop_layer();
-            }
-            StrokeAlign::Outside if closed => {
-                // Subtract the filled path from a double-width stroke. Combining a stroked
-                // outline (already hollow) with the path using even-odd would paint its centre.
-                // Isolate the stroke so the subtraction leaves the item's fill/content and
-                // backdrop intact; the same nonzero fill rule also preserves compound holes.
-                ctx.push_layer(None, None, None, None, None);
-                ctx.set_stroke(kurbo::Stroke { width: st.weight * 2.0, ..stroke });
-                ctx.stroke_path(bp);
-                ctx.push_layer(None, Some(BlendMode::new(Mix::Normal, Compose::DestOut)), None, None, None);
-                ctx.fill_path(bp);
-                ctx.pop_layer();
-                ctx.pop_layer();
-            }
-            _ => {
-                ctx.set_stroke(stroke);
-                ctx.stroke_path(bp);
-            }
-        }
-        for h in arrows.iter().flat_map(|a| &a.1) {
-            match h.outline {
-                Some(w) => {
-                    ctx.set_stroke(kurbo::Stroke::new(w).with_join(kurbo::Join::Miter));
-                    ctx.stroke_path(&h.path);
-                }
-                None => ctx.fill_path(&h.path),
-            }
-        }
+        });
     }
 
     /// Draw a placed graphic, inside its clipping path when it has one.

@@ -245,7 +245,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Duplicate Spread",
             ["Layout", "Pages"],
             None,
-            "{spread, atEnd?: bool (Duplicate Spread at End of Document; the Pages panel's New Page button takes a dropped page there), to?: page index the copied pages move to in the same undo step (the Pages panel's Alt-drag)} or {spreads: [0-based spread indices], atEnd?: bool (Duplicate Spreads at End of Document)} → {page: the copy's first page (0-based)} — the spread's pages (size, margins, columns, guides, liquid rule) and items",
+            "{spread, atEnd?: bool (Duplicate Spread at End of Document; the Pages panel's New Page button takes a dropped page there), to?: page index the copied pages move to in the same undo step (the Pages panel's Alt-drag)} or {spreads: [0-based spread indices], atEnd?: bool (Duplicate Spreads at End of Document)} → {page: the copy's first page (0-based)} — the spread's pages (size, margins, columns, guides, liquid rule, trap preset) and items",
             has_doc,
             |s, p| {
                 const ID: &str = "layout.pages.duplicateSpread";
@@ -459,7 +459,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Document Setup…",
             ["File"],
             Some("Cmd+Alt+P"),
-            "{width?, height?, pages?: count, startPage?: n, facingPages?, binding?: leftToRight|rightToLeft, intent?: print|web|mobile, margins?: n | {top, bottom, inside, outside} (every page and parent page), bleed?, slug?: n | [top, bottom, inside, outside], adjustLayout?: bool (unlocked objects and ruler guides follow the new page size and margins; locked items, items on locked layers and locked guides keep their size and their place on the page)} → the document setup (margins: the first page's)",
+            "{width?, height?, pages?: count, startPage?: n, facingPages?, binding?: leftToRight|rightToLeft, intent?: print|web|mobile, margins?: n | {top, bottom, inside, outside} (every page and parent page), bleed?, slug?: n | [top, bottom, inside, outside], adjustLayout?: bool (unlocked objects and ruler guides follow the new page size and margins; locked items, items on locked layers and locked guides keep their size and their place on the page), compositionRevision?: 2 (as doc.setCompositionRevision sets it)} → the document setup (margins: the first page's; compositionRevision: which composition rules lay out its text)",
             has_doc,
             |s, p| {
                 const ID: &str = "layout.documentSetup";
@@ -475,6 +475,9 @@ pub fn specs() -> Vec<CommandSpec> {
                 let intent: Option<designcraft_doc::Intent> = p.get("intent").and_then(|v| serde_json::from_value(v.clone()).ok());
                 let pages = p.get("pages").and_then(Value::as_u64).map(|n| n.clamp(1, 9999) as usize);
                 let adjust = p.get("adjustLayout").and_then(Value::as_bool).unwrap_or(false);
+                let current = s.doc()?.doc.composition_revision();
+                let revision =
+                    p.get("compositionRevision").map(|v| crate::cmd::composition::requested_revision(ID, current, Some(v), false)).transpose()?;
                 s.edit(|d, _| {
                     let before_state = adjust.then(|| {
                         let before = margin_boxes(d);
@@ -496,6 +499,9 @@ pub fn specs() -> Vec<CommandSpec> {
                     }
                     if let Some(b) = slug {
                         d.settings.slug = b;
+                    }
+                    if let Some(r) = revision {
+                        d.settings.composition_revision = r;
                     }
                     if let Some(i) = intent {
                         d.settings.intent = i;
@@ -1272,6 +1278,7 @@ fn configure_copied_spread_pages(d: &mut designcraft_doc::Document, sp: &designc
         // A copy on the other side of the spine has its dragged columns mirrored.
         let columns = pg.columns_from(src);
         (pg.width, pg.height, pg.margins, pg.columns, pg.liquid) = (src.width, src.height, src.margins, columns, src.liquid);
+        pg.trap_preset = src.trap_preset.clone();
         nsp.relayout();
     }
 }

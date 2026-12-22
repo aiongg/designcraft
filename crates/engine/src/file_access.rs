@@ -164,6 +164,20 @@ impl AutomationRoots {
     }
 }
 
+impl AutomationRoots {
+    /// May the folder at `path` be deleted with everything in it? It must be writable, and hold no
+    /// folder nothing may be written in ([`AutomationRoots::denying_writes_in`]).
+    pub fn check_replace(&self, path: &Path) -> Result<(), String> {
+        self.check(path, Access::Write)?;
+        let folders: Vec<&Path> = self.write.iter().map(|r| r.resolved.as_path()).collect();
+        let resolved = resolve(path, &folders)?;
+        if self.no_write.iter().any(|dir| inside(dir, &resolved)) {
+            return Err(format!("automation path rejected: it holds the app's settings folder: {}", path.display()));
+        }
+        Ok(())
+    }
+}
+
 /// Where the roots are in force on a thread ([`confine`], [`unconfined`]).
 #[derive(Clone, Debug)]
 enum Scope {
@@ -246,6 +260,11 @@ pub fn check_read(path: impl AsRef<Path>) -> Result<(), String> {
 /// May `path` be written here? Always, without roots in force.
 pub fn check_write(path: impl AsRef<Path>) -> Result<(), String> {
     current().map_or(Ok(()), |r| r.check(path, Access::Write))
+}
+
+/// May the folder at `path` be deleted with everything in it here? Always, without roots in force.
+pub fn check_replace(path: impl AsRef<Path>) -> Result<(), String> {
+    current().map_or(Ok(()), |r| r.check_replace(path.as_ref()))
 }
 
 /// `path` made absolute with its links followed; for a path that doesn't exist (yet), its nearest

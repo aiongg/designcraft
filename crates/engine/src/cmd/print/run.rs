@@ -18,11 +18,13 @@ use super::paper::{Ask, Sheets};
 use super::selection::{self, visible_jobs};
 use super::separation::Separation;
 #[cfg(not(target_arch = "wasm32"))]
-use super::separation::{self, Pages, plates::PlateMaker};
+use super::separation::{self, Pages, plates::PlateMaker, traps};
 use super::{PageOrder, bitmap, build_job, color, groups};
 #[cfg(not(target_arch = "wasm32"))]
 use super::{grayscale, ink_notes, proof_pages};
 use crate::cmd::{bad, export};
+#[cfg(not(target_arch = "wasm32"))]
+use crate::trapping::plates::Estimate;
 use crate::{Result, Session};
 
 pub(super) fn print(s: &mut Session, p: &Value) -> Result<Value> {
@@ -137,6 +139,7 @@ pub(super) fn print_within(
         craft_print::Job { driver_settings, ..base_job }
     };
     let sheets = Sheets::find("file.print", p, &sheet_keys, Ask::Printer, backend)?;
+    let preflight = crate::cmd::preflight::gate(s, "file.print", p)?;
     // In groups of `pagesPerJob`.
     let jobs = visible_jobs(d, &s.cache, p, &opts, &order)?;
     let ink_warnings = ink_notes::warnings(&ink_notes::of_job(s, d, p, &colors, &opts, &jobs.list)?);
@@ -148,21 +151,38 @@ pub(super) fn print_within(
     let destination = colors.plates_into(d);
     let budget = &RasterBudget::new(limit);
     let maker = PlateMaker { doc: &ink_doc, settings: &separation, inks: &inks, destination, budget, stop: &|| false };
+    // A page that can't be trapped stops the print before any page is made.
+    let mut trap_estimate: Option<Estimate> = None;
+    if separation.traps {
+        let refused = |e: String| bad("file.print", e);
+        for (_, pages) in &parts {
+            let sheets = traps::sheets(d, &opts, pages.as_deref()).map_err(refused)?;
+            let estimate = traps::estimate(&ink_doc, &sheets, separation.dpi).map_err(refused)?;
+            if let Some(estimate) = estimate.filter(|estimate| trap_estimate.is_none_or(|most| estimate.memory > most.memory)) {
+                trap_estimate = Some(estimate);
+            }
+        }
+    }
     let mut pictures = Pictures {
         doc: d,
         maker,
         proof: colors.proof.as_ref(),
         bitmap,
-        spreads: opts.spreads,
+        opts: &opts,
         dry,
         sources: None,
         bitmap_pages: Vec::new(),
         plate_pages: Vec::new(),
+        trap_pages: Vec::new(),
     };
     let mut out = Value::Null;
     let (mut total_pages, mut total_sheets, mut total_bytes) = (0usize, 0usize, 0usize);
     let mut paper = Value::Null;
-    let (mut titles, mut warnings) = (Vec::new(), colors.warnings().into_iter().map(str::to_owned).collect::<Vec<_>>());
+    let overprint = separation.pages == Pages::Overprint;
+    let note = overprint.then(|| designcraft_pdf::inks::simulate_note(&ink_doc, str::to_owned)).flatten();
+    let (mut titles, mut warnings) = (Vec::new(), Vec::from_iter(note));
+    warnings.extend(preflight);
+    warnings.extend(colors.warnings().into_iter().map(str::to_owned));
     warnings.extend(selection::plate_warnings(p, &opts)?.into_iter().map(str::to_owned));
     warnings.extend(separation::left_out(base.as_ref(), p, &separation).map(str::to_owned));
     if jobs.mixed {
@@ -250,8 +270,12 @@ pub(super) fn print_within(
         let spots = if base_job.grayscale { "grey" } else { "RGB" };
         warnings.push(format!("Print as Bitmap: pages are printed as pictures; text is not selectable and spot colours are {spots}"));
     }
-    let Pictures { bitmap_pages, plate_pages, .. } = pictures;
+    let Pictures { bitmap_pages, plate_pages, trap_pages, .. } = pictures;
+    if separation.traps {
+        warnings.extend(traps::job_warnings(&trap_pages));
+    }
     warnings.extend(picture_warnings(&separation, bitmap.is_some(), opts.standard));
+    warnings.extend(separation.shape_warnings(&inks));
     warnings.extend(groups::size_warning(ready.iter().map(|(pdf, _)| pdf.len()).max().unwrap_or(0), ready.len()));
     out["graphics"] = json!({"sendData": send.id(), "replaced": replaced});
     out["fonts"] = json!({"mode": fonts.id(), "subsetFallbacks": subset_fallbacks});
@@ -265,6 +289,11 @@ pub(super) fn print_within(
             "negative": separation.film.negative,
             "output": if separation.pages == Pages::Proof { "proof" } else { "plates" },
         }),
+    };
+    out["trapping"] = match separation.pages {
+        Pages::Composite | Pages::Overprint => json!({"mode": "off", "reason": "composite output"}),
+        Pages::Plates | Pages::Proof if separation.traps => traps::report(trap_pages, trap_estimate),
+        Pages::Plates | Pages::Proof => json!({"mode": "off"}),
     };
     out["bitmap"] = bitmap.map_or(Value::Null, |dpi| json!({"dpi": dpi, "pages": bitmap_pages}));
     out["pages"] = json!(total_pages);
@@ -309,12 +338,15 @@ struct Pictures<'a> {
     proof: Option<&'a PrintProof>,
     /// The resolution of Print as Bitmap.
     bitmap: Option<f64>,
-    spreads: bool,
+    /// The settings of the jobs' PDFs, without their pages.
+    opts: &'a designcraft_pdf::PdfOptions,
     dry: bool,
     /// The job's page each page of its PDF was made of, when the pages are plates.
     sources: Option<Vec<usize>>,
     bitmap_pages: Vec<Value>,
     plate_pages: Vec<Value>,
+    /// What the traps of each page came to.
+    trap_pages: Vec<Value>,
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -339,18 +371,20 @@ impl Pictures<'_> {
         printed: Option<Vec<usize>>,
     ) -> std::result::Result<(), String> {
         let film = self.maker.settings.film;
+        let sheets = self.maker.settings.traps.then(|| traps::sheets(self.doc, self.opts, printed.as_deref())).transpose()?;
         let names = || -> Vec<String> {
             let printed = printed.unwrap_or_else(|| (0..self.doc.page_count()).collect());
             let name = |sheet: &Vec<usize>| sheet.iter().map(|&page| self.doc.page_name(page)).collect::<Vec<_>>().join("–");
-            groups::sheets(self.doc, &printed, self.spreads).iter().map(name).collect()
+            groups::sheets(self.doc, &printed, self.opts.spreads).iter().map(name).collect()
         };
         if self.maker.settings.pages != Pages::Composite {
-            let made = self.maker.make(&pdf.bytes, &job.title, &names())?;
+            let made = self.maker.make(&pdf.bytes, &job.title, &names(), sheets.as_deref())?;
             pdf.bytes = made.pdf.unwrap_or_default();
             pdf.pages = made.pages;
             self.sources = Some(made.sources);
             pdf.warnings.extend(made.warnings);
             self.plate_pages.extend(made.reports);
+            self.trap_pages.extend(made.traps);
         } else if let Some(dpi) = self.proof.map(|proof| proof.dpi).or(self.bitmap) {
             let names = names();
             let budget = self.maker.budget;

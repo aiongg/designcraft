@@ -15,6 +15,7 @@ use designcraft_geom::{Unit, format_measure};
 use egui::{Pos2, Rect, Vec2, pos2, vec2};
 use serde_json::{Value, json};
 
+use super::separations::PlacedInks;
 use super::setup::{PaperChoice, paper_choice};
 use super::textures::{PagePicture, PageTextures, Pages};
 use super::{add_paper, color, job_params, refusal, setup};
@@ -161,6 +162,8 @@ impl Preview {
         // The dialog has asked the printer already; with its name, the query would ask again and wait.
         params["printer"] = Value::Null;
         params["media"] = Value::Null;
+        // The placed files are read in the background.
+        params["placedInks"] = PlacedInks::Known.id().into();
         add_paper(&paper, &mut params);
         let source = Source { doc, params, paper, language: app.ui.language.clone() };
         if self.shown.as_ref().is_some_and(|(made_from, _)| *made_from == source) {

@@ -39,7 +39,7 @@ use serde_json::{Value, json};
 /// Document › Footnote Options.
 pub(crate) const FOOTNOTE_OPTIONS: Form = Form::new(footnote_options).opens_at_width();
 /// Type › Paragraph Rules.
-pub(crate) const PARAGRAPH_RULES: Form = Form::new(paragraph_rules);
+pub(crate) const PARAGRAPH_RULES: Form = Form::new(paragraph_rules).footer(paragraph_rules_preview);
 /// Type › Justification.
 pub(crate) const JUSTIFICATION: Form = Form::new(justification);
 /// Type › Hyphenation Settings, with its live preview.
@@ -98,17 +98,19 @@ pub(super) struct Spec {
     unit: Option<String>,
     /// Emptying the field is an edit (an attribute that may be unset).
     clearable: bool,
+    /// The most decimals the field shows; `None` for the framework's own.
+    decimals: Option<usize>,
 }
 
 impl Spec {
     /// Whole numbers from `least` to `most`.
     pub(super) fn whole(least: f64, most: f64) -> Self {
-        Spec { range: (least, most), scale: 1.0, whole: true, unit: None, clearable: false }
+        Spec { range: (least, most), scale: 1.0, whole: true, unit: None, clearable: false, decimals: None }
     }
 
     /// Numbers from `least` to `most`.
     pub(super) fn real(least: f64, most: f64) -> Self {
-        Spec { range: (least, most), scale: 1.0, whole: false, unit: None, clearable: false }
+        Spec { range: (least, most), scale: 1.0, whole: false, unit: None, clearable: false, decimals: None }
     }
 
     /// Shown `scale` times the stored value.
@@ -128,6 +130,12 @@ impl Spec {
         self
     }
 
+    /// Showing at most `decimals` decimals.
+    pub(super) fn decimals(mut self, decimals: usize) -> Self {
+        self.decimals = Some(decimals);
+        self
+    }
+
     /// With `unit` after the number.
     pub(super) fn unit(mut self, unit: impl Into<String>) -> Self {
         self.unit = Some(unit.into());
@@ -143,6 +151,12 @@ pub(super) fn field(ui: &mut Ui, label: &str, salt: &str, mut body: impl FnMut(&
 /// A number field over `shown` (in stored units): the value stored after an edit that committed, kept inside the range.
 /// The outer `Option` is the edit; the inner one is kept for callers that match `Some(Some(value))`.
 pub(super) fn number_edit(ui: &mut Ui, salt: &str, label: &str, shown: Option<f64>, spec: &Spec, enabled: bool) -> Option<Option<f64>> {
+    number_edit_held(ui, salt, label, shown, spec, enabled).0
+}
+
+/// [`number_edit`], and whether a number typed outside the range was held to it in this pass, also when that left the
+/// value as it was.
+pub(super) fn number_edit_held(ui: &mut Ui, salt: &str, label: &str, shown: Option<f64>, spec: &Spec, enabled: bool) -> (Option<Option<f64>>, bool) {
     let scaled = shown.map(|v| v * spec.scale);
     let mut field = NumberField::new(label.to_owned(), Bind::given(scaled))
         .id_salt(("text_form_number", salt.to_owned()))
@@ -159,8 +173,13 @@ pub(super) fn number_edit(ui: &mut Ui, salt: &str, label: &str, shown: Option<f6
         Some(unit) => field = field.unit(unit.to_owned()),
         None => {}
     }
-    let landed = field.show(ui).edit.events.landed().copied()?;
-    match landed {
+    if let Some(decimals) = spec.decimals {
+        field = field.max_decimals(decimals);
+    }
+    let out = field.show(ui);
+    let held = out.out_of_range.is_some();
+    let Some(landed) = out.edit.events.landed().copied() else { return (None, held) };
+    let edit = match landed {
         Some(value) if value.is_finite() => {
             let value = value.clamp(spec.range.0, spec.range.1);
             // Adding 0.0 turns a rounded -0 into 0.
@@ -169,7 +188,8 @@ pub(super) fn number_edit(ui: &mut Ui, salt: &str, label: &str, shown: Option<f6
         }
         None if spec.clearable && scaled.is_some() => Some(None),
         _ => None,
-    }
+    };
+    (edit, held)
 }
 
 /// A number attribute: an edit is stored as the attribute's own number (an integer for a whole count).
@@ -188,6 +208,20 @@ pub(super) fn number(ui: &mut Ui, d: &mut Dialog, a: &Attrs, key: &str, label: &
 /// A measure field over `shown` (points), in `unit`: the points stored after an edit that committed, kept inside
 /// `range`. A text that is no measure leaves the value as it was.
 pub(super) fn measure_edit(ui: &mut Ui, salt: &str, label: &str, shown: Option<f64>, unit: Unit, range: (f64, f64), enabled: bool) -> Option<f64> {
+    measure_edit_held(ui, salt, label, shown, unit, range, enabled).0
+}
+
+/// [`measure_edit`], and whether a length typed outside the range was held to it in this pass, also when that left the
+/// value as it was.
+pub(super) fn measure_edit_held(
+    ui: &mut Ui,
+    salt: &str,
+    label: &str,
+    shown: Option<f64>,
+    unit: Unit,
+    range: (f64, f64),
+    enabled: bool,
+) -> (Option<f64>, bool) {
     let text = shown.map(|v| format_measure(v, unit)).unwrap_or_default();
     // The step halves before the field, as the number fields beside it have.
     let (mut stepped, mut ended) = (None, None);
@@ -208,11 +242,11 @@ pub(super) fn measure_edit(ui: &mut Ui, salt: &str, label: &str, shown: Option<f
     });
     if let Some(by) = stepped {
         let value = (shown.unwrap_or(0.0) + by).clamp(range.0, range.1);
-        return shown.is_none_or(|before| (before - value).abs() > 1e-9).then_some(value);
+        return (shown.is_none_or(|before| (before - value).abs() > 1e-9).then_some(value), false);
     }
-    let after = ended?;
-    let value = parse_measure(&after, unit).ok().filter(|v| v.is_finite())?.clamp(range.0, range.1);
-    shown.is_none_or(|before| (before - value).abs() > 1e-9).then_some(value)
+    let Some(typed) = ended.and_then(|after| parse_measure(&after, unit).ok()).filter(|v| v.is_finite()) else { return (None, false) };
+    let value = typed.clamp(range.0, range.1);
+    (shown.is_none_or(|before| (before - value).abs() > 1e-9).then_some(value), value != typed)
 }
 
 /// A measure attribute, in points.
@@ -624,6 +658,8 @@ fn footnote_options(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<
                         FieldGroup::new(tr("Rule Above")).id_salt("footnote_rule").show(ui, |ui, _| {
                             field(ui, &tr("Weight:"), "rule.weight", |ui| text(ui, d, &a, "rule.weight", &tr("Weight:"), true));
                             field(ui, &tr("Color:"), "rule.color", |ui| choice(ui, d, &a, "rule.color", &tr("Color:"), &swatches, true));
+                            let on = d.b("rule.on");
+                            check(ui, d, &a, "rule.overprint", &tr("Overprint Stroke"), on);
                             for (key, caption) in [("rule.width", "Width:"), ("rule.offset", "Offset:"), ("rule.leftIndent", "Left Indent:")] {
                                 field(ui, &tr(caption), key, |ui| text(ui, d, &a, key, &tr(caption), true));
                             }
@@ -760,8 +796,17 @@ fn custom_marks(ui: &mut Ui, d: &mut Dialog, a: &Attrs, lang: &str, char_styles:
 
 fn paragraph_rules(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bool> {
     let current = d.fields.get("current").cloned().unwrap_or_default();
-    rules_form(app, ui, d, "", &current);
+    Stack::new().id_salt("paragraph_rules_dialog").fill_width().show(ui, |ui, _| {
+        rules_form(app, ui, d, "", &current);
+        if let Some(status) = d.fields.get("status").and_then(Value::as_str).map(str::to_owned) {
+            message(ui, crate::i18n::tr(&app.ui.language, &status), true);
+        }
+    });
     None
+}
+
+fn paragraph_rules_preview(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) {
+    super::paragraph_forms::preview_footer(app, ui, d, "Paragraph Rules");
 }
 
 /// Paragraph Rules (the dialog, and the Paragraph Style Options section): Rule Above or Rule Below, chosen at the top.
@@ -797,6 +842,7 @@ pub(crate) fn rules_form(app: &DesignApp, ui: &mut Ui, d: &mut Dialog, prefix: &
         .or_else(|| types.iter().position(|k| *k == kind));
     let colors = Swatches::new(doc.map(|d| &**d), Some(tr("Text Color")));
     let swatches = Swatches::new(doc.map(|d| &**d), None);
+    let revision = doc.map_or(designcraft_doc::CURRENT_COMPOSITION_REVISION, |doc| doc.composition_revision());
     let gaps = !matches!(kind, StrokeType::Solid);
     let gap_color = a.get(d, "gapColor").as_str().unwrap_or(designcraft_color::swatch::NONE).to_owned();
     let widths = [(json!(true), tr("Column")), (json!(false), tr("Text"))];
@@ -812,23 +858,66 @@ pub(crate) fn rules_form(app: &DesignApp, ui: &mut Ui, d: &mut Dialog, prefix: &
             }
             check(ui, d, &a, "on", &tr("Rule On"), true);
         });
-        // Two columns of paired fields, as the native dialog's: Weight beside Type, Color beside Tint, Gap Color beside
-        // Gap Tint, Width beside Offset and Left beside Right Indent. Each column lines up its own labels.
-        Row::new().id_salt(("paragraph_rules_columns", which)).fill_width().gap(Gap::Section).show(ui, |ui, _| {
-            FieldGroup::new(tr("Paragraph Rules")).id_salt(("paragraph_rules_fields", which)).show(ui, |ui, _| {
-                field(ui, &tr("Weight:"), "weight", |ui| number(ui, d, &a, "weight", &tr("Weight:"), &Spec::real(0.0, 1000.0).unit("pt"), on));
+        // Rows of two columns of paired fields, as the native dialog's: Weight beside Type and Color beside Tint, Gap Color
+        // beside Gap Tint, Width beside Offset and Left beside Right Indent. Each overprint check box follows the colour
+        // and tint it is for.
+        Row::new().id_salt(("paragraph_rules_stroke", which)).fill_width().gap(Gap::Section).show(ui, |ui, _| {
+            FieldGroup::new(tr("Paragraph Rules")).id_salt(("paragraph_rules_stroke_color", which)).show(ui, |ui, _| {
+                field(ui, &tr("Weight:"), "weight", |ui| {
+                    number(ui, d, &a, "weight", &tr("Weight:"), &Spec::real(0.0, designcraft_doc::MAX_RULE_WEIGHT).unit("pt"), on);
+                });
                 field(ui, &tr("Color:"), "color", |ui| {
                     if let Some(picked) = swatch_choice(ui, d, &a, "color", &tr("Color:"), &colors, on) {
                         a.set(d, "color", picked);
                     }
                 });
-                // A solid rule has no gaps.
+            });
+            FieldGroup::new(tr("Paragraph Rules")).id_salt(("paragraph_rules_stroke_type", which)).show(ui, |ui, _| {
+                field(ui, &tr("Type:"), "type", |ui| {
+                    if let Some(picked) = select_at(ui, &a.field("type"), &tr("Type:"), &type_captions, type_at, None, on)
+                        && let Some(kind) = types.get(picked)
+                    {
+                        a.set(d, "type", serde_json::to_value(kind).unwrap_or_default());
+                    }
+                });
+                field(ui, &tr("Tint:"), "tint", |ui| {
+                    // A colour drawn without a tint reads 100%, and the saved tint stays.
+                    let tinted = !a.get(d, "color").as_str().is_some_and(|color| designcraft_doc::rule_color_ignores_tint(color, revision));
+                    let shown = if tinted { tint(a.get(d, "tint")) } else { Some(1.0) };
+                    if let Some(Some(v)) =
+                        number_edit(ui, &a.field("tint"), &tr("Tint:"), shown, &Spec::whole(0.0, 100.0).scaled(100.0).unit("%"), on && tinted)
+                    {
+                        a.set(d, "tint", json!(v.clamp(0.0, 1.0)));
+                    }
+                });
+            });
+        });
+        check(ui, d, &a, "overprint", &tr("Overprint Stroke"), on);
+        // A solid rule has no gaps, and a rule with no gap colour has [None] there, as the rule is drawn.
+        let gap_painted = on && gaps && gap_color != designcraft_color::swatch::NONE;
+        Row::new().id_salt(("paragraph_rules_gap", which)).fill_width().gap(Gap::Section).show(ui, |ui, _| {
+            FieldGroup::new(tr("Paragraph Rules")).id_salt(("paragraph_rules_gap_color", which)).show(ui, |ui, _| {
                 field(ui, &tr("Gap Color:"), "gapColor", |ui| {
-                    // A rule with no gap colour has [None] there, as the rule is drawn.
                     if let Some(picked) = swatch_value(ui, &a.field("gapColor"), &tr("Gap Color:"), &swatches, &json!(gap_color), on && gaps) {
                         a.set(d, "gapColor", picked);
                     }
                 });
+            });
+            FieldGroup::new(tr("Paragraph Rules")).id_salt(("paragraph_rules_gap_tint", which)).show(ui, |ui, _| {
+                field(ui, &tr("Gap Tint:"), "gapTint", |ui| {
+                    // A full gap tint is left out of the rule's JSON: it reads 100%.
+                    let shown = Some(a.get(d, "gapTint").as_f64().unwrap_or(1.0));
+                    if let Some(Some(v)) =
+                        number_edit(ui, &a.field("gapTint"), &tr("Gap Tint:"), shown, &Spec::whole(0.0, 100.0).scaled(100.0).unit("%"), gap_painted)
+                    {
+                        a.set(d, "gapTint", json!(v.clamp(0.0, 1.0)));
+                    }
+                });
+            });
+        });
+        check(ui, d, &a, "gapOverprint", &tr("Overprint Gap"), gap_painted);
+        Row::new().id_salt(("paragraph_rules_place", which)).fill_width().gap(Gap::Section).show(ui, |ui, _| {
+            FieldGroup::new(tr("Paragraph Rules")).id_salt(("paragraph_rules_width", which)).show(ui, |ui, _| {
                 field(ui, &tr("Width:"), "columnWidth", |ui| {
                     let column = a.get(d, "columnWidth").as_bool().unwrap_or(true);
                     let at = Some(usize::from(!column));
@@ -839,32 +928,7 @@ pub(crate) fn rules_form(app: &DesignApp, ui: &mut Ui, d: &mut Dialog, prefix: &
                 });
                 field(ui, &tr("Left Indent:"), "leftIndent", |ui| measure(ui, d, &a, "leftIndent", &tr("Left Indent:"), h_units, on));
             });
-            FieldGroup::new(tr("Paragraph Rules")).id_salt(("paragraph_rules_fields_paired", which)).show(ui, |ui, _| {
-                field(ui, &tr("Type:"), "type", |ui| {
-                    if let Some(picked) = select_at(ui, &a.field("type"), &tr("Type:"), &type_captions, type_at, None, on)
-                        && let Some(kind) = types.get(picked)
-                    {
-                        a.set(d, "type", serde_json::to_value(kind).unwrap_or_default());
-                    }
-                });
-                field(ui, &tr("Tint:"), "tint", |ui| {
-                    let shown = tint(a.get(d, "tint"));
-                    if let Some(Some(v)) =
-                        number_edit(ui, &a.field("tint"), &tr("Tint:"), shown, &Spec::whole(0.0, 100.0).scaled(100.0).unit("%"), on)
-                    {
-                        a.set(d, "tint", json!(v.clamp(0.0, 1.0)));
-                    }
-                });
-                field(ui, &tr("Gap Tint:"), "gapTint", |ui| {
-                    // A full gap tint is left out of the rule's JSON: it reads 100%.
-                    let shown = Some(a.get(d, "gapTint").as_f64().unwrap_or(1.0));
-                    let enabled = on && gaps && gap_color != designcraft_color::swatch::NONE;
-                    if let Some(Some(v)) =
-                        number_edit(ui, &a.field("gapTint"), &tr("Gap Tint:"), shown, &Spec::whole(0.0, 100.0).scaled(100.0).unit("%"), enabled)
-                    {
-                        a.set(d, "gapTint", json!(v.clamp(0.0, 1.0)));
-                    }
-                });
+            FieldGroup::new(tr("Paragraph Rules")).id_salt(("paragraph_rules_offset", which)).show(ui, |ui, _| {
                 field(ui, &tr("Offset:"), "offset", |ui| measure(ui, d, &a, "offset", &tr("Offset:"), v_units, on));
                 field(ui, &tr("Right Indent:"), "rightIndent", |ui| measure(ui, d, &a, "rightIndent", &tr("Right Indent:"), h_units, on));
             });

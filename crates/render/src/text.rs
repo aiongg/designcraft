@@ -521,12 +521,14 @@ impl Renderer {
                 continue;
             }
             if let Some(c) = doc.resolve_color(&d.color, d.tint) {
-                ctx.set_transform(m);
-                ctx.set_paint(color_of(&c, 1.0));
-                match &d.path {
-                    Some(p) => ctx.fill_path(p),
-                    None => ctx.fill_rect(&d.rect),
-                }
+                overprinting(ctx, overprints(f, &d.color, d.tint, d.overprint), |ctx| {
+                    ctx.set_transform(m);
+                    ctx.set_paint(color_of(&c, 1.0));
+                    match &d.path {
+                        Some(p) => ctx.fill_path(p),
+                        None => ctx.fill_rect(&d.rect),
+                    }
+                });
             }
         }
         if !ft.tables.is_empty() {
@@ -584,10 +586,7 @@ impl Renderer {
             // can overlap a later run's rule. A per-run paint pass would still cover ink.
             for &i in &shown {
                 for (sw, tint, r) in &fg.lines[i].underlines {
-                    if let Some(c) = doc.resolve_color(sw, *tint) {
-                        ctx.set_paint(color_of(&c, 1.0));
-                        ctx.fill_rect(r);
-                    }
+                    paint_text_rule(ctx, f, sw, *tint, r);
                 }
             }
             for &i in &shown {
@@ -602,10 +601,7 @@ impl Renderer {
             }
             for &i in &shown {
                 for (sw, tint, r) in &fg.lines[i].strikes {
-                    if let Some(c) = doc.resolve_color(sw, *tint) {
-                        ctx.set_paint(color_of(&c, 1.0));
-                        ctx.fill_rect(r);
-                    }
+                    paint_text_rule(ctx, f, sw, *tint, r);
                 }
             }
         }
@@ -833,7 +829,7 @@ pub fn edge_marks(
 ) -> Vec<EdgeMark> {
     let kind = doc.stroke_kind(&s.stroke.kind);
     let mut marks = Vec::new();
-    if !matches!(kind, designcraft_doc::StrokeType::Solid) && doc.resolve_color(&s.stroke.gap_color, s.stroke.gap_tint).is_some() {
+    if kind.leaves_gaps(s.stroke.weight, s.a.distance(s.b)) && doc.resolve_color(&s.stroke.gap_color, s.stroke.gap_tint).is_some() {
         marks.push(EdgeMark::Gap(capped.0, capped.1));
     }
     match kind.outline(&kurbo::Line::new(capped.0, capped.1).to_path(0.1), s.stroke.weight, tolerance) {
@@ -852,13 +848,23 @@ fn stroke_of(doc: &designcraft_doc::Document, st: &designcraft_compose::RunStyle
 }
 
 /// Run `paint` in a Multiply layer when `overprint` is set.
-fn overprinting(ctx: &mut RenderContext, overprint: bool, paint: impl FnOnce(&mut RenderContext)) {
+pub(crate) fn overprinting(ctx: &mut RenderContext, overprint: bool, paint: impl FnOnce(&mut RenderContext)) {
     if overprint {
         ctx.push_layer(None, Some(peniko::BlendMode::new(peniko::Mix::Multiply, peniko::Compose::SrcOver)), None, None, None);
     }
     paint(ctx);
     if overprint {
         ctx.pop_layer();
+    }
+}
+
+/// An underline or strikethrough: it has no overprint attribute, so its swatch alone decides.
+fn paint_text_rule(ctx: &mut RenderContext, f: &Frame, swatch: &str, tint: f32, r: &kurbo::Rect) {
+    if let Some(c) = f.doc.resolve_color(swatch, tint) {
+        overprinting(ctx, overprints(f, swatch, tint, false), |ctx| {
+            ctx.set_paint(color_of(&c, 1.0));
+            ctx.fill_rect(r);
+        });
     }
 }
 
@@ -946,8 +952,10 @@ impl Renderer {
         }
         for (si, bp) in designcraft_compose::path_glyphs(cs, ft, path, pt) {
             let st = &cs.styles[si as usize];
-            let fill = TextPaint::of(doc, &st.fill, st.fill_tint, st.fill_gradient, area).map(|c| (c, false));
-            paint_glyphs(ctx, doc, &bp, fill, stroke_of(doc, st, area).map(|c| (c, false)), st.stroke_weight, st.stroke_behind_fill);
+            let fill = TextPaint::of(doc, &st.fill, st.fill_tint, st.fill_gradient, area)
+                .map(|c| (c, overprints(f, &st.fill, st.fill_tint, st.overprint_fill)));
+            let stroke = stroke_of(doc, st, area).map(|c| (c, overprints(f, &st.stroke, st.stroke_tint, st.overprint_stroke)));
+            paint_glyphs(ctx, doc, &bp, fill, stroke, st.stroke_weight, st.stroke_behind_fill);
             self.stats.glyphs += 1;
         }
     }

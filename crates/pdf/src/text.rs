@@ -512,7 +512,8 @@ impl Exporter<'_> {
         capped.line_to(cb);
         let Some(cp) = to_path(&capped) else { return };
         // Gap colour under dashes, dots and stripes: the whole edge, solid.
-        if !matches!(kind, designcraft_doc::StrokeType::Solid)
+        let len = seg.a.distance(seg.b);
+        if kind.leaves_gaps(st.weight, len)
             && st.gap_color != designcraft_color::swatch::NONE
             && let Some(gap) = self.swatch_color(&st.gap_color, st.gap_tint)
         {
@@ -540,7 +541,6 @@ impl Exporter<'_> {
             }
             return;
         }
-        let len = seg.a.distance(seg.b);
         let expandable = |p: &[f64]| designcraft_doc::StrokeType::expandable_dashes(p, len);
         // Through the resolved pattern, so a `Dashed` with none of its own dashes by its
         // weight here as well. Matching the raw pattern left a table edge exporting solid

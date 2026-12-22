@@ -108,7 +108,7 @@ pub(super) fn into_pictures(
     let sheets = designcraft_pdf::page_sheets(doc, opts).map_err(|e| bad(id, e.to_string()))?;
     let names: Vec<String> = sheets.into_iter().map(|sheet| sheet.label).collect();
     let title = opts.title.as_deref().unwrap_or_else(|| doc.metadata_title());
-    let made = maker.make(&report.bytes, title, &names);
+    let made = maker.make(&report.bytes, title, &names, None);
     super::pdf::stop_if(stop)?;
     let made = made.map_err(|e| {
         let help = if budget.passed() { ": export fewer pages at a time" } else { "" };

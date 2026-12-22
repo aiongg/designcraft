@@ -130,16 +130,16 @@ impl Tracked {
     }
 
     /// The gradient `edited` stands for, which the editor made from this one: a tagged stop is that stop at its new
-    /// location and midpoint; one without a tag is new and takes the colour and opacity the ramp shows there, where a
-    /// print document (`inks`) blends Lab stops as inks. Of a stop and its copy, the one that stands where the stop was
-    /// goes on as that stop.
+    /// location and midpoint; one without a tag is new and takes the colour and opacity the gradient has there. In a print
+    /// document (`inks`) that is the inks it prints there, also beside a Lab spot stop, which the ramp shows brighter: the
+    /// new stop is on no spot swatch. Of a stop and its copy, the one that stands where the stop was goes on as that stop.
     pub(crate) fn after_editor(&self, edited: &GradientStops, inks: bool) -> Tracked {
-        let shown = blended(&self.gradient, inks);
+        let printed = if inks { self.gradient.lab_as_inks(&cms::active()) } else { Cow::Borrowed(&self.gradient) };
         let mut next = Tracked { gradient: Gradient { kind: self.gradient.kind, stops: Vec::new() }, ids: Vec::new(), epoch: self.epoch };
         for (k, s) in edited.color.iter().enumerate() {
             let known = self.stop(s.tag);
             let mut stop = known.cloned().unwrap_or_else(|| {
-                let (color, opacity) = shown.sample(s.location);
+                let (color, opacity) = printed.sample(s.location);
                 GradientStop { opacity, ..GradientStop::new(s.location, color) }
             });
             let itself = known.is_some_and(|was| {
@@ -160,7 +160,8 @@ impl Tracked {
         Some((self.after_editor(&edited, inks), at))
     }
 
-    /// With a stop added at `location` (0 to 1) in the colour and opacity the ramp shows there, and the new stop's place.
+    /// With a stop added at `location` (0 to 1) in the colour and opacity [`Self::after_editor`] gives it, and the new
+    /// stop's place.
     pub(crate) fn add(&self, location: f32, inks: bool) -> Option<(Tracked, usize)> {
         self.by_rule(inks, |s, rules| stops::add(s, StopRow::Color, location, &default_sampler(StopRows::Combined), rules))
     }
@@ -282,11 +283,6 @@ impl Tracked {
         };
         Ended { tracked: now, marker, arm, edited, refused, select }
     }
-}
-
-/// `gradient` as the canvas blends it: with `inks`, in a print document, its Lab stops as inks.
-pub(crate) fn blended(gradient: &Gradient, inks: bool) -> Cow<'_, Gradient> {
-    if inks { gradient.lab_as_inks(&cms::active()) } else { Cow::Borrowed(gradient) }
 }
 
 /// What the controls of one pass ask of a gradient. All but the ramp's were shown for one marker.

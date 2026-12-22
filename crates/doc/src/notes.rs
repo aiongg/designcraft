@@ -71,11 +71,23 @@ pub struct NoteRule {
     /// Baseline offset below the top of the footnote area.
     pub offset: f64,
     pub left_indent: f64,
+    /// Overprint Stroke: the rule leaves the inks beneath it.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub overprint: bool,
 }
 
 impl Default for NoteRule {
     fn default() -> Self {
-        NoteRule { on: true, weight: 1.0, color: designcraft_color::swatch::BLACK.into(), tint: 1.0, width: 72.0, offset: 0.0, left_indent: 0.0 }
+        NoteRule {
+            on: true,
+            weight: 1.0,
+            color: designcraft_color::swatch::BLACK.into(),
+            tint: 1.0,
+            width: 72.0,
+            offset: 0.0,
+            left_indent: 0.0,
+            overprint: false,
+        }
     }
 }
 

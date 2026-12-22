@@ -1939,6 +1939,7 @@ mod paste_swatch_tests {
                 locked: false,
                 named: true,
                 hidden: false,
+                overprint: false,
                 imported: false,
                 mixed: None,
             });
@@ -2005,6 +2006,7 @@ mod paste_swatch_tests {
                     locked: false,
                     named: true,
                     hidden: false,
+                    overprint: false,
                     imported: false,
                     mixed: None,
                 });
@@ -2110,6 +2112,7 @@ mod paste_swatch_tests {
                 locked: false,
                 named: true,
                 hidden: false,
+                overprint: false,
                 imported: false,
                 mixed: None,
             });

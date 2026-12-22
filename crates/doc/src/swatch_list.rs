@@ -206,7 +206,8 @@ impl SwatchList<'_> {
             let copy = Styles::unique_name(|n| taken.contains(n), &format!("{name} copy"));
             taken.insert(copy.clone());
             let mixed = w.mixed.as_ref().map(|m| MixedInk::new(m.parts.clone()));
-            copies.push((name.clone(), Swatch { name: copy, value, locked: false, named: true, hidden: false, imported: false, mixed }));
+            let copy = Swatch { name: copy, value, locked: false, named: true, hidden: false, overprint: w.overprint, imported: false, mixed };
+            copies.push((name.clone(), copy));
         }
         Ok(copies)
     }
@@ -445,8 +446,10 @@ impl SwatchList<'_> {
             if gone.contains(base.as_str()) {
                 let stays = &self.swatches[at];
                 let color_type = stays.color_type(self.swatches).unwrap_or_default();
+                let overprint = designcraft_color::swatch::overprints_by_default(self.swatches, &merge.into);
                 if let Some(value) = shown_as_color(stays, self.swatches, color_type) {
                     self.swatches[at].value = value;
+                    self.swatches[at].overprint = overprint;
                 }
                 break;
             }
@@ -645,6 +648,13 @@ impl Document {
         self.inks.settings(name).is_some_and(|s| s.varnish) && self.swatch(name).is_some_and(is_spot_ink)
     }
 
+    /// The settings of ink `name`, the defaults when it has none, with the varnish flag only where it counts
+    /// ([`Document::is_varnish`]).
+    pub fn ink_settings(&self, name: &str) -> crate::InkSettings {
+        let stored = self.inks.settings(name).cloned().unwrap_or_else(|| crate::InkSettings::named(name));
+        crate::InkSettings { varnish: self.is_varnish(name), ..stored }
+    }
+
     /// Takes the inks of the swatches `gone` out of the Ink Manager; an ink printed on one of
     /// their plates prints on the plate `to` names, or on its own.
     fn drop_inks(&mut self, gone: &HashSet<&str>, to: impl Fn(&str) -> Option<String>) {
@@ -774,7 +784,7 @@ impl Document {
             },
         };
         let kept = || self.swatches.iter().filter(move |w| !gone.contains(w.name.as_str()));
-        let made = Swatch { name: String::new(), value, locked: false, named: false, hidden: true, imported: false, mixed };
+        let made = Swatch { name: String::new(), value, locked: false, named: false, hidden: true, overprint: false, imported: false, mixed };
         if let Some(same) = kept().filter(|w| w.hidden).chain(new.iter()).find(|w| w.same_definition(&made)) {
             return same.name.clone();
         }

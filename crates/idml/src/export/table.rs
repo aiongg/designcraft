@@ -17,6 +17,16 @@ impl<'a> Ex<'a> {
         el.set(&format!("{prefix}StrokeGapOverprint"), bool_s(s.gap_overprint));
     }
 
+    /// The overprint of a table's or table style's alternating `kind` (`Row`, `Column`) fills, which only a
+    /// swatch's default gives them.
+    pub(super) fn alt_fill_overprints(&self, el: &mut El, kind: &str, first: Option<&String>, next: Option<&String>) {
+        for (run, color) in [("Start", first), ("End", next)] {
+            if let Some(on) = color.and_then(|c| self.swatch_overprint(c)) {
+                el.set(&format!("{run}{kind}FillOverprint"), on);
+            }
+        }
+    }
+
     /// A cell's diagonal lines, Diagonal In Front and their stroke, when they are not the defaults.
     fn cell_diagonal_attrs(&self, el: &mut El, d: &designcraft_doc::CellDiagonal) {
         use designcraft_doc::DiagonalLines::{Crossed, TopLeft, TopRight};
@@ -81,6 +91,7 @@ impl<'a> Ex<'a> {
                 el.set(&format!("Start{kind}FillCount"), a.first);
                 el.set(&format!("Start{kind}FillTint"), tint_value(a.first_tint));
                 el.set(&format!("End{kind}FillColor"), self.sw(&a.next_color));
+                self.alt_fill_overprints(&mut el, kind, Some(&a.first_color), Some(&a.next_color));
                 el.set(&format!("End{kind}FillCount"), a.next);
                 el.set(&format!("End{kind}FillTint"), tint_value(a.next_tint));
                 el.set(&format!("SkipFirstAlternatingFill{kind}s"), a.skip_first);
@@ -157,6 +168,9 @@ impl<'a> Ex<'a> {
                     .attr("RotationAngle", num(cell.rotation));
                 if let Some(a) = cell.gradient_angle {
                     ce.set("GradientFillAngle", num(a));
+                }
+                if cell.fill_overprint || self.swatches_overprint {
+                    ce.set("OverprintFill", bool_s(cell.fill_overprint));
                 }
                 cell_option_attrs(&mut ce, cell);
                 self.cell_diagonal_attrs(&mut ce, &cell.diagonal);
@@ -253,11 +267,8 @@ fn row_el(id: &str, r: usize, row: &designcraft_doc::Row) -> El {
     re
 }
 
-/// A `<Cell>`'s fill overprint, graphic insets and Clip Contents to Cell switches.
+/// A `<Cell>`'s graphic insets and Clip Contents to Cell switches.
 fn cell_option_attrs(ce: &mut El, cell: &designcraft_doc::Cell) {
-    if cell.fill_overprint {
-        ce.set("OverprintFill", "true");
-    }
     // Paragraph Spacing Limit is read but not written: its IDML attribute name is not yet
     // confirmed from a file the reference application wrote.
     // A text cell keeps its graphic options for when it becomes a graphic cell.

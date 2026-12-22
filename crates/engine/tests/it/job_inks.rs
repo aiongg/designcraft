@@ -56,6 +56,17 @@ fn a_job_converts_or_keeps_spots_without_changing_the_document() {
     }
 }
 
+/// Composite CMYK has no spot plates: it converts the spots, also of a job that says to keep them.
+#[test]
+fn composite_cmyk_converts_the_spots_whatever_the_job_says() {
+    let mut s = document();
+    let mut size = |all: bool| {
+        let params = json!({"created": 1_700_000_000, "colorMode": "cmyk", "allSpotsToProcess": all, "dryRun": true});
+        run(&mut s, "file.print", params)["bytes"].clone()
+    };
+    assert_eq!(size(true), size(false));
+}
+
 #[test]
 fn a_value_that_is_not_true_or_false_is_refused() {
     let mut s = Session::new();

@@ -12,8 +12,9 @@ use designcraft_engine::cmd::{
 use serde_json::{Map, Value, json};
 
 use super::print_controls::PaperDraft;
-use super::{Dialog, link_forms, page_numbering_param};
+use super::{Dialog, page_numbering_param};
 use crate::DesignApp;
+use separations::PlacedInks;
 
 mod advanced;
 mod color;
@@ -24,6 +25,7 @@ mod ink_notes;
 mod marks_bleed;
 mod output;
 mod parts;
+pub(crate) mod placed_files;
 mod preview;
 mod separations;
 mod settings;
@@ -34,6 +36,7 @@ mod summary;
 #[cfg(test)]
 mod tests;
 mod textures;
+mod trapping;
 
 /// The dialog's id.
 pub(crate) const ID: &str = "print";
@@ -190,10 +193,13 @@ pub(super) fn defaults() -> Value {
         "separationsOutput": "plates",
         "plateResolution": DEFAULT_PRINT_PLATE_RESOLUTION,
         "screening": "default",
+        "dotShape": "round",
         "inks": [],
         "flip": "none",
         "negative": false,
         "simulateOverprint": false,
+        "trapping": "off",
+        "trapChecklist": false,
         "printSource": "document",
         "proofResolution": DEFAULT_PRINT_PROOF_RESOLUTION,
         "compressImages": false,
@@ -235,7 +241,7 @@ pub(crate) fn draft(app: &mut DesignApp, given: Value) -> Dialog {
         d.fields.insert(PRINTER_CHOSEN.into(), json!(true));
     }
     d.fields.extend(given);
-    separations::settle(app, &mut d);
+    separations::settle(app, &mut d, PlacedInks::Known);
     d
 }
 
@@ -453,7 +459,7 @@ pub(super) fn confirm(app: &mut DesignApp, mut d: Dialog) -> Result<Value, Strin
         return refuse(app, d, None, why);
     }
     // The control channel may have changed the draft since it was last shown.
-    separations::settle(app, &mut d);
+    separations::settle(app, &mut d, if save { PlacedInks::Known } else { PlacedInks::Read });
     if let Some((spec, why)) = refusal(&d) {
         return refuse(app, d, Some(spec), why);
     }
@@ -470,8 +476,8 @@ pub(super) fn confirm(app: &mut DesignApp, mut d: Dialog) -> Result<Value, Strin
             Err(why) => refuse(app, d, named_section(&why), why),
         };
     }
-    // Missing or modified links are said before printing, not after.
-    let d = match link_forms::hold_output(app, d) {
+    // Missing or modified links and preflight errors are said before printing, not after.
+    let d = match crate::preflight_output::hold_links_and_preflight(app, d) {
         Ok(d) => d,
         Err(held) => return held,
     };

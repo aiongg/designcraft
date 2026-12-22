@@ -316,14 +316,15 @@ fn tree(
                         let well = Rect::from_center_size(slot.center(), Vec2::splat(slot.width().min(slot.height()).min(most)));
                         crate::widgets::paint_chip(&cx.painter, well, color, gradient);
                     });
+                    // The percentage comes after the marks, so its width doesn't move them out of line.
+                    let row = with_marks(row, lang, swatch.marks);
                     let percent = &swatch.percent;
-                    let row = match (percent.is_empty(), lines.is_empty()) {
+                    match (percent.is_empty(), lines.is_empty()) {
                         (true, _) => row,
                         (false, true) => row.trailing_named(percent.clone(), percent.clone()),
                         // The lines name the tint, and in a list a named text would replace them as the description.
                         (false, false) => row.trailing(percent.clone()),
-                    };
-                    with_marks(row, lang, swatch.marks)
+                    }
                 }
                 RowKind::Group { open, members } => {
                     row.group(*open).icon(IconSpec::glyph(&FOLDER)).accessible_name(groups::row_label(lang, data.key.name(), *members))

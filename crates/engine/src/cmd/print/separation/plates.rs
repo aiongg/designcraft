@@ -11,15 +11,17 @@ use craft_cms::Intent;
 use craft_prepress::{Band, CmsConversion, Ink, InkId, InkSet, MAX_BANDED_PIXELS, Options, Output, Plates, Spot};
 use designcraft_color::cms;
 use designcraft_doc::Document;
-use designcraft_pdf::inks::{self, InkKind};
+use designcraft_pdf::inks::{InkKind, with_lab_spots};
 use designcraft_pdf::{DOCUMENT_CMYK, Mirror, RasterBudget, RasterPdf, RasterRows, RasterSpace};
 use serde_json::{Value, json};
 
 use super::super::color::ColorMode;
 use super::super::grayscale::{luma, page_name};
-use super::{Film, JobInk, PIXELS_PER_CELL, Pages, Separation, same_ink};
-use crate::halftone::Screen;
-use crate::separations::{lowered, printing_condition};
+use super::traps::PageTraps;
+use super::{DOT_SHAPES, Film, JobInk, PIXELS_PER_CELL, Pages, Separation, same_ink};
+use crate::halftone::{DotShape, Screen};
+use crate::separations::{clear_varnishes, lowered, printing_condition, varnish_plates};
+use crate::trapping::plates::Sheet;
 
 /// A refusal in plain text; the command that asked puts its name to it.
 type Result<T> = std::result::Result<T, String>;
@@ -34,6 +36,8 @@ pub(crate) struct Made {
     pub(crate) sources: Vec<usize>,
     /// What `file.print` reports of each page of the job, for plates and proofs.
     pub(crate) reports: Vec<Value>,
+    /// What it reports of the traps of each page.
+    pub(crate) traps: Vec<Value>,
     pub(crate) warnings: Vec<String>,
 }
 
@@ -87,32 +91,42 @@ pub(crate) struct PlateMaker<'a> {
 }
 
 impl PlateMaker<'_> {
-    /// The pages for those of `pdf`, which `names` names, in a PDF titled `title`.
-    pub(crate) fn make(&self, pdf: &[u8], title: &str, names: &[String]) -> Result<Made> {
+    /// The pages for those of `pdf`, which `names` names, in a PDF titled `title`. `sheets` says what traps each page of
+    /// `pdf`, in a job with traps.
+    pub(crate) fn make(&self, pdf: &[u8], title: &str, names: &[String], sheets: Option<&[Sheet]>) -> Result<Made> {
         let sizes = designcraft_render::PrintPages::open(pdf).map_err(|e| format!("cannot read print pages: {e}"))?.sizes();
         let (fallback, _) = printing_condition(&cms::for_document(&self.doc.color_profiles));
         let options = Options { overprint: true, fallback };
         let mut out = RasterPdf::default();
-        let (mut reports, mut warnings, mut sources) = (Vec::new(), Vec::new(), Vec::new());
+        let (mut reports, mut traps, mut warnings, mut sources) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+        // A list for other pages than these would trap them with each other's presets.
+        let sheets = sheets.map(|sheets| if sheets.len() == sizes.len() { sheets } else { &[] });
         for (index, points) in sizes.into_iter().enumerate() {
             let name = page_name(names, index);
             let mut sink = PageSink::new(self, press(pdf, index, &options)?);
-            // Bands reach the sink from the top down and unscreened. A step that changes them, as
-            // trapping does, goes between: it may hold bands back, if it hands on every one, in
-            // order, before `finish`.
+            // Bands reach the sink from the top down and unscreened. The traps go in between: that step holds
+            // rows back and hands on every one, in order, before `finish`.
+            let mut step = PageTraps::new(self.doc, sheets, pdf, index, self.settings.dpi, &options.fallback);
             let mut sunk = Ok(());
-            craft_prepress::plates_in_bands(pdf, index, self.settings.dpi as f32, &options, |band| {
-                sunk = if (self.stop)() { Err("stopped".to_owned()) } else { sink.band(&band) };
+            craft_prepress::plates_in_bands(pdf, index, filling_dpi(self.settings.dpi), &options, |band| {
+                sunk = if (self.stop)() { Err("stopped".to_owned()) } else { step.band(&band, |band| sink.band(band)) };
                 if sunk.is_ok() { ControlFlow::Continue(()) } else { ControlFlow::Break(()) }
             })
             .map_err(|e| format!("page {name} can't be separated: {e}"))?;
             sunk.map_err(|e| format!("page {name}: {e}"))?;
+            let trapped = step.finish().map_err(|e| format!("page {name}: {e}"))?;
+            traps.extend(trapped.report);
             let done = sink.finish(&mut out, points).map_err(|e| format!("page {name}: {e}"))?;
             sources.resize(out.pages(), index);
-            for warning in done.warnings {
+            for warning in done.warnings.into_iter().chain(trapped.warnings) {
                 let warning = format!("page {name} {warning}");
                 if !warnings.contains(&warning) {
                     warnings.push(warning);
+                }
+            }
+            for note in trapped.notes {
+                if !warnings.contains(&note) {
+                    warnings.push(note);
                 }
             }
             if let Some(mut report) = done.report {
@@ -122,8 +136,16 @@ impl PlateMaker<'_> {
         }
         let pages = out.pages();
         let pdf = if pages == 0 { None } else { Some(out.finish(title).map_err(|e| e.to_string())?) };
-        Ok(Made { pdf, pages, sources, reports, warnings })
+        Ok(Made { pdf, pages, sources, reports, traps, warnings })
     }
+}
+
+/// The resolution to ask craft-prepress for, to get plates of `dpi` that a page is filled with. It works in `f32`
+/// and rounds a page's sides down to whole pixels, which takes a row from a side that comes out a hair short of a
+/// whole number (216 pt at 150 dpi: 449.99997): the rows left would be stretched over the page, up to a pixel off
+/// at its foot. The next `f32` up is past that error.
+pub(in crate::cmd::print) fn filling_dpi(dpi: f64) -> f32 {
+    (dpi as f32).next_up()
 }
 
 /// The press page `index` of `pdf` is separated for.
@@ -151,8 +173,29 @@ struct Page {
     plates: Vec<PlateRows>,
     absent: Vec<String>,
     unseparated: Vec<String>,
-    /// The picture of all plates, and which of them it shows by [`InkId::index`].
-    picture: Option<(RasterRows, Vec<bool>, Mixer)>,
+    picture: Option<Picture>,
+}
+
+/// A picture of the page as its plates print it, while its rows arrive.
+struct Picture {
+    rows: RasterRows,
+    /// Which plates it shows, by [`InkId::index`]: not a varnish, unless it is the only plate.
+    shown: Vec<bool>,
+    mixer: Mixer,
+    /// The page's inks as the picture mixes them, where Use Standard Lab Values For Spots gives them other colours than
+    /// the plates' own.
+    inks: Option<InkSet>,
+}
+
+impl Picture {
+    /// Adds the rows of `plates`.
+    fn push(&mut self, plates: &Plates) -> Result<()> {
+        let samples = match &self.inks {
+            Some(inks) => self.mixer.mix(&Plates { inks: inks.clone(), ..plates.clone() }, &self.shown)?,
+            None => self.mixer.mix(plates, &self.shown)?,
+        };
+        self.rows.push(&samples).map_err(|e| e.to_string())
+    }
 }
 
 /// Turns the bands of one page into pages of the job.
@@ -178,7 +221,7 @@ impl<'a> PageSink<'a> {
     }
 
     fn open(&mut self, band: &Band) -> Result<Page> {
-        let Separation { pages, film, mode, .. } = *self.maker.settings;
+        let Separation { pages, film, mode, shape, .. } = *self.maker.settings;
         let plates = &band.plates;
         let PagePlates { plates: printed, absent } = match pages {
             Pages::Plates | Pages::Proof => PagePlates::new(self.maker.doc, self.maker.settings, self.maker.inks, &plates.inks),
@@ -189,17 +232,14 @@ impl<'a> PageSink<'a> {
         let picture = match pages {
             Pages::Composite | Pages::Plates => None,
             Pages::Proof | Pages::Overprint => {
-                // A varnish is a clear coating: a picture of the inks together doesn't show it.
-                let varnishes: Vec<InkId> = inks::varnishes(self.maker.doc)
-                    .filter_map(|name| plates.inks.lookup(name))
-                    .filter(|id| plates.inks.get(*id).is_some_and(Ink::is_spot))
-                    .collect();
-                let shows = |id: &InkId| !varnishes.contains(id) && (pages == Pages::Overprint || printed.iter().any(|(on, _)| on == id));
-                let shown = plates.inks.iter().map(|(id, _)| shows(&id)).collect();
+                let mut shown: Vec<bool> =
+                    plates.inks.iter().map(|(id, _)| pages == Pages::Overprint || printed.iter().any(|(on, _)| *on == id)).collect();
+                clear_varnishes(&mut shown, &varnish_plates(self.maker.doc, &plates.inks));
                 let press = self.press.take().ok_or("the page has no printing condition")?;
                 let mode = if pages == Pages::Proof { ColorMode::Rgb } else { mode };
-                let mixer = Mixer::new(mode, film, press, &plates.inks, self.maker.destination)?;
-                Some((raster(mixer.space())?, shown, mixer))
+                let inks = Some(with_lab_spots(self.maker.doc, plates.inks.clone())).filter(|inks| *inks != plates.inks);
+                let mixer = Mixer::new(mode, film, press, inks.as_ref().unwrap_or(&plates.inks), self.maker.destination)?;
+                Some(Picture { rows: raster(mixer.space())?, shown, mixer, inks })
             }
         };
         let plates_open = printed
@@ -210,7 +250,8 @@ impl<'a> PageSink<'a> {
                     Some(lpi) => {
                         ink.check_screen(f64::from(plates.dpi))
                             .map_err(|why| format!("{why}. The page is separated at no more: choose a coarser screen"))?;
-                        Some(Screen::new(plates.dpi, lpi, ink.angle).map_err(|e| format!("{}: {e}", ink.name))?)
+                        let screen = Screen::new(plates.dpi, lpi, ink.angle).map_err(|e| format!("{}: {e}", ink.name))?;
+                        Some(screen.with_shape(ink.shape.unwrap_or(shape)))
                     }
                     None => None,
                 };
@@ -251,8 +292,8 @@ impl<'a> PageSink<'a> {
             let samples: Vec<u8> = if negative { samples } else { samples.into_iter().map(|v| !v).collect() };
             rows.push(&samples).map_err(|e| e.to_string())?;
         }
-        if let Some((rows, shown, mixer)) = &mut page.picture {
-            rows.push(&mixer.mix(&band.plates, shown)?).map_err(|e| e.to_string())?;
+        if let Some(picture) = &mut page.picture {
+            picture.push(&band.plates)?;
         }
         self.next = self.next.saturating_add(band.plates.height);
         self.page = Some(page);
@@ -265,7 +306,7 @@ impl<'a> PageSink<'a> {
         let Some(page) = self.page.filter(|page| page.height == self.next) else {
             return Err("some of the page's rows were not separated".into());
         };
-        let Separation { pages, film, dpi, .. } = *self.maker.settings;
+        let Separation { pages, film, dpi, shape, .. } = *self.maker.settings;
         let mut warnings = Vec::new();
         warnings.extend(lowered(page.dpi as f32, dpi as f32, &format!("the {dpi} dpi asked for"), "page", MAX_BANDED_PIXELS, "across"));
         if !page.unseparated.is_empty() {
@@ -277,8 +318,8 @@ impl<'a> PageSink<'a> {
         let mirror = Mirror { horizontal: film.horizontal, vertical: film.vertical };
         let mut add = |rows| out.page(points, rows, mirror).map_err(|e| e.to_string());
         if pages == Pages::Overprint {
-            if let Some((rows, ..)) = page.picture {
-                add(rows)?;
+            if let Some(picture) = page.picture {
+                add(picture.rows)?;
             }
             return Ok(Finished { report: None, warnings });
         }
@@ -292,6 +333,10 @@ impl<'a> PageSink<'a> {
             if let Some(lpi) = plate.ink.frequency.filter(|_| plate.screen.is_some()) {
                 report["frequency"] = json!(lpi);
                 report["angle"] = json!(plate.ink.angle);
+                let shape = plate.ink.shape.unwrap_or(shape);
+                if let Some((word, _)) = DOT_SHAPES.iter().find(|(_, listed)| *listed == shape && shape != DotShape::Round) {
+                    report["dotShape"] = json!(word);
+                }
                 // Slack for a resolution that isn't a whole number in `f32`.
                 if page.dpi / lpi < PIXELS_PER_CELL - 0.001 {
                     warnings.push(format!("has fewer than 17 grey levels at {lpi} lpi and {:.0} dpi", page.dpi));
@@ -304,8 +349,8 @@ impl<'a> PageSink<'a> {
         }
         if plates.is_empty() {
             warnings.push("has no ink on any printing plate".into());
-        } else if let Some((rows, ..)) = page.picture {
-            add(rows)?;
+        } else if let Some(picture) = page.picture {
+            add(picture.rows)?;
         }
         let dpi = (page.dpi * 10.0).round() / 10.0;
         Ok(Finished { report: Some(json!({"dpi": dpi, "plates": plates, "skippedBlank": blank.len(), "blank": blank})), warnings })
@@ -385,8 +430,8 @@ fn ramp(spot: &Spot, press: &Output) -> Vec<[u8; 4]> {
     tints.composite_to(&[], press).as_chunks::<4>().0.to_vec()
 }
 
-/// The process plates' own numbers, with the spot plates `shown` marks printed over them, and those past its
-/// end: inks add, as [`Plates::composite_to`] adds them.
+/// The process plates' own numbers, with the spot plates `shown` marks, and those past its end, printed over
+/// them: inks add, as [`Plates::composite_to`] adds them.
 fn press_numbers(plates: &Plates, ramps: &[(InkId, Vec<[u8; 4]>)], shown: &[bool]) -> Vec<u8> {
     let [Some(c), Some(m), Some(y), Some(k)] = craft_prepress::Process::ALL.map(|p| plates.plane(InkId::process(p))) else { return Vec::new() };
     let mut out: Vec<[u8; 4]> = c.iter().zip(m).zip(y).zip(k).map(|(((c, m), y), k)| [*c, *m, *y, *k]).collect();

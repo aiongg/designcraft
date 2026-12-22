@@ -136,6 +136,7 @@ fn create_in(d: &mut Document, p: &Value, gradient: Option<&GradientParam<'_>>) 
         // A numbered name isn't the colour's values.
         named: !with_value || name != wanted,
         hidden: false,
+        overprint: false,
         imported: false,
         mixed: None,
     });
@@ -155,6 +156,7 @@ fn create_gradient_swatch(d: &mut Document, p: &Value, g: &GradientParam<'_>) ->
         locked: false,
         named: true,
         hidden: false,
+        overprint: false,
         imported: false,
         mixed: None,
     };
@@ -314,7 +316,7 @@ pub(super) fn swatch_options(s: &mut Session, p: &Value) -> Result<Value> {
 
 /// Refuses to redefine swatch `name`, which a placed graphic defines.
 fn from_graphic(id: &str, name: &str) -> EngineError {
-    bad(id, format!("`{name}` comes from a placed graphic; only its type and varnish setting can be changed. Remove the graphic to edit it."))
+    bad(id, format!("`{name}` comes from a placed graphic; only its type, varnish and overprint settings can be changed. Remove the graphic to edit it."))
 }
 
 fn options_in(d: &mut Document, p: &Value, gradient: Option<&GradientParam<'_>>) -> Result<(Value, Renames)> {
@@ -337,6 +339,7 @@ fn options_in(d: &mut Document, p: &Value, gradient: Option<&GradientParam<'_>>)
         None => None,
     };
     let base = text_param(ID, p, "base")?.map(str::to_string);
+    let overprint = switch_param(ID, p, "overprint")?;
     let w = d.swatch(&name).cloned().ok_or_else(|| bad(ID, format!("no swatch `{name}`")))?;
     let renamed = to.as_ref().is_some_and(|t| *t != name) || with_value == Some(true);
     if (renamed || color.is_some() || tint.is_some() || base.is_some() || gradient.is_some())
@@ -426,6 +429,8 @@ fn options_in(d: &mut Document, p: &Value, gradient: Option<&GradientParam<'_>>)
                 }
             }
         }
+        // A colour that turns into a process one doesn't keep the setting for a later spot.
+        w2.overprint = w2.is_spot_color() && overprint.unwrap_or(w.overprint);
         // Name with Color Value: the name is the colour's values and tracks later edits.
         let auto = with_value.unwrap_or(!w.named && to.as_ref().is_none_or(|t| *t == name));
         let derived = match (&w2.value, &w2.mixed, auto) {
@@ -458,7 +463,11 @@ fn options_in(d: &mut Document, p: &Value, gradient: Option<&GradientParam<'_>>)
             return Err(bad(ID, format!("a swatch named `{}` exists", w2.name)));
         }
     }
-    if w2 != w {
+    if overprint.is_some() && !w2.is_spot_color() {
+        return Err(bad(ID, "Overprint default is for spot colors"));
+    }
+    // Overprinting is no part of what a graphic defines.
+    if (Swatch { overprint: w.overprint, ..w2.clone() }) != w {
         w2.imported = false;
     }
     let new = w2.name.clone();
@@ -480,7 +489,8 @@ fn options_in(d: &mut Document, p: &Value, gradient: Option<&GradientParam<'_>>)
     }
     d.refresh_gradient_stops();
     renames.push((name.clone(), new.clone()));
-    let mut done = json!({"name": new});
+    let overprint = d.swatch(&new).is_some_and(|w| w.overprint);
+    let mut done = json!({"name": new, "overprint": overprint});
     if !converted.is_empty() {
         converted.iter_mut().filter(|n| **n == name).for_each(|n| n.clone_from(&new));
         done["converted"] = json!(converted);
@@ -574,6 +584,8 @@ mod ink_tests {
         assert_eq!(a["alias"], "Pantone B");
         let back = designcraft_idml::import_idml(&designcraft_idml::export_idml(&s.doc().unwrap().doc)).unwrap();
         assert!(designcraft_pdf::inks::spot_output(&back, &designcraft_pdf::inks::ink_set(&back), "Pantone A").1, "IDML ConvertToProcess");
+        s.execute("ink.options", &json!({"allToProcess": false})).unwrap();
+        let back = designcraft_idml::import_idml(&designcraft_idml::export_idml(&s.doc().unwrap().doc)).unwrap();
         assert!(back.inks.aliases.iter().any(|(a, b)| a == "Pantone A" && b == "Pantone B"), "IDML AliasInkName");
         assert!(s.execute("ink.options", &json!({"ink": "[Black]", "toProcess": true})).is_err());
         assert!(s.execute("ink.options", &json!({"ink": "Pantone B", "alias": "Pantone A"})).is_err(), "an alias loop is refused");
@@ -634,6 +646,7 @@ mod swatch_options_tests {
                 locked: false,
                 named: true,
                 hidden: false,
+                overprint: false,
                 imported: false,
                 mixed: None,
             });

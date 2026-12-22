@@ -212,6 +212,11 @@ pub(crate) fn centre_containing(h: &Harness<'_, DesignApp>, roles: &[Role], part
 
 /// Clicks the `nth` node with one of `roles` whose name contains `part`.
 pub(crate) fn click_named_like(h: &mut Harness<'_, DesignApp>, roles: &[Role], part: &str, nth: usize) {
+    // As in [`click`].
+    if let Some(node) = h.query_all_by_label_contains(part).filter(|node| roles.contains(&node.accesskit_node().role())).nth(nth) {
+        node.scroll_to_me();
+    }
+    steps(h, 2);
     let at = centre_containing(h, roles, part, nth);
     click_at(h, at);
 }

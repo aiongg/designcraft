@@ -24,6 +24,11 @@ impl DesignApp {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         }
         if close_requested || replay_close {
+            // A package being made is cancelled, and the window closes once nothing of it is left.
+            if crate::package_dialog::hold_quit(self) {
+                ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+                return;
+            }
             if self.quit_without_asking {
                 self.session.cancel_exports(None);
                 self.quitting = None;

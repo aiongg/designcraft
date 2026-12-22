@@ -3,12 +3,12 @@
 //! and converting a document's colours from one context into another (Assign Profiles with
 //! convert, the Convert policy).
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use designcraft_color::cms::{self, Cms, ColorSettings, DocProfile, ProfileKind};
 use designcraft_color::{Color, ColorType, SwatchValue, swatch};
-use designcraft_doc::{AssetId, Document};
+use designcraft_doc::{AssetId, Document, Styles};
 
 use crate::Session;
 
@@ -104,6 +104,79 @@ pub fn convert_document_colors(doc: &mut Document, from: &Cms, to: &Cms, models:
     // Stops that name a tint take the tint of its converted base.
     doc.refresh_gradient_stops();
     changed
+}
+
+/// What [`convert_rgb_to_cmyk`] did.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct RgbToCmyk {
+    /// How many swatches of the Swatches panel changed.
+    pub swatches: usize,
+    /// How many unnamed colours changed: hidden swatches, and gradient stops without a swatch.
+    pub unnamed: usize,
+    /// The locked RGB swatches, which stay as they are.
+    pub skipped_locked: Vec<String>,
+    /// The swatches named by their values that took a new name: from, to.
+    pub renamed: Vec<(String, String)>,
+}
+
+/// Give the RGB process colours of `doc` the CMYK values of `cms` they print with. The listed
+/// swatches change; with `unnamed` the colours without a swatch do too. Tints and gradient stops
+/// that name a swatch follow it. Spot, Lab and grey colours, [Paper] and placed images are not
+/// touched. A swatch named by its values takes the name of the new ones, its users following.
+pub fn convert_rgb_to_cmyk(doc: &mut Document, cms: &Cms, intent: cms::Intent, unnamed: bool) -> RgbToCmyk {
+    let mut done = RgbToCmyk::default();
+    let convert = |c: &Color| {
+        let Color::Rgb { r, g, b } = *c else { return None };
+        // A file can hold any number.
+        let unit = |v: f32| if v.is_finite() { v.clamp(0.0, 1.0) } else { 0.0 };
+        let [c, m, y, k] = cms.to_cmyk(&Color::rgb(unit(r), unit(g), unit(b)), intent).map(unit);
+        Some(Color::cmyk(c, m, y, k))
+    };
+    let mut names: HashSet<String> = doc.swatches.iter().map(|w| w.name.clone()).collect();
+    for w in &mut doc.swatches {
+        match &mut w.value {
+            // It holds ink percentages.
+            _ if w.mixed.is_some() => {}
+            SwatchValue::Color { color, color_type: ColorType::Process } => {
+                let Some(new) = convert(&*color) else { continue };
+                if w.locked {
+                    done.skipped_locked.push(w.name.clone());
+                    continue;
+                }
+                if w.hidden && !unnamed {
+                    continue;
+                }
+                *color = new;
+                *(if w.hidden { &mut done.unnamed } else { &mut done.swatches }) += 1;
+                let name = swatch::value_name(new);
+                if !w.named && name != w.name {
+                    let name = Styles::unique_name(|n| names.contains(n), &name);
+                    names.insert(name.clone());
+                    done.renamed.push((std::mem::replace(&mut w.name, name.clone()), name));
+                }
+            }
+            SwatchValue::Gradient { gradient } if unnamed => {
+                // A stop whose swatch is gone keeps a colour of its own.
+                for stop in gradient.stops.iter_mut().filter(|stop| stop.swatch.as_ref().is_none_or(|name| !names.contains(name))) {
+                    if let Some(new) = convert(&stop.color) {
+                        stop.color = new;
+                        done.unnamed += 1;
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    if !done.renamed.is_empty() {
+        let to: HashMap<&str, &str> = done.renamed.iter().map(|(from, to)| (from.as_str(), to.as_str())).collect();
+        doc.map_swatch_refs(&mut |name| {
+            if let Some(new) = to.get(name.as_str()) {
+                *name = (*new).to_string();
+            }
+        });
+    }
+    doc.refresh_gradient_stops();
+    done
 }
 
 /// The working space name of `kind` in `settings`.

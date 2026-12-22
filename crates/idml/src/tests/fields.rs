@@ -45,6 +45,8 @@ const _: fn(&Document) = |v| {
         removed_words: _,
         hyphenation_exceptions: _,
         index: _,
+        // Not written, and nothing names it.
+        preflight_state: _,
         // Nothing to lose.
         endnote_story: _,  // follows from the endnotes
         alpha_outlines: _, // made from the images
@@ -102,6 +104,8 @@ const _: fn(&DocSettings) = |v| {
         new_object: _,
         output: _,
         compose_using: _,
+        // Not written, and nothing names it.
+        composition_revision: _,
     } = v;
 };
 
@@ -172,6 +176,7 @@ const _: fn(&Page) = |v| {
         local_margins: _,     // read as such only where they differ from the parent page's
         // Not written; the losses name them.
         transition: _,
+        trap_preset: _,
         // Nothing to lose.
         id: _,                  // given anew
         x: _,                   // follows from the widths

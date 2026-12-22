@@ -11,11 +11,17 @@ const DPI: f32 = 7.2;
 /// its link is updated.
 static SEEN: Mutex<Vec<(Weak<Asset>, Vec<String>)>> = Mutex::new(Vec::new());
 
-/// The spot inks the placed PDFs of `doc` paint, each once, in the order the graphics were placed.
-pub(super) fn spots(doc: &Document) -> Vec<String> {
+/// The placed PDFs of `doc`, in the order they were placed.
+pub(crate) fn pdfs(doc: &Document) -> impl Iterator<Item = &Arc<Asset>> {
+    doc.used_assets().into_iter().filter_map(|id| doc.assets.get(&id)).filter(|asset| asset.mime == "application/pdf")
+}
+
+/// The spot inks the placed PDFs of `doc` paint, each once, in the order the graphics were placed. Without
+/// `read`, those of the files looked at before.
+pub(super) fn spots(doc: &Document, read: bool) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
-    for asset in doc.used_assets().iter().filter_map(|id| doc.assets.get(id)).filter(|asset| asset.mime == "application/pdf") {
-        for name in of(asset) {
+    for asset in pdfs(doc) {
+        for name in known(asset).or_else(|| read.then(|| look(asset))).unwrap_or_default() {
             if !out.contains(&name) {
                 out.push(name);
             }
@@ -24,14 +30,21 @@ pub(super) fn spots(doc: &Document) -> Vec<String> {
     out
 }
 
-fn of(asset: &Arc<Asset>) -> Vec<String> {
-    {
-        let mut seen = SEEN.lock().unwrap_or_else(PoisonError::into_inner);
-        seen.retain(|(asset, _)| asset.strong_count() > 0);
-        if let Some((_, names)) = seen.iter().find(|(known, _)| std::ptr::eq(known.as_ptr(), Arc::as_ptr(asset))) {
-            return names.clone();
-        }
+/// Reads the files of `assets` that weren't looked at before, so that [`spots`] knows their inks.
+pub(crate) fn look_at(assets: &[Arc<Asset>]) {
+    for asset in assets.iter().filter(|asset| known(asset).is_none()) {
+        look(asset);
     }
+}
+
+fn known(asset: &Arc<Asset>) -> Option<Vec<String>> {
+    let mut seen = SEEN.lock().unwrap_or_else(PoisonError::into_inner);
+    seen.retain(|(asset, _)| asset.strong_count() > 0);
+    let (_, names) = seen.iter().find(|(known, _)| std::ptr::eq(known.as_ptr(), Arc::as_ptr(asset)))?;
+    Some(names.clone())
+}
+
+fn look(asset: &Arc<Asset>) -> Vec<String> {
     let names = read(asset);
     SEEN.lock().unwrap_or_else(PoisonError::into_inner).push((Arc::downgrade(asset), names.clone()));
     names

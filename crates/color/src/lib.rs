@@ -221,7 +221,7 @@ impl Color {
     }
     /// The colour `t` of the way to `other`. Process inks blend as inks (CMYK with CMYK or grey,
     /// grey with grey), as InDesign blends a gradient's stops, and RGB with RGB in its own numbers, so the
-    /// result is in the same RGB space; RGB with an ink blends in display RGB.
+    /// result is in the same RGB space; colours of other models blend in display RGB.
     pub fn lerp(&self, other: &Color, t: f32) -> Color {
         let l = |a: f32, b: f32| a + (b - a) * t;
         match (*self, *other) {
@@ -234,7 +234,9 @@ impl Color {
         }
         let a = self.to_rgb();
         let b = other.to_rgb();
-        Color::rgb(a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t)
+        // The two are screen colours; the result is in the document's RGB, as every RGB colour is.
+        let [r, g, b] = cms::active().srgb_to_rgb([l(a[0], b[0]), l(a[1], b[1]), l(a[2], b[2])]);
+        Color::rgb(r, g, b)
     }
     pub fn model_name(&self) -> &'static str {
         match self {

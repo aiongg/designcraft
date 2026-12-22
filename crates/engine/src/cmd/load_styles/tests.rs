@@ -48,6 +48,7 @@ fn client() -> Session {
             locked: false,
             named: true,
             hidden: false,
+            overprint: false,
             imported: false,
             mixed: None,
         });
@@ -276,6 +277,7 @@ fn a_loaded_gradient_takes_the_documents_colour_for_a_swatch_it_already_has() {
             locked: false,
             named: true,
             hidden: false,
+            overprint: false,
             imported: false,
             mixed: None,
         });
@@ -483,6 +485,7 @@ fn a_gradient_swatch_brings_the_swatches_of_its_stops() {
             locked: false,
             named: true,
             hidden: false,
+            overprint: false,
             imported: false,
             mixed: None,
         });

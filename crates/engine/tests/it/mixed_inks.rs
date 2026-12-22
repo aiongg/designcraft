@@ -387,3 +387,15 @@ fn any_sequence_of_commands_leaves_sound_mixed_inks() {
     }
     assert!(done.len() >= 9 && done.values().all(|n| *n > 3), "every command went through: {done:?}");
 }
+
+/// A mixed ink takes the colour its spot ink prints as: here that of the process ink the spot is aliased to.
+#[test]
+fn a_mixed_ink_made_process_follows_an_alias_to_a_process_ink() {
+    let mut s = palette();
+    let name = mix(&mut s, "Haze", json!([{"process": "cyan", "percent": 20}, {"ink": "Gold", "percent": 50}]));
+    run(&mut s, "ink.options", json!({"ink": "Gold", "alias": "Cyan"}));
+    assert_eq!(inks(&mut s, &name), of(&[("c", 70.0)]));
+    run(&mut s, "swatch.convertMixedInk", json!({"names": [name]}));
+    let made = inks(&mut s, "Haze");
+    assert!(made.keys().eq(["c"]) && made["c"] > 50.0, "{made:?}");
+}

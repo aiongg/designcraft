@@ -363,6 +363,7 @@ fn an_adopted_cell_style_follows_a_renamed_hidden_swatch() {
         locked: false,
         named: false,
         hidden: true,
+        overprint: false,
         imported: false,
         mixed: None,
     };
@@ -406,6 +407,7 @@ fn an_adopted_cell_style_keeps_its_hidden_swatch_when_the_copied_cell_overrides_
         locked: false,
         named: false,
         hidden: true,
+        overprint: false,
         imported: false,
         mixed: None,
     };

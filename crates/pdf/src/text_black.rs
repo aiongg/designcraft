@@ -33,6 +33,7 @@ pub fn text_as_black(doc: &Document, cache: &Cache, black: Color) -> (Document, 
         locked: true,
         named: true,
         hidden: true,
+        overprint: false,
         imported: false,
         mixed: None,
     });

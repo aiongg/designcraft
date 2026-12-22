@@ -102,6 +102,23 @@ fn mentions(result: &Value, text: &str) -> bool {
     result["warnings"].as_array().unwrap().iter().any(|w| w.as_str().unwrap().contains(text))
 }
 
+/// The Ink Manager's screen applies until the job has its own.
+#[test]
+fn a_plate_takes_the_documents_screen_unless_the_job_sets_one() {
+    let mut s = four_inks();
+    s.execute("ink.options", &json!({"ink": "Gold", "frequency": 60, "angle": 30})).unwrap();
+    let gold = |s: &mut Session, inks: Value| {
+        let result = printed(s, json!({"colorMode": "separations", "inks": inks})).1;
+        let plates = result["separations"]["pages"][0]["plates"].as_array().unwrap().clone();
+        assert_eq!(plates.iter().filter(|plate| plate["screened"] == true).count(), 1, "only Gold has a screen: {result}");
+        plates.into_iter().find(|plate| plate["ink"] == "Gold").unwrap()
+    };
+    let own = gold(&mut s, json!([]));
+    assert_eq!((own["frequency"].as_f64(), own["angle"].as_f64()), (Some(60.0), Some(30.0)));
+    let set = gold(&mut s, json!([{"ink": "Gold", "frequency": 75}]));
+    assert_eq!((set["frequency"].as_f64(), set["angle"].as_f64()), (Some(75.0), Some(30.0)));
+}
+
 /// Color bars print on the plates of their own inks and make a plate of an otherwise empty page; registration marks print on
 /// every process plate.
 #[test]
@@ -222,6 +239,22 @@ fn inked(pdf: &[u8], page: usize, (x, y): (f64, f64)) -> (f64, Vec<u8>) {
     (cut.iter().map(|v| 1.0 - f64::from(*v) / 255.0).sum::<f64>() / cut.len() as f64, cut)
 }
 
+/// Every page whose sides are whole pixels gets them all, so that its rows aren't stretched: the picture of a page
+/// is as large as the page at the resolution of its plates.
+#[test]
+fn a_plate_has_every_row_of_its_page() {
+    for ((width, height), dpi) in [((264.0, 216.0), 150), ((36.0, 792.0), 300), ((183.0, 27.0), 600)] {
+        let mut s = Session::new();
+        s.execute("file.new", &json!({"width": width, "height": height, "pages": 1, "facingPages": false})).unwrap();
+        swatch(&mut s, "K", [0, 0, 0, 100], false);
+        fill(&mut s, [0.0, 0.0, width, height], "K");
+        let (pdf, _) = printed(&mut s, json!({"colorMode": "separations", "plateResolution": dpi}));
+        let pixels = |side: f64| (side * f64::from(dpi) / 72.0).round() as u32;
+        let size = format!("/Width {}/Height {}/", pixels(width), pixels(height));
+        assert!(pdf.windows(size.len()).any(|part| part == size.as_bytes()), "{width} by {height} pt at {dpi} dpi: no {size}");
+    }
+}
+
 /// The lines of the Summary for `params`, by key.
 fn summary(s: &mut Session, params: &Value) -> std::collections::HashMap<String, String> {
     let summary = s.execute("file.printSummary", params).unwrap();
@@ -304,7 +337,8 @@ fn the_summary_counts_a_sheet_for_each_plate() {
     }
 }
 
-/// A placed PDF's spot ink is one of the job's inks: listed, screened with the others and switched off alone.
+/// A placed PDF's spot ink is one of the job's inks: listed, screened with the others and switched off alone. Placing it
+/// makes a swatch of the ink; a document saved before graphics kept a record of their inks has neither.
 #[test]
 fn a_placed_graphics_spot_ink_is_listed_and_set_like_the_others() {
     let mut other = session(1);
@@ -315,8 +349,10 @@ fn a_placed_graphics_spot_ink_is_listed_and_set_like_the_others() {
     let frame = s.execute("frame.create", &json!({"rect": [0, 0, PAGE.0, PAGE.1], "content": "graphic"})).unwrap()["id"].clone();
     s.execute("file.place", &json!({"base64": crate::cmd::base64_encode(&pdf), "name": "gold.pdf", "frame": frame})).unwrap();
 
-    let listed = s.execute("file.printInks", &json!({})).unwrap()["inks"].as_array().unwrap().last().unwrap().clone();
-    assert_eq!((&listed["name"], &listed["kind"], &listed["plate"]), (&json!("Gold"), &json!("spot"), &json!("Gold")), "placing made its swatch");
+    let mut last = |given: Value| s.execute("file.printInks", &given).unwrap()["inks"].as_array().unwrap().last().unwrap().clone();
+    let swatch = last(json!({"placedInks": "known"}));
+    assert_eq!((&swatch["name"], &swatch["kind"], &swatch["plate"]), (&json!("Gold"), &json!("spot"), &json!("Gold")), "placing made its swatch");
+    assert_eq!(last(json!({})), swatch);
     let job = |ink: Value| json!({"colorMode": "separations", "dryRun": true, "inks": [ink]});
     let result = s.execute("file.print", &job(json!({"ink": "Gold", "frequency": 60}))).unwrap();
     let plate = &result["separations"]["pages"][0]["plates"][0];
@@ -333,7 +369,10 @@ fn a_placed_graphics_spot_ink_is_listed_and_set_like_the_others() {
         Ok(())
     })
     .unwrap();
-    let listed = s.execute("file.printInks", &json!({"allSpotsToProcess": true})).unwrap()["inks"].as_array().unwrap().last().unwrap().clone();
+    let mut last = |given: Value| s.execute("file.printInks", &given).unwrap()["inks"].as_array().unwrap().last().unwrap().clone();
+    assert_eq!(last(json!({"placedInks": "known"}))["name"], "Black", "no file is read for it");
+    let listed = last(json!({"allSpotsToProcess": true}));
+    assert_eq!(last(json!({"placedInks": "known", "allSpotsToProcess": true})), listed);
     assert_eq!((&listed["name"], &listed["kind"], &listed["plate"]), (&json!("Gold"), &json!("other"), &json!("Gold")));
 }
 
@@ -378,6 +417,61 @@ fn a_print_stops_at_the_page_whose_pictures_pass_the_limit() {
         }
         assert_eq!(within(bytes * 3 / 4, json!({"dryRun": true})).is_err(), dry_makes_pages, "{what}");
         assert_eq!(sent, 2, "only the two whole prints are sent: {what}");
+    }
+}
+
+/// Only an ink that prints on a plate of its own has a screen to refuse the job for.
+#[test]
+fn an_ink_without_a_plate_does_not_stop_the_print() {
+    let stored = json!({"colorMode": "separations", "plateResolution": 300, "dryRun": true});
+    let mut set = stored.clone();
+    set["inks"] = json!([{"ink": "Gold", "frequency": 175}]);
+    let mut s = four_inks();
+    s.execute("ink.options", &json!({"ink": "Gold", "frequency": 175})).unwrap();
+    for job in [&stored, &set] {
+        let refused = refusal(&mut s, job.clone());
+        assert!(refused.contains("too high for 300 dpi") && refused.contains("Gold"), "{refused}");
+    }
+    for without in [json!({"ink": "Gold", "print": false}), json!({"ink": "Gold", "alias": "Black"}), json!({"ink": "Gold", "toProcess": true}), json!({"allToProcess": true})] {
+        s.execute("ink.options", &without).unwrap();
+        for job in [&stored, &set] {
+            let result = s.execute("file.print", job).unwrap_or_else(|e| panic!("{without}: {e}"));
+            assert!(!plates(&result, 0).contains(&"Gold"), "{without}: {result}");
+        }
+    }
+}
+
+/// The job's dot shape, an ink's own, and what has none.
+#[test]
+fn dot_shapes_change_the_dots_and_not_the_ink() {
+    let mut s = session(1);
+    swatch(&mut s, "Tints", [40, 40, 0, 40], false);
+    fill(&mut s, [10.0, 10.0, 110.0, 110.0], "Tints");
+    let screen = |ink: &str, shape: Value| json!({"ink": ink, "frequency": 60, "angle": 45, "dotShape": shape});
+    let job = |all: &str, cyan: Value| json!({"colorMode": "separations", "dotShape": all, "inks": [screen("Cyan", cyan), screen("Magenta", json!(null))]});
+    let (pdf, result) = printed(&mut s, job("line", json!("diamond")));
+    let plates = &result["separations"]["pages"][0]["plates"];
+    assert_eq!((&plates[0]["dotShape"], &plates[1]["dotShape"]), (&json!("diamond"), &json!("line")), "{result}");
+    assert!(plates[2].get("dotShape").is_none() && !mentions(&result, "dotShape"), "Black has no screen and nothing of its own: {result}");
+    // One angle, so only the shape tells the plates apart.
+    let mut seen: Vec<Vec<u8>> = Vec::new();
+    for (word, _) in super::DOT_SHAPES {
+        let (share, cut) = inked(&printed(&mut s, job(word, json!(null))).0, 1, (60.0, 60.0));
+        assert!((share - 0.4).abs() < 0.06, "{word}: {share}");
+        assert!(!seen.contains(&cut), "{word} is a shape of its own");
+        seen.push(cut);
+    }
+    let same = printed(&mut s, job("round", json!("diamond"))).0;
+    assert!(inked(&pdf, 0, (60.0, 60.0)).1 == inked(&same, 0, (60.0, 60.0)).1, "an ink's own shape wins over the job's");
+
+    let mut vain = job("round", json!(null));
+    vain["inks"].as_array_mut().unwrap().push(json!({"ink": "Black", "dotShape": "square"}));
+    assert!(mentions(&printed(&mut s, vain).1, "dotShape has no effect on Black: no frequency"));
+    let unscreened = json!({"colorMode": "separations", "dotShape": "line"});
+    assert!(mentions(&printed(&mut s, unscreened).1, "no ink has a frequency"));
+    for bad in [json!("star"), json!(3), json!(["line"])] {
+        assert!(refusal(&mut s, json!({"colorMode": "separations", "dotShape": bad})).contains("round, ellipse, line, square or diamond"));
+        assert!(refusal(&mut s, json!({"colorMode": "separations", "inks": [{"ink": "Cyan", "dotShape": bad}]})).contains("diamond"));
     }
 }
 
@@ -447,6 +541,123 @@ fn simulate_overprint_mixes_the_inks_that_overprint() {
         (json!({"simulateOverprint": true, "colorMode": "rgb", "asBitmap": true}), "already bitmaps"),
     ] {
         assert!(refusal(&mut s, params).contains(why), "{why}");
+    }
+}
+
+/// Every picture mixed from plates shows a Lab spot by its Lab values when the Ink Manager says so, in each colour mode
+/// and into another device's CMYK; the plates and a CMYK spot stay as they are.
+#[test]
+fn pictures_of_the_plates_follow_the_lab_switch() {
+    let mut s = session(1);
+    // Brighter than any CMYK print.
+    s.execute("swatch.create", &json!({"name": "Vivid", "spot": true, "color": {"model": "lab", "l": 60, "a": 90, "b": 70}})).unwrap();
+    let half = fill(&mut s, [10.0, 10.0, 50.0, 50.0], "Vivid");
+    // CMYK of a solid that no press can print is much the same from either; a tint isn't.
+    s.execute("object.fill", &json!({"swatch": "Vivid", "tint": 0.5, "ids": [half]})).unwrap();
+    fill(&mut s, [10.0, 70.0, 50.0, 110.0], "Gold");
+    let (vivid, gold) = ((30.0, 30.0), GOLD);
+    let mut both = |job: &Value| {
+        [false, true].map(|on| {
+            s.execute("ink.options", &json!({"useLabForSpots": on})).unwrap();
+            printed(&mut s, job.clone()).0
+        })
+    };
+    let overprint = |mode: &str| json!({"colorMode": mode, "simulateOverprint": true, "plateResolution": 150});
+    let mut other_device = overprint("cmyk");
+    other_device["colorManagement"] = json!({"profile": designcraft_color::cms::GENERIC_CMYK});
+    for job in [
+        json!({"colorMode": "separations", "separationsOutput": "proof", "plateResolution": 150}),
+        overprint("rgb"),
+        overprint("gray"),
+        overprint("cmyk"),
+        other_device,
+    ] {
+        let [off, on] = both(&job).map(|pdf| Seen::new(&pdf, 0));
+        assert_ne!(off.at(vivid), on.at(vivid), "{job}");
+        assert_eq!(off.at(gold), on.at(gold), "{job}");
+    }
+    let [off, on] = both(&json!({"colorMode": "separations", "plateResolution": 150}));
+    for page in 0..2 {
+        assert!(Seen::new(&off, page).0 == Seen::new(&on, page).0, "plate {page}");
+    }
+}
+
+/// No picture mixed from plates shows a varnish, in any colour mode or into another device's CMYK, unless it is of that
+/// plate alone. The plate itself prints.
+#[test]
+fn pictures_of_the_plates_draw_a_varnish_clear() {
+    let mut s = four_inks();
+    s.execute("ink.options", &json!({"ink": "Gold", "varnish": true})).unwrap();
+    let proof = json!({"colorMode": "separations", "separationsOutput": "proof", "plateResolution": 150});
+    let overprint = |mode: &str| json!({"colorMode": mode, "simulateOverprint": true, "plateResolution": 150});
+    let mut other_device = overprint("cmyk");
+    other_device["colorManagement"] = json!({"profile": designcraft_color::cms::GENERIC_CMYK});
+    for job in [proof.clone(), overprint("rgb"), overprint("gray"), overprint("cmyk"), other_device] {
+        let seen = Seen::new(&printed(&mut s, job.clone()).0, 0);
+        assert_eq!(seen.at(GOLD), seen.at(PAPER), "{job}");
+        assert_ne!(seen.at(MAGENTA), seen.at(PAPER), "{job}");
+    }
+
+    let mut alone = proof;
+    alone["inks"] = json!(["Cyan", "Magenta", "Yellow", "Black"].map(|ink| json!({"ink": ink, "print": false})));
+    assert!(!Seen::new(&printed(&mut s, alone).0, 0).paper(GOLD));
+    let (pdf, result) = printed(&mut s, json!({"colorMode": "separations", "plateResolution": 150}));
+    let plate = plates(&result, 0).iter().position(|ink| *ink == "Gold").expect("the varnish's plate");
+    assert!(Seen::new(&pdf, plate).dark(GOLD));
+}
+
+/// PRE-P04 S10: the first warning names the spots that lose their plates, as the Ink Manager has them.
+#[test]
+fn simulate_overprint_warns_first_about_the_spots_it_prints_as_process() {
+    let mut s = session(1);
+    swatch(&mut s, "Navy", [100, 80, 0, 40], true);
+    let first = |s: &mut Session, on: bool| {
+        let result = s.execute("file.print", &json!({"colorMode": "rgb", "simulateOverprint": on, "dryRun": true})).unwrap();
+        result["warnings"][0].as_str().unwrap_or_default().to_owned()
+    };
+    assert!(first(&mut s, true).starts_with("Spot colors (Gold, Navy) print as process colors"));
+    assert!(!first(&mut s, false).contains("Spot colors"));
+    s.execute("ink.options", &json!({"ink": "Gold", "toProcess": true})).unwrap();
+    assert!(first(&mut s, true).starts_with("Spot colors (Navy) print as process colors"));
+    s.execute("ink.options", &json!({"allToProcess": true})).unwrap();
+    assert!(!first(&mut s, true).contains("Spot colors"));
+}
+
+/// PRE-P04 S11: a swatch's overprint default, an object style's overprint and the footnote rule's mix with the cyan
+/// beneath them in the printed picture.
+#[test]
+fn simulate_overprint_shows_a_swatchs_a_styles_and_the_footnote_rules_overprint() {
+    let mut s = session(1);
+    swatch(&mut s, "C", [100, 0, 0, 0], false);
+    swatch(&mut s, "Gloss", [0, 0, 60, 0], true);
+    fill(&mut s, [0.0, 0.0, PAGE.0, PAGE.1], "C");
+    fill(&mut s, [10.0, 10.0, 50.0, 50.0], "Gloss");
+    s.execute("style.object.create", &json!({"name": "Varnished", "fromSelection": false, "fill": "Gold"})).unwrap();
+    let styled = s.execute("frame.create", &json!({"rect": [70, 10, 110, 50]})).unwrap()["id"].clone();
+    s.execute("style.object.apply", &json!({"name": "Varnished", "ids": [styled]})).unwrap();
+    let noted = s.execute("frame.create", &json!({"rect": [10, 60, 170, 115], "content": "text", "text": "Text"})).unwrap();
+    s.execute("text.select", &json!({"story": noted["story"], "anchor": 4, "focus": 4})).unwrap();
+    s.execute("footnote.insert", &json!({"text": "Note"})).unwrap();
+    s.execute("footnote.options", &json!({"rule": {"weight": 10, "width": 100, "color": "Gold"}})).unwrap();
+    let rule = {
+        let doc = &s.doc().unwrap().doc;
+        let item = doc.item(designcraft_doc::ItemId(noted["id"].as_u64().unwrap())).unwrap();
+        let story = item.text_frame().unwrap().story;
+        let center = s.cache.get(doc, story, None).frames[0].decos[0].rect.center();
+        let at = doc.text_xf(item) * center;
+        (at.x, at.y)
+    };
+    let mut reds = |on: bool| {
+        s.execute("swatch.options", &json!({"name": "Gloss", "overprint": on})).unwrap();
+        s.execute("style.object.edit", &json!({"name": "Varnished", "fill": {"overprint": on}})).unwrap();
+        s.execute("footnote.options", &json!({"rule": {"overprint": on}})).unwrap();
+        let (pdf, _) = printed(&mut s, json!({"colorMode": "rgb", "simulateOverprint": true, "plateResolution": 150}));
+        let seen = Seen::new(&pdf, 0);
+        [(30.0, 30.0), (90.0, 30.0), rule].map(|at| seen.at(at)[0])
+    };
+    let (mixed, alone) = (reds(true), reds(false));
+    for (what, (mixed, alone)) in ["swatch", "object style", "footnote rule"].into_iter().zip(mixed.into_iter().zip(alone)) {
+        assert!(mixed.saturating_add(60) < alone, "{what}: the cyan takes the red away, {mixed} against {alone}");
     }
 }
 
@@ -579,7 +790,16 @@ fn a_page_prints_the_plates_the_model_says_in_its_order() {
         let color = |k| designcraft_color::Color::cmyk(0.0, 0.2, 0.8, k);
         for (at, ink) in SPOTS.into_iter().take(2).enumerate() {
             let value = SwatchValue::Color { color: color(at as f32 / 4.0), color_type: ColorType::Spot };
-            doc.swatches.push(Swatch { name: ink.into(), value, locked: false, named: true, hidden: false, imported: false, mixed: None });
+            doc.swatches.push(Swatch {
+                name: ink.into(),
+                value,
+                locked: false,
+                named: true,
+                hidden: false,
+                overprint: false,
+                imported: false,
+                mixed: None,
+            });
         }
         doc.inks.all_to_process = all;
         match gold {
@@ -652,4 +872,101 @@ fn film_moves_each_pixel_to_its_mirrored_place() {
             }
         }
     }
+}
+
+/// Yellow left of cyan on each page, meeting at x = 90 pt.
+fn abutting(pages: usize) -> Session {
+    let mut s = session(pages);
+    swatch(&mut s, "Y", [0, 0, 100, 0], false);
+    swatch(&mut s, "C", [100, 0, 0, 0], false);
+    for page in 0..pages {
+        for (rect, name) in [([20, 20, 90, 100], "Y"), ([90, 20, 160, 100], "C")] {
+            let id = s.execute("frame.create", &json!({"rect": rect, "spread": page})).unwrap()["id"].clone();
+            s.execute("object.fill", &json!({"swatch": name, "ids": [id]})).unwrap();
+        }
+    }
+    s.execute("trap.presetSave", &json!({"name": "Wide", "settings": {"widthDefault": 4, "widthBlack": 4}})).unwrap();
+    s
+}
+
+/// How far, in points, the ink of the grey page `page` of `pdf` runs along the middle of the page from its left end.
+fn ink_reaches(pdf: &[u8], page: usize) -> f64 {
+    let seen = Seen::new(pdf, page);
+    let last = (0..PAGE.0 as usize * 2).rev().map(|x| x as f64 / 2.0).find(|x| seen.dark((*x, 60.0)));
+    last.unwrap_or(0.0)
+}
+
+#[test]
+fn separations_are_trapped_with_each_pages_preset_when_the_job_asks() {
+    let mut s = abutting(3);
+    s.execute("trap.assign", &json!({"preset": "Wide", "pages": "1"})).unwrap();
+    s.execute("trap.assign", &json!({"preset": "[No Trap Preset]", "pages": "2"})).unwrap();
+    let before = s.doc().unwrap().doc.clone();
+    let job = |trapping: &str| json!({"colorMode": "separations", "plateResolution": 300, "trapping": trapping});
+    let (off, result) = printed(&mut s, job("off"));
+    assert_eq!(result["trapping"], json!({"mode": "off"}));
+    let (on, result) = printed(&mut s, job("builtIn"));
+    assert_eq!(s.doc().unwrap().doc, before, "traps are no part of the document");
+
+    // A cyan and a yellow page for each document page. Page 3 has the [Default] quarter point.
+    let yellow = |pdf: &[u8]| [1, 3, 5].map(|page| ink_reaches(pdf, page));
+    let (without, with) = (yellow(&off), yellow(&on));
+    assert!((without[0] - 90.0).abs() < 1.0 && without[0] == without[1] && without[1] == without[2], "{without:?}");
+    assert!((with[0] - without[0] - 4.0).abs() < 1.0, "four points into the cyan: {with:?}");
+    assert_eq!(with[1], without[1], "page 2 is left alone");
+    for page in [0, 2, 4] {
+        assert_eq!(Seen::new(&on, page).0, Seen::new(&off, page).0, "the darker colour keeps its outline");
+    }
+
+    let pages = result["trapping"]["pages"].as_array().unwrap();
+    let trapped: Vec<_> = pages.iter().map(|page| (page["preset"].as_str().unwrap(), page["trapped"] == true)).collect();
+    assert_eq!(trapped, [("Wide", true), ("[No Trap Preset]", false), ("[Default]", true)]);
+    assert!(pages[0]["traps"].as_u64() > pages[2]["traps"].as_u64() && pages[2]["traps"].as_u64() > Some(0), "{result}");
+    assert!(result["trapping"]["estimate"]["memoryBytes"].as_u64() > Some(0));
+    let summary = s.execute("file.printSummary", &job("builtIn")).unwrap().to_string();
+    assert!(summary.contains("Application Built-In, 2 of 3 pages"), "{summary}");
+}
+
+#[test]
+fn only_separations_take_traps_and_a_stored_choice_stays_with_them() {
+    let mut s = abutting(1);
+    for (params, says) in [
+        (json!({"trapping": "builtIn"}), "separations only"),
+        (json!({"colorMode": "cmyk", "simulateOverprint": true, "trapping": "builtIn"}), "separations only"),
+        (json!({"colorMode": "separations", "trapping": "inRip"}), "In-RIP trapping isn't available in this build"),
+        (json!({"colorMode": "separations", "trapping": true}), "off, builtIn"),
+    ] {
+        let why = refusal(&mut s, params);
+        assert!(why.contains(says), "{why}");
+    }
+    let (_, composite) = printed(&mut s, json!({"trapping": "off"}));
+    assert_eq!(composite["trapping"], json!({"mode": "off", "reason": "composite output"}));
+
+    let settings = json!({"colorMode": "separations", "plateResolution": 300, "trapping": "builtIn"});
+    s.execute("document.outputSettings", &json!({"kind": "print", "settings": settings})).unwrap();
+    let (_, stored) = printed(&mut s, json!({"useDocumentSettings": true}));
+    assert_eq!(stored["trapping"]["mode"], "builtIn");
+    let (_, composite) = printed(&mut s, json!({"useDocumentSettings": true, "colorMode": "cmyk"}));
+    assert_eq!(composite["trapping"]["mode"], "off");
+}
+
+#[test]
+fn a_trapped_job_says_what_got_no_traps() {
+    let mut s = abutting(1);
+    // A quarter point is under a pixel at 150 dpi, and half a point for black isn't.
+    let (_, result) = printed(&mut s, json!({"colorMode": "separations", "plateResolution": 150, "trapping": "builtIn"}));
+    assert!(mentions(&result, "at least 288 dpi") && !mentions(&result, "no abutting colours"), "{result}");
+
+    let mut alone = session(1);
+    fill(&mut alone, [20.0, 20.0, 90.0, 100.0], "Gold");
+    let (_, result) = printed(&mut alone, json!({"colorMode": "separations", "plateResolution": 300, "trapping": "builtIn"}));
+    assert!(mentions(&result, "no abutting colours need a trap"), "{result}");
+
+    // A page that needs too much memory stops the job before anything is made.
+    let mut s = Session::new();
+    s.execute("file.new", &json!({"width": 240, "height": 300, "facingPages": false})).unwrap();
+    (0..28).for_each(|n| swatch(&mut s, &format!("Spot {n}"), [0, 20, 80, 10], true));
+    s.execute("trap.presetSave", &json!({"name": "[Default]", "settings": {"widthDefault": 4, "widthBlack": 4}})).unwrap();
+    let why = refusal(&mut s, json!({"colorMode": "separations", "plateResolution": 2400, "trapping": "builtIn"}));
+    assert!(why.contains("too large to trap") && why.contains("lower the plate resolution"), "{why}");
 }

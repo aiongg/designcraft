@@ -1,6 +1,9 @@
 //! Paragraph / character styles and swatches.
 
+use std::collections::HashMap;
+
 use designcraft_color::{Swatch, SwatchValue};
+use designcraft_doc::inks::{InkType, TrapSlot, move_in_trap_sequence, trap_sequence};
 use designcraft_doc::{CharAttrs, CharacterStyle, Effects, Item, ObjectStyle, ParaAttrs, ParagraphStyle, Styles};
 use serde_json::{Value, json};
 
@@ -25,7 +28,8 @@ mod swatch_tint;
 mod swatches;
 
 pub(crate) use color::{
-    ScreenColor, apply_color, color_swatch, gradient_param, gradient_swatch_of, sampled_color, shown_color_at, shown_paper, shown_region,
+    ScreenColor, apply_color, check_text_nesting, color_swatch, gradient_param, gradient_swatch_of, sampled_color, shown_color_at, shown_paper,
+    shown_region,
 };
 use color::{apply_gradient, sample_color};
 pub(crate) use mixed_inks::missing_ink_warning;
@@ -152,7 +156,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "New Paragraph Style…",
             [],
             None,
-            "{name, basedOn?, nextStyle?, para?: {paragraph attributes, as type.para names them: align, leftIndent, firstLineIndent, spaceBefore, spaceAfter, ignoreOpticalMargin, …; startAt?: null = continue numbering; grepStyles?: [{style, pattern}]: a pattern that can't compile is an error}, chars?: {character attributes, as type.char names them: fontFamily, fontStyle, size, leading, tracking, fill, …}, fromSelection?: bool, shortcut?: chord text such as \"Cmd+Alt+1\" (Cmd is Ctrl off macOS; needs Cmd or Ctrl, or a function key; a chord that edits text, such as Ctrl+K or Cmd+Left, is refused; a key the keymap can't read is refused, and so is a chord another style holds, Cmd and Ctrl counting as one; \"\" clears)}",
+            "{name, basedOn?, nextStyle?, para?: {paragraph attributes, as type.para names them: align, leftIndent, firstLineIndent, spaceBefore, spaceAfter, ignoreOpticalMargin, …; startAt?: null = continue numbering; grepStyles?: [{style, pattern}]: a pattern that can't compile is an error}, chars?: {character attributes, as type.char names them: fontFamily, fontStyle, size, leading, tracking, fill, …}, fromSelection?: bool, shortcut?: chord text such as \"Cmd+Alt+1\" (Cmd is Ctrl off macOS; needs Cmd or Ctrl, or a function key; a chord that edits text, such as Ctrl+K or Cmd+Left, is refused; a key the keymap can't read is refused, and so is a chord another style holds, Cmd and Ctrl counting as one; a chord the app uses runs the app's command, not the style: Cmd+Alt+Shift+1 to 7 show plates in Separations Preview; \"\" clears)}",
             has_doc,
             create_para
         ),
@@ -161,7 +165,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Paragraph Style Options…",
             [],
             None,
-            "{name, rename?, basedOn?, nextStyle?: style | null ([Same style]), resetToBase?: bool (Reset To Base: the style sets nothing of its own; `para`/`chars` then apply over its Based On), para?: {paragraph attributes, as type.para names them: align, leftIndent, spaceBefore, ignoreOpticalMargin, …; ruleAbove?/ruleBelow?: only the named rule fields change; startAt?: null = continue numbering; kinsoku?: set | null (default rules); a grepStyles pattern that can't compile is an error}, chars?: {character attributes, as type.char names them: fontFamily, fontStyle, size, leading, tracking, fill, …}, shortcut?: chord text such as \"Cmd+Alt+1\" (Cmd is Ctrl off macOS; needs Cmd or Ctrl, or a function key; a chord that edits text, such as Ctrl+K or Cmd+Left, is refused; a key the keymap can't read is refused, and so is a chord another style holds, Cmd and Ctrl counting as one; \"\" clears)}",
+            "{name, rename?, basedOn?, nextStyle?: style | null ([Same style]), resetToBase?: bool (Reset To Base: the style sets nothing of its own; `para`/`chars` then apply over its Based On), para?: {paragraph attributes, as type.para names them: align, leftIndent, spaceBefore, ignoreOpticalMargin, …; ruleAbove?/ruleBelow?: {on, weight, color, tint, columnWidth, offset, leftIndent, rightIndent, type, gapColor, gapTint, keepInFrame, overprint, gapOverprint}, only the named rule fields change; startAt?: null = continue numbering; kinsoku?: set | null (default rules); a grepStyles pattern that can't compile is an error}, chars?: {character attributes, as type.char names them: fontFamily, fontStyle, size, leading, tracking, fill, …}, shortcut?: chord text such as \"Cmd+Alt+1\" (Cmd is Ctrl off macOS; needs Cmd or Ctrl, or a function key; a chord that edits text, such as Ctrl+K or Cmd+Left, is refused; a key the keymap can't read is refused, and so is a chord another style holds, Cmd and Ctrl counting as one; a chord the app uses runs the app's command, not the style: Cmd+Alt+Shift+1 to 7 show plates in Separations Preview; \"\" clears)}",
             has_doc,
             edit_para
         ),
@@ -179,7 +183,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "New Character Style…",
             [],
             None,
-            "{name, basedOn?: style | \"[None]\", chars?: {character attributes, as type.char names them: fontFamily, fontStyle, size, leading, tracking, fill, …}, fromSelection?: bool (default false), shortcut?: chord text such as \"Cmd+Alt+1\" (Cmd is Ctrl off macOS; needs Cmd or Ctrl, or a function key; a chord that edits text, such as Ctrl+K or Cmd+Left, is refused; a key the keymap can't read is refused, and so is a chord another style holds, Cmd and Ctrl counting as one; \"\" clears)} — if true, capture the first selected character's style/local overrides (caret: typing format), then overlay chars (null unsets); only explicit fill names are validated; paragraph formatting stays inherited; no text target: chars only → {name} (made unique)",
+            "{name, basedOn?: style | \"[None]\", chars?: {character attributes, as type.char names them: fontFamily, fontStyle, size, leading, tracking, fill, …}, fromSelection?: bool (default false), shortcut?: chord text such as \"Cmd+Alt+1\" (Cmd is Ctrl off macOS; needs Cmd or Ctrl, or a function key; a chord that edits text, such as Ctrl+K or Cmd+Left, is refused; a key the keymap can't read is refused, and so is a chord another style holds, Cmd and Ctrl counting as one; a chord the app uses runs the app's command, not the style: Cmd+Alt+Shift+1 to 7 show plates in Separations Preview; \"\" clears)} — if true, capture the first selected character's style/local overrides (caret: typing format), then overlay chars (null unsets); only explicit fill names are validated; paragraph formatting stays inherited; no text target: chars only → {name} (made unique)",
             has_doc,
             create_char
         ),
@@ -188,7 +192,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Character Style Options…",
             [],
             None,
-            "{name, rename?, basedOn?: style | \"[None]\" | null, chars?: {character attribute (as type.char names them: fontFamily, fontStyle, size, …): value | null (no longer set)}, shortcut?: chord text such as \"Cmd+Alt+1\" (Cmd is Ctrl off macOS; needs Cmd or Ctrl, or a function key; a chord that edits text, such as Ctrl+K or Cmd+Left, is refused; a key the keymap can't read is refused, and so is a chord another style holds, Cmd and Ctrl counting as one; \"\" clears)} — renaming updates every use",
+            "{name, rename?, basedOn?: style | \"[None]\" | null, chars?: {character attribute (as type.char names them: fontFamily, fontStyle, size, …): value | null (no longer set)}, shortcut?: chord text such as \"Cmd+Alt+1\" (Cmd is Ctrl off macOS; needs Cmd or Ctrl, or a function key; a chord that edits text, such as Ctrl+K or Cmd+Left, is refused; a key the keymap can't read is refused, and so is a chord another style holds, Cmd and Ctrl counting as one; a chord the app uses runs the app's command, not the style: Cmd+Alt+Shift+1 to 7 show plates in Separations Preview; \"\" clears)} — renaming updates every use",
             has_doc,
             edit_char
         ),
@@ -225,7 +229,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "New Object Style…",
             [],
             None,
-            "{name, fromSelection?: true (fill, stroke, corners, effects and text frame options of the first selected item), fill?: swatch | {swatch?, tint?}, stroke?: {swatch?, weight?, tint?, type?, …} (swatches must exist; tint and gapTint 0–1; unknown fill, stroke and stroke type keys are refused), corners?: {shape?, size?} | {corners: [{shape, size}] ×4}, paragraphStyle?: a paragraph style (null: none; the text of a frame the style is applied to takes it), applyNextStyle?: bool (each paragraph after the first takes the Next Style of the one before), textFrame?: {columns? (1–40), columnsKind?, gutter?, columnWidth?, balanceColumns?, inset?: [top, left, bottom, right] | one number for all four, verticalJustification?: top|center|bottom|justify, vjParagraphSpacingLimit?, ignoreWrap?} | null (Text Frame General Options, named as `document.inspect` names text frame options; lengths 0–15552 pt; other keys are refused; a frame keeps its baseline, auto-size and column rule settings; null: the style sets none), effects?: {dropShadow?, feather?, innerShadow?, outerGlow?, innerGlow?, bevel?, satin?, gradientFeather?, directionalFeather?}, dropShadow?: {on?, color?, opacity? (0–1), angle?, globalLight?, distance?, size?, spread?}, feather?: width, innerShadow?, outerGlow?, innerGlow?, bevel?, satin?, gradientFeather?, directionalFeather?} → {name} (made unique)",
+            "{name, fromSelection?: true (fill, stroke, corners, effects and text frame options of the first selected item), fill?: swatch | {swatch?, tint?, overprint?: bool}, stroke?: {swatch?, weight?, tint?, type?, overprint?: bool, gapOverprint?: bool, …} (swatches must exist; tint and gapTint 0–1; unknown fill, stroke and stroke type keys are refused), corners?: {shape?, size?} | {corners: [{shape, size}] ×4}, paragraphStyle?: a paragraph style (null: none; the text of a frame the style is applied to takes it), applyNextStyle?: bool (each paragraph after the first takes the Next Style of the one before), textFrame?: {columns? (1–40), columnsKind?, gutter?, columnWidth?, balanceColumns?, inset?: [top, left, bottom, right] | one number for all four, verticalJustification?: top|center|bottom|justify, vjParagraphSpacingLimit?, ignoreWrap?} | null (Text Frame General Options, named as `document.inspect` names text frame options; lengths 0–15552 pt; other keys are refused; a frame keeps its baseline, auto-size and column rule settings; null: the style sets none), effects?: {dropShadow?, feather?, innerShadow?, outerGlow?, innerGlow?, bevel?, satin?, gradientFeather?, directionalFeather?}, dropShadow?: {on?, color?, opacity? (0–1), angle?, globalLight?, distance?, size?, spread?}, feather?: width, innerShadow?, outerGlow?, innerGlow?, bevel?, satin?, gradientFeather?, directionalFeather?} → {name} (made unique)",
             has_doc,
             create_object
         ),
@@ -234,7 +238,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Object Style Options…",
             [],
             None,
-            "{name, rename?: new name (every use follows), fill?: swatch | {swatch?, tint?} | null, stroke?: {swatch?, weight?, tint?, type?, …} | null (swatches must exist; tint and gapTint 0–1; unknown fill, stroke and stroke type keys are refused), corners?: {shape?: none|rounded|inverseRounded|inset|bevel|fancy, size?} | {corners: [{shape, size}] ×4} | null (null: the style no longer sets it; items keep theirs), paragraphStyle?: a paragraph style (null: none; the text of a frame the style is applied to takes it), applyNextStyle?: bool (each paragraph after the first takes the Next Style of the one before), textFrame?: {columns? (1–40), columnsKind?, gutter?, columnWidth?, balanceColumns?, inset?: [top, left, bottom, right] | one number for all four, verticalJustification?: top|center|bottom|justify, vjParagraphSpacingLimit?, ignoreWrap?} | null (Text Frame General Options, named as `document.inspect` names text frame options; lengths 0–15552 pt; other keys are refused; a frame keeps its baseline, auto-size and column rule settings; null: the style sets none), effects?: {…} | null (the style no longer sets effects), dropShadow?, feather?, innerShadow?, outerGlow?, innerGlow?, bevel?, satin?, gradientFeather?, directionalFeather?} — effect objects merge field by field into the style's effects (fields as in `document.inspect` item effects); values that aren't finite numbers are refused, the others clamped (opacities 0–1, sizes and distances ≥ 0); items using the style whose effects (fill, stroke, corners) match the style's (an item's defaults, when the style set none) take the new ones, items with their own keep them; the text of frames still in the old paragraph styles takes the new ones → {name, updated, restyled}",
+            "{name, rename?: new name (every use follows), fill?: swatch | {swatch?, tint?, overprint?: bool} | null, stroke?: {swatch?, weight?, tint?, type?, overprint?: bool, gapOverprint?: bool, …} | null (swatches must exist; tint and gapTint 0–1; unknown fill, stroke and stroke type keys are refused), corners?: {shape?: none|rounded|inverseRounded|inset|bevel|fancy, size?} | {corners: [{shape, size}] ×4} | null (null: the style no longer sets it; items keep theirs), paragraphStyle?: a paragraph style (null: none; the text of a frame the style is applied to takes it), applyNextStyle?: bool (each paragraph after the first takes the Next Style of the one before), textFrame?: {columns? (1–40), columnsKind?, gutter?, columnWidth?, balanceColumns?, inset?: [top, left, bottom, right] | one number for all four, verticalJustification?: top|center|bottom|justify, vjParagraphSpacingLimit?, ignoreWrap?} | null (Text Frame General Options, named as `document.inspect` names text frame options; lengths 0–15552 pt; other keys are refused; a frame keeps its baseline, auto-size and column rule settings; null: the style sets none), effects?: {…} | null (the style no longer sets effects), dropShadow?, feather?, innerShadow?, outerGlow?, innerGlow?, bevel?, satin?, gradientFeather?, directionalFeather?} — effect objects merge field by field into the style's effects (fields as in `document.inspect` item effects); values that aren't finite numbers are refused, the others clamped (opacities 0–1, sizes and distances ≥ 0); items using the style whose effects (fill, stroke, corners) match the style's (an item's defaults, when the style set none) take the new ones, items with their own keep them; the text of frames still in the old paragraph styles takes the new ones → {name, updated, restyled}",
             has_doc,
             edit_object
         ),
@@ -418,7 +422,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Swatch Options…",
             [],
             None,
-            "{name, to?: new name, nameWithValue?: bool, color?: \"#rrggbb\"|{c,m,y,k}(0..100)|[r,g,b]|{gray}(0..100)|{model: …} (as object.color), spot?: bool, varnish?: bool (spot swatches: a clear coating, as ink.options), tint?: 0–1 (tint swatches), base?: colour swatch (tint swatches), gradient?: {kind?, stops?} (gradient swatches; as swatch.create, a part left out stays), mixedInk?: {parts} (mixed inks: all the parts, as swatch.create; in a group, the percentages to change), toProcess?: bool (a mixed ink becomes the process colour nearest to it)} → {name, converted?: [names], spotPlatesLost?: [spot inks nothing uses any more]} — every use follows a rename; [None], [Registration], [Black] and [Paper] keep their names; a spot swatch made process leaves the mixed inks that hold it, which take the process inks nearest to it, and one left without a spot ink becomes a process colour (`converted`)",
+            "{name, to?: new name, nameWithValue?: bool, color?: \"#rrggbb\"|{c,m,y,k}(0..100)|[r,g,b]|{gray}(0..100)|{model: …} (as object.color), spot?: bool, varnish?: bool (spot swatches: a clear coating, as ink.options), tint?: 0–1 (tint swatches), base?: colour swatch (tint swatches), overprint?: bool (spot colours: every paint in the swatch, in a tint of it or in a gradient of such swatches overprints what is beneath it, whatever its own overprint attribute says), gradient?: {kind?, stops?} (gradient swatches; as swatch.create, a part left out stays), mixedInk?: {parts} (mixed inks: all the parts, as swatch.create; in a group, the percentages to change), toProcess?: bool (a mixed ink becomes the process colour nearest to it)} → {name, overprint, converted?: [names], spotPlatesLost?: [spot inks nothing uses any more]} — every use follows a rename; [None], [Registration], [Black] and [Paper] keep their names; a spot swatch made process leaves the mixed inks that hold it, which take the process inks nearest to it, and one left without a spot ink becomes a process colour (`converted`)",
             has_doc,
             swatch_options
         ),
@@ -427,16 +431,17 @@ pub fn specs() -> Vec<CommandSpec> {
             "Ink Manager",
             [],
             None,
-            "{} → {allToProcess, inks: [{name, kind: process|spot|other, spot: bool, print: bool, neutralDensity: number|null, defaultNeutralDensity: number|null, plate: ink|null (null: prints as process), process: bool (prints as process), alias?, aliasEnd? (the spot swatch its alias chain ends at, converted or not, when not itself), toProcess: bool, varnish: bool, duplicates: [{name, reason: sameName|sameColor}], moreDuplicates: number, usedByMixedInks: number}]} — every ink: the process inks, the spot swatches in Swatches panel order, then the inks that are neither: a placed graphic's spot inks without a spot swatch, and other names with settings; `duplicates`: spot inks printing the same ink on plates of their own, at most 8, with `moreDuplicates` counting the rest",
+            "{} → {allToProcess, disableAliases, useLabForSpots, inks: [{name, kind: process|spot|other, spot: bool, print: bool, neutralDensity: number|null, defaultNeutralDensity: number|null, plate: ink|null (null: prints as process), process: bool (prints as process), alias? (one output can follow), aliasEnd? (the ink its alias chain ends at, converted or not, when not itself; absent while aliases aren't used), toProcess: bool, inkType, defaultInkType: normal|transparent|opaque|opaqueIgnore, sequence: number|null (its number in the trapping sequence, from 1; null: no plate of its own), storedSequence: number|null (what the sequence sorts it by once moved; null: its place in this list), angle, defaultAngle: degrees, frequency: lines per inch|null (null: the output device screens it), varnish: bool, duplicates: [{name, reason: sameName|sameColor}], moreDuplicates: number, usedByMixedInks: number}]} — every ink: the process inks, the spot swatches in Swatches panel order, then the inks that are neither: a placed graphic's spot inks without a spot swatch, and other names with settings; `duplicates`: spot inks printing the same ink on plates of their own, at most 8, with `moreDuplicates` counting the rest",
             has_doc,
             |s, _| Ok(ink_list_json(&s.doc()?.doc))
         ),
         cmd!(
+            on_document_change(|_, _| None)
             "ink.options",
             "Ink Manager",
             [],
             None,
-            "{allToProcess?: bool, ink?: name, print?: bool, neutralDensity?: number|null, toProcess?: bool, alias?: spot swatch|null, varnish?: bool, inks?: [{ink, print?, neutralDensity?, toProcess?, alias?, varnish?}]} — output settings per ink, as one undo step: `print` (the Ink Manager's print setting: whether file.print with colorMode separations makes the ink's plate, unless the job says otherwise; composite PDF and Separations Preview still show it) and `neutralDensity` (0.001–10, three decimals; null: the default) for a process ink (any case), a spot swatch or another colorant name of 1–127 bytes; `toProcess`, `alias` (Ink Alias) and `varnish` for a spot swatch. A varnish is a clear coating: it always prints on its own plate, so it takes no conversion and no alias, and composites of the plates draw it clear. `ink` or `inks`, not both; nothing changes when any entry is refused",
+            "{allToProcess?: bool, disableAliases?: bool, useLabForSpots?: bool, ink?: name, print?: bool, neutralDensity?: number|null, toProcess?: bool, alias?: spot swatch or process ink|null, type?: normal|transparent|opaque|opaqueIgnore|null, sequence?: number|null, angle?: number|null, frequency?: number|null, varnish?: bool, inks?: [{ink, print?, neutralDensity?, toProcess?, alias?, type?, sequence?, angle?, frequency?, varnish?}]} — output settings per ink, as one undo step: `print` (the Ink Manager's print setting: whether file.print with colorMode separations makes the ink's plate, unless the job says otherwise; composite PDF and Separations Preview still show it), `neutralDensity` (0.001–10, three decimals), `type` (how trapping treats the ink; the default is normal, for a varnish transparent), `sequence` (its number in the trapping sequence, 1 to the number of inks with plates of their own; the others move along), `angle` (degrees, kept within one turn) and `frequency` (10–400 lines per inch; null: the output device screens the ink), which printed separations use unless the job sets its own, for a process ink (any case), a spot swatch or another colorant name of 1–127 bytes; null: the default; `toProcess`, `alias` (Ink Alias) and `varnish` for a spot swatch. Type, sequence and density matter only to separations printed with traps. `allToProcess` and `disableAliases` leave the aliases stored and unused; `useLabForSpots`: Overprint Preview and plate composites show Lab spots by their Lab values, not their CMYK equivalents. A varnish is a clear coating: it always prints on its own plate, so it takes no conversion and no alias, and composites of the plates draw it clear. `ink` or `inks`, not both; the entries of `inks` count as one change, of a setting given twice for an ink the last counts, and nothing changes when any is refused. A call that changes nothing makes no undo step",
             has_doc,
             ink_options
         ),
@@ -447,7 +452,7 @@ fn is_spot_swatch(w: &Swatch) -> bool {
     w.is_spot_color()
 }
 
-fn ink_list_json(d: &designcraft_doc::Document) -> Value {
+pub(super) fn ink_list_json(d: &designcraft_doc::Document) -> Value {
     use designcraft_pdf::inks::{DuplicateReason, InkKind};
     let set = designcraft_pdf::inks::ink_set(d);
     let mut mixes: std::collections::HashMap<&str, usize> = std::collections::HashMap::new();
@@ -478,11 +483,18 @@ fn ink_list_json(d: &designcraft_doc::Document) -> Value {
                 "kind": kind,
                 "spot": !matches!(i.kind, InkKind::Process(_)),
                 "print": i.print,
-                "neutralDensity": i.neutral_density.map(density_json),
-                "defaultNeutralDensity": i.default_neutral_density.map(density_json),
+                "neutralDensity": i.neutral_density.map(thousandths),
+                "defaultNeutralDensity": i.default_neutral_density.map(thousandths),
                 "process": i.plate.is_none() || matches!(i.kind, InkKind::Process(_)),
                 "plate": i.plate,
                 "toProcess": i.to_process,
+                "inkType": i.ink_type.key(),
+                "defaultInkType": i.default_ink_type.key(),
+                "sequence": i.sequence,
+                "storedSequence": i.stored_sequence,
+                "angle": thousandths(i.angle),
+                "defaultAngle": thousandths(i.default_angle),
+                "frequency": i.frequency.map(thousandths),
                 "varnish": i.varnish,
                 "duplicates": duplicates,
                 "moreDuplicates": i.more_duplicates,
@@ -500,23 +512,36 @@ fn ink_list_json(d: &designcraft_doc::Document) -> Value {
             v
         })
         .collect();
-    json!({"allToProcess": d.inks.all_to_process, "inks": inks})
+    json!({
+        "allToProcess": d.inks.all_to_process,
+        "disableAliases": d.inks.disable_aliases,
+        "useLabForSpots": d.inks.use_lab_for_spots,
+        "inks": inks,
+    })
 }
 
-/// A neutral density as JSON: its three decimals, without the noise of widening the `f32`.
-fn density_json(v: f32) -> f64 {
+/// A setting as JSON: its three decimals, without the noise of widening the `f32`.
+fn thousandths(v: f32) -> f64 {
     (f64::from(v) * 1000.0).round() / 1000.0
 }
 
-/// One ink's changes in an `ink.options` call. `None` leaves a setting as it is.
+/// The settings an `ink.options` entry can carry.
+const INK_KEYS: [&str; 9] = ["print", "neutralDensity", "toProcess", "alias", "type", "sequence", "angle", "frequency", "varnish"];
+
+/// One ink's changes in an `ink.options` call. `None` leaves a setting as it is, `Some(None)`
+/// puts it back to its default.
 struct InkChange {
     ink: String,
     print: Option<bool>,
-    /// `Some(None)`: back to the default.
     neutral_density: Option<Option<f32>>,
     to_process: Option<bool>,
     /// `Some(None)`: no alias.
     alias: Option<Option<String>>,
+    ink_type: Option<Option<InkType>>,
+    /// A number the document has no such place for is refused when the change is made.
+    sequence: Option<Option<u32>>,
+    angle: Option<Option<f32>>,
+    frequency: Option<Option<f32>>,
     varnish: Option<bool>,
 }
 
@@ -534,13 +559,10 @@ fn ink_change(p: &Value) -> Result<InkChange> {
         Some(Value::Bool(b)) => Ok(Some(*b)),
         Some(_) => Err(err(format!("`{key}`: true or false"))),
     };
-    let neutral_density = match p.get("neutralDensity") {
-        None => None,
-        Some(Value::Null) => Some(None),
-        Some(v) => {
-            let d = v.as_f64().and_then(craft_prepress::checked_neutral_density);
-            Some(Some(d.ok_or_else(|| err("`neutralDensity`: 0.001–10, or null for the default".into()))?))
-        }
+    let number = |key: &str, check: fn(f64) -> Option<f32>, wanted: &str| match p.get(key) {
+        None => Ok(None),
+        Some(Value::Null) => Ok(Some(None)),
+        Some(v) => v.as_f64().and_then(check).map(|v| Some(Some(v))).ok_or_else(|| err(format!("`{key}`: {wanted}"))),
     };
     let alias = match p.get("alias") {
         None => None,
@@ -548,76 +570,191 @@ fn ink_change(p: &Value) -> Result<InkChange> {
         Some(Value::String(to)) => Some(Some(to.clone())),
         Some(v) => return Err(err(format!("can't alias to `{v}`"))),
     };
-    Ok(InkChange { ink, print: flag("print")?, neutral_density, to_process: flag("toProcess")?, alias, varnish: flag("varnish")? })
+    let ink_type = match p.get("type") {
+        None => None,
+        Some(Value::Null) => Some(None),
+        Some(v) => {
+            let ty = v.as_str().and_then(InkType::from_key);
+            Some(Some(ty.ok_or_else(|| err("`type`: normal, transparent, opaque or opaqueIgnore".into()))?))
+        }
+    };
+    let sequence = match p.get("sequence") {
+        None => None,
+        Some(Value::Null) => Some(None),
+        // What isn't a whole number becomes 0, which the sequence refuses too, saying how far its numbers go.
+        Some(v) => Some(Some(v.as_f64().filter(|n| n.fract() == 0.0 && (1.0..=65_536.0).contains(n)).map_or(0, |n| n as u32))),
+    };
+    Ok(InkChange {
+        ink,
+        print: flag("print")?,
+        neutral_density: number("neutralDensity", craft_prepress::checked_neutral_density, "0.001–10, or null for the default")?,
+        to_process: flag("toProcess")?,
+        alias,
+        ink_type,
+        sequence,
+        angle: number("angle", designcraft_doc::inks::checked_angle, "a number within ±1000000, or null")?,
+        frequency: number("frequency", designcraft_doc::inks::checked_frequency, "10-400, or null")?,
+        varnish: flag("varnish")?,
+    })
 }
 
-/// Whether `name` can carry print and density settings: a process ink in any case, a spot
-/// swatch, or another colorant name a PDF can hold (1–127 bytes, not `All` or `None`).
+/// Whether `name` can carry ink settings: a process ink in any case, a spot swatch, or another
+/// colorant name a PDF can hold (1–127 bytes, not `All` or `None`).
 fn is_ink_name(d: &designcraft_doc::Document, name: &str) -> bool {
     designcraft_doc::process_ink_name(name).is_some()
         || d.swatch(name).is_some_and(is_spot_swatch)
         || ((1..=127).contains(&name.len()) && name != "All" && name != "None")
 }
 
-/// Applies one checked entry to `d`. An error leaves `d` half changed; the caller's
-/// `Session::edit` discards it.
-fn apply_ink_change(d: &mut designcraft_doc::Document, c: InkChange) -> Result<()> {
-    // A name output reads as a process ink (`/Cyan`, `/C#79an`) is that process ink, as is a
-    // process name in another case unless a spot swatch has that name.
-    let decoded = craft_prepress::normalize_name(&c.ink).into_owned();
-    let name = if designcraft_doc::is_process_ink(&decoded) {
-        decoded
-    } else {
-        match designcraft_doc::process_ink_name(&c.ink) {
-            Some(p) if !d.swatch(&c.ink).is_some_and(is_spot_swatch) => p.to_string(),
-            _ => c.ink,
-        }
-    };
-    if c.to_process.is_some() || c.alias.is_some() || c.varnish.is_some() {
-        if !d.swatch(&name).is_some_and(is_spot_swatch) {
-            return Err(bad("ink.options", format!("`{name}` isn't a spot ink")));
-        }
-    } else if !is_ink_name(d, &name) {
-        return Err(bad("ink.options", format!("`{name}` isn't an ink name")));
+/// The ink a command calls `name`. A name output reads as a process ink (`/Cyan`, `/C#79an`) is
+/// that process ink, as is a process name in another case unless a spot swatch has that name.
+fn ink_called(d: &designcraft_doc::Document, name: String) -> String {
+    let decoded = craft_prepress::normalize_name(&name).into_owned();
+    if designcraft_doc::is_process_ink(&decoded) {
+        return decoded;
     }
-    if c.print.is_some() || c.neutral_density.is_some() {
-        d.inks.set(&name, |s| {
-            if let Some(v) = c.print {
-                s.print = v;
+    match designcraft_doc::process_ink_name(&name) {
+        Some(p) if !d.swatch(&name).is_some_and(is_spot_swatch) => p.to_string(),
+        _ => name,
+    }
+}
+
+/// Leaves each setting of an ink in the last entry that gives it, `null` included, as if the earlier ones didn't name it.
+fn keep_last_values(changes: &mut [InkChange]) {
+    fn claim<T>(value: &mut Option<T>, given: &mut bool) {
+        if *given {
+            *value = None;
+        }
+        *given |= value.is_some();
+    }
+    let mut later: HashMap<String, [bool; INK_KEYS.len()]> = HashMap::new();
+    for c in changes.iter_mut().rev() {
+        let [print, neutral_density, to_process, alias, ink_type, sequence, angle, frequency, varnish] = later.entry(c.ink.clone()).or_default();
+        claim(&mut c.print, print);
+        claim(&mut c.neutral_density, neutral_density);
+        claim(&mut c.to_process, to_process);
+        claim(&mut c.alias, alias);
+        claim(&mut c.ink_type, ink_type);
+        claim(&mut c.sequence, sequence);
+        claim(&mut c.angle, angle);
+        claim(&mut c.frequency, frequency);
+        claim(&mut c.varnish, varnish);
+    }
+}
+
+/// Applies the entries of one `ink.options` call to `d`. What an entry may set can depend on the
+/// others (an alias one of them removes, a plate another gives back), so they go in turn by
+/// setting, not by entry: varnishes, conversions and aliases, then types and screens, then the
+/// trapping sequence over the plates that leaves. An error leaves `d` half changed: the caller discards it.
+fn apply_ink_changes(d: &mut designcraft_doc::Document, mut changes: Vec<InkChange>) -> Result<()> {
+    for c in &mut changes {
+        c.ink = ink_called(d, std::mem::take(&mut c.ink));
+    }
+    keep_last_values(&mut changes);
+    // A varnish has no alias that counts, so the flags come before what depends on aliases.
+    for c in &changes {
+        if let Some(on) = c.varnish {
+            set_varnish(d, "ink.options", &c.ink, on)?;
+        }
+    }
+    if changes.iter().any(|c| c.alias.is_some()) {
+        designcraft_pdf::inks::drop_alias_loops(d);
+    }
+    let aliases = d.inks.aliases.clone();
+    for c in &changes {
+        let name = &c.ink;
+        if c.to_process.is_some() || c.alias.is_some() {
+            // A spot swatch named as a process ink is that ink.
+            if designcraft_doc::is_process_ink(name) || !d.swatch(name).is_some_and(is_spot_swatch) {
+                return Err(bad("ink.options", format!("`{name}` isn't a spot ink")));
             }
-            if let Some(v) = c.neutral_density {
-                s.neutral_density = v;
-            }
+        } else if !is_ink_name(d, name) {
+            return Err(bad("ink.options", format!("`{name}` isn't an ink name")));
+        }
+        if d.is_varnish(name) && (c.to_process == Some(true) || matches!(c.alias, Some(Some(_)))) {
+            return Err(bad("ink.options", format!("`{name}` is a varnish: it prints on its own plate")));
+        }
+        match c.to_process {
+            Some(true) if !d.inks.to_process.contains(name) => d.inks.to_process.push(name.clone()),
+            Some(false) => d.inks.to_process.retain(|x| x != name),
+            _ => {}
+        }
+        if c.alias.is_some() {
+            d.inks.aliases.retain(|(a, _)| a != name);
+        }
+    }
+    for c in &mut changes {
+        if let Some(Some(to)) = c.alias.take() {
+            add_ink_alias(d, &c.ink, to)?;
+        }
+    }
+    // The same aliases, given again: their order means nothing without loops.
+    if d.inks.aliases.len() == aliases.len() && aliases.iter().all(|a| d.inks.aliases.contains(a)) {
+        d.inks.aliases = aliases;
+    }
+    let needs_plate = changes.iter().any(|c| c.ink_type.is_some() || c.sequence.is_some());
+    let slots = if needs_plate { designcraft_pdf::inks::trap_slots(d) } else { Vec::new() };
+    for c in &changes {
+        // A name not listed yet is a placed graphic's ink, which always has a plate.
+        let own = slots.iter().find(|(n, _)| *n == c.ink).is_none_or(|(_, s)| s.own_plate);
+        if (c.ink_type.is_some() || c.sequence.is_some()) && !own {
+            return Err(bad("ink.options", format!("`{}` has no plate of its own", c.ink)));
+        }
+        d.inks.set(&c.ink, |s| {
+            s.print = c.print.unwrap_or(s.print);
+            s.neutral_density = c.neutral_density.unwrap_or(s.neutral_density);
+            s.ink_type = c.ink_type.unwrap_or(s.ink_type);
+            s.angle = c.angle.unwrap_or(s.angle);
+            s.frequency = c.frequency.unwrap_or(s.frequency);
         });
     }
-    if let Some(v) = c.varnish {
-        set_varnish(d, "ink.options", &name, v)?;
-    }
-    if d.is_varnish(&name) && (c.to_process == Some(true) || matches!(c.alias, Some(Some(_)))) {
-        return Err(bad("ink.options", format!("`{name}` is a varnish: it prints on its own plate")));
-    }
-    if let Some(v) = c.to_process {
-        d.inks.to_process.retain(|x| *x != name);
-        if v {
-            d.inks.to_process.push(name.clone());
+    for c in &changes {
+        match c.sequence {
+            Some(Some(to)) => move_ink(d, &c.ink, to)?,
+            Some(None) => d.inks.set(&c.ink, |s| s.trap_sequence = None),
+            None => {}
         }
     }
-    match c.alias {
-        Some(Some(to)) => {
-            if !d.swatch(&to).is_some_and(is_spot_swatch) || to == name {
-                return Err(bad("ink.options", format!("can't alias to `{to}`")));
-            }
-            let mut set = designcraft_pdf::inks::ink_set(d);
-            if let (Some(from), Some(target)) = (set.lookup(&name), set.lookup(&to))
-                && !set.alias(from, target)
-            {
-                return Err(bad("ink.options", format!("aliasing `{name}` to `{to}` would make a loop")));
-            }
-            d.inks.aliases.retain(|(a, _)| *a != name);
-            d.inks.aliases.push((name, to));
+    Ok(())
+}
+
+/// Prints spot ink `name`, which has no alias, on the plate of ink `to`.
+fn add_ink_alias(d: &mut designcraft_doc::Document, name: &str, to: String) -> Result<()> {
+    let target = ink_called(d, to.clone());
+    let process = designcraft_doc::is_process_ink(&target);
+    if target == name || !(process || d.swatch(&target).is_some_and(is_spot_swatch)) {
+        return Err(bad("ink.options", format!("can't alias to `{to}`")));
+    }
+    let mut set = designcraft_pdf::inks::aliased_set(d);
+    if let (Some(from), Some(end)) = (set.lookup(name), set.lookup(&target))
+        && !set.alias(from, end)
+    {
+        return Err(bad("ink.options", format!("aliasing `{name}` to `{target}` would make a loop")));
+    }
+    d.inks.aliases.push((name.to_string(), target));
+    Ok(())
+}
+
+/// Moves ink `name` to number `to` of the trapping sequence and stores what that changes.
+fn move_ink(d: &mut designcraft_doc::Document, name: &str, to: u32) -> Result<()> {
+    let mut slots = designcraft_pdf::inks::trap_slots(d);
+    let at = slots.iter().position(|(n, _)| n == name).unwrap_or_else(|| {
+        slots.push((name.to_string(), TrapSlot { own_plate: true, stored: None }));
+        slots.len() - 1
+    });
+    let mut moved: Vec<TrapSlot> = slots.iter().map(|(_, s)| *s).collect();
+    // Already there: stored values that give the same numbers stay as they are.
+    if trap_sequence(&moved)[at] == Some(to) {
+        return Ok(());
+    }
+    if !move_in_trap_sequence(&mut moved, at, to) {
+        let count = moved.iter().filter(|s| s.own_plate).count();
+        return Err(bad("ink.options", format!("`sequence`: 1-{count}")));
+    }
+    for ((name, before), after) in slots.iter().zip(moved) {
+        if after != *before {
+            d.inks.set(name, |s| s.trap_sequence = after.stored);
         }
-        Some(None) => d.inks.aliases.retain(|(a, _)| *a != name),
-        None => {}
     }
     Ok(())
 }
@@ -632,13 +769,16 @@ fn set_varnish(d: &mut designcraft_doc::Document, id: &'static str, name: &str, 
 }
 
 fn ink_options(s: &mut Session, p: &Value) -> Result<Value> {
-    let all = match p.get("allToProcess") {
-        None => None,
-        Some(Value::Bool(b)) => Some(*b),
-        Some(_) => return Err(bad("ink.options", "`allToProcess`: true or false")),
+    let flag = |key: &str| match p.get(key) {
+        None => Ok(None),
+        Some(Value::Bool(b)) => Ok(Some(*b)),
+        Some(_) => Err(bad("ink.options", format!("`{key}`: true or false"))),
     };
-    if p.get("ink").is_none() && ["print", "neutralDensity", "toProcess", "alias", "varnish"].iter().any(|k| p.get(*k).is_some()) {
-        return Err(bad("ink.options", "`print`, `neutralDensity`, `toProcess`, `alias` and `varnish` need `ink`, or go in each entry of `inks`"));
+    let (all, disable_aliases, lab) = (flag("allToProcess")?, flag("disableAliases")?, flag("useLabForSpots")?);
+    if p.get("ink").is_none()
+        && let Some(key) = INK_KEYS.into_iter().find(|k| p.get(*k).is_some())
+    {
+        return Err(bad("ink.options", format!("`{key}` needs `ink`, or goes in each entry of `inks`")));
     }
     let changes = match (p.get("ink"), p.get("inks")) {
         (Some(_), Some(_)) => return Err(bad("ink.options", "give `ink` or `inks`, not both")),
@@ -647,13 +787,17 @@ fn ink_options(s: &mut Session, p: &Value) -> Result<Value> {
         (None, Some(_)) => return Err(bad("ink.options", "`inks`: a list of {ink, …} entries")),
         (None, None) => Vec::new(),
     };
+    let mut d = (*s.doc()?.doc).clone();
+    d.inks.all_to_process = all.unwrap_or(d.inks.all_to_process);
+    d.inks.disable_aliases = disable_aliases.unwrap_or(d.inks.disable_aliases);
+    d.inks.use_lab_for_spots = lab.unwrap_or(d.inks.use_lab_for_spots);
+    apply_ink_changes(&mut d, changes)?;
+    let inks = d.inks;
+    if inks == s.doc()?.doc.inks {
+        return ok();
+    }
     s.edit(|d, _| {
-        if let Some(v) = all {
-            d.inks.all_to_process = v;
-        }
-        for c in changes {
-            apply_ink_change(d, c)?;
-        }
+        d.inks = inks;
         ok()
     })
 }

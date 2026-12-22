@@ -77,10 +77,16 @@ pub fn export_booklet(doc: &Document, cache: &Cache, opts: &BookletOptions) -> R
 /// spread, in the order the plan lists them (a caller may drop or reorder them).
 pub fn write_booklet(doc: &Document, cache: &Cache, opts: &BookletOptions, plan: &BookletPlan) -> Result<ExportReport> {
     let scoped = opts.pdf.scope.document(doc);
-    write::guard(|| write_booklet_inner(&scoped, cache, opts, plan))
+    write::guard(|| write_booklet_inner(&scoped, cache, opts, plan, Default::default()))
 }
 
-fn write_booklet_inner(doc: &Document, cache: &Cache, opts: &BookletOptions, plan: &BookletPlan) -> Result<ExportReport> {
+fn write_booklet_inner(
+    doc: &Document,
+    cache: &Cache,
+    opts: &BookletOptions,
+    plan: &BookletPlan,
+    sheet_spots: crate::gradient_inks::SheetSpots,
+) -> Result<ExportReport> {
     if let Some(refusal) = plan.refusal() {
         return Err(if refusal.code == ConflictCode::NoPages { PdfError::NoPages } else { PdfError::Unsupported(refusal.message.clone()) });
     }
@@ -132,6 +138,7 @@ fn write_booklet_inner(doc: &Document, cache: &Cache, opts: &BookletOptions, pla
         show_groups: HashMap::new(),
         #[cfg(test)]
         pdf_preparations: 0,
+        sheet_spots,
         layer_error: None,
         // krilla's default.
         version: PdfVersion::Pdf17,
@@ -193,6 +200,7 @@ fn write_booklet_inner(doc: &Document, cache: &Cache, opts: &BookletOptions, pla
         if let Some(clip) = &margins {
             s.push_clip_path(clip, &FillRule::NonZero);
         }
+        ex.sheet_spots.next_sheet();
         for (cell, (si, pi), area) in pages {
             let Some(p) = doc.spreads.get(*si).and_then(|sp| sp.pages.get(*pi)) else { continue };
             let x = part.cell_x(*cell, spread.shifts.get(*cell).copied().unwrap_or(0.0));
@@ -227,6 +235,9 @@ fn write_booklet_inner(doc: &Document, cache: &Cache, opts: &BookletOptions, pla
     ex.check_placed_versions()?;
     if let Some(error) = ex.layer_error {
         return Err(error);
+    }
+    if let Some(spots) = ex.sheet_spots.again() {
+        return write_booklet_inner(doc, cache, opts, plan, spots);
     }
     let mut bytes = writer.finish().map_err(PdfError::from)?;
     if ex.has_optional_content {
