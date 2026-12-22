@@ -383,7 +383,6 @@ pub(super) enum Goal {
 
 struct Alert {
     uid: u64,
-    spread: SpreadId,
     page: PageId,
     goal: Goal,
     serial: u64,
@@ -412,7 +411,6 @@ pub(super) fn stops(app: &mut DesignApp, abs: usize, goal: Goal) -> bool {
     let alert = app.session.active().and_then(|st| {
         Some(Alert {
             uid: st.uid,
-            spread: spread_of_page(&st.doc, abs)?.id,
             page: st.doc.page(abs)?.id,
             goal,
             serial,
@@ -466,7 +464,8 @@ enum Reveal {
     Unhide,
 }
 
-fn reveal(app: &mut DesignApp, how: Reveal, spread: SpreadId) -> Result<(), String> {
+/// Shows the spread that holds `page` now: its id can have changed since the alert opened.
+fn reveal(app: &mut DesignApp, how: Reveal, page: PageId) -> Result<(), String> {
     match how {
         Reveal::Show => {
             show_hidden_spreads(app, &json!({"show": true}))?;
@@ -476,7 +475,7 @@ fn reveal(app: &mut DesignApp, how: Reveal, spread: SpreadId) -> Result<(), Stri
             }
         }
         Reveal::Unhide => {
-            let at = app.session.active().and_then(|st| st.doc.spreads.iter().position(|sp| sp.id == spread));
+            let at = app.session.active().and_then(|st| st.doc.spreads.iter().position(|sp| sp.pages.iter().any(|p| p.id == page)));
             let si = at.ok_or("no such spread")?;
             app.run("layout.spreadVisibility", json!({"spreads": [si], "hidden": false}))?;
         }
@@ -486,7 +485,7 @@ fn reveal(app: &mut DesignApp, how: Reveal, spread: SpreadId) -> Result<(), Stri
 
 /// Do what the alert's button asked, then go where the stopped action was going.
 fn go_on(app: &mut DesignApp, alert: &Alert, how: Reveal) {
-    if let Err(e) = reveal(app, how, alert.spread) {
+    if let Err(e) = reveal(app, how, alert.page) {
         app.status_announced(e);
         return;
     }
@@ -550,9 +549,9 @@ pub(crate) fn go_to_page_command(app: &mut DesignApp, p: &Value) -> Result<Value
     };
     if let (Some(how), Some(abs)) = (how, abs)
         && out_of_sight(app, abs)
-        && let Some(spread) = app.session.active().and_then(|st| spread_of_page(&st.doc, abs)).map(|sp| sp.id)
+        && let Some(page) = app.session.active().and_then(|st| st.doc.page(abs)).map(|page| page.id)
     {
-        reveal(app, how, spread)?;
+        reveal(app, how, page)?;
     }
     if let Some(name) = name {
         return go_to_destination(app, name);
