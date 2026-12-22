@@ -183,15 +183,14 @@ fn screening(entries: &[Entry], list: &[Ink], dpi: f64) -> String {
         return "custom".into();
     }
     if list.iter().all(|ink| of(ink).is_none_or(|entry| blank(&entry.frequency))) {
-        // The document's own screens are none of the menu's.
-        return if list.iter().all(|ink| ink.frequency.is_none()) { "default" } else { "custom" }.into();
+        return "default".into();
     }
     let every = |lpi: f64| list.iter().all(|ink| of(ink).and_then(|entry| number(&entry.frequency)) == Some(lpi));
     PRINT_SCREEN_PRESETS.into_iter().find(|&(lpi, preset_dpi)| preset_dpi == dpi && every(lpi)).map_or_else(|| "custom".into(), preset_id)
 }
 
 /// Sets the screens of every ink of `list` to the Screening menu's `picked`: a preset's frequency at the
-/// inks' own angles, or the device's screens. Returns the preset's resolution.
+/// inks' own angles, or, cleared, what the document has for them. Returns the preset's resolution.
 fn pick_screening(entries: &mut Vec<Entry>, list: &[Ink], picked: &str) -> Option<f64> {
     let preset = PRINT_SCREEN_PRESETS.into_iter().find(|preset| preset_id(*preset) == picked);
     if preset.is_none() && picked != "default" {
@@ -242,7 +241,7 @@ pub(super) fn settle(app: &mut DesignApp, d: &mut Dialog) -> Option<String> {
         d.fields.insert("inks".into(), to_json(&own));
     }
     let mut shown = screening(&own, &now, resolution(d));
-    if shown != "default" && preparation::shaped(d, &own) {
+    if (shown != "default" || document_screens(&now)) && preparation::shaped(d, &own) {
         shown = "custom".into();
     }
     d.fields.insert("screening".into(), json!(shown));
@@ -318,8 +317,15 @@ fn film_line(lang: &str, d: &Dialog) -> String {
     tr(lang, "Film: {reading}, {polarity}").replace("{reading}", tr(lang, reading)).replace("{polarity}", tr(lang, polarity))
 }
 
+/// Whether the document screens an ink itself.
+fn document_screens(list: &[Ink]) -> bool {
+    list.iter().any(|ink| ink.frequency.is_some())
+}
+
 fn screening_row(lang: &str, d: &Dialog) -> Param {
-    let mut options = vec![("default".to_owned(), Label::from(tr(lang, "Default").to_owned()))];
+    // The choice that sets nothing: the document's screens, or the output device's when it has none.
+    let nothing_set = if document_screens(&list(d)) { "As in Ink Manager" } else { "Default" };
+    let mut options = vec![("default".to_owned(), Label::from(tr(lang, nothing_set).to_owned()))];
     for preset in PRINT_SCREEN_PRESETS {
         let label = tr(lang, "{lpi} lpi / {dpi} dpi").replace("{lpi}", &preset.0.to_string()).replace("{dpi}", &preset.1.to_string());
         options.push((preset_id(preset), label.into()));
@@ -545,7 +551,20 @@ pub(super) fn params(d: &Dialog, p: &mut Value) {
 pub(super) fn check(d: &Dialog) -> Option<String> {
     let mut job = json!({"colorMode": mode(d), "asBitmap": d.b("asBitmap")});
     params(d, &mut job);
-    check_print_separations(&job).err().map(|e| e.to_string())
+    check_print_separations(&job).err().map(|e| e.to_string()).or_else(|| too_fine(d))
+}
+
+/// Refuses a screen finer than the plates can draw, as `file.print` does, naming its ink.
+fn too_fine(d: &Dialog) -> Option<String> {
+    if mode(d) != "separations" || proof(d) {
+        return None;
+    }
+    let (inks, own, dpi) = (list(d), entries(d.fields.get("inks")), resolution(d));
+    inks.iter().find_map(|ink| {
+        let entry = own.iter().find(|entry| entry.is_for(ink, &inks)).cloned().unwrap_or_default();
+        let lpi = preparation::frequency(ink, &entry).filter(|lpi| entry.print.unwrap_or(ink.print) && *lpi > dpi / 2.0)?;
+        Some(format!("{}: {lpi} lpi is too high for {dpi} dpi", ink.name))
+    })
 }
 
 /// What to say through the polite live region when an edit turned `before` into `after`: which rows came

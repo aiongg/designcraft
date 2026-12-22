@@ -267,6 +267,27 @@ fn a_print_stops_at_the_page_whose_pictures_pass_the_limit() {
     }
 }
 
+/// Only an ink that prints on a plate of its own has a screen to refuse the job for.
+#[test]
+fn an_ink_without_a_plate_does_not_stop_the_print() {
+    let stored = json!({"colorMode": "separations", "plateResolution": 300, "dryRun": true});
+    let mut set = stored.clone();
+    set["inks"] = json!([{"ink": "Gold", "frequency": 175}]);
+    let mut s = four_inks();
+    s.execute("ink.options", &json!({"ink": "Gold", "frequency": 175})).unwrap();
+    for job in [&stored, &set] {
+        let refused = refusal(&mut s, job.clone());
+        assert!(refused.contains("too high for 300 dpi") && refused.contains("Gold"), "{refused}");
+    }
+    for without in [json!({"ink": "Gold", "print": false}), json!({"ink": "Gold", "alias": "Black"}), json!({"ink": "Gold", "toProcess": true}), json!({"allToProcess": true})] {
+        s.execute("ink.options", &without).unwrap();
+        for job in [&stored, &set] {
+            let result = s.execute("file.print", job).unwrap_or_else(|e| panic!("{without}: {e}"));
+            assert!(!plates(&result, 0).contains(&"Gold"), "{without}: {result}");
+        }
+    }
+}
+
 /// The job's dot shape, an ink's own, and what has none.
 #[test]
 fn dot_shapes_change_the_dots_and_not_the_ink() {

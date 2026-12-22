@@ -265,9 +265,6 @@ impl Separation {
         if pages == Pages::Overprint && bool_opt(id, p, "asBitmap", false)? {
             return Err(bad(id, "`asBitmap` can't be used with `simulateOverprint`: pages are already bitmaps"));
         }
-        if pages == Pages::Plates {
-            choices.iter().try_for_each(|choice| check_frequency(id, choice.frequency, dpi))?;
-        }
         Ok(Self { mode, pages, film, dpi, shape, traps, choices })
     }
 
@@ -305,7 +302,8 @@ impl Separation {
             ink.shape = choice.shape;
         }
         if self.pages == Pages::Plates {
-            out.iter().filter(|ink| ink.print).try_for_each(|ink| check_frequency(id, ink.frequency, self.dpi))?;
+            // An ink without a plate of its own has no screen: what is stored for it waits for one.
+            out.iter().filter(|ink| ink.print && ink.own_plate).try_for_each(|ink| check_frequency(id, ink, self.dpi))?;
         }
         Ok(out)
     }
@@ -319,6 +317,9 @@ impl Separation {
         }
         // The presets are round dots.
         let round = self.shape == DotShape::Round && inks.iter().all(|ink| ink.shape.is_none_or(|shape| shape == DotShape::Round));
+        if round && self.choices.iter().all(|choice| choice.angle.is_none() && choice.frequency.is_none()) {
+            return "As in Ink Manager".into();
+        }
         let preset = SCREEN_PRESETS.into_iter().find(|&(lpi, dpi)| round && dpi == self.dpi && every(Some(lpi)));
         preset.map_or_else(|| "Custom".into(), |(lpi, dpi)| format!("{lpi} lpi / {dpi} dpi"))
     }
@@ -377,15 +378,15 @@ fn twice(id: &str, ink: &str) -> crate::EngineError {
 }
 
 /// Refuses a screen whose dots would be smaller than two pixels.
-fn check_frequency(id: &str, frequency: Option<f64>, dpi: f64) -> Result<()> {
-    match frequency {
-        Some(lpi) if lpi > dpi / 2.0 => Err(bad(id, format!("`frequency` {lpi} lpi is too high for {dpi} dpi"))),
+fn check_frequency(id: &str, ink: &JobInk, dpi: f64) -> Result<()> {
+    match ink.frequency {
+        Some(lpi) if lpi > dpi / 2.0 => Err(bad(id, format!("`frequency` {lpi} lpi is too high for {dpi} dpi (`inks`: {})", ink.name))),
         _ => Ok(()),
     }
 }
 
 /// Refuses the separation, overprint and film settings in `p` that `file.print` would refuse whatever
-/// the document's inks are, for the Print dialog.
+/// the document's inks are, for the Print dialog. A screen too fine for the plates depends on them.
 pub fn check_print_separations(p: &Value) -> Result<()> {
     Separation::parse("file.print", p).map(drop)
 }
