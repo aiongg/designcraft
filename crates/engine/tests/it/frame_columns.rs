@@ -148,6 +148,7 @@ fn a_kind_with_a_width_starts_from_the_columns_shown() {
     s.execute("object.textFrameOptions", &json!({"columnsKind": "fixedWidth"})).unwrap();
     let close = |a: &[Rect], b: &[Rect]| a.len() == b.len() && a.iter().zip(b).all(|(a, b)| (a.x0 - b.x0).abs() < 1e-6 && (a.x1 - b.x1).abs() < 1e-6);
     assert!((size(&s, id).width() - was.0.width()).abs() < 1e-6 && close(&columns(&s, id).1, &was.1), "nothing moves");
+    assert_eq!(options(&s, id).column_max_width, 0.0, "Fixed Width has no maximum to save");
     s.execute("object.textFrameOptions", &json!({"columnsKind": "fixedNumber"})).unwrap();
     s.execute("object.textFrameOptions", &json!({"columnsKind": "flexibleWidth"})).unwrap();
     let o = options(&s, id);
