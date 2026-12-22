@@ -47,6 +47,12 @@ fn override_primary_frame(d: &mut Document, page: usize, parent: (ItemId, Vec2))
     if !others.is_empty() {
         Arc::make_mut(&mut d.spreads[si]).pages[pi].overridden.extend(others);
     }
+    if let Some(id) = copy
+        && let Some(it) = d.item_mut(id)
+    {
+        // It joins a thread, so its text is not the parent frame's.
+        it.keep_own_text();
+    }
     Ok(copy)
 }
 
@@ -82,7 +88,7 @@ pub(super) fn apply_parent(d: &mut Document, pages: &[usize], parent: Option<Spr
             if flowing.is_none_or(|(_, (f, _))| f != frame)
                 && let Some(it) = d.item_mut(frame)
             {
-                it.overrides = None;
+                it.detach();
             }
         }
         match flowing {
