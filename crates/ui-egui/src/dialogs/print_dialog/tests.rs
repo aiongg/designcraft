@@ -818,6 +818,28 @@ fn a_number_in_a_text_row_shows() {
     assert_eq!(print_params(kit::draft(&h)), before, "showing the values changes none");
 }
 
+/// A value a row has no place for shows as it is, for the refusal to be about, and `false` where a menu has no choice for
+/// none is the default, in the row and in the job.
+#[test]
+fn a_value_a_row_cannot_hold_shows_or_is_the_default() {
+    for copies in [json!("abc"), json!(2.5), json!(5000)] {
+        let mut app = kit::app(1, false);
+        app.ui.dialog = Some(super::draft(&mut app, json!({"copies": copies, "duplex": false, "sendData": false, "flatten": false})));
+        let mut h = kit::harness(app);
+        let shown = copies.as_str().map_or_else(|| copies.to_string(), str::to_owned);
+        let is_shown = |node: egui_kittest::Node<'_>| {
+            kit::FIELD.contains(&node.accesskit_node().role()) && node.value().as_deref() == Some(shown.as_str())
+        };
+        assert!(h.query_all_by_label_contains("Copies").any(is_shown), "Copies shows {shown}");
+        let params = print_params(kit::draft(&h));
+        assert_eq!((&params["duplex"], &params["sendData"], &params["flatten"]), (&json!("default"), &json!("all"), &json!(false)));
+        assert_eq!(super::refusal(kit::draft(&h)).map(|(section, _)| section.id), Some("general"));
+        kit::type_and_commit_named_like(&mut h, "Copies", 0, "3");
+        assert_eq!(print_params(kit::draft(&h))["copies"], 3);
+        assert!(super::refusal(kit::draft(&h)).is_none());
+    }
+}
+
 /// A spooler with these queues, for a test.
 fn spooler(printers: fn(&str) -> Option<super::super::print_controls::Printers>) -> super::super::print_controls::Spooler {
     super::super::print_controls::Spooler { printers, ..Default::default() }
