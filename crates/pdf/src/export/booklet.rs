@@ -158,7 +158,7 @@ fn write_booklet_inner(doc: &Document, cache: &Cache, opts: &BookletOptions, pla
         .iter()
         .map(|spread| {
             let pages = spread.cells.iter().enumerate().filter_map(|(cell, page)| Some((cell, locate(*page)?)));
-            pages.filter_map(|(cell, at)| Some((cell, at, plan::cell_area(doc, opts, spread, cell, at)?))).collect()
+            pages.filter_map(|(cell, at)| Some((cell, at, plan::cell_area(doc, opts, plan.parts.get(spread.part)?, spread, cell, at)?))).collect()
         })
         .collect();
     let views: Vec<(usize, Rect)> = drawn.iter().flatten().map(|(_, (si, _), area)| (*si, *area)).collect();
