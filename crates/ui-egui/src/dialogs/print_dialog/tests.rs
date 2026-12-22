@@ -721,3 +721,102 @@ fn current_page_and_parent_pages_replace_the_range() {
         assert_eq!(says(&h, "in the View menu to print them"), !rulers && !grid);
     }
 }
+
+/// Opened for pages picked elsewhere, the dialog has them in its range and says so until the range or Spreads says something
+/// else; the next one opens on the document again.
+#[test]
+fn a_scope_of_pages_starts_the_range() {
+    let mut app = kit::app(8, true);
+    let captions = |app: &mut DesignApp| {
+        let d = app.ui.dialog.clone().unwrap();
+        super::scope::captions(app, &d)
+    };
+    for (scope, caption, range, spreads) in [
+        (json!({"pages": [4, 3]}), "Printing pages 3 to 4", "3-4", false),
+        (json!({"pages": [3, 3, 99]}), "Printing page 3", "3", false),
+        (json!({"pages": [1, 3, 5]}), "Printing pages 1, 3, 5", "1, 3, 5", false),
+        (json!({"pages": [2], "spreads": true}), "Printing spread 2-3", "2-3", true),
+        (json!({"pages": [1, 5], "spreads": true}), "Printing spreads 1, 4-5", "1, 4-5", true),
+    ] {
+        let mut scope = scope;
+        scope["kind"] = json!("pages");
+        app.run("file.printDialog", json!({"scope": scope})).unwrap();
+        assert_eq!(captions(&mut app), [caption]);
+        let d = app.ui.dialog.as_mut().unwrap();
+        assert_eq!((d.s("section"), d.s("range"), d.s("pages"), d.b("spreads")), ("general".into(), "range".into(), range.into(), spreads));
+        // The caption is no lock.
+        d.fields.insert("spreads".into(), json!(!spreads));
+        assert!(captions(&mut app).is_empty(), "{caption}");
+    }
+    for unknown in [json!({"kind": "sheets"}), json!({"kind": "pages", "pages": [99]}), json!("pages"), Value::Null] {
+        app.run("file.printDialog", json!({"scope": unknown})).unwrap();
+        assert_eq!(app.ui.dialog.as_ref().unwrap().s("range"), "all", "{unknown}");
+    }
+
+    app.run("file.printDialog", json!({"scope": {"kind": "pages", "pages": [3]}})).unwrap();
+    let mut h = kit::harness(app);
+    assert!(says(&h, "Printing page 3"));
+    kit::click(&mut h, RADIO, "All", 0);
+    assert!(!says(&h, "Printing page 3"));
+    kit::click(&mut h, BUTTON, "Cancel", 0);
+    crate::dialogs::open_print(h.state_mut());
+    assert_eq!(kit::draft(&h).s("range"), "all");
+}
+
+/// Opened for a parent, the dialog prints that parent while Print Parent Pages is ticked, and the document when it isn't.
+#[test]
+fn a_scope_of_a_parent_prints_that_parent() {
+    let mut app = kit::app(4, false);
+    app.run("layout.parents.new", json!({"prefix": "B", "name": "Side"})).unwrap();
+    app.run("file.printDialog", json!({"scope": {"kind": "pages", "parents": ["B-Side"]}})).unwrap();
+    let mut h = kit::harness(app);
+    assert!(says(&h, "Printing parent page B-Side") && kit::disabled(&h, RADIO, "Range:", 0));
+    assert_eq!(print_params(kit::draft(&h))["parentPages"], json!(["B-Side"]));
+    kit::click(&mut h, CHECK, "Print Parent Pages", 0);
+    assert!(!says(&h, "Printing parent page") && !kit::disabled(&h, RADIO, "Range:", 0));
+    let params = print_params(kit::draft(&h));
+    assert_eq!((params.get("parentPages"), &params["pages"]), (None, &Value::Null));
+}
+
+/// Opened for documents of the book, also with none open, the dialog says which, has no page range, stands for the print
+/// `book.print` makes, and keeps no settings.
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn a_scope_of_the_book_prints_its_documents() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut session = designcraft_engine::Session::new();
+    let paths: Vec<_> = ["a", "b", "c", "d", "e"].iter().map(|name| dir.path().join(format!("{name}.designcraft"))).collect();
+    for path in &paths {
+        session.execute("file.new", &json!({"pages": 2, "facingPages": false})).unwrap();
+        session.execute("file.saveAs", &json!({"path": path})).unwrap();
+        session.execute("file.close", &json!({})).unwrap();
+    }
+    session.execute("book.new", &json!({"path": dir.path().join("book.dcbook")})).unwrap();
+    session.execute("book.add", &json!({"paths": paths})).unwrap();
+    let mut app = DesignApp::new_for_panel_tests(session, crate::Services::default());
+    app.ui.language = "en".to_owned();
+    let open = |app: &mut DesignApp, documents: Value| {
+        app.run("file.printDialog", json!({"scope": {"kind": "book", "documents": documents}})).unwrap();
+        let d = app.ui.dialog.clone().unwrap();
+        super::scope::captions(app, &d)
+    };
+    assert_eq!(open(&mut app, json!([4])), ["Printing 1 selected document: e"]);
+    assert_eq!(open(&mut app, json!([0, 1, 2, 3])), ["Printing 4 selected documents: a, b, c and 1 more"]);
+    assert_eq!(open(&mut app, Value::Null), ["Printing the book: 5 documents, 10 pages"]);
+    let mut job = super::job_params(&app, app.ui.dialog.as_ref().unwrap());
+    assert!(app.session.execute("file.printSummary", &job).unwrap()["groups"].to_string().contains("10 pages in 5 documents"));
+    job["dryRun"] = json!(true);
+    assert_eq!(app.session.execute("book.print", &job).unwrap()["pages"], 10);
+
+    app.ui.dialog.as_mut().unwrap().fields.insert(super::SAVE.into(), json!(true));
+    assert!(crate::dialogs::confirm(&mut app).is_err());
+    assert!(app.ui.dialog.as_ref().unwrap().s("status").contains("no document to keep print settings"));
+
+    // An open document with unsaved changes prints as it was saved, and the dialog says so.
+    app.run("book.openDocument", json!({"index": 1})).unwrap();
+    app.run("layout.pages.insert", json!({"count": 1})).unwrap();
+    assert!(open(&mut app, Value::Null)[1].contains("b has unsaved changes"));
+    let h = kit::harness(app);
+    assert!(says(&h, "Printing the book: 5 documents, 10 pages"));
+    assert!(!kit::shows(&h, "Range:") && kit::shows(&h, "Print Parent Pages"));
+}

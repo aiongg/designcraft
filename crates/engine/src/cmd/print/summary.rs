@@ -57,6 +57,7 @@ pub(super) struct SummaryCx<'a> {
 }
 
 /// What a print of a book has besides its first document.
+#[cfg_attr(target_arch = "wasm32", expect(dead_code, reason = "the web build has no files to print a book from"))]
 pub(super) struct BookFacts {
     /// How many documents print.
     pub(super) documents: usize,

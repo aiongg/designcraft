@@ -1759,6 +1759,29 @@ mod book_workflow_tests {
         assert_eq!(h.state().app.session.active().unwrap().path.as_deref(), Some(f.chapters[1].as_str()));
     }
 
+    /// The button names what it prints, the book or the documents selected while those aren't all, and the dialog opens for them.
+    #[test]
+    fn installed_book_print_button_follows_the_selection() {
+        let (f, app) = fixture(false);
+        let mut h = harness(app);
+        for (selected, label, documents) in [
+            (json!([]), "Print Book…", json!([0, 1])),
+            (json!([1]), "Print Selected Documents…", json!([1])),
+            (json!([0, 1]), "Print Book…", json!([0, 1])),
+        ] {
+            h.state_mut().app.session.execute("book.select", &json!({"documents": selected})).unwrap();
+            idle(&mut h, 2);
+            click(&mut h, label);
+            let dialog = h.state_mut().app.ui.dialog.take().expect("the Print dialog opens");
+            assert_eq!((dialog.id.as_str(), &dialog.fields["scope"]["documents"]), ("print", &documents));
+        }
+        // A document that can't be read leaves the button on: the print says which one it is.
+        std::fs::remove_file(&f.chapters[1]).unwrap();
+        idle(&mut h, 2);
+        click(&mut h, "Print Book…");
+        assert!(h.state().app.ui.dialog.is_some());
+    }
+
     #[test]
     fn installed_book_missing_row_reads_unknown_range_and_replace_needs_one_selected_row() {
         let (f, app) = fixture(false);
