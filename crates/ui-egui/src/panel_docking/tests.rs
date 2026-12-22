@@ -2115,8 +2115,8 @@ fn the_swatches_footer_stays_in_view_in_the_shortest_docked_group() {
     assert!(row.top() >= strip.bottom() && row.bottom() <= new.top(), "the last row scrolls into view above the footer: {row:?}");
     assert_eq!(find(&h, Role::Button, "New Swatch"), Some(new), "and the footer stays where it was");
 
-    let mut menus = h.query_all_by_role_and_label(Role::Button, "Swatches").map(|node| node.rect());
-    let menu = menus.rfind(|rect| rect.y_range().contains(new.center().y)).expect("the footer's menu button");
+    let menus: Vec<Rect> = h.query_all_by_role_and_label(Role::Button, "Swatches").map(|node| node.rect()).collect();
+    let menu = *menus.iter().rfind(|rect| rect.y_range().contains(new.center().y)).expect("the footer's menu button");
     click(&mut h, menu.center(), PointerButton::Primary);
     assert!(shown(&h, "New Color Swatch…"), "a click on the menu button opens the panel menu");
 }
