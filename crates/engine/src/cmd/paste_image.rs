@@ -305,7 +305,7 @@ fn paste_files(s: &mut Session, p: &Value, files: &Value) -> Result<Value> {
 /// known by its contents and read within the limits a pasted picture has.
 fn file_size(path: &str) -> std::result::Result<(f64, f64), String> {
     let meta = crate::io::metadata(path).map_err(|e| e.to_string())?;
-    if !meta.is_file() {
+    if !crate::io::is_file(path) {
         return Err(NOT_AN_IMAGE.into());
     }
     let too_large = || format!("larger than {} MB; use File › Place", MAX_PASTED_BYTES >> 20);
@@ -328,6 +328,9 @@ fn file_size(path: &str) -> std::result::Result<(f64, f64), String> {
         // A damaged or protected picture says so; anything else is no picture.
         return Err(if is_image_file(Path::new(path)) { designcraft_render::unreadable_reason(&bytes) } else { NOT_AN_IMAGE }.into());
     };
+    if designcraft_images::placeable_by_content(&bytes).is_none() {
+        return Err("DesignCraft can't place this kind of file".into());
+    }
     if raster_size(&bytes).is_some() && u64::from(w) * u64::from(h) > MAX_PASTED_PIXELS {
         return Err(format!("{w} × {h} pixels, over the 64 million that can be pasted; use File › Place"));
     }

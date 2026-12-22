@@ -104,13 +104,13 @@ fn move_to_document(s: &mut Session, p: &Value) -> Result<Value> {
     // Only this command stays in the journal, so a replay of it moves the pages once.
     let journal = s.journal.len();
     // Switching documents empties the place cursor and the find scope of this one: they come back.
-    let (loaded, queue, find) = (s.loaded.take(), std::mem::take(&mut s.loaded_queue), s.find_context.take());
+    let (loaded, queue, caption, find) = (s.loaded.take(), std::mem::take(&mut s.loaded_queue), s.pending_caption.take(), s.find_context.take());
     let placing = s.tool_id() == "placeGun";
     // The copy is an undo step of the other document, the deletion one of this.
     s.set_active(to);
     let copied = s.execute(COPY, &json!({"document": from, "pages": pages, "before": at}));
     s.set_active(from);
-    (s.loaded, s.loaded_queue, s.find_context) = (loaded, queue, find);
+    (s.loaded, s.loaded_queue, s.pending_caption, s.find_context) = (loaded, queue, caption, find);
     if placing {
         s.set_tool("placeGun");
     }

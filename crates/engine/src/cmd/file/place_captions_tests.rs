@@ -43,7 +43,7 @@ fn a_caption_waits_for_its_own_click_before_the_next_file() {
 /// Whatever ends the wait leaves the picture as it is and adds nothing; the tool is only kept while something waits.
 #[test]
 fn a_waiting_caption_ends_without_a_trace() {
-    for end in ["cancel", "tool", "place", "undo", "document"] {
+    for end in ["cancel", "tool", "place", "undo", "delete", "document"] {
         let mut s = session();
         load(&mut s, &["a.png"], true);
         s.execute("place.drop", &json!({"x": 100, "y": 100})).unwrap();
@@ -54,6 +54,7 @@ fn a_waiting_caption_ends_without_a_trace() {
             "tool" => s.set_tool("type"),
             "place" => load(&mut s, &["b.png"], false),
             "undo" => drop(s.execute("edit.undo", &json!({})).unwrap()),
+            "delete" => drop(s.execute("edit.clear", &json!({})).unwrap()),
             _ => drop(s.execute("file.new", &json!({})).unwrap()),
         }
         assert!(s.waiting_caption().is_none(), "{end}");

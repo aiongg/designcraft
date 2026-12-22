@@ -46,6 +46,15 @@ impl Caption {
         !matches!(self, Caption::None)
     }
 
+    /// Whether a picture loaded into the place cursor asks for its caption. The cursor keeps no caption options, so
+    /// they are refused rather than forgotten.
+    pub(super) fn for_cursor(&self, p: &Value, command: &str) -> Result<bool> {
+        if p.get("caption").is_some_and(Value::is_object) {
+            return Err(bad(command, "caption options apply to a picture placed at once; for one in the place cursor, give them to place.drop"));
+        }
+        Ok(self.wanted())
+    }
+
     /// Captions that go in with the pictures: a grid has no click for each.
     pub(super) fn at_once(self, d: &Document) -> Option<Setup> {
         match self {

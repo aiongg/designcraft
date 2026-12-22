@@ -175,7 +175,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Place Image Grid",
             [],
             None,
-            "{spread?, rect: [x0,y0,x1,y1], columns?: 1, rows?: 1, fitAll?: bool (columns and rows not given are chosen so that every loaded image gets a cell shaped like the rect), gutter?: 6, columnGutter?, rowGutter?, caption?: bool|{…} as place.drop's} → {ids, remaining, captionIds?, note? (captions lie over other pictures)} — place queued images in row order",
+            "{spread?, rect: [x0,y0,x1,y1], columns?: 1, rows?: 1, fitAll?: bool (columns and rows not given are chosen so that every loaded image gets a cell shaped like the rect, up to 100 of each), gutter?: 6, columnGutter?, rowGutter?, caption?: bool|{…} as place.drop's} → {ids, remaining, captionIds?, note? (captions lie over other pictures)} — place queued images in row order",
             has_doc,
             place_grid
         ),

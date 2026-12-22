@@ -39,14 +39,7 @@ pub(super) fn file_place(s: &mut Session, p: &Value) -> Result<Value> {
         s.ui_requests.push(crate::UiRequest::Pick { purpose: "place".into(), params: json!({}) });
         return ok();
     };
-    // A frame named outright is not replaced while it is locked (the selected frame is the user's own choice).
-    if let Some(fid) = crate::cmd::id_param(p, "frame")
-        && s.doc()?.doc.item(fid).is_some_and(|it| it.locked)
-    {
-        return Err(bad("file.place", "the frame is locked"));
-    }
-    // Another Place gives up a caption still waiting for its click.
-    s.end_caption();
+    refuse_locked(s, crate::cmd::id_param(p, "frame"), "file.place")?;
     // Image Color Settings given with the place; refused for anything but a raster image.
     let color = imagecolor::place_color(&bytes, str_param(p, "colorProfile"), str_param(p, "renderingIntent")).map_err(|e| bad("file.place", e))?;
     if color.is_some() && p.get("loadCursor").and_then(Value::as_bool) == Some(true) {
@@ -55,7 +48,9 @@ pub(super) fn file_place(s: &mut Session, p: &Value) -> Result<Value> {
     // A page of another layout (IDML or DesignCraft): its objects, as one group.
     let format = craft_file_formats::detect(&name, &bytes);
     if matches!(format, Some(craft_file_formats::Format::Idml | craft_file_formats::Format::DesignCraft)) {
-        return place_layout_page(s, p, &bytes, format);
+        let r = place_layout_page(s, p, &bytes, format)?;
+        s.end_caption();
+        return Ok(r);
     }
     // Keep the EPS source for link comparison; rendering uses its preview at the bounding box size.
     let eps_size = eps_size(&bytes, "file.place")?;
@@ -68,12 +63,15 @@ pub(super) fn file_place(s: &mut Session, p: &Value) -> Result<Value> {
         let mut asset = Asset { name, mime: mime.to_string(), ..Default::default() };
         let pending = give_placed(&mut asset, bytes, file, embed, document.as_deref());
         let r = crate::cmd::media::place_media(s, p, asset)?;
+        s.end_caption();
         prepare_placed(s, pending);
         return Ok(r);
     }
     // Text files (plain, Word, RTF) flow into frames.
     if designcraft_textimport::is_text_file(&name) {
-        return crate::cmd::place_text::place_text(s, p, &name, &bytes, link, before);
+        let r = crate::cmd::place_text::place_text(s, p, &name, &bytes, link, before)?;
+        s.end_caption();
+        return Ok(r);
     }
     let want_w = p
         .get("width")
@@ -157,7 +155,9 @@ pub(super) fn file_place(s: &mut Session, p: &Value) -> Result<Value> {
     let caption = Caption::param(s, p, Caption::None, "file.place")?;
     let to_selection = named.is_none() && replace && !positioned && !(load_cursor_param && append);
     let target_frame = if to_selection { replaceable_frame(s) } else { named };
-    let note = (to_selection && target_frame.is_none()).then_some(SELECT_ONE_FRAME);
+    // Without the cursor and with nothing selected, a new frame is what was asked for.
+    let expected = load_cursor_param || s.active().is_some_and(|st| !st.selection.items.is_empty());
+    let note = (to_selection && target_frame.is_none() && expected).then_some(SELECT_ONE_FRAME);
     let with_outcome = |mut r: Value| {
         r["replaced"] = json!(target_frame.is_some());
         if let Some(note) = note {
@@ -174,7 +174,7 @@ pub(super) fn file_place(s: &mut Session, p: &Value) -> Result<Value> {
     let px = p.get("x").and_then(Value::as_f64);
     let py = p.get("y").and_then(Value::as_f64);
     if target_frame.is_none() && px.is_none() && py.is_none() && load_cursor_param {
-        let r = load_cursor(s, asset, (bw, bh), (pages, caption.wanted()), append)?;
+        let r = load_cursor(s, asset, (bw, bh), (pages, caption.for_cursor(p, "file.place")?), append)?;
         prepare_placed(s, pending);
         return Ok(with_outcome(r));
     }
@@ -216,6 +216,8 @@ pub(super) fn file_place(s: &mut Session, p: &Value) -> Result<Value> {
         s.step_label = Some(STEP_REPLACE);
     }
     prepare_placed(s, pending);
+    // Another Place gives up a caption still waiting for its click.
+    s.end_caption();
     if caption_on_click && let Some(id) = crate::cmd::id_param(&r, "id") {
         offer(s, id);
     }
@@ -232,6 +234,19 @@ fn switch(p: &Value, key: &str, default: bool, command: &str) -> Result<bool> {
         None | Some(Value::Null) => Ok(default),
         Some(v) => v.as_bool().ok_or_else(|| bad(command, format!("`{key}` must be true or false"))),
     }
+}
+
+/// Refuses to place into `frame` while it, a group around it or its layer is locked.
+fn refuse_locked(s: &Session, frame: Option<ItemId>, command: &str) -> Result<()> {
+    let d = &s.doc()?.doc;
+    let Some(mut loc) = frame.and_then(|id| d.find(id)) else { return Ok(()) };
+    while !loc.path.is_empty() {
+        if d.item_at(&loc).is_some_and(|it| it.locked || d.layer(it.layer).is_some_and(|l| l.locked)) {
+            return Err(bad(command, "the frame is locked"));
+        }
+        loc.path.pop();
+    }
+    Ok(())
 }
 
 /// The frame whose picture a place replaces with no frame named: the one object selected, when it
@@ -631,7 +646,7 @@ pub(super) fn place_load(s: &mut Session, p: &Value) -> Result<Value> {
     let append = p.get("append").and_then(Value::as_bool) == Some(true);
     let embed = p.get("embed").and_then(Value::as_bool) == Some(true);
     let document = document_of(s);
-    let caption = Caption::param(s, p, Caption::None, "place.load")?.wanted();
+    let caption = Caption::param(s, p, Caption::None, "place.load")?.for_cursor(p, "place.load")?;
     s.step_label = Some(STEP_LOAD);
     if p.get("files").is_none() {
         let source = read_source(p)?;
@@ -794,6 +809,7 @@ pub(super) fn place_drop(s: &mut Session, p: &Value) -> Result<Value> {
     let sr = crate::cmd::spread_param(p, "place.drop")?;
     let lid = s.doc()?.active_layer;
     let frame = crate::cmd::id_param(p, "frame");
+    refuse_locked(s, frame, "place.drop")?;
     let rect = crate::cmd::rect_param(p, "rect");
     let (x, y) = (crate::cmd::f64_or(p, "x", 0.0), crate::cmd::f64_or(p, "y", 0.0));
     let (caption, caption_on_click) = caption.split();
@@ -1313,7 +1329,7 @@ pub(super) mod image_place_tests {
     fn loaded_names(s: &Session) -> Vec<String> {
         let Ok(st) = s.doc() else { return Vec::new() };
         let d = &st.doc;
-        s.loaded.iter().chain(s.loaded_queue.iter()).map(|g| d.assets[&g.asset].name.clone()).collect()
+        s.loaded.iter().chain(s.loaded_queue.iter()).map(|g| g.name(d).to_string()).collect()
     }
 
     #[test]
@@ -2304,7 +2320,7 @@ mod cursor_cap_tests {
         let mut s = Session::new();
         s.execute("file.new", &json!({})).unwrap();
         s.execute("place.load", &json!({"base64": png(), "name": "first.png"})).unwrap();
-        let first = s.loaded.unwrap();
+        let first = s.loaded.clone().unwrap();
         s.loaded_queue = std::iter::repeat_n(first, held - 1).collect();
         s
     }

@@ -107,7 +107,7 @@ impl crate::Session {
         }
     }
 
-    /// Undo and Redo may take the picture of a waiting caption away.
+    /// A command may have taken the picture of a waiting caption away.
     pub(crate) fn drop_stale_caption(&mut self) {
         if self.pending_caption.is_some() && self.waiting_caption().is_none() {
             self.end_caption();
