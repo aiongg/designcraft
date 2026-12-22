@@ -126,7 +126,7 @@ fn overrides_stay_with_their_pages() {
     let mut s = pages(3);
     set(&mut s, json!([1]), "none");
     set(&mut s, json!([2]), "custom");
-    run(&mut s, "layout.pages.insert", json!({"count": 1, "after": 1}));
+    run(&mut s, "layout.pages.insert", json!({"count": 1, "after": 0}));
     assert_eq!(overrides(doc(&s)), ["default", "default", "none", "custom"]);
     run(&mut s, "layout.pages.duplicateSpread", json!({"spread": 2}));
     assert_eq!(overrides(doc(&s)), ["default", "default", "none", "none", "custom"]);
@@ -144,6 +144,60 @@ fn overrides_stay_with_their_pages() {
     let mut shifted = doc(&s).clone();
     shifted.insert_pages(None, 1, None).unwrap();
     assert!(!overrides(&shifted).contains(&"none"), "2 and 3 now share spreads with pages that had none");
+}
+
+/// However pages are inserted, deleted and moved: a spread has the override that all its earlier pages had,
+/// and none when they differ or it has none. Kept beside the document: what each page had before the edit.
+#[test]
+fn no_edit_of_the_pages_loses_or_spreads_an_override() {
+    let overrides = [
+        None,
+        Some(SpreadFlatten::None),
+        Some(SpreadFlatten::Custom { settings: FlattenerSettings::from_ppi(100.0) }),
+        Some(SpreadFlatten::Custom { settings: FlattenerSettings::from_ppi(200.0) }),
+    ];
+    for seed in 0..200_u64 {
+        let mut s = Session::new();
+        run(&mut s, "file.new", json!({"pages": 6, "facingPages": seed % 2 == 0}));
+        let mut d = doc(&s).clone();
+        let mut state = seed;
+        // A linear congruential generator; its high bits are the random ones.
+        let mut below = |n: usize| {
+            state = state.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+            (state >> 33) as usize % n
+        };
+        let mut done = Vec::new();
+        for _ in 0..12 {
+            let si = below(d.spreads.len());
+            std::sync::Arc::make_mut(&mut d.spreads[si]).flatten = overrides[below(4)];
+            let had: std::collections::HashMap<_, _> = d.spreads.iter().flat_map(|sp| sp.pages.iter().map(|p| (p.id, sp.flatten))).collect();
+            let (n, a, b) = (d.page_count(), below(d.page_count()), below(d.page_count()));
+            done.push(match below(4) {
+                0 => {
+                    let after = a.checked_sub(1);
+                    d.insert_pages(after, 1 + b % 3, None).unwrap();
+                    format!("insert {} after {after:?}", 1 + b % 3)
+                }
+                1 if n > 2 => {
+                    d.delete_pages(&[a]).unwrap();
+                    format!("delete {a}")
+                }
+                2 => {
+                    d.move_pages(&[a, b], below(n + 1)).unwrap();
+                    format!("move {a} and {b}")
+                }
+                _ => {
+                    d.move_page(a, b).unwrap();
+                    format!("move {a} to {b}")
+                }
+            });
+            for (si, sp) in d.spreads.iter().enumerate() {
+                let before: Vec<_> = sp.pages.iter().filter_map(|p| had.get(&p.id).copied()).collect();
+                let agreed = before.first().copied().flatten().filter(|f| before.iter().all(|other| *other == Some(*f)));
+                assert_eq!(sp.flatten, agreed, "seed {seed}, spread {si}, after {done:?}");
+            }
+        }
+    }
 }
 
 fn preview(s: &Session, d: &Document, si: usize, default: Option<&FlattenerSettings>, ignore: bool) -> PreviewedSpread {

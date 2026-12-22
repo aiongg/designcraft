@@ -221,7 +221,7 @@ mod tests {
         // A spread that doesn't shuffle keeps its id when the pages around it are laid out again.
         app.run("layout.spreadShuffle", json!({"spread": 1, "allow": false})).unwrap();
         app.run("app.spreadFlattenerSettings", json!({"spreads": [1]})).unwrap();
-        app.run("layout.pages.insert", json!({"count": 1, "after": 1})).unwrap();
+        app.run("layout.pages.insert", json!({"count": 1, "after": 0})).unwrap();
         crate::dialogs::confirm(&mut app).unwrap();
         assert_eq!(modes(&mut app), ["default", "default", "custom", "default"]);
 
