@@ -31,6 +31,7 @@ const TYPE_ONLY: &str = "The loaded attributes are type attributes. Click or dra
 const ONE_STORY: &str = "Select within one story";
 const EMPTY: &str = "The Eyedropper is empty. Click an object or text to load it.";
 const NO_EPS: &str = "EPS graphics can't be sampled. Place a PDF or SVG instead.";
+const NOT_ONE: &str = "Select one object, or text, to pick up its attributes";
 const NO_FILL: &str = "That object has no fill color";
 const NO_STROKE: &str = "That object has no stroke color";
 
@@ -182,7 +183,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Load Eyedropper",
             [],
             None,
-            "{from: id | {frame, point} (the text there) | {at: [x,y] (spread coords), spread?, id?} (the colour of the placed graphic there, with the attributes of its frame; where none shows, the attributes of object `id`), doc?: index of the open document `from` is in, target?: fill|stroke (which colour `shift` and a sampled colour mean, default fill), shift?: bool (only that colour, or of text only the paragraph attributes), apply?: bool (to the selection; with nothing selected, to new objects; default: when the Eyedropper is empty)} → {loaded: {object, text, colour}, applied: n} — loads the Eyedropper with the attributes chosen in tool.eyedropperSettings",
+            "{from?: id | {frame, point} (the text there) | {at: [x,y] (spread coords), spread?, id?} (the colour of the placed graphic there, with the attributes of its frame; where none shows, the attributes of object `id`), doc?: index of the open document `from` is in, target?: fill|stroke (which colour `shift` and a sampled colour mean, default fill), shift?: bool (only that colour, or of text only the paragraph attributes), apply?: bool (to the selection; with nothing selected, to new objects; default: when the Eyedropper is empty)} → {loaded: {object, text, colour}, applied: n} — loads the Eyedropper with the attributes chosen in tool.eyedropperSettings; without `from`, those of the selected object or the start of the selected text, applied to nothing",
             has_doc,
             pick_up
         ),
@@ -334,7 +335,7 @@ fn chosen(on: Attrs) -> Result<Attrs> {
 
 fn pick_up(s: &mut Session, p: &Value) -> Result<Value> {
     const ID: &str = "eyedropper.pickUp";
-    let from = Place::param(p, "from", ID)?.ok_or_else(|| bad(ID, "missing from"))?;
+    let from = Place::param(p, "from", ID)?;
     let mode = Mode::param(p, ID)?;
     let other = match p.get("doc").filter(|v| !v.is_null()) {
         None => None,
@@ -343,12 +344,13 @@ fn pick_up(s: &mut Session, p: &Value) -> Result<Value> {
             Some(i.ok_or_else(|| bad(ID, "no such document"))?).filter(|i| Some(*i) != s.active_index())
         }
     };
-    let apply = p.get("apply").and_then(Value::as_bool).unwrap_or(s.eyedropper.loaded.is_none());
-    load_and_apply(s, &from, other, mode, apply)
+    // The selection is the source then, not the target.
+    let apply = from.is_some() && p.get("apply").and_then(Value::as_bool).unwrap_or(s.eyedropper.loaded.is_none());
+    load_and_apply(s, from.as_ref(), other, mode, apply)
 }
 
-/// Load the Eyedropper from `from` in document `other` (the active one without it), then apply it to the selection.
-fn load_and_apply(s: &mut Session, from: &Place, other: Option<usize>, mode: Mode, apply: bool) -> Result<Value> {
+/// Load the Eyedropper from `from` (the selection without it) in document `other` (the active one without it), then apply it to the selection.
+fn load_and_apply(s: &mut Session, from: Option<&Place>, other: Option<usize>, mode: Mode, apply: bool) -> Result<Value> {
     s.step_label = Some("Eyedropper");
     // The objects about to be coloured don't tint the colour sampled for them.
     let hidden = if apply && other.is_none() { s.doc()?.selection.items.clone() } else { vec![] };
@@ -387,16 +389,21 @@ fn load_and_apply(s: &mut Session, from: &Place, other: Option<usize>, mode: Mod
     }))
 }
 
-/// The attributes at `from` in the active document.
-fn load(s: &Session, from: &Place, mode: Mode, hidden: Vec<ItemId>, notices: &mut Vec<EyedropperNotice>) -> Result<Loaded> {
+/// The attributes at `from` in the active document, or of its selection.
+fn load(s: &Session, from: Option<&Place>, mode: Mode, hidden: Vec<ItemId>, notices: &mut Vec<EyedropperNotice>) -> Result<Loaded> {
     let st = s.doc()?;
     let d = &st.doc;
     let (load, source) = match from {
-        Place::Objects(ids) => {
+        None => match (st.selection.items.as_slice(), st.selection.text) {
+            ([id], _) => (object_load(s, d, *id, mode, None, notices)?, Source::Object(*id)),
+            ([], Some(t)) => type_load(s, d, (t.story, t.range().start, t.cell), mode)?,
+            _ => return Err(EngineError::Other(NOT_ONE.into())),
+        },
+        Some(Place::Objects(ids)) => {
             let id = *ids.first().ok_or_else(|| EngineError::Other(EMPTY.into()))?;
             (object_load(s, d, id, mode, None, notices)?, Source::Object(id))
         }
-        Place::Graphic { spread, at, id } => match super::style::sampled_color(d, &s.cache, *spread, *at, hidden) {
+        Some(Place::Graphic { spread, at, id }) => match super::style::sampled_color(d, &s.cache, *spread, *at, hidden) {
             Some((graphic, color)) => (object_load(s, d, graphic, mode, Some(color), notices)?, Source::Graphic(graphic)),
             None => {
                 let id = id.ok_or_else(|| bad("eyedropper.pickUp", "no placed graphic shows at the point"))?;
@@ -408,19 +415,21 @@ fn load(s: &Session, from: &Place, mode: Mode, hidden: Vec<ItemId>, notices: &mu
                 (load, Source::Graphic(id))
             }
         },
-        Place::Text { frame, point } => {
-            let on = chosen(mode.text(s))?;
-            let (story, at, cell) = super::text::char_under(s, *frame, *point, "eyedropper.pickUp")?;
-            let text = d.text_story(story, cell).ok_or(designcraft_doc::DocError::NoStory(story))?;
-            let look = TypeLook::of(d, text, at, on).ok_or(designcraft_doc::DocError::NoStory(story))?;
-            (Load::Text(Box::new(look)), Source::Text { story, cell, para: text.para_at(at), format: text.char_format_at(at).clone() })
-        }
+        Some(Place::Text { frame, point }) => type_load(s, d, super::text::char_under(s, *frame, *point, "eyedropper.pickUp")?, mode)?,
     };
     let color_only = (mode.shift && matches!(load, Load::Object(_))).then_some(mode.slot);
     let mut library = Document::new(&designcraft_doc::build::NewDocument::default());
     library.styles = d.styles.clone();
     library.swatches = d.swatches.clone();
     Ok(Loaded { load, source, doc: st.uid, color_only, library })
+}
+
+/// The type attributes of the character at a byte of a story or cell story.
+fn type_load(s: &Session, d: &Document, (story, at, cell): (StoryId, usize, Option<CellAddr>), mode: Mode) -> Result<(Load, Source)> {
+    let on = chosen(mode.text(s))?;
+    let text = d.text_story(story, cell).ok_or(designcraft_doc::DocError::NoStory(story))?;
+    let look = TypeLook::of(d, text, at, on).ok_or(designcraft_doc::DocError::NoStory(story))?;
+    Ok((Load::Text(Box::new(look)), Source::Text { story, cell, para: text.para_at(at), format: text.char_format_at(at).clone() }))
 }
 
 /// The attributes of object `id`, its front colour replaced by `sampled`.
@@ -665,7 +674,7 @@ fn apply(s: &mut Session, p: &Value) -> Result<Value> {
         let others = sel.text.is_some()
             || sel.cells.is_some()
             || sel.items.iter().any(|id| !matches!(l.source, Source::Object(src) | Source::Graphic(src) if src == *id));
-        return load_and_apply(s, to, None, mode, others);
+        return load_and_apply(s, Some(to), None, mode, others);
     }
     // Loaded with only one colour: that one, whichever box is in front.
     let mode = Mode { slot: l.color_only.unwrap_or(mode.slot), ..mode };
