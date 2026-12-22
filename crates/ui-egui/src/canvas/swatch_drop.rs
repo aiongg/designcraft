@@ -7,15 +7,15 @@ use std::sync::Arc;
 use craft_ui_widgets::contract::DropOperation;
 use craft_ui_widgets::runtime::drag::{DropMark, DropTarget, DropZone, dragging, ended_with, zone_target};
 use craft_ui_widgets::runtime::env::Label;
-use designcraft_doc::{AnchoredSel, Item, ItemId, SpreadRef};
-use designcraft_engine::paint_target::{EDGE_PX, PaintHit, PaintProbe, PaintTarget, paint_target};
+use designcraft_doc::{AnchoredSel, ItemId, SpreadRef};
+use designcraft_engine::paint_target::{EDGE_PX, PaintHit, PaintProbe, paint_target};
 use egui::{Pos2, Rect};
 use serde_json::json;
 
 use super::{ScreenMode, Xf};
 use crate::DesignApp;
 use crate::i18n::tr;
-use crate::widgets::color_drag::{ColorDrag, DragPaint};
+use crate::widgets::color_drag::ColorDrag;
 
 /// Where a colour dropped at a canvas point lands: the object, and whether on its stroke.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -42,17 +42,6 @@ fn hit(app: &DesignApp, rect: Rect, area: Rect, at: Pos2) -> Option<(PaintHit, S
     Some((paint_target(&st.doc, &app.session.cache, probe), spread))
 }
 
-/// The document's item a target names.
-fn item_of<'d>(doc: &'d designcraft_doc::Document, target: &PaintTarget) -> Option<&'d Item> {
-    fn within(it: &Item, id: ItemId) -> Option<&Item> {
-        if it.id == id { Some(it) } else { it.children().iter().find_map(|c| within(c, id)) }
-    }
-    match target.anchored {
-        Some(a) => within(&a.object(doc)?.item, target.id),
-        None => doc.item(target.id),
-    }
-}
-
 /// Where a colour let go at screen point `at` over the canvas lands; `None` over no object or a locked one. `rect` is the
 /// view rect the canvas maps through, `area` the part of the screen it shows: `rect` is `area` with its sides swapped
 /// for a quarter turn of the view, and the same as it otherwise.
@@ -60,7 +49,10 @@ pub(crate) fn landing(app: &DesignApp, rect: Rect, area: Rect, at: Pos2) -> Opti
     let (PaintHit::Target(target), spread) = hit(app, rect, area, at)? else { return None };
     let xf = Xf::new(rect, app.view()?);
     let st = app.session.active()?;
-    let it = item_of(&st.doc, &target)?;
+    let it = match target.anchored {
+        Some(a) => a.object(&st.doc)?.item.descendant(target.id)?,
+        None => st.doc.item(target.id)?,
+    };
     // The box of the object's path as the screen shows it, kept to the canvas: the mark is painted above every panel.
     let path = it.path.transformed(st.canvas_layout().xf(spread) * target.to_spread);
     let mark = xf.rect(path.bounds().unwrap_or(designcraft_geom::Rect::ZERO)).intersect(area);
@@ -113,13 +105,18 @@ pub(crate) fn take(app: &mut DesignApp, ui: &egui::Ui, rect: Rect, area: Rect) {
     let slot = if at.stroke { "stroke" } else { "fill" };
     match app.run("object.applyPaint", json!({"to": to, "slot": slot, "paint": drag.to_param()})) {
         // The colour or gradient applied last, for Apply Color and Apply Gradient.
-        Ok(r) => match (r["swatch"].as_str(), &drag.paint) {
-            (Some(name), _) => crate::panels::remember_swatch(app, name),
-            (None, DragPaint::Swatch(name)) => crate::panels::remember_swatch(app, name),
-            _ => {}
-        },
+        Ok(r) => {
+            if let Some(name) = r["swatch"].as_str() {
+                crate::panels::remember_swatch(app, name);
+            }
+        }
         Err(e) => app.status_announced(e),
     }
+}
+
+/// Whether no floating panel or dialog covers the canvas at `at`.
+fn on_canvas(ui: &egui::Ui, at: Pos2) -> bool {
+    ui.ctx().layer_id_at(at).is_none_or(|layer| layer == ui.layer_id())
 }
 
 /// While a colour is dragged over the canvas, the status line and the live region name each object it comes over and what
@@ -132,7 +129,7 @@ fn say_target(app: &mut DesignApp, ui: &egui::Ui, owner: egui::Id, rect: Rect, a
         // `refuse` reads the end of the drag in the next frame.
         ui.ctx().request_repaint();
     }
-    let over = drag.filter(|(_, at)| ui.ctx().layer_id_at(*at) == Some(ui.layer_id())).and_then(|(_, at)| landing(app, rect, area, at));
+    let over = drag.filter(|(_, at)| on_canvas(ui, *at)).and_then(|(_, at)| landing(app, rect, area, at));
     let was: Said = ui.data(|d| d.get_temp::<Said>(key)).flatten();
     if over.map(|l| (l.id, l.stroke)) == was.as_ref().map(|(id, stroke, _)| (*id, *stroke)) {
         return;
@@ -160,7 +157,7 @@ fn say_target(app: &mut DesignApp, ui: &egui::Ui, owner: egui::Id, rect: Rect, a
 /// A colour let go over a locked object in the last frame: nothing took it, and the status line says why.
 fn refuse(app: &mut DesignApp, ui: &egui::Ui, rect: Rect, area: Rect) {
     let Some(end) = ended_with::<ColorDrag>(ui.ctx(), ui.layer_id()).filter(|end| end.op.is_none()) else { return };
-    if ui.ctx().layer_id_at(end.at) == Some(ui.layer_id()) && matches!(hit(app, rect, area, end.at), Some((PaintHit::Locked(_), _))) {
+    if on_canvas(ui, end.at) && matches!(hit(app, rect, area, end.at), Some((PaintHit::Locked(_), _))) {
         let text = tr(&app.ui.language, "That object is locked").to_owned();
         app.status_announced(text);
     }

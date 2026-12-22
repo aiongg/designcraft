@@ -196,7 +196,7 @@ impl ProxyAction {
 }
 
 /// The Fill and Stroke boxes. `FillStrokeProxy::new(app, id).show(ui)`, then [`ProxyAction::run`].
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct FillStrokeProxy {
     id: egui::Id,
     doc: Option<std::sync::Arc<Document>>,
