@@ -327,6 +327,9 @@ fn multithreaded_effects_match_single_threaded() {
         let e = &mut d.item_mut(id).unwrap().effects;
         (e.drop_shadow.knockout, e.drop_shadow.honors_effects) = (true, true);
         (e.bevel.on, e.bevel.style) = (true, designcraft_doc::BevelStyle::OuterBevel);
+        for noise in [&mut e.drop_shadow.noise, &mut e.outer_glow.noise, &mut e.inner_shadow.noise, &mut e.feather_options.noise] {
+            *noise = 50.0;
+        }
     }
     docs.push(d);
     for (i, d) in docs.iter().enumerate() {
@@ -1157,4 +1160,131 @@ fn satin_blends_in_its_mode() {
     let [start, multiply, normal, screen] = [None, Some(BlendMode::Multiply), Some(BlendMode::Normal), Some(BlendMode::Screen)].map(satin);
     assert_eq!(start, multiply);
     assert!(multiply + 60 < normal && normal + 60 < screen, "{multiply}, {normal}, {screen}");
+}
+
+/// [`render_with`] at `zoom`.
+fn render_at(d: &Document, zoom: f64) -> Rendered {
+    let mut r = Renderer::new();
+    r.threads = 0;
+    let opts = RenderOptions { background: Some([255, 255, 255, 255]), ..Default::default() };
+    let side = (f64::from(SIZE) * zoom) as u32;
+    r.render(d, &Cache::new(), &[Placed { spread: SpreadRef::Doc(0), xf: Affine::IDENTITY }], (side, side), Affine::scale(zoom), &opts)
+}
+
+/// Noise lightens a black shadow cell by cell and never darkens it. The cells lie on the page, not on the screen: a
+/// closer view shows the same ones, larger, and they move with the object.
+#[test]
+fn noise_grains_a_shadow_alike_at_every_zoom() {
+    // A hard black shadow well clear of its object: its middle is flat without noise.
+    let shadow = |noise: f64, x: f64| {
+        let mut d = doc();
+        let id = rect_item(&mut d, Rect::new(10.0 + x, 10.0, 50.0 + x, 50.0), "[Paper]");
+        let s = &mut d.item_mut(id).unwrap().effects.drop_shadow;
+        (s.on, s.angle, s.distance, s.size, s.opacity, s.noise) = (true, 180.0, 60.0, 0.0, 1.0, noise);
+        d
+    };
+    // The shadow covers x = 70 to 110, y = 10 to 50 (page points).
+    let patch = |img: &Rendered, zoom: u32, x0: u32| -> Vec<u32> {
+        (20 * zoom..40 * zoom).flat_map(|y| ((x0 + 80) * zoom..(x0 + 100) * zoom).map(move |x| (x, y))).map(|(x, y)| lum(img.pixel(x, y))).collect()
+    };
+    let flat = patch(&render_at(&shadow(0.0, 0.0), 2.0), 2, 0);
+    let grained = render_at(&shadow(60.0, 0.0), 2.0);
+    let near = patch(&grained, 2, 0);
+    let spread = |v: &[u32]| v.iter().max().unwrap() - v.iter().min().unwrap();
+    assert!(spread(&flat) < 5 && spread(&near) > 150, "{} and {}", spread(&flat), spread(&near));
+    assert!(flat.iter().zip(&near).all(|(a, b)| b + 5 >= *a), "noise only takes away from the shadow");
+    // At four times the size each cell is 2 x 2 pixels of the same tone as the one pixel it was.
+    let closer = render_at(&shadow(60.0, 0.0), 4.0);
+    for (x, y) in (160..200).flat_map(|x| (40..80).map(move |y| (x, y))) {
+        for (dx, dy) in [(0, 0), (1, 1)] {
+            let (a, b) = (lum(grained.pixel(x, y)), lum(closer.pixel(2 * x + dx, 2 * y + dy)));
+            assert!(a.abs_diff(b) <= 6, "({x}, {y}): {a} and {b}");
+        }
+    }
+    assert_eq!(patch(&render_at(&shadow(60.0, 20.0), 2.0), 2, 20), near, "the grain moves with the object");
+}
+
+/// Every effect with Noise shows it, and a feather only in its fade: the opaque middle stays whole.
+#[test]
+fn noise_reaches_each_effect_and_leaves_a_feathers_middle_whole() {
+    use designcraft_doc::Effects;
+    let cases: [(&str, fn(&mut Effects, f64)); 6] = [
+        ("drop shadow", |e, n| (e.drop_shadow.on, e.drop_shadow.noise) = (true, n)),
+        ("inner shadow", |e, n| (e.inner_shadow.on, e.inner_shadow.noise) = (true, n)),
+        ("outer glow", |e, n| {
+            (e.outer_glow.on, e.outer_glow.noise) = (true, n);
+            (e.outer_glow.color, e.outer_glow.mode) = ("[Black]".into(), Default::default());
+        }),
+        ("inner glow", |e, n| (e.inner_glow.on, e.inner_glow.noise) = (true, n)),
+        ("basic feather", |e, n| (e.feather, e.feather_options.noise) = (20.0, n)),
+        ("directional feather", |e, n| {
+            (e.directional_feather.on, e.directional_feather.widths, e.directional_feather.noise) = (true, [0.0, 30.0, 0.0, 0.0], n);
+        }),
+    ];
+    for (name, set) in cases {
+        let draw = |noise: f64| {
+            let mut d = doc();
+            let id = rect_item(&mut d, Rect::new(30.0, 30.0, 130.0, 130.0), "C=100 M=0 Y=0 K=0");
+            set(&mut d.item_mut(id).unwrap().effects, noise);
+            render_at(&d, 2.0)
+        };
+        let (plain, grained) = (draw(0.0), draw(80.0));
+        let changed = plain.pixels.iter().zip(&grained.pixels).filter(|(a, b)| a.abs_diff(**b) > 10).count();
+        assert!(changed > 200, "{name}: {changed} values changed");
+        // (100, 80) on the page: outside the shadows' and the glows' reach, and past both fades.
+        assert_eq!(plain.pixel(200, 160), grained.pixel(200, 160), "{name}: the middle");
+    }
+}
+
+/// A bevel lit from the left: how light it is just inside its left edge and just inside its right one.
+fn bevel_edges(set: impl Fn(&mut Document, ItemId)) -> (u32, u32) {
+    let img = bevelled(set);
+    (lum(img.pixel(32, 80)), lum(img.pixel(127, 80)))
+}
+
+fn bevelled(set: impl Fn(&mut Document, ItemId)) -> Rendered {
+    let mut d = doc();
+    let id = rect_item(&mut d, Rect::new(30.0, 30.0, 130.0, 130.0), "C=100 M=0 Y=0 K=0");
+    let b = &mut d.item_mut(id).unwrap().effects.bevel;
+    (b.on, b.size, b.angle, b.global_light, b.highlight_opacity, b.shadow_opacity) = (true, 12.0, 180.0, false, 1.0, 1.0);
+    set(&mut d, id);
+    render(&d)
+}
+
+/// The lower the light, the more a bevel's lit side differs from its other one; from straight above they are alike.
+/// With Use Global Light the document's altitude counts, not the bevel's.
+#[test]
+fn a_bevel_flattens_as_its_light_rises() {
+    let relief = |own: f64, global: Option<f64>| {
+        let (lit, dark) = bevel_edges(|d, id| {
+            let b = &mut d.item_mut(id).unwrap().effects.bevel;
+            (b.altitude, b.global_light) = (own, global.is_some());
+            d.settings.global_light = 180.0;
+            d.settings.global_altitude = global.unwrap_or(d.settings.global_altitude);
+        });
+        i64::from(lit) - i64::from(dark)
+    };
+    let (low, high, above) = (relief(10.0, None), relief(60.0, None), relief(90.0, None));
+    assert!(low > high + 30 && high > above + 30, "{low}, {high}, {above}");
+    assert!(above.abs() <= 6, "no side is lit: {above}");
+    assert_eq!(relief(10.0, Some(60.0)), high);
+}
+
+/// Technique sets how gradually the highlight ends, and the highlight takes its blend mode: white has nothing to
+/// multiply.
+#[test]
+fn a_bevels_technique_hardens_its_edge() {
+    use designcraft_doc::BevelTechnique::{ChiselHard, ChiselSoft, Smooth};
+    // How many pixels from the left edge inwards are neither the plain fill nor the full highlight.
+    let between = |technique| {
+        let img = bevelled(|d, id| d.item_mut(id).unwrap().effects.bevel.technique = technique);
+        let row: Vec<u32> = (30..80).map(|x| lum(img.pixel(x, 80))).collect();
+        let (fill, full) = (row[49], *row.iter().max().unwrap());
+        row.iter().filter(|v| **v > fill + 10 && **v + 10 < full).count()
+    };
+    let (smooth, soft, hard) = (between(Smooth), between(ChiselSoft), between(ChiselHard));
+    assert!(smooth > soft && soft > hard, "{smooth}, {soft}, {hard}");
+    let (screened, _) = bevel_edges(|_, _| {});
+    let (multiplied, _) = bevel_edges(|d, id| d.item_mut(id).unwrap().effects.bevel.highlight_mode = designcraft_color::BlendMode::Multiply);
+    assert!(screened > multiplied + 60, "{screened} and {multiplied}");
 }

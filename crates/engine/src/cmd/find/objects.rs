@@ -8,7 +8,8 @@
 use designcraft_doc::color::BlendMode;
 use designcraft_doc::geom::corners::CornerOptions;
 use designcraft_doc::{
-    BevelDirection, BevelStyle, Content, Document, Effects, Fill, GlowTechnique, Item, ItemId, LayerId, Shape, Stroke, StrokeType, TextWrap,
+    BevelDirection, BevelStyle, BevelTechnique, Content, Document, Effects, Fill, GlowTechnique, Item, ItemId, LayerId, Shape, Stroke, StrokeType,
+    TextWrap,
 };
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -130,6 +131,8 @@ impl Root {
                 fx.inner_glow.on = true;
                 fx.bevel.on = true;
                 fx.bevel.global_light = true;
+                (fx.bevel.altitude, fx.bevel.technique) = (0.0, BevelTechnique::ChiselHard);
+                (fx.bevel.highlight_mode, fx.bevel.shadow_mode) = (BlendMode::Normal, BlendMode::Normal);
                 fx.satin.on = true;
                 (fx.drop_shadow.knockout, fx.drop_shadow.honors_effects) = (true, true);
                 fx.outer_glow.technique = GlowTechnique::Precise;

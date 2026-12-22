@@ -82,6 +82,12 @@ pub const UI_COMMANDS: &[(&str, &str, Option<&str>, &str)] = &[
         "{page?: transparency|dropShadow|innerShadow|outerGlow|innerGlow|bevel|satin|feather|directionalFeather|gradientFeather} — the Effects dialog for the selected objects; an error with no document open, with nothing selected, or while the document has an action in progress",
     ),
     (
+        "effects.globalLight",
+        "Global Light…",
+        None,
+        "{} — the Global Light dialog: the light's angle and altitude for every effect that uses Global Light; an error with no document open or while the document has an action in progress",
+    ),
+    (
         "objectStyle.dialog",
         "Object Style…",
         None,

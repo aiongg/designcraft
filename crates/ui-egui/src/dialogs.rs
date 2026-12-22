@@ -3804,6 +3804,7 @@ pub(crate) fn dialog_title(app: &DesignApp, d: &Dialog) -> String {
         "colorGroupOptions" => crate::i18n::tr(&app.ui.language, "Color Group Options"),
         "layerSettings" => crate::i18n::tr(&app.ui.language, "Layer Options"),
         crate::effects_dialog::ID => crate::i18n::tr(&app.ui.language, "Effects"),
+        crate::global_light_dialog::ID => crate::i18n::tr(&app.ui.language, "Global Light"),
         crate::export_batch_dialog::ID => crate::i18n::tr(&app.ui.language, "Export Layouts and Versions"),
         crate::presets_dialog::ID => crate::i18n::tr(&app.ui.language, crate::presets_dialog::title(d)),
         crate::package_dialog::ID => crate::i18n::tr(&app.ui.language, "Package"),
@@ -4431,6 +4432,7 @@ pub fn confirm(app: &mut DesignApp) -> Result<Value, String> {
             | CORNER_OPTIONS
             | STEP_AND_REPEAT
             | crate::effects_dialog::ID
+            | crate::global_light_dialog::ID
     ) {
         d = refuse_ok_during_interaction(app, d)?;
     }
@@ -5696,6 +5698,7 @@ fn confirm_part6(app: &mut DesignApp, d: Dialog) -> Result<Value, String> {
         "footnoteOptions" => confirm_footnote_options(app, d),
         "alert" => Ok(Value::Null),
         crate::effects_dialog::ID => crate::effects_dialog::confirm(app, &d),
+        crate::global_light_dialog::ID => crate::global_light_dialog::confirm(app, &d),
         crate::export_batch_dialog::ID => crate::export_batch_dialog::confirm(app, &d),
         // Done: the manager has nothing to apply; it goes back to Export Layouts when it came from there.
         crate::presets_dialog::ID => {

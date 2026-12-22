@@ -388,6 +388,7 @@ fn screen_to_window(at: egui::Pos2, zoom: f32, inner: egui::Rect) -> Option<egui
 const APP_DISPATCHED: &[(&str, &str)] = &[
     (crate::panels::special_characters::VIEW_COMMAND, "Special Characters"),
     (crate::panels::properties::paragraph_menu::MENU_COMMAND, "Paragraph"),
+    ("effects.globalLight", "Global Light"),
 ];
 
 /// Runs `with` on the state of the board's commands for this frame: the Special Characters view that is on is checked,

@@ -27,7 +27,11 @@ pub(crate) fn color_with_opacity(color: designcraft_color::Color, opacity: f32) 
 /// or graphic level. A fill or stroke level's plain opacity goes into the paint's alpha.
 pub fn needs_raster(doc: &Document, it: &Item) -> bool {
     let fx = &it.effects;
-    let effects = fx.inner_glow.on || fx.bevel.on || fx.satin.on || fx.directional_feather.on || fx.gradient_feather.on;
+    let grain = fx.drop_shadow.on && fx.drop_shadow.noise > 0.0
+        || fx.inner_shadow.on && fx.inner_shadow.noise > 0.0
+        || fx.outer_glow.on && fx.outer_glow.noise > 0.0
+        || fx.feather > 0.0 && fx.feather_options.noise > 0.0;
+    let effects = grain || fx.inner_glow.on || fx.bevel.on || fx.satin.on || fx.directional_feather.on || fx.gradient_feather.on;
     let placed = |g: &Graphic| {
         doc.assets.get(&g.asset).is_some_and(|a| {
             let m = a.mime.as_str();

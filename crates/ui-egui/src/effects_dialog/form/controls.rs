@@ -3,7 +3,7 @@
 //! not in its list, so it is not shown at all. The settings several effects share (Noise, Altitude, Angle, Use Global
 //! Light) are drawn here only.
 
-use craft_ui_widgets::contract::{Entry, ShowContainer as _};
+use craft_ui_widgets::contract::{Entry, Props as _, ShowContainer as _};
 use craft_ui_widgets::layout_components::Row;
 use craft_ui_widgets::runtime::env::UnitKind;
 use egui::Ui;
@@ -25,7 +25,7 @@ pub(super) struct Section {
 
 /// One setting of the page shown. The first name is its label; the second, where there is one, its key in the effect.
 #[derive(Clone, Copy)]
-pub(super) enum Control {
+pub(in crate::effects_dialog) enum Control {
     /// The shown level's own blend mode (Transparency).
     LevelMode,
     /// The shown level's own opacity (Transparency).
@@ -65,7 +65,7 @@ pub(super) enum Control {
 
 /// A value a [`Control::Choice`] sets.
 #[derive(Clone, Copy)]
-pub(super) enum Pick {
+pub(in crate::effects_dialog) enum Pick {
     Flag(bool),
     Name(&'static str),
 }
@@ -132,7 +132,7 @@ impl Control {
     /// Where the control writes in the draft's effects. None for one that writes elsewhere (the level's own settings) or
     /// under another's key (the offsets).
     #[cfg(test)]
-    pub(super) fn writes(self, page: &'static str) -> Option<Vec<&'static str>> {
+    pub(in crate::effects_dialog) fn writes(self, page: &'static str) -> Option<Vec<&'static str>> {
         let key = match self {
             Control::LevelMode | Control::LevelOpacity | Control::XOffset | Control::YOffset => return None,
             Control::FeatherWidth => return Some(vec!["feather"]),
