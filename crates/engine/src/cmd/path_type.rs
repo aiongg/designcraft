@@ -359,7 +359,6 @@ fn path_place(s: &mut Session, p: &Value) -> Result<Value> {
 }
 
 fn path_marks(s: &mut Session, p: &Value) -> Result<Value> {
-    const ID: &str = "type.pathMarks";
     let ids = targets(s, p)?;
     let zoom = p.get("zoom").and_then(Value::as_f64).filter(|z| z.is_finite() && *z > 0.0).unwrap_or(1.0);
     let d = &s.doc()?.doc;
