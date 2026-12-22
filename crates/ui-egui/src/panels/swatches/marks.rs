@@ -292,3 +292,16 @@ pub(super) fn with_marks<'r>(mut row: ListRow<'r>, lang: &str, marks: RowMarks) 
         row.trailing_space(blank())
     }
 }
+
+/// The colour-mode mark of `mode`, for a list of modes; HSB is entered as RGB and has none of its own.
+pub(crate) fn mode_icon(mode: crate::color_entry::EntryMode) -> Option<IconSpec<'static>> {
+    use crate::color_entry::EntryMode;
+    let mark = match mode {
+        EntryMode::Cmyk => &CMYK,
+        EntryMode::Rgb => &RGB,
+        EntryMode::Lab => &LAB,
+        EntryMode::Gray => &GRAY,
+        EntryMode::Hsb => return None,
+    };
+    Some(IconSpec::glyph(mark))
+}

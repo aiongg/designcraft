@@ -6,6 +6,7 @@
 
 pub mod color_drag;
 pub mod fill_stroke;
+pub(crate) mod printable_chip;
 
 use designcraft_geom::Unit;
 use designcraft_geom::units::{format_measure, parse_measure};

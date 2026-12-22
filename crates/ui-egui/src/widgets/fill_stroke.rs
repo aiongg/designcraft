@@ -257,6 +257,8 @@ pub struct FillStrokeProxy {
     stroke_front: bool,
     lang: String,
     toolbox: bool,
+    /// The colour the box in front shows in place of its own.
+    preview: Option<designcraft_color::Color>,
 }
 
 impl FillStrokeProxy {
@@ -268,7 +270,15 @@ impl FillStrokeProxy {
             stroke_front: app.ui.stroke_front,
             lang: app.ui.language.clone(),
             toolbox: false,
+            preview: None,
         }
+    }
+
+    /// The box in front shows `color`, an edit still in progress. A drag of the box carries what the document holds.
+    #[must_use]
+    pub fn preview(mut self, color: Option<designcraft_color::Color>) -> Self {
+        self.preview = color;
+        self
     }
 
     /// The toolbox's form: the Default and Swap buttons over the boxes, and the boxes' tooltips name the X key.
@@ -312,10 +322,17 @@ impl FillStrokeProxy {
             (Some(_), None) => Mixed::Same(Paint::None),
             (None, _) => Mixed::Mixed,
         };
+        let shown = |stroke: bool, well: &Mixed<WellPaint>| match self.preview.filter(|_| stroke == self.stroke_front) {
+            Some(color) => {
+                let [r, g, b] = color.to_rgb();
+                Mixed::Same(Paint::Solid(Srgba::rgb(r, g, b)))
+            }
+            None => face(well),
+        };
         let drag = |well: &Mixed<WellPaint>| well.same().zip(self.doc.as_deref()).map(|(paint, doc)| paint.drag(doc));
         let boxes = [
-            PairWell::paint(t(fill_name), face(&self.wells.fill)).mixed_mark(MixedMark::Question),
-            PairWell::paint(stroke_name, face(&self.wells.stroke)).mixed_mark(MixedMark::Question).ring(true),
+            PairWell::paint(t(fill_name), shown(false, &self.wells.fill)).mixed_mark(MixedMark::Question),
+            PairWell::paint(stroke_name, shown(true, &self.wells.stroke)).mixed_mark(MixedMark::Question).ring(true),
         ];
         let active = if self.stroke_front { Well::Secondary } else { Well::Primary };
         let mut pair = SwatchPair::new(t("Fill and Stroke"), boxes, Bind::given(active))

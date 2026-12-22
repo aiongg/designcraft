@@ -261,6 +261,16 @@ canvas side; clicking the icon again, or another icon, closes it. With Auto-Coll
 Panels on (off by default; a column bar's menu toggles it), Escape or a click outside the flyout
 closes it too.
 
+`app.colorEntryMode {mode?}` sets the Color panel's colour model (`cmyk`, `rgb`, `hsb`, `lab`, or
+`next` for the next of CMYK, RGB and Lab, also the default) and returns `{mode}`.
+`app.colorSlidersTandem {on?}` makes its CMYK, RGB and Lab sliders move together without Shift
+(toggled without `on`) and returns `{on}`. Both are kept in the preferences. Wherever a command takes
+a colour, `{"model":"lab","l":60,"a":40,"b":-30}` (L 0 to 100, a and b -128 to 127) stores a Lab
+colour and `{"model":"hsb","h":200,"s":0.8,"b":0.7}` (h 0 to 360, s and b 0 to 1) an RGB one; a value
+out of range is an error that names it. `color.gamut {color}` returns `{outOfGamut, error, nearest}`:
+whether the document's CMYK can print the colour, how far off its best print is (ΔE2000), and the
+closest printable CMYK colour or null.
+
 `ui.docking` returns the panel layout in use; `ui.inspect` includes the same object as
 `docking`:
 

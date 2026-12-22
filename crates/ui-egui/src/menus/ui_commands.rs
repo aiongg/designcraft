@@ -419,6 +419,18 @@ pub const UI_COMMANDS: &[(&str, &str, Option<&str>, &str)] = &[
         "{on?: bool} — with text frames selected, colours go to their text (on) or the frames (off); toggles without `on`",
     ),
     (
+        "app.colorEntryMode",
+        "Next Color Model",
+        None,
+        "{mode?: cmyk|rgb|hsb|lab|next} — the Color panel's colour model; without `mode`, the next of CMYK, RGB and Lab → {mode}",
+    ),
+    (
+        "app.colorSlidersTandem",
+        "Move Color Sliders in Tandem",
+        None,
+        "{on?: bool} — the Color panel's CMYK, RGB and Lab sliders move together, in proportion, without Shift; toggles without `on` → {on}",
+    ),
+    (
         "color.defaultFillStroke",
         "Default Fill and Stroke",
         Some("D"),
