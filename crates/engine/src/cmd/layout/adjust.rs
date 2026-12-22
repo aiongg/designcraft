@@ -489,7 +489,7 @@ fn adjust_guides(d: &mut Document, before: &[PageBox], pages: &Pages<'_>, opts: 
                 } else if stays(g) {
                     was + shift
                 } else {
-                    map.at(was)
+                    map.guide_at(was)
                 };
                 if !now.is_finite() {
                     continue;

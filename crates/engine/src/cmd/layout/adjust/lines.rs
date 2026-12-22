@@ -73,6 +73,8 @@ impl PageAxis {
 pub(crate) struct AxisMap {
     /// Page, bleed, margin and column lines in order along the axis, old and new.
     lines: Vec<Line>,
+    /// The two edges of the page.
+    edges: Option<[Line; 2]>,
     /// The columns before and after a change of their number. Their edges are not in `lines`:
     /// they don't correspond one to one.
     recount: Option<(Columns, Columns)>,
@@ -97,7 +99,8 @@ struct ColumnEdge {
 
 impl AxisMap {
     /// The map from `old` to `new`, or `None` when the margins no longer leave a box although
-    /// they did before. Margins that already left none give no lines.
+    /// they did before. Margins that already left none give no lines, and neither does a bleed of
+    /// zero: what ends at the page edge there doesn't bleed, and stays there when a bleed is set.
     pub fn new(old: &PageAxis, new: &PageAxis) -> Option<AxisMap> {
         let margins = old.margins_fit();
         if margins && !new.margins_fit() {
@@ -107,7 +110,12 @@ impl AxisMap {
         // A negative bleed or a margin a rounding error outside the page would put the lines out
         // of order, so each line is held to the ones outside it.
         let (op, np) = (old.page, new.page);
-        let mut lines = vec![line(LineKind::Bleed, None, old.bleed.0.min(op.0), new.bleed.0.min(np.0)), line(LineKind::PageEdge, None, op.0, np.0)];
+        let edges = [line(LineKind::PageEdge, None, op.0, np.0), line(LineKind::PageEdge, None, op.1, np.1)];
+        let mut lines = Vec::new();
+        if op.0 - old.bleed.0 > SAME {
+            lines.push(line(LineKind::Bleed, None, old.bleed.0, new.bleed.0.min(np.0)));
+        }
+        lines.push(edges[0]);
         let mut recount = None;
         if margins {
             let om = (old.margin.0.max(op.0), old.margin.1.min(op.1));
@@ -126,15 +134,18 @@ impl AxisMap {
             }
             lines.push(line(LineKind::Margin, None, om.1, nm.1));
         }
-        lines.push(line(LineKind::PageEdge, None, op.1, np.1));
-        lines.push(line(LineKind::Bleed, None, old.bleed.1.max(op.1), new.bleed.1.max(np.1)));
-        lines.retain(|l| l.old.is_finite() && l.new.is_finite());
-        Some(AxisMap { lines, recount })
+        lines.push(edges[1]);
+        if old.bleed.1 - op.1 > SAME {
+            lines.push(line(LineKind::Bleed, None, old.bleed.1, new.bleed.1.max(np.1)));
+        }
+        let finite = |l: &Line| l.old.is_finite() && l.new.is_finite();
+        lines.retain(finite);
+        Some(AxisMap { lines, edges: edges.iter().all(finite).then_some(edges), recount })
     }
 
     /// The map of a page that only moved by `by`.
     pub fn moved(by: f64) -> AxisMap {
-        AxisMap { lines: vec![Line { kind: LineKind::PageEdge, side: None, old: 0.0, new: by }], recount: None }
+        AxisMap { lines: vec![Line { kind: LineKind::PageEdge, side: None, old: 0.0, new: by }], edges: None, recount: None }
     }
 
     /// Where `x` goes: on a line with it, between two lines in proportion, and outside the
@@ -150,6 +161,13 @@ impl AxisMap {
             (Some(l), None) | (None, Some(l)) => x + (l.new - l.old),
             (None, None) => x,
         }
+    }
+
+    /// Where a ruler guide at `x` goes: as [`at`](Self::at), but one on a page edge stays on it,
+    /// also where a margin or the bleed was.
+    pub fn guide_at(&self, x: f64) -> f64 {
+        let on_edge = self.edges.iter().flatten().find(|l| (x - l.old).abs() <= SAME);
+        on_edge.map_or_else(|| self.at(x), |l| l.new + (x - l.old))
     }
 
     /// The columns an object spanning old columns `first..=last` spans now: it starts in the
@@ -269,6 +287,14 @@ impl AxisRule<'_> {
             let (i, j) = AxisMap::recounted(old.len(), new.len(), first.index, last.index);
             to_lo = Some(column_edge(new, i, Side::Low) + first.offset);
             to_hi = Some(column_edge(new, j, Side::High) + last.offset);
+        }
+        // What fills the page goes on filling it, whatever other lines were at its edges.
+        if let (Some([first, _]), Some([_, last])) = (&self.low.map.edges, &self.high.map.edges)
+            && (lo - first.old).abs() <= SAME
+            && (hi - last.old).abs() <= SAME
+        {
+            to_lo = Some(first.new + (lo - first.old));
+            to_hi = Some(last.new + (hi - last.old));
         }
         let held = (to_lo.is_some(), to_hi.is_some());
         if self.resize {

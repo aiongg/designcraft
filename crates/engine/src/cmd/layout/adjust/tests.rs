@@ -628,3 +628,29 @@ fn a_picture_across_the_spread_fills_it_when_its_other_page_grows() {
         near(bounds(&s, id).x1, spread.x1);
     }
 }
+
+#[test]
+fn a_new_bleed_leaves_page_edge_guides_and_frames_on_the_edge() {
+    let mut s = page();
+    guide(&mut s, "vertical", 0.0);
+    let id = frame(&mut s, [0.0, 0.0, 600.0, 100.0]);
+    s.execute("layout.adjust", &json!({"bleed": 9})).unwrap();
+    near(guides(&s)[0], 0.0);
+    near_rect(bounds(&s, id), Rect::new(0.0, 0.0, 600.0, 100.0));
+}
+
+
+#[test]
+fn a_full_page_background_stays_full_page_when_margins_start_at_the_edge() {
+    let mut s = open(json!({"pages": 1, "facingPages": false, "width": 600, "height": 800, "margins": 0}));
+    guide(&mut s, "vertical", 0.0);
+    let page = Rect::new(0.0, 0.0, 600.0, 800.0);
+    let background = frame(&mut s, [0.0, 0.0, 600.0, 800.0]);
+    // On one page edge only, rule 10 still prefers the margin there.
+    let side = frame(&mut s, [0.0, 100.0, 200.0, 300.0]);
+    s.execute("layout.adjustment", &json!({"ignoreGuideAlignments": true})).unwrap();
+    s.execute("layout.marginsAndColumns", &json!({"margins": 36, "adjustLayout": true})).unwrap();
+    near_rect(bounds(&s, background), page);
+    near(guides(&s)[0], 0.0);
+    near(bounds(&s, side).x0, 36.0);
+}

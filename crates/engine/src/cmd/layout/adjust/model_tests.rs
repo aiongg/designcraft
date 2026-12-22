@@ -211,7 +211,12 @@ fn recounted(j: usize, n: usize, m: usize) -> usize {
 
 fn table(old: &Geo, new: &Geo, axis: usize, rules: &LayoutAdjustment) -> Table {
     let (o, n) = (old.axes[axis], new.axes[axis]);
-    let mut lines = vec![Line::new(Kind::Bleed, Side::Lo, -o.bleed.0, -n.bleed.0), Line::new(Kind::PageEdge, Side::Lo, 0.0, 0.0)];
+    // A bleed of zero is no line.
+    let mut lines = Vec::new();
+    if o.bleed.0 > 0.0 {
+        lines.push(Line::new(Kind::Bleed, Side::Lo, -o.bleed.0, -n.bleed.0));
+    }
+    lines.push(Line::new(Kind::PageEdge, Side::Lo, 0.0, 0.0));
     let mut replaced = Vec::new();
     let mut recount = None;
     if o.boxed() {
@@ -234,7 +239,9 @@ fn table(old: &Geo, new: &Geo, axis: usize, rules: &LayoutAdjustment) -> Table {
         lines.push(Line::new(Kind::Margin, Side::Hi, o.size - o.margin.1, n.size - n.margin.1));
     }
     lines.push(Line::new(Kind::PageEdge, Side::Hi, o.size, n.size));
-    lines.push(Line::new(Kind::Bleed, Side::Hi, o.size + o.bleed.1, n.size + n.bleed.1));
+    if o.bleed.1 > 0.0 {
+        lines.push(Line::new(Kind::Bleed, Side::Hi, o.size + o.bleed.1, n.size + n.bleed.1));
+    }
     let knots = lines.iter().map(|l| (l.old, l.new)).collect();
     lines.extend(replaced);
     let origin = if axis == 0 { (old.x, new.x) } else { (0.0, 0.0) };
@@ -276,6 +283,10 @@ fn through(knots: &[(f64, f64)], x: f64) -> Option<f64> {
 fn ruler_target(t: &Table, r: &Ruler, rules: &LayoutAdjustment) -> Option<f64> {
     if r.held || !rules.allow_guides_move {
         return Some(r.at);
+    }
+    // On a page edge it stays, whatever else was there.
+    if let Some(edge) = t.lines.iter().find(|l| l.kind == Kind::PageEdge && (l.old - r.at).abs() <= EQUAL) {
+        return Some(r.at + edge.shift());
     }
     let on = |l: &&Line| l.kind != Kind::Guide && (l.old - r.at).abs() <= EQUAL;
     let lines: Vec<&Line> = t.lines.iter().filter(on).filter(|l| t.recount.is_none() || l.kind != Kind::Column).collect();
@@ -338,8 +349,15 @@ struct Placed {
 fn place(at: (f64, f64), edges: [&Table; 2], centre: &Table, zone: f64, resize: bool) -> Option<Placed> {
     let map = |t: &Table, x: f64| through(&t.knots, x - t.origin.0).map(|v| v + t.origin.1);
     let size = at.1 - at.0;
-    let near =
+    let mut near =
         [nearest(&edges[0].lines, at.0 - edges[0].origin.0, Side::Lo, zone), nearest(&edges[1].lines, at.1 - edges[1].origin.0, Side::Hi, zone)];
+    // An object that fills the page (or both pages) goes on filling it.
+    let page_edge = |t: &Table, side: Side, x: f64| {
+        t.lines.iter().find(|l| l.kind == Kind::PageEdge && l.side == side && (x - t.origin.0 - l.old).abs() <= EQUAL).copied()
+    };
+    if let (Some(first), Some(last)) = (page_edge(edges[0], Side::Lo, at.0), page_edge(edges[1], Side::Hi, at.1)) {
+        near = [Near::On(first), Near::On(last)];
+    }
     let along = |t: &Table, n: &Near, x: f64| match n {
         Near::Unsure => None,
         Near::Free => map(t, x),
