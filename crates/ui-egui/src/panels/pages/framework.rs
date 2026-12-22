@@ -1131,6 +1131,8 @@ fn described<C: Props>(shown: C, words: String) -> C {
 
 /// The height of the parent's prefix in a thumbnail's corner.
 const PREFIX_H: f32 = 10.0;
+/// How much of its strength the picture of a page on a hidden spread keeps.
+const HIDDEN_FADE: f32 = 0.35;
 
 /// What a thumbnail shows about its page or parent, in words for a screen reader.
 struct Told<'a> {
@@ -1179,6 +1181,7 @@ fn page(app: &mut DesignApp, ui: &mut Ui, doc: &designcraft_doc::Document, p: &P
     let badge = if drag_pages.len() > 1 { crate::i18n::count_label(&app.ui.language, "pages", drag_pages.len()) } else { name.clone() };
     let shown_page = doc.page(abs);
     let id = shown_page.map(|page| page.id);
+    let hidden = doc.spreads.get(si).is_some_and(|sp| sp.hidden);
     let label = shown_page.map(|page| doc.page_color_label(page)).and_then(|(label, from)| Some((label?, from)));
     let told = Told { selected, targeted: p.target == Some(abs), label, icons }.words(&app.ui.language);
     let label = label.and_then(|(label, from)| Some((LabelBar::new(label, &Tokens::get(&ctx))?, from)));
@@ -1191,6 +1194,7 @@ fn page(app: &mut DesignApp, ui: &mut Ui, doc: &designcraft_doc::Document, p: &P
         .takes(takes_parent, false)
         .painted(move |painter, rect, look| {
             let tint = if selected { SELECTED_TINT } else { Color32::WHITE };
+            let tint = if hidden { tint.gamma_multiply(HIDDEN_FADE) } else { tint };
             match &tex {
                 Some(tex) => {
                     painter.image(tex.id(), rect, full_uv(), tint);
