@@ -688,7 +688,7 @@ fn a_header_or_footer_row_copied_alone_pastes_as_a_body_row_with_its_look() {
         s.execute("style.table.apply", &json!({"name": "Data", "table": tid})).unwrap();
         s.edit(|d, _| {
             let t = d.story_mut(sid).unwrap().find_table_mut(tid).unwrap();
-            let paper = designcraft_doc::AltFills { first: 1, next: 1, first_fill: "[Paper]".into(), ..Default::default() };
+            let paper = designcraft_doc::AltFills { first: 1, next: 1, first_color: "[Paper]".into(), ..Default::default() };
             t.options.alt_rows = Some(paper);
             t.options.row_strokes = Some(designcraft_doc::AltStrokes { first: 1, next: 1, ..Default::default() });
             Ok(())
