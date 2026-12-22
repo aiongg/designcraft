@@ -3770,6 +3770,8 @@ pub(crate) fn dialog_title(app: &DesignApp, d: &Dialog) -> String {
         "newParent" => crate::i18n::tr(&app.ui.language, "New Parent"),
         "parentOptions" => crate::i18n::tr(&app.ui.language, "Parent Options"),
         "updateLink" => crate::i18n::tr(&app.ui.language, "Update Link"),
+        crate::panels::preflight::REPLACE_DIALOG => crate::i18n::tr(&app.ui.language, "Embed Preflight Profile"),
+        crate::panels::preflight::REMOVE_DIALOG => crate::i18n::tr(&app.ui.language, "Remove Embedded Preflight Profile"),
         "menus" => crate::i18n::tr(&app.ui.language, "Menu Customization"),
         "importOptions" => crate::i18n::tr(&app.ui.language, "Import Options"),
         "spreadsheetImportOptions" => crate::i18n::tr(&app.ui.language, "Spreadsheet Import Options"),
@@ -3838,6 +3840,8 @@ pub(crate) fn footer_labels(app: &DesignApp, d: &Dialog) -> (String, &'static st
         "colorTheme" => crate::i18n::tr(&app.ui.language, "Add to Swatches").to_string(),
         "closeDocument" => crate::i18n::tr(&app.ui.language, "  Save  ").to_string(),
         "updateLink" => crate::i18n::tr(&app.ui.language, "  Update  ").to_string(),
+        crate::panels::preflight::REPLACE_DIALOG => crate::i18n::tr(&app.ui.language, "Replace").to_string(),
+        crate::panels::preflight::REMOVE_DIALOG => crate::i18n::tr(&app.ui.language, "Remove").to_string(),
         link_forms::WARNING | link_forms::OUTPUT => crate::i18n::tr(&app.ui.language, link_forms::accept_label(&d.id)).to_string(),
         relink_forms::UNLINK_MISSING => crate::i18n::tr(&app.ui.language, "Unlink").to_string(),
         "bookOutsideFolder" => crate::i18n::tr(&app.ui.language, "Update Anyway").to_string(),
@@ -5511,6 +5515,8 @@ fn confirm_part5(app: &mut DesignApp, d: Dialog) -> Result<Value, String> {
             o.resize = PanelResize::from_key(&d.s("resize")).unwrap_or(o.resize);
             Ok(Value::Null)
         }
+        crate::panels::preflight::REPLACE_DIALOG => crate::panels::preflight::embed_profile(app, &d.s("name")),
+        crate::panels::preflight::REMOVE_DIALOG => crate::panels::preflight::unembed_profile(app),
         "updateLink" => crate::panels::properties::run_update_links(app, d.fields.get("target").cloned().unwrap_or_else(|| json!({}))),
         "idmlLoss" => {
             let answer = if d.b("asDesigncraft") { crate::menus::LossyAnswer::SaveAsDesigncraft } else { crate::menus::LossyAnswer::SaveAnyway };

@@ -16,12 +16,14 @@ use craft_ui_widgets::contract::Entry;
 use designcraft_doc::build::NewDocument;
 use designcraft_doc::presets::same_name;
 use designcraft_engine::cmd::export_batch::ExportJob;
-use designcraft_engine::presets::{self, KindOps, Listed, Source, unknown_kind};
+use designcraft_engine::preflight_profile::PreflightProfile;
+use designcraft_engine::presets::{self, KindOps, Listed, PresetKind as _, Source, unknown_kind};
 use serde_json::{Map, Value, json};
 
 use crate::DesignApp;
 use crate::app::file_dialogs::Bound;
 use crate::dialogs::Dialog;
+use crate::panels::preflight;
 
 pub const ID: &str = "presets";
 
@@ -34,6 +36,10 @@ const STATUS: &str = "status";
 const OPENING: &str = "_opening";
 /// User presets waiting for the delete confirmation: `{kind, names}`. Deleting them can't be undone.
 const PENDING_DELETE: &str = "_pendingDelete";
+
+/// A preflight profile step waiting for its confirmation: `{replace: name, held: name}` or `{remove: name}`. A document
+/// keeps one profile.
+const PENDING_PROFILE: &str = "_pendingProfile";
 
 /// Counts the openings: each one gets fresh list state (selection, scroll) under its own id.
 static OPENINGS: AtomicU64 = AtomicU64::new(0);
@@ -443,6 +449,14 @@ pub(crate) fn show(app: &mut DesignApp, ctx: &egui::Context, enabled: bool) {
         // Asked for under another kind, which the user has left.
         d.fields.remove(PENDING_DELETE);
     }
+    if let Some(pending) = d.fields.get(PENDING_PROFILE).cloned()
+        && let Some(yes) = confirm_profile(ctx, &lang, opening, &pending)
+    {
+        d.fields.remove(PENDING_PROFILE);
+        if yes {
+            steps.push(Box::new(move |app: &mut DesignApp| run_profile_step(app, &pending)));
+        }
+    }
     app.ui.dialog = Some(d);
     for step in steps {
         // An editor hook replaces the manager: what follows it has nothing left to act on.
@@ -511,6 +525,14 @@ fn run_action(app: &mut DesignApp, kind: &'static dyn KindOps, action: Action, k
             if let Err(e) = app.run("app.exportPresets", json!({"kind": id, "name": name, "source": source_word(source)})) {
                 report(app, e);
             }
+        }
+        (Action::Embed, Some((Source::User, name))) if id == PreflightProfile::ID => match preflight::replaced_by(app, &name) {
+            Some(held) => ask_profile_step(app, json!({"replace": name, "held": held})),
+            None => run_profile_step(app, &json!({"replace": name})),
+        },
+        // Another entry than the embedded profile, which an older file can carry, is removed as any preset is.
+        (Action::Unembed, Some((_, name))) if id == PreflightProfile::ID && preflight::replaced_by(app, &name).is_none() => {
+            ask_profile_step(app, json!({"remove": name}));
         }
         (Action::Embed, Some((source, name))) => match app.run("preset.embed", json!({"kind": id, "name": name, "source": source_word(source)})) {
             Ok(_) => {
@@ -630,6 +652,58 @@ fn confirm_delete(ctx: &egui::Context, lang: &str, opening: u64, names: &[String
     });
     let out = shown.inner;
     match (out.picked, out.closed) {
+        (Some(0), _) => Some(true),
+        (Some(_), _) | (None, Some(_)) => Some(false),
+        (None, None) => None,
+    }
+}
+
+fn ask_profile_step(app: &mut DesignApp, step: Value) {
+    if let Some(d) = app.ui.dialog.as_mut().filter(|d| d.id == ID) {
+        d.fields.insert(PENDING_PROFILE.into(), step);
+    }
+}
+
+/// Embeds or removes the preflight profile a [`PENDING_PROFILE`] step names, and says so in the manager.
+fn run_profile_step(app: &mut DesignApp, step: &Value) {
+    let done = match step["replace"].as_str() {
+        Some(name) => preflight::embed_profile(app, name),
+        None => preflight::unembed_profile(app),
+    };
+    if done.is_ok()
+        && let Some(d) = app.ui.dialog.as_mut().filter(|d| d.id == ID)
+    {
+        set_selected(d, PreflightProfile::ID, None);
+    }
+    let message = app.ui.status.clone();
+    report(app, message);
+}
+
+/// Asks before the profile the document keeps is replaced or removed, over the manager: `Some(true)` to go on,
+/// `Some(false)` for Cancel or Escape, `None` while it stays open. Both can be undone, so Enter goes on.
+fn confirm_profile(ctx: &egui::Context, lang: &str, opening: u64, step: &Value) -> Option<bool> {
+    use craft_ui_panels::dialog::Dialog as FrameworkDialog;
+    use craft_ui_panels::sections::{DialogRole, FooterButton};
+    use craft_ui_widgets::contract::{Show as _, ShowContainer as _};
+    use craft_ui_widgets::display::Text;
+
+    let tr = |s: &str| crate::i18n::tr(lang, s).to_owned();
+    let text = |key: &str| step[key].as_str().unwrap_or_default();
+    let (title, question, accept) = if step["replace"].is_string() {
+        ("Embed Preflight Profile", preflight::replace_question(lang, text("held"), text("replace")), "Replace")
+    } else {
+        ("Remove Embedded Preflight Profile", preflight::remove_question(lang, text("remove")), "Remove")
+    };
+    let shown = egui::Area::new(egui::Id::unique("designcraft_presets_profile").with(opening)).order(egui::Order::Foreground).show(ctx, |ui| {
+        FrameworkDialog::new(tr(title))
+            .opened(Bind::given(true))
+            .buttons([FooterButton::new(tr(accept), DialogRole::Accept), FooterButton::new(tr("Cancel"), DialogRole::Cancel)])
+            .show(ui, |ui, _| {
+                Text::new(question.clone()).show(ui);
+            })
+            .output
+    });
+    match (shown.inner.picked, shown.inner.closed) {
         (Some(0), _) => Some(true),
         (Some(_), _) | (None, Some(_)) => Some(false),
         (None, None) => None,

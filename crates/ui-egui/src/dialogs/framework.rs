@@ -253,6 +253,7 @@ pub(crate) fn form(id: &str) -> Option<Form> {
         "bookOutsideFolder" => Some(simple_forms::BOOK_OUTSIDE_FOLDER),
         "idmlLoss" => Some(simple_forms::IDML_LOSS),
         "updateLink" => Some(simple_forms::UPDATE_LINK),
+        crate::panels::preflight::REPLACE_DIALOG | crate::panels::preflight::REMOVE_DIALOG => Some(simple_forms::PREFLIGHT_EMBEDDED),
         super::link_forms::WARNING => Some(super::link_forms::LINK_WARNING),
         super::link_forms::OUTPUT => Some(super::link_forms::LINK_CHECK_OUTPUT),
         super::relink_forms::EXTENSION => Some(super::relink_forms::RELINK_EXTENSION),
