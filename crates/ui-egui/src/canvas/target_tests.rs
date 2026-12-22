@@ -136,7 +136,7 @@ fn a_paste_lands_on_the_targeted_page_away_from_the_middle() {
     h.state_mut().run("edit.paste", json!({"text": "from another app"})).unwrap();
     assert_eq!(count(h.state()), before + 1);
     let doc = &h.state().session.active().unwrap().doc;
-    let pasted = doc.spreads[si].items.iter().last().unwrap().bounds().center();
+    let pasted = doc.spreads[si].items.iter().next_back().unwrap().bounds().center();
     assert!(page7.contains(pasted), "{pasted:?} on {page7:?}");
 }
 
