@@ -32,10 +32,14 @@ enum Paint {
     VarnishTint,
     VarnishFade,
     MixedFade,
+    /// Spots that print as process colour: on the Black plate through an ink alias, or converted.
+    SpotOnBlack,
+    VarnishOnBlack,
+    VarnishConverted,
 }
 
 impl Paint {
-    const ALL: [Paint; 10] = [
+    const ALL: [Paint; 13] = [
         Paint::Process,
         Paint::StaleProcess,
         Paint::Paper,
@@ -46,6 +50,9 @@ impl Paint {
         Paint::VarnishTint,
         Paint::VarnishFade,
         Paint::MixedFade,
+        Paint::SpotOnBlack,
+        Paint::VarnishOnBlack,
+        Paint::VarnishConverted,
     ];
 
     fn swatch(self) -> (String, f32) {
@@ -60,6 +67,9 @@ impl Paint {
             Paint::VarnishTint => ("Varnish 60", 1.0),
             Paint::VarnishFade => ("Varnish fade", 1.0),
             Paint::MixedFade => ("Mixed fade", 1.0),
+            Paint::SpotOnBlack => ("Spot on Black", 1.0),
+            Paint::VarnishOnBlack => ("Varnish on Black", 1.0),
+            Paint::VarnishConverted => ("Varnish converted", 1.0),
         };
         (name.into(), tint)
     }
@@ -68,12 +78,14 @@ impl Paint {
         matches!(self, Paint::VarnishFade | Paint::MixedFade)
     }
 
-    /// The truth table.
+    /// The truth table. A swatch's setting belongs to the swatch, as an object's own does to the object, so
+    /// it holds on whichever plate the Ink Manager prints the swatch; and only [Black] itself is black
+    /// for Overprint Black.
     fn overprints(self, own: bool, overprint_black: bool) -> bool {
         own || match self {
-            Paint::Varnish | Paint::VarnishTint | Paint::VarnishFade => true,
+            Paint::Varnish | Paint::VarnishTint | Paint::VarnishFade | Paint::VarnishOnBlack | Paint::VarnishConverted => true,
             Paint::Black => overprint_black,
-            Paint::Process | Paint::StaleProcess | Paint::Paper | Paint::HalfBlack | Paint::Spot | Paint::MixedFade => false,
+            Paint::Process | Paint::StaleProcess | Paint::Paper | Paint::HalfBlack | Paint::Spot | Paint::MixedFade | Paint::SpotOnBlack => false,
         }
     }
 }
@@ -146,6 +158,9 @@ fn swatches() -> Vec<Swatch> {
         made("Varnish 60", SwatchValue::Tint { base: "Varnish".into(), tint: 0.6 }),
         fade("Varnish fade", swatch::PAPER, Color::WHITE),
         fade("Mixed fade", "Spot", red),
+        spot("Spot on Black", red),
+        Swatch { overprint: true, ..spot("Varnish on Black", yellow) },
+        Swatch { overprint: true, ..spot("Varnish converted", yellow) },
         Swatch { overprint: true, ..Swatch::color("Stale", Color::cmyk(0.0, 0.5, 0.0, 0.0)) },
     ]
 }
@@ -156,6 +171,8 @@ fn page(paint: Paint, own: bool, overprint_black: bool, cyan: bool) -> Document 
     let mut d = Document::new(&NewDocument { width: 400.0, height: 400.0, facing_pages: false, ..Default::default() });
     d.swatches.extend(swatches());
     d.settings.overprint_black = overprint_black;
+    d.inks.aliases = ["Spot on Black", "Varnish on Black"].map(|spot| (spot.into(), "Black".into())).into();
+    d.inks.to_process = vec!["Varnish converted".into()];
     for s in &mut d.styles_mut().paragraph {
         s.chars.fill = Some(swatch::NONE.into());
     }

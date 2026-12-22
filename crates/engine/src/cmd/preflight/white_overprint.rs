@@ -4,7 +4,8 @@
 //! Overprint Preview, still shows it.
 //!
 //! What is looked at: a page item's fill, stroke and stroke gap (Attributes panel), paragraph rules,
-//! shading and borders, the footnote rule, and ruby and kenten; set to overprint by their own
+//! shading and borders, the footnote rule, the fills and strokes of table cells and tables, and
+//! ruby and kenten; set to overprint by their own
 //! attribute or by their swatch. Text itself has no overprint attribute, so white text knocks out
 //! and prints; the frame's Overprint Fill covers the frame's own fill only.
 
@@ -13,7 +14,7 @@ use std::ops::Range;
 use std::sync::Arc;
 
 use designcraft_color::{Color, ColorType, SwatchValue, swatch};
-use designcraft_compose::{Cache, DecoRole, FrameText};
+use designcraft_compose::{Cache, Deco, DecoRole, FrameText};
 use designcraft_doc::cjk_settings::AdornmentOverprint;
 use designcraft_doc::{AnchoredObject, CharProps, Content, Document, Item, ItemId, SpreadRef, Story, StrokeType};
 use designcraft_geom::Affine;
@@ -135,7 +136,7 @@ pub(super) fn printed(cache: &Cache, d: &Document) -> (Vec<Issue>, BTreeMap<Item
                 // The frame's anchored objects, and those in its footnotes and table cells.
                 let mut pending: Vec<_> = cs.frame(it.id).into_iter().collect();
                 while let Some(frame) = pending.pop() {
-                    // Type on a path is drawn without its paragraphs' rules, shading and borders.
+                    // Type on a path is drawn as glyphs only.
                     if tf.options.path.is_none() {
                         in_text.extend(decorations(d, frame));
                     }
@@ -170,18 +171,32 @@ pub(super) fn frames_showing(story: &Story, shown: &[(ItemId, Range<usize>)], ru
     shown.iter().filter(|(_, r)| r.start < run.end && r.end > run.start).map(|(id, _)| Some(*id)).collect()
 }
 
-/// The paragraph rules, shading and borders and the footnote rule of a frame's text, as composed,
-/// that are white and set to overprint.
-fn decorations(d: &Document, frame: &FrameText) -> impl Iterator<Item = &'static str> {
-    let white = move |c: &&designcraft_compose::Deco| {
-        !c.nonprinting && d.set_to_overprint(&c.color, c.overprint) && prints_no_ink(d, &c.color, c.tint)
-    };
-    frame.decos.iter().filter(white).filter_map(|c| match (c.role, &c.paras) {
+/// What is drawn with a frame's text, as composed, that is white and set to overprint: paragraph
+/// rules, shading and borders, the footnote rule, and the fills and strokes of table cells and tables.
+fn decorations(d: &Document, frame: &FrameText) -> Vec<&'static str> {
+    let white = |swatch: &str, tint: f32, own: bool| d.set_to_overprint(swatch, own) && prints_no_ink(d, swatch, tint);
+    let deco = |c: &Deco| match (c.role, &c.paras) {
+        _ if c.nonprinting || !white(&c.color, c.tint, c.overprint) => None,
         (DecoRole::RuleAbove | DecoRole::RuleBelow, _) => Some("paragraph rule"),
         (DecoRole::Box, Some(_)) => Some("paragraph shading or border"),
         // The frame's own: the footnote rule, and column rules, which have no overprint attribute.
         (DecoRole::Box, None) => c.overprint.then_some("footnote rule"),
-    })
+    };
+    let mut parts: Vec<_> = frame.decos.iter().filter_map(deco).collect();
+    for t in &frame.tables {
+        if t.cells.iter().any(|c| c.fill.as_ref().is_some_and(|(swatch, tint)| white(swatch, *tint, c.fill_overprint))) {
+            parts.push("cell fill");
+        }
+        for s in t.strokes.iter().chain(t.cells.iter().flat_map(|c| &c.diagonals)).map(|s| &s.stroke).filter(|s| s.weight > 0.0) {
+            if white(&s.color, s.tint, s.overprint) {
+                parts.push("cell or table stroke");
+            }
+            if !matches!(d.stroke_kind(&s.kind), StrokeType::Solid) && white(&s.gap_color, s.gap_tint, s.gap_overprint) {
+                parts.push("cell or table stroke gap");
+            }
+        }
+    }
+    parts
 }
 
 /// A page item's fill, stroke or stroke gap that is white and set to overprint, with what its text

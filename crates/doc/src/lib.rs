@@ -2085,7 +2085,8 @@ impl Document {
     }
 
     /// Whether a paint is set to overprint: by its own attribute (`own`), or because its swatch
-    /// overprints by default. An object can't knock out such a swatch.
+    /// overprints by default. An object can't knock out such a swatch. Both hold whichever plate the
+    /// Ink Manager prints the swatch on, an alias's or, converted, the process ones.
     pub fn set_to_overprint(&self, swatch: &str, own: bool) -> bool {
         own || designcraft_color::swatch::overprints_by_default(&self.swatches, swatch)
     }

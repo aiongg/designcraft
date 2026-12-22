@@ -304,3 +304,33 @@ fn a_zero_tint_of_a_spot_that_overprints_by_default_is_reported() {
     s.execute("swatch.options", &json!({"name": "Varnish", "overprint": true})).unwrap();
     assert_eq!(white_overprints(&mut s), [(PAPER_FILL.to_string(), Some(id))]);
 }
+
+/// White cell fills, cell and table strokes and their gaps are reported for the frame with the table.
+#[test]
+fn white_table_paints_set_to_overprint_are_reported() {
+    let stroke = |more: serde_json::Value| {
+        let mut stroke = json!({"weight": 2, "color": "[Black]", "edges": ["all"]});
+        stroke.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        json!({ "stroke": stroke })
+    };
+    let cases = [
+        ("a fill", json!({"fill": "[Paper]", "fillOverprint": true}), Some("cell fill")),
+        ("a fill that knocks out", json!({"fill": "[Paper]"}), None),
+        ("a stroke", stroke(json!({"color": "[Paper]", "overprint": true})), Some("cell or table stroke")),
+        ("a stroke without weight", stroke(json!({"weight": 0, "color": "[Paper]", "overprint": true})), None),
+        ("a gap", stroke(json!({"type": "dashed", "gapColor": "[Paper]", "gapOverprint": true})), Some("cell or table stroke gap")),
+        ("the gap of a solid stroke", stroke(json!({"gapColor": "[Paper]", "gapOverprint": true})), None),
+    ];
+    for (what, params, part) in cases {
+        let mut s = Session::new();
+        s.execute("file.new", &json!({})).unwrap();
+        let r = s.execute("frame.create", &json!({"rect": [72, 72, 300, 300], "content": "text", "text": "x"})).unwrap();
+        s.execute("text.select", &json!({"story": r["story"], "anchor": 1, "focus": 1})).unwrap();
+        s.execute("table.insert", &json!({"rows": 2, "cols": 2})).unwrap();
+        s.execute("table.select", &json!({"what": "table"})).unwrap();
+        s.execute("table.setCell", &params).unwrap();
+        let expected: Vec<_> =
+            part.map(|p| (format!("White or [Paper] {p} set to overprint will not print"), r["id"].as_u64())).into_iter().collect();
+        assert_eq!(white_overprints(&mut s), expected, "{what}");
+    }
+}
