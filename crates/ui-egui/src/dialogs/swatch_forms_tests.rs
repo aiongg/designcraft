@@ -121,6 +121,42 @@ fn a_new_spot_swatch_asks_for_a_name() {
     assert!(matches!(swatch(&h, "Gold").value, SwatchValue::Color { color_type: ColorType::Spot, .. }));
 }
 
+/// The dialogs open on the first field the user can type in, which is not a name they can't change. With no such field it
+/// is the control that can still be used.
+#[test]
+fn the_dialogs_open_on_a_control_that_takes_input() {
+    let _settings = designcraft_engine::colormgmt::lock_settings();
+    const NAME: (Role, &str) = (Role::TextInput, "Swatch Name:");
+    const FIRST_INK: (Role, &str) = (Role::SpinButton, "C");
+    let new = "app.newColorSwatchDialog";
+    let options = "app.swatchOptionsDialog";
+    for (command, params, (role, label)) in [
+        (new, json!({}), FIRST_INK),
+        (new, json!({"name": "Rust"}), NAME),
+        (new, json!({"type": "spot"}), NAME),
+        (new, json!({"kind": "tint", "base": "Brand"}), NAME),
+        (new, json!({"kind": "gradient"}), NAME),
+        ("app.mixedInkDialog", json!({}), NAME),
+        ("app.mixedInkGroupDialog", json!({}), (Role::TextInput, "Name:")),
+        (options, json!({"name": "Brand"}), NAME),
+        (options, json!({"name": "Fade"}), NAME),
+        // The name follows the values.
+        (options, json!({"name": "C=10 M=20 Y=30 K=0"}), FIRST_INK),
+        (options, json!({"name": "[Paper]"}), (Role::SpinButton, "R")),
+        (options, json!({"name": "[Black]"}), (Role::Button, "Close")),
+        // A placed graphic defines it.
+        (options, json!({"name": "Gold"}), (Role::ComboBox, "Color Type:")),
+    ] {
+        let mut app = app();
+        app.run("swatch.create", json!({"color": {"c": 10, "m": 20, "y": 30, "k": 0}, "nameWithValue": true})).unwrap();
+        crate::panels::swatches::spot_tests::place_ink(&mut app, "Gold", [0.0, 0.3, 1.0, 0.0]);
+        app.run(command, params.clone()).unwrap();
+        let h = kit::harness(app);
+        assert!(!kit::disabled(&h, &[role], label, 0), "{command} {params}: {label} takes no input");
+        assert!(h.get_by_role_and_label(role, label).is_focused(), "{command} {params}: not on {label}");
+    }
+}
+
 /// A new tint is named by its base and percentage until the user types a name.
 #[test]
 fn a_new_tint_swatch_is_named_after_its_base_until_a_name_is_typed() {

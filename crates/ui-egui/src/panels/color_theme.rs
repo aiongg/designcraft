@@ -446,7 +446,7 @@ fn create_tab(app: &mut DesignApp, ui: &mut Ui, lang: &str) -> Option<Ask> {
     let mut ask = None;
     let ThemePanel { base, mode, rule, .. } = app.ui.color_theme;
     let tandem = app.ui.color_sliders_tandem;
-    let options = EntryOptions { modes: &MODES, hex: true, bar: true, gamut: true, id_salt: "theme-base" };
+    let options = EntryOptions { modes: &MODES, hex: true, bar: true, gamut: true, default_stop: false, id_salt: "theme-base" };
     let target = egui::Id::unique("color-theme-base");
     let entered = Stack::new().id_salt("color-theme-base-entry").label(tr(lang, "Base color").to_owned()).fill_width().show(ui, |ui, _| {
         Text::new(tr(lang, "Base color").to_owned()).show(ui);

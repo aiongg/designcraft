@@ -168,7 +168,7 @@ impl StopColor<'_> {
     }
 
     fn entry(&self, ui: &mut Ui, mode: EntryMode) -> StopColorOutput {
-        let options = EntryOptions { modes: &[], hex: true, bar: false, gamut: true, id_salt: self.id_salt };
+        let options = EntryOptions { modes: &[], hex: true, bar: false, gamut: true, default_stop: false, id_salt: self.id_salt };
         let out = ColorEntry { color: self.stop.color, mode, options, target: self.target, tandem: self.tandem, lang: self.lang }.show(ui);
         let color = match out.edit {
             Some(EntryEdit::Commit(color) | EntryEdit::Printable(color) | EntryEdit::BarClick { color, .. }) => Some(color),
