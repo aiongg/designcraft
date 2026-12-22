@@ -139,7 +139,7 @@ impl Estimate {
     pub fn new(sheet: &Sheet, dpi: f64, size: (u32, u32), ink_count: usize) -> Result<Self, String> {
         let ink = TrapInk { density: 1.0, ink_type: TrapInkType::Normal, order: 0 };
         let trapper = trapper(sheet, dpi, size, vec![ink; ink_count.clamp(1, MAX_TRAP_INKS)])?;
-        let plan = trapper.plan(most_band_rows(size.0)).map_err(|e| too_large(e, dpi))?;
+        let plan = trapper.plan(most_band_rows(size.0)).map_err(|e| too_large(e, sheet, dpi))?;
         Ok(Self { band_rows: plan.rows, bands: plan.bands, memory: plan.memory })
     }
 
@@ -161,10 +161,13 @@ fn trapper(sheet: &Sheet, dpi: f64, (width, height): (u32, u32), inks: Vec<TrapI
     Trapper::new(job).map_err(|e| e.to_string())
 }
 
-fn too_large(e: TrapError, dpi: f64) -> String {
+/// Why `sheet` can't be trapped on plates of `dpi`, and what to change.
+fn too_large(e: TrapError, sheet: &Sheet, dpi: f64) -> String {
     match e {
         TrapError::Memory { needed, .. } => {
-            format!("this page is too large to trap at {dpi:.0} dpi (it needs about {} MB of memory); lower the resolution", needed.div_ceil(1 << 20))
+            let megabytes = needed.div_ceil(1 << 20);
+            let spreads = if sheet.areas.len() > 1 { ", or print single pages instead of spreads" } else { "" };
+            format!("this page is too large to trap at {dpi:.0} dpi (it needs about {megabytes} MB of memory); lower the plate resolution{spreads}")
         }
         e => format!("the page can't be trapped: {e}"),
     }
@@ -195,7 +198,7 @@ impl<'a> BandTrapper<'a> {
             Some(page) => page,
             None => {
                 let trapper = trapper(self.sheet, dpi, (plates.width, band.page_height), inks(self.doc, &plates.inks))?;
-                let rows = trapper.plan(most_band_rows(plates.width)).map_err(|e| too_large(e, dpi))?.rows;
+                let rows = trapper.plan(most_band_rows(plates.width)).map_err(|e| too_large(e, self.sheet, dpi))?.rows;
                 self.page.insert((trapper, rows))
             }
         };
@@ -206,7 +209,7 @@ impl<'a> BandTrapper<'a> {
         for start in (0..len).step_by(part) {
             let end = start.saturating_add(part).min(len);
             let planes: Vec<&[u8]> = plates.planes.iter().map(|plane| plane.get(start..end).unwrap_or_default()).collect();
-            let done = trapper.push(&planes, labels.as_ref().and_then(|labels| labels.get(start..end))).map_err(|e| too_large(e, dpi))?;
+            let done = trapper.push(&planes, labels.as_ref().and_then(|labels| labels.get(start..end))).map_err(|e| too_large(e, self.sheet, dpi))?;
             if done.rows == 0 {
                 continue;
             }

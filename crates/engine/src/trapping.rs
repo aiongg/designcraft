@@ -8,6 +8,7 @@
 //! What a trapping engine reads is [`settings`]: the preset of a name as one document defines it.
 //! A user preset outside the document never changes that document's output.
 
+pub mod checklist;
 pub mod photos;
 pub mod plates;
 

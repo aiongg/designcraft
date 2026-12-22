@@ -285,6 +285,7 @@ pub fn command_specs() -> &'static [CommandSpec] {
         v.extend(prepress::specs());
         v.extend(trapping::specs());
         v.extend(trapping::assign::specs());
+        v.extend(trapping::check::specs());
         v.extend(load_styles::specs());
         v.extend(table::specs());
         v.extend(layout::specs());

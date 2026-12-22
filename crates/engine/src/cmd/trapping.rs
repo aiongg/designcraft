@@ -6,6 +6,7 @@
 //! starts from another one, and a deleted preset's pages get a replacement.
 
 pub(super) mod assign;
+pub(super) mod check;
 
 use designcraft_doc::Document;
 use designcraft_doc::presets::{PresetEntry, same_name};

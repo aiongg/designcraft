@@ -307,6 +307,7 @@ fn options(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bool> {
             field(ui, &join, "trap_join", |ui| choice(ui, d, &a, "joinStyle", &join, &entries(&lang, &JoinStyle::ALL, JoinStyle::label), true));
             field(ui, &end, "trap_end", |ui| choice(ui, d, &a, "endStyle", &end, &entries(&lang, &EndStyle::ALL, EndStyle::label), true));
             help_line(ui, &tr("Join Style shapes the corners of a trap, End Style the point where three traps meet."));
+            help_line(ui, &tr("Miter and Bevel shape corners whose sides run straight across and down the page. Other corners are round."));
         });
         GroupBox::new(tr("Image"), None).id_salt("trap_image").show(ui, |ui, _| {
             let placement = tr("Trap Placement:");
@@ -322,6 +323,7 @@ fn options(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bool> {
                 check(ui, d, &a, key, &tr(label), true);
             }
             help_line(ui, &tr("Trap Placement is for the edge between an object and an image. 1-bit images don't use it."));
+            help_line(ui, &tr("These settings have no effect yet: photos, their edges and text directly on them get no traps."));
         });
         GroupBox::new(tr("Trap Thresholds"), None).id_salt("trap_thresholds").show(ui, |ui, _| {
             let black = now.width_black > 0.0;
