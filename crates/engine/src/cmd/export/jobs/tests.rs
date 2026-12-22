@@ -151,6 +151,8 @@ fn a_waiting_export_keeps_the_presets_it_started_with() {
     let presets = kind("document").unwrap();
     let settings = presets.list(&s, true).into_iter().find_map(|p| p.settings).unwrap();
     presets.save(&mut s, "test", "Mine", &settings, false).unwrap();
+    // As stored: saving names the document after its preset.
+    let settings = presets.get(&s, "test", "Mine", Some(Source::User)).unwrap().settings.unwrap();
     let hold = file(&dir, "hold.pdf");
     let gate = gate::Gate::hold(&hold, Step::Preparing);
     queue(&mut s, "pdf", &hold);
@@ -211,7 +213,9 @@ fn a_failed_export_leaves_no_files() {
     assert_eq!(names(&dir), ["one.html", "two.html"]);
 
     // A folder in the second file's place: the message says that the first one was written.
-    std::fs::remove_file(dir.path().join("two.html")).unwrap();
+    for name in ["one.html", "two.html"] {
+        std::fs::remove_file(dir.path().join(name)).unwrap();
+    }
     std::fs::create_dir(dir.path().join("two.html")).unwrap();
     let blocked = queue_run(&mut s, &path, two);
     s.wait_for_exports();
