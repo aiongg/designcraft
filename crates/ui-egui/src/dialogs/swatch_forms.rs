@@ -416,6 +416,10 @@ fn name_and_type(app: &DesignApp, ui: &mut Ui, d: &mut Dialog, mode: Mode) {
         }
         d.fields.insert("colorType".into(), json!(chosen));
     });
+    // The flag is an ink setting of the document's: the default swatches have none.
+    if mode == Mode::Edit && is_spot(d) && !d.b("forDefaults") {
+        flag(ui, d, "varnish", tr(app, "Varnish"));
+    }
 }
 
 fn color_fields(app: &DesignApp, ui: &mut Ui, d: &mut Dialog) {

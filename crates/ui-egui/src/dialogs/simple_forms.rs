@@ -217,6 +217,8 @@ fn idml_loss(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bool> {
     let output_line = tr(app, "Output settings stored with the document (PDF export, print)");
     let inks = count("inkSettings");
     let ink_line = tr(app, "{} ink setting(s) of inks without a swatch").replace("{}", &inks.to_string());
+    let varnishes = count("varnishes");
+    let varnish_line = tr(app, "{} varnish flag(s) of spot swatches").replace("{}", &varnishes.to_string());
     let removed = count("removedWords");
     let removed_line = tr(app, "{} removed dictionary word(s)").replace("{}", &removed.to_string());
     let compose_using = d.fields.get("composeUsing").and_then(Value::as_bool).unwrap_or(false);
@@ -240,6 +242,9 @@ fn idml_loss(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bool> {
         }
         if inks > 0 {
             Text::new(format!("•  {ink_line}")).shade(Shade::Muted).show(ui);
+        }
+        if varnishes > 0 {
+            Text::new(format!("•  {varnish_line}")).shade(Shade::Muted).show(ui);
         }
         if removed > 0 {
             Text::new(format!("•  {removed_line}")).shade(Shade::Muted).show(ui);
