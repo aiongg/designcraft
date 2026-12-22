@@ -167,11 +167,20 @@ fn an_indd_file_is_converted_and_its_error_is_the_command_s() {
     for (command, p) in [
         ("file.place", with(&broken, json!({"loadCursor": true}))),
         ("place.load", broken.clone()),
+        ("import.inspect", broken.clone()),
     ] {
         let e = s.execute(command, &p).unwrap_err();
         assert!(matches!(&e, crate::EngineError::BadParams { cmd, msg } if cmd == command && msg.starts_with("Brochure.indd: can't convert")), "{e}");
     }
     assert!(s.loaded.is_none());
+}
+
+#[test]
+fn a_document_s_facts_are_its_pages() {
+    let mut s = Session::new();
+    let facts = s.execute("import.inspect", &file(&four_pages())).unwrap();
+    assert_eq!((facts["format"].clone(), facts["pages"].clone()), (json!("designcraft"), json!(4)));
+    assert_eq!(facts["pageSizes"], json!(SIZES));
 }
 
 #[cfg(not(target_arch = "wasm32"))]

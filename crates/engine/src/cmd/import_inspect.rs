@@ -4,6 +4,8 @@ use designcraft_images::{alpha_channels, png_facts, saved_paths};
 use serde_json::{Map, Value, json};
 
 use super::file_kind::FileKind;
+use super::interchange::LinkedFiles;
+use super::layout_source::LayoutSource;
 use super::{bad, graphic_layers, str_param};
 use crate::{Result, Session};
 
@@ -15,7 +17,7 @@ pub(super) fn inspect(_: &mut Session, p: &Value) -> Result<Value> {
     let (name, bytes) = (source.name.as_str(), source.bytes.as_slice());
     let kind = FileKind::of(name, bytes);
     if kind.is_document() {
-        return Ok(document_facts(name, bytes, str_param(p, "path")));
+        return document_facts(kind, name, bytes, str_param(p, "path"));
     }
     let mut facts = Map::new();
     let mut set = |key: &str, value: Value| {
@@ -88,7 +90,20 @@ pub(super) fn inspect(_: &mut Session, p: &Value) -> Result<Value> {
     Ok(Value::Object(facts))
 }
 
-/// [`inspect`] for a DesignCraft, IDML or INDD document called `name`, read from the file `path` when it has one.
-fn document_facts(name: &str, bytes: &[u8], _path: Option<&str>) -> Value {
-    json!({"format": FileKind::of(name, bytes).name(), "options": true})
+/// [`inspect`] for a DesignCraft, IDML or INDD document called `name`, read from the file `path` when it has one. The
+/// files it links to aren't read.
+fn document_facts(kind: FileKind, name: &str, bytes: &[u8], path: Option<&str>) -> Result<Value> {
+    let layout = LayoutSource::read_with(name, bytes, path, LinkedFiles::Unread).map_err(|e| bad(ID, format!("{name}: {e}")))?;
+    Ok(json!({
+        "format": kind.name(),
+        "options": true,
+        "artboards": false,
+        "pages": layout.page_count(),
+        "pageSizes": layout.page_sizes(),
+        "layers": [],
+        "comps": [],
+        "alphaChannels": [],
+        "savedPaths": [],
+        "warnings": layout.warnings(),
+    }))
 }
