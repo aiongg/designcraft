@@ -401,60 +401,6 @@ impl Plan {
     }
 }
 
-/// Whether moving `pages` to slot `insert_at` (`0..=page_count`) leaves the page order unchanged.
-pub(super) fn is_noop_move(pages: &[usize], insert_at: usize) -> bool {
-    let mut sorted = pages.to_vec();
-    sorted.sort_unstable();
-    sorted.dedup();
-    let (Some(&first), Some(&last)) = (sorted.first(), sorted.last()) else {
-        return true;
-    };
-    let contiguous = last.saturating_sub(first).saturating_add(1) == sorted.len();
-    contiguous && insert_at >= first && insert_at <= last.saturating_add(1)
-}
-
-/// A resolved drop in the Pages panel: either reordering/copying page(s) to an insertion slot
-/// (`0..=page_count`), or applying a parent to a target page.
-enum PageDrop {
-    Reorder { pages: Vec<usize>, insert_at: usize, copy: bool },
-    ApplyParent { parent: Option<SpreadId>, pages: Vec<usize>, target: usize },
-}
-
-/// Applies a resolved drop: pages reorder to `insert_at` (Alt copies a page that is a spread of its own there, in one
-/// undo step; non-copyable Alt-drags are rejected by the drop targets), parents apply.
-fn apply_drop(app: &mut DesignApp, doc: &designcraft_doc::Document, drop: Option<PageDrop>) {
-    match drop {
-        Some(PageDrop::Reorder { pages, insert_at, copy }) => match pages.as_slice() {
-            [from] => {
-                let from = *from;
-                let copy_si = copy
-                    .then(|| doc.page_loc(from).and_then(|(si, _)| (doc.spreads.get(si).is_some_and(|s| s.pages.len() == 1)).then_some(si)))
-                    .flatten();
-                if let Some(si) = copy_si {
-                    if insert_at == doc.page_count() {
-                        let _ = app.run("layout.pages.duplicateSpread", json!({"spread": si, "atEnd": true}));
-                    } else if doc.supports_multi_page_move() {
-                        let _ = app.run("layout.pages.duplicateSpread", json!({"spread": si, "to": insert_at}));
-                    }
-                } else if !copy && doc.supports_multi_page_move() && !is_noop_move(&pages, insert_at) {
-                    let to = insert_at.saturating_sub(usize::from(from < insert_at));
-                    let _ = app.run("layout.pages.move", json!({"from": from, "to": to}));
-                }
-            }
-            [] => {}
-            _ if !copy && doc.supports_multi_page_move() && !is_noop_move(&pages, insert_at) => {
-                let _ = app.run("layout.pages.move", json!({"pages": pages, "before": insert_at}));
-            }
-            _ => {}
-        },
-        Some(PageDrop::ApplyParent { parent, pages, target }) => {
-            let target_pages = if pages.len() > 1 && pages.contains(&target) { pages } else { vec![target] };
-            let _ = app.run("layout.pages.applyParent", json!({"pages": target_pages, "parent": parent.map(|id| id.0)}));
-        }
-        None => {}
-    }
-}
-
 /// Adds `count` pages after page `after`, in spreads of their own: the pages of a spread that doesn't shuffle are not
 /// parted, and none joins it.
 pub(crate) fn add_pages(app: &mut DesignApp, after: usize, count: usize) {
@@ -625,6 +571,7 @@ mod label_bar;
 mod menu;
 mod moved;
 mod selection;
+mod spread_drop;
 mod spread_rows;
 mod state_icons;
 mod thumbs;

@@ -360,11 +360,6 @@ impl Document {
         Ok(ids)
     }
 
-    /// Whether every spread of several pages shuffles.
-    pub fn supports_multi_page_move(&self) -> bool {
-        !self.spreads.iter().any(|sp| !sp.allow_shuffle && sp.pages.len() > 1)
-    }
-
     /// Move absolute page `from` so it ends up at index `to` ([`Self::move_pages`]).
     pub fn move_page(&mut self, from: usize, to: usize) -> Result<()> {
         let n = self.page_count();
@@ -388,21 +383,8 @@ impl Document {
         if insert_at > self.page_count() {
             return Err(DocError::NoPage(insert_at));
         }
-        let (Some(&first), Some(&last)) = (moving.first(), moving.last()) else {
+        if self.stays_put(&moving, insert_at) {
             return Ok(());
-        };
-        if last.saturating_sub(first).saturating_add(1) == moving.len() && (first..=last.saturating_add(1)).contains(&insert_at) {
-            // The order stays. Pages at the end of an island still leave it for the gap next to it.
-            let leaves_island = match (self.page_loc(first), self.page_loc(last)) {
-                (Some((a, _)), Some((b, _))) if a == b => {
-                    self.spreads.get(a).is_some_and(|sp| !sp.allow_shuffle && sp.pages.len() > moving.len())
-                        && self.page_loc(insert_at).is_none_or(|(_, pi)| pi == 0)
-                }
-                _ => false,
-            };
-            if !leaves_island {
-                return Ok(());
-            }
         }
         let slot = match self.page_loc(insert_at) {
             None => Slot::Between(self.spreads.len()),
@@ -411,6 +393,29 @@ impl Document {
             Some(_) => return Err(DocError::Invalid("Can't insert inside a spread that does not shuffle: choose before or after it".into())),
         };
         self.relocate(&moving, slot)
+    }
+
+    /// Whether [`Self::move_pages`] of `pages` to `insert_at` leaves every page where it is.
+    pub fn is_noop_move(&self, pages: &[usize], insert_at: usize) -> bool {
+        self.distinct_positions(pages).is_ok_and(|moving| self.stays_put(&moving, insert_at))
+    }
+
+    fn stays_put(&self, moving: &[usize], insert_at: usize) -> bool {
+        let (Some(&first), Some(&last)) = (moving.first(), moving.last()) else {
+            return true;
+        };
+        if last.saturating_sub(first).saturating_add(1) != moving.len() || !(first..=last.saturating_add(1)).contains(&insert_at) {
+            return false;
+        }
+        // The order stays. Pages at the end of an island still leave it for the gap next to it.
+        let leaves_island = match (self.page_loc(first), self.page_loc(last)) {
+            (Some((a, _)), Some((b, _))) if a == b => {
+                self.spreads.get(a).is_some_and(|sp| !sp.allow_shuffle && sp.pages.len() > moving.len())
+                    && self.page_loc(insert_at).is_none_or(|(_, pi)| pi == 0)
+            }
+            _ => false,
+        };
+        !leaves_island
     }
 
     /// Move absolute page `abs` (with the objects on it) to the end of spread `to`, which stops
@@ -428,6 +433,21 @@ impl Document {
     /// spread itself can be among them.
     pub fn pages_to_spread(&mut self, pages: &[usize], to: usize, at: Option<usize>) -> Result<()> {
         let moving = self.distinct_positions(pages)?;
+        match self.place_in_spread(&moving, to, at)? {
+            Some(at) => self.relocate(&moving, Slot::Join(to, at)),
+            None => Ok(()),
+        }
+    }
+
+    /// Whether [`Self::pages_to_spread`] of `pages` before page `at` of spread `to` would change
+    /// anything; refused as it is.
+    pub fn joins_spread(&self, pages: &[usize], to: usize, at: usize) -> Result<bool> {
+        let moving = self.distinct_positions(pages)?;
+        Ok(self.place_in_spread(&moving, to, Some(at))?.is_some())
+    }
+
+    /// The page of spread `to` that the pages `moving` go before; none when they are there already.
+    fn place_in_spread(&self, moving: &[usize], to: usize, at: Option<usize>) -> Result<Option<usize>> {
         let Some(sp) = self.spreads.get(to) else { return Err(DocError::Invalid(format!("no spread {to}"))) };
         let have = sp.pages.len();
         let at = at.unwrap_or(have);
@@ -445,10 +465,7 @@ impl Document {
             (Some(&a), Some(&b)) => more == 0 && b.saturating_sub(a).saturating_add(1) == moving.len() && (a..=b.saturating_add(1)).contains(&gap),
             _ => true,
         };
-        if in_place {
-            return Ok(());
-        }
-        self.relocate(&moving, Slot::Join(to, at))
+        Ok((!in_place).then_some(at))
     }
 
     /// Take page `abs` out of its island: it becomes a standalone page right after it, with its

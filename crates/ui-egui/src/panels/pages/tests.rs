@@ -1987,15 +1987,18 @@ mod framework_path {
         let slot = egui::Rect::from_min_max(egui::pos2(80.0, 8.0), egui::pos2(120.0, 45.0));
         let payload = super::PageDrag::Pages(vec![2]);
 
-        let target = |clip| super::framework::SpreadDropTarget {
+        let doc = Document::new(&designcraft_doc::build::NewDocument { pages: 3, ..Default::default() });
+        let target = |clip| super::spread_drop::SpreadDropTarget {
+            doc: &doc,
+            si: 0,
             first: 0,
             slots: vec![(0, slot)],
             rtl_spread: false,
+            stacked: true,
             row,
             clip,
             copyable: false,
-            page_count: 3,
-            can_reorder: true,
+            joining: Default::default(),
         };
 
         let top_padding_only = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(200.0, 3.0));
