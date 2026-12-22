@@ -708,7 +708,8 @@ fn packaged_link_candidates(link: &str, package: Option<&std::path::Path>) -> Ve
     candidates
 }
 
-/// Bytes an image or a graphic can be placed from (raster formats, PDF, SVG, PSD, EPS).
+/// Bytes an image or a graphic can be placed from (raster formats, PDF, SVG, PSD, EPS), or a
+/// HEIC/HEIF, which the import names in a warning.
 #[cfg(not(target_arch = "wasm32"))]
 fn is_graphic(bytes: &[u8]) -> bool {
     designcraft_images::mime(bytes) != "application/octet-stream" || designcraft_images::is_eps(bytes)

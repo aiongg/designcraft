@@ -9,6 +9,7 @@ pub use craft_svg::tree::usvg;
 
 pub mod colour;
 mod eps;
+mod formats;
 mod jpeg;
 mod paths;
 mod psd;
@@ -18,6 +19,7 @@ mod tone;
 mod wmf;
 pub use craft_ps::read::is_eps;
 pub use eps::{bounding_box as eps_bounding_box, eps_pixel_size, eps_png, eps_proxy, eps_size};
+pub use formats::{PlaceableFormat, damaged_placeable, heif_refusal, is_heif, placeable_by_content, placeable_by_name, placeable_formats};
 pub use tone::{Tone, is_bitmap, tone};
 pub use wmf::{WmfBitmap, is_wmf, wmf_bitmap};
 
@@ -28,8 +30,13 @@ const MAX_SVG_BYTES: usize = 16 * 1024 * 1024;
 const MAX_SVG_EVENTS: usize = 100_000;
 const MAX_SVG_DEPTH: usize = 64;
 
+/// How far into a file the PDF reader (`craft-pdf`) looks for the `%PDF-` header.
+const PDF_HEADER_WINDOW: usize = 1024;
+
+/// A PDF, a PDF-compatible Illustrator file included. Bytes may come before the header, as mail
+/// and download tools add, unless they make the file another known format.
 pub fn is_pdf(bytes: &[u8]) -> bool {
-    file_format(bytes) == Some(craft_file_formats::Format::Pdf)
+    bytes.starts_with(b"%PDF") || (bytes.get(..PDF_HEADER_WINDOW).unwrap_or(bytes).windows(5).any(|w| w == b"%PDF-") && file_format(bytes).is_none())
 }
 
 pub fn is_psd(bytes: &[u8]) -> bool {
@@ -41,19 +48,22 @@ pub fn is_svg(bytes: &[u8]) -> bool {
     file_format(bytes) == Some(craft_file_formats::Format::Svg)
 }
 
+/// The format `bytes` begin as. A PDF with bytes before its header is `None`: ask [`is_pdf`].
 pub fn file_format(bytes: &[u8]) -> Option<craft_file_formats::Format> {
-    craft_file_formats::detect("", bytes)
+    // The registry tells HEIF only in builds that turn its raster codecs on.
+    craft_file_formats::detect("", bytes).or_else(|| is_heif(bytes).then_some(craft_file_formats::Format::Heif))
 }
 
 /// MIME type of a placed graphic.
 pub fn mime(bytes: &[u8]) -> &'static str {
+    // A PDF-compatible Illustrator file is a PDF: placing it uses the PDF crop choices.
+    if is_pdf(bytes) {
+        return "application/pdf";
+    }
     match file_format(bytes) {
-        // A PDF-compatible Illustrator file is a PDF: placing it uses the PDF crop choices.
-        Some(craft_file_formats::Format::Illustrator) if bytes.starts_with(b"%PDF") => "application/pdf",
         Some(craft_file_formats::Format::Eps | craft_file_formats::Format::PostScript | craft_file_formats::Format::Illustrator) => {
             "application/postscript"
         }
-        Some(craft_file_formats::Format::Pdf) => "application/pdf",
         Some(craft_file_formats::Format::Psd) => "image/vnd.adobe.photoshop",
         Some(craft_file_formats::Format::Svg) => "image/svg+xml",
         Some(craft_file_formats::Format::Png) => "image/png",
@@ -62,6 +72,7 @@ pub fn mime(bytes: &[u8]) -> &'static str {
         Some(craft_file_formats::Format::WebP) => "image/webp",
         Some(craft_file_formats::Format::Tiff) => "image/tiff",
         Some(craft_file_formats::Format::Bmp) => "image/bmp",
+        Some(craft_file_formats::Format::Heif) => "image/heic",
         _ => "application/octet-stream",
     }
 }

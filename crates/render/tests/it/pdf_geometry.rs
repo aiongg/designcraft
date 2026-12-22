@@ -59,3 +59,17 @@ fn pdf_boxes_match_scaled_and_rotated_page_coordinates() {
         assert_eq!(designcraft_render::pdf_page_box(bytes, 0, "art"), Some((0.0, 0.0, size.0, size.1)), "missing box, rotation {rotation}");
     }
 }
+
+/// Mail and download tools can leave bytes before the header. The reader takes it anywhere in the
+/// first 1024 bytes; further in, or inside a file of another format, it doesn't make a PDF.
+#[test]
+fn a_pdf_with_bytes_before_its_header_places_at_its_page_size() {
+    let after = |junk: usize| [vec![b'~'; junk], page(120.0, 80.0)].concat();
+    let bytes = after(200);
+    assert_eq!(designcraft_render::placeable_size("junk.pdf", &bytes), Ok((120, 80)));
+    assert_eq!(designcraft_render::natural_size(&bytes, 0), Some((120.0, 80.0)));
+    assert_eq!(designcraft_render::image_mime(&bytes), "application/pdf");
+    assert!(designcraft_render::decode_pixmap(&bytes).is_some_and(|pm| pm.data().iter().any(|p| p.a > 0)));
+    assert!(designcraft_render::placeable_size("junk.pdf", &after(1024)).is_err());
+    assert!(!designcraft_render::is_pdf(b"GIF89a\x01\0\x01\0\0\0\0!\xFE\x08%PDF-1.7\0;"));
+}

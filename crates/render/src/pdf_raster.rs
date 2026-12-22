@@ -2,11 +2,7 @@ use super::types::Rendered;
 use super::{Affine, HashMap, Pixmap, Rect, pdf_bounds, pdf_hide_layers, pdf_layers, vello_cpu};
 use crate::prepare::Prepared;
 
-/// MIME type guess for encoded image bytes.
-/// Is this a PDF file (placed PDFs are graphics)?
-pub fn is_pdf(bytes: &[u8]) -> bool {
-    bytes.starts_with(b"%PDF")
-}
+pub use designcraft_images::is_pdf;
 
 /// Page count of a PDF.
 pub fn pdf_page_count(bytes: &[u8]) -> Option<usize> {
@@ -22,8 +18,11 @@ pub fn pdf_needs_password(bytes: &[u8]) -> bool {
 }
 
 /// What to say about a graphic whose size can't be read: a PDF that opens only with a password
-/// says so, anything else is unsupported or corrupt.
+/// says so, and so does a HEIC/HEIF photo; anything else is unsupported or corrupt.
 pub fn unreadable_reason(bytes: &[u8]) -> &'static str {
+    if let Some(reason) = designcraft_images::heif_refusal(bytes) {
+        return reason;
+    }
     if is_pdf(bytes) && pdf_needs_password(bytes) { PASSWORD_PROTECTED } else { "unsupported or corrupt image" }
 }
 

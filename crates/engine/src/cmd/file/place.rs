@@ -86,8 +86,7 @@ pub(super) fn file_place(s: &mut Session, p: &Value) -> Result<Value> {
         })
         .transpose()?;
     // Image Import Options: which page of a PDF (1-based). A PDF compatible .ai is a PDF too.
-    let is_pdf =
-        format == Some(craft_file_formats::Format::Pdf) || (format == Some(craft_file_formats::Format::Illustrator) && bytes.starts_with(b"%PDF"));
+    let is_pdf = designcraft_render::is_pdf(&bytes);
     if is_pdf {
         designcraft_render::check_pdf_input_size(bytes.len()).map_err(|e| bad("file.place", e.to_string()))?;
     }
@@ -118,7 +117,7 @@ pub(super) fn file_place(s: &mut Session, p: &Value) -> Result<Value> {
         _ => 0,
     };
     let (pw, ph) = match pdf_page {
-        0 => designcraft_render::image_size(&bytes).ok_or_else(|| unreadable("unsupported or corrupt image"))?,
+        0 => designcraft_render::placeable_size(&name, &bytes).map_err(|e| bad("file.place", e))?,
         n => designcraft_render::pdf_page_size(&bytes, n as usize)
             .map(|(w, h)| (w.round().max(1.0) as u32, h.round().max(1.0) as u32))
             .ok_or_else(|| unreadable("can't read that PDF page"))?,
@@ -637,7 +636,7 @@ pub(super) fn place_load(s: &mut Session, p: &Value) -> Result<Value> {
     if p.get("files").is_none() {
         let source = read_source(p)?;
         let bytes = &source.bytes;
-        let (pw, ph) = designcraft_render::image_size(bytes).ok_or_else(|| bad("place.load", designcraft_render::unreadable_reason(bytes)))?;
+        let (pw, ph) = designcraft_render::placeable_size(&source.name, bytes).map_err(|e| bad("place.load", e))?;
         let natural = eps_size(bytes, "place.load")?.or_else(|| designcraft_render::natural_size(bytes, 0)).unwrap_or((pw as f64, ph as f64));
         let mut asset = Asset {
             name: source.name.clone(),
@@ -662,8 +661,7 @@ pub(super) fn place_load(s: &mut Session, p: &Value) -> Result<Value> {
         let mut source = read_source(source)?;
         source.embed |= embed;
         let bytes = &source.bytes;
-        let (pw, ph) = designcraft_render::image_size(bytes)
-            .ok_or_else(|| bad("place.load", format!("{}: {}", designcraft_render::unreadable_reason(bytes), source.name)))?;
+        let (pw, ph) = designcraft_render::placeable_size(&source.name, bytes).map_err(|e| bad("place.load", e))?;
         let size = eps_size(bytes, "place.load")?.or_else(|| designcraft_render::natural_size(bytes, 0)).unwrap_or((pw as f64, ph as f64));
         validate_placement(size, Rect::new(0.0, 0.0, size.0, size.1), Affine::IDENTITY, "place.load")?;
         let mut asset = Asset {

@@ -240,11 +240,17 @@ fn within<T: Send + 'static>(busy: &'static AtomicBool, wait: Duration, read: im
     }
 }
 
-/// The first of `paths` that is an image file no larger than [`MAX_PASTED_BYTES`], with its name.
+/// The first of `paths` that is an image file no larger than [`MAX_PASTED_BYTES`], with its name;
+/// without one, the first HEIC/HEIF photo, so Paste says why it can't take it.
 fn first_image_file(paths: &[PathBuf]) -> Option<ClipboardImage> {
+    use designcraft_engine::cmd::{HEIF_EXTENSIONS, IMAGE_EXTENSIONS};
+    first_file_of(paths, &IMAGE_EXTENSIONS).or_else(|| first_file_of(paths, &HEIF_EXTENSIONS))
+}
+
+fn first_file_of(paths: &[PathBuf], extensions: &[&str]) -> Option<ClipboardImage> {
     paths.iter().find_map(|path| {
         let ext = path.extension()?.to_str()?.to_ascii_lowercase();
-        if !designcraft_engine::cmd::IMAGE_EXTENSIONS.contains(&ext.as_str()) || std::fs::metadata(path).ok()?.len() > MAX_PASTED_BYTES {
+        if !extensions.contains(&ext.as_str()) || std::fs::metadata(path).ok()?.len() > MAX_PASTED_BYTES {
             return None;
         }
         // At most one byte past the limit is read, should the file grow after the size check.

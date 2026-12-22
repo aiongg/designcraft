@@ -514,7 +514,11 @@ pub(super) fn export_epub(s: &mut Session, p: &Value) -> Result<Value> {
     if let Some(c) = &cover
         && !(c.starts_with(b"\x89PNG") || c.starts_with(&[0xFF, 0xD8, 0xFF]))
     {
-        return Err(crate::EngineError::Other("the cover image must be a PNG or JPEG file".into()));
+        let path = str_param(p, "coverImage").unwrap_or_default();
+        return Err(crate::EngineError::Other(match designcraft_images::heif_refusal(c) {
+            Some(reason) => format!("{path}: {reason}"),
+            None => "the cover image must be a PNG or JPEG file".into(),
+        }));
     }
     let opts = designcraft_epub::EpubOptions {
         title: p.get("title").and_then(Value::as_str).map(str::to_string),
