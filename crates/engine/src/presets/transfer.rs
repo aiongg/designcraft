@@ -295,6 +295,16 @@ fn import_into_document<T: PresetKind>(
 
 // ---------- embedding ----------
 
+/// The active document's entry `name`, which a write of that name replaces, with its settings. One
+/// this build can't read is refused: it may come from a newer DesignCraft and is never replaced.
+pub(crate) fn replaceable<'a, T: PresetKind>(s: &'a Session, cmd: &str, name: &str) -> Result<Option<(&'a PresetEntry, T)>> {
+    let Some(e) = doc_entries(s, T::ID).iter().find(|e| same_name(&e.name, name)) else { return Ok(None) };
+    match decode::<T>(&e.settings) {
+        Some(held) => Ok(Some((e, held))),
+        None => Err(bad(cmd, format!("the document's preset `{}` can't be read; it may come from a newer DesignCraft", e.name))),
+    }
+}
+
 pub(super) fn embed<T: PresetKind>(s: &mut Session, cmd: &str, name: &str, source: Option<Source>) -> Result<String> {
     if !T::TRAVELS {
         return Err(bad(cmd, cant_travel::<T>()));
@@ -320,6 +330,7 @@ pub(super) fn embed<T: PresetKind>(s: &mut Session, cmd: &str, name: &str, sourc
     if doc_entries(s, T::ID).contains(&entry) {
         return Ok(stored);
     }
+    replaceable::<T>(s, cmd, &stored)?;
     s.edit(|d, _| {
         d.presets.put(T::ID, entry);
         Ok(())

@@ -38,6 +38,7 @@ use crate::cmd::export_batch::ExportJob;
 use crate::preflight_profile::PreflightProfile;
 use crate::{Result, Session};
 
+pub(crate) use transfer::replaceable;
 pub use transfer::{EntryError, Imported, Incoming, OnConflict, Renamed};
 
 /// Where user presets are kept.
@@ -160,7 +161,8 @@ pub trait KindOps: Sync {
     /// Imports a preset file or a document's entries into the user presets or the active
     /// document's entries (`into`), resolving names that are taken by `on_conflict`.
     fn import(&self, s: &mut Session, cmd: &str, incoming: Incoming<'_>, on_conflict: OnConflict, into: Source) -> Result<Imported>;
-    /// Copies user preset `name` into the active document, replacing an entry of that name.
+    /// Copies user preset `name` into the active document, replacing an entry of that name, unless
+    /// this build can't read that one.
     /// Returns the name.
     fn embed(&self, s: &mut Session, cmd: &str, name: &str, source: Option<Source>) -> Result<String>;
     /// Removes the active document's entry `name`.
