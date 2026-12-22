@@ -1,5 +1,5 @@
-//! The Fill and Stroke boxes, one component for the toolbox and the Swatches and Color panels, and the Gradient Fill box,
-//! the gradient form of the box in front. The boxes show the paint of what colour edits apply to and drag it as a [`ColorDrag`].
+//! The Fill and Stroke boxes, one component for the toolbox and the Swatches, Color and Gradient panels, and the Gradient
+//! Fill box, the gradient form of the box in front. The boxes show the paint of what colour edits apply to and drag it as a [`ColorDrag`].
 
 use std::sync::Arc;
 
