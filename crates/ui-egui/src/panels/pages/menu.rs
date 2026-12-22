@@ -4,7 +4,7 @@ use designcraft_doc::SpreadId;
 use serde_json::json;
 
 use super::names::NamedList;
-use super::parent_acts::{ParentAct, items_state, panel_target};
+use super::parent_acts::{ParentAct, items_state, pages_to_save, panel_target};
 use super::selection::selected_parents;
 use super::spread_rows::{SpreadAct, spread_rows};
 use super::{layout_index, open_create_alternate, open_layout_options, open_panel_options};
@@ -382,11 +382,21 @@ pub(super) fn page_entries(
     }
     entries.push(MenuEntry::Sep);
     // Only the panel menu with no page selected gives `apply_parent_pages`: the selected parents then take the label.
-    let target = if apply_parent_pages.is_some() { panel_target(app, doc, abs) } else { LabelTarget::Pages(target_pages.clone()) };
+    let (target, to_save) = if apply_parent_pages.is_some() {
+        (panel_target(app, doc, abs), pages_to_save(app, doc))
+    } else {
+        (LabelTarget::Pages(target_pages.clone()), Ok(target_pages.clone()))
+    };
     let apply_parent_pages = apply_parent_pages.unwrap_or_else(|| target_pages.clone());
     entries.push(MenuEntry::item(tr("Apply Parent to Pages…"), Act::ApplyParent(apply_parent_pages)));
     let mut parents = parent_entries(lang, doc, &selected_parents(app), true);
-    parents.push(MenuEntry::item(tr("Save As Parent"), Act::Parent(ParentAct::FromPages(target_pages.clone()))));
+    parents.push(MenuEntry::Item {
+        label: tr("Save As Parent"),
+        enabled: to_save.is_ok(),
+        check: None,
+        hint: to_save.as_ref().err().map(|reason| tr(reason)),
+        act: Act::Parent(ParentAct::FromPages(to_save.unwrap_or_default())),
+    });
     parents.push(MenuEntry::item(tr("Select Unused Parents"), Act::Parent(ParentAct::SelectUnused)));
     parents.push(items_entry(lang, doc, target.clone()));
     parents.push(MenuEntry::Sep);

@@ -166,6 +166,18 @@ pub(super) fn panel_target(app: &DesignApp, doc: &Document, current: usize) -> L
     if parents.is_empty() { LabelTarget::Pages(vec![current]) } else { LabelTarget::Parents(parents) }
 }
 
+/// The pages Save As Parent acts on outside the menu of one page: the ones picked in the panel, else the current page. Or why
+/// there are none: while parents are edited, no page is the current one.
+pub(super) fn pages_to_save(app: &DesignApp, doc: &Document) -> Result<Vec<usize>, &'static str> {
+    if let Some(pages) = super::explicit_selection(app, doc).filter(|pages| !pages.is_empty()) {
+        return Ok(pages);
+    }
+    if app.session.active().is_some_and(|st| st.editing_parents) {
+        return Err("Select the pages to save as a parent.");
+    }
+    Ok(vec![crate::canvas::current_page(app).unwrap_or(0)])
+}
+
 /// Why Hide Parent Items has nothing to act on, if so (no page with a parent, no parent with a base), and whether it
 /// hides: some of the spreads show their parent items. Every entry point asks this.
 pub(super) fn items_state(doc: &Document, target: &LabelTarget) -> (Option<&'static str>, bool) {
@@ -273,14 +285,13 @@ fn say(app: &mut DesignApp, reason: &str) -> bool {
 /// Pages panel has selected. False when `id` is no such command.
 pub(crate) fn activate(app: &mut DesignApp, id: &str) -> bool {
     let Some(doc) = app.session.active().map(|st| st.doc.clone()) else { return false };
-    let pages = || {
-        let explicit = super::explicit_selection(app, &doc).filter(|pages| !pages.is_empty());
-        explicit.unwrap_or_else(|| vec![crate::canvas::current_page(app).unwrap_or(0)])
-    };
     let act = match id {
         "layout.parents.duplicate" => ParentAct::Duplicate(selected_parents(app)),
         "layout.parents.delete" => ParentAct::Delete(selected_parents(app)),
-        "layout.parents.fromSpread" => ParentAct::FromPages(pages()),
+        "layout.parents.fromSpread" => match pages_to_save(app, &doc) {
+            Ok(pages) => ParentAct::FromPages(pages),
+            Err(reason) => return say(app, reason),
+        },
         "layout.parents.selectUnused" => ParentAct::SelectUnused,
         "layout.pages.parentItems" => {
             let target = panel_target(app, &doc, crate::canvas::current_page(app).unwrap_or(0));

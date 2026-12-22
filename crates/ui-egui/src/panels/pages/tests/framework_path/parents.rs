@@ -243,6 +243,34 @@ fn a_click_with_alt_bases_the_parent_left_selected_by_edit_parents() {
     }
 }
 
+/// While a parent is open, Save As Parent has no current page to fall back to: it asks for a picked one.
+#[test]
+fn save_as_parent_asks_for_a_page_while_a_parent_is_open() {
+    use crate::panels::pages::menu::MenuEntry;
+    fn enabled(entries: &[MenuEntry]) -> Option<bool> {
+        entries.iter().find_map(|entry| match entry {
+            MenuEntry::Sub { items, .. } => enabled(items),
+            MenuEntry::Item { label, enabled, .. } if label == "Save As Parent" => Some(*enabled),
+            _ => None,
+        })
+    }
+    let mut h = panel(3, false, 1, true);
+    h.state_mut().run("layout.parents.edit", json!({"on": true, "parent": "A"})).unwrap();
+    steps(&mut h, 3);
+    for (page, then) in [(None, "A"), (Some("Page 2"), "AB")] {
+        if let Some(page) = page {
+            click(&mut h, page);
+        }
+        let doc = document(&h);
+        let entries = crate::panels::pages::panel_entries(h.state(), &doc, &doc.layouts()).unwrap();
+        assert_eq!(enabled(&entries), Some(page.is_some()), "{page:?}");
+        crate::menus::activate(h.state_mut(), "layout.parents.fromSpread", &serde_json::Value::Null);
+        steps(&mut h, 4);
+        assert_eq!(prefixes(&h), then, "{page:?}: {}", status(&h));
+        assert_eq!(status(&h).contains("Select the pages"), page.is_none(), "{page:?}: {}", status(&h));
+    }
+}
+
 /// The second click of a double click with Alt applies nothing again and opens no parent.
 #[test]
 fn a_double_click_with_alt_is_one_click() {
