@@ -30,6 +30,7 @@ pub(crate) mod framework;
 mod gradient_form;
 pub(crate) mod import_forms;
 pub(crate) mod import_swatches;
+mod ink_notes;
 mod layout_forms;
 pub(crate) mod link_forms;
 #[cfg(test)]
@@ -2306,6 +2307,7 @@ fn pdf_export_params(d: &Dialog) -> Value {
     if let Some(output) = pdf_output_param(d) {
         params["output"] = output;
     }
+    ink_notes::export_params(d, &mut params);
     params
 }
 
@@ -2393,6 +2395,7 @@ fn apply_pdf_preset(d: &mut Dialog, preset: &str) {
     d.fields.insert("marksColorBars".into(), json!(mark("colorBars")));
     d.fields.insert("marksPageInfo".into(), json!(mark("pageInfo")));
     d.fields.insert("flatten".into(), json!(p.get("flatten").and_then(Value::as_str).unwrap_or_default()));
+    d.fields.insert("simulateOverprint".into(), json!(p.get("simulateOverprint").and_then(Value::as_bool).unwrap_or(false)));
     let srgb = designcraft_color::cms::SRGB;
     if let Some(output) = p.get("output") {
         d.fields.insert("colorConversion".into(), json!(output.get("conversion").and_then(Value::as_str).unwrap_or("none")));
@@ -4997,6 +5000,7 @@ fn confirm_part3(app: &mut DesignApp, d: Dialog) -> Result<Value, String> {
                 pe.mono_above = d.s("monoAbove");
                 pe.color_conversion = d.s("colorConversion");
                 pe.destination = d.s("destination");
+                pe.simulate_overprint = d.b("simulateOverprint");
                 app.ui.pdf_export.flatten = d.s("flatten");
                 app.ui.pdf_export.flatten_chosen = true;
                 app.ui.pdf_export.spreads = d.b("spreads");

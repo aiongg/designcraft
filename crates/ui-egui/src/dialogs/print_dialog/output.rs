@@ -4,7 +4,7 @@ use craft_ui::patterns::form_dialogs::{Param, ParamKind};
 use serde_json::{Value, json};
 
 use super::host::choice;
-use super::{SectionSpec, color, print_choice, seed_field, separations};
+use super::{SectionSpec, color, ink_notes, print_choice, seed_field, separations};
 use crate::DesignApp;
 use crate::dialogs::Dialog;
 
@@ -26,7 +26,10 @@ pub(super) const SECTION: SectionSpec = SectionSpec {
     seed,
     params,
     check: |d| color::output_check(d).or_else(|| separations::check(d)),
-    action: separations::action,
+    action: |app, d, id| {
+        ink_notes::action(d, id);
+        separations::action(app, d, id);
+    },
     announcement: separations::announcement,
     ..SectionSpec::new("output", "Output", rows)
 };
@@ -35,6 +38,7 @@ fn rows(app: &mut DesignApp, d: &Dialog) -> Vec<Param> {
     let mut rows = color::output_rows(app, d);
     let lang = app.ui.language.as_str();
     rows.extend(separations::rows(lang, d));
+    rows.extend(ink_notes::rows(lang, d));
     let tr = |s: &str| crate::i18n::tr(lang, s).to_owned();
     let standards = [("none", "None"), ("x1a", "PDF/X-1a:2003"), ("x4", "PDF/X-4")];
     let flatteners = [("", "None"), ("high", "High Resolution"), ("medium", "Medium Resolution"), ("low", "Low Resolution")];

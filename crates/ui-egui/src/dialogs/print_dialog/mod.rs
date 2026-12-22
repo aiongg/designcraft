@@ -17,6 +17,7 @@ mod color;
 mod general;
 mod graphics;
 pub(crate) mod host;
+mod ink_notes;
 mod marks_bleed;
 mod output;
 mod parts;

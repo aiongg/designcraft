@@ -15,8 +15,8 @@ use serde_json::{Value, json};
 
 use super::preview::{self, Preview};
 use super::{
-    CARRIED, DOCUMENT, ID, PRINT_SECTIONS, PRINTER_CHOSEN, SAVE, SectionSpec, advanced, color, edited, forget_printer, general, leave_printer,
-    listed, same_document, say, separations, settings, setup, system_printer,
+    CARRIED, DOCUMENT, ID, PRINT_SECTIONS, PRINTER_CHOSEN, SAVE, SectionSpec, advanced, color, edited, forget_printer, general, ink_notes,
+    leave_printer, listed, same_document, say, separations, settings, setup, system_printer,
 };
 use crate::DesignApp;
 use crate::dialogs::print_controls::{Printers, Spooler};
@@ -81,7 +81,7 @@ fn pass(app: &mut DesignApp, ctx: &egui::Context, enabled: bool, host: &mut Runt
     let lang = app.ui.language.clone();
     let tr = |s: &str| crate::i18n::tr(&lang, s).to_owned();
     settle(&lang, &mut d, ctx, &host.spooler);
-    if let Some(said) = separations::settle(app, &mut d) {
+    for said in [separations::settle(app, &mut d), ink_notes::settle(app, &mut d)].into_iter().flatten() {
         announce(ctx, said, Politeness::Polite);
     }
     let status = tr(&d.s("status"));

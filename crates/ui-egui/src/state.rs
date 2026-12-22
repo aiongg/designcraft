@@ -320,6 +320,8 @@ pub struct PdfExportSettings {
     pub color_conversion: String,
     /// Output › Destination: a CMYK profile name or sRGB's; empty = the working CMYK.
     pub destination: String,
+    /// Output › Simulate Overprint.
+    pub simulate_overprint: bool,
     /// Transparency flattener preset (`""` = none, `high`, `medium`, `low`).
     pub flatten: String,
     /// Whether `flatten` was explicitly chosen (so `""` keeps live transparency rather than
@@ -380,6 +382,7 @@ impl Default for PdfExportSettings {
             mono_above: "1800".into(),
             color_conversion: "none".into(),
             destination: String::new(),
+            simulate_overprint: false,
             flatten: "".into(),
             flatten_chosen: false,
             spreads: false,
