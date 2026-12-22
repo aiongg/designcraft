@@ -539,7 +539,7 @@ impl MenuState {
             on: app.ui.separations.is_some(),
             single_black: app.ui.separations_single_black,
             traps: app.ui.separations.as_ref().is_some_and(|sep| sep.traps),
-            no_traps: (!designcraft_engine::trapping::AVAILABLE).then(|| tr(&app.ui.language, crate::separations::NO_TRAPS)),
+            no_traps: (!designcraft_engine::trapping::PREVIEWED).then(|| tr(&app.ui.language, crate::separations::NO_TRAPS)),
         }
     }
 

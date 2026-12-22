@@ -2,8 +2,9 @@
 //! and which colour changes get one. Presets are a kind of named preset (`trap`) kept in the
 //! document; the panel and the `trap.*` commands work on the document's entries and the built-ins.
 //!
-//! Nothing traps yet: [`AVAILABLE`] is false, and whatever saves a preset says so
-//! ([`UNAVAILABLE`]).
+//! Separations are trapped when a print asks for it (`file.print`'s `trapping`): [`plates`] traps each page's plates with
+//! its page's preset. Composite output and PDF export are never trapped. The web version can't print, so there
+//! presets change nothing ([`AVAILABLE`]), and whatever saves one says so ([`UNAVAILABLE`]).
 //!
 //! What a trapping engine reads is [`settings`]: the preset of a name as one document defines it.
 //! A user preset outside the document never changes that document's output.
@@ -23,13 +24,16 @@ use serde::{Deserialize, Serialize};
 
 use crate::presets::{PresetKind, decode};
 
-/// Whether this build traps separated output.
-pub const AVAILABLE: bool = false;
-/// The warning commands give, while nothing traps, when they save trap presets.
-pub const UNAVAILABLE: &str = "trapping isn't built into this version yet: presets change no output";
+/// Whether this build traps the separations it prints.
+pub const AVAILABLE: bool = cfg!(not(target_arch = "wasm32"));
+/// The warning commands give, where nothing traps, when they save trap presets.
+pub const UNAVAILABLE: &str = "the web version doesn't print separations, the only output that is trapped: presets change no output here";
 
 /// The same for commands that assign them to pages.
-pub const ASSIGNED_UNAVAILABLE: &str = "trapping isn't built into this version yet: assignments change no output";
+pub const ASSIGNED_UNAVAILABLE: &str = "the web version doesn't print separations, the only output that is trapped: assignments change no output here";
+
+/// Whether Separations Preview can show the plates with their traps.
+pub const PREVIEWED: bool = false;
 
 /// The built-in preset of pages without an assignment. A document may hold its own settings for it.
 pub const DEFAULT: &str = designcraft_doc::DEFAULT_TRAP_PRESET;

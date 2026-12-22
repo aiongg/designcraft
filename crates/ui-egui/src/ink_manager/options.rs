@@ -70,9 +70,14 @@ pub(super) fn group(lang: &str, ui: &mut Ui, state: &mut State) -> usize {
         alias(lang, ui, state);
         ink_type(lang, ui, state);
         renumbered = renumbered.max(sequence(lang, ui, state));
-        if !designcraft_engine::trapping::AVAILABLE {
-            note(ui, &tr("Saved with the document and written to IDML. This version of the export does not trap."));
-        }
+        note(
+            ui,
+            &if designcraft_engine::trapping::AVAILABLE {
+                tr("Saved with the document and written to IDML. Used when separations print with Trapping on.")
+            } else {
+                tr("Saved with the document and written to IDML. The web version doesn't print, so it makes no traps.")
+            },
+        );
         density(lang, ui, state);
         screen(lang, ui, state);
     });
