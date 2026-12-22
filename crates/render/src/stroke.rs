@@ -24,7 +24,7 @@ pub(crate) enum Source {
 /// graphic space and that page's height (points). `None` for video and sound, Fast display and a
 /// PDF whose hidden layers can't be applied (none of these draw image pixels). A PSD whose layers
 /// can't be drawn as chosen draws as one without a choice. A frame that doesn't wait for images
-/// reads no file, and rewrites or draws none here.
+/// reads no file and rewrites none here, and no frame draws a PSD from its layers here.
 pub(crate) fn image_want(f: &Frame, asset: &designcraft_doc::Asset, g: &designcraft_doc::Graphic, xf: Affine) -> Option<(Source, Rect, f64)> {
     if designcraft_doc::media_kind(&asset.mime).is_some() || f.opts.quality == DisplayQuality::Fast {
         return None;

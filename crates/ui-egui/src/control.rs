@@ -21,7 +21,8 @@
 //! - `ui.set {brightness?, theme?, appearanceMode?, contrast?, motion?, scope?, panel?, dockTab?, rulers?, outline?, …}`
 //! - `ui.dialog.set {field, value}` / `ui.dialog.confirm` / `ui.dialog.cancel`
 //! - `ui.resize {width, height}`, `ui.focus`, `ui.screenshot {path?, inline?}` (`inline`: the PNG in the reply as `pngBase64`)
-//! - `ui.render {path?, scale?}`: render the active artboard headlessly (PNG)
+//! - `ui.render {path?, scale?}`: render the active artboard headlessly (PNG); `warnings` name the placed PSDs that
+//!   don't show the layers chosen for them
 //! - `app.open {path}` / `app.save {path?}` / `app.export {path, page?, scale?}` (PNG) / `app.quit`
 //! - `agent.folders`: the folders an agent's requests may open and save files in (`crate::agents`)
 
@@ -63,6 +64,9 @@ pub const AGENT_FOLDERS_METHOD: &str = "agent.folders";
 
 /// The UI commands an agent's request may not run: the agent settings choose the agent folders.
 const NOT_FOR_AGENTS: &[&str] = &["app.agentSettings"];
+
+/// What `ui.render` says of a PSD whose chosen layers nothing keeps from being drawn: the canvas draws those in view.
+const LAYERS_NOT_DRAWN: &str = "The layers chosen for it are not drawn yet: render again once the window has shown the page, or use app.export.";
 
 impl ControlRequest {
     pub fn new(method: impl Into<String>, params: Value) -> (Self, std::sync::mpsc::Receiver<ControlResponse>) {
@@ -692,7 +696,7 @@ fn handle_request(app: &mut DesignApp, ctx: &egui::Context, req: &ControlRequest
             // Replacing a modal cancels its transaction just like its Cancel button.
             // In particular, an uncommitted style preview must not leak into the new dialog.
             // The files waiting on import options go with it, rather than the next of them opening its own.
-            app.end_imports();
+            app.other_dialog_closed();
             crate::dialogs::cancel(app);
             if id == "findChange" || app.ui.dialog.as_ref().is_some_and(|d| d.id == "findChange") {
                 app.session.reset_find_scope();
@@ -781,12 +785,23 @@ fn handle_request(app: &mut DesignApp, ctx: &egui::Context, req: &ControlRequest
                 return err("no such page");
             };
             let png = img.to_png();
+            let mut result = json!({"width": img.width, "height": img.height});
+            let warnings: Vec<String> = app.canvas.renderer.layers_not_shown().iter().map(layers_not_shown).collect();
+            if !warnings.is_empty() {
+                result["warnings"] = json!(warnings);
+            }
             match s("path") {
                 Some(path) => match app.services.write.as_mut() {
-                    Some(w) => wrap(w(path, &png).map(|_| json!({"path": path, "width": img.width, "height": img.height}))),
+                    Some(w) => {
+                        result["path"] = json!(path);
+                        wrap(w(path, &png).map(|_| result))
+                    }
                     None => err("no writer"),
                 },
-                None => ok(json!({"width": img.width, "height": img.height, "pngBase64": designcraft_engine::cmd::base64_encode(&png)})),
+                None => {
+                    result["pngBase64"] = json!(designcraft_engine::cmd::base64_encode(&png));
+                    ok(result)
+                }
             }
         }
         "app.open" => wrap(app.open_scripted(s("path"))),
@@ -820,6 +835,12 @@ pub fn save_screenshot(app: &mut DesignApp, image: &egui::ColorImage, path: Opti
         },
         None => json!({"ok": false, "error": "no writer configured"}),
     }
+}
+
+/// What `ui.render` says of a placed PSD whose chosen layers it doesn't show.
+fn layers_not_shown(graphic: &designcraft_render::LayersNotShown) -> String {
+    let why = graphic.problem.map_or(LAYERS_NOT_DRAWN, designcraft_render::LayerProblem::text);
+    format!("{}: {why}", graphic.name)
 }
 
 /// Parse explicit page indices without treating invalid values as omission.
@@ -1188,6 +1209,28 @@ mod automation_contract_tests {
         assert_eq!(omitted, first);
         assert_ne!(omitted, second);
         assert_eq!(app.session.doc().unwrap().doc, before);
+    }
+
+    /// `ui.render` doesn't wait for the layers chosen for a PSD, and names the PSD until they show.
+    #[test]
+    fn a_rendered_page_says_which_chosen_layers_it_does_not_show() {
+        let mut app = app();
+        let ctx = crate::test_window::context();
+        let psd = designcraft_engine::cmd::base64_encode(&crate::dialogs::graphic_import::option_tests::layered_psd());
+        let placed = app.run("file.place", json!({"base64": psd, "name": "art.psd", "x": 0, "y": 0, "width": 100})).unwrap();
+        let render = |app: &mut DesignApp| call(app, &ctx, "ui.render", json!({"page": 0, "scale": 0.5}))["result"].clone();
+        assert!(render(&mut app).get("warnings").is_none());
+        app.run("object.layerOptions", json!({"ids": [placed["id"]], "hidden": ["Logo"]})).unwrap();
+        let before = render(&mut app);
+        assert_eq!(before["warnings"], json!([format!("art.psd: {LAYERS_NOT_DRAWN}")]));
+
+        let doc = app.session.doc().unwrap().doc.clone();
+        let item = doc.item(designcraft_doc::ItemId(placed["id"].as_u64().unwrap())).unwrap();
+        let asset = &doc.assets[&item.graphic().unwrap().asset];
+        let drawn = designcraft_render::picture_layers(&asset.data, &item.pdf_hidden_layers, &|| false);
+        assert!(matches!(drawn, designcraft_render::PictureLayers::Drawn { .. }), "{drawn:?}");
+        let after = render(&mut app);
+        assert!(after.get("warnings").is_none() && after["pngBase64"] != before["pngBase64"]);
     }
 
     #[test]

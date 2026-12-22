@@ -17,8 +17,12 @@ use crate::Result;
 /// The refusal for a graphic, or a selection, without layers to choose from.
 pub(crate) const NO_LAYERS: &str = "this graphic has no layers";
 
-/// What is said of a PSD whose list of layer comps is damaged.
+/// What is said of a PSD whose list of layer comps is damaged, or too large to read or to list.
 pub(crate) const NO_COMPS_READ: &str = "The layer comps can't be read.";
+
+/// The most bytes of layer keys in a list of comps. Each comp repeats the keys of the layers it hides, and a key holds the
+/// names of the groups around its layer, so a small file can ask for any amount.
+const MAX_LISTED_KEYS: usize = 16 << 20;
 
 const PDF_REFUSED: &str = "the selected PDF layers could not be changed (no readable optional-content layers, or an unsupported file); use the file defaults or replace the PDF";
 
@@ -136,14 +140,20 @@ impl FileLayers {
     }
 
     /// The comps as commands list them, each with the keys of the layers it hides, and what to say when they can't be
-    /// read.
+    /// read or are too much to list.
     pub(crate) fn listed_comps(&self) -> (Value, Option<&'static str>) {
         let Ok(comps) = self.comps() else { return (json!([]), Some(NO_COMPS_READ)) };
-        let row = |comp: &PictureComp| {
-            let hidden: Vec<&str> = self.layers.iter().zip(&comp.shows).filter(|(_, shown)| !**shown).map(|(layer, _)| layer.key.as_str()).collect();
-            json!({"name": comp.name, "hidden": hidden})
-        };
+        let bytes = comps.iter().flat_map(|comp| self.hidden_keys(comp)).fold(0usize, |bytes, key| bytes.saturating_add(key.len()));
+        if bytes > MAX_LISTED_KEYS {
+            return (json!([]), Some(NO_COMPS_READ));
+        }
+        let row = |comp: &PictureComp| json!({"name": comp.name, "hidden": self.hidden_keys(comp).collect::<Vec<_>>()});
         (comps.iter().map(row).collect(), None)
+    }
+
+    /// The keys of the layers that `comp`, one of the file's, hides.
+    fn hidden_keys<'a>(&'a self, comp: &'a PictureComp) -> impl Iterator<Item = &'a str> {
+        self.layers.iter().zip(&comp.shows).filter(|(_, shown)| !**shown).map(|(layer, _)| layer.key.as_str())
     }
 
     /// For each layer, whether a placement that hides `hidden` shows it; `None`: one that shows them as the file does.

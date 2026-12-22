@@ -678,8 +678,7 @@ pub(crate) fn cached(id: SourceKey, page: u32, width_pt: f64, on_screen: f64) ->
 }
 
 /// Count this frame as waiting for images ([`take_deferred`]): work it needs is being done in
-/// the background.
-#[cfg(not(target_arch = "wasm32"))]
+/// the background, or left to a frame of the canvas.
 pub(crate) fn defer() {
     DEFERRED.with(|d| d.set(true));
 }

@@ -78,16 +78,16 @@ fn mime(info: &Value) -> Option<&'static str> {
 /// such graphic or file, which relinking says.
 fn dialog(app: &mut DesignApp, graphic: &Value, source: &Source) -> Option<Dialog> {
     let info = app.session.execute("import.inspect", &source.params()).ok()?;
-    fresh(app, graphic, source, info)
+    fresh(app, app.session.active()?.uid, graphic, source, info)
 }
 
-/// [`dialog`] for the file `info` describes.
-pub(super) fn fresh(app: &DesignApp, graphic: &Value, source: &Source, info: Value) -> Option<Dialog> {
+/// [`dialog`] for the file `info` describes and the document `target`, whichever is active.
+pub(super) fn fresh(app: &DesignApp, target: u64, graphic: &Value, source: &Source, info: Value) -> Option<Dialog> {
     if info["options"] != true || mime(&info).is_none() {
         return None;
     }
-    let document = app.session.active()?;
-    let (target, graphics) = (document.uid, placements::graphics(document, graphic));
+    let document = app.session.documents().iter().find(|document| document.uid == target)?;
+    let graphics = placements::graphics(document, graphic);
     let choices = Old::of(&document.doc, graphic)?.choices(&info);
     let mut d = place_dialog(&app.ui.place_options, source, info, Some(target));
     d.fields.extend(choices);
@@ -282,6 +282,28 @@ mod tests {
         app.ui.place_options.show_import_options = false;
         assert!(!ask_relink(&mut app, &graphic, &source));
         assert!(app.ui.dialog.is_none());
+    }
+
+    /// A file saved again while its options are open is looked at for the graphic of the dialog's own document, also when
+    /// another document is active at OK.
+    #[test]
+    fn a_changed_file_is_read_for_the_document_the_dialog_was_opened_for() {
+        let (mut app, id) =
+            placed("old.pdf", &layered_pdf(&[("Text", true), ("Photo", true)]), json!({"layers": [{"name": "Photo", "visible": false}]}));
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("new.pdf");
+        std::fs::write(&path, layered_pdf(&[("Photo", true), ("Map", true)])).unwrap();
+        let graphic = json!({"asset": asset(&app, id).id.0});
+        assert!(ask_relink(&mut app, &graphic, &Source::Path(path.to_string_lossy().into_owned())));
+        std::fs::write(&path, layered_pdf(&[("Notes", true), ("Photo", true), ("Map", true)])).unwrap();
+        app.run("file.new", json!({})).unwrap();
+        assert!(ok(&mut app).is_err());
+        let rows = draft(&mut app).fields["layers"].as_array().unwrap().iter();
+        let shown: Vec<_> = rows.map(|row| (row["name"].as_str().unwrap().to_string(), row["visible"] == true)).collect();
+        assert_eq!(shown, [("Notes".to_string(), true), ("Photo".to_string(), false), ("Map".to_string(), true)]);
+        ok(&mut app).unwrap();
+        assert_eq!((app.session.active_index(), item(&app, id).pdf_hidden_layers.as_slice()), (Some(0), &["Photo".to_string()][..]));
+        assert_eq!(asset(&app, id).name, "new.pdf");
     }
 
     /// Layers and a clip left alone stay as the graphic has them; a layer shown again goes back to what the file shows. A
