@@ -11,7 +11,7 @@ pub(crate) use self::names::NamedList;
 use self::names::{ByName, Naming};
 #[cfg(test)]
 pub(crate) use self::selection::selected_parent;
-pub(crate) use self::selection::{canvas_took_parent, explicit_selection, reconcile_selection, select_parent, target_parent};
+pub(crate) use self::selection::{explicit_selection, follow_parent, reconcile_selection, select_parent, select_parent_row, target_parent};
 pub(super) use self::selection::{
     clear_page_selection, select_page_range, select_single_page, select_spread_pages, selected_pages, toggle_page_selection,
 };

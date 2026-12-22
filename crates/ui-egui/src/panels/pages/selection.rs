@@ -1,6 +1,6 @@
 //! Which pages and which parent the Pages panel has selected.
 
-use designcraft_doc::{SpreadId, SpreadRef};
+use designcraft_doc::SpreadId;
 
 use crate::DesignApp;
 
@@ -270,35 +270,41 @@ pub(in crate::panels) fn clear_page_selection(app: &mut DesignApp) {
     }
 }
 
-/// Select parent `id` (None: none) of the active document in the parents list, clearing page selection when picking a named parent.
+/// Pick parent `id` (None: none) of the active document in the parents list. A named parent clears the page selection, and
+/// while parents are edited it is the current one.
 pub(crate) fn select_parent(app: &mut DesignApp, id: Option<SpreadId>) {
-    if let Some(uid) = app.session.active().map(|st| st.uid) {
-        app.ui.pages_selected_parent = id.map(|id| (uid, id));
-        if id.is_some() {
-            clear_page_selection(app);
+    match id {
+        Some(id) => {
+            select_parent_row(app, id);
+            crate::canvas::keep_parent(app, id);
         }
-    } else {
-        app.ui.pages_selected_parent = None;
+        None => app.ui.pages_selected_parent = None,
     }
 }
 
-/// The canvas turned to a parent (it was opened, stepped to or pressed), which takes over from the
-/// one selected in the list.
-pub(crate) fn canvas_took_parent(app: &mut DesignApp) {
-    app.ui.pages_selected_parent = None;
+/// Select the row of parent `id`, which clears the page selection.
+pub(crate) fn select_parent_row(app: &mut DesignApp, id: SpreadId) {
+    app.ui.pages_selected_parent = app.session.active().map(|st| (st.uid, id));
+    if app.ui.pages_selected_parent.is_some() {
+        clear_page_selection(app);
+    }
 }
 
-/// The parent the panel menu's parent commands act on, whose row is selected: the one selected in
-/// the list, or the one the canvas shows while parents are edited.
+/// While parents are edited and no pages are selected, the current parent's row is the selected one, so that it still is
+/// after they are left.
+pub(crate) fn follow_parent(app: &mut DesignApp) {
+    let Some(st) = app.session.active().filter(|st| st.editing_parents) else { return };
+    if explicit_selection(app, &st.doc).is_some_and(|pages| !pages.is_empty()) {
+        return;
+    }
+    if let Some(id) = target_parent(app, &st.doc) {
+        app.ui.pages_selected_parent = Some((st.uid, id));
+    }
+}
+
+/// The parent the panel's parent commands act on, whose row is selected: while parents are edited the current one, else
+/// the one picked in the list.
 pub(crate) fn target_parent(app: &DesignApp, doc: &designcraft_doc::Document) -> Option<SpreadId> {
-    if let Some(id) = selected_parent(app).filter(|id| doc.parent_index(*id).is_some()) {
-        return Some(id);
-    }
-    let st = app.session.active().filter(|st| st.editing_parents)?;
-    let layout = st.canvas_layout_for(true);
-    let i = crate::canvas::current_slot(app, &layout).and_then(|i| layout.slots.get(i)).and_then(|s| match s.spread {
-        SpreadRef::Parent(i) => Some(i),
-        SpreadRef::Doc(_) => None,
-    })?;
-    doc.parents.get(i).map(|p| p.id)
+    let current = app.session.active().filter(|st| st.editing_parents).and_then(|_| crate::canvas::current_parent(app));
+    current.and_then(|i| doc.parents.get(i)).map(|p| p.id).or_else(|| selected_parent(app).filter(|id| doc.parent_index(*id).is_some()))
 }

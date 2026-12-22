@@ -208,6 +208,7 @@ impl DesignApp {
             self.views.entry(uid).or_default();
         }
         crate::panels::pages::reconcile_selection(self);
+        crate::panels::pages::follow_parent(self);
     }
 
     pub fn select_tool(&mut self, id: &str) {

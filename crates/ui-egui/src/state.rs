@@ -1046,6 +1046,8 @@ pub(crate) struct PageTarget {
     pub page: designcraft_doc::PageId,
     /// The spread that was in the middle of the view when the page was targeted.
     pub centre: designcraft_doc::SpreadId,
+    /// Picked in the Pages panel and not on the canvas, so scrolling away doesn't give it up.
+    pub kept: bool,
 }
 
 /// What the canvas texture currently shows.

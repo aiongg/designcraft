@@ -78,6 +78,12 @@ fn key(h: &mut Panel, key: Key, text: Option<&str>) {
     steps(h, 12);
 }
 
+/// Whether the caption shows, once the live region no longer carries the announcement of the same words (0.25 s).
+fn armed(h: &mut Panel) -> bool {
+    steps(h, 20);
+    h.query_by_label(TYPE_A_NAME).is_some()
+}
+
 fn page_ids(h: &Panel) -> Vec<PageId> {
     h.state().session.doc().unwrap().doc.pages().map(|(_, _, page)| page.id).collect()
 }
@@ -99,7 +105,7 @@ fn a_typed_label_selects_a_page_and_leaves_the_target_and_the_tool() {
     let [from, to] = ["Page 2", "Page 4"].map(|label| h.get_by_label(label).rect().center());
     for to in [to, from] {
         stroke(&mut h, from, to, PointerButton::Primary, ARMS);
-        assert!(h.query_by_label(TYPE_A_NAME).is_some(), "the press arms the thumbnails");
+        assert!(armed(&mut h), "the press arms the thumbnails");
         assert_eq!(page_ids(&h), pages, "and drags nothing");
         assert!(h.state().ui.pages_selection.is_none(), "and selects nothing");
     }
@@ -113,7 +119,7 @@ fn a_typed_label_selects_a_page_and_leaves_the_target_and_the_tool() {
     assert_eq!(h.state().session.tool_id(), "pen");
 
     key(&mut h, Key::Escape, None);
-    assert!(h.query_by_label(TYPE_A_NAME).is_none(), "Escape stops");
+    assert!(!armed(&mut h), "Escape stops");
     assert_eq!(h.state().session.tool_id(), "pen", "and is used up by it");
     let picked = h.state().ui.pages_selection.as_ref().map(|selection| selection.pages.clone());
     key(&mut h, Key::C, Some("c"));
@@ -135,7 +141,7 @@ fn a_typed_name_selects_a_parent_and_never_makes_or_opens_one() {
 
         click(&mut h, "A-Parent", PointerButton::Secondary, Modifiers::NONE);
         click(&mut h, SELECT_BY_NAME, PointerButton::Primary, Modifiers::NONE);
-        assert!(h.query_by_label(TYPE_A_NAME).is_some(), "the menu's row arms them (list: {vertical})");
+        assert!(armed(&mut h), "the menu's row arms them (list: {vertical})");
         key(&mut h, Key::N, Some("n"));
         assert_eq!(selected_parent(h.state()), None, "list: {vertical}");
 
@@ -159,7 +165,7 @@ fn an_arming_press_on_a_spreads_label_drags_nothing() {
     let from = h.get_by_label("2").rect().center();
     let to = h.get_by_label("Page 4").rect().right_center() + vec2(2.0, 0.0);
     stroke(&mut h, from, to, PointerButton::Primary, ARMS);
-    assert!(h.query_by_label(TYPE_A_NAME).is_some(), "the press arms the thumbnails");
+    assert!(armed(&mut h), "the press arms the thumbnails");
     assert_eq!(page_ids(&h), pages, "and moves or copies nothing");
 }
 
