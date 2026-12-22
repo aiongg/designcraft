@@ -317,15 +317,7 @@ impl<'a> Ex<'a> {
         // ranges it covers, so the runs are cut at its edges first (#1446).
         let (links, segs) = self.cut_runs_at_links(s, &r, segs);
         let (pp, _) = self.d.styles.resolve_para(&pf);
-        let overlays: Vec<(std::ops::Range<usize>, String)> = designcraft_compose::paragraph_style_overlays(&s.text, r.clone(), &pp, s.vertical)
-            .into_iter()
-            .filter(|(rr, st)| {
-                rr.start < rr.end && {
-                    let a = self.d.styles.char_style_attrs(st);
-                    a.ruby.is_some() || a.conditions.is_some()
-                }
-            })
-            .collect();
+        let overlays = range_overlays(self.d, s, r.clone(), &pp);
         let segs = Self::cut_runs_at_overlays(segs, &overlays);
         let nseg = segs.len();
         // Each segment's ranges, with the link they belong to; wrapped once the paragraph is
@@ -637,31 +629,55 @@ impl<'a> Ex<'a> {
         };
         let mut el = El::new("CharacterStyleRange").attr("AppliedCharacterStyle", id);
         let mut props = Vec::new();
-        // `RubyFlag`/`RubyString` and `AppliedConditions` are invalid on `<CharacterStyle>`, so
-        // materialize any style-supplied values onto the range when not locally overridden.
-        let mut over = f.over.clone();
-        if over.ruby.is_none() || over.conditions.is_none() {
-            let style_attrs = self.d.styles.char_style_attrs(&f.style);
-            let (mut overlay_ruby, mut overlay_conditions) = (None, None);
-            for st in overlays {
-                let a = self.d.styles.char_style_attrs(st);
-                if a.ruby.is_some() {
-                    overlay_ruby = a.ruby;
-                }
-                if a.conditions.is_some() {
-                    overlay_conditions = a.conditions;
-                }
-            }
-            if over.ruby.is_none() {
-                over.ruby = style_attrs.ruby.or(overlay_ruby);
-            }
-            if over.conditions.is_none() {
-                over.conditions = style_attrs.conditions.or(overlay_conditions);
-            }
-        }
+        let over = range_attrs(&self.d.styles, f, overlays);
         self.char_attrs(&mut el, &mut props, &over, false);
         with_props(el, props)
     }
+}
+
+/// The styles composition lays over the paragraph `range` of `s` that give text ruby or conditions.
+pub(crate) fn range_overlays(
+    d: &designcraft_doc::Document,
+    s: &Story,
+    range: std::ops::Range<usize>,
+    pp: &designcraft_doc::ParaProps,
+) -> Vec<(std::ops::Range<usize>, String)> {
+    designcraft_compose::paragraph_style_overlays(&s.text, range, pp, s.vertical)
+        .into_iter()
+        .filter(|(rr, st)| {
+            rr.start < rr.end && {
+                let a = d.styles.char_style_attrs(st);
+                a.ruby.is_some() || a.conditions.is_some()
+            }
+        })
+        .collect()
+}
+
+/// The attributes a range of format `f` is written with. `RubyFlag`/`RubyString` and
+/// `AppliedConditions` are invalid on `<CharacterStyle>`, so what the text's character style, or a
+/// style laid over it (`overlays`), gives of them is written on the range, unless it sets its own.
+pub(crate) fn range_attrs(styles: &designcraft_doc::Styles, f: &CharFormat, overlays: &[String]) -> designcraft_doc::CharAttrs {
+    let mut over = f.over.clone();
+    if over.ruby.is_none() || over.conditions.is_none() {
+        let style_attrs = styles.char_style_attrs(&f.style);
+        let (mut overlay_ruby, mut overlay_conditions) = (None, None);
+        for st in overlays {
+            let a = styles.char_style_attrs(st);
+            if a.ruby.is_some() {
+                overlay_ruby = a.ruby;
+            }
+            if a.conditions.is_some() {
+                overlay_conditions = a.conditions;
+            }
+        }
+        if over.ruby.is_none() {
+            over.ruby = style_attrs.ruby.or(overlay_ruby);
+        }
+        if over.conditions.is_none() {
+            over.conditions = style_attrs.conditions.or(overlay_conditions);
+        }
+    }
+    over
 }
 
 /// The left stop the composer adds for a list's Tab Position, if it adds one.

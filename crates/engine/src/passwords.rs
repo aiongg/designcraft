@@ -9,6 +9,15 @@ use crate::{EngineError, Result};
 /// The key of the object that stands where a password was.
 const REMOVED: &str = "passwordRemoved";
 
+/// Params whose keys are the names of styles, which may contain any word; `map` is `styleMap` in the import dialog.
+const KEYED_BY_NAME: [&str; 3] = ["styleMap", "conflictsFor", "map"];
+
+/// Whether what stands under `key` is a password: params and dialog fields are named in one word (`openPassword`), so a
+/// key with a space or another sign in it is a name the user gave something.
+pub(crate) fn names_password(key: &str) -> bool {
+    key.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') && key.to_ascii_lowercase().contains("password")
+}
+
 /// `value` with a mark in place of its passwords: whatever stands under a key that names a password, at any depth. True
 /// and false stay (whether one is asked for), and so do null and empty text, which are no password.
 pub fn without_passwords(value: &Value) -> Value {
@@ -17,8 +26,14 @@ pub fn without_passwords(value: &Value) -> Value {
         Value::Object(o) => o
             .iter()
             .map(|(k, v)| {
-                let secret = k.to_ascii_lowercase().contains("password") && !kept(v);
-                (k.clone(), if secret { json!({REMOVED: true}) } else { without_passwords(v) })
+                let v = if KEYED_BY_NAME.contains(&k.as_str()) {
+                    v.clone()
+                } else if names_password(k) && !kept(v) {
+                    json!({REMOVED: true})
+                } else {
+                    without_passwords(v)
+                };
+                (k.clone(), v)
             })
             .collect(),
         Value::Array(a) => a.iter().map(without_passwords).collect(),
@@ -104,6 +119,20 @@ mod tests {
         let none = json!({"openPassword": "", "openPasswordOn": true, "permissionsPassword": null});
         assert_eq!(without_passwords(&none), none);
         assert_eq!(removed_password(&none), None);
+        let names = json!({"styleMap": {"Password": "Body", "Password Hint": "Body"}, "rows": [{"Password reminder": "none"}]});
+        assert_eq!(without_passwords(&names), names, "a name with the word in it is no password");
+    }
+
+    /// The error of a script whose password looks like a reference to an earlier step quotes none of it.
+    #[test]
+    fn a_script_error_quotes_no_password() {
+        for secret in [json!("sesame${x"), json!("a${sesame}"), json!("$7.sesame"), json!({"user": ["${sesame"]})] {
+            let text = |key: &str| format!("test.protect {}", json!({key: secret}));
+            let error = |key: &str| Session::new().execute("script.run", &json!({"text": text(key)})).unwrap_err().to_string();
+            let e = error("openPassword");
+            assert!(!e.contains("sesame") && e.contains("openPassword"), "{e}");
+            assert!(error("printing").contains("sesame"), "other values are quoted");
+        }
     }
 
     /// Every journaled command runs again from the journal, except one that had a password: it says so instead of

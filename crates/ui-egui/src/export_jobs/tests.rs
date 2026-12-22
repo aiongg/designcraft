@@ -159,3 +159,82 @@ fn a_dismissed_export_still_tells_its_dialog() {
         assert!(app.ui.dialog.is_none(), "it ran once");
     }
 }
+
+/// Choose Another Folder asks about each file of an image export that is there already: its save dialog asked about the
+/// name typed only, which is none of them. The failed row stays while the answer is No.
+#[test]
+fn choosing_another_folder_asks_before_replacing() {
+    use craft_dialogs::{Answer, MessageResult, Request};
+    let ctx = egui::Context::default();
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = app();
+    let doc = uid(&app);
+    let request = ExportRequest {
+        command: "file.exportPng",
+        params: json!({"pages": "1-2", "ppi": 10}),
+        extension: "png",
+        dialog: None,
+        files: Some(|app, p| designcraft_engine::cmd::image_files(&app.session, "file.exportPng", p).unwrap()),
+        done: None,
+    };
+    let to = dir.path().join("missing").join("page.png").to_string_lossy().into_owned();
+    let failed = app.start_export(request, to, doc).unwrap()["job"].as_u64().unwrap();
+    app.session.wait_for_exports();
+    app.poll_exports(&ctx);
+    assert_eq!(app.session.export_job(failed).unwrap().state, JobState::Failed);
+
+    let chosen = dir.path().join("page.png");
+    let params = json!({"pages": "1-2", "ppi": 10, "path": chosen});
+    let first = designcraft_engine::cmd::image_files(&app.session, "file.exportPng", &params).unwrap().remove(0);
+    assert_ne!(std::path::Path::new(&first), chosen, "the files have numbers");
+    std::fs::write(&first, b"mine").unwrap();
+    for (answer, replaced) in [(MessageResult::No, false), (MessageResult::Yes, true)] {
+        let path = chosen.clone();
+        app.answer_dialogs(move |asked| match asked {
+            Request::Message(_) => Answer::Message(answer.clone()),
+            Request::File(_) => Answer::Saved { path: path.clone(), filter: None },
+        });
+        command(&mut app, "app.exportElsewhere", &json!({"id": failed})).unwrap();
+        app.settle_dialogs();
+        app.session.wait_for_exports();
+        assert_eq!(std::fs::read(&first).unwrap() != b"mine", replaced);
+        assert_eq!(app.session.export_job(failed).is_none(), replaced);
+    }
+}
+
+/// A foreground export goes on under any dialog that takes the place of its progress, which comes back afterwards;
+/// closing the progress dialog itself cancels.
+#[test]
+fn only_closing_its_progress_cancels_a_foreground_export() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("a.pdf").to_string_lossy().into_owned();
+    let ctx = egui::Context::default();
+    let mut app = app();
+    app.session.prefs.export_in_background = false;
+    let gate = Gate::hold(&path, ExportStep::Preparing);
+    let doc = uid(&app);
+    let id = app.start_export(request(json!({})), path.clone(), doc).unwrap()["job"].as_u64().unwrap();
+    gate.reached();
+    let cancelling = |app: &DesignApp| app.session.export_job(id).unwrap().cancelling;
+    let shown = |app: &DesignApp| app.ui.dialog.as_ref().unwrap().id.clone();
+
+    assert!(app.hold_quit_for_exports(&ctx));
+    let question = shown(&app);
+    app.poll_exports(&ctx);
+    assert!(!cancelling(&app) && shown(&app) == question, "nothing was answered yet");
+    crate::dialogs::cancel(&mut app);
+    app.poll_exports(&ctx);
+    assert!(!cancelling(&app) && shown(&app) == crate::dialogs::export::PROGRESS, "Don't Quit");
+    app.run("app.keyboardShortcuts", json!({})).unwrap();
+    app.poll_exports(&ctx);
+    assert!(!cancelling(&app), "another dialog");
+    crate::dialogs::cancel(&mut app);
+    app.poll_exports(&ctx);
+
+    crate::dialogs::cancel(&mut app);
+    assert!(cancelling(&app));
+    drop(gate);
+    app.session.wait_for_exports();
+    app.poll_exports(&ctx);
+    assert!(app.ui.dialog.is_none() && !std::path::Path::new(&path).exists());
+}

@@ -105,7 +105,7 @@ pub(crate) fn open(app: &mut DesignApp) -> Result<Value, String> {
         app.ui.status = tr(&app.ui.language, "No linked graphic is missing.").to_owned();
         return Ok(json!({"missing": 0}));
     }
-    crate::dialogs::cancel(app);
+    crate::dialogs::make_way(app);
     let lang = app.ui.language.clone();
     let relink_others = app.ui.relink_search_folder;
     let mut options = RelinkOptions::default().flow(RelinkFlow::Host).relink_others(relink_others);
