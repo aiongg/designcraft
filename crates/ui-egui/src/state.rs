@@ -533,6 +533,8 @@ pub struct UiState {
     pub pages_panel: panels::pages::PanelOptions,
     /// The Special Characters panel shows a grid of cells, not a list with a description per row.
     pub special_characters_grid: bool,
+    /// The Effects panel shows its options, a group's Isolate Blending and Knockout Group (its menu's Show Options).
+    pub effects_show_options: bool,
     /// The Paragraph panel menu for the selection: the rows its group's menu lists and their states on the framework's
     /// board. Read at the start of each frame when the dock asked for the rows in the last frame that drew the window,
     /// else `None`; when the dock asks for them in a frame that began with `None`, they are read in the pass, and their
@@ -543,6 +545,11 @@ pub struct UiState {
     /// first pass starts).
     #[serde(skip)]
     pub paragraph_menu_asked: bool,
+    /// The Effects panel menu for the selection and whether the dock asked for it, read as `paragraph_menu` is.
+    #[serde(skip)]
+    pub effects_menu: Option<Vec<crate::panels::properties::effects_menu::MenuEntry>>,
+    #[serde(skip)]
+    pub effects_menu_asked: bool,
     /// Edit › Color Settings (re-applied at start).
     pub color_settings: Option<designcraft_color::cms::ColorSettings>,
     /// ICC files loaded with Edit › Color Settings › Load Profile… (loaded again at start, before
@@ -794,6 +801,12 @@ pub struct UiState {
     /// The fixed end of a Shift range in the Effects panel's level list.
     #[serde(skip)]
     pub(crate) effects_levels_anchor: Option<designcraft_doc::Level>,
+    /// The objects `effects_levels` was picked for: with others selected, only the current level stays selected.
+    #[serde(skip)]
+    pub(crate) effects_levels_over: Vec<designcraft_doc::ItemId>,
+    /// The level the Effects panel's Copy Effects took, for Paste Effects. Session-only.
+    #[serde(skip)]
+    pub(crate) effects_clip: Option<crate::panels::properties::effects_menu::EffectsClip>,
     /// Whether the selection the current level last followed was a text selection and a content selection, so the
     /// start of either is told from its continuation (`follow_effects_level`).
     #[serde(skip)]
@@ -853,8 +866,11 @@ impl Default for UiState {
             style_announcement: None,
             pages_panel: Default::default(),
             special_characters_grid: false,
+            effects_show_options: false,
             paragraph_menu: None,
             paragraph_menu_asked: false,
+            effects_menu: None,
+            effects_menu_asked: false,
             color_settings: None,
             color_profiles: Vec::new(),
             last_relink_folder: None,
@@ -945,6 +961,8 @@ impl Default for UiState {
             effects_level: designcraft_doc::Level::Object,
             effects_levels: vec![designcraft_doc::Level::Object],
             effects_levels_anchor: None,
+            effects_levels_over: Vec::new(),
+            effects_clip: None,
             effects_level_seen: (false, false),
             effects_level_doc: None,
         }
