@@ -187,6 +187,10 @@ The status line reports once: "N images will be saved as links to their files (L
 
 The web build cannot read files, so it embeds everything it places (none of it auto-embedded), cannot unembed and cannot search folders for missing links (`links.findMissing` fails with "the web version can't search folders; use Relink to Folder…"). Links › Relink… and Relink to Folder… take files from the browser's file and folder pickers instead (`links.relinkFiles`): a missing graphic takes the file whose path ends most like its link, and the bytes become the document's copy. A document with linked assets opens with their proxies. Saving it on the web keeps the link records as version 5 and warns: "N linked files are saved as links only: the web version can't read them to embed them".
 
+## Clipping paths of relinked graphics
+
+A graphic relinked to a file of another size keeps its clipping path, scaled with it, so the path cuts out the same part of the picture. An `import` with `clip` makes the path anew from the new file.
+
 ## Import options
 
 With **Show Import Options** on, a placed file first opens a dialog with what its format offers. The same choices are the `import` parameter of `file.place` and `place.load` ([multi-image-placement.md](multi-image-placement.md)).

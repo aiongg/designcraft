@@ -86,14 +86,14 @@ Each source can instead supply `base64` and `name`, including on the web. `appen
 {"command":"import.inspect","params":{"path":"/files/brochure.pdf"}}
 {"command":"file.place","params":{"path":"/files/brochure.pdf","import":{"pages":"3, 1-2","crop":"trim"}}}
 {"command":"file.place","params":{"path":"/files/map.pdf","import":{"layers":[{"name":"Roads","visible":false}],"transparentBackground":false}}}
-{"command":"file.place","params":{"path":"/files/cut-out.tif","import":{"clip":{"savedPath":0}}}}
+{"command":"file.place","params":{"path":"/files/cut-out.tif","clip":{"savedPath":0}}}
 {"command":"file.place","params":{"path":"/files/chart.png","import":{"png":{"background":"white","gamma":1.8}}}}
 ```
 
 - **Pages** are numbers and ranges separated by commas (`3, 1-2`), or `all`. They are placed in the order listed, and may repeat. One page places as any picture does. Several load the place cursor, one entry each; with a `frame`, the first page fills it and the others wait. At most 1000 pages are taken at a time.
 - **Crop** takes the names of `pdfCrop`. A PDF shows its crop box by default, and an `.ai` file what is drawn on the artboard. A page without the trim, bleed or art box chosen shows its crop box, and `warnings` says so.
 - **Layers** are shown and hidden by name; the ones not named show as the file saves them. Every picture made from the loaded file gets the choice, apart from one in a table cell, which shows the file's own layers. `object.graphicLayers` lists the layers of a placed graphic and `object.layerOptions {layers}` changes them.
-- **A clipping path** that can't be made (an empty channel, a damaged path) leaves the picture without one, with the reason in `warnings`.
+- **A clipping path** comes from the file: `clip` is `"auto"` (the default: the path a PSD, TIFF or JPEG marks as its clipping path, else none), `"none"`, `{savedPath: n}` or `{alphaChannel: n | "transparency"}`, by the positions `import.inspect` gives. `file.place`, `place.load` and `place.drop` take it, and it wins over the `clip` of `import`. Pictures placed in table cells and by data merge follow `"auto"`. One that can't be made (an empty channel, a damaged path) leaves the picture without one, with the reason in `warnings`.
 - An option that a file's format doesn't have is refused, and nothing is placed. A DesignCraft, IDML or INDD document takes only `pages`.
 
 ### Pages of other documents
