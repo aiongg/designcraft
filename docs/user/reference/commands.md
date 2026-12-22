@@ -1304,7 +1304,7 @@ How to read an entry:
 **IDML Losses**
 
 ```text
-{} → {editorialNotes, endnotes, hyphenationExceptions, colorProfiles: bool, outputSettings, inkSettings, removedWords, composeUsing: bool}: what saving the document as IDML would lose (editorial notes, hyphenation exceptions, the document's colour profiles and intents, the print and density settings of inks without a spot swatch, and the document's removed words aren't written; endnotes become plain text in the endnote frame; output settings stored with the document aren't written, outputSettings counting the kinds stored; `composeUsing` is true when Compose Using isn't both lists, which IDML doesn't keep). A `.idml` save refuses while any count is non-zero or a flag is true, unless allowLoss
+{} → {editorialNotes, endnotes, hyphenationExceptions, colorProfiles: bool, outputSettings, inkSettings, varnishes, removedWords, composeUsing: bool}: what saving the document as IDML would lose (editorial notes, hyphenation exceptions, the document's colour profiles and intents, the print and density settings of inks without a spot swatch, the varnish flags of spot swatches, and the document's removed words aren't written; endnotes become plain text in the endnote frame; output settings stored with the document aren't written, outputSettings counting the kinds stored; `composeUsing` is true when Compose Using isn't both lists, which IDML doesn't keep). A `.idml` save refuses while any count is non-zero or a flag is true, unless allowLoss
 ```
 
 ### `file.importXml`
@@ -1976,7 +1976,7 @@ How to read an entry:
 **Ink Manager**
 
 ```text
-{} → {allToProcess, inks: [{name, kind: process|spot|other, spot: bool, print: bool, neutralDensity: number|null, defaultNeutralDensity: number|null, plate: ink|null (null: prints as process), process: bool (prints as process), alias?, aliasEnd? (the spot swatch its alias chain ends at, converted or not, when not itself), toProcess: bool, duplicates: [{name, reason: sameName|sameColor}], moreDuplicates: number}]} — every ink: the process inks, the spot swatches in Swatches panel order, then other inks with settings (a placed graphic's spot inks); `duplicates`: spot inks printing the same ink on plates of their own, at most 8, with `moreDuplicates` counting the rest
+{} → {allToProcess, inks: [{name, kind: process|spot|other, spot: bool, print: bool, neutralDensity: number|null, defaultNeutralDensity: number|null, plate: ink|null (null: prints as process), process: bool (prints as process), alias?, aliasEnd? (the spot swatch its alias chain ends at, converted or not, when not itself), toProcess: bool, varnish: bool, duplicates: [{name, reason: sameName|sameColor}], moreDuplicates: number}]} — every ink: the process inks, the spot swatches in Swatches panel order, then other inks with settings (a placed graphic's spot inks); `duplicates`: spot inks printing the same ink on plates of their own, at most 8, with `moreDuplicates` counting the rest
 ```
 
 ### `ink.options`
@@ -1984,7 +1984,7 @@ How to read an entry:
 **Ink Manager**
 
 ```text
-{allToProcess?: bool, ink?: name, print?: bool, neutralDensity?: number|null, toProcess?: bool, alias?: spot swatch|null, inks?: [{ink, print?, neutralDensity?, toProcess?, alias?}]} — output settings per ink, as one undo step: `print` (the Ink Manager's print setting: whether separated output, which doesn't exist yet, makes the ink's plate; composite PDF and Separations Preview still show it) and `neutralDensity` (0.001–10, three decimals; null: the default) for a process ink (any case), a spot swatch or another colorant name of 1–127 bytes; `toProcess` and `alias` (Ink Alias) for a spot swatch. `ink` or `inks`, not both; nothing changes when any entry is refused
+{allToProcess?: bool, ink?: name, print?: bool, neutralDensity?: number|null, toProcess?: bool, alias?: spot swatch|null, varnish?: bool, inks?: [{ink, print?, neutralDensity?, toProcess?, alias?, varnish?}]} — output settings per ink, as one undo step: `print` (the Ink Manager's print setting: whether separated output, which doesn't exist yet, makes the ink's plate; composite PDF and Separations Preview still show it) and `neutralDensity` (0.001–10, three decimals; null: the default) for a process ink (any case), a spot swatch or another colorant name of 1–127 bytes; `toProcess`, `alias` (Ink Alias) and `varnish` for a spot swatch. A varnish is a clear coating: it always prints on its own plate, so it takes no conversion and no alias, and composites of the plates draw it clear. `ink` or `inks`, not both; nothing changes when any entry is refused
 ```
 
 ### `ink.separations`
@@ -4406,7 +4406,7 @@ How to read an entry:
 **Swatch Options…**
 
 ```text
-{name, to?: new name, nameWithValue?: bool, color?: "#rrggbb"|{c,m,y,k}(0..100)|[r,g,b]|{gray}(0..100)|{model: …} (as object.color), spot?: bool, tint?: 0–1 (tint swatches), base?: colour swatch (tint swatches)} → {name} — every use follows a rename; [None], [Registration], [Black] and [Paper] keep their names
+{name, to?: new name, nameWithValue?: bool, color?: "#rrggbb"|{c,m,y,k}(0..100)|[r,g,b]|{gray}(0..100)|{model: …} (as object.color), spot?: bool, varnish?: bool (spot swatches: a clear coating, as ink.options), tint?: 0–1 (tint swatches), base?: colour swatch (tint swatches), gradient?: {kind?, stops?} (gradient swatches; as swatch.create, a part left out stays)} → {name} — every use follows a rename; [None], [Registration], [Black] and [Paper] keep their names
 ```
 
 ### `swatch.renameColorGroup`

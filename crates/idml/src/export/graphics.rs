@@ -102,8 +102,10 @@ impl<'a> Ex<'a> {
                     let model = if *color_type == ColorType::Spot { "Spot" } else { "Process" };
                     graphic.colors.push(color_el(&id, &s.name, model, color, "Normal", (true, true, true)));
                     if *color_type == ColorType::Spot {
-                        let alias = d.inks.aliases.iter().find(|(a, _)| *a == s.name).map(|(_, to)| to.clone());
-                        let convert = d.inks.all_to_process || d.inks.to_process.contains(&s.name);
+                        // A varnish prints on its own plate, whatever its other settings say.
+                        let own_plate = d.is_varnish(&s.name);
+                        let alias = d.inks.aliases.iter().find(|(a, _)| *a == s.name && !own_plate).map(|(_, to)| to.clone());
+                        let convert = !own_plate && (d.inks.all_to_process || d.inks.to_process.contains(&s.name));
                         let density = self.ink_density(&s.name, craft_prepress::neutral_density_from_l(color.to_lab().l));
                         let self_id = format!("Ink/{}", escape_id(&s.name));
                         if !d.inks.prints(&s.name) {
@@ -136,6 +138,10 @@ impl<'a> Ex<'a> {
         let unwritten = crate::unwritten_ink_settings(d);
         if unwritten > 0 {
             self.warnings.push(format!("{unwritten} ink setting(s) for inks without a swatch are not written to IDML"));
+        }
+        let varnishes = crate::varnishes(d);
+        if varnishes > 0 {
+            self.warnings.push(format!("{varnishes} varnish flag(s) are not written to IDML"));
         }
         let mut by_value: Vec<(Color, String)> = Vec::new();
         for s in &d.swatches {

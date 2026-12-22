@@ -545,17 +545,28 @@ pub struct InkSettings {
     /// Neutral density typed by the user; `None` uses the ink's default.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub neutral_density: Option<f32>,
+    /// A clear coating: it keeps its own plate whatever converts spot inks to process, and
+    /// composites of the plates draw it clear. Counts for a spot swatch only
+    /// ([`Document::is_varnish`]).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub varnish: bool,
 }
 
 impl Default for InkSettings {
     fn default() -> Self {
-        InkSettings { name: String::new(), print: true, neutral_density: None }
+        InkSettings { name: String::new(), print: true, neutral_density: None, varnish: false }
     }
 }
 
 impl InkSettings {
     fn is_default(&self) -> bool {
-        self.print && self.neutral_density.is_none()
+        !self.has_plate_settings() && !self.varnish
+    }
+
+    /// Whether the print or density setting differs from the defaults: the settings an ink
+    /// without a spot swatch can have.
+    pub fn has_plate_settings(&self) -> bool {
+        !self.print || self.neutral_density.is_some()
     }
 }
 
@@ -609,10 +620,18 @@ impl InkManager {
         self.settings(name).is_none_or(|s| s.print)
     }
 
+    /// The names flagged as varnish, in the order of `inks`.
+    fn varnishes(&self) -> impl Iterator<Item = &str> {
+        self.inks.iter().filter(|s| s.varnish).map(|s| s.name.as_str())
+    }
+
     /// Whether `self` and `other` print the same colours: they differ at most in per-ink print
     /// and density settings, which change neither rendering nor composite output.
     pub fn same_output_colors(&self, other: &InkManager) -> bool {
-        self.all_to_process == other.all_to_process && self.to_process == other.to_process && self.aliases == other.aliases
+        self.all_to_process == other.all_to_process
+            && self.to_process == other.to_process
+            && self.aliases == other.aliases
+            && self.varnishes().eq(other.varnishes())
     }
 }
 

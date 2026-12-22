@@ -345,6 +345,11 @@ fn options_in(d: &mut Document, p: &Value) -> Result<(Value, Renames)> {
         None => None,
     };
     let spot = p.get("spot").and_then(Value::as_bool);
+    let varnish = match p.get("varnish") {
+        None => None,
+        Some(Value::Bool(v)) => Some(*v),
+        Some(_) => return Err(bad(ID, "`varnish`: true or false")),
+    };
     let tint = match p.get("tint") {
         Some(v) => Some(v.as_f64().filter(|t| t.is_finite() && (0.0..=1.0).contains(t)).ok_or_else(|| bad(ID, "tint is 0–1"))? as f32),
         None => None,
@@ -443,9 +448,16 @@ fn options_in(d: &mut Document, p: &Value) -> Result<(Value, Renames)> {
     if new != name {
         check_text_nesting(d, ID)?;
     }
+    let left_spot = super::is_spot_swatch(&w) && !super::is_spot_swatch(&w2);
     let slot = d.swatches.iter_mut().find(|x| x.name == name).ok_or_else(|| bad(ID, format!("no swatch `{name}`")))?;
     *slot = w2;
     d.rename_swatch_refs(&name, &new);
+    if let Some(on) = varnish {
+        super::set_varnish(d, ID, &new, on)?;
+    } else if left_spot && !designcraft_doc::is_process_ink(&new) {
+        // Only a spot ink is a varnish: made spot again, it starts without the flag.
+        d.inks.set(&new, |s| s.varnish = false);
+    }
     d.refresh_gradient_stops();
     renames.push((name, new.clone()));
     Ok((json!({"name": new}), renames))

@@ -524,6 +524,11 @@ impl Document {
         });
     }
 
+    /// Whether swatch `name` is a spot ink flagged as varnish ([`crate::InkSettings::varnish`]).
+    pub fn is_varnish(&self, name: &str) -> bool {
+        self.inks.settings(name).is_some_and(|s| s.varnish) && self.swatch(name).is_some_and(is_spot_ink)
+    }
+
     /// Takes the inks of the swatches `gone` out of the Ink Manager; an ink printed on one of
     /// their plates prints on the plate `to` names, or on its own.
     fn drop_inks(&mut self, gone: &HashSet<&str>, to: impl Fn(&str) -> Option<String>) {
@@ -647,7 +652,8 @@ impl Document {
 
     /// Merges swatches `names` into `into`, or into the first of them: everything that names one
     /// of the others names the one that stays. The Ink Manager's settings of a merged spot ink
-    /// pass to the one that stays when it is a spot ink without any.
+    /// pass to the one that stays when it is a spot ink without any, but not that it is a varnish:
+    /// the ink that stays is still the ink it was.
     pub fn merge_swatches(&mut self, names: &[String], into: Option<&str>) -> Result<SwatchMerge, String> {
         let merge = self.swatch_list().plan_merge(names, into)?;
         let gone: HashSet<&str> = merge.gone.iter().map(String::as_str).collect();
@@ -659,7 +665,7 @@ impl Document {
             .find_map(|n| self.inks.settings(n).cloned());
         self.drop_inks(&gone, |_| stays_spot.then(|| merge.into.clone()));
         if let Some(settings) = settings {
-            self.inks.inks.push(crate::InkSettings { name: merge.into.clone(), ..settings });
+            self.inks.set(&merge.into, |s| *s = crate::InkSettings { name: merge.into.clone(), varnish: false, ..settings });
         }
         self.repoint(&merge.gone.iter().map(|n| (n.clone(), merge.into.clone())).collect());
         self.swatch_list().merge(&merge);

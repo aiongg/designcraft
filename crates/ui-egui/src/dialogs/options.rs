@@ -51,6 +51,7 @@ pub fn open_swatch_options(app: &mut DesignApp, name: &str) -> Result<(), String
         SwatchValue::Color { color, color_type } if !w.locked => {
             f.insert("nameWithValue".into(), json!(!w.named));
             f.insert("colorType".into(), json!(if *color_type == ColorType::Spot { "spot" } else { "process" }));
+            f.insert("varnish".into(), json!(doc.is_varnish(name)));
             set_color(&mut f, *color, EntryMode::of(color));
         }
         SwatchValue::Paper { color } => set_color(&mut f, *color, EntryMode::of(color)),
@@ -93,6 +94,10 @@ fn options_params(app: &DesignApp, d: &Dialog) -> Result<Map<String, Value>, Ref
                 }
                 if changed("nameWithValue") || !p.is_empty() {
                     p.insert("nameWithValue".into(), json!(name_follows_color(d)));
+                }
+                // The command clears the flag of a swatch that stops being a spot ink.
+                if changed("varnish") && is_spot(d) {
+                    p.insert("varnish".into(), json!(d.b("varnish")));
                 }
             }
         }
