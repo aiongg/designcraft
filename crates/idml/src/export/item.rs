@@ -399,6 +399,7 @@ impl<'a> Ex<'a> {
         df.noise = Some(from.noise);
         df.choke_amount = Some(from.choke);
         df.angle = Some(from.angle);
+        df.follow_shape_mode = Some(names::directional_shape_out(from.shape).into());
         // A stop's `Midpoint` is on the way to it from the stop before; the first has none.
         let midpoints = e.gradient_feather.opacity_stops().into_iter().map(|s| Some(percent(s.midpoint)));
         out.gradient_feather.get_or_insert_default().midpoints = std::iter::once(None).chain(midpoints).collect();
@@ -412,7 +413,10 @@ impl<'a> Ex<'a> {
                 "Use Global Light of inner shadows and bevels (they keep its angle and altitude)",
                 (e.inner_shadow.on && e.inner_shadow.global_light) || (e.bevel.on && e.bevel.global_light),
             ),
-            ("directional feather shape", e.directional_feather.on && e.directional_feather.shape != DirectionalShape::default()),
+            (
+                "the directional feather shape Leading Edges (written as First Edge Only)",
+                e.directional_feather.on && e.directional_feather.shape == DirectionalShape::LeadingEdges,
+            ),
         ];
         self.lost_effect_settings.borrow_mut().extend(lost.iter().filter(|(_, lost)| *lost).map(|(name, _)| *name));
     }

@@ -5117,8 +5117,8 @@ fn gradient_and_directional_feathers_round_trip() {
     assert_eq!(effects, [linear, radial, stops, designcraft_doc::Effects::default()]);
 }
 
-/// The settings of a directional feather and the noise of a basic one are read and written. Its shape is read
-/// and named in the export's report, only for a feather that is on.
+/// The settings of a directional feather and the noise of a basic one are read and written. Leading Edges, for which no
+/// value is known, is named in the export's report, and only for a feather that is on.
 #[test]
 fn directional_feather_settings_are_read_and_written() {
     use designcraft_doc::DirectionalShape;
@@ -5130,18 +5130,18 @@ fn directional_feather_settings_are_read_and_written() {
         ))
     };
     let mut d = read(r#"Angle="270" Noise="20" ChokeAmount="130" FollowShapeMode="AllEdges""#);
-    let mut e = d.spreads[0].items[0].effects.clone();
+    let e = d.spreads[0].items[0].effects.clone();
     let df = &e.directional_feather;
     assert_eq!((e.feather_options.noise, df.noise, df.choke, df.angle, df.shape), (35.0, 20.0, 100.0, -90.0, DirectionalShape::AllEdges));
     let export = |d: &Document| {
         let (bytes, warnings) = export_idml_report(d, &ExportOptions::default());
-        (import_idml(&bytes).unwrap().spreads[0].items[0].effects.clone(), warnings.iter().any(|w| w.contains("directional feather shape")))
+        (import_idml(&bytes).unwrap().spreads[0].items[0].effects.clone(), warnings.iter().any(|w| w.contains("Leading Edges")))
     };
-    assert!(export(&d).1);
+    assert_eq!(export(&d), (e.clone(), false));
     let id = d.spreads[0].items[0].id;
-    d.item_mut(id).unwrap().effects.directional_feather.shape = DirectionalShape::FirstEdgeOnly;
-    e.directional_feather.shape = DirectionalShape::FirstEdgeOnly;
-    assert_eq!(export(&d), (e, false));
+    d.item_mut(id).unwrap().effects.directional_feather.shape = DirectionalShape::LeadingEdges;
+    let (back, named) = export(&d);
+    assert_eq!((back.directional_feather.shape, named), (DirectionalShape::FirstEdgeOnly, true));
     d.item_mut(id).unwrap().effects.directional_feather.on = false;
     assert!(!export(&d).1);
     for plain in [r#"Angle="0" ChokeAmount="0" FollowShapeMode="LeadingEdge""#, r#"Angle="NaN" ChokeAmount="-5" Noise="x""#] {
@@ -6134,7 +6134,9 @@ fn effects_kept(e: &designcraft_doc::Effects, light: (f64, f64), labelled: bool)
     }
     if e.directional_feather.on {
         out.directional_feather = e.directional_feather.clone();
-        out.directional_feather.shape = DirectionalShape::FirstEdgeOnly;
+        if e.directional_feather.shape == DirectionalShape::LeadingEdges {
+            out.directional_feather.shape = DirectionalShape::FirstEdgeOnly;
+        }
     }
     if e.gradient_feather.on {
         out.gradient_feather = e.gradient_feather.clone();

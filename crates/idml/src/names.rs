@@ -2,7 +2,7 @@
 
 use designcraft_color::BlendMode;
 use designcraft_doc::{
-    Align, Arrowhead, AutoSize, BevelDirection, BevelTechnique, Cap, Capitalization, ClippingKind, ContourType, FeatherCorners,
+    Align, Arrowhead, AutoSize, BevelDirection, BevelTechnique, Cap, Capitalization, ClippingKind, ContourType, DirectionalShape, FeatherCorners,
     FirstBaseline, Join, Leading, NumberStyle, Position, StartParagraph, StrokeAlign, StrokeType, TabAlign, VerticalJustification, WrapMode, WrapSide,
 };
 use designcraft_geom::Unit;
@@ -531,6 +531,19 @@ pub fn bevel_direction_out(d: BevelDirection) -> &'static str {
         BevelDirection::Up => "Up",
         BevelDirection::Down => "Down",
     }
+}
+
+/// A directional feather's Shape as `FollowShapeMode`. The attribute's default, `LeadingEdge`, stands for the
+/// dialog's default, First Edge Only. No value is known for Leading Edges, which is written as the default too.
+pub fn directional_shape_out(s: DirectionalShape) -> &'static str {
+    match s {
+        DirectionalShape::FirstEdgeOnly | DirectionalShape::LeadingEdges => "LeadingEdge",
+        DirectionalShape::AllEdges => "AllEdges",
+    }
+}
+/// `None` for an unknown value.
+pub fn directional_shape_in(s: &str) -> Option<DirectionalShape> {
+    [DirectionalShape::FirstEdgeOnly, DirectionalShape::AllEdges].into_iter().find(|v| directional_shape_out(*v) == s)
 }
 
 pub fn wrap_mode_out(m: WrapMode) -> &'static str {

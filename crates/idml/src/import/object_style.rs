@@ -97,16 +97,11 @@ impl<'r> Importer<'r> {
         if let Some(df) = settings.directional_feather.as_ref().filter(|df| df.applied) {
             let w = |value| finite(value).unwrap_or(0.0).max(0.0);
             const SETTING: &str = "DirectionalFeatherSetting";
-            // The attribute's default, `LeadingEdge`, is InDesign's default Shape, First Edge Only.
-            let shape = match raw.find(SETTING).and_then(|e| e.get("FollowShapeMode")) {
-                None | Some("LeadingEdge") => DirectionalShape::FirstEdgeOnly,
-                Some("AllEdges") => DirectionalShape::AllEdges,
-                Some(other) => {
-                    let other = other.to_owned();
-                    self.warn_once(format!("Directional Feather shape `{other}` is not known; read as First Edge Only"));
-                    DirectionalShape::FirstEdgeOnly
-                }
-            };
+            let given = raw.find(SETTING).and_then(|e| e.get("FollowShapeMode"));
+            let shape = given.map_or(Some(DirectionalShape::FirstEdgeOnly), names::directional_shape_in).unwrap_or_else(|| {
+                self.warn_once(format!("Directional Feather shape `{}` is not known; read as First Edge Only", given.unwrap_or_default()));
+                DirectionalShape::FirstEdgeOnly
+            });
             fx.directional_feather = DirectionalFeather {
                 on: true,
                 widths: df.widths.map(w),
