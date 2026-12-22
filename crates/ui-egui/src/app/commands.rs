@@ -78,22 +78,24 @@ impl DesignApp {
         })
     }
 
+    /// Copied objects paste on the spread in view, and Add Page follows the active page, unless `params` name another.
+    fn place_in_view(&self, id: &str, params: &mut Value) {
+        let (key, value) = match id {
+            "edit.paste" | "edit.pasteInPlace" | "edit.pasteSvg" => ("spread", canvas::current_spread(self).map(|spread| json!(spread))),
+            "layout.pages.add" => ("page", crate::panels::pages::active_page(self).map(|page| json!(page))),
+            _ => return,
+        };
+        if let Some(value) = value
+            && let Some(p) = params.as_object_mut()
+        {
+            p.entry(key).or_insert(value);
+        }
+    }
+
     /// [`Self::run`] once the clipboard's content is in `params` and the session's clipboards (`dropped`: what the
     /// pasted copy loses).
     fn run_with_input(&mut self, id: &str, mut params: Value, system_clipboard: bool, dropped: &[String]) -> Result<Value, String> {
-        // Copied objects paste on the spread in view.
-        if matches!(id, "edit.paste" | "edit.pasteInPlace" | "edit.pasteSvg")
-            && let Some(spread) = canvas::current_spread(self)
-            && let Some(p) = params.as_object_mut()
-        {
-            p.entry("spread").or_insert(json!(spread));
-        }
-        if id == "layout.pages.add"
-            && let Some(page) = crate::panels::pages::active_page(self)
-            && let Some(p) = params.as_object_mut()
-        {
-            p.entry("page").or_insert(json!(page));
-        }
+        self.place_in_view(id, &mut params);
         Self::ask_paste_profiles(id, &mut params, !self.in_control);
         // How the views stand before the command, for what it hides or unhides.
         canvas::hidden::settle(self);

@@ -281,9 +281,9 @@ fn the_new_page_button_follows_the_selection_and_opens_insert_pages_with_alt() {
     let doc = app.session.active().unwrap().doc.clone();
     selection::select_pages(&mut app, vec![doc.page(0).unwrap().id, doc.page(1).unwrap().id]);
     let mut h = harness(app, false);
-    h.input_mut().modifiers = Modifiers::ALT;
+    h.input_mut().events.push(Event::ModifiersChanged(Modifiers::ALT));
     click(&mut h, "Create new page");
-    h.input_mut().modifiers = Modifiers::NONE;
+    h.input_mut().events.push(Event::ModifiersChanged(Modifiers::NONE));
     assert_eq!(count(&h), 3, "nothing is added yet");
     let dialog = h.state_mut().app.ui.dialog.take().unwrap();
     assert_eq!((dialog.id.as_str(), dialog.fields.get("insert")), ("insertPages", Some(&json!("after"))));
