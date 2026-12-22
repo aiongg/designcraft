@@ -656,7 +656,7 @@ fn what_is_left_out_is_named() {
         (&|d| std::sync::Arc::make_mut(&mut d.styles).paragraph[0].shortcut = "Ctrl+1".into(), "shortcuts"),
         (&|d| d.settings.track_changes = true, "Track Changes"),
         (&|d| d.settings.margin_color = [1, 2, 3], "colours of guides"),
-        (&|d| std::sync::Arc::make_mut(&mut d.styles).paragraph[0].chars.otf_features = Some(vec!["swsh".into(), "ss01".into()]), "OpenType"),
+        (&|d| std::sync::Arc::make_mut(&mut d.styles).paragraph[0].chars.otf_features = Some(vec!["swsh".into(), "smcp".into()]), "OpenType"),
         (&|d| in_cell(d, |s| s.paras[0].para.grid_reference = Some(Default::default())), "grid reference"),
         (
             &|d| {
@@ -681,7 +681,7 @@ fn what_is_left_out_is_named() {
     assert!(named(&|d| margins_like_parent(d, false)).is_empty(), "margins like the other parent page's");
     // What IDML has attributes for is no loss.
     let known = |d: &mut Document| {
-        let list = ["dlig", "-calt", "tnum", "lnum", "ss03"].map(str::to_owned).to_vec();
+        let list = ["dlig", "swsh", "-calt", "tnum", "lnum", "ss01", "ss03"].map(str::to_owned).to_vec();
         std::sync::Arc::make_mut(&mut d.styles).paragraph[0].chars.otf_features = Some(list);
     };
     assert!(named(&known).is_empty(), "{:?}", named(&known));
