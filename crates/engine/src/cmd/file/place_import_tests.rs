@@ -199,6 +199,36 @@ fn an_artboard_shows_what_is_drawn_on_it() {
     assert_eq!([0usize, 1].map(|page| sized(&s, &all["ids"][page])), [(50.0, 40.0), (90.0, 70.0)]);
 }
 
+/// Without a width, `file.place` limits a graphic by the box it shows: a small box of a page wider than the limit keeps its
+/// size, a box over the limit is as wide as any other graphic over it. A width given is the whole page's.
+#[test]
+fn a_placed_graphic_is_limited_by_the_box_it_shows() {
+    let mut s = session();
+    let limit = document(&s).settings.page_width * 0.6;
+    // The media box is 2000 by 1000 points, the crop box 1000 by 500, the trim box 90 by 60 and the drawing 100 by 50.
+    let boxes = "/MediaBox [0 0 2000 1000] /CropBox [0 0 1000 500] /TrimBox [10 10 100 70]";
+    let b64 = base64_encode(&pdf_of(&[(boxes.into(), "1 0 0 rg 20 30 100 50 re f")]));
+    let mut size = |name: &str, extra: Value| {
+        let mut p = json!({"base64": b64, "name": name, "x": 0, "y": 0});
+        p.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+        let r = s.execute("file.place", &p).unwrap();
+        let b = item(&s, &r["id"]).bounds();
+        (b.width(), b.height())
+    };
+    let near = |(w, h): (f64, f64), (x, y): (f64, f64)| (w - x).abs() < 2.0 && (h - y).abs() < 2.0;
+    for (name, extra, want) in [
+        ("a.ai", json!({}), (100.0, 50.0)),
+        ("a.pdf", json!({"import": {"crop": "trim"}}), (90.0, 60.0)),
+        ("a.pdf", json!({"pdfCrop": "contentVisible"}), (100.0, 50.0)),
+        ("a.pdf", json!({}), (limit, limit / 2.0)),
+        ("a.pdf", json!({"import": {"crop": "media"}}), (limit, limit / 2.0)),
+        ("a.pdf", json!({"import": {"crop": "trim"}, "width": 500}), (45.0, 30.0)),
+    ] {
+        let got = size(name, extra.clone());
+        assert!(near(got, want), "{name} {extra}: {got:?}, not {want:?}");
+    }
+}
+
 #[test]
 fn options_a_file_does_not_have_are_refused_and_change_nothing() {
     let mut s = session();

@@ -131,13 +131,10 @@ pub(super) fn file_place(s: &mut Session, p: &Value) -> Result<Value> {
         let (asset, _) = pages.into_iter().next().ok_or_else(|| bad("file.place", "no page to place"))?;
         let fresh = AssetId(d.alloc());
         let aid = d.add_asset(Asset { id: fresh, ..asset });
-        // The width the whole page (or image) gets; the height follows the proportions.
-        let w = match want_w {
-            Some(w) => w,
-            None => {
-                let page_w = d.settings.page_width * 0.6;
-                nw.min(page_w)
-            }
+        // `width` is the whole page's; without it what the graphic shows takes its own size, up to 60 % of the page's width.
+        let k = match want_w {
+            Some(w) => w / nw,
+            None => bw.min(d.settings.page_width * 0.6) / bw,
         };
         let mut showed = false;
         let id = if let Some(fid) = target_frame {
@@ -147,7 +144,6 @@ pub(super) fn file_place(s: &mut Session, p: &Value) -> Result<Value> {
             let sp = d.spread(spread).ok_or_else(|| bad("file.place", "no such spread"))?;
             let pr = sp.pages.first().map(|pg| pg.margin_rect()).unwrap_or(Rect::new(36.0, 36.0, 300.0, 300.0));
             let (x, y) = (px.unwrap_or(pr.x0), py.unwrap_or(pr.y0));
-            let k = w / nw;
             let r = crate::cmd::finite_rect("file.place", Rect::new(x, y, x + bw * k, y + bh * k))?;
             let xf = Affine::translate((x, y)) * Affine::scale(k);
             validate_placement((bw, bh), r, xf, "file.place")?;
