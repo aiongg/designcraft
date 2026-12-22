@@ -989,7 +989,6 @@ mod tests {
             ("pdfImport", json!({"path": "sample.pdf", "page": "1-2", "pages": 3})),
             ("parentOptions", json!({"prefix": "A", "name": "Parent"})),
             ("goToRow", json!({"row": "1"})),
-            ("colorTheme", json!({"name": "Theme", "colors": []})),
         ] {
             let mut app = kit::app(1, false);
             app.ui.language = "de".into();

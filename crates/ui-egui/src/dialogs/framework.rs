@@ -347,7 +347,6 @@ pub(crate) fn form(id: &str) -> Option<Form> {
         super::import_swatches::ID => Some(super::import_swatches::FORM),
         "colorGroupOptions" => Some(super::color_forms::COLOR_GROUP_OPTIONS),
         "layerSettings" => Some(super::color_forms::LAYER_SETTINGS),
-        "colorTheme" => Some(super::color_forms::COLOR_THEME),
         "paragraphStyleOptions" => Some(style_forms::PARAGRAPH_STYLE_OPTIONS),
         "characterStyleOptions" => Some(style_forms::CHARACTER_STYLE_OPTIONS),
         "deleteParagraphStyle" => Some(style_forms::DELETE_PARAGRAPH_STYLE),

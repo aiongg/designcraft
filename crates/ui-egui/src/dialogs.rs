@@ -701,21 +701,6 @@ fn table_style_value(d: &Dialog) -> Value {
     }
 }
 
-/// Extract once when opened. Cancel is read-only; confirmation adds exactly these colours.
-pub(crate) fn open_color_theme(app: &mut DesignApp, params: Value) {
-    // The open dialog's preview goes first, so the theme is read from the selection it leaves.
-    if let Some(mut old) = app.ui.dialog.take() {
-        end_dialog_preview(app, &mut old);
-    }
-    match app.run("color.extractTheme", params) {
-        Ok(mut theme) => {
-            theme["name"] = json!("Color Theme");
-            app.ui.dialog = Some(Dialog::new("colorTheme", theme));
-        }
-        Err(message) => app.ui.dialog = Some(Dialog::new("alert", json!({"message": message}))),
-    }
-}
-
 #[cfg(test)]
 mod color_theme_tests {
     use super::*;
@@ -1522,20 +1507,6 @@ mod color_theme_tests {
         assert_eq!(app.session.active().unwrap().interaction.as_ref().map(|it| it.label.as_str()), Some("Move"));
     }
 
-    /// A Color Theme request in place of a previewing dialog takes that dialog's preview off.
-    #[test]
-    fn color_theme_request_ends_the_open_preview() {
-        let mut app = crate::DesignApp::new(designcraft_engine::Session::new(), crate::Services::default());
-        let fields = json!({"rows": "2", "columns": "2", "rowGutter": "0", "columnGutter": "0", "fitTo": "page", "preview": true});
-        app.run("file.new", json!({})).unwrap();
-        let mut d = Dialog::new("createGuides", fields);
-        layout_dialog_preview(&mut app, &mut d, "layout.createGuides", "Create Guides");
-        app.ui.dialog = Some(d);
-        assert!(app.session.active().unwrap().interaction.is_some(), "the preview is shown");
-        open_color_theme(&mut app, json!({}));
-        assert!(app.session.active().unwrap().interaction.is_none(), "the preview is gone");
-    }
-
     /// `effects.dialog` refuses with an error when there is no document or nothing is selected.
     #[test]
     fn effects_dialog_refusals_are_errors() {
@@ -1797,28 +1768,6 @@ mod color_theme_tests {
             toc_separator_append(&mut f, "^y");
             assert_eq!(toc_separator_typed(&f), typed, "{field:?} → {f:?}");
         }
-    }
-
-    #[test]
-    fn color_theme_cancel_is_read_only_and_confirm_adds_the_preview() {
-        let mut app = DesignApp::new(designcraft_engine::Session::new(), crate::Services::default());
-        app.run("file.new", json!({})).unwrap();
-        let before = app.session.active().unwrap().doc.clone();
-        let theme = json!({"name":"Fashion", "colors":["#102030", "#f0a020"]});
-        app.ui.dialog = Some(Dialog::new("colorTheme", theme.clone()));
-        cancel(&mut app);
-        assert_eq!(app.session.active().unwrap().doc, before);
-        app.ui.dialog = Some(Dialog::new("colorTheme", theme));
-        confirm(&mut app).unwrap();
-        let doc = &app.session.active().unwrap().doc;
-        assert_eq!(doc.color_groups.last().unwrap().name, "Fashion");
-        assert_eq!(doc.color_groups.last().unwrap().swatches.len(), 2);
-        app.run("edit.undo", json!({})).unwrap();
-        assert_eq!(app.session.active().unwrap().doc, before);
-        app.ui.dialog = Some(Dialog::new("colorTheme", json!({"name":" ","colors":["#102030"]})));
-        assert!(confirm(&mut app).is_err());
-        assert_eq!(app.ui.dialog.as_ref().unwrap().id, "colorTheme");
-        assert_eq!(app.session.active().unwrap().doc, before);
     }
 }
 
@@ -3741,7 +3690,6 @@ pub(crate) fn dialog_title(app: &DesignApp, d: &Dialog) -> String {
         "createGuides" => crate::i18n::tr(&app.ui.language, "Create Guides"),
         "marginsAndColumns" => crate::i18n::tr(&app.ui.language, "Margins and Columns"),
         "textFrameOptions" => crate::i18n::tr(&app.ui.language, "Text Frame Options"),
-        "colorTheme" => crate::i18n::tr(&app.ui.language, "Color Theme"),
         "documentSetup" => crate::i18n::tr(&app.ui.language, "Document Setup"),
         "adjustLayout" => crate::i18n::tr(&app.ui.language, "Adjust Layout"),
         "fileInfo" => crate::i18n::tr(&app.ui.language, "File Info"),
@@ -3856,7 +3804,6 @@ pub(crate) fn footer_labels(app: &DesignApp, d: &Dialog) -> (String, &'static st
         return (crate::i18n::tr(&app.ui.language, ok).to_string(), cancel);
     }
     let ok_label = match d.id.as_str() {
-        "colorTheme" => crate::i18n::tr(&app.ui.language, "Add to Swatches").to_string(),
         "closeDocument" => crate::i18n::tr(&app.ui.language, "  Save  ").to_string(),
         "updateLink" => crate::i18n::tr(&app.ui.language, "  Update  ").to_string(),
         link_forms::WARNING | link_forms::OUTPUT => crate::i18n::tr(&app.ui.language, link_forms::accept_label(&d.id)).to_string(),
@@ -4475,15 +4422,6 @@ pub fn confirm(app: &mut DesignApp) -> Result<Value, String> {
 /// One slice of the dialogs' Apply; later slices take the ids this one doesn't.
 fn confirm_part1(app: &mut DesignApp, d: Dialog) -> Result<Value, String> {
     match d.id.as_str() {
-        "colorTheme" => {
-            let result = app.run("swatch.addColorTheme", json!({"name": d.s("name"), "colors": d.fields.get("colors")}));
-            if let Err(error) = &result {
-                let mut d = d;
-                d.fields.insert("status".into(), json!(error));
-                app.ui.dialog = Some(d);
-            }
-            result
-        }
         "createGuides" | "marginsAndColumns" => {
             // The preview goes from its document; the change is made once, as one undo step. The
             // dialog keeps that document, so a refused value does not move the preview elsewhere.

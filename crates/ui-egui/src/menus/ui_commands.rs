@@ -149,6 +149,13 @@ pub const UI_COMMANDS: &[(&str, &str, Option<&str>, &str)] = &[
     ("app.userDictionary", "User Dictionary…", None, "{} — hyphenation exceptions (hyphenation.* commands)"),
     ("app.fittingOptions", "Frame Fitting Options…", None, "{} — the dialog for object.fittingOptions"),
     ("app.eyedropperOptions", "Eyedropper Options…", None, "{} — the attributes the Eyedropper copies (the dialog for tool.eyedropperSettings)"),
+    ("app.colorThemePanel", "Color Theme Panel", None, "{} — shows the Color Theme panel"),
+    (
+        "app.colorThemePick",
+        "Pick Another Color Theme",
+        None,
+        "{on?: bool} — whether clicks with the Color Theme tool pick a theme although there is one; on takes the tool, without `on` it toggles → {on}",
+    ),
     (
         "app.eyedropperPickUp",
         "Pick Up Attributes with the Eyedropper",

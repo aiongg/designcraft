@@ -1,5 +1,5 @@
-//! Framework forms of the colour dialogs: the Color Picker, Color Group Options, Layer Options and Color Theme. New
-//! Color Swatch and Swatch Options are in `swatch_forms`.
+//! Framework forms of the colour dialogs: the Color Picker, Color Group Options and Layer Options. New Color Swatch and
+//! Swatch Options are in `swatch_forms`.
 //!
 //! Each form edits the same `Dialog` draft its native body edits, and OK and Cancel go through the host's `confirm` and
 //! `cancel`, so the commands, the document and its undo steps are the native windows'. The Color Picker is the
@@ -17,9 +17,8 @@ use craft_color_ui::AreaMode;
 use craft_color_ui::ui::{ColorPicker, ColorPickerLayout, ColorPopover, ColorWarning, PickedColor, ScreenPickGesture};
 use craft_theme::{Channel, ColorModel, DefaultOn, HsbModel, LabModel, MAX_CHANNELS, ModelValues, RgbModel, Srgba};
 use craft_ui_widgets::buttons::Button;
-use craft_ui_widgets::choice::Swatch;
 use craft_ui_widgets::contract::{Bind, Entry, Props as _, Show as _, ShowContainer as _};
-use craft_ui_widgets::display::{Shade, Text};
+use craft_ui_widgets::display::Text;
 use craft_ui_widgets::form::Field;
 use craft_ui_widgets::layout_components::{Grid, Row, Stack};
 use craft_ui_widgets::pickers::Select;
@@ -37,8 +36,6 @@ pub(crate) const COLOR_PICKER: Form = Form::new(color_picker).width(580.0).initi
 pub(crate) const COLOR_GROUP_OPTIONS: Form = Form::new(color_group_options);
 /// Layer Options: the layer's name, colour and flags.
 pub(crate) const LAYER_SETTINGS: Form = Form::new(layer_settings);
-/// Color Theme: the theme's name and its colours, added to the swatches on OK.
-pub(crate) const COLOR_THEME: Form = Form::new(color_theme);
 
 /// `s` in the interface language.
 pub(super) fn tr(app: &DesignApp, s: &str) -> String {
@@ -467,27 +464,6 @@ fn layer_settings(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bo
     None
 }
 
-/// Color Theme: the theme's name and the colours it adds, each a well over its hex code.
-fn color_theme(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bool> {
-    let colors: Vec<String> =
-        d.fields.get("colors").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).take(5).map(str::to_owned).collect();
-    Stack::new().id_salt("color_theme").fill_width().show(ui, |ui, _| {
-        Field::new(tr(app, "Name:")).id_salt("color_theme_name_field").show(ui, |ui, _| text_field(ui, d, "name", tr(app, "Name"), true));
-        Row::new().id_salt("color_theme_colors").show(ui, |ui, _| {
-            for (at, hex) in colors.iter().enumerate() {
-                Stack::new().id_salt(("color_theme_color", at)).show(ui, |ui, _| {
-                    if let Some(c) = Color::from_hex(hex) {
-                        Swatch::new(hex.clone(), srgb(c.to_rgb_uncalibrated())).id_salt(("color_theme_well", at)).show(ui);
-                    }
-                    Text::new(hex.clone()).shade(Shade::Muted).show(ui);
-                });
-            }
-        });
-        status(app, ui, d);
-    });
-    None
-}
-
 #[cfg(test)]
 mod tests {
     //! The colour dialogs in the framework's dialog host, driven with real pointer and key events: each form edits its
@@ -695,19 +671,6 @@ mod tests {
         let layer = doc(&w).layers.iter().find(|l| l.name == "Artwork").expect("renamed");
         assert!(!layer.printable && layer.lock_guides && !layer.locked);
         assert_eq!(w.undo_steps(), steps + 1);
-    }
-
-    #[test]
-    fn color_theme_adds_its_colours_under_the_name_given() {
-        let mut app = app();
-        app.ui.dialog = Some(Dialog::new("colorTheme", json!({"name": "Color Theme", "colors": ["#102030", "#a0b0c0"]})));
-        let mut w = Window::new(app);
-        w.retype("Color Theme", "Sunset");
-        assert!(doc(&w).color_groups.iter().all(|g| g.name != "Sunset"), "the field edits the draft only");
-        w.click(Role::Button, "Add to Swatches");
-        assert!(w.app.ui.dialog.is_none());
-        let group = doc(&w).color_groups.iter().find(|g| g.name == "Sunset").expect("the theme's group");
-        assert_eq!(group.swatches.len(), 2);
     }
 
     /// The fill's colour as the page shows it, in 8-bit RGB.
