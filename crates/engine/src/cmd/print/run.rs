@@ -2,6 +2,8 @@
 
 #[cfg(not(target_arch = "wasm32"))]
 use designcraft_doc::Document;
+#[cfg(not(target_arch = "wasm32"))]
+use designcraft_pdf::RasterBudget;
 use serde_json::Value;
 #[cfg(not(target_arch = "wasm32"))]
 use serde_json::json;
@@ -81,6 +83,23 @@ pub(super) fn print_with_backend(
     s: &mut Session,
     p: &Value,
     backend: Option<craft_print::Backend>,
+    submit: impl FnMut(&[u8], &craft_print::Job) -> std::result::Result<String, craft_print::Error>,
+) -> Result<Value> {
+    print_within(s, p, backend, PICTURE_LIMIT, submit)
+}
+
+/// The most compressed data the pages printed as pictures may hold, over every job of a print: all
+/// jobs are made before the first is sent.
+#[cfg(not(target_arch = "wasm32"))]
+const PICTURE_LIMIT: usize = 1 << 30;
+
+/// [`print_with_backend`] with at most `limit` bytes of compressed pictures.
+#[cfg(not(target_arch = "wasm32"))]
+pub(super) fn print_within(
+    s: &mut Session,
+    p: &Value,
+    backend: Option<craft_print::Backend>,
+    limit: usize,
     mut submit: impl FnMut(&[u8], &craft_print::Job) -> std::result::Result<String, craft_print::Error>,
 ) -> Result<Value> {
     #[cfg(windows)]
@@ -115,7 +134,8 @@ pub(super) fn print_with_backend(
     let ink_doc = colors.document(d);
     let inks = separation.inks("file.print", &ink_doc)?;
     let destination = colors.plates_into(d);
-    let maker = PlateMaker { doc: &ink_doc, settings: &separation, inks: &inks, destination };
+    let budget = &RasterBudget::new(limit);
+    let maker = PlateMaker { doc: &ink_doc, settings: &separation, inks: &inks, destination, budget };
     let mut pictures = Pictures { doc: d, maker, bitmap, spreads: opts.spreads, dry, bitmap_pages: Vec::new(), plate_pages: Vec::new() };
     let mut out = Value::Null;
     let (mut total_pages, mut total_bytes) = (0usize, 0usize);
@@ -145,7 +165,10 @@ pub(super) fn print_with_backend(
                 subset_fallbacks.push(font);
             }
         }
-        pictures.convert(&mut pdf, &mut job, resolved_pages).map_err(|error| bad("file.print", error))?;
+        pictures.convert(&mut pdf, &mut job, resolved_pages).map_err(|error| {
+            let error = if budget.passed() { format!("{error}: {}", pictures.smaller()) } else { error };
+            bad("file.print", error)
+        })?;
         for w in std::mem::take(&mut pdf.warnings) {
             if !warnings.contains(&w) {
                 warnings.push(w);
@@ -253,6 +276,16 @@ struct Pictures<'a> {
 
 #[cfg(not(target_arch = "wasm32"))]
 impl Pictures<'_> {
+    /// What makes a print's pictures hold less.
+    fn smaller(&self) -> &'static str {
+        match self.maker.settings.pages {
+            Pages::Plates => "lower `plateResolution`, or print fewer pages or fewer inks at a time",
+            Pages::Proof | Pages::Overprint => "lower `plateResolution`, or print fewer pages at a time",
+            Pages::Composite if self.bitmap.is_some() => "lower `bitmapResolution`, or print fewer pages at a time",
+            Pages::Composite => "print fewer pages at a time",
+        }
+    }
+
     /// Replaces the pages of `pdf`, which are the document's `printed` ones (0-based; all without a
     /// list), where `job` prints pictures. `pdf` has no pages left when no plate of them prints.
     fn convert(
@@ -274,16 +307,17 @@ impl Pictures<'_> {
             pdf.warnings.extend(made.warnings);
             self.plate_pages.extend(made.reports);
         } else if let Some(dpi) = self.bitmap {
-            let done = bitmap::convert(&pdf.bytes, &job.title, dpi, job.grayscale.then_some(film)).map_err(|error| error.to_string())?;
+            let names = names();
+            let done = bitmap::convert(&pdf.bytes, &job.title, dpi, job.grayscale.then_some(film), &names, self.maker.budget)?;
             pdf.bytes = done.pdf;
-            for (page, drawn) in names().into_iter().zip(done.dpi) {
+            for (page, drawn) in names.into_iter().zip(done.dpi) {
                 if drawn < dpi - 0.5 {
                     pdf.warnings.push(format!("page {page} printed at {drawn:.0} dpi, not {dpi:.0}: the page is too large at that resolution"));
                 }
                 self.bitmap_pages.push(json!({"page": page, "dpi": drawn.round()}));
             }
         } else if job.grayscale && !self.dry {
-            pdf.bytes = grayscale::convert(&pdf.bytes, &job.title, film).map_err(|error| error.to_string())?;
+            pdf.bytes = grayscale::convert(&pdf.bytes, &job.title, film, &names(), self.maker.budget)?;
         } else {
             return Ok(());
         }
