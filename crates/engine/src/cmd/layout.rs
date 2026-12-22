@@ -15,6 +15,7 @@ mod parents;
 mod registry;
 mod sections;
 
+pub use flattening::flattening_spreads;
 pub(crate) use pages::resize_pages;
 pub use sections::chapter_numbering;
 

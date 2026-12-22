@@ -1374,6 +1374,41 @@ mod framework_path {
         assert_eq!(h.state().app.session.doc().unwrap().doc.page_count(), 4);
     }
 
+    /// The Spread Flattening rows of the page menu with `selected` selected: whether each is marked, and what it does.
+    fn flattening_rows(app: &DesignApp, selected: &[usize]) -> Vec<(bool, Act)> {
+        let doc = &app.session.doc().unwrap().doc;
+        let lead = selected[0];
+        let entries = page_entries(app, (doc, &doc.layouts()), selected, (lead, doc.page_loc(lead).unwrap().0), true, None);
+        let items = entries.into_iter().find_map(|entry| match entry {
+            MenuEntry::Sub { label, items, .. } if label == "Spread Flattening" => Some(items),
+            _ => None,
+        });
+        let radio = |entry| match entry {
+            MenuEntry::Radio { on, act, .. } => Some((on, act)),
+            _ => None,
+        };
+        items.unwrap().into_iter().filter_map(radio).collect()
+    }
+
+    /// Spread Flattening acts on every spread of the selected pages in one undo step, and marks the choice they share:
+    /// none when they differ. The thumbnails of a spread with an override say so, the others nothing.
+    #[test]
+    fn spread_flattening_acts_on_every_selected_spread_and_marks_the_shared_choice() {
+        let mut h = open(app_with(3, false), vec2(300.0, 760.0));
+        let marks = |h: &Installed, selected: &[usize]| flattening_rows(h.state(), selected).iter().map(|(on, _)| *on).collect::<Vec<_>>();
+        assert_eq!(marks(&h, &[0, 2]), [true, false, false]);
+        let undo = h.state().session.doc().unwrap().history.undo.len();
+        let (_, none) = flattening_rows(h.state(), &[0, 2]).swap_remove(1);
+        let doc = document(&h);
+        none.run(h.state_mut(), &doc, &doc.layouts());
+        steps(&mut h, 3);
+        assert_eq!(h.state().session.doc().unwrap().history.undo.len(), undo + 1);
+        assert_eq!(marks(&h, &[0, 2]), [false, true, false]);
+        assert_eq!(marks(&h, &[0, 1]), [false, false, false], "a mixed selection");
+        let described = |page: &str| h.get_by_label(page).accesskit_node().description().is_some_and(|text| !text.is_empty());
+        assert_eq!(["Page 1", "Page 2", "Page 3"].map(described), [true, false, true]);
+    }
+
     /// Move Pages… from the page menu keeps `{from, to}` for a single/unselected page and opens `{pages}` for a multi-selection.
     #[test]
     fn move_pages_from_menu_opens_group_dialog_for_multi_selection_and_moves_together() {

@@ -153,6 +153,12 @@ pub const UI_COMMANDS: &[(&str, &str, Option<&str>, &str)] = &[
         None,
         "{name? | basedOn? | custom?} — edit the saved flattener preset `name`, or make a new one from the settings of `basedOn` (without either, from the defaults); `custom` (a `flatten` value) opens the settings alone over the open dialog, whose `flatten` field takes them on OK without a preset",
     ),
+    (
+        "app.spreadFlattenerSettings",
+        "Custom Spread Flattener Settings…",
+        None,
+        "{spreads?: [0-based document spreads] (default: the spreads of the pages selected in the Pages panel, else the one in view)} — the dialog that flattens these spreads with settings of their own (layout.spreadFlattening with mode custom does the work)",
+    ),
     ("app.graphicCell", "Convert Cell to Graphic Cell…", None, "{path?} — pick an image for the target table cell"),
     ("app.placeAndLink", "Place and Link", None, "{} — a linked copy of the selected frame's story, beside it"),
     (
