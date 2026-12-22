@@ -31,6 +31,8 @@ pub use gate::Gate;
 pub(crate) use gate::gate;
 pub use scope::{Layers, Scope};
 pub use state::{DocPreflight, OnOpen, PreflightPrefs, Resolved, embedded, resolved, working_name};
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) use state::{Kept, Profiles, in_window, profile_json, scope_params};
 pub(crate) use state::{embed_working, renamed};
 
 #[derive(Clone, Debug, Serialize)]
@@ -456,13 +458,34 @@ fn check(s: &mut Session, profile: &PreflightProfile, scope: Scope) -> Vec<Issue
 /// has them on.
 fn full_check(s: &mut Session, profile: &PreflightProfile, scope: Scope) -> Result<Vec<Issue>> {
     let mut issues = check(s, profile, scope);
-    if profile.on(Rule::InkLimit) {
-        let st = s.doc()?;
-        let mut over = ink_limit::check(&st.doc, &s.cache, profile.number(Rule::InkLimit, "percent") as f32)?;
-        settle(profile, &mut over);
-        issues.extend(over);
-    }
+    let st = s.doc()?;
+    issues.extend(explicit_rules(&st.doc, &s.cache, profile)?);
     Ok(issues)
+}
+
+/// [`check_document_with`], with the rules that run only in an explicit check too.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn full_check_with(
+    d: &Document,
+    cache: &Cache,
+    document: Option<&Path>,
+    profile: &PreflightProfile,
+    scope: Scope,
+    links: &mut LinkListChecks,
+) -> Result<Vec<Issue>> {
+    let mut issues = check_document_with(d, cache, document, profile, scope, links);
+    issues.extend(explicit_rules(d, cache, profile)?);
+    Ok(issues)
+}
+
+/// The issues of the rules that run only in an explicit check, those that `profile` has on.
+fn explicit_rules(d: &Document, cache: &Cache, profile: &PreflightProfile) -> Result<Vec<Issue>> {
+    if !profile.on(Rule::InkLimit) {
+        return Ok(Vec::new());
+    }
+    let mut over = ink_limit::check(d, cache, profile.number(Rule::InkLimit, "percent") as f32)?;
+    settle(profile, &mut over);
+    Ok(over)
 }
 
 /// The issues of document `d`, saved at `document` (relative links resolve against it), under

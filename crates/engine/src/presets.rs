@@ -580,19 +580,24 @@ fn doc_entries<'a>(s: &'a Session, id: &str) -> &'a [PresetEntry] {
     s.active().map(|st| st.doc.presets.get(id)).unwrap_or_default()
 }
 
-/// Preset `name` of a list (`source`), or of the first list that has it: the document's entry,
-/// the user preset, the built-in. User presets keep the spelling asked for.
-fn find<T: PresetKind>(s: &Session, name: &str, source: Option<Source>) -> Option<(String, Source, T)> {
+/// Preset `name` of a list (`source`), or of the first list that has it: `entries` (a document's),
+/// the user preset (`user` finds it), the built-in. User presets keep the spelling asked for.
+fn find_in<T: PresetKind>(
+    entries: &[PresetEntry],
+    user: impl FnOnce(&str) -> Option<T>,
+    name: &str,
+    source: Option<Source>,
+) -> Option<(String, Source, T)> {
     let name = name.trim();
     let wanted = |src: Source| source.is_none_or(|x| x == src);
     if T::TRAVELS && wanted(Source::Document) {
-        let entry = doc_entries(s, T::ID).iter().find(|e| same_name(&e.name, name));
+        let entry = entries.iter().find(|e| same_name(&e.name, name));
         if let Some((e, v)) = entry.and_then(|e| decode::<T>(&e.settings).map(|v| (e, v))) {
             return Some((e.name.clone(), Source::Document, v));
         }
     }
     if wanted(Source::User)
-        && let Some(v) = load_user::<T>(s, name)
+        && let Some(v) = user(name)
     {
         return Some((name.to_owned(), Source::User, v));
     }
@@ -600,6 +605,11 @@ fn find<T: PresetKind>(s: &Session, name: &str, source: Option<Source>) -> Optio
         return builtin::<T>(name).map(|(n, v)| (n, Source::BuiltIn, v));
     }
     None
+}
+
+/// [`find_in`] with the active document's entries and the session's user presets.
+fn find<T: PresetKind>(s: &Session, name: &str, source: Option<Source>) -> Option<(String, Source, T)> {
+    find_in(doc_entries(s, T::ID), |name| load_user::<T>(s, name), name, source)
 }
 
 // ---------- typed API ----------
@@ -612,8 +622,21 @@ pub fn get<T: PresetKind>(s: &Session, name: &str) -> Option<T> {
 
 /// [`get`] with the preset's stored name and the list it is in.
 pub fn locate<T: PresetKind>(s: &Session, name: &str) -> Option<(String, Source, T)> {
-    let (name, source, value) = find::<T>(s, name, None)?;
+    locate_for(s, doc_entries(s, T::ID), name)
+}
+
+/// [`locate`] for a document that keeps `entries`, active or not.
+pub fn locate_for<T: PresetKind>(s: &Session, entries: &[PresetEntry], name: &str) -> Option<(String, Source, T)> {
+    let (name, source, value) = find_in::<T>(entries, |name| load_user::<T>(s, name), name, None)?;
     let name = if source == Source::User { stored_name::<T>(s, &name) } else { name };
+    Some((name, source, value))
+}
+
+/// [`locate_for`] without a session: `saved` are the user presets as [`saved`] gave them.
+pub fn locate_among<T: PresetKind>(saved: &[(String, T)], entries: &[PresetEntry], name: &str) -> Option<(String, Source, T)> {
+    let user = |name: &str| saved.iter().find(|(stored, _)| same_name(stored, name));
+    let (name, source, value) = find_in::<T>(entries, |name| user(name).map(|(_, v)| v.clone()), name, None)?;
+    let name = if source == Source::User { user(&name).map_or(name, |(stored, _)| stored.clone()) } else { name };
     Some((name, source, value))
 }
 
