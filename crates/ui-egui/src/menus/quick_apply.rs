@@ -481,6 +481,8 @@ const NOT_SEARCHED: &[&str] = &[
     "app.trapPresetDelete",
     // It changes how that panel lists them, which the panel's menu offers.
     "app.trapPresetsSmallRows",
+    // The Preflight panel's Pages field, which takes the pages.
+    "app.preflightPageRange",
     // A Story Editor table block's view, which its header row and context menu set.
     "app.storyEditorTable",
     // The Presentation background, which B, W and G set while presenting.

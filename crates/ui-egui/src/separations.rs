@@ -962,7 +962,7 @@ mod tests {
             app.run("view.separationsPlate5", json!({})).unwrap();
             crate::canvas::go_to_page(&mut app, page);
             canvas_frame(&mut app, &visible);
-            assert!(app.ui.status.contains("out of view"), "page {page}: {}", app.ui.status);
+            assert!(app.ui.status.contains("is not separated now"), "page {page}: {}", app.ui.status);
             crate::canvas::go_to_page(&mut app, 0);
             super::current_sheet(&mut app).unwrap();
             canvas_frame(&mut app, &[0]);

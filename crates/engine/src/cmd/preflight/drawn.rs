@@ -47,8 +47,16 @@ pub(super) struct Place {
 }
 
 /// Every object the export draws, once, in drawing order: a parent page's on the first page that
-/// shows it. This also stops an anchored object that would contain its own frame.
+/// shows it.
 pub(super) fn walk(d: &Document, cache: &Cache, f: &mut dyn FnMut(&Item, &Place)) {
+    walk_where(d, cache, &|_, _| true, f);
+}
+
+/// [`walk`] over the objects that are `there` where they are shown: a parent page's comes on the first
+/// page where it is, as pages of one parent can differ in size. What is in an object that is not is
+/// asked for by itself.
+pub(super) fn walk_where(d: &Document, cache: &Cache, there: &dyn Fn(&Item, &Place) -> bool, f: &mut dyn FnMut(&Item, &Place)) {
+    // This also stops an anchored object that would contain its own frame.
     let mut seen = HashSet::new();
     for (si, sp) in d.spreads.iter().enumerate() {
         let first = d.first_page_of_spread(si);
@@ -65,13 +73,25 @@ pub(super) fn walk(d: &Document, cache: &Cache, f: &mut dyn FnMut(&Item, &Place)
         stack.extend(exported.map(|it| (Node::Item(it.clone()), own)));
         while let Some((node, mut place)) = stack.pop() {
             let it = node.item();
-            if !item_exported(it) || !seen.insert(it.id) {
+            if !item_exported(it) {
+                continue;
+            }
+            if seen.contains(&it.id) {
+                // A group that was there on an earlier page can hold an object that comes with this one.
+                if place.sheet.is_some() {
+                    let inside = Place { parent: place.parent * it.xf, ..place };
+                    let children: Vec<_> = drawn_children(it).map(|c| (Node::Item(c.clone()), inside)).collect();
+                    stack.extend(children.into_iter().rev());
+                }
                 continue;
             }
             if place.spread.is_some() {
                 place.page = page_of(d, SpreadRef::Doc(si), it, place.parent);
             }
-            f(it, &place);
+            if there(it, &place) {
+                seen.insert(it.id);
+                f(it, &place);
+            }
             let inside = Place { parent: place.parent * it.xf, ..place };
             let children: Vec<_> = drawn_children(it).map(|c| (Node::Item(c.clone()), inside)).collect();
             if let Content::Text(tf) = &it.content {
