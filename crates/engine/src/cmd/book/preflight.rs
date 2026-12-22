@@ -775,58 +775,108 @@ fn listed(names: &[&str]) -> String {
     if more > 0 { format!("{shown} and {more} more") } else { shown }
 }
 
-/// Does what `p`, the parameters of output command `cmd`, asks for with `preflight`, as
-/// `cmd::preflight::gate` does for one document: checks the book's `documents` (indices) before
-/// anything is written, with the scope of the Preflight Options. `live` says what the output takes,
-/// so that the same is checked: false, every document's file, with the profile it opens with; true,
-/// a document open in the session as it is there, unsaved changes included, with the profile it has
-/// in its window, and the others' files. A document that can't be checked refuses like an error. The
-/// result becomes the book's latest preflight, unless one is going on, which goes on undisturbed.
-/// Returns the warning for the command's result.
-pub(crate) fn book_preflight_gate(s: &mut Session, cmd: &str, p: &Value, documents: &[usize], live: bool) -> Result<Option<String>> {
-    let gate = Gate::read(cmd, p)?;
-    if gate == Gate::Off || documents.is_empty() {
-        return Ok(None);
+/// The check of a book before output `cmd` with parameters `p` asks for with `preflight`, as
+/// `cmd::preflight::gate` does it for one document. It can go on on another thread.
+pub(crate) struct BookGate {
+    gate: Gate,
+    run: BookRun,
+}
+
+impl BookGate {
+    /// The check of the book's `documents` (indices), with the scope of the Preflight Options; `None`
+    /// when none is asked for. `live` says what the output takes, so that the same is checked: false,
+    /// every document's file, with the profile it opens with; true, a document open in the session as
+    /// it is there, unsaved changes included, with the profile it has in its window, and the others'
+    /// files.
+    pub(crate) fn new(s: &Session, cmd: &str, p: &Value, documents: &[usize], live: bool) -> Result<Option<Self>> {
+        let gate = Gate::read(cmd, p)?;
+        if gate == Gate::Off || documents.is_empty() {
+            return Ok(None);
+        }
+        let run = start(s, cmd, documents, None, s.prefs.preflight.scope(), Profiles::of(s), live)?;
+        Ok(Some(BookGate { gate, run }))
     }
-    let (scope, profiles) = (s.prefs.preflight.scope(), Profiles::of(s));
-    let mut run = start(s, cmd, documents, None, scope, profiles, live)?;
-    if going_on(s).is_none() {
-        register(s, &mut run);
+
+    /// Makes the check the book's latest preflight, unless one is going on, which goes on undisturbed.
+    /// Returns the run to [`store`] results of, and to [`finish`].
+    pub(crate) fn register(&mut self, s: &mut Session) -> Option<u64> {
+        if going_on(s).is_some() {
+            return None;
+        }
+        register(s, &mut self.run);
+        Some(self.run.id)
     }
-    let results = complete(s, &mut run);
-    let (mut errors, mut warnings) = (0, 0);
-    let (mut faulty, mut names, mut unknown) = (Vec::new(), Vec::new(), Vec::new());
-    for (name, checked) in &results {
-        match &checked.found {
-            Ok((e, w)) => {
-                errors += e;
-                warnings += w;
-                if *e > 0 {
-                    faulty.push(name.as_str());
+
+    /// Checks the documents. `next` is called with the place (from 1) and name of each one and how
+    /// many there are, and can stop the check; `keep` gets each result. Returns the warning for the
+    /// output's result, or refuses the output. A document that can't be checked refuses like an error.
+    pub(crate) fn check(
+        mut self,
+        next: &mut dyn FnMut(usize, usize, &str) -> Result<()>,
+        keep: &mut dyn FnMut(Checked),
+    ) -> Result<Option<String>> {
+        let mut results = Vec::with_capacity(self.run.len());
+        while let Some((at, name)) = self.run.upcoming() {
+            let name = name.to_owned();
+            next(at + 1, self.run.len(), &name)?;
+            let Some(checked) = self.run.check_next() else { break };
+            keep(checked.clone());
+            results.push((name, checked));
+        }
+        self.settle(&results)
+    }
+
+    fn settle(&self, results: &[(String, Checked)]) -> Result<Option<String>> {
+        let (mut errors, mut warnings) = (0, 0);
+        let (mut faulty, mut names, mut unknown) = (Vec::new(), Vec::new(), Vec::new());
+        for (name, checked) in results {
+            match &checked.found {
+                Ok((e, w)) => {
+                    errors += e;
+                    warnings += w;
+                    if *e > 0 {
+                        faulty.push(name.as_str());
+                    }
+                    if let Some(used) = checked.profile.as_ref().map(|r| r.name.as_str())
+                        && !names.contains(&used)
+                    {
+                        names.push(used);
+                    }
                 }
-                if let Some(used) = checked.profile.as_ref().map(|r| r.name.as_str())
-                    && !names.contains(&used)
-                {
-                    names.push(used);
-                }
+                Err(_) => unknown.push(name.as_str()),
             }
-            Err(_) => unknown.push(name.as_str()),
+        }
+        let mut profile = listed(&names);
+        if !faulty.is_empty() {
+            profile = format!("{profile}; errors in {}", listed(&faulty));
+        }
+        let found = self.gate.settle(errors, warnings, &profile)?;
+        if unknown.is_empty() {
+            return Ok(found);
+        }
+        let first = results.iter().find_map(|(_, c)| c.found.as_ref().err()).map_or("", String::as_str);
+        let unknown = format!("Preflight could not check {} ({first})", listed(&unknown));
+        match self.gate {
+            Gate::Block => Err(EngineError::Other(format!("{unknown}; replace or remove it, or pass preflight \"warn\""))),
+            _ => Ok(Some(found.map_or(unknown.clone(), |found| format!("{found}. {unknown}")))),
         }
     }
-    let mut profile = listed(&names);
-    if !faulty.is_empty() {
-        profile = format!("{profile}; errors in {}", listed(&faulty));
+}
+
+/// Runs the [`BookGate`] of `cmd` here and now, before anything is written, and keeps its results in
+/// the session.
+pub(crate) fn book_preflight_gate(s: &mut Session, cmd: &str, p: &Value, documents: &[usize], live: bool) -> Result<Option<String>> {
+    let Some(mut gate) = BookGate::new(s, cmd, p, documents, live)? else { return Ok(None) };
+    let run = gate.register(s);
+    let settled = gate.check(&mut |_, _, _| Ok(()), &mut |checked| {
+        if let Some(run) = run {
+            store(s, run, checked);
+        }
+    });
+    if let Some(run) = run {
+        finish(s, run);
     }
-    let found = gate.settle(errors, warnings, &profile)?;
-    if unknown.is_empty() {
-        return Ok(found);
-    }
-    let first = results.iter().find_map(|(_, c)| c.found.as_ref().err()).map_or("", String::as_str);
-    let unknown = format!("Preflight could not check {} ({first})", listed(&unknown));
-    match gate {
-        Gate::Block => Err(EngineError::Other(format!("{unknown}; replace or remove it, or pass preflight \"warn\""))),
-        _ => Ok(Some(found.map_or(unknown.clone(), |found| format!("{found}. {unknown}")))),
-    }
+    settled
 }
 
 /// [`book_preflight_gate`] of `book.exportPdf`: the documents that the pages of `p` come from.

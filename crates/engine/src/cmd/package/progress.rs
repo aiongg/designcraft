@@ -5,6 +5,7 @@ use std::sync::{Condvar, Mutex, PoisonError};
 use std::time::Duration;
 
 use super::guard::InUse;
+use crate::cmd::book::preflight::{self, Checked};
 use crate::{EngineError, Result, Session};
 
 /// The error of a package that was cancelled.
@@ -16,6 +17,11 @@ pub enum Step {
     /// Looking through the document.
     #[default]
     Preparing,
+    /// The check before output, of document `at` of `of`, from 1.
+    Preflight {
+        at: usize,
+        of: usize,
+    },
     Document,
     /// Copying the linked file `at` of `of`, from 1.
     Links {
@@ -47,7 +53,7 @@ enum Asked {
     Answered(InUse),
 }
 
-/// Shared between the thread that packages and the one that shows it.
+/// Shared between the thread that packages, or looks through the documents, and the one that shows it.
 #[derive(Debug, Default)]
 pub struct Progress {
     pub(super) cancel: AtomicBool,
@@ -56,17 +62,45 @@ pub struct Progress {
     /// What is in use by the time a folder is replaced.
     in_use: Mutex<Asked>,
     answered: Condvar,
+    /// The book's preflight that the check before output is, and its results the session has not got yet.
+    check: Mutex<(Option<u64>, Vec<Checked>)>,
 }
 
 impl Progress {
-    /// For a package made on another thread than its session's, where [`Progress::answer`] is then
+    /// For a package made on another thread than its session's, where [`Progress::exchange`] is then
     /// called again and again until the package has ended.
     pub fn watched() -> Self {
         Progress { in_use: Mutex::new(Asked::NotYet), ..Progress::default() }
     }
 
-    /// Tells the package what is open in `s` by now, when it waits for that.
-    pub fn answer(&self, s: &Session) {
+    /// The results [`Progress::exchange`] takes are of the book's preflight `run`.
+    pub(super) fn checks_for(&self, run: Option<u64>) {
+        self.check.lock().unwrap_or_else(PoisonError::into_inner).0 = run;
+    }
+
+    pub(super) fn checked(&self, checked: Checked) {
+        self.check.lock().unwrap_or_else(PoisonError::into_inner).1.push(checked);
+    }
+
+    /// Ends the exchange once the package has ended, however it did.
+    pub fn end(&self, s: &mut Session) {
+        self.exchange(s);
+        if let Some(run) = self.check.lock().unwrap_or_else(PoisonError::into_inner).0.take() {
+            preflight::finish(s, run);
+        }
+    }
+
+    /// Gives `s` what the check before output found, and tells the package what is open in `s` by now,
+    /// when it waits for that.
+    pub fn exchange(&self, s: &mut Session) {
+        let mut check = self.check.lock().unwrap_or_else(PoisonError::into_inner);
+        let (run, results) = (check.0, std::mem::take(&mut check.1));
+        drop(check);
+        if let Some(run) = run {
+            for checked in results {
+                preflight::store(s, run, checked);
+            }
+        }
         let mut asked = self.in_use.lock().unwrap_or_else(PoisonError::into_inner);
         if matches!(*asked, Asked::Waiting) {
             *asked = Asked::Answered(InUse::of(s));

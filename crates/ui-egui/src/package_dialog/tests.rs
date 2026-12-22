@@ -75,6 +75,57 @@ fn wait(app: &mut DesignApp) {
     }
 }
 
+/// The Package dialog is there before its lists are read. They go to the dialog that asked for them, for its own document
+/// only, and a dialog that is closed stops its reading.
+#[test]
+fn the_lists_are_read_beside_the_dialog() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = saved_app(dir.path());
+    let open_held = |app: &mut DesignApp| -> Sender<()> {
+        let (go, gate) = channel();
+        app.package.read_gate = Some(gate);
+        open(app).unwrap();
+        poll(app);
+        let d = app.ui.dialog.as_ref().unwrap();
+        assert!(d.id == ID && !lists::is_read(d) && reading_words(app, d).is_some());
+        go
+    };
+    let read = |app: &mut DesignApp, go: Sender<()>| {
+        drop(go);
+        let start = Instant::now();
+        while app.package.reading.is_some() {
+            assert!(start.elapsed() < Duration::from_secs(60), "the lists are read");
+            std::thread::sleep(Duration::from_millis(2));
+            poll(app);
+        }
+    };
+    let go = open_held(&mut app);
+    read(&mut app, go);
+    let d = app.ui.dialog.as_ref().unwrap();
+    assert!(lists::is_read(d) && !lists::rows(d, "fonts").is_empty() && reading_words(&app, d).is_none());
+
+    // Another document is active by the time the lists are there.
+    let go = open_held(&mut app);
+    app.run("file.new", json!({"title": "Other"})).unwrap();
+    read(&mut app, go);
+    let d = app.ui.dialog.as_ref().unwrap();
+    assert!(!lists::is_read(d) && !d.s("status").is_empty());
+
+    // A second dialog doesn't get what the first one asked for.
+    let first = open_held(&mut app);
+    let second = open_held(&mut app);
+    drop(first);
+    read(&mut app, second);
+    let d = app.ui.dialog.as_ref().unwrap();
+    assert_eq!(lists::rows(d, "documents")[0]["title"], app.session.active().unwrap().title().as_str());
+
+    let go = open_held(&mut app);
+    crate::dialogs::cancel(&mut app);
+    poll(&mut app);
+    assert!(app.ui.dialog.is_none() && app.package.reading.is_none());
+    drop(go);
+}
+
 /// What can't be packaged keeps the dialog open with its fields and says why: here a location that is a file. Without
 /// a document there's nothing to open.
 #[test]

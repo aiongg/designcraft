@@ -23,6 +23,7 @@ use super::options::Options;
 use super::progress::{Progress, Step};
 use super::report::{LinkLine, Report, Section, document_facts, print_settings};
 use super::staging::{Destination, Staging};
+use crate::cmd::book::preflight::BookGate;
 use crate::cmd::links::embedded_copy;
 use crate::cmd::links::followed::followed_files;
 use crate::cmd::preflight::{Profiles, Resolved, Scope, full_check_with};
@@ -60,12 +61,41 @@ pub(in crate::cmd) enum Held {
     File(String),
 }
 
+/// A document ready to be looked through.
+pub(super) struct Opened {
+    pub(super) doc: Arc<Document>,
+    pub(super) path: Option<String>,
+    pub(super) cache: Arc<Cache>,
+    /// Keeps the document's own fonts loaded.
+    pub(super) fonts: Option<Arc<FontScope>>,
+    pub(super) profile: Resolved,
+    unsaved: bool,
+}
+
+impl Held {
+    /// Reads a closed document's file.
+    pub(super) fn open(self, dictionaries: &Arc<UserDictionaries>, profiles: &Profiles) -> Result<Opened> {
+        Ok(match self {
+            Held::Open(open) => {
+                let OpenDocument { doc, path, cache, fonts, profile, unsaved } = *open;
+                // Reads the window's compositions and never changes them.
+                Opened { doc, path, cache: Arc::new(Cache::over(cache)), fonts, profile, unsaved }
+            }
+            Held::File(file) => {
+                let (d, fonts) = crate::cmd::book::preflight::read_member(&file, dictionaries).map_err(EngineError::Other)?;
+                let profile = profiles.opening(&preflight::Kept::of(&d));
+                Opened { doc: Arc::new(d), path: Some(file), cache: Arc::new(Cache::new()), fonts, profile, unsaved: false }
+            }
+        })
+    }
+}
+
 pub(in crate::cmd) struct OpenDocument {
     doc: Arc<Document>,
     path: Option<String>,
     cache: Arc<Cache>,
     /// Keeps the document's own fonts loaded should it be closed while it is packaged.
-    _fonts: Option<Arc<FontScope>>,
+    fonts: Option<Arc<FontScope>>,
     profile: Resolved,
     unsaved: bool,
 }
@@ -79,7 +109,7 @@ impl OpenDocument {
             doc,
             path: st.path.clone(),
             cache: Arc::clone(&s.cache),
-            _fonts: st.fonts.clone(),
+            fonts: st.fonts.clone(),
             profile: preflight::in_window(s, st),
             unsaved: st.is_dirty(),
         }
@@ -103,8 +133,10 @@ pub struct PackageJob {
     title: String,
     members: Vec<Member>,
     book: Option<BookFile>,
-    /// What the check before output said.
+    /// What the check before output said, for a document.
     preflight: Option<String>,
+    /// The check before output, for a book.
+    gate: Option<BookGate>,
     profiles: Profiles,
     /// The user's presets, which the PDF's options may name.
     presets: crate::presets::Place,
@@ -197,6 +229,7 @@ impl PackageJob {
             members: Vec::new(),
             book: None,
             preflight: None,
+            gate: None,
             profiles: Profiles::of(s),
             presets: s.preset_place.clone(),
             scope: s.prefs.preflight.scope(),
@@ -206,9 +239,15 @@ impl PackageJob {
         })
     }
 
-    /// The job for `members` of a book.
-    pub(in crate::cmd) fn with(self, members: Vec<Member>, book: BookFile, preflight: Option<String>) -> Self {
-        PackageJob { members, book: Some(book), preflight, ..self }
+    /// The job for `members` of a book, which `gate` checks first.
+    pub(in crate::cmd) fn with(self, members: Vec<Member>, book: BookFile, gate: Option<BookGate>) -> Self {
+        PackageJob { members, book: Some(book), gate, ..self }
+    }
+
+    /// Called before the job runs with `progress`: its check of the book becomes the book's latest
+    /// preflight, whose results [`Progress::exchange`] and [`Progress::end`] give the session.
+    pub fn begin(&mut self, s: &mut Session, progress: &Progress) {
+        progress.checks_for(self.gate.as_mut().and_then(|gate| gate.register(s)));
     }
 
     /// A session without documents that has the user's presets: the job runs away from the one that began it.
@@ -267,6 +306,14 @@ impl PackageJob {
         let mut guard = self.destination.guard()?;
         if let (Some(guard), Some(in_use)) = (&mut guard, self.in_use.take()) {
             guard.keep_in_use(in_use, &self.dictionaries, progress)?;
+        }
+
+        if let Some(gate) = self.gate.take() {
+            let mut next = |at: usize, of: usize, name: &str| {
+                progress.document(Some(name.to_owned()));
+                progress.step(Step::Preflight { at, of })
+            };
+            self.preflight = gate.check(&mut next, &mut |checked| progress.checked(checked))?;
         }
 
         let count = members.len();
@@ -398,19 +445,10 @@ impl PackageJob {
     fn prepare(&self, member: Member, packaged: Option<&str>, progress: &Progress) -> Result<Prepared> {
         let mut warnings = Vec::new();
         let original = member.original();
-        let (doc, path, cache, fonts_scope, profile) = match member.held {
-            Held::Open(open) => {
-                if packaged.is_some() && open.unsaved {
-                    warnings.push("it was packaged with unsaved changes".to_owned());
-                }
-                (open.doc, open.path, Arc::new(Cache::over(open.cache)), open._fonts, open.profile)
-            }
-            Held::File(file) => {
-                let (d, fonts) = crate::cmd::book::preflight::read_member(&file, &self.dictionaries).map_err(EngineError::Other)?;
-                let profile = self.profiles.opening(&preflight::Kept::of(&d));
-                (Arc::new(d), Some(file), Arc::new(Cache::new()), fonts, profile)
-            }
-        };
+        let Opened { doc, path, cache, fonts: fonts_scope, profile, unsaved } = member.held.open(&self.dictionaries, &self.profiles)?;
+        if packaged.is_some() && unsaved {
+            warnings.push("it was packaged with unsaved changes".to_owned());
+        }
         let file = path.as_deref().map(Path::new);
         let pdf = self.options.pdf.as_ref().map(|raw| pdf_options(&self.preset_session(), self.cmd, &doc, raw)).transpose()?;
         let contents = self.options.contents;

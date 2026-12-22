@@ -160,6 +160,26 @@ fn an_unsaved_error_in_an_open_document_blocks_the_package() {
     assert!(!dir.path().join("Out").exists());
 }
 
+/// The check before a package becomes the book's latest preflight once the package is made, and not when it is only
+/// prepared, as it is before the question whether a folder is replaced.
+#[test]
+fn the_check_before_the_package_is_the_books_preflight() {
+    use designcraft_engine::cmd::PackageProgress;
+    let (dir, mut s, _) = book();
+    let p = json!({"dir": dir.path().join("Out"), "preflight": "warn"});
+    drop(s.prepare_package("book.package", &p).unwrap());
+    assert!(run(&mut s, "book.preflightResult", json!({})).is_null());
+    let mut job = s.prepare_package("book.package", &p).unwrap();
+    let progress = PackageProgress::default();
+    job.begin(&mut s, &progress);
+    let made = std::thread::scope(|threads| threads.spawn(|| job.run(&progress)).join().unwrap());
+    made.unwrap();
+    assert_eq!(run(&mut s, "book.preflightResult", json!({}))["running"], true);
+    progress.end(&mut s);
+    let found = run(&mut s, "book.preflightResult", json!({}));
+    assert_eq!((&found["running"], &found["checked"]), (&json!(false), &json!(3)), "{found}");
+}
+
 /// Each font and link once, with where it is used and what is wrong with it.
 #[test]
 fn the_inventory_says_where_fonts_are_used_and_what_needs_attention() {

@@ -42,6 +42,7 @@ mod staging;
 pub(super) use component::safe_component;
 #[cfg(not(target_arch = "wasm32"))]
 pub use {
+    inventory::InventoryJob,
     job::PackageJob,
     progress::{CANCELLED, Progress, Step},
 };
@@ -77,16 +78,31 @@ impl Session {
             _ => Err(super::bad(id, "it does not make a package")),
         }
     }
+
+    /// Takes what `package.inventory` with parameters `p` looks through out of the session.
+    /// [`InventoryJob::run`] then makes the inventory on any thread.
+    pub fn prepare_inventory(&self, p: &Value) -> Result<InventoryJob> {
+        match (super::str_param(p, "scope"), p.get("documents")) {
+            (None | Some("document"), None) => InventoryJob::of_active(self, p),
+            (Some("book"), _) | (None, Some(_)) => super::book::package::inventory(self, p),
+            (Some("document"), Some(_)) => Err(super::bad(INVENTORY, "`documents` are those of the book: leave out `scope`, or make it book")),
+            (Some(other), _) => Err(super::bad(INVENTORY, format!("`scope` is document or book, not {other}"))),
+        }
+    }
 }
 
 /// Makes the package of `job` now, or hands the job to [`Session::prepare_package`].
 #[cfg(not(target_arch = "wasm32"))]
-pub(super) fn run_or_defer(s: &mut Session, job: PackageJob) -> Result<Value> {
+pub(super) fn run_or_defer(s: &mut Session, mut job: PackageJob) -> Result<Value> {
     if matches!(s.deferred_package, Deferred::Asked) {
         s.deferred_package = Deferred::Ready(Box::new(job));
         return Ok(Value::Null);
     }
-    job.run(&Progress::default())
+    let progress = Progress::default();
+    job.begin(s, &progress);
+    let made = job.run(&progress);
+    progress.end(s);
+    made
 }
 
 pub fn specs() -> Vec<CommandSpec> {
@@ -128,12 +144,10 @@ fn inventory_enabled(s: &Session) -> std::result::Result<(), String> {
 
 #[cfg(not(target_arch = "wasm32"))]
 fn inventory_query(s: &mut Session, p: &Value) -> Result<Value> {
-    match (super::str_param(p, "scope"), p.get("documents")) {
-        (None | Some("document"), None) => inventory::active(s, p),
-        (Some("book"), _) | (None, Some(_)) => super::book::package::inventory(s, p),
-        (Some("document"), Some(_)) => Err(super::bad(INVENTORY, "`documents` are those of the book: leave out `scope`, or make it book")),
-        (Some(other), _) => Err(super::bad(INVENTORY, format!("`scope` is document or book, not {other}"))),
-    }
+    let job = s.prepare_inventory(p)?.knowing(std::mem::take(&mut s.link_checks));
+    let (found, checks) = job.run(&Progress::default());
+    s.link_checks = checks;
+    found
 }
 
 #[cfg(not(target_arch = "wasm32"))]

@@ -8,7 +8,9 @@ use crate::dialogs::Dialog;
 use crate::i18n::tr;
 
 /// The answer of `package.inventory`.
-const INVENTORY: &str = "inventory";
+pub(super) const INVENTORY: &str = "inventory";
+/// The number of the reading that brings the next one; not there when none is awaited.
+pub(super) const READING: &str = "reading";
 /// The uid of the document that was active when [`HERE`] was found.
 const ACTIVE: &str = "active";
 /// Which document of the book is the active one (its index).
@@ -16,19 +18,27 @@ const HERE: &str = "here";
 /// How a row of a closed document says why it can't be repaired.
 const OPEN_FIRST: &str = "Open the document to repair it";
 
-/// Reads what dialog `d` lists.
-pub(super) fn read(app: &mut DesignApp, d: &mut Dialog) -> Result<(), String> {
-    super::same_target(app, d)?;
-    let params = match d.s("scope").as_str() {
+/// The parameters of `package.inventory` for what dialog `d` is about.
+#[cfg(not(target_arch = "wasm32"))]
+pub(super) fn inventory_params(d: &Dialog) -> Value {
+    match d.s("scope").as_str() {
         "book" => json!({"scope": "book"}),
         "selected" => json!({"documents": d.fields.get("documents")}),
         _ => json!({"scope": "document"}),
-    };
-    let found = app.session.execute("package.inventory", &params).map_err(|e| e.to_string())?;
+    }
+}
+
+/// Takes `found`, the answer of `package.inventory`, for what dialog `d` lists.
+#[cfg(not(target_arch = "wasm32"))]
+pub(super) fn arrived(app: &DesignApp, d: &mut Dialog, found: Value) {
     d.fields.insert(INVENTORY.into(), found);
     d.fields.remove(ACTIVE);
     follow_active(app, d);
-    Ok(())
+}
+
+/// Whether there is anything to list yet.
+pub(super) fn is_read(d: &Dialog) -> bool {
+    d.fields.contains_key(INVENTORY)
 }
 
 /// Notes which document of the book is active, once another one became it: only its links can be repaired.

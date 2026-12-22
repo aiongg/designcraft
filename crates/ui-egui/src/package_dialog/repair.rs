@@ -47,12 +47,13 @@ fn rows(d: &Dialog, repair: Repair) -> Vec<&Value> {
 }
 
 pub(super) fn enabled(d: &Dialog, repair: Repair) -> bool {
-    !rows(d, repair).is_empty()
+    // Until the lists are read again they show what the last repair may have mended.
+    !d.fields.contains_key(lists::READING) && !rows(d, repair).is_empty()
 }
 
 /// Runs `repair` from the open Package dialog.
 pub(super) fn run(app: &mut DesignApp, repair: Repair) {
-    let Some(d) = app.ui.dialog.as_ref().filter(|d| d.id == ID) else { return };
+    let Some(d) = app.ui.dialog.as_ref().filter(|d| d.id == ID && enabled(d, repair)) else { return };
     let rows: Vec<Value> = rows(d, repair).into_iter().cloned().collect();
     let done = super::same_target(app, d).and_then(|()| match (repair, rows.first()) {
         (_, None) => Ok(Value::Null),
@@ -77,7 +78,7 @@ fn say(app: &mut DesignApp, text: &str) {
         app.status_announced(text);
         return;
     };
-    let text = lists::read(app, &mut d).err().unwrap_or_else(|| text.to_owned());
+    let text = super::read(app, &mut d).err().unwrap_or_else(|| text.to_owned());
     d.fields.insert("status".into(), json!(text));
     d.announce_status = true;
     app.ui.dialog = Some(d);
