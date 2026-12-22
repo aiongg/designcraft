@@ -2805,6 +2805,7 @@ dependencies = [
  "craft-prepress",
  "craft-print",
  "craft-proof",
+ "craft-psd",
  "craft-settings",
  "craft-svg",
  "craft-xls",
@@ -2838,6 +2839,7 @@ dependencies = [
  "thiserror 2.0.21",
  "unicode-segmentation",
  "wasm-bindgen-test",
+ "web-time",
  "zip",
 ]
 

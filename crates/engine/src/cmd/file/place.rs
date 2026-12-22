@@ -15,11 +15,12 @@ use super::place_incoming::{Incoming, missing_box, read_pages};
 use super::place_layout;
 use super::place_pages::drop_all;
 use crate::cmd::file_kind::{FileKind, has_artboards};
+use crate::cmd::graphic_layers::FileLayers;
 use crate::cmd::import_param::ImportParam;
 use crate::cmd::links::{FileLink, flat_raster, give_placed};
 use crate::cmd::native_links::Pending;
 use crate::cmd::place_target::{Holds, check_named, refuse_locked, target};
-use crate::cmd::{graphic_layers, imagecolor, page_list};
+use crate::cmd::{imagecolor, page_list};
 use crate::place_cursor::{PlacementChoices, STEP_LOAD, STEP_PLACE, STEP_REPLACE};
 
 pub(super) fn file_place(s: &mut Session, p: &Value) -> Result<Value> {
@@ -272,10 +273,11 @@ fn fill_frame(
     let same_kind = |g: &Graphic| !flat_raster(&mime) && d.assets.get(&g.asset).is_some_and(|a| a.mime == mime);
     let layer_options = old.filter(|(_, g)| same_kind(g)).and_then(|(_, g)| g.layer_options.clone());
     let hidden = old
+        .filter(|_| choices.is_none_or(|choices| !choices.layers_chosen))
         .filter(|(it, g)| it.has_pdf_layer_override() && same_kind(g))
         .filter(|(it, _)| {
             let bytes = new.as_ref().and_then(|a| a.data.load().ok());
-            bytes.is_some_and(|bytes| graphic_layers::still_applies(&bytes, &it.pdf_hidden_layers))
+            bytes.is_some_and(|bytes| FileLayers::read(&bytes).still_applies(&it.pdf_hidden_layers))
         })
         .map(|(it, _)| it.pdf_hidden_layers.clone());
     let old = old.map(|(_, g)| g.asset);

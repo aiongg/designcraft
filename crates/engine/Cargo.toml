@@ -49,6 +49,8 @@ log = { workspace = true }
 craft-xml = { workspace = true }
 craft-svg = { workspace = true }
 caseless = { workspace = true }
+# The clock of a browser build too.
+web-time = { workspace = true }
 unicode-segmentation = { workspace = true }
 # Zipped packages (file.openBytes); designcraft-format already builds it, on the web too.
 zip = { workspace = true }
@@ -67,6 +69,8 @@ same-file = { workspace = true }
 designcraft-engine = { workspace = true, features = ["testing"] }
 craft-xls = { workspace = true, features = ["test-support"] }
 designcraft-fonts = { workspace = true, features = ["testing"] }
+# Builds PSDs with layers for the placing tests.
+craft-psd = { workspace = true, features = ["test-support"] }
 # Writes password-protected PDFs for the placing tests.
 craft-pdf = { workspace = true, features = ["cos"] }
 zip = { workspace = true }

@@ -1,17 +1,19 @@
 //! The `import` parameter: how a file is read when it is placed or relinked.
 
-use std::collections::BTreeMap;
+use std::rc::Rc;
+use std::sync::Arc;
 
 use designcraft_doc::{Asset, ImportOptions, PdfCrop, PngBackground, UpdateLayers};
 use serde_json::{Map, Value};
 
 use super::clip_source::ClipChoice;
 use super::file_kind::FileKind;
-use super::{bad, graphic_layers, page_list};
+use super::graphic_layers::{FileChoice, FileLayers, LayerChanges, LayerChoice};
+use super::{bad, page_list};
 use crate::Result;
 
 /// The keys of `import`.
-const KEYS: [&str; 8] = ["pages", "crop", "transparentBackground", "layers", "updateLayers", "clip", "png", "layerComp"];
+const KEYS: [&str; 8] = ["pages", "crop", "transparentBackground", "layers", "layerComp", "updateLayers", "clip", "png"];
 const PNG_KEYS: [&str; 3] = ["transparency", "background", "gamma"];
 
 /// Import options as a command was given them, read but not yet checked against a file.
@@ -22,7 +24,7 @@ pub(crate) struct ImportParam {
     pages: Option<String>,
     crop: Option<PdfCrop>,
     transparent: Option<bool>,
-    layers: Option<BTreeMap<String, bool>>,
+    layers: LayerChoice,
     update_layers: Option<UpdateLayers>,
     clip: Option<ClipChoice>,
     png: Option<PngParam>,
@@ -45,9 +47,6 @@ impl ImportParam {
             Some(_) => return Err(bad(command, "`import` must be an object of import options")),
         };
         refuse_unknown(import, &KEYS, "import", command)?;
-        if given(import, "layerComp").is_some() {
-            return Err(bad(command, "this file has no layer comps"));
-        }
         // The older parameters say the same thing: two answers to one question are a mistake.
         for (old, key) in [("pdfPage", "pages"), ("layoutPage", "pages"), ("pdfCrop", "crop")] {
             if given(import, key).is_some() && p.get(old).is_some_and(|v| !v.is_null()) {
@@ -81,7 +80,10 @@ impl ImportParam {
             pages,
             crop,
             transparent: switch(import, "transparentBackground", command)?,
-            layers: given(import, "layers").map(|v| graphic_layers::changes_param(v, command)).transpose()?,
+            layers: LayerChoice {
+                comp: name(import, "layerComp", command)?.map(str::to_string),
+                changes: given(import, "layers").map(|v| LayerChanges::parse(v, command)).transpose()?,
+            },
             update_layers,
             clip: given(import, "clip").map(|v| ClipChoice::parse(v, command)).transpose()?,
             png,
@@ -94,13 +96,15 @@ impl ImportParam {
             return Err(bad(command, format!("`import` doesn't apply to {}", kind.noun())));
         }
         let pdf = matches!(kind, FileKind::Pdf | FileKind::Ai);
+        let layered = pdf || kind == FileKind::Psd;
         let bitmap = matches!(kind, FileKind::Psd | FileKind::Tiff | FileKind::Jpeg | FileKind::Png);
         let options = [
             ("pages", self.pages.is_some(), pdf || kind.is_document()),
             ("crop", self.crop.is_some(), pdf),
             ("transparentBackground", self.transparent.is_some(), pdf),
-            ("layers", self.layers.is_some(), pdf),
-            ("updateLayers", self.update_layers.is_some(), pdf),
+            ("layers", self.layers.changes.is_some(), layered),
+            ("layerComp", self.layers.comp.is_some(), kind == FileKind::Psd),
+            ("updateLayers", self.update_layers.is_some(), layered),
             ("clip", self.clip.is_some(), bitmap),
             ("png", self.png.is_some(), kind == FileKind::Png),
         ];
@@ -161,30 +165,23 @@ impl ImportParam {
         self.clip
     }
 
-    /// The layers to show and hide, by name.
-    pub(crate) fn layer_changes(&self) -> Option<&BTreeMap<String, bool>> {
-        self.layers.as_ref()
-    }
-
     /// Whether the layers to show were chosen, be it the ones the file shows.
     pub(crate) fn chooses_layers(&self) -> bool {
-        self.layers.is_some()
+        self.layers.is_given()
+    }
+
+    /// The layers chosen, for `file`. Refused when the file lacks the comp or a layer named, or its layers can't be changed.
+    pub(crate) fn layers_of(&self, file: &Rc<FileLayers>) -> Result<FileChoice> {
+        self.layers.for_file(file, &self.command)
     }
 
     /// The layers of `bytes` a placement hides by this choice; `None` without one, and for one that shows what the file
-    /// shows. Refused when the file lacks a layer named, or its layers can't be changed.
-    pub(crate) fn hidden_layers(&self, bytes: &[u8]) -> Result<Option<Vec<String>>> {
-        let Some(changes) = &self.layers else { return Ok(None) };
-        let layers = graphic_layers::file_layers(bytes);
-        let names: std::collections::HashSet<&str> = layers.iter().map(|layer| layer.name.as_str()).collect();
-        if let Some(name) = changes.keys().find(|name| !names.contains(name.as_str())) {
-            return Err(bad(&self.command, format!("the file has no layer named \"{name}\"")));
+    /// shows. Refused as by [`Self::layers_of`].
+    pub(crate) fn hidden_layers(&self, bytes: &Arc<Vec<u8>>) -> Result<Option<Vec<String>>> {
+        if !self.chooses_layers() {
+            return Ok(None);
         }
-        let hidden = graphic_layers::hidden_after(&layers, None, changes);
-        if let Some(hidden) = &hidden {
-            graphic_layers::check_choice(bytes, hidden, &self.command)?;
-        }
-        Ok(hidden)
+        Ok(self.layers_of(&Rc::new(FileLayers::read(bytes)))?.hidden(None))
     }
 }
 
