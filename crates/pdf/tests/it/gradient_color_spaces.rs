@@ -201,3 +201,27 @@ fn midpoints_are_written_as_stops_in_every_destination() {
     }
     eprintln!("midpoints checked");
 }
+
+/// The midpoint between a Lab and a CMYK stop in a print file is halfway between their inks: not a blend of the
+/// screen's colours turned into ink, which gives other inks and no warning.
+#[test]
+fn a_midpoint_beside_a_lab_stop_is_halfway_in_ink() {
+    use designcraft_color::cms;
+    use designcraft_pdf::{ColorConversion, OutputSettings};
+    let close = |a: &[f32], b: &[f32]| a.len() == b.len() && a.iter().zip(b).all(|(a, b)| (a - b).abs() < 0.01);
+    let (plum, yellow) = (Color::lab(45.0, 40.0, -20.0), Color::cmyk(0.0, 0.2, 0.9, 0.0));
+    let mut d = document(&[plum, yellow], GradientKind::Linear, 0.25, 1.0);
+    d.settings.intent = designcraft_doc::Intent::Print;
+    for (conversion, destination) in [(ColorConversion::None, ""), (ColorConversion::Destination, cms::GENERIC_CMYK)] {
+        let opts = PdfOptions { output: OutputSettings { conversion, destination: destination.into(), ..Default::default() }, ..Default::default() };
+        let [start, midpoint, end] = shading_numbers(&d, &opts);
+        let half: Vec<f32> = start.iter().zip(&end).map(|(a, b)| (a + b) / 2.0).collect();
+        assert!(midpoint.len() == 4 && close(&midpoint, &half), "{conversion:?}: {start:?} {midpoint:?} {end:?}");
+        if conversion == ColorConversion::None {
+            let own = cms::for_document(&d.color_profiles);
+            let [r, g, b] = [0, 1, 2].map(|i| (own.display_rgb(&plum)[i] + own.display_rgb(&yellow)[i]) / 2.0);
+            let through_rgb = own.to_cmyk(&Color::rgb(r, g, b), own.settings().intent);
+            assert!(!close(&through_rgb, &half), "the two blends differ for these colours");
+        }
+    }
+}
