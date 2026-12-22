@@ -188,6 +188,7 @@ impl Dialog {
                     "colorConversion": "none",
                     "destination": "",
                     "flatten": "",
+                    "ignoreSpreadOverrides": false,
                     "spreads": false,
                     "bleed": true,
                     "marksCrop": false,
@@ -1843,6 +1844,7 @@ pub fn open_print(app: &mut DesignApp) {
             "marksOffset": "6 pt",
             "standard": "none",
             "flatten": flatten,
+            "ignoreSpreadOverrides": false,
             "compressImages": false,
         }),
     ));
@@ -2337,6 +2339,10 @@ fn pdf_export_params(d: &Dialog) -> Value {
         "marks": marks_params(d),
     });
     params["flatten"] = print_choice(d, "flatten", json!(false));
+    // Sent only when on: the presets don't name it, and a preset picked here exports what its name does.
+    if d.b("ignoreSpreadOverrides") {
+        params["ignoreSpreadOverrides"] = json!(true);
+    }
     if let Some(output) = pdf_output_param(d) {
         params["output"] = output;
     }
@@ -2404,6 +2410,7 @@ pub(crate) fn print_params(d: &Dialog) -> Value {
     params["marks"] = marks;
     params["standard"] = print_choice(d, "standard", json!("none"));
     params["flatten"] = print_choice(d, "flatten", json!(false));
+    params["ignoreSpreadOverrides"] = json!(d.b("ignoreSpreadOverrides"));
     params["compressImages"] = json!(d.b("compressImages"));
     params
 }
@@ -5138,6 +5145,7 @@ fn confirm_part3(app: &mut DesignApp, d: Dialog) -> Result<Value, String> {
                 // A preset is remembered; settings made for this export alone are not.
                 app.ui.pdf_export.flatten = d.fields.get("flatten").and_then(Value::as_str).unwrap_or_default().to_owned();
                 app.ui.pdf_export.flatten_chosen = true;
+                app.ui.pdf_export.ignore_spread_overrides = d.b("ignoreSpreadOverrides");
                 app.ui.pdf_export.spreads = d.b("spreads");
                 app.ui.pdf_export.bleed = d.b("bleed");
                 app.ui.pdf_export.marks_crop = d.b("marksCrop");

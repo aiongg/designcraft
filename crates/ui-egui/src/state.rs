@@ -326,6 +326,9 @@ pub struct PdfExportSettings {
     /// falling back to the default flattener preset, while older builds still read `flatten = ""` cleanly).
     #[serde(default)]
     pub flatten_chosen: bool,
+    /// Transparency Flattener › Ignore Spread Overrides: `flatten` applies to every spread, also
+    /// those with a flattening of their own.
+    pub ignore_spread_overrides: bool,
     pub spreads: bool,
     pub bleed: bool,
     pub marks_crop: bool,
@@ -362,6 +365,7 @@ impl Default for PdfExportSettings {
             destination: String::new(),
             flatten: "".into(),
             flatten_chosen: false,
+            ignore_spread_overrides: false,
             spreads: false,
             bleed: true,
             marks_crop: false,

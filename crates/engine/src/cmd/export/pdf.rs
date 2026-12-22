@@ -186,6 +186,7 @@ pub(crate) fn options_for(id: &str, p: &Value, page_count: usize) -> Result<PdfO
         None => Standard::None,
     };
     let compatibility = compatibility_param(id, p, standard)?;
+    super::settings::ignore_spread_overrides(id, p)?;
     let created = match p.get("created") {
         None | Some(Value::Null) => None,
         Some(v) => Some(v.as_i64().ok_or_else(|| bad(id, "`created`: Unix seconds, an integer"))?),
