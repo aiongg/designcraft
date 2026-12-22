@@ -838,7 +838,13 @@ impl<'a> Check<'a> {
             self.moved.add(None, 1);
             self.resized.add(None, 1);
             self.scaled_text.add(None, u64::from(it.is_text_frame()));
-            return Ok(());
+            // One that only grazes the pages can also count as on the pasteboard, and locked ones there
+            // follow no page.
+            return if on {
+                self.whatever_its_page(&pages, spread, it, &was, &is, locked && locks)
+            } else {
+                self.one_scale(it, from, &was, &is).map(|_| ())
+            };
         };
         if locked && locks {
             return if self.followed(page, spread, was.iter().zip(&is)) { Ok(()) } else { Err(format!("is locked and went to {to:?}")) };
@@ -923,12 +929,23 @@ impl<'a> Check<'a> {
         Ok(())
     }
 
-    /// Rules 9 to 12 and 16 to 18, for an object free to follow the lines of `page`.
-    fn adjusted(&mut self, page: usize, spread: usize, it: &Item, from: Rect, was: &[Leaf], is: &[Leaf]) -> Result<(), String> {
-        let stays = |l: &Leaf| l.locked && !self.rules.ignore_locks;
-        if !self.followed(page, spread, was.iter().zip(is).filter(|(a, _)| stays(a))) {
-            return Err("has a locked member that moved".into());
+    /// What holds for an object close to where two pages meet, whichever of `pages` it belongs to.
+    fn whatever_its_page(&self, pages: &[usize], spread: usize, it: &Item, was: &[Leaf], is: &[Leaf], locked: bool) -> Result<(), String> {
+        let stays = |l: &Leaf| locked || self.stays(l);
+        if !pages.iter().any(|&i| self.followed(i, spread, was.iter().zip(is).filter(|(a, _)| stays(a)))) {
+            return Err("is locked, or holds a locked member, and followed no page".into());
         }
+        if locked { Ok(()) } else { self.one_scale(it, hull(was.iter().flat_map(|l| &l.points)), was, is).map(|_| ()) }
+    }
+
+    fn stays(&self, l: &Leaf) -> bool {
+        l.locked && !self.rules.ignore_locks
+    }
+
+    /// The scale and translation of an object along each axis: one for all its free members, with
+    /// no shear, in proportion where its shape asks for it, and none where it may not resize.
+    fn one_scale(&self, it: &Item, from: Rect, was: &[Leaf], is: &[Leaf]) -> Result<[(f64, f64); 2], String> {
+        let stays = |l: &Leaf| self.stays(l);
         let free = |of: &[Leaf], axis: usize| -> Vec<f64> {
             let points = was.iter().zip(of).filter(|(a, _)| !stays(a)).flat_map(|(_, l)| &l.points);
             points.map(|p| if axis == 0 { p.x } else { p.y }).collect()
@@ -940,17 +957,31 @@ impl<'a> Check<'a> {
                 return Err(format!("has no size or is inverted: scale {s:?}, axis {axis}"));
             }
         }
-        let extents = [(from.x0, from.x1), (from.y0, from.y1)];
-        let sizes = extents.map(|e| e.1 - e.0);
-        let resize = self.rules.allow_resize || it.is_text_frame();
-        let proportional = was.iter().any(|l| l.name == "turned" || l.name == "oval");
+        let sizes = [from.width(), from.height()];
+        let (resize, proportional) = self.freedom(it, was);
         if proportional && (scale[0].0 - scale[1].0).abs() * sizes[0].max(sizes[1]) > TOLERANCE {
             return Err(format!("lost its proportions: {} across, {} down", scale[0].0, scale[1].0));
         }
         if !resize && (0..2).any(|k| (scale[k].0 - 1.0).abs() * sizes[k] > TOLERANCE) {
             return Err(format!("may not resize and was scaled {scale:?}"));
         }
+        Ok(scale)
+    }
 
+    /// Whether an object may resize, and whether it keeps its proportions.
+    fn freedom(&self, it: &Item, was: &[Leaf]) -> (bool, bool) {
+        (self.rules.allow_resize || it.is_text_frame(), was.iter().any(|l| l.name == "turned" || l.name == "oval"))
+    }
+
+    /// Rules 9 to 12 and 16 to 18, for an object free to follow the lines of `page`.
+    fn adjusted(&mut self, page: usize, spread: usize, it: &Item, from: Rect, was: &[Leaf], is: &[Leaf]) -> Result<(), String> {
+        if !self.followed(page, spread, was.iter().zip(is).filter(|(a, _)| self.stays(a))) {
+            return Err("has a locked member that moved".into());
+        }
+        let scale = self.one_scale(it, from, was, is)?;
+        let (resize, proportional) = self.freedom(it, was);
+        let extents = [(from.x0, from.x1), (from.y0, from.y1)];
+        let sizes = extents.map(|e| e.1 - e.0);
         let zone = self.rules.snap_zone;
         let down = &self.tables[page][1];
         let filled = [0, 1].map(|axis| fills(extents[axis], &self.page_edges(page, axis)));
