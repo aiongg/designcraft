@@ -185,11 +185,12 @@ pub(super) fn copy_pages(d: &mut Document, src: &Document, pages: &[usize], at: 
     let (parents, parent_items, mut stories) = adopt_parents(d, src, &pages, op)?;
 
     // The pages, in their order and together, with the size, margins and columns they had.
-    let copies: Vec<(usize, PageId)> = pages.iter().copied().zip(d.insert_pages(at.checked_sub(1), pages.len(), None)?).collect();
+    let owners = d.page_owners();
+    let copies: Vec<(usize, PageId)> = pages.iter().copied().zip(d.insert_pages_owned(&owners, at.checked_sub(1), pages.len(), None)?).collect();
     if copies.len() != pages.len() {
         return Err(bad(COPY, "inserting a page failed"));
     }
-    d.group_copies(&d.page_owners(), &src.copy_groups(&copies));
+    d.group_copies(&owners, &src.copy_groups(&copies));
     // A hidden spread that goes with all its pages stays hidden; single pages of one are shown.
     let whole = |abs: usize| {
         let Some((si, pi)) = src.page_loc(abs) else { return false };
@@ -197,12 +198,12 @@ pub(super) fn copy_pages(d: &mut Document, src: &Document, pages: &[usize], at: 
         src.spreads.get(si).is_some_and(|sp| sp.hidden && (first..first.saturating_add(sp.pages.len())).all(|p| pages.binary_search(&p).is_ok()))
     };
     let hidden: std::collections::HashSet<PageId> = copies.iter().filter(|(abs, _)| whole(*abs)).map(|(_, id)| *id).collect();
-    d.hide_pages(&d.page_owners(), &d.pages().filter(|(_, _, pg)| hidden.contains(&pg.id)).map(|(abs, _, _)| abs).collect::<Vec<_>>());
+    d.hide_pages(&owners, &d.pages().filter(|(_, _, pg)| hidden.contains(&pg.id)).map(|(abs, _, _)| abs).collect::<Vec<_>>());
     for &(abs, id) in &copies {
         let Some(from) = src.page(abs) else { continue };
         // The other pages of its spread keep their objects and guides when its width changes.
         if let Some((si, pi)) = page_loc_by_id(d, id) {
-            super::pages::resize_spread_page(d, SpreadRef::Doc(si), pi, (Some(from.width), Some(from.height)), 0, None);
+            super::pages::resize_spread_page(d, SpreadRef::Doc(si), pi, (Some(from.width), Some(from.height)), 0, &owners, None);
         }
         let Some((si, pi)) = page_loc_by_id(d, id) else { continue };
         let pg = &mut Arc::make_mut(&mut d.spreads[si]).pages[pi];

@@ -292,6 +292,7 @@ fn duplicate_spreads(d: &mut designcraft_doc::Document, requested_spreads: &[usi
         return Err(bad(ID, "no such page"));
     }
     let src_doc = d.clone();
+    let mut owners = d.page_owners();
     let mut sources = Vec::with_capacity(requested_spreads.len());
     for &si in requested_spreads {
         let sp = src_doc.spreads.get(si).cloned().ok_or_else(|| bad(ID, "no such spread"))?;
@@ -311,12 +312,12 @@ fn duplicate_spreads(d: &mut designcraft_doc::Document, requested_spreads: &[usi
                 .unwrap_or_else(|| d.page_count().saturating_sub(1))
         };
         let parent = sp.pages.first().and_then(|pg| pg.parent);
-        let dst_ids = d.insert_pages(Some(after), sp.pages.len(), parent)?;
+        let dst_ids = d.insert_pages_owned(&owners, Some(after), sp.pages.len(), parent)?;
         if let Some(&id) = dst_ids.first() {
             first_copy_id.get_or_insert(id);
         }
         // Pages that don't shuffle are inserted one to a spread: the copy is one spread.
-        d.group_copies(&d.page_owners(), &[dst_ids.iter().copied().zip(sp.pages.iter().map(|pg| pg.side)).collect()]);
+        d.group_copies(&owners, &[dst_ids.iter().copied().zip(sp.pages.iter().map(|pg| pg.side)).collect()]);
         copied.push((sp, dst_ids));
     }
     // Pass 2: settle every copied page's dimensions and spread layout first, then offset guides from final `pg.x`.
@@ -327,7 +328,7 @@ fn duplicate_spreads(d: &mut designcraft_doc::Document, requested_spreads: &[usi
         copy_copied_spread_guides(d, sp, dst_ids);
     }
     // Pass 3: duplicate all copied items in a single batch so cross-spread threads and cross-references stay linked.
-    let mut placed = Vec::new();
+    let (mut placed, mut on) = (Vec::new(), Vec::new());
     for (sp, dst_ids) in &copied {
         let mut dst_pages = Vec::with_capacity(dst_ids.len());
         for &dst_id in dst_ids {
@@ -335,24 +336,27 @@ fn duplicate_spreads(d: &mut designcraft_doc::Document, requested_spreads: &[usi
                 .spreads
                 .iter()
                 .enumerate()
-                .find_map(|(nsi, nsp)| nsp.pages.iter().find(|pg| pg.id == dst_id).map(|pg| (nsi, pg.x)))
+                .find_map(|(nsi, nsp)| nsp.pages.iter().find(|pg| pg.id == dst_id).map(|pg| (nsi, pg.x, dst_id)))
                 .ok_or_else(|| bad(ID, "insert failed"))?;
             dst_pages.push(loc);
         }
         for it in &sp.items {
-            let pi = sp.page_at_x(it.bounds().center().x).unwrap_or(0);
+            let pi = owners.page_on(sp, it).unwrap_or(0);
             let Some(src_pg) = sp.pages.get(pi) else { continue };
-            let Some(&(nsi, dst_x)) = dst_pages.get(pi) else { continue };
+            let Some(&(nsi, dst_x, dst_id)) = dst_pages.get(pi) else { continue };
             let dx = dst_x - src_pg.x;
             placed.push((it.id, designcraft_doc::SpreadRef::Doc(nsi), designcraft_geom::Vec2::new(dx, 0.0)));
+            on.push(dst_id);
         }
     }
-    crate::cmd::object::duplicate_from_placed(d, &src_doc, &placed)?;
+    for (copy, page) in crate::cmd::object::duplicate_from_placed(d, &src_doc, &placed)?.into_iter().zip(on) {
+        owners.record(copy, page);
+    }
     if let (Some(to), Some((_, dst_ids))) = (to, copied.first()) {
         let copy = d.page_positions(dst_ids);
         // `to` counts pages without the copy.
         let gap = if copy.first().is_some_and(|first| to < *first) { to } else { to + copy.len() };
-        d.move_pages(&copy, gap)?;
+        d.move_pages_owned(&owners, &copy, gap)?;
         return Ok(json!({"page": to}));
     }
     let page = first_copy_id.and_then(|id| d.pages().find(|(_, _, pg)| pg.id == id).map(|(abs, _, _)| abs)).unwrap_or(0);

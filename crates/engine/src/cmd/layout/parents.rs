@@ -327,7 +327,7 @@ pub(super) fn parent_page_size(s: &mut crate::Session, p: &Value) -> Result<Valu
     let mode = adjust_mode(ID, p, &s.doc()?.doc)?;
     s.edit(|d, _| {
         let before = (mode != AdjustMode::Off).then(|| LayoutSnapshot::take(d, mode));
-        super::pages::resize_spread_page(d, designcraft_doc::SpreadRef::Parent(si), pi, (w, h), anchor, before.as_ref());
+        super::pages::resize_spread_page(d, designcraft_doc::SpreadRef::Parent(si), pi, (w, h), anchor, &Default::default(), before.as_ref());
         d.sync_parent_margins();
         let opts = AdjustOptions::from(&d.settings.layout_adjustment);
         let adjusted = before.map(|b| adjust_layout(ID, d, &b, &opts)).transpose()?;

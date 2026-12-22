@@ -332,16 +332,17 @@ fn copy_records(dst: &mut Document, src: &Document, table: &Table, selected: &[u
         .filter(|t| t.saturating_add(first_new) <= MAX_MERGED_PAGES)
         .ok_or_else(|| bad("data.merge", format!("the merge would make more than {MAX_MERGED_PAGES} pages")))?;
     let parent = src.page(0).and_then(|p| p.parent);
-    let new = dst.insert_pages(Some(first_new.saturating_sub(1)), total, parent)?;
+    let owners = dst.page_owners();
+    let new = dst.insert_pages_owned(&owners, Some(first_new.saturating_sub(1)), total, parent)?;
     let first_new = dst.page_positions(&new).first().copied().unwrap_or(first_new);
     // Pages that don't shuffle: each record has the spreads of the template.
     let groups: Vec<_> =
         new.chunks(n).flat_map(|record| src.copy_groups(&record.iter().enumerate().map(|(i, id)| (i, *id)).collect::<Vec<_>>())).collect();
-    dst.group_copies(&dst.page_owners(), &groups);
+    dst.group_copies(&owners, &groups);
     // Every record hides the pages the template hides.
     let hidden = src.hidden_pages();
     let copies: Vec<usize> = (0..rest).flat_map(|k| hidden.iter().map(move |i| (first_new + k * n).saturating_add(*i))).collect();
-    dst.hide_pages(&dst.page_owners(), &copies);
+    dst.hide_pages(&owners, &copies);
     let dst_starts = spread_starts(dst);
     let src_starts = spread_starts(src);
     for (k, &idx) in selected.iter().skip(1).enumerate() {
@@ -426,10 +427,11 @@ fn tile_records(dst: &mut Document, src: &Document, table: &Table, selected: &[u
     if plan.pages > 1 {
         let parent = src.page(0).and_then(|p| p.parent);
         let template = src.page(0).cloned();
-        let new = dst.insert_pages(Some(0), plan.pages.saturating_sub(1), parent)?;
+        let owners = dst.page_owners();
+        let new = dst.insert_pages_owned(&owners, Some(0), plan.pages.saturating_sub(1), parent)?;
         pages.extend(dst.page_positions(&new));
         if src.spreads.first().is_some_and(|sp| sp.hidden) {
-            dst.hide_pages(&dst.page_owners(), pages.get(1..).unwrap_or_default());
+            dst.hide_pages(&owners, pages.get(1..).unwrap_or_default());
         }
         if let Some(pg) = template {
             let starts = spread_starts(dst);
