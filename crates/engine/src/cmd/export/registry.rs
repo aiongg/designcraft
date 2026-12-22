@@ -21,7 +21,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "{} → {jobs: [as file.export.job]} — the background exports of this session, oldest first; finished ones stay until dismissed, at most 50",
             always, super::jobs::list_cmd),
         cmd!(query "file.export.job", "Export Job", [], None,
-            "{id} → {id, command, format, title, documentUid, state: queued|running|saving|done|failed|cancelled, cancelling, progress: {done, total, label}, path, bytes, warnings, error, failedPage, failedItem, hints, startedAt, finishedAt (Unix seconds), needsDecision?, result?: what the command returned}. The job has ended when `state` is done, failed or cancelled",
+            "{id} → {id, command, format, title, documentUid, state: queued|running|saving|done|failed|cancelled, cancelling, progress: {done, total, label}, path, bytes, warnings, error, failedPage (its place in the export), failedPageName, failedItem, hints, startedAt, finishedAt (Unix seconds), needsDecision?, result?: what the command returned}. The job has ended when `state` is done, failed or cancelled",
             always, super::jobs::job_cmd),
         cmd!(query "file.export.cancel", "Cancel Export", [], None,
             "{id} → {cancelled: true}: the job writes nothing. A queued job ends at once, a running one at its next page or stage. Refused when it is already saving or finished",

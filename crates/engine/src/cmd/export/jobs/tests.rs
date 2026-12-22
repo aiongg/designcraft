@@ -180,10 +180,15 @@ fn a_failed_export_leaves_no_files() {
     let path = file(&dir, "x.html");
     let mut s = session_with_pages(1);
     let failing = queue_run(&mut s, &path, |s, p| {
-        step(Step::Page { number: 7, of: 9 })?;
+        step_named(Step::Page { number: 7, of: 9 }, "xi")?;
         two(s, p)?;
         blame(ExportErrorKind::Image, Some("photo.jpg"));
         Err(EngineError::Other("unreadable image".into()))
+    });
+    let after_the_pages = queue_run(&mut s, &path, |_, _| {
+        step(Step::Page { number: 9, of: 9 })?;
+        step(Step::Finishing)?;
+        Err(EngineError::Other("a check of the whole file".into()))
     });
     let panicking = queue_run(&mut s, &path, |s, p| {
         two(s, p)?;
@@ -192,7 +197,10 @@ fn a_failed_export_leaves_no_files() {
     s.wait_for_exports();
     let job = s.export_job(failing).unwrap();
     assert_eq!((job.state, job.failed_page, job.failed_item.as_deref()), (JobState::Failed, Some(7), Some("photo.jpg")));
+    assert_eq!(job.failed_page_name.as_deref(), Some("xi"));
     assert!(job.hints.contains(&"images"), "{:?}", job.hints);
+    let job = s.export_job(after_the_pages).unwrap();
+    assert_eq!((job.state, job.failed_page), (JobState::Failed, None), "the last page is not to blame");
     let job = s.export_job(panicking).unwrap();
     assert!(job.state == JobState::Failed && job.error.as_deref().is_some_and(|e| e.contains("a bug in a writer")), "{job:?}");
     assert!(names(&dir).is_empty(), "{:?}", names(&dir));
