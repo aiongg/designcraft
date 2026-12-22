@@ -1,35 +1,34 @@
 //! Float pixels over a part of the canvas, single channels read into them, and the budget both
 //! are charged to.
 
+use craft_psd::compression::MAX_DECODED_BYTES;
 use craft_psd::header::{Header, row_bytes};
-use craft_psd::{ChannelData, Compression, PsdError, Rect, Result, RowDecoder};
+use craft_psd::{ChannelData, Compression, PsdError, Rect, RowDecoder};
 
-use crate::{Limits, cost};
+use crate::Error;
+
+/// Pixels handled between two asks of the stop check, or one row when it has more.
+pub(crate) const STRIP_PIXELS: usize = 1 << 16;
+
+/// Encoded rows are decoded about this many bytes at a time, with an ask before each.
+const STRIP_BYTES: usize = 1 << 20;
 
 /// The most bytes deflate gets out of one.
 const MAX_ZIP_RATIO: u64 = 1032;
-
-/// How far past its plane a ZIP channel may inflate before `craft_psd` refuses it.
-const ZIP_PADDING: u64 = 1 << 20;
-
-/// Encoded rows are decoded about this many bytes at a time.
-const CHUNK_BYTES: usize = 1 << 20;
 
 /// Why drawing stopped.
 pub(crate) enum Fail {
     /// The stored data of the layer being drawn is damaged. It costs that layer only.
     Damaged,
-    /// The picture can't be finished: past a limit, out of memory or the source can't be read.
-    Stop(PsdError),
+    /// There will be no picture.
+    End(Error),
 }
 
-pub(crate) type Drawn<T> = std::result::Result<T, Fail>;
+pub(crate) type Drawn<T> = Result<T, Fail>;
 
-impl From<PsdError> for Fail {
-    /// An error of this crate's own: a limit or the memory. What decoding a layer returns goes
-    /// through [`Fail::decoding`].
-    fn from(e: PsdError) -> Self {
-        Fail::Stop(e)
+impl From<Error> for Fail {
+    fn from(e: Error) -> Self {
+        Fail::End(e)
     }
 }
 
@@ -38,41 +37,42 @@ impl Fail {
     /// a layer may claim, so passing them is damage too.
     fn decoding(e: PsdError) -> Self {
         match e {
-            PsdError::OutOfMemory(_) | PsdError::Read(_) => Fail::Stop(e),
+            PsdError::OutOfMemory(_) | PsdError::Read(_) => Fail::End(e.into()),
             _ => Fail::Damaged,
         }
     }
 
-    pub(crate) fn into_error(self) -> PsdError {
+    pub(crate) fn into_error(self) -> Error {
         match self {
-            Fail::Damaged => PsdError::Invalid("damaged layer data".into()),
-            Fail::Stop(e) => e,
+            Fail::Damaged => PsdError::Invalid("damaged layer data".into()).into(),
+            Fail::End(e) => e,
         }
     }
 }
 
-/// What is left of the caller's [`Limits`].
-pub(crate) struct Budget {
+/// What the caller still allows: bytes of memory, and going on at all.
+pub(crate) struct Budget<'a> {
     memory: u64,
-    work: u64,
+    stop: &'a dyn Fn() -> bool,
 }
 
-impl Budget {
-    pub(crate) fn new(limits: &Limits) -> Self {
-        Budget { memory: limits.memory, work: limits.work }
+impl<'a> Budget<'a> {
+    pub(crate) fn new(memory: u64, stop: &'a dyn Fn() -> bool) -> Self {
+        Budget { memory, stop }
     }
 
-    /// A new allowance of work, for drawing everything once more.
-    pub(crate) fn renew(&mut self, work: u64) {
-        self.work = work;
+    /// Asks the caller's stop check. Every step starts with it: a record, up to
+    /// [`crate::scene::BLOCKS`] of its blocks, a layer or group, a channel, a strip of rows.
+    pub(crate) fn step(&self) -> Result<(), Error> {
+        if (self.stop)() { Err(Error::Stopped) } else { Ok(()) }
     }
 
     /// Whether `bytes` more would fit, without taking them.
-    pub(crate) fn fits(&self, bytes: u64) -> Result<()> {
-        if bytes <= self.memory { Ok(()) } else { Err(PsdError::LimitExceeded("compositing needs more memory than its limit")) }
+    pub(crate) fn fits(&self, bytes: u64) -> Result<(), Error> {
+        if bytes <= self.memory { Ok(()) } else { Err(PsdError::LimitExceeded("compositing needs more memory than its limit").into()) }
     }
 
-    pub(crate) fn take(&mut self, bytes: u64) -> Result<()> {
+    pub(crate) fn take(&mut self, bytes: u64) -> Result<(), Error> {
         self.fits(bytes)?;
         self.memory -= bytes;
         Ok(())
@@ -90,30 +90,36 @@ impl Budget {
     pub(crate) fn give(&mut self, bytes: u64) {
         self.memory = self.memory.saturating_add(bytes);
     }
-
-    /// Charges `count` steps of `weight` each ([`cost`]). Called before they are done.
-    pub(crate) fn work(&mut self, count: u64, weight: u64) -> Result<()> {
-        self.work =
-            self.work.checked_sub(count.saturating_mul(weight)).ok_or(PsdError::LimitExceeded("compositing needs more work than its limit"))?;
-        Ok(())
-    }
 }
 
-/// `n` copies of `value`, their bytes taken from `budget`.
-pub(crate) fn filled<T: Clone>(n: u64, value: T, budget: &mut Budget) -> Result<Vec<T>> {
-    let bytes = n.saturating_mul(size_of::<T>() as u64);
-    budget.take(bytes)?;
-    budget.work(1, cost::BUFFER)?;
-    budget.work(bytes, cost::FILLED_BYTE)?;
+/// `part` a strip of whole rows at a time, top to bottom. Ask before working on each.
+pub(crate) fn strips(part: Rect) -> impl Iterator<Item = Rect> {
+    let rows = (STRIP_PIXELS / width(part).max(1)).max(1);
+    (part.top..part.bottom).step_by(rows).map(move |top| Rect { top, bottom: top.saturating_add(rows as i32).min(part.bottom), ..part })
+}
+
+/// Room for `n` values, their bytes taken from `budget`.
+fn reserved<T>(n: u64, budget: &mut Budget<'_>) -> Result<Vec<T>, Error> {
+    budget.take(n.saturating_mul(size_of::<T>() as u64))?;
     let n = usize::try_from(n).map_err(|_| PsdError::LimitExceeded("compositing buffer exceeds the address space"))?;
     let mut out = Vec::new();
     out.try_reserve_exact(n).map_err(|_| PsdError::OutOfMemory("not enough memory to composite the layers"))?;
-    out.resize(n, value);
+    Ok(out)
+}
+
+/// `n` copies of `value`, their bytes taken from `budget`.
+pub(crate) fn filled<T: Copy>(n: u64, value: T, budget: &mut Budget<'_>) -> Result<Vec<T>, Error> {
+    let mut out = reserved(n, budget)?;
+    while (out.len() as u64) < n {
+        budget.step()?;
+        let more = (n - out.len() as u64).min(STRIP_PIXELS as u64) as usize;
+        out.resize(out.len() + more, value);
+    }
     Ok(out)
 }
 
 /// Gives the bytes of a buffer from [`filled`] back.
-pub(crate) fn release<T>(buffer: Vec<T>, budget: &mut Budget) {
+pub(crate) fn release<T>(buffer: Vec<T>, budget: &mut Budget<'_>) {
     budget.give((buffer.len() as u64).saturating_mul(size_of::<T>() as u64));
 }
 
@@ -132,11 +138,11 @@ pub(crate) fn union(a: Rect, b: Rect) -> Rect {
     }
 }
 
-pub(crate) fn width(r: Rect) -> usize {
+fn width(r: Rect) -> usize {
     r.width().max(0) as usize
 }
 
-pub(crate) fn height(r: Rect) -> usize {
+fn height(r: Rect) -> usize {
     r.height().max(0) as usize
 }
 
@@ -152,18 +158,28 @@ pub(crate) struct Buffer<const N: usize> {
 }
 
 impl<const N: usize> Buffer<N> {
-    pub(crate) fn new(rect: Rect, value: [f32; N], budget: &mut Budget) -> Result<Self> {
+    pub(crate) fn new(rect: Rect, value: [f32; N], budget: &mut Budget<'_>) -> Result<Self, Error> {
         Ok(Buffer { rect, px: filled(area(rect), value, budget)? })
     }
 
-    /// The part of `self` over `rect`.
-    pub(crate) fn copy(&self, rect: Rect, budget: &mut Budget) -> Result<Self> {
-        let mut out = Buffer::new(rect, [0.0; N], budget)?;
-        out.zip(self, cost::COPIED, budget, |d, s, _, _| *d = *s)?;
-        Ok(out)
+    /// What each of `bufs` has in `part`. They are copied together, a strip at a time.
+    pub(crate) fn copies(bufs: &[&mut Buffer<N>], part: Rect, budget: &mut Budget<'_>) -> Result<Vec<Self>, Error> {
+        let mut copies = Vec::with_capacity(bufs.len());
+        for buf in bufs {
+            let rect = intersect(part, buf.rect);
+            copies.push(Buffer { rect, px: reserved(area(rect), budget)? });
+        }
+        for strip in strips(part) {
+            budget.step()?;
+            for (copy, buf) in copies.iter_mut().zip(bufs) {
+                let both = intersect(strip, copy.rect);
+                (both.top..both.bottom).for_each(|y| copy.px.extend_from_slice(buf.row(y, both.left, both.right)));
+            }
+        }
+        Ok(copies)
     }
 
-    pub(crate) fn release(self, budget: &mut Budget) {
+    pub(crate) fn release(self, budget: &mut Budget<'_>) {
         release(self.px, budget);
     }
 
@@ -177,43 +193,39 @@ impl<const N: usize> Buffer<N> {
     }
 
     /// Pixels `left..right` of row `y`; empty when they aren't all in the buffer.
-    pub(crate) fn row(&self, y: i32, left: i32, right: i32) -> &[[f32; N]] {
+    fn row(&self, y: i32, left: i32, right: i32) -> &[[f32; N]] {
         self.px.get(self.span(y, left, right)).unwrap_or(&[])
     }
 
-    pub(crate) fn row_mut(&mut self, y: i32, left: i32, right: i32) -> &mut [[f32; N]] {
+    fn row_mut(&mut self, y: i32, left: i32, right: i32) -> &mut [[f32; N]] {
         let span = self.span(y, left, right);
         self.px.get_mut(span).unwrap_or(&mut [])
     }
 
-    /// Multiplies each pixel's alpha by its value of `shown`, row by row.
-    pub(crate) fn mask(&mut self, shown: &[f32], budget: &mut Budget) -> Result<()> {
-        budget.work(self.px.len() as u64, cost::MASKED)?;
-        for (p, k) in self.px.iter_mut().zip(shown) {
+    /// Multiplies the alpha of each pixel of `strip`, which has whole rows of the buffer, by its
+    /// value of `shown`.
+    pub(crate) fn mask(&mut self, strip: Rect, shown: &[f32]) {
+        let first = index_in(self.rect, strip.left, strip.top);
+        for (p, k) in self.px.iter_mut().skip(first).zip(shown) {
             p[N - 1] *= k;
         }
-        Ok(())
     }
 
-    /// Calls `f(own pixel, src's pixel, x, y)` wherever both buffers have one, at `weight` each.
-    pub(crate) fn zip(
-        &mut self,
-        src: &Buffer<N>,
-        weight: u64,
-        budget: &mut Budget,
-        mut f: impl FnMut(&mut [f32; N], &[f32; N], i32, i32),
-    ) -> Result<()> {
-        let both = intersect(self.rect, src.rect);
-        budget.work(area(both), weight)?;
-        budget.work(height(both) as u64, cost::ROW)?;
+    /// Calls `f(own pixel, src's pixel, x, y)` wherever both buffers have one in `within`.
+    pub(crate) fn zip(&mut self, src: &Buffer<N>, within: Rect, mut f: impl FnMut(&mut [f32; N], &[f32; N], i32, i32)) {
+        let both = intersect(within, intersect(self.rect, src.rect));
         for y in both.top..both.bottom {
             let from = src.row(y, both.left, both.right);
             for ((x, d), s) in (both.left..).zip(self.row_mut(y, both.left, both.right)).zip(from) {
                 f(d, s, x, y);
             }
         }
-        Ok(())
     }
+}
+
+/// Where the pixel at (`x`, `y`) of `part` is in a list of its pixels, row by row.
+pub(crate) fn index_in(part: Rect, x: i32, y: i32) -> usize {
+    (y - part.top) as usize * width(part) + (x - part.left) as usize
 }
 
 /// One stored channel, open for reading.
@@ -226,37 +238,28 @@ pub(crate) struct Plane<'a> {
 
 impl<'a> Plane<'a> {
     /// `rect` is the area the channel covers, as the file gives it: any size and place.
-    pub(crate) fn open(channel: &'a ChannelData, rect: Rect, header: &Header, budget: &mut Budget) -> Drawn<Self> {
-        budget.work(1, cost::OPEN)?;
+    pub(crate) fn open(channel: &'a ChannelData, rect: Rect, header: &Header, budget: &mut Budget<'_>) -> Drawn<Self> {
+        budget.step()?;
         let (w, h) = rect.size().map_err(Fail::decoding)?;
         let encoded = channel.encoded_len();
-        // Every encoded byte is charged here: a row can hold any number that give no samples, and
-        // which rows do shows only when they are read. The planes are read once per opening.
         let held = match channel.compression {
             // The decoder inflates the whole plane, beside the encoded bytes.
             Some(Compression::Zip | Compression::ZipPrediction) => {
                 let plane = (row_bytes(w, header.depth) as u64).saturating_mul(h as u64);
                 // A claim the bytes can't fill is damage, not a large layer.
-                let most = encoded.saturating_mul(MAX_ZIP_RATIO);
-                if plane > most {
+                if plane > encoded.saturating_mul(MAX_ZIP_RATIO) {
                     return Err(Fail::Damaged);
                 }
-                budget.work(1, cost::ZIP_OPEN)?;
-                budget.work(encoded, cost::ZIP_BYTE)?;
-                budget.work(most.min(plane.saturating_add(ZIP_PADDING)), cost::INFLATED_BYTE)?;
-                if channel.compression == Some(Compression::ZipPrediction) {
-                    budget.work(plane, cost::PREDICTED_BYTE)?;
+                if plane > MAX_DECODED_BYTES {
+                    return Err(Fail::End(PsdError::LimitExceeded("a layer's channel is larger than can be decoded").into()));
                 }
                 plane.saturating_add(encoded)
             }
             Some(Compression::Rle) => {
-                budget.work(h as u64, cost::TABLE_ROW)?;
-                budget.work(encoded, cost::RLE_BYTE)?;
                 // A table of row lengths and one of offsets, and rows read from a source.
                 let rows = if channel.stored.is_some() { encoded } else { 0 };
                 (h as u64).saturating_mul(16).saturating_add(rows)
             }
-            // Raw rows are charged as they are read, like the decoded rows of the others.
             _ => 0,
         };
         budget.take(held)?;
@@ -264,13 +267,13 @@ impl<'a> Plane<'a> {
         Ok(Plane { decoder, rect, depth: header.depth, held })
     }
 
-    pub(crate) fn close(self, budget: &mut Budget) {
+    pub(crate) fn close(self, budget: &mut Budget<'_>) {
         budget.give(self.held);
     }
 
     /// Calls `f(index, sample)` for every sample inside `within`, with its row-major index there
     /// and its value in 0..1.
-    pub(crate) fn read(&self, within: Rect, budget: &mut Budget, mut f: impl FnMut(usize, f32)) -> Drawn<()> {
+    pub(crate) fn read(&self, within: Rect, budget: &Budget<'_>, mut f: impl FnMut(usize, f32)) -> Drawn<()> {
         let part = intersect(within, self.rect);
         let stride = self.decoder.row_bytes();
         if part.is_empty() || stride == 0 {
@@ -281,13 +284,10 @@ impl<'a> Plane<'a> {
         let first = (i64::from(part.top) - i64::from(self.rect.top)) as usize;
         let left = (i64::from(part.left) - i64::from(self.rect.left)) as usize * bytes;
         let (rows, columns) = (height(part), width(part) * bytes);
-        budget.work((stride as u64).saturating_mul(rows as u64), cost::ROW_BYTE)?;
-        budget.work(area(part), cost::SAMPLE)?;
-        budget.work(rows as u64, cost::ROW)?;
-        let step = (CHUNK_BYTES / stride).max(1);
+        let step = (STRIP_BYTES / stride).max(1);
         let mut done = 0;
         while done < rows {
-            budget.work(1, cost::CHUNK)?;
+            budget.step()?;
             let n = step.min(rows - done);
             let chunk = self.decoder.rows(first + done, first + done + n).map_err(Fail::decoding)?;
             for (k, row) in chunk.chunks_exact(stride).enumerate() {

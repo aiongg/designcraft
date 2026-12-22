@@ -17,8 +17,6 @@ use craft_fill_blend::{FillMode, FillOptions, partial_pixel};
 use craft_psd::BlendMode;
 use craft_psd::float::srgb_encode;
 
-use crate::cost;
-
 /// How a layer's pixels go onto what is below them.
 #[derive(Clone, Copy)]
 pub(crate) struct Paint {
@@ -42,26 +40,6 @@ impl Paint {
     /// How much of the backdrop a pixel of `alpha` covers.
     fn shown(&self, alpha: f32) -> f32 {
         alpha * self.opacity * if self.partial().is_some() { 1.0 } else { self.fill }
-    }
-
-    /// Whether [`over`] mixes a pixel of `alpha` in the text blending space.
-    pub(crate) fn mixes_type(&self, alpha: f32) -> bool {
-        let shown = self.shown(alpha);
-        self.text && shown > 0.0 && !(self.is_normal() && shown >= 1.0)
-    }
-
-    /// What [`over`] costs per pixel of `colors` channels, without [`cost::TYPE_CHANNEL`].
-    pub(crate) fn weight(&self, colors: u64) -> u64 {
-        let mode = if self.is_normal() {
-            0
-        } else if self.partial().is_some() {
-            cost::PARTIAL_FILL * if colors == 4 { 2 } else { 1 }
-        } else if mixes_channels(self.mode) {
-            cost::WHOLE_COLOR
-        } else {
-            cost::CHANNEL * colors
-        };
-        cost::COMPOSITED + mode
     }
 }
 
@@ -330,9 +308,27 @@ pub(crate) fn over<const N: usize>(paint: Paint, b: &[f32; N], s: &[f32; N]) -> 
     })
 }
 
+/// `p` without its transparency.
+pub(crate) fn opaque<const N: usize>(p: &[f32; N]) -> [f32; N] {
+    let mut p = *p;
+    p[N - 1] = 1.0;
+    p
+}
+
+/// [`over`] for the pixel at (`x`, `y`), which decides whether Dissolve shows the source or not.
+pub(crate) fn place<const N: usize>(paint: Paint, b: &[f32; N], s: &[f32; N], x: i32, y: i32) -> [f32; N] {
+    if paint.mode != BlendMode::Dissolve {
+        over(paint, b, s)
+    } else if dissolve_noise(x, y) < paint.shown(s[N - 1]) {
+        opaque(s)
+    } else {
+        *b
+    }
+}
+
 /// The threshold that decides whether Dissolve shows the pixel at (`x`, `y`): even noise in 0..1
 /// that depends on nothing else.
-pub(crate) fn dissolve_noise(x: i32, y: i32) -> f32 {
+fn dissolve_noise(x: i32, y: i32) -> f32 {
     let mut h = (x as u32).wrapping_mul(0x8da6_b343) ^ (y as u32).wrapping_mul(0xd816_3841) ^ 0x9e37_79b9;
     h ^= h >> 15;
     h = h.wrapping_mul(0x2c1b_3c6d);

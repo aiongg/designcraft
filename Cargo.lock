@@ -3001,6 +3001,7 @@ version = "0.23.0"
 dependencies = [
  "craft-fill-blend",
  "craft-psd",
+ "thiserror 2.0.21",
 ]
 
 [[package]]

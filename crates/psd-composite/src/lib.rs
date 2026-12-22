@@ -22,7 +22,7 @@
 //! let picture = composite(&file, &visibility)?;
 //! assert_eq!(picture.samples, Samples::U8(vec![255, 0, 0, 255]));
 //! assert!(picture.approximated.is_empty());
-//! # Ok::<(), craft_psd::PsdError>(())
+//! # Ok::<(), designcraft_psd_composite::Error>(())
 //! ```
 //!
 //! ## What is drawn
@@ -48,6 +48,12 @@
 //!
 //! Type edges are mixed at the reference editor's default text blending gamma. It is a setting of
 //! that program, which files don't record.
+//!
+//! ## How long it takes
+//!
+//! As long as the file asks for: the work grows with the number of layers times the size of the
+//! canvas, and a small file can claim a lot of both. A program that can't wait for the end calls
+//! [`composite_within`] with a stop check, which is asked between small steps.
 
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
@@ -56,7 +62,6 @@
 mod blend;
 mod buffer;
 mod comps;
-mod cost;
 mod draw;
 mod scene;
 
@@ -65,7 +70,9 @@ pub use comps::{CompVisibility, LayerComp, LayerComps};
 use std::collections::{BTreeSet, HashMap};
 
 use craft_psd::float::DECODE_BUDGET;
-use craft_psd::{ColorMode, LayerRecord, PsdError, PsdFile, Rect, Result};
+use craft_psd::{ColorMode, LayerRecord, PsdError, PsdFile, Rect};
+
+use buffer::{Budget, Buffer, Fail, STRIP_PIXELS};
 
 /// The most groups a layer can be inside. A file that nests deeper is refused.
 pub const MAX_GROUP_DEPTH: usize = 100;
@@ -124,6 +131,19 @@ impl Visibility {
     }
 }
 
+/// Why there is no picture.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
+pub enum Error {
+    /// The stop check of [`composite_within`] said to stop. This says nothing about the file.
+    #[error("compositing was stopped")]
+    Stopped,
+    /// The file can't be composited, or not within the limits: [`composite_within`] lists the
+    /// cases.
+    #[error(transparent)]
+    Psd(#[from] PsdError),
+}
+
 /// What compositing may use before it gives up with [`PsdError::LimitExceeded`].
 #[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]
@@ -133,19 +153,12 @@ pub struct Limits {
     /// or within the size of the file: the layer tree, the settings read from the layers'
     /// blocks, and the rows being decoded, about 1 MiB or one row at a time.
     pub memory: u64,
-    /// The work of drawing the picture, in tenths of a nanosecond of one core of a present desktop
-    /// processor, by estimate: every byte read and every sample computed is charged before it is
-    /// done, at a weight close to its cost. When a layer turns out to be damaged, the picture is
-    /// drawn once more, with the same allowance again.
-    pub work: u64,
 }
 
 impl Default for Limits {
-    /// The memory `craft_psd` allows one decode ([`DECODE_BUDGET`]), and about 200 seconds of work:
-    /// enough for 300 layers that each cover half of a 40 megapixel canvas, with masks, in 8-bit
-    /// RGB.
+    /// The memory `craft_psd` allows one decode ([`DECODE_BUDGET`]).
     fn default() -> Self {
-        Limits { memory: DECODE_BUDGET, work: 2_000_000_000_000 }
+        Limits { memory: DECODE_BUDGET }
     }
 }
 
@@ -164,8 +177,12 @@ pub enum Reason {
     SmartFilters,
     /// Its blend mode is unknown and drawn as Normal, is Dissolve, whose pattern of pixels
     /// differs, or in a CMYK file is Hue, Saturation, Color, Luminosity, Darker Color or Lighter
-    /// Color, whose result on inks is only close. For a pass-through group with layers clipped to it: the group holds type, an
-    /// adjustment layer with layers clipped to it, or a layer in another mode than Normal.
+    /// Color, whose result on inks is only close. For a layer clipped to another: its Fill is
+    /// below 100% in one of the eight modes in which Fill is part of the blend, and only covers
+    /// less here. For a pass-through group with layers clipped to it: it is not the same picture
+    /// when it is rendered by itself, because it holds type, a layer in another mode than Normal
+    /// or, in a group inside it, an adjustment layer with layers clipped to it. A group that holds
+    /// an adjustment layer directly is rendered by itself in the reference editor too.
     BlendMode,
     /// Its vector mask is not stored rendered, or has a density or feather.
     VectorMask,
@@ -175,7 +192,8 @@ pub enum Reason {
     /// Its pixels or its mask can't be read. The layer is left out, with the layers clipped to
     /// it, or for a group with what is in it: the picture is the one with that layer hidden.
     Damaged,
-    /// The file stores no pixels for it.
+    /// The file stores no pixels for it, or not every colour channel. A missing channel is drawn
+    /// as black, in CMYK as no ink.
     MissingPixels,
     /// It shows only over some tones (Blend If), which is not applied.
     BlendRanges,
@@ -231,45 +249,94 @@ pub struct Composite {
     pub approximated: Vec<Approximated>,
 }
 
-/// Flattens the layers of `file` that `visibility` shows, within the default [`Limits`].
+/// Flattens the layers of `file` that `visibility` shows, within the default [`Limits`] and
+/// however long it takes. The errors are those of [`composite_within`], without
+/// [`Error::Stopped`].
+pub fn composite(file: &PsdFile, visibility: &Visibility) -> Result<Composite, Error> {
+    composite_within(file, visibility, Limits::default(), &|| false)
+}
+
+/// [`composite`] within `limits`, and only until `stop` says `true`: because the user cancelled, or
+/// too much time has passed. This crate reads no clock.
+///
+/// ```
+/// use std::time::{Duration, Instant};
+///
+/// use craft_psd::{LayerSpec, PixelData, PsdBuilder};
+/// use designcraft_psd_composite::{Error, Limits, Visibility, composite_within};
+///
+/// let mut b = PsdBuilder::new(1, 1);
+/// b.push_layer(LayerSpec::new("Red", 0, 0, 1, 1, PixelData::Rgba8(vec![255, 0, 0, 255])));
+/// let file = b.build()?;
+///
+/// let start = Instant::now();
+/// let late = || start.elapsed() > Duration::from_secs(20);
+/// match composite_within(&file, &Visibility::saved(&file), Limits::default(), &late) {
+///     Ok(picture) => assert_eq!(picture.width, 1),
+///     Err(Error::Stopped) => println!("This layer choice takes too long to show."),
+///     Err(e) => return Err(e),
+/// }
+/// # Ok::<(), Error>(())
+/// ```
+///
+/// `stop` is asked before every step, and not again once it has said `true`: the call then ends
+/// with [`Error::Stopped`]. One step is one of these:
+///
+/// * a layer record, or 4096 blocks of one that has more;
+/// * the settings of one visible layer, whose blocks are parsed;
+/// * opening one channel of a layer or mask;
+/// * decoding about 1 MiB of a channel's rows, or one row when it is longer;
+/// * drawing, copying or finishing a strip of about 65,000 pixels, or one row when it is longer. A
+///   strip of a layer is drawn onto every buffer that needs it: the canvas and at most one for each
+///   group around the layer.
+///
+/// Their number grows with the layers times the strips of the canvas and of their channels, however
+/// groups are nested. It doubles when a layer turns out to be damaged, because the picture is then
+/// drawn a second time.
+///
+/// What `craft_psd` does in one call can't be interrupted. The longest is opening a ZIP compressed
+/// channel, which inflates all of it: bounded by the channel's bytes in the file, and by its decoded
+/// size, which must fit [`Limits::memory`]. Decoding RLE rows is bounded by their bytes in the file,
+/// and parsing the settings of a layer by theirs.
 ///
 /// # Errors
 ///
-/// [`PsdError::Unsupported`] for a colour mode or depth that isn't drawn, [`PsdError::Invalid`]
-/// for a file without layers or a `visibility` for another number of layers,
-/// [`PsdError::LimitExceeded`] and [`PsdError::OutOfMemory`] when it takes too much, and
-/// [`PsdError::Read`] when the file's source fails. A damaged layer is not an error: it is left out
-/// and reported as [`Reason::Damaged`].
-pub fn composite(file: &PsdFile, visibility: &Visibility) -> Result<Composite> {
-    composite_within(file, visibility, Limits::default())
-}
-
-/// [`composite`] within `limits`.
-pub fn composite_within(file: &PsdFile, visibility: &Visibility, limits: Limits) -> Result<Composite> {
+/// [`Error::Stopped`] when `stop` says so. Otherwise [`Error::Psd`]:
+///
+/// * [`PsdError::LimitExceeded`] and [`PsdError::OutOfMemory`] when it takes too much memory. The
+///   first also for groups nested deeper than [`MAX_GROUP_DEPTH`] and for a channel larger than
+///   `craft_psd` decodes;
+/// * [`PsdError::Unsupported`] for a colour mode or depth that isn't drawn;
+/// * [`PsdError::Invalid`] for a file without layers or a `visibility` for another number of layers;
+/// * [`PsdError::Read`] when the file's source fails or changes meanwhile.
+///
+/// A damaged layer is not an error: it is left out and reported as [`Reason::Damaged`].
+pub fn composite_within(file: &PsdFile, visibility: &Visibility, limits: Limits, stop: &dyn Fn() -> bool) -> Result<Composite, Error> {
     let header = &file.header;
     header.validate()?;
     if !matches!(header.depth, 8 | 16) {
-        return Err(PsdError::Unsupported(format!("compositing layers of {} bits per channel", header.depth)));
+        return Err(PsdError::Unsupported(format!("compositing layers of {} bits per channel", header.depth)).into());
     }
     if file.layers().is_empty() {
-        return Err(PsdError::Invalid("the file has no layers to composite".into()));
+        return Err(PsdError::Invalid("the file has no layers to composite".into()).into());
     }
     if visibility.visible.len() != file.layers().len() {
-        return Err(PsdError::Invalid("the visibility is for a file with another number of layers".into()));
+        return Err(PsdError::Invalid("the visibility is for a file with another number of layers".into()).into());
     }
+    let budget = Budget::new(limits.memory, stop);
     match header.color_mode {
-        ColorMode::Grayscale => flatten::<2>(file, visibility, limits),
-        ColorMode::Rgb => flatten::<4>(file, visibility, limits),
-        ColorMode::Cmyk => flatten::<5>(file, visibility, limits),
-        mode => Err(PsdError::Unsupported(format!("compositing layers in color mode {mode:?}"))),
+        ColorMode::Grayscale => flatten::<2>(file, visibility, budget),
+        ColorMode::Rgb => flatten::<4>(file, visibility, budget),
+        ColorMode::Cmyk => flatten::<5>(file, visibility, budget),
+        mode => Err(PsdError::Unsupported(format!("compositing layers in color mode {mode:?}")).into()),
     }
 }
 
 /// [`composite_within`] with `N` samples per pixel, the alpha included.
-fn flatten<const N: usize>(file: &PsdFile, visibility: &Visibility, limits: Limits) -> Result<Composite> {
+fn flatten<const N: usize>(file: &PsdFile, visibility: &Visibility, budget: Budget<'_>) -> Result<Composite, Error> {
     let header = &file.header;
     let canvas = Rect::from_xywh(0, 0, header.width, header.height);
-    let mut cx = draw::Canvas { header, budget: buffer::Budget::new(&limits), damaged: BTreeSet::new() };
+    let mut cx = draw::Canvas { header, budget, damaged: BTreeSet::new() };
     // The canvas and the finished samples are held together: both must fit before either exists.
     let samples = buffer::area(canvas).saturating_mul(N as u64);
     let finished = samples.saturating_mul(u64::from(header.depth / 8));
@@ -277,39 +344,38 @@ fn flatten<const N: usize>(file: &PsdFile, visibility: &Visibility, limits: Limi
     cx.budget.take(finished)?;
     // Damage shows only when a layer is decoded, which can be after a part of it was drawn. The
     // picture is then drawn once more without the damaged layers, which reads nothing new.
-    let mut drawn = 0;
     let (out, approximated) = loop {
         let known = cx.damaged.len();
-        let (nodes, approximated) = scene::read::<N>(file, visibility, &cx.damaged, canvas, &mut cx.budget)?;
-        let mut out = buffer::Buffer::new(canvas, [0.0; N], &mut cx.budget)?;
-        draw::stack(&nodes, &mut [&mut out], &mut cx).map_err(buffer::Fail::into_error)?;
+        let (nodes, approximated) = scene::read::<N>(file, visibility, &cx.damaged, canvas, &cx.budget)?;
+        let mut out = Buffer::new(canvas, [0.0; N], &mut cx.budget)?;
+        draw::stack(&nodes, &mut [&mut out], &mut cx).map_err(Fail::into_error)?;
         if cx.damaged.len() == known {
             break (out, approximated);
         }
-        drawn += 1;
-        if drawn == 2 {
-            return Err(PsdError::Read("the file changed while its layers were read".into()));
+        if known > 0 {
+            return Err(PsdError::Read("the file changed while its layers were read".into()).into());
         }
         out.release(&mut cx.budget);
-        cx.budget.renew(limits.work);
     };
-    cx.budget.work(samples, cost::FINISHED)?;
     let samples = if header.depth == 16 {
-        Samples::U16(quantized(&out.px, 65535.0, |v| v as u16)?)
+        Samples::U16(quantized(&out.px, 65535.0, |v| v as u16, &cx.budget)?)
     } else {
-        Samples::U8(quantized(&out.px, 255.0, |v| v as u8)?)
+        Samples::U8(quantized(&out.px, 255.0, |v| v as u8, &cx.budget)?)
     };
     Ok(Composite { width: header.width, height: header.height, color_mode: header.color_mode, samples, approximated })
 }
 
-/// The pixels as whole samples of 0 to `max`, rounded.
-fn quantized<T, const N: usize>(px: &[[f32; N]], max: f32, sample: impl Fn(f32) -> T) -> Result<Vec<T>> {
+/// The pixels as whole samples of 0 to `max`, rounded. Their memory is already taken.
+fn quantized<T, const N: usize>(px: &[[f32; N]], max: f32, sample: impl Fn(f32) -> T, budget: &Budget<'_>) -> Result<Vec<T>, Error> {
     let mut out = Vec::new();
     out.try_reserve_exact(px.len().saturating_mul(N)).map_err(|_| PsdError::OutOfMemory("not enough memory for the composited picture"))?;
-    for p in px {
-        let transparent = (p[N - 1] * max).round() <= 0.0;
-        for (i, v) in p.iter().enumerate() {
-            out.push(sample(if transparent && i < N - 1 { max } else { (v.clamp(0.0, 1.0) * max).round() }));
+    for strip in px.chunks(STRIP_PIXELS) {
+        budget.step()?;
+        for p in strip {
+            let transparent = (p[N - 1] * max).round() <= 0.0;
+            for (i, v) in p.iter().enumerate() {
+                out.push(sample(if transparent && i < N - 1 { max } else { (v.clamp(0.0, 1.0) * max).round() }));
+            }
         }
     }
     Ok(out)

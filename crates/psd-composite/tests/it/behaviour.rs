@@ -1,13 +1,18 @@
 //! What a program that shows or hides layers relies on.
 
+use std::cell::Cell;
+use std::collections::HashSet;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+
 use craft_psd::descriptor::{Descriptor, UnicodeString, Value, VersionedDescriptor};
 use craft_psd::fixtures::Grid;
 use craft_psd::metadata::{MetadataItem, write_shmd};
 use craft_psd::{
     BlendMode, ChannelData, ColorMode, Compression, GroupSpec, ImageResource, LayerMask, LayerRecord, LayerSpec, MaskData, MaskParameters, MaskSpec,
-    PixelData, PsdBuilder, PsdError, PsdFile, RealMask, Rect, SectionType, TaggedBlock, Version,
+    PixelData, PsdBuilder, PsdError, PsdFile, ReadAt, RealMask, Rect, SectionType, Source, TaggedBlock, Version,
 };
-use designcraft_psd_composite::{Composite, LayerComps, Limits, MAX_GROUP_DEPTH, Reason, Samples, Visibility, composite, composite_within};
+use designcraft_psd_composite::{Composite, Error, LayerComps, Limits, MAX_GROUP_DEPTH, Reason, Samples, Visibility, composite, composite_within};
 
 const RED: [u8; 4] = [255, 0, 0, 255];
 const GREEN: [u8; 4] = [0, 255, 0, 255];
@@ -123,6 +128,21 @@ fn layers_clip_to_groups_and_adjustments() {
     let picture = saved(&b.build().unwrap());
     assert_eq!(pixels(&picture), [BLUE, RED, CLEAR]);
     assert_eq!(picture.approximated.len(), 1);
+}
+
+/// A pass-through group that holds an adjustment layer and is the base of a clipping group leaves
+/// the layers beneath it alone, whatever the modes inside.
+#[test]
+fn a_clip_base_with_an_adjustment_is_rendered_by_itself() {
+    let gray = [128, 128, 128, 255];
+    let mut b = PsdBuilder::new(2, 1);
+    b.push_layer(solid("below", 2, gray));
+    b.begin_group(GroupSpec::new("group"));
+    b.push_layer(LayerSpec { blend_mode: BlendMode::Multiply, ..solid("multiply", 2, gray) });
+    b.push_layer(empty("invert", *b"nvrt", Vec::new()));
+    b.end_group().unwrap();
+    b.push_layer(LayerSpec { left: 1, clipping: true, ..solid("clipped", 1, BLUE) });
+    assert_eq!(pixels(&saved(&b.build().unwrap())), [gray, BLUE]);
 }
 
 /// A shape's stroke belongs above the layers clipped to it, but is stored in one picture with the
@@ -290,9 +310,15 @@ fn layers_that_are_not_exact_are_reported() {
     b.push_layer(filled("shape", *b"SoCo"));
     b.push_layer(filled("pattern shape", *b"PtFl"));
     b.push_layer(LayerSpec { blend_mode: BlendMode::Unknown(*b"zzzz"), ..solid("odd mode", 1, RED) });
+    // Fill is part of this blend, but whether it is for a clipped layer too isn't known.
+    let burn = |name: &str| LayerSpec { blend_mode: BlendMode::ColorBurn, fill_opacity: Some(128), ..solid(name, 1, RED) };
+    b.push_layer(burn("burn"));
+    b.push_layer(LayerSpec { clipping: true, ..burn("clipped burn") });
     b.push_layer(empty("invert", *b"nvrt", Vec::new()));
     b.push_layer(empty("gradient", *b"GdFl", Vec::new()));
-    let file = b.build().unwrap();
+    b.push_layer(solid("no green", 1, RED));
+    let mut file = b.build().unwrap();
+    file.layers_mut().last_mut().unwrap().channels.retain(|c| c.id != 1);
     let reported: Vec<(String, Vec<Reason>)> = saved(&file).approximated.iter().map(|a| (file.layers()[a.layer].name(), a.reasons.clone())).collect();
     let expected = [
         ("shadow", Reason::Effects),
@@ -300,8 +326,10 @@ fn layers_that_are_not_exact_are_reported() {
         ("vector mask", Reason::VectorMask),
         ("pattern shape", Reason::VectorMask),
         ("odd mode", Reason::BlendMode),
+        ("clipped burn", Reason::BlendMode),
         ("invert", Reason::Adjustment),
         ("gradient", Reason::MissingPixels),
+        ("no green", Reason::MissingPixels),
     ];
     assert_eq!(reported, expected.map(|(name, reason)| (name.to_string(), vec![reason])));
 }
@@ -434,14 +462,14 @@ fn what_cannot_be_composited_is_an_error() {
     let v = Visibility::saved(&file);
     let mut lab = file.clone();
     lab.header.color_mode = ColorMode::Lab;
-    assert!(matches!(composite(&lab, &v), Err(PsdError::Unsupported(_))));
+    assert!(matches!(composite(&lab, &v), Err(Error::Psd(PsdError::Unsupported(_)))));
     let mut float = file.clone();
     float.header.depth = 32;
-    assert!(matches!(composite(&float, &v), Err(PsdError::Unsupported(_))));
+    assert!(matches!(composite(&float, &v), Err(Error::Psd(PsdError::Unsupported(_)))));
     let flat = PsdBuilder::new(1, 1).build().unwrap();
-    assert!(matches!(composite(&flat, &Visibility::saved(&flat)), Err(PsdError::Invalid(_))));
+    assert!(matches!(composite(&flat, &Visibility::saved(&flat)), Err(Error::Psd(PsdError::Invalid(_)))));
     b.push_layer(solid("green", 1, GREEN));
-    assert!(matches!(composite(&b.build().unwrap(), &v), Err(PsdError::Invalid(_))));
+    assert!(matches!(composite(&b.build().unwrap(), &v), Err(Error::Psd(PsdError::Invalid(_)))));
 }
 
 fn one_layer() -> PsdFile {
@@ -451,7 +479,7 @@ fn one_layer() -> PsdFile {
 }
 
 fn refused(file: &PsdFile, limits: Limits) -> bool {
-    matches!(composite_within(file, &Visibility::saved(file), limits), Err(PsdError::LimitExceeded(_)))
+    matches!(composite_within(file, &Visibility::saved(file), limits, &|| false), Err(Error::Psd(PsdError::LimitExceeded(_))))
 }
 
 /// A canvas a file can claim in a few bytes is refused before anything of its size is allocated.
@@ -561,51 +589,138 @@ fn hostile_nesting_is_tolerated_or_refused() {
     assert!(refused(&nested(16_000, 16_000), Limits::default()));
 }
 
-/// The least work that composites the file as saved, or `None` when the default limit is too low.
-fn work_needed(file: &PsdFile) -> Option<u64> {
-    let v = Visibility::saved(file);
-    let enough = |work: u64| {
-        let mut limits = Limits::default();
-        limits.work = work;
-        match composite_within(file, &v, limits) {
-            Ok(_) => true,
-            Err(PsdError::LimitExceeded(_)) => false,
-            Err(e) => panic!("{e}"),
-        }
-    };
-    let (mut low, mut high) = (0, Limits::default().work);
-    if !enough(high) {
-        return None;
-    }
-    while high - low > 1 {
-        let middle = low + (high - low) / 2;
-        if enough(middle) { high = middle } else { low = middle }
-    }
-    Some(high)
+/// A healthy channel of more bytes than `craft_psd` decodes is no damage: the caller learns that
+/// the file is too large.
+#[test]
+fn a_channel_too_large_to_decode_is_a_limit() {
+    let mut file = one_layer();
+    let layer = &mut file.layers_mut()[0];
+    layer.rect = Rect::from_xywh(0, 0, 300_000, 30_000);
+    // Deflate can get that many bytes out of so few.
+    layer.channels = vec![ChannelData::new(0, Some(Compression::Zip), vec![0; 9 << 20])];
+    let mut limits = Limits::default();
+    limits.memory = u64::MAX;
+    assert!(refused(&file, limits));
 }
 
-/// Pass-through groups inside one another, each with a layer clipped to it, cost about the same per
-/// level, also where the picture needs each group both by itself and on its backdrop.
-#[test]
-fn nested_clipping_groups_do_not_multiply_the_work() {
-    let nested = |depth: usize, innermost: BlendMode| {
-        let mut b = PsdBuilder::new(1, 1);
-        for _ in 0..depth {
-            b.begin_group(GroupSpec::new("group"));
+/// A source whose data goes bad after the first read of each place, once it is armed.
+struct Changing {
+    bytes: Vec<u8>,
+    armed: Arc<AtomicBool>,
+    seen: Mutex<HashSet<u64>>,
+}
+
+impl ReadAt for Changing {
+    fn len(&self) -> u64 {
+        self.bytes.len() as u64
+    }
+
+    fn read_at(&self, offset: u64, buf: &mut [u8]) -> craft_psd::Result<()> {
+        self.bytes.as_slice().read_at(offset, buf)?;
+        if self.armed.load(Ordering::Relaxed) && !self.seen.lock().unwrap().insert(offset) {
+            buf.fill(0x80);
         }
-        b.push_layer(LayerSpec { blend_mode: innermost, ..solid("innermost", 1, RED) });
-        for level in 0..depth {
-            b.end_group().unwrap();
-            let color = if level + 1 == depth { BLUE } else { GREEN };
-            b.push_layer(LayerSpec { clipping: true, ..solid("clipped", 1, color) });
+        Ok(())
+    }
+}
+
+/// The damaged layer makes the picture be drawn a second time, when the healthy one has changed.
+#[test]
+fn a_file_that_changes_while_it_is_drawn_is_an_error() {
+    let mut b = PsdBuilder::new(1, 1).compression(Compression::Rle);
+    b.push_layer(solid("healthy", 1, RED));
+    b.push_layer(solid("damaged", 1, BLUE));
+    let file = damaged(&b.build().unwrap(), 1, |r| r.channels[1].compression = Some(Compression::Unknown(9)));
+    let armed = Arc::new(AtomicBool::new(false));
+    let source = Changing { bytes: file.to_bytes().unwrap(), armed: armed.clone(), seen: Mutex::default() };
+    let file = PsdFile::from_source(Source::new(source)).unwrap();
+    armed.store(true, Ordering::Relaxed);
+    assert!(matches!(composite(&file, &Visibility::saved(&file)), Err(Error::Psd(PsdError::Read(_)))));
+}
+
+/// Composites the file as saved with a stop check that says so when asked for the `last` time, and
+/// counts how often it was asked.
+fn asked(file: &PsdFile, last: usize) -> (Result<Composite, Error>, usize) {
+    let asks = Cell::new(0);
+    let stop = || {
+        asks.set(asks.get() + 1);
+        asks.get() >= last
+    };
+    let result = composite_within(file, &Visibility::saved(file), Limits::default(), &stop);
+    (result, asks.get())
+}
+
+/// Each layer more, and each group more around the others, adds as many steps as the one before:
+/// also where the picture needs each group both by itself and on its backdrop.
+#[test]
+fn steps_grow_evenly_with_layers_and_groups() {
+    let layers = |n: usize| {
+        let mut b = PsdBuilder::new(1, 1);
+        for _ in 0..n {
+            b.push_layer(solid("layer", 1, BLUE));
         }
         b.build().unwrap()
     };
-    for innermost in [BlendMode::Normal, BlendMode::Multiply] {
-        let work = [10, 20, 40].map(|depth| work_needed(&nested(depth, innermost)).unwrap());
-        assert!(work[1] < 3 * work[0] && work[2] < 3 * work[1], "{innermost:?}: {work:?}");
-        let picture = saved(&nested(40, innermost));
-        assert_eq!(pixels(&picture), [BLUE], "{innermost:?}");
-        assert_eq!(picture.approximated.is_empty(), innermost == BlendMode::Normal);
+    let nested = |depth: usize, innermost: BlendMode, clipped: bool| {
+        let mut b = PsdBuilder::new(1, 1);
+        for _ in 0..depth {
+            b.begin_group(GroupSpec { opacity: if clipped { 255 } else { 200 }, ..GroupSpec::new("group") });
+        }
+        b.push_layer(LayerSpec { blend_mode: innermost, ..solid("innermost", 1, BLUE) });
+        for _ in 0..depth {
+            b.end_group().unwrap();
+            if clipped {
+                b.push_layer(LayerSpec { clipping: true, ..solid("clipped", 1, GREEN) });
+            }
+        }
+        b.build().unwrap()
+    };
+    let check = |name: &str, file: &dyn Fn(usize) -> PsdFile| {
+        let [few, more, most] = [10, 20, 30].map(|n| {
+            let (picture, steps) = asked(&file(n), usize::MAX);
+            assert_eq!(pixels(&picture.unwrap()).len(), 1);
+            steps
+        });
+        assert!(few < more, "{name}");
+        assert_eq!(most - more, more - few, "{name}: {few}, {more}, {most}");
+    };
+    check("layers", &layers);
+    check("groups at part opacity", &|n| nested(n, BlendMode::Normal, false));
+    check("clipped to, the same by themselves", &|n| nested(n, BlendMode::Normal, true));
+    check("clipped to, different by themselves", &|n| nested(n, BlendMode::Multiply, true));
+}
+
+/// Whichever step the caller stops before, that is the end, and it is told so. A check that never
+/// says so changes nothing.
+#[test]
+fn stopping_ends_the_call_at_any_step() {
+    let mask = || Some(MaskSpec { rect: Rect::from_xywh(0, 0, 2, 1), data: vec![200, 90], default_color: 0, disabled: false });
+    let build = |compression: Compression| {
+        let mut b = PsdBuilder::new(3, 1).compression(compression);
+        b.push_layer(solid("below", 3, RED));
+        b.push_layer(LayerSpec { mask: mask(), ..solid("base", 3, GREEN) });
+        b.push_layer(LayerSpec { mask: mask(), clipping: true, ..solid("clipped", 2, BLUE) });
+        b.begin_group(GroupSpec { opacity: 100, ..GroupSpec::new("outer") });
+        b.begin_group(GroupSpec::new("inner"));
+        b.push_layer(LayerSpec { blend_mode: BlendMode::Multiply, ..solid("multiply", 3, GREEN) });
+        b.end_group().unwrap();
+        b.push_layer(LayerSpec { clipping: true, ..solid("clipped to a group", 2, RED) });
+        b.end_group().unwrap();
+        b.push_layer(empty("invert", *b"nvrt", Vec::new()));
+        b.push_layer(LayerSpec { clipping: true, opacity: 80, ..solid("clipped to an adjustment", 3, BLUE) });
+        b.push_layer(solid("damaged", 3, GREEN));
+        b.build().unwrap()
+    };
+    let (mut file, zip) = (build(Compression::Rle), build(Compression::Zip));
+    for (rec, zip) in file.layers_mut().iter_mut().zip(zip.layers()).step_by(2) {
+        rec.channels = zip.channels.clone();
+    }
+    file.layers_mut().last_mut().unwrap().channels[1].compression = Some(Compression::Unknown(9));
+
+    let (picture, steps) = asked(&file, usize::MAX);
+    assert_eq!(picture, composite(&file, &Visibility::saved(&file)));
+    assert!(picture.unwrap().approximated.iter().any(|a| a.reasons == [Reason::Damaged]));
+    for last in 1..=steps {
+        assert_eq!(asked(&file, last), (Err(Error::Stopped), last));
     }
 }
