@@ -695,6 +695,7 @@ fn interface_strings() -> HashSet<&'static str> {
         "Apply the Eyedropper's Attributes",
         "Select one object, or text, to pick up its attributes",
         "The Eyedropper doesn't hold the attributes to apply",
+        "Select objects or text to give the attributes to",
         "Nothing changed: the attributes were already there",
         "Locked objects were left as they are",
         "No attributes are chosen in Eyedropper Options",

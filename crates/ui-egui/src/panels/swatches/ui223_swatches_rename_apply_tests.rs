@@ -69,27 +69,34 @@ fn wait_click_interval(h: &mut Harness<'_, Rig>) {
     let seconds = h.ctx.options(|o| o.input_options.max_double_click_delay);
     idle(h, (seconds / 0.05).ceil() as usize + 2);
 }
-fn row(h: &Harness<'_, Rig>, name: &str) -> egui::Rect {
-    // The framework's swatch list is a tree of rows.
-    h.get_by(|node| {
-        let access = node;
-        access.role() == egui::accesskit::Role::TreeItem && access.label().is_some_and(|label| names_swatch(&label, name))
-    })
-    .rect()
+/// The row of `name` in the framework's swatch list, a tree that draws the rows in its view only.
+fn drawn(h: &Harness<'_, Rig>, name: &str) -> Option<egui::Rect> {
+    h.query_by(|node| node.role() == egui::accesskit::Role::TreeItem && node.label().is_some_and(|label| names_swatch(&label, name)))
+        .map(|node| node.rect())
 }
+fn row(h: &Harness<'_, Rig>, name: &str) -> egui::Rect {
+    drawn(h, name).unwrap_or_else(|| panic!("no row {name:?} in view"))
+}
+/// Whether the row of `name` shows, whole but for what the edge of the list may cut.
+fn shows(h: &Harness<'_, Rig>, name: &str) -> bool {
+    drawn(h, name).is_some_and(|rect| rect.height() >= 16.0 && h.state().viewport.contains_rect(rect))
+}
+fn rows_in_view(h: &Harness<'_, Rig>) -> Vec<(Option<String>, egui::Rect)> {
+    h.query_all_by_role(egui::accesskit::Role::TreeItem).map(|node| (node.label(), node.rect())).collect()
+}
+/// Wheels the list until the row of `name` shows: down to its end, then up.
 fn reveal(h: &mut Harness<'_, Rig>, name: &str) -> egui::Pos2 {
-    let mut rect = row(h, name);
-    for _ in 0..20 {
-        let viewport = h.state().viewport;
-        if rect.height() >= 16.0 && viewport.contains_rect(rect) {
+    let mut down = true;
+    for _ in 0..40 {
+        if shows(h, name) {
             break;
         }
-        let before = rect;
+        let (before, viewport) = (rows_in_view(h), h.state().viewport);
         frame(h, Some(Event::PointerMoved(viewport.center())));
-        let delta_y = if rect.height() < 1.0 {
-            if rect.center().y >= viewport.center().y { -viewport.height() * 0.5 } else { viewport.height() * 0.5 }
-        } else {
-            viewport.center().y - rect.center().y
+        let delta_y = match drawn(h, name).filter(|rect| rect.height() >= 1.0) {
+            Some(rect) => viewport.center().y - rect.center().y,
+            None if down => -viewport.height() * 0.25,
+            None => viewport.height() * 0.25,
         };
         let delta = vec2(0.0, delta_y);
         for phase in [egui::TouchPhase::Start, egui::TouchPhase::Move, egui::TouchPhase::End] {
@@ -105,11 +112,13 @@ fn reveal(h: &mut Harness<'_, Rig>, name: &str) -> egui::Pos2 {
             );
         }
         idle(h, 2);
-        rect = row(h, name);
-        if rect != before {
+        if rows_in_view(h) == before {
+            down = !down;
+        } else {
             h.state_mut().scrolled = true;
         }
     }
+    let rect = row(h, name);
     // The middle of the row is in the name's column whichever way the row reads; the ends hold the chip and the marks.
     let at = rect.center();
     assert!(rect.height() >= 8.0 && h.state().viewport.contains(at), "the same real row must be physically visible: {rect:?}");
@@ -674,7 +683,17 @@ fn installed_real_scroll_host_and_full_unicode_names_have_no_sdk_default_length_
         let mut h = harness(app);
         h.state_mut().height = 220.0;
         idle(&mut h, 3);
-        assert!(row(&h, "Brand").height() < 16.0, "the grouped row starts out of the short list's view");
+        assert!(!shows(&h, "Brand"), "the grouped row starts out of the short list's view");
+        // The keyboard gets to it without the wheel, and the focus a screen reader reads goes with it.
+        h.get_by(|node| node.role() == egui::accesskit::Role::TreeItem && node.label().is_some_and(|label| names_swatch(&label, "[None]"))).focus();
+        idle(&mut h, 2);
+        key(&mut h, Key::End);
+        assert!(shows(&h, "Brand"), "End scrolls to the last row");
+        let focused =
+            h.query_all_by_role(egui::accesskit::Role::TreeItem).find(|node| node.accesskit_node().is_focused()).and_then(|node| node.label());
+        assert!(focused.is_some_and(|label| names_swatch(&label, "Brand")), "and moves the focus there");
+        key(&mut h, Key::Home);
+        assert!(!shows(&h, "Brand"));
         open(&mut h, "Brand");
         assert!(h.state().scrolled, "real wheel revealed the grouped row");
         let before = snapshot(&h);
