@@ -1,0 +1,215 @@
+//! `file.printSummary`: every setting a print job would run with, as lines to read, grouped as the
+//! Print dialog's sections are. Nothing is exported or sent.
+//!
+//! A section's lines come from one `lines_<section>` function, listed in [`GROUPS`]; a setting added
+//! to `file.print` adds its line to the function of its section.
+
+use designcraft_doc::{Document, OutputKind};
+use designcraft_geom::format_measure;
+use designcraft_pdf::PdfOptions;
+use serde_json::{Value, json};
+
+use super::color::ColorMode;
+use super::{PageOrder, build_job, run};
+use crate::cmd::{export, str_param};
+use crate::{Result, Session};
+
+/// One line: a stable key, its label and its value. Both texts are English, with lengths in the
+/// document's ruler unit; the interface translates them.
+pub(super) struct Line {
+    key: &'static str,
+    label: &'static str,
+    value: String,
+}
+
+impl Line {
+    pub(super) fn new(key: &'static str, label: &'static str, value: impl Into<String>) -> Self {
+        Self { key, label, value: value.into() }
+    }
+
+    pub(super) fn on_off(key: &'static str, label: &'static str, on: bool) -> Self {
+        Self::new(key, label, if on { "On" } else { "Off" })
+    }
+}
+
+/// The job the lines describe, read as `file.print` reads it.
+pub(super) struct SummaryCx<'a> {
+    pub(super) doc: &'a Document,
+    /// The parameters as given, before stored settings and page names are resolved.
+    pub(super) given: &'a Value,
+    /// The parameters the job runs with.
+    pub(super) params: &'a Value,
+    pub(super) opts: &'a PdfOptions,
+    pub(super) order: &'a PageOrder,
+    pub(super) job: &'a craft_print::Job,
+    /// The 0-based pages of every job, in the order they print.
+    pub(super) pages: &'a [usize],
+    /// How many PDF pages the jobs have together: a spread is one when spreads print.
+    pub(super) sheets: usize,
+}
+
+impl SummaryCx<'_> {
+    /// `points` in the document's ruler unit.
+    pub(super) fn measure(&self, points: f64) -> String {
+        format_measure(points, self.doc.settings.horizontal_units)
+    }
+}
+
+type Lines = fn(&SummaryCx<'_>) -> Result<Vec<Line>>;
+
+/// The groups in order: the dialog's section id, the heading and its lines. A group without lines is
+/// left out.
+const GROUPS: &[(&str, &str, Lines)] = &[
+    ("printer", "Printer", lines_printer),
+    ("general", "General", lines_general),
+    ("setup", "Setup", lines_setup),
+    ("marksAndBleed", "Marks and Bleed", lines_marks_and_bleed),
+    ("output", "Output", lines_output),
+    ("advanced", "Advanced", lines_advanced),
+];
+
+/// `file.printSummary`. The parameters are read by the functions `file.print` reads them with, in the
+/// same order, so what that command refuses is refused here with its message.
+pub(super) fn print_summary(s: &mut Session, given: &Value) -> Result<Value> {
+    let p = &export::effective_params(s, "file.print", OutputKind::Print, given)?;
+    let doc = &s.doc()?.doc;
+    let page_count = doc.page_count();
+    let opts = export::options(p, page_count)?;
+    let order = PageOrder::parse("file.print", p, opts.spreads)?;
+    let job = build_job("file.print", p, doc.title.clone(), craft_print::backend())?;
+    let (mut pages, mut sheets) = (Vec::new(), 0);
+    for (_, of_job) in run::jobs(doc, p)? {
+        let resolved = order.apply(of_job.as_deref().or(opts.pages.as_deref()), page_count)?;
+        let sheet_opts = PdfOptions { pages: resolved.clone(), spreads: opts.spreads, ..PdfOptions::default() };
+        sheets += designcraft_pdf::sheet_spreads(doc, &sheet_opts).len();
+        pages.extend(resolved.unwrap_or_else(|| (0..page_count).collect()));
+    }
+    let cx = SummaryCx { doc, given, params: p, opts: &opts, order: &order, job: &job, pages: &pages, sheets };
+    let mut groups = Vec::new();
+    for (id, label, lines) in GROUPS {
+        let lines = lines(&cx)?;
+        if !lines.is_empty() {
+            let lines: Vec<Value> = lines.into_iter().map(|l| json!({"key": l.key, "label": l.label, "value": l.value})).collect();
+            groups.push(json!({"id": id, "label": label, "lines": lines}));
+        }
+    }
+    Ok(json!({"groups": groups, "warnings": warnings(&cx)}))
+}
+
+fn lines_printer(cx: &SummaryCx<'_>) -> Result<Vec<Line>> {
+    let job = cx.job;
+    let sides = match job.duplex {
+        None => "Printer default",
+        Some(craft_print::Duplex::Off) => "One-sided",
+        Some(craft_print::Duplex::LongEdge) => "Long edge",
+        Some(craft_print::Duplex::ShortEdge) => "Short edge",
+    };
+    Ok(vec![
+        Line::new("printer", "Printer", job.printer.as_deref().filter(|name| !name.is_empty()).unwrap_or("System default")),
+        Line::new("copies", "Copies", job.copies.to_string()),
+        Line::on_off("collate", "Collate", job.collate),
+        Line::new("duplex", "Two-sided", sides),
+        Line::on_off("grayscale", "Grayscale", ColorMode::resolve("file.print", cx.params)? == ColorMode::Gray),
+    ])
+}
+
+fn lines_general(cx: &SummaryCx<'_>) -> Result<Vec<Line>> {
+    let layouts: Option<Vec<String>> = cx.params.get("layouts").and_then(|v| serde_json::from_value(v.clone()).ok());
+    // The range as typed: page names are positions by the time the job reads them.
+    let typed = str_param(cx.given, "pages").map(str::trim).filter(|text| !text.is_empty() && layouts.is_none());
+    let mut lines = vec![
+        Line::new("pages", "Pages", typed.map_or_else(|| cx.sheets.to_string(), |text| format!("{} ({text})", cx.sheets))),
+        Line::new("sequence", "Sequence", cx.order.sequence_label()),
+        Line::on_off("reverseOrder", "Reverse order", cx.order.reversed()),
+        Line::on_off("spreads", "Spreads", cx.opts.spreads),
+    ];
+    if let Some(names) = layouts {
+        lines.push(Line::new("layouts", "Layouts", if names.is_empty() { "All".to_owned() } else { names.join(", ") }));
+        if cx.params.get("separateJobs").and_then(Value::as_bool).unwrap_or(false) {
+            lines.push(Line::on_off("separateJobs", "Print each layout separately", true));
+        }
+    }
+    Ok(lines)
+}
+
+fn lines_setup(cx: &SummaryCx<'_>) -> Result<Vec<Line>> {
+    let scaling = match cx.job.scaling {
+        craft_print::Scaling::Exact => "Actual Size",
+        _ => "Shrink to Fit",
+    };
+    Ok(vec![Line::new("scaling", "Scaling", scaling), Line::new("media", "Paper", str_param(cx.params, "media").unwrap_or("Printer default"))])
+}
+
+fn lines_marks_and_bleed(cx: &SummaryCx<'_>) -> Result<Vec<Line>> {
+    let marks = &cx.opts.marks;
+    let bleed = if cx.opts.bleed { bleed_value(cx) } else { "Off".to_owned() };
+    Ok(vec![
+        Line::on_off("marksCrop", "Crop marks", marks.crop),
+        Line::on_off("marksBleed", "Bleed marks", marks.bleed),
+        Line::on_off("marksPageInfo", "Page information", marks.page_info),
+        Line::new("marksWeight", "Mark weight", cx.measure(marks.weight)),
+        Line::new("marksOffset", "Mark offset", cx.measure(marks.offset)),
+        Line::new("bleed", "Bleed", bleed),
+        Line::new("slug", "Slug", "Not printed"),
+    ])
+}
+
+/// The document's bleed: one measure when the four sides share it.
+fn bleed_value(cx: &SummaryCx<'_>) -> String {
+    let [top, bottom, inside, outside] = cx.doc.settings.bleed.map(|side| cx.measure(side));
+    if [&bottom, &inside, &outside].into_iter().all(|side| *side == top) {
+        return top;
+    }
+    format!("Top {top}, Bottom {bottom}, Inside {inside}, Outside {outside}")
+}
+
+fn lines_output(cx: &SummaryCx<'_>) -> Result<Vec<Line>> {
+    let standard = match str_param(cx.params, "standard") {
+        Some("x1a") => "PDF/X-1a:2003",
+        Some("x4") => "PDF/X-4",
+        Some("a2b") => "PDF/A-2b",
+        _ => "None",
+    };
+    let flatten = match cx.params.get("flatten") {
+        Some(Value::String(preset)) => match preset.as_str() {
+            "high" => "High Resolution".to_owned(),
+            "medium" => "Medium Resolution".to_owned(),
+            "low" => "Low Resolution".to_owned(),
+            other => other.to_owned(),
+        },
+        Some(Value::Number(ppi)) => format!("{ppi} ppi"),
+        _ => "None".to_owned(),
+    };
+    let mut lines = vec![
+        Line::new("standard", "Standard", standard),
+        Line::new("flatten", "Transparency flattener", flatten),
+        Line::on_off("compressImages", "Compress images", cx.opts.compress_images),
+    ];
+    // Settings stored with the document that have no control in the dialog still print.
+    let others: Vec<&str> = ["compression", "output", "tagged"].into_iter().filter(|key| cx.params.get(key).is_some_and(|v| !v.is_null())).collect();
+    if !others.is_empty() {
+        lines.push(Line::new("otherSettings", "Other PDF settings", others.join(", ")));
+    }
+    Ok(lines)
+}
+
+fn lines_advanced(cx: &SummaryCx<'_>) -> Result<Vec<Line>> {
+    let changed = cx.params.get("driverOptions").and_then(Value::as_object).map_or(0, |options| options.len());
+    Ok(if changed == 0 { Vec::new() } else { vec![Line::new("driverOptions", "Printer options changed", changed.to_string())] })
+}
+
+/// What to know before sending the job, one text each.
+fn warnings(cx: &SummaryCx<'_>) -> Vec<&'static str> {
+    let mut out = Vec::new();
+    let marks = &cx.opts.marks;
+    if (marks.crop || marks.bleed || marks.page_info) && cx.doc.settings.bleed.iter().all(|side| *side <= 0.0) {
+        out.push("Marks are on but the document has no bleed set");
+    }
+    let mut sizes = cx.pages.iter().filter_map(|&page| cx.doc.page(page)).map(|page| (page.width, page.height));
+    if let Some((width, height)) = sizes.next()
+        && sizes.any(|(w, h)| (w - width).abs() > 0.01 || (h - height).abs() > 0.01)
+    {
+        out.push("The pages differ in size; the printer's scaling is applied to each");
+    }
+    out
+}

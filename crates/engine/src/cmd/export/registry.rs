@@ -123,6 +123,9 @@ fn output_settings(s: &mut Session, p: &Value) -> Result<Value> {
     let Some(new) = new else { return Ok(output_settings_result(kind, current)) };
     if new != current {
         let stored = new.clone();
+        if kind == OutputKind::Print {
+            s.step_label = Some("Print Settings");
+        }
         s.edit(move |d, _| {
             d.settings.output.set(kind, stored);
             Ok(Value::Null)

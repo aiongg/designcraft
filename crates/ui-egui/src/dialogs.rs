@@ -32,7 +32,6 @@ mod object_format;
 mod options;
 pub(crate) mod paragraph_forms;
 pub(crate) mod preferences;
-#[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod print_controls;
 pub(crate) mod print_dialog;
 pub(crate) mod relink_forms;
@@ -139,7 +138,7 @@ pub struct Dialog {
     print_driver: print_controls::DriverDraft,
     #[cfg(unix)]
     #[serde(skip)]
-    print_paper: print_controls::PaperDraft,
+    print_queue: print_controls::QueueDraft,
 }
 
 impl Dialog {
@@ -167,6 +166,7 @@ impl Dialog {
             "convertTableToText" => json!({"columnSeparator": "tab", "rowSeparator": "paragraph"}),
             "insertXref" => json!({"linkTo": "paragraph", "style": "", "target": "", "format": ""}),
             "findChange" => json!({"find": "", "change": "", "wholeWord": false, "scope": "document"}),
+            print_dialog::ID => print_dialog::defaults(),
             "documentSetup" => json!({}),
             "pdfExport" => {
                 json!({
@@ -254,7 +254,7 @@ impl Dialog {
             #[cfg(windows)]
             print_driver: Default::default(),
             #[cfg(unix)]
-            print_paper: Default::default(),
+            print_queue: Default::default(),
         }
     }
     /// A new queue starts with no driver settings and no refusal from the old one.
@@ -270,9 +270,14 @@ impl Dialog {
     pub(crate) fn set_field(&mut self, key: &str, value: Value) -> bool {
         let before =
             (self.id == "findChange" && matches!(key, "scope" | "story" | "mode")).then(|| (find_mode(self) == "object", find_change_params(self)));
-        #[cfg(windows)]
-        if self.id == "print" && key == "printer" && self.fields.get(key) != Some(&value) {
-            self.forget_printer_driver();
+        if self.id == print_dialog::ID && self.fields.get(key) != Some(&value) {
+            if key == "printer" {
+                print_dialog::forget_printer(self);
+            }
+            // A refusal is about the settings as they were.
+            self.fields.remove("status");
+            self.fields.remove("statusSection");
+            self.announce_status = false;
         }
         if self.id == "applyParent" && matches!(key, "parent" | "pages") && self.fields.get(key) != Some(&value) {
             self.fields.remove("status");
@@ -3785,6 +3790,14 @@ pub fn show_in(app: &mut DesignApp, ctx: &egui::Context, enabled: bool) {
     if app.ui.dialog.as_ref().is_some_and(|d| d.id == crate::ink_manager::ID) {
         crate::ink_manager::show(app, ctx, enabled);
         return;
+    }
+    let print = app.ui.dialog.as_ref().is_some_and(|d| d.id == print_dialog::ID);
+    if print || app.print_dialog.is_open() {
+        // Also the frame after the draft closed or gave way to another dialog, which takes the window down.
+        print_dialog::host::show(app, ctx, enabled);
+        if print {
+            return;
+        }
     }
     if let Some(form) = app.ui.dialog.as_ref().and_then(|d| framework::form(&d.id)) {
         framework::show(app, ctx, form, enabled);

@@ -50,7 +50,7 @@ fn note(ui: &mut Ui, text: &str) {
 }
 
 /// Shared "Marks and Bleeds" group used by both Export PDF and Print.
-pub(super) fn marks_and_bleeds_group(ui: &mut Ui, d: &mut Dialog, lang: &str, id_prefix: &str) {
+fn marks_and_bleeds_group(ui: &mut Ui, d: &mut Dialog, lang: &str, id_prefix: &str) {
     let tr = |s: &str| crate::i18n::tr(lang, s).to_string();
     GroupBox::new(tr("Marks and Bleeds"), None).id_salt(format!("{id_prefix}_marks")).show(ui, |ui, _| {
         check(ui, d, "bleed", &tr("Include document bleed"), true);

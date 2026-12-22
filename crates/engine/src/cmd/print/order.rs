@@ -55,6 +55,19 @@ impl PageOrder {
         Ok(Self { sequence, reverse_order })
     }
 
+    /// `sequence` as the Print dialog names it.
+    pub(super) fn sequence_label(&self) -> &'static str {
+        match self.sequence {
+            PageSequence::All => "All",
+            PageSequence::Odd => "Odd Pages",
+            PageSequence::Even => "Even Pages",
+        }
+    }
+
+    pub(super) fn reversed(&self) -> bool {
+        self.reverse_order
+    }
+
     pub(super) fn apply(&self, base: Option<&[usize]>, page_count: usize) -> Result<Option<Vec<usize>>> {
         if base.is_none() && self.sequence == PageSequence::All && !self.reverse_order {
             return Ok(None);
