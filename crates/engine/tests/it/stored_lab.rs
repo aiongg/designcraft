@@ -77,7 +77,7 @@ fn colours_of_two_models_blend_on_screen_in_a_wide_gamut_document() {
     let _settings = colormgmt::lock_settings();
     let (mut s, _) = boxed();
     s.execute("color.assignProfiles", &json!({"rgb": cms::ADOBE_RGB})).unwrap();
-    assert!(!cms::rgb_is_srgb());
+    assert!(!cms::active().rgb_is_srgb());
     let lab = Color::lab(55.0, 60.0, 40.0);
     for other in [lab, Color::cmyk(0.0, 0.2, 0.9, 0.0), Color::rgb(0.2, 0.6, 0.3), Color::gray(0.4)] {
         let (a, b, got) = (lab.to_rgb(), other.to_rgb(), lab.lerp(&other, 0.5).to_rgb());
