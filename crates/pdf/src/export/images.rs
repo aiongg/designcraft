@@ -1720,7 +1720,7 @@ mod eps_tests {
         doc.insert_item(designcraft_doc::SpreadRef::Doc(0), item, None).unwrap();
         for standard in [Standard::None, Standard::PdfX4] {
             let report = export_pdf_with_report(&doc, &Cache::new(), &PdfOptions { standard, ..Default::default() }).unwrap();
-            assert!(report.warnings.is_empty(), "{:?}", report.warnings);
+            assert_eq!(report.warnings, ["cmyk.eps: EPS drawn from its preview."]);
             let pdf = craft_pdf::syntax::Pdf::new(report.bytes).unwrap();
             let images: Vec<_> = pdf
                 .objects()

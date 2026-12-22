@@ -156,6 +156,11 @@ pub fn eps_facts(bytes: &[u8], wait: bool) -> Option<EpsFacts> {
     Some(EpsFacts { mode, pending, reason, notes })
 }
 
+/// What an export says about the EPS `name` that it shows without its artwork.
+pub fn eps_stand_in_warning(name: &str, bytes: &[u8]) -> String {
+    if crate::eps::has_picture(bytes) { format!("{name}: EPS drawn from its preview.") } else { format!("{name}: EPS drawn as a placeholder.") }
+}
+
 /// Names a file by its content.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 struct Key(u64, usize);
