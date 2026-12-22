@@ -131,7 +131,7 @@ impl ValueKey {
 }
 
 /// `names`, each once, that are among `known`.
-fn known_once<'a>(names: &'a [String], known: impl Fn(&str) -> bool) -> Vec<&'a String> {
+fn known_once(names: &[String], known: impl Fn(&str) -> bool) -> Vec<&String> {
     let mut seen = HashSet::new();
     names.iter().filter(|n| known(n) && seen.insert(n.as_str())).collect()
 }
