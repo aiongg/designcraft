@@ -10,7 +10,7 @@ use std::sync::Arc;
 
 use craft_prepress::{CmsConversion, Fallback, InkId, Options, Plates, Process};
 use designcraft_compose::Cache;
-use designcraft_doc::{Document, PageSide};
+use designcraft_doc::{Document, FlattenerSettings, PageSide};
 use designcraft_geom::Rect;
 use designcraft_pdf::PdfOptions;
 pub use designcraft_pdf::Standard;
@@ -71,8 +71,8 @@ fn printing_condition() -> (Fallback, CmsConversion) {
 pub struct Print {
     pub standard: Standard,
     pub compress_images: bool,
-    /// The transparency flattener's resolution, in ppi.
-    pub flatten: Option<f64>,
+    /// What the transparency flattener runs with; `None` keeps transparency live.
+    pub flatten: Option<FlattenerSettings>,
 }
 
 /// Exports spread `si` as Export PDF prints it with `print` (one page for the spread, with
@@ -93,7 +93,7 @@ pub fn separate(doc: &Document, cache: &Cache, si: usize, dpi: f32, print: &Prin
         compress_images: print.compress_images,
         ..PdfOptions::default()
     };
-    let report = crate::cmd::print_pdf(doc, cache, &opts, print.flatten)?;
+    let report = crate::cmd::print_pdf(doc, cache, &opts, print.flatten.as_ref())?;
     let asked = dpi;
     let dpi = if dpi.is_finite() { dpi.clamp(MIN_DPI, MAX_DPI) } else { MIN_DPI };
     let (fallback, cms) = printing_condition();

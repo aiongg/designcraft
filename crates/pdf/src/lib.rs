@@ -38,7 +38,8 @@
 //!   Numbers keeps CMYK numbers. A CMYK destination is the blending space and, in PDF/X only, the output intent. Grey
 //!   stays grey; placed PDF and SVG content and images that can't be decoded keep their own
 //!   colours, with a warning; PDF/A is left RGB, with a warning for a CMYK destination.
-//!   An sRGB destination (with either conversion) writes RGB only, in PDF/A too: CMYK colours and
+//!   An sRGB destination (with either conversion) writes RGB only, in PDF/A too: RGB colours in
+//!   another working space convert into sRGB, or keep their numbers with Preserve Numbers, CMYK colours and
 //!   rasters as RGB, spot colours and `[Registration]` as process colours, blending in RGB and no
 //!   CMYK profile, except what placed PDF and SVG content brings; PDF/X leaves it out with a warning.
 //! - **Text as real text:** the composed glyph runs are emitted with embedded, subsetted fonts and a
@@ -68,13 +69,18 @@ mod optional_content;
 mod pdfx;
 mod pdfx1a;
 mod svg_options;
+mod text_black;
 mod transitions;
+pub use craft_pages::imposition::Binding;
 pub use export::{
-    BookletKind, BookletOptions, GrayPage, RgbPage, booklet_pairs, drawn_children, export_booklet, export_pdf, export_pdf_with_report, gray_pdf,
-    item_exported, layer_exported, merge_pdfs, print_color, rgb_pdf, sheet_spreads, shown_parent_items,
+    BookletConflict, BookletKind, BookletOptions, BookletPart, BookletPlan, BookletSpread, ConflictCode, ConflictLevel, Face, GrayPage,
+    MAX_BOOKLET_PARTS, RgbPage, drawn_children, drawn_graphics, export_booklet, export_pdf, export_pdf_with_report, gray_pdf, item_exported,
+    layer_exported, merge_pdfs, page_is_blank, plan_booklet, print_color, rgb_pdf, sheet_spreads, shown_parent_items, write_booklet,
 };
+pub use marks::print_margins;
 pub use pdfx::{check_pdfx4, has_rgb_groups, make_pdfx4, pdfx_version};
 pub use pdfx1a::check_pdfx1a;
+pub use text_black::text_as_black;
 pub use transitions::{add_blend_space, add_catalog_entries, add_page_entries, add_transitions, first_page_ref};
 
 /// PDF standard to target.
@@ -212,7 +218,8 @@ pub fn check_output(o: &OutputSettings) -> Result<()> {
 }
 
 /// Whether Output converts into sRGB: the destination [`designcraft_color::cms::SRGB`] with
-/// either conversion (an RGB destination has no CMYK numbers to preserve).
+/// either conversion. Preserve Numbers keeps the numbers of RGB colours, Convert to Destination
+/// converts those of another RGB working space; CMYK becomes RGB either way.
 pub fn srgb_destination(o: &OutputSettings) -> bool {
     o.conversion != ColorConversion::None && o.destination.trim() == designcraft_color::cms::SRGB
 }
@@ -243,9 +250,23 @@ pub struct PdfOptions {
     /// codecs this writer produces). Its `compress_text` is not read here: [`Self::compress`]
     /// carries it.
     pub compression: CompressionSettings,
+    /// Compression of placed images when it differs from [`Self::compression`], which the
+    /// pictures an exporter made itself ([`designcraft_doc::AssetRole::Rendered`]) keep to:
+    /// Print's Send Data.
+    pub placed_compression: Option<CompressionSettings>,
+    /// Draw every placed graphic as its crossed frame
+    /// ([`designcraft_doc::Document::with_placeholder_graphics`]).
+    pub placeholder_graphics: bool,
+    /// Embed a font with all its glyphs when more than this share of them (percent) is used;
+    /// otherwise, and for the fonts [`ExportReport::subset_fallbacks`] names, only those used.
+    pub font_subset_percent: f64,
     /// Output: colour conversion to a CMYK destination or to sRGB, craft-pdf's settings model
     /// ([`check_output`] lists what this export honours).
     pub output: OutputSettings,
+    /// Text As Black: the black that text is drawn in instead of its own colour (see
+    /// [`text_as_black`] for the text this leaves alone), written as it is, without the Output
+    /// conversion. `None` keeps the text's colours.
+    pub text_black: Option<designcraft_color::Color>,
     /// Flate-compress content streams.
     pub compress: bool,
     /// Title for the metadata; `None` = the document title.
@@ -265,6 +286,16 @@ pub struct PdfOptions {
     /// Soft drop shadows drawn as their shadow color through a coverage mask, by item id (spread
     /// items only). Items without one draw the simple offset silhouette.
     pub shadows: std::sync::Arc<std::collections::HashMap<designcraft_doc::ItemId, ShadowMask>>,
+}
+
+impl PdfOptions {
+    /// The compression an image of an asset with `role` takes.
+    pub(crate) fn compression_of(&self, role: designcraft_doc::AssetRole) -> &CompressionSettings {
+        match role {
+            designcraft_doc::AssetRole::Rendered => &self.compression,
+            _ => self.placed_compression.as_ref().unwrap_or(&self.compression),
+        }
+    }
 }
 
 /// A soft drop shadow's coverage over `rect` (spread coordinates): `width` × `height` greys,
@@ -287,7 +318,11 @@ impl Default for PdfOptions {
             standard: Standard::None,
             compress_images: false,
             compression: CompressionSettings::default(),
+            placed_compression: None,
+            placeholder_graphics: false,
+            font_subset_percent: 100.0,
             output: OutputSettings::default(),
+            text_black: None,
             compress: true,
             title: None,
             author: None,
@@ -306,6 +341,9 @@ pub struct ExportReport {
     pub bytes: Vec<u8>,
     pub pages: usize,
     pub warnings: Vec<String>,
+    /// The fonts [`PdfOptions::font_subset_percent`] asked to embed whole that kept their subset:
+    /// their licence, a collection, a variable font or colour glyphs don't allow it.
+    pub subset_fallbacks: Vec<String>,
 }
 
 #[derive(Debug, thiserror::Error, PartialEq)]
@@ -333,6 +371,8 @@ impl From<craft_pdf::write::WriteError> for PdfError {
 mod print_tests;
 #[cfg(test)]
 mod rtl_tests;
+#[cfg(test)]
+mod send_data_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
