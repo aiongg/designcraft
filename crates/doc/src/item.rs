@@ -32,7 +32,7 @@ pub use graphic::{
 };
 pub use paint::{
     Arrowhead, Cap, Fill, Join, MAX_DASH, MAX_DASH_ENTRIES, MAX_DASH_PERIODS, MIN_DASH, Stroke, StrokeAlign, StrokeStyleDef, StrokeType,
-    path_length_bound,
+    map_gradient_vector, path_length_bound,
 };
 pub use text_frame::{
     AutoSize, ColumnsKind, ContourType, DEFAULT_ALPHA_THRESHOLD, FirstBaseline, FrameBaselineGrid, FrameGridRelative, PathAlign, PathType, TextFrame,

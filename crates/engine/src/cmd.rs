@@ -36,6 +36,7 @@ pub use edit::{ClipboardFormats, CopiedObjects, CopiedTable, copied_objects, cop
 pub use find::same_find_domain;
 pub(crate) mod flex;
 mod fonts;
+pub(crate) mod gradient_drag;
 pub(crate) mod guides;
 mod index;
 mod inspect;

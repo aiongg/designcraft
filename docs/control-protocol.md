@@ -296,11 +296,19 @@ Swatch dialog it was opened from with *Other Library…*. `swatch.read` lists wh
 `app.gradientStop {index?, midpoint?, done?}` selects a marker on the Gradient panel's ramp. A stop is then armed: the
 next swatch clicked in the Swatches panel colours it. That ends with `done`, a midpoint selected, a stop removed, another
 selection, the other of Fill and Stroke in front, and any change of the gradient made elsewhere than in the Gradient panel,
-the Color panel or by a swatch the stop takes (undo and `object.gradient` included). While colour edits go to text no stop
-takes a swatch. `app.gradientStopSwatch {swatch}`
+the Color panel or by a swatch the stop takes (undo and `object.gradient` included). `app.gradientStopSwatch {swatch}`
 gives the selected stop a swatch, as Alt-click does. `app.gradientPanelOptions {show?}` shows or hides the panel's fields.
 `swatch.gradient {name}` reads a gradient swatch's type and stops, and `swatch.options {name, gradient: {kind?, stops?}}`
-edits them for every use; `object.gradient` edits the selected objects' gradient only.
+edits them for every use; `object.gradient` edits the gradient of the selected objects, or of the selected text, only.
+
+`object.gradient {from, to, spread?}` and `object.gradientFeather {from, to, spread?}` lay one gradient across several objects,
+as a drag of the Gradient Swatch and Gradient Feather tools does. The points are in spread coordinates. Locked objects, and with
+`spread` the objects on another one, are left as they are and counted in the result (`locked`, `otherSpread`); `weightless`
+counts the objects or text whose stroke took a gradient but has no weight to show it. `type.gradient {from, to}` places the
+gradient of the selected characters, `{fit: "selection"}` lays it from the first to the last of them and `{fit: "frame"}`
+across their frame. The character attributes `fillGradient` and `strokeGradient` (in `type.selectionAttrs`) hold the result,
+`[x0, y0, x1, y1]` in the text space of the frame that shows the character, or null. `document.inspect` gives an object's own
+as `gradientVectors: {fill?, stroke?, feather?}` in the object's space.
 
 `app.colorEntryMode {mode?}` sets the Color panel's colour model (`cmyk`, `rgb`, `hsb`, `lab`, or
 `next` for the next of CMYK, RGB and Lab, also the default) and returns `{mode}`.

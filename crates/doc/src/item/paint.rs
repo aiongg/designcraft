@@ -60,6 +60,14 @@ impl Fill {
         (b.center() - d, b.center() + d)
     }
 
+    /// How text in `swatch` is painted, and the box a gradient on it is laid out in, both in the text space of its frame.
+    /// Without a `vector` a gradient spans `area`, the frame's box. One with a start and an end of its own keeps them
+    /// whatever the frame's shape, so a radial one is a circle.
+    pub fn on_text(swatch: &str, tint: f32, vector: Option<[f64; 4]>, area: Rect) -> (Fill, Rect) {
+        let fill = Fill { swatch: swatch.into(), tint, gradient_vector: vector, ..Fill::none() };
+        (fill, if vector.is_some() { Rect::new(0.0, 0.0, 1.0, 1.0) } else { area })
+    }
+
     pub fn none() -> Self {
         Fill { swatch: designcraft_color::swatch::NONE.into(), tint: 1.0, gradient_angle: None, gradient_vector: None, overprint: false }
     }
@@ -69,6 +77,24 @@ impl Fill {
     pub fn is_none(&self) -> bool {
         self.swatch == designcraft_color::swatch::NONE
     }
+}
+
+/// A gradient's start and end moved into the space `xf` maps theirs to. A radial gradient's are a centre and a radius
+/// point, so both just move. A linear one's colour is its parameter along the axis, which a shear or an uneven scale
+/// changes for points off the axis, so its axis takes the inverse transpose of `xf`, scaled to span the same parameter
+/// range: every point then keeps the colour it had.
+pub fn map_gradient_vector([x0, y0, x1, y1]: [f64; 4], xf: designcraft_geom::Affine, linear: bool) -> [f64; 4] {
+    let (a, b) = (xf * Point::new(x0, y0), xf * Point::new(x1, y1));
+    let [m11, m12, m21, m22, _, _] = xf.as_coeffs();
+    let det = m11 * m22 - m12 * m21;
+    let (dx, dy) = (x1 - x0, y1 - y0);
+    // The axis's image under the inverse transpose, and the factor that keeps the parameter the one it had.
+    let (ex, ey) = ((m22 * dx - m12 * dy) / det, (m11 * dy - m21 * dx) / det);
+    let k = (dx * dx + dy * dy) / (ex * ex + ey * ey);
+    if !linear || !(k.is_finite() && k > 0.0) {
+        return [a.x, a.y, b.x, b.y];
+    }
+    [a.x, a.y, a.x + k * ex, a.y + k * ey]
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
