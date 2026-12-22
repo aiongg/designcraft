@@ -1809,6 +1809,7 @@ fn pdf_export_defaults() {
         "monoDownsample",
         "monoPpi",
         "preset",
+        "simulateOverprint",
         "slug",
         "spreads",
         "standard",
