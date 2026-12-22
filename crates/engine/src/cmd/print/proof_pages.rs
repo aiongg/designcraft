@@ -19,7 +19,7 @@ use super::color::ColorMode;
 use super::color::proof::PrintProof;
 use super::grayscale::page_name;
 use super::separation::Film;
-use super::separation::plates::{Mixer, press};
+use super::separation::plates::{Mixer, filling_dpi, press};
 use crate::separations::printing_condition;
 
 /// Draws a job's pages for a proof.
@@ -89,7 +89,7 @@ fn from_screen(
 fn from_inks(table: &PressTable, options: &Options, (pdf, index): (&[u8], usize), dpi: f64, budget: &RasterBudget) -> Result<Drawn, String> {
     let mut page: Option<InkPage> = None;
     let mut taken: Result<(), String> = Ok(());
-    plates_in_bands(pdf, index, dpi as f32, options, |band| {
+    plates_in_bands(pdf, index, filling_dpi(dpi), options, |band| {
         let plates = &band.plates;
         // The first band says how large the page is and which inks it has.
         taken = match page.take().map_or_else(|| InkPage::new(plates, (pdf, index), options, budget), Ok) {
