@@ -13,17 +13,22 @@ use designcraft_geom::Affine;
 use serde::Serialize;
 use serde_json::{Value, json};
 
-use super::{CommandSpec, LinkListChecks, bad, cmd, has_doc, str_param};
+use super::{CommandSpec, LinkListChecks, always, bad, cmd, has_doc, str_param};
 use crate::preflight_profile::{PreflightProfile, Rule, Severity, UNPLACED_STORY};
 use crate::{Result, Session};
 
+mod gate;
 mod hyphenation;
+pub mod info;
 mod ink_limit;
+pub mod report;
 mod rules;
 mod scope;
 mod state;
 mod white_overprint;
 
+pub use gate::Gate;
+pub(crate) use gate::gate;
 pub use scope::{Layers, Scope};
 pub use state::{DocPreflight, OnOpen, PreflightPrefs, Resolved, embedded, resolved, working_name};
 pub(crate) use state::{embed_working, renamed};
@@ -64,10 +69,44 @@ fn severity_of(kind: &str, rule: Severity) -> &'static str {
 }
 
 pub fn specs() -> Vec<CommandSpec> {
-    let mut v = vec![cmd!(query "preflight.run", "Preflight Document", ["Window", "Output", "Preflight"], None,
-        "{profile?: name (default: the document's), layers?: all|visible|visiblePrintable, nonPrinting?: bool, pasteboard?: bool (default: the Preflight Options), minPpi?: number (reports images below it, whatever the profile says), inkLimit?: percent (reports total ink over it, whatever the profile says; each spread is separated at 72 dpi as ink.separations does)} → {errors, warnings, profile: {name, source: builtIn|user|document, missing? (the name chosen for the document, when no profile has it)}, issues: [{severity, category, rule, kind, message, item?, page?}]}. It runs whether or not live preflight is on", has_doc, run)];
+    let mut v = vec![
+        cmd!(query "preflight.run", "Preflight Document", ["Window", "Output", "Preflight"], None,
+        "{profile?: name (default: the document's), layers?: all|visible|visiblePrintable, nonPrinting?: bool, pasteboard?: bool (default: the Preflight Options), minPpi?: number (reports images below it, whatever the profile says), inkLimit?: percent (reports total ink over it, whatever the profile says; each spread is separated at 72 dpi as ink.separations does)} → {errors, warnings, profile: {name, source: builtIn|user|document, missing? (the name chosen for the document, when no profile has it)}, issues: [{severity, category, rule, kind, message, item?, page?}]}. It runs whether or not live preflight is on", has_doc, run),
+        cmd!(query "preflight.info", "Preflight Info", [], None,
+            "{kind?: an issue's kind} → {kind, label, why, fix: [string], fromStyle: bool}, or the list of them for every kind without `kind`: what the issue means, why it is reported and how to fix it. `fromStyle`: its cause is usually a style or swatch, and `fix` ends with where to change it (the book's style source too, for a document of the open book)",
+            always, info_query),
+    ];
     v.extend(state::specs());
     v
+}
+
+/// The errors and the warnings among `issues`.
+pub fn counts(issues: &[Issue]) -> (usize, usize) {
+    let errors = issues.iter().filter(|i| i.is_error()).count();
+    (errors, issues.len() - errors)
+}
+
+/// Where `issue` of `d` is, as a list of issues says it: its page (`page_name` names pages), or
+/// the parent page of an object there ("parent A-Parent"). `None` for one that has no place.
+pub fn place_name(d: &Document, issue: &Issue, page_name: impl Fn(usize) -> String) -> Option<String> {
+    if let Some(page) = issue.page {
+        return Some(page_name(page));
+    }
+    let SpreadRef::Parent(at) = d.find(ItemId(issue.item?))?.spread else { return None };
+    d.parents.get(at)?.parent.as_ref().map(|p| format!("parent {}", p.label()))
+}
+
+/// Whether the active document belongs to the open book.
+pub fn in_open_book(s: &Session) -> bool {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        super::book::active_member(s).is_ok()
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        let _ = s;
+        false
+    }
 }
 
 fn page_of(d: &Document, sr: SpreadRef, it: &Item, parent: Affine) -> Option<usize> {
@@ -411,6 +450,19 @@ fn check(s: &mut Session, profile: &PreflightProfile, scope: Scope) -> Vec<Issue
     };
     s.link_checks = links;
     issues
+}
+
+/// [`check`], with the rules that run only in an explicit check (`RuleDef::live`) when `profile`
+/// has them on.
+fn full_check(s: &mut Session, profile: &PreflightProfile, scope: Scope) -> Result<Vec<Issue>> {
+    let mut issues = check(s, profile, scope);
+    if profile.on(Rule::InkLimit) {
+        let st = s.doc()?;
+        let mut over = ink_limit::check(&st.doc, &s.cache, profile.number(Rule::InkLimit, "percent") as f32)?;
+        settle(profile, &mut over);
+        issues.extend(over);
+    }
+    Ok(issues)
 }
 
 /// The issues of document `d`, saved at `document` (relative links resolve against it), under
@@ -785,15 +837,21 @@ fn run(s: &mut Session, p: &Value) -> Result<Value> {
             used.profile.set_number(rule, id, given);
         }
     }
-    let mut issues = check(s, &used.profile, scope);
-    if used.profile.on(Rule::InkLimit) {
-        let st = s.doc()?;
-        let mut over = ink_limit::check(&st.doc, &s.cache, used.profile.number(Rule::InkLimit, "percent") as f32)?;
-        settle(&used.profile, &mut over);
-        issues.extend(over);
+    let issues = full_check(s, &used.profile, scope)?;
+    let (errors, warnings) = counts(&issues);
+    Ok(json!({"errors": errors, "warnings": warnings, "profile": state::profile_json(&used), "issues": issues}))
+}
+
+/// `preflight.info`.
+fn info_query(s: &mut Session, p: &Value) -> Result<Value> {
+    let in_book = in_open_book(s);
+    match p.get("kind") {
+        None | Some(Value::Null) => Ok(info::INFO.iter().map(|i| i.json(in_book)).collect::<Vec<_>>().into()),
+        Some(v) => {
+            let found = v.as_str().and_then(info::info_of);
+            found.map(|i| i.json(in_book)).ok_or_else(|| bad("preflight.info", format!("no issue kind {v}")))
+        }
     }
-    let errors = issues.iter().filter(|i| i.is_error()).count();
-    Ok(json!({"errors": errors, "warnings": issues.len() - errors, "profile": state::profile_json(&used), "issues": issues}))
 }
 
 #[cfg(test)]

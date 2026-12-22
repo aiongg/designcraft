@@ -76,6 +76,7 @@ const PER_JOB_KEYS: &[&str] = &[
     "driverOptions",
     "preset",
     "useDocumentSettings",
+    "preflight",
 ];
 
 /// The keys `kind` keeps.
