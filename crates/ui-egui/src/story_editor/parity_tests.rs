@@ -181,6 +181,32 @@ fn an_expanded_footnote_is_edited_inline() {
     assert!(selection(&h).is_some_and(|(cell, _, focus)| cell.is_none() && (at..=at + FOOTNOTE_REF.len_utf8()).contains(&focus)));
 }
 
+/// The caret goes where an edit ends also when that is in another block, and what is typed in the next pass goes there:
+/// Enter at the end of a paragraph with an expanded footnote starts the paragraph after the footnote's block. Deleting
+/// the footnote joins the blocks again and keeps the keyboard in the text.
+#[test]
+fn typing_goes_on_where_an_edit_ends_in_another_block() {
+    let (mut app, stories) = app(&["ab\ncd"]);
+    app.run("text.select", json!({"story": stories[0], "anchor": 2, "focus": 2})).unwrap();
+    app.run("footnote.insert", json!({"text": "Note"})).unwrap();
+    app.run("view.storyEditorFootnotes", json!({"expanded": true})).unwrap();
+    let end = 2 + FOOTNOTE_REF.len_utf8();
+    app.run("text.select", json!({"story": stories[0], "anchor": end, "focus": end})).unwrap();
+    app.run("app.storyEditor", json!({})).unwrap();
+    let mut h = harness(app);
+    h.input_mut().events.push(Event::Key { key: Key::Enter, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::NONE });
+    steps(&mut h, 2);
+    type_text(&mut h, "X");
+    type_text(&mut h, "Y");
+    assert_eq!(text_of(&h, stories[0], None), format!("ab{FOOTNOTE_REF}\nXY\ncd"));
+    // The footnote goes with its reference, and its block with it: the story is one field again.
+    h.state_mut().run("text.select", json!({"story": stories[0], "anchor": end, "focus": end})).unwrap();
+    steps(&mut h, 6);
+    press(&mut h, Key::Backspace, Modifiers::NONE);
+    type_text(&mut h, "Z");
+    assert_eq!(text_of(&h, stories[0], None), "abZ\nXY\ncd");
+}
+
 /// Issue 3531: with paragraph marks shown, typing a first right-to-left letter does not move the text of the other
 /// paragraphs.
 #[test]

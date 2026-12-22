@@ -31,6 +31,8 @@ pub(super) enum Taken {
 /// is the document's, the editing keys.
 #[derive(Clone, Debug)]
 pub(super) struct Armed {
+    /// The number of the editor's window that has the focus.
+    pub(super) window: u32,
     pub(super) platform: Platform,
     pub(super) back: Vec<Chord>,
     pub(super) edits: bool,
@@ -42,7 +44,8 @@ pub(super) struct Armed {
 #[derive(Default)]
 pub(super) struct FieldKeys {
     armed: ViewportIdMap<Armed>,
-    taken: ViewportIdMap<Vec<Taken>>,
+    /// What was taken, with the number of the editor's window it is meant for.
+    taken: ViewportIdMap<(u32, Vec<Taken>)>,
 }
 
 impl egui::Plugin for FieldKeys {
@@ -51,10 +54,12 @@ impl egui::Plugin for FieldKeys {
     }
 
     fn input_hook(&mut self, _ctx: &egui::Context, input: &mut RawInput) {
+        // What no pass ran is dropped: a paste must not come later, out of nowhere.
+        self.taken.remove(&input.viewport_id);
         // The body arms the window again in each pass it has the focus.
         let Some(armed) = self.armed.remove(&input.viewport_id) else { return };
         let taken = take(&armed, input);
-        self.taken.insert(input.viewport_id, taken);
+        self.taken.insert(input.viewport_id, (armed.window, taken));
     }
 }
 
@@ -87,12 +92,17 @@ fn take(armed: &Armed, input: &mut RawInput) -> Vec<Taken> {
     if input.events.iter().any(|event| matches!(event, Event::Ime(_))) {
         return taken;
     }
-    let shift = input.modifiers.shift;
+    // egui sends a clipboard event for a chord with more keys too, which stands for another command (Fit Frame to Content,
+    // Paste in Place): only the plain chords, and Shift with Paste, are the clipboard's.
+    let held = Mods::from_egui(&input.modifiers, armed.platform);
+    let shifted = held.cmd && held.shift;
+    let paste = armed.edits && !held.alt;
+    let copy = paste && !shifted;
     input.events.retain(|event| {
         let took = match event {
-            Event::Copy if armed.edits => Some(Taken::Copy),
-            Event::Cut if armed.edits => Some(Taken::Cut),
-            Event::Paste(text) if armed.edits => Some(Taken::Paste(text.clone(), shift)),
+            Event::Copy if copy => Some(Taken::Copy),
+            Event::Cut if copy => Some(Taken::Cut),
+            Event::Paste(text) if paste => Some(Taken::Paste(text.clone(), shifted)),
             Event::Key { key, pressed: true, modifiers, .. } => command(armed, *key, *modifiers),
             _ => None,
         };
@@ -114,8 +124,12 @@ pub(super) fn arm(ctx: &egui::Context, armed: Armed) {
     ctx.with_plugin(|keys: &mut FieldKeys| keys.armed.insert(window, armed));
 }
 
-/// What was taken from the window `ctx` is in for this pass.
-pub(super) fn taken(ctx: &egui::Context) -> Vec<Taken> {
+/// What was taken from the window `ctx` is in for this pass, when it is meant for the editor's window `n`.
+pub(super) fn taken(ctx: &egui::Context, n: u32) -> Vec<Taken> {
     let window = ctx.viewport_id();
-    ctx.with_plugin(|keys: &mut FieldKeys| keys.taken.remove(&window)).flatten().unwrap_or_default()
+    let own = |keys: &mut FieldKeys| {
+        let meant = keys.taken.get(&window).is_some_and(|(of, _)| *of == n);
+        if meant { keys.taken.remove(&window) } else { None }
+    };
+    ctx.with_plugin(own).flatten().map(|(_, taken)| taken).unwrap_or_default()
 }

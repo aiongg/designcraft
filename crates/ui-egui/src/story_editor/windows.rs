@@ -60,8 +60,9 @@ pub struct EditorWindow {
     panel: usize,
     /// The panel is closed because the window is hidden, not because the person closed it.
     put_away: bool,
-    /// Where it was when it was put away.
+    /// Where it was last, and its size there.
     place: Option<Pos2>,
+    size: Option<Vec2>,
     /// The footnotes this window shows otherwise than `UiState::story_editor_footnotes` says, by id.
     pub(super) notes: BTreeMap<u64, bool>,
     pub(super) view: WindowView,
@@ -220,8 +221,10 @@ pub(crate) fn open_command(app: &mut DesignApp, p: &Value) -> Result<Value, Stri
     {
         return edit_in_layout(app, k);
     }
-    let new = stories.iter().filter(|&&story| !app.story_editors.iter().any(|w| w.target == target(story))).count();
-    if app.story_editors.len() + new > PANELS.len() {
+    // Hidden windows give way to new ones ([`add`]), so only the shown ones count.
+    let showing = |story: StoryId| app.story_editors.iter().any(|w| w.shown && w.target == target(story));
+    let more = stories.iter().filter(|&&story| !showing(story)).count();
+    if app.story_editors.iter().filter(|w| w.shown).count() + more > PANELS.len() {
         return Err(full(app));
     }
     let mut at = opening_place(app);
@@ -238,12 +241,16 @@ pub(crate) fn open_command(app: &mut DesignApp, p: &Value) -> Result<Value, Stri
                 k
             }
         };
-        opened.extend(app.story_editors.get(k).map(|w| w.n));
+        if let Some(window) = app.story_editors.get_mut(k) {
+            // From here on it does not give way to the ones after it.
+            window.shown = true;
+            opened.push(window.n);
+        }
     }
     // The last window shown is in front and takes the focus: the first story's.
     for &n in opened.iter().rev() {
         if let Some(k) = index_of(app, n) {
-            bring_up(app, k, None);
+            bring_up(app, k);
         }
     }
     if let Some(k) = opened.first().and_then(|&n| index_of(app, n)) {
@@ -252,9 +259,11 @@ pub(crate) fn open_command(app: &mut DesignApp, p: &Value) -> Result<Value, Stri
     Ok(json!({ "windows": opened }))
 }
 
-/// Why no window can open.
-fn full(app: &DesignApp) -> String {
-    crate::i18n::tr(&app.ui.language, "Close a Story Editor window before opening another.").to_owned()
+/// Says in the status line why no window can open, for a menu or a shortcut shows no error, and returns it.
+fn full(app: &mut DesignApp) -> String {
+    let text = crate::i18n::tr(&app.ui.language, "Close a Story Editor window before opening another.").to_owned();
+    app.status_announced(text.clone());
+    text
 }
 
 /// The window to show for `target`: one that is on the screen before one that is hidden.
@@ -263,8 +272,13 @@ fn shown_first(app: &DesignApp, target: Target) -> Option<usize> {
     on(true).or_else(|| on(false))
 }
 
-/// Adds a hidden window on `target` in a free panel; `None` when every panel is taken.
+/// Adds a hidden window on `target` in a free panel. With every panel taken it is in place of the hidden window that
+/// opened first; `None` when all of them show.
 fn add(app: &mut DesignApp, target: Target) -> Option<usize> {
+    if app.story_editors.len() >= PANELS.len() {
+        let hidden = app.story_editors.iter().position(|w| !w.shown)?;
+        app.story_editors.remove(hidden);
+    }
     let panel = (0..PANELS.len()).find(|&panel| app.story_editors.iter().all(|w| w.panel != panel))?;
     app.story_editor_view.opened += 1;
     app.story_editors.push(EditorWindow {
@@ -274,6 +288,7 @@ fn add(app: &mut DesignApp, target: Target) -> Option<usize> {
         panel,
         put_away: true,
         place: None,
+        size: None,
         notes: BTreeMap::new(),
         view: WindowView::default(),
         title: Title::default(),
@@ -282,10 +297,10 @@ fn add(app: &mut DesignApp, target: Target) -> Option<usize> {
     Some(app.story_editors.len() - 1)
 }
 
-/// Shows window `k` in front, at `size` when it was put away and one is given.
-fn bring_up(app: &mut DesignApp, k: usize, size: Option<Vec2>) {
+/// Shows window `k` in front, where and as large as it was last.
+fn bring_up(app: &mut DesignApp, k: usize) {
     let Some(window) = app.story_editors.get_mut(k) else { return };
-    let (panel, place) = (window.panel(), window.place);
+    let (panel, place, size) = (window.panel(), window.place, window.size);
     window.shown = true;
     window.put_away = false;
     let open = crate::panel_docking::floating_panels(app).iter().any(|p| p == panel);
@@ -305,12 +320,20 @@ fn bring_up(app: &mut DesignApp, k: usize, size: Option<Vec2>) {
     let _ = crate::panel_docking::command(app, "window.panel.float", &params);
 }
 
+/// Keeps where window `k` is and its size, while it shows.
+fn note_place(app: &mut DesignApp, k: usize) {
+    let Some(panel) = app.story_editors.get(k).map(EditorWindow::panel) else { return };
+    let rect = crate::panel_docking::floating_rect(app, panel);
+    if let (Some(rect), Some(window)) = (rect, app.story_editors.get_mut(k)) {
+        (window.place, window.size) = (Some(rect.min), Some(rect.size()));
+    }
+}
+
 /// Closes the panel of window `k`, which stays open and remembers its place.
 fn put_away(app: &mut DesignApp, k: usize) {
     let Some(panel) = app.story_editors.get(k).map(EditorWindow::panel) else { return };
-    let place = crate::panel_docking::floating_rect(app, panel).map(|r| r.min);
+    note_place(app, k);
     if let Some(window) = app.story_editors.get_mut(k) {
-        window.place = place.or(window.place);
         window.put_away = true;
         // Its body, which moves and follows the focus, does not run while it is away.
         window.view.leave();
@@ -389,9 +412,9 @@ pub(crate) fn new_window_command(app: &mut DesignApp, p: &Value) -> Result<Value
     };
     let mut n = 0;
     if let Some(window) = app.story_editors.get_mut(k) {
-        (window.notes, window.place, n) = (notes, place, window.n);
+        (window.notes, window.place, window.size, n) = (notes, place, rect.map(|r| r.size()), window.n);
     }
-    bring_up(app, k, rect.map(|r| r.size()));
+    bring_up(app, k);
     focus_selection(app, k);
     Ok(json!({ "n": n }))
 }
@@ -410,7 +433,7 @@ pub(crate) fn window_command(app: &mut DesignApp, p: &Value) -> Result<Value, St
         sync_panels(app);
     }
     if let Some(k) = index_of(app, n) {
-        bring_up(app, k, None);
+        bring_up(app, k);
         focus_selection(app, k);
     }
     Ok(json!({ "n": n }))
@@ -531,6 +554,9 @@ pub(super) fn sync_panels(app: &mut DesignApp) {
         let doc = docs.iter().find(|d| d.uid == w.target.doc);
         doc.is_some_and(|d| active != Some(d.uid) || d.doc.story(w.target.story).is_some())
     });
+    // Another workspace came with a layout that has none of the windows: nobody closed them.
+    let generation = app.ui.docking_generation;
+    let switched = std::mem::replace(&mut app.story_editor_view.generation, generation) != generation;
     let mut open: Vec<String> = crate::panel_docking::floating_panels(app).into_iter().filter(|p| is_panel(p)).collect();
     let mut k = 0;
     while let Some(window) = app.story_editors.get(k) {
@@ -539,13 +565,14 @@ pub(super) fn sync_panels(app: &mut DesignApp) {
         open.retain(|p| p != panel);
         match (on_screen(app, window), is_open) {
             // The person closed it.
-            (true, false) if !window.put_away => {
+            (true, false) if !window.put_away && !switched => {
                 app.story_editors.remove(k);
                 continue;
             }
-            (true, false) => bring_up(app, k, None),
+            (true, false) => bring_up(app, k),
             (false, true) => put_away(app, k),
-            _ => {}
+            (true, true) => note_place(app, k),
+            (false, false) => {}
         }
         k += 1;
     }

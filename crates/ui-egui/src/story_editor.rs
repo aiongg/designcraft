@@ -232,12 +232,28 @@ pub struct EditorView {
     pub tables: HashMap<(u64, StoryId, u64), TableView>,
     /// The uid and revision of each open document when `tables` was last pruned.
     pruned: Vec<(u64, u64)>,
+    /// The dock layout's generation the windows were last put in: a workspace switch moves it.
+    generation: u64,
     /// How many windows were opened since the app started: the number of the last.
     opened: u32,
 }
 
 /// A selection in the editor's story: the cell or footnote whose text it is in, its anchor and its focus.
 type Selected = (Option<CellAddr>, usize, usize);
+
+/// The text field that had the focus in a pass.
+#[derive(Clone, Debug)]
+struct HeldField {
+    stop: Stop,
+    /// The widget egui keeps its cursor under.
+    widget: egui::Id,
+    /// The window listed its blocks in a scroll container. A field has another widget there than when it fills the panel.
+    listed: bool,
+    /// Its caret in the shown text, for the way an arrow key was going.
+    caret: usize,
+    /// The bytes of its story's (or cell's) text it showed.
+    range: std::ops::Range<usize>,
+}
 
 /// The view state of one window.
 #[derive(Default)]
@@ -256,8 +272,8 @@ struct WindowView {
     own: Option<Selected>,
     /// The document's selection was just taken over ([`WindowView::adopt`]).
     adopted: bool,
-    /// The shown caret of the focused field in the last pass, for the way an arrow key was going.
-    caret: Option<(Stop, usize)>,
+    /// The field that had the focus in the last pass.
+    held: Option<HeldField>,
     /// Text of the story runs right to left, so paragraph marks need room on both sides; with whether a paragraph had
     /// that direction when it was worked out.
     both_sides: Option<(bool, bool)>,
@@ -268,7 +284,7 @@ struct WindowView {
 impl WindowView {
     /// The body stops running: nothing holds the focus and no move waits.
     fn leave(&mut self) {
-        (self.focus, self.focused, self.mirrors, self.own, self.caret) = (None, None, false, None, None);
+        (self.focus, self.focused, self.mirrors, self.own, self.held) = (None, None, false, None, None);
     }
 
     /// The field's selection is, or is about to be, the document's selection `selection`.
@@ -1094,9 +1110,6 @@ struct FieldEdit {
     cell: Option<CellAddr>,
     range: std::ops::Range<usize>,
     edit: (usize, usize, String),
-    /// The shown text changes by more than what was typed or deleted: a marker went whole, or a tab shows as an indent.
-    /// The field's caret is then put where the edit ended.
-    replaced: bool,
 }
 
 /// What the person did in the editor this frame.
@@ -1126,8 +1139,16 @@ struct Changes {
     reached: bool,
     /// The selection of the focused field, in its story's text.
     selection: Option<Selected>,
-    /// The shown caret of the focused field.
-    caret: Option<(Stop, usize)>,
+    /// The selection the pass put in the focused field, for the focus move that waited.
+    given: Option<Selected>,
+    /// The focus move's field had the focus already: the pass put the selection there and the move is done.
+    placed: bool,
+    /// The stop the focus move waits for has the focus.
+    reached_stop: bool,
+    /// The caret of the focused field in its shown text.
+    shown_caret: Option<usize>,
+    /// The field that has the focus.
+    held: Option<HeldField>,
     /// The footnote whose reference is what the field has selected: Enter opens or closes it.
     chosen_note: Option<u64>,
     /// The footnote whose reference or header row was clicked, or whose header row a key closed.
@@ -1147,8 +1168,8 @@ fn apply(app: &mut DesignApp, k: usize, s: &Snapshot, changes: Changes) {
     // The focus first: `app.storyEditorTable` announces a change made away from the table's header row.
     if let Some(window) = app.story_editors.get_mut(k) {
         window.view.focused = focused.map(|(stop, fallback)| FocusedStop { target: s.target, stop, fallback });
-        window.view.mirrors = changes.selection.is_some();
-        window.view.caret = changes.caret;
+        window.view.mirrors = changes.selection.is_some() || edit.is_some();
+        window.view.held = changes.held;
         window.view.both_sides = s.view.marks.then(|| (window.view.both_sides, s.view.both_sides)).map(|(kept, both)| {
             // The choice stands until a paragraph's direction makes another one.
             kept.filter(|&(before, _)| before == s.view.marked).unwrap_or((s.view.marked, both))
@@ -1164,13 +1185,16 @@ fn apply(app: &mut DesignApp, k: usize, s: &Snapshot, changes: Changes) {
         let _ = app.run("app.storyEditorTable", json!({"table": table, "arrange": arrange.name()}));
     }
     if let Some(window) = app.story_editors.get_mut(k) {
-        move_focus(&mut window.view, s, cross, (arrived, unshown), (revealed, reached));
+        if changes.placed {
+            window.view.focus = None;
+        }
+        move_focus(&mut window.view, s, cross, (arrived, changes.reached_stop, unshown), (revealed, reached));
         if let Some(stop) = refocus {
             window.view.focus = Some(PendingFocus::new(s.target, stop, None, Reveal::Unasked));
         }
     }
-    if let Some(FieldEdit { cell, range, edit, replaced }) = edit {
-        apply_edit(app, k, s, (cell, &range), edit, replaced);
+    if let Some(FieldEdit { cell, range, edit }) = edit {
+        apply_edit(app, k, s, (cell, &range), edit);
         return;
     }
     if let Some(id) = changes.note {
@@ -1183,22 +1207,17 @@ fn apply(app: &mut DesignApp, k: usize, s: &Snapshot, changes: Changes) {
     if let Some((cell, at)) = changes.word {
         let Some(text) = app.session.active().and_then(|st| st.doc.text_story(s.sid, cell)).map(|text| text.text.clone()) else { return };
         let (from, to) = designcraft_engine::cmd::text::word_or_spaces_at(&text, at);
+        // Made here, not in the field: the next pass starts with the field's selection moved to it.
         select_in_document(app, s.sid, (cell, from, to));
-        // Made here, not in the field: the next pass moves the field's selection to it.
         return;
     }
-    mirror(app, k, s, had_focus, changes.selection);
+    mirror(app, k, s, (had_focus, changes.given), changes.selection);
 }
 
-/// Runs the edit `edit` of the block over `at.1` of cell or footnote `at.0`, and puts the document's caret where it ends.
-fn apply_edit(
-    app: &mut DesignApp,
-    k: usize,
-    s: &Snapshot,
-    at: (Option<CellAddr>, &std::ops::Range<usize>),
-    edit: (usize, usize, String),
-    replaced: bool,
-) {
+/// Runs the edit `edit` of the block over `at.1` of cell or footnote `at.0`, puts the document's caret where it ends, and
+/// has the next pass start with the field's caret there: the edit can take more than the person deleted (a marker's
+/// label goes whole) and can end in another block (Enter in a paragraph with an expanded footnote).
+fn apply_edit(app: &mut DesignApp, k: usize, s: &Snapshot, at: (Option<CellAddr>, &std::ops::Range<usize>), edit: (usize, usize, String)) {
     let (cell, range) = at;
     let sid = s.sid;
     let typed = edit.2.clone();
@@ -1210,13 +1229,34 @@ fn apply_edit(
     if app.run("story.replaceRange", params).is_ok() {
         select_in_document(app, sid, (cell, caret, caret));
     }
-    let now = document_selection(app, s);
+    take_document_selection(app, k, document_selection(app, s));
+}
+
+/// Has the field of window `k` take the document's selection `now` over, at the start of the pass that comes next.
+fn take_document_selection(app: &mut DesignApp, k: usize, now: Option<Selected>) {
+    let moved = now.and_then(|(cell, anchor, focus)| windows::stop_at(app, k, cell, anchor, focus));
     if let Some(window) = app.story_editors.get_mut(k) {
-        // A move that waits was asked before the edit: its caret counts in the text the edit changed.
-        window.view.focus = None;
+        window.view.focus = moved;
         window.view.adopt(now);
-        if replaced {
-            window.view.document = None;
+    }
+}
+
+/// Before window `k` shows its body: when the document's selection was changed outside its field since the last pass (by
+/// a key the field left to the document, a command or the canvas), or the field with the focus is gone or shows in
+/// another container, the field of the document's selection takes it over before the pass's typing reaches it.
+fn follow_document(app: &mut DesignApp, k: usize, s: &Snapshot) {
+    let now = document_selection(app, s);
+    let Some(view) = app.story_editors.get(k).map(|w| &w.view) else { return };
+    let Some(focused) = view.focused.filter(|_| view.focus.is_none()) else { return };
+    let in_text = matches!(focused.stop, Stop::Text(_) | Stop::Cell(..));
+    let gone = matches!(focused.stop, Stop::Text(_)) && !shows_stop(&s.lister(), s, focused.stop);
+    let moved_out = view.held.as_ref().is_some_and(|held| held.listed == s.is_one_text());
+    if now.is_some() && (view.document != now || (in_text && (gone || moved_out))) {
+        take_document_selection(app, k, now);
+    } else if gone {
+        let last = s.items.iter().filter(|item| matches!(item, Item::Text(_))).count().saturating_sub(1);
+        if let Some(window) = app.story_editors.get_mut(k) {
+            window.view.focus = Some(PendingFocus::new(s.target, Stop::Text(last), Some(CaretAt::End), Reveal::Unasked));
         }
     }
 }
@@ -1241,10 +1281,12 @@ fn document_selection(app: &DesignApp, s: &Snapshot) -> Option<Selected> {
     st.selection.text.filter(|t| t.story == s.sid).map(|t| (t.cell, t.anchor, t.focus))
 }
 
-/// Keeps the document's text selection and that of the focused field of window `k`, `field`, the same. A selection made
-/// elsewhere since the last pass (by a command, or on the canvas) moves the field's; else a new one in the field becomes
-/// the document's. A window without the focus keeps its own.
-fn mirror(app: &mut DesignApp, k: usize, s: &Snapshot, had_focus: bool, field: Option<Selected>) {
+/// Makes the selection `field` of the focused field of window `k` the document's when it is a new one. A selection made
+/// elsewhere in the meantime is left for [`follow_document`]. `before` is whether the window had the focus in the last
+/// pass, and the selection this pass put in the field: that shows as much of the document's as is in the field's block,
+/// so it is no new one. A window without the focus keeps its own.
+fn mirror(app: &mut DesignApp, k: usize, s: &Snapshot, before: (bool, Option<Selected>), field: Option<Selected>) {
+    let (had_focus, given) = before;
     let now = document_selection(app, s);
     let Some(window) = app.story_editors.get_mut(k) else { return };
     let view = &mut window.view;
@@ -1254,27 +1296,16 @@ fn mirror(app: &mut DesignApp, k: usize, s: &Snapshot, had_focus: bool, field: O
         return;
     }
     // A move that waits gives the field its selection first.
-    if view.focus.is_some() {
-        view.document = now;
-        return;
-    }
-    if had_focus && view.document != now && now.is_some() && now != field {
-        view.adopt(now);
-        if let Some((cell, anchor, focus)) = now {
-            let moved = windows::stop_at(app, k, cell, anchor, focus);
-            if let Some(window) = app.story_editors.get_mut(k) {
-                window.view.focus = moved;
-            }
-        }
-        return;
-    }
-    if std::mem::take(&mut view.adopted) && now.is_some() && now == view.document {
-        // The field shows as much of the document's selection as is in its block: that is no new selection.
-        view.own = field;
+    if view.focus.is_some() || (had_focus && view.document != now && now.is_some() && now != field) {
         return;
     }
     view.document = now;
-    let Some(field) = field.filter(|&field| view.own != Some(field)) else { return };
+    let Some(field) = field else { return };
+    let kept = std::mem::take(&mut view.adopted) && now.is_some() && given == Some(field);
+    if kept || view.own == Some(field) {
+        view.own = Some(field);
+        return;
+    }
     view.own = Some(field);
     if now != Some(field) {
         select_in_document(app, s.sid, field);
@@ -1286,7 +1317,7 @@ fn mirror(app: &mut DesignApp, k: usize, s: &Snapshot, had_focus: bool, field: O
 }
 
 /// Moves the pending focus move on by one pass: it ends one pass after its stop took the focus
-/// ([`PendingFocus::settled`]), when its editor shows another story, when the body no longer shows its stop, or when its
+/// ([`PendingFocus::settled`]) while the stop keeps it, wherever a key moved the caret since, when its editor shows another story, when the body no longer shows its stop, or when its
 /// passes run out. A stop in a cell the scroll container did not show asks once to be scrolled into view ([`Reveal`]).
 /// Then Up or Down out of stop `cross.0` asks for the next stop down (caret at its start) or the one before (caret at
 /// its end).
@@ -1294,11 +1325,11 @@ fn move_focus(
     view: &mut WindowView,
     s: &Snapshot,
     cross: Option<(Stop, bool)>,
-    (arrived, unshown): (bool, bool),
+    (arrived, holds, unshown): (bool, bool, bool),
     (revealed, reached): (usize, bool),
 ) {
     if let Some(pending) = view.focus.as_mut() {
-        if (arrived && pending.settled) || pending.target != s.target || pending.passes == 0 || !shows_stop(&s.lister(), s, pending.stop) {
+        if (holds && pending.settled) || pending.target != s.target || pending.passes == 0 || !shows_stop(&s.lister(), s, pending.stop) {
             view.focus = None;
         } else {
             pending.settled |= arrived;
@@ -1515,23 +1546,30 @@ pub fn show(app: &mut DesignApp, _ctx: &egui::Context) {
 /// The contents of the window in dock panel `panel`.
 pub fn body(app: &mut DesignApp, ui: &mut egui::Ui, panel: &str) {
     let Some(k) = windows::in_panel(app, panel) else { return };
-    let keys = field_keys::taken(ui.ctx());
-    for key in keys {
+    let Some(n) = app.story_editors.get(k).map(|w| w.n) else { return };
+    for key in field_keys::taken(ui.ctx(), n) {
         run_key(app, k, key);
     }
     // A key can have put the window away.
     let Some(s) = Snapshot::of(app, k).filter(|_| app.story_editors.get(k).is_some_and(|w| w.shown)) else { return };
+    follow_document(app, k, &s);
     let selected = selection_counts(app, k, &s);
     if let Some(window) = app.story_editors.get_mut(k) {
         refocus_lost_stop(&mut window.view, &s);
     }
     let changes = framework::body(app, k, ui, &s, selected);
-    let (focused, edits, chosen) = (changes.focused.is_some(), changes.selection.is_some(), changes.chosen_note);
+    let (focused, chosen) = (changes.focused.is_some(), changes.chosen_note);
+    let edits = changes.selection.is_some() || changes.edit.is_some();
     apply(app, k, &s, changes);
     keep_memo(app, k, &s);
     if focused {
         let back = crate::keys::chords(app, "app.storyEditor");
-        field_keys::arm(ui.ctx(), field_keys::Armed { platform: app.keymap.platform(), back, edits, note: chosen });
+        field_keys::arm(ui.ctx(), field_keys::Armed { window: n, platform: app.keymap.platform(), back, edits, note: chosen });
+    }
+    let now = document_selection(app, &s);
+    if app.story_editors.get(k).is_some_and(|w| w.view.focus.is_some() || w.view.document != now) {
+        // The field takes the document's selection over in another pass, and a key it left to the document asks for none.
+        ui.ctx().request_repaint();
     }
 }
 
@@ -1553,13 +1591,27 @@ fn run_key(app: &mut DesignApp, k: usize, key: field_keys::Taken) {
         Taken::Paste(text, plain) => app.run(if plain { "edit.pasteWithoutFormatting" } else { "edit.paste" }, json!({"text": text})),
         Taken::Undo => app.run("edit.undo", json!({})),
         Taken::Redo => app.run("edit.redo", json!({})),
-        Taken::ExtendByWord(left) => app.run("text.move", json!({"dir": if left { "left" } else { "right" }, "extend": true, "word": true})),
+        Taken::ExtendByWord(left) => extend_by_word(app, k, left),
         Taken::BackToLayout => app.run("app.storyEditor", json!({})),
         Taken::ToggleNote(id) => {
             let window = app.story_editors.get(k).map(|w| w.n);
             app.run("view.storyEditorFootnotes", json!({"id": id, "toggle": true, "window": window}))
         }
     };
+}
+
+/// Extends the document's selection by a word as the layout does, up to the edge of the block of window `k`'s field.
+fn extend_by_word(app: &mut DesignApp, k: usize, left: bool) -> Result<serde_json::Value, String> {
+    let moved = app.run("text.move", json!({"dir": if left { "left" } else { "right" }, "extend": true, "word": true}))?;
+    let range = app.story_editors.get(k).and_then(|w| Some(w.view.held.as_ref()?.range.clone()));
+    let selection = app.session.active().and_then(|st| st.selection.text);
+    if let (Some(range), Some(t)) = (range, selection) {
+        let focus = t.focus.clamp(range.start, range.end);
+        if focus != t.focus {
+            select_in_document(app, t.story, (t.cell, t.anchor, focus));
+        }
+    }
+    Ok(moved)
 }
 
 /// The words and characters of the document's selection in window `k`, while the window's field has one.
@@ -1630,8 +1682,7 @@ fn paint_ruler(
     text: &str,
     depths: &[(usize, f64)],
     bar: egui::Rect,
-    galley: &egui::Galley,
-    top: f32,
+    (galley, top): (&egui::Galley, f32),
     t: &Tokens,
 ) {
     painter.rect_filled(bar, 0.0, t.ruler);
@@ -1819,7 +1870,7 @@ fn paragraph_start_offsets(rows: impl Iterator<Item = (f32, bool)>) -> Vec<f32> 
 /// The OVERSET line under them is framework text.
 mod framework {
     use super::{
-        Arrange, AtomLook, CHUNK_CELLS, Caret, CellAddr, CellItem, CellSpot, Changes, DecorKind, Drawn, Fallback, Field, FieldEdit, Item,
+        Arrange, AtomLook, CHUNK_CELLS, Caret, CellAddr, CellItem, CellSpot, Changes, DecorKind, Drawn, Fallback, Field, FieldEdit, HeldField, Item,
         LABEL_HEIGHT, LABEL_SIZE, Lister, NoteItem, OVERSET_RED, PendingFocus, RULER_WIDTH, Reveal, STYLE_BAR_WIDTH, Snapshot, Stop, TEXT_ROWS,
         TableItem, View, blocks, caret_byte, caret_edges, cell_item, char_offsets, decor, edit_at, paint_ruler, paragraph_start_offsets, start_rows,
         style_column_width,
@@ -1895,8 +1946,8 @@ mod framework {
         pub(super) focused: bool,
         /// Where its decorations show, while the text part shows the field's text and no draft of another.
         places: Option<Vec<Place>>,
-        /// The text part's laid-out text and where it is on the screen.
-        layout: Option<(std::sync::Arc<egui::Galley>, Pos2)>,
+        /// The text part's laid-out text, where that is on the screen, and the part's own rectangle.
+        layout: Option<(std::sync::Arc<egui::Galley>, Pos2, Rect)>,
     }
 
     /// One row's stretch of a decoration.
@@ -2020,7 +2071,12 @@ mod framework {
     fn select_in_field(ctx: &egui::Context, text: &str, (anchor, caret): (usize, usize)) {
         let Some((id, mut state)) = focused_text(ctx) else { return };
         let cursor = |at: usize| egui::text::CCursor::new(text.get(..at).map_or(0, |head| head.chars().count()));
-        state.cursor.set_char_range(Some(egui::text::CCursorRange::two(cursor(anchor), cursor(caret))));
+        let (from, to) = (cursor(anchor), cursor(caret));
+        // The same selection keeps the column Up and Down return to.
+        if state.cursor.char_range().is_some_and(|now| now.secondary.index == from.index && now.primary.index == to.index) {
+            return;
+        }
+        state.cursor.set_char_range(Some(egui::text::CCursorRange::two(from, to)));
         state.store(ctx, id);
     }
 
@@ -2103,22 +2159,20 @@ mod framework {
             }
         }
 
-        /// Draws the text cursor in the shape the preferences choose, at byte `caret` of the text laid out as `galley` at
+        /// Draws the text cursor in the shape the preferences choose, at `caret` of the text laid out as `galley` at
         /// `origin`. The standard blinking one is egui's own.
-        fn paint_caret(&self, painter: &egui::Painter, galley: &egui::Galley, origin: Pos2, caret: usize) {
+        fn paint_caret(&self, painter: &egui::Painter, galley: &egui::Galley, origin: Pos2, caret: egui::text::CCursor) {
             let t = self.view.tokens(painter.ctx());
-            let text = &self.field.display.text;
-            let at = text.get(..caret).map_or(0, |head| head.chars().count());
-            let stem = galley.pos_from_cursor(egui::text::CCursor::new(at)).translate(origin.to_vec2());
-            let next = text.get(caret..).and_then(|rest| rest.chars().next()).filter(|c| *c != '\n');
-            // The character's cell, to the left of the caret when it runs right to left.
-            let after = next.map(|_| galley.pos_from_cursor(egui::text::CCursor::new(at + 1)).translate(origin.to_vec2()));
-            let across = match after {
-                Some(after) if (after.min.y - stem.min.y).abs() < 1.0 && (after.center().x - stem.center().x).abs() > 0.5 => after.center().x,
-                _ => stem.center().x + self.view.size * 0.5,
+            let stem = galley.pos_from_cursor(caret).translate(origin.to_vec2());
+            // The character after the caret, at its own place: where the direction changes, that is not at the caret.
+            let at = galley.layout_from_cursor(caret);
+            let glyph = galley.rows.get(at.row).and_then(|row| Some((origin.x + row.pos.x, row.glyphs.get(at.column.0)?)));
+            let next = glyph.map(|(_, glyph)| glyph.chr);
+            let (left, right) = match glyph {
+                Some((x, glyph)) => (x + glyph.pos.x, x + glyph.max_x()),
+                None => (stem.center().x, stem.center().x + self.view.size * 0.5),
             };
-            let x = stem.center().x;
-            let cell = Rect::from_x_y_ranges(x.min(across)..=x.max(across), stem.y_range());
+            let cell = Rect::from_x_y_ranges(left..=right, stem.y_range());
             let bar = |width: f32| Rect::from_center_size(stem.center(), vec2(width, stem.height()));
             match self.view.caret {
                 Caret::Bar => {
@@ -2305,7 +2359,7 @@ mod framework {
             if let (Some(ruler), Some(depths)) = (g.ruler, self.field.depths.as_ref()) {
                 let bottom = overset_y.unwrap_or(origin.y + layout.galley.size().y);
                 let bar = Rect::from_min_max(pos2(ruler.min.x, origin.y), pos2(ruler.max.x, bottom));
-                paint_ruler(painter, self.view.unit, text, depths, bar, &layout.galley, origin.y, &t);
+                paint_ruler(painter, self.view.unit, text, depths, bar, (&layout.galley, origin.y), &t);
             }
             // A ¶ past each paragraph's last row, in the faint text, while the View menu shows them.
             if self.view.marks {
@@ -2319,7 +2373,8 @@ mod framework {
             if let Some(y) = overset_y {
                 paint_overset(painter, &g, y);
             }
-            if let Some((_, caret)) = selection.filter(|_| own_caret(self.view) && (!self.view.blink || outcome.caret_visible)) {
+            let own = own_caret(self.view) && cx.is_focused() && (!self.view.blink || outcome.caret_visible);
+            if let Some(caret) = focused_text(painter.ctx()).filter(|_| own).and_then(|(_, state)| Some(state.cursor.char_range()?.primary)) {
                 self.paint_caret(&painter.with_clip_rect(painter.clip_rect().intersect(outcome.rect)), &layout.galley, origin, caret);
             }
         }
@@ -2352,7 +2407,7 @@ mod framework {
         }
 
         fn finish(self, cx: Cx<'_, Self>) -> StoryTextOutput {
-            let layout = cx.text(&text_key()).and_then(|outcome| Some((outcome.layout.as_ref()?.galley.clone(), outcome.origin)));
+            let layout = cx.text(&text_key()).and_then(|outcome| Some((outcome.layout.as_ref()?.galley.clone(), outcome.origin, outcome.rect)));
             StoryTextOutput { edit: cx.edit_response(), width: self.width, cross: self.cross, focused: cx.is_focused(), places: self.places, layout }
         }
     }
@@ -2660,6 +2715,11 @@ mod framework {
     fn show_field<S: egui::AsIdSalt>(ui: &mut egui::Ui, view: &View, field: &Field, slot: FieldSlot<S>, cx: &ShowCx<'_>, changes: &mut Changes) {
         let FieldSlot { salt, stop, divider, fill, fallback } = slot;
         let asked = cx.pending.filter(|p| p.stop == stop);
+        // A field that has the focus takes the move's selection here, before this pass's typing and arrow keys, which then
+        // act on it. Any other is asked to take the focus, and its caret is bound until it has it.
+        let placed = asked.is_some_and(|p| cx.give_selection(ui.ctx(), field, p));
+        let asked = asked.filter(|_| !placed);
+        changes.placed |= placed;
         let caret = asked.and_then(|p| p.caret).map(|at| caret_byte(&field.display, at));
         let mut text = StoryText {
             common: Common::new(),
@@ -2692,6 +2752,7 @@ mod framework {
         }
         if output.focused {
             changes.focused = Some((stop, fallback));
+            changes.reached_stop |= asked.is_some();
             changes.arrived |= asked.is_some() && (caret.is_none() || output.edit.caret == caret);
         }
         if let Some(down) = output.cross {
@@ -2702,25 +2763,29 @@ mod framework {
             && let Some(new) = output.edit.value()
             && let Some(shown) = edit_at(&field.display.text, new, output.edit.caret)
         {
-            let (from, to, typed) = (shown.0, shown.1, shown.2.contains('\t'));
             if let Some(edit) = field.display.story_edit(shown) {
-                let replaced = typed || edit.1 - edit.0 != to - from;
-                changes.edit = Some(FieldEdit { cell: field.cell, range: field.range.clone(), edit, replaced });
+                changes.edit = Some(FieldEdit { cell: field.cell, range: field.range.clone(), edit });
             }
         } else {
             pointer_on_decor(ui, field, &output, changes);
             if output.focused && output.places.is_some() && !field.read_only {
-                field_selected(ui, field, stop, cx, asked, changes);
+                field_selected(ui, field, stop, cx, (asked, placed), changes);
             }
+        }
+        if output.focused
+            && let Some((widget, _)) = focused_text(ui.ctx())
+        {
+            let caret = changes.shown_caret.unwrap_or(0);
+            changes.held = Some(HeldField { stop, widget, listed: cx.listed, caret, range: field.range.clone() });
         }
     }
 
     /// The pointer over `field`: the tooltip of the decoration under it, a click on a footnote's reference, and the word
     /// under a double click.
     fn pointer_on_decor(ui: &egui::Ui, field: &Field, output: &StoryTextOutput, changes: &mut Changes) {
-        let (Some(places), Some((galley, origin))) = (&output.places, &output.layout) else { return };
+        let (Some(places), Some((galley, origin, part))) = (&output.places, &output.layout) else { return };
         let ctx = ui.ctx();
-        let Some(at) = ctx.pointer_hover_pos().filter(|at| output.edit.response.rect.contains(*at) && ui.clip_rect().contains(*at)) else {
+        let Some(at) = ctx.pointer_hover_pos().filter(|at| part.contains(*at) && ui.clip_rect().contains(*at)) else {
             return;
         };
         if ctx.layer_id_at(at).is_some_and(|layer| layer != ui.layer_id()) {
@@ -2748,32 +2813,44 @@ mod framework {
         }
     }
 
-    /// Records the selection of the focused `field`, moved out of the pieces it shows whole. The pending focus move
-    /// `asked` that just put the caret selects the text up to its other end.
-    fn field_selected(ui: &egui::Ui, field: &Field, stop: Stop, cx: &ShowCx<'_>, asked: Option<&PendingFocus>, changes: &mut Changes) {
+    /// The shown bytes of `field` that focus move `p` selects: its anchor and its caret.
+    fn asked_ends(field: &Field, p: &PendingFocus) -> Option<(usize, usize)> {
+        let caret = caret_byte(&field.display, p.caret?);
+        Some((p.anchor.map_or(caret, |at| caret_byte(&field.display, super::CaretAt::At(at))), caret))
+    }
+
+    /// Records the selection of the focused `field`, moved out of the pieces it shows whole. `given.0` is the focus move
+    /// that is bringing the focus here: once its caret is in place, the text up to its other end is selected. `given.1`
+    /// says that a move put its selection in the field before the pass.
+    fn field_selected(ui: &egui::Ui, field: &Field, stop: Stop, cx: &ShowCx<'_>, given: (Option<&PendingFocus>, bool), changes: &mut Changes) {
         let (ctx, display) = (ui.ctx(), &field.display);
         let Some((anchor, caret)) = field_selection(ctx, &display.text) else { return };
-        let before = cx.last.filter(|(at, _)| *at == stop).map(|(_, caret)| caret);
+        let before = cx.last.filter(|held| held.stop == stop).map(|held| held.caret);
         let mut ends = (display.snap(anchor, None), display.snap(caret, before));
         if anchor == caret {
             ends.0 = ends.1;
         }
-        if changes.arrived
-            && let Some(other) = asked.and_then(|p| p.anchor)
-        {
-            ends.0 = caret_byte(display, super::CaretAt::At(other));
+        let (asked, placed) = given;
+        let asked = if placed { cx.pending } else { asked.filter(|_| changes.arrived) };
+        let wanted = asked.and_then(|p| asked_ends(field, p));
+        if let Some(wanted) = wanted.filter(|_| !placed) {
+            ends = wanted;
         }
         if ends != (anchor, caret) {
             select_in_field(ctx, &display.text, ends);
         }
-        let story = |at: usize| field.range.start + display.to_story(at);
-        changes.caret = Some((stop, ends.1));
-        changes.selection = Some((field.cell, story(ends.0), story(ends.1)));
+        let story = |(anchor, caret): (usize, usize)| {
+            let at = |shown: usize| field.range.start + display.to_story(shown);
+            (field.cell, at(anchor), at(caret))
+        };
+        changes.shown_caret = Some(ends.1);
+        changes.selection = Some(story(ends));
+        changes.given = wanted.map(story);
         let whole = ends.0.min(ends.1)..ends.0.max(ends.1);
         changes.chosen_note = field.decor.iter().find(|d| d.note.is_some() && d.shown == whole).and_then(|d| d.note);
         // A Shift-click from another block starts a selection of its own here.
         let shift_click = ui.input(|i| i.modifiers.shift && i.pointer.primary_pressed());
-        changes.stopped |= shift_click && cx.last.is_some_and(|(at, _)| at != stop);
+        changes.stopped |= shift_click && cx.last.is_some_and(|held| held.stop != stop);
     }
 
     /// The height a cell's field is taken to have before it first shows: its label line and one row of text, a row being
@@ -2797,9 +2874,24 @@ mod framework {
     struct ShowCx<'a> {
         pending: Option<&'a PendingFocus>,
         pending_path: Vec<CellAddr>,
-        /// The field that had the focus in the last pass, and its caret in the shown text.
-        last: Option<(Stop, usize)>,
+        /// The field that had the focus in the last pass.
+        last: Option<&'a HeldField>,
+        /// The blocks are listed in a scroll container.
+        listed: bool,
         tr: &'a dyn Fn(&str) -> String,
+    }
+
+    impl ShowCx<'_> {
+        /// Gives `field` the selection of focus move `p` when it has the focus already, under the widget it had in the
+        /// last pass. Whether it did.
+        fn give_selection(&self, ctx: &egui::Context, field: &Field, p: &PendingFocus) -> bool {
+            let holds = self
+                .last
+                .is_some_and(|held| held.stop == p.stop && held.listed == self.listed && ctx.memory(|memory| memory.focused()) == Some(held.widget));
+            let Some(ends) = asked_ends(field, p).filter(|_| holds) else { return false };
+            select_in_field(ctx, &field.display.text, ends);
+            true
+        }
     }
 
     /// The context menu of a table block's header row: Arrange By Rows and Arrange By Columns, the table's arrangement
@@ -2838,6 +2930,7 @@ mod framework {
             if header.focused {
                 changes.focused = Some((stop, table.fallback));
                 changes.arrived |= asked;
+                changes.reached_stop |= asked;
             }
             if let Some(expanded) = header.set {
                 changes.expand = Some((table.id, expanded));
@@ -2940,6 +3033,7 @@ mod framework {
             if header.focused {
                 changes.focused = Some((stop, note.fallback));
                 changes.arrived |= asked;
+                changes.reached_stop |= asked;
             }
             if header.set == Some(false) {
                 changes.note = Some(note.id);
@@ -2981,7 +3075,13 @@ mod framework {
         let tr = |text: &str| crate::i18n::tr(lang, text).to_owned();
         let window = app.story_editors.get(k);
         let pending = window.and_then(|w| w.view.focus.as_ref()).filter(|p| p.target == s.target);
-        let cx = ShowCx { pending, pending_path: pending_path(s, pending), last: window.and_then(|w| w.view.caret), tr: &tr };
+        let cx = ShowCx {
+            pending,
+            pending_path: pending_path(s, pending),
+            last: window.and_then(|w| w.view.held.as_ref()),
+            listed: !s.is_one_text(),
+            tr: &tr,
+        };
         let mut changes = Changes::default();
         let room = ui.available_rect_before_wrap();
         let mut body = Stack::new().id_salt("story_editor_body").fill();
@@ -3404,6 +3504,8 @@ mod tests {
         let mut app = DesignApp::new(designcraft_engine::Session::new(), Default::default());
         app.run("file.new", json!({})).unwrap();
         let r = app.run("frame.create", json!({"rect": [72, 72, 300, 200], "content": "text", "text": "Ruler story", "caret": false})).unwrap();
+        // The window opens at the document's caret.
+        app.run("text.select", json!({"story": r["story"], "anchor": 11, "focus": 11})).unwrap();
         app.run("app.storyEditor", json!({"story": r["story"].as_u64().unwrap()})).unwrap();
         let mut h = crate::test_window::open(app, egui::vec2(1440.0, 900.0));
         h.get_by(|n| n.role() == egui::accesskit::Role::MultilineTextInput && !n.is_hidden() && n.value().as_deref() == Some("Ruler story")).focus();
@@ -3636,8 +3738,8 @@ mod framework_tests {
     #[test]
     fn typing_applies_one_minimal_range_replacement() {
         let mut h = open("Typed story", [72.0, 72.0, 300.0, 200.0], vec2(560.0, 420.0));
-        // Focus goes to the text, its caret at the end.
-        key(&mut h, Key::Tab);
+        // The window opens with the focus in the text, its caret at the start.
+        key(&mut h, Key::End);
         steps(&mut h, 2);
         let before = replacements(&h);
         event(&mut h, Event::Text("!".into()));
