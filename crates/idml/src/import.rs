@@ -290,10 +290,10 @@ struct Importer<'r> {
     assets: BTreeMap<AssetId, Arc<Asset>>,
     /// Content lookup for `assets`, so each placed graphic doesn't compare against every earlier one.
     asset_index: designcraft_doc::AssetIndex,
-    /// Assets read from a link path at a page and crop (with a Bounding Box crop's recorded box,
-    /// as bits), along with any SVG viewBox size sniffed from their bytes before linking, so
-    /// later placements of that path, page and crop reuse them unread.
-    linked_assets: HashMap<(String, u32, designcraft_doc::PdfCrop, Option<[u64; 4]>), (AssetId, Option<(f64, f64)>)>,
+    /// Assets read from a link path at a page, crop (with a Bounding Box crop's recorded box,
+    /// as bits) and paper, along with any SVG viewBox size sniffed from their bytes before linking, so
+    /// later placements of that path, page, crop and paper reuse them unread.
+    linked_assets: HashMap<(String, u32, designcraft_doc::PdfCrop, Option<[u64; 4]>, bool), (AssetId, Option<(f64, f64)>)>,
     ctx: ItemCtx,
     sections: Vec<Section>,
     footnote_options: designcraft_doc::FootnoteOptions,

@@ -394,6 +394,12 @@ impl<'a> Ex<'a> {
 
     fn image_el(&mut self, asset: &designcraft_doc::Asset, g: &designcraft_doc::Graphic) -> El {
         let is_pdf = asset.mime == "application/pdf";
+        if asset.import_options().changes_png() {
+            let w = "PNG import options (transparency, background and gamma) aren't kept in IDML.";
+            if !self.warnings.iter().any(|x| x == w) {
+                self.warnings.push(w.to_string());
+            }
+        }
         // Bytes are read only when they are embedded (an image with no link of its own always
         // is); a link without embedding stays a link. Bytes that can't be had are written like
         // a link without data.
@@ -535,7 +541,7 @@ impl<'a> Ex<'a> {
                 El::new("PDFAttribute")
                     .attr("PageNumber", asset.page.saturating_add(1))
                     .attr("PDFCrop", names::pdf_crop_out(asset.pdf_crop))
-                    .attr("TransparentBackground", "true"),
+                    .attr("TransparentBackground", asset.import_options().pdf_transparent),
             );
         }
         el
