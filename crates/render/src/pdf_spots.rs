@@ -92,23 +92,35 @@ impl Found {
         if self.pending.len() >= MAX_INKS {
             return;
         }
-        let rgb = match self.known.get(ink) {
-            Some((_, true)) => return,
-            Some((_, false)) => None,
-            None => Some(look(1.0)),
-        };
+        let rgb = (!self.known.contains_key(ink)).then(|| look(1.0));
         self.pending.push((ink.clone(), rgb));
     }
 
-    /// Lists the pending inks. `alternate` gives an ink's exact colour; its second argument says
-    /// whether the ink is new. False when there is no room for another ink.
-    fn record(&mut self, mut alternate: impl FnMut(&Ink, bool) -> Option<SpotAlternate>) -> bool {
+    /// Lists the pending inks. `alternate` gives the exact colour of an ink the paint's colour space
+    /// names. False when there is no room for another ink.
+    fn record(&mut self, mut alternate: impl FnMut(&Ink) -> Option<SpotAlternate>) -> bool {
         let Found { spots, known, pending } = self;
-        for (ink, rgb) in pending.drain(..) {
-            let exact = alternate(&ink, rgb.is_some()).map(|a| match a {
-                SpotAlternate::Cmyk(cmyk) => SpotColor::Cmyk(cmyk),
-                SpotAlternate::Srgb(rgb) => lab_of(rgb),
-            });
+        if pending.iter().all(|(ink, _)| known.get(ink).is_some_and(|(_, is_exact)| *is_exact)) {
+            pending.clear();
+            return true;
+        }
+        let looked_at: Vec<_> = pending
+            .drain(..)
+            .map(|(ink, rgb)| {
+                let exact = alternate(&ink).map(|a| match a {
+                    SpotAlternate::Cmyk(cmyk) => SpotColor::Cmyk(cmyk),
+                    SpotAlternate::Srgb(rgb) => lab_of(rgb),
+                });
+                (ink, rgb, exact)
+            })
+            .collect();
+        // Inks beside those the paint names are left from a stroke that drew nothing. A paint that names
+        // none (a stencil, or a colour a transfer function changed) can't tell, so all are listed.
+        let names_some = looked_at.iter().any(|(_, _, exact)| exact.is_some());
+        for (ink, rgb, exact) in looked_at {
+            if names_some && exact.is_none() {
+                continue;
+            }
             if let Some((at, is_exact)) = known.get_mut(&ink) {
                 if let (false, Some(color), Some(spot)) = (*is_exact, exact, spots.get_mut(*at)) {
                     spot.color = color;
@@ -163,7 +175,7 @@ impl Walk {
         lock(&self.found).pending.clear();
     }
 
-    fn record(&self, shows: bool, alternate: impl FnMut(&Ink, bool) -> Option<SpotAlternate>) {
+    fn record(&self, shows: bool, alternate: impl FnMut(&Ink) -> Option<SpotAlternate>) {
         if !shows {
             self.forget();
         } else if !lock(&self.found).record(alternate) {
@@ -173,9 +185,9 @@ impl Walk {
 
     fn paint<'a>(&mut self, paint: &Paint<'a>, is_stroke: bool) {
         match paint {
-            Paint::Color(c) => self.record(c.opacity() > 0.0, |ink, _| c.spot_alternate(ink)),
+            Paint::Color(c) => self.record(c.opacity() > 0.0, |ink| c.spot_alternate(ink)),
             Paint::Pattern(p) => match p.as_ref() {
-                Pattern::Shading(s) => self.record(s.opacity > 0.0, |ink, _| s.shading.color_space.spot_alternate(ink)),
+                Pattern::Shading(s) => self.record(s.opacity > 0.0, |ink| s.shading.color_space.spot_alternate(ink)),
                 Pattern::Tiling(t) => {
                     // The pending inks are those of an uncoloured pattern. Its cell's own paints
                     // arrive in that colour, so the first of them records the inks.
@@ -244,15 +256,12 @@ impl<'a> Device<'a> for Walk {
         match &image {
             Image::Raster(r) => {
                 let mut inks: Option<Option<ImageInks>> = None;
-                self.record(true, |ink, new| {
-                    if !new {
-                        return None;
-                    }
+                self.record(true, |ink| {
                     inks.get_or_insert_with(|| ImageInks::of(r.stream().dict())).as_ref()?.alternate(ink)
                 });
             }
             // A stencil's paint is only available with its decoded pixels: its look has to do.
-            Image::Stencil(_) => self.record(true, |_, _| None),
+            Image::Stencil(_) => self.record(true, |_| None),
         }
     }
 
@@ -303,3 +312,6 @@ impl ImageInks {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

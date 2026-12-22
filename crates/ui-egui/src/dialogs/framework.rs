@@ -333,6 +333,7 @@ pub(crate) fn form(id: &str) -> Option<Form> {
         super::table_forms::INSERT_ROWS_ID | super::table_forms::INSERT_COLUMNS_ID => Some(super::table_forms::INSERT_TRACKS),
         super::table_sort_form::ID => Some(super::table_sort_form::FORM),
         "colorPicker" => Some(super::color_forms::COLOR_PICKER),
+        super::spots_replaced::ID => Some(super::spots_replaced::FORM),
         super::delete_swatch::ID => Some(super::delete_swatch::FORM),
         super::swatch_forms::OPTIONS_ID => Some(super::swatch_forms::SWATCH_OPTIONS),
         super::swatch_forms::NEW_ID => Some(super::swatch_forms::NEW_SWATCH),

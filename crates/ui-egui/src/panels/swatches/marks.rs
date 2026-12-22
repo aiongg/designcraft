@@ -18,7 +18,7 @@ use crate::theme::Tokens;
 /// What a Swatches panel row marks on its right, as InDesign's columns.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct RowMarks {
-    /// [None], [Registration] and [Black] can't be edited ([Paper] can).
+    /// [None], [Registration] and [Black] can't be edited ([Paper] can), nor can a colour a placed graphic defines.
     pub(super) not_editable: bool,
     pub(super) kind: Option<ColorType>,
     pub(super) mode: Option<RowMode>,
@@ -61,8 +61,9 @@ fn type_label(color_type: ColorType) -> &'static str {
 
 const NOT_EDITABLE_LABEL: &str = "Cannot be edited";
 
-/// The marks of `sw`; a tint has the type and mode of its base in `swatches`.
-pub(super) fn row_marks(sw: &Swatch, find: FindSwatch<'_, '_>) -> RowMarks {
+/// The marks of `sw`, which a placed graphic defines when `placed`; a tint has the type and mode of its base in
+/// `swatches`.
+pub(super) fn row_marks(sw: &Swatch, placed: bool, find: FindSwatch<'_, '_>) -> RowMarks {
     let kind = sw.kind();
     let mode = match kind {
         SwatchKind::None => Some(RowMode::None),
@@ -79,7 +80,7 @@ pub(super) fn row_marks(sw: &Swatch, find: FindSwatch<'_, '_>) -> RowMarks {
         },
     };
     // Paper's colour can be edited, whatever the swatch is called (as the options dialog allows).
-    RowMarks { not_editable: sw.locked && kind != SwatchKind::Paper, kind: sw.color_type_with(find), mode }
+    RowMarks { not_editable: placed || sw.locked && kind != SwatchKind::Paper, kind: sw.color_type_with(find), mode }
 }
 
 /// A row's accessible name: the swatch's name, then what its marks show (colour type, colour
@@ -427,7 +428,8 @@ pub(super) fn with_marks<'r>(row: ListRow<'r>, lang: &str, marks: RowMarks) -> L
 /// `inks`: a gradient with a Lab stop blends as a print document's does.
 pub(crate) fn swatch_row<'r>(lang: &str, sw: &Swatch, find: FindSwatch<'_, '_>, inks: bool) -> ListRow<'r> {
     let (color, gradient) = crate::widgets::swatch_colors_with(find, &sw.name, 1.0, inks);
-    let marks = row_marks(sw, find);
+    // Editing happens in the panel, so a graphic's claim on the swatch isn't shown here.
+    let marks = row_marks(sw, false, find);
     let row = ListRow::new(sw.name.clone()).accessible_name(row_label(lang, &sw.name, marks));
     let row = row.lead_painter(move |cx: &ContentPainterCx<'_>, slot: Rect| {
         let most = f32::from(Tokens::get(cx.painter.ctx()).swatch_chip_small);
