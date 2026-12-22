@@ -261,15 +261,27 @@ impl<'r> Importer<'r> {
                 Color::Gray { k } => format!("K={}", (k * 100.0).round()),
                 Color::Lab { .. } => designcraft_color::swatch::value_name(c),
             };
-            if !self.swatches.iter().any(|s| s.name == name) {
-                self.swatches.push(Swatch {
-                    name: name.clone(),
-                    value: SwatchValue::Color { color: c, color_type: ColorType::Process },
-                    locked: false,
-                    named: false,
-                    hidden: false,
-                });
-            }
+            // A swatch named by its value that holds this colour, whatever its number; one that only has the name is
+            // another colour.
+            let holds = |s: &&Swatch| match s.value {
+                SwatchValue::Color { color, color_type: ColorType::Process } => !s.named && !s.locked && swatch::same_unnamed(color, c),
+                _ => false,
+            };
+            let held = self.swatches.iter().find(holds).map(|s| s.name.clone());
+            let name = match held {
+                Some(name) => name,
+                None => {
+                    let name = Styles::unique_name(|n| self.swatches.iter().any(|s| s.name == n), &name);
+                    self.swatches.push(Swatch {
+                        name: name.clone(),
+                        value: SwatchValue::Color { color: c, color_type: ColorType::Process },
+                        locked: false,
+                        named: false,
+                        hidden: false,
+                    });
+                    name
+                }
+            };
             self.swatch_names.insert(r.to_string(), name.clone());
             return name;
         }

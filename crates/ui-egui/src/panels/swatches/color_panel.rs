@@ -18,7 +18,7 @@ use serde_json::json;
 
 use super::shared::{GRAD_SEL, RampSel, color_json, set_stop_color, stops_json};
 use crate::DesignApp;
-use crate::color_entry::{ColorEntry, EntryEdit, EntryMode, EntryOptions, EntryOutput, color_bar, mode_select};
+use crate::color_entry::{ColorEntry, EntryEdit, EntryMode, EntryOptions, EntryOutput, color_bar, mode_select, screen_color};
 use crate::i18n::tr;
 use crate::widgets::fill_stroke::FillStrokeProxy;
 
@@ -41,6 +41,17 @@ pub(crate) fn set_mode(app: &mut DesignApp, mode: Option<&str>) -> Result<serde_
     };
     app.ui.color_panel_mode = mode.id().to_owned();
     Ok(json!({"mode": mode.id()}))
+}
+
+/// What the panel's edits colour now: the document, what is selected in it, fill or stroke, text or container, the edges
+/// chosen for a cell stroke, and the gradient's stop.
+fn edit_target(app: &DesignApp, stroke: bool, stop: Option<usize>) -> egui::Id {
+    let selected = app.session.active().map(|st| {
+        let s = &st.selection;
+        (st.uid, st.identity_epoch, format!("{:?}", (&s.items, s.content, &s.text, &s.cells, &s.anchored)))
+    });
+    let edges = crate::panels::colors_affect_cells(app).then(|| crate::panels::cell_stroke_edges(app).to_string());
+    egui::Id::unique(("color-panel-target", selected, stroke, crate::panels::colors_affect_text(app), edges, stop))
 }
 
 /// The colour a slider of the panel is being dragged to and the frame it was in: the box in front shows it on the next.
@@ -137,7 +148,8 @@ pub fn color_panel(app: &mut DesignApp, ui: &mut Ui) {
         }
     }
     let options = EntryOptions { modes: &MODES, hex: true, bar: false, gamut: true, id_salt: "color" };
-    let out = ColorEntry { color: c, mode: panel_mode(app), options, tandem: app.ui.color_sliders_tandem, lang: &lang }.show(ui);
+    let edited = edit_target(app, stroke, None);
+    let out = ColorEntry { color: c, mode: panel_mode(app), options, target: edited, tandem: app.ui.color_sliders_tandem, lang: &lang }.show(ui);
     take(app, ui, out, stroke, |app, c| apply_color(app, json!(c), target));
     spectrum_or_wheel(app, ui, stroke, Some(c));
     let unnamed = sw.as_ref().is_some_and(|w| w.hidden);
@@ -228,9 +240,10 @@ fn spectrum_or_wheel(app: &mut DesignApp, ui: &mut Ui, stroke: bool, c: Option<C
         app.ui.color_panel_wheel = wheel;
     }
     if app.ui.color_panel_wheel {
-        color_wheel(app, ui, target, c);
+        let edited = edit_target(app, stroke, None);
+        color_wheel(app, ui, target, edited, c);
     } else {
-        let out = color_bar(ui, &lang, "color", panel_mode(app));
+        let out = color_bar(ui, &lang, "color", edit_target(app, stroke, None), panel_mode(app));
         if out.edit.is_some() || out.mode_changed.is_some() {
             take(app, ui, out, stroke, |app, c| apply_color(app, json!(c), target));
         }
@@ -238,8 +251,9 @@ fn spectrum_or_wheel(app: &mut DesignApp, ui: &mut Ui, stroke: bool, c: Option<C
 }
 
 /// The colour wheel: a hue ring round a saturation and brightness square over `c` (for [None], the full hue at red,
-/// so a press on the ring gives a colour). A pick applies an unnamed RGB colour, as the spectrum's does.
-fn color_wheel(app: &mut DesignApp, ui: &mut Ui, target: &str, c: Option<designcraft_color::Color>) {
+/// so a press on the ring gives a colour). A pick applies an unnamed RGB colour, as the spectrum's does; a drag ends
+/// without one when what the panel colours (`edited`) changes.
+fn color_wheel(app: &mut DesignApp, ui: &mut Ui, target: &str, edited: egui::Id, c: Option<designcraft_color::Color>) {
     let lang = app.ui.language.clone();
     let [r, g, b] = c.map_or([1.0, 0.0, 0.0], |c| c.to_rgb().map(|v| v.clamp(0.0, 1.0)));
     let shown = Srgba::rgb(r, g, b);
@@ -252,12 +266,10 @@ fn color_wheel(app: &mut DesignApp, ui: &mut Ui, target: &str, c: Option<designc
         .filter(|v| rgb8(HsbModel.to_srgb(&v.values)) == rgb8(shown))
         .unwrap_or_else(|| HsbModel.from_srgb(shown));
     let out =
-        ColorWheel::new(tr(&lang, "Color wheel").to_owned(), Bind::given(values)).inner(WheelInner::Square).id_salt("color-panel-wheel").show(ui);
+        ColorWheel::new(tr(&lang, "Color wheel").to_owned(), Bind::given(values)).inner(WheelInner::Square).id_salt(("color-panel-wheel", edited)).show(ui);
     let Some(next) = out.edit.events.committed().cloned() else { return };
     ui.data_mut(|d| d.insert_temp(kept_id, [next.values[0], next.values[1], next.values[2]]));
-    let picked = HsbModel.to_srgb(&next.values);
-    let [r, g, b] = [picked.r, picked.g, picked.b].map(|v| (v.clamp(0.0, 1.0) * 255.0).round() / 255.0);
-    apply_color(app, json!({"model": "rgb", "r": r, "g": g, "b": b}), target);
+    apply_color(app, json!(screen_color(EntryMode::Rgb, HsbModel.to_srgb(&next.values))), target);
 }
 
 /// `object.color` with an unnamed colour on `target` (fill or stroke) of what colour edits apply to: the text,
@@ -296,7 +308,8 @@ fn gradient_stop(app: &mut DesignApp, ui: &mut Ui, g: &designcraft_color::Gradie
     };
     Text::new(values).shade(Shade::Muted).show(ui);
     let options = EntryOptions { modes: &MODES, hex: true, bar: true, gamut: true, id_salt: "stop" };
-    let out = ColorEntry { color: c, mode: panel_mode(app), options, tandem: app.ui.color_sliders_tandem, lang: &lang }.show(ui);
+    let target = edit_target(app, stroke, Some(i));
+    let out = ColorEntry { color: c, mode: panel_mode(app), options, target, tandem: app.ui.color_sliders_tandem, lang: &lang }.show(ui);
     take(app, ui, out, stroke, |app, c| {
         let mut stops = stops_json(g);
         set_stop_color(&mut stops, i, color_json(&c));

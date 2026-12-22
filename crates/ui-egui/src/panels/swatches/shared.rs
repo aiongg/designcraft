@@ -27,16 +27,10 @@ pub(crate) fn picker_fields(color: Option<designcraft_color::Color>, stroke: boo
     f
 }
 
-/// A colour in `object.gradient` form, keeping its model (CMYK stays CMYK).
+/// A colour of the document in command form: its own numbers in its own model, so a command stores what it was given.
+/// A colour taken off the screen goes through [`crate::color_entry::screen_color`] first.
 pub(super) fn color_json(c: &designcraft_color::Color) -> serde_json::Value {
-    use designcraft_color::Color;
-    match *c {
-        // The model form takes fractions; bare CMYK would be read as 0..100.
-        Color::Cmyk { c, m, y, k } => json!({"model": "cmyk", "c": c, "m": m, "y": y, "k": k}),
-        Color::Gray { k } => json!({"model": "gray", "k": k}),
-        Color::Rgb { .. } => json!(c.to_hex()),
-        Color::Lab { l, a, b } => json!({"model": "lab", "l": l, "a": a, "b": b}),
-    }
+    json!(c.in_range())
 }
 
 /// Stops in `object.gradient` form: a stop on a swatch also names it, so it keeps its inks.
