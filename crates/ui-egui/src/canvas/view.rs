@@ -8,6 +8,7 @@ pub fn fit(app: &mut DesignApp, rect: Rect, what: &str) {
     let cur = current_slot(app, &layout).unwrap_or(0);
     let Some(slot) = layout.slots.get(cur) else { return };
     let mut b = slot.bounds;
+    let mut to = None;
     if what == "page"
         && let Some(sp) = st.doc.spread(slot.spread)
     {
@@ -38,8 +39,12 @@ pub fn fit(app: &mut DesignApp, rect: Rect, what: &str) {
             return;
         };
         b = u.inflate(u.width().max(u.height()) * 0.05 + 1.0, u.width().max(u.height()) * 0.05 + 1.0);
+        to = st.selection.items.iter().find_map(|id| layout.slot(st.doc.find(*id)?.spread)).map(|s| s.spread);
     }
     fit_bounds(app, rect, b);
+    if let Some(sr) = to {
+        went_to(app, sr);
+    }
 }
 
 /// Zoom and scroll so canvas rectangle `b` fills the canvas `rect`.
@@ -58,8 +63,7 @@ fn fit_bounds(app: &mut DesignApp, rect: Rect, b: DRect) {
 pub fn show_spread(app: &mut DesignApp, r: SpreadRef) {
     let Some(st) = app.session.active() else { return };
     let Some(b) = st.canvas_layout().slot(r).map(|s| s.bounds) else { return };
-    clear_target(app);
-    took_parent(app, r);
+    went_to(app, r);
     match app.canvas_rect {
         Some(rect) => fit_bounds(app, rect, b),
         None => {
@@ -186,6 +190,12 @@ fn took_parent(app: &mut DesignApp, sr: SpreadRef) {
         st.bump_revision();
     }
     crate::panels::pages::select_parent_row(app, id);
+}
+
+/// The view went to something on spread `sr`, and no page of it in particular.
+fn went_to(app: &mut DesignApp, sr: SpreadRef) {
+    clear_target(app);
+    took_parent(app, sr);
 }
 
 /// Parent `id` was picked in the Pages panel: while parents are edited it is the current one, though
@@ -590,8 +600,7 @@ fn centre_spread_rect(app: &mut DesignApp, spread: SpreadRef, r: DRect) {
         let x = if b.x1 > v.origin.x && b.x0 < v.origin.x + w { v.origin.x } else { b.center().x - w / 2.0 };
         v.origin = Point::new(x, b.center().y - h / 2.0);
     }
-    clear_target(app);
-    took_parent(app, spread);
+    went_to(app, spread);
 }
 
 /// Screen points kept between the caret and the edge of the view when the view follows it.
@@ -637,11 +646,14 @@ pub(crate) fn follow_caret(app: &mut DesignApp, ctx: &egui::Context, rect: Rect)
     };
     let dx = shift(a.x.min(b.x), a.x.max(b.x), area.min.x, area.max.x);
     let dy = shift(a.y.min(b.y), a.y.max(b.y), area.min.y, area.max.y);
-    if (dx == 0.0 && dy == 0.0) || !dx.is_finite() || !dy.is_finite() || v.zoom <= 0.0 {
-        return;
-    }
-    if let Some(v) = app.view_mut() {
+    let off = (dx != 0.0 || dy != 0.0) && dx.is_finite() && dy.is_finite() && v.zoom > 0.0;
+    if let Some(v) = app.view_mut().filter(|_| off) {
         v.origin = Point::new(v.origin.x + f64::from(dx) / v.zoom, v.origin.y + f64::from(dy) / v.zoom);
+    }
+    // The parent the caret went to is the current one, in view already or not.
+    let on = app.session.active().filter(|st| st.editing_parents).and_then(|st| st.canvas_layout().spread_at(top));
+    if on.is_some_and(|(sr, _)| current_spread(app) != Some(sr)) {
+        target_pressed_page(app, top, None);
     }
 }
 
@@ -751,8 +763,7 @@ fn centre_spread(app: &mut DesignApp, delta: isize) {
     let layout = st.canvas_layout();
     let Some((sr, b)) = layout.slots.get(to).map(|s| (s.spread, s.bounds)) else { return };
     centre_on(app, b.center());
-    clear_target(app);
-    took_parent(app, sr);
+    went_to(app, sr);
 }
 
 pub fn zoom_at(app: &mut DesignApp, screen: Pos2, factor: f64) {
