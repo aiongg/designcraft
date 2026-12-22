@@ -1302,6 +1302,7 @@ pub(crate) fn show(app: &mut DesignApp, ui: &mut egui::Ui) {
     // it, and moves key focus to its group.
     let focus = raised.clone().filter(|panel| workspace.layout().floating.iter().any(|window| window.contains(panel)));
     let auto_collapse = app.ui.dock_auto_collapse;
+    let on_canvas = app.ui.docking_focused.as_deref() == Some(CANVAS);
     // The dock lays out in the interface language's direction (the dock at the end edge: the left in right-to-left
     // languages), with its words in that language.
     let rtl = crate::i18n::is_rtl(&app.ui.language);
@@ -1352,7 +1353,10 @@ pub(crate) fn show(app: &mut DesignApp, ui: &mut egui::Ui) {
     {
         app.ui.docking_opened = Some(panel);
     }
-    if let Some(panel) = output.focused.or(output.picked) {
+    // The dock reports the focus this pass began with. A pass that gave it to the canvas (a press there, Edit in Layout)
+    // is ahead of that.
+    let to_canvas = !on_canvas && app.ui.docking_focused.as_deref() == Some(CANVAS);
+    if let Some(panel) = output.focused.or(output.picked).filter(|_| !to_canvas) {
         app.ui.docking_focused = Some(panel);
     }
     if let Some(error) = output.error {

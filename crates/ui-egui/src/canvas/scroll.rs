@@ -88,7 +88,7 @@ pub(super) fn spring_zoom_input(app: &mut DesignApp, ui: &egui::Ui, resp: &egui:
     {
         events.push(PointerEvent { kind: PointerKind::Down, pos: xf.to_canvas(p), mods: m, clicks: 1, time });
         zoom.down = true;
-        resp.request_focus();
+        super::input::take_focus(app, resp);
     }
     if zoom.down
         && let Some(p) = pointer.interact_pos()

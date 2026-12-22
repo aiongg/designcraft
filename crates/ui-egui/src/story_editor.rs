@@ -272,6 +272,9 @@ struct WindowView {
     document: Option<Selected>,
     /// The field's selection as the last pass left it: another one was made in the field.
     own: Option<Selected>,
+    /// A Shift-press in another block than the selection's: the selection up to that side of its own block, made when the
+    /// button is up, for until then the field pressed in takes the focus.
+    stopped: Option<Selected>,
     /// The document's selection was just taken over ([`WindowView::adopt`]).
     adopted: bool,
     /// The field that had the focus in the last pass.
@@ -291,6 +294,7 @@ impl WindowView {
     /// The body stops running: nothing holds the focus and no move waits.
     fn leave(&mut self) {
         (self.focus, self.focused, self.mirrors, self.own, self.held, self.typed) = (None, None, false, None, None, None);
+        self.stopped = None;
     }
 
     /// The field's selection is, or is about to be, the document's selection `selection`.
@@ -1165,8 +1169,10 @@ struct Changes {
     note: Option<u64>,
     /// The place of the text a double click was at, to select its word.
     word: Option<(Option<CellAddr>, usize)>,
-    /// The selection was made across blocks and stops at this one's edge.
-    stopped: bool,
+    /// The field a Shift-press went down in, when another one of the window holds the selection.
+    stopped: Option<Stop>,
+    /// The primary button is down.
+    button_down: bool,
 }
 
 /// Applies `changes` to the story of window `k`: the column width, the table and footnote views and the focus moves,
@@ -1175,7 +1181,13 @@ struct Changes {
 fn apply(app: &mut DesignApp, k: usize, s: &Snapshot, changes: Changes) {
     let Changes { edit, width, expand, arrange, cross, refocus, focused, arrived, unshown, revealed, reached, .. } = changes;
     let had_focus = app.story_editors.get(k).is_some_and(|w| w.view.focused.is_some());
-    // The focus first: `app.storyEditorTable` announces a change made away from the table's header row.
+    if let Some(pressed) = changes.stopped {
+        let stopped = app.story_editors.get(k).and_then(|w| up_to_edge(&w.view, s, pressed));
+        if let Some(window) = app.story_editors.get_mut(k) {
+            window.view.stopped = stopped;
+        }
+    }
+    // The focus next: `app.storyEditorTable` announces a change made away from the table's header row.
     if let Some(window) = app.story_editors.get_mut(k) {
         window.view.focused = focused.map(|(stop, fallback)| FocusedStop { target: s.target, stop, fallback });
         window.view.mirrors = changes.selection.is_some() || changes.typed.is_some();
@@ -1207,6 +1219,9 @@ fn apply(app: &mut DesignApp, k: usize, s: &Snapshot, changes: Changes) {
     let typed = changes.typed.is_some();
     if let Some(window) = app.story_editors.get_mut(k) {
         window.view.typed = changes.typed;
+        if typed {
+            window.view.stopped = None;
+        }
     }
     if let Some(FieldEdit { cell, range, edit }) = edit {
         apply_edit(app, k, s, (cell, &range), edit);
@@ -1220,9 +1235,11 @@ fn apply(app: &mut DesignApp, k: usize, s: &Snapshot, changes: Changes) {
     if let Some(id) = changes.note {
         let _ = app.run("view.storyEditorFootnotes", json!({"id": id, "toggle": true, "window": s.window}));
     }
-    if changes.stopped {
-        let text = crate::i18n::tr(&app.ui.language, "Select within one block.").to_owned();
-        app.status(text);
+    if app.story_editors.get(k).is_some_and(|w| w.view.stopped.is_some()) {
+        if !changes.button_down {
+            select_to_edge(app, k, s);
+        }
+        return;
     }
     if let Some((cell, at)) = changes.word {
         let Some(text) = app.session.active().and_then(|st| st.doc.text_story(s.sid, cell)).map(|text| text.text.clone()) else { return };
@@ -1232,6 +1249,26 @@ fn apply(app: &mut DesignApp, k: usize, s: &Snapshot, changes: Changes) {
         return;
     }
     mirror(app, k, s, (had_focus, changes.given), changes.selection);
+}
+
+/// What a Shift-press in the field of stop `pressed` selects: from the anchor of the selection in the field that has the
+/// focus to the edge of that field's block on the side of the press.
+fn up_to_edge(view: &WindowView, s: &Snapshot, pressed: Stop) -> Option<Selected> {
+    let held = view.held.as_ref()?;
+    let (cell, anchor, _) = view.own?;
+    let stops = stops(&s.lister(), s.doc.story(s.sid)?);
+    let place = |stop: Stop| stops.iter().position(|&s| s == stop);
+    let edge = if place(pressed)? > place(held.stop)? { held.range.end } else { held.range.start };
+    Some((cell, anchor, edge))
+}
+
+/// Makes the selection a Shift-press in another block asked for, gives its field the focus back and says why it stops.
+fn select_to_edge(app: &mut DesignApp, k: usize, s: &Snapshot) {
+    let Some(selection) = app.story_editors.get_mut(k).and_then(|w| w.view.stopped.take()) else { return };
+    select_in_document(app, s.sid, selection);
+    take_document_selection(app, k, document_selection(app, s));
+    let text = crate::i18n::tr(&app.ui.language, "Select within one block.").to_owned();
+    app.status_announced(text);
 }
 
 /// Runs the edit `edit` of the block over `at.1` of cell or footnote `at.0`, puts the document's caret where it ends, and
@@ -1567,6 +1604,13 @@ pub fn show(app: &mut DesignApp, _ctx: &egui::Context) {
 /// The contents of the window in dock panel `panel`.
 pub fn body(app: &mut DesignApp, ui: &mut egui::Ui, panel: &str) {
     let Some(k) = windows::in_panel(app, panel) else { return };
+    // The dock runs a panel's body more than once in a pass to find its size. The editor fills the room it is given, so
+    // such a run only takes that: it knows neither the focus nor the selection of the field, and what it noted of them
+    // (no focus, no selection) the run that is drawn would go on from.
+    if ui.is_sizing_pass() || craft_ui_widgets::runtime::measure::active(ui.ctx()) {
+        ui.allocate_rect(ui.available_rect_before_wrap(), egui::Sense::hover());
+        return;
+    }
     let Some(n) = app.story_editors.get(k).map(|w| w.n) else { return };
     for key in field_keys::taken(ui.ctx(), n) {
         run_key(app, k, key);
@@ -2788,6 +2832,9 @@ mod framework {
         if let Some(down) = output.cross {
             changes.cross = Some((stop, down));
         }
+        if extends_into(ui, stop, &output, cx) {
+            changes.stopped = Some(stop);
+        }
         if changes.edit.is_none()
             && !field.read_only
             && let Some(new) = output.edit.value()
@@ -2879,9 +2926,18 @@ mod framework {
         changes.given = wanted.map(story);
         let whole = ends.0.min(ends.1)..ends.0.max(ends.1);
         changes.chosen_note = field.decor.iter().find(|d| d.note.is_some() && d.shown == whole).and_then(|d| d.note);
-        // A Shift-click from another block starts a selection of its own here.
-        let shift_click = ui.input(|i| i.modifiers.shift && i.pointer.primary_pressed());
-        changes.stopped |= shift_click && cx.last.is_some_and(|held| held.stop != stop);
+    }
+
+    /// Whether this pass brought a press with Shift held in the field at `stop`, shown as `output`, while another field of
+    /// the window holds the selection.
+    fn extends_into(ui: &egui::Ui, stop: Stop, output: &StoryTextOutput, cx: &ShowCx<'_>) -> bool {
+        let ctx = ui.ctx();
+        let pressed = ui.input(|i| if i.modifiers.shift && i.pointer.primary_pressed() { i.pointer.press_origin() } else { None });
+        output.places.is_some()
+            && cx.last.is_some_and(|held| held.stop != stop)
+            && pressed.is_some_and(|at| {
+                output.edit.response.rect.contains(at) && ui.clip_rect().contains(at) && ctx.layer_id_at(at).is_none_or(|layer| layer == ui.layer_id())
+            })
     }
 
     /// The height a cell's field is taken to have before it first shows: its label line and one row of text, a row being
@@ -3130,7 +3186,7 @@ mod framework {
             listed: !s.is_one_text(),
             tr: &tr,
         };
-        let mut changes = Changes::default();
+        let mut changes = Changes { button_down: ui.input(|i| i.pointer.primary_down()), ..Changes::default() };
         let room = ui.available_rect_before_wrap();
         let mut body = Stack::new().id_salt("story_editor_body").fill();
         if let Some(mode) = s.view.theme.mode() {

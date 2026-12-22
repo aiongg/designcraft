@@ -5,7 +5,7 @@ use designcraft_doc::{CellAddr, FOOTNOTE_REF, StoryId, TextSel};
 use egui::accesskit::Role;
 use egui::{Event, Key, Modifiers, vec2};
 use egui_kittest::Harness;
-use egui_kittest::kittest::Queryable;
+use egui_kittest::kittest::{NodeT as _, Queryable};
 use serde_json::json;
 
 use crate::DesignApp;
@@ -87,6 +87,11 @@ fn each_story_opens_one_window_up_to_the_limit() {
     let texts: Vec<String> = (0..super::PANELS.len() + 1).map(|k| format!("Story {k}")).collect();
     let (mut app, stories) = app(&texts.iter().map(String::as_str).collect::<Vec<_>>());
     let open = |app: &DesignApp| app.story_editors.iter().map(|w| w.target.story.0).collect::<Vec<_>>();
+    app.run("edit.deselectAll", json!({})).unwrap();
+    app.ui.status.clear();
+    crate::menus::activate(&mut app, "app.storyEditor", &serde_json::Value::Null);
+    assert!(!app.ui.status.is_empty() && app.ui.status_announce.is_some(), "with nothing selected the menu says why no window opens");
+    assert!(open(&app).is_empty());
     let on_screen = |app: &DesignApp| crate::panel_docking::floating_panels(app).iter().filter(|p| super::is_panel(p)).count();
     app.run("app.storyEditor", json!({"stories": [stories[0], stories[1], stories[0]]})).unwrap();
     assert_eq!(open(&app), stories[..2]);
@@ -228,4 +233,72 @@ fn typing_a_right_to_left_letter_keeps_the_text_column() {
     type_text(&mut h, "א");
     assert!(text_of(&h, stories[0], None).starts_with('א'));
     assert_eq!(left(&h), before);
+}
+
+/// In the whole window, where the dock runs a panel's body more than once in a pass: the editor opens at the document's
+/// caret also with a footnote open, and counts the selection. A press on the canvas takes the focus from it, so that the
+/// command brings the window up and does not hide it. The Window menu lists it.
+#[test]
+fn the_window_in_the_dock_keeps_its_caret_and_gives_the_focus_to_the_canvas() {
+    let (mut app, stories) = app(&["one two\nthree"]);
+    app.run("text.select", json!({"story": stories[0], "anchor": 7, "focus": 7})).unwrap();
+    app.run("footnote.insert", json!({"text": "Note"})).unwrap();
+    app.run("view.storyEditorFootnotes", json!({"expanded": true})).unwrap();
+    app.run("text.select", json!({"story": stories[0], "anchor": 1, "focus": 1})).unwrap();
+    app.run("app.storyEditor", json!({})).unwrap();
+    let mut h = crate::test_window::open(app, vec2(1440.0, 900.0));
+    h.run_steps(8);
+    for pressed in [true, false] {
+        h.event(Event::Key { key: Key::ArrowRight, physical_key: None, pressed, repeat: false, modifiers: Modifiers::NONE });
+        h.run_steps(2);
+    }
+    let caret = h.state().app.session.active().unwrap().selection.text.map(|t| t.focus);
+    assert_eq!(caret, Some(2), "the arrow key goes on from the document's caret");
+    h.state_mut().app.run("text.select", json!({"story": stories[0], "anchor": 0, "focus": 3})).unwrap();
+    h.run_steps(6);
+    let counted = |n: &egui_kittest::Node<'_>| n.accesskit_node().value().is_some_and(|text| text.starts_with("Selection: 1 words"));
+    assert!(h.root().children_recursive().any(|n| counted(&n)), "the footer counts the selection");
+
+    let click = |h: &mut Harness<'static, crate::test_window::Window>, at: egui::Pos2| {
+        h.hover_at(at);
+        h.drag_at(at);
+        h.drop_at(at);
+        h.run_steps(4);
+    };
+    let canvas = h.state().app.canvas_rect.unwrap();
+    click(&mut h, canvas.right_top() + vec2(-40.0, 40.0));
+    assert!(!super::windows::has_focus(&h.state().app), "a press on the canvas takes the focus");
+    h.state_mut().app.run("app.storyEditor", json!({"story": stories[0]})).unwrap();
+    h.run_steps(4);
+    assert!(h.state().app.story_editors[0].shown, "the window comes up again");
+
+    let title = h.get_by(|n| n.role() == Role::MenuItem && n.label().as_deref() == Some("Window")).rect().center();
+    click(&mut h, title);
+    assert!(h.query_by(|n| n.label().as_deref() == Some("Story Editor: one twothree")).is_some(), "the menu lists the window");
+}
+
+/// A Shift-click in another block takes the selection to the edge of its own block and leaves the keyboard there.
+#[test]
+fn a_shift_click_in_another_block_selects_to_the_blocks_edge() {
+    let (mut app, stories) = app(&["ab\ncd"]);
+    app.run("text.select", json!({"story": stories[0], "anchor": 2, "focus": 2})).unwrap();
+    app.run("footnote.insert", json!({"text": "Note"})).unwrap();
+    app.run("view.storyEditorFootnotes", json!({"expanded": true})).unwrap();
+    let end = 2 + FOOTNOTE_REF.len_utf8();
+    app.run("text.select", json!({"story": stories[0], "anchor": 1, "focus": 1})).unwrap();
+    app.run("app.storyEditor", json!({})).unwrap();
+    let mut h = harness(app);
+    let at = h.get_by(|n| n.role() == Role::MultilineTextInput && n.value().as_deref() == Some("cd")).rect().center();
+    h.input_mut().events.extend([Event::ModifiersChanged(Modifiers::SHIFT), Event::PointerMoved(at)]);
+    steps(&mut h, 1);
+    for pressed in [true, false] {
+        h.input_mut().events.push(Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: Modifiers::SHIFT });
+        steps(&mut h, 2);
+    }
+    h.input_mut().events.push(Event::ModifiersChanged(Modifiers::NONE));
+    steps(&mut h, 6);
+    assert_eq!(selection(&h), Some((None, 1, end)));
+    assert!(h.state().ui.status_announce.is_some() || !h.state().ui.status.is_empty(), "the status line says why");
+    type_text(&mut h, "X");
+    assert_eq!(text_of(&h, stories[0], None), "aX\ncd", "typing replaces the selection");
 }
