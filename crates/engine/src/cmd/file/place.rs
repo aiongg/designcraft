@@ -657,10 +657,16 @@ pub(super) fn place_load(s: &mut Session, p: &Value) -> Result<Value> {
     check_cursor_room(s, sources.len(), append, "place.load")?;
     let mut images = Vec::with_capacity(sources.len());
     let mut pending = Vec::new();
+    let mut refused = Vec::new();
     for source in sources {
         let mut source = read_source(source)?;
         source.embed |= embed;
         let bytes = &source.bytes;
+        // A photo in a format this build doesn't read isn't damaged: the others load without it.
+        if let Some(reason) = designcraft_render::heif_refusal(bytes) {
+            refused.push(format!("{}: {reason}", source.name));
+            continue;
+        }
         let (pw, ph) = designcraft_render::placeable_size(&source.name, bytes).map_err(|e| bad("place.load", e))?;
         let size = eps_size(bytes, "place.load")?.or_else(|| designcraft_render::natural_size(bytes, 0)).unwrap_or((pw as f64, ph as f64));
         validate_placement(size, Rect::new(0.0, 0.0, size.0, size.1), Affine::IDENTITY, "place.load")?;
@@ -673,6 +679,9 @@ pub(super) fn place_load(s: &mut Session, p: &Value) -> Result<Value> {
         let pages = page_count(&asset, bytes);
         pending.extend(source.give(&mut asset, document.as_deref()));
         images.push((asset, size, pages));
+    }
+    if images.is_empty() {
+        return Err(bad("place.load", refused.join("\n")));
     }
     let queue = s.edit(|d, _| {
         let mut queue = std::collections::VecDeque::with_capacity(images.len());
@@ -692,7 +701,11 @@ pub(super) fn place_load(s: &mut Session, p: &Value) -> Result<Value> {
         s.loaded = s.loaded_queue.pop_front();
     }
     s.set_tool("placeGun");
-    Ok(json!({"remaining": loaded_count(s), "loaded": true}))
+    let mut r = json!({"remaining": loaded_count(s), "loaded": true});
+    if !refused.is_empty() {
+        r["refused"] = json!(refused);
+    }
+    Ok(r)
 }
 
 /// Most images the place cursor holds, and so most one `place.load` takes.

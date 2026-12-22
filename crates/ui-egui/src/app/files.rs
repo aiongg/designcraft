@@ -145,7 +145,53 @@ impl DesignApp {
     /// loaded, in the order the files were chosen (images in a row load together, before the file
     /// after them). A file that can't be placed gets an alert and stops the batch; its error is
     /// returned, so automation doesn't carry on as if the batch had loaded.
+    /// A HEIC/HEIF picture, which this build doesn't open, is left out instead: an alert names it once the rest is
+    /// placed.
     pub(crate) fn place_paths(&mut self, paths: Vec<String>) -> Result<(), String> {
+        let (count, mut refused) = (paths.len(), Vec::new());
+        let placed = self.place_batch(paths, &mut refused);
+        let nothing = count > 0 && refused.len() == count;
+        let reasons = self.show_refused(refused);
+        placed?;
+        if nothing { Err(reasons) } else { Ok(()) }
+    }
+
+    /// The alert for the pictures `refused` of a batch, or the status line while another dialog is open; the reasons.
+    fn show_refused(&mut self, refused: Vec<String>) -> String {
+        let reasons = refused.join("\n");
+        if refused.is_empty() {
+            return reasons;
+        }
+        if self.ui.dialog.is_none() {
+            self.ui.dialog = Some(dialogs::Dialog::new("alert", json!({"title": "Can't Place the File", "file": "", "message": reasons})));
+        } else {
+            self.status_announced(refused.join(" "));
+        }
+        reasons
+    }
+
+    /// `placed` of one step of a batch. When a HEIC/HEIF picture was all that refused it, its alert is taken back and
+    /// the reason kept in `refused`, so the batch goes on.
+    fn hold_refused(&mut self, placed: Result<Value, String>, refused: &mut Vec<String>) -> Result<Value, String> {
+        match placed {
+            Ok(done) => {
+                refused.extend(done["refused"].as_array().into_iter().flatten().filter_map(Value::as_str).map(str::to_string));
+                Ok(done)
+            }
+            Err(e) if e.contains(designcraft_render::HEIF_REASON) => {
+                if self.ui.dialog.as_ref().is_some_and(|d| d.id == "alert") {
+                    self.ui.dialog = None;
+                }
+                // Without the engine's "invalid parameters for `…`: ".
+                let reasons = e.split_once("`: ").map_or(e.as_str(), |(_, reasons)| reasons);
+                refused.extend(reasons.lines().map(str::to_string));
+                Ok(Value::Null)
+            }
+            Err(e) => Err(e),
+        }
+    }
+
+    fn place_batch(&mut self, paths: Vec<String>, refused: &mut Vec<String>) -> Result<(), String> {
         let mut images = Vec::new();
         // Several files go to the place cursor, even a PDF first with a frame selected.
         let batch = paths.len() > 1;
@@ -169,11 +215,13 @@ impl DesignApp {
                 return Ok(());
             }
             if !images.is_empty() {
-                let r = self.load_place_cursor(std::mem::take(&mut images), loaded)?;
+                let r = self.load_place_cursor(std::mem::take(&mut images), loaded);
+                let r = self.hold_refused(r, refused)?;
                 loaded |= r.get("loaded").and_then(Value::as_bool) == Some(true);
             }
             let Some(p) = path else { return Ok(()) };
-            let r = self.place_path(&p, batch || loaded)?;
+            let r = self.place_path(&p, batch || loaded);
+            let r = if batch { self.hold_refused(r, refused)? } else { r? };
             loaded |= r.get("loaded").and_then(Value::as_bool) == Some(true);
             if let Some(d) = self.ui.dialog.as_mut().filter(|d| d.id == "pdfImport") {
                 d.fields.insert(dialogs::PDF_IMPORT_REST.into(), json!(paths.collect::<Vec<_>>()));
@@ -498,6 +546,7 @@ impl DesignApp {
                 && !file.name.to_ascii_lowercase().ends_with(".pdf")
                 && (is_cursor_image(&file.name) || designcraft_render::image_size(&file.bytes).is_some())
         };
+        let mut refused = Vec::new();
         // Consecutive images for the same document load the place cursor together.
         let mut files = files.into_iter().peekable();
         while let Some(file) = files.next() {
@@ -535,7 +584,8 @@ impl DesignApp {
                     .collect();
                 // They queue after images already in the cursor, as a native batch's do.
                 let queue_after = append || self.session.loaded.is_some();
-                if self.load_place_cursor(sources, queue_after).is_ok() {
+                let r = self.load_place_cursor(sources, queue_after);
+                if self.hold_refused(r, &mut refused).is_ok_and(|r| !r.is_null()) {
                     append = true;
                 }
                 continue;
@@ -549,8 +599,12 @@ impl DesignApp {
             }
             let name = file.name.clone();
             let target = file.request.target;
-            match self.import_file(file, append) {
-                Ok(_) if placing => append = true,
+            let mut r = self.import_file(file, append);
+            if placing {
+                r = self.hold_refused(r, &mut refused);
+            }
+            match r {
+                Ok(r) if placing => append |= !r.is_null() || self.pending_pdf.is_some(),
                 Ok(_) => {}
                 Err(e) => self.status(format!("{name}: {e}")),
             }
@@ -560,6 +614,7 @@ impl DesignApp {
                 }
             }
         }
+        self.show_refused(refused);
     }
 
     /// `style.load` of a delivered file (`params`: its name and bytes) for the kinds `kind` asked for (`""` or
@@ -665,6 +720,7 @@ impl DesignApp {
         // Only the first graphic of a drop fills the frame under the pointer.
         let mut frame_free = true;
         let mut images = Vec::new();
+        let mut refused = Vec::new();
         // `None` at the end flushes the images left.
         for drop in drops.into_iter().map(Some).chain([None]) {
             if several
@@ -676,15 +732,17 @@ impl DesignApp {
             }
             // A file that can't be placed has its alert, which cancels the rest below.
             if !images.is_empty() {
-                let _ = self.place_paths(std::mem::take(&mut images));
+                let _ = self.place_batch(std::mem::take(&mut images), &mut refused);
             }
             let Some((path, pointer)) = drop else { break };
             if self.ui.dialog.is_some() {
                 self.status(crate::i18n::tr(&self.ui.language, "Place cancelled while a dialog is open"));
-                return;
+                break;
             }
-            let _ = self.place_dropped(&path, pointer, &mut frame_free);
+            let placed = self.place_dropped(&path, pointer, &mut frame_free);
+            let _ = self.hold_refused(placed, &mut refused);
         }
+        self.show_refused(refused);
     }
 
     /// [`Self::open_dropped`] at the pointer: a graphic dropped on an empty or graphic frame fills
@@ -2004,6 +2062,32 @@ pub(crate) mod browser_import_tests {
     }
 
     /// Images around a single-page PDF load into the cursor in the order they were chosen.
+    /// A HEIC picture in a batch is named at the end, whatever it is called and wherever it comes, and the files around
+    /// it still load; a batch of nothing else is an error.
+    #[test]
+    fn a_batch_places_the_files_around_a_heic_picture() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = |name: &str, bytes: &[u8]| {
+            let path = dir.path().join(name).to_string_lossy().to_string();
+            std::fs::write(&path, bytes).unwrap();
+            path
+        };
+        let heic = b"\0\0\0\x18ftypheic\0\0\0\0mif1heic";
+        let (first, last) = (file("a.svg", &image()), file("z.svg", &image()));
+        let (named, disguised) = (file("photo.heic", heic), file("photo.jpg", heic));
+        for refused in [&named, &disguised] {
+            let mut app = app();
+            app.place_paths(vec![refused.clone(), first.clone(), refused.clone(), last.clone()]).unwrap();
+            assert_eq!(loaded_names(&app), ["a.svg", "z.svg"], "{refused}");
+            let alert = app.ui.dialog.as_ref().unwrap();
+            let name = std::path::Path::new(refused).file_name().unwrap().to_string_lossy().to_string();
+            assert!(alert.id == "alert" && alert.fields["message"].as_str().unwrap().starts_with(&format!("{name}: ")), "{:?}", alert.fields);
+        }
+        let mut app = app();
+        assert!(app.place_paths(vec![named, disguised]).is_err());
+        assert!(app.session.loaded.is_none());
+    }
+
     #[test]
     fn native_batch_keeps_the_chosen_order() {
         let dir = tempfile::tempdir().unwrap();

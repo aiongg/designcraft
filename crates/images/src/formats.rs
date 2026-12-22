@@ -38,10 +38,13 @@ pub fn is_heif(bytes: &[u8]) -> bool {
     bytes.get(4..8) == Some(b"ftyp") && craft_image_codecs::detect(bytes) == Some(craft_image_codecs::Format::Heif)
 }
 
+/// What every refusal of a HEIC/HEIF photo says ([`heif_refusal`]).
+pub const HEIF_REASON: &str = "this build doesn't open HEIC/HEIF pictures. Convert it to JPEG and place that.";
+
 /// Why a HEIC/HEIF photo isn't taken, to go after the file's name and a colon; `None` for anything
 /// else. Every command that reads a picture gives this reason.
 pub fn heif_refusal(bytes: &[u8]) -> Option<&'static str> {
-    is_heif(bytes).then_some("this build doesn't open HEIC/HEIF pictures. Convert it to JPEG and place that.")
+    is_heif(bytes).then_some(HEIF_REASON)
 }
 
 /// The graphic formats this build places.
