@@ -187,7 +187,9 @@ mod framework {
         let live_preflight = crate::preflight_worker::live(app);
         let for_all = app.session.prefs.preflight.enable_for_all;
         let profile = resolved(&app.session);
-        let profile_caption = if same_name(&profile.name, &working_name(&app.session)) {
+        let profile_caption = if profile.unreadable.is_some() {
+            tr("{name} (the document's own can't be read) ▾").replace("{name}", &profile.name)
+        } else if same_name(&profile.name, &working_name(&app.session)) {
             tr("{name} (working) ▾").replace("{name}", &profile.name)
         } else {
             format!("{} ▾", profile.name)

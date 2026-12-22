@@ -16,7 +16,10 @@ pub(super) fn spec() -> CommandSpec {
 }
 
 fn save(s: &mut Session, p: &Value) -> Result<Value> {
-    let path = str_param(p, "path");
+    let path = match p.get("path") {
+        None | Some(Value::Null) => None,
+        Some(v) => Some(v.as_str().ok_or_else(|| bad(CMD, "`path` is a file's path"))?),
+    };
     let format = match p.get("format") {
         None | Some(Value::Null) => {
             let extension = path.and_then(|path| std::path::Path::new(path).extension()).and_then(|e| e.to_str());
@@ -45,7 +48,7 @@ fn report(s: &mut Session, p: &Value) -> Result<Report> {
     let in_book = in_open_book(s);
     let st = s.doc()?;
     if let Some(pages) = &pages {
-        issues = on_pages(&st.doc, issues, pages);
+        issues = on_pages(&st.doc, &s.cache, issues, pages);
     }
     let found = Found::new(&st.doc, issues, in_book, |page| s.page_label(page));
     let fact = |name: &str, value: String| (name.to_owned(), value);

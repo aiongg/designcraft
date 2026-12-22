@@ -8,8 +8,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::{CommandSpec, always, bad, cmd, has_doc, str_param};
-use crate::preflight_profile::PreflightProfile;
-use crate::presets::{self, Incoming, KindOps, OnConflict, PresetKind as _, Source};
+use crate::presets::{self, Incoming, KindOps, OnConflict, Source};
 use crate::{Result, Session};
 
 pub fn specs() -> Vec<CommandSpec> {
@@ -73,11 +72,7 @@ pub fn specs() -> Vec<CommandSpec> {
                 const CMD: &str = "preset.rename";
                 let k = kind_param(p, CMD)?;
                 let source = source_param(p, CMD, "source")?.unwrap_or(Source::User);
-                let from = name_param(p, CMD, "name")?;
-                let (name, warning) = k.rename(s, CMD, from, name_param(p, CMD, "newName")?, source)?;
-                if k.id() == PreflightProfile::ID {
-                    super::preflight::renamed(s, from, &name, source);
-                }
+                let (name, warning) = k.rename(s, CMD, name_param(p, CMD, "name")?, name_param(p, CMD, "newName")?, source)?;
                 Ok(with_warning(json!({"name": name}), warning))
             }
         ),

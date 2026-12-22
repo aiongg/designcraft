@@ -10,7 +10,7 @@
 use craft_ui::patterns::form_dialogs::{DialogFields, FieldValue, Param, ParamKind};
 use craft_ui::runtime::env::Label;
 use designcraft_engine::cmd::{
-    DEFAULT_PRINT_PLATE_RESOLUTION, PRINT_PLATE_RESOLUTIONS, PRINT_SCREEN_FREQUENCIES, PRINT_SCREEN_PRESETS, check_print_separations,
+    DEFAULT_PRINT_PLATE_RESOLUTION, PRINT_PLATE_RESOLUTIONS, PRINT_SCREEN_FREQUENCIES, PRINT_SCREEN_PRESETS, check_print_separations, simulate_note,
 };
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
@@ -34,6 +34,8 @@ const INK_MANAGER: &str = "inkManager";
 const LIST: &str = "_inkList";
 /// The document's All Spots to Process, as last seen.
 const DOCUMENT_ALL: &str = "_documentAllSpots";
+/// What Simulate Overprint does to the document's spot inks, translated; null when there is nothing to say.
+const OVERPRINT_NOTE: &str = "_overprintNote";
 /// The Screening menu's choice the inks were last read as.
 const SCREENING_SHOWN: &str = "_screening";
 
@@ -213,7 +215,15 @@ pub(super) fn settle(app: &mut DesignApp, d: &mut Dialog) -> Option<String> {
     let own = d.fields.get("allSpotsToProcess").and_then(Value::as_bool).filter(|own| d.fields.get(DOCUMENT_ALL) != Some(&json!(own)));
     d.fields.insert(DOCUMENT_ALL.into(), json!(document_all));
     d.fields.insert("allSpotsToProcess".into(), json!(own.unwrap_or(document_all)));
-    if !separations || d.s("section") != super::output::SECTION.id {
+    if d.s("section") != super::output::SECTION.id {
+        return None;
+    }
+    if takes_overprint(d) {
+        let doc = &app.session.active()?.doc;
+        let note = simulate_note(doc, |text| tr(&app.ui.language, text).to_owned());
+        d.fields.insert(OVERPRINT_NOTE.into(), json!(note));
+    }
+    if !separations {
         return None;
     }
     let said = preparation::settle(app, d);
@@ -271,6 +281,9 @@ pub(super) fn rows(lang: &str, d: &Dialog) -> Vec<Param> {
         let overprint = Param::new("simulateOverprint", text("Simulate Overprint"), ParamKind::bool(false));
         if takes_overprint(d) {
             rows.push(overprint);
+            if let Some(note) = d.fields.get(OVERPRINT_NOTE).and_then(Value::as_str) {
+                rows.push(Param::content_line("overprintSpots", note.to_owned()));
+            }
             rows.push(resolution.enabled_when("simulateOverprint", true));
         } else {
             rows.push(overprint.disabled());

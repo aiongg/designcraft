@@ -149,7 +149,10 @@ pub(super) fn print_within(
     let mut out = Value::Null;
     let (mut total_pages, mut total_sheets, mut total_bytes) = (0usize, 0usize, 0usize);
     let mut paper = Value::Null;
-    let (mut titles, mut warnings) = (Vec::new(), Vec::from_iter(preflight));
+    let overprint = separation.pages == Pages::Overprint;
+    let note = overprint.then(|| designcraft_pdf::inks::simulate_note(&ink_doc, str::to_owned)).flatten();
+    let (mut titles, mut warnings) = (Vec::new(), Vec::from_iter(note));
+    warnings.extend(preflight);
     warnings.extend(colors.warnings().into_iter().map(str::to_owned));
     warnings.extend(selection::plate_warnings(p, &opts)?.into_iter().map(str::to_owned));
     if jobs.mixed {

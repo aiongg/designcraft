@@ -48,24 +48,101 @@ impl Overlay {
     /// The marked pixels of `plates`; `None` with nothing to mark, or for a percentage that isn't finite.
     pub fn marked(self, plates: &Plates) -> Option<Above> {
         match self {
-            Overlay::InkLimit(limit) if limit.is_finite() => Some(plates.above(limit, &[])),
-            Overlay::RichBlack(start) if start.is_finite() => Some(plates.rich_black(start, &[])),
+            Overlay::InkLimit(limit) if limit.is_finite() => Some(over_limit(plates, limit)),
+            Overlay::RichBlack(start) if start.is_finite() => Some(rich_black(plates, start)),
             _ => None,
         }
     }
 }
 
-/// The red of an area `excess` percentage points over the ink limit: the further over, the darker.
-fn over_limit_red(excess: f32) -> [u8; 3] {
-    let t = (excess / SEVERE_EXCESS).clamp(0.0, 1.0);
-    let mix = |light: u8, dark: u8| (f32::from(light) + t * (f32::from(dark) - f32::from(light))).round() as u8;
-    let ([r0, g0, b0], [r1, g1, b1]) = OVER_LIMIT;
-    [mix(r0, r1), mix(g0, g1), mix(b0, b1)]
+/// An amount of ink as plates hold it, set against percentages as people enter them. A plate rounds
+/// a tint to one of 255 steps, so a byte between none and full stands for any tint half a step
+/// either way: 95% is held as 242 (94.9%) and 50% as 128 (50.2%). A percentage counts as reached,
+/// and as not passed, when the inks can have been entered at it. The preview, `ink.separations` and
+/// preflight's ink limit all compare through this.
+#[derive(Clone, Copy, Debug, Default)]
+struct Amount {
+    /// The sum of the inks' bytes.
+    bytes: u32,
+    /// How many of them were rounded: those neither 0 nor 255.
+    rounded: u32,
+}
+
+impl Amount {
+    fn add(&mut self, tint: u8) {
+        self.bytes += u32::from(tint);
+        self.rounded += u32::from(tint > 0 && tint < 255);
+    }
+
+    fn percent(self) -> f32 {
+        (f64::from(self.bytes) * 100.0 / 255.0) as f32
+    }
+
+    /// `percent` in half steps of a plate, 510 to 100%. A whole one that falls on a half step is exact.
+    fn half_steps(percent: f32) -> f64 {
+        f64::from(percent.max(0.0)) * 510.0 / 100.0
+    }
+
+    /// Whether the inks are over `percent` in every way they can have been entered.
+    fn passes(self, percent: f32) -> bool {
+        f64::from(2 * self.bytes - self.rounded) > Self::half_steps(percent)
+    }
+
+    /// Whether the inks can have been entered at `percent` or more.
+    fn reaches(self, percent: f32) -> bool {
+        f64::from(2 * self.bytes + self.rounded) >= Self::half_steps(percent)
+    }
+
+    /// Whether the inks are [`SEVERE_EXCESS`] or more over an ink limit.
+    fn is_severe(self, limit: f32) -> bool {
+        self.reaches(limit.max(0.0) + SEVERE_EXCESS)
+    }
+
+    /// The red of an area over an ink limit: the further over, the darker, darkest when severe.
+    fn red(self, limit: f32) -> [u8; 3] {
+        let t = if self.is_severe(limit) { 1.0 } else { ((self.percent() - limit.max(0.0)) / SEVERE_EXCESS).clamp(0.0, 1.0) };
+        let mix = |light: u8, dark: u8| (f32::from(light) + t * (f32::from(dark) - f32::from(light))).round() as u8;
+        let ([r0, g0, b0], [r1, g1, b1]) = OVER_LIMIT;
+        [mix(r0, r1), mix(g0, g1), mix(b0, b1)]
+    }
+}
+
+/// The total ink of every pixel, row by row.
+fn totals(plates: &Plates) -> Vec<Amount> {
+    let mut totals = vec![Amount::default(); plates.planes.first().map_or(0, Vec::len)];
+    for plane in &plates.planes {
+        totals.iter_mut().zip(plane).for_each(|(total, tint)| total.add(*tint));
+    }
+    totals
+}
+
+fn above(plates: &Plates, mask: Vec<bool>) -> Above {
+    let count = mask.iter().filter(|marked| **marked).count();
+    Above { width: plates.width, height: plates.height, mask, count }
+}
+
+/// The pixels of `plates` whose total ink is over `limit` percent. Inks entered at percentages that
+/// add up to the limit aren't over it.
+pub fn over_limit(plates: &Plates, limit: f32) -> Above {
+    above(plates, totals(plates).into_iter().map(|total| total.passes(limit)).collect())
+}
+
+/// The pixels of `plates` with Black entered at `start` percent or more and any Cyan, Magenta or
+/// Yellow under it. Spot inks never make a black rich.
+fn rich_black(plates: &Plates, start: f32) -> Above {
+    let plane = |ink: Process| plates.plane(InkId::process(ink)).unwrap_or_default();
+    let under = [Process::Cyan, Process::Magenta, Process::Yellow].map(plane);
+    let rich = |(at, black): (usize, &u8)| {
+        let mut amount = Amount::default();
+        amount.add(*black);
+        *black > 0 && amount.reaches(start) && under.iter().any(|plane| plane.get(at).is_some_and(|tint| *tint > 0))
+    };
+    above(plates, plane(Process::Black).iter().enumerate().map(rich).collect())
 }
 
 /// The pixels of `plates` at least [`SEVERE_EXCESS`] over an ink limit of `limit` percent.
 pub fn severe_pixels(plates: &Plates, limit: f32) -> usize {
-    plates.tac(&[]).into_iter().filter(|total| total - limit.max(0.0) >= SEVERE_EXCESS).count()
+    totals(plates).into_iter().filter(|total| total.is_severe(limit)).count()
 }
 
 /// A spread separated into plates.
@@ -250,9 +327,9 @@ impl Sheet {
                 *px = [y; 3];
             }
             if let Overlay::InkLimit(limit) = overlay {
-                let over = marked.mask.iter().zip(p.tac(&[]));
+                let over = marked.mask.iter().zip(totals(p));
                 for (px, (_, total)) in rgb.as_chunks_mut::<3>().0.iter_mut().zip(over).filter(|(_, (over, _))| **over) {
-                    *px = over_limit_red(total - limit.max(0.0));
+                    *px = total.red(limit);
                 }
             } else {
                 marked.paint(&mut rgb, RICH_BLACK);
@@ -516,19 +593,24 @@ mod tests {
         }
     }
 
+    /// Plates of the process inks and a spot for each further plane.
+    fn plates_of(width: usize, height: usize, planes: Vec<Vec<u8>>) -> Plates {
+        use craft_prepress::{Alternate, Conversion, Ink, InkSet, Spot};
+        let mut inks = InkSet::new();
+        for i in 4..planes.len() {
+            inks.add(Ink::Spot(Spot { name: format!("Spot {i}"), alternate: Alternate::Cmyk([0.0, 0.2, 0.8, 0.1]), solidity: None }));
+        }
+        let (width, height) = (width as u32, height as u32);
+        Plates { inks, unseparated: Vec::new(), width, height, dpi: 72.0, conversion: Conversion::DeviceFormulas, planes }
+    }
+
     /// A small sheet of the process inks and up to three spots, its tints mostly at the edges the
     /// marks turn on; `coarse` keeps to multiples of 20%, so totals land exactly on a limit.
     fn generated(dice: &mut Dice, coarse: bool) -> Sheet {
-        use craft_prepress::{Alternate, Conversion, Ink, InkSet, Spot};
         let (width, height, spots) = (1 + dice.below(9), 1 + dice.below(7), dice.below(4));
-        let mut inks = InkSet::new();
-        for i in 0..spots {
-            inks.add(Ink::Spot(Spot { name: format!("Spot {i}"), alternate: Alternate::Cmyk([0.0, 0.2, 0.8, 0.1]), solidity: None }));
-        }
         let tints: &[u8] = if coarse { &[0, 0, 51, 102, 204, 255, 255] } else { &[0, 0, 0, 1, 7, 90, 127, 128, 242, 243, 254, 255, 255] };
         let planes = (0..4 + spots).map(|_| (0..width * height).map(|_| tints[dice.below(tints.len())]).collect()).collect();
-        let (width, height) = (width as u32, height as u32);
-        let plates = Plates { inks, unseparated: Vec::new(), width, height, dpi: 72.0, conversion: Conversion::DeviceFormulas, planes };
+        let plates = plates_of(width, height, planes);
         Sheet { spread: 0, area: Rect::new(0.0, 0.0, 1.0, 1.0), plates, cms: CmsConversion::fogra39(), warnings: Vec::new() }
     }
 
@@ -547,11 +629,12 @@ mod tests {
 
     /// The ink limit's reds, the rich black marks and the single-plate pictures against per-pixel
     /// integer arithmetic on generated plates: totals at, just over and far over the limit, Black at
-    /// the start, traces of colour under it, hidden plates and one plate alone.
+    /// the start, traces of colour under it, hidden plates and one plate alone. Half a step of each
+    /// ink neither empty nor full is the plates' rounding, which marks nothing by itself.
     #[test]
     fn marks_and_single_plates_match_a_per_pixel_model() {
         let mut dice = Dice(0x9e37_79b9_7f4a_7c15);
-        // How often each case came up: over the limit, far over, exactly at it, rich black, one plate alone.
+        // How often each case came up: over the limit, far over, its bytes exactly at it, rich black, one plate alone.
         let mut seen = [0_usize; 5];
         for round in 0..400 {
             let sheet = generated(&mut dice, round % 2 == 0);
@@ -576,23 +659,87 @@ mod tests {
                 };
                 let [r, g, b] = expected.map(u32::from);
                 let gray = [((77 * r + 150 * g + 29 * b) / 256) as u8; 3];
-                let excess = 100 * planes.iter().map(|p| i64::from(p[at])).sum::<i64>() - 255 * limit as i64;
+                let bytes = planes.iter().map(|p| i64::from(p[at])).sum::<i64>();
+                let rounded = planes.iter().filter(|p| (1..255).contains(&p[at])).count() as i64;
+                let limit = limit as i64;
+                let excess = 100 * bytes - 255 * limit;
+                let over = 100 * (2 * bytes - rounded) > 510 * limit;
+                let far = 100 * (2 * bytes + rounded) >= 510 * (limit + 50);
                 let black = usize::from(planes[3][at]);
-                let rich = 100 * black >= 255 * start && planes[..3].iter().any(|p| p[at] > 0);
+                let steps = 2 * black + usize::from((1..255).contains(&black));
+                let rich = 100 * steps >= 510 * start && planes[..3].iter().any(|p| p[at] > 0);
                 let right = [
                     base[at] == expected,
-                    if excess > 0 { is_red(red[at], excess) } else { red[at] == gray },
+                    if over { is_red(red[at], if far { 255 * 50 } else { excess }) } else { red[at] == gray },
                     blue[at] == if rich { RICH_BLACK } else { gray },
                 ];
                 let what = format!("round {round}, pixel {at}, shown {shown:?}, limit {limit}, start {start}, excess {excess}, rich {rich}");
                 assert_eq!(right, [true; 3], "{what}: {:?} {:?} {:?} over {expected:?}", base[at], red[at], blue[at]);
-                severe += usize::from(excess >= 255 * 50);
-                for (count, case) in seen.iter_mut().zip([excess > 0, excess >= 255 * 50, excess == 0 && limit > 0, rich]) {
+                severe += usize::from(far);
+                for (count, case) in seen.iter_mut().zip([over, far, excess == 0 && limit > 0, rich]) {
                     *count += usize::from(case);
                 }
             }
             assert_eq!(severe_pixels(&sheet.plates, limit as f32), severe, "round {round}, limit {limit}");
         }
         assert!(seen.iter().all(|n| *n > 20), "every case came up: {seen:?}");
+    }
+
+    /// Inks entered in whole percentages, held as the plates round them, against exact arithmetic on
+    /// what was entered: a total at the limit is not over it, Black at the start is rich, and an ink
+    /// further off than the plates' rounding (one step per rounded ink) is marked as entered.
+    #[test]
+    fn marks_agree_with_the_percentages_entered() {
+        let mut dice = Dice(0x2545_f491_4f6c_dd1d);
+        // How often each case came up: a total at the limit, over it, far over it, Black at the start.
+        let mut seen = [0_usize; 4];
+        for round in 0..4000 {
+            let usual = [0, 0, 5, 25, 30, 50, 50, 70, 75, 95, 100, 100];
+            let inks = 4 + dice.below(4);
+            let entered: Vec<usize> = (0..inks).map(|_| if dice.below(3) == 0 { dice.below(101) } else { usual[dice.below(usual.len())] }).collect();
+            let total: usize = entered.iter().sum();
+            let limit = match dice.below(3) {
+                0 => total,
+                1 => (total + dice.below(9)).saturating_sub(4),
+                _ => 20 * dice.below(26),
+            };
+            let start = if dice.below(2) == 0 { entered[3].clamp(50, 100) } else { 50 + dice.below(51) };
+            let bytes: Vec<u8> = entered.iter().map(|percent| ((percent * 255 + 50) / 100) as u8).collect();
+            let step = 100 * bytes.iter().filter(|b| (1..255).contains(*b)).count();
+            let plates = plates_of(1, 1, bytes.iter().map(|b| vec![*b]).collect());
+            let marks = |overlay: Overlay| overlay.marked(&plates).unwrap().count == 1;
+            let (over, severe) = (marks(Overlay::InkLimit(limit as f32)), severe_pixels(&plates, limit as f32) == 1);
+            let what = format!("round {round}: {entered:?} is {total}%, limit {limit}, start {start}: over {over}, severe {severe}");
+            assert!(total > limit || !over, "{what}");
+            assert!(over || total <= limit || (total - limit) * 255 <= step, "{what}");
+            assert!(severe || total < limit + 50, "{what}");
+            assert!(!severe || total >= limit + 50 || (limit + 50 - total) * 255 <= step, "{what}");
+            let rich = entered[3] >= start && entered[..3].iter().any(|ink| *ink > 0);
+            assert_eq!(marks(Overlay::RichBlack(start as f32)), rich, "{what}");
+            for (count, case) in seen.iter_mut().zip([total == limit && limit > 0, over, severe, entered[3] == start && rich]) {
+                *count += usize::from(case);
+            }
+        }
+        assert!(seen.iter().all(|n| *n > 100), "every case came up: {seen:?}");
+    }
+
+    /// PRE-016: what doesn't print is on no plate: an object on a layer that doesn't print, and a nonprinting one.
+    #[test]
+    fn what_does_not_print_is_on_no_plate() {
+        let mut s = document();
+        assert!(tint(&sheet(&s), "Cyan", 350.0, 122.0) > 250);
+        let layer = s.execute("layer.new", &json!({"name": "Notes"})).unwrap()["id"].clone();
+        s.execute("layer.activate", &json!({"id": layer})).unwrap();
+        for rect in [[72, 550, 172, 650], [300, 550, 400, 650]] {
+            let id = s.execute("frame.create", &json!({"rect": rect})).unwrap()["id"].clone();
+            s.execute("object.fill", &json!({"swatch": "Rich", "ids": [id]})).unwrap();
+            if rect[0] == 300 {
+                s.execute("object.attributes", &json!({"nonprinting": true, "ids": [id]})).unwrap();
+            }
+        }
+        let black = |s: &Session| [122.0, 350.0].map(|x| tint(&sheet(s), "Black", x, 600.0) > 250);
+        assert_eq!(black(&s), [true, false], "the nonprinting object is left out");
+        s.execute("layer.set", &json!({"id": layer, "printable": false})).unwrap();
+        assert_eq!(black(&s), [false, false], "and the layer that doesn't print");
     }
 }

@@ -304,7 +304,9 @@ fn import_into_document<T: PresetKind>(
     }
     let new = put.iter().filter(|e| !by_name.contains_key(&e.name.to_lowercase())).count();
     if T::ONE_IN_DOCUMENT && new > 0 && list.len() + new > 1 {
-        return Err(bad(cmd, one_in_document::<T>()));
+        // With nothing to remove first, the import itself brings too many.
+        let too_many = || format!("a document keeps one of the {}, and this import has {new}", T::LABEL);
+        return Err(bad(cmd, if list.is_empty() { too_many() } else { one_in_document::<T>() }));
     }
     s.edit(|d, _| {
         for e in put {

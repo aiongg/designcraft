@@ -65,6 +65,7 @@ mod scripting_guide;
 mod separation_check;
 #[cfg(not(target_arch = "wasm32"))]
 mod stored_lab;
+mod separation_marks;
 mod story_marks;
 mod stroke_tint_range;
 mod structure;

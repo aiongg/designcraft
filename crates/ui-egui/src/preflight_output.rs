@@ -1,7 +1,7 @@
 //! What the interface does with a preflight besides listing it: the alert before output
 //! (`preflightCheckOutput`), the row limit's dialog (`preflightRowLimit`) and Save Report.
 //!
-//! The alert is asked by the confirm of the Export PDF, Print and Package dialogs, which are held
+//! The alert is asked by the confirm of the Export PDF, Print, Print Booklet and Package dialogs, which are held
 //! as `linkCheckOutput` holds them ([`crate::app::link_open::LinkOpen::held_output`]).
 
 use craft_ui_widgets::buttons::Button;
@@ -37,7 +37,9 @@ pub(crate) fn hold_links_and_preflight(app: &mut DesignApp, d: Dialog) -> Result
 }
 
 /// The preflight before output: with Check Before Export, Print And Package on and the document
-/// checked while it is edited, errors hold `d` and are asked about first. Warnings don't.
+/// checked while it is edited, errors hold `d` and are asked about first. Warnings don't. While
+/// the document as it is now is still being checked, `d` is held too: the alert says so and goes
+/// on by itself when no error is found.
 ///
 /// A pass through the check holds for this attempt only: `d` comes back without its mark.
 pub(crate) fn hold(app: &mut DesignApp, mut d: Dialog) -> Result<Dialog, Result<Value, String>> {
@@ -48,30 +50,48 @@ pub(crate) fn hold(app: &mut DesignApp, mut d: Dialog) -> Result<Dialog, Result<
         return Ok(d);
     }
     let Some(uid) = app.session.active().map(|st| st.uid) else { return Ok(d) };
-    let errors = crate::preflight_worker::current(app).map_or(0, |issues| counts(&issues).0);
-    if errors == 0 {
+    let errors = crate::preflight_worker::current(app).map(|issues| counts(&issues).0);
+    if errors == Some(0) {
         return Ok(d);
     }
     app.link_open.held_output = Some(d);
     let profile = resolved(&app.session).name;
+    // No count: the check has yet to end.
     app.ui.dialog = Some(Dialog::new(ALERT, json!({"uid": uid, "errors": errors, "profile": profile})));
     Err(Ok(Value::Null))
 }
 
 fn alert(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bool> {
-    let tr = |s: &str| crate::i18n::tr(&app.ui.language, s).to_owned();
-    let errors = d.fields.get("errors").and_then(Value::as_u64).unwrap_or_default();
-    let text = if errors == 1 { "Preflight found 1 error in {profile}." } else { "Preflight found {n} errors in {profile}." };
-    let text = tr(text).replace("{n}", &errors.to_string()).replace("{profile}", &d.s("profile"));
-    let mut go_on = false;
-    Stack::new().id_salt("preflight_check_output").fill_width().show(ui, |ui, _| {
-        Text::new(text.clone()).sizing(Sizing::FillWidth).show(ui);
-        go_on |= Button::new(tr("Continue")).id_salt("preflight_check_output_continue").show(ui).clicked();
-    });
-    go_on.then(|| {
+    let go_on = |d: &mut Dialog| {
         d.fields.insert("action".into(), json!("continue"));
-        true
-    })
+        Some(true)
+    };
+    if d.fields.get("errors").is_none_or(Value::is_null) {
+        // Asks the worker for the document as it is now, and takes what it has found.
+        let _ = crate::preflight_worker::issues(app, ui.ctx());
+        if let Some(issues) = crate::preflight_worker::current(app) {
+            let errors = counts(&issues).0;
+            if errors == 0 {
+                return go_on(d);
+            }
+            d.fields.insert("errors".into(), json!(errors));
+        }
+    }
+    let tr = |s: &str| crate::i18n::tr(&app.ui.language, s).to_owned();
+    let text = match d.fields.get("errors").and_then(Value::as_u64) {
+        None => tr("Preflight is still checking the document. The output starts by itself if there are no errors."),
+        Some(1) => tr("Preflight found 1 error in {profile}."),
+        Some(n) => tr("Preflight found {n} errors in {profile}.").replace("{n}", &n.to_string()),
+    };
+    let text = text.replace("{profile}", &d.s("profile"));
+    let mut clicked = false;
+    Stack::new().id_salt("preflight_check_output").fill_width().show(ui, |ui, _| {
+        let shown = Text::new(text.clone()).sizing(Sizing::FillWidth).show(ui);
+        // The result is said when it comes.
+        ui.ctx().accesskit_node_builder(shown.id, |b| b.set_live(egui::accesskit::Live::Polite));
+        clicked |= Button::new(tr("Continue")).id_salt("preflight_check_output_continue").show(ui).clicked();
+    });
+    if clicked { go_on(d) } else { None }
 }
 
 /// The alert's answer: Continue confirms the held output dialog again, past this check; Show

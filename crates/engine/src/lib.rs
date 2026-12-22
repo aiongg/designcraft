@@ -118,6 +118,10 @@ pub struct DocState {
     /// no verified baseline must use Save As rather than trusting the current disk contents.
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) disk_version: Option<disk_version::DiskVersion>,
+    /// The version of its file that holds `saved_doc`: the one it was read from, looked at before the read, or written
+    /// to. A copy or an export written over the file leaves it, since `saved_doc` isn't what they wrote.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) saved_stamp: Option<disk_version::FileStamp>,
     /// Names the document state for caches keyed `(uid, revision)` (see
     /// [`DocState::bump_revision`]).
     pub revision: u64,
@@ -257,6 +261,8 @@ impl DocState {
             path,
             #[cfg(not(target_arch = "wasm32"))]
             disk_version: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            saved_stamp: None,
             revision,
             saved_revision: revision,
             active_layer,
@@ -405,6 +411,8 @@ impl DocState {
             path: self.path.clone(),
             #[cfg(not(target_arch = "wasm32"))]
             disk_version: self.disk_version.clone(),
+            #[cfg(not(target_arch = "wasm32"))]
+            saved_stamp: self.saved_stamp,
             revision: self.revision,
             saved_revision: self.saved_revision,
             saved_doc: self.saved_doc.clone(),
@@ -597,6 +605,7 @@ pub struct Prefs {
     #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "readable_swatches")]
     pub default_swatches: Option<Vec<designcraft_color::Swatch>>,
     /// Preflight Options. The working profile is the default preset of kind `preflight`.
+    #[serde(deserialize_with = "readable_or_default")]
     pub preflight: cmd::preflight::PreflightPrefs,
 }
 
@@ -607,6 +616,13 @@ fn readable_swatches<'de, D: serde::Deserializer<'de>>(d: D) -> std::result::Res
         serde_json::Value::Array(list) => Some(list.into_iter().filter_map(|w| serde_json::from_value(w).ok()).collect()),
         _ => None,
     })
+}
+
+/// A value as it is, or its default when it can't be read: options a newer version wrote lose only themselves, not
+/// the whole of `prefs.json`. `prefs.set` refuses what this would drop.
+fn readable_or_default<'de, D: serde::Deserializer<'de>, T: serde::de::DeserializeOwned + Default>(d: D) -> std::result::Result<T, D::Error> {
+    let v = <serde_json::Value as serde::Deserialize>::deserialize(d)?;
+    Ok(serde_json::from_value(v).unwrap_or_default())
 }
 
 /// A JSON object as it is, anything else as an empty map: a `documentDefaults` in `prefs.json` that isn't an object
@@ -857,10 +873,11 @@ impl Default for Prefs {
     }
 }
 
-/// Journaled commands that run on the button preview (`button_runtime`), beside the document: they
-/// change neither the document nor its selection.
+/// Journaled commands that change neither the document nor its selection, and leave a preview, a
+/// text composition and a gesture as they are: those that run on the button preview
+/// (`button_runtime`), and Preflight Book, which checks what the windows show.
 fn runs_beside_document(id: &str) -> bool {
-    matches!(id, "button.press" | "button.resetPreview")
+    matches!(id, "button.press" | "button.resetPreview" | "book.preflight")
 }
 
 pub struct Session {
@@ -968,6 +985,9 @@ pub struct Session {
     pub(crate) book_members: std::collections::HashMap<std::path::PathBuf, cmd::book::MemberInfo>,
     /// The attributes the Eyedropper is loaded with.
     pub(crate) eyedropper: cmd::eyedropper::Eyedropper,
+    /// What `book.list` last said of each member's preflight, made again only for a member that changed.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) book_rows: cmd::book::preflight::Rows,
     /// Content Collector conveyor: collected objects as snippets (name, bytes).
     pub conveyor: Vec<(String, Vec<u8>)>,
     /// New Document's Preview: the preview document's uid and the uid of the document that was
@@ -1065,6 +1085,8 @@ impl Session {
             pending_book_toc: None,
             #[cfg(not(target_arch = "wasm32"))]
             book_members: Default::default(),
+            #[cfg(not(target_arch = "wasm32"))]
+            book_rows: Default::default(),
             untitled: 0,
             new_document_preview: None,
             user_dictionaries: Arc::default(),

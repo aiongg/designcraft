@@ -109,6 +109,9 @@ pub trait PresetKind: Clone + PartialEq + Default + Serialize + DeserializeOwned
     }
     /// `doc`'s entry `from` is now named `to`: what names it in the document follows.
     fn renamed_in_document(_doc: &mut Document, _from: &str, _to: &str) {}
+    /// Called after preset `from` of list `source` was renamed to `to` or, with `None`, removed,
+    /// whichever command did it: for what a session keeps by a preset's name.
+    fn moved(_s: &mut Session, _source: Source, _from: &str, _to: Option<&str>) {}
     /// The lines a manager shows for the preset: English label, value.
     fn summary(&self) -> Vec<(&'static str, String)>;
 }
@@ -879,6 +882,7 @@ impl<T: PresetKind> KindOps for Kind<T> {
             Source::Document => (rename_in_document::<T>(s, cmd, name, new_name)?, None),
         };
         s.presets_changed();
+        T::moved(s, source, name.trim(), Some(&renamed.0));
         Ok(renamed)
     }
 
@@ -892,7 +896,11 @@ impl<T: PresetKind> KindOps for Kind<T> {
         }
         match source {
             Source::BuiltIn => Err(bad(cmd, "built-in presets can't be deleted")),
-            Source::User => delete_user::<T>(s, cmd, &unique),
+            Source::User => {
+                let done = delete_user::<T>(s, cmd, &unique)?;
+                done.0.iter().for_each(|n| T::moved(s, source, n, None));
+                Ok(done)
+            }
             Source::Document => {
                 let deleted = s.edit(|d, _| {
                     if let Some(n) = unique.iter().find(|n| !d.presets.get(T::ID).iter().any(|e| same_name(&e.name, n))) {
@@ -904,6 +912,7 @@ impl<T: PresetKind> KindOps for Kind<T> {
                     Ok(unique.iter().filter_map(|n| d.presets.remove(T::ID, n).map(|e| e.name)).collect::<Vec<_>>())
                 })?;
                 s.presets_changed();
+                deleted.iter().for_each(|n| T::moved(s, source, n, None));
                 Ok((deleted, None))
             }
         }
@@ -937,7 +946,9 @@ impl<T: PresetKind> KindOps for Kind<T> {
     }
 
     fn unembed(&self, s: &mut Session, cmd: &str, name: &str) -> Result<()> {
-        transfer::unembed::<T>(s, cmd, name)
+        transfer::unembed::<T>(s, cmd, name)?;
+        T::moved(s, Source::Document, name.trim(), None);
+        Ok(())
     }
 }
 

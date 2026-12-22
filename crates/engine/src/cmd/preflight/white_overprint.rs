@@ -5,22 +5,18 @@
 //!
 //! What is looked at: a page item's fill, stroke and stroke gap (Attributes panel), paragraph rules,
 //! shading and borders, the footnote rule, the fills and strokes of table cells and tables, and
-//! ruby and kenten; set to overprint by their own
-//! attribute or by their swatch. Text itself has no overprint attribute, so white text knocks out
+//! ruby and kenten; set to overprint by their own attribute or by their swatch. Text itself has no overprint attribute, so white text knocks out
 //! and prints; the frame's Overprint Fill covers the frame's own fill only.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::BTreeMap;
 use std::ops::Range;
-use std::sync::Arc;
 
 use designcraft_color::{Color, ColorType, SwatchValue, swatch};
 use designcraft_compose::{Cache, Deco, DecoRole, FrameText};
 use designcraft_doc::cjk_settings::AdornmentOverprint;
-use designcraft_doc::{AnchoredObject, CharProps, Content, Document, Item, ItemId, SpreadRef, Story, StrokeType};
-use designcraft_geom::Affine;
-use designcraft_pdf::{drawn_children, item_exported, layer_exported, shown_parent_items};
+use designcraft_doc::{CharProps, Content, Document, Item, ItemId, Story, StrokeType};
 
-use super::{Issue, page_of};
+use super::{Issue, drawn};
 use crate::preflight_profile::Rule;
 
 /// The issue's `kind`.
@@ -71,80 +67,19 @@ pub(super) fn issue(parts: &[&str], item: Option<ItemId>, page: Option<usize>) -
     (!parts.is_empty()).then(|| Issue::new(Rule::WhiteOverprint, KIND, message(), item, page))
 }
 
-/// A page item to look at: a spread's or a parent page's (or inside one), or an anchored object.
-enum Node {
-    Item(Arc<Item>),
-    Anchored(Arc<AnchoredObject>),
-}
-
-impl Node {
-    fn item(&self) -> &Item {
-        match self {
-            Node::Item(it) => it,
-            Node::Anchored(o) => &o.item,
-        }
-    }
-}
-
-/// Where an item is drawn: on spread `si` under its parent's transform (the page is the one it
-/// sits on), or on a page given (a parent page's item, an anchored object).
-#[derive(Clone, Copy)]
-enum On {
-    Spread(usize, Affine),
-    Page(Option<usize>),
-}
-
-/// The page items PDF export draws, as it draws them: on visible, printable layers, without the
-/// hidden and nonprinting ones and everything inside them, the parent pages' items on the pages
-/// that show them, and anchored objects in the frames that place them. Returns the white
-/// overprint issues of those items, and the page each text frame among them is first drawn on
-/// (the frames whose ruby and kenten print).
+/// The white overprint issues of the page items PDF export draws ([`drawn::walk`]), and the page
+/// each text frame among them is first drawn on (the frames whose ruby and kenten print).
 pub(super) fn printed(cache: &Cache, d: &Document) -> (Vec<Issue>, BTreeMap<ItemId, Option<usize>>) {
     let mut issues = Vec::new();
     let mut frames = BTreeMap::new();
-    // A parent page's item shows on every page based on it: it is reported once, on the first.
-    // This also stops an anchored object that would contain its own frame.
-    let mut seen = HashSet::new();
-    for (si, sp) in d.spreads.iter().enumerate() {
-        let first = d.first_page_of_spread(si);
-        // With the page the PDF composes the item's text for (a parent page's, per page).
-        let mut stack: Vec<(Node, On, Option<usize>)> = Vec::new();
-        for pi in (0..sp.pages.len()).rev() {
-            let page = Some(first + pi);
-            stack.extend(shown_parent_items(d, si, pi).into_iter().rev().map(|(_, it)| (Node::Item(it.clone()), On::Page(page), page)));
+    drawn::walk(d, cache, &mut |it, place| {
+        if drawn::paints_itself(it) {
+            issues.extend(item_issue(d, it, place.page, &text_decorations(d, cache, it, place.composed)));
         }
-        let exported = sp.items.iter().rev().filter(|it| d.layer(it.layer).is_some_and(layer_exported));
-        stack.extend(exported.map(|it| (Node::Item(it.clone()), On::Spread(si, Affine::IDENTITY), None)));
-        while let Some((node, on, composed)) = stack.pop() {
-            let it = node.item();
-            if !item_exported(it) || !seen.insert(it.id) {
-                continue;
-            }
-            let (page, inside) = match on {
-                On::Spread(si, parent) => (page_of(d, SpreadRef::Doc(si), it, parent), On::Spread(si, parent * it.xf)),
-                On::Page(page) => (page, on),
-            };
-            let mut in_text = Vec::new();
-            let children: Vec<_> = drawn_children(it).map(|c| (Node::Item(c.clone()), inside, composed)).collect();
-            if let Content::Text(tf) = &it.content {
-                frames.entry(it.id).or_insert(page);
-                let cs = cache.get(d, tf.story, composed);
-                // The frame's anchored objects, and those in its footnotes and table cells.
-                let mut pending: Vec<_> = cs.frame(it.id).into_iter().collect();
-                while let Some(frame) = pending.pop() {
-                    // Type on a path is drawn as glyphs only.
-                    if tf.options.path.is_none() {
-                        in_text.extend(decorations(d, frame));
-                    }
-                    stack.extend(frame.objects.iter().map(|o| (Node::Anchored(o.object.clone()), On::Page(page), composed)));
-                    pending.extend(frame.notes.iter().filter_map(|n| n.text.frames.first()));
-                    pending.extend(frame.tables.iter().flat_map(|t| &t.cells).filter_map(|c| c.text.frames.first()));
-                }
-            }
-            issues.extend(item_issue(d, it, page, &in_text));
-            stack.extend(children.into_iter().rev());
+        if it.is_text_frame() {
+            frames.insert(it.id, place.page);
         }
-    }
+    });
     (issues, frames)
 }
 
@@ -165,6 +100,25 @@ pub(super) fn frames_showing(story: &Story, shown: &[(ItemId, Range<usize>)], ru
         return vec![None];
     }
     shown.iter().filter(|(_, r)| r.start < run.end && r.end > run.start).map(|(id, _)| Some(*id)).collect()
+}
+
+/// The [`decorations`] of the text `it` shows, its footnotes and table cells included; `composed` is
+/// the page its text is composed for.
+fn text_decorations(d: &Document, cache: &Cache, it: &Item, composed: Option<usize>) -> Vec<&'static str> {
+    let Content::Text(tf) = &it.content else { return Vec::new() };
+    // Type on a path is drawn as glyphs only.
+    if tf.options.path.is_some() {
+        return Vec::new();
+    }
+    let cs = cache.get(d, tf.story, composed);
+    let mut parts = Vec::new();
+    let mut pending: Vec<_> = cs.frame(it.id).into_iter().collect();
+    while let Some(frame) = pending.pop() {
+        parts.extend(decorations(d, frame));
+        pending.extend(frame.notes.iter().filter_map(|n| n.text.frames.first()));
+        pending.extend(frame.tables.iter().flat_map(|t| &t.cells).filter_map(|c| c.text.frames.first()));
+    }
+    parts
 }
 
 /// What is drawn with a frame's text, as composed, that is white and set to overprint: paragraph
