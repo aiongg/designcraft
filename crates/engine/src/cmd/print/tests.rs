@@ -24,7 +24,7 @@ fn a_print_job_is_never_encrypted() {
         let e = print_with_backend(&mut s, &params, Some(craft_print::Backend::Cups), |_, _| panic!("{key} went to the printer")).unwrap_err();
         assert!(e.to_string().contains(key) && !e.to_string().contains("hunter2"), "{e}");
     }
-    let params = json!({"printer": "Office", "thumbnails": false, "security": null, "dryRun": true});
+    let params = json!({"printer": "Office", "fastWebView": false, "security": null, "dryRun": true});
     assert!(print_with_backend(&mut s, &params, Some(craft_print::Backend::Cups), |_, _| Ok(String::new())).is_ok());
     // A preset made for files prints, without what it sets for the file alone.
     let preset = json!({"preset": "Review Copy"});
