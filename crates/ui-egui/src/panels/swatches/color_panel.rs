@@ -122,8 +122,9 @@ pub fn color_panel(app: &mut DesignApp, ui: &mut Ui) {
         return;
     };
     let edited = edit_target(app, stroke, None);
+    let mixed_ink = sw.as_ref().is_some_and(|w| w.mixed.is_some());
     // A named swatch shows its tint; mixing its values makes an unnamed colour.
-    if let Some(sw) = sw.as_ref().filter(|w| !w.hidden && !w.locked) {
+    if let Some(sw) = sw.as_ref().filter(|w| !w.locked && (mixed_ink || !w.hidden)) {
         let cur = f64::from(if stroke { stroke_tint } else { fill_tint }) * 100.0;
         let shown = Row::new().id_salt("color-tint").show(ui, |ui, _| {
             Text::new("T").show(ui);
@@ -155,10 +156,14 @@ pub fn color_panel(app: &mut DesignApp, ui: &mut Ui) {
             let _ = crate::panels::apply_swatch(app, stroke, &sw.name, Some((v.clamp(0.0, 100.0) / 100.0) as f32));
         }
     }
-    let options = EntryOptions { modes: &MODES, hex: true, bar: false, gamut: true, id_salt: "color" };
-    let out = ColorEntry { color: c, mode: panel_mode(app), options, target: edited, tandem: app.ui.color_sliders_tandem, lang: &lang }.show(ui);
-    take(app, ui, out, stroke, |app, c| apply_color(app, json!(c), target));
-    spectrum_or_wheel(app, ui, stroke, Some(c));
+    // A mixed ink is no colour of one model: its tint is all there is to set here, and its inks are in its options.
+    if !mixed_ink {
+        let options = EntryOptions { modes: &MODES, hex: true, bar: false, gamut: true, id_salt: "color" };
+        let entry = ColorEntry { color: c, mode: panel_mode(app), options, target: edited, tandem: app.ui.color_sliders_tandem, lang: &lang };
+        let out = entry.show(ui);
+        take(app, ui, out, stroke, |app, c| apply_color(app, json!(c), target));
+        spectrum_or_wheel(app, ui, stroke, Some(c));
+    }
     let addable = can_add(&doc, &name, if stroke { stroke_tint } else { fill_tint });
     if Button::new(tr(&lang, "Add to Swatches").to_owned()).id_salt("add-to-swatches").enabled(addable).show(ui).clicked() {
         add_to_swatches(app, &name, stroke);

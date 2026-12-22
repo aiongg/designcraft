@@ -57,6 +57,8 @@ mod gradient_panel_tests;
 #[cfg(test)]
 mod group_tests;
 #[cfg(test)]
+mod mixed_ink_tests;
+#[cfg(test)]
 mod row_mark_tests;
 #[cfg(test)]
 pub(crate) mod spot_tests;
