@@ -558,6 +558,9 @@ pub struct Prefs {
     /// Preferences › File Handling › Check Links When Opening Documents: missing and modified
     /// links are reported when a document opens.
     pub check_links_on_open: bool,
+    /// Exports from the dialogs run in the background, beside the work on the document
+    /// (Preferences › General). Off: a dialog shows their progress and nothing else can be done.
+    pub export_in_background: bool,
     /// File › Open Recent: documents opened or saved, most recent first.
     pub recent_files: Vec<String>,
     /// Preferences › File Handling › Number of Recent Items to Display (0 keeps no list).
@@ -810,6 +813,7 @@ impl Default for Prefs {
             relink_folder: RelinkFolder::Original,
             find_missing_links: FindMissingLinks::Auto,
             check_links_on_open: true,
+            export_in_background: true,
             recent_files: Vec::new(),
             recent_files_max: 20,
             save_format: SaveFormat::Designcraft,

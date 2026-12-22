@@ -460,6 +460,11 @@ pub fn quick_apply_items(session: &designcraft_engine::Session, query: &str, cjk
 /// dialog to ask for it, or without one they reset a setting. Each stays in the menu, panel or
 /// dialog that gives it the value (the workspace menus, Keyboard Shortcuts, Preferences…).
 const NOT_SEARCHED: &[&str] = &[
+    "app.exportRetry",
+    "app.exportElsewhere",
+    "app.exportOptions",
+    "app.exportDetails",
+    "app.exportReveal",
     // A style panel's group and file commands: each acts on the kind of the panel it is run from.
     "app.saveStyles",
     "app.newStyleGroup",

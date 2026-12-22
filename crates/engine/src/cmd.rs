@@ -20,6 +20,8 @@ mod endnotes;
 mod export;
 pub use export::booklet_spread_is_landscape;
 pub(crate) use export::jobs as export_jobs;
+#[cfg(any(test, feature = "testing"))]
+pub use export::jobs::{Step as ExportStep, gate as export_gate};
 pub(crate) use export::print_pdf;
 pub use export::{ExportErrorKind, ExportFormat, JobInfo, JobProgress, JobState, export_formats, export_hints};
 pub use export::{

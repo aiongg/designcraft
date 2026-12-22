@@ -17,6 +17,7 @@ mod color_forms;
 pub(crate) mod colormgmt_forms;
 mod command_form;
 pub(crate) mod document_forms;
+pub(crate) mod export;
 pub(crate) mod export_forms;
 pub(crate) mod find_forms;
 mod find_glyph;
@@ -3763,6 +3764,7 @@ pub(crate) fn dialog_title(app: &DesignApp, d: &Dialog) -> String {
         "userDictionary" => crate::i18n::tr(&app.ui.language, "User Dictionary"),
         "newWorkspace" => crate::i18n::tr(&app.ui.language, "New Workspace"),
         "closeDocument" => crate::i18n::tr(&app.ui.language, "Unsaved Changes"),
+        export::QUIT | export::CLOSE | export::PROGRESS | export::DETAILS => crate::i18n::tr(&app.ui.language, export::title(d)),
         "idmlLoss" => crate::i18n::tr(&app.ui.language, "Save as IDML"),
         "deletePages" => crate::i18n::tr(&app.ui.language, "Warning"),
         "bookOutsideFolder" => crate::i18n::tr(&app.ui.language, "Chapters Outside the Book's Folder"),
@@ -3823,6 +3825,7 @@ pub(crate) fn dialog_title(app: &DesignApp, d: &Dialog) -> String {
 pub(crate) fn has_cancel(d: &Dialog) -> bool {
     match d.id.as_str() {
         "alert" => false,
+        export::CLOSE | export::PROGRESS | export::DETAILS => false,
         "profileAlert" => colormgmt_forms::asks_paste(d),
         id if link_forms::is_link_dialog(id) => false,
         _ => true,
@@ -3837,6 +3840,10 @@ pub(crate) fn footer_labels(app: &DesignApp, d: &Dialog) -> (String, &'static st
     let ok_label = match d.id.as_str() {
         "colorTheme" => crate::i18n::tr(&app.ui.language, "Add to Swatches").to_string(),
         "closeDocument" => crate::i18n::tr(&app.ui.language, "  Save  ").to_string(),
+        export::QUIT => crate::i18n::tr(&app.ui.language, "Wait for Exports").to_string(),
+        export::CLOSE => crate::i18n::tr(&app.ui.language, "Keep Open").to_string(),
+        export::PROGRESS => crate::i18n::tr(&app.ui.language, "Cancel").to_string(),
+        export::DETAILS => crate::i18n::tr(&app.ui.language, "Close").to_string(),
         "updateLink" => crate::i18n::tr(&app.ui.language, "  Update  ").to_string(),
         link_forms::WARNING | link_forms::OUTPUT => crate::i18n::tr(&app.ui.language, link_forms::accept_label(&d.id)).to_string(),
         relink_forms::UNLINK_MISSING => crate::i18n::tr(&app.ui.language, "Unlink").to_string(),
@@ -3851,6 +3858,7 @@ pub(crate) fn footer_labels(app: &DesignApp, d: &Dialog) -> (String, &'static st
     let cancel_label = match d.id.as_str() {
         "newDocument" => "Close",
         "findFont" => "Done",
+        export::QUIT => "Don't Quit",
         _ => "Cancel",
     };
     (ok_label, cancel_label)
@@ -5287,7 +5295,7 @@ fn confirm_part4(app: &mut DesignApp, mut d: Dialog) -> Result<Value, String> {
                 app.ui.dialog = Some(d);
                 return Err(refusal);
             }
-            let mut prefs = json!({"scaleStrokes": d.b("scaleStrokes"), "dimensionsIncludeStroke": d.b("dimensionsIncludeStroke"), "transformationsAreTotals": d.b("transformationsAreTotals"), "absolutePageNumbers": d.b("absolutePageNumbers"), "highlightHj": d.b("highlightHj"), "highlightKeeps": d.b("highlightKeeps"), "highlightCustomTracking": d.b("highlightCustomTracking"), "highlightSubstitutedFonts": d.b("highlightSubstitutedFonts"), "richBlackOutput": d.b("richBlackOutput"), "typographersQuotes": d.b("typographersQuotes"), "showFontNamesInEnglish": d.b("showFontNamesInEnglish"), "smartTextReflow": d.b("smartTextReflow"),
+            let mut prefs = json!({"scaleStrokes": d.b("scaleStrokes"), "dimensionsIncludeStroke": d.b("dimensionsIncludeStroke"), "transformationsAreTotals": d.b("transformationsAreTotals"), "absolutePageNumbers": d.b("absolutePageNumbers"), "exportInBackground": d.b("exportInBackground"), "highlightHj": d.b("highlightHj"), "highlightKeeps": d.b("highlightKeeps"), "highlightCustomTracking": d.b("highlightCustomTracking"), "highlightSubstitutedFonts": d.b("highlightSubstitutedFonts"), "richBlackOutput": d.b("richBlackOutput"), "typographersQuotes": d.b("typographersQuotes"), "showFontNamesInEnglish": d.b("showFontNamesInEnglish"), "smartTextReflow": d.b("smartTextReflow"),
                     "autocorrect": d.b("autocorrect"), "showAddedText": d.b("showAddedText"), "showNoteAnchors": d.b("showNoteAnchors"),
                     "recoveryMinutes": d.n("recoveryMinutes").unwrap_or(0.5), "linkTextFiles": d.b("linkTextFiles"),
                     "relinkPreservesDimensions": d.b("relinkPreservesDimensions"), "checkLinksOnOpen": d.b("checkLinksOnOpen"),
@@ -5694,7 +5702,8 @@ fn confirm_part6(app: &mut DesignApp, d: Dialog) -> Result<Value, String> {
             app.run("xref.insert", params)
         }
         "footnoteOptions" => confirm_footnote_options(app, d),
-        "alert" => Ok(Value::Null),
+        "alert" | export::PROGRESS => Ok(Value::Null),
+        export::QUIT | export::CLOSE | export::DETAILS => export::confirm(app, &d),
         crate::effects_dialog::ID => crate::effects_dialog::confirm(app, &d),
         crate::export_batch_dialog::ID => crate::export_batch_dialog::confirm(app, &d),
         // Done: the manager has nothing to apply; it goes back to Export Layouts when it came from there.

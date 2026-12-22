@@ -7,6 +7,13 @@ use super::{DesignApp, Value, json};
 /// closing also discards its recovery data. Scripts and agents use `file.close`, which never asks.
 pub fn close_document(app: &mut DesignApp, index: Option<usize>) {
     let Some(i) = index.or(app.session.active_index()) else { return };
+    if !crate::export_jobs::ask_before_closing(app, i) {
+        close_document_now(app, i);
+    }
+}
+
+/// [`close_document`] once the question about its exports is answered, or where it isn't asked.
+pub(crate) fn close_document_now(app: &mut DesignApp, i: usize) {
     match app.session.documents().get(i) {
         Some(d) if d.is_dirty() => {
             app.ui.dialog = Some(crate::dialogs::Dialog::new("closeDocument", json!({"uid": d.uid, "title": d.title(), "discard": false})));

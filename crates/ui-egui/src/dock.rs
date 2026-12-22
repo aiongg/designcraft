@@ -56,13 +56,13 @@ pub const ICON_PANELS: &[(&str, &str, &str)] = &[
     ("transitions", "Page Transitions", "panel-transitions"),
     ("trackChanges", "Track Changes", "panel-track"),
     ("scripts", "Scripts", "panel-scripts"),
+    ("backgroundTasks", "Background Tasks", "clock"),
     ("dataMerge", "Data Merge", "panel-datamerge"),
 ];
 
 /// (id, label, icon) of the panels that only float (they open from a menu): floating windows of the docking layout
 /// that take no other panel and never dock.
-pub const FLOATING_PANELS: &[(&str, &str, &str)] =
-    &[("tabs", "Tabs", "tab-left"), ("exports", "Exports", "clock"), (crate::story_editor::PANEL, "Story Editor", "story-editor")];
+pub const FLOATING_PANELS: &[(&str, &str, &str)] = &[("tabs", "Tabs", "tab-left"), (crate::story_editor::PANEL, "Story Editor", "story-editor")];
 
 /// Every panel: the default dock's, the iconic column's and the float-only ones.
 pub fn all_panels() -> impl Iterator<Item = &'static (&'static str, &'static str, &'static str)> {
@@ -157,7 +157,7 @@ pub fn panel_body(app: &mut DesignApp, ui: &mut egui::Ui, id: &str) {
         "dataMerge" => panels::datamerge::show(app, ui),
         "table" => panels::table::show(app, ui),
         "tabs" => panels::tabs::show(app, ui),
-        "exports" => panels::exports::show(app, ui),
+        "backgroundTasks" => panels::background_tasks::show(app, ui),
         _ => panels::properties::info_panel(app, ui),
     }
 }

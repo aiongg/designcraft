@@ -115,9 +115,11 @@ pub(crate) const SECTIONS: &[Section] = &[
             "Transformations are Totals",
             "Page Numbering",
             "Absolute Numbering (instead of Section Numbering)",
+            "Export",
+            "Export in the Background",
         ],
         general,
-        &["scaleStrokes", "dimensionsIncludeStroke", "transformationsAreTotals", "absolutePageNumbers"],
+        &["scaleStrokes", "dimensionsIncludeStroke", "transformationsAreTotals", "absolutePageNumbers", "exportInBackground"],
     ),
     page(
         "interface",
@@ -912,6 +914,7 @@ fn general(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) {
         check(ui, d, "transformationsAreTotals", &tr("Transformations are Totals"));
     });
     group(ui, &tr("Page Numbering"), |ui| check(ui, d, "absolutePageNumbers", &tr("Absolute Numbering (instead of Section Numbering)")));
+    group(ui, &tr("Export"), |ui| check(ui, d, "exportInBackground", &tr("Export in the Background")));
 }
 
 /// Interface: the suite's Appearance group (a pick shows at once; OK keeps it, Cancel goes back to what Preferences

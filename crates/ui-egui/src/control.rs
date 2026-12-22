@@ -204,7 +204,8 @@ pub fn inspect(app: &DesignApp, ctx: &egui::Context) -> Value {
             .collect::<Vec<_>>(),
         "currentPage": crate::canvas::current_page(app),
         "separations": crate::separations::inspect(app),
-        "dialog": app.ui.dialog.as_ref().map(|d| serde_json::to_value(d).unwrap_or_default()),
+        "dialog": app.ui.dialog.as_ref().map(|d| designcraft_engine::without_passwords(&serde_json::to_value(d).unwrap_or_default())),
+        "exportJobs": app.session.export_jobs(),
         "activeDocument": app.session.active_index(),
         // The interface theme: `window.appearance`'s report.
         "appearance": app.appearance.report(),
@@ -750,6 +751,10 @@ fn handle_request(app: &mut DesignApp, ctx: &egui::Context, req: &ControlRequest
         "app.save" => wrap(app.run("file.save", json!({"path": s("path")}))),
         "app.export" => wrap(app.run("app.exportPng", p.clone())),
         "app.quit" => {
+            if app.session.exporting(None) && p.get("force") != Some(&json!(true)) {
+                let error = "exports are running: wait for them, or quit with `force: true` to cancel them";
+                return Outcome::Done(json!({"ok": false, "error": error, "exportsRunning": true}));
+            }
             // Automation must not wait on a prompt: quit without asking about unsaved changes.
             app.quit_without_asking = true;
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);

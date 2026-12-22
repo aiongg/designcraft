@@ -32,7 +32,7 @@ const CANCELLED: &str = "export cancelled";
 
 /// How far an export is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Step {
+pub enum Step {
     Preparing,
     /// About to write page (or image, or chapter) `number` of `of`, from 1.
     Page {
@@ -329,7 +329,7 @@ pub(crate) fn step(step: Step) -> Result<()> {
     })
     .is_none_or(|shared| {
         let going = shared.step(step);
-        #[cfg(test)]
+        #[cfg(any(test, feature = "testing"))]
         let going = {
             let path = shared.lock().path.clone();
             gate::pass(&path, step);
@@ -708,6 +708,11 @@ impl Session {
         self.export_jobs.list.iter().map(|s| s.lock().clone()).collect()
     }
 
+    /// The number of the export started last, 0 before the first.
+    pub fn last_export_job(&self) -> u64 {
+        self.export_jobs.last
+    }
+
     pub fn export_job(&self, id: u64) -> Option<JobInfo> {
         self.export_jobs.find(id).map(|s| s.lock().clone())
     }
@@ -791,9 +796,9 @@ pub(super) fn dismiss_cmd(s: &mut Session, p: &Value) -> Result<Value> {
     Ok(json!({"dismissed": ids.len()}))
 }
 
-/// Lets a test hold a job at one of its steps.
-#[cfg(test)]
-pub(crate) mod gate {
+/// Lets a test hold a job at one of its steps, also a test of another crate.
+#[cfg(any(test, feature = "testing"))]
+pub mod gate {
     use super::{Arc, Condvar, Mutex, PoisonError, Step};
 
     /// (the job has arrived, it may go on)
@@ -801,17 +806,17 @@ pub(crate) mod gate {
     static GATES: Mutex<Vec<(String, Step, State)>> = Mutex::new(Vec::new());
 
     /// The job writing `path` stops at `step` until this is dropped.
-    pub(crate) struct Gate(State);
+    pub struct Gate(State);
 
     impl Gate {
-        pub(crate) fn hold(path: &str, step: Step) -> Gate {
+        pub fn hold(path: &str, step: Step) -> Gate {
             let state = State::default();
             GATES.lock().unwrap_or_else(PoisonError::into_inner).push((path.into(), step, state.clone()));
             Gate(state)
         }
 
         /// Waits until the job has stopped here.
-        pub(crate) fn reached(&self) {
+        pub fn reached(&self) {
             let (lock, signal) = &*self.0;
             let state = lock.lock().unwrap();
             let (state, _) = signal.wait_timeout_while(state, std::time::Duration::from_secs(60), |s| !s.0).unwrap();
