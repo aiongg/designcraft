@@ -243,8 +243,7 @@ fn give_layers(s: &mut Session, next: Vec<(&Layered, Option<Vec<String>>)>) -> R
     s.edit(|d, _| {
         for (graphic, hidden) in next {
             if let Some(it) = d.item_mut(graphic.id) {
-                it.pdf_layer_override = hidden.is_some();
-                it.pdf_hidden_layers = hidden.unwrap_or_default();
+                it.set_own_layers(graphic.file.own(hidden));
             }
         }
         Ok(r)

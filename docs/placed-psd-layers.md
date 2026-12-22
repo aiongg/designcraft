@@ -10,6 +10,7 @@ A placed PSD shows the merged picture saved in the file until you choose which o
 - Alt-click (Option-click on macOS) on a check box, or Shift+Space while it has the focus, shows that layer alone; a second time brings back the layers the file shows.
 - With several graphics selected, a change goes to every one that has the layer at the same place in its groups.
 - When the choice equals what the file shows, you see the saved picture, exactly.
+- Update Link and Relink keep the choice. A layer that the new file hides, and that you had not chosen to show, stays hidden, and a warning names it.
 
 ## What isn't drawn
 

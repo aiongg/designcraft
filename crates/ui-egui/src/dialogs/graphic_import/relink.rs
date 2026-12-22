@@ -56,8 +56,7 @@ impl<'a> Old<'a> {
             let clip = self.agreed(|item| item.graphic().and_then(|graphic| graphic.clip.as_deref())).flatten();
             image::add_choices(info, clip, options, &mut fields);
         }
-        let hidden = self.agreed(|item| item.has_pdf_layer_override().then_some(item.pdf_hidden_layers.as_slice())).flatten();
-        layers::add_choices(info, hidden, options.update_layers, &mut fields);
+        layers::add_choices(info, self.agreed(Item::own_layers).flatten(), options.update_layers, &mut fields);
         fields
     }
 }
@@ -206,6 +205,21 @@ mod tests {
 
     fn bytes(name: &str, bytes: Vec<u8>) -> Source {
         Source::Bytes { name: name.into(), bytes: std::sync::Arc::new(bytes) }
+    }
+
+    /// A layer that the new file hides opens hidden, as the relink leaves it, unless it was chosen to show or nobody knows
+    /// which were.
+    #[test]
+    fn a_layer_the_new_file_hides_opens_hidden() {
+        let layer = |name: &str, visible: bool| json!({"name": name, "depth": 0, "visible": visible});
+        let info = json!({"layers": [layer("Draft", false), layer("Sketch", false), layer("Logo", true), layer("Art", true)]});
+        for (shown, opens) in [(Some(vec!["Sketch".to_string()]), [false, true, false, true]), (None, [true, true, false, true])] {
+            let mut fields = Map::new();
+            let own = designcraft_doc::OwnLayers { hidden: vec!["Logo".into()], shown };
+            layers::add_choices(&info, Some(own), designcraft_doc::UpdateLayers::Keep, &mut fields);
+            let rows: Vec<bool> = fields["layers"].as_array().unwrap().iter().map(|row| row["visible"] == true).collect();
+            assert_eq!(rows, opens);
+        }
     }
 
     /// The dialog opens on the page, crop and paper the graphic has, or on page 1 when the file lacks the page. OK relinks

@@ -3,7 +3,7 @@
 use std::rc::Rc;
 use std::sync::Arc;
 
-use designcraft_doc::{Asset, ImportOptions, PdfCrop, PngBackground, UpdateLayers};
+use designcraft_doc::{Asset, ImportOptions, OwnLayers, PdfCrop, PngBackground, UpdateLayers};
 use serde_json::{Map, Value};
 
 use super::clip_source::ClipChoice;
@@ -175,13 +175,14 @@ impl ImportParam {
         self.layers.for_file(file, &self.command)
     }
 
-    /// The layers of `bytes` a placement hides by this choice; `None` without one, and for one that shows what the file
-    /// shows. Refused as by [`Self::layers_of`].
-    pub(crate) fn hidden_layers(&self, bytes: &Arc<Vec<u8>>) -> Result<Option<Vec<String>>> {
+    /// The layers of `bytes` a placement shows and hides by this choice; `None` without one, and for one that shows what
+    /// the file shows. Refused as by [`Self::layers_of`].
+    pub(crate) fn own_layers(&self, bytes: &Arc<Vec<u8>>) -> Result<Option<OwnLayers>> {
         if !self.chooses_layers() {
             return Ok(None);
         }
-        Ok(self.layers_of(&Rc::new(FileLayers::read(bytes)))?.hidden(None))
+        let file = Rc::new(FileLayers::read(bytes));
+        Ok(file.own(self.layers_of(&file)?.hidden(None)))
     }
 }
 

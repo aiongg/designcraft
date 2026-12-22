@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::Arc;
 
-use designcraft_doc::{AssetData, SourceKey};
+use designcraft_doc::{AssetData, Item, OwnLayers, SourceKey};
 use designcraft_images::{LayerProblem, LayeredPicture, PictureComp, PictureLayer};
 use serde_json::{Value, json};
 
@@ -207,6 +207,29 @@ impl FileLayers {
         named && self.check(hidden, "layers").is_ok()
     }
 
+    /// The choice to hide `hidden` and show the other layers, as a placement of this file keeps it.
+    pub(crate) fn own(&self, hidden: Option<Vec<String>>) -> Option<OwnLayers> {
+        let hidden = hidden?;
+        let shown = matches!(self.source, Source::Picture(_)).then(|| {
+            let hidden: HashSet<&str> = hidden.iter().map(String::as_str).collect();
+            self.layers.iter().filter(|layer| !layer.visible && !hidden.contains(layer.key.as_str())).map(|layer| layer.key.clone()).collect()
+        });
+        Some(OwnLayers { hidden, shown })
+    }
+
+    /// `own`, chosen for another file or an earlier version of this one, as it goes on here: the layers this file hides that
+    /// it says nothing of are hidden too. Also → their names. A choice that doesn't know which layers it was made to show
+    /// stays as it is.
+    pub(crate) fn carry(&self, mut own: OwnLayers) -> (OwnLayers, Vec<String>) {
+        let Some(shown) = own.shown.as_ref().filter(|_| matches!(self.source, Source::Picture(_))) else { return (own, Vec::new()) };
+        let chosen: HashSet<&str> = own.hidden.iter().chain(shown).map(String::as_str).collect();
+        let more: Vec<&FileLayer> = self.layers.iter().filter(|layer| !layer.visible && !chosen.contains(layer.key.as_str())).collect();
+        let names = more.iter().map(|layer| layer.name.clone()).collect();
+        let keys: Vec<String> = more.iter().map(|layer| layer.key.clone()).collect();
+        own.hidden.extend(keys);
+        (own, names)
+    }
+
     /// How many visible layers the picture of a placement that hides `hidden` can't show exactly. `None`: `stop` said so
     /// first, or it can't be told.
     pub(crate) fn approximated(&self, hidden: Option<&[String]>, stop: &dyn Fn() -> bool) -> Option<usize> {
@@ -340,6 +363,12 @@ impl FileChoice {
             Some(shows) => self.file.hidden_after(shows, &self.changes),
             None => self.file.hidden_after(&self.file.shown(own), &self.changes),
         }
+    }
+
+    /// Gives `it`, which shows the file, this choice.
+    pub(crate) fn give(&self, it: &mut Item) {
+        let hidden = self.hidden(it.has_pdf_layer_override().then_some(it.pdf_hidden_layers.as_slice()));
+        it.set_own_layers(self.file.own(hidden));
     }
 }
 

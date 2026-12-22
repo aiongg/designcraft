@@ -11,7 +11,7 @@ use crate::DesignApp;
 use crate::i18n::tr;
 use craft_ui_widgets::contract::{Props as _, ShowContainer as _};
 use craft_ui_widgets::layout_components::Stack;
-use designcraft_doc::UpdateLayers;
+use designcraft_doc::{OwnLayers, UpdateLayers};
 use egui::Ui;
 use serde_json::{Map, Value, json};
 use std::collections::{HashMap, HashSet};
@@ -35,19 +35,22 @@ pub(super) fn add_defaults(info: &Value, fields: &mut Map<String, Value>) {
     }
 }
 
-/// The draft fields of a file that takes the place of one of its type, whose placements hide the layers `hidden` (`None`:
-/// they show them as the file does) and keep to `update`. A choice of layers this file has none of, or shows in one way only,
-/// ends with the old one.
-pub(super) fn add_choices(info: &Value, hidden: Option<&[String]>, update: UpdateLayers, fields: &mut Map<String, Value>) {
+/// The draft fields of a file that takes the place of one of its type, whose placements made the choice `own` (`None`: they
+/// show the layers as the file does) and keep to `update`. A choice of layers this file has none of, or shows in one way
+/// only, ends with the old one. A layer that this file hides and the choice says nothing of stays hidden, as the relink
+/// leaves it.
+pub(super) fn add_choices(info: &Value, own: Option<OwnLayers>, update: UpdateLayers, fields: &mut Map<String, Value>) {
     let mut layers = file_layers(info);
     if layers.is_empty() {
         return;
     }
-    if let Some(hidden) = hidden.filter(|_| problem(info).is_none()).map(|hidden| hidden.iter().collect::<HashSet<_>>())
+    let set = |keys: Vec<String>| keys.into_iter().collect::<HashSet<_>>();
+    if let Some((hidden, shown)) = own.filter(|_| problem(info).is_none()).map(|own| (set(own.hidden), own.shown.map(set)))
         && (hidden.is_empty() || layers.iter().any(|layer| hidden.contains(&layer.key)))
     {
         for layer in &mut layers {
-            layer.visible = !hidden.contains(&layer.key);
+            let unknown = !layer.visible && shown.as_ref().is_some_and(|shown| !shown.contains(&layer.key));
+            layer.visible = !unknown && !hidden.contains(&layer.key);
         }
     }
     fields.insert("layers".into(), layers.iter().map(Layer::draft).collect());

@@ -272,14 +272,13 @@ fn fill_frame(
     // Another layered file of the same kind keeps the layer choices, as a relink does.
     let same_kind = |g: &Graphic| !flat_raster(&mime) && d.assets.get(&g.asset).is_some_and(|a| a.mime == mime);
     let layer_options = old.filter(|(_, g)| same_kind(g)).and_then(|(_, g)| g.layer_options.clone());
-    let hidden = old
+    let own = old
         .filter(|_| choices.is_none_or(|choices| !choices.layers_chosen))
         .filter(|(it, g)| it.has_pdf_layer_override() && same_kind(g))
-        .filter(|(it, _)| {
-            let bytes = new.as_ref().and_then(|a| a.data.load().ok());
-            bytes.is_some_and(|bytes| FileLayers::read(&bytes).still_applies(&it.pdf_hidden_layers))
-        })
-        .map(|(it, _)| it.pdf_hidden_layers.clone());
+        .and_then(|(it, _)| {
+            let file = FileLayers::read(&new.as_ref()?.data.load().ok()?);
+            Some(file.carry(it.own_layers().filter(|own| file.still_applies(&own.hidden))?).0)
+        });
     let old = old.map(|(_, g)| g.asset);
     let it = d.item_mut(fid).ok_or(designcraft_doc::DocError::NoItem(fid))?;
     let r = it.inner_bounds();
@@ -290,8 +289,7 @@ fn fill_frame(
     it.content = Content::Graphic(Graphic { color, layer_options, ..replacing_graphic(it, asset, size, xf) });
     // What the frame remembered of a video is not this picture's.
     it.media = None;
-    it.pdf_layer_override = hidden.is_some();
-    it.pdf_hidden_layers = hidden.unwrap_or_default();
+    it.set_own_layers(own);
     if let Some(choices) = choices {
         choices.give(it);
     }
@@ -929,7 +927,7 @@ pub(super) fn place_drop(s: &mut Session, p: &Value) -> Result<Value> {
     if let Some(cell) = cell_target(p)? {
         let mut r = drop_into_cell(s, p, cell, aid, (nw, nh), choices)?;
         // Text in a cell gets an item for the picture, which holds its layers; a graphic cell has none.
-        let no_layers = r.get("id").is_none() && choices.is_some_and(|choices| choices.hidden_layers.is_some());
+        let no_layers = r.get("id").is_none() && choices.is_some_and(|choices| choices.layers.is_some());
         let note = match (no_layers, caption.wanted()) {
             (true, true) => Some("A table cell doesn't keep which layers show, and a picture in one gets no caption."),
             (true, false) => Some("A table cell doesn't keep which layers show: the picture shows them as its file does."),
