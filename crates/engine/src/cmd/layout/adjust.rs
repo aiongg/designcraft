@@ -25,7 +25,7 @@ mod tests;
 pub(crate) use options::{AdjustMode, AdjustOptions, Adjusted, FontBasis};
 pub(super) use options::{adjust_mode, adjust_options, adjustment_command, parse_bool_param, with_report};
 
-use lines::{AxisMap, AxisRule, Line, LineKind, Near, PageAxis, SAME, on_page_edge};
+use lines::{AxisMap, AxisRule, Line, LineKind, Near, ON_PAGE_EDGE, PageAxis, SAME, Side, on_page_edge};
 use place::{Held, Placement, clear_of, keeps_proportions, transform_item, visible_extent};
 
 /// Position and size changes smaller than this, in points, are not reported; see [`noticeable`].
@@ -268,7 +268,7 @@ pub(crate) fn adjust_layout(id: &str, d: &mut Document, before: &LayoutSnapshot,
             let follow = Affine::translate(page.shift() - carried);
             let from = it.bounds() - carried;
             let neighbours = spreads.get(&page.old.spread).map(Vec::as_slice).unwrap_or_default();
-            let edges = [from.x0, from.x1].map(|x| page_under(x, page, neighbours, &pages));
+            let edges = [(from.x0, Side::Low), (from.x1, Side::High)].map(|(x, side)| page_under(x, side, page, neighbours, &pages));
             // A change of any page an edge lies over moves that edge, whichever page has the centre.
             let changed = page.changed || edges.iter().any(|p| p.changed);
             if !changed || held.holds(it) {
@@ -369,14 +369,25 @@ fn locked_members(it: &Item, held: &Held) -> usize {
 /// spread keeps to that page's lines, so a picture across both pages goes on filling them, as long
 /// as the pages stay together. An edge on an edge of its own page is not over the next page, though
 /// a rounded page size can put it there by a hair.
-fn page_under<'a>(x: f64, page: &'a PageChange<'a>, neighbours: &[&PageBox], pages: &'a Pages<'a>) -> &'a PageChange<'a> {
+fn page_under<'a>(x: f64, side: Side, page: &'a PageChange<'a>, neighbours: &[&PageBox], pages: &'a Pages<'a>) -> &'a PageChange<'a> {
     let (own, bleed) = (page.old.bounds, page.old.bleed);
     if on_page_edge(x, own.x0) || on_page_edge(x, own.x1) || (x >= bleed.x0 - SAME && x <= bleed.x1 + SAME) {
         return page;
     }
-    // The nearest one, so that a bleed past the neighbour's outer edge counts as its own.
-    let other = page_for_x(neighbours, x).and_then(|p| pages.get(&p.id));
+    let other = page_at_edge(neighbours, x, side).and_then(|p| pages.get(&p.id));
     other.filter(|p| p.new.spread == page.new.spread).unwrap_or(page)
+}
+
+/// The page that ends or goes on at an edge of an object, on the object's side of it: where two
+/// pages meet, a right edge is on the left one and a left edge on the right one. Past the outer
+/// pages, as in their bleed, it is the outer page.
+fn page_at_edge<'a>(pages: &[&'a PageBox], x: f64, side: Side) -> Option<&'a PageBox> {
+    let by_left = |a: &&PageBox, b: &&PageBox| a.bounds.x0.total_cmp(&b.bounds.x0);
+    let all = pages.iter().copied();
+    match side {
+        Side::High => all.clone().filter(|p| p.bounds.x0 < x - ON_PAGE_EDGE).max_by(by_left).or_else(|| all.min_by(by_left)),
+        Side::Low => all.clone().filter(|p| p.bounds.x1 > x + ON_PAGE_EDGE).min_by(by_left).or_else(|| all.max_by(by_left)),
+    }
 }
 
 /// Where an object of `page` with bounds `from` goes; `edges` are the pages its left and right
