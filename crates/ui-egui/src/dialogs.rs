@@ -41,6 +41,7 @@ pub(crate) mod print_controls;
 pub(crate) mod relink_forms;
 pub(crate) mod special_codes;
 mod special_forms;
+pub(crate) mod spots_replaced;
 pub(crate) mod style_cjk;
 #[cfg(not(target_arch = "wasm32"))]
 #[cfg(test)]
@@ -54,7 +55,6 @@ mod successor_pending_tests;
 #[cfg(not(target_arch = "wasm32"))]
 #[cfg(test)]
 mod successor_tests;
-pub(crate) mod spots_replaced;
 pub(crate) mod swatch_forms;
 pub(crate) mod table_forms;
 #[cfg(test)]
