@@ -313,7 +313,7 @@ fn assert_last_command(app: &DesignApp, command: &str, payload: Value) {
 
 #[test]
 fn ui223_links_empty_list_drops_the_selected_link_before_undo_restores_it() {
-    let (app, items, assets) = graphics();
+    let (app, items, _) = graphics();
     let mut h = harness(app);
     pick(&mut h, "photo.svg — studio-b");
     assert!(!button(&h, "Go To Link").facts.as_ref().unwrap().disabled);
@@ -336,7 +336,7 @@ fn ui223_links_empty_list_drops_the_selected_link_before_undo_restores_it() {
 
 #[test]
 fn ui223_links_pointer_go_to_preserves_same_named_asset_identity() {
-    let (app, items, assets) = graphics();
+    let (app, items, _) = graphics();
     let mut h = harness(app);
     pick(&mut h, "photo.svg — studio-b");
     let steps = undo(h.state());
@@ -358,7 +358,7 @@ fn ui223_links_pointer_go_to_preserves_same_named_asset_identity() {
 
 #[test]
 fn ui223_links_chosen_row_follows_the_canvas_selection() {
-    let (app, items, assets) = graphics();
+    let (app, items, _) = graphics();
     let mut h = harness(app);
     pick(&mut h, "photo.svg — studio-a");
     h.state_mut().session.active_mut().unwrap().selection.items = vec![items[1]];
@@ -535,7 +535,7 @@ fn ui223_links_cancel_edited_story_question_preserves_text_and_history() {
 #[test]
 fn ui223_links_localized_actions_keep_asset_identity() {
     for language in ["fr", "ar"] {
-        let (mut app, items, assets) = graphics();
+        let (mut app, items, _) = graphics();
         app.ui.language = language.into();
         let label = crate::i18n::tr(language, "Go To Link").to_owned();
         let mut h = harness(app);

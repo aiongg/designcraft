@@ -8,7 +8,6 @@ use craft_ui_widgets::layout_components::Stack;
 use craft_ui_widgets::list::{ThumbAspect, ThumbPoints, ThumbSize};
 use craft_ui_widgets::style::TypeRole;
 use craft_ui_widgets::table::{MetadataGroup, MetadataRow, MetadataTable};
-use designcraft_doc::AssetId;
 use egui::{Rect, pos2};
 use serde_json::Value;
 
@@ -265,7 +264,7 @@ pub(crate) fn groups(value: &Value, key: LinkKey, lang: &str) -> Vec<MetadataGro
 
 #[cfg(test)]
 mod tests {
-    use designcraft_doc::{ItemId, StoryId};
+    use designcraft_doc::{AssetId, ItemId, StoryId};
     use serde_json::json;
 
     use super::*;
@@ -335,9 +334,19 @@ mod tests {
                 "a group",
                 &group,
                 asset,
-                &[("Name", None), ("Effective PPI", Some("72–144 ppi")), ("Page", Some("3, 7, 8, 9, 10, 11 +1")), ("Anchored", None)],
+                &[
+                    ("Name", None),
+                    ("Effective PPI", Some("72–144 ppi · Low resolution")),
+                    ("Page", Some("3, 7, 8, 9, 10, 11 +1")),
+                    ("Anchored", None),
+                ],
             ),
-            ("one of the group", &group, LinkKey::Item(ItemId(21)), &[("Effective PPI", Some("144 ppi")), ("Scale", Some("50 %")), ("Page", None)]),
+            (
+                "one of the group",
+                &group,
+                LinkKey::Item(ItemId(21)),
+                &[("Effective PPI", Some("144 ppi · Low resolution")), ("Scale", Some("50 %")), ("Page", None)],
+            ),
             ("a missing file", &missing, asset, &[("Status", Some("Missing")), ("Path", Some("/job/big.jpg")), ("Size", Some("980 B"))]),
             (
                 "bytes not in memory yet",
@@ -348,7 +357,7 @@ mod tests {
                     ("Profile", Some("—")),
                     ("Actual PPI", Some("—")),
                     ("Size", Some("—")),
-                    ("Effective PPI", Some("72 ppi")),
+                    ("Effective PPI", Some("72 ppi · Low resolution")),
                 ],
             ),
             ("embedded", &embedded, asset, &[("Path", Some("—")), ("Type", Some("XYZ file")), ("Scale", Some("—"))]),
