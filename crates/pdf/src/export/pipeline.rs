@@ -395,7 +395,8 @@ fn never_hidden_warnings(ex: &mut Exporter, doc: &Document, sheets: &[Sheet]) ->
     let views: Vec<(usize, Rect)> = sheets.iter().map(|sh| (sh.spread, sh.bleed)).collect();
     let mut seen = std::collections::HashSet::new();
     let mut out = Vec::new();
-    ex.visit_drawn(&views, &mut |it, _, outer| {
+    ex.visit_drawn(&views, &mut |drawn| {
+        let super::walk::Drawn::Item(it, _, outer) = drawn else { return };
         if crate::forms::actions::starts_hidden(it)
             && !starts_off.contains(&it.id)
             && !outer.iter().any(|id| starts_off.contains(id))
