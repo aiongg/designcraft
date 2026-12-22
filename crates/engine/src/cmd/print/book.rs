@@ -20,9 +20,9 @@ use super::pdf_file::PdfFile;
 use super::presets::Named;
 use super::run::{self, Checked, Found, PageMaker, Pictures};
 use super::selection::{self, Jobs};
-use super::separation::{Pages, plates::PlateMaker};
+use super::separation::{self, Pages, plates::PlateMaker};
 use super::summary::{self, SummaryCx};
-use super::{PageOrder, bool_opt, build_job, driver, groups, layout};
+use super::{PageOrder, bool_opt, build_job, color, driver, groups, layout};
 use crate::cmd::{bad, book, export, str_param};
 use crate::{EngineError, FontScope, Result, Session};
 
@@ -105,6 +105,8 @@ struct Settings {
     checked: Checked,
     /// The print preset the settings start from.
     preset: Option<Named>,
+    /// What to say of a preset's setting that the plates leave out.
+    left_out: Option<&'static str>,
 }
 
 impl Settings {
@@ -133,7 +135,8 @@ impl Settings {
         let order = PageOrder::parse(ID, &params, opts.spreads)?;
         let job = build_job(ID, &params, name, backend)?;
         let checked = run::check(&params, &job)?;
-        Ok(Self { params, file, title, colors, keys, opts, order, job, checked, preset: Named::of(s, given) })
+        let left_out = separation::left_out(separation::base(s, given).as_ref(), &params, &checked.separation);
+        Ok(Self { params, file, title, colors, keys, opts, order, job, checked, preset: Named::of(s, given), left_out })
     }
 
     fn plan(&self, pages: &[Arc<MemberPages>]) -> Result<Plan> {
@@ -149,7 +152,7 @@ impl Settings {
     fn notes(&self) -> Result<Vec<String>> {
         let told = self.colors.warnings().into_iter().filter(|text| self.file.is_none() || PdfFile::keeps(text));
         let told = told.chain(self.file.iter().flat_map(PdfFile::notes));
-        Ok(told.chain(selection::plate_warnings(&self.params, &self.opts)?).map(str::to_owned).collect())
+        Ok(told.chain(selection::plate_warnings(&self.params, &self.opts)?).chain(self.left_out).map(str::to_owned).collect())
     }
 }
 
@@ -212,8 +215,10 @@ fn members(s: &mut Session, targets: Vec<usize>) -> Result<(Vec<Member>, Vec<Str
 /// have changed.
 fn member_pages(s: &mut Session, members: &[Member], settings: &Settings) -> Result<Vec<Arc<MemberPages>>> {
     let p = &settings.params;
-    let read_for =
-        json!([p.get("layers"), p.get("nonPrinting"), p.get("parentPages"), selection::keeps_blank(p)?, settings.opts.spreads]).to_string();
+    let keep_blank = selection::keeps_blank(p)?;
+    // Bleed, marks and slug are where something can print beside the page.
+    let around = ["layers", "nonPrinting", "parentPages", "bleed", "marks", "slug"].map(|key| p.get(key));
+    let read_for = json!([around, keep_blank, settings.opts.spreads]).to_string();
     if s.book_pages.pages.len() > book::MAX_BATCH_CHAPTERS {
         s.book_pages.pages.clear();
     }
@@ -228,7 +233,7 @@ fn member_pages(s: &mut Session, members: &[Member], settings: &Settings) -> Res
             out.push(pages.clone());
             continue;
         }
-        let doc = Arc::new(book::load_in(&member.file, 0)?);
+        let (doc, _fonts) = if keep_blank { (Arc::new(book::load_in(&member.file, 0)?), None) } else { open(&member.file)? };
         let pages = Arc::new(MemberPages::read(&doc, p, &settings.opts)?);
         s.book_pages.pages.insert(member.file.clone(), (now, read_for.clone(), pages.clone()));
         out.push(pages);
@@ -326,7 +331,7 @@ fn make(
         warnings.push(settings.keys.sizes_differ().to_owned());
     }
     warnings.extend(settings.keys.warnings());
-    let ask = if settings.file.is_some() { Ask::Nobody } else { Ask::Printer };
+    let ask = if settings.file.is_some() { Ask::File } else { Ask::Printer };
     let sheets = Sheets::find(ID, &settings.params, &settings.keys, ask, backend)?;
     let dry = bool_opt(ID, &settings.params, "dryRun", false)?;
     // Pictures of pages go into the PDFs, so they can hold no more than those.
@@ -335,7 +340,7 @@ fn make(
     for (at, (member, pages)) in members.iter().zip(&pages).enumerate() {
         press.print(at, member, pages)?;
     }
-    let (ready, result) = press.finish(backend)?;
+    let (ready, result) = press.finish()?;
     Ok(Made { ready, result, file: settings.file, dry })
 }
 
@@ -388,7 +393,9 @@ impl<'a> Press<'a> {
         (budget, dry): (&'a RasterBudget, bool),
         warnings: Vec<String>,
     ) -> Result<Self> {
-        let job = |suffix: &str| craft_print::Job { title: format!("{}{suffix}", settings.job.title), ..settings.job.clone() };
+        let mut titles: Vec<_> = plan.jobs.iter().map(|planned| (format!("{}{}", settings.job.title, planned.suffix), None)).collect();
+        groups::tell_apart(&mut titles);
+        let job = |(title, _)| craft_print::Job { title, ..settings.job.clone() };
         Ok(Self {
             s,
             settings,
@@ -398,7 +405,7 @@ impl<'a> Press<'a> {
             dry,
             send: SendData::parse(ID, &settings.params)?,
             fonts: Fonts::parse(ID, &settings.params)?,
-            jobs: plan.jobs.iter().map(|planned| (job(&planned.suffix), planned.runs.iter().map(|_| None).collect())).collect(),
+            jobs: titles.into_iter().zip(&plan.jobs).map(|(title, planned)| (job(title), planned.runs.iter().map(|_| None).collect())).collect(),
             held: 0,
             found: Found { warnings, ..Found::default() },
             bitmap_pages: Vec::new(),
@@ -478,7 +485,7 @@ impl<'a> Press<'a> {
         found.warnings.extend(export::content_warnings(doc, &cache, &params)?);
         let Pictures { bitmap_pages, plate_pages, .. } = maker.pictures;
         self.keep(member, found, bitmap_pages, plate_pages);
-        let colour = settings.colors.describe(doc, &settings.opts);
+        let colour = settings.colors.describe(doc);
         self.colours_differ |= self.colour.as_ref().is_some_and(|first| *first != colour);
         self.colour.get_or_insert(colour);
         Ok(count)
@@ -502,7 +509,7 @@ impl<'a> Press<'a> {
     }
 
     /// Merges the runs of each job, puts their pages on sheets, and says what the print is.
-    fn finish(self, backend: Option<craft_print::Backend>) -> Result<(Vec<(Vec<u8>, craft_print::Job)>, Value)> {
+    fn finish(self) -> Result<(Vec<(Vec<u8>, craft_print::Job)>, Value)> {
         let (settings, Checked { bitmap, separation, pass_through, .. }) = (self.settings, &self.settings.checked);
         let to_printer = settings.file.is_none();
         let (mut ready, mut command) = (Vec::new(), Value::Null);
@@ -530,7 +537,7 @@ impl<'a> Press<'a> {
             };
             if let Some(sheets) = self.sheets {
                 let mut report = ExportReport { bytes: pdf, pages: count, warnings: Vec::new(), subset_fallbacks: Vec::new() };
-                let made = sheets.put(on_sheets, settings.opts.standard, &settings.params, &mut report, &mut job, backend)?;
+                let made = sheets.put(on_sheets, settings.opts.standard, &mut report, &mut job)?;
                 found.tell(report.warnings);
                 on_paper += made.sheets;
                 if paper.is_null() {
@@ -659,6 +666,7 @@ fn summarize(s: &mut Session, given: &Value) -> Result<Value> {
     let sheets = shown.sheets()?;
     let Shown { settings, notes, pages, plan, doc, .. } = shown;
     let flatten = crate::flattener::resolve(s, ID, settings.params.get("flatten"))?;
+    let inks = settings.checked.separation.inks(ID, &color::with_all_spots(&doc, settings.colors.all_spots(&doc)))?;
     let jobs = Jobs {
         list: Vec::new(),
         skipped_hidden: plan.left_out.iter().map(|left| left.hidden).sum(),
@@ -674,6 +682,7 @@ fn summarize(s: &mut Session, given: &Value) -> Result<Value> {
         opts: &settings.opts,
         colors: &settings.colors,
         checked: &settings.checked,
+        inks: &inks,
         flatten: flatten.as_ref(),
         order: &settings.order,
         job: &settings.job,
@@ -718,7 +727,7 @@ pub(super) fn print_layout(s: &mut Session, given: &Value) -> Result<Value> {
             let laid = shown.runs().map(|opts| on_paper.lay_out(doc, &opts, film, None)).collect::<Result<Vec<_>>>()?;
             layout::describe(doc, own, &cx, Placed::Planned(&on_paper, &laid))?
         }
-        None => layout::describe(doc, own, &cx, Placed::Fitted(&shown.sheets()?))?,
+        None => layout::describe(doc, own, &cx, Placed::Fitted(&shown.sheets()?, layout::paper(ID, own)?.as_ref()))?,
     };
     out["document"] = json!({"index": first.index, "name": first.name});
     Ok(out)

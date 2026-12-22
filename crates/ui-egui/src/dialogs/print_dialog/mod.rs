@@ -11,6 +11,7 @@ use designcraft_engine::cmd::{
 };
 use serde_json::{Map, Value, json};
 
+use super::print_controls::PaperDraft;
 use super::{Dialog, link_forms, page_numbering_param};
 use crate::DesignApp;
 
@@ -73,8 +74,20 @@ const DOCUMENT: &str = "doc";
 /// system's default when the spooler doesn't list it.
 const PRINTER_CHOSEN: &str = "printerChosen";
 
-/// The draft's own notes, which only this module writes.
-const BOOKKEEPING: [&str; 6] = [DOCUMENT, PRINTER_CHOSEN, CARRIED, settings::KEPT, scope::FIELD, presets::TAKEN];
+/// The draft's own notes. The control channel reads them and is refused when it sets one: see
+/// [`note_refusal`].
+const BOOKKEEPING: [&str; 6] = [DOCUMENT, PRINTER_CHOSEN, CARRIED, settings::OPENED, scope::FIELD, presets::TAKEN];
+
+/// Whether the draft field `key` is a note of the dialog itself, no setting.
+fn is_note(key: &str) -> bool {
+    BOOKKEEPING.contains(&key)
+}
+
+/// Why the control channel can't set `fields` in the dialog `id`: one of them is a note of this dialog.
+pub(crate) fn note_refusal(id: &str, fields: impl IntoIterator<Item = impl AsRef<str>>) -> Option<String> {
+    let note = fields.into_iter().find(|field| id == ID && is_note(field.as_ref()))?;
+    Some(format!("`{}` is the dialog's own note and can't be set", note.as_ref()))
+}
 
 /// One section of the dialog. Its fields in the draft have the names of its rows' keys; no other
 /// section writes them.
@@ -222,8 +235,8 @@ pub(super) fn defaults() -> Value {
     fields
 }
 
-/// A draft for the active document: its stored print settings, or the user's default preset, over the defaults, on the printer and
-/// the section used last, with the fields `given` over that.
+/// A draft for the active document: its stored print settings, or else the user's default preset, over the defaults, on the
+/// printer and the section used last, with the fields `given` over that; null is a field left out.
 pub(crate) fn draft(app: &mut DesignApp, given: Value) -> Dialog {
     draft_for(app, None, given)
 }
@@ -246,7 +259,14 @@ fn draft_for(app: &mut DesignApp, scope: Option<Value>, given: Value) -> Dialog 
     destination::recall(app, &mut d);
     match scope {
         // Opens on General, where the pages are.
-        Some(scope) => scope::seed(&mut d, scope),
+        Some(scope) => {
+            scope::seed(&mut d, scope);
+            // What was picked elsewhere is no change of the stored settings.
+            if !of_book {
+                settings::note_opened(&mut d);
+                presets::note_shown(&mut d);
+            }
+        }
         None => {
             if let Some(spec) = section(&app.ui.print_section).filter(|spec| (spec.shown)(app, &d)) {
                 d.fields.insert("section".into(), json!(spec.id));
@@ -254,6 +274,7 @@ fn draft_for(app: &mut DesignApp, scope: Option<Value>, given: Value) -> Dialog 
         }
     }
     let Value::Object(mut given) = given else { return d };
+    given.retain(|key, value| !value.is_null() && !is_note(key));
     // The preset first: the fields given beside it go over its settings.
     if let Some(Value::String(name)) = given.remove(presets::FIELD)
         && let Err(why) = presets::choose(app, &mut d, &name)
@@ -263,8 +284,8 @@ fn draft_for(app: &mut DesignApp, scope: Option<Value>, given: Value) -> Dialog 
     if given.contains_key("printer") {
         d.fields.insert(PRINTER_CHOSEN.into(), json!(true));
     }
-    d.fields.extend(given.into_iter().filter(|(key, _)| !BOOKKEEPING.contains(&key.as_str())));
-    settings::release_changed(&mut d);
+    d.fields.extend(given);
+    separations::settle(app, &mut d);
     d
 }
 
@@ -315,13 +336,12 @@ fn same_document(app: &DesignApp, d: &Dialog) -> Result<(), String> {
 }
 
 /// What follows a change of the draft's settings, whoever made it: a refusal or a notice was about the
-/// settings as they were, and a stored member kept for a control gives way to the control once it changed.
+/// settings as they were.
 pub(super) fn edited(d: &mut Dialog) {
     d.fields.remove("status");
     d.fields.remove("statusSection");
     d.fields.remove(host::NOTICE);
     d.announce_status = false;
-    settings::release_changed(d);
 }
 
 /// Shows `text`, which is no refusal, above the sections until the next change; the window reads it out.
@@ -340,10 +360,17 @@ fn system_printer(d: &Dialog) -> String {
     default.or_else(|| d.fields.get("printers")?.as_array()?.first()?.as_str()).unwrap_or_default().to_owned()
 }
 
-/// Another printer is chosen for the draft: what belonged to the old one goes.
-pub(super) fn leave_printer(d: &mut Dialog) {
-    forget_printer(d);
+/// The printer `name` is chosen for the draft (empty: the system's default queue), also when it is the
+/// one the draft has. What belonged to another one goes. Returns whether the printer changed.
+pub(super) fn choose_printer(d: &mut Dialog, name: &str) -> bool {
     d.fields.insert(PRINTER_CHOSEN.into(), json!(true));
+    if d.s("printer") == name {
+        return false;
+    }
+    forget_printer(d);
+    d.fields.insert("printer".into(), json!(name));
+    edited(d);
+    true
 }
 
 /// Drops what belongs to the printer the draft leaves: its paper, its options, its driver settings and whether it gets the
@@ -431,15 +458,24 @@ fn job_params(app: &DesignApp, d: &Dialog) -> Value {
         }
         None => params["pageNumbering"] = page_numbering_param(app),
     }
-    general::add_view_guides(app, d, &mut params);
+    general::settle_params(app, d, &mut params);
     params
 }
 
 /// What the document keeps of the draft: also the settings this job has no use for.
 fn kept_params(app: &DesignApp, d: &Dialog) -> Value {
     let mut params = settings_params(d);
-    general::add_view_guides(app, d, &mut params);
+    general::settle_params(app, d, &mut params);
     params
+}
+
+/// Adds to `params` what the dialog knows of the job's paper, for a query that would otherwise ask the printer or do without.
+fn add_paper(paper: &PaperDraft, params: &mut Value) {
+    if let Some(known) = &paper.paper {
+        params["paperSize"] = json!([known.width, known.height]);
+        // Margins that make no sense count as not known.
+        params["imageable"] = json!(known.margins.filter(|_| known.printable().is_some()));
+    }
 }
 
 /// The first section, in table order, whose fields can't print, and why.
@@ -484,16 +520,17 @@ fn plain(why: &str) -> &str {
     why.strip_prefix("invalid parameters for `").and_then(|rest| rest.split_once("`: ")).map_or(why, |(_, message)| message)
 }
 
-/// The section whose parameter, or a member of it, the refusal `why` is about: commands name it in
-/// backquotes before any value, which could itself read like a parameter. `None` when it names none.
-/// The refusal about Odd or Even Pages names no key.
+/// The section whose parameter, or a member of it, the refusal `why` is about: after the command's own
+/// name, a refusal has it in backquotes before any value, which could itself read like a parameter.
+/// `None` when it names none. The refusal about Odd or Even Pages names no key.
 fn named_section(why: &str) -> Option<&'static SectionSpec> {
     // Not the name of the preset the value came from.
     let why = plain(why).rsplit_once(" (from the print preset `").map_or_else(|| plain(why), |(refusal, _)| refusal);
     if is_print_sequence_refusal(why) {
         return section("general");
     }
-    let key = why.split('`').nth(1)?.split('.').next()?;
+    let mut quoted = why.split('`').skip(1).step_by(2);
+    let key = quoted.find(|name| !["file.print", "book.print", settings::COMMAND].contains(name))?.split('.').next()?;
     PRINT_SECTIONS.iter().find(|spec| spec.keys.contains(&key))
 }
 
@@ -505,6 +542,8 @@ pub(super) fn confirm(app: &mut DesignApp, mut d: Dialog) -> Result<Value, Strin
     if let Err(why) = same_document(app, &d).and_then(|()| presets::settle(app, &mut d)) {
         return refuse(app, d, None, why);
     }
+    // The control channel may have changed the draft since it was last shown.
+    separations::settle(app, &mut d);
     if let Some((spec, why)) = objection(app, &d) {
         return refuse(app, d, Some(spec), why);
     }

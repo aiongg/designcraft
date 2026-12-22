@@ -448,7 +448,8 @@ fn a_book_goes_on_sheets_as_one_document_does() {
     first["documents"] = json!([0]);
     let first = count(&sheets(&mut s, &first).1);
     assert!(first > 4 && whole * 4 == first * 9, "{first} of {whole}");
-    let layout = s.execute("file.printLayout", &json!({"documents": [0, 1, 2], "paper": tiled["paper"], "scale": tiled["scale"], "tile": tiled["tile"]}));
+    let layout =
+        s.execute("file.printLayout", &json!({"documents": [0, 1, 2], "paper": tiled["paper"], "scale": tiled["scale"], "tile": tiled["tile"]}));
     let layout = layout.unwrap();
     assert_eq!((&layout["sheetCount"], &layout["document"]["index"], &layout["paper"]["source"]), (&json!(first), &json!(0), &json!("paper")));
 

@@ -2,28 +2,38 @@
 
 use designcraft_doc::{Document, RulerOrigin, SpreadRef};
 use designcraft_geom::Rect;
-use designcraft_pdf::sheets::{PageBox, Paper, SheetPlan, plan_sheets};
 #[cfg(not(target_arch = "wasm32"))]
 use designcraft_pdf::Standard;
+use designcraft_pdf::sheets::{PageBox, Paper, SheetPlan, TOLERANCE, plan_sheets};
 use designcraft_pdf::{PageSheet, PdfOptions, page_sheets};
 use serde_json::{Value, json};
 
 use super::super::layout::extent;
 use super::super::separation::Film;
-use super::stock::Stock;
-#[cfg(not(target_arch = "wasm32"))]
-use super::stock::answer;
+use super::stock::{Answer, Printer, Stock, printer};
 use super::{Ask, PaperKey, SheetKeys};
 use crate::Result;
 use crate::cmd::bad;
+
+/// Said of a job that keeps its size on paper whose margins nobody knows. A fitted one is left to the printer to fit.
+pub const MARGINS_UNKNOWN: &str = "The printer's margins are not known: what of the page lies on them will be missing";
+/// Said of a job that keeps its size when nobody knows the paper either.
+pub(in crate::cmd::print) const SHEETS_AS_PAGES: &str =
+    "The paper size is not known: the sheets have the size of the pages, and what the printer's paper doesn't hold will be missing";
+const TILES_ON_BOTH_SIDES: &str = "Tiles are printed on both sides of the paper: turn two-sided printing off to join them";
+
+/// How often a custom size with automatic sides is made larger for the margins the printer has on it.
+const GROWTHS: usize = 4;
 
 /// The sheets a job's pages go on, before its pages are known.
 pub(in crate::cmd::print) struct Sheets<'a> {
     id: &'a str,
     keys: &'a SheetKeys,
     stock: Stock,
-    #[cfg_attr(target_arch = "wasm32", expect(dead_code, reason = "the web build sends no job"))]
-    ask: Ask,
+    /// Who says whether there is paper of a custom size, and which margins it has; `None`: nobody may be asked.
+    printer: Option<Printer>,
+    /// The sheets are saved as a PDF, so no printer's margins or paper matter.
+    for_file: bool,
 }
 
 /// The pages of a job's PDF, in its order, and what of each goes into the plan.
@@ -51,6 +61,15 @@ pub(in crate::cmd::print) struct Laid {
     pub(in crate::cmd::print) pages: Vec<PageSheet>,
     pub(in crate::cmd::print) boxes: Vec<PageBox>,
     pub(in crate::cmd::print) plan: SheetPlan,
+    /// The paper as the printer has it, where it was asked.
+    stock: Stock,
+}
+
+impl Laid {
+    /// Whether the edges the printer can't print on are known.
+    pub(in crate::cmd::print) fn margins_known(&self) -> bool {
+        self.stock.margins.is_some()
+    }
 }
 
 impl<'a> Sheets<'a> {
@@ -66,19 +85,18 @@ impl<'a> Sheets<'a> {
         if !keys.active() {
             return Ok(None);
         }
-        Ok(Stock::find(id, p, keys, ask, backend)?.map(|stock| Self { id, keys, stock, ask }))
+        let sheets = Self::of_printer(id, p, keys, (ask == Ask::Printer).then(|| printer(id, p, backend)))?;
+        Ok(sheets.map(|sheets| Self { for_file: ask == Ask::File, ..sheets }))
     }
 
-    /// Sheets of `stock`, about which the printer has given `answer`.
-    #[cfg(test)]
-    #[cfg(not(target_arch = "wasm32"))]
-    pub(super) fn on(id: &'a str, keys: &'a SheetKeys, mut stock: Stock, answer: super::stock::Answer) -> Self {
-        stock.tell(answer);
-        Self { id, keys, stock, ask: Ask::Printer }
+    /// The sheets of the job `p` whose paper `printer` is asked about.
+    pub(super) fn of_printer(id: &'a str, p: &Value, keys: &'a SheetKeys, printer: Option<Printer>) -> Result<Option<Self>> {
+        Ok(Stock::find(id, p, keys, printer.as_ref())?.map(|stock| Self { id, keys, stock, printer, for_file: false }))
     }
 
-    /// The pages `opts` exports of `doc`, turned over as `film` says, on their sheets. `printed` are the pages the PDF has, by
-    /// their place among the exported ones, when it isn't one each: a page has as many plates as inks.
+    /// The pages `opts` exports of `doc`, turned over as `film` says, on their sheets, with what to know of them.
+    /// `printed` are the pages the PDF has, by their place among the exported ones, when it isn't one each: a page has as many
+    /// plates as inks.
     pub(in crate::cmd::print) fn lay_out(&self, doc: &Document, opts: &PdfOptions, film: Film, printed: Option<&[usize]>) -> Result<Laid> {
         self.plan(self.pages(doc, opts, film, printed)?)
     }
@@ -94,11 +112,65 @@ impl<'a> Sheets<'a> {
     }
 
     fn plan(&self, SheetPages { pages, boxes, right_to_left }: SheetPages) -> Result<Laid> {
-        let mut setup = self.keys.setup(right_to_left);
-        setup.paper = self.stock.paper.clone();
-        setup.margins = self.stock.margins.unwrap_or_default();
-        let plan = plan_sheets(&boxes, &setup).map_err(|e| bad(self.id, e.to_string()))?;
-        Ok(Laid { pages, boxes, plan })
+        let (stock, mut plan) = self.on_paper(&|stock: &Stock| {
+            let mut setup = self.keys.setup(right_to_left);
+            setup.paper = stock.paper.clone();
+            setup.margins = stock.margins.unwrap_or_default();
+            setup.tight = stock.tight;
+            plan_sheets(&boxes, &setup).map_err(|e| bad(self.id, e.to_string()))
+        })?;
+        if !self.for_file && !self.keys.fitted() && stock.margins.is_none() {
+            let unknown = if stock.paper == Paper::Page { SHEETS_AS_PAGES } else { MARGINS_UNKNOWN };
+            plan.warnings.push(unknown.to_owned());
+        }
+        if self.keys.two_sided && plan.sheets.iter().any(|sheet| sheet.grid.is_some()) {
+            plan.warnings.push(TILES_ON_BOTH_SIDES.to_owned());
+        }
+        Ok(Laid { pages, boxes, plan, stock })
+    }
+
+    /// The sheets `plan` makes of the job's paper, and that paper with the printer's answer about it. The printer can be asked
+    /// about a custom size only once the sheets are planned, so they are planned again with the margins it has on that size.
+    /// Automatic sides then grow by them, which is another size: the margins only ever widen, and after [`GROWTHS`] sizes, or
+    /// when the printer lacks the larger one, the sides hold the pages alone.
+    fn on_paper(&self, plan: &dyn Fn(&Stock) -> Result<SheetPlan>) -> Result<(Stock, SheetPlan)> {
+        let mut stock = self.stock.clone();
+        let sheets = plan(&stock)?;
+        let (Some(printer), Paper::Custom(custom)) = (&self.printer, &self.stock.paper) else { return Ok((stock, sheets)) };
+        let ask = |sheets: &SheetPlan| {
+            let [width, height] = sheets.sheets.first().map(|sheet| sheet.size).unwrap_or_default();
+            printer(&format!("a custom paper of {width:.1} × {height:.1} pt"), [width, height])
+        };
+        stock.tell(ask(&sheets)?);
+        // Margins the job gives were there from the start.
+        if self.stock.margins.is_some() || stock.margins.is_none() {
+            return Ok((stock, sheets));
+        }
+        if custom.width.is_none() || custom.height.is_none() {
+            let mut grown = stock.clone();
+            for _ in 0..GROWTHS {
+                let Ok(sheets) = plan(&grown) else { break };
+                let Some(answer) = ask(&sheets).ok().filter(|answer| !answer.unlisted) else { break };
+                let held = grown.margins.unwrap_or_default();
+                let widest = |edges: [f64; 4]| -> [f64; 4] { std::array::from_fn(|edge| edges[edge].max(held[edge])) };
+                match answer.margins.map(widest) {
+                    Some(wider) if (0..4).any(|edge| wider[edge] > held[edge] + TOLERANCE) => grown.margins = Some(wider),
+                    margins => {
+                        grown.margins = None;
+                        grown.tell(Answer { margins: margins.map(|_| held), ..answer });
+                        return Ok((grown, sheets));
+                    }
+                }
+            }
+            stock.tight = true;
+        }
+        let sheets = plan(&stock)?;
+        Ok((stock, sheets))
+    }
+
+    /// Whether the number of sheets is known: over how many a page is tiled depends on what the printer reaches of each.
+    pub(in crate::cmd::print) fn count_known(&self) -> bool {
+        self.for_file || !self.keys.tiled() || self.stock.margins.is_some()
     }
 
     fn page_box(&self, doc: &Document, page: &PageSheet, film: Film) -> PageBox {
@@ -124,11 +196,6 @@ impl<'a> Sheets<'a> {
             (PaperKey::Printer, Paper::Page) => "document",
             (PaperKey::Printer, _) => "printer",
         }
-    }
-
-    /// Whether the edges the printer can't print on are known.
-    pub(in crate::cmd::print) fn margins_known(&self) -> bool {
-        self.stock.margins.is_some()
     }
 
     /// The custom size's settings, `None` for another paper.
@@ -172,53 +239,48 @@ pub(in crate::cmd::print) struct Made {
 
 #[cfg(not(target_arch = "wasm32"))]
 impl Sheets<'_> {
-    /// Puts the pages of `pdf`, exported with `opts`, on their sheets, and asks for the paper in `job`. `printed` as in
-    /// [`lay_out`](Self::lay_out).
+    /// Puts the pages of `pdf`, exported with `opts`, on their sheets, and asks for the paper in `job`, whose scaling keeps the
+    /// size of the sheets unless they are for the printer to fit. `printed` as in [`lay_out`](Self::lay_out).
     pub(in crate::cmd::print) fn make(
         &self,
         (doc, opts, film): (&Document, &PdfOptions, Film),
         printed: Option<&[usize]>,
-        p: &Value,
         pdf: &mut designcraft_pdf::ExportReport,
         job: &mut craft_print::Job,
-        backend: Option<craft_print::Backend>,
     ) -> Result<Made> {
-        self.put(self.pages(doc, opts, film, printed)?, opts.standard, p, pdf, job, backend)
+        self.put(self.pages(doc, opts, film, printed)?, opts.standard, pdf, job)
     }
 
     /// Puts the pages of `pdf`, which are `pages` and were made for `standard`, on their sheets, and asks for the paper in
-    /// `job`.
+    /// `job`, as [`make`](Self::make) does.
     pub(in crate::cmd::print) fn put(
         &self,
         pages: SheetPages,
         standard: Standard,
-        p: &Value,
         pdf: &mut designcraft_pdf::ExportReport,
         job: &mut craft_print::Job,
-        backend: Option<craft_print::Backend>,
     ) -> Result<Made> {
         let laid = self.plan(pages)?;
+        let stock = laid.stock;
         let [width, height] = laid.plan.sheets.first().map(|sheet| sheet.size).unwrap_or_default();
-        let mut stock = self.stock.clone();
-        if self.ask == Ask::Printer && matches!(stock.paper, Paper::Custom(_)) {
-            let name = format!("a custom paper of {width:.1} × {height:.1} pt");
-            stock.tell(answer(self.id, p, &name, [width, height], backend)?);
-        }
         let bytes = std::mem::take(&mut pdf.bytes);
         pdf.bytes = designcraft_pdf::sheets::export_sheets(bytes, &laid.boxes, &laid.plan, &job.title).map_err(|e| bad(self.id, e.to_string()))?;
         pdf.warnings.extend(laid.plan.warnings);
         if standard != Standard::None {
             pdf.warnings.push("Paper, scale and tiling: the printed pages don't keep the PDF standard".to_owned());
         }
-        if stock.told {
-            // The sheet is the paper. Shrinking it once more would leave a second margin.
-            job.scaling = craft_print::Scaling::Exact;
-        } else if let Some(name) = stock.name.as_deref().filter(|_| stock.paper != Paper::Page) {
+        if !stock.told
+            && let Some(name) = &stock.name
+        {
             pdf.warnings.push(format!("this printer queue can't be told the paper per job; the sheet is {name} and the queue's own paper is used"));
         }
-        if !stock.told && self.keys.scale != designcraft_pdf::sheets::ScaleMode::Fit {
-            job.scaling = craft_print::Scaling::Exact;
+        // Fitted pages leave the margins blank once these are known, and shrinking the sheet as well would leave a second margin.
+        // While they aren't, the printer fits the sheet, but not on whatever paper it has when it may lack this one.
+        let fitted_here = stock.told && (stock.margins.is_some() || stock.unlisted);
+        if stock.unlisted && stock.margins.is_none() && self.keys.fitted() {
+            pdf.warnings.push(MARGINS_UNKNOWN.to_owned());
         }
+        job.scaling = if self.keys.fitted() && !fitted_here { craft_print::Scaling::ShrinkToFit } else { craft_print::Scaling::Exact };
         if let Some(media) = stock.media
             && !job.options.iter().any(|(key, _)| key == "media")
         {

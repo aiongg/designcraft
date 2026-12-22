@@ -115,133 +115,6 @@ pub(crate) fn exported_items(doc: &Document, si: usize) -> Vec<(Affine, &Item)> 
     out
 }
 
-/// Whether page `pi` of spread `si` prints nothing: no item of the spread and no parent item the
-/// page shows, on an exported layer, neither hidden nor non-printing, paints anything on the page.
-/// Painting is a fill or a stroke, a placed graphic, rules between text columns, or text that
-/// shows ([`story_paints`]); an object that only partly lies on the page counts. The text isn't
-/// composed here, so every frame of a story that paints counts. Guides and marks don't count. True
-/// for a page that doesn't exist. For an export with another [`ExportScope`](crate::ExportScope),
-/// ask about the document that scope makes.
-pub fn page_is_blank(doc: &Document, si: usize, pi: usize) -> bool {
-    let Some(sp) = doc.spreads.get(si) else { return true };
-    let Some(page) = sp.pages.get(pi) else { return true };
-    let own = sp.items.iter().filter(|it| doc.layer(it.layer).is_some_and(layer_exported)).map(|it| (Affine::IDENTITY, it));
-    !shown_parent_items(doc, si, pi).into_iter().chain(own).any(|(xf, it)| paints_on(doc, it, xf, page.bounds(), 0))
-}
-
-/// Whether `it` under `parent`, or an item in it, paints anything inside `area` (spread space).
-fn paints_on(doc: &Document, it: &Item, parent: Affine, area: Rect, depth: usize) -> bool {
-    // The writer draws nothing nested deeper either.
-    if depth >= 64 || !item_exported(it) {
-        return false;
-    }
-    let xf = parent * it.xf;
-    if it.is_group() {
-        return drawn_children(it).any(|child| paints_on(doc, child, xf, area, depth + 1));
-    }
-    // Areas that only touch don't count, but a line, which has no area, does.
-    let meets = |a: Rect, b: Rect| a.x0 < b.x1 && b.x0 < a.x1 && a.y0 < b.y1 && b.y0 < a.y1;
-    let frame = parent.transform_rect_bbox(it.bounds());
-    let paints = !it.fill.is_none()
-        || !it.stroke.is_none()
-        || match &it.content {
-            Content::Graphic(_) => true,
-            Content::Text(t) => t.options.column_rule || doc.stories.get(&t.story).is_some_and(|st| story_paints(doc, st)),
-            Content::Unassigned | Content::Group { .. } => false,
-        };
-    if paints {
-        let stroke = if it.stroke.is_none() {
-            0.0
-        } else if it.stroke.start != designcraft_doc::Arrowhead::None || it.stroke.end != designcraft_doc::Arrowhead::None {
-            it.stroke.extent()
-        } else {
-            match it.stroke.align {
-                StrokeAlign::Inside => 0.0,
-                StrokeAlign::Center => it.stroke.weight / 2.0,
-                StrokeAlign::Outside => it.stroke.weight,
-            }
-        };
-        let shadow = &it.effects.drop_shadow;
-        let grow = stroke + if shadow.on { shadow.distance.abs() + shadow.size.abs() } else { 0.0 };
-        if meets(frame.inflate(grow, grow), area) {
-            return true;
-        }
-    }
-    // Items pasted into a frame show only inside it.
-    it.has_nested_items() && meets(frame, area) && drawn_children(it).any(|child| paints_on(doc, child, xf, area.intersect(frame), depth + 1))
-}
-
-/// Whether story `st` paints anything: a visible character; a paragraph with a rule, shading, a
-/// border, a list, or a tab before a leader; or a run of spaces that is underlined, struck through or
-/// annotated. What only composing the text could settle counts as painting: any table, and spaces in a
-/// paragraph whose nested, line or GREP styles may format them.
-fn story_paints(doc: &Document, st: &designcraft_doc::Story) -> bool {
-    if st.text.chars().any(shows) {
-        return true;
-    }
-    let plain = designcraft_doc::ParaFormat::default();
-    let mut paragraphs = Vec::with_capacity(st.paras.len());
-    for (i, range) in st.para_ranges().into_iter().enumerate() {
-        let (para, chars) = doc.styles.resolve_para(st.paras.get(i).unwrap_or(&plain));
-        if paragraph_paints(&para, st.text.get(range.clone()).unwrap_or_default()) {
-            return true;
-        }
-        paragraphs.push((range, chars));
-    }
-    // The runs and the paragraphs both cover the text in order.
-    let (mut start, mut at) = (0usize, 0usize);
-    for run in &st.chars {
-        let end = start.saturating_add(run.len);
-        while let Some((range, base)) = paragraphs.get(at).filter(|(range, _)| range.start < end) {
-            if range.end > start {
-                let chars = doc.styles.resolve_char(base, &run.format);
-                if chars.underline || chars.strikethrough || chars.kenten || !chars.ruby.is_empty() {
-                    return true;
-                }
-            }
-            if range.end >= end {
-                break;
-            }
-            at += 1;
-        }
-        start = end;
-    }
-    false
-}
-
-/// Whether a paragraph with these attributes paints around `text`, which has no visible character.
-fn paragraph_paints(para: &designcraft_doc::ParaProps, text: &str) -> bool {
-    let tab = |c: char| c == '\t' || c == designcraft_doc::story::RIGHT_INDENT_TAB;
-    let styled = !para.nested_styles.is_empty() || !para.nested_line_styles.is_empty() || !para.grep_styles.is_empty();
-    para.rule_above.on
-        || para.rule_below.on
-        || (para.shading_on && !para.shading_nonprinting)
-        || para.border_on
-        || para.list_type != designcraft_doc::ListType::None
-        || (styled && !text.is_empty())
-        || (text.chars().any(tab) && para.tabs.iter().any(|stop| stop.leader.chars().any(shows)))
-}
-
-/// Whether a character of story text prints: not a space, a tab, a break or a marker that only
-/// shows on screen.
-fn shows(c: char) -> bool {
-    use designcraft_doc::story as st;
-    !c.is_whitespace()
-        && !matches!(
-            c,
-            st::COLUMN_BREAK
-                | st::FRAME_BREAK
-                | st::PAGE_BREAK
-                | st::ODD_PAGE_BREAK
-                | st::EVEN_PAGE_BREAK
-                | st::INDENT_HERE
-                | st::RIGHT_INDENT_TAB
-                | designcraft_doc::index::INDEX_MARK
-                | designcraft_doc::xref::ANCHOR_MARK
-                | designcraft_doc::endnotes::NOTE_MARK
-        )
-}
-
 pub(super) fn bleed_lr(side: PageSide, b: [f64; 4]) -> (f64, f64) {
     // Bleed is top, bottom, inside, outside; single-sided pages read inside as left.
     if side == PageSide::Left { (b[3], b[2]) } else { (b[2], b[3]) }
@@ -701,7 +574,7 @@ fn export_with_form_fields(
         }
         let first = doc.first_page_of_spread(sh.spread);
         for page in &sh.pages {
-            ex.guides(&mut s, sh.spread, page.saturating_sub(first));
+            ex.guides(&mut s, sh.spread, page.saturating_sub(first), 1.0);
         }
         ex.marks(&mut s, sh, &title, created);
         // Every glyph the pages use is drawn by now.

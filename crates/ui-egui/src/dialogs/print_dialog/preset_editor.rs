@@ -85,16 +85,16 @@ fn open(app: &mut DesignApp, settings: Map<String, Value>, name: &str, edited: O
     if app.session.active().is_some() {
         d.fields.insert(DOCUMENT.into(), crate::object_style_dialog::document_key(app));
     }
-    let mut skipped = presets::take(app, &mut d, "", settings).say(app);
+    let keys = presets::take(app, &mut d, "", settings);
     d.fields.insert(NAME.into(), json!(name));
     if let Some(edited) = edited {
         d.fields.insert(EDITED.into(), json!(edited));
     }
     d.fields.insert(OPENING.into(), json!(OPENINGS.fetch_add(1, Ordering::Relaxed)));
     d.held = manager.map(Box::new);
-    if !skipped.is_empty() {
-        skipped.push(tr(&app.ui.language, "They stay in the preset until you change the settings they belong to.").to_owned());
-        say(&mut d, skipped.join(" "));
+    if let Some(skipped) = presets::skipped(app, &keys) {
+        let stay = tr(&app.ui.language, "They stay in the preset until you change the settings they belong to.");
+        say(&mut d, format!("{skipped} {stay}"));
     }
     app.ui.dialog = Some(d);
 }

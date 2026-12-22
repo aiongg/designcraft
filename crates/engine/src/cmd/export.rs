@@ -39,6 +39,9 @@ pub(crate) use settings::{Stored, book_page_numbering, book_params, effective_pa
 pub use settings::{Unknown, from_params, print_stored_keys};
 
 #[cfg(test)]
+#[cfg(not(target_arch = "wasm32"))]
+mod blank_tests;
+#[cfg(test)]
 mod text_tests;
 
 #[cfg(test)]

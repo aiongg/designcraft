@@ -4,8 +4,9 @@
 //! The dialog's fields have the names of the `file.print` keys. `inks` holds the job's own settings, its
 //! `frequency` and `angle` as typed; the document's come from `file.printInks`, kept in `_inkList`. The
 //! Screening menu (`screening`) stands for the frequencies and the resolution together and is no key of
-//! its own. A setting stays in its field while the color mode has no use for it; the job's
-//! parameters carry only what applies.
+//! its own. A setting stays in its field while the color mode has no use for it. The job's parameters
+//! carry `inks`, `flip`, `negative` and `simulateOverprint` only where they apply, and `plateResolution` and
+//! `separationsOutput` always; Save keeps the inks also where the job leaves them out ([`stored`]).
 
 use craft_ui::patterns::form_dialogs::{DialogFields, FieldValue, Param, ParamKind};
 use craft_ui::runtime::env::Label;
@@ -31,10 +32,12 @@ const INK_MANAGER: &str = "inkManager";
 const LIST: &str = "_inkList";
 /// The document's All Spots to Process, as last seen.
 const DOCUMENT_ALL: &str = "_documentAllSpots";
+/// Whether All Spots to Process was stored with the document, so it stays the job's own.
+const OWN_ALL: &str = "_ownAllSpots";
 /// The Screening menu's choice the inks were last read as.
 const SCREENING_SHOWN: &str = "_screening";
 /// The draft's notes about its ink settings, which other settings make stale.
-pub(super) const NOTES: [&str; 3] = [LIST, DOCUMENT_ALL, SCREENING_SHOWN];
+pub(super) const NOTES: [&str; 4] = [LIST, DOCUMENT_ALL, OWN_ALL, SCREENING_SHOWN];
 
 const OUTPUTS: [(&str, &str); 2] = [("plates", "Plates"), ("proof", "Proof of the plates")];
 const FLIPS: [(&str, &str); 4] = [("none", "None"), ("horizontal", "Horizontal"), ("vertical", "Vertical"), ("both", "Horizontal & Vertical")];
@@ -101,6 +104,17 @@ impl Entry {
         Some(Value::Object(out))
     }
 
+    /// Without the numbers `file.print` refuses.
+    fn usable(mut self) -> Self {
+        if !frequency_fits(&self.frequency) {
+            self.frequency.clear();
+        }
+        if !angle_fits(&self.angle) {
+            self.angle.clear();
+        }
+        self
+    }
+
     /// Whether it is about `ink` of `list`: by name, or a process ink in any case unless a spot has that name.
     fn is_for(&self, ink: &Ink, list: &[Ink]) -> bool {
         self.ink == ink.name
@@ -161,6 +175,11 @@ fn resolution(d: &Dialog) -> f64 {
     d.n("plateResolution").unwrap_or(DEFAULT_PRINT_PLATE_RESOLUTION)
 }
 
+/// Whether the pages are made from plates.
+pub(super) fn from_plates(d: &Dialog) -> bool {
+    mode(d) == "separations" || (takes_overprint(d) && d.b("simulateOverprint"))
+}
+
 /// The id of a preset in the Screening menu.
 fn preset_id((lpi, dpi): (f64, f64)) -> String {
     format!("{lpi}/{dpi}")
@@ -195,8 +214,14 @@ fn pick_screening(entries: &mut Vec<Entry>, list: &[Ink], picked: &str) -> Optio
     preset.map(|(_, dpi)| dpi)
 }
 
-/// Makes the draft consistent before its rows are made, and reads the inks where the list shows. Returns
-/// what to say through the polite live region.
+/// Whether `picked` is a choice of the Screening menu; empty for none.
+fn is_screening(picked: &str) -> bool {
+    matches!(picked, "" | "default" | "custom") || PRINT_SCREEN_PRESETS.into_iter().any(|preset| preset_id(preset) == picked)
+}
+
+/// Makes the draft consistent before its rows or its parameters are made: reads the inks where the list
+/// shows or a Screening choice waits for them, and gives them that choice. Returns what to say through
+/// the polite live region.
 pub(super) fn settle(app: &mut DesignApp, d: &mut Dialog) -> Option<String> {
     // A book has an ink list for each document, which its plates go by.
     if scope::is_book(d) {
@@ -205,18 +230,23 @@ pub(super) fn settle(app: &mut DesignApp, d: &mut Dialog) -> Option<String> {
     let separations = mode(d) == "separations";
     let document_all = super::document(app, d)?.doc.inks.all_to_process;
     // The document's setting shows until the job has one of its own.
-    let own = d.fields.get("allSpotsToProcess").and_then(Value::as_bool).filter(|own| d.fields.get(DOCUMENT_ALL) != Some(&json!(own)));
+    let own = d.fields.get("allSpotsToProcess").and_then(Value::as_bool).filter(|_| own_all(d));
     d.fields.insert(DOCUMENT_ALL.into(), json!(document_all));
     d.fields.insert("allSpotsToProcess".into(), json!(own.unwrap_or(document_all)));
-    if !separations || d.s("section") != super::output::SECTION.id {
+    let picked = d.s("screening");
+    if !separations || !is_screening(&picked) {
+        return None;
+    }
+    // The first time, any choice but the default was made for the draft.
+    let waits = d.fields.get(SCREENING_SHOWN).map_or(!matches!(picked.as_str(), "" | "default"), |shown| *shown != json!(picked));
+    if !waits && d.s("section") != super::output::SECTION.id {
         return None;
     }
     let listed = app.session.execute("file.printInks", &json!({"allSpotsToProcess": d.b("allSpotsToProcess")})).ok()?;
     let before = d.fields.contains_key(LIST).then(|| list(d));
     d.fields.insert(LIST.into(), listed["inks"].clone());
     let (now, mut own) = (list(d), entries(d.fields.get("inks")));
-    let picked = d.s("screening");
-    if d.fields.get(SCREENING_SHOWN).is_some_and(|shown| *shown != json!(picked)) {
+    if waits && picked != screening(&own, &now, resolution(d)) {
         if let Some(dpi) = pick_screening(&mut own, &now, &picked) {
             d.fields.insert("plateResolution".into(), json!(dpi));
         }
@@ -487,16 +517,53 @@ pub(super) fn seed(d: &mut Dialog, p: &Value) {
     for key in KEYS {
         seed_field(d, p, key);
     }
+    if p.get("allSpotsToProcess").is_some_and(Value::is_boolean) {
+        d.fields.insert(OWN_ALL.into(), json!(true));
+    }
+}
+
+/// Whether All Spots to Process is the job's own choice, not the document's.
+fn own_all(d: &Dialog) -> bool {
+    d.b(OWN_ALL) || d.fields.get("allSpotsToProcess") != d.fields.get(DOCUMENT_ALL)
+}
+
+/// What the job sets for its inks: nothing where no plates are made, and no screens for a proof, which
+/// has none. An unusable number for an ink that isn't in the list is left out: no field shows it.
+fn job_inks(d: &Dialog) -> Value {
+    if mode(d) != "separations" {
+        return json!([]);
+    }
+    let (list, listed) = (list(d), d.fields.contains_key(LIST));
+    let own = entries(d.fields.get("inks")).into_iter().map(|entry| {
+        if proof(d) {
+            Entry { frequency: String::new(), angle: String::new(), ..entry }
+        } else if listed && !list.iter().any(|ink| entry.is_for(ink, &list)) {
+            entry.usable()
+        } else {
+            entry
+        }
+    });
+    to_json(&own.collect::<Vec<_>>())
+}
+
+/// Adds to `settings`, which are to be stored with the document, what the job leaves out because it has
+/// no use for it now: what is set for its inks.
+pub(super) fn stored(d: &Dialog, settings: &mut Value) {
+    let own: Vec<Entry> = entries(d.fields.get("inks")).into_iter().map(Entry::usable).collect();
+    let own = to_json(&own);
+    if own.as_array().is_some_and(|own| !own.is_empty()) {
+        settings["inks"] = own;
+    }
 }
 
 pub(super) fn params(d: &Dialog, p: &mut Value) {
     p["plateResolution"] = print_choice(d, "plateResolution", json!(DEFAULT_PRINT_PLATE_RESOLUTION));
     p["separationsOutput"] = print_choice(d, "separationsOutput", json!("plates"));
-    let inks = to_json(&entries(d.fields.get("inks")));
+    let inks = job_inks(d);
     if inks.as_array().is_some_and(|inks| !inks.is_empty()) {
         p["inks"] = inks;
     }
-    if let Some(all) = d.fields.get("allSpotsToProcess").filter(|all| all.is_boolean() && d.fields.get(DOCUMENT_ALL) != Some(all)) {
+    if let Some(all) = d.fields.get("allSpotsToProcess").filter(|all| all.is_boolean() && own_all(d)) {
         p["allSpotsToProcess"] = all.clone();
     }
     if takes_film(d) {
@@ -510,6 +577,9 @@ pub(super) fn params(d: &Dialog, p: &mut Value) {
 
 /// Why these settings can't print, with the color mode and Print as Bitmap.
 pub(super) fn check(d: &Dialog) -> Option<String> {
+    if mode(d) == "separations" && !is_screening(&d.s("screening")) {
+        return Some("Choose one of the Screening menu's settings.".to_owned());
+    }
     let mut job = json!({"colorMode": mode(d), "asBitmap": d.b("asBitmap")});
     params(d, &mut job);
     check_print_separations(&job).err().map(|e| e.to_string())

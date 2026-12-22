@@ -225,6 +225,7 @@ impl Document {
             id_floor: Default::default(),
             font_scope: 0,
             alpha_outlines: Vec::new(),
+            laid_parents: 0,
         };
         let lid = LayerId(d.alloc());
         d.layers.push(Layer {

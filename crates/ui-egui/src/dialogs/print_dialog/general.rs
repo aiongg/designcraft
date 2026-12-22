@@ -102,11 +102,35 @@ fn current_page(d: &Dialog) -> Option<usize> {
     d.fields.get(CURRENT_PAGE).and_then(Value::as_u64).and_then(|page| usize::try_from(page).ok())
 }
 
-/// Puts the guides the View menu shows into the job's `params`, when the box asks for guides: the engine doesn't know them.
-pub(super) fn add_view_guides(app: &DesignApp, d: &Dialog, params: &mut Value) {
+/// Settles what the job's `params` can't say from the draft alone. When the box asks for guides, they are the ones the canvas
+/// shows, which the engine doesn't know. A job per page size is asked for only while its check box is there.
+pub(super) fn settle_params(app: &DesignApp, d: &Dialog, params: &mut Value) {
     if d.b("guidesOn") {
-        params["guides"] = json!({"rulers": app.ui.guides, "baselineGrid": app.ui.baseline_grid});
+        let shown = app.ui.shown_guides();
+        params["guides"] = json!({"rulers": shown.rulers, "baselineGrid": shown.baseline_grid});
     }
+    if d.b("separateSizes")
+        && !sizes_differ(app, d)
+        && let Some(params) = params.as_object_mut()
+    {
+        params.remove("separateSizes");
+    }
+}
+
+/// Whether the document pages chosen have several sizes, so that Print each page size as its own job is offered. For a book it
+/// always is: its documents are not read for this.
+fn sizes_differ(app: &DesignApp, d: &Dialog) -> bool {
+    if scope::is_book(d) {
+        return true;
+    }
+    if prints_parents(d) {
+        return false;
+    }
+    let sizes = || {
+        let pages = chosen(app, d)?.ok()?;
+        Some(page_sizes(&super::document(app, d)?.doc, Some(&pages), d.b("spreads")).len())
+    };
+    sizes().is_some_and(|sizes| sizes > 1)
 }
 
 /// Whether the job prints parent pages: the check box, or a list of names from a script.
@@ -333,11 +357,7 @@ fn page_rows(app: &DesignApp, d: &Dialog) -> Vec<Param> {
             of_pages(Param::new("separateJobs", text("Print each layout separately"), ParamKind::bool(false))).enabled_when("range", "layouts"),
         );
     }
-    let mixed = || {
-        let pages = chosen(app, d)?.ok()?;
-        Some(page_sizes(doc?, Some(&pages), d.b("spreads")).len() > 1)
-    };
-    let mixed = shown && !prints_parents(d) && mixed().unwrap_or(false);
+    let mixed = shown && sizes_differ(app, d);
     rows.push(separate_sizes().shown(mixed));
     let mut parents = parents();
     if doc.is_none_or(|doc| doc.parents.is_empty()) {
@@ -386,8 +406,13 @@ fn option_rows(app: &DesignApp, d: &Dialog) -> Vec<Param> {
     ];
     if plates {
         rows.push(Param::content_line("platesNote", text("Separations print every page, without guides")));
-    } else if d.b("guidesOn") && !app.ui.guides && !app.ui.baseline_grid {
-        rows.push(Param::content_line("guidesNote", text("Show guides or the baseline grid in the View menu to print them")));
+    } else if d.b("guidesOn") && !app.ui.shown_guides().rulers {
+        let why = if app.ui.guides {
+            text("Guides don't show in this screen mode, so none print")
+        } else {
+            text("Show guides in the View menu to print them and the baseline grid")
+        };
+        rows.push(Param::content_line("guidesNote", why));
     }
     rows
 }
