@@ -92,7 +92,7 @@ mod tests {
     fn a_package_names_what_its_idml_copy_lacks() {
         let mut s = document();
         let dir = tempfile::tempdir().unwrap();
-        let mut report = |s: &mut Session, to: &str| {
+        let report = |s: &mut Session, to: &str| {
             let r = s.execute("file.package", &json!({"dir": dir.path().join(to)})).unwrap();
             r["report"].as_str().unwrap().to_string()
         };

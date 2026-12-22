@@ -1,7 +1,8 @@
 //! What the IDML writer leaves out without refusing the export: [`unwritten_kinds`].
 
 use designcraft_doc::{
-    CharAttrs, Content, DocSettings, Document, Effects, InkManager, Item, ObjectStyle, ParaAttrs, Story, StrokeType, Styles, TocScope, index,
+    CharAttrs, Content, DocSettings, Document, Effects, InkManager, Item, ObjectStyle, ParaAttrs, Story, StrokeType, Styles, TextWrap, TocScope,
+    index,
 };
 
 use crate::names;
@@ -125,6 +126,7 @@ fn text_kinds(d: &Document) -> Kinds {
         story.for_each_text(&mut |s| lost.story(s));
     }
     vec![
+        (lost.tags, "XML tags"),
         (lost.ruby_leading, "Ruby Adjusts Leading"),
         (lost.korean_breaks, "Korean line breaks between characters"),
         (lost.optical_margin, "Optical Margin Alignment set on paragraphs"),
@@ -141,6 +143,7 @@ fn text_kinds(d: &Document) -> Kinds {
 #[derive(Default)]
 struct TextLosses {
     ruby_leading: bool,
+    tags: bool,
     korean_breaks: bool,
     optical_margin: bool,
     hang: bool,
@@ -155,6 +158,7 @@ struct TextLosses {
 impl TextLosses {
     fn chars(&mut self, a: &CharAttrs) {
         self.ruby_leading |= a.ruby_adjust_leading == Some(true);
+        self.tags |= a.xml_tag.as_ref().is_some_and(|tag| !tag.is_empty());
     }
 
     fn para(&mut self, a: &ParaAttrs) {
@@ -198,6 +202,7 @@ fn item_kinds(d: &Document) -> Kinds {
             item(|it| it.export_options.rasterize || it.export_options.page_break_before || !it.export_options.align.is_empty()),
             "Object Export Options for EPUB and HTML",
         ),
+        (item(|it| it.wrap.alpha_threshold != TextWrap::default().alpha_threshold), "the alpha threshold of text wrap"),
         (item(|it| it.media.is_some()), "media options"),
         (item(|it| !it.states.is_empty()), "object states"),
         (item(|it| it.hidden_until_triggered), "Hidden Until Triggered"),
