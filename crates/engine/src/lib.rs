@@ -21,11 +21,13 @@ pub mod dtd;
 pub mod file_access;
 pub mod flattener;
 pub mod guard;
+pub mod halftone;
 pub mod io;
 pub mod links;
 pub mod math;
 mod passwords;
 pub use passwords::{give_again, removed_password, without_passwords};
+pub mod paint_target;
 pub mod presets;
 pub mod profile;
 pub mod recovery;
@@ -97,6 +99,8 @@ pub struct Interaction {
     pub selection: Selection,
     pub pasteboard_bounds: Arc<std::collections::HashMap<designcraft_doc::SpreadId, designcraft_geom::Rect>>,
     pub preview: Option<(String, Value)>,
+    /// What the previewed command returned.
+    pub result: Value,
     /// The document's revision when the gesture began: a cancel puts it back.
     pub revision: u64,
     /// A number no other interaction has had, also one begun later with the same label at the
@@ -492,6 +496,10 @@ pub struct Prefs {
     /// Polygon Settings (double-click the Polygon tool): number of sides, star inset (0–1).
     pub polygon_sides: u32,
     pub star_inset: f64,
+    /// Eyedropper Options (double-click the Eyedropper): the attributes it copies.
+    pub eyedropper: cmd::eyedropper::EyedropperOptions,
+    /// Color Theme Tool Options (double-click the tool): the model its colours are applied in.
+    pub color_theme_convert: cmd::color_theme::ThemeConversion,
     /// Scaling objects scales their stroke weights (Preferences › General › When Scaling).
     pub scale_strokes: bool,
     /// X/Y/W/H in the Control and Properties panels measure the stroke's outer edge.
@@ -553,6 +561,9 @@ pub struct Prefs {
     /// Preferences › File Handling › Relink Preserves Image Dimensions: a relinked graphic keeps
     /// the old one's box (fitted inside it with a uniform scale) instead of its scale percentage.
     pub relink_preserves_dimensions: bool,
+    /// Preferences › General › Replace swatches of the same name with incoming spot colors: a placed
+    /// graphic's spot ink takes over a swatch of its name that the document defines otherwise.
+    pub placed_spots_replace: bool,
     /// Preferences › File Handling › Default Relink Folder: where the relink file pickers start.
     pub relink_folder: RelinkFolder,
     /// Preferences › File Handling › Find Missing Links When Opening.
@@ -585,6 +596,19 @@ pub struct Prefs {
     /// keys that differ from the factory settings are kept.
     #[serde(default, skip_serializing_if = "serde_json::Map::is_empty", deserialize_with = "object_or_empty")]
     pub document_defaults: serde_json::Map<String, serde_json::Value>,
+    /// The swatches new documents start with, edited in the Swatches panel with no document open.
+    /// `None`: the ones the application comes with.
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "readable_swatches")]
+    pub default_swatches: Option<Vec<designcraft_color::Swatch>>,
+}
+
+/// The entries of a list of swatches that can be read, `None` for anything but a list: a bad
+/// `defaultSwatches` in `prefs.json` loses only itself (`Prefs::sanitize` repairs the rest).
+fn readable_swatches<'de, D: serde::Deserializer<'de>>(d: D) -> std::result::Result<Option<Vec<designcraft_color::Swatch>>, D::Error> {
+    Ok(match <serde_json::Value as serde::Deserialize>::deserialize(d)? {
+        serde_json::Value::Array(list) => Some(list.into_iter().filter_map(|w| serde_json::from_value(w).ok()).collect()),
+        _ => None,
+    })
 }
 
 /// A JSON object as it is, anything else as an empty map: a `documentDefaults` in `prefs.json` that isn't an object
@@ -676,9 +700,16 @@ impl Prefs {
         }
     }
 
+    /// The swatches a new document starts with.
+    pub fn new_document_swatches(&self) -> Vec<designcraft_color::Swatch> {
+        self.default_swatches.clone().unwrap_or_else(designcraft_color::default_swatches)
+    }
+
     /// Drops the `document_defaults` entries that aren't new-document defaults or that the
-    /// settings refuse, so one bad entry in `prefs.json` loses only itself.
+    /// settings refuse and repairs `default_swatches`, so one bad entry in `prefs.json` loses only
+    /// itself.
     pub fn sanitize(&mut self) {
+        self.default_swatches = self.default_swatches.take().map(designcraft_doc::repaired_swatches);
         let factory = designcraft_doc::DocSettings::default();
         self.document_defaults.retain(|k, v| {
             let entry = serde_json::Map::from_iter([(k.clone(), v.clone())]);
@@ -790,6 +821,8 @@ impl Default for Prefs {
             typographers_quotes: true,
             polygon_sides: 6,
             star_inset: 0.0,
+            eyedropper: Default::default(),
+            color_theme_convert: Default::default(),
             scale_strokes: true,
             dimensions_include_stroke: true,
             transformations_are_totals: true,
@@ -812,6 +845,7 @@ impl Default for Prefs {
             recovery_minutes: 0.5,
             link_text_files: false,
             relink_preserves_dimensions: true,
+            placed_spots_replace: false,
             relink_folder: RelinkFolder::Original,
             find_missing_links: FindMissingLinks::Auto,
             check_links_on_open: true,
@@ -822,6 +856,7 @@ impl Default for Prefs {
             default_units: DefaultUnits::default(),
             paste_from_other_apps: PasteFrom::Formatted,
             document_defaults: serde_json::Map::new(),
+            default_swatches: None,
         }
     }
 }
@@ -841,6 +876,10 @@ pub struct Session {
     /// typed in a table cell records a Start Row change, not typing). Only the outermost
     /// command's choice is kept.
     pub(crate) step_label: Option<&'static str>,
+    /// What the graphics the running command placed brought in spot inks, for its result.
+    spot_report: cmd::SpotReport,
+    /// The next edit gives every graphic in use its spot swatches, not only those that arrive.
+    pub(crate) sync_every_graphic: bool,
     /// Scripts running one inside another, and the steps the outermost may still run
     /// ([`script::MAX_SCRIPT_DEPTH`], [`script::MAX_SCRIPT_STEPS`]).
     pub(crate) script_depth: usize,
@@ -868,6 +907,9 @@ pub struct Session {
     /// What the table gesture committed last changed (rows or columns added or removed, the table resized), for the
     /// canvas to announce: set when an interaction commits, from its final preview.
     pub committed_table_gesture: Option<cmd::table::TableGesture>,
+    /// The command the gesture committed last ran, and what it returned from its final preview, for the canvas to say
+    /// what it left undone.
+    pub committed_result: Option<(String, Value)>,
     pub(crate) refused_gesture: bool,
     /// The selection tool (`selection` or `directSelection`) chosen last: the one Cmd borrows.
     pub(crate) last_selection_tool: &'static str,
@@ -876,6 +918,8 @@ pub struct Session {
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) staged_open: Option<cmd::ReadDocument>,
     pub(crate) find_context: Option<cmd::find::FindContext>,
+    /// Where Find Next by color stands.
+    pub(crate) color_find: Option<cmd::find::ColorFind>,
     /// The objects copied last, or pasted last from another process's copy.
     pub clipboard: Option<clipboard::ClipSnapshot>,
     /// Where the objects copied last in this session came from; it tells whether `clipboard` holds that copy.
@@ -890,6 +934,8 @@ pub struct Session {
     /// it needs from its document: a copy holding only the stories its anchored text frames show
     /// (and theirs) and the graphics the text and those stories place.
     pub text_clipboard: Option<clipboard::TextClip>,
+    /// Where the text copied last in this session came from.
+    pub(crate) text_origin: Option<clipboard::TextOrigin>,
     /// The last text copy, when it was exactly one table: other apps get the table as objects.
     pub(crate) copied_table: Option<clipboard::TableCopy>,
     /// The last copy, when it was whole rows or columns of a table (Table › Paste Before/After).
@@ -933,6 +979,10 @@ pub struct Session {
     /// its length or modified time changes.
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) book_members: std::collections::HashMap<std::path::PathBuf, cmd::book::MemberInfo>,
+    /// The attributes the Eyedropper is loaded with.
+    pub(crate) eyedropper: cmd::eyedropper::Eyedropper,
+    /// The colour theme, kept from document to document.
+    pub(crate) color_themes: cmd::color_theme::ColorThemes,
     /// Content Collector conveyor: collected objects as snippets (name, bytes).
     pub conveyor: Vec<(String, Vec<u8>)>,
     /// New Document's Preview: the preview document's uid and the uid of the document that was
@@ -978,6 +1028,8 @@ impl Session {
             active: None,
             in_undo_step: false,
             step_label: None,
+            spot_report: Default::default(),
+            sync_every_graphic: false,
             script_depth: 0,
             script_steps: 0,
             prefs: Prefs::default(),
@@ -991,16 +1043,19 @@ impl Session {
             temp_tool: None,
             refused_gesture: false,
             committed_table_gesture: None,
+            committed_result: None,
             last_selection_tool: "selection",
             journal: vec![],
             #[cfg(not(target_arch = "wasm32"))]
             staged_open: None,
             find_context: None,
+            color_find: None,
             clipboard: None,
             clip_origin: None,
             recovery_dir: None,
             recovery_owner: recovery::Owner::new(),
             text_clipboard: None,
+            text_origin: None,
             copied_table: None,
             copied_tracks: None,
             link_checks: Default::default(),
@@ -1016,6 +1071,8 @@ impl Session {
             text_drag: false,
             text_unit: None,
             typing_format: None,
+            eyedropper: Default::default(),
+            color_themes: Default::default(),
             line_end_caret: None,
             cell_focus: None,
             library: None,
@@ -1259,6 +1316,7 @@ impl Session {
             }
             self.sync_tool_doc();
             if self.docs.is_empty() {
+                self.empty_eyedropper();
                 // Retire this document generation's cache. In-flight render jobs may still
                 // own it, but must not repopulate the idle session's cache after closing.
                 self.cache = Arc::new(Cache::new());
@@ -1380,6 +1438,9 @@ impl Session {
         // What an undoable command runs is part of its undo step.
         let nested = self.in_undo_step;
         self.in_undo_step = nested || spec.undoable;
+        if !nested {
+            self.spot_report = Default::default();
+        }
         let outer_label = self.step_label.take();
         let ran = if cmd::export_jobs::wanted(id, params) { cmd::export_jobs::start(self, spec, params) } else { (spec.run)(self, params) };
         self.in_undo_step = nested;
@@ -1463,7 +1524,7 @@ impl Session {
         // Colour settings and loaded profiles change outside any document edit (and an undo
         // brings back outlines traced under older ones): retrace what they changed.
         self.refresh_outlines();
-        Ok(r)
+        Ok(if nested { r } else { std::mem::take(&mut self.spot_report).into_result(r) })
     }
 
     /// Fails with `Disabled` unless the command is enabled or names objects or a table it can act on.
@@ -1512,8 +1573,9 @@ impl Session {
             let named = if cmd::selection_reason(&e) { cmd::named_targets(spec, params) } else { None };
             let Some(ids) = named else { return Err(EngineError::Disabled(id.into(), e)) };
             let st = self.doc()?;
-            // Button commands also act on objects anchored in text; other handlers look up spreads only.
-            let anchored = id.starts_with("button.");
+            // Button commands and gradients also act on objects anchored in text; other handlers look
+            // up spreads only.
+            let anchored = id.starts_with("button.") || id == "object.gradient";
             if let Some(gone) = ids.iter().find(|i| st.doc.item(**i).is_none() && !(anchored && st.doc.anchored_item(**i).is_some())) {
                 return Err(EngineError::Disabled(id.into(), format!("no object with id {}", gone.0)));
             }
@@ -1803,6 +1865,7 @@ impl Session {
     /// Mutate the active document (copy-on-write) and bump the revision.
     pub fn edit<T>(&mut self, f: impl FnOnce(&mut Document, &mut Selection) -> Result<T>) -> Result<T> {
         let defer_shrink = self.in_undo_step;
+        let (every_graphic, replace_spots) = (std::mem::take(&mut self.sync_every_graphic), self.prefs.placed_spots_replace);
         let st = self.doc_mut()?;
         let mut doc = (*st.doc).clone();
         let mut sel = st.selection.clone();
@@ -1829,6 +1892,9 @@ impl Session {
         if doc.anchored_items_changed_since(&st.doc) && doc.fix_anchored_text_frames() > 0 {
             doc.sync_endnote_story();
         }
+        let arrived = if every_graphic { doc.used_assets().into_iter().collect() } else { doc.arrived_spot_graphics(&st.doc) };
+        let spots = doc.sync_placed_spots(&arrived, &st.doc, replace_spots);
+        let notes: Vec<String> = arrived.iter().filter_map(|id| doc.assets.get(id)).flat_map(|a| a.spot_notes.iter().cloned()).collect();
         let prev_doc = st.doc.clone();
         st.doc = Arc::new(doc);
         st.selection = sel;
@@ -1840,6 +1906,7 @@ impl Session {
         }
         st.bump_revision();
         self.reset_find_scope();
+        self.spot_report.add(spots, notes);
         Ok(r)
     }
 }

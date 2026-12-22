@@ -1,4 +1,4 @@
-use super::{DesignApp, ImportRequest, ImportedFile, Value, canvas, dialogs, file_dialogs, json, shortcut_import};
+use super::{DesignApp, ImportRequest, ImportedFile, Value, canvas, dialogs, file_dialogs, json, shortcut_import, swatch_files};
 #[cfg(test)]
 use super::{Services, Session};
 #[cfg(test)]
@@ -480,6 +480,11 @@ impl DesignApp {
                 crate::presets_dialog::import_delivered(self, kind, &file.name, &file.bytes);
                 continue;
             }
+            // Import Swatches is also asked for by a dialog that is open while the file arrives.
+            if swatch_files::takes_delivery(&file.request.purpose) {
+                swatch_files::delivered(self, file);
+                continue;
+            }
             let placing = matches!(file.request.purpose.as_str(), "place" | "drop");
             let mut group = vec![];
             if cursor_image(&file) {
@@ -584,7 +589,7 @@ impl DesignApp {
             || designcraft_engine::cmd::is_zipped_package(&file.bytes);
         let place = file.request.purpose == "place"
             || (matches!(file.request.purpose.as_str(), "drop" | "open") && !layout && format != Some(craft_file_formats::Format::Ase));
-        if place || format == Some(craft_file_formats::Format::Ase) || file.request.purpose == "swatches" {
+        if place || format == Some(craft_file_formats::Format::Ase) {
             self.activate_import_target(&file.request)?;
         }
         let detected = craft_file_formats::detect(&file.name, &file.bytes);
@@ -600,10 +605,11 @@ impl DesignApp {
                 return Ok(Value::Null);
             }
         }
+        if format == Some(craft_file_formats::Format::Ase) {
+            return swatch_files::load_swatches(self, &swatch_files::FileSource::from_bytes(file.name, &file.bytes));
+        }
         let b64 = designcraft_engine::cmd::base64_encode(&file.bytes);
-        if format == Some(craft_file_formats::Format::Ase) || file.request.purpose == "swatches" {
-            self.run("swatch.load", json!({"base64": b64}))
-        } else if file.request.purpose == "place" {
+        if file.request.purpose == "place" {
             self.place_file(json!({"name": file.name, "base64": b64, "append": append}))
         } else if place {
             self.open_file("file.place", json!({"name": file.name, "base64": b64}))
@@ -631,6 +637,12 @@ impl DesignApp {
     /// Import Options, an alert): unlike File › Place with several chosen, nothing waits for a
     /// PDF's options to be confirmed.
     pub fn open_dropped_batch(&mut self, drops: Vec<(String, Option<egui::Pos2>)>) {
+        self.open_drops(drops, false);
+    }
+
+    /// [`Self::open_dropped_batch`]; `on_swatches` when the files were dropped on the Swatches panel in a window of its own.
+    /// With a document open, a document file dropped on that panel, there or in the main window, opens Import Swatches.
+    pub(crate) fn open_drops(&mut self, drops: Vec<(String, Option<egui::Pos2>)>, on_swatches: bool) {
         // The preset manager takes what is dropped while it is open.
         let paths: Vec<String> = drops.iter().map(|(path, _)| path.clone()).collect();
         if crate::presets_dialog::import_dropped(self, &paths) {
@@ -658,6 +670,11 @@ impl DesignApp {
                 self.status(crate::i18n::tr(&self.ui.language, "Place cancelled while a dialog is open"));
                 return;
             }
+            let on_swatches = on_swatches || pointer.is_some_and(|at| swatch_files::panel_at(self, at));
+            if on_swatches && self.session.active().is_some() && is_document_file(&path) {
+                swatch_files::import_dropped(self, path);
+                continue;
+            }
             let _ = self.place_dropped(&path, pointer, &mut frame_free);
         }
     }
@@ -675,16 +692,12 @@ impl DesignApp {
     /// pointer instead of replacing that graphic.
     pub(crate) fn place_dropped(&mut self, path: &str, pointer: Option<egui::Pos2>, frame_free: &mut bool) -> Result<Value, String> {
         if craft_file_formats::detect(path, &[]) == Some(craft_file_formats::Format::Ase) {
-            return self.run("swatch.load", json!({"path": path}));
+            return swatch_files::load_swatches(self, &swatch_files::FileSource::Path(path.to_owned()));
         }
         if designcraft_engine::cmd::book::is_book_file(path) {
             return self.open_path(path);
         }
-        let document = opens_as_document(path)
-            || (std::path::Path::new(path).extension().is_none()
-                && designcraft_engine::io::read_capped(path, designcraft_engine::cmd::DOCUMENT_SNIFF_BYTES)
-                    .is_ok_and(|b| designcraft_engine::cmd::is_document(&b)));
-        if document {
+        if is_document_file(path) {
             return self.open_document(path.to_string());
         }
         // A graphic dropped on a frame that takes one fills it, as File > Place does. Text keeps
@@ -886,15 +899,17 @@ impl DesignApp {
 
     /// The `warnings` of an import or export `result` about `file`: in the status line, and in an
     /// alert titled `title` that offers Show on each warning naming a frame (`warningItems`).
-    /// Nothing happens when there are none.
+    /// Nothing happens when there are none. Those about replaced spot colours have an alert of their own
+    /// ([`Self::tell_replaced_spots`]).
     pub(crate) fn show_warnings(&mut self, title: &str, file: &str, result: &Value) {
         // Each warning with the frame it is about (`warningItems`), if any.
         let items = result.get("warningItems").and_then(Value::as_array);
-        let (warnings, lines): (Vec<&str>, Vec<Value>) = result
-            .get("warnings")
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
+        let all = result.get("warnings").and_then(Value::as_array).map(Vec::as_slice).unwrap_or_default();
+        // The engine puts them last, one for each swatch.
+        let told = dialogs::spots_replaced::replaced(result).len();
+        let (warnings, lines): (Vec<&str>, Vec<Value>) = all
+            .iter()
+            .take(all.len().saturating_sub(told))
             .enumerate()
             .filter_map(|(i, w)| Some((i, w.as_str()?)))
             .filter(|(_, warning)| !warning.is_empty())
@@ -909,6 +924,25 @@ impl DesignApp {
         if self.ui.dialog.as_ref().is_none_or(|d| d.id != "findFont") {
             self.ui.dialog =
                 Some(dialogs::Dialog::new("alert", json!({"title": title, "file": file, "message": warnings.join("\n"), "lines": lines})));
+        }
+    }
+
+    /// The alert naming the swatches that took a placed graphic's spot colour, when a command's `result` lists any. It
+    /// waits until no other dialog is open, so an import's warnings show first; what several commands replaced in one
+    /// document until then shares it.
+    pub(super) fn tell_replaced_spots(&mut self, result: &Value) {
+        let names = dialogs::spots_replaced::replaced(result);
+        if names.is_empty() {
+            return;
+        }
+        let lang = &self.ui.language;
+        let doc = self.session.active().map(|st| (st.uid, st.identity_epoch));
+        match self.queued_open_dialogs.iter_mut().find(|(of, d)| *of == doc && d.id == dialogs::spots_replaced::ID) {
+            Some((_, waiting)) => dialogs::spots_replaced::add(lang, waiting, &names),
+            None => self.queued_open_dialogs.push_back((doc, dialogs::spots_replaced::dialog(lang, &names))),
+        }
+        if let Some(ctx) = &self.egui_ctx {
+            ctx.request_repaint();
         }
     }
 
@@ -1078,6 +1112,14 @@ pub fn opens_as_document(name: &str) -> bool {
         craft_file_formats::detect(name, &[]),
         Some(craft_file_formats::Format::DesignCraft | craft_file_formats::Format::Idml | craft_file_formats::Format::Indd)
     )
+}
+
+/// Whether the file at `path` is one that opens as a document: by its extension, or without one by its content.
+fn is_document_file(path: &str) -> bool {
+    opens_as_document(path)
+        || (std::path::Path::new(path).extension().is_none()
+            && designcraft_engine::io::read_capped(path, designcraft_engine::cmd::DOCUMENT_SNIFF_BYTES)
+                .is_ok_and(|b| designcraft_engine::cmd::is_document(&b)))
 }
 
 #[cfg(test)]

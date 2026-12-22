@@ -575,6 +575,7 @@ mod tests {
         crate::dialogs::open_print(&mut app);
         app.run("app.flattenerPresetOptions", json!({"custom": {"gradientPpi": 100}})).unwrap();
         crate::dialogs::confirm(&mut app).unwrap();
+        app.ui.dialog.as_mut().unwrap().fields.insert("section".into(), json!("output"));
         assert!(kit::picker_shows(&kit::harness(app), "Transparency Flattener", "Custom"));
     }
 

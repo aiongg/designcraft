@@ -93,11 +93,13 @@ impl CmykConverter {
         &self.dest
     }
 
-    /// A vector colour as the destination prints it: RGB through the profiles; CMYK converted
-    /// or kept (see [`Self::cmyk_transform`]); grey keeps its value.
+    /// A vector colour as the destination prints it: RGB and Lab through the profiles; CMYK
+    /// converted or kept (see [`Self::cmyk_transform`]); grey keeps its value.
     pub(crate) fn color(&self, c: &Color) -> Color {
         let inks = match (*c, &self.cmyk) {
-            (Color::Rgb { .. }, _) => convert_one(&self.rgb, &self.source.display_rgb(c)),
+            // Not by way of RGB, which holds fewer colours than a press can print.
+            (Color::Lab { .. }, _) if self.dest.cmyk_icc_profile().is_some() => Some(self.dest.to_cmyk(c, self.dest.settings().intent)),
+            (Color::Rgb { .. } | Color::Lab { .. }, _) => convert_one(&self.rgb, &self.source.display_rgb(c)),
             (Color::Cmyk { c, m, y, k }, Some(t)) => convert_one(t, &[c, m, y, k].map(|v| v.clamp(0.0, 1.0))),
             _ => return *c,
         };
@@ -185,22 +187,37 @@ fn convert_one(t: &Transform, src: &[f32]) -> Option<[f32; 4]> {
 }
 
 /// How this export writes colours: CMYK → RGB (PDF/A without a CMYK output profile, and Output
-/// into sRGB), into the destination CMYK (Output), or each in its own space.
+/// into sRGB, whose RGB converts or keeps its numbers), into the destination CMYK (Output), or
+/// each in its own space.
 #[derive(Clone, Copy)]
 pub(crate) struct ColorOut<'a> {
     pub rgb_only: bool,
     /// Output into sRGB: no plates, so [Registration] is a process colour.
     pub srgb: bool,
+    /// Convert to Destination into sRGB from another RGB working space: RGB colours convert too.
+    /// Off, RGB keeps its numbers.
+    pub to_srgb: bool,
     pub to_cmyk: Option<&'a CmykConverter>,
+    /// A print document or a PDF/X file: Lab colours print in the document's CMYK. Otherwise they
+    /// are written as RGB.
+    pub print: bool,
     /// The document's colour context: CMYK goes to RGB through its CMYK profile.
     pub cms: &'a Cms,
 }
 
 impl ColorOut<'_> {
-    /// The colour as this export writes it (before PDF/A's CMYK → RGB).
+    /// The colour as this export writes it (before PDF/A's CMYK → RGB): never Lab.
     pub(crate) fn resolve(&self, c: &Color) -> Color {
-        match self.to_cmyk {
-            Some(conv) if !self.rgb_only => conv.color(c),
+        match (self.to_cmyk, c) {
+            (Some(conv), _) if !self.rgb_only => conv.color(c),
+            (_, Color::Lab { .. }) if self.print && !self.rgb_only => {
+                let [c, m, y, k] = self.cms.to_cmyk(c, self.cms.settings().intent);
+                Color::cmyk(c, m, y, k)
+            }
+            _ if matches!(c, Color::Lab { .. }) || (self.to_srgb && matches!(c, Color::Rgb { .. })) => {
+                let [r, g, b] = self.cms.display_rgb(c);
+                Color::rgb(r, g, b)
+            }
             _ => *c,
         }
     }
@@ -221,6 +238,17 @@ mod tests {
     fn inks(c: Color) -> [f32; 4] {
         let Color::Cmyk { c, m, y, k } = c else { panic!("not CMYK: {c:?}") };
         [c, m, y, k]
+    }
+
+    /// A press colour outside sRGB, given as Lab, comes back closer to its inks than by way of RGB.
+    #[test]
+    fn lab_converts_to_the_destination_without_passing_through_rgb() {
+        let conv = converter(ColorConversion::Destination, "");
+        let working = Cms::default();
+        let to = |model| working.convert(&Color::cmyk(1.0, 0.0, 0.0, 0.0), model, Intent::RelativeColorimetric);
+        let off = |c: Color| inks(c).iter().zip([1.0, 0.0, 0.0, 0.0]).map(|(a, b)| (a - b).abs()).sum::<f32>();
+        let (lab, rgb) = (off(conv.color(&to(designcraft_color::cms::Model::Lab))), off(conv.color(&to(designcraft_color::cms::Model::Rgb))));
+        assert!(lab < rgb, "from Lab {lab}, from RGB {rgb}");
     }
 
     #[test]

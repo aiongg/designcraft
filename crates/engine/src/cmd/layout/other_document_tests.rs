@@ -315,3 +315,28 @@ fn a_shortcut_an_incoming_table_style_loses_is_reported() {
     assert!(styles.table.iter().any(|t| t.name == "Grid" && t.shortcut.is_empty()), "the table style came without its shortcut");
     assert!(styles.cell.iter().any(|c| c.name == "Holder" && !c.shortcut.is_empty()), "the style there keeps it");
 }
+
+/// A moved page keeps its colours where the other document defines a swatch of the name differently: the page's objects
+/// and the style that comes with its text name the one numbered swatch it came in as.
+#[test]
+fn a_moved_pages_clashing_swatch_comes_in_once_under_a_numbered_name() {
+    let mut s = two_documents();
+    let brand = s.documents()[0].doc.resolve_color("Brand", 1.0);
+    let caption = text_on(&s.documents()[0].doc, 1, "Moved caption").unwrap();
+    s.execute("object.fill", &json!({"swatch": "Brand", "ids": [caption.0]})).unwrap();
+    s.set_active(1);
+    s.edit(|d, _| {
+        d.swatches.push(Swatch::color("Brand", Color::cmyk(0.0, 1.0, 1.0, 0.0)));
+        Ok(())
+    })
+    .unwrap();
+    let before = s.doc().unwrap().doc.swatches.len();
+    s.set_active(0);
+    s.execute("layout.pages.moveToDocument", &json!({"pages": "2", "document": 1})).unwrap();
+    let d = &s.documents()[1].doc;
+    assert_eq!(d.swatches.len(), before + 1);
+    let moved = text_on(d, d.page_count() - 1, "Moved caption").unwrap();
+    let names = [Some(d.item(moved).unwrap().fill.swatch.clone()), d.styles.para("Caption").unwrap().chars.fill.clone()];
+    assert_eq!(names, [Some("Brand 2".to_string()), Some("Brand 2".to_string())]);
+    assert_eq!(d.resolve_color("Brand 2", 1.0), brand);
+}

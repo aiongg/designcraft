@@ -145,7 +145,7 @@ craft-ui-panels = { git = "https://github.com/storytold/craft-libs", rev = "d351
 # The shell's title bar, which draws the application bar's frame and moves the window by it.
 craft-ui-shell = { git = "https://github.com/storytold/craft-libs", rev = "d3519e80275854322e6849f79a176b491cb1be85" }
 # The framework's colour components: the Color Picker, colour wells and their popover.
-craft-color-ui = { git = "https://github.com/storytold/craft-libs", rev = "d3519e80275854322e6849f79a176b491cb1be85", features = ["ui"] }
+craft-color-ui = { git = "https://github.com/storytold/craft-libs", rev = "d3519e80275854322e6849f79a176b491cb1be85" }
 craft-theme = { git = "https://github.com/storytold/craft-libs", rev = "d3519e80275854322e6849f79a176b491cb1be85", default-features = false }
 # The suite's shared theme selection and theme library (selection.json), which every Craft app reads and writes.
 craft-theme-store = { git = "https://github.com/storytold/craft-libs", rev = "d3519e80275854322e6849f79a176b491cb1be85" }

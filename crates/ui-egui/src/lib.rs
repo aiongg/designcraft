@@ -21,6 +21,7 @@ pub mod agents;
 pub mod appearance;
 pub mod canvas;
 pub mod channel;
+mod channel_ramp;
 pub mod chrome;
 pub mod control;
 pub mod credits;
@@ -30,6 +31,7 @@ pub mod dock;
 pub mod effects_dialog;
 pub mod export_batch_dialog;
 mod export_jobs;
+pub mod gradient_stop;
 pub mod i18n;
 mod icon_data;
 pub mod icons;
@@ -58,6 +60,7 @@ mod selection_context;
 pub mod separations;
 mod shortcut_import;
 mod shortcuts_dialog;
+mod soft_proof;
 mod spread_flattener_dialog;
 pub mod story_editor;
 pub mod taskbar;
@@ -81,6 +84,7 @@ pub use prefs::sync::PrefsSync;
 
 mod app;
 mod clock;
+mod color_entry;
 mod flattener_choice;
 mod flattener_options_dialog;
 mod flattener_preview;
@@ -251,6 +255,8 @@ pub struct DesignApp {
     pub(crate) pdf_export_file_keys: HashMap<u64, std::path::PathBuf>,
     /// The preset manager's rows, kept until what they show changes.
     pub(crate) preset_rows: presets_dialog::RowCache,
+    /// File › Print's window, while its draft is the open dialog.
+    pub(crate) print_dialog: dialogs::print_dialog::host::Runtime,
     /// The canvas cache and rect of the pane in `pane` (the other pane's are in `other_pane`).
     pub canvas: CanvasCache,
     /// Native link checks run separately because an unavailable network share may block for an
@@ -288,7 +294,7 @@ pub struct DesignApp {
     pub color_applied: bool,
     /// Dialogs of opens that finished while an open's profile alert waited for its answer, shown in turn once no
     /// dialog is open: a later open never replaces or answers an earlier one's question. Each holds the document
-    /// `(uid, identity_epoch)` it is about, if any.
+    /// `(uid, identity_epoch)` it is about, if any. The Spot colors replaced alert of any command waits here too.
     pub(crate) queued_open_dialogs: std::collections::VecDeque<(Option<(u64, u64)>, dialogs::Dialog)>,
     /// What a Paste that asked its profile question took from the clipboard, so its answer pastes that copy even
     /// when the clipboard holds another one by then.
@@ -347,6 +353,8 @@ pub struct DesignApp {
     /// raw input before a pass so hidden logic cannot replay a previous drop.
     #[cfg(not(target_arch = "wasm32"))]
     pending_drops: Vec<PendingDrop>,
+    /// The document the Swatches panel shows the default swatches from, made again when they change.
+    pub(crate) default_swatches_doc: std::cell::RefCell<Option<std::sync::Arc<designcraft_doc::Document>>>,
     #[cfg(test)]
     logic_tick_ticks: u32,
     #[cfg(test)]

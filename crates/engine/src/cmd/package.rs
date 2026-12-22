@@ -521,7 +521,7 @@ fn package(s: &mut Session, p: &Value) -> Result<Value> {
             )?;
             preset = resolved.preset;
             let o = resolved.params;
-            super::export::check_pdf_options(s, "file.exportPdf", &o, st.doc.page_count())?;
+            super::export::check_export_options(s, "file.exportPdf", &o, st.doc.page_count())?;
             super::export::refuse_file_export_only("file.package", &o)?;
             super::export::page_limit("file.package", &st.doc, &o)?;
             Some(o)

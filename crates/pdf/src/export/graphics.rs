@@ -2,8 +2,8 @@ use super::common::{device, tf, to_path};
 use super::crop::{Crop, Visible};
 use super::images::{
     CMYK_FALLBACK_CONVERTED_WARNING, CMYK_FALLBACK_WARNING, Class, Compression, ConvertedImage, DOWNSAMPLE_SKIPPED_WARNING, ImageColour,
-    MONO_CODEC_UNUSED_WARNING, OrientedImage, RasterMode, UNCONVERTED_VECTORS_WARNING, UNCONVERTED_WARNING, cmyk_psd, cmyk_tiff, lossless,
-    own_intent_count, own_intent_warning, raster, upright_placement, with_own_profile,
+    MONO_CODEC_UNUSED_WARNING, OrientedImage, RasterMode, UNCONVERTED_VECTORS_WARNING, UNCONVERTED_WARNING, cmyk_psd, cmyk_tiff, kept_inks_warning,
+    lossless, own_intent_count, own_intent_warning, raster, upright_placement, with_own_profile,
 };
 use super::pipeline::{relabel_catalog_version, relabel_pdf_header};
 use super::*;
@@ -224,7 +224,7 @@ impl Exporter<'_> {
         let mut warnings = Vec::new();
         let mode = RasterMode::for_file(self.opts.standard, self.version);
         let compression = Compression {
-            settings: &self.opts.compression,
+            settings: self.opts.compression_of(asset.role),
             legacy_jpeg: self.opts.compress_images,
             placed,
             visible,
@@ -493,6 +493,9 @@ impl Exporter<'_> {
             Some(p) => p.clone(),
             None => {
                 let p = self.placed_pdf(asset, variant.data);
+                if p.as_ref().is_some_and(|(_, pages)| (asset.page as usize) < *pages) {
+                    self.drawn_pdfs.push(g.asset);
+                }
                 self.pdfs.insert(key, p.clone());
                 p
             }
@@ -528,6 +531,23 @@ impl Exporter<'_> {
     fn warn_unconverted_vectors(&mut self, name: &str) {
         if (self.to_cmyk.is_some() && !self.rgb_only) || self.srgb {
             self.warn(format!("{name}: {UNCONVERTED_VECTORS_WARNING}"));
+        }
+    }
+
+    /// Names the spot inks the drawn placed PDFs print on plates the document's ink settings would
+    /// convert or move, in the order first met.
+    pub(super) fn warn_kept_inks(&mut self) {
+        let doc = self.doc;
+        let mut seen = std::collections::HashSet::new();
+        let names: Vec<&str> = self
+            .drawn_pdfs
+            .iter()
+            .filter_map(|id| doc.assets.get(id))
+            .flat_map(|asset| asset.spots.iter().map(|spot| spot.name.as_str()))
+            .filter(|name| seen.insert(*name) && crate::inks::placed_ink_differs(doc, &self.inks, name))
+            .collect();
+        if let Some(warning) = kept_inks_warning(&names) {
+            self.warn(warning);
         }
     }
 
@@ -593,7 +613,7 @@ impl Exporter<'_> {
         };
         let Some(rgba) = designcraft_images::decode_rgba(&bytes) else { return false };
         let compression = Compression {
-            settings: &self.opts.compression,
+            settings: self.opts.compression_of(self.doc.assets.get(&g.asset).map(|a| a.role).unwrap_or_default()),
             legacy_jpeg: self.opts.compress_images,
             placed: self.placed_widths.get(&g.asset).copied(),
             visible: self.visible.get(&g.asset).copied(),

@@ -98,12 +98,15 @@ pub fn document(bytes: Vec<u8>, hidden_sets: &[&[&str]]) -> Document {
         link_hash: None,
         storage: Default::default(),
         proxy: None,
+        role: Default::default(),
         pixels: None,
         page: 0,
         pdf_crop: Default::default(),
         pdf_box: None,
         pdf_recorded_box: None,
         auto_embedded: false,
+        spots: vec![],
+        spot_notes: vec![],
     });
     for (index, hidden) in hidden_sets.iter().enumerate() {
         let x = 100.0 * f64::from(u32::try_from(index).unwrap());

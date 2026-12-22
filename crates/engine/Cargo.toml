@@ -14,6 +14,10 @@ workspace = true
 testing = []
 
 [dependencies]
+craft-cms = { workspace = true }
+# Colour harmony rules (`cmd::color_theme`); its widgets are behind the `ui` feature.
+craft-color-ui = { workspace = true }
+craft-theme = { workspace = true }
 craft-mime = { workspace = true }
 craft-print = { workspace = true }
 craft-docpath = { workspace = true }
@@ -78,6 +82,9 @@ hayro-syntax = "0.7.2"
 hayro-interpret = { version = "0.7.0", default-features = false, features = ["embed-fonts"] }
 hayro-cmap = "0.1"
 kurbo = { workspace = true }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+proptest = { workspace = true }
 
 [target.'cfg(target_arch = "wasm32")'.dev-dependencies]
 wasm-bindgen-test = "0.3"

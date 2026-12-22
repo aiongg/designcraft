@@ -13,7 +13,7 @@ use designcraft_doc::{
     LayerId, ParaFormat, Shape, SpreadRef, StoryId, build::NewDocument,
 };
 use designcraft_geom::{Point, Rect, shapes};
-use designcraft_pdf::{ExportReport, GuideLine, LayerGroup, PdfOptions, Standard, export_pdf_with_report};
+use designcraft_pdf::{ExportReport, LayerGroup, LayoutGuideLine, PdfOptions, Standard, export_pdf_with_report};
 
 fn export(d: &Document, opts: PdfOptions) -> (ExportReport, String) {
     let opts = PdfOptions { compress: false, created: Some(1_700_000_000), ..opts };
@@ -152,13 +152,17 @@ fn guides_are_artifacts_over_the_pages_they_cross() {
     let mut d = Document::new(&NewDocument { pages: 2, facing_pages: false, ..NewDocument::default() });
     let layer = d.default_layer();
     d.add_text_frame(SpreadRef::Doc(0), Rect::new(72.0, 100.0, 300.0, 140.0), layer, "Words", ParaFormat::default()).unwrap();
-    let line = |spread, y| GuideLine { spread, from: Point::new(0.0, y), to: Point::new(200.0, y), rgb: [255, 0, 0] };
+    let line = |spread, y| LayoutGuideLine { spread, from: Point::new(0.0, y), to: Point::new(200.0, y), rgb: [255, 0, 0] };
     // The second line is far below the page.
     let guides = Arc::new(vec![line(0, 50.0), line(0, 50_123.0)]);
     let hairlines = |text: &str| text.matches("0.25 w").count();
     for tagged in [false, true] {
-        let opts =
-            |guides: &Arc<Vec<GuideLine>>, page| PdfOptions { tagged, guides: guides.clone(), pages: Some(vec![page]), ..PdfOptions::default() };
+        let opts = |guides: &Arc<Vec<LayoutGuideLine>>, page| PdfOptions {
+            tagged,
+            layout_guides: guides.clone(),
+            pages: Some(vec![page]),
+            ..PdfOptions::default()
+        };
         let artifacts = |text: &str| text.matches("/Artifact").count();
         let (without, plain) = export(&d, opts(&Default::default(), 0));
         let (with, text) = export(&d, opts(&guides, 0));
@@ -170,7 +174,7 @@ fn guides_are_artifacts_over_the_pages_they_cross() {
     }
     // In a CMYK file they are CMYK like every other colour.
     let output = designcraft_pdf::OutputSettings { conversion: designcraft_pdf::ColorConversion::Destination, ..Default::default() };
-    let (_, rgb) = export(&d, PdfOptions { guides: guides.clone(), ..PdfOptions::default() });
-    let (_, cmyk) = export(&d, PdfOptions { guides, output, ..PdfOptions::default() });
+    let (_, rgb) = export(&d, PdfOptions { layout_guides: guides.clone(), ..PdfOptions::default() });
+    let (_, cmyk) = export(&d, PdfOptions { layout_guides: guides, output, ..PdfOptions::default() });
     assert!(rgb.contains("1 0 0 RG") && !cmyk.contains("1 0 0 RG") && hairlines(&cmyk) == 1);
 }

@@ -24,14 +24,17 @@ pub use vello_cpu;
 
 mod blendspace;
 mod colorize;
+pub use colorize::takes_swatch;
 pub mod damage;
 mod fx;
 pub mod glyphs;
 mod grid;
 mod pdf_bounds;
 mod pdf_layers;
+mod pdf_spots;
 pub mod proxy;
 pub use pdf_layers::{pdf_hide_layers, pdf_layers};
+pub use pdf_spots::{PdfSpots, pdf_page_spots};
 
 mod color;
 mod decode;
@@ -41,7 +44,7 @@ mod export_image;
 mod pdf_raster;
 mod prepare;
 mod stroke;
-pub use stroke::{StrokeBand, stroke_bands, stroked_path};
+pub use stroke::{StrokeBand, sample_graphic_pixel, stroke_bands, stroked_path};
 pub use text::{EdgeLine, EdgeMark, edge_marks};
 mod types;
 
@@ -56,9 +59,9 @@ pub use fx::level_proxy;
 #[cfg(test)]
 use pdf_raster::PDF_RENDERS;
 pub use pdf_raster::{
-    PASSWORD_PROTECTED, PdfRasterError, check_pdf_input_size, crop_pixmap, is_pdf, pdf_crop_box, pdf_crop_box_recorded, pdf_needs_password,
-    pdf_page_box, pdf_page_count, pdf_page_png, pdf_page_png_checked, pdf_page_png_options_checked, pdf_page_size, pdf_page_sizes, pdf_user_box,
-    render_pdf_page, render_pdf_page_checked, shown_box, unreadable_reason,
+    PASSWORD_PROTECTED, PdfRasterError, PrintPages, check_pdf_input_size, crop_pixmap, is_pdf, pdf_crop_box, pdf_crop_box_recorded,
+    pdf_needs_password, pdf_page_box, pdf_page_count, pdf_page_png, pdf_page_png_checked, pdf_page_png_options_checked, pdf_page_size,
+    pdf_page_sizes, pdf_user_box, render_pdf_page, render_pdf_page_checked, shown_box, unreadable_reason,
 };
 pub(crate) use types::Frame;
 pub use types::{
@@ -179,6 +182,7 @@ impl Default for RenderOptions {
             spread_clips: vec![],
             defer_images: false,
             proxies: false,
+            proof: None,
         }
     }
 }

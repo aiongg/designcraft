@@ -12,7 +12,7 @@
 //! ActualText with the transform in force where its span ends (losing a span over several runs)
 //! and reverses the characters of one in a right-to-left line.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::sync::Arc;
 
@@ -27,17 +27,19 @@ use krilla::paint::{Fill, FillRule, Paint, Stroke};
 use krilla::surface::Surface;
 use krilla::tagging::{Artifact, ArtifactType, ContentTag, SpanTag};
 use krilla::text::{Font, GlyphId, KrillaGlyph};
+use skrifa::raw::TableProvider as _;
 
 use crate::export::{Exporter, ParaTag, solid_fill, tf, to_path};
 
 impl Exporter<'_> {
     /// A text run's paint: solid, or a gradient spanning the frame's box (`area`, text space),
     /// for glyphs drawn under `origin` (text space ← run space). `overprint`: the run's
-    /// overprint attribute for this paint.
-    fn text_paint(&mut self, swatch: &str, tint: f32, overprint: bool, origin: Affine, area: Rect) -> Option<Paint> {
+    /// overprint attribute for this paint. `vector`: the Gradient Swatch tool's start and end
+    /// (text space), else the gradient spans `area`.
+    fn text_paint(&mut self, swatch: &str, tint: f32, overprint: bool, origin: Affine, area: Rect, vector: Option<[f64; 4]>) -> Option<Paint> {
         if designcraft_color::swatch::resolve_gradient(&self.doc.swatches, swatch).is_some() && origin.determinant().abs() > 1e-12 {
-            let fill = designcraft_doc::Fill { swatch: swatch.into(), tint, overprint, ..designcraft_doc::Fill::none() };
-            return self.fill_paint_in(&fill, self.text_area.unwrap_or(area), origin.inverse());
+            let (fill, area) = designcraft_doc::Fill::on_text(swatch, tint, vector, self.text_area.unwrap_or(area));
+            return self.fill_paint_in(&designcraft_doc::Fill { overprint, ..fill }, area, origin.inverse());
         }
         self.swatch_color(swatch, tint).map(Into::into)
     }
@@ -171,7 +173,7 @@ fn cluster_chars(members: &[PlacedGlyph], cluster: &str) -> Option<Vec<(usize, c
 }
 
 /// Merge bars of one paint layer; underlines and strikes must never be merged together.
-fn text_rules(cs: &ComposedStory, ft: &FrameText, underline: bool) -> Vec<(designcraft_compose::Rule, Rect)> {
+pub(crate) fn text_rules(cs: &ComposedStory, ft: &FrameText, underline: bool) -> Vec<(designcraft_compose::Rule, Rect)> {
     let mut bars: Vec<(designcraft_compose::Rule, Rect)> = Vec::new();
     for line in &ft.lines {
         for g in line.glyphs.iter().filter(|g| g.spans_rules()) {
@@ -245,18 +247,19 @@ impl Exporter<'_> {
     }
 
     /// A glyph run, tagged under its paragraph while a story is being tagged.
-    fn tagged_run(&mut self, s: &mut Surface, cs: &ComposedStory, gs: &[PlacedGlyph], baseline: f64, story: &str) {
+    /// `turned` maps the space the run is drawn in into text space.
+    fn tagged_run(&mut self, s: &mut Surface, cs: &ComposedStory, gs: &[PlacedGlyph], baseline: f64, story: &str, turned: Affine) {
         let Some(g0) = gs.first() else { return };
         match self.tag_story {
             Some(sid) => {
                 let pi = self.doc.story(sid).map_or(0, |st| st.para_at(g0.byte.min(st.len())));
                 let first = gs.iter().map(|g| g.byte).min().unwrap_or(0);
                 let id = s.start_tagged(ContentTag::Span(SpanTag::empty()));
-                self.run(s, cs, gs, baseline, story);
+                self.run(s, cs, gs, baseline, story, turned);
                 s.end_tagged();
                 self.para_tags.entry((sid, pi)).or_default().push(ParaTag { first, id, list_label: g0.list_label });
             }
-            None => self.run(s, cs, gs, baseline, story),
+            None => self.run(s, cs, gs, baseline, story, turned),
         }
     }
 
@@ -277,14 +280,14 @@ impl Exporter<'_> {
             if turn.is_some() || shatai.is_some() {
                 let m = turn.unwrap_or(Affine::IDENTITY) * shatai.unwrap_or(Affine::IDENTITY);
                 s.push_transform(&crate::export::tf(m));
-                self.tagged_run(s, cs, &gs[i..i + 1], l.baseline, story);
+                self.tagged_run(s, cs, &gs[i..i + 1], l.baseline, story, m);
                 s.pop();
                 i += 1;
                 continue;
             }
             let j = run_end(ft, gs, i);
             let j = if self.tag_story.is_some() { tagged_run_end(gs, i, j, story) } else { j };
-            self.tagged_run(s, cs, &gs[i..j], l.baseline, story);
+            self.tagged_run(s, cs, &gs[i..j], l.baseline, story, Affine::IDENTITY);
             i = j;
         }
     }
@@ -409,9 +412,15 @@ impl Exporter<'_> {
             if let Some(crop) = &crop {
                 s.push_clip_path(crop, &krilla::paint::FillRule::NonZero);
             }
-            s.push_transform(&tf(Affine::translate((c.clip.x0, c.clip.y0))));
-            self.graphic(s, g, None);
-            s.pop();
+            let origin = Affine::translate((c.clip.x0, c.clip.y0));
+            if self.doc.is_placeholder(g) {
+                let clip = g.clip_region().map(|(region, even_odd)| (origin * region, even_odd));
+                self.crossed_frame(s, Affine::IDENTITY, &c.clip.to_path(0.1), clip);
+            } else {
+                s.push_transform(&tf(origin));
+                self.graphic(s, g, None);
+                s.pop();
+            }
             if crop.is_some() {
                 s.pop();
             }
@@ -646,7 +655,7 @@ impl Exporter<'_> {
         (text, ranges)
     }
 
-    fn run(&mut self, s: &mut Surface, cs: &ComposedStory, glyphs: &[PlacedGlyph], baseline: f64, story: &str) {
+    fn run(&mut self, s: &mut Surface, cs: &ComposedStory, glyphs: &[PlacedGlyph], baseline: f64, story: &str, turned: Affine) {
         let g0 = &glyphs[0];
         let st = &cs.styles[g0.style as usize];
         let face = g0.face;
@@ -657,10 +666,10 @@ impl Exporter<'_> {
         let origin = Affine::translate((g0.x, baseline + g0.y)) * skew * Affine::scale_non_uniform(hs, 1.0);
         // Outside a frame (no text area), a gradient spans the run.
         let end = glyphs.last().map_or(g0.x, |g| g.x + g.adv);
-        let run_area = Rect::new(g0.x, baseline - size, end.max(g0.x + 1.0), baseline + size * 0.25);
-        let fill = self.text_paint(&st.fill, st.fill_tint, st.overprint_fill, origin, run_area);
+        let run_area = turned.transform_rect_bbox(Rect::new(g0.x, baseline - size, end.max(g0.x + 1.0), baseline + size * 0.25));
+        let fill = self.text_paint(&st.fill, st.fill_tint, st.overprint_fill, turned * origin, run_area, st.fill_gradient);
         let stroke = if st.stroke != designcraft_color::swatch::NONE && st.stroke_weight > 0.0 {
-            self.text_paint(&st.stroke, st.stroke_tint, st.overprint_stroke, origin, run_area)
+            self.text_paint(&st.stroke, st.stroke_tint, st.overprint_stroke, turned * origin, run_area, st.stroke_gradient)
         } else {
             None
         };

@@ -479,6 +479,8 @@ const NOT_SEARCHED: &[&str] = &[
     "app.deleteStyleGroup",
     // The one selected character, which the text context menu loads in Find/Change.
     "app.loadGlyphInFind",
+    // The Print dialog on a section: File › Print… (`file.print`) is the entry people search for.
+    "file.printDialog",
     // The agent settings, which Preferences › AI Agents shows.
     "app.agentSettings",
     // The interface keys Preferences sets; without a value it only reads them.
@@ -534,12 +536,24 @@ const NOT_SEARCHED: &[&str] = &[
     "window.resize",
     "help.app",
     "app.openRecent",
+    // `swatch.create` opens it under the same label.
+    "app.newColorSwatchDialog",
     "app.swatchOptionsDialog",
+    // The Swatches panel's menu has them: they need a spot swatch, or a group's name.
+    "app.mixedInkDialog",
+    "app.mixedInkGroupDialog",
+    "app.mixedInkGroupOptions",
+    "app.deleteSwatchDialog",
     "app.colorGroupOptionsDialog",
     // Without a value these clear the flattener preset, go to Normal screen mode or 100% zoom.
     "app.flattener",
     "view.screenMode",
     "view.zoom",
+    // Without a size or a filter it changes nothing.
+    "swatches.view",
+    // The stop to select on the Gradient panel's ramp, and the swatch it takes.
+    "app.gradientStop",
+    "app.gradientStopSwatch",
     // Where to pin the Contextual Task Bar.
     "window.taskBarPin",
     // Shared docking commands DesignCraft doesn't provide, those that need a panel or a name,

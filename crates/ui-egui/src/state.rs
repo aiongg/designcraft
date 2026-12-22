@@ -95,6 +95,14 @@ pub enum ScreenMode {
     Presentation,
 }
 
+/// Which guides the canvas draws ([`UiState::shown_guides`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct ShownGuides {
+    /// Ruler guides, margins and columns.
+    pub rulers: bool,
+    pub baseline_grid: bool,
+}
+
 /// The set of controls the Control panel shows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ControlBarMode {
@@ -327,6 +335,8 @@ pub struct PdfExportSettings {
     pub color_conversion: String,
     /// Output › Destination: a CMYK profile name or sRGB's; empty = the working CMYK.
     pub destination: String,
+    /// Output › Simulate Overprint.
+    pub simulate_overprint: bool,
     /// Output › Profile inclusion; empty = the default.
     pub profiles: String,
     /// Output › Output Intent: a CMYK profile name (empty = the CMYK in effect) and the condition's texts.
@@ -365,10 +375,30 @@ pub struct PdfExportSettings {
     pub include_hidden_spreads: bool,
     /// Ask before a file that misses its standard is written.
     pub ask_standard: bool,
+    /// Marks and Bleeds › Use Document Bleed Settings; off, the export takes `bleed_top`… as its
+    /// own bleed.
     pub bleed: bool,
+    /// The export's own bleed (top, bottom, inside, outside) with its unit, as the dialog last
+    /// used it; empty for none.
+    pub bleed_top: String,
+    pub bleed_bottom: String,
+    pub bleed_inside: String,
+    pub bleed_outside: String,
+    /// Marks and Bleeds › Include Slug Area.
+    pub slug: bool,
+    /// The export's own slug area with its unit; empty for the document's.
+    pub slug_top: String,
+    pub slug_bottom: String,
+    pub slug_inside: String,
+    pub slug_outside: String,
     pub marks_crop: bool,
     pub marks_bleed: bool,
+    pub marks_registration: bool,
+    pub marks_color_bars: bool,
     pub marks_page_info: bool,
+    /// `default` or `japanese`.
+    pub marks_type: String,
+    /// The weight and the offset with their unit; a bare number is in points.
     pub marks_weight: String,
     pub marks_offset: String,
     /// File › Export PDF › Advanced › Tagged PDF.
@@ -403,6 +433,7 @@ impl Default for PdfExportSettings {
             crop_to_frames: false,
             color_conversion: "none".into(),
             destination: String::new(),
+            simulate_overprint: false,
             profiles: String::new(),
             output_intent: String::new(),
             output_condition: String::new(),
@@ -428,11 +459,23 @@ impl Default for PdfExportSettings {
             include_hidden_spreads: false,
             ask_standard: true,
             bleed: true,
+            bleed_top: String::new(),
+            bleed_bottom: String::new(),
+            bleed_inside: String::new(),
+            bleed_outside: String::new(),
+            slug: false,
+            slug_top: String::new(),
+            slug_bottom: String::new(),
+            slug_inside: String::new(),
+            slug_outside: String::new(),
             marks_crop: false,
             marks_bleed: false,
+            marks_registration: false,
+            marks_color_bars: false,
             marks_page_info: false,
-            marks_weight: "0.25".into(),
-            marks_offset: "6".into(),
+            marks_type: "default".into(),
+            marks_weight: "0.25 pt".into(),
+            marks_offset: "6 pt".into(),
             tagged: true,
         }
     }
@@ -646,6 +689,10 @@ pub struct UiState {
     pub hidden_panels: u8,
     /// "Don't show again" in the warning before deleting pages that contain objects.
     pub skip_delete_pages_warning: bool,
+    /// The printer chosen last in the Print dialog; empty for none yet.
+    pub print_printer: String,
+    /// The section of the Print dialog shown last, by its id; empty for the first.
+    pub print_section: String,
     /// The Pages panel's parents part as its divider was last dragged, and the height the two
     /// parts shared then (None: a few rows).
     pub pages_parents_height: Option<[f32; 2]>,
@@ -661,6 +708,12 @@ pub struct UiState {
     /// The rows selected in the list panels (styles, swatches, layers), per document (session-only).
     #[serde(skip)]
     pub lists: crate::list_select::ListSelections,
+    /// The marker selected on the Gradient panel's ramp, and whether its stop takes the next swatch clicked (session-only).
+    #[serde(skip)]
+    pub gradient_stop: crate::gradient_stop::StopSelection,
+    /// The Color Theme panel's tab, its Create fields and what it keeps for the theme shown (session-only).
+    #[serde(skip)]
+    pub color_theme: crate::panels::color_theme::ThemePanel,
     /// Which style groups the style panels show open, by kind and group path; a group not here is open (session-only).
     #[serde(skip)]
     pub style_groups_open: std::collections::HashMap<(designcraft_doc::StyleKind, String), bool>,
@@ -700,6 +753,7 @@ pub struct UiState {
     pub relink_search_folder: bool,
     /// View › Proof Colors and View › Proof Setup.
     pub proof_colors: bool,
+    #[serde(with = "prefs::saved_proof")]
     pub proof_setup: designcraft_color::cms::ProofSetup,
     /// Edit › Spelling › Dynamic Spelling: misspelled words underlined on the canvas.
     pub dynamic_spelling: bool,
@@ -719,6 +773,12 @@ pub struct UiState {
     pub color_picker_component: String,
     /// The Color panel shows the colour wheel under its channels instead of the spectrum.
     pub color_panel_wheel: bool,
+    /// The Color panel's colour model (`cmyk`, `rgb`, `hsb` or `lab`); empty follows the document's intent.
+    pub color_panel_mode: String,
+    /// The Color panel's sliders move together without Shift.
+    pub color_sliders_tandem: bool,
+    /// The Gradient panel shows its Gradient Fill box, Type, Location, Opacity and Angle.
+    pub gradient_panel_options: bool,
     /// Preferences › General › Interface Language: built-in codes are listed in `i18n::LANGUAGES`,
     /// and optional `craft-i18n`-backed codes (such as `"tr"`) are accepted when their catalog is
     /// embedded (`i18n::is_supported_language`).
@@ -749,6 +809,8 @@ pub struct UiState {
     /// View › Separations Preview: the plate shown and the ink limit; `None` is off.
     #[serde(skip)]
     pub separations: Option<separations::Separations>,
+    /// How the Swatches panel shows its list, in every document.
+    pub swatches_view: crate::panels::swatches::SwatchesView,
     /// View › Display Performance.
     pub display_quality: designcraft_render::DisplayQuality,
     /// Preferences › Interface › UI scaling (1 = 100%).
@@ -996,6 +1058,9 @@ impl Default for UiState {
             story_editor_paragraph_marks: false,
             color_picker_component: "r".into(),
             color_panel_wheel: false,
+            color_panel_mode: String::new(),
+            color_sliders_tandem: false,
+            gradient_panel_options: true,
             scripts: vec![
                 ("Number the pages".into(), "# A page-number frame at the bottom of the current page.\nframe.create {\"rect\": [288, 740, 324, 760], \"content\": \"text\", \"text\": \"\"}\ntext.select {\"story\": \"$0.story\", \"anchor\": 0, \"focus\": 0}\ntext.insert {\"text\": \"\\ue000\", \"raw\": true}".into()),
                 ("Two-column grid".into(), "# Four text frames in a 2 × 2 grid.\nframe.grid {\"rect\": [36, 36, 576, 756], \"cols\": 2, \"rows\": 2, \"gutter\": 12}".into()),
@@ -1007,14 +1072,19 @@ impl Default for UiState {
             flattener_ignore_overrides: false,
             hidden_panels: 0,
             skip_delete_pages_warning: false,
+            print_printer: String::new(),
+            print_section: String::new(),
             pages_parents_height: None,
             pages_selected_parent: None,
             pages_selection: None,
             lists: Default::default(),
+            gradient_stop: Default::default(),
+            color_theme: Default::default(),
             style_groups_open: Default::default(),
             style_current_shown: Default::default(),
             style_announcement: None,
             pages_panel: Default::default(),
+            swatches_view: Default::default(),
             special_characters_grid: false,
             paragraph_menu: None,
             paragraph_menu_asked: false,
@@ -1121,6 +1191,13 @@ impl Default for UiState {
 }
 
 impl UiState {
+    /// The guides the canvas draws, which are also those Print Visible Guides prints: none outside the Normal screen mode,
+    /// and the baseline grid only along with the others.
+    pub(crate) fn shown_guides(&self) -> ShownGuides {
+        let rulers = self.guides && self.screen_mode == ScreenMode::Normal;
+        ShownGuides { rulers, baseline_grid: rulers && self.baseline_grid }
+    }
+
     /// Copies the live view switches into the snap engine's view.
     pub fn snap_view(&self) -> SnapView {
         SnapView {

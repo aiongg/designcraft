@@ -530,6 +530,7 @@ pub(super) fn handle_input(app: &mut DesignApp, ui: &mut egui::Ui, resp: &egui::
         let up = e.kind == PointerKind::Up;
         let size_before = if up { selected_table_size(&app.session) } else { None };
         app.session.committed_table_gesture = None;
+        app.session.committed_result = None;
         let result = app.session.pointer(&e, vi);
         let committed = app.session.committed_table_gesture.take().filter(|_| up);
         let gesture = committed.or_else(|| if up { duplicated_tracks(size_before, selected_table_size(&app.session)) } else { None });
@@ -541,6 +542,14 @@ pub(super) fn handle_input(app: &mut DesignApp, ui: &mut egui::Ui, resp: &egui::
                 Some(text) => {
                     let text = crate::i18n::tr(&app.ui.language, text).to_string();
                     app.status_announced(text);
+                }
+                // So is a click the Eyedropper or the Color Theme tool refuses, and a drag a gradient tool does; a drag is
+                // refused again at every move, which is said once.
+                None if matches!(app.session.tool_id(), "eyedropper" | crate::panels::color_theme::ID | "gradientSwatch" | "gradientFeather") => {
+                    let text = crate::i18n::tr(&app.ui.language, &err).to_string();
+                    if e.kind != PointerKind::Drag || app.ui.status != text {
+                        app.status_announced(text);
+                    }
                 }
                 None => app.status(err),
             }
@@ -575,6 +584,8 @@ pub(super) fn handle_input(app: &mut DesignApp, ui: &mut egui::Ui, resp: &egui::
             };
             let text = crate::i18n::tr(&app.ui.language, msg).replace("{n}", &n.to_string());
             craft_ui_widgets::contract::announce(ui.ctx(), text, craft_ui_widgets::contract::Politeness::Polite);
+        } else {
+            super::gradient_status::after_pointer(app, e.kind, vi);
         }
     }
     app.after_engine();
@@ -755,8 +766,8 @@ fn announce_table_move(app: &DesignApp, ctx: &egui::Context, before: TableSelect
     craft_ui_widgets::contract::announce(ctx, text, craft_ui_widgets::contract::Politeness::Polite);
 }
 
-/// A key for the active tool (caret movement, nudging, Backspace); Escape it leaves alone
-/// deselects.
+/// A key for the active tool (caret movement, nudging, Backspace); Escape it leaves alone hides the Color Theme
+/// panel of its tool, else deselects.
 fn tool_key(app: &mut DesignApp, key: egui::Key, modifiers: egui::Modifiers, vi: designcraft_engine::ViewInfo) {
     let k = match key {
         egui::Key::ArrowLeft => ToolKey::Left,
@@ -778,7 +789,7 @@ fn tool_key(app: &mut DesignApp, key: egui::Key, modifiers: egui::Modifiers, vi:
     // An Escape the tool did not take deselects, as everywhere else, only with no gesture in progress.
     let busy = app.session.tool_busy();
     let handled = app.session.tool_key(k, m, vi).unwrap_or(false);
-    if !handled && k == ToolKey::Escape && !busy {
+    if !handled && k == ToolKey::Escape && !busy && !crate::panels::color_theme::escape(app) {
         let _ = app.run("edit.deselectAll", json!({}));
     }
     app.after_engine();

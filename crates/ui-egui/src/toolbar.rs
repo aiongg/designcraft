@@ -36,6 +36,25 @@ fn view_command_of(tool: &str) -> Option<&'static str> {
     }
 }
 
+/// The command that opens a tool's options, which a double click on it runs.
+fn options_command_of(tool: &str) -> Option<&'static str> {
+    match tool {
+        "eyedropper" => Some("app.eyedropperOptions"),
+        "colorTheme" => Some("app.colorThemeOptions"),
+        _ => None,
+    }
+}
+
+/// The command a double-clicked gradient tool runs: Gradient Swatch opens the Gradient panel, Gradient Feather the
+/// Effects dialog on its page.
+fn gradient_command_of(tool: &str) -> Option<(&'static str, Value)> {
+    match tool {
+        "gradientSwatch" => Some(("window.panel", json!({"panel": "gradient"}))),
+        "gradientFeather" => Some(("effects.dialog", json!({"page": "gradientFeather"}))),
+        _ => None,
+    }
+}
+
 /// D and Shift+X act on text when colour edits do ([`crate::panels::colors_affect_text`]) or a
 /// text selection is kept, also the one that started a drag across cells: they have no cell route.
 fn color_keys_affect_text(app: &DesignApp) -> bool {
@@ -71,7 +90,7 @@ pub(crate) fn apply_color(app: &mut DesignApp) -> Result<Value, String> {
 }
 
 /// Apply Gradient (.): the gradient applied last, else the document's first gradient swatch, else
-/// a new white-to-black gradient (InDesign's default), on the fill or stroke in front.
+/// a new white-to-black gradient (the document's default one), on the fill or stroke in front.
 pub(crate) fn apply_gradient(app: &mut DesignApp) -> Result<Value, String> {
     let st = app.session.active().ok_or("no document")?;
     let known = app
@@ -84,11 +103,12 @@ pub(crate) fn apply_gradient(app: &mut DesignApp) -> Result<Value, String> {
     if let Some(sw) = known {
         return crate::panels::apply_swatch(app, stroke, &sw, None);
     }
+    let mut params = crate::gradient_stop::gradient_json(&st.doc.default_gradient());
+    params["target"] = json!(if stroke { "stroke" } else { "fill" });
     if crate::panels::colors_affect_text(app) {
-        return Err("no gradient to apply yet: make one in the Gradient panel".into());
+        params["text"] = json!(true);
     }
-    let stops = json!([{"location": 0, "color": "#ffffff"}, {"location": 100, "color": "#000000"}]);
-    let r = app.run("object.gradient", json!({"stops": stops, "target": if stroke { "stroke" } else { "fill" }}))?;
+    let r = app.run("object.gradient", params)?;
     if let Some(sw) = r["swatch"].as_str() {
         app.ui.last_gradient = Some(sw.to_string());
     }
@@ -164,17 +184,16 @@ pub(crate) fn tool_catalog(lang: &str, keymap: &craft_keymap::Keymap) -> Option<
 /// fill and stroke pair, Formatting affects container or text, the apply buttons, View Options and the Screen Mode.
 /// The same commands, tool state and dialogs as the native panel.
 mod framework {
-    use super::{VIEW_OPTIONS, transform_dialog_of, view_command_of};
+    use super::{VIEW_OPTIONS, gradient_command_of, options_command_of, transform_dialog_of, view_command_of};
     use crate::DesignApp;
     use crate::framework_transform::{self as kit, MenuRow};
     use crate::theme::Tokens;
-    use craft_behavior::Mixed;
-    use craft_color_ui::ui::{Paint, PairWell, SwatchPair, Well};
-    use craft_theme::{ControlSize, Srgba};
+    use crate::widgets::fill_stroke::FillStrokeProxy;
+    use craft_theme::ControlSize;
     use craft_ui_panels::docking::{DockGrid, DockSizes};
     use craft_ui_panels::rails::{LastUsed, RailDensity, RailFooter, RailTool, ToolRail, ToolSlot};
     use craft_ui_widgets::buttons::{ButtonOutput, IconButton};
-    use craft_ui_widgets::contract::{Bind, Pad, Props as _, Show as _, ShowContainer as _, Tracked, Trigger};
+    use craft_ui_widgets::contract::{Pad, Props as _, Show as _, ShowContainer as _, Tracked, Trigger};
     use craft_ui_widgets::display::Divider;
     use craft_ui_widgets::layout::RowAlign;
     use craft_ui_widgets::layout_components::{Row, Stack};
@@ -292,26 +311,40 @@ mod framework {
                     });
                     let out = rail(cols).show_rail(ui, |ui, at| footer(app, ui, at));
                     if let Some(at) = out.select {
-                        app.select_tool(all[usize::from(at)].id);
-                    }
-                    // A double click: Polygon Settings for a polygon tool, a transform tool's Object › Transform dialog,
-                    // Actual Size for the Zoom tool and Fit Spread in Window for the Hand tool.
-                    if let Some(at) = out.double_clicked {
                         let id = all[usize::from(at)].id;
-                        if let Some(cmd) = view_command_of(id) {
-                            crate::menus::activate(app, cmd, &Value::Null);
+                        app.select_tool(id);
+                        // Shift+Enter on the focused tool, the keyboard's double click; a Shift+click only selects.
+                        if let Some(options) = options_command_of(id)
+                            && ui.input(|i| i.modifiers.shift_only() && !i.pointer.any_released())
+                        {
+                            crate::menus::activate(app, options, &Value::Null);
                         }
-                        if matches!(id, "polygon" | "polygonFrame") {
-                            let cur = app.session.execute("tool.polygonSettings", &json!({})).unwrap_or_default();
-                            app.ui.dialog = Some(crate::dialogs::Dialog::new("polygonSettings", cur));
-                        }
-                        if let Some(cmd) = transform_dialog_of(id) {
-                            crate::menus::activate(app, cmd, &Value::Null);
-                        }
+                    }
+                    if let Some(at) = out.double_clicked {
+                        double_clicked(app, all[usize::from(at)].id);
                     }
                 });
             });
         });
+    }
+
+    /// What a double click on the tool `id` does: Polygon Settings for a polygon tool, the options of the Eyedropper and
+    /// of the Color Theme tool, a transform tool's Object › Transform dialog, Actual Size for the Zoom tool, Fit Spread in
+    /// Window for the Hand tool, and the Gradient panel or the Effects dialog for the gradient tools.
+    fn double_clicked(app: &mut DesignApp, id: &str) {
+        if matches!(id, "polygon" | "polygonFrame") {
+            let cur = app.session.execute("tool.polygonSettings", &json!({})).unwrap_or_default();
+            app.ui.dialog = Some(crate::dialogs::Dialog::new("polygonSettings", cur));
+        } else if let Some(options) = options_command_of(id) {
+            crate::menus::activate(app, options, &Value::Null);
+        } else if let Some(cmd) = view_command_of(id).or_else(|| transform_dialog_of(id)) {
+            crate::menus::activate(app, cmd, &Value::Null);
+        } else if let Some((cmd, params)) = gradient_command_of(id) {
+            // `window.panel` closes a flyout that is open; here the panel stays.
+            if cmd != "window.panel" || app.ui.docking_flyout.as_deref() != Some("gradient") {
+                crate::menus::activate(app, cmd, &params);
+            }
+        }
     }
 
     /// What an apply button paints: the colour applied last, a gradient, or None.
@@ -332,7 +365,7 @@ mod framework {
                 0 => {
                     painter.rect_filled(chip, 0.0, if self.last { Color32::from_rgb(self.r, self.g, self.b) } else { Color32::BLACK });
                 }
-                1 => crate::widgets::paint_chip(painter, chip, None, Some((Color32::WHITE, Color32::BLACK))),
+                1 => crate::widgets::paint_chip(painter, chip, None, crate::widgets::ChipGradient::of(&designcraft_color::Gradient::default())),
                 _ => crate::widgets::paint_chip(painter, chip, None, None),
             }
         }
@@ -358,95 +391,37 @@ mod framework {
 
     /// An icon button of the panel's artwork `icon` at the small icon side (`crate::icons::small_side`), named and tipped
     /// `label`, on while `on`.
-    fn button(ui: &mut Ui, key: &str, icon: &'static str, label: &str, on: bool) -> ButtonOutput {
+    fn button(ui: &mut Ui, key: &str, icon: &'static str, label: &str, on: bool, enabled: bool) -> ButtonOutput {
         IconButton::new(IconSpec::svg(crate::icons::id(icon)))
             .id(egui::Id::unique(("tools-footer", key)))
             .label(label.to_owned())
             .tooltip(label.to_owned())
             .selected(on)
+            .enabled(enabled)
             .size(ControlSize::Sm)
             .glyphs(GlyphRole::Tool)
             .show(ui)
-    }
-
-    /// What a well shows for swatch `name`: no paint for the None swatch, else its colour (see [`well_color`]).
-    fn paint_of(doc: Option<&designcraft_doc::Document>, name: &str) -> Paint {
-        if name == designcraft_color::swatch::NONE { Paint::None } else { Paint::Solid(well_color(doc, name)) }
-    }
-
-    /// The colour a swatch shows on a well: its colour, a gradient's first stop, or clear for None.
-    fn well_color(doc: Option<&designcraft_doc::Document>, name: &str) -> Srgba {
-        let (color, gradient) = doc.map_or((None, None), |d| crate::widgets::swatch_colors(d, name, 1.0));
-        color
-            .or(gradient.map(|(first, _)| first))
-            .map_or(Srgba::new(0.0, 0.0, 0.0, 0.0), |c| Srgba::rgb(f32::from(c.r()) / 255.0, f32::from(c.g()) / 255.0, f32::from(c.b()) / 255.0))
     }
 
     /// The area under the tools (InDesign 2026 §3 group 5).
     fn footer(app: &mut DesignApp, ui: &mut Ui, at: RailFooter) {
         let lang = app.ui.language.clone();
         let tr = |s: &str| crate::i18n::tr(&lang, s).to_owned();
-        let target = crate::panels::color_target(app);
         let doc = app.session.active().map(|d| d.doc.clone());
-        let stroke_front = app.ui.stroke_front;
-        let text_mode = crate::panels::colors_affect_text(app) || app.ui.formatting_affects_text;
-        let (fill_sw, stroke_sw) = match &target {
-            Some((fill, _, stroke, _)) => (fill.clone(), stroke.clone()),
-            // Nothing selected: the colours new shapes are drawn with.
-            None => doc.as_ref().map_or(("[None]".to_string(), "[Black]".to_string()), |d| {
-                (d.settings.new_object.fill.clone(), d.settings.new_object.stroke.clone())
-            }),
-        };
+        let (text_mode, choice) = crate::panels::affects_text_choice(app);
+        let proxy = FillStrokeProxy::new(app, egui::Id::unique("tools-fill-stroke")).toolbox();
         Stack::new().fill_width().show(ui, |ui, _| {
-            // The Fill and Stroke proxy with Default Fill and Stroke and Swap over it; a click brings a box to the
-            // front, a double click opens the Color Picker for it.
-            let active = if stroke_front { Well::Secondary } else { Well::Primary };
-            // The rail has no padding (see `show`): the footer's members sit at the middle of the column, under the
-            // buttons, and the pair, wider than a dense button, keeps its whole width inside the column.
-            Row::new().fill_width().align(RowAlign::Center).show(ui, |ui, _| {
-                let wells = [
-                    // A None swatch shows the "no colour" face, as the native panel's red slash did.
-                    PairWell::paint(tr("Fill (X)"), Mixed::Same(paint_of(doc.as_deref(), &fill_sw))),
-                    PairWell::paint(tr("Stroke (X)"), Mixed::Same(paint_of(doc.as_deref(), &stroke_sw))).ring(true),
-                ];
-                let pair = SwatchPair::new(tr("Fill and Stroke"), wells, Bind::given(active))
-                    .id(egui::Id::unique("tools-fill-stroke"))
-                    .default_button(tr("Default Fill and Stroke (D)"))
-                    .swap_button(tr("Swap Fill and Stroke (Shift+X)"))
-                    .popover(false)
-                    .show(ui);
-                if pair.defaults {
-                    let _ = app.run("color.defaultFillStroke", json!({}));
-                }
-                if pair.swap {
-                    let _ = app.run("color.swapFillStroke", json!({}));
-                }
-                if pair.activated {
-                    app.ui.stroke_front = pair.active == Well::Secondary;
-                }
-                if let Some(well) = pair.double_clicked {
-                    let stroke = well == Well::Secondary;
-                    let current = if stroke { &stroke_sw } else { &fill_sw };
-                    let mut fields = crate::panels::swatches::picker_fields(doc.as_ref().and_then(|d| d.resolve_color(current, 1.0)), stroke);
-                    fields["text"] = json!(crate::panels::colors_affect_text(app));
-                    if crate::panels::colors_affect_cells(app) {
-                        fields["cells"] = json!(true);
-                        fields["edges"] = crate::panels::cell_stroke_edges(app);
-                    }
-                    // A stroke with no edge chosen in the Stroke panel has nothing to edit.
-                    let no_edge = stroke && crate::panels::colors_affect_cells(app) && crate::panels::chosen_cell_stroke_edges(app).is_err();
-                    if !no_edge {
-                        app.ui.dialog = Some(crate::dialogs::Dialog::new("colorPicker", fields));
-                    }
-                }
-            });
+            // The Fill and Stroke boxes with Default Fill and Stroke and Swap over them. The rail has no padding (see
+            // `show`): the footer's members sit at the middle of the column, under the buttons, and the pair, wider than a
+            // dense button, keeps its whole width inside the column.
+            Row::new().fill_width().align(RowAlign::Center).show(ui, |ui, _| proxy.show(ui).run(app));
             // Formatting affects container / text: side by side in two columns; in one, the two buttons don't fit the
             // rail's width beside each other (the second was clipped off the rail and took no pointer), so they stack.
             let mut formatting = |ui: &mut Ui| {
                 for (k, (icon, tip)) in
                     [("format-container", "Formatting affects container (J)"), ("format-text", "Formatting affects text (J)")].into_iter().enumerate()
                 {
-                    if button(ui, icon, icon, &tr(tip), text_mode == (k == 1)).clicked() {
+                    if button(ui, icon, icon, &tr(tip), text_mode == (k == 1), choice).clicked() {
                         let _ = app.run("app.formattingAffectsText", json!({"on": k == 1}));
                     }
                 }
@@ -460,10 +435,10 @@ mod framework {
             });
             // Apply Color / Apply Gradient / Apply None: three buttons in two columns, as InDesign lays them out; one
             // with the kind in front, and a menu of the three, in one column.
-            let front_sw = if stroke_front { &stroke_sw } else { &fill_sw };
-            let front_kind = match doc.as_ref() {
-                Some(_) if front_sw == designcraft_color::swatch::NONE => 2,
-                Some(d) if designcraft_color::swatch::resolve_gradient(&d.swatches, front_sw).is_some() => 1,
+            let front = proxy.wells().slot(app.ui.stroke_front).map(|paint| paint.swatch.as_str());
+            let front_kind = match (doc.as_ref(), front) {
+                (Some(_), Some(designcraft_color::swatch::NONE)) => 2,
+                (Some(d), Some(name)) if designcraft_color::swatch::resolve_gradient(&d.swatches, name).is_some() => 1,
                 _ => 0,
             };
             let applies: [(&str, &str); 3] =
@@ -531,7 +506,7 @@ mod framework {
                 }
             }
             Row::new().fill_width().align(RowAlign::Center).show(ui, |ui, _| {
-                let opener = button(ui, "view-options", "view-options", &label, false);
+                let opener = button(ui, "view-options", "view-options", &label, false, true);
                 if let Some(id) = kit::menu(ui, egui::Id::unique("tools-view-options"), &label, &opener, &groups) {
                     let _ = app.run(id, json!({}));
                 }
@@ -545,11 +520,11 @@ mod framework {
             if at.columns > 1 {
                 let normal = mode == crate::ScreenMode::Normal;
                 Row::new().fill_width().align(RowAlign::Center).show(ui, |ui, _| {
-                    if button(ui, "screen-normal", "screen-normal", &tr("Normal"), normal).clicked() {
+                    if button(ui, "screen-normal", "screen-normal", &tr("Normal"), normal, true).clicked() {
                         screen = Some("normal");
                     }
                     let other = format!("{} (W)", tr("Preview"));
-                    let out = button(ui, "screen-mode", "screen-preview", &other, !normal);
+                    let out = button(ui, "screen-mode", "screen-preview", &other, !normal, true);
                     if out.clicked() {
                         screen = Some("preview");
                     }
@@ -560,7 +535,7 @@ mod framework {
                 let preview = mode == crate::ScreenMode::Preview;
                 let label = tr(if preview { "Preview (W)" } else { "Normal (W)" });
                 Row::new().fill_width().align(RowAlign::Center).show(ui, |ui, _| {
-                    let out = button(ui, "screen-mode", if preview { "screen-preview" } else { "screen-normal" }, &label, true);
+                    let out = button(ui, "screen-mode", if preview { "screen-preview" } else { "screen-normal" }, &label, true, true);
                     if out.clicked() {
                         let _ = app.run("view.togglePreview", json!({}));
                     }
@@ -1494,6 +1469,19 @@ mod framework_tests {
     #[test]
     fn installed_formatting_and_screen_mode_buttons_run_their_commands() {
         let mut h = harness();
+        // Where colour goes is a choice for a text frame, as in the panels: with nothing selected there is none.
+        let choice = |h: &Harness<'_, Rig>| {
+            let panel = h.state().panel.expect("the Tools panel");
+            let label = tr(h, "Formatting affects text (J)");
+            let button = h.query_all_by_label(&label).find(|n| BUTTONS.contains(&n.accesskit_node().role()) && panel.contains(n.rect().center()));
+            !button.expect("the button").accesskit_node().is_disabled()
+        };
+        assert!(!choice(&h));
+        let app = &mut h.state_mut().app;
+        let frame = app.run("frame.create", json!({"rect": [72, 72, 300, 200], "content": "text", "text": "One"})).unwrap()["id"].clone();
+        app.run("selection.set", json!({"ids": [frame]})).unwrap();
+        idle(&mut h, 3);
+        assert!(choice(&h));
         // Both are the app's own commands, which the engine's journal does not record: their outcome is the app state.
         assert!(!h.state().app.ui.formatting_affects_text);
         let text = control(&h, &tr(&h, "Formatting affects text (J)"), BUTTONS);

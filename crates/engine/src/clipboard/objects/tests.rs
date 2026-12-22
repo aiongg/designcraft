@@ -13,7 +13,7 @@ use super::{from_objects, to_objects};
 use crate::clipboard::ClipSnapshot;
 
 fn swatch(name: &str, value: SwatchValue) -> Swatch {
-    Swatch { name: name.into(), value, locked: false, named: true, hidden: false }
+    Swatch { name: name.into(), value, locked: false, named: true, hidden: false, imported: false, mixed: None }
 }
 
 fn item(d: &mut Document, shape: Shape, path: PathData, xf: Affine) -> Item {
@@ -374,9 +374,10 @@ fn fill_and_stroke_paint_opacities_round_trip_as_their_levels() {
     assert!(close(opacity(&p.fills[0]), 0.4) && close(opacity(&p.strokes[0].paint), 1.0), "{p:?}");
 }
 
-/// A swatch name the destination has keeps the destination's definition.
+/// An object from another app keeps its colour where the destination has its swatch's name for another colour: the swatch
+/// comes in under a numbered name, and the destination's keeps its definition.
 #[test]
-fn a_clashing_swatch_name_keeps_the_destinations_colour() {
+fn a_clashing_swatch_name_is_numbered_and_both_keep_their_colours() {
     let mut payload = co::Payload::new(co::Generator::default());
     let red = super::write::colour(Color::rgb(1.0, 0.0, 0.0));
     payload.swatches = vec![co::Swatch {
@@ -401,7 +402,7 @@ fn a_clashing_swatch_name_keeps_the_destinations_colour() {
     let ids = s.execute("edit.paste", &json!({})).unwrap()["ids"].clone();
     let d = &s.doc().unwrap().doc;
     let it = d.item(ItemId(ids[0].as_u64().unwrap())).unwrap();
-    assert_eq!(it.fill.swatch, "Brand");
+    assert_eq!((it.fill.swatch.as_str(), d.resolve_color("Brand 2", 1.0)), ("Brand 2", Some(Color::rgb(1.0, 0.0, 0.0))));
     assert_eq!(d.resolve_color("Brand", 1.0), Some(Color::rgb(0.0, 0.0, 1.0)));
     assert_eq!(d.swatches.iter().filter(|w| w.name == "Brand").count(), 1);
 }
@@ -447,4 +448,29 @@ fn grey_is_light_in_the_payload_and_ink_in_the_document() {
     let co::NodeKind::Path(p) = &payload.nodes[0].kind else { panic!("a path: {:?}", payload.nodes[0].kind) };
     let co::Paint::Solid(s) = &p.fills[0] else { panic!("a solid fill: {:?}", p.fills) };
     assert_eq!((s.colour.space, s.colour.components.as_slice()), (co::ColourSpace::Gray, [0.0].as_slice()), "full ink is black");
+}
+
+/// A gradient of Lab stops stays Lab; beside a CMYK stop a Lab one takes the inks the document prints it in.
+#[test]
+fn a_gradient_keeps_lab_stops_or_gives_them_the_documents_inks() {
+    let _settings = crate::colormgmt::lock_settings();
+    let (vivid, dark) = (Color::lab(70.0, 80.0, 60.0), Color::lab(20.0, -10.0, 5.0));
+    let ink = Color::cmyk(0.0, 0.2, 0.9, 0.0);
+    let sent = |stops: [Color; 2]| {
+        let mut d = Document::new(&NewDocument::default());
+        let stops = vec![GradientStop::new(0.0, stops[0]), GradientStop::new(1.0, stops[1])];
+        d.swatches.push(swatch("Fade", SwatchValue::Gradient { gradient: Gradient { kind: GradientKind::Linear, stops } }));
+        let mut it = item(&mut d, Shape::Rectangle, shapes::rectangle(Rect::new(0.0, 0.0, 10.0, 10.0)), Affine::IDENTITY);
+        it.fill = Fill::swatch("Fade");
+        d.insert_item(SpreadRef::Doc(0), it, None).unwrap();
+        let payload = to_objects(&ClipSnapshot { doc: Arc::new(d), origin: 0.0, copy: None }, &designcraft_compose::Cache::new());
+        let (pasted, _) = round_trip(&payload);
+        let g = designcraft_color::swatch::resolve_gradient(&pasted.swatches, &items(&pasted)[0].fill.swatch).unwrap();
+        [g.stops[0].color, g.stops[1].color]
+    };
+    assert_eq!(sent([vivid, dark]), [vivid, dark]);
+    let [Color::Cmyk { c, m, y, k }, other] = sent([dark, ink]) else { panic!("one colour space") };
+    let printed = dark.to_cmyk_managed(designcraft_color::cms::active_settings().intent);
+    assert!([c, m, y, k].iter().zip(printed).all(|(a, b)| (a - b).abs() < 1e-3), "{:?} for {printed:?}", [c, m, y, k]);
+    assert!(matches!(other, Color::Cmyk { .. }));
 }

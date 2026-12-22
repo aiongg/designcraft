@@ -31,6 +31,8 @@ pub struct Sheet {
     /// The PDF page's area in spread coordinates: the spread's trim plus the document bleed.
     pub area: Rect,
     pub plates: Plates,
+    /// Which plates are varnishes, indexed by [`InkId::index`].
+    pub varnish: Vec<bool>,
     /// The printing condition the composite converts process plates through.
     cms: CmsConversion,
     /// Export warnings, and one when the resolution was lowered to fit the plate size.
@@ -57,13 +59,25 @@ fn sheet_area(doc: &Document, si: usize) -> Option<Rect> {
     Some(Rect::new(trim.x0 - l, trim.y0 - b[0], trim.x1 + r, trim.y1 + b[1]))
 }
 
-/// The print profile: the working CMYK space's output intent, as PDF/X-4 export embeds it.
-fn printing_condition() -> (Fallback, CmsConversion) {
-    let Ok(intent) = designcraft_color::cms::active().output_intent() else { return (Fallback::Fogra39, CmsConversion::fogra39()) };
+/// The print profile: the CMYK space's output intent in `cms`, as PDF/X-4 export embeds it.
+pub(crate) fn printing_condition(cms: &designcraft_color::cms::Cms) -> (Fallback, CmsConversion) {
+    let Ok(intent) = cms.output_intent() else { return (Fallback::Fogra39, CmsConversion::fogra39()) };
     match CmsConversion::new(&intent.icc) {
         Ok(cms) => (Fallback::Profile(Arc::from(intent.icc.as_ref())), cms),
         Err(_) => (Fallback::Fogra39, CmsConversion::fogra39()),
     }
+}
+
+/// The warning that a `sheet` was separated at `used` dpi because `dpi`, which `wanted` puts into
+/// words, would pass `max_pixels` per plate or the renderer's side limit, which holds `along`.
+/// `None` unless `used` is more than a tenth lower, so that the two differ at one decimal place.
+pub(crate) fn lowered(used: f32, dpi: f32, wanted: &str, sheet: &str, max_pixels: f32, along: &str) -> Option<String> {
+    (used < dpi - 0.1).then(|| {
+        format!(
+            "separated at {used:.1} dpi, not {wanted}: at that resolution the {sheet} would be more than {:.0} megapixels per plate or 8192 pixels {along}",
+            max_pixels / 1.0e6
+        )
+    })
 }
 
 /// The Export PDF settings that change what a page prints.
@@ -96,27 +110,29 @@ pub fn separate(doc: &Document, cache: &Cache, si: usize, dpi: f32, print: &Prin
     let report = crate::cmd::print_pdf(doc, cache, &opts, print.flatten.as_ref())?;
     let asked = dpi;
     let dpi = if dpi.is_finite() { dpi.clamp(MIN_DPI, MAX_DPI) } else { MIN_DPI };
-    let (fallback, cms) = printing_condition();
+    let (fallback, cms) = printing_condition(&designcraft_color::cms::active());
     let plates = craft_prepress::plates(&report.bytes, 0, dpi, &Options { overprint: true, fallback })
         .map_err(|e| EngineError::Other(format!("separations: {e}")))?;
     let mut warnings = report.warnings;
     // Total-ink checks depend on resolution (a thin rich-black rule averages under the limit at a
     // low one), so a resolution lowered to fit the plate size is said, not only reported.
-    // More than a tenth of a dpi lower, so the two values differ at one decimal place.
-    if plates.dpi < dpi - 0.1 {
-        // A request outside the range was clamped first; that one is said too.
-        let wanted = if asked == dpi { format!("the {dpi:.1} dpi asked for") } else { format!("{dpi:.1} dpi ({asked} dpi was asked for)") };
-        warnings.push(format!(
-            "separated at {:.1} dpi, not {wanted}: at that resolution the spread would be more than {:.0} megapixels per plate or 8192 pixels a side",
-            plates.dpi,
-            craft_prepress::MAX_PLATE_PIXELS / 1.0e6
-        ));
+    // A request outside the range was clamped first; that one is said too.
+    let wanted = if asked == dpi { format!("the {dpi:.1} dpi asked for") } else { format!("{dpi:.1} dpi ({asked} dpi was asked for)") };
+    if let Some(warning) = lowered(plates.dpi, dpi, &wanted, "spread", craft_prepress::MAX_PLATE_PIXELS, "a side") {
+        warnings.push(warning);
     } else if asked != dpi {
         // Clamped to the supported range and kept there: the plate size isn't the reason.
         let bound = if dpi >= MAX_DPI { "the most" } else { "the least" };
         warnings.push(format!("separated at {dpi:.1} dpi, {bound} supported: {asked} dpi was asked for"));
     }
-    Ok(Sheet { spread: si, area, plates, cms, warnings })
+    let mut varnish = vec![false; plates.inks.len()];
+    for id in designcraft_pdf::inks::varnishes(doc).filter_map(|name| plates.inks.lookup(name)) {
+        // The process inks come first and are never varnishes.
+        if let Some(v) = varnish.get_mut(id.index()).filter(|_| id.index() >= Process::ALL.len()) {
+            *v = true;
+        }
+    }
+    Ok(Sheet { spread: si, area, plates, varnish, cms, warnings })
 }
 
 /// The process ink a plate name denotes in any case, after [`craft_prepress::normalize_name`].
@@ -171,15 +187,13 @@ impl Sheet {
     /// The preview as opaque RGBA8 (`plates.width` × `plates.height`) of the inks `shown`
     /// marks (as [`Sheet::shown`] gives it; inks past its end are shown, so `&[]` shows every
     /// ink): one ink alone as gray film (black is 100%), several in their own colours, every ink
-    /// as the composite, and none as paper white. With `ink_limit` (percent of total ink) that
+    /// as the composite, and none as paper white. Several inks draw a varnish clear. With `ink_limit` (percent of total ink) that
     /// image turns gray and the areas over the limit show in [`OVER_LIMIT`]; the limit counts
     /// every ink, shown or not, as the press lays them all down.
     pub fn image(&self, shown: &[bool], ink_limit: Option<f32>) -> Vec<u8> {
         let p = &self.plates;
         let on: Vec<InkId> = p.inks.iter().map(|(id, _)| id).filter(|id| shown.get(id.index()).copied().unwrap_or(true)).collect();
-        let mut rgb = if on.len() == p.inks.len() {
-            p.composite(&[], &self.cms)
-        } else if on.is_empty() {
+        let mut rgb = if on.is_empty() {
             let len = (p.width as usize).checked_mul(p.height as usize).and_then(|n| n.checked_mul(3)).unwrap_or(0);
             vec![255; len]
         } else if let [id] = on[..]
@@ -187,7 +201,13 @@ impl Sheet {
         {
             plane.iter().flat_map(|t| [255 - t; 3]).collect()
         } else {
-            p.composite(shown, &self.cms)
+            let mut drawn = vec![false; p.inks.len()];
+            for i in on.iter().map(|id| id.index()).filter(|i| !self.varnish.get(*i).copied().unwrap_or(false)) {
+                if let Some(d) = drawn.get_mut(i) {
+                    *d = true;
+                }
+            }
+            p.composite(&drawn, &self.cms)
         };
         if let Some(limit) = ink_limit.filter(|l| l.is_finite()) {
             for px in rgb.as_chunks_mut::<3>().0 {
@@ -266,6 +286,23 @@ mod tests {
         let inked = img.as_chunks::<4>().0.iter().filter(|px| px[0] < 128).count();
         let square = (100.0 * f64::from(sheet.plates.dpi) / 72.0).powi(2);
         assert!((inked as f64 - square).abs() < square * 0.1, "{inked} dark pixels, the square has {square}");
+    }
+
+    /// A varnish leaves every composite as it is without the varnish, whichever other plates show, and is film alone.
+    #[test]
+    fn composites_draw_a_varnish_clear_and_its_own_plate_shows_it() {
+        let mut s = document();
+        let id = s.execute("frame.create", &json!({"rect": [250, 72, 350, 172]})).unwrap()["id"].clone();
+        s.execute("object.fill", &json!({"swatch": "Gold", "ids": [id]})).unwrap();
+        s.execute("ink.options", &json!({"ink": "Gold", "varnish": true})).unwrap();
+        let sheet = sheet(&s);
+        let gold = sheet.ink("Gold").unwrap();
+        assert!(sheet.plates.plane(gold).unwrap().iter().any(|t| *t > 250));
+        let without = |hidden: &[&str]| sheet.image(&sheet.shown(None, &hidden.iter().map(|n| n.to_string()).collect::<Vec<_>>()), None);
+        assert!(sheet.image(&[], None) == without(&["Gold"]), "every plate");
+        assert!(without(&["Cyan"]) == without(&["Cyan", "Gold"]), "some plates");
+        let alone = sheet.image(&sheet.shown(Some("Gold"), &[]), None);
+        assert!(alone.as_chunks::<4>().0.iter().any(|px| px[0] < 5), "the plate alone is film");
     }
 
     /// #2945: a page too large for 4 megapixels a plate at the dpi asked for is separated at a
@@ -384,6 +421,64 @@ mod tests {
         assert!(sheet.ink("Gold").is_none(), "{:?}", sheet.inks());
         assert!(tint(&sheet, "Silver", 122.0, 122.0) > 250, "Gold's square is on the Silver plate");
         assert!(tint(&sheet, "Silver", 350.0, 450.0) > 250);
+    }
+
+    /// The plates carry a mixed ink's own percentages and no plate is named after it. On screen and in
+    /// the composite it looks like its inks laid over each other, each as a box of that ink alone
+    /// looks there. (The two differ for a tint of any spot: the composite runs from paper to the solid
+    /// in a straight Lab line, the canvas scales the swatch's CMYK values.)
+    #[test]
+    fn a_mixed_ink_is_on_its_inks_plates_and_looks_like_its_inks_laid_over_each_other() {
+        let mut s = document();
+        let filled = |s: &mut Session, rect: [i32; 4], swatch: &str, tint: f64| {
+            let id = s.execute("frame.create", &json!({"rect": rect})).unwrap()["id"].clone();
+            s.execute("object.fill", &json!({"swatch": swatch, "tint": tint, "ids": [id]})).unwrap();
+        };
+        s.execute("swatch.create", &json!({"name": "Navy", "spot": true, "color": {"c": 100, "m": 70, "y": 0, "k": 40}})).unwrap();
+        for (cyan, black, gold, navy) in [(20, 0, 50, 0), (0, 0, 30, 60), (70, 10, 100, 5), (5, 40, 0, 25)] {
+            let parts = json!([
+                {"process": "cyan", "percent": cyan},
+                {"process": "black", "percent": black},
+                {"ink": "Gold", "percent": gold},
+                {"ink": "Navy", "percent": navy},
+            ]);
+            let name =
+                s.execute("swatch.create", &json!({"name": "Mix", "mixedInk": {"parts": parts}})).unwrap()["name"].as_str().unwrap().to_string();
+            let process = s.execute("swatch.create", &json!({"name": "Process", "color": {"c": cyan, "m": 0, "y": 0, "k": black}})).unwrap()["name"]
+                .as_str()
+                .unwrap()
+                .to_string();
+            // Each ink alone, on the right of the page.
+            let alone = [(process.as_str(), 1.0, 120.0), ("Gold", f64::from(gold) / 100.0, 270.0), ("Navy", f64::from(navy) / 100.0, 450.0)];
+            filled(&mut s, [300, 400, 400, 500], &name, 1.0);
+            for (swatch, tint, y) in alone {
+                filled(&mut s, [450, y as i32 - 50, 550, y as i32 + 50], swatch, tint);
+            }
+            let sheet = sheet(&s);
+            assert!(!sheet.inks().iter().any(|(n, _)| n.starts_with("Mix")), "{:?}", sheet.inks());
+            for (ink, percent) in [("Cyan", cyan), ("Magenta", 0), ("Yellow", 0), ("Black", black), ("Gold", gold), ("Navy", navy)] {
+                let printed = sheet.ink(ink).map_or(0, |_| tint(&sheet, ink, 350.0, 450.0));
+                assert!((f64::from(printed) / 2.55 - f64::from(percent)).abs() < 0.5, "{ink} {percent}% prints as {printed} of 255");
+            }
+            let img = sheet.image(&[], None);
+            let k = f64::from(sheet.plates.dpi) / 72.0;
+            let plates = |x: f64, y: f64| {
+                let i = (((y - sheet.area.y0) * k) as usize * sheet.plates.width as usize + ((x - sheet.area.x0) * k) as usize) * 4;
+                [img[i], img[i + 1], img[i + 2]]
+            };
+            let screen = |swatch: &str, tint: f64| {
+                let [r, g, b, _] = s.doc().unwrap().doc.resolve_color(swatch, tint as f32).unwrap().to_rgba8(1.0);
+                [r, g, b]
+            };
+            let laid_over = |inks: [[u8; 3]; 3]| {
+                inks.iter().fold([1.0; 3], |under: [f64; 3], ink| [0, 1, 2].map(|j| under[j] * f64::from(ink[j]) / 255.0)).map(|v| v * 255.0)
+            };
+            let near = |a: [u8; 3], b: [f64; 3]| a.iter().zip(b).all(|(a, b)| (f64::from(*a) - b).abs() <= 2.0);
+            let (mix, inks) = (screen(&name, 1.0), laid_over(alone.map(|(swatch, tint, _)| screen(swatch, tint))));
+            assert!(near(mix, inks), "on screen {mix:?}, its inks {inks:?}");
+            let (mix, inks) = (plates(350.0, 450.0), laid_over(alone.map(|(_, _, y)| plates(500.0, y))));
+            assert!(near(mix, inks), "as plates {mix:?}, its inks {inks:?}");
+        }
     }
 
     #[test]

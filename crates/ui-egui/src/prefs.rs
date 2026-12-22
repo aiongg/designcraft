@@ -138,6 +138,47 @@ pub(crate) fn lenient_sets<'de, D: serde::Deserializer<'de>>(deserializer: D) ->
     Ok(serde_json::from_value(value).unwrap_or_default())
 }
 
+/// `UiState::proof_setup` in ui.json. Earlier versions fail on a target kind they don't know, which drops the whole
+/// file, so an RGB profile and tritanopia, which they don't have, are saved as Document CMYK with the target's id in
+/// `device`, which they ignore. A condition that doesn't read loads as the default one.
+pub(crate) mod saved_proof {
+    use designcraft_color::cms::{ProofSetup, ProofTarget};
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+    #[derive(Serialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Saved {
+        #[serde(flatten)]
+        setup: ProofSetup,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        device: Option<String>,
+    }
+
+    pub fn serialize<S: Serializer>(proof: &ProofSetup, serializer: S) -> Result<S::Ok, S::Error> {
+        let mut setup = proof.clone();
+        let device = matches!(setup.target, ProofTarget::Rgb(_) | ProofTarget::Tritanopia).then(|| std::mem::take(&mut setup.target).id());
+        Saved { setup, device }.serialize(serializer)
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<ProofSetup, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        Ok(read(value).unwrap_or_default())
+    }
+
+    fn read(value: serde_json::Value) -> Option<ProofSetup> {
+        let device = value.get("device").and_then(serde_json::Value::as_str).map(str::to_owned);
+        let mut setup: ProofSetup = serde_json::from_value(value).ok()?;
+        let target = match device {
+            Some(id) => ProofTarget::parse(&id)?,
+            None => setup.target.clone(),
+        };
+        // Earlier versions kept Simulate Paper Color with every target.
+        setup.set_target(target);
+        setup.set_simulate_paper(setup.simulate_paper);
+        Some(setup)
+    }
+}
+
 /// Files from before the canvas joined the panel layout saved the flyout open at quit as
 /// `openPanel`. No built-in workspace opens a panel below Properties · Pages · Layers, so none
 /// stays.

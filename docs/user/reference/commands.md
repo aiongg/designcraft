@@ -35,6 +35,7 @@ How to read an entry:
 - [document](#document)
 - [edit](#edit)
 - [endnote](#endnote)
+- [eyedropper](#eyedropper)
 - [file](#file)
 - [find](#find)
 - [flex](#flex)
@@ -261,7 +262,7 @@ How to read an entry:
 **Export Book to PDF…**
 
 ```text
-{path?, pages?: "1-3,5" or [n] (counted through the book, in book order), pageNumbering?: absolute (section is refused: a book has no single set of sections), preset?: name (a built-in PDF preset, as file.exportPdf; when pages of several chapters are merged, its tagging is left out and a preset with a standard is refused unless standard is given; useDocumentSettings is refused: a book has no single document's settings), …the options of file.exportPdf (bleed, marks, spreads, flatten, compressImages, title; standard, compatibility, tagged, media, author, created, view, pageLayout, fullScreen, bookmarksPanel and advanceSeconds only when the pages come from one chapter)} — every document in order as one PDF; refused while numberingNeedsUpdate is set (reordered, or an Entire Book table of contents not yet saved: Update Numbering or save it first) and while the Book has an Entire Book table of contents that is out of date, see book.tocFreshness → {path, bytes, pages, warnings, flattening: {chapters: [{document, …the flattening of file.exportPdf, its pages and spreads counted in the chapter}]}} (no path: {base64, …})
+{path?, pages?: "1-3,5" or [n] (counted through the book, in book order), pageNumbering?: absolute (section is refused: a book has no single set of sections), preset?: name (a built-in PDF preset, as file.exportPdf; when pages of several chapters are merged, its tagging is left out and a preset with a standard is refused unless standard is given; useDocumentSettings is refused: a book has no single document's settings), …the options of file.exportPdf (bleed, marks, spreads, flatten, compressImages, allSpotsToProcess, title; standard, compatibility, tagged, media, author, created, view, pageLayout, fullScreen, bookmarksPanel and advanceSeconds only when the pages come from one chapter)} — every document in order as one PDF; refused while numberingNeedsUpdate is set (reordered, or an Entire Book table of contents not yet saved: Update Numbering or save it first) and while the Book has an Entire Book table of contents that is out of date, see book.tocFreshness → {path, bytes, pages, warnings, flattening: {chapters: [{document, …the flattening of file.exportPdf, its pages and spreads counted in the chapter}]}} (no path: {base64, …})
 ```
 
 ### `book.list`
@@ -605,7 +606,7 @@ How to read an entry:
 **Convert Color**
 
 ```text
-{color: {model: rgb, r, g, b} | {model: cmyk, c, m, y, k} | {model: gray, k}, to: rgb|cmyk|gray|lab} — through the document's colour spaces (the working spaces without a document)
+{color: a colour as object.color takes it, to: rgb|cmyk|gray|lab|hsb (default rgb)} → the colour; lab: {l, a, b, outOfGamut}, hsb: {h: 0–360, s, b: 0–1} — through the document's colour spaces (the working spaces without a document)
 ```
 
 ### `color.documentProfiles`
@@ -624,6 +625,14 @@ How to read an entry:
 {id?: selected image frame} → {from, colors: [up to five RGB hex colours]} — samples the source raster, ignoring transparent pixels; at most 16 million pixels
 ```
 
+### `color.gamut`
+
+**Check Printable Gamut**
+
+```text
+{color: a colour as object.color takes it} → {outOfGamut: bool, error: ΔE2000 between the colour and its best print, nearest: {model: cmyk, c, m, y, k}|null} — whether the document's CMYK (the working CMYK without a document) can print the colour, and the closest colour that prints; never out of gamut for CMYK and grey colours, or with colour management off
+```
+
 ### `color.loadProfile`
 
 **Load Profile…**
@@ -637,7 +646,7 @@ How to read an entry:
 **Sample Color (Eyedropper)**
 
 ```text
-{at: [x,y] (spread coords), spread?, target?: fill|stroke, ids?, matchFrom?: id} → {color: "#rrggbb", swatch, from: image id} — the Eyedropper on a placed image: the colour the page shows at the point as the canvas draws it in Normal view (an unnamed colour; Preview mode and Proof Colors are not followed, so non-printing objects over the image are sampled too) fills the selected text, else the selected objects. With no opaque image pixel there, `matchFrom` gives the object whose attributes apply instead (object.matchAttributes)
+{at: [x,y] (spread coords), spread?, target?: fill|stroke, ids?, matchFrom?: id} → {color: "#rrggbb", swatch, from: graphic id} — the Eyedropper on a placed graphic (raster image, SVG or PDF): the colour the page shows at the point as the canvas draws it in Normal view (an unnamed colour; Preview mode and Proof Colors are not followed, so non-printing objects over the graphic are sampled too) fills the selected text, else the selected objects. With no opaque graphic pixel there, `matchFrom` gives the object whose attributes apply instead (object.matchAttributes)
 ```
 
 ### `color.settings`
@@ -871,7 +880,7 @@ How to read an entry:
 **Document Output Settings**
 
 ```text
-{kind: pdfExport|print, settings?: object (the keys a document keeps of file.exportPdf (pdfExport) or file.print (print): spreads, bleed, marks, standard, compatibility, compressImages, compression, output, flatten, tagged; pdfExport also media, fullScreen, bookmarksPanel, pageLayout, view; print also copies, collate, duplex, scaling, grayscale, sequence, reverseOrder; each value one the command accepts), clear?: bool (remove them)} — output settings stored with the document, which file.exportPdf and file.print use with useDocumentSettings; without settings or clear, a query → {kind, settings: object|null}
+{kind: pdfExport|print, settings?: object (the keys a document keeps of file.exportPdf (pdfExport) or file.print (print): spreads, bleed, marks, standard, compatibility, compressImages, compression, output, allSpotsToProcess, flatten, tagged; pdfExport also media, fullScreen, bookmarksPanel, pageLayout, view; print also copies, collate, duplex, scaling, colorMode, textAsBlack, colorManagement, grayscale, sequence, reverseOrder, sendData, outputResolution, fonts, asBitmap, bitmapResolution, pagesPerJob; each value one the command accepts), keep?: [setting names] (with settings: those stay as they are stored, whether or not this build knows or accepts them, and those nothing is stored for stay without; a value settings has for one is only checked, together with the others), clear?: bool (remove them)} — output settings stored with the document, which file.exportPdf and file.print use with useDocumentSettings; without settings or clear, a query → {kind, settings: object|null}
 ```
 
 ### `document.preferences`
@@ -1110,6 +1119,48 @@ How to read an entry:
 {style?: arabic|upperRoman|lowerRoman|upperLetters|lowerLetters|kanji, startAt?, prefix?, suffix?, heading?, headingStyle?, paraStyle?, separator?} → the options
 ```
 
+## eyedropper
+
+### `eyedropper.apply`
+
+**Eyedropper**
+
+```text
+{to?: id | [ids] | {frame, point} (the paragraph there) | {frame, point, end, endFrame?} (the text between two points) | {at, spread?, id} (as id), target?: fill|stroke (the colour `shift` means, default fill), shift?: bool (only that colour, or of type attributes only the paragraph's), onSource?: pickUp (on the very object or text the attributes came from: load it again and apply it to the selection)} → {applied: how many objects or texts changed} — gives the loaded attributes to `to`, which becomes the selection, or without `to` to the selection
+```
+
+### `eyedropper.clear`
+
+**Empty the Eyedropper**
+
+```text
+{} — empties the Eyedropper
+```
+
+### `eyedropper.pickUp`
+
+**Load Eyedropper**
+
+```text
+{from?: id | {frame, point} (the text there) | {at: [x,y] (spread coords), spread?, id?} (the colour of the placed graphic there, with the attributes of its frame; where none shows, the attributes of object `id`), doc?: index of the open document `from` is in, target?: fill|stroke (which colour `shift` and a sampled colour mean, default fill), shift?: bool (only that colour, or of text only the paragraph attributes), apply?: bool (to the selection; with nothing selected, to new objects; default: when the Eyedropper is empty)} → {loaded: {object, text, colour}, applied: how many objects or texts changed} — loads the Eyedropper with the attributes chosen in tool.eyedropperSettings; without `from`, those of the selected object or the start of the selected text, applied to nothing
+```
+
+### `eyedropper.selectText`
+
+**Select Text**
+
+```text
+{frame, point, end, endFrame?} — selects the text between two points, as a drag with the loaded Eyedropper does; with the points in different stories the selection stays
+```
+
+### `eyedropper.state`
+
+**Eyedropper State**
+
+```text
+{} → {loaded: bool, source: {doc: index of the open document (null once closed), kind: object|text|graphic}, object: [attribute], text: [attribute], colour: fill|stroke|null (loaded with only that colour)}
+```
+
 ## file
 
 ### `file.activate`
@@ -1118,6 +1169,14 @@ How to read an entry:
 
 ```text
 {index}
+```
+
+### `file.bookletPlan`
+
+**Booklet Plan**
+
+```text
+{type?: saddleStitch|perfectBound|twoUpConsecutive|threeUpConsecutive|fourUpConsecutive (default saddleStitch), pages?: "1-3,5" (several impositions separated by `;`, such as "1-2,27-28; 3-26" for a cover and the inside, or a list of such ranges) | [1,3] (default all), pageNumbering?: absolute|section (as file.exportPdf), signatureSize?: 4–1024 (perfectBound: pages per signature, a multiple of 4; default 16), spaceBetween? (pt; no effect on saddleStitch), bleedBetween? (pt; perfectBound: how far objects reach past the page's edge into the gap, up to half of it), creep?: -1440–1440 (pt; saddleStitch and perfectBound: negative moves the pages of inner sheets toward the spine, positive those of outer sheets away from it), binding?: left|right (default the document's), printBlankPages?: bool (default true; false leaves out pages that print nothing), printBlankSpreads?: bool (default true; false leaves out sheets blank on both sides), autoMargins?: bool (default true: as wide as the marks, the bleed and creep need), margins?: {top, bottom, left, right} | [top, bottom, left, right] (pt, with `autoMargins: false`; default 0), paper?: preset name (layout.pageSize presets) or [w, h] (pt; default the printer spread with its margins), orientation?: portrait|landscape (default the spread's), scaleToFit?: bool (default true: spreads larger than the paper are scaled down; false cuts them off), marks?, bleed?, output? (as file.exportPdf), title? (of the PDF), created?: Unix seconds (the date in the page information), sequence?: all|odd|even (printer spreads, counted from 1), reverseOrder?: bool, print?: bool (send it to a printer instead of returning or writing it; not with `path`), printer?, copies?, collate?, duplex?: "auto"|"default"|"off"|"longEdge"|"shortEdge" (auto, the default: two-sided, flipping on the short edge of a landscape sheet and the long edge of a portrait one; one-sided with sequence odd or even, unless duplex is given, here or in the preset or stored settings), colorMode?: unchanged|gray, grayscale? (the older form of colorMode gray), media?, driverOptions? (as file.print), dryRun?: bool (build and preview the print job, submit nothing), preset?: name, useDocumentSettings?: bool (as file.print; settings a booklet can't use are left out with a warning)} — what file.printBooklet would write with the same parameters, without writing or printing → {parts: [{part (its number among those asked for, from 1), pages, type, signatures, sheets, spreads, pageSize, trim, margins: [top, bottom, left, right], sheetSize, scale}], spreads: [{index, part, signature, sheet (within its signature, 0 the outermost), face: front|back, cells: [page or null], blank, shift, rects: [[x, y, w, h]], visible (what is drawn of each page within its rect, cut where creep moves it past the fold or past margins that are too small; null for a blank cell), overflow}], conflicts: [{level: error|warning|info, code, message}], skippedHidden}; lengths in points on the sheet, except pageSize; consecutive types have no signatures, sheets or faces; an error is why file.printBooklet would refuse
 ```
 
 ### `file.clearRecent`
@@ -1205,7 +1264,7 @@ How to read an entry:
 **Export PDF…** · menu: File
 
 ```text
-{path?, pages?: "1-3,5" | [1,3] (1-based positions: "1" is the first page, which ui.render and app.export take as page 0; default all), pageNumbering?: absolute|section (how a string `pages` names pages: absolute, the default, by position; section, as the page box names them: page names such as ii, Prefix:N for page N of the section with that prefix, a prefix alone for its whole section, +n for the n-th page whatever its name; names match without case and Prefix:N- ends with that section), flatten?: a flattener preset name (`[High Resolution]`, `[Medium Resolution]`, `[Low Resolution]` or their ids high|medium|low, or a saved preset), ppi 36 to 1200, true (300 ppi), or an object {rasterVectorBalance?: 0-100, lineArtPpi?, gradientPpi?: 36-2400, outlineText?, outlineStrokes?, clipComplexRegions?: bool} (Transparency Flattener, see flattener.resolve; default: transparency stays live, except in PDF 1.3 and x1a, which have none and are flattened with [High Resolution]. Exports that blend in CMYK are cut into opaque vector pieces, and pictures in the document's inks where a gradient, image or soft effect is; exports that blend in RGB get RGB pictures of their transparent areas at gradientPpi. Pages without transparency are not changed), spreads?: bool, fullScreen?: bool, bookmarksPanel?: bool, pageLayout?: single|continuous|twoUp|twoUpCover|twoUpContinuous, view?: fitPage|fitWidth|actual, advanceSeconds?: number (interactive PDF), bleed?: bool (document bleed), marks?: bool | {crop?, bleed?, pageInfo?, weight?, offset?}, standard?: "none"|"x4"|"x1a"|"a2b" (x1a: PDF/X-1a:2003, the PDF/X-4 file flattened in its inks by craft-prepress: no transparency, only CMYK, gray and spot color), compatibility?: "1.3"|"1.4"|"1.5"|"1.6"|"1.7" (the PDF version; default 1.7, with x4 1.6 and with x1a 1.4; x4 takes 1.4 to 1.6, x1a 1.3 or 1.4, a2b 1.4 to 1.7; 1.3 has no transparency, so it is flattened; a placed PDF newer than the version is refused by name, except a PDF 1.7 in a 1.6 or x1a file; below 1.5 an interactive PDF leaves out button actions, video and sound), compressImages?: bool (legacy: colour and grey classes whose compression is auto are JPEG, at their quality when they name one, else 90; never a CMYK raster), compression?: {color?, gray?: {downsample?: none|bicubic|average|subsample, ppi?: 9–2400 (target), abovePpi?: 9–2400 (images above it are downsampled; default 1.5× ppi), compression?: auto|zip|jpeg (auto: a JPEG stays JPEG, other images lossless), quality?: maximum|high|medium|low|minimum (JPEG 95|80|60|40|20)}, mono?: {downsample?, ppi?, abovePpi?, compression?: zip (monochrome images are always written lossless, including a black-and-white JPEG the class downsamples)}, compressText?: bool (default true)} (Compression, craft-pdf's settings model; default no downsampling, auto; jpeg2000, none and the CCITT and run-length codecs are refused; the effective resolution is pixels over the widest width the image is drawn at; a JPEG is re-encoded only when downsampled or converted into the Output destination; a CMYK raster (a placed CMYK TIFF, Photoshop file or JPEG, or an image converted into the destination) is written as CMYK JPEG when it is opaque and the colour class's compression is jpeg, or auto with a JPEG source, else lossless, and a CMYK JPEG neither downsampled nor converted into another profile is passed through; transparent and monochrome images stay lossless), output?: {conversion?: none|destination|preserveNumbers (destination: RGB becomes the destination CMYK, and working-space CMYK is converted when the destination is another profile, and a CMYK JPEG with its own CMYK profile is converted from it unless it is the destination; preserveNumbers keeps CMYK numbers; rendering intent and black point compensation from color.settings), destination?: a CMYK profile name from color.settings (default, or "Document CMYK": the working CMYK; load a file with color.loadProfile first), or "sRGB IEC61966-2.1" (either conversion: colours, spot colours, CMYK images, gradients and blending in sRGB, with no CMYK and no CMYK profile in the file, except what placed PDF and SVG content brings, which keeps its own colours; left out with a warning in PDF/X)} (Output, craft-pdf's settings model; a converting export blends in the destination and, in PDF/X, names it as the output intent; PDF/A stays RGB; profiles, outputIntent, outputCondition, outputConditionId, registry and trapped are refused unless left at their defaults), tagged?: bool (structure tree: stories as paragraphs, figures with alt text), media?: bool (interactive: embed placed video and sound), title?, author?, created?: int (creation date in Unix seconds; default now, for reproducible files), preset?: name (a built-in PDF preset, see file.pdfPresets, matched without case: its settings, under the keys given here), useDocumentSettings?: bool (the PDF export settings stored with the document, see document.outputSettings, under the keys given here; none stored: none; not with preset)} → {path, bytes, pages, warnings, flattening: {reason: compatibility|standard|preset|none, exact: true, note: what settings had no effect|null, preset?: {name, source}, spreads: [as file.flattenerPreview], totals: {regionsVector, regionsRaster, outlinedText, outlinedStrokes, lowestPpi, pixels}}} (no path: {base64, …})
+{path?, pages?: "1-3,5" | [1,3] (1-based positions: "1" is the first page, which ui.render and app.export take as page 0; default all), pageNumbering?: absolute|section (how a string `pages` names pages: absolute, the default, by position; section, as the page box names them: page names such as ii, Prefix:N for page N of the section with that prefix, a prefix alone for its whole section, +n for the n-th page whatever its name; names match without case and Prefix:N- ends with that section), flatten?: a flattener preset name (`[High Resolution]`, `[Medium Resolution]`, `[Low Resolution]` or their ids high|medium|low, or a saved preset), ppi 36 to 1200, true (300 ppi), or an object {rasterVectorBalance?: 0-100, lineArtPpi?, gradientPpi?: 36-2400, outlineText?, outlineStrokes?, clipComplexRegions?: bool} (Transparency Flattener, see flattener.resolve; default: transparency stays live, except in PDF 1.3 and x1a, which have none and are flattened with [High Resolution]. Exports that blend in CMYK are cut into opaque vector pieces, and pictures in the document's inks where a gradient, image or soft effect is; exports that blend in RGB get RGB pictures of their transparent areas at gradientPpi. Pages without transparency are not changed), spreads?: bool, fullScreen?: bool, bookmarksPanel?: bool, pageLayout?: single|continuous|twoUp|twoUpCover|twoUpContinuous, view?: fitPage|fitWidth|actual, advanceSeconds?: number (interactive PDF), bleed?: bool (document bleed), marks?: bool | {crop?, bleed?, pageInfo?, weight?, offset?}, standard?: "none"|"x4"|"x1a"|"a2b" (x1a: PDF/X-1a:2003, the PDF/X-4 file flattened in its inks by craft-prepress: no transparency, only CMYK, gray and spot color), compatibility?: "1.3"|"1.4"|"1.5"|"1.6"|"1.7" (the PDF version; default 1.7, with x4 1.6 and with x1a 1.4; x4 takes 1.4 to 1.6, x1a 1.3 or 1.4, a2b 1.4 to 1.7; 1.3 has no transparency, so it is flattened; a placed PDF newer than the version is refused by name, except a PDF 1.7 in a 1.6 or x1a file; below 1.5 an interactive PDF leaves out button actions, video and sound), compressImages?: bool (legacy: colour and grey classes whose compression is auto are JPEG, at their quality when they name one, else 90; never a CMYK raster), compression?: {color?, gray?: {downsample?: none|bicubic|average|subsample, ppi?: 9–2400 (target), abovePpi?: 9–2400 (images above it are downsampled; default 1.5× ppi), compression?: auto|zip|jpeg (auto: a JPEG stays JPEG, other images lossless), quality?: maximum|high|medium|low|minimum (JPEG 95|80|60|40|20)}, mono?: {downsample?, ppi?, abovePpi?, compression?: zip (monochrome images are always written lossless, including a black-and-white JPEG the class downsamples)}, compressText?: bool (default true)} (Compression, craft-pdf's settings model; default no downsampling, auto; jpeg2000, none and the CCITT and run-length codecs are refused; the effective resolution is pixels over the widest width the image is drawn at; a JPEG is re-encoded only when downsampled or converted into the Output destination; a CMYK raster (a placed CMYK TIFF, Photoshop file or JPEG, or an image converted into the destination) is written as CMYK JPEG when it is opaque and the colour class's compression is jpeg, or auto with a JPEG source, else lossless, and a CMYK JPEG neither downsampled nor converted into another profile is passed through; transparent and monochrome images stay lossless), output?: {conversion?: none|destination|preserveNumbers (destination: RGB becomes the destination CMYK, and working-space CMYK is converted when the destination is another profile, and a CMYK JPEG with its own CMYK profile is converted from it unless it is the destination; preserveNumbers keeps CMYK numbers; rendering intent and black point compensation from color.settings), destination?: a CMYK profile name from color.settings (default, or "Document CMYK": the working CMYK; load a file with color.loadProfile first), or "sRGB IEC61966-2.1" (either conversion: colours, spot colours, CMYK images, gradients and blending in sRGB, with no CMYK and no CMYK profile in the file, except what placed PDF and SVG content brings, which keeps its own colours; left out with a warning in PDF/X)} (Output, craft-pdf's settings model; a converting export blends in the destination and, in PDF/X, names it as the output intent; PDF/A stays RGB; profiles, outputIntent, outputCondition, outputConditionId, registry and trapped are refused unless left at their defaults), allSpotsToProcess?: bool (true: this job writes every spot ink but a varnish as process colour; false: it keeps spot inks although All Spots to Process is on in the Ink Manager; default the document's Ink Manager setting, which stays as it is; placed PDF content keeps its own spot inks, and a warning names the ones left unconverted), tagged?: bool (structure tree: stories as paragraphs, figures with alt text), media?: bool (interactive: embed placed video and sound), title?, author?, created?: int (creation date in Unix seconds; default now, for reproducible files), preset?: name (a built-in PDF preset, see file.pdfPresets, matched without case: its settings, under the keys given here), useDocumentSettings?: bool (the PDF export settings stored with the document, see document.outputSettings, under the keys given here; none stored: none; not with preset)} → {path, bytes, pages, warnings, flattening: {reason: compatibility|standard|preset|none, exact: true, note: what settings had no effect|null, preset?: {name, source}, spreads: [as file.flattenerPreview], totals: {regionsVector, regionsRaster, outlinedText, outlinedStrokes, lowestPpi, pixels}}} (no path: {base64, …})
 ```
 
 ### `file.exportPng`
@@ -1277,7 +1336,7 @@ How to read an entry:
 **IDML Losses**
 
 ```text
-{} → {editorialNotes, endnotes, hyphenationExceptions, colorProfiles: bool, outputSettings, inkSettings, removedWords, composeUsing: bool, bookmarks, scriptLabels}: what saving the document as IDML would lose (editorial notes, hyphenation exceptions, the document's colour profiles and intents, the print and density settings of inks without a spot swatch, and the document's removed words, its bookmarks (not counting those a table of contents makes) and its items' Script Labels aren't written; endnotes become plain text in the endnote frame; output settings stored with the document aren't written, outputSettings counting the kinds stored; `composeUsing` is true when Compose Using isn't both lists, which IDML doesn't keep). A `.idml` save refuses while any count is non-zero or a flag is true, unless allowLoss
+{} → {editorialNotes, endnotes, hyphenationExceptions, colorProfiles: bool, outputSettings, inkSettings, varnishes, removedWords, composeUsing: bool, bookmarks, scriptLabels}: what saving the document as IDML would lose (editorial notes, hyphenation exceptions, the document's colour profiles and intents, the print and density settings of inks without a spot swatch, the varnish flags of spot swatches, and the document's removed words, its bookmarks (not counting those a table of contents makes) and its items' Script Labels aren't written; endnotes become plain text in the endnote frame; output settings stored with the document aren't written, outputSettings counting the kinds stored; `composeUsing` is true when Compose Using isn't both lists, which IDML doesn't keep). A `.idml` save refuses while any count is non-zero or a flag is true, unless allowLoss
 ```
 
 ### `file.imagePreview`
@@ -1421,7 +1480,15 @@ How to read an entry:
 **Print Booklet…** · menu: File
 
 ```text
-{path?, type?: saddleStitch|twoUpConsecutive, spaceBetween? (pt), paper?: preset name (layout.pageSize presets) or [w, h] (pt), orientation?: portrait|landscape, print?: bool (send it to a printer instead of returning or writing it; not with `path`), printer?, copies?, collate?, duplex?: "auto"|"default"|"off"|"longEdge"|"shortEdge" (auto, the default: two-sided, flipping on the short edge of a landscape sheet and the long edge of a portrait one), scaling?, grayscale?, driverOptions? (as file.print), dryRun?: bool (build and preview the print job, submit nothing)} — printer spreads as PDF (pages imposed in booklet order); with `paper`, each sheet is that size (orientation default: the spread's), spreads scaled down to fit and centred → {path, bytes, sheets} (no path: {base64, …}); with `print`: {printer, copies, sheets, bytes, command, warnings}
+{path?, type?: saddleStitch|perfectBound|twoUpConsecutive|threeUpConsecutive|fourUpConsecutive (default saddleStitch), pages?: "1-3,5" (several impositions separated by `;`, such as "1-2,27-28; 3-26" for a cover and the inside, or a list of such ranges) | [1,3] (default all), pageNumbering?: absolute|section (as file.exportPdf), signatureSize?: 4–1024 (perfectBound: pages per signature, a multiple of 4; default 16), spaceBetween? (pt; no effect on saddleStitch), bleedBetween? (pt; perfectBound: how far objects reach past the page's edge into the gap, up to half of it), creep?: -1440–1440 (pt; saddleStitch and perfectBound: negative moves the pages of inner sheets toward the spine, positive those of outer sheets away from it), binding?: left|right (default the document's), printBlankPages?: bool (default true; false leaves out pages that print nothing), printBlankSpreads?: bool (default true; false leaves out sheets blank on both sides), autoMargins?: bool (default true: as wide as the marks, the bleed and creep need), margins?: {top, bottom, left, right} | [top, bottom, left, right] (pt, with `autoMargins: false`; default 0), paper?: preset name (layout.pageSize presets) or [w, h] (pt; default the printer spread with its margins), orientation?: portrait|landscape (default the spread's), scaleToFit?: bool (default true: spreads larger than the paper are scaled down; false cuts them off), marks?, bleed?, output? (as file.exportPdf), title? (of the PDF), created?: Unix seconds (the date in the page information), sequence?: all|odd|even (printer spreads, counted from 1), reverseOrder?: bool, print?: bool (send it to a printer instead of returning or writing it; not with `path`), printer?, copies?, collate?, duplex?: "auto"|"default"|"off"|"longEdge"|"shortEdge" (auto, the default: two-sided, flipping on the short edge of a landscape sheet and the long edge of a portrait one; one-sided with sequence odd or even, unless duplex is given, here or in the preset or stored settings), colorMode?: unchanged|gray, grayscale? (the older form of colorMode gray), media?, driverOptions? (as file.print), dryRun?: bool (build and preview the print job, submit nothing), preset?: name, useDocumentSettings?: bool (as file.print; settings a booklet can't use are left out with a warning)} — printer spreads as PDF, pages imposed in booklet order and centred on their sheets; the pages of one imposition must have one size → {path, bytes, sheets, parts, signatures, skippedHidden, warnings} (no path: {base64, …}); with `print`: {printer, copies, sheets, parts, signatures, skippedHidden, bytes, command, warnings}
+```
+
+### `file.printSummary`
+
+**Print Summary**
+
+```text
+{…the parameters of file.print} → {groups: [{id, label, lines: [{key, label, value, name?: true for a value that is a name, such as a printer's}]}], warnings: [text]}: the settings file.print would run with, in English and in the document's ruler unit, grouped as the Print dialog's sections (id: printer, general, setup, marksAndBleed, output, advanced). Reads the parameters as file.print does and refuses what it refuses, except a paper the queue doesn't offer; exports and sends nothing
 ```
 
 ### `file.printerMedia`
@@ -1965,7 +2032,7 @@ How to read an entry:
 **Ink Manager**
 
 ```text
-{} → {allToProcess, inks: [{name, kind: process|spot|other, spot: bool, print: bool, neutralDensity: number|null, defaultNeutralDensity: number|null, plate: ink|null (null: prints as process), process: bool (prints as process), alias?, aliasEnd? (the spot swatch its alias chain ends at, converted or not, when not itself), toProcess: bool, duplicates: [{name, reason: sameName|sameColor}], moreDuplicates: number}]} — every ink: the process inks, the spot swatches in Swatches panel order, then other inks with settings (a placed graphic's spot inks); `duplicates`: spot inks printing the same ink on plates of their own, at most 8, with `moreDuplicates` counting the rest
+{} → {allToProcess, inks: [{name, kind: process|spot|other, spot: bool, print: bool, neutralDensity: number|null, defaultNeutralDensity: number|null, plate: ink|null (null: prints as process), process: bool (prints as process), alias?, aliasEnd? (the spot swatch its alias chain ends at, converted or not, when not itself), toProcess: bool, varnish: bool, duplicates: [{name, reason: sameName|sameColor}], moreDuplicates: number}]} — every ink: the process inks, the spot swatches in Swatches panel order, then the inks that are neither: a placed graphic's spot inks without a spot swatch, and other names with settings; `duplicates`: spot inks printing the same ink on plates of their own, at most 8, with `moreDuplicates` counting the rest
 ```
 
 ### `ink.options`
@@ -1973,7 +2040,7 @@ How to read an entry:
 **Ink Manager**
 
 ```text
-{allToProcess?: bool, ink?: name, print?: bool, neutralDensity?: number|null, toProcess?: bool, alias?: spot swatch|null, inks?: [{ink, print?, neutralDensity?, toProcess?, alias?}]} — output settings per ink, as one undo step: `print` (the Ink Manager's print setting: whether separated output, which doesn't exist yet, makes the ink's plate; composite PDF and Separations Preview still show it) and `neutralDensity` (0.001–10, three decimals; null: the default) for a process ink (any case), a spot swatch or another colorant name of 1–127 bytes; `toProcess` and `alias` (Ink Alias) for a spot swatch. `ink` or `inks`, not both; nothing changes when any entry is refused
+{allToProcess?: bool, ink?: name, print?: bool, neutralDensity?: number|null, toProcess?: bool, alias?: spot swatch|null, varnish?: bool, inks?: [{ink, print?, neutralDensity?, toProcess?, alias?, varnish?}]} — output settings per ink, as one undo step: `print` (the Ink Manager's print setting: whether file.print with colorMode separations makes the ink's plate, unless the job says otherwise; composite PDF and Separations Preview still show it) and `neutralDensity` (0.001–10, three decimals; null: the default) for a process ink (any case), a spot swatch or another colorant name of 1–127 bytes; `toProcess`, `alias` (Ink Alias) and `varnish` for a spot swatch. A varnish is a clear coating: it always prints on its own plate, so it takes no conversion and no alias, and composites of the plates draw it clear. `ink` or `inks`, not both; nothing changes when any entry is refused
 ```
 
 ### `ink.separations`
@@ -1981,7 +2048,7 @@ How to read an entry:
 **Separations Preview**
 
 ```text
-{page?: 1-based page position (default 1; its spread is separated), dpi?: 9–300 (default 72; lowered to fit 4 megapixels and 8192 pixels a side per plate, as for an A5 page or larger at 300; `dpi` then gives the value used, and a warning says so when it is more than 0.1 dpi lower), inkLimit?: percent, standard?: none|x4|a2b, compressImages?: bool, flatten?: preset name, ppi or settings object (as file.exportPdf), show?: [ink names] (only these count as shown; statistics and the ink limit still cover every ink)} — the spread exported as Export PDF prints it and separated → {spread, dpi, width, height, conversion, inks: [{name, spot, print (the Ink Manager's print setting, which separated output will honour; this preview still shows and measures the plate), max, mean, area} (percent)], shown?: [names of the plates `show` shows], unseparated: [spot names past 32], maxTotal, maxTotalAt?: [x, y] (pt, spread), overLimit?: {limit, pixels, regions: [{x, y, width, height}] (pt, spread)}, warnings}
+{page?: 1-based page position (default 1; its spread is separated), dpi?: 9–300 (default 72; lowered to fit 4 megapixels and 8192 pixels a side per plate, as for an A5 page or larger at 300; `dpi` then gives the value used, and a warning says so when it is more than 0.1 dpi lower), inkLimit?: percent, standard?: none|x4|a2b, compressImages?: bool, flatten?: preset name, ppi or settings object (as file.exportPdf), show?: [ink names] (only these count as shown; statistics and the ink limit still cover every ink)} — the spread exported as Export PDF prints it and separated → {spread, dpi, width, height, conversion, inks: [{name, spot, print (the Ink Manager's print setting, which file.print with colorMode separations follows; this preview still shows and measures the plate), max, mean, area} (percent)], shown?: [names of the plates `show` shows], unseparated: [spot names past 32], maxTotal, maxTotalAt?: [x, y] (pt, spread), overLimit?: {limit, pixels, regions: [{x, y, width, height}] (pt, spread)}, warnings}
 ```
 
 ## layer
@@ -2803,7 +2870,7 @@ How to read an entry:
 **Apply Color**
 
 ```text
-{color: "#rrggbb"|{c,m,y,k}(0..100)|[r,g,b](0..255)|{model: rgb|cmyk|gray, r,g,b|c,m,y,k|k}(0..1), target?: fill|stroke, text?: bool, cells?: bool, edges? (as table.setCell stroke edges), ids?} — an unnamed colour (not in the Swatches panel until Add to Swatches) on the selection (with nothing selected, the colour of new shapes); `text`: on the selected text, or the text of the selected frames (Formatting Affects Text); `cells`: with table cells selected, the cells' fill (target fill) or the chosen edges' stroke colour
+{color: "#rrggbb"|{c,m,y,k}(0..100)|[r,g,b](0..255)|{model: rgb|cmyk|gray, r,g,b|c,m,y,k|k}(0..1)|{model: lab, l: 0–100, a, b: -128–127}|{model: hsb, h: 0–360, s, b: 0–1}, target?: fill|stroke, text?: bool, cells?: bool, edges? (as table.setCell stroke edges), ids?} — an unnamed colour (not in the Swatches panel until Add to Swatches) on the selection (with nothing selected, the colour of new shapes); `text`: on the selected text, or the text of the selected frames (Formatting Affects Text); `cells`: with table cells selected, the cells' fill (target fill) or the chosen edges' stroke colour
 ```
 
 ### `object.content`
@@ -3027,7 +3094,7 @@ How to read an entry:
 **Apply Attributes (Eyedropper)**
 
 ```text
-{from: id, ids?, target?: fill|stroke} — copy fill, stroke, corners, opacity, effects, wrap; with text selected, no ids or id and no objects selected, the text takes from's fill colour (its stroke colour with target stroke)
+{from: id, ids?, target?: fill|stroke} — copy fill, stroke, corners, opacity, blend mode and effects; with text selected, no ids or id and no objects selected, the text takes from's fill colour (its stroke colour with target stroke)
 ```
 
 ### `object.opacity`
@@ -3469,7 +3536,7 @@ How to read an entry:
 **Preferences**
 
 ```text
-{showHiddenCharacters?, typographersQuotes?, polygonSides?, starInset?, scaleStrokes?, dimensionsIncludeStroke?, transformationsAreTotals?, absolutePageNumbers?, highlightHj?, highlightKeeps?, highlightCustomTracking?, highlightSubstitutedFonts?, richBlackOutput?, favoriteFonts?: [family], recentFonts?: [family], showFontNamesInEnglish?, smartTextReflow?, autocorrect?, autocorrectList?: [[word, correction]], showAddedText?, showNoteAnchors?, cjkFeatures?: bool|null (CJK-only menu items and dialogs shown; null follows the interface language), rtlFeatures?: bool|null (right-to-left controls shown; null follows the interface language), linkTextFiles? (Create Links When Placing Text and Spreadsheet Files), relinkPreservesDimensions? (a relinked graphic keeps its box; off: its scale), relinkFolder?: original|recent|document (where relink pickers start), findMissingLinks?: auto|ask|off (on open), checkLinksOnOpen?, recoveryMinutes?, recentFilesMax?: 0–100, saveFormat?: designcraft|idml (Save documents as), defaultUnits?: {horizontalUnits?, verticalUnits?, rulerOrigin?, keyboardIncrement? (pt), kerningIncrement? (1/1000 em)} (Units & Increments of new documents), clipboardPaste?: formatted|textOnly (content from other applications pastes with its formatting or as plain text), documentDefaults?: {baselineGrid?, grid?, pasteboard?, marginColor?, columnColor?, bleedColor?, slugColor?, advancedType?, overprintBlack?, glyphFallback?} (what new documents start with, in document.preferences form; objects merge one level deep; null restores the factory value)} → all application preferences
+{showHiddenCharacters?, typographersQuotes?, polygonSides?, starInset?, scaleStrokes?, dimensionsIncludeStroke?, transformationsAreTotals?, absolutePageNumbers?, highlightHj?, highlightKeeps?, highlightCustomTracking?, highlightSubstitutedFonts?, richBlackOutput?, favoriteFonts?: [family], recentFonts?: [family], showFontNamesInEnglish?, smartTextReflow?, autocorrect?, autocorrectList?: [[word, correction]], showAddedText?, showNoteAnchors?, cjkFeatures?: bool|null (CJK-only menu items and dialogs shown; null follows the interface language), rtlFeatures?: bool|null (right-to-left controls shown; null follows the interface language), linkTextFiles? (Create Links When Placing Text and Spreadsheet Files), relinkPreservesDimensions? (a relinked graphic keeps its box; off: its scale), placedSpotsReplace? (a placed graphic's spot color takes over a swatch of its name that is defined otherwise; off: the document's stays), relinkFolder?: original|recent|document (where relink pickers start), findMissingLinks?: auto|ask|off (on open), checkLinksOnOpen?, recoveryMinutes?, recentFilesMax?: 0–100, saveFormat?: designcraft|idml (Save documents as), defaultUnits?: {horizontalUnits?, verticalUnits?, rulerOrigin?, keyboardIncrement? (pt), kerningIncrement? (1/1000 em)} (Units & Increments of new documents), clipboardPaste?: formatted|textOnly (content from other applications pastes with its formatting or as plain text), documentDefaults?: {baselineGrid?, grid?, pasteboard?, marginColor?, columnColor?, bleedColor?, slugColor?, advancedType?, overprintBlack?, glyphFallback?} (what new documents start with, in document.preferences form; objects merge one level deep; null restores the factory value)} → all application preferences
 ```
 
 ## preset
@@ -4331,7 +4398,7 @@ How to read an entry:
 **Add to Swatches**
 
 ```text
-{swatch?: name (default: the selection's fill), target?: fill|stroke, name?: new name} — makes an unnamed colour a swatch
+{swatch?: name, target?: fill|stroke, text?: bool, cells?: bool, edges? (as table.setCell stroke edges), tint?: 0–1, name?: new name, withTint?: bool (default true)} → {name, base?, tint?} — lists an unnamed colour (default: the selection's fill). A colour or tint swatch in front below full tint also gives a tint swatch, applied as swatch.new does (→ base, tint); `name` is then the unnamed colour's, or for a listed swatch the tint swatch's. `withTint: false` ignores the tint. `text`, `cells` and `edges` choose the selected text or table cells as in object.color; `tint` is the tint in front (default: the one read there; 1 for a `swatch` given without target, text or cells)
 ```
 
 ### `swatch.addUnnamed`
@@ -4347,7 +4414,7 @@ How to read an entry:
 **New Color Swatch…**
 
 ```text
-{name?, color: "#rrggbb"|{c,m,y,k}(0..100)|[r,g,b](0..255)|{model: rgb|cmyk|gray, …}(0..1), spot?: bool} | {name? ("New Gradient Swatch"), gradient: {kind?: linear|radial, stops: [{location: 0–100, swatch?: a colour swatch's name | color?, opacity?: 0–100, midpoint?: 13–87}]}} → {name}
+{name?, color: "#rrggbb"|{c,m,y,k}(0..100)|[r,g,b](0..255)|{model: rgb|cmyk|gray, …}(0..1)|{model: lab|hsb, …} (as object.color), spot?: bool, nameWithValue?: bool (the name is the colour's values and follows them; `name` is ignored)} | {name? ("New Gradient Swatch"), gradient: {kind?: linear|radial, stops: [{location: 0–100, swatch?: a colour swatch's name | color?, opacity?: 0–100, midpoint?: 13–87}]}} | {name? ("<base> <n>%"), base: a listed colour swatch or [Black] or a tint swatch (its own base is taken and the tints are multiplied), tint: 0–1} → {name, base?, tint?} — the name is numbered when taken by a listed swatch; `base` and `tint` are those of the tint swatch made
 ```
 
 ### `swatch.delete`
@@ -4363,7 +4430,7 @@ How to read an entry:
 **Load Swatches…**
 
 ```text
-{path?|base64?, replace?: bool} — colour swatches from a swatch exchange (.ase) file; a name the file repeats gets a number ("Red 2") and an unnamed color is named by its value; names already in the document are kept unless `replace` → {added, replaced}
+{path | base64, name?: the file's name, names?: [swatches of the file] (default all), groups?: bool (default true), replace?: bool} — swatches and colour groups from a swatch exchange (.ase) file, a .designcraft, .idml, .indd or .indt document (its listed swatches), or a PDF (its spot colours; an .ai file saved with PDF content too), with the swatches they are made from. One this document defines alike is reused; one it defines differently comes in as "<name> 2" or, with `replace`, gives its definition to the swatch here (except a special swatch, an unnamed colour's name, one that a placed graphic defines, and one that a tint or gradient here could no longer be made from). A name the file repeats gets a number and an unnamed colour is named by its value. A group never joins the one of its name here; it takes the swatches that are in no group yet, and none comes in for swatches that all have one → {added, reused, replaced, renamed: {name in the file: name here}, groups: [made], names: [added], skipped: [{name, reason}] (colours the file holds that can't be read), warnings, file}; no undo step when nothing changes
 ```
 
 ### `swatch.moveToGroup`
@@ -4379,7 +4446,7 @@ How to read an entry:
 **New Swatch**
 
 ```text
-{swatch?: name, target?: fill|stroke} → {name} — the Swatches panel's New Swatch: `swatch` (default: the selection's fill or stroke) as a new swatch. An unnamed colour or gradient becomes a named one (a gradient: "New Gradient Swatch"), still applied; a named swatch is duplicated ("… copy"); with nothing selected and no `swatch`, a new colour swatch
+{swatch?: name, target?: fill|stroke, text?: bool, cells?: bool, edges? (as table.setCell stroke edges), tint?: 0–1} → {name, names?, base?, tint?} — the Swatches panel's New Swatch: `swatch` (default: the selection's fill or stroke, with nothing selected that of new shapes) as a new swatch. A colour or tint swatch in front below full tint becomes a tint swatch "<base> <n>%" of the colour (→ base, tint), and each selected target with that paint takes it at full tint, so the page looks the same; an unnamed colour is listed first. At full tint, an unnamed colour or gradient becomes a named one (a gradient: "New Gradient Swatch"), still applied, and a named swatch is duplicated as swatch.duplicate does (→ names); with nothing selected and no `swatch`, a new colour swatch. `text`, `cells` and `edges` choose the selected text or table cells as in object.color; `tint` is the tint in front (default: the one read there; 1 for a `swatch` given without target, text or cells)
 ```
 
 ### `swatch.newColorGroup`
@@ -4395,7 +4462,15 @@ How to read an entry:
 **Swatch Options…**
 
 ```text
-{name, to?: new name, nameWithValue?: bool, color?: "#rrggbb"|{c,m,y,k}(0..100)|[r,g,b]|{gray}(0..100), spot?: bool, tint?: 0–1 (tint swatches), base?: colour swatch (tint swatches)} → {name} — every use follows a rename; [None], [Registration], [Black] and [Paper] keep their names
+{name, to?: new name, nameWithValue?: bool, color?: "#rrggbb"|{c,m,y,k}(0..100)|[r,g,b]|{gray}(0..100)|{model: …} (as object.color), spot?: bool, varnish?: bool (spot swatches: a clear coating, as ink.options), tint?: 0–1 (tint swatches), base?: colour swatch (tint swatches), gradient?: {kind?, stops?} (gradient swatches; as swatch.create, a part left out stays)} → {name} — every use follows a rename; [None], [Registration], [Black] and [Paper] keep their names
+```
+
+### `swatch.read`
+
+**Swatches in File**
+
+```text
+{path | base64, name?: the file's name} → {kind: ase|document|graphics, file, swatches: [{name, kind: process|spot|tint|gradient, mode?: cmyk|rgb|gray|lab, group?, status: new|same (this document has it)|renamed, as?: the name it has or gets here when that is another, uses?: [the listed swatches it is made from]}], groups: [{name, members}], skipped: [{name, reason}], warnings} — what `swatch.load` can bring from a swatch exchange (.ase) file, a .designcraft, .idml, .indd or .indt document, or a PDF (its spot colours; an .ai file saved with PDF content too), and what loading all of it would do
 ```
 
 ### `swatch.renameColorGroup`
@@ -4411,7 +4486,7 @@ How to read an entry:
 **Save Swatches for Exchange…**
 
 ```text
-{path?, names?: [swatch names] (default: all colour swatches)} → {base64} or writes `path` (.ase)
+{path? (.ase is added to a name without an extension), names?: [swatches], groups?: [colour groups, with their swatches], flat?: bool (no groups)} — a swatch exchange (.ase) file of the colour swatches named, or of all of them, each in its colour group → {path, bytes, saved, groups: [written], skipped: [{name, reason}]} or, without `path`, {base64, saved, groups, skipped}; tints and gradients can't be stored in one, and special swatches and unnamed colours are left out
 ```
 
 ### `swatch.ungroupColorGroup`
@@ -5102,6 +5177,14 @@ How to read an entry:
 
 ## tool
 
+### `tool.eyedropperSettings`
+
+**Eyedropper Options…**
+
+```text
+{set?: {<attribute>: bool}, reset?: true} → {<attribute>: bool} — which attributes the Eyedropper copies: fill.color, stroke.weight, character.font, paragraph.tabs, object.dropShadow… (the result lists all of them); `reset` puts back the defaults first
+```
+
 ### `tool.list`
 
 **List Tools**
@@ -5415,7 +5498,7 @@ How to read an entry:
 **Apply Text Attributes (Eyedropper)**
 
 ```text
-{frame, point} — the Eyedropper with text selected: the character and paragraph formatting (styles and overrides) of the text under the point go to the selected text
+{frame, point, paragraphOnly?: bool (leaves the characters' formatting)} — the Eyedropper with text selected: the character and paragraph formatting (styles and overrides) of the text under the point go to the selected text
 ```
 
 ### `type.romanWordBreak`

@@ -48,6 +48,7 @@ pub use run::run_ui;
 pub(crate) use run::{LossyAnswer, LossySave, answer_idml_loss, ask_idml_loss, save_then};
 pub use spelling::SpellingContext;
 pub(crate) use spelling::prepare_context as prepare_spelling_context;
+pub use state::menu_row_refusal;
 pub use state::{
     checked, default_shortcut, enabled, menu_enabled, menu_item_enabled, native_key_equivalent, native_menu_enabled, shortcut_label, shortcut_of,
     shortcut_text, tool_shortcut_label,

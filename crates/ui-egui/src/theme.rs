@@ -90,6 +90,11 @@ pub struct Tokens {
     pub good: Color32,
     /// Drop shadows under floating chrome.
     pub shadow: Color32,
+    /// The side of a swatch's chip in the Swatches panel, in points: in its compact rows, in its rows and small tiles,
+    /// and in its large tiles.
+    pub swatch_row: u8,
+    pub swatch_chip_small: u8,
+    pub swatch_chip_large: u8,
 }
 
 /// The readout's InDesign grey and its text, which stay in every theme but in high contrast.
@@ -156,6 +161,9 @@ impl Tokens {
             bad: c(C::StatusBadSolid),
             good: c(C::StatusGoodSolid),
             shadow: c(C::SurfaceShadow),
+            swatch_row: 12,
+            swatch_chip_small: 16,
+            swatch_chip_large: 32,
         }
     }
 }

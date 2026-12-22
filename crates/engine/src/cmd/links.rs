@@ -1532,6 +1532,8 @@ fn relinked_from(
     if !update {
         a.pdf_recorded_box = None;
     }
+    // `a` still has the old file's name here.
+    (a.spots, a.spot_notes) = super::file::spots_of(link_file_name(label), bytes, a.page);
     let cropped = super::file::crop_pdf_from(&mut a, bytes);
     let eps = designcraft_images::is_eps(bytes).then(|| designcraft_images::eps_size(bytes)).flatten();
     let natural = cropped.unwrap_or_else(|| super::file::natural_size(bytes, eps, a.page, px));
@@ -1593,6 +1595,7 @@ fn relink(s: &mut Session, p: &Value) -> Result<Value> {
             let replacement_id = if let Some(existing) =
                 designcraft_doc::find_same_asset(&d.assets, fresh.as_ref()).or_else(|| same_linked_asset(&d.assets, fresh.as_ref()))
             {
+                designcraft_doc::learn_spots(&mut d.assets, existing, &fresh);
                 existing
             } else if only_use {
                 d.assets.insert(aid, fresh.clone());

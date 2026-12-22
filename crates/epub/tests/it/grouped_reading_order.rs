@@ -95,6 +95,7 @@ fn nested_and_item_rotations_are_combined_before_measuring_graphics() {
             link_hash: None,
             storage: Default::default(),
             proxy: None,
+            role: Default::default(),
             data: designcraft_doc::AssetData::embedded(
                 br#"<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"><rect width="1" height="1" fill="red"/></svg>"#.to_vec(),
             ),
@@ -104,6 +105,8 @@ fn nested_and_item_rotations_are_combined_before_measuring_graphics() {
             pdf_box: None,
             pdf_recorded_box: None,
             auto_embedded: false,
+            spots: vec![],
+            spot_notes: vec![],
         }),
     );
     let image = ItemId(doc.alloc());

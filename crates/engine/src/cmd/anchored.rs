@@ -114,7 +114,7 @@ const GRAPHIC_CELL: &str = "this cell holds a graphic; convert it to a text cell
 /// The story and table cell `p` names: `story` with `table, row, col` (all three or none).
 /// Without `story`, the one story whose tree holds `table`. `None` when `p` names neither.
 /// A graphic cell is refused.
-fn story_cell_param(d: &Document, p: &Value, cmd: &str) -> Result<Option<(StoryId, Option<CellAddr>)>> {
+pub(super) fn story_cell_param(d: &Document, p: &Value, cmd: &str) -> Result<Option<(StoryId, Option<CellAddr>)>> {
     let num = |v: u64| usize::try_from(v).unwrap_or(usize::MAX);
     // A cell key that is given but not a whole number is an error, not an absent key, so the
     // command never falls back to an object outside the cell the caller named.
@@ -427,10 +427,37 @@ fn is_locked(s: &Session, a: AnchoredSel) -> Result<bool> {
 /// around it. A frame anchored in a story counts the anchored items around it and the frames
 /// laying that story out, through any number of anchored hosts.
 pub(crate) fn frames_locked(d: &Document, cache: &designcraft_compose::Cache, frames: &[ItemId]) -> bool {
+    let locked = |it: &Item| it.hidden || it.locked || d.layer(it.layer).is_some_and(|l| !l.visible || l.locked);
+    any_around(d, frames, locked, |_, id| super::links::anchored_host(d, cache, id))
+}
+
+/// Whether item `id` or its layer is locked, or anything that holds it is: a group, the anchored
+/// object it is in, or a text frame laying that object out, through any number of anchored hosts.
+/// Hidden items don't count.
+pub(super) fn paint_locked(d: &Document, cache: &designcraft_compose::Cache, id: ItemId) -> bool {
+    let locked = |it: &Item| it.locked || d.layer(it.layer).is_some_and(|l| l.locked);
+    let host = |owner, id| cache.get(d, owner, None).frames.iter().find(|ft| lays_out(ft, id, 0)).map(|ft| ft.frame);
+    any_around(d, &[id], locked, host)
+}
+
+/// Whether `ft` lays out item `id`: an object anchored in its text, footnotes or table cells, or a
+/// member of one.
+fn lays_out(ft: &designcraft_compose::FrameText, id: ItemId, depth: usize) -> bool {
+    // Notes and cells nest no deeper than composition follows them; the limit bounds a damaged document.
+    const DEPTH: usize = 64;
+    let inner = |cs: &designcraft_compose::ComposedStory| depth < DEPTH && cs.frames.first().is_some_and(|f| lays_out(f, id, depth + 1));
+    ft.objects.iter().any(|o| o.object.item.descendant(id).is_some())
+        || ft.notes.iter().any(|n| inner(&n.text))
+        || ft.tables.iter().flat_map(|t| &t.cells).any(|c| inner(&c.text))
+}
+
+/// Whether `test` holds for any of `items` or an item around one: its groups, and for an anchored
+/// item the frame `host` says its story (the first argument) lays it out in, else every frame of
+/// that story.
+fn any_around(d: &Document, items: &[ItemId], test: impl Fn(&Item) -> bool, host: impl Fn(StoryId, ItemId) -> Option<ItemId>) -> bool {
     // Anchoring can't loop; the limit only bounds a damaged document.
     const LIMIT: usize = 256;
-    let locked = |it: &Item| it.hidden || it.locked || d.layer(it.layer).is_some_and(|l| !l.visible || l.locked);
-    let mut todo = frames.to_vec();
+    let mut todo = items.to_vec();
     let mut seen = std::collections::HashSet::new();
     while let Some(id) = todo.pop() {
         if seen.len() >= LIMIT || !seen.insert(id) {
@@ -438,7 +465,7 @@ pub(crate) fn frames_locked(d: &Document, cache: &designcraft_compose::Cache, fr
         }
         if let Some(mut loc) = d.find(id) {
             while !loc.path.is_empty() {
-                if d.item_at(&loc).is_none_or(locked) {
+                if d.item_at(&loc).is_none_or(&test) {
                     return true;
                 }
                 loc.path.pop();
@@ -446,11 +473,10 @@ pub(crate) fn frames_locked(d: &Document, cache: &designcraft_compose::Cache, fr
             continue;
         }
         let Some((owner, chain)) = anchored_chain(d, id) else { continue };
-        if chain.into_iter().any(locked) {
+        if chain.into_iter().any(&test) {
             return true;
         }
-        // Where composition laid it out; overset or in a note or cell, any frame of its story.
-        match super::links::anchored_host(d, cache, id) {
+        match host(owner, id) {
             Some(host) => todo.push(host),
             None => todo.extend(d.story(owner).map(|st| st.frames.clone()).unwrap_or_default()),
         }

@@ -336,7 +336,10 @@ pub(super) fn zero_point_at(app: &DesignApp, xf: &Xf, p: Pos2, mods: egui::Modif
             snap: app.ui.snap_view(),
             unit: app.ui.units,
             stroke_in_front: false,
+            affects_text: false,
             loaded: None,
+            eyedropper: None,
+            color_theme: None,
         };
         let s = designcraft_tools::snap::snap(
             &cx,

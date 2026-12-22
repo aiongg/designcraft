@@ -31,6 +31,7 @@ pub mod index;
 pub mod item;
 pub mod items;
 pub mod marks;
+mod mixed_inks;
 pub mod mojikumi;
 pub mod notes;
 pub mod numbering;
@@ -38,14 +39,18 @@ pub mod otf;
 pub mod output;
 pub mod page;
 pub mod page_range;
+mod placed_spots;
 pub mod presets;
+mod printed_parents;
 pub mod ruby;
 pub mod selection;
 mod slice;
+mod spot_sync;
 pub mod stories;
 pub mod story;
 pub mod structure;
 pub mod styles;
+mod swatch_list;
 mod swatch_refs;
 pub mod table;
 pub mod time;
@@ -58,7 +63,7 @@ use std::sync::Arc;
 
 pub use anchored::{AnchorPosition, AnchoredObject, OBJECT_MARK};
 pub use asset_data::{AssetData, LinkedSource, SourceKey, Unavailable, WeakAssetData};
-pub use assets::{AssetIndex, find_same_asset, insert_asset, remap_story_assets, story_asset_refs};
+pub use assets::{AssetIndex, PLACEHOLDER_WEIGHT, crossbar, find_same_asset, insert_asset, learn_spots, remap_story_assets, story_asset_refs};
 pub use attrs::*;
 pub use datamerge::{
     DataField, DataFieldKind, DataMerge, DataSource, Delimiter, DelimiterOrigin, Fingerprint, MergeOptions, Placeholder, PlaceholderAnchor,
@@ -79,20 +84,26 @@ pub use items::{ItemFlags, ItemList};
 pub use marks::{
     AttrSpan, POINT_MARKS, PointAt, PointKind, PointPath, TextMove, is_bound_marker, is_standalone_marker, is_story_marker, without_markers,
 };
+pub use mixed_inks::{GroupInkEdit, InkReplacement};
 pub use notes::{
     CustomMarks, FOOTNOTE_REF, FOOTNOTE_TABLE, Footnote, FootnoteOptions, MAX_CUSTOM_MARKS, MAX_MARK_CHARS, MAX_MARK_STYLE_CHARS, MarksAfter,
     NoteMark,
 };
 pub use output::{DocOutput, OutputKind, OutputParams, PdfExportOutput, PrintOutput};
 pub use page::*;
+pub use placed_spots::{PlacedSpot, SpotColor};
 pub use selection::*;
+pub use spot_sync::SyncedSpots;
 pub use stories::StoryMap;
 pub use story::*;
 pub use structure::{
     MAX_STRUCTURE_DEPTH, PRESET_TAGS, ParaRole, PresetTag, StructNode, StructRole, XmlContent, XmlElement, pdf_para_role, preset, struct_role,
 };
 pub use styles::*;
-pub use swatch_refs::AdoptedStyles;
+pub use swatch_list::{
+    ColorGroupDeletion, MAX_GROUP_NAME, SwatchDeletion, SwatchList, SwatchMerge, SwatchOrder, SwatchReplacement, repaired_swatches,
+};
+pub use swatch_refs::{AdoptedStyles, AdoptedSwatches, SwatchAdoption, SwatchClash, SwatchPart, SwatchSite, SwatchSlot, SwatchUsage};
 pub use table::*;
 pub use xref::{ANCHOR_MARK, CrossRef, TextAnchor, XREF_MARK, XrefFormat};
 
@@ -206,7 +217,24 @@ impl Default for BaselineGrid {
     }
 }
 
+/// The most baseline grid lines drawn on a page: one per point of the tallest page (216 in).
+pub const MAX_BASELINES: usize = 216 * 72;
+
+/// Baseline grid lines inside a page, measured from its top: `start + n * increment` for n >= 0 (the bottom
+/// edge is not a line), `start` from [`BaselineGrid::origin`]. Lines above the page are skipped without
+/// walking them, however far up the start is.
+pub fn baseline_grid_lines(start: f64, increment: f64, height: f64) -> impl Iterator<Item = f64> {
+    let step = increment.max(1.0);
+    let first = if start < 0.0 { start.rem_euclid(step) } else { start };
+    (0..MAX_BASELINES).map(move |n| first + n as f64 * step).take_while(move |y| *y < height)
+}
+
 impl BaselineGrid {
+    /// The grid's lines on `page`, measured down from the page top.
+    pub fn lines(&self, page: &page::Page) -> impl Iterator<Item = f64> + use<> {
+        baseline_grid_lines(self.origin(page), self.increment, page.height)
+    }
+
     /// The first grid line on `page`, measured down from the page top: `start` from the top of
     /// the page or from its top margin. The other lines follow every `increment` below it.
     pub fn origin(&self, page: &page::Page) -> f64 {
@@ -544,17 +572,28 @@ pub struct InkSettings {
     /// Neutral density typed by the user; `None` uses the ink's default.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub neutral_density: Option<f32>,
+    /// A clear coating: it keeps its own plate whatever converts spot inks to process, and
+    /// composites of the plates draw it clear. Counts for a spot swatch only
+    /// ([`Document::is_varnish`]).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub varnish: bool,
 }
 
 impl Default for InkSettings {
     fn default() -> Self {
-        InkSettings { name: String::new(), print: true, neutral_density: None }
+        InkSettings { name: String::new(), print: true, neutral_density: None, varnish: false }
     }
 }
 
 impl InkSettings {
     fn is_default(&self) -> bool {
-        self.print && self.neutral_density.is_none()
+        !self.has_plate_settings() && !self.varnish
+    }
+
+    /// Whether the print or density setting differs from the defaults: the settings an ink
+    /// without a spot swatch can have.
+    pub fn has_plate_settings(&self) -> bool {
+        !self.print || self.neutral_density.is_some()
     }
 }
 
@@ -608,10 +647,18 @@ impl InkManager {
         self.settings(name).is_none_or(|s| s.print)
     }
 
+    /// The names flagged as varnish, in the order of `inks`.
+    fn varnishes(&self) -> impl Iterator<Item = &str> {
+        self.inks.iter().filter(|s| s.varnish).map(|s| s.name.as_str())
+    }
+
     /// Whether `self` and `other` print the same colours: they differ at most in per-ink print
     /// and density settings, which change neither rendering nor composite output.
     pub fn same_output_colors(&self, other: &InkManager) -> bool {
-        self.all_to_process == other.all_to_process && self.to_process == other.to_process && self.aliases == other.aliases
+        self.all_to_process == other.all_to_process
+            && self.to_process == other.to_process
+            && self.aliases == other.aliases
+            && self.varnishes().eq(other.varnishes())
     }
 }
 
@@ -1041,6 +1088,21 @@ pub const LAYER_COLORS: &[(&str, [u8; 3])] = &[
     ("Gold", [255, 153, 0]),
 ];
 
+/// What an output's working copy of a document makes of an asset. [`AssetRole::File`] in every
+/// document that isn't such a copy.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum AssetRole {
+    /// A placed file, drawn as it is.
+    #[default]
+    File,
+    /// A placed file whose graphics are drawn as crossed frames
+    /// ([`Document::with_placeholder_graphics`]).
+    Placeholder,
+    /// A picture the output itself made of the page's objects (flattened transparency, soft
+    /// effects), at the resolution chosen for that.
+    Rendered,
+}
+
 /// An embedded file (placed image / PDF). Bytes are stored next to the JSON in the native format.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -1078,6 +1140,9 @@ pub struct Asset {
     pub proxy: Option<Proxy>,
     #[serde(skip)]
     pub data: AssetData,
+    /// Set only in an output's working copy of the document.
+    #[serde(skip)]
+    pub role: AssetRole,
     /// Pixel size for raster images.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pixels: Option<(u32, u32)>,
@@ -1102,6 +1167,13 @@ pub struct Asset {
     /// (`designcraft_render::shown_box`); a file that changed since is measured.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pdf_recorded_box: Option<[f64; 4]>,
+    /// The spot inks the file paints with, read when it was placed
+    /// ([`Document::sync_placed_spots`] makes swatches of them).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub spots: Vec<PlacedSpot>,
+    /// What couldn't be read of its spot inks, for the command that places it to report.
+    #[serde(skip)]
+    pub spot_notes: Vec<String>,
 }
 
 /// An asset's bytes for output ([`Asset::output_bytes`]) and what to tell the user about them.
@@ -1385,6 +1457,17 @@ impl Asset {
             "image/png" | "image/jpeg" | "image/gif" | "image/webp" | "image/tiff" | "image/bmp" | "image/vnd.adobe.photoshop"
         )
     }
+
+    /// A placed graphic whose colours can be sampled (a raster image, SVG or PDF), as opposed to an EPS, media
+    /// (video/audio) or an unrecognised blob.
+    pub fn is_graphic(&self) -> bool {
+        self.is_raster() || matches!(self.mime.as_str(), "image/svg+xml" | "application/pdf")
+    }
+
+    /// An EPS file.
+    pub fn is_eps(&self) -> bool {
+        self.mime == "application/postscript"
+    }
 }
 
 fn is_zero(v: &u32) -> bool {
@@ -1410,6 +1493,9 @@ pub struct Document {
     /// the top level.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub color_groups: Vec<ColorGroup>,
+    /// Mixed ink groups: rows of the Swatches panel that hold swatches ([`Swatch::mixed`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub mixed_ink_groups: Vec<designcraft_color::MixedInkGroup>,
     /// XML: the tags (Tags panel) and the paragraph style → tag map (Map Styles to Tags).
     #[serde(default, skip_serializing_if = "XmlSettings::is_empty")]
     pub xml: XmlSettings,
@@ -1444,6 +1530,10 @@ pub struct Document {
     /// threshold, at most one for each. Not saved.
     #[serde(skip)]
     pub alpha_outlines: Vec<Arc<AlphaOutline>>,
+    /// How many of the last `spreads` are parent spreads laid out to print ([`Self::with_parent_pages`]). Not saved, so no
+    /// file can have any.
+    #[serde(skip)]
+    pub laid_parents: usize,
     /// Hyperlinks (Window → Interactive → Hyperlinks).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub hyperlinks: Vec<Hyperlink>,
@@ -1930,13 +2020,17 @@ impl Document {
         nums
     }
 
-    /// The displayed page name ("1", "iv", "A-3"…) for an absolute page index, per sections.
     /// The chapter number in its style (`3`, `III`, `c`, `03`).
     pub fn chapter_label(&self) -> String {
         self.settings.chapter_style.format(self.settings.chapter_number.max(1))
     }
 
+    /// The displayed page name ("1", "iv", "A-3"…) for an absolute page index, per sections. A parent page laid out for
+    /// print ([`Self::with_parent_pages`]) has its parent's name ("A-Parent").
     pub fn page_name(&self, abs: usize) -> String {
+        if let Some(parent) = self.laid_parent(abs) {
+            return parent.label();
+        }
         let Some(sec) = self.section_of(abs) else { return (abs + 1).to_string() };
         let num = sec.style.format(self.page_number(abs));
         if sec.include_prefix { format!("{}{}", sec.prefix, num) } else { num }
@@ -2001,6 +2095,26 @@ impl Document {
 
     pub fn swatch(&self, name: &str) -> Option<&Swatch> {
         self.swatches.iter().find(|s| s.name == name)
+    }
+
+    /// The gradient a fill or stroke gets when none is given: white to black, in a print document as inks (no ink to
+    /// 100 % black), so that it separates to the black plate alone.
+    pub fn default_gradient(&self) -> designcraft_color::Gradient {
+        use designcraft_color::{Color, Gradient, GradientStop};
+        let mut gradient = Gradient::default();
+        if self.settings.intent == Intent::Print {
+            gradient.stops = vec![GradientStop::new(0.0, Color::cmyk(0.0, 0.0, 0.0, 0.0)), GradientStop::new(1.0, Color::cmyk(0.0, 0.0, 0.0, 1.0))];
+        }
+        gradient
+    }
+
+    /// `gradient` as the canvas blends it: in a print document its Lab stops as inks, as a print PDF that keeps inks
+    /// prints them. One for sRGB or PDF/A blends them in RGB.
+    pub fn blended_gradient<'a>(&self, gradient: &'a designcraft_color::Gradient) -> std::borrow::Cow<'a, designcraft_color::Gradient> {
+        match self.settings.intent {
+            Intent::Print => gradient.lab_as_inks(&designcraft_color::cms::active()),
+            _ => std::borrow::Cow::Borrowed(gradient),
+        }
     }
 
     /// Resolve a swatch reference to a display colour.

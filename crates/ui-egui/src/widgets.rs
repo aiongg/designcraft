@@ -4,6 +4,13 @@
 //! buttons, underlined link labels, `•••` more-options, 21 pt icon toggles in a `#303030` well,
 //! section headers and 1.5 pt section rules.
 
+pub mod color_drag;
+pub mod fill_stroke;
+pub(crate) mod gradient_edit;
+pub(crate) mod gradient_ramp;
+pub(crate) mod printable_chip;
+pub(crate) mod stop_color;
+
 use designcraft_geom::Unit;
 use designcraft_geom::units::{format_measure, parse_measure};
 use egui::{Color32, Rect, Response, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
@@ -499,7 +506,7 @@ pub fn divider(ui: &mut Ui) {
 }
 
 /// A swatch chip (colour square, [None] slash, gradient ramp).
-pub fn swatch_chip(ui: &mut Ui, size: f32, color: Option<Color32>, gradient: Option<(Color32, Color32)>) -> Response {
+pub fn swatch_chip(ui: &mut Ui, size: f32, color: Option<Color32>, gradient: Option<ChipGradient>) -> Response {
     let t = Tokens::get(ui.ctx());
     let (r, resp) = ui.allocate_exact_size(vec2(size, size), Sense::click());
     paint_chip(ui.painter(), r, color, gradient);
@@ -507,21 +514,58 @@ pub fn swatch_chip(ui: &mut Ui, size: f32, color: Option<Color32>, gradient: Opt
     resp
 }
 
-pub fn paint_chip(p: &egui::Painter, r: egui::Rect, color: Option<Color32>, gradient: Option<(Color32, Color32)>) {
-    match (color, gradient) {
-        (_, Some((a, b))) => {
-            let n = 12;
-            for i in 0..n {
-                let f = i as f32 / (n - 1) as f32;
-                let c = Color32::from_rgb(
-                    (a.r() as f32 * (1.0 - f) + b.r() as f32 * f) as u8,
-                    (a.g() as f32 * (1.0 - f) + b.g() as f32 * f) as u8,
-                    (a.b() as f32 * (1.0 - f) + b.b() as f32 * f) as u8,
-                );
-                let x0 = r.min.x + r.width() * i as f32 / n as f32;
-                p.rect_filled(egui::Rect::from_min_max(egui::pos2(x0, r.min.y), egui::pos2(x0 + r.width() / n as f32 + 0.5, r.max.y)), 0.0, c);
+/// The colours a chip takes along a gradient's ramp.
+const CHIP_STEPS: usize = 16;
+
+/// A gradient as chips paint it: its colours at even steps along the ramp, across the chip from left to right or, for a
+/// radial one, in a circle from the centre out.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, craft_ui::contract::MemoProps)]
+pub struct ChipGradient {
+    ramp: [Color32; CHIP_STEPS],
+    radial: bool,
+}
+
+impl ChipGradient {
+    /// `None` for a gradient without stops.
+    pub fn of(gradient: &designcraft_color::Gradient) -> Option<Self> {
+        gradient.stops.first()?;
+        let ramp = std::array::from_fn(|i| opaque(gradient.sample(i as f32 / (CHIP_STEPS - 1) as f32).0));
+        Some(Self { ramp, radial: gradient.kind == designcraft_color::GradientKind::Radial })
+    }
+
+    /// The colour the ramp starts with.
+    pub fn first(&self) -> Color32 {
+        self.ramp[0]
+    }
+
+    fn paint(&self, p: &egui::Painter, r: Rect) {
+        let steps = CHIP_STEPS as f32;
+        if self.radial {
+            // The last colour goes on past the end of the ramp, into the corners.
+            let [.., last] = self.ramp;
+            p.rect_filled(r, 0.0, last);
+            let radius = r.width().min(r.height()) / 2.0;
+            for (i, color) in self.ramp.iter().enumerate().rev().skip(1) {
+                p.circle_filled(r.center(), radius * (i + 1) as f32 / steps, *color);
+            }
+        } else {
+            for (i, color) in self.ramp.iter().enumerate() {
+                let x = |i: usize| r.min.x + r.width() * i as f32 / steps;
+                // Half a point over the next band, so no gap shows between them.
+                p.rect_filled(Rect::from_min_max(pos2(x(i), r.min.y), pos2((x(i + 1) + 0.5).min(r.max.x), r.max.y)), 0.0, *color);
             }
         }
+    }
+}
+
+fn opaque(c: designcraft_color::Color) -> Color32 {
+    let [r, g, b, _] = c.to_rgba8(1.0);
+    Color32::from_rgb(r, g, b)
+}
+
+pub fn paint_chip(p: &egui::Painter, r: egui::Rect, color: Option<Color32>, gradient: Option<ChipGradient>) {
+    match (color, gradient) {
+        (_, Some(gradient)) => gradient.paint(p, r),
         (Some(c), None) => {
             p.rect_filled(r, 0.0, c);
         }
@@ -549,18 +593,24 @@ pub fn paint_stroke_chip(p: &egui::Painter, r: egui::Rect, color: Option<Color32
     }
 }
 
-/// Resolve a swatch to a display colour (and gradient end colours).
-pub fn swatch_colors(doc: &designcraft_doc::Document, name: &str, tint: f32) -> (Option<Color32>, Option<(Color32, Color32)>) {
-    let conv = |c: designcraft_color::Color| {
-        let [r, g, b, _] = c.to_rgba8(1.0);
-        Color32::from_rgb(r, g, b)
-    };
-    if let Some(g) = designcraft_color::swatch::resolve_gradient(&doc.swatches, name)
-        && let (Some(a), Some(b)) = (g.stops.first(), g.stops.last())
+/// Resolve a swatch to a display colour, or a gradient swatch to its ramp.
+pub fn swatch_colors(doc: &designcraft_doc::Document, name: &str, tint: f32) -> (Option<Color32>, Option<ChipGradient>) {
+    swatch_colors_with(&|name| doc.swatch(name), name, tint, doc.settings.intent == designcraft_doc::Intent::Print)
+}
+
+/// [`swatch_colors`] of a swatch in the list `find` looks in; `inks`: of a print document, which blends Lab stops as inks.
+pub fn swatch_colors_with(
+    find: designcraft_color::swatch::FindSwatch<'_, '_>,
+    name: &str,
+    tint: f32,
+    inks: bool,
+) -> (Option<Color32>, Option<ChipGradient>) {
+    if let Some(designcraft_color::SwatchValue::Gradient { gradient }) = find(name).map(|w| &w.value)
+        && let Some(gradient) = ChipGradient::of(&gradient_edit::blended(gradient, inks))
     {
-        return (None, Some((conv(a.color), conv(b.color))));
+        return (None, Some(gradient));
     }
-    (doc.resolve_color(name, tint).map(conv), None)
+    (designcraft_color::swatch::resolve_with(find, name, tint).map(opaque), None)
 }
 
 /// Paint an icon toggle at the requested size and expose it as a selected button named by its tooltip.

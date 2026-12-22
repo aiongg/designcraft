@@ -1,7 +1,7 @@
 use std::borrow::Cow;
 
 use super::bar::{Pick, row_label};
-use super::state::{checked, menu_item_enabled, shortcut_label};
+use super::state::{checked, menu_item_enabled, menu_row_refusal, shortcut_label};
 use super::tables::{MENUS, WORKSPACES};
 use super::ui_commands::shown;
 use super::{DesignApp, EXPORT_WITH_PRESET, Item, Value, cmd_item, json, pdf_preset_items};
@@ -293,6 +293,9 @@ fn command_row(app: &DesignApp, ui: &mut egui::Ui, label: &str, id: &str, params
     let mut row = MenuItem::new(row_label(&label)).enabled(menu_item_enabled(app, id, params));
     if id == EXPORT_WITH_PRESET {
         row = row.tooltip(params["name"].as_str().unwrap_or_default().to_owned());
+    }
+    if let Some(why) = menu_row_refusal(app, id, params) {
+        row = row.disabled_reason(why);
     }
     if let Some(on) = checked(app, id, params) {
         // The Appearance rows are one choice, shown as radio rows as in the suite's other apps.

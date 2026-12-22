@@ -101,6 +101,17 @@ fn no_conversion(warnings: &[String]) {
 }
 
 #[test]
+fn a_spot_defined_in_lab_shades_with_process_inks() {
+    let mut d = document(&[(Ok("Gold"), 0.0), (Err(Color::cmyk(1.0, 0.0, 0.0, 0.0)), 1.0)], 0.5);
+    let gold = d.swatches.iter_mut().find(|s| s.name == "Gold").unwrap();
+    gold.value = SwatchValue::Color { color: Color::lab(75.0, 10.0, 60.0), color_type: ColorType::Spot };
+    let (shadings, warnings) = export(&d, Standard::PdfX4);
+    no_conversion(&warnings);
+    assert_eq!(shadings[0].family, "DeviceN");
+    assert!(shadings[0].colorants.iter().any(|c| c == "Gold"), "{:?}", shadings[0].colorants);
+}
+
+#[test]
 fn a_spot_to_paper_gradient_is_a_separation_shading() {
     for standard in [Standard::None, Standard::PdfX4] {
         let (shadings, warnings) = export(&document(&[(Ok("Gold"), 0.0), (Ok("[Paper]"), 1.0)], 0.5), standard);
@@ -214,4 +225,194 @@ fn plain_color_stops_keep_their_device_space() {
     no_conversion(&warnings);
     assert_eq!(shadings[0].family, "DeviceCMYK");
     assert!(close(&shadings[0].start, &[0.0, 0.3, 0.9, 0.1]));
+}
+
+/// The kinds of stop the generated gradients are made of.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Kind {
+    Gold,
+    Silver,
+    GoldTint,
+    Cyan,
+    Paper,
+    PlainCmyk,
+    PlainGray,
+    PlainLab,
+    PlainRgb,
+}
+
+const KINDS: [Kind; 9] =
+    [Kind::Gold, Kind::Silver, Kind::GoldTint, Kind::Cyan, Kind::Paper, Kind::PlainCmyk, Kind::PlainGray, Kind::PlainLab, Kind::PlainRgb];
+
+const LAB: Color = Color::Lab { l: 45.0, a: 40.0, b: -20.0 };
+const RED: [f32; 3] = [0.8, 0.2, 0.0];
+
+impl Kind {
+    fn stop(self) -> Result<&'static str, Color> {
+        match self {
+            Kind::Gold => Ok("Gold"),
+            Kind::Silver => Ok("Silver"),
+            Kind::GoldTint => Ok("Gold 40%"),
+            Kind::Cyan => Ok(CYAN),
+            Kind::Paper => Ok("[Paper]"),
+            Kind::PlainCmyk => Err(Color::cmyk(0.1, 0.6, 0.0, 0.2)),
+            Kind::PlainGray => Err(Color::gray(0.4)),
+            Kind::PlainLab => Err(LAB),
+            Kind::PlainRgb => Err(Color::rgb(RED[0], RED[1], RED[2])),
+        }
+    }
+
+    fn is_spot(self) -> bool {
+        matches!(self, Kind::Gold | Kind::Silver | Kind::GoldTint)
+    }
+
+    /// The ink the stop lays on each plate (Cyan, Magenta, Yellow, Black, Gold, Silver).
+    fn plates(self) -> [f32; 6] {
+        let nearest = |c: Color| {
+            let cms = designcraft_color::cms::active();
+            let [c, m, y, k] = cms.to_cmyk(&c, cms.settings().intent);
+            [c, m, y, k, 0.0, 0.0]
+        };
+        match self {
+            Kind::Gold => [0.0, 0.0, 0.0, 0.0, 1.0, 0.0],
+            Kind::Silver => [0.0, 0.0, 0.0, 0.0, 0.0, 1.0],
+            Kind::GoldTint => [0.0, 0.0, 0.0, 0.0, 0.4, 0.0],
+            Kind::Cyan => [1.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+            Kind::Paper => [0.0; 6],
+            Kind::PlainCmyk => [0.1, 0.6, 0.0, 0.2, 0.0, 0.0],
+            Kind::PlainGray => [0.0, 0.0, 0.0, 0.4, 0.0, 0.0],
+            Kind::PlainLab => nearest(LAB),
+            Kind::PlainRgb => nearest(Color::rgb(RED[0], RED[1], RED[2])),
+        }
+    }
+}
+
+/// A shading function (linear pieces, stitched) at `t`.
+fn value_at(function: &Dict<'_>, t: f32) -> Vec<f32> {
+    let Some(functions) = function.get::<Array<'_>>(b"Functions") else {
+        let end = |key: &[u8]| -> Vec<f32> { function.get::<Array<'_>>(key).unwrap().iter::<f32>().collect() };
+        return end(b"C0").iter().zip(end(b"C1")).map(|(a, b)| a + (b - a) * t).collect();
+    };
+    let bounds: Vec<f32> = function.get::<Array<'_>>(b"Bounds").unwrap().iter::<f32>().collect();
+    let k = bounds.iter().filter(|b| **b < t).count();
+    let from = if k == 0 { 0.0 } else { bounds[k - 1] };
+    let to = bounds.get(k).copied().unwrap_or(1.0);
+    value_at(&functions.iter::<Dict<'_>>().nth(k).unwrap(), (t - from) / (to - from))
+}
+
+/// The page's one shading at each of `at`: its color space family and colorants, and the values.
+fn shading_at(d: &Document, standard: Standard, at: &[f32]) -> (String, Vec<String>, Vec<Vec<f32>>) {
+    let report = export_pdf_with_report(d, &Cache::new(), &PdfOptions { standard, compress: false, ..Default::default() }).unwrap();
+    let pdf = Pdf::new(report.bytes).unwrap();
+    let patterns = &pdf.pages()[0].resources().patterns;
+    let (name, _) = patterns.entries().next().expect("the gradient is a shading");
+    let pattern = patterns.get::<Dict<'_>>(name.as_ref()).unwrap();
+    let shading = pattern.get::<Dict<'_>>(b"Shading").unwrap();
+    let text = |n: Name<'_>| String::from_utf8_lossy(n.as_ref()).into_owned();
+    let (family, colorants) = match shading.get::<Name<'_>>(b"ColorSpace") {
+        Some(n) => (text(n), Vec::new()),
+        None => {
+            let space = shading.get::<Array<'_>>(b"ColorSpace").unwrap();
+            let mut it = space.flex_iter();
+            let family = text(it.next::<Name<'_>>().unwrap());
+            let colorants = match family.as_str() {
+                "Separation" => vec![text(it.next::<Name<'_>>().unwrap())],
+                "DeviceN" => it.next::<Array<'_>>().unwrap().iter::<Name<'_>>().map(text).collect(),
+                _ => Vec::new(),
+            };
+            (family, colorants)
+        }
+    };
+    let function = shading.get::<Dict<'_>>(b"Function").unwrap();
+    (family, colorants, at.iter().map(|t| value_at(&function, *t)).collect())
+}
+
+/// A print file lays each stop's own inks at the stop, their mean at the midpoint, and nothing at
+/// a [Paper] stop whatever colour the paper is on screen: every pair of stop kinds, and triples of
+/// them. An RGB stop prints the CMYK nearest to it beside a spot, whose plate it leaves in place;
+/// without a spot the shading is RGB, where no ink is white.
+#[test]
+fn every_kind_of_stop_prints_its_own_inks() {
+    const PLATES: [&str; 6] = ["Cyan", "Magenta", "Yellow", "Black", "Gold", "Silver"];
+    let pairs = KINDS.iter().flat_map(|a| KINDS.iter().map(move |b| vec![*a, *b]));
+    let triples = (0..KINDS.len() * KINDS.len()).map(|i| vec![KINDS[i % 9], KINDS[(i / 9 + 2 * i) % 9], KINDS[(i / 9 + 5 * i + 3) % 9]]);
+    for (n, kinds) in pairs.chain(triples).enumerate() {
+        let midpoint = [0.5, 0.3, 0.8][n % 3];
+        let standard = [Standard::None, Standard::PdfX4][n % 2];
+        let offsets: &[f32] = if kinds.len() == 2 { &[0.0, 1.0] } else { &[0.0, 0.4, 1.0] };
+        let stops: Vec<_> = kinds.iter().zip(offsets).map(|(k, o)| (k.stop(), *o)).collect();
+        let mut d = document(&stops, midpoint);
+        for w in &mut d.swatches {
+            if let SwatchValue::Paper { color } = &mut w.value {
+                *color = Color::cmyk(0.0, 0.05, 0.2, 0.0);
+            }
+        }
+        d.refresh_gradient_stops();
+        let mut at = offsets.to_vec();
+        at.extend(offsets.windows(2).map(|w| w[0] + (w[1] - w[0]) * midpoint));
+        let (family, colorants, values) = shading_at(&d, standard, &at);
+        let what = format!("{kinds:?}, midpoint {midpoint}, {standard:?}, {family} {colorants:?}: {values:?}");
+        let near = |a: f32, b: f32| (a - b).abs() < 0.012;
+
+        if kinds.contains(&Kind::PlainRgb) && !kinds.iter().any(|k| k.is_spot()) {
+            assert_eq!(family, "DeviceRGB", "{what}");
+            for (kind, v) in kinds.iter().zip(&values) {
+                let want = match kind {
+                    Kind::Paper => [1.0; 3],
+                    Kind::PlainRgb => RED,
+                    _ => continue,
+                };
+                assert!(v.iter().zip(want).all(|(a, b)| near(*a, b)), "{kind:?} is {want:?}: {what}");
+            }
+            continue;
+        }
+        let inks: Vec<[f32; 6]> = kinds.iter().map(|k| k.plates()).collect();
+        let mean = |w: &[[f32; 6]]| std::array::from_fn(|p| (w[0][p] + w[1][p]) / 2.0);
+        let want: Vec<[f32; 6]> = inks.iter().copied().chain(inks.windows(2).map(mean)).collect();
+        for (v, want) in values.iter().zip(want) {
+            let mut got = [0.0f32; 6];
+            match family.as_str() {
+                "DeviceCMYK" => got[..4].copy_from_slice(v),
+                // Lightness, of black ink.
+                "DeviceGray" => got[3] = 1.0 - v[0],
+                _ => {
+                    for (name, tint) in colorants.iter().zip(v) {
+                        got[PLATES.iter().position(|p| p == name).unwrap_or_else(|| panic!("plate {name}: {what}"))] = *tint;
+                    }
+                }
+            }
+            assert!(got.iter().zip(want).all(|(a, b)| near(*a, b)), "the plates get {got:?}, not {want:?}: {what}");
+        }
+    }
+}
+
+/// A gradient written in its inks (here for its `[Paper]` stop) has the midpoint between two RGB stops where the same
+/// colour as a stop has it: halfway in RGB and then converted, not halfway between the converted inks.
+#[test]
+fn a_midpoint_between_rgb_stops_converts_as_a_stop_does() {
+    let (red, cyan, middle) = (Color::rgb(1.0, 0.0, 0.0), Color::rgb(0.0, 1.0, 1.0), Color::rgb(0.5, 0.5, 0.5));
+    let output = designcraft_pdf::OutputSettings {
+        conversion: designcraft_pdf::ColorConversion::Destination,
+        destination: designcraft_color::cms::GENERIC_CMYK.into(),
+        ..Default::default()
+    };
+    let opts = PdfOptions { output, ..Default::default() };
+    // The space and the ends of the first span of the gradient's shading.
+    let first_span = |stops: [Color; 2], midpoint: f32| {
+        let d = document(&[(Err(stops[0]), 0.0), (Err(stops[1]), 0.5), (Ok("[Paper]"), 1.0)], midpoint);
+        let pdf = Pdf::new(export_pdf_with_report(&d, &Cache::new(), &opts).unwrap().bytes).unwrap();
+        let patterns = &pdf.pages()[0].resources().patterns;
+        let (name, _) = patterns.entries().next().expect("a shading pattern");
+        let shading = patterns.get::<Dict<'_>>(name.as_ref()).unwrap().get::<Dict<'_>>(b"Shading").unwrap();
+        assert_eq!(shading.get::<Name<'_>>(b"ColorSpace").unwrap().as_ref(), b"DeviceCMYK");
+        let functions = shading.get::<Dict<'_>>(b"Function").unwrap().get::<Array<'_>>(b"Functions").unwrap();
+        let first = functions.iter::<Dict<'_>>().next().unwrap();
+        (endpoint(&first, true), endpoint(&first, false))
+    };
+    let (start, midpoint) = first_span([red, cyan], 0.25);
+    let (stop, _) = first_span([middle, middle], 0.5);
+    let (other, _) = first_span([cyan, cyan], 0.5);
+    let half: Vec<f32> = start.iter().zip(&other).map(|(a, b)| (a + b) / 2.0).collect();
+    assert!(!close(&stop, &half), "the two ways differ for these colours: {stop:?}");
+    assert!(close(&midpoint, &stop), "the midpoint {midpoint:?}, the same colour as a stop {stop:?}");
 }

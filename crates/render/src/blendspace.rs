@@ -105,6 +105,7 @@ fn same_document(old: &Document, new: &Document) -> bool {
         layers,
         swatches,
         color_groups,
+        mixed_ink_groups,
         xml,
         articles,
         stroke_styles,
@@ -135,6 +136,7 @@ fn same_document(old: &Document, new: &Document) -> bool {
         id_floor: _,
         font_scope,
         alpha_outlines,
+        laid_parents,
     } = new;
     let same_spreads = |a: &[std::sync::Arc<designcraft_doc::Spread>], b: &[std::sync::Arc<designcraft_doc::Spread>]| {
         a.len() == b.len() && a.iter().zip(b).all(|(a, b)| std::sync::Arc::ptr_eq(a, b))
@@ -154,6 +156,7 @@ fn same_document(old: &Document, new: &Document) -> bool {
         && old.layers == *layers
         && old.swatches == *swatches
         && old.color_groups == *color_groups
+        && old.mixed_ink_groups == *mixed_ink_groups
         && old.xml == *xml
         && old.articles == *articles
         && old.stroke_styles == *stroke_styles
@@ -181,6 +184,7 @@ fn same_document(old: &Document, new: &Document) -> bool {
         && old.modified == *modified
         && old.next_id == *next_id
         && old.font_scope == *font_scope
+        && old.laid_parents == *laid_parents
 }
 
 fn supported(mode: DcBlend) -> bool {

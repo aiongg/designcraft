@@ -75,6 +75,21 @@ pub(super) const UNCONVERTED_WARNING: &str = "not converted to the Output destin
 pub(super) const UNCONVERTED_VECTORS_WARNING: &str =
     "placed PDF and SVG content isn't converted to the Output destination, so it keeps its own colours";
 
+/// How many inks [`kept_inks_warning`] names.
+const KEPT_INKS_NAMED: usize = 8;
+
+/// The warning for the spot inks `names` of placed PDFs, which no ink setting reaches: a placed page
+/// goes in as it is. `None` without names.
+pub(super) fn kept_inks_warning(names: &[&str]) -> Option<String> {
+    let (named, more) = names.split_at(names.len().min(KEPT_INKS_NAMED));
+    if named.is_empty() {
+        return None;
+    }
+    let named: Vec<String> = named.iter().map(|n| format!("`{n}`")).collect();
+    let more = if more.is_empty() { String::new() } else { format!(" and {} more", more.len()) };
+    Some(format!("Placed content keeps its own spot inks ({}{more}); they aren't converted.", named.join(", ")))
+}
+
 /// A conversion's identity: the bytes converted, the placed width (as `f64` bits) Compression
 /// sized it for, so an image downsampled for a small placement is never reused for a larger one,
 /// its Image Color Settings ([`ImageColour::key`], 0 for the file as stored), and the part of it
@@ -883,6 +898,13 @@ pub(super) fn raster(data: &Arc<Vec<u8>>, fmt: Option<craft_image_codecs::Format
     }
 }
 
+/// Whether the image file `data` is of the monochrome class of Compression: a 1-bit raster, or one whose every pixel is
+/// opaque black or white.
+pub fn is_monochrome(data: &[u8]) -> bool {
+    designcraft_images::is_bitmap(data)
+        || designcraft_images::decode_rgba(data).is_some_and(|img| matches!(classify(&image::DynamicImage::ImageRgba8(img)), Class::Mono))
+}
+
 /// The Compression class an image's pixels put it in, whatever its file's colour type:
 /// monochrome when every pixel is opaque black or white, grey when every pixel is neutral, colour
 /// otherwise.
@@ -1386,8 +1408,9 @@ impl super::Exporter<'_> {
     /// widest of their widths, as they share one embedded image. Empty, without walking the
     /// document, when no class downsamples.
     pub(super) fn placed_widths_on(&mut self, views: &[(usize, super::Rect)]) -> HashMap<designcraft_doc::AssetId, f64> {
-        let c = &self.opts.compression;
-        if [c.color.downsample, c.gray.downsample, c.mono.downsample].iter().all(|d| *d == crate::Downsample::None) {
+        let downsamples =
+            |c: &crate::CompressionSettings| [c.color.downsample, c.gray.downsample, c.mono.downsample].iter().any(|d| *d != crate::Downsample::None);
+        if !downsamples(&self.opts.compression) && !self.opts.placed_compression.as_ref().is_some_and(downsamples) {
             return HashMap::new();
         }
         let mut out = self.drawn_widths(views);
@@ -1474,6 +1497,7 @@ mod image_content_cache_tests {
             visible: HashMap::new(),
             image_conversions: 0,
             pdfs: HashMap::new(),
+            drawn_pdfs: Vec::new(),
             variants: HashMap::new(),
             kept_layers: HashMap::new(),
             has_optional_content: false,

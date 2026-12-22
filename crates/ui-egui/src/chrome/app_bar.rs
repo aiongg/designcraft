@@ -223,6 +223,9 @@ mod framework {
                     if id == menus::EXPORT_WITH_PRESET {
                         row = row.tooltip(params["name"].as_str().unwrap_or_default().to_owned());
                     }
+                    if let Some(why) = menus::menu_row_refusal(app, id, params) {
+                        row = row.disabled_reason(why);
+                    }
                     // A command that is not a toggle has no mark.
                     if let Some(on) = menus::checked(app, id, params) {
                         row = row.check(on);

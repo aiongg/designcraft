@@ -209,6 +209,8 @@ pub(crate) fn idml_loss_lines(app: &DesignApp, d: &Dialog) -> Vec<String> {
         ("endnotes", "{} endnote(s): their text stays as plain text in the endnote frame"),
         ("hyphenationExceptions", "{} hyphenation exception(s)"),
         ("inkSettings", "{} ink setting(s) of inks without a swatch"),
+        ("varnishes", "{} varnish flag(s) of spot swatches"),
+        ("mixedInks", "{} mixed ink(s) or mixed ink group(s) in full (their inks that are off)"),
         ("removedWords", "{} removed dictionary word(s)"),
         ("bookmarks", "{} bookmark(s)"),
         ("scriptLabels", "{} Script Label(s)"),

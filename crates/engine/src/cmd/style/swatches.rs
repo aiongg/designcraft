@@ -1,92 +1,184 @@
-use super::color::check_text_nesting;
-use super::{Result, Session, Styles, Swatch, SwatchValue, Value, bad, json, str_param};
+use super::color::{GradientParam, check_text_nesting, gradient_param};
+use super::swatch_list::flag;
+use super::swatch_tint::{self, Source};
+use super::{Result, Session, Styles, Swatch, SwatchValue, Value, bad, json, mixed_inks, str_param};
+use crate::EngineError;
+use designcraft_doc::Document;
 
-pub(super) fn create_swatch(s: &mut Session, p: &Value) -> Result<Value> {
-    if let Some(g) = p.get("gradient") {
-        return create_gradient_swatch(s, p, g);
+/// Swatches that got another name, from and to, in order.
+pub(super) type Renames = Vec<(String, String)>;
+
+/// Runs `swatch.create`, `swatch.options`, `swatch.load` or `swatch.read` on `d`: a document, or one that holds the swatches new documents start with.
+/// A gradient stop can't take a swatch `from` an open document here: `d` alone doesn't have it.
+pub fn edit_swatches(d: &mut Document, id: &str, p: &Value) -> Result<Value> {
+    let gradient = gradient_param(p, id)?;
+    if gradient.as_ref().is_some_and(GradientParam::names_a_document) {
+        return Err(bad(id, "a stop can't take a swatch `from` another document here"));
     }
-    let c = p.get("color").ok_or_else(|| bad("swatch.create", "missing color (or gradient)"))?;
-    let color = parse_color(c).ok_or_else(|| bad("swatch.create", "bad color"))?;
-    let spot = p.get("spot").and_then(Value::as_bool).unwrap_or(false);
-    let name = str_param(p, "name").map(str::to_string).unwrap_or_else(|| value_name(color));
-    s.edit(|d, _| {
-        let name = Styles::unique_name(|n| d.swatch(n).is_some(), &name);
-        d.swatches.push(Swatch {
-            name: name.clone(),
-            value: SwatchValue::Color {
-                color,
-                color_type: if spot { designcraft_color::ColorType::Spot } else { designcraft_color::ColorType::Process },
-            },
-            locked: false,
-            named: true,
-            hidden: false,
-        });
-        Ok(json!({"name": name}))
-    })
+    edit_in(d, id, p, gradient.as_ref()).map(|(done, _)| done)
 }
 
-/// `swatch.create {gradient}`: a named gradient swatch. Stops take a colour swatch by name (as a
-/// swatch dragged onto the Gradient panel's stop) or a colour.
-fn create_gradient_swatch(s: &mut Session, p: &Value, g: &Value) -> Result<Value> {
-    use designcraft_color::{Gradient, GradientKind, GradientStop};
-    const ID: &str = "swatch.create";
-    let kind = match g.get("kind").and_then(Value::as_str) {
-        None | Some("linear") => GradientKind::Linear,
-        Some("radial") => GradientKind::Radial,
-        Some(k) => return Err(bad(ID, format!("unknown gradient kind {k}"))),
-    };
-    let doc = &s.doc()?.doc;
-    let mut stops = Vec::new();
-    for st in g.get("stops").and_then(Value::as_array).ok_or_else(|| bad(ID, "a gradient needs stops"))? {
-        // The stop keeps the swatch, so print export writes it in that swatch's inks.
-        let (color, swatch) = match (st.get("swatch").and_then(Value::as_str), st.get("color")) {
-            (Some(n), _) => match doc.swatch(n).map(|w| &w.value) {
-                Some(SwatchValue::Gradient { .. }) => return Err(bad(ID, format!("`{n}` is a gradient; a stop takes a colour"))),
-                Some(_) => (doc.resolve_color(n, 1.0).ok_or_else(|| bad(ID, format!("`{n}` has no color")))?, Some(n.to_string())),
-                None => return Err(bad(ID, format!("no swatch named `{n}`"))),
-            },
-            (None, Some(c)) => (parse_color(c).ok_or_else(|| bad(ID, "a stop has a bad color"))?, None),
-            (None, None) => return Err(bad(ID, "a stop needs a swatch or a color")),
-        };
-        let pct = |k: &str, d: f64| st.get(k).and_then(Value::as_f64).filter(|v| v.is_finite()).unwrap_or(d).clamp(0.0, 100.0) as f32 / 100.0;
-        stops.push(GradientStop {
-            offset: pct("location", 0.0),
-            color,
-            opacity: pct("opacity", 100.0),
-            midpoint: pct("midpoint", 50.0).clamp(0.13, 0.87),
-            swatch,
-        });
+/// `gradient`: the one in `p`, on swatches of `d`.
+fn edit_in(d: &mut Document, id: &str, p: &Value, gradient: Option<&GradientParam<'_>>) -> Result<(Value, Renames)> {
+    match id {
+        "swatch.create" => create_in(d, p, gradient),
+        "swatch.options" => options_in(d, p, gradient),
+        "swatch.load" => Ok((super::swatch_files::load_into(d, p)?, Vec::new())),
+        "swatch.read" => Ok((super::swatch_files::read_for(d, p)?, Vec::new())),
+        _ => Err(EngineError::UnknownCommand(id.to_string())),
     }
-    if stops.len() < 2 {
-        return Err(bad(ID, "a gradient needs at least two stops"));
+}
+
+/// [`edit_in`] on the active document, which gets the swatches the gradient's stops name `from` another one.
+fn edit_active(s: &mut Session, id: &str, p: &Value) -> Result<Value> {
+    let mut gradient = gradient_param(p, id)?;
+    let mut next = (*s.doc()?.doc).clone();
+    if let Some(g) = &mut gradient {
+        g.bring(s, &mut next, id, &mut super::Brought::new())?;
     }
-    let mut gradient = Gradient { kind, stops };
-    gradient.sort();
-    let name = str_param(p, "name").unwrap_or("New Gradient Swatch").to_string();
+    let (done, renames) = edit_in(&mut next, id, p, gradient.as_ref())?;
     s.edit(|d, _| {
-        let name = Styles::unique_name(|n| d.swatch(n).is_some(), &name);
-        d.swatches.push(Swatch { name: name.clone(), value: SwatchValue::Gradient { gradient }, locked: false, named: true, hidden: false });
-        Ok(json!({"name": name}))
-    })
+        *d = next;
+        Ok(())
+    })?;
+    follow_typing(s, &renames);
+    Ok(done)
+}
+
+/// Makes what is typed next follow `renames`.
+pub(super) fn follow_typing(s: &mut Session, renames: &[(String, String)]) {
+    for (from, to) in renames {
+        crate::cmd::text::rename_typing_swatch(s, from, to);
+    }
+}
+
+/// Whether param `key` is given and not null.
+fn given(p: &Value, key: &str) -> bool {
+    p.get(key).is_some_and(|v| !v.is_null())
+}
+
+/// The text param `key`; one that isn't text is refused, not left out.
+pub(super) fn text_param<'a>(id: &str, p: &'a Value, key: &str) -> Result<Option<&'a str>> {
+    match p.get(key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(v) => v.as_str().map(Some).ok_or_else(|| bad(id, format!("{key} must be text"))),
+    }
+}
+
+/// The true or false param `key`, when given.
+fn switch_param(id: &str, p: &Value, key: &str) -> Result<Option<bool>> {
+    if given(p, key) { flag(id, p, key).map(Some) } else { Ok(None) }
+}
+
+pub(super) fn create_swatch(s: &mut Session, p: &Value) -> Result<Value> {
+    let made = edit_active(s, "swatch.create", p)?;
+    if given(p, "base") {
+        s.step_label = Some("New Tint Swatch");
+    } else if given(p, "mixedInk") {
+        s.step_label = Some("New Mixed Ink Swatch");
+    }
+    Ok(made)
+}
+
+/// An unnamed colour, which the Swatches panel doesn't list, gives up `name` to a listed swatch and gets a numbered one.
+pub(super) fn free_name(d: &mut Document, id: &str, name: &str) -> Result<Renames> {
+    if d.swatch(name).is_none_or(|w| !w.hidden) {
+        return Ok(Vec::new());
+    }
+    check_text_nesting(d, id)?;
+    let other = Styles::unique_name(|n| d.swatch(n).is_some(), name);
+    if let Some(w) = d.swatches.iter_mut().find(|w| w.name == name) {
+        w.name.clone_from(&other);
+    }
+    d.rename_swatch_refs(name, &other);
+    Ok(vec![(name.to_string(), other)])
+}
+
+/// Whether the Swatches panel lists a swatch named `name`: one it doesn't list gives the name up.
+pub(super) fn is_listed(d: &Document, name: &str) -> bool {
+    d.swatch(name).is_some_and(|w| !w.hidden)
+}
+
+/// Makes what `w` is made from follow `renames`.
+fn follow(w: &mut Swatch, renames: &[(String, String)]) {
+    w.map_references(&mut |v| {
+        if let Some((_, to)) = renames.iter().find(|(from, _)| from == v) {
+            v.clone_from(to);
+        }
+    });
+}
+
+fn create_in(d: &mut Document, p: &Value, gradient: Option<&GradientParam<'_>>) -> Result<(Value, Renames)> {
+    const ID: &str = "swatch.create";
+    if let Some(mix) = p.get("mixedInk").filter(|v| !v.is_null()) {
+        return mixed_inks::create(d, p, mix);
+    }
+    if given(p, "base") || given(p, "tint") {
+        return swatch_tint::create(d, p);
+    }
+    if let Some(g) = gradient {
+        return create_gradient_swatch(d, p, g);
+    }
+    let c = p.get("color").ok_or_else(|| bad(ID, "missing color (or gradient, or base and tint, or mixedInk)"))?;
+    let color = read_color(c).map_err(|e| bad(ID, e))?;
+    let spot = flag(ID, p, "spot")?;
+    let with_value = flag(ID, p, "nameWithValue")?;
+    let wanted = text_param(ID, p, "name")?.filter(|_| !with_value).map_or_else(|| value_name(color), str::to_string);
+    let renames = free_name(d, ID, &wanted)?;
+    let name = Styles::unique_name(|n| d.swatch(n).is_some(), &wanted);
+    d.swatches.push(Swatch {
+        name: name.clone(),
+        value: SwatchValue::Color {
+            color,
+            color_type: if spot { designcraft_color::ColorType::Spot } else { designcraft_color::ColorType::Process },
+        },
+        locked: false,
+        // A numbered name isn't the colour's values.
+        named: !with_value || name != wanted,
+        hidden: false,
+        imported: false,
+        mixed: None,
+    });
+    Ok((json!({"name": name}), renames))
+}
+
+/// `swatch.create {gradient}`: a named gradient swatch.
+fn create_gradient_swatch(d: &mut Document, p: &Value, g: &GradientParam<'_>) -> Result<(Value, Renames)> {
+    const ID: &str = "swatch.create";
+    let gradient = g.made(d, ID)?;
+    let wanted = text_param(ID, p, "name")?.unwrap_or("New Gradient Swatch");
+    let renames = free_name(d, ID, wanted)?;
+    let name = Styles::unique_name(|n| d.swatch(n).is_some(), wanted);
+    let mut made = Swatch {
+        name: name.clone(),
+        value: SwatchValue::Gradient { gradient },
+        locked: false,
+        named: true,
+        hidden: false,
+        imported: false,
+        mixed: None,
+    };
+    // A stop may be on the unnamed colour that gave up the name.
+    follow(&mut made, &renames);
+    d.swatches.push(made);
+    Ok((json!({"name": name}), renames))
 }
 
 /// `swatch.new`: InDesign's New Swatch. An unnamed colour or gradient (the selection's, or
 /// `swatch`) is added to the swatches under a name, and stays applied; a named swatch is
-/// duplicated as "<name> copy".
+/// duplicated (`swatch.duplicate`). A colour below full tint becomes a tint swatch, applied where
+/// that tint was.
 pub(super) fn new_swatch(s: &mut Session, p: &Value) -> Result<Value> {
     const ID: &str = "swatch.new";
+    let source = Source::read(s, p, ID)?;
     let st = s.doc()?;
-    let name = match str_param(p, "swatch") {
-        Some(n) => n.to_string(),
-        None => {
-            let Some(id) = st.selection.items.first().copied() else {
-                // Nothing selected: a new colour swatch.
-                return create_swatch(s, &json!({"color": {"c": 0, "m": 50, "y": 100, "k": 0}}));
-            };
-            let it = st.doc.item(id).ok_or_else(|| bad(ID, "no such item"))?;
-            if str_param(p, "target") == Some("stroke") { it.stroke.swatch.clone() } else { it.fill.swatch.clone() }
-        }
-    };
+    if source.makes_tint(&st.doc) {
+        return source.make_tint(s, ID, None);
+    }
+    if str_param(p, "swatch").is_none() && source.is_new_object() {
+        return create_swatch(s, &json!({"color": {"c": 0, "m": 50, "y": 100, "k": 0}}));
+    }
+    let name = source.swatch;
     let w = st.doc.swatch(&name).cloned().ok_or_else(|| bad(ID, format!("no swatch named `{name}`")))?;
     if matches!(w.value, SwatchValue::None | SwatchValue::Registration) {
         return Err(bad(ID, format!("`{name}` can't be made a new swatch")));
@@ -94,290 +186,307 @@ pub(super) fn new_swatch(s: &mut Session, p: &Value) -> Result<Value> {
     if w.hidden {
         // An unnamed gradient takes InDesign's "New Gradient Swatch"; an unnamed colour its values.
         let new = match w.value {
-            SwatchValue::Gradient { .. } => Styles::unique_name(|n| st.doc.swatch(n).is_some(), "New Gradient Swatch"),
+            SwatchValue::Gradient { .. } => Styles::unique_name(|n| is_listed(&st.doc, n), "New Gradient Swatch"),
             _ => name.clone(),
         };
-        return add_to_swatches(s, &json!({"swatch": name, "name": new}));
+        return list_swatch(s, ID, &name, Some(&new));
     }
-    s.edit(|d, _| {
-        let copy = Styles::unique_name(|n| d.swatch(n).is_some(), &format!("{name} copy"));
-        d.swatches.push(Swatch { name: copy.clone(), locked: false, named: true, hidden: false, ..w.clone() });
-        Ok(json!({"name": copy}))
-    })
+    let mut made = super::swatch_list::duplicate(s, &json!({"names": [name]}))?;
+    made["name"] = made["names"][0].clone();
+    Ok(made)
 }
 
-pub fn parse_color(v: &Value) -> Option<designcraft_color::Color> {
+/// A colour parameter in any form the commands take: a hex string, an RGB array, `{c, m, y, k}`,
+/// `{gray}` or `{model, …}`. The error starts "bad color" and, for an object, names the first field that
+/// is missing or, in a `{model, …}` form, out of its range.
+pub fn read_color(v: &Value) -> std::result::Result<designcraft_color::Color, String> {
     use designcraft_color::Color;
+    const UNIT: std::ops::RangeInclusive<f64> = 0.0..=1.0;
+    let bare = || "bad color".to_string();
     match v {
-        Value::String(s) => Color::from_hex(s),
+        Value::String(s) => Color::from_hex(s).ok_or_else(bare),
         // `{model, …}` is the colour's own form (as `color.convert` takes it): fractions, never guessed.
-        Value::Object(o) if o.contains_key("model") => model_color(v),
+        Value::Object(o) if o.contains_key("model") => match v["model"].as_str() {
+            Some(m @ "rgb") => ranged(v, m, [("r", UNIT), ("g", UNIT), ("b", UNIT)]).map(|[r, g, b]| Color::rgb(r, g, b)),
+            Some(m @ "cmyk") => ranged(v, m, [("c", UNIT), ("m", UNIT), ("y", UNIT), ("k", UNIT)]).map(|[c, m, y, k]| Color::cmyk(c, m, y, k)),
+            Some(m @ "gray") => ranged(v, m, [("k", UNIT)]).map(|[k]| Color::gray(k)),
+            Some(m @ "lab") => ranged(v, m, [("l", 0.0..=100.0), ("a", -128.0..=127.0), ("b", -128.0..=127.0)]).map(|[l, a, b]| Color::lab(l, a, b)),
+            Some(m @ "hsb") => ranged(v, m, [("h", 0.0..=360.0), ("s", UNIT), ("b", UNIT)]).map(|[h, s, b]| Color::from_hsb(h, s, b)),
+            _ => Err("bad color (model is rgb, cmyk, gray, lab or hsb)".to_string()),
+        },
         // One scale per colour, not per component: [1, 128, 255] is 0..255. Only an RGB array whose
         // components are all within 0..1 is read as fractions (the older form).
         Value::Array(a) if a.len() >= 3 => {
-            let v = [a[0].as_f64()?, a[1].as_f64()?, a[2].as_f64()?];
+            let v: Vec<f64> = a.iter().take(3).map(Value::as_f64).collect::<Option<_>>().ok_or_else(bare)?;
             let scale = if v.iter().any(|&x| x > 1.0) { 255.0 } else { 1.0 };
-            Some(Color::rgb((v[0] / scale) as f32, (v[1] / scale) as f32, (v[2] / scale) as f32))
+            Ok(Color::rgb((v[0] / scale) as f32, (v[1] / scale) as f32, (v[2] / scale) as f32))
         }
         // Bare CMYK is always 0..100, as documented: C 1 % is a real tint, so values of 1 or less can't
         // mean fractions (#910).
         Value::Object(o) => {
+            let number = |k: &str| o.get(k).and_then(Value::as_f64).ok_or_else(|| format!("bad color ({k} is a number, 0-100)"));
             if o.contains_key("gray") {
-                let gray = o.get("gray").and_then(Value::as_f64)?;
-                return Some(Color::gray(if gray > 1.0 { gray / 100.0 } else { gray } as f32));
+                let gray = number("gray")?;
+                return Ok(Color::gray(if gray > 1.0 { gray / 100.0 } else { gray } as f32));
             }
-            let g = |k: &str| o.get(k).and_then(Value::as_f64).map(|x| (x / 100.0) as f32);
-            Some(Color::cmyk(g("c")?, g("m")?, g("y")?, g("k")?))
+            let ink = |k: &str| number(k).map(|x| (x / 100.0) as f32);
+            Ok(Color::cmyk(ink("c")?, ink("m")?, ink("y")?, ink("k")?))
         }
-        _ => None,
+        _ => Err(bare()),
     }
 }
 
-/// `{model: rgb|cmyk|gray, …}` with every component in 0..=1; anything else is not a colour.
-fn model_color(v: &Value) -> Option<designcraft_color::Color> {
-    use designcraft_color::Color;
-    let color: Color = serde_json::from_value(v.clone()).ok()?;
-    // A float's last bit (100.0 / 100.0 ≠ 1.0 after an f32 round trip) is not out of range.
-    let unit = |x: f32| x.is_finite() && (-1e-4..=1.0 + 1e-4).contains(&x);
-    let q = |x: f32| x.clamp(0.0, 1.0);
-    match color {
-        Color::Rgb { r, g, b } => [r, g, b].into_iter().all(unit).then(|| Color::rgb(q(r), q(g), q(b))),
-        Color::Cmyk { c, m, y, k } => [c, m, y, k].into_iter().all(unit).then(|| Color::cmyk(q(c), q(m), q(y), q(k))),
-        Color::Gray { k } => unit(k).then_some(Color::Gray { k: q(k) }),
+/// The `fields` (name and range) of the `model` colour `v`.
+fn ranged<const N: usize>(v: &Value, model: &str, fields: [(&str, std::ops::RangeInclusive<f64>); N]) -> std::result::Result<[f32; N], String> {
+    let mut out = [0.0f32; N];
+    for (slot, (name, range)) in out.iter_mut().zip(fields) {
+        let (min, max) = (*range.start(), *range.end());
+        // A float's last bit (100.0 / 100.0 ≠ 1.0 after an f32 round trip) is not out of range.
+        let slack = (max - min) * 1e-4;
+        let x = v.get(name).and_then(Value::as_f64).filter(|x| (min - slack..=max + slack).contains(x));
+        *slot = x
+            .ok_or_else(|| {
+                let to = if min < 0.0 { " to " } else { "-" };
+                format!("bad color ({model}: {name} is {min}{to}{max})")
+            })?
+            .clamp(min, max) as f32;
     }
+    Ok(out)
 }
 
-/// The swatch name of a colour value ("C=… M=… Y=… K=…" / "R=… G=… B=…").
+/// The swatch name of a colour value ("C=… M=… Y=… K=…" / "R=… G=… B=…" / "L=… a=… b=…").
 pub(super) fn value_name(color: designcraft_color::Color) -> String {
     designcraft_color::swatch::value_name(color)
 }
 
-pub(super) fn load_swatches(s: &mut Session, p: &Value) -> Result<Value> {
-    let bytes = match (str_param(p, "path"), str_param(p, "base64")) {
-        (_, Some(b)) => crate::cmd::file::base64_decode(b),
-        (Some(path), None) => crate::io::read_file(path).map_err(|e| bad("swatch.load", e))?,
-        _ => return Err(bad("swatch.load", "give `path` or `base64`")),
-    };
-    let incoming = designcraft_color::ase::read(&bytes).map_err(|e| bad("swatch.load", e.to_string()))?;
-    let replace = p.get("replace").and_then(Value::as_bool).unwrap_or(false);
-    s.edit(|d, _| {
-        // The position of the first swatch with each name, kept up to date as the file's colors are added.
-        let mut at: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
-        for (i, x) in d.swatches.iter().enumerate() {
-            at.entry(x.name.clone()).or_insert(i);
-        }
-        let mut names = FileNames::default();
-        let (mut added, mut replaced) = (0, 0);
-        for mut w in incoming {
-            // An unnamed color is named by its value, and a name the file already gave gets a number.
-            if w.name.is_empty()
-                && let SwatchValue::Color { color, .. } = w.value
-            {
-                w.name = value_name(color);
-                w.named = false;
-            }
-            w.name = names.unique(std::mem::take(&mut w.name));
-            match at.get(&w.name).and_then(|&i| d.swatches.get_mut(i)) {
-                Some(x) if x.locked => {}
-                Some(x) => {
-                    if replace {
-                        x.value = w.value;
-                        x.hidden = false;
-                        replaced += 1;
-                    }
-                }
-                None => {
-                    at.insert(w.name.clone(), d.swatches.len());
-                    d.swatches.push(w);
-                    added += 1;
-                }
-            }
-        }
-        Ok(json!({"added": added, "replaced": replaced}))
-    })
-}
-
-/// The swatch names one `.ase` file has given. A name already given gets the first free number
-/// ("Red 2"), as [`Styles::unique_name`] numbers names.
-#[derive(Default)]
-struct FileNames {
-    taken: std::collections::HashSet<String>,
-    /// The last number tried for each repeated name.
-    last: std::collections::HashMap<String, usize>,
-}
-
-impl FileNames {
-    fn unique(&mut self, base: String) -> String {
-        if self.taken.insert(base.clone()) {
-            return base;
-        }
-        // Each pass tries the next number, and only finitely many names are taken.
-        let n = self.last.entry(base.clone()).or_insert(1);
-        loop {
-            *n += 1;
-            let name = format!("{base} {n}");
-            if self.taken.insert(name.clone()) {
-                return name;
-            }
-        }
-    }
-}
-
-pub(super) fn save_swatches(s: &mut Session, p: &Value) -> Result<Value> {
-    let d = &s.doc()?.doc;
-    let names: Option<Vec<String>> =
-        p.get("names").and_then(Value::as_array).map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_string)).collect());
-    let chosen: Vec<Swatch> = d.swatches.iter().filter(|w| names.as_ref().is_none_or(|n| n.contains(&w.name))).cloned().collect();
-    let bytes = designcraft_color::ase::write(&chosen);
-    match str_param(p, "path") {
-        Some(path) => {
-            crate::io::write_file(path, &bytes).map_err(|e| bad("swatch.save", e))?;
-            Ok(json!({"path": path, "bytes": bytes.len()}))
-        }
-        None => Ok(json!({"base64": crate::cmd::file::base64_encode(&bytes)})),
-    }
-}
-
 pub(super) fn add_to_swatches(s: &mut Session, p: &Value) -> Result<Value> {
-    let st = s.doc()?;
-    let name = match str_param(p, "swatch") {
-        Some(n) => n.to_string(),
-        None => {
-            let id = st.selection.items.first().copied().ok_or_else(|| bad("swatch.addToSwatches", "select an object or give `swatch`"))?;
-            let it = st.doc.item(id).ok_or_else(|| bad("swatch.addToSwatches", "no such item"))?;
-            if str_param(p, "target") == Some("stroke") { it.stroke.swatch.clone() } else { it.fill.swatch.clone() }
-        }
+    const ID: &str = "swatch.addToSwatches";
+    let with_tint = match p.get("withTint") {
+        None | Some(Value::Null) => true,
+        Some(v) => v.as_bool().ok_or_else(|| bad(ID, "withTint must be true or false"))?,
     };
-    let rename = str_param(p, "name").map(str::to_string);
-    let result = s.edit(|d, _| {
-        let w = d.swatches.iter_mut().find(|w| w.name == name).ok_or_else(|| bad("swatch.addToSwatches", format!("no swatch `{name}`")))?;
+    let source = Source::read(s, p, ID)?;
+    let name = text_param(ID, p, "name")?;
+    if with_tint && source.makes_tint(&s.doc()?.doc) {
+        return source.make_tint(s, ID, name);
+    }
+    if str_param(p, "swatch").is_none() && source.is_new_object() {
+        return Err(bad(ID, "select an object or give `swatch`"));
+    }
+    list_swatch(s, ID, &source.swatch, name)
+}
+
+/// Lists swatch `name`, under the name `rename` when given; every use follows a rename.
+pub(super) fn list_swatch(s: &mut Session, id: &str, name: &str, rename: Option<&str>) -> Result<Value> {
+    let missing = || bad(id, format!("no swatch `{name}`"));
+    let (result, renames) = s.edit(|d, _| {
+        let w = d.swatches.iter_mut().find(|w| w.name == name).ok_or_else(missing)?;
         if w.locked {
-            return Err(bad("swatch.addToSwatches", "special swatches are already listed"));
+            return Err(bad(id, "special swatches are already listed"));
         }
         w.hidden = false;
-        let Some(new) = rename.filter(|n| *n != name) else { return Ok(json!({"name": name})) };
-        if d.swatches.iter().any(|w| w.name == new) {
-            return Err(bad("swatch.addToSwatches", format!("a swatch named `{new}` exists")));
+        let Some(new) = rename.filter(|n| *n != name) else { return Ok((json!({"name": name}), Vec::new())) };
+        if d.placed_spot_swatches().contains(name) {
+            return Err(from_graphic(id, name));
         }
-        check_text_nesting(d, "swatch.addToSwatches")?;
-        let w = d.swatches.iter_mut().find(|w| w.name == name).ok_or_else(|| bad("swatch.addToSwatches", format!("no swatch `{name}`")))?;
-        w.name = new.clone();
+        if is_listed(d, new) {
+            return Err(bad(id, format!("a swatch named `{new}` exists")));
+        }
+        check_text_nesting(d, id)?;
+        let mut renames = free_name(d, id, new)?;
+        let w = d.swatches.iter_mut().find(|w| w.name == name).ok_or_else(missing)?;
+        w.name = new.to_string();
         w.named = true;
-        d.rename_swatch_refs(&name, &new);
-        Ok(json!({"name": new}))
+        w.imported = false;
+        d.rename_swatch_refs(name, new);
+        renames.push((name.to_string(), new.to_string()));
+        Ok((json!({"name": new}), renames))
     })?;
-    if let Some(new) = result.get("name").and_then(Value::as_str) {
-        crate::cmd::text::rename_typing_swatch(s, &name, new);
-    }
+    follow_typing(s, &renames);
     Ok(result)
 }
 
 /// Swatch Options: rename, Name with Color Value, colour type and value, a tint swatch's tint
-/// and base — one undo step. Every use of the swatch follows a rename.
+/// and base, a gradient swatch's type and stops — one undo step. Every use of the swatch follows a rename.
 pub(super) fn swatch_options(s: &mut Session, p: &Value) -> Result<Value> {
+    edit_active(s, "swatch.options", p)
+}
+
+/// Refuses to redefine swatch `name`, which a placed graphic defines.
+fn from_graphic(id: &str, name: &str) -> EngineError {
+    bad(id, format!("`{name}` comes from a placed graphic; only its type and varnish setting can be changed. Remove the graphic to edit it."))
+}
+
+fn options_in(d: &mut Document, p: &Value, gradient: Option<&GradientParam<'_>>) -> Result<(Value, Renames)> {
     const ID: &str = "swatch.options";
-    let name = str_param(p, "name").ok_or_else(|| bad(ID, "missing name"))?.to_string();
-    let to = str_param(p, "to").map(|n| n.trim().to_string());
-    let with_value = p.get("nameWithValue").and_then(Value::as_bool);
+    let name = text_param(ID, p, "name")?.ok_or_else(|| bad(ID, "missing name"))?.to_string();
+    let to = text_param(ID, p, "to")?.map(|n| n.trim().to_string());
+    let with_value = switch_param(ID, p, "nameWithValue")?;
     let color = match p.get("color") {
-        Some(c) => Some(parse_color(c).ok_or_else(|| bad(ID, "bad color"))?),
+        Some(c) => Some(read_color(c).map_err(|e| bad(ID, e))?),
         None => None,
     };
-    let spot = p.get("spot").and_then(Value::as_bool);
+    let spot = switch_param(ID, p, "spot")?;
+    let varnish = match p.get("varnish") {
+        None => None,
+        Some(Value::Bool(v)) => Some(*v),
+        Some(_) => return Err(bad(ID, "`varnish`: true or false")),
+    };
     let tint = match p.get("tint") {
         Some(v) => Some(v.as_f64().filter(|t| t.is_finite() && (0.0..=1.0).contains(t)).ok_or_else(|| bad(ID, "tint is 0–1"))? as f32),
         None => None,
     };
-    let base = str_param(p, "base").map(str::to_string);
-    let result = s.edit(|d, _| {
-        let w = d.swatch(&name).cloned().ok_or_else(|| bad(ID, format!("no swatch `{name}`")))?;
-        let mut w2 = w.clone();
-        if w.locked {
-            if to.as_ref().is_some_and(|t| *t != name) || with_value == Some(true) {
-                return Err(bad(ID, format!("`{name}` can't be renamed")));
-            }
-            match (&mut w2.value, color) {
-                (_, None) => {}
-                (SwatchValue::Paper { color: c }, Some(new)) => *c = new,
-                _ => return Err(bad(ID, format!("`{name}` can't be edited"))),
-            }
-            if spot.is_some() || tint.is_some() || base.is_some() {
-                return Err(bad(ID, format!("`{name}` can't be edited")));
-            }
-        } else {
-            match &mut w2.value {
-                SwatchValue::Color { color: c, color_type } => {
-                    if let Some(new) = color {
-                        *c = new;
-                    }
-                    if let Some(sp) = spot {
-                        *color_type = if sp { designcraft_color::ColorType::Spot } else { designcraft_color::ColorType::Process };
-                    }
-                    if tint.is_some() || base.is_some() {
-                        return Err(bad(ID, "only tint swatches have a tint"));
-                    }
-                }
-                SwatchValue::Tint { base: b, tint: t } => {
-                    if color.is_some() || spot.is_some() {
-                        return Err(bad(ID, "a tint swatch takes its colour from its base"));
-                    }
-                    if let Some(v) = tint {
-                        *t = v;
-                    }
-                    if let Some(nb) = &base {
-                        if !d.swatch(nb).is_some_and(|x| matches!(x.value, SwatchValue::Color { .. })) || *nb == name {
-                            return Err(bad(ID, format!("`{nb}` isn't a color swatch")));
-                        }
-                        *b = nb.clone();
-                    }
-                }
-                _ => {
-                    if color.is_some() || spot.is_some() || tint.is_some() || base.is_some() {
-                        return Err(bad(ID, format!("`{name}` only takes a name here")));
-                    }
-                }
-            }
-            // Name with Color Value: the name is the colour's values and tracks later edits.
-            let auto = with_value.unwrap_or(!w.named && to.as_ref().is_none_or(|t| *t == name));
-            let derived = match (&w2.value, auto) {
-                (SwatchValue::Color { color, .. }, true) => Some(value_name(*color)),
-                _ => None,
-            };
-            match derived {
-                Some(n) => {
-                    w2.name = n;
-                    w2.named = false;
-                }
-                None => {
-                    if let Some(t) = &to {
-                        if t.is_empty() {
-                            return Err(bad(ID, "a swatch needs a name"));
-                        }
-                        w2.name = t.clone();
-                    }
-                    if with_value == Some(false) || w2.name != name {
-                        w2.named = true;
-                    }
-                }
-            }
-            if w2.name != name && d.swatch(&w2.name).is_some() {
-                return Err(bad(ID, format!("a swatch named `{}` exists", w2.name)));
-            }
-        }
-        let new = w2.name.clone();
-        if new != name {
-            check_text_nesting(d, ID)?;
-        }
-        let slot = d.swatches.iter_mut().find(|x| x.name == name).ok_or_else(|| bad(ID, format!("no swatch `{name}`")))?;
-        *slot = w2;
-        d.rename_swatch_refs(&name, &new);
-        d.refresh_gradient_stops();
-        Ok(json!({"name": new}))
-    })?;
-    if let Some(new) = result.get("name").and_then(Value::as_str) {
-        crate::cmd::text::rename_typing_swatch(s, &name, new);
+    let base = text_param(ID, p, "base")?.map(str::to_string);
+    let w = d.swatch(&name).cloned().ok_or_else(|| bad(ID, format!("no swatch `{name}`")))?;
+    let renamed = to.as_ref().is_some_and(|t| *t != name) || with_value == Some(true);
+    if (renamed || color.is_some() || tint.is_some() || base.is_some() || gradient.is_some())
+        && w.imported
+        && d.placed_spot_swatches().contains(&name)
+    {
+        return Err(from_graphic(ID, &name));
     }
-    Ok(result)
+    let mut w2 = w.clone();
+    let mut renames = Vec::new();
+    let to_process = flag(ID, p, "toProcess")?;
+    let inks = p.get("mixedInk").filter(|v| !v.is_null());
+    let mut converted: Vec<String> = Vec::new();
+    let mut spots = std::collections::BTreeSet::new();
+    match &w.mixed {
+        None if to_process || inks.is_some() => return Err(bad(ID, format!("`{name}` isn't a mixed ink"))),
+        None => {}
+        Some(_) if color.is_some() || spot.is_some() || tint.is_some() || base.is_some() || varnish == Some(true) || given(p, "gradient") => {
+            return Err(bad(ID, format!("`{name}` is a mixed ink: give mixedInk or toProcess")));
+        }
+        Some(mix) => {
+            let mix = match inks {
+                Some(inks) => mixed_inks::edited(d, mix, inks, to_process)?,
+                None => mix.clone(),
+            };
+            if to_process {
+                let colors = mixed_inks::printed_colors(d);
+                w2.value =
+                    SwatchValue::Color { color: mix.as_process(&|n| colors.get(n).copied()), color_type: designcraft_color::ColorType::Process };
+                w2.mixed = None;
+                w2.named = true;
+                converted.push(name.clone());
+                spots = mixed_inks::spots_of(d, &converted);
+            } else {
+                w2.mixed = Some(mix);
+            }
+        }
+    }
+    if let Some(g) = gradient {
+        let SwatchValue::Gradient { gradient: cur } = &w.value else {
+            return Err(bad(ID, format!("`{name}` isn't a gradient")));
+        };
+        w2.value = SwatchValue::Gradient { gradient: g.edited(d, ID, cur)? };
+    }
+    if w.locked {
+        if to.as_ref().is_some_and(|t| *t != name) || with_value == Some(true) {
+            return Err(bad(ID, format!("`{name}` can't be renamed")));
+        }
+        match (&mut w2.value, color) {
+            (_, None) => {}
+            (SwatchValue::Paper { color: c }, Some(new)) => *c = new,
+            _ => return Err(bad(ID, format!("`{name}` can't be edited"))),
+        }
+        if spot.is_some() || tint.is_some() || base.is_some() {
+            return Err(bad(ID, format!("`{name}` can't be edited")));
+        }
+    } else {
+        match &mut w2.value {
+            SwatchValue::Color { color: c, color_type } => {
+                if let Some(new) = color {
+                    *c = new;
+                }
+                if let Some(sp) = spot {
+                    *color_type = if sp { designcraft_color::ColorType::Spot } else { designcraft_color::ColorType::Process };
+                }
+                if tint.is_some() || base.is_some() {
+                    return Err(bad(ID, "only tint swatches have a tint"));
+                }
+            }
+            SwatchValue::Tint { base: b, tint: t } => {
+                if color.is_some() || spot.is_some() {
+                    return Err(bad(ID, "a tint swatch takes its colour from its base"));
+                }
+                if let Some(v) = tint {
+                    *t = v;
+                }
+                if let Some(nb) = &base {
+                    if !d.swatch(nb).is_some_and(Swatch::is_base_color) || *nb == name {
+                        return Err(bad(ID, format!("`{nb}` isn't a color swatch")));
+                    }
+                    *b = nb.clone();
+                }
+            }
+            _ => {
+                if color.is_some() || spot.is_some() || tint.is_some() || base.is_some() {
+                    return Err(bad(ID, format!("`{name}` only takes a name here")));
+                }
+            }
+        }
+        // Name with Color Value: the name is the colour's values and tracks later edits.
+        let auto = with_value.unwrap_or(!w.named && to.as_ref().is_none_or(|t| *t == name));
+        let derived = match (&w2.value, &w2.mixed, auto) {
+            (_, Some(mix), true) => Some(mix.parts_name()),
+            (SwatchValue::Color { color, .. }, None, true) => Some(value_name(*color)),
+            _ => None,
+        };
+        match derived {
+            Some(n) => {
+                w2.name = n;
+                w2.named = false;
+            }
+            None => {
+                if let Some(t) = &to {
+                    if t.is_empty() {
+                        return Err(bad(ID, "a swatch needs a name"));
+                    }
+                    w2.name = t.clone();
+                }
+                if with_value == Some(false) || w2.name != name {
+                    w2.named = true;
+                }
+            }
+        }
+        if w2.name != name {
+            renames = free_name(d, ID, &w2.name)?;
+            follow(&mut w2, &renames);
+        }
+        if w2.name != name && d.swatch(&w2.name).is_some() {
+            return Err(bad(ID, format!("a swatch named `{}` exists", w2.name)));
+        }
+    }
+    if w2 != w {
+        w2.imported = false;
+    }
+    let new = w2.name.clone();
+    if new != name {
+        check_text_nesting(d, ID)?;
+    }
+    let left_spot = super::is_spot_swatch(&w) && !super::is_spot_swatch(&w2);
+    if left_spot {
+        converted = d.take_out_of_mixed_inks(&name);
+    }
+    let slot = d.swatches.iter_mut().find(|x| x.name == name).ok_or_else(|| bad(ID, format!("no swatch `{name}`")))?;
+    *slot = w2;
+    d.rename_swatch_refs(&name, &new);
+    if let Some(on) = varnish {
+        super::set_varnish(d, ID, &new, on)?;
+    } else if left_spot && !designcraft_doc::is_process_ink(&new) {
+        // Only a spot ink is a varnish: made spot again, it starts without the flag.
+        d.inks.set(&new, |s| s.varnish = false);
+    }
+    d.refresh_gradient_stops();
+    renames.push((name.clone(), new.clone()));
+    let mut done = json!({"name": new});
+    if !converted.is_empty() {
+        converted.iter_mut().filter(|n| **n == name).for_each(|n| n.clone_from(&new));
+        done["converted"] = json!(converted);
+        done["spotPlatesLost"] = json!(mixed_inks::unused_spots(d, spots));
+    }
+    Ok((done, renames))
 }
 
 #[cfg(test)]
@@ -525,6 +634,8 @@ mod swatch_options_tests {
                 locked: false,
                 named: true,
                 hidden: false,
+                imported: false,
+                mixed: None,
             });
             let st = d.styles_mut();
             if let Some(p) = st.para_mut(designcraft_doc::BASIC_PARAGRAPH) {
@@ -730,7 +841,12 @@ mod sample_color_tests {
         s.execute("swatch.create", &json!({"name": "Gone", "color": {"c": 100, "m": 0, "y": 0, "k": 0}})).unwrap();
         let rect = s.execute("frame.create", &json!({"rect": [300, 400, 400, 500]})).unwrap()["id"].as_u64().unwrap();
         s.execute("object.fill", &json!({"swatch": "Gone", "ids": [rect]})).unwrap();
-        s.execute("swatch.delete", &json!({"name": "Gone"})).unwrap();
+        // As in a file that names a swatch it doesn't hold.
+        s.edit(|d, _| {
+            d.swatches.retain(|w| w.name != "Gone");
+            Ok(())
+        })
+        .unwrap();
         s.execute("text.select", &json!({"story": story.0, "anchor": 0, "focus": 2})).unwrap();
         let e = s.execute("object.matchAttributes", &json!({"from": rect})).unwrap_err().to_string();
         assert!(e.contains("Gone") && !e.contains("type.char") && !e.contains("swatch.create"), "{e}");
@@ -832,6 +948,274 @@ mod sample_color_tests {
         let it = s.doc().unwrap().doc.item(ItemId(line)).unwrap().clone();
         assert_eq!(it.stroke.swatch, r["swatch"].as_str().unwrap(), "{r}");
         assert!(it.fill.is_none(), "the fill stays empty");
+    }
+
+    #[test]
+    fn the_eyedropper_samples_a_placed_svg_and_falls_back_on_transparent_areas() {
+        let svg = br##"<svg xmlns="http://www.w3.org/2000/svg" width="200" height="100"><rect x="0" y="0" width="100" height="100" fill="#ff0000"/></svg>"##;
+        let mut s = Session::new();
+        s.execute("file.new", &json!({})).unwrap();
+        let svg_id = s
+            .execute("file.place", &json!({"base64": crate::cmd::file::base64_encode(svg), "name": "mark.svg", "x": 72, "y": 72, "width": 144}))
+            .unwrap()["id"]
+            .as_u64()
+            .unwrap();
+        s.execute("object.fill", &json!({"swatch": "[Black]", "ids": [svg_id]})).unwrap();
+        let target = s.execute("frame.create", &json!({"rect": [300, 300, 400, 400]})).unwrap()["id"].as_u64().unwrap();
+        s.execute("selection.set", &json!({"ids": [target]})).unwrap();
+        s.set_tool("eyedropper");
+        // Click the red left half of the SVG through the Eyedropper tool.
+        let red_pt = s.layout().to_canvas(designcraft_doc::SpreadRef::Doc(0), designcraft_geom::Point::new(100.0, 100.0));
+        s.pointer(&designcraft_tools::PointerEvent::new(designcraft_tools::PointerKind::Down, red_pt.x, red_pt.y), crate::ViewInfo::at_zoom(1.0))
+            .unwrap();
+        let fill = s.doc().unwrap().doc.item(ItemId(target)).unwrap().fill.swatch.clone();
+        let [r, g, b, _] = swatch_color(&s, &fill).to_rgba8(1.0);
+        assert!(r > g.saturating_add(150) && r > b.saturating_add(150), "sampled red from SVG, got [{r}, {g}, {b}]");
+        // Transparent right half: without matchFrom it errors, and via the tool it matches the frame's fill.
+        assert!(s.execute("color.sample", &json!({"at": [180, 100]})).is_err());
+        let clear_pt = s.layout().to_canvas(designcraft_doc::SpreadRef::Doc(0), designcraft_geom::Point::new(180.0, 100.0));
+        s.pointer(&designcraft_tools::PointerEvent::new(designcraft_tools::PointerKind::Down, clear_pt.x, clear_pt.y), crate::ViewInfo::at_zoom(1.0))
+            .unwrap();
+        assert_eq!(s.doc().unwrap().doc.item(ItemId(target)).unwrap().fill.swatch, "[Black]");
+    }
+
+    #[test]
+    fn the_eyedropper_samples_a_placed_pdf_including_cropped_pages() {
+        // Build a clean-room 200×200 PDF: red top-left, blue top-right, empty bottom half.
+        let mut src = Session::new();
+        src.execute("file.new", &json!({"width": 200, "height": 200, "facingPages": false})).unwrap();
+        let left = src.execute("frame.create", &json!({"rect": [0, 0, 100, 100], "content": "unassigned"})).unwrap()["id"].as_u64().unwrap();
+        src.execute("object.color", &json!({"ids": [left], "color": "#ff0000"})).unwrap();
+        src.execute("object.stroke", &json!({"ids": [left], "swatch": "[None]"})).unwrap();
+        let right = src.execute("frame.create", &json!({"rect": [100, 0, 200, 100], "content": "unassigned"})).unwrap()["id"].as_u64().unwrap();
+        src.execute("object.color", &json!({"ids": [right], "color": "#0000ff"})).unwrap();
+        src.execute("object.stroke", &json!({"ids": [right], "swatch": "[None]"})).unwrap();
+        let pdf = designcraft_pdf::export_pdf(&src.doc().unwrap().doc, &src.cache, &Default::default()).unwrap();
+
+        let mut s = Session::new();
+        s.execute("file.new", &json!({"width": 400, "height": 400, "facingPages": false})).unwrap();
+        let pdf_id = s
+            .execute("file.place", &json!({"base64": crate::cmd::file::base64_encode(&pdf), "name": "art.pdf", "x": 50, "y": 50, "width": 200}))
+            .unwrap()["id"]
+            .as_u64()
+            .unwrap();
+        s.execute("object.fill", &json!({"swatch": "[Black]", "ids": [pdf_id]})).unwrap();
+        let target = s.execute("frame.create", &json!({"rect": [280, 280, 360, 360]})).unwrap()["id"].as_u64().unwrap();
+        s.execute("selection.set", &json!({"ids": [target]})).unwrap();
+        s.set_tool("eyedropper");
+
+        let click = |s: &mut Session, x: f64, y: f64| {
+            let pt = s.layout().to_canvas(designcraft_doc::SpreadRef::Doc(0), designcraft_geom::Point::new(x, y));
+            s.pointer(&designcraft_tools::PointerEvent::new(designcraft_tools::PointerKind::Down, pt.x, pt.y), crate::ViewInfo::at_zoom(1.0))
+                .unwrap();
+        };
+        // Top-left red quadrant -> red.
+        click(&mut s, 100.0, 100.0);
+        let [r, g, b, _] = swatch_color(&s, &s.doc().unwrap().doc.item(ItemId(target)).unwrap().fill.swatch).to_rgba8(1.0);
+        assert!(r > g.saturating_add(150) && r > b.saturating_add(150), "red from PDF, got [{r}, {g}, {b}]");
+        // Top-right blue quadrant -> blue.
+        click(&mut s, 200.0, 100.0);
+        let [r, g, b, _] = swatch_color(&s, &s.doc().unwrap().doc.item(ItemId(target)).unwrap().fill.swatch).to_rgba8(1.0);
+        assert!(b > r.saturating_add(150) && b > g.saturating_add(150), "blue from PDF, got [{r}, {g}, {b}]");
+        // Empty bottom half -> falls back to frame's [Black] fill.
+        click(&mut s, 150.0, 200.0);
+        assert_eq!(s.doc().unwrap().doc.item(ItemId(target)).unwrap().fill.swatch, "[Black]");
+
+        // Cropped to the top-right blue quadrant: the frame's bottom-centre now shows blue, not empty space.
+        s.edit(|d, _| {
+            let aid = d.item(ItemId(pdf_id)).and_then(|it| it.graphic()).ok_or(crate::EngineError::NoDocument)?.asset;
+            if let Some(asset) = d.assets.get_mut(&aid) {
+                std::sync::Arc::make_mut(asset).pdf_box = Some([0.5, 0.0, 1.0, 0.5]);
+            }
+            Ok(())
+        })
+        .unwrap();
+        click(&mut s, 150.0, 200.0);
+        let [r, g, b, _] = swatch_color(&s, &s.doc().unwrap().doc.item(ItemId(target)).unwrap().fill.swatch).to_rgba8(1.0);
+        assert!(b > r.saturating_add(150) && b > g.saturating_add(150), "blue from cropped PDF, got [{r}, {g}, {b}]");
+    }
+
+    /// An EPS isn't sampled: the Eyedropper takes its frame's attributes and says so.
+    #[test]
+    fn the_eyedropper_takes_the_frame_of_a_placed_eps() {
+        let eps = crate::cmd::file::eps_place_tests::tiff_eps();
+        let mut s = Session::new();
+        s.execute("file.new", &json!({})).unwrap();
+        let logo = s
+            .execute("file.place", &json!({"base64": crate::cmd::file::base64_encode(&eps), "name": "logo.eps", "x": 72, "y": 72, "width": 100}))
+            .unwrap()["id"]
+            .as_u64()
+            .unwrap();
+        s.execute("object.fill", &json!({"swatch": "[Black]", "ids": [logo]})).unwrap();
+        let target = s.execute("frame.create", &json!({"rect": [300, 300, 400, 400]})).unwrap()["id"].as_u64().unwrap();
+        s.execute("selection.set", &json!({"ids": [target]})).unwrap();
+        assert!(s.execute("color.sample", &json!({"at": [100, 90]})).is_err());
+        s.set_tool("eyedropper");
+        let pt = s.layout().to_canvas(designcraft_doc::SpreadRef::Doc(0), designcraft_geom::Point::new(100.0, 90.0));
+        s.pointer(&designcraft_tools::PointerEvent::new(designcraft_tools::PointerKind::Down, pt.x, pt.y), crate::ViewInfo::at_zoom(1.0)).unwrap();
+        assert_eq!(s.doc().unwrap().doc.item(ItemId(target)).unwrap().fill.swatch, "[Black]");
+        assert!(s.take_eyedropper_notices().iter().any(|n| n.text.starts_with("EPS")), "it says why no colour was sampled");
+    }
+
+    #[test]
+    fn overlapping_transparent_graphics_respect_frame_fill() {
+        let blue_png = designcraft_render::Rendered { width: 1, height: 1, pixels: vec![0, 0, 255, 255] }.to_png();
+        let svg = br##"<svg xmlns="http://www.w3.org/2000/svg" width="200" height="100"><rect x="0" y="0" width="100" height="100" fill="#ff0000"/></svg>"##;
+        let mut s = Session::new();
+        s.execute("file.new", &json!({})).unwrap();
+        s.execute("file.place", &json!({"base64": crate::cmd::file::base64_encode(&blue_png), "name": "bg.png", "x": 50, "y": 50, "width": 200}))
+            .unwrap();
+        let front = s
+            .execute("file.place", &json!({"base64": crate::cmd::file::base64_encode(svg), "name": "fg.svg", "x": 72, "y": 72, "width": 144}))
+            .unwrap()["id"]
+            .as_u64()
+            .unwrap();
+        let target = s.execute("frame.create", &json!({"rect": [300, 300, 400, 400]})).unwrap()["id"].as_u64().unwrap();
+        s.execute("selection.set", &json!({"ids": [target]})).unwrap();
+        s.set_tool("eyedropper");
+
+        // Each click with an empty Eyedropper: loaded, it would paint the graphic clicked.
+        let click = |s: &mut Session, x: f64, y: f64| {
+            s.execute("eyedropper.clear", &json!({})).unwrap();
+            let pt = s.layout().to_canvas(designcraft_doc::SpreadRef::Doc(0), designcraft_geom::Point::new(x, y));
+            s.pointer(&designcraft_tools::PointerEvent::new(designcraft_tools::PointerKind::Down, pt.x, pt.y), crate::ViewInfo::at_zoom(1.0))
+                .unwrap();
+        };
+
+        // Unfilled front SVG: the blue photo shows through its transparent right half and is sampled.
+        click(&mut s, 180.0, 100.0);
+        let fill = s.doc().unwrap().doc.item(ItemId(target)).unwrap().fill.swatch.clone();
+        let [r, g, b, _] = swatch_color(&s, &fill).to_rgba8(1.0);
+        assert!(b > r.saturating_add(150) && b > g.saturating_add(150), "blue behind unfilled transparent SVG, got [{r}, {g}, {b}]");
+
+        // Filled front SVG: its fill hides the photo behind it, so clicking the transparent area
+        // takes the front frame's own attributes (its fill swatch and stroke).
+        s.execute("object.fill", &json!({"swatch": "[Black]", "ids": [front]})).unwrap();
+        s.execute("object.stroke", &json!({"swatch": "[Black]", "weight": 4.0, "ids": [front]})).unwrap();
+        assert!(s.execute("color.sample", &json!({"at": [180, 100]})).is_err(), "filled front frame blocks sampling behind it");
+        click(&mut s, 180.0, 100.0);
+        let t = s.doc().unwrap().doc.item(ItemId(target)).unwrap();
+        assert_eq!(t.fill.swatch, "[Black]");
+        assert_eq!(t.stroke.weight, 4.0);
+
+        // Opaque red left half of the filled front SVG still samples red.
+        click(&mut s, 100.0, 100.0);
+        let fill = s.doc().unwrap().doc.item(ItemId(target)).unwrap().fill.swatch.clone();
+        let [r, g, b, _] = swatch_color(&s, &fill).to_rgba8(1.0);
+        assert!(r > g.saturating_add(150) && r > b.saturating_add(150), "red from opaque SVG half, got [{r}, {g}, {b}]");
+    }
+
+    #[test]
+    fn sampling_passes_through_transparent_fills_zero_opacity_corners_and_targets() {
+        let blue_png = designcraft_render::Rendered { width: 1, height: 1, pixels: vec![0, 0, 255, 255] }.to_png();
+        let svg = br##"<svg xmlns="http://www.w3.org/2000/svg" width="200" height="100"><rect x="0" y="0" width="100" height="100" fill="#ff0000"/></svg>"##;
+        let mut s = Session::new();
+        s.execute("file.new", &json!({})).unwrap();
+        let bg = s
+            .execute("file.place", &json!({"base64": crate::cmd::file::base64_encode(&blue_png), "name": "bg.png", "x": 50, "y": 50, "width": 200}))
+            .unwrap()["id"]
+            .as_u64()
+            .unwrap();
+        let front = s
+            .execute("file.place", &json!({"base64": crate::cmd::file::base64_encode(svg), "name": "fg.svg", "x": 72, "y": 72, "width": 144}))
+            .unwrap()["id"]
+            .as_u64()
+            .unwrap();
+        let target = s.execute("frame.create", &json!({"rect": [300, 300, 400, 400]})).unwrap()["id"].as_u64().unwrap();
+        s.execute("selection.set", &json!({"ids": [target]})).unwrap();
+
+        let assert_blue = |r: &serde_json::Value, why: &str| {
+            assert_eq!(r["from"].as_u64(), Some(bg), "{why}: {r}");
+            // With transparency on the spread the CMYK blend space softens pure blue, so check dominance.
+            let [red, green, blue, _] = Color::from_hex(r["color"].as_str().unwrap()).unwrap().to_rgba8(1.0);
+            assert!(blue > red.saturating_add(60) && blue > green.saturating_add(60), "{why}: {r}");
+        };
+
+        // 1. A gradient fill with zero-opacity stops does not cover the image behind it.
+        s.execute(
+            "object.gradient",
+            &json!({
+                "ids": [front],
+                "stops": [
+                    {"location": 0, "color": "#000000", "opacity": 0},
+                    {"location": 100, "color": "#000000", "opacity": 0}
+                ]
+            }),
+        )
+        .unwrap();
+        let r = s.execute("color.sample", &json!({"at": [180, 100]})).unwrap();
+        assert_blue(&r, "transparent gradient fill passes through to blue image");
+
+        // 2. A zero-opacity filled frame or zero-opacity group ancestor does not block sampling.
+        s.execute("object.fill", &json!({"swatch": "[Black]", "ids": [front]})).unwrap();
+        assert!(s.execute("color.sample", &json!({"at": [180, 100]})).is_err(), "opaque fill blocks before opacity=0");
+        s.execute("object.opacity", &json!({"ids": [front], "opacity": 0.0})).unwrap();
+        let r = s.execute("color.sample", &json!({"at": [180, 100]})).unwrap();
+        assert_blue(&r, "zero-opacity front SVG passes through to blue image");
+        s.execute("object.opacity", &json!({"ids": [front], "opacity": 1.0})).unwrap();
+        let buddy = s.execute("frame.create", &json!({"rect": [420, 420, 440, 440]})).unwrap()["id"].as_u64().unwrap();
+        let grp = s.execute("object.group", &json!({"ids": [front, buddy]})).unwrap()["id"].as_u64().unwrap();
+        s.execute("selection.set", &json!({"ids": [target]})).unwrap();
+        assert!(s.execute("color.sample", &json!({"at": [180, 100]})).is_err(), "opaque group blocks before opacity=0");
+        s.execute("object.opacity", &json!({"ids": [grp], "opacity": 0.0})).unwrap();
+        let r = s.execute("color.sample", &json!({"at": [180, 100]})).unwrap();
+        assert_blue(&r, "zero-opacity group ancestor passes through to blue image");
+        s.execute("object.opacity", &json!({"ids": [grp], "opacity": 1.0})).unwrap();
+
+        // 3. Rounded-corner cutout on a covering frame passes through to the image behind it.
+        let cover = s.execute("frame.create", &json!({"rect": [60, 150, 160, 250]})).unwrap()["id"].as_u64().unwrap();
+        s.execute("object.fill", &json!({"swatch": "[Black]", "ids": [cover]})).unwrap();
+        s.execute("object.cornerOptions", &json!({"ids": [cover], "shape": "rounded", "size": 40.0})).unwrap();
+        s.execute("selection.set", &json!({"ids": [target]})).unwrap();
+        assert!(s.execute("color.sample", &json!({"at": [110, 200]})).is_err(), "interior of rounded frame blocks");
+        let r = s.execute("color.sample", &json!({"at": [64, 154]})).unwrap();
+        assert_blue(&r, "outside rounded corner cutout passes through to blue image");
+
+        // 4. A selected colouring target overlapping an image does not block its own sample.
+        s.execute("selection.set", &json!({"ids": [cover]})).unwrap();
+        let r = s.execute("color.sample", &json!({"at": [110, 200]})).unwrap();
+        assert_blue(&r, "selected overlapping target is excluded from discovery blockers");
+
+        // 5. Radial gradient preserves renderer's un-clamped ry for sub-1e-3 vectors, and gradient
+        // coverage uses u8-quantized display_stops alphas.
+        let grad_frame = s.execute("frame.create", &json!({"rect": [165, 165, 245, 245]})).unwrap()["id"].as_u64().unwrap();
+        s.execute("selection.set", &json!({"ids": [target]})).unwrap();
+        s.execute(
+            "object.gradient",
+            &json!({
+                "ids": [grad_frame],
+                "kind": "radial",
+                "from": [205.0, 205.0],
+                "to": [205.0005, 205.0],
+                "stops": [
+                    {"location": 0, "color": "#000000", "opacity": 100.0},
+                    {"location": 100, "color": "#000000", "opacity": 0.0}
+                ]
+            }),
+        )
+        .unwrap();
+        assert!(s.execute("color.sample", &json!({"at": [205.0, 205.0]})).is_err(), "opaque radial centre blocks");
+        let r = s.execute("color.sample", &json!({"at": [205.0, 205.0 - 0.00075]})).unwrap();
+        assert_blue(&r, "point outside un-clamped radial ry passes through to blue image");
+
+        // Stop 0 has opacity 0.2% (0.002, rounds to 1/255 in color_of) -> stop 1 has 0% (0/255); at
+        // t=0.4 quantized interpolation is 0.6 (rounds to 1/255, covers) and at t=0.6 it is 0.4 (0/255, passes).
+        s.execute(
+            "object.gradient",
+            &json!({
+                "ids": [grad_frame],
+                "kind": "linear",
+                "angle": 0,
+                "stops": [
+                    {"location": 0, "color": "#000000", "opacity": 0.2},
+                    {"location": 100, "color": "#000000", "opacity": 0.0}
+                ]
+            }),
+        )
+        .unwrap();
+        assert!(s.execute("color.sample", &json!({"at": [197, 205]})).is_err(), "quantized u8 stop alpha covers at t=0.4");
+        let r = s.execute("color.sample", &json!({"at": [213, 205]})).unwrap();
+        assert_blue(&r, "quantized u8 stop alpha passes through at t=0.6");
     }
 }
 

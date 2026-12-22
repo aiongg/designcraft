@@ -25,6 +25,7 @@ mod outline;
 mod overlay;
 mod parabox;
 mod placed;
+mod restyle;
 mod reuse;
 mod ruby;
 pub mod shape;
@@ -67,8 +68,11 @@ pub use crate::table::{
 pub struct RunStyle {
     pub fill: String,
     pub fill_tint: f32,
+    /// Where a gradient fill starts and ends (see `CharProps::fill_gradient`).
+    pub fill_gradient: Option<[f64; 4]>,
     pub stroke: String,
     pub stroke_tint: f32,
+    pub stroke_gradient: Option<[f64; 4]>,
     pub stroke_weight: f64,
     /// The stroke goes under the fill at double width, so its full weight shows outside the glyphs.
     pub stroke_behind_fill: bool,
@@ -1683,12 +1687,13 @@ pub(crate) fn frame_specs_placed(doc: &Document, sid: StoryId, placed: &[(ItemId
             frame_wrap_exclusions(doc, sp, item, inv, &mut exclusions);
         }
         let (page_name, page, side) = match (spread_ref, spread) {
-            (Some(designcraft_doc::SpreadRef::Doc(si)), Some(sp)) => {
+            (Some(designcraft_doc::SpreadRef::Doc(si)), Some(sp)) if !doc.is_laid_parent(si) => {
                 let pi = sp.page_at_x(center_x).unwrap_or(0);
                 let abs = doc.first_page_of_spread(si) + pi;
                 (Some(doc.page_name(abs)), Some(abs), sp.pages.get(pi).map(|p| p.side))
             }
-            (Some(designcraft_doc::SpreadRef::Parent(_)), Some(sp)) => {
+            // A parent spread, also one laid out among the pages to print.
+            (Some(_), Some(sp)) => {
                 let prefix = sp.parent.as_ref().map(|p| p.prefix.clone()).unwrap_or_else(|| "A".into());
                 // The side of the parent page under the frame, so a folio there aligns to the spine of its own page.
                 let under = sp.page_at_x(center_x).and_then(|pi| sp.pages.get(pi));
@@ -1757,7 +1762,11 @@ pub(crate) fn frame_specs_placed(doc: &Document, sid: StoryId, placed: &[(ItemId
             page_name,
             section_marker,
             page,
-            parent: matches!(spread_ref, Some(designcraft_doc::SpreadRef::Parent(_))),
+            parent: match spread_ref {
+                Some(designcraft_doc::SpreadRef::Parent(_)) => true,
+                Some(designcraft_doc::SpreadRef::Doc(si)) => doc.is_laid_parent(si),
+                None => false,
+            },
             grid,
             frame_grid,
             left_page,
@@ -9042,6 +9051,22 @@ pub fn hit_char(cs: &ComposedStory, fi: usize, p: Point) -> Option<usize> {
     }
     let under = l.glyphs.iter().filter(|g| g.len > 0).min_by(|a, b| dist(a).total_cmp(&dist(b)));
     Some(under.map_or(l.range.start, |g| g.byte))
+}
+
+/// Whether point `p` (frame inner space) is over text in frame `fi`, within `tol`: on a line, on its drop cap, in a table
+/// cell or in a footnote. Not beside a short line, between columns, or below the last line.
+pub fn over_text(cs: &ComposedStory, fi: usize, p: Point, tol: f64) -> bool {
+    let Some(ft) = cs.frames.get(fi) else { return false };
+    if hit_cell(cs, fi, p).is_some() || hit_note(cs, fi, p).is_some() {
+        return true;
+    }
+    ft.lines.iter().any(|l| {
+        let drop_cap = l.drop_cap.is_some_and(|dc| dc.rect.contains(p));
+        // Down from the line before it, however far apart the lines are set.
+        let above = if l.first_in_para { l.ascent } else { l.leading.max(l.ascent) };
+        let (left, right) = l.glyphs.iter().fold((l.end_x, l.end_x), |(a, b), g| (a.min(g.x).min(g.x + g.adv), b.max(g.x).max(g.x + g.adv)));
+        drop_cap || p.y >= l.baseline - above - tol && p.y <= l.baseline + l.descent + tol && p.x >= left - tol && p.x <= right + tol
+    })
 }
 
 /// Story byte nearest to point `p` (frame inner space) in frame `fi`.

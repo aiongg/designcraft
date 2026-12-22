@@ -15,9 +15,12 @@ use crate::{DocState, Result, Session};
 pub fn specs() -> Vec<CommandSpec> {
     vec![
         cmd!(noundo "find.objects", "Find Object", [], None,
-        "{fill?, stroke?: swatch, strokeWeight?, opacity? (0–1), kind?: text|graphic|shape|line|group, layer?, label?, objectStyle?: object style name, attrs?: {path: value} (dotted paths into the object's saved fields under fill, stroke, corners, opacity, blend, effects, wrap or nonprinting, such as stroke.type.kind, stroke.tint, corners.corners.0.shape, wrap.mode, effects.dropShadow.distance; short forms stroke.kind, corners.shape and corners.size; a path holds when the object already has that value; an unknown root or path, or a value its field can't take, is an error), effectsOn?: {dropShadow|innerShadow|outerGlow|innerGlow|bevel|satin|basicFeather|directionalFeather|gradientFeather: bool} (on or off; an absent or null effect is ignored; basicFeather is on while effects.feather is above 0), select?: bool (default true)} → {ids} — Find/Change › Object, through the document (spreads, then parent spreads, nested objects included)",
+        "{fill?, stroke?: swatch, strokeWeight?, opacity? (0–1), kind?: text|graphic|shape|line|group, layer?, label?, objectStyle?: object style name, attrs?: {path: value} (dotted paths into the object's saved fields under fill, stroke, corners, opacity, blend, effects, wrap or nonprinting, such as stroke.type.kind, stroke.tint, corners.corners.0.shape, wrap.mode, effects.dropShadow.distance; short forms stroke.kind, corners.shape and corners.size; a path holds when the object already has that value; an unknown root or path, or a value its field can't take, is an error), effectsOn?: {dropShadow|innerShadow|outerGlow|innerGlow|bevel|satin|basicFeather|directionalFeather|gradientFeather: bool} (on or off; an absent or null effect is ignored; basicFeather is on while effects.feather is above 0), color?: {swatch, roots?: [fill|stroke|effects|frame|graphic|table] (default all)} (the objects that use a swatch, by name, in any of those places while it is switched on: a stroke with a weight, an effect that is on; a tint of it is another swatch, and an object's tint of it is still it; objects anchored in text count too, and the tables of a text with its first frame; `[None]` only as a fill or stroke), scope?: document|selection|allDocuments (with color; the selection a search began with stays its scope while it steps), objects?: bool (default true), text?: bool (default false: the text that has the color, from a style or its own), styles?: bool (default true: paragraph, character, object, cell and table styles), defaults?: bool (default false: the colors of new objects and of the footnote rule) (what a color search covers; only objects with any of the other criteria, and neither styles nor defaults in a selection), selected?: bool (with color: only the selected objects and text), select?: bool (default true)} → {ids}, with color also {anchored: [{id, story, index, cell?}], text: [{story, start, end, cell?}], styles: [{kind, name}], defaults: bool, notSearched: {paragraphs: n} (paragraphs with the color in their own rules, shading or border)}, and with allDocuments {ids of the active document, documents: [{document, …}]} — Find/Change › Object, through the document (spreads, then parent spreads, nested objects included)",
         has_doc, |s, p| {
             s.reset_find_scope();
+            if color::requested(p, "find.objects")? {
+                return color::find(s, p);
+            }
             let select = objects::bool_param(p, "select", "find.objects")?.unwrap_or(true);
             let ids = objects::Criteria::parse(&s.doc()?.doc, p, "find.objects")?.find(&s.doc()?.doc);
             if select && !ids.is_empty() {
@@ -32,11 +35,14 @@ pub fn specs() -> Vec<CommandSpec> {
             "Change All (Object)",
             [],
             None,
-            "{…the criteria of find.objects, selected?: bool (Change: only the selected objects that meet the criteria), change: {fill?, stroke?, strokeWeight?, opacity?, attrs?: {path: value} (the paths of find.objects' attrs, set in key order and clamped to what the field's own commands take: opacities and tints 0–1, stroke weights 0–1000 pt (strokeWeight too), sizes and distances 0 or more; a swatch path must name a swatch of the document), effectsOn?: {effect: bool} (the effects of find.objects' effectsOn, switched after attrs; basicFeather false sets effects.feather to 0, basicFeather true needs effects.feather above 0 in the same attrs)}} → {changed} — all changes are one undo step; an error changes nothing",
+            "{…the criteria of find.objects, selected?: bool (Change: only the selected objects that meet the criteria; with color, also the selected text or the style Find Next stopped at), change: {color?: {swatch} (with the criterion color: the swatch that takes its place wherever it was found, tints kept; styles change first, so text that follows one gets no color of its own), fill?, stroke?, strokeWeight?, opacity?, attrs?: {path: value} (the paths of find.objects' attrs, set in key order and clamped to what the field's own commands take: opacities and tints 0–1, stroke weights 0–1000 pt (strokeWeight too), sizes and distances 0 or more; a swatch path must name a swatch of the document), effectsOn?: {effect: bool} (the effects of find.objects' effectsOn, switched after attrs; basicFeather false sets effects.feather to 0, basicFeather true needs effects.feather above 0 in the same attrs)}} → {changed}, with color {changed: {objects, text, styles, defaults}, skipped: [{reason: locked|gradient, count}] (locked objects, or on a locked layer; places that take no gradient: effects, rules, lines, images), left: {styles, paragraphs} (that still have the color, unasked), documents?: [{document, …}]} — all changes are one undo step, with allDocuments one per document; an error changes nothing",
             has_doc,
             |s, p| {
                 const ID: &str = "find.changeObjects";
                 s.reset_find_scope();
+                if color::requested(p, ID)? {
+                    return color::change(s, p);
+                }
                 let st = s.doc()?;
                 let d = &st.doc;
                 let crit = objects::Criteria::parse(d, p, ID)?;
@@ -74,9 +80,12 @@ pub fn specs() -> Vec<CommandSpec> {
             }
         ),
         cmd!(noundo "find.nextObject", "Find Next (Object)", [], None,
-        "{…the criteria of find.objects} → {id} or null — selects the first object that meets the criteria after the selected object, in find.objects' order; with no selection, or one that isn't a single object of that order, from the beginning; null after the last (no wrap)",
+        "{…the criteria of find.objects} → {id} or null — selects the first object that meets the criteria after the selected object, in find.objects' order; with no selection, or one that isn't a single object of that order, from the beginning; null after the last (no wrap). With color: the first use after the selection, objects first, then anchored objects ({id, story, index, cell?}), text ({story, start, end, cell?}), styles ({style: {kind, name}}) and the defaults ({defaults: true}), the last two with nothing selected; with allDocuments on through the other documents, and document in the result",
         has_doc, |s, p| {
             s.reset_find_scope();
+            if color::requested(p, "find.nextObject")? {
+                return color::next(s, p);
+            }
             let st = s.doc()?;
             let order = objects::Criteria::parse(&st.doc, p, "find.nextObject")?.walk(&st.doc);
             let start = match st.selection.items.as_slice() {
@@ -514,6 +523,9 @@ impl Matcher {
         }
     }
 }
+
+pub(crate) use color::ColorFind;
+pub use color::color_uses;
 
 /// A searched text: a story, or one table cell of it, and the byte range inside.
 type Target = (StoryId, Option<CellAddr>, Range<usize>);
@@ -1249,6 +1261,7 @@ fn change(s: &mut Session, p: &Value) -> Result<Value> {
     let ChangeClip { plain, slice, mut left_out } = clip;
     let clip_text = ClipText { plain: &plain, formatted_len: slice.as_ref().map(|(sl, _)| sl.text.len()) };
     let whole = context.domain != Domain::Selection;
+    let clash = crate::clipboard::text_clash(s);
     let (count, changed, clipped, tables_as_text, removed) = s.edit(|d, sel| {
         let styles = d.styles.clone();
         let mut count = 0usize;
@@ -1298,7 +1311,7 @@ fn change(s: &mut Session, p: &Value) -> Result<Value> {
                 && clips.iter().any(|c| !c.is_empty())
                 && let Some(source) = source.take()
             {
-                super::edit::adopt_text(d, sl, &source);
+                super::edit::adopt_text(d, sl, &source, clash);
             }
             let clips_here = clips.iter().any(|c| !c.is_empty());
             let in_note = cell.is_some_and(|c| c.footnote_id().is_some());
@@ -1487,6 +1500,7 @@ fn find_next(s: &mut Session, p: &Value) -> Result<Value> {
 }
 
 mod all_documents;
+mod color;
 mod glyph;
 #[cfg(test)]
 mod tests;

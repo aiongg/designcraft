@@ -47,8 +47,10 @@ are not checked; the package it writes is), as is input it queues that would, an
 | `engine.execute` / `ui.menu.invoke` | `{command, params}` | Run any engine or UI command (see `engine.commands`). `ui.menu.invoke` without `params` acts like choosing the menu item: a command labelled "…" that takes parameters opens its dialog. A key the command's params description doesn't name is an error (`unknown parameter …`), not ignored |
 | `engine.commands` | — | Every command: id, label, menu path, shortcut, params doc, enabled |
 | `document.inspect` | — | Pages, spreads, items, stories (overset), styles, swatches, selection |
+| `document.hit` (through `engine.execute`) | `{at: [x, y], spread?, tolerance?, printing?}` | The object and slot a colour dropped at a spread point lands on: `{target, id, slot: "fill"\|"stroke", anchored}`, `{target: null}` over no object, or `{target: null, refused: "locked", id}`. An object anchored in text comes before the frame around it; its `target` is `{story, index, id}`, with `table, row, col` in a table cell or `note` in a footnote |
+| `object.applyPaint` (through `engine.execute`) | `{to, slot, paint: {swatch?, from?\|color?\|gradient?, angle?, tint?}}` | What that drop does: `to` is an object id or the `target` of `document.hit`. A `swatch` of another open document is named with `from` (its index or `[uid, epoch]`) and is brought in with the paint, as a gradient stop's is in `object.gradient`, `swatch.create` and `swatch.options`. One undo step (none when nothing changes); the selection stays; a locked object is refused. `object.fill`, `object.stroke` and `object.color` name one anchored object as `anchored`, and colour the image inside a frame with `content: true` (greyscale and bitmap images, fill only); give `ids` or `anchored`, not both. When images beside other objects take nothing, the result's `refusal` says why |
 | `object.levels` (through `engine.execute`) | `{ids?, content?}` | Transparency per level of the named or selected objects (with the Type tool and no `ids`: the frames showing the text): `{count, available, levels}`. `available` lists the levels every target has, in Effects panel order (`object`, `stroke`, `fill`, `text`; `graphic` alone for a Direct Selection of a placed graphic). `levels` has one entry per level any target has: `{level, opacity, blend, effects, mixed: {opacity, blend, effects}}`, where `effects` names the effects turned on (`dropShadow`, `innerGlow`, …) and a value the targets differ in is `null` with its `mixed` flag true. `content` stands for the Direct Selection of the graphic (default: the selection's). `object.opacity`, `object.effects`, the single-effect commands and `object.clearEffects` take `level` to edit one |
-| `ui.inspect` | — | Tool, UI state, view (zoom/origin), canvas rect, panel layout (`docking`), perf, Separations Preview (`separations`: plate, hidden and shown plates, ink limit, each separated spread's plates), interface theme (`appearance`: the `window.appearance` report), list panel selections (`listSelections`: `paragraphStyles`, `characterStyles`, `objectStyles`, `swatches` as names and `layers` as layer ids, each the active document's selected rows in the order they were picked; empty arrays when none), the Control panel's mode (`controlBar.mode`: `page`, `text`, `table` or `object`) |
+| `ui.inspect` | — | Tool, UI state, view (zoom/origin), canvas rect, panel layout (`docking`), perf, Separations Preview (`separations`: plate, hidden and shown plates, ink limit, each separated spread's plates), interface theme (`appearance`: the `window.appearance` report), list panel selections (`listSelections`: `paragraphStyles`, `characterStyles`, `objectStyles`, `swatches` as names and `layers` as layer ids, each the active document's selected rows in the order they were picked; empty arrays when none), the Swatches panel's view (`swatchesView`: `size` `name`, `smallName`, `smallSwatch` or `largeSwatch` and `filter` `all`, `color`, `gradient` or `groups`; `swatches.view` changes them) and the rows it lists under that filter for the active document, whether or not the panel is open (`swatchRows`: `key` the swatch's or colour group's name, `group` the group a swatch stands in, `kind` `none`, `registration`, `paper`, `black`, `process`, `spot`, `tint`, `linearGradient`, `radialGradient` or `group`, `mode` `cmyk`, `lab`, `rgb`, `gray` or null, `selected`; a group's row also has `open` and `memberCount`, and a folded group lists its own row only), the Control panel's mode (`controlBar.mode`: `page`, `text`, `table` or `object`) |
 | `ui.docking` | — | The panel layout in use, the focused panel and the docking hit rects (see Shared panel docking) |
 | `ui.menu.list` / `ui.tool.list` | — | Menu tree / Tools panel groups |
 | `ui.tool.select` | `{tool}` | Select a tool (`selection`, `type`, `rectangleFrame`, …) |
@@ -102,6 +104,25 @@ missing), `links.relinkExtensionDialog {asset?}` opens Relink File Extension (de
 `{on}`. The warnings on open and before output are dialogs (`linkWarning`, `linkCheckOutput`); `ui.dialog.cancel`
 closes them.
 
+Booklets: `file.printBooklet` writes or prints imposed pages: `type` (`saddleStitch`, `perfectBound`,
+`twoUpConsecutive`, `threeUpConsecutive`, `fourUpConsecutive`), `pages` (several impositions separated by `;`),
+`pageNumbering`, `signatureSize`, `spaceBetween`, `bleedBetween`, `creep`, `binding`, `printBlankPages`,
+`printBlankSpreads`, `autoMargins`, `margins`, `paper`, `orientation`, `scaleToFit`, `marks`, `bleed`, `output`,
+`sequence`, `reverseOrder`, and the job options of `file.print` with `print: true`. `file.bookletPlan` takes the same
+parameters except `path` and writes nothing: it returns the printer spreads (`cells` are page numbers, `rects` where
+they lie on the sheet and `visible` what is drawn of each: cut at the fold and at margins too small for it, in points),
+each part's sheet, and `conflicts`; one of level `error` is why `file.printBooklet` would refuse.
+
+Soft proof: `view.proofSetup {target?, intent?, simulatePaper?, simulateBlack?, preserveCmyk?, preserveRgb?}` sets the
+condition the window proofs with. `target` is `workingCmyk` (the document's CMYK), `srgb`, `monitorRgb`, `legacyMacRgb`,
+`protanopia`, `deuteranopia`, `tritanopia`, `cmyk:<profile>` or `rgb:<profile>` (`color.proofDevices` lists the names);
+`intent` is `perceptual`, `relative`, `saturation` or `absolute`; `simulatePaper` also takes `"toggle"`. A target turns
+the proof on and turns off the options its device doesn't have; members that aren't given stay. An unknown target,
+intent or profile, an option the device doesn't have, and `simulateBlack` with `simulatePaper` are errors, and nothing
+changes. The result is the whole condition with `on`, and `view.proofSetup {}` reads it. `view.proofColors {on?}` turns
+the proof on or off (toggles without `on`). With colour management off, a target and turning the proof on are errors,
+and a proof that is on goes off. `app.proofSetupDialog` opens the condition as a dialog (`proofCondition`).
+
 Headless window screenshots (locked screen, hidden window): `cargo run -p designcraft-ui-egui --example ui_shot -- script.jsonl`, where each line is one of the requests above, `{"shot": "/abs/out.png"}` or `{"steps": n}` (renders the whole UI offscreen with wgpu).
 
 The MCP server (`designcraft-cli mcp`) wraps the same methods for Claude and other agents.
@@ -154,6 +175,37 @@ point, `object` otherwise. `window.controlBarMode {mode}` picks among them:
 | `character`, `paragraph` | The text controls with A or ¶ (`"character"` or `"paragraph"`). Inside a table the text controls stay chosen while the selection stays in that table |
 | `table` | The Table Formatting Controls while the insertion point or a cell selection is in a table: `{mode: "table"}`, held while the selection stays in that table. Outside a table it is an error and nothing changes |
 | none | Toggles A and ¶ |
+
+## Eyedropper
+
+The Eyedropper's clicks are engine commands (`engine.execute`), so it works without the window. What it holds belongs to
+the session: it stays from command to command and when `file.activate` changes the document, and is never saved.
+
+| Command | Does |
+|---|---|
+| `tool.eyedropperSettings {set?, reset?}` | Which attributes are copied; returns them all as `{<attribute>: bool}` |
+| `eyedropper.pickUp {from?, …}` | Loads the attributes of an object, a text or a placed graphic, in any open document (`doc`), and applies them to the selection when it was empty (`apply` says otherwise) |
+| `eyedropper.apply {to?, …}` | Gives them to objects, a paragraph, the text between two points, or the selection; `applied` counts what changed |
+| `eyedropper.state` | `{loaded, source: {doc, kind}, object, text, colour}`: what it holds, by attribute name |
+| `eyedropper.clear` | Empties it |
+
+`shift` limits a call to the colour of `target` (`fill` or `stroke`), or for type to paragraph attributes, as the Shift
+key does on the canvas. The options dialog, the cursors and the drag over text need the window; `to: {frame, point, end}`
+formats what a drag would.
+
+## Color themes
+
+The Color Theme tool and panel run engine commands too. The theme belongs to the session, not to a document.
+
+| Command | Effect |
+| --- | --- |
+| `colorTheme.sample {rect \| at \| ids, spread?, commit?}` | Makes a theme from what the page shows; `commit: false` only returns the colours |
+| `colorTheme.fromRule {base \| at, rule?, commit?}` | Makes one from a base colour and a harmony rule |
+| `colorTheme.variation {name}`, `colorTheme.select {index}`, `colorTheme.clear` | Varies it, chooses its active colour, forgets it |
+| `colorTheme.state {all?}` | The theme; with `all` its variations and rule themes |
+| `colorTheme.apply {ids?, target?, index?, convert?}` | Gives a colour to objects or text; one undo step |
+| `colorTheme.addToSwatches {index?, name?, convert?}` | Adds the theme as a colour group, or one colour; one undo step |
+| `colorTheme.options {convert?, rule?}` | How colours are converted, and the rule for a base colour picked without one |
 
 ## Shared panel docking
 
@@ -258,6 +310,59 @@ Clicking an icon in an iconic column opens its group as a flyout beside the colu
 canvas side; clicking the icon again, or another icon, closes it. With Auto-Collapse Iconic
 Panels on (off by default; a column bar's menu toggles it), Escape or a click outside the flyout
 closes it too.
+
+`app.newColorSwatchDialog {kind?, type?, base?, name?}` opens New Color Swatch (`type` `process` or `spot`), or
+with `kind` `tint` New Tint Swatch (`base`: the colour swatch it is a tint of), with `kind` `gradient` New
+Gradient Swatch, or with `kind` `mixed` New Mixed Ink Swatch. Its Add and OK run one `swatch.create` each. That command makes a tint swatch from `{base, tint}` (0 to 1) and a swatch named by its
+values with `nameWithValue`. `swatch.new` and `swatch.addToSwatches` make a tint swatch of a colour that the
+selection has at a tint below 1, and apply it, so the page looks the same.
+
+`app.importSwatchesDialog {path?}` opens Import Swatches on a swatch exchange (`.ase`) file, another document or a PDF
+file, and without a `path` asks for the file. With a `path` and no document open it is for the default swatches. When the
+file can't be read, the dialog says why and the result is `{error}`.
+`ui.dialog.open {id: "importSwatches", fields: {path, checked?}}` opens it too. `ui.dialog.set {field: "checked", value: [names]}`
+checks the swatches with those names in the file and no others; the dialog takes the field in its next pass or at its
+Add, whichever comes first. `ui.dialog.confirm` is Add: one `swatch.load` of the checked swatches, whose result it
+returns. The dialog stays open with nothing checked until `ui.dialog.cancel` (Done), which brings back a New Color
+Swatch dialog it was opened from with *Other Library…*. `swatch.read` lists what a file holds without the dialog.
+
+`app.gradientStop {index?, midpoint?, done?}` selects a marker on the Gradient panel's ramp. A stop is then armed: the
+next swatch clicked in the Swatches panel colours it. That ends with `done`, a midpoint selected, a stop removed, another
+selection, the other of Fill and Stroke in front, and any change of the gradient made elsewhere than in the Gradient panel,
+the Color panel or by a swatch the stop takes (undo and `object.gradient` included). `app.gradientStopSwatch {swatch}`
+gives the selected stop a swatch, as Alt-click does. `app.gradientPanelOptions {show?}` shows or hides the panel's fields.
+`swatch.gradient {name}` reads a gradient swatch's type and stops, and `swatch.options {name, gradient: {kind?, stops?}}`
+edits them for every use; `object.gradient` edits the gradient of the selected objects, or of the selected text, only.
+
+`object.gradient {from, to, spread?}` and `object.gradientFeather {from, to, spread?}` lay one gradient across several objects,
+as a drag of the Gradient Swatch and Gradient Feather tools does. The points are in spread coordinates. Locked objects, and with
+`spread` the objects on another one, are left as they are and counted in the result (`locked`, `otherSpread`); `weightless`
+counts the objects or text whose stroke took a gradient but has no weight to show it. `type.gradient {from, to}` places the
+gradient of the selected characters, `{fit: "selection"}` lays it from the first to the last of them and `{fit: "frame"}`
+across their frame. The character attributes `fillGradient` and `strokeGradient` (in `type.selectionAttrs`) hold the result,
+`[x0, y0, x1, y1]` in the text space of the frame that shows the character, or null. `document.inspect` gives an object's own
+as `gradientVectors: {fill?, stroke?, feather?}` in the object's space.
+
+A mixed ink is a swatch that prints as percentages of a spot ink with process inks or other spots.
+`swatch.create {mixedInk: {parts: [{ink: "Gold", percent: 50}, {process: "cyan", percent: 20}]}}` makes one, and
+`swatch.createMixedInkGroup {name, inks: [{ink | process, initial, repeat, increment}]}` a group with a swatch for every
+combination of its inks' percentages (`plan: true` lists them and changes nothing). `swatch.mixedInkGroup` replaces the
+group's inks or turns them off and on, `swatch.options {name, mixedInk}` edits one swatch, `swatch.convertMixedInk` makes
+process colours of mixed inks, and `swatch.delete {groups}` deletes groups with their swatches. `swatch.inkMix {name}` reads
+the ink percentages a swatch prints with under the Ink Manager's settings, and `swatch.mixedInkGroups` lists the groups.
+`app.mixedInkDialog {group?}`, `app.mixedInkGroupDialog` and `app.mixedInkGroupOptions {name}` open the dialogs, the last two
+also `ui.dialog.open` with the ids `newMixedInkGroup {name?, inks?}` and `mixedInkGroupOptions {name}`. When a percentage of
+a new group passes 100, `ui.dialog.confirm` returns `{asks}` and opens the question; a second confirm limits them to 100.
+
+`app.colorEntryMode {mode?}` sets the Color panel's colour model (`cmyk`, `rgb`, `hsb`, `lab`, or
+`next` for the next of CMYK, RGB and Lab, also the default) and returns `{mode}`.
+`app.colorSlidersTandem {on?}` makes its CMYK, RGB and Lab sliders move together without Shift
+(toggled without `on`) and returns `{on}`. Both are kept in the preferences. Wherever a command takes
+a colour, `{"model":"lab","l":60,"a":40,"b":-30}` (L 0 to 100, a and b -128 to 127) stores a Lab
+colour and `{"model":"hsb","h":200,"s":0.8,"b":0.7}` (h 0 to 360, s and b 0 to 1) an RGB one; a value
+out of range is an error that names it. `color.gamut {color}` returns `{outOfGamut, error, nearest}`:
+whether the document's CMYK can print the colour, how far off its best print is (ΔE2000), and the
+closest printable CMYK colour or null.
 
 `ui.docking` returns the panel layout in use; `ui.inspect` includes the same object as
 `docking`:

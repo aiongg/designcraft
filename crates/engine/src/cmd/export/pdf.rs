@@ -2,10 +2,14 @@ use super::flatten::{
     Pictures, flatten, interactive_effects_kept, rasterize_effects, rasterize_effects_roughly, rasterize_layered, shadow_masks, transparent,
     undecodable_in_effects,
 };
+use super::marks_bleed::{bleed_param, marks_param, slug_param};
 use super::missing_links::MissingLink;
 use super::pdf_job::page_limit;
 use super::pdf_options::{flag, number, text};
-use super::{EngineError, Marks, PdfOptions, Result, Session, Standard, Value, bad, json};
+use super::simulate_overprint::{for_plates, into_pictures, simulates_overprint};
+use super::{EngineError, PdfOptions, Result, Session, Standard, Value, bad, json};
+use crate::cmd::print::graphics::{Fonts, SendData};
+use crate::cmd::print::scope;
 use crate::flattener::{FlattenJob, FlattenReason, FlattenerReport, SpreadFlattening};
 use designcraft_doc::FlattenerSettings;
 use designcraft_doc::page_range::{PageNumbering, resolve_page_range};
@@ -140,7 +144,7 @@ fn crop_to_frames(id: &str, p: &Value) -> Result<bool> {
 /// `color.loadProfile`), or sRGB, which writes every colour as RGB and no CMYK profile (placed
 /// PDF and SVG content keeps its own colours, and any CMYK profile they need): reading the
 /// options loads nothing.
-fn output_param(id: &str, p: &Value) -> Result<OutputSettings> {
+pub(crate) fn output_param(id: &str, p: &Value) -> Result<OutputSettings> {
     let v = match p.get("output") {
         None | Some(Value::Null) => return Ok(OutputSettings::default()),
         // Its profile policies are more than craft-pdf's: see `profiles_param`.
@@ -195,6 +199,53 @@ fn compatibility_param(id: &str, p: &Value, standard: Standard) -> Result<Option
     Ok(Some(version))
 }
 
+/// The `allSpotsToProcess` parameter: whether this job writes every spot ink but a varnish as
+/// process colour; `None` leaves it to the document's Ink Manager.
+fn all_spots_param(id: &str, p: &Value) -> Result<Option<bool>> {
+    match p.get("allSpotsToProcess") {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::Bool(all)) => Ok(Some(*all)),
+        Some(_) => Err(bad(id, "`allSpotsToProcess` must be a boolean")),
+    }
+}
+
+/// `doc` as job `p` of command `id` writes its inks: a copy with the Ink Manager's All Spots to
+/// Process replaced when `allSpotsToProcess` differs from it. The copy shares `doc`'s stories,
+/// spreads and styles, and no composition depends on inks, so both use one composition cache.
+fn job_document<'a>(doc: &'a designcraft_doc::Document, id: &str, p: &Value) -> Result<std::borrow::Cow<'a, designcraft_doc::Document>> {
+    Ok(match all_spots_param(id, p)? {
+        Some(all) if all != doc.inks.all_to_process => {
+            let mut copy = doc.clone();
+            copy.inks.all_to_process = all;
+            std::borrow::Cow::Owned(copy)
+        }
+        _ => std::borrow::Cow::Borrowed(doc),
+    })
+}
+
+/// Keys that `file.print` and `file.printBooklet` give a meaning of their own, not the one of
+/// `file.exportPdf`: which guides, how many pages on a sheet, and how a composite shows overprint.
+const PRINTS_OTHERWISE: [&str; 3] = ["guides", "thumbnails", "simulateOverprint"];
+
+/// Whether command `id` prints the PDF rather than writes it to a file.
+fn prints(id: &str) -> bool {
+    matches!(id, "file.print" | super::booklet::ID)
+}
+
+/// What of the params `p` of command `id` are options of `file.exportPdf`.
+fn as_exported<'a>(id: &str, p: &'a Value) -> std::borrow::Cow<'a, Value> {
+    if prints(id) { exported_part(p) } else { std::borrow::Cow::Borrowed(p) }
+}
+
+/// What of the params `p` of a print are options of `file.exportPdf`.
+pub(super) fn exported_part(p: &Value) -> std::borrow::Cow<'_, Value> {
+    let mut out = std::borrow::Cow::Borrowed(p);
+    if PRINTS_OTHERWISE.iter().any(|key| p.get(*key).is_some()) {
+        out.to_mut().as_object_mut().into_iter().for_each(|o| o.retain(|key, _| !PRINTS_OTHERWISE.contains(&key.as_str())));
+    }
+    out
+}
+
 pub(crate) fn options(p: &Value, page_count: usize) -> Result<PdfOptions> {
     options_for("file.exportPdf", p, page_count)
 }
@@ -203,7 +254,13 @@ pub(crate) fn options(p: &Value, page_count: usize) -> Result<PdfOptions> {
 pub(crate) fn options_for(id: &str, p: &Value, page_count: usize) -> Result<PdfOptions> {
     // Before anything that quotes a value.
     crate::passwords::refuse_misplaced(id, p)?;
+    let scope = scope::scope(id, p)?;
+    // The `guides` of an export are its own: `PdfJob` reads them.
+    let guides = if prints(id) { scope::guides(id, p)? } else { Default::default() };
+    let p = &*as_exported(id, p);
     let pages = pages_param(id, p, page_count)?;
+    let (bleed, bleed_override) = bleed_param(id, p)?;
+    let slug = slug_param(id, p)?;
     let marks = marks_param(id, p)?;
     // Read by the job, which has no command to refuse them.
     text(id, p, "path")?;
@@ -220,15 +277,23 @@ pub(crate) fn options_for(id: &str, p: &Value, page_count: usize) -> Result<PdfO
     let compress_images = flag(id, p, "compressImages", false)?;
     let compression = compression_param(id, p, compress_images)?;
     let output = output_param(id, p)?;
+    // Refused here with the other options; `job_document` applies it.
+    all_spots_param(id, p)?;
+    let send = SendData::parse(id, p)?;
     let mut opts = PdfOptions {
         pages,
         spreads: flag(id, p, "spreads", false)?,
-        bleed: flag(id, p, "bleed", false)?,
+        bleed,
+        bleed_override,
+        slug,
         marks,
         standard,
         compatibility,
         compress_images,
         compress: compression.compress_text,
+        placed_compression: send.placed_compression(&compression),
+        placeholder_graphics: send == SendData::None,
+        font_subset_percent: Fonts::parse(id, p)?.subset_percent(),
         compression,
         crop_to_frames: crop_to_frames(id, p)?,
         profiles: profiles_param(id, p, &output)?,
@@ -238,6 +303,8 @@ pub(crate) fn options_for(id: &str, p: &Value, page_count: usize) -> Result<PdfO
         tagged: flag(id, p, "tagged", false)?,
         media: flag(id, p, "media", false)?,
         created,
+        scope,
+        guides,
         ..PdfOptions::default()
     };
     super::pdf_options::apply(id, p, &mut opts)?;
@@ -245,32 +312,6 @@ pub(crate) fn options_for(id: &str, p: &Value, page_count: usize) -> Result<PdfO
     view_options(id, p)?;
     number(id, p, "advanceSeconds")?;
     Ok(opts)
-}
-
-/// The `marks` parameter: all or none, or an object that names each.
-fn marks_param(id: &str, p: &Value) -> Result<Marks> {
-    match p.get("marks") {
-        None | Some(Value::Null | Value::Bool(false)) => Ok(Marks::NONE),
-        Some(Value::Bool(true)) => Ok(Marks::ALL),
-        Some(v @ Value::Object(m)) => {
-            const KEYS: [&str; 5] = ["crop", "bleed", "pageInfo", "weight", "offset"];
-            if let Some(k) = m.keys().find(|k| !KEYS.contains(&k.as_str())) {
-                return Err(bad(id, format!("unknown `marks.{k}` (one of {})", KEYS.join(", "))));
-            }
-            let within = |e| match e {
-                EngineError::BadParams { cmd, msg } => EngineError::BadParams { cmd, msg: msg.replacen('`', "`marks.", 1) },
-                e => e,
-            };
-            Ok(Marks {
-                crop: flag(id, v, "crop", false).map_err(within)?,
-                bleed: flag(id, v, "bleed", false).map_err(within)?,
-                page_info: flag(id, v, "pageInfo", false).map_err(within)?,
-                weight: number(id, v, "weight").map_err(within)?.unwrap_or(0.25),
-                offset: number(id, v, "offset").map_err(within)?.unwrap_or(6.0),
-            })
-        }
-        Some(_) => Err(bad(id, "`marks` must be true, false or an object of marks")),
-    }
 }
 
 /// The refusal of an export whose pages are all on hidden spreads.
@@ -293,7 +334,12 @@ pub(crate) fn page_counts(d: &designcraft_doc::Document, p: &Value) -> Result<(u
 /// `includeHiddenSpreads` asks for them, and how many pages that left out. The range is resolved
 /// first, so it always counts every page of the document.
 pub(crate) fn document_options(d: &designcraft_doc::Document, p: &Value) -> Result<(PdfOptions, usize)> {
-    let mut opts = options(p, d.page_count())?;
+    document_options_for("file.exportPdf", d, p)
+}
+
+/// [`document_options`] of command `id`.
+fn document_options_for(id: &str, d: &designcraft_doc::Document, p: &Value) -> Result<(PdfOptions, usize)> {
+    let mut opts = options_for(id, p, d.page_count())?;
     let mut skipped = 0;
     if !p.get("includeHiddenSpreads").and_then(Value::as_bool).unwrap_or(false) {
         let (pages, hidden) = d.visible_pages(opts.pages.as_deref());
@@ -305,7 +351,7 @@ pub(crate) fn document_options(d: &designcraft_doc::Document, p: &Value) -> Resu
         }
         skipped = hidden;
     }
-    super::pdf_options::check_spread_flattening("file.exportPdf", d, p, opts.pages.as_deref())?;
+    super::pdf_options::check_spread_flattening(id, d, &as_exported(id, p), opts.pages.as_deref())?;
     Ok((opts, skipped))
 }
 
@@ -320,18 +366,40 @@ pub(crate) fn with_their_spreads(d: &designcraft_doc::Document, pages: &[usize])
 }
 
 /// What the pages exported with options `p` lose or draw wrongly, as warnings: the text they have
-/// no room for (#1465) and the characters drawn as the font's missing-glyph box (#3339).
+/// no room for (#1465), the characters drawn as the font's missing-glyph box (#3339) and the objects
+/// a white box can print around (transparency over spot colours).
 ///
 /// Text the pages have no room for is not in the file: say so, as preflight does. A spread export puts the whole spread on the sheet, so choosing page 2
 /// exports page 3 as well and page 3's overset is as absent from the file as page 2's would be.
 /// The selection is widened to the spreads it touches before the warnings are collected (noted
 /// in review).
 pub(crate) fn content_warnings(d: &designcraft_doc::Document, cache: &designcraft_compose::Cache, p: &Value) -> Result<Vec<String>> {
+    let white_box = crate::cmd::ink_notes::spot_warning(&export_guidance(d, cache, p)?);
+    let d = &*options(p, d.page_count())?.scope.document(d);
     let pages = warned_pages(d, p)?;
     let mut out = crate::cmd::preflight::overset_warnings_in(d, cache, pages.as_deref());
     // Characters drawn as the font's missing-glyph box are in the file as boxes (#3339).
     out.extend(crate::cmd::preflight::missing_glyph_warnings_in(d, cache, pages.as_deref()));
+    out.extend(white_box);
     Ok(out)
+}
+
+/// What there is to say of the inks an export of `d` with options `p` writes: nothing of the pictures Simulate Overprint
+/// makes, which hold no spot inks.
+pub(crate) fn export_guidance(
+    d: &designcraft_doc::Document,
+    cache: &designcraft_compose::Cache,
+    p: &Value,
+) -> Result<designcraft_pdf::OutputGuidance> {
+    const ID: &str = "file.exportPdf";
+    if simulates_overprint(ID, p)? {
+        return Ok(Default::default());
+    }
+    let job = job_document(d, ID, p)?;
+    let (mut opts, _) = document_options(d, p)?;
+    let include = super::pdf_options::PdfJob::parse(ID, p)?.include;
+    let prepared = super::include::prepare(&job, &include, &mut opts);
+    crate::cmd::ink_notes::guidance(&prepared, cache, &opts)
 }
 
 /// The pages (0-based) whose problems an export with options `p` warns about, `None` for all:
@@ -482,6 +550,8 @@ pub(crate) struct PrintPdf {
     pub(crate) missing_links: Vec<MissingLink>,
     /// [`FlattenerReport::to_json`], with the preset an export names.
     pub(crate) flattening: Value,
+    /// See [`designcraft_pdf::ExportReport::subset_fallbacks`].
+    pub(crate) subset_fallbacks: Vec<String>,
 }
 
 /// [`print_pdf_with`], every spread flattened with the settings `flatten_with` (if any).
@@ -513,6 +583,19 @@ pub(crate) fn print_pdf_with(
     progress: &mut dyn FnMut(designcraft_pdf::ExportProgress),
     should_cancel: &dyn Fn() -> bool,
 ) -> Result<PrintPdf> {
+    // Before anything is rendered: text in a flattened region or an effects image is black too.
+    if let Some(black) = opts.text_black {
+        let (doc, cache) = designcraft_pdf::text_as_black(d, cache, black);
+        return print_pdf_with(&doc, &cache, &PdfOptions { text_black: None, ..opts.clone() }, job, progress, should_cancel);
+    }
+    // Before anything looks at which objects print.
+    if opts.scope != Default::default() {
+        let scoped = opts.scope.document(d);
+        return print_pdf_with(&scoped, cache, &PdfOptions { scope: Default::default(), ..opts.clone() }, job, progress, should_cancel);
+    }
+    // Before the passes below draw any graphic into an image.
+    let placeholders = opts.placeholder_graphics.then(|| d.with_placeholder_graphics());
+    let d = placeholders.as_ref().unwrap_or(d);
     let mut opts = opts.clone();
     let x1a = opts.standard.flattens();
     let pdf13 = opts.version() == Compatibility::Pdf13;
@@ -588,6 +671,7 @@ pub(crate) fn print_pdf_with(
         not_found: r.not_found,
         missing_links: Vec::new(),
         flattening: report.to_json(),
+        subset_fallbacks: r.subset_fallbacks,
     })
 }
 
@@ -687,9 +771,9 @@ fn write_print_pdf(
     let (layered, layer_count) = if opts.standard == Standard::PdfA2b { rasterize_layered(base)? } else { (None, 0) };
     stop_if(should_cancel)?;
     let base2: &designcraft_doc::Document = layered.as_ref().unwrap_or(base);
-    let shadows = if x1a { shadow_masks(base2, cache, f64::from(opts.flatten_dpi)) } else { Default::default() };
+    let shadows = if x1a || opts.ink_shadows { shadow_masks(base2, cache, f64::from(opts.flatten_dpi)) } else { Default::default() };
     stop_if(should_cancel)?;
-    let (fx_doc, fx_count) = rasterize_effects(base2, cache, &shadows);
+    let (fx_doc, fx_count) = rasterize_effects(base2, cache, &shadows, opts.placed_compression.as_ref());
     let interactive_fx = interactive_effects_kept(base2, &shadows);
     let undecodable = if fx_count > 0 { undecodable_in_effects(base2, &shadows) } else { Vec::new() };
     opts.shadows = std::sync::Arc::new(shadows);
@@ -724,6 +808,9 @@ fn write_print_pdf(
         // Those pictures come from the renderer; flattened, their colors are in inks.
         let inks = if r.flattened.iter().any(|p| p.transparent) { ", their colors converted from RGB" } else { "" };
         r.warnings.push(format!("{fx_count} object(s) with soft effects (shadows, glows, feathers, bevels) exported as images{inks}"));
+        if opts.ink_shadows {
+            r.warnings.push("Spot inks in the images of soft effects print as process colours, and nothing in them overprints".into());
+        }
     }
     if interactive_fx > 0 {
         r.warnings.push(format!("{interactive_fx} object(s) with buttons or form fields exported without their soft effects"));
@@ -753,11 +840,14 @@ pub(crate) fn pdf_to_analyze(d: &designcraft_doc::Document, cache: &designcraft_
 /// dialog says it before asking where to save.
 pub fn check_export_pdf(s: &Session, p: &Value) -> Result<()> {
     let p = super::settings::effective_params(s, "file.exportPdf", designcraft_doc::OutputKind::PdfExport, p)?;
-    document_options(&s.doc()?.doc, &p).map(drop)
+    document_options(&s.doc()?.doc, &p)?;
+    simulates_overprint("file.exportPdf", &p).map(drop)
 }
 
 /// The PDF that File › Export PDF writes for `p`, with its warnings: the print PDF
-/// ([`print_pdf`]) with its view options, timings and transitions. File › Print prints it.
+/// ([`print_pdf`]) with its view options, timings and transitions. File › Print prints one as
+/// [`pdf_report_with`] makes it.
+#[cfg(all(test, not(target_arch = "wasm32")))]
 pub(crate) fn pdf_export(s: &Session, p: &Value) -> Result<PrintPdf> {
     pdf_report(s, &s.doc()?.doc, &s.cache, p)
 }
@@ -778,16 +868,67 @@ pub(crate) fn pdf_report_with_progress(
     progress: &mut dyn FnMut(designcraft_pdf::ExportProgress),
     should_cancel: &dyn Fn() -> bool,
 ) -> Result<PrintPdf> {
-    let (mut opts, _) = document_options(doc, p)?;
-    let job = super::pdf_options::PdfJob::parse("file.exportPdf", p)?;
-    let prepared = super::include::prepare(doc, &job.include, &mut opts);
+    const ID: &str = "file.exportPdf";
+    let inked = job_document(doc, ID, p)?;
+    let (opts, _) = document_options(&inked, p)?;
+    write_report(&Request { id: ID, p, preset }, &inked, cache, opts, progress, should_cancel)
+}
+
+/// The PDF `file.print` sends for `p`: [`pdf_report`] with `adjust` applied to the options read from `p`, for what
+/// Export PDF has no key for. `doc` already has the job's inks.
+pub(crate) fn pdf_report_with(
+    s: &Session,
+    doc: &designcraft_doc::Document,
+    cache: &designcraft_compose::Cache,
+    p: &Value,
+    adjust: impl FnOnce(&mut PdfOptions),
+) -> Result<PrintPdf> {
+    const ID: &str = "file.print";
+    let preset = crate::flattener::resolve_preset(s, ID, p.get("flatten"))?;
+    let (mut opts, _) = document_options_for(ID, doc, p)?;
+    adjust(&mut opts);
+    write_report(&Request { id: ID, p, preset: preset.as_ref() }, doc, cache, opts, &mut |_| {}, &|| false)
+}
+
+/// What a command asks of [`write_report`].
+struct Request<'a> {
+    id: &'a str,
+    p: &'a Value,
+    /// Its `flatten` parameter, resolved.
+    preset: Option<&'a crate::flattener::Resolved>,
+}
+
+/// The PDF of `doc`, which has the job's inks, for `request`, whose options are `opts`.
+fn write_report(
+    &Request { id, p, preset }: &Request<'_>,
+    doc: &designcraft_doc::Document,
+    cache: &designcraft_compose::Cache,
+    mut opts: PdfOptions,
+    progress: &mut dyn FnMut(designcraft_pdf::ExportProgress),
+    should_cancel: &dyn Fn() -> bool,
+) -> Result<PrintPdf> {
+    let pictures = !prints(id) && simulates_overprint(id, p)?;
+    let p = &*as_exported(id, p);
+    let job = super::pdf_options::PdfJob::parse(id, p)?;
+    // Everything from here on, the reports included, goes by the objects that print.
+    let scoped = std::mem::take(&mut opts.scope).document(doc);
+    let prepared = super::include::prepare(&scoped, &job.include, &mut opts);
     let doc: &designcraft_doc::Document = &prepared;
-    let (cat, dest) = view_options("file.exportPdf", p)?;
+    if pictures {
+        opts = for_plates(opts);
+    }
+    let (cat, dest) = view_options(id, p)?;
     // Spreads can be output without their transparency or with flattener settings of their own.
-    let ignore = super::settings::ignore_spread_overrides("file.exportPdf", p)?;
+    let ignore = super::settings::ignore_spread_overrides(id, p)?;
     let mut flattening = crate::flattener::job(doc, preset.map(|r| &r.settings), ignore);
     let exported = flattening.document(doc, cache)?;
     let mut r = print_pdf_with(&exported, cache, &opts, &flattening.job, progress, should_cancel)?;
+    if pictures {
+        if !flattening.job.is_empty() {
+            r.warnings.push(crate::cmd::print::color::FLATTENED_INKS.into());
+        }
+        r = into_pictures(id, &exported, &opts, r)?;
+    }
     let checked = r.bytes.len();
     let ignored = flattening.describe(&mut r.flattening);
     if ignored > 0 {
@@ -877,6 +1018,12 @@ pub(crate) fn check_pdf_options(s: &Session, id: &str, p: &Value, pages: usize) 
     flatten_settings(s, id, p)?;
     view_options(id, p)?;
     Ok(())
+}
+
+/// [`check_pdf_options`] with the options only an export has, not the PDF of a print job.
+pub(crate) fn check_export_options(s: &Session, id: &str, p: &Value, pages: usize) -> Result<()> {
+    check_pdf_options(s, id, p, pages)?;
+    simulates_overprint(id, p).map(drop)
 }
 
 #[cfg(test)]

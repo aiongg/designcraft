@@ -201,7 +201,7 @@ config works across the suite) keep the agent to the folders you give it:
 
 - Every file a command reads must lie inside a **read root**: `open_document`, `file.open`,
   `file.openIdml`, `place_image` and `file.place` / `place.load` / `media.options` with a `path`,
-  `links.relink`, `links.relinkFolder`, `links.findMissing` with `dirs` (and every file its search reads), `color.loadProfile`, `swatch.load`, `library.open`,
+  `links.relink`, `links.relinkFolder`, `links.findMissing` with `dirs` (and every file its search reads), `color.loadProfile`, `swatch.load`, `swatch.read`, `library.open`,
   `book.open`, `book.replace`, `data.source.select`, `data.merge` and `file.importXml` / `xml.loadDtd` with a `path`,
   and `file.recovery.list` / `file.recovery.open` with a `dir`. A DesignCraft document names more
   files than the agent does: linked images, data sources, book chapters, the `Document Fonts` folder
@@ -331,6 +331,14 @@ Table menu items stay disabled while nothing in a table is selected.
 `table.get` returns the table model. `table.layout` returns where the table is drawn: each row and cell placed in a
 frame, with its page, its rect on that page, the fill and edge strokes as drawn, whether a cell's content doesn't fit,
 and the rows that didn't fit in any frame.
+
+## Booklets
+
+`file.bookletPlan` shows how `file.printBooklet` would impose the pages, without writing a file: the pages on each printer
+spread, their position on the sheet and any `conflicts`. Check it first, for example with
+`{"type": "perfectBound", "signatureSize": 16, "spaceBetween": 24, "creep": -6, "pages": "1-2, 27-28; 3-26"}`, then run
+`file.printBooklet` with the same parameters and a `path` in a write root, or `print: true` for a printer. The plan takes no
+`path`. `designcraft-cli describe file.bookletPlan` lists the parameters.
 
 ## Linked files
 

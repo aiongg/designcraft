@@ -49,8 +49,14 @@ fn activate_inner(app: &mut DesignApp, id: &str, params: &Value) {
         let _ = crate::effects_dialog::open(app, page);
         return;
     }
+    if params.is_null() && id == "swatch.create" {
+        if let Err(e) = crate::dialogs::open_new_swatch(app, &json!({})) {
+            app.status(e);
+        }
+        return;
+    }
     if params.is_null() && id == "swatch.addColorTheme" {
-        crate::dialogs::open_color_theme(app, json!({}));
+        let _ = crate::panels::color_theme::open(app);
         return;
     }
     if params.is_null() && id == "file.close" {

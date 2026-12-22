@@ -1058,11 +1058,14 @@ fn story_direction_is_checked() {
 
 #[test]
 fn proof_setup_and_colors() {
+    let _settings = designcraft_engine::colormgmt::lock_settings();
     let mut app = crate::DesignApp::new(designcraft_engine::Session::new(), crate::Services::default());
     assert_eq!(checked(&app, "view.proofColors", &Value::Null), Some(false));
     let r = run_ui(&mut app, "view.proofSetup", &json!({"target": "deuteranopia"})).unwrap().unwrap();
     assert_eq!(r["on"], true);
     assert_eq!(checked(&app, "view.proofSetup", &json!({"target": "deuteranopia"})), Some(true));
+    assert!(run_ui(&mut app, "view.proofSetup", &json!({"simulatePaper": "toggle"})).unwrap().is_err(), "this target has no paper");
+    run_ui(&mut app, "view.proofSetup", &json!({"target": "workingCmyk"})).unwrap().unwrap();
     run_ui(&mut app, "view.proofSetup", &json!({"simulatePaper": "toggle"})).unwrap().unwrap();
     assert!(app.ui.proof_setup.simulate_paper);
     run_ui(&mut app, "view.proofColors", &json!({})).unwrap().unwrap();
@@ -2732,6 +2735,8 @@ fn searched_ui_commands_run_without_parameters_and_keep_preferences() {
             2 => {
                 let f = app.run("frame.create", json!({"rect": [72, 72, 400, 400], "content": "text", "text": "One"})).unwrap()["id"].clone();
                 app.run("selection.set", json!({"ids": [f]})).unwrap();
+                // Apply the Eyedropper's Attributes needs it loaded.
+                app.run("eyedropper.pickUp", json!({"from": f, "apply": false})).unwrap();
             }
             3 => {
                 app.run("frame.create", json!({"rect": [72, 72, 400, 400], "content": "text", "caret": true})).unwrap();
@@ -2788,6 +2793,7 @@ fn searched_ui_commands_run_without_parameters_and_keep_preferences() {
         "app.tablePanel",
         "app.tableStylesPanel",
         "app.cellStylesPanel",
+        "app.colorThemePanel",
         "window.collapseToIcons",
     ];
     let arrangement = ["docking", "dockingHidden", "floating"];
@@ -3586,7 +3592,7 @@ fn the_window_menu_is_in_indesigns_order_and_reaches_every_panel() {
             .any(|i| matches!(i, Item::Cmd { id, params, .. } if id == "window.workspace" && params["name"] == "Essentials Classic"))
     );
     let color: Vec<String> = sub("Color").iter().filter_map(|i| if let Item::Cmd { label, .. } = i { Some(label.clone()) } else { None }).collect();
-    assert_eq!(color, ["Color", "Gradient", "Swatches"]);
+    assert_eq!(color, ["Color", "Color Theme", "Gradient", "Swatches"]);
     // Every panel is in the menu.
     fn panels(items: &[Item], out: &mut Vec<String>) {
         for i in items {

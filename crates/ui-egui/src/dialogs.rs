@@ -14,12 +14,16 @@ use designcraft_engine::cmd::prefs::DOCUMENT_DEFAULT_KEYS;
 mod cell_options_form;
 pub(crate) mod char_sections;
 mod color_forms;
+pub(crate) mod color_theme_form;
 pub(crate) mod colormgmt_forms;
 mod command_form;
+pub mod delete_swatch;
 pub(crate) mod document_forms;
 pub(crate) mod export;
 pub(crate) mod export_command;
 pub(crate) mod export_forms;
+pub(crate) mod eyedropper_form;
+pub(crate) mod find_color;
 pub(crate) mod find_forms;
 mod find_glyph;
 pub(crate) mod find_missing;
@@ -28,21 +32,30 @@ pub(crate) mod framework;
 pub(crate) mod idml_export;
 pub(crate) mod image_export;
 pub use idml_export::open_idml_export;
+mod gradient_form;
 pub(crate) mod import_forms;
+pub(crate) mod import_swatches;
+mod ink_notes;
 mod layout_forms;
 pub(crate) mod link_forms;
 #[cfg(test)]
 mod link_tests;
+pub(crate) mod marks_bleed;
+pub(crate) mod mixed_ink_groups;
+mod mixed_inks;
+pub mod new_color_group;
 mod object_format;
 mod options;
 pub(crate) mod paragraph_forms;
 pub(crate) mod pdf_export;
 pub(crate) mod preferences;
-#[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod print_controls;
+pub(crate) mod print_dialog;
+pub(crate) mod proof_form;
 pub(crate) mod relink_forms;
 pub(crate) mod special_codes;
 mod special_forms;
+pub(crate) mod spots_replaced;
 pub(crate) mod style_cjk;
 #[cfg(not(target_arch = "wasm32"))]
 #[cfg(test)]
@@ -56,6 +69,7 @@ mod successor_pending_tests;
 #[cfg(not(target_arch = "wasm32"))]
 #[cfg(test)]
 mod successor_tests;
+pub(crate) mod swatch_forms;
 pub(crate) mod table_forms;
 #[cfg(test)]
 pub(crate) mod table_layout_kit;
@@ -68,6 +82,8 @@ use pdf_export::model::pdf_presets;
 pub(crate) use pdf_export::model::{fill_legacy_pdf_compression, pdf_preset_params};
 pub(crate) use pdf_export::{FLATTEN_NOTE, rename_flattener_held};
 pub use pdf_export::{open_book_pdf_export, open_pdf_export};
+pub use print_dialog::open_print;
+pub(crate) use swatch_forms::open_new as open_new_swatch;
 pub(crate) use table_forms::{
     default_style_dialog, open_alternating_fills, open_alternating_strokes, open_insert_tracks, open_table_options, open_with_default_style,
 };
@@ -151,12 +167,23 @@ pub struct Dialog {
     /// What the Preferences window keeps between passes: the picked page, the search and the opening values.
     #[serde(skip)]
     preferences: Option<Box<preferences::Shell>>,
+    /// The dialog this one was opened from, which comes back when this one closes.
+    #[serde(skip)]
+    pub(crate) held: Option<Box<Dialog>>,
+    /// What Import Swatches read from its file, and what is checked in it.
+    #[serde(skip)]
+    pub(crate) import: Option<Box<import_swatches::Picker>>,
+    /// The swatches New Mixed Ink Group previews, or that dialog while its question about percentages over 100 is open.
+    #[serde(skip)]
+    pub(crate) mixed_group: Option<std::sync::Arc<mixed_ink_groups::Held>>,
     #[cfg(windows)]
     #[serde(skip)]
     print_driver: print_controls::DriverDraft,
     #[cfg(unix)]
     #[serde(skip)]
-    print_paper: print_controls::PaperDraft,
+    print_queue: print_controls::QueueDraft,
+    #[serde(skip)]
+    print_printers: print_controls::PrinterDraft,
 }
 
 impl Dialog {
@@ -206,6 +233,7 @@ impl Dialog {
             "convertTableToText" => json!({"columnSeparator": "tab", "rowSeparator": "paragraph"}),
             "insertXref" => json!({"linkTo": "paragraph", "style": "", "target": "", "format": ""}),
             "findChange" => json!({"find": "", "change": "", "wholeWord": false, "scope": "document"}),
+            print_dialog::ID => print_dialog::defaults(),
             "documentSetup" => json!({}),
             pdf_export::ID => pdf_export::model::defaults(),
             _ => json!({}),
@@ -264,10 +292,14 @@ impl Dialog {
             held_export: None,
             move_pages_source: None,
             preferences: None,
+            held: None,
+            import: None,
+            mixed_group: None,
             #[cfg(windows)]
             print_driver: Default::default(),
             #[cfg(unix)]
-            print_paper: Default::default(),
+            print_queue: Default::default(),
+            print_printers: Default::default(),
         }
     }
     /// A new queue starts with no driver settings and no refusal from the old one.
@@ -283,10 +315,13 @@ impl Dialog {
     pub(crate) fn set_field(&mut self, key: &str, value: Value) -> bool {
         let before =
             (self.id == "findChange" && matches!(key, "scope" | "story" | "mode")).then(|| (find_mode(self) == "object", find_change_params(self)));
-        #[cfg(windows)]
-        if self.id == "print" && key == "printer" && self.fields.get(key) != Some(&value) {
-            self.forget_printer_driver();
+        if self.id == print_dialog::ID && key == "printer" {
+            // Null and an empty name are both the system's default queue.
+            let name = value.as_str().map_or_else(|| if value.is_null() { String::new() } else { value.to_string() }, str::to_owned);
+            print_dialog::choose_printer(self, &name);
+            return false;
         }
+        let print_edit = self.id == print_dialog::ID && !matches!(key, "section" | "status") && self.fields.get(key) != Some(&value);
         if self.id == "applyParent" && matches!(key, "parent" | "pages") && self.fields.get(key) != Some(&value) {
             self.fields.remove("status");
             self.announce_status = false;
@@ -303,12 +338,20 @@ impl Dialog {
                     diagonal.insert(k.into(), value);
                 }
             }
+            _ if self.id == proof_form::ID => proof_form::edit(self, key, value),
+            // As in `file.print`, null leaves a print setting out.
+            _ if self.id == print_dialog::ID && value.is_null() => {
+                self.fields.remove(key);
+            }
             _ => {
                 self.fields.insert(key.into(), value);
             }
         }
         if self.id == pdf_export::ID {
             pdf_export::model::field_set(self, key);
+        }
+        if print_edit {
+            print_dialog::edited(self);
         }
         before.is_some_and(|(object, params)| {
             object != (find_mode(self) == "object") || !designcraft_engine::cmd::same_find_domain(&params, &find_change_params(self))
@@ -705,21 +748,6 @@ fn table_style_value(d: &Dialog) -> Value {
     match d.fields.get("tableStyle") {
         None | Some(Value::String(_)) => table_style_field(d).map_or(Value::Null, Value::String),
         Some(v) => v.clone(),
-    }
-}
-
-/// Extract once when opened. Cancel is read-only; confirmation adds exactly these colours.
-pub(crate) fn open_color_theme(app: &mut DesignApp, params: Value) {
-    // The open dialog's preview goes first, so the theme is read from the selection it leaves.
-    if let Some(mut old) = app.ui.dialog.take() {
-        end_dialog_preview(app, &mut old);
-    }
-    match app.run("color.extractTheme", params) {
-        Ok(mut theme) => {
-            theme["name"] = json!("Color Theme");
-            app.ui.dialog = Some(Dialog::new("colorTheme", theme));
-        }
-        Err(message) => app.ui.dialog = Some(Dialog::new("alert", json!({"message": message}))),
     }
 }
 
@@ -1529,20 +1557,6 @@ mod color_theme_tests {
         assert_eq!(app.session.active().unwrap().interaction.as_ref().map(|it| it.label.as_str()), Some("Move"));
     }
 
-    /// A Color Theme request in place of a previewing dialog takes that dialog's preview off.
-    #[test]
-    fn color_theme_request_ends_the_open_preview() {
-        let mut app = crate::DesignApp::new(designcraft_engine::Session::new(), crate::Services::default());
-        let fields = json!({"rows": "2", "columns": "2", "rowGutter": "0", "columnGutter": "0", "fitTo": "page", "preview": true});
-        app.run("file.new", json!({})).unwrap();
-        let mut d = Dialog::new("createGuides", fields);
-        layout_dialog_preview(&mut app, &mut d, "layout.createGuides", "Create Guides");
-        app.ui.dialog = Some(d);
-        assert!(app.session.active().unwrap().interaction.is_some(), "the preview is shown");
-        open_color_theme(&mut app, json!({}));
-        assert!(app.session.active().unwrap().interaction.is_none(), "the preview is gone");
-    }
-
     /// `effects.dialog` refuses with an error when there is no document or nothing is selected.
     #[test]
     fn effects_dialog_refusals_are_errors() {
@@ -1805,76 +1819,6 @@ mod color_theme_tests {
             assert_eq!(toc_separator_typed(&f), typed, "{field:?} → {f:?}");
         }
     }
-
-    #[test]
-    fn color_theme_cancel_is_read_only_and_confirm_adds_the_preview() {
-        let mut app = DesignApp::new(designcraft_engine::Session::new(), crate::Services::default());
-        app.run("file.new", json!({})).unwrap();
-        let before = app.session.active().unwrap().doc.clone();
-        let theme = json!({"name":"Fashion", "colors":["#102030", "#f0a020"]});
-        app.ui.dialog = Some(Dialog::new("colorTheme", theme.clone()));
-        cancel(&mut app);
-        assert_eq!(app.session.active().unwrap().doc, before);
-        app.ui.dialog = Some(Dialog::new("colorTheme", theme));
-        confirm(&mut app).unwrap();
-        let doc = &app.session.active().unwrap().doc;
-        assert_eq!(doc.color_groups.last().unwrap().name, "Fashion");
-        assert_eq!(doc.color_groups.last().unwrap().swatches.len(), 2);
-        app.run("edit.undo", json!({})).unwrap();
-        assert_eq!(app.session.active().unwrap().doc, before);
-        app.ui.dialog = Some(Dialog::new("colorTheme", json!({"name":" ","colors":["#102030"]})));
-        assert!(confirm(&mut app).is_err());
-        assert_eq!(app.ui.dialog.as_ref().unwrap().id, "colorTheme");
-        assert_eq!(app.session.active().unwrap().doc, before);
-    }
-}
-
-/// File › Print, with the printers the system knows.
-pub fn open_print(app: &mut DesignApp) {
-    let p = app.session.execute("file.printers", &json!({})).unwrap_or_default();
-    let printer = p["default"].as_str().map(str::to_string).or_else(|| p["printers"][0].as_str().map(str::to_string)).unwrap_or_default();
-    let flatten = crate::flattener_choice::default_value(app);
-    app.ui.dialog = Some(Dialog::new(
-        "print",
-        json!({
-            "printers": p["printers"],
-            "defaultPrinter": p["default"],
-            "printer": printer,
-            "copies": 1,
-            "collate": true,
-            "grayscale": false,
-            "range": "all",
-            "pages": "1",
-            "sequence": "all",
-            "reverseOrder": false,
-            "spreads": false,
-            "scaling": "shrinkToFit",
-            "duplex": "default",
-            "bleed": false,
-            "marksCrop": false,
-            "marksBleed": false,
-            "marksPageInfo": false,
-            "marksWeight": "0.25 pt",
-            "marksOffset": "6 pt",
-            "standard": "none",
-            "flatten": flatten,
-            "ignoreSpreadOverrides": false,
-            "compressImages": false,
-        }),
-    ));
-}
-
-/// Queue choices common to the print command and the Windows properties dialog.
-fn print_job_params(d: &Dialog) -> Value {
-    let printer = d.s("printer");
-    json!({
-        "printer": if printer.is_empty() { Value::Null } else { json!(printer) },
-        "copies": d.n("copies").unwrap_or(1.0).max(1.0) as u64,
-        "collate": d.fields.get("collate").filter(|v| !v.is_null()).cloned().unwrap_or(json!(true)),
-        "duplex": print_choice(d, "duplex", json!("default")),
-        "grayscale": d.b("grayscale"),
-        "media": d.fields.get("media").filter(|v| !v.is_null()).cloned().unwrap_or(Value::Null),
-    })
 }
 
 /// File › Print Booklet…: the Print Booklet options, then the save dialog. The `file.printBooklet`
@@ -1973,7 +1917,8 @@ pub(crate) fn sync_booklet_orientation(app: &DesignApp, d: &mut Dialog) {
         return;
     }
     let Some(st) = app.session.active() else { return };
-    let gap = d.m("spaceBetween").filter(|g| g.is_finite()).unwrap_or(0.0);
+    // Saddle-stitched pages meet at the fold.
+    let gap = if d.s("type") == "saddleStitch" { 0.0 } else { d.m("spaceBetween").filter(|g| g.is_finite()).unwrap_or(0.0) };
     let landscape = designcraft_engine::cmd::booklet_spread_is_landscape(&st.doc, gap);
     let shown = if landscape { "landscape" } else { "portrait" };
     d.fields.insert("orientation".into(), json!(shown));
@@ -2409,72 +2354,6 @@ fn marks_params(d: &Dialog) -> Value {
         "weight": d.pt("marksWeight").unwrap_or(0.25),
         "offset": d.pt("marksOffset").unwrap_or(6.0),
     })
-}
-
-/// Whether the Print dialog's draft asks for printer's marks: an individual mark, or the legacy boolean `marks: true`.
-fn print_marks_on(d: &Dialog) -> bool {
-    d.b("marksCrop") || d.b("marksBleed") || d.b("marksPageInfo") || d.b("marks")
-}
-
-/// Why the Print dialog's mark weight or offset cannot be used, when marks are on and the text is not a measure.
-fn print_marks_error(d: &Dialog) -> Option<String> {
-    if !print_marks_on(d) {
-        return None;
-    }
-    [("marksWeight", "Enter the mark weight as a measure."), ("marksOffset", "Enter the mark offset as a measure.")]
-        .into_iter()
-        .find(|(k, _)| d.fields.contains_key(*k) && d.pt(k).is_none())
-        .map(|(_, e)| e.to_string())
-}
-
-/// Why the Print dialog's Copies field can't print as typed: a value that isn't a whole number from
-/// 1 to 999. Left empty, the job prints one copy.
-fn print_copies_error(d: &Dialog) -> Option<String> {
-    let typed = match d.fields.get("copies") {
-        None | Some(Value::Null) => return None,
-        Some(Value::String(s)) if s.trim().is_empty() => return None,
-        Some(_) => d.n("copies"),
-    };
-    match typed {
-        Some(n) if n.fract() == 0.0 && (1.0..=999.0).contains(&n) => None,
-        _ => Some("Copies must be a whole number from 1 to 999.".to_string()),
-    }
-}
-
-/// A choice field as `file.print` and `file.exportPdf` take it: a text as typed, a boolean or number as given, and `fallback` when it is
-/// missing, null or empty.
-fn print_choice(d: &Dialog, k: &str, fallback: Value) -> Value {
-    match d.fields.get(k) {
-        None | Some(Value::Null) => fallback,
-        Some(Value::String(s)) if s.is_empty() => fallback,
-        Some(v) => v.clone(),
-    }
-}
-
-/// The `file.print` options the Print dialog's fields stand for (alternate-layout choices aside).
-pub(crate) fn print_params(d: &Dialog) -> Value {
-    let pages = if d.s("range") == "range" { json!(d.s("pages")) } else { Value::Null };
-    // A draft that sets the legacy boolean `marks: true` directly, with no individual mark, has all three marks on.
-    let mut marks = marks_params(d);
-    if !(d.b("marksCrop") || d.b("marksBleed") || d.b("marksPageInfo")) && d.b("marks") {
-        for key in ["crop", "bleed", "pageInfo"] {
-            marks[key] = json!(true);
-        }
-    }
-    let spreads = d.b("spreads");
-    let mut params = print_job_params(d);
-    params["pages"] = pages;
-    params["sequence"] = if spreads { json!("all") } else { print_choice(d, "sequence", json!("all")) };
-    params["reverseOrder"] = json!(d.b("reverseOrder"));
-    params["spreads"] = json!(spreads);
-    params["scaling"] = print_choice(d, "scaling", json!("shrinkToFit"));
-    params["bleed"] = json!(d.b("bleed"));
-    params["marks"] = marks;
-    params["standard"] = print_choice(d, "standard", json!("none"));
-    params["flatten"] = print_choice(d, "flatten", json!(false));
-    params["ignoreSpreadOverrides"] = json!(d.b("ignoreSpreadOverrides"));
-    params["compressImages"] = json!(d.b("compressImages"));
-    params
 }
 
 /// The first frame Text Frame Options changes: the first selected item, the frame that shows the
@@ -3678,6 +3557,7 @@ pub(crate) fn dialog_title(app: &DesignApp, d: &Dialog) -> String {
     let alert_title = d.s("title");
     let title = match d.id.as_str() {
         "alert" => crate::i18n::tr(&app.ui.language, &alert_title),
+        spots_replaced::ID => crate::i18n::tr(&app.ui.language, spots_replaced::TITLE),
         "ruby" => crate::i18n::tr(&app.ui.language, "Ruby"),
         "newDocument" => crate::i18n::tr(&app.ui.language, "New Document"),
         "frameSize" => crate::i18n::tr(&app.ui.language, "Rectangle"),
@@ -3699,7 +3579,6 @@ pub(crate) fn dialog_title(app: &DesignApp, d: &Dialog) -> String {
         "createGuides" => crate::i18n::tr(&app.ui.language, "Create Guides"),
         "marginsAndColumns" => crate::i18n::tr(&app.ui.language, "Margins and Columns"),
         "textFrameOptions" => crate::i18n::tr(&app.ui.language, "Text Frame Options"),
-        "colorTheme" => crate::i18n::tr(&app.ui.language, "Color Theme"),
         "documentSetup" => crate::i18n::tr(&app.ui.language, "Document Setup"),
         "adjustLayout" => crate::i18n::tr(&app.ui.language, "Adjust Layout"),
         "fileInfo" => crate::i18n::tr(&app.ui.language, "File Info"),
@@ -3731,6 +3610,8 @@ pub(crate) fn dialog_title(app: &DesignApp, d: &Dialog) -> String {
         "insertXref" => crate::i18n::tr(&app.ui.language, "New Cross-Reference"),
         "findFont" => crate::i18n::tr(&app.ui.language, "Find/Replace Font"),
         "polygonSettings" => crate::i18n::tr(&app.ui.language, "Polygon Settings"),
+        eyedropper_form::ID => crate::i18n::tr(&app.ui.language, "Eyedropper Options"),
+        color_theme_form::ID => crate::i18n::tr(&app.ui.language, "Color Theme Tool Options"),
         "userDictionary" => crate::i18n::tr(&app.ui.language, "User Dictionary"),
         "newWorkspace" => crate::i18n::tr(&app.ui.language, "New Workspace"),
         "closeDocument" => crate::i18n::tr(&app.ui.language, "Unsaved Changes"),
@@ -3774,10 +3655,17 @@ pub(crate) fn dialog_title(app: &DesignApp, d: &Dialog) -> String {
         "colorSettings" => crate::i18n::tr(&app.ui.language, "Color Settings"),
         "assignProfiles" => crate::i18n::tr(&app.ui.language, "Assign Profiles"),
         "imageColorSettings" => crate::i18n::tr(&app.ui.language, "Image Color Settings"),
+        proof_form::ID => crate::i18n::tr(&app.ui.language, "Customize Proof Condition"),
         "profileAlert" => crate::i18n::tr(&app.ui.language, colormgmt_forms::profile_alert_title(d)),
         "layerOptions" => crate::i18n::tr(&app.ui.language, "Object Layer Options"),
         "colorPicker" => crate::i18n::tr(&app.ui.language, "Color Picker"),
-        "swatchOptions" => crate::i18n::tr(&app.ui.language, "Swatch Options"),
+        swatch_forms::OPTIONS_ID | swatch_forms::NEW_ID => crate::i18n::tr(&app.ui.language, swatch_forms::title(d)),
+        delete_swatch::ID => crate::i18n::tr(&app.ui.language, "Delete Swatch"),
+        new_color_group::ID => crate::i18n::tr(&app.ui.language, "New Color Group"),
+        mixed_ink_groups::NEW_ID | mixed_ink_groups::OPTIONS_ID | mixed_ink_groups::LIMIT_ID => {
+            crate::i18n::tr(&app.ui.language, mixed_ink_groups::title(&d.id))
+        }
+        import_swatches::ID => return import_swatches::title(app, d),
         "colorGroupOptions" => crate::i18n::tr(&app.ui.language, "Color Group Options"),
         "layerSettings" => crate::i18n::tr(&app.ui.language, "Layer Options"),
         crate::effects_dialog::ID => crate::i18n::tr(&app.ui.language, "Effects"),
@@ -3802,10 +3690,11 @@ pub(crate) fn dialog_title(app: &DesignApp, d: &Dialog) -> String {
 /// open, so OK is all it offers; Escape keeps its defaults), have OK only.
 pub(crate) fn has_cancel(d: &Dialog) -> bool {
     match d.id.as_str() {
-        "alert" => false,
+        "alert" | spots_replaced::ID => false,
         export::CLOSE | export::PROGRESS | export::DETAILS => false,
         "profileAlert" => colormgmt_forms::asks_paste(d),
         id if link_forms::is_link_dialog(id) => false,
+        swatch_forms::OPTIONS_ID => !swatch_forms::read_only(d),
         _ => true,
     }
 }
@@ -3815,8 +3704,10 @@ pub(crate) fn footer_labels(app: &DesignApp, d: &Dialog) -> (String, &'static st
     if let Some((ok, cancel)) = framework::style_forms::footer_labels(d) {
         return (crate::i18n::tr(&app.ui.language, ok).to_string(), cancel);
     }
+    if let Some((ok, cancel)) = swatch_forms::footer_labels(d) {
+        return (crate::i18n::tr(&app.ui.language, ok).to_string(), cancel);
+    }
     let ok_label = match d.id.as_str() {
-        "colorTheme" => crate::i18n::tr(&app.ui.language, "Add to Swatches").to_string(),
         "closeDocument" => crate::i18n::tr(&app.ui.language, "  Save  ").to_string(),
         export_command::EXPORT => crate::i18n::tr(&app.ui.language, export_command::accept_label(d)).to_string(),
         export_command::TEXT => crate::i18n::tr(&app.ui.language, "Export").to_string(),
@@ -3833,17 +3724,19 @@ pub(crate) fn footer_labels(app: &DesignApp, d: &Dialog) -> (String, &'static st
         idml_export::LOSS => crate::i18n::tr(&app.ui.language, "Export Anyway").to_string(),
         idml_export::REPAIRED => crate::i18n::tr(&app.ui.language, "Save As…").to_string(),
         "findFont" => crate::i18n::tr(&app.ui.language, "Replace All").to_string(),
+        delete_swatch::ID => crate::i18n::tr(&app.ui.language, "Delete").to_string(),
+        import_swatches::ID => crate::i18n::tr(&app.ui.language, "Add").to_string(),
         "newDocument" => format!("  {}  ", crate::i18n::tr(&app.ui.language, "Create")),
         crate::export_batch_dialog::ID => format!("  {}  ", crate::i18n::tr(&app.ui.language, "Export…")),
         crate::package_dialog::ID => crate::i18n::tr(&app.ui.language, "Package…").to_string(),
-        crate::package_dialog::INSTRUCTIONS => crate::i18n::tr(&app.ui.language, "Continue").to_string(),
+        crate::package_dialog::INSTRUCTIONS | mixed_ink_groups::LIMIT_ID => crate::i18n::tr(&app.ui.language, "Continue").to_string(),
         pdf_export::STANDARD_ID => crate::i18n::tr(&app.ui.language, "Create Non-Compliant File").to_string(),
         _ => crate::i18n::tr(&app.ui.language, "  OK  ").to_string(),
     };
     let cancel_label = match d.id.as_str() {
         pdf_export::STANDARD_ID => "Cancel Export",
         "newDocument" => "Close",
-        "findFont" => "Done",
+        "findFont" | import_swatches::ID => "Done",
         export::QUIT => "Don't Quit",
         idml_export::REPAIRED => "Close",
         _ => "Cancel",
@@ -3892,6 +3785,14 @@ pub fn show_in(app: &mut DesignApp, ctx: &egui::Context, enabled: bool) {
     if app.ui.dialog.as_ref().is_some_and(|d| d.id == crate::ink_manager::ID) {
         crate::ink_manager::show(app, ctx, enabled);
         return;
+    }
+    let print = app.ui.dialog.as_ref().is_some_and(|d| d.id == print_dialog::ID);
+    if print || app.print_dialog.is_open() {
+        // Also the frame after the draft closed or gave way to another dialog, which takes the window down.
+        print_dialog::host::show(app, ctx, enabled);
+        if print {
+            return;
+        }
     }
     if app.ui.dialog.as_ref().is_some_and(|d| d.id == pdf_export::ID) {
         pdf_export::show(app, ctx, enabled);
@@ -4308,6 +4209,9 @@ pub fn cancel(app: &mut DesignApp) {
     if let Some(d) = d.as_mut().filter(|d| d.id == crate::flattener_options_dialog::ID) {
         crate::flattener_options_dialog::closed(app, d);
     }
+    if let Some(print) = d.as_mut().filter(|d| d.id == proof_form::ID).and_then(|d| d.held.take()) {
+        print_dialog::give_back(app, *print);
+    }
     crate::new_document::end_preview(app);
     if let Some(d) = d.as_mut()
         && d.fields.contains_key(PREVIEWED)
@@ -4320,6 +4224,18 @@ pub fn cancel(app: &mut DesignApp) {
     if let Some(d) = d.as_ref().filter(|d| d.id == "profileAlert") {
         app.asked_paste = None;
         colormgmt_forms::show_after_profile_alert(app, d);
+    }
+    // New Color Swatch comes back from under Import Swatches.
+    if let Some(under) = d.as_ref().and_then(import_swatches::under) {
+        app.ui.dialog = Some(under);
+    }
+    // Find/Change comes back from under New Color Swatch.
+    if let Some(under) = d.as_ref().and_then(|d| find_color::under(d, swatch_forms::last_added(d))) {
+        app.ui.dialog = Some(under);
+    }
+    // New Mixed Ink Group comes back from under its question.
+    if let Some(under) = d.as_ref().and_then(mixed_ink_groups::under) {
+        app.ui.dialog = Some(under);
     }
     if d.as_ref().is_some_and(|d| matches!(d.id.as_str(), "idmlLoss" | idml_export::LOSS))
         && let Err(e) = crate::menus::answer_idml_loss(app, crate::menus::LossyAnswer::Cancel)
@@ -4472,15 +4388,6 @@ pub fn confirm(app: &mut DesignApp) -> Result<Value, String> {
 /// One slice of the dialogs' Apply; later slices take the ids this one doesn't.
 fn confirm_part1(app: &mut DesignApp, d: Dialog) -> Result<Value, String> {
     match d.id.as_str() {
-        "colorTheme" => {
-            let result = app.run("swatch.addColorTheme", json!({"name": d.s("name"), "colors": d.fields.get("colors")}));
-            if let Err(error) = &result {
-                let mut d = d;
-                d.fields.insert("status".into(), json!(error));
-                app.ui.dialog = Some(d);
-            }
-            result
-        }
         "createGuides" | "marginsAndColumns" => {
             // The preview goes from its document; the change is made once, as one undo step. The
             // dialog keeps that document, so a refused value does not move the preview elsewhere.
@@ -4813,9 +4720,13 @@ fn confirm_part2(app: &mut DesignApp, d: Dialog) -> Result<Value, String> {
             }
             r
         }
-        "swatchOptions" | "colorGroupOptions" | "layerSettings" => {
+        delete_swatch::ID => delete_swatch::confirm(app, d),
+        swatch_forms::OPTIONS_ID | swatch_forms::NEW_ID => swatch_forms::confirm(app, d),
+        new_color_group::ID => new_color_group::confirm(app, d),
+        mixed_ink_groups::NEW_ID | mixed_ink_groups::OPTIONS_ID | mixed_ink_groups::LIMIT_ID => mixed_ink_groups::confirm(app, d),
+        import_swatches::ID => import_swatches::confirm(app, d),
+        "colorGroupOptions" | "layerSettings" => {
             let r = match d.id.as_str() {
-                "swatchOptions" => options::confirm_swatch_options(app, &d),
                 "colorGroupOptions" => options::confirm_color_group_options(app, &d),
                 _ => options::confirm_layer_options(app, &d),
             };
@@ -4913,13 +4824,7 @@ fn confirm_part3(app: &mut DesignApp, d: Dialog) -> Result<Value, String> {
         // Nothing edited: OK leaves the fill or stroke as it was (its swatch and tint).
         "colorPicker" if !d.b("edited") => Ok(Value::Null),
         "colorPicker" => {
-            let color = if d.s("model") == "cmyk" {
-                let [c, m, y, k] = nums::<4>(&d, "cmyk").ok_or("no colour")?.map(|v| v / 100.0);
-                json!({"model": "cmyk", "c": c, "m": m, "y": y, "k": k})
-            } else {
-                let [r, g, b] = nums::<3>(&d, "rgb").ok_or("no colour")?.map(|v| v / 255.0);
-                json!({"model": "rgb", "r": r, "g": g, "b": b})
-            };
+            let color = color_forms::draft_color(&d).ok_or("no colour")?;
             let mut params = json!({"color": color, "target": d.s("target"), "text": d.b("text")});
             // Opened with cells selected in container mode: the colour goes to those cells.
             if d.b("cells") {
@@ -4956,6 +4861,7 @@ fn confirm_part3(app: &mut DesignApp, d: Dialog) -> Result<Value, String> {
         }
         "assignProfiles" => colormgmt_forms::confirm_assign_profiles(app, d),
         "imageColorSettings" => colormgmt_forms::confirm_image_color_settings(app, d),
+        proof_form::ID => proof_form::confirm(app, d),
         "profileAlert" => colormgmt_forms::confirm_profile_alert(app, d),
         "contactSheet" => {
             let result = (|| {
@@ -4979,65 +4885,7 @@ fn confirm_part3(app: &mut DesignApp, d: Dialog) -> Result<Value, String> {
             result
         }
         "pdfImport" => confirm_pdf_import_options(app, d),
-        "print" => {
-            if let Some(e) = print_marks_error(&d).or_else(|| print_copies_error(&d)) {
-                // Keep the dialog open, saying why, rather than print with a default weight, offset or copy count.
-                let mut d = d.clone();
-                d.fields.insert("status".into(), json!(e));
-                d.announce_status = true;
-                app.ui.dialog = Some(d);
-                return Err(e);
-            }
-            let mut params = print_params(&d);
-            params["pageNumbering"] = page_numbering_param(app);
-            if d.s("range") == "layouts" {
-                let chosen = d.fields.get("layouts").cloned().unwrap_or_else(|| json!([]));
-                if chosen.as_array().is_some_and(Vec::is_empty) {
-                    // Keep the dialog open, saying why.
-                    let e = "Choose at least one layout.".to_string();
-                    let mut d = d.clone();
-                    d.fields.insert("status".into(), json!(e));
-                    d.announce_status = true;
-                    app.ui.dialog = Some(d);
-                    return Err(e);
-                }
-                params["layouts"] = chosen;
-                params["separateJobs"] = json!(d.b("separateJobs"));
-            }
-            // Missing or modified links are said before printing, not after.
-            let d = match link_forms::hold_output(app, d) {
-                Ok(d) => d,
-                Err(held) => return held,
-            };
-            #[cfg(windows)]
-            if let Some(error) = d.print_driver.error.clone() {
-                app.ui.dialog = Some(d);
-                return Err(error);
-            }
-            #[cfg(windows)]
-            app.session.stage_print_driver_settings(d.print_driver.settings.clone());
-            let result = app.run("file.print", params);
-            #[cfg(windows)]
-            app.session.stage_print_driver_settings(None);
-            let r = match result {
-                Ok(r) => r,
-                Err(e) => {
-                    // Keep the dialog (and the layouts chosen) open, saying why.
-                    let mut d = d;
-                    d.fields.insert("status".into(), json!(e));
-                    d.announce_status = true;
-                    app.ui.dialog = Some(d);
-                    return Err(e);
-                }
-            };
-            let printer = r["printer"].as_str().unwrap_or_else(|| crate::i18n::tr(&app.ui.language, "the default printer"));
-            app.status(
-                crate::i18n::tr(&app.ui.language, "Submitted {count} page(s) to {printer}")
-                    .replace("{count}", &r["pages"].to_string())
-                    .replace("{printer}", printer),
-            );
-            Ok(r)
-        }
+        "print" => print_dialog::confirm(app, d),
         "printBooklet" => {
             let params = match print_booklet_params(&d) {
                 Ok(p) => p,
@@ -5186,6 +5034,7 @@ fn confirm_part4(app: &mut DesignApp, mut d: Dialog) -> Result<Value, String> {
                     "autocorrect": d.b("autocorrect"), "showAddedText": d.b("showAddedText"), "showNoteAnchors": d.b("showNoteAnchors"),
                     "recoveryMinutes": d.n("recoveryMinutes").unwrap_or(0.5), "linkTextFiles": d.b("linkTextFiles"),
                     "relinkPreservesDimensions": d.b("relinkPreservesDimensions"), "checkLinksOnOpen": d.b("checkLinksOnOpen"),
+                    "placedSpotsReplace": d.b("placedSpotsReplace"),
                     "recentFilesMax": d.n("recentFilesMax").unwrap_or(20.0).clamp(0.0, f64::from(designcraft_engine::MAX_RECENT_FILES)) as u32,
                     "autocorrectList": d.s("autocorrectText").lines().filter_map(|l| {
                         let (a, b) = l.split_once('→').or_else(|| l.split_once("->"))?;
@@ -5510,6 +5359,8 @@ fn confirm_part5(app: &mut DesignApp, d: Dialog) -> Result<Value, String> {
             app.run("object.qrCode", p)
         }
         "polygonSettings" => app.run("tool.polygonSettings", json!({"sides": d.n("sides").unwrap_or(6.0) as u64, "starInset": d.n("starInset").unwrap_or(0.0)})),
+        eyedropper_form::ID => eyedropper_form::confirm(app, &d),
+        color_theme_form::ID => color_theme_form::confirm(app, &d),
         "findFont" => {
             let result = app.run("font.replace", json!({"family": d.s("family"), "style": d.s("style"), "toFamily": d.s("toFamily"), "toStyle": d.s("toStyle")}));
             let mut d = d;
@@ -5593,7 +5444,7 @@ fn confirm_part6(app: &mut DesignApp, d: Dialog) -> Result<Value, String> {
     match d.id.as_str() {
         "insertXref" => confirm_insert_xref(app, d),
         "footnoteOptions" => confirm_footnote_options(app, d),
-        "alert" => Ok(Value::Null),
+        "alert" | spots_replaced::ID => Ok(Value::Null),
         export::QUIT | export::CLOSE | export::PROGRESS | export::DETAILS => export::confirm(app, &d),
         export_command::EXPORT | export_command::TEXT => export_command::confirm(app, &d),
         crate::effects_dialog::ID => crate::effects_dialog::confirm(app, &d),
@@ -5642,6 +5493,7 @@ fn confirm_part6(app: &mut DesignApp, d: Dialog) -> Result<Value, String> {
             }
             r
         }
+        "findChange" if find_color::wants_new_swatch(&d) => find_color::open_new_swatch(app, d),
         "findChange" => {
             // OK changes all; Object has no change of its own here, nor Glyph until its Change Glyph is complete.
             let result = match find_mode(&d) {
@@ -7312,7 +7164,8 @@ impl PickComp {
     }
 }
 
-/// The colour the picker shows, in each of its spaces (HSB keeps its hue through greys).
+/// The colour the picker holds, in each of its spaces: `rgb` and `hsb` in the document's own RGB numbers (HSB keeps its
+/// hue through greys).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Picked {
     pub rgb: [f32; 3],
@@ -7324,11 +7177,11 @@ impl Picked {
     pub fn from_rgb(rgb: [f32; 3], hue: f32) -> Picked {
         let rgb = rgb.map(|v| v.clamp(0.0, 1.0));
         let c = designcraft_color::Color::Rgb { r: rgb[0], g: rgb[1], b: rgb[2] };
-        let mut hsb = c.to_hsb();
+        let mut hsb = designcraft_color::Color::hsb_of(rgb);
         if hsb[1] <= 1e-4 || hsb[2] <= 1e-4 {
             hsb[0] = hue;
         }
-        let l = designcraft_color::cms::lab::srgb_to_lab(rgb);
+        let l = c.to_lab();
         Picked { rgb, hsb, lab: [l.l, l.a, l.b] }
     }
 
@@ -7341,24 +7194,33 @@ impl Picked {
 
     fn from_lab(lab: [f32; 3], hue: f32) -> Picked {
         let lab = [lab[0].clamp(0.0, 100.0), lab[1].clamp(-128.0, 127.0), lab[2].clamp(-128.0, 127.0)];
-        let mut p = Picked::from_rgb(designcraft_color::cms::lab::lab_to_srgb(designcraft_color::cms::Lab::new(lab[0], lab[1], lab[2])), hue);
+        let [r, g, b, _] = crate::color_entry::EntryMode::Rgb.values(&designcraft_color::Color::lab(lab[0], lab[1], lab[2]));
+        let mut p = Picked::from_rgb([r, g, b].map(|v| (v / 255.0) as f32), hue);
         p.lab = lab;
         p
     }
 
+    /// The colour as the screen shows it: a hex code is a colour of the screen, not the document's numbers.
     pub fn hex(&self) -> String {
-        let q = |x: f32| (x.clamp(0.0, 1.0) * 255.0).round() as u8;
-        format!("#{:02x}{:02x}{:02x}", q(self.rgb[0]), q(self.rgb[1]), q(self.rgb[2]))
+        designcraft_color::Color::rgb(self.rgb[0], self.rgb[1], self.rgb[2]).to_hex()
+    }
+
+    /// Whether `other` has the same RGB numbers, to one step in 255.
+    fn same_rgb(&self, other: &Picked) -> bool {
+        let q = |p: &Picked| p.rgb.map(|v| (v * 255.0).round());
+        q(self) == q(other)
     }
 }
 
-/// The colour in the dialog's fields: `hex`, with the HSB hue and the Lab values kept while
-/// they round-trip (`_hsb`, `_lab`).
+/// The colour in the dialog's fields: the document's RGB numbers (`rgb`) while they show as `hex`, else the document
+/// colour that does, with the HSB hue and the Lab values kept while they round-trip (`_hsb`, `_lab`).
 fn picked_of(d: &Dialog) -> Picked {
-    let mut rgb = designcraft_color::Color::from_hex(&d.s("hex")).map_or([0.0; 3], |c| c.to_rgb_uncalibrated());
+    let [r, g, b] = designcraft_color::Color::from_hex(&d.s("hex")).map_or([0.0; 3], |c| c.to_rgb_uncalibrated());
+    let hex = [r, g, b].map(|v| (v * 255.0).round() as u8);
+    let mut rgb = crate::color_entry::document_rgb(craft_theme::Srgba::rgb(r, g, b));
     if let Some(raw) = nums::<3>(d, "rgb") {
         let raw = raw.map(|x| (x / 255.0) as f32);
-        if Picked::from_rgb(raw, 0.0).hex() == Picked::from_rgb(rgb, 0.0).hex() {
+        if Picked::from_rgb(raw, 0.0).hex() == format!("#{:02x}{:02x}{:02x}", hex[0], hex[1], hex[2]) {
             rgb = raw;
         }
     }
@@ -7366,7 +7228,7 @@ fn picked_of(d: &Dialog) -> Picked {
     let mut p = Picked::from_rgb(rgb, hue);
     // The exact values the picker last set, while they still give this colour.
     if let Some(h) = nums::<3>(d, "_hsb").map(|h| h.map(|v| v as f32))
-        && Picked::from_hsb(h).hex() == p.hex()
+        && Picked::from_hsb(h).same_rgb(&p)
     {
         p.hsb = h;
     }

@@ -183,7 +183,8 @@ impl Exporter<'_> {
         // `None`: placed, but showing nothing.
         let mut parts: HashMap<AssetId, Option<Visible>> = HashMap::new();
         for &(spread, clip) in views {
-            self.visit_drawn(&[(spread, clip)], &mut |it, xf, _| {
+            self.visit_drawn(&[(spread, clip)], &mut |drawn| {
+                let super::walk::DrawnPart::Item(it, xf, _) = drawn else { return };
                 let Content::Graphic(g) = &it.content else { return };
                 let g = drawn_graphic(it, g, doc);
                 let frame = if it.corners.is_none() { it.path.to_bezpath() } else { corners::apply(&it.path, &it.corners) };

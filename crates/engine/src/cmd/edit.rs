@@ -100,7 +100,13 @@ fn track_copy(st: &crate::DocState) -> Option<crate::clipboard::TrackCopy> {
     let part = table.extract_tracks(cols, lo, hi);
     let regions = st.doc.styles.region_names(table, table.track_range(cols, lo, hi - lo + 1));
     let source = track_source(&st.doc, &part);
-    Some(crate::clipboard::TrackCopy { kind, table: Arc::new(part), source: Arc::new(source), regions: Arc::new(regions) })
+    Some(crate::clipboard::TrackCopy {
+        kind,
+        table: Arc::new(part),
+        source: Arc::new(source),
+        regions: Arc::new(regions),
+        made_in: crate::clipboard::MadeIn::new(st),
+    })
 }
 
 fn copy_tracks(s: &mut Session) -> Result<Option<String>> {
@@ -132,10 +138,11 @@ pub(crate) fn adopt_tracks(
     d: &mut designcraft_doc::Document,
     table: designcraft_doc::Table,
     src: &designcraft_doc::Document,
+    clash: designcraft_doc::SwatchClash,
 ) -> designcraft_doc::Table {
     let id = table.id;
     let mut slice = track_slice(table);
-    adopt_text(d, &mut slice, src);
+    adopt_text(d, &mut slice, src, clash);
     slice.tables.remove(&id).map(Arc::unwrap_or_clone).unwrap_or_else(|| designcraft_doc::Table::new(id, 1, 1, 0, 0, 0.0))
 }
 
@@ -194,7 +201,8 @@ fn copy_text(s: &mut Session) -> Result<Option<String>> {
         .or_else(|| Some(plain(&slice)).filter(|t| !t.is_empty() || slice.text.is_empty()))
         .unwrap_or_else(|| '\u{FFFC}'.to_string());
     // Anchored text frames take their stories along, and graphics their files.
-    let source = text_source(&st.doc, &slice);
+    let source = Arc::new(text_source(&st.doc, &slice));
+    let origin = crate::clipboard::TextOrigin::new(&source, st);
     let slice = Arc::new(slice);
     s.copied_table = lone.filter(|_| t.cell.is_none()).map(|table| crate::clipboard::TableCopy {
         slice: slice.clone(),
@@ -204,7 +212,8 @@ fn copy_text(s: &mut Session) -> Result<Option<String>> {
         table,
         cut_out: false,
     });
-    s.text_clipboard = Some((slice, text.clone(), Arc::new(source)));
+    s.text_origin = Some(origin);
+    s.text_clipboard = Some((slice, text.clone(), source));
     s.copied_tracks = None;
     Ok(Some(text))
 }
@@ -234,8 +243,13 @@ fn text_source(doc: &designcraft_doc::Document, slice: &designcraft_doc::Story) 
 /// Copied text `slice` pasted into `d`: the graphics it places (from `src`, its
 /// [`text_source`]) under `d`'s ids, since `src`'s may name other files in another document;
 /// fresh ids for its anchored items and copies of the stories its anchored text frames show; the
-/// styles and swatches it names that `d` lacks.
-pub(crate) fn adopt_text(d: &mut designcraft_doc::Document, slice: &mut designcraft_doc::Story, src: &designcraft_doc::Document) {
+/// styles it names that `d` lacks, and the swatches it and those styles name, by the rule `clash`.
+pub(crate) fn adopt_text(
+    d: &mut designcraft_doc::Document,
+    slice: &mut designcraft_doc::Story,
+    src: &designcraft_doc::Document,
+    clash: designcraft_doc::SwatchClash,
+) {
     let refs: std::collections::BTreeSet<designcraft_doc::AssetId> = designcraft_doc::story_asset_refs(slice).into_iter().collect();
     let mut map = std::collections::HashMap::new();
     for a in refs {
@@ -254,17 +268,18 @@ pub(crate) fn adopt_text(d: &mut designcraft_doc::Document, slice: &mut designcr
         names.story(st, 0);
     }
     d.adopt_anchored_from(slice, src);
-    let adopted = d.adopt_text_styles_and_swatches(src, slice);
+    let mut swatches = designcraft_doc::SwatchAdoption::new(clash);
+    let adopted = d.adopt_text_styles_and_swatches(src, slice, &mut swatches);
     super::style::drop_adopted_taken_shortcuts(d, &adopted);
-    // Those styles come with what they name, and name the copied hidden swatches under the
-    // names those took here, those the cells override included.
+    // Those styles come with what they name, and name the copied swatches under the names those
+    // took here.
     if !names.cell.is_empty() || !names.table.is_empty() {
         let (cell, table): (Vec<String>, Vec<String>) = (names.cell.into_iter().collect(), names.table.into_iter().collect());
         let before = d.styles.clone();
         // The one refusal is a style based on itself in `src`: the tables and cells then keep
         // their style names and attributes, without the definitions.
         let _ = super::load_styles::adopt_used(d, src, &[], &[], &cell, &table, "edit.paste");
-        d.adopt_swatches_of_styles_since(src, &before, &adopted.swatches);
+        d.adopt_swatches_of_styles_since(src, &before, &mut swatches);
     }
 }
 
@@ -353,7 +368,7 @@ fn paste_text(s: &mut Session, p: &Value, text: Option<String>, formatted: bool)
                 }
                 super::object::retarget_copied_xrefs(d, &items, &stories);
                 // Objects from another document keep their colours here too (#1743).
-                let adopted = d.adopt_item_styles_and_swatches(&items, &mut fresh);
+                let adopted = d.adopt_item_styles_and_swatches(&items, &mut fresh, copy.swatches());
                 super::style::drop_adopted_taken_shortcuts(d, &adopted);
                 let copies = fresh.clone();
                 let end = super::anchored::anchor_items(d, t.story, t.cell, r.start, fresh, &Default::default())?;
@@ -378,7 +393,7 @@ fn paste_text(s: &mut Session, p: &Value, text: Option<String>, formatted: bool)
             Ok(clip) => clip,
             Err(question) => return Ok(question),
         };
-        return paste_slice(s, t, slice, &source);
+        return paste_slice(s, t, slice, &source, crate::clipboard::text_clash(s));
     }
     // A text copy with no plain text (a footnote or endnote reference alone) puts U+FFFC on the
     // system clipboard as its stand-in. Without formatting there is no text to paste (#4146).
@@ -394,11 +409,17 @@ fn paste_text(s: &mut Session, p: &Value, text: Option<String>, formatted: bool)
 
 /// Formatted text `slice` (copied from `source`, its [`text_source`]) pasted at the insertion
 /// point `t`, replacing the selected text.
-fn paste_slice(s: &mut Session, t: TextSel, mut slice: designcraft_doc::Story, source: &designcraft_doc::Document) -> Result<Value> {
+fn paste_slice(
+    s: &mut Session,
+    t: TextSel,
+    mut slice: designcraft_doc::Story,
+    source: &designcraft_doc::Document,
+    clash: designcraft_doc::SwatchClash,
+) -> Result<Value> {
     let tables_as_text = slice_for_story(&s.doc()?.doc, t.story, &mut slice);
     check_paste_depth(&s.doc()?.doc, t.story, t.cell, &slice, "edit.paste")?;
     s.edit(|d, sel| {
-        adopt_text(d, &mut slice, source);
+        adopt_text(d, &mut slice, source, clash);
         let (end, r, at, slice_len, before) = {
             let st = d.text_story_mut(t.story, t.cell).ok_or(designcraft_doc::DocError::NoStory(t.story))?;
             let r = t.range();
@@ -520,7 +541,7 @@ fn paste_imported(s: &mut Session, t: TextSel, imp: designcraft_textimport::Impo
             });
         }
     }
-    let mut r = paste_slice(s, t, imp.story, &source)?;
+    let mut r = paste_slice(s, t, imp.story, &source, designcraft_doc::SwatchClash::Number)?;
     if !imp.warnings.is_empty()
         && let Some(o) = r.as_object_mut()
     {
@@ -711,6 +732,7 @@ fn paste_text_frame(
         .map(|a| Point::new(a.x.clamp(-LIMIT, LIMIT), a.y.clamp(-LIMIT, LIMIT)));
     let lid = s.doc()?.active_layer;
     let cache = s.cache.clone();
+    let clash = crate::clipboard::text_clash(s);
     let text = if slice.is_some() { String::new() } else { outside_text(text)? };
     s.edit(|d, sel| {
         let sp = d.spread(sr).ok_or_else(|| super::bad("edit.paste", "no such spread"))?;
@@ -729,7 +751,7 @@ fn paste_text_frame(
         };
         let (id, sid) = d.add_text_frame(sr, rect(max_h), lid, &text, para)?;
         if let Some((mut sl, source)) = slice {
-            adopt_text(d, &mut sl, &source);
+            adopt_text(d, &mut sl, &source, clash);
             let st = d.story_mut(sid).ok_or(designcraft_doc::DocError::NoStory(sid))?;
             st.insert_story(0, &sl);
             // A first paragraph that captions a pasted table follows that table to its new id. Into
@@ -1899,9 +1921,9 @@ mod paste_swatch_tests {
         s.doc().unwrap().doc.swatches.iter().map(|w| w.name.clone()).collect()
     }
 
-    /// Objects pasted into another document keep their colours: the swatches they name come
-    /// along, with the base of a tint, and a name the other document has keeps its own colour. Until
-    /// now they came without them, and a frame filled with a swatch pasted blank (#1743).
+    /// Objects pasted into another document keep their colours (#1743): the swatches they name come
+    /// along, with the base of a tint, and one whose name the other document has for another
+    /// colour comes in under a numbered name.
     #[test]
     fn objects_pasted_into_another_document_bring_the_swatches_they_name() {
         let mut s = Session::new();
@@ -1917,6 +1939,8 @@ mod paste_swatch_tests {
                 locked: false,
                 named: true,
                 hidden: false,
+                imported: false,
+                mixed: None,
             });
             Ok(())
         })
@@ -1939,11 +1963,17 @@ mod paste_swatch_tests {
         let pasted: Vec<u64> = s.execute("edit.paste", &json!({})).unwrap()["ids"].as_array().unwrap().iter().map(|v| v.as_u64().unwrap()).collect();
         let d = &s.doc().unwrap().doc;
         let added: Vec<String> = names(&s).into_iter().filter(|n| !before.contains(n)).collect();
-        assert_eq!(added, ["Brand", "Text Green", "Deep Blue", "Deep Blue 40%"], "the used swatches and the tint's base, in the source's order");
+        assert_eq!(
+            added,
+            ["Brand", "Text Green", "Shared 2", "Deep Blue", "Deep Blue 40%"],
+            "the used swatches and the tint's base, in the source's order"
+        );
         let it = d.item(ItemId(pasted[0])).unwrap();
         assert_eq!((it.fill.swatch.as_str(), it.stroke.swatch.as_str()), ("Brand", "Deep Blue 40%"));
         assert_eq!(d.resolve_color("Brand", 1.0), Some(Color::rgb(224.0 / 255.0, 80.0 / 255.0, 16.0 / 255.0)), "the source's colour");
         assert_eq!(d.resolve_color("Shared", 1.0), Some(Color::rgb(0.0, 0.0, 1.0)), "a name this document has keeps its colour");
+        let fill = &d.item(ItemId(pasted[1])).unwrap().fill.swatch;
+        assert_eq!((fill.as_str(), d.resolve_color(fill, 1.0)), ("Shared 2", Some(Color::rgb(1.0, 0.0, 0.0))), "and so does the pasted object");
         let story = d.item(ItemId(pasted[2])).unwrap().text_frame().unwrap().story;
         assert!(d.story(story).unwrap().chars.iter().any(|r| r.format.over.fill.as_deref() == Some("Text Green")));
         // One undo step takes the swatches away with the objects.
@@ -1957,8 +1987,9 @@ mod paste_swatch_tests {
     }
 
     /// The same for copied text: pasted into another document's text, or with nothing selected
-    /// as a new frame, it brings the swatches it names, with the base of a tint, and a name the
-    /// other document has keeps its own colour. Without them the text drew invisible.
+    /// as a new frame, it brings the swatches it names, with the base of a tint, and one whose name
+    /// the other document has for another colour under a numbered name. Without them the text drew
+    /// invisible.
     #[test]
     fn text_pasted_into_another_document_brings_the_swatches_it_names() {
         for into_frame in [true, false] {
@@ -1974,6 +2005,8 @@ mod paste_swatch_tests {
                     locked: false,
                     named: true,
                     hidden: false,
+                    imported: false,
+                    mixed: None,
                 });
                 Ok(())
             })
@@ -2003,9 +2036,11 @@ mod paste_swatch_tests {
             }
             let d = &s.doc().unwrap().doc;
             let added: Vec<String> = names(&s).into_iter().filter(|n| !before.contains(n)).collect();
-            assert_eq!(added, ["Leaf", "Deep Blue", "Deep Blue 40%"], "into a new frame: {into_frame}");
+            assert_eq!(added, ["Leaf", "Shared 2", "Deep Blue", "Deep Blue 40%"], "into a new frame: {into_frame}");
             assert_eq!(d.resolve_color("Shared", 1.0), Some(Color::rgb(0.0, 0.0, 1.0)), "a name this document has keeps its colour");
-            assert!(d.stories.values().any(|st| st.chars.iter().any(|r| r.format.over.fill.as_deref() == Some("Deep Blue 40%"))));
+            for name in ["Deep Blue 40%", "Shared 2"] {
+                assert!(d.stories.values().any(|st| st.chars.iter().any(|r| r.format.over.fill.as_deref() == Some(name))), "{name}");
+            }
             s.execute("edit.undo", &json!({})).unwrap();
             assert_eq!(names(&s), before, "undo takes them away: into a new frame: {into_frame}");
         }
@@ -2034,10 +2069,34 @@ mod paste_swatch_tests {
         assert_eq!(added, ["Brand"]);
     }
 
-    /// A gradient swatch brought along whose stop names a swatch this document already has
-    /// shows this document's colour at that stop, as its own uses of that swatch do.
+    /// A copy pasted back into its own document uses that document's swatches as they are now: a
+    /// swatch edited after the copy is not brought back under a numbered name.
     #[test]
-    fn an_adopted_gradient_shows_this_documents_colour_for_a_shared_stop_swatch() {
+    fn a_copy_pasted_into_its_own_document_takes_its_edited_swatch() {
+        for text in [false, true] {
+            let mut s = Session::new();
+            s.execute("file.new", &json!({})).unwrap();
+            s.execute("swatch.create", &json!({"name": "Brand", "color": "#ff0000"})).unwrap();
+            let r = s.execute("frame.create", &json!({"rect": [72, 72, 300, 200], "content": "text", "text": "Hello"})).unwrap();
+            if text {
+                s.execute("text.select", &json!({"story": r["story"], "anchor": 0, "focus": 5})).unwrap();
+                s.execute("type.char", &json!({"attrs": {"fill": "Brand"}})).unwrap();
+            } else {
+                s.execute("object.fill", &json!({"ids": [r["id"]], "swatch": "Brand"})).unwrap();
+                s.execute("selection.set", &json!({"ids": [r["id"]]})).unwrap();
+            }
+            s.execute("edit.copy", &json!({})).unwrap();
+            s.execute("swatch.options", &json!({"name": "Brand", "color": "#0000ff"})).unwrap();
+            let before = names(&s);
+            s.execute("edit.paste", &json!({})).unwrap();
+            assert_eq!(names(&s), before, "text: {text}");
+        }
+    }
+
+    /// A gradient swatch brought along whose stop names a swatch this document has for another
+    /// colour keeps its look: the stop's swatch comes in under a numbered name and the stop follows.
+    #[test]
+    fn an_adopted_gradient_keeps_its_colour_for_a_stop_swatch_this_document_has() {
         use designcraft_color::{Gradient, GradientKind, GradientStop};
         let mut s = Session::new();
         s.execute("file.new", &json!({})).unwrap();
@@ -2045,7 +2104,15 @@ mod paste_swatch_tests {
         s.edit(|d, _| {
             let shared = GradientStop { swatch: Some("Shared".into()), ..GradientStop::new(0.0, Color::rgb(1.0, 0.0, 0.0)) };
             let gradient = Gradient { kind: GradientKind::Linear, stops: vec![shared, GradientStop::new(1.0, Color::WHITE)] };
-            d.swatches.push(Swatch { name: "Sunset".into(), value: SwatchValue::Gradient { gradient }, locked: false, named: true, hidden: false });
+            d.swatches.push(Swatch {
+                name: "Sunset".into(),
+                value: SwatchValue::Gradient { gradient },
+                locked: false,
+                named: true,
+                hidden: false,
+                imported: false,
+                mixed: None,
+            });
             Ok(())
         })
         .unwrap();
@@ -2059,8 +2126,9 @@ mod paste_swatch_tests {
         s.execute("edit.paste", &json!({})).unwrap();
         let d = &s.doc().unwrap().doc;
         let Some(SwatchValue::Gradient { gradient }) = d.swatch("Sunset").map(|w| &w.value) else { panic!("Sunset came along") };
-        assert_eq!(gradient.stops[0].swatch.as_deref(), Some("Shared"));
-        assert_eq!(gradient.stops[0].color, Color::rgb(0.0, 0.0, 1.0), "this document's Shared");
+        assert_eq!(gradient.stops[0].swatch.as_deref(), Some("Shared 2"));
+        assert_eq!(gradient.stops[0].color, Color::rgb(1.0, 0.0, 0.0), "the copied Shared");
+        assert_eq!(d.resolve_color("Shared", 1.0), Some(Color::rgb(0.0, 0.0, 1.0)), "this document's keeps its colour");
     }
 
     /// A bevel's highlight and shadow name swatches too: pasted into another document they come

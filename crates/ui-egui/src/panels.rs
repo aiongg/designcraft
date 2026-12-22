@@ -2,6 +2,7 @@
 
 pub mod background_tasks;
 pub mod cell_stroke;
+pub mod color_theme;
 pub mod conditions;
 mod font_menu;
 pub use font_menu::{FontMenu, FontPick, SAMPLES as FONT_SAMPLES, font_menu_header, font_menu_list};
@@ -102,6 +103,40 @@ pub fn colors_affect_text(app: &DesignApp) -> bool {
         || (app.ui.formatting_affects_text && st.selection.items.iter().any(|id| st.doc.item(*id).is_some_and(|i| i.is_text_frame())))
 }
 
+/// What the Formatting Affects Container and Formatting Affects Text buttons show, in the toolbox and in the panels:
+/// whether Text is the one pressed in, which is where colour edits go, and whether there is a choice. With no text frame
+/// or table cell selected, or with a text range selected, there is none and both are disabled.
+pub(crate) fn affects_text_choice(app: &DesignApp) -> (bool, bool) {
+    let choice = app.session.active().is_some_and(|st| {
+        let frames = || st.selection.items.iter().any(|id| st.doc.item(*id).is_some_and(|i| i.is_text_frame()));
+        st.selection.cells.is_some() || (st.selection.text.is_none() && frames())
+    });
+    (colors_affect_text(app), choice)
+}
+
+/// The Formatting Affects Container and Formatting Affects Text buttons of the Swatches and Color panels
+/// ([`affects_text_choice`]); `Some(true)` when Text was pressed.
+pub(crate) fn affect_buttons(app: &DesignApp, ui: &mut egui::Ui, salt: &'static str) -> Option<bool> {
+    use craft_ui_widgets::buttons::ToggleButton;
+    use craft_ui_widgets::contract::{Bind, Props as _, Show as _};
+    let (text, choice) = affects_text_choice(app);
+    let mut pressed = None;
+    for (on, icon, tip) in [(false, "format-container", "Formatting affects container (J)"), (true, "format-text", "Formatting affects text (J)")] {
+        let tip = crate::i18n::tr(&app.ui.language, tip).to_owned();
+        let out = ToggleButton::new(tip.clone(), Bind::given(text == on))
+            .icon(craft_ui_widgets::primitives::IconSpec::svg(crate::icons::id(icon)))
+            .icon_only()
+            .tooltip(tip)
+            .id_salt((salt, on))
+            .enabled(choice)
+            .show(ui);
+        if out.events.committed().is_some() {
+            pressed = Some(on);
+        }
+    }
+    pressed
+}
+
 /// Colour edits go to the selected table cells: their fill, or the stroke of the edges chosen in
 /// the Stroke panel's proxy ([`cell_stroke_edges`]). Cells are selected with Formatting Affects
 /// Container on.
@@ -131,7 +166,8 @@ pub fn chosen_cell_stroke_edges(app: &mut DesignApp) -> Result<Value, String> {
 
 /// Fill and stroke swatches and tints of what colour edits apply to: the text (see
 /// [`colors_affect_text`]), the selected cells (see [`colors_affect_cells`]) or the first
-/// selected object. A value that differs between the cells or edges reads `[None]` with a NaN tint.
+/// selected object, also one anchored in text; of an image selected inside its frame, the image's
+/// own fill. A value that differs between the cells or edges reads `[None]` with a NaN tint.
 pub fn color_target(app: &mut DesignApp) -> Option<(String, f32, String, f32)> {
     if colors_affect_cells(app) {
         let edges = cell_stroke_edges(app);
@@ -150,8 +186,35 @@ pub fn color_target(app: &mut DesignApp) -> Option<(String, f32, String, f32)> {
         let tint = |k: &str| c[k].as_f64().unwrap_or(1.0) as f32;
         return Some((c["fill"].as_str()?.to_string(), tint("fillTint"), c["stroke"].as_str()?.to_string(), tint("strokeTint")));
     }
-    let i = sel_info(app)?;
-    Some((i.fill, sel_tint(app, false), i.stroke, sel_tint(app, true)))
+    let st = app.session.active()?;
+    if let Some(a) = st.selection.anchored {
+        let it = &a.object(&st.doc)?.item;
+        return Some((it.fill.swatch.clone(), it.fill.tint, it.stroke.swatch.clone(), it.stroke.tint));
+    }
+    let it = st.doc.item(*st.selection.items.first()?)?;
+    let fill = shown_fill(it, st.selection.content);
+    let (stroke, stroke_tint) = shown_stroke(it, st.selection.content);
+    Some((fill.swatch.clone(), fill.tint, stroke.to_owned(), stroke_tint))
+}
+
+/// The fill a colour edit on the selected `it` changes: with `content` (the graphic inside its frame selected) that of
+/// the placed image.
+fn shown_fill(it: &designcraft_doc::Item, content: bool) -> &designcraft_doc::Fill {
+    it.graphic().filter(|_| content).map_or(&it.fill, |g| &g.fill)
+}
+
+/// The stroke colour and tint a colour edit on the selected `it` changes: with `content` (see [`shown_fill`]) none, as
+/// the image inside a frame has no stroke.
+fn shown_stroke(it: &designcraft_doc::Item, content: bool) -> (&str, f32) {
+    if content && it.graphic().is_some() { (designcraft_color::swatch::NONE, 1.0) } else { (it.stroke.swatch.as_str(), it.stroke.tint) }
+}
+
+/// Whether the selection is placed images inside their frames, whose fill colours the image and which take no stroke.
+pub fn image_inside_frame(app: &DesignApp) -> bool {
+    app.session.active().is_some_and(|st| {
+        let sel = &st.selection;
+        sel.content && !sel.items.is_empty() && sel.items.iter().all(|id| st.doc.item(*id).is_some_and(|it| it.graphic().is_some()))
+    })
 }
 
 /// [`color_target`], or with nothing selected the colours new shapes get (the Color and Swatches
@@ -159,12 +222,27 @@ pub fn color_target(app: &mut DesignApp) -> Option<(String, f32, String, f32)> {
 pub fn color_target_or_defaults(app: &mut DesignApp) -> Option<(String, f32, String, f32)> {
     color_target(app).or_else(|| {
         let state = app.session.active()?;
-        if !state.selection.items.is_empty() || state.selection.text.is_some() || state.selection.cells.is_some() {
+        if !state.selection.is_empty() {
             return None;
         }
         let colors = &state.doc.settings.new_object;
         Some((colors.fill.clone(), colors.fill_tint, colors.stroke.clone(), colors.stroke_tint))
     })
+}
+
+/// The `target`, `text`, `cells` and `edges` parameters with which `swatch.new` and `swatch.addToSwatches` read the fill
+/// or stroke of what colour edits apply to. An error when cells are selected and no edge is chosen.
+pub(crate) fn paint_params(app: &mut DesignApp, stroke: bool) -> Result<Value, String> {
+    let mut p = json!({"target": if stroke { "stroke" } else { "fill" }});
+    if colors_affect_cells(app) {
+        p["cells"] = json!(true);
+        if stroke {
+            p["edges"] = chosen_cell_stroke_edges(app)?;
+        }
+    } else if colors_affect_text(app) {
+        p["text"] = json!(true);
+    }
+    Ok(p)
 }
 
 /// Apply a swatch (and tint) to the fill or stroke of what colour edits apply to.
@@ -201,6 +279,33 @@ pub fn apply_swatch(app: &mut DesignApp, stroke: bool, swatch: &str, tint: Optio
     app.run(if stroke { "object.stroke" } else { "object.fill" }, p)
 }
 
+/// The commands that colour objects.
+const COLOUR_COMMANDS: [&str; 7] =
+    ["object.fill", "object.stroke", "object.color", "object.gradient", "object.swapFillStroke", "object.defaultFillStroke", "object.applyPaint"];
+
+/// What the colour command `id` left undone, said in the status line and aloud, whichever control ran it: why it was
+/// refused, how many of the images selected inside their frames took the colour, or why the images beside other objects
+/// didn't take it.
+pub(crate) fn tell_colour_result(app: &mut DesignApp, id: &str, r: &Result<Value, String>) {
+    if !COLOUR_COMMANDS.contains(&id) {
+        return;
+    }
+    let done = match r {
+        Err(e) => return app.status_announced(e.clone()),
+        Ok(done) => done,
+    };
+    let lang = &app.ui.language;
+    let text = match (done["changed"].as_u64(), done["total"].as_u64(), done["refusal"].as_str()) {
+        (_, _, Some(why)) => crate::i18n::tr(lang, why).to_owned(),
+        (Some(changed), Some(total), None) if done["target"] == "graphic" && changed < total => {
+            let text = crate::i18n::tr(lang, "{changed} of {total} images took the colour");
+            text.replace("{changed}", &changed.to_string()).replace("{total}", &total.to_string())
+        }
+        _ => return,
+    };
+    app.status_announced(text);
+}
+
 /// Keep `swatch` as the colour or gradient Apply Color / Apply Gradient use next.
 pub fn remember_swatch(app: &mut DesignApp, swatch: &str) {
     let Some(st) = app.session.active() else { return };
@@ -217,7 +322,11 @@ pub fn remember_swatch(app: &mut DesignApp, swatch: &str) {
 /// Fill (or stroke) tint of the first selected item (1 = 100%).
 pub fn sel_tint(app: &DesignApp, stroke: bool) -> f32 {
     let Some(st) = app.session.active() else { return 1.0 };
-    st.selection.items.first().and_then(|id| st.doc.item(*id)).map_or(1.0, |it| if stroke { it.stroke.tint } else { it.fill.tint })
+    st.selection
+        .items
+        .first()
+        .and_then(|id| st.doc.item(*id))
+        .map_or(1.0, |it| if stroke { shown_stroke(it, st.selection.content).1 } else { shown_fill(it, st.selection.content).tint })
 }
 
 /// The one selected ruler guide, as the X field (vertical guide) or Y field (horizontal guide)
@@ -330,8 +439,8 @@ pub fn sel_info(app: &DesignApp) -> Option<SelInfo> {
         page_rect: Rect::new(b.x0 - o.x, b.y0 - o.y, b.x1 - o.x, b.y1 - o.y),
         object_size,
         count: st.selection.items.len(),
-        fill: first.fill.swatch.clone(),
-        stroke: first.stroke.swatch.clone(),
+        fill: shown_fill(first, st.selection.content).swatch.clone(),
+        stroke: shown_stroke(first, st.selection.content).0.to_owned(),
         stroke_weight: first.stroke.weight,
         stroke_align: first.stroke.align,
         opacity: first.opacity as f64,
@@ -788,6 +897,37 @@ mod swatch_list_tests {
 #[cfg(test)]
 mod content_selection_tests {
     use serde_json::json;
+
+    /// Whichever control runs it, a colour command that leaves images inside their frames as they are is said aloud, not
+    /// only written in the status line: refused, or taken by some of them. The stroke every panel shows for such an image
+    /// is none, though its frame has one.
+    #[test]
+    fn what_a_colour_command_leaves_undone_is_said() {
+        let mut app = crate::DesignApp::new(designcraft_engine::Session::new(), crate::Services::default());
+        app.run("file.new", json!({})).unwrap();
+        // Two by two greyscale pixels.
+        let grey = "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAAAAABX3VL4AAAADklEQVR4nGNgCGBY8B8AA4UB8Nm1qigAAAAASUVORK5CYII=".to_owned();
+        let svg = br#"<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20"><rect width="20" height="20"/></svg>"#;
+        let ids = [("grey.png", grey), ("art.svg", designcraft_engine::cmd::base64_encode(svg))].map(|(name, data)| {
+            app.run("selection.set", json!({"ids": []})).unwrap();
+            app.run("file.place", json!({"base64": data, "name": name, "x": 20, "y": 20, "width": 100})).unwrap()["id"].clone()
+        });
+        app.run("object.stroke", json!({"ids": ids, "swatch": "[Black]", "weight": 2})).unwrap();
+        app.run("selection.set", json!({"ids": ids, "content": true})).unwrap();
+        assert_eq!(super::sel_info(&app).unwrap().stroke, designcraft_color::swatch::NONE);
+        for (command, params, said) in [
+            ("object.fill", json!({"swatch": "[Black]"}), "1 of 2 images took the colour"),
+            ("object.stroke", json!({"tint": 0.5}), "takes no stroke"),
+            ("object.color", json!({"color": "#123456", "target": "stroke"}), "takes no stroke"),
+            ("object.gradient", json!({"angle": 10}), "gradient can't colour an image"),
+            ("object.swapFillStroke", json!({}), "takes no stroke"),
+        ] {
+            app.ui.status_announce = None;
+            let _ = app.run(command, params);
+            let announced = app.ui.status_announce.take().unwrap_or_default();
+            assert!(announced.contains(said) && app.ui.status == announced, "{command}: {announced:?}, {:?}", app.ui.status);
+        }
+    }
 
     /// With a placed graphic selected (Direct Selection), X/Y/W/H are the graphic's: what the
     /// Transform fields then set.

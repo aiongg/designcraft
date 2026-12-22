@@ -187,6 +187,7 @@ impl Document {
             styles: Arc::new(Styles::default()),
             swatches: designcraft_color::default_swatches(),
             color_groups: vec![],
+            mixed_ink_groups: vec![],
             conditions: vec![],
             inks: Default::default(),
             color_profiles: Default::default(),
@@ -225,6 +226,7 @@ impl Document {
             id_floor: Default::default(),
             font_scope: 0,
             alpha_outlines: Vec::new(),
+            laid_parents: 0,
         };
         let lid = LayerId(d.alloc());
         d.layers.push(Layer {

@@ -41,6 +41,8 @@ struct Ink {
     /// The spot swatch its alias chain ends at, as the plates follow it, when that isn't itself.
     alias_end: Option<String>,
     to_process: bool,
+    /// A clear coating, which always prints on its own plate.
+    varnish: bool,
     /// The inks of the same ink `ink.list` lists, at most a few of them.
     duplicates: Vec<Duplicate>,
     /// How many more inks of the same ink there are than `duplicates` lists.
@@ -196,11 +198,12 @@ impl State {
         let ink = &self.inks[at];
         match ink.kind.as_str() {
             "process" => (tr("Process"), false),
+            "spot" if ink.varnish => (tr("Varnish"), false),
             "spot" => {
                 // As the plates print: the end of the alias chain, then the draft's conversion of the spot there. An
                 // end with no spot row is a process ink, whose plate it prints on even with every spot converted.
                 let end = ink.alias_end.as_deref().unwrap_or(&ink.name);
-                let converted = |r: usize| self.all || self.edits.get(r).is_some_and(|e| e.to_process);
+                let converted = |r: usize| !self.inks[r].varnish && (self.all || self.edits.get(r).is_some_and(|e| e.to_process));
                 let row = self.inks.iter().position(|o| o.name == end && o.spot());
                 if row.is_some_and(converted) {
                     (tr("Prints as process"), true)
@@ -232,10 +235,20 @@ pub(crate) fn open(app: &mut DesignApp) -> Result<Value, String> {
     Ok(Value::Null)
 }
 
+/// OK, then the dialog the Ink Manager was opened from, if one was. That one stays closed when the edits belong to another
+/// document.
+pub(crate) fn confirm(app: &mut DesignApp, d: &Dialog) -> Result<Value, String> {
+    let result = apply(app, d);
+    if result.is_ok() && app.ui.dialog.is_none() {
+        app.ui.dialog = d.held.as_deref().cloned();
+    }
+    result
+}
+
 /// OK: one `ink.options` with every change, or nothing when nothing changed. An unusable density, inks that changed
 /// since the dialog opened, or a call the engine refuses keep the dialog open with its edits and say why. A draft of
 /// another document, or of one reverted since, or one that can't be read, closes with the reason on the status line.
-pub(crate) fn confirm(app: &mut DesignApp, d: &Dialog) -> Result<Value, String> {
+fn apply(app: &mut DesignApp, d: &Dialog) -> Result<Value, String> {
     let lang = app.ui.language.clone();
     let tr = |s: &str| crate::i18n::tr(&lang, s).to_owned();
     if app.session.active().map(|st| (st.uid, st.identity_epoch)) != d.document {
@@ -295,7 +308,9 @@ pub(crate) fn show(app: &mut DesignApp, ctx: &egui::Context, enabled: bool) {
     if out.picked == Some(0) {
         let _ = crate::dialogs::confirm(app);
     } else if out.closed.is_some() {
+        let held = app.ui.dialog.as_mut().and_then(|d| d.held.take());
         crate::dialogs::cancel(app);
+        app.ui.dialog = held.map(|held| *held);
     }
 }
 
@@ -351,12 +366,17 @@ fn form(lang: &str, ui: &mut Ui, d: &mut Dialog) {
             }
         }
         let at = state.selected;
-        let spot = state.inks[at].spot();
-        let convert = Checkbox::new(Bind::given(state.edits[at].to_process))
+        let (spot, varnish) = (state.inks[at].spot(), state.inks[at].varnish);
+        let convert = Checkbox::new(Bind::given(state.edits[at].to_process && !varnish))
             .id_salt("ink_manager_to_process")
             .label(tr("Convert to Process"))
-            .enabled(spot && !state.all)
-            .show(ui);
+            .enabled(spot && !varnish && !state.all);
+        let why = tr("Varnish prints on its own plate");
+        let convert = if varnish { convert.description(why.clone()) } else { convert };
+        let convert = convert.show(ui);
+        if varnish {
+            Text::new(why).show(ui);
+        }
         if let Some(on) = convert.events.committed() {
             state.edits[at].to_process = *on;
         }

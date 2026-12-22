@@ -1,12 +1,13 @@
 //! File › Export PDF (Print).
 
-use designcraft_pdf::{Marks, PdfOptions, Standard};
+use designcraft_pdf::{PdfOptions, Standard};
 use serde_json::{Value, json};
 use std::{borrow::Cow, sync::Arc};
 
 use super::{CommandSpec, bad, cmd, has_doc, str_param};
 use crate::{EngineError, Result, Session};
 
+mod booklet;
 mod command;
 pub use command::{ExportFormat, export_formats};
 mod flatten;
@@ -21,6 +22,7 @@ mod names;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use names::files_in;
 pub use names::{NameParts, file_name as valid_file_name, file_names};
+mod marks_bleed;
 mod pdf;
 mod pdf_check;
 pub use pdf_check::{ExportCheck, ExportCheckEnd};
@@ -31,19 +33,22 @@ mod pdf_summary;
 mod presets;
 mod registry;
 mod settings;
+mod simulate_overprint;
 
+pub use booklet::booklet_spread_is_landscape;
 pub(crate) use flatten::{drawn_as_effects_image, effects_reach};
 #[cfg(test)]
 use flatten::{rasterize_effects, shadow_coverage};
-pub use formats::booklet_spread_is_landscape;
+pub use marks_bleed::{DEFAULT_MARK_OFFSET, DEFAULT_MARK_WEIGHT, MAX_MARK_OFFSET, MAX_MARK_WEIGHT, MAX_OWN_EDGE};
 pub use pdf::check_export_pdf;
-pub(crate) use pdf::content_warnings;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(test, not(target_arch = "wasm32")))]
 pub(crate) use pdf::pdf_export;
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) use pdf::{all_hidden, document_options};
-pub(crate) use pdf::{check_pdf_options, page_counts, pages_param, pdf_report, with_their_spreads};
-pub(crate) use pdf::{flatten_settings, options, pdf_to_analyze, print_pdf};
+pub(crate) use pdf::{PrintPdf, all_hidden, document_options, pdf_report_with};
+pub(crate) use pdf::{
+    check_export_options, check_pdf_options, content_warnings, export_guidance, page_counts, pages_param, pdf_report, with_their_spreads,
+};
+pub(crate) use pdf::{flatten_settings, options, options_for, output_param, pdf_to_analyze, print_pdf};
 pub(crate) use pdf_job::page_limit;
 pub use pdf_job::{export_pdf_files, oversized_pages};
 pub(crate) use pdf_options::{refuse_file_export_only, refuse_for_print};
@@ -53,9 +58,15 @@ pub use presets::{
     unusable_settings as unusable_pdf_settings,
 };
 pub use registry::specs;
-pub(crate) use settings::{PresetUse, Stored, book_page_numbering, book_params, effective_params, effective_params_with, ignore_spread_overrides};
-pub use settings::{Unknown, from_params};
+pub(crate) use settings::{
+    PresetUse, Stored, book_page_numbering, book_params, effective_params, effective_params_with, ignore_spread_overrides, page_numbering,
+};
+pub use settings::{Unknown, from_params, print_stored_keys};
+pub use simulate_overprint::{OverprintRuledOut, simulate_overprint_ruled_out};
 
+#[cfg(test)]
+#[cfg(not(target_arch = "wasm32"))]
+mod blank_tests;
 #[cfg(test)]
 mod text_tests;
 

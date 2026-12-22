@@ -19,6 +19,7 @@ pub mod generic;
 pub mod icc;
 pub mod icc_out;
 pub mod lab;
+mod proof;
 
 use std::borrow::Cow;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -30,6 +31,8 @@ pub use context::{Context, apart, current_context};
 pub use generic::GenericCmyk;
 pub use icc::IccProfile;
 pub use lab::{Lab, delta_e76, delta_e2000};
+use proof::clear_proof_cache;
+pub use proof::{PROCESS_PLATES, PressTable, ProofLut, ProofSetup, ProofTarget, proof_profiles};
 
 use crate::Color;
 
@@ -375,12 +378,22 @@ pub struct OutputIntent {
     pub condition: String,
 }
 
+/// What [`Cms::gamut`] finds.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct GamutCheck {
+    /// ΔE2000 between the colour and its best CMYK reproduction.
+    pub error: f32,
+    /// The closest printable colour (CMYK) when the colour is out of gamut.
+    pub nearest: Option<Color>,
+}
+
 /// Target colour model for [`Cms::convert`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Model {
     Rgb,
     Cmyk,
     Gray,
+    Lab,
 }
 
 #[derive(Clone)]
@@ -620,6 +633,12 @@ impl Cms {
             },
         }
     }
+    /// The colour in the document's own RGB numbers that shows as `shown`, a colour of the screen (sRGB, 0 to 1), in the
+    /// 0-255 steps RGB is entered in.
+    pub fn color_shown_as(&self, shown: [f32; 3]) -> Color {
+        let [r, g, b] = self.srgb_to_rgb(shown.map(|v| v.clamp(0.0, 1.0))).map(|v| (v.clamp(0.0, 1.0) * 255.0).round() / 255.0);
+        Color::rgb(r, g, b)
+    }
 
     /// `absolute` simulates the paper colour (absolute colorimetric, no black point
     /// compensation); otherwise relative colorimetric with `bpc`.
@@ -675,6 +694,7 @@ impl Cms {
             Color::Rgb { r, g, b } => self.rgb_to_srgb([r, g, b]),
             Color::Cmyk { c, m, y, k } => self.cmyk_to_srgb([c, m, y, k], false),
             Color::Gray { k } => [1.0 - k.clamp(0.0, 1.0); 3],
+            Color::Lab { l, a, b } => lab::lab_to_srgb(Lab::stored(l, a, b)),
         }
     }
 
@@ -682,6 +702,7 @@ impl Cms {
     pub fn lab(&self, c: &Color) -> Lab {
         match *c {
             Color::Cmyk { c, m, y, k } => self.cmyk_to_lab([c, m, y, k]),
+            Color::Lab { l, a, b } => Lab::stored(l, a, b),
             _ => lab::srgb_to_lab(self.display_rgb(c)),
         }
     }
@@ -692,13 +713,17 @@ impl Cms {
             Color::Cmyk { c, m, y, k } => [c, m, y, k],
             Color::Gray { k } => [0.0, 0.0, 0.0, k],
             Color::Rgb { .. } => self.srgb_to_cmyk(self.display_rgb(c), intent),
+            Color::Lab { l, a, b } => self.lab_to_cmyk(Lab::stored(l, a, b), intent),
         }
     }
 
     /// Convert `c` into `model` (a colour already in `model` is returned unchanged).
     pub fn convert(&self, c: &Color, model: Model, intent: Intent) -> Color {
         match (c, model) {
-            (Color::Rgb { .. }, Model::Rgb) | (Color::Cmyk { .. }, Model::Cmyk) | (Color::Gray { .. }, Model::Gray) => *c,
+            (Color::Rgb { .. }, Model::Rgb)
+            | (Color::Cmyk { .. }, Model::Cmyk)
+            | (Color::Gray { .. }, Model::Gray)
+            | (Color::Lab { .. }, Model::Lab) => *c,
             (_, Model::Cmyk) => {
                 let [c, m, y, k] = self.to_cmyk(c, intent);
                 Color::Cmyk { c, m, y, k }
@@ -713,6 +738,10 @@ impl Cms {
                 let v = lab::xyz_to_srgb(lab::lab_to_xyz(Lab::new(l, 0.0, 0.0)))[1];
                 Color::Gray { k: (1.0 - v).clamp(0.0, 1.0) }
             }
+            (_, Model::Lab) => {
+                let Lab { l, a, b } = self.lab(c);
+                Color::Lab { l, a, b }
+            }
         }
     }
 
@@ -724,22 +753,29 @@ impl Cms {
 
     /// How far (ΔE2000) the best CMYK reproduction of `c` is from `c` (0 for CMYK/grey colours).
     pub fn gamut_error(&self, c: &Color) -> f32 {
-        match c {
-            Color::Rgb { .. } => {
-                let srgb = self.display_rgb(c);
-                let src = lab::srgb_to_lab(srgb);
-                match &self.cmyk {
-                    CmykSpace::Generic(g) => g.gamut_error(src),
-                    CmykSpace::Device => 0.0,
-                    // The colour sent to the press (relative colorimetric, clipped) and measured back.
-                    CmykSpace::Icc(p) => match p.from_srgb(srgb, Intent::RelativeColorimetric, false).and_then(|cmyk| p.to_lab(&cmyk)) {
-                        Some(back) => delta_e2000(src, back),
-                        None => 0.0,
-                    },
-                }
-            }
-            _ => 0.0,
+        if !matches!(c, Color::Rgb { .. } | Color::Lab { .. }) {
+            return 0.0;
         }
+        let src = self.lab(c);
+        match &self.cmyk {
+            CmykSpace::Generic(g) => g.gamut_error(src),
+            CmykSpace::Device => 0.0,
+            // The colour sent to the press (relative colorimetric, clipped) and measured back.
+            CmykSpace::Icc(p) => {
+                let press = match c {
+                    Color::Lab { .. } => p.from_lab(src, Intent::RelativeColorimetric, false),
+                    _ => p.from_srgb(self.display_rgb(c), Intent::RelativeColorimetric, false),
+                };
+                press.and_then(|cmyk| p.to_lab(&cmyk)).map_or(0.0, |back| delta_e2000(src, back))
+            }
+        }
+    }
+
+    /// The gamut warning of `c`: how far off its best print is and, past [`GAMUT_THRESHOLD`], the
+    /// closest printable colour (converted with the settings' intent).
+    pub fn gamut(&self, c: &Color) -> GamutCheck {
+        let error = self.gamut_error(c);
+        GamutCheck { error, nearest: (error > GAMUT_THRESHOLD).then(|| self.convert(c, Model::Cmyk, self.settings.intent)) }
     }
 
     /// Gamut warning: can this colour be printed in the working CMYK space?
@@ -747,45 +783,12 @@ impl Cms {
         self.gamut_error(c) > GAMUT_THRESHOLD
     }
 
-    /// Soft-proof one display sRGB colour.
-    pub fn proof_srgb(&self, srgb: [f32; 3], proof: &ProofSetup) -> [f32; 3] {
-        let srgb = srgb.map(|v| v.clamp(0.0, 1.0));
-        match &proof.target {
-            ProofTarget::Srgb | ProofTarget::MonitorRgb => srgb,
-            ProofTarget::LegacyMacRgb => srgb.map(|v| lab::linear_to_srgb(v.powf(1.8))),
-            ProofTarget::Protanopia => simulate_cvd(srgb, &PROTANOPIA),
-            ProofTarget::Deuteranopia => simulate_cvd(srgb, &DEUTERANOPIA),
-            ProofTarget::WorkingCmyk => {
-                let cmyk = self.srgb_to_cmyk(srgb, proof.intent);
-                self.cmyk_to_srgb(cmyk, proof.simulate_paper)
-            }
-            ProofTarget::Cmyk(name) => match cmyk_space(name) {
-                Ok(sp) => {
-                    let cmyk = Self::srgb_to_cmyk_in(&sp, srgb, proof.intent, self.settings.bpc);
-                    Self::cmyk_to_srgb_in(&sp, cmyk, proof.simulate_paper, self.settings.bpc)
-                }
-                Err(_) => srgb,
-            },
-        }
-    }
-
-    /// Display sRGB of CMYK inks in the proof's CMYK space (the working space for RGB targets).
-    pub fn proof_cmyk_to_srgb(&self, cmyk: [f32; 4], proof: &ProofSetup) -> [f32; 3] {
-        match &proof.target {
-            ProofTarget::Cmyk(name) => match cmyk_space(name) {
-                Ok(sp) => Self::cmyk_to_srgb_in(&sp, cmyk, proof.simulate_paper, self.settings.bpc),
-                Err(_) => self.cmyk_to_srgb(cmyk, proof.simulate_paper),
-            },
-            _ => self.cmyk_to_srgb(cmyk, proof.simulate_paper),
-        }
-    }
-
     /// `c`, a colour in `src`'s spaces, in this context's spaces with the same colour model (an
-    /// RGB colour stays RGB, CMYK stays CMYK, grey is unchanged). Identical spaces return `c`.
+    /// RGB colour stays RGB, CMYK stays CMYK; grey and Lab are unchanged). Identical spaces return `c`.
     pub fn convert_from(&self, src: &Cms, c: &Color, intent: Intent) -> Color {
         let opts = craft_cms::TransformOptions { intent: intent.into(), bpc: self.settings.bpc, precise_float: true };
         match *c {
-            Color::Gray { .. } => *c,
+            Color::Gray { .. } | Color::Lab { .. } => *c,
             Color::Rgb { r, g, b } => {
                 if same_rgb(&src.rgb, &self.rgb) {
                     return *c;
@@ -810,21 +813,6 @@ impl Cms {
             }
         }
     }
-
-    /// A cached 3-D lookup table implementing [`Cms::proof_srgb`] for 8-bit pixels.
-    pub fn proof_lut(&self, proof: &ProofSetup) -> Arc<ProofLut> {
-        let key = format!("{:?}|{:?}|{:?}|{}", self.settings, proof.target, proof.intent, proof.simulate_paper);
-        let mut cache = PROOF_CACHE.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some((_, l)) = cache.iter().find(|(k, _)| *k == key) {
-            return l.clone();
-        }
-        let lut = Arc::new(ProofLut::build(|rgb| self.proof_srgb(rgb, proof)));
-        if cache.len() >= 8 {
-            cache.remove(0);
-        }
-        cache.push((key, lut.clone()));
-        lut
-    }
 }
 
 fn rgb_icc(space: &RgbSpace) -> &craft_cms::Profile {
@@ -847,12 +835,6 @@ fn through_icc(src: &craft_cms::Profile, dst: &craft_cms::Profile, v: &[f32], op
     out.iter().all(|o| o.is_finite()).then(|| out.into_iter().map(|o| o.clamp(0.0, 1.0)).collect())
 }
 
-static PROOF_CACHE: Mutex<Vec<(String, Arc<ProofLut>)>> = Mutex::new(Vec::new());
-
-fn clear_proof_cache() {
-    PROOF_CACHE.lock().unwrap_or_else(PoisonError::into_inner).clear();
-}
-
 fn cmyk4(v: Option<Vec<f32>>) -> Option<[f32; 4]> {
     match v?.as_slice() {
         &[c, m, y, k] => Some([c, m, y, k]),
@@ -870,135 +852,6 @@ pub(crate) fn naive_rgb_to_cmyk([r, g, b]: [f32; 3]) -> [f32; 4] {
         return [0.0, 0.0, 0.0, 1.0];
     }
     [(1.0 - r - k) / (1.0 - k), (1.0 - g - k) / (1.0 - k), (1.0 - b - k) / (1.0 - k), k]
-}
-
-// Machado, Oliveira & Fernandes (2009) dichromacy simulation matrices (severity 1.0, linear RGB).
-const PROTANOPIA: [[f32; 3]; 3] = [[0.152_286, 1.052_583, -0.204_868], [0.114_503, 0.786_281, 0.099_216], [-0.003_882, -0.048_116, 1.051_998]];
-const DEUTERANOPIA: [[f32; 3]; 3] = [[0.367_322, 0.860_646, -0.227_968], [0.280_085, 0.672_501, 0.047_413], [-0.011_820, 0.042_940, 0.968_881]];
-
-fn simulate_cvd(srgb: [f32; 3], m: &[[f32; 3]; 3]) -> [f32; 3] {
-    lab::mat_mul(m, lab::srgb_linear(srgb)).map(|v| lab::linear_to_srgb(v.clamp(0.0, 1.0)))
-}
-
-/// View → Proof Setup target.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(tag = "kind", content = "profile", rename_all = "camelCase")]
-pub enum ProofTarget {
-    /// Working CMYK.
-    #[default]
-    WorkingCmyk,
-    /// A specific CMYK profile (Customize…).
-    Cmyk(String),
-    /// Legacy Macintosh RGB (Gamma 1.8).
-    LegacyMacRgb,
-    /// Internet Standard RGB (sRGB).
-    Srgb,
-    /// Monitor RGB (no simulation).
-    MonitorRgb,
-    /// Colour blindness — protanopia type.
-    Protanopia,
-    /// Colour blindness — deuteranopia type.
-    Deuteranopia,
-}
-
-impl ProofTarget {
-    pub fn parse(s: &str) -> Option<Self> {
-        if let Some(p) = s.strip_prefix("cmyk:") {
-            return Some(ProofTarget::Cmyk(p.to_string()));
-        }
-        Some(match s {
-            "workingCmyk" | "cmyk" => ProofTarget::WorkingCmyk,
-            "legacyMacRgb" | "macRgb" => ProofTarget::LegacyMacRgb,
-            "srgb" | "sRGB" => ProofTarget::Srgb,
-            "monitorRgb" | "monitor" => ProofTarget::MonitorRgb,
-            "protanopia" => ProofTarget::Protanopia,
-            "deuteranopia" => ProofTarget::Deuteranopia,
-            _ => return None,
-        })
-    }
-    pub fn id(&self) -> String {
-        match self {
-            ProofTarget::WorkingCmyk => "workingCmyk".into(),
-            ProofTarget::Cmyk(p) => format!("cmyk:{p}"),
-            ProofTarget::LegacyMacRgb => "legacyMacRgb".into(),
-            ProofTarget::Srgb => "srgb".into(),
-            ProofTarget::MonitorRgb => "monitorRgb".into(),
-            ProofTarget::Protanopia => "protanopia".into(),
-            ProofTarget::Deuteranopia => "deuteranopia".into(),
-        }
-    }
-    /// Whether the target simulates a CMYK press (separations make sense).
-    pub fn is_cmyk(&self) -> bool {
-        matches!(self, ProofTarget::WorkingCmyk | ProofTarget::Cmyk(_))
-    }
-}
-
-/// View → Proof Setup / Proof Colors / Separations Preview state for rendering.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ProofSetup {
-    pub target: ProofTarget,
-    pub intent: Intent,
-    /// Simulate Paper Color (absolute colorimetric display of the press).
-    #[serde(default)]
-    pub simulate_paper: bool,
-    /// Separations Preview: names of the visible plates ("Cyan", "Magenta", "Yellow", "Black",
-    /// spot swatch names). `None` = normal composite proof.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub separations: Option<Vec<String>>,
-}
-
-/// Process plate names in order.
-pub const PROCESS_PLATES: [&str; 4] = ["Cyan", "Magenta", "Yellow", "Black"];
-
-const LUT_N: usize = 17;
-
-/// A 17³ RGB → RGB lookup table with trilinear interpolation.
-pub struct ProofLut {
-    data: Vec<[f32; 3]>,
-}
-
-impl ProofLut {
-    pub fn build(f: impl Fn([f32; 3]) -> [f32; 3]) -> Self {
-        let n = LUT_N;
-        let mut data = Vec::with_capacity(n * n * n);
-        for r in 0..n {
-            for g in 0..n {
-                for b in 0..n {
-                    let s = (n - 1) as f32;
-                    data.push(f([r as f32 / s, g as f32 / s, b as f32 / s]));
-                }
-            }
-        }
-        Self { data }
-    }
-    pub fn apply(&self, rgb: [f32; 3]) -> [f32; 3] {
-        let n = LUT_N;
-        let s = (n - 1) as f32;
-        let p = rgb.map(|v| v.clamp(0.0, 1.0) * s);
-        let i = p.map(|v| (v.floor() as usize).min(n - 2));
-        let t = [p[0] - i[0] as f32, p[1] - i[1] as f32, p[2] - i[2] as f32];
-        let at = |r: usize, g: usize, b: usize| self.data[(r * n + g) * n + b];
-        let mut out = [0.0f32; 3];
-        for (dr, wr) in [(0, 1.0 - t[0]), (1, t[0])] {
-            for (dg, wg) in [(0, 1.0 - t[1]), (1, t[1])] {
-                for (db, wb) in [(0, 1.0 - t[2]), (1, t[2])] {
-                    let w = wr * wg * wb;
-                    if w == 0.0 {
-                        continue;
-                    }
-                    let v = at(i[0] + dr, i[1] + dg, i[2] + db);
-                    for c in 0..3 {
-                        out[c] += w * v[c];
-                    }
-                }
-            }
-        }
-        out
-    }
-    pub fn apply8(&self, rgb: [u8; 3]) -> [u8; 3] {
-        self.apply(rgb.map(|v| v as f32 / 255.0)).map(|v| (v.clamp(0.0, 1.0) * 255.0).round() as u8)
-    }
 }
 
 // ---------- the active (process-wide) settings ----------

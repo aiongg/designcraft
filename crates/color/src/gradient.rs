@@ -3,7 +3,10 @@
 use kurbo::{Affine, Point, Rect, Vec2};
 use serde::{Deserialize, Serialize};
 
-use crate::Color;
+use crate::{Color, cms::Cms};
+
+/// How far a midpoint may lie from its stop towards the next one, as a share of the span.
+pub const MIDPOINT_RANGE: std::ops::RangeInclusive<f32> = 0.13..=0.87;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum GradientKind {
@@ -33,11 +36,13 @@ pub struct GradientStop {
     pub color: Color,
     #[serde(default = "one")]
     pub opacity: f32,
-    /// Midpoint to the next stop, 0.13..=0.87 (InDesign's diamond), default 0.5.
+    /// Midpoint to the next stop, in [`MIDPOINT_RANGE`] (InDesign's diamond), default 0.5.
     #[serde(default = "half")]
     pub midpoint: f32,
     /// The color swatch the stop takes its ink from: a spot or process color, a tint of one,
-    /// or `[Paper]`. Print export writes the stop in that swatch's inks; `None` is a plain color.
+    /// or `[Paper]` ([`crate::swatch::stop_color`]). Print export writes the stop in that swatch's
+    /// inks, a `[Paper]` stop in none; `None` is a plain color. A `[Paper]` stop is not transparent:
+    /// `opacity` is separate.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub swatch: Option<String>,
 }
@@ -92,12 +97,23 @@ impl Gradient {
 
     /// [`Self::sample`], with [`Self::window_ends`] given when it was worked out once (else a scan).
     fn sample_in(&self, ends: Option<&[f32]>, t: f32) -> (Color, f32) {
+        self.sample_with(ends, t, &|s| s.color, &|a, b, v| a.color.lerp(&b.color, v))
+    }
+
+    /// [`Self::sample_in`] in the caller's colours, see [`Self::expanded_with`].
+    fn sample_with<C>(
+        &self,
+        ends: Option<&[f32]>,
+        t: f32,
+        own: &impl Fn(&GradientStop) -> C,
+        blend: &impl Fn(&GradientStop, &GradientStop, f32) -> C,
+    ) -> (C, f32) {
         let stops = &self.stops;
         let Some(first) = stops.first() else {
-            return (Color::BLACK, 1.0);
+            return (own(&GradientStop::new(0.0, Color::BLACK)), 1.0);
         };
         if t <= first.offset {
-            return (first.color, first.opacity);
+            return (own(first), first.opacity);
         }
         // The first window whose end offset is at or past `t` (none for a NaN `t`).
         let k = match ends {
@@ -110,25 +126,31 @@ impl Gradient {
             // Map through the midpoint: u=mid → 0.5.
             let m = a.midpoint.clamp(0.01, 0.99);
             let v = if u < m { 0.5 * u / m } else { 0.5 + 0.5 * (u - m) / (1.0 - m) };
-            return (a.color.lerp(&b.color, v), a.opacity + (b.opacity - a.opacity) * v);
+            return (blend(a, b, v), a.opacity + (b.opacity - a.opacity) * v);
         }
         match stops.last() {
-            Some(l) => (l.color, l.opacity),
-            None => (Color::BLACK, 1.0),
+            Some(l) => (own(l), l.opacity),
+            None => (own(&GradientStop::new(0.0, Color::BLACK)), 1.0),
         }
     }
     /// Stops expanded so that midpoints are represented as explicit stops (for renderers without midpoints).
     pub fn expanded_stops(&self) -> Vec<(f32, Color, f32)> {
+        self.expanded_with(&|s| s.color, &|a, b, t| a.color.lerp(&b.color, t))
+    }
+
+    /// [`Self::expanded_stops`] in the caller's colours: `own` gives a stop's colour, and `blend` the
+    /// colour that part of the way from one stop's colour to the next one's.
+    pub fn expanded_with<C>(&self, own: &impl Fn(&GradientStop) -> C, blend: &impl Fn(&GradientStop, &GradientStop, f32) -> C) -> Vec<(f32, C, f32)> {
         let ends = self.window_ends();
         let mut out = Vec::new();
         for (i, s) in self.stops.iter().enumerate() {
-            out.push((s.offset, s.color, s.opacity));
+            out.push((s.offset, own(s), s.opacity));
             let mid = s.midpoint.clamp(0.01, 0.99);
             if let Some(n) = self.stops.get(i + 1)
                 && (mid - 0.5).abs() > 1e-3
             {
                 let t = s.offset + (n.offset - s.offset) * mid;
-                let (c, o) = self.sample_in(Some(&ends), t);
+                let (c, o) = self.sample_with(Some(&ends), t, own, blend);
                 out.push((t, c, o));
             }
         }
@@ -154,6 +176,18 @@ impl Gradient {
             }
         }
         out
+    }
+    /// The gradient as print output blends it: Lab stops in the CMYK of `cms`, so that they blend
+    /// with their neighbours as inks.
+    pub fn lab_as_inks(&self, cms: &Cms) -> std::borrow::Cow<'_, Gradient> {
+        let mut g = std::borrow::Cow::Borrowed(self);
+        if self.stops.iter().any(|s| matches!(s.color, Color::Lab { .. })) {
+            for s in g.to_mut().stops.iter_mut().filter(|s| matches!(s.color, Color::Lab { .. })) {
+                let [c, m, y, k] = cms.to_cmyk(&s.color, cms.settings().intent);
+                s.color = Color::cmyk(c, m, y, k);
+            }
+        }
+        g
     }
     pub fn reverse(&mut self) {
         // A midpoint belongs to the segment after its stop, so it moves with that segment and mirrors.

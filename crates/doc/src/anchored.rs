@@ -202,6 +202,36 @@ fn walk_mut(it: &mut Item, f: &mut dyn FnMut(&mut Item)) {
     }
 }
 
+/// Whether `st` (or a note or cell in it) holds item `id` as an anchored object or inside one.
+fn holds(st: &Story, id: ItemId, depth: usize) -> bool {
+    let mut found = false;
+    items(st, depth, &mut |i| found |= i.id == id);
+    found
+}
+
+/// Item `id` among the anchored objects of `st` and those in its notes and cells, to change: only the
+/// stories, tables and items on the way to it are unshared, and those stories get a new revision.
+fn item_in_mut(st: &mut Story, id: ItemId, depth: usize) -> Option<&mut Item> {
+    st.rev = st.rev.wrapping_add(1);
+    if let Some(k) = st.objects.iter().position(|o| o.item.descendant(id).is_some()) {
+        return Arc::make_mut(st.objects.get_mut(k)?).item.descendant_mut(id);
+    }
+    if depth >= NESTING {
+        return None;
+    }
+    for note in st.notes.iter_mut().chain(st.endnotes.iter_mut()) {
+        if holds(&note.text, id, depth + 1) {
+            return item_in_mut(&mut Arc::make_mut(note).text, id, depth + 1);
+        }
+    }
+    for table in st.tables.values_mut() {
+        if let Some(k) = table.cells.iter().position(|c| holds(&c.text, id, depth + 1)) {
+            return item_in_mut(&mut Arc::make_mut(table).cells.get_mut(k)?.text, id, depth + 1);
+        }
+    }
+    None
+}
+
 /// Does `st` (or a footnote or cell in it) hold anchored objects?
 pub(crate) fn has_items(st: &Story) -> bool {
     if !st.objects.is_empty() {
@@ -397,6 +427,13 @@ impl Document {
     /// Does any story (its footnotes and table cells included) hold anchored objects?
     pub fn has_anchored_items(&self) -> bool {
         self.stories.has_anchored_items()
+    }
+
+    /// [`Document::anchored_item`] to change, the members of anchored groups included. The stories
+    /// around it get a new revision, so they are composed again.
+    pub fn anchored_item_mut(&mut self, id: ItemId) -> Option<&mut Item> {
+        let owner = self.anchored_items().into_iter().find_map(|(owner, item)| (item.id == id).then_some(owner))?;
+        item_in_mut(self.story_mut(owner)?, id, 0)
     }
 
     /// Owning text of a direct anchored object, including notes, endnotes and table cells.

@@ -17,11 +17,13 @@ mod frame_grid;
 mod hostile;
 mod index_sort;
 mod liquid_guides;
+mod mixed_inks;
 mod object_styles;
 mod override_pairs;
 mod round_trip;
 mod rtl_binding;
 mod spread_rotation;
+mod tint_swatches;
 mod variables;
 mod wrap;
 
@@ -915,17 +917,16 @@ fn color_and_tint_export_preserves_decimal_values_and_round_trips() {
         for attr in [format!(r#"ColorValue="{cmyk}""#), format!(r#"ColorValue="{rgb}""#), format!(r#"TintValue="{tint}""#)] {
             assert!(graphics.contains(&attr), "missing {attr}");
         }
-        assert!(zip_text(&output, "Spreads/").contains(&format!(r#"FillTint="{tint}""#)));
         let back = import_idml_with(&output, &|_| None).unwrap();
         for name in ["Process Ink", "Brand", "Brand 50%"] {
             assert_eq!(back.swatch(name).unwrap().value, original.swatch(name).unwrap().value);
         }
-        for doc in [&original, &back] {
+        let fill = |doc: &Document| {
             let frame = doc.stories.values().next().unwrap().frames[0];
             let fill = &doc.item(frame).unwrap().fill;
-            assert_eq!(fill.swatch, "Brand 50%");
-            assert_eq!(fill.tint, (tint.parse::<f64>().unwrap() / 100.0) as f32);
-        }
+            doc.resolve_color(&fill.swatch, fill.tint)
+        };
+        assert_eq!(fill(&back), fill(&original));
     }
 }
 
@@ -1243,6 +1244,8 @@ fn small_doc() -> Document {
         locked: false,
         named: true,
         hidden: false,
+        imported: false,
+        mixed: None,
     });
     let lid = d.default_layer();
     let (f1, sid) = d.add_text_frame(SpreadRef::Doc(0), Rect::new(40.0, 40.0, 300.0, 200.0), lid, "One\ttwo\nThree", ParaFormat::default()).unwrap();
@@ -1298,6 +1301,112 @@ fn round_trips_small_document() {
 }
 
 #[test]
+fn lab_swatches_stay_lab_through_a_round_trip() {
+    use designcraft_color::ColorType;
+    let mut d = Document::new(&NewDocument::default());
+    let colors = [("Plum", ColorType::Process, Color::lab(60.0, 40.5, -30.25)), ("Varnish", ColorType::Spot, Color::lab(12.0, -128.0, 127.0))];
+    for (name, color_type, color) in colors {
+        d.swatches.push(Swatch { value: SwatchValue::Color { color, color_type }, ..Swatch::color(name, color) });
+    }
+    let back = import_idml(&export_idml(&d)).unwrap();
+    for (name, color_type, color) in colors {
+        assert_eq!(back.swatch(name).unwrap().value, SwatchValue::Color { color, color_type }, "{name}");
+    }
+}
+
+/// Unnamed colours are named by rounded values: each object keeps its own colour when two share a name, or when a listed
+/// swatch only has the name.
+#[test]
+fn unnamed_colours_that_share_a_name_stay_apart_through_a_round_trip() {
+    let mut d = Document::new(&NewDocument::default());
+    d.swatches.push(Swatch { named: false, ..Swatch::color("L=60 a=40 b=-30", Color::lab(20.0, 0.0, 0.0)) });
+    d.swatches.push(Swatch { named: false, ..Swatch::color("C=10 M=20 Y=30 K=40", Color::cmyk(0.9, 0.0, 0.0, 0.0)) });
+    let colors = [Color::lab(60.0, 40.0, -30.0), Color::lab(60.4, 40.0, -30.0), Color::cmyk(0.1, 0.2, 0.3, 0.4), Color::rgb(0.2, 0.4, 0.6)];
+    let lid = d.default_layer();
+    for (i, color) in colors.into_iter().enumerate() {
+        let name = format!("unnamed {i}");
+        d.swatches.push(Swatch { named: false, hidden: true, ..Swatch::color(&name, color) });
+        let x = 40.0 + 60.0 * i as f64;
+        let id = designcraft_doc::ItemId(d.alloc());
+        let mut box_ = designcraft_doc::Item::new(id, lid, Shape::Rectangle, shapes::rectangle(Rect::new(x, 40.0, x + 50.0, 90.0)));
+        box_.fill = Fill::swatch(&name);
+        d.insert_item(SpreadRef::Doc(0), box_, None).unwrap();
+    }
+    let back = import_idml(&export_idml(&d)).unwrap();
+    let mut boxes: Vec<_> = back.spreads[0].items.iter().collect();
+    boxes.sort_by(|a, b| a.bounds().x0.total_cmp(&b.bounds().x0));
+    assert_eq!(boxes.len(), colors.len());
+    for (it, color) in boxes.iter().zip(colors) {
+        let got = back.resolve_color(&it.fill.swatch, 1.0).unwrap();
+        assert!(designcraft_color::swatch::same_unnamed(got, color), "{}: {got:?} for {color:?}", it.fill.swatch);
+    }
+}
+
+/// Swatches the panel doesn't list stay told apart from the listed ones, of every kind, and what uses them keeps
+/// its look and its inks. One that nothing uses is left out.
+#[test]
+fn unlisted_swatches_stay_unlisted_through_a_round_trip() {
+    use designcraft_color::{ColorType, Gradient, GradientKind, GradientStop, InkPart, InkRef, MixedInk, ProcessInk};
+    let mut d = Document::new(&NewDocument::default());
+    let gold = Color::cmyk(0.0, 0.3, 0.9, 0.1);
+    let fade = |names: [&str; 2]| {
+        let stops = names.into_iter().zip([0.0, 1.0]).map(|(n, at)| GradientStop { swatch: Some(n.into()), ..GradientStop::new(at, Color::BLACK) });
+        SwatchValue::Gradient { gradient: Gradient { kind: GradientKind::Linear, stops: stops.collect() } }
+    };
+    let mix = MixedInk::new(vec![InkPart::new(InkRef::Spot("Gold".into()), 60.0), InkPart::new(InkRef::Process(ProcessInk::Cyan), 20.0)]);
+    let unlisted = |name: &str, value| Swatch { value, named: false, hidden: true, ..Swatch::color(name, gold) };
+    let plain = |color| SwatchValue::Color { color, color_type: ColorType::Process };
+    d.swatches.extend([
+        Swatch { value: SwatchValue::Color { color: gold, color_type: ColorType::Spot }, ..Swatch::color("Gold", gold) },
+        unlisted("Color", plain(Color::cmyk(0.1, 0.2, 0.3, 0.4))),
+        unlisted("Unused", plain(Color::cmyk(0.5, 0.6, 0.7, 0.0))),
+        unlisted("Tint", SwatchValue::Tint { base: "Gold".into(), tint: 0.4 }),
+        Swatch { mixed: Some(mix.clone()), ..unlisted("Mix", plain(mix.as_process(&|_| Some(gold)))) },
+        unlisted("Fade", fade(["Tint", "Gold"])),
+        Swatch { value: fade(["Mix", "Tint"]), ..Swatch::color("Listed fade", gold) },
+    ]);
+    d.refresh_gradient_stops();
+    let used = ["Color", "Tint", "Mix", "Fade", "Listed fade"];
+    let lid = d.default_layer();
+    for (i, name) in used.into_iter().enumerate() {
+        let x = 40.0 + 60.0 * i as f64;
+        let id = designcraft_doc::ItemId(d.alloc());
+        let mut box_ = designcraft_doc::Item::new(id, lid, Shape::Rectangle, shapes::rectangle(Rect::new(x, 40.0, x + 50.0, 90.0)));
+        box_.fill = Fill::swatch(name);
+        d.insert_item(SpreadRef::Doc(0), box_, None).unwrap();
+    }
+
+    let read = import_idml_report(&export_idml(&d), &|_| None).unwrap();
+    let back = &read.document;
+    let mut boxes: Vec<_> = back.spreads[0].items.iter().collect();
+    boxes.sort_by(|a, b| a.bounds().x0.total_cmp(&b.bounds().x0));
+    let fills: Vec<&str> = boxes.iter().map(|b| b.fill.swatch.as_str()).collect();
+    assert_eq!(fills.len(), used.len());
+
+    let mut expected = fills[..4].to_vec();
+    let mut got: Vec<&str> = read.unlisted_swatches.iter().map(String::as_str).collect();
+    expected.sort_unstable();
+    got.sort_unstable();
+    assert_eq!(got, expected);
+    let listed = |d: &Document| -> Vec<String> {
+        d.swatches.iter().filter(|w| !w.hidden && !w.is_special() && !got.contains(&w.name.as_str())).map(|w| w.name.clone()).collect()
+    };
+    assert_eq!(listed(back), listed(&d));
+
+    let SwatchValue::Color { color, .. } = back.swatch(fills[0]).unwrap().value else { panic!("a colour") };
+    assert!(designcraft_color::swatch::same_unnamed(color, Color::cmyk(0.1, 0.2, 0.3, 0.4)), "{color:?}");
+    assert_eq!(back.swatch(fills[1]).unwrap().value, SwatchValue::Tint { base: "Gold".into(), tint: 0.4 });
+    assert_eq!(back.swatch(fills[2]).unwrap().mixed.as_ref(), Some(&mix));
+    for (fill, on) in [(fills[3], [fills[1], "Gold"]), (fills[4], [fills[2], fills[1]])] {
+        let SwatchValue::Gradient { gradient } = &back.swatch(fill).unwrap().value else { panic!("a gradient") };
+        assert_eq!(gradient.stops.iter().map(|s| s.swatch.as_deref()).collect::<Vec<_>>(), on.map(Some));
+        for stop in &gradient.stops {
+            assert_ne!(stop.color, Color::BLACK, "{fill}: a stop has its swatch's colour");
+        }
+    }
+}
+
+#[test]
 fn gradient_stops_keep_their_swatches_through_a_round_trip() {
     use designcraft_color::{ColorType, Gradient, GradientKind, GradientStop};
     let mut d = Document::new(&NewDocument::default());
@@ -1308,7 +1417,8 @@ fn gradient_stops_keep_their_swatches_through_a_round_trip() {
         swatch: Some(name.into()),
         ..GradientStop::new(offset, designcraft_color::swatch::resolve(&d.swatches, name, 1.0).unwrap())
     };
-    let stops = vec![on(0.0, "Gold"), on(0.3, "Gold 40%"), GradientStop::new(0.6, Color::cmyk(0.5, 0.0, 0.0, 0.0)), on(1.0, "[Paper]")];
+    let plain = [Color::cmyk(0.5, 0.0, 0.0, 0.0), gold];
+    let stops = vec![on(0.0, "Gold"), on(0.3, "Gold 40%"), GradientStop::new(0.6, plain[0]), GradientStop::new(0.8, plain[1]), on(1.0, "[Paper]")];
     d.swatches.push(Swatch {
         value: SwatchValue::Gradient { gradient: Gradient { kind: GradientKind::Linear, stops } },
         ..Swatch::color("Gold fade", gold)
@@ -1316,8 +1426,9 @@ fn gradient_stops_keep_their_swatches_through_a_round_trip() {
     let back = import_idml(&export_idml(&d)).unwrap();
     let SwatchValue::Gradient { gradient } = &back.swatch("Gold fade").unwrap().value else { panic!("gradient") };
     let names: Vec<Option<&str>> = gradient.stops.iter().map(|s| s.swatch.as_deref()).collect();
-    assert_eq!(names, [Some("Gold"), Some("Gold 40%"), None, Some("[Paper]")]);
-    assert_eq!(gradient.stops[2].color, Color::cmyk(0.5, 0.0, 0.0, 0.0));
+    // A plain stop with a spot swatch's values doesn't become a stop on that spot.
+    assert_eq!(names, [Some("Gold"), Some("Gold 40%"), None, None, Some("[Paper]")]);
+    assert_eq!([gradient.stops[2].color, gradient.stops[3].color], plain);
 }
 
 #[test]
@@ -1630,6 +1741,8 @@ fn a_cell_gradient_angle_round_trips() {
         locked: false,
         named: true,
         hidden: false,
+        imported: false,
+        mixed: None,
     });
     let (_, sid) = d.add_text_frame(SpreadRef::Doc(0), Rect::new(40.0, 40.0, 400.0, 400.0), d.default_layer(), "", ParaFormat::default()).unwrap();
     let mut t = designcraft_doc::Table::new(d.alloc(), 1, 2, 0, 0, 200.0);
@@ -2758,6 +2871,36 @@ fn text_stroke_alignment_imports_as_stroke_behind_fill_and_round_trips() {
     assert_eq!(flags(&doc), want);
     let back = import_idml(&export_idml(&doc)).unwrap();
     assert_eq!(flags(&back), want);
+}
+
+/// A gradient positioned on text with the Gradient Swatch tool (start, length, angle on the
+/// character range) imports as the characters' gradient vector and round-trips.
+#[test]
+fn a_text_gradient_vector_imports_and_round_trips() {
+    let story = r#"<idPkg:Story xmlns:idPkg="http://ns.adobe.com/AdobeInDesign/idml/1.0/packaging"><Story Self="s1">
+      <ParagraphStyleRange AppliedParagraphStyle="ParagraphStyle/$ID/[No paragraph style]">
+        <CharacterStyleRange AppliedCharacterStyle="CharacterStyle/$ID/[No character style]" GradientFillStart="10 20" GradientFillLength="100" GradientFillAngle="0" GradientStrokeStart="5 6" GradientStrokeLength="40" GradientStrokeAngle="90"><Content>Ramp</Content></CharacterStyleRange>
+        <CharacterStyleRange AppliedCharacterStyle="CharacterStyle/$ID/[No character style]"><Content>Plain</Content></CharacterStyleRange>
+      </ParagraphStyleRange></Story></idPkg:Story>"#;
+    let vectors = |d: &Document| -> Vec<(String, Option<Option<[f64; 4]>>)> {
+        let st = d.stories.values().find(|s| s.text.contains("Ramp")).unwrap();
+        st.runs().map(|(r, f)| (st.text[r].to_string(), f.over.fill_gradient)).filter(|(t, _)| !t.trim().is_empty()).collect()
+    };
+    let doc = import_idml(&fixture_with_story(story)).unwrap();
+    let got = vectors(&doc);
+    let v = got[0].1.flatten().unwrap();
+    assert!((v[0] - 10.0).abs() < 1e-9 && (v[1] - 20.0).abs() < 1e-9 && (v[2] - 110.0).abs() < 1e-9 && (v[3] - 20.0).abs() < 1e-9, "{v:?}");
+    assert_eq!(got[1].1, None);
+    let back = import_idml(&export_idml(&doc)).unwrap();
+    let again = vectors(&back);
+    let w = again[0].1.flatten().unwrap();
+    assert!(v.iter().zip(w).all(|(a, b)| (a - b).abs() < 1e-6), "{v:?} → {w:?}");
+    assert_eq!(again[1].1, None);
+    for d in [&doc, &back] {
+        let st = d.stories.values().find(|s| s.text.contains("Ramp")).unwrap();
+        let v = st.format_after(st.text.find("Ramp").unwrap()).over.stroke_gradient.flatten().expect("the stroke's own vector");
+        assert!(v.iter().zip([5.0, 6.0, 5.0, -34.0]).all(|(a, b)| (a - b).abs() < 1e-6), "upwards: {v:?}");
+    }
 }
 
 #[test]
@@ -7207,6 +7350,7 @@ fn non_finite_number_lists_never_reach_the_model() {
                 Color::Rgb { r, g, b } => vec![r, g, b],
                 Color::Cmyk { c, m, y, k } => vec![c, m, y, k],
                 Color::Gray { k } => vec![k],
+                Color::Lab { l, a, b } => vec![l, a, b],
             };
             assert!(parts.iter().all(|v| v.is_finite()), "swatch {} is not finite: {color:?}", s.name);
         }

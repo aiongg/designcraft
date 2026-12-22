@@ -230,6 +230,8 @@ fn converting_gives_gradient_stops_of_a_tint_the_tint_of_the_converted_base() {
             locked: false,
             named: true,
             hidden: false,
+            imported: false,
+            mixed: None,
         });
         Ok(())
     })

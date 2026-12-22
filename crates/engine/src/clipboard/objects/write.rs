@@ -14,6 +14,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use craft_objects::model as co;
+use designcraft_color::cms::{self, Model};
 use designcraft_color::swatch::{Swatch, SwatchValue};
 use designcraft_color::{BlendMode, Color, ColorType, GradientKind};
 use designcraft_doc::{
@@ -214,6 +215,7 @@ pub(super) fn colour(c: Color) -> co::Colour {
         Color::Rgb { r, g, b } => (co::ColourSpace::Rgb, vec![r, g, b]),
         Color::Cmyk { c, m, y, k } => (co::ColourSpace::Cmyk, vec![c, m, y, k]),
         Color::Gray { k } => (co::ColourSpace::Gray, vec![1.0 - k]),
+        Color::Lab { l, a, b } => (co::ColourSpace::Lab, vec![l, a, b]),
     };
     co::Colour { space, components: components.into_iter().map(f64::from).collect(), profile: None, spot: None }
 }
@@ -499,24 +501,22 @@ impl<'a> Writer<'a> {
         co::Paint::None
     }
 
-    /// The gradient's stops in one colour space (CMYK when any stop is CMYK, grey when all are,
-    /// else RGB), without its geometry.
+    /// The gradient's stops in one colour space, without its geometry: CMYK when any stop is CMYK, the stops' own when
+    /// they are all grey or all Lab, else RGB. Stops of another space convert as the document's output converts them.
     fn gradient_stops(&self, g: &designcraft_color::Gradient) -> co::Gradient {
         let cmyk = g.stops.iter().any(|s| matches!(s.color, Color::Cmyk { .. }));
-        let gray = g.stops.iter().all(|s| matches!(s.color, Color::Gray { .. }));
-        let convert = |c: Color| match c {
-            Color::Gray { .. } if gray => c,
-            Color::Cmyk { .. } => c,
-            _ if cmyk => {
-                let [c, m, y, k] = c.to_cmyk();
-                Color::cmyk(c, m, y, k)
-            }
-            Color::Rgb { .. } => c,
-            _ => {
-                let [r, g, b] = c.to_rgb();
-                Color::rgb(r, g, b)
-            }
+        let all = |of: fn(&Color) -> bool| g.stops.iter().all(|s| of(&s.color));
+        let model = if cmyk {
+            Model::Cmyk
+        } else if all(|c| matches!(c, Color::Gray { .. })) {
+            Model::Gray
+        } else if all(|c| matches!(c, Color::Lab { .. })) {
+            Model::Lab
+        } else {
+            Model::Rgb
         };
+        let cms = cms::active();
+        let convert = |c: Color| cms.convert(&c, model, cms.settings().intent);
         let stops = g
             .stops
             .iter()

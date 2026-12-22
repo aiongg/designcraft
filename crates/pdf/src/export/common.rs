@@ -49,6 +49,11 @@ pub(crate) fn regular(c: &Color, out: ColorOut<'_>) -> krilla::color::RegularCol
         Color::Cmyk { c, m, y, k } => R::Cmyk(cmyk::Color::new(q(c), q(m), q(y), q(k))),
         // DesignCraft grey is ink coverage (0 = white); PDF DeviceGray is lightness.
         Color::Gray { k } => R::Luma(luma::Color::new(q(1.0 - k))),
+        // `resolve` leaves none; the display colour if it ever does.
+        Color::Lab { .. } => {
+            let [r, g, b] = out.cms.display_rgb(c);
+            R::Rgb(rgb::Color::new(q(r), q(g), q(b)))
+        }
     }
 }
 
@@ -109,7 +114,14 @@ pub(crate) fn solid_fill(c: krilla::color::Color, opacity: f32) -> Fill {
 impl Exporter<'_> {
     /// How this export writes colours (Output conversion, PDF/A's RGB).
     pub(crate) fn color_out(&self) -> ColorOut<'_> {
-        ColorOut { rgb_only: self.rgb_only, srgb: self.srgb, to_cmyk: self.to_cmyk.as_deref(), cms: &self.cms }
+        ColorOut {
+            rgb_only: self.rgb_only,
+            srgb: self.srgb,
+            to_srgb: self.srgb && self.opts.output.conversion == crate::ColorConversion::Destination && !self.cms.rgb_is_srgb(),
+            to_cmyk: self.to_cmyk.as_deref(),
+            print: self.for_print(),
+            cms: &self.cms,
+        }
     }
 
     /// A print document, or a PDF/X file (whose output intent is CMYK).
@@ -149,10 +161,18 @@ impl Exporter<'_> {
     /// with the swatch's values as the alternate space; process colours stay in their device space.
     pub(crate) fn swatch_color(&self, name: &str, tint: f32) -> Option<krilla::color::Color> {
         use krilla::color::separation::{Color as SepColor, SeparationColorant, SeparationSpace};
+        // Text As Black is black in the output's own terms, whatever the Output destination.
+        if name == crate::text_black::SWATCH {
+            let out = ColorOut { to_cmyk: None, to_srgb: false, ..self.color_out() };
+            return self.doc.resolve_color(name, tint).map(|c| device(&c, out));
+        }
         let mut n = name;
         let mut t = tint;
         for _ in 0..8 {
             let sw = self.doc.swatch(n)?;
+            if sw.mixed.is_some() {
+                return self.mixed_color(n, t);
+            }
             match &sw.value {
                 SwatchValue::None => return None,
                 // [Paper] prints no ink (it knocks out what lies below); its colour is only what
@@ -183,6 +203,50 @@ impl Exporter<'_> {
             }
         }
         self.doc.resolve_color(name, tint).map(|c| self.process(&c))
+    }
+
+    /// `c` as the process inks this export writes: converted as its colours are, and one that would
+    /// stay RGB as the CMYK nearest to it.
+    pub(crate) fn process_inks_of(&self, c: &Color) -> [f32; 4] {
+        designcraft_color::mixed::process_equivalent(&self.color_out().resolve(c))
+    }
+
+    /// Mixed ink `name` at `tint` in the inks it prints with: DeviceN, `/Separation` when that is one
+    /// spot ink, DeviceCMYK when there is none. An RGB file, which has no inks, gets the colour shown.
+    fn mixed_color(&self, name: &str, tint: f32) -> Option<krilla::color::Color> {
+        use krilla::color::separation::{Color as SepColor, SeparationColorant, SeparationSpace};
+        if self.rgb_only || self.srgb {
+            return self.doc.resolve_color(name, tint).map(|c| self.process(&c));
+        }
+        let mut mix = crate::inks::ink_mix_with(self.doc, &self.inks, name, tint, &|c| self.process_inks_of(c))?;
+        mix.spots.retain(|(_, v)| *v > 1e-6);
+        let spots: Vec<(String, Color)> = mix.spots.iter().filter_map(|(n, _)| Some((n.clone(), self.spot_color(n)?))).collect();
+        let process: Vec<usize> = (0..4).filter(|j| mix.process.get(*j).is_some_and(|v| *v > 1e-6)).collect();
+        if let ([(n, color)], [(_, v)], true) = (spots.as_slice(), mix.spots.as_slice(), process.is_empty()) {
+            let space = SeparationSpace::new(SeparationColorant::Custom(n.clone()), regular(color, self.color_out()));
+            return Some(SepColor::new(q(*v), space).into());
+        }
+        let tints = process.iter().filter_map(|j| mix.process.get(*j)).chain(mix.spots.iter().map(|(_, v)| v)).map(|v| q(*v)).collect();
+        if !spots.is_empty()
+            && let Some(space) = self.ink_space(&process, &spots)
+            && let Some(color) = krilla::color::device_n::Color::new(tints, space)
+        {
+            return Some(color.into());
+        }
+        // No spot ink prints, or more inks than one space holds.
+        let [c, m, y, k] = spots
+            .iter()
+            .zip(&mix.spots)
+            .fold(mix.process, |under, ((_, color), (_, v))| designcraft_color::mixed::fold_inks(under, self.process_inks_of(color).map(|x| x * v)));
+        Some(cmyk::Color::new(q(c), q(m), q(y), q(k)).into())
+    }
+
+    /// The colour of spot swatch `name`.
+    pub(crate) fn spot_color(&self, name: &str) -> Option<Color> {
+        match self.doc.swatch(name).filter(|w| w.is_spot_color())?.value {
+            SwatchValue::Color { color, .. } => Some(color),
+            _ => None,
+        }
     }
 
     /// A process colour in its own device space, except RGB in PDF/X-1a with a rendering intent

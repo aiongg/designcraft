@@ -8,7 +8,7 @@ pub mod book;
 mod buttons;
 pub(crate) mod captions;
 pub(crate) mod changes;
-mod color_theme;
+pub mod color_theme;
 mod colorsettings;
 pub(crate) mod imagecolor;
 pub use imagecolor::selection_has_raster;
@@ -23,26 +23,32 @@ pub(crate) use export::jobs as export_jobs;
 #[cfg(any(test, feature = "testing"))]
 pub use export::jobs::{Step as ExportStep, gate as export_gate};
 pub use export::{
-    DEFAULT_PRESET as DEFAULT_PDF_PRESET, Unknown as UnknownOutputSetting, check_export_pdf, check_pdf_preset, find_pdf_preset,
+    DEFAULT_MARK_OFFSET, DEFAULT_MARK_WEIGHT, DEFAULT_PRESET as DEFAULT_PDF_PRESET, MAX_MARK_OFFSET, MAX_MARK_WEIGHT, MAX_OWN_EDGE,
+    OverprintRuledOut, Unknown as UnknownOutputSetting, check_export_pdf, check_pdf_preset, find_pdf_preset,
     from_params as output_settings_from_params, image_export_parts, image_export_size, image_files, pdf_preset, pdf_preset_description, pdf_presets,
-    unusable_pdf_settings,
+    print_stored_keys, simulate_overprint_ruled_out, unusable_pdf_settings,
 };
 pub use export::{ExportCheck, ExportCheckEnd};
 pub use export::{ExportErrorKind, ExportFormat, JobInfo, JobProgress, JobState, JobWatch, export_formats, export_hints, valid_file_name};
 pub use export::{PdfState, Unavailable, export_pdf_files, oversized_pages, pdf_unavailable};
 pub(crate) use export::{drawn_as_effects_image, effects_reach, pdf_to_analyze, print_pdf};
 pub mod export_batch;
+pub mod eyedropper;
 mod file;
 mod file_info;
 pub(crate) mod find;
 pub(crate) mod history;
+mod hit;
 pub(crate) use edit::spread_png;
 pub use edit::{ClipboardFormats, CopiedObjects, CopiedTable, copied_objects, copied_table};
-pub use find::same_find_domain;
+pub use find::{color_uses, same_find_domain};
 pub(crate) mod flex;
 mod fonts;
+pub(crate) mod gradient_drag;
 pub(crate) mod guides;
 mod index;
+mod ink_notes;
+pub use ink_notes::{InkNotes, PAPER_NOTE, SIMULATE_NOTE, SIMULATE_NOTE_MORE, export_ink_notes, simulate_note};
 mod inspect;
 mod interactive;
 pub mod interchange;
@@ -67,10 +73,14 @@ pub use object::text_frame_options_frames;
 pub(crate) use object::{MAX_FRAME_COLUMNS, duplicate_from};
 mod overrides;
 mod package;
+pub mod paint;
 pub mod params;
 mod paste_image;
 mod paste_svg;
 pub(crate) mod paste_swatches;
+mod placed_spots;
+pub use placed_spots::{Formula, formula};
+pub(crate) use placed_spots::{SpotReport, read_spots};
 mod path_type;
 pub(crate) mod paths;
 mod pdflayers;
@@ -80,8 +90,40 @@ pub mod prefs;
 mod prepress;
 mod presets;
 mod print;
+mod proof;
+/// The name an `output.destination` or a printer profile gives the document's own CMYK.
+pub use designcraft_pdf::DOCUMENT_CMYK;
+pub use print::bitmap::{BITMAP_RESOLUTIONS as PRINT_BITMAP_RESOLUTIONS, DEFAULT_BITMAP_RESOLUTION as DEFAULT_PRINT_BITMAP_RESOLUTION};
+pub use print::color::proof::{
+    CMYK_NUMBERS as PRINT_PROOF_CMYK_NUMBERS, DEFAULT_PROOF_RESOLUTION as DEFAULT_PRINT_PROOF_RESOLUTION, PICTURES as PRINT_PROOF_PICTURES,
+    PROOF_RESOLUTIONS as PRINT_PROOF_RESOLUTIONS, RGB_NUMBERS as PRINT_PROOF_RGB_NUMBERS,
+};
+pub use print::color::{
+    DOUBLE_CONVERSION as PRINT_DOUBLE_CONVERSION, PageColors as PrintPageColors, Pictures as PrintPictures, SentColors as PrintSentColors,
+    check_print_colors, print_sent_colors,
+};
+pub use print::graphics::{
+    DEFAULT_OUTPUT_RESOLUTION as DEFAULT_PRINT_OUTPUT_RESOLUTION, OUTPUT_RESOLUTIONS as PRINT_OUTPUT_RESOLUTIONS, check_print_graphics,
+};
+pub use print::groups::{PAGES_PER_JOB as PRINT_PAGES_PER_JOB, check_print_parts};
+pub use print::ink_notes::print_ink_notes;
 #[cfg(not(target_arch = "wasm32"))]
 pub use print::job_options as print_job_options;
+#[cfg(windows)]
+pub use print::layout::windows_margins as print_windows_margins;
+pub use print::layout::{OVERFLOW_WARNINGS as PRINT_OVERFLOW_WARNINGS, PrintPaper, drawn_document as print_drawn_document};
+pub use print::paper::{
+    MARGINS_UNKNOWN as PRINT_MARGINS_UNKNOWN, PAPER_SIDES as PRINT_PAPER_SIDES, PER_SHEET as PRINT_THUMBNAILS_PER_SHEET,
+    SCALE_PERCENT as PRINT_SCALE_PERCENT, check_print_paper, paper_names as print_paper_sizes, paper_size as print_paper_size,
+    tile_zero_point as print_tile_zero_point,
+};
+pub use print::selection::{PageSize, page_sizes, print_range};
+pub use print::separation::{
+    DEFAULT_PLATE_RESOLUTION as DEFAULT_PRINT_PLATE_RESOLUTION, PLATE_RESOLUTIONS as PRINT_PLATE_RESOLUTIONS,
+    SCREEN_FREQUENCIES as PRINT_SCREEN_FREQUENCIES, SCREEN_PRESETS as PRINT_SCREEN_PRESETS, check_print_separations,
+};
+pub use proof::{PROOF_KEYS, PROOF_NEEDS_COLOR_MANAGEMENT, proof_condition, proof_json};
+pub use style::{edit_swatches, swatch_files};
 mod qr;
 pub mod reference;
 mod rulers;
@@ -235,6 +277,7 @@ pub fn command_specs() -> &'static [CommandSpec] {
         v.extend(interchange::specs());
         v.extend(export::specs());
         v.extend(export_batch::specs());
+        v.extend(eyedropper::specs());
         v.extend(presets::specs());
         v.extend(edit::specs());
         v.extend(history::specs());
@@ -243,6 +286,9 @@ pub fn command_specs() -> &'static [CommandSpec] {
         v.extend(endnotes::specs());
         v.extend(editorial::specs());
         v.extend(object::specs());
+        v.extend(paint::specs());
+        v.extend(hit::specs());
+        v.extend(object::effects::specs());
         v.extend(anchors::specs());
         v.extend(wrap_path::specs());
         v.extend(articles::specs());
@@ -252,6 +298,7 @@ pub fn command_specs() -> &'static [CommandSpec] {
         v.extend(buttons::specs());
         v.extend(captions::specs());
         v.extend(colorsettings::specs());
+        v.extend(proof::specs());
         v.extend(imagecolor::specs());
         v.extend(color_theme::specs());
         v.extend(changes::specs());
@@ -279,6 +326,10 @@ pub fn command_specs() -> &'static [CommandSpec] {
         v.extend(thread::specs());
         v.extend(tabs::specs());
         v.extend(style::specs());
+        v.extend(placed_spots::specs());
+        v.extend(ink_notes::specs());
+        v.extend(style::swatch_list::specs());
+        v.extend(style::swatch_files::specs());
         v.extend(prepress::specs());
         v.extend(load_styles::specs());
         v.extend(table::specs());
@@ -336,6 +387,12 @@ pub(crate) fn bool_or(p: &Value, key: &str, default: bool) -> bool {
 }
 pub(crate) fn str_param<'a>(p: &'a Value, key: &str) -> Option<&'a str> {
     p.get(key).and_then(Value::as_str)
+}
+/// Parameter `key` of `cmd` as `read` takes it; absent and null are the same. A value `read` doesn't
+/// take is refused: it must be `what`.
+pub(crate) fn typed_param<'a, T>(p: &'a Value, key: &str, cmd: &str, what: &str, read: impl FnOnce(&'a Value) -> Option<T>) -> Result<Option<T>> {
+    let given = p.get(key).filter(|v| !v.is_null());
+    given.map(|v| read(v).ok_or_else(|| bad(cmd, format!("{key} must be {what}")))).transpose()
 }
 /// Plain text from a parameter, with CR LF and lone CR (classic Mac and InDesign line ends) as
 /// `\n`, the paragraph separator, as edit.paste and text import already do. Kept as they were,

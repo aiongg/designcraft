@@ -176,6 +176,7 @@ fn install_document(s: &mut Session, read: ReadDocument) -> Result<Value> {
             let (fonts, faces, font_warnings) = load_document_fonts(&mut d, &path);
             warnings.extend(font_warnings);
             warnings.extend(crate::cmd::style::grep_style_warnings(&d));
+            warnings.extend(crate::cmd::style::missing_ink_warning(&d));
             let mut st = DocState::new(d, Some(path.clone()));
             st.fonts = fonts;
             let checks = crate::cmd::native_links::start(&mut st, links);
@@ -279,10 +280,11 @@ fn open_bytes(s: &mut Session, title: Option<&str>, b: &[u8], params: Option<&Va
     if packages && super::package::is_zipped_package(b) {
         return super::package::open_zipped_package(s, b);
     }
-    let (mut d, warnings) = match legacy {
+    let (mut d, mut warnings) = match legacy {
         Some(loaded) => loaded,
         None => load_bytes(b)?,
     };
+    warnings.extend(crate::cmd::style::missing_ink_warning(&d));
     crate::cmd::datamerge::resolve_sources_on_open(&mut d, None);
     // No file to resolve relative links against, and nothing moved to links.
     let links = crate::cmd::native_links::resolve(&mut d, None, false);

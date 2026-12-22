@@ -47,6 +47,8 @@ fn text_document() -> (Document, StoryId, StoryId, [ItemId; 3]) {
         locked: false,
         named: true,
         hidden: false,
+        imported: false,
+        mixed: None,
     });
     d.styles_mut().paragraph.push(body_style(6.0, Align::Left));
     let layer = d.default_layer();
@@ -290,6 +292,8 @@ fn a_pasted_gradient_keeps_its_stops_beside_a_hidden_gradient_of_the_same_name()
             locked: false,
             named: false,
             hidden: true,
+            imported: false,
+            mixed: None,
         });
         Ok(())
     })
@@ -354,6 +358,8 @@ fn a_paragraph_styles_character_settings_round_trip_and_leave_only_true_override
         locked: false,
         named: true,
         hidden: false,
+        imported: false,
+        mixed: None,
     });
     let mut heading = body_style(0.0, Align::Left);
     heading.name = "Heading".into();

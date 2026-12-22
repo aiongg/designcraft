@@ -5,7 +5,7 @@
 //! `store.of(doc).bound()`, call [`ListSelection::settle`] right after the list, and build its commands from
 //! [`ListSelection::keys`] or [`ListSelection::targets`].
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::hash::Hash;
 
 use craft_behavior::Selection;
@@ -30,6 +30,9 @@ pub const SELECT_ONE_TO_APPLY: &str = "Select one item to apply it.";
 /// A document as the panels tell them apart: `(uid, identity_epoch)`.
 pub type DocKey = (u64, u64);
 
+/// The Swatches panel's list with no document open, the swatches new documents start with. Documents' uids start at 1.
+pub const NO_DOCUMENT: DocKey = (0, 0);
+
 /// The rows one list has selected, per document.
 #[derive(Clone, Debug)]
 pub struct ListSelection<K> {
@@ -38,6 +41,8 @@ pub struct ListSelection<K> {
     selection: Selection<K>,
     /// The selected keys in the order the user picked them.
     order: Vec<K>,
+    /// The new key of the row renamed last, until the list takes it ([`Self::take_renamed`]).
+    renamed: Option<K>,
     /// The selections of the other documents picked in, while the panel shows another one. A closed document's entry
     /// is never shown again: a reopened document has a new uid.
     kept: Vec<(DocKey, Selection<K>, Vec<K>)>,
@@ -45,7 +50,7 @@ pub struct ListSelection<K> {
 
 impl<K> Default for ListSelection<K> {
     fn default() -> Self {
-        ListSelection { doc: None, selection: Selection::default(), order: Vec::new(), kept: Vec::new() }
+        ListSelection { doc: None, selection: Selection::default(), order: Vec::new(), renamed: None, kept: Vec::new() }
     }
 }
 
@@ -72,6 +77,7 @@ impl<K: Clone + Eq + Hash> ListSelection<K> {
             }
         }
         self.doc = Some(doc);
+        self.renamed = None;
         self
     }
 
@@ -130,12 +136,8 @@ impl<K: Clone + Eq + Hash> ListSelection<K> {
 
     /// Selects `keys` in that pick order, as a panel command does (Select All Unused); the last is the lead.
     pub fn set(&mut self, keys: Vec<K>) {
-        let mut unique: Vec<K> = Vec::with_capacity(keys.len());
-        for key in keys {
-            if !unique.contains(&key) {
-                unique.push(key);
-            }
-        }
+        let mut seen: HashSet<K> = HashSet::with_capacity(keys.len());
+        let unique: Vec<K> = keys.into_iter().filter(|key| seen.insert(key.clone())).collect();
         let (anchor, lead) = (unique.first().cloned(), unique.last().cloned());
         self.order = unique.clone();
         self.selection = Selection::new(unique, lead, anchor);
@@ -146,8 +148,13 @@ impl<K: Clone + Eq + Hash> ListSelection<K> {
         self.order.clear();
     }
 
-    /// A row renamed from the panel: the selection follows it.
+    /// A row renamed from the panel: the selection follows it, and so can the list's keyboard lead
+    /// ([`Self::take_renamed`]).
     pub fn rename(&mut self, from: &K, to: K) {
+        // Several rows renamed at once: the lead among them, or one that isn't selected, is where the keyboard was.
+        if self.selection.lead.as_ref() == Some(from) || !self.contains(from) {
+            self.renamed = Some(to.clone());
+        }
         let swap = |key: &mut K| {
             if key == from {
                 *key = to.clone();
@@ -157,6 +164,13 @@ impl<K: Clone + Eq + Hash> ListSelection<K> {
         self.order.iter_mut().for_each(swap);
         self.selection.lead.iter_mut().for_each(swap);
         self.selection.anchor.iter_mut().for_each(swap);
+    }
+
+    /// The new key of a row renamed since the last call. A list keeps its keyboard lead by key, so a rename takes the row
+    /// from under it; the lead then goes to the first current key the list shows. Given as current ahead of the others
+    /// in the next pass, the renamed row gets it back, and a lead that is on another row stays there.
+    pub fn take_renamed(&mut self) -> Option<K> {
+        self.renamed.take()
     }
 
     /// The menu's targets: every selected key of `kind` when `row` is selected, else `row`.
@@ -178,12 +192,10 @@ impl<K: Clone + Eq + Hash> ListSelection<K> {
     /// order the change listed them (a toggle appends, a range lists from its anchor).
     fn sync(&mut self) {
         let items = &self.selection.items;
-        self.order.retain(|key| items.contains(key));
-        for key in items {
-            if !self.order.contains(key) {
-                self.order.push(key.clone());
-            }
-        }
+        let picked: HashSet<&K> = items.iter().collect();
+        self.order.retain(|key| picked.contains(key));
+        let mut held: HashSet<K> = self.order.iter().cloned().collect();
+        self.order.extend(items.iter().filter(|key| held.insert((*key).clone())).cloned());
         let last = self.order.last().cloned();
         if self.selection.lead.as_ref().is_some_and(|lead| !items.contains(lead)) {
             self.selection.lead = last.clone();
@@ -241,7 +253,8 @@ impl ListSelections {
         for list in [&mut self.paragraph_styles, &mut self.character_styles, &mut self.object_styles, &mut self.cell_styles, &mut self.table_styles] {
             list.retain_docs(live);
         }
-        self.swatches.retain_docs(live);
+        // The default swatches are no document's, and never close.
+        self.swatches.retain_docs(&[live, &[NO_DOCUMENT][..]].concat());
         self.layers.retain_docs(live);
         self.layer_picks.retain(|doc, _| live.contains(doc));
     }
@@ -504,12 +517,13 @@ pub fn applies(ctx: &egui::Context) -> bool {
     !(mods.shift || mods.cmd)
 }
 
-/// The text-style rows' two Shift gestures that act although Shift is held (see [`style_gesture`]).
+/// The rows' two Shift gestures that act although Shift is held (see [`style_gesture`]). The Swatches rows take only
+/// [`StyleGesture::OptionsOnly`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum StyleGesture {
     /// Alt+Shift: apply the style and clear overrides.
     ClearOverrides,
-    /// Cmd+Shift+Alt: apply nothing; a double click opens the style's options.
+    /// Cmd+Shift+Alt: apply nothing; a double click opens the row's options.
     OptionsOnly,
 }
 

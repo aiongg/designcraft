@@ -32,7 +32,7 @@ pub(crate) fn with_save_extension(path: &str, ext: &str) -> String {
 /// refused, not dropped.
 fn print_booklet_route(app: &mut DesignApp, p: &Value) -> Result<Value, String> {
     const DIALOG: [&str; 5] = ["path", "type", "spaceBetween", "paper", "orientation"];
-    const PRINT: [&str; 9] = ["print", "printer", "copies", "collate", "duplex", "scaling", "grayscale", "driverOptions", "dryRun"];
+    const PRINT: [&str; 9] = ["print", "printer", "copies", "collate", "duplex", "colorMode", "grayscale", "driverOptions", "dryRun"];
     let keys: Vec<&str> = p.as_object().map(|o| o.keys().map(String::as_str).collect()).unwrap_or_default();
     if let Some(k) = keys.iter().find(|k| !DIALOG.contains(k) && !PRINT.contains(k)) {
         return Err(format!("app.printBooklet: unknown option `{k}`"));
@@ -182,9 +182,19 @@ pub(crate) fn ask_idml_loss(
         let mut lost = app.run("file.idmlLosses", json!({}))?;
         let count = |k: &str| lost.get(k).and_then(Value::as_u64).unwrap_or(0);
         let flag = |k: &str| lost.get(k).and_then(Value::as_bool).unwrap_or(false);
-        if ["editorialNotes", "endnotes", "hyphenationExceptions", "outputSettings", "inkSettings", "removedWords", "bookmarks", "scriptLabels"]
-            .into_iter()
-            .any(|k| count(k) > 0)
+        if [
+            "editorialNotes",
+            "endnotes",
+            "hyphenationExceptions",
+            "outputSettings",
+            "inkSettings",
+            "varnishes",
+            "removedWords",
+            "bookmarks",
+            "scriptLabels",
+        ]
+        .into_iter()
+        .any(|k| count(k) > 0)
             || flag("colorProfiles")
             || flag("composeUsing")
         {
@@ -594,6 +604,7 @@ fn run_ui_part1(app: &mut DesignApp, id: &str, p: &Value) -> Option<Result<Value
         // From the menu, the Print Booklet options first; with a path, straight to the file; with
         // `print`, straight to the printer.
         "app.printBooklet" => print_booklet_route(app, p),
+        "file.printDialog" => crate::dialogs::print_dialog::open_command(app, p),
         "app.menus" => {
             app.ui.dialog = Some(crate::dialogs::Dialog::new("menus", json!({"query": ""})));
             Ok(Value::Null)
@@ -649,6 +660,24 @@ fn run_ui_part1(app: &mut DesignApp, id: &str, p: &Value) -> Option<Result<Value
             app.ui.dialog = Some(crate::dialogs::Dialog::new("userDictionary", json!({"word": ""})));
             Ok(Value::Null)
         }
+        "app.eyedropperOptions" => {
+            app.ui.dialog = Some(crate::dialogs::eyedropper_form::dialog(app, json!({})));
+            Ok(Value::Null)
+        }
+        "app.colorThemeOptions" => {
+            app.ui.dialog = Some(crate::dialogs::color_theme_form::dialog(app, json!({})));
+            Ok(Value::Null)
+        }
+        "app.colorThemePanel" => crate::panels::color_theme::open(app),
+        "app.colorThemePick" => Ok(crate::panels::color_theme::pick(app, p.get("on").and_then(Value::as_bool))),
+        // The Eyedropper's clicks for the keyboard, on what is selected.
+        "app.eyedropperPickUp" | "app.eyedropperApply" => {
+            if let Some(Err(why)) = super::state::eyedropper_on_selection(app, id) {
+                return Some(Err(crate::i18n::tr(&app.ui.language, &why).to_owned()));
+            }
+            let target = if app.ui.stroke_front { "stroke" } else { "fill" };
+            app.run(if id == "app.eyedropperPickUp" { "eyedropper.pickUp" } else { "eyedropper.apply" }, json!({"target": target}))
+        }
         "app.qrCode" => {
             app.ui.dialog = Some(crate::dialogs::Dialog::new("qrCode", json!({})));
             Ok(Value::Null)
@@ -699,17 +728,11 @@ fn run_ui_part1(app: &mut DesignApp, id: &str, p: &Value) -> Option<Result<Value
                 Ok(Value::Null)
             }
         },
-        "app.loadSwatches" => {
-            if let Some(path) = p.get("path").and_then(Value::as_str) {
-                return Some(app.run("swatch.load", json!({"path": path})));
-            }
-            let request = app.import_request("swatches");
-            if let Some(open) = app.services.open_async.as_mut() {
-                open(request);
-                return Some(Ok(Value::Null));
-            }
-            app.ask_open("swatches", Bound::Document, |app, path| app.run("swatch.load", json!({"path": path})))
-        }
+        "app.loadSwatches" => crate::app::swatch_files::load(app, p),
+        "app.importSwatchesDialog" => match p.get("path").and_then(Value::as_str) {
+            Some(path) => crate::dialogs::import_swatches::open(app, crate::app::swatch_files::FileSource::Path(path.to_owned())),
+            None => crate::app::swatch_files::choose_import(app),
+        },
         _ => return None,
     })
 }
@@ -755,23 +778,7 @@ fn run_ui_part2(app: &mut DesignApp, id: &str, p: &Value) -> Option<Result<Value
         "app.loadCellStyles" => app.pick_styles("cell"),
         "app.loadTableStyles" => app.pick_styles("table"),
         "app.loadTableAndCellStyles" => app.pick_styles("tableAndCell"),
-        "app.saveSwatches" => {
-            let Some(path) = p.get("path").and_then(Value::as_str).map(str::to_string) else {
-                let p = p.clone();
-                return Some(app.ask_save("Swatches.ase", Bound::Document, move |app, path| {
-                    run_ui(app, "app.saveSwatches", &with_path(&p, "path", path)).unwrap_or(Ok(Value::Null))
-                }));
-            };
-            let r = match app.run("swatch.save", json!({})) {
-                Ok(r) => r,
-                Err(e) => return Some(Err(e)),
-            };
-            let bytes = designcraft_engine::cmd::base64_decode(r["base64"].as_str().unwrap_or_default());
-            match app.services.write.as_mut() {
-                Some(w) => w(&path, &bytes).map(|_| json!({"path": path, "bytes": bytes.len()})),
-                None => Err("no writer".into()),
-            }
-        }
+        "app.saveSwatches" => crate::app::swatch_files::save(app, p),
         "app.storyEditor" => {
             let target = app.session.active().and_then(|st| {
                 let story = p.get("story").and_then(Value::as_u64).map(designcraft_doc::StoryId).or_else(|| {
@@ -803,6 +810,7 @@ fn run_ui_part2(app: &mut DesignApp, id: &str, p: &Value) -> Option<Result<Value
             app.ui.dialog = Some(crate::dialogs::Dialog::new("findChange", json!({})));
             Ok(Value::Null)
         }
+        "app.findColor" => crate::dialogs::find_color::open(app, p),
         "app.loadGlyphInFind" => match load_glyph(app, p) {
             Ok(glyph) => {
                 // An open Find/Change keeps what it holds and turns to its Glyph page; else it opens there.
@@ -1269,9 +1277,15 @@ fn run_ui_part3(app: &mut DesignApp, id: &str, p: &Value) -> Option<Result<Value
             Ok(json!(app.session.active_index()))
         }
         "app.layerOptionsDialog" => crate::dialogs::open_layer_options(app, p.get("id").and_then(Value::as_u64)).map(|()| Value::Null),
+        "app.newColorSwatchDialog" => crate::dialogs::open_new_swatch(app, p),
+        "app.mixedInkDialog" => crate::dialogs::swatch_forms::open_mixed_ink(app, p),
+        "app.mixedInkGroupDialog" => crate::dialogs::mixed_ink_groups::open(app, p),
+        "app.mixedInkGroupOptions" => crate::dialogs::mixed_ink_groups::open_options(app, p),
         "app.swatchOptionsDialog" => {
             crate::dialogs::open_swatch_options(app, p.get("name").and_then(Value::as_str).unwrap_or("")).map(|()| Value::Null)
         }
+        "app.deleteSwatchDialog" => crate::dialogs::delete_swatch::open(app, p),
+        "app.newColorGroupDialog" => crate::dialogs::new_color_group::open(app, p),
         "app.colorGroupOptionsDialog" => {
             crate::dialogs::open_color_group_options(app, p.get("name").and_then(Value::as_str).unwrap_or("")).map(|()| Value::Null)
         }
@@ -1324,29 +1338,7 @@ fn run_ui_part3(app: &mut DesignApp, id: &str, p: &Value) -> Option<Result<Value
 /// One slice of the UI commands: `None` if `id` isn't one of them.
 fn run_ui_part4(app: &mut DesignApp, id: &str, p: &Value) -> Option<Result<Value, String>> {
     Some(match id {
-        "view.proofColors" => {
-            app.ui.proof_colors = p.get("on").and_then(Value::as_bool).unwrap_or(!app.ui.proof_colors);
-            app.canvas.shown = None;
-            Ok(json!(app.ui.proof_colors))
-        }
-        "view.proofSetup" => {
-            if let Some(t) = p.get("target").and_then(Value::as_str) {
-                let Some(t) = designcraft_color::cms::ProofTarget::parse(t) else { return Some(Err(format!("unknown proof target `{t}`"))) };
-                app.ui.proof_setup.target = t;
-                app.ui.proof_colors = true;
-            }
-            if let Some(i) = p.get("intent").and_then(Value::as_str) {
-                let Some(i) = designcraft_color::cms::Intent::parse(i) else { return Some(Err(format!("unknown intent `{i}`"))) };
-                app.ui.proof_setup.intent = i;
-            }
-            match p.get("simulatePaper") {
-                Some(Value::Bool(b)) => app.ui.proof_setup.simulate_paper = *b,
-                Some(Value::String(s)) if s == "toggle" => app.ui.proof_setup.simulate_paper = !app.ui.proof_setup.simulate_paper,
-                _ => {}
-            }
-            app.canvas.shown = None;
-            Ok(json!({"target": app.ui.proof_setup.target.id(), "simulatePaper": app.ui.proof_setup.simulate_paper, "on": app.ui.proof_colors}))
-        }
+        "view.proofColors" | "view.proofSetup" | "app.proofSetupDialog" => crate::soft_proof::command(app, id, p),
         "app.colorSettings" => {
             let f = app.session.execute("color.settings", &json!({})).unwrap_or_default();
             app.ui.dialog = Some(crate::dialogs::Dialog::new("colorSettings", f));
@@ -1550,10 +1542,25 @@ fn run_ui_part4(app: &mut DesignApp, id: &str, p: &Value) -> Option<Result<Value
 /// One slice of the UI commands: `None` if `id` isn't one of them.
 fn run_ui_part5(app: &mut DesignApp, id: &str, p: &Value) -> Option<Result<Value, String>> {
     Some(match id {
+        "app.colorEntryMode" => crate::panels::swatches::set_mode(app, p.get("mode").and_then(Value::as_str)),
+        "app.colorSlidersTandem" => {
+            app.ui.color_sliders_tandem = p.get("on").and_then(Value::as_bool).unwrap_or(!app.ui.color_sliders_tandem);
+            Ok(json!({"on": app.ui.color_sliders_tandem}))
+        }
+        "app.gradientStop" => crate::gradient_stop::select_command(app, p),
+        "app.gradientStopSwatch" => match p.get("swatch").and_then(Value::as_str) {
+            Some(name) => crate::gradient_stop::take_swatch(app, name),
+            None => Err("missing swatch".to_owned()),
+        },
+        "app.gradientPanelOptions" => {
+            app.ui.gradient_panel_options = p.get("show").and_then(Value::as_bool).unwrap_or(!app.ui.gradient_panel_options);
+            Ok(json!({"show": app.ui.gradient_panel_options}))
+        }
         "app.formattingAffectsText" => {
             app.ui.formatting_affects_text = p.get("on").and_then(Value::as_bool).unwrap_or(!app.ui.formatting_affects_text);
             Ok(json!({"on": app.ui.formatting_affects_text}))
         }
+        "swatches.view" => crate::panels::swatches::set_view(app, p),
         "window.richBlack" => {
             app.ui.rich_black = p.get("on").and_then(Value::as_bool).unwrap_or(!app.ui.rich_black);
             app.canvas.shown = None;

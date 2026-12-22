@@ -17,6 +17,12 @@ impl Lab {
     pub const fn new(l: f32, a: f32, b: f32) -> Self {
         Self { l, a, b }
     }
+    /// The values of a stored colour ([`crate::Color::Lab`]) for conversion: each within its
+    /// range, 0 for a value that isn't a number (a document file can hold anything).
+    pub fn stored(l: f32, a: f32, b: f32) -> Self {
+        let within = |v: f32, min: f32, max: f32| if v.is_nan() { 0.0 } else { v.clamp(min, max) };
+        Self { l: within(l, 0.0, 100.0), a: within(a, -128.0, 127.0), b: within(b, -128.0, 127.0) }
+    }
     /// Chroma (C*ab).
     pub fn chroma(&self) -> f32 {
         self.a.hypot(self.b)
@@ -112,9 +118,6 @@ pub fn lab_to_srgb(lab: Lab) -> [f32; 3] {
 /// Linear-light sRGB (for simulations that work on linear RGB).
 pub fn srgb_linear(rgb: [f32; 3]) -> [f32; 3] {
     rgb.map(srgb_to_linear)
-}
-pub(crate) fn mat_mul(m: &[[f32; 3]; 3], v: [f32; 3]) -> [f32; 3] {
-    mul(m, v)
 }
 
 /// CIE76 colour difference.

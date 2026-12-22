@@ -33,6 +33,8 @@ pub(crate) struct FontUse {
     /// Every face text was set in, by id, for messages.
     named: BTreeMap<u32, FaceRef>,
     whole: Vec<WholeFont>,
+    /// The faces asked for whole that stay subsets.
+    subsets: Vec<String>,
 }
 
 struct UsedFace {
@@ -57,6 +59,11 @@ impl FontUse {
 }
 
 impl FontUse {
+    /// The faces the options asked for whole that the file holds as subsets, each once.
+    pub(crate) fn take_subsets(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.subsets)
+    }
+
     /// The family and style of the face with `id`.
     pub(crate) fn name(&self, id: u32) -> Option<String> {
         self.named.get(&id).map(|face| format!("{} {}", face.family, face.style))
@@ -172,20 +179,20 @@ impl Exporter<'_> {
             if !asked && !no_subsetting {
                 continue;
             }
-            let subset = |why: &str| format!("`{} {}` was embedded as a subset: {why}", face.family, face.style);
             if face.restricted_licence() || face.bitmap_only() {
                 if asked {
-                    self.warn(subset("its licence doesn't allow embedding it whole"));
+                    self.keep_subset(&face, asked, "its licence doesn't allow embedding it whole");
                 }
                 continue;
             }
             // The flattener writes the pages again, with the glyphs they show.
             if self.opts.standard.flattens() {
-                self.warn(subset(&format!("a {} file holds only the glyphs its pages show", self.opts.standard.label())));
+                let why = format!("a {} file holds only the glyphs its pages show", self.opts.standard.label());
+                self.keep_subset(&face, asked, &why);
                 continue;
             }
             if !all_outlines(&face, total) {
-                self.warn(subset("whole embedding isn't available for this font format"));
+                self.keep_subset(&face, asked, "whole embedding isn't available for this font format");
                 continue;
             }
             let chars = self.reverse_cmap(&face);
@@ -194,7 +201,7 @@ impl Exporter<'_> {
             // Text in a font krilla doesn't take is drawn as outlines, with a warning of its own.
             let Some((first, _)) = fonts.first() else { continue };
             let Some(whole) = tried_whole(first.clone(), total, &chars) else {
-                self.warn(subset("a glyph this document doesn't use can't be embedded"));
+                self.keep_subset(&face, asked, "a glyph this document doesn't use can't be embedded");
                 continue;
             };
             for (font, drawn) in fonts {
@@ -203,6 +210,15 @@ impl Exporter<'_> {
             if !self.font_use.whole.contains(&whole) {
                 self.font_use.whole.push(whole);
             }
+        }
+    }
+
+    /// Warns that `face` stays a subset, and names it in the report when the options `asked` for it whole.
+    fn keep_subset(&mut self, face: &FontFace, asked: bool, why: &str) {
+        let name = format!("{} {}", face.family, face.style);
+        self.warn(format!("`{name}` was embedded as a subset: {why}"));
+        if asked && !self.font_use.subsets.contains(&name) {
+            self.font_use.subsets.push(name);
         }
     }
 

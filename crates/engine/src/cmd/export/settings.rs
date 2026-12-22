@@ -11,7 +11,7 @@ use designcraft_doc::page_range::{PageNumbering, resolve_page_range};
 use designcraft_doc::{Document, OutputKind, OutputParams};
 use serde_json::{Map, Value};
 
-use super::pdf::{check_pdf_options, without_nulls};
+use super::pdf::{check_export_options, check_pdf_options, exported_part, without_nulls};
 use super::presets::{DESCRIPTION, built_in_settings, find, not_available, preset_names, unknown_preset};
 use super::{EngineError, Result, Session, bad};
 use crate::cmd::book::unmergeable;
@@ -21,12 +21,15 @@ use crate::presets::Source;
 pub const PDF_KEYS: &[&str] = &[
     "spreads",
     "bleed",
+    "slug",
     "marks",
     "standard",
     "compatibility",
     "compressImages",
     "compression",
     "output",
+    "allSpotsToProcess",
+    "simulateOverprint",
     "flatten",
     "ignoreSpreadOverrides",
     "tagged",
@@ -52,12 +55,14 @@ pub const PDF_KEYS: &[&str] = &[
 pub const PRINT_KEYS: &[&str] = &[
     "spreads",
     "bleed",
+    "slug",
     "marks",
     "standard",
     "compatibility",
     "compressImages",
     "compression",
     "output",
+    "allSpotsToProcess",
     "flatten",
     "ignoreSpreadOverrides",
     "tagged",
@@ -65,19 +70,47 @@ pub const PRINT_KEYS: &[&str] = &[
     "collate",
     "duplex",
     "scaling",
+    "colorMode",
+    "textAsBlack",
+    "colorManagement",
+    "proofResolution",
     "grayscale",
     "sequence",
     "reverseOrder",
+    "sendData",
+    "outputResolution",
+    "fonts",
+    "asBitmap",
+    "bitmapResolution",
+    "pagesPerJob",
+    "layers",
+    "nonPrinting",
+    "printBlankPages",
+    "guides",
+    "inks",
+    "flip",
+    "negative",
+    "plateResolution",
+    "separationsOutput",
+    "simulateOverprint",
+    "paper",
+    "orientation",
+    "position",
+    "scale",
+    "tile",
+    "thumbnails",
 ];
 
 /// Keys chosen for one job or one machine, never stored. `media` is `file.print`'s paper key;
 /// `file.exportPdf`'s interactive-media flag of the same name is in [`PDF_KEYS`].
-const PER_JOB_KEYS: &[&str] = &[
+pub(super) const PER_JOB_KEYS: &[&str] = &[
     "path",
     "parentPages",
     "separateSizes",
     "passThrough",
     "tileZeroPoint",
+    "paperSize",
+    "imageable",
     "pages",
     "pageNumbering",
     "layouts",
@@ -104,6 +137,12 @@ const PER_JOB_KEYS: &[&str] = &[
 /// Whether `key` is chosen for one job of `kind`, so nothing stores it.
 pub(super) fn per_job(kind: OutputKind, key: &str) -> bool {
     PER_JOB_KEYS.contains(&key) && !keys(kind).contains(&key)
+}
+
+/// The keys of `file.print` a document or preset keeps ([`PRINT_KEYS`]): what a dialog or a preset store takes of a job's
+/// parameters.
+pub fn print_stored_keys() -> &'static [&'static str] {
+    PRINT_KEYS
 }
 
 /// The keys `kind` keeps.
@@ -158,11 +197,23 @@ pub fn from_params(s: &Session, kind: OutputKind, id: &str, v: &Value, unknown: 
     for k in dropped {
         m.remove(&k);
     }
-    let obj = Value::Object(m.clone());
-    check_pdf_options(s, id, &obj, 1)?;
+    let mut obj = Value::Object(m.clone());
     if kind == OutputKind::Print {
+        obj = crate::cmd::print::color::ColorPlan::parse(id, &obj)?.apply(&obj);
+    }
+    if kind == OutputKind::PdfExport {
+        check_export_options(s, id, &obj, 1)?;
+    } else {
+        check_pdf_options(s, id, &exported_part(&obj), 1)?;
+        crate::cmd::print::scope::scope(id, &obj)?;
+        crate::cmd::print::scope::guides(id, &obj)?;
         let spreads = obj.get("spreads").and_then(Value::as_bool).unwrap_or(false);
         crate::cmd::print::PageOrder::parse(id, &obj, spreads)?;
+        crate::cmd::print::bool_opt(id, &obj, "printBlankPages", true)?;
+        crate::cmd::print::bitmap::resolution(id, &obj)?;
+        crate::cmd::print::groups::pages_per_job(id, &obj)?;
+        crate::cmd::print::separation::Separation::parse(id, &obj)?;
+        crate::cmd::print::paper::SheetKeys::parse(id, &obj)?;
         crate::cmd::print::build_job(id, &obj, String::new(), None)?;
     }
     Ok(OutputParams(m))
@@ -261,7 +312,7 @@ pub(crate) fn effective_params_with(stored: Stored<'_>, id: &str, kind: OutputKi
 }
 
 /// The page numbering `p` asks for: `pageNumbering`, absolute when left out.
-fn numbering(id: &str, p: &Value) -> Result<PageNumbering> {
+pub(super) fn numbering(id: &str, p: &Value) -> Result<PageNumbering> {
     match p.get("pageNumbering") {
         None | Some(Value::Null) => Ok(PageNumbering::Absolute),
         Some(Value::String(v)) if v == "absolute" => Ok(PageNumbering::Absolute),
@@ -356,6 +407,14 @@ fn resolve(
     if !given.contains_key("preset") && !given.contains_key("useDocumentSettings") {
         return as_given();
     }
+    let own;
+    let given = match kind {
+        OutputKind::Print => {
+            own = crate::cmd::print::color::without_blank_destination(given);
+            &own
+        }
+        OutputKind::PdfExport => given,
+    };
     let preset = match given.get("preset") {
         None | Some(Value::Null) => None,
         Some(Value::String(name)) => Some(preset_settings(stored.session(), id, kind, name)?),
@@ -387,6 +446,7 @@ fn resolve(
         },
         (None, false) => Map::new(),
     };
+    settle(kind, id, &mut merged, given)?;
     for (k, v) in given {
         if k != "preset" && k != "useDocumentSettings" {
             merge_setting(&mut merged, k, v);
@@ -410,7 +470,9 @@ fn preset_settings(s: &Session, id: &str, kind: OutputKind, name: &str) -> Resul
     Ok((PresetUse { name, source, ignored, unmerged: Vec::new() }, settings.0))
 }
 
-/// The settings `stored` in `origin`, as the base `given`'s keys merge over. A stored value
+/// The settings `stored` in `origin`, as the base `given`'s keys merge over. They are checked as the command their kind
+/// is stored for reads them, whichever command `id` uses them. A booklet takes fewer of them and leaves the others out
+/// itself, so they can't stop it. A stored value
 /// this build refuses (a profile that isn't installed, say) is refused only while it stays in
 /// effect: when `given`'s keys of `kind` replace or remove it, the stored settings are the base as
 /// they are, and the later merge of `given` leaves the result valid.
@@ -422,21 +484,43 @@ fn stored_base(
     given: &Map<String, Value>,
     origin: &str,
 ) -> Result<Map<String, Value>> {
-    let err = match from_params(s, kind, id, &Value::Object(stored.clone()), Unknown::Refuse) {
+    let command = match kind {
+        OutputKind::PdfExport => "file.exportPdf",
+        OutputKind::Print => "file.print",
+    };
+    let err = match from_params(s, kind, command, &Value::Object(stored.clone()), Unknown::Refuse) {
         Ok(settings) => return Ok(settings.0),
         Err(e) => e,
     };
     // Only `given`'s keys of `kind` merge here: its per-job keys aren't settings, and a stored key
     // this build doesn't know stays in the trial so it is still refused.
     let mut trial = stored.clone();
+    settle(kind, id, &mut trial, given)?;
     for (k, v) in given {
         if k != "preset" && k != "useDocumentSettings" && keys(kind).contains(&k.as_str()) {
             merge_setting(&mut trial, k, v);
         }
     }
-    match from_params(s, kind, id, &Value::Object(trial), Unknown::Refuse) {
+    if id == super::booklet::ID {
+        let print = given.get("print") == Some(&Value::Bool(true));
+        trial.retain(|k, _| super::booklet::uses(k, print));
+    }
+    match from_params(s, kind, command, &Value::Object(trial), Unknown::Refuse) {
         Ok(_) => Ok(stored.clone()),
-        Err(_) => Err(from_origin(err, origin)),
+        Err(_) => Err(from_origin(err, id, origin)),
+    }
+}
+
+/// Takes out of the stored settings `base` of `kind` what `given` chooses another way. Only printing
+/// has settings that say one thing in two keys; to another command its keys mean nothing.
+fn settle(kind: OutputKind, id: &str, base: &mut Map<String, Value>, given: &Map<String, Value>) -> Result<()> {
+    match kind {
+        OutputKind::Print => {
+            crate::cmd::print::color::settle_stored(id, base, given)?;
+            crate::cmd::print::paper::settle_stored(base, given);
+            Ok(())
+        }
+        OutputKind::PdfExport => Ok(()),
     }
 }
 
@@ -480,11 +564,11 @@ fn merge(base: &mut Map<String, Value>, key: &str, v: &Value) {
     base.insert(key.to_string(), v.clone());
 }
 
-/// Refusal `e` of stored settings, saying where the value came from.
-fn from_origin(e: EngineError, origin: &str) -> EngineError {
+/// Refusal `e` of stored settings by command `id`, saying where the value came from.
+fn from_origin(e: EngineError, id: &str, origin: &str) -> EngineError {
     let note = format!(" (from {origin})");
     match e {
-        EngineError::BadParams { cmd, msg } => EngineError::BadParams { cmd, msg: msg + &note },
+        EngineError::BadParams { msg, .. } => EngineError::BadParams { cmd: id.into(), msg: msg + &note },
         e => EngineError::Other(format!("{e}{note}")),
     }
 }

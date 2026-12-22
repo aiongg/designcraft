@@ -90,7 +90,15 @@ fn transparent_without(d: &Document, cache: &Cache, opts: &PdfOptions, si: usize
     let exported = |page: &usize| opts.spreads || opts.pages.as_ref().is_none_or(|pages| pages.contains(page));
     let pages: Vec<usize> = on_spread.filter(exported).collect();
     let count = pages.len();
-    let opts = PdfOptions { pages: Some(pages), bleed: opts.bleed, output: opts.output.clone(), compress: false, ..PdfOptions::default() };
+    let opts = PdfOptions {
+        pages: Some(pages),
+        bleed: opts.bleed,
+        bleed_override: opts.bleed_override,
+        slug: opts.slug,
+        output: opts.output.clone(),
+        compress: false,
+        ..PdfOptions::default()
+    };
     let pdf = crate::cmd::pdf_to_analyze(&rest, cache, &opts, si)?;
     let settings = designcraft_doc::FlattenerSettings::default();
     Ok((0..count).any(|page| designcraft_pdf::analyze_page(&pdf, page, &settings).map_or(true, |p| p.transparent)))

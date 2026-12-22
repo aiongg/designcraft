@@ -152,6 +152,7 @@ fn every_command_that_reads_a_path_is_refused_outside_the_read_root() {
         ("media.options", json!({"poster": {"path": outside("pic.png")}})),
         ("color.loadProfile", json!({"path": outside("profile.icc")})),
         ("swatch.load", json!({"path": outside("swatches.ase")})),
+        ("swatch.read", json!({"path": outside("swatches.ase")})),
         ("library.open", json!({"path": outside("lib.json")})),
         ("book.open", json!({"path": outside("lib.json")})),
         ("file.idmlCheck", json!({"path": outside("lib.json")})),

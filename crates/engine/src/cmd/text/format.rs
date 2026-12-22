@@ -1,9 +1,6 @@
 use super::asian::bool_param;
-use super::caret::hit_byte_with;
 use super::story::selection_attrs;
-use super::{
-    CellAddr, CharAttrs, ParaAttrs, Result, Session, StoryId, TextSel, Value, bad, compose, floor_char_boundary, id_param, json, ok, point_param,
-};
+use super::{CellAddr, CharAttrs, ParaAttrs, Result, Session, StoryId, TextSel, Value, bad, id_param, json, ok, point_param};
 
 /// The Eyedropper with text selected: the formatting of the text under `point` in `frame` goes to
 /// the selection, as InDesign's does (character style and overrides on the selected characters,
@@ -12,21 +9,18 @@ pub(super) fn pick_up_format(s: &mut Session, p: &Value) -> Result<Value> {
     const ID: &str = "type.pickUpFormat";
     let frame = id_param(p, "frame").ok_or_else(|| bad(ID, "missing frame"))?;
     let pt = point_param(p, "point").ok_or_else(|| bad(ID, "missing point"))?;
-    let (sid, b, cell) = hit_byte_with(s, frame, pt, compose::hit_char).ok_or_else(|| super::caret::miss(s, frame, pt, ID))?;
+    let (sid, at, cell) = super::char_under(s, frame, pt, ID)?;
+    let paragraph_only = super::bool_or(p, "paragraphOnly", false);
     let st = s.doc()?;
     let sel = st.selection.text.ok_or_else(|| bad(ID, "select the text to format"))?;
     let src = st.doc.text_story(sid, cell).ok_or(designcraft_doc::DocError::NoStory(sid))?;
-    let b = floor_char_boundary(&src.text, b);
-    // The character under the pointer (at the end of a line, the one before it).
-    let at = if b >= src.text.len() || src.text[b..].starts_with('\n') { b.saturating_sub(1) } else { b };
-    let at = floor_char_boundary(&src.text, at);
-    let chars = src.char_format_at(at).clone();
+    let chars = src.char_format_of(at).clone();
     let para = src.paras.get(src.para_at(at)).cloned().ok_or(designcraft_doc::DocError::NoStory(sid))?;
     let (a, e) = (sel.anchor.min(sel.focus), sel.anchor.max(sel.focus));
     s.typing_format = None;
     s.edit(|d, _| {
         let story = d.text_story_mut(sel.story, sel.cell).ok_or(designcraft_doc::DocError::NoStory(sel.story))?;
-        if e > a {
+        if e > a && !paragraph_only {
             story.format_chars(a..e, |f| *f = chars.clone());
         }
         story.format_paras(a..e, |f| {
@@ -793,34 +787,91 @@ pub(crate) fn drop_typing_char_style(s: &mut Session, name: &str) {
     }
 }
 
-/// A swatch promoted to a named color keeps any not-yet-inserted text pointing at it.
-pub(crate) fn rename_typing_swatch(s: &mut Session, from: &str, to: &str) {
+/// Not-yet-inserted text follows a change of swatch names: `to` gives the new name of each swatch
+/// that changed, or none for one that is gone, whose text takes the color it is typed into. All
+/// names change at once, so one may take the name another had.
+pub(crate) fn follow_typing_swatches(s: &mut Session, to: &std::collections::BTreeMap<String, Option<String>>) {
     let Some(uid) = s.active().map(|st| st.uid) else { return };
-    if let Some(pending) = &mut s.typing_format
-        && pending.doc == uid
-    {
-        for name in [&mut pending.attrs.fill, &mut pending.attrs.stroke, &mut pending.attrs.underline_color, &mut pending.attrs.strikethrough_color]
-            .into_iter()
-            .flatten()
-        {
-            if name == from {
-                *name = to.to_string();
+    if let Some(pending) = s.typing_format.as_mut().filter(|p| p.doc == uid) {
+        let a = &mut pending.attrs;
+        for slot in [&mut a.fill, &mut a.stroke, &mut a.underline_color, &mut a.strikethrough_color] {
+            if let Some(new) = slot.as_ref().and_then(|name| to.get(name)) {
+                slot.clone_from(new);
             }
         }
     }
 }
 
+/// A swatch promoted to a named color keeps any not-yet-inserted text pointing at it.
+pub(crate) fn rename_typing_swatch(s: &mut Session, from: &str, to: &str) {
+    follow_typing_swatches(s, &std::collections::BTreeMap::from([(from.to_string(), Some(to.to_string()))]));
+}
+
 fn swapped_colors(cp: &designcraft_doc::CharProps) -> CharAttrs {
+    let placed = cp.fill_gradient != cp.stroke_gradient;
     CharAttrs {
         fill: Some(cp.stroke.clone()),
         fill_tint: Some(cp.stroke_tint),
         stroke: Some(cp.fill.clone()),
         stroke_tint: Some(cp.fill_tint),
+        fill_gradient: placed.then_some(cp.stroke_gradient),
+        stroke_gradient: placed.then_some(cp.fill_gradient),
         ..Default::default()
     }
 }
 
-/// Resolve each paragraph/run before editing: a mixed selection must not take the first run's colors.
+/// Calls `f` with each run of `story` in `within`, by the index of its paragraph: a run ends with its paragraph, whose
+/// style can set what the run doesn't.
+pub(super) fn each_run<'a>(
+    story: &'a designcraft_doc::Story,
+    within: &std::ops::Range<usize>,
+    mut f: impl FnMut(usize, std::ops::Range<usize>, &'a designcraft_doc::CharFormat),
+) {
+    let mut runs = story.runs().peekable();
+    for (pi, para) in story.para_ranges().into_iter().enumerate() {
+        let start = para.start.max(within.start);
+        let end = para.end.saturating_add(1).min(story.len()).min(within.end);
+        if start >= end {
+            continue;
+        }
+        while let Some((range, format)) = runs.peek() {
+            if range.end <= start {
+                runs.next();
+                continue;
+            }
+            if range.start >= end {
+                break;
+            }
+            f(pi, start.max(range.start)..end.min(range.end), format);
+            if range.end > end {
+                break;
+            }
+            runs.next();
+        }
+    }
+}
+
+/// The runs of `target` with their resolved attributes. An empty story has one, for the format typing takes.
+pub(super) fn resolved_runs(d: &designcraft_doc::Document, target: &Target) -> Result<Vec<(std::ops::Range<usize>, designcraft_doc::CharProps)>> {
+    let missing = || designcraft_doc::DocError::NoStory(target.story);
+    let story = d.text_story(target.story, target.cell).ok_or_else(missing)?;
+    if story.is_empty() {
+        let (_, base) = d.styles.resolve_para(story.paras.first().ok_or_else(missing)?);
+        return Ok(vec![(target.range.clone(), d.styles.resolve_char(&base, story.char_format_at(0)))]);
+    }
+    let (mut looks, mut base) = (Vec::new(), None);
+    each_run(story, &target.range, |pi, range, format| {
+        if base.as_ref().is_none_or(|(of, _)| *of != pi) {
+            base = story.paras.get(pi).map(|pf| (pi, d.styles.resolve_para(pf).1));
+        }
+        if let Some((_, base)) = &base {
+            looks.push((range, d.styles.resolve_char(base, format)));
+        }
+    });
+    Ok(looks)
+}
+
+/// Resolved before editing: a mixed selection must not take the first run's colors.
 pub(super) fn swap_fill_stroke(s: &mut Session, _p: &Value) -> Result<Value> {
     const ID: &str = "type.swapFillStroke";
     let targets = format_targets(s);
@@ -833,45 +884,15 @@ pub(super) fn swap_fill_stroke(s: &mut Session, _p: &Value) -> Result<Value> {
         let pf = story.paras.get(story.para_at(target.range.start)).ok_or_else(|| bad(ID, "missing paragraph"))?;
         let (_, base) = st.doc.styles.resolve_para(pf);
         let cp = st.doc.styles.resolve_char(&base, &effective_char_format(s, target)?);
-        return format_chars(s, &json!({"fill": cp.stroke, "fillTint": cp.stroke_tint, "stroke": cp.fill, "strokeTint": cp.fill_tint}));
+        return format_chars(s, &serde_json::to_value(swapped_colors(&cp)).unwrap_or_default());
     }
     let mut edits = Vec::new();
     let d = &s.doc()?.doc;
     for target in targets {
-        let story = d.text_story(target.story, target.cell).ok_or(designcraft_doc::DocError::NoStory(target.story))?;
-        if story.is_empty() {
-            let pf = story.paras.first().ok_or_else(|| bad(ID, "missing paragraph"))?;
-            let (_, base) = d.styles.resolve_para(pf);
-            let attrs = swapped_colors(&d.styles.resolve_char(&base, story.char_format_at(0)));
+        for (range, look) in resolved_runs(d, &target)? {
+            let attrs = swapped_colors(&look);
             validate_char_fill(d, &attrs, ID)?;
-            edits.push((target, attrs));
-            continue;
-        }
-        let mut runs = story.runs().peekable();
-        for (pi, para) in story.para_ranges().into_iter().enumerate() {
-            let start = para.start.max(target.range.start);
-            let end = para.end.saturating_add(1).min(story.len()).min(target.range.end);
-            if start >= end {
-                continue;
-            }
-            let pf = story.paras.get(pi).ok_or_else(|| bad(ID, "missing paragraph"))?;
-            let (_, base) = d.styles.resolve_para(pf);
-            while let Some((range, format)) = runs.peek() {
-                if range.end <= start {
-                    runs.next();
-                    continue;
-                }
-                if range.start >= end {
-                    break;
-                }
-                let attrs = swapped_colors(&d.styles.resolve_char(&base, format));
-                validate_char_fill(d, &attrs, ID)?;
-                edits.push((Target { range: start.max(range.start)..end.min(range.end), ..target.clone() }, attrs));
-                if range.end > end {
-                    break;
-                }
-                runs.next();
-            }
+            edits.push((Target { range, ..target.clone() }, attrs));
         }
     }
     s.edit(|d, _| {
@@ -951,6 +972,12 @@ pub(super) fn link_style(s: &mut Session, p: &Value, bold: bool) -> Result<Value
 
 pub(crate) fn format_targets_pub(s: &Session) -> Vec<Target> {
     format_targets(s)
+}
+
+/// The text character formatting goes to: the selected cells' texts, else the text selection, else the
+/// whole stories of the selected text frames, each once. A caret is an empty range.
+pub fn format_ranges(s: &Session) -> Vec<(StoryId, Option<CellAddr>, std::ops::Range<usize>)> {
+    format_targets(s).into_iter().map(|t| (t.story, t.cell, t.range)).collect()
 }
 
 #[cfg(test)]
@@ -1068,6 +1095,40 @@ mod text_color_tests {
         let story = s.doc().unwrap().doc.story(designcraft_doc::StoryId(sid)).unwrap().clone();
         assert_eq!(story.format_after(0).over.stroke.as_deref(), r["swatch"].as_str());
         assert_eq!(s.doc().unwrap().history.undo.len(), 3, "the frame, then one undo step per colour");
+    }
+
+    /// `object.gradient` on selected text gives the selected characters a gradient fill (the frame
+    /// keeps its own); a later edit starts from the text's gradient.
+    #[test]
+    fn a_gradient_goes_to_the_selected_text() {
+        let mut s = Session::new();
+        s.execute("file.new", &json!({})).unwrap();
+        let r = s.execute("frame.create", &json!({"rect": [72, 72, 300, 200], "content": "text", "text": "colour me", "caret": false})).unwrap();
+        let (fid, sid) = (r["id"].as_u64().unwrap(), r["story"].as_u64().unwrap());
+        let frame_fill = |s: &Session| s.doc().unwrap().doc.item(designcraft_doc::ItemId(fid)).unwrap().fill.swatch.clone();
+        let before = frame_fill(&s);
+        s.execute("text.select", &json!({"story": sid, "anchor": 0, "focus": 6})).unwrap();
+        let stops = json!([{"location": 0, "color": "#ff0000"}, {"location": 100, "color": "#0000ff"}]);
+        let r = s.execute("object.gradient", &json!({"stops": stops})).unwrap();
+        let name = r["swatch"].as_str().unwrap().to_string();
+        let d = &s.doc().unwrap().doc;
+        assert!(designcraft_color::swatch::resolve_gradient(&d.swatches, &name).is_some(), "{name} is a gradient");
+        let story = d.story(designcraft_doc::StoryId(sid)).unwrap();
+        assert_eq!(story.format_after(0).over.fill.as_deref(), Some(name.as_str()), "the selected characters");
+        assert_ne!(story.format_after(7).over.fill.as_deref(), Some(name.as_str()), "not the rest");
+        assert_eq!(frame_fill(&s), before, "the frame keeps its fill");
+        // Radial from the panel: the same stops, now radial, still on the text.
+        let r = s.execute("object.gradient", &json!({"kind": "radial"})).unwrap();
+        assert_eq!(r["kind"], "radial");
+        assert_eq!(r["stops"].as_array().unwrap().len(), 2, "the text's stops are kept");
+        let story = s.doc().unwrap().doc.story(designcraft_doc::StoryId(sid)).unwrap();
+        assert_eq!(story.format_after(0).over.fill.as_deref(), r["swatch"].as_str());
+        // A frame selected with `text`: the whole story.
+        s.execute("selection.set", &json!({"ids": [fid]})).unwrap();
+        let r = s.execute("object.gradient", &json!({"stops": stops, "target": "stroke", "text": true})).unwrap();
+        let story = s.doc().unwrap().doc.story(designcraft_doc::StoryId(sid)).unwrap();
+        assert_eq!(story.format_after(8).over.stroke.as_deref(), r["swatch"].as_str());
+        assert_eq!(frame_fill(&s), before);
     }
 }
 

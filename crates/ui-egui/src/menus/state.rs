@@ -24,17 +24,38 @@ pub(super) fn window_control_available(app: &DesignApp, id: &str) -> bool {
     app.custom_titlebar || (app.native_menu && id == "window.minimize")
 }
 
+/// Whether a command that uses the Eyedropper on the selection can run, or why not; `None` for the others.
+pub(super) fn eyedropper_on_selection(app: &DesignApp, id: &str) -> Option<Result<(), String>> {
+    use designcraft_engine::cmd::eyedropper;
+    match id {
+        "app.eyedropperPickUp" => Some(eyedropper::can_pick_up_selection(&app.session)),
+        "app.eyedropperApply" => Some(eyedropper::can_apply_to_selection(&app.session)),
+        _ => None,
+    }
+}
+
 /// Whether a UI command that needs a book, a service, a document or a selection can run; `None` for the
 /// commands it doesn't decide. [`enabled`] and [`menu_enabled`] both ask it first.
 fn ui_command_available(app: &DesignApp, id: &str) -> Option<bool> {
     if matches!(id, "app.exportBookPdf" | "app.exportBookIdml") {
         return Some(app.session.book.is_some());
     }
-    if matches!(id, "app.inkManager" | "app.export" | "app.exportIdmlRepair" | super::EXPORT_WITH_PRESET) {
+    if matches!(id, "app.proofSetupDialog" {
+        return Some(app.session.active().is_some() && crate::soft_proof::available());
+    }
+    if id == "view.proofColors" && !crate::soft_proof::available() {
+        return Some(false);
+    }
+    if id == "app.inkManager" | "app.export" | "app.exportIdmlRepair" | super::EXPORT_WITH_PRESET)
+    {
         return Some(app.session.active().is_some());
     }
     if matches!(id, "links.editOriginal" | "links.reveal") {
         return Some(app.services.open_path.is_some() && app.session.active().is_some());
+    }
+    // The Eyedropper on the selection: loaded and with something to act on.
+    if let Some(can) = eyedropper_on_selection(app, id) {
+        return Some(can.is_ok());
     }
     if id == "app.storyEditorTable" {
         return Some(crate::story_editor::visible(app));
@@ -224,10 +245,11 @@ pub fn checked(app: &DesignApp, id: &str, params: &Value) -> Option<bool> {
             _ => return None,
         },
         "view.proofSetup" => match (params.get("target").and_then(Value::as_str), params.get("simulatePaper")) {
-            (Some(t), _) => app.ui.proof_setup.target.id() == t,
+            (Some(t), _) => app.ui.proof_setup.target.id() == t && crate::soft_proof::in_a_menu_row(app),
             (None, Some(_)) => app.ui.proof_setup.simulate_paper,
             _ => return None,
         },
+        "app.proofSetupDialog" => !crate::soft_proof::in_a_menu_row(app),
         "edit.dynamicSpelling" => app.ui.dynamic_spelling,
         "app.language" => app.ui.language == params.get("lang").and_then(Value::as_str).unwrap_or(""),
         "app.flattener" => crate::flattener_choice::export_value(app) == params.get("preset").and_then(Value::as_str).unwrap_or(""),
@@ -291,6 +313,9 @@ pub fn menu_enabled(app: &DesignApp, id: &str) -> bool {
     }
     if id == "app.loadGlyphInFind" {
         return super::run::selected_glyph_char(app).is_some();
+    }
+    if id == "app.findColor" {
+        return app.session.active().is_some() && crate::panels::swatches::picked(app).is_some();
     }
     if let Some(available) = ui_command_available(app, id) {
         return available;
@@ -396,7 +421,13 @@ pub fn menu_item_enabled(app: &DesignApp, id: &str, params: &Value) -> bool {
     {
         return false;
     }
-    menu_enabled(app, id)
+    menu_row_refusal(app, id, params).is_none() && menu_enabled(app, id)
+}
+
+/// Why a menu row can't be chosen, where the row says it (its tooltip and accessible description).
+pub fn menu_row_refusal(app: &DesignApp, id: &str, params: &Value) -> Option<String> {
+    let why = crate::soft_proof::row_refusal(app, id, params)?;
+    Some(crate::i18n::tr(&app.ui.language, why).to_owned())
 }
 
 /// Whether a native menu bar item can be chosen: as in the in-window menus, but the editing
@@ -515,6 +546,31 @@ mod tests {
         app.run("file.new", json!({})).unwrap();
         assert_eq!(menu_enabled(&app, "links.findMissingDialog"), enabled(&app, "links.findMissingDialog"));
         assert!(!menu_enabled(&app, "links.findMissingDialog"), "no missing graphic");
+    }
+
+    /// The Eyedropper's commands for the keyboard are off, and say why, until there is an object or text to load from,
+    /// attributes to give, and a selection that takes them.
+    #[test]
+    fn eyedropper_commands_need_a_source_a_load_and_a_target() {
+        let (pick_up, apply) = ("app.eyedropperPickUp", "app.eyedropperApply");
+        let mut app = DesignApp::new(designcraft_engine::Session::new(), crate::Services::default());
+        app.run("file.new", json!({})).unwrap();
+        let frame = app.run("frame.create", json!({"rect": [0, 0, 100, 100], "content": "text", "text": "a"})).unwrap();
+        app.run("selection.set", json!({"ids": []})).unwrap();
+        assert!(!menu_enabled(&app, pick_up));
+        app.run("selection.set", json!({"ids": [frame["id"]]})).unwrap();
+        assert_eq!((menu_enabled(&app, pick_up), menu_enabled(&app, apply)), (true, false), "nothing is loaded");
+        assert!(app.run(apply, json!({})).unwrap_err().contains("empty"));
+        app.run(pick_up, json!({})).unwrap();
+        assert!(menu_enabled(&app, apply));
+        app.run("selection.set", json!({"ids": []})).unwrap();
+        assert!(!menu_enabled(&app, apply), "nothing takes them");
+        // Type attributes go to text, not to its frame.
+        app.run("text.select", json!({"story": frame["story"], "anchor": 0, "focus": 1})).unwrap();
+        app.run(pick_up, json!({})).unwrap();
+        assert!(menu_enabled(&app, apply));
+        app.run("selection.set", json!({"ids": [frame["id"]]})).unwrap();
+        assert!(!menu_enabled(&app, apply));
     }
 
     #[test]

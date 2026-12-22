@@ -2319,7 +2319,10 @@ mod anchored_content_tests {
             snap: SnapView::OFF,
             unit: Unit::Points,
             stroke_in_front: false,
+            affects_text: false,
             loaded: None,
+            eyedropper: None,
+            color_theme: None,
         }
     }
 

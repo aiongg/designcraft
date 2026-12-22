@@ -146,6 +146,8 @@ fn build() -> designcraft_doc::Result<Document> {
         locked: false,
         named: true,
         hidden: false,
+        imported: false,
+        mixed: None,
     });
     // Styles.
     let serif = |style: &str, size: f64| CharAttrs {

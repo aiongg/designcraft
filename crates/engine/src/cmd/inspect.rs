@@ -50,6 +50,12 @@ fn item_json(it: &Item) -> Value {
         "bounds": [b.x0, b.y0, b.x1, b.y1], "fill": it.fill.swatch, "stroke": {"swatch": it.stroke.swatch, "weight": it.stroke.weight},
         "locked": it.locked, "hidden": it.hidden,
     });
+    for (paint, vector) in [("fill", it.fill.gradient_vector), ("stroke", it.stroke.gradient_vector), ("feather", it.effects.gradient_feather.vector)]
+    {
+        if let Some(vector) = vector {
+            v["gradientVectors"][paint] = json!(vector);
+        }
+    }
     match &it.content {
         Content::Text(t) => {
             v["story"] = json!(t.story.0);

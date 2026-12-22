@@ -13,22 +13,25 @@ mod asian;
 mod caret;
 mod edit;
 pub(crate) mod format;
+pub(crate) mod gradient;
 mod opentype;
 mod story;
 
 use asian::{auto_tcy_cmd, grid_settings_cmd, kenten_cmd, ruby_cmd, shatai_cmd, warichu_cmd};
+pub(crate) use caret::{char_shown_at, char_under, story_of, text_between, validated_story_of};
 use caret::{move_caret, para_bounds, place, release, select_around, select_at, sentence_bounds};
 pub use caret::{next_char, next_word, prev_char, prev_word};
-pub(crate) use caret::{story_of, validated_story_of};
 pub use edit::{PLACEHOLDER, quote_marks};
 use edit::{change_case, delete, delete_surrounding, fill_placeholder, insert};
 pub(crate) use edit::{curl_quotes, delete_selection};
+pub use format::format_ranges;
 pub(crate) use format::{
-    Target, TypingFormat, apply_char_attrs, drop_typing_char_style, effective_char_format, format_chars, format_paras, format_paras_with_options,
-    format_targets, format_targets_pub, justification_order_error, justification_rows_changed, justification_rows_named, rename_typing_char_style,
-    rename_typing_swatch, set_typing_char_style, validate_char_fill, validate_justification_order, validate_para_values,
+    Target, TypingFormat, apply_char_attrs, drop_typing_char_style, effective_char_format, follow_typing_swatches, format_chars, format_paras,
+    format_paras_with_options, format_targets, format_targets_pub, justification_order_error, justification_rows_changed, justification_rows_named,
+    rename_typing_char_style, rename_typing_swatch, set_typing_char_style, validate_char_fill, validate_justification_order, validate_para_values,
 };
 use format::{break_link, kern_pair, kern_step, leading_step, link_style, para_toggle, pick_up_format, step_size, swap_fill_stroke};
+pub use gradient::TextPaints;
 use opentype::{open_type, open_type_features, set_features};
 pub(crate) use story::set_story_direction;
 use story::{selection_attrs, story_direction, story_options, target_stories};
@@ -72,7 +75,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Apply Text Attributes (Eyedropper)",
             [],
             None,
-            "{frame, point} — the Eyedropper with text selected: the character and paragraph formatting (styles and overrides) of the text under the point go to the selected text",
+            "{frame, point, paragraphOnly?: bool (leaves the characters' formatting)} — the Eyedropper with text selected: the character and paragraph formatting (styles and overrides) of the text under the point go to the selected text",
             has_text,
             pick_up_format
         ),
@@ -204,6 +207,15 @@ pub fn specs() -> Vec<CommandSpec> {
             Ok(v)
         }),
         cmd!("type.fillWithPlaceholder", "Fill with Placeholder Text", ["Type"], None, "{frame?, story?}", has_text_or_frames, fill_placeholder),
+        cmd!(
+            "type.gradient",
+            "Gradient",
+            [],
+            None,
+            "{from, to: [x,y] (spread coords: the Gradient Swatch tool's drag) | fit: selection|frame | reset: true, target?: fill|stroke} → {changed: bool, weightless?} — where the gradient of the selected text's fill or stroke starts and ends: along a drag, which gives text without a gradient the default one; from the first to the last character selected (selection); or across its frame, whatever that is (frame; reset does the same). Sets the character attribute fillGradient or strokeGradient, [x0, y0, x1, y1] in the text space of the frame that shows the character, null across the frame. With text frames selected instead, their whole text. Refused with only a caret, and but for frame on text in table cells and footnotes",
+            super::has_text_or_selection,
+            gradient::text_gradient
+        ),
         cmd!(
             "type.char",
             "Character Formatting",

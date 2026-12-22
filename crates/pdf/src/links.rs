@@ -198,7 +198,7 @@ impl<'a> Links<'a> {
 
 /// The part of `area` (spread space) sheet `sh` shows, on its page. `None` for none.
 fn on_page(area: Rect, sh: &Sheet) -> Option<krilla::geom::Rect> {
-    let r = area.intersect(sh.bleed);
+    let r = area.intersect(sh.shown());
     if r.width() <= 0.0 || r.height() <= 0.0 {
         return None;
     }
@@ -797,7 +797,7 @@ mod model_tests {
         let cache = Cache::new();
         for (pages, spreads, bleed) in [(None, false, false), (None, true, true), (Some(vec![1, 2]), false, true), (Some(vec![3, 0]), false, false)] {
             let opts = PdfOptions { pages: pages.clone(), spreads, bleed, ..Default::default() };
-            let sheets = crate::export::sheets(&d, &opts).unwrap();
+            let sheets = crate::export::page_sheets(&d, &opts).unwrap();
             let links = Links::of(&d, &cache, &sheets, true, &|| false).unwrap();
             // The cross-reference goes nowhere, so only the model places it.
             let expected: Vec<_> = model(&d, &cache, &sheets).into_iter().filter(|(_, source, _)| *source < d.hyperlinks.len()).collect();

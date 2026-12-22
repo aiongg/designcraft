@@ -1,6 +1,6 @@
 use designcraft_doc::{Level, Transparency};
 
-use super::common::{affine_s, bool_s, color_percent, p, tint_value, uid, with_props};
+use super::common::{affine_s, bool_s, p, tint_value, uid, with_props};
 use super::{Affine, ColumnsKind, Content, El, Ex, Item, Node, OBJECT_BUILTINS, PathData, Shape, TextFrameOptions, base64_encode, names, num, pt};
 
 impl<'a> Ex<'a> {
@@ -100,7 +100,7 @@ impl<'a> Ex<'a> {
         let mut el = with_props(el, props);
         self.append_transparency(&mut el, it, os);
         if let Content::Text(t) = &it.content {
-            el.push(text_frame_pref(&t.options, &self.sw(&t.options.column_rule_color)));
+            el.push(text_frame_pref(&t.options, self.flat_paint(&t.options.column_rule_color, t.options.column_rule_tint)));
             if let Some(g) = t.options.baseline_grid {
                 el.push(
                     El::new("BaselineFrameGridOption")
@@ -542,7 +542,6 @@ impl<'a> Ex<'a> {
     }
 }
 
-/// `rule_color` is the IDML reference of the column rule's swatch.
 /// An item's Object Export Options as InDesign writes them: typed-in alt text (`SourceCustom`,
 /// tagged from structure), or decorative (`SourceDecorativeImage`, an artifact). None for an item
 /// with neither, so its IDML is as before; InDesign takes its defaults for the other options.
@@ -576,7 +575,8 @@ fn text_wrap_pref(w: &designcraft_doc::TextWrap) -> El {
     el
 }
 
-pub(super) fn text_frame_pref(o: &TextFrameOptions, rule_color: &str) -> El {
+/// `rule_color` is the IDML reference of the column rule's swatch, `rule_tint` its percentage.
+pub(super) fn text_frame_pref(o: &TextFrameOptions, (rule_color, rule_tint): (String, f64)) -> El {
     crate::xml::from_craft(
         craft_idml::model::TextFramePreferences {
             column_count: Some(f64::from(o.columns.max(1))),
@@ -600,12 +600,12 @@ pub(super) fn text_frame_pref(o: &TextFrameOptions, rule_color: &str) -> El {
             no_line_breaks: o.auto_size_no_line_breaks,
             column_rule_override: o.column_rule,
             column_rule_width: Some(o.column_rule_weight),
-            column_rule_tint: Some(color_percent(o.column_rule_tint)),
+            column_rule_tint: Some(rule_tint),
             column_rule_offset: Some(o.column_rule_offset),
             column_rule_top_inset: Some(o.column_rule_top_inset),
             column_rule_bottom_inset: Some(o.column_rule_bottom_inset),
         }
-        .to_el(rule_color),
+        .to_el(&rule_color),
     )
 }
 

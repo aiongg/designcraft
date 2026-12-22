@@ -45,13 +45,15 @@ pub(super) fn copy_cells(s: &mut Session) -> Result<Option<(String, TableSel)>> 
     // One empty cell has no plain text; the system clipboard still needs some, or Paste never comes
     // back to this copy (the stand-in `copy_text` uses).
     let text = if text.is_empty() { '\u{FFFC}'.to_string() } else { text };
-    let source = super::text_source(&st.doc, &slice);
+    let source = Arc::new(super::text_source(&st.doc, &slice));
+    let origin = crate::clipboard::TextOrigin::new(&source, st);
     let doc = st.doc.clone();
     let slice = Arc::new(slice);
     // Other apps get the cut-out as objects, through the copied table.
     let regions = Arc::new(doc.styles.region_names(table, range));
     s.copied_table = Some(TableCopy { slice: slice.clone(), doc, story: sel.story, table: cut, cut_out: true, regions });
-    s.text_clipboard = Some((slice, text.clone(), Arc::new(source)));
+    s.text_origin = Some(origin);
+    s.text_clipboard = Some((slice, text.clone(), source));
     Ok(Some((text, TableSel { range, ..sel })))
 }
 

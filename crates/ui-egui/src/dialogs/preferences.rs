@@ -9,7 +9,7 @@ use craft_ui::patterns::preferences::{
     PageSpec, PrefValue, PreferencesDraft, PreferencesMode, PreferencesModel, PreferencesState, PreferencesWindow,
 };
 use craft_ui_widgets::choice::{Checkbox, Radio, RadioGroup, Swatch};
-use craft_ui_widgets::contract::{Bind, Entry, Gap, Politeness, Props as _, Show as _, ShowContainer as _, announce};
+use craft_ui_widgets::contract::{Bind, Entry, Gap, Politeness, Props as _, Show as _, ShowContainer as _, Sizing, announce};
 use craft_ui_widgets::display::{Shade, Text};
 use craft_ui_widgets::form::Field;
 use craft_ui_widgets::layout_components::{Row, Stack};
@@ -115,11 +115,13 @@ pub(crate) const SECTIONS: &[Section] = &[
             "Transformations are Totals",
             "Page Numbering",
             "Absolute Numbering (instead of Section Numbering)",
+            "Swatches",
+            "Replace swatches of the same name with incoming spot colors",
             "Export",
             "Export in the Background",
         ],
         general,
-        &["scaleStrokes", "dimensionsIncludeStroke", "transformationsAreTotals", "absolutePageNumbers", "exportInBackground"],
+        &["scaleStrokes", "dimensionsIncludeStroke", "transformationsAreTotals", "absolutePageNumbers", "placedSpotsReplace", "exportInBackground"],
     ),
     page(
         "interface",
@@ -710,11 +712,28 @@ fn display(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) {
     let lang = app.ui.language.clone();
     let tr = |s: &str| crate::i18n::tr(&lang, s).to_owned();
     group(ui, &tr("Options"), |ui| {
-        let choices = [("fast", "Fast"), ("typical", "Typical"), ("high", "High Quality")];
         // An unknown quality shows as High Quality, as the native field does.
-        let cur = d.s("displayQuality");
-        let held = if matches!(cur.as_str(), "fast" | "typical") { cur } else { "high".to_owned() };
-        choose_text(ui, d, "displayQuality", &tr("Default View:"), &held, &choices, &lang);
+        let current = ["fast", "typical"].into_iter().find(|quality| *quality == d.s("displayQuality")).unwrap_or("high");
+        let shows = tr(match current {
+            "fast" => "Graphics show as gray boxes. Shadows, glows, feathers and other effects are off; opacity and blend modes still show.",
+            "typical" => "Graphics show at a lower resolution when you zoom in. Transparency effects are on.",
+            _ => "Graphics show at full resolution. Transparency effects are on.",
+        });
+        let output = tr(
+            "Display performance changes only what the screen shows. Printing and export always use full quality, so turning effects off here does not remove them from output.",
+        );
+        let entries = [("fast", "Fast"), ("typical", "Typical"), ("high", "High Quality")].map(|(value, label)| Entry::new(value, tr(label)));
+        Field::new(tr("Default View:")).id_salt("preferences_display_quality_field").show(ui, |ui, _| {
+            let choice = Select::new(tr("Default View:"), Bind::given(current), &entries)
+                .id_salt("preferences_display_quality")
+                .description(format!("{shows} {output}"));
+            if let Some(next) = edited(choice.show(ui).events, current) {
+                d.fields.insert("displayQuality".into(), json!(next));
+            }
+        });
+        for line in [shows, output] {
+            Text::new(line).shade(Shade::Muted).sizing(Sizing::FillWidth).show(ui);
+        }
     });
 }
 
@@ -914,6 +933,10 @@ fn general(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) {
         check(ui, d, "transformationsAreTotals", &tr("Transformations are Totals"));
     });
     group(ui, &tr("Page Numbering"), |ui| check(ui, d, "absolutePageNumbers", &tr("Absolute Numbering (instead of Section Numbering)")));
+    group(ui, &tr("Swatches"), |ui| {
+        check(ui, d, "placedSpotsReplace", &tr("Replace swatches of the same name with incoming spot colors"));
+        Text::new(tr("Off: the document's value is kept.")).role(TypeRole::Caption).shade(Shade::Muted).show(ui);
+    });
     group(ui, &tr("Export"), |ui| check(ui, d, "exportInBackground", &tr("Export in the Background")));
 }
 
@@ -1258,7 +1281,10 @@ fn units(ui: &mut Ui, d: &mut Dialog, lang: &str) {
 mod tests {
     use super::*;
     use egui::{Event, Key, Modifiers, PointerButton, accesskit::Role, vec2};
-    use egui_kittest::{Harness, kittest::Queryable};
+    use egui_kittest::{
+        Harness,
+        kittest::{NodeT as _, Queryable},
+    };
 
     type Window = Harness<'static, DesignApp>;
 
@@ -1377,6 +1403,26 @@ mod tests {
         let h = open(with_preferences("general"));
         assert!(h.query_all_by_role(Role::Dialog).next().is_some(), "Preferences is open");
         assert!(shows(&h, "Search settings"), "the window has its search field");
+    }
+
+    /// Display Performance says what the chosen level shows, in the pane and as the menu's description, and always that
+    /// output is unaffected.
+    #[test]
+    fn display_performance_describes_the_chosen_level() {
+        let mut h = open(with_preferences("display"));
+        let mut told = std::collections::BTreeSet::new();
+        for level in ["Fast", "Typical", "High Quality"] {
+            pick(&mut h, "Default View:", level);
+            steps(&mut h, 2);
+            let said = h.get_by_role_and_label(Role::ComboBox, "Default View:").accesskit_node().description().unwrap_or_default();
+            assert!(said.contains("does not remove them from output"), "{level}: {said}");
+            let shown = |text: &str| {
+                h.query_all_by_role(Role::Label).any(|node| node.value().is_some_and(|value| !value.is_empty() && text.contains(&value)))
+            };
+            assert!(shown(&said), "the description is on the pane too");
+            told.insert(said);
+        }
+        assert_eq!(told.len(), 3, "each level has its own text: {told:?}");
     }
 
     #[test]

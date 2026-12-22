@@ -28,6 +28,7 @@ use krilla::tagging::{Artifact, ArtifactType, ContentTag, Identifier, Tag, TagGr
 use crate::color_out::ColorOut;
 use crate::{ExportReport, Failure, PdfError, PdfOptions, Result, Standard};
 
+mod blank;
 mod booklet;
 mod common;
 mod contents;
@@ -35,14 +36,25 @@ mod crop;
 mod failure;
 mod graphics;
 mod grayscale;
+mod guidance;
 mod guides;
 mod images;
+mod impose;
+mod layout_guides;
 mod metadata;
+mod page_images;
 mod paint;
 mod pipeline;
+mod raster_pdf;
+pub mod sheets;
+mod text_marks;
 mod walk;
 
-pub use booklet::{BookletKind, BookletOptions, booklet_pairs, export_booklet, merge_pdfs};
+pub use blank::BlankCheck;
+pub use booklet::{
+    BookletConflict, BookletKind, BookletOptions, BookletPart, BookletPlan, BookletSpread, ConflictCode, ConflictLevel, MAX_BOOKLET_PARTS,
+    export_booklet, merge_pdfs, plan_booklet, write_booklet,
+};
 use common::TagEntry;
 pub(crate) use common::{norm, q, registration, regular, solid_fill, tf, to_path};
 pub use contents::{Contents, Place, PlacedImage, export_contents, placed_images, spot_inks};
@@ -50,21 +62,25 @@ pub(crate) use failure::kind as failure_kind;
 use graphics::CoverageImage;
 pub use graphics::too_new;
 pub use grayscale::{GrayPage, gray_pdf};
+pub use guidance::{OutputGuidance, SpotObject, output_guidance};
+pub use guides::{GuideLine, page_guide_lines};
 #[cfg(test)]
 use images::ConstantImageHasher;
+pub use images::is_monochrome;
 use images::{CmykImage, GreyImage, ImageContentCache, OrientedImage, RasterMode, SrgbImage, embedded_icc, is_grey, is_grey_icc};
 pub(crate) use images::{SRGB_ICC, icc_for_pdf17};
+pub use impose::Face;
 pub(crate) use metadata::civil;
 #[cfg(test)]
 pub(crate) use pipeline::export_pdf_with_cms;
 pub(crate) use pipeline::relabel_pdf_header;
-#[cfg(test)]
-pub(crate) use pipeline::sheets;
-pub(crate) use pipeline::{MARK_LEN, Sheet, exported_items, mark_start};
+pub(crate) use pipeline::{MARK_LEN, exported_items, mark_start};
 pub use pipeline::{
-    drawn_children, export_pdf, export_pdf_with_report, export_pdf_with_report_progress, export_pdf_with_report_progress_cancel, item_exported,
-    layer_exported, print_color, sheet_areas, sheet_sizes, sheet_spreads, shown_parent_items,
+    Sheet, drawn_children, export_pdf, export_pdf_with_report, export_pdf_with_report_progress, export_pdf_with_report_progress_cancel,
+    item_exported, layer_exported, page_sheets, print_color, sheet_areas, sheet_sizes, sheet_spreads, shown_parent_items,
 };
+pub use raster_pdf::{Mirror, RasterBudget, RasterPdf, RasterRows, RasterSpace};
+pub use walk::drawn_graphics;
 #[cfg(test)]
 impl std::hash::Hasher for ConstantImageHasher {
     fn finish(&self) -> u64 {
@@ -110,6 +126,8 @@ pub(crate) struct Exporter<'a> {
     image_conversions: usize,
     /// Placed PDFs (embedded as vector pages) and their page counts.
     pdfs: HashMap<(AssetId, Vec<craft_pdf::syntax::object::ObjectIdentifier>), Option<(krilla::pdf::PdfDocument, usize)>>,
+    /// The assets of the placed PDFs drawn, in the order first drawn.
+    drawn_pdfs: Vec<AssetId>,
     variants: HashMap<(AssetId, Option<Vec<String>>), crate::optional_content::Variant>,
     /// Whether a placed PDF takes the layer choice a placement kept from import, by asset, hidden
     /// layers and named layers: refusals are remembered too, so they aren't prepared again.
@@ -352,7 +370,8 @@ impl krilla::image::CustomImage for CmykImage {
     }
 }
 
-#[cfg(all(test, not(target_arch = "wasm32")))]
+#[cfg(test)]
+#[cfg(not(target_arch = "wasm32"))]
 mod unwind_tests {
     use super::*;
     use std::cell::Cell;

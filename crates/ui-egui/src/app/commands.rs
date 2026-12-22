@@ -158,6 +158,11 @@ impl DesignApp {
             Ok(v) => self.row_start_notice(id, v),
         }
         self.note_dropped_actions(&r, status_before);
+        if let Ok(v) = &r {
+            self.tell_replaced_spots(v);
+        }
+        crate::panels::tell_colour_result(self, id, &r);
+        crate::panels::color_theme::present_added(self, id, &r);
         if r.is_ok() && matches!(id, "file.open" | "file.openIdml" | "file.openBytes") {
             if self.ui.dialog.as_ref().is_some_and(|d| d.id == "findFont") {
                 self.ui.dialog = None;
@@ -201,7 +206,6 @@ impl DesignApp {
         for r in reqs {
             let was_find = self.ui.dialog.as_ref().is_some_and(|d| d.id == "findChange");
             match r {
-                UiRequest::Dialog { id, params } if id == "colorTheme" => dialogs::open_color_theme(self, params),
                 UiRequest::Dialog { id, params } if id == "frameSize" => {
                     let d = dialogs::frame_size_dialog(self, params);
                     dialogs::replace_dialog(self, d);

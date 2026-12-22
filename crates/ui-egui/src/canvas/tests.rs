@@ -1,3 +1,4 @@
+use designcraft_doc::{MAX_BASELINES, baseline_grid_lines};
 use designcraft_geom::Unit;
 use egui_kittest::{Harness, kittest::Queryable};
 
@@ -3035,6 +3036,32 @@ fn esc_that_closes_a_dialog_keeps_the_type_tool_and_its_text_selection() {
     assert_eq!(h.state().session.tool_id(), "selection");
 }
 
+/// Escape reaches the tool through the canvas while that has the focus, and through the window while nothing has.
+#[test]
+fn esc_empties_a_loaded_eyedropper_before_it_leaves_the_tool() {
+    for focused in [true, false] {
+        let mut app = DesignApp::new(designcraft_engine::Session::new(), crate::Services::default());
+        app.run("file.new", json!({})).unwrap();
+        let id = app.run("frame.create", json!({"rect": [72, 72, 200, 200]})).unwrap()["id"].clone();
+        app.run("selection.set", json!({"ids": [id]})).unwrap();
+        app.select_tool("eyedropper");
+        app.run("eyedropper.pickUp", json!({"from": id, "apply": false})).unwrap();
+        let mut h = harness(app);
+        let esc = |h: &mut Harness<'_, DesignApp>| {
+            let canvas = h.ctx.memory(|m| m.focused()).expect("the canvas takes the focus nothing else has");
+            if !focused {
+                h.ctx.memory_mut(|m| m.surrender_focus(canvas));
+            }
+            h.key_press(egui::Key::Escape);
+            h.run_steps(3);
+            let session = &h.state().session;
+            (session.tool_id().to_owned(), session.eyedropper_load().is_some(), session.doc().unwrap().selection.items.len())
+        };
+        assert_eq!(esc(&mut h), ("eyedropper".to_owned(), false, 1), "canvas focused: {focused}");
+        assert_eq!(esc(&mut h).0, "selection", "canvas focused: {focused}");
+    }
+}
+
 #[test]
 fn slow_clicks_do_not_add_up() {
     let (mut h, id) = typing("One two. Three four!");
@@ -3176,7 +3203,10 @@ fn document_grid_is_drawn_where_points_snap_to_it() {
         snap: SnapView { snap_to_document_grid: true, zone_px: 20.0, ..SnapView::OFF },
         unit: Unit::Points,
         stroke_in_front: false,
+        affects_text: false,
         loaded: None,
+        eyedropper: None,
+        color_theme: None,
     };
     let (snapped, _) = designcraft_tools::snap::snap_point(&cx, sr, Point::new(page.x0 + 31.3, page.y0 + 47.9));
     assert_eq!((snapped.x - page.x0, snapped.y - page.y0), (27.0, 45.0));
@@ -5812,20 +5842,22 @@ mod swatch_drop_tests {
     }
 
     /// The Swatches panel on the left and the canvas on the right, on the installed framework.
-    fn harness(mut app: DesignApp) -> Harness<'static, DesignApp> {
+    fn harness(app: DesignApp) -> Harness<'static, DesignApp> {
+        window(app, |ui, app| {
+            let full = ui.max_rect();
+            let (left, right) = full.split_left_right_at_x(full.left() + 320.0);
+            ui.scope_builder(egui::UiBuilder::new().max_rect(left), |ui| crate::panels::swatches::show(app, ui));
+            ui.scope_builder(egui::UiBuilder::new().max_rect(right), |ui| super::show(app, ui));
+        })
+    }
+
+    /// What `show` draws of `app`, on the installed framework.
+    fn window(mut app: DesignApp, show: impl FnMut(&mut egui::Ui, &mut DesignApp) + 'static) -> Harness<'static, DesignApp> {
         let ctx = egui::Context::default();
         crate::theme::install_fonts(&ctx, "");
         app.install_framework(&ctx);
         app.raw_input_hook(&ctx, &mut egui::RawInput::default());
-        let mut h = Harness::builder().with_context(ctx).with_size(vec2(1200.0, 800.0)).with_step_dt(0.05).build_ui_state(
-            |ui, app: &mut DesignApp| {
-                let full = ui.max_rect();
-                let (left, right) = full.split_left_right_at_x(full.left() + 320.0);
-                ui.scope_builder(egui::UiBuilder::new().max_rect(left), |ui| crate::panels::swatches::show(app, ui));
-                ui.scope_builder(egui::UiBuilder::new().max_rect(right), |ui| super::show(app, ui));
-            },
-            app,
-        );
+        let mut h = Harness::builder().with_context(ctx).with_size(vec2(1200.0, 800.0)).with_step_dt(0.05).build_ui_state(show, app);
         h.input_mut().max_texture_side = Some(8192);
         steps(&mut h, 4);
         h
@@ -5852,14 +5884,22 @@ mod swatch_drop_tests {
             .query_by(|n| n.role() == Role::TreeItem && n.label().is_some_and(|l| crate::panels::swatches::names_swatch(&l, name)))
             .expect("the swatch's row")
             .rect();
-        let from = pos2(row.left() + 10.0, row.center().y);
+        drag(h, pos2(row.left() + 10.0, row.center().y), to);
+    }
+
+    /// A press at `from`, a drag in steps to `to` and the release there.
+    fn drag(h: &mut Harness<'_, DesignApp>, from: Pos2, to: Pos2) {
+        press_and_move(h, from, to);
+        event(h, Event::PointerButton { pos: to, button: PointerButton::Primary, pressed: false, modifiers: Modifiers::NONE });
+        steps(h, 4);
+    }
+
+    fn press_and_move(h: &mut Harness<'_, DesignApp>, from: Pos2, to: Pos2) {
         event(h, Event::PointerMoved(from));
         event(h, Event::PointerButton { pos: from, button: PointerButton::Primary, pressed: true, modifiers: Modifiers::NONE });
         for i in 1..=12 {
             event(h, Event::PointerMoved(from + (to - from) * (i as f32 / 12.0)));
         }
-        event(h, Event::PointerButton { pos: to, button: PointerButton::Primary, pressed: false, modifiers: Modifiers::NONE });
-        steps(h, 4);
     }
 
     /// Where the spread point `p` of the first spread shows.
@@ -6293,6 +6333,155 @@ mod swatch_drop_tests {
         assert_eq!(item(&h, designcraft_doc::ItemId(hidden)).fill, before.fill, "not the hidden member");
     }
 
+    /// The selected swatches dragged from the Swatches list onto another document's tab are copied there and selected
+    /// there, a swatch it defines alike once. A rest on the tab doesn't bring that document to the front, and the
+    /// swatches' own document stays as it was.
+    #[test]
+    fn swatch_rows_dropped_on_another_documents_tab_are_copied_there() {
+        use crate::panels::swatches::RowKey;
+        let mut app = DesignApp::new(designcraft_engine::Session::new(), crate::Services::default());
+        app.run("file.new", json!({"title": "Target"})).unwrap();
+        app.run("swatch.create", json!({"name": "Match", "color": "#108040"})).unwrap();
+        app.run("file.new", json!({"title": "Source"})).unwrap();
+        app.run("swatch.create", json!({"name": "Match", "color": "#108040"})).unwrap();
+        app.run("swatch.create", json!({"name": "Accent", "color": "#1020c0"})).unwrap();
+        let key = |st: &designcraft_engine::DocState| (st.uid, st.identity_epoch);
+        let [target, source] = [0, 1].map(|i| key(&app.session.documents()[i]));
+        let row = |name: &str| RowKey::Swatch { group: None, name: name.to_owned() };
+        app.ui.lists.swatches.of(source).set(vec![row("Match"), row("Accent")]);
+        let mut h = window(app, |ui, app| {
+            crate::chrome::doc_tabs(app, ui);
+            crate::panels::swatches::show(app, ui);
+        });
+        let before = h.state().session.active().unwrap().doc.clone();
+        let undo = |h: &Harness<'_, DesignApp>| [0, 1].map(|i| h.state().session.documents()[i].history.undo.len());
+        let undo_before = undo(&h);
+
+        let from = h.query_by(|n| n.role() == Role::TreeItem && n.label().is_some_and(|l| crate::panels::swatches::names_swatch(&l, "Accent")));
+        let from = from.expect("the swatch's row").rect().left_center() + vec2(10.0, 0.0);
+        let to = h.query_by(|n| n.role() == Role::Tab && n.label().is_some_and(|l| l.contains("Target"))).expect("the tab").rect().center();
+        press_and_move(&mut h, from, to);
+        // Two seconds, longer than a drag the strip doesn't take has to rest on a tab to show its document.
+        steps(&mut h, 40);
+        event(&mut h, Event::PointerButton { pos: to, button: PointerButton::Primary, pressed: false, modifiers: Modifiers::NONE });
+        steps(&mut h, 4);
+
+        let app = h.state();
+        let there = &app.session.documents()[0].doc;
+        assert_eq!(there.swatch("Accent"), before.swatch("Accent"));
+        assert_eq!(there.swatches.iter().filter(|w| w.name.starts_with("Match")).count(), 1, "defined alike there: not added again");
+        let mut selected: Vec<&str> = app.ui.lists.swatches.keys_of(Some(target)).iter().filter_map(RowKey::swatch).collect();
+        selected.sort_unstable();
+        assert_eq!(selected, ["Accent", "Match"]);
+        assert_eq!(app.session.active().map(key), Some(source), "the source stays in front");
+        assert_eq!(app.session.active().unwrap().doc.as_ref(), before.as_ref());
+        assert_eq!(undo(&h), [undo_before[0] + 1, undo_before[1]], "one undo step, in the target");
+    }
+
+    /// The Fill box dragged onto an object that is not selected gives it the box's swatch at the box's tint; the selection
+    /// and the object the box shows stay as they were.
+    #[test]
+    fn the_fill_box_dropped_on_an_unselected_object_gives_it_the_boxs_paint() {
+        let (mut app, target) = app();
+        let source = app.run("frame.create", json!({"rect": [320, 72, 420, 172], "content": "unassigned"})).unwrap()["id"].as_u64().unwrap();
+        app.run("object.fill", json!({"ids": [source], "swatch": CYAN, "tint": 0.3})).unwrap();
+        app.run("selection.set", json!({"ids": [source]})).unwrap();
+        let mut h = harness(app);
+        let undo = undo_len(&h);
+        let well = h.get_by_label("Fill").rect().center();
+        let to = on_screen(&h, item(&h, target).bounds().center());
+        drag(&mut h, well, to);
+        let fill = item(&h, target).fill;
+        assert_eq!((fill.swatch.as_str(), fill.tint), (CYAN, 0.3), "the box's swatch and tint");
+        assert_eq!(undo_len(&h), undo + 1, "one undo step");
+        assert_eq!(h.state().session.active().unwrap().selection.items, [designcraft_doc::ItemId(source)], "the selection stays");
+    }
+
+    /// The Fill box dragged while another document comes to the front, as a rest on its tab does, gives the object there
+    /// the swatch of the document the drag started in, not that document's own of the same name. Once the first document
+    /// is closed, the drop changes nothing and says so.
+    #[test]
+    fn a_box_dropped_in_another_document_brings_its_own_swatch() {
+        for close in [false, true] {
+            let (mut app, target) = app();
+            app.run("swatch.create", json!({"name": "Accent", "color": "#c02010"})).unwrap();
+            app.run("file.new", json!({})).unwrap();
+            app.run("swatch.create", json!({"name": "Accent", "color": "#1020c0"})).unwrap();
+            app.run("object.fill", json!({"swatch": "Accent"})).unwrap();
+            let mut h = harness(app);
+            let accent = h.state().session.active().unwrap().doc.swatch("Accent").unwrap().clone();
+            let well = h.get_by_label("Fill").rect().center();
+            press_and_move(&mut h, well, well + vec2(200.0, 0.0));
+            h.state_mut().run("file.activate", json!({"index": 0})).unwrap();
+            if close {
+                h.state_mut().run("file.close", json!({"index": 1})).unwrap();
+            }
+            steps(&mut h, 2);
+            let (before, undo) = (h.state().session.active().unwrap().doc.clone(), undo_len(&h));
+            let to = on_screen(&h, before.item(target).unwrap().bounds().center());
+            event(&mut h, Event::PointerMoved(to));
+            event(&mut h, Event::PointerButton { pos: to, button: PointerButton::Primary, pressed: false, modifiers: Modifiers::NONE });
+            steps(&mut h, 4);
+            let doc = h.state().session.active().unwrap().doc.clone();
+            if close {
+                assert_eq!(doc.item(target), before.item(target));
+                assert_eq!(doc.swatches, before.swatches);
+                assert_eq!(undo_len(&h), undo, "no undo step");
+                assert!(h.state().ui.status.contains("no longer open"), "{:?}", h.state().ui.status);
+            } else {
+                let fill = doc.item(target).unwrap().fill.swatch.clone();
+                assert_ne!(fill, "Accent", "not the swatch of the same name here");
+                assert!(doc.swatch(&fill).is_some_and(|w| w.same_definition(&accent)));
+                assert_eq!(undo_len(&h), undo + 1, "one undo step");
+            }
+        }
+    }
+
+    /// Boxes of a selection whose fills differ show no one paint, so a drag from the Fill box carries nothing.
+    #[test]
+    fn a_mixed_fill_box_drags_nothing() {
+        let (mut app, target) = app();
+        let mut make = |rect: serde_json::Value, swatch: &str| {
+            let id = app.run("frame.create", json!({"rect": rect, "content": "unassigned"})).unwrap()["id"].as_u64().unwrap();
+            app.run("object.fill", json!({"ids": [id], "swatch": swatch})).unwrap();
+            id
+        };
+        let ids = [make(json!([320, 72, 420, 172]), CYAN), make(json!([320, 200, 420, 300]), "[Black]")];
+        app.run("selection.set", json!({"ids": ids})).unwrap();
+        let mut h = harness(app);
+        let (before, undo) = (item(&h, target), undo_len(&h));
+        let well = h.get_by_label("Fill").rect().center();
+        let to = on_screen(&h, before.bounds().center());
+        drag(&mut h, well, to);
+        assert_eq!(item(&h, target).fill, before.fill);
+        assert_eq!(undo_len(&h), undo, "no undo step");
+    }
+
+    /// Let go over an object anchored in text, the swatch colours that object and not the frame that holds the text
+    /// (#4238).
+    #[test]
+    fn a_swatch_dropped_on_an_anchored_object_colours_it_and_not_its_host() {
+        let mut app = DesignApp::new(designcraft_engine::Session::new(), crate::Services::default());
+        app.run("file.new", json!({})).unwrap();
+        let host = app.run("frame.create", json!({"rect": [72, 72, 400, 400], "content": "text", "text": "Before after"})).unwrap();
+        let inner = app.run("frame.create", json!({"rect": [450, 450, 530, 510], "content": "unassigned"})).unwrap()["id"].as_u64().unwrap();
+        app.run("anchored.insert", json!({"ids": [inner], "story": host["story"], "pos": 7})).unwrap();
+        app.run("selection.set", json!({"ids": []})).unwrap();
+        let mut h = harness(app);
+        let host = designcraft_doc::ItemId(host["id"].as_u64().unwrap());
+        let placed = {
+            let st = h.state().session.doc().unwrap();
+            designcraft_tools::anchored::placed(&st.doc, &h.state().session.cache, &st.canvas_layout(), None)
+        };
+        let to = on_screen(&h, placed[0].spread_rect.center());
+        let (before, undo) = (item(&h, host).fill, undo_len(&h));
+        drag_swatch(&mut h, CYAN, to);
+        let object = placed[0].sel.object(&h.state().session.doc().unwrap().doc).unwrap().item.clone();
+        assert_eq!(object.fill.swatch, CYAN, "the anchored object");
+        assert_eq!(item(&h, host).fill, before, "not the frame that holds its text");
+        assert_eq!(undo_len(&h), undo + 1, "one undo step");
+    }
+
     /// Let go over the page where there is no object, nothing changes.
     #[test]
     fn a_swatch_dropped_on_empty_canvas_changes_nothing() {
@@ -6485,4 +6674,56 @@ fn enter_places_the_armed_table_cursors_table() {
     let margin = page.margin_rect();
     assert_eq!(n, 2, "Enter without the pointer over the canvas makes a table too");
     assert!(corner_near(frame, Point::new(margin.x0, margin.y0)), "the frame's top left {frame:?} is at the margin corner {margin:?}");
+}
+
+/// The first theme the Color Theme tool picks opens its panel. Over an object the status line says what a click colours,
+/// but leaves a message its room. Escape clears the theme, the next hides the panel, and only a third leaves the tool.
+#[test]
+fn the_color_theme_tool_shows_its_panel_and_target_and_escape_clears_before_it_hides() {
+    use crate::panels::color_theme::{ID, hover_text};
+    use crate::test_window::Window;
+    let mut app = DesignApp::new(designcraft_engine::Session::new(), crate::Services::default());
+    app.run("file.new", json!({})).unwrap();
+    app.run("frame.create", json!({"rect": [100, 100, 300, 300], "content": "unassigned"})).unwrap();
+    app.run("object.color", json!({"color": "#ff0000", "target": "fill"})).unwrap();
+    let mut h = crate::test_window::open(app, vec2(1400.0, 900.0));
+    h.state_mut().app.select_tool(ID);
+    h.run_steps(2);
+    let [on, off] = {
+        let app = &h.state().app;
+        let layout = CanvasLayout::new(&app.session.doc().unwrap().doc, false);
+        let xf = Xf::new(app.canvas_rect.unwrap(), app.view().unwrap());
+        [Point::new(200.0, 200.0), Point::new(150.0, 600.0)].map(|p| xf.to_screen(layout.slots[0].xf * p))
+    };
+    let has_theme = |h: &Harness<'_, Window>| h.state().app.session.color_theme().is_some();
+    let showing = |h: &Harness<'_, Window>| crate::panel_docking::showing(&h.state().app, ID);
+    let selected = |h: &Harness<'_, Window>| h.state().app.session.active().unwrap().selection.items.clone();
+    let escape = |h: &mut Harness<'_, Window>| {
+        h.key_press(egui::Key::Escape);
+        h.run_steps(3);
+    };
+    assert!(!showing(&h));
+    let before = selected(&h);
+    h.hover_at(on);
+    for pressed in [true, false] {
+        h.event(egui::Event::PointerButton { pos: on, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE });
+        h.run_steps(2);
+    }
+    assert!(has_theme(&h) && showing(&h));
+    assert_eq!(hover_text(&h.state().app), None, "what the click did is still to be read: {}", h.state().app.ui.status);
+    h.hover_at(off);
+    h.run_steps(2);
+    assert_eq!(hover_text(&h.state().app), None);
+    h.hover_at(on);
+    h.run_steps(2);
+    assert!(hover_text(&h.state().app).is_some_and(|text| text.contains("fill")));
+
+    escape(&mut h);
+    assert!(!has_theme(&h) && showing(&h));
+    assert_eq!(hover_text(&h.state().app), None, "a click would pick a theme");
+    escape(&mut h);
+    assert!(!showing(&h));
+    assert_eq!((h.state().app.session.tool_id(), selected(&h)), (ID, before));
+    escape(&mut h);
+    assert_eq!(h.state().app.session.tool_id(), "selection");
 }

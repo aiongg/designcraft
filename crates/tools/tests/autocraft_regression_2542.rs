@@ -22,7 +22,10 @@ fn hovering_a_port_shows_the_loaded_text_cursor() {
         snap: SnapView::OFF,
         unit: Unit::Points,
         stroke_in_front: false,
+        affects_text: false,
         loaded: None,
+        eyedropper: None,
+        color_theme: None,
     };
     let t = create("selection");
     let out_port = thread::port_center(&d, &l, a, true, 1.0).unwrap();

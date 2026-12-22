@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 use designcraft_doc::{Content, Document, Item, LayerId, Orientation, Page, Spread, Story, StoryId, WrapMode};
 use designcraft_geom::{Point, Rect};
-use designcraft_pdf::{GuideLine, LayerGroup, PdfOptions};
+use designcraft_pdf::{LayerGroup, LayoutGuideLine, PdfOptions};
 
 /// How deep items, footnotes and cells are followed into each other: as deep as the PDF writer
 /// draws them.
@@ -71,7 +71,7 @@ impl Include {
 /// the open document's.
 pub(crate) fn prepare<'a>(d: &'a Document, inc: &Include, opts: &mut PdfOptions) -> Cow<'a, Document> {
     if inc.guides {
-        opts.guides = Arc::new(guide_lines(d, opts, inc.shown));
+        opts.layout_guides = Arc::new(guide_lines(d, opts, inc.shown));
     }
     let mut layers = d.layers.clone();
     for l in &mut layers {
@@ -232,13 +232,13 @@ const MAX_GRID_LINES: f64 = 4096.0;
 /// What `shown` shows of `d`'s guides and grids on the spreads `opts` exports, back to front as the
 /// layout stacks them: the document grid, then each page's baseline grid, margins, columns and ruler
 /// guides. The lines that cross the pasteboard on screen end at the bleed.
-fn guide_lines(d: &Document, opts: &PdfOptions, shown: ShownGuides) -> Vec<GuideLine> {
+fn guide_lines(d: &Document, opts: &PdfOptions, shown: ShownGuides) -> Vec<LayoutGuideLine> {
     let spreads: BTreeSet<usize> = designcraft_pdf::sheet_spreads(d, opts).into_iter().collect();
     let mut out = Vec::new();
     for spread in spreads {
         let Some(sp) = d.spreads.get(spread) else { continue };
         let area = sp.bleed_rect(d.settings.bleed).unwrap_or_else(|| sp.bounds());
-        let mut line = |rgb, x0, y0, x1, y1| out.push(GuideLine { spread, from: Point::new(x0, y0), to: Point::new(x1, y1), rgb });
+        let mut line = |rgb, x0, y0, x1, y1| out.push(LayoutGuideLine { spread, from: Point::new(x0, y0), to: Point::new(x1, y1), rgb });
         if shown.document_grid {
             document_grid(d, sp, area, &mut line);
         }
@@ -482,7 +482,7 @@ mod tests {
         let lines = |d: &Document, shown: ShownGuides| {
             let mut opts = PdfOptions { pages: Some(vec![1]), ..Default::default() };
             prepare(d, &Include { guides: true, shown, ..Default::default() }, &mut opts);
-            opts.guides.to_vec()
+            opts.layout_guides.to_vec()
         };
         let shown = lines(&d, ShownGuides::default());
         assert!(!shown.is_empty() && shown.iter().all(|l| l.spread == 1), "only the exported page's spread");

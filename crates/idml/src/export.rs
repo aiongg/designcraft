@@ -20,19 +20,22 @@ mod fonts_prefs;
 mod graphics;
 mod item;
 mod missing_styles;
+mod mixed_inks;
 mod spread;
 mod story;
 mod styles;
 mod table;
 mod text_attrs;
+mod tints;
 
-use common::pkg_root;
+use common::{Tints, color_percent, pkg_root, tint_bases};
 pub(crate) use common::{tint_value, uid};
 use designmap::{CONTAINER, metadata_xmp};
 pub(crate) use graphics::STROKE_STYLES;
 pub(crate) use item::corner_names;
 #[cfg(test)]
 pub(crate) use item::path_to_uri;
+pub(crate) use mixed_inks::Mixes;
 pub(crate) use story::{range_attrs, range_overlays};
 pub(crate) use styles::partly_visible;
 
@@ -199,6 +202,8 @@ struct Ex<'a> {
     opts: &'a ExportOptions,
     next: u64,
     swatch_ids: HashMap<String, String>,
+    tints: Tints,
+    mixes: Mixes<'a>,
     fonts: BTreeMap<String, BTreeSet<String>>,
     /// Item id → (prev frame, next frame) for threaded text frames.
     threads: HashMap<u64, (Option<u64>, Option<u64>)>,
@@ -239,6 +244,8 @@ impl<'a> Ex<'a> {
             opts,
             next: d.next_id.saturating_add(0x100),
             swatch_ids: HashMap::new(),
+            tints: tint_bases(d),
+            mixes: Mixes::of(d),
             fonts: BTreeMap::new(),
             threads: HashMap::new(),
             xref_sources: Vec::new(),
@@ -284,6 +291,7 @@ impl<'a> Ex<'a> {
                 SwatchValue::Tint { .. } => "Tint",
                 SwatchValue::Gradient { .. } => "Gradient",
                 SwatchValue::None => "Swatch",
+                _ if s.mixed.is_some() && self.mixes.writes(&s.name) => "MixedInk",
                 _ => "Color",
             };
             let base = format!("{kind}/{}", escape_id(&s.name));
@@ -307,8 +315,21 @@ impl<'a> Ex<'a> {
         })
     }
 
+    /// The ids of the swatches the Swatches panel doesn't list. A spot ink is always listed: its name is its plate.
+    fn unlisted_ids(&self) -> HashSet<String> {
+        self.d.swatches.iter().filter(|w| w.hidden && !w.is_special() && !w.is_spot_color()).map(|w| self.sw(&w.name)).collect()
+    }
+
     fn sw(&self, name: &str) -> String {
         self.swatch_ids.get(name).cloned().unwrap_or_else(|| "Swatch/None".into())
+    }
+
+    /// A swatch and a tint for an attribute that only takes a percentage: a tint swatch as its base colour.
+    fn flat_paint(&self, swatch: &str, tint: f32) -> (String, f64) {
+        match self.tints.get(swatch) {
+            Some(Some((base, share))) => (self.sw(base), color_percent((share * tint).clamp(0.0, 1.0))),
+            _ => (self.sw(swatch), color_percent(tint)),
+        }
     }
 
     /// The package's parts, or nothing when `step` stopped the export.
@@ -323,21 +344,36 @@ impl<'a> Ex<'a> {
         let mut parts = Vec::new();
         // Stories first (they register fonts).
         let mut story_parts = Vec::new();
+        // With tint swatches the stories wait for the styles, which their colours and tints are checked against.
+        let mut unchecked = Vec::new();
         for s in d.stories.values() {
             next()?;
             let name = format!("Stories/Story_{}.xml", uid(s.id.0));
             let el = self.story_el(s);
-            let el = self.styles.settle(el);
-            story_parts.push((name, document(&pkg_root("Story").child(el))));
+            let root = pkg_root("Story").child(self.styles.settle(el));
+            if self.tints.is_empty() {
+                story_parts.push((name, document(&root)));
+            } else {
+                unchecked.push((name, root));
+            }
         }
-        let styles = self.styles_part();
+        let mut styles = self.styles_part();
+        let tint_check = self.tint_check(&mut styles);
+        let checked = |mut root: El| {
+            if let Some(check) = &tint_check {
+                check.part(&mut root);
+            }
+            document(&root)
+        };
+        story_parts.extend(unchecked.into_iter().map(|(name, root)| (name, checked(root))));
+        let styles = document(&styles);
         let mut masters = Vec::new();
         for sp in &d.parents {
             next()?;
             let name = format!("MasterSpreads/MasterSpread_{}.xml", uid(sp.id.0));
             let el = self.spread_el(sp, true);
             let el = self.styles.settle(el);
-            masters.push((name, document(&pkg_root("MasterSpread").child(el))));
+            masters.push((name, checked(pkg_root("MasterSpread").child(el))));
         }
         let mut spreads = Vec::new();
         for (si, sp) in d.spreads.iter().enumerate() {
@@ -345,7 +381,7 @@ impl<'a> Ex<'a> {
             let name = format!("Spreads/Spread_{}.xml", uid(sp.id.0));
             let el = self.spread_el_doc(sp, si);
             let el = self.styles.settle(el);
-            spreads.push((name, document(&pkg_root("Spread").child(el))));
+            spreads.push((name, checked(pkg_root("Spread").child(el))));
         }
         let graphic = self.graphic_part();
         let fonts = self.fonts_part();

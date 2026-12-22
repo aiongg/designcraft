@@ -25,6 +25,7 @@ pub(crate) mod link_open;
 pub(crate) mod opening;
 mod quit;
 mod screenshot;
+pub(crate) mod swatch_files;
 mod view;
 
 #[cfg(test)]
@@ -125,6 +126,7 @@ impl DesignApp {
             exports: Default::default(),
             pdf_export_file_keys: HashMap::new(),
             preset_rows: Default::default(),
+            print_dialog: Default::default(),
             canvas: CanvasCache::new(),
             #[cfg(not(target_arch = "wasm32"))]
             links_worker: crate::links_worker::State::default(),
@@ -176,6 +178,7 @@ impl DesignApp {
             injected_settle_hook: false,
             #[cfg(not(target_arch = "wasm32"))]
             pending_drops: Vec::new(),
+            default_swatches_doc: Default::default(),
             #[cfg(test)]
             logic_tick_ticks: 0,
             #[cfg(test)]
@@ -283,6 +286,7 @@ impl DesignApp {
             }
             self.session.sync_color();
         }
+        crate::soft_proof::announce_missing_profile(self);
         // Documents opened before the settings were applied (from the command line) have Detect
         // Edges outlines traced under the defaults.
         self.session.refresh_outlines();
@@ -298,6 +302,35 @@ impl DesignApp {
         let text = notices.join("; ");
         self.status(text.clone());
         craft_ui_widgets::contract::announce(ctx, text, craft_ui_widgets::contract::Politeness::Polite);
+    }
+
+    /// What the Eyedropper did, in the status line, which also names what it holds, and through the live region: it comes
+    /// from a click on the canvas or a command, away from where the focus is.
+    fn show_eyedropper_notices(&mut self, ctx: &egui::Context) {
+        let notices = self.session.take_eyedropper_notices();
+        if notices.is_empty() {
+            return;
+        }
+        let lang = self.ui.language.clone();
+        let tr = |s: &str| crate::i18n::tr(&lang, s).to_owned();
+        let sets = self.session.eyedropper_sets().into_iter().map(tr).collect::<Vec<_>>().join(", ");
+        let (mut shown, mut said) = (Vec::new(), Vec::new());
+        for notice in &notices {
+            let text = match &notice.value {
+                // The value is itself a message.
+                Some(value) if notice.text == "{}" => tr(value),
+                Some(value) => tr(notice.text).replace("{}", value),
+                None => tr(notice.text),
+            };
+            shown.push(match notice.text {
+                "Eyedropper loaded" if !sets.is_empty() => tr("Eyedropper: loaded with {}").replace("{}", &sets),
+                "Eyedropper empty" => tr("Eyedropper: empty"),
+                _ => text.clone(),
+            });
+            said.push(text);
+        }
+        self.status(shown.join("; "));
+        craft_ui_widgets::contract::announce(ctx, said.join("; "), craft_ui_widgets::contract::Politeness::Polite);
     }
 
     /// Queue and deadline work, run once per app callback.
@@ -368,11 +401,14 @@ impl DesignApp {
         if ctx.current_pass_index() == 0 {
             #[cfg(not(target_arch = "wasm32"))]
             self.take_pending_drops();
+            swatch_files::forget_panel(&ctx);
             // A screen pick takes the keys while it runs: Escape cancels it in its capture windows.
             if !screen_picker::busy(self) {
                 menus::shortcuts(self, &ctx);
             }
             self.show_profile_notices(&ctx);
+            self.show_eyedropper_notices(&ctx);
+            crate::panels::color_theme::follow(self, &ctx);
         }
         let t0 = now_ms();
         let t = theme::Tokens::get(&ctx);

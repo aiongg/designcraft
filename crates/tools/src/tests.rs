@@ -19,38 +19,57 @@ fn ctx<'a>(d: &'a Document, s: &'a Selection, c: &'a Cache, l: &'a CanvasLayout)
         snap: SnapView::OFF,
         unit: Unit::Points,
         stroke_in_front: false,
+        affects_text: false,
         loaded: None,
+        eyedropper: None,
+        color_theme: None,
     }
 }
 
+/// A press that hardly moves is a click on the object, however far that is on the page; Shift never marks an area; the
+/// theme's colour goes to the box in front, and a locked object shows that it takes none.
 #[test]
-fn color_theme_tool_requests_a_palette_without_editing_the_image() {
+fn color_theme_tool_tells_clicks_areas_and_exact_colours_apart() {
     let mut d = Document::new(&NewDocument::default());
-    let id = add_rect(&mut d, Rect::new(100.0, 100.0, 200.0, 200.0));
-    d.item_mut(id).unwrap().content = designcraft_doc::Content::Graphic(designcraft_doc::Graphic {
-        transparency: Default::default(),
-        layer_options: None,
-        asset: designcraft_doc::AssetId(1),
-        size: (100.0, 100.0),
-        xf: designcraft_geom::Affine::IDENTITY,
-        clip: None,
-        auto_fit: Default::default(),
-        fit_align: 4,
-        crop: [0.0; 4],
-        wrap: Default::default(),
-        fill: Default::default(),
-        color: None,
-    });
+    let r = Rect::new(100.0, 100.0, 200.0, 200.0);
+    let id = add_rect(&mut d, r);
+    let locked = add_rect(&mut d, Rect::new(300.0, 100.0, 400.0, 200.0));
+    d.item_mut(locked).unwrap().locked = true;
+    // Filled, so a click inside is on the object.
+    for id in [id, locked] {
+        d.item_mut(id).unwrap().fill.swatch = "Black".into();
+    }
     let (s, c, l) = (Selection::default(), Cache::new(), CanvasLayout::new(&d, false));
-    let off = l.xf(SpreadRef::Doc(0)).translation();
-    let cx = ctx(&d, &s, &c, &l);
-    let mut tool = create("colorTheme");
-    assert_eq!(tool.id(), "colorTheme");
-    assert_eq!(
-        tool.pointer(&cx, &PointerEvent::new(PointerKind::Down, 150.0 + off.x, 150.0 + off.y)),
-        vec![Action::Dialog("colorTheme".into(), serde_json::json!({"id":id.0}))]
-    );
-    assert!(tool.pointer(&cx, &PointerEvent::new(PointerKind::Up, 150.0 + off.x, 150.0 + off.y)).is_empty());
+    let at = |x: f64, y: f64| l.to_canvas(SpreadRef::Doc(0), Point::new(x, y));
+    let gesture = |cx: &ToolContext, mods: Mods, by: f64| {
+        let (mut tool, from, to) = (create("colorTheme"), at(150.0, 150.0), at(150.0 + by, 150.0 + by));
+        let mut out = tool.pointer(cx, &PointerEvent::new(PointerKind::Down, from.x, from.y).with_mods(mods));
+        out.extend(tool.pointer(cx, &PointerEvent::new(PointerKind::Drag, to.x, to.y).with_mods(mods)));
+        out.extend(tool.pointer(cx, &PointerEvent::new(PointerKind::Up, to.x, to.y).with_mods(mods)));
+        out.into_iter()
+            .find_map(|a| match a {
+                Action::Exec(id, p) => Some((id, p)),
+                _ => None,
+            })
+            .unwrap()
+    };
+    // At 10% two screen pixels are 20 pt.
+    let far = ToolContext { zoom: 0.1, ..ctx(&d, &s, &c, &l) };
+    let (command, p) = gesture(&far, Mods::default(), 14.0);
+    assert_eq!((command.as_str(), &p["rect"]), ("colorTheme.sample", &rect_json(r)));
+    let near = ctx(&d, &s, &c, &l);
+    assert_eq!(gesture(&near, Mods::default(), 14.0).1["rect"], serde_json::json!([150.0, 150.0, 164.0, 164.0]));
+    let (command, p) = gesture(&near, Mods { shift: true, ..Mods::default() }, 14.0);
+    assert_eq!((command.as_str(), &p["at"]), ("colorTheme.fromRule", &serde_json::json!([150.0, 150.0])));
+
+    let theme = Some(color_theme::ThemeLoad { color: [255, 0, 0], picking: false });
+    let full = ToolContext { color_theme: theme, stroke_in_front: true, ..ctx(&d, &s, &c, &l) };
+    let (command, p) = gesture(&full, Mods::default(), 14.0);
+    assert_eq!((command.as_str(), &p["ids"], &p["target"]), ("colorTheme.apply", &serde_json::json!([id.0]), &serde_json::json!("stroke")));
+    let picking = ToolContext { color_theme: theme.map(|t| color_theme::ThemeLoad { picking: true, ..t }), ..ctx(&d, &s, &c, &l) };
+    assert_eq!(gesture(&picking, Mods::default(), 0.0).0, "colorTheme.sample");
+    let cursor = |cx: &ToolContext, x: f64| create("colorTheme").cursor(cx, at(x, 150.0), Mods::default());
+    assert_eq!((cursor(&full, 350.0), cursor(&near, 350.0)), (Cursor::NotAllowed, Cursor::Eyedropper));
 }
 
 #[test]
@@ -443,7 +462,11 @@ fn gradient_tool_drag_sets_the_vector() {
     let cx = ctx(&d, &s, &c, &l);
     let off = l.xf(SpreadRef::Doc(0)).translation();
     let mut t = create("gradientSwatch");
-    assert_eq!(t.pointer(&cx, &PointerEvent::new(PointerKind::Down, 120.0 + off.x, 150.0 + off.y)), vec![Action::Begin("Gradient".into())]);
+    assert_eq!(
+        t.pointer(&cx, &PointerEvent::new(PointerKind::Down, 120.0 + off.x, 150.0 + off.y)),
+        vec![Action::Exec("selection.set".into(), serde_json::json!({"ids": [fid.0]})), Action::Begin("Gradient".into())],
+        "the object under the pointer is selected"
+    );
     // Shift snaps a slightly tilted drag to horizontal.
     let a = t.pointer(&cx, &PointerEvent::new(PointerKind::Drag, 220.0 + off.x, 153.0 + off.y).with_mods(Mods { shift: true, ..Default::default() }));
     match &a[0] {
@@ -457,6 +480,92 @@ fn gradient_tool_drag_sets_the_vector() {
         other => panic!("{other:?}"),
     }
     assert_eq!(t.pointer(&cx, &PointerEvent::new(PointerKind::Up, 220.0 + off.x, 153.0 + off.y)), vec![Action::Commit]);
+}
+
+/// With text selected, the Gradient Swatch tool sets where the text's gradient runs
+/// (`type.gradient`), not the frame's fill.
+#[test]
+fn gradient_tool_on_selected_text_sets_the_texts_gradient() {
+    let mut d = Document::new(&NewDocument::default());
+    let lid = d.default_layer();
+    let (fid, sid) = d.add_text_frame(SpreadRef::Doc(0), Rect::new(100.0, 100.0, 300.0, 200.0), lid, "Hello", ParaFormat::default()).unwrap();
+    let s = Selection {
+        items: vec![fid],
+        text: Some(designcraft_doc::TextSel { story: sid, anchor: 0, focus: 5, frame: Some(fid), cell: None }),
+        ..Default::default()
+    };
+    let (c, l) = (Cache::new(), CanvasLayout::new(&d, false));
+    let cx = ctx(&d, &s, &c, &l);
+    let off = l.xf(SpreadRef::Doc(0)).translation();
+    let mut t = create("gradientSwatch");
+    assert_eq!(t.pointer(&cx, &PointerEvent::new(PointerKind::Down, 120.0 + off.x, 150.0 + off.y)), vec![Action::Begin("Gradient".into())]);
+    match &t.pointer(&cx, &PointerEvent::new(PointerKind::Drag, 220.0 + off.x, 150.0 + off.y))[0] {
+        Action::Preview(cmd, p) => {
+            assert_eq!(cmd, "type.gradient");
+            assert_eq!((p["from"].clone(), p["to"].clone()), (serde_json::json!([120.0, 150.0]), serde_json::json!([220.0, 150.0])));
+            assert!(p.get("ids").is_none());
+        }
+        other => panic!("{other:?}"),
+    }
+}
+
+/// With Formatting Affects Text on and a text frame selected, the Gradient Swatch tool positions
+/// the text's gradient; off, the frame's.
+#[test]
+fn gradient_tool_with_formatting_affects_text_sets_the_texts_gradient() {
+    let mut d = Document::new(&NewDocument::default());
+    let lid = d.default_layer();
+    let (fid, _) = d.add_text_frame(SpreadRef::Doc(0), Rect::new(100.0, 100.0, 300.0, 200.0), lid, "Hello", ParaFormat::default()).unwrap();
+    let s = Selection { items: vec![fid], ..Default::default() };
+    let (c, l) = (Cache::new(), CanvasLayout::new(&d, false));
+    let off = l.xf(SpreadRef::Doc(0)).translation();
+    for (affects_text, want) in [(true, "type.gradient"), (false, "object.gradient")] {
+        let cx = ToolContext { affects_text, ..ctx(&d, &s, &c, &l) };
+        let mut t = create("gradientSwatch");
+        t.pointer(&cx, &PointerEvent::new(PointerKind::Down, 120.0 + off.x, 150.0 + off.y));
+        match &t.pointer(&cx, &PointerEvent::new(PointerKind::Drag, 220.0 + off.x, 150.0 + off.y))[0] {
+            Action::Preview(cmd, _) => assert_eq!(cmd, want),
+            other => panic!("{other:?}"),
+        }
+    }
+}
+
+/// The box in front decides which paint a drag is for, on objects and on text; a feather has none. Escape puts the drag
+/// back, and text that takes no gradient position is refused before anything changes.
+#[test]
+fn gradient_tool_takes_the_box_in_front_and_refuses_text_it_cannot_place() {
+    let mut d = Document::new(&NewDocument::default());
+    let lid = d.default_layer();
+    let (fid, sid) = d.add_text_frame(SpreadRef::Doc(0), Rect::new(100.0, 100.0, 300.0, 200.0), lid, "Hello", ParaFormat::default()).unwrap();
+    let (c, l) = (Cache::new(), CanvasLayout::new(&d, false));
+    let at = |x: f64| l.to_canvas(SpreadRef::Doc(0), Point::new(x, 150.0));
+    let event = |kind, x: f64| PointerEvent::new(kind, at(x).x, at(x).y);
+    let text = |focus, cell| designcraft_doc::TextSel { story: sid, anchor: 0, focus, frame: Some(fid), cell };
+    let selection = |text| Selection { items: vec![fid], text, ..Default::default() };
+    for (tool, selection, target) in [
+        ("gradientSwatch", selection(None), Some("stroke")),
+        ("gradientSwatch", selection(Some(text(5, None))), Some("stroke")),
+        ("gradientFeather", selection(None), None),
+    ] {
+        let cx = ToolContext { stroke_in_front: true, ..ctx(&d, &selection, &c, &l) };
+        let mut t = create(tool);
+        t.pointer(&cx, &event(PointerKind::Down, 120.0));
+        match &t.pointer(&cx, &event(PointerKind::Drag, 220.0))[..] {
+            [Action::Preview(_, p)] => assert_eq!(p["target"].as_str(), target, "{tool}"),
+            other => panic!("{other:?}"),
+        }
+        assert_eq!(t.key(&cx, ToolKey::Escape, Mods::default()), vec![Action::Cancel]);
+        assert!(!t.busy());
+        assert_eq!(t.pointer(&cx, &event(PointerKind::Up, 220.0)), vec![], "the release after Escape commits nothing");
+    }
+    let cell = designcraft_doc::CellAddr { table: 1, row: 0, col: 0 };
+    for refused in [text(0, None), text(5, Some(cell)), text(5, Some(designcraft_doc::CellAddr::footnote(1)))] {
+        let selection = selection(Some(refused));
+        let cx = ctx(&d, &selection, &c, &l);
+        let mut t = create("gradientSwatch");
+        assert!(matches!(t.pointer(&cx, &event(PointerKind::Down, 120.0))[..], [Action::Refuse(_)]), "{refused:?}");
+        assert!(!t.busy());
+    }
 }
 
 #[test]
@@ -1554,6 +1663,11 @@ fn graphic_frame(doc: &mut Document) -> ItemId {
     id
 }
 
+/// A click with the empty Eyedropper that picks up from `from`.
+fn picks_up(from: serde_json::Value) -> Vec<Action> {
+    vec![Action::Exec("eyedropper.pickUp".into(), serde_json::json!({"target": "fill", "from": from}))]
+}
+
 fn preview_params(a: &[Action]) -> serde_json::Value {
     match a.last() {
         Some(Action::Preview(cmd, p)) if cmd == "transform.move" => p.clone(),
@@ -1575,7 +1689,7 @@ fn eyedropper_with_text_selected_picks_up_text_formatting() {
     let cx = ctx(&d, &s, &c, &l);
     let mut t = create("eyedropper");
     let a = t.pointer(&cx, &PointerEvent::new(PointerKind::Down, 150.0 + off.x, 120.0 + off.y));
-    assert_eq!(a, vec![Action::Exec("type.pickUpFormat".into(), serde_json::json!({"frame": head.0, "point": [150.0, 120.0]}))]);
+    assert_eq!(a, picks_up(serde_json::json!({"frame": head.0, "point": [150.0, 120.0]})));
 }
 
 /// With text selected, clicking a filled shape inside a group takes the colour from that shape:
@@ -1599,7 +1713,7 @@ fn eyedropper_with_text_selected_reads_the_filled_shape_inside_a_group() {
     let cx = ctx(&d, &s, &c, &l);
     assert_eq!(cx.hit(Point::new(450.0 + off.x, 150.0 + off.y)).map(|(_, i)| i), Some(gid));
     let a = create("eyedropper").pointer(&cx, &PointerEvent::new(PointerKind::Down, 450.0 + off.x, 150.0 + off.y));
-    assert_eq!(a, vec![Action::Exec("object.matchAttributes".into(), serde_json::json!({"from": inner.0}))]);
+    assert_eq!(a, picks_up(serde_json::json!(inner.0)));
 }
 
 /// With text selected, clicking a text frame inside a group picks up its text formatting, not a
@@ -1624,7 +1738,7 @@ fn eyedropper_with_text_selected_picks_up_formatting_of_a_text_frame_in_a_group(
     let off = l.xf(SpreadRef::Doc(0)).translation();
     let cx = ctx(&d, &s, &c, &l);
     let a = create("eyedropper").pointer(&cx, &PointerEvent::new(PointerKind::Down, 450.0 + off.x, 150.0 + off.y));
-    assert_eq!(a, vec![Action::Exec("type.pickUpFormat".into(), serde_json::json!({"frame": head.0, "point": [450.0, 150.0]}))]);
+    assert_eq!(a, picks_up(serde_json::json!({"frame": head.0, "point": [450.0, 150.0]})));
 }
 
 #[test]
@@ -2468,6 +2582,7 @@ fn eyedropper_samples_a_placed_image_and_matches_other_objects() {
             link_hash: None,
             storage: Default::default(),
             proxy: None,
+            role: Default::default(),
             data: designcraft_doc::AssetData::embedded(vec![]),
             pixels: Some((100, 100)),
             page: 0,
@@ -2475,11 +2590,13 @@ fn eyedropper_samples_a_placed_image_and_matches_other_objects() {
             pdf_box: None,
             pdf_recorded_box: None,
             auto_embedded: false,
+            spots: vec![],
+            spot_notes: vec![],
         }),
     );
     d.insert_item(SpreadRef::Doc(0), it, None).unwrap();
     // An unfilled text frame over part of the photo lets it show through.
-    d.add_text_frame(SpreadRef::Doc(0), Rect::new(150.0, 150.0, 250.0, 250.0), lid, "x", ParaFormat::default()).unwrap();
+    let (over, _) = d.add_text_frame(SpreadRef::Doc(0), Rect::new(150.0, 150.0, 250.0, 250.0), lid, "x", ParaFormat::default()).unwrap();
     let swatch = add_rect(&mut d, Rect::new(300.0, 100.0, 350.0, 150.0));
     d.item_mut(swatch).unwrap().fill.swatch = "[Black]".into();
     let target = add_rect(&mut d, Rect::new(400.0, 100.0, 450.0, 150.0));
@@ -2491,43 +2608,37 @@ fn eyedropper_samples_a_placed_image_and_matches_other_objects() {
     let cx = ctx(&d, &s, &c, &l);
     let mut t = create("eyedropper");
     let a = t.pointer(&cx, &PointerEvent::new(PointerKind::Down, 120.0 + off.x, 130.0 + off.y));
-    let sample = |x: f64, y: f64| Action::Exec("color.sample".into(), serde_json::json!({"at": [x, y], "spread": {"kind": "doc", "index": 0}}));
-    assert_eq!(a, vec![sample(120.0, 130.0)]);
+    let sample = |x: f64, y: f64, id: ItemId| picks_up(serde_json::json!({"at": [x, y], "spread": {"kind": "doc", "index": 0}, "id": id.0}));
+    assert_eq!(a, sample(120.0, 130.0, photo));
     let a = t.pointer(&cx, &PointerEvent::new(PointerKind::Down, 180.0 + off.x, 180.0 + off.y));
-    assert_eq!(a, vec![sample(180.0, 180.0)], "through the text frame");
+    assert_eq!(a, sample(180.0, 180.0, over), "through the text frame");
     // With the toolbox's Stroke box in front, the colour goes to the stroke (a line has no fill).
     let mut cx_stroke = ctx(&d, &s, &c, &l);
     cx_stroke.stroke_in_front = true;
     let a = t.pointer(&cx_stroke, &PointerEvent::new(PointerKind::Down, 120.0 + off.x, 130.0 + off.y));
-    assert_eq!(
-        a,
-        vec![Action::Exec(
-            "color.sample".into(),
-            serde_json::json!({"at": [120.0, 130.0], "spread": {"kind": "doc", "index": 0}, "target": "stroke"})
-        )]
-    );
-    // A filled object is matched as before (here on a locked layer: not reachable, so nothing).
-    assert!(t.pointer(&cx, &PointerEvent::new(PointerKind::Down, 320.0 + off.x, 120.0 + off.y)).is_empty());
-    let mut d2 = d.clone();
-    d2.layers.iter_mut().for_each(|l| l.locked = false);
-    let cx = ctx(&d2, &s, &c, &l);
+    assert!(matches!(a.as_slice(), [Action::Exec(_, p)] if p["target"] == "stroke"), "{a:?}");
+    // Any other object is picked up from as it is, on a locked layer too: that changes nothing.
     let a = t.pointer(&cx, &PointerEvent::new(PointerKind::Down, 320.0 + off.x, 120.0 + off.y));
-    assert_eq!(a, vec![Action::Exec("object.matchAttributes".into(), serde_json::json!({"from": swatch.0}))]);
-    // An image the pointer can reach names its frame, whose attributes apply where no pixel shows.
-    let a = t.pointer(&cx, &PointerEvent::new(PointerKind::Down, 120.0 + off.x, 130.0 + off.y));
-    let sampled = serde_json::json!({"at": [120.0, 130.0], "spread": {"kind": "doc", "index": 0}, "matchFrom": photo.0});
-    assert_eq!(a, vec![Action::Exec("color.sample".into(), sampled)]);
-    // Vector graphics and missing assets must retain the ordinary attribute-matching path.
-    for mime in ["application/pdf", "application/postscript", "image/svg+xml", "application/octet-stream"] {
+    assert_eq!(a, picks_up(serde_json::json!(swatch.0)));
+    let mut d2 = d.clone();
+    // Placed vector graphics are sampled at the point too (the engine takes the frame of an EPS).
+    for mime in ["application/pdf", "application/postscript", "image/svg+xml"] {
         std::sync::Arc::make_mut(d2.assets.get_mut(&designcraft_doc::AssetId(1)).unwrap()).mime = mime.into();
         let cx = ctx(&d2, &s, &c, &l);
         let a = t.pointer(&cx, &PointerEvent::new(PointerKind::Down, 120.0 + off.x, 130.0 + off.y));
-        assert_eq!(a, vec![Action::Exec("object.matchAttributes".into(), serde_json::json!({"from": photo.0}))], "{mime}");
+        assert_eq!(a, sample(120.0, 130.0, photo), "{mime}");
+    }
+    // Media, unrecognised blobs and missing assets have no colour to sample: their frame is picked up from.
+    for mime in ["video/mp4", "audio/mpeg", "application/octet-stream"] {
+        std::sync::Arc::make_mut(d2.assets.get_mut(&designcraft_doc::AssetId(1)).unwrap()).mime = mime.into();
+        let cx = ctx(&d2, &s, &c, &l);
+        let a = t.pointer(&cx, &PointerEvent::new(PointerKind::Down, 120.0 + off.x, 130.0 + off.y));
+        assert_eq!(a, picks_up(serde_json::json!(photo.0)), "{mime}");
     }
     d2.assets.clear();
     let cx = ctx(&d2, &s, &c, &l);
     let a = t.pointer(&cx, &PointerEvent::new(PointerKind::Down, 120.0 + off.x, 130.0 + off.y));
-    assert_eq!(a, vec![Action::Exec("object.matchAttributes".into(), serde_json::json!({"from": photo.0}))]);
+    assert_eq!(a, picks_up(serde_json::json!(photo.0)));
 }
 
 #[test]
@@ -2998,6 +3109,28 @@ fn a_selected_graphics_own_handles_resize_it_and_leave_the_frame() {
     assert!(!a.contains(&Action::Begin("Resize".into())), "{a:?}");
 }
 
+/// With Alt held the loaded Eyedropper is empty: it shows so, and a click loads it without applying anything.
+#[test]
+fn alt_empties_the_loaded_eyedropper() {
+    let mut d = Document::new(&NewDocument::default());
+    let id = add_rect(&mut d, Rect::new(100.0, 100.0, 200.0, 200.0));
+    d.item_mut(id).unwrap().fill.swatch = "[Black]".into();
+    let (s, c, l) = (Selection::items(vec![id]), Cache::new(), CanvasLayout::new(&d, false));
+    let at = spread_pt(&l, 150.0, 150.0);
+    let cx = ToolContext { eyedropper: Some(EyedropperLoad::Object), ..ctx(&d, &s, &c, &l) };
+    let mut t = create("eyedropper");
+    let alt = Mods { alt: true, ..Default::default() };
+    let command = |a: Vec<Action>| match a.as_slice() {
+        [Action::Exec(c, p)] => (c.clone(), p.clone()),
+        other => panic!("{other:?}"),
+    };
+    let (picked, p) = command(t.pointer(&cx, &PointerEvent::new(PointerKind::Down, at.x, at.y).with_mods(alt)));
+    assert_eq!((picked.as_str(), &p["apply"]), ("eyedropper.pickUp", &serde_json::json!(false)));
+    assert_eq!(command(t.pointer(&cx, &PointerEvent::new(PointerKind::Down, at.x, at.y))).0, "eyedropper.apply");
+    assert_eq!(t.cursor(&cx, at, alt), t.cursor(&ctx(&d, &s, &c, &l), at, Mods::default()), "Alt shows the empty Eyedropper");
+    assert_ne!(t.cursor(&cx, at, alt), t.cursor(&cx, at, Mods::default()));
+}
+
 #[test]
 fn eyedropper_ignores_inactive_states_of_a_multi_state_object() {
     use designcraft_doc::{Asset, AssetId, Content, Graphic};
@@ -3038,7 +3171,7 @@ fn eyedropper_ignores_inactive_states_of_a_multi_state_object() {
     vector.fill.swatch = "[Black]".into();
     let target = add_rect(&mut d, Rect::new(400.0, 100.0, 450.0, 150.0));
     let s = Selection { items: vec![target], ..Default::default() };
-    let samples_image = |a: &[Action]| a.iter().any(|a| matches!(a, Action::Exec(c, _) if c == "color.sample"));
+    let samples_image = |a: &[Action]| a.iter().any(|a| matches!(a, Action::Exec(_, p) if p["from"]["at"].is_array()));
     // Children [vector, raster] with the raster on top: it samples only while it is the active state.
     for (active, samples) in [(1, true), (0, false)] {
         let mut group = Item::new(ItemId(d.alloc()), lid, Shape::Rectangle, shapes::rectangle(area));

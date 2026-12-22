@@ -17,6 +17,7 @@ pub const ICON_PANELS: &[(&str, &str, &str)] = &[
     ("stroke", "Stroke", "panel-stroke"),
     ("swatches", "Swatches", "panel-swatches"),
     ("color", "Color", "panel-color"),
+    ("colorTheme", "Color Theme", "tool-color-theme"),
     ("gradient", "Gradient", "panel-gradient"),
     ("effects", "Effects", "panel-effects"),
     ("paragraphStyles", "Paragraph Styles", "panel-pstyles"),
@@ -89,13 +90,14 @@ pub fn panel_titles(app: &DesignApp) -> Vec<(String, String)> {
     all_panels().filter_map(|(id, _, _)| panel_title(app, id).map(|title| ((*id).to_owned(), title))).collect()
 }
 
-/// Panels that lay out their own scrolling parts (the Pages and History panels and the style panels: their rows over a
+/// Panels that lay out their own scrolling parts (the Pages, History and Swatches panels and the style panels: their rows over a
 /// footer; the Special Characters panel: the characters over a footer; the Story Editor, whose text scrolls inside it).
 pub fn scrolls_itself(id: &str) -> bool {
     matches!(
         id,
         "pages"
             | "history"
+            | "swatches"
             | "specialCharacters"
             | "paragraphStyles"
             | "characterStyles"
@@ -132,6 +134,7 @@ pub fn panel_body(app: &mut DesignApp, ui: &mut egui::Ui, id: &str) {
         "pathfinder" => panels::properties::pathfinder_panel(app, ui),
         "flexLayout" => panels::properties::flex_panel(app, ui),
         "color" => panels::swatches::color_panel(app, ui),
+        panels::color_theme::ID => panels::color_theme::show(app, ui),
         "gradient" => panels::swatches::gradient_panel(app, ui),
         "effects" => panels::properties::effects_panel(app, ui),
         "links" => panels::properties::links_panel(app, ui),

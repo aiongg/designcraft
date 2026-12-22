@@ -20,6 +20,8 @@ fn portrait(vector: Option<[f64; 4]>) -> Document {
         locked: false,
         named: true,
         hidden: false,
+        imported: false,
+        mixed: None,
     });
     let id = ItemId(d.alloc());
     let mut it = Item::new(id, d.default_layer(), Shape::Rectangle, shapes::rectangle(Rect::new(50.0, 20.0, 150.0, 220.0)));

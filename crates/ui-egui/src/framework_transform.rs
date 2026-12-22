@@ -610,7 +610,7 @@ fn select<T: craft_behavior::Value>(ui: &mut egui::Ui, at: Option<Rect>, id: egu
 /// A swatch's colour as a framework icon: its colour, a gradient's first stop, or the empty swatch for None.
 pub(crate) fn swatch_icon(doc: &designcraft_doc::Document, name: &str) -> IconSpec<'static> {
     let (color, gradient) = crate::widgets::swatch_colors(doc, name, 1.0);
-    match color.or(gradient.map(|(first, _)| first)) {
+    match color.or(gradient.map(|gradient| gradient.first())) {
         Some(c) => IconSpec::swatch(Srgba::rgb(f32::from(c.r()) / 255.0, f32::from(c.g()) / 255.0, f32::from(c.b()) / 255.0)),
         None => IconSpec::empty_swatch(),
     }

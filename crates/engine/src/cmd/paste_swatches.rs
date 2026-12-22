@@ -17,6 +17,7 @@ fn key(c: Color) -> ColorKey {
         Color::Rgb { r, g, b: bl } => (0, [b(r), b(g), b(bl), 0]),
         Color::Cmyk { c, m, y, k } => (1, [b(c), b(m), b(y), b(k)]),
         Color::Gray { k } => (2, [b(k), 0, 0, 0]),
+        Color::Lab { l, a, b: bl } => (3, [b(l), b(a), b(bl), 0]),
     }
 }
 
@@ -35,6 +36,7 @@ impl PasteSwatches {
         let mut gradients = Vec::new();
         for w in &d.swatches {
             match &w.value {
+                _ if w.mixed.is_some() => {}
                 // The first swatch of a colour is the one, as a search from the start finds it.
                 SwatchValue::Color { color, color_type: ColorType::Process } => {
                     by_color.entry(key(*color)).or_insert_with(|| w.name.clone());
@@ -49,7 +51,7 @@ impl PasteSwatches {
     fn push_hidden(&mut self, d: &mut Document, base: &str, value: SwatchValue) -> String {
         let name = designcraft_doc::Styles::unique_name(|n| self.names.contains(n), base);
         self.names.insert(name.clone());
-        d.swatches.push(Swatch { name: name.clone(), value, locked: false, named: false, hidden: true });
+        d.swatches.push(Swatch { name: name.clone(), value, locked: false, named: false, hidden: true, imported: false, mixed: None });
         name
     }
 
@@ -83,14 +85,15 @@ impl PasteSwatches {
         name
     }
 
-    /// The swatch named `name`: the document's own when it has one (its definition wins, as
-    /// Paste adopts only the swatches a document lacks), else a new named swatch of `value`.
+    /// The swatch named `name` of the clipping being read: the one it has, else a new named swatch of
+    /// `value`. Where the clipping is pasted, a name taken there is numbered
+    /// ([`designcraft_doc::SwatchClash`]).
     pub(crate) fn named(&mut self, d: &mut Document, name: &str, value: SwatchValue) -> String {
         if self.names.insert(name.to_string()) {
             if let SwatchValue::Gradient { gradient } = &value {
                 self.gradients.push((gradient.clone(), name.to_string()));
             }
-            d.swatches.push(Swatch { name: name.to_string(), value, locked: false, named: true, hidden: false });
+            d.swatches.push(Swatch { name: name.to_string(), value, locked: false, named: true, hidden: false, imported: false, mixed: None });
         }
         name.to_string()
     }

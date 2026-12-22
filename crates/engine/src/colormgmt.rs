@@ -37,7 +37,7 @@ impl Models {
         match c {
             Color::Rgb { .. } => self.rgb,
             Color::Cmyk { .. } => self.cmyk,
-            Color::Gray { .. } => false,
+            Color::Gray { .. } | Color::Lab { .. } => false,
         }
     }
 }
@@ -60,13 +60,15 @@ pub fn convert_document_colors(doc: &mut Document, from: &Cms, to: &Cms, models:
     let process: HashSet<String> = doc
         .swatches
         .iter()
-        .filter(|w| !w.locked && matches!(w.value, SwatchValue::Color { color_type: ColorType::Process, .. }))
+        .filter(|w| !w.locked && w.mixed.is_none() && matches!(w.value, SwatchValue::Color { color_type: ColorType::Process, .. }))
         .map(|w| w.name.clone())
         .collect();
     let mut changed = 0;
     let mut renames = Vec::new();
     for (i, w) in doc.swatches.iter_mut().enumerate() {
         match &mut w.value {
+            // It holds ink percentages, which no profile changes.
+            _ if w.mixed.is_some() => {}
             SwatchValue::Color { color, color_type: ColorType::Process } if !w.locked => {
                 if let Some(n) = convert(color) {
                     *color = n;

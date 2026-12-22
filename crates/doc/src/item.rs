@@ -32,7 +32,7 @@ pub use graphic::{
 };
 pub use paint::{
     Arrowhead, Cap, Fill, Join, MAX_DASH, MAX_DASH_ENTRIES, MAX_DASH_PERIODS, MIN_DASH, Stroke, StrokeAlign, StrokeStyleDef, StrokeType,
-    path_length_bound,
+    map_gradient_vector, path_length_bound,
 };
 pub use text_frame::{
     AutoSize, ColumnsKind, ContourType, DEFAULT_ALPHA_THRESHOLD, FirstBaseline, FrameBaselineGrid, FrameGridRelative, PathAlign, PathType, TextFrame,
@@ -290,6 +290,27 @@ impl Item {
             Content::Group { items } => Some(items),
             _ => None,
         }
+    }
+
+    pub fn graphic_mut(&mut self) -> Option<&mut Graphic> {
+        match &mut self.content {
+            Content::Graphic(g) => Some(g),
+            _ => None,
+        }
+    }
+
+    /// This item or the one inside it with id `id`.
+    pub fn descendant(&self, id: ItemId) -> Option<&Item> {
+        if self.id == id { Some(self) } else { self.children().iter().find_map(|c| c.descendant(id)) }
+    }
+
+    /// [`Item::descendant`] to change: only the items on the way to it are unshared.
+    pub fn descendant_mut(&mut self, id: ItemId) -> Option<&mut Item> {
+        if self.id == id {
+            return Some(self);
+        }
+        let k = self.children().iter().position(|c| c.descendant(id).is_some())?;
+        Arc::make_mut(self.children_mut()?.get_mut(k)?).descendant_mut(id)
     }
 
     /// Inner-space bounds of the path (the frame's "geometric bounds" before transform).

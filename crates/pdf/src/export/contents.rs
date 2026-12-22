@@ -5,7 +5,7 @@ use std::collections::{HashMap, HashSet};
 use designcraft_doc::{ItemId, StoryId, media_kind};
 use designcraft_geom::convex;
 
-use super::pipeline::{buttons_interactive, sheets};
+use super::pipeline::{buttons_interactive, laid_out_sheets};
 use super::walk::{Clip, Drawn, Walk, cell_graphics, drawn_graphic};
 use super::*;
 
@@ -53,7 +53,7 @@ fn composer<'a>(doc: &'a Document, cache: &'a Cache) -> impl FnMut(StoryId, Opti
 /// else that clips it (a frame that is no rectangle clips by its box here). Video and sound without a poster aren't images.
 /// Ends with [`PdfError::Cancelled`] once `stop` says so.
 pub fn placed_images(doc: &Document, cache: &Cache, opts: &PdfOptions, stop: &dyn Fn() -> bool) -> Result<Vec<PlacedImage>> {
-    let sheets = sheets(doc, opts)?;
+    let sheets = laid_out_sheets(doc, opts)?;
     let pages: Vec<usize> = opts.pages.clone().unwrap_or_else(|| (0..doc.page_count()).collect());
     let parents: HashMap<ItemId, usize> = doc.parents.iter().enumerate().flat_map(|(i, sp)| sp.items.iter().map(move |it| (it.id, i))).collect();
     let mut walk = Walk::new(doc, composer(doc, cache));
@@ -77,18 +77,18 @@ pub fn placed_images(doc: &Document, cache: &Cache, opts: &PdfOptions, stop: &dy
                 doc.first_page_of_spread(sh.spread).saturating_add(pi)
             }))
         };
-        walk.sheet(sh.spread, sh.bleed, &mut |d| {
+        walk.sheet(sh.spread, sh.shown(), &mut |d| {
             if let Content::Graphic(g) = &d.item.content {
                 let g = drawn_graphic(d.item, g, doc);
                 let clips = d.clips.iter().copied().chain([(d.item.inner_bounds(), d.xf)]);
-                if let Some(shown) = visible(&g, d.xf, clips, sh.bleed) {
+                if let Some(shown) = visible(&g, d.xf, clips, sh.shown()) {
                     let embedded = !d.transparent && !d.item.involves_transparency();
                     found.add(doc, &g, d.xf, place(&d, shown), d.item.has_pdf_layer_override(), embedded);
                 }
             }
             let Some((_, text)) = d.text else { return };
             for (g, xf, clips) in cell_graphics(text, d.xf * doc.text_local(d.item)) {
-                if let Some(shown) = visible(g, xf, d.clips.iter().copied().chain(clips), sh.bleed) {
+                if let Some(shown) = visible(g, xf, d.clips.iter().copied().chain(clips), sh.shown()) {
                     found.add(doc, g, xf, place(&d, shown), false, !d.transparent);
                 }
             }
@@ -145,7 +145,7 @@ impl Found {
 /// objects and text, by name: those the Ink Manager converts are left out, aliases count as the ink they print
 /// on, and output in sRGB has none. Spot colours inside placed files aren't looked for.
 pub fn spot_inks(doc: &Document, cache: &Cache, opts: &PdfOptions, stop: &dyn Fn() -> bool) -> Result<Vec<String>> {
-    let sheets = sheets(doc, opts)?;
+    let sheets = laid_out_sheets(doc, opts)?;
     if crate::srgb_destination(&opts.output) && crate::rgb_output(opts) {
         return Ok(Vec::new());
     }
@@ -155,7 +155,7 @@ pub fn spot_inks(doc: &Document, cache: &Cache, opts: &PdfOptions, stop: &dyn Fn
         if stop() {
             return Err(PdfError::Cancelled);
         }
-        walk.sheet(sh.spread, sh.bleed, &mut |d| {
+        walk.sheet(sh.spread, sh.shown(), &mut |d| {
             let mut add = |name: &str| {
                 if !name.is_empty() && !used.contains(name) {
                     used.insert(name.to_owned());
@@ -266,7 +266,7 @@ fn text_swatches(story: &designcraft_compose::ComposedStory, frame: &designcraft
 
 /// The bookmarks and links an export of `doc` with `opts` writes, whichever of them `opts` leaves out.
 pub fn export_contents(doc: &Document, cache: &Cache, opts: &PdfOptions, stop: &dyn Fn() -> bool) -> Result<Contents> {
-    let sheets = sheets(doc, opts)?;
+    let sheets = laid_out_sheets(doc, opts)?;
     let interactive = buttons_interactive(opts);
     let buttons = crate::links::Links::of(doc, cache, &sheets, false, stop)?;
     let button_links = (0..sheets.len())

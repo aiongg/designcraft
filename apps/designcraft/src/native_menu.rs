@@ -233,7 +233,7 @@ impl NativeMenu {
         }
         self.refresh_live(app);
         for (cmd, params, h) in self.items.values() {
-            let en = menus::native_menu_enabled(app, ctx, cmd);
+            let en = menus::native_menu_enabled(app, ctx, cmd) && menus::menu_row_refusal(app, cmd, params).is_none();
             match h {
                 Handle::Plain(i) => i.set_enabled(en),
                 Handle::Check(c) => {
