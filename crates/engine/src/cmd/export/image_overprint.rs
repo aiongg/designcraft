@@ -90,7 +90,7 @@ pub(super) fn render(id: &str, doc: &Document, cache: &Cache, picture: &Picture<
     let mut warnings = report.warnings;
     let mut drawn = Pixels::default();
     let mut enough = true;
-    craft_prepress::plates_in_bands(&pdf, 0, (plate_ppi(rect, ppi) * WHOLE) as f32, &options, |band| {
+    craft_prepress::plates_in_bands_with(&pdf, 0, (plate_ppi(rect, ppi) * WHOLE) as f32, &options, designcraft_pdf::BLENDING, |band| {
         if stop() {
             return ControlFlow::Break(());
         }

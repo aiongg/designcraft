@@ -419,7 +419,9 @@ fn a_book_is_packaged_by_its_selected_documents() {
     std::fs::create_dir(&out).unwrap();
     app.ui.dialog.as_mut().unwrap().fields.insert("location".into(), json!(out));
     crate::dialogs::confirm(&mut app).unwrap();
-    assert!(app.ui.dialog.is_none(), "{:?}", shown(&app));
+    let alert = app.ui.dialog.take().expect("the warnings are shown");
+    assert_eq!((alert.id.as_str(), alert.s("title").as_str()), ("alert", "Package Warnings"));
+    assert!(alert.s("message").contains("two.png"), "{}", alert.s("message"));
     let packed = names(&out.join("Guide Folder"));
     assert!(["Guide.dcbook", "two.designcraft", "three.designcraft"].iter().all(|n| packed.iter().any(|p| p == n)), "{packed:?}");
     assert!(!packed.iter().any(|n| n.starts_with("one.")), "{packed:?}");

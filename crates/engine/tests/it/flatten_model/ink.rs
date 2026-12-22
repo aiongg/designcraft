@@ -104,9 +104,9 @@ fn composite(elements: &[Element], backdrop: Colour, isolated: bool, knockout: b
                 }
                 let ink = tints.map(|t| 1.0 - t);
                 // Overprint is the blend mode CompatibleOverprint: the backdrop's value for the
-                // inks the paint doesn't replace (11.7.4.3). Directly inside a knockout group it is
-                // left out: that is the flattener's stated rule, not one of the standard's.
-                let over = from_fn(|i| if replaces[i] || knockout { ink[i] } else { below.ink[i] });
+                // inks the paint doesn't replace (11.7.4.3). In a knockout group that backdrop is
+                // the group's own.
+                let over = from_fn(|i| if replaces[i] { ink[i] } else { below.ink[i] });
                 (Colour { ink, alpha: 1.0 }, over)
             }
             Element::Group { isolated, knockout, opacity, blend, elements } => {
@@ -233,7 +233,7 @@ fn the_model_gives_the_tints_worked_out_by_hand() {
     let over = |swatch: &str| rect(swatch).overprinting();
     let set = |isolate, knockout, children| Object::group(isolate, knockout, children);
     let multiply = BlendMode::Multiply;
-    let cases: [(&str, Vec<Object>, PerInk<f64>); 7] = [
+    let cases: [(&str, Vec<Object>, PerInk<f64>); 8] = [
         // Half of each: the cyan object has no yellow, so it takes half of what is there.
         ("50 % cyan over yellow", vec![rect("Lemon"), rect("Sky").opacity(50)], [0.5, 0.0, 0.5, 0.0, 0.0, 0.0]),
         // C 20 M 40 Y 60 under M 60: light left is 0.8 * 1, 0.6 * 0.4 and 0.4 * 1.
@@ -250,6 +250,12 @@ fn the_model_gives_the_tints_worked_out_by_hand() {
             "Multiply in a knockout group",
             vec![rect("Sand"), set(false, true, vec![rect("Soot"), rect("Rose").blend(multiply)])],
             [0.2, 0.76, 0.6, 0.0, 0.0, 0.0],
+        ),
+        // The gold leaves the cyan under the group alone, and the magenta in the group is gone.
+        (
+            "overprinting spot in a knockout group",
+            vec![rect("Sky"), set(false, true, vec![rect("Rose"), over("Gold")])],
+            [1.0, 0.0, 0.0, 0.0, 1.0, 0.0],
         ),
         // Of two 50 % objects in a knockout group only the upper one meets the cyan: M 60 / 2,
         // not 0.6 * 0.5 + 0.3 * 0.5.

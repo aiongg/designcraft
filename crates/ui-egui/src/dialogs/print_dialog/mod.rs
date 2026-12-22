@@ -190,6 +190,7 @@ pub(super) fn defaults() -> Value {
         "standard": "none",
         "flatten": "",
         "ignoreSpreadOverrides": false,
+        "spotOverlapsToProcess": false,
         "separationsOutput": "plates",
         "plateResolution": DEFAULT_PRINT_PLATE_RESOLUTION,
         "screening": "default",

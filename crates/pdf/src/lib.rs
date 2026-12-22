@@ -88,11 +88,14 @@ pub use export::{
     GrayPage, GuideLine, MAX_BOOKLET_PARTS, Mirror, OutputGuidance, Place, PlacedImage, RasterBudget, RasterPdf, RasterRows, RasterSpace,
     Sheet as PageSheet, SpotObject, drawn_children, drawn_graphics, export_booklet, export_contents, export_pdf, export_pdf_with_report,
     export_pdf_with_report_progress, export_pdf_with_report_progress_cancel, gray_pdf, is_monochrome, item_exported, layer_exported, merge_pdfs,
-    output_guidance, page_guide_lines, page_sheets, placed_images, plan_booklet, print_color, sheet_areas, sheet_sizes, sheet_spreads, sheets,
-    shown_parent_items, spot_inks, too_new, write_booklet,
+    output_guidance, page_guide_lines, page_sheets, placed_images, plan_booklet, print_color, sheet_areas, sheet_labels, sheet_sizes, sheet_spreads,
+    sheets, shown_parent_items, spot_inks, too_new, write_booklet,
 };
 pub use finish::{Finish, Finished, Protection, Thumbnail, finish};
-pub use flatten::{PageFlattening, PageRegion, RasterReason, RegionKind, analyze_page, has_transparency, layers_flattened, spots_within, to_pdf13};
+pub use flatten::{
+    BLENDING, PageFlattening, PageRegion, RasterReason, RegionKind, analyze_page, has_overprint, has_transparency, layers_warning, page_layers,
+    spots_within, to_pdf13,
+};
 pub use marks::{mark_warnings, print_margins};
 pub use pdfx::{check_pdfx4, first_page_components, has_rgb_groups, make_pdfx4, pdfx_version, unembedded_font_names};
 pub use pdfx1a::check_pdfx1a;
@@ -436,13 +439,15 @@ pub struct PdfOptions {
     /// Write form fields (true by default). Off, a field's frame is drawn as any other frame, for pages that are drawn into
     /// another PDF, which doesn't take their fields.
     pub form_fields: bool,
-    /// PDF/X-1a: the resolution (pixels per inch) craft-prepress's flattener rasterizes complex
-    /// transparent regions at.
+    /// PDF/X-1a and PDF/X-3: the resolution (pixels per inch) of the pictures the flattener makes on pages
+    /// without settings in [`Self::flatten`].
     pub flatten_dpi: f32,
     /// The settings each spread (its index in the document) is flattened with; the others keep
-    /// their transparency. For CMYK print output ([`print_color`]), whose pages this writer
-    /// flattens itself; PDF/X-1a flattens every page at [`Self::flatten_dpi`].
+    /// their transparency, except in PDF/X-1a and PDF/X-3. For CMYK print output ([`print_color`]), whose pages
+    /// this writer flattens itself.
     pub flatten: std::collections::BTreeMap<usize, designcraft_doc::FlattenerSettings>,
+    /// Where flattening mixes spot inks with other inks, they become process colour.
+    pub spot_overlaps_to_process: bool,
     /// Soft drop shadows drawn as their shadow color through a coverage mask, by item id (spread
     /// items only). Items without one draw the simple offset silhouette.
     pub shadows: std::sync::Arc<std::collections::HashMap<designcraft_doc::ItemId, ShadowMask>>,
@@ -552,6 +557,7 @@ impl Default for PdfOptions {
             form_fields: true,
             flatten_dpi: 300.0,
             flatten: Default::default(),
+            spot_overlaps_to_process: false,
             shadows: Default::default(),
         }
     }

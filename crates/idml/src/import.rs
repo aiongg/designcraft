@@ -970,6 +970,7 @@ impl<'r> Importer<'r> {
             next_id: self.next_id,
             id_floor: Default::default(),
             font_scope: 0,
+            numbered_as: Default::default(),
             alpha_outlines: Vec::new(),
             laid_parents: 0,
         };

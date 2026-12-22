@@ -316,11 +316,12 @@ fn a_check_on_its_own_thread_answers_as_the_command() {
 /// The check and the export refuse the same: every option with values of every kind, alone.
 #[test]
 fn the_check_is_ready_exactly_when_the_export_goes_on() {
-    const OPTIONS: [&str; 33] = [
+    const OPTIONS: [&str; 34] = [
         "pages",
         "pageNumbering",
         "flatten",
         "ignoreSpreadOverrides",
+        "spotOverlapsToProcess",
         "spreads",
         "fullScreen",
         "bookmarksPanel",

@@ -108,7 +108,7 @@ impl PlateMaker<'_> {
             // rows back and hands on every one, in order, before `finish`.
             let mut step = PageTraps::new(self.doc, sheets, pdf, index, self.settings.dpi, &options.fallback);
             let mut sunk = Ok(());
-            craft_prepress::plates_in_bands(pdf, index, filling_dpi(self.settings.dpi), &options, |band| {
+            craft_prepress::plates_in_bands_with(pdf, index, filling_dpi(self.settings.dpi), &options, designcraft_pdf::BLENDING, |band| {
                 sunk = if (self.stop)() { Err("stopped".to_owned()) } else { step.band(&band, |band| sink.band(band)) };
                 if sunk.is_ok() { ControlFlow::Continue(()) } else { ControlFlow::Break(()) }
             })

@@ -56,6 +56,7 @@ const _: fn(&Document) = |v| {
         next_id: _,        // ids are given anew
         id_floor: _,       // ids are given anew
         laid_parents: _,   // of a copy made to print parent pages
+        numbered_as: _,    // of a copy made for output
         font_scope: _,     // of the session
     } = v;
 };

@@ -245,7 +245,7 @@ fn ended(app: &mut DesignApp, result: Result<Value, String>) {
     drop(job);
     let _ = app.ui.dialog.take_if(|d| d.id == PROGRESS);
     match result {
-        Ok(made) => finished(app, &made, &from),
+        Ok(made) => finished(app, &made, &from, quit),
         Err(why) => {
             // The engine's text for a cancelled package is one of the interface's; others stay as they are.
             let why = tr(app, &why);
@@ -261,8 +261,9 @@ fn ended(app: &mut DesignApp, result: Result<Value, String>) {
     }
 }
 
-/// Says that the package was made, and opens its report when that was asked for.
-fn finished(app: &mut DesignApp, made: &Value, from: &Dialog) {
+/// Says that the package was made, with its warnings in an alert, and opens its report when that was asked for. The alert
+/// is left out where one about a failure would be too.
+fn finished(app: &mut DesignApp, made: &Value, from: &Dialog, quit: bool) {
     let report = Path::new(made["reportFile"].as_str().unwrap_or_default());
     let mut said = vec![packaged(&app.ui.language, made)];
     match made["warnings"].as_array().map(Vec::as_slice) {
@@ -279,6 +280,9 @@ fn finished(app: &mut DesignApp, made: &Value, from: &Dialog) {
         if !opened {
             said.push(tr(app, "The package was made, but the report could not be opened"));
         }
+    }
+    if !quit && !closed(app, from) && app.ui.dialog.is_none() {
+        app.show_warnings("Package Warnings", &said[0], made);
     }
     app.status_announced(said.join(". "));
 }

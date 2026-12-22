@@ -322,11 +322,13 @@ fn choose_location(app: &mut DesignApp, d: &mut Dialog) {
     }
 }
 
-/// `app.packageDialog {dir}`: packages into `dir` at once.
+/// `app.packageDialog {dir}`: packages into `dir` at once, and shows the warnings in an alert.
 pub(crate) fn package_into(app: &mut DesignApp, dir: &str) -> Result<Value, String> {
     refuse_second(app)?;
     let made = app.run("file.package", json!({"dir": dir}))?;
-    app.status(packaged(&app.ui.language, &made));
+    let said = packaged(&app.ui.language, &made);
+    app.status(said.clone());
+    app.show_warnings("Package Warnings", &said, &made);
     Ok(made)
 }
 

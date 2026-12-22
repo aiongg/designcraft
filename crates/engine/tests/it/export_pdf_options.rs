@@ -344,6 +344,7 @@ fn a_value_of_the_wrong_type_is_refused_by_its_key() {
         "thumbnails",
         "createLayers",
         "ignoreSpreadOverrides",
+        "spotOverlapsToProcess",
         "simulateOverprint",
     ];
     let wrong = texts.map(|k| (k, json!(4711))).into_iter().chain(flags.map(|k| (k, json!("s3cret"))));
@@ -450,22 +451,37 @@ fn a_thumbnail_does_not_show_a_layer_that_starts_hidden() {
     assert_eq!(thumbnail("all"), thumbnail("visible"));
 }
 
-/// In a document that blends in RGB, a flattened area is one picture of several layers: the result says that they no
-/// longer switch there, as it does for CMYK.
+/// What flattening takes off its layer no longer switches with it: the result says so once, in both blend spaces, and only
+/// of a file with the document's layers. In RGB, a picture that shows a single layer is still on it.
 #[test]
 fn flattened_layers_are_named_in_both_blend_spaces() {
-    for blend in ["cmyk", "rgb"] {
+    let warnings = |blend: &str, layered: bool, across: bool| {
         let mut s = session(1);
         s.execute("edit.transparencyBlendSpace", &json!({"space": blend})).unwrap();
-        let under = s.execute("frame.create", &json!({"rect": [100, 300, 300, 500]})).unwrap()["id"].clone();
-        s.execute("object.fill", &json!({"swatch": "[Black]", "ids": [under]})).unwrap();
-        s.execute("layer.new", &json!({"name": "Glass"})).unwrap();
-        let glass = s.execute("frame.create", &json!({"rect": [200, 400, 400, 600]})).unwrap()["id"].clone();
-        s.execute("object.fill", &json!({"swatch": "[Black]", "ids": [glass]})).unwrap();
+        let mut frame = |rect: [i32; 4], new_layer: bool| {
+            if new_layer {
+                s.execute("layer.new", &json!({"name": "Glass"})).unwrap();
+            }
+            let id = s.execute("frame.create", &json!({"rect": rect})).unwrap()["id"].clone();
+            s.execute("object.fill", &json!({"swatch": "[Black]", "ids": [id]})).unwrap();
+            id
+        };
+        frame([100, 300, 300, 500], false);
+        let glass = frame([200, 400, 400, 600], across);
+        if !across {
+            // The file has a second layer all the same, away from what is flattened.
+            frame([450, 650, 500, 700], true);
+        }
         s.execute("object.opacity", &json!({"ids": [glass], "opacity": 0.5})).unwrap();
-        let r = s.execute("file.exportPdf", &json!({"createLayers": true, "exportLayers": "visible", "flatten": "high"})).unwrap();
-        assert!(r["warnings"].to_string().contains("layers"), "{blend}: {}", r["warnings"]);
+        let r = s.execute("file.exportPdf", &json!({"createLayers": layered, "exportLayers": "visible", "flatten": "high"})).unwrap();
+        assert_eq!(r["flattening"]["spreads"][0]["flattened"], true, "{r}");
+        r["warnings"].as_array().unwrap().iter().filter(|w| w.as_str().unwrap().contains("no longer switch")).count()
+    };
+    for blend in ["cmyk", "rgb"] {
+        assert_eq!(warnings(blend, true, true), 1, "{blend}: across two layers");
+        assert_eq!(warnings(blend, false, true), 0, "{blend}: a file without layers");
     }
+    assert_eq!(warnings("rgb", true, false), 0, "a picture of one layer");
 }
 
 /// The limit of a PDF page holds for every command that writes one.

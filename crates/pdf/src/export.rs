@@ -77,7 +77,7 @@ pub(crate) use pipeline::relabel_pdf_header;
 pub(crate) use pipeline::{MARK_LEN, exported_items, mark_start};
 pub use pipeline::{
     Sheet, drawn_children, export_pdf, export_pdf_with_report, export_pdf_with_report_progress, export_pdf_with_report_progress_cancel,
-    item_exported, layer_exported, page_sheets, print_color, sheet_areas, sheet_sizes, sheet_spreads, shown_parent_items,
+    item_exported, layer_exported, page_sheets, print_color, sheet_areas, sheet_labels, sheet_sizes, sheet_spreads, shown_parent_items,
 };
 pub use raster_pdf::{Mirror, RasterBudget, RasterPdf, RasterRows, RasterSpace};
 pub use walk::drawn_graphics;

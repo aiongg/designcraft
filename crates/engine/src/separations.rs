@@ -1,7 +1,7 @@
 //! Separations Preview: the plates the print PDF puts on film, read back from that PDF.
 //!
 //! A spread is exported as Export PDF writes it (one PDF page for the spread, with the
-//! document bleed) into memory, and `craft_prepress::plates` separates that page: one 8-bit
+//! document bleed) into memory, and `craft_prepress::plates_with` separates that page: one 8-bit
 //! plane per ink, the four process inks and every spot ink the page paints, after the Ink
 //! Manager's aliases and spots to process. The preview shows those plates, so it shows what
 //! the PDF prints, not what the document model intends.
@@ -302,7 +302,8 @@ pub fn separate_trapped(doc: &Document, cache: &Cache, si: usize, area: Rect, dp
     let dpi = if dpi.is_finite() { dpi.clamp(*TRAP_DPI.start(), *TRAP_DPI.end()) } else { *TRAP_DPI.start() };
     let (fallback, cms) = printing_condition(&designcraft_color::cms::active());
     let options = Options { overprint: true, fallback: fallback.clone() };
-    let mut plates = craft_prepress::plates(&pdf, 0, fitting_dpi(area, f64::from(dpi)) as f32, &options).map_err(|e| failed(e.to_string()))?;
+    let mut plates = craft_prepress::plates_with(&pdf, 0, fitting_dpi(area, f64::from(dpi)) as f32, &options, designcraft_pdf::BLENDING)
+        .map_err(|e| failed(e.to_string()))?;
     let mut warnings = report.warnings;
     let areas = crate::trapping::sheet_areas(doc, si).into_iter().map(|part| {
         let rect = part.rect.intersect(area);
@@ -367,7 +368,7 @@ pub fn separate(doc: &Document, cache: &Cache, si: usize, dpi: f32, print: &Prin
     let asked = dpi;
     let dpi = if dpi.is_finite() { dpi.clamp(MIN_DPI, MAX_DPI) } else { MIN_DPI };
     let (fallback, cms) = printing_condition(&designcraft_color::cms::active());
-    let mut plates = craft_prepress::plates(&report.bytes, 0, dpi, &Options { overprint: true, fallback })
+    let mut plates = craft_prepress::plates_with(&report.bytes, 0, dpi, &Options { overprint: true, fallback }, designcraft_pdf::BLENDING)
         .map_err(|e| EngineError::Other(format!("separations: {e}")))?;
     // The PDF gives every spot a CMYK alternate; the composite shows Lab spots by their Lab values when asked to.
     plates.inks = designcraft_pdf::inks::with_lab_spots(doc, plates.inks);

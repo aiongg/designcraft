@@ -75,7 +75,7 @@ pub(super) fn flatten(
                 let _ = out.doc.insert_item(SpreadRef::Doc(si), new, None);
                 out.interactive += sp.items.iter().filter(|it| interactive_within(it)).count();
             }
-            out.covered.push(Covered { spread: si, above, reach: region.rect });
+            out.covered.push(Covered { spread: si, above, reach: region.rect, layer });
             out.regions.push((si, region));
         }
     }
@@ -141,6 +141,8 @@ pub(super) struct Covered {
     pub(super) spread: usize,
     pub(super) above: Vec<designcraft_doc::ItemId>,
     pub(super) reach: designcraft_geom::Rect,
+    /// The layer the picture is on.
+    pub(super) layer: designcraft_doc::LayerId,
 }
 
 /// A text frame in a story that runs through other frames (replacing it would reflow the story).
@@ -351,10 +353,15 @@ pub(super) fn threaded_within(d: &designcraft_doc::Document, it: &designcraft_do
 /// printing render draws inside it paint, each grown by its stroke, which scales with the object,
 /// and then by its soft effects, which the renderer offsets and blurs in spread space. A group's
 /// reach takes in its objects' reach before its own effects grow it, so it can only be too large.
-/// Glyphs that overhang a text frame are not counted.
+/// Glyphs that overhang a text frame are not counted. The image has 2 pt to spare on each side.
 pub(crate) fn effects_reach(it: &designcraft_doc::Item) -> designcraft_geom::Rect {
+    printed_reach(it, 2.0)
+}
+
+/// [`effects_reach`] with `spare` points on each side of it and of every object in it.
+pub(crate) fn printed_reach(it: &designcraft_doc::Item, spare: f64) -> designcraft_geom::Rect {
     // None: a group that prints nothing, which adds nothing to the group holding it.
-    fn reach(x: &designcraft_doc::Item, parent: designcraft_geom::Affine, depth: usize) -> Option<designcraft_geom::Rect> {
+    fn reach(x: &designcraft_doc::Item, parent: designcraft_geom::Affine, spare: f64, depth: usize) -> Option<designcraft_geom::Rect> {
         let xf = parent * x.xf;
         // A group has no stroke of its own; its local bounds would take in states and objects that don't print.
         let s = if x.is_group() || x.stroke.is_none() { 0.0 } else { x.stroke.extent() };
@@ -365,16 +372,16 @@ pub(crate) fn effects_reach(it: &designcraft_doc::Item) -> designcraft_geom::Rec
         }
         if depth <= MAX_STAND_IN_DEPTH {
             for c in printed_children(x) {
-                if let Some(b) = reach(c, xf, depth + 1) {
+                if let Some(b) = reach(c, xf, spare, depth + 1) {
                     add(b);
                 }
             }
         }
-        let o = designcraft_render::effect_outset_through(x, xf) + 2.0;
+        let o = designcraft_render::effect_outset_through(x, xf) + spare;
         r.map(|r| r.inflate(o, o))
     }
     // A group that prints nothing paints nothing: only its place counts.
-    reach(it, designcraft_geom::Affine::IDENTITY, 0).unwrap_or_else(|| it.xf.transform_rect_bbox(designcraft_geom::Rect::ZERO))
+    reach(it, designcraft_geom::Affine::IDENTITY, spare, 0).unwrap_or_else(|| it.xf.transform_rect_bbox(designcraft_geom::Rect::ZERO))
 }
 
 /// Whether the renderer draws `asset` into an effects image: a raster too large to decode in full
@@ -455,9 +462,10 @@ fn shadow_only(it: &designcraft_doc::Item) -> bool {
         && !it.has_nested_items()
 }
 
-/// For PDF/X-1a: the coverage of each spread object's soft drop shadow at `ppi`, so the PDF draws
-/// the shadow in its own swatch's inks through a mask (which craft-prepress flattens per ink)
-/// instead of an RGB image of the object. Objects whose only soft effect is the drop shadow.
+/// For PDF/X-1a: the coverage of each spread object's soft drop shadow, at the `ppi` of its spread
+/// (by index), so the PDF draws the shadow in its own swatch's inks through a mask (which
+/// craft-prepress flattens per ink) instead of an RGB image of the object. Objects whose only soft
+/// effect is the drop shadow.
 ///
 /// The coverage comes from the object drawn alone, at full opacity and Normal blending, with its
 /// shadow and without it ([`shadow_coverage`]): the shadow's own alpha, its opacity included. The
@@ -465,7 +473,7 @@ fn shadow_only(it: &designcraft_doc::Item) -> bool {
 pub(super) fn shadow_masks(
     d: &designcraft_doc::Document,
     cache: &designcraft_compose::Cache,
-    ppi: f64,
+    ppi: impl Fn(usize) -> f64,
 ) -> std::collections::HashMap<designcraft_doc::ItemId, designcraft_pdf::ShadowMask> {
     use designcraft_doc::SpreadRef;
     let mut out = std::collections::HashMap::new();
@@ -480,8 +488,8 @@ pub(super) fn shadow_masks(
     }
     let mut rr = designcraft_render::Renderer::new();
     rr.threads = designcraft_render::default_threads();
-    let k = ppi.clamp(36.0, 1200.0) / 72.0;
     for (si, id) in todo {
+        let k = ppi(si).clamp(36.0, 1200.0) / 72.0;
         let Some(it) = d.item(id) else { continue };
         let reach = effects_reach(it);
         let (w, h) = ((reach.width() * k).ceil().max(1.0), (reach.height() * k).ceil().max(1.0));

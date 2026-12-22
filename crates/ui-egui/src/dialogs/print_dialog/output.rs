@@ -18,6 +18,7 @@ pub(super) const SECTION: SectionSpec = SectionSpec {
         "standard",
         "flatten",
         "ignoreSpreadOverrides",
+        "spotOverlapsToProcess",
         separations::KEYS[0],
         separations::KEYS[1],
         separations::KEYS[2],
@@ -35,9 +36,7 @@ pub(super) const SECTION: SectionSpec = SectionSpec {
         ink_notes::action(d, id);
         separations::action(app, d, id);
     },
-    announcement: |lang, before, after| {
-        separations::announcement(lang, before, after).or_else(|| trapping::announcement(lang, before, after))
-    },
+    announcement: |lang, before, after| separations::announcement(lang, before, after).or_else(|| trapping::announcement(lang, before, after)),
     ..SectionSpec::new("output", "Output", rows)
 };
 
@@ -68,6 +67,7 @@ fn rows(app: &mut DesignApp, d: &Dialog) -> Vec<Param> {
     } else {
         rows.extend([ignore.disabled(), Param::content_line("overridesNote", tr("No spread has a flattening override."))]);
     }
+    rows.push(Param::new("spotOverlapsToProcess", tr("Convert spot color overlaps to process"), ParamKind::bool(false)));
     rows
 }
 
@@ -96,6 +96,7 @@ fn seed(d: &mut Dialog, p: &Value) {
         _ => seed_field(d, p, "flatten"),
     }
     seed_field(d, p, "ignoreSpreadOverrides");
+    seed_field(d, p, "spotOverlapsToProcess");
 }
 
 fn params(d: &Dialog, p: &mut Value) {
@@ -105,4 +106,5 @@ fn params(d: &Dialog, p: &mut Value) {
     p["standard"] = print_choice(d, "standard", json!("none"));
     p["flatten"] = print_choice(d, "flatten", json!(false));
     p["ignoreSpreadOverrides"] = print_choice(d, "ignoreSpreadOverrides", json!(false));
+    p["spotOverlapsToProcess"] = print_choice(d, "spotOverlapsToProcess", json!(false));
 }

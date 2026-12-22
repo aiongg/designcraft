@@ -51,6 +51,7 @@ pub(super) const GROUPS: &[&[&str]] = &[
     &["compression"],
     &["flatten"],
     &["ignoreSpreadOverrides"],
+    &["spotOverlapsToProcess"],
     &["compatibility"],
     &["tagged"],
     &["copies"],

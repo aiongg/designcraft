@@ -203,7 +203,10 @@ fn the_packaged_pdf_is_flattened_as_export_flattens_it() {
     let exported = base64_decode(s.execute("file.exportPdf", &settings).unwrap()["base64"].as_str().unwrap());
     s.execute("file.package", &json!({"dir": dir.to_string_lossy(), "idml": false, "pdf": settings})).unwrap();
     let packaged = std::fs::read(dir.join("Flat.pdf")).unwrap();
-    let images = |pdf: &[u8]| pdf.windows(b"/Subtype/Image".len()).filter(|w| *w == b"/Subtype/Image").count();
+    let images = |pdf: &[u8]| {
+        let file = craft_pdf::cos::Document::open(std::sync::Arc::new(pdf.to_vec())).unwrap();
+        file.scan_objects().filter(|(_, o)| o.as_dict().is_some_and(|d| d.name(b"Subtype") == Some(b"Image"))).count()
+    };
     assert!(images(&exported) > 0, "the export rasterises the transparent object");
     assert_eq!(images(&packaged), images(&exported), "so does the package");
     std::fs::remove_dir_all(dir).unwrap();

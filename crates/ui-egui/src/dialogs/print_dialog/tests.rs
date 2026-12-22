@@ -286,6 +286,7 @@ fn stored_settings_survive_the_dialog() {
         ("standard", &[json!("none"), json!("x1a"), json!("x4")]),
         ("flatten", &[json!(false), json!("high"), json!("low"), json!(150)]),
         ("ignoreSpreadOverrides", &[json!(false), json!(true)]),
+        ("spotOverlapsToProcess", &[json!(false), json!(true)]),
         ("compatibility", &[json!("1.6")]),
         ("compressImages", &[json!(false), json!(true)]),
         ("sendData", &[json!("all"), json!("optimized"), json!("proxy"), json!("none")]),
@@ -1171,7 +1172,16 @@ fn a_refused_stored_value_survives_save() {
 /// A value for each setting a document keeps that isn't its default.
 fn good(key: &str) -> Value {
     match key {
-        "spreads" | "bleed" | "compressImages" | "tagged" | "textAsBlack" | "grayscale" | "reverseOrder" | "asBitmap" | "ignoreSpreadOverrides" => {
+        "spreads"
+        | "bleed"
+        | "compressImages"
+        | "tagged"
+        | "textAsBlack"
+        | "grayscale"
+        | "reverseOrder"
+        | "asBitmap"
+        | "ignoreSpreadOverrides"
+        | "spotOverlapsToProcess" => {
             json!(true)
         }
         "compatibility" => json!("1.6"),
@@ -1324,6 +1334,7 @@ fn edits(key: &str) -> Option<(&'static str, [Value; 2])> {
         "compressImages" => ("compressImages", on_off),
         "flatten" => ("flatten", [json!("low"), json!("")]),
         "ignoreSpreadOverrides" => ("ignoreSpreadOverrides", on_off),
+        "spotOverlapsToProcess" => ("spotOverlapsToProcess", on_off),
         "copies" => ("copies", [json!(7), json!(8)]),
         "collate" => ("collate", on_off),
         "duplex" => ("duplex", [json!("shortEdge"), json!("off")]),

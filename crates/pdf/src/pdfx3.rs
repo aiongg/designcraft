@@ -30,8 +30,14 @@ fn renamed(text: &str, pages: &[PageGraphics]) -> String {
     out
 }
 
-/// The PDF/X-3 file for `pdf`, the PDF/X-4 print file: see [`flatten_x1a`].
-pub(crate) fn flatten_x3(pdf: &[u8], dpi: f32, pages: &[PageGraphics], output: &OutputSettings, warnings: &mut Vec<String>) -> Result<Vec<u8>> {
+/// The PDF/X-3 file for `pdf`, the PDF/X-4 print file, and what was done to each page: see [`flatten_x1a`].
+pub(crate) fn flatten_x3(
+    pdf: &[u8],
+    opts: &craft_prepress::flatten::FlattenPagesOptions,
+    pages: &[PageGraphics],
+    output: &OutputSettings,
+    warnings: &mut Vec<String>,
+) -> Result<(Vec<u8>, Vec<crate::PageFlattening>)> {
     let in_x3_words = |e| match e {
         PdfError::Write(m) => PdfError::Write(renamed(&m, pages)),
         PdfError::Failed { on, item, message } => PdfError::Failed { on, item, message: renamed(&message, pages) },
@@ -39,10 +45,11 @@ pub(crate) fn flatten_x3(pdf: &[u8], dpi: f32, pages: &[PageGraphics], output: &
         e => e,
     };
     let mut found = Vec::new();
-    let flat = flatten_x1a(pdf, dpi, pages, &mut found).map_err(in_x3_words)?;
+    let (flat, flattened) = flatten_x1a(pdf, opts, pages, &mut found).map_err(in_x3_words)?;
     let flat = write_condition(flat, output).map_err(in_x3_words)?;
     warnings.extend(found.iter().map(|w| renamed(w, pages)));
-    identify(flat).ok_or_else(|| PdfError::Write("PDF/X-3: the file's identification couldn't be written".into()))
+    let file = identify(flat).ok_or_else(|| PdfError::Write("PDF/X-3: the file's identification couldn't be written".into()))?;
+    Ok((file, flattened))
 }
 
 /// Whether the print file `pdf` has RGB for the flattener to convert: device RGB, or an RGB ICC

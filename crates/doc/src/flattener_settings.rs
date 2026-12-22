@@ -10,9 +10,10 @@ use serde::{Deserialize, Serialize};
 pub struct FlattenerSettings {
     /// How much of the overlapping artwork stays vector, 0 to 100 ([`Self::max_regions`]).
     pub raster_vector_balance: u32,
-    /// Resolution of rasterised regions that no gradient reaches.
+    /// Resolution of the other rasterised regions.
     pub line_art_ppi: u32,
-    /// Resolution of rasterised regions that a gradient, mesh or function shading reaches.
+    /// Resolution of rasterised regions that a gradient, mesh, function shading or soft mask (soft
+    /// shadows, glows, feathers) reaches: more doesn't improve those.
     pub gradient_ppi: u32,
     /// Outline all text on a page with transparency, also where nothing overlaps it.
     pub outline_text: bool,

@@ -92,6 +92,18 @@ pub(crate) fn follow_default(app: &mut DesignApp) {
     }
 }
 
+/// After command `id` with `params` gave `done`: what remembers a flattener preset by name follows a rename, and the
+/// default follows every change of the presets.
+pub(crate) fn follow_presets(app: &mut DesignApp, id: &str, params: &Value, done: &Value) {
+    if !id.starts_with("preset.") {
+        return;
+    }
+    if id == "preset.rename" {
+        follow_rename(app, params, done);
+    }
+    follow_default(app);
+}
+
 /// After `preset.rename` with `params`, whose answer is `renamed`: what the interface remembers under
 /// a flattener preset's old name follows it to the new one: Export PDF's choice, Flattener Preview's,
 /// and the choices of the dialogs open now and of the exports that can still be run again. The default follows in the engine. A document's stored
@@ -153,6 +165,12 @@ impl DesignApp {
     }
 }
 
+/// Whether an export with these `file.exportPdf` values can't keep transparency, so that it is flattened with High
+/// Resolution where no preset is chosen.
+pub(crate) fn always_flattens(standard: &str, compatibility: &str) -> bool {
+    matches!(standard, "x1a" | "x3") || compatibility == "1.3"
+}
+
 /// What to say under a flattener select, if anything. `standard` and `compatibility` are
 /// `file.exportPdf`'s (`x1a`, `x3`; `1.3`), `chosen` the select's value, and `transparency` whether the
 /// pages to output have any ([`pages_have_transparency`]), `None` while that isn't known. It is asked
@@ -164,7 +182,7 @@ pub(crate) fn note(
     chosen: &str,
     transparency: impl FnOnce() -> Option<bool>,
 ) -> Option<String> {
-    let always = matches!(standard, "x1a" | "x3") || compatibility == Some("1.3");
+    let always = always_flattens(standard, compatibility.unwrap_or_default());
     if chosen.is_empty() && !always {
         return None;
     }
@@ -354,6 +372,22 @@ mod tests {
         id
     }
 
+    /// Places a PDF of one black object: solid black overprints, a tint of it doesn't.
+    fn place_pdf(app: &mut DesignApp, opacity: f64, tint: f64) {
+        let mut source = kit::app(1, false);
+        let id = black_frame(&mut source, opacity);
+        source.run("object.fill", json!({"swatch": "[Black]", "tint": tint, "ids": [id]})).unwrap();
+        let pdf = source.run("file.exportPdf", json!({})).unwrap()["base64"].as_str().unwrap().to_owned();
+        place(app, "a.pdf", &pdf);
+    }
+
+    /// Whether the note finds something to flatten in `app`'s document, and whether its export flattens it.
+    fn noted_and_flattened(app: &mut DesignApp) -> (Option<bool>, bool) {
+        let noted = super::pages_have_transparency(app, &egui::Context::default(), "all", PageNumbering::Absolute);
+        let exported = app.run("file.exportPdf", json!({"flatten": "high"})).unwrap();
+        (noted, exported["flattening"]["spreads"][0]["flattened"].as_bool().unwrap())
+    }
+
     /// A text frame with an object anchored in its text, or in a footnote of it.
     fn anchor(app: &mut DesignApp, in_note: bool, clear: bool) {
         let story =
@@ -387,12 +421,7 @@ mod tests {
                 black_frame(app, if clear { 0.5 } else { 1.0 });
             }),
             ("a placed image", |app, clear| place(app, "a.png", &png(clear))),
-            ("a placed PDF", |app, clear| {
-                let mut source = kit::app(1, false);
-                black_frame(&mut source, if clear { 0.5 } else { 1.0 });
-                let pdf = source.run("file.exportPdf", json!({})).unwrap()["base64"].as_str().unwrap().to_owned();
-                place(app, "a.pdf", &pdf);
-            }),
+            ("a placed PDF", |app, clear| place_pdf(app, if clear { 0.5 } else { 1.0 }, 0.5)),
             ("a placed SVG", |app, clear| {
                 let opacity = if clear { 0.5 } else { 1.0 };
                 let svg = format!(
@@ -422,12 +451,15 @@ mod tests {
                     let mut app = kit::app(1, false);
                     app.run("edit.transparencyBlendSpace", json!({"space": blend})).unwrap();
                     draw(&mut app, clear);
-                    let noted = super::pages_have_transparency(&app, &egui::Context::default(), "all", PageNumbering::Absolute);
-                    let exported = app.run("file.exportPdf", json!({"flatten": "high"})).unwrap();
-                    let flattened = exported["flattening"]["spreads"][0]["flattened"].as_bool().unwrap();
-                    assert_eq!((noted, flattened), (Some(clear), clear), "{what}, {blend}, transparent: {clear}");
+                    assert_eq!(noted_and_flattened(&mut app), (Some(clear), clear), "{what}, {blend}, transparent: {clear}");
                 }
             }
+            // Overprinting in a placed PDF can need flattening without any transparency in the file.
+            let mut app = kit::app(1, false);
+            app.run("edit.transparencyBlendSpace", json!({"space": blend})).unwrap();
+            place_pdf(&mut app, 1.0, 1.0);
+            let (noted, flattened) = noted_and_flattened(&mut app);
+            assert_eq!(noted, Some(flattened), "a placed PDF that overprints, {blend}");
         }
     }
 

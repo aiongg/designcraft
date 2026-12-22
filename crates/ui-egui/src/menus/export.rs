@@ -9,13 +9,16 @@ pub(super) fn export_book_pdf(app: &mut DesignApp, p: &Value) -> Result<Value, S
         return app.ask_save("Book.pdf", Bound::App, |app, path| export_book_pdf(app, &json!({"path":path})));
     };
     let result = app.run("book.exportPdf", json!({"path":path}));
-    if let Err(error) = &result {
-        app.ui.dialog = Some(crate::dialogs::Dialog::new(
-            "alert",
-            json!({
-                "title":"Export Book to PDF…", "file":path, "message":error
-            }),
-        ));
+    match &result {
+        Ok(done) => show_export_warnings(app, path, done),
+        Err(error) => {
+            app.ui.dialog = Some(crate::dialogs::Dialog::new(
+                "alert",
+                json!({
+                    "title":"Export Book to PDF…", "file":path, "message":error
+                }),
+            ));
+        }
     }
     result
 }
@@ -596,7 +599,7 @@ pub(super) fn export_pdf_named(app: &mut DesignApp, p: &Value, remember_name: bo
     if remember_name {
         app.remember_pdf_export_name(&path);
     }
-    let out = json!({"path": path, "bytes": bytes.len(), "pages": r["pages"], "warnings": r["warnings"]});
+    let out = json!({"path": path, "bytes": bytes.len(), "pages": r["pages"], "warnings": r["warnings"], "flattening": r["flattening"]});
     show_export_warnings(app, &path, &out);
     Ok(out)
 }

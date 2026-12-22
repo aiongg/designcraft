@@ -31,7 +31,7 @@ pub use export::{
 pub use export::{ExportCheck, ExportCheckEnd};
 pub use export::{ExportErrorKind, ExportFormat, JobInfo, JobProgress, JobState, JobWatch, export_formats, export_hints, valid_file_name};
 pub use export::{PdfState, Unavailable, export_pdf_files, oversized_pages, pdf_unavailable, srgb_output};
-pub(crate) use export::{PrintPdf, drawn_as_effects_image, effects_reach, pdf_to_analyze, print_pdf};
+pub(crate) use export::{PrintPdf, drawn_as_effects_image, effects_reach, pdf_to_analyze, print_pdf, printed_reach};
 pub mod export_batch;
 pub mod eyedropper;
 mod file;
@@ -70,7 +70,7 @@ mod media;
 mod notes;
 mod object;
 pub use object::text_frame_options_frames;
-pub(crate) use object::{MAX_FRAME_COLUMNS, duplicate_from};
+pub(crate) use object::{MAX_FRAME_COLUMNS, duplicate_from_with_story_map};
 mod overrides;
 mod package;
 pub mod paint;

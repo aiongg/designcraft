@@ -1020,7 +1020,7 @@ pub fn duplicate_from_placed(dst: &mut Document, src: &Document, entries: &[(Ite
 }
 
 /// Copy items and retain the complete story-ID map, including stories in nested groups.
-pub(super) fn duplicate_from_with_story_map(
+pub(crate) fn duplicate_from_with_story_map(
     dst: &mut Document,
     src: &Document,
     ids: &[ItemId],

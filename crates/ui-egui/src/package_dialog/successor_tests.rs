@@ -45,6 +45,13 @@ fn package_into_chosen(h: &mut egui_kittest::Harness<'static, DesignApp>, option
     kit::click(h, &[Role::Button], "Package", 0);
 }
 
+/// The package was made, and the alert that says what it lacks names the missing link. Closes the alert.
+fn lacks_the_link(h: &mut egui_kittest::Harness<'static, DesignApp>) {
+    let alert = st(h).ui.dialog.take().expect("the warnings are shown");
+    assert_eq!((alert.id.as_str(), alert.s("title").as_str()), ("alert", "Package Warnings"));
+    assert!(alert.s("message").contains("gone.png"), "{}", alert.s("message"));
+}
+
 /// Successor of `package_shows_a_summary_then_the_printing_instructions` (the course's chapter 27): File > Package opens the Package
 /// dialog. Summary counts the fonts, links (one missing, with a warning) and inks; Links and Images lists the link, and Show Problems
 /// Only keeps it; Create Printing Instructions leads to Printing Instructions, whose Continue leads to Package Publication. There
@@ -86,7 +93,7 @@ fn package_form_shows_a_summary_then_the_printing_instructions() {
     kit::steps(&mut h, 2);
     kit::click(&mut h, &[Role::Button], "Continue", 0);
     package_into_chosen(&mut h, "View Report");
-    assert!(h.state().ui.dialog.is_none(), "{:?}", h.state().ui.status);
+    lacks_the_link(&mut h);
     let report = std::fs::read_to_string(out.join("Instructions.txt")).unwrap();
     assert!(
         report.contains("Contact: Dave") && report.contains("Email: dave@example.com") && report.contains("Call me if anything is wrong."),
@@ -115,7 +122,7 @@ fn package_form_options_choose_the_idml_and_pdf() {
     kit::pick(&mut h, "PDF Preset:", "PDF/X-4");
     assert_eq!(kit::draft(&h).s("pdfPreset"), "PDF/X-4");
     package_into_chosen(&mut h, "Include Fonts and Links From Hidden and Non-Printing Content");
-    assert!(h.state().ui.dialog.is_none(), "{:?}", h.state().ui.status);
+    lacks_the_link(&mut h);
     assert!(out.join("Packed.pdf").exists() && !out.join("Packed.idml").exists());
     let pdf = std::fs::read(out.join("Packed.pdf")).unwrap();
     assert!(pdf.windows(8).any(|w| w == b"GTS_PDFX"), "the PDF/X-4 preset's PDF");

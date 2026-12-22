@@ -37,7 +37,7 @@ mod settings;
 mod simulate_overprint;
 
 pub use booklet::booklet_spread_is_landscape;
-pub(crate) use flatten::{drawn_as_effects_image, effects_reach};
+pub(crate) use flatten::{drawn_as_effects_image, effects_reach, printed_reach};
 #[cfg(test)]
 use flatten::{rasterize_effects, shadow_coverage};
 pub(crate) use formats::write_file;

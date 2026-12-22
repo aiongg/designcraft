@@ -879,6 +879,7 @@ impl Host<'_> {
         if let Some(reason) = reason {
             note(ui, &reason);
         }
+        self.flag(ui, "spotOverlapsToProcess", "Convert spot color overlaps to process", None);
     }
 }
 

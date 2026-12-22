@@ -13,7 +13,10 @@ use std::sync::Arc;
 
 use craft_pdf::cos::{Dict, Document, Object as Cos};
 use craft_prepress::{Fallback, Options, plates};
+use designcraft_color::BlendMode;
+use designcraft_doc::FlattenerSettings;
 use designcraft_engine::cmd::base64_decode;
+use designcraft_engine::separations::{Print, Sheet, separate};
 use serde_json::{Value, json};
 
 use cases::{CELL, GRID, Object};
@@ -46,6 +49,42 @@ fn flattened_files_print_what_the_transparency_model_gives() {
         }
     }
     assert!(failed.is_empty(), "the first {} failing case(s):\n\n{}", failed.len(), failed.join("\n"));
+}
+
+/// One case by hand, seed 0 in messages. Its live page must show in Separations Preview as the
+/// flattened one does.
+fn prints_as_the_model(objects: &[Object]) {
+    let mut problems = check(0, objects).unwrap_or_else(|e| vec![e]);
+    problems.extend(live_problems(objects).unwrap_or_else(|e| vec![e]));
+    assert!(problems.is_empty(), "objects bottom to top:\n{}{}", cases::listing(objects), problems.join("\n"));
+}
+
+/// Over bare paper there is nothing to blend with, so an object keeps its color in every mode: with
+/// white paper as its backdrop, one in Screen or Lighten would vanish.
+#[test]
+fn an_object_over_bare_paper_keeps_its_color_in_every_blend_mode() {
+    let rects = BlendMode::ALL.iter().enumerate().map(|(i, mode)| {
+        let (x, y) = (i as i32 % 4 * 6, i as i32 / 4 * 6);
+        Object::rect([x, y, x + 4, y + 4], if i % 2 == 0 { "Gold" } else { "Sand" }).blend(*mode)
+    });
+    prints_as_the_model(&rects.collect::<Vec<_>>());
+}
+
+/// Difference and Exclusion turn paper into ink, so on spot inks they act as Normal: an ink that no
+/// object paints doesn't appear on its plate.
+#[test]
+fn difference_and_exclusion_put_no_ink_on_spot_plates() {
+    let pair = |x: i32, mode| [Object::rect([x, 2, x + 8, 10], "Gold"), Object::rect([x + 2, 4, x + 6, 14], "Sky").opacity(50).blend(mode)];
+    let objects: Vec<_> = pair(2, BlendMode::Difference).into_iter().chain(pair(12, BlendMode::Exclusion)).collect();
+    prints_as_the_model(&objects);
+}
+
+/// An overprinting object leaves the other plates as they are, also over a transparent object in an
+/// isolated group: cyan at 60 % stays at 60 %.
+#[test]
+fn overprint_over_a_transparent_object_leaves_its_plates_alone() {
+    let inside = vec![Object::rect([2, 2, 12, 12], "Sky").opacity(60), Object::rect([6, 6, 16, 16], "Soot").overprinting()];
+    prints_as_the_model(&[Object::group(true, false, inside)]);
 }
 
 /// Everything wrong with case `seed`; an error when it can't be exported or read.
@@ -110,6 +149,28 @@ fn ink_problems(objects: &[Object], pdf: &[u8]) -> Result<Vec<String>, String> {
     Ok(problems)
 }
 
+/// Where Separations Preview shows the page with live transparency otherwise than flattened.
+fn live_problems(objects: &[Object]) -> Result<Vec<String>, String> {
+    let (s, _) = cases::build(objects)?;
+    let doc = &s.doc().ok_or("no document")?.doc;
+    let sheet = |flatten| separate(doc, &s.cache, 0, DPI, &Print { flatten, ..Print::default() }).map_err(|e| format!("Separations Preview: {e}"));
+    let (live, flat) = (sheet(None)?, sheet(Some(FlattenerSettings::default()))?);
+    let mut problems = Vec::new();
+    for cell in page_cells() {
+        let [x, y] = cell.map(|c| c.unsigned_abs() * PIXELS + PIXELS / 2);
+        for name in INKS {
+            // An ink the page doesn't have prints nothing.
+            let tint = |s: &Sheet| s.plates.inks.lookup(name).and_then(|id| s.plates.tint(id, x, y)).map_or(0.0, |t| f64::from(t) / 255.0);
+            let (a, b) = (tint(&live), tint(&flat));
+            if (a - b).abs() > TOLERANCE {
+                problems.push(format!("at {:?} pt, {name}: live {:.1} %, flattened {:.1} %", middle(cell), a * 100.0, b * 100.0));
+            }
+        }
+    }
+    problems.truncate(POINTS);
+    Ok(problems)
+}
+
 fn id_list(v: &Value) -> Vec<u64> {
     v.as_array().into_iter().flatten().filter_map(Value::as_u64).collect()
 }
@@ -117,6 +178,17 @@ fn id_list(v: &Value) -> Vec<u64> {
 /// A region's left, top, width and height.
 fn sides(region: &Value) -> [f64; 4] {
     ["x", "y", "width", "height"].map(|k| region[k].as_f64().unwrap_or(f64::NAN))
+}
+
+/// Which of `items`, bottom to top, flattening cuts: those that are transparent, and those with a cut
+/// one `over` them. So a cut reaches an opaque object also through another opaque one, while an
+/// object on top of the cut ones stays whole.
+fn cut<T>(items: &[T], transparent: impl Fn(&T) -> bool, over: impl Fn(&T, &T) -> bool) -> Vec<bool> {
+    let mut cut = vec![false; items.len()];
+    for i in (0..items.len()).rev() {
+        cut[i] = transparent(&items[i]) || (i + 1..items.len()).any(|j| cut[j] && over(&items[j], &items[i]));
+    }
+    cut
 }
 
 /// What is wrong in the export's report of the page's spread.
@@ -136,17 +208,21 @@ fn report_problems(objects: &[Object], ids: &[u64], spread: &Value) -> Vec<Strin
         problems.push(format!("`transparent` is {}, not {transparent:?} (top-level ids {ids:?})", spread["transparent"]));
     }
 
+    // What must be listed is reckoned from what each object paints; what may be listed from the
+    // boxes of whole objects, by which the report goes. Isolate Blending counts there, as the
+    // flattener cuts such a group when something in it overprints.
+    let parts: Vec<(usize, &Object)> = objects.iter().enumerate().flat_map(|(i, o)| o.parts().into_iter().map(move |p| (i, p))).collect();
+    let part_cut = cut(&parts, |(_, p)| p.is_transparent(), |(_, a), (_, b)| page_cells().any(|c| a.paints(c) && b.paints(c)));
+    let may_be_cut = cut(objects, |o| o.is_transparent() || o.isolates(), |a, b| cases::overlap(a.bounds(), b.bounds()));
     let affected = id_list(&spread["affected"]);
     for (i, (object, id)) in with_ids().enumerate() {
-        let above = || objects.iter().skip(i + 1).filter(|o| o.is_transparent());
-        let under = page_cells().any(|cell| object.paints(cell) && above().any(|o| o.paints(cell)));
+        let is_cut = object.on_page() && parts.iter().zip(&part_cut).any(|((of, _), cut)| *of == i && *cut);
         let listed = affected.contains(&id);
-        if (under || transparent.contains(&id)) && !listed {
+        if is_cut && !listed {
             problems.push(format!("`affected` lacks object {} (id {id}): {affected:?}, top-level ids {ids:?}", i + 1));
         }
-        let near = objects.iter().any(|o| o.is_transparent() && cases::overlap(o.bounds(), object.bounds()));
-        if listed && !near {
-            problems.push(format!("`affected` has object {} (id {id}), which no transparent object reaches", i + 1));
+        if listed && !may_be_cut[i] {
+            problems.push(format!("`affected` has object {} (id {id}), which flattening leaves whole", i + 1));
         }
     }
     if let Some(id) = affected.iter().find(|id| !ids.contains(id)) {
@@ -155,7 +231,7 @@ fn report_problems(objects: &[Object], ids: &[u64], spread: &Value) -> Vec<Strin
 
     let covered =
         |[px, py]: [f64; 2]| regions.iter().map(sides).any(|[x, y, width, height]| (x..=x + width).contains(&px) && (y..=y + height).contains(&py));
-    let missed = page_cells().find(|c| objects.iter().any(|o| o.is_transparent() && o.paints(*c)) && !covered(middle(*c)));
+    let missed = page_cells().find(|c| parts.iter().any(|(_, p)| p.is_transparent() && p.paints(*c)) && !covered(middle(*c)));
     if let Some(cell) = missed {
         problems.push(format!("no region covers {:?} pt, which a transparent object paints", middle(cell)));
     }

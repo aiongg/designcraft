@@ -162,6 +162,15 @@ impl Copier<'_> {
 
 /// Calls `f` for every dictionary `start` leads to, streams' included, until it returns true.
 fn any_dict(doc: &Document, start: &Object, f: &mut dyn FnMut(&Dict) -> bool) -> bool {
+    any_object(doc, start, &mut |o| match o {
+        Object::Dict(d) => f(d),
+        Object::Stream(s) => f(&s.dict),
+        _ => false,
+    })
+}
+
+/// Whether `f` holds for an array, dictionary or stream that `start` is or leads to.
+fn any_object(doc: &Document, start: &Object, f: &mut dyn FnMut(&Object) -> bool) -> bool {
     let mut seen = HashSet::new();
     let mut todo = vec![start.clone()];
     while let Some(o) = todo.pop() {
@@ -173,6 +182,9 @@ fn any_dict(doc: &Document, start: &Object, f: &mut dyn FnMut(&Dict) -> bool) ->
                 continue;
             }
             Object::Array(a) => {
+                if f(&o) {
+                    return true;
+                }
                 todo.extend(a.iter().filter(|x| holds_objects(x)).cloned());
                 continue;
             }
@@ -180,7 +192,7 @@ fn any_dict(doc: &Document, start: &Object, f: &mut dyn FnMut(&Dict) -> bool) ->
             Object::Stream(s) => &s.dict,
             _ => continue,
         };
-        if f(dict) {
+        if f(&o) {
             return true;
         }
         // Back up to the page or the structure tree is not down into the resources.
@@ -196,6 +208,25 @@ fn holds_objects(o: &Object) -> bool {
 /// Whether the contents of `page` use optional content.
 fn shows_layers(doc: &Document, page: &Dict) -> bool {
     page.get(b"Resources").is_some_and(|r| any_dict(doc, r, &mut |d| matches!(d.name(b"Type"), Some(b"OCG" | b"OCMD"))))
+}
+
+/// The names of the layers the contents of page `page` (from 0) use.
+pub(super) fn layer_names(doc: &Document, page: usize) -> Result<Vec<String>, String> {
+    let page = *pages(doc)?.get(page).ok_or("the page is missing")?;
+    let page = doc.dict(&Object::Ref(page)).ok_or("the page couldn't be read")?;
+    let mut names = Vec::new();
+    if let Some(resources) = page.get(b"Resources") {
+        any_dict(doc, resources, &mut |d| {
+            if d.name(b"Type") == Some(b"OCG") {
+                names.extend(d.get(b"Name").and_then(|n| match &*doc.resolve(n) {
+                    Object::String(name) => Some(name.to_text()),
+                    _ => None,
+                }));
+            }
+            false
+        });
+    }
+    Ok(names)
 }
 
 /// Removes what the structure tree says about the contents of `pages`, which are gone: marked
@@ -306,24 +337,57 @@ pub(super) fn transparency(doc: &Document) -> Vec<&'static str> {
                 Object::Stream(s) => &s.dict,
                 _ => continue,
             };
-            let set = |key: &[u8]| dict.get(key).map(|v| doc.resolve(v));
-            if set(b"SMask").is_some_and(|m| matches!(*m, Object::Dict(_) | Object::Stream(_)))
-                || set(b"SMaskInData").is_some_and(|m| m.as_int() != Some(0))
-            {
-                add("a soft mask");
-            }
-            // `/CA` is also a widget's caption, a string.
-            if [b"ca", b"CA"].iter().filter_map(|k| set(*k)).filter_map(|v| v.as_f64()).any(|a| a < 1.0) {
-                add("an opacity below 100 %");
-            }
-            if set(b"BM").is_some_and(|m| !is_normal(&m)) {
-                add("a blend mode");
-            }
+            settings(doc, dict).into_iter().for_each(&mut add);
             if is_transparency_group(doc, dict) {
                 add(GROUP);
             }
             todo.extend(dict.iter().map(|(_, v)| v).filter(|v| matches!(v, Object::Array(_) | Object::Dict(_))).cloned());
         }
+    }
+    found
+}
+
+/// Whether anything in `doc` sets overprint.
+pub(super) fn overprints(doc: &Document) -> bool {
+    let on = |dict: &Dict| [b"OP", b"op"].iter().filter_map(|k| dict.get(*k)).any(|v| matches!(*doc.resolve(v), Object::Bool(true)));
+    any_dict(doc, &all_objects(doc), &mut |dict| on(dict))
+}
+
+fn all_objects(doc: &Document) -> Object {
+    Object::Array(doc.scan_objects().into_iter().map(|(r, _)| Object::Ref(r)).collect())
+}
+
+/// Whether the color spaces in `doc`, used or not, name more than `most` spot inks.
+pub(super) fn more_spots_than(doc: &Document, most: usize) -> bool {
+    let mut names = HashSet::new();
+    any_object(doc, &all_objects(doc), &mut |o| {
+        let Object::Array(space) = o else { return false };
+        let (Some(kind), Some(named)) = (space.first(), space.get(1)) else { return false };
+        let named = match (doc.resolve(kind).as_name(), &*doc.resolve(named)) {
+            (Some(b"Separation"), name) => vec![name.clone()],
+            (Some(b"DeviceN"), Object::Array(all)) => all.to_vec(),
+            _ => return false,
+        };
+        let process: [&[u8]; 6] = [b"Cyan", b"Magenta", b"Yellow", b"Black", b"All", b"None"];
+        names.extend(named.iter().filter_map(|n| doc.resolve(n).as_name().filter(|n| !process.contains(n)).map(<[u8]>::to_vec)));
+        names.len() > most
+    })
+}
+
+/// The transparency settings `dict` itself makes, in words.
+fn settings(doc: &Document, dict: &Dict) -> Vec<&'static str> {
+    let set = |key: &[u8]| dict.get(key).map(|v| doc.resolve(v));
+    let mut found = Vec::new();
+    if set(b"SMask").is_some_and(|m| matches!(*m, Object::Dict(_) | Object::Stream(_))) || set(b"SMaskInData").is_some_and(|m| m.as_int() != Some(0))
+    {
+        found.push("a soft mask");
+    }
+    // `/CA` is also a widget's caption, a string.
+    if [b"ca", b"CA"].iter().filter_map(|k| set(*k)).filter_map(|v| v.as_f64()).any(|a| a < 1.0) {
+        found.push("an opacity below 100 %");
+    }
+    if set(b"BM").is_some_and(|m| !is_normal(&m)) {
+        found.push("a blend mode");
     }
     found
 }
@@ -365,6 +429,52 @@ pub(super) fn remove_groups(doc: &mut Document) {
             _ => {}
         }
     }
+}
+
+/// Makes plain the forms of placed PDF pages that have nothing transparent in them, and says whether
+/// there was one. The writer puts every placed page in an isolated group, in which its overprint
+/// can't reach what is under it, and which a flattener has to cut because of that overprint.
+pub(super) fn plain_placed_pages(doc: &mut Document) -> Result<bool, String> {
+    let mut todo: Vec<Object> = Vec::new();
+    for page in pages(doc)? {
+        todo.extend(doc.dict(&Object::Ref(page)).and_then(|d| d.get(b"Resources").cloned()));
+    }
+    let mut seen = HashSet::new();
+    let mut plain = Vec::new();
+    while let Some(o) = todo.pop() {
+        let object = match &o {
+            Object::Ref(r) if !seen.insert(*r) => continue,
+            Object::Ref(r) => (*doc.get(*r)).clone(),
+            _ => o.clone(),
+        };
+        // Of the forms the pages' own contents use, only a placed page has a matrix. What is in it
+        // is the placed file's.
+        if let (Object::Ref(r), Object::Stream(s)) = (&o, &object)
+            && s.dict.name(b"Subtype") == Some(b"Form")
+            && s.dict.contains(b"Matrix")
+        {
+            let transparent = s.dict.get(b"Resources").is_some_and(|x| any_dict(doc, x, &mut |d| !settings(doc, d).is_empty()));
+            if !transparent && is_transparency_group(doc, &s.dict) {
+                let mut form = s.clone();
+                form.dict.remove(b"Group");
+                plain.push((*r, form));
+            }
+            continue;
+        }
+        match object {
+            Object::Array(a) => todo.extend(a.into_iter().filter(holds_objects)),
+            Object::Ref(_) => todo.push(object),
+            _ => {
+                let dict = object.as_dict().into_iter().flat_map(Dict::iter);
+                todo.extend(dict.filter(|(k, v)| !matches!(k.as_slice(), b"Parent" | b"P" | b"Pg") && holds_objects(v)).map(|(_, v)| v.clone()));
+            }
+        }
+    }
+    let found = !plain.is_empty();
+    for (r, form) in plain {
+        doc.set(r, form);
+    }
+    Ok(found)
 }
 
 /// Takes the transparency settings off everything the pages marked in `opaque` use.

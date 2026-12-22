@@ -102,7 +102,7 @@ fn every_option() -> Dialog {
         "spreads": true, "bleed": [9.0, 9.0, 4.5, 18.0], "slug": [0.0, 36.0, 0.0, 0.0], "tagged": false,
         "marks": {"crop": true, "bleed": false, "registration": true, "colorBars": true, "pageInfo": true, "type": "japanese",
             "weight": 0.5, "offset": 9.0},
-        "flatten": "medium", "ignoreSpreadOverrides": true,
+        "flatten": "medium", "ignoreSpreadOverrides": true, "spotOverlapsToProcess": true,
         "view": "fitWidth", "pageLayout": "twoUp", "exportLayers": "visible", "fullScreen": true, "thumbnails": true, "fastWebView": true,
         "createLayers": true, "bookmarks": false, "hyperlinks": false, "guides": true, "includeNonPrinting": true, "includeHiddenSpreads": true,
         "fontSubsetPercent": 35.0,
@@ -527,6 +527,22 @@ fn spread_overrides_are_ignored_only_where_there_are_any() {
     kit::click(&mut h, BUTTON, "Export", 0);
     finish(h.state_mut());
     assert!(h.state().ui.pdf_export.ignore_spread_overrides);
+}
+
+/// The spot overlap check box is a setting of the preset, and is sent and remembered as ticked.
+#[test]
+fn spot_overlaps_to_process_reaches_the_export() {
+    let (_dir, mut app, _) = app_with_folder();
+    open_pdf_export(&mut app);
+    set(&mut app, "section", json!("advanced"));
+    let mut h = kit::harness(app);
+    assert_eq!(pdf_export_params(kit::draft(&h)).get("spotOverlapsToProcess"), None);
+    kit::click(&mut h, CHECK, "Convert spot color overlaps to process", 0);
+    assert!(model::modified(kit::draft(&h)));
+    assert_eq!(pdf_export_params(kit::draft(&h))["spotOverlapsToProcess"], true);
+    kit::click(&mut h, BUTTON, "Export", 0);
+    finish(h.state_mut());
+    assert!(h.state().ui.pdf_export.spot_overlaps_to_process);
 }
 
 /// Flattener settings made for this export leave the PDF preset held, as modified, and the remembered flattener as it was.
@@ -979,7 +995,7 @@ fn a_saved_preset_is_the_same_file_from_the_dialog_as_by_name() {
         json!({"marks": {"crop": true}, "standard": "x4", "compatibility": "1.5"}),
         json!({"compression": {"color": {"downsample": "bicubic", "ppi": 150}, "compressText": false}}),
         json!({"marks": {"bleed": true, "offset": 9.0}, "compression": {"mono": {"ppi": 600}, "cropToFrames": true}}),
-        json!({"flatten": 150, "tagged": true, "ignoreSpreadOverrides": true}),
+        json!({"flatten": 150, "tagged": true, "ignoreSpreadOverrides": true, "spotOverlapsToProcess": true}),
         json!({"flatten": true, "output": {"conversion": "preserveNumbers", "profiles": "destination"}}),
         json!({"media": true, "bookmarksPanel": true, "pageLayout": "twoUp", "bookmarks": false}),
     ]
