@@ -267,6 +267,7 @@ fn stroke_param(
         let base_kind = serde_json::to_value(&base.kind).ok().and_then(|k| k.get("kind").and_then(Value::as_str).map(str::to_string));
         crate::cmd::object::check_stroke_type_fields(t, base_kind.as_deref(), cmd)?;
     }
+    check_overprint_flags(cmd, p, "stroke", &["overprint", "gapOverprint"])?;
     let st = group_param(cmd, p, "stroke", &base, &optional)?;
     if let Some(Some(st)) = &st {
         if !(st.weight.is_finite() && st.weight >= 0.0) {
@@ -286,6 +287,15 @@ fn stroke_param(
         }
     }
     Ok(st)
+}
+
+/// Refuses an overprint flag of `p[key]` that isn't true or false.
+fn check_overprint_flags(cmd: &str, p: &Value, key: &str, flags: &[&str]) -> Result<()> {
+    let bad_flag = |k: &&&str| p.get(key).and_then(|g| g.get(**k)).is_some_and(|v| !v.is_boolean());
+    match flags.iter().find(bad_flag) {
+        Some(k) => Err(bad(cmd, format!("`{key}.{k}` must be true or false"))),
+        None => Ok(()),
+    }
 }
 
 /// `p[key]`, an attribute group of a style, merged field by field over `base`: `None` when not
@@ -313,11 +323,12 @@ fn group_param<T: serde::Serialize + serde::de::DeserializeOwned>(
     }
 }
 
-/// `fill`: a swatch name, `{swatch?, tint?}` over `base`, or null.
+/// `fill`: a swatch name, `{swatch?, tint?, overprint?}` over `base`, or null.
 fn fill_param(cmd: &str, p: &Value, base: Option<&designcraft_doc::Fill>) -> Result<Option<Option<designcraft_doc::Fill>>> {
     if let Some(sw) = p.get("fill").and_then(Value::as_str) {
         return Ok(Some(Some(designcraft_doc::Fill::swatch(sw))));
     }
+    check_overprint_flags(cmd, p, "fill", &["overprint"])?;
     let fill = group_param(cmd, p, "fill", base.unwrap_or(&designcraft_doc::Fill::default()), &["gradientAngle", "gradientVector"])?;
     if let Some(Some(f)) = &fill
         && !(f.tint.is_finite() && (0.0..=1.0).contains(&f.tint))
