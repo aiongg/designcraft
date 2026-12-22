@@ -393,7 +393,7 @@ mod framework {
         if !selected {
             separator(ui);
             let hint = tr("Click a page to select it.");
-            let width = text_width(ui, &hint) + 8.0;
+            let width = kit::caption_width(ui, &hint) + 8.0;
             group(ui, "page_hint", width, |ui, rect| {
                 cell(ui, rect, 0.0, 0, width, true, |ui, r| kit::caption(ui, Some(r), &hint));
             });
@@ -407,7 +407,7 @@ mod framework {
         let reset = crate::i18n::tr(lang, "Reset Parent Position").to_owned();
         let shows = n.is_some() && pg.parent.is_some();
         let moved = n.is_some() && pg.parent_offset != [0.0; 2];
-        let (width, button) = (text_width(ui, &label) + 28.0, kit::button_width(ui, &reset));
+        let (width, button) = (kit::caption_width(ui, &label) + 28.0, kit::button_width(ui, &reset));
         group(ui, "page_overlay", width.max(button), |ui, rect| {
             let toggled =
                 cell(ui, rect, 0.0, 0, width, shows, |ui, r| kit::check(ui, Some(r), id("page_overlay"), &label, pg.show_parent_overlay, shows));
