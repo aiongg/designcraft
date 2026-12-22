@@ -239,6 +239,22 @@ fn inked(pdf: &[u8], page: usize, (x, y): (f64, f64)) -> (f64, Vec<u8>) {
     (cut.iter().map(|v| 1.0 - f64::from(*v) / 255.0).sum::<f64>() / cut.len() as f64, cut)
 }
 
+/// Every page whose sides are whole pixels gets them all, so that its rows aren't stretched: the picture of a page
+/// is as large as the page at the resolution of its plates.
+#[test]
+fn a_plate_has_every_row_of_its_page() {
+    for ((width, height), dpi) in [((264.0, 216.0), 150), ((36.0, 792.0), 300), ((183.0, 27.0), 600)] {
+        let mut s = Session::new();
+        s.execute("file.new", &json!({"width": width, "height": height, "pages": 1, "facingPages": false})).unwrap();
+        swatch(&mut s, "K", [0, 0, 0, 100], false);
+        fill(&mut s, [0.0, 0.0, width, height], "K");
+        let (pdf, _) = printed(&mut s, json!({"colorMode": "separations", "plateResolution": dpi}));
+        let pixels = |side: f64| (side * f64::from(dpi) / 72.0).round() as u32;
+        let size = format!("/Width {}/Height {}/", pixels(width), pixels(height));
+        assert!(pdf.windows(size.len()).any(|part| part == size.as_bytes()), "{width} by {height} pt at {dpi} dpi: no {size}");
+    }
+}
+
 /// The lines of the Summary for `params`, by key.
 fn summary(s: &mut Session, params: &Value) -> std::collections::HashMap<String, String> {
     let summary = s.execute("file.printSummary", params).unwrap();

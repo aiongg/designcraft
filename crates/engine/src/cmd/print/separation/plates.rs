@@ -106,7 +106,7 @@ impl PlateMaker<'_> {
             // rows back and hands on every one, in order, before `finish`.
             let mut step = PageTraps::new(self.doc, sheets, pdf, index, self.settings.dpi, &options.fallback);
             let mut sunk = Ok(());
-            craft_prepress::plates_in_bands(pdf, index, self.settings.dpi as f32, &options, |band| {
+            craft_prepress::plates_in_bands(pdf, index, filling_dpi(self.settings.dpi), &options, |band| {
                 sunk = step.band(&band, |band| sink.band(band));
                 if sunk.is_ok() { ControlFlow::Continue(()) } else { ControlFlow::Break(()) }
             })
@@ -136,6 +136,14 @@ impl PlateMaker<'_> {
         let pdf = if pages == 0 { None } else { Some(out.finish(title).map_err(|e| e.to_string())?) };
         Ok(Made { pdf, pages, sources, reports, traps, warnings })
     }
+}
+
+/// The resolution to ask craft-prepress for, to get plates of `dpi` that a page is filled with. It works in `f32`
+/// and rounds a page's sides down to whole pixels, which takes a row from a side that comes out a hair short of a
+/// whole number (216 pt at 150 dpi: 449.99997): the rows left would be stretched over the page, up to a pixel off
+/// at its foot. The next `f32` up is past that error.
+pub(in crate::cmd::print) fn filling_dpi(dpi: f64) -> f32 {
+    (dpi as f32).next_up()
 }
 
 /// The press page `index` of `pdf` is separated for.
