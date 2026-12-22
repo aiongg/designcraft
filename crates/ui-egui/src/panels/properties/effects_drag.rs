@@ -204,7 +204,10 @@ pub(super) fn take_on_remove(app: &mut DesignApp, ui: &Ui, scene: &Scene, rect: 
 pub(crate) mod drag_kit {
     use egui::accesskit::Role;
     use egui::{Event, Modifiers, PointerButton, Pos2, Rect, pos2, vec2};
-    use egui_kittest::{Harness, kittest::Queryable as _};
+    use egui_kittest::{
+        Harness,
+        kittest::{NodeT as _, Queryable as _},
+    };
 
     use super::{FxDrag, drag};
     use crate::DesignApp;
