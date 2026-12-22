@@ -432,7 +432,7 @@ fn read_again(app: &mut DesignApp, d: &mut Dialog, source: &Source) -> Result<()
     reopen(app, d, source, info);
     let mut preview = Preview::new(job(d), Some(source.clone()));
     if let Some(shown) = app.import_preview.as_ref().filter(|shown| shown.job == preview.job) {
-        (preview.opened_at, preview.said_file) = (shown.opened_at, shown.said_file);
+        (preview.opened_at, preview.said_file, preview.said_page) = (shown.opened_at, shown.said_file, shown.said_page);
     }
     app.import_preview = Some(preview);
     Err(FILE_CHANGED.into())
@@ -564,8 +564,9 @@ fn show(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bool> {
         d.fields.remove("status");
     }
     let left = preview.left_out(app);
-    if is_heard(ui, &mut preview) {
+    if is_heard(ui, d, &facts, &mut preview) {
         announce_file(app, ui, d, &mut preview);
+        announce_status(ui, d, &lang);
         announce_changes(ui, d, &facts, &lang, &mut preview, &left);
     }
     app.import_preview = Some(preview);
@@ -582,12 +583,17 @@ fn note(d: &Dialog, preview: &Preview, lang: &str) -> String {
 }
 
 /// Whether a screen reader hears what is announced now ([`SILENT`]). A measuring run of the body says nothing, so what
-/// there is to say waits for the run that is shown.
-fn is_heard(ui: &Ui, preview: &mut Preview) -> bool {
+/// there is to say waits for the run that is shown. What changes in the silence is said after it, as it then stands: the
+/// `said_` fields of `preview` change only with what is read out, but for the page the dialog opens on.
+fn is_heard(ui: &Ui, d: &Dialog, facts: &Facts, preview: &mut Preview) -> bool {
     if ui.is_sizing_pass() || craft_ui_widgets::runtime::measure::active(ui.ctx()) {
         return false;
     }
     let now = ui.input(|input| input.time);
+    if preview.opened_at.is_none() {
+        // The field the focus lands on says this page.
+        preview.said_page = page_turned_to(d, facts);
+    }
     let silent = SILENT - (now - *preview.opened_at.get_or_insert(now));
     if silent > 0.0 {
         ui.ctx().request_repaint_after(std::time::Duration::from_secs_f64(silent));
@@ -612,6 +618,19 @@ fn announce_file(app: &DesignApp, ui: &Ui, d: &Dialog, preview: &mut Preview) {
         None => name,
     };
     announce(ui.ctx(), text, Politeness::Polite);
+}
+
+/// Reads out a new status line: why OK was refused.
+fn announce_status(ui: &Ui, d: &mut Dialog, lang: &str) {
+    let status = d.s("status");
+    if std::mem::take(&mut d.announce_status) && !status.is_empty() {
+        announce(ui.ctx(), tr(lang, &status).to_string(), Politeness::Polite);
+    }
+}
+
+/// The page in the preview, 0-based; `None` for a file without pages to choose, and while the number names none.
+fn page_turned_to(d: &Dialog, facts: &Facts) -> Option<u32> {
+    previewed_page(d, facts).ok().filter(|_| facts.paged())
 }
 
 /// Reads out the page turned to, a new reason why OK is off, a new note on the choices and what the Layers tab, while it is
@@ -640,8 +659,7 @@ fn announce_changes(ui: &Ui, d: &Dialog, facts: &Facts, lang: &str, preview: &mu
             preview.said_layers = said;
         }
     }
-    let Some(page) = previewed_page(d, facts).ok().filter(|_| facts.paged()) else { return };
-    // The page the dialog opens on is in the field the focus lands on.
+    let Some(page) = page_turned_to(d, facts) else { return };
     if preview.said_page.replace(page).is_some_and(|said| said != page) {
         let text = tr(lang, if facts.artboards { "Artboard {n} of {count}" } else { "Page {n} of {count}" });
         let text = text.replace("{n}", &page.saturating_add(1).to_string()).replace("{count}", &facts.pages.to_string());

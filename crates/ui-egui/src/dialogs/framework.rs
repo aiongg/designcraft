@@ -216,9 +216,10 @@ pub(crate) fn main_window_rect(ctx: &egui::Context) -> egui::Rect {
 
 /// Announces the dialog's status line once it changed (`announce_status`). Called from the dialog's body, so the
 /// announcement goes to the live region of the window the dialog is in, which a screen reader follows while the dialog
-/// has the focus. A measuring run of the body announces nothing, so the status waits for the run that is shown.
+/// has the focus. A measuring run of the body announces nothing, so the status waits for the run that is shown. The import
+/// options read out their own, after the name of their file.
 fn announce_status(app: &DesignApp, ui: &Ui, d: &mut Dialog) {
-    if ui.is_sizing_pass() || craft_ui_widgets::runtime::measure::active(ui.ctx()) {
+    if d.id == super::graphic_import::ID || ui.is_sizing_pass() || craft_ui_widgets::runtime::measure::active(ui.ctx()) {
         return;
     }
     if std::mem::take(&mut d.announce_status)

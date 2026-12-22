@@ -3,6 +3,7 @@
 use super::super::confirm;
 use super::super::table_layout_kit as kit;
 use super::*;
+use crate::browser_import_tests::pdf_pages;
 use craft_psd::descriptor::{Descriptor, UnicodeString, Value as Told, VersionedDescriptor};
 use craft_psd::metadata::{MetadataItem, write_shmd};
 use craft_psd::{GroupSpec, ImageResource, LayerSpec, PixelData, PsdBuilder, TaggedBlock};
@@ -294,6 +295,51 @@ fn each_file_is_read_out_once_after_its_dialog_opened() {
     confirm(h.state_mut()).unwrap();
     h.state_mut().place_paths(alone).unwrap();
     once(named(&mut h), "cut.tif");
+}
+
+/// Nothing the dialog has to say is lost while it reads out nothing yet: the file's name comes first, then what changed as
+/// it stands by then. A page turned later is read out in the same frame.
+#[test]
+fn what_changes_before_the_file_is_read_out_is_said_after_it() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("a.pdf");
+    let bad_range = json!({"pageChoice": "range", "range": "9"});
+    let refused = "Page 9 does not exist; the file has 3 pages.";
+    // What is set in each of the first two frames, whether OK then finds a file of two pages, and what is said.
+    let cases = [
+        (json!({"page": "2"}), json!({"page": "3"}), false, vec!["a.pdf", "Page 3 of 3"]),
+        (json!({"page": "2"}), json!({"page": "1"}), false, vec!["a.pdf"]),
+        (json!({}), bad_range.clone(), false, vec!["a.pdf", refused]),
+        (bad_range, json!({"range": "3"}), false, vec!["a.pdf"]),
+        (json!({"page": "2"}), json!({}), true, vec!["a.pdf", FILE_CHANGED, "Page 2 of 2"]),
+    ];
+    for (first, second, changed, expected) in cases {
+        std::fs::write(&path, pdf_pages(3)).unwrap();
+        let mut app = kit::app(1, false);
+        app.ui.place_options.show_import_options = true;
+        let mut h = kit::harness(app);
+        let frame = |h: &mut Harness<'_, DesignApp>| -> Vec<String> {
+            kit::steps(h, 1);
+            let said = craft_ui::runtime::frame::take_output(&h.ctx).announcements;
+            said.into_iter().filter(|text| text == "a.pdf" || text == FILE_CHANGED || text.starts_with("Page ")).collect()
+        };
+        h.state_mut().place_paths(vec![path.to_string_lossy().to_string()]).unwrap();
+        for fields in [first, second] {
+            assert!(frame(&mut h).is_empty(), "{expected:?}: too early");
+            let Value::Object(fields) = fields else { unreachable!() };
+            h.state_mut().ui.dialog.as_mut().unwrap().fields.extend(fields);
+        }
+        if changed {
+            std::fs::write(&path, pdf_pages(2)).unwrap();
+            assert_eq!(confirm(h.state_mut()).unwrap_err(), FILE_CHANGED);
+        }
+        assert_eq!((0..6).flat_map(|_| frame(&mut h)).collect::<Vec<_>>(), expected);
+
+        let next = if kit::draft(&h).s("page") == "2" { "1" } else { "2" };
+        h.state_mut().ui.dialog.as_mut().unwrap().fields.insert("page".into(), json!(next));
+        let count = if changed { 2 } else { 3 };
+        assert_eq!(frame(&mut h), [format!("Page {next} of {count}")], "{expected:?}: at once");
+    }
 }
 
 /// The dialog says why the channel chosen gives no clipping path, with the preview off too, and stops saying it once
