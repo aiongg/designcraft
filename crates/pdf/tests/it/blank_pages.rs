@@ -50,12 +50,13 @@ fn about(centre: Point, scale: f64) -> Affine {
     Affine::translate(centre.to_vec2()) * Affine::scale(scale) * Affine::translate(-centre.to_vec2())
 }
 
-/// A stroked needle as large as `rect` once its own transform has made it `scale` times larger.
+/// A stroked needle as large as `rect` once its own transform has made it `scale` times larger, and
+/// its stroke with it: the points reach farther than 10 times the weight the stroke is set to.
 fn stroked_small(doc: &mut Document, rect: Rect, scale: f64) -> Item {
     let small = about(rect.center(), 1.0 / scale).transform_rect_bbox(rect);
     let [_, _, (_, needle), _] = outlines(small);
     let mut item = shape(doc, needle);
-    item.stroke = Stroke { swatch: INK.into(), weight: 4.0, miter_limit: 9.0, ..Stroke::default() };
+    item.stroke = Stroke { swatch: INK.into(), weight: 2.0, miter_limit: 9.0, ..Stroke::default() };
     item.xf = about(rect.center(), scale);
     item
 }
@@ -153,7 +154,7 @@ fn strokes() -> Vec<(&'static str, Stroke)> {
         ("dotted", stroke(8.0, Center, StrokeType::Dotted)),
         ("striped", stroke(12.0, Inside, StrokeType::ThickThin)),
         ("wavy", stroke(12.0, Center, StrokeType::Wavy)),
-        ("hashed, gap colour", Stroke { gap_swatch: INK.into(), ..stroke(12.0, Outside, StrokeType::Hashed) }),
+        ("hashed, gap colour", Stroke { gap_swatch: INK.into(), ..stroke(8.0, Outside, StrokeType::Hashed) }),
         ("dashed, gap colour", Stroke { gap_swatch: INK.into(), ..stroke(8.0, Center, dashes()) }),
         ("striped without bands", stroke(10.0, Outside, StrokeType::Stripes { bands: Vec::new() })),
         ("arrowheads", Stroke { start: Arrowhead::Triangle, end: Arrowhead::Barbed, ..stroke(5.0, Center, StrokeType::Solid) }),
@@ -204,6 +205,7 @@ fn a_blank_page_has_nothing_drawn_on_it() {
     let cache = Cache::new();
     let mut check = BlankCheck::new(&doc, &cache);
     let (mut blank, mut drawn) = (0, 0);
+    let mut reaching = std::collections::HashSet::new();
     for (bleed, amount) in [(false, 0.0), (true, BLEED)] {
         let pdf = export_pdf(&doc, &cache, &PdfOptions { bleed, ..Default::default() }).unwrap();
         let marks = painted(&pdf, HEIGHT + 2.0 * amount);
@@ -222,11 +224,21 @@ fn a_blank_page_has_nothing_drawn_on_it() {
                 let is_blank = check.is_blank(si, clip, &[area]);
                 assert!(!(painted && is_blank), "bleed {amount}, {what} {pi} of the spread: {name}");
                 both |= painted;
+                if painted && what == "page" {
+                    reaching.insert(name.as_str());
+                }
                 (blank, drawn) = (blank + usize::from(is_blank), drawn + usize::from(painted));
             }
             assert!(!(check.is_blank(si, clip, &[trim, strip]) && both), "{name}");
             // The generator puts something on the page it says.
             assert!(PLACES[*place].0 != "on the page" || pi == 0 || both, "{name} draws nothing");
+        }
+    }
+    // The cases that a bound by the stroke's own weight and limit gets wrong do reach the page.
+    for kind in ["scaled object", "scaled group", "needle, dashed, gap colour stroke,", "diamond, striped without bands stroke,"] {
+        for side in ["right", "left"] {
+            let name = format!("{kind} beyond the bleed, on the {side}");
+            assert!(reaching.contains(name.as_str()), "{name} doesn't reach the page");
         }
     }
     let all = 4 * names.len();

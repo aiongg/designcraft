@@ -34,7 +34,7 @@ const EFFECTS: [(&str, Make); 6] = [
         let mut group = shape(doc, outlines(rect)[0].1.clone());
         group.shape = Shape::Group;
         group.content = Content::Group { items: vec![Arc::new(child)] };
-        (group.effects.outer_glow.on, group.effects.outer_glow.size) = (true, 5.0);
+        (group.effects.outer_glow.on, group.effects.outer_glow.size) = (true, 15.0);
         group
     }),
     ("feathered stroked object", |doc, rect| {
@@ -63,11 +63,18 @@ const EFFECTS: [(&str, Make); 6] = [
     }),
 ];
 
+/// So far from the page that the glow reaches it only from the edge of the stroke inside the group.
+const FAR: (&str, Rect) = ("far beyond the bleed", Rect::new(433.0, 40.0, 533.0, 98.0));
+
 #[test]
 fn a_blank_page_has_no_part_of_an_effects_image_on_it() {
-    let mut doc = document(EFFECTS.len() * PLACES.len());
+    // Every image is rendered at 300 ppi, so only the places at an edge, and one on the page.
+    let near = ["on the page", "up to the spine", "just before the spine", "in the bleed", "beyond the bleed, on the right"];
+    let places: Vec<(&str, Rect)> = PLACES.into_iter().filter(|(place, _)| near.contains(place)).chain([FAR]).collect();
+    assert_eq!(places.len(), near.len() + 1);
+    let mut doc = document(EFFECTS.len() * places.len());
     let mut names = Vec::new();
-    for (at, (place, rect)) in PLACES.iter().enumerate() {
+    for (at, (place, rect)) in places.iter().enumerate() {
         for (kind, make) in EFFECTS {
             let item = make(&mut doc, *rect);
             doc.insert_item(SpreadRef::Doc(names.len() + 1), item, None).unwrap();
@@ -85,7 +92,8 @@ fn a_blank_page_has_no_part_of_an_effects_image_on_it() {
         let painted = shows_in(&marks[abs], on_sheet);
         let is_blank = check.is_blank(si, trim.inflate(BLEED, BLEED), &[trim]);
         assert!(!(painted && is_blank), "page {pi} of the spread: {name}");
-        assert!(PLACES[*place].0 != "on the page" || pi == 0 || painted, "{name} draws nothing");
+        let expected = places[*place].0 == "on the page" || name == "group with a glow around a stroked object far beyond the bleed";
+        assert!(!expected || pi == 0 || painted, "{name} doesn't reach the page");
         blank += usize::from(is_blank);
     }
     assert!(blank > names.len() / 4, "{blank} blank pages of {}", 2 * names.len());
