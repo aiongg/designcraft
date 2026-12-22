@@ -223,6 +223,36 @@ fn pipeline(doc: &Document, sr: SpreadRef, opts: &RenderOptions) -> Pipeline {
         }
         inspect_item(doc, item, opts, 0, &mut transparent)
     };
+    if let Some(sel) = opts.only_anchored {
+        let mut proof = false;
+        if let Some(obj) = sel.object(doc)
+            && !inspect_item(doc, &obj.item, opts, 0, &mut transparent)
+        {
+            proof = true;
+        }
+        return if proof {
+            Pipeline::Proof
+        } else if transparent {
+            Pipeline::Cmyk
+        } else {
+            Pipeline::Rgb
+        };
+    }
+    if opts.only.is_some() {
+        let mut proof = false;
+        crate::draw::each_top_item(doc, sr, opts, |item, _, _, _| {
+            if !proof && !inspect_item(doc, item, opts, 0, &mut transparent) {
+                proof = true;
+            }
+        });
+        return if proof {
+            Pipeline::Proof
+        } else if transparent {
+            Pipeline::Cmyk
+        } else {
+            Pipeline::Rgb
+        };
+    }
     for item in &sp.items {
         if !inspect(item) {
             return Pipeline::Proof;
