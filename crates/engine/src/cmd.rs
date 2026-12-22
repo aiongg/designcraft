@@ -57,6 +57,7 @@ mod media;
 mod notes;
 mod object;
 pub(crate) use object::MAX_FRAME_COLUMNS;
+pub use object::effects::caution::{BlendCaution, blend_cautions};
 pub use object::text_frame_options_frames;
 mod overrides;
 mod package;
@@ -237,6 +238,7 @@ pub fn command_specs() -> &'static [CommandSpec] {
         v.extend(editorial::specs());
         v.extend(object::specs());
         v.extend(object::effects::specs());
+        v.extend(object::effects::caution::specs());
         v.extend(object::effects::transfer::specs());
         v.extend(anchors::specs());
         v.extend(wrap_path::specs());

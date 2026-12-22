@@ -1,4 +1,5 @@
-//! Transparency per level through the commands: level targets, mixed values and Clear Effects.
+//! Transparency per level through the commands: level targets, mixed values, Clear Effects, effects
+//! copied and moved, the group options and the caution for blend modes on spot colors.
 
 use designcraft_doc::{Item, ItemId, Level, StoryId, Transparency};
 use serde_json::json;
@@ -292,4 +293,81 @@ fn object_effects_sets_the_group_options_of_groups_only() {
     let r = s.execute("object.effects", &json!({"ids": [alone.0], "isolate": true})).unwrap();
     assert_eq!((r["changed"].as_u64(), undo_steps(&s)), (Some(0), steps + 2), "nothing to set on a rectangle");
     assert!(s.execute("object.effects", &json!({"ids": [group.0], "isolate": "yes"})).is_err());
+}
+
+/// A session with the spot swatches "Brand Gold" and "Brand Blue" and the process swatch "Brick".
+fn new_doc_with_spots() -> Session {
+    let mut s = new_doc();
+    for (name, spot, c) in [("Brand Gold", true, 0), ("Brand Blue", true, 100), ("Brick", false, 10)] {
+        s.execute("swatch.create", &json!({"name": name, "spot": spot, "color": {"c": c, "m": 40, "y": 80, "k": 10}})).unwrap();
+    }
+    s
+}
+
+/// (level, effect, mode, spots) of each entry of a result's `warnings` or `cautions`.
+fn cautions(list: &serde_json::Value) -> Vec<(String, Option<String>, String, Vec<String>)> {
+    let text = |v: &serde_json::Value| v.as_str().unwrap().to_string();
+    let entry = |c: &serde_json::Value| {
+        let spots = c["spots"].as_array().unwrap().iter().map(text).collect();
+        (text(&c["level"]), c.get("effect").map(text), text(&c["mode"]), spots)
+    };
+    list.as_array().unwrap().iter().map(entry).collect()
+}
+
+#[test]
+fn a_blend_mode_that_can_spoil_a_spot_color_is_set_with_a_warning() {
+    use designcraft_color::BlendMode;
+    let mut s = new_doc_with_spots();
+    let (gold, brick) = (frame(&mut s, 0.0), frame(&mut s, 60.0));
+    s.execute("object.fill", &json!({"ids": [gold.0], "swatch": "Brand Gold"})).unwrap();
+    s.execute("object.stroke", &json!({"ids": [gold.0], "swatch": "[Black]", "weight": 2})).unwrap();
+    s.execute("object.fill", &json!({"ids": [brick.0], "swatch": "Brick"})).unwrap();
+    let both = json!([gold.0, brick.0]);
+    let warning = |level: &str, mode: &str| (level.to_string(), None::<String>, mode.to_string(), vec!["Brand Gold".to_string()]);
+
+    for mode in BlendMode::ALL {
+        let r = s.execute("object.opacity", &json!({"ids": both, "blend": mode.label(), "level": "fill"})).unwrap();
+        assert_eq!(level(&s, gold, Level::Fill).blend, mode, "the mode is set all the same");
+        let found = cautions(&r["warnings"]);
+        if matches!(mode.label(), "Difference" | "Exclusion" | "Hue" | "Saturation" | "Color" | "Luminosity") {
+            assert_eq!(found, [warning("fill", mode.label())], "the process fill has none");
+            assert_eq!(r["warnings"][0]["item"], gold.0);
+        } else {
+            assert!(found.is_empty(), "{mode:?}: {found:?}");
+        }
+        let read = s.execute("object.blendCaution", &json!({"ids": both, "level": "fill"})).unwrap();
+        assert_eq!(read["cautions"], r["warnings"], "the query reads the same");
+        assert_eq!(read["advice"] == json!(["differenceBlendSpace"]), matches!(mode, BlendMode::Difference | BlendMode::Exclusion), "{mode:?}");
+    }
+    let r =
+        s.execute("object.effects", &json!({"ids": [gold.0], "levels": {"stroke": {"blend": "luminosity"}, "object": {"blend": "hue"}}})).unwrap();
+    assert_eq!(cautions(&r["warnings"]), [warning("object", "Hue")], "the stroke is black");
+
+    // A mode asked about isn't set.
+    let before = s.doc().unwrap().doc.clone();
+    let r = s.execute("object.blendCaution", &json!({"ids": both, "level": "fill", "blend": "Difference"})).unwrap();
+    assert_eq!(cautions(&r["cautions"]), [warning("fill", "Difference")]);
+    let r = s.execute("object.blendCaution", &json!({"ids": [brick.0], "level": "fill", "blend": "exclusion"})).unwrap();
+    assert_eq!(r, json!({"cautions": [], "advice": ["differenceBlendSpace"]}), "the advice doesn't need a spot color");
+    assert!(std::sync::Arc::ptr_eq(&before, &s.doc().unwrap().doc));
+
+    s.execute("ink.options", &json!({"ink": "Brand Gold", "toProcess": true})).unwrap();
+    let r = s.execute("object.blendCaution", &json!({"ids": both, "level": "fill", "blend": "Difference"})).unwrap();
+    assert!(cautions(&r["cautions"]).is_empty(), "converted to process");
+}
+
+#[test]
+fn an_effects_own_mode_is_cautioned_with_its_color() {
+    let mut s = new_doc_with_spots();
+    let id = frame(&mut s, 0.0);
+    s.execute("object.fill", &json!({"ids": [id.0], "swatch": "Brick"})).unwrap();
+    let mut shadow = |on: bool, mode: &str, color: &str| {
+        let r = s.execute("object.effects", &json!({"ids": [id.0], "effects": {"dropShadow": {"on": on, "mode": mode, "color": color}}})).unwrap();
+        cautions(&r["warnings"])
+    };
+    let expected = [("object".to_string(), Some("dropShadow".to_string()), "Color".to_string(), vec!["Brand Blue".to_string()])];
+    assert_eq!(shadow(true, "Color", "Brand Blue"), expected);
+    assert!(shadow(true, "Multiply", "Brand Blue").is_empty());
+    assert!(shadow(true, "Color", "[Black]").is_empty());
+    assert!(shadow(false, "Color", "Brand Blue").is_empty(), "an effect that is off");
 }
