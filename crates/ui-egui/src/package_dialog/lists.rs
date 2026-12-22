@@ -266,7 +266,6 @@ fn status(lang: &str, row: &Value) -> Cell {
         "protected" => "Protected",
         "incomplete" => "Incomplete",
         "embedded" => "Embedded",
-        "checking" => "Checking…",
         "tooLarge" => "Too large to check",
         _ => "OK",
     };
