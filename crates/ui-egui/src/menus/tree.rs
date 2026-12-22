@@ -286,21 +286,26 @@ pub fn library_items(app: &DesignApp) -> Vec<Item> {
     crate::panels::library::ui_commands::window_items(app)
 }
 
-/// A command's row: its label in the interface language, its shortcut in effect, its check mark, greyed when it can't
-/// run. Whether it ran this pass.
-fn command_row(app: &DesignApp, ui: &mut egui::Ui, label: &str, id: &str, params: &Value) -> bool {
-    use craft_ui::contract::{Props as _, Show as _};
-    use craft_ui::menu::MenuItem;
+/// What the row of command `id`, `label` in the menu tables, reads in the interface language, in every in-window menu.
+pub(crate) fn command_label(app: &DesignApp, ctx: &egui::Context, label: &str, id: &str) -> String {
     let lang = &app.ui.language;
-    let label = match id {
+    match id {
         "window.workspace" => format!("[{}]", crate::i18n::workspace_name(lang, label)),
         "window.resetWorkspace" => format!("{} {}", crate::i18n::tr(lang, "Reset"), crate::i18n::workspace_name(lang, &app.ui.workspace)),
         // The name of a file.
         "library.show" => label.to_owned(),
         // With a text field focused, Undo and Redo act on the field.
-        "edit.undo" | "edit.redo" if ui.ctx().text_edit_focused() => crate::i18n::tr(lang, label).to_owned(),
+        "edit.undo" | "edit.redo" if ctx.text_edit_focused() => crate::i18n::tr(lang, label).to_owned(),
         _ => history_row_label(app, id).unwrap_or_else(|| crate::i18n::tr(lang, label).to_owned()),
-    };
+    }
+}
+
+/// A command's row: its label in the interface language, its shortcut in effect, its check mark, greyed when it can't
+/// run. Whether it ran this pass.
+fn command_row(app: &DesignApp, ui: &mut egui::Ui, label: &str, id: &str, params: &Value) -> bool {
+    use craft_ui::contract::{Props as _, Show as _};
+    use craft_ui::menu::MenuItem;
+    let label = command_label(app, ui.ctx(), label, id);
     let mut row = MenuItem::new(row_label(&label)).enabled(menu_item_enabled(app, id, params));
     if id == "library.show" {
         // Two libraries can have the same name.
