@@ -756,7 +756,7 @@ pub struct DocSettings {
     /// Object › Effects › Global Light: the angle (degrees) shadows that use it share.
     pub global_light: f64,
     /// Object › Effects › Global Light: the height (degrees, 0 to 90) of that light.
-    #[serde(skip_serializing_if = "is_default_altitude", deserialize_with = "altitude_or_default")]
+    #[serde(skip_serializing_if = "item::is_default_altitude", deserialize_with = "altitude_or_default")]
     pub global_altitude: f64,
     /// Preferences › Advanced Type: superscript and subscript size and position (percent of the
     /// font size).
@@ -939,10 +939,6 @@ impl NewObjectColors {
         self.gap_tint = s.gap_tint;
         self.gap_overprint = s.gap_overprint;
     }
-}
-
-fn is_default_altitude(v: &f64) -> bool {
-    *v == DEFAULT_LIGHT_ALTITUDE
 }
 
 /// The global light's height from a file, kept in 0 to 90 degrees; anything but a number reads as

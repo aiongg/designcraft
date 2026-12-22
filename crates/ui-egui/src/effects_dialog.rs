@@ -328,6 +328,12 @@ pub(crate) fn effects_json(e: &designcraft_doc::Effects) -> Value {
             fx[k] = v;
         }
     }
+    // The document leaves these out at values that are not zero, so a control can't show them as unset.
+    let b = &e.bevel;
+    fx["bevel"]["altitude"] = json!(b.altitude);
+    fx["bevel"]["technique"] = json!(b.technique);
+    fx["bevel"]["highlightMode"] = json!(b.highlight_mode);
+    fx["bevel"]["shadowMode"] = json!(b.shadow_mode);
     fx
 }
 
