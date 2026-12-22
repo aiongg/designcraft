@@ -289,7 +289,9 @@ pub(crate) fn second_pane_view(app: &DesignApp) -> Option<View> {
     let from = Source::of(app, st);
     if from.lays_out(false) != from.lays_out(true) && !st.editing_parents {
         let laid = Laid::of(st, from);
-        if let Some(origin) = pane_rect(app, false).and_then(|rect| followed(&v, rect, (&laid, from.lays_out(false)), (&laid, from.lays_out(true)))) {
+        let target = app.page_targets.get(&st.uid).map(|t| t.page);
+        let (old, new) = ((&laid, from.lays_out(false)), (&laid, from.lays_out(true)));
+        if let Some(origin) = pane_rect(app, false).and_then(|rect| followed(&v, rect, target, old, new)) {
             v.origin = origin;
         }
     }
