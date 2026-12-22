@@ -43,6 +43,10 @@ pub(crate) const FORM: Form = Form::new(show).focus_by_draft(first_focus);
 const TWO_PANES: f32 = 560.0;
 /// The share of the window's width a dialog may take.
 const DIALOG_WIDTH_SHARE: f32 = 0.8;
+/// How long after it opened a dialog reads nothing out, in seconds. A window of its own hands its first accessibility tree
+/// to the platform without an event for the texts in it, so a screen reader says only what a later tree changes; trees are
+/// handed over at most every 0.1 s.
+const SILENT: f64 = 0.3;
 
 const SINGLE_PAGE: &str = "Enter a single page number; one page is placed at a time";
 const FILE_CHANGED: &str = "The file has changed. Check its options, then choose OK again.";
@@ -426,9 +430,10 @@ fn read_again(app: &mut DesignApp, d: &mut Dialog, source: &Source) -> Result<()
         return Ok(());
     }
     reopen(app, d, source, info);
-    let said_file = app.import_preview.as_ref().is_some_and(|preview| preview.job == job(d) && preview.said_file);
     let mut preview = Preview::new(job(d), Some(source.clone()));
-    preview.said_file = said_file;
+    if let Some(shown) = app.import_preview.as_ref().filter(|shown| shown.job == preview.job) {
+        (preview.opened_at, preview.said_file) = (shown.opened_at, shown.said_file);
+    }
     app.import_preview = Some(preview);
     Err(FILE_CHANGED.into())
 }
@@ -559,8 +564,10 @@ fn show(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bool> {
         d.fields.remove("status");
     }
     let left = preview.left_out(app);
-    announce_file(app, ui, d, &mut preview);
-    announce_changes(ui, d, &facts, &lang, &mut preview, &left);
+    if is_heard(ui, &mut preview) {
+        announce_file(app, ui, d, &mut preview);
+        announce_changes(ui, d, &facts, &lang, &mut preview, &left);
+    }
     app.import_preview = Some(preview);
     None
 }
@@ -574,12 +581,25 @@ fn note(d: &Dialog, preview: &Preview, lang: &str) -> String {
     }
 }
 
+/// Whether a screen reader hears what is announced now ([`SILENT`]). A measuring run of the body says nothing, so what
+/// there is to say waits for the run that is shown.
+fn is_heard(ui: &Ui, preview: &mut Preview) -> bool {
+    if ui.is_sizing_pass() || craft_ui_widgets::runtime::measure::active(ui.ctx()) {
+        return false;
+    }
+    let now = ui.input(|input| input.time);
+    let silent = SILENT - (now - *preview.opened_at.get_or_insert(now));
+    if silent > 0.0 {
+        ui.ctx().request_repaint_after(std::time::Duration::from_secs_f64(silent));
+    }
+    silent <= 0.0
+}
+
 /// Reads out which file the dialog is about, once: the focus lands on a control that doesn't name it.
 fn announce_file(app: &DesignApp, ui: &Ui, d: &Dialog, preview: &mut Preview) {
-    if preview.said_file || ui.is_sizing_pass() || craft_ui_widgets::runtime::measure::active(ui.ctx()) {
+    if std::mem::replace(&mut preview.said_file, true) {
         return;
     }
-    preview.said_file = true;
     let name = if d.fields.contains_key("path") { Source::Path(d.s("path")).name() } else { d.s("name") };
     if name.is_empty() {
         return;
@@ -595,11 +615,8 @@ fn announce_file(app: &DesignApp, ui: &Ui, d: &Dialog, preview: &mut Preview) {
 }
 
 /// Reads out the page turned to, a new reason why OK is off, a new note on the choices and what the Layers tab, while it is
-/// open, says of its list. A measuring run of the body says nothing, so the change waits for the run that is shown.
+/// open, says of its list.
 fn announce_changes(ui: &Ui, d: &Dialog, facts: &Facts, lang: &str, preview: &mut Preview, left: &LeftOut) {
-    if ui.is_sizing_pass() || craft_ui_widgets::runtime::measure::active(ui.ctx()) {
-        return;
-    }
     let reason = problem(d).map(|problem| problem.text(lang)).unwrap_or_default();
     if preview.said_reason != reason {
         if !reason.is_empty() {
