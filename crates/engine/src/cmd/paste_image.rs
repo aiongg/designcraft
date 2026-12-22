@@ -223,9 +223,7 @@ fn at_param(p: &Value) -> Result<Option<Point>> {
 fn empty_frame(s: &Session) -> Result<Option<u64>> {
     let st = s.doc()?;
     Ok(match st.selection.items.as_slice() {
-        [only] if st.doc.item(*only).is_some_and(|it| !it.locked && it.path.encloses_area() && matches!(it.content, Content::Unassigned)) => {
-            Some(only.0)
-        }
+        [only] if st.doc.takes_picture(*only) && st.doc.item(*only).is_some_and(|it| matches!(it.content, Content::Unassigned)) => Some(only.0),
         _ => None,
     })
 }

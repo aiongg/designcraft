@@ -212,7 +212,7 @@ impl Tool for PlaceGun {
                 let b = cx.layout.to_spread(sr, ev.pos);
                 if click
                     && let Some((_, id)) = cx.hit(a)
-                    && cx.doc.item(id).is_some_and(|i| i.path.encloses_area() && i.takes_graphic())
+                    && cx.doc.takes_picture(id)
                 {
                     return vec![Action::Exec("place.drop".into(), json!({"frame": id.0}))];
                 }

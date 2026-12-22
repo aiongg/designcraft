@@ -5,30 +5,25 @@ use designcraft_doc::{Asset, AssetId, Content, Graphic, Item, ItemId, MediaOptio
 use designcraft_geom::{Affine, Rect, shapes};
 use serde_json::{Value, json};
 
+use super::place_target::{Holds, target};
 use super::{CommandSpec, bad, cmd, has_selection, ok, targets};
 use crate::{Result, Session};
 
-/// Place a video or sound file: `asset` has its name, type and bytes.
-pub(crate) fn place_media(s: &mut Session, p: &Value, asset: Asset) -> Result<Value> {
+/// Place a video or sound file: `asset` has its name, type and bytes. It goes where a picture would ([`target`]).
+pub(crate) fn place_media(s: &mut Session, p: &Value, replace: bool, asset: Asset) -> Result<Value> {
     let video = asset.mime.starts_with("video/");
     let (w, h) = (
         p.get("width").and_then(Value::as_f64).unwrap_or(if video { 320.0 } else { 200.0 }),
         p.get("height").and_then(Value::as_f64).unwrap_or(if video { 180.0 } else { 48.0 }),
     );
-    let target =
-        super::id_param(p, "frame").or_else(|| {
-            let st = s.active()?;
-            st.selection.items.iter().copied().find(|i| {
-                st.doc.item(*i).is_some_and(|it| it.path.encloses_area() && matches!(it.content, Content::Unassigned | Content::Graphic(_)))
-            })
-        });
+    let target = target(s, p, replace, Holds::Picture)?;
     let spread = super::spread_param(p, "file.place")?;
     let lid = s.doc()?.active_layer;
     let (px, py) = (p.get("x").and_then(Value::as_f64), p.get("y").and_then(Value::as_f64));
-    s.edit(|d, sel| {
+    let r = s.edit(|d, sel| {
         let fresh = AssetId(d.alloc());
         let aid = d.add_asset(Asset { id: fresh, ..asset });
-        let id = match target {
+        let id = match target.frame {
             Some(fid) => {
                 let it = d.item_mut(fid).ok_or(designcraft_doc::DocError::NoItem(fid))?;
                 let r = it.inner_bounds();
@@ -47,6 +42,7 @@ pub(crate) fn place_media(s: &mut Session, p: &Value, asset: Asset) -> Result<Va
                     color: None,
                 });
                 it.media = Some(MediaOptions { controls: true, ..Default::default() });
+                it.forget_pdf_layers();
                 fid
             }
             None => {
@@ -82,7 +78,8 @@ pub(crate) fn place_media(s: &mut Session, p: &Value, asset: Asset) -> Result<Va
         sel.text = None;
         sel.anchored = None;
         Ok(json!({"id": id.0, "asset": aid.0, "media": true}))
-    })
+    })?;
+    Ok(target.outcome(r))
 }
 
 pub fn specs() -> Vec<CommandSpec> {
