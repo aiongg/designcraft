@@ -397,7 +397,9 @@ fn inks_row(lang: &str, d: &Dialog) -> Param {
 }
 
 /// What a field shows for text that `fits`, or `message`.
-fn fitting(fits: bool, message: &str) -> Validity {
+fn fitting(fits: bool, message: &str) -> craft_ui_widgets::contract::Validity<String> {
+    use craft_ui_widgets::contract::Validity;
+    use craft_ui_widgets::runtime::env::Message;
     if fits { Validity::Ok } else { Validity::Error(Message::new(message.to_owned())) }
 }
 
@@ -420,7 +422,6 @@ fn ink_table(lang: &str, ui: &mut egui::Ui, fields: &mut DialogFields, list: &[I
         Bind, CollectionEvent, ColumnSpec, Props as _, SelectMode, ShowCollection as _, Sizing, ToggleColumn, Validity,
     };
     use craft_ui_widgets::list::{ListRow, ToggleCell, ToggleState};
-    use craft_ui_widgets::runtime::env::Message;
     use craft_ui_widgets::table::Table;
     use craft_ui_widgets::text::TextField;
     use std::cell::RefCell;
@@ -447,7 +448,7 @@ fn ink_table(lang: &str, ui: &mut egui::Ui, fields: &mut DialogFields, list: &[I
     let picked: RefCell<Vec<(usize, String)>> = RefCell::new(Vec::new());
     let shapes = preparation::shapes(lang);
     let job_shape = fields.text("dotShape").unwrap_or_default().to_owned();
-    let field = |at: usize, name: &str, value: &str, placeholder: String, message: &str, check: fn(&String, &String) -> Validity| {
+    let field = |at: usize, name: &str, value: &str, placeholder: String, message: &str, check: fn(&String, &String) -> Validity<String>| {
         TextField::new(name.replace("{ink}", &list[at].name), Bind::given(value.to_owned()).check_with(message.to_owned(), check))
             .placeholder(placeholder)
             .width_chars(NUMBER_CHARS)
