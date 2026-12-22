@@ -54,17 +54,7 @@ pub fn specs() -> Vec<CommandSpec> {
         cmd!(query "file.idmlLosses", "IDML Losses", [], None,
         "{} → {editorialNotes, endnotes, hyphenationExceptions, colorProfiles: bool, outputSettings, inkSettings, removedWords, composeUsing: bool}: what saving the document as IDML would lose (editorial notes, hyphenation exceptions, the document's colour profiles and intents, the print and density settings of inks without a spot swatch, and the document's removed words aren't written; endnotes become plain text in the endnote frame; output settings stored with the document aren't written, outputSettings counting the kinds stored; `composeUsing` is true when Compose Using isn't both lists, which IDML doesn't keep). A `.idml` save refuses while any count is non-zero or a flag is true, unless allowLoss",
         has_doc, |s, _| {
-            let lost = designcraft_idml::unwritten(&s.doc()?.doc);
-            Ok(json!({
-                "editorialNotes": lost.editorial_notes,
-                "endnotes": lost.endnotes,
-                "hyphenationExceptions": lost.hyphenation_exceptions,
-                "colorProfiles": lost.color_profiles,
-                "outputSettings": lost.output_settings,
-                "inkSettings": lost.ink_settings,
-                "removedWords": lost.removed_words,
-                "composeUsing": lost.compose_using,
-            }))
+            Ok(super::bytes::idml_losses_json(&designcraft_idml::unwritten(&s.doc()?.doc)))
         }),
         cmd!(noundo "file.revert", "Revert", ["File"], None, "{} — back to the last saved version (not undoable)", can_revert, file_revert),
         cmd!(query "file.recovery.list", "Recovery Data", [], None, "{dir?} → [{uid, path, title, saved}] unsaved documents left by a crash (default: the session's recovery folder)", always, |s, p| {

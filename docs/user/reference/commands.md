@@ -1181,7 +1181,7 @@ How to read an entry:
 **Export IDML…**
 
 ```text
-{path?, embedImages?: true} — writes an IDML package to `path`, or returns {base64} without a path; `warnings` names each image written as a link because the embedded-image limit was reached, and each Bounding Box crop of a PDF that can't be read, written with only its size, and says when hyphenation exceptions are not written. An own-file path refuses with onDiskChanged if the disk contents changed, or diskVersionUnavailable when verification is unavailable; use a different path to keep the edits
+{path?, embedImages?: true, allowLoss?, validate?} — writes an IDML package to `path` → {path, bytes, targetVersion: the DOM version written, losses (as file.idmlLosses), warnings?, problems?}, or returns {base64, …} without a path. Refused when IDML can't keep some of the document (see file.idmlLosses) unless allowLoss. `validate` runs file.idmlCheck's check on the result: its findings are in `problems` and `warnings` and don't stop the export. `warnings` names each image written as a link because the embedded-image limit was reached, and each Bounding Box crop of a PDF that can't be read, written with only its size, and says when hyphenation exceptions are not written. An own-file path refuses with onDiskChanged if the disk contents changed, or diskVersionUnavailable when verification is unavailable; use a different path to keep the edits
 ```
 
 ### `file.exportJpeg`
@@ -1278,6 +1278,14 @@ How to read an entry:
 
 ```text
 {format: png|jpeg|tiff, pages?: "1-3,5" | [1,3] (1-based positions; default all), pageNumbering?: absolute|section (as file.exportPng), spreads?: bool (one image per spread the pages are on, rather than one per page), selection?: bool (export only the selected objects, one image per spread they are on, cropped to their visual bounds; not with pages, spreads or bleed), items?: [id] (export these objects instead of the session's selection), area?: [x0, y0, x1, y1] (export a custom rectangle in points; spread coordinates, or page coordinates with a single `pages`), spread?: int | {kind: doc|parent, index} (spread for `area`; default 0), ppi?: number (72..=1200; default 300) | "images" (the highest resolution of the placed raster images exported, 72 to 1200; 300 without any); sizes the image when neither `width` nor `height` is given, width?: int (custom output width in pixels; proportional height when `height` is omitted), height?: int (custom output height in pixels; proportional width when `width` is omitted), bleed?: bool (include the document bleed), includeHiddenSpreads?: bool (default false: pages on hidden spreads are left out and counted in skippedHidden)} → {width, height (pixels), widthPt, heightPt, ppi, ppiVertical, images} — the size of the first file an image export would write and how many there are, without rendering
+```
+
+### `file.idmlRoundTrip`
+
+**Repair via IDML**
+
+```text
+{compare?: true, openCopy?: true, allowLoss?} — writes the document to IDML in memory, reads it back and compares the two → {index: the copy, opened as a new unsaved document (not with openCopy: false), differences: [{path, property, before, after}], losses (as file.idmlLosses), warnings, problems, more, parts (as file.idmlCheck)}. The original doesn't change. Refused when IDML can't keep some of the document unless allowLoss; what IDML can't keep is in `losses`, not in `differences`
 ```
 
 ### `file.importXml`
