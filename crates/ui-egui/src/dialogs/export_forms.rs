@@ -14,7 +14,7 @@ use craft_ui_widgets::contract::{Bind, Props as _, Show as _, ShowContainer as _
 use craft_ui_widgets::display::{Shade, Text};
 use craft_ui_widgets::layout_components::{Row, Stack};
 use egui::Ui;
-use serde_json::{Value, json};
+use serde_json::json;
 
 /// EPUB Export Options.
 pub(crate) const EPUB_EXPORT: Form = Form::new(epub_export);
@@ -117,7 +117,7 @@ mod tests {
     fn epub_export_split_and_cover_picker() {
         let (mut app, _writes) = app_with_files("/tmp/designcraft-cover.png");
         app.session.execute("style.paragraph.create", &json!({"name": "Chapter"})).unwrap();
-        crate::menus::activate(&mut app, "app.exportEpub", &Value::Null);
+        crate::menus::activate(&mut app, "app.exportEpub", &serde_json::Value::Null);
         let mut h = kit::harness(app);
         let _ = h.get_by_role_and_label(Role::Dialog, "EPUB Export Options");
         kit::click(&mut h, CHECK, "Split Document", 0);

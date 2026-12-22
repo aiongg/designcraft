@@ -10,7 +10,8 @@ use serde_json::{Map, Value, json};
 use super::destination::to_file;
 use super::{CARRIED, PRINT_SECTIONS};
 use crate::DesignApp;
-use crate::dialogs::{Dialog, pdf_presets};
+use crate::dialogs::Dialog;
+use crate::dialogs::pdf_export::model::pdf_presets;
 use crate::i18n::tr;
 
 pub(super) const FIELD: &str = "pdfPreset";

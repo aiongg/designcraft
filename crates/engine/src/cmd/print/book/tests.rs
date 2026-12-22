@@ -180,7 +180,7 @@ fn jobs_hold_the_pages_a_model_picks() {
             if let Some(names) = parents {
                 p["parentPages"] = if names.is_empty() { json!(true) } else { json!([" b-side "]) };
             }
-            let opts = export::options(&p, 1).unwrap();
+            let opts = export::options_for("book.print", &p, 1).unwrap();
             let order = PageOrder::parse("book.print", &p, spreads).unwrap();
             let members: Vec<Arc<MemberPages>> = documents.iter().map(|d| Arc::new(MemberPages::read(d, &p, &opts).unwrap())).collect();
             let pages = model_pages(&documents, parents);
