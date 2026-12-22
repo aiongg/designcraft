@@ -216,3 +216,63 @@ fn file_information_reads_a_file_that_is_not_in_memory_after_it_opened() {
     let d = h.state().ui.dialog.as_ref().unwrap();
     assert!(d.s("error").contains("the graphic has no data to read"), "{:?}", d.fields);
 }
+
+/// File Information's Copy acts a pass after its button is pressed: what control pressed or set goes to the control
+/// clipboard, and what a person pressed to the system's, whatever input the pass that copies has.
+#[test]
+fn file_information_copies_to_the_clipboard_of_whoever_pressed_copy() {
+    use egui_kittest::kittest::NodeT as _;
+    type Window = egui_kittest::Harness<'static, DesignApp>;
+    fn copy_button(h: &Window) -> egui::Pos2 {
+        let button = h.query_all_by_label("Copy").find(|node| node.accesskit_node().role() == egui::accesskit::Role::Button);
+        button.expect("the Copy button").rect().center()
+    }
+    fn control(h: &mut Window, method: &str, params: Value) {
+        let (request, _reply) = crate::control::ControlRequest::new(method, params);
+        let ctx = h.ctx.clone();
+        let crate::control::Outcome::Done(reply) = crate::control::handle(h.state_mut(), &ctx, &request) else { panic!("{method} answers at once") };
+        assert_eq!(reply["ok"], true, "{reply}");
+    }
+    /// The control clipboard's text, after which it holds a mark only.
+    fn control_copy(h: &mut Window) -> Option<String> {
+        let text = h.state().control_clipboard.text();
+        control(h, "ui.clipboard.set", json!({"text": "untouched"}));
+        text
+    }
+    fn press(h: &mut Window) {
+        let pos = copy_button(h);
+        table_layout_kit::event(h, egui::Event::PointerMoved(pos));
+        for pressed in [true, false] {
+            let button = egui::PointerButton::Primary;
+            table_layout_kit::event(h, egui::Event::PointerButton { pos, button, pressed, modifiers: egui::Modifiers::NONE });
+        }
+    }
+
+    let (clip, services) = crate::test_clipboard::fake_clipboard(Some("the person's copy"), None);
+    let mut app = DesignApp::new(designcraft_engine::Session::new(), services);
+    let groups = json!([{"title": "Description", "rows": [{"field": "Creator", "value": "Ana Ruiz"}]}]);
+    app.ui.dialog = Some(Dialog::new(link_file_info::ID, json!({"name": "art.png", "groups": groups})));
+    let mut h = table_layout_kit::harness(app);
+    control_copy(&mut h);
+
+    let at = copy_button(&h);
+    control(&mut h, "ui.click", json!({"x": at.x, "y": at.y}));
+    table_layout_kit::steps(&mut h, 8);
+    assert!(control_copy(&mut h).is_some_and(|text| text.contains("Ana Ruiz")), "control's click copies to its own clipboard");
+    control(&mut h, "ui.dialog.set", json!({"field": "copy", "value": true}));
+    table_layout_kit::steps(&mut h, 3);
+    assert!(control_copy(&mut h).is_some_and(|text| text.contains("Ana Ruiz")), "so does the field control sets");
+    assert!(clip.borrow().written.is_empty(), "the system clipboard is untouched");
+
+    press(&mut h);
+    // Control moves the pointer in the pass that copies.
+    control(&mut h, "ui.move", json!({"x": 5, "y": 5}));
+    table_layout_kit::steps(&mut h, 4);
+    assert_eq!(control_copy(&mut h).as_deref(), Some("untouched"), "a person's press leaves control's clipboard alone");
+    assert_eq!(clip.borrow().written.len(), 1);
+    assert!(clip.borrow().text.as_deref().is_some_and(|text| text.contains("Ana Ruiz")), "and copies to the system clipboard");
+
+    control(&mut h, "ui.dialog.set", json!({"field": "copy", "value": true}));
+    table_layout_kit::steps(&mut h, 3);
+    assert_eq!(clip.borrow().written.len(), 1, "the person's press covers one copy, not control's next one");
+}
