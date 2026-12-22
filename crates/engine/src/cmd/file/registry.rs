@@ -156,7 +156,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Load Place Cursor",
             [],
             None,
-            "{path | base64, name?, files?: [{path | base64, name?, embed?}], append? (keep the images already loaded and queue these after them), embed? (keep every image's bytes in the document; default: images read from a path link to their files)} — load up to 1000 images into the place cursor, in order (then click/drag with the placeGun tool)",
+            "{path | base64, name?, files?: [{path | base64, name?, embed?}], append? (keep the images already loaded and queue these after them), embed? (keep every image's bytes in the document; default: images read from a path link to their files)} — load up to 1000 images into the place cursor, in order (then click/drag with the placeGun tool); a PDF is one of them, showing its first page",
             has_doc,
             place_load
         ),
@@ -165,7 +165,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Place Loaded Graphic",
             [],
             None,
-            "{spread?, x, y, rect?: [x0,y0,x1,y1], frame?: id, story?, table?, row?, col? (all four or none: a table cell; an empty or graphic cell becomes a graphic cell, a cell with text gets an inline anchored graphic), pos?: cell text byte for an inline graphic (default: the end of the cell's text)}",
+            "{spread?, x, y, rect?: [x0,y0,x1,y1], frame?: id, allPages?: bool (each page of the loaded PDF in a frame of its own size, all with the top left at x/y whatever is there, the first page at the back → {ids, pages}; refused for a file of one page), story?, table?, row?, col? (all four or none: a table cell; an empty or graphic cell becomes a graphic cell, a cell with text gets an inline anchored graphic), pos?: cell text byte for an inline graphic (default: the end of the cell's text)}",
             has_doc,
             place_drop
         ),

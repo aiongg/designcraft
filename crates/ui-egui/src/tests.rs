@@ -1517,7 +1517,7 @@ fn a_file_dropped_while_a_parent_is_open_lands_on_the_parent() {
 /// The names of the images in the place cursor, the one a click places first.
 fn loaded_names(app: &DesignApp) -> Vec<String> {
     let doc = &app.session.doc().unwrap().doc;
-    app.session.loaded.iter().chain(app.session.loaded_queue.iter()).map(|g| doc.assets[&g.asset].name.clone()).collect()
+    app.session.loaded.iter().chain(app.session.loaded_queue.iter()).map(|g| g.name(doc).to_string()).collect()
 }
 
 /// One image dropped where no frame can take it is placed at once where it lands; dropped while

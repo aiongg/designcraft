@@ -499,7 +499,7 @@ fn with_selection_ctx<T>(app: &DesignApp, xf: &Xf, f: impl FnOnce(&designcraft_t
         snap: vi.snap,
         unit: vi.unit,
         stroke_in_front: vi.stroke_in_front,
-        loaded: app.session.loaded.map(|l| l.size),
+        loaded: app.session.loaded_cursor(),
     };
     Some(f(&cx))
 }

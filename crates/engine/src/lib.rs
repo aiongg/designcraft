@@ -71,7 +71,7 @@ impl From<designcraft_doc::DocError> for EngineError {
 
 pub type Result<T> = std::result::Result<T, EngineError>;
 
-pub use place_cursor::{LoadedGraphic, NAMED_STEPS, STEP_PLACE, STEP_REPLACE};
+pub use place_cursor::{LoadedGraphic, LoadedPlace, NAMED_STEPS, STEP_PLACE, STEP_REPLACE};
 
 #[derive(Clone, Debug)]
 pub struct HistoryEntry {
@@ -887,10 +887,10 @@ pub struct Session {
     /// pasteboards (the oldest one until the UI takes it): a refresh can push later spreads down,
     /// so the UI uses it to keep each saved view on the same part of the canvas.
     pub view_shifts: Vec<(u64, designcraft_tools::CanvasLayout)>,
-    /// Graphic loaded in the place cursor.
-    pub loaded: Option<LoadedGraphic>,
-    /// Remaining graphics, in source-selection order, after `loaded`.
-    pub loaded_queue: std::collections::VecDeque<LoadedGraphic>,
+    /// The item loaded in the place cursor.
+    pub loaded: Option<LoadedPlace>,
+    /// The items after it, in the order the files were chosen.
+    pub loaded_queue: std::collections::VecDeque<LoadedPlace>,
     pub(crate) untitled: u32,
     /// Transforms applied to the current selection, oldest first (Transform Again / Sequence
     /// Again), with the selection they were applied to and whether the last one came from a

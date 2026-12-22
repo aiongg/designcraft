@@ -1700,7 +1700,7 @@ pub(crate) mod browser_import_tests {
     /// The names of the images in the place cursor, the one a click places first.
     fn loaded_names(app: &DesignApp) -> Vec<String> {
         let doc = &app.session.doc().unwrap().doc;
-        app.session.loaded.iter().chain(app.session.loaded_queue.iter()).map(|g| doc.assets[&g.asset].name.clone()).collect()
+        app.session.loaded.iter().chain(app.session.loaded_queue.iter()).map(|g| g.name(doc).to_string()).collect()
     }
 
     #[test]
@@ -1993,10 +1993,10 @@ pub(crate) mod browser_import_tests {
         app.ui.dialog = None;
         let b64 = designcraft_engine::cmd::base64_encode(&image());
         app.run("place.load", json!({"base64": b64, "name": "a.svg"})).unwrap();
-        let first = app.session.loaded.as_ref().unwrap().asset;
+        let first = app.session.loaded.as_ref().unwrap().asset();
         let files = json!([{"base64": b64, "name": "b.svg"}, {"base64": b64, "name": "c.svg"}]);
         app.run("place.load", json!({"files": files, "append": true})).unwrap();
-        assert_eq!(app.session.loaded.as_ref().unwrap().asset, first);
+        assert_eq!(app.session.loaded.as_ref().unwrap().asset(), first);
         assert_eq!(app.session.loaded_queue.len(), 2);
         app.run("place.load", json!({"files": files})).unwrap();
         assert_eq!(app.session.loaded_queue.len(), 1);

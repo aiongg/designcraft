@@ -147,6 +147,15 @@ impl Tool for PlaceGun {
                 self.hover = Some(ev.pos);
                 let Some(a) = self.start.take() else { return vec![] };
                 let click = (ev.pos - a).hypot() < cx.tol(3.0);
+                // Alt-click places every page of the file at the point, whatever is under it.
+                if click
+                    && ev.mods.alt
+                    && matches!(cx.loaded.map(|l| l.kind), Some(crate::LoadedKind::Graphic { pages: 2.. }))
+                    && let Some((sr, sa)) = cx.layout.spread_at(a)
+                {
+                    let params = json!({"spread": crate::spread_json(sr), "x": sa.x, "y": sa.y, "allPages": true});
+                    return vec![Action::Exec("place.drop".into(), params)];
+                }
                 // A click on a table cell places into the cell; a drag from one draws a frame on
                 // the page as anywhere else.
                 if click && let Some(cell) = cell_drop_at(cx, a) {
@@ -186,7 +195,7 @@ impl Tool for PlaceGun {
                     return vec![Action::Exec("place.grid".into(), params)];
                 }
                 // The frame the drag drew: at the graphic's proportions from where it started.
-                let r = cx.loaded.map_or_else(|| designcraft_geom::Rect::from_points(sa, b), |size| proportional(sa, b, size).0);
+                let r = cx.loaded.map_or_else(|| designcraft_geom::Rect::from_points(sa, b), |l| proportional(sa, b, l.size).0);
                 vec![Action::Exec(
                     "place.drop".into(),
                     json!({"spread": crate::spread_json(sr), "x": sa.x, "y": sa.y, "rect": [r.x0, r.y0, r.x1, r.y1]}),
@@ -275,7 +284,7 @@ impl Tool for PlaceGun {
                     .collect();
             }
         }
-        let Some(size) = cx.loaded else {
+        let Some(crate::LoadedCursor { size, .. }) = cx.loaded else {
             return vec![crate::Overlay::Marquee(designcraft_geom::Rect::from_points(a, self.cur))];
         };
         if click {

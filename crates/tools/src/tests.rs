@@ -2056,7 +2056,7 @@ fn a_place_click_on_a_cell_nested_in_turned_text_places_into_it() {
     cell.text.insert_table(0, designcraft_doc::Table::new(inner, 1, 1, 0, 0, 40.0));
     let (s, c, l) = (Selection::default(), Cache::new(), CanvasLayout::new(&d, false));
     let mut cx = ctx(&d, &s, &c, &l);
-    cx.loaded = Some((40.0, 20.0));
+    cx.loaded = Some(LoadedCursor::graphic((40.0, 20.0)));
     let at = {
         let cs = c.get(&d, sid, None);
         let f = designcraft_compose::find_cell_placed(&cs, inner, 0, 0).expect("the nested table is composed");
@@ -3560,7 +3560,7 @@ fn place_gun_escape_skips_and_arrows_cycle_between_drags() {
     let d = Document::new(&NewDocument::default());
     let (s, c, l) = (Selection::default(), Cache::new(), CanvasLayout::new(&d, false));
     let mut cx = ctx(&d, &s, &c, &l);
-    cx.loaded = Some((40.0, 20.0));
+    cx.loaded = Some(LoadedCursor::graphic((40.0, 20.0)));
     let mut t = create("placeGun");
     let exec = |cmd: &str, p: serde_json::Value| vec![Action::Exec(cmd.into(), p)];
     assert_eq!(t.key(&cx, ToolKey::Escape, Mods::default()), exec("place.skip", serde_json::json!({})));
@@ -3575,6 +3575,35 @@ fn place_gun_escape_skips_and_arrows_cycle_between_drags() {
     assert_eq!(t.key(&cx, ToolKey::Escape, Mods::default()), vec![Action::SwitchTool("selection".into())]);
 }
 
+/// Alt-click asks for every page of a file that has several, also over a frame a plain click would fill; for a file of
+/// one page it places as a click does.
+#[test]
+fn place_gun_alt_click_places_all_pages() {
+    let mut d = Document::new(&NewDocument::default());
+    let layer = d.layers[0].id;
+    let id = ItemId(d.alloc());
+    d.insert_item(SpreadRef::Doc(0), Item::new(id, layer, Shape::Rectangle, shapes::rectangle(Rect::new(0.0, 0.0, 200.0, 200.0))), None).unwrap();
+    let (s, c, l) = (Selection::default(), Cache::new(), CanvasLayout::new(&d, false));
+    let mut cx = ctx(&d, &s, &c, &l);
+    let click = |cx: &ToolContext, alt: bool| {
+        let mut t = create("placeGun");
+        let mods = Mods { alt, ..Default::default() };
+        let _ = t.pointer(cx, &PointerEvent { mods, ..PointerEvent::new(PointerKind::Down, 50.0, 60.0) });
+        match t.pointer(cx, &PointerEvent { mods, ..PointerEvent::new(PointerKind::Up, 50.0, 60.0) }).as_slice() {
+            [Action::Exec(cmd, params)] if cmd == "place.drop" => params.clone(),
+            other => panic!("{other:?}"),
+        }
+    };
+    for pages in [1, 3] {
+        cx.loaded = Some(LoadedCursor { kind: LoadedKind::Graphic { pages }, ..LoadedCursor::graphic((40.0, 20.0)) });
+        let plain = click(&cx, false);
+        assert!(plain["frame"].is_u64() && plain["allPages"].is_null());
+        let alt = click(&cx, true);
+        assert_eq!(alt["allPages"].as_bool(), (pages > 1).then_some(true), "{pages} pages");
+        assert_eq!(alt["frame"].is_u64(), pages == 1);
+    }
+}
+
 /// A place-cursor grid drag too thin for its cells shows and places the single frame an ordinary
 /// drag would; one with room shows its cells and places the grid.
 #[test]
@@ -3582,7 +3611,7 @@ fn place_gun_grid_too_small_for_its_cells_previews_and_places_one_frame() {
     let d = Document::new(&NewDocument::default());
     let (s, c, l) = (Selection::default(), Cache::new(), CanvasLayout::new(&d, false));
     let mut cx = ctx(&d, &s, &c, &l);
-    cx.loaded = Some((40.0, 20.0));
+    cx.loaded = Some(LoadedCursor::graphic((40.0, 20.0)));
     // Drag from (10, 10) to `to`, pressing ↑ (two rows) when `grid`: the overlay before release,
     // and the release.
     let drag = |to: (f64, f64), grid: bool| {
