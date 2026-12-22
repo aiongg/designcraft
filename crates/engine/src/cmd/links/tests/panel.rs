@@ -185,6 +185,7 @@ fn path_text_gives_the_stored_path_in_each_form() {
         (r"\\?\Volume{12}\art\q.png", [r"\\?\Volume{12}\art\q.png", r"\\?\Volume{12}\art\q.png", r"\\?\Volume{12}\art"]),
         (r"C:art\q.png", [r"C:art\q.png", r"C:art\q.png", "C:art"]),
         ("file://host/art/q.png", ["file://host/art/q.png", "file://host/art/q.png", "file://host/art"]),
+        (r"https://host/art\q.png", [r"https://host/art\q.png", r"https://host/art\q.png", "https://host/art"]),
         // Relative, in a document that isn't saved.
         (r"art\p.png", ["art/p.png", r"art\p.png", "art"]),
     ];
@@ -238,6 +239,13 @@ fn path_text_gives_the_stored_path_in_each_form() {
             link(&mut s, relative);
             assert_eq!(forms(&mut s)[0].as_deref(), Ok("/home/u/doc/art/p.png"), "resolved against the document's folder");
         }
+    }
+    if cfg!(windows) {
+        s.doc_mut().unwrap().path = Some(r"C:\jobs\book.designcraft".into());
+        link(&mut s, r"C:art\q.png");
+        assert_eq!(forms(&mut s), ["C:/jobs/art/q.png", r"C:\jobs\art\q.png", r"C:\jobs\art"].map(|t| Ok(t.to_string())), "the document's drive");
+        link(&mut s, r"D:art\q.png");
+        assert_eq!(forms(&mut s), [r"D:art\q.png", r"D:art\q.png", "D:art"].map(|t| Ok(t.to_string())), "another drive");
     }
 }
 
