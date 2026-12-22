@@ -276,6 +276,10 @@ struct WindowView {
     adopted: bool,
     /// The field that had the focus in the last pass.
     held: Option<HeldField>,
+    /// The field typed in during the last pass, and the text it showed before.
+    typed: Option<(Stop, String)>,
+    /// The field that last started over from the story's text, and a number that is new each time one does.
+    restarted: Option<(Stop, u64)>,
     /// Text of the story runs right to left, so paragraph marks need room on both sides; with whether a paragraph had
     /// that direction when it was worked out.
     both_sides: Option<(bool, bool)>,
@@ -286,7 +290,7 @@ struct WindowView {
 impl WindowView {
     /// The body stops running: nothing holds the focus and no move waits.
     fn leave(&mut self) {
-        (self.focus, self.focused, self.mirrors, self.own, self.held) = (None, None, false, None, None);
+        (self.focus, self.focused, self.mirrors, self.own, self.held, self.typed) = (None, None, false, None, None, None);
     }
 
     /// The field's selection is, or is about to be, the document's selection `selection`.
@@ -1151,6 +1155,10 @@ struct Changes {
     shown_caret: Option<usize>,
     /// The field that has the focus.
     held: Option<HeldField>,
+    /// The field typed in, and the text it showed before.
+    typed: Option<(Stop, String)>,
+    /// The field that dropped what was typed in it, as [`WindowView::restarted`].
+    restarted: Option<(Stop, u64)>,
     /// The footnote whose reference is what the field has selected: Enter opens or closes it.
     chosen_note: Option<u64>,
     /// The footnote whose reference or header row was clicked, or whose header row a key closed.
@@ -1170,8 +1178,9 @@ fn apply(app: &mut DesignApp, k: usize, s: &Snapshot, changes: Changes) {
     // The focus first: `app.storyEditorTable` announces a change made away from the table's header row.
     if let Some(window) = app.story_editors.get_mut(k) {
         window.view.focused = focused.map(|(stop, fallback)| FocusedStop { target: s.target, stop, fallback });
-        window.view.mirrors = changes.selection.is_some() || edit.is_some();
+        window.view.mirrors = changes.selection.is_some() || changes.typed.is_some();
         window.view.held = changes.held;
+        window.view.restarted = changes.restarted.or(window.view.restarted);
         window.view.both_sides = s.view.marks.then_some((window.view.both_sides, s.view.both_sides)).map(|(kept, both)| {
             // The choice stands until a paragraph's direction makes another one.
             kept.filter(|&(before, _)| before == s.view.marked).unwrap_or((s.view.marked, both))
@@ -1195,8 +1204,17 @@ fn apply(app: &mut DesignApp, k: usize, s: &Snapshot, changes: Changes) {
             window.view.focus = Some(PendingFocus::new(s.target, stop, None, Reveal::Unasked));
         }
     }
+    let typed = changes.typed.is_some();
+    if let Some(window) = app.story_editors.get_mut(k) {
+        window.view.typed = changes.typed;
+    }
     if let Some(FieldEdit { cell, range, edit }) = edit {
         apply_edit(app, k, s, (cell, &range), edit);
+        return;
+    }
+    if typed {
+        // The story takes nothing of it: the field shows the story's text again, with the caret where it was.
+        take_document_selection(app, k, document_selection(app, s));
         return;
     }
     if let Some(id) = changes.note {
@@ -1286,7 +1304,8 @@ fn document_selection(app: &DesignApp, s: &Snapshot) -> Option<Selected> {
 /// Makes the selection `field` of the focused field of window `k` the document's when it is a new one. A selection made
 /// elsewhere in the meantime is left for [`follow_document`]. `before` is whether the window had the focus in the last
 /// pass, and the selection this pass put in the field: that shows as much of the document's as is in the field's block,
-/// so it is no new one. A window without the focus keeps its own.
+/// so it is no new one, unless it is in another text: the document's caret in a footnote that is collapsed goes to the
+/// footnote's reference with the field's. A window without the focus keeps its own.
 fn mirror(app: &mut DesignApp, k: usize, s: &Snapshot, before: (bool, Option<Selected>), field: Option<Selected>) {
     let (had_focus, given) = before;
     let now = document_selection(app, s);
@@ -1303,7 +1322,7 @@ fn mirror(app: &mut DesignApp, k: usize, s: &Snapshot, before: (bool, Option<Sel
     }
     view.document = now;
     let Some(field) = field else { return };
-    let kept = std::mem::take(&mut view.adopted) && now.is_some() && given == Some(field);
+    let kept = std::mem::take(&mut view.adopted) && now.is_some_and(|(cell, ..)| cell == field.0) && given == Some(field);
     if kept || view.own == Some(field) {
         view.own = Some(field);
         return;
@@ -2114,6 +2133,8 @@ mod framework {
         fill: bool,
         /// The byte the caret is put at in this pass, when a focus move lands here.
         caret: Option<usize>,
+        /// Another number than in the last pass drops what was typed in the field ([`ShowCx::restarts`]).
+        restarts: u64,
         width: Option<f32>,
         cross: Option<bool>,
         places: Option<Vec<Place>>,
@@ -2264,6 +2285,7 @@ mod framework {
             // The editor has no edit menu of its own, as the native editor has none.
             options.own_menu = true;
             options.caret = self.caret;
+            options.edit_target = Some(egui::IdSalt::new(self.restarts));
             let marks = self.field.decor.iter().filter_map(|d| match d.kind {
                 DecorKind::Mark { muted, .. } => Some(ColorRange::new(d.shown.clone(), if muted { RangeInk::Muted } else { RangeInk::Accent })),
                 DecorKind::Atom { .. } => None,
@@ -2718,11 +2740,16 @@ mod framework {
         let FieldSlot { salt, stop, divider, fill, fallback } = slot;
         let asked = cx.pending.filter(|p| p.stop == stop);
         // A field that has the focus takes the move's selection here, before this pass's typing and arrow keys, which then
-        // act on it. Any other is asked to take the focus, and its caret is bound until it has it.
+        // act on it. Any other is asked to take the focus. The caret is bound in both: the text part hears of the focus in
+        // the pass after the one that asked for it, and puts a caret that is not bound at the end of the text then.
         let placed = asked.is_some_and(|p| cx.give_selection(ui.ctx(), field, p));
+        let caret = asked.and_then(|p| p.caret).map(|at| caret_byte(&field.display, at));
         let asked = asked.filter(|_| !placed);
         changes.placed |= placed;
-        let caret = asked.and_then(|p| p.caret).map(|at| caret_byte(&field.display, at));
+        let (restarts, restarted) = cx.restarts(field, stop);
+        if restarted {
+            changes.restarted = Some((stop, restarts));
+        }
         let mut text = StoryText {
             common: Common::new(),
             value: Bind::given(field.display.text.clone()),
@@ -2731,6 +2758,7 @@ mod framework {
             divider,
             fill,
             caret,
+            restarts,
             width: None,
             cross: None,
             places: None,
@@ -2765,6 +2793,7 @@ mod framework {
             && let Some(new) = output.edit.value()
             && let Some(shown) = edit_at(&field.display.text, new, output.edit.caret)
         {
+            changes.typed = Some((stop, field.display.text.clone()));
             if let Some(edit) = field.display.story_edit(shown) {
                 changes.edit = Some(FieldEdit { cell: field.cell, range: field.range.clone(), edit });
             }
@@ -2878,12 +2907,27 @@ mod framework {
         pending_path: Vec<CellAddr>,
         /// The field that had the focus in the last pass.
         last: Option<&'a HeldField>,
+        /// [`super::WindowView::typed`] and [`super::WindowView::restarted`].
+        typed: Option<&'a (Stop, String)>,
+        restarted: Option<(Stop, u64)>,
         /// The blocks are listed in a scroll container.
         listed: bool,
         tr: &'a dyn Fn(&str) -> String,
     }
 
     impl ShowCx<'_> {
+        /// The number `field` at `stop` last started over with, and whether it does so in this pass: when it was typed in
+        /// and shows the same text again. The typing went to another block (a return after a paragraph whose footnote is
+        /// expanded) or nowhere. The text part takes an unchanged text for one the app has yet to update, so it would keep
+        /// the typed text and report it once more when it loses the focus.
+        fn restarts(&self, field: &Field, stop: Stop) -> (u64, bool) {
+            let last = self.restarted.map_or(0, |(_, number)| number);
+            if self.typed.is_some_and(|(of, before)| *of == stop && *before == field.display.text) {
+                return (last + 1, true);
+            }
+            (if self.restarted.is_some_and(|(of, _)| of == stop) { last } else { 0 }, false)
+        }
+
         /// Gives `field` the selection of focus move `p` when it has the focus already, under the widget it had in the
         /// last pass. Whether it did.
         fn give_selection(&self, ctx: &egui::Context, field: &Field, p: &PendingFocus) -> bool {
@@ -3081,6 +3125,8 @@ mod framework {
             pending,
             pending_path: pending_path(s, pending),
             last: window.and_then(|w| w.view.held.as_ref()),
+            typed: window.and_then(|w| w.view.typed.as_ref()),
+            restarted: window.and_then(|w| w.view.restarted),
             listed: !s.is_one_text(),
             tr: &tr,
         };
