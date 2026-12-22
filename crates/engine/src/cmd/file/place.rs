@@ -1,8 +1,6 @@
 #[cfg(not(target_arch = "wasm32"))]
 use super::EngineError;
 use super::bytes::base64_decode;
-#[cfg(test)]
-use super::bytes::base64_encode;
 use super::{
     Affine, Arc, Asset, AssetId, Content, Graphic, Item, ItemId, PdfCrop, Rect, Result, Selection, Session, Shape, Value, bad, json, ok, shapes,
     str_param,

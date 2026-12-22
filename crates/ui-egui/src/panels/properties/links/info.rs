@@ -166,7 +166,7 @@ pub(crate) fn groups(value: &Value, key: LinkKey, lang: &str) -> Vec<MetadataGro
     let file = text(&value["name"]);
     let words = Some(tr(lang, status.words()).to_owned());
     // An embedded graphic may keep the path it can be unembedded to; it follows no file while it is embedded.
-    let path = Some(text(&value["path"])).filter(|_| status != LinkStatus::Embedded);
+    let path = (status != LinkStatus::Embedded).then(|| text(&value["path"]));
     let size = value["bytes"].as_u64().map(size_text);
     let modified = value["modifiedAt"].as_i64().map(time_text);
     if matches!(key, LinkKey::Story(_)) {
@@ -191,7 +191,7 @@ pub(crate) fn groups(value: &Value, key: LinkKey, lang: &str) -> Vec<MetadataGro
         row("File", Some(file)),
         row("Status", words),
         row("Path", path),
-        row("Type", Some(kind).filter(|_| !short.is_empty())),
+        row("Type", (!short.is_empty()).then_some(kind)),
         row("Size", size),
         row("Created", value["createdAt"].as_i64().map(time_text)),
         row("Last Modified", modified),

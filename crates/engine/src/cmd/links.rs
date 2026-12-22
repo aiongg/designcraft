@@ -2243,7 +2243,8 @@ use places::Places;
 
 pub use metadata::link_metadata;
 pub use search::{FILES_PER_ROOT, MissingLink, MissingSearch, default_search_roots, search_missing};
-#[cfg(all(test, not(target_arch = "wasm32")))]
+#[cfg(test)]
+#[cfg(not(target_arch = "wasm32"))]
 mod import_tests;
 #[cfg(test)]
 mod tests;

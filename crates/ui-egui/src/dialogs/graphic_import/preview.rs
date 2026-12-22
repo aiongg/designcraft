@@ -45,7 +45,7 @@ enum Drawable {
     /// A PDF, an .ai file or a picture.
     Graphic(std::sync::Arc<Vec<u8>>),
     /// A DesignCraft, IDML or INDD document.
-    Document(designcraft_engine::cmd::LayoutSource),
+    Document(Box<designcraft_engine::cmd::LayoutSource>),
 }
 
 impl Drawable {
@@ -58,7 +58,7 @@ impl Drawable {
         if !document {
             return Ok(Self::Graphic(bytes));
         }
-        designcraft_engine::cmd::LayoutSource::read(&source.name(), &bytes, path).map(Self::Document).map_err(|e| e.to_string())
+        designcraft_engine::cmd::LayoutSource::read(&source.name(), &bytes, path).map(|d| Self::Document(Box::new(d))).map_err(|e| e.to_string())
     }
 
     /// The page or picture of `request`, whole, at most [`SIDE`] pixels a side.
