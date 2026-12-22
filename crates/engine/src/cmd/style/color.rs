@@ -360,7 +360,7 @@ fn gradient_cells(s: &mut Session, mut next: designcraft_doc::Document, edit: &G
     Ok(out)
 }
 
-pub(super) fn apply_color(s: &mut Session, p: &Value) -> Result<Value> {
+pub(crate) fn apply_color(s: &mut Session, p: &Value) -> Result<Value> {
     let color = p.get("color").ok_or_else(|| bad("object.color", "missing or bad color"))?;
     let color = read_color(color).map_err(|e| bad("object.color", e))?;
     let stroke = str_param(p, "target") == Some("stroke");
@@ -530,11 +530,11 @@ pub(super) fn sample_color(s: &mut Session, p: &Value) -> Result<Value> {
 
 /// A colour as the screen shows it (sRGB), such as one sampled off the page. Not a document's colour until it is given to
 /// one, whose RGB numbers can mean other colours.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct ScreenColor([u8; 3]);
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct ScreenColor(pub(crate) [u8; 3]);
 
 impl ScreenColor {
-    fn hex(self) -> String {
+    pub(crate) fn hex(self) -> String {
         let [r, g, b] = self.0;
         format!("#{r:02x}{g:02x}{b:02x}")
     }
@@ -587,25 +587,55 @@ const SAMPLE_SCALE: f64 = 8.0;
 /// rich black and transparency blends in the document's blend space, as the canvas shows them by
 /// default; Proof Colors and Preview mode are not followed (non-printing objects are drawn too).
 /// None where nothing was drawn.
-fn shown_color_at(
+pub(crate) fn shown_color_at(
     d: &designcraft_doc::Document,
     cache: &designcraft_compose::Cache,
     sr: designcraft_doc::SpreadRef,
     at: designcraft_geom::Point,
     hidden: Vec<designcraft_doc::ItemId>,
 ) -> Option<ScreenColor> {
-    let placed = [designcraft_render::Placed { spread: sr, xf: designcraft_geom::Affine::IDENTITY }];
     let view = designcraft_geom::Affine::scale(SAMPLE_SCALE) * designcraft_geom::Affine::translate((-at.x, -at.y));
+    shown_pixels(d, cache, sr, view, (1, 1), hidden).into_iter().next().flatten()
+}
+
+/// The colours the page shows in `rect` on spread `sr`, as [`shown_color_at`] sees each: a grid of `size` pixels that covers
+/// `rect` exactly, with one more pixel around it on every side, by rows.
+pub(crate) fn shown_region(
+    d: &designcraft_doc::Document,
+    cache: &designcraft_compose::Cache,
+    sr: designcraft_doc::SpreadRef,
+    rect: designcraft_geom::Rect,
+    size: (u32, u32),
+) -> Vec<Option<ScreenColor>> {
+    use designcraft_geom::Affine;
+    let scale = Affine::scale_non_uniform(f64::from(size.0) / rect.width(), f64::from(size.1) / rect.height());
+    let view = Affine::translate((1.0, 1.0)) * scale * Affine::translate((-rect.x0, -rect.y0));
+    shown_pixels(d, cache, sr, view, (size.0 + 2, size.1 + 2), Vec::new())
+}
+
+/// The pixels of spread `sr` drawn through `view` (spread to pixels), by rows: the picture [`shown_color_at`] describes.
+fn shown_pixels(
+    d: &designcraft_doc::Document,
+    cache: &designcraft_compose::Cache,
+    sr: designcraft_doc::SpreadRef,
+    view: designcraft_geom::Affine,
+    size: (u32, u32),
+    hidden: Vec<designcraft_doc::ItemId>,
+) -> Vec<Option<ScreenColor>> {
+    let placed = [designcraft_render::Placed { spread: sr, xf: designcraft_geom::Affine::IDENTITY }];
     let opts = designcraft_render::RenderOptions { paper: true, hidden, rich_black: true, blend_space_view: true, ..Default::default() };
-    let img = designcraft_render::Renderer::new().render(d, cache, &placed, (1, 1), view, &opts);
-    let [r, g, b, a] = <[u8; 4]>::try_from(img.pixels.get(..4)?).ok()?;
-    if a == 0 {
-        return None;
-    }
+    let img = designcraft_render::Renderer::new().render(d, cache, &placed, size, view, &opts);
     // Premultiplied, over the paper (an image on the pasteboard has no page under it).
     let paper = d.resolve_color(designcraft_color::swatch::PAPER, 1.0).unwrap_or(designcraft_color::Color::WHITE).to_rgba8(1.0);
-    let over = |c: u8, p: u8| (u32::from(c) + u32::from(p) * (255 - u32::from(a)) / 255).min(255) as u8;
-    Some(ScreenColor([over(r, paper[0]), over(g, paper[1]), over(b, paper[2])]))
+    let shown = |px: &[u8]| match *px {
+        [_, _, _, 0] => None,
+        [r, g, b, a] => {
+            let over = |c: u8, p: u8| (u32::from(c) + u32::from(p) * (255 - u32::from(a)) / 255).min(255) as u8;
+            Some(ScreenColor([over(r, paper[0]), over(g, paper[1]), over(b, paper[2])]))
+        }
+        _ => None,
+    };
+    img.pixels.chunks_exact(4).map(shown).collect()
 }
 
 enum SampleHit {

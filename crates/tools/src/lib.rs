@@ -12,6 +12,7 @@
 pub mod anchored;
 mod anchors;
 pub mod catalog;
+pub mod color_theme;
 mod corners;
 mod eyedropper;
 mod frame;
@@ -239,6 +240,8 @@ pub struct ToolContext<'a> {
     pub loaded: Option<(f64, f64)>,
     /// What the Eyedropper is loaded with.
     pub eyedropper: Option<EyedropperLoad>,
+    /// The colour theme the Color Theme tool applies.
+    pub color_theme: Option<color_theme::ThemeLoad>,
 }
 
 /// The kind of attributes the Eyedropper holds.
@@ -556,6 +559,10 @@ pub enum Cursor {
     ZoomIn,
     ZoomOut,
     Eyedropper,
+    /// The Color Theme tool over an object that takes its colour.
+    EyedropperHalf,
+    /// The Color Theme tool over text that takes its colour.
+    EyedropperHalfText,
     /// The Eyedropper with attributes to apply.
     EyedropperLoaded,
     /// The Eyedropper with type attributes, over text it applies them to.
@@ -592,6 +599,10 @@ pub trait Tool: Send {
     }
     fn busy(&self) -> bool {
         false
+    }
+    /// The part of a spread a colour theme is being picked from by a drag, in the spread's coordinates.
+    fn theme_area(&self, _cx: &ToolContext) -> Option<(SpreadRef, Rect)> {
+        None
     }
     /// Active document changed: drop tool-local transient gesture state (such as `TypeTool`
     /// press/selection drags) without discarding an open document-mutating interaction or IME
@@ -652,7 +663,7 @@ pub fn create(id: &str) -> Box<dyn Tool> {
         "scale" => Box::new(xform::XformTool::new("scale")),
         "shear" => Box::new(xform::XformTool::new("shear")),
         "eyedropper" => Box::new(eyedropper::EyedropperTool::default()),
-        "colorTheme" => Box::new(xform::ColorThemeTool),
+        "colorTheme" => Box::new(color_theme::ColorThemeTool::default()),
         "hand" => Box::new(nav::HandTool::default()),
         "placeGun" => Box::new(nav::PlaceGun::default()),
         "zoom" => Box::new(nav::ZoomTool::default()),

@@ -24,6 +24,7 @@ fn hovering_a_port_shows_the_loaded_text_cursor() {
         stroke_in_front: false,
         loaded: None,
         eyedropper: None,
+        color_theme: None,
     };
     let t = create("selection");
     let out_port = thread::port_center(&d, &l, a, true, 1.0).unwrap();

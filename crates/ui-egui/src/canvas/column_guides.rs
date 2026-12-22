@@ -108,6 +108,7 @@ fn snap_gutter(app: &DesignApp, g: &ColumnDrag, want: f64, shift: bool, zoom: f6
         stroke_in_front: false,
         loaded: None,
         eyedropper: None,
+        color_theme: None,
     };
     let rect = DRect::new(want, m.y0, want + width, m.y1);
     let s = designcraft_tools::snap::snap(

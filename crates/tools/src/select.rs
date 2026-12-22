@@ -2321,6 +2321,7 @@ mod anchored_content_tests {
             stroke_in_front: false,
             loaded: None,
             eyedropper: None,
+            color_theme: None,
         }
     }
 

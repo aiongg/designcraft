@@ -8,7 +8,7 @@ pub mod book;
 mod buttons;
 pub(crate) mod captions;
 pub(crate) mod changes;
-mod color_theme;
+pub mod color_theme;
 mod colorsettings;
 pub(crate) mod imagecolor;
 pub use imagecolor::selection_has_raster;
