@@ -208,15 +208,20 @@ fn issues_at(app: &mut DesignApp, ctx: &egui::Context, now: f64) -> Option<Arc<V
     Some(state.check_here(of, &doc, &cache, now))
 }
 
-/// The issues of the active document as it is now: those found for this state of it, else those
-/// of a check made here. `None` without a document.
+/// The issues of the active document as it is now, not those of an earlier state of it. `None`
+/// while the worker has yet to find them: it is not waited for. Where checks run on this thread (on
+/// the web, or when no worker could be started) a check is made here.
 pub(crate) fn current(app: &mut DesignApp) -> Option<Arc<Vec<Issue>>> {
     let (of, doc) = Checked::new(app)?;
     let cache = Arc::clone(&app.session.cache);
-    match app.preflight.found.iter().find(|f| f.of.same(&of)) {
-        Some(found) => Some(Arc::clone(&found.issues)),
-        None => Some(app.preflight.check_here(of, &doc, &cache, 0.0)),
+    if let Some(found) = app.preflight.found.iter().find(|f| f.of.same(&of)) {
+        return Some(Arc::clone(&found.issues));
     }
+    #[cfg(not(target_arch = "wasm32"))]
+    if app.preflight.worker.enabled() {
+        return None;
+    }
+    Some(app.preflight.check_here(of, &doc, &cache, 0.0))
 }
 
 impl State {

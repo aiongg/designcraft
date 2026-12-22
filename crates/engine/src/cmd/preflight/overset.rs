@@ -2,18 +2,35 @@
 //! not on any page: no other rule looks at it.
 
 use std::collections::{HashMap, HashSet};
+use std::ops::Range;
 
-use designcraft_compose::{Cache, ComposedStory};
-use designcraft_doc::{Document, FOOTNOTE_REF, ItemId, Story, TABLE_ANCHOR};
+use designcraft_compose::{Cache, ComposedStory, TableFrag};
+use designcraft_doc::{Document, FOOTNOTE_REF, ItemId, Story, TABLE_ANCHOR, Table};
 
 use super::hyphenation::StoryText;
 
 /// A table whose last rows are not set.
 struct CutTable {
     id: u64,
-    /// The first row left out (0-based).
-    first: usize,
+    /// The rows on no page (0-based). Header and footer rows a page shows are not among them.
+    lost: Range<usize>,
     rows: usize,
+}
+
+/// The rows of `table` that none of `placed`, its fragments, shows; empty when it is whole. Its
+/// body rows decide: header and footer rows repeat, so a cut table can show its last row.
+fn lost_rows(table: &Table, placed: &[&TableFrag]) -> Range<usize> {
+    if placed.is_empty() {
+        return 0..table.nrows();
+    }
+    let body = table.body_rows();
+    let set = placed.iter().flat_map(|t| &t.rows).map(|(row, ..)| *row).filter(|row| body.contains(row)).max();
+    let first = set.map_or(body.start, |row| row + 1);
+    if first >= body.end {
+        return first..first;
+    }
+    let footer_shown = placed.iter().flat_map(|t| t.rows.iter().chain(&t.repeated_rows)).any(|(row, ..)| *row >= body.end);
+    first..if footer_shown { body.end } else { table.nrows() }
 }
 
 /// The tables of `story` that `cs`, its composition, sets without their last rows, in order.
@@ -27,12 +44,12 @@ fn cut_tables(d: &Document, story: &Story, cs: &ComposedStory) -> Vec<CutTable> 
     let mut out = Vec::new();
     for (pi, (range, format)) in ranges.iter().zip(&story.paras).enumerate() {
         let Some((id, table)) = format.table.and_then(|id| Some((id, story.tables.get(&id)?))) else { continue };
-        let placed = cs.frames.iter().flat_map(|f| &f.tables).filter(|t| t.table == id);
-        let first = placed.flat_map(|t| &t.rows).map(|(row, ..)| row + 1).max().unwrap_or(0);
+        let placed: Vec<_> = cs.frames.iter().flat_map(|f| &f.tables).filter(|t| t.table == id).collect();
+        let lost = lost_rows(table, &placed);
         // One with no row on a page is cut when the text ends before it; otherwise it is hidden.
         let hidden = || deleted.get(pi) == Some(&true) || d.hides_run(&d.styles.resolve_para(format).1, story.char_format_of(range.start));
-        if first < table.nrows() && (first > 0 || range.end >= end) && !hidden() {
-            out.push(CutTable { id, first, rows: table.nrows() });
+        if !lost.is_empty() && (!placed.is_empty() || range.end >= end) && !hidden() {
+            out.push(CutTable { id, lost, rows: table.nrows() });
         }
     }
     out
@@ -41,8 +58,9 @@ fn cut_tables(d: &Document, story: &Story, cs: &ComposedStory) -> Vec<CutTable> 
 /// The part of a story its frames have no room for.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) struct Overset {
-    /// The first table cut short: its first row left out and its rows in all, counted from 1.
-    table: Option<(usize, usize)>,
+    /// The first table cut short: its first and last row left out and its rows in all, counted
+    /// from 1.
+    table: Option<(usize, usize, usize)>,
     /// How many more tables are cut short or left out.
     more_tables: usize,
     /// The characters left out, a table being one; when a table is cut, those outside tables.
@@ -63,7 +81,7 @@ impl Overset {
         let (characters, paragraphs) = paragraphs.fold((0, 0), |(n, k), p| (n + p.chars().filter(|c| *c != TABLE_ANCHOR).count(), k + 1));
         // Paragraph marks alone are nothing a reader misses.
         let characters = if characters == 0 { 0 } else { characters + usize::saturating_sub(paragraphs, 1) };
-        Some(Overset { table: Some((first.first + 1, first.rows)), more_tables: tables.len() - 1, characters })
+        Some(Overset { table: Some((first.lost.start + 1, first.lost.end, first.rows)), more_tables: tables.len() - 1, characters })
     }
 
     /// Whether anything is left out: a story can end in a line that has no room and no text.
@@ -73,11 +91,11 @@ impl Overset {
 
     /// "Overset text: 12 characters", "Overset table: rows 6 to 7 of 7 do not fit".
     pub(super) fn message(&self) -> String {
-        let Some((first, rows)) = self.table else { return format!("Overset text: {} characters", self.characters) };
-        let mut out = if first == rows {
+        let Some((first, last, rows)) = self.table else { return format!("Overset text: {} characters", self.characters) };
+        let mut out = if first == last {
             format!("Overset table: row {first} of {rows} does not fit")
         } else {
-            format!("Overset table: rows {first} to {rows} of {rows} do not fit")
+            format!("Overset table: rows {first} to {last} of {rows} do not fit")
         };
         match self.more_tables {
             0 => {}
@@ -125,7 +143,7 @@ impl Shown {
             shown.ends.insert(std::ptr::from_ref(story), end);
             for cut in cut_tables(d, story, &cs) {
                 let Some(table) = story.tables.get(&cut.id) else { continue };
-                let cells = table.cells.iter().skip(cut.first.saturating_mul(table.ncols()));
+                let cells = table.cells.iter().skip(cut.lost.start.saturating_mul(table.ncols())).take(cut.lost.len().saturating_mul(table.ncols()));
                 shown.out.extend(cells.map(|c| std::ptr::from_ref(&c.text)));
             }
         }

@@ -556,3 +556,53 @@ fn preflight_toggle_updates_panel_and_status_bar_and_skips_edits() {
     h.run_steps(2);
     assert!(!h.get_by_role_and_label(Role::CheckBox, "On").is_focused());
 }
+
+/// Export PDF confirmed before the worker has checked the document as it is: the alert says so and
+/// nothing is checked on the interface thread. The worker's answer lets a clean document go on to
+/// the export by itself and shows the errors of another; Continue doesn't wait for it.
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn the_alert_before_output_opens_while_the_document_is_checked() {
+    use crate::preflight_output::ALERT;
+    let asked = |app: &crate::DesignApp| app.ui.dialog.as_ref().filter(|d| d.id == ALERT).map(|d| d.fields["errors"].as_u64());
+    for (errors, go_on) in [(0, false), (1, false), (1, true)] {
+        let (mut app, id) = overset_app();
+        if errors == 0 {
+            app.run("selection.set", json!({"ids": [id]})).unwrap();
+            app.run("edit.clear", json!({})).unwrap();
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let pdf = dir.path().join("out.pdf");
+        let answer = pdf.clone();
+        app.services.write = Some(Box::new(|path: &str, bytes: &[u8]| std::fs::write(path, bytes).map_err(|e| e.to_string())));
+        app.answer_dialogs(move |request| match request {
+            craft_dialogs::Request::File(_) => craft_dialogs::Answer::Paths(vec![answer.clone()]),
+            craft_dialogs::Request::Message(_) => craft_dialogs::Answer::Cancelled,
+        });
+        let (jobs, done) = stalled_worker(&mut app);
+        crate::dialogs::open_pdf_export(&mut app);
+        crate::dialogs::confirm(&mut app).unwrap();
+        let mut h = test_window::open(app, vec2(1200.0, 700.0));
+        h.run_steps(4);
+        assert_eq!(asked(&h.state().app), Some(None), "still checking");
+        assert!(!pdf.exists());
+        assert_eq!(h.state().app.preflight.inline_checks, 0);
+        if go_on {
+            let app = &mut h.state_mut().app;
+            app.ui.dialog.as_mut().unwrap().fields.insert("action".into(), json!("continue"));
+            crate::dialogs::confirm(app).unwrap();
+        } else {
+            let job = jobs.try_recv().expect("the document is queued for a check");
+            done.send(super::check(&mut None, &mut super::LinkListChecks::default(), job)).unwrap();
+            h.run_steps(4);
+        }
+        h.state_mut().app.settle_dialogs();
+        if errors == 1 && !go_on {
+            assert_eq!(asked(&h.state().app), Some(Some(1)), "the errors are said");
+            assert!(!pdf.exists());
+        } else {
+            assert_eq!(asked(&h.state().app), None);
+            assert!(pdf.exists(), "{:?}", h.state().app.ui.status);
+        }
+    }
+}
