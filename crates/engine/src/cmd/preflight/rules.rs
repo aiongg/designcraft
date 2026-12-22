@@ -6,7 +6,8 @@ use std::collections::{BTreeSet, HashSet};
 use designcraft_compose::Cache;
 use designcraft_doc::xref::XREF_MARK;
 use designcraft_doc::{BlendSpace, Document, Item, Page, SpreadRef, Story};
-use designcraft_geom::Affine;
+use designcraft_geom::{Affine, Rect, Vec2};
+use designcraft_pdf::inks::DuplicateReason;
 
 use super::overset::Shown;
 use super::{Issue, white_overprint};
@@ -65,7 +66,11 @@ fn duplicate_spots(d: &Document, out: &mut Vec<Issue>) {
         for other in ink.duplicates {
             let pair = if ink.name <= other.name { (ink.name.clone(), other.name) } else { (other.name, ink.name.clone()) };
             if told.insert(pair.clone()) {
-                let message = format!("Spot inks {} and {} print as separate plates but look the same", pair.0, pair.1);
+                let alike = match other.reason {
+                    DuplicateReason::SameName => "their names differ only in case or spaces",
+                    DuplicateReason::SameColor => "look the same",
+                };
+                let message = format!("Spot inks {} and {} print as separate plates but {alike}", pair.0, pair.1);
                 out.push(Issue::new(Rule::DuplicateSpots, "duplicateSpot", message, None, None));
             }
         }
@@ -141,19 +146,27 @@ fn page_count(d: &Document, profile: &PreflightProfile) -> Option<Issue> {
     Some(Issue::new(Rule::PageCount, "pageCount", format!("Page count {n}: {why}"), None, None))
 }
 
-/// Pages no object reaches and that show no parent page object.
+/// Pages no object reaches into, neither of the spread nor of the parent pages it shows.
 fn blank_pages(d: &Document, out: &mut Vec<Issue>) {
     let mut at = 0;
     for (si, sp) in d.spreads.iter().enumerate() {
         for (pi, page) in sp.pages.iter().enumerate() {
             let area = page.bounds();
-            let reached = sp.items.iter().any(|it| super::scope::overlap(it.bounds(), area));
-            if !reached && d.shown_parent_items(SpreadRef::Doc(si), pi).is_empty() {
+            let own = sp.items.iter().any(|it| reaches_into(it.bounds(), area));
+            let shown = || d.shown_parent_items(SpreadRef::Doc(si), pi).into_iter().any(|p| reaches_into(p.item.bounds() + Vec2::new(p.dx, 0.0), area));
+            if !own && !shown() {
                 out.push(Issue::new(Rule::BlankPages, "blankPage", "Blank page".into(), None, Some(at)));
             }
             at += 1;
         }
     }
+}
+
+/// Whether `a` covers some of `page`. One that only lies against an edge, as an object of the
+/// facing page can, doesn't; a line along the edge, which has no width to be on one side, does.
+fn reaches_into(a: Rect, page: Rect) -> bool {
+    let axis = |a0: f64, a1: f64, p0: f64, p1: f64| if a1 > a0 { a1 > p0 && a0 < p1 } else { a1 >= p0 && a0 <= p1 };
+    axis(a.x0, a.x1, page.x0, page.x1) && axis(a.y0, a.y1, page.y0, page.y1)
 }
 
 /// Bleed or slug (`sides`: top, bottom, inside, outside) narrower than `min` points on a side.

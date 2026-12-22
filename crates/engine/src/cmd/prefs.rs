@@ -85,6 +85,9 @@ pub fn specs() -> Vec<CommandSpec> {
                 let given = p.as_object_mut().and_then(|o| o.remove("documentDefaults"));
                 let cur = serde_json::to_value(&s.prefs).map_err(|e| bad("prefs.set", e.to_string()))?;
                 let new = merge("prefs.set", cur, &p, None)?;
+                if let Some(v) = new.get("preflight") {
+                    <super::preflight::PreflightPrefs as serde::Deserialize>::deserialize(v).map_err(|e| bad("prefs.set", format!("preflight: {e}")))?;
+                }
                 let mut prefs: crate::Prefs = serde_json::from_value(new).map_err(|e| bad("prefs.set", e.to_string()))?;
                 prefs.default_units.check().map_err(|e| bad("prefs.set", e))?;
                 if let Some(given) = given {

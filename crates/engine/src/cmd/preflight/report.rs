@@ -124,6 +124,9 @@ pub fn profile_fact(used: &Resolved) -> String {
         Source::User => "user profile",
         Source::Document => "kept in the document",
     };
+    if let Some(unreadable) = &used.unreadable {
+        return format!("{} ({source}; the document's own profile {unreadable} can't be read, it may come from a newer DesignCraft)", used.name);
+    }
     match &used.missing {
         Some(missing) => format!("{} ({source}; the profile {missing} chosen for the document was not found)", used.name),
         None => format!("{} ({source})", used.name),

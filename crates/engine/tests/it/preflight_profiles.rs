@@ -3,7 +3,8 @@
 
 use std::sync::Arc;
 
-use designcraft_doc::{BlendSpace, Document, ItemId, PageId, SpreadId};
+use designcraft_doc::presets::PresetEntry;
+use designcraft_doc::{AnchorPosition, AnchoredObject, BlendSpace, Document, ItemId, PageId, ParaFormat, SpreadId, StoryId, StrokeAlign, Table};
 use designcraft_engine::Session;
 use designcraft_engine::cmd::base64_encode;
 use designcraft_geom::Affine;
@@ -43,6 +44,18 @@ fn profile(s: &mut Session, name: &str, rules: &Value) {
 
 fn issues(s: &mut Session, params: Value) -> Vec<Value> {
     run(s, "preflight.run", params)["issues"].as_array().unwrap().clone()
+}
+
+fn kinds(s: &mut Session, params: Value) -> Vec<String> {
+    issues(s, params).iter().map(|i| i["kind"].as_str().unwrap().to_owned()).collect()
+}
+
+/// Places a grey square image of `pixels` a side, `width` points wide, in a frame of its own.
+fn place_image(s: &mut Session, pixels: u32, at: (f64, f64), width: f64) -> ItemId {
+    run(s, "selection.set", json!({"ids": []}));
+    let png = designcraft_render::Rendered { width: pixels, height: pixels, pixels: vec![200; (pixels * pixels * 4) as usize] }.to_png();
+    let placed = run(s, "file.place", json!({"base64": base64_encode(&png), "name": "photo.png", "x": at.0, "y": at.1, "width": width}));
+    ItemId(placed["id"].as_u64().unwrap())
 }
 
 /// Each rule about the document and its pages reports what breaks it under its category and id,
@@ -115,6 +128,9 @@ fn duplicate_spots_are_reported_once() {
     assert_eq!(count(&mut s), 0);
     run(&mut s, "swatch.create", spot("Logo"));
     assert_eq!(count(&mut s), 1);
+    run(&mut s, "swatch.create", json!({"name": "LOGO", "spot": true, "color": {"c": 50, "m": 0, "y": 0, "k": 0}}));
+    let names = issues(&mut s, json!({"profile": "[Basic]"})).iter().filter(|i| i["message"].as_str().unwrap().contains("names differ only")).count();
+    assert_eq!(names, 1, "inks alike in name but not in colour are not said to look the same");
 }
 
 /// A stroke is measured as it prints: scaled with its object, in the direction scaled down most.
@@ -135,6 +151,132 @@ fn thin_strokes_are_measured_as_they_print() {
     assert!(!thin(0.2, Affine::scale(2.0)));
     assert!(thin(1.0, Affine::scale_non_uniform(0.1, 10.0)), "lines across the narrow direction print at a tenth");
     assert!(!thin(0.0, Affine::IDENTITY), "a hairline is asked for as such");
+}
+
+/// An object counts wherever it is drawn: in the text of a frame, of a table cell or of a note, in a
+/// group there, and in the text of a frame that is itself in text. It is on the page of the frame on
+/// the spread, and out of the check with any frame around it. A table cell's graphic counts for the
+/// frame that shows the table.
+#[test]
+fn objects_in_text_are_checked_as_those_on_the_page() {
+    type Host = fn(&mut Document, StoryId, AnchoredObject);
+    let hosts: [(&str, Host); 3] = [
+        ("body", |d, sid, o| d.story_mut(sid).unwrap().insert_object(0, o)),
+        ("cell", |d, sid, o| {
+            let mut table = Table::new(1, 1, 1, 0, 0, 200.0);
+            table.cells[0].text.insert_object(0, o);
+            d.story_mut(sid).unwrap().insert_table(0, table);
+        }),
+        ("note", |d, sid, o| {
+            let story = d.story_mut(sid).unwrap();
+            story.insert_note(4, "Note", ParaFormat::default());
+            Arc::make_mut(&mut story.notes[0]).text.insert_object(0, o);
+        }),
+    ];
+    let rules = json!({"objects": {"strokeWeight": {"on": true, "minPt": 0.25}}, "images": {"highResolution": {"on": true, "maxPpi": 200}}});
+    for (host, insert) in hosts {
+        let mut s = new(json!({"width": 400, "height": 600, "pages": 2, "facingPages": false}));
+        profile(&mut s, "Rule", &rules);
+        let text = |s: &mut Session, rect: [f64; 4]| run(s, "frame.create", json!({"spread": 1, "rect": rect, "content": "text", "text": "Body"}));
+        let outer = text(&mut s, [50.0, 50.0, 350.0, 350.0]);
+        let inner = text(&mut s, [0.0, 0.0, 200.0, 200.0]);
+        let image = place_image(&mut s, 400, (10.0, 10.0), 36.0);
+        edit(&mut s, |d| {
+            let mut take = |id: ItemId| {
+                let at = d.find(id).unwrap().spread;
+                let item = d.item(id).unwrap().clone();
+                d.spread_mut(at).unwrap().items.retain(|i| i.id != id);
+                AnchoredObject::new(item, AnchorPosition::Inline { y_offset: 0.0 })
+            };
+            let mut image = take(image);
+            (image.item.stroke.swatch, image.item.stroke.weight) = ("[Black]".into(), 0.1);
+            let inner_frame = take(ItemId(inner["id"].as_u64().unwrap()));
+            insert(d, StoryId(inner["story"].as_u64().unwrap()), image);
+            d.story_mut(StoryId(outer["story"].as_u64().unwrap())).unwrap().insert_object(0, inner_frame);
+        });
+        let mut found = issues(&mut s, json!({"profile": "Rule"}));
+        found.sort_by_key(|i| i["kind"].to_string());
+        let seen: Vec<_> = found.iter().map(|i| (i["kind"].as_str().unwrap(), i["page"].as_u64())).collect();
+        assert_eq!(seen, [("highResolution", Some(1)), ("thinStroke", Some(1))], "{host}: {found:?}");
+        edit(&mut s, |d| {
+            let story = d.story_mut(StoryId(outer["story"].as_u64().unwrap())).unwrap();
+            Arc::make_mut(&mut story.objects[0]).item.nonprinting = true;
+        });
+        assert_eq!(kinds(&mut s, json!({"profile": "Rule"})), Vec::<String>::new(), "{host}: in the text of a nonprinting frame");
+    }
+
+    let mut s = new(json!({}));
+    profile(&mut s, "Rule", &rules);
+    let frame = run(&mut s, "frame.create", json!({"rect": [50, 50, 350, 350], "content": "text", "text": "Body"}));
+    let image = place_image(&mut s, 400, (60.0, 400.0), 36.0);
+    edit(&mut s, |d| {
+        let graphic = d.item(image).unwrap().graphic().unwrap().clone();
+        d.spreads.iter_mut().for_each(|sp| Arc::make_mut(sp).items.retain(|i| i.id != image));
+        let mut table = Table::new(1, 1, 1, 0, 0, 200.0);
+        table.cells[0].graphic = Some(graphic);
+        d.story_mut(StoryId(frame["story"].as_u64().unwrap())).unwrap().insert_table(0, table);
+    });
+    let found = issues(&mut s, json!({"profile": "Rule"}));
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!((&found[0]["kind"], &found[0]["item"]), (&json!("highResolution"), &frame["id"]), "a graphic cell");
+}
+
+/// A number given for one check applies as given, beyond the range a profile keeps and whatever the
+/// profile's other limits; one that makes no sense is refused, and so is any parameter of the wrong
+/// type.
+#[test]
+fn numbers_given_to_a_check_apply_as_given() {
+    let mut s = new(json!({}));
+    // 5000 ppi, above every range.
+    place_image(&mut s, 500, (72.0, 72.0), 7.2);
+    let has = |s: &mut Session, params: Value, kind: &str| kinds(s, params).iter().any(|k| k == kind);
+    assert!(has(&mut s, json!({"minPpi": 5001}), "lowResolution"));
+    assert!(!has(&mut s, json!({"minPpi": 4999}), "lowResolution"));
+    profile(&mut s, "Rule", &json!({"images": {"highResolution": {"on": true}}}));
+    let both = kinds(&mut s, json!({"profile": "Rule", "minPpi": 5001}));
+    assert_eq!(both, ["lowResolution", "highResolution"], "the profile's own limit still applies");
+    assert!(issues(&mut s, json!({"rowLimit": 1_000_000})).len() == issues(&mut s, json!({})).len());
+    for bad in [
+        json!({"minPpi": -1}),
+        json!({"minPpi": "300"}),
+        json!({"inkLimit": -1}),
+        json!({"rowLimit": -1}),
+        json!({"rowLimit": 1.5}),
+        json!({"profile": 5}),
+        json!({"layers": "some"}),
+        json!({"nonPrinting": 1}),
+        json!({"pages": 3}),
+    ] {
+        assert!(s.execute("preflight.run", &bad).is_err(), "{bad}");
+    }
+    assert!(s.execute("preflight.profile", &json!({"name": ["[Basic]"]})).is_err());
+}
+
+/// An object against the edge of the page is on it, lines and strokes that reach in included; one
+/// clear of the page is on the pasteboard.
+#[test]
+fn an_object_against_the_page_edge_is_on_the_page() {
+    let mut s = new(json!({"width": 400, "height": 600, "facingPages": false}));
+    profile(&mut s, "Rule", &json!({"objects": {"strokeWeight": {"on": true, "minPt": 5}}}));
+    let id = ItemId(run(&mut s, "frame.create", json!({"rect": [50, 50, 150, 90]}))["id"].as_u64().unwrap());
+    let line = |a: (f64, f64), b: (f64, f64)| designcraft_geom::shapes::line(a.into(), b.into());
+    let frame = |x0: f64, y0: f64| designcraft_geom::shapes::rectangle(designcraft_geom::Rect::new(x0, y0, x0 + 40.0, y0 + 40.0));
+    for (path, weight, on, what) in [
+        (line((50.0, 0.0), (150.0, 0.0)), 0.1, true, "a line along the top"),
+        (line((400.0, 50.0), (400.0, 90.0)), 0.1, true, "a line along the right side"),
+        (line((400.0, 600.0), (400.0, 600.0)), 0.1, true, "a point in the corner"),
+        (frame(400.0, 50.0), 0.1, true, "a frame that touches the side"),
+        (frame(401.0, 50.0), 4.0, true, "a frame whose stroke reaches in"),
+        (frame(401.0, 50.0), 0.1, false, "a frame beside the page"),
+        (line((50.0, 610.0), (150.0, 610.0)), 4.0, false, "a line below the page"),
+    ] {
+        edit(&mut s, |d| {
+            let it = d.item_mut(id).unwrap();
+            (it.path, it.xf) = (path, Affine::IDENTITY);
+            (it.stroke.swatch, it.stroke.weight, it.stroke.align) = ("[Black]".into(), weight, StrokeAlign::Center);
+        });
+        assert_eq!(!issues(&mut s, json!({"profile": "Rule"})).is_empty(), on, "{what}");
+    }
 }
 
 /// A cross-reference is reported once its destination is deleted, at the frame that shows it.
@@ -169,6 +311,8 @@ fn blank_pages_have_nothing_on_them() {
     // Pages 2 and 3 are one spread: the frame starts on the left page and ends on the right one.
     run(&mut s, "frame.create", json!({"spread": 1, "rect": [300, 100, 500, 200]}));
     assert_eq!(blank(&mut s), [0]);
+    run(&mut s, "frame.create", json!({"spread": {"kind": "parent", "index": 0}, "rect": [450, 700, 500, 750]}));
+    assert_eq!(blank(&mut s), [0], "an object below the parent page shows on no page");
     edit(&mut s, |d| {
         let mut item = d.spreads[1].items[0].as_ref().clone();
         item.id = ItemId(d.alloc());
@@ -282,6 +426,9 @@ fn a_choice_is_neither_undone_nor_unsaved() {
     run(&mut s, "frame.create", json!({"rect": [10, 10, 50, 50]}));
     run(&mut s, "edit.undo", json!({}));
     assert_eq!((used(&mut s), s.doc().unwrap().preflight.on), (json!("[Print Ready]"), false));
+    run(&mut s, "file.serialize", json!({}));
+    run(&mut s, "edit.redo", json!({}));
+    run(&mut s, "edit.undo", json!({}));
     assert!(s.execute("preflight.setProfile", &json!({"name": "Nowhere"})).is_err());
     assert_eq!(used(&mut s), "[Print Ready]");
 }
@@ -326,12 +473,15 @@ fn a_document_keeps_one_profile() {
     assert_eq!(run(&mut s, "preflight.profile", json!({}))["source"], "document", "the copy went with the file");
 }
 
-/// The profile in use follows the embedded one through its removal, replacement and renaming, and
-/// back through undo and redo, saved in between or not.
+/// The profile in use follows the embedded one through its removal, replacement and renaming,
+/// whichever command does it, and back through undo and redo, saved in between or not. A profile
+/// removed on purpose stays out of use when the user makes one of that name later.
 #[test]
 fn undo_and_redo_bring_the_profile_in_use_along() {
     for (step, params, after) in [
         ("preflight.unembed", json!({}), "[Basic]"),
+        ("preset.unembed", json!({"kind": "preflight", "name": "proof"}), "[Basic]"),
+        ("preset.delete", json!({"kind": "preflight", "names": ["Proof"], "source": "document"}), "[Basic]"),
         ("preflight.embed", json!({"name": "Other", "replace": true}), "Other"),
         ("preset.rename", json!({"kind": "preflight", "name": "Proof", "newName": "Final", "source": "document"}), "Final"),
     ] {
@@ -351,6 +501,8 @@ fn undo_and_redo_bring_the_profile_in_use_along() {
             assert_eq!(used(&mut s), "Proof", "{step}: undone");
             run(&mut s, "edit.redo", json!({}));
         }
+        profile(&mut s, "Proof", &json!({}));
+        assert_eq!(used(&mut s), after, "{step}: a new profile of the old name");
     }
 }
 
@@ -400,7 +552,7 @@ fn profile_files_are_clamped_or_refused() {
         s.execute("preset.import", &json!({"base64": base64_encode(file.to_string().as_bytes()), "name": "P.json", "onConflict": "replace"}))
     };
     let odd = json!({
-        "images": {"lowResolution": {"minPpi": 99999}, "highResolution": {"maxPpi": 5}},
+        "images": {"lowResolution": {"minPpi": 99999}, "highResolution": {"on": true, "maxPpi": 5}},
         "document": {"pageCount": {"min": 30, "max": 4}, "volume": {"on": true}}, "smell": {},
     });
     import(&mut s, odd).unwrap();
@@ -412,6 +564,11 @@ fn profile_files_are_clamped_or_refused() {
     assert!(number("images", "highResolution", "maxPpi") >= top);
     assert!(number("document", "pageCount", "max") >= number("document", "pageCount", "min"));
     assert!(rules["document"].get("volume").is_none());
+
+    let screen = json!({"images": {"lowResolution": {"on": false}, "highResolution": {"on": true, "maxPpi": 100}}});
+    import(&mut s, screen).unwrap();
+    let kept = run(&mut s, "preflight.profile", json!({"name": "P"}))["rules"]["images"]["highResolution"]["maxPpi"].as_f64();
+    assert_eq!(kept, Some(100.0), "the lowest resolution is not checked, so it is no bound");
 
     let before = run(&mut s, "preset.list", json!({"kind": "preflight", "settings": true}));
     for bad in [
@@ -429,6 +586,78 @@ fn profile_files_are_clamped_or_refused() {
         assert!(import(&mut s, bad.clone()).is_err(), "{}", bad.to_string().chars().take(80).collect::<String>());
     }
     assert_eq!(run(&mut s, "preset.list", json!({"kind": "preflight", "settings": true})), before);
+}
+
+/// The document's own profile that this version can't read is said to be that, not missing: the user's
+/// profile of that name or the working one stands in, and the document keeps it.
+#[test]
+fn an_embedded_profile_that_cannot_be_read_is_named_as_such() {
+    let mut s = new(json!({}));
+    let newer = json!({"links": {"missing": {"severity": "notice"}}});
+    edit(&mut s, |d| {
+        d.presets.0.insert("preflight".into(), vec![PresetEntry { name: "House".into(), settings: newer.clone() }]);
+    });
+    reopen(&mut s);
+    let e = s.execute("preflight.setProfile", &json!({"name": "House"})).unwrap_err().to_string();
+    assert!(e.contains("can't be read"), "{e}");
+    for name in ["[Basic]", "House"] {
+        for now in [run(&mut s, "preflight.profile", json!({})), run(&mut s, "preflight.run", json!({}))["profile"].clone()] {
+            assert_eq!((&now["name"], &now["unreadable"], &now["missing"]), (&json!(name), &json!("House"), &Value::Null));
+        }
+        profile(&mut s, "House", &json!({}));
+    }
+    reopen(&mut s);
+    assert_eq!(s.doc().unwrap().doc.presets.get("preflight")[0].settings, newer);
+}
+
+/// Replacing the embedded profile leaves what else an older file carries, unreadable entries too.
+#[test]
+fn a_replaced_profile_leaves_the_other_entries() {
+    let mut s = new(json!({}));
+    profile(&mut s, "Mine", &json!({}));
+    let entry = |name: &str, settings: Value| PresetEntry { name: name.into(), settings };
+    let newer = entry("B", json!({"links": 5}));
+    edit(&mut s, |d| {
+        d.presets.0.insert("preflight".into(), vec![entry("A", json!({})), newer.clone()]);
+    });
+    run(&mut s, "preflight.embed", json!({"name": "Mine", "replace": true}));
+    let held = s.doc().unwrap().doc.presets.get("preflight");
+    assert_eq!((held.len(), held[0].name.as_str(), &held[1]), (2, "Mine", &newer));
+}
+
+/// A document made from another is checked as that one is, also when the choice was never saved.
+#[test]
+fn a_document_made_from_another_takes_its_live_choice() {
+    for (id, params) in [("data.merge", json!({})), ("edit.history.newDocument", json!({"index": 0}))] {
+        let mut s = new(json!({}));
+        run(&mut s, "preflight.options", json!({"onOpen": "useWorking"}));
+        let text = run(&mut s, "frame.create", json!({"rect": [72, 72, 300, 200], "content": "text", "text": "Hello "}));
+        run(&mut s, "data.source.select", json!({"bytes": base64_encode(b"Name\nAda\nGrace\n"), "name": "people.csv"}));
+        run(&mut s, "text.select", json!({"story": text["story"], "anchor": 6, "focus": 6}));
+        run(&mut s, "data.placeholder.add", json!({"field": "Name"}));
+        run(&mut s, "preflight.setProfile", json!({"name": "[Print Ready]"}));
+        run(&mut s, "preflight.setOn", json!({"on": false}));
+        let template = s.doc().unwrap().uid;
+        run(&mut s, id, params);
+        assert_ne!(s.doc().unwrap().uid, template, "{id}: a document of its own");
+        assert_eq!((used(&mut s), s.doc().unwrap().preflight.on), (json!("[Print Ready]"), false), "{id}");
+    }
+}
+
+/// Preflight settings a newer version wrote cost neither the other preferences nor the document;
+/// the command that sets preferences still refuses them.
+#[test]
+fn unknown_preflight_settings_lose_only_themselves() {
+    let mut s = new(json!({}));
+    let mut prefs = serde_json::to_value(&s.prefs).unwrap();
+    prefs["scaleStrokes"] = json!(!s.prefs.scale_strokes);
+    prefs["preflight"]["onOpen"] = json!("askEachTime");
+    let read: designcraft_engine::Prefs = serde_json::from_value(prefs).unwrap();
+    assert_ne!(read.scale_strokes, s.prefs.scale_strokes);
+    assert!(s.execute("prefs.set", &json!({"preflight": {"onOpen": "askEachTime"}})).is_err());
+    let mut doc = serde_json::to_value(&*s.doc().unwrap().doc).unwrap();
+    doc["preflightState"] = json!({"on": "yes"});
+    assert!(serde_json::from_value::<Document>(doc).unwrap().preflight_state.is_empty());
 }
 
 /// A save as IDML would leave the embedded profile out, so it asks first.

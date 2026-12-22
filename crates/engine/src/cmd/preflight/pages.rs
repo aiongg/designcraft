@@ -7,7 +7,8 @@ use designcraft_doc::page_range::{PageNumbering, resolve_page_range};
 use designcraft_doc::{Document, ItemId, SpreadRef};
 use serde::Serialize;
 
-use super::scope::{Hosts, overlap};
+use super::objects::{Object, walk_objects};
+use super::scope::overlap;
 use super::{Issue, Scope, info};
 
 /// The pages `text` names (0-based) in `d`, as the Print dialog reads a range. `None` is every
@@ -45,11 +46,20 @@ fn pages_of_items(d: &Document, cache: &Cache, issues: &[Issue]) -> HashMap<Item
     super::walk_items(d, &mut |_, it, _| {
         anchored.remove(&it.id);
     });
-    let mut frames = Vec::new();
+    // The frame on the spread or parent page of each object in text.
+    let mut frames: HashMap<ItemId, ItemId> = HashMap::new();
     if !anchored.is_empty() {
-        let hosts = Hosts::new(d, cache);
-        frames.extend(anchored.iter().filter_map(|id| Some((*id, hosts.of(*id)?.frame))));
-        wanted.extend(frames.iter().map(|(_, frame)| *frame));
+        walk_objects(d, cache, &mut |placed| {
+            if let Object::Item(it) = placed.object
+                && placed.in_text
+                && let Some(outer) = placed.within
+            {
+                let frame = frames.get(&outer).copied().unwrap_or(outer);
+                frames.insert(it.id, frame);
+            }
+        });
+        frames.retain(|id, _| anchored.contains(id));
+        wanted.extend(frames.values().copied());
     }
     let mut out = on_parents(d, &wanted);
     super::walk_items(d, &mut |at, it, parent| {

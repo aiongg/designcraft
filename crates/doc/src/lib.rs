@@ -1418,7 +1418,7 @@ pub struct Document {
     pub presets: presets::DocPresets,
     /// The preflight switch and profile chosen for the document, as last saved. An open document's
     /// live choice is the session's (`designcraft_engine::cmd::preflight::DocPreflight`).
-    #[serde(default, skip_serializing_if = "preflight::PreflightState::is_empty")]
+    #[serde(default, skip_serializing_if = "preflight::PreflightState::is_empty", deserialize_with = "preflight::readable")]
     pub preflight_state: preflight::PreflightState,
     /// Ink Manager: spot inks printed as process, and spot inks aliased to others.
     #[serde(default, skip_serializing_if = "InkManager::is_default")]

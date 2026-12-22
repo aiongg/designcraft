@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use super::scope::{Layers, Scope};
-use crate::cmd::{CommandSpec, always, bad, cmd, has_doc, str_param};
+use crate::cmd::{CommandSpec, always, bad, cmd, has_doc};
 use crate::preflight_profile::{BASIC, PreflightProfile, rules_table};
 use crate::presets::{self, Kind, KindOps, PresetKind, Source};
 use crate::{DocState, Result, Session};
@@ -127,6 +127,11 @@ impl DocPreflight {
         self.stand_ins.push((from.to_owned(), to.map(str::to_owned)));
     }
 
+    /// Takes over how another document is checked, for a document made from it.
+    pub(crate) fn copy_from(&mut self, template: &DocPreflight) {
+        self.clone_from(template);
+    }
+
     /// The working profile, whatever was stored: a new document follows it.
     pub(crate) fn follow_working(&mut self) {
         self.profile = None;
@@ -203,6 +208,20 @@ pub struct Resolved {
     pub profile: PreflightProfile,
     /// The profile chosen for the document, when there is none of that name: `name` stands in.
     pub missing: Option<String>,
+    /// The profile chosen for the document, when it is the document's own and this version can't
+    /// read it, as one a newer version wrote: `name`, the user's of that name or the working
+    /// profile, stands in. It stays in the document.
+    pub unreadable: Option<String>,
+}
+
+/// Whether this version can read `entry`, a profile kept in a document.
+pub fn readable(entry: &PresetEntry) -> bool {
+    PreflightProfile::deserialize(&entry.settings).is_ok()
+}
+
+/// The first of the entries `own` with the name `name`, when it can't be read.
+fn unreadable<'a>(own: &'a [PresetEntry], name: &str) -> Option<&'a PresetEntry> {
+    own.iter().find(|e| same_name(&e.name, name)).filter(|e| !readable(e))
 }
 
 /// The working profile's name: the kind's default preset, else `[Basic]`.
@@ -211,7 +230,7 @@ pub fn working_name(s: &Session) -> String {
 }
 
 fn found((name, source, profile): (String, Source, PreflightProfile)) -> Resolved {
-    Resolved { name, source, profile, missing: None }
+    Resolved { name, source, profile, missing: None, unreadable: None }
 }
 
 fn locate(s: &Session, name: &str) -> Option<Resolved> {
@@ -219,15 +238,19 @@ fn locate(s: &Session, name: &str) -> Option<Resolved> {
 }
 
 /// The profile to check a document with: the one `chosen` for it, else the working profile.
-/// `locate` finds a profile by name for that document: its own copy, the user's, the built-in.
-fn choose(chosen: Option<String>, working: &str, locate: impl Fn(&str) -> Option<Resolved>) -> Resolved {
+/// `own` are the profiles the document keeps, and `locate` finds a profile by name for it: its own
+/// copy, the user's, the built-in.
+fn choose(chosen: Option<String>, working: &str, own: &[PresetEntry], locate: impl Fn(&str) -> Option<Resolved>) -> Resolved {
     let working = |missing| {
         let basic = || found((BASIC.to_owned(), Source::BuiltIn, PreflightProfile::default()));
         Resolved { missing, ..locate(working).unwrap_or_else(basic) }
     };
     match chosen {
         None => working(None),
-        Some(name) => locate(&name).unwrap_or_else(|| working(Some(name))),
+        Some(name) => match unreadable(own, &name) {
+            Some(e) => Resolved { unreadable: Some(e.name.clone()), ..locate(&name).unwrap_or_else(|| working(None)) },
+            None => locate(&name).unwrap_or_else(|| working(Some(name))),
+        },
     }
 }
 
@@ -236,14 +259,14 @@ fn choose(chosen: Option<String>, working: &str, locate: impl Fn(&str) -> Option
 pub fn resolved(s: &Session) -> Resolved {
     match s.active() {
         Some(st) => in_window(s, st),
-        None => choose(None, &working_name(s), |name| locate(s, name)),
+        None => choose(None, &working_name(s), &[], |name| locate(s, name)),
     }
 }
 
 /// [`resolved`] for the open document `st`, active or not.
 pub(crate) fn in_window(s: &Session, st: &DocState) -> Resolved {
     let own = st.doc.presets.get(PreflightProfile::ID);
-    choose(st.preflight.chosen(&st.doc), &working_name(s), |name| presets::locate_for(s, own, name).map(found))
+    choose(st.preflight.chosen(&st.doc), &working_name(s), own, |name| presets::locate_for(s, own, name).map(found))
 }
 
 /// What a document keeps that decides which profile it opens with.
@@ -263,7 +286,7 @@ impl Kept {
     /// The profile the document would be checked with if it were opened now.
     pub(crate) fn resolved(&self, s: &Session) -> Resolved {
         let chosen = opening(&self.own, &self.stored, s.prefs.preflight.on_open);
-        choose(chosen, &working_name(s), |name| presets::locate_for(s, &self.own, name).map(found))
+        choose(chosen, &working_name(s), &self.own, |name| presets::locate_for(s, &self.own, name).map(found))
     }
 }
 
@@ -291,19 +314,31 @@ impl Profiles {
 
     /// The working profile, whatever a document keeps under its name.
     pub(crate) fn working(&self) -> Resolved {
-        choose(None, &self.working, |name| presets::locate_among(&self.saved, &[], name).map(found))
+        choose(None, &self.working, &[], |name| presets::locate_among(&self.saved, &[], name).map(found))
     }
 
     /// The profile a document that keeps `kept` opens with.
     pub(crate) fn opening(&self, kept: &Kept) -> Resolved {
         let chosen = opening(&kept.own, &kept.stored, self.on_open);
-        choose(chosen, &self.working, |name| presets::locate_among(&self.saved, &kept.own, name).map(found))
+        choose(chosen, &self.working, &kept.own, |name| presets::locate_among(&self.saved, &kept.own, name).map(found))
     }
 }
 
 /// Profile `name`, for a command that takes one.
 pub(super) fn named(s: &Session, cmd: &str, name: &str) -> Result<Resolved> {
-    locate(s, name).ok_or_else(|| bad(cmd, format!("no preflight profile `{}`", name.trim())))
+    let own = s.active().map(|st| st.doc.presets.get(PreflightProfile::ID)).unwrap_or_default();
+    locate(s, name).ok_or_else(|| match unreadable(own, name.trim()) {
+        Some(e) => bad(cmd, format!("the document's preflight profile `{}` can't be read; it may come from a newer DesignCraft", e.name)),
+        None => bad(cmd, format!("no preflight profile `{}`", name.trim())),
+    })
+}
+
+/// The profile name `p` gives under `key`; `None` when it gives none.
+pub(super) fn name_param<'a>(cmd: &str, p: &'a Value, key: &str) -> Result<Option<&'a str>> {
+    match p.get(key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(v) => v.as_str().map(Some).ok_or_else(|| bad(cmd, format!("`{key}` is a profile's name"))),
+    }
 }
 
 pub(super) fn specs() -> Vec<CommandSpec> {
@@ -312,7 +347,7 @@ pub(super) fn specs() -> Vec<CommandSpec> {
             "{} → [{id, category, label, kinds: [issue kind], on, severity, live: bool (false: only `preflight.run` checks it), params: [{id, label, type: number|integer|choice|sizes, unit?, min?, max?, options?, default}]}]: every rule a preflight profile sets, with the defaults of [Basic]",
             always, |_, _| Ok(rules_table())),
         cmd!(query "preflight.profile", "Preflight Profile", [], None,
-            "{name?} → {name, source: builtIn|user|document, description, rules: {links, color, images, objects, text, document}, missing? (the name chosen for the document, when no profile has it)}: profile `name`, or the one the active document is checked with",
+            "{name?} → {name, source: builtIn|user|document, description, rules: {links, color, images, objects, text, document}, missing? (the name chosen for the document, when no profile has it), unreadable? (the document's own profile chosen for it, when this version can't read it: it stays in the document, and the profile answered stands in)}: profile `name`, or the one the active document is checked with",
             always, profile),
         cmd!(noundo "preflight.setProfile", "Preflight Profile", [], None,
             "{name: string|null} → {profile}: the profile the document is checked with; null chooses the working profile. Not an undo step or an unsaved change; the next save keeps it",
@@ -350,12 +385,16 @@ pub(crate) fn profile_json(r: &Resolved) -> Value {
     if let Some(missing) = &r.missing {
         v["missing"] = json!(missing);
     }
+    if let Some(unreadable) = &r.unreadable {
+        v["unreadable"] = json!(unreadable);
+    }
     v
 }
 
 fn profile(s: &mut Session, p: &Value) -> Result<Value> {
-    let r = match str_param(p, "name") {
-        Some(name) => named(s, "preflight.profile", name)?,
+    const CMD: &str = "preflight.profile";
+    let r = match name_param(CMD, p, "name")? {
+        Some(name) => named(s, CMD, name)?,
         None => resolved(s),
     };
     let mut v = profile_json(&r);
@@ -402,7 +441,7 @@ pub(crate) fn scope_params(cmd: &str, p: &Value, scope: Scope) -> Result<Scope> 
     })
 }
 
-/// The `rowLimit` of `p`: `None` when it is not given, `Some(None)` for null, no limit.
+/// The `rowLimit` of the options in `p`: `None` when it is not given, `Some(None)` for null, no limit.
 pub(super) fn row_limit_param(cmd: &str, p: &Value) -> Result<Option<Option<u32>>> {
     match p.get("rowLimit") {
         None => Ok(None),
@@ -494,8 +533,8 @@ fn embed(s: &mut Session, p: &Value) -> Result<Value> {
     })?;
     s.presets_changed();
     // A document checked with the copy that is gone goes on with the one in its place.
-    if let Some(other) = held.filter(|e| !same && !elsewhere(s, &e.name)) {
-        s.doc_mut()?.preflight.stand_in(&other.name, Some(&found.name));
+    if let Some(other) = held.filter(|_| !same) {
+        moved(s, Source::Document, &other.name, Some(&found.name));
     }
     Ok(json!({"name": found.name}))
 }
@@ -504,27 +543,32 @@ fn unembed(s: &mut Session, _: &Value) -> Result<Value> {
     const CMD: &str = "preflight.unembed";
     let name = embedded(&s.doc()?.doc).map(|e| e.name.clone()).ok_or_else(|| bad(CMD, "the document has no embedded preflight profile"))?;
     Kind::<PreflightProfile>::NEW.unembed(s, CMD, &name)?;
-    if !elsewhere(s, &name) {
-        s.doc_mut()?.preflight.stand_in(&name, None);
-    }
     Ok(json!({"name": name}))
 }
 
-/// Open documents that name profile `from` of `source` name `to` once it is renamed. A document
-/// with a copy of its own under that name keeps to the copy, and one whose own copy is renamed goes
-/// back to the old name when the rename is undone.
-pub(crate) fn renamed(s: &mut Session, from: &str, to: &str, source: Source) {
-    if source == Source::Document {
-        if !elsewhere(s, from)
-            && let Some(st) = s.active_mut()
-        {
-            st.preflight.stand_in(from, Some(to));
+/// Settles which profile the open documents are checked with after profile `from` of `source` was
+/// renamed to `to` or, with `None`, removed: the one place that does, whichever command it was.
+///
+/// The active document's own copy may come back with an undo, so what is used in its place is kept
+/// beside the name, unless another profile has the name. A user profile's new name is final; a
+/// document with a copy of its own under the old one keeps to the copy. A user profile that is
+/// deleted leaves its name: the document says that there is none.
+pub(crate) fn moved(s: &mut Session, source: Source, from: &str, to: Option<&str>) {
+    match (source, to) {
+        (Source::Document, _) => {
+            if !elsewhere(s, from)
+                && let Some(st) = s.active_mut()
+            {
+                st.preflight.stand_in(from, to);
+            }
         }
-        return;
-    }
-    for st in &mut s.docs {
-        if !st.doc.presets.get(PreflightProfile::ID).iter().any(|e| same_name(&e.name, from)) {
-            st.preflight.replace_name(from, to);
+        (Source::User, Some(to)) => {
+            for st in &mut s.docs {
+                if !st.doc.presets.get(PreflightProfile::ID).iter().any(|e| same_name(&e.name, from)) {
+                    st.preflight.replace_name(from, to);
+                }
+            }
         }
+        (Source::User, None) | (Source::BuiltIn, _) => {}
     }
 }
