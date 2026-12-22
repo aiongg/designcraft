@@ -3,7 +3,7 @@ use crate::DesignApp;
 use designcraft_color::{Color, Swatch};
 use designcraft_doc::{Document, ItemId};
 use egui::{Event, accesskit::Role};
-use egui_kittest::Harness;
+use egui_kittest::{Harness, kittest::Queryable};
 use serde_json::{Value, json};
 use std::sync::Arc;
 
@@ -70,10 +70,11 @@ fn an_unnamed_color_in_use_is_offered_and_replaced() {
     assert_eq!((fill(&h, ids[0]), fill(&h, ids[1])), ("Brand".to_owned(), "Accent".to_owned()));
 }
 
-/// New Color Swatch… comes back to the Find/Change it opened from, with the swatch made last as the Change Color.
+/// New Color Swatch… comes back to the Find/Change it opened from, with the swatch made last as the Change Color and the
+/// keyboard on that picker, however it closes.
 #[test]
 fn a_swatch_made_from_change_color_becomes_the_change_color() {
-    for add in [false, true] {
+    for (buttons, change) in [(&["Done"][..], "Accent"), (&["Add", "Done"][..], "Plum"), (&["OK"][..], "Plum")] {
         let (mut app, _) = app();
         app.run("app.findColor", json!({"swatch": "Brand"})).unwrap();
         let mut h = kit::harness(app);
@@ -81,12 +82,12 @@ fn a_swatch_made_from_change_color_becomes_the_change_color() {
         pick(&mut h, "Change Color:", "New Color Swatch…");
         kit::click(&mut h, &[Role::CheckBox], "Name with Color Value", 0);
         kit::type_into(&mut h, "Swatch Name:", 0, "Plum");
-        if add {
-            kit::click(&mut h, BUTTON, "Add", 0);
+        for button in buttons {
+            kit::click(&mut h, BUTTON, button, 0);
         }
-        kit::click(&mut h, BUTTON, "Done", 0);
         let d = kit::draft(&h);
         assert_eq!((d.id.as_str(), d.s("colorFind")), ("findChange", "Brand".to_owned()));
-        assert_eq!(d.fields.get("colorChange"), Some(&Value::from(if add { "Plum" } else { "Accent" })));
+        assert_eq!(d.fields.get("colorChange"), Some(&Value::from(change)));
+        assert!(h.get_by_role_and_label(Role::ComboBox, "Change Color:").is_focused(), "after {buttons:?}");
     }
 }
