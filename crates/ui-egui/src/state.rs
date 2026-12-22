@@ -391,6 +391,37 @@ impl PdfExportSettings {
     }
 }
 
+/// File › Package…: the choices of Package Publication last used. Serialised as `package`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct PackageSettings {
+    pub copy_fonts: bool,
+    pub copy_links: bool,
+    /// Has a meaning only with `copy_links`.
+    pub update_links: bool,
+    pub include_hidden: bool,
+    pub idml: bool,
+    pub pdf: bool,
+    pub document_hyphenation: bool,
+    pub view_report: bool,
+}
+
+impl Default for PackageSettings {
+    /// As `file.package` packages without these parameters.
+    fn default() -> Self {
+        PackageSettings {
+            copy_fonts: true,
+            copy_links: true,
+            update_links: true,
+            include_hidden: true,
+            idml: true,
+            pdf: false,
+            document_hyphenation: false,
+            view_report: false,
+        }
+    }
+}
+
 /// The viewport of New Window's OS window, which shows pane 1.
 pub(crate) fn second_window_viewport() -> egui::ViewportId {
     egui::ViewportId::from_hash_of("designcraft_second_window")
@@ -587,6 +618,8 @@ pub struct UiState {
     pub flattener: String,
     /// File › Export PDF… options (persisted; see `PdfExportSettings`).
     pub pdf_export: PdfExportSettings,
+    /// File › Package… (persisted; see `PackageSettings`).
+    pub package: PackageSettings,
     /// File › Export Layouts and Versions…: the last job exported (persisted).
     pub export_batch: Option<designcraft_engine::cmd::export_batch::ExportJob>,
     /// The Preview checkbox of Paragraph/Character Style Options, remembered between openings.
@@ -869,6 +902,7 @@ impl Default for UiState {
             language: String::new(),
             flattener: String::new(),
             pdf_export: PdfExportSettings::default(),
+            package: PackageSettings::default(),
             export_batch: None,
             style_preview: false,
             separations: None,

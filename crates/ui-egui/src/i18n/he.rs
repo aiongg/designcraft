@@ -598,6 +598,8 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("Erase", "מחיקה"),
     ("Preflight Book…", "בדיקת קדם-דפוס לספר…"),
     ("Open Book Document with Its Errors", "פתיחת מסמך בספר עם השגיאות שלו"),
+    ("Package Book…", "אריזת ספר…"),
+    ("Repair All Links", "תיקון כל הקישורים"),
     ("Export Book to PDF…", "ייצוא ספר ל-PDF…"),
     ("Export EPUB (Fixed Layout)…", "ייצוא EPUB (פריסה קבועה)…"),
     ("Export EPUB (Reflowable)…", "ייצוא EPUB (גמיש)…"),

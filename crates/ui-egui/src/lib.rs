@@ -112,8 +112,8 @@ pub use services::{
     Inbox, OpenAsyncFn, PointerFn, ReadFn, ScreenCaptureFn, Services, WindowFrameFn, WriteFn,
 };
 pub use state::{
-    CanvasCache, ControlBarDock, HiddenPanels, ImportRequest, ImportedFile, PdfExportSettings, Perf, PresentationBackground, PropertiesMore,
-    SavedWorkspace, ScreenMode, Shown, UiState, View, next_import_batch,
+    CanvasCache, ControlBarDock, HiddenPanels, ImportRequest, ImportedFile, PackageSettings, PdfExportSettings, Perf, PresentationBackground,
+    PropertiesMore, SavedWorkspace, ScreenMode, Shown, UiState, View, next_import_batch,
 };
 
 /// The bounded admission policy for `ui.screenshot` captures.
@@ -257,6 +257,7 @@ pub struct DesignApp {
     /// Live preflight: the issues last found for the active document.
     pub(crate) preflight: preflight_worker::State,
     pub(crate) book_preflight: book_preflight::State,
+    pub(crate) package: package_dialog::State,
     pub canvas_rect: Option<egui::Rect>,
     /// The Color Picker eyedropper's screen pick: one at a time, ticked and shown once per pass.
     pub(crate) screen_pick: screen_picker::Picks,
