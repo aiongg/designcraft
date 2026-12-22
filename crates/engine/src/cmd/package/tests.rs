@@ -1,5 +1,22 @@
-use super::names::is_reserved_windows_name;
+use std::path::{Path, PathBuf};
+
+use serde_json::json;
+
+use super::fonts::{Copied, FontCopies};
+use super::names::{Taken, font_file_name, is_reserved_windows_name, report_name, safe_file_name, unique_name};
+use super::output::OutputRoot;
 use super::*;
+use crate::cmd::{base64_decode, base64_encode, from_bytes};
+
+/// Places a file named `name` that holds `bytes`; the folder it is in goes with the value returned.
+fn place_linked(s: &mut Session, name: &str, bytes: &[u8]) -> tempfile::TempDir {
+    let source = tempfile::tempdir().unwrap();
+    let path = source.path().join(name);
+    std::fs::write(&path, bytes).unwrap();
+    s.execute("file.place", &json!({"path": path, "x": 5, "y": 5, "width": 16})).unwrap();
+    crate::cmd::native_links::wait(s);
+    source
+}
 
 #[cfg(not(target_arch = "wasm32"))]
 fn soft_effect_link_rects(bytes: &[u8]) -> Vec<Vec<f32>> {
@@ -35,7 +52,7 @@ fn check_soft_effect_links(packaged: bool) {
             frame["id"].clone()
         };
         let before = s.execute("file.exportPdf", &json!({})).unwrap();
-        let before = soft_effect_link_rects(&super::super::base64_decode(before["base64"].as_str().unwrap()));
+        let before = soft_effect_link_rects(&base64_decode(before["base64"].as_str().unwrap()));
         assert_eq!(before.len(), 1);
         if !text {
             assert_eq!(before[0], if grouped { vec![23.0, 80.0, 103.0, 120.0] } else { vec![20.0, 84.0, 100.0, 124.0] });
@@ -46,7 +63,7 @@ fn check_soft_effect_links(packaged: bool) {
             std::fs::read(dir.path().join("LinkedEffects.pdf")).unwrap()
         } else {
             let result = s.execute("file.exportPdf", &json!({})).unwrap();
-            super::super::base64_decode(result["base64"].as_str().unwrap())
+            base64_decode(result["base64"].as_str().unwrap())
         };
         assert_eq!(soft_effect_link_rects(&bytes), before, "text={text}, grouped={grouped}");
         assert_eq!(String::from_utf8_lossy(&bytes).matches("/Subtype/Image").count(), 2, "one image and its soft mask");
@@ -78,7 +95,7 @@ fn package_pdf_preserves_soft_effects_and_reports_warnings() {
     s.execute("object.fill", &json!({"swatch": "[Black]", "ids": [feather]})).unwrap();
     s.execute("object.feather", &json!({"width": 6, "ids": [feather]})).unwrap();
     let exported = s.execute("file.exportPdf", &json!({})).unwrap();
-    let expected = super::super::base64_decode(exported["base64"].as_str().unwrap());
+    let expected = base64_decode(exported["base64"].as_str().unwrap());
 
     let packaged = s.execute("file.package", &json!({"dir": dir.path(), "pdf": true, "idml": false})).unwrap();
 
@@ -97,7 +114,7 @@ fn package_pdf_preserves_soft_effects_and_reports_warnings() {
 }
 
 #[test]
-fn relocated_packages_rebind_embedded_image_links_on_open() {
+fn relocated_packages_find_their_images_on_open() {
     let nonce = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
     let dir = std::env::temp_dir().join(format!("dc-package-relocation-{}-{nonce}", std::process::id()));
     let original = dir.join("original");
@@ -105,7 +122,7 @@ fn relocated_packages_rebind_embedded_image_links_on_open() {
     let png = designcraft_render::Rendered { width: 4, height: 3, pixels: [30, 90, 180, 255].repeat(12) }.to_png();
     let mut s = Session::new();
     s.execute("file.new", &json!({"title": "OwnedPackage", "width": 72, "height": 72})).unwrap();
-    s.execute("file.place", &json!({"base64": super::super::base64_encode(&png), "name": "owned.png", "x": 5, "y": 5, "width": 16})).unwrap();
+    let _source = place_linked(&mut s, "owned.png", &png);
     s.execute("file.package", &json!({"dir": original.to_string_lossy(), "idml": true, "pdf": false})).unwrap();
     std::fs::rename(&original, &moved).unwrap();
     let expected = std::path::absolute(moved.join("Links").join("owned.png")).unwrap();
@@ -165,7 +182,7 @@ fn the_packaged_pdf_is_flattened_as_export_flattens_it() {
     let id = s.execute("frame.create", &json!({"rect": [10, 10, 100, 100], "content": "unassigned"})).unwrap()["id"].clone();
     s.execute("object.fill", &json!({"ids": [id], "swatch": "[Black]"})).unwrap();
     s.execute("object.opacity", &json!({"ids": [id], "opacity": 0.5})).unwrap();
-    let exported = super::super::base64_decode(s.execute("file.exportPdf", &json!({"flatten": "low"})).unwrap()["base64"].as_str().unwrap());
+    let exported = base64_decode(s.execute("file.exportPdf", &json!({"flatten": "low"})).unwrap()["base64"].as_str().unwrap());
     s.execute("file.package", &json!({"dir": dir.to_string_lossy(), "idml": false, "pdf": {"flatten": "low"}})).unwrap();
     let packaged = std::fs::read(dir.join("Flat.pdf")).unwrap();
     let images = |pdf: &[u8]| pdf.windows(b"/Subtype/Image".len()).filter(|w| *w == b"/Subtype/Image").count();
@@ -184,7 +201,7 @@ fn package_report_names_placed_pdf_layer_choices() {
     let pdf = super::super::pdflayers::tests::two_layer_pdf();
     let mut s = Session::new();
     s.execute("file.new", &json!({"title": "LayeredPackage", "width": 100, "height": 100})).unwrap();
-    let id = s.execute("file.place", &json!({"base64": super::super::base64_encode(&pdf), "name": "art.pdf", "x": 0, "y": 0, "width": 100})).unwrap()
+    let id = s.execute("file.place", &json!({"base64": base64_encode(&pdf), "name": "art.pdf", "x": 0, "y": 0, "width": 100})).unwrap()
         ["id"]
         .clone();
     s.execute("object.layerOptions", &json!({"ids": [id], "hidden": ["Red"]})).unwrap();
@@ -192,7 +209,7 @@ fn package_report_names_placed_pdf_layer_choices() {
     let report = r["report"].as_str().unwrap();
     assert!(report.contains("Placed PDF layers"), "{report}");
     // The DesignCraft copy keeps the choice; only the linked IDML copy shows file defaults.
-    let packed = super::super::from_bytes(&std::fs::read(dir.join("LayeredPackage.designcraft")).unwrap()).unwrap();
+    let packed = from_bytes(&std::fs::read(dir.join("LayeredPackage.designcraft")).unwrap()).unwrap();
     let item = packed.item(designcraft_doc::ItemId(id.as_u64().unwrap())).unwrap();
     assert_eq!(item.pdf_hidden_layers, vec!["Red".to_string()]);
     assert!(item.has_pdf_layer_override());
@@ -208,7 +225,7 @@ fn package_idml_links_the_links_folder_and_embeds_nothing() {
     let png = designcraft_render::Rendered { width: 4, height: 3, pixels: [30, 90, 180, 255].repeat(12) }.to_png();
     let mut s = Session::new();
     s.execute("file.new", &json!({"title": "LinkedPackage", "width": 72, "height": 72})).unwrap();
-    s.execute("file.place", &json!({"base64": super::super::base64_encode(&png), "name": "my photo.png", "x": 5, "y": 5, "width": 16})).unwrap();
+    let _source = place_linked(&mut s, "my photo.png", &png);
     s.execute("file.package", &json!({"dir": dir.to_string_lossy(), "idml": true, "pdf": false})).unwrap();
     let idml = std::fs::read(dir.join("LinkedPackage.idml")).unwrap();
     let mut zip = zip::ZipArchive::new(std::io::Cursor::new(idml.as_slice())).unwrap();
@@ -289,9 +306,9 @@ fn package_documents_hold_relative_links_only() {
     let png = designcraft_render::Rendered { width: 4, height: 3, pixels: [30, 90, 180, 255].repeat(12) }.to_png();
     let mut s = Session::new();
     s.execute("file.new", &json!({"title": "RelativePackage", "width": 72, "height": 72})).unwrap();
-    s.execute("file.place", &json!({"base64": super::super::base64_encode(&png), "name": "owned.png", "x": 5, "y": 5, "width": 16})).unwrap();
+    let _source = place_linked(&mut s, "owned.png", &png);
     s.execute("file.package", &json!({"dir": dir.to_string_lossy(), "idml": true, "pdf": false})).unwrap();
-    let packed = super::super::from_bytes(&std::fs::read(dir.join("RelativePackage.designcraft")).unwrap()).unwrap();
+    let packed = from_bytes(&std::fs::read(dir.join("RelativePackage.designcraft")).unwrap()).unwrap();
     let link = packed.assets.values().next().unwrap().link.clone().unwrap();
     assert_eq!(link, "Links/owned.png");
     assert!(!link.contains(&folder));
@@ -332,7 +349,7 @@ fn package_writes_document_links_and_report() {
     assert!(report.contains("Preflight:"), "{report}");
     // The packaged document links to its Links folder.
     let doc_file = files.iter().find(|f| f.ends_with(".designcraft")).unwrap();
-    let packed = super::super::from_bytes(&std::fs::read(doc_file).unwrap()).unwrap();
+    let packed = from_bytes(&std::fs::read(doc_file).unwrap()).unwrap();
     let link = packed.assets.values().next().unwrap().link.clone().unwrap();
     assert!(link.contains("Links"), "{link}");
     // The link is the copy now: the original file's size and time don't go with it (the copy's
@@ -356,12 +373,14 @@ fn package_copies_the_fonts_their_licences_allow() {
     use designcraft_fonts::testing::{font_with, with_fs_type};
     const FREE: &str = "DocFont Package Free";
     const RESTRICTED: &str = "DocFont Package Restricted";
+    const BITMAP: &str = "DocFont Package Bitmap";
     let dir = std::env::temp_dir().join(format!("dc-package-fonts-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let fonts = dir.join("src").join(DOCUMENT_FONTS_FOLDER);
     std::fs::create_dir_all(&fonts).unwrap();
     std::fs::write(fonts.join("free.ttf"), font_with(FREE, &['F']).unwrap()).unwrap();
     std::fs::write(fonts.join("restricted.otf"), with_fs_type(font_with(RESTRICTED, &['R']).unwrap(), 0x0002).unwrap()).unwrap();
+    std::fs::write(fonts.join("bitmap.ttf"), with_fs_type(font_with(BITMAP, &['B']).unwrap(), 0x0200).unwrap()).unwrap();
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -371,15 +390,15 @@ fn package_copies_the_fonts_their_licences_allow() {
     // Text in both fonts, and in the bundled default font.
     let mut s = Session::new();
     s.execute("file.new", &json!({})).unwrap();
-    let r = s.execute("frame.create", &json!({"rect": [72, 72, 400, 300], "content": "text", "text": "Free Restricted Default"})).unwrap();
-    for (a, b, family) in [(0, 4, FREE), (5, 15, RESTRICTED)] {
+    let r = s.execute("frame.create", &json!({"rect": [72, 72, 400, 300], "content": "text", "text": "Free Restricted Bitmap Default"})).unwrap();
+    for (a, b, family) in [(0, 4, FREE), (5, 15, RESTRICTED), (16, 22, BITMAP)] {
         s.execute("text.select", &json!({"story": r["story"], "anchor": a, "focus": b})).unwrap();
         s.execute("type.char", &json!({"fontFamily": family, "fontStyle": "Regular"})).unwrap();
     }
     let src = dir.join("src").join("Fonts.designcraft");
     s.execute("file.save", &json!({"path": src.to_string_lossy()})).unwrap();
     let mut s = Session::new();
-    assert_eq!(s.execute("file.open", &json!({"path": src.to_string_lossy()})).unwrap()["documentFonts"], 2);
+    assert_eq!(s.execute("file.open", &json!({"path": src.to_string_lossy()})).unwrap()["documentFonts"], 3);
 
     let out = dir.join("Pkg");
     let r = s.execute("file.package", &json!({"dir": out.to_string_lossy(), "idml": false})).unwrap();
@@ -395,18 +414,20 @@ fn package_copies_the_fonts_their_licences_allow() {
         );
     }
     assert!(!packed_fonts.join("restricted.otf").exists(), "a restricted licence keeps the font out");
+    assert!(!packed_fonts.join("bitmap.ttf").exists(), "so does one for bitmaps only");
+    assert!(r["warnings"].to_string().contains(BITMAP), "{}", r["warnings"]);
     assert!(r["files"].to_string().contains("free.ttf"), "{}", r["files"]);
     let report = r["report"].as_str().unwrap();
     assert!(report.contains(&format!("{RESTRICTED} Regular — not copied: its licence doesn't allow it")), "{report}");
-    assert!(report.contains(&format!("{FREE} Regular\n")), "{report}");
+    assert!(report.contains(&format!("{FREE} Regular — copied\n")), "{report}");
     assert!(report.contains(&format!("{} Regular — included with DesignCraft", designcraft_fonts::DEFAULT_FAMILY)), "{report}");
     // The packaged document opens with its fonts.
     let doc = r["files"][0].as_str().unwrap().to_string();
     assert_eq!(Session::new().execute("file.open", &json!({"path": doc})).unwrap()["documentFonts"], 1);
-    // Packaging into the folder the fonts come from leaves them whole.
-    let len = std::fs::metadata(fonts.join("free.ttf")).unwrap().len();
-    s.execute("file.package", &json!({"dir": dir.join("src").to_string_lossy(), "idml": false})).unwrap();
-    assert_eq!(std::fs::metadata(fonts.join("free.ttf")).unwrap().len(), len);
+    // Packaging into the folder the fonts come from is refused and leaves them whole.
+    let bytes = std::fs::read(fonts.join("free.ttf")).unwrap();
+    assert!(s.execute("file.package", &json!({"dir": dir.join("src").to_string_lossy(), "idml": false})).is_err());
+    assert_eq!(std::fs::read(fonts.join("free.ttf")).unwrap(), bytes);
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -450,7 +471,7 @@ fn package_copies_the_fallback_fonts_that_draw_text() {
     assert!(!packed_fonts.join("restricted.otf").exists(), "a restricted licence keeps a fallback font out too");
     let report = r["report"].as_str().unwrap();
     let fallback = report.split("Fallback fonts").nth(1).unwrap_or_else(|| panic!("{report}"));
-    assert!(fallback.contains(&format!("{HELPER} Regular\n")), "{report}");
+    assert!(fallback.contains(&format!("{HELPER} Regular — copied\n")), "{report}");
     assert!(fallback.contains(&format!("{RESTRICTED} Regular — not copied: its licence doesn't allow it")), "{report}");
     assert!(!fallback.contains(NAMED), "{report}");
     // The packaged document draws the same text with its fonts.
@@ -479,8 +500,7 @@ fn packaged_fonts_are_the_loaded_bytes_not_what_is_at_the_path_now() {
     let root = OutputRoot::new(dir.clone()).unwrap();
     let fonts = dir.join("Pkg").join(DOCUMENT_FONTS_FOLDER);
     std::fs::create_dir_all(&fonts).unwrap();
-    let (mut copied, mut taken, mut files) = (Vec::new(), Taken::default(), Vec::new());
-    assert_eq!(copy_font(&root, &face, &fonts, &mut copied, &mut taken, &mut files), "");
+    assert_eq!(FontCopies::new(fonts.clone()).copy(&root, &face).unwrap(), Copied::Yes);
     assert_eq!(std::fs::read(fonts.join("loaded.ttf")).unwrap(), bytes);
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -496,15 +516,15 @@ fn packaging_into_a_fonts_own_folder_neither_overwrites_nor_packages_a_changed_f
     std::fs::write(&from, &bytes).unwrap();
     let face = installed_face(bytes.clone(), from.clone()).unwrap();
     let root = OutputRoot::new(dir.clone()).unwrap();
-    let copy = |taken: &mut Taken| copy_font(&root, &face, &dir, &mut Vec::new(), taken, &mut Vec::new());
+    let copy = || FontCopies::new(dir.clone()).copy(&root, &face);
     // Unchanged since it loaded: already where it is wanted.
-    assert_eq!(copy(&mut Taken::default()), "");
+    assert_eq!(copy().unwrap(), Copied::Yes);
     assert_eq!(std::fs::read(&from).unwrap(), bytes);
     // Changed on disk since: the package can't hold the loaded font there, and the new file is kept.
     let newer = font_with("DocFont Package Same File", &['S', 'T']).unwrap();
     std::fs::write(&from, &newer).unwrap();
-    let note = copy(&mut Taken::default());
-    assert!(note.contains("not copied") && note.contains("changed on disk"), "{note}");
+    let refused = copy().unwrap_err().to_string();
+    assert!(refused.contains("changed on disk"), "{refused}");
     assert_eq!(std::fs::read(&from).unwrap(), newer);
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -526,9 +546,9 @@ fn packaged_fonts_keep_a_font_extension() {
     let root = OutputRoot::new(dir.clone()).unwrap();
     let fonts = dir.join("Pkg").join(DOCUMENT_FONTS_FOLDER);
     std::fs::create_dir_all(&fonts).unwrap();
-    let (mut copied, mut taken, mut files) = (Vec::new(), Taken::default(), Vec::new());
-    assert_eq!(copy_font(&root, &face, &fonts, &mut copied, &mut taken, &mut files), "");
-    assert_eq!(files, [fonts.join("12345.ttf")]);
+    let mut copies = FontCopies::new(fonts.clone());
+    assert_eq!(copies.copy(&root, &face).unwrap(), Copied::Yes);
+    assert_eq!(copies.files, [fonts.join("12345.ttf")]);
     let db = designcraft_fonts::FontDb::global();
     let loaded = db.load_document_fonts(&fonts, &|_| Ok(()));
     assert_eq!((loaded.faces, loaded.skipped.len()), (1, 0), "{:?}", loaded.skipped);
@@ -580,33 +600,205 @@ fn package_uses_portable_names_inside_the_selected_directory() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// A package goes beside what its folder has, and never over it: a name it needs that is there, in
+/// any case, is refused and what has it stays.
 #[test]
-fn package_overwrites_existing_regular_outputs() {
-    let dir = std::env::temp_dir().join(format!("dc-package-overwrite-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    let document = dir.join("Annual.designcraft");
-    std::fs::write(&document, b"previous package").unwrap();
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-
-        std::fs::set_permissions(&document, std::fs::Permissions::from_mode(0o640)).unwrap();
-    }
-
+fn a_package_replaces_nothing_in_the_folder_it_goes_into() {
+    let dir = tempfile::tempdir().unwrap();
     let mut s = Session::new();
     s.execute("file.new", &json!({"title": "Annual"})).unwrap();
-    s.execute("file.package", &json!({"dir": dir.to_string_lossy(), "idml": false})).unwrap();
-    s.execute("file.package", &json!({"dir": dir.to_string_lossy(), "idml": false})).unwrap();
-    assert!(super::super::from_bytes(&std::fs::read(&document).unwrap()).is_ok());
-    assert!(!dir.join(designcraft_fonts::DOCUMENT_FONTS_FOLDER).exists());
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-
-        assert_eq!(std::fs::metadata(&document).unwrap().permissions().mode() & 0o777, 0o640);
+    std::fs::write(dir.path().join("keep.txt"), b"kept").unwrap();
+    let mut package = |p: Value| s.execute("file.package", &p).map_err(|e| e.to_string());
+    let refused = package(json!({"dir": dir.path(), "overwrite": true})).unwrap_err();
+    assert!(refused.contains("needs a `folderName`"), "{refused}");
+    for taken in ["ANNUAL.designcraft", "Annual.idml", "links", "Document Fonts", "instructions.TXT"] {
+        std::fs::write(dir.path().join(taken), b"mine").unwrap();
+        let refused = package(json!({"dir": dir.path()})).unwrap_err();
+        assert!(refused.contains("already exists"), "{taken}: {refused}");
+        assert_eq!(std::fs::read(dir.path().join(taken)).unwrap(), b"mine", "{taken}");
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 2, "{taken}: nothing else was written");
+        std::fs::remove_file(dir.path().join(taken)).unwrap();
     }
-    let _ = std::fs::remove_dir_all(&dir);
+    package(json!({"dir": dir.path()})).unwrap();
+    assert!(dir.path().join("Annual.designcraft").is_file());
+    assert_eq!(std::fs::read(dir.path().join("keep.txt")).unwrap(), b"kept");
+}
+
+/// A folder that has something in it is replaced only when asked, and never when the package is
+/// made from what it holds.
+#[test]
+fn a_named_folder_is_replaced_only_when_asked() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = Session::new();
+    s.execute("file.new", &json!({"title": "Annual"})).unwrap();
+    let folder = dir.path().join("Annual Folder");
+    std::fs::create_dir(&folder).unwrap();
+    let blank = json!({"dir": dir.path(), "folderName": ""});
+    s.execute("file.package", &blank).unwrap();
+    assert!(folder.join("Annual.designcraft").is_file(), "an empty folder of the default name is used");
+    std::fs::write(folder.join("note.txt"), b"mine").unwrap();
+    let refused = s.execute("file.package", &blank).unwrap_err().to_string();
+    assert!(refused.contains("is not empty") && refused.contains("Annual Folder"), "{refused}");
+    assert!(folder.join("note.txt").is_file());
+    let replace = json!({"dir": dir.path(), "folderName": "Annual Folder", "overwrite": true});
+    s.execute("file.package", &replace).unwrap();
+    assert!(folder.join("Annual.designcraft").is_file() && !folder.join("note.txt").exists());
+    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1, "the old folder is gone");
+
+    // The document itself, or a file it links, in that folder.
+    let inside = folder.join("Source.designcraft");
+    s.execute("file.saveAs", &json!({"path": inside})).unwrap();
+    assert!(s.execute("file.package", &replace).unwrap_err().to_string().contains("in use"));
+    s.execute("file.saveAs", &json!({"path": dir.path().join("Source.designcraft")})).unwrap();
+    std::fs::write(folder.join("art.svg"), r##"<svg xmlns="http://www.w3.org/2000/svg" width="9" height="9"><rect width="9" height="9"/></svg>"##).unwrap();
+    s.execute("file.place", &json!({"path": folder.join("art.svg"), "x": 5, "y": 5})).unwrap();
+    assert!(s.execute("file.package", &replace).unwrap_err().to_string().contains("in use"));
+    assert!(inside.is_file() && folder.join("art.svg").is_file());
+    std::fs::write(dir.path().join("Taken"), b"a file").unwrap();
+    assert!(s.execute("file.package", &json!({"dir": dir.path(), "folderName": "Taken", "overwrite": true})).is_err());
+}
+
+/// Names someone types stay one file or folder in the location, whatever is in them; the files of
+/// a package are named after the document's file.
+#[test]
+fn names_follow_the_document_and_stay_in_the_location() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = Session::new();
+    s.execute("file.new", &json!({"title": "Spring Catalogue"})).unwrap();
+    s.execute("file.saveAs", &json!({"path": dir.path().join("Annual.v2.designcraft")})).unwrap();
+    let location = dir.path().join("Out");
+    let long = "é".repeat(10_000);
+    let names = ["../../up", "a/b", "CON", "..", ".", "\\\\server\\share", "C:\\x", "a\0b", &long];
+    for (n, name) in names.iter().enumerate() {
+        std::fs::create_dir(&location).unwrap();
+        let r = s.execute("file.package", &json!({"dir": location, "folderName": name, "reportName": name, "pdf": true})).unwrap();
+        let folders: Vec<PathBuf> = std::fs::read_dir(&location).unwrap().map(|e| e.unwrap().path()).collect();
+        assert_eq!(folders.len(), 1, "{n}: {folders:?}");
+        assert_eq!(r["folder"].as_str().map(Path::new), Some(folders[0].as_path()));
+        let mut files: Vec<String> = std::fs::read_dir(&folders[0]).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
+        files.retain(|f| Path::new(r["reportFile"].as_str().unwrap()).file_name().unwrap() != f.as_str());
+        files.sort();
+        assert_eq!(files, ["Annual.v2.designcraft", "Annual.v2.idml", "Annual.v2.pdf"], "{n}");
+        std::fs::remove_dir_all(&location).unwrap();
+    }
+    assert_eq!(report_name("a/b"), "a_b.txt");
+    assert_eq!(report_name("Press Notes.TXT"), "Press Notes.txt");
+    assert_eq!(report_name(" "), "Instructions.txt");
+    let cut = safe_file_name(&format!("{long}.jpeg"), "asset");
+    assert!(cut.ends_with("é.jpeg") && cut.len() <= 200, "a long name keeps its extension");
+}
+
+/// Copy Linked Graphics off makes no Links folder; Update Graphic Links off copies the files and
+/// leaves the links as they are; an embedded image stays in the document and its IDML copy.
+#[test]
+fn links_are_copied_and_updated_as_asked() {
+    let dir = tempfile::tempdir().unwrap();
+    let png = designcraft_render::Rendered { width: 4, height: 3, pixels: [30, 90, 180, 255].repeat(12) }.to_png();
+    let mut s = Session::new();
+    s.execute("file.new", &json!({"title": "Two"})).unwrap();
+    s.execute("file.place", &json!({"base64": base64_encode(&png), "name": "inside.png", "x": 50, "y": 50})).unwrap();
+    s.execute("edit.deselectAll", &json!({})).unwrap();
+    let source = place_linked(&mut s, "logo.png", &crate::tests::past_auto_embed(&png));
+    let original = source.path().join("logo.png").to_string_lossy().into_owned();
+    let links = |s: &mut Session, p: Value| -> (Vec<String>, bool) {
+        let mut p = p;
+        let out = tempfile::tempdir().unwrap();
+        p["dir"] = json!(out.path());
+        s.execute("file.package", &p).unwrap();
+        let packed = from_bytes(&std::fs::read(out.path().join("Two.designcraft")).unwrap()).unwrap();
+        assert!(!out.path().join("Links/inside.png").exists());
+        let idml = designcraft_idml::import_idml_with(&std::fs::read(out.path().join("Two.idml")).unwrap(), &|_| None).unwrap();
+        assert!(idml.assets.values().any(|a| a.data.load().is_ok_and(|b| b.as_slice() == png)), "the IDML copy holds the embedded image");
+        (packed.assets.values().filter_map(|a| a.link.clone()).collect(), out.path().join("Links/logo.png").exists())
+    };
+    assert_eq!(links(&mut s, json!({})), (vec!["Links/logo.png".to_owned()], true));
+    assert_eq!(links(&mut s, json!({"updateLinks": false})), (vec![original.clone()], true));
+    assert_eq!(links(&mut s, json!({"copyLinks": false})), (vec![original.clone()], false));
+    // One that was linked once and is embedded now is the document's own.
+    let linked = s.doc().unwrap().doc.assets.values().find(|a| a.link.is_some()).unwrap().id;
+    s.execute("links.embed", &json!({"asset": linked.0})).unwrap();
+    let out = dir.path().join("Embedded");
+    s.execute("file.package", &json!({"dir": out})).unwrap();
+    assert!(!out.join("Links").exists());
+    let idml = designcraft_idml::import_idml_with(&std::fs::read(out.join("Two.idml")).unwrap(), &|_| None).unwrap();
+    assert!(idml.assets.values().all(|a| !a.data.is_empty()), "both images are in the IDML copy");
+}
+
+/// What only hidden or nonprinting content uses is left out when that is asked for, and named in
+/// the report.
+#[test]
+fn hidden_and_nonprinting_content_can_be_left_out() {
+    let dir = tempfile::tempdir().unwrap();
+    let svg = |w: u32| format!(r##"<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="9"><rect width="{w}" height="9"/></svg>"##);
+    let mut s = Session::new();
+    s.execute("file.new", &json!({"title": "Layers"})).unwrap();
+    let mut placed = Vec::new();
+    for (n, name) in ["shown.svg", "hidden.svg", "proof.svg", "both.svg", "nonprinting.svg"].iter().enumerate() {
+        let path = dir.path().join(name);
+        std::fs::write(&path, svg(10 + n as u32)).unwrap();
+        placed.push(s.execute("file.place", &json!({"path": path, "x": 20 + 40 * n, "y": 20})).unwrap()["id"].clone());
+        s.execute("edit.deselectAll", &json!({})).unwrap();
+    }
+    placed.push(s.execute("file.place", &json!({"path": dir.path().join("both.svg"), "x": 20, "y": 90})).unwrap()["id"].clone());
+    crate::cmd::native_links::wait(&mut s);
+    s.edit(|d, _| {
+        let id = |v: &Value| designcraft_doc::ItemId(v.as_u64().unwrap());
+        let mut layer = |visible: bool, printable: bool| {
+            let id = designcraft_doc::LayerId(d.alloc());
+            let first = d.layers[0].clone();
+            d.layers.push(designcraft_doc::Layer { id, visible, printable, ..first });
+            id
+        };
+        let (hidden, proof) = (layer(false, true), layer(true, false));
+        for (n, on) in [(1, hidden), (2, proof), (5, hidden)] {
+            d.item_mut(id(&placed[n])).unwrap().layer = on;
+        }
+        d.item_mut(id(&placed[4])).unwrap().nonprinting = true;
+        Ok(())
+    })
+    .unwrap();
+    let copied = |s: &mut Session, hidden: bool| {
+        let out = dir.path().join(format!("Out {hidden}"));
+        let r = s.execute("file.package", &json!({"dir": out, "includeHidden": hidden, "idml": false})).unwrap();
+        let mut names: Vec<String> = std::fs::read_dir(out.join("Links")).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
+        names.sort();
+        (names, r)
+    };
+    assert_eq!(copied(&mut s, true).0.len(), 5);
+    let (names, r) = copied(&mut s, false);
+    assert_eq!(names, ["both.svg", "shown.svg"]);
+    assert_eq!(r["leftOut"]["links"], 3);
+    let left = r["report"].as_str().unwrap().split("Left out").nth(1).unwrap();
+    assert!(left.contains("hidden.svg") && left.contains("proof.svg") && left.contains("nonprinting.svg"), "{left}");
+}
+
+/// The report's sections are in the order a printer reads them, with the instructions as the form
+/// gave them.
+#[test]
+fn the_report_has_its_sections_in_order() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = Session::new();
+    s.execute("file.new", &json!({"title": "Report"})).unwrap();
+    s.execute("frame.create", &json!({"rect": [72, 72, 90, 80], "content": "text", "text": "far more text than fits in it"})).unwrap();
+    let _source = place_linked(&mut s, "a.svg", br##"<svg xmlns="http://www.w3.org/2000/svg" width="9" height="9"><rect width="9" height="9"/></svg>"##);
+    let instructions = json!({"filename": "Press Notes.txt", "contact": "Ann\nor Bo", "projectDetails": "Spring", "instructions": "Matte", "fax": " "});
+    let r = s.execute("file.package", &json!({"dir": dir.path().join("Out"), "instructions": instructions, "created": "today", "copyFonts": false})).unwrap();
+    let report = std::fs::read_to_string(dir.path().join("Out/Press Notes.txt")).unwrap();
+    assert_eq!(r["report"], report);
+    let order = [
+        "Printing Instructions", "Contact: Ann", "or Bo", "Project Details: Spring", "Instructions: Matte", "Package report: Report", "Created: today",
+        "Document", "Pages: 1", "Fonts", "Links", "a.svg (ok)", "in the package: Links/a.svg", "Inks", "Print settings", "Preflight:", "Package contents",
+        "Report.designcraft", "Press Notes.txt",
+    ];
+    let mut at = 0;
+    for part in order {
+        at += report[at..].find(part).unwrap_or_else(|| panic!("{part} is not after the part before it: {report}"));
+    }
+    assert!(!report.contains("Fax") && !report.contains('\r'), "{report}");
+    assert!(s.execute("file.package", &json!({"dir": dir.path().join("Bad"), "instructions": {"contcat": "Ann"}})).is_err());
+    let wrong = s.execute("file.package", &json!({"dir": dir.path().join("Bad"), "copyFonts": "yes"})).unwrap_err().to_string();
+    assert!(wrong.contains("copyFonts"), "{wrong}");
+    assert!(!dir.path().join("Bad").exists());
 }
 
 #[test]

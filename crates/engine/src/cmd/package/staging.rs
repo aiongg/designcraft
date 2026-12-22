@@ -286,7 +286,7 @@ fn newest(path: &Path) -> Option<SystemTime> {
 
 /// Removes the staging folders right in `within` that a run which was cut short left there more
 /// than [`LEFTOVER`] before `now`. One that can't be removed is left.
-fn sweep(within: &Path, now: SystemTime) {
+pub(super) fn sweep(within: &Path, now: SystemTime) {
     let Ok(entries) = std::fs::read_dir(within) else { return };
     for entry in entries.flatten() {
         // The type of the entry itself: a link is not a folder.
@@ -397,6 +397,3 @@ impl Drop for Staging {
         }
     }
 }
-
-#[cfg(test)]
-mod tests;

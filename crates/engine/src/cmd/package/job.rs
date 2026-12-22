@@ -14,7 +14,7 @@ use serde_json::{Value, json};
 
 use super::LINKS_FOLDER;
 use super::content::Used;
-use super::fonts::{self, Copied, FontCopies, FontRow};
+use super::fonts::{self, FontCopies, FontRow};
 use super::links::{LinkCopies, Relink};
 use super::names::{Taken, safe_component, unique_base, unique_name};
 use super::options::Options;
@@ -191,7 +191,9 @@ impl PackageJob {
         })
     }
 
-    pub(in crate::cmd) fn with(self, members: Vec<Member>, book: BookFile, preflight: Option<String>) -> Self {
+    /// The job for `members` of a book; `files` are all the book's documents.
+    pub(in crate::cmd) fn with(mut self, members: Vec<Member>, book: BookFile, preflight: Option<String>, files: Vec<PathBuf>) -> Self {
+        self.open.extend(files);
         PackageJob { members, book: Some(book), preflight, ..self }
     }
 
@@ -237,7 +239,10 @@ impl PackageJob {
         names.extend(book.iter().map(|(name, _)| name.clone()));
         let report_name = unique_name(self.options.report_name.clone(), &mut taken);
         names.push(report_name.clone());
-        self.destination.refuse_clashes(names.iter().map(String::as_str))?;
+        // A folder of one of these names that is there already would be taken for the package's when
+        // the document is opened, whether or not the package has one.
+        let folders = [LINKS_FOLDER, designcraft_fonts::DOCUMENT_FONTS_FOLDER];
+        self.destination.refuse_clashes(names.iter().map(String::as_str).chain(folders))?;
         self.destination.refuse_replacing(self.open.iter().map(PathBuf::as_path))?;
 
         let count = members.len();
@@ -332,13 +337,9 @@ impl PackageJob {
         Ok((stage, written))
     }
 
-    /// What can be told of a document's part of the package before it is written: folders that are
-    /// there already, sources in the folder to be replaced, and the room it needs.
+    /// What can be told of a document's part of the package before it is written: sources in the
+    /// folder to be replaced, and the room it needs.
     fn refuse_early(&self, m: &Prepared) -> Result<()> {
-        let copies_links = !m.links.is_empty();
-        let copies_fonts = m.fonts.iter().any(|f| f.copied == Copied::Yes);
-        let folders = [(copies_links, LINKS_FOLDER), (copies_fonts, designcraft_fonts::DOCUMENT_FONTS_FOLDER)];
-        self.destination.refuse_clashes(folders.iter().filter(|(on, _)| *on).map(|(_, name)| *name))?;
         let linked: Vec<PathBuf> = m
             .used
             .assets

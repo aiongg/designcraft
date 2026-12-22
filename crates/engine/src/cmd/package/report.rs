@@ -150,7 +150,7 @@ impl Section {
         });
         block(out, "Links", links);
         if self.idml_layer_note {
-            let note = "The IDML copy links the placed PDFs, so it shows their file defaults. The DesignCraft document keeps each placement's Object Layer Options choice.";
+            let note = "The IDML copy shows the placed PDFs with their files' own layer settings. The DesignCraft document keeps each placement's Object Layer Options choice.";
             block(out, "Placed PDF layers", [note.to_owned()]);
         }
         block(out, "Inks", ink_lines(&self.inks));

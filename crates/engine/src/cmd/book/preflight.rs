@@ -365,7 +365,7 @@ impl ReportFile {
 
 /// The document in the member file at `path` as it is once open, with its own fonts, but not
 /// opened: linked files are found from the file's folder, and text is set with `dictionaries`.
-fn read_member(path: &str, dictionaries: &Arc<UserDictionaries>) -> std::result::Result<(Document, Option<Arc<FontScope>>), String> {
+pub(crate) fn read_member(path: &str, dictionaries: &Arc<UserDictionaries>) -> std::result::Result<(Document, Option<Arc<FontScope>>), String> {
     regular_file(path).map_err(|status| status.error().unwrap_or_default().to_owned())?;
     let fonts = crate::cmd::file::document_fonts(path).0;
     let scope = fonts.as_ref().map_or(0, |scope| scope.0);

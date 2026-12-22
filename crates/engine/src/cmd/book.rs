@@ -566,6 +566,9 @@ pub(crate) use toc::PendingToc;
 pub mod preflight;
 
 #[cfg(not(target_arch = "wasm32"))]
+pub(super) mod package;
+
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) use preflight::book_preflight_gate;
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -1841,6 +1844,18 @@ pub fn specs() -> Vec<CommandSpec> {
             {
                 let _ = s;
                 Err(bad("book.preflightResult", "books need a file system"))
+            }
+        }),
+        cmd!(noundo "book.package", "Package Book", [], None,
+            "{…parameters of file.package (`dir`, `folderName` and what goes in; `pdf` makes one PDF for each document; preflight: an open document is checked as it is in its window), documents?: [index] (default: the whole book)} — the documents in one folder, with one Links/, one Document Fonts/, one report and a book file that lists them. A document that is open is packaged with its unsaved changes, with a warning → as file.package, with documents: how many", has_book, |s, p| {
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                package::run(s, p)
+            }
+            #[cfg(target_arch = "wasm32")]
+            {
+                let _ = (s, p);
+                Err(bad("book.package", "books need a file system"))
             }
         }),
         cmd!(noundo "book.exportPdf", "Export Book to PDF…", [], None, "{preflight?: off (default)|warn|block (check the documents whose pages are exported first, each with the preflight profile it opens with: warn adds a warning that counts the errors and warnings, block writes nothing when there are errors or a document can't be checked), path?, pages?: \"1-3,5\" or [n] (counted through the book, in book order), pageNumbering?: absolute (section is refused: a book has no single set of sections), preset?: name (a built-in PDF preset, as file.exportPdf; when pages of several chapters are merged, its tagging is left out and a preset with a standard is refused unless standard is given; useDocumentSettings is refused: a book has no single document's settings), …the options of file.exportPdf (bleed, marks, spreads, flatten, compressImages, title; standard, tagged, media, author, created, view, pageLayout, fullScreen, bookmarksPanel and advanceSeconds only when the pages come from one chapter)} — every document in order as one PDF; refused while numberingNeedsUpdate is set (reordered, or an Entire Book table of contents not yet saved: Update Numbering or save it first) and while the Book has an Entire Book table of contents that is out of date, see book.tocFreshness → {path, bytes, pages, warnings} (no path: {base64, …})", has_book, |s, p| {

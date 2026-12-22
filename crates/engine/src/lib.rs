@@ -945,6 +945,9 @@ pub struct Session {
     /// polled): a file of the recorded size and time isn't read again, and one touched but not
     /// changed is read once.
     pub(crate) link_checks: cmd::LinkListChecks,
+    /// Whether the package command that runs hands its job over ([`Session::prepare_package`]).
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) deferred_package: cmd::DeferredPackage,
     /// Per-nesting-level history rollback logs while [`Session::guarded`] is active.
     pub(crate) guard_history: Vec<guard::GuardFrame>,
     /// The background image loads [`Session::refresh_outlines`] last saw
@@ -1005,6 +1008,8 @@ impl Session {
             copied_table: None,
             copied_tracks: None,
             link_checks: Default::default(),
+            #[cfg(not(target_arch = "wasm32"))]
+            deferred_package: Default::default(),
             guard_history: Vec::new(),
             outline_images: 0,
             outlines_deferred: false,

@@ -7,7 +7,7 @@ use crate::cmd::bad;
 
 /// The lines the Printing Instructions dialog asks for, as `instructions` takes them, with their
 /// label in the report. The file name is apart: `filename`.
-pub(super) const INSTRUCTIONS: [(&str, &str); 8] = [
+pub(in crate::cmd) const INSTRUCTIONS: [(&str, &str); 8] = [
     ("contact", "Contact"),
     ("company", "Company"),
     ("address", "Address"),
@@ -20,16 +20,16 @@ pub(super) const INSTRUCTIONS: [(&str, &str); 8] = [
 
 /// What goes into a package.
 #[derive(Clone, Copy, Debug)]
-pub(super) struct Contents {
-    pub(super) copy_fonts: bool,
-    pub(super) copy_links: bool,
+pub(in crate::cmd) struct Contents {
+    pub(in crate::cmd) copy_fonts: bool,
+    pub(in crate::cmd) copy_links: bool,
     /// Only with `copy_links`.
-    pub(super) update_links: bool,
-    pub(super) include_hidden: bool,
+    pub(in crate::cmd) update_links: bool,
+    pub(in crate::cmd) include_hidden: bool,
 }
 
 impl Contents {
-    pub(super) fn read(cmd: &str, p: &Value) -> Result<Self> {
+    pub(in crate::cmd) fn read(cmd: &str, p: &Value) -> Result<Self> {
         let copy_links = flag(cmd, p, "copyLinks", true)?;
         Ok(Contents {
             copy_fonts: flag(cmd, p, "copyFonts", true)?,
@@ -41,19 +41,19 @@ impl Contents {
 }
 
 #[derive(Clone, Debug)]
-pub(super) struct Options {
-    pub(super) contents: Contents,
-    pub(super) idml: bool,
+pub(in crate::cmd) struct Options {
+    pub(in crate::cmd) contents: Contents,
+    pub(in crate::cmd) idml: bool,
     /// The options of `file.exportPdf` as given; `None`: no PDF.
-    pub(super) pdf: Option<Value>,
-    pub(super) document_hyphenation: bool,
+    pub(in crate::cmd) pdf: Option<Value>,
+    pub(in crate::cmd) document_hyphenation: bool,
     /// (label, text) of what was filled in.
-    pub(super) instructions: Vec<(&'static str, String)>,
-    pub(super) report_name: String,
-    pub(super) overwrite: bool,
-    pub(super) folder: Option<String>,
+    pub(in crate::cmd) instructions: Vec<(&'static str, String)>,
+    pub(in crate::cmd) report_name: String,
+    pub(in crate::cmd) overwrite: bool,
+    pub(in crate::cmd) folder: Option<String>,
     /// What the report says for when it was made.
-    pub(super) created: Option<String>,
+    pub(in crate::cmd) created: Option<String>,
 }
 
 /// The bool parameter `key`, `default` when it is left out.
@@ -96,7 +96,7 @@ fn instructions(cmd: &str, p: &Value) -> Result<(Vec<(&'static str, String)>, Op
 }
 
 impl Options {
-    pub(super) fn read(cmd: &str, p: &Value) -> Result<Self> {
+    pub(in crate::cmd) fn read(cmd: &str, p: &Value) -> Result<Self> {
         let pdf = match p.get("pdf") {
             None | Some(Value::Null | Value::Bool(false)) => None,
             Some(Value::Bool(true)) => Some(Value::Object(Map::new())),

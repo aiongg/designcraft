@@ -44,7 +44,7 @@ pub use {
 /// The folder of a package that holds the files its document places.
 #[cfg(not(target_arch = "wasm32"))]
 const LINKS_FOLDER: &str = "Links";
-const INVENTORY: &str = "package.inventory";
+pub(super) const INVENTORY: &str = "package.inventory";
 
 /// A package a window is about to make on another thread ([`Session::prepare_package`]).
 #[cfg(not(target_arch = "wasm32"))]
@@ -100,7 +100,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Package Inventory",
             [],
             None,
-            "{documents?: [index] (documents of the open book; [] for all of them. Without it: the active document), copyFonts?, copyLinks?, updateLinks?, includeHidden? (as in file.package: what `copy` goes by)} → {scope: document|book|selection, documents: [{index?, file, title}], fonts: [{family, style, status: ok|missing|substituted|protected|incomplete, source, uses: [text|overset|pasteboard|placedPdf|fallback], licence: ok|restricted|bitmapOnly|notStated|unknown, copy: copied|bundled|restricted|bitmapOnly|noFile|missing|notCopied|off, instead, problem: bool, document?}], links: [{asset, story, name, path, page, pageIndex, kind: graphic|pdf|document|media|text, status: ok|modified|missing|embedded|checking, colorSpace: rgb|cmyk|gray|lab|other|unknown, rgbInPrint: bool, copy: bool, problem: bool, document?}], inks: [{name, kind: process|spot, toProcess}], preflight: {errors, warnings, profile}} — what a package would hold, and what in it needs attention before output. `document` is the index in the book",
+            "{scope?: document (default: the active one)|book (the open book), documents?: [index] (only these documents of the book), copyFonts?, copyLinks?, updateLinks?, includeHidden? (as in file.package: what `copy` goes by)} → {scope: document|book|selection, documents: [{index?, file, title}], fonts: [{family, style, status: ok|missing|substituted|protected|incomplete, source, uses: [text|overset|pasteboard|placedPdf|fallback], licence: ok|restricted|bitmapOnly|notStated|unknown, copy: copied|bundled|restricted|bitmapOnly|noFile|missing|notCopied|off, instead, problem: bool, document?}], links: [{asset, story, name, path, page, pageIndex, kind: graphic|pdf|document|media|text, status: ok|modified|missing|embedded|checking, colorSpace: rgb|cmyk|gray|lab|other|unknown, rgbInPrint: bool, copy: bool, problem: bool, document?}], inks: [{name, kind: process|spot, toProcess}], preflight: {errors, warnings, profile}} — what a package would hold, and what in it needs attention before output. `document` is the index in the book",
             inventory_enabled,
             inventory_query
         ),
@@ -123,9 +123,11 @@ fn inventory_enabled(s: &Session) -> std::result::Result<(), String> {
 
 #[cfg(not(target_arch = "wasm32"))]
 fn inventory_query(s: &mut Session, p: &Value) -> Result<Value> {
-    match p.get("documents") {
-        None | Some(Value::Null) => inventory::active(s, p),
-        Some(_) => super::book::package::inventory(s, p),
+    match (super::str_param(p, "scope"), p.get("documents")) {
+        (None | Some("document"), None) => inventory::active(s, p),
+        (Some("book"), _) | (None, Some(_)) => super::book::package::inventory(s, p),
+        (Some("document"), Some(_)) => Err(super::bad(INVENTORY, "`documents` are those of the book: leave out `scope`, or make it book")),
+        (Some(other), _) => Err(super::bad(INVENTORY, format!("`scope` is document or book, not {other}"))),
     }
 }
 
@@ -179,5 +181,7 @@ fn copy_links(_: &mut Session, _: &Value) -> Result<Value> {
     Err(on_the_web("links.copyTo"))
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod failure_tests;
+#[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests;
