@@ -465,7 +465,8 @@ fn generated_edits_leave_each_override_with_what_it_follows() {
                 }
                 (2..=5, None) => {
                     log.push(format!("override on {page}"));
-                    let id = ids(&run(&mut s, OVERRIDE, json!({"page": [1, 3][page]})))[0];
+                    let on = [1, 3][page];
+                    let id = ids(&run(&mut s, OVERRIDE, json!({"page": on})))[0];
                     let mut now = parent;
                     now[1] += offsets[page];
                     copies[page] = Some(Local { id, now, took: now, follows: [true; 6] });
