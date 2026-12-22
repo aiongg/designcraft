@@ -158,6 +158,8 @@ fn in_full(key: &str, value: &Value) -> Value {
         "colorManagement" => json!({"handling": "app", "preserveRgb": false, "preserveCmyk": false}),
         "output" => json!({}),
         "standard" if *value == json!(false) => return json!("none"),
+        // The command prints one copy.
+        "copies" if value.as_f64() == Some(0.0) => return json!(1),
         _ => return without_nulls(value),
     };
     match without_nulls(value) {

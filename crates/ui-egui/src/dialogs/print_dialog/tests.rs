@@ -767,6 +767,9 @@ fn variants() -> Vec<Variant> {
     add("bitmapResolution", json!({"bitmapResolution": "high"}), &["bitmapResolution"]);
     add("standard", json!({"standard": ""}), &[]);
     add("standard", json!({"standard": "  "}), &[]);
+    add("copies", json!({"copies": 0}), &[]);
+    // The dialog would write its neighbor in another way, so it shows when the two become one group.
+    add("colorMode", json!({"standard": -7, "colorMode": "gray"}), &["standard"]);
     // PDF/X leaves the conversion into sRGB out, so the printer may handle the colors: valid only beside the standard.
     let beside = Variant {
         key: "colorManagement",
