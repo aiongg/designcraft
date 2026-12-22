@@ -38,6 +38,14 @@ fn free_name(taken: impl Fn(&str) -> bool, base: &str, tag: &str, from: usize) -
     (from..usize::MAX).map(|i| (i, named(i))).find(|(_, name)| !taken(name)).unwrap_or_else(|| (from, base.to_string()))
 }
 
+impl ColorGroup {
+    /// The first free "Color Group N": what a group is called when nobody names it.
+    pub fn free_name(groups: &[ColorGroup]) -> String {
+        let taken: HashSet<&str> = groups.iter().map(|g| g.name.as_str()).collect();
+        (1..usize::MAX).map(|i| format!("Color Group {i}")).find(|n| !taken.contains(n.as_str())).unwrap_or_default()
+    }
+}
+
 impl SwatchList<'_> {
     fn group_at(&self, name: &str) -> Result<usize, String> {
         self.groups.iter().position(|g| g.name == name).ok_or_else(|| format!("no color group `{name}`"))
@@ -66,7 +74,7 @@ impl SwatchList<'_> {
         let name = match name.and_then(clean) {
             Some(name) if self.has_group(&name) => return Err(format!("a group named `{name}` exists")),
             Some(name) => name,
-            None => (1..=self.groups.len() + 1).map(|i| format!("Color Group {i}")).find(|n| !self.has_group(n)).ok_or("no free group name")?,
+            None => ColorGroup::free_name(self.groups),
         };
         let wanted: HashSet<&str> = members.iter().map(String::as_str).collect();
         let swatches = self.in_display_order(&wanted);

@@ -47,7 +47,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Select All Unused",
             [],
             None,
-            "{filter?: all|color|gradient} → {names} — the listed swatches that no object or style uses, directly or through a tint or gradient, in the Swatches panel's order; special swatches are left out",
+            "{filter?: all|color|gradient|groups (the colours in colour groups)} → {names} — the listed swatches that no object or style uses, directly or through a tint or gradient, in the Swatches panel's order; special swatches are left out",
             has_doc,
             select_unused
         ),
@@ -236,15 +236,17 @@ fn usage(s: &mut Session, p: &Value) -> Result<Value> {
 }
 
 fn select_unused(s: &mut Session, p: &Value) -> Result<Value> {
-    let class = match nullable("swatch.selectUnused", p, "filter")?.flatten() {
-        None | Some("all") => None,
-        Some("color") => Some(SwatchClass::Color),
-        Some("gradient") => Some(SwatchClass::Gradient),
-        Some(_) => return Err(bad("swatch.selectUnused", "filter must be all, color or gradient")),
+    let (class, grouped) = match nullable("swatch.selectUnused", p, "filter")?.flatten() {
+        None | Some("all") => (None, false),
+        Some("color") => (Some(SwatchClass::Color), false),
+        Some("gradient") => (Some(SwatchClass::Gradient), false),
+        Some("groups") => (Some(SwatchClass::Color), true),
+        Some(_) => return Err(bad("swatch.selectUnused", "filter must be all, color, gradient or groups")),
     };
     let d = &s.doc()?.doc;
     let mut names = d.unused_swatches();
     names.retain(|n| class.is_none() || d.swatch(n).map(|w| w.kind().class()) == class);
+    names.retain(|n| !grouped || d.color_groups.iter().any(|g| g.swatches.contains(n)));
     Ok(json!({"names": names}))
 }
 

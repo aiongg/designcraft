@@ -270,7 +270,7 @@ impl Glyph for FooterAction {
     }
 }
 
-/// The footer's filter buttons: four chips, one plain chip, a ramp.
+/// The footer's filter buttons: four chips, one plain chip, a ramp, a folder.
 impl Glyph for SwatchFilter {
     fn paint(&self, painter: &egui::Painter, _tokens: &UiTokens, rect: Rect, color: Color32, _mirrored: bool) {
         let sq = Rect::from_center_size(rect.center(), vec2(11.0, 11.0));
@@ -298,6 +298,7 @@ impl Glyph for SwatchFilter {
                 }
                 painter.rect_stroke(sq, 0.0, egui::Stroke::new(1.0, color), egui::StrokeKind::Inside);
             }
+            SwatchFilter::Groups => folder(painter, rect, color),
         }
     }
 }
@@ -307,10 +308,12 @@ pub(super) fn filter_icon(filter: SwatchFilter) -> IconSpec<'static> {
     static ALL: SwatchFilter = SwatchFilter::All;
     static COLOR: SwatchFilter = SwatchFilter::Color;
     static GRADIENT: SwatchFilter = SwatchFilter::Gradient;
+    static GROUPS: SwatchFilter = SwatchFilter::Groups;
     IconSpec::glyph(match filter {
         SwatchFilter::All => &ALL,
         SwatchFilter::Color => &COLOR,
         SwatchFilter::Gradient => &GRADIENT,
+        SwatchFilter::Groups => &GROUPS,
     })
 }
 

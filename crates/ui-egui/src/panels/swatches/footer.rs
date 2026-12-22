@@ -1,4 +1,4 @@
-//! The Swatches panel's bottom row: the filter buttons, New Color Group, New Swatch, Delete Swatch and the panel menu.
+//! The Swatches panel's bottom row: the filter buttons, New Color Group, New Swatch, Delete and the panel menu.
 
 use craft_ui_widgets::buttons::IconButton;
 use craft_ui_widgets::choice::{Segmented, SegmentedLayout};
@@ -83,7 +83,7 @@ pub(super) fn footer(app: &DesignApp, ui: &mut Ui, doc: &Document, identity: Doc
             let mut acts = Vec::new();
             if button(ui, FooterAction::Group, &[], tr(lang, "New Color Group").to_owned(), state.defaults.then_some(menu::NEEDS_DOCUMENT)).clicked()
             {
-                acts.push(Act::Run("swatch.newColorGroup", json!({})));
+                acts.push(new_group(app, state, craft_ui_widgets::runtime::pointer::mods(ui.ctx()).alt));
             }
             let targets: Vec<&str> = [front].into_iter().chain(names.iter().copied()).collect();
             let new = button(ui, FooterAction::New, &targets, tr(lang, "New Swatch").to_owned(), None);
@@ -96,8 +96,9 @@ pub(super) fn footer(app: &DesignApp, ui: &mut Ui, doc: &Document, identity: Doc
             if let Some(names) = zone_target::<ColorDrag, _>(ui, egui::Id::unique(("swatches-new-drop", identity)), zone, &target) {
                 acts.push(Act::Duplicate { names, spot: false });
             }
-            if button(ui, FooterAction::Delete, &names, delete_label(lang, names.len()), menu::can_delete(state)).clicked() {
-                acts.push(Act::Delete(state.names.clone()));
+            let targets: Vec<&str> = names.iter().copied().chain(state.groups.iter().map(String::as_str)).collect();
+            if button(ui, FooterAction::Delete, &targets, delete_label(lang, state), menu::can_delete_selected(state)).clicked() {
+                acts.push(menu::delete_selected(state));
             }
             acts.extend(panel_menu(app, ui, doc, identity, state));
             acts
@@ -123,9 +124,27 @@ fn new_swatch(state: &PanelState, front: &'static str, spot: bool) -> Act {
     Act::Duplicate { names: names.clone(), spot }
 }
 
-/// The label of a delete of `count` swatches: "Delete Swatch" for one, "Delete {n} Swatches" for several.
-fn delete_label(lang: &str, count: usize) -> String {
-    if count > 1 { tr(lang, "Delete {n} Swatches").replace("{n}", &count.to_string()) } else { tr(lang, "Delete Swatch").to_owned() }
+/// New Color Group holds the selected swatches, else the ones the selected objects use, else nothing; with Alt the dialog
+/// asks for its name and which of them.
+fn new_group(app: &DesignApp, state: &PanelState, ask: bool) -> Act {
+    if ask {
+        Act::Run("app.newColorGroupDialog", json!({}))
+    } else if !state.ordinary.is_empty() {
+        Act::NewGroup(json!({ "swatches": state.ordinary }))
+    } else if app.session.active().is_some_and(|st| crate::dialogs::new_color_group::has_objects(&st.selection)) {
+        Act::NewGroup(json!({ "fromItems": true }))
+    } else {
+        Act::NewGroup(json!({}))
+    }
+}
+
+/// The label of the delete of the selected swatches or colour groups, with their number when there are several.
+fn delete_label(lang: &str, state: &PanelState) -> String {
+    let (count, one, many) = match state.groups.len() {
+        0 => (state.names.len(), "Delete Swatch", "Delete {n} Swatches"),
+        groups => (groups, "Delete Color Group", "Delete {n} Color Groups"),
+    };
+    if count > 1 { tr(lang, many).replace("{n}", &count.to_string()) } else { tr(lang, one).to_owned() }
 }
 
 fn panel_menu(app: &DesignApp, ui: &mut Ui, doc: &Document, identity: DocKey, state: &PanelState) -> Option<Act> {

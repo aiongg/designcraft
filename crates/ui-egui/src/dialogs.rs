@@ -30,6 +30,7 @@ mod layout_forms;
 pub(crate) mod link_forms;
 #[cfg(test)]
 mod link_tests;
+pub mod new_color_group;
 mod object_format;
 mod options;
 pub(crate) mod paragraph_forms;
@@ -3807,6 +3808,7 @@ pub(crate) fn dialog_title(app: &DesignApp, d: &Dialog) -> String {
         "colorPicker" => crate::i18n::tr(&app.ui.language, "Color Picker"),
         swatch_forms::OPTIONS_ID | swatch_forms::NEW_ID => crate::i18n::tr(&app.ui.language, swatch_forms::title(d)),
         delete_swatch::ID => crate::i18n::tr(&app.ui.language, "Delete Swatch"),
+        new_color_group::ID => crate::i18n::tr(&app.ui.language, "New Color Group"),
         "colorGroupOptions" => crate::i18n::tr(&app.ui.language, "Color Group Options"),
         "layerSettings" => crate::i18n::tr(&app.ui.language, "Layer Options"),
         crate::effects_dialog::ID => crate::i18n::tr(&app.ui.language, "Effects"),
@@ -4799,6 +4801,7 @@ fn confirm_part2(app: &mut DesignApp, d: Dialog) -> Result<Value, String> {
         }
         delete_swatch::ID => delete_swatch::confirm(app, d),
         swatch_forms::OPTIONS_ID | swatch_forms::NEW_ID => swatch_forms::confirm(app, d),
+        new_color_group::ID => new_color_group::confirm(app, d),
         "colorGroupOptions" | "layerSettings" => {
             let r = match d.id.as_str() {
                 "colorGroupOptions" => options::confirm_color_group_options(app, &d),

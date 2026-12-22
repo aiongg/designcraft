@@ -335,6 +335,7 @@ pub(crate) fn form(id: &str) -> Option<Form> {
         super::delete_swatch::ID => Some(super::delete_swatch::FORM),
         super::swatch_forms::OPTIONS_ID => Some(super::swatch_forms::SWATCH_OPTIONS),
         super::swatch_forms::NEW_ID => Some(super::swatch_forms::NEW_SWATCH),
+        super::new_color_group::ID => Some(super::new_color_group::FORM),
         "colorGroupOptions" => Some(super::color_forms::COLOR_GROUP_OPTIONS),
         "layerSettings" => Some(super::color_forms::LAYER_SETTINGS),
         "colorTheme" => Some(super::color_forms::COLOR_THEME),

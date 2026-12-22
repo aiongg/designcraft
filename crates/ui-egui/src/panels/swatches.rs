@@ -8,6 +8,7 @@ mod color_panel;
 mod defaults;
 mod footer;
 mod gradient_panel;
+mod groups;
 mod list;
 mod marks;
 mod menu;
@@ -19,6 +20,7 @@ pub use color_panel::color_panel;
 pub(crate) use color_panel::{panel_mode, set_mode};
 pub(crate) use defaults::{run_on_shown, shown};
 pub use gradient_panel::gradient_panel;
+pub(crate) use groups::{create as create_group, deleted as groups_deleted, rename as rename_group};
 pub(crate) use list::picked;
 pub use list::show;
 pub(crate) use marks::mode_icon;
@@ -47,6 +49,8 @@ mod footer_action_tests;
 mod framework_panel_tests;
 #[cfg(test)]
 mod gradient_panel_tests;
+#[cfg(test)]
+mod group_tests;
 #[cfg(test)]
 mod row_mark_tests;
 #[cfg(test)]
