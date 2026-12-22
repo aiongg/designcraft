@@ -186,7 +186,7 @@ impl SwatchList<'_> {
             let copy = Styles::unique_name(|n| taken.contains(n), &format!("{name} copy"));
             taken.insert(copy.clone());
             made.push(copy.clone());
-            copies.insert(name.clone(), Swatch { name: copy, value, locked: false, named: true, hidden: false, overprint: false });
+            copies.insert(name.clone(), Swatch { name: copy, value, locked: false, named: true, hidden: false, overprint: w.overprint });
         }
         for g in self.groups.iter_mut() {
             let members = std::mem::take(&mut g.swatches);
@@ -359,8 +359,10 @@ impl SwatchList<'_> {
             if gone.contains(base.as_str()) {
                 let stays = &self.swatches[at];
                 let color_type = stays.color_type(self.swatches).unwrap_or_default();
+                let overprint = designcraft_color::swatch::overprints_by_default(self.swatches, &merge.into);
                 if let Some(value) = shown_as_color(stays, self.swatches, color_type) {
                     self.swatches[at].value = value;
+                    self.swatches[at].overprint = overprint;
                 }
                 break;
             }

@@ -223,6 +223,7 @@ pub(super) fn load_swatches(s: &mut Session, p: &Value) -> Result<Value> {
                 Some(x) => {
                     if replace {
                         x.value = w.value;
+                        x.overprint &= x.is_spot();
                         x.hidden = false;
                         replaced += 1;
                     }
@@ -330,6 +331,10 @@ pub(super) fn swatch_options(s: &mut Session, p: &Value) -> Result<Value> {
         None => None,
     };
     let base = str_param(p, "base").map(str::to_string);
+    let overprint = match p.get("overprint") {
+        Some(v) => Some(v.as_bool().ok_or_else(|| bad(ID, "`overprint` must be true or false"))?),
+        None => None,
+    };
     let result = s.edit(|d, _| {
         let w = d.swatch(&name).cloned().ok_or_else(|| bad(ID, format!("no swatch `{name}`")))?;
         let mut w2 = w.clone();
@@ -378,6 +383,8 @@ pub(super) fn swatch_options(s: &mut Session, p: &Value) -> Result<Value> {
                     }
                 }
             }
+            // A colour that turns into a process one doesn't keep the setting for a later spot.
+            w2.overprint = w2.is_spot() && overprint.unwrap_or(w.overprint);
             // Name with Color Value: the name is the colour's values and tracks later edits.
             let auto = with_value.unwrap_or(!w.named && to.as_ref().is_none_or(|t| *t == name));
             let derived = match (&w2.value, auto) {
@@ -405,6 +412,9 @@ pub(super) fn swatch_options(s: &mut Session, p: &Value) -> Result<Value> {
                 return Err(bad(ID, format!("a swatch named `{}` exists", w2.name)));
             }
         }
+        if overprint.is_some() && !w2.is_spot() {
+            return Err(bad(ID, "Overprint default is for spot colors"));
+        }
         let new = w2.name.clone();
         if new != name {
             check_text_nesting(d, ID)?;
@@ -413,7 +423,8 @@ pub(super) fn swatch_options(s: &mut Session, p: &Value) -> Result<Value> {
         *slot = w2;
         d.rename_swatch_refs(&name, &new);
         d.refresh_gradient_stops();
-        Ok(json!({"name": new}))
+        let overprint = d.swatch(&new).is_some_and(|w| w.overprint);
+        Ok(json!({"name": new, "overprint": overprint}))
     })?;
     if let Some(new) = result.get("name").and_then(Value::as_str) {
         crate::cmd::text::rename_typing_swatch(s, &name, new);

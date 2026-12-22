@@ -199,6 +199,8 @@ impl Swatch {
 
     /// Whether two swatches are defined alike, whatever their names. A gradient stop that takes
     /// its colour from a swatch is compared by that swatch, not by the colour it last had.
+    /// [`Swatch::overprint`] isn't compared: a spot ink that comes from another document prints on
+    /// the plate of the one here, with this document's setting, rather than on a second plate.
     pub fn same_definition(&self, other: &Swatch) -> bool {
         let (SwatchValue::Gradient { gradient: a }, SwatchValue::Gradient { gradient: b }) = (&self.value, &other.value) else {
             return self.value == other.value;
@@ -292,18 +294,7 @@ fn resolve_depth(swatches: &[Swatch], name: &str, tint: f32, depth: u8) -> Optio
 /// a tint of one, or a gradient that prints no other ink (each stop is one of these or `[Paper]`).
 pub fn overprints_by_default(swatches: &[Swatch], name: &str) -> bool {
     let find = |n: &str| swatches.iter().find(|s| s.name == n);
-    let color = |name: &str| {
-        let mut n = name;
-        // As deep as `resolve` follows tints.
-        for _ in 0..=8 {
-            match find(n) {
-                Some(Swatch { value: SwatchValue::Tint { base, .. }, .. }) => n = base,
-                Some(s) => return s.overprint && s.is_spot(),
-                None => return false,
-            }
-        }
-        false
-    };
+    let color = |n: &str| find(n).and_then(|s| s.color_source(swatches)).is_some_and(|s| s.overprint && s.is_spot());
     match find(name).map(|s| &s.value) {
         Some(SwatchValue::Gradient { gradient }) => {
             let mut stops = gradient.stops.iter().map(|s| s.swatch.as_deref()).filter(|s| *s != Some(PAPER)).peekable();
