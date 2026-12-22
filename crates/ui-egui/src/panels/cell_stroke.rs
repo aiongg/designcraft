@@ -709,7 +709,7 @@ pub(crate) mod framework {
     }
 
     /// `type` names the solid stroke: `"solid"` or `{"kind": "solid"}`.
-    fn is_solid(kind: &Value) -> bool {
+    pub(crate) fn is_solid(kind: &Value) -> bool {
         kind.as_str().or_else(|| kind["kind"].as_str()) == Some("solid")
     }
 
