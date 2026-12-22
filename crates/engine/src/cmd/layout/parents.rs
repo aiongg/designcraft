@@ -233,6 +233,7 @@ pub(super) fn parent_options(s: &mut crate::Session, p: &Value) -> Result<Value>
     if new == info && !pages_changed && !size_changed {
         return Ok(out);
     }
+    let mode = if size_changed { adjust_mode(CMD, p, d)? } else { AdjustMode::Off };
     if new != info && parent_label_taken(d, &new.label(), Some(pi)) {
         return Err(bad(CMD, format!("a parent named {} exists", new.label())));
     }
@@ -263,10 +264,12 @@ pub(super) fn parent_options(s: &mut crate::Session, p: &Value) -> Result<Value>
                 sel.parent_page = Some((id, count - 1));
             }
         }
+        let mut adjusted = None;
         if has_size_param {
             let mut resized = false;
             let sr = designcraft_doc::SpreadRef::Parent(pi);
-            let item_pages = super::pages::spread_item_pages(d, sr);
+            let before = (mode != AdjustMode::Off).then(|| LayoutSnapshot::take(d, mode));
+            let item_pages = super::pages::carried_item_pages(d, sr, before.as_ref());
             let n = d.parents.get(pi).map_or(0, |x| x.pages.len());
             for qi in 0..n {
                 let Some(pg) = d.parents.get(pi).and_then(|x| x.pages.get(qi)) else { continue };
@@ -274,15 +277,17 @@ pub(super) fn parent_options(s: &mut crate::Session, p: &Value) -> Result<Value>
                 let rw = tw.filter(|w| (pg.width - *w).abs() > 1e-6);
                 let rh = th.filter(|h| (pg.height - *h).abs() > 1e-6);
                 if rw.is_some() || rh.is_some() {
-                    super::pages::resize_spread_page_with_owners(d, sr, qi, (rw, rh), 0, &item_pages, None);
+                    super::pages::resize_spread_page_with_owners(d, sr, qi, (rw, rh), 0, &item_pages, before.as_ref());
                     resized = true;
                 }
             }
             if resized {
                 d.sync_parent_margins();
+                let opts = AdjustOptions::from(&d.settings.layout_adjustment);
+                adjusted = before.map(|b| adjust_layout(CMD, d, &b, &opts)).transpose()?;
             }
         }
-        Ok(out)
+        Ok(with_report(out, mode, adjusted))
     })
 }
 
