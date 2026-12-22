@@ -140,6 +140,11 @@ pub(crate) fn open_book(app: &mut DesignApp, p: &Value) -> Result<Value, String>
     open_on(app, target).map(|()| Value::Null)
 }
 
+/// Whether `app.packageBook` would open the dialog now: the book has documents and no package is being made.
+pub(crate) fn can_open_book(app: &DesignApp) -> bool {
+    crate::menus::enabled(app, "app.packageBook") && !running(app)
+}
+
 fn open_on(app: &mut DesignApp, target: Value) -> Result<(), String> {
     if cfg!(target_arch = "wasm32") {
         return Err(tr(app, NEEDS_DESKTOP));

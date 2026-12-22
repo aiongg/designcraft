@@ -468,3 +468,32 @@ fn preflight_book_marks_the_rows_and_leads_to_the_errors() {
     assert_eq!(active_file_name(&h).as_deref(), Some("faulty.designcraft"));
     assert!(shows_panel(&h));
 }
+
+/// The Book panel's package button packages the whole book, or the documents selected in the list and says so.
+#[test]
+fn the_package_button_is_for_the_book_or_its_selected_documents() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = new_app();
+    for name in ["one", "two", "three"] {
+        save_empty(&mut app, dir.path(), &format!("{name}.designcraft"));
+    }
+    app.run("book.new", json!({"path": dir.path().join("book.dcbook")})).unwrap();
+    let mut h = harness(app, panel);
+    kit::steps(&mut h, 3);
+    assert!(kit::disabled(&h, &[Role::Button], "Package Book…", 0), "a book without documents has nothing to package");
+    let paths = ["one", "two", "three"].map(|name| dir.path().join(format!("{name}.designcraft")));
+    h.state_mut().run("book.add", json!({"paths": paths})).unwrap();
+    kit::steps(&mut h, 3);
+
+    kit::click(&mut h, &[Role::Button], "Package Book…", 0);
+    let d = h.state_mut().ui.dialog.take().expect("the Package dialog opens");
+    assert_eq!((d.id.as_str(), d.s("scope")), (crate::package_dialog::ID, "book".to_owned()));
+
+    click_row(&mut h, "two");
+    kit::steps(&mut h, 3);
+    assert!(h.query_by_label("Package Book…").is_none());
+    kit::click(&mut h, &[Role::Button], "Package Selected Documents…", 0);
+    let d = h.state_mut().ui.dialog.take().expect("the Package dialog opens");
+    assert_eq!((d.id.as_str(), d.s("scope")), (crate::package_dialog::ID, "selected".to_owned()));
+    assert_eq!(d.fields["documents"], json!([1]));
+}
