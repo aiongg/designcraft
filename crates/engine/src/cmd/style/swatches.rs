@@ -85,6 +85,7 @@ fn create_in(d: &mut Document, p: &Value) -> Result<(Value, Renames)> {
         // A numbered name isn't the colour's values.
         named: !with_value || name != wanted,
         hidden: false,
+        imported: false,
     });
     Ok((json!({"name": name}), renames))
 }
@@ -96,7 +97,7 @@ fn create_gradient_swatch(d: &mut Document, p: &Value, g: &Value) -> Result<(Val
     let wanted = str_param(p, "name").unwrap_or("New Gradient Swatch");
     let renames = free_name(d, ID, wanted)?;
     let name = Styles::unique_name(|n| d.swatch(n).is_some(), wanted);
-    d.swatches.push(Swatch { name: name.clone(), value: SwatchValue::Gradient { gradient }, locked: false, named: true, hidden: false });
+    d.swatches.push(Swatch { name: name.clone(), value: SwatchValue::Gradient { gradient }, locked: false, named: true, hidden: false, imported: false });
     Ok((json!({"name": name}), renames))
 }
 
@@ -215,6 +216,7 @@ pub(super) fn load_swatches(s: &mut Session, p: &Value) -> Result<Value> {
             at.entry(x.name.clone()).or_insert(i);
         }
         let mut names = FileNames::default();
+        let placed = d.placed_spot_swatches();
         let (mut added, mut replaced) = (0, 0);
         for mut w in incoming {
             // An unnamed color is named by its value, and a name the file already gave gets a number.
@@ -226,11 +228,12 @@ pub(super) fn load_swatches(s: &mut Session, p: &Value) -> Result<Value> {
             }
             w.name = names.unique(std::mem::take(&mut w.name));
             match at.get(&w.name).and_then(|&i| d.swatches.get_mut(i)) {
-                Some(x) if x.locked => {}
+                Some(x) if x.locked || placed.contains(&x.name) => {}
                 Some(x) => {
                     if replace {
                         x.value = w.value;
                         x.hidden = false;
+                        x.imported = false;
                         replaced += 1;
                     }
                 }
@@ -313,6 +316,9 @@ pub(super) fn list_swatch(s: &mut Session, id: &str, name: &str, rename: Option<
         }
         w.hidden = false;
         let Some(new) = rename.filter(|n| *n != name) else { return Ok(json!({"name": name})) };
+        if d.placed_spot_swatches().contains(name) {
+            return Err(from_graphic(id, name));
+        }
         if d.swatches.iter().any(|w| w.name == new) {
             return Err(bad(id, format!("a swatch named `{new}` exists")));
         }
@@ -320,6 +326,7 @@ pub(super) fn list_swatch(s: &mut Session, id: &str, name: &str, rename: Option<
         let w = d.swatches.iter_mut().find(|w| w.name == name).ok_or_else(missing)?;
         w.name = new.to_string();
         w.named = true;
+        w.imported = false;
         d.rename_swatch_refs(name, new);
         Ok(json!({"name": new}))
     })?;
@@ -333,6 +340,11 @@ pub(super) fn list_swatch(s: &mut Session, id: &str, name: &str, rename: Option<
 /// and base, a gradient swatch's type and stops — one undo step. Every use of the swatch follows a rename.
 pub(super) fn swatch_options(s: &mut Session, p: &Value) -> Result<Value> {
     edit_active(s, "swatch.options", p)
+}
+
+/// Refuses to redefine swatch `name`, which a placed graphic defines.
+fn from_graphic(id: &str, name: &str) -> EngineError {
+    bad(id, format!("`{name}` comes from a placed graphic; only its type can be changed. Remove the graphic to edit it."))
 }
 
 fn options_in(d: &mut Document, p: &Value) -> Result<(Value, Renames)> {
@@ -356,6 +368,13 @@ fn options_in(d: &mut Document, p: &Value) -> Result<(Value, Renames)> {
     };
     let base = str_param(p, "base").map(str::to_string);
     let w = d.swatch(&name).cloned().ok_or_else(|| bad(ID, format!("no swatch `{name}`")))?;
+    let renamed = to.as_ref().is_some_and(|t| *t != name) || with_value == Some(true);
+    if (renamed || color.is_some() || tint.is_some() || base.is_some() || p.get("gradient").is_some())
+        && w.imported
+        && d.placed_spot_swatches().contains(&name)
+    {
+        return Err(from_graphic(ID, &name));
+    }
     let mut w2 = w.clone();
     let mut renames = Vec::new();
     if let Some(g) = p.get("gradient") {
@@ -443,6 +462,9 @@ fn options_in(d: &mut Document, p: &Value) -> Result<(Value, Renames)> {
         if w2.name != name && d.swatch(&w2.name).is_some() {
             return Err(bad(ID, format!("a swatch named `{}` exists", w2.name)));
         }
+    }
+    if w2 != w {
+        w2.imported = false;
     }
     let new = w2.name.clone();
     if new != name {
@@ -608,6 +630,7 @@ mod swatch_options_tests {
                 locked: false,
                 named: true,
                 hidden: false,
+                imported: false,
             });
             let st = d.styles_mut();
             if let Some(p) = st.para_mut(designcraft_doc::BASIC_PARAGRAPH) {

@@ -143,6 +143,7 @@ fn export_booklet_inner(doc: &Document, cache: &Cache, opts: &BookletOptions) ->
         #[cfg(test)]
         image_conversions: 0,
         pdfs: HashMap::new(),
+        drawn_pdfs: Vec::new(),
         variants: HashMap::new(),
         kept_layers: HashMap::new(),
         has_optional_content: false,
@@ -217,6 +218,7 @@ fn export_booklet_inner(doc: &Document, cache: &Cache, opts: &BookletOptions) ->
         s.finish();
         page.finish();
     }
+    ex.warn_kept_inks();
     ex.check_placed_versions()?;
     if let Some(error) = ex.layer_error {
         return Err(error);
