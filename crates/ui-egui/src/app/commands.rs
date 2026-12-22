@@ -128,7 +128,10 @@ impl DesignApp {
             {
                 self.paste_notice(dropped, v.get("warnings"))
             }
-            Ok(v) => self.row_start_notice(id, v),
+            Ok(v) => {
+                self.row_start_notice(id, v);
+                self.layout_adjusted_notice(v);
+            }
         }
         self.note_dropped_actions(&r, status_before);
         if r.is_ok() && matches!(id, "file.open" | "file.openIdml" | "file.openBytes") {
