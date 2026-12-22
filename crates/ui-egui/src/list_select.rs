@@ -14,7 +14,7 @@ use craft_ui_widgets::display::{Shade, Text};
 use craft_ui_widgets::list::List;
 use craft_ui_widgets::runtime::focus::{self, FocusTarget};
 use craft_ui_widgets::style::TypeRole;
-use designcraft_doc::{LayerId, StyleKind};
+use designcraft_doc::{LayerId, SpreadId, StyleKind};
 use serde_json::{Value, json};
 
 use crate::panels::styles::StyleRow;
@@ -174,6 +174,14 @@ impl<K: Clone + Eq + Hash> ListSelection<K> {
         self.kept.iter().find(|(kept, ..)| *kept == doc).map_or(&[], |(_, _, order)| order.as_slice())
     }
 
+    /// The selection of `doc` with its lead and anchor, also while the panel shows another document.
+    pub fn selection_of(&self, doc: DocKey) -> Option<&Selection<K>> {
+        if self.doc == Some(doc) {
+            return Some(&self.selection);
+        }
+        self.kept.iter().find(|(kept, ..)| *kept == doc).map(|(_, selection, _)| selection)
+    }
+
     /// The pick order after the list changed the items: keys still selected keep their place, new ones follow in the
     /// order the change listed them (a toggle appends, a range lists from its anchor).
     fn sync(&mut self) {
@@ -206,6 +214,8 @@ pub struct ListSelections {
     /// Layer rows only. What they were picked over, per document, is in `layer_picks`.
     pub layers: ListSelection<LayerId>,
     pub layer_picks: HashMap<DocKey, LayerPick>,
+    /// The Pages panel's parents. [None] is never one of them.
+    pub parents: ListSelection<SpreadId>,
 }
 
 /// What a document's picked layer rows were picked over: the Layers list shows them until either changes.
@@ -244,14 +254,15 @@ impl ListSelections {
         self.swatches.retain_docs(live);
         self.layers.retain_docs(live);
         self.layer_picks.retain(|doc, _| live.contains(doc));
+        self.parents.retain_docs(live);
     }
 
     /// `ui.inspect`'s `listSelections`: the rows of `doc` in pick order (style and swatch names, layer ids) that the
-    /// document still has, also while their panel is hidden. Layer rows count only while their pick holds
+    /// document still has, also while their panel is hidden, and the ids of the picked parents. Layer rows count only while their pick holds
     /// ([`LayerPick::holds`]), as the Layers list shows them.
     pub fn report(&self, doc: Option<&designcraft_engine::DocState>) -> Value {
         let Some(st) = doc else {
-            return json!({"paragraphStyles": [], "characterStyles": [], "objectStyles": [], "cellStyles": [], "tableStyles": [], "swatches": [], "layers": []});
+            return json!({"paragraphStyles": [], "characterStyles": [], "objectStyles": [], "cellStyles": [], "tableStyles": [], "swatches": [], "layers": [], "parents": []});
         };
         let (key, d) = ((st.uid, st.identity_epoch), &*st.doc);
         let over: Vec<u64> = st.selection.items.iter().map(|i| i.0).collect();
@@ -268,6 +279,7 @@ impl ListSelections {
             "tableStyles": styles(&self.table_styles, StyleKind::Table),
             "swatches": self.swatches.keys_of(Some(key)).iter().filter_map(RowKey::swatch).filter(|name| d.swatch(name).is_some()).collect::<Vec<_>>(),
             "layers": self.layers.keys_of(Some(key)).iter().filter(|id| picks_hold && d.layer(**id).is_some()).map(|id| id.0).collect::<Vec<_>>(),
+            "parents": self.parents.keys_of(Some(key)).iter().filter(|id| d.parent_index(**id).is_some()).map(|id| id.0).collect::<Vec<_>>(),
         })
     }
 }

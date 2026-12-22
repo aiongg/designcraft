@@ -126,7 +126,8 @@ pub(super) fn new_parent(s: &mut crate::Session, p: &Value) -> Result<Value> {
     let base = parent_ref(CMD, &s.doc()?.doc, p.get("basedOn"))?.flatten();
     s.edit(|d, _| {
         let prefix = prefix.unwrap_or_else(|| d.next_parent_prefix());
-        let label = designcraft_doc::ParentInfo { prefix: prefix.clone(), name: name.clone(), based_on: None, color_label: None, origin: None }.label();
+        let label =
+            designcraft_doc::ParentInfo { prefix: prefix.clone(), name: name.clone(), based_on: None, color_label: None, origin: None }.label();
         if parent_label_taken(d, &label, None) {
             return Err(bad(CMD, format!("a parent named {label} exists")));
         }

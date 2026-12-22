@@ -506,11 +506,6 @@ pub struct UiState {
     /// The Pages panel's parents part as its divider was last dragged, and the height the two
     /// parts shared then (None: a few rows).
     pub pages_parents_height: Option<[f32; 2]>,
-    /// The parent selected (clicked) in the Pages panel's parents list: what the panel menu's
-    /// Duplicate Parent Spread, Parent Options and Delete Parent act on, with the uid of the
-    /// document it belongs to (a selection never carries over to another document or session).
-    #[serde(skip)]
-    pub pages_selected_parent: Option<(u64, designcraft_doc::SpreadId)>,
     /// Pages selected in the Pages panel for one document (session-only; never carries over to
     /// another document or session).
     #[serde(skip)]
@@ -518,7 +513,8 @@ pub struct UiState {
     /// The part of the Pages panel whose menu's Select by Name was picked, until the panel's next pass arms it.
     #[serde(skip)]
     pub(crate) pages_select_by_name: Option<panels::pages::NamedList>,
-    /// The rows selected in the list panels (styles, swatches, layers), per document (session-only).
+    /// The rows selected in the list panels (styles, swatches, layers) and the parents selected in the Pages panel, per
+    /// document (session-only).
     #[serde(skip)]
     pub lists: crate::list_select::ListSelections,
     /// Which style groups the style panels show open, by kind and group path; a group not here is open (session-only).
@@ -848,7 +844,6 @@ impl Default for UiState {
             hidden_panels: 0,
             skip_delete_pages_warning: false,
             pages_parents_height: None,
-            pages_selected_parent: None,
             pages_selection: None,
             pages_select_by_name: None,
             lists: Default::default(),

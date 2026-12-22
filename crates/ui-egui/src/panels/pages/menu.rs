@@ -4,49 +4,11 @@ use designcraft_doc::SpreadId;
 use serde_json::json;
 
 use super::names::NamedList;
-use super::selection::{select_parent, selected_parent, target_parent};
+use super::parent_acts::{ParentAct, items_state};
+use super::selection::{selected_parents, target_parent};
 use super::spread_rows::{SpreadAct, spread_rows};
-use super::{layout_index, open_create_alternate, open_layout_options, open_panel_options, open_parent_options};
+use super::{layout_index, open_create_alternate, open_layout_options, open_panel_options};
 use crate::DesignApp;
-
-/// One parent command: Duplicate Parent Spread, Parent Options… or Delete Parent.
-#[derive(Clone, Copy, PartialEq)]
-pub(super) enum ParentAction {
-    Duplicate,
-    Options,
-    Delete,
-}
-
-impl ParentAction {
-    const ALL: [ParentAction; 3] = [ParentAction::Duplicate, ParentAction::Options, ParentAction::Delete];
-
-    fn label(self) -> &'static str {
-        match self {
-            ParentAction::Duplicate => "Duplicate Parent Spread",
-            ParentAction::Options => "Parent Options…",
-            ParentAction::Delete => "Delete Parent",
-        }
-    }
-
-    fn run(self, app: &mut DesignApp, doc: &designcraft_doc::Document, id: SpreadId) {
-        match self {
-            ParentAction::Duplicate => {
-                if let Ok(r) = app.run("layout.parents.duplicate", json!({"parent": id.0})) {
-                    select_parent(app, r.get("id").and_then(serde_json::Value::as_u64).map(SpreadId));
-                }
-            }
-            ParentAction::Options => open_parent_options(app, doc, id),
-            ParentAction::Delete => {
-                if app.run("layout.parents.delete", json!({"id": id.0})).is_ok() {
-                    app.views.clear();
-                    if selected_parent(app) == Some(id) {
-                        select_parent(app, None);
-                    }
-                }
-            }
-        }
-    }
-}
 
 /// What Color Label acts on.
 #[derive(Clone)]
@@ -67,8 +29,8 @@ pub(super) enum Act {
         at_end: bool,
     },
     DeletePages(Vec<usize>),
-    NewParent,
-    Parent(ParentAction, SpreadId),
+    /// The parents' own commands, and those that make parents or hide their items.
+    Parent(ParentAct),
     ApplyParent(Vec<usize>),
     /// A command on a page's parent items: Override All, Remove All Local Overrides, Detach All.
     PageCommand {
@@ -123,10 +85,7 @@ impl Act {
                     let _ = crate::dialogs::delete_pages(app, pages);
                 }
             }
-            Act::NewParent => {
-                crate::menus::activate(app, "layout.parents.new", &serde_json::Value::Null);
-            }
-            Act::Parent(action, id) => action.run(app, doc, id),
+            Act::Parent(act) => act.run(app, doc),
             Act::ApplyParent(pages) => {
                 crate::dialogs::open_apply_parent(app, &pages);
             }
@@ -264,39 +223,73 @@ pub(super) fn layout_entries(lang: &str, count: usize, k: usize) -> Vec<MenuEntr
     ]
 }
 
-/// The parent commands. `target` set: each acts on that parent (named in the entry when `named`); unset: each is a
-/// submenu of the parents.
-pub(super) fn parent_entries(lang: &str, doc: &designcraft_doc::Document, target: Option<SpreadId>, named: bool) -> Vec<MenuEntry> {
+/// The parent commands in their menu order: New Parent…, then Parent Options…, Duplicate and Delete for the parents
+/// `on`, named in the entries when `named`. With none, each is a submenu of the parents.
+fn parent_entries(lang: &str, doc: &designcraft_doc::Document, on: &[SpreadId], named: bool) -> Vec<MenuEntry> {
     let tr = |label: &str| crate::i18n::tr(lang, label).to_owned();
     let label_of = |id: SpreadId| doc.parent_index(id).and_then(|i| doc.parents.get(i)).and_then(|p| p.parent.as_ref()).map(|i| i.label());
-    let mut entries = vec![MenuEntry::item(tr("New Parent…"), Act::NewParent)];
-    for action in ParentAction::ALL {
-        let label = tr(action.label());
-        entries.push(match target {
-            Some(id) => {
-                let shown = match label_of(id) {
-                    Some(name) if named => format!("{} “{name}”", label.trim_end_matches('…')) + if label.ends_with('…') { "…" } else { "" },
-                    _ => label,
-                };
-                MenuEntry::item(shown, Act::Parent(action, id))
-            }
-            None => MenuEntry::Sub {
-                label: label.trim_end_matches('…').to_owned(),
-                enabled: !doc.parents.is_empty(),
-                items: doc
-                    .parents
-                    .iter()
-                    .filter_map(|p| p.parent.as_ref().map(|info| MenuEntry::item(info.label(), Act::Parent(action, p.id))))
-                    .collect(),
-            },
-        });
+    let acts: [(&str, fn(SpreadId) -> ParentAct); 3] = [
+        ("Parent Options…", ParentAct::Options),
+        ("Duplicate Parent Spread", |id| ParentAct::Duplicate(vec![id])),
+        ("Delete Parent Spread", |id| ParentAct::Delete(vec![id])),
+    ];
+    let one = |act: ParentAct, label: &str| MenuEntry::item(label, Act::Parent(act));
+    let mut entries = vec![one(ParentAct::New, &tr("New Parent…"))];
+    match on {
+        [] => entries.extend(acts.map(|(label, act)| MenuEntry::Sub {
+            label: tr(label).trim_end_matches('…').to_owned(),
+            enabled: !doc.parents.is_empty(),
+            items: doc.parents.iter().filter_map(|p| p.parent.as_ref().map(|info| one(act(p.id), &info.label()))).collect(),
+        })),
+        [id] => entries.extend(acts.map(|(label, act)| {
+            let label = tr(label);
+            let shown = match label_of(*id) {
+                Some(name) if named => format!("{} “{name}”", label.trim_end_matches('…')) + if label.ends_with('…') { "…" } else { "" },
+                _ => label,
+            };
+            one(act(*id), &shown)
+        })),
+        [first, ..] => {
+            let single = |label: &str, act: ParentAct| MenuEntry::Item {
+                label: tr(label),
+                enabled: false,
+                check: None,
+                hint: Some(tr("Select one parent.")),
+                act: Act::Parent(act),
+            };
+            entries.push(single("Parent Options…", ParentAct::Options(*first)));
+            entries.push(single("Duplicate Parent Spread", ParentAct::Duplicate(on.to_vec())));
+            entries.push(one(ParentAct::Delete(on.to_vec()), &tr("Delete Parent Spreads")));
+        }
     }
     entries
 }
 
-/// The entries of parent `id`'s menu in the parents list.
-pub(super) fn parent_menu_entries(lang: &str, doc: &designcraft_doc::Document, id: SpreadId) -> Vec<MenuEntry> {
-    let mut entries = parent_entries(lang, doc, Some(id), false);
+/// Hide Parent Items, or Show Parent Items when none of the spreads of `target` shows them.
+fn items_entry(lang: &str, doc: &designcraft_doc::Document, target: LabelTarget) -> MenuEntry {
+    let (enabled, shows) = items_state(doc, &target);
+    let reason = match &target {
+        LabelTarget::Pages(_) => "None of these pages has a parent.",
+        LabelTarget::Parent(_) => "This parent is not based on another one.",
+    };
+    MenuEntry::Item {
+        label: crate::i18n::tr(lang, if shows { "Hide Parent Items" } else { "Show Parent Items" }).to_owned(),
+        enabled,
+        check: None,
+        hint: (!enabled).then(|| crate::i18n::tr(lang, reason).to_owned()),
+        act: Act::Parent(ParentAct::Items { target, show: !shows }),
+    }
+}
+
+/// The entries of parent `id`'s menu in the parents list. On one of several selected parents, they act on all of them.
+pub(super) fn parent_menu_entries(app: &DesignApp, doc: &designcraft_doc::Document, id: SpreadId) -> Vec<MenuEntry> {
+    let lang = app.ui.language.as_str();
+    let tr = |label: &str| crate::i18n::tr(lang, label).to_owned();
+    let selected = selected_parents(app);
+    let on = if selected.contains(&id) { selected } else { vec![id] };
+    let mut entries = parent_entries(lang, doc, &on, false);
+    entries.push(MenuEntry::item(tr("Select Unused Parents"), Act::Parent(ParentAct::SelectUnused)));
+    entries.push(items_entry(lang, doc, LabelTarget::Parent(id)));
     entries.push(MenuEntry::Sep);
     entries.push(page_attributes(lang, doc, LabelTarget::Parent(id)));
     entries.extend(select_by_name_entries(lang, NamedList::Parents));
@@ -384,7 +377,6 @@ pub(super) fn page_entries(
         entries.push(MenuEntry::item(tr("Delete Spread"), Act::DeletePages(spread_pages)).enabled(allow_delete));
     }
     entries.push(MenuEntry::Sep);
-    entries.extend(parent_entries(lang, doc, target_parent(app, doc), true));
     // Only the panel menu with no page selected gives these: a parent selected or shown then takes the label.
     let label_target = match target_parent(app, doc) {
         Some(id) if apply_parent_pages.is_some() => LabelTarget::Parent(id),
@@ -392,15 +384,20 @@ pub(super) fn page_entries(
     };
     let apply_parent_pages = apply_parent_pages.unwrap_or_else(|| target_pages.clone());
     entries.push(MenuEntry::item(tr("Apply Parent to Pages…"), Act::ApplyParent(apply_parent_pages)));
-    entries.push(MenuEntry::item(tr("Override All Parent Page Items"), Act::PageCommand { id: "layout.overrideParentItems", page: abs }));
-    entries.push(MenuEntry::Sub {
-        label: tr("Parent Pages"),
-        enabled: true,
-        items: [("layout.removeOverrides", "Remove All Local Overrides"), ("layout.detachAll", "Detach All Objects from Parent")]
-            .into_iter()
-            .map(|(id, label)| MenuEntry::item(tr(label), Act::PageCommand { id, page: abs }))
-            .collect(),
-    });
+    let mut parents = parent_entries(lang, doc, &selected_parents(app), true);
+    parents.push(MenuEntry::item(tr("Save As Parent"), Act::Parent(ParentAct::FromPages(target_pages.clone()))));
+    parents.push(MenuEntry::item(tr("Select Unused Parents"), Act::Parent(ParentAct::SelectUnused)));
+    parents.push(items_entry(lang, doc, LabelTarget::Pages(target_pages.clone())));
+    parents.push(MenuEntry::Sep);
+    parents.extend(
+        [
+            ("layout.overrideParentItems", "Override All Parent Page Items"),
+            ("layout.removeOverrides", "Remove All Local Overrides"),
+            ("layout.detachAll", "Detach All Objects from Parent"),
+        ]
+        .map(|(id, label)| MenuEntry::item(tr(label), Act::PageCommand { id, page: abs })),
+    );
+    entries.push(MenuEntry::Sub { label: tr("Parent Pages"), enabled: true, items: parents });
     entries.push(MenuEntry::Sep);
     entries.extend(layout_entries(lang, layouts.len(), layout_index(layouts, abs)));
     entries.push(MenuEntry::item(tr("Numbering & Section Options…"), Act::Section(abs)));

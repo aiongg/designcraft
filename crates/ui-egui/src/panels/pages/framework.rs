@@ -12,6 +12,7 @@ use std::ops::Range;
 use craft_behavior::{
     CursorIcon, CursorPriority, DisplayOrder, ItemSource, Metrics, PointerButton, PressPhase, Selection, SelectionChange, Sense, SizeHint,
 };
+use craft_keymap::{Chord, Key};
 use craft_ui_panels::sections::DropAction;
 use craft_ui_widgets::buttons::{Button, IconButton};
 use craft_ui_widgets::contract::overlay::Anchor;
@@ -37,6 +38,8 @@ use super::flow::{HEAD_H, flow};
 use super::island::{ShownLabel, shown_label};
 use super::label_bar::{BAR_H, LabelBar};
 use super::menu::{Checked, go_to_page_clicked};
+use super::parent_acts::{self, alt_click};
+use super::selection::{clicked_parents, pick_parents, selected_parents};
 use super::spread_drop::{PageDrop, SpreadDropTarget, TrailingDropTarget, apply_drop, single_spread_copyable};
 use super::state_icons::{self, Slots, StateIcon, paint_slots};
 use super::{
@@ -108,6 +111,8 @@ pub(super) struct PageCellOutput {
     pub dropped: Option<(PageDrag, DropOperation)>,
     /// How far a handle was dragged in this pass.
     pub moved: Option<f32>,
+    /// Delete or Backspace was pressed on a cell that takes them.
+    pub delete: bool,
 }
 
 impl Outcome for PageCellOutput {
@@ -160,6 +165,10 @@ pub(super) struct PageCell<'a> {
     click: Option<Click>,
     dropped: Option<(PageDrag, DropOperation)>,
     moved: Option<f32>,
+    /// A press with Alt is a click of its own kind, which starts no drag.
+    alt_presses: bool,
+    deletable: bool,
+    delete: bool,
     follow: bool,
     /// A chosen cell is filled with the selection colour: how far it is inset from the cell's rect, and its corner radius.
     fills: Option<(Vec2, u8)>,
@@ -179,6 +188,9 @@ impl<'a> PageCell<'a> {
             click: None,
             dropped: None,
             moved: None,
+            alt_presses: false,
+            deletable: false,
+            delete: false,
             follow: false,
             fills: None,
         }
@@ -216,6 +228,18 @@ impl<'a> PageCell<'a> {
     /// press for Select by Name.
     pub(super) fn drags(mut self, naming: Naming, payload: PageDrag, name: impl Into<Label>) -> Self {
         self.drag = (!naming.held).then(|| (payload, name.into()));
+        self
+    }
+
+    /// A press with Alt starts no drag: the panel reads its click.
+    pub(super) fn presses_with_alt(mut self) -> Self {
+        self.alt_presses = true;
+        self
+    }
+
+    /// Delete and Backspace on the focused cell are reported.
+    pub(super) fn deletable(mut self) -> Self {
+        self.deletable = true;
         self
     }
 
@@ -290,7 +314,9 @@ impl Component for PageCell<'_> {
             PressPhase::DragStart { start, pos, .. } if start.button == PointerButton::Primary => {
                 if self.kind == Kind::Handle {
                     self.moved = Some(pos.y - start.origin.y);
-                } else if let Some((payload, name)) = self.drag.clone() {
+                } else if let Some((payload, name)) = self.drag.clone()
+                    && !(self.alt_presses && craft_ui_widgets::runtime::pointer::mods(&cx.ctx).alt)
+                {
                     cx.start_drag(payload, DragPreview::Badge(name));
                 }
             }
@@ -303,6 +329,13 @@ impl Component for PageCell<'_> {
         if let Some(activation) = cx.activation() {
             let double = !activation.by_key && matches!(phase, PressPhase::Release { start, .. } if start.clicks == 2);
             self.click = Some(Click { double, by_key: activation.by_key, mods: activation.mods });
+        }
+        if self.deletable {
+            for key in [Key::Delete, Key::Backspace] {
+                let chord = Chord::plain(key);
+                cx.claim(chord);
+                self.delete |= cx.take_claimed(chord);
+            }
         }
         if let Some((accepts, allow_copy)) = self.takes {
             let target = OnCell { rect: cx.rect, accepts, allow_copy, over: std::cell::Cell::new(false) };
@@ -334,7 +367,7 @@ impl Component for PageCell<'_> {
     }
 
     fn finish(self, cx: Cx<'_, Self>) -> PageCellOutput {
-        PageCellOutput { response: cx.response.clone(), click: self.click, dropped: self.dropped, moved: self.moved }
+        PageCellOutput { response: cx.response.clone(), click: self.click, dropped: self.dropped, moved: self.moved, delete: self.delete }
     }
 }
 
@@ -536,10 +569,14 @@ fn divider(app: &mut DesignApp, ui: &mut Ui, p: &Plan) {
 // Parents
 
 fn parents(app: &mut DesignApp, ui: &mut Ui, doc: &designcraft_doc::Document, p: &mut Plan) {
+    let section = Rect::from_min_size(ui.cursor().min, vec2(ui.available_width(), p.parents_h));
     if p.opts.parents_vertical {
         parents_list(app, ui, doc, p);
     } else {
         parent_tiles(app, ui, doc, p);
+    }
+    if let Some(pages) = parent_acts::take_spreads(app, ui, doc, section) {
+        parent_acts::from_pages(app, &pages);
     }
 }
 
@@ -549,6 +586,15 @@ enum ParentKey {
     None,
     Parent(SpreadId),
     New,
+}
+
+impl ParentKey {
+    fn parent(&self) -> Option<SpreadId> {
+        match self {
+            ParentKey::Parent(id) => Some(*id),
+            ParentKey::None | ParentKey::New => None,
+        }
+    }
 }
 
 /// The rows of the parents list.
@@ -584,7 +630,8 @@ impl ItemSource<ParentKey> for ParentRows {
 }
 
 /// The parents as a list: [None] and each parent with its icon at the end, and the New Parent row. A click picks a
-/// parent, a double click edits it, a drag carries it to a page, and its menu is the parent commands.
+/// parent (Shift a range, Cmd one more), with Alt it applies the parent or bases the selected one on it; a double click
+/// edits it, a drag carries it to a page, and its menu is the parent commands.
 fn parents_list(app: &mut DesignApp, ui: &mut Ui, doc: &designcraft_doc::Document, p: &Plan) {
     let ctx = ui.ctx().clone();
     let lang = app.ui.language.clone();
@@ -600,30 +647,36 @@ fn parents_list(app: &mut DesignApp, ui: &mut Ui, doc: &designcraft_doc::Documen
     keys.push(ParentKey::New);
     names.push(None);
     let source = ParentRows { keys, names, row_h: p.row_h };
-    let active = p.rows.iter().find_map(|row| {
-        let (_, id) = row.parent?;
-        row.chosen(p).then_some(ParentKey::Parent(id))
-    });
-    let mut selected = active.map_or_else(Selection::default, Selection::single);
+    let was = p.parents.clone();
+    let as_key = |id: SpreadId| ParentKey::Parent(id);
+    let mut selected = Selection::new(was.items.iter().copied().map(as_key).collect(), was.lead.map(as_key), was.anchor.map(as_key));
     let by_name = ByName::begin(app, ui, NamedList::Parents, p.parents_h);
     let rect = by_name.rect;
     let new_label = tr("New Parent");
     let drag_pages = p.selected_pages.clone();
+    // A press with Alt acts on the parent: it starts no drag.
+    let mods = craft_ui_widgets::runtime::pointer::mods(&ctx);
+    let drags = !by_name.held && !mods.alt;
     let mut out = ui
         .scope_builder(UiBuilder::new().max_rect(rect), |ui| {
             ui.set_min_size(rect.size());
             let mut list = List::<ParentKey>::new(tr("Parent Pages"))
                 .id(by_name.list)
-                .select(SelectMode::Single)
+                .select(SelectMode::Multi)
                 .arrows_select(true)
+                .deletable(true)
                 .type_ahead(by_name.armed())
                 .sizing(Sizing::Fill)
                 .selection(Bind::bound(&mut selected));
-            if !by_name.held {
-                list = list.drag_payload(move |drag: &ListDrag<ParentKey>| match drag.grabbed {
-                    ParentKey::None => Some(PageDrag::Parent { parent: None, pages: drag_pages.clone() }),
-                    ParentKey::Parent(id) => Some(PageDrag::Parent { parent: Some(id), pages: drag_pages.clone() }),
-                    ParentKey::New => None,
+            if drags {
+                list = list.drag_payload(move |drag: &ListDrag<ParentKey>| {
+                    let parent = match drag.grabbed {
+                        ParentKey::None => None,
+                        ParentKey::Parent(id) => Some(id),
+                        ParentKey::New => return None,
+                    };
+                    let all = drag.keys.iter().filter_map(ParentKey::parent).collect();
+                    Some(PageDrag::Parent { parent, all, pages: drag_pages.clone() })
                 });
             }
             list.show_items(ui, &source, &mut |key, _| {
@@ -647,42 +700,56 @@ fn parents_list(app: &mut DesignApp, ui: &mut Ui, doc: &designcraft_doc::Documen
         out.events.clear();
     }
     by_name.end(ui);
-    let mut picked = None;
-    let mut edit = None;
+    let rows: Vec<SpreadId> = p.rows.iter().filter_map(|row| row.parent.map(|(_, id)| id)).collect();
+    let (keyed, plain) = (out.activation_clicks == 0, !(mods.shift || mods.cmd || mods.alt));
     let mut menu = None;
-    // An arrow key that moves the selection over New Parent does not make a parent; a click or Enter on it does.
-    let by_keys = out.events.iter().any(|event| matches!(event, CollectionEvent::LeadMoved { by: LeadSource::Keys, .. }));
     for event in out.events {
         match event {
-            CollectionEvent::Selection { change: SelectionChange::Set(keys), .. } => {
-                if let Some(key) = keys.last().copied().filter(|key| !(by_keys && *key == ParentKey::New)) {
-                    picked = Some(key);
+            CollectionEvent::Selection { change, mods, .. } if mods.alt && !mods.cmd => {
+                if let Some(key) = changed_key(&change).filter(|key| *key != ParentKey::New) {
+                    alt_click(app, doc, &p.selected_pages, key.parent());
                 }
             }
-            CollectionEvent::Activate(key) => {
-                picked = Some(key);
-                edit = Some(key);
+            CollectionEvent::Picked { key, mods } if mods.alt && !mods.cmd => alt_click(app, doc, &p.selected_pages, key.parent()),
+            CollectionEvent::Selection { change, by, mods: picked } => {
+                let by_keys = matches!(by, LeadSource::Keys);
+                match (changed_key(&change), &change) {
+                    // An arrow key that moves the selection over New Parent does not make a parent; a click, Space or
+                    // Enter on it does.
+                    (Some(ParentKey::New), SelectionChange::Set(_)) if by_keys => {}
+                    (Some(ParentKey::New), _) if !(picked.shift || picked.cmd) => new_parent(app),
+                    (Some(ParentKey::None), change)
+                        if !(picked.shift || picked.cmd) && !matches!(change, SelectionChange::Set(keys) if keys.len() > 1) =>
+                    {
+                        select_parent(app, None);
+                        clear_page_selection(app);
+                    }
+                    // Space picks the parent alone, as a click does; with Cmd it toggles it.
+                    (Some(ParentKey::Parent(id)), SelectionChange::Toggle(_)) if by_keys && !mods.cmd => select_parent(app, Some(id)),
+                    _ => {
+                        let items = selected.items.iter().filter_map(ParentKey::parent).collect();
+                        let end = |key: Option<ParentKey>| key.as_ref().and_then(ParentKey::parent);
+                        pick_parents(app, Selection::new(items, end(selected.lead), end(selected.anchor)));
+                    }
+                }
+            }
+            CollectionEvent::Picked { key: ParentKey::Parent(id), .. } => select_parent(app, Some(id)),
+            CollectionEvent::Activate(ParentKey::New) if keyed => new_parent(app),
+            CollectionEvent::Activate(key) if keyed && mods.alt && !mods.cmd => alt_click(app, doc, &p.selected_pages, key.parent()),
+            CollectionEvent::Activate(ParentKey::Parent(id)) if plain => {
+                select_parent(app, Some(id));
+                let _ = app.run("layout.parents.edit", json!({"on": true, "parent": id.0}));
+            }
+            CollectionEvent::Activate(ParentKey::Parent(id)) if keyed && !mods.alt => {
+                pick_parents(app, clicked_parents(&was, &rows, id, (mods.shift, mods.cmd)));
+            }
+            CollectionEvent::Delete(keys) => {
+                let ids: Vec<SpreadId> = keys.iter().filter_map(ParentKey::parent).collect();
+                parent_acts::delete(app, &ids);
             }
             CollectionEvent::ContextMenu(request) => menu = Some(request),
             _ => {}
         }
-    }
-    match picked {
-        Some(ParentKey::None) => {
-            select_parent(app, None);
-            clear_page_selection(app);
-        }
-        Some(ParentKey::Parent(id)) => select_parent(app, Some(id)),
-        // New Parent in one click: the next free prefix (B, C…), named Parent.
-        Some(ParentKey::New) => {
-            if let Ok(made) = app.run("layout.parents.new", json!({})) {
-                select_parent(app, made.get("id").and_then(serde_json::Value::as_u64).map(SpreadId));
-            }
-        }
-        None => {}
-    }
-    if let Some(ParentKey::Parent(id)) = edit {
-        let _ = app.run("layout.parents.edit", json!({"on": true, "parent": id.0}));
     }
     // The menu of the parent a context request named hangs where the request was made until it closes.
     let menu_id = out.response.id.with("parent-menu");
@@ -699,13 +766,29 @@ fn parents_list(app: &mut DesignApp, ui: &mut Ui, doc: &designcraft_doc::Documen
             .opened_by(&out.response, Trigger::Manual)
             .anchor(Anchor::Point(at))
             .open(Bind::bound(&mut open))
-            .show(ui, |ui, _| menu_rows(ui, &parent_menu_entries(&lang, doc, id), &mut chosen));
+            .show(ui, |ui, _| menu_rows(ui, &parent_menu_entries(app, doc, id), &mut chosen));
         if !open || chosen.is_some() {
             ctx.data_mut(|d| d.remove_temp::<(SpreadId, Pos2)>(menu_id));
         }
         if let Some(act) = chosen {
             act.run(app, doc, &p.layouts);
         }
+    }
+}
+
+/// The row a selection change names: the one clicked, or the one a range ends at.
+fn changed_key(change: &SelectionChange<ParentKey>) -> Option<ParentKey> {
+    match change {
+        SelectionChange::Set(keys) => keys.last().copied(),
+        SelectionChange::Toggle(key) => Some(*key),
+        _ => None,
+    }
+}
+
+/// New Parent in one click: the next free prefix (B, C…), named Parent.
+fn new_parent(app: &mut DesignApp) {
+    if let Ok(made) = app.run("layout.parents.new", json!({})) {
+        select_parent(app, made.get("id").and_then(serde_json::Value::as_u64).map(SpreadId));
     }
 }
 
@@ -716,7 +799,9 @@ fn parent_tiles(app: &mut DesignApp, ui: &mut Ui, doc: &designcraft_doc::Documen
     let mut by_name = ByName::begin(app, ui, NamedList::Parents, p.parents_h);
     // As in the list, [None] has no name to type.
     let label = |at: usize| p.rows.get(at).filter(|row| row.parent.is_some()).map(|row| row.label.clone()).unwrap_or_default();
-    let named = by_name.typed(ui, "Parent Pages", p.rows.len(), label, || p.rows.iter().position(|row| row.chosen(p)));
+    let named = by_name.typed(ui, "Parent Pages", p.rows.len(), label, || {
+        p.rows.iter().position(|row| row.parent.is_some_and(|(_, id)| p.parents.lead == Some(id)))
+    });
     if let Some(row) = named.and_then(|at| p.rows.get(at)) {
         select_parent(app, row.parent.map(|(_, id)| id));
         by_name.say_selected(ui, &row.label);
@@ -749,11 +834,8 @@ fn parent_tiles(app: &mut DesignApp, ui: &mut Ui, doc: &designcraft_doc::Documen
         }
         let (_, new) = ui.allocate_space(vec2(ui.available_width(), NEW_PARENT_H));
         let label = crate::i18n::tr(&lang, "New Parent").to_owned();
-        if Button::new(label).id_salt("pages_new_parent").variant(Variant::GHOST).show_at(ui, new).clicked()
-            && !p.tiles_naming.held
-            && let Ok(made) = app.run("layout.parents.new", json!({}))
-        {
-            select_parent(app, made.get("id").and_then(serde_json::Value::as_u64).map(SpreadId));
+        if Button::new(label).id_salt("pages_new_parent").variant(Variant::GHOST).show_at(ui, new).clicked() && !p.tiles_naming.held {
+            new_parent(app);
         }
     });
     by_name.end(ui);
@@ -770,8 +852,15 @@ fn parent_tile(app: &mut DesignApp, ui: &mut Ui, doc: &designcraft_doc::Document
     let (hover_fill, ink) = (t.hover, t.text_strong);
     let cell = described(PageCell::button(row.label.clone()), std::mem::take(&mut icon.told));
     let held = p.tiles_naming.held;
+    // The selected parents go together, in list order.
+    let all = match id {
+        Some(_) if active => p.rows.iter().filter(|row| row.chosen(p)).filter_map(|row| row.parent.map(|(_, id)| id)).collect(),
+        _ => id.into_iter().collect(),
+    };
     let out = cell
-        .drags(p.tiles_naming, PageDrag::Parent { parent: id, pages: p.selected_pages.clone() }, row.label.clone())
+        .drags(p.tiles_naming, PageDrag::Parent { parent: id, all, pages: p.selected_pages.clone() }, row.label.clone())
+        .presses_with_alt()
+        .deletable()
         .id_salt(("pages_parent", id.map(|id| id.0)))
         .chosen(active)
         .fills_selection(Vec2::ZERO, 0)
@@ -787,18 +876,32 @@ fn parent_tile(app: &mut DesignApp, ui: &mut Ui, doc: &designcraft_doc::Document
         })
         .show_at(ui, tile);
     if let Some(click) = out.click.filter(|_| !held) {
-        select_parent(app, id);
-        if id.is_none() {
+        let mods = click.mods;
+        if mods.alt && !mods.cmd {
+            // The second click of a double click is not another one.
+            if !click.double {
+                alt_click(app, doc, &p.selected_pages, id);
+            }
+        } else if let Some(id) = id {
+            let rows: Vec<SpreadId> = p.rows.iter().filter_map(|row| row.parent.map(|(_, id)| id)).collect();
+            pick_parents(app, clicked_parents(&p.parents, &rows, id, (mods.shift, mods.cmd)));
+            if click.double && !(mods.shift || mods.cmd) {
+                let _ = app.run("layout.parents.edit", json!({"on": true, "parent": id.0}));
+            }
+        } else if !(mods.shift || mods.cmd) {
+            select_parent(app, None);
             clear_page_selection(app);
         }
-        if click.double
-            && let Some(id) = id
-        {
-            let _ = app.run("layout.parents.edit", json!({"on": true, "parent": id.0}));
-        }
+    }
+    if out.delete
+        && !held
+        && let Some(id) = id
+    {
+        let ids = if active { p.parents.items.clone() } else { vec![id] };
+        parent_acts::delete(app, &ids);
     }
     if let Some(id) = id
-        && let Some(act) = context_menu(ui, crate::i18n::tr(lang, "Parent Pages").to_owned(), &out.response, || parent_menu_entries(lang, doc, id))
+        && let Some(act) = context_menu(ui, crate::i18n::tr(lang, "Parent Pages").to_owned(), &out.response, || parent_menu_entries(app, doc, id))
     {
         act.run(app, doc, &p.layouts);
     }
@@ -1183,7 +1286,7 @@ fn page(app: &mut DesignApp, ui: &mut Ui, doc: &designcraft_doc::Document, p: &P
             }
         }
     }
-    if let Some((PageDrag::Parent { parent, pages }, _)) = out.dropped {
+    if let Some((PageDrag::Parent { parent, pages, .. }, _)) = out.dropped {
         *drop = Some(PageDrop::ApplyParent { parent, pages, target: abs });
     }
     let label = crate::i18n::tr(&app.ui.language, "Pages").to_owned();
@@ -1279,6 +1382,18 @@ enum SizePick {
 
 /// An action of the footer.
 fn footer_button(ui: &mut Ui, icon: &'static str, selected: bool, enabled: bool, label: &str, id: egui::Id, popup: bool) -> egui::Response {
+    footer_button_with_tip(ui, icon, (selected, enabled), (label, label), id, popup)
+}
+
+/// [`footer_button`] with a tooltip that says more than its name.
+fn footer_button_with_tip(
+    ui: &mut Ui,
+    icon: &'static str,
+    (selected, enabled): (bool, bool),
+    (label, tip): (&str, &str),
+    id: egui::Id,
+    popup: bool,
+) -> egui::Response {
     let mut button = IconButton::new(IconSpec::svg(crate::icons::id(icon)))
         .label(label.to_owned())
         .id(id)
@@ -1286,7 +1401,7 @@ fn footer_button(ui: &mut Ui, icon: &'static str, selected: bool, enabled: bool,
         .variant(Variant::GHOST)
         .enabled(enabled)
         .selected(selected)
-        .tooltip(label.to_owned());
+        .tooltip(tip.to_owned());
     if popup {
         button = button.popup(PopupKind::Menu);
     }
@@ -1324,6 +1439,8 @@ fn footer_contents(app: &mut DesignApp, ui: &mut Ui, doc: &designcraft_doc::Docu
     let explicit = explicit_selection(app, doc);
     let delete_targets: Vec<usize> = explicit.clone().unwrap_or_else(|| vec![cur]);
     let can_delete = !delete_targets.is_empty();
+    // With parents selected and no page, the trash is theirs.
+    let parents = if explicit.as_ref().is_none_or(Vec::is_empty) { selected_parents(app) } else { Vec::new() };
     let fallback_targets: Vec<usize> = explicit.filter(|v| !v.is_empty()).unwrap_or_else(|| vec![cur]);
     // A page has an absolute index: retire held input when its document, revision or current-page target changes.
     let target = app.session.active().map(|st| (st.uid, st.identity_epoch, st.revision, st.editing_parents));
@@ -1338,14 +1455,22 @@ fn footer_contents(app: &mut DesignApp, ui: &mut Ui, doc: &designcraft_doc::Docu
             .replace("{spreads}", &doc.spreads.len().to_string());
         Text::new(counts).role(TypeRole::Caption).shade(Shade::Muted).show(ui);
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if footer_button(ui, "trash", false, can_delete, &tr("Delete selected pages"), footer_id.with("trash"), false).clicked() && can_delete {
+            if !parents.is_empty() {
+                if footer_button(ui, "trash", false, true, &tr("Delete selected parents"), footer_id.with("trash-parents"), false).clicked() {
+                    parent_acts::delete(app, &parents);
+                }
+            } else if footer_button(ui, "trash", false, can_delete, &tr("Delete selected pages"), footer_id.with("trash"), false).clicked()
+                && can_delete
+            {
                 let _ = crate::dialogs::delete_pages(app, delete_targets.clone());
             }
-            // Create new page; pages dropped on it are duplicated at the end of the document.
+            // Create new page; pages dropped on it are duplicated at the end of the document, parents after the last one.
             let create = tr("Create new page");
-            let shown = DropAction::new(|payload: &PageDrag| matches!(payload, PageDrag::Pages(_)))
+            let mac = ui.ctx().os() == egui::os::OperatingSystem::Mac;
+            let tip = tr(if mac { "Create new page. Cmd-click: new parent." } else { "Create new page. Ctrl-click: new parent." });
+            let shown = DropAction::new(|payload: &PageDrag| !matches!(payload, PageDrag::Parent { parent: None, .. }))
                 .id(footer_id.with("plus-drop"))
-                .show(ui, |ui, _| footer_button(ui, "plus", dragging, true, &create, footer_id.with("plus"), false));
+                .show(ui, |ui, _| footer_button_with_tip(ui, "plus", (dragging, true), (&create, &tip), footer_id.with("plus"), false));
             let plus = shown.inner.unwrap_or_else(|| shown.output.response.clone());
             match shown.output.dropped {
                 Some(PageDrag::Pages(pages)) => {
@@ -1362,9 +1487,11 @@ fn footer_contents(app: &mut DesignApp, ui: &mut Ui, doc: &designcraft_doc::Docu
                         }
                     }
                 }
-                Some(PageDrag::Parent { .. }) => {}
+                Some(PageDrag::Parent { all, .. }) => parent_acts::duplicate(app, &all),
                 None => {
-                    if plus.clicked() {
+                    if plus.clicked() && craft_ui_widgets::runtime::pointer::mods(ui.ctx()).cmd {
+                        super::open_new_parent(app);
+                    } else if plus.clicked() {
                         let after = fallback_targets.last().copied().unwrap_or(cur);
                         super::add_pages(app, after, 1);
                     }

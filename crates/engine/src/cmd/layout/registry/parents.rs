@@ -45,8 +45,8 @@ pub(super) fn specs() -> Vec<CommandSpec> {
         ),
         cmd!(
             "layout.parents.delete",
-            "Delete Parent",
-            [],
+            "Delete Parent Spread",
+            ["Layout", "Pages"],
             None,
             "{id?: parent spread id | ids?: [parent spread ids] (one of the two)} — unapply the parents and keep local overrides as ordinary items; an unknown id deletes nothing → {deleted, unapplied: how many document pages had one of them}",
             has_doc,
@@ -54,8 +54,8 @@ pub(super) fn specs() -> Vec<CommandSpec> {
         ),
         cmd!(
             "layout.pages.parentItems",
-            "Hide Parent Items",
-            [],
+            "Hide or Show Parent Items",
+            ["Layout", "Pages"],
             None,
             "{pages?: [0-based page indices] | 1-based range string (\"1-5, 8\", \"8-\", \"all\"), parent?: id|\"A-Parent\"|\"A\" (one of pages and parent), show: bool} — hide or show the parent's items on every page of the pages' spreads, or on the parent's own pages those of the parent it is based on; the pages keep their parent, margins and overrides → {changed: how many spreads changed}",
             has_doc,
