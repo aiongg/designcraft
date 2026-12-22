@@ -8,7 +8,7 @@ use designcraft_doc::{Document, ItemId, SpreadRef};
 use serde::Serialize;
 
 use super::objects::{Object, walk_objects};
-use super::scope::overlap;
+use super::scope::{overlap, with_stroke};
 use super::{Issue, Scope, info};
 
 /// The pages `text` names (0-based) in `d`, as the Print dialog reads a range. `None` is every
@@ -65,7 +65,7 @@ fn pages_of_items(d: &Document, cache: &Cache, issues: &[Issue]) -> HashMap<Item
     super::walk_items(d, &mut |at, it, parent| {
         let SpreadRef::Doc(si) = at else { return };
         let Some(sp) = d.spreads.get(si).filter(|_| wanted.contains(&it.id)) else { return };
-        let (first, bounds) = (d.first_page_of_spread(si), parent.transform_rect_bbox(it.bounds()));
+        let (first, bounds) = (d.first_page_of_spread(si), with_stroke(it, parent));
         let touched = sp.pages.iter().enumerate().filter(|(_, page)| overlap(bounds, page.bounds())).map(|(i, _)| first + i);
         out.insert(it.id, ItsPages { shown: touched.collect(), ..ItsPages::default() });
     });

@@ -66,19 +66,28 @@ fn alert(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bool> {
         d.fields.insert("action".into(), json!("continue"));
         Some(true)
     };
-    if d.fields.get("errors").is_none_or(Value::is_null) {
+    let unknown = d.fields.get("errors").is_none_or(Value::is_null);
+    // Only the check of the document the alert is about counts: another one can be in front.
+    let checking = crate::preflight_worker::live(app) && app.session.active().map(|st| st.uid) == d.fields.get("uid").and_then(Value::as_u64);
+    if unknown && checking {
         // Asks the worker for the document as it is now, and takes what it has found.
         let _ = crate::preflight_worker::issues(app, ui.ctx());
         if let Some(issues) = crate::preflight_worker::current(app) {
             let errors = counts(&issues).0;
-            if errors == 0 {
-                return go_on(d);
+            // A click or key in this frame may be Cancel, which goes first.
+            let answered = ui.input(|i| i.pointer.any_down() || i.pointer.any_released() || i.events.iter().any(|e| matches!(e, egui::Event::Key { .. })));
+            match errors {
+                0 if !answered => return go_on(d),
+                0 => ui.ctx().request_repaint(),
+                _ => {
+                    d.fields.insert("errors".into(), json!(errors));
+                }
             }
-            d.fields.insert("errors".into(), json!(errors));
         }
     }
     let tr = |s: &str| crate::i18n::tr(&app.ui.language, s).to_owned();
     let text = match d.fields.get("errors").and_then(Value::as_u64) {
+        None if !checking => tr("The document isn't being checked now. Continue outputs it unchecked."),
         None => tr("Preflight is still checking the document. The output starts by itself if there are no errors."),
         Some(1) => tr("Preflight found 1 error in {profile}."),
         Some(n) => tr("Preflight found {n} errors in {profile}.").replace("{n}", &n.to_string()),

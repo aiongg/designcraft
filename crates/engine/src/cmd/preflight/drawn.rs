@@ -38,6 +38,8 @@ pub(super) struct Place {
     pub on_parent: bool,
     /// The spread it is on, but for objects of parent pages and anchored ones.
     pub spread: Option<usize>,
+    /// The spread `parent` takes it to: also of a parent page's object, but not of an anchored one.
+    pub sheet: Option<usize>,
     /// What it is in, to the spread. Of an anchored object only the scale and the turn are right.
     pub parent: Affine,
     /// The page its text is composed for (a parent page's text, per page).
@@ -54,9 +56,9 @@ pub(super) fn walk(d: &Document, cache: &Cache, f: &mut dyn FnMut(&Item, &Place)
         for pi in (0..sp.pages.len()).rev() {
             let page = Some(first + pi);
             let shown = shown_parent_items(d, si, pi).into_iter().rev();
-            stack.extend(shown.map(|(parent, it)| (Node::Item(it.clone()), Place { page, on_parent: true, spread: None, parent, composed: page })));
+            stack.extend(shown.map(|(parent, it)| (Node::Item(it.clone()), Place { page, on_parent: true, spread: None, sheet: Some(si), parent, composed: page })));
         }
-        let own = Place { page: None, on_parent: false, spread: Some(si), parent: Affine::IDENTITY, composed: None };
+        let own = Place { page: None, on_parent: false, spread: Some(si), sheet: Some(si), parent: Affine::IDENTITY, composed: None };
         let exported = sp.items.iter().rev().filter(|it| d.layer(it.layer).is_some_and(layer_exported));
         stack.extend(exported.map(|it| (Node::Item(it.clone()), own)));
         while let Some((node, mut place)) = stack.pop() {
@@ -72,7 +74,7 @@ pub(super) fn walk(d: &Document, cache: &Cache, f: &mut dyn FnMut(&Item, &Place)
             let children: Vec<_> = drawn_children(it).map(|c| (Node::Item(c.clone()), inside)).collect();
             if let Content::Text(tf) = &it.content {
                 let cs = cache.get(d, tf.story, place.composed);
-                let anchored = Place { spread: None, parent: inside.parent * d.text_local(it), ..place };
+                let anchored = Place { spread: None, sheet: None, parent: inside.parent * d.text_local(it), ..place };
                 // The frame's anchored objects, and those in its footnotes and table cells.
                 let mut pending: Vec<_> = cs.frame(it.id).into_iter().collect();
                 while let Some(frame) = pending.pop() {

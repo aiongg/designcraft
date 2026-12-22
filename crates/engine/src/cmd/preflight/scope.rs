@@ -96,13 +96,22 @@ fn on_hidden_parent(d: &Document, spread: SpreadRef, it: &Item, hidden: &BTreeSe
 fn touches_page(sp: &Spread, it: &Item, parent: Affine) -> bool {
     /// Points: transforms and unit conversions round.
     const SAME: f64 = 1e-6;
-    let reach = (it.stroke_outset() * scales(parent * it.xf).1).max(0.0) + SAME;
-    let b = parent.transform_rect_bbox(it.bounds()).inflate(reach, reach);
+    let b = with_stroke(it, parent).inflate(SAME, SAME);
     sp.pages.iter().map(designcraft_doc::Page::bounds).any(|p| b.x1 >= p.x0 && b.x0 <= p.x1 && b.y1 >= p.y0 && b.y0 <= p.y1)
 }
 
-/// Whether an object with `bounds` on `sp` reaches a page or its bleed: the export draws no more.
-pub(super) fn reaches_output(d: &Document, sp: &Spread, bounds: Rect) -> bool {
+/// The bounds of the object with its stroke, in the space `parent` takes it to.
+pub(super) fn with_stroke(it: &Item, parent: Affine) -> Rect {
+    let reach = (it.stroke_outset() * scales(parent * it.xf).1).max(0.0);
+    parent.transform_rect_bbox(it.bounds()).inflate(reach, reach)
+}
+
+/// Whether the object, its stroke and drop shadow included, reaches a page of `sp` or its bleed: the
+/// export draws no more.
+pub(super) fn reaches_output(d: &Document, sp: &Spread, it: &Item, parent: Affine) -> bool {
+    let shadow = &it.effects.drop_shadow;
+    let grow = if shadow.on { shadow.distance.abs() + shadow.size.abs() } else { 0.0 };
+    let bounds = with_stroke(it, parent).inflate(grow, grow);
     let bleed = sp.bleed_rect(d.settings.bleed);
     sp.pages.iter().map(designcraft_doc::Page::bounds).chain(bleed).any(|area| overlap(bounds, area))
 }

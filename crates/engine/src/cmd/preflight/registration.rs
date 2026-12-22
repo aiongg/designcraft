@@ -121,8 +121,7 @@ pub(super) fn check(d: &Document, cache: &Cache, profile: &PreflightProfile, out
     let finder = Finder { d, swatches, lines_up_to: profile.number(Rule::Registration, "strokeAllowedUpTo") };
     drawn::walk(d, cache, &mut |it, place| {
         // The export draws no more of a spread than its pages with their bleed.
-        let bounds = place.parent.transform_rect_bbox(it.bounds());
-        if place.spread.and_then(|si| d.spreads.get(si)).is_some_and(|sp| !scope::reaches_output(d, sp, bounds)) {
+        if place.sheet.and_then(|si| d.spreads.get(si)).is_some_and(|sp| !scope::reaches_output(d, sp, it, place.parent)) {
             return;
         }
         // Under uneven scaling, the thickest lines count.
