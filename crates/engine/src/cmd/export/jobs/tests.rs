@@ -298,6 +298,35 @@ fn a_failed_export_leaves_no_files() {
     assert_eq!(names(&dir), ["one.html", "two.html"], "nothing else is left");
 }
 
+/// An export told which files it may replace leaves one that came there while it ran, and all others with it.
+#[test]
+fn a_file_that_appears_during_the_export_is_not_replaced_unasked() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = session_with_pages(2);
+    let path = file(&dir, "page.png");
+    let export = json!({"format": "png", "path": path, "options": {"ppi": 10}});
+    s.execute("file.export", &export).unwrap();
+    let written = names(&dir);
+    let [first, second] = written.as_slice() else { panic!("{written:?}") };
+    let (first, second) = (file(&dir, first), file(&dir, second));
+    for (overwrite, done) in [(json!([first]), false), (json!(false), false), (json!([first, second]), true), (Value::Null, true)] {
+        std::fs::write(&first, b"old").unwrap();
+        std::fs::remove_file(&second).unwrap();
+        let gate = gate::Gate::hold(&path, Step::Preparing);
+        let mut params = export.clone();
+        params["background"] = json!(true);
+        params["overwrite"] = overwrite.clone();
+        let id = s.execute("file.export", &params).unwrap()["job"].as_u64().unwrap();
+        gate.reached();
+        std::fs::write(&second, b"mine").unwrap();
+        drop(gate);
+        s.wait_for_exports();
+        assert_eq!(state(&s, id) == JobState::Done, done, "{overwrite}");
+        assert_eq!(std::fs::read(&first).unwrap() == b"old", !done, "{overwrite}");
+        assert_eq!(std::fs::read(&second).unwrap() == b"mine", !done, "{overwrite}");
+    }
+}
+
 /// Switching the window's colours while an export runs changes neither the file nor, the other way
 /// round, the window's colours. Flattened content is drawn with the colours of the thread it is on.
 #[test]
