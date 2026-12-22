@@ -2819,6 +2819,7 @@ dependencies = [
  "designcraft-render",
  "designcraft-textimport",
  "designcraft-tools",
+ "designcraft-trap",
  "hayro-cmap",
  "hayro-interpret",
  "hayro-syntax",

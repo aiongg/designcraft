@@ -8,6 +8,8 @@
 //! What a trapping engine reads is [`settings`]: the preset of a name as one document defines it.
 //! A user preset outside the document never changes that document's output.
 
+pub mod plates;
+
 use std::sync::Arc;
 
 use designcraft_doc::page_range::{PageNumbering, resolve_page_range};
