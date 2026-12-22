@@ -366,6 +366,13 @@ pub fn menu_enabled(app: &DesignApp, id: &str) -> bool {
         let caret = app.session.active().and_then(|d| d.selection.text).is_some_and(|t| t.is_caret());
         return caret && enabled(app, "text.insert");
     }
+    // The command says why it refuses a frame; the menu offers it for one frame of a thread.
+    if id == "text.jumpLine" {
+        return app.session.active().is_some_and(|st| match st.selection.items.as_slice() {
+            [frame] => st.doc.next_frame(*frame).or_else(|| st.doc.prev_frame(*frame)).is_some(),
+            _ => false,
+        });
+    }
     // Go to Row runs on a named table from anywhere; the menu item needs the selection in a table.
     if id == "table.goToRow" {
         return enabled(app, "table.selectColumn");

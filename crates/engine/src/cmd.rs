@@ -41,6 +41,7 @@ mod index;
 mod inspect;
 mod interactive;
 pub mod interchange;
+mod jump_line;
 mod layout;
 pub mod library;
 mod linked;
@@ -274,6 +275,7 @@ pub fn command_specs() -> &'static [CommandSpec] {
         v.extend(print::specs());
         v.extend(text::specs());
         v.extend(thread::specs());
+        v.extend(jump_line::specs());
         v.extend(tabs::specs());
         v.extend(style::specs());
         v.extend(prepress::specs());
