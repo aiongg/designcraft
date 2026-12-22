@@ -478,6 +478,10 @@ pub(super) fn separations_view(app: &mut DesignApp, p: &Value) -> Result<Value, 
     }
     // Turned off, the preview forgets its view: on again it starts with every plate shown.
     app.ui.separations = on.then_some(sep.clone());
+    if !on || ["plate", "hide", "toggle", "process"].iter().any(|key| p.get(key).is_some()) {
+        // Another pick, or none, in place of a spot plate still waiting for its sheet.
+        app.canvas.separations.asked = None;
+    }
     let mut out = json!({
         "on": on,
         "view": View::of(&app.ui).name(),
@@ -511,24 +515,36 @@ pub(super) fn separations_view(app: &mut DesignApp, p: &Value) -> Result<Value, 
 
 /// The plate commands (`view.separationsAll`, `view.separationsPlate1` to `7`): every plate, a process
 /// ink alone, or the first to third spot ink of the spread in view alone. They turn the preview on.
+/// From the keyboard and the menus they don't hold the window while the spread is separated; for
+/// automation, which wants the plates in the answer, they do.
 pub(super) fn separations_plate(app: &mut DesignApp, id: &str) -> Result<Value, String> {
-    if app.session.active().is_none() {
-        return Err("no document".into());
+    let Some(uid) = app.session.active().map(|st| st.uid) else { return Err("no document".into()) };
+    let number = id.strip_prefix(PLATE_COMMAND).and_then(|n| n.parse::<usize>().ok());
+    let process = number.and_then(|n| craft_prepress::Process::ALL.get(n.checked_sub(1)?).copied()).map(|ink| ink.name());
+    let spot = number.filter(|_| process.is_none());
+    if !app.control_input() && crate::separations::must_separate(app) {
+        let mut sep = app.ui.separations.take().unwrap_or_default();
+        if spot.is_none() {
+            sep.plate = process.map(str::to_owned);
+        }
+        if number.is_none() {
+            sep.hidden.clear();
+        }
+        let out = json!({"on": true, "plate": sep.plate.as_deref().unwrap_or("all"), "hidden": sep.hidden, "waiting": spot.is_some()});
+        app.canvas.separations.asked = spot.map(|n| (uid, n));
+        app.ui.separations = Some(sep);
+        return Ok(out);
     }
-    let Some(number) = id.strip_prefix(PLATE_COMMAND).and_then(|n| n.parse::<usize>().ok()) else {
-        return separations_view(app, &json!({"plate": "all"}));
+    let Some(number) = spot else {
+        return separations_view(app, &json!({"plate": process.unwrap_or("all")}));
     };
-    if let Some(ink) = number.checked_sub(1).and_then(|i| craft_prepress::Process::ALL.get(i)) {
-        return separations_view(app, &json!({"plate": ink.name()}));
-    }
-    let nth = number.saturating_sub(craft_prepress::Process::ALL.len());
     let sheet = crate::separations::current_sheet(app)?;
     match crate::separations::spot_plate(&sheet, number) {
         Some(name) => separations_view(app, &json!({"plate": name})),
         None => {
-            let warning = format!("this spread has no spot plate {nth}");
-            app.status_announced(crate::i18n::tr(&app.ui.language, "This spread has no spot plate {number}").replace("{number}", &nth.to_string()));
-            Ok(json!({"warning": warning}))
+            let nth = number.saturating_sub(craft_prepress::Process::ALL.len()).to_string();
+            app.status_announced(crate::i18n::tr(&app.ui.language, "This spread has no spot plate {number}").replace("{number}", &nth));
+            Ok(json!({"warning": format!("this spread has no spot plate {nth}")}))
         }
     }
 }

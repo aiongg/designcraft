@@ -286,6 +286,9 @@ pub struct Preview {
     ppp: f64,
     /// The drag across the panel's eyes, from the press on one to its release.
     pub(crate) eye_drag: Option<crate::panels::separations::EyeDrag>,
+    /// A spot plate's command ([`PLATE_COMMAND`]'s number) given while its spread was being
+    /// separated, with the document's uid: it runs when the sheet is there.
+    pub(crate) asked: Option<(u64, usize)>,
 }
 
 impl Preview {
@@ -360,6 +363,13 @@ impl Preview {
         self.insert(done.key, done.sheet.map(Arc::new));
     }
 
+    /// The sheet separated for `key` at any resolution, if there is one.
+    fn ready(&mut self, key: &Key) -> Option<Result<Arc<Sheet>, String>> {
+        self.poll();
+        let same = |k: &Key| k.uid == key.uid && k.revision == key.revision && k.spread == key.spread && k.print == key.print && k.cms == key.cms;
+        self.entries.iter().find(|e| same(&e.key)).map(|e| e.sheet.clone())
+    }
+
     /// The newest sheet of spread `si` (it may be of an earlier revision while the current one
     /// is being separated).
     pub fn sheet(&self, si: usize) -> Option<&Result<Arc<Sheet>, String>> {
@@ -412,9 +422,8 @@ fn key(app: &DesignApp, si: usize, dpi: f32) -> Option<(Key, Job)> {
     Some((key.clone(), Job { key, doc: st.doc.clone(), cache: app.session.cache.clone() }))
 }
 
-/// The sheet of the spread nearest the view center, separated now if the canvas hasn't yet
-/// (for commands and automation, which want an answer).
-pub fn current_sheet(app: &mut DesignApp) -> Result<Arc<Sheet>, String> {
+/// What the spread nearest the view center is separated from now.
+fn current_job(app: &DesignApp) -> Result<(Key, Job), String> {
     let st = app.session.active().ok_or("no document")?;
     let layout = st.canvas_layout();
     let slot = crate::canvas::current_slot(app, &layout).and_then(|i| layout.slots.get(i)).map(|s| s.spread);
@@ -425,21 +434,40 @@ pub fn current_sheet(app: &mut DesignApp) -> Result<Arc<Sheet>, String> {
     };
     let ppp = if app.canvas.separations.ppp > 0.0 { app.canvas.separations.ppp } else { 1.0 };
     let dpi = app.view().map_or(72.0, |v| dpi_for(v.zoom, ppp));
-    let (key, job) = key(app, si, dpi).ok_or("no document")?;
+    key(app, si, dpi).ok_or_else(|| "no document".into())
+}
+
+/// The sheet of the spread nearest the view center, separated now if the canvas hasn't yet
+/// (for commands and automation, which want an answer).
+pub fn current_sheet(app: &mut DesignApp) -> Result<Arc<Sheet>, String> {
+    let (key, job) = current_job(app)?;
     let preview = &mut app.canvas.separations;
-    preview.poll();
-    if let Some(e) = preview
-        .entries
-        .iter()
-        .find(|e| e.key.uid == key.uid && e.key.revision == key.revision && e.key.spread == si && e.key.print == key.print && e.key.cms == key.cms)
-    {
-        return e.sheet.clone();
+    if let Some(sheet) = preview.ready(&key) {
+        return sheet;
     }
     let done = separate(job);
     preview.last_ms = done.ms;
     let sheet = done.sheet.map(Arc::new);
     preview.insert(done.key, sheet.clone());
     sheet
+}
+
+/// Whether [`current_sheet`] would have to separate the spread first.
+pub(crate) fn must_separate(app: &mut DesignApp) -> bool {
+    current_job(app).is_ok_and(|(key, _)| app.canvas.separations.ready(&key).is_none())
+}
+
+/// Runs the spot plate's command that waited for its sheet, once the sheet is there. Another document drops it.
+pub(crate) fn run_asked(app: &mut DesignApp) {
+    let Some((uid, number)) = app.canvas.separations.asked else { return };
+    let same = app.session.active().is_some_and(|st| st.uid == uid);
+    if same && must_separate(app) {
+        return;
+    }
+    app.canvas.separations.asked = None;
+    if same && let Err(e) = app.run(&format!("{PLATE_COMMAND}{number}"), serde_json::json!({})) {
+        app.status_error("Separations Preview", e);
+    }
 }
 
 /// The sheet of the spread nearest the view center if the active document has one separated
@@ -468,7 +496,7 @@ pub(crate) fn plate_command_checked(app: &DesignApp, id: &str) -> bool {
         let hides = sheet.map_or(!view.hidden.is_empty(), |sheet| sheet.shown(None, &view.hidden).contains(&false));
         return view.plate.is_none() && !hides;
     };
-    let ink = match number.checked_sub(1).and_then(|i| craft_prepress::Process::ALL.get(i)) {
+    let ink = match number.checked_sub(1).and_then(|i| craft_prepress::Process::ALL.get(i).copied()) {
         Some(ink) => Some(ink.name().to_owned()),
         None => sheet.and_then(|sheet| spot_plate(&sheet, number)),
     };
@@ -510,6 +538,7 @@ pub fn inspect(app: &DesignApp) -> serde_json::Value {
 
 /// Draws the preview over each visible spread of the canvas.
 pub fn paint(app: &mut DesignApp, ctx: &egui::Context, painter: &egui::Painter, xf: &Xf, layout: &CanvasLayout, screen: egui::Rect) {
+    run_asked(app);
     let Some(view) = app.ui.separations.clone() else {
         // Off: free the plates.
         app.canvas.separations.entries.clear();
@@ -810,6 +839,23 @@ mod tests {
         app.run("swatch.create", json!({"name": "Gold", "spot": true, "color": {"c": 0, "m": 20, "y": 80, "k": 10}})).unwrap();
         let id = app.run("frame.create", json!({"rect": [72, 72, 172, 172]})).unwrap()["id"].clone();
         app.run("object.fill", json!({"swatch": "Gold", "ids": [id]})).unwrap();
+        // Nothing is separated yet: a process plate shows at once, a spot's command waits for the sheet, and another
+        // pick takes its place.
+        assert_eq!(app.run("view.separationsPlate4", json!({})).unwrap()["plate"], "Black");
+        for replaced in [true, false] {
+            let r = app.run("view.separationsPlate5", json!({})).unwrap();
+            assert_eq!((r["plate"].clone(), r["waiting"].clone()), (json!("Black"), json!(true)), "{r}");
+            assert!(app.canvas.separations.entries.is_empty(), "the command separates nothing itself");
+            if replaced {
+                app.run("view.separationsPlate4", json!({})).unwrap();
+                assert!(app.canvas.separations.asked.is_none());
+            }
+        }
+        super::run_asked(&mut app);
+        assert_eq!(app.ui.separations.as_ref().unwrap().plate.as_deref(), Some("Black"), "still waiting");
+        super::current_sheet(&mut app).unwrap();
+        super::run_asked(&mut app);
+        assert_eq!(app.ui.separations.as_ref().unwrap().plate.as_deref(), Some("Gold"));
         for (id, plate) in [("view.separationsPlate4", "Black"), ("view.separationsPlate5", "Gold"), ("view.separationsAll", "all")] {
             let r = app.run(id, json!({})).unwrap();
             assert_eq!(r["plate"], plate, "{id}: {r}");
