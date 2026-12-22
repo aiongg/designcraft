@@ -39,6 +39,15 @@ fn the_checklist_names_what_to_look_at() {
     run(&mut s, "ink.options", json!({"ink": "Gold", "neutralDensity": 0.5, "type": "opaque"}));
     assert_eq!(line(&mut s, "inks", 600).0, "ready");
 
+    let color = |s: &mut Session, params: Value| {
+        let list = run(s, "trap.check", params);
+        list["items"].as_array().unwrap().iter().find(|item| item["id"] == "colorMode").unwrap()["state"].as_str().unwrap().to_owned()
+    };
+    assert_eq!(color(&mut s, json!({})), "notReady");
+    assert_eq!(color(&mut s, json!({"colorMode": "separations"})), "ready");
+    run(&mut s, "document.outputSettings", json!({"kind": "print", "settings": {"colorMode": "separations"}}));
+    assert_eq!(color(&mut s, json!({})), "ready", "the document's print settings count");
+
     let used = |s: &mut Session| {
         let list = run(s, "trap.check", json!({}));
         list["items"].as_array().unwrap().iter().filter(|item| item["id"] == "preset").count()

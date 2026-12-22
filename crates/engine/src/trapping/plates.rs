@@ -6,11 +6,12 @@ use craft_prepress::{Alternate, Band, Ink, InkSet, Plates, neutral_density_from_
 use designcraft_doc::Document;
 use designcraft_doc::inks::InkType;
 use designcraft_geom::Point;
+use designcraft_pdf::PageSheet;
 use designcraft_trap::{MAX_TRAP_INKS, TrapArea, TrapError, TrapInk, TrapInkType, TrapJob, TrapStats, Trapper, trap_width};
 use serde_json::{Value, json};
 
 use super::photos::Photos;
-use super::{EndStyle, JoinStyle, Placement, SheetArea, TrapSettings};
+use super::{EndStyle, JoinStyle, Placement, SheetArea, TrapSettings, effective, sheet_areas};
 
 /// The most memory one page's trapping holds, in bytes.
 pub const MEMORY: u64 = if cfg!(target_arch = "wasm32") { 192 << 20 } else { 768 << 20 };
@@ -48,6 +49,12 @@ fn at_resolution(settings: &TrapSettings, dpi: f64) -> designcraft_trap::TrapSet
         sliding: share(settings.sliding_trap),
         reduction: share(settings.color_reduction),
     }
+}
+
+/// The trap widths of `settings` on plates of `dpi`, in pixels: the ordinary one and black's.
+pub fn widths(settings: &TrapSettings, dpi: f64) -> (u32, u32) {
+    let settings = at_resolution(settings, dpi);
+    (settings.width, settings.black_width)
 }
 
 /// What plates of `dpi` make of the widths of `settings`, for the user: a width under a pixel makes no trap.
@@ -101,14 +108,38 @@ pub struct Sheet {
     pub areas: Vec<SheetArea>,
     /// The point of the spread at the page's top left corner.
     pub origin: Point,
+    /// The page's width and height in points.
+    pub size: (f64, f64),
+}
+
+/// The widest plate, in pixels, which craft-prepress lowers the resolution to.
+const MAX_PLATE_WIDTH: f64 = 8192.0;
+
+/// The size in pixels of the plates of a page of `width` by `height` pt asked for at `dpi`, and the dpi they are made at.
+pub fn plate_size((width, height): (f64, f64), dpi: f64) -> ((u32, u32), f64) {
+    let (width, height) = (width.max(1.0), height.max(1.0));
+    let most = f64::from(craft_prepress::MAX_BANDED_PIXELS);
+    let scale = (dpi / 72.0).min(MAX_PLATE_WIDTH / width).min((most / (width * height)).sqrt());
+    let pixels = |side: f64| (side * scale).floor().max(1.0) as u32;
+    ((pixels(width), pixels(height)), scale * 72.0)
 }
 
 impl Sheet {
+    /// What traps the PDF page `page` of `doc`: the preset of its page, or of each page of a spread. The marks around
+    /// the page and its bleed or slug are left as they are.
+    pub fn of(doc: &Document, page: &PageSheet) -> Self {
+        let shown = page.slug.unwrap_or(page.bleed);
+        let areas = match page.pages[..] {
+            // Its bleed at the spine is its own too, not the facing page's.
+            [abs] => doc.page(abs).map(|p| SheetArea { page: abs + 1, rect: shown, effective: effective(doc, p) }).into_iter().collect(),
+            _ => sheet_areas(doc, page.spread).into_iter().map(|area| SheetArea { rect: area.rect.intersect(shown), ..area }).collect(),
+        };
+        Self { areas, origin: page.media.origin(), size: (page.media.width(), page.media.height()) }
+    }
+
     /// Whether any part has a preset that makes traps on plates of `dpi`.
     pub fn traps(&self, dpi: f64) -> bool {
-        self.areas
-            .iter()
-            .any(|a| a.effective.settings.as_ref().is_some_and(|s| at_resolution(s, dpi).width > 0 || at_resolution(s, dpi).black_width > 0))
+        self.areas.iter().filter_map(|area| area.effective.settings.as_ref()).any(|settings| widths(settings, dpi) != (0, 0))
     }
 
     /// The areas on plates of `dpi`, `width` by `height` pixels. Neighbours still meet: both round their shared edge alike.
@@ -135,8 +166,9 @@ pub struct Estimate {
 }
 
 impl Estimate {
-    /// `sheet` on plates of `dpi`, `size` pixels, with `ink_count` inks; or why it can't be trapped.
-    pub fn new(sheet: &Sheet, dpi: f64, size: (u32, u32), ink_count: usize) -> Result<Self, String> {
+    /// `sheet` on plates asked for at `dpi`, with `ink_count` inks; or why it can't be trapped.
+    pub fn new(sheet: &Sheet, dpi: f64, ink_count: usize) -> Result<Self, String> {
+        let (size, dpi) = plate_size(sheet.size, dpi);
         let ink = TrapInk { density: 1.0, ink_type: TrapInkType::Normal, order: 0 };
         let trapper = trapper(sheet, dpi, size, vec![ink; ink_count.clamp(1, MAX_TRAP_INKS)])?;
         let plan = trapper.plan(most_band_rows(size.0)).map_err(|e| too_large(e, sheet, dpi))?;
@@ -180,14 +212,19 @@ fn too_large(e: TrapError, sheet: &Sheet, dpi: f64) -> String {
 pub struct BandTrapper<'a> {
     doc: &'a Document,
     sheet: &'a Sheet,
-    photos: &'a Photos,
+    photos: Photos,
     page: Option<(Trapper, u32)>,
 }
 
 impl<'a> BandTrapper<'a> {
     /// `photos` are the page's own, from the PDF it is separated from.
-    pub fn new(doc: &'a Document, sheet: &'a Sheet, photos: &'a Photos) -> Self {
+    pub fn new(doc: &'a Document, sheet: &'a Sheet, photos: Photos) -> Self {
         Self { doc, sheet, photos, page: None }
+    }
+
+    /// Whether the page shows photos, which get no traps.
+    pub fn has_photos(&self) -> bool {
+        self.photos.count() > 0
     }
 
     /// The bands that are finished with `band`, handed to `each` in order.
@@ -247,7 +284,8 @@ mod tests {
     const DPI: f64 = 600.0;
 
     fn area(page: usize, x0: f64, x1: f64, settings: Option<TrapSettings>) -> SheetArea {
-        SheetArea { page, rect: Rect::new(x0, -3.0, x1, 9.0), effective: Effective { preset: "P".into(), settings, fault: None } }
+        let effective = Effective { preset: "P".into(), settings, fault: None, default_unreadable: false };
+        SheetArea { page, rect: Rect::new(x0, -3.0, x1, 9.0), effective }
     }
 
     /// Yellow above cyan, `width` by `height` pixels, in bands of `rows`.
@@ -281,10 +319,10 @@ mod tests {
     fn each_page_of_a_sheet_is_trapped_with_its_own_preset() {
         // Two pages of 6 pt whose sheet starts 3 pt above and left of them; only the right one is trapped.
         let wide = TrapSettings { width_default: 0.5, ..TrapSettings::default() };
-        let sheet = Sheet { areas: vec![area(2, -3.0, 6.0, None), area(3, 6.0, 15.0, Some(wide))], origin: Point::new(-3.0, -3.0) };
+        let areas = vec![area(2, -3.0, 6.0, None), area(3, 6.0, 15.0, Some(wide))];
+        let sheet = Sheet { areas, origin: Point::new(-3.0, -3.0), size: (18.0, 12.0) };
         let doc = Document::new(&NewDocument::default());
-        let photos = Photos::default();
-        let mut trapper = BandTrapper::new(&doc, &sheet, &photos);
+        let mut trapper = BandTrapper::new(&doc, &sheet, Photos::default());
         let mut yellow = Vec::new();
         let mut next = 0;
         for band in bands(150, 100, 30) {
@@ -306,24 +344,47 @@ mod tests {
     }
 
     #[test]
+    fn a_page_printed_alone_keeps_its_preset_over_its_whole_bleed_and_a_spread_is_cut_at_the_spine() {
+        let mut doc = Document::new(&NewDocument { pages: 3, facing_pages: true, ..NewDocument::default() });
+        doc.settings.bleed = [9.0; 4];
+        let presets = |spreads: bool| {
+            let opts = designcraft_pdf::PdfOptions { spreads, bleed: true, ..Default::default() };
+            let pages = designcraft_pdf::page_sheets(&doc, &opts).unwrap();
+            let sheets: Vec<Sheet> = pages.iter().map(|page| Sheet::of(&doc, page)).collect();
+            (pages, sheets)
+        };
+        let (pages, alone) = presets(false);
+        for (page, sheet) in pages.iter().zip(&alone) {
+            assert!(sheet.areas.len() == 1 && sheet.areas[0].rect == page.bleed && sheet.areas[0].page == page.pages[0] + 1);
+        }
+        let (pages, spreads) = presets(true);
+        let (page, sheet) = pages.iter().zip(&spreads).find(|(page, _)| page.pages.len() == 2).unwrap();
+        let [left, right] = &sheet.areas[..] else { panic!("{sheet:?}") };
+        assert!(left.rect.x1 == right.rect.x0 && left.rect.union(right.rect) == page.bleed, "{sheet:?}");
+    }
+
+    #[test]
     fn a_width_under_a_pixel_is_named_with_the_resolution_it_needs() {
         let settings = TrapSettings::default();
         assert!(width_warnings(&settings, 600.0).is_empty());
         let warnings = width_warnings(&settings, 150.0);
         assert_eq!(warnings, ["trap width 0.25 pt is under one pixel at 150 dpi; no trap made (use at least 288 dpi)"]);
-        let sheet =
-            |width_black| Sheet { areas: vec![area(1, 0.0, 9.0, Some(TrapSettings { width_black, ..settings.clone() }))], origin: Point::ZERO };
+        let black = |width_black| Some(TrapSettings { width_black, ..settings.clone() });
+        let sheet = |width_black| Sheet { areas: vec![area(1, 0.0, 9.0, black(width_black))], origin: Point::ZERO, size: (9.0, 9.0) };
         assert!(sheet(0.5).traps(150.0), "black still gets its trap");
         assert!(!sheet(0.0).traps(150.0));
     }
 
     #[test]
     fn an_estimate_grows_with_the_page_and_refuses_one_past_the_memory() {
-        let sheet = Sheet { areas: vec![area(1, 0.0, 1e6, Some(TrapSettings::default()))], origin: Point::ZERO };
-        let letter = Estimate::new(&sheet, 600.0, (5100, 6600), 4).unwrap();
+        let sheet = |size, width| {
+            let settings = TrapSettings { width_default: width, width_black: width, ..TrapSettings::default() };
+            Sheet { areas: vec![area(1, 0.0, 1e6, Some(settings))], origin: Point::ZERO, size }
+        };
+        let letter = Estimate::new(&sheet((612.0, 792.0), 0.25), 600.0, 4).unwrap();
         assert!(letter.memory <= MEMORY && letter.bands > 1, "{letter:?}");
-        assert!(Estimate::new(&sheet, 600.0, (8192, 6600), 12).unwrap().memory > letter.memory);
-        let e = Estimate::new(&sheet, 2400.0, (u32::MAX, 6600), 36).unwrap_err();
-        assert!(e.contains("too large to trap at 2400 dpi"), "{e}");
+        assert!(Estimate::new(&sheet((612.0, 792.0), 0.25), 600.0, 12).unwrap().memory > letter.memory);
+        let e = Estimate::new(&sheet((240.0, 300.0), 4.0), 2400.0, 36).unwrap_err();
+        assert!(e.contains("too large to trap at 2400 dpi") && e.contains("lower the plate resolution"), "{e}");
     }
 }

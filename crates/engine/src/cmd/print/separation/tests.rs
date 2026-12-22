@@ -497,3 +497,100 @@ fn film_moves_each_pixel_to_its_mirrored_place() {
         }
     }
 }
+
+/// Yellow left of cyan on each page, meeting at x = 90 pt.
+fn abutting(pages: usize) -> Session {
+    let mut s = session(pages);
+    swatch(&mut s, "Y", [0, 0, 100, 0], false);
+    swatch(&mut s, "C", [100, 0, 0, 0], false);
+    for page in 0..pages {
+        for (rect, name) in [([20, 20, 90, 100], "Y"), ([90, 20, 160, 100], "C")] {
+            let id = s.execute("frame.create", &json!({"rect": rect, "spread": page})).unwrap()["id"].clone();
+            s.execute("object.fill", &json!({"swatch": name, "ids": [id]})).unwrap();
+        }
+    }
+    s.execute("trap.presetSave", &json!({"name": "Wide", "settings": {"widthDefault": 4, "widthBlack": 4}})).unwrap();
+    s
+}
+
+/// How far, in points, the ink of the grey page `page` of `pdf` runs along the middle of the page from its left end.
+fn ink_reaches(pdf: &[u8], page: usize) -> f64 {
+    let seen = Seen::new(pdf, page);
+    let last = (0..PAGE.0 as usize * 2).rev().map(|x| x as f64 / 2.0).find(|x| seen.dark((*x, 60.0)));
+    last.unwrap_or(0.0)
+}
+
+#[test]
+fn separations_are_trapped_with_each_pages_preset_when_the_job_asks() {
+    let mut s = abutting(3);
+    s.execute("trap.assign", &json!({"preset": "Wide", "pages": "1"})).unwrap();
+    s.execute("trap.assign", &json!({"preset": "[No Trap Preset]", "pages": "2"})).unwrap();
+    let before = s.doc().unwrap().doc.clone();
+    let job = |trapping: &str| json!({"colorMode": "separations", "plateResolution": 300, "trapping": trapping});
+    let (off, result) = printed(&mut s, job("off"));
+    assert_eq!(result["trapping"], json!({"mode": "off"}));
+    let (on, result) = printed(&mut s, job("builtIn"));
+    assert_eq!(s.doc().unwrap().doc, before, "traps are no part of the document");
+
+    // A cyan and a yellow page for each document page. Page 3 has the [Default] quarter point.
+    let yellow = |pdf: &[u8]| [1, 3, 5].map(|page| ink_reaches(pdf, page));
+    let (without, with) = (yellow(&off), yellow(&on));
+    assert!((without[0] - 90.0).abs() < 1.0 && without[0] == without[1] && without[1] == without[2], "{without:?}");
+    assert!((with[0] - without[0] - 4.0).abs() < 1.0, "four points into the cyan: {with:?}");
+    assert_eq!(with[1], without[1], "page 2 is left alone");
+    for page in [0, 2, 4] {
+        assert_eq!(Seen::new(&on, page).0, Seen::new(&off, page).0, "the darker colour keeps its outline");
+    }
+
+    let pages = result["trapping"]["pages"].as_array().unwrap();
+    let trapped: Vec<_> = pages.iter().map(|page| (page["preset"].as_str().unwrap(), page["trapped"] == true)).collect();
+    assert_eq!(trapped, [("Wide", true), ("[No Trap Preset]", false), ("[Default]", true)]);
+    assert!(pages[0]["traps"].as_u64() > pages[2]["traps"].as_u64() && pages[2]["traps"].as_u64() > Some(0), "{result}");
+    assert!(result["trapping"]["estimate"]["memoryBytes"].as_u64() > Some(0));
+    let summary = s.execute("file.printSummary", &job("builtIn")).unwrap().to_string();
+    assert!(summary.contains("Application Built-In, 2 of 3 pages"), "{summary}");
+}
+
+#[test]
+fn only_separations_take_traps_and_a_stored_choice_stays_with_them() {
+    let mut s = abutting(1);
+    for (params, says) in [
+        (json!({"trapping": "builtIn"}), "separations only"),
+        (json!({"colorMode": "cmyk", "simulateOverprint": true, "trapping": "builtIn"}), "separations only"),
+        (json!({"colorMode": "separations", "trapping": "inRip"}), "In-RIP trapping isn't available in this build"),
+        (json!({"colorMode": "separations", "trapping": true}), "off, builtIn"),
+    ] {
+        let why = refusal(&mut s, params);
+        assert!(why.contains(says), "{why}");
+    }
+    let (_, composite) = printed(&mut s, json!({"trapping": "off"}));
+    assert_eq!(composite["trapping"], json!({"mode": "off", "reason": "composite output"}));
+
+    let settings = json!({"colorMode": "separations", "plateResolution": 300, "trapping": "builtIn"});
+    s.execute("document.outputSettings", &json!({"kind": "print", "settings": settings})).unwrap();
+    let (_, stored) = printed(&mut s, json!({"useDocumentSettings": true}));
+    assert_eq!(stored["trapping"]["mode"], "builtIn");
+    let (_, composite) = printed(&mut s, json!({"useDocumentSettings": true, "colorMode": "cmyk"}));
+    assert_eq!(composite["trapping"]["mode"], "off");
+}
+
+#[test]
+fn a_trapped_job_says_what_got_no_traps() {
+    let mut s = abutting(1);
+    // A quarter point is under a pixel at 150 dpi, and half a point for black isn't.
+    let (_, result) = printed(&mut s, json!({"colorMode": "separations", "plateResolution": 150, "trapping": "builtIn"}));
+    assert!(mentions(&result, "at least 288 dpi") && !mentions(&result, "no abutting colours"), "{result}");
+
+    let mut alone = session(1);
+    fill(&mut alone, [20.0, 20.0, 90.0, 100.0], "Gold");
+    let (_, result) = printed(&mut alone, json!({"colorMode": "separations", "plateResolution": 300, "trapping": "builtIn"}));
+    assert!(mentions(&result, "no abutting colours need a trap"), "{result}");
+
+    // A page that needs too much memory stops the job before anything is made.
+    let mut s = Session::new();
+    s.execute("file.new", &json!({"width": 240, "height": 300, "facingPages": false})).unwrap();
+    (0..28).for_each(|n| swatch(&mut s, &format!("Spot {n}"), [0, 20, 80, 10], true));
+    s.execute("trap.presetSave", &json!({"name": "[Default]", "settings": {"widthDefault": 4, "widthBlack": 4}})).unwrap();
+    let why = refusal(&mut s, json!({"colorMode": "separations", "plateResolution": 2400, "trapping": "builtIn"}));
+    assert!(why.contains("too large to trap") && why.contains("lower the plate resolution"), "{why}");
+}

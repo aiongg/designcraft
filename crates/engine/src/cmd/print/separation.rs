@@ -21,6 +21,8 @@ pub(crate) mod plates;
 #[cfg(test)]
 #[cfg(not(target_arch = "wasm32"))]
 mod tests;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) mod traps;
 
 /// `plateResolution`'s range, in dpi.
 pub const PLATE_RESOLUTIONS: RangeInclusive<f64> = 150.0..=2400.0;
@@ -186,6 +188,8 @@ pub(crate) struct Separation {
     pub(crate) film: Film,
     /// `plateResolution`, in dpi.
     pub(crate) dpi: f64,
+    /// `trapping`: whether the plates are trapped.
+    pub(crate) traps: bool,
     choices: Vec<InkChoice>,
 }
 
@@ -205,7 +209,8 @@ impl Separation {
             }
         }
         let film = Film::parse(id, p)?;
-        let dpi = number(id, p, "plateResolution", PLATE_RESOLUTIONS)?.unwrap_or(DEFAULT_PLATE_RESOLUTION);
+        let dpi = plate_resolution(id, p)?;
+        let traps = asks_for_traps(id, p, mode)?;
         let proof = asks_for_proof(id, p)?;
         let overprint = bool_opt(id, p, "simulateOverprint", false)?;
         let pages = match (mode, overprint) {
@@ -234,7 +239,7 @@ impl Separation {
         if pages == Pages::Plates {
             choices.iter().try_for_each(|choice| check_frequency(id, choice.frequency, dpi))?;
         }
-        Ok(Self { mode, pages, film, dpi, choices })
+        Ok(Self { mode, pages, film, dpi, traps, choices })
     }
 
     /// The inks of the job on `doc`, whose Ink Manager settings are the job's, in the order their
@@ -284,6 +289,25 @@ impl Separation {
         }
         let preset = SCREEN_PRESETS.into_iter().find(|&(lpi, dpi)| dpi == self.dpi && every(Some(lpi)));
         preset.map_or_else(|| "Custom".into(), |(lpi, dpi)| format!("{lpi} lpi / {dpi} dpi"))
+    }
+}
+
+/// `plateResolution` of `p`, in dpi.
+pub(crate) fn plate_resolution(id: &str, p: &Value) -> Result<f64> {
+    Ok(number(id, p, "plateResolution", PLATE_RESOLUTIONS)?.unwrap_or(DEFAULT_PLATE_RESOLUTION))
+}
+
+/// Whether `p` asks for traps, which only plates get.
+fn asks_for_traps(id: &str, p: &Value, mode: ColorMode) -> Result<bool> {
+    match p.get("trapping") {
+        None | Some(Value::Null) => Ok(false),
+        Some(v) => match v.as_str() {
+            Some("off") => Ok(false),
+            Some("builtIn") if mode == ColorMode::Separations => Ok(true),
+            Some("builtIn") => Err(bad(id, "`trapping` applies to separations only: composite output is never trapped")),
+            Some("inRip") => Err(bad(id, "In-RIP trapping isn't available in this build")),
+            _ => Err(bad(id, format!("`trapping` is one of off, builtIn, not {v}"))),
+        },
     }
 }
 
@@ -401,5 +425,8 @@ pub(super) fn settle_stored(base: &mut Map<String, Value>, given: &Map<String, V
     }
     if matches!(mode, ColorMode::Unchanged | ColorMode::Separations) {
         base.remove("simulateOverprint");
+    }
+    if mode != ColorMode::Separations {
+        base.remove("trapping");
     }
 }
