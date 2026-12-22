@@ -184,6 +184,11 @@ fn push_bar(bars: &mut Vec<(String, f32, Rect)>, color: &str, tint: f32, r: Rect
     }
 }
 
+/// How far the stroke of glyphs in the style `st` reaches past their outlines.
+fn glyph_stroke_reach(st: &designcraft_compose::RunStyle) -> f64 {
+    if st.stroke != designcraft_color::swatch::NONE { st.stroke_weight } else { 0.0 }
+}
+
 fn build_line(db: &FontDb, cs: &ComposedStory, l: &Line, vertical: bool) -> LineGlyphs {
     let mut runs: Vec<(u32, BezPath)> = Vec::new();
     // Where each style's run is in `runs` (a line can hold many styles).
@@ -233,8 +238,7 @@ fn build_line(db: &FontDb, cs: &ComposedStory, l: &Line, vertical: bool) -> Line
     }
     let mut bounds = None;
     for (si, bp) in &runs {
-        let st = &cs.styles[*si as usize];
-        let sw = if st.stroke != designcraft_color::swatch::NONE { st.stroke_weight } else { 0.0 };
+        let sw = glyph_stroke_reach(&cs.styles[*si as usize]);
         bounds = union(bounds, bp.bounding_box().inflate(sw, sw));
     }
     for (_, _, r) in underlines.iter().chain(&strikes) {
@@ -405,6 +409,76 @@ fn draw_text_indicators(ctx: &mut RenderContext, f: &Frame, cs: &ComposedStory, 
 }
 
 impl Renderer {
+    /// The spread-space box of everything the text of `it` paints, in its frame or outside it: ink wherever a baseline
+    /// shift or a path puts it, rules, tables, notes and anchored objects with their effects. None when `it` shows no
+    /// text. `bp` is its path and `xf` its transform to the spread.
+    pub(crate) fn text_reach(&mut self, f: &Frame, it: &designcraft_doc::Item, bp: &BezPath, xf: Affine, page: ShownOn) -> Option<Rect> {
+        let tf = it.text_frame()?;
+        let cs = self.story(f, tf.story, page);
+        let ft = cs.frame(it.id)?;
+        let Some(pt) = &tf.options.path else { return self.composed_reach(f, &cs, ft, xf * f.doc.text_local(it)) };
+        let mut out = None;
+        for (si, glyphs) in designcraft_compose::path_glyphs(&cs, ft, bp, pt) {
+            let sw = glyph_stroke_reach(&cs.styles[si as usize]);
+            out = union(out, xf.transform_rect_bbox(glyphs.bounding_box().inflate(sw, sw)));
+        }
+        if let Some(st) = f.doc.story(cs.story).filter(|_| f.opts.note_indicators) {
+            for mark in path_note_marks(st, ft, bp, pt) {
+                out = union(out, xf.transform_rect_bbox(mark.bounding_box()));
+            }
+        }
+        out
+    }
+
+    /// The spread-space box of what [`Renderer::draw_text`] paints for `ft` through `xf`.
+    fn composed_reach(&mut self, f: &Frame, cs: &Arc<ComposedStory>, ft: &FrameText, xf: Affine) -> Option<Rect> {
+        let on_spread = |r: Rect| xf.transform_rect_bbox(r);
+        let mut out = None;
+        for d in &ft.decos {
+            out = union(out, on_spread(d.rect));
+        }
+        let glyphs = self.glyphs.get(cs, ft);
+        for (l, ink) in ft.lines.iter().zip(&glyphs.lines) {
+            // The marks shown on screen fill the line's slot.
+            out = union(out, on_spread(Rect::new(l.x0, l.baseline - l.ascent, l.x1.max(l.end_x), l.baseline + l.descent).abs()));
+            if let Some(ink) = ink.bounds {
+                out = union(out, on_spread(ink));
+            }
+        }
+        if let Some(st) = f.doc.story(cs.story).filter(|_| f.opts.note_indicators) {
+            for (l, g) in note_anchors(st, ft) {
+                out = union(out, on_spread(note_hourglass(l, g.x).bounding_box()));
+            }
+        }
+        for t in &ft.tables {
+            for s in &t.strokes {
+                out = union(out, on_spread(Rect::from_points(s.a, s.b).inflate(s.stroke.weight, s.stroke.weight)));
+            }
+            for c in &t.cells {
+                out = union(out, on_spread(c.rect));
+                if c.clip_contents {
+                    continue;
+                }
+                let contents = if let Some(g) = &c.graphic {
+                    let image = Affine::translate((c.clip.x0, c.clip.y0)) * g.xf;
+                    Some((xf * image).transform_rect_bbox(Rect::new(0.0, 0.0, g.size.0, g.size.1)))
+                } else {
+                    c.text.frames.first().and_then(|cft| self.composed_reach(f, &c.text, cft, xf * c.text_xf()))
+                };
+                out = contents.map_or(out, |r| union(out, r));
+            }
+        }
+        for n in &ft.notes {
+            let note = n.text.frames.first().and_then(|nft| self.composed_reach(f, &n.text, nft, xf * Affine::translate(n.origin.to_vec2())));
+            out = note.map_or(out, |r| union(out, r));
+        }
+        for o in &ft.objects {
+            let object = self.item_reach(f, &o.object.item, xf * Affine::translate(o.origin.to_vec2()), ShownOn::Own);
+            out = object.map_or(out, |r| union(out, r));
+        }
+        out
+    }
+
     pub(crate) fn draw_text(&mut self, ctx: &mut RenderContext, f: &Frame, cs: &Arc<ComposedStory>, ft: &FrameText, xf: Affine) {
         self.draw_text_clipped(ctx, f, cs, ft, xf, None);
     }

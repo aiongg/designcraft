@@ -11,7 +11,7 @@ use vello_cpu::{Pixmap, RenderContext, kurbo};
 use super::bevel::Shading;
 use super::noise::{Grain, GrainKind, apply_noise};
 use super::{
-    Cast, Caster, Edge, Inside, Look, Slot, blur, bound, drawn_as_group, feathered, group_reach, mask_area, mask_offscreen, max_scale, moved_frame,
+    Cast, Caster, Edge, Inside, Look, Slot, blur, bound, drawn_as_group, feathered, mask_area, mask_offscreen, max_scale, moved_frame,
     offset, place, shadow, split,
 };
 use crate::{Frame, Renderer, color_of};
@@ -159,7 +159,12 @@ impl Renderer {
         // subtree's effects again for every shadow and glow above it.
         self.bare |= cast.shape || drawn_as_group(it);
         if drawn_as_group(it) {
-            let feathers = if cast.faded && feathered(it) { self.feathers_of(c, fr, who, group_reach(it, xf)) } else { None };
+            let feathers = if cast.faded && feathered(it) {
+                let reach = self.group_reach(fr, it, xf, page);
+                self.feathers_of(c, fr, who, reach)
+            } else {
+                None
+            };
             if feathers.is_some() {
                 c.set_transform(Affine::IDENTITY);
                 c.push_layer(None, None, None, None, None);

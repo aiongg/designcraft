@@ -39,7 +39,7 @@ fn rows(px: &[u8], w: usize) -> String {
 }
 
 /// The ramps against distances found by walking from each pixel towards the side: over generated pictures with holes,
-/// gaps, soft edges and paint that runs out of the picture, for every width and both ways to start.
+/// gaps, soft edges and paint that starts at the picture's border, for every width and both ways to start.
 #[test]
 fn ramps_measure_from_the_edges_along_each_ray() {
     /// How far the centre of (`x`, `y`) lies behind the edge its fade from the side in direction `back` starts at.
@@ -48,10 +48,7 @@ fn ramps_measure_from_the_edges_along_each_ray() {
             let (x, y) = (x as i64 + back.0 * k, y as i64 + back.1 * k);
             (x >= 0 && y >= 0 && x < w as i64 && y < h as i64).then(|| px[y as usize * w + x as usize])
         };
-        let edge_at = |k: i64| -> f64 {
-            // Paint that reaches the border has its edge outside.
-            if at(k + 1).is_none() { f64::INFINITY } else { k as f64 + f64::from(at(k).unwrap()) / 255.0 - 0.5 }
-        };
+        let edge_at = |k: i64| k as f64 + f64::from(at(k).unwrap()) / 255.0 - 0.5;
         // Edges: painted pixels with nothing painted before them. The nearest going back, or the farthest.
         let edges = (0..).take_while(|k| at(*k).is_some()).filter(|&k| at(k) > Some(0) && at(k + 1).is_none_or(|v| v == 0));
         let mut edges: Vec<i64> = edges.collect();

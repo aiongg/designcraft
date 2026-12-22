@@ -17,7 +17,7 @@ use vello_cpu::{Pixmap, RenderContext, kurbo};
 use super::groups::outside;
 use super::noise::{Grain, GrainKind, apply_fade_noise};
 use super::shadows::dilate;
-use super::{Caster, MAX_BLUR_SPREAD, blur, bound, drawn_as_group, max_scale, painted_reach, text_margin};
+use super::{Caster, MAX_BLUR_SPREAD, blur, bound, drawn_as_group, max_scale};
 use crate::{Frame, Renderer};
 
 /// Whether `it` has a feather turned on.
@@ -98,6 +98,16 @@ struct Cover {
     to_spread: Affine,
 }
 
+/// What of an object [`Renderer::painted_cover`] takes in when only its part in view is wanted, in points of the object's
+/// space.
+struct Near {
+    /// How far outside the view what the object paints still changes what shows.
+    margin: f64,
+    /// How far, along the axis the object is stretched most, the cover is inset and blurred: a wide one needs fewer
+    /// pixels.
+    softened: f64,
+}
+
 /// One of the four directions a directional feather fades in, in the order of its widths.
 #[derive(Clone, Copy, Debug)]
 enum Side {
@@ -162,16 +172,17 @@ fn unchoked(choke: f64) -> f64 {
 
 /// How far behind the edge its paint starts at the centre of each pixel of `line` lies, in pixels, into `out`. The edge
 /// is the first one, or with `again` the last one before the pixel, where paint starts after a gap. Pixels before any
-/// paint are infinitely far in front (-∞), and paint that is there from the first pixel on infinitely far behind (∞).
+/// paint are infinitely far in front (-∞). Paint in the first pixel starts there, or with `cut`, where the line is only
+/// the part in view of a longer one, infinitely far in front of it, which puts it infinitely far behind the edge (∞).
 /// Returns whether there is any paint.
-fn depths(line: &[u8], again: bool, out: &mut Vec<f64>) -> bool {
+fn depths(line: &[u8], again: bool, cut: bool, out: &mut Vec<f64>) -> bool {
     out.clear();
     let mut depth = f64::NEG_INFINITY;
     let mut inside = false;
     for (i, &c) in line.iter().enumerate() {
         depth = if c > 0 && !inside && (again || depth == f64::NEG_INFINITY) {
             // The pixel's far part is covered, up to its centre when half of it is.
-            if i == 0 { f64::INFINITY } else { f64::from(c) / 255.0 - 0.5 }
+            if i == 0 && cut { f64::INFINITY } else { f64::from(c) / 255.0 - 0.5 }
         } else {
             depth + 1.0
         };
@@ -209,11 +220,11 @@ impl Cover {
             for ray in 0..rays {
                 line.clear();
                 line.extend((0..len).map(|i| out[side.pixel(self.w, self.h, ray, i)]));
-                if !depths(&line, true, &mut before) {
+                if !depths(&line, true, true, &mut before) {
                     continue;
                 }
                 line.reverse();
-                depths(&line, true, &mut after);
+                depths(&line, true, true, &mut after);
                 for (i, d) in before.iter().enumerate() {
                     let c = &mut out[side.pixel(self.w, self.h, ray, i)];
                     let left = (d.min(after[len - 1 - i]) - by + 0.5).clamp(0.0, 1.0);
@@ -227,7 +238,7 @@ impl Cover {
     /// How much of each pixel a directional feather leaves (0–1) that fades from the painted edges over `widths` pixels
     /// (top, left, bottom, right): along rays going straight in from each side, from the first edge they meet, or with
     /// `again` from every edge behind a gap too. Between the edges and past them the ramp goes on. A ray that meets no
-    /// paint fades from the box round it all.
+    /// paint fades from the box round it all. The cover has all that is painted, so none of it is cut off at the border.
     fn ramps(&self, widths: [f64; 4], again: bool) -> Vec<f32> {
         let mut out = vec![1.0f32; self.pixels.len()];
         let b = self.bounds();
@@ -246,7 +257,7 @@ impl Cover {
             for ray in 0..rays {
                 line.clear();
                 line.extend((0..len).map(|i| self.pixels[side.pixel(self.w, self.h, ray, i)]));
-                let painted = depths(&line, again, &mut depth);
+                let painted = depths(&line, again, false, &mut depth);
                 for (i, d) in depth.iter().enumerate() {
                     let d = if painted { *d } else { i as f64 + 0.5 - first };
                     out[side.pixel(self.w, self.h, ray, i)] *= (d / width).clamp(0.0, 1.0) as f32;
@@ -373,8 +384,6 @@ impl Renderer {
         if self.shapes_only || !(basic || sides || e.gradient_feather.on) {
             return None;
         }
-        let margin = if painted { text_margin(it, reach) } else { 0.0 };
-        let reach = reach.inflate(margin, margin);
         let basic = match (basic, painted) {
             (false, _) => Basic::Off,
             (true, false) => Basic::Path,
@@ -386,20 +395,19 @@ impl Renderer {
 
     /// What `who` paints within `reach` (spread space), on a grid along its own axes turned counterclockwise by `turn`
     /// degrees, at `ctx`'s resolution, or a lower one within [`super::MAX_MASK_PIXELS`]. All of it, or with `near` only
-    /// what lies within that many points of `ctx`'s edges, where a wide `near` lowers the resolution as a wide blur
-    /// does. None when it paints nothing there.
-    fn painted_cover(&mut self, ctx: &RenderContext, f: &Frame, who: Caster, reach: Rect, turn: f64, near: Option<f64>) -> Option<Cover> {
+    /// what lies near `ctx`'s window. None when it paints nothing there.
+    fn painted_cover(&mut self, ctx: &RenderContext, f: &Frame, who: Caster, reach: Rect, turn: f64, near: Option<Near>) -> Option<Cover> {
         let full = max_scale(f.view * who.xf).filter(|k| *k > 0.0)?;
         if who.xf.determinant().abs() < 1e-12 || f.view.determinant() == 0.0 {
             return None;
         }
-        let coarser = near.map_or(1.0, |near| (near * full / MAX_BLUR_SPREAD).max(1.0));
+        let coarser = near.as_ref().map_or(1.0, |near| (near.softened * full / MAX_BLUR_SPREAD).max(1.0));
         let per_point = full / coarser;
         // Spread to grid, and the part of the grid that is wanted.
         let grid = Affine::scale(per_point) * Affine::rotate(turn.to_radians()) * who.xf.inverse();
         let shown = (grid * f.view.inverse()).transform_rect_bbox(window(ctx));
         let wanted = match near {
-            Some(near) => shown.inflate(near * per_point + 2.0, near * per_point + 2.0),
+            Some(Near { margin, .. }) => shown.inflate(margin * per_point + 2.0, margin * per_point + 2.0),
             None => grid.transform_rect_bbox(reach).inflate(2.0, 2.0),
         };
         if !wanted.is_finite() {
@@ -423,9 +431,13 @@ impl Renderer {
     /// What `who` paints, inset for its basic feather.
     fn inset_cover(&mut self, ctx: &RenderContext, f: &Frame, who: Caster, reach: Rect) -> Option<Mask> {
         let (width, sigma, _) = basic_shape(who.it);
-        // The blur is in points of the spread; the grid has the object's own.
-        let stretch = max_scale(who.xf).filter(|k| *k > 0.0)?;
-        let cover = self.painted_cover(ctx, f, who, reach, 0.0, Some(width / 2.0 + sigma * 3.0 / stretch))?;
+        // The blur is in points of the spread; the grid has the object's own, of which it takes in the most along the
+        // axis the object is stretched least.
+        let most = max_scale(who.xf).filter(|k| *k > 0.0)?;
+        let least = who.xf.determinant().abs() / most;
+        let blurred = |stretch: f64| width / 2.0 + sigma * 3.0 / stretch;
+        let near = Near { margin: blurred(least), softened: blurred(most) };
+        let cover = self.painted_cover(ctx, f, who, reach, 0.0, Some(near))?;
         let square = who.it.effects.feather_options.corners == FeatherCorners::Sharp;
         Some(Mask::new(cover.inset(width / 2.0 * cover.scale, square).into_iter(), &cover))
     }
@@ -454,7 +466,8 @@ impl Renderer {
     /// The object's body, faded by its feathers, if it has any.
     pub(crate) fn draw_faded(&mut self, ctx: &mut RenderContext, f: &Frame, it: &Item, bp: &BezPath, xf: Affine, page: ShownOn) {
         let who = Caster { it, bp, xf, page };
-        let feathers = self.feathers_of(ctx, f, who, painted_reach(it, bp, xf));
+        let reach = self.painted_reach(f, it, bp, xf, page);
+        let feathers = self.feathers_of(ctx, f, who, reach);
         self.draw_feathered(ctx, f, who, feathers.as_ref());
     }
 

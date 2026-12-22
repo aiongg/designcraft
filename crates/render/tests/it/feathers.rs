@@ -26,10 +26,14 @@ fn add(d: &mut Document, it: Item) -> ItemId {
 }
 
 fn draw(d: &Document) -> Rendered {
+    draw_in(d, Affine::IDENTITY, 0)
+}
+
+fn draw_in(d: &Document, view: Affine, threads: u16) -> Rendered {
     let mut r = Renderer::new();
-    r.threads = 0;
+    r.threads = threads;
     let opts = RenderOptions { background: Some([255, 255, 255, 255]), ..Default::default() };
-    r.render(d, &Cache::new(), &[Placed { spread: SpreadRef::Doc(0), xf: Affine::IDENTITY }], (SIZE, SIZE), Affine::IDENTITY, &opts)
+    r.render(d, &Cache::new(), &[Placed { spread: SpreadRef::Doc(0), xf: Affine::IDENTITY }], (SIZE, SIZE), view, &opts)
 }
 
 /// How much of the black at `x`, `y` is left: 0 on bare paper, 1 where a solid black object covers it.
@@ -247,5 +251,94 @@ fn a_gradient_feather_goes_through_its_stops() {
     let img = draw(&d);
     for (x, want) in [(10, 1.0), (60, 0.5), (80, 0.0), (100, 0.3), (118, 0.57), (122, 0.2), (150, 0.2)] {
         assert!((ink(&img, x, 80) - want).abs() < 0.06, "x = {x}: {}, not {want}", ink(&img, x, 80));
+    }
+}
+
+/// The tip of a mitred corner reaches much farther past the path than the stroke's weight. A fade from the painted edge
+/// starts there, on an object, on its Stroke level and in a group.
+#[test]
+fn a_contour_fade_starts_at_the_tip_of_a_mitred_corner() {
+    let corners = [(80.0, 70.0), (103.0, 150.0), (57.0, 150.0)];
+    let fade = DirectionalFeather { on: true, widths: [30.0, 0.0, 0.0, 0.0], shape: DirectionalShape::LeadingEdges, ..Default::default() };
+    let at = |level: Option<&str>| {
+        let mut d = doc();
+        let mut it = item(&mut d, PathData::single(SubPath::polyline(&corners.map(|(x, y)| Point::new(x, y)), true)));
+        it.stroke = designcraft_doc::Stroke { swatch: "[Black]".into(), weight: 20.0, ..Default::default() };
+        match level {
+            Some("object") => it.effects.directional_feather = fade.clone(),
+            Some("stroke") => it.levels.stroke.effects.directional_feather = fade.clone(),
+            Some(_) => {
+                it = group(&mut d, vec![it]);
+                it.effects.directional_feather = fade.clone();
+            }
+            None => {}
+        }
+        add(&mut d, it);
+        draw(&d)
+    };
+    let plain = at(None);
+    let tip = (0..SIZE).find(|y| ink(&plain, 80, *y) > 0.9).unwrap();
+    assert!(tip < 45, "the tip is far from the path's corner at y = 70: {tip}");
+    for level in ["object", "stroke", "group"] {
+        let img = at(Some(level));
+        let (near, far) = (ink(&img, 80, tip + 5), ink(&img, 80, tip + 45));
+        assert!(near < 0.4 && far > 0.9, "{level}: {near} is left 5 pt below the tip, {far} 45 pt below");
+    }
+}
+
+/// An unfilled text frame paints its glyphs, wherever a baseline shift or a path puts them: the fade starts at the top
+/// of the ink, above the frame too.
+#[test]
+fn a_contour_fade_starts_at_text_outside_its_frame() {
+    let row = |img: &Rendered, y: u32| (0..SIZE).map(|x| ink(img, x, y)).sum::<f64>();
+    let cases = [("in the frame", 0.0, false), ("partly above it", 30.0, false), ("above it", 50.0, false), ("on a path", 0.0, true)];
+    for (name, shift, on_path) in cases {
+        let text = |feather: bool| {
+            let mut d = doc();
+            let lid = d.default_layer();
+            let frame = Rect::new(10.0, 80.0, 155.0, 155.0);
+            let (fid, sid) = d.add_text_frame(SpreadRef::Doc(0), frame, lid, "HHHH", ParaFormat::default()).unwrap();
+            d.story_mut(sid).unwrap().format_chars(0..4, |f| {
+                f.over.size = Some(40.0);
+                f.over.baseline_shift = Some(shift);
+            });
+            let it = d.item_mut(fid).unwrap();
+            if on_path {
+                it.path = PathData::single(SubPath::polyline(&[Point::new(10.0, 120.0), Point::new(155.0, 120.0)], false));
+                let Content::Text(tf) = &mut it.content else { panic!("a text frame") };
+                tf.options.path = Some(Default::default());
+            }
+            if feather {
+                it.effects.directional_feather =
+                    DirectionalFeather { on: true, widths: [40.0, 0.0, 0.0, 0.0], shape: DirectionalShape::LeadingEdges, ..Default::default() };
+            }
+            draw(&d)
+        };
+        let (plain, faded) = (text(false), text(true));
+        let top = (0..SIZE).find(|y| row(&plain, *y) > 10.0).unwrap_or_else(|| panic!("{name}: no text"));
+        let left = row(&faded, top + 4) / row(&plain, top + 4);
+        assert!(left < 0.35, "{name}: {left} is left 4 pt below the ink's top at y = {top}");
+    }
+}
+
+/// A group's basic feather is the same picture whether the view ends at a point or goes on past it, however unevenly
+/// the group is stretched.
+#[test]
+fn a_groups_feather_does_not_change_at_the_views_edge() {
+    for (name, sx, sy) in [("even", 1.0, 1.0), ("flat", 1.0, 0.2), ("tall", 4.0, 1.0)] {
+        let mut d = doc();
+        let it = item(&mut d, shapes::rectangle(Rect::new(20.0 / sx, 20.0 / sy, 140.0 / sx, 140.0 / sy)));
+        let mut g = group(&mut d, vec![it]);
+        g.xf = Affine::scale_non_uniform(sx, sy);
+        g.effects.feather = 40.0;
+        g.effects.feather_options.corners = designcraft_doc::FeatherCorners::Rounded;
+        add(&mut d, g);
+        for (x, y) in [(0.0, 80.0), (80.0, 0.0)] {
+            let (whole, cut) = (draw(&d), draw_in(&d, Affine::translate((-x, -y)), 0));
+            // A pixel inside the cut view's edge, in the middle of its side.
+            let at = if x > 0.0 { (1, 80) } else { (80, 1) };
+            let (a, b) = (ink(&whole, at.0 + x as u32, at.1 + y as u32), ink(&cut, at.0, at.1));
+            assert!((a - b).abs() < 0.03, "{name}, cut at {x}, {y}: {b}, not {a}");
+        }
     }
 }
