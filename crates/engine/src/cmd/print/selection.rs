@@ -217,8 +217,7 @@ pub(super) fn plate_warnings(p: &Value, opts: &PdfOptions) -> Result<Vec<&'stati
 /// doesn't count.
 fn prints_blank(check: &mut BlankCheck<'_>, d: &Document, abs: usize, opts: &PdfOptions) -> bool {
     // A page that has no sheet is refused later.
-    let Some(sheet) = page_sheets(d, &PdfOptions { pages: Some(vec![abs]), ..opts.clone() }).ok().and_then(|sheets| sheets.into_iter().next())
-    else {
+    let Some(sheet) = page_sheets(d, &PdfOptions { pages: Some(vec![abs]), ..opts.clone() }).ok().and_then(|sheets| sheets.into_iter().next()) else {
         return false;
     };
     let pages = d.spreads.get(sheet.spread).map(|spread| spread.pages.as_slice()).unwrap_or_default();

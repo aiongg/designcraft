@@ -305,7 +305,8 @@ fn decided_by(group: &[&'static str]) -> impl Iterator<Item = &'static str> {
 pub(super) fn store(app: &mut DesignApp, d: &Dialog, params: &Value) -> Result<Value, String> {
     let stored = stored(app);
     let (now, opened) = (result(d), d.fields.get(OPENED).cloned().unwrap_or_default());
-    let stays = |group: &[&'static str]| group.iter().any(|key| stored.contains_key(*key)) && decided_by(group).all(|key| same(&opened[key], &now[key]));
+    let stays =
+        |group: &[&'static str]| group.iter().any(|key| stored.contains_key(*key)) && decided_by(group).all(|key| same(&opened[key], &now[key]));
     let of_groups = GROUPS.iter().copied().filter(|group| stays(group)).flatten().copied();
     let keep: Vec<&str> = of_groups.chain(stored.keys().map(String::as_str).filter(|key| group(key).is_none())).collect();
     app.run(COMMAND, json!({"kind": OutputKind::Print.id(), "settings": to_store(d, params), "keep": keep}))
