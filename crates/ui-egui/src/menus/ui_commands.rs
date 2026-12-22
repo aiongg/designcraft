@@ -531,6 +531,12 @@ pub const UI_COMMANDS: &[(&str, &str, Option<&str>, &str)] = &[
         None,
         "{id?} (default: the active layer) — name, colour, show, lock, print, guides, text wrap (layer.set)",
     ),
+    (
+        "app.newColorSwatchDialog",
+        "New Color Swatch…",
+        None,
+        "{kind?: color|tint, type?: process|spot, base?: colour swatch (tint), name?} — the New Color Swatch or New Tint Swatch dialog (swatch.create); with no document open, for the default swatches",
+    ),
     ("app.swatchOptionsDialog", "Swatch Options…", None, "{name} — name, colour type, mode and values, tint (swatch.options)"),
     ("app.deleteSwatchDialog", "Delete Swatch…", None, "{names} — for swatches in use: what replaces them (swatch.delete)"),
     (

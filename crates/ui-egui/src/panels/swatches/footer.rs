@@ -47,7 +47,12 @@ pub(super) fn footer(app: &DesignApp, ui: &mut Ui, doc: &Document, identity: Doc
     let front = if app.ui.stroke_front { "stroke" } else { "fill" };
     let button = |ui: &mut Ui, action: FooterAction, targets: &[&str], label: String, reason: Option<&str>| {
         let reason = reason.map(|reason| tr(lang, reason).to_owned());
-        let tip = TooltipSpec::new(label.clone()).disabled_text(reason.clone().unwrap_or_else(|| label.clone()));
+        let tip = match action {
+            FooterAction::New if crate::keys::platform().is_mac() => tr(lang, "New Swatch (Command+Option-click: new spot color)").to_owned(),
+            FooterAction::New => tr(lang, "New Swatch (Ctrl+Alt-click: new spot color)").to_owned(),
+            _ => label.clone(),
+        };
+        let tip = TooltipSpec::new(tip).disabled_text(reason.clone().unwrap_or_else(|| label.clone()));
         // The targets are part of the id: a press can't be released on others.
         let button = IconButton::new(IconSpec::glyph(&action))
             .id_salt(("swatches-footer", identity, action.key(), targets.iter().map(|target| (*target).to_owned()).collect::<Vec<_>>()))
@@ -103,10 +108,15 @@ pub(super) fn footer(app: &DesignApp, ui: &mut Ui, doc: &Document, identity: Doc
     (shown.output.rect.height(), shown.inner.unwrap_or_default())
 }
 
-/// New Swatch copies the selected swatches; with none selected, the fill or stroke in front becomes a swatch.
+/// New Swatch copies the selected swatches; with none selected, the fill or stroke in front becomes a swatch, or with
+/// `spot` the dialog for a new spot colour opens. The one selected swatch, in front at a tint below 100 %, becomes a
+/// tint swatch.
 fn new_swatch(state: &PanelState, front: &'static str, spot: bool) -> Act {
-    if state.names.is_empty() {
-        return Act::New(front);
+    match (state.names.is_empty(), spot) {
+        (true, true) => return Act::Run(menu::NEW_DIALOG, json!({ "type": "spot" })),
+        (true, false) => return Act::New(front),
+        (false, false) if state.front_tinted => return Act::New(front),
+        (false, _) => {}
     }
     // With nothing to copy among them, the command says why.
     let names = if state.duplicable.is_empty() { &state.names } else { &state.duplicable };

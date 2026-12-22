@@ -256,6 +256,11 @@ pub fn value_name(c: Color) -> String {
     }
 }
 
+/// The name of a `tint` (0 to 1) of swatch `base` that was given none: `Brand 40%`.
+pub fn tint_name(base: &str, tint: f32) -> String {
+    format!("{base} {}%", (tint * 100.0).round() + 0.0)
+}
+
 /// Resolve a swatch name + tint into a display colour. `None` for `[None]` or unknown names.
 /// Gradients resolve to their first stop (callers that render gradients use [`resolve_gradient`]).
 pub fn resolve(swatches: &[Swatch], name: &str, tint: f32) -> Option<Color> {

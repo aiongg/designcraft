@@ -1,5 +1,5 @@
-//! Framework forms of the colour dialogs: the Color Picker, Swatch Options, Color Group Options, Layer Options and
-//! Color Theme.
+//! Framework forms of the colour dialogs: the Color Picker, Color Group Options, Layer Options and Color Theme. New
+//! Color Swatch and Swatch Options are in `swatch_forms`.
 //!
 //! Each form edits the same `Dialog` draft its native body edits, and OK and Cancel go through the host's `confirm` and
 //! `cancel`, so the commands, the document and its undo steps are the native windows'. The Color Picker is the
@@ -7,11 +7,10 @@
 //! document's working space. The native bodies stay in `dialogs.rs` and `options.rs` for the browser build.
 
 use super::framework::Form;
-use super::options::{LAB_KEYS, dialog_color, set_color};
 use super::{PickComp, Picked, nums, picked_of, store_picked};
 use crate::DesignApp;
 use crate::dialogs::Dialog;
-use crate::effects_dialog::form::{check, choose, edited};
+use crate::effects_dialog::form::{check, edited};
 use craft_behavior::{ColumnWidth, Mixed};
 use craft_color_ui::AreaMode;
 use craft_color_ui::ui::{ColorPicker, ColorPickerLayout, ColorPopover, ColorWarning, PickedColor, ScreenPickGesture};
@@ -20,12 +19,11 @@ use craft_ui_widgets::buttons::Button;
 use craft_ui_widgets::choice::Swatch;
 use craft_ui_widgets::contract::{Bind, Entry, Props as _, Show as _, ShowContainer as _};
 use craft_ui_widgets::display::{Shade, Text};
-use craft_ui_widgets::form::{Field, FieldGroup, SliderField, SliderFieldLayout};
+use craft_ui_widgets::form::Field;
 use craft_ui_widgets::layout_components::{Grid, Row, Stack};
 use craft_ui_widgets::pickers::Select;
-use craft_ui_widgets::runtime::env::UnitKind;
 use craft_ui_widgets::runtime::focus::Initial;
-use craft_ui_widgets::text::{NumberField, TextField};
+use craft_ui_widgets::text::TextField;
 use designcraft_color::Color;
 use egui::Ui;
 use serde_json::{Value, json};
@@ -34,8 +32,6 @@ use serde_json::{Value, json};
 /// every model's channels, the hex field and the eyedropper; Add CMYK, RGB and Lab Swatch under them. It opens with the focus where
 /// the picker puts it, on its hex digits, selected, so a pasted or typed code replaces them at once.
 pub(crate) const COLOR_PICKER: Form = Form::new(color_picker).width(580.0).initial_focus(Initial::Keep);
-/// Swatch Options: the swatch's name and what its kind lets the user change.
-pub(crate) const SWATCH_OPTIONS: Form = Form::new(swatch_options);
 /// Color Group Options: the group's name.
 pub(crate) const COLOR_GROUP_OPTIONS: Form = Form::new(color_group_options);
 /// Layer Options: the layer's name, colour and flags.
@@ -44,7 +40,7 @@ pub(crate) const LAYER_SETTINGS: Form = Form::new(layer_settings);
 pub(crate) const COLOR_THEME: Form = Form::new(color_theme);
 
 /// `s` in the interface language.
-fn tr(app: &DesignApp, s: &str) -> String {
+pub(super) fn tr(app: &DesignApp, s: &str) -> String {
     crate::i18n::tr(&app.ui.language, s).to_owned()
 }
 
@@ -58,14 +54,14 @@ fn text_field(ui: &mut Ui, d: &mut Dialog, key: &str, label: String, enabled: bo
 }
 
 /// A check box over the bool draft field `key`.
-fn flag(ui: &mut Ui, d: &mut Dialog, key: &str, label: String) {
+pub(super) fn flag(ui: &mut Ui, d: &mut Dialog, key: &str, label: String) {
     if let Some(on) = check(ui, ("color_check", key.to_owned()), &label, d.b(key)) {
         d.fields.insert(key.into(), json!(on));
     }
 }
 
 /// Why OK was refused, until the next try.
-fn status(app: &DesignApp, ui: &mut Ui, d: &Dialog) {
+pub(super) fn status(app: &DesignApp, ui: &mut Ui, d: &Dialog) {
     let s = d.s("status");
     if !s.is_empty() {
         Text::new(tr(app, &s)).show(ui);
@@ -307,106 +303,6 @@ fn color_picker(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bool
             Err(e) => app.status(e),
         }
     }
-    None
-}
-
-/// A colour channel's number field over the draft field `key`, named `label`, within `range`.
-fn channel(ui: &mut Ui, d: &mut Dialog, key: &str, label: &str, range: std::ops::RangeInclusive<f64>, percent: bool) {
-    let value = d.n(key).unwrap_or(0.0);
-    Field::new(label.to_owned()).id_salt(("swatch_channel_field", key.to_owned())).show(ui, |ui, _| {
-        let field =
-            NumberField::new(label.to_owned(), Bind::given(Some(value))).id_salt(("swatch_channel", key.to_owned())).range(range.clone()).step(1.0);
-        let field = if percent { field.unit_kind(UnitKind::Percent) } else { field };
-        let out = field.commit_decimals(1).show(ui);
-        if let Some(Some(v)) = edited(out.edit.events, Some(value)).filter(|v| v.is_some_and(f64::is_finite)) {
-            d.fields.insert(key.into(), json!(v));
-        }
-    });
-}
-
-/// Swatch Options: the name (named with its value, or fixed for a system swatch), and the colour type, mode and
-/// channels of a colour, the tint of a tint.
-fn swatch_options(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bool> {
-    let kind = d.s("kind");
-    let auto = kind == "color" && d.b("nameWithValue");
-    if auto && let Some(c) = dialog_color(&d.fields) {
-        d.fields.insert("swatchName".into(), json!(designcraft_color::swatch::value_name(c)));
-    }
-    Stack::new().id_salt("swatch_options").fill_width().show(ui, |ui, _| {
-        FieldGroup::new(tr(app, "Swatch Options")).id_salt("swatch_options_fields").show(ui, |ui, _| {
-            let editable = !d.b("locked") && !auto;
-            Field::new(tr(app, "Swatch Name:")).id_salt("swatch_name_field").show(ui, |ui, _| {
-                text_field(ui, d, "swatchName", tr(app, "Swatch Name"), editable);
-            });
-            if kind == "color" {
-                flag(ui, d, "nameWithValue", tr(app, "Name with Color Value"));
-            }
-            match kind.as_str() {
-                "color" | "paper" => {
-                    if kind == "color" {
-                        Field::new(tr(app, "Color Type:")).id_salt("swatch_color_type_field").show(ui, |ui, _| {
-                            let entries = [Entry::new("process".to_owned(), tr(app, "Process")), Entry::new("spot".to_owned(), tr(app, "Spot"))];
-                            let cur = if d.s("colorType") == "spot" { "spot" } else { "process" }.to_owned();
-                            if let Some(t) = choose(ui, "swatch_color_type", &tr(app, "Color Type"), cur, &entries) {
-                                d.fields.insert("colorType".into(), json!(t));
-                            }
-                        });
-                    }
-                    Field::new(tr(app, "Color Mode:")).id_salt("swatch_color_mode_field").show(ui, |ui, _| {
-                        let entries =
-                            [("cmyk", "CMYK"), ("rgb", "RGB"), ("lab", "Lab"), ("gray", "Gray")].map(|(m, l)| Entry::new(m.to_owned(), tr(app, l)));
-                        let cur = match d.s("mode").as_str() {
-                            m @ ("rgb" | "gray" | "lab") => m.to_owned(),
-                            _ => "cmyk".to_owned(),
-                        };
-                        if let Some(m) = choose(ui, "swatch_color_mode", &tr(app, "Color Mode"), cur, &entries)
-                            && let Some(c) = dialog_color(&d.fields)
-                        {
-                            set_color(&mut d.fields, c, Some(&m));
-                        }
-                    });
-                    match d.s("mode").as_str() {
-                        "rgb" => ["r", "g", "b"].into_iter().for_each(|k| channel(ui, d, k, &k.to_uppercase(), 0.0..=255.0, false)),
-                        "gray" => channel(ui, d, "gray", "K", 0.0..=100.0, true),
-                        "lab" => {
-                            for ((key, label), range) in LAB_KEYS.into_iter().zip(["L", "a", "b"]).zip([0.0..=100.0, -128.0..=127.0, -128.0..=127.0])
-                            {
-                                channel(ui, d, key, label, range, false);
-                            }
-                        }
-                        _ => ["c", "m", "y", "k"].into_iter().for_each(|k| channel(ui, d, k, &k.to_uppercase(), 0.0..=100.0, true)),
-                    }
-                    if let Some(c) = dialog_color(&d.fields) {
-                        Swatch::new(tr(app, "Color"), srgb(c.to_rgb())).id_salt("swatch_options_color").show(ui);
-                    }
-                }
-                "tint" => {
-                    Field::new(tr(app, "Base Color:")).id_salt("swatch_base_field").value(d.s("base")).show(ui, |ui, _| {
-                        Text::new(d.s("base")).show(ui);
-                    });
-                    Field::new(tr(app, "Tint:")).id_salt("swatch_tint_field").show(ui, |ui, _| {
-                        let tint = d.n("tint").unwrap_or(100.0);
-                        let out = SliderField::new(tr(app, "Tint"), Bind::given(tint), 0.0..=100.0)
-                            .id_salt("swatch_tint")
-                            .layout(SliderFieldLayout::Inline)
-                            .unit_kind(UnitKind::Percent)
-                            .step(1.0)
-                            .show(ui);
-                        if let Some(v) = edited(out.edit.events, tint) {
-                            d.fields.insert("tint".into(), json!(v.round()));
-                        }
-                    });
-                }
-                "gradient" => {
-                    Text::new(tr(app, "Edit the gradient's stops in the Gradient panel.")).show(ui);
-                }
-                _ => {
-                    Text::new(tr(app, "This swatch can't be edited.")).show(ui);
-                }
-            }
-        });
-        status(app, ui, d);
-    });
     None
 }
 
