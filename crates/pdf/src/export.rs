@@ -52,6 +52,7 @@ pub use grayscale::{GrayPage, gray_pdf};
 #[cfg(test)]
 use images::ConstantImageHasher;
 pub(crate) use images::SRGB_ICC;
+pub use images::is_monochrome;
 use images::{CmykImage, GreyImage, ImageContentCache, OrientedImage, RasterMode, SrgbImage, embedded_icc, is_grey, is_grey_icc};
 pub use impose::Face;
 pub(crate) use metadata::civil;
@@ -62,7 +63,6 @@ pub(crate) use pipeline::{MARK_CLEARANCE, MARK_LEN, Sheet, exported_items, mark_
 pub use pipeline::{
     drawn_children, export_pdf, export_pdf_with_report, item_exported, layer_exported, page_is_blank, print_color, sheet_spreads, shown_parent_items,
 };
-pub use images::is_monochrome;
 pub use walk::drawn_graphics;
 #[cfg(test)]
 impl std::hash::Hasher for ConstantImageHasher {

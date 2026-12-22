@@ -270,8 +270,22 @@ fn a_page_is_blank_when_nothing_can_paint_on_it() {
     // Whether the facing page stays blank with the box ending 20 pt and 1 pt short of it, on the
     // edge, and 20 pt past it. `None`: the object paints nothing on its own page either.
     let kinds: [(&str, Put, Option<[bool; 4]>); 11] = [
-        ("empty frame", |doc, at, rect| { let item = shape(doc, rect); doc.insert_item(at, item, None).unwrap(); }, None),
-        ("fill", |doc, at, rect| { let item = filled(doc, rect); doc.insert_item(at, item, None).unwrap(); }, Some([true, true, true, false])),
+        (
+            "empty frame",
+            |doc, at, rect| {
+                let item = shape(doc, rect);
+                doc.insert_item(at, item, None).unwrap();
+            },
+            None,
+        ),
+        (
+            "fill",
+            |doc, at, rect| {
+                let item = filled(doc, rect);
+                doc.insert_item(at, item, None).unwrap();
+            },
+            Some([true, true, true, false]),
+        ),
         ("stroke, centred", |doc, at, rect| stroked(doc, at, rect, StrokeAlign::Center), Some([true, false, false, false])),
         ("stroke, inside", |doc, at, rect| stroked(doc, at, rect, StrokeAlign::Inside), Some([true, true, true, false])),
         ("stroke, outside", |doc, at, rect| stroked(doc, at, rect, StrokeAlign::Outside), Some([true, false, false, false])),
