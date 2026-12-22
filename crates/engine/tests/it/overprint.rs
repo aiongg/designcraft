@@ -4,7 +4,7 @@ use designcraft_color::{Color, ColorType, Gradient, GradientKind, GradientStop, 
 use designcraft_compose::Cache;
 use designcraft_doc::build::NewDocument;
 use designcraft_doc::{
-    CellStroke, CharAttrs, Document, Fill, Item, ItemId, NoteRule, ObjectStyle, ParaAttrs, ParaFormat, PathType, Rule, Shape, SpreadRef, StoryId,
+    CellStroke, CharAttrs, Document, Fill, Item, ItemId, ObjectStyle, ParaAttrs, ParaFormat, PathType, Rule, Shape, SpreadRef, StoryId,
     Stroke, StrokeType, Table,
 };
 use designcraft_engine::Session;
@@ -182,7 +182,7 @@ fn page(paint: Paint, own: bool, overprint_black: bool, cyan: bool) -> Document 
         s.chars.fill = Some(swatch::NONE.into());
     }
     let (color, tint) = paint.swatch();
-    d.footnote_options.rule = NoteRule { weight: 10.0, width: 70.0, color: color.clone(), tint, overprint: own, ..Default::default() };
+    d.footnote_options.rule = designcraft_doc::notes::NoteRule { weight: 10.0, width: 70.0, color: color.clone(), tint, overprint: own, ..Default::default() };
     let layer = d.default_layer();
     let rectangle = |d: &mut Document, r: Rect, edit: &dyn Fn(&mut Item)| {
         let mut it = Item::new(ItemId(d.alloc()), layer, Shape::Rectangle, shapes::rectangle(r));

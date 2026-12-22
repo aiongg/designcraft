@@ -3,7 +3,7 @@
 //! - [`job`]: `file.package`, and what `book.package` shares with it
 //! - [`staging`]: where the package goes, and how it takes its place or leaves nothing
 //! - [`content`]: which files, stories and fonts a document uses
-//! - [`inventory`]: `package.inventory`
+//! - [`inventory`], for `package.inventory`
 
 use serde_json::Value;
 
@@ -183,7 +183,9 @@ fn copy_links(_: &mut Session, _: &Value) -> Result<Value> {
     Err(on_the_web("links.copyTo"))
 }
 
-#[cfg(all(test, not(target_arch = "wasm32")))]
+#[cfg(test)]
+#[cfg(not(target_arch = "wasm32"))]
 mod failure_tests;
-#[cfg(all(test, not(target_arch = "wasm32")))]
+#[cfg(test)]
+#[cfg(not(target_arch = "wasm32"))]
 mod tests;

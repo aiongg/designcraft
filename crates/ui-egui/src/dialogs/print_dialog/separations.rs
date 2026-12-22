@@ -396,6 +396,11 @@ fn inks_row(lang: &str, d: &Dialog) -> Param {
     .full_width()
 }
 
+/// What a field shows for text that `fits`, or `message`.
+fn fitting(fits: bool, message: &str) -> Validity {
+    if fits { Validity::Ok } else { Validity::Error(Message::new(message.to_owned())) }
+}
+
 fn frequency_fits(typed: &str) -> bool {
     typed.trim().is_empty() || number(typed).is_some_and(|lpi| PRINT_SCREEN_FREQUENCIES.contains(&lpi))
 }
@@ -442,8 +447,7 @@ fn ink_table(lang: &str, ui: &mut egui::Ui, fields: &mut DialogFields, list: &[I
     let picked: RefCell<Vec<(usize, String)>> = RefCell::new(Vec::new());
     let shapes = preparation::shapes(lang);
     let job_shape = fields.text("dotShape").unwrap_or_default().to_owned();
-    let field = |at: usize, name: &str, value: &str, placeholder: String, message: &str, fits: fn(&str) -> bool| {
-        let check = move |message: &String, text: &String| if fits(text) { Validity::Ok } else { Validity::Error(Message::new(message.clone())) };
+    let field = |at: usize, name: &str, value: &str, placeholder: String, message: &str, check: fn(&String, &String) -> Validity| {
         TextField::new(name.replace("{ink}", &list[at].name), Bind::given(value.to_owned()).check_with(message.to_owned(), check))
             .placeholder(placeholder)
             .width_chars(NUMBER_CHARS)
@@ -467,8 +471,8 @@ fn ink_table(lang: &str, ui: &mut egui::Ui, fields: &mut DialogFields, list: &[I
                 _ => text("Placed"),
             };
             let default = ink.frequency.map_or_else(|| "—".to_owned(), |lpi| lpi.to_string());
-            let frequency = field(at, &frequency_name, &entry.frequency, default, &range, frequency_fits).id_salt(("print_ink_frequency", at));
-            let angle = field(at, &angle_name, &entry.angle, ink.angle.to_string(), &no_number, angle_fits).id_salt(("print_ink_angle", at));
+            let frequency = field(at, &frequency_name, &entry.frequency, default, &range, |m, text| fitting(frequency_fits(text), m)).id_salt(("print_ink_frequency", at));
+            let angle = field(at, &angle_name, &entry.angle, ink.angle.to_string(), &no_number, |m, text| fitting(angle_fits(text), m)).id_salt(("print_ink_angle", at));
             let note = |before: String, is_angle: bool| {
                 let typed = &typed;
                 move |events: &craft_behavior::EditEvents<String>| {

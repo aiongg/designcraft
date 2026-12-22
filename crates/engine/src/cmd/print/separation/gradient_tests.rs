@@ -383,7 +383,7 @@ fn check(sheet: &Plates, row: usize, fade: &Fade, inks: &Inks) {
     // Every ink of the gradient is a process ink that no plate asks to keep: with an RGB stop it is
     // written in RGB, which mixes the inks of its other stops.
     let ink_of_its_own = |p: &Paint| match p {
-        Paint::Swatch(n) | Paint::Tint(n, _) => SPOTS.contains(n) && matches!(inks.printed(*n), Printed::Plate(_)),
+        Paint::Swatch(n) | Paint::Tint(n, _) => SPOTS.contains(n) && matches!(inks.printed(n), Printed::Plate(_)),
         Paint::Registration(_) => true,
         Paint::Plain | Paint::Paper => false,
     };
