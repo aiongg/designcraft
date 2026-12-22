@@ -1808,15 +1808,18 @@ mod framework_path {
 
         let from = p1.center();
         let empty_below = egui::pos2(p3.center().x, p3.max.y + 40.0);
-        // Non-copy trailing move must be suppressed cleanly rather than showing a line and panicking.
+        // A move to the end goes after the spread that doesn't shuffle, which keeps its pages.
         event(&mut h, Event::PointerMoved(from), Modifiers::NONE);
         press(&mut h, from, PointerButton::Primary, true, Modifiers::NONE);
         event(&mut h, Event::PointerMoved(from + vec2(12.0, 0.0)), Modifiers::NONE);
         steps(&mut h, 2);
         event(&mut h, Event::PointerMoved(empty_below), Modifiers::NONE);
         steps(&mut h, 2);
-        assert_eq!(craft_ui_widgets::runtime::drag::mark(&h.ctx), None);
+        assert!(matches!(craft_ui_widgets::runtime::drag::mark(&h.ctx), Some(DropMark::Line { .. })));
         press(&mut h, empty_below, PointerButton::Primary, false, Modifiers::NONE);
+        steps(&mut h, 4);
+        assert_eq!(ids(&h), [orig[1], orig[2], orig[0]]);
+        h.state_mut().run("edit.undo", json!({})).unwrap();
         steps(&mut h, 4);
         assert_eq!(ids(&h), orig);
 
@@ -1843,11 +1846,11 @@ mod framework_path {
         assert!(!orig.contains(&after[3]));
     }
 
-    /// Dragging pages hides insertion lines and ignores non-copy (and non-end Alt-copy) drops when a locked
-    /// multi-page spread disables `Document::supports_multi_page_move`; once unlocked, single-page drag shows its
-    /// line and reorders to the exact indicated slot.
+    /// In a document with a locked multi-page spread, pages dragged between its pages join it and pages dragged below it
+    /// go to the end; a copy never goes into it. Once unlocked, single-page drag shows its line and reorders to the
+    /// exact indicated slot.
     #[test]
-    fn multi_page_drag_shows_no_drop_line_when_document_has_locked_multi_page_spread() {
+    fn dragged_pages_join_a_locked_multi_page_spread_or_go_past_it() {
         use craft_ui_widgets::contract::DropMark;
 
         let mut app = app_with(4, true);
@@ -1873,28 +1876,38 @@ mod framework_path {
         press(&mut h, from, PointerButton::Primary, true, Modifiers::NONE);
         event(&mut h, Event::PointerMoved(from + vec2(12.0, 0.0)), Modifiers::NONE);
         steps(&mut h, 2);
-        for target in [spine_23, empty_below] {
-            event(&mut h, Event::PointerMoved(target), Modifiers::NONE);
-            steps(&mut h, 2);
-            assert_eq!(craft_ui_widgets::runtime::drag::mark(&h.ctx), None, "expected no line at {target:?}");
-        }
+        let joins = |mark| matches!(mark, Some(DropMark::Into(_)));
+        let goes_between = |mark| matches!(mark, Some(DropMark::Line { .. }));
+        event(&mut h, Event::PointerMoved(spine_23), Modifiers::NONE);
+        steps(&mut h, 2);
+        assert!(joins(craft_ui_widgets::runtime::drag::mark(&h.ctx)));
+        event(&mut h, Event::PointerMoved(empty_below), Modifiers::NONE);
+        steps(&mut h, 2);
+        assert!(goes_between(craft_ui_widgets::runtime::drag::mark(&h.ctx)));
         press(&mut h, empty_below, PointerButton::Primary, false, Modifiers::NONE);
+        steps(&mut h, 4);
+        assert_eq!(ids(&h), [orig[1], orig[2], orig[0], orig[3]]);
+        h.state_mut().run("edit.undo", json!({})).unwrap();
         steps(&mut h, 4);
         assert_eq!(ids(&h), orig);
 
-        // Single-page non-copy drags and non-end Alt-copy also stay suppressed while the multi-page spread is locked.
+        // A single page does the same, and an Alt-copy between the locked pages stays suppressed.
         click(&mut h, "Page 1");
         let p1_single = h.get_by_label("Page 1").rect().center();
         event(&mut h, Event::PointerMoved(p1_single), Modifiers::NONE);
         press(&mut h, p1_single, PointerButton::Primary, true, Modifiers::NONE);
         event(&mut h, Event::PointerMoved(p1_single + vec2(12.0, 0.0)), Modifiers::NONE);
         steps(&mut h, 2);
-        for target in [spine_23, empty_below] {
-            event(&mut h, Event::PointerMoved(target), Modifiers::NONE);
-            steps(&mut h, 2);
-            assert_eq!(craft_ui_widgets::runtime::drag::mark(&h.ctx), None, "expected no singleton line at {target:?}");
-        }
+        event(&mut h, Event::PointerMoved(empty_below), Modifiers::NONE);
+        steps(&mut h, 2);
+        assert!(goes_between(craft_ui_widgets::runtime::drag::mark(&h.ctx)));
+        event(&mut h, Event::PointerMoved(spine_23), Modifiers::NONE);
+        steps(&mut h, 2);
+        assert!(joins(craft_ui_widgets::runtime::drag::mark(&h.ctx)));
         press(&mut h, spine_23, PointerButton::Primary, false, Modifiers::NONE);
+        steps(&mut h, 4);
+        assert_eq!(ids(&h), [orig[1], orig[0], orig[2], orig[3]]);
+        h.state_mut().run("edit.undo", json!({})).unwrap();
         steps(&mut h, 4);
         assert_eq!(ids(&h), orig);
 
