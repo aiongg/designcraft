@@ -339,10 +339,6 @@ fn in_place_of(cluster: &[Glyph], first: &Glyph, glyphs: &[Glyph]) -> Vec<Glyph>
     out
 }
 
-/// How often a paragraph may go back on the names of an earlier lay before its markers get a
-/// fixed width.
-const MAX_RETURNS: usize = 2;
-
 /// The frames whose names a marker's fixed width holds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Reserve {
@@ -365,11 +361,15 @@ struct NamesFrom {
 ///
 /// A paragraph that only runs on through its thread is laid once more for each frame it enters.
 /// A name can also be narrow enough to bring its line back to the frame before, where the marker
-/// needs that frame's wider name, which sends the line on again (#3699). After [`MAX_RETURNS`]
-/// such returns every marker is as wide as the widest name it could show, and the lines take the
-/// names of their frames once they are set ([`with_names`]). The names then no longer decide
-/// where lines break, so that lay is the last: only when it runs past the frames the widths were
-/// made for is there one more, made for them all.
+/// needs that frame's wider name, which sends the line on again (#3699). Once a lay asks for names
+/// an earlier one has already been laid with, laying it again can only repeat what came of them:
+/// then every marker is as wide as the widest name it could show, and the lines take the names of
+/// their frames once they are set ([`with_names`]). The names then no longer decide where lines
+/// break, so that lay is the last: only when it runs past the frames the widths were made for is
+/// there one more, made for them all.
+///
+/// Markers settle in reading order, each as soon as the frame it is in keeps it. Where no frame
+/// keeps a marker, the ones before it stay where they are, though moving one on could make room.
 #[derive(Default)]
 pub(crate) struct PageRelays {
     paragraph: usize,
@@ -379,7 +379,8 @@ pub(crate) struct PageRelays {
     from: Vec<NamesFrom>,
     /// The furthest frame a line with other names was set in.
     reached: usize,
-    returns: usize,
+    /// The names already laid with: the bytes and frames of `from`.
+    tried: Vec<Vec<(usize, usize)>>,
     reserve: Option<Reserve>,
     /// The paragraph is being laid again for its markers.
     relaying: bool,
@@ -455,16 +456,17 @@ impl PageRelays {
     fn record(&mut self, line: &SetLine<'_>, names: PageNames) -> bool {
         let Some(byte) = line.lead.iter().chain(line.line).map(|g| g.byte).min() else { return false };
         self.reached = self.reached.max(line.frame);
-        if self.returns >= MAX_RETURNS {
-            self.reserve = Some(Reserve::Reached);
-            return true;
-        }
-        // Each frame entered goes on in the text and in the thread; anything else is a return.
-        if self.from.last().is_some_and(|last| last.byte >= byte || last.frame >= line.frame) {
-            self.returns += 1;
-        }
         self.from.retain(|f| f.byte < byte);
         self.from.push(NamesFrom { byte, frame: line.frame, names });
+        let next: Vec<(usize, usize)> = self.from.iter().map(|f| (f.byte, f.frame)).collect();
+        // A frame entered takes a lay, and one or two more when its names bring the line back.
+        let entered = self.reached.saturating_sub(self.first).saturating_add(1);
+        let most = entered.saturating_mul(3).saturating_add(4);
+        if self.tried.len() >= most || self.tried.contains(&next) {
+            self.reserve = Some(Reserve::Reached);
+        } else {
+            self.tried.push(next);
+        }
         true
     }
 }
