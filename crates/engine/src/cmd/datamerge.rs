@@ -333,6 +333,10 @@ fn copy_records(dst: &mut Document, src: &Document, table: &Table, selected: &[u
         .ok_or_else(|| bad("data.merge", format!("the merge would make more than {MAX_MERGED_PAGES} pages")))?;
     let parent = src.page(0).and_then(|p| p.parent);
     dst.insert_pages(Some(first_new.saturating_sub(1)), total, parent)?;
+    // Every record hides the pages the template hides.
+    let hidden = src.hidden_pages();
+    let copies: Vec<usize> = (0..rest).flat_map(|k| hidden.iter().map(move |i| (first_new + k * n).saturating_add(*i))).collect();
+    dst.hide_pages(&copies);
     let dst_starts = spread_starts(dst);
     let src_starts = spread_starts(src);
     for (k, &idx) in selected.iter().skip(1).enumerate() {
@@ -416,6 +420,9 @@ fn tile_records(dst: &mut Document, src: &Document, table: &Table, selected: &[u
         let parent = src.page(0).and_then(|p| p.parent);
         let template = src.page(0).cloned();
         dst.insert_pages(Some(0), plan.pages.saturating_sub(1), parent)?;
+        if src.spreads.first().is_some_and(|sp| sp.hidden) {
+            dst.hide_pages(&(1..plan.pages).collect::<Vec<_>>());
+        }
         if let Some(pg) = template {
             let starts = spread_starts(dst);
             for i in 1..plan.pages {
