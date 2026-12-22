@@ -45,6 +45,15 @@ pub(in crate::cmd) fn without_link(n: usize) -> Option<String> {
     }
 }
 
+/// What an export to a format without content links says of those of `d`.
+pub(in crate::cmd) fn exported_without_link(d: &Document) -> Option<String> {
+    match children(d).len() {
+        0 => None,
+        1 => Some("1 linked object was exported without its link".into()),
+        n => Some(format!("{n} linked objects were exported without their link")),
+    }
+}
+
 impl CopiedLinks {
     /// How many copies lost their link.
     pub(in crate::cmd) fn dropped(&self) -> usize {

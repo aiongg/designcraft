@@ -126,7 +126,7 @@ fn used(src: &Document, ids: &[ItemId]) -> Vec<(StyleKind, String)> {
 }
 
 /// What the custom rules say of one style.
-enum Custom {
+pub(super) enum Custom {
     To(String),
     /// The style a rule names isn't in the document any more.
     Gone(String),
@@ -134,7 +134,7 @@ enum Custom {
 }
 
 /// The rule for style `name`: one for the style itself, else one for the innermost of its groups.
-fn custom(dst: &Document, mappings: &[StyleMapping], kind: StyleKind, name: &str) -> Custom {
+pub(super) fn custom(dst: &Document, mappings: &[StyleMapping], kind: StyleKind, name: &str) -> Custom {
     let rules = || mappings.iter().filter(|m| m.kind == kind).flat_map(|m| &m.rules);
     let own = rules().find(|r| !r.group && r.from == name).map(|r| r.to.clone());
     let in_group = || {

@@ -41,7 +41,7 @@ fn library_body(app: &mut DesignApp, ui: &mut egui::Ui) {
 
     let lang = app.ui.language.clone();
     let tr = |s: &str| crate::i18n::tr(&lang, s).to_string();
-    let conveyor = app.session.conveyor.iter().map(|c| c.0.clone()).collect::<Vec<_>>();
+    let conveyor = app.session.conveyor.names();
     let items = app.session.execute("library.list", &json!({})).ok().map(|items| items.as_array().cloned().unwrap_or_default());
     let has_sel = app.session.active().is_some_and(|d| !d.selection.items.is_empty());
     let mut acts: Vec<LibraryAction> = Vec::new();

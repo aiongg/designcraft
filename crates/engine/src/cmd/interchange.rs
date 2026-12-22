@@ -121,6 +121,7 @@ pub(crate) fn idml_bytes(doc: &Document, opts: &designcraft_idml::ExportOptions)
     if doc.placed_items().into_iter().any(|it| it.button.is_some() || it.form_field.is_some()) {
         warnings.push("buttons and form fields are not written to IDML".into());
     }
+    warnings.extend(super::content::copies::exported_without_link(doc));
     Ok((bytes, warnings))
 }
 
