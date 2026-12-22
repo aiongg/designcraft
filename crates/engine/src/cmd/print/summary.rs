@@ -260,6 +260,7 @@ fn warnings(cx: &SummaryCx<'_>) -> Vec<&'static str> {
     {
         out.push("The pages differ in size; the printer's scaling is applied to each");
     }
+    out.extend(SendData::parse("file.print", cx.params).ok().and_then(SendData::warning));
     if let (Ok(Some(dpi)), Some(printer)) = (bitmap::resolution("file.print", cx.params), bitmap::printer_resolution(cx.job))
         && printer < dpi
     {
