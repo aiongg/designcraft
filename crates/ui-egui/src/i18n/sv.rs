@@ -730,7 +730,6 @@ pub(super) const TABLE: &[(&str, &str)] = &[
     ("Constrain proportions for width and height", "Behåll proportioner för bredd och höjd"),
     ("Croatian", "Kroatiska"),
     ("Custom", "Anpassad"),
-    ("Customize…", "Anpassa…"),
     ("Czech", "Tjeckiska"),
     ("Danish", "Danska"),
     ("Dashed", "Streckad"),
