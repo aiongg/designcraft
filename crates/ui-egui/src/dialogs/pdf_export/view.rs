@@ -9,7 +9,7 @@ use std::collections::BTreeMap;
 use std::hash::{DefaultHasher, Hash as _, Hasher as _};
 
 use craft_i18n::{WordRows, WordSet as _};
-use craft_pdf::settings::{ColorMode, PdfPreset, PdfSettings, ProfileCatalog, ProfileKind, Standard};
+use craft_pdf::settings::{ColorMode, CompressionSettings, PdfPreset, PdfSettings, ProfileCatalog, ProfileKind, Standard};
 use craft_theme::variant::Tone;
 use craft_ui_panels::sections::{HeaderStrength, Section};
 use craft_ui_patterns::patterns::form_dialogs::{
@@ -32,7 +32,7 @@ use designcraft_engine::cmd::{PdfState, Unavailable, pdf_unavailable};
 use egui::Ui;
 use serde_json::{Value, json};
 
-use super::model::{self, MERGE_OFF, PASSWORD_SWITCHES};
+use super::model::{self, MERGE_OFF, PASSWORD_SWITCHES, PDF_IMAGE_CLASSES};
 use super::{FLATTEN_NOTE, ID, MERGE_LIFTED, MERGE_NOTE};
 use crate::DesignApp;
 use crate::dialogs::Dialog;
@@ -49,11 +49,22 @@ const NOT_OFFERED: [&str; 5] = ["preserveEditing", "advanced.outlineText", "adva
 
 /// The settings with a row of the app's own in the place of the shared one, by the shared dialog's path. The app keeps
 /// their values, so the shared dialog leaves them out of its Summary and of what marks a preset as modified.
-const OWN_ROWS: [&str; 8] = [
+const OWN_ROWS: [&str; 19] = [
     "standard",
     "compatibility",
+    "compression.color.downsample",
+    "compression.color.ppi",
+    "compression.color.abovePpi",
     "compression.color.compression",
+    "compression.color.quality",
+    "compression.gray.downsample",
+    "compression.gray.ppi",
+    "compression.gray.abovePpi",
     "compression.gray.compression",
+    "compression.gray.quality",
+    "compression.mono.downsample",
+    "compression.mono.ppi",
+    "compression.mono.abovePpi",
     "compression.mono.compression",
     "output.destination",
     "output.profiles",
@@ -90,6 +101,10 @@ const LAYOUTS: [(&str, &str); 6] = [
 const LAYERS: [(&str, &str); 3] =
     [("all", "All Layers"), ("visible", "Visible Layers"), ("visibleAndPrintable", "Visible and Printable Layers")];
 
+const DOWNSAMPLING: [(&str, &str); 4] =
+    [("none", "No downsampling"), ("average", "Average"), ("subsample", "Subsample"), ("bicubic", "Bicubic")];
+const QUALITIES: [(&str, &str); 5] =
+    [("maximum", "Maximum"), ("high", "High"), ("medium", "Medium"), ("low", "Low"), ("minimum", "Minimum")];
 const IMAGE_CODECS: [(&str, &str); 3] = [("auto", "Automatic"), ("jpeg", "JPEG"), ("zip", "ZIP")];
 /// The names of the monochrome codecs and profile policies the engine lists.
 const MONO_CODECS: [(&str, &str); 4] = [("zip", "ZIP"), ("ccittG3", "CCITT Group 3"), ("ccittG4", "CCITT Group 4"), ("runLength", "Run Length")];
@@ -101,6 +116,9 @@ const POLICIES: [(&str, &str); 6] = [
     ("taggedSource", "Include Tagged Source Profiles"),
     ("destination", "Include Destination Profile"),
 ];
+
+/// How many characters wide a resolution asks to be.
+const PPI_CHARS: u16 = 5;
 
 /// The longest suffix of separate files, in characters.
 const SUFFIX_CHARS: usize = 40;
@@ -370,6 +388,8 @@ impl Host<'_> {
             "exportLayers" => caption_of(self.lang, &LAYERS, value),
             "colorCompression" | "grayCompression" => caption_of(self.lang, &IMAGE_CODECS, value),
             "monoCompression" => caption_of(self.lang, &MONO_CODECS, value),
+            _ if key.ends_with("Downsample") => caption_of(self.lang, &DOWNSAMPLING, value),
+            _ if key.ends_with("Quality") => caption_of(self.lang, &QUALITIES, value),
             "profiles" => caption_of(self.lang, &POLICIES, value),
             _ => value,
         }
@@ -386,10 +406,10 @@ impl Host<'_> {
     }
 
     /// The menu of field `key` over `choices`. Its name is `name`, which starts with the visible `label`.
-    fn choose(&mut self, ui: &mut Ui, key: &str, [label, name]: [&str; 2], choices: &[(&str, &str)], reason: Option<&str>) {
+    fn choose(&mut self, ui: &mut Ui, key: &str, labels: [String; 2], choices: &[(&str, &str)], reason: Option<&str>) {
         let offers = self.offers(choices);
         let current = self.d.s(key);
-        if let Some(next) = self.menu(ui, key, [self.tr(label), self.tr(name)], (current, offers), reason) {
+        if let Some(next) = self.menu(ui, key, labels, (current, offers), reason) {
             self.d.fields.insert(key.into(), json!(next));
         }
     }
@@ -428,8 +448,9 @@ impl Host<'_> {
     fn mirror(&self, settings: &mut PdfSettings) {
         let ours = model::settings(self.d);
         (settings.standard, settings.compatibility) = (ours.standard, ours.compatibility);
-        settings.compression.color.compression = ours.compression.color.compression;
-        settings.compression.gray.compression = ours.compression.gray.compression;
+        // Compress Text and Line Art is the shared dialog's own row.
+        let compress_text = settings.compression.compress_text;
+        settings.compression = CompressionSettings { compress_text, ..ours.compression };
         settings.output.destination = if settings.output.conversion == ours.output.conversion { ours.output.destination } else { String::new() };
     }
 
@@ -464,10 +485,43 @@ impl Host<'_> {
         }
     }
 
-    fn mono_codec(&mut self, ui: &mut Ui) {
-        let listed = &self.facts.report.mono_codecs;
-        let codecs: Vec<(&str, &str)> = MONO_CODECS.into_iter().filter(|(id, _)| listed.iter().any(|known| known == id)).collect();
-        self.choose(ui, "monoCompression", ["Compression", "Compression, Monochrome Images"], &codecs, None);
+    /// The row `leaf` of the images of `class`. The three classes have the same rows, so each control's name says its
+    /// class after the visible label.
+    fn image_row(&mut self, ui: &mut Ui, class: &str, leaf: &str) {
+        let Some((_, caption)) = PDF_IMAGE_CLASSES.into_iter().find(|(id, _)| *id == class) else { return };
+        let caption = self.tr(caption);
+        let labels = |label: String| [label.clone(), format!("{label}, {caption}")];
+        let kept = (self.d.s(&format!("{class}Downsample")) == "none").then(|| self.tr("Images aren't downsampled."));
+        match leaf {
+            "downsample" => self.choose(ui, &format!("{class}Downsample"), labels(self.tr("Downsampling")), &DOWNSAMPLING, None),
+            "ppi" => self.number(ui, &format!("{class}Ppi"), labels(self.tr("Resolution (ppi)")), kept.as_deref()),
+            "abovePpi" => self.number(ui, &format!("{class}Above"), labels(self.tr("For images above (ppi)")), kept.as_deref()),
+            "compression" => {
+                let listed = &self.facts.report.mono_codecs;
+                let mono: Vec<(&str, &str)> = MONO_CODECS.into_iter().filter(|(id, _)| listed.iter().any(|known| known == id)).collect();
+                let codecs: &[(&str, &str)] = if class == "mono" { &mono } else { &IMAGE_CODECS };
+                self.choose(ui, &format!("{class}Compression"), labels(self.tr("Compression")), codecs, None);
+            }
+            "quality" => {
+                let lossless = (self.d.s(&format!("{class}Compression")) == "zip").then(|| self.tr("ZIP keeps every pixel as it is."));
+                self.choose(ui, &format!("{class}Quality"), labels(self.tr("Quality")), &QUALITIES, lossless.as_deref());
+            }
+            _ => {}
+        }
+    }
+
+    /// The text field of the number `key`, whose name is `name`. It keeps what is typed, so that a value that doesn't
+    /// read is refused rather than replaced.
+    fn number(&mut self, ui: &mut Ui, key: &str, [label, name]: [String; 2], reason: Option<&str>) {
+        let now = self.d.s(key);
+        let mut typed = None;
+        stated(Field::new(label).id_salt(("pdf_export_field", key)), reason).show(ui, |ui, _| {
+            let field = TextField::new(name.clone(), Bind::given(now.clone())).keeps_name(true).width_chars(PPI_CHARS);
+            typed = field.id_salt(("pdf_export_text", key)).show(ui).events.landed().cloned();
+        });
+        if let Some(next) = typed.filter(|next| *next != now) {
+            self.d.fields.insert(key.into(), json!(next));
+        }
     }
 
     fn destination(&mut self, ui: &mut Ui, settings: &PdfSettings) {
@@ -626,8 +680,8 @@ impl Host<'_> {
         let tagged = self.facts.locked.clone().or_else(|| untagged.clone());
         let title = self.tr("View");
         group(ui, "view", &title, |ui| {
-            self.choose(ui, "view", ["View:", "View:"], &VIEWS, view.as_deref());
-            self.choose(ui, "pageLayout", ["Layout:", "Layout:"], &LAYOUTS, layout.as_deref());
+            self.choose(ui, "view", [self.tr("View:"), self.tr("View:")], &VIEWS, view.as_deref());
+            self.choose(ui, "pageLayout", [self.tr("Layout:"), self.tr("Layout:")], &LAYOUTS, layout.as_deref());
             self.flag(ui, "fullScreen", "Open in Full Screen Mode", None);
             for reason in [&view, &layout].into_iter().flatten() {
                 note(ui, reason);
@@ -635,7 +689,7 @@ impl Host<'_> {
         });
         let title = self.tr("Layers");
         group(ui, "layers", &title, |ui| {
-            self.choose(ui, "exportLayers", ["Export Layers:", "Export Layers:"], &LAYERS, None);
+            self.choose(ui, "exportLayers", [self.tr("Export Layers:"), self.tr("Export Layers:")], &LAYERS, None);
             if let Some(reason) = &layers {
                 note(ui, reason);
             }
@@ -733,17 +787,13 @@ impl PdfExportHost for Host<'_> {
             "artboards" => self.general(ui, settings),
             "standard" => self.standard(ui),
             "compatibility" => self.compatibility(ui),
-            "compression.color.compression" => {
-                self.choose(ui, "colorCompression", ["Compression", "Compression, Color Images"], &IMAGE_CODECS, None);
-            }
-            "compression.gray.compression" => {
-                self.choose(ui, "grayCompression", ["Compression", "Compression, Grayscale Images"], &IMAGE_CODECS, None);
-            }
-            "compression.mono.compression" => self.mono_codec(ui),
             "output.destination" => self.destination(ui, settings),
             "output.profiles" => self.profiles(ui, settings),
             "flattenerPreset" => self.flattener(ui, settings),
-            _ => return,
+            _ => match path.strip_prefix("compression.").and_then(|row| row.split_once('.')) {
+                Some((class, leaf)) => self.image_row(ui, class, leaf),
+                None => return,
+            },
         }
         self.mirror(settings);
     }

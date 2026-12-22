@@ -417,9 +417,18 @@ fn the_compression_rows_edit_their_class() {
     // The classes in their order: color, grayscale, monochrome.
     kit::pick(&mut h, "Compression, Grayscale Images", "ZIP");
     assert_eq!((kit::draft(&h).s("colorCompression"), kit::draft(&h).s("grayCompression")), ("auto".to_owned(), "zip".to_owned()));
-    assert!(!kit::disabled(&h, COMBO, "Quality", 0) && kit::disabled(&h, COMBO, "Quality", 1));
-    kit::type_and_commit(&mut h, "to", 0, "200");
-    assert_eq!(kit::draft(&h).s("colorPpi"), "200");
+    assert!(!kit::disabled(&h, COMBO, "Quality, Color Images", 0) && kit::disabled(&h, COMBO, "Quality, Grayscale Images", 0));
+    // Each class's fields are told apart by name, and keep what is typed.
+    for (class, caption) in model::PDF_IMAGE_CLASSES {
+        kit::type_and_commit(&mut h, &format!("Resolution (ppi), {caption}"), 0, "200");
+        assert_eq!(kit::draft(&h).s(&format!("{class}Ppi")), "200");
+    }
+    kit::type_and_commit(&mut h, "Resolution (ppi), Color Images", 0, "fine");
+    assert_eq!(kit::draft(&h).s("colorPpi"), "fine", "not replaced by a number");
+    confirm(h.state_mut()).unwrap_err();
+    assert_eq!(kit::draft(&h).id, ID, "the dialog stays open");
+    kit::pick(&mut h, "Downsampling, Color Images", "No downsampling");
+    assert!(kit::disabled(&h, kit::FIELD, "Resolution (ppi), Color Images", 0) && !kit::disabled(&h, kit::FIELD, "Resolution (ppi), Grayscale Images", 0));
 }
 
 /// The note about a destination that isn't loaded stays while the working CMYK stands in for it, whatever else is

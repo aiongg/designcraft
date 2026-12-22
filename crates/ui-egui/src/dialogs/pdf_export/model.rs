@@ -34,7 +34,7 @@ pub(in crate::dialogs) const PDF_IMAGE_CLASSES: [(&str, &str); 3] =
     [("color", "Color Images"), ("gray", "Grayscale Images"), ("mono", "Monochrome Images")];
 
 /// The settings with a row of this app's own that a preset fills: the field, the section of its row and its label.
-pub(super) const HOST_KEYS: [(&str, &str, &str); 25] = [
+pub(super) const HOST_KEYS: [(&str, &str, &str); 36] = [
     ("standard", "general", "Standard"),
     ("compatibility", "general", "Compatibility"),
     ("spreads", "general", "Spreads"),
@@ -47,8 +47,19 @@ pub(super) const HOST_KEYS: [(&str, &str, &str); 25] = [
     ("guides", "general", "Visible Guides and Grids"),
     ("includeHiddenSpreads", "general", "Include Hidden Spreads"),
     ("tagged", "general", "Tagged PDF"),
+    ("colorDownsample", "compression", "Color Images: Downsampling"),
+    ("colorPpi", "compression", "Color Images: Resolution (ppi)"),
+    ("colorAbove", "compression", "Color Images: For images above (ppi)"),
     ("colorCompression", "compression", "Color Images: Compression"),
+    ("colorQuality", "compression", "Color Images: Quality"),
+    ("grayDownsample", "compression", "Grayscale Images: Downsampling"),
+    ("grayPpi", "compression", "Grayscale Images: Resolution (ppi)"),
+    ("grayAbove", "compression", "Grayscale Images: For images above (ppi)"),
     ("grayCompression", "compression", "Grayscale Images: Compression"),
+    ("grayQuality", "compression", "Grayscale Images: Quality"),
+    ("monoDownsample", "compression", "Monochrome Images: Downsampling"),
+    ("monoPpi", "compression", "Monochrome Images: Resolution (ppi)"),
+    ("monoAbove", "compression", "Monochrome Images: For images above (ppi)"),
     ("monoCompression", "compression", "Monochrome Images: Compression"),
     ("cropToFrames", "compression", "Crop Image Data to Frames"),
     ("bleed", "marks", "Include document bleed"),
@@ -309,24 +320,13 @@ pub(super) fn settings(d: &Dialog) -> PdfSettings {
 
 /// The fields the shared dialog's own rows edit, as `s` has them.
 fn fields(s: &PdfSettings) -> Vec<(String, Value)> {
-    let mut out: Vec<(String, Value)> = Vec::new();
-    for (class, image) in [("color", &s.compression.color), ("gray", &s.compression.gray)] {
-        out.push((format!("{class}Downsample"), json!(image.downsample.id())));
-        out.push((format!("{class}Ppi"), json!(image.ppi.to_string())));
-        out.push((format!("{class}Above"), json!(image.above_ppi.to_string())));
-        out.push((format!("{class}Quality"), json!(image.quality.id())));
-    }
-    let mono = &s.compression.mono;
     let (output, security) = (&s.output, &s.security);
-    let one = [
+    let all = [
         ("thumbnails", json!(s.thumbnails)),
         ("fastWebView", json!(s.fast_web_view)),
         ("viewAfter", json!(s.view_after_saving)),
         ("createLayers", json!(s.create_layers)),
         ("includeNonPrinting", json!(s.include_non_printing)),
-        ("monoDownsample", json!(mono.downsample.id())),
-        ("monoPpi", json!(mono.ppi.to_string())),
-        ("monoAbove", json!(mono.above_ppi.to_string())),
         ("compressText", json!(s.compression.compress_text)),
         ("colorConversion", json!(output.conversion.id())),
         ("outputIntent", json!(output.output_intent)),
@@ -342,8 +342,7 @@ fn fields(s: &PdfSettings) -> Vec<(String, Value)> {
         ("screenReader", json!(security.screen_reader)),
         ("plaintextMetadata", json!(security.plaintext_metadata)),
     ];
-    out.extend(one.into_iter().map(|(key, value)| (key.to_owned(), value)));
-    out
+    all.into_iter().map(|(key, value)| (key.to_owned(), value)).collect()
 }
 
 /// Puts what the shared dialog's rows changed from `before` to `after` in the fields.
@@ -717,8 +716,15 @@ pub(super) fn host_differences(d: &Dialog, name: &str) -> Vec<(&'static str, &'s
 
 /// Whether both drafts hold the same value for `key`: numbers compare as numbers, so `6` typed as `6.0` is no change.
 fn same(a: &Dialog, b: &Dialog, key: &str) -> bool {
-    match (a.pt(key), b.pt(key)) {
-        (Some(x), Some(y)) if key.starts_with("marks") => (x - y).abs() < 1e-9,
+    let numbers = if key.starts_with("marks") {
+        (a.pt(key), b.pt(key))
+    } else if key.ends_with("Ppi") || key.ends_with("Above") {
+        (a.n(key), b.n(key))
+    } else {
+        (None, None)
+    };
+    match numbers {
+        (Some(x), Some(y)) => (x - y).abs() < 1e-9,
         _ => a.s(key) == b.s(key),
     }
 }
