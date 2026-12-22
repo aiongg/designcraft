@@ -384,6 +384,142 @@ fn a_pdfa_file_that_misses_the_standard_is_never_written() {
     assert!(!path.exists());
 }
 
+/// Files 1 and 2 are on disk when page 3 can't be exported: the message names them.
+#[test]
+fn a_failure_after_some_separate_files_says_what_was_written() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = session(3);
+    let mut newer = interpolating_pdf();
+    newer[5..8].copy_from_slice(b"2.0");
+    let newer = designcraft_engine::cmd::base64_encode(&newer);
+    s.execute("file.place", &json!({"base64": newer, "name": "logo.pdf", "spread": 2, "x": 72, "y": 300})).unwrap();
+    let e = refusal(&mut s, json!({"path": dir.path().join("a.pdf"), "separateFiles": true, "compatibility": "1.6"}));
+    assert!(e.contains("logo.pdf"), "{e}");
+    let there = names(dir.path());
+    assert_eq!(there.len(), 2, "{there:?}");
+    assert!(e.contains("2 file(s)") && there.iter().all(|name| e.contains(name)), "{e}");
+}
+
+/// A layout whose spreads are all hidden is left out of a batch, with a word; the others are exported.
+#[test]
+fn a_hidden_layout_does_not_stop_a_batch() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = session(1);
+    s.execute("layout.createAlternate", &json!({"name": "Tablet H", "width": 400, "height": 300})).unwrap();
+    let doc = Arc::make_mut(&mut s.active_mut().unwrap().doc);
+    let last = doc.spreads.len() - 1;
+    Arc::make_mut(&mut doc.spreads[last]).hidden = true;
+    let version = json!({"name": "PDF Screen", "format": "pdf"});
+    let r = s.execute("file.exportBatch", &json!({"job": {"versions": [version]}, "dir": dir.path()}));
+    let r = r.unwrap_or_else(|e| panic!("{e}; written so far: {:?}", names(dir.path())));
+    assert_eq!(r["files"].as_array().unwrap().len(), 1, "{r}");
+    assert!(r["warnings"].to_string().contains("hidden"), "{r}");
+}
+
+/// A thumbnail shows the page as it opens: a layer that starts hidden isn't in it.
+#[test]
+fn a_thumbnail_does_not_show_a_layer_that_starts_hidden() {
+    let mut s = session(1);
+    s.execute("layer.new", &json!({"name": "Notes"})).unwrap();
+    let id = s.execute("frame.create", &json!({"rect": [100, 300, 500, 700]})).unwrap()["id"].clone();
+    s.execute("object.fill", &json!({"swatch": "[Black]", "ids": [id]})).unwrap();
+    let doc = Arc::make_mut(&mut s.active_mut().unwrap().doc);
+    doc.layers.iter_mut().find(|l| l.name == "Notes").unwrap().visible = false;
+    let mut thumbnail = |layers: &str| {
+        let r = s.execute("file.exportPdf", &json!({"thumbnails": true, "createLayers": true, "exportLayers": layers})).unwrap();
+        let pdf = open(&designcraft_engine::cmd::base64_decode(r["base64"].as_str().unwrap()), None).unwrap();
+        let found = pdf.scan_objects().find_map(|(_, o)| o.as_dict().and_then(|d| d.reference(b"Thumb")));
+        let image = pdf.get(found.expect("a thumbnail"));
+        let craft_pdf::cos::Object::Stream(image) = &*image else { panic!("no picture") };
+        image.decoded().unwrap()
+    };
+    assert_eq!(thumbnail("all"), thumbnail("visible"));
+}
+
+/// In a document that blends in RGB, a flattened area is one picture of several layers: the result says that they no
+/// longer switch there, as it does for CMYK.
+#[test]
+fn flattened_layers_are_named_in_both_blend_spaces() {
+    for blend in ["cmyk", "rgb"] {
+        let mut s = session(1);
+        s.execute("edit.transparencyBlendSpace", &json!({"space": blend})).unwrap();
+        let under = s.execute("frame.create", &json!({"rect": [100, 300, 300, 500]})).unwrap()["id"].clone();
+        s.execute("object.fill", &json!({"swatch": "[Black]", "ids": [under]})).unwrap();
+        s.execute("layer.new", &json!({"name": "Glass"})).unwrap();
+        let glass = s.execute("frame.create", &json!({"rect": [200, 400, 400, 600]})).unwrap()["id"].clone();
+        s.execute("object.fill", &json!({"swatch": "[Black]", "ids": [glass]})).unwrap();
+        s.execute("object.opacity", &json!({"ids": [glass], "opacity": 0.5})).unwrap();
+        let r = s.execute("file.exportPdf", &json!({"createLayers": true, "exportLayers": "visible", "flatten": "high"})).unwrap();
+        assert!(r["warnings"].to_string().contains("layers"), "{blend}: {}", r["warnings"]);
+    }
+}
+
+/// The limit of a PDF page holds for every command that writes one.
+#[test]
+fn a_batch_refuses_a_page_over_the_limit_too() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = Session::new();
+    s.execute("file.new", &json!({"width": 15_000, "height": 800, "pages": 1, "facingPages": false, "margins": 0})).unwrap();
+    let version = json!({"name": "PDF Screen", "format": "pdf"});
+    let r = s.execute("file.exportBatch", &json!({"job": {"versions": [version]}, "dir": dir.path()}));
+    assert!(r.is_err_and(|e| e.to_string().contains("200 x 200 in")));
+}
+
+/// A job of separate files says which of them failed. A PDF/X-1a file is refused by its flattener or the placed PDF check.
+#[test]
+fn a_job_of_separate_files_names_the_page_that_failed() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = session(3);
+    let mut newer = interpolating_pdf();
+    newer[5..8].copy_from_slice(b"2.0");
+    let newer = designcraft_engine::cmd::base64_encode(&newer);
+    s.execute("file.place", &json!({"base64": newer, "name": "logo.pdf", "spread": 2, "x": 72, "y": 300})).unwrap();
+    let params = json!({"path": dir.path().join("a.pdf"), "separateFiles": true, "compatibility": "1.6", "background": true});
+    let id = s.execute("file.exportPdf", &params).unwrap()["job"].clone();
+    s.wait_for_exports();
+    let job = s.execute("file.export.job", &json!({"id": id})).unwrap();
+    assert!(names(dir.path()).is_empty(), "a job leaves no part of itself");
+    assert_eq!(job["failedPage"], json!(3), "{job}");
+}
+
+/// Only an open password: nothing opens the file without it, and two exports share no key material.
+#[test]
+fn an_open_password_alone_leaves_no_way_in() {
+    let mut s = session(1);
+    for version in ["1.6", "1.7"] {
+        let mut export = || {
+            let r = s.execute("file.exportPdf", &json!({"compatibility": version, "created": 0, "security": {"openPassword": "open-1"}})).unwrap();
+            designcraft_engine::cmd::base64_decode(r["base64"].as_str().unwrap())
+        };
+        let (a, b) = (export(), export());
+        for password in [None, Some(""), Some(" "), Some("open-2")] {
+            assert!(open(&a, password).is_none(), "{version}: {password:?}");
+        }
+        assert!(open(&a, Some("open-1")).is_some());
+        assert_ne!(a, b, "{version}: fresh salts and keys");
+    }
+}
+
+/// What the last pass adds keeps to the standard as well: no RGB thumbnails in a CMYK file, and a page cut to the limit
+/// has a thumbnail of what is left.
+#[test]
+fn thumbnails_follow_the_standard_and_the_cut() {
+    let mut s = session(1);
+    for standard in ["x1a", "x3"] {
+        let r = s.execute("file.exportPdf", &json!({"standard": standard, "thumbnails": true})).unwrap();
+        let pdf = designcraft_engine::cmd::base64_decode(r["base64"].as_str().unwrap());
+        assert!(!pdf.windows(6).any(|w| w == b"/Thumb") && r["warnings"].to_string().contains("thumbnails were left out"), "{standard}: {r}");
+    }
+    // A spread four times as wide as high, of which the first 14 400 of 20 000 points are left.
+    s.execute("file.new", &json!({"width": 10_000, "height": 5_000, "pages": 3, "facingPages": true, "margins": 0})).unwrap();
+    let r = s.execute("file.exportPdf", &json!({"thumbnails": true, "oversized": "crop", "spreads": true, "pages": "2-3"})).unwrap();
+    let pdf = open(&designcraft_engine::cmd::base64_decode(r["base64"].as_str().unwrap()), None).unwrap();
+    let found = pdf.scan_objects().find_map(|(_, o)| o.as_dict().and_then(|d| d.reference(b"Thumb"))).expect("a thumbnail");
+    let image = pdf.dict(&craft_pdf::cos::Object::Ref(found)).unwrap();
+    let (width, height) = (image.int(b"Width").unwrap(), image.int(b"Height").unwrap());
+    assert!(width < height * 7 / 2 && width > height * 2, "{width} x {height}");
+}
+
 /// Layers and non-printing objects reach the file only as asked; a flattened picture can't hide a layer.
 #[test]
 fn layer_choices_reach_the_file() {

@@ -85,7 +85,7 @@ pub use export::{
     merge_pdfs, placed_images, print_color, sheet_areas, sheet_sizes, sheet_spreads, shown_parent_items, spot_inks,
 };
 pub use finish::{Finish, Finished, Protection, Thumbnail, finish};
-pub use flatten::{PageFlattening, PageRegion, RasterReason, RegionKind, analyze_page, has_transparency, spots_within, to_pdf13};
+pub use flatten::{PageFlattening, PageRegion, RasterReason, RegionKind, analyze_page, has_transparency, layers_flattened, spots_within, to_pdf13};
 pub use pdfx::{check_pdfx4, has_rgb_groups, make_pdfx4, pdfx_version};
 pub use pdfx1a::check_pdfx1a;
 pub use pdfx3::check_pdfx3;

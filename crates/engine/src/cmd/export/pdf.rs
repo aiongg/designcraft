@@ -549,6 +549,13 @@ pub(crate) fn print_pdf_with(
     let mut report = flattener_report(d, &opts, &job, reason, &sheets, &r.flattened, pictures.as_ref());
     if let Some(pictures) = &pictures {
         report.rgb_spots = pictured_spots(d, cache, &opts, &sheets, pictures);
+        // The PDF writer says it of the pages it flattens itself.
+        if opts.layers.is_some() && !pictures.regions.is_empty() {
+            let named = designcraft_pdf::sheet_sizes(d, &opts).map_err(super::pdf_job::failure)?;
+            let pictured = |si: usize| pictures.regions.iter().any(|(s, _)| *s == si);
+            let pages: Vec<&str> = sheets.iter().zip(&named).filter(|((si, _), _)| pictured(*si)).map(|(_, size)| size.label.as_str()).collect();
+            r.warnings.push(designcraft_pdf::layers_flattened(&pages));
+        }
         if pictures.interactive > 0 {
             r.warnings.push(format!("{} object(s) with buttons or form fields are part of a picture and no longer work", pictures.interactive));
         }
@@ -762,6 +769,7 @@ pub(crate) fn pdf_report_with_progress(
     let mut flattening = crate::flattener::job(doc, preset.map(|r| &r.settings), ignore);
     let exported = flattening.document(doc, cache)?;
     let mut r = print_pdf_with(&exported, cache, &opts, &flattening.job, progress, should_cancel)?;
+    let checked = r.bytes.len();
     let ignored = flattening.describe(&mut r.flattening);
     if ignored > 0 {
         r.warnings.push(format!("{ignored} spread flattening override(s) were ignored (Ignore Spread Overrides)"));
@@ -801,6 +809,15 @@ pub(crate) fn pdf_report_with_progress(
         }
     }
     super::pdf_job::finish(&exported, cache, &opts, &job, &mut r)?;
+    // What was added since the writer checked the file can miss the standard too.
+    if r.bytes.len() != checked {
+        for issue in designcraft_pdf::standard_issues(opts.standard, &r.bytes) {
+            if !r.standard_issues.contains(&issue) {
+                r.warnings.push(format!("{}: {issue}", opts.standard.label()));
+                r.standard_issues.push(issue);
+            }
+        }
+    }
     Ok(r)
 }
 
