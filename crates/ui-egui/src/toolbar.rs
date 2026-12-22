@@ -28,12 +28,7 @@ fn transform_dialog_of(tool: &str) -> Option<&'static str> {
 
 /// Type on a Path Options for the selected type on a path; without one the status line says what is missing.
 fn path_type_options(app: &mut DesignApp) {
-    if app.session.execute("type.pathMarks", &json!({})).is_ok() {
-        crate::menus::activate(app, "type.pathOptions", &Value::Null);
-    } else {
-        let said = crate::i18n::tr(&app.ui.language, designcraft_engine::cmd::path_type::NOTHING_SELECTED).to_owned();
-        app.status_announced(said);
-    }
+    crate::menus::activate(app, "type.pathOptions", &Value::Null);
 }
 
 /// The View command a double-clicked navigation tool runs, as in InDesign: Zoom shows the document at Actual Size, Hand

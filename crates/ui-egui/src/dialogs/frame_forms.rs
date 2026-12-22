@@ -379,7 +379,7 @@ fn inset_side(ui: &mut Ui, d: &mut Dialog, label: &str, key: &str, shaped: bool)
 /// The refusal of a Maximum below Width.
 const MAXIMUM_BELOW_WIDTH: &str = "Maximum cannot be less than Width.";
 /// The draft key whose value is the key of the field to focus.
-const FOCUS: &str = "_focus";
+pub(super) const FOCUS: &str = "_focus";
 
 /// The columns the draft describes; `None` while the kind, the number or the gutter is blank (the frames differ).
 fn draft_columns(d: &Dialog) -> Option<TextFrameOptions> {
