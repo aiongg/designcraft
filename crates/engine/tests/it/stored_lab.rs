@@ -132,3 +132,28 @@ fn the_gamut_query_offers_a_printable_colour_only_for_one_that_is_not() {
     let unmanaged = gamut(&mut s, green);
     assert!(unmanaged["outOfGamut"] == false && unmanaged["nearest"].is_null(), "colour management off: {unmanaged}");
 }
+
+/// A gradient between two equal Lab stops is flat, wherever its midpoint is and whatever it is written into.
+#[test]
+fn equal_lab_stops_stay_flat() {
+    let _settings = colormgmt::lock_settings();
+    let mut s = Session::new();
+    s.execute("file.new", &json!({"width": 300, "height": 200, "facingPages": false})).unwrap();
+    s.execute("color.assignProfiles", &json!({"rgb": cms::ADOBE_RGB})).unwrap();
+    let lab = json!({"model": "lab", "l": 55, "a": 45, "b": 25});
+    let stops = json!([{"location": 0, "color": lab, "midpoint": 30}, {"location": 100, "color": lab}]);
+    s.execute("swatch.create", &json!({"name": "Flat", "gradient": {"stops": stops}})).unwrap();
+    let id = s.execute("frame.create", &json!({"rect": [40, 40, 240, 140]})).unwrap()["id"].clone();
+    s.execute("object.fill", &json!({"swatch": "Flat", "ids": [id]})).unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("flat.pdf");
+    let to = |destination: &str| json!({"conversion": "destination", "destination": destination});
+    for output in [Value::Null, to(cms::SRGB), to(cms::COATED_FOGRA39)] {
+        s.execute("file.exportPdf", &json!({"path": path, "output": output})).unwrap();
+        let pages = designcraft_render::PrintPages::open(&std::fs::read(&path).unwrap()).unwrap();
+        let seen = pages.render_rgb(0, (300, 200)).unwrap();
+        // The frame runs from 40 to 240: its left end and its midpoint.
+        let [end, middle] = [43, 100].map(|x: usize| [0, 1, 2].map(|c| i32::from(seen[(90 * 300 + x) * 3 + c])));
+        assert!(end.iter().zip(middle).all(|(a, b)| (a - b).abs() <= 3), "{output}: {end:?} at the end, {middle:?} at the midpoint");
+    }
+}

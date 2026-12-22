@@ -89,7 +89,9 @@ impl State {
     /// Whether the files `key` names are being read.
     fn is_reading(&self, key: &Value) -> bool {
         #[cfg(not(target_arch = "wasm32"))]
-        return self.reading.as_ref().is_some_and(|(of, _)| of == key);
+        {
+            self.reading.as_ref().is_some_and(|(of, _)| of == key)
+        }
         #[cfg(target_arch = "wasm32")]
         {
             let _ = key;
