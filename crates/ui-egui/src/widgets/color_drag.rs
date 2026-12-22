@@ -1,4 +1,4 @@
-//! The paint every colour drag carries: a swatch row, a Fill or Stroke box, the Gradient panel's thumbnail and box, or a
+//! The paint every colour drag carries: a swatch row, a Fill or Stroke box, the Gradient panel's Gradient Fill box, or a
 //! single colour. The canvas, the Swatches list and the gradient ramp take it. A swatch's name means something only in the
 //! document it was dragged from, which the drag carries: a target in another document has the swatch brought in. Rows of
 //! the Swatches list also carry the names of every row dragged, which another document's tab takes as a copy.
@@ -305,16 +305,10 @@ pub fn paint_chip_at_pointer(app: &DesignApp, ctx: &egui::Context) {
     let Some((drag, at)) = craft_ui_widgets::runtime::drag::dragging::<ColorDrag>(ctx) else { return };
     // The swatch's name belongs to the document it was dragged from.
     let Some(doc) = drag.source_doc(app) else { return };
-    let color32 = |c: Color| {
-        let [r, g, b, _] = c.to_rgba8(1.0);
-        egui::Color32::from_rgb(r, g, b)
-    };
     let (color, gradient) = match &drag.paint {
         DragPaint::Swatch(name) => super::swatch_colors(doc, name, drag.tint),
-        DragPaint::Colour(color) => (Some(color32(designcraft_color::swatch::apply_tint(*color, drag.tint))), None),
-        DragPaint::Gradient { gradient, .. } => {
-            (None, gradient.stops.first().zip(gradient.stops.last()).map(|(a, b)| (color32(a.color), color32(b.color))))
-        }
+        DragPaint::Colour(color) => (Some(super::opaque(designcraft_color::swatch::apply_tint(*color, drag.tint))), None),
+        DragPaint::Gradient { gradient, .. } => (None, super::ChipGradient::of(&doc.blended_gradient(gradient))),
     };
     let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Tooltip, egui::Id::unique("colour drag chip")));
     let chip = Rect::from_min_size(at + vec2(12.0, 12.0), vec2(14.0, 14.0));
@@ -357,7 +351,7 @@ mod tests {
         let stop = |offset: f32, color| GradientStop { offset, color, opacity: 1.0, midpoint: 0.5, swatch: None };
         let gradient = Gradient { stops: vec![stop(0.0, wild[0]), stop(1.0, wild[1])], ..Default::default() };
         let mut hidden = |name: &str, value| {
-            doc.swatches.push(Swatch { name: name.into(), value, locked: false, named: false, hidden: true });
+            doc.swatches.push(Swatch { name: name.into(), value, locked: false, named: false, hidden: true, imported: false });
         };
         hidden("Wild ink", SwatchValue::Color { color: wild[0], color_type: ColorType::Process });
         hidden("Wild fade", SwatchValue::Gradient { gradient });

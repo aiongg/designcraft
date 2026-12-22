@@ -88,19 +88,18 @@ fn a_typed_tint_is_kept_while_typing_and_applied_on_enter_or_leaving_the_field()
 /// Gradient panel (black, then) and its C/M/Y/K fields colour that stop, keeping the others.
 #[test]
 fn the_color_panel_edits_the_gradient_stop_selected_in_the_gradient_panel() {
-    use super::swatches::{GRAD_SEL, RampSel};
     let mut app = DesignApp::new(designcraft_engine::Session::new(), crate::Services::default());
     app.run("file.new", json!({})).unwrap();
     let id = app.run("frame.create", json!({"rect": [36, 36, 200, 200], "content": "unassigned"})).unwrap()["id"].as_u64().unwrap();
     app.run("selection.set", json!({"ids": [id]})).unwrap();
-    // InDesign's default White → Black.
+    // The default gradient of a print document: no ink to 100 % black.
     app.run("object.gradient", json!({})).unwrap();
     let _settings = designcraft_engine::colormgmt::lock_settings();
     let mut h = harness(app);
     h.run_steps(2);
-    h.ctx.data_mut(|d| d.insert_temp(egui::Id::unique(GRAD_SEL), RampSel::Stop(1)));
+    h.state_mut().ui.gradient_stop.marker = crate::gradient_stop::RampSel::Stop(1);
     h.run_steps(3);
-    assert!(h.query_by_label("R=0 G=0 B=0").is_some(), "the black stop's values");
+    assert!(h.query_by_label("C=0 M=0 Y=0 K=100").is_some(), "the black stop's values");
     // C: the topmost field.
     let at = h
         .query_all_by(|n| matches!(n.role(), Role::SpinButton | Role::TextInput))
@@ -120,11 +119,6 @@ fn the_color_panel_edits_the_gradient_stop_selected_in_the_gradient_panel() {
     let doc = h.state().session.doc().unwrap().doc.clone();
     let fill = &doc.item(designcraft_doc::ItemId(id)).unwrap().fill.swatch;
     let g = designcraft_color::swatch::resolve_gradient(&doc.swatches, fill).cloned().expect("still a gradient");
-    // The stop's RGB black in the inks it prints in, with C at 100.
-    let cms = designcraft_color::cms::active();
-    let [_, m, y, k] = cms.to_cmyk(&designcraft_color::Color::BLACK, cms.settings().intent);
-    let designcraft_color::Color::Cmyk { c: c2, m: m2, y: y2, k: k2 } = g.stops[1].color else { panic!("not CMYK: {:?}", g.stops[1].color) };
-    let same = [c2, m2, y2, k2].iter().zip([1.0, m, y, k]).all(|(got, want)| (got - want).abs() < 1e-3);
-    assert!(same, "C 100 on the black stop: {:?} for {:?}", [c2, m2, y2, k2], [1.0, m, y, k]);
-    assert_eq!(g.stops[0].color, designcraft_color::Gradient::default().stops[0].color, "the white stop stays");
+    assert_eq!(g.stops[1].color, designcraft_color::Color::cmyk(1.0, 0.0, 0.0, 1.0), "C 100 on the black stop");
+    assert_eq!(g.stops[0].color, doc.default_gradient().stops[0].color, "the white stop stays");
 }

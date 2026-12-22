@@ -36,6 +36,16 @@ fn view_command_of(tool: &str) -> Option<&'static str> {
     }
 }
 
+/// The command a double-clicked gradient tool runs: Gradient Swatch opens the Gradient panel, Gradient Feather the
+/// Effects dialog on its page.
+fn gradient_command_of(tool: &str) -> Option<(&'static str, Value)> {
+    match tool {
+        "gradientSwatch" => Some(("window.panel", json!({"panel": "gradient"}))),
+        "gradientFeather" => Some(("effects.dialog", json!({"page": "gradientFeather"}))),
+        _ => None,
+    }
+}
+
 /// D and Shift+X act on text when colour edits do ([`crate::panels::colors_affect_text`]) or a
 /// text selection is kept, also the one that started a drag across cells: they have no cell route.
 fn color_keys_affect_text(app: &DesignApp) -> bool {
@@ -71,7 +81,7 @@ pub(crate) fn apply_color(app: &mut DesignApp) -> Result<Value, String> {
 }
 
 /// Apply Gradient (.): the gradient applied last, else the document's first gradient swatch, else
-/// a new white-to-black gradient (InDesign's default), on the fill or stroke in front.
+/// a new white-to-black gradient (the document's default one), on the fill or stroke in front.
 pub(crate) fn apply_gradient(app: &mut DesignApp) -> Result<Value, String> {
     let st = app.session.active().ok_or("no document")?;
     let known = app
@@ -87,8 +97,9 @@ pub(crate) fn apply_gradient(app: &mut DesignApp) -> Result<Value, String> {
     if crate::panels::colors_affect_text(app) {
         return Err("no gradient to apply yet: make one in the Gradient panel".into());
     }
-    let stops = json!([{"location": 0, "color": "#ffffff"}, {"location": 100, "color": "#000000"}]);
-    let r = app.run("object.gradient", json!({"stops": stops, "target": if stroke { "stroke" } else { "fill" }}))?;
+    let mut params = crate::gradient_stop::gradient_json(&st.doc.default_gradient());
+    params["target"] = json!(if stroke { "stroke" } else { "fill" });
+    let r = app.run("object.gradient", params)?;
     if let Some(sw) = r["swatch"].as_str() {
         app.ui.last_gradient = Some(sw.to_string());
     }
@@ -164,7 +175,7 @@ pub(crate) fn tool_catalog(lang: &str, keymap: &craft_keymap::Keymap) -> Option<
 /// fill and stroke pair, Formatting affects container or text, the apply buttons, View Options and the Screen Mode.
 /// The same commands, tool state and dialogs as the native panel.
 mod framework {
-    use super::{VIEW_OPTIONS, transform_dialog_of, view_command_of};
+    use super::{VIEW_OPTIONS, gradient_command_of, transform_dialog_of, view_command_of};
     use crate::DesignApp;
     use crate::framework_transform::{self as kit, MenuRow};
     use crate::theme::Tokens;
@@ -298,28 +309,31 @@ mod framework {
                             crate::menus::activate(app, "app.eyedropperOptions", &Value::Null);
                         }
                     }
-                    // A double click: Polygon Settings for a polygon tool, Eyedropper Options for the Eyedropper, a transform
-                    // tool's Object › Transform dialog, Actual Size for the Zoom tool and Fit Spread in Window for the Hand
-                    // tool.
                     if let Some(at) = out.double_clicked {
-                        let id = all[usize::from(at)].id;
-                        if let Some(cmd) = view_command_of(id) {
-                            crate::menus::activate(app, cmd, &Value::Null);
-                        }
-                        if matches!(id, "polygon" | "polygonFrame") {
-                            let cur = app.session.execute("tool.polygonSettings", &json!({})).unwrap_or_default();
-                            app.ui.dialog = Some(crate::dialogs::Dialog::new("polygonSettings", cur));
-                        }
-                        if id == "eyedropper" {
-                            crate::menus::activate(app, "app.eyedropperOptions", &Value::Null);
-                        }
-                        if let Some(cmd) = transform_dialog_of(id) {
-                            crate::menus::activate(app, cmd, &Value::Null);
-                        }
+                        double_clicked(app, all[usize::from(at)].id);
                     }
                 });
             });
         });
+    }
+
+    /// What a double click on the tool `id` does: Polygon Settings for a polygon tool, Eyedropper Options for the
+    /// Eyedropper, a transform tool's Object › Transform dialog, Actual Size for the Zoom tool, Fit Spread in Window for
+    /// the Hand tool, and the Gradient panel or the Effects dialog for the gradient tools.
+    fn double_clicked(app: &mut DesignApp, id: &str) {
+        if matches!(id, "polygon" | "polygonFrame") {
+            let cur = app.session.execute("tool.polygonSettings", &json!({})).unwrap_or_default();
+            app.ui.dialog = Some(crate::dialogs::Dialog::new("polygonSettings", cur));
+        } else if id == "eyedropper" {
+            crate::menus::activate(app, "app.eyedropperOptions", &Value::Null);
+        } else if let Some(cmd) = view_command_of(id).or_else(|| transform_dialog_of(id)) {
+            crate::menus::activate(app, cmd, &Value::Null);
+        } else if let Some((cmd, params)) = gradient_command_of(id) {
+            // `window.panel` closes a flyout that is open; here the panel stays.
+            if cmd != "window.panel" || app.ui.docking_flyout.as_deref() != Some("gradient") {
+                crate::menus::activate(app, cmd, &params);
+            }
+        }
     }
 
     /// What an apply button paints: the colour applied last, a gradient, or None.
@@ -340,7 +354,7 @@ mod framework {
                 0 => {
                     painter.rect_filled(chip, 0.0, if self.last { Color32::from_rgb(self.r, self.g, self.b) } else { Color32::BLACK });
                 }
-                1 => crate::widgets::paint_chip(painter, chip, None, Some((Color32::WHITE, Color32::BLACK))),
+                1 => crate::widgets::paint_chip(painter, chip, None, crate::widgets::ChipGradient::of(&designcraft_color::Gradient::default())),
                 _ => crate::widgets::paint_chip(painter, chip, None, None),
             }
         }

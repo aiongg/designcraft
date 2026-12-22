@@ -86,7 +86,7 @@ pub(super) fn click_at(h: &mut Harness<'_, State>, pos: egui::Pos2) {
 }
 
 /// Longer than the double-click time, so the next click is a click of its own.
-fn wait(h: &mut Harness<'_, State>) {
+pub(super) fn wait(h: &mut Harness<'_, State>) {
     steps(h, 40);
 }
 
@@ -98,7 +98,7 @@ pub(super) fn key(h: &mut Harness<'_, State>, key: Key, modifiers: Modifiers) {
 }
 
 /// A press at `from`, a drag in steps to `to` and the release there.
-fn drag(h: &mut Harness<'_, State>, from: egui::Pos2, to: egui::Pos2) {
+pub(super) fn drag(h: &mut Harness<'_, State>, from: egui::Pos2, to: egui::Pos2) {
     event(h, Event::PointerMoved(from));
     press(h, from, PointerButton::Primary, true);
     for i in 1..=10 {
@@ -112,7 +112,7 @@ pub(super) fn rect_of(h: &Harness<'_, State>, role: Role, label: &str) -> egui::
     h.get_by_role_and_label(role, label).rect()
 }
 
-fn row(h: &Harness<'_, State>, name: &str) -> Option<egui::Rect> {
+pub(super) fn row(h: &Harness<'_, State>, name: &str) -> Option<egui::Rect> {
     h.query_by(|node| node.role() == Role::TreeItem && node.label().is_some_and(|label| names_swatch(&label, name))).map(|node| node.rect())
 }
 
@@ -132,7 +132,7 @@ pub(super) fn undo_len(h: &Harness<'_, State>) -> usize {
     h.state().app.session.active().unwrap().history.undo.len()
 }
 
-fn gradient(h: &Harness<'_, State>) -> Option<designcraft_color::Gradient> {
+pub(super) fn gradient(h: &Harness<'_, State>) -> Option<designcraft_color::Gradient> {
     let st = h.state().app.session.active().unwrap();
     let id = st.selection.items[0];
     designcraft_color::swatch::resolve_gradient(&st.doc.swatches, &st.doc.item(id).unwrap().fill.swatch).cloned()
@@ -205,20 +205,19 @@ fn installed_row_menu_moves_the_swatch_into_a_colour_group() {
     assert_eq!(undo_len(&h), undo + 1);
     let doc = &h.state().app.session.active().unwrap().doc;
     assert!(doc.color_groups.iter().any(|g| g.name == group && g.swatches.iter().any(|n| n == "Port Fill")));
-    let folder = rect_of(&h, Role::TreeItem, &group);
+    let folder = row(&h, &group).expect("the group's folder");
     let after = row(&h, "Port Fill").expect("the swatch's row in its group");
     assert!(after.top() >= folder.bottom(), "the row stands under its folder");
 }
 
-/// A click on a folder folds it and the next unfolds it; a double click opens Color Group Options and leaves the
-/// folder as its first click left it.
+/// A click on a folder folds it and the next unfolds it; a double click opens its name for editing and leaves it as it was.
 #[test]
-fn installed_folder_click_folds_and_double_click_opens_the_groups_options() {
+fn installed_folder_click_folds_and_double_click_renames_in_place() {
     let mut app = app_with_frame();
     let group = app.run("swatch.newColorGroup", json!({"swatches": ["Port Fill"]})).unwrap()["name"].as_str().unwrap().to_string();
     let mut h = harness(app, vec![show as Panel]);
     assert!(row(&h, "Port Fill").is_some());
-    let folder = rect_of(&h, Role::TreeItem, &group).center();
+    let folder = row(&h, &group).expect("the group's folder").center();
     click_at(&mut h, folder);
     assert!(row(&h, "Port Fill").is_none(), "folded");
     wait(&mut h);
@@ -231,12 +230,16 @@ fn installed_folder_click_folds_and_double_click_opens_the_groups_options() {
         press(&mut h, folder, PointerButton::Primary, false);
     }
     steps(&mut h, 3);
-    assert!(h.state().app.ui.dialog.is_some(), "Color Group Options");
-    assert!(row(&h, "Port Fill").is_none(), "the double click's first click folded it");
+    assert!(h.state().app.ui.dialog.is_none());
+    assert!(row(&h, "Port Fill").is_some(), "the double click's first click folded nothing");
+    event(&mut h, Event::Text("Kit".into()));
+    key(&mut h, Key::Enter, Modifiers::NONE);
+    let groups = &h.state().app.session.active().unwrap().doc.color_groups;
+    assert_eq!(groups.iter().map(|g| g.name.as_str()).collect::<Vec<_>>(), ["Kit"], "the name was selected, so typing replaced it");
 }
 
 /// A click at `pos` with `mods` held from before the press until after the release.
-fn click_holding(h: &mut Harness<'_, State>, pos: egui::Pos2, mods: Modifiers) {
+pub(super) fn click_holding(h: &mut Harness<'_, State>, pos: egui::Pos2, mods: Modifiers) {
     event(h, Event::ModifiersChanged(mods));
     event(h, Event::PointerMoved(pos));
     for pressed in [true, false] {
@@ -353,7 +356,7 @@ fn installed_swatch_dragged_onto_the_ramp_is_a_new_stop() {
     assert!((g.stops[1].offset - 0.5).abs() < 0.05, "{}", g.stops[1].offset);
 }
 
-/// The Gradient panel's thumbnail dragged onto the Swatches list keeps the selection's gradient as a swatch, which
+/// The Gradient panel's Gradient Fill box dragged onto the Swatches list keeps the selection's gradient as a swatch, which
 /// the object then uses by name.
 #[test]
 fn installed_gradient_thumbnail_dropped_on_the_list_becomes_a_swatch() {
@@ -362,7 +365,7 @@ fn installed_gradient_thumbnail_dropped_on_the_list_becomes_a_swatch() {
     let mut h = harness(app, vec![gradient_panel as Panel, show as Panel]);
     let named = |h: &Harness<'_, State>| h.state().app.session.active().unwrap().doc.swatches.iter().filter(|w| !w.hidden).count();
     let before = named(&h);
-    let thumb = rect_of(&h, Role::Button, "Gradient").center();
+    let thumb = rect_of(&h, Role::Button, "Gradient Fill").center();
     let to = row(&h, "[Black]").expect("a row of the list").center();
     drag(&mut h, thumb, to);
     assert_eq!(named(&h), before + 1);
@@ -372,13 +375,13 @@ fn installed_gradient_thumbnail_dropped_on_the_list_becomes_a_swatch() {
 }
 
 /// The chip of a swatch's row: a click or drag there never starts the name's slow-click rename.
-fn chip(h: &Harness<'_, State>, name: &str) -> egui::Pos2 {
+pub(super) fn chip(h: &Harness<'_, State>, name: &str) -> egui::Pos2 {
     let rect = row(h, name).expect("the swatch's row");
     egui::pos2(rect.left() + 10.0, rect.center().y)
 }
 
 /// The modifiers that select a row alone and apply nothing.
-fn options_only() -> Modifiers {
+pub(super) fn options_only() -> Modifiers {
     Modifiers::COMMAND | Modifiers::SHIFT | Modifiers::ALT
 }
 

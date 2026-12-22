@@ -11,6 +11,10 @@ use designcraft_color::{Color, ColorType, Swatch, SwatchClass, SwatchMode, Swatc
 
 use crate::{ColorGroup, Document, NewObjectColors, Styles, SwatchSite};
 
+mod groups;
+
+pub use groups::{ColorGroupDeletion, MAX_GROUP_NAME};
+
 /// Swatches and the colour groups that hold some of them. The top level is the swatches in no
 /// group, in the order of `swatches`; a group has an order of its own.
 pub struct SwatchList<'a> {
@@ -160,16 +164,16 @@ impl SwatchList<'_> {
         self.groups.iter().flat_map(|g| g.swatches.iter().cloned()).collect()
     }
 
-    /// Copies swatches `names`, each copy right after its source and in its colour group, and
-    /// returns the copies' names in the order of `names`. With `spot`, colour swatches are copied
-    /// as spot colours. A copy of a special swatch is an ordinary colour swatch.
-    pub fn duplicate(&mut self, names: &[String], spot: bool) -> Result<Vec<String>, String> {
+    /// Copies of the swatches `names`, each once, by the name they are copied from, under names the
+    /// list doesn't have. With `spot`, colour swatches are copied as spot colours. A copy of a
+    /// special swatch is an ordinary colour swatch.
+    fn copies(&self, names: &[String], spot: bool) -> Result<Vec<(String, Swatch)>, String> {
         let mut taken: HashSet<String> = self.swatches.iter().map(|w| w.name.clone()).collect();
         let by_name: HashMap<&str, &Swatch> = self.swatches.iter().rev().map(|w| (w.name.as_str(), w)).collect();
-        let mut copies: HashMap<String, Swatch> = HashMap::new();
-        let mut made = Vec::new();
+        let mut copied: HashSet<&str> = HashSet::new();
+        let mut copies = Vec::new();
         for name in names {
-            if copies.contains_key(name) {
+            if !copied.insert(name) {
                 continue;
             }
             let w = by_name.get(name.as_str()).ok_or_else(|| format!("no swatch `{name}`"))?;
@@ -185,9 +189,18 @@ impl SwatchList<'_> {
             }
             let copy = Styles::unique_name(|n| taken.contains(n), &format!("{name} copy"));
             taken.insert(copy.clone());
-            made.push(copy.clone());
-            copies.insert(name.clone(), Swatch { name: copy, value, locked: false, named: true, hidden: false });
+            copies.push((name.clone(), Swatch { name: copy, value, locked: false, named: true, hidden: false, imported: false }));
         }
+        Ok(copies)
+    }
+
+    /// Copies swatches `names`, each copy right after its source and in its colour group, and
+    /// returns the copies' names in the order of `names`. With `spot`, colour swatches are copied
+    /// as spot colours. A copy of a special swatch is an ordinary colour swatch.
+    pub fn duplicate(&mut self, names: &[String], spot: bool) -> Result<Vec<String>, String> {
+        let copies = self.copies(names, spot)?;
+        let made = copies.iter().map(|(_, copy)| copy.name.clone()).collect();
+        let mut copies: HashMap<String, Swatch> = copies.into_iter().collect();
         for g in self.groups.iter_mut() {
             let members = std::mem::take(&mut g.swatches);
             for w in members {
@@ -260,8 +273,9 @@ impl SwatchList<'_> {
     }
 
     /// Moves swatches `names`, in that order, into colour group `group` (`None`: the top level),
-    /// in front of `before` or to the end. Returns how many moved: none when the list is then as
-    /// it was. Nothing moves in front of a special swatch.
+    /// in front of `before` or to the end. An unnamed colour that joins a group becomes a listed
+    /// swatch. Returns how many moved: none when the list is then as it was. Nothing moves in front
+    /// of a special swatch.
     ///
     /// Adapted from Skylar Taylor's `swatch.move` (storytold/designcraft#3957).
     pub fn move_to(&mut self, names: &[String], group: Option<&str>, before: Option<&str>) -> Result<usize, String> {
@@ -304,8 +318,10 @@ impl SwatchList<'_> {
         for g in self.groups.iter_mut() {
             g.swatches.retain(|w| !moving.contains(w.as_str()));
         }
+        let mut listed = false;
         match target {
             Some(g) => {
+                listed = self.list_all(&moving);
                 let members = &mut self.groups[g].swatches;
                 let at = anchor.and_then(|a| members.iter().position(|w| *w == a)).unwrap_or(members.len());
                 members.splice(at..at, names.iter().cloned());
@@ -319,7 +335,7 @@ impl SwatchList<'_> {
                 *self.swatches = rest;
             }
         }
-        let same = *self.groups == groups_were && self.swatches.iter().map(|w| &w.name).eq(&order_was);
+        let same = !listed && *self.groups == groups_were && self.swatches.iter().map(|w| &w.name).eq(&order_was);
         Ok(if same { 0 } else { names.len() })
     }
 
@@ -435,15 +451,27 @@ impl SwatchList<'_> {
 /// gone or isn't a color keep the color they have. Whatever changes what a swatch resolves to ends
 /// with this: a stop is drawn in the color it holds.
 pub(crate) fn refresh_gradient_stops(swatches: &mut [Swatch]) {
+    let by_name: HashMap<&str, &Swatch> = swatches.iter().rev().map(|w| (w.name.as_str(), w)).collect();
+    // The color of a swatch that isn't a gradient, from it and the bases of a tint alone.
+    let color = |name: &str| {
+        let mut w = *by_name.get(name)?;
+        if matches!(w.value, SwatchValue::Gradient { .. }) {
+            return None;
+        }
+        let mut chain = vec![w.clone()];
+        while let SwatchValue::Tint { base, .. } = &w.value
+            && chain.len() <= usize::from(designcraft_color::swatch::MAX_TINT_DEPTH)
+        {
+            w = *by_name.get(base.as_str())?;
+            chain.push(w.clone());
+        }
+        resolve(&chain, name, 1.0)
+    };
     let mut fresh: Vec<(usize, usize, Color)> = Vec::new();
     for (wi, w) in swatches.iter().enumerate() {
         let SwatchValue::Gradient { gradient } = &w.value else { continue };
         for (si, stop) in gradient.stops.iter().enumerate() {
-            let Some(name) = &stop.swatch else { continue };
-            if designcraft_color::swatch::resolve_gradient(swatches, name).is_some() {
-                continue;
-            }
-            if let Some(c) = resolve(swatches, name, 1.0)
+            if let Some(c) = stop.swatch.as_deref().and_then(&color)
                 && c != stop.color
             {
                 fresh.push((wi, si, c));
@@ -490,6 +518,7 @@ pub fn repaired_swatches(list: Vec<Swatch>) -> Vec<Swatch> {
             continue;
         }
         w.locked = false;
+        w.imported = false;
         out.push(w);
     }
     // Dropping one tint can leave another without its base; `resolve` follows the whole chain.
@@ -523,6 +552,11 @@ impl Document {
                 v.clone_from(new);
             }
         });
+    }
+
+    /// Whether swatch `name` is a spot ink flagged as varnish ([`crate::InkSettings::varnish`]).
+    pub fn is_varnish(&self, name: &str) -> bool {
+        self.inks.settings(name).is_some_and(|s| s.varnish) && self.swatch(name).is_some_and(is_spot_ink)
     }
 
     /// Takes the inks of the swatches `gone` out of the Ink Manager; an ink printed on one of
@@ -629,7 +663,7 @@ impl Document {
             },
         };
         let kept = || self.swatches.iter().filter(move |w| !gone.contains(w.name.as_str()));
-        let made = Swatch { name: String::new(), value, locked: false, named: false, hidden: true };
+        let made = Swatch { name: String::new(), value, locked: false, named: false, hidden: true, imported: false };
         if let Some(same) = kept().filter(|w| w.hidden).chain(new.iter()).find(|w| w.same_definition(&made)) {
             return same.name.clone();
         }
@@ -640,7 +674,8 @@ impl Document {
 
     /// Merges swatches `names` into `into`, or into the first of them: everything that names one
     /// of the others names the one that stays. The Ink Manager's settings of a merged spot ink
-    /// pass to the one that stays when it is a spot ink without any.
+    /// pass to the one that stays when it is a spot ink without any, but not that it is a varnish:
+    /// the ink that stays is still the ink it was.
     pub fn merge_swatches(&mut self, names: &[String], into: Option<&str>) -> Result<SwatchMerge, String> {
         let merge = self.swatch_list().plan_merge(names, into)?;
         let gone: HashSet<&str> = merge.gone.iter().map(String::as_str).collect();
@@ -652,7 +687,7 @@ impl Document {
             .find_map(|n| self.inks.settings(n).cloned());
         self.drop_inks(&gone, |_| stays_spot.then(|| merge.into.clone()));
         if let Some(settings) = settings {
-            self.inks.inks.push(crate::InkSettings { name: merge.into.clone(), ..settings });
+            self.inks.set(&merge.into, |s| *s = crate::InkSettings { name: merge.into.clone(), varnish: false, ..settings });
         }
         self.repoint(&merge.gone.iter().map(|n| (n.clone(), merge.into.clone())).collect());
         self.swatch_list().merge(&merge);

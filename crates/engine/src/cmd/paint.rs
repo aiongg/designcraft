@@ -6,7 +6,7 @@ use designcraft_doc::{AnchoredSel, CellAddr, Document, Fill, Graphic, Item, Item
 use serde_json::{Value, json};
 
 use super::style::SwatchHere;
-use super::{CommandSpec, bad, cmd, has_doc, str_param, targets};
+use super::{CommandSpec, bad, cmd, has_doc, str_param, targets, typed_param};
 use crate::{EngineError, Result, Session};
 
 const LOCKED: &str = "That object is locked";
@@ -266,6 +266,14 @@ pub(crate) struct Filled {
 }
 
 impl Filled {
+    /// The fill of the first target.
+    pub(crate) fn first<'a>(&self, d: &'a Document) -> Option<&'a Fill> {
+        match self.images.first() {
+            Some(p) => p.item(d)?.graphic().map(|g| &g.fill),
+            None => self.objects.first()?.item(d).map(|it| &it.fill),
+        }
+    }
+
     /// Runs `f` on each target's fill in one edit.
     pub(crate) fn edit(self, s: &mut Session, f: impl Fn(&mut Fill)) -> Result<Value> {
         s.edit(|d, _| Ok(self.apply(d, f)))
@@ -324,33 +332,35 @@ fn apply_paint(s: &mut Session, p: &Value) -> Result<Value> {
         None | Some(Value::Null) => 1.0,
         Some(t) => t.as_f64().filter(|t| (0.0..=1.0).contains(t)).ok_or_else(|| bad(ID, "paint.tint is 0..1"))? as f32,
     };
-    let degrees = |v: &Value, key: &str| match v.get(key) {
-        None | Some(Value::Null) => Ok(None),
-        Some(a) => a.as_f64().filter(|a| a.is_finite()).map(Some).ok_or_else(|| bad(ID, format!("{key} must be a number of degrees"))),
-    };
+    let degrees = typed_param(v, "angle", ID, "a number of degrees", Value::as_f64)?;
+    let asked = typed_param(v, "swatch", ID, "a string", Value::as_str)?;
+    // Read whole also when the swatch or the color is what's applied: a field of the wrong type is refused.
+    let gradient = super::style::gradient_param(v, ID)?;
+    let gradient_degrees = gradient.as_ref().and_then(|g| g.angle);
     let d = &s.doc()?.doc;
     let target = painted_param(d, p.get("to").ok_or_else(|| bad(ID, "missing to"))?, ID, "to")?;
     // Applied to a copy first: a drop that changes nothing leaves no undo step and no swatch behind.
     let mut next = (**d).clone();
-    let asked = str_param(v, "swatch");
     let mut brought = super::style::Brought::new();
     let name = match super::style::bring_swatch(s, &mut next, v, ID, &mut brought)? {
         SwatchHere::Own => asked.filter(|n| d.swatch(n).is_some()).map(str::to_string),
         SwatchHere::Brought(name) => Some(name),
         SwatchHere::Gone => None,
     };
-    let gradient = v.get("gradient").filter(|g| !g.is_null());
     let paint = match (name, v.get("color").filter(|c| !c.is_null()), gradient) {
         (Some(name), _, _) => Paint::Swatch(name),
         (None, Some(c), _) => Paint::Colour(super::style::read_color(c).map_err(|e| bad(ID, format!("paint.color: {e}")))?),
-        (None, None, Some(g)) => Paint::Gradient(super::style::gradient_param(s, &mut next, g, ID, &mut brought)?),
+        (None, None, Some(mut g)) => {
+            g.bring(s, &mut next, ID, &mut brought)?;
+            Paint::Gradient(g.made(&next, ID)?)
+        }
         (None, None, None) if asked.is_some() => return Err(refusal(SWATCH_GONE)),
         (None, None, None) => return Err(bad(ID, "paint needs a swatch, a color or a gradient")),
     };
     // An angle that comes with the paint replaces the target's own, and the Gradient Swatch tool's vector with it.
-    let angle = match (v.get("angle"), &paint, gradient) {
-        (Some(_), _, _) => Some(degrees(v, "angle")?),
-        (None, Paint::Gradient(_), Some(g)) => Some(degrees(g, "angle")?),
+    let angle = match (v.get("angle"), &paint) {
+        (Some(_), _) => Some(degrees),
+        (None, Paint::Gradient(_)) => Some(gradient_degrees),
         _ => None,
     };
     if super::anchored::paint_locked(d, &s.cache, target.id()) {

@@ -118,7 +118,14 @@ impl<'r> Importer<'r> {
             self.swatch_names.insert(id.to_string(), name.to_string());
             order.push((
                 id.to_string(),
-                Swatch { name: name.to_string(), value: SwatchValue::Color { color: c, color_type: ty }, locked: false, named, hidden: false },
+                Swatch {
+                    name: name.to_string(),
+                    value: SwatchValue::Color { color: c, color_type: ty },
+                    locked: false,
+                    named,
+                    hidden: false,
+                    imported: false,
+                },
             ));
         }
         // Tints (after colours: they reference them).
@@ -133,7 +140,14 @@ impl<'r> Importer<'r> {
             self.swatch_names.insert(id.to_string(), name.clone());
             order.push((
                 id.to_string(),
-                Swatch { name, value: SwatchValue::Tint { base, tint: (t / 100.0) as f32 }, locked: false, named: true, hidden: false },
+                Swatch {
+                    name,
+                    value: SwatchValue::Tint { base, tint: (t / 100.0) as f32 },
+                    locked: false,
+                    named: true,
+                    hidden: false,
+                    imported: false,
+                },
             ));
         }
         self.read_stroke_styles(top);
@@ -157,8 +171,14 @@ impl<'r> Importer<'r> {
             let kind = if e.radial() { GradientKind::Radial } else { GradientKind::Linear };
             let unnamed = !e.values.visible() || e.values.name().is_none_or(|n| n.is_empty() || n == "$ID/");
             let name = if unnamed { "Gradient".to_string() } else { e.values.name().unwrap_or_default().to_string() };
-            let sw =
-                Swatch { name, value: SwatchValue::Gradient { gradient: Gradient { kind, stops } }, locked: false, named: !unnamed, hidden: false };
+            let sw = Swatch {
+                name,
+                value: SwatchValue::Gradient { gradient: Gradient { kind, stops } },
+                locked: false,
+                named: !unnamed,
+                hidden: false,
+                imported: false,
+            };
             if unnamed {
                 // Unnamed gradients become swatches only when something uses them.
                 self.hidden_swatches.insert(id.to_string(), sw);
@@ -199,11 +219,13 @@ impl<'r> Importer<'r> {
                 stop_names(&mut gradient.stops, &self.swatch_names);
             }
         }
-        // Colour groups other than the root one become Swatches panel folders.
-        for g in groups.iter().filter(|g| !g.is_root()) {
-            let swatches = g.members().into_iter().filter_map(|r| self.swatch_names.get(r).cloned()).collect();
-            self.color_groups.push(designcraft_doc::ColorGroup { name: g.values.name().unwrap_or("Color Group").to_string(), swatches });
-        }
+        // Colour groups other than the root one become Swatches panel folders. A file may give two
+        // groups one name or list a swatch in both.
+        let incoming = groups.iter().filter(|g| !g.is_root()).map(|g| {
+            let members = g.members().into_iter().filter_map(|r| self.swatch_names.get(r).cloned()).collect();
+            (g.values.name().unwrap_or_default().to_string(), members)
+        });
+        designcraft_doc::SwatchList { swatches: &mut self.swatches, groups: &mut self.color_groups }.adopt_groups(incoming);
     }
 
     fn color_for_ref(&self, r: &str, pending: &[(String, Swatch)]) -> Color {
@@ -278,6 +300,7 @@ impl<'r> Importer<'r> {
                         locked: false,
                         named: false,
                         hidden: false,
+                        imported: false,
                     });
                     name
                 }

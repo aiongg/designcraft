@@ -219,6 +219,40 @@ fn installed_new_swatch_copies_the_selected_rows_and_as_spot_with_alt_and_comman
     assert_eq!(kind("Port Fill"), Some(designcraft_color::SwatchKind::Process), "the source stays process");
 }
 
+/// With no swatch selected, Alt and Ctrl (Option+Command on macOS) on New Swatch open the dialog for a spot colour, which
+/// has no name yet.
+#[test]
+fn installed_new_swatch_with_alt_and_command_and_no_row_selected_asks_for_a_spot_swatch() {
+    let mut h = harness(app_with_swatches());
+    let undo = undo_len(&h);
+    let pos = toolbar(&h, "New Swatch").rect.center();
+    let modifiers = Modifiers::COMMAND | Modifiers::ALT;
+    event(&mut h, Event::ModifiersChanged(modifiers));
+    event(&mut h, Event::PointerMoved(pos));
+    for pressed in [true, false] {
+        event(&mut h, Event::PointerButton { pos, button: PointerButton::Primary, pressed, modifiers });
+    }
+    event(&mut h, Event::ModifiersChanged(Modifiers::NONE));
+    let dialog = h.state().app.ui.dialog.as_ref().expect("the dialog opens");
+    assert_eq!((dialog.s("colorType").as_str(), dialog.s("swatchName").as_str(), dialog.b("nameWithValue")), ("spot", "", false));
+    assert_eq!(undo_len(&h), undo);
+}
+
+/// The swatch in front, selected in the panel and used at a tint, becomes a tint swatch instead of a copy.
+#[test]
+fn installed_new_swatch_with_the_swatch_in_front_selected_at_a_tint_makes_a_tint_swatch() {
+    let mut h = harness(app_with_swatches());
+    h.state_mut().app.ui.stroke_front = false;
+    pick_row(&mut h, "Port Fill");
+    super::list::set_tint(&mut h.state_mut().app, 40.0).unwrap();
+    steps(&mut h, 3);
+    click_toolbar(&mut h, "New Swatch");
+    let doc = h.state().app.session.active().unwrap().doc.clone();
+    assert!(doc.swatch("Port Fill copy").is_none());
+    let made = picked(&h).expect("the new swatch is selected");
+    assert_eq!(doc.swatch(&made).unwrap().references(), ["Port Fill"]);
+}
+
 #[test]
 fn installed_group_is_compact_localized_and_keyboard_creation_is_one_undo() {
     let mut app = app_with_swatches();
@@ -235,7 +269,7 @@ fn installed_group_is_compact_localized_and_keyboard_creation_is_one_undo() {
     let journal = h.state().app.session.journal.len();
     tab_to(&mut h, "New Color Group");
     key(&mut h, Key::Space);
-    assert_eq!(calls(&h, journal, "swatch.newColorGroup"), [json!({})]);
+    assert_eq!(calls(&h, journal, "swatch.newColorGroup"), [json!({"fromItems": true})], "no row is selected, an object is");
     assert_eq!(h.state().app.session.active().unwrap().doc.color_groups.len(), before.len() + 1);
     assert_eq!(h.state().app.session.active().unwrap().doc.swatches, swatches);
     assert_eq!(undo_len(&h), undo + 1);

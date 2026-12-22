@@ -14,14 +14,15 @@ use std::collections::HashSet;
 use craft_prepress::{Alternate, CmsConversion, Ink, InkId, InkSet, Process, Spot, neutral_density_from_l, normalize_name};
 use designcraft_color::Color;
 use designcraft_color::swatch::{ColorType, Swatch, SwatchValue};
-use designcraft_doc::{Document, is_process_ink};
+use designcraft_doc::{Asset, Document, PlacedSpot, is_process_ink};
 
 fn is_spot(w: &Swatch) -> bool {
     matches!(w.value, SwatchValue::Color { color_type: ColorType::Spot, .. })
 }
 
 /// The inks of `doc` with its Ink Manager settings applied. An alias whose target isn't a spot
-/// swatch, or that would make a loop, is left out: that spot prints on its own plate.
+/// swatch, or that would make a loop, is left out: that spot prints on its own plate. A varnish
+/// always prints on its own plate: it takes no alias and nothing converts it to process.
 pub fn ink_set(doc: &Document) -> InkSet {
     let mut set = InkSet::new();
     for w in doc.swatches.iter().filter(|w| is_spot(w)) {
@@ -36,18 +37,30 @@ pub fn ink_set(doc: &Document) -> InkSet {
         set.add(Ink::Spot(Spot { name: w.name.clone(), alternate, solidity: None }));
     }
     let spot_id = |set: &InkSet, name: &str| doc.swatch(name).filter(|w| is_spot(w)).and_then(|_| set.lookup(name));
+    let varnishes: HashSet<InkId> = varnishes(doc).filter_map(|name| set.lookup(name)).collect();
+    if doc.inks.all_to_process {
+        // Ink by ink, not `set_all_to_process`, which would convert the varnishes too.
+        let spots: Vec<InkId> = set.spots().map(|(id, _)| id).filter(|id| !varnishes.contains(id)).collect();
+        for id in spots {
+            set.set_to_process(id, true);
+        }
+    }
     for name in &doc.inks.to_process {
-        if let Some(id) = spot_id(&set, name) {
+        if let Some(id) = spot_id(&set, name).filter(|id| !varnishes.contains(id)) {
             set.set_to_process(id, true);
         }
     }
     for (from, to) in &doc.inks.aliases {
-        if let (Some(from), Some(to)) = (spot_id(&set, from), spot_id(&set, to)) {
+        if let (Some(from), Some(to)) = (spot_id(&set, from).filter(|id| !varnishes.contains(id)), spot_id(&set, to)) {
             set.alias(from, to);
         }
     }
-    set.set_all_to_process(doc.inks.all_to_process);
     set
+}
+
+/// The spot swatches of `doc` flagged as varnish.
+pub fn varnishes(doc: &Document) -> impl Iterator<Item = &str> {
+    doc.inks.inks.iter().map(|s| s.name.as_str()).filter(move |name| doc.is_varnish(name))
 }
 
 /// How spot swatch `name` prints: the spot swatch whose plate (or, converted, whose color) it
@@ -58,6 +71,21 @@ pub fn spot_output<'a>(doc: &'a Document, set: &InkSet, name: &'a str) -> (&'a s
     let end = std::iter::successors(Some(id), |i| set.alias_of(*i)).take(set.len()).last().unwrap_or(id);
     let target = if end == id { name } else { swatch_of(doc, set, end).unwrap_or(name) };
     (target, set.plate_of(id).is_none())
+}
+
+/// Whether spot ink `name` of a placed PDF, which always prints on a plate of its own name, prints
+/// otherwise than `doc` prints that ink itself: the swatch of that exact name is a process colour,
+/// or its ink (without such a swatch, every spot) is converted to process or aliased to another
+/// plate. A varnish never differs. `set` is `doc`'s [`ink_set`].
+pub(crate) fn placed_ink_differs(doc: &Document, set: &InkSet, name: &str) -> bool {
+    match doc.swatch(name).map(|w| &w.value) {
+        Some(SwatchValue::Color { color_type: ColorType::Spot, .. }) => {
+            let (ink, process) = spot_output(doc, set, name);
+            process || ink != name
+        }
+        Some(SwatchValue::Color { .. }) => true,
+        _ => doc.inks.all_to_process,
+    }
 }
 
 /// The first spot swatch that is ink `id`.
@@ -71,8 +99,8 @@ pub enum InkKind {
     Process(Process),
     /// A spot colour swatch.
     Spot,
-    /// A name with ink settings that is neither a process ink nor a spot swatch, such as a
-    /// placed graphic's spot ink.
+    /// Neither a process ink nor a spot swatch: a placed graphic's spot ink, or another name with
+    /// ink settings.
     Other,
 }
 
@@ -109,8 +137,11 @@ pub struct DocInk {
     pub plate: Option<String>,
     /// Its own Ink Alias setting.
     pub alias: Option<String>,
-    /// Its own Convert to Process setting (All Spots to Process is the document's).
+    /// Its own Convert to Process setting (All Spots to Process is the document's). A varnish
+    /// keeps the setting but doesn't follow it.
     pub to_process: bool,
+    /// A varnish: it prints on its own plate, and composites draw it clear.
+    pub varnish: bool,
     /// Spot inks printing the same ink on plates of their own, the first
     /// [`MAX_DUPLICATES_LISTED`] in Swatches panel order. Empty for an ink that doesn't print.
     pub duplicates: Vec<Duplicate>,
@@ -119,8 +150,8 @@ pub struct DocInk {
 }
 
 /// Every ink of `doc`: the four process inks, the spot swatches in Swatches panel order, then
-/// the names with ink settings that are neither ([`InkKind::Other`]) in the order they were
-/// set. A spot swatch named exactly as a process ink is that process ink and has no row.
+/// the names that are neither ([`InkKind::Other`]): those with ink settings in the order they were
+/// set, and the other spot inks of placed graphics. A spot swatch named exactly as a process ink is that process ink and has no row.
 pub fn ink_list(doc: &Document) -> Vec<DocInk> {
     let set = ink_set(doc);
     let typed = |name: &str| doc.inks.settings(name).and_then(|s| s.neutral_density);
@@ -137,6 +168,7 @@ pub fn ink_list(doc: &Document) -> Vec<DocInk> {
                 plate: Some(p.name().to_string()),
                 alias: None,
                 to_process: false,
+                varnish: false,
                 duplicates: Vec::new(),
                 more_duplicates: 0,
             }
@@ -165,32 +197,53 @@ pub fn ink_list(doc: &Document) -> Vec<DocInk> {
             plate: (!converted).then(|| target.to_string()),
             alias: doc.inks.aliases.iter().find(|(a, _)| *a == w.name).map(|(_, t)| t.clone()),
             to_process: doc.inks.to_process.contains(&w.name),
+            varnish: doc.is_varnish(&w.name),
             duplicates: Vec::new(),
             more_duplicates: 0,
         });
     }
     mark_duplicates(&mut out, &colors);
 
-    for s in &doc.inks.inks {
-        if is_process_ink(&s.name) || out.iter().any(|i| i.name == s.name) {
+    let with_settings = doc.inks.inks.iter().filter(|s| !is_process_ink(&s.name) && s.has_plate_settings()).map(|s| s.name.as_str());
+    let placed = placed_inks(doc);
+    // A placed ink that a spot swatch stands for is that swatch's row.
+    let placed = placed.iter().copied().filter(|name| set.lookup(name).is_none());
+    for name in with_settings.chain(placed) {
+        if out.iter().any(|i| i.name == name) {
             continue;
         }
-        // All Spots to Process converts a placed graphic's spot inks too.
-        let converted = doc.inks.all_to_process;
+        let own = doc.inks.settings(name);
         out.push(DocInk {
-            name: s.name.clone(),
+            name: name.to_string(),
             kind: InkKind::Other,
-            print: s.print,
-            neutral_density: s.neutral_density,
+            print: doc.inks.prints(name),
+            neutral_density: own.and_then(|s| s.neutral_density),
             default_neutral_density: None,
-            plate: (!converted).then(|| s.name.clone()),
+            // A placed page goes in as it is: no setting converts or moves its inks.
+            plate: Some(name.to_string()),
             alias: None,
             to_process: false,
+            varnish: false,
             duplicates: Vec::new(),
             more_duplicates: 0,
         });
     }
     out
+}
+
+/// The spot inks `asset` prints on plates of its own: a placed PDF's. An image's spot channels aren't printed.
+fn plate_inks(asset: &Asset) -> impl Iterator<Item = &str> {
+    let spots: &[PlacedSpot] = if asset.mime == "application/pdf" { &asset.spots } else { &[] };
+    spots.iter().map(|s| s.name.as_str())
+}
+
+/// The spot inks that placed graphics in use print on plates of their own, by name.
+fn placed_inks(doc: &Document) -> std::collections::BTreeSet<&str> {
+    if doc.assets.values().all(|a| a.spots.is_empty()) {
+        return Default::default();
+    }
+    let used = doc.used_assets();
+    used.iter().filter_map(|id| doc.assets.get(id)).flat_map(|a| plate_inks(a)).collect()
 }
 
 /// Whether output makes a plate for ink `name`, a plate name as [`craft_prepress::Plates`]
@@ -242,9 +295,11 @@ fn mark_duplicates(out: &mut [DocInk], colors: &[(usize, Color)]) {
         .collect();
     for (n, (a, ca, ka, na)) in own.iter().enumerate() {
         for (b, cb, kb, nb) in &own[n + 1..] {
+            // A varnish's colour only marks it on screen, so an equal one says nothing about the ink.
+            let varnish = [a, b].into_iter().any(|row| out.get(*row).is_some_and(|ink| ink.varnish));
             let reason = if ka == kb {
                 DuplicateReason::SameName
-            } else if same_color(*ca, *cb) {
+            } else if !varnish && same_color(*ca, *cb) {
                 DuplicateReason::SameColor
             } else {
                 continue;
@@ -292,6 +347,7 @@ mod tests {
             locked: false,
             named: true,
             hidden: false,
+            imported: false,
         });
     }
 
@@ -314,6 +370,26 @@ mod tests {
         assert_eq!(spot_output(&d, &set, "Unknown"), ("Unknown", false));
         d.inks.all_to_process = true;
         assert!(spot_output(&d, &ink_set(&d), "Gold").1);
+    }
+
+    #[test]
+    fn a_varnish_keeps_its_own_plate_whatever_converts_or_aliases_spots() {
+        let mut d = Document::new(&NewDocument::default());
+        let color = Color::Cmyk { c: 0.0, m: 0.0, y: 0.0, k: 0.1 };
+        for name in ["Gloss", "Gold", "Silver"] {
+            spot(&mut d, name, color);
+        }
+        d.inks.set("Gloss", |s| s.varnish = true);
+        // Silver prints on the varnish's plate; the varnish's own alias and conversion don't count.
+        d.inks.aliases = vec![("Gloss".into(), "Gold".into()), ("Silver".into(), "Gloss".into())];
+        for (all, own) in [(false, true), (true, false), (true, true)] {
+            d.inks.all_to_process = all;
+            d.inks.to_process = if own { vec!["Gloss".into(), "Gold".into()] } else { Vec::new() };
+            let set = ink_set(&d);
+            assert_eq!(spot_output(&d, &set, "Gloss"), ("Gloss", false), "all {all}, own {own}");
+            assert_eq!(spot_output(&d, &set, "Silver"), ("Gloss", false), "all {all}, own {own}");
+            assert!(spot_output(&d, &set, "Gold").1, "all {all}, own {own}");
+        }
     }
 
     #[test]

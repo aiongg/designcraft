@@ -6,7 +6,7 @@ use craft_idml::model::{
 };
 
 impl<'a> Ex<'a> {
-    /// A `Gradient` element; stop colours missing from the swatches become anonymous colours.
+    /// A `Gradient` element. `by_value` holds the unnamed colours written for stops so far.
     fn gradient_el(
         &mut self,
         s: &designcraft_color::Swatch,
@@ -18,8 +18,8 @@ impl<'a> Ex<'a> {
         let mut stops = Vec::new();
         let d = self.d;
         for (i, stop) in gradient.stops.iter().enumerate() {
-            // A stop on a swatch names it; a plain color names an equal color swatch or
-            // an unnamed color.
+            // A stop on a swatch names it. A plain color is an unnamed color: naming an equal
+            // swatch would give the stop that swatch's ink and later edits.
             let named =
                 stop.swatch.as_deref().filter(|n| d.swatch(n).is_some_and(|w| !matches!(w.value, SwatchValue::Gradient { .. } | SwatchValue::None)));
             let cid = match (named, by_value.iter().find(|(c, _)| *c == stop.color)) {
@@ -38,6 +38,9 @@ impl<'a> Ex<'a> {
                 location: pct(stop.offset as f64),
                 midpoint: (i > 0).then(|| pct(gradient.stops[i - 1].midpoint as f64)),
             });
+        }
+        if gradient.stops.iter().any(|s| s.opacity < 1.0) {
+            self.warnings.push(format!("gradient {}: the opacity of its stops is not written to IDML", s.name));
         }
         GradientDefinition { self_id: id, name: s.name.clone(), radial: gradient.kind == GradientKind::Radial, stops }
     }
@@ -89,8 +92,6 @@ impl<'a> Ex<'a> {
                 ink_type: "Normal".to_string(),
             });
         }
-        // Colour swatches, by value, for gradient stop lookup.
-        let mut by_value: Vec<(Color, String)> = Vec::new();
         for s in &d.swatches {
             if s.is_special() {
                 continue;
@@ -100,10 +101,11 @@ impl<'a> Ex<'a> {
                 SwatchValue::Color { color, color_type } => {
                     let model = if *color_type == ColorType::Spot { "Spot" } else { "Process" };
                     graphic.colors.push(color_el(&id, &s.name, model, color, "Normal", (true, true, true)));
-                    by_value.push((*color, id.clone()));
                     if *color_type == ColorType::Spot {
-                        let alias = d.inks.aliases.iter().find(|(a, _)| *a == s.name).map(|(_, to)| to.clone());
-                        let convert = d.inks.all_to_process || d.inks.to_process.contains(&s.name);
+                        // A varnish prints on its own plate, whatever its other settings say.
+                        let own_plate = d.is_varnish(&s.name);
+                        let alias = d.inks.aliases.iter().find(|(a, _)| *a == s.name && !own_plate).map(|(_, to)| to.clone());
+                        let convert = !own_plate && (d.inks.all_to_process || d.inks.to_process.contains(&s.name));
                         let density = self.ink_density(&s.name, craft_prepress::neutral_density_from_l(color.to_lab().l));
                         let self_id = format!("Ink/{}", escape_id(&s.name));
                         if !d.inks.prints(&s.name) {
@@ -123,7 +125,12 @@ impl<'a> Ex<'a> {
                     }
                 }
                 SwatchValue::Tint { base, tint } => {
-                    graphic.tints.push(TintDefinition { self_id: id, value: tint_value(*tint), base_color: self.sw(base), name: s.name.clone() });
+                    // `BaseColor` names a colour, so a tint of a tint is a tint of the last one's.
+                    let (base, tint) = match self.tints.get(&s.name) {
+                        Some(Some((color, share))) => (color, *share),
+                        _ => (base, *tint),
+                    };
+                    graphic.tints.push(TintDefinition { self_id: id, value: tint_value(tint), base_color: self.sw(base), name: s.name.clone() });
                 }
                 _ => {}
             }
@@ -132,6 +139,11 @@ impl<'a> Ex<'a> {
         if unwritten > 0 {
             self.warnings.push(format!("{unwritten} ink setting(s) for inks without a swatch are not written to IDML"));
         }
+        let varnishes = crate::varnishes(d);
+        if varnishes > 0 {
+            self.warnings.push(format!("{varnishes} varnish flag(s) are not written to IDML"));
+        }
+        let mut by_value: Vec<(Color, String)> = Vec::new();
         for s in &d.swatches {
             let SwatchValue::Gradient { gradient } = &s.value else { continue };
             graphic.gradients.push(self.gradient_el(s, gradient, &mut graphic.colors, &mut by_value));

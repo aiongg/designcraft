@@ -2,17 +2,19 @@
 //! lands. Built from a swatch list and its groups, so any holder of the two can show them.
 
 use std::borrow::Cow;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
 use craft_behavior::{DisplayOrder, ItemSource};
-use craft_ui_widgets::contract::ReorderMove;
+use craft_ui_widgets::contract::{DropAt, ReorderMove};
 use craft_ui_widgets::tile_grid::TileGroup;
 use designcraft_color::{Swatch, SwatchValue};
 use designcraft_doc::{ColorGroup, Document};
+use designcraft_engine::cmd::Formula;
 use egui::Color32;
 
 use super::marks::{Corner, RowMarks, corner, row_marks};
+use super::spots::Spots;
 use super::view::SwatchFilter;
 use crate::DesignApp;
 use crate::list_select::DocKey;
@@ -50,8 +52,8 @@ impl RowKey {
 /// What a swatch's row or tile shows.
 #[derive(Clone, Debug)]
 pub(super) struct SwatchRow {
-    /// The chip's colour, or a gradient's end colours.
-    pub(super) chip: (Option<Color32>, Option<(Color32, Color32)>),
+    /// The chip's colour, or a gradient's ramp.
+    pub(super) chip: (Option<Color32>, Option<crate::widgets::ChipGradient>),
     pub(super) marks: RowMarks,
     /// The mark in the chip's corner where no mark columns show.
     pub(super) corner: Option<Corner>,
@@ -63,7 +65,11 @@ pub(super) struct SwatchRow {
 
 pub(super) enum RowKind {
     Swatch(SwatchRow),
-    Group { open: bool },
+    /// `members` counts the group's swatches, with those the filter hides.
+    Group {
+        open: bool,
+        members: usize,
+    },
 }
 
 pub(super) struct RowData {
@@ -78,23 +84,25 @@ impl RowData {
 }
 
 /// The rows in display order: the swatches outside colour groups, then each group and, while it is open, its
-/// swatches.
+/// swatches. Under [`SwatchFilter::Groups`] there is no top level.
 pub(super) struct Rows {
     rows: Vec<RowData>,
     /// The first row of each key.
     at: HashMap<RowKey, usize>,
     /// The rows that are swatches: the tiles of the chip sizes.
     tiles: Vec<usize>,
+    filter: SwatchFilter,
+    spots: Arc<Spots>,
 }
 
 impl Rows {
-    fn new(rows: Vec<RowData>) -> Self {
+    fn new(rows: Vec<RowData>, filter: SwatchFilter, spots: Arc<Spots>) -> Self {
         let mut at = HashMap::with_capacity(rows.len());
         for (i, row) in rows.iter().enumerate() {
             at.entry(row.key.clone()).or_insert(i);
         }
         let tiles = rows.iter().enumerate().filter(|(_, row)| matches!(row.kind, RowKind::Swatch(_))).map(|(i, _)| i).collect();
-        Rows { rows, at, tiles }
+        Rows { rows, at, tiles, filter, spots }
     }
 }
 
@@ -120,7 +128,7 @@ impl DisplayOrder<RowKey> for Rows {
     }
 
     fn open(&self, at: usize) -> bool {
-        self.rows.get(at).is_some_and(|row| matches!(row.kind, RowKind::Group { open: true }))
+        self.rows.get(at).is_some_and(|row| matches!(row.kind, RowKind::Group { open: true, .. }))
     }
 
     fn text(&self, at: usize) -> Option<Cow<'_, str>> {
@@ -180,6 +188,24 @@ impl Rows {
         self.rows.get(at)
     }
 
+    pub(super) fn iter(&self) -> impl Iterator<Item = &RowData> {
+        self.rows.iter()
+    }
+
+    /// The swatches a placed graphic defines.
+    pub(super) fn placed(&self) -> &BTreeSet<String> {
+        self.spots.placed()
+    }
+
+    /// How spot colour `name` of `doc`, the document of these rows, is mixed and prints.
+    pub(super) fn formula(&self, doc: &Document, name: &str) -> Option<&Formula> {
+        self.spots.formula(doc, name)
+    }
+
+    pub(super) fn is_empty(&self) -> bool {
+        self.rows.is_empty()
+    }
+
     pub(super) fn keys(&self) -> impl Iterator<Item = &RowKey> {
         self.rows.iter().map(|row| &row.key)
     }
@@ -189,18 +215,23 @@ impl Rows {
         self.keys().find(|key| key.swatch() == Some(name)).cloned()
     }
 
+    /// The first swatch row in colour group `group`.
+    pub(super) fn first_in(&self, group: &str) -> Option<RowKey> {
+        self.keys().find(|key| matches!(key, RowKey::Swatch { group: Some(held), .. } if held == group)).cloned()
+    }
+
     pub(super) fn tiles(&self) -> Tiles<'_> {
         Tiles(self)
     }
 
-    /// The colour groups over the runs of [`Self::tiles`] they hold.
-    pub(super) fn tile_groups(&self) -> Vec<TileGroup<RowKey>> {
+    /// The colour groups over the runs of [`Self::tiles`] they hold; `count` words how many swatches one has.
+    pub(super) fn tile_groups(&self, count: impl Fn(usize) -> String) -> Vec<TileGroup<RowKey>> {
         let mut groups: Vec<TileGroup<RowKey>> = Vec::new();
         let mut tiles = 0;
         for row in &self.rows {
             match &row.kind {
-                RowKind::Group { open } => {
-                    groups.push(TileGroup::new(row.key.clone(), tiles, 0, row.key.name()).open(*open).selectable());
+                RowKind::Group { open, members } => {
+                    groups.push(TileGroup::new(row.key.clone(), tiles, 0, row.key.name()).open(*open).selectable().detail(count(*members)));
                 }
                 RowKind::Swatch(_) => {
                     tiles += 1;
@@ -213,17 +244,42 @@ impl Rows {
         groups
     }
 
-    /// Whether the rows `keys` may be dropped ahead of row `insert`: special swatches stay where they are and nothing
-    /// goes ahead of one.
+    /// Whether the rows `keys` can be dragged elsewhere: there is a swatch among them and no special one.
+    fn movable(&self, keys: &[RowKey]) -> bool {
+        let special = keys.iter().filter_map(|key| self.get(self.index_of(key)?)).any(RowData::locked);
+        keys.iter().any(|key| key.swatch().is_some()) && !special
+    }
+
+    /// Whether the rows `keys` may move ahead of row `insert`: nothing goes ahead of a special swatch, nor above the first
+    /// group where only groups show. A folder doesn't move, and rows with one among them would land by the wrong place.
     pub(super) fn takes(&self, keys: &[RowKey], insert: usize) -> bool {
         let moving: HashSet<&RowKey> = keys.iter().collect();
         let next = self.rows.iter().skip(insert).find(|row| !moving.contains(&row.key));
-        let special = keys.iter().filter_map(|key| self.get(self.index_of(key)?)).any(RowData::locked);
-        keys.iter().any(|key| key.swatch().is_some()) && !special && !next.is_some_and(RowData::locked)
+        self.movable(keys)
+            && keys.iter().all(|key| key.swatch().is_some())
+            && !next.is_some_and(RowData::locked)
+            && !(self.groups_only() && insert == 0)
     }
 
-    /// Where the drop `mv` puts its swatches. A tree says which group they land in; a grid (`tree` false) leaves that to
-    /// the row they land beside.
+    pub(super) fn groups_only(&self) -> bool {
+        self.filter == SwatchFilter::Groups
+    }
+
+    /// Whether the place ahead of row `insert` is the one right under the folder row `over`. A drop there is one onto
+    /// the folder ([`Self::takes_into`]), at the end of its group; the place ahead of its first swatch is over that one.
+    pub(super) fn under_folder(&self, over: Option<&RowKey>, insert: usize) -> bool {
+        let above = insert.checked_sub(1).and_then(|at| self.rows.get(at)).map(|row| &row.key);
+        matches!(over, Some(RowKey::Group(_))) && over == above
+    }
+
+    /// Whether the rows `keys` may be dropped onto the row `at`: on a colour group's folder.
+    pub(super) fn takes_into(&self, keys: &[RowKey], at: &DropAt<RowKey>) -> bool {
+        matches!(at, DropAt::Onto(RowKey::Group(_))) && self.movable(keys)
+    }
+
+    /// Where the move `mv` puts its swatches. A tree says which group they land in; a grid (`tree` false) leaves that to
+    /// the row they land beside. A folder that shows no swatch, folded or empty, is stepped over: what lands under it is
+    /// at the top level.
     ///
     /// Adapted from Skylar Taylor's drag reorder (storytold/designcraft#3957).
     pub(super) fn landing(&self, groups: &[ColorGroup], mv: &ReorderMove<RowKey>, tree: bool) -> Landing {
@@ -237,13 +293,13 @@ impl Rows {
             (true, _) => None,
             (false, _) => match (next, prev) {
                 (Some(RowKey::Swatch { group, .. }), _) | (_, Some(RowKey::Swatch { group, .. })) => group.clone(),
-                (_, Some(RowKey::Group(group))) => Some(group.clone()),
-                (_, None) => None,
+                (_, Some(RowKey::Group(group))) if self.first_in(group).is_some() => Some(group.clone()),
+                _ => None,
             },
         };
         let before = match (next, prev, &group) {
             (Some(RowKey::Swatch { group: held, name }), _, _) if *held == group => Some(name.clone()),
-            // Onto a folder that shows no swatch, such as a folded one: first in its group, as on an open one.
+            // All the swatches the folder shows move: ahead of those of its group that the filter hides.
             (_, Some(RowKey::Group(folder)), Some(group)) if folder == group => {
                 let moving = |name: &str| mv.keys.iter().any(|key| key.swatch() == Some(name));
                 groups.iter().find(|g| g.name == *group).and_then(|g| g.swatches.iter().find(|name| !moving(name))).cloned()
@@ -267,9 +323,17 @@ pub(super) fn set_group_open(ctx: &egui::Context, group: &str, open: bool) {
     ctx.data_mut(|d| d.insert_temp(open_id(group), open));
 }
 
-/// The rows of `swatches` and `groups` that `filter` shows; `open` says which groups are unfolded. With a filter on, a
-/// group shows only when one of its swatches does.
-pub(super) fn rows(swatches: &[Swatch], groups: &[ColorGroup], filter: SwatchFilter, open: &dyn Fn(&str) -> bool) -> Rows {
+/// The rows of `swatches` and `groups` that `filter` shows; `open` says which groups are unfolded. A filter for one type
+/// shows a group only when one of its swatches shows; the groups' own shows them all, and no top level. `inks`: of a print
+/// document, whose chips blend Lab stops as inks. `spots` are those of the document `swatches` are in.
+pub(super) fn rows(
+    swatches: &[Swatch],
+    groups: &[ColorGroup],
+    inks: bool,
+    filter: SwatchFilter,
+    open: &dyn Fn(&str) -> bool,
+    spots: Arc<Spots>,
+) -> Rows {
     let grouped: HashSet<&str> = groups.iter().flat_map(|g| g.swatches.iter().map(String::as_str)).collect();
     let mut by_name: HashMap<&str, &Swatch> = HashMap::new();
     for w in swatches {
@@ -280,8 +344,8 @@ pub(super) fn rows(swatches: &[Swatch], groups: &[ColorGroup], filter: SwatchFil
     let row = |w: &Swatch, group: Option<&str>| RowData {
         key: RowKey::Swatch { group: group.map(str::to_owned), name: w.name.clone() },
         kind: RowKind::Swatch(SwatchRow {
-            chip: crate::widgets::swatch_colors_with(&find, &w.name, 1.0),
-            marks: row_marks(w, &find),
+            chip: crate::widgets::swatch_colors_with(&find, &w.name, 1.0, inks),
+            marks: row_marks(w, spots.placed().contains(&w.name), &find),
             corner: corner(w, &find),
             percent: match &w.value {
                 SwatchValue::Tint { tint, .. } => format!("{:.0}%", tint * 100.0),
@@ -290,19 +354,28 @@ pub(super) fn rows(swatches: &[Swatch], groups: &[ColorGroup], filter: SwatchFil
             locked: w.locked,
         }),
     };
-    let mut out: Vec<RowData> = swatches.iter().filter(|w| shown(w) && !grouped.contains(w.name.as_str())).map(|w| row(w, None)).collect();
+    let groups_only = filter == SwatchFilter::Groups;
+    let mut out: Vec<RowData> =
+        swatches.iter().filter(|w| !groups_only && shown(w) && !grouped.contains(w.name.as_str())).map(|w| row(w, None)).collect();
     for g in groups {
-        let members: Vec<&Swatch> = g.swatches.iter().filter_map(|n| by_name.get(n.as_str()).copied()).filter(|w| shown(w)).collect();
-        if members.is_empty() && filter != SwatchFilter::All {
+        let held: Vec<&Swatch> = g.swatches.iter().filter_map(|n| by_name.get(n.as_str()).copied()).filter(|w| !w.hidden).collect();
+        let count = held.len();
+        let members: Vec<&Swatch> = held.into_iter().filter(|w| shown(w)).collect();
+        if members.is_empty() && !shows_empty_groups(filter) {
             continue;
         }
         let open = open(&g.name);
-        out.push(RowData { key: RowKey::Group(g.name.clone()), kind: RowKind::Group { open } });
+        out.push(RowData { key: RowKey::Group(g.name.clone()), kind: RowKind::Group { open, members: count } });
         if open {
             out.extend(members.into_iter().map(|w| row(w, Some(&g.name))));
         }
     }
-    Rows::new(out)
+    Rows::new(out, filter, spots)
+}
+
+/// Whether `filter` lists a colour group none of whose swatches it shows.
+fn shows_empty_groups(filter: SwatchFilter) -> bool {
+    matches!(filter, SwatchFilter::All | SwatchFilter::Groups)
 }
 
 /// What the rows depend on.
@@ -327,12 +400,15 @@ pub(super) fn cached(ctx: &egui::Context, doc: &Arc<Document>, (identity, revisi
         colors: designcraft_color::cms::generation(),
     };
     let id = egui::Id::unique("swatches-rows");
-    if let Some((held, rows)) = ctx.data(|d| d.get_temp::<(RowsKey, Arc<Rows>)>(id))
-        && held == key
+    let last = ctx.data(|d| d.get_temp::<(RowsKey, Arc<Rows>)>(id));
+    if let Some((held, rows)) = &last
+        && *held == key
     {
-        return rows;
+        return rows.clone();
     }
-    let rows = Arc::new(rows(&doc.swatches, &doc.color_groups, filter, &open));
+    let spots = Spots::of(doc, key.colors, last.as_ref().map(|(_, rows)| &rows.spots));
+    let inks = doc.settings.intent == designcraft_doc::Intent::Print;
+    let rows = Arc::new(rows(&doc.swatches, &doc.color_groups, inks, filter, &open, spots));
     ctx.data_mut(|d| d.insert_temp(id, (key, rows.clone())));
     rows
 }
@@ -356,13 +432,13 @@ pub(super) fn settle(app: &mut DesignApp) {
     let folders: HashSet<&str> = doc
         .color_groups
         .iter()
-        .filter(|g| filter == SwatchFilter::All || g.swatches.iter().any(|name| shown(name)))
+        .filter(|g| shows_empty_groups(filter) || g.swatches.iter().any(|name| shown(name)))
         .map(|g| g.name.as_str())
         .collect();
     list.settle(|key| match key {
         RowKey::Group(group) => folders.contains(group.as_str()),
         RowKey::Swatch { group: Some(group), name } => shown(name) && members.contains(&(group.as_str(), name.as_str())),
-        RowKey::Swatch { group: None, name } => shown(name) && !grouped.contains(name.as_str()),
+        RowKey::Swatch { group: None, name } => filter != SwatchFilter::Groups && shown(name) && !grouped.contains(name.as_str()),
     });
 }
 
@@ -371,6 +447,15 @@ pub(super) fn row_key(doc: &Document, name: &str) -> Option<RowKey> {
     doc.swatch(name).filter(|w| !w.hidden)?;
     let group = doc.color_groups.iter().find(|g| g.swatches.iter().any(|w| w == name)).map(|g| g.name.clone());
     Some(RowKey::Swatch { group, name: name.to_owned() })
+}
+
+/// The colour groups whose rows are among `keys`, in their order.
+pub(super) fn group_names<'k>(keys: impl IntoIterator<Item = &'k RowKey>) -> Vec<String> {
+    let name = |key: &RowKey| match key {
+        RowKey::Group(name) => Some(name.clone()),
+        RowKey::Swatch { .. } => None,
+    };
+    keys.into_iter().filter_map(name).collect()
 }
 
 /// The swatch names of `keys`, each once, in their order; group rows are left out.

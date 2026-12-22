@@ -228,6 +228,21 @@ pub fn color_target_or_defaults(app: &mut DesignApp) -> Option<(String, f32, Str
     })
 }
 
+/// The `target`, `text`, `cells` and `edges` parameters with which `swatch.new` and `swatch.addToSwatches` read the fill
+/// or stroke of what colour edits apply to. An error when cells are selected and no edge is chosen.
+pub(crate) fn paint_params(app: &mut DesignApp, stroke: bool) -> Result<Value, String> {
+    let mut p = json!({"target": if stroke { "stroke" } else { "fill" }});
+    if colors_affect_cells(app) {
+        p["cells"] = json!(true);
+        if stroke {
+            p["edges"] = chosen_cell_stroke_edges(app)?;
+        }
+    } else if colors_affect_text(app) {
+        p["text"] = json!(true);
+    }
+    Ok(p)
+}
+
 /// Apply a swatch (and tint) to the fill or stroke of what colour edits apply to.
 pub fn apply_swatch(app: &mut DesignApp, stroke: bool, swatch: &str, tint: Option<f32>) -> Result<Value, String> {
     remember_swatch(app, swatch);

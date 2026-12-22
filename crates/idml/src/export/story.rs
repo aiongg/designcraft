@@ -1,4 +1,4 @@
-use super::common::{change_type, color_percent, uid, with_props, xref_format_self};
+use super::common::{change_type, uid, with_props, xref_format_self};
 use super::{CHAR_BUILTINS, CharFormat, El, Ex, ListType, NO_CHAR_ID, Node, PARA_BUILTINS, ParaAttrs, ParaFormat, Story, names, st};
 
 impl<'a> Ex<'a> {
@@ -44,6 +44,7 @@ impl<'a> Ex<'a> {
         // Custom marks: InDesign's nearest style is Symbols; the marks themselves go in a document
         // label (`FOOTNOTE_MARKS_LABEL`) for DesignCraft to read back.
         let style = if o.custom().is_some() { designcraft_doc::NumberStyle::Symbols } else { o.style };
+        let (rule_color, rule_tint) = self.flat_paint(&o.rule.color, o.rule.tint);
         let values = craft_idml::model::FootnotePreferences {
             start_at: Some(f64::from(o.start_at)),
             prefix: Some(o.prefix.clone()),
@@ -58,11 +59,11 @@ impl<'a> Ex<'a> {
             span_columns: Some(o.span_columns),
             rule_on: Some(o.rule.on),
             rule_weight: Some(o.rule.weight),
-            rule_tint: Some(color_percent(o.rule.tint)),
+            rule_tint: Some(rule_tint),
             rule_left_indent: Some(o.rule.left_indent),
             rule_width: Some(o.rule.width),
             rule_offset: Some(o.rule.offset),
-            rule_color: Some(self.sw(&o.rule.color)),
+            rule_color: Some(rule_color),
             numbering_style: Some(names::number_style_out(style).into()),
             restart_numbering: Some(restart.into()),
             show_prefix_suffix: Some(affix.into()),

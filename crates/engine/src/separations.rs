@@ -31,6 +31,8 @@ pub struct Sheet {
     /// The PDF page's area in spread coordinates: the spread's trim plus the document bleed.
     pub area: Rect,
     pub plates: Plates,
+    /// Which plates are varnishes, indexed by [`InkId::index`].
+    pub varnish: Vec<bool>,
     /// The printing condition the composite converts process plates through.
     cms: CmsConversion,
     /// Export warnings, and one when the resolution was lowered to fit the plate size.
@@ -116,7 +118,14 @@ pub fn separate(doc: &Document, cache: &Cache, si: usize, dpi: f32, print: &Prin
         let bound = if dpi >= MAX_DPI { "the most" } else { "the least" };
         warnings.push(format!("separated at {dpi:.1} dpi, {bound} supported: {asked} dpi was asked for"));
     }
-    Ok(Sheet { spread: si, area, plates, cms, warnings })
+    let mut varnish = vec![false; plates.inks.len()];
+    for id in designcraft_pdf::inks::varnishes(doc).filter_map(|name| plates.inks.lookup(name)) {
+        // The process inks come first and are never varnishes.
+        if let Some(v) = varnish.get_mut(id.index()).filter(|_| id.index() >= Process::ALL.len()) {
+            *v = true;
+        }
+    }
+    Ok(Sheet { spread: si, area, plates, varnish, cms, warnings })
 }
 
 /// The process ink a plate name denotes in any case, after [`craft_prepress::normalize_name`].
@@ -171,15 +180,13 @@ impl Sheet {
     /// The preview as opaque RGBA8 (`plates.width` × `plates.height`) of the inks `shown`
     /// marks (as [`Sheet::shown`] gives it; inks past its end are shown, so `&[]` shows every
     /// ink): one ink alone as gray film (black is 100%), several in their own colours, every ink
-    /// as the composite, and none as paper white. With `ink_limit` (percent of total ink) that
+    /// as the composite, and none as paper white. Several inks draw a varnish clear. With `ink_limit` (percent of total ink) that
     /// image turns gray and the areas over the limit show in [`OVER_LIMIT`]; the limit counts
     /// every ink, shown or not, as the press lays them all down.
     pub fn image(&self, shown: &[bool], ink_limit: Option<f32>) -> Vec<u8> {
         let p = &self.plates;
         let on: Vec<InkId> = p.inks.iter().map(|(id, _)| id).filter(|id| shown.get(id.index()).copied().unwrap_or(true)).collect();
-        let mut rgb = if on.len() == p.inks.len() {
-            p.composite(&[], &self.cms)
-        } else if on.is_empty() {
+        let mut rgb = if on.is_empty() {
             let len = (p.width as usize).checked_mul(p.height as usize).and_then(|n| n.checked_mul(3)).unwrap_or(0);
             vec![255; len]
         } else if let [id] = on[..]
@@ -187,7 +194,13 @@ impl Sheet {
         {
             plane.iter().flat_map(|t| [255 - t; 3]).collect()
         } else {
-            p.composite(shown, &self.cms)
+            let mut drawn = vec![false; p.inks.len()];
+            for i in on.iter().map(|id| id.index()).filter(|i| !self.varnish.get(*i).copied().unwrap_or(false)) {
+                if let Some(d) = drawn.get_mut(i) {
+                    *d = true;
+                }
+            }
+            p.composite(&drawn, &self.cms)
         };
         if let Some(limit) = ink_limit.filter(|l| l.is_finite()) {
             for px in rgb.as_chunks_mut::<3>().0 {
@@ -266,6 +279,23 @@ mod tests {
         let inked = img.as_chunks::<4>().0.iter().filter(|px| px[0] < 128).count();
         let square = (100.0 * f64::from(sheet.plates.dpi) / 72.0).powi(2);
         assert!((inked as f64 - square).abs() < square * 0.1, "{inked} dark pixels, the square has {square}");
+    }
+
+    /// A varnish leaves every composite as it is without the varnish, whichever other plates show, and is film alone.
+    #[test]
+    fn composites_draw_a_varnish_clear_and_its_own_plate_shows_it() {
+        let mut s = document();
+        let id = s.execute("frame.create", &json!({"rect": [250, 72, 350, 172]})).unwrap()["id"].clone();
+        s.execute("object.fill", &json!({"swatch": "Gold", "ids": [id]})).unwrap();
+        s.execute("ink.options", &json!({"ink": "Gold", "varnish": true})).unwrap();
+        let sheet = sheet(&s);
+        let gold = sheet.ink("Gold").unwrap();
+        assert!(sheet.plates.plane(gold).unwrap().iter().any(|t| *t > 250));
+        let without = |hidden: &[&str]| sheet.image(&sheet.shown(None, &hidden.iter().map(|n| n.to_string()).collect::<Vec<_>>()), None);
+        assert!(sheet.image(&[], None) == without(&["Gold"]), "every plate");
+        assert!(without(&["Cyan"]) == without(&["Cyan", "Gold"]), "some plates");
+        let alone = sheet.image(&sheet.shown(Some("Gold"), &[]), None);
+        assert!(alone.as_chunks::<4>().0.iter().any(|px| px[0] < 5), "the plate alone is film");
     }
 
     /// #2945: a page too large for 4 megapixels a plate at the dpi asked for is separated at a

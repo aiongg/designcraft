@@ -18,7 +18,8 @@ use serde_json::{Value, json};
 
 pub(crate) const ID: &str = "deleteSwatch";
 
-/// The draft: `names` (the swatches to delete), `inUse` (those of them something uses), `with` ([`UNNAMED`] or
+/// The draft: `names` (the swatches to delete), `groups` (the colour groups deleted with them, when that is what is
+/// deleted), `inUse` (those of them something uses), `with` ([`UNNAMED`] or
 /// [`DEFINED`]) and `replaceWith` (the swatch [`DEFINED`] takes).
 pub(crate) const FORM: Form = Form::new(form).width(380.0).initial_focus(Initial::First).description(question).fixed_size();
 
@@ -42,7 +43,40 @@ pub fn request(app: &mut DesignApp, names: Vec<String>) {
     }
 }
 
-/// `app.deleteSwatchDialog {names}`: opens the dialog for swatches in use.
+/// Delete Color Group for the groups `groups`, with every swatch in them, as [`request`] does for swatches.
+pub fn request_groups(app: &mut DesignApp, groups: Vec<String>) {
+    let members = members(app, &groups);
+    let deleted = match usage(app, &members) {
+        Ok(used) if used.asks => {
+            let d = bound(app, json!({"names": members, "groups": groups}), &used.in_use);
+            super::replace_dialog(app, d);
+            return;
+        }
+        Ok(_) => delete_groups(app, &groups, json!({"names": groups})),
+        Err(e) => Err(e),
+    };
+    if let Err(e) = deleted {
+        app.status_announced(e);
+    }
+}
+
+/// The swatches that go with the colour groups `groups` of the active document, each once. A special swatch that a damaged
+/// document has in a group stays.
+fn members(app: &DesignApp, groups: &[String]) -> Vec<String> {
+    let Some(st) = app.session.active() else { return Vec::new() };
+    let mut names: Vec<String> = Vec::new();
+    for group in groups {
+        let held = st.doc.color_groups.iter().find(|g| g.name == *group).map_or(&[][..], |g| g.swatches.as_slice());
+        for name in held {
+            if !names.contains(name) && st.doc.swatch(name).is_some_and(|w| !w.locked) {
+                names.push(name.clone());
+            }
+        }
+    }
+    names
+}
+
+/// `app.deleteSwatchDialog {names}` or `{groups}`: opens the dialog for swatches in use.
 pub fn open(app: &mut DesignApp, params: &Value) -> Result<Value, String> {
     let d = dialog(app, params.clone())?;
     super::replace_dialog(app, d);
@@ -51,7 +85,11 @@ pub fn open(app: &mut DesignApp, params: &Value) -> Result<Value, String> {
 
 /// The dialog over the draft `fields` (its `names` at least), bound to the active document. Refused when nothing uses
 /// the swatches, or they can't be deleted.
-pub(crate) fn dialog(app: &mut DesignApp, fields: Value) -> Result<Dialog, String> {
+pub(crate) fn dialog(app: &mut DesignApp, mut fields: Value) -> Result<Dialog, String> {
+    let groups = strings(fields.get("groups"));
+    if !groups.is_empty() {
+        fields["names"] = json!(members(app, &groups));
+    }
     let names = strings(fields.get("names"));
     let used = usage(app, &names)?;
     if used.asks {
@@ -69,6 +107,9 @@ struct Usage {
 }
 
 fn usage(app: &mut DesignApp, names: &[String]) -> Result<Usage, String> {
+    if names.is_empty() {
+        return Ok(Usage { in_use: Vec::new(), asks: false });
+    }
     let used = app.run("swatch.usage", json!({"names": names}))?;
     let swatches = used["swatches"].as_array().map(Vec::as_slice).unwrap_or_default();
     let in_use: Vec<String> = swatches.iter().filter(|u| u["inUse"] == true).filter_map(|u| u["name"].as_str()).map(str::to_owned).collect();
@@ -116,10 +157,35 @@ fn delete(app: &mut DesignApp, params: Value) -> Result<Value, String> {
     Ok(done)
 }
 
+/// Runs `swatch.deleteColorGroup` for the groups `groups`; the selection of the Swatches list goes with them.
+fn delete_groups(app: &mut DesignApp, groups: &[String], params: Value) -> Result<Value, String> {
+    let done = app.run("swatch.deleteColorGroup", params)?;
+    if let Some(doc) = active_document(app) {
+        app.ui.lists.swatches.of(doc).clear();
+    }
+    let swatches = done["deleted"].as_u64().and_then(|n| usize::try_from(n).ok()).unwrap_or(0);
+    crate::panels::swatches::groups_deleted(app, groups, swatches);
+    Ok(done)
+}
+
 /// What the dialog asks: which swatch, or how many of the selected ones, something uses.
 fn question(app: &DesignApp, d: &Dialog) -> String {
     let lang = &app.ui.language;
     let (names, used) = (names(d), strings(d.fields.get("inUse")));
+    let groups = strings(d.fields.get("groups"));
+    if let [group] = groups.as_slice() {
+        let text = match used.len() {
+            1 => tr(lang, "1 swatch in the color group {name} is in use. Choose what replaces it.").to_owned(),
+            n => tr(lang, "{n} swatches in the color group {name} are in use. Choose what replaces them.").replace("{n}", &n.to_string()),
+        };
+        return text.replace("{name}", &crate::rtl::isolate(group));
+    }
+    if !groups.is_empty() {
+        return match used.len() {
+            1 => tr(lang, "1 swatch in the selected color groups is in use. Choose what replaces it.").to_owned(),
+            n => tr(lang, "{n} swatches in the selected color groups are in use. Choose what replaces them.").replace("{n}", &n.to_string()),
+        };
+    }
     match (names.as_slice(), used.len()) {
         ([name], _) => tr(lang, "{name} is in use. Choose what replaces it.").replace("{name}", &crate::rtl::isolate(name)),
         (_, 1) => tr(lang, "1 of the selected swatches is in use. Choose what replaces it.").to_owned(),
@@ -172,19 +238,20 @@ fn form(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bool> {
     None
 }
 
-/// Delete: one `swatch.delete` with the choice made. A refusal (another document in front, a swatch gone since) keeps the
+/// Delete: one `swatch.delete` or `swatch.deleteColorGroup` with the choice made. A refusal (another document in front, a swatch gone since) keeps the
 /// dialog open with the reason, announced.
 pub(crate) fn confirm(app: &mut DesignApp, mut d: Dialog) -> Result<Value, String> {
     let done = if d.document.is_none() || d.document != active_document(app) {
         Err(tr(&app.ui.language, "The document this dialog opened on is no longer active.").to_owned())
     } else {
-        let mut params = json!({"names": names(&d)});
+        let groups = strings(d.fields.get("groups"));
+        let mut params = json!({"names": if groups.is_empty() { names(&d) } else { groups.clone() }});
         if d.s("with") == DEFINED {
             params["replaceWith"] = json!(d.s("replaceWith"));
         } else {
             params["unnamed"] = json!(true);
         }
-        delete(app, params)
+        if groups.is_empty() { delete(app, params) } else { delete_groups(app, &groups, params) }
     };
     if let Err(e) = &done {
         d.fields.insert("status".into(), json!(e));
@@ -267,6 +334,45 @@ mod tests {
         request(&mut app, vec!["Sea".to_owned()]);
         assert!(app.ui.dialog.is_none() && doc(&app).swatch("Sea").is_none());
         assert!(nothing_selected(&app));
+    }
+
+    /// A colour group goes with its swatches: at once when nothing uses them, else after the question.
+    #[test]
+    fn a_color_group_is_deleted_with_its_swatches_and_asks_for_those_in_use() {
+        let (mut app, id) = app();
+        app.run("swatch.newColorGroup", json!({"name": "Kit", "swatches": ["Brand"]})).unwrap();
+        app.run("swatch.newColorGroup", json!({"name": "Spare", "swatches": ["Sea"]})).unwrap();
+        request_groups(&mut app, vec!["Spare".to_owned()]);
+        assert!(app.ui.dialog.is_none() && doc(&app).swatch("Sea").is_none());
+        assert_eq!(doc(&app).color_groups.len(), 1);
+
+        app.run("swatch.create", json!({"name": "Sea", "color": "#108080"})).unwrap();
+        request_groups(&mut app, vec!["Kit".to_owned()]);
+        let mut h = open(app);
+        assert!(shows(&h, "1 swatch in the color group Kit is in use. Choose what replaces it."));
+        click(&mut h, Role::RadioButton, "Defined Swatch");
+        choose(&mut h, "Defined Swatch", "Sea");
+        click(&mut h, Role::Button, "Delete");
+        let d = doc(h.state());
+        assert!(d.color_groups.is_empty() && d.swatch("Brand").is_none());
+        assert_eq!(d.item(id).unwrap().fill.swatch, "Sea");
+    }
+
+    /// A special swatch that a damaged document has in the group doesn't keep the dialog from asking.
+    #[test]
+    fn a_group_with_a_special_swatch_in_it_still_asks_what_replaces_the_others() {
+        let (mut app, _) = app();
+        app.run("swatch.newColorGroup", json!({"name": "Kit", "swatches": ["Brand"]})).unwrap();
+        app.session
+            .edit(|d, _| {
+                d.color_groups[0].swatches.push("[Black]".into());
+                Ok(())
+            })
+            .unwrap();
+        request_groups(&mut app, vec!["Kit".to_owned()]);
+        assert_eq!(app.ui.dialog.as_ref().map(|d| d.id.as_str()), Some(ID));
+        crate::dialogs::confirm(&mut app).unwrap();
+        assert!(doc(&app).color_groups.is_empty() && doc(&app).swatch("[Black]").is_some());
     }
 
     #[test]

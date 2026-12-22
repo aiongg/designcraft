@@ -19,6 +19,7 @@ mod object_styles;
 mod override_pairs;
 mod rtl_binding;
 mod spread_rotation;
+mod tint_swatches;
 mod variables;
 mod wrap;
 
@@ -912,17 +913,16 @@ fn color_and_tint_export_preserves_decimal_values_and_round_trips() {
         for attr in [format!(r#"ColorValue="{cmyk}""#), format!(r#"ColorValue="{rgb}""#), format!(r#"TintValue="{tint}""#)] {
             assert!(graphics.contains(&attr), "missing {attr}");
         }
-        assert!(zip_text(&output, "Spreads/").contains(&format!(r#"FillTint="{tint}""#)));
         let back = import_idml_with(&output, &|_| None).unwrap();
         for name in ["Process Ink", "Brand", "Brand 50%"] {
             assert_eq!(back.swatch(name).unwrap().value, original.swatch(name).unwrap().value);
         }
-        for doc in [&original, &back] {
+        let fill = |doc: &Document| {
             let frame = doc.stories.values().next().unwrap().frames[0];
             let fill = &doc.item(frame).unwrap().fill;
-            assert_eq!(fill.swatch, "Brand 50%");
-            assert_eq!(fill.tint, (tint.parse::<f64>().unwrap() / 100.0) as f32);
-        }
+            doc.resolve_color(&fill.swatch, fill.tint)
+        };
+        assert_eq!(fill(&back), fill(&original));
     }
 }
 
@@ -1238,6 +1238,7 @@ fn small_doc() -> Document {
         locked: false,
         named: true,
         hidden: false,
+        imported: false,
     });
     let lid = d.default_layer();
     let (f1, sid) = d.add_text_frame(SpreadRef::Doc(0), Rect::new(40.0, 40.0, 300.0, 200.0), lid, "One\ttwo\nThree", ParaFormat::default()).unwrap();
@@ -1345,7 +1346,8 @@ fn gradient_stops_keep_their_swatches_through_a_round_trip() {
         swatch: Some(name.into()),
         ..GradientStop::new(offset, designcraft_color::swatch::resolve(&d.swatches, name, 1.0).unwrap())
     };
-    let stops = vec![on(0.0, "Gold"), on(0.3, "Gold 40%"), GradientStop::new(0.6, Color::cmyk(0.5, 0.0, 0.0, 0.0)), on(1.0, "[Paper]")];
+    let plain = [Color::cmyk(0.5, 0.0, 0.0, 0.0), gold];
+    let stops = vec![on(0.0, "Gold"), on(0.3, "Gold 40%"), GradientStop::new(0.6, plain[0]), GradientStop::new(0.8, plain[1]), on(1.0, "[Paper]")];
     d.swatches.push(Swatch {
         value: SwatchValue::Gradient { gradient: Gradient { kind: GradientKind::Linear, stops } },
         ..Swatch::color("Gold fade", gold)
@@ -1353,8 +1355,9 @@ fn gradient_stops_keep_their_swatches_through_a_round_trip() {
     let back = import_idml(&export_idml(&d)).unwrap();
     let SwatchValue::Gradient { gradient } = &back.swatch("Gold fade").unwrap().value else { panic!("gradient") };
     let names: Vec<Option<&str>> = gradient.stops.iter().map(|s| s.swatch.as_deref()).collect();
-    assert_eq!(names, [Some("Gold"), Some("Gold 40%"), None, Some("[Paper]")]);
-    assert_eq!(gradient.stops[2].color, Color::cmyk(0.5, 0.0, 0.0, 0.0));
+    // A plain stop with a spot swatch's values doesn't become a stop on that spot.
+    assert_eq!(names, [Some("Gold"), Some("Gold 40%"), None, None, Some("[Paper]")]);
+    assert_eq!([gradient.stops[2].color, gradient.stops[3].color], plain);
 }
 
 #[test]
@@ -1667,6 +1670,7 @@ fn a_cell_gradient_angle_round_trips() {
         locked: false,
         named: true,
         hidden: false,
+        imported: false,
     });
     let (_, sid) = d.add_text_frame(SpreadRef::Doc(0), Rect::new(40.0, 40.0, 400.0, 400.0), d.default_layer(), "", ParaFormat::default()).unwrap();
     let mut t = designcraft_doc::Table::new(d.alloc(), 1, 2, 0, 0, 200.0);

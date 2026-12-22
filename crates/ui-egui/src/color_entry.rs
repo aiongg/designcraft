@@ -4,7 +4,7 @@
 
 use std::cell::RefCell;
 
-use craft_behavior::{Codec, DragModifier, DragModifiers, EditEvent, NotAValue};
+use craft_behavior::{Codec, DragModifier, DragModifiers, EditEvent, NotAValue, Value as Bindable};
 use craft_color_ui::ui::{ColorRamp, Gamut, RampKind, RampPick};
 use craft_theme::Srgba;
 use craft_ui_widgets::contract::{Bind, Entry, LeastHeight, Props as _, Show as _, ShowContainer as _, Sizing};
@@ -89,6 +89,22 @@ impl EntryMode {
             EntryMode::Lab => "Lab",
             EntryMode::Gray => "Gray",
         }
+    }
+
+    /// The mode whose fields count what `c` is stored in.
+    pub(crate) fn of(c: &Color) -> Self {
+        match c {
+            Color::Cmyk { .. } => EntryMode::Cmyk,
+            Color::Rgb { .. } => EntryMode::Rgb,
+            Color::Lab { .. } => EntryMode::Lab,
+            Color::Gray { .. } => EntryMode::Gray,
+        }
+    }
+
+    /// `c` in this mode's model, through the document's colour context and in the whole steps the fields show. A
+    /// colour stored in that model already is unchanged.
+    pub(crate) fn convert(self, c: &Color) -> Color {
+        if Self::of(c) == self { *c } else { self.color(self.values(c).map(f64::round)) }
     }
 
     /// The mode a Shift-click on the colour bar goes to: CMYK, RGB, Lab and round again.
@@ -238,7 +254,7 @@ impl Drag {
 /// What a [`ColorEntry`] shows.
 #[derive(Clone, Copy)]
 pub(crate) struct EntryOptions {
-    /// The modes offered, in the combo's order.
+    /// The modes offered, in the combo's order; none leaves the combo out, for a host with one of its own.
     pub(crate) modes: &'static [EntryMode],
     /// A hex field in RGB mode.
     pub(crate) hex: bool,
@@ -359,7 +375,8 @@ impl ColorEntry<'_> {
     pub(crate) fn show(self, ui: &mut Ui) -> EntryOutput {
         let Self { color, mode, options, target, lang, .. } = self;
         let salt = options.id_salt;
-        let mut out = EntryOutput { mode_changed: mode_select(ui, lang, salt, options.modes, mode), ..Default::default() };
+        let mode_changed = if options.modes.is_empty() { None } else { mode_select(ui, lang, salt, options.modes, mode) };
+        let mut out = EntryOutput { mode_changed, ..Default::default() };
         let values = self.shown_values(ui);
         let mut entered = self.sliders(ui, values, &mut out);
         if options.hex && mode == EntryMode::Rgb {
@@ -539,7 +556,27 @@ fn kept_id(salt: &'static str) -> egui::Id {
 
 /// The mode combo: the mode picked this pass.
 pub(crate) fn mode_select(ui: &mut Ui, lang: &str, salt: &'static str, modes: &[EntryMode], mode: EntryMode) -> Option<EntryMode> {
-    let entries: Vec<Entry<EntryMode>> = modes
+    mode_list(ui, lang, salt, &mode_entries(lang, modes), mode)
+}
+
+/// [`mode_select`] with a last entry `other` (a translation key) that picks no mode: `Some(None)`. Only the open list
+/// offers it, so that stepping through the modes doesn't run it.
+pub(crate) fn mode_select_or(
+    ui: &mut Ui,
+    lang: &str,
+    salt: &'static str,
+    modes: &[EntryMode],
+    mode: EntryMode,
+    other: &str,
+) -> Option<Option<EntryMode>> {
+    let mut entries: Vec<Entry<Option<EntryMode>>> = mode_entries(lang, modes).into_iter().map(|entry| entry.map(Some)).collect();
+    entries.push(Entry::separator());
+    entries.push(Entry::new(None, tr(lang, other).to_owned()).stepped(false));
+    mode_list(ui, lang, salt, &entries, Some(mode))
+}
+
+fn mode_entries(lang: &str, modes: &[EntryMode]) -> Vec<Entry<EntryMode>> {
+    modes
         .iter()
         .map(|m| {
             let entry = Entry::new(*m, tr(lang, m.name()).to_owned());
@@ -548,14 +585,17 @@ pub(crate) fn mode_select(ui: &mut Ui, lang: &str, salt: &'static str, modes: &[
                 None => entry,
             }
         })
-        .collect();
-    Select::new(tr(lang, "Color Mode").to_owned(), Bind::given(mode), &entries)
+        .collect()
+}
+
+fn mode_list<T: Bindable>(ui: &mut Ui, lang: &str, salt: &'static str, entries: &[Entry<T>], shown: T) -> Option<T> {
+    Select::new(tr(lang, "Color Mode").to_owned(), Bind::given(shown), entries)
         .id_salt(("color-entry-mode", salt))
         .sizing(Sizing::Content)
         .show(ui)
         .events
         .committed()
-        .copied()
+        .cloned()
 }
 
 /// The least height of the colour bar, a hue by lightness grid: tall enough to pick its tints at the

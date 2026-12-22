@@ -9,6 +9,7 @@
 use super::Dialog;
 use crate::DesignApp;
 use craft_ui_panels::dialog::ButtonPlace;
+use craft_ui_widgets::contract::LeastWidth;
 use craft_ui_widgets::runtime::focus::Initial;
 use egui::Ui;
 
@@ -39,6 +40,10 @@ pub(crate) struct Form {
     /// Buttons after the extra ones that act and keep the dialog open: their labels (i18n keys) and the field each sets
     /// to `true` for the form to act on in its next pass (Eyedropper Options' Reset to Defaults).
     pub(crate) actions: &'static [(&'static str, &'static str)],
+    /// The access letters of `actions`, by position; a button without one takes the framework's choice.
+    pub(crate) letters: &'static [char],
+    /// Whether the draft can be accepted: the accept button and Enter are off while it can't. `None`: always.
+    pub(crate) accepts: Option<fn(&Dialog) -> bool>,
     /// What takes the keyboard focus when the dialog opens: the framework's default (the first text or number field)
     /// when `None`. `Initial::Keep` leaves it to the form's own widgets (the Color Picker focuses its hex digits).
     pub(crate) initial_focus: Option<Initial>,
@@ -59,6 +64,8 @@ impl Form {
             opens_at_width: false,
             button_place: ButtonPlace::Foot,
             actions: &[],
+            letters: &[],
+            accepts: None,
             initial_focus: None,
             fixed_size: false,
             description: None,
@@ -97,6 +104,16 @@ impl Form {
 
     pub(crate) const fn fixed_size(mut self) -> Self {
         self.fixed_size = true;
+        self
+    }
+
+    pub(crate) const fn letters(mut self, letters: &'static [char]) -> Self {
+        self.letters = letters;
+        self
+    }
+
+    pub(crate) const fn accepts(mut self, accepts: fn(&Dialog) -> bool) -> Self {
+        self.accepts = Some(accepts);
         self
     }
 
@@ -322,8 +339,12 @@ pub(crate) fn form(id: &str) -> Option<Form> {
         super::table_forms::INSERT_ROWS_ID | super::table_forms::INSERT_COLUMNS_ID => Some(super::table_forms::INSERT_TRACKS),
         super::table_sort_form::ID => Some(super::table_sort_form::FORM),
         "colorPicker" => Some(super::color_forms::COLOR_PICKER),
+        super::spots_replaced::ID => Some(super::spots_replaced::FORM),
         super::delete_swatch::ID => Some(super::delete_swatch::FORM),
-        "swatchOptions" => Some(super::color_forms::SWATCH_OPTIONS),
+        super::swatch_forms::OPTIONS_ID => Some(super::swatch_forms::SWATCH_OPTIONS),
+        super::swatch_forms::NEW_ID => Some(super::swatch_forms::NEW_SWATCH),
+        super::new_color_group::ID => Some(super::new_color_group::FORM),
+        super::import_swatches::ID => Some(super::import_swatches::FORM),
         "colorGroupOptions" => Some(super::color_forms::COLOR_GROUP_OPTIONS),
         "layerSettings" => Some(super::color_forms::LAYER_SETTINGS),
         "colorTheme" => Some(super::color_forms::COLOR_THEME),
@@ -353,13 +374,26 @@ pub(crate) fn form(id: &str) -> Option<Form> {
     }
 }
 
+/// The size role of the least width of a dialog that asks for `width`, where the main window has the room for one.
+///
+/// The dialog chrome's own least width is `LeastWidth::Dialog`, which a container cannot drop: in a window too narrow
+/// for it, a smaller size role stands in, so the dialog, its footer buttons included, stays inside the window.
+pub(crate) fn least_width(ctx: &egui::Context, width: f32) -> Option<LeastWidth> {
+    let room = main_window_rect(ctx).width() * DIALOG_WIDTH_SHARE;
+    let tokens = craft_ui_widgets::runtime::env::Env::of_root(ctx).tokens.clone();
+    [LeastWidth::WideDialog, LeastWidth::Dialog, LeastWidth::Popup, LeastWidth::DialogButton]
+        .into_iter()
+        .filter(|least| width >= 700.0 || *least != LeastWidth::WideDialog)
+        .find(|least| least.points(tokens.tokens()) <= room)
+}
+
 /// Shows the active dialog in the framework's modal, in an OS window of its own where there are such windows, with
 /// `form` as its body, then confirms or cancels it as the native window does. `enabled` is the enabled state of the
 /// app's Ui the dialog belongs to: a disabled app takes no accept, cancel or edit through its dialog.
 pub(crate) fn show(app: &mut DesignApp, ctx: &egui::Context, form: Form, enabled: bool) {
     use craft_ui_panels::dialog::Dialog as FrameworkDialog;
     use craft_ui_panels::sections::{DialogRole, FooterButton};
-    use craft_ui_widgets::contract::{Bind, LeastWidth, Props as _, ShowContainer as _};
+    use craft_ui_widgets::contract::{Bind, Props as _, ShowContainer as _};
     use craft_ui_widgets::runtime::overlay::Backdrop;
     use std::cell::RefCell;
 
@@ -369,12 +403,20 @@ pub(crate) fn show(app: &mut DesignApp, ctx: &egui::Context, form: Form, enabled
     let (ok, cancel) = super::footer_labels(app, &d);
     let lang = app.ui.language.clone();
     let tr = |s: &str| crate::i18n::tr(&lang, s).trim().to_owned();
-    let mut buttons = vec![FooterButton::new(tr(&ok), DialogRole::Accept).enabled(enabled).stays_open(true)];
+    let accepts = enabled && form.accepts.is_none_or(|accepts| accepts(&d));
+    let mut buttons = vec![FooterButton::new(tr(&ok), DialogRole::Accept).enabled(accepts).stays_open(true)];
     if super::has_cancel(&d) {
         buttons.push(FooterButton::new(tr(cancel), DialogRole::Cancel).enabled(enabled));
     }
-    for (label, _) in form.extra.iter().chain(form.actions) {
+    for (label, _) in form.extra {
         buttons.push(FooterButton::new(tr(label), DialogRole::Other).enabled(enabled).stays_open(true));
+    }
+    for (at, (label, _)) in form.actions.iter().enumerate() {
+        let button = FooterButton::new(tr(label), DialogRole::Other).enabled(enabled).stays_open(true);
+        buttons.push(match form.letters.get(at) {
+            Some(letter) => button.letter(*letter),
+            None => button,
+        });
     }
     let description = form.description.map(|describe| describe(app, &d));
     let mut opened = true;
@@ -383,13 +425,7 @@ pub(crate) fn show(app: &mut DesignApp, ctx: &egui::Context, form: Form, enabled
     // The width the window lets a dialog take: a dialog that asks for more opens this wide, and a wide dialog's least
     // width gives way to it, so the footer's buttons stay in a small window.
     let room = main_window_rect(ctx).width() * DIALOG_WIDTH_SHARE;
-    let tokens = craft_ui_widgets::runtime::env::Env::of_root(ctx).tokens.clone();
-    // The dialog chrome's own least width is `LeastWidth::Dialog`, which a container cannot drop: in a window too narrow
-    // for it, a smaller size role stands in, so the dialog, its footer buttons included, stays inside the window.
-    let least = [LeastWidth::WideDialog, LeastWidth::Dialog, LeastWidth::Popup, LeastWidth::DialogButton]
-        .into_iter()
-        .filter(|least| form.width >= 700.0 || *least != LeastWidth::WideDialog)
-        .find(|least| least.points(tokens.tokens()) <= room);
+    let least = least_width(ctx, form.width);
     // The body and the footer content both edit the app and the draft; the dialog runs them one after the other.
     let own = own_windows(app);
     let state = RefCell::new((app, d));
@@ -406,7 +442,7 @@ pub(crate) fn show(app: &mut DesignApp, ctx: &egui::Context, form: Form, enabled
             .drag_bounds(craft_ui::contract::overlay::DragBounds::TitleVisible)
             .closable(false)
             .outer_gesture(false)
-            .close_on_enter(enabled)
+            .close_on_enter(accepts)
             .button_place(form.button_place)
             .buttons(buttons);
         let dialog = in_own_window(dialog, own, !form.fixed_size);

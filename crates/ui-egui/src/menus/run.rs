@@ -172,7 +172,9 @@ pub(super) fn guard_idml_loss(
         let mut lost = app.run("file.idmlLosses", json!({}))?;
         let count = |k: &str| lost.get(k).and_then(Value::as_u64).unwrap_or(0);
         let flag = |k: &str| lost.get(k).and_then(Value::as_bool).unwrap_or(false);
-        if ["editorialNotes", "endnotes", "hyphenationExceptions", "outputSettings", "inkSettings", "removedWords"].into_iter().any(|k| count(k) > 0)
+        if ["editorialNotes", "endnotes", "hyphenationExceptions", "outputSettings", "inkSettings", "varnishes", "removedWords"]
+            .into_iter()
+            .any(|k| count(k) > 0)
             || flag("colorProfiles")
             || flag("composeUsing")
         {
@@ -672,17 +674,11 @@ fn run_ui_part1(app: &mut DesignApp, id: &str, p: &Value) -> Option<Result<Value
                 Ok(Value::Null)
             }
         },
-        "app.loadSwatches" => {
-            if let Some(path) = p.get("path").and_then(Value::as_str) {
-                return Some(app.run("swatch.load", json!({"path": path})));
-            }
-            let request = app.import_request("swatches");
-            if let Some(open) = app.services.open_async.as_mut() {
-                open(request);
-                return Some(Ok(Value::Null));
-            }
-            app.ask_open("swatches", Bound::Document, |app, path| app.run("swatch.load", json!({"path": path})))
-        }
+        "app.loadSwatches" => crate::app::swatch_files::load(app, p),
+        "app.importSwatchesDialog" => match p.get("path").and_then(Value::as_str) {
+            Some(path) => crate::dialogs::import_swatches::open(app, crate::app::swatch_files::FileSource::Path(path.to_owned())),
+            None => crate::app::swatch_files::choose_import(app),
+        },
         _ => return None,
     })
 }
@@ -728,23 +724,7 @@ fn run_ui_part2(app: &mut DesignApp, id: &str, p: &Value) -> Option<Result<Value
         "app.loadCellStyles" => app.pick_styles("cell"),
         "app.loadTableStyles" => app.pick_styles("table"),
         "app.loadTableAndCellStyles" => app.pick_styles("tableAndCell"),
-        "app.saveSwatches" => {
-            let Some(path) = p.get("path").and_then(Value::as_str).map(str::to_string) else {
-                let p = p.clone();
-                return Some(app.ask_save("Swatches.ase", Bound::Document, move |app, path| {
-                    run_ui(app, "app.saveSwatches", &with_path(&p, "path", path)).unwrap_or(Ok(Value::Null))
-                }));
-            };
-            let r = match app.run("swatch.save", json!({})) {
-                Ok(r) => r,
-                Err(e) => return Some(Err(e)),
-            };
-            let bytes = designcraft_engine::cmd::base64_decode(r["base64"].as_str().unwrap_or_default());
-            match app.services.write.as_mut() {
-                Some(w) => w(&path, &bytes).map(|_| json!({"path": path, "bytes": bytes.len()})),
-                None => Err("no writer".into()),
-            }
-        }
+        "app.saveSwatches" => crate::app::swatch_files::save(app, p),
         "app.storyEditor" => {
             let target = app.session.active().and_then(|st| {
                 let story = p.get("story").and_then(Value::as_u64).map(designcraft_doc::StoryId).or_else(|| {
@@ -1241,10 +1221,12 @@ fn run_ui_part3(app: &mut DesignApp, id: &str, p: &Value) -> Option<Result<Value
             Ok(json!(app.session.active_index()))
         }
         "app.layerOptionsDialog" => crate::dialogs::open_layer_options(app, p.get("id").and_then(Value::as_u64)).map(|()| Value::Null),
+        "app.newColorSwatchDialog" => crate::dialogs::open_new_swatch(app, p),
         "app.swatchOptionsDialog" => {
             crate::dialogs::open_swatch_options(app, p.get("name").and_then(Value::as_str).unwrap_or("")).map(|()| Value::Null)
         }
         "app.deleteSwatchDialog" => crate::dialogs::delete_swatch::open(app, p),
+        "app.newColorGroupDialog" => crate::dialogs::new_color_group::open(app, p),
         "app.colorGroupOptionsDialog" => {
             crate::dialogs::open_color_group_options(app, p.get("name").and_then(Value::as_str).unwrap_or("")).map(|()| Value::Null)
         }
@@ -1522,6 +1504,15 @@ fn run_ui_part5(app: &mut DesignApp, id: &str, p: &Value) -> Option<Result<Value
         "app.colorSlidersTandem" => {
             app.ui.color_sliders_tandem = p.get("on").and_then(Value::as_bool).unwrap_or(!app.ui.color_sliders_tandem);
             Ok(json!({"on": app.ui.color_sliders_tandem}))
+        }
+        "app.gradientStop" => crate::gradient_stop::select_command(app, p),
+        "app.gradientStopSwatch" => match p.get("swatch").and_then(Value::as_str) {
+            Some(name) => crate::gradient_stop::take_swatch(app, name),
+            None => Err("missing swatch".to_owned()),
+        },
+        "app.gradientPanelOptions" => {
+            app.ui.gradient_panel_options = p.get("show").and_then(Value::as_bool).unwrap_or(!app.ui.gradient_panel_options);
+            Ok(json!({"show": app.ui.gradient_panel_options}))
         }
         "app.formattingAffectsText" => {
             app.ui.formatting_affects_text = p.get("on").and_then(Value::as_bool).unwrap_or(!app.ui.formatting_affects_text);

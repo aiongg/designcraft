@@ -7,8 +7,8 @@ use designcraft_color::{Color, ColorType, Gradient, GradientKind, GradientStop, 
 use designcraft_doc::build::NewDocument;
 use designcraft_doc::geom::{Rect, shapes};
 use designcraft_doc::{
-    CharAttrs, ColorGroup, Document, Item, ItemId, ParaFormat, ParagraphStyle, Shape, SpreadRef, StoryId, SwatchAdoption, SwatchOrder,
-    SwatchReplacement, Table,
+    CharAttrs, ColorGroup, Document, Item, ItemId, MAX_GROUP_NAME, ParaFormat, ParagraphStyle, Shape, SpreadRef, StoryId, SwatchAdoption,
+    SwatchClash, SwatchOrder, SwatchReplacement, Table,
 };
 use proptest::prelude::*;
 
@@ -75,7 +75,7 @@ fn swatch(all: &[Made], i: usize) -> Swatch {
         },
         _ => SwatchValue::Color { color, color_type: if m.spot { ColorType::Spot } else { ColorType::Process } },
     };
-    Swatch { name: name(i), value, locked: false, named: true, hidden: m.hidden }
+    Swatch { name: name(i), value, locked: false, named: true, hidden: m.hidden, imported: false }
 }
 
 const GROUPS: usize = 2;
@@ -314,6 +314,34 @@ proptest! {
         prop_assert_eq!(again.renamed, op.renamed, "under the same names");
     }
 
+    /// Swatches that replace the ones here look as they did where they came from, in the places those
+    /// had. Only what is one of them or made from one changes its look, and tints keep a colour.
+    #[test]
+    fn replacing_swatches_keep_their_look_and_their_place(theirs in prop::collection::vec(made(), 1..8), mine in prop::collection::vec(made(), 0..8)) {
+        let (src, mut d) = (with_swatches(&theirs), with_swatches(&mine));
+        let was = d.clone();
+        let mut op = SwatchAdoption::new(SwatchClash::Replace);
+        let done = d.adopt_swatches(&src.swatches, (0..theirs.len()).map(name).collect(), &mut op);
+        let used: BTreeSet<String> = was.swatches.iter().flat_map(Swatch::references).collect();
+        for (i, n) in (0..theirs.len()).map(|i| (i, name(i))) {
+            let here = op.renamed.get(&n).unwrap_or(&n);
+            prop_assert_eq!(look(&d, here), look(&src, &n), "{} came in as {}", n, here);
+            if mine.get(i).is_none_or(|m| !m.hidden) && !used.contains(&n) {
+                prop_assert_eq!(here, &n, "nothing stands in the way of its own name");
+            }
+        }
+        let names = |d: &Document| d.swatches.iter().map(|w| w.name.clone()).collect::<Vec<_>>();
+        prop_assert_eq!(&names(&d)[..was.swatches.len()], &names(&was)[..]);
+        prop_assert_eq!(d.swatches.len(), was.swatches.len() + done.added.len());
+        for w in &was.swatches {
+            let changes = done.replaced.contains(&w.name) || w.references().iter().any(|n| done.replaced.contains(n));
+            prop_assert!(changes || look(&d, &w.name) == look(&was, &w.name), "{}", w.name);
+            prop_assert!(!w.hidden || !done.replaced.contains(&w.name), "an unnamed colour is an object's own");
+        }
+        let based = d.swatches.iter().all(|w| !matches!(w.value, SwatchValue::Tint { .. }) || w.color_type(&d.swatches).is_some());
+        prop_assert!(based, "every tint has its base");
+    }
+
     /// Sorting is stable against a model that sorts by a word and a number, or by the colour's parts as whole
     /// numbers. Special swatches lead, hidden and unselected ones stay where they are.
     #[test]
@@ -368,6 +396,249 @@ proptest! {
         let again = d.swatch_list().sort(by, selected.as_deref());
         prop_assert_eq!(again, 0, "sorted once, {} moved", moved);
     }
+}
+
+/// The swatch list as a plain model: the names in no group, unnamed colours among them, and each group with its own.
+#[derive(Clone, Debug, PartialEq)]
+struct Panel {
+    top: Vec<String>,
+    groups: Vec<(String, Vec<String>)>,
+    unnamed: BTreeSet<String>,
+}
+
+impl Panel {
+    fn of(d: &Document) -> Panel {
+        let grouped: Vec<&String> = d.color_groups.iter().flat_map(|g| &g.swatches).collect();
+        let ordinary = || d.swatches.iter().filter(|w| !w.locked);
+        Panel {
+            top: ordinary().map(|w| w.name.clone()).filter(|n| !grouped.contains(&n)).collect(),
+            groups: d.color_groups.iter().map(|g| (g.name.clone(), g.swatches.clone())).collect(),
+            unnamed: ordinary().filter(|w| w.hidden).map(|w| w.name.clone()).collect(),
+        }
+    }
+
+    /// What joins a group is listed.
+    fn list(&mut self, names: &[String]) {
+        self.unnamed.retain(|n| !names.contains(n));
+    }
+
+    fn names(&self) -> Vec<String> {
+        self.top.iter().chain(self.groups.iter().flat_map(|(_, members)| members)).cloned().collect()
+    }
+
+    fn has_group(&self, name: &str) -> bool {
+        self.groups.iter().any(|(n, _)| n == name)
+    }
+
+    fn take_out(&mut self, names: &[String]) {
+        for list in std::iter::once(&mut self.top).chain(self.groups.iter_mut().map(|(_, members)| members)) {
+            list.retain(|n| !names.contains(n));
+        }
+    }
+
+    fn members(&mut self, group: Option<usize>) -> &mut Vec<String> {
+        match group {
+            Some(g) => &mut self.groups[g].1,
+            None => &mut self.top,
+        }
+    }
+}
+
+/// "<base>", or with a number from 2 the first that isn't taken.
+fn numbered(base: &str, taken: impl Fn(&String) -> bool) -> String {
+    let mut name = base.to_string();
+    let mut n = 1;
+    while taken(&name) {
+        n += 1;
+        name = format!("{base} {n}");
+    }
+    name
+}
+
+/// One change to the groups. Numbers pick a swatch or group of those there are.
+#[derive(Clone, Debug)]
+enum Step {
+    New { name: Option<usize>, members: Vec<usize> },
+    Move { names: Vec<usize>, group: Option<usize>, before: Option<usize> },
+    Ungroup(usize),
+    Duplicate(usize),
+    Delete(Vec<usize>),
+    Rename { group: usize, to: usize },
+    Adopt { name: usize, members: Vec<usize> },
+}
+
+fn step() -> impl Strategy<Value = Step> {
+    let some = || prop::collection::vec(0usize..32, 0..5);
+    prop_oneof![
+        (prop::option::of(0usize..4), some()).prop_map(|(name, members)| Step::New { name, members }),
+        (some(), prop::option::of(0usize..8), prop::option::of(0usize..8)).prop_map(|(names, group, before)| Step::Move { names, group, before }),
+        (0usize..8).prop_map(Step::Ungroup),
+        (0usize..8).prop_map(Step::Duplicate),
+        prop::collection::vec(0usize..8, 1..3).prop_map(Step::Delete),
+        (0usize..8, 0usize..4).prop_map(|(group, to)| Step::Rename { group, to }),
+        (0usize..4, some()).prop_map(|(name, members)| Step::Adopt { name, members }),
+    ]
+}
+
+/// The names steps give groups: "G0" and "G1" are there from the start.
+fn group_name(i: usize) -> String {
+    format!("G{i}")
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig { cases: 300, ..ProptestConfig::default() })]
+
+    /// Making, filling, copying, renaming, dissolving and deleting groups, one after another, leave
+    /// the panel as the model has it, unnamed colours too: they are listed once in a group. No step
+    /// changes how a swatch that stays looks, and a copied group is made of its own swatches.
+    #[test]
+    fn color_groups_follow_the_model(
+        all in prop::collection::vec(made(), 1..9),
+        steps in prop::collection::vec(step(), 1..10),
+    ) {
+        let all: Vec<Made> = all.into_iter().map(|m| Made { hidden: m.hidden && m.group.is_none(), ..m }).collect();
+        let mut d = with_swatches(&all);
+        let mut model = Panel::of(&d);
+        for step in steps {
+            let (was, before) = (d.clone(), model.clone());
+            let names = before.names();
+            let pick = |i: &usize| names.get(i % names.len().max(1)).cloned();
+            let picked = |list: &[usize]| {
+                let mut out: Vec<String> = Vec::new();
+                for n in list.iter().filter_map(pick) {
+                    if !out.contains(&n) {
+                        out.push(n);
+                    }
+                }
+                out
+            };
+            let group = |i: usize| (!before.groups.is_empty()).then(|| i % before.groups.len());
+            let refused = match &step {
+                Step::New { name, members } => {
+                    let members = picked(members);
+                    let name = name.map(group_name);
+                    let made = d.swatch_list().new_group(name.as_deref(), &members);
+                    let clash = name.as_ref().is_some_and(|n| before.has_group(n));
+                    if !clash {
+                        let name = name.unwrap_or_else(|| (1..).map(|i| format!("Color Group {i}")).find(|n| !before.has_group(n)).unwrap());
+                        prop_assert_eq!(&made, &Ok((name.clone(), members.len())));
+                        model.take_out(&members);
+                        model.list(&members);
+                        model.groups.push((name, names.iter().filter(|n| members.contains(n)).cloned().collect()));
+                    }
+                    prop_assert_eq!(made.is_err(), clash);
+                    clash
+                }
+                Step::Move { names, group: to, before: at } => {
+                    let (moving, to) = (picked(names), to.and_then(group));
+                    let mut place = model.members(to).clone();
+                    place.retain(|n| to.is_some() || !before.unnamed.contains(n));
+                    let at = at.filter(|_| !place.is_empty()).map(|i| i % place.len());
+                    let target = to.map(|g| before.groups[g].0.clone());
+                    let moved = d.swatch_list().move_to(&moving, target.as_deref(), at.map(|i| place[i].as_str()));
+                    if !moving.is_empty() {
+                        // Ahead of the first swatch from there on that stays.
+                        let anchor = at.and_then(|i| place[i..].iter().find(|n| !moving.contains(n)));
+                        model.take_out(&moving);
+                        if to.is_some() {
+                            model.list(&moving);
+                        }
+                        let list = model.members(to);
+                        let i = anchor.and_then(|a| list.iter().position(|n| n == a)).unwrap_or(list.len());
+                        list.splice(i..i, moving.iter().cloned());
+                        if model != before {
+                            prop_assert_eq!(moved.clone(), Ok(moving.len()));
+                        }
+                    }
+                    prop_assert_eq!(moved.is_err(), moving.is_empty());
+                    moving.is_empty()
+                }
+                Step::Ungroup(g) => {
+                    let Some(g) = group(*g) else { continue };
+                    let (name, members) = model.groups.remove(g);
+                    prop_assert_eq!(d.swatch_list().ungroup(&name), Ok(members.len()));
+                    model.top.extend(members);
+                    false
+                }
+                Step::Duplicate(g) => {
+                    let Some(g) = group(*g) else { continue };
+                    let (name, members) = before.groups[g].clone();
+                    let copy = d.swatch_list().duplicate_group(&name).unwrap();
+                    let mut taken = names.clone();
+                    let mut copies = Vec::new();
+                    for m in &members {
+                        let made = numbered(&format!("{m} copy"), |n| taken.contains(n));
+                        prop_assert_eq!(look(&d, &made), look(&was, m), "{} copied from {}", made, m);
+                        taken.push(made.clone());
+                        copies.push(made);
+                    }
+                    let own = |n: &String| members.contains(n);
+                    prop_assert!(!copies.iter().filter_map(|n| d.swatch(n)).flat_map(Swatch::references).any(|n| own(&n)), "made from the copies");
+                    let name = numbered(&format!("{name} copy"), |n| before.has_group(n));
+                    prop_assert_eq!(&copy.name, &name);
+                    model.groups.insert(g + 1, (name, copies));
+                    false
+                }
+                Step::Delete(list) => {
+                    let mut at: Vec<usize> = list.iter().filter_map(|g| group(*g)).collect();
+                    at.sort_unstable();
+                    at.dedup();
+                    let gone: Vec<String> = at.iter().map(|&g| before.groups[g].0.clone()).collect();
+                    let done = d.delete_color_groups(&gone, Some(&SwatchReplacement::Unnamed)).unwrap();
+                    let members: Vec<String> = at.iter().flat_map(|&g| before.groups[g].1.clone()).collect();
+                    prop_assert_eq!((done.groups, done.swatches.deleted.len()), (at.len(), members.len()));
+                    // An unnamed colour in its place may have the name of the one it stands for.
+                    prop_assert!(members.iter().all(|n| d.swatch(n).is_none_or(|w| w.hidden)));
+                    model.groups.retain(|(n, _)| !gone.contains(n));
+                    // The unnamed colours that took the place of swatches in use.
+                    let new: Vec<String> = Panel::of(&d).top.into_iter().filter(|n| !model.top.contains(n)).collect();
+                    model.unnamed.extend(new.iter().cloned());
+                    model.top.extend(new);
+                    false
+                }
+                Step::Rename { group: g, to } => {
+                    let Some(g) = group(*g) else { continue };
+                    let (from, to) = (before.groups[g].0.clone(), group_name(*to));
+                    let clash = from != to && before.has_group(&to);
+                    let renamed = d.swatch_list().rename_group(&from, &format!(" {to} "));
+                    prop_assert_eq!(renamed.is_err(), clash);
+                    if !clash {
+                        model.groups[g].0 = to;
+                    }
+                    clash
+                }
+                Step::Adopt { name, members } => {
+                    let members = picked(members);
+                    let name = group_name(*name);
+                    let here = d.adopt_color_group(&name, &members);
+                    let joining: Vec<String> = members.into_iter().filter(|n| before.top.contains(n)).collect();
+                    prop_assert!(!before.has_group(&here), "never into a group of that name");
+                    model.take_out(&joining);
+                    model.list(&joining);
+                    model.groups.push((numbered(&name, |n| before.has_group(n)), joining));
+                    false
+                }
+            };
+            prop_assert_eq!(&Panel::of(&d), &model, "{:?} on {:?}", step, before);
+            if refused {
+                prop_assert_eq!(&d, &was, "a refusal changes nothing");
+            }
+            let stay: Vec<String> = model.names().into_iter().filter(|n| names.contains(n)).collect();
+            prop_assert!(stay.iter().all(|n| look(&d, n) == look(&was, n)), "{:?} keeps every look", step);
+            prop_assert!(nothing_dangles(&d));
+        }
+    }
+}
+
+/// A name near the longest a group can have still gives a copy a name of its own, no longer than
+/// that.
+#[test]
+fn copies_of_a_group_with_a_long_name_stay_within_the_limit() {
+    let mut d = Document::new(&NewDocument::default());
+    let (name, _) = d.swatch_list().new_group(Some(&"é".repeat(400)), &[]).unwrap();
+    let copies: Vec<String> = (0..2).map(|_| d.swatch_list().duplicate_group(&name).unwrap().name).collect();
+    assert_eq!(BTreeSet::from([&name, &copies[0], &copies[1]]).len(), 3);
+    assert!(d.color_groups.iter().all(|g| g.name.chars().count() <= MAX_GROUP_NAME));
 }
 
 /// A tint merged with the swatch it is based on would be a tint of itself: it keeps its look as a
