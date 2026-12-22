@@ -158,6 +158,50 @@ fn pick(state: &mut u64, n: u64) -> u64 {
     (*state >> 33) % n
 }
 
+/// The strokes drawn are those of the model, each registration mark's cross and circle in the middle of its side.
+fn check_strokes(drawn: &Drawn, marks: &Marks, trim: Rect, bleed: Rect, gap: f64, context: &str) {
+    let mut expected = strokes(marks, trim, bleed, gap);
+    let lines: Vec<Rect> = drawn.lines.iter().map(|(a, b)| Rect::from_points(*a, *b)).collect();
+    let crosses = if marks.registration { 8 } else { 0 };
+    assert_eq!(lines.len(), expected.len() + crosses, "{context}");
+    for line in &lines {
+        let at = expected.iter().position(|e| near(*e, *line));
+        match at {
+            Some(at) => {
+                expected.swap_remove(at);
+            }
+            // One of a cross's two, centred on its side.
+            None => assert!(middles(trim, gap).iter().any(|m| (*m - line.center()).hypot() < 0.01), "{line:?} of {context}"),
+        }
+    }
+    assert!(expected.is_empty(), "{expected:?} missing in {context}");
+    assert_eq!(drawn.circles.len(), crosses / 2, "{context}");
+    for middle in middles(trim, gap).iter().filter(|_| marks.registration) {
+        assert!(drawn.circles.iter().any(|circle| (circle.center() - *middle).hypot() < 0.02), "no target at {middle:?} of {context}");
+    }
+}
+
+/// Nothing of any mark is in the bleed or off the sheet, and no mark is on another.
+fn check_room(drawn: &Drawn, marks: &Marks, [media, bleed, trim]: [Rect; 3], context: &str) {
+    let bars = &drawn.patches;
+    let targets = if marks.registration { drawn.circles.clone() } else { Vec::new() };
+    let text = drawn.glyphs.iter().map(|at| Rect::from_origin_size(*at, (0.1, 0.1)));
+    for mark in drawn
+        .lines
+        .iter()
+        .map(|(a, b)| Rect::from_points(*a, *b))
+        .chain(drawn.circles.iter().copied())
+        .chain(bars.iter().copied())
+        .chain(text.clone())
+    {
+        let mark = mark.inflate(0.005, 0.005);
+        assert!(!overlap(mark, bleed) && within(mark, media.inflate(0.01, 0.01)), "{mark:?} of {context}");
+    }
+    assert!(bars.iter().copied().chain(text).all(|mark| !targets.iter().any(|target| overlap(mark, *target))), "{context}");
+    assert!(marks.page_info || drawn.glyphs.is_empty(), "{context}");
+    assert_eq!(marks.page_info && trim.width() > 119.0, marks.page_info && drawn.glyphs.len() > 3, "{context}");
+}
+
 /// Random marks, offsets, bleeds, slugs, page sizes and bindings.
 #[test]
 fn every_sheet_holds_its_marks_outside_the_bleed() {
@@ -203,7 +247,8 @@ fn every_sheet_holds_its_marks_outside_the_bleed() {
             OutputSettings::default()
         };
         let opts = PdfOptions { marks, bleed, bleed_override, slug, spreads, output, ..Default::default() };
-        let context = format!("case {case}: {width} pt, facing {facing}, right to left {right_to_left}, bleed {doc_bleed:?}, slug {doc_slug:?}, {opts:?}");
+        let context =
+            format!("case {case}: {width} pt, facing {facing}, right to left {right_to_left}, bleed {doc_bleed:?}, slug {doc_slug:?}, {opts:?}");
         let report = export_pdf_with_report(&doc, &Cache::new(), &opts).unwrap();
         let sheets: Vec<(usize, usize)> = if spreads && facing { vec![(1, 1), (2, 3)] } else { vec![(1, 1), (2, 2), (3, 3)] };
         let pages = drawn(&Pdf::new(report.bytes).unwrap());
@@ -221,26 +266,7 @@ fn every_sheet_holds_its_marks_outside_the_bleed() {
             assert!(near(bleed, grown(trim, sides)), "bleed {bleed:?} around {trim:?} of {context}");
             assert!(near(media, slug_box.union(band)), "media {media:?} around {trim:?} of {context}");
             assert!(near(media, grown(trim, print_margins(&marks, sides, slug_sides))), "margins of {context}");
-            // The strokes.
-            let mut expected = strokes(&marks, trim, bleed, gap);
-            let lines: Vec<Rect> = drawn.lines.iter().map(|(a, b)| Rect::from_points(*a, *b)).collect();
-            let crosses = if marks.registration { 8 } else { 0 };
-            assert_eq!(lines.len(), expected.len() + crosses, "{context}");
-            for line in &lines {
-                let at = expected.iter().position(|e| near(*e, *line));
-                match at {
-                    Some(at) => {
-                        expected.swap_remove(at);
-                    }
-                    // One of a cross's two, centred on its side.
-                    None => assert!(middles(trim, gap).iter().any(|m| (*m - line.center()).hypot() < 0.01), "{line:?} of {context}"),
-                }
-            }
-            assert!(expected.is_empty(), "{expected:?} missing in {context}");
-            assert_eq!(drawn.circles.len(), crosses / 2, "{context}");
-            for middle in middles(trim, gap).iter().filter(|_| marks.registration) {
-                assert!(drawn.circles.iter().any(|circle| (circle.center() - *middle).hypot() < 0.02), "no target at {middle:?} of {context}");
-            }
+            check_strokes(&drawn, &marks, trim, bleed, gap, &context);
             // The bars: square, side by side, short of the middle.
             let bars = &drawn.patches;
             assert!(bars.len() <= 10 && ((marks.color_bars && !srgb) || bars.is_empty()), "{} bars in {context}", bars.len());
@@ -251,16 +277,7 @@ fn every_sheet_holds_its_marks_outside_the_bleed() {
                 assert_eq!(bars.len() == 10, trim.width() > 299.0, "{} bars in {context}", bars.len());
                 patches_seen[usize::from(bars.len() == 10)] = true;
             }
-            // Nothing of any mark in the bleed or off the sheet, and no mark on another.
-            let targets = if marks.registration { drawn.circles.clone() } else { Vec::new() };
-            let text = drawn.glyphs.iter().map(|at| Rect::from_origin_size(*at, (0.1, 0.1)));
-            for mark in lines.iter().chain(&drawn.circles).chain(bars).copied().chain(text.clone()) {
-                let mark = mark.inflate(0.005, 0.005);
-                assert!(!overlap(mark, bleed) && within(mark, media.inflate(0.01, 0.01)), "{mark:?} of {context}");
-            }
-            assert!(bars.iter().copied().chain(text).all(|mark| !targets.iter().any(|target| overlap(mark, *target))), "{context}");
-            assert!(marks.page_info || drawn.glyphs.is_empty(), "{context}");
-            assert_eq!(marks.page_info && trim.width() > 119.0, marks.page_info && drawn.glyphs.len() > 3, "{context}");
+            check_room(&drawn, &marks, [media, bleed, trim], &context);
         }
         let warned = |part: &str| report.warnings.iter().any(|w| w.contains(part));
         assert_eq!(warned("left out of RGB"), marks.color_bars && srgb, "{:?} {context}", report.warnings);

@@ -14,18 +14,39 @@ fn session(pages: usize) -> Session {
     s
 }
 
+/// A picture that is all red but not one flat color, which the writer could store as anything.
+fn red(side: u32) -> image::DynamicImage {
+    image::RgbImage::from_fn(side, side, |x, y| image::Rgb([255, (x % 9) as u8, (y % 9) as u8])).into()
+}
+
 /// Places a red `side` × `side` pixel picture 72 pt wide in a frame at (20, 20), and returns the
 /// frame's id.
 fn place_red(s: &mut Session, side: u32) -> Value {
     let mut png = Vec::new();
-    // Not one flat color, which the writer could store as anything.
-    image::RgbImage::from_fn(side, side, |x, y| image::Rgb([255, (x % 9) as u8, (y % 9) as u8]))
-        .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
-        .unwrap();
+    red(side).write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).unwrap();
+    place_file(s, &png, "red.png")
+}
+
+fn place_file(s: &mut Session, file: &[u8], name: &str) -> Value {
     let frame = s.execute("frame.create", &json!({"rect": [20, 20, 92, 92], "content": "graphic"})).unwrap()["id"].clone();
-    s.execute("file.place", &json!({"base64": crate::cmd::base64_encode(&png), "name": "red.png", "frame": frame})).unwrap();
+    s.execute("file.place", &json!({"base64": crate::cmd::base64_encode(file), "name": name, "frame": frame})).unwrap();
     s.execute("object.fit", &json!({"ids": [frame], "mode": "fitContentToFrame"})).unwrap();
     frame
+}
+
+/// A 1-bit BMP of `side` × `side` pixels, `side` a multiple of 32.
+fn bitmap_file(side: u32) -> Vec<u8> {
+    let data = side / 8 * side;
+    let mut out = b"BM".to_vec();
+    for v in [62 + data, 0, 62, 40, side, side] {
+        out.extend(v.to_le_bytes());
+    }
+    out.extend([1u16, 1].iter().flat_map(|v| v.to_le_bytes()));
+    for v in [0, data, 23_622, 23_622, 2, 2, 0, 0x00FF_FFFF] {
+        out.extend(v.to_le_bytes());
+    }
+    out.extend((0..data).map(|i| (i * 37 % 251) as u8));
+    out
 }
 
 /// The PDFs of a job with `params`, and its result.
@@ -56,6 +77,10 @@ fn is_red(p: &[u8; 4]) -> bool {
 
 fn mentions(result: &Value, text: &str) -> bool {
     result["warnings"].as_array().unwrap().iter().any(|w| w.as_str().unwrap().contains(text))
+}
+
+fn widest(s: &mut Session, params: Value) -> u32 {
+    *image_widths(&printed(s, params).0[0]).iter().max().expect("a picture")
 }
 
 #[test]
@@ -131,7 +156,12 @@ fn bitmap_pages_are_one_picture_at_the_resolution_asked_for() {
     assert_eq!(image_widths(&sent[0]), [single[0] * 2], "grey pages follow the resolution");
     assert!(page(&sent[0]).iter().all(|p| p[0] == p[1] && p[1] == p[2]));
 
-    // A page too long for the resolution, drawn in tiles, prints at the one it fits.
+    // A page too long for the resolution, drawn in tiles, prints at the one it fits, each tile where it belongs.
+    let marks = [(600, "C=100 M=0 Y=0 K=0"), (1900, "C=0 M=100 Y=0 K=0"), (3100, "C=0 M=0 Y=100 K=0"), (4400, "C=75 M=5 Y=100 K=0")];
+    for (x, swatch) in marks {
+        let mark = s.execute("frame.create", &json!({"rect": [x, 0, x + 200, 100]})).unwrap()["id"].clone();
+        s.execute("object.fill", &json!({"ids": [mark], "swatch": swatch})).unwrap();
+    }
     s.edit(|d, _| {
         let page = &mut Arc::make_mut(&mut d.spreads[0]).pages[0];
         (page.width, page.height) = (5000.0, 100.0);
@@ -142,7 +172,16 @@ fn bitmap_pages_are_one_picture_at_the_resolution_asked_for() {
     let dpi = result["bitmap"]["pages"][0]["dpi"].as_f64().unwrap();
     assert!(dpi < 300.0 && f64::from(image_widths(&sent[0])[0]) > dpi * 5000.0 / 72.0 - 100.0, "{result}");
     assert!(mentions(&result, "page 1 printed at"), "{result}");
-    assert!(page(&sent[0]).iter().any(is_red));
+    let vectors = page(&printed(&mut s, json!({})).0[0]);
+    let picture = page(&sent[0]);
+    assert_eq!(picture.len(), vectors.len());
+    for (x, swatch) in marks {
+        // The middle of the mark, on a page drawn 720 pixels wide.
+        let at = 720 * (picture.len() / 720 / 2) + (x + 100) * 720 / 5000;
+        let near = |a: u8, b: u8| a.abs_diff(b) < 40;
+        assert!((0..3).all(|c| near(picture[at][c], vectors[at][c])), "{swatch}: {:?}, not {:?}", picture[at], vectors[at]);
+        assert!(!(0..3).all(|c| near(picture[at][c], 255)), "{swatch} is not paper");
+    }
 }
 
 #[test]
@@ -192,25 +231,200 @@ fn page_groups_are_jobs_titled_with_their_pages() {
     assert_eq!((pages, titles[0].contains("page")), (vec![5], false), "one job, as without the key");
 }
 
-/// Odd pages are counted among the pages that show.
+/// For every hidden spread, range and sequence, against a list of the visible pages numbered from 1: a page is odd or even
+/// by its place there, whatever the range.
 #[test]
 fn hidden_spreads_are_left_out_before_odd_pages_are_counted() {
     let mut s = session(6);
+    let height = |page: usize| 100.0 * (page + 1) as f64;
+    for hidden in [vec![], vec![2], vec![0, 3], vec![5]] {
+        s.edit(|d, _| {
+            for (i, spread) in d.spreads.iter_mut().enumerate() {
+                let spread = Arc::make_mut(spread);
+                spread.pages[0].height = height(i);
+                spread.hidden = hidden.contains(&i);
+            }
+            Ok(Value::Null)
+        })
+        .unwrap();
+        let visible: Vec<usize> = (0..6).filter(|page| !hidden.contains(page)).collect();
+        for range in [None, Some(vec![3, 4, 5]), Some(vec![4, 0, 1]), Some(vec![2, 3])] {
+            for (sequence, rest) in [("all", None), ("odd", Some(0)), ("even", Some(1))] {
+                let asked = range.clone().unwrap_or_else(|| (0..6).collect());
+                let place = |page: &usize| visible.iter().position(|shown| shown == page);
+                let want: Vec<f64> =
+                    asked.iter().filter(|page| place(page).is_some_and(|at| rest.is_none_or(|rest| at % 2 == rest))).map(|&p| height(p)).collect();
+                let mut params = json!({"sequence": sequence});
+                if let Some(range) = &range {
+                    params["pages"] = json!(range.iter().map(|page| page + 1).collect::<Vec<_>>());
+                }
+                let context = format!("{params} without {hidden:?}");
+                if want.is_empty() {
+                    assert!(print_with(&mut s, &params, |_, _| panic!("nothing to spool")).is_err(), "{context}");
+                    continue;
+                }
+                let (sent, result) = printed(&mut s, params.clone());
+                let heights: Vec<f64> = designcraft_render::pdf_page_sizes(&sent[0]).unwrap().into_iter().map(|(_, h)| h.round()).collect();
+                assert_eq!(heights, want, "{context}");
+                assert_eq!(result["skippedHidden"], asked.iter().filter(|page| hidden.contains(page)).count(), "{context}");
+                let summary = s.execute("file.printSummary", &params).unwrap()["groups"][1]["lines"][0]["value"].clone();
+                assert_eq!(summary.as_str().unwrap().split(' ').next().unwrap(), want.len().to_string(), "{context}");
+            }
+        }
+    }
     s.edit(|d, _| {
-        for (i, spread) in d.spreads.iter_mut().enumerate() {
-            let spread = Arc::make_mut(spread);
-            spread.pages[0].height = 100.0 * (i + 1) as f64;
-            spread.hidden = i == 2;
+        Arc::make_mut(&mut d.spreads[2]).hidden = true;
+        Ok(Value::Null)
+    })
+    .unwrap();
+    let refused = print_with_backend(&mut s, &json!({"pages": "3"}), None, |_, _| panic!("nothing to spool")).unwrap_err().to_string();
+    assert!(refused.contains("every page of the range is on a hidden spread"), "{refused}");
+}
+
+/// Continuous tones go out at half the output resolution, 1-bit art at all of it.
+#[test]
+fn grey_and_bitmap_pictures_have_their_own_resolution() {
+    let mut grey = Vec::new();
+    let tones = image::GrayImage::from_fn(640, 640, |x, y| image::Luma([(20 + (x * 3 + y) % 200) as u8]));
+    image::DynamicImage::from(tones).write_to(&mut std::io::Cursor::new(&mut grey), image::ImageFormat::Png).unwrap();
+    let mut widths = [("grey.png", grey), ("art.bmp", bitmap_file(640))].map(|(name, file)| {
+        let mut s = session(1);
+        place_file(&mut s, &file, name);
+        ["all", "optimized", "proxy"].map(|send| widest(&mut s, json!({"sendData": send, "outputResolution": 300})))
+    });
+    let [grey, art] = &mut widths;
+    assert!(grey[1] < art[1] && art[1] < art[0] && grey[0] == art[0], "{grey:?} {art:?}");
+    assert!(grey[2] <= 72 && art[2] <= 72, "{grey:?} {art:?}");
+}
+
+/// The graphic of a table cell is measured where the cell draws it, alone or beside a smaller frame with the same file.
+#[test]
+fn pictures_in_table_cells_follow_send_data() {
+    for beside in [false, true] {
+        let mut s = session(1);
+        let frame = place_red(&mut s, 600);
+        s.edit(|d, _| {
+            let id = designcraft_doc::ItemId(frame.as_u64().unwrap());
+            let graphic = d.item(id).unwrap().graphic().unwrap().clone();
+            // 72 pt wide in the cell; the frame's own is a quarter of that, or doesn't print.
+            let item = d.item_mut(id).unwrap();
+            item.nonprinting = !beside;
+            if let designcraft_doc::Content::Graphic(g) = &mut item.content {
+                g.xf *= designcraft_geom::Affine::scale(0.25);
+            }
+            let layer = d.default_layer();
+            let area = designcraft_geom::Rect::new(20.0, 20.0, 160.0, 110.0);
+            let (_, story) = d.add_text_frame(designcraft_doc::SpreadRef::Doc(0), area, layer, "", Default::default()).unwrap();
+            let mut table = designcraft_doc::Table::new(1, 1, 0, 0, 0, 130.0);
+            table.rows[0].height = 80.0;
+            table.rows[0].mode = designcraft_doc::RowHeightMode::Exactly;
+            let scale = 72.0 / graphic.size.0;
+            table.cell_mut(0, 0).unwrap().graphic =
+                Some(designcraft_doc::Graphic { xf: designcraft_geom::Affine::scale(scale), auto_fit: Default::default(), ..graphic });
+            d.story_mut(story).unwrap().insert_table(0, table);
+            Ok(Value::Null)
+        })
+        .unwrap();
+        assert_eq!(widest(&mut s, json!({})), 600, "beside {beside}");
+        assert_eq!(widest(&mut s, json!({"sendData": "proxy"})), 72, "beside {beside}: the cell's size decides");
+        let (_, none) = printed(&mut s, json!({"sendData": "none"}));
+        assert_eq!(none["graphics"]["replaced"], 1 + usize::from(beside));
+    }
+}
+
+/// An object with a soft effect is a picture of its own: one that shows a placed image goes out at that image's
+/// resolution, any other keeps its shadow smooth.
+#[test]
+fn effect_pictures_follow_send_data_when_they_show_a_placed_image() {
+    for photo in [true, false] {
+        let mut s = session(1);
+        let id = if photo {
+            place_red(&mut s, 600)
+        } else {
+            let id = s.execute("frame.create", &json!({"rect": [20, 20, 92, 92]})).unwrap()["id"].clone();
+            s.execute("object.fill", &json!({"ids": [id], "swatch": "C=100 M=0 Y=0 K=0"})).unwrap();
+            id
+        };
+        s.execute("object.dropShadow", &json!({"ids": [id], "on": true, "distance": 4, "size": 3})).unwrap();
+        let (all, proxy) = (widest(&mut s, json!({})), widest(&mut s, json!({"sendData": "proxy"})));
+        assert_eq!(proxy * 3 < all, photo, "{proxy} of {all}");
+        assert!(photo || proxy == all, "{proxy} of {all}");
+    }
+}
+
+/// A frame stands in for a picture that can't be decoded, so nothing says it was skipped.
+#[test]
+fn a_frame_in_place_of_an_undecodable_picture_is_no_warning() {
+    let mut s = session(1);
+    let frame = place_red(&mut s, 60);
+    s.execute("object.dropShadow", &json!({"ids": [frame], "on": true, "distance": 4, "size": 3})).unwrap();
+    let group = s.execute("frame.create", &json!({"rect": [100, 60, 150, 110]})).unwrap()["id"].clone();
+    let group = s.execute("object.group", &json!({"ids": [frame, group]})).unwrap()["id"].clone();
+    s.execute("object.dropShadow", &json!({"ids": [group], "on": true, "distance": 4, "size": 3})).unwrap();
+    let side = 17_000u32.to_be_bytes();
+    let huge = [b"\x89PNG\r\n\x1a\n".as_slice(), &[0, 0, 0, 13], b"IHDR", &side, &side, &[8, 6, 0, 0, 0], &[0; 4]].concat();
+    s.edit(|d, _| {
+        for asset in d.assets.values_mut() {
+            Arc::make_mut(asset).data = designcraft_doc::AssetData::embedded(huge.clone());
         }
         Ok(Value::Null)
     })
     .unwrap();
-    let (sent, result) = printed(&mut s, json!({"sequence": "odd"}));
-    let heights: Vec<_> = designcraft_render::pdf_page_sizes(&sent[0]).unwrap().into_iter().map(|(_, h)| (h / 100.0).round()).collect();
-    assert_eq!(heights, [1.0, 4.0, 6.0], "pages 1, 2, 4, 5 and 6 show");
-    assert_eq!(result["skippedHidden"], 1);
-    let summary = s.execute("file.printSummary", &json!({"sequence": "odd"})).unwrap();
-    assert!(summary.to_string().contains(r#""key":"pages","label":"Pages","value":"3""#), "{summary}");
-    let refused = print_with_backend(&mut s, &json!({"pages": "3"}), None, |_, _| panic!("nothing to spool")).unwrap_err().to_string();
-    assert!(refused.contains("every page of the range is on a hidden spread"), "{refused}");
+    assert!(mentions(&printed(&mut s, json!({})).1, "could not be decoded"));
+    let (_, none) = printed(&mut s, json!({"sendData": "none"}));
+    assert!(!mentions(&none, "skipped") && mentions(&none, "replaced by frames"), "{none}");
+}
+
+/// Layouts in jobs of their own are split each by itself; one that is wholly hidden is no job.
+#[test]
+fn layouts_in_separate_jobs_are_split_and_hidden_ones_left_out() {
+    let mut s = session(3);
+    s.execute("layout.createAlternate", &json!({"name": "Wide", "width": 300, "height": 200})).unwrap();
+    let params = json!({"layouts": [], "separateJobs": true, "pagesPerJob": 2});
+    let jobs = |s: &mut Session| {
+        let (sent, result) = printed(s, params.clone());
+        let pages: Vec<_> = sent.iter().map(|pdf| designcraft_render::pdf_page_count(pdf).unwrap()).collect();
+        (pages, result)
+    };
+    let (pages, result) = jobs(&mut s);
+    assert_eq!(pages, [2, 1, 2, 1], "{result}");
+    let titles = result["jobs"].as_array().unwrap();
+    assert!(titles[1].as_str().unwrap().contains("Layout 1") && titles[2].as_str().unwrap().contains("Wide"), "{result}");
+
+    let hide = |s: &mut Session, from: usize| {
+        s.edit(|d, _| {
+            d.spreads.iter_mut().skip(from).for_each(|spread| Arc::make_mut(spread).hidden = true);
+            Ok(Value::Null)
+        })
+        .unwrap();
+    };
+    hide(&mut s, 3);
+    let (pages, result) = jobs(&mut s);
+    assert_eq!((pages, result["skippedHidden"].clone()), (vec![2, 1], json!(3)), "{result}");
+    hide(&mut s, 0);
+    let refused = print_with(&mut s, &params, |_, _| panic!("nothing to spool")).unwrap_err().to_string();
+    assert!(refused.contains("on a hidden spread"), "{refused}");
+}
+
+/// Two sections that both start at page 1 give groups of the same pages by name.
+#[test]
+fn page_groups_of_two_sections_have_titles_of_their_own() {
+    let mut s = session(4);
+    s.edit(|d, _| {
+        d.sections.push(designcraft_doc::Section { start: 2, start_number: Some(1), ..d.sections[0].clone() });
+        Ok(Value::Null)
+    })
+    .unwrap();
+    let (_, result) = printed(&mut s, json!({"pagesPerJob": 2}));
+    let titles = result["jobs"].as_array().unwrap();
+    assert!(titles.len() == 2 && titles[0] != titles[1], "{titles:?}");
+}
+
+#[test]
+fn the_summary_says_what_send_data_leaves_out() {
+    let mut s = session(1);
+    for (send, says) in [("all", None), ("optimized", Some("reduced quality")), ("proxy", Some("reduced quality")), ("none", Some("frames"))] {
+        let warnings = s.execute("file.printSummary", &json!({"sendData": send})).unwrap()["warnings"].to_string();
+        assert!(says.map_or(warnings == "[]", |says| warnings.contains(says)), "{send}: {warnings}");
+    }
 }

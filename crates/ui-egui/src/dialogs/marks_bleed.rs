@@ -141,7 +141,8 @@ fn slug_param(d: &Dialog) -> Option<Value> {
     if !d.b("slug") {
         return None;
     }
-    let untouched = SIDES.iter().all(|side| d.fields.get(&format!("slug{side}")).is_none_or(Value::is_null) || d.s(&format!("slug{side}")).is_empty());
+    let untouched =
+        SIDES.iter().all(|side| d.fields.get(&format!("slug{side}")).is_none_or(Value::is_null) || d.s(&format!("slug{side}")).is_empty());
     // The fields show three decimals of the document's unit.
     let same = |own: [f64; 4], doc: [f64; 4]| own.iter().zip(doc).all(|(own, doc)| (own - doc).abs() < 0.002);
     let documents = untouched || own_sides(d, "slug").zip(document(d)).is_some_and(|(own, doc)| same(own, doc.slug));
@@ -259,7 +260,11 @@ fn weight_id(points: f64) -> String {
 
 /// The weight as the menu names it: the draft's text when it is no measure.
 fn weight_shown(d: &Dialog) -> String {
-    if d.fields.contains_key("marksWeight") { d.pt("marksWeight").map_or_else(|| d.s("marksWeight"), weight_id) } else { weight_id(DEFAULT_MARK_WEIGHT) }
+    if d.fields.contains_key("marksWeight") {
+        d.pt("marksWeight").map_or_else(|| d.s("marksWeight"), weight_id)
+    } else {
+        weight_id(DEFAULT_MARK_WEIGHT)
+    }
 }
 
 /// Turns a draft's `marks: true`, which the control channel may set, into the marks it stands for, so the check boxes show
@@ -348,10 +353,8 @@ fn set_all_marks(fields: &mut DialogFields) {
 /// The rows: the group Marks, then Bleed and Slug.
 pub(super) fn rows(lang: &str, d: &Dialog) -> Vec<Param> {
     let text = |s: &str| tr(lang, s).to_owned();
-    let mut rows = vec![
-        Param::section(text("Marks")),
-        Param::new(ALL_MARKS, text("All Printer's Marks"), ParamKind::bool(false)).on_change(set_all_marks),
-    ];
+    let mut rows =
+        vec![Param::section(text("Marks")), Param::new(ALL_MARKS, text("All Printer's Marks"), ParamKind::bool(false)).on_change(set_all_marks)];
     for ((field, _), label) in MARKS.iter().zip(["Crop Marks", "Bleed Marks", "Registration Marks", "Color Bars", "Page Information"]) {
         rows.push(Param::new(*field, text(label), ParamKind::bool(false)));
     }
@@ -361,7 +364,8 @@ pub(super) fn rows(lang: &str, d: &Dialog) -> Vec<Param> {
     if !weights.contains(&weight) {
         weights.push(weight);
     }
-    let caption = |weight: &str| parse_measure(weight, Unit::Points).map_or_else(|_| weight.to_owned(), |points| format_measure(points, Unit::Points));
+    let caption =
+        |weight: &str| parse_measure(weight, Unit::Points).map_or_else(|_| weight.to_owned(), |points| format_measure(points, Unit::Points));
     let weights = weights.into_iter().map(|weight| (weight.clone(), caption(&weight).into())).collect();
     let on = any_mark(d);
     let marks = [

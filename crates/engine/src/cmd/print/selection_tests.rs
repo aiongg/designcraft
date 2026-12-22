@@ -230,8 +230,9 @@ fn jobs_hold_the_pages_a_model_picks() {
                 by_size: dice.one_in(2),
                 per_job: dice.one_in(3).then(|| 1 + dice.roll(4)),
             };
+            let sequence = ["all", "odd", "even"][case.sequence];
             let mut p = json!({
-                "spreads": spreads, "printBlankPages": case.keep_blank, "sequence": ["all", "odd", "even"][case.sequence],
+                "spreads": spreads, "printBlankPages": case.keep_blank, "sequence": sequence,
                 "reverseOrder": case.reverse, "separateSizes": case.by_size,
             });
             if let Some(n) = case.per_job {

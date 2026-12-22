@@ -2,6 +2,8 @@
 
 #[cfg(not(target_arch = "wasm32"))]
 use designcraft_doc::Document;
+#[cfg(not(target_arch = "wasm32"))]
+use designcraft_pdf::RasterBudget;
 use serde_json::Value;
 #[cfg(not(target_arch = "wasm32"))]
 use serde_json::json;
@@ -10,6 +12,9 @@ use serde_json::json;
 use super::graphics::{Fonts, SendData};
 #[cfg(not(target_arch = "wasm32"))]
 use super::grayscale;
+use super::paper::SheetKeys;
+#[cfg(not(target_arch = "wasm32"))]
+use super::paper::{Ask, Sheets};
 use super::selection::{self, visible_jobs};
 use super::separation::Separation;
 #[cfg(not(target_arch = "wasm32"))]
@@ -23,6 +28,7 @@ pub(super) fn print(s: &mut Session, p: &Value) -> Result<Value> {
     {
         let p = &selection::params(s, p)?;
         let p = &color::ColorPlan::parse("file.print", p)?.apply(p);
+        let p = &SheetKeys::parse("file.print", p)?.page_params(p);
         let d = &selection::printed_document(&s.doc()?.doc, p)?;
         let opts = export::options_for("file.print", p, d.page_count())?;
         let order = PageOrder::parse("file.print", p, opts.spreads)?;
@@ -81,6 +87,23 @@ pub(super) fn print_with_backend(
     s: &mut Session,
     p: &Value,
     backend: Option<craft_print::Backend>,
+    submit: impl FnMut(&[u8], &craft_print::Job) -> std::result::Result<String, craft_print::Error>,
+) -> Result<Value> {
+    print_within(s, p, backend, PICTURE_LIMIT, submit)
+}
+
+/// The most compressed data the pages printed as pictures may hold, over every job of a print: all
+/// jobs are made before the first is sent.
+#[cfg(not(target_arch = "wasm32"))]
+const PICTURE_LIMIT: usize = 1 << 30;
+
+/// [`print_with_backend`] with at most `limit` bytes of compressed pictures.
+#[cfg(not(target_arch = "wasm32"))]
+pub(super) fn print_within(
+    s: &mut Session,
+    p: &Value,
+    backend: Option<craft_print::Backend>,
+    limit: usize,
     mut submit: impl FnMut(&[u8], &craft_print::Job) -> std::result::Result<String, craft_print::Error>,
 ) -> Result<Value> {
     #[cfg(windows)]
@@ -89,6 +112,8 @@ pub(super) fn print_with_backend(
     let p = &selection::params(s, p)?;
     let colors = color::ColorPlan::parse("file.print", p)?;
     let p = &colors.apply(p);
+    let sheet_keys = SheetKeys::parse("file.print", p)?;
+    let p = &sheet_keys.page_params(p);
     let d = &selection::printed_document(&s.doc()?.doc, p)?;
     let page_count = d.page_count();
     let opts = export::options_for("file.print", p, page_count)?;
@@ -101,29 +126,35 @@ pub(super) fn print_with_backend(
         && let Some(printer) = &base_job.printer
         && !craft_print::cups::media_catalog(printer).sizes.iter().any(|paper| paper.key == *requested)
     {
-        return Err(bad("file.print", "the selected printer does not advertise this paper"));
+        return Err(bad("file.print", "`media`: the selected printer does not advertise this paper"));
     }
     #[cfg(windows)]
     let base_job = {
         let driver_settings = driver_settings.filter(|settings| base_job.printer.as_deref() == Some(settings.printer()));
         craft_print::Job { driver_settings, ..base_job }
     };
+    let sheets = Sheets::find("file.print", p, &sheet_keys, Ask::Printer, backend)?;
     // In groups of `pagesPerJob`.
     let jobs = visible_jobs(d, p, &opts, &order)?;
-    let parts: Vec<_> = jobs.list.into_iter().flat_map(|(title, pages)| groups::split(d, title, pages, per_job, opts.spreads)).collect();
+    let mut parts: Vec<_> = jobs.list.into_iter().flat_map(|(title, pages)| groups::split(d, title, pages, per_job, opts.spreads)).collect();
+    groups::tell_apart(&mut parts);
     let dry = p.get("dryRun").and_then(Value::as_bool).unwrap_or(false);
     let ink_doc = colors.document(d);
     let inks = separation.inks("file.print", &ink_doc)?;
     let destination = colors.plates_into(d);
-    let maker = PlateMaker { doc: &ink_doc, settings: &separation, inks: &inks, destination };
-    let mut pictures = Pictures { doc: d, maker, bitmap, spreads: opts.spreads, dry, bitmap_pages: Vec::new(), plate_pages: Vec::new() };
+    let budget = &RasterBudget::new(limit);
+    let maker = PlateMaker { doc: &ink_doc, settings: &separation, inks: &inks, destination, budget };
+    let mut pictures =
+        Pictures { doc: d, maker, bitmap, spreads: opts.spreads, dry, sources: None, bitmap_pages: Vec::new(), plate_pages: Vec::new() };
     let mut out = Value::Null;
-    let (mut total_pages, mut total_bytes) = (0usize, 0usize);
+    let (mut total_pages, mut total_sheets, mut total_bytes) = (0usize, 0usize, 0usize);
+    let mut paper = Value::Null;
     let (mut titles, mut warnings) = (Vec::new(), colors.warnings().into_iter().map(str::to_owned).collect::<Vec<_>>());
     warnings.extend(selection::plate_warnings(p, &opts)?.into_iter().map(str::to_owned));
     if jobs.mixed {
-        warnings.push(selection::SIZES_DIFFER.to_owned());
+        warnings.push(sheet_keys.sizes_differ().to_owned());
     }
+    warnings.extend(sheet_keys.warnings());
     // Every job's PDF first, so a failing one sends nothing.
     let mut ready = Vec::new();
     let mut replaced = 0;
@@ -145,7 +176,21 @@ pub(super) fn print_with_backend(
                 subset_fallbacks.push(font);
             }
         }
-        pictures.convert(&mut pdf, &mut job, resolved_pages).map_err(|error| bad("file.print", error))?;
+        pictures.convert(&mut pdf, &mut job, resolved_pages).map_err(|error| {
+            let error = if budget.passed() { format!("{error}: {}", pictures.smaller()) } else { error };
+            bad("file.print", error)
+        })?;
+        // On paper, unless none of the job's pages has ink.
+        if let Some(sheets) = sheets.as_ref().filter(|_| pdf.pages > 0) {
+            let opts = export::options_for("file.print", &params, page_count)?;
+            let made = sheets.make((d, &opts, separation.film), pictures.sources.take().as_deref(), p, &mut pdf, &mut job, backend)?;
+            total_sheets += made.sheets;
+            if paper.is_null() {
+                paper = made.paper;
+            }
+        } else {
+            total_sheets += pdf.pages;
+        }
         for w in std::mem::take(&mut pdf.warnings) {
             if !warnings.contains(&w) {
                 warnings.push(w);
@@ -183,8 +228,8 @@ pub(super) fn print_with_backend(
     if replaced > 0 {
         warnings.push(format!("Graphics are replaced by frames: {replaced} graphics"));
     }
-    if dry && matches!(send, SendData::Optimized(_) | SendData::Proxy) {
-        warnings.push(format!("Images are sent at reduced quality (Send Data: {})", send.label()));
+    if dry && send != SendData::None {
+        warnings.extend(send.warning().map(str::to_owned));
     }
     if bitmap.is_some() {
         let spots = if base_job.grayscale { "grey" } else { "RGB" };
@@ -208,6 +253,8 @@ pub(super) fn print_with_backend(
     };
     out["bitmap"] = bitmap.map_or(Value::Null, |dpi| json!({"dpi": dpi, "pages": bitmap_pages}));
     out["pages"] = json!(total_pages);
+    out["sheets"] = json!(total_sheets);
+    out["paper"] = paper;
     out["skippedHidden"] = json!(jobs.skipped_hidden);
     out["skippedBlank"] = json!(jobs.skipped_blank.iter().map(|&page| selection::position(d, page)).collect::<Vec<_>>());
     out["sizes"] = json!(jobs.sizes);
@@ -247,12 +294,24 @@ struct Pictures<'a> {
     bitmap: Option<f64>,
     spreads: bool,
     dry: bool,
+    /// The job's page each page of its PDF was made of, when the pages are plates.
+    sources: Option<Vec<usize>>,
     bitmap_pages: Vec<Value>,
     plate_pages: Vec<Value>,
 }
 
 #[cfg(not(target_arch = "wasm32"))]
 impl Pictures<'_> {
+    /// What makes a print's pictures hold less.
+    fn smaller(&self) -> &'static str {
+        match self.maker.settings.pages {
+            Pages::Plates => "lower `plateResolution`, or print fewer pages or fewer inks at a time",
+            Pages::Proof | Pages::Overprint => "lower `plateResolution`, or print fewer pages at a time",
+            Pages::Composite if self.bitmap.is_some() => "lower `bitmapResolution`, or print fewer pages at a time",
+            Pages::Composite => "print fewer pages at a time",
+        }
+    }
+
     /// Replaces the pages of `pdf`, which are the document's `printed` ones (0-based; all without a
     /// list), where `job` prints pictures. `pdf` has no pages left when no plate of them prints.
     fn convert(
@@ -271,19 +330,21 @@ impl Pictures<'_> {
             let made = self.maker.make(&pdf.bytes, &job.title, &names())?;
             pdf.bytes = made.pdf.unwrap_or_default();
             pdf.pages = made.pages;
+            self.sources = Some(made.sources);
             pdf.warnings.extend(made.warnings);
             self.plate_pages.extend(made.reports);
         } else if let Some(dpi) = self.bitmap {
-            let done = bitmap::convert(&pdf.bytes, &job.title, dpi, job.grayscale.then_some(film)).map_err(|error| error.to_string())?;
+            let names = names();
+            let done = bitmap::convert(&pdf.bytes, &job.title, dpi, job.grayscale.then_some(film), &names, self.maker.budget)?;
             pdf.bytes = done.pdf;
-            for (page, drawn) in names().into_iter().zip(done.dpi) {
+            for (page, drawn) in names.into_iter().zip(done.dpi) {
                 if drawn < dpi - 0.5 {
                     pdf.warnings.push(format!("page {page} printed at {drawn:.0} dpi, not {dpi:.0}: the page is too large at that resolution"));
                 }
                 self.bitmap_pages.push(json!({"page": page, "dpi": drawn.round()}));
             }
         } else if job.grayscale && !self.dry {
-            pdf.bytes = grayscale::convert(&pdf.bytes, &job.title, film).map_err(|error| error.to_string())?;
+            pdf.bytes = grayscale::convert(&pdf.bytes, &job.title, film, &names(), self.maker.budget)?;
         } else {
             return Ok(());
         }

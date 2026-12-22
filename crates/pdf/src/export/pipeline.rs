@@ -117,11 +117,11 @@ pub(crate) fn exported_items(doc: &Document, si: usize) -> Vec<(Affine, &Item)> 
 
 /// Whether page `pi` of spread `si` prints nothing: no item of the spread and no parent item the
 /// page shows, on an exported layer, neither hidden nor non-printing, paints anything on the page.
-/// Painting is a fill or a stroke, a placed graphic, or text with a visible character; an object
-/// that only partly lies on the page counts. The text isn't composed here, so every frame of a
-/// story with text counts as holding some. Guides and marks don't count. True for a page that
-/// doesn't exist. For an export with another [`ExportScope`](crate::ExportScope), ask about the
-/// document that scope makes.
+/// Painting is a fill or a stroke, a placed graphic, rules between text columns, or text that
+/// shows ([`story_paints`]); an object that only partly lies on the page counts. The text isn't
+/// composed here, so every frame of a story that paints counts. Guides and marks don't count. True
+/// for a page that doesn't exist. For an export with another [`ExportScope`](crate::ExportScope),
+/// ask about the document that scope makes.
 pub fn page_is_blank(doc: &Document, si: usize, pi: usize) -> bool {
     let Some(sp) = doc.spreads.get(si) else { return true };
     let Some(page) = sp.pages.get(pi) else { return true };
@@ -146,7 +146,7 @@ fn paints_on(doc: &Document, it: &Item, parent: Affine, area: Rect, depth: usize
         || !it.stroke.is_none()
         || match &it.content {
             Content::Graphic(_) => true,
-            Content::Text(t) => doc.stories.get(&t.story).is_some_and(|st| st.text.chars().any(shows)),
+            Content::Text(t) => t.options.column_rule || doc.stories.get(&t.story).is_some_and(|st| story_paints(doc, st)),
             Content::Unassigned | Content::Group { .. } => false,
         };
     if paints {
@@ -169,6 +169,57 @@ fn paints_on(doc: &Document, it: &Item, parent: Affine, area: Rect, depth: usize
     }
     // Items pasted into a frame show only inside it.
     it.has_nested_items() && meets(frame, area) && drawn_children(it).any(|child| paints_on(doc, child, xf, area.intersect(frame), depth + 1))
+}
+
+/// Whether story `st` paints anything: a visible character; a paragraph with a rule, shading, a
+/// border, a list, or a tab before a leader; or a run of spaces that is underlined, struck through or
+/// annotated. What only composing the text could settle counts as painting: any table, and spaces in a
+/// paragraph whose nested, line or GREP styles may format them.
+fn story_paints(doc: &Document, st: &designcraft_doc::Story) -> bool {
+    if st.text.chars().any(shows) {
+        return true;
+    }
+    let plain = designcraft_doc::ParaFormat::default();
+    let mut paragraphs = Vec::with_capacity(st.paras.len());
+    for (i, range) in st.para_ranges().into_iter().enumerate() {
+        let (para, chars) = doc.styles.resolve_para(st.paras.get(i).unwrap_or(&plain));
+        if paragraph_paints(&para, st.text.get(range.clone()).unwrap_or_default()) {
+            return true;
+        }
+        paragraphs.push((range, chars));
+    }
+    // The runs and the paragraphs both cover the text in order.
+    let (mut start, mut at) = (0usize, 0usize);
+    for run in &st.chars {
+        let end = start.saturating_add(run.len);
+        while let Some((range, base)) = paragraphs.get(at).filter(|(range, _)| range.start < end) {
+            if range.end > start {
+                let chars = doc.styles.resolve_char(base, &run.format);
+                if chars.underline || chars.strikethrough || chars.kenten || !chars.ruby.is_empty() {
+                    return true;
+                }
+            }
+            if range.end >= end {
+                break;
+            }
+            at += 1;
+        }
+        start = end;
+    }
+    false
+}
+
+/// Whether a paragraph with these attributes paints around `text`, which has no visible character.
+fn paragraph_paints(para: &designcraft_doc::ParaProps, text: &str) -> bool {
+    let tab = |c: char| c == '\t' || c == designcraft_doc::story::RIGHT_INDENT_TAB;
+    let styled = !para.nested_styles.is_empty() || !para.nested_line_styles.is_empty() || !para.grep_styles.is_empty();
+    para.rule_above.on
+        || para.rule_below.on
+        || (para.shading_on && !para.shading_nonprinting)
+        || para.border_on
+        || para.list_type != designcraft_doc::ListType::None
+        || (styled && !text.is_empty())
+        || (text.chars().any(tab) && para.tabs.iter().any(|stop| stop.leader.chars().any(shows)))
 }
 
 /// Whether a character of story text prints: not a space, a tab, a break or a marker that only
@@ -348,7 +399,7 @@ fn add_form_fields(
     opts: &PdfOptions,
     interactive: bool,
 ) -> bool {
-    let fields = crate::forms::collect(doc, sheets);
+    let fields = if opts.form_fields { crate::forms::collect(doc, sheets) } else { Vec::new() };
     let media = if opts.media { crate::forms::collect_media(doc, sheets) } else { Vec::new() };
     let buttons = interactive && crate::forms::actions::any(doc, sheets);
     // The button pass also hides the widgets of form fields that start hidden.
@@ -447,7 +498,8 @@ fn never_hidden_warnings(ex: &mut Exporter, doc: &Document, sheets: &[Sheet]) ->
     let views: Vec<(usize, Rect)> = sheets.iter().map(|sh| (sh.spread, sh.shown())).collect();
     let mut seen = std::collections::HashSet::new();
     let mut out = Vec::new();
-    ex.visit_drawn(&views, &mut |it, _, outer| {
+    ex.visit_drawn(&views, &mut |drawn| {
+        let super::walk::Drawn::Item(it, _, outer) = drawn else { return };
         if crate::forms::actions::starts_hidden(it)
             && !starts_off.contains(&it.id)
             && !outer.iter().any(|id| starts_off.contains(id))
@@ -479,6 +531,31 @@ fn left_out_warning(doc: &Document, sheets: &[Sheet], opts: &PdfOptions, failed:
     })
 }
 
+/// The converter to the Output's CMYK destination, or `None` when the export keeps its colours or
+/// writes RGB (`srgb`: the destination is sRGB). A conversion the standard rules out is left out,
+/// with a warning.
+fn output_converter(
+    opts: &PdfOptions,
+    cms: &designcraft_color::cms::Cms,
+    srgb: bool,
+    warnings: &mut Vec<String>,
+) -> Result<Option<std::sync::Arc<crate::color_out::CmykConverter>>> {
+    match opts.standard {
+        Standard::PdfA2b if opts.output.conversion != crate::ColorConversion::None && !srgb => {
+            warnings.push("PDF/A: Output colour conversion was left out (PDF/A exports are RGB)".to_string());
+            Ok(None)
+        }
+        Standard::PdfA2b => Ok(None),
+        s if srgb => {
+            if s.is_pdfx() {
+                warnings.push(format!("{}: the sRGB destination was left out (PDF/X output is CMYK)", s.label()));
+            }
+            Ok(None)
+        }
+        _ => crate::color_out::CmykConverter::with_source(&opts.output, std::sync::Arc::new(cms.clone())),
+    }
+}
+
 /// `hide_field_text`: leave a form-field frame's text out of the page for its widget, and draw it
 /// instead when the fields can't be added (the export is redone once without this). The redo
 /// also writes buttons as links, without push-button fields or show/hide groups.
@@ -503,20 +580,7 @@ fn export_with_form_fields(
     // Output: colour conversion to a CMYK destination; PDF/A stays RGB. Into sRGB the export
     // writes RGB only (`rgb_only`), which PDF/X can't be.
     let srgb = crate::srgb_destination(&opts.output);
-    let to_cmyk = match opts.standard {
-        Standard::PdfA2b if opts.output.conversion != crate::ColorConversion::None && !srgb => {
-            warnings.push("PDF/A: Output colour conversion was left out (PDF/A exports are RGB)".to_string());
-            None
-        }
-        Standard::PdfA2b => None,
-        s if srgb => {
-            if s.is_pdfx() {
-                warnings.push(format!("{}: the sRGB destination was left out (PDF/X output is CMYK)", s.label()));
-            }
-            None
-        }
-        _ => crate::color_out::CmykConverter::with_source(&opts.output, std::sync::Arc::new(cms.clone()))?,
-    };
+    let to_cmyk = output_converter(opts, cms, srgb, &mut warnings)?;
     let mut x1a_process = None;
     let (base, cmyk_icc) = if print_color(doc, opts) {
         // An output intent only for PDF/X, as in InDesign; a converting export blends in, and
@@ -553,7 +617,7 @@ fn export_with_form_fields(
         cache,
         composed: HashMap::new(),
         opts,
-        field_items: if hide_field_text && form_fields_exported(opts.standard) {
+        field_items: if hide_field_text && opts.form_fields && form_fields_exported(opts.standard) {
             crate::forms::field_items(doc, &sheets)
         } else {
             Default::default()

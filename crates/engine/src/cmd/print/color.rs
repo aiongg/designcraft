@@ -13,7 +13,7 @@ use serde_json::{Map, Value, json};
 
 use super::bool_opt;
 use crate::Result;
-use crate::cmd::{bad, str_param};
+use crate::cmd::{bad, export, str_param};
 
 #[cfg(not(target_arch = "wasm32"))]
 mod send;
@@ -81,6 +81,11 @@ impl ColorMode {
         Ok(mode)
     }
 
+    /// Whether every colour converts into one destination, as an `output` conversion does.
+    fn converts(self) -> bool {
+        matches!(self, Self::Rgb | Self::Cmyk)
+    }
+
     /// Asks the driver for this mode: nothing for unchanged colours, which keeps the queue's own
     /// choice. Plates are grey pages, a `proof` of them is in colour.
     pub(crate) fn request(self, job: &mut craft_print::Job, proof: bool) {
@@ -132,7 +137,8 @@ pub(crate) struct ColorPlan {
 
 impl ColorPlan {
     /// The plan `p` asks for as command `id`. Checked in this order, so the first refusal is the
-    /// setting to change first: the mode, the standard, the handling, the profile.
+    /// setting to change first: the mode, the standard, the handling, the profile, `output`. `output`
+    /// is checked as it is given, before [`Self::apply`] writes the mode's conversion into it.
     pub(crate) fn parse(id: &str, p: &Value) -> Result<Self> {
         let mode = ColorMode::resolve(id, p)?;
         // The export leaves out a conversion its standard can't hold. A print job that asks for one
@@ -183,6 +189,16 @@ impl ColorPlan {
         if let Some(name) = profile {
             check_profile(id, name, mode, handling)?;
         }
+        export::output_param(id, p)?;
+        if mode.converts() && names_conversion(p.get("output")) {
+            let mode = mode.id();
+            return Err(bad(
+                id,
+                format!(
+                    "`output.conversion` and `output.destination` can't be used with `colorMode` `{mode}`: both say what the colours convert into"
+                ),
+            ));
+        }
         let [preserve_rgb, preserve_cmyk] = preserve;
         let preserve = match mode {
             ColorMode::Rgb => preserve_rgb,
@@ -216,10 +232,11 @@ impl ColorPlan {
         self.converted().filter(|_| !self.from_plates)
     }
 
-    /// The conversion of the pages sent and its destination, for a job whose PDF is written with `opts`.
+    /// The conversion of the pages sent and its destination, for a job whose PDF is written with `opts`: none when the PDF
+    /// standard leaves the conversion out.
     pub(crate) fn written<'a>(&'a self, opts: &'a PdfOptions) -> (ColorConversion, &'a str) {
         let mixed = self.converted().filter(|_| self.from_plates);
-        mixed.unwrap_or((opts.output.conversion, opts.output.destination.as_str()))
+        mixed.unwrap_or((conversion(opts), opts.output.destination.as_str()))
     }
 
     /// The CMYK profile a picture of the plates is written in, and whether the press's numbers stay
@@ -237,8 +254,7 @@ impl ColorPlan {
         self.all_spots.unwrap_or(doc.inks.all_to_process)
     }
 
-    /// `p` with the mode's conversion in `output`, whose other members stay for the PDF options to
-    /// check. An `output` that isn't an object is left for them to refuse.
+    /// `p` with the mode's conversion in `output`, whose other members stay.
     pub(crate) fn apply(&self, p: &Value) -> Value {
         let mut p = p.clone();
         let Some((conversion, destination)) = self.output() else { return p };
@@ -274,6 +290,23 @@ impl ColorPlan {
     fn converts_twice(&self) -> bool {
         self.handling == Handling::App && self.mode != ColorMode::Unchanged
     }
+}
+
+/// The members of `output` that say what the colours convert into.
+const CONVERSION: [&str; 2] = ["conversion", "destination"];
+
+/// Whether an `output` value names a conversion or its destination, the choice a converting
+/// `colorMode` makes too.
+fn names_conversion(output: Option<&Value>) -> bool {
+    CONVERSION.iter().any(|key| output.and_then(|o| o.get(key)).is_some_and(|v| !v.is_null()))
+}
+
+/// The conversion a file with the PDF options `opts` holds: PDF/A leaves out one into CMYK, PDF/X one
+/// into sRGB.
+fn conversion(opts: &PdfOptions) -> ColorConversion {
+    let srgb = designcraft_pdf::srgb_destination(&opts.output);
+    let left_out = if srgb { opts.standard.is_pdfx() } else { opts.standard == Standard::PdfA2b };
+    if left_out { ColorConversion::None } else { opts.output.conversion }
 }
 
 /// The profile that `conversion` into `name` writes `doc`'s colours in; `None` without a conversion.
@@ -326,10 +359,12 @@ pub(super) fn profiles() -> Value {
     json!({"rgb": [cms::SRGB], "cmyk": cmyk})
 }
 
-/// Makes stored settings `base` ready for the job's own keys `given` to merge over them, so a job
-/// that changes the colour mode or handling isn't refused for what was stored with the old one:
-/// - `colorMode` and `grayscale` are two forms of one choice, so either one given replaces both
-///   (`grayscale: false` only takes grey away);
+/// Makes stored settings `base` ready for the job's own keys `given` to merge over them, so that what
+/// the job chooses replaces what was stored for the same choice instead of standing beside it:
+/// - `colorMode`, `grayscale` and `output`'s conversion are one choice. A given `colorMode` replaces
+///   the stored mode, and with a converting mode the stored conversion; `grayscale: true` replaces the
+///   stored mode, `grayscale: false` only takes grey away; a given `output.conversion` or
+///   `output.destination`, without a mode beside it, replaces a stored converting mode;
 /// - a printer profile belongs to the mode it was stored with;
 /// - with `handling: "printer"` given, the stored profile and preserve choices don't apply;
 /// - Flip, Negative and Simulate Overprint belong to the modes that take them.
@@ -337,18 +372,15 @@ pub(super) fn profiles() -> Value {
 /// Keys of `given` that disagree with each other stay as they are, for the command to refuse.
 pub(crate) fn settle_stored(base: &mut Map<String, Value>, given: &Map<String, Value>) {
     let before = choice(base);
+    let names_mode = given.get("colorMode").is_some_and(|v| !v.is_null());
+    let to_gray = given.get("grayscale") == Some(&Value::Bool(true));
+    let converts_itself = !names_mode && !to_gray && names_conversion(given.get("output"));
     if given.contains_key("colorMode") {
         base.remove("grayscale");
     }
-    let stored_gray = base.get("colorMode").and_then(Value::as_str) == Some(ColorMode::Gray.id());
-    match given.get("grayscale") {
-        Some(Value::Bool(true)) => {
-            base.remove("colorMode");
-        }
-        Some(Value::Bool(false) | Value::Null) if stored_gray => {
-            base.remove("colorMode");
-        }
-        _ => {}
+    let not_gray = matches!(given.get("grayscale"), Some(Value::Bool(false) | Value::Null)) && before == Some(ColorMode::Gray);
+    if to_gray || not_gray || (converts_itself && before.is_some_and(ColorMode::converts)) {
+        base.remove("colorMode");
     }
     let mut after = base.clone();
     for key in ["colorMode", "grayscale"] {
@@ -356,10 +388,18 @@ pub(crate) fn settle_stored(base: &mut Map<String, Value>, given: &Map<String, V
             after.insert(key.into(), v.clone());
         }
     }
-    let same_mode = before == choice(&after);
+    let after = choice(&after);
+    if names_mode
+        && after.is_some_and(ColorMode::converts)
+        && let Some(Value::Object(output)) = base.get_mut("output")
+    {
+        for key in CONVERSION {
+            output.remove(key);
+        }
+    }
     let to_printer = given.get("colorManagement").and_then(|m| m.get("handling")).and_then(Value::as_str) == Some("printer");
     if let Some(Value::Object(management)) = base.get_mut("colorManagement") {
-        if !same_mode || to_printer {
+        if before != after || to_printer {
             management.remove("profile");
         }
         if to_printer {
@@ -367,7 +407,7 @@ pub(crate) fn settle_stored(base: &mut Map<String, Value>, given: &Map<String, V
             management.remove("preserveCmyk");
         }
     }
-    if let Some(mode) = choice(&after) {
+    if let Some(mode) = after {
         super::separation::settle_stored(base, given, mode);
     }
 }

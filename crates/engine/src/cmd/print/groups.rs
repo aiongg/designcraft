@@ -2,7 +2,6 @@
 
 use std::ops::RangeInclusive;
 
-#[cfg(not(target_arch = "wasm32"))]
 use designcraft_doc::Document;
 use serde_json::Value;
 
@@ -51,7 +50,6 @@ pub fn check_print_parts(p: &Value) -> Result<()> {
 
 /// The pages of `pages` (0-based, in print order) on each sheet: one, or with `spreads` those of
 /// one spread, which prints once, where the first of them comes.
-#[cfg(not(target_arch = "wasm32"))]
 pub(super) fn sheets(d: &Document, pages: &[usize], spreads: bool) -> Vec<Vec<usize>> {
     if !spreads {
         return pages.iter().map(|&page| vec![page]).collect();
@@ -71,7 +69,6 @@ pub(super) fn sheets(d: &Document, pages: &[usize], spreads: bool) -> Vec<Vec<us
 /// The jobs that print `pages` with at most `per_job` pages each, in print order, titled after
 /// `title` and the pages they hold; a spread stays whole, also when it alone has more pages. One
 /// job, as given, when all fit.
-#[cfg(not(target_arch = "wasm32"))]
 pub(super) fn split(
     d: &Document,
     title: String,
@@ -102,6 +99,20 @@ pub(super) fn split(
             (format!("{title} ({range})"), Some(group))
         })
         .collect()
+}
+
+/// Tells the jobs apart when two would have the same title, as when two sections both start at page 1: every title then
+/// ends in its job's number.
+#[cfg(not(target_arch = "wasm32"))]
+pub(super) fn tell_apart(jobs: &mut [(String, Option<Vec<usize>>)]) {
+    let distinct = jobs.iter().map(|(title, _)| title.as_str()).collect::<std::collections::HashSet<_>>().len();
+    if distinct == jobs.len() {
+        return;
+    }
+    let count = jobs.len();
+    for (i, (title, _)) in jobs.iter_mut().enumerate() {
+        title.push_str(&format!(" - job {} of {count}", i + 1));
+    }
 }
 
 /// The warning for the largest job of a print, `bytes` long and one of `jobs`.

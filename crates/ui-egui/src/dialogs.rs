@@ -26,9 +26,9 @@ pub(crate) mod framework;
 pub(crate) mod import_forms;
 mod layout_forms;
 pub(crate) mod link_forms;
-pub(crate) mod marks_bleed;
 #[cfg(test)]
 mod link_tests;
+pub(crate) mod marks_bleed;
 mod object_format;
 mod options;
 pub(crate) mod paragraph_forms;
@@ -142,6 +142,8 @@ pub struct Dialog {
     #[cfg(unix)]
     #[serde(skip)]
     print_queue: print_controls::QueueDraft,
+    #[serde(skip)]
+    print_printers: print_controls::PrinterDraft,
 }
 
 impl Dialog {
@@ -263,6 +265,7 @@ impl Dialog {
             print_driver: Default::default(),
             #[cfg(unix)]
             print_queue: Default::default(),
+            print_printers: Default::default(),
         }
     }
     /// A new queue starts with no driver settings and no refusal from the old one.
@@ -278,14 +281,9 @@ impl Dialog {
     pub(crate) fn set_field(&mut self, key: &str, value: Value) -> bool {
         let before =
             (self.id == "findChange" && matches!(key, "scope" | "story" | "mode")).then(|| (find_mode(self) == "object", find_change_params(self)));
-        if self.id == print_dialog::ID && self.fields.get(key) != Some(&value) {
-            if key == "printer" {
-                print_dialog::forget_printer(self);
-            }
-            // A refusal is about the settings as they were.
-            self.fields.remove("status");
-            self.fields.remove("statusSection");
-            self.announce_status = false;
+        let print_edit = self.id == print_dialog::ID && !matches!(key, "section" | "status") && self.fields.get(key) != Some(&value);
+        if print_edit && key == "printer" {
+            print_dialog::leave_printer(self);
         }
         if self.id == "applyParent" && matches!(key, "parent" | "pages") && self.fields.get(key) != Some(&value) {
             self.fields.remove("status");
@@ -306,6 +304,9 @@ impl Dialog {
             _ => {
                 self.fields.insert(key.into(), value);
             }
+        }
+        if print_edit {
+            print_dialog::edited(self);
         }
         before.is_some_and(|(object, params)| {
             object != (find_mode(self) == "object") || !designcraft_engine::cmd::same_find_domain(&params, &find_change_params(self))

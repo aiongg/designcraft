@@ -1,10 +1,12 @@
 //! A print PDF of page rasters written row by row, for plates and proofs too large to hold whole.
 //!
-//! [`gray_pdf`](super::gray_pdf) and [`rgb_pdf`](super::rgb_pdf) take a page's pixels at once. A
+//! [`gray_pdf`](super::gray_pdf) takes a page's pixels at once. A
 //! [`RasterRows`] compresses the rows it is given and keeps only the result, so a page needs the
 //! memory of the rows at hand, and one of screened dots a bit per pixel.
 
-use std::io::Write as _;
+use std::cell::Cell;
+use std::io::{self, Write};
+use std::rc::Rc;
 
 use flate2::Compression;
 use flate2::write::ZlibEncoder;
@@ -47,19 +49,88 @@ impl RasterSpace {
     }
 }
 
+/// How much compressed raster data may be held, counted over every page made with a clone of it.
+#[derive(Clone, Debug)]
+pub struct RasterBudget(Rc<Spent>);
+
+#[derive(Debug)]
+struct Spent {
+    limit: usize,
+    held: Cell<usize>,
+    passed: Cell<bool>,
+}
+
+impl RasterBudget {
+    /// A budget of `limit` bytes.
+    pub fn new(limit: usize) -> Self {
+        Self(Rc::new(Spent { limit, held: Cell::new(0), passed: Cell::new(false) }))
+    }
+
+    /// Whether a page was refused because the limit would have been passed.
+    pub fn passed(&self) -> bool {
+        self.0.passed.get()
+    }
+
+    fn charge(&self, bytes: usize) -> bool {
+        let held = self.0.held.get().checked_add(bytes).filter(|held| *held <= self.0.limit);
+        match held {
+            Some(held) => self.0.held.set(held),
+            None => self.0.passed.set(true),
+        }
+        held.is_some()
+    }
+}
+
+/// Compressed data, counted before it is stored and until it is dropped.
+struct Held {
+    data: Vec<u8>,
+    budget: RasterBudget,
+}
+
+impl Held {
+    /// The data, which stays counted.
+    fn keep(mut self) -> Vec<u8> {
+        std::mem::take(&mut self.data)
+    }
+}
+
+impl Drop for Held {
+    fn drop(&mut self) {
+        let held = &self.budget.0.held;
+        held.set(held.get().saturating_sub(self.data.len()));
+    }
+}
+
+impl Write for Held {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        if !self.budget.charge(bytes.len()) {
+            return Err(io::Error::other("the limit for pictures is reached"));
+        }
+        self.data.extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
 /// One page's raster while its rows arrive, from the top.
 pub struct RasterRows {
     width: u32,
     row_bytes: usize,
     rows: usize,
     space: RasterSpace,
-    data: ZlibEncoder<Vec<u8>>,
+    data: ZlibEncoder<Held>,
+    budget: RasterBudget,
 }
 
 impl RasterRows {
-    pub fn new(width: u32, space: RasterSpace) -> Result<Self> {
+    /// A raster whose compressed rows count towards `budget`, also once it is a page.
+    pub fn new(width: u32, space: RasterSpace, budget: &RasterBudget) -> Result<Self> {
         let row_bytes = space.row_bytes(width).filter(|bytes| *bytes > 0).ok_or_else(|| PdfError::Write("a page raster has no width".into()))?;
-        Ok(Self { width, row_bytes, rows: 0, space, data: ZlibEncoder::new(Vec::new(), Compression::fast()) })
+        let data = Held { data: Vec::new(), budget: budget.clone() };
+        Ok(Self { width, row_bytes, rows: 0, space, data: ZlibEncoder::new(data, Compression::fast()), budget: budget.clone() })
     }
 
     /// Adds whole rows.
@@ -67,10 +138,26 @@ impl RasterRows {
         if !rows.len().is_multiple_of(self.row_bytes) {
             return Err(PdfError::Write("a page raster's rows are not whole".into()));
         }
-        self.data.write_all(rows).map_err(|e| PdfError::Write(e.to_string()))?;
+        self.data.write_all(rows).map_err(|e| failed(&self.budget, &e))?;
         self.rows += rows.len() / self.row_bytes;
         Ok(())
     }
+}
+
+/// The error for data that couldn't be compressed or stored.
+fn failed(budget: &RasterBudget, error: &io::Error) -> PdfError {
+    if budget.passed() {
+        PdfError::Unsupported(format!("the pages printed as pictures would pass {} of compressed data", size(budget.0.limit)))
+    } else {
+        PdfError::Write(error.to_string())
+    }
+}
+
+/// `bytes` in the largest unit that divides it.
+fn size(bytes: usize) -> String {
+    let units = [(1 << 30, "GiB"), (1 << 20, "MiB"), (1 << 10, "KiB")];
+    let unit = units.into_iter().find(|(unit, _)| bytes >= *unit && bytes.is_multiple_of(*unit));
+    unit.map_or_else(|| format!("{bytes} bytes"), |(unit, name)| format!("{} {name}", bytes / unit))
 }
 
 /// How a page's raster is turned over on its page, which keeps its size.
@@ -110,14 +197,14 @@ impl RasterPdf {
 
     /// Adds a page of `points` filled by `raster`.
     pub fn page(&mut self, (width, height): (f64, f64), raster: RasterRows, mirror: Mirror) -> Result<()> {
-        let RasterRows { width: columns, rows, space, data, .. } = raster;
+        let RasterRows { width: columns, rows, space, data, budget, .. } = raster;
         if rows == 0 {
             return Err(PdfError::Write("a page raster has no rows".into()));
         }
         if ![width, height].iter().all(|side| side.is_finite() && *side > 0.0) {
             return Err(PdfError::Write("a raster page has no size".into()));
         }
-        let data = data.finish().map_err(|e| PdfError::Write(e.to_string()))?;
+        let data = data.finish().map_err(|e| failed(&budget, &e))?.keep();
         let page = self.offsets.len() + 1;
         self.object(
             page,
@@ -194,6 +281,10 @@ fn number(value: f64) -> String {
 mod tests {
     use super::*;
 
+    fn plenty() -> RasterBudget {
+        RasterBudget::new(1 << 20)
+    }
+
     /// Page `index` of `pdf` drawn four pixels a point, and a point's grey on it.
     fn drawn(pdf: &[u8], index: usize) -> impl Fn(f32, f32) -> u8 {
         let doc = craft_pdf::open_slice(pdf, None).unwrap();
@@ -211,10 +302,10 @@ mod tests {
         let mut pdf = RasterPdf::default();
         let mut expected = Vec::new();
         for (horizontal, vertical) in [(false, false), (true, false), (false, true), (true, true)] {
-            let mut gray = RasterRows::new(8, RasterSpace::Gray).unwrap();
+            let mut gray = RasterRows::new(8, RasterSpace::Gray, &plenty()).unwrap();
             gray.push(&[0, 0, 0, 0, 255, 255, 255, 255]).unwrap();
             gray.push(&[[0, 0, 0, 0, 255, 255, 255, 255], [255; 8], [255; 8]].concat()).unwrap();
-            let mut bits = RasterRows::new(8, RasterSpace::Bilevel).unwrap();
+            let mut bits = RasterRows::new(8, RasterSpace::Bilevel, &plenty()).unwrap();
             bits.push(&[0x0F, 0x0F, 0xFF]).unwrap();
             bits.push(&[0xFF]).unwrap();
             for raster in [gray, bits] {
@@ -232,12 +323,37 @@ mod tests {
         }
     }
 
+    /// Rows that don't compress stop at the limit while they arrive; a dropped raster gives its room back, a page keeps it.
+    #[test]
+    fn a_budget_stops_the_rows_that_would_pass_it() {
+        // The high bytes of a linear congruential generator: nothing for the compressor to find.
+        let mut state = 1_u32;
+        let noise: Vec<u8> = std::iter::repeat_with(|| {
+            state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            (state >> 24) as u8
+        })
+        .take(64 << 10)
+        .collect();
+        let budget = RasterBudget::new(100 << 10);
+        let raster = || {
+            let mut rows = RasterRows::new(64, RasterSpace::Gray, &budget).unwrap();
+            noise.chunks(4 << 10).try_for_each(|part| rows.push(part)).map(|()| rows)
+        };
+        drop(raster().unwrap());
+        let mut pdf = RasterPdf::default();
+        pdf.page((10.0, 10.0), raster().unwrap(), Mirror::default()).unwrap();
+        assert!(!budget.passed());
+        let refused = raster().err().unwrap().to_string();
+        assert!(budget.passed() && refused.contains("100 KiB"), "{refused}");
+        assert!(budget.0.held.get() <= 100 << 10);
+    }
+
     #[test]
     fn rows_that_are_not_whole_and_pages_without_any_are_refused() {
-        assert!(RasterRows::new(0, RasterSpace::Gray).is_err());
-        assert!(RasterRows::new(4, RasterSpace::Cmyk).unwrap().push(&[0; 15]).is_err());
+        assert!(RasterRows::new(0, RasterSpace::Gray, &plenty()).is_err());
+        assert!(RasterRows::new(4, RasterSpace::Cmyk, &plenty()).unwrap().push(&[0; 15]).is_err());
         let mut pdf = RasterPdf::default();
-        assert!(pdf.page((10.0, 10.0), RasterRows::new(4, RasterSpace::Rgb).unwrap(), Mirror::default()).is_err());
+        assert!(pdf.page((10.0, 10.0), RasterRows::new(4, RasterSpace::Rgb, &plenty()).unwrap(), Mirror::default()).is_err());
         assert_eq!(pdf.finish("Empty"), Err(PdfError::NoPages));
     }
 }

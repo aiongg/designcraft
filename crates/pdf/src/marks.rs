@@ -140,8 +140,7 @@ fn fitted(text: &str, size: f64, max: f64) -> String {
     let face = FontDb::global().face(designcraft_fonts::FALLBACK_FAMILY, "Regular");
     let em = size / face.upem;
     let advances = |text: &str| -> Vec<(usize, f64)> {
-        let mut glyphs: Vec<_> =
-            designcraft_fonts::shape(&face, text, &[], |c| c).iter().map(|g| (g.cluster, f64::from(g.x_advance) * em)).collect();
+        let mut glyphs: Vec<_> = designcraft_fonts::shape(&face, text, &[], |c| c).iter().map(|g| (g.cluster, f64::from(g.x_advance) * em)).collect();
         // In reading order, whichever way the text runs.
         glyphs.sort_by_key(|(at, _)| *at);
         glyphs

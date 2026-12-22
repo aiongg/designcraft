@@ -1029,7 +1029,7 @@ mod tests {
         let english = "Choose at least one layout.";
         let mut app = kit::app(1, false);
         app.ui.language = "de".into();
-        app.ui.dialog = Some(Dialog::new("print", json!({"range": "layouts", "layouts": []})));
+        app.ui.dialog = Some(crate::dialogs::print_dialog::draft(&mut app, json!({"range": "layouts", "layouts": []})));
         assert!(crate::dialogs::confirm(&mut app).is_err(), "OK is refused");
         let german = crate::i18n::tr("de", english);
         assert_ne!(german, english, "the catalog has a German row");

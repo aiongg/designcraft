@@ -8,15 +8,15 @@
 use std::ops::ControlFlow;
 
 use craft_cms::Intent;
-use craft_prepress::{Band, CmsConversion, Fallback, Ink, InkId, InkSet, MAX_BANDED_PIXELS, Options, Output, Plates, Spot};
+use craft_prepress::{Band, CmsConversion, Ink, InkId, InkSet, MAX_BANDED_PIXELS, Options, Output, Plates, Spot};
 use designcraft_color::cms;
 use designcraft_doc::Document;
 use designcraft_pdf::inks::InkKind;
-use designcraft_pdf::{DOCUMENT_CMYK, Mirror, RasterPdf, RasterRows, RasterSpace};
+use designcraft_pdf::{DOCUMENT_CMYK, Mirror, RasterBudget, RasterPdf, RasterRows, RasterSpace};
 use serde_json::{Value, json};
 
 use super::super::color::ColorMode;
-use super::super::grayscale::luma;
+use super::super::grayscale::{luma, page_name};
 use super::{Film, JobInk, PIXELS_PER_CELL, Pages, Separation, same_ink};
 use crate::halftone::Screen;
 use crate::separations::{lowered, printing_condition};
@@ -30,6 +30,8 @@ pub(crate) struct Made {
     pub(crate) pdf: Option<Vec<u8>>,
     /// How many pages `pdf` has.
     pub(crate) pages: usize,
+    /// For each page of `pdf`, the index of the job's page it was made of.
+    pub(crate) sources: Vec<usize>,
     /// What `file.print` reports of each page of the job, for plates and proofs.
     pub(crate) reports: Vec<Value>,
     pub(crate) warnings: Vec<String>,
@@ -78,6 +80,8 @@ pub(crate) struct PlateMaker<'a> {
     pub(crate) inks: &'a [JobInk],
     /// The CMYK destination of Composite CMYK, and whether the press's numbers stay as they are.
     pub(crate) destination: Option<(&'a str, bool)>,
+    /// What the pages' compressed data counts towards.
+    pub(crate) budget: &'a RasterBudget,
 }
 
 impl PlateMaker<'_> {
@@ -87,9 +91,9 @@ impl PlateMaker<'_> {
         let (fallback, _) = printing_condition(&cms::for_document(&self.doc.color_profiles));
         let options = Options { overprint: true, fallback };
         let mut out = RasterPdf::default();
-        let (mut reports, mut warnings) = (Vec::new(), Vec::new());
+        let (mut reports, mut warnings, mut sources) = (Vec::new(), Vec::new(), Vec::new());
         for (index, points) in sizes.into_iter().enumerate() {
-            let name = names.get(index).cloned().unwrap_or_else(|| (index + 1).to_string());
+            let name = page_name(names, index);
             let mut sink = PageSink::new(self, press(pdf, index, &options)?);
             // Bands reach the sink from the top down and unscreened. A step that changes them, as
             // trapping does, goes between: it may hold bands back, if it hands on every one, in
@@ -102,6 +106,7 @@ impl PlateMaker<'_> {
             .map_err(|e| format!("page {name} can't be separated: {e}"))?;
             sunk.map_err(|e| format!("page {name}: {e}"))?;
             let done = sink.finish(&mut out, points).map_err(|e| format!("page {name}: {e}"))?;
+            sources.resize(out.pages(), index);
             for warning in done.warnings {
                 let warning = format!("page {name} {warning}");
                 if !warnings.contains(&warning) {
@@ -115,7 +120,7 @@ impl PlateMaker<'_> {
         }
         let pages = out.pages();
         let pdf = if pages == 0 { None } else { Some(out.finish(title).map_err(|e| e.to_string())?) };
-        Ok(Made { pdf, pages, reports, warnings })
+        Ok(Made { pdf, pages, sources, reports, warnings })
     }
 }
 
@@ -177,7 +182,8 @@ impl<'a> PageSink<'a> {
             Pages::Plates | Pages::Proof => PagePlates::new(self.maker.doc, self.maker.inks, &plates.inks),
             Pages::Composite | Pages::Overprint => PagePlates::default(),
         };
-        let raster = |space| RasterRows::new(plates.width, space).map_err(|e| e.to_string());
+        let budget = self.maker.budget;
+        let raster = |space| RasterRows::new(plates.width, space, budget).map_err(|e| e.to_string());
         let picture = match pages {
             Pages::Composite | Pages::Plates => None,
             Pages::Proof | Pages::Overprint => {

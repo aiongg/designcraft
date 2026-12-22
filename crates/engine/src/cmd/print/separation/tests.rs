@@ -7,7 +7,7 @@ use designcraft_doc::build::NewDocument;
 use designcraft_doc::{Document, OutputKind};
 use serde_json::{Value, json};
 
-use super::super::run::print_with;
+use super::super::run::{print_with, print_within};
 use super::plates::PagePlates;
 use super::{Film, Separation};
 use crate::Session;
@@ -206,6 +206,50 @@ fn inked(pdf: &[u8], page: usize, (x, y): (f64, f64)) -> (f64, Vec<u8>) {
     (cut.iter().map(|v| 1.0 - f64::from(*v) / 255.0).sum::<f64>() / cut.len() as f64, cut)
 }
 
+/// Every kind of picture page counts towards one limit over all jobs. The page that would pass it is named, nothing is
+/// sent, and a dry run stops there too where it makes the pages.
+#[test]
+fn a_print_stops_at_the_page_whose_pictures_pass_the_limit() {
+    let mut s = session(1);
+    // A picture that doesn't compress, on both pages.
+    let mut state = 1_u32;
+    let noise = image::RgbImage::from_fn(180, 120, |_, _| {
+        state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        image::Rgb([(state >> 24) as u8, (state >> 16) as u8, (state >> 8) as u8])
+    });
+    let mut png = Vec::new();
+    noise.write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).unwrap();
+    let frame = s.execute("frame.create", &json!({"rect": [0, 0, PAGE.0, PAGE.1], "content": "graphic"})).unwrap()["id"].clone();
+    s.execute("file.place", &json!({"base64": crate::cmd::base64_encode(&png), "name": "noise.png", "frame": frame})).unwrap();
+    s.execute("object.fit", &json!({"ids": [frame], "mode": "fitContentToFrame"})).unwrap();
+    s.execute("layout.pages.duplicateSpread", &json!({"spread": 0})).unwrap();
+    for (what, help, dry_makes_pages) in [
+        (json!({"colorMode": "separations", "plateResolution": 150}), "fewer inks", true),
+        (json!({"colorMode": "separations", "plateResolution": 150, "separationsOutput": "proof"}), "`plateResolution`", true),
+        (json!({"colorMode": "rgb", "plateResolution": 150, "simulateOverprint": true}), "`plateResolution`", true),
+        (json!({"asBitmap": true, "bitmapResolution": 72}), "`bitmapResolution`", true),
+        (json!({"colorMode": "gray"}), "fewer pages", false),
+    ] {
+        let mut sent = 0;
+        let mut within = |limit: usize, more: Value| {
+            let mut p = what.clone();
+            p.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+            print_within(&mut s, &p, craft_print::backend(), limit, |_, _| {
+                sent += 1;
+                Ok(String::new())
+            })
+        };
+        let bytes = within(usize::MAX, json!({})).unwrap()["bytes"].as_u64().unwrap() as usize;
+        assert!(within(bytes * 2, json!({})).is_ok(), "{what}");
+        for jobs in [json!({}), json!({"pagesPerJob": 1})] {
+            let refused = within(bytes * 3 / 4, jobs).unwrap_err().to_string();
+            assert!(refused.contains("page 2:") && refused.contains(help) && !refused.contains("jobs"), "{what}: {refused}");
+        }
+        assert_eq!(within(bytes * 3 / 4, json!({"dryRun": true})).is_err(), dry_makes_pages, "{what}");
+        assert_eq!(sent, 2, "only the two whole prints are sent: {what}");
+    }
+}
+
 /// S08, S10.
 #[test]
 fn an_ink_with_a_frequency_prints_as_dots_of_its_tint() {
@@ -228,7 +272,7 @@ fn an_ink_with_a_frequency_prints_as_dots_of_its_tint() {
     assert!(printed(&mut s, job).0 == pdf, "the same screens give the same plates");
 
     let screened = |lpi: f64| json!({"colorMode": "separations", "dryRun": true, "inks": [{"ink": "Cyan", "frequency": lpi}]});
-    assert!(refusal(&mut s, screened(400.0)).contains("`frequency` 400 lpi is too high for 600 dpi"));
+    assert!(refusal(&mut s, screened(400.0)).contains("`inks.frequency` 400 lpi is too high for 600 dpi"));
     assert!(refusal(&mut s, screened(5.0)).contains("from 10 to 400"));
     assert!(mentions(&s.execute("file.print", &screened(200.0)).unwrap(), "fewer than 17 grey levels"));
     // Twelve inches across is more than the renderer draws at 2400 dpi.

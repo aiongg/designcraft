@@ -134,7 +134,16 @@ mod tests {
     fn what_marks_bleed_and_slug_cannot_be_is_refused() {
         let mut hostile = Vec::new();
         for key in ["bleed", "slug"] {
-            for v in [json!("yes"), json!({}), json!(-1), json!(433), json!([1, 2, 3]), json!([-1, 0, 0, 0]), json!([0, 0, 0, 1e300]), json!([1, 2, 3, "4"])] {
+            for v in [
+                json!("yes"),
+                json!({}),
+                json!(-1),
+                json!(433),
+                json!([1, 2, 3]),
+                json!([-1, 0, 0, 0]),
+                json!([0, 0, 0, 1e300]),
+                json!([1, 2, 3, "4"]),
+            ] {
                 hostile.push((key.to_owned(), json!({ key: v })));
             }
             hostile.push((key.to_owned(), json!({ key: vec![1; 1000] })));
