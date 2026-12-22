@@ -145,7 +145,7 @@ fn a_failed_export_follows_a_renamed_flattener_preset() {
     let mut request = request(json!({"flatten": "Client A"}));
     request.dialog = Some(Dialog::new("pdfExport", json!({"flatten": "Client A"})));
     let document = uid(&app);
-    app.exports.failed.push(FailedRun::of(&Run { id: 99, request, path: "a.pdf".into(), document }));
+    app.exports.failed.push(FailedRun::of(&Run { id: 99, request, path: "a.pdf".into(), document, files: Vec::new() }));
     app.run("preset.rename", json!({"kind": "flattener", "name": "Client A", "newName": "Client B"})).unwrap();
     let kept = &app.exports.failed[0].request;
     assert_eq!((&kept.params["flatten"], kept.dialog.as_ref().unwrap().s("flatten").as_str()), (&json!("Client B"), "Client B"));

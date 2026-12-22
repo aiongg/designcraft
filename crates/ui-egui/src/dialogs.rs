@@ -5565,30 +5565,33 @@ fn confirm_footnote_options(app: &mut DesignApp, d: Dialog) -> Result<Value, Str
     app.run("footnote.options", p)
 }
 
+/// Insert Cross-Reference's OK.
+fn confirm_insert_xref(app: &mut DesignApp, d: Dialog) -> Result<Value, String> {
+    let format = d.s("format");
+    let target = d.s("target");
+    // The destination has to be the kind Link To shows: a target kept from the other kind (the user switched Link To
+    // after picking, or the list it was picked from is empty) is no destination.
+    let anchors = d.s("linkTo") == "anchor";
+    let params = match target.split_once(':') {
+        Some(("a", id)) if anchors => json!({"anchor": id.parse::<u64>().unwrap_or(0), "format": format}),
+        Some((sid, pi)) if sid != "a" && !anchors => {
+            json!({"story": sid.parse::<u64>().unwrap_or(0), "para": pi.parse::<u64>().unwrap_or(0), "format": format})
+        }
+        _ => {
+            let mut d = d;
+            let wanted = if anchors { "Choose a text anchor." } else { "Choose a destination paragraph." };
+            d.fields.insert("status".into(), json!(wanted));
+            app.ui.dialog = Some(d);
+            return Err("no destination chosen".into());
+        }
+    };
+    app.run("xref.insert", params)
+}
+
 /// One slice of the dialogs' Apply; later slices take the ids this one doesn't.
 fn confirm_part6(app: &mut DesignApp, d: Dialog) -> Result<Value, String> {
     match d.id.as_str() {
-        "insertXref" => {
-            let format = d.s("format");
-            let target = d.s("target");
-            // The destination has to be the kind Link To shows: a target kept from the other kind (the user switched Link To
-            // after picking, or the list it was picked from is empty) is no destination.
-            let anchors = d.s("linkTo") == "anchor";
-            let params = match target.split_once(':') {
-                Some(("a", id)) if anchors => json!({"anchor": id.parse::<u64>().unwrap_or(0), "format": format}),
-                Some((sid, pi)) if sid != "a" && !anchors => {
-                    json!({"story": sid.parse::<u64>().unwrap_or(0), "para": pi.parse::<u64>().unwrap_or(0), "format": format})
-                }
-                _ => {
-                    let mut d = d.clone();
-                    let wanted = if anchors { "Choose a text anchor." } else { "Choose a destination paragraph." };
-                    d.fields.insert("status".into(), json!(wanted));
-                    app.ui.dialog = Some(d);
-                    return Err("no destination chosen".into());
-                }
-            };
-            app.run("xref.insert", params)
-        }
+        "insertXref" => confirm_insert_xref(app, d),
         "footnoteOptions" => confirm_footnote_options(app, d),
         "alert" => Ok(Value::Null),
         export::QUIT | export::CLOSE | export::PROGRESS | export::DETAILS => export::confirm(app, &d),

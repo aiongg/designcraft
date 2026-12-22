@@ -30,8 +30,8 @@ use context::{
 };
 pub use context::{ContextMenu, ContextPlace, context_menu};
 #[cfg(test)]
-pub(crate) use export::export_epub;
-pub(crate) use export::{export_pdf, image_command, image_export_summary, image_files, is_image_command, print_booklet, refusal};
+pub(crate) use export::{export_epub, export_pdf};
+pub(crate) use export::{image_command, image_export_summary, image_files, is_image_command, print_booklet, refusal};
 pub(crate) use invoke::close_document_now;
 pub use invoke::{activate, activate_native, close_document};
 #[cfg(not(target_arch = "wasm32"))]

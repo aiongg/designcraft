@@ -2,6 +2,7 @@
 //! drafts the native bodies edit; OK and Cancel go through the host's `confirm` and `cancel`, so the files written and the
 //! settings kept are what the native windows produced.
 
+#[cfg(target_arch = "wasm32")]
 use super::find_forms::picker;
 use super::frame_forms::{captioned, check, field, select, text, text_chars};
 use super::framework::Form;
