@@ -206,7 +206,7 @@ fn text_frame_options(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Optio
 
 /// The least height of the Text Frame Options pages, as the native dialog's fixed height (one more row for a
 /// non-rectangular frame's Inset): the pages keep the tallest page's height on top of it.
-const TEXT_FRAME_PAGE_HEIGHT: f32 = 330.0;
+const TEXT_FRAME_PAGE_HEIGHT: f32 = 370.0;
 /// The most a page's measured height counts for: a run in a room narrower than the dialog's, where the text wraps, does
 /// not stretch the pages.
 const TEXT_FRAME_PAGE_MOST: f32 = 560.0;
@@ -965,6 +965,74 @@ mod tests {
         h.state_mut().run("edit.undo", json!({})).unwrap();
         let o = frame_options(&h, id);
         assert_eq!((o.column_rule, o.inset), (false, [0.0; 4]), "Undo takes the whole dialog back");
+    }
+
+    fn shown_number(h: &Harness<'_, DesignApp>) -> Option<String> {
+        h.get_by_role_and_label(Role::TextInput, "Number:").value()
+    }
+
+    /// Flexible Width takes a Width and a Maximum. A Maximum below Width goes back to Width, which the dialog says, and a
+    /// Width of nothing goes back to the one before. The number to read is the one OK gives the frame.
+    #[test]
+    fn flexible_width_takes_a_maximum_no_less_than_its_width() {
+        let (mut app, id) = app_with_text_frame();
+        crate::menus::activate(&mut app, "object.textFrameOptions", &Value::Null);
+        let mut h = harness(app);
+        let undo = undo_steps(&h);
+        pick(&mut h, "Columns:", "Flexible Width");
+        assert!(dialog(&h).m("columnMaxWidth") > dialog(&h).m("columnWidth"), "a first maximum");
+        type_in(&mut h, Role::TextInput, "Width:", "80 pt");
+        type_in(&mut h, Role::TextInput, "Maximum:", "60 pt");
+        assert_eq!(dialog(&h).m("columnMaxWidth"), Some(80.0));
+        assert_eq!(dialog(&h).s("status"), MAXIMUM_BELOW_WIDTH);
+        assert!(h.get_by_role_and_label(Role::TextInput, "Maximum:").is_focused(), "the field has the focus again");
+        type_in(&mut h, Role::TextInput, "Maximum:", "120 pt");
+        assert_eq!(dialog(&h).s("status"), "");
+        type_in(&mut h, Role::TextInput, "Width:", "0");
+        assert_eq!(dialog(&h).m("columnWidth"), Some(80.0));
+        let number = shown_number(&h);
+        click(&mut h, Role::Button, "OK");
+        assert!(h.state().ui.dialog.is_none(), "OK closes the dialog");
+        let o = frame_options(&h, id);
+        assert_eq!((o.columns_kind, o.column_width, o.column_max_width), (ColumnsKind::FlexibleWidth, 80.0, 120.0));
+        assert!(o.columns > 1);
+        assert_eq!(number, Some(o.columns.to_string()));
+        assert_eq!(undo_steps(&h), undo + 1);
+    }
+
+    /// Fields in which the selected frames differ are blank, and each frame keeps its own value of those left alone.
+    #[test]
+    fn fields_in_which_the_frames_differ_stay_each_frames_own() {
+        let (mut app, a) = app_with_text_frame();
+        let b = app.run("frame.create", json!({"rect": [36, 300, 336, 500], "content": "text", "text": "Hello"})).unwrap()["id"].as_u64().unwrap();
+        app.run("object.textFrameOptions", json!({"ids": [a.0], "columns": 2, "gutter": 10, "balanceColumns": true, "columnRuleType": "dashed"}))
+            .unwrap();
+        app.run("object.textFrameOptions", json!({"ids": [b], "columns": 3, "gutter": 10, "inset": 4})).unwrap();
+        app.run("selection.set", json!({"ids": [a.0, b]})).unwrap();
+        let b = designcraft_doc::ItemId(b);
+        crate::menus::activate(&mut app, "object.textFrameOptions", &Value::Null);
+        let mut h = harness(app);
+        let before = [frame_options(&h, a), frame_options(&h, b)];
+        let undo = undo_steps(&h);
+        assert_eq!((dialog(&h).s("columns"), dialog(&h).m("gutter")), (String::new(), Some(10.0)));
+        assert!(dialog(&h).fields["balanceColumns"].is_null(), "neither on nor off");
+        type_in(&mut h, Role::TextInput, "Gutter:", "18 pt");
+        click(&mut h, Role::Button, "OK");
+        for (id, was) in [a, b].into_iter().zip(before) {
+            assert_eq!(frame_options(&h, id), TextFrameOptions { gutter: 18.0, ..was });
+        }
+        assert_eq!(undo_steps(&h), undo + 1);
+    }
+
+    /// Without a text frame in the selection the dialog stays closed, and the status line says what to select.
+    #[test]
+    fn text_frame_options_without_a_text_frame_say_what_to_select() {
+        let (mut app, _) = app_with_text_frame();
+        let shape = app.run("frame.create", json!({"rect": [36, 300, 136, 400]})).unwrap()["id"].clone();
+        app.run("selection.set", json!({"ids": [shape]})).unwrap();
+        crate::menus::activate(&mut app, "object.textFrameOptions", &Value::Null);
+        assert!(app.ui.dialog.is_none());
+        assert_eq!(app.ui.status, "Select a text frame.");
     }
 
     /// Regression: with Preview on the page shows the draft, and Cancel puts the frame back without an undo step.

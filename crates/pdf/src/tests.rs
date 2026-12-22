@@ -7,6 +7,8 @@ use designcraft_geom::Rect;
 
 use crate::*;
 
+mod frame_columns;
+
 fn doc_with_text(text: &str) -> Document {
     let mut d = Document::new(&NewDocument { pages: 2, ..NewDocument::default() });
     let lid = d.default_layer();
