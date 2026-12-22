@@ -3,19 +3,14 @@
 //! (`cmd::export::flatten`) follows [`plan_spread`], and Window › Output › Flattener Preview and
 //! `file.flattenerPreview` show [`preview_spread`], so the preview is what export does.
 
+mod presets;
+
 use std::collections::HashSet;
 
 use designcraft_doc::{Document, Item, ItemId, SpreadRef};
 use designcraft_geom::Rect;
 
-/// The flattener presets (Edit › Transparency Flattener Presets): High, Medium and Low
-/// Resolution, in ppi.
-pub const PRESETS: &[(&str, f64)] = &[("high", 300.0), ("medium", 150.0), ("low", 72.0)];
-
-/// The resolution of flattener preset `name`.
-pub fn preset_ppi(name: &str) -> Option<f64> {
-    PRESETS.iter().find(|(n, _)| *n == name).map(|(_, ppi)| *ppi)
-}
+pub use presets::{PRESETS, builtin, preset_ppi, resolve};
 
 /// The largest image, in pixels, the flattener renders for one object; a larger area keeps its
 /// transparency.
