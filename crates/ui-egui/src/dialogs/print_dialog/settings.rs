@@ -3,8 +3,8 @@
 //! differ from the stored ones and none when they are the same.
 //!
 //! A stored member this build doesn't know or refuses (from a later version, or a profile that isn't
-//! loaded here) stays in the document until the user changes the control it belongs to. The draft
-//! lists those members in [`KEPT`].
+//! loaded here) stays in the document until the user changes the control it belongs to. So does the
+//! choice of guides, as a job takes its guides from the canvas. The draft lists those members in [`KEPT`].
 
 use designcraft_doc::OutputKind;
 use designcraft_engine::Session;
@@ -27,7 +27,8 @@ pub(super) const KEPT: &str = "keptSettings";
 ///   way to a mode that converts;
 /// - Paper Size names a size (`paper`) or the queue's own paper (`media`, which is never stored);
 /// - Scaling is `scaling` or, with percentages, `scale`;
-/// - Scale To Fit, tiles and thumbnails turn each other off.
+/// - Scale To Fit, tiles and thumbnails turn each other off;
+/// - the check box of `guides` says whether they print, not which.
 fn controls(params: &Value, key: &str) -> Value {
     match key {
         "colorMode" | "grayscale" | "colorManagement" => json!([params["colorMode"], params["colorManagement"]]),
@@ -38,6 +39,7 @@ fn controls(params: &Value, key: &str) -> Value {
             let fits = params["scale"].is_null() && params["scaling"] != "exact";
             json!([params["tile"], params["thumbnails"], fits])
         }
+        "guides" => json!(!params["guides"].is_null()),
         _ => params[key].clone(),
     }
 }
@@ -49,12 +51,16 @@ pub(super) fn recall(app: &mut DesignApp, d: &mut Dialog) {
     let Some(stored) = stored["settings"].as_object() else { return };
     let (usable, refused) = usable(&app.session, stored);
     print_seed(d, &Value::Object(usable));
+    let shown = print_params(d);
+    let guides = stored.contains_key("guides").then_some("guides");
+    let keys = refused.iter().map(|(key, _)| key.as_str()).chain(guides);
+    let kept: Map<String, Value> = keys.map(|key| (key.to_owned(), controls(&shown, key))).collect();
+    if !kept.is_empty() {
+        d.fields.insert(KEPT.into(), Value::Object(kept));
+    }
     if refused.is_empty() {
         return;
     }
-    let shown = print_params(d);
-    let kept: Map<String, Value> = refused.iter().map(|(key, _)| (key.clone(), controls(&shown, key))).collect();
-    d.fields.insert(KEPT.into(), Value::Object(kept));
     let whys: Vec<&str> = refused.iter().map(|(_, why)| why.as_str()).collect();
     let said = "Some saved print settings could not be used here. They stay saved with the document until you change them: {message}";
     super::say(d, crate::i18n::tr(&app.ui.language, said).replace("{message}", &whys.join("; ")));

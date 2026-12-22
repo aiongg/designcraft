@@ -78,6 +78,7 @@ pub(super) fn draw_guides(
         app.session.active().map(|st| st.selection.guides.iter().copied().collect()).unwrap_or_default();
     // Only what reaches into the view is painted: a spread or a page out of view adds no shapes.
     let clip = painter.clip_rect();
+    let shown = app.ui.shown_guides();
     for slot in &layout.slots {
         let Some(sp) = doc.spread(slot.spread) else { continue };
         let slot_clip = xf.rect(slot.pasteboard).intersect(clip);
@@ -86,18 +87,18 @@ pub(super) fn draw_guides(
         }
         let painter = painter.with_clip_rect(slot_clip);
         let shows = |r: DRect| in_view(xf, slot_clip, slot.xf.transform_rect_bbox(r), GUIDE_MARGIN);
-        if app.ui.guides {
+        if shown.rulers {
             draw_bleed_and_slug(&painter, xf, doc, slot, sp, slot_clip);
         }
         let pasteboard = slot.xf.inverse().transform_rect_bbox(slot.pasteboard);
         for (pi, p) in sp.pages.iter().enumerate() {
             let pr = p.bounds();
             draw_parent_overlay(&painter, xf, doc, slot, pi, p, pr);
-            if !app.ui.guides {
+            if !shown.rulers {
                 continue;
             }
             if shows(pr.union(p.margin_rect())) {
-                draw_page_grids(&painter, xf, doc, slot, p, pr, app.ui.baseline_grid);
+                draw_page_grids(&painter, xf, doc, slot, p, pr, shown.baseline_grid);
             }
             let cx = GuideCtx { painter: &painter, xf, doc, slot, pasteboard, clip: slot_clip };
             draw_page_guides(&cx, (pi, p, pr), moving, &selection);
