@@ -23,6 +23,8 @@ mod compose_using;
 mod distribute_locks;
 mod export_page_input;
 mod find_codes;
+#[cfg(not(target_arch = "wasm32"))]
+mod find_color;
 mod find_footnotes;
 mod find_objects;
 mod find_scope;

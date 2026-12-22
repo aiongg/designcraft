@@ -641,12 +641,32 @@ impl Request {
             }
         }
         if !selected {
+            self.change_paragraph_ends(d, within, paint);
             done.left_paragraphs = self.paragraphs(d);
             if !self.styles && self.criteria.is_empty() && self.scope != Scope::Selection {
                 done.left_styles = self.style_uses(d).len() as u64;
             }
         }
         Ok(done)
+    }
+
+    /// Gives the paragraph ends that have the color themselves the new one: they show nothing, so they are no use, but
+    /// text typed there would have it, and the swatch would stay in use.
+    fn change_paragraph_ends(&self, d: &mut Document, within: Option<&Within>, paint: &Paint) {
+        for t in document_targets(d).into_iter().filter(|_| self.text) {
+            let Some(r) = within.map_or(Some(t.2.clone()), |w| w.clip(&t)) else { continue };
+            let Some(st) = d.text_story(t.0, t.1) else { continue };
+            let mut ends = Vec::new();
+            for (run, format) in st.runs().filter(|(run, _)| run.start < r.end && r.start < run.end) {
+                if format.over.fill.as_ref() == Some(&self.from) {
+                    let text = st.text.get(run.clone()).unwrap_or_default();
+                    ends.extend(text.match_indices('\n').map(|(at, _)| run.start + at).filter(|at| r.contains(at)));
+                }
+            }
+            if let Some(st) = d.text_story_mut(t.0, t.1).filter(|_| !ends.is_empty()) {
+                ends.into_iter().for_each(|at| st.format_chars(at..at + 1, |f| TextColor::Fill.set(&mut f.over, &paint.to)));
+            }
+        }
     }
 
     /// Changes the objects among `uses`, but for the locked ones.
