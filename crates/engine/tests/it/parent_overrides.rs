@@ -321,6 +321,24 @@ fn deleting_the_parent_item_or_applying_another_parent_ends_the_following() {
     assert!(before == *doc(&s));
 }
 
+/// A parent item moved to the other side of a facing parent takes its override to the other page, which hides it from then
+/// on. Not an override that has a place of its own.
+#[test]
+fn a_parent_item_that_changes_sides_takes_its_override_along() {
+    for by in [612, 640] {
+        let mut s = session(5, true);
+        let bar = rect(&mut s, &on_parent(), [100, 100, 200, 160]);
+        let copies = [1, 3].map(|page| ids(&run(&mut s, OVERRIDE, json!({"page": page})))[0]);
+        run(&mut s, "transform.move", json!({"ids": [copies[1].0], "dx": 0, "dy": 50}));
+        run(&mut s, "transform.move", json!({"ids": [bar.0], "dx": by, "dy": 0}));
+        assert_eq!(item(&s, copies[0]).bounds(), item(&s, bar).bounds(), "moved by {by}");
+        assert_eq!((doc(&s).page(1).unwrap().overridden.len(), doc(&s).page(2).unwrap().overridden.as_slice()), (0, [bar].as_slice()));
+        assert_eq!(item(&s, copies[1]).bounds().x0, 100.0);
+        assert_eq!(follows(&s, copies[1]), all_but(&["transform"]));
+        doc(&s).check().unwrap();
+    }
+}
+
 /// Duplicating an override makes an ordinary object; a duplicated page keeps an override that follows.
 #[test]
 fn copies_of_an_override_are_ordinary_objects_except_on_a_copied_page() {

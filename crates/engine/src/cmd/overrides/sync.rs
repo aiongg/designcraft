@@ -11,7 +11,13 @@ use crate::cmd::object::{copy_inside, refill_story};
 /// Whether an edit that turned `before` into `d` can have changed the parent item of an override.
 pub(crate) fn needed(d: &Document, before: &Document) -> bool {
     let has = |sp: &Arc<Spread>| sp.items.has_any(ItemFlags::OVERRIDE) || sp.pages.iter().any(|pg| !pg.overridden.is_empty());
-    d.spreads.iter().chain(&d.parents).any(has) && (parents_differ(d, before) || d.stories.any_diff(&before.stories, |_, _, _| true))
+    d.spreads.iter().chain(&d.parents).any(has) && (parents_differ(d, before) || parent_text_differs(d, before))
+}
+
+fn parent_text_differs(d: &Document, before: &Document) -> bool {
+    let all = || d.parents.iter().flat_map(|sp| sp.items.iter()).flat_map(|it| d.stories_in(it)).collect::<HashSet<StoryId>>();
+    let mut texts = None;
+    d.stories.any_diff(&before.stories, |id, _, _| texts.get_or_insert_with(all).contains(&id))
 }
 
 fn parents_differ(d: &Document, before: &Document) -> bool {
@@ -130,7 +136,7 @@ impl<'a> Pass<'a> {
         let mut follows = Vec::new();
         for group in groups.iter().copied() {
             // An edit that did the same to both, such as a swatch's new name, leaves the copy as it was to the user.
-            let same = d.same_as_parent(&copy, place, group);
+            let same = d.same_as_parent(&copy, place, group) && (group != FollowGroup::Transform || !changes_page(d, &copy, place));
             let untouched = match &was {
                 Some(was) => self.before.follows(was, group) && (same || d.follows(&copy, group)),
                 None => d.follows(&copy, group),
@@ -185,6 +191,11 @@ impl<'a> Pass<'a> {
 
 fn parent_item(d: &Document, (si, k): (usize, usize)) -> Option<&Arc<Item>> {
     d.parents.get(si)?.items.get(k)
+}
+
+/// Whether the parent item at `place` shows on another page of the spread than its override `copy` is for.
+fn changes_page(d: &Document, copy: &OverrideCopy, place: (usize, usize)) -> bool {
+    copy.page.and_then(|page| d.override_place(copy.loc.spread, page, place)).is_some_and(|(to, _)| Some(to) != copy.page)
 }
 
 /// The parent item `copy` overrides shows on page `to` of the spread now, no more on page `from`.
