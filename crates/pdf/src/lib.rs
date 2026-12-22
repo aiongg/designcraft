@@ -324,6 +324,9 @@ pub struct PdfOptions {
     /// Soft drop shadows are drawn in the inks of their own colour, not as RGB images of the objects:
     /// for a PDF that plates are made from. PDF/X-1a always does.
     pub ink_shadows: bool,
+    /// The intent every colour and image converts with into an Output destination, except an image
+    /// with an intent of its own; `None` takes the document's intents.
+    pub conversion_intent: Option<designcraft_color::cms::Intent>,
     /// Flate-compress content streams.
     pub compress: bool,
     /// Title for the metadata; `None` = the document title.
@@ -413,6 +416,7 @@ impl Default for PdfOptions {
             scope: ExportScope::default(),
             guides: PrintedGuides::default(),
             text_black: None,
+            conversion_intent: None,
             ink_shadows: false,
             compress: true,
             title: None,

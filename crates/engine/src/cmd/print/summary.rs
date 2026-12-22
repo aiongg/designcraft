@@ -378,6 +378,21 @@ fn lines_graphics(cx: &SummaryCx<'_>) -> Result<Vec<Line>> {
 /// have no lines unless the printer is chosen to.
 fn lines_color_management(cx: &SummaryCx<'_>) -> Result<Vec<Line>> {
     let colors = cx.colors;
+    if let Some(proof) = &colors.proof {
+        let handling = if colors.handling == Handling::App { "DesignCraft" } else { "Printer" };
+        let mut lines = vec![Line::new("source", "Print", "Proof")];
+        lines.push(match proof.setup.target.profile() {
+            Some(name) => Line::named("proofDevice", "Device to Simulate", name),
+            None => Line::new("proofDevice", "Device to Simulate", proof.setup.target.label()),
+        });
+        let settings = proof.setup.parts().into_iter().skip(1).collect::<Vec<_>>();
+        if !settings.is_empty() {
+            lines.push(Line::new("proofCondition", "Proof condition", settings.join(", ")));
+        }
+        lines.push(Line::new("proofResolution", "Resolution", format!("{} dpi", proof.dpi)));
+        lines.push(Line::new("colorHandling", "Color handling", handling));
+        return Ok(lines);
+    }
     if colors.mode == ColorMode::Unchanged && colors.handling == Handling::App {
         return Ok(Vec::new());
     }

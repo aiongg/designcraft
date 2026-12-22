@@ -599,6 +599,7 @@ pub struct UiState {
     pub relink_search_folder: bool,
     /// View › Proof Colors and View › Proof Setup.
     pub proof_colors: bool,
+    #[serde(with = "prefs::saved_proof")]
     pub proof_setup: designcraft_color::cms::ProofSetup,
     /// Edit › Spelling › Dynamic Spelling: misspelled words underlined on the canvas.
     pub dynamic_spelling: bool,

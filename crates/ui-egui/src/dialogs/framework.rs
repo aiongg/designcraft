@@ -52,6 +52,9 @@ pub(crate) struct Form {
     pub(crate) fixed_size: bool,
     /// What the dialog asks, for its accessible description.
     pub(crate) description: Option<fn(&DesignApp, &Dialog) -> String>,
+    /// Why the draft can't be accepted, in the interface language: the accept button is disabled with the reason and
+    /// Enter does nothing. The form shows the reason too.
+    pub(crate) blocked: Option<fn(&DesignApp, &Dialog) -> Option<String>>,
 }
 
 impl Form {
@@ -69,6 +72,7 @@ impl Form {
             initial_focus: None,
             fixed_size: false,
             description: None,
+            blocked: None,
         }
     }
 
@@ -119,6 +123,11 @@ impl Form {
 
     pub(crate) const fn description(mut self, description: fn(&DesignApp, &Dialog) -> String) -> Self {
         self.description = Some(description);
+        self
+    }
+
+    pub(crate) const fn blocked(mut self, blocked: fn(&DesignApp, &Dialog) -> Option<String>) -> Self {
+        self.blocked = Some(blocked);
         self
     }
 }
@@ -320,6 +329,7 @@ pub(crate) fn form(id: &str) -> Option<Form> {
         "assignProfiles" => Some(super::colormgmt_forms::ASSIGN_PROFILES),
         "imageColorSettings" => Some(super::colormgmt_forms::IMAGE_COLOR_SETTINGS),
         "profileAlert" => Some(super::colormgmt_forms::PROFILE_ALERT),
+        super::proof_form::ID => Some(super::proof_form::FORM),
         "documentSetup" => Some(super::document_forms::DOCUMENT_SETUP),
         "adjustLayout" => Some(super::document_forms::ADJUST_LAYOUT),
         "fileInfo" => Some(super::document_forms::FILE_INFO),
@@ -402,8 +412,13 @@ pub(crate) fn show(app: &mut DesignApp, ctx: &egui::Context, form: Form, enabled
     let (ok, cancel) = super::footer_labels(app, &d);
     let lang = app.ui.language.clone();
     let tr = |s: &str| crate::i18n::tr(&lang, s).trim().to_owned();
-    let accepts = enabled && form.accepts.is_none_or(|accepts| accepts(&d));
-    let mut buttons = vec![FooterButton::new(tr(&ok), DialogRole::Accept).enabled(accepts).stays_open(true)];
+    let blocked = form.blocked.and_then(|blocked| blocked(app, &d));
+    let accepts = enabled && blocked.is_none() && form.accepts.is_none_or(|accepts| accepts(&d));
+    let mut accept = FooterButton::new(tr(&ok), DialogRole::Accept).enabled(accepts).stays_open(true);
+    if let Some(reason) = blocked {
+        accept = accept.disabled_reason(reason);
+    }
+    let mut buttons = vec![accept];
     if super::has_cancel(&d) {
         buttons.push(FooterButton::new(tr(cancel), DialogRole::Cancel).enabled(enabled));
     }

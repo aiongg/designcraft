@@ -6,7 +6,9 @@
 //! [`PRINT_SECTIONS`] and one file here; a new one needs both and nothing else.
 
 use craft_ui::patterns::form_dialogs::Param;
-use designcraft_engine::cmd::{DEFAULT_PRINT_BITMAP_RESOLUTION, DEFAULT_PRINT_OUTPUT_RESOLUTION, DEFAULT_PRINT_PLATE_RESOLUTION};
+use designcraft_engine::cmd::{
+    DEFAULT_PRINT_BITMAP_RESOLUTION, DEFAULT_PRINT_OUTPUT_RESOLUTION, DEFAULT_PRINT_PLATE_RESOLUTION, DEFAULT_PRINT_PROOF_RESOLUTION, proof_json,
+};
 use serde_json::{Map, Value, json};
 
 use super::{Dialog, link_forms, page_numbering_param};
@@ -178,6 +180,8 @@ pub(super) fn defaults() -> Value {
         "flip": "none",
         "negative": false,
         "simulateOverprint": false,
+        "printSource": "document",
+        "proofResolution": DEFAULT_PRINT_PROOF_RESOLUTION,
         "compressImages": false,
         "sendData": "all",
         "outputResolution": DEFAULT_PRINT_OUTPUT_RESOLUTION,
@@ -203,6 +207,8 @@ pub(crate) fn draft(app: &mut DesignApp, given: Value) -> Dialog {
     // The printer's name is checked once the spooler has listed its queues.
     d.fields.insert("printer".into(), json!(app.ui.print_printer));
     super::marks_bleed::open(&mut d, app.session.active().map(|st| &*st.doc));
+    // What choosing Proof starts with, unless a condition is stored with the document.
+    d.fields.insert(color::CONDITION.into(), proof_json(&app.ui.proof_setup));
     settings::recall(app, &mut d);
     general::note_current_page(app, &mut d);
     if let Some(spec) = section(&app.ui.print_section).filter(|spec| (spec.shown)(app, &d)) {
@@ -248,6 +254,24 @@ pub(crate) fn open_command(app: &mut DesignApp, p: &Value) -> Result<Value, Stri
 fn document<'a>(app: &'a DesignApp, d: &Dialog) -> Option<&'a designcraft_engine::DocState> {
     let key = crate::object_style_dialog::document_key(app);
     app.session.active().filter(|_| d.fields.get(DOCUMENT) == Some(&key))
+}
+
+/// Shows the draft `d` again after a dialog that took its place. When its document was closed meanwhile the draft is
+/// dropped, and the status line says so.
+pub(super) fn give_back(app: &mut DesignApp, d: Dialog) {
+    let uid = d.fields.get(DOCUMENT).and_then(|key| key.get(0)).and_then(Value::as_u64);
+    if app.session.documents().iter().any(|st| Some(st.uid) == uid) {
+        app.ui.dialog = Some(d);
+    } else {
+        let said = crate::i18n::tr(&app.ui.language, "Print closed: its document is no longer open.").to_owned();
+        app.status_announced(said);
+    }
+}
+
+/// Gives the draft `d` the condition its proof prints with.
+pub(super) fn set_proof(d: &mut Dialog, condition: Value) {
+    d.fields.insert(color::CONDITION.into(), condition);
+    edited(d);
 }
 
 /// Refuses for a draft whose document isn't the active one ([`document`]).

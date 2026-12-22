@@ -82,9 +82,14 @@ pub mod prefs;
 mod prepress;
 mod presets;
 mod print;
+mod proof;
 /// The name an `output.destination` or a printer profile gives the document's own CMYK.
 pub use designcraft_pdf::DOCUMENT_CMYK;
 pub use print::bitmap::{BITMAP_RESOLUTIONS as PRINT_BITMAP_RESOLUTIONS, DEFAULT_BITMAP_RESOLUTION as DEFAULT_PRINT_BITMAP_RESOLUTION};
+pub use print::color::proof::{
+    CMYK_NUMBERS as PRINT_PROOF_CMYK_NUMBERS, DEFAULT_PROOF_RESOLUTION as DEFAULT_PRINT_PROOF_RESOLUTION, PICTURES as PRINT_PROOF_PICTURES,
+    PROOF_RESOLUTIONS as PRINT_PROOF_RESOLUTIONS, RGB_NUMBERS as PRINT_PROOF_RGB_NUMBERS,
+};
 pub use print::color::{DOUBLE_CONVERSION as PRINT_DOUBLE_CONVERSION, check_print_colors};
 pub use print::graphics::{
     DEFAULT_OUTPUT_RESOLUTION as DEFAULT_PRINT_OUTPUT_RESOLUTION, OUTPUT_RESOLUTIONS as PRINT_OUTPUT_RESOLUTIONS, check_print_graphics,
@@ -103,6 +108,7 @@ pub use print::separation::{
     DEFAULT_PLATE_RESOLUTION as DEFAULT_PRINT_PLATE_RESOLUTION, PLATE_RESOLUTIONS as PRINT_PLATE_RESOLUTIONS,
     SCREEN_FREQUENCIES as PRINT_SCREEN_FREQUENCIES, SCREEN_PRESETS as PRINT_SCREEN_PRESETS, check_print_separations,
 };
+pub use proof::{PROOF_KEYS, PROOF_NEEDS_COLOR_MANAGEMENT, proof_condition, proof_json};
 pub use style::{edit_swatches, swatch_files};
 mod qr;
 pub mod reference;
@@ -278,6 +284,7 @@ pub fn command_specs() -> &'static [CommandSpec] {
         v.extend(buttons::specs());
         v.extend(captions::specs());
         v.extend(colorsettings::specs());
+        v.extend(proof::specs());
         v.extend(imagecolor::specs());
         v.extend(color_theme::specs());
         v.extend(changes::specs());

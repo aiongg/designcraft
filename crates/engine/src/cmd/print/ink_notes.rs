@@ -20,6 +20,7 @@ use crate::{Result, Session};
 pub(super) fn of_job(s: &Session, doc: &Arc<Document>, p: &Value, colors: &ColorPlan, opts: &PdfOptions, jobs: &JobList) -> Result<OutputGuidance> {
     let pictures = Separation::parse("file.print", p)?.pages != Pages::Composite
         || colors.mode == ColorMode::Gray
+        || colors.proof.is_some()
         || bitmap::resolution("file.print", p)?.is_some();
     if pictures {
         return Ok(OutputGuidance::default());

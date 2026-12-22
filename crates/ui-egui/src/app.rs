@@ -283,6 +283,7 @@ impl DesignApp {
             }
             self.session.sync_color();
         }
+        crate::soft_proof::announce_missing_profile(self);
         // Documents opened before the settings were applied (from the command line) have Detect
         // Edges outlines traced under the defaults.
         self.session.refresh_outlines();

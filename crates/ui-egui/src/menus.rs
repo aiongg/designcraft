@@ -48,6 +48,7 @@ pub use state::{
     checked, default_shortcut, enabled, menu_enabled, menu_item_enabled, native_key_equivalent, native_menu_enabled, shortcut_label, shortcut_of,
     shortcut_text, tool_shortcut_label,
 };
+pub use state::menu_row_refusal;
 pub use tables::{CLASSIC_GROUPS, MENUS, TYPOGRAPHY_GROUPS, WORKSPACES, workspace_groups};
 pub use tree::{
     APPEARANCE, AppMenuItem, MAC_APP_MENU, OPEN_RECENT, all_menu_items, appearance_items, has_shown_item, menu_key, menu_tree, native_label,

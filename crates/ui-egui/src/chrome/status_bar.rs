@@ -181,6 +181,7 @@ mod framework {
         let page_box = crate::canvas::page_box(app);
         let errors = if has_doc { panels::preflight_errors(app, ui.ctx()) } else { None };
         let status = app.ui.status.clone();
+        let proof = crate::soft_proof::status_label(app);
         let mut asks: Vec<Ask> = Vec::new();
         let preflight_count = match errors {
             // The active document's first check hasn't ended.
@@ -276,6 +277,11 @@ mod framework {
                         asks.push(Ask::Preflight);
                     }
                 });
+                if let Some(proof) = &proof {
+                    Divider::vertical().show(ui);
+                    Text::new(proof.clone()).role(TypeRole::Caption).show(ui);
+                    Divider::vertical().show(ui);
+                }
                 Text::new(status.clone()).role(TypeRole::Caption).shade(Shade::Muted).sizing(Sizing::FillWidth).show(ui);
             });
         });

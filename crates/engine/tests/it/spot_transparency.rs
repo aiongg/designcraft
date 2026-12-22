@@ -197,6 +197,7 @@ fn jobs_warn_until_their_settings_protect_them() {
         (json!({"colorMode": "rgb"}), (false, true)),
         (json!({"colorMode": "gray"}), (false, false)),
         (json!({"asBitmap": true, "bitmapResolution": 72}), (false, false)),
+        (json!({"colorManagement": {"source": "proof", "proof": {}}, "proofResolution": 72}), (false, false)),
         (json!({"colorMode": "separations", "plateResolution": 150}), (false, false)),
     ] {
         let mut dry = p.clone();

@@ -3,6 +3,7 @@
 use serde_json::Value;
 
 use super::color::ColorMode;
+use super::color::proof::prints_proof;
 use super::separation::asks_for_proof;
 use crate::Result;
 use crate::cmd::{bad, str_param};
@@ -107,6 +108,9 @@ pub(crate) fn build_job(id: &str, p: &Value, title: String, backend: Option<craf
     }
     let mut job = craft_print::Job { printer, copies, collate, duplex, scaling, title, options, ..craft_print::Job::default() };
     mode.request(&mut job, asks_for_proof(id, p)?);
+    if prints_proof(p) {
+        job.set_output_color(Some(craft_print::OutputColor::Color));
+    }
     Ok(job)
 }
 

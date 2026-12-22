@@ -333,6 +333,15 @@ fn simulate_overprint_in_the_documents_cmyk_keeps_its_numbers() {
     assert!(yellow > 120 && black < 120, "Gold is mostly yellow: {:?}", tints(GOLD));
 }
 
+/// A proof that keeps the document's CMYK numbers is made from the plates, spot inks included.
+#[test]
+fn a_proof_from_the_plates_shows_spot_inks() {
+    let mut s = four_inks();
+    let proof = json!({"source": "proof", "proof": {"preserveCmyk": true}});
+    let seen = Seen::new(&printed(&mut s, json!({"colorManagement": proof, "proofResolution": 72})).0, 0);
+    assert!(!seen.paper(GOLD) && !seen.paper(CYAN) && seen.paper(PAPER), "{:?} {:?} {:?}", seen.at(GOLD), seen.at(CYAN), seen.at(PAPER));
+}
+
 /// A varnish is a clear coating: no picture of the inks together shows it, and it keeps its plate.
 #[test]
 fn pictures_of_the_plates_leave_a_varnish_clear() {

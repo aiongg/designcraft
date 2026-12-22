@@ -15,8 +15,6 @@ mod cell_options_form;
 pub(crate) mod char_sections;
 mod color_forms;
 pub(crate) mod colormgmt_forms;
-#[cfg(test)]
-pub(crate) use color_forms::COLOR_SETTINGS_LOCK;
 mod command_form;
 pub mod delete_swatch;
 pub(crate) mod document_forms;
@@ -43,6 +41,7 @@ pub(crate) mod paragraph_forms;
 pub(crate) mod preferences;
 pub(crate) mod print_controls;
 pub(crate) mod print_dialog;
+pub(crate) mod proof_form;
 pub(crate) mod relink_forms;
 pub(crate) mod special_codes;
 mod special_forms;
@@ -316,6 +315,7 @@ impl Dialog {
                     diagonal.insert(k.into(), value);
                 }
             }
+            _ if self.id == proof_form::ID => proof_form::edit(self, key, value),
             _ => {
                 self.fields.insert(key.into(), value);
             }
@@ -3717,6 +3717,7 @@ pub(crate) fn dialog_title(app: &DesignApp, d: &Dialog) -> String {
         "colorSettings" => crate::i18n::tr(&app.ui.language, "Color Settings"),
         "assignProfiles" => crate::i18n::tr(&app.ui.language, "Assign Profiles"),
         "imageColorSettings" => crate::i18n::tr(&app.ui.language, "Image Color Settings"),
+        proof_form::ID => crate::i18n::tr(&app.ui.language, "Customize Proof Condition"),
         "profileAlert" => crate::i18n::tr(&app.ui.language, colormgmt_forms::profile_alert_title(d)),
         "layerOptions" => crate::i18n::tr(&app.ui.language, "Object Layer Options"),
         "colorPicker" => crate::i18n::tr(&app.ui.language, "Color Picker"),
@@ -4221,6 +4222,9 @@ pub fn cancel(app: &mut DesignApp) {
     }
     if let Some(d) = d.as_ref().filter(|d| d.id == crate::presets_dialog::ID) {
         crate::presets_dialog::closed(app, d);
+    }
+    if let Some(print) = d.as_mut().filter(|d| d.id == proof_form::ID).and_then(|d| d.held.take()) {
+        print_dialog::give_back(app, *print);
     }
     crate::new_document::end_preview(app);
     if let Some(d) = d.as_mut()
@@ -4867,6 +4871,7 @@ fn confirm_part3(app: &mut DesignApp, d: Dialog) -> Result<Value, String> {
         }
         "assignProfiles" => colormgmt_forms::confirm_assign_profiles(app, d),
         "imageColorSettings" => colormgmt_forms::confirm_image_color_settings(app, d),
+        proof_form::ID => proof_form::confirm(app, d),
         "profileAlert" => colormgmt_forms::confirm_profile_alert(app, d),
         "contactSheet" => {
             let result = (|| {

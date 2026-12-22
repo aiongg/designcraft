@@ -48,7 +48,7 @@ const RENAMED: &[(&str, &str)] = &[("printDialog.done", "Save")];
 
 /// Draft fields that no row has under their own name: the hosted dialog gets the others. The printer options' rows have
 /// one key each ([`advanced::row_key`]).
-const OWN_FIELDS: [&str; 13] = [
+const OWN_FIELDS: [&str; 14] = [
     "driverOptions",
     "printers",
     "defaultPrinter",
@@ -61,6 +61,7 @@ const OWN_FIELDS: [&str; 13] = [
     DOCUMENT,
     PRINTER_CHOSEN,
     settings::KEPT,
+    color::CONDITION,
     preview::SHEET,
 ];
 

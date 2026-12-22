@@ -125,7 +125,7 @@ impl PlateMaker<'_> {
 }
 
 /// The press page `index` of `pdf` is separated for.
-fn press(pdf: &[u8], index: usize, options: &Options) -> Result<CmsConversion> {
+pub(in crate::cmd::print) fn press(pdf: &[u8], index: usize, options: &Options) -> Result<CmsConversion> {
     let profile = craft_prepress::press_profile(pdf, index, options).map_err(|e| e.to_string())?;
     profile.map_or_else(|| Ok(CmsConversion::fogra39()), |profile| CmsConversion::from_profile(profile).map_err(|e| e.to_string()))
 }
@@ -307,7 +307,7 @@ impl<'a> PageSink<'a> {
 }
 
 /// Mixes the inks of plates as they print, in the colours of a composite.
-enum Mixer {
+pub(in crate::cmd::print) enum Mixer {
     /// sRGB.
     Rgb(CmsConversion),
     /// The luma of sRGB, as Composite Gray's; inverted for a negative.
@@ -319,7 +319,13 @@ enum Mixer {
 }
 
 impl Mixer {
-    fn new(mode: ColorMode, film: Film, press: CmsConversion, inks: &InkSet, destination: Option<(&str, bool)>) -> Result<Self> {
+    pub(in crate::cmd::print) fn new(
+        mode: ColorMode,
+        film: Film,
+        press: CmsConversion,
+        inks: &InkSet,
+        destination: Option<(&str, bool)>,
+    ) -> Result<Self> {
         match mode {
             ColorMode::Rgb | ColorMode::Unchanged | ColorMode::Separations => return Ok(Self::Rgb(press)),
             ColorMode::Gray => return Ok(Self::Gray(press, film)),
@@ -346,7 +352,7 @@ impl Mixer {
     }
 
     /// The samples of `plates` with the inks `shown` marks.
-    fn mix(&self, plates: &Plates, shown: &[bool]) -> Result<Vec<u8>> {
+    pub(in crate::cmd::print) fn mix(&self, plates: &Plates, shown: &[bool]) -> Result<Vec<u8>> {
         let samples = match self {
             Self::Rgb(press) => plates.composite(shown, press),
             Self::Gray(press, film) => {
@@ -373,12 +379,12 @@ fn ramp(spot: &Spot, press: &Output) -> Vec<[u8; 4]> {
     tints.composite_to(&[], press).as_chunks::<4>().0.to_vec()
 }
 
-/// The process plates' own numbers, with the spot plates `shown` marks printed over them: inks add, as
-/// [`Plates::composite_to`] adds them.
+/// The process plates' own numbers, with the spot plates `shown` marks printed over them, and those past its
+/// end: inks add, as [`Plates::composite_to`] adds them.
 fn press_numbers(plates: &Plates, ramps: &[(InkId, Vec<[u8; 4]>)], shown: &[bool]) -> Vec<u8> {
     let [Some(c), Some(m), Some(y), Some(k)] = craft_prepress::Process::ALL.map(|p| plates.plane(InkId::process(p))) else { return Vec::new() };
     let mut out: Vec<[u8; 4]> = c.iter().zip(m).zip(y).zip(k).map(|(((c, m), y), k)| [*c, *m, *y, *k]).collect();
-    for (id, ramp) in ramps.iter().filter(|(id, _)| shown.get(id.index()).copied().unwrap_or(false)) {
+    for (id, ramp) in ramps.iter().filter(|(id, _)| shown.get(id.index()).copied().unwrap_or(true)) {
         let Some(plane) = plates.plane(*id) else { continue };
         for (pixel, tint) in out.iter_mut().zip(plane).filter(|(_, tint)| **tint > 0) {
             let Some(ink) = ramp.get(usize::from(*tint)) else { continue };

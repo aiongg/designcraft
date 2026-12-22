@@ -14,7 +14,9 @@ use serde_json::{Map, Value, json};
 use super::bool_opt;
 use crate::Result;
 use crate::cmd::{bad, export, str_param};
+use proof::PrintProof;
 
+pub(crate) mod proof;
 #[cfg(not(target_arch = "wasm32"))]
 mod send;
 #[cfg(test)]
@@ -133,6 +135,8 @@ pub(crate) struct ColorPlan {
     from_plates: bool,
     /// Transparent areas of those pages become RGB pictures before their plates are made.
     loses_inks: bool,
+    /// The proof printed instead of the document.
+    pub(crate) proof: Option<PrintProof>,
 }
 
 impl ColorPlan {
@@ -154,12 +158,12 @@ impl ColorPlan {
         }
         let text_as_black = bool_opt(id, p, "textAsBlack", false)?;
         let none = Map::new();
+        const KEYS: [&str; 6] = ["handling", "profile", "preserveRgb", "preserveCmyk", "source", "proof"];
         let management = match p.get("colorManagement") {
             None | Some(Value::Null) => &none,
             Some(Value::Object(m)) => m,
-            Some(v) => return Err(bad(id, format!("bad `colorManagement`: {v} (an object with handling, profile, preserveRgb and preserveCmyk)"))),
+            Some(v) => return Err(bad(id, format!("bad `colorManagement`: {v} (an object with {})", KEYS.join(", ")))),
         };
-        const KEYS: [&str; 4] = ["handling", "profile", "preserveRgb", "preserveCmyk"];
         if let Some(k) = management.keys().find(|k| !KEYS.contains(&k.as_str())) {
             return Err(bad(id, format!("unknown `colorManagement.{k}` (one of {})", KEYS.join(", "))));
         }
@@ -187,7 +191,9 @@ impl ColorPlan {
             }
         }
         if let Some(name) = profile {
-            check_profile(id, name, mode, handling)?;
+            // A proof prints RGB pictures with colours left unchanged too.
+            let printed = if mode == ColorMode::Unchanged && proof::prints_proof(p) { ColorMode::Rgb } else { mode };
+            check_profile(id, name, printed, handling)?;
         }
         export::output_param(id, p)?;
         if mode.converts() && names_conversion(p.get("output")) {
@@ -199,6 +205,7 @@ impl ColorPlan {
                 ),
             ));
         }
+        let proof = PrintProof::parse(id, p, management, mode)?;
         let [preserve_rgb, preserve_cmyk] = preserve;
         let preserve = match mode {
             ColorMode::Rgb => preserve_rgb,
@@ -209,11 +216,12 @@ impl ColorPlan {
             None | Some(Value::Null) => None,
             Some(_) => Some(bool_opt(id, p, "allSpotsToProcess", false)?),
         };
-        let from_plates = mode == ColorMode::Separations || bool_opt(id, p, "simulateOverprint", false)?;
+        let from_plates =
+            mode == ColorMode::Separations || bool_opt(id, p, "simulateOverprint", false)? || proof.as_ref().is_some_and(PrintProof::keeps_inks);
         // PDF/X-1a is flattened in its inks.
         let flattened = p.get("flatten").is_some_and(|v| !matches!(v, Value::Null | Value::Bool(false)));
         let loses_inks = from_plates && flattened && str_param(p, "standard").and_then(Standard::parse) != Some(Standard::PdfX1a);
-        Ok(Self { mode, handling, text_as_black, profile: profile.map(str::to_string), preserve, all_spots, from_plates, loses_inks })
+        Ok(Self { mode, handling, text_as_black, profile: profile.map(str::to_string), preserve, all_spots, from_plates, loses_inks, proof })
     }
 
     /// The colours the mode's pages come out in, with their destination; `None` when nothing
@@ -229,12 +237,18 @@ impl ColorPlan {
 
     /// The Output conversion of the job's PDF; `None` when the job's own `output` applies.
     fn output(&self) -> Option<(ColorConversion, &str)> {
+        if let Some(proof) = &self.proof {
+            return Some(proof.conversion());
+        }
         self.converted().filter(|_| !self.from_plates)
     }
 
     /// The conversion of the pages sent and its destination, for a job whose PDF is written with `opts`: none when the PDF
     /// standard leaves the conversion out.
     pub(crate) fn written<'a>(&'a self, opts: &'a PdfOptions) -> (ColorConversion, &'a str) {
+        if self.proof.is_some() {
+            return (ColorConversion::Destination, cms::SRGB);
+        }
         let mixed = self.converted().filter(|_| self.from_plates);
         mixed.unwrap_or((conversion(opts), opts.output.destination.as_str()))
     }
@@ -283,6 +297,7 @@ impl ColorPlan {
         if self.converts_twice() {
             out.push(DOUBLE_CONVERSION);
         }
+        out.extend(self.proof.iter().flat_map(PrintProof::warnings));
         if self.mode == ColorMode::Gray {
             out.push(GRAY_PAGES);
         }
@@ -293,9 +308,9 @@ impl ColorPlan {
     }
 
     /// Whether DesignCraft converts the colours, so a printer that manages colour would convert
-    /// them again.
+    /// them again. A proof needs the printer to convert its sRGB pictures.
     fn converts_twice(&self) -> bool {
-        self.handling == Handling::App && self.mode != ColorMode::Unchanged
+        self.handling == Handling::App && self.mode != ColorMode::Unchanged && self.proof.is_none()
     }
 }
 
@@ -374,10 +389,12 @@ pub(super) fn profiles() -> Value {
 ///   `output.destination`, without a mode beside it, replaces a stored converting mode;
 /// - a printer profile belongs to the mode it was stored with;
 /// - with `handling: "printer"` given, the stored profile and preserve choices don't apply;
-/// - Flip, Negative and Simulate Overprint belong to the modes that take them.
+/// - Flip, Negative and Simulate Overprint belong to the modes that take them;
+/// - a stored proof and what it can't be printed with: see [`proof::settle_stored`].
 ///
 /// Keys of `given` that disagree with each other stay as they are, for the command to refuse.
 pub(crate) fn settle_stored(base: &mut Map<String, Value>, given: &Map<String, Value>) {
+    proof::settle_stored(base, given);
     let before = choice(base);
     let names_mode = given.get("colorMode").is_some_and(|v| !v.is_null());
     let to_gray = given.get("grayscale") == Some(&Value::Bool(true));

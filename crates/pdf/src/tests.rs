@@ -3571,6 +3571,7 @@ fn text_black_changes_only_visible_text() {
         let mut d = doc_with_text("Link");
         d.swatches.push(Swatch::color("Blue", blue));
         d.swatches.push(Swatch::color("White", Color::rgb(1.0, 1.0, 1.0)));
+        d.swatches.push(Swatch::color("Lab White", Color::lab(100.0, 0.0, 0.0)));
         let mut gradient = designcraft_color::Gradient::default();
         gradient.stops[1].color = blue;
         d.swatches.push(Swatch { name: "Fade".into(), value: SwatchValue::Gradient { gradient }, locked: false, named: true, hidden: false, imported: false });
@@ -3591,7 +3592,7 @@ fn text_black_changes_only_visible_text() {
         plain.swatches.push(Swatch::color("K", black));
         assert_eq!(export(&d, Some(black)), export(&plain, None), "{swatch} text is black");
     }
-    for swatch in ["White", designcraft_color::swatch::PAPER, designcraft_color::swatch::NONE] {
+    for swatch in ["White", "Lab White", designcraft_color::swatch::PAPER, designcraft_color::swatch::NONE] {
         let d = doc(swatch);
         assert_eq!(export(&d, Some(black)), export(&d, None), "{swatch} text stays");
     }

@@ -8,6 +8,7 @@ use designcraft_pdf::PdfOptions;
 use serde_json::{Value, json};
 
 use super::super::{bitmap, paper::SheetKeys};
+use super::proof::PrintProof;
 use super::{ColorMode, ColorPlan, destination};
 use crate::{Result, Session};
 
@@ -23,6 +24,8 @@ impl ColorPlan {
     /// The job's PDF of `doc` for params `p` ([`Self::apply`]'s). Guides have no plate to print on.
     pub(crate) fn export(&self, s: &Session, doc: &Arc<Document>, p: &Value) -> Result<designcraft_pdf::ExportReport> {
         let doc = self.document(doc);
+        let inks = self.proof.as_ref().filter(|proof| proof.keeps_inks());
+        let intent = inks.map(|proof| designcraft_color::cms::for_document(&doc.color_profiles).proof_intent(&proof.setup));
         let pictures = self.mode == ColorMode::Gray || bitmap::resolution("file.print", p)?.is_some();
         // Pages drawn onto sheets leave their form fields behind, so the frames show their text themselves.
         let on_sheets = SheetKeys::parse("file.print", p)?.active();
@@ -30,6 +33,7 @@ impl ColorPlan {
             opts.text_black = self.text_black(opts, pictures);
             opts.form_fields = !on_sheets;
             opts.ink_shadows = self.from_plates;
+            opts.conversion_intent = intent;
             if self.mode == ColorMode::Separations {
                 opts.guides = Default::default();
             }
@@ -41,12 +45,17 @@ impl ColorPlan {
     /// PDF standard leaves the conversion out.
     pub(crate) fn describe(&self, doc: &Document, opts: &PdfOptions) -> Value {
         let (conversion, name) = self.written(opts);
-        json!({
+        let mut out = json!({
+            "source": "document",
             "mode": self.mode.id(),
             "handling": self.handling.id(),
             "destination": destination(doc, conversion, name),
             "conversion": conversion.id(),
             "textAsBlack": self.text_as_black,
-        })
+        });
+        if let (Some(out), Some(Value::Object(proof))) = (out.as_object_mut(), self.proof.as_ref().map(PrintProof::describe)) {
+            out.extend(proof);
+        }
+        out
     }
 }
