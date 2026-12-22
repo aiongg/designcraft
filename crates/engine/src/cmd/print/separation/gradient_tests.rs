@@ -128,6 +128,10 @@ struct Inks {
     converted: Vec<&'static str>,
     all: bool,
     off: Vec<&'static str>,
+    /// The spots painted solid on the second page only.
+    away: Vec<&'static str>,
+    /// The spot plates the first page has, by what is painted on it.
+    sheet: Vec<&'static str>,
 }
 
 fn inks(dice: &mut Dice) -> Inks {
@@ -145,6 +149,8 @@ fn inks(dice: &mut Dice) -> Inks {
             _ => {}
         }
     }
+    // Their values are known without a solid to measure.
+    inks.away = ["Gold", "Silver"].into_iter().filter(|_| dice.below(2) == 0).collect();
     inks
 }
 
@@ -174,10 +180,24 @@ impl Inks {
         if converted { Printed::Converted(end) } else { Printed::Plate(end) }
     }
 
-    /// The plates `[Registration]` prints on: the document paints every spot somewhere.
+    /// Notes the spot plates that the first page has: from its solids, and from the stops of `fades`
+    /// that name a spot.
+    fn paint(&mut self, fades: &[Fade]) {
+        let solids = SPOTS.into_iter().filter(|spot| !self.away.contains(spot));
+        let stops = fades.iter().flat_map(|fade| &fade.stops).filter_map(|(_, paint, _)| match *paint {
+            Paint::Swatch(name) | Paint::Tint(name, _) if SPOTS.contains(&name) => Some(name),
+            _ => None,
+        });
+        let plates = solids.chain(stops).filter_map(|spot| match self.printed(spot) {
+            Printed::Plate(plate) if SPOTS.contains(&plate) => Some(plate),
+            _ => None,
+        });
+        self.sheet = plates.collect::<std::collections::BTreeSet<_>>().into_iter().collect();
+    }
+
+    /// The plates `[Registration]` prints on: those the page has.
     fn plates(&self) -> Vec<&'static str> {
-        let own = SPOTS.into_iter().filter(|&spot| self.printed(spot) == Printed::Plate(spot));
-        PROCESS.into_iter().chain(own).collect()
+        PROCESS.into_iter().chain(self.sheet.iter().copied()).collect()
     }
 
     fn ink(&self, paint: Paint) -> Ink {
@@ -219,7 +239,7 @@ fn patch(name: &str) -> Point {
 }
 
 fn document(fades: &[Fade], inks: &Inks) -> Document {
-    let mut d = Document::new(&NewDocument { width: PAGE.0, height: PAGE.1, facing_pages: false, bleed: [0.0; 4], ..Default::default() });
+    let mut d = Document::new(&NewDocument { width: PAGE.0, height: PAGE.1, pages: 2, facing_pages: false, bleed: [0.0; 4], ..Default::default() });
     let made = |name: &str, value: SwatchValue| Swatch { value, ..Swatch::color(name, Color::BLACK) };
     d.swatches.extend(SPOTS.map(|n| made(n, SwatchValue::Color { color: color(n), color_type: ColorType::Spot })));
     d.swatches.extend(["Ocean", "Wine", "Ash", "Screen", "Leaf"].map(|n| Swatch::color(n, color(n))));
@@ -242,14 +262,17 @@ fn document(fades: &[Fade], inks: &Inks) -> Document {
     d.inks.all_to_process = inks.all;
     d.inks.inks = inks.off.iter().map(|spot| InkSettings { print: false, ..InkSettings::named(spot) }).collect();
     let layer = d.default_layer();
-    let paint = |d: &mut Document, shape: Shape, path, fill: Fill, stroke: Stroke| {
+    let paint_on = |d: &mut Document, spread: usize, shape: Shape, path, fill: Fill, stroke: Stroke| {
         let mut item = Item::new(ItemId(d.alloc()), layer, shape, path);
         (item.fill, item.stroke) = (fill, stroke);
-        d.insert_item(SpreadRef::Doc(0), item, None).unwrap();
+        d.insert_item(SpreadRef::Doc(spread), item, None).unwrap();
     };
+    let paint = |d: &mut Document, shape, path, fill, stroke| paint_on(d, 0, shape, path, fill, stroke);
     for name in SPOTS.into_iter().chain(["Screen", "Leaf"]) {
         let at = patch(name);
-        paint(&mut d, Shape::Rectangle, shapes::rectangle(Rect::from_center_size(at, (14.0, 14.0))), Fill::swatch(name), Stroke::none());
+        let spread = usize::from(inks.away.contains(&name));
+        let solid = shapes::rectangle(Rect::from_center_size(at, (14.0, 14.0)));
+        paint_on(&mut d, spread, Shape::Rectangle, solid, Fill::swatch(name), Stroke::none());
     }
     for (row, fade) in fades.iter().enumerate() {
         let name = format!("Fade {row}");
@@ -412,8 +435,9 @@ fn gradients_put_each_stops_ink_on_its_own_plates() {
     cms::set_active(&cms::ColorSettings::default()).unwrap();
     let mut dice = Dice(0x9E37_79B9_7F4A_7C15);
     for page in 0..60 {
-        let inks = inks(&mut dice);
+        let mut inks = inks(&mut dice);
         let fades: Vec<Fade> = (0..GRADIENTS).map(|_| fade(&mut dice)).collect();
+        inks.paint(&fades);
         let doc = document(&fades, &inks);
         let mut sheets = vec![Plates::previewed(&doc)];
         // Printing draws the page at twice the size, once more for each plate.
@@ -421,6 +445,8 @@ fn gradients_put_each_stops_ink_on_its_own_plates() {
             sheets.push(Plates::printed(&doc, &inks));
         }
         for sheet in &sheets {
+            let extra: Vec<_> = sheet.planes.keys().filter(|plate| !inks.plates().contains(&plate.as_str())).collect();
+            assert!(extra.is_empty(), "plates of inks that only the other page has: {extra:?} with {inks:?} and {fades:?}");
             for (row, fade) in fades.iter().enumerate() {
                 check(sheet, row, fade, &inks);
             }

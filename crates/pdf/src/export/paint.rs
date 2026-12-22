@@ -97,8 +97,9 @@ impl Exporter<'_> {
                 s.color = white;
             }
         }
-        // Written before the midpoints are worked out: they are then in the space of the file already.
-        let written = out.to_cmyk.is_none() && g.stops.iter().any(|s| matches!(s.color, Color::Lab { .. }));
+        // Written before the midpoints are worked out, which are then in the space of the file already.
+        // Not into sRGB: midpoints come out in display RGB, and would read written stops as working RGB.
+        let written = out.to_cmyk.is_none() && !out.to_srgb && g.stops.iter().any(|s| matches!(s.color, Color::Lab { .. }));
         if written {
             for s in &mut g.to_mut().stops {
                 s.color = out.resolve(&s.color);

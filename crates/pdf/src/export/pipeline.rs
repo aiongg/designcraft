@@ -391,7 +391,7 @@ fn add_form_fields(
 
 fn export_pdf_with_report_inner(doc: &Document, cache: &Cache, opts: &PdfOptions, cms: &designcraft_color::cms::Cms) -> Result<ExportReport> {
     let placeholders = opts.placeholder_graphics.then(|| doc.with_placeholder_graphics());
-    export_with_form_fields(placeholders.as_ref().unwrap_or(doc), cache, opts, cms, true)
+    export_with_form_fields(placeholders.as_ref().unwrap_or(doc), cache, opts, cms, true, Default::default())
 }
 
 /// The optional content groups of the items buttons show or hide, made before the pages draw them,
@@ -506,13 +506,15 @@ fn output_converter(
 
 /// `hide_field_text`: leave a form-field frame's text out of the page for its widget, and draw it
 /// instead when the fields can't be added (the export is redone once without this). The redo
-/// also writes buttons as links, without push-button fields or show/hide groups.
+/// also writes buttons as links, without push-button fields or show/hide groups. `sheet_spots`: what an
+/// earlier drawing of the sheets painted, if one was needed.
 fn export_with_form_fields(
     doc: &Document,
     cache: &Cache,
     opts: &PdfOptions,
     cms: &designcraft_color::cms::Cms,
     hide_field_text: bool,
+    sheet_spots: crate::gradient_inks::SheetSpots,
 ) -> Result<ExportReport> {
     crate::check_compression(&opts.compression)?;
     crate::check_output(&opts.output)?;
@@ -585,7 +587,7 @@ fn export_with_form_fields(
         show_groups: HashMap::new(),
         #[cfg(test)]
         pdf_preparations: 0,
-        plate_spots: None,
+        sheet_spots,
         layer_error: None,
         version,
         too_new: Vec::new(),
@@ -640,6 +642,7 @@ fn export_with_form_fields(
         unwind_tests::inject(&mut s);
         s.push_transform(&tf(Affine::translate(-sh.media.origin().to_vec2())));
         ex.clip = sh.shown();
+        ex.sheet_spots.next_sheet();
         if let Some(clip) = to_path(&sh.shown().to_path(0.1)) {
             s.push_clip_path(&clip, &FillRule::NonZero);
             ex.spread(&mut s, sh.spread);
@@ -687,6 +690,9 @@ fn export_with_form_fields(
     if let Some(error) = ex.layer_error {
         return Err(error);
     }
+    if let Some(spots) = ex.sheet_spots.again() {
+        return export_with_form_fields(doc, cache, opts, cms, hide_field_text, spots);
+    }
     let mut bytes = writer.finish().map_err(PdfError::from)?;
     let mut warnings = ex.warnings;
     if ex.has_optional_content {
@@ -697,7 +703,7 @@ fn export_with_form_fields(
     if !added && hide_field_text {
         // The field frames' text was left out for widgets that never arrived: export again with it
         // drawn, so the page shows the text rather than nothing (#2810).
-        return export_with_form_fields(doc, cache, opts, cms, false);
+        return export_with_form_fields(doc, cache, opts, cms, false, Default::default());
     }
     if opts.standard == Standard::PdfX4 {
         // The XMP dates krilla doesn't write, then check the result after DefaultCMYK is attached.
