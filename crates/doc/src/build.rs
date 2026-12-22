@@ -463,15 +463,12 @@ impl Document {
     }
 
     /// Add an empty copy of parent `id` after the last parent: the same pages (size, margins, columns,
-    /// guides) and base parent, fresh ids, prefix `prefix`. Returns the copy's id and index; the
-    /// caller copies the items.
+    /// guides) and base parent, fresh ids, prefix `prefix`. Its pages hide the items of the base that
+    /// the original's hide. Returns the copy's id and index; the caller copies the items.
     pub fn duplicate_parent_shell(&mut self, id: SpreadId, prefix: &str) -> Result<(SpreadId, usize)> {
         let src = self.parent_index(id).and_then(|i| self.parents.get(i)).ok_or_else(|| DocError::Invalid(format!("no parent {id}")))?;
         let mut sp = Spread::clone(src);
         sp.items.clear();
-        for pg in &mut sp.pages {
-            pg.overridden.clear();
-        }
         sp.id = SpreadId(self.alloc());
         for k in 0..sp.pages.len() {
             let pid = PageId(self.alloc());
