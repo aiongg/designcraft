@@ -198,3 +198,81 @@ pub(super) fn take_on_remove(app: &mut DesignApp, ui: &Ui, scene: &Scene, rect: 
         let _ = effects_menu::clear(app, scene.group, &levels);
     }
 }
+
+/// What the tests of the drag share: pointer events that take hold of a level row's badge and let it go.
+#[cfg(test)]
+pub(crate) mod drag_kit {
+    use egui::accesskit::Role;
+    use egui::{Event, Modifiers, PointerButton, Pos2, Rect, pos2, vec2};
+    use egui_kittest::{Harness, kittest::Queryable as _};
+
+    use super::{FxDrag, drag};
+    use crate::DesignApp;
+
+    pub(crate) type Window = Harness<'static, DesignApp>;
+
+    pub(crate) fn events(h: &mut Window, events: impl IntoIterator<Item = Event>) {
+        let mut raw = std::mem::take(h.input_mut());
+        raw.events.extend(events);
+        let ctx = h.ctx.clone();
+        h.state_mut().raw_input_hook(&ctx, &mut raw);
+        *h.input_mut() = raw;
+        h.step();
+    }
+
+    pub(crate) fn steps(h: &mut Window, count: usize) {
+        for _ in 0..count {
+            events(h, []);
+        }
+    }
+
+    pub(crate) fn button(at: Pos2, pressed: bool, modifiers: Modifiers) -> Event {
+        Event::PointerButton { pos: at, button: PointerButton::Primary, pressed, modifiers }
+    }
+
+    /// The name and place of the row whose name starts with `level` ("Stroke:").
+    pub(crate) fn level_row(h: &Window, level: &str) -> (String, Rect) {
+        h.query_all_by(|n| matches!(n.role(), Role::ListItem | Role::ListBoxOption) && n.label().is_some_and(|l| l.starts_with(level)))
+            .next()
+            .map(|n| (n.label().unwrap_or_default(), n.rect()))
+            .unwrap_or_else(|| panic!("a row for {level}"))
+    }
+
+    /// Presses the badge of `level`'s row and starts its drag; where it was pressed. A drag handle has no node, so this
+    /// tries from the row's end, where the badge is.
+    pub(crate) fn grab(h: &mut Window, level: &str) -> Pos2 {
+        let row = level_row(h, level).1;
+        for back in 1..=24_u8 {
+            let at = pos2(row.right() - 3.0 * f32::from(back), row.center().y);
+            events(h, [Event::PointerMoved(at)]);
+            events(h, [button(at, true, Modifiers::NONE)]);
+            for moved in [8.0, 16.0] {
+                events(h, [Event::PointerMoved(at + vec2(0.0, moved))]);
+            }
+            if drag::active::<FxDrag>(&h.ctx).is_some() {
+                return at;
+            }
+            events(h, [button(at + vec2(0.0, 16.0), false, Modifiers::NONE)]);
+            steps(h, 2);
+        }
+        panic!("{level} has no badge to drag");
+    }
+
+    /// Moves the drag to `to` with `mods` held.
+    pub(crate) fn hold_over(h: &mut Window, to: Pos2, mods: Modifiers) {
+        events(h, [Event::ModifiersChanged(mods)]);
+        for nudge in [6.0, 3.0, 0.0] {
+            events(h, [Event::PointerMoved(to + vec2(nudge, 0.0))]);
+        }
+        steps(h, 2);
+    }
+
+    /// Drags the badge of `level`'s row to `to` and lets go there with `mods` held.
+    pub(crate) fn drop_badge(h: &mut Window, level: &str, to: Pos2, mods: Modifiers) {
+        grab(h, level);
+        hold_over(h, to, mods);
+        events(h, [button(to, false, mods)]);
+        events(h, [Event::ModifiersChanged(Modifiers::NONE)]);
+        steps(h, 3);
+    }
+}
