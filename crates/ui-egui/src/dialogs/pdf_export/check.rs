@@ -52,6 +52,8 @@ pub(crate) struct Check {
 struct Running {
     key: u64,
     estimates: bool,
+    /// The settings changed since: its result is for nobody.
+    stopped: bool,
     check: ExportCheck,
 }
 
@@ -130,7 +132,7 @@ pub(super) fn update(app: &mut DesignApp, ctx: &egui::Context, d: &Dialog) -> Op
     }
     if let Some(end) = check.running.as_ref().and_then(|running| running.check.end()) {
         check.files = end.files;
-        if let Some(running) = check.running.take().filter(|running| running.key == key) {
+        if let Some(running) = check.running.take().filter(|running| running.key == key && !running.stopped) {
             check.estimate &= !running.estimates;
             check.found = Some(found(end.result, &app.ui.language));
         }
@@ -138,17 +140,22 @@ pub(super) fn update(app: &mut DesignApp, ctx: &egui::Context, d: &Dialog) -> Op
     if let Some(due) = check.due {
         if now < due {
             ctx.request_repaint_after(std::time::Duration::from_secs_f64(due - now));
+        } else if let Some(running) = check.running.as_mut() {
+            // One at a time: on a share that doesn't answer, each would wait on a thread of its own. This one wakes the
+            // window when it ends.
+            if running.key != key {
+                running.stopped = true;
+                running.check.stop();
+            }
         } else {
-            // A check of other settings is dropped, which stops its estimate.
             let files = std::mem::take(&mut check.files);
-            check.running = None;
             check.due = None;
             let estimates = check.estimate;
             let mut params = params;
             params["estimate"] = json!(estimates);
             let wake = ctx.clone();
             match ExportCheck::start(&app.session, params, files, move || wake.request_repaint()) {
-                Ok(started) => check.running = Some(Running { key, estimates, check: started }),
+                Ok(started) => check.running = Some(Running { key, estimates, stopped: false, check: started }),
                 Err(e) => check.found = Some(found(Err(e.to_string()), &app.ui.language)),
             }
         }
