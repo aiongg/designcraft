@@ -226,10 +226,15 @@ pub(crate) fn forget_panel(ctx: &egui::Context) {
     ctx.data_mut(|d| d.remove::<(Rect, LayerId)>(panel_id()));
 }
 
+/// Where [`note_panel`] saw the panel, and its layer.
+pub(crate) fn noted_panel(ctx: &egui::Context) -> Option<(Rect, LayerId)> {
+    ctx.data(|d| d.get_temp(panel_id()))
+}
+
 /// Whether the Swatches panel is at `at` in the main window, with nothing over it.
 pub(crate) fn panel_at(app: &DesignApp, at: Pos2) -> bool {
     let Some(ctx) = &app.egui_ctx else { return false };
-    let Some((rect, layer)) = ctx.data(|d| d.get_temp::<(Rect, LayerId)>(panel_id())) else { return false };
+    let Some((rect, layer)) = noted_panel(ctx) else { return false };
     rect.contains(at) && ctx.layer_id_at(at).is_none_or(|top| top == layer)
 }
 

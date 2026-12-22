@@ -273,6 +273,7 @@ impl<'r> Importer<'r> {
             sw.name = Styles::unique_name(|n| self.swatches.iter().any(|s| s.name == n), &sw.name);
             self.swatch_names.insert(r.to_string(), sw.name.clone());
             let name = sw.name.clone();
+            self.unlisted_swatches.push(name.clone());
             self.swatches.push(sw);
             return name;
         }
@@ -294,6 +295,7 @@ impl<'r> Importer<'r> {
                 Some(name) => name,
                 None => {
                     let name = Styles::unique_name(|n| self.swatches.iter().any(|s| s.name == n), &name);
+                    self.unlisted_swatches.push(name.clone());
                     self.swatches.push(Swatch {
                         name: name.clone(),
                         value: SwatchValue::Color { color: c, color_type: ColorType::Process },
