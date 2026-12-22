@@ -4,14 +4,16 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
-use designcraft_doc::{Content, Document, Item, ItemId, LayerId, PageId, SpreadId, SpreadRef, Story, StoryId, StyleKind};
+use designcraft_doc::{CharAttrs, Content, Document, Item, ItemId, LayerId, PageId, ParaAttrs, SpreadId, SpreadRef, Story, StoryId, StyleKind, Styles};
 use designcraft_doc::vars::{TextVariable, VarKind};
 use designcraft_geom::Vec2;
 
 use super::incoming_parents::{Clash, Plan, bring};
 use super::registry::{apply_parent_pages, distinct_pages};
 use super::{CommandSpec, Result, Session, Value, bad, cmd, json};
-use crate::cmd::load_styles::{cell_stroke_styles, named_stroke, para_stroke_styles, table_stroke_styles};
+use crate::cmd::load_styles::{
+    adopt_cjk, carry_export_tag, cell_stroke_styles, named_stroke, para_char_styles, para_refs, para_stroke_styles, table_stroke_styles,
+};
 use crate::cmd::object::CopiedFieldNames;
 
 const MOVE: &str = "layout.pages.moveToDocument";
@@ -24,7 +26,7 @@ pub(super) fn specs() -> Vec<CommandSpec> {
             "Move Pages to Document…",
             ["Layout", "Pages"],
             None,
-            "{pages: [0-based page indices] | 1-based range string (\"1-3, 5\", \"all\"), document: index of the open document they go to (not this one), before?: 0-based page index of that document (0: at the start), after?: 0-based page index of that document (neither: at the end), deleteAfterMoving?: bool (default true; false copies them)} → {document, page: the first of them there (0-based), pages: how many, droppedActions?: button actions the copies lost because what they act on stayed in this document, warnings?: [the shortcuts of incoming cell and table styles that were not kept]} — with their objects, and the styles, swatches, text variables, lists, stroke styles, graphics, layers and parents those use that the other document lacks (one of the same name there is used as it is, and so is a copy that was made there of the same parent before, whatever it is called now; an incoming cell or table style loses a shortcut that is not a valid chord, or that a style there or an earlier incoming style holds); an undo step in each document",
+            "{pages: [0-based page indices] | 1-based range string (\"1-3, 5\", \"all\"), document: index of the open document they go to (not this one), before?: 0-based page index of that document (0: at the start), after?: 0-based page index of that document (neither: at the end), deleteAfterMoving?: bool (default true; false copies them)} → {document, page: the first of them there (0-based), pages: how many, droppedActions?: button actions the copies lost because what they act on stayed in this document, warnings?: [the shortcuts of incoming cell and table styles that were not kept]} — with their objects, and the styles, swatches, text variables, lists, stroke styles, conditions, composite fonts, mojikumi tables, graphics, layers and parents those and their styles use that the other document lacks (one of the same name there is used as it is, and so is a copy that was made there of the same parent before, whatever it is called now; an incoming cell or table style loses a shortcut that is not a valid chord, or that a style there or an earlier incoming style holds); an undo step in each document",
             has_other_document,
             move_to_document
         ),
@@ -212,6 +214,7 @@ fn copy_pages(
     // The copies are made from a version of `src` whose copied objects name this document's layers.
     let mut src = src.clone();
     src.fix_parent_bases();
+    let before = d.styles.clone();
     let of_pages: Vec<SpreadId> = pages.iter().filter_map(|&abs| src.page(abs)?.parent).collect();
     let plan = Plan::new(d, &src, source, of_pages, Clash::Use);
     let used = adopt_layers(d, &mut src, &pages, &plan.ids());
@@ -281,7 +284,7 @@ fn copy_pages(
     }
     let mut roots = new;
     roots.extend(brought.objects(d));
-    let dropped = adopt_styles(d, src, &roots, &variables, COPY)?;
+    let dropped = adopt_styles(d, src, &before, (&roots, &variables), COPY)?;
     let first = copies
         .first()
         .and_then(|(_, id)| d.pages().find(|(_, _, pg)| pg.id == *id).map(|(abs, _, _)| abs))
@@ -417,16 +420,19 @@ fn story_items_mut(st: &mut Story, f: &mut impl FnMut(&mut Item), depth: usize) 
 }
 
 /// The styles the objects `roots` of `d` (copied from `src`) use, with their text, tables and
-/// anchored objects: the ones `d` has no style of that name for come from `src`, with the styles
-/// they are based on or name and the swatches those use. So do the ones the text variables
-/// `variables`, which came with the text, look for, and the numbered lists and stroke styles all of
-/// those name. `command` is the one to name in a refusal. Returns a sentence for each shortcut of an
-/// incoming cell or table style that was not kept.
+/// anchored objects: the ones `d` has no style of that name for come from `src`. So do the ones the
+/// text variables `variables`, which came with the text, look for. `before` is `d`'s styles before
+/// the first object was copied: copying objects brings their paragraph and character styles, but
+/// little of what those name. Every style that is new since `before` brings what it names (other
+/// styles, swatches, numbered lists, stroke styles, conditions, composite fonts and mojikumi tables)
+/// and its export tag. The text and the objects bring what they name themselves. `command` is the
+/// one to name in a refusal. Returns a sentence for each shortcut of an incoming cell or table style
+/// that was not kept.
 pub(super) fn adopt_styles(
     d: &mut Document,
     src: &Document,
-    roots: &[ItemId],
-    variables: &[TextVariable],
+    before: &Styles,
+    (roots, variables): (&[ItemId], &[TextVariable]),
     command: &str,
 ) -> Result<Vec<String>> {
     let mut used = UsedStyles::default();
@@ -450,8 +456,8 @@ pub(super) fn adopt_styles(
             used.story(st, &mut stories, 0);
         }
     }
-    let (theirs, mine) = (&src.styles, d.styles.clone());
-    let mut styles = (*mine).clone();
+    let theirs = &src.styles;
+    let mut styles = (*d.styles).clone();
     // Object styles, then table and cell styles, with their bases; the paragraph styles they name
     // join the text's.
     let mut todo: Vec<String> = used.object.drain().collect();
@@ -463,7 +469,6 @@ pub(super) fn adopt_styles(
         let Some(o) = theirs.object_style(&name) else { continue };
         todo.extend(o.based_on.iter().cloned());
         used.paragraph.extend(o.paragraph_style.iter().cloned());
-        used.strokes.extend(o.stroke.iter().filter_map(|s| named_stroke(&s.kind)).cloned());
         styles.object.push(o.clone());
     }
     // The table and cell styles that come in, which keep their shortcuts only where no style here holds the chord.
@@ -476,7 +481,6 @@ pub(super) fn adopt_styles(
         let Some(t) = theirs.table.iter().find(|t| t.name == name) else { continue };
         todo.extend(t.based_on.iter().cloned());
         used.cell.extend([&t.header, &t.body, &t.footer, &t.left_column, &t.right_column].into_iter().flatten().cloned());
-        used.strokes.extend(table_stroke_styles(t).into_iter().cloned());
         claiming.push((StyleKind::Table, t.name.clone()));
         styles.table.push(t.clone());
     }
@@ -488,19 +492,31 @@ pub(super) fn adopt_styles(
         let Some(c) = theirs.cell.iter().find(|c| c.name == name) else { continue };
         todo.extend(c.based_on.iter().cloned());
         used.paragraph.extend(c.paragraph_style.iter().cloned());
-        used.strokes.extend(cell_stroke_styles(c).into_iter().cloned());
         claiming.push((StyleKind::Cell, c.name.clone()));
         styles.cell.push(c.clone());
     }
     let dropped = crate::cmd::style::drop_taken_shortcuts(&mut styles, &claiming);
-    if styles != *mine {
+    if styles != *d.styles {
         *d.styles_mut() = styles;
     }
-    let paragraph: Vec<String> = used.paragraph.into_iter().collect();
-    let character: Vec<String> = used.character.into_iter().collect();
+    // The styles the new ones name come in too, so what is new is read again for the rest.
+    used.new_styles(&d.styles, before);
+    let paragraph: Vec<String> = used.paragraph.iter().cloned().collect();
+    let character: Vec<String> = used.character.iter().cloned().collect();
     crate::cmd::load_styles::adopt_used(d, src, &paragraph, &character, &[], &[], command)?;
-    d.adopt_style_swatches(src, &mine);
-    // What paragraph and character styles name came with them.
+    used.new_styles(&d.styles, before);
+
+    let mut styles = (*d.styles).clone();
+    adopt_cjk(&mut styles, theirs, &used.fonts, &used.mojikumi);
+    for kind in [StyleKind::Paragraph, StyleKind::Character, StyleKind::Object, StyleKind::Cell, StyleKind::Table] {
+        for name in d.styles.names(kind).into_iter().filter(|n| !before.has(kind, n)) {
+            carry_export_tag(theirs, &mut styles, kind, name, name);
+        }
+    }
+    if styles != *d.styles {
+        *d.styles_mut() = styles;
+    }
+    d.adopt_style_swatches(src, before);
     for s in src.stroke_styles.iter().filter(|s| used.strokes.contains(&s.name)) {
         if !d.stroke_styles.iter().any(|x| x.name == s.name) {
             d.stroke_styles.push(s.clone());
@@ -511,13 +527,7 @@ pub(super) fn adopt_styles(
             d.settings.lists.push(l.clone());
         }
     }
-    // The conditions of the text, and of the paragraph and character styles that came with it.
-    let mut conditions = used.conditions;
-    let new_paragraph = d.styles.paragraph.iter().filter(|s| mine.para(&s.name).is_none());
-    let new_character = d.styles.character.iter().filter(|s| mine.char_style(&s.name).is_none());
-    conditions.extend(new_paragraph.flat_map(|s| s.chars.conditions.iter().flatten().cloned()));
-    conditions.extend(new_character.flat_map(|s| s.chars.conditions.iter().flatten().cloned()));
-    adopt_conditions(d, src, &conditions);
+    adopt_conditions(d, src, &used.conditions);
     Ok(dropped)
 }
 
@@ -531,7 +541,7 @@ fn adopt_conditions(d: &mut Document, src: &Document, names: &BTreeSet<String>) 
     }
 }
 
-/// Names of the styles copied objects use, and of the numbered lists and stroke styles they name themselves.
+/// Names of the styles copied objects use, and of what the objects, their text and the styles new with them name.
 #[derive(Default)]
 struct UsedStyles {
     paragraph: BTreeSet<String>,
@@ -542,12 +552,56 @@ struct UsedStyles {
     conditions: BTreeSet<String>,
     lists: HashSet<String>,
     strokes: HashSet<String>,
+    /// Font families, some of them composite fonts.
+    fonts: BTreeSet<String>,
+    mojikumi: BTreeSet<String>,
 }
 
 /// How deep into tables in cells and notes [`UsedStyles::story`] goes.
 const MAX_DEPTH: usize = 64;
 
 impl UsedStyles {
+    /// What the styles of `styles` name that `before` has no style of that kind and name for.
+    fn new_styles(&mut self, styles: &Styles, before: &Styles) {
+        for s in styles.paragraph.iter().filter(|s| before.para(&s.name).is_none()) {
+            for (kind, name) in para_refs(s) {
+                (if kind == StyleKind::Paragraph { &mut self.paragraph } else { &mut self.character }).insert(name);
+            }
+            self.para(&s.para);
+            self.chars(&s.chars);
+        }
+        for s in styles.character.iter().filter(|s| before.char_style(&s.name).is_none()) {
+            self.character.extend(s.based_on.iter().cloned());
+            self.chars(&s.chars);
+        }
+        for s in styles.object.iter().filter(|s| before.object_style(&s.name).is_none()) {
+            self.paragraph.extend(s.paragraph_style.iter().cloned());
+            self.strokes.extend(s.stroke.iter().filter_map(|s| named_stroke(&s.kind)).cloned());
+        }
+        for s in styles.cell.iter().filter(|s| !before.has(StyleKind::Cell, &s.name)) {
+            self.paragraph.extend(s.paragraph_style.iter().cloned());
+            self.strokes.extend(cell_stroke_styles(s).into_iter().cloned());
+        }
+        for s in styles.table.iter().filter(|s| !before.has(StyleKind::Table, &s.name)) {
+            self.strokes.extend(table_stroke_styles(s).into_iter().cloned());
+        }
+    }
+
+    /// What paragraph attributes name, of a paragraph or of a style.
+    fn para(&mut self, p: &ParaAttrs) {
+        self.character.extend(para_char_styles(p).cloned());
+        self.lists.extend(p.list_name.iter().cloned());
+        self.strokes.extend(para_stroke_styles(p).cloned());
+        self.fonts.extend(p.bullet_font.iter().cloned());
+        self.mojikumi.extend(p.mojikumi.iter().cloned());
+    }
+
+    /// What character attributes name, of a run of text, a paragraph or a style.
+    fn chars(&mut self, c: &CharAttrs) {
+        self.conditions.extend(c.conditions.iter().flatten().cloned());
+        self.fonts.extend(c.font_family.iter().chain(&c.ruby_font).chain(&c.kenten_font).cloned());
+    }
+
     /// `it` and its members; the stories of its text frames go to `stories`.
     fn item(&mut self, it: &Item, stories: &mut Vec<StoryId>) {
         it.walk(&mut |i| {
@@ -563,14 +617,15 @@ impl UsedStyles {
 
     /// The text of `st`, its tables and notes, and its anchored objects.
     fn story(&mut self, st: &Story, stories: &mut Vec<StoryId>, depth: usize) {
-        self.paragraph.extend(st.paras.iter().map(|p| p.style.clone()));
-        self.character.extend(st.chars.iter().map(|c| c.format.style.clone()));
-        self.conditions.extend(st.chars.iter().flat_map(|c| c.format.over.conditions.iter().flatten().cloned()));
-        self.conditions.extend(st.paras.iter().flat_map(|p| p.chars.conditions.iter().flatten().cloned()));
-        // The character styles a paragraph's own settings name.
-        self.character.extend(st.paras.iter().flat_map(|p| crate::cmd::load_styles::para_char_styles(&p.para)).cloned());
-        self.lists.extend(st.paras.iter().filter_map(|p| p.para.list_name.clone()));
-        self.strokes.extend(st.paras.iter().flat_map(|p| para_stroke_styles(&p.para)).cloned());
+        for p in &st.paras {
+            self.paragraph.insert(p.style.clone());
+            self.para(&p.para);
+            self.chars(&p.chars);
+        }
+        for c in &st.chars {
+            self.character.insert(c.format.style.clone());
+            self.chars(&c.format.over);
+        }
         for o in &st.objects {
             self.item(&o.item, stories);
         }
@@ -581,11 +636,15 @@ impl UsedStyles {
             if !t.style.is_empty() {
                 self.table.insert(t.style.clone());
             }
+            let o = &t.options;
+            let alternating = o.row_strokes.iter().chain(&o.column_strokes).flat_map(|s| [&s.first_stroke, &s.next_stroke]);
+            let edges = std::iter::once(&o.border).chain(o.borders.iter().flatten()).chain(alternating);
+            self.strokes.extend(edges.filter_map(|s| named_stroke(&s.kind)).cloned());
             for c in &t.cells {
                 if !c.style.is_empty() {
                     self.cell.insert(c.style.clone());
                 }
-                self.strokes.extend(c.strokes.iter().filter_map(|s| named_stroke(&s.kind)).cloned());
+                self.strokes.extend(c.strokes.iter().chain([&c.diagonal.stroke]).filter_map(|s| named_stroke(&s.kind)).cloned());
                 self.story(&c.text, stories, depth + 1);
             }
         }

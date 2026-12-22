@@ -394,10 +394,11 @@ impl Incoming {
         let plan = self.plan(&st.doc, conflicts.unwrap_or(Clash::Rename));
         let mut op = CopiedFieldNames::from_source(CopySource::other(&self.src, path, st.path.as_deref()));
         s.edit(|d, sel| {
+            let before = d.styles.clone();
             let stories = adopt_layers(d, &mut self.src, &[], &plan.ids());
             let variables = crate::cmd::variables::adopt(d, &mut self.src, &stories, id)?;
             let brought = bring(d, &self.src, &plan, &mut op)?;
-            let mut said = adopt_styles(d, &self.src, &brought.objects(d), &variables, id)?;
+            let mut said = adopt_styles(d, &self.src, &before, (&brought.objects(d), &variables), id)?;
             let mut copied: Vec<StoryId> = brought.stories.keys().copied().collect();
             copied.sort_by_key(|story| story.0);
             said.extend(copied.iter().filter_map(|story| warnings.get(story)).flatten().cloned());
