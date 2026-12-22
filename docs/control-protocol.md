@@ -284,6 +284,15 @@ Gradient Swatch. Its Add and OK run one `swatch.create` each. That command makes
 values with `nameWithValue`. `swatch.new` and `swatch.addToSwatches` make a tint swatch of a colour that the
 selection has at a tint below 1, and apply it, so the page looks the same.
 
+`app.importSwatchesDialog {path?}` opens Import Swatches on a swatch exchange (`.ase`) file, another document or a PDF
+file, and without a `path` asks for the file. When the file can't be read, the dialog says why and the result is
+`{error}`.
+`ui.dialog.open {id: "importSwatches", fields: {path, checked?}}` opens it too. `ui.dialog.set {field: "checked", value: [names]}`
+checks the swatches with those names in the file and no others; the dialog takes the field in its next pass or at its
+Add, whichever comes first. `ui.dialog.confirm` is Add: one `swatch.load` of the checked swatches, whose result it
+returns. The dialog stays open with nothing checked until `ui.dialog.cancel` (Done), which brings back a New Color
+Swatch dialog it was opened from with *Other Library…*. `swatch.read` lists what a file holds without the dialog.
+
 `app.gradientStop {index?, midpoint?, done?}` selects a marker on the Gradient panel's ramp. A stop is then armed: the
 next swatch clicked in the Swatches panel colours it, until `done` or another selection. `app.gradientStopSwatch {swatch}`
 gives the selected stop a swatch, as Alt-click does. `app.gradientPanelOptions {show?}` shows or hides the panel's fields.

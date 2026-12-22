@@ -24,7 +24,7 @@ pub use gradient_panel::gradient_panel;
 pub(crate) use groups::{create as create_group, deleted as groups_deleted, rename as rename_group};
 pub(crate) use list::picked;
 pub use list::show;
-pub(crate) use marks::mode_icon;
+pub(crate) use marks::{group_row, mode_icon, swatch_row};
 #[cfg(test)]
 pub(crate) use marks::names_swatch;
 pub use rows::RowKey;

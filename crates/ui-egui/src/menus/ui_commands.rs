@@ -37,6 +37,12 @@ pub const UI_COMMANDS: &[(&str, &str, Option<&str>, &str)] = &[
     ("app.save", "Save", Some("Cmd+S"), "{}"),
     ("app.quit", "Quit DesignCraft", Some("Cmd+Q"), "{} — close the window; each document with unsaved changes asks first"),
     ("app.saveCopyDialog", "Save a Copy…", Some("Cmd+Alt+S"), "{path?} — choose where to write a copy (the document stays as it is)"),
+    (
+        "app.importSwatchesDialog",
+        "Import Swatches…",
+        None,
+        "{path?} — choose the swatches to add from a swatch exchange (.ase) file, another document or a PDF file's spot colors (swatch.read, swatch.load); without a path, asks for the file; with no document open, for the default swatches → {error} when the file can't be read, which the dialog says too",
+    ),
     ("app.loadSwatches", "Load Swatches…", None, "{path?} — pick a swatch exchange (.ase) file"),
     (
         "app.loadParagraphStyles",

@@ -685,6 +685,10 @@ fn run_ui_part1(app: &mut DesignApp, id: &str, p: &Value) -> Option<Result<Value
             }
             app.ask_open("swatches", Bound::Document, |app, path| app.run("swatch.load", json!({"path": path})))
         }
+        "app.importSwatchesDialog" => match p.get("path").and_then(Value::as_str) {
+            Some(path) => crate::dialogs::import_swatches::open(app, crate::app::swatch_files::FileSource::Path(path.to_owned())),
+            None => crate::app::swatch_files::choose_import(app),
+        },
         _ => return None,
     })
 }

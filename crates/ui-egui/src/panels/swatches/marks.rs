@@ -4,11 +4,11 @@
 use craft_ui_widgets::contract::Props as _;
 use craft_ui_widgets::display::Icon;
 use craft_ui_widgets::list::ListRow;
-use craft_ui_widgets::primitives::{Glyph, IconSpec};
+use craft_ui_widgets::primitives::{ContentPainterCx, Glyph, IconSpec};
 use craft_ui_widgets::style::UiTokens;
 use designcraft_color::swatch::FindSwatch;
 use designcraft_color::{ColorType, GradientShape, Swatch, SwatchKind, SwatchMode};
-use egui::{Color32, Rect, pos2, vec2};
+use egui::{Color32, Rect, Vec2, pos2, vec2};
 
 use super::view::SwatchFilter;
 use crate::i18n::tr;
@@ -421,6 +421,25 @@ pub(super) fn with_marks<'r>(row: ListRow<'r>, lang: &str, marks: RowMarks) -> L
         Some((glyph, name)) => row.trailing_field(Icon::new(IconSpec::glyph(glyph)).tooltip(tr(lang, name).to_owned()), |_| {}),
         None => row.trailing_space(Icon::new(IconSpec::glyph(&BLANK))),
     })
+}
+
+/// The row of `sw` in a list outside the panel: its chip, its name and its marks. `find` looks up what it is made from.
+pub(crate) fn swatch_row<'r>(lang: &str, sw: &Swatch, find: FindSwatch<'_, '_>) -> ListRow<'r> {
+    let (color, gradient) = crate::widgets::swatch_colors_with(find, &sw.name, 1.0);
+    let marks = row_marks(sw, find);
+    let row = ListRow::new(sw.name.clone()).accessible_name(row_label(lang, &sw.name, marks));
+    let row = row.lead_painter(move |cx: &ContentPainterCx<'_>, slot: Rect| {
+        let most = f32::from(Tokens::get(cx.painter.ctx()).swatch_chip_small);
+        let well = Rect::from_center_size(slot.center(), Vec2::splat(slot.width().min(slot.height()).min(most)));
+        crate::widgets::paint_chip(&cx.painter, well, color, gradient);
+    });
+    with_marks(row, lang, marks)
+}
+
+/// The folder row of the colour group `name` with `members` swatches, in a list outside the panel.
+pub(crate) fn group_row<'r>(lang: &str, name: &str, members: usize, open: bool) -> ListRow<'r> {
+    let label = super::groups::row_label(lang, name, members);
+    ListRow::new(name.to_owned()).group(open).icon(IconSpec::glyph(&FOLDER)).accessible_name(label)
 }
 
 /// The colour-mode mark of `mode`, for a list of modes; HSB is entered as RGB and has none of its own.

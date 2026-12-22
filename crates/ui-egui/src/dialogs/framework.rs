@@ -9,6 +9,7 @@
 use super::Dialog;
 use crate::DesignApp;
 use craft_ui_panels::dialog::ButtonPlace;
+use craft_ui_widgets::contract::LeastWidth;
 use craft_ui_widgets::runtime::focus::Initial;
 use egui::Ui;
 
@@ -336,6 +337,7 @@ pub(crate) fn form(id: &str) -> Option<Form> {
         super::swatch_forms::OPTIONS_ID => Some(super::swatch_forms::SWATCH_OPTIONS),
         super::swatch_forms::NEW_ID => Some(super::swatch_forms::NEW_SWATCH),
         super::new_color_group::ID => Some(super::new_color_group::FORM),
+        super::import_swatches::ID => Some(super::import_swatches::FORM),
         "colorGroupOptions" => Some(super::color_forms::COLOR_GROUP_OPTIONS),
         "layerSettings" => Some(super::color_forms::LAYER_SETTINGS),
         "colorTheme" => Some(super::color_forms::COLOR_THEME),
@@ -365,13 +367,26 @@ pub(crate) fn form(id: &str) -> Option<Form> {
     }
 }
 
+/// The size role of the least width of a dialog that asks for `width`, where the main window has the room for one.
+///
+/// The dialog chrome's own least width is `LeastWidth::Dialog`, which a container cannot drop: in a window too narrow
+/// for it, a smaller size role stands in, so the dialog, its footer buttons included, stays inside the window.
+pub(crate) fn least_width(ctx: &egui::Context, width: f32) -> Option<LeastWidth> {
+    let room = main_window_rect(ctx).width() * DIALOG_WIDTH_SHARE;
+    let tokens = craft_ui_widgets::runtime::env::Env::of_root(ctx).tokens.clone();
+    [LeastWidth::WideDialog, LeastWidth::Dialog, LeastWidth::Popup, LeastWidth::DialogButton]
+        .into_iter()
+        .filter(|least| width >= 700.0 || *least != LeastWidth::WideDialog)
+        .find(|least| least.points(tokens.tokens()) <= room)
+}
+
 /// Shows the active dialog in the framework's modal, in an OS window of its own where there are such windows, with
 /// `form` as its body, then confirms or cancels it as the native window does. `enabled` is the enabled state of the
 /// app's Ui the dialog belongs to: a disabled app takes no accept, cancel or edit through its dialog.
 pub(crate) fn show(app: &mut DesignApp, ctx: &egui::Context, form: Form, enabled: bool) {
     use craft_ui_panels::dialog::Dialog as FrameworkDialog;
     use craft_ui_panels::sections::{DialogRole, FooterButton};
-    use craft_ui_widgets::contract::{Bind, LeastWidth, Props as _, ShowContainer as _};
+    use craft_ui_widgets::contract::{Bind, Props as _, ShowContainer as _};
     use craft_ui_widgets::runtime::overlay::Backdrop;
     use std::cell::RefCell;
 
@@ -403,13 +418,7 @@ pub(crate) fn show(app: &mut DesignApp, ctx: &egui::Context, form: Form, enabled
     // The width the window lets a dialog take: a dialog that asks for more opens this wide, and a wide dialog's least
     // width gives way to it, so the footer's buttons stay in a small window.
     let room = main_window_rect(ctx).width() * DIALOG_WIDTH_SHARE;
-    let tokens = craft_ui_widgets::runtime::env::Env::of_root(ctx).tokens.clone();
-    // The dialog chrome's own least width is `LeastWidth::Dialog`, which a container cannot drop: in a window too narrow
-    // for it, a smaller size role stands in, so the dialog, its footer buttons included, stays inside the window.
-    let least = [LeastWidth::WideDialog, LeastWidth::Dialog, LeastWidth::Popup, LeastWidth::DialogButton]
-        .into_iter()
-        .filter(|least| form.width >= 700.0 || *least != LeastWidth::WideDialog)
-        .find(|least| least.points(tokens.tokens()) <= room);
+    let least = least_width(ctx, form.width);
     // The body and the footer content both edit the app and the draft; the dialog runs them one after the other.
     let own = own_windows(app);
     let state = RefCell::new((app, d));
