@@ -54,9 +54,7 @@ fn ui_command_available(app: &DesignApp, id: &str) -> Option<bool> {
     if id == "links.fileInfo" {
         return Some(app.session.active().is_some());
     }
-    if let Some(available) =
-        crate::panels::library::ui_commands::available(app, id).or_else(|| crate::content_links::commands::available(app, id))
-    {
+    if let Some(available) = crate::panels::library::ui_commands::available(app, id).or_else(|| crate::content_links::commands::available(app, id)) {
         return Some(available);
     }
     if id == "app.layerOptions" {

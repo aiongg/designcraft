@@ -135,11 +135,8 @@ fn layer_options(s: &mut Session, p: &Value) -> Result<Value> {
         }
         return change_layers(s, &graphics, &choice);
     }
-    let hidden: Vec<String> = p
-        .get("hidden")
-        .and_then(Value::as_array)
-        .map(|a| a.iter().filter_map(Value::as_str).map(str::to_string).collect())
-        .unwrap_or_default();
+    let hidden: Vec<String> =
+        p.get("hidden").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_str).map(str::to_string).collect()).unwrap_or_default();
     let use_defaults = match p.get("useDefaults") {
         None => hidden.is_empty(),
         Some(v) => v.as_bool().ok_or_else(|| bad(ID, "useDefaults must be a boolean"))?,

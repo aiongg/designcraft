@@ -1583,14 +1583,12 @@ impl DockPanels<String> for PanelContent<'_> {
             let shown = craft_ui::menu::Menu::new(label.clone())
                 .open(Bind::bound(&mut open))
                 .opened_by(&opener, craft_ui::contract::Trigger::Click)
-                .show(ui, |ui, _| {
-                    match panel {
-                        "links" => links_menu::show(ui, &links_menu::panel_parts(app)).map(Chosen::Links),
-                        "library" => crate::panels::action_menu::show(ui, &library_menu::panel_parts(app)).map(Chosen::Library),
-                        _ => {
-                            crate::panels::pages::panel_menu(app, ui);
-                            None
-                        }
+                .show(ui, |ui, _| match panel {
+                    "links" => links_menu::show(ui, &links_menu::panel_parts(app)).map(Chosen::Links),
+                    "library" => crate::panels::action_menu::show(ui, &library_menu::panel_parts(app)).map(Chosen::Library),
+                    _ => {
+                        crate::panels::pages::panel_menu(app, ui);
+                        None
                     }
                 });
             // Escape or a press outside closes it through the bound value.

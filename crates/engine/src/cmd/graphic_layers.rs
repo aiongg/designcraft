@@ -85,9 +85,7 @@ impl FileLayers {
             (designcraft_render::pdf_layers(bytes).into_iter().map(named).collect(), None, Source::Pdf(Arc::clone(bytes)))
         } else if designcraft_images::is_psd(bytes) {
             match LayeredPicture::read_shared(Arc::clone(bytes)) {
-                Ok(Some(picture)) => {
-                    (picture.layers().iter().map(FileLayer::from).collect(), picture.problem(), Source::Picture(Box::new(picture)))
-                }
+                Ok(Some(picture)) => (picture.layers().iter().map(FileLayer::from).collect(), picture.problem(), Source::Picture(Box::new(picture))),
                 Ok(None) => (Vec::new(), None, Source::Flat),
                 Err(problem) => (Vec::new(), Some(problem), Source::Flat),
             }

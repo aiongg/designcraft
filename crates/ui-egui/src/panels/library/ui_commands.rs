@@ -134,7 +134,11 @@ fn items(app: &DesignApp, id: &str, p: &Value, name: &str) -> Result<Vec<String>
     let given = match p.get(name).filter(|v| !v.is_null()) {
         None => picked(app, library).to_vec(),
         Some(Value::String(item)) => vec![item.clone()],
-        Some(Value::Array(items)) => items.iter().map(|item| item.as_str().map(str::to_owned)).collect::<Option<_>>().ok_or_else(|| format!("{id}: `{name}` must have item ids"))?,
+        Some(Value::Array(items)) => items
+            .iter()
+            .map(|item| item.as_str().map(str::to_owned))
+            .collect::<Option<_>>()
+            .ok_or_else(|| format!("{id}: `{name}` must have item ids"))?,
         Some(_) => return Err(format!("{id}: `{name}` must have item ids")),
     };
     match given.iter().find(|item| !library.items.iter().any(|found| found.id == **item)) {

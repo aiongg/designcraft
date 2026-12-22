@@ -11,7 +11,10 @@ pub enum PageListError {
     EmptyPart,
     /// The part that is no number and no range.
     NotANumber(String),
-    NoSuchPage { page: String, count: usize },
+    NoSuchPage {
+        page: String,
+        count: usize,
+    },
     Backwards(String),
     /// More than [`MAX_PAGES`] pages: how many.
     TooMany(u64),
@@ -101,10 +104,7 @@ fn page_number(text: &str, count: usize) -> Result<u32, PageListError> {
     }
     // "0" and "01" name no page, and neither does a number too long to read.
     let index = if text.starts_with('0') { None } else { text.parse::<usize>().ok().filter(|n| *n <= count) };
-    index
-        .and_then(|n| n.checked_sub(1))
-        .and_then(|n| u32::try_from(n).ok())
-        .ok_or_else(|| PageListError::NoSuchPage { page: shorten(text), count })
+    index.and_then(|n| n.checked_sub(1)).and_then(|n| u32::try_from(n).ok()).ok_or_else(|| PageListError::NoSuchPage { page: shorten(text), count })
 }
 
 /// `text` as a message quotes it.

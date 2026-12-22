@@ -617,11 +617,9 @@ impl<'r> Importer<'r> {
         let pdf_recorded_box = Some([l, t, r, b]).filter(|v| content_crop && v.iter().all(|x| x.is_finite()) && r > l && b > t);
         // Read off the element: the model has no accessor for it. It sits where the model looks for
         // `PDFAttribute`, on the graphic or one level down.
-        let pdf_transparent = g
-            .find("PDFAttribute")
-            .or_else(|| g.elements().find_map(|c| c.find("PDFAttribute")))
-            .and_then(|a| a.get("TransparentBackground"))
-            != Some("false");
+        let pdf_transparent =
+            g.find("PDFAttribute").or_else(|| g.elements().find_map(|c| c.find("PDFAttribute"))).and_then(|a| a.get("TransparentBackground"))
+                != Some("false");
         let mut read_from = None;
         if data.is_empty()
             && let Some(p) = &uri

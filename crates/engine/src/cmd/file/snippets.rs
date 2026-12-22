@@ -264,8 +264,7 @@ pub(crate) fn place_sources(
         Ok((ids, told))
     })?;
     let mut r = json!({"ids": ids.iter().map(|id| id.0).collect::<Vec<_>>(), "items": ids.len()});
-    let lists =
-        [("conflicts", told.conflicts), ("missingFonts", told.missing_fonts), ("layersCreated", told.created), ("lockedLayers", told.locked)];
+    let lists = [("conflicts", told.conflicts), ("missingFonts", told.missing_fonts), ("layersCreated", told.created), ("lockedLayers", told.locked)];
     for (key, names) in lists {
         if !names.is_empty() {
             r[key] = json!(names);

@@ -115,11 +115,8 @@ impl LayoutSource {
         let scale = f64::from(max_side.clamp(1, MAX_PREVIEW_SIDE)) / side;
         let options = RenderOptions { hidden, proxies: true, ..Default::default() };
         // What doesn't print is placed too, so the preview shows it.
-        let pictured = if cfg!(target_arch = "wasm32") {
-            Cow::Borrowed(&d)
-        } else {
-            with_pictures_of(&d, &choices_shown(&d, Some(&[index]), false), stop).0
-        };
+        let pictured =
+            if cfg!(target_arch = "wasm32") { Cow::Borrowed(&d) } else { with_pictures_of(&d, &choices_shown(&d, Some(&[index]), false), stop).0 };
         if stop() {
             return Err("the preview isn't wanted any more".into());
         }

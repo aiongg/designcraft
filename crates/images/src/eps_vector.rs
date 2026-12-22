@@ -341,8 +341,13 @@ fn blank_page([x0, y0, x1, y1]: [f64; 4]) -> Option<Vec<u8>> {
 
 /// Whether craft-ps's `message` says that the file ran into a limit.
 fn over_limit(message: &str) -> bool {
-    const LIMITS: [&str; 5] =
-        ["the program runs too long", "out of memory", "the program reads too much data", "executable name resolution limit", "PostScript (path limit)"];
+    const LIMITS: [&str; 5] = [
+        "the program runs too long",
+        "out of memory",
+        "the program reads too much data",
+        "executable name resolution limit",
+        "PostScript (path limit)",
+    ];
     // An error of a program that nests or repeats without end, too.
     const ERRORS: [&str; 5] = ["limitcheck", "VMerror", "stackoverflow", "execstackoverflow", "dictstackoverflow"];
     LIMITS.contains(&message) || postscript_error(message).is_some_and(|error| ERRORS.iter().any(|e| error.starts_with(e)))

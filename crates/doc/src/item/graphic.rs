@@ -520,10 +520,7 @@ impl Graphic {
             let room = (side - drawn).min(0.0);
             start + (side / 2.0 - at * drawn).clamp(room, 0.0)
         };
-        let at = (
-            along(area.x0, area.width(), self.size.0 * k, subject.0),
-            along(area.y0, area.height(), self.size.1 * k, subject.1),
-        );
+        let at = (along(area.x0, area.width(), self.size.0 * k, subject.0), along(area.y0, area.height(), self.size.1 * k, subject.1));
         Some(Affine::translate(at) * Affine::scale(k))
     }
 }

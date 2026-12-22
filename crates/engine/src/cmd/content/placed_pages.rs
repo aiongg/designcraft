@@ -86,7 +86,8 @@ pub(crate) fn rows(s: &Session, files: &[Value], read: bool) -> Vec<Value> {
 
 /// `row` with its uses among the objects `inside` alone; `None` when it has none there.
 fn used_in(row: &Value, inside: &BTreeSet<u64>) -> Option<Value> {
-    let uses: Vec<Value> = row.get("uses")?.as_array()?.iter().filter(|u| u.get("id").and_then(Value::as_u64).is_some_and(|id| inside.contains(&id))).cloned().collect();
+    let uses: Vec<Value> =
+        row.get("uses")?.as_array()?.iter().filter(|u| u.get("id").and_then(Value::as_u64).is_some_and(|id| inside.contains(&id))).cloned().collect();
     if uses.is_empty() {
         return None;
     }

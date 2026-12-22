@@ -104,10 +104,7 @@ fn the_layers_chosen_to_show_survive_and_are_left_out_when_unknown() {
     let mut d = Document::new(&NewDocument::default());
     let psd = AssetId(d.alloc());
     let data = AssetData::embedded(b"8BPS".to_vec());
-    d.assets.insert(
-        psd,
-        Arc::new(Asset { id: psd, name: "art.psd".into(), mime: "image/vnd.adobe.photoshop".into(), data, ..Default::default() }),
-    );
+    d.assets.insert(psd, Arc::new(Asset { id: psd, name: "art.psd".into(), mime: "image/vnd.adobe.photoshop".into(), data, ..Default::default() }));
     let id = place(&mut d, psd, 0.0);
     for shown in [None, Some(Vec::new()), Some(vec!["Draft".to_string()])] {
         let own = designcraft_doc::OwnLayers { hidden: vec!["Logo".into()], shown };

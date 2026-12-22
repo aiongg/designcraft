@@ -2,8 +2,8 @@
 //! on what new links start with (`prefs.linkOptions`). A control the links differ in is neither on nor off, and only what
 //! was changed is set.
 
-use super::framework::Form;
 use super::frame_forms::unless;
+use super::framework::Form;
 use super::graphic_import::keep;
 use super::relink_forms::same_document;
 use super::{Dialog, style_mapping};

@@ -118,7 +118,8 @@ impl<'a> Actions<'a> {
 
     fn add(&self) -> Entry {
         let run = self.writable().and_then(|()| if self.objects { Ok(Run::Add) } else { Err(self.tr(SELECT_OBJECTS)) });
-        let alt = if cfg!(target_os = "macos") { "Hold Option to enter its name and type first" } else { "Hold Alt to enter its name and type first" };
+        let alt =
+            if cfg!(target_os = "macos") { "Hold Option to enter its name and type first" } else { "Hold Alt to enter its name and type first" };
         Entry::new("add", self.tr("Add Item"), run).notes([self.tr(alt)])
     }
 

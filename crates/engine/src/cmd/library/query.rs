@@ -133,9 +133,7 @@ impl LibraryFilter {
             Test::Name(text) => item.name.to_lowercase().contains(text),
             Test::Description(text) => item.description.to_lowercase().contains(text),
             Test::Type(kind) => item.kind == *kind,
-            Test::Created(days) => {
-                item.created.is_some_and(|created| days.contains(&created.saturating_add(self.ahead * 60_000).div_euclid(DAY_MS)))
-            }
+            Test::Created(days) => item.created.is_some_and(|created| days.contains(&created.saturating_add(self.ahead * 60_000).div_euclid(DAY_MS))),
         }
     }
 }
@@ -204,9 +202,9 @@ pub(super) fn list(s: &mut Session, p: &Value) -> Result<Value> {
     let library = chosen(s, p, "library", LIST)?;
     let sort = match p.get("sort").filter(|v| !v.is_null()) {
         None => LibrarySort::Custom,
-        Some(_) => str_param(p, "sort")
-            .and_then(LibrarySort::from_key)
-            .ok_or_else(|| bad(LIST, "`sort` must be custom, name, newest, oldest or type"))?,
+        Some(_) => {
+            str_param(p, "sort").and_then(LibrarySort::from_key).ok_or_else(|| bad(LIST, "`sort` must be custom, name, newest, oldest or type"))?
+        }
     };
     let filters = match p.get("filter").filter(|v| !v.is_null()) {
         None => Vec::new(),

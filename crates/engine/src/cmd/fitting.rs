@@ -302,8 +302,7 @@ pub(super) fn fit(s: &mut Session, p: &Value) -> Result<Value> {
         let anchored = matches!(places.as_slice(), [Place::Anchored(_)]);
         return Ok(change_each(s, &places, true, |d, it| frame_to_content(d, it, sides, anchored))?.json());
     }
-    let choice =
-        Choice::parse(name).filter(|c| *c != Choice::Plain(Fitting::None)).ok_or_else(|| bad(FIT, format!("unknown mode `{name}`")))?;
+    let choice = Choice::parse(name).filter(|c| *c != Choice::Plain(Fitting::None)).ok_or_else(|| bad(FIT, format!("unknown mode `{name}`")))?;
     let mut fallback = None;
     let out = change_each(s, &places, true, |d, it| {
         let Some(g) = it.graphic() else { return Ok(Err(Skip::NoGraphic)) };

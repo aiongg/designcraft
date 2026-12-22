@@ -471,17 +471,23 @@ fn set_options(s: &mut Session, p: &Value) -> Result<Value> {
 pub fn specs() -> Vec<CommandSpec> {
     vec![
         cmd!(noundo "conveyor.collect", "Collect", [], None,
-            "{ids? (top-level objects; default: the selection, or the story of the insertion point), story?: a story's text alone, set?: bool (all as one item; default false), threaded?: bool (a text frame brings every frame of its story, as one item; default: the conveyor's option)} — onto the Content Conveyor, all or nothing; the selection stays → {count: items now there, added}. An object in a group or anchored in text is refused, and so is more than the conveyor holds (500 items, 256 MiB)",
-            has_doc, |s, p| {
-                const ID: &str = "conveyor.collect";
-                let what = named(s, p, ID)?.ok_or_else(|| refused(super::NOTHING_TO_LINK))?;
-                let threaded = bool_or(p, "threaded", s.conveyor.options.collect_threaded);
-                let added = collect(s, what, bool_or(p, "set", false), threaded, false, ID)?;
-                Ok(json!({"count": s.conveyor.entries.len(), "added": added}))
-            }),
-        cmd!("conveyor.place", "Place", [], None,
+        "{ids? (top-level objects; default: the selection, or the story of the insertion point), story?: a story's text alone, set?: bool (all as one item; default false), threaded?: bool (a text frame brings every frame of its story, as one item; default: the conveyor's option)} — onto the Content Conveyor, all or nothing; the selection stays → {count: items now there, added}. An object in a group or anchored in text is refused, and so is more than the conveyor holds (500 items, 256 MiB)",
+        has_doc, |s, p| {
+            const ID: &str = "conveyor.collect";
+            let what = named(s, p, ID)?.ok_or_else(|| refused(super::NOTHING_TO_LINK))?;
+            let threaded = bool_or(p, "threaded", s.conveyor.options.collect_threaded);
+            let added = collect(s, what, bool_or(p, "set", false), threaded, false, ID)?;
+            Ok(json!({"count": s.conveyor.entries.len(), "added": added}))
+        }),
+        cmd!(
+            "conveyor.place",
+            "Place",
+            [],
+            None,
             "{index? (default: the current item), spread? (0), x?, y? (the top left; default: where it was collected), rect?: [x0, y0, x1, y1] (instead of x and y: one object takes it as its frame, several are scaled to fit in it), link?: bool (default: the item's own, or Create Link), mapStyles?: bool (default: Map Styles), place?: remove|multiple|next (default: the Place Option), keep?: bool (true: as `multiple`)} — a collected item into this document, on the active layer, as one undo step → {ids, links?: how many are linked, styles?: {mapped, added, renamed}, warnings?}",
-            has_doc, place::conveyor_place),
+            has_doc,
+            place::conveyor_place
+        ),
         cmd!(noundo "conveyor.load", "Load Conveyor…", [], None,
             "{scope: selection|pages|all, pages?: a page range such as \"1-3, 5\" (with scope pages), single?: bool (everything as one item; default false)} — the document's top-level objects, in page order, after what is on the conveyor; hidden and parent-page objects are left out, and `all` takes the pasteboard along → {added, skipped: those already there unchanged, note?}",
             has_doc, load),

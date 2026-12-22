@@ -163,7 +163,8 @@ pub(in crate::cmd) fn item_label(d: &Document, item: &Item) -> String {
 
 /// The first `max` characters of a story's own text on one line, for its label.
 pub(in crate::cmd) fn story_label(st: &designcraft_doc::Story, max: usize) -> String {
-    let plain: String = designcraft_doc::without_markers(&st.text).map(|c| if c.is_control() || c == '\u{2028}' { ' ' } else { c }).take(max).collect();
+    let plain: String =
+        designcraft_doc::without_markers(&st.text).map(|c| if c.is_control() || c == '\u{2028}' { ' ' } else { c }).take(max).collect();
     let plain = plain.trim();
     if plain.is_empty() { "story".to_string() } else { plain.to_string() }
 }

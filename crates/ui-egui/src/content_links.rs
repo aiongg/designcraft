@@ -137,7 +137,12 @@ fn work_out(app: &mut DesignApp) -> Vec<Value> {
 /// The rows last shown for the active document, for a caller that must not do more than look: menus, `ui.inspect`.
 pub(crate) fn known(app: &DesignApp) -> Rows {
     let active = app.session.active().map(|st| (st.uid, st.identity_epoch));
-    app.content_links.kept.as_ref().filter(|kept| Some(kept.of.active) == active).map(|kept| Arc::clone(kept.waiting.as_ref().unwrap_or(&kept.rows))).unwrap_or_default()
+    app.content_links
+        .kept
+        .as_ref()
+        .filter(|kept| Some(kept.of.active) == active)
+        .map(|kept| Arc::clone(kept.waiting.as_ref().unwrap_or(&kept.rows)))
+        .unwrap_or_default()
 }
 
 /// `files`, the rows of the links to files, with those of the placed pages and of the linked content after them. The same

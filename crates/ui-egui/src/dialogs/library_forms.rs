@@ -72,9 +72,8 @@ pub(crate) fn problem(d: &Dialog, lang: &str) -> Option<String> {
             if name.trim().is_empty() {
                 return Some(tr(lang, "Enter a name").to_owned());
             }
-            let too_long = |text: &str, most: usize, what: &str| {
-                (text.chars().count() > most).then(|| tr(lang, what).replace("{n}", &most.to_string()))
-            };
+            let too_long =
+                |text: &str, most: usize, what: &str| (text.chars().count() > most).then(|| tr(lang, what).replace("{n}", &most.to_string()));
             too_long(name.trim(), MAX_NAME, "A name has at most {n} characters")
                 .or_else(|| too_long(&d.s("description"), MAX_DESCRIPTION, "A description has at most {n} characters"))
         }
@@ -137,7 +136,14 @@ fn text_field(ui: &mut Ui, d: &mut Dialog, key: &str, label: String, lines: usiz
 }
 
 /// A menu named `label` that shows `current` of `entries` (value and i18n key). Returns another value that was picked.
-fn choice(ui: &mut Ui, salt: impl std::hash::Hash + std::fmt::Debug, label: String, current: &str, entries: &[(&str, &str)], lang: &str) -> Option<String> {
+fn choice(
+    ui: &mut Ui,
+    salt: impl std::hash::Hash + std::fmt::Debug,
+    label: String,
+    current: &str,
+    entries: &[(&str, &str)],
+    lang: &str,
+) -> Option<String> {
     let entries: Vec<Entry<String>> = entries.iter().map(|(value, label)| Entry::new((*value).to_owned(), tr(lang, label).to_owned())).collect();
     let out = Select::new(label, Bind::given(current.to_owned()), &entries).id_salt(("library_choice", salt)).show(ui);
     out.events.committed().filter(|next| *next != current).cloned()
@@ -367,7 +373,8 @@ pub(crate) fn ask_delete(app: &mut DesignApp, items: Vec<String>) -> Result<(), 
     if items.is_empty() {
         return Err(tr(&lang, "Select items first").to_owned());
     }
-    let question = counted(&lang, items.len(), "Delete 1 item from {library}?", "Delete {n} items from {library}?").replace("{library}", &library.name());
+    let question =
+        counted(&lang, items.len(), "Delete 1 item from {library}?", "Delete {n} items from {library}?").replace("{library}", &library.name());
     let fields = json!({"library": library.handle, "items": items, "question": question});
     replace_dialog(app, Dialog::new(DELETE, fields));
     Ok(())

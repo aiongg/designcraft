@@ -58,8 +58,7 @@ pub enum LinkPart {
 }
 
 impl LinkPart {
-    pub const ALL: [LinkPart; 5] =
-        [LinkPart::Appearance, LinkPart::SizeShape, LinkPart::Interactivity, LinkPart::FrameContent, LinkPart::Others];
+    pub const ALL: [LinkPart; 5] = [LinkPart::Appearance, LinkPart::SizeShape, LinkPart::Interactivity, LinkPart::FrameContent, LinkPart::Others];
 
     /// The part's key in [`Preserve`], [`PartStamps`] and command results.
     pub fn id(self) -> &'static str {

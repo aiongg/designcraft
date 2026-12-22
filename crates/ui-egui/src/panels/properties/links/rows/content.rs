@@ -167,7 +167,8 @@ pub(in crate::panels::properties::links) fn groups(value: &Value, key: LinkKey, 
         }
         rows.push(row("Page", text(&value["page"])));
         rows.push(row("Last Updated", updated_at(value).map(time_text).unwrap_or_default()));
-        let edits: Vec<String> = value["localEdits"].as_array().into_iter().flatten().filter_map(Value::as_str).map(|id| part_name(id, lang)).collect();
+        let edits: Vec<String> =
+            value["localEdits"].as_array().into_iter().flatten().filter_map(Value::as_str).map(|id| part_name(id, lang)).collect();
         rows.push(row("Local Edits", if edits.is_empty() { tr(lang, "None").to_owned() } else { edits.join(", ") }));
         rows.push(row("Options", options_text(&value["options"], story, lang)));
     }

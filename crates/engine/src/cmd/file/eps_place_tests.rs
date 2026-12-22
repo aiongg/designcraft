@@ -236,7 +236,10 @@ fn commands_say_how_an_eps_is_drawn_and_why() {
         let mut s = Session::new();
         s.execute("file.new", &json!({})).unwrap();
         let facts = s.execute("import.inspect", &file).unwrap();
-        assert_eq!((facts["format"].clone(), facts["vector"]["mode"].clone(), facts["hasPreview"].clone()), (json!("eps"), json!(mode), json!(preview)));
+        assert_eq!(
+            (facts["format"].clone(), facts["vector"]["mode"].clone(), facts["hasPreview"].clone()),
+            (json!("eps"), json!(mode), json!(preview))
+        );
         let placed = s.execute("file.place", &file).unwrap();
         let row = s.execute("links.list", &json!({})).unwrap()[0].clone();
         assert_eq!(row["epsMode"], mode, "{row}");

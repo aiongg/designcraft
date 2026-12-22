@@ -380,12 +380,8 @@ fn a_psd_keeps_the_layers_chosen_as_a_pdf_does() {
     let mut s = session();
     let (id, asset) = place(&mut s, &write(&dir, "a.psd", &logo), 0, hides_logo.clone());
     let more = psd(&[Made::new("New"), Made::new("Logo"), Made::new("Art")]);
-    let files = [
-        ("more.psd", more.clone(), true),
-        ("other.psd", other.clone(), false),
-        ("flat.psd", flat.clone(), false),
-        ("a.pdf", layered("Map"), false),
-    ];
+    let files =
+        [("more.psd", more.clone(), true), ("other.psd", other.clone(), false), ("flat.psd", flat.clone(), false), ("a.pdf", layered("Map"), false)];
     for (name, bytes, keeps) in files {
         let path = write(&dir, name, &bytes);
         let base64 = super::super::file::base64_encode(&bytes);

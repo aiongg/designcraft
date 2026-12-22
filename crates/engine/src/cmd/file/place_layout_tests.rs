@@ -198,11 +198,9 @@ fn only_what_shows_on_the_page_is_previewed_and_placed() {
 fn an_indd_file_is_converted_and_its_error_is_the_command_s() {
     let mut s = session();
     let broken = json!({"base64": base64_encode(&[0; 4096]), "name": "Brochure.indd"});
-    for (command, p) in [
-        ("file.place", with(&broken, json!({"loadCursor": true}))),
-        ("place.load", broken.clone()),
-        ("import.inspect", broken.clone()),
-    ] {
+    for (command, p) in
+        [("file.place", with(&broken, json!({"loadCursor": true}))), ("place.load", broken.clone()), ("import.inspect", broken.clone())]
+    {
         let e = s.execute(command, &p).unwrap_err();
         assert!(matches!(&e, crate::EngineError::BadParams { cmd, msg } if cmd == command && msg.starts_with("Brochure.indd: can't convert")), "{e}");
     }

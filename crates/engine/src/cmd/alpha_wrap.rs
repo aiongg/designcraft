@@ -59,8 +59,7 @@ pub(crate) fn sync(doc: &mut Document) {
                 continue;
             }
             let Some(proxy) = a.proxy.as_ref().and_then(|p| Some((p.data.load().ok()?, a.pixels?))) else { continue };
-            trace_bytes(&proxy.0, &ReadAs::preview(a), a.pixels_key(), Some(proxy.1), &key)
-                .unwrap_or_else(|| no_outline(a.pixels_key(), &key))
+            trace_bytes(&proxy.0, &ReadAs::preview(a), a.pixels_key(), Some(proxy.1), &key).unwrap_or_else(|| no_outline(a.pixels_key(), &key))
         } else {
             trace(a, &key).unwrap_or_else(|| no_outline(a.pixels_key(), &key))
         };

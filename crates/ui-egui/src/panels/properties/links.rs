@@ -18,10 +18,10 @@ mod table;
 mod tests;
 pub(crate) use clip::copy_info;
 pub(crate) use info::lead_link;
-pub(crate) use rows::PARTS as LINK_PARTS;
 pub(crate) use inspect::report;
-pub(crate) use state::{show_link, show_placement};
+pub(crate) use rows::PARTS as LINK_PARTS;
 pub use state::{LinkKey, LinksViews, RowSize};
+pub(crate) use state::{show_link, show_placement};
 
 /// Links: status (missing / modified / embedded), page and effective resolution of every placed
 /// graphic and linked text file, and what can be done with the selected ones.

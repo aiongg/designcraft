@@ -31,8 +31,8 @@ pub(crate) mod import_forms;
 mod layer_comps;
 mod layer_list;
 mod layout_forms;
-pub(crate) mod link_file_info;
 pub(crate) mod library_forms;
+pub(crate) mod link_file_info;
 pub(crate) mod link_forms;
 #[cfg(test)]
 mod link_tests;
@@ -5399,7 +5399,8 @@ fn confirm_part5(app: &mut DesignApp, d: Dialog) -> Result<Value, String> {
                 }
                 if changed {
                     // The dialog is already closed and the caller drops this result, so say it here.
-                    let why = crate::i18n::tr(&app.ui.language, "The chapters outside the book's folder changed. Start the update again.").to_string();
+                    let why =
+                        crate::i18n::tr(&app.ui.language, "The chapters outside the book's folder changed. Start the update again.").to_string();
                     app.status_error("Book", &why);
                     return Err(why);
                 }
@@ -5529,7 +5530,8 @@ fn confirm_part5(app: &mut DesignApp, d: Dialog) -> Result<Value, String> {
             let active = app.session.active().map(|st| (st.uid, st.identity_epoch));
             if d.document.is_some_and(|doc| active != Some(doc)) {
                 // Switching back to the dialog's document lets OK place there.
-                let e = crate::i18n::tr(&app.ui.language, "Spreadsheet Import Options: the document the dialog opened on is no longer active").to_string();
+                let e = crate::i18n::tr(&app.ui.language, "Spreadsheet Import Options: the document the dialog opened on is no longer active")
+                    .to_string();
                 return refuse(app, d, e);
             }
             let range = d.fields.get("range").and_then(Value::as_str).unwrap_or_default().trim().to_owned();
@@ -5568,9 +5570,12 @@ fn confirm_part5(app: &mut DesignApp, d: Dialog) -> Result<Value, String> {
             }
             app.run("object.qrCode", p)
         }
-        "polygonSettings" => app.run("tool.polygonSettings", json!({"sides": d.n("sides").unwrap_or(6.0) as u64, "starInset": d.n("starInset").unwrap_or(0.0)})),
+        "polygonSettings" => {
+            app.run("tool.polygonSettings", json!({"sides": d.n("sides").unwrap_or(6.0) as u64, "starInset": d.n("starInset").unwrap_or(0.0)}))
+        }
         "findFont" => {
-            let result = app.run("font.replace", json!({"family": d.s("family"), "style": d.s("style"), "toFamily": d.s("toFamily"), "toStyle": d.s("toStyle")}));
+            let result = app
+                .run("font.replace", json!({"family": d.s("family"), "style": d.s("style"), "toFamily": d.s("toFamily"), "toStyle": d.s("toStyle")}));
             let mut d = d;
             match &result {
                 Ok(_) => {
@@ -5579,7 +5584,9 @@ fn confirm_part5(app: &mut DesignApp, d: Dialog) -> Result<Value, String> {
                     d.fields.remove("style");
                     d.fields.remove("error");
                 }
-                Err(error) => { d.fields.insert("error".into(), json!(error)); }
+                Err(error) => {
+                    d.fields.insert("error".into(), json!(error));
+                }
             }
             app.ui.dialog = Some(d);
             result

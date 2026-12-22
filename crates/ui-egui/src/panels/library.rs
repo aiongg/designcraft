@@ -7,6 +7,8 @@ use crate::DesignApp;
 use crate::app::file_dialogs::Bound;
 
 mod items;
+#[cfg(test)]
+mod library_ui_tests;
 pub(crate) mod menu;
 mod panel;
 mod pictures;
@@ -15,8 +17,6 @@ mod state;
 pub(crate) mod structure_drop;
 pub(crate) mod targets;
 pub(crate) mod ui_commands;
-#[cfg(test)]
-mod library_ui_tests;
 
 pub(crate) use items::{date, kind_label};
 pub use state::{FileViews, Tabs};

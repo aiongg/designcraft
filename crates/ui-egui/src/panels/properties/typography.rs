@@ -592,7 +592,12 @@ mod framework {
         let size = c["size"].as_f64();
         // Automatic leading shows the value it works out to in parentheses, with the type sizes as its list.
         let fields = [
-            (0, "size", "font-size", Number::new(size_l, size, Quantity::Points).range(0.1, 1296.0).effective(crate::panels::effective_size(app, size))),
+            (
+                0,
+                "size",
+                "font-size",
+                Number::new(size_l, size, Quantity::Points).range(0.1, 1296.0).effective(crate::panels::effective_size(app, size)),
+            ),
             (
                 1,
                 "leading",

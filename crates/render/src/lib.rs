@@ -57,8 +57,8 @@ pub use designcraft_images::{
     HEIF_REASON, LayerProblem, PlaceableFormat, heif_refusal, is_heif, is_picture_name, placeable_by_name, placeable_formats,
 };
 pub use export_image::ImageColor;
-pub use import_preview::{ImportPreview, import_preview};
 pub use fx::level_proxy;
+pub use import_preview::{ImportPreview, import_preview};
 #[cfg(test)]
 use pdf_raster::PDF_RENDERS;
 pub use pdf_raster::{

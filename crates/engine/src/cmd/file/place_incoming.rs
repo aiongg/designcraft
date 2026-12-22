@@ -11,12 +11,12 @@ use serde_json::Value;
 
 use super::place::{Source, crop_pdf_in, crops_pdf, eps_size, natural_size};
 use super::{bad, str_param};
+use crate::Result;
 use crate::cmd::clip_source::{self, ClipChoice};
 use crate::cmd::file_kind::{FileKind, has_artboards};
 use crate::cmd::import_param::ImportParam;
 use crate::cmd::native_links::Pending;
 use crate::place_cursor::PlacementChoices;
-use crate::Result;
 
 /// A file read and checked, with nothing in the document yet.
 pub(super) struct Incoming {

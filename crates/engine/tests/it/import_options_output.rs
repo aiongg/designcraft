@@ -59,10 +59,7 @@ fn seen(s: &Session, squares: usize, (x, y): (u32, u32)) -> [(Vec<[u8; 3]>, [u8;
         [p.r, p.g, p.b]
     };
     let at = |i: usize| SIDE * i as u32 + x;
-    [
-        ((0..squares).map(|i| on_canvas(at(i), y)).collect(), on_canvas(3, 3)),
-        ((0..squares).map(|i| in_pdf(at(i), y)).collect(), in_pdf(3, 3)),
-    ]
+    [((0..squares).map(|i| on_canvas(at(i), y)).collect(), on_canvas(3, 3)), ((0..squares).map(|i| in_pdf(at(i), y)).collect(), in_pdf(3, 3))]
 }
 
 fn near(a: [u8; 3], b: [u8; 3]) -> bool {

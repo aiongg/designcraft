@@ -96,9 +96,7 @@ fn own_names(mut names: Vec<String>, own: usize, kept: usize, transparency: Opti
     {
         names.remove(at);
     }
-    (0..kept)
-        .map(|i| names.get(i).filter(|n| !n.trim().is_empty()).cloned().unwrap_or_else(|| format!("Alpha {}", i.saturating_add(1))))
-        .collect()
+    (0..kept).map(|i| names.get(i).filter(|n| !n.trim().is_empty()).cloned().unwrap_or_else(|| format!("Alpha {}", i.saturating_add(1)))).collect()
 }
 
 // ---------- PSD ----------

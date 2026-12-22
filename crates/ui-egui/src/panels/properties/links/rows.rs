@@ -607,7 +607,9 @@ impl Model {
             LinkKey::Item(_) => LinkKey::Asset(self.find(key)?.asset?),
             // The uses of a file listed in a page are those in that page.
             LinkKey::PageAsset(page, _) | LinkKey::PageStory(page, _) => {
-                return nested_links(self.value(LinkKey::Page(page))?).iter().find(|value| key_of(value).map(|link| content::in_page(link, page)) == Some(key));
+                return nested_links(self.value(LinkKey::Page(page))?)
+                    .iter()
+                    .find(|value| key_of(value).map(|link| content::in_page(link, page)) == Some(key));
             }
             _ => key,
         };

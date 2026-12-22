@@ -275,7 +275,11 @@ impl<'a> Actions<'a> {
             if self.browser {
                 return Err(self.tr(relink_forms::NEEDS_DESKTOP));
             }
-            let other = self.values.iter().find(|value| super::rows::is_row(value, pick.row.key)).is_some_and(|value| value["parent"]["documentId"].is_string());
+            let other = self
+                .values
+                .iter()
+                .find(|value| super::rows::is_row(value, pick.row.key))
+                .is_some_and(|value| value["parent"]["documentId"].is_string());
             if other { Ok(Run::RelinkParent(pick.row.key)) } else { Err(self.tr("Its parent is in this document")) }
         });
         Entry::new("relink_parent", self.tr("Relink Parent…"), run).notes(self.lead_note())

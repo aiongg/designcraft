@@ -217,11 +217,7 @@ fn changes(d: &Dialog) -> Option<Value> {
 /// OK. A refusal keeps the dialog open with its reason.
 pub(crate) fn confirm(app: &mut DesignApp, mut d: Dialog) -> Result<Value, String> {
     d.fields.remove("status");
-    let done = if no_room(app, &d) {
-        Err(NO_ROOM.to_owned())
-    } else {
-        changes(&d).map_or(Ok(Value::Null), |params| app.run(OPTIONS, params))
-    };
+    let done = if no_room(app, &d) { Err(NO_ROOM.to_owned()) } else { changes(&d).map_or(Ok(Value::Null), |params| app.run(OPTIONS, params)) };
     if let Err(why) = &done {
         d.fields.insert("status".into(), json!(why));
         d.announce_status = true;

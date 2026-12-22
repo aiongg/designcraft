@@ -29,6 +29,7 @@ How to read an entry:
 - [changes](#changes)
 - [color](#color)
 - [condition](#condition)
+- [content](#content)
 - [conveyor](#conveyor)
 - [data](#data)
 - [dictionary](#dictionary)
@@ -46,6 +47,7 @@ How to read an entry:
 - [guide](#guide)
 - [hyperlink](#hyperlink)
 - [hyphenation](#hyphenation)
+- [import](#import)
 - [index](#index)
 - [ink](#ink)
 - [layer](#layer)
@@ -682,7 +684,73 @@ How to read an entry:
 {name, to?: new name, color?: [r, g, b], visible?: bool}
 ```
 
+## content
+
+### `content.info`
+
+**Content Link Information**
+
+```text
+{item | story} → its row of content.links
+```
+
+### `content.links`
+
+**Linked Content**
+
+```text
+{read?: bool (default true; false: no file is looked at, and a closed parent never read is `checking`)} → [{contentLink: true, item | story, type: Linked Object|Linked Story, name, status: ok|modified|missing|checking, statusText, reason?, localEdits: [appearance|sizeShape|interactivity|frameContent|others|text], page, pageIndex, layer, updatedAt: seconds since 1970, options, frames: [the frames of a story], parent: {document: its name or null for this document, documentId, path, object: {item | story}, label, page}, lastKnown: the parent can't be read now, legacy?: a link of an older build}]
+```
+
+### `content.placeAndLink`
+
+**Place and Link** · menu: Edit
+
+```text
+{ids? (top-level objects; default: the selection, or the story of the insertion point) | story? (its text alone), spread?, x?, y? (the top left) | rect?: [x0, y0, x1, y1]} — with spread, x and y or rect: copies there that stay linked to what they copy, in this document → {ids, links, id? and story? (for a story), styles?, warnings?}. With none of them: the objects go on the Content Conveyor as linked items, one each, the first becomes the current one, and the Content Placer is chosen → {loaded, current}
+```
+
+### `content.relinkParent`
+
+**Relink Parent…**
+
+```text
+{item | story, path} — the parent's document is at `path` now; it must be that document (the same link id) and hold the parent
+```
+
+### `content.setOptions`
+
+**Link Options…**
+
+```text
+{item? | story? | ids?: [ids of linked objects and stories], options: {updateOnSave?, warnOnOverwrite?, preserve?: {appearance?, sizeShape?, interactivity?, frameContent?, others?}, removeForcedLineBreaks?, customStyleMapping?, mapStyles?: all bool}} — only the options given change, as one undo step → {changed}. New links take `prefs.set {linkOptions}`
+```
+
+### `content.unlink`
+
+**Unlink Content**
+
+```text
+{item | story} — a linked object or story becomes content of its own → {name}
+```
+
+### `content.update`
+
+**Update Content Link**
+
+```text
+{item? | story? (a linked object or story) | ids?: [ids of several] (default: every link whose parent has changed), all?: bool (the same as naming none), overwrite?: bool (false: links with local edits that would be lost are left out; default true), onSave?: bool (only links with Update Link When Saving, and none that would lose local edits it warns about)} — the child takes the parent's content as it is now, as one undo step; it keeps its place, layer, name, script label and lock, and the parts its options preserve → {updated, overwritten: [names that lost local edits], skipped: [{item|story, name, status: missing|edited, reason}], warnings?}. A named link whose parent isn't there fails
+```
+
 ## conveyor
+
+### `conveyor.browse`
+
+**Browse Conveyor**
+
+```text
+{delta | index} — another item becomes the current one, which is placed next; stops at the ends → {current}
+```
 
 ### `conveyor.clear`
 
@@ -697,7 +765,7 @@ How to read an entry:
 **Collect**
 
 ```text
-{ids? (default: the selection)} — each object onto the Content Collector conveyor → {count}
+{ids? (top-level objects; default: the selection, or the story of the insertion point), story?: a story's text alone, set?: bool (all as one item; default false), threaded?: bool (a text frame brings every frame of its story, as one item; default: the conveyor's option)} — onto the Content Conveyor, all or nothing; the selection stays → {count: items now there, added}. An object in a group or anchored in text is refused, and so is more than the conveyor holds (500 items, 256 MiB)
 ```
 
 ### `conveyor.list`
@@ -708,12 +776,44 @@ How to read an entry:
 {} → [name]
 ```
 
+### `conveyor.load`
+
+**Load Conveyor…**
+
+```text
+{scope: selection|pages|all, pages?: a page range such as "1-3, 5" (with scope pages), single?: bool (everything as one item; default false)} — the document's top-level objects, in page order, after what is on the conveyor; hidden and parent-page objects are left out, and `all` takes the pasteboard along → {added, skipped: those already there unchanged, note?}
+```
+
+### `conveyor.options`
+
+**Conveyor Options**
+
+```text
+{createLink?: bool, mapStyles?: bool, collectThreaded?: bool, place?: remove|multiple|next} — the options the conveyor's commands use when they aren't given → the options now
+```
+
 ### `conveyor.place`
 
 **Place**
 
 ```text
-{index? (0), spread?, x?, y?, keep?: bool (stay on the conveyor)} — the Content Placer: the collected object at x/y (top-left)
+{index? (default: the current item), spread? (0), x?, y? (the top left; default: where it was collected), rect?: [x0, y0, x1, y1] (instead of x and y: one object takes it as its frame, several are scaled to fit in it), link?: bool (default: the item's own, or Create Link), mapStyles?: bool (default: Map Styles), place?: remove|multiple|next (default: the Place Option), keep?: bool (true: as `multiple`)} — a collected item into this document, on the active layer, as one undo step → {ids, links?: how many are linked, styles?: {mapped, added, renamed}, warnings?}
+```
+
+### `conveyor.remove`
+
+**Remove Item**
+
+```text
+{index? (default: the current item)} → {count}
+```
+
+### `conveyor.state`
+
+**Conveyor Contents**
+
+```text
+{} → {entries: [{id, name, set, link, objects: how many}], current: index or null, options: {createLink, mapStyles, collectThreaded, place}}
 ```
 
 ## data
@@ -847,7 +947,7 @@ How to read an entry:
 **Inspect Document**
 
 ```text
-{} → pages, spreads, items, stories (with overset), styles, swatches, selection
+{} → pages, spreads, items (a graphic frame has {graphic: {autoFit, fitting, contentAware, align, centerInFrame, crop, display}}), stories (with overset), styles, swatches, selection
 ```
 
 ### `document.list`
@@ -1181,7 +1281,7 @@ How to read an entry:
 **Export IDML…**
 
 ```text
-{path?, embedImages?: true} — writes an IDML package to `path`, or returns {base64} without a path; `warnings` names each image written as a link because the embedded-image limit was reached, and each Bounding Box crop of a PDF that can't be read, written with only its size, and each PSD whose layer choice can't be written because its layers can't be read, and says when hyphenation exceptions are not written. An own-file path refuses with onDiskChanged if the disk contents changed, or diskVersionUnavailable when verification is unavailable; use a different path to keep the edits
+{path?, embedImages?: true} — writes an IDML package to `path`, or returns {base64} without a path; `warnings` names each image written as a link because the embedded-image limit was reached, and each Bounding Box crop of a PDF that can't be read, written with only its size, and each PSD whose layer choice can't be written because its layers can't be read, and says when hyphenation exceptions or PNG import options are not written. An own-file path refuses with onDiskChanged if the disk contents changed, or diskVersionUnavailable when verification is unavailable; use a different path to keep the edits
 ```
 
 ### `file.exportJpeg`
@@ -1357,7 +1457,7 @@ How to read an entry:
 **Place…** · menu: File · shortcut: `Cmd+D`
 
 ```text
-{path?|base64?, name?, embed? (keep the file's bytes in the document; default: a graphic placed from a path links to its file, base64 bytes and the web always embed), frame?: id (place into), spread?, x?, y?, width?: finite number > 0 (null: absent), height? (video/audio), pdfPage?: n (1-based, Image Import Options), pdfCrop?: crop|art|trim|bleed|media|contentVisible|contentAll (the box the graphic shows; `width` is the whole page's), loadCursor? (with no frame to fill and no x/y, an image loads into the place cursor, as File › Place), append? (with loadCursor: queue the image after those already loaded instead of replacing them), layoutPage?: n (IDML / .designcraft: that page's objects as a group; the result's droppedActions? counts the button actions they lost because what they act on was not placed), page?, rect?: [x0,y0,x1,y1] (text: a new frame there), autoflow? (threads one frame per page column from the first frame on, adding pages until the text fits), removeStyles?, styleMap?: {imported name: document style}, styleConflicts?: useExisting|redefine|autoRename, link? (keep the file linked in the Links panel; default: the linkTextFiles preference), sheet?: {sheet? (a worksheet by its exact name; default: the first), range? ("A1:G15", "B3" or a range name; default: the used range), hidden? (include hidden rows and columns; default true), table?: formatted|unformatted|tabbedText|formattedOnce (default unformatted; formattedOnce: Update Link changes only the cell texts), tableStyle? (with unformatted; default [Basic Table]), align?: current|left|center|right (default current), pictures? (pictures in or over cells become graphic cells; default false), decimals?: 0-15 (fraction digits numbers keep; default: as the spreadsheet's General form shows them), quotes? (typographer's quotes in text cells; default false)} (Spreadsheet Import Options; other files ignore it; place.sheets lists a workbook's sheets and range names), colorProfile?: default|embedded|profile name, renderingIntent?: document|perceptual|relative|saturation|absolute (raster images only, not with loadCursor; without them the Color Settings policy for the image's colour model applies)} — places an image into `frame` when given; otherwise any explicit x/y/spread/width creates a new frame; otherwise uses the selected empty or graphic frame, or creates a new frame; text files (.txt, .docx, .rtf, .md) and spreadsheets (.xlsx, .xls, .ods) go into the insertion point, the selected frame or a new frame on `page`/`rect`; with the insertion point or a text selection in a table cell, into that cell, where every table (a spreadsheet's too) becomes tabbed text: one paragraph per row, cells joined by tabs. Text placed at an insertion point or in a cell is not linked (a warning says so) → for text, {story, pagesAdded, overset, warnings, cell?: {table, row, col} when it went into a cell}
+{path?|base64?, name?, embed? (keep the file's bytes in the document; default: a graphic placed from a path links to its file, base64 bytes and the web always embed), frame?: id (place into), replace?: bool (default true: with no `frame` and none of spread, page, x, y, width, height and rect, the picture goes into the one selected frame, in place of its own; false ignores the selection; the same for video, sound, text and spreadsheets), graphic?: bool (take only a picture: any other file is refused with the formats a frame takes), caption?: true|{text?, position?, offset?, height?, style?}|"click" (pictures: beside the picture in the same step → captionIds, or placed next by place.caption; a picture that loads the cursor asks for it once placed), spread?, x?, y?, position?: original|cursor (a snippet, as snippet.place takes it), width?: finite number > 0 (null: absent), height? (video/audio), pdfPage?: n (1-based, Image Import Options), pdfCrop?: crop|art|trim|bleed|media|contentVisible|contentAll (the box the graphic shows; default crop, for an .ai contentVisible; `width` is the whole page's), import?: {pages?: n | "2" | "all" | "1, 3-7" (any order, repeats allowed, at most 1000), crop?: as pdfCrop, transparentBackground?: bool (false: the page is drawn on white; default true), layers?: [{name | key, visible}] (PDF and PSD: a name is for every layer called so, a key of import.inspect for one; the others show as the file saves them), layerComp?: name (PSD: the layers its layer comp shows, which `layers` then changes), updateLayers?: keep|file (PDF and PSD: whether an update of the file keeps that choice), clip?: as the command's own `clip` (PSD, TIFF, JPEG, PNG), png?: {transparency?: bool, background?: none|white|file, gamma?: 0.01 to 3|null}} (Import Options; import.inspect lists what a file offers; an option the file's format doesn't have is refused, and of a document only `pages` applies), clip?: "auto"|"none"|{savedPath: n}|{alphaChannel: n|"transparency"} (the picture's clipping path, from a path or channel of its file by the positions import.inspect gives; default auto: the path a PSD, TIFF or JPEG marks as its clipping path, else none; wins over the one in `import`; one that can't be read gives a warning and none), loadCursor? (with no frame to fill and no x/y, an image loads into the place cursor, as File › Place; so does a snippet (.idms), which without it lands as snippet.place's does), append? (with loadCursor: queue the image after those already loaded instead of replacing them), layoutPage?: n (a page of a DesignCraft, IDML or INDD document, as `import.pages` with one number; default 1), page?, rect?: [x0,y0,x1,y1] (text: a new frame there), newFrame?: bool (text: always a new frame, whatever is selected and wherever the insertion point is; default false), autoflow? (threads one frame per page column from the first frame on, adding pages until the text fits), removeStyles?, styleMap?: {imported name: document style}, styleConflicts?: useExisting|redefine|autoRename, link? (keep the file linked in the Links panel; default: the linkTextFiles preference), sheet?: {sheet? (a worksheet by its exact name; default: the first), range? ("A1:G15", "B3" or a range name; default: the used range), hidden? (include hidden rows and columns; default true), table?: formatted|unformatted|tabbedText|formattedOnce (default unformatted; formattedOnce: Update Link changes only the cell texts), tableStyle? (with unformatted; default [Basic Table]), align?: current|left|center|right (default current), pictures? (pictures in or over cells become graphic cells; default false), decimals?: 0-15 (fraction digits numbers keep; default: as the spreadsheet's General form shows them), quotes? (typographer's quotes in text cells; default false)} (Spreadsheet Import Options; other files ignore it; place.sheets lists a workbook's sheets and range names), colorProfile?: default|embedded|profile name, renderingIntent?: document|perceptual|relative|saturation|absolute (raster images only, not with loadCursor; without them the Color Settings policy for the image's colour model applies)} — places an image into `frame` when given; otherwise any explicit x/y/spread/width creates a new frame; otherwise uses the selected empty or graphic frame when it is the only object selected and isn't locked (the frame keeps its size, fitting options and swatch, and a picture nothing else shows leaves the document), or creates a new frame; a graphic's result has replaced: whether a frame took it, and note: why the selection didn't; several `import.pages` load the place cursor, one entry each, save the first when `frame` is given, which it fills (x, y, spread and width are refused) → {assets, pages, loaded, remaining, id?, replaced?}; warnings: what the file lacked (a page box, a clipping path), and for an EPS what isn't drawn as the file describes it (in a window its artwork is converted after placing: links.list says then); a page of a document (.designcraft, .idml, .indd) is placed as the group of the objects on it, at its own size with its top left at x/y (default 0, 0): hidden objects, those on hidden layers and those of its parent page stay behind, the rest goes on the active layer, unlocked, and threaded text brings the part the page shows → {id, items, droppedActions?: button actions lost because what they act on was not placed, warnings?}; with loadCursor its first page, or each of `import.pages`, waits in the place cursor, which changes nothing in the document → {pages, loaded, remaining, name, documentPages: how many the document has, skipped?: [pages without objects, 1-based], warnings?}; several pages need loadCursor, a `frame` is not filled (the page waits in the cursor, and note says so), and the document itself is refused; text files (.txt, .docx, .rtf, .md) and spreadsheets (.xlsx, .xls, .ods) go into the insertion point, the selected text or empty frame (as `replace` says) or a new frame on `page`/`rect`, never into a frame that holds a picture, as a picture never goes into a text frame with text; with the insertion point or a text selection in a table cell, into that cell, where every table (a spreadsheet's too) becomes tabbed text: one paragraph per row, cells joined by tabs. Text placed at an insertion point or in a cell is not linked (a warning says so) → for text, {story, pagesAdded, overset, warnings, cell?: {table, row, col} when it went into a cell}
 ```
 
 ### `file.presets`
@@ -1884,6 +1984,16 @@ How to read an entry:
 {word} (with or without ~)
 ```
 
+## import
+
+### `import.inspect`
+
+**Import Options: What a File Offers**
+
+```text
+{path | base64, name?} → {format: pdf|ai|psd|tiff|jpeg|png|eps|designcraft|idml|indd|other, options: whether Import Options apply to it (file.place {import}), pages, artboards: its pages are artboards, pageSizes: [[w, h]] (pt), layers: [{name, key?, depth, visible}] (a PDF's, or a PSD's, top first; `key` names one layer exactly and is left out when it is the name), layerProblem?: why the layers can't be read or chosen, comps: [{name, hidden: [key]}] (a PSD's layer comps and the layers each hides), transparency (a picture's own), alphaChannels: [{index, name}], savedPaths: [{index, name, clipping}], clipProblem?: why the saved paths or channels can't be read, png?: {transparency, background?: [r, g, b], gamma?: the file's decoding gamma, colourManaged}, boundingBox?: [x0, y0, x1, y1], hasPreview? and vector?: {mode, warnings, substitutedFonts, reason?, pending?} (an EPS: how it is drawn, as the eps… keys of links.list say), warnings: [text]} — what the import options of a file can choose, read without placing it or decoding its pixels (an EPS's artwork is converted); a document (designcraft, idml, indd) gives its pages and their sizes, and a file without import options its format
+```
+
 ## index
 
 ### `index.addReference`
@@ -2318,12 +2428,44 @@ How to read an entry:
 
 ## library
 
+### `library.activate`
+
+**Show Library**
+
+```text
+{library} — brings an open library to the front
+```
+
 ### `library.add`
 
 **Add Item**
 
 ```text
-{name?, description?} — the selection → {index}
+{library?, name?, description?, type?: geometry|image|text|grouped|page|mixed (default: what the objects are)} — the selected objects as one item at the end → {library, index, id, warnings?: content that lost its link}
+```
+
+### `library.addFile`
+
+**Add Snippet File**
+
+```text
+{library?, path} or {library?, base64, name} — the objects of a snippet file (.idms or .designcraft) as one item named as the file → {library, index, id, warnings?}
+```
+
+### `library.addPage`
+
+**Add Items on Page**
+
+```text
+{library?, page?: its name or its number from 0 (default: the selected page, else that of the selected object, else the first), separate?: bool} — the objects whose centre is on the page, without hidden ones and those of its parent page, as one item, or with `separate` as one item each → {library, ids, count, note?, warnings?: content that lost its link}
+```
+
+### `library.bounds`
+
+**Library Item Bounds**
+
+```text
+{library?, item | index | items: [item id]} → {x, y, width, height}: what the items cover together, in points on the spread they were added from
 ```
 
 ### `library.close`
@@ -2331,7 +2473,31 @@ How to read an entry:
 **Close Library**
 
 ```text
-{}
+{library?} — its file stays. A library in memory is gone with what is in it; nothing asks first
+```
+
+### `library.copy`
+
+**Copy to Library**
+
+```text
+{from?: library, to: library, item | index | items: [item id], move?: bool} — adds copies of the items at the end of `to`; with `move` they leave `from` once `to` is saved → {library, copied: [item id], moved}
+```
+
+### `library.defaults`
+
+**Library Item Defaults**
+
+```text
+{} → {name, type, objects}: the name and type library.add gives the selected objects unless the call has others
+```
+
+### `library.exportItem`
+
+**Export Item as Snippet**
+
+```text
+{library?, item | index, path?, format?: idms|designcraft (default: by the extension of `path`, else idms)} — an item as a snippet file, or without `path` as `base64` → {bytes, items, warnings, path | base64}
 ```
 
 ### `library.json`
@@ -2339,7 +2505,15 @@ How to read an entry:
 **Library Contents**
 
 ```text
-{} → the library as JSON text (to save where there's no file system)
+{library?} → {json}: the text of the library's file
+```
+
+### `library.libraries`
+
+**Open Libraries**
+
+```text
+{} → [{library, name, path, id, items, readOnly, unsaved, active, revision: goes up with every change}]
 ```
 
 ### `library.list`
@@ -2347,7 +2521,7 @@ How to read an entry:
 **Library Items**
 
 ```text
-{} → [{index, name, description}]
+{library?, sort?: custom|name|newest|oldest|type, filter?: {mode?: all|any, rows: [{category: name|description|type|created, include?: false for the items that don't match, value: text, a type, YYYY-MM-DD or YYYY-MM-DD to YYYY-MM-DD}], utcOffset?: minutes the dates are ahead of UTC} | [several of them: each searches what the one before it left], thumbs?: bool} → [{index, id, name, description, type, created, modified: ms since 1970 or null, objects, xml, bytes, problem?: why its objects can't be read, thumb?: PNG in base64}]. `index` is the place in the library whatever the order
 ```
 
 ### `library.new`
@@ -2355,7 +2529,7 @@ How to read an entry:
 **New Library** · menu: File › New
 
 ```text
-{path?} — an empty Object Library (saved to `path` when given)
+{path?} — an empty Object Library, opened in front of the others. With `path` its file is written at once, in place of one that is there, and again at every change; without it the library is in memory (see library.save) → {library, id, path, items, readOnly}. `library` is the number by which the other commands name it; without one they act on the library in front
 ```
 
 ### `library.open`
@@ -2363,7 +2537,7 @@ How to read an entry:
 **Open Library**
 
 ```text
-{path | json} → {items}
+{path} or {json, name?} — a library file (.dclib), or the text of one and what its file is called, in front of the others. The file of an open library brings that one to the front, with what the file holds now → {library, id, path, items, readOnly, alreadyOpen?, reloaded?, converted?: the file is of the first version and is written anew at the first change, warnings?}
 ```
 
 ### `library.place`
@@ -2371,7 +2545,7 @@ How to read an entry:
 **Place Item**
 
 ```text
-{index, spread?, x?, y?} — at its original position unless x/y (top-left) are given
+{library?, item | index | items: [item id], spread?, x?, y?, parent?: structure element id (0: the root), childIndex?: position among its children (default: the end)} — at their original positions unless x and y (the top left of them all) are given, in one step. With `parent` the objects with an XML tag become its children, and an item without one is refused → {ids, items: how many objects, pasteboard?: how many of them are on no page, conflicts?, missingFonts?, droppedActions?, warnings?}
 ```
 
 ### `library.remove`
@@ -2379,7 +2553,39 @@ How to read an entry:
 **Delete Item**
 
 ```text
-{index}
+{library?, item | index | items: [item id]} — all of them or, when one isn't there, none. It can't be undone, and nothing asks first → {removed}
+```
+
+### `library.save`
+
+**Save Library**
+
+```text
+{library?, path?} — for a library in memory: gives it the file `path`, or, without one, answers its text and counts it as saved. A library with a file is saved already → {path | json}
+```
+
+### `library.setInfo`
+
+**Library Item Information**
+
+```text
+{library?, item | index, name?, description?, type?: geometry|image|text|grouped|page|mixed} — changes only what is given. An update keeps a type chosen here → {changed}
+```
+
+### `library.thumbnail`
+
+**Library Item Thumbnail**
+
+```text
+{library?, item | index} → {png: base64, at most 256 pixels wide and high, or null}: drawn now when the item has none
+```
+
+### `library.update`
+
+**Update Library Item**
+
+```text
+{library?, item | index} — the selected objects take the place of the item's. Its name, description, date of creation and chosen type stay → {library, index, id, warnings?: content that lost its link}
 ```
 
 ## line
@@ -2407,7 +2613,7 @@ How to read an entry:
 **Embed Link** · menu: Window › Links
 
 ```text
-{asset | story} — copy a linked graphic's file into the document (its link is kept for Unembed); fails when the file is missing or has changed (update or relink it first); an auto-embedded graphic becomes plainly embedded. A text file: unlink the story
+{asset | story | assets: [ids]} — copy a linked graphic's file into the document (its link is kept for Unembed); with `assets` every one in one undo step, or none → {embedded}; fails when the file is missing or has changed (update or relink it first); an auto-embedded graphic becomes plainly embedded. A text file: unlink the story
 ```
 
 ### `links.findMissing`
@@ -2423,7 +2629,15 @@ How to read an entry:
 **Go To Link** · menu: Window › Links
 
 ```text
-{asset|item|story (exactly one, an id)} — selects all frames showing an asset, one placed graphic, or the linked text
+{asset|item|story (exactly one, an id)} → {ids, frame?, overset?: true} — selects all frames showing an asset (its first placement in text when it has none on a page), one placed graphic, or the linked text. A graphic in text is selected as an anchored object, with `frame` the frame showing it; where that can't be selected (locked, in a footnote, in a frame that is itself anchored, the picture of a graphic cell) the frame on the page is. In overset text, and in an endnote, a frame of its story is selected and `overset` is true
+```
+
+### `links.info`
+
+**Link Information**
+
+```text
+{asset|item|story (exactly one, an id)} → that link's row of links.list with its details; for item, a placed graphic on a page or anchored in text, `uses` holds that placement alone. A linked object or story gives its row of content.links: as `content` of the file's row when it also follows a file, else alone
 ```
 
 ### `links.list`
@@ -2431,7 +2645,23 @@ How to read an entry:
 **Links**
 
 ```text
-{} → [{asset, name, path, storage: linked|embedded (where a save keeps the bytes), status: ok|modified|missing|embedded|checking (a linked file still being hashed), refused?: why a missing link isn't followed (a path on another computer, a device), pixels, pdfCrop (placed PDFs: the box shown), pdfPage (placed PDFs: the page shown, 1-based), autoEmbedded?: true (a bitmap of at most 48 KiB placed from disk, kept in the document while following its file; storage embedded, status the file's), uses: [{id, page, pageIndex (0-based, for ordering by page), ppi, layers?: [{name, visible}] when the placement overrides the file's layer visibility (Object Layer Options)}]}], then linked text files: [{story, name, path, status (also tooLarge: unchanged size, too big to check), edited (the story was changed in the layout), uses: [{id, page, pageIndex}]}]
+{details?: bool (default false), content?: bool (default false; true: after the files, the rows of content.links, each with contentLink: true, and one row for each placed page of a layout document: {placedPage: true, item, name, path, documentPage, status: ok|missing, page, pageIndex, layer, children: [the rows of the links that came with the page]})} → [{asset, name, path, storage: linked|embedded (where a save keeps the bytes), status: ok|modified|missing|embedded|checking (a linked file still being hashed), refused?: why a missing link isn't followed (a path on another computer, a device), pixels, pdfCrop (placed PDFs: the box shown), pdfPage (placed PDFs: the page shown, 1-based), autoEmbedded?: true (a bitmap of at most 48 KiB placed from disk, kept in the document while following its file; storage embedded, status the file's), for an EPS whose file can be read: epsMode: vector|vectorWarnings (drawn from its artwork, with something replaced or missing in the second)|preview (drawn from the picture the file holds)|placeholder, epsReason?: why it isn't drawn from its artwork, epsWarnings: [text], substitutedFonts: [fonts the file names but doesn't hold], epsPending?: true (its artwork is still being converted, in a window; it shows its preview meanwhile), type (PNG, JPEG, TIFF, GIF, BMP, WebP, HEIC, PSD, PDF, SVG, EPS, else the extension), bytes (the file's size, or null), modifiedAt (the file's recorded time in ms since 1970, or null), uses: [{id (null for the picture of a graphic cell, which is no item), page (for a graphic in text, of the frame showing it; null when overset, and in an endnote), pageIndex (0-based, for ordering by page), pasteboard?: true (it touches no page; page is the nearest one), parent? (the parent spread it is on, whose items have no page), ppi (across the image, whatever its rotation; null for a PDF, an SVG or an EPS drawn from its artwork), ppiY? (down the image, when it differs by more than 1), scale: [across, down] (1 is 100 %), name (the object's own, or ""), layer, anchored (it is in text: a story's, a table cell's, a footnote's or an endnote's), anchoredIn? (the first words of that story), cell?: {story, table, row, col} (of a graphic cell), layers?: [{name, visible}] when the placement overrides the file's layer visibility (Object Layer Options)}]}], then linked text files: [{story, name, path, status (also tooLarge: unchanged size, too big to check), edited (the story was changed in the layout), type: Text, bytes, modifiedAt, uses: [{id, page, pageIndex, name, layer, anchored, anchoredIn?}]}]; details adds createdAt (ms since 1970, or null) to each row and, to a graphic whose bytes are in memory, colorSpace (Gray, RGB, CMYK, Lab or Indexed as the file stores it, or null), profile (the embedded profile's description, or null) and actualPpi ([across, down] as the file records it, or null): a linked file isn't read for them, so they are left out until the graphic was drawn or loaded
+```
+
+### `links.metadata`
+
+**File Information**
+
+```text
+{asset|item (exactly one, an id)} → {groups: [{title, rows: [{field, value}]}], note} — the metadata in a placed graphic's file (EXIF, IPTC, XMP), as text; no groups when it has none. The EXIF tags of a TIFF whose tag values take more than 16 MiB (one with that much in layers) are left out. Reads the bytes in memory, else the linked file; fails when there are none to read
+```
+
+### `links.pathText`
+
+**Copy Link Path**
+
+```text
+{asset|item|story (exactly one, an id), form: full|platform|folder} → {text} — the path a link stores, as one line of text; the file needn't be there. full: absolute, with / between folders on every system; platform: as this system writes it (\ on Windows); folder: the folder holding the file, written like platform. A relative path is resolved against the document's folder; while the document is unsaved it stays relative. A path relative to the current folder of a drive (C:q.png) is resolved against the document's folder when the document is on that drive. What names no file here is given as stored, with its own separators in every form: such a path otherwise, a URL other than a file URL, a file URL of another computer, a volume or device path (\\?\Volume{…}\q.png). Fails for an embedded graphic, also one that remembers the file it was embedded from
 ```
 
 ### `links.progress`
@@ -2447,7 +2677,7 @@ How to read an entry:
 **Relink…** · menu: Window › Links
 
 ```text
-{path: string, asset|item|story (exactly one, an id), preserveDimensions?: bool (default: the Relink Preserves Image Dimensions preference), findOthers?: bool (default false)} → {name, warnings, asset?, item?, others?: {relinked, notFound: [names]}} — asset relinks every placement of a graphic; item relinks only that placed graphic; asset/item graphic relink keeps the selected PDF page and errors if it is missing. Each relinked placement takes the new file's size: a frame with auto-fit fits it again; else with preserveDimensions it fits the old graphic's box, centred and undistorted; else it keeps its scale, rotation and top-left corner and the frame crops it. A relink to a flat raster (JPEG, PNG, GIF, WebP, BMP, by the file's bytes; a TIFF may have layers) clears the relinked placements' layer options, and an asset relink fails, changing nothing, when a placement of the graphic nests too deeply in the document to be reached. story imports another text file into the linked story. findOthers, when the relinked graphic was missing: every other missing graphic is relinked in the same undo step, with the same size and layer-options rules, to the first file found where the relink's folder change moves its link, else to a file of its name in the new file's folder; a file counts when it is a regular file this session may read and holds the bytes the graphic recorded (a same-named file with other contents stays missing); `others` counts those relinked and names those still missing
+{path: string, asset|item|story (exactly one, an id), preserveDimensions?: bool (default: the Relink Preserves Image Dimensions preference), findOthers?: bool (default false), import?: {pages?: one page, crop?, transparentBackground?, layers?, layerComp?, updateLayers?, clip?, png?} (as in file.place), showImportOptions?: bool (accepted and ignored: no dialog opens here, give the options as `import`)} → {name, warnings, asset?, item?, others?: {relinked, notFound: [names]}} — asset relinks every placement of a graphic; item relinks only that placed graphic; asset/item graphic relink from one PDF (or .ai) to another keeps the selected page, crop and import options and errors if the page is missing; a file of another type is read as when it is placed (page 1, the default crop of its kind, no import options), and a PNG's options stay for a PNG. `import` changes those named, for the chosen graphic only (not the others found); its layers and clip go to every placement relinked, each keeping its own choice of the layers not named (clip "none" removes the clip; without `clip` a clip stays), and options the new file doesn't have are refused, changing nothing; `warnings` says what the file lacked (a page box, a clip that can't be made). A placement goes on hiding the layers chosen for it only when the new file is of the same type and has one of them; other layers that a new PSD hides then stay hidden, and `warnings` names them. Each relinked placement takes the new file's size: a frame with auto-fit fits it again; else with preserveDimensions it fits the old graphic's box, centred and undistorted; else it keeps its scale, rotation and top-left corner and the frame crops it. A relink to a flat raster (JPEG, PNG, GIF, WebP, BMP, by the file's bytes; a TIFF may have layers) clears the relinked placements' layer options, and an asset relink fails, changing nothing, when a placement of the graphic nests too deeply in the document to be reached. story imports another text file into the linked story and takes no `import`. findOthers, when the relinked graphic was missing: every other missing graphic is relinked in the same undo step, with the same size and layer-options rules, to the first file found where the relink's folder change moves its link, else to a file of its name in the new file's folder; a file counts when it is a regular file this session may read and holds the bytes the graphic recorded (a same-named file with other contents stays missing); `others` counts those relinked and names those still missing
 ```
 
 ### `links.relinkFiles`
@@ -2455,7 +2685,7 @@ How to read an entry:
 **Relink to Files**
 
 ```text
-{files: [{name, base64, path?: the file's path within a chosen folder}], asset?: id, preserveDimensions?: bool (as in links.relink)} — relink from files handed over by name (the web build's file and folder pickers, which give no path on disk): with `asset`, that graphic from the first file; otherwise each missing graphic from the file whose path ends most like its link (the same name at least, any case), all in one undo step; placements take the new file's size and graphics relinked to a flat raster lose their placements' layer options (as in links.relink), and the relink fails, changing nothing, when a placement can't be reached — a graphic those can't tell apart (two equally likely files, or one file named only like graphics linking to different files) stays missing. A file named like the link keeps the link's path → {relinked, notFound: [names no file matched], ambiguous: [names left missing], failed: [{name, error}: matching files that couldn't be read, their graphics left missing], unused: [files that matched nothing]}
+{files: [{name, base64, path?: the file's path within a chosen folder}], asset?: id, preserveDimensions?: bool (as in links.relink), import?: {…} (as in links.relink; only with `asset`)} — relink from files handed over by name (the web build's file and folder pickers, which give no path on disk): with `asset`, that graphic from the first file; otherwise each missing graphic from the file whose path ends most like its link (the same name at least, any case), all in one undo step; placements take the new file's size and graphics relinked to a flat raster lose their placements' layer options (as in links.relink), and the relink fails, changing nothing, when a placement can't be reached — a graphic those can't tell apart (two equally likely files, or one file named only like graphics linking to different files) stays missing. A file named like the link keeps the link's path → {relinked, notFound: [names no file matched], ambiguous: [names left missing], failed: [{name, error}: matching files that couldn't be read, their graphics left missing], unused: [files that matched nothing], warnings?: [what the file lacked for `import`, and layers that stay hidden because the new file hides them]}
 ```
 
 ### `links.relinkFolder`
@@ -2471,7 +2701,7 @@ How to read an entry:
 **Link Summary**
 
 ```text
-{} → {missing: [{asset, name}], modified: [{asset, name} | {story, name}], checking: n} — by the statuses of links.list; an auto-embedded graphic whose file is missing isn't listed
+{} → {missing: [{asset, name}], modified: [{asset, name} | {story, name}], checking: n, content?: {missing: [{item | story, name}], modified: […], edited: […: changed here since the latest update]} (linked content, when there is any)} — by the statuses of links.list and content.links; an auto-embedded graphic whose file is missing isn't listed
 ```
 
 ### `links.unembed`
@@ -2479,7 +2709,7 @@ How to read an entry:
 **Unembed Link…** · menu: Window › Links
 
 ```text
-{asset, dir?} — link an embedded graphic to a file instead of keeping it in the document: its original file when that still holds the same bytes, else a file written into `dir` (an existing one with the same bytes is reused), whatever its size → {path}. Not on the web
+{asset | assets: [ids], dir?} — link an embedded graphic to a file instead of keeping it in the document: its original file when that still holds the same bytes, else a file written into `dir` (an existing one with the same bytes is reused), whatever its size → {path}; with `assets` every one in one undo step, or none → {paths: [{asset, path}]}; when one can't be written, the files written for the others are removed again. Not on the web
 ```
 
 ### `links.unlink`
@@ -2487,7 +2717,7 @@ How to read an entry:
 **Unlink** · menu: Window › Links
 
 ```text
-{asset|item|story (exactly one, an id)} → {name, asset?, warning?} — the graphic stops following its file: the bytes the document has (a modified file's newer bytes are not read) become embedded with no link record; a missing file's preview (at most 1024 px) is kept instead, with a warning, and with no preview it fails; item unlinks only that placement (a shared graphic's other placements stay linked); story stops following its text file (as links.embed {story})
+{asset|item|story (exactly one, an id)} → {name, asset?, warning?} — the graphic stops following its file: the bytes the document has (a modified file's newer bytes are not read) become embedded with no link record; its import options stay; a missing file's preview (at most 1024 px) is kept instead, with the options baked in (a PDF's white paper too) and a warning, and with no preview it fails; item unlinks only that placement (a shared graphic's other placements stay linked); story stops following its text file (as links.embed {story})
 ```
 
 ### `links.update`
@@ -2495,7 +2725,7 @@ How to read an entry:
 **Update Link** · menu: Window › Links
 
 ```text
-{asset? | story?} — reload modified links from their files (all when neither); a linked text file is imported again into its story with the import options it was placed with, replacing edits made in the layout; an auto-embedded graphic is read again: still at most 48 KiB it stays auto-embedded, larger it links → {updated, warnings}
+{asset? | story? | assets?: [ids], stories?: [ids]} — reload modified links from their files in one undo step (all when none is given; those named that aren't modified are left alone; an id that names no graphic or no linked story fails and changes nothing); a linked text file is imported again into its story with the import options it was placed with, replacing edits made in the layout; an auto-embedded graphic is read again: still at most 48 KiB it stays auto-embedded, larger it links. The page, crop and other import options stay, and so do the layers each placement hides, unless the graphic's option updateLayers is "file" (they then show as the new version saves them) or the new version has no layers that can be chosen (a warning says so). Layers that the new version of a PSD hides stay hidden unless they were chosen to show; a warning names them. A PDF whose new version lacks the page shown keeps what it shows, with the warning "page n no longer exists", and the others update; with nothing updated there is no undo step → {updated, warnings?}
 ```
 
 ## liquid
@@ -2726,6 +2956,14 @@ How to read an entry:
 {text?: template (default "{name}"; variables {name} {path} {altText} {label} {ppi} {dimensions} {format}), position?: below|above|left|right, offset? (pt, 0), height? (pt, 24), style?: paragraph style, live?: bool (kept current as the source changes), ids?} → {ids}
 ```
 
+### `object.clearDisplayQuality`
+
+**Clear Object-Level Display Settings** · menu: View › Display Performance
+
+```text
+{} — every graphic of the document is drawn as the view says, on parent pages, in groups, in text and on locked layers too → {cleared: how many had a setting of their own}
+```
+
 ### `object.clearEffects`
 
 **Clear Effects** · menu: Object › Effects
@@ -2739,7 +2977,7 @@ How to read an entry:
 **Clear Frame Fitting Options** · menu: Object › Fitting
 
 ```text
-{ids?} — the frames' fitting options back to the defaults: no auto-fit, no crop amounts, the centre reference point; the content stays where it is
+{ids?} — the frames' fitting options back to the defaults: no auto-fit, no crop amounts, the centre reference point, Center In Frame and Content-Aware Fit off; the content stays where it is → {changed, skipped: [{id, reason}]}
 ```
 
 ### `object.clippingPath`
@@ -2747,7 +2985,7 @@ How to read an entry:
 **Clipping Path…** · menu: Object › Clipping Path
 
 ```text
-{type?: alpha|edges (default alpha), threshold?: 0–255 (alpha: opaque above; edges: darker than 255 − threshold counts; default 25), tolerance?: px (2), ids?} — traces the placed graphic and makes the outline the frame (Convert Clipping Path to Frame)
+{type?: none|savedPath|alpha|edges (default: what the graphic's clipping path was made from, else alpha), path?: name|index (savedPath: of the paths saved in the file; default: the one it marks as its clipping path, else the first), alpha?: name|index|"transparency" (default: the transparency, else the first channel), threshold?: 0–255 (alpha: more opaque than this is inside; edges: darker than 255 − threshold; default 25), tolerance?: 0–10 px (higher: smoother, with fewer anchors; default 2), inset?: -1000–1000 pt (pulls the path in, negative pushes it out; default 0), invert?: bool (hide the inside), includeInsideEdges?: bool (alpha and edges: holes stay holes), restrictToFrame?: bool (edges: trace only what the frame shows), useHighResolution?: bool (edges; default true: a finer grid), replaceEdits?: bool (needed to make a path anew that was edited by hand), preview?: bool (change nothing, only answer), ids?} — gives each placed graphic a clipping path, which hides the part of the picture outside it; the frame keeps its shape (object.clippingPathToFrame makes the path its outline). Without `type`, `path` and `alpha` the options not given stay as the graphic's clipping path has them; with one, they are the defaults. → {changed, anchors, skipped?: [{id, reason}], warning?}, with preview {wouldChange, anchors, …}
 ```
 
 ### `object.clippingPathOptions`
@@ -2755,7 +2993,15 @@ How to read an entry:
 **Clipping Path Options…** · menu: Object › Clipping Path
 
 ```text
-{type?: none, invert?: bool, includeInsideEdges?: bool, ids?} — without type, invert or includeInsideEdges, reports each selected graphic's clipping path ({items: [{id, type: none|detectEdges|alphaChannel|photoshopPath|userModifiedPath, anchors, invert, includeInsideEdges, threshold, tolerance, inset, sourceName}]}); type none removes it, invert shows the graphic outside it instead of inside
+{type?: none, invert?: bool, includeInsideEdges?: bool, points?: bool (report the points too), ids?} — without type, invert or includeInsideEdges, reports each selected graphic's clipping path ({items: [{id, type: none|detectEdges|alphaChannel|photoshopPath|userModifiedPath, anchors, invert, includeInsideEdges, restrictToFrame, useHighResolution, threshold, tolerance, inset, sourceName, sourceIndex, madeFrom: edges|alpha|savedPath|null (what object.clippingPath makes it from anew), sources: {paths: [name], alphas: [{index, name}] (-1: the transparency), markedPath: index|null, problem?}, subpaths?: with points, [{closed, anchors: [{p, in, out}]}] (spread coords; indices as the anchor commands take them with `clip: true`)}]}); type none removes it, invert shows the graphic outside it instead of inside, includeInsideEdges makes a path traced from an alpha channel or edges anew → {changed, anchors, skipped?, warning?}
+```
+
+### `object.clippingPathToFrame`
+
+**Convert Clipping Path to Frame** · menu: Object › Clipping Path
+
+```text
+{ids?} — makes the clipping path of each placed graphic the outline of its frame and removes it from the graphic, which looks the same and stays where it is; Auto-Fit is turned off. An inverted clipping path is refused → {changed, skipped?: [{id, reason}]}
 ```
 
 ### `object.color`
@@ -2804,6 +3050,14 @@ How to read an entry:
 
 ```text
 {on?: bool, widths?: [top, left, bottom, right] | number, level?: object|fill|stroke|text|graphic (with the Type tool and no ids: text), ids?}
+```
+
+### `object.displayQuality`
+
+**Display Performance**
+
+```text
+{mode: view (as the view draws every graphic)|fast (a grey box)|typical (at 72 ppi)|high (in full), ids? (default: the selection, or the selected anchored graphic)} — how the screen draws the placed graphics while View › Display Performance › Allow Object-Level Display Settings is on; print and export always draw them in full → {changed, skipped: [{id, reason}]} (locked, layer locked, no graphic)
 ```
 
 ### `object.distribute`
@@ -2867,7 +3121,7 @@ How to read an entry:
 **Fitting** · menu: Object › Fitting
 
 ```text
-{mode: fillProportionally (preserves aspect ratio, covers frame, clips overflow)|fitProportionally (preserves aspect ratio, shows whole image, may leave empty space)|fitContentToFrame (stretches content to frame)|centerContent (keeps current size, positions at fitting alignment)|fitFrameToContent (resizes frame to content), axis?: both|height|width (frame-local sides Fit Frame to Content moves; default both), ref?: 0..8 (reference point 0..=8, row-major from top-left, kept fixed when fitting text frames; default follows vertical justification and the text's alignment), ids?} — a selected anchored graphic supports fitProportionally; locked objects and objects on locked layers are left as they are
+{mode: fillProportionally (preserves aspect ratio, covers frame, clips overflow)|fitProportionally (preserves aspect ratio, shows whole image, may leave empty space)|fitContentToFrame (stretches content to frame)|contentAwareFit (fills proportionally, with the part of a raster image that stands out in view)|centerContent (keeps current size, moves the content to the frame's centre)|fitFrameToContent (resizes frame to content), axis?: both|height|width (frame-local sides Fit Frame to Content moves; default both), ref?: 0..8 (reference point 0..=8, row-major from top-left, kept fixed when fitting text frames; default follows vertical justification and the text's alignment), ids? (default: the selection, or the selected anchored graphic)} → {changed, skipped: [{id, reason}], contentAware?, reason?} — frames that can't be fitted are listed in skipped (locked; layer locked; no graphic; no text; text can't be fitted: it is vertical, follows a path or runs on to another frame; no room: the crop amounts leave less than 0.1 pt; no size: the graphic or its frame has none); with nothing but those it fails. contentAware is false when an image could not be analysed (reason: vector, unreadable, too large): it is filled as fillProportionally does
 ```
 
 ### `object.fittingOptions`
@@ -2875,7 +3129,7 @@ How to read an entry:
 **Frame Fitting Options…** · menu: Object › Fitting
 
 ```text
-{autoFit?: bool, fitting?: none|fillProportionally|fitProportionally|fitContentToFrame|centerContent, align?: 0..8 (reference point, 4 = centre), crop?: n | [t, l, b, r] (negative adds space), ids?}
+{autoFit?: bool, fitting?: none|fillProportionally|fitProportionally|contentAwareFit|fitContentToFrame|centerContent, align?: 0..8 (reference point, 4 = centre), centerInFrame?: bool (the proportional fittings centre the content instead), crop?: n | [t, l, b, r] (points the fitting area reaches past the frame; negative shrinks it; null keeps a side), ids?} → {changed, skipped: [{id, reason}], contentAware?, reason?} (as object.fit) — crop amounts that leave no room for the content are refused, and so is a selection with nothing to fit
 ```
 
 ### `object.globalLight`
@@ -2900,6 +3154,14 @@ How to read an entry:
 
 ```text
 {on?: true, radial?, angle?, start?: opacity 0–100 (100), end?: (0), from?: [x,y], to?: [x,y] (spread coords: the Gradient Feather tool's drag), ids?}
+```
+
+### `object.graphicLayers`
+
+**Object Layers**
+
+```text
+{ids?} → {id, layers: [{name, key?, depth: how many groups it is in, visible, originalVisible: what the file shows}], comps: [{name, hidden: [key]}] (a PSD's layer comps, and the layers each hides), approximate: bool, approximated: how many visible effect, adjustment and other layers are not drawn exactly (null: can't be told, which counts as approximate), problem?: why the layers can't be changed, or can't be read (`layers` is then empty), warnings?: [text]} — the layers of the first of these placed PDFs and PSDs that has any, a PSD's top first. `key` names one layer exactly; it is left out when it is the name
 ```
 
 ### `object.group`
@@ -2955,7 +3217,7 @@ How to read an entry:
 **Object Layer Options…** · menu: Object
 
 ```text
-{ids?, hidden: [layer name], useDefaults?: bool} — hide layers; useDefaults:false makes [] explicitly all on; legacy [] restores file defaults
+{ids?, hidden: [layer], useDefaults?: bool, comp?: name, layers?: [{name | key, visible}]} — hide layers of placed PDFs and PSDs; useDefaults:false makes [] explicitly all on; legacy [] restores file defaults. An entry of `hidden` is a PDF layer's name, or a PSD layer's key or name; a PSD that has none of the entries stays as it is, and is left out of `ids`. In place of these two, `comp` shows the layers that the PSD layer comp of that name shows, in every graphic that has one, and `layers` then shows and hides layers in every graphic that has one of them; the layers it doesn't name stay as they are. A name is for every layer called so, a `key` (object.graphicLayers) for one, and wins over a name → {ids: the graphics changed, approximate, approximated (as object.graphicLayers), hidden?, useDefaults? (as given)}
 ```
 
 ### `object.levels`
@@ -3019,7 +3281,7 @@ How to read an entry:
 **Object Layers**
 
 ```text
-{id?} → [{name, visible, default}] — the layers of the selected placed PDF
+{id?} → [{name, depth: 0, visible, default, overridden}] — the layers of the selected placed PDF
 ```
 
 ### `object.pdfPage`
@@ -3027,7 +3289,7 @@ How to read an entry:
 **Placed PDF Page…** · menu: Object
 
 ```text
-{ids?, page: n (1-based), crop?: crop|art|trim|bleed|media|contentVisible|contentAll (default: keep the current one)} — show another page (or artboard) of the selected placed PDFs, in place of the one shown
+{ids?, page: n (1-based) or text naming one page, crop?: crop|art|trim|bleed|media|contentVisible|contentAll (default: keep the current one)} → {ids, page, crop, warnings?: a box the page lacks} — show another page (or artboard) of the selected placed PDFs, in place of the one shown
 ```
 
 ### `object.pdfPageInfo`
@@ -3215,7 +3477,7 @@ How to read an entry:
 **Add Anchor Point**
 
 ```text
-{id, at: [x,y] (spread coords; the nearest point on the path), tolerance?: pt (default 4), wrap?: bool (on the object's text wrap outline instead), content?: bool (with wrap: prefer the placed graphic's wrap)} → {subpath, anchor}
+{id, at: [x,y] (spread coords; the nearest point on the path), tolerance?: pt (default 4), wrap?: bool (on the object's text wrap outline instead), content?: bool (with wrap: prefer the placed graphic's wrap), clip?: bool (on the placed graphic's clipping path instead, which becomes a user-modified path)} → {subpath, anchor}
 ```
 
 ### `path.appendAnchor`
@@ -3239,7 +3501,7 @@ How to read an entry:
 **Convert Direction Point**
 
 ```text
-{id, subpath, anchor, to?: [x,y] (spread coords: drag out symmetric handles to there), corner?: bool} — without `to`, a smooth point becomes a corner and a corner gets smooth handles
+{id, subpath, anchor, to?: [x,y] (spread coords: drag out symmetric handles to there), corner?: bool, clip?: bool (a point of the placed graphic's clipping path instead)} — without `to`, a smooth point becomes a corner and a corner gets smooth handles
 ```
 
 ### `path.convertPoints`
@@ -3263,7 +3525,7 @@ How to read an entry:
 **Delete Anchor Point**
 
 ```text
-{id, subpath, anchor, wrap?: bool (a point of the object's text wrap outline instead), content?: bool (with wrap: prefer the placed graphic's wrap)} — removes the point (and the object when no path is left; a wrap outline with no point left turns the wrap off)
+{id, subpath, anchor, wrap?: bool (a point of the object's text wrap outline instead), content?: bool (with wrap: prefer the placed graphic's wrap), clip?: bool (a point of the placed graphic's clipping path instead)} — removes the point (and the object when no path is left; a wrap outline with no point left turns the wrap off, and a clipping path with none goes)
 ```
 
 ### `path.deletePoints`
@@ -3271,7 +3533,7 @@ How to read an entry:
 **Delete Points**
 
 ```text
-{points?: [[id, subpath, index]], wrap?: bool (points of the objects' text wrap outlines), content?: bool (with wrap: prefer the placed graphic's wrap; default: whether the selection is the frame's content)} — the Direct Selection tool's selected points by default (its selected wrap outline points when no path point is selected), in one undo step (Properties › Quick Actions › Delete Point(s)); a subpath left with one point goes, and an object with none is removed → {deleted, removed: [id]}
+{points?: [[id, subpath, index]], wrap?: bool (points of the objects' text wrap outlines), content?: bool (with wrap: prefer the placed graphic's wrap; default: whether the selection is the frame's content), clip?: bool (points of the placed graphics' clipping paths)} — the Direct Selection tool's selected points by default (its selected wrap outline points when no path point is selected, else its selected clipping path points), in one undo step (Properties › Quick Actions › Delete Point(s)); a subpath left with one point goes, and an object with none is removed → {deleted, removed: [id]}
 ```
 
 ### `path.erase`
@@ -3295,7 +3557,7 @@ How to read an entry:
 **Move Anchors**
 
 ```text
-{id, anchors: [[subpath, index]], dx, dy, handle?: in|out, wrap?: bool, content?: bool} | {points: [[id, subpath, index, dx?, dy?]], dx?, dy?, wrap?: bool, content?: bool} (anchors of several paths, as Direct Selection drags them: one step; a point's own dx, dy win over the shared ones) — spread space; with wrap, the anchors of the objects' text wrap outlines (as object.textWrapPath lists them), which the first edit makes a user-modified path; content prefers a placed graphic's wrap
+{id, anchors: [[subpath, index]], dx, dy, handle?: in|out, wrap?: bool, content?: bool, clip?: bool} | {points: [[id, subpath, index, dx?, dy?]], dx?, dy?, wrap?: bool, content?: bool, clip?: bool} (anchors of several paths, as Direct Selection drags them: one step; a point's own dx, dy win over the shared ones) — spread space; with wrap, the anchors of the objects' text wrap outlines (as object.textWrapPath lists them), which the first edit makes a user-modified path; content prefers a placed graphic's wrap; with clip, those of the placed graphics' clipping paths (as object.clippingPathOptions lists them with `points`)
 ```
 
 ### `path.reverse`
@@ -3337,7 +3599,23 @@ How to read an entry:
 **Cancel Image Placement**
 
 ```text
-{} — clears every loaded image
+{} — clears every loaded image, and a caption waiting to be placed
+```
+
+### `place.cancelCaption`
+
+**Skip Caption**
+
+```text
+{} — the picture placed last gets no caption, and the next image loads
+```
+
+### `place.caption`
+
+**Place Caption**
+
+```text
+{spread?, x?, y?, rect?: [x0,y0,x1,y1]} → {id} — places the caption waiting for the picture placed last: in rect, or as wide as the picture with its top left at x/y, or beside the picture
 ```
 
 ### `place.contactSheet`
@@ -3345,7 +3623,7 @@ How to read an entry:
 **Place Contact Sheet** · menu: File
 
 ```text
-{columns?: 3, rows?: 4, gutter?: 6, columnGutter?, rowGutter?, margin?: 36} — place all loaded images on new pages
+{columns?: 3, rows?: 4, gutter?: 6, columnGutter?, rowGutter?, margin?: 36, caption?: bool|{…} as place.grid's} — place all loaded images on new pages
 ```
 
 ### `place.cycle`
@@ -3361,7 +3639,7 @@ How to read an entry:
 **Place Loaded Graphic**
 
 ```text
-{spread?, x, y, rect?: [x0,y0,x1,y1], frame?: id, story?, table?, row?, col? (all four or none: a table cell; an empty or graphic cell becomes a graphic cell, a cell with text gets an inline anchored graphic), pos?: cell text byte for an inline graphic (default: the end of the cell's text)}
+{spread?, x, y, rect?: [x0,y0,x1,y1], frame?: id, clip?: as file.place takes it (default: as loaded), allPages?: bool (each page of the loaded PDF in a frame of its own size, all with the top left at x/y whatever is there, the first page at the back → {ids, pages}; refused for a file of one page), caption?: false|true|{text?, position?, offset?, height?, style?}|"click" (true or options as object.caption's: beside the picture at once → captionIds; click: place.caption places it next; default: as loaded; none in a table cell), story?, table?, row?, col? (all four or none: a table cell; an empty or graphic cell becomes a graphic cell, which keeps no layer choice, as the note then says; a cell with text gets an inline anchored graphic), pos?: cell text byte for an inline graphic (default: the end of the cell's text), position?: original|cursor (a snippet: its top left at x/y, or where its objects were on their own spread, with only the spread given; default: the preference snippetImportOriginalLocation without x and y, else cursor)} — a page of a document lands as one group with its top left at x/y, scaled with its strokes and text to fit `rect`; it goes into no frame or cell and gets no caption → {id, items, droppedActions?, warnings?, note?}; a snippet lands as snippet.place's does, at its own size, and answers the same
 ```
 
 ### `place.grid`
@@ -3369,7 +3647,7 @@ How to read an entry:
 **Place Image Grid**
 
 ```text
-{spread?, rect: [x0,y0,x1,y1], columns?: 1, rows?: 1, gutter?: 6, columnGutter?, rowGutter?} — place queued images in row order
+{spread?, rect: [x0,y0,x1,y1], columns?: 1, rows?: 1, fitAll?: bool (columns and rows not given are chosen so that every loaded image gets a cell shaped like the rect, up to 100 of each), gutter?: 6, columnGutter?, rowGutter?, caption?: bool|{…} as place.drop's} → {ids, remaining, captionIds?, note? (captions lie over other pictures)} — place queued images in row order
 ```
 
 ### `place.load`
@@ -3377,7 +3655,7 @@ How to read an entry:
 **Load Place Cursor**
 
 ```text
-{path | base64, name?, files?: [{path | base64, name?, embed?}], append? (keep the images already loaded and queue these after them), embed? (keep every image's bytes in the document; default: images read from a path link to their files)} — load up to 1000 images into the place cursor, in order (then click/drag with the placeGun tool)
+{path | base64, name?, files?: [{path | base64, name?, embed?, import?, clip?}], import?: Import Options as file.place takes them (for every file that has none of its own), clip?: as file.place takes it (the same; `files` entries take it too), append? (keep the images already loaded and queue these after them), embed? (keep every image's bytes in the document; default: images read from a path link to their files), caption?: bool (a caption waits for a click after each one is placed)} — load up to 1000 images into the place cursor, in order (then click/drag with the placeGun tool); a PDF is one of them, showing its first page, or with `import.pages` each page listed in turn, and so is a document (.designcraft, .idml, .indd), whose pages are placed as groups of their objects (file.place), and a snippet (.idms), whose objects are placed as they are → {remaining, loaded, refused?: [why each file that can't be placed was left out, starting with its name; the call fails when none can be loaded], warnings?: [text]}; for one file without `files`, {asset, name, width, height, pages, loaded, warnings?}, {assets, pages, loaded, remaining, warnings?} for several pages of it, {pages, loaded, remaining, name, skipped?, warnings?} for a document, or {name, items, width, height, loaded, remaining, warnings?} for a snippet
 ```
 
 ### `place.sheets`
@@ -3429,7 +3707,7 @@ How to read an entry:
 **Preferences**
 
 ```text
-{showHiddenCharacters?, typographersQuotes?, polygonSides?, starInset?, scaleStrokes?, dimensionsIncludeStroke?, transformationsAreTotals?, absolutePageNumbers?, highlightHj?, highlightKeeps?, highlightCustomTracking?, highlightSubstitutedFonts?, richBlackOutput?, favoriteFonts?: [family], recentFonts?: [family], showFontNamesInEnglish?, smartTextReflow?, autocorrect?, autocorrectList?: [[word, correction]], showAddedText?, showNoteAnchors?, cjkFeatures?: bool|null (CJK-only menu items and dialogs shown; null follows the interface language), rtlFeatures?: bool|null (right-to-left controls shown; null follows the interface language), linkTextFiles? (Create Links When Placing Text and Spreadsheet Files), relinkPreservesDimensions? (a relinked graphic keeps its box; off: its scale), relinkFolder?: original|recent|document (where relink pickers start), findMissingLinks?: auto|ask|off (on open), checkLinksOnOpen?, recoveryMinutes?, recentFilesMax?: 0–100, saveFormat?: designcraft|idml (Save documents as), defaultUnits?: {horizontalUnits?, verticalUnits?, rulerOrigin?, keyboardIncrement? (pt), kerningIncrement? (1/1000 em)} (Units & Increments of new documents), clipboardPaste?: formatted|textOnly (content from other applications pastes with its formatting or as plain text), documentDefaults?: {baselineGrid?, grid?, pasteboard?, marginColor?, columnColor?, bleedColor?, slugColor?, advancedType?, overprintBlack?, glyphFallback?} (what new documents start with, in document.preferences form; objects merge one level deep; null restores the factory value)} → all application preferences
+{linkOptions?: {updateOnSave?, warnOnOverwrite?, preserve?: {appearance?, sizeShape?, interactivity?, frameContent?, others?}, removeForcedLineBreaks?, customStyleMapping?, mapStyles?} (Link Options of new content links), showHiddenCharacters?, typographersQuotes?, polygonSides?, starInset?, scaleStrokes?, whenScaling?: applyToContent|adjustPercentage (scaling an object sets its text and graphic larger or smaller, or changes the object's scaling percentage), dimensionsIncludeStroke?, transformationsAreTotals?, absolutePageNumbers?, highlightHj?, highlightKeeps?, highlightCustomTracking?, highlightSubstitutedFonts?, richBlackOutput?, favoriteFonts?: [family], recentFonts?: [family], showFontNamesInEnglish?, smartTextReflow?, autocorrect?, autocorrectList?: [[word, correction]], showAddedText?, showNoteAnchors?, cjkFeatures?: bool|null (CJK-only menu items and dialogs shown; null follows the interface language), rtlFeatures?: bool|null (right-to-left controls shown; null follows the interface language), linkTextFiles? (Create Links When Placing Text and Spreadsheet Files), relinkPreservesDimensions? (a relinked graphic keeps its box; off: its scale), relinkFolder?: original|recent|document (where relink pickers start), snippetImportOriginalLocation?: bool (a snippet is placed where its objects were, not at the pointer), findMissingLinks?: auto|ask|off (on open), checkLinksOnOpen?, recoveryMinutes?, recentFilesMax?: 0–100, saveFormat?: designcraft|idml (Save documents as), defaultUnits?: {horizontalUnits?, verticalUnits?, rulerOrigin?, keyboardIncrement? (pt), kerningIncrement? (1/1000 em)} (Units & Increments of new documents), clipboardPaste?: formatted|textOnly (content from other applications pastes with its formatting or as plain text), documentDefaults?: {baselineGrid?, grid?, pasteboard?, marginColor?, columnColor?, bleedColor?, slugColor?, advancedType?, overprintBlack?, glyphFallback?} (what new documents start with, in document.preferences form; objects merge one level deep; null restores the factory value)} → all application preferences
 ```
 
 ## preset
@@ -3547,7 +3825,7 @@ How to read an entry:
 **Container** · menu: Object › Select
 
 ```text
-{} — the group or frame holding the selection
+{} — from each selected graphic to its frame, and from each selected object to the group or frame it is in → {ids, changed, unchanged: [id] (objects with nowhere to go, which stay selected), reason?}
 ```
 
 ### `select.content`
@@ -3555,7 +3833,7 @@ How to read an entry:
 **Content** · menu: Object › Select
 
 ```text
-{} — the graphic in a frame, or the first object in a group
+{} — the graphics of the selected frames, or the first object of each selected group or frame with pasted-in objects → {ids, changed, unchanged: [id] (objects with nowhere to go, which stay selected), reason?}
 ```
 
 ### `select.firstAbove`
@@ -3621,7 +3899,7 @@ How to read an entry:
 **Select**
 
 ```text
-{ids: [id], add?: bool, content?: bool, anchors?: [[id, subpath, index]] (Direct Selection: the selected anchor points; their paths are selected too), wrapAnchors?: [[id, subpath, index]] (Direct Selection: the selected points of the objects' text wrap outlines, as object.textWrapPath lists them; the objects are selected too)}
+{ids: [id], add?: bool, content?: bool, anchors?: [[id, subpath, index]] (Direct Selection: the selected anchor points; their paths are selected too), wrapAnchors?: [[id, subpath, index]] (Direct Selection: the selected points of the objects' text wrap outlines, as object.textWrapPath lists them; the objects are selected too), clipAnchors?: [[id, subpath, index]] (Direct Selection: the selected points of the placed graphics' clipping paths; the objects are selected too)}
 ```
 
 ### `selection.toggle`
@@ -3639,7 +3917,7 @@ How to read an entry:
 **Export Selection as Snippet** · menu: File › Export
 
 ```text
-{path?} — the selected items (with their stories, styles and images) as a .designcraft snippet; no path: {base64}
+{path?, format?: idms|designcraft (default: idms, or designcraft for a path that ends in .designcraft)} — the selected objects with their stories, images, and the styles, swatches and layers they use as a snippet: the file other layout applications exchange (.idms), or a DesignCraft document that loses nothing; the document doesn't change → {path | base64, bytes, items, warnings: [what the snippet doesn't keep]}
 ```
 
 ### `snippet.place`
@@ -3647,7 +3925,7 @@ How to read an entry:
 **Place Snippet**
 
 ```text
-{path | base64, spread?, x?, y?} → {ids, droppedActions?: button actions the copies lost because what they act on is not in the snippet} — items keep their positions unless x/y given (top-left)
+{path | base64, name?, spread?, x?, y?, position?: original|cursor} — the objects of a snippet (.idms or .designcraft), selected: with their top left at x/y (cursor), or where they were on their own spread (original); without `position`, x and y given mean cursor, else the preference snippetImportOriginalLocation decides, and with no point the original location is used → {ids, items, position, note?, conflicts?: [styles and swatches this document defines in another way, which the objects take], missingFonts?: [family], layersCreated?: [name], lockedLayers?: [layers locked here, whose objects went to the active layer], droppedActions?: button actions the copies lost because what they act on is not in the snippet, warnings?: [what could not be read]}
 ```
 
 ## spelling
@@ -4092,6 +4370,22 @@ How to read an entry:
 {path | base64, name?, describe?: bool} → {paragraph: [{name, conflict, incoming?, existing?}], character: […], object: […], cell: […], table: […]} — the styles `style.load` can bring; `conflict`: this document defines a style of that name differently (shortcuts aside). With `describe`, a conflicting row lists every attribute the file's style (`incoming`) and this document's (`existing`) set, as [{key, value}] with dotted keys
 ```
 
+### `style.mapping.list`
+
+**Custom Style Mappings**
+
+```text
+{} → {mappings: [{source, sourceName, kind, rules: [{from, to, group?}]}], sources: [{source, name, open}]} — the first source, with no name, is this document
+```
+
+### `style.mapping.set`
+
+**Custom Style Mapping**
+
+```text
+{source?: the link id of the document the content comes from (content.links' parent.documentId, or style.mapping.list); empty or left out: this document, sourceName?, kind: paragraph|character|object|cell|table, rules: [{from, to, group?: bool (both are style groups: each style of `from` takes the one of its name in `to`)}] (at most 200; an empty list removes them)} or {mappings: [several of these, all of them set or none]} — the styles that content linked or placed from there takes here, instead of the ones of its names; replaces that source's rules for the kind. A rule needs a style or group of this document to map to → {rules}
+```
+
 ### `style.object.apply`
 
 **Apply Object Style**
@@ -4113,7 +4407,7 @@ How to read an entry:
 **New Object Style…**
 
 ```text
-{name, fromSelection?: true (fill, stroke, corners, effects and text frame options of the first selected item), fill?: swatch | {swatch?, tint?}, stroke?: {swatch?, weight?, tint?, type?, …} (swatches must exist; tint and gapTint 0–1; unknown fill, stroke and stroke type keys are refused), corners?: {shape?, size?} | {corners: [{shape, size}] ×4}, paragraphStyle?: a paragraph style (null: none; the text of a frame the style is applied to takes it), applyNextStyle?: bool (each paragraph after the first takes the Next Style of the one before), textFrame?: {columns? (1–40), columnsKind?, gutter?, columnWidth?, balanceColumns?, inset?: [top, left, bottom, right] | one number for all four, verticalJustification?: top|center|bottom|justify, vjParagraphSpacingLimit?, ignoreWrap?} | null (Text Frame General Options, named as `document.inspect` names text frame options; lengths 0–15552 pt; other keys are refused; a frame keeps its baseline, auto-size and column rule settings; null: the style sets none), effects?: {dropShadow?, feather?, innerShadow?, outerGlow?, innerGlow?, bevel?, satin?, gradientFeather?, directionalFeather?}, dropShadow?: {on?, color?, opacity? (0–1), angle?, globalLight?, distance?, size?, spread?}, feather?: width, innerShadow?, outerGlow?, innerGlow?, bevel?, satin?, gradientFeather?, directionalFeather?} → {name} (made unique)
+{name, fromSelection?: true (fill, stroke, corners, effects, frame fitting and text frame options of the first selected item), fill?: swatch | {swatch?, tint?}, stroke?: {swatch?, weight?, tint?, type?, …} (swatches must exist; tint and gapTint 0–1; unknown fill, stroke and stroke type keys are refused), corners?: {shape?, size?} | {corners: [{shape, size}] ×4}, paragraphStyle?: a paragraph style (null: none; the text of a frame the style is applied to takes it), applyNextStyle?: bool (each paragraph after the first takes the Next Style of the one before), textFrame?: {columns? (1–40), columnsKind?, gutter?, columnWidth?, balanceColumns?, inset?: [top, left, bottom, right] | one number for all four, verticalJustification?: top|center|bottom|justify, vjParagraphSpacingLimit?, ignoreWrap?} | null (Text Frame General Options, named as `document.inspect` names text frame options; lengths 0–15552 pt; other keys are refused; a frame keeps its baseline, auto-size and column rule settings; null: the style sets none), frameFitting?: {autoFit?, fitting?, align?, centerInFrame?, crop?} | null (Frame Fitting Options, as object.fittingOptions takes them; a fitting without autoFit turns Auto-Fit on; null: the style sets none), effects?: {dropShadow?, feather?, innerShadow?, outerGlow?, innerGlow?, bevel?, satin?, gradientFeather?, directionalFeather?}, dropShadow?: {on?, color?, opacity? (0–1), angle?, globalLight?, distance?, size?, spread?}, feather?: width, innerShadow?, outerGlow?, innerGlow?, bevel?, satin?, gradientFeather?, directionalFeather?} → {name} (made unique)
 ```
 
 ### `style.object.delete`
@@ -4137,7 +4431,7 @@ How to read an entry:
 **Object Style Options…**
 
 ```text
-{name, rename?: new name (every use follows), fill?: swatch | {swatch?, tint?} | null, stroke?: {swatch?, weight?, tint?, type?, …} | null (swatches must exist; tint and gapTint 0–1; unknown fill, stroke and stroke type keys are refused), corners?: {shape?: none|rounded|inverseRounded|inset|bevel|fancy, size?} | {corners: [{shape, size}] ×4} | null (null: the style no longer sets it; items keep theirs), paragraphStyle?: a paragraph style (null: none; the text of a frame the style is applied to takes it), applyNextStyle?: bool (each paragraph after the first takes the Next Style of the one before), textFrame?: {columns? (1–40), columnsKind?, gutter?, columnWidth?, balanceColumns?, inset?: [top, left, bottom, right] | one number for all four, verticalJustification?: top|center|bottom|justify, vjParagraphSpacingLimit?, ignoreWrap?} | null (Text Frame General Options, named as `document.inspect` names text frame options; lengths 0–15552 pt; other keys are refused; a frame keeps its baseline, auto-size and column rule settings; null: the style sets none), effects?: {…} | null (the style no longer sets effects), dropShadow?, feather?, innerShadow?, outerGlow?, innerGlow?, bevel?, satin?, gradientFeather?, directionalFeather?} — effect objects merge field by field into the style's effects (fields as in `document.inspect` item effects); values that aren't finite numbers are refused, the others clamped (opacities 0–1, sizes and distances ≥ 0); items using the style whose effects (fill, stroke, corners) match the style's (an item's defaults, when the style set none) take the new ones, items with their own keep them; the text of frames still in the old paragraph styles takes the new ones → {name, updated, restyled}
+{name, rename?: new name (every use follows), fill?: swatch | {swatch?, tint?} | null, stroke?: {swatch?, weight?, tint?, type?, …} | null (swatches must exist; tint and gapTint 0–1; unknown fill, stroke and stroke type keys are refused), corners?: {shape?: none|rounded|inverseRounded|inset|bevel|fancy, size?} | {corners: [{shape, size}] ×4} | null (null: the style no longer sets it; items keep theirs), paragraphStyle?: a paragraph style (null: none; the text of a frame the style is applied to takes it), applyNextStyle?: bool (each paragraph after the first takes the Next Style of the one before), textFrame?: {columns? (1–40), columnsKind?, gutter?, columnWidth?, balanceColumns?, inset?: [top, left, bottom, right] | one number for all four, verticalJustification?: top|center|bottom|justify, vjParagraphSpacingLimit?, ignoreWrap?} | null (Text Frame General Options, named as `document.inspect` names text frame options; lengths 0–15552 pt; other keys are refused; a frame keeps its baseline, auto-size and column rule settings; null: the style sets none), frameFitting?: {autoFit?, fitting?, align?, centerInFrame?, crop?} | null (Frame Fitting Options, as object.fittingOptions takes them; a fitting without autoFit turns Auto-Fit on; null: the style sets none), effects?: {…} | null (the style no longer sets effects), dropShadow?, feather?, innerShadow?, outerGlow?, innerGlow?, bevel?, satin?, gradientFeather?, directionalFeather?} — effect objects merge field by field into the style's effects (fields as in `document.inspect` item effects); values that aren't finite numbers are refused, the others clamped (opacities 0–1, sizes and distances ≥ 0); items using the style whose effects (fill, stroke, corners) match the style's (an item's defaults, when the style set none) take the new ones, items with their own keep them; the text of frames still in the old paragraph styles takes the new ones → {name, updated, restyled}
 ```
 
 ### `style.paragraph.apply`
@@ -4677,7 +4971,7 @@ How to read an entry:
 **Convert Cell to Graphic Cell** · menu: Table
 
 ```text
-{path? | base64?, name?: with base64, embed? (keep the bytes in the document; default: an image from a path links to its file), fit?: proportional|fill|none (default proportional; when every row the cell spans is At Least, proportional and fill scale the image to the cell's width and the row grows to it; in a fixed-height row they fit or fill the cell; none places it at 100 % at the top left), story?, table?, rows?: [a, b] | row?, cols?: [a, b] | col? (the target cells; default: the selection)} — an image in the target cell (its text is kept but hidden)
+{path? | base64?, name?: with base64, embed? (keep the bytes in the document; default: an image from a path links to its file), fit?: proportional|fill|none (default proportional; when every row the cell spans is At Least, proportional and fill scale the image to the cell's width and the row grows to it; in a fixed-height row they fit or fill the cell; none places it at 100 % at the top left), story?, table?, rows?: [a, b] | row?, cols?: [a, b] | col? (the target cells; default: the selection)} — an image in the target cell (its text is kept but hidden), clipped to the path its file marks as its clipping path; warnings when that can't be read
 ```
 
 ### `table.prevCell`

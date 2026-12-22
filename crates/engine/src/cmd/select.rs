@@ -103,8 +103,7 @@ impl Moved {
             }
         }
         let inside = |a: &ItemLoc, b: &ItemLoc| a.spread == b.spread && a.path.len() > b.path.len() && a.path.starts_with(&b.path);
-        let outermost =
-            |loc: &Option<ItemLoc>| !kept.iter().any(|(_, other)| matches!((loc, other), (Some(loc), Some(other)) if inside(loc, other)));
+        let outermost = |loc: &Option<ItemLoc>| !kept.iter().any(|(_, other)| matches!((loc, other), (Some(loc), Some(other)) if inside(loc, other)));
         let items = kept.iter().filter(|(_, loc)| outermost(loc)).map(|(id, _)| *id).collect();
         Self { selection: Selection::items(items), unchanged, changed }
     }

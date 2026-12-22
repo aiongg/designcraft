@@ -129,7 +129,9 @@ fn a_snippet_takes_the_definitions_and_layers_of_the_document() {
     let d = document(&s);
     assert_eq!(d.swatch("Brand Red").unwrap().value, blue);
     assert!(d.styles.para("Heading").is_some() && d.styles.para("Unused").is_none() && d.swatch("Unused").is_none());
-    let on = |name: &str| r["ids"].as_array().unwrap().iter().filter_map(|id| d.item(ItemId(id.as_u64()?))).filter(|it| d.layer(it.layer).unwrap().name == name).count();
+    let on = |name: &str| {
+        r["ids"].as_array().unwrap().iter().filter_map(|id| d.item(ItemId(id.as_u64()?))).filter(|it| d.layer(it.layer).unwrap().name == name).count()
+    };
     assert_eq!((on("Art"), on("Text"), d.layers[0].name.as_str()), (1, 0, "Art"), "the new layer is in front");
     run(&mut s, "edit.undo", json!({}));
     let d = document(&s);

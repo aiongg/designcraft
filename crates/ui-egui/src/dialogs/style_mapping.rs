@@ -1,8 +1,8 @@
 //! Custom Style Mapping (`styleMapping`): which styles of the document take the place of another document's in content that
 //! is placed or linked from there. It opens from the Content Conveyor and from Link Options, which it brings back.
 
-use super::framework::Form;
 use super::frame_forms::field;
+use super::framework::Form;
 use super::graphic_import::keep;
 use super::relink_forms::same_document;
 use super::{Dialog, content_options};
@@ -335,8 +335,16 @@ mod tests {
         let old = json!([{"from": "A", "to": "A"}]);
         let with = |rules: Value| draft(json!({"paragraph old": old, "paragraph ab": rules}));
         assert_eq!(problem(&with(json!([])), ""), None);
-        assert_eq!(problem(&with(json!([{"from": "Body", "to": "Text"}, {"from": "Body", "to": "Text", "group": true}])), ""), None, "a style and a group");
-        for rules in [json!([{"from": "Body", "to": ""}]), json!([{"from": "Body", "to": "Body"}]), json!([{"from": "Body", "to": "X"}, {"from": "Body", "to": "Y"}])] {
+        assert_eq!(
+            problem(&with(json!([{"from": "Body", "to": "Text"}, {"from": "Body", "to": "Text", "group": true}])), ""),
+            None,
+            "a style and a group"
+        );
+        for rules in [
+            json!([{"from": "Body", "to": ""}]),
+            json!([{"from": "Body", "to": "Body"}]),
+            json!([{"from": "Body", "to": "X"}, {"from": "Body", "to": "Y"}]),
+        ] {
             assert!(problem(&with(rules.clone()), "").is_some(), "{rules}");
         }
         assert_eq!(changed(&with(json!([{"from": "Body", "to": "Text"}]))), ["paragraph ab"]);

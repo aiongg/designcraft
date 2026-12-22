@@ -20,7 +20,8 @@ fn app() -> DesignApp {
 /// A parent and `count` children linked to it, in one document.
 fn linked(app: &mut DesignApp, count: usize) -> (u64, Vec<u64>) {
     let parent = app.run("frame.create", json!({"rect": [10, 10, 60, 40]})).unwrap()["id"].as_u64().unwrap();
-    let place = |at: usize| app.run("content.placeAndLink", json!({"ids": [parent], "x": 100 + 60 * at, "y": 10})).unwrap()["ids"][0].as_u64().unwrap();
+    let place =
+        |at: usize| app.run("content.placeAndLink", json!({"ids": [parent], "x": 100 + 60 * at, "y": 10})).unwrap()["ids"][0].as_u64().unwrap();
     let children = (0..count).map(place).collect();
     (parent, children)
 }

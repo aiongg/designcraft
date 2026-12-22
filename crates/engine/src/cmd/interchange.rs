@@ -583,12 +583,8 @@ fn import_within_by<E>(
         #[cfg(target_arch = "wasm32")]
         let _ = (link, asset);
     };
-    let designcraft_idml::Imported { mut document, warnings, story_ids, story_warnings, .. } = import(
-        &read,
-        previews,
-        &|family, style, gid| glyph_char_in(font_scope, family, style, gid),
-        &link_asset,
-    )?;
+    let designcraft_idml::Imported { mut document, warnings, story_ids, story_warnings, .. } =
+        import(&read, previews, &|family, style, gid| glyph_char_in(font_scope, family, style, gid), &link_asset)?;
     #[cfg(not(target_arch = "wasm32"))]
     for asset in document.assets.values_mut() {
         if asset.storage != designcraft_doc::Storage::Linked

@@ -8,7 +8,10 @@
 
 use std::collections::HashMap;
 
-use designcraft_doc::{Asset, AssetId, Content, Document, Item, ItemId, LayerId, LinkPart, LinkedObject, PartStamps, Shape, SourceKey, Story, StoryId, TextFrame, TextFrameOptions};
+use designcraft_doc::{
+    Asset, AssetId, Content, Document, Item, ItemId, LayerId, LinkPart, LinkedObject, PartStamps, Shape, SourceKey, Story, StoryId, TextFrame,
+    TextFrameOptions,
+};
 use serde_json::{Map, Value, json};
 
 /// Objects nested deeper than this count as unchanged.

@@ -393,9 +393,8 @@ fn a_pdf_placement_keeps_its_paper_through_idml() {
     let white = pdf_frame(2, 100.0, 1, "CropMedia").replace(r#"TransparentBackground="true""#, r#"TransparentBackground="false""#);
     let unsaid = pdf_frame(3, 200.0, 1, "CropMedia").replace(r#" TransparentBackground="true""#, "");
     let d = import_idml_with(&package(&[pdf_frame(1, 0.0, 1, "CropMedia"), white, unsaid]), &reader).unwrap();
-    let paper = |d: &Document| {
-        placements(d).iter().map(|(id, _, _)| d.assets.get(id).map(|a| a.import_options().pdf_transparent)).collect::<Vec<_>>()
-    };
+    let paper =
+        |d: &Document| placements(d).iter().map(|(id, _, _)| d.assets.get(id).map(|a| a.import_options().pdf_transparent)).collect::<Vec<_>>();
     assert_eq!(paper(&d), vec![Some(true), Some(false), Some(true)]);
     for embed_images in [false, true] {
         let out = export_idml_with(&d, &ExportOptions { embed_images, ..Default::default() });

@@ -132,11 +132,8 @@ fn center_in_frame_holds_when_the_frame_is_resized() {
     for on in [true, false] {
         let mut s = session();
         let id = placed(&mut s, [100.0, 100.0, 400.0, 400.0], &picture(200, 100, 0..0), "plain.png");
-        s.execute(
-            "object.fittingOptions",
-            &json!({"ids": [id], "autoFit": true, "fitting": "fillProportionally", "align": 0, "centerInFrame": on}),
-        )
-        .unwrap();
+        s.execute("object.fittingOptions", &json!({"ids": [id], "autoFit": true, "fitting": "fillProportionally", "align": 0, "centerInFrame": on}))
+            .unwrap();
         for resized in [false, true] {
             if resized {
                 s.execute("transform.resize", &json!({"ids": [id], "from": [100, 100, 400, 400], "to": [100, 100, 400, 300]})).unwrap();

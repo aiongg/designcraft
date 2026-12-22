@@ -132,10 +132,12 @@ impl DesignApp {
                 self.paste_notice(dropped, v.get("warnings"))
             }
             Ok(v) if id == "edit.pasteImage" => self.refused_files_notice(v.get("refused")),
-            Ok(v) => match crate::fitting::notice(&self.ui.language, id, v).or_else(|| crate::content_links::notice::notice(&self.ui.language, id, v)) {
-                Some(text) => self.status_announced(text),
-                None => self.row_start_notice(id, v),
-            },
+            Ok(v) => {
+                match crate::fitting::notice(&self.ui.language, id, v).or_else(|| crate::content_links::notice::notice(&self.ui.language, id, v)) {
+                    Some(text) => self.status_announced(text),
+                    None => self.row_start_notice(id, v),
+                }
+            }
         }
         self.note_dropped_actions(&r, status_before);
         if r.is_ok() && matches!(id, "file.open" | "file.openIdml" | "file.openBytes") {

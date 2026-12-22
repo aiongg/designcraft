@@ -240,7 +240,8 @@ fn job(s: &Session, active: usize, child: LinkedObject, c: Checked) -> Result<Jo
             (Some(crate::cmd::native_links::for_paste(s, Arc::new(d), Some(&path))), source)
         }
     };
-    let own = if link.options.custom_style_mapping { custom_rules(&s.doc()?.doc, link.parent.doc.as_ref().map(|r| r.id.as_str())) } else { Vec::new() };
+    let own =
+        if link.options.custom_style_mapping { custom_rules(&s.doc()?.doc, link.parent.doc.as_ref().map(|r| r.id.as_str())) } else { Vec::new() };
     let rules = StyleRules { by_name: link.options.map_styles, custom: own, renamed: link.renamed_styles.clone() };
     Ok(Job { child, link, edits: c.edits, src, source, rules })
 }

@@ -28,11 +28,8 @@ fn on_white() -> Vec<u8> {
 /// channel "Mask" (the middle).
 fn with_paths(marked: bool) -> Vec<u8> {
     let path = |r| path_records(&[(true, r)], 0.0);
-    let mut resources = vec![
-        resource(1006, "", b"\x04Mask"),
-        resource(2000, "Shape A", &path([4, 4, 20, 28])),
-        resource(2001, "Shape B", &path([40, 4, 60, 28])),
-    ];
+    let mut resources =
+        vec![resource(1006, "", b"\x04Mask"), resource(2000, "Shape A", &path([4, 4, 20, 28])), resource(2001, "Shape B", &path([40, 4, 60, 28]))];
     if marked {
         resources.push(resource(2999, "", b"\x07Shape B\0\0\0\0"));
     }

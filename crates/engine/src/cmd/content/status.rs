@@ -8,7 +8,9 @@
 use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 
-use designcraft_doc::{ContentLink, ContentParent, Document, Fingerprint, ItemId, LinkOptions, LinkPart, LinkedObject, PartStamps, SpreadRef, StoryId};
+use designcraft_doc::{
+    ContentLink, ContentParent, Document, Fingerprint, ItemId, LinkOptions, LinkPart, LinkedObject, PartStamps, SpreadRef, StoryId,
+};
 use serde_json::{Value, json};
 
 use super::identity::{Found, find_document, item_label, story_label};
@@ -179,11 +181,7 @@ pub(super) fn label_of(d: &Document, object: LinkedObject) -> Option<String> {
 
 /// What links say of `object` of `d`; `None` when it isn't there.
 fn facts_of(d: &Document, object: LinkedObject, parts: Option<&PartStamps>) -> Option<ParentFacts> {
-    Some(ParentFacts {
-        stamp: whole(object, parts?),
-        label: label_of(d, object)?,
-        page: page_of_object(d, object).map(|p| d.page_name(p)),
-    })
+    Some(ParentFacts { stamp: whole(object, parts?), label: label_of(d, object)?, page: page_of_object(d, object).map(|p| d.page_name(p)) })
 }
 
 /// The stamps of `object` in open document `i`, taken once for each state of the document.
@@ -258,7 +256,9 @@ pub fn read_parent_file(of: &ParentToRead) -> Option<ParentFile> {
         return (!gone).then(none);
     };
     let print = crate::asset_io::fingerprint_from(&meta);
-    let holds = |known: &ParentFile| known.settled && known.print == Some(print) && (known.error.is_some() || of.objects.iter().all(|o| known.objects.contains_key(o)));
+    let holds = |known: &ParentFile| {
+        known.settled && known.print == Some(print) && (known.error.is_some() || of.objects.iter().all(|o| known.objects.contains_key(o)))
+    };
     if of.known.as_ref().is_some_and(holds) {
         return None;
     }
@@ -372,7 +372,8 @@ pub(super) fn check(s: &mut Session, i: usize, child: LinkedObject, read: bool) 
     let (link, legacy) = link_of(&s.docs.get(i)?.doc, child)?;
     let edits = local_edits(s, i, child, &link);
     let object = link.parent.object;
-    let mut out = Checked { legacy: legacy.is_some(), status: Status::Missing, reason: None, other_document: None, facts: None, source: None, edits, link };
+    let mut out =
+        Checked { legacy: legacy.is_some(), status: Status::Missing, reason: None, other_document: None, facts: None, source: None, edits, link };
     let gone = |label: &str, name: &str| format!("{label} isn't in {name}");
     match find_document(s, i, out.link.parent.doc.as_ref()) {
         Found::Open(at) => {

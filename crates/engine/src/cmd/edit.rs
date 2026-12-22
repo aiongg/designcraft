@@ -1424,8 +1424,8 @@ fn graphic_alone(frame: &designcraft_doc::Item, g: &designcraft_doc::Graphic, pa
 mod cells;
 mod cells_copy;
 mod copy_formats;
-pub(crate) use copy_formats::{copied_bounds, drawn_png, spread_png};
 pub use copy_formats::{ClipboardFormats, CopiedObjects, CopiedTable, copied_objects, copied_table};
+pub(crate) use copy_formats::{copied_bounds, drawn_png, spread_png};
 
 #[cfg(test)]
 mod cells_paste_tests;

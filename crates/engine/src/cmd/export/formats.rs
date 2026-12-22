@@ -1,6 +1,6 @@
+use super::drawn_choices::{Choices, choices_on, every_choice};
 use super::flatten::{rasterize_where, threaded_within};
 use super::pdf::pages_param;
-use super::drawn_choices::{Choices, choices_on, every_choice};
 use super::picture_layers::{add_warnings, with_picture_layers, with_pictures_of, with_saved_pictures};
 use super::{Arc, Cow, EngineError, Result, Session, Value, bad, json, str_param};
 
@@ -114,8 +114,7 @@ fn print_booklet_impl(s: &mut Session, p: &Value, #[cfg(not(target_arch = "wasm3
     let opts = designcraft_pdf::BookletOptions { kind, space_between, title: None, paper };
     #[cfg(target_arch = "wasm32")]
     let dry_run = false;
-    let (doc, picture_warnings) =
-        if dry_run { (with_saved_pictures(&st.doc), Vec::new()) } else { with_picture_layers(&st.doc, None, &|| false) };
+    let (doc, picture_warnings) = if dry_run { (with_saved_pictures(&st.doc), Vec::new()) } else { with_picture_layers(&st.doc, None, &|| false) };
     let r = designcraft_pdf::export_booklet(&crate::cmd::interchange::with_pdf_boxes(&doc), &s.cache, &opts)
         .map_err(|e| EngineError::Other(e.to_string()))?;
     let mut warnings = r.warnings.clone();

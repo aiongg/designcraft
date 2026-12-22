@@ -148,9 +148,8 @@ fn exports_show_the_layers_chosen_for_each_placement() {
 /// A file in a colour mode whose layers can't be drawn exports the picture saved in it, and says so.
 #[test]
 fn a_choice_that_cannot_be_drawn_exports_the_stored_picture_with_a_warning() {
-    let grey = |name: &str, width: u32, value: u8| {
-        LayerSpec::new(name, 0, 0, width, SIDE, PixelData::GrayA8([value, 255].repeat((width * SIDE) as usize)))
-    };
+    let grey =
+        |name: &str, width: u32, value: u8| LayerSpec::new(name, 0, 0, width, SIDE, PixelData::GrayA8([value, 255].repeat((width * SIDE) as usize)));
     let mut b = PsdBuilder::new(SIDE, SIDE).color_mode(ColorMode::Grayscale);
     b.push_layer(grey("Bottom", SIDE, 60));
     b.push_layer(grey("Top", SIDE / 2, 180));

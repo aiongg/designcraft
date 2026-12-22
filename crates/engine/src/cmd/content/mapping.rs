@@ -50,7 +50,8 @@ fn check_rules(d: &Document, kind: StyleKind, rules: &[StyleRule]) -> Result<()>
 
 /// The rules `p` sets for one source and kind, checked against the active document.
 fn mapping_param(s: &Session, p: &Value) -> Result<StyleMapping> {
-    let kind = str_param(p, "kind").and_then(StyleKind::parse).ok_or_else(|| bad(SET, "`kind` must be paragraph, character, object, cell or table"))?;
+    let kind =
+        str_param(p, "kind").and_then(StyleKind::parse).ok_or_else(|| bad(SET, "`kind` must be paragraph, character, object, cell or table"))?;
     let source = match p.get("source") {
         None | Some(Value::Null) => String::new(),
         Some(v) => v.as_str().map(str::to_string).ok_or_else(|| bad(SET, "`source` must be a document's link id, or empty"))?,
@@ -121,9 +122,15 @@ fn list(s: &mut Session, _: &Value) -> Result<Value> {
 
 pub(super) fn specs() -> Vec<CommandSpec> {
     vec![
-        cmd!("style.mapping.set", "Custom Style Mapping", [], None,
+        cmd!(
+            "style.mapping.set",
+            "Custom Style Mapping",
+            [],
+            None,
             "{source?: the link id of the document the content comes from (content.links' parent.documentId, or style.mapping.list); empty or left out: this document, sourceName?, kind: paragraph|character|object|cell|table, rules: [{from, to, group?: bool (both are style groups: each style of `from` takes the one of its name in `to`)}] (at most 200; an empty list removes them)} or {mappings: [several of these, all of them set or none]} — the styles that content linked or placed from there takes here, instead of the ones of its names; replaces that source's rules for the kind. A rule needs a style or group of this document to map to → {rules}",
-            has_doc, set),
+            has_doc,
+            set
+        ),
         cmd!(query "style.mapping.list", "Custom Style Mappings", [], None,
             "{} → {mappings: [{source, sourceName, kind, rules: [{from, to, group?}]}], sources: [{source, name, open}]} — the first source, with no name, is this document", has_doc, list),
     ]

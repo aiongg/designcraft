@@ -1,9 +1,9 @@
 //! Object › Clipping Path › Clipping Path…: what cuts out the selected graphics, and how closely, shown on the page while
 //! the dialog is open. OK makes `object.clippingPath` of what was changed, on the graphics the dialog was opened for.
 
-use super::framework::Form;
-use super::frame_forms::{field, message, resolved};
 use super::frame_forms::unless;
+use super::frame_forms::{field, message, resolved};
+use super::framework::Form;
 use super::graphic_import::keep;
 use super::{
     Dialog, PREVIEW_DOC, PREVIEWED, clear_preview_replaced, end_dialog_preview, placements, preview_in_other_document, record_preview_owner,

@@ -121,14 +121,7 @@ pub(crate) fn icon_button(ui: &mut egui::Ui, at: Rect, id: egui::Id, icon: &'sta
 }
 
 /// [`icon_button`], off while there is a `reason`, which its tooltip and description give.
-pub(crate) fn icon_button_with_reason(
-    ui: &mut egui::Ui,
-    at: Rect,
-    id: egui::Id,
-    icon: &'static str,
-    label: &str,
-    reason: Option<String>,
-) -> bool {
+pub(crate) fn icon_button_with_reason(ui: &mut egui::Ui, at: Rect, id: egui::Id, icon: &'static str, label: &str, reason: Option<String>) -> bool {
     let tip = TooltipSpec::new(label.to_owned());
     let button = IconButton::new(IconSpec::svg(crate::icons::id(icon))).id(id).label(label.to_owned()).glyphs(GlyphRole::Tool);
     let button = match reason {

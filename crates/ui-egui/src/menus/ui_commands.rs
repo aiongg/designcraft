@@ -155,7 +155,12 @@ pub const UI_COMMANDS: &[(&str, &str, Option<&str>, &str)] = &[
     ),
     ("app.graphicCell", "Convert Cell to Graphic Cell…", None, "{path?} — pick an image for the target table cell"),
     ("app.contentConveyor", "Content Conveyor", None, "{} — brings the Content Conveyor panel into view"),
-    ("app.collectSelection", "Collect Selection", None, "{} — conveyor.collect for the selection, or for the story of the insertion point → {count, added}"),
+    (
+        "app.collectSelection",
+        "Collect Selection",
+        None,
+        "{} — conveyor.collect for the selection, or for the story of the insertion point → {count, added}",
+    ),
     ("app.loadConveyor", "Load Conveyor…", None, "{} — opens the Load Conveyor dialog; conveyor.load does the same without it"),
     (
         "app.linkOptions",
@@ -672,7 +677,12 @@ pub const UI_COMMANDS: &[(&str, &str, Option<&str>, &str)] = &[
     ),
     ("library.newDialog", "New Library…", None, "{} — asks where to save a new object library and opens it (library.new)"),
     ("library.openDialog", "Open Library…", None, "{} — asks for an object library file and opens it (library.open)"),
-    ("library.show", "Show Library", None, "{library?: number (default: the library in front)} → {library} — the Library panel with that library in front"),
+    (
+        "library.show",
+        "Show Library",
+        None,
+        "{library?: number (default: the library in front)} → {library} — the Library panel with that library in front",
+    ),
     (
         "library.setView",
         "Library View",
@@ -691,7 +701,12 @@ pub const UI_COMMANDS: &[(&str, &str, Option<&str>, &str)] = &[
         None,
         "{library?, filter?: as library.list takes it, null for all items, shown?: bool (search only what shows now)} → {library, shown, total} — the items the Library panel shows, until the library is closed; without `filter` it opens the dialog",
     ),
-    ("library.showInfo", "Library Item Information", None, "{item?: id (default: the selected one)} — opens the information of an item of the library in front"),
+    (
+        "library.showInfo",
+        "Library Item Information",
+        None,
+        "{item?: id (default: the selected one)} — opens the information of an item of the library in front",
+    ),
     (
         "library.confirmDelete",
         "Delete Library Items",

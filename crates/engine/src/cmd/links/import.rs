@@ -143,12 +143,7 @@ pub(super) fn keep_item_layers(it: &mut Item, new: &Asset, old: &str, files: &mu
 
 /// [`keep_item_layers`] for every placement of the graphics of `old`, each relinked already, with the type of the file it
 /// had. Fails, changing nothing, when a placement nests too deeply to be reached (`cmd` names the command).
-pub(super) fn keep_layers(
-    d: &mut Document,
-    old: &BTreeMap<AssetId, String>,
-    cmd: &str,
-    files: &mut LayerFiles,
-) -> Result<BTreeMap<AssetId, String>> {
+pub(super) fn keep_layers(d: &mut Document, old: &BTreeMap<AssetId, String>, cmd: &str, files: &mut LayerFiles) -> Result<BTreeMap<AssetId, String>> {
     Ok(settle_layers(d, old, cmd, files, |_| true, FileLayers::still_applies)?.hidden)
 }
 

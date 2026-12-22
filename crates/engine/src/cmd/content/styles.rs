@@ -59,9 +59,8 @@ pub(super) fn bring(dst: &mut Document, src: &Document, ids: &[ItemId], rules: &
     retarget(&mut out.src, &mapped);
     if !same {
         let before = if rules.by_name { Vec::new() } else { remembered(dst, &mut out.src, &rules.renamed) };
-        let now = |kind: StyleKind, name: &str| {
-            before.iter().find(|r| r.kind == kind && r.from == name).map_or_else(|| name.to_string(), |r| r.to.clone())
-        };
+        let now =
+            |kind: StyleKind, name: &str| before.iter().find(|r| r.kind == kind && r.from == name).map_or_else(|| name.to_string(), |r| r.to.clone());
         let mut asked = Asked::none();
         for kind in StyleKind::ALL {
             let names: Vec<String> = rest.iter().filter(|(k, _)| *k == kind).map(|(_, n)| now(kind, n)).collect();

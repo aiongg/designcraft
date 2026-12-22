@@ -748,7 +748,9 @@ pub(super) fn place_load(s: &mut Session, p: &Value) -> Result<Value> {
         let file = if kind.holds_objects() {
             objects_entry(s, str_param(entry, "path"), import, (kind, &source), ID)?
         } else {
-            match read_graphic(s, source, &Value::Null, (import, clip), document.as_deref(), ID).and_then(|file| check_pages(&file, ID).map(|()| file)) {
+            match read_graphic(s, source, &Value::Null, (import, clip), document.as_deref(), ID)
+                .and_then(|file| check_pages(&file, ID).map(|()| file))
+            {
                 Err(e) if import.is_some() => return Err(e),
                 file => file.map(Loading::Graphic),
             }

@@ -236,18 +236,51 @@ pub(crate) fn row_of(s: &mut Session, child: LinkedObject) -> Option<Value> {
 
 pub fn specs() -> Vec<CommandSpec> {
     let mut all = vec![
-        cmd!("content.placeAndLink", "Place and Link", ["Edit"], None,
+        cmd!(
+            "content.placeAndLink",
+            "Place and Link",
+            ["Edit"],
+            None,
             "{ids? (top-level objects; default: the selection, or the story of the insertion point) | story? (its text alone), spread?, x?, y? (the top left) | rect?: [x0, y0, x1, y1]} — with spread, x and y or rect: copies there that stay linked to what they copy, in this document → {ids, links, id? and story? (for a story), styles?, warnings?}. With none of them: the objects go on the Content Conveyor as linked items, one each, the first becomes the current one, and the Content Placer is chosen → {loaded, current}",
-            has_something_to_link, place::place_and_link),
-        cmd!("content.update", "Update Content Link", [], None,
+            has_something_to_link,
+            place::place_and_link
+        ),
+        cmd!(
+            "content.update",
+            "Update Content Link",
+            [],
+            None,
             "{item? | story? (a linked object or story) | ids?: [ids of several] (default: every link whose parent has changed), all?: bool (the same as naming none), overwrite?: bool (false: links with local edits that would be lost are left out; default true), onSave?: bool (only links with Update Link When Saving, and none that would lose local edits it warns about)} — the child takes the parent's content as it is now, as one undo step; it keeps its place, layer, name, script label and lock, and the parts its options preserve → {updated, overwritten: [names that lost local edits], skipped: [{item|story, name, status: missing|edited, reason}], warnings?}. A named link whose parent isn't there fails",
-            has_doc, update::update),
-        cmd!("content.unlink", "Unlink Content", [], None, "{item | story} — a linked object or story becomes content of its own → {name}", has_doc, unlink),
-        cmd!("content.relinkParent", "Relink Parent…", [], None,
-            "{item | story, path} — the parent's document is at `path` now; it must be that document (the same link id) and hold the parent", has_doc, relink_parent),
-        cmd!("content.setOptions", "Link Options…", [], None,
+            has_doc,
+            update::update
+        ),
+        cmd!(
+            "content.unlink",
+            "Unlink Content",
+            [],
+            None,
+            "{item | story} — a linked object or story becomes content of its own → {name}",
+            has_doc,
+            unlink
+        ),
+        cmd!(
+            "content.relinkParent",
+            "Relink Parent…",
+            [],
+            None,
+            "{item | story, path} — the parent's document is at `path` now; it must be that document (the same link id) and hold the parent",
+            has_doc,
+            relink_parent
+        ),
+        cmd!(
+            "content.setOptions",
+            "Link Options…",
+            [],
+            None,
             "{item? | story? | ids?: [ids of linked objects and stories], options: {updateOnSave?, warnOnOverwrite?, preserve?: {appearance?, sizeShape?, interactivity?, frameContent?, others?}, removeForcedLineBreaks?, customStyleMapping?, mapStyles?: all bool}} — only the options given change, as one undo step → {changed}. New links take `prefs.set {linkOptions}`",
-            has_doc, set_options),
+            has_doc,
+            set_options
+        ),
         cmd!(query "content.info", "Content Link Information", [], None, "{item | story} → its row of content.links", has_doc, info),
         cmd!(query "content.links", "Linked Content", [], None,
             "{read?: bool (default true; false: no file is looked at, and a closed parent never read is `checking`)} → [{contentLink: true, item | story, type: Linked Object|Linked Story, name, status: ok|modified|missing|checking, statusText, reason?, localEdits: [appearance|sizeShape|interactivity|frameContent|others|text], page, pageIndex, layer, updatedAt: seconds since 1970, options, frames: [the frames of a story], parent: {document: its name or null for this document, documentId, path, object: {item | story}, label, page}, lastKnown: the parent can't be read now, legacy?: a link of an older build}]",

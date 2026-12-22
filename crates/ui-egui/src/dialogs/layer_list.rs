@@ -171,8 +171,11 @@ fn eye(ui: &mut Ui, lang: &str, at: usize, layer: &Layer, grouped: bool, problem
             let eye = if grouped { eye.description(tr(lang, "In a hidden group")) } else { eye };
             let eye = unless(eye, problem, lang);
             let text = Span::new(shown.clone());
-            let text = Text::styled(vec![if layer.visible { text } else { text.strikethrough() }])
-                .shade(if layer.visible && !grouped { Shade::Normal } else { Shade::Muted });
+            let text = Text::styled(vec![if layer.visible { text } else { text.strikethrough() }]).shade(if layer.visible && !grouped {
+                Shade::Normal
+            } else {
+                Shade::Muted
+            });
             let side = SideLabel::new().kind(LabelKind::Hidden).layout(FieldLayout::After);
             let out = cx.labelled_with(ui, "eye", name.clone().into(), side, eye, text);
             if problem.is_some() || ui.is_sizing_pass() || craft_ui_widgets::runtime::measure::active(ui.ctx()) {

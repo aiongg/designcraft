@@ -4,8 +4,8 @@ use std::path::Path;
 use std::sync::Arc;
 
 use designcraft_doc::{
-    Content, ContentLink, ContentParent, DocRef, Document, FORCED_LINE_BREAK, ItemId, LayerId, LinkOptions, LinkedObject, PartStamps, Selection, SpreadRef,
-    Story, StoryId, StyleMapping,
+    Content, ContentLink, ContentParent, DocRef, Document, FORCED_LINE_BREAK, ItemId, LayerId, LinkOptions, LinkedObject, PartStamps, Selection,
+    SpreadRef, Story, StoryId, StyleMapping,
 };
 use designcraft_geom::{Affine, Point, Rect, Vec2};
 use serde_json::{Value, json};

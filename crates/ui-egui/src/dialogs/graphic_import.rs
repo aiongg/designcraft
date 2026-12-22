@@ -306,7 +306,9 @@ pub(super) fn title(d: &Dialog) -> &'static str {
 /// Why OK can't take the choices as they stand.
 pub(super) enum Problem {
     /// The page number names several pages, or none.
-    Single { artboards: bool },
+    Single {
+        artboards: bool,
+    },
     List(PageListError, bool),
     /// A field of another tab holds what it can't take. An i18n key.
     Field(&'static str),

@@ -214,7 +214,8 @@ fn options(app: &DesignApp, ui: &mut Ui, pass: &Pass, acts: &mut Vec<Act>) {
         check(ui, pass, "createLink", "Create Link", options.create_link, acts);
         check(ui, pass, "mapStyles", "Map Styles", options.map_styles, acts);
         let label = pass.tr("Edit Custom Style Mapping");
-        let button = icon_button(ui, crate::icons::id("panel-pstyles"), "conveyor_mapping", label, (!pass.document).then_some(NO_DOCUMENT), &pass.lang);
+        let button =
+            icon_button(ui, crate::icons::id("panel-pstyles"), "conveyor_mapping", label, (!pass.document).then_some(NO_DOCUMENT), &pass.lang);
         if button {
             acts.push(Act::Run("app.customStyleMapping", json!({})));
         }
@@ -270,7 +271,11 @@ fn browse(ui: &mut Ui, pass: &Pass, menu: &mut bool, acts: &mut Vec<Act>) {
 /// The panel's menu: what else can be done with the conveyor, also without the tools.
 fn panel_menu(ui: &mut Ui, pass: &Pass, open: &mut bool, acts: &mut Vec<Act>) {
     let label = pass.tr("Content Conveyor Menu");
-    let opener = IconButton::new(IconSpec::svg(crate::icons::id("menu"))).id_salt("conveyor_menu").label(label.clone()).tooltip(TooltipSpec::new(label.clone())).show(ui);
+    let opener = IconButton::new(IconSpec::svg(crate::icons::id("menu")))
+        .id_salt("conveyor_menu")
+        .label(label.clone())
+        .tooltip(TooltipSpec::new(label.clone()))
+        .show(ui);
     if opener.clicked() {
         *open = !*open;
     }

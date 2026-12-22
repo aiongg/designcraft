@@ -814,7 +814,10 @@ fn open_filters(purpose: &str) -> &'static [OpenFilter] {
             OpenFilter { name: "All files", extensions: &[ALL_FILES] },
         ],
         _ => &[
-            OpenFilter { name: "DesignCraft, Book, Library, IDML or InDesign", extensions: &["designcraft", "dcbook", "dclib", "idml", "indd", "indt"] },
+            OpenFilter {
+                name: "DesignCraft, Book, Library, IDML or InDesign",
+                extensions: &["designcraft", "dcbook", "dclib", "idml", "indd", "indt"],
+            },
             OpenFilter { name: "DesignCraft", extensions: &["designcraft"] },
             OpenFilter { name: "Book", extensions: &["dcbook"] },
             OpenFilter { name: "Object Library", extensions: &["dclib"] },

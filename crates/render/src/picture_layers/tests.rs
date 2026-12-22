@@ -114,8 +114,7 @@ fn a_waiting_render_leaves_the_layers_to_others() {
         std::thread::spawn(move || {
             let mut r = crate::Renderer::new();
             r.threads = 0;
-            let [red, green, blue, _] =
-                r.render_page(&d, &crate::Cache::new(), 0, 1.0, false, &RenderOptions::default()).unwrap().pixel(150, 150);
+            let [red, green, blue, _] = r.render_page(&d, &crate::Cache::new(), 0, 1.0, false, &RenderOptions::default()).unwrap().pixel(150, 150);
             let _ = done.send(([red, green, blue], r.layers_not_shown().to_vec()));
         });
         result.recv_timeout(Duration::from_secs(60)).expect("the render waits for the turn")

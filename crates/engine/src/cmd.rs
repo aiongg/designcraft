@@ -8,8 +8,8 @@ pub mod book;
 mod buttons;
 pub(crate) mod captions;
 pub(crate) mod changes;
-pub mod clip_source;
 mod clip_planes;
+pub mod clip_source;
 mod clip_trace;
 mod clipping;
 pub use clipping::selection_has_picture;
@@ -20,8 +20,8 @@ pub use imagecolor::selection_has_raster;
 pub use pdflayers::selection_can_have_layers;
 mod conditions;
 pub mod content;
-pub mod conveyor;
 pub(crate) mod content_fit;
+pub mod conveyor;
 mod datamerge;
 mod edit;
 mod editorial;
@@ -490,8 +490,8 @@ pub use paste_image::{
     VECTOR_EXTENSIONS, check_pasted_base64, check_pasted_size, is_image_file, is_readable_vector, pasted_pixels, pasted_png,
 };
 pub use paste_svg::is_svg_markup;
-pub use snippet_source::{SNIPPET_EXTENSION, SnippetSource, default_name as snippet_name};
 pub(crate) use place_text::autoflow as place_text_autoflow;
+pub use snippet_source::{SNIPPET_EXTENSION, SnippetSource, default_name as snippet_name};
 
 /// Test-only commands: scaffolding the engine's own tests need, never in a shipped build or in another
 /// crate's tests (this module is `#[cfg(test)]`, and `cfg(test)` is not set for a dependency build).

@@ -17,9 +17,9 @@ const RADIO: &[Role] = &[Role::RadioButton];
 /// A 4 × 4 RGBA PNG with `chunks` before its image data.
 fn png(chunks: &[(&[u8; 4], &[u8])]) -> Vec<u8> {
     let crc = |bytes: &[u8]| {
-        !bytes.iter().fold(u32::MAX, |crc, byte| {
-            (0..8).fold(crc ^ u32::from(*byte), |crc, _| if crc & 1 == 1 { (crc >> 1) ^ 0xEDB8_8320 } else { crc >> 1 })
-        })
+        !bytes
+            .iter()
+            .fold(u32::MAX, |crc, byte| (0..8).fold(crc ^ u32::from(*byte), |crc, _| if crc & 1 == 1 { (crc >> 1) ^ 0xEDB8_8320 } else { crc >> 1 }))
     };
     let chunk = |kind: &[u8; 4], data: &[u8]| {
         let body = [&kind[..], data].concat();
