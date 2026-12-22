@@ -135,8 +135,10 @@ fn a_new_tint_swatch_is_named_after_its_base_until_a_name_is_typed() {
         assert!(base == "Brand" && (tint * 100.0 - percent).abs() < 1e-3, "{name}: {tint} of {base}");
     }
     let mut app = app();
-    assert!(app.run("app.newColorSwatchDialog", json!({"kind": "tint", "base": "Fade"})).is_err(), "a gradient has no tints");
-    assert!(app.ui.dialog.is_none());
+    for refused in [json!({"kind": "tint", "base": "Fade"}), json!({"kind": 5}), json!({"type": true}), json!({"name": 5})] {
+        assert!(app.run("app.newColorSwatchDialog", refused.clone()).is_err(), "{refused}");
+        assert!(app.ui.dialog.is_none());
+    }
 }
 
 /// OK sends what changed, in one step, and nothing when nothing did; trying another colour mode and coming back is no
@@ -167,6 +169,24 @@ fn swatch_options_changes_only_what_was_edited() {
     assert_eq!(kit::undo_steps(&h), steps + 1);
     h.state_mut().run("edit.undo", json!({})).unwrap();
     assert_eq!(doc(&h), &before);
+}
+
+/// A name that the dialog wouldn't take as typed, from an imported file, is no change either.
+#[test]
+fn swatch_options_leaves_a_name_nobody_edited() {
+    let mut app = app();
+    app.session
+        .edit(|d, _| {
+            d.swatches.push(Swatch::color("Brand ", Color::BLACK));
+            Ok(())
+        })
+        .unwrap();
+    crate::dialogs::open_swatch_options(&mut app, "Brand ").unwrap();
+    let mut h = kit::harness(app);
+    let (steps, before) = (kit::undo_steps(&h), doc(&h).clone());
+    kit::click(&mut h, BUTTON, "OK", 0);
+    assert!(!is_open(&h), "{}", kit::draft(&h).s("status"));
+    assert_eq!((kit::undo_steps(&h), doc(&h)), (steps, &before));
 }
 
 /// A tint swatch takes another base and tint, and what uses it follows.

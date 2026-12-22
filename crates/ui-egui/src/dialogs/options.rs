@@ -73,7 +73,8 @@ fn options_params(app: &DesignApp, d: &Dialog) -> Result<Map<String, Value>, Ref
     let changed = |key: &str| d.fields.get("was").is_none_or(|was| was.get(key) != d.fields.get(key));
     let mut p = Map::new();
     let kind = d.s("kind");
-    if !d.b("locked") && !name_follows_color(d) {
+    // A name nobody edited stays as it is, also one that couldn't be typed here, such as with a space at its end.
+    if !d.b("locked") && !name_follows_color(d) && changed("swatchName") {
         let (doc, _) = crate::panels::swatches::shown(app);
         let own = d.s("name");
         let to = check_name(app, &doc, d, Some(&own))?;
@@ -110,7 +111,7 @@ fn options_params(app: &DesignApp, d: &Dialog) -> Result<Map<String, Value>, Ref
             }
         }
         "gradient" if changed("gradient") => {
-            p.insert("gradient".into(), gradient_form::params(d)?);
+            p.insert("gradient".into(), gradient_form::params(app, d)?);
         }
         _ => {}
     }

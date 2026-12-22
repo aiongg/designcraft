@@ -78,8 +78,8 @@ fn marker(d: &Dialog, stops: usize) -> RampSel {
 }
 
 /// The draft's gradient for `swatch.create` or `swatch.options`.
-pub(super) fn params(d: &Dialog) -> Result<Value, Refusal> {
-    let gradient = gradient(d).ok_or_else(|| Refusal::new("This swatch can't be edited here."))?;
+pub(super) fn params(app: &DesignApp, d: &Dialog) -> Result<Value, Refusal> {
+    let gradient = gradient(d).ok_or_else(|| Refusal::new(tr(app, "This swatch can't be edited here.")))?;
     Ok(gradient_json(&gradient))
 }
 

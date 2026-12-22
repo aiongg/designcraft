@@ -44,6 +44,18 @@ impl Reader {
         self.0.iter().find(|e| e.get("Self") == Some(id)).unwrap_or_else(|| panic!("no element {id}"))
     }
 
+    /// Style `id` and the styles it is based on, nearest first.
+    fn style_chain(&self, id: &str) -> Vec<&El> {
+        let style = self.by_self(id);
+        let mut chain = vec![style];
+        if let Some(base) = style.prop("BasedOn") {
+            // A built-in base is named without its element.
+            let built_in = format!("{}/{base}", style.name);
+            chain.extend(self.style_chain(if base.starts_with("$ID/") { &built_in } else { &base }));
+        }
+        chain
+    }
+
     /// The name of the colour printed and how much of it, with `levels` nearest first.
     fn paint(&self, levels: &[&El], what: &str) -> (String, f64) {
         let color = levels.iter().find_map(|e| e.get(&format!("{what}Color"))).unwrap();
@@ -204,44 +216,273 @@ fn a_tint_swatch_prints_at_its_own_strength_wherever_it_is_used() {
     }
 }
 
-/// Colour and tint inherit apart: a range that sets either over a style's pair prints what it prints here.
-#[test]
-fn a_range_over_a_style_prints_the_resolved_strength() {
+/// A colour and a tint that a level sets, each or neither.
+type Pair = (Option<&'static str>, Option<f32>);
+
+const SHARE: f64 = 0.2;
+
+/// A document with the plain colour Red and the tint swatch "Black 20%".
+fn red_and_tint() -> Document {
     let mut d = Document::new(&NewDocument::default());
-    d.swatches.push(tint("Black 20%", "[Black]", 0.2));
-    let share = |swatch: &str| if swatch == "Black 20%" { 0.2 } else { 1.0 };
-    let pairs: Vec<(Option<&str>, Option<f32>)> =
-        [None, Some("[Black]"), Some("Black 20%")].into_iter().flat_map(|c| [None, Some(0.5), Some(1.0)].map(|t| (c, t))).collect();
-    let attrs = |(color, tint): (Option<&str>, Option<f32>)| CharAttrs { fill: color.map(Into::into), fill_tint: tint, ..Default::default() };
-    for (i, pair) in pairs.iter().enumerate() {
-        d.styles_mut().character.push(CharacterStyle { name: format!("chars {i}"), based_on: None, chars: attrs(*pair), shortcut: String::new() });
+    d.swatches.push(tint("Black 20%", "[Black]", SHARE as f32));
+    d.swatches.push(Swatch::color("Red", Color::cmyk(0.0, 1.0, 1.0, 0.0)));
+    d
+}
+
+/// Every way a level can set a colour and a tint, with `partial` as its tint below 100 %.
+fn pairs(partial: f32) -> Vec<Pair> {
+    let tints = [None, Some(partial), Some(1.0)];
+    [None, Some("Red"), Some("Black 20%")].into_iter().flat_map(|c| tints.map(|t| (c, t))).collect()
+}
+
+/// What `levels`, nearest first, print over black text: colour and tint inherit apart.
+fn printed(levels: &[Pair]) -> (&'static str, f64) {
+    let strength = f64::from(levels.iter().find_map(|l| l.1).unwrap_or(1.0));
+    match levels.iter().find_map(|l| l.0) {
+        Some("Red") => ("Red", strength),
+        Some(_) => ("[Black]", SHARE * strength),
+        None => ("[Black]", strength),
     }
-    let own = |pair: &(Option<&str>, Option<f32>)| pair.0.is_some() || pair.1.is_some();
-    // One paragraph per combination, each its style's number, then the range's.
-    let combinations: Vec<(usize, usize)> =
-        (0..pairs.len()).flat_map(|s| (0..pairs.len()).map(move |r| (s, r))).filter(|(_, r)| own(&pairs[*r])).collect();
-    let text = combinations.iter().map(|(s, r)| format!("{s}{r}")).collect::<Vec<_>>().join("\n");
+}
+
+fn fill(pair: Pair) -> CharAttrs {
+    CharAttrs { fill: pair.0.map(Into::into), fill_tint: pair.1, ..Default::default() }
+}
+
+fn add_para_style(d: &mut Document, name: String, based_on: String, para: designcraft_doc::ParaAttrs, chars: CharAttrs) {
+    let style = ParagraphStyle { name, based_on: Some(based_on), next_style: None, para, chars, shortcut: String::new() };
+    d.styles_mut().paragraph.push(style);
+}
+
+fn add_char_style(d: &mut Document, name: String, chars: CharAttrs) {
+    d.styles_mut().character.push(CharacterStyle { name, based_on: None, chars, shortcut: String::new() });
+}
+
+/// A story with one paragraph per `(paragraph style, character style, overrides)`; paragraph `n` reads "n".
+fn add_paragraphs(d: &mut Document, paragraphs: &[(String, String, CharAttrs)]) -> designcraft_doc::StoryId {
+    let text = (0..paragraphs.len()).map(|n| n.to_string()).collect::<Vec<_>>().join("\n");
     let layer = d.default_layer();
     let (_, sid) = d.add_text_frame(SpreadRef::Doc(0), Rect::new(0.0, 0.0, WIDTH, WIDTH), layer, &text, ParaFormat::default()).unwrap();
-    for (i, (s, r)) in combinations.iter().enumerate() {
-        let format = CharFormat { style: format!("chars {s}"), over: attrs(pairs[*r]) };
-        d.story_mut(sid).unwrap().format_chars(i * 3..i * 3 + 2, |f| *f = format.clone());
+    let story = d.story_mut(sid).unwrap();
+    let mut at = 0;
+    for (n, (para, chars, over)) in paragraphs.iter().enumerate() {
+        story.paras[n].style.clone_from(para);
+        let end = at + n.to_string().len();
+        story.format_chars(at..end, |f| *f = CharFormat { style: chars.clone(), over: over.clone() });
+        at = end + 1;
+    }
+    sid
+}
+
+/// Three levels of paragraph styles, and a run over a character style over a paragraph style: whatever each level
+/// sets, both readers print what the document has.
+#[test]
+fn three_levels_of_text_colour_print_the_resolved_strength() {
+    let mut d = red_and_tint();
+    let levels = [pairs(0.5), pairs(0.4), pairs(0.8)];
+    let (mut paragraphs, mut expected) = (Vec::new(), Vec::new());
+    for (j, char_pair) in levels[1].iter().enumerate() {
+        add_char_style(&mut d, format!("chars {j}"), fill(*char_pair));
+    }
+    for (i, first) in levels[0].iter().enumerate() {
+        add_para_style(&mut d, format!("a{i}"), NO_PARA_STYLE.into(), Default::default(), fill(*first));
+        for (j, second) in levels[1].iter().enumerate() {
+            add_para_style(&mut d, format!("a{i} b{j}"), format!("a{i}"), Default::default(), fill(*second));
+            for (k, third) in levels[2].iter().enumerate() {
+                let name = format!("a{i} b{j} c{k}");
+                add_para_style(&mut d, name.clone(), format!("a{i} b{j}"), Default::default(), fill(*third));
+                paragraphs.push((name, String::new(), CharAttrs::default()));
+                paragraphs.push((format!("a{i}"), format!("chars {j}"), fill(*third)));
+                expected.extend([[*third, *second, *first]; 2]);
+            }
+        }
+    }
+    let sid = add_paragraphs(&mut d, &paragraphs);
+    let bytes = export_idml(&d);
+    let reader = Reader(elements(&bytes));
+    let back = import_idml(&bytes).unwrap();
+    let (before, after) = (d.story(sid).unwrap(), back.stories.values().next().unwrap());
+    let ranges: Vec<&El> = reader.0.iter().filter(|e| e.name == "ParagraphStyleRange").collect();
+    assert_eq!(ranges.len(), paragraphs.len());
+    let mut at = 0;
+    for (n, (range, levels)) in ranges.iter().zip(&expected).enumerate() {
+        let case = format!("{:?}: {levels:?}", paragraphs[n]);
+        let run = range.find("CharacterStyleRange").unwrap();
+        let mut chain = vec![run];
+        chain.extend(reader.style_chain(run.get("AppliedCharacterStyle").unwrap()));
+        chain.push(range);
+        chain.extend(reader.style_chain(range.get("AppliedParagraphStyle").unwrap()));
+        let (base, strength) = printed(levels);
+        assert_paint(&reader.paint(&chain, "Fill"), base, strength, &case);
+        assert_same_color(text_color(&d, before, n, at), text_color(&back, after, n, at), &case);
+        at += n.to_string().len() + 1;
+    }
+}
+
+/// An item over two levels of object styles, for its fill, stroke and gap. [None] at 100 % is what the built-in
+/// frame styles set.
+#[test]
+fn an_item_over_two_object_styles_prints_its_own_strength() {
+    let mut d = red_and_tint();
+    let paints = |partial: f32| ["Red", "Black 20%"].into_iter().flat_map(move |c| [(c, partial), (c, 1.0)]);
+    let in_styles = |partial: f32| -> Vec<Option<(&'static str, f32)>> { [None, Some(("[None]", 1.0))].into_iter().chain(paints(partial).map(Some)).collect() };
+    let style = |name: String, based_on: Option<String>, paint: Option<(&str, f32)>| designcraft_doc::ObjectStyle {
+        name,
+        based_on,
+        fill: paint.map(|(c, tint)| Fill { tint, ..Fill::swatch(c) }),
+        stroke: paint.map(|(c, tint)| Stroke { swatch: c.into(), tint, gap_swatch: c.into(), gap_tint: tint, ..Stroke::default() }),
+        ..Default::default()
+    };
+    let layer = d.default_layer();
+    let mut cases = Vec::new();
+    for (i, first) in in_styles(0.5).into_iter().enumerate() {
+        d.styles_mut().object.push(style(format!("o{i}"), None, first));
+        for (j, second) in in_styles(0.4).into_iter().enumerate() {
+            d.styles_mut().object.push(style(format!("o{i} p{j}"), Some(format!("o{i}")), second));
+            for (color, tint) in paints(0.8) {
+                let id = ItemId(d.alloc());
+                let mut rect = Item::new(id, layer, Shape::Rectangle, shapes::rectangle(Rect::new(0.0, 0.0, WIDTH, WIDTH)));
+                rect.name = format!("rect {}", cases.len());
+                rect.object_style = format!("o{i} p{j}");
+                rect.fill = Fill { tint, ..Fill::swatch(color) };
+                rect.stroke = Stroke { swatch: color.into(), tint, gap_swatch: color.into(), gap_tint: tint, ..Stroke::default() };
+                d.insert_item(SpreadRef::Doc(0), rect, None).unwrap();
+                cases.push((id, (color, tint), format!("{color} at {tint} over {second:?} over {first:?}")));
+            }
+        }
     }
     let bytes = export_idml(&d);
     let reader = Reader(elements(&bytes));
-    let root = reader.named("ParagraphStyle", "$ID/[No paragraph style]");
     let back = import_idml(&bytes).unwrap();
-    let after = back.stories.values().next().unwrap();
-    for (i, (s, r)) in combinations.iter().enumerate() {
-        let (style, range) = (pairs[*s], pairs[*r]);
-        let at = format!("{range:?} over {style:?}");
-        let content = format!("{s}{r}");
-        let has_text = |e: &El| e.find("Content").is_some_and(|c| c.text_content() == content);
-        let el = reader.0.iter().find(|e| e.name == "CharacterStyleRange" && has_text(e)).unwrap();
-        let levels = [el, reader.named("CharacterStyle", &format!("chars {s}")), root];
-        let swatch = range.0.or(style.0).unwrap_or("[Black]");
-        let strength = share(swatch) * f64::from(range.1.or(style.1).unwrap_or(1.0));
-        assert_paint(&reader.paint(&levels, "Fill"), "[Black]", strength, &at);
-        assert_same_color(text_color(&d, d.story(sid).unwrap(), i, i * 3), text_color(&back, after, i, i * 3), &at);
+    let items: HashMap<&str, &Item> = back.spreads[0].items.iter().map(|i| (i.name.as_str(), &**i)).collect();
+    for (n, (id, (color, tint), case)) in cases.iter().enumerate() {
+        let name = format!("rect {n}");
+        let rect = reader.named("Rectangle", &name);
+        let mut chain = vec![rect];
+        chain.extend(reader.style_chain(rect.get("AppliedObjectStyle").unwrap()));
+        let (base, strength) = if *color == "Red" { ("Red", f64::from(*tint)) } else { ("[Black]", SHARE * f64::from(*tint)) };
+        for what in ["Fill", "Stroke", "Gap"] {
+            assert_paint(&reader.paint(&chain, what), base, strength, &format!("{what}: {case}"));
+        }
+        let paints = |d: &Document, i: &Item| {
+            [(&i.fill.swatch, i.fill.tint), (&i.stroke.swatch, i.stroke.tint), (&i.stroke.gap_swatch, i.stroke.gap_tint)]
+                .map(|(swatch, tint)| d.resolve_color(swatch, tint))
+        };
+        for (before, after) in paints(&d, d.item(*id).unwrap()).into_iter().zip(paints(&back, items[name.as_str()])) {
+            assert_same_color(before, after, case);
+        }
     }
+}
+
+/// Kenten and ruby in the text's colour or their own, with a tint of their own or the automatic one, over text
+/// whose tint swatch may be written as its base colour.
+#[test]
+fn kenten_and_ruby_keep_their_strength_over_tinted_text() {
+    let mut d = red_and_tint();
+    let marks = |partial: f32| -> Vec<(Option<&'static str>, Option<Option<f32>>)> {
+        let tints = [None, Some(None), Some(Some(partial))];
+        [None, Some(""), Some("Red"), Some("Black 20%")].into_iter().flat_map(|c| tints.map(|t| (c, t))).collect()
+    };
+    let attrs = |text: Pair, (color, tint): (Option<&'static str>, Option<Option<f32>>)| CharAttrs {
+        kenten: Some(true),
+        kenten_fill: color.map(Into::into),
+        kenten_fill_tint: tint,
+        ruby_fill: color.map(Into::into),
+        ruby_fill_tint: tint,
+        ..fill(text)
+    };
+    let mut paragraphs = Vec::new();
+    for (t, text) in [(Some("Black 20%"), Some(0.5)), (Some("Red"), Some(0.5))].into_iter().enumerate() {
+        for (m, mark) in marks(0.6).into_iter().enumerate() {
+            let name = format!("text {t} mark {m}");
+            add_para_style(&mut d, name.clone(), NO_PARA_STYLE.into(), Default::default(), attrs(text, mark));
+            for over in [(None, None), (Some("Red"), Some(1.0)), (Some("Black 20%"), Some(0.7))] {
+                paragraphs.extend(marks(1.0).into_iter().map(|mark| (name.clone(), String::new(), attrs(over, mark))));
+            }
+        }
+    }
+    let sid = add_paragraphs(&mut d, &paragraphs);
+    let back = import_idml(&export_idml(&d)).unwrap();
+    // As crates/compose draws them (kenten.rs `mark_props`, ruby.rs `ruby_style`).
+    let drawn = |d: &Document, s: &designcraft_doc::Story, para: usize, at: usize| {
+        let c = d.styles.resolve_char(&d.styles.resolve_para(&s.paras[para]).1, s.char_format_at(at));
+        let kenten = if c.kenten_fill.is_empty() { &c.fill } else { &c.kenten_fill };
+        let ruby = if c.ruby_fill.is_empty() { (&c.fill, c.fill_tint) } else { (&c.ruby_fill, 1.0) };
+        [d.resolve_color(kenten, c.kenten_fill_tint.unwrap_or(c.fill_tint)), d.resolve_color(ruby.0, c.ruby_fill_tint.unwrap_or(ruby.1))]
+    };
+    let (before, after) = (d.story(sid).unwrap(), back.stories.values().next().unwrap());
+    let mut at = 0;
+    for (n, (style, _, over)) in paragraphs.iter().enumerate() {
+        for ((what, before), after) in ["kenten", "ruby"].into_iter().zip(drawn(&d, before, n, at)).zip(drawn(&back, after, n, at)) {
+            let case = format!("{what}: {:?} {:?} {:?} over {style}", over.fill, over.kenten_fill, over.kenten_fill_tint);
+            assert_same_color(before, after, &case);
+        }
+        at += n.to_string().len() + 1;
+    }
+}
+
+/// The gap of a paragraph rule in Text Color takes the swatch of the paragraph's first character above, and of its
+/// last one below, with its own tint.
+#[test]
+fn a_rules_gap_in_the_texts_colour_keeps_its_strength() {
+    let mut d = red_and_tint();
+    let rule = |gap_tint: f32| designcraft_doc::Rule { on: true, gap_color: designcraft_doc::TEXT_COLOR.into(), gap_tint, ..Default::default() };
+    let para = designcraft_doc::ParaAttrs { rule_above: Some(rule(0.5)), rule_below: Some(rule(1.0)), ..Default::default() };
+    add_para_style(&mut d, "ruled".into(), NO_PARA_STYLE.into(), para, CharAttrs::default());
+    let ends: Vec<(Pair, Pair)> = pairs(0.4).into_iter().flat_map(|a| pairs(0.8).into_iter().map(move |b| (a, b))).collect();
+    let text = vec!["ab"; ends.len()].join("\n");
+    let layer = d.default_layer();
+    let frame = Rect::new(0.0, 0.0, WIDTH, WIDTH);
+    let (_, sid) = d.add_text_frame(SpreadRef::Doc(0), frame, layer, &text, ParaFormat { style: "ruled".into(), ..Default::default() }).unwrap();
+    let story = d.story_mut(sid).unwrap();
+    for (n, (first, last)) in ends.iter().enumerate() {
+        story.format_chars(n * 3..n * 3 + 1, |f| f.over = fill(*first));
+        story.format_chars(n * 3 + 1..n * 3 + 2, |f| f.over = fill(*last));
+    }
+    let back = import_idml(&export_idml(&d)).unwrap();
+    let gaps = |d: &Document, s: &designcraft_doc::Story, n: usize| {
+        let (para, base) = d.styles.resolve_para(&s.paras[n]);
+        [(&para.rule_above, n * 3), (&para.rule_below, n * 3 + 1)].map(|(rule, at)| {
+            let text = d.styles.resolve_char(&base, s.char_format_at(at)).fill;
+            d.resolve_color(if rule.gap_color == designcraft_doc::TEXT_COLOR { &text } else { &rule.gap_color }, rule.gap_tint)
+        })
+    };
+    let (before, after) = (d.story(sid).unwrap(), back.stories.values().next().unwrap());
+    for (n, case) in ends.iter().enumerate() {
+        for (before, after) in gaps(&d, before, n).into_iter().zip(gaps(&back, after, n)) {
+            assert_same_color(before, after, &format!("{case:?}"));
+        }
+    }
+}
+
+/// The cell names no style of its own, but the one its table style gives its region applies in another reader.
+#[test]
+fn a_cell_prints_its_own_strength_under_its_regions_style() {
+    let mut d = red_and_tint();
+    d.styles_mut().cell.push(designcraft_doc::CellStyle {
+        name: "Pale".into(),
+        fill: Some("Red".into()),
+        fill_tint: Some(0.5),
+        ..Default::default()
+    });
+    d.styles_mut().table.push(designcraft_doc::TableStyle { name: "Pale table".into(), body: Some("Pale".into()), ..Default::default() });
+    let layer = d.default_layer();
+    let (_, sid) = d.add_text_frame(SpreadRef::Doc(0), Rect::new(0.0, 0.0, WIDTH, WIDTH), layer, "", ParaFormat::default()).unwrap();
+    let mut table = Table::new(d.alloc(), 1, 1, 0, 0, WIDTH);
+    table.style = "Pale table".into();
+    table.cell_mut(0, 0).unwrap().fill = "Black 20%".into();
+    d.story_mut(sid).unwrap().insert_table(0, table);
+    let reader = Reader(elements(&export_idml(&d)));
+    let cell = reader.0.iter().find(|e| e.name == "Cell").unwrap();
+    assert_paint(&reader.paint(&[cell, reader.named("CellStyle", "Pale")], "Fill"), "[Black]", SHARE, "cell");
+}
+
+/// A run that sets only a tint swatch still follows its style's tint after a round trip.
+#[test]
+fn a_colour_set_without_a_tint_comes_back_without_one() {
+    let mut d = red_and_tint();
+    add_paragraphs(&mut d, &[(NO_PARA_STYLE.into(), String::new(), fill((Some("Black 20%"), None)))]);
+    let back = import_idml(&export_idml(&d)).unwrap();
+    let over = &back.stories.values().next().unwrap().char_format_at(0).over;
+    assert_eq!((over.fill.as_deref(), over.fill_tint), (Some("Black 20%"), None));
 }

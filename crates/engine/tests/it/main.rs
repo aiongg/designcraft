@@ -32,6 +32,8 @@ mod image_color_settings;
 mod insert_pages_bounds;
 mod insert_pages_parent;
 #[cfg(not(target_arch = "wasm32"))]
+mod job_inks;
+#[cfg(not(target_arch = "wasm32"))]
 mod layer_delete_unused;
 #[cfg(not(target_arch = "wasm32"))]
 mod layer_merge_descendants;

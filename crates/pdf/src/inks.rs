@@ -73,6 +73,21 @@ pub fn spot_output<'a>(doc: &'a Document, set: &InkSet, name: &'a str) -> (&'a s
     (target, set.plate_of(id).is_none())
 }
 
+/// Whether spot ink `name` of a placed PDF, which always prints on a plate of its own name, prints
+/// otherwise than `doc` prints that ink itself: the swatch of that exact name is a process colour,
+/// or its ink (without such a swatch, every spot) is converted to process or aliased to another
+/// plate. A varnish never differs. `set` is `doc`'s [`ink_set`].
+pub(crate) fn placed_ink_differs(doc: &Document, set: &InkSet, name: &str) -> bool {
+    match doc.swatch(name).map(|w| &w.value) {
+        Some(SwatchValue::Color { color_type: ColorType::Spot, .. }) => {
+            let (ink, process) = spot_output(doc, set, name);
+            process || ink != name
+        }
+        Some(SwatchValue::Color { .. }) => true,
+        _ => doc.inks.all_to_process,
+    }
+}
+
 /// The first spot swatch that is ink `id`.
 fn swatch_of<'a>(doc: &'a Document, set: &InkSet, id: InkId) -> Option<&'a str> {
     doc.swatches.iter().filter(|w| is_spot(w)).find(|w| set.lookup(&w.name) == Some(id)).map(|w| w.name.as_str())
@@ -84,8 +99,8 @@ pub enum InkKind {
     Process(Process),
     /// A spot colour swatch.
     Spot,
-    /// A name with ink settings that is neither a process ink nor a spot swatch, such as a
-    /// placed graphic's spot ink.
+    /// Neither a process ink nor a spot swatch: a placed graphic's spot ink, or another name with
+    /// ink settings.
     Other,
 }
 
@@ -135,8 +150,8 @@ pub struct DocInk {
 }
 
 /// Every ink of `doc`: the four process inks, the spot swatches in Swatches panel order, then
-/// the names with ink settings that are neither ([`InkKind::Other`]) in the order they were
-/// set. A spot swatch named exactly as a process ink is that process ink and has no row.
+/// the names that are neither ([`InkKind::Other`]): those with ink settings in the order they were
+/// set, and the other spot inks of placed graphics. A spot swatch named exactly as a process ink is that process ink and has no row.
 pub fn ink_list(doc: &Document) -> Vec<DocInk> {
     let set = ink_set(doc);
     let typed = |name: &str| doc.inks.settings(name).and_then(|s| s.neutral_density);
@@ -189,19 +204,23 @@ pub fn ink_list(doc: &Document) -> Vec<DocInk> {
     }
     mark_duplicates(&mut out, &colors);
 
-    for s in &doc.inks.inks {
-        if is_process_ink(&s.name) || !s.has_plate_settings() || out.iter().any(|i| i.name == s.name) {
+    let with_settings = doc.inks.inks.iter().filter(|s| !is_process_ink(&s.name) && s.has_plate_settings()).map(|s| s.name.as_str());
+    let placed = placed_inks(doc);
+    // A placed ink that a spot swatch stands for is that swatch's row.
+    let placed = placed.iter().copied().filter(|name| set.lookup(name).is_none());
+    for name in with_settings.chain(placed) {
+        if out.iter().any(|i| i.name == name) {
             continue;
         }
-        // All Spots to Process converts a placed graphic's spot inks too.
-        let converted = doc.inks.all_to_process;
+        let own = doc.inks.settings(name);
         out.push(DocInk {
-            name: s.name.clone(),
+            name: name.to_string(),
             kind: InkKind::Other,
-            print: s.print,
-            neutral_density: s.neutral_density,
+            print: doc.inks.prints(name),
+            neutral_density: own.and_then(|s| s.neutral_density),
             default_neutral_density: None,
-            plate: (!converted).then(|| s.name.clone()),
+            // A placed page goes in as it is: no setting converts or moves its inks.
+            plate: Some(name.to_string()),
             alias: None,
             to_process: false,
             varnish: false,
@@ -210,6 +229,15 @@ pub fn ink_list(doc: &Document) -> Vec<DocInk> {
         });
     }
     out
+}
+
+/// The spot inks of the placed graphics in use, by name.
+fn placed_inks(doc: &Document) -> std::collections::BTreeSet<&str> {
+    if doc.assets.values().all(|a| a.spots.is_empty()) {
+        return Default::default();
+    }
+    let used = doc.used_assets();
+    used.iter().filter_map(|id| doc.assets.get(id)).flat_map(|a| &a.spots).map(|s| s.name.as_str()).collect()
 }
 
 /// Whether output makes a plate for ink `name`, a plate name as [`craft_prepress::Plates`]
@@ -313,6 +341,7 @@ mod tests {
             locked: false,
             named: true,
             hidden: false,
+            imported: false,
         });
     }
 
