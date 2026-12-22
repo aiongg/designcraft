@@ -300,7 +300,8 @@ pub(crate) fn select_parent_row(app: &mut DesignApp, id: SpreadId) {
 /// parent's row is the selected one, so that it still is after they are left. Leaving them without a page picked leaves
 /// the page selection unset, so that the page commands act on the current page.
 pub(crate) fn follow_parent(app: &mut DesignApp) {
-    let Some(st) = app.session.active() else { return };
+    // The current parent is the focused pane's: drawing the other pane, which runs this too, changes no row.
+    let Some(st) = app.session.active().filter(|_| app.pane == app.focus_pane) else { return };
     let uid = st.uid;
     let picked = explicit_selection(app, &st.doc);
     if !st.editing_parents {
