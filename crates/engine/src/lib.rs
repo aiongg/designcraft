@@ -127,8 +127,9 @@ pub struct DocState {
     pub interaction: Option<Interaction>,
     /// Editing parent spreads (Pages panel double-click on a parent).
     pub editing_parents: bool,
-    /// View state: spreads hidden by Hide Spread are laid out like the others, so the tools reach
-    /// them. True until a window that shows the document says otherwise for its view.
+    /// View state: the window's view of the document lays out the spreads hidden by Hide Spread
+    /// like the others (View › Show Hidden Spreads). Without a window they always are:
+    /// [`Session::lays_out_hidden`] answers for both.
     pub lay_out_hidden: bool,
     pub uid: u64,
     /// Changes whenever this document state is recreated, even if [`Self::uid`] is preserved
@@ -260,7 +261,7 @@ impl DocState {
             active_layer,
             interaction: None,
             editing_parents: false,
-            lay_out_hidden: true,
+            lay_out_hidden: false,
             uid: identity_epoch,
             identity_epoch,
             recovery_entries: Vec::new(),
@@ -281,8 +282,8 @@ impl DocState {
         }
     }
 
-    /// Canvas layout for the currently shown spreads (document or parent) using the snapshotted
-    /// pasteboard extents.
+    /// Canvas layout for the currently shown spreads (document or parent) in a window, using the
+    /// snapshotted pasteboard extents. [`Session::layout`] is right without a window too.
     pub fn canvas_layout(&self) -> designcraft_tools::CanvasLayout {
         self.canvas_layout_for(self.editing_parents)
     }
@@ -292,10 +293,10 @@ impl DocState {
         self.canvas_layout_with(parents, self.lay_out_hidden)
     }
 
-    /// Whether spread `r` is laid out ([`Self::lay_out_hidden`]): what a command picks objects from
-    /// when it isn't told which.
-    pub fn lays_out(&self, r: designcraft_doc::SpreadRef) -> bool {
-        self.lay_out_hidden || matches!(r, designcraft_doc::SpreadRef::Parent(_)) || self.doc.spread(r).is_none_or(|sp| !sp.hidden)
+    /// Whether spread `r` is laid out, given whether hidden ones are ([`Session::lays_out_hidden`]):
+    /// what a command picks objects from when it isn't told which.
+    pub fn lays_out(&self, r: designcraft_doc::SpreadRef, hidden: bool) -> bool {
+        hidden || matches!(r, designcraft_doc::SpreadRef::Parent(_)) || self.doc.spread(r).is_none_or(|sp| !sp.hidden)
     }
 
     /// Canvas layout of the document spreads that aren't hidden: the ones Presentation shows.
@@ -870,6 +871,8 @@ pub enum Destination {
 pub struct Session {
     docs: Vec<DocState>,
     active: Option<usize>,
+    /// A window shows the documents, each as its [`DocState::lay_out_hidden`] says.
+    pub windowed: bool,
     /// An undoable command is running: the commands it runs are part of its undo step.
     in_undo_step: bool,
     /// The undo step label the running command asks for in place of its own (a break character
@@ -1009,6 +1012,7 @@ impl Session {
         Session {
             docs: vec![],
             active: None,
+            windowed: false,
             in_undo_step: false,
             step_label: None,
             script_depth: 0,
