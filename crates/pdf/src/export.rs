@@ -116,6 +116,7 @@ pub(crate) struct Exporter<'a> {
     svgs: HashMap<AssetId, Option<Arc<craft_pdf::write::svg::Document>>>,
     pub fonts: HashMap<(u32, bool), Option<krilla::text::Font>>,
     pub reverse_cmaps: HashMap<u32, Arc<HashMap<u32, char>>>,
+    pub(crate) font_use: crate::whole_fonts::FontUse,
     /// Convert CMYK to RGB (PDF/A: krilla needs a CMYK output profile we don't ship yet).
     pub rgb_only: bool,
     /// Output into sRGB: as `rgb_only`, and spot colours (whatever the Ink Manager says) and

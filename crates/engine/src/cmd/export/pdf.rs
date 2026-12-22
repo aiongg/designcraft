@@ -107,8 +107,8 @@ fn compression_param(id: &str, p: &Value, legacy_jpeg: bool) -> Result<Compressi
     Ok(settings)
 }
 
-/// The `output` parameter (Output), craft-pdf's settings model: `conversion` and `destination`;
-/// the other keys are refused unless left at their defaults (see `designcraft_pdf::check_output`).
+/// The `output` parameter (Output), craft-pdf's settings model, as `designcraft_pdf::check_output`
+/// takes it.
 /// The destination is a CMYK profile the colour settings already know (built in, or loaded with
 /// `color.loadProfile`), or sRGB, which writes every colour as RGB and no CMYK profile (placed
 /// PDF and SVG content keeps its own colours, and any CMYK profile they need): reading the
@@ -1280,8 +1280,8 @@ mod compression_option_tests {
         for (bad, key, supported) in [
             (json!({"color": {"compression": "jpeg2000"}}), "compression.color.compression", "jpeg"),
             (json!({"gray": {"compression": "none"}}), "compression.gray.compression", "zip"),
-            (json!({"mono": {"compression": "ccittG4"}}), "compression.mono.compression", "zip"),
-            (json!({"mono": {"compression": "runLength"}}), "compression.mono.compression", "zip"),
+            (json!({"mono": {"compression": "ccittG3"}}), "compression.mono.compression", "zip"),
+            (json!({"mono": {"compression": "none"}}), "compression.mono.compression", "zip"),
         ] {
             let e = options(&json!({"compression": bad}), 1).unwrap_err().to_string();
             assert!(e.contains(key) && e.contains(supported), "{bad}: {e}");
@@ -1352,15 +1352,14 @@ mod output_option_tests {
     fn unhonoured_output_settings_are_refused() {
         let defaults = json!({"conversion": "destination", "profiles": null, "outputIntent": "", "trapped": false});
         assert!(options(&json!({"output": defaults}), 1).is_ok());
+        let long = "x".repeat(101);
         for (key, value) in [
             ("profiles", json!("destination")),
-            ("outputIntent", json!("Coated FOGRA39")),
-            ("outputCondition", json!("Offset")),
-            ("outputConditionId", json!("FOGRA39")),
-            ("registry", json!("http://www.color.org")),
+            ("outputIntent", json!("No Such Profile")),
+            ("outputCondition", json!(long)),
             ("trapped", json!(true)),
         ] {
-            let e = options(&json!({"output": {key: value}}), 1).unwrap_err().to_string();
+            let e = options(&json!({"standard": "x4", "output": {key: value}}), 1).unwrap_err().to_string();
             assert!(e.contains(&format!("output.{key}")), "{key}: {e}");
         }
     }

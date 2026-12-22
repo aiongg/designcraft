@@ -10,3 +10,4 @@ mod include;
 mod page_entry_search_contract;
 mod profiles;
 mod spot_gradients;
+mod whole_fonts;
