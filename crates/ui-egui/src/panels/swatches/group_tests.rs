@@ -156,6 +156,40 @@ fn installed_group_renamed_in_place_stays_folded_and_a_taken_name_is_refused() {
     assert!(row(&h, "Kit").is_some() && row(&h, "In One").is_none(), "Undo brings the old name back, still folded");
 }
 
+/// In every display size the keyboard stays on a row renamed in place, a folder or a swatch: the next F2 edits its name
+/// again, though the swatch in front is another. The chip sizes rename folders only.
+#[test]
+fn installed_keyboard_stays_on_the_row_renamed_in_place() {
+    for size in super::SwatchSize::ALL {
+        let mut app = app();
+        app.run("swatches.view", json!({ "size": size.id() })).unwrap();
+        let mut h = harness(app, vec![show as Panel]);
+        let rename_twice = |h: &mut Harness<'_, State>, names: [&str; 2]| {
+            for to in names {
+                key(h, Key::F2, Modifiers::NONE);
+                retype(h, to);
+            }
+        };
+        let folder = place(&h, "Kit").center();
+        click_at(&mut h, folder);
+        wait(&mut h);
+        let undo = undo_len(&h);
+        rename_twice(&mut h, ["Brand", "Mark"]);
+        assert_eq!(members(&h, "Mark"), ["In One", "In Two"], "{}", size.id());
+        assert_eq!(undo_len(&h), undo + 2, "{}: the renames alone", size.id());
+        if size.chips_only() {
+            continue;
+        }
+        let at = chip(&h, "Port Two");
+        click_holding(&mut h, at, options_only());
+        wait(&mut h);
+        rename_twice(&mut h, ["Teal", "Rust"]);
+        let doc = &h.state().app.session.active().unwrap().doc;
+        assert!(doc.swatch("Rust").is_some() && doc.swatch("Port Three").is_some(), "{}", size.id());
+        assert_eq!(undo_len(&h), undo + 4, "{}: the renames alone", size.id());
+    }
+}
+
 /// In every display size a click on a folder folds it and the next opens it, a double click edits its name and leaves it
 /// as it was, open or folded, and a swatch dropped on it goes to the end of its group.
 #[test]
@@ -228,7 +262,7 @@ fn a_grid_steps_over_a_folder_that_shows_nothing() {
     let one = RowKey::Swatch { group: Some("Kit".into()), name: "One".into() };
     let landing = |open: bool, keys: Vec<RowKey>| {
         let mv = ReorderMove::new(blue.clone(), keys, 2, false);
-        rows(&swatches, &groups, true, SwatchFilter::All, &|_| open, std::sync::Arc::default()).landing(&groups, &mv, false)
+        rows(&swatches, &groups, &[], true, SwatchFilter::All, &|_| open, std::sync::Arc::default()).landing(&groups, &mv, false)
     };
     assert_eq!(landing(false, vec![blue.clone()]), Landing { before: None, group: None });
     assert_eq!(landing(true, vec![blue.clone(), one]), Landing { before: None, group: Some("Kit".into()) });

@@ -13,6 +13,7 @@ mod asian;
 mod caret;
 mod edit;
 pub(crate) mod format;
+pub(crate) mod gradient;
 mod opentype;
 mod story;
 
@@ -30,6 +31,7 @@ pub(crate) use format::{
     rename_typing_char_style, rename_typing_swatch, set_typing_char_style, validate_char_fill, validate_justification_order, validate_para_values,
 };
 use format::{break_link, kern_pair, kern_step, leading_step, link_style, para_toggle, pick_up_format, step_size, swap_fill_stroke};
+pub use gradient::TextPaints;
 use opentype::{open_type, open_type_features, set_features};
 pub(crate) use story::set_story_direction;
 use story::{selection_attrs, story_direction, story_options, target_stories};
@@ -205,6 +207,15 @@ pub fn specs() -> Vec<CommandSpec> {
             Ok(v)
         }),
         cmd!("type.fillWithPlaceholder", "Fill with Placeholder Text", ["Type"], None, "{frame?, story?}", has_text_or_frames, fill_placeholder),
+        cmd!(
+            "type.gradient",
+            "Gradient",
+            [],
+            None,
+            "{from, to: [x,y] (spread coords: the Gradient Swatch tool's drag) | fit: selection|frame | reset: true, target?: fill|stroke} → {changed: bool, weightless?} — where the gradient of the selected text's fill or stroke starts and ends: along a drag, which gives text without a gradient the default one; from the first to the last character selected (selection); or across its frame, whatever that is (frame; reset does the same). Sets the character attribute fillGradient or strokeGradient, [x0, y0, x1, y1] in the text space of the frame that shows the character, null across the frame. With text frames selected instead, their whole text. Refused with only a caret, and but for frame on text in table cells and footnotes",
+            super::has_text_or_selection,
+            gradient::text_gradient
+        ),
         cmd!(
             "type.char",
             "Character Formatting",

@@ -5,6 +5,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::mixed::{MixedInk, spot_color};
 use crate::{Color, Gradient, GradientKind};
 
 pub const NONE: &str = "[None]";
@@ -65,6 +66,10 @@ pub struct Swatch {
     /// the graphic defines the swatch; without one it is a swatch like any other.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub imported: bool,
+    /// A mixed ink. `value` is then the process colour nearest to it ([`MixedInk::as_process`]), for
+    /// what doesn't know mixed inks: look at this first.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mixed: Option<MixedInk>,
 }
 
 /// How a gradient swatch runs, for its icon and accessible name.
@@ -86,7 +91,6 @@ pub enum SwatchKind {
     Spot,
     Tint,
     Gradient(GradientShape),
-    /// Reserved: no swatch is one yet.
     MixedInk,
 }
 
@@ -122,7 +126,6 @@ impl SwatchKind {
 pub enum SwatchMode {
     Cmyk,
     Lab,
-    /// Reserved: no swatch is one yet.
     MixedInk,
     Rgb,
     Gray,
@@ -140,6 +143,9 @@ pub const MAX_TINT_DEPTH: u8 = 8;
 
 impl Swatch {
     pub fn kind(&self) -> SwatchKind {
+        if self.mixed.is_some() {
+            return SwatchKind::MixedInk;
+        }
         match &self.value {
             SwatchValue::None => SwatchKind::None,
             SwatchValue::Registration => SwatchKind::Registration,
@@ -167,15 +173,16 @@ impl Swatch {
     }
 
     /// Whether the swatch prints as process or spot; a tint prints as its base in `swatches`.
-    /// `None` for `[None]`, `[Paper]`, `[Registration]` and gradients.
+    /// `None` for `[None]`, `[Paper]`, `[Registration]`, gradients and mixed inks, which print as both.
     pub fn color_type(&self, swatches: &[Swatch]) -> Option<ColorType> {
         self.color_type_with(&find_in(swatches))
     }
 
     /// [`Swatch::color_type`] in the list `find` looks in.
     pub fn color_type_with(&self, find: FindSwatch<'_, '_>) -> Option<ColorType> {
-        match self.color_source(find)?.value {
-            SwatchValue::Color { color_type, .. } => Some(color_type),
+        let source = self.color_source(find)?;
+        match source.value {
+            SwatchValue::Color { color_type, .. } if source.mixed.is_none() => Some(color_type),
             _ => None,
         }
     }
@@ -188,7 +195,11 @@ impl Swatch {
 
     /// [`Swatch::mode`] in the list `find` looks in.
     pub fn mode_with(&self, find: FindSwatch<'_, '_>) -> Option<SwatchMode> {
-        match self.color_source(find)?.value {
+        let source = self.color_source(find)?;
+        if source.mixed.is_some() {
+            return Some(SwatchMode::MixedInk);
+        }
+        match source.value {
             SwatchValue::Color { color, .. } | SwatchValue::Paper { color } => Some(match color {
                 Color::Cmyk { .. } => SwatchMode::Cmyk,
                 Color::Rgb { .. } => SwatchMode::Rgb,
@@ -200,8 +211,11 @@ impl Swatch {
     }
 
     /// Visits the name of every swatch this one is made from: a tint's base, a gradient's stop
-    /// swatches.
+    /// swatches, a mixed ink's spot inks.
     pub fn map_references(&mut self, visit: &mut dyn FnMut(&mut String)) {
+        if let Some(mix) = &mut self.mixed {
+            return mix.map_spots(visit);
+        }
         match &mut self.value {
             SwatchValue::Tint { base, .. } => visit(base),
             SwatchValue::Gradient { gradient } => gradient.stops.iter_mut().filter_map(|s| s.swatch.as_mut()).for_each(visit),
@@ -211,6 +225,9 @@ impl Swatch {
 
     /// The swatches this one is made from, by name, as [`Swatch::map_references`] visits them.
     pub fn references(&self) -> Vec<String> {
+        if let Some(mix) = &self.mixed {
+            return mix.spots().map(str::to_string).collect();
+        }
         match &self.value {
             SwatchValue::Tint { base, .. } => vec![base.clone()],
             SwatchValue::Gradient { gradient } => gradient.stops.iter().filter_map(|s| s.swatch.clone()).collect(),
@@ -219,10 +236,14 @@ impl Swatch {
     }
 
     /// Whether two swatches are defined alike, whatever their names. A gradient stop that takes
-    /// its colour from a swatch is compared by that swatch, not by the colour it last had.
+    /// its colour from a swatch is compared by that swatch, not by the colour it last had, and a
+    /// mixed ink by its inks, whatever group it is in.
     /// [`Swatch::overprint`] isn't compared: a spot ink that comes from another document prints on
     /// the plate of the one here, with this document's setting, rather than on a second plate.
     pub fn same_definition(&self, other: &Swatch) -> bool {
+        if self.mixed.is_some() || other.mixed.is_some() {
+            return self.mixed.as_ref().map(|m| &m.parts) == other.mixed.as_ref().map(|m| &m.parts);
+        }
         let (SwatchValue::Gradient { gradient: a }, SwatchValue::Gradient { gradient: b }) = (&self.value, &other.value) else {
             return self.value == other.value;
         };
@@ -246,6 +267,7 @@ impl Swatch {
             hidden: false,
             overprint: false,
             imported: false,
+            mixed: None,
         }
     }
     pub fn cmyk(c: f32, m: f32, y: f32, k: f32) -> Self {
@@ -258,11 +280,16 @@ impl Swatch {
             hidden: false,
             overprint: false,
             imported: false,
+            mixed: None,
         }
     }
-    /// A spot colour, which prints on a plate of its own.
-    pub fn is_spot(&self) -> bool {
-        matches!(self.value, SwatchValue::Color { color_type: ColorType::Spot, .. })
+    /// Whether the swatch is a colour a tint can be based on: a process or spot colour.
+    pub fn is_base_color(&self) -> bool {
+        matches!(self.value, SwatchValue::Color { .. }) && self.mixed.is_none()
+    }
+    /// Whether the swatch is a spot ink, which prints on a plate of its own and which a mixed ink can hold.
+    pub fn is_spot_color(&self) -> bool {
+        matches!(self.value, SwatchValue::Color { color_type: ColorType::Spot, .. }) && self.mixed.is_none()
     }
     pub fn is_special(&self) -> bool {
         matches!(self.value, SwatchValue::None | SwatchValue::Paper { .. } | SwatchValue::Registration) || self.name == BLACK
@@ -312,6 +339,9 @@ fn resolve_depth(find: FindSwatch<'_, '_>, name: &str, tint: f32, depth: u8) -> 
         return None;
     }
     let s = find(name)?;
+    if let Some(mix) = &s.mixed {
+        return Some(mix.shown(tint, &|name| spot_color(find, name)));
+    }
     let base = match &s.value {
         SwatchValue::None => return None,
         SwatchValue::Paper { color } => return Some(*color),
@@ -331,7 +361,7 @@ pub fn overprints_by_default(swatches: &[Swatch], name: &str) -> bool {
 
 /// [`overprints_by_default`] in the list `find` looks in.
 pub fn overprints_by_default_with(find: FindSwatch<'_, '_>, name: &str) -> bool {
-    let color = |n: &str| find(n).and_then(|s| s.color_source(find)).is_some_and(|s| s.overprint && s.is_spot());
+    let color = |n: &str| find(n).and_then(|s| s.color_source(find)).is_some_and(|s| s.overprint && s.is_spot_color());
     match find(name).map(|s| &s.value) {
         Some(SwatchValue::Gradient { gradient }) => {
             let mut stops = gradient.stops.iter().map(|s| s.swatch.as_deref()).filter(|s| *s != Some(PAPER)).peekable();
@@ -429,6 +459,7 @@ pub fn default_swatches() -> Vec<Swatch> {
         hidden: false,
         overprint: false,
         imported: false,
+        mixed: None,
     };
     let mut v = vec![
         special(NONE, SwatchValue::None),
@@ -494,6 +525,7 @@ mod tests {
             hidden: false,
             overprint: false,
             imported: false,
+            mixed: None,
         });
         assert_eq!(resolve(&s, NONE, 1.0), None);
         assert_eq!(resolve(&s, PAPER, 1.0), Some(Color::WHITE));
@@ -513,6 +545,7 @@ mod tests {
                 hidden: false,
                 overprint: false,
                 imported: false,
+                mixed: None,
             },
             Swatch {
                 name: "b".into(),
@@ -522,6 +555,7 @@ mod tests {
                 hidden: false,
                 overprint: false,
                 imported: false,
+                mixed: None,
             },
         ];
         assert_eq!(resolve(&s, "a", 1.0), None);

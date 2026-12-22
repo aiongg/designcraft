@@ -303,10 +303,18 @@ impl Kind {
         }
     }
 
-    /// The ink the stop lays on each plate (Cyan, Magenta, Yellow, Black, Gold, Silver); an RGB
-    /// stop has none of its own.
-    fn plates(self) -> Option<[f32; 6]> {
-        Some(match self {
+    fn is_spot(self) -> bool {
+        matches!(self, Kind::Gold | Kind::Silver | Kind::GoldTint)
+    }
+
+    /// The ink the stop lays on each plate (Cyan, Magenta, Yellow, Black, Gold, Silver).
+    fn plates(self) -> [f32; 6] {
+        let nearest = |c: Color| {
+            let cms = designcraft_color::cms::active();
+            let [c, m, y, k] = cms.to_cmyk(&c, cms.settings().intent);
+            [c, m, y, k, 0.0, 0.0]
+        };
+        match self {
             Kind::Gold => [0.0, 0.0, 0.0, 0.0, 1.0, 0.0],
             Kind::Silver => [0.0, 0.0, 0.0, 0.0, 0.0, 1.0],
             Kind::GoldTint => [0.0, 0.0, 0.0, 0.0, 0.4, 0.0],
@@ -314,13 +322,9 @@ impl Kind {
             Kind::Paper => [0.0; 6],
             Kind::PlainCmyk => [0.1, 0.6, 0.0, 0.2, 0.0, 0.0],
             Kind::PlainGray => [0.0, 0.0, 0.0, 0.4, 0.0, 0.0],
-            Kind::PlainLab => {
-                let cms = designcraft_color::cms::active();
-                let [c, m, y, k] = cms.to_cmyk(&LAB, cms.settings().intent);
-                [c, m, y, k, 0.0, 0.0]
-            }
-            Kind::PlainRgb => return None,
-        })
+            Kind::PlainLab => nearest(LAB),
+            Kind::PlainRgb => nearest(Color::rgb(RED[0], RED[1], RED[2])),
+        }
     }
 }
 
@@ -366,7 +370,8 @@ fn shading_at(d: &Document, standard: Standard, at: &[f32]) -> (String, Vec<Stri
 
 /// A print file lays each stop's own inks at the stop, their mean at the midpoint, and nothing at
 /// a [Paper] stop whatever colour the paper is on screen: every pair of stop kinds, and triples of
-/// them. Beside an RGB stop the shading is RGB, where no ink is white.
+/// them. An RGB stop prints the CMYK nearest to it beside a spot, whose plate it leaves in place;
+/// without a spot the shading is RGB, where no ink is white.
 #[test]
 fn every_kind_of_stop_prints_its_own_inks() {
     const PLATES: [&str; 6] = ["Cyan", "Magenta", "Yellow", "Black", "Gold", "Silver"];
@@ -390,7 +395,7 @@ fn every_kind_of_stop_prints_its_own_inks() {
         let what = format!("{kinds:?}, midpoint {midpoint}, {standard:?}, {family} {colorants:?}: {values:?}");
         let near = |a: f32, b: f32| (a - b).abs() < 0.012;
 
-        let Some(inks) = kinds.iter().map(|k| k.plates()).collect::<Option<Vec<_>>>() else {
+        if kinds.contains(&Kind::PlainRgb) && !kinds.iter().any(|k| k.is_spot()) {
             assert_eq!(family, "DeviceRGB", "{what}");
             for (kind, v) in kinds.iter().zip(&values) {
                 let want = match kind {
@@ -401,7 +406,8 @@ fn every_kind_of_stop_prints_its_own_inks() {
                 assert!(v.iter().zip(want).all(|(a, b)| near(*a, b)), "{kind:?} is {want:?}: {what}");
             }
             continue;
-        };
+        }
+        let inks: Vec<[f32; 6]> = kinds.iter().map(|k| k.plates()).collect();
         let mean = |w: &[[f32; 6]]| std::array::from_fn(|p| (w[0][p] + w[1][p]) / 2.0);
         let want: Vec<[f32; 6]> = inks.iter().copied().chain(inks.windows(2).map(mean)).collect();
         for (v, want) in values.iter().zip(want) {

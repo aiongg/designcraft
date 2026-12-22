@@ -210,9 +210,9 @@ fn number_text(v: f64) -> String {
 }
 
 /// The options of a pick control, as (value, caption in `lang`).
-fn options(lang: &str, kind: Kind, swatches: &[String]) -> Vec<(Value, String)> {
+fn options(lang: &str, kind: Kind, swatches: &[(String, String)]) -> Vec<(Value, String)> {
     match kind {
-        Kind::Swatch => swatches.iter().map(|name| (json!(name), name.clone())).collect(),
+        Kind::Swatch => swatches.iter().map(|(name, label)| (json!(name), label.clone())).collect(),
         Kind::Pick(table) => table.iter().map(|(v, caption)| (json!(v), tr(lang, caption))).collect(),
         Kind::StrokeType => STROKE_KINDS
             .iter()
@@ -344,7 +344,11 @@ fn format_of(fields: &Map<String, Value>, find: bool) -> Map<String, Value> {
 pub(super) fn options_dialog(app: &DesignApp, ui: &mut Ui, d: &mut Dialog) {
     let lang = app.ui.language.as_str();
     let Some((swatches, styles)) = app.session.active().map(|st| {
-        let swatches: Vec<String> = st.doc.swatches.iter().filter(|w| !w.hidden).map(|w| w.name.clone()).collect();
+        // The listed swatches, then the unnamed colors that something uses.
+        let listed = st.doc.swatches.iter().filter(|w| !w.hidden).map(|w| (w.name.clone(), w.name.clone()));
+        let unnamed = super::find_color::unnamed_colors(&st.doc).into_iter();
+        let unnamed = unnamed.map(|(name, values)| (name, tr(lang, "Unnamed color {name}").replace("{name}", &values)));
+        let swatches: Vec<(String, String)> = listed.chain(unnamed).collect();
         let styles: Vec<String> = st.doc.styles.object.iter().map(|s| s.name.clone()).collect();
         (swatches, styles)
     }) else {
@@ -397,7 +401,7 @@ pub(super) fn options_dialog(app: &DesignApp, ui: &mut Ui, d: &mut Dialog) {
 }
 
 /// The settings of category `section`.
-fn page(lang: &str, ui: &mut Ui, fd: &mut Dialog, section: &str, find: bool, swatches: &[String], styles: &[String]) {
+fn page(lang: &str, ui: &mut Ui, fd: &mut Dialog, section: &str, find: bool, swatches: &[(String, String)], styles: &[String]) {
     let caption = tr(lang, section_caption(section));
     Text::new(caption.clone()).role(TypeRole::BodyStrong).show(ui);
     if EFFECTS.contains(&section) {

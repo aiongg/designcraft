@@ -20,6 +20,7 @@ fn halfway(intent: Intent, a: Color, b: Color) -> [u8; 4] {
         hidden: false,
         overprint: false,
         imported: false,
+        mixed: None,
     });
     let id = ItemId(d.alloc());
     let mut item = Item::new(id, d.default_layer(), Shape::Rectangle, shapes::rectangle(Rect::new(0.0, 0.0, 100.0, 20.0)));

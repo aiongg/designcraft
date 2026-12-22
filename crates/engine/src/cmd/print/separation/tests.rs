@@ -335,24 +335,29 @@ fn a_placed_graphics_spot_ink_is_listed_and_set_like_the_others() {
 
     let mut last = |given: Value| s.execute("file.printInks", &given).unwrap()["inks"].as_array().unwrap().last().unwrap().clone();
     let swatch = last(json!({"placedInks": "known"}));
-    assert_eq!((&swatch["name"], &swatch["kind"], &swatch["plate"]), (&json!("Gold"), &json!("spot"), &json!("Gold")));
-    s.edit(|d, _| {
-        d.swatches.retain(|w| w.name != "Gold");
-        d.assets.values_mut().for_each(|asset| std::sync::Arc::make_mut(asset).spots.clear());
-        Ok(())
-    })
-    .unwrap();
-
-    let mut last = |given: Value| s.execute("file.printInks", &given).unwrap()["inks"].as_array().unwrap().last().unwrap().clone();
-    assert_eq!(last(json!({"placedInks": "known"}))["name"], "Black", "no file is read for it");
-    let listed = last(json!({}));
-    assert_eq!(last(json!({"placedInks": "known"})), listed);
-    assert_eq!((&listed["name"], &listed["kind"], &listed["plate"]), (&json!("Gold"), &json!("other"), &json!("Gold")));
+    assert_eq!((&swatch["name"], &swatch["kind"], &swatch["plate"]), (&json!("Gold"), &json!("spot"), &json!("Gold")), "placing made its swatch");
+    assert_eq!(last(json!({})), swatch);
     let job = |ink: Value| json!({"colorMode": "separations", "dryRun": true, "inks": [ink]});
     let result = s.execute("file.print", &job(json!({"ink": "Gold", "frequency": 60}))).unwrap();
     let plate = &result["separations"]["pages"][0]["plates"][0];
     assert_eq!((&plate["ink"], &plate["screened"]), (&json!("Gold"), &json!(true)), "{result}");
     assert!(refusal(&mut s, job(json!({"ink": "Gold", "print": false}))).contains("no page has ink"));
+
+    // A document saved before the inks of placed graphics were recorded has neither the swatch nor the ink's name. The
+    // placed page goes in as it is, so no setting takes the ink off its plate.
+    s.edit(|doc, _| {
+        doc.swatches.retain(|w| !w.imported);
+        for asset in doc.assets.values_mut() {
+            std::sync::Arc::make_mut(asset).spots.clear();
+        }
+        Ok(())
+    })
+    .unwrap();
+    let mut last = |given: Value| s.execute("file.printInks", &given).unwrap()["inks"].as_array().unwrap().last().unwrap().clone();
+    assert_eq!(last(json!({"placedInks": "known"}))["name"], "Black", "no file is read for it");
+    let listed = last(json!({"allSpotsToProcess": true}));
+    assert_eq!(last(json!({"placedInks": "known", "allSpotsToProcess": true})), listed);
+    assert_eq!((&listed["name"], &listed["kind"], &listed["plate"]), (&json!("Gold"), &json!("other"), &json!("Gold")));
 }
 
 /// Every kind of picture page counts towards one limit over all jobs. The page that would pass it is named, nothing is
@@ -630,6 +635,33 @@ fn simulate_overprint_in_the_documents_cmyk_keeps_its_numbers() {
     assert!(yellow > 120 && black < 120, "Gold is mostly yellow: {:?}", tints(GOLD));
 }
 
+/// A proof that keeps the document's CMYK numbers is made from the plates, spot inks included.
+#[test]
+fn a_proof_from_the_plates_shows_spot_inks() {
+    let mut s = four_inks();
+    let proof = json!({"source": "proof", "proof": {"preserveCmyk": true}});
+    let seen = Seen::new(&printed(&mut s, json!({"colorManagement": proof, "proofResolution": 72})).0, 0);
+    assert!(!seen.paper(GOLD) && !seen.paper(CYAN) && seen.paper(PAPER), "{:?} {:?} {:?}", seen.at(GOLD), seen.at(CYAN), seen.at(PAPER));
+}
+
+/// A varnish is a clear coating: no picture of the inks together shows it, and it keeps its plate.
+#[test]
+fn pictures_of_the_plates_leave_a_varnish_clear() {
+    let mut s = four_inks();
+    s.execute("ink.options", &json!({"ink": "Gold", "varnish": true})).unwrap();
+    for job in [
+        json!({"colorMode": "separations", "separationsOutput": "proof", "plateResolution": 150}),
+        json!({"colorMode": "rgb", "simulateOverprint": true, "plateResolution": 150}),
+        json!({"colorMode": "gray", "simulateOverprint": true, "plateResolution": 150}),
+        json!({"colorMode": "cmyk", "simulateOverprint": true, "plateResolution": 150}),
+    ] {
+        let seen = Seen::new(&printed(&mut s, job.clone()).0, 0);
+        assert!(seen.paper(GOLD) && !seen.paper(MAGENTA), "{job}: {:?} {:?}", seen.at(GOLD), seen.at(MAGENTA));
+    }
+    let (_, result) = printed(&mut s, json!({"colorMode": "separations", "plateResolution": 150}));
+    assert!(plates(&result, 0).contains(&"Gold"), "{result}");
+}
+
 /// S12, S07, S13.
 #[test]
 fn a_proof_shows_the_plates_that_print_in_their_colours() {
@@ -718,7 +750,16 @@ fn a_page_prints_the_plates_the_model_says_in_its_order() {
         let color = |k| designcraft_color::Color::cmyk(0.0, 0.2, 0.8, k);
         for (at, ink) in SPOTS.into_iter().take(2).enumerate() {
             let value = SwatchValue::Color { color: color(at as f32 / 4.0), color_type: ColorType::Spot };
-            doc.swatches.push(Swatch { name: ink.into(), value, locked: false, named: true, hidden: false, overprint: false, imported: false });
+            doc.swatches.push(Swatch {
+                name: ink.into(),
+                value,
+                locked: false,
+                named: true,
+                hidden: false,
+                overprint: false,
+                imported: false,
+                mixed: None,
+            });
         }
         doc.inks.all_to_process = all;
         match gold {

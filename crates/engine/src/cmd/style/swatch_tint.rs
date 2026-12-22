@@ -37,7 +37,7 @@ fn tint_of<'a>(d: &'a Document, name: &str, tint: f32) -> Option<(&'a Swatch, f3
                 t *= if own.is_nan() { 1.0 } else { *own };
                 w = d.swatch(base)?;
             }
-            SwatchValue::Color { .. } if !w.locked || w.kind() == SwatchKind::Black => return Some((w, painted(t))),
+            SwatchValue::Color { .. } if w.mixed.is_none() && (!w.locked || w.kind() == SwatchKind::Black) => return Some((w, painted(t))),
             _ => return None,
         }
     }
@@ -61,7 +61,7 @@ fn push_tint(d: &mut Document, id: &str, base: &str, tint: f32, name: Option<&st
     let renames = free_name(d, id, &name)?;
     let name = Styles::unique_name(|n| d.swatch(n).is_some(), &name);
     let value = SwatchValue::Tint { base: base.to_string(), tint };
-    d.swatches.push(Swatch { name: name.clone(), value, locked: false, named: true, hidden: false, overprint: false, imported: false });
+    d.swatches.push(Swatch { name: name.clone(), value, locked: false, named: true, hidden: false, overprint: false, imported: false, mixed: None });
     Ok((name, renames))
 }
 
@@ -73,6 +73,9 @@ pub(super) fn create(d: &mut Document, p: &Value) -> Result<(Value, Renames)> {
     }
     let base = text_param(ID, p, "base")?.ok_or_else(|| bad(ID, "a tint needs a base swatch"))?;
     let tint = tint_param(p, ID)?.ok_or_else(|| bad(ID, "tint is 0–1"))?;
+    if d.swatch(base).is_some_and(|w| w.mixed.is_some()) {
+        return Err(bad(ID, "a tint's base must be a colour or spot swatch"));
+    }
     let (base, tint) = d
         .swatch(base)
         .filter(|w| !w.hidden)

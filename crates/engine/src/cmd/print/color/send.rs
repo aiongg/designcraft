@@ -8,7 +8,8 @@ use designcraft_pdf::{ColorConversion, PdfOptions, Standard};
 use serde_json::{Value, json};
 
 use super::super::paper::SheetKeys;
-use super::{ColorMode, ColorPlan, PageColors, Pictures, with_all_spots};
+use super::proof::PrintProof;
+use super::{ColorMode, ColorPlan, PageColors, Pictures};
 use crate::{Result, Session};
 
 impl ColorPlan {
@@ -27,22 +28,18 @@ impl ColorPlan {
         self.text_as_black.then_some(black)
     }
 
-    /// `doc` with the inks this job prints. A composite device has no spot plates: spots print as
-    /// process colour in Composite CMYK, except where the pages are made from their plates.
-    pub(crate) fn document(&self, doc: &Arc<Document>) -> Arc<Document> {
-        let composite = self.mode == ColorMode::Cmyk && !self.from_plates;
-        with_all_spots(doc, composite || self.all_spots(doc))
-    }
-
     /// The job's PDF of `doc` for params `p` ([`Self::apply`]'s). Guides have no plate to print on.
     pub(crate) fn export(&self, s: &Session, doc: &Arc<Document>, p: &Value) -> Result<designcraft_pdf::ExportReport> {
         let doc = self.document(doc);
+        let inks = self.proof.as_ref().filter(|proof| proof.keeps_inks());
+        let intent = inks.map(|proof| designcraft_color::cms::for_document(&doc.color_profiles).proof_intent(&proof.setup));
         // Pages drawn onto sheets leave their form fields behind, so the frames show their text themselves.
         let on_sheets = SheetKeys::parse("file.print", p)?.active();
         crate::cmd::export::pdf_report_with(s, &doc, &s.cache, p, |opts| {
             opts.text_black = self.text_black(opts);
             opts.form_fields = !on_sheets;
             opts.ink_shadows = self.from_plates;
+            opts.conversion_intent = intent;
             if self.mode == ColorMode::Separations {
                 opts.guides = Default::default();
             }
@@ -68,13 +65,18 @@ impl ColorPlan {
             (Some(_), Some(_)) => ColorConversion::PreserveNumbers,
             (Some(_), None) => ColorConversion::Destination,
         };
-        json!({
+        let mut out = json!({
+            "source": "document",
             "mode": self.mode.id(),
             "handling": self.handling.id(),
             "writtenAs": written_as,
             "destination": destination,
             "conversion": conversion.id(),
             "textAsBlack": self.text_as_black,
-        })
+        });
+        if let (Some(out), Some(Value::Object(proof))) = (out.as_object_mut(), self.proof.as_ref().map(PrintProof::describe)) {
+            out.extend(proof);
+        }
+        out
     }
 }

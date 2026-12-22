@@ -175,7 +175,7 @@ pub(super) fn begin(s: &mut Session, p: &Value) -> Result<PackageJob> {
 /// The options `file.exportPdf` runs with for `raw` and `d`, refused when it would refuse them.
 fn pdf_options(s: &Session, cmd: &str, d: &Document, raw: &Value) -> Result<Value> {
     let options = export::effective_params_with(export::Stored::Document(s, d), cmd, OutputKind::PdfExport, raw)?;
-    export::check_pdf_options(s, "file.exportPdf", &options, d.page_count())?;
+    export::check_export_options(s, "file.exportPdf", &options, d.page_count())?;
     Ok(options)
 }
 

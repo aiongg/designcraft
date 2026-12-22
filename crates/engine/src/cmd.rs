@@ -8,7 +8,7 @@ pub mod book;
 mod buttons;
 pub(crate) mod captions;
 pub(crate) mod changes;
-mod color_theme;
+pub mod color_theme;
 mod colorsettings;
 mod composition;
 pub(crate) mod imagecolor;
@@ -22,8 +22,9 @@ mod export;
 pub use export::booklet_spread_is_landscape;
 pub(crate) use export::print_pdf;
 pub use export::{
-    DEFAULT_MARK_OFFSET, DEFAULT_MARK_WEIGHT, MAX_MARK_OFFSET, MAX_MARK_WEIGHT, MAX_OWN_EDGE, Unknown as UnknownOutputSetting, check_export_pdf,
-    from_params as output_settings_from_params, image_file_name, image_labels, pdf_preset, pdf_presets, print_stored_keys,
+    DEFAULT_MARK_OFFSET, DEFAULT_MARK_WEIGHT, MAX_MARK_OFFSET, MAX_MARK_WEIGHT, MAX_OWN_EDGE, OverprintRuledOut, Unknown as UnknownOutputSetting,
+    check_export_pdf, from_params as output_settings_from_params, image_file_name, image_labels, pdf_preset, pdf_presets, print_stored_keys,
+    simulate_overprint_ruled_out,
 };
 pub mod export_batch;
 pub mod eyedropper;
@@ -34,11 +35,14 @@ pub(crate) mod history;
 mod hit;
 pub(crate) use edit::spread_png;
 pub use edit::{ClipboardFormats, CopiedObjects, CopiedTable, copied_objects, copied_table};
-pub use find::same_find_domain;
+pub use find::{color_uses, same_find_domain};
 pub(crate) mod flex;
 mod fonts;
+pub(crate) mod gradient_drag;
 pub(crate) mod guides;
 mod index;
+mod ink_notes;
+pub use ink_notes::{InkNotes, PAPER_NOTE, export_ink_notes};
 mod inspect;
 mod interactive;
 pub mod interchange;
@@ -81,9 +85,14 @@ mod prepress;
 pub use prepress::PlacedFiles;
 mod presets;
 mod print;
+mod proof;
 /// The name an `output.destination` or a printer profile gives the document's own CMYK.
 pub use designcraft_pdf::DOCUMENT_CMYK;
 pub use print::bitmap::{BITMAP_RESOLUTIONS as PRINT_BITMAP_RESOLUTIONS, DEFAULT_BITMAP_RESOLUTION as DEFAULT_PRINT_BITMAP_RESOLUTION};
+pub use print::color::proof::{
+    CMYK_NUMBERS as PRINT_PROOF_CMYK_NUMBERS, DEFAULT_PROOF_RESOLUTION as DEFAULT_PRINT_PROOF_RESOLUTION, PICTURES as PRINT_PROOF_PICTURES,
+    PROOF_RESOLUTIONS as PRINT_PROOF_RESOLUTIONS, RGB_NUMBERS as PRINT_PROOF_RGB_NUMBERS,
+};
 pub use print::color::{
     DOUBLE_CONVERSION as PRINT_DOUBLE_CONVERSION, PageColors as PrintPageColors, Pictures as PrintPictures, SentColors as PrintSentColors,
     check_print_colors, print_sent_colors,
@@ -92,6 +101,7 @@ pub use print::graphics::{
     DEFAULT_OUTPUT_RESOLUTION as DEFAULT_PRINT_OUTPUT_RESOLUTION, OUTPUT_RESOLUTIONS as PRINT_OUTPUT_RESOLUTIONS, check_print_graphics,
 };
 pub use print::groups::{PAGES_PER_JOB as PRINT_PAGES_PER_JOB, check_print_parts};
+pub use print::ink_notes::print_ink_notes;
 #[cfg(not(target_arch = "wasm32"))]
 pub use print::job_options as print_job_options;
 #[cfg(windows)]
@@ -108,6 +118,7 @@ pub use print::separation::{
     SCREEN_FREQUENCIES as PRINT_SCREEN_FREQUENCIES, SCREEN_PRESETS as PRINT_SCREEN_PRESETS, check_print_separations,
 };
 pub use designcraft_pdf::inks::{SIMULATE_NOTE, SIMULATE_NOTE_MORE, simulate_note};
+pub use proof::{PROOF_KEYS, PROOF_NEEDS_COLOR_MANAGEMENT, proof_condition, proof_json};
 pub use style::{edit_swatches, swatch_files};
 mod qr;
 pub mod reference;
@@ -288,6 +299,7 @@ pub fn command_specs() -> &'static [CommandSpec] {
         v.extend(object::specs());
         v.extend(paint::specs());
         v.extend(hit::specs());
+        v.extend(object::effects::specs());
         v.extend(anchors::specs());
         v.extend(wrap_path::specs());
         v.extend(articles::specs());
@@ -297,6 +309,7 @@ pub fn command_specs() -> &'static [CommandSpec] {
         v.extend(buttons::specs());
         v.extend(captions::specs());
         v.extend(colorsettings::specs());
+        v.extend(proof::specs());
         v.extend(imagecolor::specs());
         v.extend(color_theme::specs());
         v.extend(changes::specs());
@@ -325,6 +338,7 @@ pub fn command_specs() -> &'static [CommandSpec] {
         v.extend(tabs::specs());
         v.extend(style::specs());
         v.extend(placed_spots::specs());
+        v.extend(ink_notes::specs());
         v.extend(style::swatch_list::specs());
         v.extend(style::swatch_files::specs());
         v.extend(prepress::specs());

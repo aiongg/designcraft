@@ -17,7 +17,7 @@ use super::preview::{self, Preview};
 use super::separations::PlacedInks;
 use super::{
     CARRIED, DOCUMENT, ID, PRINT_SECTIONS, PRINTER_CHOSEN, SAVE, SectionSpec, advanced, choose_printer, color, edited, forget_printer, general,
-    listed, same_document, say, separations, settings, setup, system_printer,
+    ink_notes, listed, same_document, say, separations, settings, setup, system_printer,
 };
 use crate::DesignApp;
 use crate::dialogs::print_controls::{Printers, Spooler};
@@ -49,7 +49,7 @@ const RENAMED: &[(&str, &str)] = &[("printDialog.done", "Save")];
 
 /// Draft fields that no row has under their own name: the hosted dialog gets the others. The printer options' rows have
 /// one key each ([`advanced::row_key`]).
-const OWN_FIELDS: [&str; 13] = [
+const OWN_FIELDS: [&str; 14] = [
     "driverOptions",
     "printers",
     "defaultPrinter",
@@ -62,6 +62,7 @@ const OWN_FIELDS: [&str; 13] = [
     DOCUMENT,
     PRINTER_CHOSEN,
     settings::OPENED,
+    color::CONDITION,
     preview::SHEET,
 ];
 
@@ -83,7 +84,8 @@ fn pass(app: &mut DesignApp, ctx: &egui::Context, enabled: bool, host: &mut Runt
     let tr = |s: &str| crate::i18n::tr(&lang, s).to_owned();
     settle(&lang, &mut d, ctx, &host.spooler);
     let inks = separations::settle(app, &mut d, PlacedInks::Known);
-    if let Some(said) = separations::check_job(app, ctx, &mut d).or(inks) {
+    let job = separations::check_job(app, ctx, &mut d).or(inks);
+    for said in [job, ink_notes::settle(app, &mut d)].into_iter().flatten() {
         announce(ctx, said, Politeness::Polite);
     }
     let status = tr(&d.s("status"));

@@ -33,7 +33,12 @@ fn prints_no_ink(d: &Document, name: &str, tint: f32) -> bool {
     const INK: f32 = 0.001;
     let (mut base, mut t) = (name, tint);
     for _ in 0..=MAX_TINT_DEPTH {
-        match d.swatches.iter().find(|s| s.name == base).map(|s| &s.value) {
+        let swatch = d.swatches.iter().find(|s| s.name == base);
+        // A mixed ink lays down its inks, whatever colour they make on screen.
+        if let Some(mix) = swatch.and_then(|s| s.mixed.as_ref()) {
+            return !t.is_nan() && mix.amounts(t).all(|(_, v)| v <= INK);
+        }
+        match swatch.map(|s| &s.value) {
             Some(SwatchValue::Paper { .. }) => return true,
             Some(SwatchValue::Tint { base: b, tint: bt }) => (base, t) = (b, t * bt),
             // A NaN tint compares false: not white.

@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 
 use super::defaults::shown;
 use super::menu::select;
-use super::rows::{RowKey, group_open, row_key, set_group_open};
+use super::rows::{RowKey, RowKind, group_open, row_key, set_group_open};
 use crate::DesignApp;
 use crate::i18n::tr;
 use crate::list_select::DocKey;
@@ -34,6 +34,20 @@ pub(super) fn count_label(lang: &str, members: usize) -> String {
 /// The accessible name of a group's row; whether it is open is the row's state.
 pub(super) fn row_label(lang: &str, group: &str, members: usize) -> String {
     format!("{group}, {}, {}", tr(lang, "color group"), count_label(lang, members))
+}
+
+/// What follows the name of a mixed ink group in its parent row's accessible name.
+pub(super) fn mixed_words(lang: &str, members: usize) -> String {
+    format!("{}, {}", tr(lang, "Mixed ink group, parent"), count_label(lang, members))
+}
+
+/// What the header of a group shows beside its name among the chips without names.
+pub(super) fn header_words(lang: &str, row: &RowKind) -> String {
+    match row {
+        RowKind::Swatch(_) => String::new(),
+        RowKind::Group { members, .. } => count_label(lang, *members),
+        RowKind::MixedGroup { members, .. } => mixed_words(lang, *members),
+    }
 }
 
 fn reveal_id() -> Id {
@@ -101,8 +115,8 @@ pub(super) fn ungroup(app: &mut DesignApp, name: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// `swatch.renameColorGroup`: the group's row stays selected, and folded if it was, under the new name. The old name keeps
-/// its state too, for Undo.
+/// `swatch.renameColorGroup`: the group's row stays selected, with the keyboard on it, and folded if it was, under the new
+/// name. The old name keeps its state too, for Undo.
 pub(crate) fn rename(app: &mut DesignApp, name: &str, to: &str) -> Result<Value, String> {
     let done = app.run("swatch.renameColorGroup", json!({"name": name, "to": to}))?;
     let now = done["name"].as_str().unwrap_or(name);
@@ -114,15 +128,13 @@ pub(crate) fn rename(app: &mut DesignApp, name: &str, to: &str) -> Result<Value,
     }
     let (_, doc) = shown(app);
     let list = app.ui.lists.swatches.of(doc);
+    list.rename(&RowKey::Group(name.to_owned()), RowKey::Group(now.to_owned()));
     for key in list.keys().to_vec() {
-        let next = match &key {
-            RowKey::Group(held) if held == name => RowKey::Group(now.to_owned()),
-            RowKey::Swatch { group: Some(held), name: swatch } if held == name => {
-                RowKey::Swatch { group: Some(now.to_owned()), name: swatch.clone() }
-            }
-            _ => continue,
-        };
-        list.rename(&key, next);
+        if let RowKey::Swatch { group: Some(held), name: swatch } = &key
+            && held == name
+        {
+            list.rename(&key, RowKey::Swatch { group: Some(now.to_owned()), name: swatch.clone() });
+        }
     }
     let text = with_name(tr(&app.ui.language, "Renamed color group to {name}."), now);
     app.status_announced(text);
@@ -203,6 +215,19 @@ pub(super) fn forget_click(ctx: &Context, list: Id) {
 pub(super) fn second_press_on(ctx: &Context, rect: Rect) -> bool {
     let press = pointer::frame(ctx).press;
     press.is_some_and(|press| press.button == craft_behavior::PointerButton::Primary && press.clicks == 2 && rect.contains(press.origin))
+}
+
+/// Which click in a row the click on a header of the grid `list` is: `headers` are where the headers stand. The grid
+/// reports a click when the button comes up, which counts no clicks.
+pub(super) fn header_clicks(ctx: &Context, list: Id, headers: impl Iterator<Item = Rect>) -> u8 {
+    let id = list.with("header-clicks");
+    let mut headers = headers;
+    if let Some(press) = pointer::frame(ctx).press {
+        let on_header = press.button == craft_behavior::PointerButton::Primary && headers.any(|rect| rect.contains(press.origin));
+        let clicks = if on_header { u8::try_from(press.clicks).unwrap_or(u8::MAX) } else { 0 };
+        ctx.data_mut(|d| d.insert_temp(id, clicks));
+    }
+    ctx.data(|d| d.get_temp::<u8>(id)).unwrap_or_default()
 }
 
 /// Whether the press that `list` holds has become a drag.

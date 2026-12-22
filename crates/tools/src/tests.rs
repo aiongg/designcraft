@@ -19,39 +19,57 @@ fn ctx<'a>(d: &'a Document, s: &'a Selection, c: &'a Cache, l: &'a CanvasLayout)
         snap: SnapView::OFF,
         unit: Unit::Points,
         stroke_in_front: false,
+        affects_text: false,
         loaded: None,
         eyedropper: None,
+        color_theme: None,
     }
 }
 
+/// A press that hardly moves is a click on the object, however far that is on the page; Shift never marks an area; the
+/// theme's colour goes to the box in front, and a locked object shows that it takes none.
 #[test]
-fn color_theme_tool_requests_a_palette_without_editing_the_image() {
+fn color_theme_tool_tells_clicks_areas_and_exact_colours_apart() {
     let mut d = Document::new(&NewDocument::default());
-    let id = add_rect(&mut d, Rect::new(100.0, 100.0, 200.0, 200.0));
-    d.item_mut(id).unwrap().content = designcraft_doc::Content::Graphic(designcraft_doc::Graphic {
-        transparency: Default::default(),
-        layer_options: None,
-        asset: designcraft_doc::AssetId(1),
-        size: (100.0, 100.0),
-        xf: designcraft_geom::Affine::IDENTITY,
-        clip: None,
-        auto_fit: Default::default(),
-        fit_align: 4,
-        crop: [0.0; 4],
-        wrap: Default::default(),
-        fill: Default::default(),
-        color: None,
-    });
+    let r = Rect::new(100.0, 100.0, 200.0, 200.0);
+    let id = add_rect(&mut d, r);
+    let locked = add_rect(&mut d, Rect::new(300.0, 100.0, 400.0, 200.0));
+    d.item_mut(locked).unwrap().locked = true;
+    // Filled, so a click inside is on the object.
+    for id in [id, locked] {
+        d.item_mut(id).unwrap().fill.swatch = "Black".into();
+    }
     let (s, c, l) = (Selection::default(), Cache::new(), CanvasLayout::new(&d, false));
-    let off = l.xf(SpreadRef::Doc(0)).translation();
-    let cx = ctx(&d, &s, &c, &l);
-    let mut tool = create("colorTheme");
-    assert_eq!(tool.id(), "colorTheme");
-    assert_eq!(
-        tool.pointer(&cx, &PointerEvent::new(PointerKind::Down, 150.0 + off.x, 150.0 + off.y)),
-        vec![Action::Dialog("colorTheme".into(), serde_json::json!({"id":id.0}))]
-    );
-    assert!(tool.pointer(&cx, &PointerEvent::new(PointerKind::Up, 150.0 + off.x, 150.0 + off.y)).is_empty());
+    let at = |x: f64, y: f64| l.to_canvas(SpreadRef::Doc(0), Point::new(x, y));
+    let gesture = |cx: &ToolContext, mods: Mods, by: f64| {
+        let (mut tool, from, to) = (create("colorTheme"), at(150.0, 150.0), at(150.0 + by, 150.0 + by));
+        let mut out = tool.pointer(cx, &PointerEvent::new(PointerKind::Down, from.x, from.y).with_mods(mods));
+        out.extend(tool.pointer(cx, &PointerEvent::new(PointerKind::Drag, to.x, to.y).with_mods(mods)));
+        out.extend(tool.pointer(cx, &PointerEvent::new(PointerKind::Up, to.x, to.y).with_mods(mods)));
+        out.into_iter()
+            .find_map(|a| match a {
+                Action::Exec(id, p) => Some((id, p)),
+                _ => None,
+            })
+            .unwrap()
+    };
+    // At 10% two screen pixels are 20 pt.
+    let far = ToolContext { zoom: 0.1, ..ctx(&d, &s, &c, &l) };
+    let (command, p) = gesture(&far, Mods::default(), 14.0);
+    assert_eq!((command.as_str(), &p["rect"]), ("colorTheme.sample", &rect_json(r)));
+    let near = ctx(&d, &s, &c, &l);
+    assert_eq!(gesture(&near, Mods::default(), 14.0).1["rect"], serde_json::json!([150.0, 150.0, 164.0, 164.0]));
+    let (command, p) = gesture(&near, Mods { shift: true, ..Mods::default() }, 14.0);
+    assert_eq!((command.as_str(), &p["at"]), ("colorTheme.fromRule", &serde_json::json!([150.0, 150.0])));
+
+    let theme = Some(color_theme::ThemeLoad { color: [255, 0, 0], picking: false });
+    let full = ToolContext { color_theme: theme, stroke_in_front: true, ..ctx(&d, &s, &c, &l) };
+    let (command, p) = gesture(&full, Mods::default(), 14.0);
+    assert_eq!((command.as_str(), &p["ids"], &p["target"]), ("colorTheme.apply", &serde_json::json!([id.0]), &serde_json::json!("stroke")));
+    let picking = ToolContext { color_theme: theme.map(|t| color_theme::ThemeLoad { picking: true, ..t }), ..ctx(&d, &s, &c, &l) };
+    assert_eq!(gesture(&picking, Mods::default(), 0.0).0, "colorTheme.sample");
+    let cursor = |cx: &ToolContext, x: f64| create("colorTheme").cursor(cx, at(x, 150.0), Mods::default());
+    assert_eq!((cursor(&full, 350.0), cursor(&near, 350.0)), (Cursor::NotAllowed, Cursor::Eyedropper));
 }
 
 #[test]
@@ -444,7 +462,11 @@ fn gradient_tool_drag_sets_the_vector() {
     let cx = ctx(&d, &s, &c, &l);
     let off = l.xf(SpreadRef::Doc(0)).translation();
     let mut t = create("gradientSwatch");
-    assert_eq!(t.pointer(&cx, &PointerEvent::new(PointerKind::Down, 120.0 + off.x, 150.0 + off.y)), vec![Action::Begin("Gradient".into())]);
+    assert_eq!(
+        t.pointer(&cx, &PointerEvent::new(PointerKind::Down, 120.0 + off.x, 150.0 + off.y)),
+        vec![Action::Exec("selection.set".into(), serde_json::json!({"ids": [fid.0]})), Action::Begin("Gradient".into())],
+        "the object under the pointer is selected"
+    );
     // Shift snaps a slightly tilted drag to horizontal.
     let a = t.pointer(&cx, &PointerEvent::new(PointerKind::Drag, 220.0 + off.x, 153.0 + off.y).with_mods(Mods { shift: true, ..Default::default() }));
     match &a[0] {
@@ -458,6 +480,92 @@ fn gradient_tool_drag_sets_the_vector() {
         other => panic!("{other:?}"),
     }
     assert_eq!(t.pointer(&cx, &PointerEvent::new(PointerKind::Up, 220.0 + off.x, 153.0 + off.y)), vec![Action::Commit]);
+}
+
+/// With text selected, the Gradient Swatch tool sets where the text's gradient runs
+/// (`type.gradient`), not the frame's fill.
+#[test]
+fn gradient_tool_on_selected_text_sets_the_texts_gradient() {
+    let mut d = Document::new(&NewDocument::default());
+    let lid = d.default_layer();
+    let (fid, sid) = d.add_text_frame(SpreadRef::Doc(0), Rect::new(100.0, 100.0, 300.0, 200.0), lid, "Hello", ParaFormat::default()).unwrap();
+    let s = Selection {
+        items: vec![fid],
+        text: Some(designcraft_doc::TextSel { story: sid, anchor: 0, focus: 5, frame: Some(fid), cell: None }),
+        ..Default::default()
+    };
+    let (c, l) = (Cache::new(), CanvasLayout::new(&d, false));
+    let cx = ctx(&d, &s, &c, &l);
+    let off = l.xf(SpreadRef::Doc(0)).translation();
+    let mut t = create("gradientSwatch");
+    assert_eq!(t.pointer(&cx, &PointerEvent::new(PointerKind::Down, 120.0 + off.x, 150.0 + off.y)), vec![Action::Begin("Gradient".into())]);
+    match &t.pointer(&cx, &PointerEvent::new(PointerKind::Drag, 220.0 + off.x, 150.0 + off.y))[0] {
+        Action::Preview(cmd, p) => {
+            assert_eq!(cmd, "type.gradient");
+            assert_eq!((p["from"].clone(), p["to"].clone()), (serde_json::json!([120.0, 150.0]), serde_json::json!([220.0, 150.0])));
+            assert!(p.get("ids").is_none());
+        }
+        other => panic!("{other:?}"),
+    }
+}
+
+/// With Formatting Affects Text on and a text frame selected, the Gradient Swatch tool positions
+/// the text's gradient; off, the frame's.
+#[test]
+fn gradient_tool_with_formatting_affects_text_sets_the_texts_gradient() {
+    let mut d = Document::new(&NewDocument::default());
+    let lid = d.default_layer();
+    let (fid, _) = d.add_text_frame(SpreadRef::Doc(0), Rect::new(100.0, 100.0, 300.0, 200.0), lid, "Hello", ParaFormat::default()).unwrap();
+    let s = Selection { items: vec![fid], ..Default::default() };
+    let (c, l) = (Cache::new(), CanvasLayout::new(&d, false));
+    let off = l.xf(SpreadRef::Doc(0)).translation();
+    for (affects_text, want) in [(true, "type.gradient"), (false, "object.gradient")] {
+        let cx = ToolContext { affects_text, ..ctx(&d, &s, &c, &l) };
+        let mut t = create("gradientSwatch");
+        t.pointer(&cx, &PointerEvent::new(PointerKind::Down, 120.0 + off.x, 150.0 + off.y));
+        match &t.pointer(&cx, &PointerEvent::new(PointerKind::Drag, 220.0 + off.x, 150.0 + off.y))[0] {
+            Action::Preview(cmd, _) => assert_eq!(cmd, want),
+            other => panic!("{other:?}"),
+        }
+    }
+}
+
+/// The box in front decides which paint a drag is for, on objects and on text; a feather has none. Escape puts the drag
+/// back, and text that takes no gradient position is refused before anything changes.
+#[test]
+fn gradient_tool_takes_the_box_in_front_and_refuses_text_it_cannot_place() {
+    let mut d = Document::new(&NewDocument::default());
+    let lid = d.default_layer();
+    let (fid, sid) = d.add_text_frame(SpreadRef::Doc(0), Rect::new(100.0, 100.0, 300.0, 200.0), lid, "Hello", ParaFormat::default()).unwrap();
+    let (c, l) = (Cache::new(), CanvasLayout::new(&d, false));
+    let at = |x: f64| l.to_canvas(SpreadRef::Doc(0), Point::new(x, 150.0));
+    let event = |kind, x: f64| PointerEvent::new(kind, at(x).x, at(x).y);
+    let text = |focus, cell| designcraft_doc::TextSel { story: sid, anchor: 0, focus, frame: Some(fid), cell };
+    let selection = |text| Selection { items: vec![fid], text, ..Default::default() };
+    for (tool, selection, target) in [
+        ("gradientSwatch", selection(None), Some("stroke")),
+        ("gradientSwatch", selection(Some(text(5, None))), Some("stroke")),
+        ("gradientFeather", selection(None), None),
+    ] {
+        let cx = ToolContext { stroke_in_front: true, ..ctx(&d, &selection, &c, &l) };
+        let mut t = create(tool);
+        t.pointer(&cx, &event(PointerKind::Down, 120.0));
+        match &t.pointer(&cx, &event(PointerKind::Drag, 220.0))[..] {
+            [Action::Preview(_, p)] => assert_eq!(p["target"].as_str(), target, "{tool}"),
+            other => panic!("{other:?}"),
+        }
+        assert_eq!(t.key(&cx, ToolKey::Escape, Mods::default()), vec![Action::Cancel]);
+        assert!(!t.busy());
+        assert_eq!(t.pointer(&cx, &event(PointerKind::Up, 220.0)), vec![], "the release after Escape commits nothing");
+    }
+    let cell = designcraft_doc::CellAddr { table: 1, row: 0, col: 0 };
+    for refused in [text(0, None), text(5, Some(cell)), text(5, Some(designcraft_doc::CellAddr::footnote(1)))] {
+        let selection = selection(Some(refused));
+        let cx = ctx(&d, &selection, &c, &l);
+        let mut t = create("gradientSwatch");
+        assert!(matches!(t.pointer(&cx, &event(PointerKind::Down, 120.0))[..], [Action::Refuse(_)]), "{refused:?}");
+        assert!(!t.busy());
+    }
 }
 
 #[test]

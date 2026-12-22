@@ -18,7 +18,7 @@ use serde_json::{Value, json};
 use super::separations::PlacedInks;
 use super::setup::{PaperChoice, paper_choice};
 use super::textures::{PagePicture, PageTextures, Pages};
-use super::{add_paper, job_params, refusal, setup};
+use super::{add_paper, color, job_params, refusal, setup};
 use crate::DesignApp;
 use crate::dialogs::Dialog;
 use crate::dialogs::print_controls::{PaperDraft, paper};
@@ -376,7 +376,18 @@ impl PreviewModel {
             .replace("{count}", &count.to_string())
             .replace("{names}", &named.join("–"));
         let mode_id = layout["outputMode"].as_str().unwrap_or_default();
-        let mode = tr(lang, mode_name(mode_id));
+        let proofed = color::proofed_device(lang, &source.params);
+        // The mode by itself, and as the summary line under the sheet names it.
+        let (mode, summary) = match &proofed {
+            Some(device) => {
+                let named = |text: &str| tr(lang, text).replace("{device}", device);
+                (named("Proof, {device}"), named("Color: Proof, {device}"))
+            }
+            None => {
+                let mode = tr(lang, mode_name(mode_id)).to_owned();
+                (mode.clone(), mode)
+            }
+        };
         let label = source.paper.paper.as_ref().and_then(|paper| paper.label.clone());
         let label = label.or_else(|| paper["label"].as_str().map(|name| tr(lang, name).to_owned()));
         let paper_name = label.unwrap_or_else(|| tr(lang, if known { "Paper" } else { "Paper unknown" }).to_owned());
@@ -389,10 +400,10 @@ impl PreviewModel {
         let warned = |text: &&str| !source.paper.waiting || PRINT_OVERFLOW_WARNINGS.contains(text) || (known && *text != PRINT_MARGINS_UNKNOWN);
         let mut notes: Vec<String> =
             texts.iter().copied().filter(warned).filter(|text| !PRINT_OVERFLOW_WARNINGS.contains(text)).map(|text| warning(lang, text)).collect();
-        if mode_id != "composite" {
+        if mode_id != "composite" || proofed.is_some() {
             notes.push(tr(lang, "Preview thumbnails are not color proofs").to_owned());
         }
-        let mut rows = rows(lang, layout, &paper_name, mode, unit);
+        let mut rows = rows(lang, layout, &paper_name, &mode, unit);
         if known && !source.paper.waiting && printable.is_none() && !texts.contains(&PRINT_MARGINS_UNKNOWN) {
             rows.push((tr(lang, "Warning:").to_owned(), tr(lang, "The printable area could not be read").to_owned()));
         }
@@ -430,7 +441,7 @@ impl PreviewModel {
             fit,
             number: shown,
             count,
-            readout: format!("{sign}{paper_name} · {mode} · {place}"),
+            readout: format!("{sign}{paper_name} · {summary} · {place}"),
             place,
             notes,
             rows,

@@ -29,6 +29,7 @@ impl DesignApp {
         self.session.refresh_outlines_after_image_loads();
         crate::gradient_stop::sync(self);
         self.drain_control(ctx);
+        crate::soft_proof::follow_color_management(self);
         updates_ui::tick(self, ctx);
         #[cfg(not(target_arch = "wasm32"))]
         self.poll_copy();

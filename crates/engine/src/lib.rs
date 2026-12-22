@@ -99,6 +99,8 @@ pub struct Interaction {
     pub selection: Selection,
     pub pasteboard_bounds: Arc<std::collections::HashMap<designcraft_doc::SpreadId, designcraft_geom::Rect>>,
     pub preview: Option<(String, Value)>,
+    /// What the previewed command returned.
+    pub result: Value,
     /// The document's revision when the gesture began: a cancel puts it back.
     pub revision: u64,
     /// A number no other interaction has had, also one begun later with the same label at the
@@ -510,6 +512,8 @@ pub struct Prefs {
     pub star_inset: f64,
     /// Eyedropper Options (double-click the Eyedropper): the attributes it copies.
     pub eyedropper: cmd::eyedropper::EyedropperOptions,
+    /// Color Theme Tool Options (double-click the tool): the model its colours are applied in.
+    pub color_theme_convert: cmd::color_theme::ThemeConversion,
     /// Scaling objects scales their stroke weights (Preferences › General › When Scaling).
     pub scale_strokes: bool,
     /// X/Y/W/H in the Control and Properties panels measure the stroke's outer edge.
@@ -839,6 +843,7 @@ impl Default for Prefs {
             polygon_sides: 6,
             star_inset: 0.0,
             eyedropper: Default::default(),
+            color_theme_convert: Default::default(),
             scale_strokes: true,
             dimensions_include_stroke: true,
             transformations_are_totals: true,
@@ -924,6 +929,9 @@ pub struct Session {
     /// What the table gesture committed last changed (rows or columns added or removed, the table resized), for the
     /// canvas to announce: set when an interaction commits, from its final preview.
     pub committed_table_gesture: Option<cmd::table::TableGesture>,
+    /// The command the gesture committed last ran, and what it returned from its final preview, for the canvas to say
+    /// what it left undone.
+    pub committed_result: Option<(String, Value)>,
     pub(crate) refused_gesture: bool,
     /// The selection tool (`selection` or `directSelection`) chosen last: the one Cmd borrows.
     pub(crate) last_selection_tool: &'static str,
@@ -932,6 +940,8 @@ pub struct Session {
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) staged_open: Option<cmd::ReadDocument>,
     pub(crate) find_context: Option<cmd::find::FindContext>,
+    /// Where Find Next by color stands.
+    pub(crate) color_find: Option<cmd::find::ColorFind>,
     /// The objects copied last, or pasted last from another process's copy.
     pub clipboard: Option<clipboard::ClipSnapshot>,
     /// Where the objects copied last in this session came from; it tells whether `clipboard` holds that copy.
@@ -996,6 +1006,8 @@ pub struct Session {
     /// What `book.list` last said of each member's preflight, made again only for a member that changed.
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) book_rows: cmd::book::preflight::Rows,
+    /// The colour theme, kept from document to document.
+    pub(crate) color_themes: cmd::color_theme::ColorThemes,
     /// Content Collector conveyor: collected objects as snippets (name, bytes).
     pub conveyor: Vec<(String, Vec<u8>)>,
     /// New Document's Preview: the preview document's uid and the uid of the document that was
@@ -1057,11 +1069,13 @@ impl Session {
             temp_tool: None,
             refused_gesture: false,
             committed_table_gesture: None,
+            committed_result: None,
             last_selection_tool: "selection",
             journal: vec![],
             #[cfg(not(target_arch = "wasm32"))]
             staged_open: None,
             find_context: None,
+            color_find: None,
             clipboard: None,
             clip_origin: None,
             recovery_dir: None,
@@ -1086,6 +1100,7 @@ impl Session {
             text_unit: None,
             typing_format: None,
             eyedropper: Default::default(),
+            color_themes: Default::default(),
             line_end_caret: None,
             cell_focus: None,
             library: None,

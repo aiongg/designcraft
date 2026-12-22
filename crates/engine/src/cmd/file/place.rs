@@ -1082,6 +1082,7 @@ fn place_layout_page(s: &mut Session, p: &Value, bytes: &[u8], format: Option<cr
                 d.swatches.push(sw.clone());
             }
         }
+        d.settle_mixed_inks();
         let missing_p: Vec<_> = src.styles.paragraph.iter().filter(|ps| d.styles.para(&ps.name).is_none()).cloned().collect();
         let missing_c: Vec<_> = src.styles.character.iter().filter(|cs| d.styles.char_style(&cs.name).is_none()).cloned().collect();
         if !missing_p.is_empty() || !missing_c.is_empty() {

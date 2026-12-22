@@ -838,6 +838,7 @@ fn a_plain_print_is_the_exported_file() {
                 hidden: false,
                 overprint: false,
                 imported: false,
+                mixed: None,
             });
         }
         Ok(Value::Null)

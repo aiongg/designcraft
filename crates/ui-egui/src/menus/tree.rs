@@ -1,5 +1,5 @@
 use super::bar::{Pick, row_label};
-use super::state::{checked, menu_item_enabled, needs_desktop, shortcut_label};
+use super::state::{checked, menu_item_enabled, menu_row_refusal, needs_desktop, shortcut_label};
 use super::tables::{MENUS, WORKSPACES};
 use super::ui_commands::shown;
 use super::{DesignApp, Item, Value, cmd_item, json};
@@ -287,6 +287,9 @@ fn command_row(app: &DesignApp, ui: &mut egui::Ui, label: &str, id: &str, params
         _ => crate::i18n::tr(lang, label).to_owned(),
     };
     let mut row = MenuItem::new(row_label(&label)).enabled(menu_item_enabled(app, id, params));
+    if let Some(why) = menu_row_refusal(app, id, params) {
+        row = row.disabled_reason(why);
+    }
     if let Some(on) = checked(app, id, params) {
         // The Appearance rows are one choice, shown as radio rows as in the suite's other apps.
         row = if matches!(id, "window.theme" | "window.appearanceMode") { row.radio_mark(on) } else { row.check(on) };

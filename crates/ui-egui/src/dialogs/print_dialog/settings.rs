@@ -29,6 +29,7 @@ pub(super) const GROUPS: &[&[&str]] = &[
         "grayscale",
         "output",
         "colorManagement",
+        "proofResolution",
         "textAsBlack",
         "inks",
         "allSpotsToProcess",
@@ -174,6 +175,10 @@ fn understood(key: &str, value: &Value, shown: &Value) -> bool {
         // Composite Gray, by its older name.
         return *value == json!(false) || (*value == json!(true) && shown["colorMode"] == "gray");
     }
+    if key == "proofResolution" && shown[key].is_null() {
+        // The document prints, which has no use for it.
+        return true;
+    }
     if key == "slug" && shown[key] == true && (value.is_number() || value.is_array()) {
         // Amounts that are the document's own.
         return true;
@@ -256,7 +261,11 @@ fn in_full(key: &str, value: &Value) -> Value {
         Value::Object(given) => {
             // The zero point places a manual tile, and nothing overlaps without tiles.
             let overlaps = matches!(given.get("mode").and_then(Value::as_str), Some("auto" | "autoJustified"));
+            let proofs = given.get("source").is_some_and(|source| *source == "proof");
             let none = |member: &str, v: &Value| match member {
+                "source" => *v == "document",
+                // The condition of a proof has no use while the document prints.
+                "proof" => !proofs,
                 "profile" => is_blank(v) || *v == designcraft_engine::cmd::DOCUMENT_CMYK,
                 "conversion" => *v == "none",
                 "destination" => is_blank(v),

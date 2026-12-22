@@ -15,6 +15,7 @@ mod frame_grid;
 mod hostile;
 mod index_sort;
 mod liquid_guides;
+mod mixed_inks;
 mod object_styles;
 mod override_pairs;
 mod rtl_binding;
@@ -1318,6 +1319,7 @@ fn small_doc() -> Document {
         hidden: false,
         overprint: false,
         imported: false,
+        mixed: None,
     });
     let lid = d.default_layer();
     let (f1, sid) = d.add_text_frame(SpreadRef::Doc(0), Rect::new(40.0, 40.0, 300.0, 200.0), lid, "One\ttwo\nThree", ParaFormat::default()).unwrap();
@@ -1411,6 +1413,70 @@ fn unnamed_colours_that_share_a_name_stay_apart_through_a_round_trip() {
     for (it, color) in boxes.iter().zip(colors) {
         let got = back.resolve_color(&it.fill.swatch, 1.0).unwrap();
         assert!(designcraft_color::swatch::same_unnamed(got, color), "{}: {got:?} for {color:?}", it.fill.swatch);
+    }
+}
+
+/// Swatches the panel doesn't list stay told apart from the listed ones, of every kind, and what uses them keeps
+/// its look and its inks. One that nothing uses is left out.
+#[test]
+fn unlisted_swatches_stay_unlisted_through_a_round_trip() {
+    use designcraft_color::{ColorType, Gradient, GradientKind, GradientStop, InkPart, InkRef, MixedInk, ProcessInk};
+    let mut d = Document::new(&NewDocument::default());
+    let gold = Color::cmyk(0.0, 0.3, 0.9, 0.1);
+    let fade = |names: [&str; 2]| {
+        let stops = names.into_iter().zip([0.0, 1.0]).map(|(n, at)| GradientStop { swatch: Some(n.into()), ..GradientStop::new(at, Color::BLACK) });
+        SwatchValue::Gradient { gradient: Gradient { kind: GradientKind::Linear, stops: stops.collect() } }
+    };
+    let mix = MixedInk::new(vec![InkPart::new(InkRef::Spot("Gold".into()), 60.0), InkPart::new(InkRef::Process(ProcessInk::Cyan), 20.0)]);
+    let unlisted = |name: &str, value| Swatch { value, named: false, hidden: true, ..Swatch::color(name, gold) };
+    let plain = |color| SwatchValue::Color { color, color_type: ColorType::Process };
+    d.swatches.extend([
+        Swatch { value: SwatchValue::Color { color: gold, color_type: ColorType::Spot }, ..Swatch::color("Gold", gold) },
+        unlisted("Color", plain(Color::cmyk(0.1, 0.2, 0.3, 0.4))),
+        unlisted("Unused", plain(Color::cmyk(0.5, 0.6, 0.7, 0.0))),
+        unlisted("Tint", SwatchValue::Tint { base: "Gold".into(), tint: 0.4 }),
+        Swatch { mixed: Some(mix.clone()), ..unlisted("Mix", plain(mix.as_process(&|_| Some(gold)))) },
+        unlisted("Fade", fade(["Tint", "Gold"])),
+        Swatch { value: fade(["Mix", "Tint"]), ..Swatch::color("Listed fade", gold) },
+    ]);
+    d.refresh_gradient_stops();
+    let used = ["Color", "Tint", "Mix", "Fade", "Listed fade"];
+    let lid = d.default_layer();
+    for (i, name) in used.into_iter().enumerate() {
+        let x = 40.0 + 60.0 * i as f64;
+        let id = designcraft_doc::ItemId(d.alloc());
+        let mut box_ = designcraft_doc::Item::new(id, lid, Shape::Rectangle, shapes::rectangle(Rect::new(x, 40.0, x + 50.0, 90.0)));
+        box_.fill = Fill::swatch(name);
+        d.insert_item(SpreadRef::Doc(0), box_, None).unwrap();
+    }
+
+    let read = import_idml_report(&export_idml(&d), &|_| None).unwrap();
+    let back = &read.document;
+    let mut boxes: Vec<_> = back.spreads[0].items.iter().collect();
+    boxes.sort_by(|a, b| a.bounds().x0.total_cmp(&b.bounds().x0));
+    let fills: Vec<&str> = boxes.iter().map(|b| b.fill.swatch.as_str()).collect();
+    assert_eq!(fills.len(), used.len());
+
+    let mut expected = fills[..4].to_vec();
+    let mut got: Vec<&str> = read.unlisted_swatches.iter().map(String::as_str).collect();
+    expected.sort_unstable();
+    got.sort_unstable();
+    assert_eq!(got, expected);
+    let listed = |d: &Document| -> Vec<String> {
+        d.swatches.iter().filter(|w| !w.hidden && !w.is_special() && !got.contains(&w.name.as_str())).map(|w| w.name.clone()).collect()
+    };
+    assert_eq!(listed(back), listed(&d));
+
+    let SwatchValue::Color { color, .. } = back.swatch(fills[0]).unwrap().value else { panic!("a colour") };
+    assert!(designcraft_color::swatch::same_unnamed(color, Color::cmyk(0.1, 0.2, 0.3, 0.4)), "{color:?}");
+    assert_eq!(back.swatch(fills[1]).unwrap().value, SwatchValue::Tint { base: "Gold".into(), tint: 0.4 });
+    assert_eq!(back.swatch(fills[2]).unwrap().mixed.as_ref(), Some(&mix));
+    for (fill, on) in [(fills[3], [fills[1], "Gold"]), (fills[4], [fills[2], fills[1]])] {
+        let SwatchValue::Gradient { gradient } = &back.swatch(fill).unwrap().value else { panic!("a gradient") };
+        assert_eq!(gradient.stops.iter().map(|s| s.swatch.as_deref()).collect::<Vec<_>>(), on.map(Some));
+        for stop in &gradient.stops {
+            assert_ne!(stop.color, Color::BLACK, "{fill}: a stop has its swatch's colour");
+        }
     }
 }
 
@@ -1751,6 +1817,7 @@ fn a_cell_gradient_angle_round_trips() {
         hidden: false,
         overprint: false,
         imported: false,
+        mixed: None,
     });
     let (_, sid) = d.add_text_frame(SpreadRef::Doc(0), Rect::new(40.0, 40.0, 400.0, 400.0), d.default_layer(), "", ParaFormat::default()).unwrap();
     let mut t = designcraft_doc::Table::new(d.alloc(), 1, 2, 0, 0, 200.0);
@@ -2879,6 +2946,36 @@ fn text_stroke_alignment_imports_as_stroke_behind_fill_and_round_trips() {
     assert_eq!(flags(&doc), want);
     let back = import_idml(&export_idml(&doc)).unwrap();
     assert_eq!(flags(&back), want);
+}
+
+/// A gradient positioned on text with the Gradient Swatch tool (start, length, angle on the
+/// character range) imports as the characters' gradient vector and round-trips.
+#[test]
+fn a_text_gradient_vector_imports_and_round_trips() {
+    let story = r#"<idPkg:Story xmlns:idPkg="http://ns.adobe.com/AdobeInDesign/idml/1.0/packaging"><Story Self="s1">
+      <ParagraphStyleRange AppliedParagraphStyle="ParagraphStyle/$ID/[No paragraph style]">
+        <CharacterStyleRange AppliedCharacterStyle="CharacterStyle/$ID/[No character style]" GradientFillStart="10 20" GradientFillLength="100" GradientFillAngle="0" GradientStrokeStart="5 6" GradientStrokeLength="40" GradientStrokeAngle="90"><Content>Ramp</Content></CharacterStyleRange>
+        <CharacterStyleRange AppliedCharacterStyle="CharacterStyle/$ID/[No character style]"><Content>Plain</Content></CharacterStyleRange>
+      </ParagraphStyleRange></Story></idPkg:Story>"#;
+    let vectors = |d: &Document| -> Vec<(String, Option<Option<[f64; 4]>>)> {
+        let st = d.stories.values().find(|s| s.text.contains("Ramp")).unwrap();
+        st.runs().map(|(r, f)| (st.text[r].to_string(), f.over.fill_gradient)).filter(|(t, _)| !t.trim().is_empty()).collect()
+    };
+    let doc = import_idml(&fixture_with_story(story)).unwrap();
+    let got = vectors(&doc);
+    let v = got[0].1.flatten().unwrap();
+    assert!((v[0] - 10.0).abs() < 1e-9 && (v[1] - 20.0).abs() < 1e-9 && (v[2] - 110.0).abs() < 1e-9 && (v[3] - 20.0).abs() < 1e-9, "{v:?}");
+    assert_eq!(got[1].1, None);
+    let back = import_idml(&export_idml(&doc)).unwrap();
+    let again = vectors(&back);
+    let w = again[0].1.flatten().unwrap();
+    assert!(v.iter().zip(w).all(|(a, b)| (a - b).abs() < 1e-6), "{v:?} → {w:?}");
+    assert_eq!(again[1].1, None);
+    for d in [&doc, &back] {
+        let st = d.stories.values().find(|s| s.text.contains("Ramp")).unwrap();
+        let v = st.format_after(st.text.find("Ramp").unwrap()).over.stroke_gradient.flatten().expect("the stroke's own vector");
+        assert!(v.iter().zip([5.0, 6.0, 5.0, -34.0]).all(|(a, b)| (a - b).abs() < 1e-6), "upwards: {v:?}");
+    }
 }
 
 #[test]

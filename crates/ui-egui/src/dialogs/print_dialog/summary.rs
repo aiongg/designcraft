@@ -44,6 +44,7 @@ fn rows(app: &mut DesignApp, d: &Dialog) -> Vec<Param> {
                 Some((_, label)) => label.clone(),
                 // A name is no text of ours, whatever it reads like.
                 None if line["name"] == true => value,
+                None if key == "proofCondition" => value.split(", ").map(tr).collect::<Vec<_>>().join(", "),
                 None => tr(&value),
             };
             rows.push(Param::read_only_text(format!("summary.{key}"), tr(&text(&line["label"])), shown));

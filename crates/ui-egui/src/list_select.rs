@@ -42,6 +42,8 @@ pub struct ListSelection<K> {
     selection: Selection<K>,
     /// The selected keys in the order the user picked them.
     order: Vec<K>,
+    /// The new key of the row renamed last, until the list takes it ([`Self::take_renamed`]).
+    renamed: Option<K>,
     /// The selections of the other documents picked in, while the panel shows another one. A closed document's entry
     /// is never shown again: a reopened document has a new uid.
     kept: Vec<(DocKey, Selection<K>, Vec<K>)>,
@@ -49,7 +51,7 @@ pub struct ListSelection<K> {
 
 impl<K> Default for ListSelection<K> {
     fn default() -> Self {
-        ListSelection { doc: None, selection: Selection::default(), order: Vec::new(), kept: Vec::new() }
+        ListSelection { doc: None, selection: Selection::default(), order: Vec::new(), renamed: None, kept: Vec::new() }
     }
 }
 
@@ -76,6 +78,7 @@ impl<K: Clone + Eq + Hash> ListSelection<K> {
             }
         }
         self.doc = Some(doc);
+        self.renamed = None;
         self
     }
 
@@ -146,8 +149,13 @@ impl<K: Clone + Eq + Hash> ListSelection<K> {
         self.order.clear();
     }
 
-    /// A row renamed from the panel: the selection follows it.
+    /// A row renamed from the panel: the selection follows it, and so can the list's keyboard lead
+    /// ([`Self::take_renamed`]).
     pub fn rename(&mut self, from: &K, to: K) {
+        // Several rows renamed at once: the lead among them, or one that isn't selected, is where the keyboard was.
+        if self.selection.lead.as_ref() == Some(from) || !self.contains(from) {
+            self.renamed = Some(to.clone());
+        }
         let swap = |key: &mut K| {
             if key == from {
                 *key = to.clone();
@@ -157,6 +165,13 @@ impl<K: Clone + Eq + Hash> ListSelection<K> {
         self.order.iter_mut().for_each(swap);
         self.selection.lead.iter_mut().for_each(swap);
         self.selection.anchor.iter_mut().for_each(swap);
+    }
+
+    /// The new key of a row renamed since the last call. A list keeps its keyboard lead by key, so a rename takes the row
+    /// from under it; the lead then goes to the first current key the list shows. Given as current ahead of the others
+    /// in the next pass, the renamed row gets it back, and a lead that is on another row stays there.
+    pub fn take_renamed(&mut self) -> Option<K> {
+        self.renamed.take()
     }
 
     /// The menu's targets: every selected key of `kind` when `row` is selected, else `row`.

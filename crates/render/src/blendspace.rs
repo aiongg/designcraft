@@ -103,6 +103,7 @@ fn same_document(old: &Document, new: &Document) -> bool {
         layers,
         swatches,
         color_groups,
+        mixed_ink_groups,
         xml,
         articles,
         stroke_styles,
@@ -155,6 +156,7 @@ fn same_document(old: &Document, new: &Document) -> bool {
         && old.layers == *layers
         && old.swatches == *swatches
         && old.color_groups == *color_groups
+        && old.mixed_ink_groups == *mixed_ink_groups
         && old.xml == *xml
         && old.articles == *articles
         && old.stroke_styles == *stroke_styles

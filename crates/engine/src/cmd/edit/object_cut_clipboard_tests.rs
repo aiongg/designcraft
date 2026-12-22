@@ -104,6 +104,7 @@ fn a_renamed_hidden_swatch_reaches_a_text_run_s_fill_and_a_tint_s_base() {
         hidden: true,
         overprint: false,
         imported: false,
+        mixed: None,
     };
     const CLASH: &str = "R=255 G=0 B=0";
     let mut s = Session::new();
@@ -118,6 +119,7 @@ fn a_renamed_hidden_swatch_reaches_a_text_run_s_fill_and_a_tint_s_base() {
             hidden: false,
             overprint: false,
             imported: false,
+            mixed: None,
         });
         Ok(())
     })

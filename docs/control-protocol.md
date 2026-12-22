@@ -114,6 +114,16 @@ parameters except `path` and writes nothing: it returns the printer spreads (`ce
 they lie on the sheet and `visible` what is drawn of each: cut at the fold and at margins too small for it, in points),
 each part's sheet, and `conflicts`; one of level `error` is why `file.printBooklet` would refuse.
 
+Soft proof: `view.proofSetup {target?, intent?, simulatePaper?, simulateBlack?, preserveCmyk?, preserveRgb?}` sets the
+condition the window proofs with. `target` is `workingCmyk` (the document's CMYK), `srgb`, `monitorRgb`, `legacyMacRgb`,
+`protanopia`, `deuteranopia`, `tritanopia`, `cmyk:<profile>` or `rgb:<profile>` (`color.proofDevices` lists the names);
+`intent` is `perceptual`, `relative`, `saturation` or `absolute`; `simulatePaper` also takes `"toggle"`. A target turns
+the proof on and turns off the options its device doesn't have; members that aren't given stay. An unknown target,
+intent or profile, an option the device doesn't have, and `simulateBlack` with `simulatePaper` are errors, and nothing
+changes. The result is the whole condition with `on`, and `view.proofSetup {}` reads it. `view.proofColors {on?}` turns
+the proof on or off (toggles without `on`). With colour management off, a target and turning the proof on are errors,
+and a proof that is on goes off. `app.proofSetupDialog` opens the condition as a dialog (`proofCondition`).
+
 Headless window screenshots (locked screen, hidden window): `cargo run -p designcraft-ui-egui --example ui_shot -- script.jsonl`, where each line is one of the requests above, `{"shot": "/abs/out.png"}` or `{"steps": n}` (renders the whole UI offscreen with wgpu).
 
 The MCP server (`designcraft-cli mcp`) wraps the same methods for Claude and other agents.
@@ -183,6 +193,20 @@ the session: it stays from command to command and when `file.activate` changes t
 `shift` limits a call to the colour of `target` (`fill` or `stroke`), or for type to paragraph attributes, as the Shift
 key does on the canvas. The options dialog, the cursors and the drag over text need the window; `to: {frame, point, end}`
 formats what a drag would.
+
+## Color themes
+
+The Color Theme tool and panel run engine commands too. The theme belongs to the session, not to a document.
+
+| Command | Effect |
+| --- | --- |
+| `colorTheme.sample {rect \| at \| ids, spread?, commit?}` | Makes a theme from what the page shows; `commit: false` only returns the colours |
+| `colorTheme.fromRule {base \| at, rule?, commit?}` | Makes one from a base colour and a harmony rule |
+| `colorTheme.variation {name}`, `colorTheme.select {index}`, `colorTheme.clear` | Varies it, chooses its active colour, forgets it |
+| `colorTheme.state {all?}` | The theme; with `all` its variations and rule themes |
+| `colorTheme.apply {ids?, target?, index?, convert?}` | Gives a colour to objects or text; one undo step |
+| `colorTheme.addToSwatches {index?, name?, convert?}` | Adds the theme as a colour group, or one colour; one undo step |
+| `colorTheme.options {convert?, rule?}` | How colours are converted, and the rule for a base colour picked without one |
 
 ## Shared panel docking
 
@@ -289,8 +313,8 @@ Panels on (off by default; a column bar's menu toggles it), Escape or a click ou
 closes it too.
 
 `app.newColorSwatchDialog {kind?, type?, base?, name?}` opens New Color Swatch (`type` `process` or `spot`), or
-with `kind` `tint` New Tint Swatch (`base`: the colour swatch it is a tint of), or with `kind` `gradient` New
-Gradient Swatch. Its Add and OK run one `swatch.create` each. That command makes a tint swatch from `{base, tint}` (0 to 1) and a swatch named by its
+with `kind` `tint` New Tint Swatch (`base`: the colour swatch it is a tint of), with `kind` `gradient` New
+Gradient Swatch, or with `kind` `mixed` New Mixed Ink Swatch. Its Add and OK run one `swatch.create` each. That command makes a tint swatch from `{base, tint}` (0 to 1) and a swatch named by its
 values with `nameWithValue`. `swatch.new` and `swatch.addToSwatches` make a tint swatch of a colour that the
 selection has at a tint below 1, and apply it, so the page looks the same.
 
@@ -306,11 +330,30 @@ Swatch dialog it was opened from with *Other Library…*. `swatch.read` lists wh
 `app.gradientStop {index?, midpoint?, done?}` selects a marker on the Gradient panel's ramp. A stop is then armed: the
 next swatch clicked in the Swatches panel colours it. That ends with `done`, a midpoint selected, a stop removed, another
 selection, the other of Fill and Stroke in front, and any change of the gradient made elsewhere than in the Gradient panel,
-the Color panel or by a swatch the stop takes (undo and `object.gradient` included). While colour edits go to text no stop
-takes a swatch. `app.gradientStopSwatch {swatch}`
+the Color panel or by a swatch the stop takes (undo and `object.gradient` included). `app.gradientStopSwatch {swatch}`
 gives the selected stop a swatch, as Alt-click does. `app.gradientPanelOptions {show?}` shows or hides the panel's fields.
 `swatch.gradient {name}` reads a gradient swatch's type and stops, and `swatch.options {name, gradient: {kind?, stops?}}`
-edits them for every use; `object.gradient` edits the selected objects' gradient only.
+edits them for every use; `object.gradient` edits the gradient of the selected objects, or of the selected text, only.
+
+`object.gradient {from, to, spread?}` and `object.gradientFeather {from, to, spread?}` lay one gradient across several objects,
+as a drag of the Gradient Swatch and Gradient Feather tools does. The points are in spread coordinates. Locked objects, and with
+`spread` the objects on another one, are left as they are and counted in the result (`locked`, `otherSpread`); `weightless`
+counts the objects or text whose stroke took a gradient but has no weight to show it. `type.gradient {from, to}` places the
+gradient of the selected characters, `{fit: "selection"}` lays it from the first to the last of them and `{fit: "frame"}`
+across their frame. The character attributes `fillGradient` and `strokeGradient` (in `type.selectionAttrs`) hold the result,
+`[x0, y0, x1, y1]` in the text space of the frame that shows the character, or null. `document.inspect` gives an object's own
+as `gradientVectors: {fill?, stroke?, feather?}` in the object's space.
+
+A mixed ink is a swatch that prints as percentages of a spot ink with process inks or other spots.
+`swatch.create {mixedInk: {parts: [{ink: "Gold", percent: 50}, {process: "cyan", percent: 20}]}}` makes one, and
+`swatch.createMixedInkGroup {name, inks: [{ink | process, initial, repeat, increment}]}` a group with a swatch for every
+combination of its inks' percentages (`plan: true` lists them and changes nothing). `swatch.mixedInkGroup` replaces the
+group's inks or turns them off and on, `swatch.options {name, mixedInk}` edits one swatch, `swatch.convertMixedInk` makes
+process colours of mixed inks, and `swatch.delete {groups}` deletes groups with their swatches. `swatch.inkMix {name}` reads
+the ink percentages a swatch prints with under the Ink Manager's settings, and `swatch.mixedInkGroups` lists the groups.
+`app.mixedInkDialog {group?}`, `app.mixedInkGroupDialog` and `app.mixedInkGroupOptions {name}` open the dialogs, the last two
+also `ui.dialog.open` with the ids `newMixedInkGroup {name?, inks?}` and `mixedInkGroupOptions {name}`. When a percentage of
+a new group passes 100, `ui.dialog.confirm` returns `{asks}` and opens the question; a second confirm limits them to 100.
 
 `app.colorEntryMode {mode?}` sets the Color panel's colour model (`cmyk`, `rgb`, `hsb`, `lab`, or
 `next` for the next of CMYK, RGB and Lab, also the default) and returns `{mode}`.

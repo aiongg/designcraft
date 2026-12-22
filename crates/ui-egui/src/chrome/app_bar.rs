@@ -218,6 +218,9 @@ mod framework {
                         _ => crate::i18n::tr(lang, label).to_owned(),
                     };
                     let mut row = MenuItem::new(text).id_salt(("cmd", path.to_owned(), i)).enabled(menus::menu_item_enabled(app, id, params));
+                    if let Some(why) = menus::menu_row_refusal(app, id, params) {
+                        row = row.disabled_reason(why);
+                    }
                     // A command that is not a toggle has no mark.
                     if let Some(on) = menus::checked(app, id, params) {
                         row = row.check(on);

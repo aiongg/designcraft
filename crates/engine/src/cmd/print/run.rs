@@ -9,9 +9,9 @@ use serde_json::Value;
 use serde_json::json;
 
 #[cfg(not(target_arch = "wasm32"))]
-use super::graphics::{Fonts, SendData};
+use super::color::proof::PrintProof;
 #[cfg(not(target_arch = "wasm32"))]
-use super::grayscale;
+use super::graphics::{Fonts, SendData};
 use super::paper::SheetKeys;
 #[cfg(not(target_arch = "wasm32"))]
 use super::paper::{Ask, Sheets};
@@ -20,6 +20,8 @@ use super::separation::Separation;
 #[cfg(not(target_arch = "wasm32"))]
 use super::separation::{self, Pages, plates::PlateMaker, traps};
 use super::{PageOrder, bitmap, build_job, color, groups};
+#[cfg(not(target_arch = "wasm32"))]
+use super::{grayscale, ink_notes, proof_pages};
 use crate::cmd::{bad, export};
 #[cfg(not(target_arch = "wasm32"))]
 use crate::trapping::plates::Estimate;
@@ -140,6 +142,7 @@ pub(super) fn print_within(
     let preflight = crate::cmd::preflight::gate(s, "file.print", p)?;
     // In groups of `pagesPerJob`.
     let jobs = visible_jobs(d, &s.cache, p, &opts, &order)?;
+    let ink_warnings = ink_notes::warnings(&ink_notes::of_job(s, d, p, &colors, &opts, &jobs.list)?);
     let mut parts: Vec<_> = jobs.list.into_iter().flat_map(|(title, pages)| groups::split(d, title, pages, per_job, opts.spreads)).collect();
     groups::tell_apart(&mut parts);
     let dry = p.get("dryRun").and_then(Value::as_bool).unwrap_or(false);
@@ -163,6 +166,7 @@ pub(super) fn print_within(
     let mut pictures = Pictures {
         doc: d,
         maker,
+        proof: colors.proof.as_ref(),
         bitmap,
         opts: &opts,
         dry,
@@ -185,6 +189,7 @@ pub(super) fn print_within(
         warnings.push(sheet_keys.sizes_differ().to_owned());
     }
     warnings.extend(sheet_keys.warnings());
+    warnings.extend(ink_warnings);
     // Every job's PDF first, so a failing one sends nothing.
     let mut ready = Vec::new();
     let mut replaced = 0;
@@ -329,6 +334,8 @@ fn picture_warnings(separation: &Separation, bitmap: bool, standard: designcraft
 struct Pictures<'a> {
     doc: &'a Document,
     maker: PlateMaker<'a>,
+    /// The proof the pages are printed as.
+    proof: Option<&'a PrintProof>,
     /// The resolution of Print as Bitmap.
     bitmap: Option<f64>,
     /// The settings of the jobs' PDFs, without their pages.
@@ -349,6 +356,7 @@ impl Pictures<'_> {
         match self.maker.settings.pages {
             Pages::Plates => "lower `plateResolution`, or print fewer pages or fewer inks at a time",
             Pages::Proof | Pages::Overprint => "lower `plateResolution`, or print fewer pages at a time",
+            Pages::Composite if self.proof.is_some() => "lower `proofResolution`, or print fewer pages at a time",
             Pages::Composite if self.bitmap.is_some() => "lower `bitmapResolution`, or print fewer pages at a time",
             Pages::Composite => "print fewer pages at a time",
         }
@@ -377,9 +385,13 @@ impl Pictures<'_> {
             pdf.warnings.extend(made.warnings);
             self.plate_pages.extend(made.reports);
             self.trap_pages.extend(made.traps);
-        } else if let Some(dpi) = self.bitmap {
+        } else if let Some(dpi) = self.proof.map(|proof| proof.dpi).or(self.bitmap) {
             let names = names();
-            let done = bitmap::convert(&pdf.bytes, &job.title, dpi, job.grayscale.then_some(film), &names, self.maker.budget)?;
+            let budget = self.maker.budget;
+            let done = match self.proof {
+                Some(proof) => proof_pages::convert(proof, self.maker.doc, &pdf.bytes, &job.title, &names, budget)?,
+                None => bitmap::convert(&pdf.bytes, &job.title, dpi, job.grayscale.then_some(film), &names, budget)?,
+            };
             pdf.bytes = done.pdf;
             for (page, drawn) in names.into_iter().zip(done.dpi) {
                 if drawn < dpi - 0.5 {

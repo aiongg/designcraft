@@ -39,11 +39,13 @@ pub struct ViewInfo {
     pub unit: Unit,
     /// The toolbox's Stroke box is in front (X): colour tools apply to strokes.
     pub stroke_in_front: bool,
+    /// Formatting Affects Text (J): colour tools apply to the text of selected text frames.
+    pub affects_text: bool,
 }
 
 impl ViewInfo {
     pub const fn at_zoom(zoom: f64) -> Self {
-        Self { zoom, snap: SnapView::FACTORY, unit: Unit::Points, stroke_in_front: false }
+        Self { zoom, snap: SnapView::FACTORY, unit: Unit::Points, stroke_in_front: false, affects_text: false }
     }
 }
 
@@ -90,9 +92,9 @@ impl Session {
             self.loaded = None;
             self.loaded_queue.clear();
         }
-        // Leaving a Type tool keeps the text frame selected; the Eyedropper keeps the text
-        // selection so clicking text or an image applies formatting or colour to it.
-        if !matches!(self.tool.id(), "type" | "verticalType" | "eyedropper") {
+        // Leaving a Type tool keeps the text frame selected; the Eyedropper, the Color Theme and the
+        // Gradient Swatch tool keep the text selection, which their clicks and drags format or colour.
+        if !matches!(self.tool.id(), "type" | "verticalType" | "eyedropper" | "colorTheme" | "gradientSwatch") {
             self.text_selection_to_frame();
         }
     }
@@ -208,8 +210,10 @@ impl Session {
             snap: view.snap,
             unit: view.unit,
             stroke_in_front: view.stroke_in_front,
+            affects_text: view.affects_text,
             loaded: self.loaded.map(|l| l.size),
             eyedropper: self.eyedropper_load(),
+            color_theme: self.color_theme_to_apply(),
         };
         Some(f(self, &cx))
     }
@@ -281,6 +285,26 @@ impl Session {
     pub fn overlays(&mut self, view: ViewInfo) -> Vec<Overlay> {
         self.sync_tool_doc();
         self.with_ctx(view, |s, cx| s.gesture_tool().overlays(cx)).unwrap_or_default()
+    }
+
+    /// The area a drag with the Color Theme tool has marked.
+    pub(crate) fn theme_area(&mut self, view: ViewInfo) -> Option<(designcraft_doc::SpreadRef, designcraft_geom::Rect)> {
+        self.sync_tool_doc();
+        self.with_ctx(view, |s, cx| s.gesture_tool().theme_area(cx)).flatten()
+    }
+
+    /// What a click with the Color Theme tool at canvas point `p` would colour: `None` where it does nothing, while it picks
+    /// a theme instead, and with another tool.
+    pub fn color_theme_target(
+        &mut self,
+        p: designcraft_geom::Point,
+        mods: Mods,
+        view: ViewInfo,
+    ) -> Option<designcraft_tools::color_theme::ThemeTarget> {
+        if self.tool_id() != "colorTheme" || mods.alt || self.color_theme_to_apply().is_none_or(|t| t.picking) {
+            return None;
+        }
+        self.with_ctx(view, |_, cx| designcraft_tools::color_theme::apply_target(cx, p)).flatten()
     }
 
     pub fn cursor(&mut self, p: designcraft_geom::Point, mods: Mods, view: ViewInfo) -> Cursor {
@@ -397,6 +421,7 @@ impl Session {
                 Action::Dialog(id, params) => self.ui_requests.push(UiRequest::Dialog { id, params }),
                 Action::SwitchTool(id) => self.set_tool(&id),
                 Action::View(params) => self.ui_requests.push(UiRequest::View { params }),
+                Action::Refuse(why) => return Err(EngineError::Other(why.into())),
                 Action::Handled => {}
             }
         }
@@ -435,6 +460,7 @@ impl Session {
             selection: st.selection.clone(),
             pasteboard_bounds: st.pasteboard_bounds.clone(),
             preview: None,
+            result: Value::Null,
             revision: st.revision,
             id: crate::next_interaction(),
             tool,
@@ -458,7 +484,10 @@ impl Session {
             && let Some(i) = st.interaction.as_mut()
         {
             // A failed preview shows the snapshot, so it leaves nothing for Commit to journal.
-            i.preview = r.is_ok().then(|| (cmd.to_string(), params));
+            (i.preview, i.result) = match &r {
+                Ok(result) => (Some((cmd.to_string(), params)), result.clone()),
+                Err(_) => (None, Value::Null),
+            };
             // A Free Transform side-handle drag begins as a resize and is a shear while Cmd is
             // held: the undo step is named for what it commits.
             match (cmd, i.label.as_str()) {
@@ -503,6 +532,7 @@ impl Session {
             self.record_undo_entry(entry);
         }
         if let Some((c, p)) = it.preview {
+            self.committed_result = Some((c.clone(), it.result));
             self.journal.push((c, p));
         }
         // The interaction's last preview is the transform to repeat; the next one starts afresh.

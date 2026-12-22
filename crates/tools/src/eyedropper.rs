@@ -4,7 +4,7 @@
 //! toolbox, or only the paragraph attributes of text. What it holds is kept by the session, not here.
 
 use designcraft_compose as compose;
-use designcraft_doc::{Item, ItemId, SpreadRef, item::Content};
+use designcraft_doc::{Document, Item, ItemId, SpreadRef, item::Content};
 use designcraft_geom::{Affine, Point};
 use serde_json::{Value, json};
 
@@ -17,7 +17,7 @@ const DRAG_PX: f64 = 3.0;
 /// shows there; the engine takes an EPS's frame instead of sampling it. Other graphic frames (media,
 /// missing or unrecognised assets) still block a graphic behind them, but have no colour to sample.
 fn image_under(cx: &ToolContext, p: Point) -> Option<(SpreadRef, Point)> {
-    fn shows(d: &designcraft_doc::Document, it: &Item, outer: Affine, at: Point, depth: usize) -> Option<bool> {
+    fn shows(d: &Document, it: &Item, outer: Affine, at: Point, depth: usize) -> Option<bool> {
         if it.hidden || depth > 64 {
             return None;
         }
@@ -41,21 +41,21 @@ fn image_under(cx: &ToolContext, p: Point) -> Option<(SpreadRef, Point)> {
         })
     }
     let (sr, at) = cx.layout.spread_at(p)?;
-    let image = stack(cx, sr).into_iter().find_map(|it| shows(cx.doc, it, Affine::IDENTITY, at, 0))?;
+    let image = stack(cx.doc, sr).into_iter().find_map(|it| shows(cx.doc, it, Affine::IDENTITY, at, 0))?;
     image.then_some((sr, at))
 }
 
 /// The items of spread `sr` on visible layers, front to back, locked ones included: a locked object can be picked up from,
 /// and a click that would change it says so.
-fn stack<'a>(cx: &ToolContext<'a>, sr: SpreadRef) -> Vec<&'a Item> {
-    let mut items: Vec<&Item> = cx.doc.spread(sr).map(|sp| sp.items.iter().map(|i| &**i).collect()).unwrap_or_default();
-    items.sort_by_key(|i| cx.doc.layer_rank(i.layer));
-    items.into_iter().rev().filter(|it| !it.hidden && cx.doc.layer(it.layer).is_none_or(|l| l.visible)).collect()
+pub(crate) fn stack(doc: &Document, sr: SpreadRef) -> Vec<&Item> {
+    let mut items: Vec<&Item> = doc.spread(sr).map(|sp| sp.items.iter().map(|i| &**i).collect()).unwrap_or_default();
+    items.sort_by_key(|i| doc.layer_rank(i.layer));
+    items.into_iter().rev().filter(|it| !it.hidden && doc.layer(it.layer).is_none_or(|l| l.visible)).collect()
 }
 
 /// The frontmost object under `p` (in `it`'s parent space) that `want` accepts: a member of `it`, else `it`. An unfilled
 /// empty shape is under it only near its outline.
-fn member(it: &Item, p: Point, tol: f64, want: &dyn Fn(&Item) -> bool, depth: usize) -> Option<ItemId> {
+pub(crate) fn member(it: &Item, p: Point, tol: f64, want: &dyn Fn(&Item) -> bool, depth: usize) -> Option<ItemId> {
     if it.hidden || depth > 64 || !designcraft_doc::edit_pick(it, p, tol) {
         return None;
     }
@@ -100,10 +100,10 @@ impl Under {
 }
 
 /// The text frame under `p`, the point in its spread, and whether the pointer is over its characters.
-fn text_under(cx: &ToolContext, p: Point) -> Option<(ItemId, Point, bool)> {
+pub(crate) fn text_under(cx: &ToolContext, p: Point) -> Option<(ItemId, Point, bool)> {
     let tol = cx.tol(4.0);
     let (sr, sp) = cx.layout.spread_containing(p, tol)?;
-    let top = stack(cx, sr).into_iter().find(|it| designcraft_doc::edit_pick(it, sp, tol))?;
+    let top = stack(cx.doc, sr).into_iter().find(|it| designcraft_doc::edit_pick(it, sp, tol))?;
     let frame = member(top, sp, tol, &|c| c.is_text_frame(), 0)?;
     let at = cx.layout.to_spread(sr, p);
     let over = || {
@@ -145,7 +145,7 @@ impl EyedropperTool {
     fn under(cx: &ToolContext, p: Point, picking: bool) -> Option<Under> {
         let tol = cx.tol(4.0);
         let hit = cx.layout.spread_containing(p, tol).and_then(|(sr, sp)| {
-            let top = stack(cx, sr).into_iter().find(|it| designcraft_doc::edit_pick(it, sp, tol))?;
+            let top = stack(cx.doc, sr).into_iter().find(|it| designcraft_doc::edit_pick(it, sp, tol))?;
             let front = member(top, sp, tol, &|c| !c.is_group(), 0).unwrap_or(top.id);
             if !picking {
                 return Some(front);
@@ -294,7 +294,7 @@ impl Tool for EyedropperTool {
 }
 
 /// Whether object `id`, an object it sits in, or the layer of one is locked.
-fn locked(cx: &ToolContext, id: ItemId) -> bool {
+pub(crate) fn locked(cx: &ToolContext, id: ItemId) -> bool {
     let Some(loc) = cx.doc.find(id) else { return false };
     (1..=loc.path.len()).any(|n| {
         let at = designcraft_doc::ItemLoc { spread: loc.spread, path: loc.path[..n].to_vec() };

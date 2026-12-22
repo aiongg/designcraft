@@ -328,6 +328,8 @@ pub struct PdfExportSettings {
     pub color_conversion: String,
     /// Output › Destination: a CMYK profile name or sRGB's; empty = the working CMYK.
     pub destination: String,
+    /// Output › Simulate Overprint.
+    pub simulate_overprint: bool,
     /// Transparency flattener preset (`""` = none, `high`, `medium`, `low`).
     pub flatten: String,
     /// Whether `flatten` was explicitly chosen (so `""` keeps live transparency rather than
@@ -388,6 +390,7 @@ impl Default for PdfExportSettings {
             mono_above: "1800".into(),
             color_conversion: "none".into(),
             destination: String::new(),
+            simulate_overprint: false,
             flatten: "".into(),
             flatten_chosen: false,
             spreads: false,
@@ -599,6 +602,9 @@ pub struct UiState {
     /// The marker selected on the Gradient panel's ramp, and whether its stop takes the next swatch clicked (session-only).
     #[serde(skip)]
     pub gradient_stop: crate::gradient_stop::StopSelection,
+    /// The Color Theme panel's tab, its Create fields and what it keeps for the theme shown (session-only).
+    #[serde(skip)]
+    pub color_theme: crate::panels::color_theme::ThemePanel,
     /// Which style groups the style panels show open, by kind and group path; a group not here is open (session-only).
     #[serde(skip)]
     pub style_groups_open: std::collections::HashMap<(designcraft_doc::StyleKind, String), bool>,
@@ -652,6 +658,7 @@ pub struct UiState {
     pub relink_search_folder: bool,
     /// View › Proof Colors and View › Proof Setup.
     pub proof_colors: bool,
+    #[serde(with = "prefs::saved_proof")]
     pub proof_setup: designcraft_color::cms::ProofSetup,
     /// Edit › Spelling › Dynamic Spelling: misspelled words underlined on the canvas.
     pub dynamic_spelling: bool,
@@ -966,6 +973,7 @@ impl Default for UiState {
             lists: Default::default(),
             preflight_list: Default::default(),
             gradient_stop: Default::default(),
+            color_theme: Default::default(),
             style_groups_open: Default::default(),
             style_current_shown: Default::default(),
             style_announcement: None,

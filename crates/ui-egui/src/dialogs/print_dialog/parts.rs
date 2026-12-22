@@ -7,7 +7,7 @@ use craft_ui::patterns::form_dialogs::{Param, ParamKind};
 use designcraft_engine::cmd::{DEFAULT_PRINT_BITMAP_RESOLUTION, PRINT_BITMAP_RESOLUTIONS, PRINT_PAGES_PER_JOB, check_print_parts};
 use serde_json::{Value, json};
 
-use super::{print_choice, seed_field};
+use super::{color, print_choice, seed_field};
 use crate::dialogs::Dialog;
 use crate::i18n::tr;
 
@@ -16,6 +16,9 @@ pub(super) const KEYS: [&str; 3] = ["asBitmap", "bitmapResolution", "pagesPerJob
 
 /// How many pages a job holds when the split is first switched on.
 pub(super) const PAGES: i64 = 10;
+
+/// Why a proof takes no Print as Bitmap.
+const NO_BITMAP: &str = "A proof prints only with Print as Bitmap off: its pages are already pictures.";
 
 /// Whether the copies must come out as whole sets, which page groups would mix.
 fn collated_copies(d: &Dialog) -> bool {
@@ -27,13 +30,16 @@ pub(super) fn rows(lang: &str, d: &Dialog) -> Vec<Param> {
     let (least, most) = (*PRINT_BITMAP_RESOLUTIONS.start(), *PRINT_BITMAP_RESOLUTIONS.end());
     let resolution = ParamKind::number(Some(least), Some(most), DEFAULT_PRINT_BITMAP_RESOLUTION, 1.0, 0);
     let pages = |n: usize| i64::try_from(n).ok();
+    let proof = color::proof(d);
+    let bitmap = Param::new("asBitmap", text("Print as Bitmap"), ParamKind::bool(false));
     let mut rows = vec![
         Param::section(text("Bitmap")),
-        Param::new("asBitmap", text("Print as Bitmap"), ParamKind::bool(false)),
+        // One that is on stays within reach, to turn it off.
+        if proof && !d.b("asBitmap") { bitmap.disabled() } else { bitmap },
         Param::new("bitmapResolution", text("Resolution (dpi):"), resolution).enabled_when("asBitmap", true),
     ];
-    if d.b("asBitmap") {
-        let note = "Pages are sent as pictures. The printer's own resolution should be at least this.";
+    if proof || d.b("asBitmap") {
+        let note = if proof { NO_BITMAP } else { "Pages are sent as pictures. The printer's own resolution should be at least this." };
         rows.push(Param::content_line("bitmapNote", text(note)));
     }
     rows.extend([
@@ -72,8 +78,11 @@ pub(super) fn params(d: &Dialog, p: &mut Value) {
     }
 }
 
-/// Why these settings can't print, with the copies and the colour mode of the other sections.
+/// Why these settings can't print, with the copies, the colour mode and the proof of the other sections.
 pub(super) fn check(d: &Dialog) -> Option<String> {
+    if color::proof(d) && d.b("asBitmap") {
+        return Some(NO_BITMAP.to_owned());
+    }
     if d.b("splitJobs") && collated_copies(d) {
         return Some("Turn Collate off to split several copies into jobs.".to_owned());
     }

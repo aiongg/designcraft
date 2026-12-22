@@ -295,8 +295,7 @@ impl Separation {
         for name in placed {
             if !out.iter().any(|ink| !matches!(ink.kind, InkKind::Process(_)) && same_ink(&ink.name, &name)) {
                 // A placed page goes in as it is: no setting converts or moves its inks.
-                let plate = Some(name.clone());
-                out.push(JobInk::new(doc, name, InkKind::Other, plate));
+                out.push(JobInk::new(doc, name.clone(), InkKind::Other, Some(name)));
             }
         }
         let mut set = vec![false; out.len()];

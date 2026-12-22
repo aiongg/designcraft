@@ -127,6 +127,7 @@ fn colours_keep_their_space() {
         hidden: false,
         overprint: false,
         imported: false,
+        mixed: None,
     });
     add_box(&mut d, Rect::new(320.0, 400.0, 420.0, 500.0), "PANTONE Test");
     let s = uncompressed(&d, PdfOptions::default());
@@ -208,6 +209,7 @@ fn slug_area_widens_the_media_box_and_prints() {
         hidden: false,
         overprint: false,
         imported: false,
+        mixed: None,
     });
     // A job note in the slug, outside the bleed.
     add_box(&mut d, Rect::new(-19.0, 805.0, 100.0, 815.0), "Slug Ink");
@@ -292,6 +294,7 @@ fn table_gradient_fill_exports_a_shading() {
         hidden: false,
         overprint: false,
         imported: false,
+        mixed: None,
     });
     let (_, sid) = d.add_text_frame(SpreadRef::Doc(0), Rect::new(36.0, 36.0, 336.0, 300.0), d.default_layer(), "", ParaFormat::default()).unwrap();
     let mut t = designcraft_doc::Table::new(1, 1, 2, 0, 0, 200.0);
@@ -2171,6 +2174,7 @@ fn a_swatch_colours_a_greyscale_image() {
             hidden: false,
             overprint: false,
             imported: false,
+            mixed: None,
         });
         place(&mut d, file.to_vec(), (3, 1));
         if let Some(sw) = swatch {
@@ -2663,6 +2667,7 @@ fn compression_downsamples_images_coloured_by_a_swatch() {
         hidden: false,
         overprint: false,
         imported: false,
+        mixed: None,
     });
     place(&mut d, grey, (8, 8));
     let id = d.spreads[0].items.last().unwrap().id;
@@ -2954,6 +2959,7 @@ fn compressed_images_include_greyscale_tiffs_coloured_by_a_swatch() {
             hidden: false,
             overprint: false,
             imported: false,
+            mixed: None,
         });
         place(&mut d, tif.clone(), (64, 32));
         let id = d.spreads[0].items.last().unwrap().id;
@@ -3192,6 +3198,7 @@ fn srgb_output_writes_no_cmyk_and_no_cmyk_profile() {
         hidden: false,
         overprint: false,
         imported: false,
+        mixed: None,
     });
     let mut gradient = designcraft_color::Gradient::default();
     gradient.stops[0].color = Color::Gray { k: 0.8 };
@@ -3205,6 +3212,7 @@ fn srgb_output_writes_no_cmyk_and_no_cmyk_profile() {
         hidden: false,
         overprint: false,
         imported: false,
+        mixed: None,
     });
     add_box(&mut d, Rect::new(36.0, 36.0, 136.0, 136.0), "Ink");
     add_box(&mut d, Rect::new(36.0, 200.0, 136.0, 300.0), "Gold");
@@ -3353,6 +3361,7 @@ fn gradient_stops_convert_into_the_destination_once() {
         hidden: false,
         overprint: false,
         imported: false,
+        mixed: None,
     });
     add_box(&mut d, Rect::new(36.0, 36.0, 136.0, 136.0), "Ink");
     add_box(&mut d, Rect::new(36.0, 200.0, 136.0, 300.0), "Blend");
@@ -3580,6 +3589,7 @@ fn text_black_changes_only_visible_text() {
         let mut d = doc_with_text("Link");
         d.swatches.push(Swatch::color("Blue", blue));
         d.swatches.push(Swatch::color("White", Color::rgb(1.0, 1.0, 1.0)));
+        d.swatches.push(Swatch::color("Lab White", Color::lab(100.0, 0.0, 0.0)));
         let mut gradient = designcraft_color::Gradient::default();
         gradient.stops[1].color = blue;
         d.swatches.push(Swatch {
@@ -3590,6 +3600,7 @@ fn text_black_changes_only_visible_text() {
             hidden: false,
             overprint: false,
             imported: false,
+            mixed: None,
         });
         for style in &mut d.styles_mut().paragraph {
             style.chars.fill = Some(swatch.into());
@@ -3608,7 +3619,7 @@ fn text_black_changes_only_visible_text() {
         plain.swatches.push(Swatch::color("K", black));
         assert_eq!(export(&d, Some(black)), export(&plain, None), "{swatch} text is black");
     }
-    for swatch in ["White", designcraft_color::swatch::PAPER, designcraft_color::swatch::NONE] {
+    for swatch in ["White", "Lab White", designcraft_color::swatch::PAPER, designcraft_color::swatch::NONE] {
         let d = doc(swatch);
         assert_eq!(export(&d, Some(black)), export(&d, None), "{swatch} text stays");
     }

@@ -28,7 +28,7 @@ pub enum Pictures {
     Cmyk,
     /// Separations: a grey picture for each ink.
     Plates,
-    /// An RGB picture of the plates printed together.
+    /// An RGB picture of the plates printed together, or of what a proof's device shows.
     Proof,
 }
 

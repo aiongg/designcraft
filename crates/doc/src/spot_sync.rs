@@ -121,6 +121,7 @@ impl Document {
                         hidden: false,
                         overprint: false,
                         imported: true,
+                        mixed: None,
                     });
                     out.added.push(name);
                     settled.insert(&spot.name);
@@ -138,6 +139,7 @@ impl Document {
                     changed = true;
                 } else if !same && replace {
                     w.value = spot_value(ink);
+                    w.mixed = None;
                     w.named = true;
                     w.imported = true;
                     out.replaced.push((name.to_string(), asset.name.clone()));

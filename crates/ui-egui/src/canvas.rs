@@ -17,6 +17,7 @@ use crate::{DesignApp, ScreenMode, View, theme::Tokens};
 mod caret;
 mod column_guides;
 mod frames;
+mod gradient_status;
 mod guides;
 pub(crate) mod hidden_marks;
 mod ime;
@@ -457,8 +458,11 @@ pub fn show(app: &mut DesignApp, ui: &mut egui::Ui) {
         crate::taskbar::show(app, &ui.ctx().clone(), r, screen);
     }
     // Cursor.
+    let mut applies_at = None;
     if let Some(p) = resp.hover_pos().filter(|p| screen.contains(*p) && !elsewhere) {
         let c = pointer_cursor(app, ui, &xf, p);
+        // The Color Theme tool's, over something a click colours.
+        applies_at = matches!(c, Cursor::EyedropperHalf | Cursor::EyedropperHalfText).then(|| xf.to_canvas(p));
         let c = locked_rows::lock_cursor(app, &resp, &xf, p, c);
         let c = table_cursor::cursor(app, c);
         let icon = crate::cursors::show(ui.ctx(), &mut app.cursors, c, p);
@@ -468,6 +472,7 @@ pub fn show(app: &mut DesignApp, ui: &mut egui::Ui) {
             draw_loaded_thumbnail(app, &painter, p);
         }
     }
+    crate::panels::color_theme::hover(app, ui.ctx(), applies_at, ui.input(|i| mods(i, false)));
     table_cursor::draw(app, &painter, &xf);
     // A second viewport has no panels, dialogs or Quick Apply after its canvas: observe here,
     // once, as the end of its pass. The root viewport observes at the end of `DesignApp::ui`.

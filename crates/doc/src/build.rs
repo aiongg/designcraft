@@ -187,6 +187,7 @@ impl Document {
             styles: Arc::new(Styles::default()),
             swatches: designcraft_color::default_swatches(),
             color_groups: vec![],
+            mixed_ink_groups: vec![],
             conditions: vec![],
             inks: Default::default(),
             color_profiles: Default::default(),

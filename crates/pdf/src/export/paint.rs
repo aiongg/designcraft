@@ -1,6 +1,7 @@
 use super::common::{device, norm, q, tf, to_path};
 use super::*;
 use crate::color_out::share_numbers;
+use designcraft_color::GradientStop;
 
 impl Exporter<'_> {
     /// Fill `p` with an item's fill paint, overprinting when the fill does.
@@ -77,6 +78,8 @@ impl Exporter<'_> {
 
     /// A gradient's stops in device colors: CMYK, RGB or Gray, as one space.
     fn device_gradient_stops(&mut self, g: &designcraft_color::Gradient, swatch: &str) -> Vec<Stop> {
+        // Output conversion first: RGB stops become the destination's CMYK, so the stops stay in
+        // one space.
         let out = self.color_out();
         let mut g = std::borrow::Cow::Borrowed(g);
         // A stop holds its swatch's own colour; an ink alias may print it as another.
@@ -86,27 +89,18 @@ impl Exporter<'_> {
                 s.color = c.unwrap_or(s.color);
             }
         }
-        let on_paper: Vec<bool> = g.stops.iter().map(|s| self.is_paper_stop(s)).collect();
-        if self.for_print() && on_paper.contains(&true) {
-            let inked = || g.stops.iter().zip(&on_paper).filter(|(_, paper)| !**paper).map(|(s, _)| out.resolve(&s.color));
-            // No ink, in the space the other stops are written in: [Paper]'s colour is only what the screen shows.
-            let blank = if inked().any(|c| matches!(c, Color::Rgb { .. })) {
-                Color::WHITE
-            } else if inked().all(|c| matches!(c, Color::Gray { .. })) {
-                Color::gray(0.0)
-            } else {
-                Color::cmyk(0.0, 0.0, 0.0, 0.0)
-            };
-            for (s, _) in g.to_mut().stops.iter_mut().zip(on_paper).filter(|(_, paper)| *paper) {
-                s.color = blank;
-            }
-        }
-        // Output conversion first: RGB stops become the destination's CMYK, so the stops stay in
-        // one space. A midpoint is halfway in the stops' own numbers, converted as a stop is. RGB,
-        // ink and Lab share no numbers: between them, and between two Lab stops, it is halfway
-        // between the two as the file holds them, inks as display RGB where the gradient is written
-        // in RGB.
         let is_rgb = |c: &Color| matches!(c, Color::Rgb { .. });
+        let on_paper = |s: &GradientStop| self.for_print() && self.is_paper_stop(s);
+        let inked = || g.stops.iter().filter(|s| !on_paper(s)).map(|s| out.resolve(&s.color));
+        // No ink, in the space of the other stops: [Paper]'s colour is only what the screen shows.
+        let blank = if inked().any(|c| is_rgb(&c)) {
+            Color::WHITE
+        } else if inked().all(|c| matches!(c, Color::Gray { .. })) {
+            Color::gray(0.0)
+        } else {
+            Color::cmyk(0.0, 0.0, 0.0, 0.0)
+        };
+        let own = |s: &GradientStop| if on_paper(s) { blank } else { out.resolve(&s.color) };
         let in_rgb = |c: &Color| {
             if is_rgb(c) {
                 return *c;
@@ -114,18 +108,22 @@ impl Exporter<'_> {
             let [r, g, b] = out.cms.display_rgb(c);
             Color::rgb(r, g, b)
         };
-        let written = |c: &Color| {
-            let c = out.resolve(c);
+        let written = |s: &GradientStop| {
+            let c = own(s);
             if out.rgb_only { in_rgb(&c) } else { c }
         };
-        let halfway = |a: &Color, b: &Color, t: f32| {
-            if share_numbers(a, b) {
-                return out.resolve(&a.lerp(b, t));
+        // A midpoint is halfway in the stops' own numbers, converted as a stop is. RGB, ink and Lab
+        // share no numbers, nor do two Lab stops, and [Paper] prints no ink: there it is halfway
+        // between the two as the file holds them, inks as display RGB where the gradient is written
+        // in RGB.
+        let halfway = |a: &GradientStop, b: &GradientStop, t: f32| {
+            if share_numbers(&a.color, &b.color) && !on_paper(a) && !on_paper(b) {
+                return out.resolve(&a.color.lerp(&b.color, t));
             }
             let (a, b) = (written(a), written(b));
             if share_numbers(&a, &b) { a.lerp(&b, t) } else { in_rgb(&a).lerp(&in_rgb(&b), t) }
         };
-        let mut expanded = g.expanded_with(&|c| out.resolve(c), &halfway);
+        let mut expanded = g.expanded_with(&own, &halfway);
         // Gray and CMYK stops blend as inks, so a gray stop beside a CMYK one is the K ink.
         if !self.rgb_only && expanded.iter().any(|(_, c, _)| matches!(c, Color::Cmyk { .. })) {
             for (_, c, _) in &mut expanded {

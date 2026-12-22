@@ -1,7 +1,7 @@
 use super::color::{GradientParam, check_text_nesting, gradient_param};
 use super::swatch_list::flag;
 use super::swatch_tint::{self, Source};
-use super::{Result, Session, Styles, Swatch, SwatchValue, Value, bad, json, str_param};
+use super::{Result, Session, Styles, Swatch, SwatchValue, Value, bad, json, mixed_inks, str_param};
 use crate::EngineError;
 use designcraft_doc::Document;
 
@@ -74,6 +74,8 @@ pub(super) fn create_swatch(s: &mut Session, p: &Value) -> Result<Value> {
     let made = edit_active(s, "swatch.create", p)?;
     if given(p, "base") {
         s.step_label = Some("New Tint Swatch");
+    } else if given(p, "mixedInk") {
+        s.step_label = Some("New Mixed Ink Swatch");
     }
     Ok(made)
 }
@@ -108,13 +110,16 @@ fn follow(w: &mut Swatch, renames: &[(String, String)]) {
 
 fn create_in(d: &mut Document, p: &Value, gradient: Option<&GradientParam<'_>>) -> Result<(Value, Renames)> {
     const ID: &str = "swatch.create";
+    if let Some(mix) = p.get("mixedInk").filter(|v| !v.is_null()) {
+        return mixed_inks::create(d, p, mix);
+    }
     if given(p, "base") || given(p, "tint") {
         return swatch_tint::create(d, p);
     }
     if let Some(g) = gradient {
         return create_gradient_swatch(d, p, g);
     }
-    let c = p.get("color").ok_or_else(|| bad(ID, "missing color (or gradient, or base and tint)"))?;
+    let c = p.get("color").ok_or_else(|| bad(ID, "missing color (or gradient, or base and tint, or mixedInk)"))?;
     let color = read_color(c).map_err(|e| bad(ID, e))?;
     let spot = flag(ID, p, "spot")?;
     let with_value = flag(ID, p, "nameWithValue")?;
@@ -133,6 +138,7 @@ fn create_in(d: &mut Document, p: &Value, gradient: Option<&GradientParam<'_>>) 
         hidden: false,
         overprint: false,
         imported: false,
+        mixed: None,
     });
     Ok((json!({"name": name}), renames))
 }
@@ -152,6 +158,7 @@ fn create_gradient_swatch(d: &mut Document, p: &Value, g: &GradientParam<'_>) ->
         hidden: false,
         overprint: false,
         imported: false,
+        mixed: None,
     };
     // A stop may be on the unnamed colour that gave up the name.
     follow(&mut made, &renames);
@@ -189,11 +196,6 @@ pub(super) fn new_swatch(s: &mut Session, p: &Value) -> Result<Value> {
     let mut made = super::swatch_list::duplicate(s, &json!({"names": [name]}))?;
     made["name"] = made["names"][0].clone();
     Ok(made)
-}
-
-/// [`read_color`] without its reason.
-pub fn parse_color(v: &Value) -> Option<designcraft_color::Color> {
-    read_color(v).ok()
 }
 
 /// A colour parameter in any form the commands take: a hex string, an RGB array, `{c, m, y, k}`,
@@ -348,6 +350,34 @@ fn options_in(d: &mut Document, p: &Value, gradient: Option<&GradientParam<'_>>)
     }
     let mut w2 = w.clone();
     let mut renames = Vec::new();
+    let to_process = flag(ID, p, "toProcess")?;
+    let inks = p.get("mixedInk").filter(|v| !v.is_null());
+    let mut converted: Vec<String> = Vec::new();
+    let mut spots = std::collections::BTreeSet::new();
+    match &w.mixed {
+        None if to_process || inks.is_some() => return Err(bad(ID, format!("`{name}` isn't a mixed ink"))),
+        None => {}
+        Some(_) if color.is_some() || spot.is_some() || tint.is_some() || base.is_some() || varnish == Some(true) || given(p, "gradient") => {
+            return Err(bad(ID, format!("`{name}` is a mixed ink: give mixedInk or toProcess")));
+        }
+        Some(mix) => {
+            let mix = match inks {
+                Some(inks) => mixed_inks::edited(d, mix, inks, to_process)?,
+                None => mix.clone(),
+            };
+            if to_process {
+                let colors = mixed_inks::printed_colors(d);
+                w2.value =
+                    SwatchValue::Color { color: mix.as_process(&|n| colors.get(n).copied()), color_type: designcraft_color::ColorType::Process };
+                w2.mixed = None;
+                w2.named = true;
+                converted.push(name.clone());
+                spots = mixed_inks::spots_of(d, &converted);
+            } else {
+                w2.mixed = Some(mix);
+            }
+        }
+    }
     if let Some(g) = gradient {
         let SwatchValue::Gradient { gradient: cur } = &w.value else {
             return Err(bad(ID, format!("`{name}` isn't a gradient")));
@@ -387,7 +417,7 @@ fn options_in(d: &mut Document, p: &Value, gradient: Option<&GradientParam<'_>>)
                     *t = v;
                 }
                 if let Some(nb) = &base {
-                    if !d.swatch(nb).is_some_and(|x| matches!(x.value, SwatchValue::Color { .. })) || *nb == name {
+                    if !d.swatch(nb).is_some_and(Swatch::is_base_color) || *nb == name {
                         return Err(bad(ID, format!("`{nb}` isn't a color swatch")));
                     }
                     *b = nb.clone();
@@ -400,11 +430,12 @@ fn options_in(d: &mut Document, p: &Value, gradient: Option<&GradientParam<'_>>)
             }
         }
         // A colour that turns into a process one doesn't keep the setting for a later spot.
-        w2.overprint = w2.is_spot() && overprint.unwrap_or(w.overprint);
+        w2.overprint = w2.is_spot_color() && overprint.unwrap_or(w.overprint);
         // Name with Color Value: the name is the colour's values and tracks later edits.
         let auto = with_value.unwrap_or(!w.named && to.as_ref().is_none_or(|t| *t == name));
-        let derived = match (&w2.value, auto) {
-            (SwatchValue::Color { color, .. }, true) => Some(value_name(*color)),
+        let derived = match (&w2.value, &w2.mixed, auto) {
+            (_, Some(mix), true) => Some(mix.parts_name()),
+            (SwatchValue::Color { color, .. }, None, true) => Some(value_name(*color)),
             _ => None,
         };
         match derived {
@@ -432,7 +463,7 @@ fn options_in(d: &mut Document, p: &Value, gradient: Option<&GradientParam<'_>>)
             return Err(bad(ID, format!("a swatch named `{}` exists", w2.name)));
         }
     }
-    if overprint.is_some() && !w2.is_spot() {
+    if overprint.is_some() && !w2.is_spot_color() {
         return Err(bad(ID, "Overprint default is for spot colors"));
     }
     // Overprinting is no part of what a graphic defines.
@@ -444,6 +475,9 @@ fn options_in(d: &mut Document, p: &Value, gradient: Option<&GradientParam<'_>>)
         check_text_nesting(d, ID)?;
     }
     let left_spot = super::is_spot_swatch(&w) && !super::is_spot_swatch(&w2);
+    if left_spot {
+        converted = d.take_out_of_mixed_inks(&name);
+    }
     let slot = d.swatches.iter_mut().find(|x| x.name == name).ok_or_else(|| bad(ID, format!("no swatch `{name}`")))?;
     *slot = w2;
     d.rename_swatch_refs(&name, &new);
@@ -454,9 +488,15 @@ fn options_in(d: &mut Document, p: &Value, gradient: Option<&GradientParam<'_>>)
         d.inks.set(&new, |s| s.varnish = false);
     }
     d.refresh_gradient_stops();
-    renames.push((name, new.clone()));
+    renames.push((name.clone(), new.clone()));
     let overprint = d.swatch(&new).is_some_and(|w| w.overprint);
-    Ok((json!({"name": new, "overprint": overprint}), renames))
+    let mut done = json!({"name": new, "overprint": overprint});
+    if !converted.is_empty() {
+        converted.iter_mut().filter(|n| **n == name).for_each(|n| n.clone_from(&new));
+        done["converted"] = json!(converted);
+        done["spotPlatesLost"] = json!(mixed_inks::unused_spots(d, spots));
+    }
+    Ok((done, renames))
 }
 
 #[cfg(test)]
@@ -608,6 +648,7 @@ mod swatch_options_tests {
                 hidden: false,
                 overprint: false,
                 imported: false,
+                mixed: None,
             });
             let st = d.styles_mut();
             if let Some(p) = st.para_mut(designcraft_doc::BASIC_PARAGRAPH) {

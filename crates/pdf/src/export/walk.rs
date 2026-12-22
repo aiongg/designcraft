@@ -651,14 +651,10 @@ impl Exporter<'_> {
                     // Type on a path: the glyphs as outlines along the path.
                     for (si, gp) in designcraft_compose::path_glyphs(&cs, ft, bp, pt) {
                         let st = &cs.styles[si as usize];
-                        // A gradient spans the path's box.
-                        let fill = designcraft_doc::Fill {
-                            swatch: st.fill.clone(),
-                            tint: st.fill_tint,
-                            overprint: st.overprint_fill,
-                            ..designcraft_doc::Fill::none()
-                        };
-                        if let (Some(paint), Some(p)) = (self.fill_paint(&fill, bp.bounding_box()), to_path(&gp)) {
+                        // A gradient spans the path's box, or has a start and an end of its own.
+                        let (fill, area) = designcraft_doc::Fill::on_text(&st.fill, st.fill_tint, st.fill_gradient, bp.bounding_box());
+                        let fill = designcraft_doc::Fill { overprint: st.overprint_fill, ..fill };
+                        if let (Some(paint), Some(p)) = (self.fill_paint(&fill, area), to_path(&gp)) {
                             let op = self.overprints(&st.fill, st.fill_tint, st.overprint_fill);
                             let op = self.push_overprint(s, op, false);
                             s.set_fill(Some(Fill { paint, opacity: NormalizedF32::ONE, rule: FillRule::NonZero }));
@@ -677,8 +673,7 @@ impl Exporter<'_> {
                     }
                     // Anchored text frames now draw inside `frame_text`: restore the host's area
                     // after, so an object drawn there doesn't clear it for the host's glyphs.
-                    let area = (local.determinant().abs() > 1e-12).then(|| local.inverse().transform_rect_bbox(it.inner_bounds()));
-                    let outer_area = std::mem::replace(&mut self.text_area, area);
+                    let outer_area = std::mem::replace(&mut self.text_area, doc.text_gradient_box(it));
                     // An anchored text frame's story is tagged as a story of its own, read where
                     // it is anchored (after its host when that is in a footnote or a cell).
                     let outer = self.tag_story;
@@ -803,10 +798,10 @@ pub(super) enum Drawn<'a> {
 }
 
 /// A story composed for the page it is shown on.
-type Composer<'a> = dyn FnMut(StoryId, Option<usize>) -> Arc<designcraft_compose::ComposedStory> + 'a;
+pub(super) type Composer<'a> = dyn FnMut(StoryId, Option<usize>) -> Arc<designcraft_compose::ComposedStory> + 'a;
 
 /// [`Exporter::visit_drawn`], with `composed` giving the stories' compositions.
-fn visit_drawn(doc: &Document, composed: &mut Composer<'_>, views: &[(usize, Rect)], f: &mut dyn FnMut(Drawn<'_>)) {
+pub(super) fn visit_drawn(doc: &Document, composed: &mut Composer<'_>, views: &[(usize, Rect)], f: &mut dyn FnMut(Drawn<'_>)) {
     let mut stack = Vec::new();
     for &(si, clip) in views {
         for (xf, it, page) in spread_items(doc, si) {

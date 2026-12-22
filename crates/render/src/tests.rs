@@ -795,6 +795,7 @@ fn table_gradient_fill_is_continuous_across_cells() {
         hidden: false,
         overprint: false,
         imported: false,
+        mixed: None,
     });
     let (_, sid) = d.add_text_frame(SpreadRef::Doc(0), Rect::new(36.0, 36.0, 336.0, 300.0), d.default_layer(), "", ParaFormat::default()).unwrap();
     let mut t = designcraft_doc::Table::new(1, 1, 2, 0, 0, 200.0);
@@ -833,6 +834,7 @@ fn a_cell_gradient_follows_its_angle() {
         hidden: false,
         overprint: false,
         imported: false,
+        mixed: None,
     });
     let (_, sid) = d.add_text_frame(SpreadRef::Doc(0), Rect::new(36.0, 36.0, 336.0, 300.0), d.default_layer(), "", ParaFormat::default()).unwrap();
     let mut t = designcraft_doc::Table::new(1, 1, 1, 0, 0, 200.0);

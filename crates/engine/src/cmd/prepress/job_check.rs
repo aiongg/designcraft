@@ -154,7 +154,7 @@ fn overprints(d: &Document, it: &Item) -> bool {
 
 /// The RGB value of a process swatch.
 fn is_rgb(w: &Swatch) -> bool {
-    matches!(w.value, SwatchValue::Color { color: Color::Rgb { .. }, color_type: ColorType::Process })
+    w.mixed.is_none() && matches!(w.value, SwatchValue::Color { color: Color::Rgb { .. }, color_type: ColorType::Process })
 }
 
 /// The gradient stops of `w` in an RGB colour of their own: without a swatch, or with one that is gone.

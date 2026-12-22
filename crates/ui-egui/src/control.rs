@@ -506,8 +506,12 @@ fn dialog_to_open(app: &mut DesignApp, id: &str, fields: Value) -> Result<crate:
         }
         "deleteSwatch" => crate::dialogs::delete_swatch::dialog(app, fields)?,
         crate::dialogs::new_color_group::ID => crate::dialogs::new_color_group::dialog(app, fields)?,
+        crate::dialogs::mixed_ink_groups::NEW_ID => crate::dialogs::mixed_ink_groups::new_dialog(app, fields)?,
+        crate::dialogs::mixed_ink_groups::OPTIONS_ID => crate::dialogs::mixed_ink_groups::options_dialog(app, &fields)?,
         crate::dialogs::import_swatches::ID => crate::dialogs::import_swatches::from_fields(app, fields)?,
         crate::dialogs::eyedropper_form::ID => crate::dialogs::eyedropper_form::dialog(app, fields),
+        crate::dialogs::proof_form::ID => crate::dialogs::proof_form::dialog(app, &fields),
+        crate::dialogs::color_theme_form::ID => crate::dialogs::color_theme_form::dialog(app, fields),
         "preferences" => crate::dialogs::preferences_dialog(app, fields),
         _ => crate::dialogs::Dialog::new(id, fields),
     })

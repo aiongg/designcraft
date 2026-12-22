@@ -4,7 +4,7 @@ use craft_ui::patterns::form_dialogs::{Param, ParamKind};
 use serde_json::{Value, json};
 
 use super::host::choice;
-use super::{SectionSpec, color, print_choice, seed_field, separations, trapping};
+use super::{SectionSpec, color, ink_notes, print_choice, seed_field, separations, trapping};
 use crate::DesignApp;
 use crate::dialogs::Dialog;
 
@@ -28,7 +28,10 @@ pub(super) const SECTION: SectionSpec = SectionSpec {
     seed,
     params,
     check: |d| color::output_check(d).or_else(|| separations::check(d)),
-    action: separations::action,
+    action: |app, d, id| {
+        ink_notes::action(d, id);
+        separations::action(app, d, id);
+    },
     announcement: |lang, before, after| {
         separations::announcement(lang, before, after).or_else(|| trapping::announcement(lang, before, after))
     },
@@ -40,13 +43,21 @@ fn rows(app: &mut DesignApp, d: &Dialog) -> Vec<Param> {
     rows.extend(separations::rows(&app.ui.language, d));
     rows.extend(trapping::rows(app, d));
     let lang = app.ui.language.as_str();
+    rows.extend(ink_notes::rows(lang, d));
     let tr = |s: &str| crate::i18n::tr(lang, s).to_owned();
     let standards = [("none", "None"), ("x1a", "PDF/X-1a:2003"), ("x4", "PDF/X-4")];
+    let mut standard = Param::new("standard", tr("Standard:"), choice(lang, &standards, ParamKind::choice));
+    let mut note = None;
+    if color::proof(d) {
+        for (id, _) in standards.into_iter().skip(1) {
+            standard = standard.disabled_option(id, tr(color::NO_STANDARD));
+        }
+        note = Some(Param::content_line("standardNote", tr(color::NO_STANDARD)));
+    }
     let flatteners = [("", "None"), ("high", "High Resolution"), ("medium", "Medium Resolution"), ("low", "Low Resolution")];
-    rows.extend([
-        Param::new("standard", tr("Standard:"), choice(lang, &standards, ParamKind::choice)),
-        Param::new("flatten", tr("Transparency Flattener:"), choice(lang, &flatteners, ParamKind::choice)),
-    ]);
+    rows.push(standard);
+    rows.extend(note);
+    rows.push(Param::new("flatten", tr("Transparency Flattener:"), choice(lang, &flatteners, ParamKind::choice)));
     rows
 }
 

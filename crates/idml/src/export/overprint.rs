@@ -11,7 +11,7 @@ use designcraft_doc::{
 
 /// How many swatches overprint by default.
 pub(super) fn default_count(d: &Document) -> usize {
-    d.swatches.iter().filter(|w| w.is_spot() && w.overprint).count()
+    d.swatches.iter().filter(|w| w.is_spot_color() && w.overprint).count()
 }
 
 /// `d` with the swatches' defaults set on what uses them, or `None` when no swatch has one. What

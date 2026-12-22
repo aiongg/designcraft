@@ -1,0 +1,97 @@
+//! Simulate Overprint in Export PDF.
+
+use designcraft_color::cms::SRGB;
+use designcraft_engine::Session;
+use designcraft_engine::cmd::base64_decode;
+use serde_json::{Value, json};
+
+const PAGE: (f64, f64) = (180.0, 120.0);
+/// Where only the lower square, both, and only the upper one lie.
+const LOWER: (f64, f64) = (30.0, 60.0);
+const BOTH: (f64, f64) = (85.0, 60.0);
+const UPPER: (f64, f64) = (150.0, 60.0);
+
+fn run(s: &mut Session, id: &str, p: Value) -> Value {
+    s.execute(id, &p).unwrap_or_else(|e| panic!("{id} {p}: {e}"))
+}
+
+/// Two pages; on the first a cyan square under one in the spot "Gold", which overprints it.
+fn document() -> Session {
+    let mut s = Session::new();
+    run(&mut s, "file.new", json!({"width": PAGE.0, "height": PAGE.1, "pages": 2, "facingPages": false}));
+    run(&mut s, "swatch.create", json!({"name": "C", "color": {"c": 100, "m": 0, "y": 0, "k": 0}}));
+    run(&mut s, "swatch.create", json!({"name": "Gold", "color": {"c": 0, "m": 20, "y": 80, "k": 10}, "spot": true}));
+    for (rect, swatch) in [([10, 10, 110, 110], "C"), ([60, 10, 170, 110], "Gold")] {
+        let id = run(&mut s, "frame.create", json!({"rect": rect}))["id"].clone();
+        run(&mut s, "object.fill", json!({"swatch": swatch, "ids": [id]}));
+        run(&mut s, "object.attributes", json!({"overprintFill": true, "ids": [id]}));
+    }
+    s
+}
+
+/// A page at two pixels a point.
+struct Seen(Vec<u8>);
+
+impl Seen {
+    /// The sum of the red, green and blue at a point: less is darker.
+    fn at(&self, (x, y): (f64, f64)) -> i32 {
+        let at = ((y * 2.0) as usize * (PAGE.0 as usize * 2) + (x * 2.0) as usize) * 3;
+        self.0[at..at + 3].iter().map(|v| i32::from(*v)).sum()
+    }
+}
+
+/// Page 1 of an export with `p`, and the export's warnings.
+fn exported(s: &mut Session, p: Value) -> (Seen, Vec<String>) {
+    let result = run(s, "file.exportPdf", p);
+    let pages = designcraft_render::PrintPages::open(&base64_decode(result["base64"].as_str().unwrap())).unwrap();
+    assert_eq!((pages.sizes(), &result["pages"]), (vec![PAGE; 2], &json!(2)));
+    let pixels = pages.render_rgb(0, (PAGE.0 as u32 * 2, PAGE.1 as u32 * 2)).unwrap();
+    let warnings = result["warnings"].as_array().unwrap().iter().map(|w| w.as_str().unwrap().to_owned()).collect();
+    (Seen(pixels), warnings)
+}
+
+#[test]
+fn overprinting_inks_mix_in_the_exported_pages() {
+    let mut s = document();
+    let srgb = json!({"conversion": "destination", "destination": SRGB});
+    let told = |warnings: &[String]| warnings.iter().any(|w| w.starts_with("Simulate Overprint: pages are written as pictures."));
+
+    let (plain, warnings) = exported(&mut s, json!({"output": srgb}));
+    assert!(!told(&warnings) && (plain.at(BOTH) - plain.at(UPPER)).abs() < 15, "an RGB file knocks out what lies below");
+    let (mixed, warnings) = exported(&mut s, json!({"output": srgb, "simulateOverprint": true}));
+    assert!(told(&warnings), "{warnings:?}");
+    let [lower, both, upper] = [LOWER, BOTH, UPPER].map(|at| mixed.at(at));
+    assert!(both + 60 < upper.min(lower), "{lower} {both} {upper}");
+
+    // Stored with the document, it applies as given.
+    run(&mut s, "document.outputSettings", json!({"kind": "pdfExport", "settings": {"output": srgb, "simulateOverprint": true}}));
+    assert!(told(&exported(&mut s, json!({"useDocumentSettings": true})).1), "a stored setting is used");
+}
+
+#[test]
+fn it_is_refused_where_the_pages_cannot_be_rgb_pictures() {
+    let mut s = document();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("out.pdf");
+    let before = (s.doc().unwrap().doc.clone(), s.doc().unwrap().history.undo.len());
+    let srgb = json!({"conversion": "destination", "destination": SRGB});
+    for (key, value, why) in [
+        ("standard", json!("x1a"), "can't be combined with PDF/X-1a or PDF/X-4"),
+        ("standard", json!("x4"), "can't be combined with PDF/X-1a or PDF/X-4"),
+        ("standard", json!("a2b"), "can't be combined with PDF/A-2b"),
+        ("output", json!({"conversion": "destination"}), "use an sRGB output destination"),
+        ("output", json!({"conversion": "none", "destination": SRGB}), "use an sRGB output destination"),
+        ("output", json!(null), "use an sRGB output destination"),
+        ("simulateOverprint", json!("yes"), "`simulateOverprint` must be a boolean"),
+    ] {
+        let mut settings = json!({"output": srgb, "simulateOverprint": true});
+        settings[key] = value;
+        let refused = s.execute("document.outputSettings", &json!({"kind": "pdfExport", "settings": settings.clone()})).unwrap_err().to_string();
+        assert!(refused.contains(why), "stored {settings}: {refused}");
+        settings["path"] = json!(path);
+        let refused = s.execute("file.exportPdf", &settings).unwrap_err().to_string();
+        assert!(refused.contains(why), "{settings}: {refused}");
+    }
+    assert!(!path.exists(), "nothing is written");
+    assert!(before == (s.doc().unwrap().doc.clone(), s.doc().unwrap().history.undo.len()), "nothing changes");
+}

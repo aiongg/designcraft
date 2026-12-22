@@ -16,7 +16,7 @@ use super::graphics::{Fonts, SendData};
 use super::paper::{Ask, SheetKeys, Sheets};
 use super::selection::{self, Jobs};
 use super::separation::{JobInk, Pages};
-use super::{PageOrder, bitmap, bool_opt, build_job, groups, run, scope};
+use super::{PageOrder, bitmap, bool_opt, build_job, groups, ink_notes, run, scope};
 use crate::cmd::{export, str_param};
 use crate::trapping::effective;
 use crate::{Result, Session};
@@ -183,7 +183,9 @@ pub(super) fn print_summary(s: &mut Session, given: &Value) -> Result<Value> {
             groups.push(json!({"id": id, "label": label, "lines": lines}));
         }
     }
-    Ok(json!({"groups": groups, "warnings": warnings(&cx)}))
+    let mut warnings = warnings(&cx);
+    warnings.extend(ink_notes::warnings(&ink_notes::of_job(s, doc, &applied, &colors, &opts, &jobs.list)?));
+    Ok(json!({"groups": groups, "warnings": warnings}))
 }
 
 fn lines_printer(cx: &SummaryCx<'_>) -> Result<Vec<Line>> {
@@ -420,6 +422,21 @@ fn lines_graphics(cx: &SummaryCx<'_>) -> Result<Vec<Line>> {
 /// Who converts the colours, and what the sent file holds. The document's own colours have no lines
 /// unless the printer is chosen to convert them.
 fn lines_color_management(cx: &SummaryCx<'_>) -> Result<Vec<Line>> {
+    if let Some(proof) = &cx.colors.proof {
+        let handling = if cx.colors.handling == Handling::App { "DesignCraft" } else { "Printer" };
+        let mut lines = vec![Line::new("source", "Print", "Proof")];
+        lines.push(match proof.setup.target.profile() {
+            Some(name) => Line::named("proofDevice", "Device to Simulate", name),
+            None => Line::new("proofDevice", "Device to Simulate", proof.setup.target.label()),
+        });
+        let settings = proof.setup.parts().into_iter().skip(1).collect::<Vec<_>>();
+        if !settings.is_empty() {
+            lines.push(Line::new("proofCondition", "Proof condition", settings.join(", ")));
+        }
+        lines.push(Line::new("proofResolution", "Resolution", format!("{} dpi", proof.dpi)));
+        lines.push(Line::new("colorHandling", "Color handling", handling));
+        return Ok(lines);
+    }
     let (handling, sent) = (cx.colors.handling, &cx.colors.sent);
     if handling == Handling::App && !sent.converted() && sent.pictures.is_none() {
         return Ok(Vec::new());

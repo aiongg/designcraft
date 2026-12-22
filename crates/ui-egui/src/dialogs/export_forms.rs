@@ -194,6 +194,7 @@ fn pdf_export(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bool> 
             if let Some(n) = d.fields.get("destinationNote").and_then(Value::as_str) {
                 Text::new(n.to_owned()).sizing(Sizing::FillWidth).show(ui);
             }
+            super::ink_notes::export_rows(app, ui, d);
         });
         GroupBox::new(tr("Advanced"), None).id_salt("pdf_export_advanced").show(ui, |ui, _| {
             FieldGroup::new(tr("Advanced")).id_salt("pdf_export_advanced_fields").show(ui, |ui, _| {

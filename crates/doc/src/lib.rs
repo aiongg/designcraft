@@ -32,6 +32,7 @@ pub mod inks;
 pub mod item;
 pub mod items;
 pub mod marks;
+mod mixed_inks;
 pub mod mojikumi;
 pub mod notes;
 pub mod numbering;
@@ -85,6 +86,7 @@ pub use items::{ItemFlags, ItemList};
 pub use marks::{
     AttrSpan, POINT_MARKS, PointAt, PointKind, PointPath, TextMove, is_bound_marker, is_standalone_marker, is_story_marker, without_markers,
 };
+pub use mixed_inks::{GroupInkEdit, InkReplacement};
 pub use notes::{
     CustomMarks, FOOTNOTE_REF, FOOTNOTE_TABLE, Footnote, FootnoteOptions, MAX_CUSTOM_MARKS, MAX_MARK_CHARS, MAX_MARK_STYLE_CHARS, MarksAfter,
     NoteMark,
@@ -103,7 +105,7 @@ pub use styles::*;
 pub use swatch_list::{
     ColorGroupDeletion, MAX_GROUP_NAME, SwatchDeletion, SwatchList, SwatchMerge, SwatchOrder, SwatchReplacement, repaired_swatches,
 };
-pub use swatch_refs::{AdoptedStyles, AdoptedSwatches, SwatchAdoption, SwatchClash, SwatchSite, SwatchUsage};
+pub use swatch_refs::{AdoptedStyles, AdoptedSwatches, SwatchAdoption, SwatchClash, SwatchPart, SwatchSite, SwatchSlot, SwatchUsage};
 pub use table::*;
 pub use xref::{ANCHOR_MARK, CrossRef, TextAnchor, XREF_MARK, XrefFormat};
 
@@ -1558,6 +1560,9 @@ pub struct Document {
     /// the top level.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub color_groups: Vec<ColorGroup>,
+    /// Mixed ink groups: rows of the Swatches panel that hold swatches ([`Swatch::mixed`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub mixed_ink_groups: Vec<designcraft_color::MixedInkGroup>,
     /// XML: the tags (Tags panel) and the paragraph style → tag map (Map Styles to Tags).
     #[serde(default, skip_serializing_if = "XmlSettings::is_empty")]
     pub xml: XmlSettings,

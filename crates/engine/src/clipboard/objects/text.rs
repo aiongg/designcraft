@@ -170,12 +170,16 @@ fn glyph_nodes(w: &mut Writer, runs: Vec<(crate::cmd::paths::OutlineLook, BezPat
     for (look, bp) in runs {
         let bp = xf * bp;
         let bounds = bp.bounding_box();
-        let fill = designcraft_doc::Fill { swatch: look.fill, tint: look.fill_tint, ..designcraft_doc::Fill::none() };
-        let fills: Vec<co::Paint> = w.fill_paint(&fill, bounds).into_iter().collect();
+        // A gradient with a place of its own keeps it.
+        let on_text = |swatch: &str, tint: f32, vector: Option<[f64; 4]>| {
+            designcraft_doc::Fill::on_text(swatch, tint, vector.map(|v| designcraft_doc::map_gradient_vector(v, xf, true)), bounds)
+        };
+        let (fill, area) = on_text(&look.fill, look.fill_tint, look.fill_gradient);
+        let fills: Vec<co::Paint> = w.fill_paint(&fill, area).into_iter().collect();
         let mut strokes = Vec::new();
         if look.stroke != designcraft_color::swatch::NONE {
-            let paint = designcraft_doc::Fill { swatch: look.stroke, tint: look.stroke_tint, ..designcraft_doc::Fill::none() };
-            if let Some(p) = w.fill_paint(&paint, bounds) {
+            let (paint, area) = on_text(&look.stroke, look.stroke_tint, look.stroke_gradient);
+            if let Some(p) = w.fill_paint(&paint, area) {
                 let mut s = co::Stroke::new(p, look.stroke_weight);
                 // A stroke behind the fill shows only outside the letters.
                 if look.behind {

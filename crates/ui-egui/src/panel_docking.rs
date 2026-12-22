@@ -571,6 +571,15 @@ fn flyout_open(app: &DesignApp, panel: &str) -> bool {
     app.ui.hidden_panels == 0 && app.ui.docking_flyout.as_deref() == Some(panel) && in_iconic_column(&layout_of(app), panel)
 }
 
+/// Hides `panel`: its flyout closes and its icon stays, or it leaves the dock or its window.
+pub(crate) fn hide(app: &mut DesignApp, panel: &str) {
+    if flyout_open(app, panel) {
+        close_flyout(app);
+    } else if showing(app, panel) {
+        let _ = shared_command(app, "window.panel.close", &json!({"panel": panel}));
+    }
+}
+
 /// Close the open flyout; the layout is unchanged. The dock area shows the flyout the app holds.
 fn close_flyout(app: &mut DesignApp) -> Value {
     app.ui.docking_flyout = None;
@@ -1450,6 +1459,7 @@ fn floating_size(panel: &str) -> egui::Vec2 {
     match panel {
         "properties" | "pages" | "layers" => egui::vec2(300.0, 420.0),
         "characterStyles" | "paragraphStyles" => egui::vec2(290.0, 340.0),
+        crate::panels::color_theme::ID => egui::vec2(300.0, 420.0),
         "glyphs" | "specialCharacters" | "library" | "links" | "preflight" | "dataMerge" => egui::vec2(320.0, 400.0),
         // The Tabs panel spans a text column: its window moves over the frame at the column's width (`TABS_PLACE`).
         // Tall enough for the panel strip, the controls (on two rows where Leader and Align On wrap) and the whole ruler.

@@ -1941,6 +1941,7 @@ mod paste_swatch_tests {
                 hidden: false,
                 overprint: false,
                 imported: false,
+                mixed: None,
             });
             Ok(())
         })
@@ -2007,6 +2008,7 @@ mod paste_swatch_tests {
                     hidden: false,
                     overprint: false,
                     imported: false,
+                    mixed: None,
                 });
                 Ok(())
             })
@@ -2112,6 +2114,7 @@ mod paste_swatch_tests {
                 hidden: false,
                 overprint: false,
                 imported: false,
+                mixed: None,
             });
             Ok(())
         })

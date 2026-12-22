@@ -27,9 +27,12 @@ mod compose_using;
 mod distribute_locks;
 mod export_page_input;
 mod find_codes;
+#[cfg(not(target_arch = "wasm32"))]
+mod find_color;
 mod find_footnotes;
 mod find_objects;
 mod find_scope;
+mod gradient_drags;
 mod gradient_swatches;
 mod hyperlink_cell_text;
 mod image_color_settings;
@@ -43,6 +46,7 @@ mod layer_delete_unused;
 mod layer_merge_descendants;
 mod list_deletes;
 #[cfg(not(target_arch = "wasm32"))]
+mod mixed_inks;
 mod output_settings;
 mod overprint;
 mod package;
@@ -70,6 +74,10 @@ mod save_state_atomicity;
 mod scripting_guide;
 mod separation_check;
 #[cfg(not(target_arch = "wasm32"))]
+mod simulate_overprint;
+#[cfg(not(target_arch = "wasm32"))]
+mod spot_transparency;
+#[cfg(not(target_arch = "wasm32"))]
 mod stored_lab;
 mod separation_marks;
 mod story_marks;
@@ -91,6 +99,7 @@ mod table_style_load;
 mod table_styles;
 mod text_decorations;
 mod text_frame_options_enabled;
+mod text_gradients;
 mod text_insert_memory;
 mod text_move_markers;
 mod text_thread_regressions;

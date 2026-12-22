@@ -36,6 +36,15 @@ fn view_command_of(tool: &str) -> Option<&'static str> {
     }
 }
 
+/// The command that opens a tool's options, which a double click on it runs.
+fn options_command_of(tool: &str) -> Option<&'static str> {
+    match tool {
+        "eyedropper" => Some("app.eyedropperOptions"),
+        "colorTheme" => Some("app.colorThemeOptions"),
+        _ => None,
+    }
+}
+
 /// The command a double-clicked gradient tool runs: Gradient Swatch opens the Gradient panel, Gradient Feather the
 /// Effects dialog on its page.
 fn gradient_command_of(tool: &str) -> Option<(&'static str, Value)> {
@@ -94,11 +103,11 @@ pub(crate) fn apply_gradient(app: &mut DesignApp) -> Result<Value, String> {
     if let Some(sw) = known {
         return crate::panels::apply_swatch(app, stroke, &sw, None);
     }
-    if crate::panels::colors_affect_text(app) {
-        return Err("no gradient to apply yet: make one in the Gradient panel".into());
-    }
     let mut params = crate::gradient_stop::gradient_json(&st.doc.default_gradient());
     params["target"] = json!(if stroke { "stroke" } else { "fill" });
+    if crate::panels::colors_affect_text(app) {
+        params["text"] = json!(true);
+    }
     let r = app.run("object.gradient", params)?;
     if let Some(sw) = r["swatch"].as_str() {
         app.ui.last_gradient = Some(sw.to_string());
@@ -177,7 +186,7 @@ pub(crate) fn tool_catalog(lang: &str, keymap: &craft_keymap::Keymap) -> Option<
 /// fill and stroke pair, Formatting affects container or text, the apply buttons, View Options and the Screen Mode.
 /// The same commands, tool state and dialogs as the native panel.
 mod framework {
-    use super::{VIEW_OPTIONS, gradient_command_of, transform_dialog_of, view_command_of};
+    use super::{VIEW_OPTIONS, gradient_command_of, options_command_of, transform_dialog_of, view_command_of};
     use crate::DesignApp;
     use crate::framework_transform::{self as kit, MenuRow};
     use crate::theme::Tokens;
@@ -307,8 +316,10 @@ mod framework {
                         let id = all[usize::from(at)].id;
                         app.select_tool(id);
                         // Shift+Enter on the focused tool, the keyboard's double click; a Shift+click only selects.
-                        if id == "eyedropper" && ui.input(|i| i.modifiers.shift_only() && !i.pointer.any_released()) {
-                            crate::menus::activate(app, "app.eyedropperOptions", &Value::Null);
+                        if let Some(options) = options_command_of(id)
+                            && ui.input(|i| i.modifiers.shift_only() && !i.pointer.any_released())
+                        {
+                            crate::menus::activate(app, options, &Value::Null);
                         }
                     }
                     if let Some(at) = out.double_clicked {
@@ -319,15 +330,15 @@ mod framework {
         });
     }
 
-    /// What a double click on the tool `id` does: Polygon Settings for a polygon tool, Eyedropper Options for the
-    /// Eyedropper, a transform tool's Object › Transform dialog, Actual Size for the Zoom tool, Fit Spread in Window for
-    /// the Hand tool, and the Gradient panel or the Effects dialog for the gradient tools.
+    /// What a double click on the tool `id` does: Polygon Settings for a polygon tool, the options of the Eyedropper and
+    /// of the Color Theme tool, a transform tool's Object › Transform dialog, Actual Size for the Zoom tool, Fit Spread in
+    /// Window for the Hand tool, and the Gradient panel or the Effects dialog for the gradient tools.
     fn double_clicked(app: &mut DesignApp, id: &str) {
         if matches!(id, "polygon" | "polygonFrame") {
             let cur = app.session.execute("tool.polygonSettings", &json!({})).unwrap_or_default();
             app.ui.dialog = Some(crate::dialogs::Dialog::new("polygonSettings", cur));
-        } else if id == "eyedropper" {
-            crate::menus::activate(app, "app.eyedropperOptions", &Value::Null);
+        } else if let Some(options) = options_command_of(id) {
+            crate::menus::activate(app, options, &Value::Null);
         } else if let Some(cmd) = view_command_of(id).or_else(|| transform_dialog_of(id)) {
             crate::menus::activate(app, cmd, &Value::Null);
         } else if let Some((cmd, params)) = gradient_command_of(id) {

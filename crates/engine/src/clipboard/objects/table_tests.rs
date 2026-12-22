@@ -25,6 +25,7 @@ fn swatch(name: &str, color: Color) -> Swatch {
         hidden: false,
         overprint: false,
         imported: false,
+        mixed: None,
     }
 }
 
@@ -134,6 +135,7 @@ fn a_cell_gradient_keeps_its_angle_through_copy_and_paste() {
         hidden: false,
         overprint: false,
         imported: false,
+        mixed: None,
     });
     let layer = d.default_layer();
     let (_, sid) = d.add_text_frame(SpreadRef::Doc(0), Rect::new(36.0, 36.0, 436.0, 436.0), layer, "", ParaFormat::default()).unwrap();

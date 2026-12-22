@@ -119,9 +119,6 @@ pub fn lab_to_srgb(lab: Lab) -> [f32; 3] {
 pub fn srgb_linear(rgb: [f32; 3]) -> [f32; 3] {
     rgb.map(srgb_to_linear)
 }
-pub(crate) fn mat_mul(m: &[[f32; 3]; 3], v: [f32; 3]) -> [f32; 3] {
-    mul(m, v)
-}
 
 /// CIE76 colour difference.
 pub fn delta_e76(x: Lab, y: Lab) -> f32 {

@@ -11,7 +11,7 @@ use designcraft_doc::page_range::{PageNumbering, resolve_page_range};
 use designcraft_doc::{Document, OutputKind, OutputParams};
 use serde_json::{Map, Value};
 
-use super::pdf::{check_pdf_options, without_nulls};
+use super::pdf::{check_export_options, check_pdf_options, without_nulls};
 use super::presets::{pdf_preset, preset_names};
 use super::{EngineError, Result, Session, bad};
 
@@ -26,6 +26,7 @@ pub const PDF_KEYS: &[&str] = &[
     "compression",
     "output",
     "allSpotsToProcess",
+    "simulateOverprint",
     "flatten",
     "tagged",
     "media",
@@ -55,6 +56,7 @@ pub const PRINT_KEYS: &[&str] = &[
     "colorMode",
     "textAsBlack",
     "colorManagement",
+    "proofResolution",
     "grayscale",
     "sequence",
     "reverseOrder",
@@ -69,7 +71,6 @@ pub const PRINT_KEYS: &[&str] = &[
     "printBlankPages",
     "guides",
     "inks",
-    "allSpotsToProcess",
     "flip",
     "negative",
     "plateResolution",
@@ -165,8 +166,10 @@ pub fn from_params(s: &Session, kind: OutputKind, id: &str, v: &Value, unknown: 
     if kind == OutputKind::Print {
         obj = crate::cmd::print::color::ColorPlan::parse(id, &obj)?.apply(&obj);
     }
-    check_pdf_options(s, id, &obj, 1)?;
-    if kind == OutputKind::Print {
+    if kind == OutputKind::PdfExport {
+        check_export_options(s, id, &obj, 1)?;
+    } else {
+        check_pdf_options(s, id, &obj, 1)?;
         let spreads = obj.get("spreads").and_then(Value::as_bool).unwrap_or(false);
         crate::cmd::print::PageOrder::parse(id, &obj, spreads)?;
         crate::cmd::print::bool_opt(id, &obj, "printBlankPages", true)?;

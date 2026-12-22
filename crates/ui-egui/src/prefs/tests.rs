@@ -553,3 +553,26 @@ fn built_in_workspaces_from_an_earlier_version_start_as_reset() {
     let again = UiState::from_preferences_json(&serde_json::to_vec(&ui).unwrap()).unwrap();
     assert_eq!(again.docking, Some(every_panel_rail()));
 }
+
+/// A proof target that earlier versions don't have survives a restart, and they read the same file: its `target` is a
+/// kind they know. A condition from a later version costs only itself.
+#[test]
+fn a_proof_condition_never_makes_the_preferences_unreadable() {
+    use designcraft_color::cms::{DISPLAY_P3, ProofSetup, ProofTarget};
+    const EARLIER: [&str; 7] = ["workingCmyk", "cmyk", "legacyMacRgb", "srgb", "monitorRgb", "protanopia", "deuteranopia"];
+    let mut ui = populated();
+    for target in [ProofTarget::Rgb(DISPLAY_P3.into()), ProofTarget::Tritanopia, ProofTarget::Cmyk("Newsprint".into())] {
+        ui.proof_setup = ProofSetup { preserve_rgb: matches!(target, ProofTarget::Rgb(_)), target, ..Default::default() };
+        let saved = serde_json::to_value(&ui).unwrap();
+        let kind = saved["proofSetup"]["target"]["kind"].as_str().unwrap();
+        assert!(EARLIER.contains(&kind), "{kind}");
+        let loaded = UiState::from_preferences_json(&serde_json::to_vec(&saved).unwrap()).unwrap();
+        assert_eq!(loaded.proof_setup, ui.proof_setup);
+    }
+    let mut saved = serde_json::to_value(&ui).unwrap();
+    for later in [json!({"target": {"kind": "fromALaterVersion"}}), json!({"device": "fromALaterVersion"}), json!(7)] {
+        saved["proofSetup"] = later.clone();
+        let loaded = UiState::from_preferences_json(&serde_json::to_vec(&saved).unwrap()).unwrap();
+        assert_eq!((loaded.proof_setup, loaded.ui_scale), (ProofSetup::default(), ui.ui_scale), "{later}");
+    }
+}

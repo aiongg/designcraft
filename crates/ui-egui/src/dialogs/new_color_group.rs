@@ -45,7 +45,9 @@ pub(crate) fn dialog(app: &DesignApp, fields: Value) -> Result<Dialog, String> {
     let st = app.session.active().ok_or("no document open")?;
     let doc = (st.uid, st.identity_epoch);
     let picked = app.ui.lists.swatches.keys_of(Some(doc)).iter().filter_map(RowKey::swatch);
-    let swatches: Vec<&str> = picked.filter(|n| st.doc.swatch(n).is_some_and(|w| !w.locked)).collect();
+    // A mixed ink group's swatches stay in it.
+    let can_go = |n: &&str| st.doc.swatch(n).is_some_and(|w| !w.locked) && st.doc.mixed_ink_group_of(n).is_none();
+    let swatches: Vec<&str> = picked.filter(can_go).collect();
     let items = has_objects(&st.selection);
     let source = match fields.get("source").and_then(Value::as_str) {
         Some(SWATCHES) if !swatches.is_empty() => SWATCHES,

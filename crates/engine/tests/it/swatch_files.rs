@@ -78,7 +78,7 @@ fn swatch(all: &[Made], i: usize) -> Swatch {
         },
         _ => SwatchValue::Color { color, color_type: if m.spot { ColorType::Spot } else { ColorType::Process } },
     };
-    Swatch { name: m.name.clone(), value, locked: false, named: !m.hidden, hidden: m.hidden, overprint: false, imported: false }
+    Swatch { name: m.name.clone(), value, locked: false, named: !m.hidden, hidden: m.hidden, overprint: false, imported: false, mixed: None }
 }
 
 /// The groups of a palette, the empty ones too.
@@ -113,6 +113,26 @@ fn doc(s: &Session) -> &Document {
 fn steps(s: &Session) -> usize {
     s.doc().unwrap().history.undo.len()
 }
+
+/// What differs from the document `was` with `count` undo steps.
+fn changes(s: &Session, was: &Document, count: usize) -> Vec<String> {
+    let mut out = Vec::new();
+    if steps(s) != count {
+        out.push(format!("{} undo steps, not {count}", steps(s)));
+    }
+    if doc(s).swatches != was.swatches {
+        out.push(format!("swatches {:?}, not {:?}", doc(s).swatches, was.swatches));
+    }
+    if doc(s).color_groups != was.color_groups {
+        out.push(format!("groups {:?}, not {:?}", doc(s).color_groups, was.color_groups));
+    }
+    if out.is_empty() && doc(s) != was {
+        out.push("another part of the document".to_string());
+    }
+    out
+}
+
+const NOTHING: [String; 0] = [];
 
 /// Numbers to three places: a file rounds the last digits of some.
 fn text(c: Color) -> String {
@@ -224,9 +244,9 @@ proptest! {
         only in prop::option::of(prop::collection::vec(any::<prop::sample::Index>(), 1..4)),
     ) {
         let mut s = session(&mine, false);
-        let was = doc(&s).clone();
+        let (was, count) = (doc(&s).clone(), steps(&s));
         let read = s.execute("swatch.read", &src.params).unwrap();
-        prop_assert_eq!((doc(&s), steps(&s)), (&was, 1), "reading changes nothing");
+        prop_assert_eq!(changes(&s, &was, count), NOTHING, "reading changes nothing");
 
         let chosen: BTreeSet<String> = match &only {
             Some(only) => only.iter().map(|i| src.offered[i.index(src.offered.len())].0.clone()).collect(),
@@ -289,9 +309,10 @@ proptest! {
             }
         }
 
-        prop_assert_eq!(steps(&s), if d == was { 1 } else { 2 });
+        let count = if d == was { count } else { count + 1 };
+        prop_assert_eq!(steps(&s), count);
         s.execute("swatch.load", &params).unwrap();
-        prop_assert_eq!((doc(&s), steps(&s)), (&d, if d == was { 1 } else { 2 }), "the same file again changes nothing");
+        prop_assert_eq!(changes(&s, &d, count), NOTHING, "the same file again changes nothing");
     }
 
     /// The colours saved, whichever are chosen, load into an empty document with their names, looks, order and
@@ -305,7 +326,7 @@ proptest! {
     ) {
         prop_assume!(!all.is_empty());
         let mut s = session(&all, true);
-        let was = doc(&s).clone();
+        let (was, count) = (doc(&s).clone(), steps(&s));
         let everything = names.is_none() && whole.is_none();
         let picked: BTreeSet<usize> = names.iter().flatten().map(|i| i.index(all.len())).collect();
         let whole_group = |g: usize| everything || whole.as_ref().is_some_and(|w| w.contains(&g));
@@ -319,7 +340,7 @@ proptest! {
             params["groups"] = json!(whole.iter().map(|&g| GROUP_NAMES[g]).collect::<Vec<_>>());
         }
         let saved = s.execute("swatch.save", &params);
-        prop_assert_eq!((doc(&s), steps(&s)), (&was, 1), "saving changes nothing");
+        prop_assert_eq!(changes(&s, &was, count), NOTHING, "saving changes nothing");
 
         let stored = |i: usize| matches!(was.swatch(&all[i].name).unwrap().value, SwatchValue::Color { .. });
         let mut order: Vec<usize> = (0..all.len()).filter(|&i| all[i].group.is_none() && takes(i) && stored(i)).collect();
@@ -351,7 +372,7 @@ proptest! {
         prop_assert_eq!(&read.color_groups, &expected);
 
         s.execute("swatch.load", &file).unwrap();
-        prop_assert_eq!((doc(&s), steps(&s)), (&was, 1), "its own colours are already there");
+        prop_assert_eq!(changes(&s, &was, count), NOTHING, "its own colours are already there");
     }
 }
 
@@ -376,7 +397,7 @@ fn refused_swatch_files_change_nothing() {
     std::fs::OpenOptions::new().write(true).open(path("Long.ase")).unwrap().set_len(33 << 20).unwrap();
     std::fs::create_dir(path("Folder.ase")).unwrap();
 
-    let was = doc(&s).clone();
+    let (was, count) = (doc(&s).clone(), steps(&s));
     let loads = [
         (json!({"path": path("Cut.ase")}), "cut short"),
         (json!({"path": path("Short.ase")}), "cut short"),
@@ -395,7 +416,7 @@ fn refused_swatch_files_change_nothing() {
     let mut refused = |id: &str, params: &Value, why: &str| {
         let e = s.execute(id, params).unwrap_err().to_string();
         assert!(e.contains(why), "{id} {params}: {e}");
-        assert_eq!((doc(&s), steps(&s)), (&was, 1), "{id} {params}");
+        assert_eq!(changes(&s, &was, count), NOTHING, "{id} {params}");
     };
     for (params, why) in &loads {
         refused("swatch.load", params, why);

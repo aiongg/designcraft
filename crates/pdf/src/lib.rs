@@ -75,9 +75,9 @@ mod transitions;
 pub use craft_pages::imposition::Binding;
 pub use export::{
     BlankCheck, BookletConflict, BookletKind, BookletOptions, BookletPart, BookletPlan, BookletSpread, ConflictCode, ConflictLevel, Face, GrayPage,
-    GuideLine, MAX_BOOKLET_PARTS, Mirror, RasterBudget, RasterPdf, RasterRows, RasterSpace, Sheet as PageSheet, drawn_children, drawn_graphics,
-    export_booklet, export_pdf, export_pdf_with_report, gray_pdf, is_monochrome, item_exported, layer_exported, merge_pdfs, page_guide_lines,
-    page_sheets, plan_booklet, print_color, sheet_spreads, sheets, shown_parent_items, write_booklet,
+    GuideLine, MAX_BOOKLET_PARTS, Mirror, OutputGuidance, RasterBudget, RasterPdf, RasterRows, RasterSpace, Sheet as PageSheet, SpotObject,
+    drawn_children, drawn_graphics, export_booklet, export_pdf, export_pdf_with_report, gray_pdf, is_monochrome, item_exported, layer_exported,
+    merge_pdfs, output_guidance, page_guide_lines, page_sheets, plan_booklet, print_color, sheet_spreads, sheets, shown_parent_items, write_booklet,
 };
 pub use marks::{mark_warnings, print_margins};
 pub use pdfx::{check_pdfx4, first_page_components, has_rgb_groups, make_pdfx4, pdfx_version, unembedded_font_names};
@@ -324,6 +324,9 @@ pub struct PdfOptions {
     /// Soft drop shadows are drawn in the inks of their own colour, not as RGB images of the objects:
     /// for a PDF that plates are made from. PDF/X-1a always does.
     pub ink_shadows: bool,
+    /// The intent every colour and image converts with into an Output destination, except an image
+    /// with an intent of its own; `None` takes the document's intents.
+    pub conversion_intent: Option<designcraft_color::cms::Intent>,
     /// Flate-compress content streams.
     pub compress: bool,
     /// Title for the metadata; `None` = the document title.
@@ -413,6 +416,7 @@ impl Default for PdfOptions {
             scope: ExportScope::default(),
             guides: PrintedGuides::default(),
             text_black: None,
+            conversion_intent: None,
             ink_shadows: false,
             compress: true,
             title: None,

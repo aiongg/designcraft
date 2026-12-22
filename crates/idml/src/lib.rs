@@ -15,7 +15,8 @@
 //! page rectangles from the page transforms and maps back.
 //!
 //! ## Supported subset
-//! Swatches (process/spot CMYK, RGB and Lab colours, tints, linear/radial gradients), paragraph,
+//! Swatches (process/spot CMYK, RGB and Lab colours, tints, linear/radial gradients, mixed inks and their
+//! groups), paragraph,
 //! character and object styles (with `BasedOn` and style groups), fonts, document preferences
 //! (page size, facing pages, bleed/slug, margins and columns including dragged column positions,
 //! units, grids), ruler guides, layers, sections,
@@ -34,7 +35,7 @@
 //! - Nested/GREP/line styles, bullets & numbering details (number format), OpenType
 //!   feature flags, paragraph borders, grid alignment, custom dashed stroke styles; column rule
 //!   stroke type and overprint.
-//! - Mixed inks, gradient stop opacity, gradient feather stops between the first and last, its
+//! - The series a mixed ink group was made with and its inks that are off, gradient stop opacity, gradient feather stops between the first and last, its
 //!   midpoints and highlight, directional feather angle, noise, choke and shape mode, stroke/fill/content transparency, EPS/PDF/AI placed graphics (imported as images when the data is available),
 //!   clipping paths, compound-path fill rules.
 //! - Placed PDFs: the page (`PageNumber`) and crop choice (`PDFCrop`) round-trip, and
@@ -93,6 +94,9 @@ pub struct Unwritten {
     pub ink_settings: usize,
     /// Spot swatches flagged as varnish: IDML has no place for the flag.
     pub varnishes: usize,
+    /// Mixed inks and mixed ink groups that lose something: an ink that is off with its percentage or, in a
+    /// damaged document, inks that can't be written.
+    pub mixed_inks: usize,
     /// Words the document's dictionary removes: not written, so they are spelled correctly again
     /// when the package is opened.
     pub removed_words: usize,
@@ -131,6 +135,7 @@ pub fn unwritten(d: &designcraft_doc::Document) -> Unwritten {
         output_settings: usize::from(output.pdf_export.is_some()) + usize::from(output.print.is_some()),
         ink_settings: unwritten_ink_settings(d) + unwritten_aliases(d) + usize::from(d.inks.use_lab_for_spots),
         varnishes: varnishes(d),
+        mixed_inks: unwritten_mixed_inks(d),
         removed_words: d.removed_words.len(),
         compose_using: !d.settings.compose_using.is_both(),
         presets: d.presets.0.values().map(Vec::len).sum(),
@@ -196,6 +201,12 @@ pub(crate) fn unwritten_ink_settings(d: &designcraft_doc::Document) -> usize {
 /// How many spot swatches are varnishes.
 pub(crate) fn varnishes(d: &designcraft_doc::Document) -> usize {
     d.inks.inks.iter().filter(|i| d.is_varnish(&i.name)).count()
+}
+
+/// How many mixed inks and mixed ink groups the IDML writer doesn't keep whole.
+fn unwritten_mixed_inks(d: &designcraft_doc::Document) -> usize {
+    let mixes = export::Mixes::of(d);
+    mixes.reduced + mixes.as_process
 }
 
 /// The IDML package mimetype (content of the first, stored `mimetype` entry).

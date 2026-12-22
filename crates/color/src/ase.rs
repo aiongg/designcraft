@@ -154,7 +154,16 @@ fn read_color(body: &mut Bytes) -> Result<Result<Swatch, AseSkipped>, AseError> 
     let color_type = if body.0.len() >= 2 && body.u16()? == 1 { ColorType::Spot } else { ColorType::Process };
     let named = !name.is_empty();
     let name = if named { name } else { value_name(color) };
-    Ok(Ok(Swatch { name, value: SwatchValue::Color { color, color_type }, locked: false, named, hidden: false, overprint: false, imported: false }))
+    Ok(Ok(Swatch {
+        name,
+        value: SwatchValue::Color { color, color_type },
+        locked: false,
+        named,
+        hidden: false,
+        overprint: false,
+        imported: false,
+        mixed: None,
+    }))
 }
 
 fn finite<const N: usize>(v: [f32; N]) -> Option<[f32; N]> {
@@ -263,6 +272,7 @@ mod tests {
             hidden: false,
             overprint: false,
             imported: false,
+            mixed: None,
         })
     }
 
