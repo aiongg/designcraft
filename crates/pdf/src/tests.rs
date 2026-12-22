@@ -3326,3 +3326,75 @@ fn a_fill_level_gets_its_own_group_and_the_stroke_stays_opaque() {
     let strokes: Vec<f32> = ops.iter().filter(|(op, _)| op == "stroke path").map(|(_, a)| *a).collect();
     assert!(!strokes.is_empty() && strokes.iter().all(|a| *a > 0.999), "the stroke stays opaque: {ops:?}");
 }
+
+/// Text As Black draws coloured and gradient text in black, and leaves [Paper] text, white text
+/// and everything that isn't text.
+#[test]
+fn text_black_changes_only_visible_text() {
+    let blue = Color::rgb(0.1, 0.2, 0.9);
+    let black = Color::cmyk(0.0, 0.0, 0.0, 1.0);
+    let doc = |swatch: &str| {
+        let mut d = doc_with_text("Link");
+        d.swatches.push(Swatch::color("Blue", blue));
+        d.swatches.push(Swatch::color("White", Color::rgb(1.0, 1.0, 1.0)));
+        let mut gradient = designcraft_color::Gradient::default();
+        gradient.stops[1].color = blue;
+        d.swatches.push(Swatch { name: "Fade".into(), value: SwatchValue::Gradient { gradient }, locked: false, named: true, hidden: false });
+        for style in &mut d.styles_mut().paragraph {
+            style.chars.fill = Some(swatch.into());
+        }
+        d
+    };
+    let export = |d: &Document, text_black| {
+        let opts = PdfOptions { text_black, created: Some(0), ..Default::default() };
+        uncompressed(d, opts)
+    };
+    for swatch in ["Blue", "Fade"] {
+        let d = doc(swatch);
+        assert_ne!(export(&d, Some(black)), export(&d, None), "{swatch} text changes");
+        // As text set in a plain 100% K swatch, which knocks out as this one does.
+        let mut plain = doc("K");
+        plain.swatches.push(Swatch::color("K", black));
+        assert_eq!(export(&d, Some(black)), export(&plain, None), "{swatch} text is black");
+    }
+    for swatch in ["White", designcraft_color::swatch::PAPER, designcraft_color::swatch::NONE] {
+        let d = doc(swatch);
+        assert_eq!(export(&d, Some(black)), export(&d, None), "{swatch} text stays");
+    }
+    // The art keeps its colour, and the black isn't converted into the destination.
+    let mut d = doc("Blue");
+    add_box(&mut d, Rect::new(36.0, 400.0, 136.0, 500.0), "Blue");
+    let output = convert(ColorConversion::Destination, Some(designcraft_color::cms::GENERIC_CMYK));
+    let s = uncompressed(&d, PdfOptions { text_black: Some(black), output, ..Default::default() });
+    assert!(s.contains("0 0 0 1 k"), "text in K alone");
+    let boxed = uncompressed(&d, PdfOptions { text_black: Some(black), ..Default::default() });
+    assert!(boxed.contains(" rg"), "the box is still RGB");
+}
+
+/// Into sRGB from another RGB working space, Convert to Destination converts RGB numbers and
+/// Preserve Numbers keeps them; CMYK becomes RGB with either.
+#[test]
+fn rgb_numbers_convert_or_stay_into_srgb() {
+    let mut d = doc_with_text("");
+    d.swatches.push(Swatch::color("Green", Color::rgb(0.2, 0.8, 0.4)));
+    add_box(&mut d, Rect::new(36.0, 36.0, 136.0, 136.0), "Green");
+    let adobe = designcraft_color::cms::ColorSettings { rgb: designcraft_color::cms::ADOBE_RGB.into(), ..Default::default() };
+    let cms = designcraft_color::cms::Cms::new(&adobe).unwrap();
+    let export = |d: &Document, conversion| {
+        let output = convert(conversion, Some(designcraft_color::cms::SRGB));
+        let opts = PdfOptions { output, compress: false, created: Some(0), ..Default::default() };
+        crate::export::export_pdf_with_cms(d, &Cache::new(), &opts, &cms).unwrap().bytes
+    };
+    let raw = {
+        let opts = PdfOptions { compress: false, created: Some(0), ..Default::default() };
+        String::from_utf8_lossy(&crate::export::export_pdf_with_cms(&d, &Cache::new(), &opts, &cms).unwrap().bytes).into_owned()
+    };
+    let fill = |s: &str| s.lines().find(|l| l.trim_end().ends_with(" rg")).map(str::to_string).expect("an RGB fill");
+    let kept = String::from_utf8_lossy(&export(&d, ColorConversion::PreserveNumbers)).into_owned();
+    let converted = String::from_utf8_lossy(&export(&d, ColorConversion::Destination)).into_owned();
+    assert_eq!(fill(&kept), fill(&raw), "the numbers stay");
+    assert_ne!(fill(&converted), fill(&raw), "the numbers convert");
+    d.swatches.push(Swatch::color("Ink", Color::cmyk(0.6, 0.3, 0.1, 0.05)));
+    add_box(&mut d, Rect::new(200.0, 36.0, 300.0, 136.0), "Ink");
+    assert!(!crate::default_cmyk::uses_device_cmyk(&export(&d, ColorConversion::PreserveNumbers)).unwrap());
+}

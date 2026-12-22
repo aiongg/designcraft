@@ -38,7 +38,8 @@
 //!   Numbers keeps CMYK numbers. A CMYK destination is the blending space and, in PDF/X only, the output intent. Grey
 //!   stays grey; placed PDF and SVG content and images that can't be decoded keep their own
 //!   colours, with a warning; PDF/A is left RGB, with a warning for a CMYK destination.
-//!   An sRGB destination (with either conversion) writes RGB only, in PDF/A too: CMYK colours and
+//!   An sRGB destination (with either conversion) writes RGB only, in PDF/A too: RGB colours in
+//!   another working space convert into sRGB, or keep their numbers with Preserve Numbers, CMYK colours and
 //!   rasters as RGB, spot colours and `[Registration]` as process colours, blending in RGB and no
 //!   CMYK profile, except what placed PDF and SVG content brings; PDF/X leaves it out with a warning.
 //! - **Text as real text:** the composed glyph runs are emitted with embedded, subsetted fonts and a
@@ -68,6 +69,7 @@ mod optional_content;
 mod pdfx;
 mod pdfx1a;
 mod svg_options;
+mod text_black;
 mod transitions;
 pub use export::{
     BookletKind, BookletOptions, GrayPage, RgbPage, booklet_pairs, drawn_children, drawn_graphics, export_booklet, export_pdf,
@@ -75,6 +77,7 @@ pub use export::{
 };
 pub use pdfx::{check_pdfx4, has_rgb_groups, make_pdfx4, pdfx_version};
 pub use pdfx1a::check_pdfx1a;
+pub use text_black::text_as_black;
 pub use transitions::{add_blend_space, add_catalog_entries, add_page_entries, add_transitions, first_page_ref};
 
 /// PDF standard to target.
@@ -212,7 +215,8 @@ pub fn check_output(o: &OutputSettings) -> Result<()> {
 }
 
 /// Whether Output converts into sRGB: the destination [`designcraft_color::cms::SRGB`] with
-/// either conversion (an RGB destination has no CMYK numbers to preserve).
+/// either conversion. Preserve Numbers keeps the numbers of RGB colours, Convert to Destination
+/// converts those of another RGB working space; CMYK becomes RGB either way.
 pub fn srgb_destination(o: &OutputSettings) -> bool {
     o.conversion != ColorConversion::None && o.destination.trim() == designcraft_color::cms::SRGB
 }
@@ -256,6 +260,10 @@ pub struct PdfOptions {
     /// Output: colour conversion to a CMYK destination or to sRGB, craft-pdf's settings model
     /// ([`check_output`] lists what this export honours).
     pub output: OutputSettings,
+    /// Text As Black: the black that text is drawn in instead of its own colour (see
+    /// [`text_as_black`] for the text this leaves alone), written as it is, without the Output
+    /// conversion. `None` keeps the text's colours.
+    pub text_black: Option<designcraft_color::Color>,
     /// Flate-compress content streams.
     pub compress: bool,
     /// Title for the metadata; `None` = the document title.
@@ -311,6 +319,7 @@ impl Default for PdfOptions {
             placeholder_graphics: false,
             font_subset_percent: 100.0,
             output: OutputSettings::default(),
+            text_black: None,
             compress: true,
             title: None,
             author: None,

@@ -15,7 +15,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Document Output Settings",
             [],
             None,
-            "{kind: pdfExport|print, settings?: object (the keys a document keeps of file.exportPdf (pdfExport) or file.print (print): spreads, bleed, marks, standard, compressImages, compression, output, flatten, tagged; pdfExport also media, fullScreen, bookmarksPanel, pageLayout, view; print also copies, collate, duplex, scaling, colorMode, grayscale, sequence, reverseOrder, sendData, outputResolution, fonts, asBitmap, bitmapResolution, pagesPerJob; each value one the command accepts), clear?: bool (remove them)} — output settings stored with the document, which file.exportPdf and file.print use with useDocumentSettings; without settings or clear, a query → {kind, settings: object|null}",
+            "{kind: pdfExport|print, settings?: object (the keys a document keeps of file.exportPdf (pdfExport) or file.print (print): spreads, bleed, marks, standard, compressImages, compression, output, flatten, tagged; pdfExport also media, fullScreen, bookmarksPanel, pageLayout, view; print also copies, collate, duplex, scaling, colorMode, textAsBlack, colorManagement, grayscale, sequence, reverseOrder, sendData, outputResolution, fonts, asBitmap, bitmapResolution, pagesPerJob; each value one the command accepts), clear?: bool (remove them)} — output settings stored with the document, which file.exportPdf and file.print use with useDocumentSettings; without settings or clear, a query → {kind, settings: object|null}",
             has_doc,
             output_settings
         ),
@@ -95,7 +95,7 @@ fn output_settings_plan(s: &Session, p: &Value) -> Result<OutputSettingsPlan> {
     let current = s.doc()?.doc.settings.output.get(kind).cloned();
     let new = match (settings, clear) {
         (Some(_), true) => return Err(bad(ID, "choose `settings` or `clear`")),
-        (Some(v), false) => Some(Some(from_params(kind, ID, v, Unknown::Refuse)?).filter(|o| !o.is_empty())),
+        (Some(v), false) => Some(Some(from_params(s, kind, ID, v, Unknown::Refuse)?).filter(|o| !o.is_empty())),
         (None, true) => Some(None),
         (None, false) => None,
     };
