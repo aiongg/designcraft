@@ -5,7 +5,7 @@
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 
-use designcraft_doc::{Document, Item, ItemId, PageId, ParentInfo, ParentOrigin, Spread, SpreadId, SpreadRef, StoryId};
+use designcraft_doc::{ButtonAction, Document, Item, ItemId, PageId, ParentInfo, ParentOrigin, Spread, SpreadId, SpreadRef, StoryId};
 use designcraft_geom::Vec2;
 
 use super::other_document::{adopt_layers, adopt_styles, walk_mut};
@@ -279,7 +279,8 @@ pub(super) fn bring(d: &mut Document, src: &Document, plan: &Plan, op: &mut Copi
 }
 
 /// Point the overrides of the objects of the `replaced` parents (each as it was, with its index) at their
-/// counterparts on what took their place; the others become ordinary objects. Returns how many did.
+/// counterparts on what took their place; the others become ordinary objects. Returns how many did. What else names such an
+/// object follows too ([`follow_named`]).
 fn follow_replaced(d: &mut Document, replaced: &[(Arc<Spread>, usize)]) -> usize {
     let (mut gone, mut kept) = (HashSet::new(), HashMap::new());
     for (old, at) in replaced {
@@ -308,7 +309,42 @@ fn follow_replaced(d: &mut Document, replaced: &[(Arc<Spread>, usize)]) -> usize
             detached += usize::from(it.overrides.is_none());
         },
     );
+    follow_named(d, &kept);
     detached
+}
+
+/// Buttons, live captions and articles that stay and name an object `kept` maps name its counterpart. One without a
+/// counterpart stays named, as after a deletion.
+fn follow_named(d: &mut Document, kept: &HashMap<ItemId, ItemId>) {
+    let follow = |id: &mut ItemId| *id = kept.get(id).copied().unwrap_or(*id);
+    let acts_on = |action: &ButtonAction| match action {
+        ButtonAction::ShowHide { targets } => targets.iter().any(|t| kept.contains_key(&t.id)),
+        ButtonAction::GoToState { object, .. } | ButtonAction::GoToNextState { object, .. } | ButtonAction::GoToPreviousState { object, .. } => {
+            kept.contains_key(object)
+        }
+        _ => false,
+    };
+    d.update_placed_items(
+        |it| {
+            it.live_caption.as_ref().is_some_and(|caption| kept.contains_key(&caption.source))
+                || it.button.iter().flat_map(|b| &b.events).flat_map(|e| &e.actions).any(|entry| acts_on(&entry.action))
+        },
+        |it| {
+            if let Some(caption) = &mut it.live_caption {
+                follow(&mut caption.source);
+            }
+            for entry in it.button.iter_mut().flat_map(|b| &mut b.events).flat_map(|e| &mut e.actions) {
+                match &mut entry.action {
+                    ButtonAction::ShowHide { targets } => targets.iter_mut().for_each(|t| follow(&mut t.id)),
+                    ButtonAction::GoToState { object, .. }
+                    | ButtonAction::GoToNextState { object, .. }
+                    | ButtonAction::GoToPreviousState { object, .. } => follow(object),
+                    _ => {}
+                }
+            }
+        },
+    );
+    d.articles.iter_mut().flat_map(|article| &mut article.items).for_each(follow);
 }
 
 /// The `conflicts` parameter: what happens to a parent the document already has. `None`: the command refuses it.
@@ -394,10 +430,11 @@ impl Incoming {
         let plan = self.plan(&st.doc, conflicts.unwrap_or(Clash::Rename));
         let mut op = CopiedFieldNames::from_source(CopySource::other(&self.src, path, st.path.as_deref()));
         s.edit(|d, sel| {
+            let before = d.styles.clone();
             let stories = adopt_layers(d, &mut self.src, &[], &plan.ids());
             let variables = crate::cmd::variables::adopt(d, &mut self.src, &stories, id)?;
             let brought = bring(d, &self.src, &plan, &mut op)?;
-            let mut said = adopt_styles(d, &self.src, &brought.objects(d), &variables, id)?;
+            let mut said = adopt_styles(d, &self.src, &before, (&brought.objects(d), &variables), id)?;
             let mut copied: Vec<StoryId> = brought.stories.keys().copied().collect();
             copied.sort_by_key(|story| story.0);
             said.extend(copied.iter().filter_map(|story| warnings.get(story)).flatten().cloned());
