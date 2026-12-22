@@ -776,13 +776,7 @@ impl Document {
     }
 
     /// [`Self::insert_pages`] as a step of a command, with the objects' pages before it.
-    pub fn insert_pages_owned(
-        &mut self,
-        owners: &PageOwners,
-        after: Option<usize>,
-        count: usize,
-        parent: Option<SpreadId>,
-    ) -> Result<Vec<PageId>> {
+    pub fn insert_pages_owned(&mut self, owners: &PageOwners, after: Option<usize>, count: usize, parent: Option<SpreadId>) -> Result<Vec<PageId>> {
         if count == 0 {
             return Ok(vec![]);
         }

@@ -1033,7 +1033,7 @@ How to read an entry:
 **Select All** · menu: Edit · shortcut: `Cmd+A`
 
 ```text
-{} — all items on the active spreads, or all text in the story
+{} — all items on the active spreads (in a window, not those on hidden spreads it doesn't show), or all text in the story
 ```
 
 ### `edit.stepAndRepeat`
@@ -1149,7 +1149,7 @@ How to read an entry:
 **Export Layouts and Versions…** · menu: File
 
 ```text
-{job?: {layouts?: [layout names] (default all), combine?: bool (PDF: all the layouts in one file), fileName?: "{document} - {layout}" (also {version}, {date}), versions: [{name, format: pdf|png|jpeg, bleed?, marks?: {crop?, bleed?, pageInfo?}, standard?: none|x4|a2b, spreads?, compressImages?, ppi?: 150, quality?: 85}], folders?: bool (default true: a folder per version)}, preset?: name (instead of or under `job`; also `preset.*` with kind `exportJob`), dir?: folder to write into, dryRun?: bool (list the files only), date?: "YYYY-MM-DD" (for {date})} → {files: [{path, version, layout, pages, bytes, base64? (no dir)}], warnings}
+{job?: {layouts?: [layout names] (default all), combine?: bool (PDF: all the layouts in one file), fileName?: "{document} - {layout}" (also {version}, {date}), versions: [{name, format: pdf|png|jpeg, bleed?, marks?: {crop?, bleed?, pageInfo?}, standard?: none|x4|a2b, spreads?, compressImages?, ppi?: 150, quality?: 85}], folders?: bool (default true: a folder per version)}, preset?: name (instead of or under `job`; also `preset.*` with kind `exportJob`), dir?: folder to write into, dryRun?: bool (list the files only), date?: "YYYY-MM-DD" (for {date})} → {files: [{path, version, layout, pages, bytes, base64? (no dir)}], warnings, skippedHidden? (how many pages on hidden spreads were left out)}
 ```
 
 ### `file.exportEpub`
@@ -1157,7 +1157,7 @@ How to read an entry:
 **Export EPUB (Reflowable)…** · menu: File
 
 ```text
-{path?, title?, author?, language?: "en", identifier?: str (dc:identifier; a stable urn:uuid by default), coverImage?: path (a PNG or JPEG as the cover), tocTitle?: str (the table of contents' title; from the language by default), cover?: bool (the first page as the cover image), embedFonts?: bool (package the stylesheet's fonts whose licence allows it, whole files), split?: "off"|"exportTags"|{style: name} (Split Document for this export, not stored; the document's `document.epubSplit` by default), fixedLayout?: bool (pre-paginated: each page as an image with its text)} → {path, bytes, warnings} (no path: {base64, bytes, warnings}); warnings name images without alt text, exported as decorative, and fonts that could not be embedded
+{path?, title?, author?, language?: "en", identifier?: str (dc:identifier; a stable urn:uuid by default), coverImage?: path (a PNG or JPEG as the cover), tocTitle?: str (the table of contents' title; from the language by default), cover?: bool (the first page as the cover image), embedFonts?: bool (package the stylesheet's fonts whose licence allows it, whole files), split?: "off"|"exportTags"|{style: name} (Split Document for this export, not stored; the document's `document.epubSplit` by default), fixedLayout?: bool (pre-paginated: each page as an image with its text)} → {path, bytes, warnings} (no path: {base64, bytes, warnings}); warnings name images without alt text, exported as decorative, and fonts that could not be embedded; skippedHidden: how many pages on hidden spreads were left out, when there are any (a story that is also on a visible spread is written whole)
 ```
 
 ### `file.exportFixedEpub`
@@ -1165,7 +1165,7 @@ How to read an entry:
 **Export EPUB (Fixed Layout)…** · menu: File
 
 ```text
-{path?, title?, author?, language?} — pre-paginated EPUB → {path, bytes, pages, warnings} (no path: {base64, bytes, pages, warnings}); warnings name the button actions it doesn't carry
+{path?, title?, author?, language?} — pre-paginated EPUB → {path, bytes, pages, warnings} (no path: {base64, bytes, pages, warnings}); warnings name the button actions it doesn't carry; skippedHidden: how many pages on hidden spreads were left out, when there are any
 ```
 
 ### `file.exportHtml`
@@ -1173,7 +1173,7 @@ How to read an entry:
 **Export HTML…** · menu: File
 
 ```text
-{path?, title?, language?} — one self-contained page (styles inline, images embedded), stories and graphics in reading order → {path, bytes, warnings} (no path: {text, bytes, warnings})
+{path?, title?, language?} — one self-contained page (styles inline, images embedded), stories and graphics in reading order → {path, bytes, warnings} (no path: {text, bytes, warnings}); skippedHidden: how many pages on hidden spreads were left out, when there are any (a story that is also on a visible spread is written whole)
 ```
 
 ### `file.exportIdml`
@@ -1213,7 +1213,7 @@ How to read an entry:
 **Export PowerPoint…** · menu: File
 
 ```text
-{path?, pages?: "1-3,5" | [1,3] (1-based positions; default all), pageNumbering?: absolute|section (how a string `pages` names pages: absolute, the default, by position; section, as the page box names them: page names such as ii, Prefix:N for page N of the section with that prefix, a prefix alone for its whole section, +n for the n-th page whatever its name; names match without case and Prefix:N- ends with that section), lineBreaks?: keep|reflow (keep: DesignCraft's lines, spacing and leading; reflow: one box per frame, PowerPoint sets the lines), rasterize?: bool (default true: objects PowerPoint can't show — placed PDF/EPS, type on a path, some effects — go in as 300 ppi images), embedFonts?: bool (default false, as PowerPoint's own save does; true embeds the TrueType fonts whose licences allow it), title?, author?} — every page as a slide of editable shapes, pictures, text boxes and tables → {path, bytes, slides, warnings} (no path: {base64, …})
+{path?, pages?: "1-3,5" | [1,3] (1-based positions; default all), pageNumbering?: absolute|section (how a string `pages` names pages: absolute, the default, by position; section, as the page box names them: page names such as ii, Prefix:N for page N of the section with that prefix, a prefix alone for its whole section, +n for the n-th page whatever its name; names match without case and Prefix:N- ends with that section), lineBreaks?: keep|reflow (keep: DesignCraft's lines, spacing and leading; reflow: one box per frame, PowerPoint sets the lines), rasterize?: bool (default true: objects PowerPoint can't show — placed PDF/EPS, type on a path, some effects — go in as 300 ppi images), embedFonts?: bool (default false, as PowerPoint's own save does; true embeds the TrueType fonts whose licences allow it), title?, author?} — every page as a slide of editable shapes, pictures, text boxes and tables → {path, bytes, slides, warnings} (no path: {base64, …}); skippedHidden: how many pages on hidden spreads were left out, when there are any
 ```
 
 ### `file.exportPresets`
@@ -2015,7 +2015,7 @@ How to read an entry:
 **Select All on Layer**
 
 ```text
-{id}
+{id} — in a window, not the objects on hidden spreads it doesn't show
 ```
 
 ### `layer.set`
@@ -2106,6 +2106,14 @@ How to read an entry:
 
 ```text
 {width?, height?, pages?: count, startPage?: n, facingPages?, binding?: leftToRight|rightToLeft, intent?: print|web|mobile, margins?: n | {top, bottom, inside, outside} (every page and parent page), bleed?, slug?: n | [top, bottom, inside, outside], adjustLayout?: bool (objects and ruler guides follow the new page size, margins and bleed by the rules of layout.adjustment; default: whether those are enabled, for a change of size, margins or facing pages; without it they keep their distance from their page's edge), adjustFontSize?, fontSizeLimits?, minFontSize?, maxFontSize?, adjustLockedContent? (as for layout.adjust)} → the document setup (margins: the first page's), and adjusted? (as for layout.adjust)
+```
+
+### `layout.documentShuffle`
+
+**Allow Document Pages to Shuffle**
+
+```text
+{allow: bool} → {spreads, regrouped: how many spreads hold other pages than before} — off: every spread keeps its pages, and so do the spreads added later; on: all pages regroup
 ```
 
 ### `layout.marginsAndColumns`
@@ -2201,7 +2209,7 @@ How to read an entry:
 **Insert Pages…** · menu: Layout › Pages · shortcut: `Cmd+Shift+P`
 
 ```text
-{count?: 1 (1 to 9999), after?: 0-based page index (default: the last page; past it: at the end), before?: 0-based page index (instead of `after`; 0: at the start), parent?: id|"A-Parent"|"A"|null (default: the parent of the page they follow, or of the first page)}
+{count?: 1 (1 to 9999), after?: 0-based page index (default: the last page; past it: at the end), before?: 0-based page index (instead of `after`), parent?: id|"A-Parent"|"A"|null (default: the parent of the page they follow, or of the first page), join?: bool (default true: next to a page named by `after` or `before` in a spread that doesn't shuffle, they go into that spread, up to 10 pages; false: after or before the whole spread, so `before` 0 is the start of the document)}
 ```
 
 ### `layout.pages.move`
@@ -2209,7 +2217,7 @@ How to read an entry:
 **Move Pages…** · menu: Layout › Pages
 
 ```text
-{from, to} or {pages: [0-based page indices], before?: 0..=pageCount, after?: 0-based page index, to?: final start index}
+{from, to} or {pages: [0-based page indices], before?: 0..=pageCount, after?: 0-based page index, to?: final start index} — a spread moved with all its pages stays together; a page that leaves a spread that doesn't shuffle becomes a spread of its own. A place inside such a spread is refused (`layout.pages.toSpread` adds pages there)
 ```
 
 ### `layout.pages.moveToDocument`
@@ -2220,12 +2228,20 @@ How to read an entry:
 {pages: [0-based page indices] | 1-based range string ("1-3, 5", "all"), document: index of the open document they go to (not this one), before?: 0-based page index of that document (0: at the start), after?: 0-based page index of that document (neither: at the end), deleteAfterMoving?: bool (default true; false copies them)} → {document, page: the first of them there (0-based), pages: how many, droppedActions?: button actions the copies lost because what they act on stayed in this document, warnings?: [the shortcuts of incoming cell and table styles that were not kept]} — with their objects, and the styles, swatches, graphics, layers and parents those use that the other document lacks (one of the same name there is used as it is; an incoming cell or table style loses a shortcut that is not a valid chord, or that a style there or an earlier incoming style holds); an undo step in each document
 ```
 
+### `layout.pages.splitPage`
+
+**Split Page from Spread**
+
+```text
+{page: 1-based} → {page: its new number (1-based), spreads} — a page of a spread that doesn't shuffle becomes a spread of its own right after it, with its side, objects and ruler guides; facing pages only. A page of a hidden spread is visible afterwards
+```
+
 ### `layout.pages.splitSpread`
 
 **Split Spread into Single Pages** · menu: Layout › Pages
 
 ```text
-{spread?: 0-based, page?: 1-based page (its spread, instead of `spread`)} → {spreads} — every page of the spread becomes a spread of its own, keeping its side, margins, objects and ruler guides; facing pages stay on, and the new spreads stop shuffling. PDF export of pages then has the bleed on all four sides
+{spread?: 0-based, page?: 1-based page (its spread, instead of `spread`)} → {spreads} — every page of the spread becomes a spread of its own, keeping its side, margins, objects and ruler guides; facing pages stay on, and the new spreads stop shuffling; those of a hidden spread stay hidden. PDF export of pages then has the bleed on all four sides
 ```
 
 ### `layout.pages.toSpread`
@@ -2233,7 +2249,7 @@ How to read an entry:
 **Add Page to Spread** · menu: Layout › Pages
 
 ```text
-{page (1-based), spread (0-based)} — the page joins that spread (up to 10 pages; the spread stops shuffling)
+{page?: 1-based, pages?: [1-based] (instead of `page`), spread: 0-based, at?: place in the spread, 0-based (default: the end)} → {spreads} — the pages join that spread in document order (up to 10 pages). `pages` needs a spread that doesn't shuffle; with `page` the spread stops shuffling
 ```
 
 ### `layout.parentPageSize`
@@ -2329,7 +2345,15 @@ How to read an entry:
 **Allow Selected Spread to Shuffle** · menu: Layout › Pages
 
 ```text
-{spread (0-based), allow: bool} — off keeps the spread's pages together when pages are added or removed
+{spreads?: [0-based], pages?: [1-based] (their spreads, instead of `spreads`), spread?: 0-based (one spread; default 0), allow?: bool (default true)} → {allow, spreads} — off keeps each spread's pages together when pages are added, moved or removed; on regroups them with the pages around them
+```
+
+### `layout.spreadVisibility`
+
+**Hide or Unhide Spread**
+
+```text
+{spreads?: [0-based], pages?: [1-based] (their spreads, instead of `spreads`), hidden: bool} → {changed: how many spreads changed, visible: how many are shown, hidden: [0-based indices of the hidden spreads]} — a hidden spread stays in the document with its page numbers, but is left out of exports, print and Presentation; one spread always stays visible. Facing pages that shuffle can regroup, as hidden pages share spreads only with hidden ones
 ```
 
 ## library

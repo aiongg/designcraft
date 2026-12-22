@@ -432,16 +432,8 @@ pub(super) fn stops(app: &mut DesignApp, abs: usize, goal: Goal) -> bool {
         return true;
     }
     let serial = app.hidden_spreads.raised.wrapping_add(1);
-    let alert = app.session.active().and_then(|st| {
-        Some(Alert {
-            uid: st.uid,
-            page: st.doc.page(abs)?.id,
-            goal,
-            serial,
-            announced: false,
-            focused: false,
-        })
-    });
+    let alert =
+        app.session.active().and_then(|st| Some(Alert { uid: st.uid, page: st.doc.page(abs)?.id, goal, serial, announced: false, focused: false }));
     app.hidden_spreads.raised = serial;
     app.hidden_spreads.alert = alert;
     true
