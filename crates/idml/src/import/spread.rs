@@ -189,7 +189,7 @@ impl<'r> Importer<'r> {
                 p.parent = None;
             }
         }
-        let flatten = if master { None } else { flattening(model_spread) };
+        let flatten = if master { None } else { self.flattening(model_spread) };
         Spread { id, pages: out_pages, items: items.into(), parent, allow_shuffle: model_spread.allow_shuffle(), hidden: false, flatten }
     }
 
@@ -315,30 +315,50 @@ impl<'r> Importer<'r> {
     }
 }
 
-/// How the spread is flattened when it doesn't follow the output's preset. Custom settings it
-/// doesn't state are the defaults, and those out of range are brought into it.
-fn flattening(spread: &craft_idml::model::Spread) -> Option<designcraft_doc::SpreadFlatten> {
-    use designcraft_doc::{FlattenerSettings, SpreadFlatten};
-    match spread.values.prop("FlattenerOverride")?.trim() {
-        "None" => Some(SpreadFlatten::None),
-        "Custom" => {
-            let mut settings = FlattenerSettings::default();
-            let own = spread.children.iter().find_map(|child| match child {
-                craft_idml::model::SpreadChild::Other(el) if el.local() == "FlattenerPreference" => Some(crate::xml::from_craft(el.clone())),
-                _ => None,
-            });
-            if let Some(own) = own {
-                let ppi = |key: &str| own.num(key).map(|v| (v.round() as u32).clamp(FlattenerSettings::MIN_PPI, FlattenerSettings::MAX_PPI));
-                settings.line_art_ppi = ppi("LineArtAndTextResolution").unwrap_or(settings.line_art_ppi);
-                settings.gradient_ppi = ppi("GradientAndMeshResolution").unwrap_or(settings.gradient_ppi);
-                settings.raster_vector_balance =
-                    own.num("RasterVectorBalance").map_or(settings.raster_vector_balance, |v| (v.round() as u32).min(100));
-                settings.clip_complex_regions = own.boolean("ClipComplexRegions").unwrap_or(settings.clip_complex_regions);
-                settings.outline_strokes = own.boolean("ConvertAllStrokesToOutlines").unwrap_or(settings.outline_strokes);
-                settings.outline_text = own.boolean("ConvertAllTextToOutlines").unwrap_or(settings.outline_text);
+impl Importer<'_> {
+    /// How the spread is flattened when it doesn't follow the output's preset. Only
+    /// `FlattenerOverride` tells: a spread that follows it can have a `FlattenerPreference` too.
+    /// Custom settings it doesn't state are the defaults. One that can't be held is brought into its
+    /// range, or is the default when it is no number, and a warning says so.
+    fn flattening(&mut self, spread: &craft_idml::model::Spread) -> Option<designcraft_doc::SpreadFlatten> {
+        use designcraft_doc::{FlattenerSettings, SpreadFlatten};
+        let id = spread.values.get("Self").unwrap_or_default().to_string();
+        match spread.values.prop("FlattenerOverride")?.trim() {
+            "Default" => None,
+            "None" => Some(SpreadFlatten::None),
+            "Custom" => {
+                let mut settings = FlattenerSettings::default();
+                let own = spread.children.iter().find_map(|child| match child {
+                    craft_idml::model::SpreadChild::Other(el) if el.local() == "FlattenerPreference" => Some(crate::xml::from_craft(el.clone())),
+                    _ => None,
+                });
+                if let Some(own) = own {
+                    let ppi = (FlattenerSettings::MIN_PPI, FlattenerSettings::MAX_PPI);
+                    for (key, setting, (low, high)) in [
+                        ("LineArtAndTextResolution", &mut settings.line_art_ppi, ppi),
+                        ("GradientAndMeshResolution", &mut settings.gradient_ppi, ppi),
+                        ("RasterVectorBalance", &mut settings.raster_vector_balance, (0, 100)),
+                    ] {
+                        let Some(stated) = own.prop(key) else { continue };
+                        // `as` saturates, and the clamp follows.
+                        let read = own.num(key).map(|v| v.round());
+                        *setting = read.map_or(*setting, |v| (v as u32).clamp(low, high));
+                        if read != Some(f64::from(*setting)) {
+                            let stated: String = stated.trim().chars().take(20).collect();
+                            self.warnings.push(format!("spread {id}: {key} {stated} is not a number from {low} to {high}; {setting} is used"));
+                        }
+                    }
+                    settings.clip_complex_regions = own.boolean("ClipComplexRegions").unwrap_or(settings.clip_complex_regions);
+                    settings.outline_strokes = own.boolean("ConvertAllStrokesToOutlines").unwrap_or(settings.outline_strokes);
+                    settings.outline_text = own.boolean("ConvertAllTextToOutlines").unwrap_or(settings.outline_text);
+                }
+                Some(SpreadFlatten::Custom { settings })
             }
-            Some(SpreadFlatten::Custom { settings })
+            other => {
+                let other: String = other.chars().take(20).collect();
+                self.warnings.push(format!("spread {id}: the flattener override {other} is not known; the output's preset applies"));
+                None
+            }
         }
-        _ => None,
     }
 }
