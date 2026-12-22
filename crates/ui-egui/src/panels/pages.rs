@@ -7,8 +7,9 @@ use designcraft_doc::{Document, PageId};
 use egui::Color32;
 use serde_json::json;
 
-pub(crate) use self::added::{active_page, add_page, duplicate_page, settle_added};
+pub(crate) use self::added::{active_page, add_page, chosen_pages, duplicate_page, settle_added};
 use self::menu::{Act, MenuEntry, empty_entries, layout_entries, page_entries, parent_menu_entries, select_by_name_entries};
+pub(crate) use self::moved::settle_moved;
 pub(crate) use self::names::NamedList;
 use self::names::{ByName, Naming};
 pub(crate) use self::parent_acts::activate as activate_parent_command;

@@ -17,7 +17,7 @@ fn home(doc: &Document, id: PageId) -> Option<&Spread> {
 }
 
 /// Settles the panel after a command moved `pages`, absolute indices in `was`, the document before it.
-pub(super) fn settle_moved(app: &mut DesignApp, was: &Document, pages: &[usize]) {
+pub(crate) fn settle_moved(app: &mut DesignApp, was: &Document, pages: &[usize]) {
     let ids: Vec<PageId> = pages.iter().filter_map(|abs| was.page(*abs)).map(|page| page.id).collect();
     let Some(first) = ids.first().copied() else { return };
     let Some(now) = app.session.active().map(|st| st.doc.clone()) else { return };

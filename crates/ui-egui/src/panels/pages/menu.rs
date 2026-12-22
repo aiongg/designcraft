@@ -81,10 +81,10 @@ impl Act {
                 crate::dialogs::open_insert_pages(app, page);
             }
             Act::MovePages(pages) => {
-                crate::dialogs::open_move_pages(app, pages);
+                crate::dialogs::framework::page_forms::open_move(app, &pages);
             }
             Act::MovePagesToDocument(pages) => {
-                crate::dialogs::open_move_pages_to_document(app, pages);
+                crate::dialogs::framework::page_forms::open_move_to_document(app, &pages);
             }
             Act::DuplicatePage { page, at_end } => {
                 let params = if at_end { json!({"page": page, "atEnd": true}) } else { json!({"page": page}) };

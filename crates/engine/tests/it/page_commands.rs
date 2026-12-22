@@ -257,7 +257,7 @@ fn pages_move_by_range_and_by_name() {
     let old = ids(&s);
     s.execute("layout.pages.move", &json!({"pages": "b", "pageNumbering": "section", "before": 6})).unwrap();
     assert_eq!(order(&s, &old), [1, 2, 3, 4, 6, 5]);
-    refused(&mut s, "layout.pages.move", json!({"pages": "b", "before": 0}), "b");
+    refused(&mut s, "layout.pages.move", json!({"pages": "b", "before": 0}), "page `b`");
     refused(&mut s, "layout.pages.move", json!({"pages": "z", "pageNumbering": "section", "before": 0}), "page `z` does not exist");
     refused(&mut s, "layout.pages.move", json!({"pages": "5-2", "before": 0}), "backwards");
     refused(&mut s, "layout.pages.move", json!({"pages": "1,".repeat(10_000), "before": 0}), "layout.pages.move");

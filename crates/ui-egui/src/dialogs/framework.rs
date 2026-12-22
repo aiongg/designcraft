@@ -278,6 +278,7 @@ pub(crate) fn form(id: &str) -> Option<Form> {
         "pagesPanelOptions" => Some(simple_forms::PAGES_PANEL_OPTIONS),
         "newParent" => Some(simple_forms::NEW_PARENT),
         "parentOptions" => Some(simple_forms::PARENT_OPTIONS),
+        page_forms::MOVE => Some(page_forms::MOVE_FORM),
         parent_forms::MOVE => Some(parent_forms::MOVE_FORM),
         parent_forms::MOVE_ALERT | parent_forms::LOAD_ALERT => Some(parent_forms::ALERT_FORM),
         "insertTable" => Some(super::table_forms::INSERT),

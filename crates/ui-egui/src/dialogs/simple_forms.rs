@@ -357,11 +357,7 @@ fn insert_pages(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bool
     let doc = app.session.active()?.doc.clone();
     let mut parents = vec![(String::new(), tr(app, "[None]"))];
     parents.extend(doc.parents.iter().map(|p| (p.id.0.to_string(), p.parent.as_ref().map(|i| i.label()).unwrap_or_default())));
-    let wheres: Vec<(String, String)> =
-        [("after", "After Page"), ("before", "Before Page"), ("start", "At Start of Document"), ("end", "At End of Document")]
-            .into_iter()
-            .map(|(value, caption)| (value.to_owned(), tr(app, caption)))
-            .collect();
+    let wheres = super::page_forms::PLACES.map(|(value, caption)| (value.to_owned(), tr(app, caption)));
     let (title, count_label, insert, parent) = (tr(app, "Insert Pages"), tr(app, "Pages:"), tr(app, "Insert:"), tr(app, "Parent:"));
     let count = d.n("count").unwrap_or(1.0).clamp(1.0, 9999.0) as u32;
     FieldGroup::new(title).show(ui, |ui, _| {
@@ -1709,6 +1705,11 @@ mod tests {
                 app
             }),
             Box::new(|| parent_dialog().0),
+            Box::new(|| {
+                let mut app = app_of(3);
+                crate::dialogs::framework::page_forms::open_move(&mut app, &[1]);
+                app
+            }),
         ];
         for open_dialog in opened {
             let app = open_dialog();

@@ -24,10 +24,15 @@ pub(crate) fn add_page(app: &mut DesignApp, after: usize) {
 /// Why Duplicate Page can't run on several pages.
 pub(super) const ONE_PAGE: &str = "Select one page, or use Duplicate Spread";
 
-/// Duplicate Page where no page is named (Quick Apply, a shortcut): the selected page, else the current one.
-pub(crate) fn duplicate_page(app: &mut DesignApp) {
+/// The pages a page command of the menus acts on: the selected ones, else the current page.
+pub(crate) fn chosen_pages(app: &DesignApp) -> Vec<usize> {
     let picked = app.session.active().and_then(|st| explicit_selection(app, &st.doc)).filter(|pages| !pages.is_empty());
-    let pages = picked.unwrap_or_else(|| crate::canvas::current_page(app).into_iter().collect());
+    picked.unwrap_or_else(|| crate::canvas::current_page(app).into_iter().collect())
+}
+
+/// Duplicate Page where no page is named (Quick Apply, a shortcut).
+pub(crate) fn duplicate_page(app: &mut DesignApp) {
+    let pages = chosen_pages(app);
     if let [page] = pages.as_slice() {
         let _ = app.run("layout.pages.duplicatePage", json!({"page": page}));
     } else {

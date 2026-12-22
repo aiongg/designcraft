@@ -605,36 +605,6 @@ pub(crate) fn open_apply_parent(app: &mut DesignApp, pages: &[usize]) {
     app.ui.dialog = Some(d);
 }
 
-/// Move Pages…, bound to the active document identity and page order when the dialog opened.
-pub(crate) fn open_move_pages(app: &mut DesignApp, pages: Vec<usize>) {
-    let params = if pages.len() > 1 {
-        json!({"pages": pages})
-    } else {
-        let page = pages.first().copied().unwrap_or(0);
-        json!({"from": page, "to": page})
-    };
-    let mut dialog = Dialog::new("cmd:layout.pages.move", params);
-    dialog.move_pages_source = app.session.active().map(MovePagesSource::capture);
-    app.ui.dialog = Some(dialog);
-}
-
-/// Move Pages to Document…: the pages, going to the first other open document, bound to the active
-/// document and its page order as Move Pages… is.
-pub(crate) fn open_move_pages_to_document(app: &mut DesignApp, pages: Vec<usize>) {
-    let active = app.session.active_index();
-    let pages_text = app.session.active().map(|st| format_page_range(&st.doc, &pages, PageNumbering::Absolute)).unwrap_or_default();
-    let Some(uid) = app.session.documents().iter().enumerate().find(|(i, _)| Some(*i) != active).map(|(_, st)| st.uid) else {
-        // Quick Apply and the shortcut list offer the command with one document open.
-        let message = crate::i18n::tr(&app.ui.language, "Open another document to move pages to it.").to_string();
-        app.status(message);
-        return;
-    };
-    let params = json!({"pages": pages_text, DOCUMENT_UID: uid, "deleteAfterMoving": true});
-    let mut dialog = Dialog::new(&format!("cmd:{MOVE_PAGES_TO_DOCUMENT}"), params);
-    dialog.move_pages_source = app.session.active().map(MovePagesSource::capture);
-    app.ui.dialog = Some(dialog);
-}
-
 /// Give `p` the index of the document the draft `d` picked by uid, if it picked one; false when
 /// that document has closed since.
 fn pass_picked_document(app: &DesignApp, d: &Dialog, p: &mut Map<String, Value>) -> bool {
@@ -3799,6 +3769,7 @@ pub(crate) fn dialog_title(app: &DesignApp, d: &Dialog) -> String {
         "importOptions" => crate::i18n::tr(&app.ui.language, "Import Options"),
         "spreadsheetImportOptions" => crate::i18n::tr(&app.ui.language, "Spreadsheet Import Options"),
         "loadStyles" => crate::i18n::tr(&app.ui.language, "Load Styles"),
+        framework::page_forms::MOVE => crate::i18n::tr(&app.ui.language, "Move Pages"),
         framework::parent_forms::LOAD_ALERT => crate::i18n::tr(&app.ui.language, "Load Parent Page Alert"),
         framework::parent_forms::MOVE | framework::parent_forms::MOVE_ALERT => crate::i18n::tr(&app.ui.language, "Move Parent"),
         "fittingOptions" => crate::i18n::tr(&app.ui.language, "Frame Fitting Options"),
@@ -5573,6 +5544,7 @@ fn confirm_part5(app: &mut DesignApp, d: Dialog) -> Result<Value, String> {
             crate::menus::save_then(app, close)
         }
         "loadStyles" => framework::style_forms::confirm_load(app, d),
+        framework::page_forms::MOVE => framework::page_forms::confirm_move(app, d),
         framework::parent_forms::MOVE | framework::parent_forms::MOVE_ALERT => framework::parent_forms::confirm_move(app, d),
         framework::parent_forms::LOAD_ALERT => {
             // Into the document the dialog was opened for, made active again; refused if it has closed.
@@ -5876,9 +5848,7 @@ fn confirm_part6(app: &mut DesignApp, d: Dialog) -> Result<Value, String> {
                 p.insert("latex".into(), json!(v.trim()));
             }
             let picked_closed = !pass_picked_document(app, &d, &mut p);
-            let move_pages_stale = [MOVE_PAGES_TO_DOCUMENT, "layout.pages.move"].contains(&cid)
-                && d.move_pages_source.as_ref().is_some_and(|src| !app.session.active().is_some_and(|st| src.matches(st)));
-            let r = match command_form_refusal(app, &d, index_source, &p, picked_closed, move_pages_stale) {
+            let r = match command_form_refusal(app, &d, index_source, &p, picked_closed) {
                 Some(refusal) => Err(refusal),
                 None => app.run(cid, Value::Object(p)),
             };
@@ -5896,15 +5866,13 @@ fn confirm_part6(app: &mut DesignApp, d: Dialog) -> Result<Value, String> {
 }
 
 /// Why a generic command form's OK is refused before the command runs, if it is: the text selection
-/// an index reference was opened on changed, its topic is empty, the document picked has closed, or
-/// the pages of a Move Pages form changed.
+/// an index reference was opened on changed, its topic is empty, or the document picked has closed.
 fn command_form_refusal(
     app: &DesignApp,
     d: &Dialog,
     index_source: Option<&Value>,
     p: &Map<String, Value>,
     picked_closed: bool,
-    move_pages_stale: bool,
 ) -> Option<String> {
     let tr = |text: &str| crate::i18n::tr(&app.ui.language, text).to_string();
     if index_source.is_some() && index_source != index_reference_source(app).as_ref() {
@@ -5916,8 +5884,6 @@ fn command_form_refusal(
         Some(tr("Enter a topic for this page reference."))
     } else if picked_closed {
         Some(tr("The document you picked was closed. Choose another."))
-    } else if move_pages_stale {
-        Some(tr("The document or its pages changed. Reopen Move Pages to move the current pages."))
     } else {
         None
     }
