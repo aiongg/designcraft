@@ -31,6 +31,14 @@ fn applied(h: &Installed) -> String {
     doc.pages().map(|(_, _, page)| page.parent.and_then(prefix).unwrap_or_else(|| "-".to_owned())).collect()
 }
 
+/// The prefixes of the parents `ui.inspect` lists as selected, in its order.
+fn reported(h: &Installed) -> String {
+    let report = h.state().ui.lists.report(h.state().session.active());
+    let doc = document(h);
+    let prefix = |id: u64| doc.parents.iter().find(|p| p.id.0 == id).and_then(|p| p.parent.as_ref()).map(|info| info.prefix.clone());
+    report["parents"].as_array().unwrap().iter().filter_map(serde_json::Value::as_u64).filter_map(prefix).collect()
+}
+
 fn undo(h: &mut Installed) {
     h.state_mut().run("edit.undo", json!({})).unwrap();
     steps(h, 4);
@@ -53,7 +61,7 @@ fn several_parents_are_selected_and_deleted_together() {
         click_mods(&mut h, "D-Parent", Modifiers::SHIFT);
         assert_eq!(chosen(&h), "ABCD", "list: {vertical}");
         click_mods(&mut h, "B-Parent", Modifiers::COMMAND);
-        assert_eq!(chosen(&h), "ACD", "list: {vertical}");
+        assert_eq!((chosen(&h).as_str(), reported(&h).as_str()), ("ACD", "ACD"), "list: {vertical}");
         right_click(&mut h, "C-Parent");
         assert!(h.get_by_label("Parent Options…").accesskit_node().is_disabled(), "options are for one parent");
         assert!(h.query_by_label("Delete Parent Spreads").is_some());
@@ -62,7 +70,7 @@ fn several_parents_are_selected_and_deleted_together() {
 
         click(&mut h, "Delete selected parents");
         assert_eq!((prefixes(&h).as_str(), applied(&h).as_str()), ("BE", "B--"), "list: {vertical}");
-        assert_eq!(chosen(&h), "");
+        assert_eq!((chosen(&h).as_str(), reported(&h).as_str()), ("", ""));
         undo(&mut h);
         assert_eq!((prefixes(&h).as_str(), applied(&h).as_str()), ("ABCDE", "BDA"), "one step");
 
@@ -84,6 +92,39 @@ fn the_delete_key_deletes_the_selected_parents() {
         click_mods(&mut h, "C-Parent", Modifiers::SHIFT);
         key(&mut h, Key::Delete);
         assert_eq!((prefixes(&h).as_str(), document(&h).page_count()), ("AD", 2), "list: {vertical}");
+    }
+}
+
+/// Enter on the focused parent does what a click does with the same keys held: a range with Shift, a toggle with Cmd,
+/// and with Alt the selected parent is based on the focused one.
+#[test]
+fn enter_with_modifiers_acts_as_a_click_with_them() {
+    for vertical in [true, false] {
+        let mut h = panel(2, false, 3, vertical);
+        click(&mut h, "A-Parent");
+        // The focus on B, with A selected.
+        if vertical {
+            key_mods(&mut h, Key::ArrowDown, Modifiers::SHIFT);
+            assert_eq!(chosen(&h), "AB");
+            key_mods(&mut h, Key::Enter, Modifiers::COMMAND);
+        } else {
+            let mut tries = 0;
+            while !h.get_by_label("B-Parent").accesskit_node().is_focused() {
+                key(&mut h, Key::Tab);
+                tries += 1;
+                assert!(tries < 40, "Tab reaches B-Parent");
+            }
+        }
+        assert_eq!(chosen(&h), "A", "list: {vertical}");
+        key_mods(&mut h, Key::Enter, Modifiers::SHIFT);
+        assert_eq!(chosen(&h), "AB", "list: {vertical}");
+        key_mods(&mut h, Key::Enter, Modifiers::COMMAND);
+        assert_eq!(chosen(&h), "A", "list: {vertical}");
+        key_mods(&mut h, Key::Enter, Modifiers::ALT);
+        let doc = document(&h);
+        assert_eq!(doc.parents[0].parent.as_ref().unwrap().based_on, Some(doc.parents[1].id), "list: {vertical}");
+        assert_eq!(chosen(&h), "A", "list: {vertical}");
+        assert!(!h.state().session.active().unwrap().editing_parents, "only a plain Enter opens the parent");
     }
 }
 
@@ -244,4 +285,38 @@ fn hide_parent_items_turns_to_show_on_a_hidden_spread() {
     steps(&mut h, 3);
     parent_pages_menu(&mut h, "Page 4");
     assert!(h.get_by_label("Hide Parent Items").accesskit_node().is_disabled());
+}
+
+/// The rows of Layout › Pages, which give no parameters, act on what the panel has selected.
+#[test]
+fn the_layout_menu_acts_on_the_selection_of_the_panel() {
+    let choose = |h: &mut Installed, id: &str| {
+        crate::menus::activate(h.state_mut(), id, &serde_json::Value::Null);
+        steps(h, 4);
+    };
+    let shown = |h: &Installed, parent: usize| document(h).parents[parent].pages.iter().map(|page| page.show_parent_items).collect::<Vec<_>>();
+    let mut h = panel(4, true, 1, true);
+    click(&mut h, "Page 2");
+    choose(&mut h, "layout.parents.fromSpread");
+    assert_eq!((prefixes(&h).as_str(), chosen(&h).as_str(), document(&h).parents[1].pages.len()), ("AB", "B", 2));
+    for show in [false, true] {
+        choose(&mut h, "layout.pages.parentItems");
+        assert_eq!(shown(&h, 1), [show; 2], "on the selected parent");
+    }
+    choose(&mut h, "layout.parents.duplicate");
+    assert_eq!((prefixes(&h).as_str(), chosen(&h).as_str()), ("ABC", "C"));
+    click_mods(&mut h, "B-Parent", Modifiers::COMMAND);
+    choose(&mut h, "layout.parents.delete");
+    assert_eq!((prefixes(&h).as_str(), chosen(&h).as_str()), ("A", ""));
+
+    let before = document(&h);
+    for id in ["layout.parents.delete", "layout.parents.duplicate"] {
+        choose(&mut h, id);
+        assert_eq!(document(&h), before, "{id} without a selected parent");
+        assert!(status(&h).contains("Select a parent"), "{id}: {}", status(&h));
+    }
+    click(&mut h, "Page 2");
+    choose(&mut h, "layout.pages.parentItems");
+    let pages = document(&h).pages().map(|(_, _, page)| page.show_parent_items).collect::<Vec<_>>();
+    assert_eq!(pages, [true, false, false, true], "on the spread of the selected page");
 }

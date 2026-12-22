@@ -2,7 +2,7 @@
 //! the commands.
 use std::sync::Arc;
 
-use designcraft_doc::{Document, ItemId, SpreadId, SpreadRef};
+use designcraft_doc::{Document, ItemId, ParentInfo, SpreadId, SpreadRef};
 use designcraft_engine::Session;
 use serde_json::{Value, json};
 
@@ -338,6 +338,53 @@ fn parent_items_are_hidden_on_whole_spreads() {
     ] {
         refused(&mut s, ID, params, why);
     }
+}
+
+/// IDML has one Show Parent Items value for a spread, for parents too, and lists what a page of a
+/// parent overrides of its base.
+#[test]
+fn hidden_parent_items_and_a_saved_parent_survive_an_idml_round_trip() {
+    /// A page: its parent's label, whether it shows parent items and how many it shows.
+    type Page = (String, bool, usize);
+    /// Each spread's own label and its base's, both empty for a document spread, and its pages.
+    fn picture(d: &Document) -> Vec<(String, String, Vec<Page>)> {
+        let label = |id: Option<SpreadId>| {
+            let info = id.and_then(|id| d.parent_index(id)).and_then(|i| d.parents[i].parent.as_ref());
+            info.map_or_else(String::new, ParentInfo::label)
+        };
+        let spreads = (0..d.parents.len()).map(SpreadRef::Parent).chain((0..d.spreads.len()).map(SpreadRef::Doc));
+        spreads
+            .map(|r| {
+                let sp = d.spread(r).unwrap();
+                let own = sp.parent.as_ref().map_or_else(String::new, ParentInfo::label);
+                let base = label(sp.parent.as_ref().and_then(|info| info.based_on));
+                let pages = sp.pages.iter().enumerate().map(|(i, pg)| (label(pg.parent), pg.show_parent_items, shown(d, r, i).len()));
+                (own, base, pages.collect())
+            })
+            .collect()
+    }
+    let mut s = session(3);
+    overridden_page(&mut s);
+    run(&mut s, "layout.parents.fromSpread", json!({"pages": [2]}));
+    run(&mut s, "layout.parents.new", json!({"prefix": "C", "basedOn": "A"}));
+    run(&mut s, "layout.pages.parentItems", json!({"parent": "C", "show": false}));
+    run(&mut s, "layout.pages.parentItems", json!({"pages": [1], "show": false}));
+    let before = picture(doc(&s));
+    let page = |parent: &str, show: bool, items: usize| (parent.to_owned(), show, items);
+    let spread = |own: &str, base: &str, pages: Vec<Page>| (own.to_owned(), base.to_owned(), pages);
+    assert_eq!(
+        before,
+        [
+            spread("A-Parent", "", vec![page("", true, 0), page("", true, 0)]),
+            // The logo is overridden and the folio's override deleted: only the rule shows.
+            spread("B-Parent", "A-Parent", vec![page("", true, 0), page("", true, 1)]),
+            spread("C-Parent", "A-Parent", vec![page("", false, 0), page("", false, 0)]),
+            spread("", "", vec![page("A-Parent", true, 3)]),
+            spread("", "", vec![page("A-Parent", false, 0), page("A-Parent", false, 0)]),
+        ]
+    );
+    let read = designcraft_idml::import_idml(&designcraft_idml::export_idml(doc(&s))).unwrap();
+    assert_eq!(picture(&read), before);
 }
 
 /// A small repeatable random source: the same seed gives the same case.
