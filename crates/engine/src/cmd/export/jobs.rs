@@ -386,6 +386,12 @@ pub(crate) fn pdf_progress(p: designcraft_pdf::ExportProgress) {
     let _ = step_named(at, &p.page);
 }
 
+/// Puts an error that is about to be returned on page `number`, named `name`: for an export whose pages are files of
+/// their own, each with steps that are no page's.
+pub(crate) fn at_page(number: usize, name: &str) {
+    with_current(|c| c.page = Some((number, name.to_owned())));
+}
+
 /// Notes why the export is about to fail, for the message the user gets: call it just before
 /// returning the error. `item` names the image or font at fault. The page is the last one given
 /// to [`step`].
