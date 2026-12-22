@@ -111,6 +111,7 @@ pub(crate) fn export_images(app: &mut DesignApp, p: &Value) -> Result<Value, Str
 pub(crate) fn image_command(format: &str) -> &'static str {
     match format {
         "png" => "file.exportPng",
+        "tiff" => "file.exportTiff",
         _ => "file.exportJpeg",
     }
 }

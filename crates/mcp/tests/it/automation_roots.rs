@@ -224,6 +224,7 @@ fn every_writing_command_is_refused_outside_the_write_root() {
         ("file.exportPdf", "path"),
         ("file.exportPng", "path"),
         ("file.exportJpeg", "path"),
+        ("file.exportTiff", "path"),
         ("file.exportEpub", "path"),
         ("file.exportFixedEpub", "path"),
         ("file.exportHtml", "path"),

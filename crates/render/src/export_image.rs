@@ -1,6 +1,7 @@
 //! Rendered pages as exported image files: the colour space a file stores its pixels in, and the
 //! print resolution it records.
 
+pub use craft_image_codecs::TiffCompression;
 use craft_image_codecs::raw_metadata::{SrgbRenderingIntent, with_png_srgb};
 use craft_image_codecs::{ChannelLayout, EncodeOptions, Format, Image, JpegFormat};
 
@@ -26,6 +27,7 @@ pub struct ImageFileOptions {
     /// 1–100.
     pub jpeg_quality: u8,
     pub jpeg_progressive: bool,
+    pub tiff_compression: TiffCompression,
     /// Embed the colour profile the pixels are in.
     pub embed_profile: bool,
 }
@@ -63,13 +65,10 @@ impl Rendered {
     /// A PNG in `color` (RGB or grey; alpha is kept) that records `(x, y)` ppi as its print
     /// resolution. RGB is marked as sRGB.
     pub fn to_png_with_dpi(&self, color: ImageColor, dpi: Option<(f64, f64)>) -> Result<Vec<u8>, String> {
-        let rgba = self.straight_rgba_padded("PNG encode").ok_or("the image is empty or too large")?;
-        let (layout, data) = match color {
-            ImageColor::Rgb => (ChannelLayout::Rgba, rgba),
-            ImageColor::Gray => (ChannelLayout::GrayA, rgba.as_chunks::<4>().0.iter().flat_map(|p| [luma([p[0], p[1], p[2]]), p[3]]).collect()),
-            ImageColor::Cmyk => return Err("PNG has no CMYK; use JPEG for CMYK images".into()),
-        };
-        let img = Image::from_u8(self.width, self.height, layout, data).map_err(|e| e.to_string())?;
+        if color == ImageColor::Cmyk {
+            return Err("PNG has no CMYK".into());
+        }
+        let img = self.with_alpha(color, false, "PNG encode")?;
         let png = self.encoded(img, dpi, Format::Png, &EncodeOptions::default())?;
         if color != ImageColor::Rgb {
             return Ok(png);
@@ -83,6 +82,36 @@ impl Rendered {
         let img = self.opaque(color, cms, o.embed_profile, "JPEG encode")?;
         let jpeg_format = if o.jpeg_progressive { JpegFormat::Progressive } else { JpegFormat::Baseline };
         self.encoded(img, o.dpi, Format::Jpeg, &EncodeOptions { jpeg_quality: o.jpeg_quality.clamp(1, 100), jpeg_format, ..Default::default() })
+    }
+
+    /// A TIFF in `color`, 8 bits a channel. With `transparent` the alpha is kept (RGB and grey
+    /// only), else the pixels are laid over white.
+    pub fn to_tiff_with(
+        &self,
+        color: ImageColor,
+        transparent: bool,
+        cms: &designcraft_color::cms::Cms,
+        o: &ImageFileOptions,
+    ) -> Result<Vec<u8>, String> {
+        let img = if transparent {
+            self.with_alpha(color, o.embed_profile, "TIFF encode")?
+        } else {
+            self.opaque(color, cms, o.embed_profile, "TIFF encode")?
+        };
+        self.encoded(img, o.dpi, Format::Tiff, &EncodeOptions { tiff_compression: o.tiff_compression, ..Default::default() })
+    }
+
+    /// The pixels in `color` with their alpha, not multiplied into the colour.
+    fn with_alpha(&self, color: ImageColor, embed: bool, label: &str) -> Result<Image, String> {
+        let rgba = self.straight_rgba_padded(label).ok_or("the image is empty or too large")?;
+        let (layout, data, icc) = match color {
+            ImageColor::Rgb => (ChannelLayout::Rgba, rgba, Some(designcraft_images::colour::srgb_profile())),
+            ImageColor::Gray => (ChannelLayout::GrayA, rgba.as_chunks::<4>().0.iter().flat_map(|p| [luma([p[0], p[1], p[2]]), p[3]]).collect(), None),
+            ImageColor::Cmyk => return Err("a CMYK image has no transparency".into()),
+        };
+        let mut img = Image::from_u8(self.width, self.height, layout, data).map_err(|e| e.to_string())?;
+        img.icc = icc.filter(|_| embed);
+        Ok(img)
     }
 
     /// The pixels over white in `color`, with the profile they are in when `embed` asks for it.

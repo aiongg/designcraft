@@ -51,7 +51,7 @@ pub(crate) use color::{overprints, screen_color};
 use decode::halve;
 pub use decode::{decode_pixmap, decode_pixmap_page, image_mime, image_size, natural_size};
 pub use draw::{anchored_visual_bounds, items_visual_bounds};
-pub use export_image::{ImageColor, ImageFileOptions};
+pub use export_image::{ImageColor, ImageFileOptions, TiffCompression};
 pub use fx::level_proxy;
 #[cfg(test)]
 use pdf_raster::PDF_RENDERS;

@@ -1,4 +1,4 @@
-//! `file.exportPng` and `file.exportJpeg`: pages, spreads, selected objects or an area as image
+//! `file.exportPng`, `file.exportJpeg` and `file.exportTiff`: pages, spreads, selected objects or an area as image
 //! files, one file each.
 
 use std::collections::HashSet;
@@ -7,7 +7,7 @@ use designcraft_compose::FrameText;
 use designcraft_doc::{AnchoredSel, Content, Document, Item, ItemId, SpreadRef};
 use designcraft_geom::units::format_measure_prec;
 use designcraft_geom::{Affine, Rect, Unit};
-use designcraft_render::{ImageColor, ImageFileOptions, MAX_PAGE_PIXELS, MAX_SIDE, Renderer};
+use designcraft_render::{ImageColor, ImageFileOptions, MAX_PAGE_PIXELS, MAX_SIDE, Renderer, TiffCompression};
 
 use super::formats::write_file;
 use super::jobs::{ExportErrorKind, Step, blame, step};
@@ -36,12 +36,13 @@ const MAX_INLINE_BYTES: usize = 128 << 20;
 enum Kind {
     Png,
     Jpeg,
+    Tiff,
 }
 
 impl Kind {
     /// Whether an image in `color` can be transparent.
-    fn has_alpha(self, _color: ImageColor) -> bool {
-        self == Kind::Png
+    fn has_alpha(self, color: ImageColor) -> bool {
+        self != Kind::Jpeg && color != ImageColor::Cmyk
     }
 }
 
@@ -285,6 +286,11 @@ pub(super) fn export_jpeg(s: &mut Session, p: &Value) -> Result<Value> {
     export_images(s, p, "file.exportJpeg", Kind::Jpeg)
 }
 
+/// `file.exportTiff`: as [`export_jpeg`], without loss and with the alpha of a transparent export.
+pub(super) fn export_tiff(s: &mut Session, p: &Value) -> Result<Value> {
+    export_images(s, p, "file.exportTiff", Kind::Tiff)
+}
+
 /// A switch given as anything but true or false is refused: `"true"` or `1` read as false
 /// exported without what was asked for.
 fn flag(id: &str, p: &Value, k: &str) -> Result<bool> {
@@ -339,7 +345,7 @@ fn color_param(id: &str, p: &Value, kind: Kind) -> Result<ImageColor> {
         Some(v) => return Err(bad(id, format!("colorSpace must be rgb, cmyk or gray, not {v}"))),
     };
     if color == ImageColor::Cmyk && kind == Kind::Png {
-        return Err(bad(id, "PNG has no CMYK: export a JPEG for a CMYK image"));
+        return Err(bad(id, "PNG has no CMYK: export a JPEG or TIFF for a CMYK image"));
     }
     Ok(color)
 }
@@ -352,6 +358,7 @@ struct Plan {
     suffix: String,
     quality: u8,
     progressive: bool,
+    compression: TiffCompression,
     embed_profile: bool,
     anti_alias: bool,
     color: ImageColor,
@@ -400,6 +407,19 @@ fn progressive_param(id: &str, p: &Value) -> Result<bool> {
             Some("baseline") => Ok(false),
             Some("progressive") => Ok(true),
             _ => Err(bad(id, format!("jpegFormat must be baseline or progressive, not {v}"))),
+        },
+    }
+}
+
+fn compression_param(id: &str, p: &Value) -> Result<TiffCompression> {
+    match p.get("compression") {
+        None | Some(Value::Null) => Ok(TiffCompression::None),
+        Some(v) => match v.as_str() {
+            Some("none") => Ok(TiffCompression::None),
+            Some("lzw") => Ok(TiffCompression::Lzw),
+            Some("zip") => Ok(TiffCompression::Deflate),
+            Some("packbits") => Ok(TiffCompression::PackBits),
+            _ => Err(bad(id, format!("compression must be none, lzw, zip or packbits, not {v}"))),
         },
     }
 }
@@ -510,6 +530,7 @@ fn plan(s: &Session, p: &Value, id: &str, kind: Kind) -> Result<Plan> {
             .ok_or_else(|| bad(id, format!("ppi must be a number from {MIN_PPI} to {MAX_PPI}, or \"images\", not {v}")))?,
     };
     let (quality, progressive, suffix) = (quality_param(id, p)?, progressive_param(id, p)?, suffix_param(id, p)?);
+    let compression = compression_param(id, p)?;
     let (embed_profile, anti_alias) = (flag_or(id, p, "embedProfile", true)?, flag_or(id, p, "antiAlias", true)?);
     let color = color_param(id, p, kind)?;
     if flag(id, p, "simulateOverprint")? {
@@ -564,6 +585,9 @@ fn plan(s: &Session, p: &Value, id: &str, kind: Kind) -> Result<Plan> {
         None | Some(Value::Null) => objects.is_some() && kind.has_alpha(color),
         _ => flag(id, p, "transparent")?,
     };
+    if transparent && !kind.has_alpha(color) {
+        return Err(bad(id, "a CMYK image has no transparency: export it in rgb or gray, or leave out transparent"));
+    }
     let mut plan_warnings = Vec::new();
     let mut skipped_hidden = 0;
     let mut drawn = None;
@@ -739,7 +763,22 @@ fn plan(s: &Session, p: &Value, id: &str, kind: Kind) -> Result<Plan> {
         })
         .collect();
     let warnings = plan_warnings;
-    Ok(Plan { targets, names, suffix, quality, progressive, embed_profile, anti_alias, color, transparent, path, warnings, drawn, skipped_hidden })
+    Ok(Plan {
+        targets,
+        names,
+        suffix,
+        quality,
+        progressive,
+        compression,
+        embed_profile,
+        anti_alias,
+        color,
+        transparent,
+        path,
+        warnings,
+        drawn,
+        skipped_hidden,
+    })
 }
 
 /// The files the image export `command` (`file.exportPng`, …) writes with `p`, in order, once its
@@ -749,6 +788,7 @@ pub fn image_files(s: &Session, command: &'static str, p: &Value) -> Result<Vec<
     let kind = match command {
         "file.exportPng" => Kind::Png,
         "file.exportJpeg" => Kind::Jpeg,
+        "file.exportTiff" => Kind::Tiff,
         _ => return Err(bad(command, "not an image export")),
     };
     let plan = plan(s, p, command, kind)?;
@@ -770,7 +810,8 @@ pub(super) fn image_preview(s: &mut Session, p: &Value) -> Result<Value> {
     let kind = match p.get("format").and_then(Value::as_str) {
         Some("png") => Kind::Png,
         Some("jpeg" | "jpg") => Kind::Jpeg,
-        _ => return Err(bad(ID, format!("format must be png or jpeg, not {}", p.get("format").unwrap_or(&Value::Null)))),
+        Some("tiff" | "tif") => Kind::Tiff,
+        _ => return Err(bad(ID, format!("format must be png, jpeg or tiff, not {}", p.get("format").unwrap_or(&Value::Null)))),
     };
     let targets = plan(s, p, ID, kind)?.targets;
     let t = targets.first().ok_or_else(|| bad(ID, "no pages to export"))?;
@@ -783,8 +824,20 @@ fn export_images(s: &mut Session, p: &Value, id: &str, kind: Kind) -> Result<Val
     let st = s.doc()?;
     let plan = plan(s, p, id, kind)?;
     let files = plan.path.as_deref().map(|path| plan.files(path));
-    let Plan { targets, quality, progressive, embed_profile, anti_alias, color, transparent, warnings: plan_warnings, drawn, skipped_hidden, .. } =
-        plan;
+    let Plan {
+        targets,
+        quality,
+        progressive,
+        compression,
+        embed_profile,
+        anti_alias,
+        color,
+        transparent,
+        warnings: plan_warnings,
+        drawn,
+        skipped_hidden,
+        ..
+    } = plan;
     let cms = designcraft_color::cms::for_document(&st.doc.color_profiles);
 
     let shown: Vec<usize> = targets.iter().flat_map(|t| t.pages.iter().copied()).collect();
@@ -794,7 +847,8 @@ fn export_images(s: &mut Session, p: &Value, id: &str, kind: Kind) -> Result<Val
         warnings.extend(preflight::missing_glyph_warnings_among(&st.doc, &s.cache, Some(&shown), drawn.as_ref()));
     }
 
-    let file_options = |dpi| ImageFileOptions { dpi, jpeg_quality: quality, jpeg_progressive: progressive, embed_profile };
+    let file_options =
+        |dpi| ImageFileOptions { dpi, jpeg_quality: quality, jpeg_progressive: progressive, tiff_compression: compression, embed_profile };
     let mut renderer = Renderer::new();
     let mut out = Vec::new();
     let mut inline = 0;
@@ -824,6 +878,7 @@ fn export_images(s: &mut Session, p: &Value, id: &str, kind: Kind) -> Result<Val
                 let bytes = match kind {
                     Kind::Png => img.to_png_with_dpi(color, t.dpi),
                     Kind::Jpeg => img.to_jpeg_with(color, &cms, &file_options(t.dpi)),
+                    Kind::Tiff => img.to_tiff_with(color, transparent, &cms, &file_options(t.dpi)),
                 }
                 .map_err(|e| bad(id, format!("{subject}: {e}")))?;
                 (img.width, img.height, bytes)
@@ -915,6 +970,16 @@ mod tests {
             i += 2 + len;
         }
         panic!("no frame header");
+    }
+
+    /// Samples per pixel of a little-endian TIFF, from its first directory.
+    fn tiff_samples(b: &[u8]) -> u16 {
+        let short = |at: usize| u16::from_le_bytes([b[at], b[at + 1]]);
+        let long = |at: usize| u32::from_le_bytes([b[at], b[at + 1], b[at + 2], b[at + 3]]) as usize;
+        assert_eq!(&b[..4], b"II*\0");
+        let ifd = long(4);
+        let entry = (0..usize::from(short(ifd))).map(|i| ifd + 2 + 12 * i).find(|e| short(*e) == 277).expect("SamplesPerPixel");
+        short(entry + 8)
     }
 
     /// The base64 an export with no `path` returns is bounded in all: the images are held in the
@@ -1026,7 +1091,7 @@ mod tests {
     #[test]
     fn exporting_images_is_unavailable_until_there_is_a_document() {
         let mut s = Session::new();
-        for id in ["file.exportPng", "file.exportJpeg"] {
+        for id in ["file.exportPng", "file.exportJpeg", "file.exportTiff"] {
             let offered = |s: &Session| s.commands().into_iter().find(|c| c.id == id).expect("the command is listed");
             let before = offered(&s);
             assert!(!before.enabled && before.disabled_reason.is_some(), "{id} is not offered without a document");
@@ -1363,6 +1428,39 @@ mod tests {
         }
         let err = s.execute("file.exportJpeg", &json!({"jpegFormat": "optimized"})).unwrap_err().to_string();
         assert!(err.contains("jpegFormat must be baseline or progressive"), "{err}");
+    }
+
+    /// TIFF: every compression holds the same picture at the resolution asked for, with alpha when
+    /// the export is transparent and four inks in CMYK.
+    #[test]
+    fn tiff_keeps_pixels_resolution_and_alpha() {
+        let mut s = pages_with_a_box(1);
+        let tiff = |s: &mut Session, p: serde_json::Value| {
+            let r = s.execute("file.exportTiff", &p).unwrap();
+            base64_decode(r["images"][0]["base64"].as_str().unwrap())
+        };
+        let picture = |b: &[u8]| designcraft_images::decode_rgba(b).expect("a readable TIFF").into_raw();
+        let plain = tiff(&mut s, json!({"ppi": 144}));
+        let (x, y) = designcraft_images::raster_resolution(&plain).expect("the TIFF records its resolution");
+        assert!((x - 144.0).abs() < 0.01 && (y - 144.0).abs() < 0.01, "{x} x {y}");
+        for compression in ["lzw", "zip", "packbits"] {
+            let packed = tiff(&mut s, json!({"ppi": 144, "compression": compression}));
+            assert!(packed.len() < plain.len(), "{compression}");
+            assert_eq!(picture(&packed), picture(&plain), "{compression}");
+        }
+        for color in ["rgb", "gray"] {
+            let clear = tiff(&mut s, json!({"ppi": 72, "colorSpace": color, "transparent": true}));
+            let ((corner, _), (middle, _)) = corner_and_middle(&clear);
+            assert_eq!((corner, middle), (0, 255), "{color}");
+        }
+        let inks = tiff_samples(&tiff(&mut s, json!({"ppi": 72, "colorSpace": "cmyk"})));
+        assert_eq!(inks, 4);
+        for (p, says) in
+            [(json!({"colorSpace": "cmyk", "transparent": true}), "no transparency"), (json!({"compression": "jpeg"}), "compression must be")]
+        {
+            let err = s.execute("file.exportTiff", &p).unwrap_err().to_string();
+            assert!(err.contains(says), "{err}");
+        }
     }
 
     /// `ppi: "images"` is the sharpest placed image of what is exported: scaling an image down
