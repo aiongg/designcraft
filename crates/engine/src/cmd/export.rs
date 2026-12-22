@@ -21,9 +21,11 @@ mod settings;
 use flatten::{rasterize_effects, shadow_coverage};
 pub use formats::booklet_spread_is_landscape;
 pub use pdf::check_export_pdf;
-pub(crate) use pdf::{check_pdf_options, pages_param, pdf_report, pdf_report_with, with_their_spreads};
+#[cfg(all(test, not(target_arch = "wasm32")))]
+pub(crate) use pdf::pdf_export;
+pub(crate) use pdf::{check_pdf_options, pages_param, pdf_report, with_their_spreads};
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) use pdf::{content_warnings, pdf_export};
+pub(crate) use pdf::{content_warnings, pdf_report_with};
 pub(crate) use pdf::{flatten_ppi, options, print_pdf};
 pub use presets::{pdf_preset, pdf_presets};
 pub use registry::specs;

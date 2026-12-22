@@ -7,7 +7,7 @@
 //! parameters carry it only where it applies.
 
 use craft_ui::patterns::form_dialogs::{Param, ParamKind};
-use craft_ui_widgets::contract::Label;
+use craft_ui_widgets::runtime::env::Label;
 use designcraft_color::cms::{self, ProfileKind};
 use designcraft_engine::cmd::{PRINT_DOUBLE_CONVERSION, check_print_colors};
 use serde_json::{Map, Value, json};
