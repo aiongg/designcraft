@@ -265,8 +265,10 @@ fn color_wheel(app: &mut DesignApp, ui: &mut Ui, target: &str, edited: egui::Id,
         .map(|v| ModelValues::new(HsbModel.id(), &v))
         .filter(|v| rgb8(HsbModel.to_srgb(&v.values)) == rgb8(shown))
         .unwrap_or_else(|| HsbModel.from_srgb(shown));
-    let out =
-        ColorWheel::new(tr(&lang, "Color wheel").to_owned(), Bind::given(values)).inner(WheelInner::Square).id_salt(("color-panel-wheel", edited)).show(ui);
+    let out = ColorWheel::new(tr(&lang, "Color wheel").to_owned(), Bind::given(values))
+        .inner(WheelInner::Square)
+        .id_salt(("color-panel-wheel", edited))
+        .show(ui);
     let Some(next) = out.edit.events.committed().cloned() else { return };
     ui.data_mut(|d| d.insert_temp(kept_id, [next.values[0], next.values[1], next.values[2]]));
     apply_color(app, json!(screen_color(EntryMode::Rgb, HsbModel.to_srgb(&next.values))), target);

@@ -172,8 +172,7 @@ fn a_drag_applies_nothing_to_a_colour_it_did_not_begin_on() {
     let b = app.run("frame.create", json!({"rect": [320, 72, 500, 300], "content": "unassigned"})).unwrap()["id"].clone();
     app.run("selection.set", json!({"ids": [b]})).unwrap();
     app.run("object.color", json!({"color": Color::cmyk(0.9, 0.1, 0.0, 0.0)})).unwrap();
-    for (command, params) in
-        [("selection.set", json!({"ids": [b]})), ("object.color", json!({"color": Color::cmyk(0.5, 0.5, 0.0, 0.0), "ids": [a]}))]
+    for (command, params) in [("selection.set", json!({"ids": [b]})), ("object.color", json!({"color": Color::cmyk(0.5, 0.5, 0.0, 0.0), "ids": [a]}))]
     {
         h.state_mut().app.run("selection.set", json!({"ids": [a]})).unwrap();
         steps(&mut h, 2);

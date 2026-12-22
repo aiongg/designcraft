@@ -123,9 +123,7 @@ pub fn read_color(v: &Value) -> std::result::Result<designcraft_color::Color, St
             Some(m @ "rgb") => ranged(v, m, [("r", UNIT), ("g", UNIT), ("b", UNIT)]).map(|[r, g, b]| Color::rgb(r, g, b)),
             Some(m @ "cmyk") => ranged(v, m, [("c", UNIT), ("m", UNIT), ("y", UNIT), ("k", UNIT)]).map(|[c, m, y, k]| Color::cmyk(c, m, y, k)),
             Some(m @ "gray") => ranged(v, m, [("k", UNIT)]).map(|[k]| Color::gray(k)),
-            Some(m @ "lab") => {
-                ranged(v, m, [("l", 0.0..=100.0), ("a", -128.0..=127.0), ("b", -128.0..=127.0)]).map(|[l, a, b]| Color::lab(l, a, b))
-            }
+            Some(m @ "lab") => ranged(v, m, [("l", 0.0..=100.0), ("a", -128.0..=127.0), ("b", -128.0..=127.0)]).map(|[l, a, b]| Color::lab(l, a, b)),
             Some(m @ "hsb") => ranged(v, m, [("h", 0.0..=360.0), ("s", UNIT), ("b", UNIT)]).map(|[h, s, b]| Color::from_hsb(h, s, b)),
             _ => Err("bad color (model is rgb, cmyk, gray, lab or hsb)".to_string()),
         },

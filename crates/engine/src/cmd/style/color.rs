@@ -386,9 +386,7 @@ fn existing_color_swatch(d: &designcraft_doc::Document, color: designcraft_color
     d.swatches
         .iter()
         .find(|w| process(w) == Some(color))
-        .or_else(|| {
-            d.swatches.iter().find(|w| process(w).is_some_and(|c| designcraft_color::swatch::same_unnamed(c, color)))
-        })
+        .or_else(|| d.swatches.iter().find(|w| process(w).is_some_and(|c| designcraft_color::swatch::same_unnamed(c, color))))
         .map(|w| w.name.clone())
 }
 
