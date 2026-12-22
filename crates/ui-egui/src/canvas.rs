@@ -537,8 +537,9 @@ fn pointer_cursor(app: &mut DesignApp, ui: &egui::Ui, xf: &Xf, p: Pos2) -> Curso
 }
 
 /// A texture of what `asset` shows, drawn `width_pt` wide at `scale` device pixels per point for an
-/// overlay, cached per image data and import options, without waiting for a decode: an image still decoding in the
-/// background shows another cached level of it (redrawn as decodes finish), or nothing yet.
+/// overlay, cached per image data and import options, without waiting for a decode: an image still
+/// decoding in the background shows another cached level of it (redrawn as decodes finish), or
+/// nothing yet.
 pub(super) fn proxy_texture(
     ctx: &egui::Context,
     name: &str,

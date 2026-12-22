@@ -4,6 +4,7 @@ mod effects;
 mod glyph_retention;
 mod gradient_inks;
 mod gradients;
+mod import_preview;
 #[cfg(not(target_arch = "wasm32"))]
 mod initial_font_catalog;
 mod pdf_geometry;

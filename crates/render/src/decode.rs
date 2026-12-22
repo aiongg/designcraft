@@ -111,12 +111,7 @@ pub fn on_white(pm: &Pixmap) -> Pixmap {
 
 /// [`decode_pixmap`] of a JPEG or TIFF at 1/2^`shrink` of its size, `shrink` 1 to
 /// [`designcraft_images::MAX_REDUCED_SHRINK`], without a full-size decode. `None` where only a
-/// full decode applies (other formats, CMYK JPEGs).
-pub(crate) fn decode_pixmap_reduced(bytes: &[u8], shrink: u8) -> Option<Pixmap> {
-    decode_pixmap_reduced_as(bytes, shrink, &ReadAs::STORED)
-}
-
-/// [`decode_pixmap_reduced`] with the pixels read as `read` says.
+/// full decode applies (other formats, CMYK JPEGs). The pixels are read as `read` says.
 pub(crate) fn decode_pixmap_reduced_as(bytes: &[u8], shrink: u8, read: &ReadAs) -> Option<Pixmap> {
     let img = designcraft_images::decode_rgba_reduced_as(bytes, shrink, read)?;
     premultiplied(img.width(), img.height(), img.into_raw())

@@ -143,7 +143,7 @@ pub fn render_pdf_page(bytes: &[u8], page: usize, max_side: u32) -> Option<Pixma
     Some(raster_pixmap(&raster))
 }
 
-fn raster_pixmap(raster: &craft_pdf::raster::Raster) -> Pixmap {
+pub(crate) fn raster_pixmap(raster: &craft_pdf::raster::Raster) -> Pixmap {
     let data = raster.bytes().as_chunks::<4>().0.iter().map(|c| vello_cpu::color::PremulRgba8 { r: c[0], g: c[1], b: c[2], a: c[3] }).collect();
     Pixmap::from_parts(data, raster.width as u16, raster.height as u16)
 }
@@ -154,7 +154,7 @@ thread_local! {
     pub(crate) static PDF_RENDERS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-fn render_pdf_raster(bytes: &[u8], page: usize, max_side: u32) -> Result<craft_pdf::raster::Raster, PdfRasterError> {
+pub(crate) fn render_pdf_raster(bytes: &[u8], page: usize, max_side: u32) -> Result<craft_pdf::raster::Raster, PdfRasterError> {
     let pdf = craft_pdf::open_slice(bytes, None).map_err(|e| match e {
         craft_pdf::OpenError::Load(_) => PdfRasterError::InvalidPage,
         other => PdfRasterError::Input(other),

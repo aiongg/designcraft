@@ -38,6 +38,7 @@ mod decode;
 mod draw;
 mod driver;
 mod export_image;
+mod import_preview;
 mod pdf_raster;
 mod placeable;
 mod prepare;
@@ -53,6 +54,7 @@ use decode::halve;
 pub use decode::{asset_pixels, decode_pixmap, decode_pixmap_page, image_mime, image_size, natural_size, on_white};
 pub use designcraft_images::{HEIF_REASON, PlaceableFormat, heif_refusal, is_heif, placeable_by_name, placeable_formats};
 pub use export_image::ImageColor;
+pub use import_preview::import_preview;
 pub use fx::level_proxy;
 #[cfg(test)]
 use pdf_raster::PDF_RENDERS;
