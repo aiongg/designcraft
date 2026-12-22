@@ -17,8 +17,8 @@ pub fn specs() -> Vec<CommandSpec> {
     vec![
         cmd!(
             "object.displayQuality",
-            "Object Display Performance",
-            ["Object", "Display Performance"],
+            "Display Performance",
+            [],
             None,
             "{mode: view (as the view draws every graphic)|fast (a grey box)|typical (at 72 ppi)|high (in full), ids? (default: the selection, or the selected anchored graphic)} — how the screen draws the placed graphics while View › Display Performance › Allow Object-Level Display Settings is on; print and export always draw them in full → {changed, skipped: [{id, reason}]} (locked, layer locked, no graphic)",
             fitting::enabled,

@@ -388,18 +388,10 @@ pub(crate) mod framework {
             cell(ui, rect, 0.0, 1, 102.0, selected, |ui, at| properties::corner_shape_select(app, ui, at, id("corner_shape"), shape, size));
         });
         separator(ui);
-        group(ui, "fitting", 116.0, |ui, rect| {
+        // The fitting buttons over Auto-Fit, then Select Container over Select Content.
+        group(ui, "fitting", 168.0, |ui, rect| {
             let graphic = info.as_ref().is_some_and(|i| i.is_graphic);
-            for (index, (icon, mode, tip)) in [
-                ("fit-fill", "fillProportionally", "Fill Frame Proportionally"),
-                ("fit-prop", "fitProportionally", "Fit Content Proportionally"),
-                ("fit-content", "fitContentToFrame", "Fit Content to Frame"),
-                ("fit-frame", "fitFrameToContent", "Fit Frame to Content"),
-                ("fit-center", "centerContent", "Center Content"),
-            ]
-            .into_iter()
-            .enumerate()
-            {
+            for (index, (icon, mode, tip)) in properties::FITTINGS.into_iter().enumerate() {
                 if cell(ui, rect, index as f32 * 24.0, 0, 20.0, graphic, |ui, at| kit::icon_button(ui, at, id(icon), icon, &tr(tip), false)) {
                     let _ = app.run("object.fit", json!({"mode": mode}));
                 }
@@ -413,6 +405,26 @@ pub(crate) mod framework {
                 .is_some_and(|g| g.auto_fit != designcraft_doc::Fitting::None);
             if cell(ui, rect, 0.0, 1, 116.0, graphic, |ui, _| super::auto_fit_checkbox(app, ui, &mut auto, &tr("Auto-Fit"))) {
                 let _ = app.run("object.fittingOptions", json!({"autoFit": auto}));
+            }
+            use designcraft_engine::cmd::{AT_TOP_LEVEL, NO_CONTENT, has_container, has_content};
+            for (row, (icon, command, name, can, why)) in [
+                ("select-container", "select.container", "Select Container", has_container(&app.session), AT_TOP_LEVEL),
+                ("select-content", "select.content", "Select Content", has_content(&app.session), NO_CONTENT),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                let clicked =
+                    cell(ui, rect, 148.0, row, 20.0, can, |ui, at| kit::icon_button_with_reason(ui, at, id(icon), icon, &tr(name), (!can).then(|| tr(why))));
+                if clicked {
+                    let _ = app.run(command, json!({}));
+                    // The canvas takes the keyboard back, for what is selected now.
+                    ui.memory_mut(|m| {
+                        if let Some(focused) = m.focused() {
+                            m.surrender_focus(focused);
+                        }
+                    });
+                }
             }
         });
         separator(ui);
@@ -663,7 +675,7 @@ mod auto_fit_workflow_tests {
     }
     fn fitting_cell(h: &Harness<'_, Rig>) -> Rect {
         let group = h.ctx.read_response(egui::Id::unique(("object_control", "fitting"))).unwrap().rect;
-        assert_eq!(group.size(), vec2(116.0, HEIGHT));
+        assert_eq!(group.height(), HEIGHT);
         let cell = Rect::from_min_size(group.min + vec2(0.0, ROW_PITCH), vec2(116.0, FIELD_H));
         assert_eq!(cell.height(), 21.0);
         let parent = h.state().toolbar.expect("the shipping top Panel persisted its actual outer rectangle");

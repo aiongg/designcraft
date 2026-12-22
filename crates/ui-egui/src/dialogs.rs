@@ -21,6 +21,7 @@ pub(crate) mod export_forms;
 pub(crate) mod find_forms;
 mod find_glyph;
 pub(crate) mod find_missing;
+pub(crate) mod fitting_form;
 pub(crate) mod frame_forms;
 pub(crate) mod framework;
 pub(crate) mod graphic_import;
@@ -5160,9 +5161,10 @@ fn load_color_profile(app: &mut DesignApp, path: String) -> Result<Value, String
 
 /// The Preferences choices made from fixed lists, each only as a value the dialog shows: Save
 /// documents as (File Handling), When Pasting from Other Applications (Clipboard Handling), and
-/// Default Relink Folder and Find Missing Links When Opening (File Handling › Links).
+/// Default Relink Folder and Find Missing Links When Opening (File Handling › Links), and When Scaling (General).
 fn radio_prefs(d: &Dialog, prefs: &mut Value) {
-    const CHOICES: [(&str, &[&str]); 4] = [
+    const CHOICES: [(&str, &[&str]); 5] = [
+        ("whenScaling", &["applyToContent", "adjustPercentage"]),
         ("saveFormat", &["designcraft", "idml"]),
         ("clipboardPaste", &["formatted", "textOnly"]),
         ("relinkFolder", &["original", "recent", "document"]),
@@ -5302,12 +5304,7 @@ fn confirm_part4(app: &mut DesignApp, mut d: Dialog) -> Result<Value, String> {
             }
             // Highlight options change the screen view only.
             app.canvas.shown = None;
-            let view = match d.s("displayQuality").as_str() {
-                "fast" => "view.fastDisplay",
-                "typical" => "view.typicalDisplay",
-                _ => "view.highQualityDisplay",
-            };
-            app.run(view, json!({}))?;
+            crate::display_performance::set_default_view(app, &d.s("displayQuality"))?;
             app.run("window.richBlack", json!({"on": d.b("richBlack")}))?;
             // Interface: the theme (already showing; one suite write for what changed) and the Tools panel.
             app.appearance.commit_draft(&mut app.ui.theme);
@@ -5520,14 +5517,7 @@ fn confirm_part5(app: &mut DesignApp, d: Dialog) -> Result<Value, String> {
                 Err(e) => refuse(app, d, e),
             }
         }
-        "fittingOptions" => {
-            let m = |k: &str| d.m(k).unwrap_or(0.0);
-            app.run(
-                "object.fittingOptions",
-                json!({"autoFit": d.b("autoFit"), "fitting": d.s("fitting"), "align": d.n("align").unwrap_or(4.0) as u64,
-                    "crop": [m("cropTop"), m("cropLeft"), m("cropBottom"), m("cropRight")]}),
-            )
-        }
+        "fittingOptions" => fitting_form::confirm(app, d),
         "qrCode" => {
             let mut p = Value::Object(d.fields.clone());
             // Nothing selected: a 2-inch code at the top left of the page in view.

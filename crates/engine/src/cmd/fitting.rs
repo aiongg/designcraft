@@ -355,7 +355,8 @@ struct Options {
     fitting: Option<Choice>,
     align: Option<u8>,
     centre: Option<bool>,
-    crop: Option<[f64; 4]>,
+    /// Top, left, bottom, right; `None` keeps that side.
+    crop: [Option<f64>; 4],
 }
 
 impl Options {
@@ -380,7 +381,7 @@ impl Options {
 
     /// Whether the call only turns Auto-Fit off, which leaves the picture where the user put it.
     fn only_turns_off(&self) -> bool {
-        self.auto == Some(false) && self.fitting.is_none() && self.align.is_none() && self.centre.is_none() && self.crop.is_none()
+        self.auto == Some(false) && self.fitting.is_none() && self.align.is_none() && self.centre.is_none() && self.crop == [None; 4]
     }
 
     /// `g` in `frame` with these options, fitted again unless its fitting is None, and why
@@ -389,11 +390,11 @@ impl Options {
         let mut next = g.clone();
         next.fit_align = self.align.unwrap_or(g.fit_align);
         next.center_in_frame = self.centre.unwrap_or(g.center_in_frame);
-        if let Some(crop) = self.crop {
-            next.crop = crop;
-            if crop != [0.0; 4] && next.fitting_area(frame).is_none() {
-                return Err(EngineError::Other(NO_ROOM.into()));
-            }
+        for (side, given) in next.crop.iter_mut().zip(self.crop) {
+            *side = given.unwrap_or(*side);
+        }
+        if self.crop != [None; 4] && next.crop != [0.0; 4] && next.fitting_area(frame).is_none() {
+            return Err(EngineError::Other(NO_ROOM.into()));
         }
         let wanted = self.fitting.unwrap_or_else(|| Choice::of(g));
         let off = Choice::Plain(Fitting::None);
@@ -423,17 +424,21 @@ impl Options {
     }
 }
 
-fn crop_param(p: &Value) -> Result<Option<[f64; 4]>> {
-    let amount = |v: &Value| v.as_f64().filter(|n| n.abs() <= MAX_CROP);
+/// `n` for every side, or `[t, l, b, r]` with `null` for a side that stays.
+fn crop_param(p: &Value) -> Result<[Option<f64>; 4]> {
+    let amount = |v: &Value| match v {
+        Value::Null => Some(None),
+        v => v.as_f64().filter(|n| n.abs() <= MAX_CROP).map(Some),
+    };
     let given = match p.get("crop") {
-        None | Some(Value::Null) => return Ok(None),
-        Some(Value::Array(a)) => match a.as_slice() {
+        None => Some([None; 4]),
+        Some(Value::Array(sides)) => match sides.as_slice() {
             [t, l, b, r] => amount(t).zip(amount(l)).zip(amount(b).zip(amount(r))).map(|((t, l), (b, r))| [t, l, b, r]),
             _ => None,
         },
-        Some(v) => amount(v).map(|n| [n; 4]),
+        Some(all) => amount(all).map(|n| [n; 4]),
     };
-    given.map(Some).ok_or_else(|| bad(OPTIONS, format!("crop must be n or [t, l, b, r], each from -{MAX_CROP} to {MAX_CROP}")))
+    given.ok_or_else(|| bad(OPTIONS, format!("crop must be n or [t, l, b, r], each from -{MAX_CROP} to {MAX_CROP}")))
 }
 
 /// Frame Fitting Options: auto-fit, fitting, align from, center in frame, crop amounts.

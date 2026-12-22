@@ -462,10 +462,14 @@ mod framework {
         });
         separator(ui);
         // Size and leading, each with the list of common values.
-        group(ui, "size_leading", 106.0, |ui, rect| {
+        let effective = panels::effective_size(app, chars["size"].as_f64());
+        // The size a scaled frame shows the text at takes room after the size.
+        let field = if effective.is_some() { 132.0 } else { 84.0 };
+        group(ui, "size_leading", field + 22.0, |ui, rect| {
             let size_label = tr("Font Size");
-            let size = Number::new(&size_label, chars["size"].as_f64(), Quantity::Points).presets(SIZES).range(0.1, 1296.0);
-            if let Some(v) = icon_field(ui, rect, 0, "size", "font-size", 84.0, size) {
+            let size =
+                Number::new(&size_label, chars["size"].as_f64(), Quantity::Points).presets(SIZES).range(0.1, 1296.0).effective(effective);
+            if let Some(v) = icon_field(ui, rect, 0, "size", "font-size", field, size) {
                 let _ = app.run("type.char", json!({"attrs": {"size": v}}));
             }
             // Automatic leading shows its value in parentheses, as the native field does.

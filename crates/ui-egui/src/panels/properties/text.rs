@@ -392,7 +392,8 @@ pub(crate) mod framework {
         let lv = if auto { size.map(|s| s * a["para"]["autoLeading"].as_f64().unwrap_or(1.2)) } else { c["leading"]["value"].as_f64() };
         let field_w = half - 24.0;
         let id = cid(ui, "size");
-        let n = Number::new(crate::i18n::tr(&lang, "Font Size"), size, Quantity::Points).presets(TYPE_SIZES).range(0.1, 1296.0);
+        let effective = crate::panels::effective_size(app, size);
+        let n = Number::new(crate::i18n::tr(&lang, "Font Size"), size, Quantity::Points).presets(TYPE_SIZES).range(0.1, 1296.0).effective(effective);
         if let Some(Some(v)) = icon_number(ui, sub(b, 0.0, 1.0, 19.0, 19.0), sub(b, 24.0, 0.0, field_w, FIELD_H), id, "font-size", n) {
             let _ = app.run("type.char", json!({"attrs": {"size": v}}));
         }

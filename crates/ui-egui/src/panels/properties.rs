@@ -233,13 +233,17 @@ pub fn show(app: &mut DesignApp, ui: &mut egui::Ui) {
 }
 
 /// The fitting buttons, as InDesign's Properties panel shows them for a graphic frame.
-pub(crate) const FITTINGS: [(&str, &str, &str); 5] = [
+pub(crate) const FITTINGS: [(&str, &str, &str); 6] = [
     ("fit-fill", "fillProportionally", "Fill Frame Proportionally"),
     ("fit-prop", "fitProportionally", "Fit Content Proportionally"),
+    ("fit-content-aware", "contentAwareFit", "Content-Aware Fit"),
     ("fit-content", "fitContentToFrame", "Fit Content to Frame"),
     ("fit-frame", "fitFrameToContent", "Fit Frame to Content"),
     ("fit-center", "centerContent", "Center Content"),
 ];
+
+/// How far apart the fitting buttons stand in the panel: close enough for Auto-Fit to stay on their row.
+const FITTING_PITCH: f32 = 24.0;
 
 /// Whether the first selected frame's graphic is refitted whenever the frame is resized (Auto-Fit).
 fn auto_fit(app: &DesignApp) -> bool {
@@ -263,13 +267,13 @@ fn frame_fitting_section(app: &mut DesignApp, ui: &mut Ui) {
     let lang = app.ui.language.clone();
     let b = block(ui, FIELD_H);
     for (k, (icon, mode, tip)) in FITTINGS.into_iter().enumerate() {
-        let (at, id) = (sub(b, k as f32 * 28.0, 0.0, 23.0, FIELD_H), ui.scope_id().with(("frame-fitting", mode)));
+        let (at, id) = (sub(b, k as f32 * FITTING_PITCH, 0.0, 23.0, FIELD_H), ui.scope_id().with(("frame-fitting", mode)));
         if icon_button(ui, at, id, icon, crate::i18n::tr(&lang, tip), false) {
             let _ = app.run("object.fit", json!({"mode": mode}));
         }
     }
     let id = ui.scope_id().with("frame-fitting-auto");
-    let auto_x = FITTINGS.len() as f32 * 28.0 + 4.0;
+    let auto_x = FITTINGS.len() as f32 * FITTING_PITCH + 4.0;
     if let Some(on) =
         check(ui, Some(sub(b, auto_x, 0.0, (b.width() - auto_x).max(0.0), FIELD_H)), id, crate::i18n::tr(&lang, "Auto-Fit"), auto_fit(app), true)
     {

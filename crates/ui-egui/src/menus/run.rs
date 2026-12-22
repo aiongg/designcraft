@@ -518,22 +518,13 @@ fn run_ui_part1(app: &mut DesignApp, id: &str, p: &Value) -> Option<Result<Value
                 .run("story.placeAndLink", json!({"story": sid.0, "rect": [b.x0 + 24.0, b.y0 + 24.0, b.x1 + 24.0, b.y1 + 24.0], "spread": sr}))
                 .unwrap_or(Value::Null))
         }
-        "app.fittingOptions" => {
-            let g = app.session.active().and_then(|d| d.selection.items.first().and_then(|id| d.doc.item(*id)).and_then(|it| it.graphic().cloned()));
-            let Some(g) = g else { return Some(Err("select a frame with a placed graphic".into())) };
-            let unit = app.session.active().map(|d| d.doc.settings.horizontal_units).unwrap_or(designcraft_geom::Unit::Picas);
-            let fitting = serde_json::to_value(g.auto_fit).unwrap_or(json!("none"));
-            let c = |v: f64| json!(designcraft_geom::format_measure(v, unit));
-            let mut dialog = crate::dialogs::Dialog::new(
-                "fittingOptions",
-                json!({"autoFit": g.auto_fit != designcraft_doc::Fitting::None, "fitting": fitting, "align": g.fit_align,
-                    "cropTop": c(g.crop[0]), "cropLeft": c(g.crop[1]), "cropBottom": c(g.crop[2]), "cropRight": c(g.crop[3])}),
-            );
-            dialog.unit = unit;
-            dialog.vertical_unit = Some(unit);
-            app.ui.dialog = Some(dialog);
-            Ok(Value::Null)
-        }
+        "app.fittingOptions" => match crate::dialogs::fitting_form::dialog(app) {
+            Ok(dialog) => {
+                app.ui.dialog = Some(dialog);
+                Ok(Value::Null)
+            }
+            Err(why) => Err(why),
+        },
         "app.userDictionary" => {
             app.ui.dialog = Some(crate::dialogs::Dialog::new("userDictionary", json!({"word": ""})));
             Ok(Value::Null)
@@ -917,11 +908,8 @@ pub(crate) fn preferences_draft(app: &mut DesignApp, source: Source) -> Map<Stri
     f["snap.dimensions"] = json!(ui.smart_dimensions);
     f["snap.spacing"] = json!(ui.smart_spacing);
     f["snap.zone"] = json!(ui.snap_zone);
-    f["displayQuality"] = json!(match ui.display_quality {
-        designcraft_render::DisplayQuality::Fast => "fast",
-        designcraft_render::DisplayQuality::Typical => "typical",
-        designcraft_render::DisplayQuality::High => "high",
-    });
+    f["displayQuality"] = json!(crate::display_performance::quality_name(ui.display_quality));
+    f["preserveObjectDisplay"] = json!(ui.preserve_object_display);
     f["uiScale"] = json!((ui.ui_scale * 100.0).round());
     let listed = super::shown_types(ui);
     for kind in super::QuickType::ALL {
@@ -1095,17 +1083,10 @@ fn run_ui_part3(app: &mut DesignApp, id: &str, p: &Value) -> Option<Result<Value
             app.canvas.shown = None;
             flag(&mut app.ui.overprint_preview)
         }
-        "view.fastDisplay" | "view.typicalDisplay" | "view.highQualityDisplay" => {
-            use designcraft_render::DisplayQuality as Q;
-            app.ui.display_quality = match id {
-                "view.fastDisplay" => Q::Fast,
-                "view.typicalDisplay" => Q::Typical,
-                _ => Q::High,
-            };
-            // Redraw everything at the new quality.
-            app.canvas.shown = None;
-            Ok(Value::Null)
-        }
+        "view.fastDisplay" => crate::display_performance::choose(app, designcraft_render::DisplayQuality::Fast),
+        "view.typicalDisplay" => crate::display_performance::choose(app, designcraft_render::DisplayQuality::Typical),
+        "view.highQualityDisplay" => crate::display_performance::choose(app, designcraft_render::DisplayQuality::High),
+        "view.allowObjectDisplay" => Ok(crate::display_performance::allow(app, p.get("on").and_then(Value::as_bool))),
         "view.rulers" => flag(&mut app.ui.rulers),
         "view.guides" => flag(&mut app.ui.guides),
         "view.lockGuides" => {
@@ -1322,10 +1303,16 @@ fn run_ui_part4(app: &mut DesignApp, id: &str, p: &Value) -> Option<Result<Value
             toggle_tabs_panel(app);
             Ok(Value::Null)
         }
-        "fit.fillFrameProportionally" | "fit.contentProportionally" | "fit.frameToContent" | "fit.contentToFrame" | "fit.centerContent" => {
+        "fit.fillFrameProportionally"
+        | "fit.contentProportionally"
+        | "fit.contentAware"
+        | "fit.frameToContent"
+        | "fit.contentToFrame"
+        | "fit.centerContent" => {
             let mode = match id {
                 "fit.fillFrameProportionally" => "fillProportionally",
                 "fit.contentProportionally" => "fitProportionally",
+                "fit.contentAware" => "contentAwareFit",
                 "fit.frameToContent" => "fitFrameToContent",
                 "fit.contentToFrame" => "fitContentToFrame",
                 _ => "centerContent",
@@ -1719,12 +1706,13 @@ fn set_interface_preferences(app: &mut DesignApp, p: &Value) -> Result<Value, St
         Value::Object(m) => m,
         _ => return Err("window.preferences: expected an object of preferences".to_owned()),
     };
-    let (mut spelling, mut size, mut collapse, mut thumbnails) = (None, None, None, None);
+    let (mut spelling, mut size, mut collapse, mut thumbnails, mut preserve) = (None, None, None, None, None);
     for (key, v) in keys {
         match key.as_str() {
             "dynamicSpelling" => spelling = Some(v.as_bool().ok_or("window.preferences: dynamicSpelling must be true or false")?),
             "autoCollapseIconicPanels" => collapse = Some(v.as_bool().ok_or("window.preferences: autoCollapseIconicPanels must be true or false")?),
             "showThumbnailsOnPlace" => thumbnails = Some(v.as_bool().ok_or("window.preferences: showThumbnailsOnPlace must be true or false")?),
+            "preserveObjectDisplay" => preserve = Some(v.as_bool().ok_or("window.preferences: preserveObjectDisplay must be true or false")?),
             // A size that isn't finite is saved as `null`, and ui.json then fails to load.
             "storyEditorSize" => {
                 size = Some(
@@ -1749,11 +1737,15 @@ fn set_interface_preferences(app: &mut DesignApp, p: &Value) -> Result<Value, St
     if let Some(on) = thumbnails {
         app.ui.show_thumbnails_on_place = on;
     }
+    if let Some(on) = preserve {
+        app.ui.preserve_object_display = on;
+    }
     Ok(json!({
         "dynamicSpelling": app.ui.dynamic_spelling,
         "storyEditorSize": app.ui.story_editor_size,
         "autoCollapseIconicPanels": app.ui.dock_auto_collapse,
         "showThumbnailsOnPlace": app.ui.show_thumbnails_on_place,
+        "preserveObjectDisplay": app.ui.preserve_object_display,
     }))
 }
 

@@ -181,9 +181,11 @@ pub fn checked(app: &DesignApp, id: &str, params: &Value) -> Option<bool> {
                 _ => false,
             }
         }
-        "view.fastDisplay" => app.ui.display_quality == designcraft_render::DisplayQuality::Fast,
-        "view.typicalDisplay" => app.ui.display_quality == designcraft_render::DisplayQuality::Typical,
-        "view.highQualityDisplay" => app.ui.display_quality == designcraft_render::DisplayQuality::High,
+        "view.fastDisplay" => crate::display_performance::view_quality(app) == designcraft_render::DisplayQuality::Fast,
+        "view.typicalDisplay" => crate::display_performance::view_quality(app) == designcraft_render::DisplayQuality::Typical,
+        "view.highQualityDisplay" => crate::display_performance::view_quality(app) == designcraft_render::DisplayQuality::High,
+        "view.allowObjectDisplay" => app.ui.allow_object_display,
+        "object.displayQuality" => crate::display_performance::is_set(app, params.get("mode").and_then(Value::as_str)?),
         "view.guides" => app.ui.guides,
         "view.lockGuides" => app.ui.guides_locked,
         "view.lockColumnGuides" => app.session.active().is_some_and(|d| d.doc.settings.column_guides_locked),
@@ -358,27 +360,8 @@ pub fn menu_enabled(app: &DesignApp, id: &str) -> bool {
     if id == "app.graphicCell" {
         return enabled(app, "table.placeGraphic");
     }
-    if id == "app.fittingOptions" {
-        // The dialog reads the first selected item. The other graphic commands look at the whole selection.
-        return app.session.active().is_some_and(|st| {
-            let first = st.selection.items.first().and_then(|id| st.doc.item(*id));
-            first.is_some_and(|it| it.graphic().is_some() && !it.locked && st.doc.layer(it.layer).is_none_or(|layer| !layer.locked))
-        });
-    }
-    if id.starts_with("fit.") || id == "object.clearFittingOptions" {
-        if app.session.active().is_some_and(|st| st.selection.anchored.is_some()) {
-            return id == "fit.contentProportionally" && enabled(app, "object.fit");
-        }
-        let command = if id == "object.clearFittingOptions" { id } else { "object.fit" };
-        return enabled(app, command)
-            && (id == "fit.frameToContent"
-                || app.session.active().is_some_and(|st| {
-                    st.selection
-                        .items
-                        .iter()
-                        .filter_map(|id| st.doc.item(*id))
-                        .any(|it| it.graphic().is_some() && !it.locked && st.doc.layer(it.layer).is_none_or(|layer| !layer.locked))
-                }));
+    if let Some(offered) = crate::fitting::menu_enabled(app, id) {
+        return offered;
     }
     // Em Space and En Space go in at an insertion point only; they do not replace selected text.
     if matches!(id, "app.insertEmSpace" | "app.insertEnSpace") {
