@@ -11,6 +11,7 @@ use designcraft_pdf::{PageSheet, PdfOptions, page_sheets};
 use serde_json::{Value, json};
 
 use super::color::{ColorMode, ColorPlan};
+use super::graphics::{Fonts, SendData};
 use super::paper::{Ask, Laid, SheetKeys, Sheets};
 use super::selection::{self, JobList};
 use super::separation::Film;
@@ -88,7 +89,7 @@ pub fn drawn_document(doc: &Arc<Document>, p: &Value) -> Result<Arc<Document>> {
     Ok(scoped.unwrap_or(printed))
 }
 
-/// `file.printLayout`. The parameters are read by the functions `file.print` reads them with, in the same order, so the
+/// `file.printLayout`. The parameters are read by the functions [`run::print`] reads them with, in the same order, so the
 /// ones that command refuses are refused here in the same words, under this command's name.
 pub(super) fn print_layout(s: &mut Session, given: &Value) -> Result<Value> {
     layout(s, given).map_err(|e| match e {
@@ -99,19 +100,26 @@ pub(super) fn print_layout(s: &mut Session, given: &Value) -> Result<Value> {
 
 fn layout(s: &Session, given: &Value) -> Result<Value> {
     let p = &selection::params(s, given)?;
-    let doc = &selection::printed_document(&s.doc()?.doc, p)?;
     let colors = ColorPlan::parse("file.print", p)?;
+    let p = &colors.apply(p);
     let keys = SheetKeys::parse("file.print", p)?;
     let p = &keys.page_params(p);
-    let opts = export::options_for("file.print", &colors.apply(p), doc.page_count())?;
+    let doc = &selection::printed_document(&s.doc()?.doc, p)?;
+    let opts = export::options_for("file.print", p, doc.page_count())?;
     let order = PageOrder::parse("file.print", p, opts.spreads)?;
     let job = build_job("file.print", p, String::new(), craft_print::backend())?;
+    SendData::parse("file.print", p)?;
+    Fonts::parse("file.print", p)?;
     let run::Checked { per_job, separation, .. } = run::check(p, &job)?;
     let film = separation.film;
     // With `paperSize` the caller has asked the printer.
     let ask = if p.get("paperSize").is_none_or(Value::is_null) { Ask::Printer } else { Ask::Nobody };
     let sheets = Sheets::find("file.print", p, &keys, ask, craft_print::backend())?;
+    let printers_own = if sheets.is_none() { paper(ID, p)? } else { None };
     let jobs = selection::visible_jobs(doc, p, &opts, &order)?;
+    // The browser prints nothing, so there `file.print` doesn't come this far.
+    #[cfg(not(target_arch = "wasm32"))]
+    separation.inks("file.print", &colors.document(doc))?;
     let mut out = match sheets {
         Some(sheets) => {
             let mut laid = Vec::new();
@@ -122,7 +130,7 @@ fn layout(s: &Session, given: &Value) -> Result<Value> {
         }
         None => {
             let shrink = matches!(job.scaling, craft_print::Scaling::ShrinkToFit);
-            fitted_by_printer(doc, p, &job_sheets(doc, &opts, jobs.list)?, shrink, film)?
+            fitted_by_printer(doc, p, &job_sheets(doc, &opts, jobs.list)?, printers_own.as_ref(), shrink, film)?
         }
     };
     if let Some(warnings) = out["warnings"].as_array_mut() {
@@ -137,16 +145,23 @@ fn layout(s: &Session, given: &Value) -> Result<Value> {
     Ok(out)
 }
 
-/// The layout of a job that goes out as the PDF of its pages, which the printer puts on its paper.
-fn fitted_by_printer(doc: &Document, p: &Value, sheets: &[PageSheet], shrink: bool, film: Film) -> Result<Value> {
+/// The layout of a job that goes out as the PDF of its pages, which the printer puts on its paper, `given_paper` when that is
+/// known.
+fn fitted_by_printer(
+    doc: &Document,
+    p: &Value,
+    sheets: &[PageSheet],
+    given_paper: Option<&PrintPaper>,
+    shrink: bool,
+    film: Film,
+) -> Result<Value> {
     let shown = shown_sheet(p, sheets.len())?;
     let sheet = sheets.get(shown).ok_or_else(|| bad(ID, "nothing to print"))?;
-    let given_paper = paper(ID, p)?;
     let mut warnings = Vec::new();
     if given_paper.is_none() {
         warnings.push(PAPER_UNKNOWN);
     }
-    let on_paper = given_paper.as_ref().map(|paper| paper.turned_for(sheet.media));
+    let on_paper = given_paper.map(|paper| paper.turned_for(sheet.media));
     let (to_paper, scale) = place(sheet.media, on_paper.as_ref(), shrink);
     let areas = on_paper.as_ref().map(|paper| (paper.area(), paper.printable().unwrap_or(paper.area())));
     let (mut entry, warning) = sheet_entry(doc, sheet, to_paper * mirror(sheet.media, film), areas);
@@ -156,7 +171,7 @@ fn fitted_by_printer(doc: &Document, p: &Value, sheets: &[PageSheet], shrink: bo
         None => json!({"width": sheet.media.width(), "height": sheet.media.height(), "source": "document", "label": null}),
     };
     let imageable = on_paper.as_ref().and_then(|paper| paper.printable().and(paper.margins));
-    let scales = sheets.iter().map(|sheet| place(sheet.media, given_paper.as_ref().map(|paper| paper.turned_for(sheet.media)).as_ref(), shrink).1);
+    let scales = sheets.iter().map(|sheet| place(sheet.media, given_paper.map(|paper| paper.turned_for(sheet.media)).as_ref(), shrink).1);
     entry["number"] = json!(shown + 1);
     entry["scale"] = json!(scale);
     entry["scaleHeight"] = json!(scale);
@@ -414,13 +429,16 @@ fn numbers<const N: usize>(id: &str, p: &Value, key: &str, valid: impl Fn(&[f64;
     numbers.map(Some).ok_or_else(|| bad(id, refusal))
 }
 
-/// The paper `media` of the queue `printer`, or its default one, with `margins` or the ones the queue reports.
+/// The paper `media` of the queue `printer`, or its default one, with `margins` or the ones the queue reports. A queue whose
+/// default paper is not in its own list has not said which it is; a `media` it doesn't list is refused.
 #[cfg(unix)]
 fn printer_paper(printer: &str, media: Option<&str>, margins: Option<Margins>) -> std::result::Result<Option<PrintPaper>, &'static str> {
     let catalog = craft_print::cups::media_catalog(printer);
     let Some(key) = media.or(catalog.default.as_deref()) else { return Ok(None) };
     let size = catalog.sizes.iter().find(|size| size.key == key);
-    let size = size.ok_or("the selected printer does not advertise this paper")?;
+    let Some(size) = size else {
+        return if media.is_some() { Err("`media`: the selected printer does not advertise this paper") } else { Ok(None) };
+    };
     let measured =
         || craft_print::cups::paper_margins(printer, key, size.width, size.height).map(|[left, bottom, right, top]| [left, top, right, bottom]);
     Ok(Some(PrintPaper { width: size.width, height: size.height, label: Some(size.label.clone()), margins: margins.or_else(measured) }))
