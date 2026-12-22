@@ -633,7 +633,6 @@ impl DriverDraft {
     /// The queue's default paper, as far as the driver has answered. A paper chosen in the driver's own dialog doesn't count:
     /// craft-print leaves it out of the job (`craft_print::Job::driver_settings`).
     fn paper(&self) -> PaperDraft {
-        }
         let (catalog, waiting) = self.catalog();
         let unread = catalog.is_none() && self.papers.as_ref().is_some_and(|(_, asked)| asked.failed());
         PaperDraft { paper: catalog.and_then(PrintPaper::default_in), waiting, unread }
