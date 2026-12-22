@@ -1,4 +1,4 @@
-//! Window › Background Tasks: the background exports, newest first, with their progress and what can be done with them.
+//! Window › Utilities › Background Tasks: the background exports, newest first, with their progress and what can be done with them.
 
 use craft_ui_widgets::buttons::Button;
 use craft_ui_widgets::contract::{Bind, Props as _, Show as _, ShowCollection as _, ShowContainer as _, Sizing};
