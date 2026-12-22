@@ -17,6 +17,7 @@ use craft_pdf::write::print::{self, PrintColor};
 use crate::transitions::{Xref, find, int_after, object, rfind};
 
 mod fonts;
+pub use fonts::unembedded_font_names;
 
 /// [`print_settings_and_profile_with`] without the ICC bytes, kept for tests.
 #[cfg(test)]
