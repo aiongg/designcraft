@@ -728,6 +728,17 @@ fn anchored_content_is_frontmost(cx: &ToolContext, placed: &crate::anchored::Pla
         && crate::anchored::at(cx.doc, cx.cache, cx.layout, p).is_some_and(|front| front.sel == placed.sel && front.frame == placed.frame)
 }
 
+/// Whether `p` is on the picture of the selected anchored object, with nothing in front of it: an Alt-drag
+/// there moves the picture in its frame.
+fn on_anchored_picture(cx: &ToolContext, p: Point) -> bool {
+    crate::anchored::selected(cx.doc, cx.cache, cx.layout, cx.selection.anchored).is_some_and(|pl| {
+        !pl.turned
+            && pl.hit_rect.contains(p)
+            && anchored_content_is_frontmost(cx, &pl, p)
+            && pl.sel.object(cx.doc).is_some_and(|object| matches!(object.item.content, Content::Graphic(_)))
+    })
+}
+
 fn anchored_select(pl: &crate::anchored::Placed) -> Action {
     Action::Exec("anchored.select".into(), crate::anchored::params(pl.sel))
 }
@@ -840,6 +851,23 @@ impl SelectionTool {
     pub(crate) fn resizing(cx: &ToolContext, p: Point) -> Option<Self> {
         let h = closest_handle(box_handles(cx)?, p, cx.tol(HANDLE_HIT_PX))?;
         Some(Self { drag: resize_drag(cx, p, h, own_box(cx))?, ..Self::new(false) })
+    }
+
+    /// Whether a press at `p` that no handle of [`box_handles`] takes is for something drawn on the
+    /// selection: a bracket of type on a path, a placed graphic's handle, a text port, a selected anchored
+    /// object's handle (with `alt` its picture too), the rotate zone, or for Direct Selection a point.
+    /// The live-corner widget isn't one: a tool borrowed for one press has nothing to show its corners in.
+    pub(crate) fn takes_on_selection(&self, cx: &ToolContext, p: Point, alt: bool) -> bool {
+        if self.bracket_at(cx, p).is_some() || content_handle_at(cx, p).is_some() {
+            return true;
+        }
+        if self.direct {
+            return anchor_at(cx, p).is_some() || crate::wrap_anchors::wrap_anchor_at(cx, &cx.selection.items, p).is_some();
+        }
+        crate::thread::port_at(cx, p).is_some()
+            || anchored_handle_at(cx, p).is_some()
+            || rotate_zone(cx, p).is_some()
+            || (alt && on_anchored_picture(cx, p))
     }
 
     /// The previews for the pointer moving on.
@@ -2239,10 +2267,7 @@ impl Tool for SelectionTool {
             && !self.direct
             && !self.free
             && self.loaded.is_none()
-            && let Some(pl) = crate::anchored::selected(cx.doc, cx.cache, cx.layout, cx.selection.anchored).filter(|pl| !pl.turned)
-            && pl.hit_rect.contains(p)
-            && anchored_content_is_frontmost(cx, &pl, p)
-            && pl.sel.object(cx.doc).is_some_and(|object| matches!(object.item.content, Content::Graphic(_)))
+            && on_anchored_picture(cx, p)
         {
             return Cursor::Hand;
         }

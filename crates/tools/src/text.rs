@@ -4,8 +4,8 @@
 //! it (`table.resizeBorder`); with Alt pressed during the drag it adds or removes rows or columns
 //! (`table.dragTracks`). Dragging the lower-end corner of a table laid out in one frame resizes the
 //! whole table (`table.resizeTable`). Clicking or dragging a table's top edge, start edge, or top-start
-//! corner selects columns, rows, or the whole table (`table.select`). With Cmd held the press selects,
-//! moves or resizes a frame instead ([`crate::type_frame`]).
+//! corner selects columns, rows, or the whole table (`table.select`). With Cmd held a press on a frame
+//! selects, moves or resizes it instead ([`crate::type_frame`]).
 //!
 //! IME: the marked text of a composition is a preview of `text.insert` at the caret (so it lays
 //! out in place like typed text), underlined, until the IME commits it (one `text.insert`, one
@@ -671,7 +671,8 @@ fn underlines(cx: &ToolContext, ts: TextSel, r: Range<usize>) -> Vec<TextSeg> {
 
 impl TypeTool {
     /// What a press does; the first that matches takes it:
-    /// 1. with Cmd held, the object or handle under it ([`crate::type_frame`]);
+    /// 1. with Cmd held, the object or handle under it ([`crate::type_frame`]); the engine gives a selection
+    ///    tool the Cmd presses that aren't for one;
     /// 2. a table's corner, a row or column border, an outer edge, then selected whole rows or columns;
     /// 3. the text frame or empty frame under it ([`text_target`]);
     /// 4. empty page: a click deselects, a drag draws a text frame.

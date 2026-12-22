@@ -2,12 +2,16 @@
 //! its text, and the Type tool stays.
 //!
 //! - A click selects the frontmost object under the pointer (a group as a whole); with Shift it adds
-//!   or removes it, or overrides a parent item. A click on an anchored object selects that object.
-//! - A drag moves the object, or the whole selection when the object is part of it. Alt at the press
-//!   moves a copy.
+//!   or removes it. A click on an anchored object selects that object.
+//! - A drag moves the object, or the whole selection when the object is part of it or Shift adds it. Alt at
+//!   the press moves a copy.
 //! - A drag on a handle ([`handles`]) resizes the frame and never scales its text. The new size shows
 //!   as an outline and the text is composed at the release. Held still for a second first, the drag
 //!   resizes the frame and composes its text at every step.
+//!
+//! Any other press with Cmd held borrows the Selection or Direct Selection tool, as with every other tool:
+//! one on what is drawn on the selection (a text port, the rotate zone), and one with no object under it
+//! ([`takes_press`]).
 //!
 //! The press decides which of these it is: letting go of Cmd changes nothing. The caret stays where it
 //! is while its own frame is moved or resized, so the frame is named by `ids`, not selected.
@@ -26,8 +30,6 @@ const LOCKED: &str = "The frame is locked.";
 const LIVE: &str = "Live recompose";
 
 enum Kind {
-    /// Shift was held: a click adds or removes the object, if there is one; a drag does nothing.
-    Toggle,
     Move,
     Resize(Resize),
 }
@@ -48,8 +50,12 @@ pub(crate) struct FrameGesture {
     kind: Kind,
     /// What is moved or resized.
     ids: Vec<ItemId>,
-    /// What a click selects.
+    /// What a click selects, or with `add` adds or removes.
     click: Option<ItemId>,
+    /// Shift was held at the press.
+    add: bool,
+    /// Selects what a Shift-drag moves, once the press turns out to be one.
+    select: Option<Action>,
     /// `ids` is the caret's own frame, or the group it is in: the caret stays during a drag.
     keeps_caret: bool,
     /// Alt was held at the press: the drag moves a copy.
@@ -91,12 +97,24 @@ pub fn handles(cx: &ToolContext) -> Option<(ItemId, [Point; 8])> {
     Some((id, select::box_handles(&cx.with_selection(&sel))?))
 }
 
-/// The cursor over canvas point `p` while Cmd is held and no button is down. `None` where a press is
-/// the Type tool's own.
-pub(crate) fn hover_cursor(cx: &ToolContext, p: Point, mods: Mods) -> Option<Cursor> {
-    if mods.shift {
-        return Some(Cursor::Arrow);
+/// Whether a press at `p` with Cmd held is one of these gestures, `clicks` being its place in a run of
+/// presses. Otherwise it goes to the selection tool the Type tool borrows, Direct Selection with `direct`:
+///
+/// 1. a handle of the caret's frame or of the selection is taken here, but the second press of a double
+///    click on a selected object's fits its frame, which the Selection tool does;
+/// 2. what is drawn on the selection is the borrowed tool's;
+/// 3. an object is taken here;
+/// 4. with nothing under it the press is the borrowed tool's, so it never draws a text frame.
+pub fn takes_press(cx: &ToolContext, p: Point, mods: Mods, clicks: u8, direct: bool) -> bool {
+    if target(cx).is_some_and(|(sel, _)| SelectionTool::resizing(&cx.with_selection(&sel), p).is_some()) {
+        return direct || clicks != 2 || cx.selection.items.is_empty();
     }
+    !SelectionTool::new(direct).takes_on_selection(cx, p, mods.alt) && cx.hit(p).is_some()
+}
+
+/// The cursor over canvas point `p` while Cmd is held and no button is down. `None` where a press is
+/// none of these gestures.
+pub(crate) fn hover_cursor(cx: &ToolContext, p: Point, mods: Mods) -> Option<Cursor> {
     if let Some(c) = target(cx).and_then(|(sel, _)| select::box_handle_cursor(&cx.with_selection(&sel), p)) {
         return Some(c);
     }
@@ -120,6 +138,8 @@ impl FrameGesture {
             kind,
             ids: vec![],
             click: None,
+            add: ev.mods.shift,
+            select: None,
             keeps_caret: false,
             copy: false,
             locked: false,
@@ -128,21 +148,18 @@ impl FrameGesture {
         }
     }
 
-    /// The gesture a press with Cmd held starts. `None` with nothing under it: that press draws a frame
-    /// or deselects, as without Cmd.
+    /// The gesture a press with Cmd held starts, where [`takes_press`] gives it to the Type tool. `None`
+    /// with nothing under it.
     pub(crate) fn press(cx: &ToolContext, ev: &PointerEvent) -> Option<(Self, Vec<Action>)> {
-        if ev.mods.shift {
-            let hit = cx.hit(ev.pos).map(|(_, id)| id);
-            let parent = if hit.is_none() { cx.hit_parent_on_page(ev.pos) } else { None };
-            let out = parent.map(|(page, id)| Action::Exec("layout.overrideParentItems".into(), json!({"page": page, "ids": [id.0]})));
-            return Some((Self { click: hit, ..Self::new(ev, Kind::Toggle) }, out.into_iter().collect()));
-        }
         let caret = crate::caret_frame(cx.doc, cx.cache, cx.selection).filter(|_| cx.selection.items.is_empty());
         if let Some((sel, keeps_caret)) = target(cx)
             && SelectionTool::resizing(&cx.with_selection(&sel), ev.pos).is_some()
         {
             // A click selects the caret's frame as a click inside it does; selected objects stay so.
-            let click = caret.and_then(|f| cx.doc.top_level_of(f)).or(sel.items.first().copied().filter(|_| sel.items.len() == 1));
+            // With Shift it adds or removes the object under the handle, as a Shift-click beside it does.
+            let under = cx.hit(ev.pos).map(|(_, id)| id).filter(|_| ev.mods.shift);
+            let single = sel.items.first().copied().filter(|_| sel.items.len() == 1);
+            let click = under.or(caret.and_then(|f| cx.doc.top_level_of(f))).or(single);
             let locked = sel.items.iter().all(|id| cx.doc.is_locked(*id));
             let g = Self { ids: sel.items, click, keeps_caret, locked, ..Self::new(ev, Kind::Resize(Resize::Undecided)) };
             return Some((g, vec![]));
@@ -150,10 +167,16 @@ impl FrameGesture {
         let (_, id) = cx.hit(ev.pos)?;
         let keeps_caret = caret.is_some_and(|f| cx.doc.top_level_of(f) == Some(id));
         let selected = cx.selection.contains(id) && !cx.selection.content;
-        let ids = if selected { cx.selection.items.clone() } else { vec![id] };
-        // Another object than the caret's is selected at once, so the drag shows what it moves.
-        let out = if keeps_caret || selected { vec![] } else { vec![select_action(&[id])] };
-        let g = Self { ids, click: Some(id), keeps_caret, copy: ev.mods.alt, locked: cx.doc.is_locked(id), ..Self::new(ev, Kind::Move) };
+        let mut ids = if selected || ev.mods.shift { cx.selection.items.clone() } else { vec![] };
+        if !ids.contains(&id) {
+            ids.push(id);
+        }
+        // Another object than the caret's is selected at once, so the drag shows what it moves. With Shift a
+        // click may still take it away again, so that waits for the drag.
+        let mut select = (!keeps_caret && !selected).then(|| select_action(&ids));
+        let out = if ev.mods.shift { vec![] } else { select.take().into_iter().collect() };
+        let locked = cx.doc.is_locked(id);
+        let g = Self { ids, click: Some(id), select, keeps_caret, copy: ev.mods.alt, locked, ..Self::new(ev, Kind::Move) };
         Some((g, out))
     }
 
@@ -171,30 +194,31 @@ impl FrameGesture {
         self.at = ev.pos;
         let moved = (ev.pos - self.start).hypot() >= cx.tol(3.0);
         let mut out = vec![];
-        match &mut self.kind {
-            Kind::Toggle => return vec![],
-            Kind::Move => {}
-            Kind::Resize(how) => {
-                if matches!(how, Resize::Undecided) && !self.locked {
-                    // The pointer was still until this event, so it may be the first one to tell of the
-                    // hold and be a move already.
-                    let held = self.pressed.zip(ev.time).is_some_and(|(from, to)| to - from >= HOLD_MS);
-                    if held {
-                        *how = Resize::Live;
-                        out.push(say(LIVE));
-                    } else if moved {
-                        *how = Resize::Outline(None);
-                    }
-                }
+        if let Kind::Resize(how) = &mut self.kind
+            && matches!(how, Resize::Undecided)
+            && !self.locked
+        {
+            // The pointer was still until this event, so it may be the first one to tell of the hold and be
+            // a move already.
+            let held = self.pressed.zip(ev.time).is_some_and(|(from, to)| to - from >= HOLD_MS);
+            if held {
+                *how = Resize::Live;
+                out.push(say(LIVE));
+            } else if moved {
+                *how = Resize::Outline(None);
             }
         }
         if self.drag.is_none() {
             if !moved {
                 return out;
             }
+            out.extend(self.select.take());
             if self.locked {
                 // Said once: the drag changes nothing.
-                return if std::mem::replace(&mut self.state, State::Refused) == State::Refused { vec![] } else { vec![say(LOCKED)] };
+                if std::mem::replace(&mut self.state, State::Refused) != State::Refused {
+                    out.push(say(LOCKED));
+                }
+                return out;
             }
         }
         let sel = Selection::items(self.ids.clone());
@@ -260,7 +284,7 @@ impl FrameGesture {
         }
         let Some(id) = self.click else { return vec![] };
         let (text, values) = crate::selected_message(cx.doc, id);
-        if matches!(self.kind, Kind::Toggle) {
+        if self.add {
             let toggle = Action::Exec("selection.toggle".into(), json!({"id": id.0}));
             let said = if cx.selection.contains(id) { say("Object deselected.") } else { Action::Status(text, values) };
             return vec![toggle, said];
@@ -297,7 +321,6 @@ impl FrameGesture {
 
     pub(crate) fn cursor(&self, cx: &ToolContext) -> Cursor {
         match &self.kind {
-            Kind::Toggle => Cursor::Arrow,
             _ if self.state == State::Refused => Cursor::NotAllowed,
             Kind::Move => {
                 if self.copy {

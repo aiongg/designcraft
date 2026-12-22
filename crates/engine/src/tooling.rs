@@ -229,15 +229,22 @@ impl Session {
         }
     }
 
-    /// Which selection tool a Cmd-held press borrows while another tool is chosen: whichever of
+    /// Which selection tool a Cmd-held press at `p` borrows while another tool is chosen: whichever of
     /// Selection and Direct Selection was chosen last. None for the selection tools themselves,
-    /// Hand, Zoom and a loaded place cursor, where Cmd means something else or nothing, and for the
-    /// Type tools, which select, move and resize frames with Cmd by their own rules
-    /// ([`designcraft_tools::type_frame`]).
-    fn borrowed_selection_tool(&self) -> Option<&'static str> {
+    /// Hand, Zoom and a loaded place cursor, where Cmd means something else or nothing, and where a
+    /// Type tool selects, moves or resizes a frame itself
+    /// ([`designcraft_tools::type_frame::takes_press`]). `clicks` is the press's place in a run of presses.
+    fn borrowed_selection_tool(&mut self, p: designcraft_geom::Point, mods: Mods, clicks: u8, view: ViewInfo) -> Option<&'static str> {
+        let borrowed = self.last_selection_tool;
+        let direct = borrowed == "directSelection";
         match self.tool.id() {
-            "selection" | "directSelection" | "hand" | "zoom" | "freeTransform" | "placeGun" | "type" | "verticalType" => None,
-            _ => Some(self.last_selection_tool),
+            "selection" | "directSelection" | "hand" | "zoom" | "freeTransform" | "placeGun" => None,
+            "type" | "verticalType"
+                if self.with_ctx(view, |_, cx| designcraft_tools::type_frame::takes_press(cx, p, mods, clicks, direct)).unwrap_or(false) =>
+            {
+                None
+            }
+            _ => Some(borrowed),
         }
     }
 
@@ -255,7 +262,7 @@ impl Session {
             && ev.mods.cmd
             && self.temp_tool.is_none()
             && !self.tool.busy()
-            && let Some(id) = self.borrowed_selection_tool()
+            && let Some(id) = self.borrowed_selection_tool(ev.pos, ev.mods, ev.click_count(), view)
         {
             self.temp_tool = Some(designcraft_tools::create(id));
         }
@@ -297,7 +304,7 @@ impl Session {
         if mods.cmd
             && self.temp_tool.is_none()
             && !self.tool.busy()
-            && let Some(id) = self.borrowed_selection_tool()
+            && let Some(id) = self.borrowed_selection_tool(p, mods, 1, view)
         {
             let borrowed = designcraft_tools::create(id);
             return self.with_ctx(view, |_, cx| borrowed.cursor(cx, p, mods)).unwrap_or_default();

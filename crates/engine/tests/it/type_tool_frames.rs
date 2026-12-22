@@ -31,7 +31,7 @@ fn doc(s: &Session) -> Arc<Document> {
 }
 
 fn undo_steps(s: &Session) -> usize {
-    s.doc().unwrap().undo.len()
+    s.doc().unwrap().history.undo.len()
 }
 
 /// Sends one pointer event at spread point `p`, `ms` after the start of the test.
@@ -235,6 +235,66 @@ fn a_handle_held_for_a_second_resizes_at_every_step() {
     assert_eq!(*doc(&s), *before);
     send(&mut s, PointerKind::Up, to, CMD, 2100.0);
     assert_eq!(doc(&s).item(id).cloned(), live);
+}
+
+/// Cmd presses that are for no frame go to the selection tool the Type tool borrows.
+#[test]
+fn a_cmd_press_beside_the_frames_selects_and_rotates_as_with_other_tools() {
+    let mut s = new_document();
+    let a = text_frame(&mut s, [100.0, 100.0, 300.0, 200.0], "First");
+    let b = text_frame(&mut s, [304.0, 204.0, 450.0, 300.0], "At its corner");
+    let c = text_frame(&mut s, [350.0, 400.0, 550.0, 500.0], "On a locked layer");
+    let layer = run(&mut s, "layer.new", json!({"name": "Locked"}))["id"].clone();
+    run(&mut s, "object.setLayer", json!({"ids": [c.0], "layer": layer}));
+    run(&mut s, "layer.set", json!({"id": layer, "locked": true}));
+    s.set_tool("type");
+    let before = doc(&s);
+    // Nothing under the press, or only a locked layer: a marquee, never a new text frame.
+    for (from, to, want) in [
+        (Point::new(480.0, 90.0), Point::new(90.0, 310.0), vec![a, b]),
+        (Point::new(400.0, 420.0), Point::new(500.0, 480.0), vec![]),
+    ] {
+        click(&mut s, Point::new(200.0, 150.0), PLAIN);
+        assert!(s.doc().unwrap().selection.text.is_some());
+        drag_and_release(&mut s, from, to, CMD);
+        assert_eq!((s.doc().unwrap().selection.items.clone(), s.tool_id()), (want, "type"), "{from:?}");
+    }
+    click(&mut s, Point::new(200.0, 150.0), PLAIN);
+    click(&mut s, Point::new(450.0, 450.0), CMD);
+    assert!(s.doc().unwrap().selection.is_empty(), "a click there deselects");
+    // The selected frame's out port, on its edge, and the rotate zone at its corner, over the other frame.
+    click(&mut s, Point::new(200.0, 150.0), CMD);
+    let to = Point::new(250.0, 290.0);
+    drag_and_release(&mut s, Point::new(300.0, 186.0), to, CMD);
+    assert_eq!(*doc(&s), *before, "a press on a port moves nothing");
+    drag_and_release(&mut s, Point::new(310.0, 210.0), to, CMD);
+    let d = doc(&s);
+    assert!((corners(&s, a)[1] - corners(&s, a)[0]).y.abs() > 1.0, "the selected frame turned");
+    assert_eq!(d.item(b), before.item(b));
+    assert_eq!(s.tool_id(), "type");
+}
+
+#[test]
+fn shift_adds_to_a_cmd_drag_and_keeps_it_straight_or_in_proportion() {
+    let shift = Mods { shift: true, ..CMD };
+    let mut s = new_document();
+    let a = text_frame(&mut s, [100.0, 100.0, 300.0, 200.0], "First");
+    let b = text_frame(&mut s, [100.0, 300.0, 300.0, 400.0], "Second");
+    s.set_tool("type");
+    click(&mut s, Point::new(200.0, 350.0), CMD);
+    let (at, steps) = ([corners(&s, a)[0], corners(&s, b)[0]], undo_steps(&s));
+    drag_and_release(&mut s, Point::new(200.0, 150.0), Point::new(260.0, 160.0), shift);
+    let by = designcraft_geom::Vec2::new(60.0, 0.0);
+    assert!(near(corners(&s, a)[0], at[0] + by) && near(corners(&s, b)[0], at[1] + by), "both move, and only across");
+    assert_eq!((s.doc().unwrap().selection.items.clone(), undo_steps(&s)), (vec![b, a], steps + 1));
+
+    let (mut s, id) = with_word_selected();
+    let before = doc(&s);
+    drag_and_release(&mut s, Point::new(300.0, 200.0), Point::new(240.0, 190.0), shift);
+    let c = corners(&s, id);
+    let size = c[2] - c[0];
+    assert!(size != designcraft_geom::Vec2::new(200.0, 100.0) && (size.x / size.y - 2.0).abs() < 1e-6, "{size:?}");
+    assert_eq!(doc(&s).stories, before.stories, "the text keeps its size");
 }
 
 /// The Type tool's cursor on a grid of points around and in the table.
