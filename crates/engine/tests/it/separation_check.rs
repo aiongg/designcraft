@@ -191,6 +191,14 @@ fn the_check_counts_what_the_document_uses() {
     frame(&mut s, 2, json!({"swatch": "Brass"}));
     assert_eq!(note(&mut s, "spotDuplicate").unwrap()["items"], json!([{"inks": ["Gold", "Gilt"]}]));
     assert!(note(&mut s, "spotConverted").is_some());
+    // Nothing is painted in Foil, but Silver prints on its plate.
+    for (name, color) in [("Foil", &gold), ("Silver", &json!({"c": 0, "m": 0, "y": 0, "k": 40}))] {
+        run(&mut s, "swatch.create", json!({"name": name, "spot": true, "color": color}));
+    }
+    frame(&mut s, 3, json!({"swatch": "Silver"}));
+    assert_eq!(note(&mut s, "spotDuplicate").unwrap()["pairs"], 1);
+    run(&mut s, "ink.options", json!({"ink": "Silver", "alias": "Foil"}));
+    assert_eq!(note(&mut s, "spotDuplicate").unwrap()["pairs"], 3, "Gold, Gilt and Foil");
 }
 
 /// A 2 by 2 PNG of `pixels`.

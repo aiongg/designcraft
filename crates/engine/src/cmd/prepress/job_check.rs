@@ -359,12 +359,17 @@ fn spot_duplicates(inks: &[DocInk], notes: &mut Notes) {
     note["items"] = listed(pairs.into_iter().map(|(a, b)| json!({"inks": [a, b]})));
 }
 
-/// Takes the spots nothing uses out of `inks`, also as duplicates: a swatch library is no output.
+/// Takes the spots nothing uses out of `inks`, also as duplicates: a swatch library is no output. One
+/// that a used ink is aliased to stays, as its plate is made.
 fn drop_unused(d: &Document, inks: &mut Vec<DocInk>) {
     if !inks.iter().any(|ink| ink.kind == InkKind::Spot) {
         return;
     }
-    let unused: BTreeSet<String> = d.unused_swatches().into_iter().collect();
+    let mut unused: BTreeSet<String> = d.unused_swatches().into_iter().collect();
+    let plates: Vec<String> = inks.iter().filter(|ink| !unused.contains(&ink.name)).filter_map(|ink| ink.plate.clone()).collect();
+    for plate in &plates {
+        unused.remove(plate);
+    }
     inks.retain(|ink| ink.kind != InkKind::Spot || !unused.contains(&ink.name));
     for ink in inks {
         ink.duplicates.retain(|other| !unused.contains(&other.name));
