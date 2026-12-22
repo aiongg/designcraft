@@ -37,6 +37,7 @@ designcraft-textimport = { workspace = true }
 designcraft-pdf = { workspace = true }
 craft-prepress = { workspace = true }
 designcraft-tools = { workspace = true }
+designcraft-trap = { workspace = true }
 designcraft-idml = { workspace = true }
 craft-file-formats = { workspace = true }
 craft-csv = { workspace = true }

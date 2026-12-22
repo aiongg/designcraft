@@ -2819,6 +2819,7 @@ dependencies = [
  "designcraft-render",
  "designcraft-textimport",
  "designcraft-tools",
+ "designcraft-trap",
  "hayro-cmap",
  "hayro-interpret",
  "hayro-syntax",
@@ -3041,6 +3042,14 @@ dependencies = [
  "designcraft-geom",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "designcraft-trap"
+version = "0.23.0"
+dependencies = [
+ "craft-prepress",
+ "thiserror 2.0.21",
 ]
 
 [[package]]

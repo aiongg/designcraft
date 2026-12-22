@@ -1,0 +1,13 @@
+[package]
+name = "designcraft-trap"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Trapping for separated plates: spreads the lighter of two abutting colours into the darker one"
+
+[lints]
+workspace = true
+
+[dependencies]
+craft-prepress = { workspace = true }
+thiserror = { workspace = true }
