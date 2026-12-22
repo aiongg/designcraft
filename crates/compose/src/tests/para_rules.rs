@@ -224,6 +224,22 @@ fn keep_in_frame_takes_no_room_for_a_footnote_from_the_text() {
     assert!(on.1 > Some(-1e-6) && on.1 > off.1, "the rule comes down into the footnote: {:?}", on.1);
 }
 
+/// Under the current rules a Text width rule is as long as the text it goes with: a paragraph that
+/// shows no glyph has none, whatever its indents, and neither has one whose indents take all of the
+/// text. An earlier document keeps drawing them.
+#[test]
+fn a_text_width_rule_without_length_is_not_drawn() {
+    let rules = |revision: u32, text: &str, indent: f64| {
+        let rule = Some(Rule { on: true, weight: 2.0, column_width: false, left_indent: indent, right_indent: indent, ..Default::default() });
+        let ft = set(revision, text, ParaAttrs { rule_above: rule.clone(), rule_below: rule, ..Default::default() }, |_, _, _| {});
+        [rects(&ft, DecoRole::RuleAbove).len(), rects(&ft, DecoRole::RuleBelow).len()]
+    };
+    for (text, indent) in [("", 0.0), ("", 5.0), ("", -5.0), ("\t", 0.0), ("\t", 5.0), ("Word", 100.0)] {
+        assert_eq!((rules(1, text, indent), rules(2, text, indent)), ([1, 1], [0, 0]), "{text:?}, indents {indent}");
+    }
+    assert_eq!(rules(2, "Word", -5.0), [1, 1], "negative indents make a rule longer than its text");
+}
+
 /// Overprint Stroke and Overprint Gap each reach their own part of a dashed rule.
 #[test]
 fn a_rules_stroke_and_gap_overprint_on_their_own() {

@@ -2073,16 +2073,18 @@ fn rule_color(doc: &Document, r: &designcraft_doc::Rule, text: &(String, f32)) -
     }
 }
 
-/// Where a paragraph rule on line `l` starts and ends before its indents: at the column's edges, or
-/// (Width: Text) from the first visible glyph to the end of the text. At composition revision 1 a
-/// Text width rule starts at the column's edge.
-fn rule_ends(doc: &Document, r: &designcraft_doc::Rule, l: &Line) -> (f64, f64) {
+/// Where a paragraph rule on line `l` starts and ends, its indents applied: at the column's edges, or
+/// (Width: Text) from the first visible glyph to the end of the text. `None` when a Text width rule
+/// has no length: its line shows no glyph, or its indents take all of it. At composition revision 1
+/// a Text width rule starts at the column's edge and is drawn whatever its length.
+fn rule_ends(doc: &Document, r: &designcraft_doc::Rule, l: &Line) -> Option<(f64, f64)> {
+    let indented = |x0: f64, x1: f64| (x0 + r.left_indent, x1 - r.right_indent);
     if r.column_width {
-        (l.x0, l.x1)
+        Some(indented(l.x0, l.x1))
     } else if doc.composition_revision() >= 2 {
-        (text_start(l).unwrap_or(l.end_x), l.end_x)
+        Some(indented(text_start(l)?, l.end_x)).filter(|(x0, x1)| x0 < x1)
     } else {
-        (l.x0, l.end_x)
+        Some(indented(l.x0, l.end_x))
     }
 }
 
@@ -4368,14 +4370,15 @@ fn finish_paragraph(input: ParagraphFinishInput<'_>) -> ParagraphFinish {
             let r = &pp.rule_above;
             // The offset runs from the first line's baseline up to the rule's bottom edge.
             let y = bl - r.offset;
-            let col = ft.lines.iter().find(|l| l.para == pi && l.first_in_para).map(|l| rule_ends(doc, r, l)).unwrap_or((0.0, 0.0));
+            let first = ft.lines.iter().find(|l| l.para == pi && l.first_in_para);
+            let ends = first.map_or(Some((r.left_indent, -r.right_indent)), |l| rule_ends(doc, r, l));
             let (color, tint) = rule_color(doc, r, above);
             // Keep In Frame: not above the frame. The line has left room where it could
             // ([`keep_rule_baseline`]); elsewhere the rule comes down over it.
             let top = frames.get(fi).map_or(f64::NEG_INFINITY, frame_top);
             let y = if r.keep_in_frame && y - r.weight < top { top + r.weight } else { y };
-            let rect = Rect::new(col.0 + r.left_indent, y - r.weight, col.1 - r.right_indent, y);
-            ft.decos.extend(rule_decos(doc, r, rect, (color, tint), above).into_iter().map(|d| Deco {
+            let rect = ends.map(|(x0, x1)| Rect::new(x0, y - r.weight, x1, y));
+            ft.decos.extend(rect.into_iter().flat_map(|rect| rule_decos(doc, r, rect, (color.clone(), tint), above)).map(|d| Deco {
                 paras: Some(pi..pi + 1),
                 role: DecoRole::RuleAbove,
                 ..d
@@ -4388,10 +4391,9 @@ fn finish_paragraph(input: ParagraphFinishInput<'_>) -> ParagraphFinish {
     {
         let r = &pp.rule_below;
         let y = l.baseline + r.offset;
-        let (x0, x1) = rule_ends(doc, r, l);
+        let rect = rule_ends(doc, r, l).map(|(x0, x1)| Rect::new(x0, y, x1, y + r.weight));
         let (color, tint) = rule_color(doc, r, below);
-        let rect = Rect::new(x0 + r.left_indent, y, x1 - r.right_indent, y + r.weight);
-        ft.decos.extend(rule_decos(doc, r, rect, (color, tint), below).into_iter().map(|d| Deco {
+        ft.decos.extend(rect.into_iter().flat_map(|rect| rule_decos(doc, r, rect, (color.clone(), tint), below)).map(|d| Deco {
             paras: Some(pi..pi + 1),
             role: DecoRole::RuleBelow,
             ..d
