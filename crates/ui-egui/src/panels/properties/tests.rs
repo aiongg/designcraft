@@ -296,7 +296,7 @@ fn relink_to_folder_asks_for_a_folder_and_relinks() {
     assert!(app.ui.status.contains("Relinked 1"), "status line says what happened: {:?}", app.ui.status);
 }
 
-/// FND-LINK B9: with Link Options › Search for Missing Links in the Chosen Folder off, Relink…
+/// FND-LINK B9: with the Links Panel Menu › Search for Missing Links in the Chosen Folder off, Relink…
 /// relinks only the chosen graphic; another graphic missing beside the new file stays missing.
 #[test]
 fn relink_with_the_search_item_off_relinks_only_the_chosen_graphic() {

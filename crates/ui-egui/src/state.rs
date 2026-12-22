@@ -564,6 +564,17 @@ pub struct UiState {
     /// Links panel › Search for Missing Links in the Chosen Folder: Relink… also relinks the other
     /// missing graphics found from the chosen file, and Relink to Folder… relinks only missing ones.
     pub relink_search_folder: bool,
+    /// The Links panel's columns: their order, widths and which are hidden. `None` until the user arranges them.
+    pub links_columns: Option<craft_ui_widgets::contract::ColumnLayout>,
+    /// Links Panel Options: the row height, and the thumbnails in the Name column and in Link Info.
+    pub links_row_size: panels::properties::RowSize,
+    pub links_thumb_name: bool,
+    pub links_thumb_info: bool,
+    /// Links Panel Menu › Link Information: the details of the selected link under the list.
+    pub links_info_shown: bool,
+    /// The Links panel's open groups and sort, per document (session-only).
+    #[serde(skip)]
+    pub links_views: panels::properties::LinksViews,
     /// View › Proof Colors and View › Proof Setup.
     pub proof_colors: bool,
     pub proof_setup: designcraft_color::cms::ProofSetup,
@@ -873,6 +884,12 @@ impl Default for UiState {
             color_profiles: Vec::new(),
             last_relink_folder: None,
             relink_search_folder: true,
+            links_columns: None,
+            links_row_size: Default::default(),
+            links_thumb_name: true,
+            links_thumb_info: true,
+            links_info_shown: true,
+            links_views: Default::default(),
             proof_colors: false,
             proof_setup: Default::default(),
             dynamic_spelling: false,

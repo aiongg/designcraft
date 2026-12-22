@@ -27,6 +27,7 @@ use designcraft_engine::cmd::{PageListError, parse_page_list};
 use egui::Ui;
 use serde_json::{Map, Value, json};
 
+pub(crate) use general::crop_label;
 pub(crate) use preview::Preview;
 
 pub(crate) const ID: &str = "graphicImport";

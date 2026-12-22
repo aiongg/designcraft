@@ -1,6 +1,6 @@
 //! Reduced-size TIFF decoding (1/2, 1/4, 1/8) via banded streaming for screen and link proxies.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use craft_image_codecs::{ChannelLayout, CodecError, InkSet, Limits, SampleType, TiffBands};
 use image::RgbaImage;
@@ -34,6 +34,16 @@ fn supported_ink_set(bytes: &[u8]) -> bool {
 const TAG_PHOTOSHOP_RESOURCES: u16 = 34377;
 /// Photoshop `ImageSourceData`: the layers of a layered TIFF (tag 37724).
 const TAG_IMAGE_SOURCE_DATA: u16 = 37724;
+/// The embedded ICC profile (tag 34675).
+const TAG_ICC_PROFILE: u16 = 34675;
+/// The XMP packet (tag 700).
+const TAG_XMP: u16 = 700;
+/// IPTC-IIM records (tag 33723).
+const TAG_IPTC: u16 = 33723;
+/// The tags that point to the EXIF, GPS and interoperability directories.
+const TAGS_OF_DIRECTORIES: [u16; 3] = [34665, 34853, 40965];
+/// The most directories [`tag_value_bytes`] adds up: a damaged file can point to one at every byte.
+const MAX_DIRECTORIES: usize = 1024;
 
 /// The one-byte-per-element types the codec reads a Photoshop payload from: BYTE, ASCII, SBYTE
 /// and UNDEFINED.
@@ -60,38 +70,105 @@ fn tiff_u64(bytes: &[u8], le: bool, at: u64) -> Option<u64> {
     Some(if le { u64::from_le_bytes(s) } else { u64::from_be_bytes(s) })
 }
 
-/// The 34377 and 37724 payload bytes of the directory at `ifd_offset`, read as the codec's
-/// metadata copy reads them: a tag that is absent, of another type, or points outside the file
-/// takes no bytes. Header bytes only; allocates nothing.
-fn photoshop_payload_bytes(bytes: &[u8], le: bool, big: bool, ifd_offset: u64) -> usize {
+/// Bytes one element of a TIFF field of type `ty` takes; `None` for a type TIFF doesn't define.
+fn type_bytes(ty: u16) -> Option<u64> {
+    Some(match ty {
+        1 | 2 | 6 | 7 => 1,
+        3 | 8 => 2,
+        4 | 9 | 11 | 13 => 4,
+        5 | 10 | 12 | 16..=18 => 8,
+        _ => return None,
+    })
+}
+
+/// Gives `visit` each tag of the directory at `ifd_offset` with its type and its payload as the
+/// file stores it. A tag of an undefined type, or one that points outside the file, is left out.
+/// Reads header bytes only; allocates nothing.
+fn tags<'a>(bytes: &'a [u8], le: bool, big: bool, ifd_offset: u64, mut visit: impl FnMut(u16, u16, &'a [u8])) {
     let (entry, inline) = if big { (20u64, 8u64) } else { (12u64, 4u64) };
     let first_entry = ifd_offset.checked_add(if big { 8 } else { 2 });
     let Some(n) = (if big { tiff_u64(bytes, le, ifd_offset) } else { tiff_u16(bytes, le, ifd_offset).map(u64::from) }) else {
-        return 0;
+        return;
     };
-    let mut total = 0usize;
     for i in 0..n.min(u64::from(u16::MAX)) {
         let Some(e) = first_entry.and_then(|first| first.checked_add(i.checked_mul(entry)?)) else { break };
         let (Some(tag), Some(ty)) = (tiff_u16(bytes, le, e), tiff_u16(bytes, le, e.saturating_add(2))) else { break };
-        if tag != TAG_PHOTOSHOP_RESOURCES && tag != TAG_IMAGE_SOURCE_DATA {
-            continue;
-        }
-        if !BYTE_TAG_TYPES.contains(&ty) {
-            continue;
-        }
         let count = if big { tiff_u64(bytes, le, e.saturating_add(4)) } else { tiff_u32(bytes, le, e.saturating_add(4)).map(u64::from) };
         let Some(count) = count else { break };
+        let Some(len) = type_bytes(ty).and_then(|size| count.checked_mul(size)) else { continue };
         let field = e.saturating_add(if big { 12 } else { 8 });
-        let start = if count <= inline {
+        let start = if len <= inline {
             Some(field)
         } else if big {
             tiff_u64(bytes, le, field)
         } else {
             tiff_u32(bytes, le, field).map(u64::from)
         };
-        if let Some(payload) = start.and_then(|at| tiff_slice(bytes, at, count)) {
+        if let Some(payload) = start.and_then(|at| tiff_slice(bytes, at, len)) {
+            visit(tag, ty, payload);
+        }
+    }
+}
+
+/// The 34377 and 37724 payload bytes of the directory at `ifd_offset`, counted as the codec's
+/// metadata copy reads them: an absent tag, or one of another type, takes none.
+fn photoshop_payload_bytes(bytes: &[u8], le: bool, big: bool, ifd_offset: u64) -> usize {
+    let mut total = 0usize;
+    tags(bytes, le, big, ifd_offset, |tag, ty, payload| {
+        if (tag == TAG_PHOTOSHOP_RESOURCES || tag == TAG_IMAGE_SOURCE_DATA) && BYTE_TAG_TYPES.contains(&ty) {
             total = total.saturating_add(payload.len());
         }
+    });
+    total
+}
+
+/// The payload of `tag` in directory `page` of `info`, whatever its type: a block of bytes may be
+/// written as an array of longs (IPTC usually is).
+fn block<'a>(bytes: &'a [u8], info: &craft_image_codecs::TiffInfo, page: usize, tag: u16) -> Option<&'a [u8]> {
+    let mut found = None;
+    tags(bytes, info.little_endian, info.big_tiff, info.pages.get(page)?.ifd_offset, |t, _, payload| {
+        if t == tag && found.is_none() {
+            found = Some(payload);
+        }
+    });
+    found
+}
+
+/// The ICC profile of the page decoding opens, borrowed from the file.
+pub(crate) fn icc_profile(bytes: &[u8]) -> Option<&[u8]> {
+    let info = craft_image_codecs::tiff_info(bytes).ok()?;
+    block(bytes, &info, info.default_page()?, TAG_ICC_PROFILE)
+}
+
+/// The XMP packet and the IPTC records of the file's first directory, which is where its EXIF is
+/// read from too, borrowed from the file.
+pub(crate) fn xmp_and_iptc(bytes: &[u8]) -> (Option<&[u8]>, Option<&[u8]>) {
+    let Ok(info) = craft_image_codecs::tiff_info(bytes) else { return (None, None) };
+    (block(bytes, &info, 0, TAG_XMP), block(bytes, &info, 0, TAG_IPTC))
+}
+
+/// Bytes the values of every tag take together, in the file's pages and the EXIF and GPS
+/// directories under them: about what reading its tags copies. The whole file's length when they
+/// can't be told. The pixels of a flat TIFF are no tag's value; the layers of a layered one are.
+pub(crate) fn tag_value_bytes(bytes: &[u8]) -> usize {
+    let Ok(info) = craft_image_codecs::tiff_info(bytes) else { return bytes.len() };
+    let (le, big) = (info.little_endian, info.big_tiff);
+    let mut directories: Vec<u64> = info.pages.iter().map(|page| page.ifd_offset).collect();
+    let mut seen = HashSet::new();
+    let mut total = 0usize;
+    while let Some(at) = directories.pop() {
+        if !seen.insert(at) {
+            continue;
+        }
+        if seen.len() > MAX_DIRECTORIES {
+            return bytes.len();
+        }
+        tags(bytes, le, big, at, |tag, _, payload| {
+            total = total.saturating_add(payload.len());
+            if TAGS_OF_DIRECTORIES.contains(&tag) {
+                directories.extend(if payload.len() == 8 { tiff_u64(payload, le, 0) } else { tiff_u32(payload, le, 0).map(u64::from) });
+            }
+        });
     }
     total
 }

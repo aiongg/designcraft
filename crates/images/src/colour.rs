@@ -271,8 +271,12 @@ pub fn image_kind(bytes: &[u8]) -> Option<ImageKind> {
 /// pixels (it parses, is for the pixels' colour space and converts to sRGB); `None` otherwise,
 /// and for indexed and bitmap images, which take no profile.
 pub fn embedded_profile_name(bytes: &[u8], kind: ImageKind) -> Option<String> {
-    let icc = usable_embedded_icc(bytes, kind)?;
-    let p = Profile::parse(&icc).ok()?;
+    profile_name(&usable_embedded_icc(bytes, kind)?)
+}
+
+/// The description of the ICC profile `icc`; `None` when it doesn't parse.
+pub(crate) fn profile_name(icc: &[u8]) -> Option<String> {
+    let p = Profile::parse(icc).ok()?;
     let desc = p.description.trim_matches(char::from(0)).trim();
     Some(if desc.is_empty() { "Untitled profile".to_string() } else { desc.to_string() })
 }

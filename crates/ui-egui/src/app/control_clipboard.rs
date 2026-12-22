@@ -49,7 +49,7 @@ impl ControlClipboard {
         self.clip.borrow().text.clone()
     }
 
-    /// Another application copies `copy`: whatever was copied here before is gone.
+    /// Another application, or a command that copies plain text, copies `copy`: whatever was copied here before is gone.
     pub(crate) fn set_from_elsewhere(&mut self, copy: ForeignCopy) {
         let ForeignCopy { text, pdf, bitmap, files } = copy;
         *self.clip.borrow_mut() = ControlClip { text, pdf, bitmap, files, ..Default::default() };

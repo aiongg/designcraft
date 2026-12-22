@@ -450,12 +450,26 @@ pub(crate) fn frames_locked(d: &Document, cache: &designcraft_compose::Cache, fr
             return true;
         }
         // Where composition laid it out; overset or in a note or cell, any frame of its story.
-        match super::links::anchored_host(d, cache, id) {
+        match own_text_host(d, cache, id) {
             Some(host) => todo.push(host),
             None => todo.extend(d.story(owner).map(|st| st.frames.clone()).unwrap_or_default()),
         }
     }
     false
+}
+
+/// The frame laying out the object `id` (or the one holding it) that is anchored in a story's own
+/// text; `None` when that is overset, and for an object in a note or a table cell.
+fn own_text_host(d: &Document, cache: &designcraft_compose::Cache, id: ItemId) -> Option<ItemId> {
+    d.stories.values().find_map(|st| {
+        let index = st.objects.iter().position(|o| {
+            let mut found = false;
+            o.item.walk(&mut |i| found |= i.id == id);
+            found
+        })?;
+        let cs = cache.get(d, st.id, None);
+        cs.frames.iter().find(|ft| ft.objects.iter().any(|x| x.index == index)).map(|ft| ft.frame)
+    })
 }
 
 /// The top-level story holding item `id` as an anchored object (or inside one), in its own text,
@@ -483,7 +497,7 @@ fn anchored_chain(d: &Document, id: ItemId) -> Option<(StoryId, Vec<&Item>)> {
 }
 
 /// [`is_locked`] as the error a command returns; an object in a graphic cell is refused too.
-fn check_unlocked(s: &Session, a: AnchoredSel, cmd: &str) -> Result<()> {
+pub(super) fn check_unlocked(s: &Session, a: AnchoredSel, cmd: &str) -> Result<()> {
     if let Some(c) = a.cell
         && is_graphic_cell(&s.doc()?.doc, a.story, c)
     {
@@ -1609,6 +1623,37 @@ mod anchored_text_frame_tests {
             dst.extend(src.clone());
         }
         s.execute("anchored.insert", &p).unwrap();
+    }
+
+    /// An object in a frame anchored in a table cell belongs to every frame of the cell's story:
+    /// a locked one keeps it from being selected, also when another shows the cell.
+    #[test]
+    fn a_locked_frame_of_a_cells_story_holds_objects_nested_in_the_cell() {
+        let (mut s, shows, _) = setup("Words.");
+        let (next, _) = add_note(&mut s, "");
+        let host = s
+            .edit(|d, sel| {
+                d.thread(shows, next)?;
+                let story = d.item(shows).and_then(|it| it.text_frame()).unwrap().story;
+                *sel = designcraft_doc::Selection::text(TextSel { story, anchor: 0, focus: 0, frame: None, cell: None });
+                Ok(story)
+            })
+            .unwrap();
+        let table = s.execute("table.insert", &json!({"rows": 1, "cols": 1})).unwrap()["table"].clone();
+        let (inner, inner_story) = add_note(&mut s, "Inner");
+        anchor(&mut s, inner, host, 0, json!({"table": table, "row": 0, "col": 0}));
+        let object = s.execute("frame.create", &json!({"rect": [300, 400, 310, 410]})).unwrap()["id"].as_u64().unwrap();
+        anchor(&mut s, ItemId(object), inner_story, 0, json!({}));
+
+        let select = json!({"story": inner_story.0, "index": 0});
+        s.execute("anchored.select", &select).unwrap();
+        s.edit(|d, _| {
+            d.item_mut(next).unwrap().locked = true;
+            Ok(())
+        })
+        .unwrap();
+        let e = s.execute("anchored.select", &select).unwrap_err().to_string();
+        assert!(e.contains("locked"), "{e}");
     }
 
     #[test]

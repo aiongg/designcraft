@@ -405,6 +405,10 @@ pub(super) fn handle_input(app: &mut DesignApp, ui: &mut egui::Ui, resp: &egui::
     let wants_text = app.session.wants_text();
     let space = navigation_space(app, ui.ctx());
     wheel_navigate(app, ui, resp, &xf);
+    // A press on a link badge is the badge's until its release: it pans nothing, drags no guide and reaches no tool. The
+    // keyboard stays the canvas's.
+    let view = if xf.rot == 0 { rect } else { resp.rect };
+    let badge = super::badge_click::take(app, ui, resp, &xf, view.intersect(ui.clip_rect()));
     let zoom = spring_zoom_mode(app, ui.ctx(), space);
     if spring_zoom_input(app, ui, resp, &xf, zoom) {
         return;
@@ -417,10 +421,10 @@ pub(super) fn handle_input(app: &mut DesignApp, ui: &mut egui::Ui, resp: &egui::
     if ui.data(|d| d.get_temp::<ColumnDrag>(egui::Id::unique((COLUMN_DRAG, app.pane)))).is_some() && column_guide_drag(app, ui, resp, rect, &xf) {
         return;
     }
-    if hand_pan(app, ui, resp, &xf, space, wants_text, menu_open) {
+    if !badge && hand_pan(app, ui, resp, &xf, space, wants_text, menu_open) {
         return;
     }
-    if ruler_drags(app, ui, resp, rect, &xf, space, menu_open) {
+    if !badge && ruler_drags(app, ui, resp, rect, &xf, space, menu_open) {
         return;
     }
     if super::table_cursor::handle(app, ui, resp, rect, &xf) {
@@ -440,7 +444,7 @@ pub(super) fn handle_input(app: &mut DesignApp, ui: &mut egui::Ui, resp: &egui::
     // A complete click can arrive in one pass: release clears egui's held origin.
     // Recover the actual primary press position, preserving the origin for held gestures.
     let origin = origin.or_else(|| recent_primary_press(ui));
-    let in_view = |o: Pos2| if xf.rot == 0 { rect.contains(o) } else { resp.rect.contains(o) };
+    let in_view = |o: Pos2| view.contains(o);
     let push_drag = |events: &mut Vec<PointerEvent>, press: &mut Option<CanvasPress>, p: Pos2, egui_dragged: bool| {
         if !p.is_finite() {
             return;
@@ -469,8 +473,12 @@ pub(super) fn handle_input(app: &mut DesignApp, ui: &mut egui::Ui, resp: &egui::
         down = false;
         press = None;
         released = after;
+    } else if pressed && let (Some(_), after) = ui.input(|i| primary_release_before_press(&i.events)) {
+        // The release before the press ended a badge's press, not this one.
+        released = after;
     }
     if pressed
+        && !badge
         && !space
         && !menu_open
         && let Some(o) = origin.filter(|o| in_view(*o) && resp.hovered())
@@ -509,7 +517,10 @@ pub(super) fn handle_input(app: &mut DesignApp, ui: &mut egui::Ui, resp: &egui::
         events.push(PointerEvent { kind: PointerKind::Up, pos: pos(p), mods: m, clicks: 1 });
         down = false;
         press = None;
-    } else if !down && let Some(p) = resp.hover_pos() {
+    } else if !down
+        && !badge
+        && let Some(p) = resp.hover_pos()
+    {
         events.push(PointerEvent { kind: PointerKind::Move, pos: pos(p), mods: m, clicks: 1 });
     }
     ui.data_mut(|d| {

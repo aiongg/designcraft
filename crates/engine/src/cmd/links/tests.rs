@@ -1,5 +1,7 @@
 use super::*;
 
+mod panel;
+
 fn png(w: u32, h: u32) -> Vec<u8> {
     designcraft_render::Rendered { width: w, height: h, pixels: vec![200u8; (w * h * 4) as usize] }.to_png()
 }
@@ -204,7 +206,7 @@ fn preview_rows_look_at_no_file() {
     assert_eq!(statuses(&preview), ["checking", "embedded", "checking"]);
 
     // The check fills them in, with the rest of each row as in the preview.
-    let checked = list_document_links(&st.doc, &s.cache, None, &mut LinkListChecks::default(), &AtomicBool::new(false)).unwrap();
+    let checked = list_document_links(&st.doc, &s.cache, None, &mut LinkListChecks::default(), &AtomicBool::new(false), false).unwrap();
     assert_eq!(statuses(&checked), ["ok", "embedded", "missing"]);
     let without_status = |rows: &[Value]| -> Vec<Value> {
         rows.iter()
@@ -282,12 +284,12 @@ fn a_stopped_check_looks_at_no_further_file() {
     let mut checks = LinkListChecks::default();
 
     let stop = AtomicBool::new(true);
-    let (rows, seen) = crate::io::touched(|| list_document_links(&st.doc, &s.cache, None, &mut checks, &stop));
+    let (rows, seen) = crate::io::touched(|| list_document_links(&st.doc, &s.cache, None, &mut checks, &stop, false));
     assert_eq!(rows, None);
     assert!(seen.is_empty(), "a stopped check looked at {seen:?}");
 
     stop.store(false, Ordering::Relaxed);
-    assert_eq!(list_document_links(&st.doc, &s.cache, None, &mut checks, &stop).map(|rows| rows.len()), Some(2));
+    assert_eq!(list_document_links(&st.doc, &s.cache, None, &mut checks, &stop, false).map(|rows| rows.len()), Some(2));
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -313,7 +315,7 @@ fn a_file_found_unchanged_by_its_bytes_is_remembered_with_the_document() {
     let file = crate::cmd::datamerge::fingerprint_of(&path).unwrap();
     let check = |s: &Session, checks: &mut LinkListChecks| {
         let st = s.doc().unwrap();
-        let rows = list_document_links(&st.doc, &s.cache, st.path.as_deref().map(Path::new), checks, &AtomicBool::new(false)).unwrap();
+        let rows = list_document_links(&st.doc, &s.cache, st.path.as_deref().map(Path::new), checks, &AtomicBool::new(false), false).unwrap();
         (rows[0]["status"].as_str().unwrap().to_string(), checks.take_verified())
     };
 

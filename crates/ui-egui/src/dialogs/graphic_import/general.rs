@@ -35,22 +35,20 @@ pub(super) fn show(ui: &mut Ui, d: &mut Dialog, facts: &Facts, lang: &str) {
 }
 
 fn crops(lang: &str) -> Vec<(String, String)> {
-    use designcraft_doc::PdfCrop;
-    PdfCrop::ALL
-        .into_iter()
-        .map(|crop| {
-            let caption = match crop {
-                PdfCrop::ContentVisible => "Bounding Box (Visible Layers Only)",
-                PdfCrop::ContentAll => "Bounding Box (All Layers)",
-                PdfCrop::Trim => "Trim",
-                PdfCrop::Bleed => "Bleed",
-                PdfCrop::Art => "Art",
-                PdfCrop::Media => "Media",
-                PdfCrop::Crop => "Crop",
-            };
-            (crop.name().to_owned(), tr(lang, caption).to_owned())
-        })
-        .collect()
+    designcraft_doc::PdfCrop::ALL.into_iter().map(|crop| (crop.name().to_owned(), tr(lang, crop_label(crop.name())).to_owned())).collect()
+}
+
+/// The caption (an i18n key) of the PDF crop box named `name` (`PdfCrop::name`).
+pub(crate) fn crop_label(name: &str) -> &'static str {
+    match name {
+        "contentVisible" => "Bounding Box (Visible Layers Only)",
+        "contentAll" => "Bounding Box (All Layers)",
+        "trim" => "Trim",
+        "bleed" => "Bleed",
+        "art" => "Art",
+        "media" => "Media",
+        _ => "Crop",
+    }
 }
 
 /// The page shown in the preview, all of them, or those of a range typed beside its button.

@@ -14,9 +14,11 @@ use craft_ui_widgets::display::{Shade, Text};
 use craft_ui_widgets::list::List;
 use craft_ui_widgets::runtime::focus::{self, FocusTarget};
 use craft_ui_widgets::style::TypeRole;
+use craft_ui_widgets::table::Table;
 use designcraft_doc::{LayerId, StyleKind};
 use serde_json::{Value, json};
 
+use crate::panels::properties::LinkKey;
 use crate::panels::styles::StyleRow;
 use crate::panels::swatches::RowKey;
 
@@ -206,6 +208,8 @@ pub struct ListSelections {
     /// Layer rows only. What they were picked over, per document, is in `layer_picks`.
     pub layers: ListSelection<LayerId>,
     pub layer_picks: HashMap<DocKey, LayerPick>,
+    /// The Links panel: graphics, single placements and linked text files.
+    pub links: ListSelection<LinkKey>,
 }
 
 /// What a document's picked layer rows were picked over: the Layers list shows them until either changes.
@@ -243,15 +247,22 @@ impl ListSelections {
         }
         self.swatches.retain_docs(live);
         self.layers.retain_docs(live);
+        self.links.retain_docs(live);
         self.layer_picks.retain(|doc, _| live.contains(doc));
     }
 
-    /// `ui.inspect`'s `listSelections`: the rows of `doc` in pick order (style and swatch names, layer ids) that the
+    /// The selectors of the Links panel's selected rows that the document `st` still has, in pick order.
+    pub(crate) fn selected_links(&self, st: &designcraft_engine::DocState) -> Vec<Value> {
+        let picked = self.links.keys_of(Some((st.uid, st.identity_epoch)));
+        picked.iter().filter(|link| link.exists(&st.doc)).map(|link| link.selector()).collect()
+    }
+
+    /// `ui.inspect`'s `listSelections`: the rows of `doc` in pick order (style and swatch names, layer ids, link selectors) that the
     /// document still has, also while their panel is hidden. Layer rows count only while their pick holds
     /// ([`LayerPick::holds`]), as the Layers list shows them.
     pub fn report(&self, doc: Option<&designcraft_engine::DocState>) -> Value {
         let Some(st) = doc else {
-            return json!({"paragraphStyles": [], "characterStyles": [], "objectStyles": [], "cellStyles": [], "tableStyles": [], "swatches": [], "layers": []});
+            return json!({"paragraphStyles": [], "characterStyles": [], "objectStyles": [], "cellStyles": [], "tableStyles": [], "swatches": [], "layers": [], "links": []});
         };
         let (key, d) = ((st.uid, st.identity_epoch), &*st.doc);
         let over: Vec<u64> = st.selection.items.iter().map(|i| i.0).collect();
@@ -268,6 +279,7 @@ impl ListSelections {
             "tableStyles": styles(&self.table_styles, StyleKind::Table),
             "swatches": self.swatches.keys_of(Some(key)).iter().filter_map(RowKey::swatch).filter(|name| d.swatch(name).is_some()).collect::<Vec<_>>(),
             "layers": self.layers.keys_of(Some(key)).iter().filter(|id| picks_hold && d.layer(**id).is_some()).map(|id| id.0).collect::<Vec<_>>(),
+            "links": self.selected_links(st),
         })
     }
 }
@@ -496,6 +508,11 @@ pub fn select_one_to_apply(ctx: &egui::Context, lang: &str) -> String {
 /// The list settings every adopting panel uses: several rows, arrows select, type-ahead only while armed.
 pub fn multi<'a, K: Clone + Eq + Hash + Send + Sync + 'static>(list: List<'a, K>, names: &NameSelect) -> List<'a, K> {
     list.select(SelectMode::Multi).arrows_select(true).type_ahead(names.armed())
+}
+
+/// [`multi`] for a list with columns.
+pub fn multi_table<'a, K: Clone + Eq + Hash + Send + Sync + 'static>(table: Table<'a, K>, names: &NameSelect) -> Table<'a, K> {
+    table.select(SelectMode::Multi).arrows_select(true).type_ahead(names.armed())
 }
 
 /// Whether an activation applies (a plain click or Enter): false while Shift or Cmd is held, which only select.

@@ -519,6 +519,9 @@ const NOT_SEARCHED: &[&str] = &[
     // A placed image's linked file, which Properties › Quick Actions opens or reveals.
     "links.editOriginal",
     "links.reveal",
+    // The rows selected in the Links panel, whose menus say which form of the path to copy.
+    "links.copyInfo",
+    "links.fileInfo",
     // A window edge, an app page, a recent file, a swatch or color group.
     "window.resize",
     "help.app",
