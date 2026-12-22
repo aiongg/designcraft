@@ -107,7 +107,7 @@ impl std::fmt::Display for Pick {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Name(name) => f.write_str(name),
-            Self::Index(i) => i.fmt(f),
+            Self::Index(i) => write!(f, "{i}"),
         }
     }
 }

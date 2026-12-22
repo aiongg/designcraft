@@ -552,9 +552,7 @@ pub(super) fn draw_selection(app: &DesignApp, painter: &egui::Painter, xf: &Xf, 
         for poly in path_screen(it, xf, a) {
             painter.add(egui::Shape::line(poly, Stroke::new(1.0, color)));
         }
-        if sel.content {
-            super::clip_outline::draw_outline(painter, xf, it, a * it.xf, color);
-        }
+        super::clip_outline::draw_outline(painter, xf, sel, it, a * it.xf, color);
         let outline = sel.text.is_none() && !direct;
         turned = (sel.items.len() == 1 && !sel.content).then(|| turned_handles(painter, xf, it, a, outline.then_some(color))).flatten();
         if turned.is_none() && sel.items.len() == 1 && outline {
@@ -634,7 +632,7 @@ pub(super) fn draw_selection(app: &DesignApp, painter: &egui::Painter, xf: &Xf, 
                 draw_path_points(painter, xf, &path, m * g, col, some_handles, |si, ai| wrap_chosen.contains(&(*id, si, ai)));
             }
             // A selected graphic's clipping path.
-            if let Some((path, clip_xf)) = super::clip_outline::clip_of(it, m).filter(|_| sel.content) {
+            if let Some((path, clip_xf)) = super::clip_outline::clip_of(sel, it, m) {
                 let col = super::clip_outline::inverse(col);
                 draw_path_points(painter, xf, path, clip_xf, col, some_handles, |si, ai| clip_chosen.contains(&(*id, si, ai)));
             }
