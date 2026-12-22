@@ -47,7 +47,7 @@ pub(crate) fn pages_param(id: &str, p: &Value, page_count: usize) -> Result<Opti
 }
 
 /// `v` without its null members, at any depth: a null setting is one left out.
-pub(super) fn without_nulls(v: &Value) -> Value {
+pub(crate) fn without_nulls(v: &Value) -> Value {
     match v {
         Value::Object(m) => Value::Object(m.iter().filter(|(_, v)| !v.is_null()).map(|(k, v)| (k.clone(), without_nulls(v))).collect()),
         v => v.clone(),

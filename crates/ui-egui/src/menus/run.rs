@@ -553,6 +553,7 @@ fn run_ui_part1(app: &mut DesignApp, id: &str, p: &Value) -> Option<Result<Value
         // `print`, straight to the printer.
         "app.printBooklet" => print_booklet_route(app, p),
         "file.printDialog" => crate::dialogs::print_dialog::open_command(app, p),
+        "file.printWithPreset" => crate::dialogs::print_dialog::presets::print_command(app, p),
         "app.menus" => {
             app.ui.dialog = Some(crate::dialogs::Dialog::new("menus", json!({"query": ""})));
             Ok(Value::Null)

@@ -462,7 +462,8 @@ const LEFT_OUT: &str = "The saved conversion to RGB or PDF/A is left out: plates
 #[cfg(not(target_arch = "wasm32"))]
 pub(super) fn base(s: &Session, given: &Value) -> Option<Map<String, Value>> {
     if let Some(preset) = given.get("preset").and_then(Value::as_str) {
-        return crate::cmd::export::pdf_preset(preset).map(|preset| preset.0);
+        let pdf = crate::cmd::export::pdf_preset(preset).map(|preset| preset.0);
+        return pdf.or_else(|| super::presets::Named::of(s, given).map(|preset| preset.settings));
     }
     let stored = given.get("useDocumentSettings") == Some(&Value::Bool(true));
     let stored = s.doc().ok().filter(|_| stored)?.doc.settings.output.get(designcraft_doc::OutputKind::Print)?;

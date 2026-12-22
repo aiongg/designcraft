@@ -49,9 +49,10 @@ pub use state::{
     shortcut_text, tool_shortcut_label,
 };
 pub use tables::{CLASSIC_GROUPS, MENUS, TYPOGRAPHY_GROUPS, WORKSPACES, workspace_groups};
+pub(crate) use tree::print_preset_rows;
 pub use tree::{
-    APPEARANCE, AppMenuItem, MAC_APP_MENU, OPEN_RECENT, all_menu_items, appearance_items, has_shown_item, menu_key, menu_tree, native_label,
-    native_menu_tree, recent_items, recent_label,
+    APPEARANCE, AppMenuItem, MAC_APP_MENU, OPEN_RECENT, PRINT_PRESETS, all_menu_items, appearance_items, has_shown_item, menu_key, menu_tree,
+    native_label, native_menu_tree, print_preset_items, recent_items, recent_label,
 };
 pub use ui_commands::{CJK_ONLY, UI_COMMANDS, shown, ui_label};
 

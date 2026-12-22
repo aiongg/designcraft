@@ -23,6 +23,8 @@ use super::paper::SheetKeys;
 use super::paper::{Ask, Sheets};
 #[cfg(not(target_arch = "wasm32"))]
 use super::pdf_file::PdfFile;
+#[cfg(not(target_arch = "wasm32"))]
+use super::presets::Named;
 use super::selection::{self, visible_jobs};
 use super::separation::Separation;
 #[cfg(not(target_arch = "wasm32"))]
@@ -133,6 +135,7 @@ pub(super) fn print_within(
     let driver_settings = s.take_print_driver_settings();
     s.print_failure = None;
     // After the staged settings are taken, so a refused `preset` consumes them too.
+    let preset = Named::of(s, p);
     let base = separation::base(s, p);
     let (file, p) = PdfFile::split("file.print", &selection::params(s, p)?)?;
     let p = &p;
@@ -252,6 +255,9 @@ pub(super) fn print_within(
     out["jobs"] = json!(titles);
     out["submissions"] = json!(submissions);
     out["colour"] = colors.describe(&s.doc()?.doc);
+    if let Some(preset) = preset {
+        preset.tell(&mut out);
+    }
     Ok(out)
 }
 

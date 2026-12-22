@@ -98,6 +98,9 @@ pub use print::paper::{
     SCALE_PERCENT as PRINT_SCALE_PERCENT, check_print_paper, paper_names as print_paper_sizes, paper_size as print_paper_size,
     tile_zero_point as print_tile_zero_point,
 };
+pub use print::presets::{
+    DEFAULT_PRESET as DEFAULT_PRINT_PRESET, DOCUMENT_SETTINGS as DOCUMENT_PRINT_SETTINGS, PrintOutput, preset_names as print_preset_names,
+};
 pub use print::selection::{PageSize, page_sizes, print_range};
 pub use print::separation::{
     DEFAULT_PLATE_RESOLUTION as DEFAULT_PRINT_PLATE_RESOLUTION, PLATE_RESOLUTIONS as PRINT_PLATE_RESOLUTIONS,
