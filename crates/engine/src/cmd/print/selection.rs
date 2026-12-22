@@ -71,14 +71,14 @@ fn parent_spreads(doc: &Document, p: &Value) -> Result<Option<Vec<usize>>> {
         }
     };
     if doc.parents.is_empty() {
-        return Err(bad(PRINT, "the document has no parent pages"));
+        return Err(bad(PRINT, "`parentPages`: the document has no parent pages"));
     }
     let Some(names) = names else { return Ok(Some((0..doc.parents.len()).collect())) };
     let labels: Vec<String> =
         doc.parents.iter().map(|sp| sp.parent.as_ref().map(|parent| parent.label().trim().to_lowercase()).unwrap_or_default()).collect();
     if let Some(at) = names.iter().position(|name| !labels.contains(name)) {
         let typed = p["parentPages"][at].as_str().unwrap_or_default();
-        return Err(bad(PRINT, format!("no parent page `{typed}`")));
+        return Err(bad(PRINT, format!("`parentPages`: no parent page `{typed}`")));
     }
     Ok(Some((0..labels.len()).filter(|&i| names.contains(&labels[i])).collect()))
 }

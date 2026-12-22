@@ -920,6 +920,81 @@ fn a_refused_stored_value_survives_save() {
     }
 }
 
+/// A refusal of the command names its key first, so Print and Save show the section with the row it is about.
+#[test]
+fn each_refusal_leads_to_the_section_of_its_row() {
+    let mut app = kit::app(2, false);
+    for (job, section) in [
+        (json!({"parentPages": ["Nope"]}), "general"),
+        (json!({"layouts": ["flatten"]}), "general"),
+        (json!({"layers": "secret"}), "general"),
+        (json!({"guides": {"flatten": true}}), "general"),
+        (json!({"paper": {"size": "marks"}}), "setup"),
+        (json!({"paper": {"size": "a5"}, "tile": {"mode": "auto"}}), "setup"),
+        (json!({"thumbnails": {"perSheet": 7}}), "setup"),
+        (json!({"slug": "wide"}), "marksAndBleed"),
+        (json!({"marks": {"type": "round"}}), "marksAndBleed"),
+        (json!({"colorMode": "gray", "flip": "diagonal"}), "output"),
+        (json!({"colorMode": "separations", "plateResolution": 600, "inks": [{"ink": "Cyan", "frequency": 400}]}), "output"),
+        (json!({"colorMode": "separations", "inks": [{"ink": "Cyan", "angle": "steep"}]}), "output"),
+    ] {
+        let mut dry = job.clone();
+        dry["dryRun"] = json!(true);
+        let why = app.session.execute("file.print", &dry).expect_err(&job.to_string()).to_string();
+        assert_eq!(super::named_section(&why).map(|spec| spec.id), Some(section), "{job}: {why}");
+    }
+}
+
+/// Each stored setting this build refuses stays through Save while other settings change, and goes once its own control, or
+/// one that excludes it, does.
+#[test]
+fn each_refused_setting_stays_until_its_control_changes() {
+    let (alone, gray, rgb) = (json!({}), json!({"colorMode": "gray"}), json!({"colorMode": "rgb"}));
+    let (plates, exact) = (json!({"colorMode": "separations"}), json!({"scaling": "exact"}));
+    // The setting, what is stored for it and beside it, and the field that changes with its new value.
+    for (key, lost, beside, field, value) in [
+        ("paper", json!({"size": "foolscap"}), &alone, "paperSize", json!("paper:a5")),
+        ("paper", json!({"size": "foolscap"}), &alone, "paperSize", json!("printer:Own")),
+        ("orientation", json!("sideways"), &alone, "orientation", json!("portrait")),
+        ("position", json!("corner"), &alone, "position", json!("topLeft")),
+        ("scale", json!({"width": 1.0e9}), &alone, "scaling", json!("exact")),
+        ("tile", json!({"mode": "spiral"}), &exact, "tile", json!("auto")),
+        ("tile", json!({"mode": "spiral"}), &exact, "thumbnails", json!(true)),
+        ("thumbnails", json!({"perSheet": 7}), &alone, "thumbnails", json!(true)),
+        ("slug", json!("wide"), &alone, "slug", json!(true)),
+        ("layers", json!("secret"), &alone, "layers", json!("all")),
+        ("nonPrinting", json!("yes"), &alone, "nonPrinting", json!(true)),
+        ("printBlankPages", json!("no"), &alone, "printBlankPages", json!(false)),
+        ("guides", json!({"columns": true}), &alone, "guidesOn", json!(true)),
+        ("inks", json!([{"ink": "Cyan", "density": 2}]), &plates, "inks", json!([{"ink": "Cyan", "print": false}])),
+        ("allSpotsToProcess", json!("yes"), &plates, "allSpotsToProcess", json!(true)),
+        ("separationsOutput", json!("film"), &alone, "separationsOutput", json!("proof")),
+        ("plateResolution", json!(1), &alone, "plateResolution", json!(300)),
+        ("flip", json!("diagonal"), &gray, "flip", json!("horizontal")),
+        ("flip", json!("diagonal"), &gray, "colorMode", json!("cmyk")),
+        ("negative", json!("yes"), &gray, "negative", json!(true)),
+        ("simulateOverprint", json!("yes"), &rgb, "simulateOverprint", json!(true)),
+    ] {
+        let mut app = kit::app(1, false);
+        let mut settings = beside.clone();
+        settings[key] = lost.clone();
+        store_unchecked(&mut app, &settings);
+        crate::dialogs::open_print(&mut app);
+        let status = app.ui.dialog.as_ref().unwrap().s("status");
+        assert!(status.contains(key), "{key} is named: {status}");
+        set(&mut app, "copies", json!(5));
+        save(&mut app).unwrap();
+        let kept = stored(&mut app);
+        assert_eq!((&kept["copies"], &kept[key]), (&json!(5), &lost), "{key} stays as stored");
+        assert!(key != "scale" || kept.get("scaling").is_none(), "nothing that contradicts it is stored: {kept}");
+
+        crate::dialogs::open_print(&mut app);
+        set(&mut app, field, value);
+        save(&mut app).unwrap();
+        assert_ne!(stored(&mut app)[key], lost, "{key} gives way to {field}");
+    }
+}
+
 /// The draft belongs to the document it was opened on: with another one active it neither prints nor stores, shows
 /// nothing of the other one, and works again once its own is back.
 #[test]

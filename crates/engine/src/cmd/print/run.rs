@@ -126,7 +126,7 @@ pub(super) fn print_within(
         && let Some(printer) = &base_job.printer
         && !craft_print::cups::media_catalog(printer).sizes.iter().any(|paper| paper.key == *requested)
     {
-        return Err(bad("file.print", "the selected printer does not advertise this paper"));
+        return Err(bad("file.print", "`media`: the selected printer does not advertise this paper"));
     }
     #[cfg(windows)]
     let base_job = {
