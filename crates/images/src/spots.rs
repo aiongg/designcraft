@@ -176,3 +176,6 @@ fn unnamed_samples(bytes: &[u8]) -> usize {
     // Without the ExtraSamples tag, one sample more than the colour ones is alpha.
     usize::from(page.samples_per_pixel).saturating_sub(color + 1)
 }
+
+#[cfg(test)]
+mod tests;

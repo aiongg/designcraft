@@ -303,3 +303,6 @@ impl ImageInks {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;
