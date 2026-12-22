@@ -118,7 +118,15 @@ impl<'r> Importer<'r> {
             self.swatch_names.insert(id.to_string(), name.to_string());
             order.push((
                 id.to_string(),
-                Swatch { name: name.to_string(), value: SwatchValue::Color { color: c, color_type: ty }, locked: false, named, hidden: false, imported: false, mixed: None },
+                Swatch {
+                    name: name.to_string(),
+                    value: SwatchValue::Color { color: c, color_type: ty },
+                    locked: false,
+                    named,
+                    hidden: false,
+                    imported: false,
+                    mixed: None,
+                },
             ));
         }
         // Tints (after colours: they reference them).
@@ -133,7 +141,15 @@ impl<'r> Importer<'r> {
             self.swatch_names.insert(id.to_string(), name.clone());
             order.push((
                 id.to_string(),
-                Swatch { name, value: SwatchValue::Tint { base, tint: (t / 100.0) as f32 }, locked: false, named: true, hidden: false, imported: false, mixed: None },
+                Swatch {
+                    name,
+                    value: SwatchValue::Tint { base, tint: (t / 100.0) as f32 },
+                    locked: false,
+                    named: true,
+                    hidden: false,
+                    imported: false,
+                    mixed: None,
+                },
             ));
         }
         self.read_stroke_styles(top);
@@ -157,8 +173,15 @@ impl<'r> Importer<'r> {
             let kind = if e.radial() { GradientKind::Radial } else { GradientKind::Linear };
             let unnamed = !e.values.visible() || e.values.name().is_none_or(|n| n.is_empty() || n == "$ID/");
             let name = if unnamed { "Gradient".to_string() } else { e.values.name().unwrap_or_default().to_string() };
-            let sw =
-                Swatch { name, value: SwatchValue::Gradient { gradient: Gradient { kind, stops } }, locked: false, named: !unnamed, hidden: false, imported: false, mixed: None };
+            let sw = Swatch {
+                name,
+                value: SwatchValue::Gradient { gradient: Gradient { kind, stops } },
+                locked: false,
+                named: !unnamed,
+                hidden: false,
+                imported: false,
+                mixed: None,
+            };
             if unnamed {
                 // Unnamed gradients become swatches only when something uses them.
                 self.hidden_swatches.insert(id.to_string(), sw);

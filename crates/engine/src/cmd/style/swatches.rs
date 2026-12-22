@@ -1,7 +1,7 @@
-use super::color::{check_text_nesting, edited_gradient, gradient_here};
+use super::color::{GradientParam, check_text_nesting, gradient_param};
 use super::swatch_list::flag;
 use super::swatch_tint::{self, Source};
-use super::{mixed_inks, Result, Session, Styles, Swatch, SwatchValue, Value, bad, json, str_param};
+use super::{Result, Session, Styles, Swatch, SwatchValue, Value, bad, json, mixed_inks, str_param};
 use crate::EngineError;
 use designcraft_doc::Document;
 
@@ -9,23 +9,38 @@ use designcraft_doc::Document;
 pub(super) type Renames = Vec<(String, String)>;
 
 /// Runs `swatch.create`, `swatch.options`, `swatch.load` or `swatch.read` on `d`: a document, or one that holds the swatches new documents start with.
+/// A gradient stop can't take a swatch `from` an open document here: `d` alone doesn't have it.
 pub fn edit_swatches(d: &mut Document, id: &str, p: &Value) -> Result<Value> {
-    edit_in(d, id, p).map(|(done, _)| done)
+    let gradient = gradient_param(p, id)?;
+    if gradient.as_ref().is_some_and(GradientParam::names_a_document) {
+        return Err(bad(id, "a stop can't take a swatch `from` another document here"));
+    }
+    edit_in(d, id, p, gradient.as_ref()).map(|(done, _)| done)
 }
 
-fn edit_in(d: &mut Document, id: &str, p: &Value) -> Result<(Value, Renames)> {
+/// `gradient`: the one in `p`, on swatches of `d`.
+fn edit_in(d: &mut Document, id: &str, p: &Value, gradient: Option<&GradientParam<'_>>) -> Result<(Value, Renames)> {
     match id {
-        "swatch.create" => create_in(d, p),
-        "swatch.options" => options_in(d, p),
+        "swatch.create" => create_in(d, p, gradient),
+        "swatch.options" => options_in(d, p, gradient),
         "swatch.load" => Ok((super::swatch_files::load_into(d, p)?, Vec::new())),
         "swatch.read" => Ok((super::swatch_files::read_for(d, p)?, Vec::new())),
         _ => Err(EngineError::UnknownCommand(id.to_string())),
     }
 }
 
-/// [`edit_in`] on the active document.
+/// [`edit_in`] on the active document, which gets the swatches the gradient's stops name `from` another one.
 fn edit_active(s: &mut Session, id: &str, p: &Value) -> Result<Value> {
-    let (done, renames) = s.edit(|d, _| edit_in(d, id, p))?;
+    let mut gradient = gradient_param(p, id)?;
+    let mut next = (*s.doc()?.doc).clone();
+    if let Some(g) = &mut gradient {
+        g.bring(s, &mut next, id, &mut super::Brought::new())?;
+    }
+    let (done, renames) = edit_in(&mut next, id, p, gradient.as_ref())?;
+    s.edit(|d, _| {
+        *d = next;
+        Ok(())
+    })?;
     follow_typing(s, &renames);
     Ok(done)
 }
@@ -93,7 +108,7 @@ fn follow(w: &mut Swatch, renames: &[(String, String)]) {
     });
 }
 
-fn create_in(d: &mut Document, p: &Value) -> Result<(Value, Renames)> {
+fn create_in(d: &mut Document, p: &Value, gradient: Option<&GradientParam<'_>>) -> Result<(Value, Renames)> {
     const ID: &str = "swatch.create";
     if let Some(mix) = p.get("mixedInk").filter(|v| !v.is_null()) {
         return mixed_inks::create(d, p, mix);
@@ -101,7 +116,7 @@ fn create_in(d: &mut Document, p: &Value) -> Result<(Value, Renames)> {
     if given(p, "base") || given(p, "tint") {
         return swatch_tint::create(d, p);
     }
-    if let Some(g) = p.get("gradient") {
+    if let Some(g) = gradient {
         return create_gradient_swatch(d, p, g);
     }
     let c = p.get("color").ok_or_else(|| bad(ID, "missing color (or gradient, or base and tint, or mixedInk)"))?;
@@ -128,14 +143,15 @@ fn create_in(d: &mut Document, p: &Value) -> Result<(Value, Renames)> {
 }
 
 /// `swatch.create {gradient}`: a named gradient swatch.
-fn create_gradient_swatch(d: &mut Document, p: &Value, g: &Value) -> Result<(Value, Renames)> {
+fn create_gradient_swatch(d: &mut Document, p: &Value, g: &GradientParam<'_>) -> Result<(Value, Renames)> {
     const ID: &str = "swatch.create";
-    let gradient = gradient_here(d, g, ID)?;
+    let gradient = g.made(d, ID)?;
     let wanted = text_param(ID, p, "name")?.unwrap_or("New Gradient Swatch");
     let renames = free_name(d, ID, wanted)?;
     let name = Styles::unique_name(|n| d.swatch(n).is_some(), wanted);
     let mut made =
         Swatch { name: name.clone(), value: SwatchValue::Gradient { gradient }, locked: false, named: true, hidden: false, imported: false, mixed: None };
+    // A stop may be on the unnamed colour that gave up the name.
     follow(&mut made, &renames);
     d.swatches.push(made);
     Ok((json!({"name": name}), renames))
@@ -296,10 +312,10 @@ pub(super) fn swatch_options(s: &mut Session, p: &Value) -> Result<Value> {
 
 /// Refuses to redefine swatch `name`, which a placed graphic defines.
 fn from_graphic(id: &str, name: &str) -> EngineError {
-    bad(id, format!("`{name}` comes from a placed graphic; only its type can be changed. Remove the graphic to edit it."))
+    bad(id, format!("`{name}` comes from a placed graphic; only its type and varnish setting can be changed. Remove the graphic to edit it."))
 }
 
-fn options_in(d: &mut Document, p: &Value) -> Result<(Value, Renames)> {
+fn options_in(d: &mut Document, p: &Value, gradient: Option<&GradientParam<'_>>) -> Result<(Value, Renames)> {
     const ID: &str = "swatch.options";
     let name = text_param(ID, p, "name")?.ok_or_else(|| bad(ID, "missing name"))?.to_string();
     let to = text_param(ID, p, "to")?.map(|n| n.trim().to_string());
@@ -321,7 +337,7 @@ fn options_in(d: &mut Document, p: &Value) -> Result<(Value, Renames)> {
     let base = text_param(ID, p, "base")?.map(str::to_string);
     let w = d.swatch(&name).cloned().ok_or_else(|| bad(ID, format!("no swatch `{name}`")))?;
     let renamed = to.as_ref().is_some_and(|t| *t != name) || with_value == Some(true);
-    if (renamed || color.is_some() || tint.is_some() || base.is_some() || p.get("gradient").is_some())
+    if (renamed || color.is_some() || tint.is_some() || base.is_some() || gradient.is_some())
         && w.imported
         && d.placed_spot_swatches().contains(&name)
     {
@@ -361,11 +377,11 @@ fn options_in(d: &mut Document, p: &Value) -> Result<(Value, Renames)> {
             }
         }
     }
-    if let Some(g) = p.get("gradient") {
-        let SwatchValue::Gradient { gradient } = &w.value else {
+    if let Some(g) = gradient {
+        let SwatchValue::Gradient { gradient: cur } = &w.value else {
             return Err(bad(ID, format!("`{name}` isn't a gradient")));
         };
-        w2.value = SwatchValue::Gradient { gradient: edited_gradient(d, g, ID, gradient)? };
+        w2.value = SwatchValue::Gradient { gradient: g.edited(d, ID, cur)? };
     }
     if w.locked {
         if to.as_ref().is_some_and(|t| *t != name) || with_value == Some(true) {

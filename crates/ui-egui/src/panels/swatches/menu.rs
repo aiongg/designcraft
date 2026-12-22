@@ -1,7 +1,7 @@
 //! The Swatches panel's menus and what their items and the footer's buttons do. The panel menu and a swatch row's menu
 //! are tables of [`MenuRow`]s: an item joins the panel as a [`PanelMenuEntry`] in one of them, and none is drawn by hand.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 
 use craft_ui_widgets::contract::{Props as _, Show as _};
 use craft_ui_widgets::display::Divider;
@@ -37,6 +37,8 @@ pub(super) enum Act {
     Merge(Vec<String>),
     SelectUnused,
     AddUnnamed,
+    /// A swatch for each spot ink of the placed graphics that has none.
+    AddPlacedSpots,
     /// By "name" or "value": the swatches `only`, else all.
     Sort {
         by: &'static str,
@@ -79,6 +81,10 @@ pub(super) struct PanelState {
     pub(super) options: Option<String>,
     /// The colour groups, in pick order.
     pub(super) groups: Vec<String>,
+    /// A placed graphic defines a swatch of `names`, which can't be deleted while it is placed.
+    placed: bool,
+    /// The document has placed graphics, whose spot inks Add Spot Colors From Placed Graphics adds.
+    pub(super) graphics: bool,
     /// `names` holds gradients beside colours.
     gradients_and_colors: bool,
     /// No document is open: the items act on the default swatches.
@@ -92,7 +98,15 @@ pub(super) struct PanelState {
 }
 
 impl PanelState {
-    pub(super) fn new(swatches: &[Swatch], names: Vec<String>, groups: Vec<String>, options: Option<String>, defaults: bool) -> Self {
+    /// `placed`: the swatches of the document that a placed graphic defines.
+    pub(super) fn new(
+        swatches: &[Swatch],
+        placed: &BTreeSet<String>,
+        names: Vec<String>,
+        groups: Vec<String>,
+        options: Option<String>,
+        defaults: bool,
+    ) -> Self {
         let mut by_name: HashMap<&str, &Swatch> = HashMap::new();
         if !names.is_empty() {
             swatches.iter().for_each(|w| {
@@ -107,6 +121,8 @@ impl PanelState {
             duplicable: of(&duplicable),
             options,
             groups,
+            placed: names.iter().any(|name| placed.contains(name)),
+            graphics: false,
             gradients_and_colors: gradients != 0 && gradients != found.len(),
             defaults,
             has_base: crate::dialogs::swatch_forms::has_base(swatches),
@@ -186,6 +202,8 @@ fn can_delete(s: &PanelState) -> Option<Reason> {
         Some(SELECT_FIRST)
     } else if s.ordinary.len() < s.names.len() {
         Some("Special swatches can't be deleted")
+    } else if s.placed {
+        Some("Remove the placed graphic to delete this color")
     } else {
         None
     }
@@ -279,12 +297,20 @@ const OPTIONS: PanelMenuEntry = PanelMenuEntry {
     enabled: has_options,
 };
 
+pub(super) const ADD_PLACED_SPOTS: &str = "swatch.addPlacedSpots";
+
 const LIST_ENTRIES: &[PanelMenuEntry] = &[
     DUPLICATE,
     DELETE,
     MERGE,
     SELECT_UNUSED,
     PanelMenuEntry { id: "add-unnamed", label: "Add Unnamed Colors", command: |_| Act::AddUnnamed, enabled: always },
+    PanelMenuEntry {
+        id: "add-placed-spots",
+        label: "Add Spot Colors From Placed Graphics",
+        command: |_| Act::AddPlacedSpots,
+        enabled: |s| (!s.graphics).then_some("The document has no placed graphics"),
+    },
 ];
 
 const SORT_ENTRIES: &[PanelMenuEntry] = &[
@@ -537,13 +563,22 @@ impl Act {
                 let Some(done) = execute(app, "swatch.addUnnamed", json!({})) else { return };
                 match names_in(&done).count() {
                     0 => return say(app, "No unnamed colors in use."),
-                    1 => say(app, "Added 1 swatch."),
-                    n => {
-                        let text = tr(&app.ui.language, "Added {n} swatches.").replace("{n}", &n.to_string());
-                        app.status_announced(text);
-                    }
+                    n => say_added(app, n),
                 }
                 select(app, names_in(&done));
+            }
+            Act::AddPlacedSpots => {
+                let Some(done) = execute(app, ADD_PLACED_SPOTS, json!({})) else { return };
+                let added: Vec<&str> = done["spots"]["added"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+                if !added.is_empty() {
+                    say_added(app, added.len());
+                    select(app, added);
+                } else if done["warnings"].as_array().is_none_or(Vec::is_empty) {
+                    say(app, "Every spot color of the placed graphics has a swatch.");
+                }
+                // The files whose spot inks couldn't be read.
+                let title = app.session.active().map(|st| st.title()).unwrap_or_default();
+                app.show_warnings("Import Warnings", &title, &done);
             }
             Act::Sort { by, only } => {
                 let mut params = json!({ "by": by, "scope": if only.is_some() { "selected" } else { "all" } });
@@ -602,6 +637,14 @@ fn announce_refusal(app: &mut DesignApp, done: Result<(), String>) {
 
 pub(super) fn say(app: &mut DesignApp, text: &str) {
     let text = tr(&app.ui.language, text).to_owned();
+    app.status_announced(text);
+}
+
+fn say_added(app: &mut DesignApp, count: usize) {
+    if count == 1 {
+        return say(app, "Added 1 swatch.");
+    }
+    let text = tr(&app.ui.language, "Added {n} swatches.").replace("{n}", &count.to_string());
     app.status_announced(text);
 }
 

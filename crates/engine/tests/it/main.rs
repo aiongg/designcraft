@@ -39,6 +39,7 @@ mod layer_delete_unused;
 mod layer_merge_descendants;
 mod list_deletes;
 #[cfg(not(target_arch = "wasm32"))]
+mod mixed_inks;
 mod output_settings;
 mod paint_target;
 mod param_keys;
@@ -46,6 +47,8 @@ mod paste_levels;
 mod pdf_backend;
 #[cfg(not(target_arch = "wasm32"))]
 mod pdf_flatten_print_regressions;
+#[cfg(not(target_arch = "wasm32"))]
+mod placed_spots;
 mod preflight_resolution;
 mod presets;
 mod primary_frame_columns;

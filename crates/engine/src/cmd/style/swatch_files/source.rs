@@ -151,9 +151,7 @@ fn document(name: &str, bytes: &[u8]) -> std::result::Result<Document, String> {
 }
 
 fn from_idml(bytes: &[u8]) -> std::result::Result<Document, String> {
-    designcraft_idml::import_idml_report_with_fonts(bytes, &|_| None, &HashMap::new(), &|_, _, _| None)
-        .map(|r| r.document)
-        .map_err(|e| e.to_string())
+    designcraft_idml::import_idml_report_with_fonts(bytes, &|_| None, &HashMap::new(), &|_, _, _| None).map(|r| r.document).map_err(|e| e.to_string())
 }
 
 fn from_ase(bytes: &[u8], file: String) -> std::result::Result<SwatchSource, ase::AseError> {

@@ -27,6 +27,7 @@ use super::groups;
 use super::marks::{FOLDER, paint_corner, row_label, with_marks};
 use super::menu::{self, Act, GROUP_ROW_MENU, MenuCx, PanelState, SWATCH_ROW_MENU};
 use super::rows::{self, Landing, RowKey, RowKind, Rows, SwatchRow, group_names, group_open, set_group_open, swatch_names};
+use super::spots::formula_lines;
 use super::view::SwatchSize;
 use crate::i18n::tr;
 use crate::list_select::{DocKey, NameSelect, StyleGesture, applies, multi, style_gesture};
@@ -110,7 +111,7 @@ pub fn show(app: &mut DesignApp, ui: &mut Ui) {
             let front = target.as_ref().map(|(fill, _, stroke, _)| if app.ui.stroke_front { stroke } else { fill });
             let mut acts = list(app, ui, &doc, identity, list_id, front.map(String::as_str), measuring || short);
             let divider = Divider::horizontal().show(ui).rect.height();
-            let mut state = panel_state(app, &doc, identity, front.map(String::as_str));
+            let mut state = panel_state(app, &ctx, &doc, identity, front.map(String::as_str));
             let tint = target.as_ref().map(|(_, fill, _, stroke)| if app.ui.stroke_front { *stroke } else { *fill });
             state.front_tinted = tint.is_some_and(|t| t < FULL_TINT) && matches!(state.names.as_slice(), [one] if front == Some(one));
             let stop_line = super::footer::armed_stop(app, ui, list_id).map_or(0.0, |height| height + tokens.space.gap.row);
@@ -133,13 +134,22 @@ pub fn show(app: &mut DesignApp, ui: &mut Ui) {
 
 /// What the footer and the panel menu act on: the selected swatches and colour groups. Swatch Options opens the swatch
 /// picked last, else the one in front.
-fn panel_state(app: &mut DesignApp, doc: &Document, identity: DocKey, front: Option<&str>) -> PanelState {
+fn panel_state(app: &mut DesignApp, ctx: &egui::Context, doc: &Arc<Document>, identity: DocKey, front: Option<&str>) -> PanelState {
+    let rows = shown_rows(app, ctx, doc, identity);
     let keys = app.ui.lists.swatches.of(identity).keys();
     let names = swatch_names(keys);
     let groups = group_names(keys);
     let listed = front.filter(|name| doc.swatch(name).is_some_and(|w| !w.hidden)).map(str::to_owned);
     let options = names.last().cloned().or(listed);
-    PanelState::new(&doc.swatches, names, groups, options, identity == defaults::NO_DOCUMENT)
+    let mut state = PanelState::new(&doc.swatches, rows.placed(), names, groups, options, identity == defaults::NO_DOCUMENT);
+    state.graphics = crate::menus::enabled(app, menu::ADD_PLACED_SPOTS);
+    state
+}
+
+/// The rows of the list `identity` over `doc` under the panel's filter.
+fn shown_rows(app: &DesignApp, ctx: &egui::Context, doc: &Arc<Document>, identity: DocKey) -> Arc<Rows> {
+    let revision = app.session.active().map_or(0, |st| st.revision);
+    rows::cached(ctx, doc, (identity, revision), app.ui.swatches_view.filter)
 }
 
 /// Whether a colour drag is a paint the list of `identity` may add: any but its own rows, which move by its reorder.
@@ -153,8 +163,7 @@ fn list(app: &mut DesignApp, ui: &mut Ui, doc: &Arc<Document>, identity: DocKey,
     let lang = app.ui.language.clone();
     let view = app.ui.swatches_view;
     let ctx = ui.ctx().clone();
-    let revision = app.session.active().map_or(0, |st| st.revision);
-    let rows = rows::cached(&ctx, doc, (identity, revision), view.filter);
+    let rows = shown_rows(app, &ctx, doc, identity);
     if rows.is_empty() && rows.groups_only() {
         rows::settle(app);
         no_groups(ui, &lang, identity, natural);
@@ -264,7 +273,7 @@ fn tree(
     list.rename(true)
         .slow_click_rename(slow_rename)
         .can_rename(|key: &RowKey| match key {
-            RowKey::Swatch { name, .. } => doc.swatch(name).is_some_and(|sw| !sw.locked),
+            RowKey::Swatch { name, .. } => doc.swatch(name).is_some_and(|sw| !sw.locked) && !rows.placed().contains(name),
             RowKey::Group(_) => true,
         })
         .current(frame.current.clone())
@@ -284,7 +293,11 @@ fn tree(
             match &data.kind {
                 RowKind::Swatch(swatch) => {
                     let (color, gradient) = swatch.chip;
-                    let row = row.accessible_name(row_label(lang, data.key.name(), swatch.marks));
+                    let label = row_label(lang, data.key.name(), swatch.marks);
+                    let lines = spot_lines(rows, doc, lang, data.key.name());
+                    let row =
+                        if lines.is_empty() { row } else { row.tooltip(format!("{label}\n{}", lines.join("\n"))).description(lines.join(", ")) };
+                    let row = row.accessible_name(label);
                     let row = row.lead_painter(move |cx: &ContentPainterCx<'_>, slot: Rect| {
                         let well = Rect::from_center_size(slot.center(), Vec2::splat(slot.width().min(slot.height()).min(most)));
                         crate::widgets::paint_chip(&cx.painter, well, color, gradient);
@@ -298,6 +311,11 @@ fn tree(
                 }
             }
         })
+}
+
+/// What the swatch `name` says about its spot ink, a line each; nothing unless it is a spot colour or a tint of one.
+fn spot_lines(rows: &Rows, doc: &Document, lang: &str, name: &str) -> Vec<String> {
+    rows.formula(doc, name).map(|f| formula_lines(lang, f)).unwrap_or_default()
 }
 
 /// The chips without names: a grid of tiles under a header row per colour group; and the folders renamed in place.
@@ -346,7 +364,7 @@ fn grid(
         .takes_drop(DropKind::new::<ColorDrag>(DropPlace::Between, takes_paint(identity)))
         .selection(selection)
         .show_items(ui, &tiles, &mut |key, _| match tiles.of(key) {
-            Some((key, swatch)) => tile(lang, key.name(), swatch),
+            Some((key, swatch)) => tile(lang, key.name(), swatch, &spot_lines(rows, frame.doc, lang, key.name())),
             None => Tile::new(key.name().to_owned()),
         });
     let folder = |at: usize| folders.get(at).map(|folder| folder.key.name());
@@ -384,11 +402,13 @@ fn grid(
     (out.response, renames)
 }
 
-/// The tile of the swatch `name`, which its tooltip names with its type and mode.
-fn tile<'t>(lang: &str, name: &str, swatch: &SwatchRow) -> Tile<'t> {
+/// The tile of the swatch `name`, which its tooltip names with its type and mode, over the lines `spot` of a spot colour.
+fn tile<'t>(lang: &str, name: &str, swatch: &SwatchRow, spot: &[String]) -> Tile<'t> {
     let ((color, gradient), corner) = (swatch.chip, swatch.corner);
     let label = row_label(lang, name, swatch.marks);
-    let tip = if swatch.percent.is_empty() { label.clone() } else { format!("{label}, {}", swatch.percent) };
+    let percent = Some(&swatch.percent).filter(|percent| !percent.is_empty());
+    let title = percent.map_or_else(|| label.clone(), |percent| format!("{label}, {percent}"));
+    let tip = std::iter::once(title.as_str()).chain(spot.iter().map(String::as_str)).collect::<Vec<_>>().join("\n");
     let tile =
         Tile::new(name.to_owned()).accessible_name(label).tooltip(tip).thumb(ThumbAspect::new(1, 1), move |cx: &ContentPainterCx<'_>, chip| {
             crate::widgets::paint_chip(&cx.painter, chip, color, gradient);
@@ -396,7 +416,8 @@ fn tile<'t>(lang: &str, name: &str, swatch: &SwatchRow) -> Tile<'t> {
                 paint_corner(&cx.painter, chip, mark);
             }
         });
-    if swatch.percent.is_empty() { tile } else { tile.description(swatch.percent.clone()) }
+    let described: Vec<&str> = percent.into_iter().chain(spot).map(String::as_str).collect();
+    if described.is_empty() { tile } else { tile.description(described.join(", ")) }
 }
 
 /// What a drag of the list's rows gives other targets.
@@ -453,7 +474,7 @@ fn after<E>(
         }
     }
     commit_renames(app, ui, frame, renames.into_iter().map(|rename| (rename.key, rename.name)));
-    acts.extend(row_menu(app, ui, frame, &out.response, out.menu.map(|request| request.key)));
+    acts.extend(row_menu(app, ui, frame, rows, &out.response, out.menu.map(|request| request.key)));
     if acts.iter().any(|act| matches!(act, Act::SelectByName)) {
         names.arm(ui.ctx(), list_id);
     }
@@ -545,13 +566,13 @@ fn commit_renames(app: &mut DesignApp, ui: &Ui, frame: &Frame<'_>, renames: impl
 
 /// The menu of the row `key`, or with none that of the list's empty part (Select by Name only). Its items take every
 /// selected row when the row is selected, else the row.
-fn row_menu(app: &DesignApp, ui: &mut Ui, frame: &Frame<'_>, list: &egui::Response, key: Option<RowKey>) -> Option<Act> {
+fn row_menu(app: &DesignApp, ui: &mut Ui, frame: &Frame<'_>, rows: &Rows, list: &egui::Response, key: Option<RowKey>) -> Option<Act> {
     let picked = &app.ui.lists.swatches;
     let state = key.as_ref().map(|key| {
         let targets = picked.targets(key, |key| Some(key.clone()));
         let options = key.swatch().map(str::to_owned);
         let defaults = frame.identity == defaults::NO_DOCUMENT;
-        PanelState::new(&frame.doc.swatches, swatch_names(&targets), group_names(&targets), options, defaults)
+        PanelState::new(&frame.doc.swatches, rows.placed(), swatch_names(&targets), group_names(&targets), options, defaults)
     });
     let others = app.session.documents().iter().filter(|st| (st.uid, st.identity_epoch) != frame.identity);
     let documents: Vec<(DocKey, String)> = others.map(|st| ((st.uid, st.identity_epoch), st.title())).collect();

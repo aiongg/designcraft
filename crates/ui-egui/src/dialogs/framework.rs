@@ -40,6 +40,10 @@ pub(crate) struct Form {
     /// Buttons after the extra ones that act and keep the dialog open: their labels (i18n keys) and the field each sets
     /// to `true` for the form to act on in its next pass (Eyedropper Options' Reset to Defaults).
     pub(crate) actions: &'static [(&'static str, &'static str)],
+    /// The access letters of `actions`, by position; a button without one takes the framework's choice.
+    pub(crate) letters: &'static [char],
+    /// Whether the draft can be accepted: the accept button and Enter are off while it can't. `None`: always.
+    pub(crate) accepts: Option<fn(&Dialog) -> bool>,
     /// What takes the keyboard focus when the dialog opens: the framework's default (the first text or number field)
     /// when `None`. `Initial::Keep` leaves it to the form's own widgets (the Color Picker focuses its hex digits).
     pub(crate) initial_focus: Option<Initial>,
@@ -60,6 +64,8 @@ impl Form {
             opens_at_width: false,
             button_place: ButtonPlace::Foot,
             actions: &[],
+            letters: &[],
+            accepts: None,
             initial_focus: None,
             fixed_size: false,
             description: None,
@@ -333,6 +339,7 @@ pub(crate) fn form(id: &str) -> Option<Form> {
         super::table_forms::INSERT_ROWS_ID | super::table_forms::INSERT_COLUMNS_ID => Some(super::table_forms::INSERT_TRACKS),
         super::table_sort_form::ID => Some(super::table_sort_form::FORM),
         "colorPicker" => Some(super::color_forms::COLOR_PICKER),
+        super::spots_replaced::ID => Some(super::spots_replaced::FORM),
         super::delete_swatch::ID => Some(super::delete_swatch::FORM),
         super::swatch_forms::OPTIONS_ID => Some(super::swatch_forms::SWATCH_OPTIONS),
         super::swatch_forms::NEW_ID => Some(super::swatch_forms::NEW_SWATCH),

@@ -30,7 +30,9 @@ enum Kind {
     /// As kenten, but -1 beside a swatch of its own is full.
     Ruby(usize),
     /// Text Color takes the swatch of the paragraph's first character, or its last one.
-    RuleGap { last: bool },
+    RuleGap {
+        last: bool,
+    },
 }
 
 /// A colour and the tint beside it, by their IDML names.
@@ -290,7 +292,7 @@ impl TintCheck {
             resolved(model.tint.flatten().or((!automatic).then_some(1.0))),
         ];
         let right = forms.into_iter().find(|form| self.prints(&ink, slot.kind, &above.with(set, form, automatic), text));
-        right.unwrap_or_else(|| Paint { color: Some(ink.0), tint: Some(Some(ink.1)) })
+        right.unwrap_or(Paint { color: Some(ink.0), tint: Some(Some(ink.1)) })
     }
 
     /// Checks the slots `level` doesn't have yet. `ends` is the text a paragraph's rules take their colour from,

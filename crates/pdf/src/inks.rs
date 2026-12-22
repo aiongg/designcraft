@@ -21,7 +21,7 @@ use designcraft_color::mixed::{fold_inks, process_equivalent};
 use designcraft_color::swatch::{ColorType, MAX_TINT_DEPTH, Swatch, SwatchValue, apply_tint};
 use designcraft_color::{Color, InkRef, ProcessInk};
 use designcraft_compose::{Cache, ComposedStory, FrameText};
-use designcraft_doc::{Document, Effects, Item, ItemId, Level, StoryId, StrokeType, is_process_ink};
+use designcraft_doc::{Asset, Document, Effects, Item, ItemId, Level, PlacedSpot, StoryId, StrokeType, is_process_ink};
 
 fn is_spot(w: &Swatch) -> bool {
     matches!(w.value, SwatchValue::Color { color_type: ColorType::Spot, .. })
@@ -317,13 +317,19 @@ pub fn ink_list(doc: &Document) -> Vec<DocInk> {
     out
 }
 
-/// The spot inks of the placed graphics in use, by name.
+/// The spot inks `asset` prints on plates of its own: a placed PDF's. An image's spot channels aren't printed.
+fn plate_inks(asset: &Asset) -> impl Iterator<Item = &str> {
+    let spots: &[PlacedSpot] = if asset.mime == "application/pdf" { &asset.spots } else { &[] };
+    spots.iter().map(|s| s.name.as_str())
+}
+
+/// The spot inks that placed graphics in use print on plates of their own, by name.
 fn placed_inks(doc: &Document) -> std::collections::BTreeSet<&str> {
     if doc.assets.values().all(|a| a.spots.is_empty()) {
         return Default::default();
     }
     let used = doc.used_assets();
-    used.iter().filter_map(|id| doc.assets.get(id)).flat_map(|a| &a.spots).map(|s| s.name.as_str()).collect()
+    used.iter().filter_map(|id| doc.assets.get(id)).flat_map(|a| plate_inks(a)).collect()
 }
 
 /// Whether output makes a plate for ink `name`, a plate name as [`craft_prepress::Plates`]
