@@ -111,7 +111,11 @@ fn a_preset_keeps_every_setting_and_prints_as_its_settings() {
                             assert_eq!(described, expected, "{settings}");
                         }
                     }
-                    (Err(e), Err(_)) => assert!(e.to_string().ends_with("(from the print preset `One`)"), "{e}"),
+                    // Refused as a setting, or only once it meets the document and its paper.
+                    (Err(e), Err(given)) => {
+                        let e = e.to_string();
+                        assert!(e.ends_with("(from the print preset `One`)") || e == given.to_string(), "{e}");
+                    }
                     (described, expected) => panic!("{settings}: {described:?}, not {expected:?}"),
                 }
             }
