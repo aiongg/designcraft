@@ -1,6 +1,7 @@
 //! Shared queue and job controls, inside DesignCraft's document print form.
 
-use super::{Dialog, print_job_params};
+use super::Dialog;
+use super::print_dialog::print_job_params;
 use crate::DesignApp;
 use craft_print::ui::{Destination, DriverControls, Duplex, PrintPanel, Printer, Settings};
 use craft_ui_widgets::contract::Bind;
