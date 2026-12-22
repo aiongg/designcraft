@@ -2794,6 +2794,7 @@ fn searched_ui_commands_run_without_parameters_and_keep_preferences() {
         "app.tableStylesPanel",
         "app.cellStylesPanel",
         "app.colorThemePanel",
+        "app.panel.backgroundTasks",
         "window.collapseToIcons",
     ];
     let arrangement = ["docking", "dockingHidden", "floating"];

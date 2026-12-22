@@ -692,6 +692,7 @@ pub const MENUS: &[(&str, &[&str])] = &[
             "ui:window.panel|Typography|{\"panel\": \"typography\"}",
             "<",
             ">Utilities",
+            "ui:window.panel|Background Tasks|{\"panel\": \"backgroundTasks\"}",
             "ui:window.panel|Book|{\"panel\": \"book\"}",
             "ui:window.panel|Data Merge|{\"panel\": \"dataMerge\"}",
             "ui:window.panel|Library|{\"panel\": \"library\"}",
