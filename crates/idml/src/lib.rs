@@ -58,6 +58,7 @@ mod import;
 mod names;
 mod round_trip;
 mod ruby;
+pub mod version;
 mod xml;
 
 #[cfg(test)]
