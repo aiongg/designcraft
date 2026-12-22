@@ -38,7 +38,16 @@ pub struct PreflightPrefs {
     /// Whether documents opened or created from now on are checked while they are edited, unless
     /// the document has its own switch.
     pub enable_for_all: bool,
+    /// The most issues of each kind the panel lists; `None` lists them all.
+    pub row_limit: Option<u32>,
+    /// Whether the Export PDF, Print and Package dialogs tell of errors before they go on.
+    pub check_before_output: bool,
 }
+
+/// The range of [`PreflightPrefs::row_limit`].
+pub const ROW_LIMITS: std::ops::RangeInclusive<u32> = 1..=10_000;
+/// The row limit until one is chosen.
+pub const DEFAULT_ROW_LIMIT: u32 = 25;
 
 impl Default for PreflightPrefs {
     fn default() -> Self {
@@ -49,6 +58,8 @@ impl Default for PreflightPrefs {
             non_printing: false,
             pasteboard: false,
             enable_for_all: true,
+            row_limit: Some(DEFAULT_ROW_LIMIT),
+            check_before_output: true,
         }
     }
 }
@@ -328,7 +339,7 @@ pub(super) fn specs() -> Vec<CommandSpec> {
             unembed
         ),
         cmd!(noundo "preflight.options", "Preflight Options", [], None,
-            "{workingProfile?: string|null, embedWorking?: bool, onOpen?: useEmbedded|useWorking, layers?: all|visible|visiblePrintable, nonPrinting?: bool, pasteboard?: bool, enableForAll?: bool} → the options as stored; without parameters it only reads them. `workingProfile`: a built-in or a user profile, null for [Basic]; `embedWorking`: new documents keep a copy of it; `onOpen`: which profile a document opens with; `layers`, `nonPrinting`, `pasteboard`: the objects checked; `enableForAll`: whether documents opened or created later are checked while they are edited",
+            "{workingProfile?: string|null, embedWorking?: bool, onOpen?: useEmbedded|useWorking, layers?: all|visible|visiblePrintable, nonPrinting?: bool, pasteboard?: bool, enableForAll?: bool, rowLimit?: 1-10000|null, checkBeforeOutput?: bool} → the options as stored; without parameters it only reads them. `workingProfile`: a built-in or a user profile, null for [Basic]; `embedWorking`: new documents keep a copy of it; `onOpen`: which profile a document opens with; `layers`, `nonPrinting`, `pasteboard`: the objects checked; `enableForAll`: whether documents opened or created later are checked while they are edited; `rowLimit`: the most issues of each kind the panel lists, null for all; `checkBeforeOutput`: whether the Export PDF, Print and Package dialogs tell of errors before they go on (a command takes `preflight` instead)",
             always, options),
     ]
 }
@@ -391,6 +402,18 @@ pub(crate) fn scope_params(cmd: &str, p: &Value, scope: Scope) -> Result<Scope> 
     })
 }
 
+/// The `rowLimit` of `p`: `None` when it is not given, `Some(None)` for null, no limit.
+pub(super) fn row_limit_param(cmd: &str, p: &Value) -> Result<Option<Option<u32>>> {
+    match p.get("rowLimit") {
+        None => Ok(None),
+        Some(Value::Null) => Ok(Some(None)),
+        Some(v) => {
+            let n = v.as_u64().and_then(|n| u32::try_from(n).ok()).filter(|n| ROW_LIMITS.contains(n));
+            n.map(|n| Some(Some(n))).ok_or_else(|| bad(cmd, format!("`rowLimit`: {} to {}, or null", ROW_LIMITS.start(), ROW_LIMITS.end())))
+        }
+    }
+}
+
 fn options(s: &mut Session, p: &Value) -> Result<Value> {
     const CMD: &str = "preflight.options";
     let now = s.prefs.preflight;
@@ -402,6 +425,8 @@ fn options(s: &mut Session, p: &Value) -> Result<Value> {
         non_printing: scope.non_printing,
         pasteboard: scope.pasteboard,
         enable_for_all: option(CMD, p, "enableForAll", TRUE_FALSE, now.enable_for_all)?,
+        row_limit: row_limit_param(CMD, p)?.unwrap_or(now.row_limit),
+        check_before_output: option(CMD, p, "checkBeforeOutput", TRUE_FALSE, now.check_before_output)?,
     };
     // Every value is read before the first is stored, and the working profile, the one that can
     // still fail, is stored first.
