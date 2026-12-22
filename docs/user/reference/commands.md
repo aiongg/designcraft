@@ -1269,7 +1269,7 @@ How to read an entry:
 **Check IDML**
 
 ```text
-{path | base64} — reads an IDML package without opening it and lists its structural faults → {problems: [{part, element, id (the element's Self, or the nearest one around it), kind: not a package|missing part|unlisted part|duplicate part|unreadable part|mixed versions|duplicate id|escaped id|dangling reference|override without copy|cycle|illegal character|bad value, message}] (at most 200), more: problems past those, parts: XML parts read}. It is not a schema validator
+{path | base64} — reads an IDML package without opening it and lists its structural faults → {problems: [{part, element, id (the element's Self, or the nearest one around it), kind: not a package|missing part|unlisted part|duplicate part|unreadable part|mixed versions|duplicate id|escaped id|dangling reference|cycle|illegal character|bad value, message}] (at most 200), more: problems past those, parts: XML parts read}. It is not a schema validator
 ```
 
 ### `file.idmlLosses`
