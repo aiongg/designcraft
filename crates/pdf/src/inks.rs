@@ -9,13 +9,17 @@
 //! density with its default, the plate it prints on, and spot inks that would print as
 //! duplicate plates (#2949).
 //!
+//! [`ink_mix`] gives the ink percentages a swatch prints with, mixed inks included. The PDF writes
+//! those, and the separations are read back from the PDF, so the plates agree with it.
+//!
 //! [`spot_names_of`] tells which spot inks an object, or one of its Effects levels, prints with.
 
 use std::collections::{BTreeSet, HashSet};
 
 use craft_prepress::{Alternate, CmsConversion, Ink, InkId, InkSet, Process, Spot, neutral_density_from_l, normalize_name};
-use designcraft_color::Color;
-use designcraft_color::swatch::{ColorType, Swatch, SwatchValue};
+use designcraft_color::mixed::{fold_inks, process_equivalent};
+use designcraft_color::swatch::{ColorType, MAX_TINT_DEPTH, Swatch, SwatchValue, apply_tint};
+use designcraft_color::{Color, InkRef, ProcessInk};
 use designcraft_compose::{Cache, ComposedStory, FrameText};
 use designcraft_doc::{Document, Effects, Item, ItemId, Level, StoryId, StrokeType, is_process_ink};
 
@@ -59,6 +63,85 @@ pub fn ink_set(doc: &Document) -> InkSet {
         }
     }
     set
+}
+
+/// The inks a colour prints with, as fractions of the solid ink.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct InkMix {
+    /// Cyan, magenta, yellow and black.
+    pub process: [f32; 4],
+    /// The spot swatches whose plates it prints on, in the order the colour names them.
+    pub spots: Vec<(String, f32)>,
+}
+
+impl InkMix {
+    fn add_process(&mut self, ink: ProcessInk, amount: f32) {
+        if let Some(slot) = self.process.get_mut(ink as usize) {
+            *slot = (*slot + amount).clamp(0.0, 1.0);
+        }
+    }
+
+    /// Adds `amount` of spot swatch `name` as the Ink Manager prints it: on its own plate or its
+    /// alias's, where amounts add up, or as the process inks nearest to it.
+    fn add_spot(&mut self, doc: &Document, set: &InkSet, name: &str, amount: f32, cmyk: &dyn Fn(&Color) -> [f32; 4]) {
+        let (target, process) = spot_output(doc, set, name);
+        if process {
+            if let Some(SwatchValue::Color { color, .. }) = doc.swatch(target).map(|w| &w.value) {
+                self.process = fold_inks(self.process, cmyk(color).map(|v| v * amount));
+            }
+        } else if let Some(ink) = ProcessInk::ALL.into_iter().find(|p| p.name() == target) {
+            // A spot swatch with a process ink's name prints on that ink's plate.
+            self.add_process(ink, amount);
+        } else if let Some((_, slot)) = self.spots.iter_mut().find(|(n, _)| n == target) {
+            *slot = (*slot + amount).min(1.0);
+        } else {
+            self.spots.push((target.to_string(), amount));
+        }
+    }
+}
+
+/// The inks swatch `name` prints with at `tint` (0 to 1), with the Ink Manager's aliases and
+/// conversions applied; whether an ink prints at all ([`prints`]) is not. A colour that isn't CMYK
+/// counts as the CMYK nearest to it. `None` for `[None]`, `[Registration]`, gradients and unknown
+/// names. `set` is `doc`'s [`ink_set`].
+pub fn ink_mix(doc: &Document, set: &InkSet, name: &str, tint: f32) -> Option<InkMix> {
+    ink_mix_with(doc, set, name, tint, &process_equivalent)
+}
+
+/// [`ink_mix`] with `cmyk` turning colours into process inks.
+pub(crate) fn ink_mix_with(doc: &Document, set: &InkSet, name: &str, tint: f32, cmyk: &dyn Fn(&Color) -> [f32; 4]) -> Option<InkMix> {
+    let unit = |v: f32| if v.is_finite() { v.clamp(0.0, 1.0) } else { 1.0 };
+    let (mut w, mut t) = (doc.swatch(name)?, unit(tint));
+    for _ in 0..MAX_TINT_DEPTH {
+        let SwatchValue::Tint { base, tint } = &w.value else { break };
+        (w, t) = (doc.swatch(base)?, t * unit(*tint));
+    }
+    let mut out = InkMix::default();
+    if let Some(mix) = &w.mixed {
+        for (ink, amount) in mix.amounts(t) {
+            if let InkRef::Process(p) = ink {
+                out.add_process(*p, amount);
+            }
+        }
+        let [c, m, y, k] = out.process;
+        out.process = cmyk(&Color::cmyk(c, m, y, k));
+        // After the process inks: a converted spot ink is laid over them.
+        for (ink, amount) in mix.amounts(t) {
+            if let InkRef::Spot(n) = ink
+                && doc.is_spot_swatch(n)
+            {
+                out.add_spot(doc, set, n, amount, cmyk);
+            }
+        }
+        return Some(out);
+    }
+    match &w.value {
+        SwatchValue::Paper { .. } => {}
+        SwatchValue::Color { color_type: ColorType::Spot, .. } => out.add_spot(doc, set, &w.name, t, cmyk),
+        SwatchValue::Color { color, .. } => out.process = cmyk(&apply_tint(*color, t)),
+        SwatchValue::None | SwatchValue::Registration | SwatchValue::Tint { .. } | SwatchValue::Gradient { .. } => return None,
+    }
+    Some(out)
 }
 
 /// The spot swatches of `doc` flagged as varnish.
@@ -376,7 +459,7 @@ struct SpotSearch<'a> {
 
 impl SpotSearch<'_> {
     /// Adds the spot inks swatch `name` prints with: its own, those of a tint's base, those of a
-    /// gradient's stops. The one place a swatch name becomes inks.
+    /// gradient's stops, those a mixed ink includes. The one place a swatch name becomes inks.
     fn swatch(&mut self, name: &str) {
         let doc = self.doc;
         let mut todo = vec![name];
@@ -385,6 +468,11 @@ impl SpotSearch<'_> {
                 continue;
             }
             self.swatches.insert(name.to_string());
+            if let Some(mix) = doc.swatch(name).and_then(|w| w.mixed.as_ref()) {
+                let spots: Vec<&str> = mix.amounts(1.0).filter(|(ink, v)| ink.is_spot() && *v > 0.0).map(|(ink, _)| ink.name()).collect();
+                todo.extend(spots.into_iter().rev().filter(|n| doc.is_spot_swatch(n)));
+                continue;
+            }
             match doc.swatch(name).map(|w| &w.value) {
                 Some(SwatchValue::Color { color_type: ColorType::Spot, .. }) => self.ink(name),
                 Some(SwatchValue::Tint { base, .. }) => todo.push(base),
@@ -523,7 +611,7 @@ impl SpotSearch<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use designcraft_color::{Color, Gradient, GradientStop};
+    use designcraft_color::{Gradient, GradientStop, InkPart, MixedInk};
     use designcraft_doc::build::NewDocument;
     use designcraft_doc::{CharAttrs, Content, Fill, ParaFormat, Shape, SpreadRef, Stroke};
     use designcraft_geom::{Rect, shapes};
@@ -635,7 +723,7 @@ mod tests {
         spot(&mut d, "Gold", Color::Cmyk { c: 0.0, m: 0.2, y: 0.8, k: 0.1 });
         spot(&mut d, "Bronze", Color::Rgb { r: 0.6, g: 0.4, b: 0.2 });
         spot(&mut d, "Copper", Color::Cmyk { c: 0.0, m: 0.5, y: 0.6, k: 0.2 });
-        let mut add = |name: &str, value| d.swatches.push(Swatch { name: name.into(), value, locked: false, named: true, hidden: false });
+        let mut add = |name: &str, value| d.swatches.push(Swatch { value, ..Swatch::color(name, Color::BLACK) });
         add("Gold 40%", SwatchValue::Tint { base: "Gold".into(), tint: 0.4 });
         let from_gold = GradientStop { swatch: Some("Gold 40%".into()), ..GradientStop::new(0.0, Color::WHITE) };
         add(
@@ -674,6 +762,12 @@ mod tests {
         it.hidden = true;
         group.content = Content::Group { items: vec![std::sync::Arc::new(it)] };
         assert_eq!(spot_names_of(&d, &group, Level::Object), ["Gold", "Bronze"]);
+
+        let off = InkPart { included: false, ..InkPart::new(InkRef::Spot("Bronze".into()), 50.0) };
+        let parts = vec![off, InkPart::new(InkRef::Spot("Copper".into()), 10.0), InkPart::new(InkRef::Process(ProcessInk::Cyan), 20.0)];
+        d.swatches.push(Swatch { mixed: Some(MixedInk::new(parts)), ..Swatch::color("Mix", Color::BLACK) });
+        let mixed = rectangle(&mut d, "Mix");
+        assert_eq!(spot_names_of(&d, &mixed, Level::Fill), ["Copper"], "the spot inks a mixed ink includes");
         assert!(spot_names_of(&d, &group, Level::Fill).is_empty());
     }
 
@@ -713,5 +807,89 @@ mod tests {
         let names = |id: ItemId| spot_names_of(&d, d.item(id).unwrap(), Level::Text);
         assert_eq!(names(first), ["Bronze"], "the last word is in the second frame");
         assert_eq!(names(second).into_iter().collect::<BTreeSet<_>>(), ["Bronze".to_string(), "Gold".to_string()].into());
+    }
+
+    fn next(seed: &mut u64) -> u64 {
+        *seed ^= *seed << 13;
+        *seed ^= *seed >> 7;
+        *seed ^= *seed << 17;
+        *seed
+    }
+
+    /// The plates of generated mixed inks under generated Ink Manager settings, against a model that
+    /// takes one ink at a time: follow its alias to the end, then add its share to that plate, or lay
+    /// that ink's CMYK over what the process plates have.
+    #[test]
+    fn a_mixed_ink_prints_each_ink_where_the_ink_manager_sends_it() {
+        const SPOTS: [(&str, [f32; 4]); 3] = [("Gold", [0.0, 0.2, 0.8, 0.1]), ("Navy", [1.0, 0.7, 0.0, 0.4]), ("Moss", [0.5, 0.0, 0.9, 0.3])];
+        let mut seed = 0x2545_f491_4f6c_dd1d;
+        let (mut folded, mut aliased, mut capped) = (0, 0, 0);
+        for round in 0..600 {
+            let mut d = Document::new(&NewDocument::default());
+            for (name, [c, m, y, k]) in SPOTS {
+                spot(&mut d, name, Color::Cmyk { c, m, y, k });
+            }
+            // Aliases only point forward, so none closes a loop.
+            let alias: [Option<usize>; 3] = [(next(&mut seed) % 4) as usize, (next(&mut seed) % 5) as usize, 9].map(|t| (t < 3).then_some(t));
+            let alias = [alias[0].filter(|t| *t > 0), alias[1].filter(|t| *t > 1), None];
+            let converted: Vec<bool> = SPOTS.iter().map(|_| next(&mut seed) % 4 == 0).collect();
+            let all = next(&mut seed) % 8 == 0;
+            d.inks.all_to_process = all;
+            d.inks.aliases = alias.iter().enumerate().filter_map(|(i, t)| Some((SPOTS[i].0.into(), SPOTS[(*t)?].0.into()))).collect();
+            d.inks.to_process = SPOTS.iter().zip(&converted).filter(|(_, on)| **on).map(|(s, _)| s.0.into()).collect();
+
+            let mut parts = Vec::new();
+            for p in ProcessInk::ALL {
+                if next(&mut seed) % 2 == 0 {
+                    parts.push(InkPart::new(InkRef::Process(p), (next(&mut seed) % 1001) as f32 / 10.0));
+                }
+            }
+            for (name, _) in SPOTS {
+                if next(&mut seed) % 4 != 0 {
+                    parts.push(InkPart::new(InkRef::Spot(name.into()), (next(&mut seed) % 1001) as f32 / 10.0));
+                }
+            }
+            for part in &mut parts {
+                part.included = next(&mut seed) % 5 != 0;
+            }
+            let tint = (next(&mut seed) % 101) as f32 / 100.0;
+
+            let (mut process, mut plates) = ([0.0f32; 4], [0.0f32; 3]);
+            for (i, p) in ProcessInk::ALL.into_iter().enumerate() {
+                let part = parts.iter().find(|q| q.included && q.ink == InkRef::Process(p));
+                process[i] = part.map_or(0.0, |q| q.percent / 100.0 * tint);
+            }
+            for (i, (name, _)) in SPOTS.into_iter().enumerate() {
+                let Some(part) = parts.iter().find(|q| q.included && q.ink.name() == name) else { continue };
+                let share = part.percent / 100.0 * tint;
+                let mut end = i;
+                let mut to_process = all || converted[i];
+                while let Some(to) = alias[end] {
+                    end = to;
+                    to_process = all || converted[end];
+                    aliased += 1;
+                }
+                if to_process {
+                    folded += 1;
+                    for (have, full) in process.iter_mut().zip(SPOTS[end].1) {
+                        *have += (1.0 - *have) * full * share;
+                    }
+                } else {
+                    capped += usize::from(plates[end] + share > 1.0);
+                    plates[end] = (plates[end] + share).min(1.0);
+                }
+            }
+
+            d.swatches.push(Swatch { mixed: Some(MixedInk::new(parts.clone())), ..Swatch::color("Mix", Color::BLACK) });
+            let set = ink_set(&d);
+            let got = ink_mix(&d, &set, "Mix", tint).unwrap();
+            let about = format!("round {round}: {parts:?} at {tint}, {:?}: {got:?}, not {process:?} {plates:?}", d.inks);
+            assert!(got.process.iter().zip(process).all(|(a, b)| (a - b).abs() < 1e-4), "{about}");
+            for ((name, _), want) in SPOTS.iter().zip(plates) {
+                let printed: f32 = got.spots.iter().filter(|(n, _)| n == name).map(|(_, v)| *v).sum();
+                assert!((printed - want).abs() < 1e-4, "{name}, {about}");
+            }
+        }
+        assert!(folded > 50 && aliased > 50 && capped > 5, "every way to print is generated: {folded} {aliased} {capped}");
     }
 }

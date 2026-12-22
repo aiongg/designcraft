@@ -208,6 +208,17 @@ impl Exporter<'_> {
         (!stops.is_empty()).then_some(stops)
     }
 
+    /// The DeviceN space of the process inks `process`, by their place in CMYK, and then `spots` with
+    /// their swatches' colors. `None` when the inks don't fit one.
+    pub(crate) fn ink_space(&self, process: &[usize], spots: &[(String, Color)]) -> Option<DeviceNSpace> {
+        let inks = process.iter().filter_map(|j| Process::ALL.get(*j).copied().map(Colorant::Process));
+        let spots = spots.iter().map(|(name, color)| {
+            let [c, m, y, k] = self.process_inks_of(color).map(q);
+            Colorant::Spot { name: name.clone(), alternate: krilla::color::cmyk::Color::new(c, m, y, k) }
+        });
+        DeviceNSpace::new(inks.chain(spots).collect())
+    }
+
     /// Falls back to device colors, warning when that loses a spot ink.
     fn unshaded(&mut self, swatch: &str, why: &str, has_spot: bool) -> Option<Vec<Stop>> {
         if has_spot {
