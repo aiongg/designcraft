@@ -838,25 +838,25 @@ mod tests {
             // Aliases only point forward, so none closes a loop.
             let alias: [Option<usize>; 3] = [(next(&mut seed) % 4) as usize, (next(&mut seed) % 5) as usize, 9].map(|t| (t < 3).then_some(t));
             let alias = [alias[0].filter(|t| *t > 0), alias[1].filter(|t| *t > 1), None];
-            let converted: Vec<bool> = SPOTS.iter().map(|_| next(&mut seed) % 4 == 0).collect();
-            let all = next(&mut seed) % 8 == 0;
+            let converted: Vec<bool> = SPOTS.iter().map(|_| next(&mut seed).is_multiple_of(4)).collect();
+            let all = next(&mut seed).is_multiple_of(8);
             d.inks.all_to_process = all;
             d.inks.aliases = alias.iter().enumerate().filter_map(|(i, t)| Some((SPOTS[i].0.into(), SPOTS[(*t)?].0.into()))).collect();
             d.inks.to_process = SPOTS.iter().zip(&converted).filter(|(_, on)| **on).map(|(s, _)| s.0.into()).collect();
 
             let mut parts = Vec::new();
             for p in ProcessInk::ALL {
-                if next(&mut seed) % 2 == 0 {
+                if next(&mut seed).is_multiple_of(2) {
                     parts.push(InkPart::new(InkRef::Process(p), (next(&mut seed) % 1001) as f32 / 10.0));
                 }
             }
             for (name, _) in SPOTS {
-                if next(&mut seed) % 4 != 0 {
+                if !next(&mut seed).is_multiple_of(4) {
                     parts.push(InkPart::new(InkRef::Spot(name.into()), (next(&mut seed) % 1001) as f32 / 10.0));
                 }
             }
             for part in &mut parts {
-                part.included = next(&mut seed) % 5 != 0;
+                part.included = !next(&mut seed).is_multiple_of(5);
             }
             let tint = (next(&mut seed) % 101) as f32 / 100.0;
 

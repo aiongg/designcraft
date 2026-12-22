@@ -95,6 +95,8 @@ pub struct Interaction {
     pub selection: Selection,
     pub pasteboard_bounds: Arc<std::collections::HashMap<designcraft_doc::SpreadId, designcraft_geom::Rect>>,
     pub preview: Option<(String, Value)>,
+    /// What the previewed command returned.
+    pub result: Value,
     /// The document's revision when the gesture began: a cancel puts it back.
     pub revision: u64,
     /// A number no other interaction has had, also one begun later with the same label at the

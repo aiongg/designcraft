@@ -569,7 +569,7 @@ fn installed_physical_group_collapse_retires_the_editor_before_a_later_return_ca
     open(&mut h, "Brand");
     type_name(&mut h, "Retired");
     let before = snapshot(&h);
-    let group = h.get_by_label("Brand Colors").rect().center();
+    let group = row(&h, "Brand Colors").center();
     click(&mut h, group);
     idle(&mut h, 2);
     assert!(draft(&h).is_none());
@@ -578,8 +578,8 @@ fn installed_physical_group_collapse_retires_the_editor_before_a_later_return_ca
     click(&mut h, group);
     key(&mut h, Key::Enter);
     unchanged(&h, &before);
-    // Enter on the folder the click focused is the list's own keyboard activation: it folds the group again. The folder
-    // is open for the rename that follows.
+    // Enter on the folder the click focused is the list's own keyboard activation: it opens the folder's name field. The
+    // folder is open for the rename that follows.
     let brand_shown = |h: &Harness<'_, Rig>| {
         h.query_all_by(|node| node.role() == egui::accesskit::Role::TreeItem && node.label().is_some_and(|label| names_swatch(&label, "Brand")))
             .next()
