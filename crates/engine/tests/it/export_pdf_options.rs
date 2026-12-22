@@ -47,7 +47,9 @@ fn the_catalogue_and_the_export_refuse_the_same() {
         key => panic!("no example for the refused option {key}"),
     };
     let mut refused = 0;
-    for (standard, version) in [("none", "1.4"), ("none", "1.5"), ("none", "1.7"), ("x1a", "1.4"), ("x3", "1.4"), ("x4", "1.6"), ("a2b", "1.7")] {
+    for (standard, version) in
+        [("none", "1.3"), ("none", "1.4"), ("none", "1.5"), ("none", "1.7"), ("x1a", "1.4"), ("x3", "1.4"), ("x4", "1.6"), ("a2b", "1.7")]
+    {
         for tagged in [false, true] {
             let state = json!({"standard": standard, "compatibility": version, "tagged": tagged});
             let options = s.execute("file.pdfOptions", &state).unwrap();
@@ -219,6 +221,21 @@ fn a_background_export_writes_separate_files_too() {
     assert!(refused["state"] == json!("failed") && refused["error"].to_string().contains("overwrite"), "{refused}");
 }
 
+/// The journal keeps a mark in the place of a password: running a protected export again asks for it, rather than
+/// writing the file open.
+#[test]
+fn a_recorded_protected_export_does_not_run_without_its_password() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("journal.pdf");
+    let mut s = session(1);
+    s.execute("file.exportPdf", &json!({"path": path, "security": {"openPassword": "open-1"}})).unwrap();
+    std::fs::remove_file(&path).unwrap();
+    let (command, params) = s.journal.iter().rev().find(|(id, _)| id == "file.exportPdf").cloned().unwrap();
+    let e = s.execute(&command, &params).unwrap_err().to_string();
+    assert!(e.contains("security.openPassword") && e.contains("give it again"), "{e}");
+    assert!(!path.exists());
+}
+
 #[test]
 fn a_page_over_the_pdf_limit_is_refused_or_cut() {
     let dir = tempfile::tempdir().unwrap();
@@ -259,7 +276,46 @@ fn layer_choices_reach_the_file() {
     };
     assert!(has_notes(&mut s, "all"));
     assert!(!has_notes(&mut s, "visible"));
-    refusal(&mut s, json!({"createLayers": true, "exportLayers": "all", "flatten": "high"}));
+    let all = json!({"createLayers": true, "exportLayers": "all"});
+    let with = |key: &str, value: Value| {
+        let mut p = all.clone();
+        p[key] = value;
+        p
+    };
+    refusal(&mut s, with("flatten", json!("high")));
+    // A spread with flattener settings of its own is flattened without a preset.
+    s.execute("layout.pages.insert", &json!({"count": 1})).unwrap();
+    s.execute("layout.spreadFlattening", &json!({"spreads": [1], "mode": "custom", "settings": {"gradientPpi": 100}})).unwrap();
+    assert!(refusal(&mut s, all.clone()).contains("ignoreSpreadOverrides"));
+    for p in [with("ignoreSpreadOverrides", json!(true)), with("pages", json!("1"))] {
+        assert!(s.execute("file.exportPdf", &p).is_ok(), "{p}");
+    }
+}
+
+/// The flattener's report on separate files is one report: every spread, and the counts of all files together.
+#[test]
+fn separate_files_have_one_flattening_report() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = session(3);
+    for si in [0, 2] {
+        let rect = json!({"spread": {"kind": "doc", "index": si}, "rect": [20, 20, 60, 60], "content": "unassigned"});
+        let id = s.execute("frame.create", &rect).unwrap()["id"].clone();
+        s.execute("object.fill", &json!({"swatch": "[Black]", "ids": [id]})).unwrap();
+        s.execute("object.opacity", &json!({"ids": [id], "opacity": 0.5})).unwrap();
+    }
+    s.execute("layout.spreadFlattening", &json!({"spreads": [2], "mode": "custom", "settings": {"gradientPpi": 100}})).unwrap();
+    let mut p = json!({"compatibility": "1.3", "ignoreSpreadOverrides": true});
+    let one = s.execute("file.exportPdf", &p).unwrap()["flattening"].clone();
+    p["separateFiles"] = json!(true);
+    p["path"] = json!(dir.path().join("a.pdf"));
+    let r = s.execute("file.exportPdf", &p).unwrap();
+    assert_eq!(r["files"].as_array().unwrap().len(), 3);
+    assert!(one["totals"]["regionsVector"].as_u64().unwrap() > 0 && one["ignoredOverrides"] == 1, "{one}");
+    assert_eq!(r["flattening"], one);
+    for file in r["files"].as_array().unwrap() {
+        let pdf = std::fs::read(file.as_str().unwrap()).unwrap();
+        assert!(pdf.starts_with(b"%PDF-1.3") && !designcraft_pdf::has_transparency(&pdf), "{file}");
+    }
 }
 
 /// The range counts every page; the pages on hidden spreads then go, and the others keep their names.
@@ -298,6 +354,27 @@ fn the_summary_says_every_setting_and_warns_of_what_an_export_refuses() {
     assert!(!r.to_string().contains("secret-1"), "{r}");
     assert_eq!(std::fs::read_to_string(&path).unwrap(), r["text"].as_str().unwrap());
     assert_eq!(s.execute("file.pdfSummary", &json!({})).unwrap()["warnings"], json!(0));
+    // PDF 1.3 has no transparency, whatever is chosen.
+    for (version, preset) in [("1.3", "High Resolution"), ("1.7", "None")] {
+        let r = s.execute("file.pdfSummary", &json!({"compatibility": version, "flatten": false})).unwrap();
+        assert!(r["text"].as_str().unwrap().contains(&format!("Transparency Flattener: {preset}")), "{r}");
+    }
+}
+
+/// A failed job names what stopped it: here a placed PDF too new for the file.
+#[test]
+fn a_failed_job_names_what_stopped_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = session(1);
+    let mut newer = interpolating_pdf();
+    newer[5..8].copy_from_slice(b"2.0");
+    let newer = designcraft_engine::cmd::base64_encode(&newer);
+    s.execute("file.place", &json!({"base64": newer, "name": "logo.pdf", "x": 72, "y": 300})).unwrap();
+    let id = s.execute("file.exportPdf", &json!({"path": dir.path().join("a.pdf"), "standard": "x4", "background": true})).unwrap()["job"].clone();
+    s.wait_for_exports();
+    let job = s.execute("file.export.job", &json!({"id": id})).unwrap();
+    assert_eq!((&job["state"], &job["failedItem"]), (&json!("failed"), &json!("logo.pdf")), "{job}");
+    assert!(job["hints"].to_string().contains("images"), "{job}");
 }
 
 /// `file.package` refuses PDF options that leave no page before it writes a folder.

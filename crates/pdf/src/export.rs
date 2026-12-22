@@ -26,11 +26,12 @@ use krilla::surface::Surface;
 use krilla::tagging::{Artifact, ArtifactType, ContentTag, Identifier, Tag, TagGroup, TagTree};
 
 use crate::color_out::ColorOut;
-use crate::{ExportReport, PdfError, PdfOptions, Result, Standard};
+use crate::{ExportReport, Failure, PdfError, PdfOptions, Result, Standard};
 
 mod booklet;
 mod common;
 mod crop;
+mod failure;
 mod graphics;
 mod grayscale;
 mod guides;
@@ -43,6 +44,7 @@ mod walk;
 pub use booklet::{BookletKind, BookletOptions, booklet_pairs, export_booklet, merge_pdfs};
 use common::TagEntry;
 pub(crate) use common::{norm, q, registration, regular, solid_fill, tf, to_path};
+pub(crate) use failure::kind as failure_kind;
 use graphics::CoverageImage;
 pub use grayscale::{GrayPage, gray_pdf};
 #[cfg(test)]
@@ -56,7 +58,7 @@ pub(crate) use pipeline::relabel_pdf_header;
 pub(crate) use pipeline::{MARK_LEN, Sheet, exported_items, mark_start};
 pub use pipeline::{
     drawn_children, export_pdf, export_pdf_with_report, export_pdf_with_report_progress, export_pdf_with_report_progress_cancel, item_exported,
-    layer_exported, print_color, sheet_sizes, sheet_spreads, shown_parent_items,
+    layer_exported, print_color, sheet_areas, sheet_sizes, sheet_spreads, shown_parent_items,
 };
 #[cfg(test)]
 impl std::hash::Hasher for ConstantImageHasher {

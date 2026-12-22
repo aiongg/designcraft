@@ -59,6 +59,7 @@ impl DesignApp {
         }
         let live: Vec<crate::list_select::DocKey> = self.session.documents().iter().map(|st| (st.uid, st.identity_epoch)).collect();
         self.ui.lists.retain_docs(&live);
+        crate::flattener_preview::tick(self, ctx);
         self.collect_screenshots(ctx);
         // Ending a stale preview is state cleanup after a control/menu action, not a frame effect:
         // it stays here so a hidden tick still closes a preview whose dialog has gone.
@@ -112,6 +113,9 @@ impl DesignApp {
         }
         if let Some(message) = self.ui.status_announce.take() {
             craft_ui::runtime::access::announce(ctx, message, craft_ui::runtime::access::Politeness::Polite);
+        }
+        if let Some(text) = self.flattener_preview.take_announcement() {
+            craft_ui::runtime::access::announce(ctx, text, craft_ui::runtime::access::Politeness::Polite);
         }
         // A change a style dialog made away from the focus, read whichever panels are open.
         if let Some(text) = self.ui.style_announcement.take() {

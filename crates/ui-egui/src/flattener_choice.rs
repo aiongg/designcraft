@@ -29,15 +29,19 @@ pub(crate) fn export_value(app: &DesignApp) -> String {
     flattener::choice(&app.session, app.ui.pdf_export.resolved_flatten(&default)).unwrap_or_default()
 }
 
+/// Preset name `name` as shown: a built-in's is translated inside its brackets.
+pub(crate) fn caption(lang: &str, name: &str) -> String {
+    match name.strip_prefix('[').and_then(|n| n.strip_suffix(']')) {
+        Some(builtin) => format!("[{}]", tr(lang, builtin)),
+        None => name.to_owned(),
+    }
+}
+
 /// The rows of a flattener select, as (value, caption): None, the built-ins, then the user presets.
 pub(crate) fn rows(app: &DesignApp) -> Vec<(String, String)> {
     let lang = app.ui.language.as_str();
-    let caption = |name: String| match name.strip_prefix('[').and_then(|n| n.strip_suffix(']')) {
-        Some(builtin) => format!("[{}]", tr(lang, builtin)),
-        None => name,
-    };
     std::iter::once((String::new(), tr(lang, "None").to_owned()))
-        .chain(flattener::choices(&app.session).into_iter().map(|(value, name)| (value, caption(name))))
+        .chain(flattener::choices(&app.session).into_iter().map(|(value, name)| (value, caption(lang, &name))))
         .collect()
 }
 
@@ -82,10 +86,10 @@ impl DesignApp {
 }
 
 /// What to say under a flattener select, if anything. `standard` and `compatibility` are
-/// `file.exportPdf`'s (`x1a`; `1.3`), `chosen` the select's value, and `transparency` whether the
+/// `file.exportPdf`'s (`x1a`, `x3`; `1.3`), `chosen` the select's value, and `transparency` whether the
 /// pages to output have any ([`pages_have_transparency`]).
 pub(crate) fn note(lang: &str, standard: &str, compatibility: Option<&str>, chosen: &str, transparency: bool) -> Option<String> {
-    let always = standard == "x1a" || compatibility == Some("1.3");
+    let always = matches!(standard, "x1a" | "x3") || compatibility == Some("1.3");
     let said = match (chosen.is_empty(), transparency) {
         (false, false) => "These pages have no transparency: the preset has no effect.",
         (true, true) if always => "This setting always flattens transparency: [High Resolution] is used.",
@@ -160,7 +164,8 @@ mod tests {
     /// something is transparent, and the output can't keep it.
     #[test]
     fn the_note_says_when_a_choice_has_no_effect_or_is_overruled() {
-        for (standard, compatibility, always) in [("none", None, false), ("x4", Some("1.4"), false), ("x1a", None, true), ("none", Some("1.3"), true)]
+        for (standard, compatibility, always) in
+            [("none", None, false), ("x4", Some("1.4"), false), ("x1a", None, true), ("x3", None, true), ("none", Some("1.3"), true)]
         {
             for chosen in ["", "high", "Fine"] {
                 for transparency in [false, true] {

@@ -115,6 +115,11 @@ pub enum Outcome {
 fn ok(v: Value) -> Outcome {
     Outcome::Done(json!({"ok": true, "result": v}))
 }
+/// An open dialog as automation reads it: with a mark in place of the passwords typed.
+fn dialog_report(d: &crate::dialogs::Dialog) -> Value {
+    designcraft_engine::without_passwords(&serde_json::to_value(d).unwrap_or_default())
+}
+
 fn err(e: impl std::fmt::Display) -> Outcome {
     Outcome::Done(json!({"ok": false, "error": e.to_string()}))
 }
@@ -204,7 +209,7 @@ pub fn inspect(app: &DesignApp, ctx: &egui::Context) -> Value {
             .collect::<Vec<_>>(),
         "currentPage": crate::canvas::current_page(app),
         "separations": crate::separations::inspect(app),
-        "dialog": app.ui.dialog.as_ref().map(|d| designcraft_engine::without_passwords(&serde_json::to_value(d).unwrap_or_default())),
+        "dialog": app.ui.dialog.as_ref().map(dialog_report),
         "exportJobs": app.session.export_jobs(),
         "activeDocument": app.session.active_index(),
         // The interface theme: `window.appearance`'s report.
@@ -643,10 +648,14 @@ fn handle_request(app: &mut DesignApp, ctx: &egui::Context, req: &ControlRequest
             Some(d) => {
                 let Some(f) = s("field") else { return err("missing `field`") };
                 let value = p.get("value").cloned().unwrap_or(Value::Null);
+                // A field read from `dialog_report` and written back.
+                if designcraft_engine::removed_password(&value).is_some() {
+                    return err(designcraft_engine::give_again(f));
+                }
                 if d.set_field(f, value) {
                     app.session.reset_find_scope();
                 }
-                ok(serde_json::to_value(&*d).unwrap_or_default())
+                ok(dialog_report(d))
             }
             None => err("no dialog open"),
         },
@@ -659,6 +668,9 @@ fn handle_request(app: &mut DesignApp, ctx: &egui::Context, req: &ControlRequest
                 app.session.reset_find_scope();
             }
             let fields = p.get("fields").cloned().unwrap_or(Value::Null);
+            if let Some(key) = designcraft_engine::removed_password(&fields) {
+                return err(designcraft_engine::give_again(&key));
+            }
             let d = match id {
                 "frameSize" => crate::dialogs::frame_size_dialog(app, fields),
                 // Bound to the target cells and document, as Table › Cell Options opens it.
@@ -690,9 +702,9 @@ fn handle_request(app: &mut DesignApp, ctx: &egui::Context, req: &ControlRequest
                 "preferences" => crate::dialogs::preferences_dialog(app, fields),
                 _ => crate::dialogs::Dialog::new(id, fields),
             };
-            let v = serde_json::to_value(&d).unwrap_or_default();
+            let report = dialog_report(&d);
             app.ui.dialog = Some(d);
-            ok(v)
+            ok(report)
         }
         "ui.dialog.confirm" => wrap(crate::dialogs::confirm(app)),
         "ui.dialog.cancel" => {
@@ -960,6 +972,29 @@ mod automation_contract_tests {
             Outcome::Done(v) => v,
             Outcome::Screenshot { .. } => panic!("unexpected screenshot"),
         }
+    }
+
+    /// No reply about an open dialog holds a password typed in it, and the mark that stands there can't be written back as
+    /// one: a field shows its value as text, so it would become the password.
+    #[test]
+    fn dialog_replies_hold_no_password() {
+        let ctx = egui::Context::default();
+        let mut app = DesignApp::new(designcraft_engine::Session::new(), crate::Services::default());
+        let opened = call(&mut app, &ctx, "ui.dialog.open", json!({"id": "alert", "fields": {"openPassword": "sesame"}}));
+        let set = call(&mut app, &ctx, "ui.dialog.set", json!({"field": "openPassword", "value": "sesame2"}));
+        let seen = call(&mut app, &ctx, "ui.inspect", json!({}));
+        for reply in [&opened, &set, &seen] {
+            assert!(!reply.to_string().contains("sesame"), "{reply}");
+        }
+        let mark = set["result"]["fields"]["openPassword"].clone();
+        assert!(mark.is_object(), "it says that there is one: {set}");
+        for (method, params) in [
+            ("ui.dialog.set", json!({"field": "openPassword", "value": mark})),
+            ("ui.dialog.open", json!({"id": "alert", "fields": {"openPassword": mark}})),
+        ] {
+            assert_eq!(call(&mut app, &ctx, method, params)["ok"], false, "{method}");
+        }
+        assert_eq!(app.ui.dialog.as_ref().unwrap().s("openPassword"), "sesame2", "the one typed is still there");
     }
     fn frame(app: &mut DesignApp, ctx: &egui::Context, events: Vec<egui::Event>) {
         framed(app, ctx, events).textures_delta.clear();

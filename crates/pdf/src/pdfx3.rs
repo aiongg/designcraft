@@ -21,6 +21,7 @@ fn renamed(text: &str) -> String {
 pub(crate) fn flatten_x3(pdf: &[u8], dpi: f32, pages: &[PageGraphics], output: &OutputSettings, warnings: &mut Vec<String>) -> Result<Vec<u8>> {
     let in_x3_words = |e| match e {
         PdfError::Write(m) => PdfError::Write(renamed(&m)),
+        PdfError::Failed { on, item, message } => PdfError::Failed { on, item, message: renamed(&message) },
         PdfError::Unsupported(m) => PdfError::Unsupported(renamed(&m)),
         e => e,
     };

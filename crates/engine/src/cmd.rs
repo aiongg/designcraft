@@ -22,13 +22,13 @@ pub use export::booklet_spread_is_landscape;
 pub(crate) use export::jobs as export_jobs;
 #[cfg(any(test, feature = "testing"))]
 pub use export::jobs::{Step as ExportStep, gate as export_gate};
-pub(crate) use export::print_pdf;
 pub use export::{
     DEFAULT_PRESET as DEFAULT_PDF_PRESET, Unknown as UnknownOutputSetting, check_export_pdf, find_pdf_preset,
     from_params as output_settings_from_params, image_export_size, image_files, pdf_preset, pdf_preset_description, pdf_presets,
 };
-pub use export::{ExportErrorKind, ExportFormat, JobInfo, JobProgress, JobState, export_formats, export_hints};
+pub use export::{ExportErrorKind, ExportFormat, JobInfo, JobProgress, JobState, JobWatch, export_formats, export_hints};
 pub use export::{PdfState, Unavailable, export_pdf_files, oversized_pages, pdf_unavailable};
+pub(crate) use export::{drawn_as_effects_image, effects_reach, pdf_to_analyze, print_pdf};
 pub mod export_batch;
 mod file;
 mod file_info;
@@ -61,8 +61,8 @@ mod mathexpr;
 mod media;
 mod notes;
 mod object;
-pub(crate) use object::MAX_FRAME_COLUMNS;
 pub use object::text_frame_options_frames;
+pub(crate) use object::{MAX_FRAME_COLUMNS, duplicate_from};
 mod overrides;
 mod package;
 pub mod params;
@@ -456,7 +456,7 @@ pub use file::{
 };
 #[cfg(not(target_arch = "wasm32"))]
 pub use file::{ReadDocument, read_document};
-pub use layout::chapter_numbering;
+pub use layout::{chapter_numbering, flattening_spreads};
 pub use paste_image::{
     IMAGE_EXTENSIONS, MAX_PASTED_BYTES, MAX_PASTED_PIXELS, PASTED_IMAGE_NAME, VECTOR_EXTENSIONS, check_pasted_base64, check_pasted_size,
     is_readable_vector, pasted_pixels, pasted_png,
@@ -472,20 +472,24 @@ mod test_support {
 
     use super::*;
 
-    /// A command that changes the document and then fails, which no shipping command does any more:
-    /// the engine checks what a failed command leaves behind (one undo step with its own label).
     pub(super) fn specs() -> Vec<CommandSpec> {
-        vec![cmd!(
-            "test.nestedFailure",
-            "Nested Failure",
-            [],
-            None,
-            "{ids} — turns the frames into text frames, then fails",
-            has_selection,
-            |s, p| {
-                s.execute("object.content", &with_param(p, "type", json!("text")))?;
-                Err(bad("test.nestedFailure", "it fails after the command it ran"))
-            }
-        )]
+        vec![
+            // Takes a password, to see what the journal keeps of it.
+            cmd!(noundo "test.protect", "Protect", [], None, "{openPassword?, printing?}", always, |_, _| ok()),
+            // Changes the document and then fails, which no shipping command does any more: the engine
+            // checks what a failed command leaves behind (one undo step with its own label).
+            cmd!(
+                "test.nestedFailure",
+                "Nested Failure",
+                [],
+                None,
+                "{ids} — turns the frames into text frames, then fails",
+                has_selection,
+                |s, p| {
+                    s.execute("object.content", &with_param(p, "type", json!("text")))?;
+                    Err(bad("test.nestedFailure", "it fails after the command it ran"))
+                }
+            ),
+        ]
     }
 }

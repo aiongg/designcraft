@@ -55,7 +55,12 @@ designcraft-cli script page.dcs --connect 7979      # the same steps, live in th
 ```
 
 The result is JSON: `{"completed": n, "results": [...]}`, plus `failedIndex` / `failedCommand` / `error` when a step
-fails (the exit status is non-zero; `--keep-going` records errors and continues). `run --cmd ID=JSON` accepts the
+fails (the exit status is non-zero; `--keep-going` records errors and continues). An export with `background: true`
+returns `{job}` before its file is there, so a later step can't read that file. A headless script waits for its
+exports at the end, and one that failed fails the script as the step that started it, whether or not the script asked
+`file.export.job` about it. A cancelled export doesn't, and neither does a failed one the script removed with
+`file.export.dismiss`. With `--connect` the script doesn't wait: ask `file.export.job` until `state` is `done`, `failed`
+or `cancelled`. `run --cmd ID=JSON` accepts the
 same references, and MCP's `batch` tool takes `commands` or `script` text with them.
 
 `run` works through its arguments in order. `--page`, `--scale` and `--pdf-options` apply to the `--export` /

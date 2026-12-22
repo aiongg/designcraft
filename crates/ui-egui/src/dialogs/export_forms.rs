@@ -49,6 +49,20 @@ fn note(ui: &mut Ui, text: &str) {
     Text::new(text.to_owned()).shade(Shade::Muted).sizing(Sizing::FillWidth).show(ui);
 }
 
+/// Whether a spread of the active document has a flattening of its own.
+fn has_spread_overrides(app: &DesignApp) -> bool {
+    app.session.active().is_some_and(|st| st.doc.spreads.iter().any(|sp| sp.flatten.is_some()))
+}
+
+/// Ignore Spread Overrides, under a flattener select. Without `overrides` to ignore it is off limits and says why; a
+/// stored tick stays, as it changes nothing then.
+fn ignore_spread_overrides(ui: &mut Ui, d: &mut Dialog, lang: &str, overrides: bool) {
+    check(ui, d, "ignoreSpreadOverrides", crate::i18n::tr(lang, "Ignore Spread Overrides"), overrides);
+    if !overrides {
+        note(ui, crate::i18n::tr(lang, "No spread has a flattening override."));
+    }
+}
+
 /// Shared "Marks and Bleeds" group used by both Export PDF and Print.
 fn marks_and_bleeds_group(ui: &mut Ui, d: &mut Dialog, lang: &str, id_prefix: &str) {
     let tr = |s: &str| crate::i18n::tr(lang, s).to_string();
@@ -86,6 +100,7 @@ fn pdf_export(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bool> 
     // A book's pages are in several documents, whose transparency isn't known here.
     let numbering = super::typed_page_numbering(app);
     let transparency = d.b("book") || crate::flattener_choice::pages_have_transparency(app, ui.ctx(), &d.s("pages"), numbering);
+    let overrides = d.b("book") || has_spread_overrides(app);
     // Each layout's name and its pages as range text, written in the numbering the dialog sends as `pageNumbering`.
     let layouts: Vec<(String, String)> = app
         .session
@@ -227,6 +242,7 @@ fn pdf_export(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bool> 
             let missing = d.fields.get(super::FLATTEN_NOTE).and_then(Value::as_str).map(str::to_owned);
             let note = missing.or_else(|| crate::flattener_choice::note(&lang, &d.s("standard"), None, &d.s("flatten"), transparency));
             crate::flattener_choice::show_note(ui, "pdf_export", note);
+            ignore_spread_overrides(ui, d, &lang, overrides);
             check(ui, d, "tagged", &tr("Tagged PDF"), !locked);
         });
         // Why OK did not go on to ask where to save (a book export the engine would refuse). The merge note above
@@ -356,6 +372,7 @@ fn print(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bool> {
     // A choice of layouts is judged by the whole document: nothing transparent in it, nothing in them.
     let pages = if d.s("range") == "range" { d.s("pages") } else { "all".to_owned() };
     let transparency = crate::flattener_choice::pages_have_transparency(app, ui.ctx(), &pages, super::typed_page_numbering(app));
+    let overrides = has_spread_overrides(app);
     #[cfg(target_arch = "wasm32")]
     let printers: Vec<(String, String)> = d
         .fields
@@ -473,6 +490,7 @@ fn print(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bool> {
             });
             let note = crate::flattener_choice::note(&lang, &d.s("standard"), None, &d.s("flatten"), transparency);
             crate::flattener_choice::show_note(ui, "print", note);
+            ignore_spread_overrides(ui, d, &lang, overrides);
             check(ui, d, "compressImages", &tr("Compress images"), true);
         });
         let status = d.s("status");
@@ -1267,6 +1285,43 @@ mod tests {
         assert_eq!((&params["flatten"], &params["standard"], &params["sequence"]), (&json!(150), &json!("none"), &json!("all")));
         app.ui.dialog.as_mut().unwrap().fields.insert("flatten".into(), json!(false));
         assert_eq!(crate::dialogs::print_params(app.ui.dialog.as_ref().unwrap())["flatten"], json!(false));
+    }
+
+    /// Ignore Spread Overrides is offered where a spread has a flattening of its own, sent as ticked and remembered by
+    /// Export PDF. Elsewhere it is off limits, and what was remembered stays; picking a preset doesn't change it.
+    #[test]
+    fn ignore_spread_overrides_needs_an_override_and_keeps_its_value() {
+        const IGNORE: &str = "Ignore Spread Overrides";
+        let size = egui::vec2(1000.0, 2400.0);
+        let (mut app, _writes) = app_with_files("/tmp/designcraft-overrides.pdf");
+        app.ui.pdf_export.ignore_spread_overrides = true;
+        crate::dialogs::open_pdf_export(&mut app);
+        let mut h = kit::harness_sized(app, size);
+        assert!(kit::disabled(&h, CHECK, IGNORE, 0));
+        kit::click(&mut h, BUTTON, "OK", 0);
+        h.state_mut().settle_dialogs();
+        let mut app = h.into_state();
+        assert!(app.ui.pdf_export.ignore_spread_overrides, "the stored value is kept");
+
+        app.run("layout.spreadFlattening", json!({"spreads": [0], "mode": "none"})).unwrap();
+        crate::dialogs::open_print(&mut app);
+        let mut h = kit::harness_sized(app, size);
+        assert_eq!(crate::dialogs::print_params(kit::draft(&h))["ignoreSpreadOverrides"], false);
+        kit::click(&mut h, CHECK, IGNORE, 0);
+        assert_eq!(crate::dialogs::print_params(kit::draft(&h))["ignoreSpreadOverrides"], true);
+
+        let mut app = h.into_state();
+        app.ui.pdf_export.ignore_spread_overrides = false;
+        crate::dialogs::open_pdf_export(&mut app);
+        let mut h = kit::harness_sized(app, size);
+        kit::pick(&mut h, "Preset:", "PDF/X-4");
+        assert!(!kit::draft(&h).b("ignoreSpreadOverrides"));
+        kit::click(&mut h, CHECK, IGNORE, 0);
+        assert_eq!(kit::draft(&h).s("preset"), "Custom", "an edit leaves the preset");
+        kit::click(&mut h, BUTTON, "OK", 0);
+        h.state_mut().settle_dialogs();
+        assert_eq!(kit::journal(&h, "file.exportPdf").last().expect("the export ran").1["ignoreSpreadOverrides"], true);
+        assert!(h.state().ui.pdf_export.ignore_spread_overrides);
     }
 
     /// Mark weight or offset text that is no measure keeps the Print dialog open with the reason.

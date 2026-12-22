@@ -131,6 +131,24 @@ pub fn current_spread(app: &DesignApp) -> Option<SpreadRef> {
     Some(layout.slots.get(current_slot(app, &layout)?)?.spread)
 }
 
+/// The document spreads whose pasteboards show in either view of the active document, in order.
+pub(crate) fn spreads_in_view(app: &DesignApp) -> Vec<usize> {
+    let Some(st) = app.session.active() else { return Vec::new() };
+    let layout = st.canvas_layout();
+    let mut out = std::collections::BTreeSet::new();
+    for pane in 0..2u8 {
+        let key = if pane == 1 { st.uid ^ (1 << 63) } else { st.uid };
+        let rect = if app.pane == pane { app.canvas_rect } else { app.other_pane.as_ref().and_then(|o| o.1) };
+        let Some((view, rect)) = app.views.get(&key).zip(rect) else { continue };
+        let xf = Xf::new(rect, view);
+        out.extend(layout.slots.iter().filter(|slot| xf.rect(slot.pasteboard).intersects(rect)).filter_map(|slot| match slot.spread {
+            SpreadRef::Doc(si) => Some(si),
+            SpreadRef::Parent(_) => None,
+        }));
+    }
+    out.into_iter().collect()
+}
+
 /// The spread nearest the view centre and the centre in that spread's coordinates.
 pub fn view_centre(app: &DesignApp) -> Option<(SpreadRef, Point)> {
     let st = app.session.active()?;

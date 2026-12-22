@@ -2,10 +2,10 @@
 //! the last pass over each (thumbnails, fast web view, passwords).
 
 use designcraft_doc::Document;
-use designcraft_pdf::{ExportReport, Finish, MAX_PAGE_SIDE, MonoCodec, PdfOptions, Protection, SheetSize, Standard, Thumbnail};
+use designcraft_pdf::{Failure, Finish, MAX_PAGE_SIDE, MonoCodec, PdfError, PdfOptions, Protection, SheetSize, Standard, Thumbnail};
 
 use super::jobs::{self, ExportErrorKind, Step};
-use super::pdf::{content_warnings, document_options, pdf_report_with_progress};
+use super::pdf::{PrintPdf, content_warnings, document_options, pdf_report_with_progress};
 use super::pdf_options::{OnStandardFailure, PdfJob};
 use super::{EngineError, NameParts, Result, Session, Value, bad, file_names, json, str_param};
 
@@ -71,8 +71,23 @@ pub fn oversized_pages(s: &Session, p: &Value) -> Result<Vec<SheetSize>> {
 }
 
 fn oversized(d: &Document, opts: &PdfOptions) -> Result<Vec<SheetSize>> {
-    let sizes = designcraft_pdf::sheet_sizes(d, opts).map_err(|e| EngineError::Other(e.to_string()))?;
+    let sizes = designcraft_pdf::sheet_sizes(d, opts).map_err(failure)?;
     Ok(sizes.into_iter().filter(SheetSize::oversized).collect())
+}
+
+/// The writer's error as the command's, with what it is about noted for the job's message.
+pub(super) fn failure(e: PdfError) -> EngineError {
+    if let PdfError::Failed { on, item, .. } = &e {
+        let kind = match on {
+            Failure::Image => ExportErrorKind::Image,
+            Failure::Font => ExportErrorKind::Font,
+            Failure::Memory => ExportErrorKind::Memory,
+            Failure::Layout => ExportErrorKind::Layout,
+            Failure::Standard => ExportErrorKind::Standard,
+        };
+        jobs::blame(kind, item.as_deref());
+    }
+    EngineError::Other(e.to_string())
 }
 
 /// `v` points in inches, without needless decimals.
@@ -90,6 +105,7 @@ pub(crate) fn page_limit(id: &str, d: &Document, p: &Value) -> Result<Vec<String
         return Ok(large.iter().map(|s| format!("Page {} was cropped to {limit} x {limit} in", s.label)).collect());
     }
     let Some(s) = large.first() else { return Ok(Vec::new()) };
+    jobs::blame(ExportErrorKind::Layout, None);
     Err(bad(
         id,
         format!(
@@ -105,8 +121,8 @@ pub(crate) fn page_limit(id: &str, d: &Document, p: &Value) -> Result<Vec<String
 pub(crate) struct Source<'a> {
     pub doc: &'a Document,
     pub cache: &'a designcraft_compose::Cache,
-    /// What [`super::flatten_settings`] made of the params.
-    pub flatten: Option<&'a designcraft_doc::FlattenerSettings>,
+    /// What [`crate::flattener::resolve_preset`] made of the params.
+    pub flatten: Option<&'a crate::flattener::Resolved>,
 }
 
 /// Runs `file.exportPdf` with `p` (its `preset`, `useDocumentSettings` and `pageNumbering` applied
@@ -142,6 +158,7 @@ pub(crate) fn run(
     let hold = opts.standard != Standard::None && job.on_failure != OnStandardFailure::Warn;
     let (mut written, mut held, mut issues) = (Vec::new(), Vec::new(), Vec::<String>::new());
     let (mut page_count, mut size, mut last) = (0usize, 0usize, Vec::new());
+    let mut flattening = Value::Null;
     let of = parts.len();
     for (i, part) in parts.into_iter().enumerate() {
         if of > 1 {
@@ -151,6 +168,7 @@ pub(crate) fn run(
         let r = pdf_report_with_progress(d, source.cache, &params, source.flatten, progress, should_cancel)?;
         add_new(&mut warnings, r.warnings);
         add_new(&mut issues, r.standard_issues);
+        add_flattening(&mut flattening, r.flattening);
         page_count = page_count.saturating_add(r.pages);
         size = size.saturating_add(r.bytes.len());
         match files.as_ref().and_then(|f| f.get(i)).filter(|_| !job.dry_run) {
@@ -192,6 +210,7 @@ pub(crate) fn run(
         "compatibility": opts.version().id(),
         "pdfVersion": pdf_version(&last),
         "encrypted": job.security.protected(),
+        "flattening": flattening,
     });
     let mut set = |key: &str, value: Value| {
         if let Some(o) = out.as_object_mut() {
@@ -239,6 +258,30 @@ fn pdf_version(pdf: &[u8]) -> Option<String> {
     Some(String::from_utf8_lossy(version).into_owned())
 }
 
+/// Adds the flattener's report on another file to `all`, the one on the files before it: their spreads
+/// in one list, their counts added up. A spread whose pages are in several files is listed for each.
+fn add_flattening(all: &mut Value, more: Value) {
+    if all.is_null() {
+        *all = more;
+        return;
+    }
+    if let (Some(spreads), Some(Value::Array(new))) = (all["spreads"].as_array_mut(), more.get("spreads")) {
+        spreads.extend(new.iter().cloned());
+    }
+    let sum = |a: &Value, b: &Value| json!(a.as_u64().unwrap_or(0).saturating_add(b.as_u64().unwrap_or(0)));
+    all["ignoredOverrides"] = sum(&all["ignoredOverrides"], &more["ignoredOverrides"]);
+    if let (Some(totals), Some(new)) = (all["totals"].as_object_mut(), more["totals"].as_object()) {
+        for (key, total) in totals {
+            let b = new.get(key).unwrap_or(&Value::Null);
+            *total = if key != "lowestPpi" {
+                sum(total, b)
+            } else {
+                [&*total, b].into_iter().filter_map(Value::as_f64).reduce(f64::min).map_or(Value::Null, |ppi| json!(ppi))
+            };
+        }
+    }
+}
+
 fn add_new(all: &mut Vec<String>, more: Vec<String>) {
     for w in more {
         if !all.contains(&w) {
@@ -266,7 +309,7 @@ fn refuse_existing(files: &[String]) -> Result<()> {
 
 /// The last pass over the PDF of `opts`' pages in `d`: thumbnails, the codec of 1-bit images, fast web
 /// view and protection. No pass may follow: those before it read a classic, unencrypted file.
-pub(super) fn finish(d: &Document, cache: &designcraft_compose::Cache, opts: &PdfOptions, job: &PdfJob, r: &mut ExportReport) -> Result<()> {
+pub(super) fn finish(d: &Document, cache: &designcraft_compose::Cache, opts: &PdfOptions, job: &PdfJob, r: &mut PrintPdf) -> Result<()> {
     r.warnings.extend(job.warnings());
     let mono = opts.compression.mono.compression;
     if !job.thumbnails && !job.fast_web_view && !job.security.protected() && mono == MonoCodec::Zip {
@@ -286,7 +329,7 @@ pub(super) fn finish(d: &Document, cache: &designcraft_compose::Cache, opts: &Pd
         getrandom::fill(&mut seed).map_err(|e| EngineError::Other(format!("The file can't be protected: no random numbers ({e})")))?;
         options.protection = Some(Protection { security: job.security.clone(), compatibility: opts.version(), seed });
     }
-    let done = designcraft_pdf::finish(std::mem::take(&mut r.bytes), &options).map_err(|e| EngineError::Other(e.to_string()))?;
+    let done = designcraft_pdf::finish(std::mem::take(&mut r.bytes), &options).map_err(failure)?;
     r.bytes = done.bytes;
     r.warnings.extend(done.warnings);
     Ok(())
