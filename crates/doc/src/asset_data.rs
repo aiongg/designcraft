@@ -7,6 +7,7 @@
 //! recently used first out. A file over [`MAX_LINKED_BYTES`] is never read.
 
 use std::fmt;
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, Weak};
@@ -29,6 +30,15 @@ impl SourceKey {
     pub fn fresh() -> Self {
         static NEXT: AtomicU64 = AtomicU64::new(1);
         SourceKey(NEXT.fetch_add(1, Ordering::Relaxed))
+    }
+
+    /// The key of the pixels these bytes give when read with the settings `settings` hashes.
+    pub fn read_as(self, settings: u64) -> Self {
+        let mut h = DefaultHasher::new();
+        (self, settings).hash(&mut h);
+        // Keys of bytes count up from 1 and never reach the top bit, so a mixed key can't name
+        // other bytes.
+        SourceKey(h.finish() | (1 << 63))
     }
 }
 

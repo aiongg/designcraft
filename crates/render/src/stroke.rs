@@ -61,15 +61,18 @@ pub(crate) fn image_want(f: &Frame, asset: &designcraft_doc::Asset, g: &designcr
         }
         // A proxy with the pixels this size needs stands in for the original, which isn't
         // decoded. Not under a fill: the proxy is in colour, so it would lose the swatch a
-        // greyscale or 1-bit image is coloured with. Nor for a graphic with Image Color Settings:
-        // the proxy's pixels were decoded as stored, so they would show the wrong colours.
-        None => match asset
-            .proxy
-            .as_ref()
-            .filter(|p| f.opts.proxies && g.fill.is_none() && g.color.is_none() && f64::from(p.pixels.0) >= page_w * on_screen)
-        {
+        // greyscale or 1-bit image is coloured with. Nor for a graphic with Image Color Settings
+        // or a PNG its import options change: the proxy's pixels were decoded as stored, so they
+        // would show the wrong colours.
+        None => match asset.proxy.as_ref().filter(|p| {
+            f.opts.proxies
+                && g.fill.is_none()
+                && g.color.is_none()
+                && !asset.import_options().changes_png()
+                && f64::from(p.pixels.0) >= page_w * on_screen
+        }) {
             Some(p) => Source::Want(images::Want { bytes: p.data.clone(), page: 0, width_pt: page_w, on_screen, look: images::Look::display() }),
-            None => want(asset.data.clone(), images::Look::of(g.color.as_ref())),
+            None => want(asset.data.clone(), images::Look::of(g.color.as_ref(), asset.import_options())),
         },
     };
     Some((source, page, page_h))
@@ -77,37 +80,39 @@ pub(crate) fn image_want(f: &Frame, asset: &designcraft_doc::Asset, g: &designcr
 
 /// What a placed graphic draws.
 enum Drawn<'a> {
-    /// Pixels decoded from these bytes (the graphic's, or its proxy's), and whether those bytes
-    /// are a 1-bit (bitmap mode) raster.
-    Pixels(std::sync::Arc<vello_cpu::Pixmap>, &'a designcraft_doc::AssetData, bool),
+    /// Pixels decoded from these bytes (the graphic's, or its proxy's) as the look reads them, and
+    /// whether they are those of a 1-bit (bitmap mode) raster.
+    Pixels(std::sync::Arc<vello_cpu::Pixmap>, &'a designcraft_doc::AssetData, images::Look, bool),
     /// Nothing decoded yet: a light box where it goes.
     Loading,
     Nothing,
 }
 
 /// The pixels to draw for `want`: its own, else (still loading or decoding, or its linked file
-/// can't be had) those of `proxy`, the asset's preview, which spans the same page.
-fn pixels<'a>(f: &Frame, want: &'a images::Want, proxy: Option<&'a designcraft_doc::AssetData>) -> Drawn<'a> {
+/// can't be had) those of `proxy`, the asset's preview and its look, which spans the same page.
+fn pixels<'a>(f: &Frame, want: &'a images::Want, proxy: Option<(&'a designcraft_doc::AssetData, images::Look)>) -> Drawn<'a> {
     let (width_pt, on_screen) = (want.width_pt, want.on_screen);
     if !f.opts.defer_images {
         if let Some((pm, bitmap)) = images::mip_with_bitmap_as(&want.bytes, want.page, width_pt, on_screen, &want.look) {
-            return Drawn::Pixels(pm, &want.bytes, bitmap);
+            return Drawn::Pixels(pm, &want.bytes, want.look.clone(), bitmap);
         }
         return proxy
-            .and_then(|p| {
-                let (pm, bitmap) = images::mip_with_bitmap_as(p, 0, width_pt, on_screen, &images::Look::display())?;
-                Some(Drawn::Pixels(pm, p, bitmap))
+            .and_then(|(p, look)| {
+                let (pm, bitmap) = images::mip_with_bitmap_as(p, 0, width_pt, on_screen, &look)?;
+                Some(Drawn::Pixels(pm, p, look, bitmap))
             })
             .unwrap_or(Drawn::Nothing);
     }
     let loading = match images::mip_now_entry_as(&want.bytes, want.page, width_pt, on_screen, &want.look) {
-        images::MipEntry::Ready(pm, bitmap) | images::MipEntry::Pending(Some((pm, bitmap))) => return Drawn::Pixels(pm, &want.bytes, bitmap),
+        images::MipEntry::Ready(pm, bitmap) | images::MipEntry::Pending(Some((pm, bitmap))) => {
+            return Drawn::Pixels(pm, &want.bytes, want.look.clone(), bitmap);
+        }
         images::MipEntry::Pending(None) => true,
         images::MipEntry::Failed => false,
     };
-    match proxy.map(|p| (p, images::mip_now_entry_as(p, 0, width_pt, on_screen, &images::Look::display()))) {
-        Some((p, images::MipEntry::Ready(pm, bitmap) | images::MipEntry::Pending(Some((pm, bitmap))))) => Drawn::Pixels(pm, p, bitmap),
-        Some((_, images::MipEntry::Pending(None))) => Drawn::Loading,
+    match proxy.map(|(p, look)| (images::mip_now_entry_as(p, 0, width_pt, on_screen, &look), p, look)) {
+        Some((images::MipEntry::Ready(pm, bitmap) | images::MipEntry::Pending(Some((pm, bitmap))), p, look)) => Drawn::Pixels(pm, p, look, bitmap),
+        Some((images::MipEntry::Pending(None), ..)) => Drawn::Loading,
         _ if loading => Drawn::Loading,
         _ => Drawn::Nothing,
     }
@@ -389,6 +394,7 @@ impl Renderer {
                             None => pm,
                         };
                         let to_image = image_space(page, width_pt, page_h, &pm);
+                        paint_paper(ctx, f, asset, g, xf);
                         paint_pixels(ctx, f, g, xf, page, to_image, pm);
                     }
                     None => loading(ctx),
@@ -400,7 +406,7 @@ impl Renderer {
         // A layer variant has no proxy: the asset's shows the file's default layers. With Image
         // Color Settings the proxy (decoded as stored) still stands in while the original decodes
         // or when its file is missing: an approximate preview beats an empty frame.
-        let proxy = asset.proxy.as_ref().map(|p| &p.data).filter(|_| want.bytes.key() == asset.data.key());
+        let proxy = asset.proxy.as_ref().filter(|_| want.bytes.key() == asset.data.key()).map(|p| (&p.data, images::Look::preview(asset)));
         let mut drawn = pixels(f, &want, proxy);
         // A proxy that can't be decoded (or was never stored) isn't the end of it: the file may be.
         let original = images::Want {
@@ -408,7 +414,7 @@ impl Renderer {
             page: asset.page,
             width_pt: want.width_pt,
             on_screen: want.on_screen,
-            look: images::Look::of(g.color.as_ref()),
+            look: images::Look::of(g.color.as_ref(), asset.import_options()),
         };
         if matches!(drawn, Drawn::Nothing)
             && want.bytes.key() != asset.data.key()
@@ -416,13 +422,13 @@ impl Renderer {
         {
             drawn = pixels(f, &original, None);
         }
-        let (pm, data, bitmap) = match drawn {
-            Drawn::Pixels(pm, data, bitmap) => (pm, data, bitmap),
+        let (pm, data, look, bitmap) = match drawn {
+            Drawn::Pixels(pm, data, look, bitmap) => (pm, data, look, bitmap),
             Drawn::Loading => return loading(ctx),
             Drawn::Nothing => return,
         };
         // A coloured image is already in the plate's inks (its colours come from `color_of`).
-        let coloured = match colorize::colorized(f.doc, &g.fill, data, &pm, bitmap, !f.opts.defer_images) {
+        let coloured = match colorize::colorized(f.doc, &g.fill, (data, &look), &pm, bitmap, !f.opts.defer_images) {
             Prepared::Ready(coloured) => coloured,
             Prepared::Pending | Prepared::Failed => return loading(ctx),
         };
@@ -445,6 +451,7 @@ impl Renderer {
             }
             (None, None) => (pm, (0, 0)),
         };
+        paint_paper(ctx, f, asset, g, xf);
         paint_pixels(ctx, f, g, xf, page, to_image * Affine::translate((f64::from(at.0), f64::from(at.1))), pm);
     }
 }
@@ -454,6 +461,17 @@ fn image_space(page: Rect, page_w: f64, page_h: f64, pm: &vello_cpu::Pixmap) -> 
     let sx = page_w / pm.width().max(1) as f64;
     let sy = page_h / pm.height().max(1) as f64;
     Affine::translate((page.x0, page.y0)) * Affine::scale_non_uniform(sx, sy)
+}
+
+/// The opaque white a placed PDF page lies on when its background isn't transparent. It is painted
+/// on each draw, not into the cached page, which another placement may show transparent.
+fn paint_paper(ctx: &mut RenderContext, f: &Frame, asset: &designcraft_doc::Asset, g: &designcraft_doc::Graphic, xf: Affine) {
+    if !asset.opaque_paper() {
+        return;
+    }
+    ctx.set_transform(f.view * xf * g.xf);
+    ctx.set_paint(screen_color([255, 255, 255], 255));
+    ctx.fill_rect(&Rect::new(0.0, 0.0, g.size.0, g.size.1));
 }
 
 /// Draw `pm` in graphic `g`'s space, its pixels placed by `to_image`, where the page at `page` is.

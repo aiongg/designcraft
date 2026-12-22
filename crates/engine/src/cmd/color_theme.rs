@@ -42,7 +42,8 @@ fn extract(s: &mut Session, p: &Value) -> Result<Value> {
     if width == 0 || height == 0 || u64::from(width) * u64::from(height) > 16_000_000 {
         return Err(bad(ID, "the image must contain between 1 and 16 million pixels"));
     }
-    let img = designcraft_images::decode_rgba(&bytes).ok_or_else(|| bad(ID, "cannot decode this image"))?;
+    let read = designcraft_images::colour::ReadAs::imported(asset.import_options());
+    let img = designcraft_images::decode_rgba_as(&bytes, &read).ok_or_else(|| bad(ID, "cannot decode this image"))?;
     // A regular 128 × 128 grid bounds work and includes both axes even for very thin images.
     let (nx, ny) = (width.min(128), height.min(128));
     let mut samples = Vec::with_capacity((nx * ny) as usize);

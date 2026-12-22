@@ -2,8 +2,9 @@
 //! side and [`MAX_BYTES`] bytes, so a document can keep a stand-in when the file is missing.
 
 use crate::Pixmap;
-use crate::decode::{decode_pixmap_page, decode_pixmap_reduced, image_size};
+use crate::decode::{decode_pixmap_page_as, decode_pixmap_reduced_as, image_size};
 use craft_image_codecs::{ChannelLayout, EncodeOptions, Format, Image};
+use designcraft_images::colour::ReadAs;
 
 /// Longest side of a proxy, in pixels.
 pub const MAX_SIDE_PX: u32 = 1024;
@@ -25,7 +26,7 @@ pub struct ProxyImage {
 /// A proxy of page `page` of the image or PDF `bytes`, or `None` when it can't be decoded or no
 /// encoding within [`MAX_BYTES`] was found.
 pub fn make_proxy(bytes: &[u8], page: u32) -> Option<ProxyImage> {
-    let mut pm = decode_for_proxy(bytes, page)?;
+    let mut pm = decode_at_least(bytes, page, MAX_SIDE_PX, &ReadAs::STORED)?;
     let (w, h) = (u32::from(pm.width()), u32::from(pm.height()));
     if w == 0 || h == 0 {
         return None;
@@ -57,26 +58,27 @@ pub fn make_proxy(bytes: &[u8], page: u32) -> Option<ProxyImage> {
     None
 }
 
-/// Decode `bytes`, through reduced decoding when it still leaves at least [`MAX_SIDE_PX`].
-fn decode_for_proxy(bytes: &[u8], page: u32) -> Option<Pixmap> {
+/// Decode `bytes`, read as `read` says, through reduced decoding when it still leaves at least
+/// `side` pixels on the longer side.
+pub(crate) fn decode_at_least(bytes: &[u8], page: u32, side: u32, read: &ReadAs) -> Option<Pixmap> {
     if page == 0 && designcraft_images::supports_reduced_decode(bytes) {
         let (w, h) = image_size(bytes)?;
         let long = w.max(h);
         let mut shrink = 0u8;
-        while shrink < designcraft_images::MAX_REDUCED_SHRINK && (long >> (shrink + 1)) >= MAX_SIDE_PX {
+        while shrink < designcraft_images::MAX_REDUCED_SHRINK && (long >> (shrink + 1)) >= side {
             shrink += 1;
         }
         if shrink > 0
-            && let Some(pm) = decode_pixmap_reduced(bytes, shrink)
+            && let Some(pm) = decode_pixmap_reduced_as(bytes, shrink, read)
         {
             return Some(pm);
         }
     }
-    decode_pixmap_page(bytes, page)
+    decode_pixmap_page_as(bytes, page, read)
 }
 
 /// `(w, h)` scaled down so the longer side is at most `max`; never up.
-fn fit(w: u32, h: u32, max: u32) -> (u32, u32) {
+pub(crate) fn fit(w: u32, h: u32, max: u32) -> (u32, u32) {
     let long = w.max(h);
     if long <= max {
         return (w, h);
@@ -86,7 +88,7 @@ fn fit(w: u32, h: u32, max: u32) -> (u32, u32) {
 }
 
 /// Box-filter resample of premultiplied pixels to `tw` x `th`.
-fn resample(pm: &Pixmap, tw: u32, th: u32) -> Option<Pixmap> {
+pub(crate) fn resample(pm: &Pixmap, tw: u32, th: u32) -> Option<Pixmap> {
     let (w, h) = (usize::from(pm.width()), usize::from(pm.height()));
     let (tw, th) = (usize::try_from(tw).ok()?, usize::try_from(th).ok()?);
     if w == 0 || h == 0 || tw == 0 || th == 0 || tw > w || th > h || tw > usize::from(u16::MAX) || th > usize::from(u16::MAX) {
@@ -120,7 +122,7 @@ fn resample(pm: &Pixmap, tw: u32, th: u32) -> Option<Pixmap> {
 
 /// Turn a decoded 1-bit bitmap's white pixels transparent and keep black pixels opaque black
 /// (with anti-aliased edge pixels from reduced decodes carrying proportional alpha).
-fn bitmap_transparent_white(pm: &Pixmap) -> Pixmap {
+pub(crate) fn bitmap_transparent_white(pm: &Pixmap) -> Pixmap {
     let data = pm
         .data()
         .iter()

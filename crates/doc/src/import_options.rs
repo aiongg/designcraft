@@ -1,7 +1,11 @@
 //! Import options that change how a placed file is read: they belong to the asset, because every
 //! placement of it shows the same pixels or page.
 
+use std::hash::{DefaultHasher, Hash, Hasher};
+
 use serde::{Deserialize, Serialize};
+
+use crate::SourceKey;
 
 /// What Update does with a placement's own choice of visible layers.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -103,6 +107,17 @@ impl ImportOptions {
     pub fn changes_png(&self) -> bool {
         !self.png_transparency || self.png_background != PngBackground::None || self.gamma().is_some()
     }
+
+    /// Tells apart the pixels different options read from one PNG, for caches of them: 0 when it
+    /// is read as stored.
+    pub fn png_key(&self) -> u64 {
+        if !self.changes_png() {
+            return 0;
+        }
+        let mut h = DefaultHasher::new();
+        (self.png_transparency, self.png_background, self.gamma().map(f64::to_bits)).hash(&mut h);
+        h.finish().max(1)
+    }
 }
 
 impl Default for ImportOptions {
@@ -122,6 +137,20 @@ impl crate::Asset {
     /// way compare equal.
     pub fn set_import(&mut self, options: ImportOptions) {
         self.import = (options != ImportOptions::STORED).then(|| Box::new(options));
+    }
+
+    /// Whether a placed PDF page lies on opaque white, which covers what is beneath it.
+    pub fn opaque_paper(&self) -> bool {
+        self.mime == "application/pdf" && !self.import_options().pdf_transparent
+    }
+
+    /// The key of the pixels this asset shows: that of its data, mixed with the options that
+    /// change how a PNG is read.
+    pub fn pixels_key(&self) -> SourceKey {
+        match self.import_options().png_key() {
+            0 => self.data.key(),
+            options => self.data.key().read_as(options),
+        }
     }
 }
 
