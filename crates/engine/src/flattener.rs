@@ -3,14 +3,19 @@
 //! (`cmd::export::flatten`) follows [`plan_spread`], and Window › Output › Flattener Preview and
 //! `file.flattenerPreview` show [`preview_spread`], so the preview is what export does.
 
+mod job;
 mod presets;
+mod report;
 
 use std::collections::HashSet;
 
 use designcraft_doc::{Document, FlattenerSettings, Item, ItemId, SpreadRef};
 use designcraft_geom::Rect;
 
+pub use designcraft_pdf::{RasterReason, RegionKind};
+pub use job::FlattenJob;
 pub use presets::{PRESETS, builtin, preset_ppi, resolve};
+pub use report::{AffectedItem, FlatRegion, FlattenReason, FlattenerReport, SpreadFlattening, report_for_export, report_spread};
 
 /// The largest image, in pixels, the flattener renders for one object; a larger area keeps its
 /// transparency.

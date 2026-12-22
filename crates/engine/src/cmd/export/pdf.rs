@@ -1,4 +1,7 @@
-use super::flatten::{flatten, interactive_effects_kept, rasterize_effects, rasterize_layered, shadow_masks, transparent, undecodable_in_effects};
+use super::flatten::{
+    flatten, interactive_effects_kept, rasterize_effects, rasterize_effects_roughly, rasterize_layered, shadow_masks, transparent,
+    undecodable_in_effects,
+};
 use super::formats::write_file;
 use super::{EngineError, Marks, PdfOptions, Result, Session, Standard, Value, bad, json, str_param};
 use designcraft_doc::FlattenerSettings;
@@ -427,6 +430,14 @@ pub(crate) fn print_pdf(
         r.warnings.push(format!("transparency flattened: {n} region(s) rasterised"));
     }
     Ok(r)
+}
+
+/// The file [`print_pdf`] makes of `opts`' pages before flattening, for a report without an
+/// export: the soft effects of spread `si`'s objects are rough pictures of the right size.
+pub(crate) fn pdf_to_analyze(d: &designcraft_doc::Document, cache: &designcraft_compose::Cache, opts: &PdfOptions, si: usize) -> Result<Vec<u8>> {
+    let rough = rasterize_effects_roughly(d, cache, si);
+    let boxed = crate::cmd::interchange::with_pdf_boxes(rough.as_ref().unwrap_or(d));
+    designcraft_pdf::export_pdf(&boxed, cache, opts).map_err(|e| EngineError::Other(e.to_string()))
 }
 
 /// What `file.exportPdf` refuses in `p` for the active document before it writes anything: its
