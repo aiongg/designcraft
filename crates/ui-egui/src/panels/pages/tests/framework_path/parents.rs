@@ -267,6 +267,21 @@ fn a_selected_parent_survives_a_document_switch() {
     }
 }
 
+/// While parents are edited and no page is picked, no page counts as selected, also after another document was shown.
+#[test]
+fn editing_parents_selects_no_page_after_a_document_switch() {
+    let mut h = panel(3, false, 2, true);
+    h.state_mut().run("layout.parents.edit", json!({"on": true, "parent": "B"})).unwrap();
+    steps(&mut h, 3);
+    for (id, params) in [("file.new", json!({"pages": 2})), ("file.activate", json!({"index": 0}))] {
+        h.state_mut().run(id, params).unwrap();
+        steps(&mut h, 4);
+    }
+    assert!(h.state().session.active().unwrap().editing_parents);
+    let picked = crate::panels::pages::explicit_selection(h.state(), &document(&h));
+    assert_eq!((chosen(&h).as_str(), picked), ("B", Some(Vec::new())));
+}
+
 /// A press with Alt that moves off the parent drags nothing onto the page it ends on.
 #[test]
 fn a_press_with_alt_drags_no_parent() {
