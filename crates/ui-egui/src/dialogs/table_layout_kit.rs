@@ -30,13 +30,18 @@ pub(crate) fn harness(app: DesignApp) -> Harness<'static, DesignApp> {
 }
 
 /// [`harness`] in a window of `size`.
-pub(crate) fn harness_sized(mut app: DesignApp, size: egui::Vec2) -> Harness<'static, DesignApp> {
+pub(crate) fn harness_sized(app: DesignApp, size: egui::Vec2) -> Harness<'static, DesignApp> {
+    harness_stepped(app, size, 0.25)
+}
+
+/// [`harness_sized`] with frames `step_dt` seconds apart, for what a dialog does within a moment.
+pub(crate) fn harness_stepped(mut app: DesignApp, size: egui::Vec2, step_dt: f32) -> Harness<'static, DesignApp> {
     let ctx = egui::Context::default();
     // The dialog router gates on the installed framework runtime; the pilot flag only asks for it.
     app.install_framework(&ctx);
     app.raw_input_hook(&ctx, &mut egui::RawInput::default());
     let mut ready = false;
-    let mut h = Harness::builder().with_context(ctx).with_size(size).build_ui_state(
+    let mut h = Harness::builder().with_context(ctx).with_size(size).with_step_dt(step_dt).build_ui_state(
         move |ui, app: &mut DesignApp| {
             if !ready {
                 crate::theme::install_fonts(ui.ctx(), &app.ui.language);

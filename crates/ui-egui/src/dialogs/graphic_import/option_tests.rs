@@ -317,7 +317,8 @@ fn what_changes_before_the_file_is_read_out_is_said_after_it() {
         std::fs::write(&path, pdf_pages(3)).unwrap();
         let mut app = kit::app(1, false);
         app.ui.place_options.show_import_options = true;
-        let mut h = kit::harness(app);
+        // Several frames fit into the silence after opening.
+        let mut h = kit::harness_stepped(app, egui::vec2(1000.0, 900.0), 0.05);
         let frame = |h: &mut Harness<'_, DesignApp>| -> Vec<String> {
             kit::steps(h, 1);
             let said = craft_ui::runtime::frame::take_output(&h.ctx).announcements;
@@ -335,7 +336,7 @@ fn what_changes_before_the_file_is_read_out_is_said_after_it() {
             std::fs::write(&path, pdf_pages(2)).unwrap();
             assert_eq!(confirm(h.state_mut()).unwrap_err(), FILE_CHANGED);
         }
-        assert_eq!((0..6).flat_map(|_| frame(&mut h)).collect::<Vec<_>>(), expected);
+        assert_eq!((0..9).flat_map(|_| frame(&mut h)).collect::<Vec<_>>(), expected);
 
         let next = if kit::draft(&h).s("page") == "2" { "1" } else { "2" };
         h.state_mut().ui.dialog.as_mut().unwrap().fields.insert("page".into(), json!(next));
