@@ -221,7 +221,7 @@ proptest! {
     fn loading_brings_what_the_file_holds_and_changes_nothing_else(
         mine in palette(),
         src in source(),
-        only in prop::option::of(prop::collection::btree_set(any::<prop::sample::Index>(), 1..4)),
+        only in prop::option::of(prop::collection::vec(any::<prop::sample::Index>(), 1..4)),
     ) {
         let mut s = session(&mine, false);
         let was = doc(&s).clone();
@@ -299,7 +299,7 @@ proptest! {
     #[test]
     fn saved_swatches_load_as_they_were(
         all in palette(),
-        names in prop::option::of(prop::collection::btree_set(any::<prop::sample::Index>(), 0..4)),
+        names in prop::option::of(prop::collection::vec(any::<prop::sample::Index>(), 0..4)),
         whole in prop::option::of(prop::collection::btree_set(0..GROUP_NAMES.len(), 0..3)),
         flat in any::<bool>(),
     ) {

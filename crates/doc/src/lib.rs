@@ -2046,6 +2046,26 @@ impl Document {
         self.swatches.iter().find(|s| s.name == name)
     }
 
+    /// The gradient a fill or stroke gets when none is given: white to black, in a print document as inks (no ink to
+    /// 100 % black), so that it separates to the black plate alone.
+    pub fn default_gradient(&self) -> designcraft_color::Gradient {
+        use designcraft_color::{Color, Gradient, GradientStop};
+        let mut gradient = Gradient::default();
+        if self.settings.intent == Intent::Print {
+            gradient.stops = vec![GradientStop::new(0.0, Color::cmyk(0.0, 0.0, 0.0, 0.0)), GradientStop::new(1.0, Color::cmyk(0.0, 0.0, 0.0, 1.0))];
+        }
+        gradient
+    }
+
+    /// `gradient` as the canvas blends it: in a print document its Lab stops as inks, as a print PDF that keeps inks
+    /// prints them. One for sRGB or PDF/A blends them in RGB.
+    pub fn blended_gradient<'a>(&self, gradient: &'a designcraft_color::Gradient) -> std::borrow::Cow<'a, designcraft_color::Gradient> {
+        match self.settings.intent {
+            Intent::Print => gradient.lab_as_inks(&designcraft_color::cms::active()),
+            _ => std::borrow::Cow::Borrowed(gradient),
+        }
+    }
+
     /// Resolve a swatch reference to a display colour.
     /// A shadow's light angle: its own, or the document's Global Light.
     pub fn light_angle(&self, angle: f64, global: bool) -> f64 {

@@ -104,6 +104,8 @@ fn nested_and_item_rotations_are_combined_before_measuring_graphics() {
             pdf_box: None,
             pdf_recorded_box: None,
             auto_embedded: false,
+            spots: vec![],
+            spot_notes: vec![],
         }),
     );
     let image = ItemId(doc.alloc());

@@ -369,13 +369,21 @@ pub(super) fn swatch_body(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog, mode
 /// The fields of a swatch of `kind`.
 fn extension_body(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog, kind: &str, mode: Mode) {
     let note = match kind {
-        "color" | "paper" => return color_fields(app, ui, d),
+        "color" | "paper" => return unless_placed(ui, d, "swatch_color_fields", |ui, d| color_fields(app, ui, d)),
         "tint" => return tint_fields(app, ui, d, mode),
         "gradient" => return gradient_form::fields(app, ui, d),
         "fixed" => "This swatch can't be edited.",
         _ => "This swatch can't be edited here.",
     };
     Text::new(tr(app, note)).show(ui);
+}
+
+/// Shows `fields` of the draft, disabled in Swatch Options for a swatch a placed graphic defines.
+fn unless_placed(ui: &mut Ui, d: &mut Dialog, id_salt: &'static str, mut fields: impl FnMut(&mut Ui, &mut Dialog)) {
+    if !d.b("placed") {
+        return fields(ui, d);
+    }
+    Stack::new().id_salt(id_salt).fill_width().enabled(false).show(ui, |ui, _| fields(ui, d));
 }
 
 /// Takes the request that `field` gets the focus.
@@ -393,6 +401,8 @@ fn name_fixed(d: &Dialog) -> Option<&'static str> {
         Some("The name follows the color values")
     } else if d.b("locked") {
         Some("A special swatch keeps its name")
+    } else if d.b("placed") {
+        Some("Remove the placed graphic to rename this color")
     } else if accepts(d) && !read_only(d) {
         None
     } else {
@@ -425,7 +435,7 @@ fn ask_name(d: &mut Dialog) {
 fn name_and_type(app: &DesignApp, ui: &mut Ui, d: &mut Dialog, mode: Mode) {
     if !is_spot(d) {
         let followed = d.b("nameWithValue");
-        flag(ui, d, "nameWithValue", tr(app, "Name with Color Value"));
+        unless_placed(ui, d, "swatch_name_with_value", |ui, d| flag(ui, d, "nameWithValue", tr(app, "Name with Color Value")));
         if mode == Mode::New && followed && !d.b("nameWithValue") {
             ask_name(d);
         }

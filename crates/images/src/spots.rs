@@ -125,10 +125,9 @@ fn channel_names(resources: &[ImageResource]) -> Vec<String> {
 fn paired(resources: &[ImageResource], names: Vec<String>) -> (Vec<(String, Color)>, Vec<String>) {
     let modern = resources.iter().any(|r| r.id == DISPLAY_INFO);
     let info = data(resources, if modern { DISPLAY_INFO } else { DISPLAY_INFO_OLD });
-    let ids: Vec<u32> =
-        data(resources, ALPHA_IDENTIFIERS).as_chunks::<4>().0.iter().take(MAX_CHANNELS + 1).map(|c| u32::from_be_bytes(*c)).collect();
-    // The identifiers list the merged transparency even where the names leave it out.
-    let ahead = usize::from(ids.len() == names.len() + 1);
+    let ids: Vec<u32> = data(resources, ALPHA_IDENTIFIERS).as_chunks::<4>().0.iter().take(MAX_CHANNELS + 1).map(|c| u32::from_be_bytes(*c)).collect();
+    // The identifiers list the merged transparency even where the names and records leave it out.
+    let ahead = usize::from(ids.len() == display_info(info, modern).len() + 1);
     let alternates: Vec<AlternateSpotColor> = alternate_spot_colors(data(resources, ALTERNATE_SPOT_COLORS)).collect();
     let (mut spots, mut unreadable) = (Vec::new(), Vec::new());
     for (k, (name, record)) in names.into_iter().zip(display_info(info, modern)).enumerate() {
@@ -176,3 +175,6 @@ fn unnamed_samples(bytes: &[u8]) -> usize {
     // Without the ExtraSamples tag, one sample more than the colour ones is alpha.
     usize::from(page.samples_per_pixel).saturating_sub(color + 1)
 }
+
+#[cfg(test)]
+mod tests;

@@ -276,7 +276,7 @@ fn apply_color_and_gradient_reuse_the_last_ones() {
     let g = fill(&app).0;
     let doc = &app.session.active().unwrap().doc;
     let grad = designcraft_color::swatch::resolve_gradient(&doc.swatches, &g).expect("a gradient");
-    assert_eq!((grad.stops[0].color.to_rgb(), grad.stops[1].color.to_rgb()), ([1.0; 3], [0.0; 3]));
+    assert_eq!(*grad, doc.default_gradient());
     app.run("color.applyColor", json!({})).unwrap();
     // With the stroke in front, it goes to the stroke; the fill keeps its colour.
     app.ui.stroke_front = true;
