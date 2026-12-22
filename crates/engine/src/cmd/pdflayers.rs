@@ -20,6 +20,15 @@ fn placed_pdf(s: &Session, id: ItemId) -> Option<Arc<Vec<u8>>> {
     designcraft_render::is_pdf(&bytes).then_some(bytes)
 }
 
+/// Whether a selected graphic's file is of a kind that can have layers, for the menus: they ask on every frame, so the
+/// file isn't read, and one that turns out to have none is refused when the command runs.
+pub fn selection_can_have_layers(s: &Session) -> bool {
+    s.active().is_some_and(|st| {
+        let mime = |id: &ItemId| Some(st.doc.assets.get(&st.doc.item(*id)?.graphic()?.asset)?.mime.as_str());
+        st.selection.items.iter().filter_map(mime).any(|mime| mime == "application/pdf")
+    })
+}
+
 /// A layer as a placement shows it.
 struct ShownLayer {
     layer: FileLayer,

@@ -81,7 +81,7 @@ are not checked; the package it writes is), as is input it queues that would, an
 
 `ui.dialog.confirm` with pages the file doesn't have, or a gamma out of range, returns the reason and keeps the dialog open. So does a file that changed since the dialog opened: the fields then describe the file as it is, and a second confirm goes on. `{replace: true, ids, page, crop, pages}` shows another page in placed PDFs (Object > Placed PDF Page). With **Show Import Options** on, each placed file opens this dialog in turn: `ui.dialog.confirm` places it and `ui.dialog.cancel` skips it, and either goes on to the next file. `ui.dialog.open` ends the files that wait.
 
-`layerOptions` is Object Layer Options. `app.layerOptions` opens it over the selected graphics, with `ids`, `target` and `revision` naming them and `layers` as `[{name, depth, visible, original, shown}]`: OK sends the rows whose `visible` differs from `shown`, or a reset to the files' layers with `useDefaults: true`. Opened without `ids`, over `{layers: [{name, visible}], useDefaults?}`, its OK gives the selection the whole list.
+`layerOptions` is Object Layer Options. `app.layerOptions` opens it over the selected graphics, with `ids`, `target` and `graphics` naming them and `layers` as `[{name, depth, visible, original, shown}]`: OK sends the rows whose `visible` differs from `shown`, or a reset to the files' layers with `useDefaults: true`. Opened without `ids`, over `{layers: [{name, visible}], useDefaults?}`, its OK gives the selection the whole list.
 
 A window started with `--control`, or one that lets agents in, keeps its dialogs inside the main window, so `ui.click`,
 `ui.key` and `ui.screenshot` reach them. Otherwise dialogs open in OS windows of their own on the desktop.
