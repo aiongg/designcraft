@@ -279,7 +279,9 @@ fn save_as(app: &mut DesignApp, d: &mut Dialog, name: &str, replace: bool) {
             let kept = text(app, "It has {n} options; the printer, pages and layouts are not saved.").replace("{n}", &count.to_string());
             say(d, format!("{} {kept}", text(app, "Saved preset {name}.").replace("{name}", &name)));
         }
-        Err(why) => blame(d, named_section(&why), &why),
+        Err(why) => {
+            blame(d, named_section(&why), &why);
+        }
     }
 }
 
@@ -312,7 +314,9 @@ fn rename(app: &mut DesignApp, d: &mut Dialog, from: &str, to: &str) {
             let said = text(app, "Renamed {name} to {newName}.").replace("{name}", from).replace("{newName}", &to);
             say(d, with_warning(said, &renamed));
         }
-        Err(why) => blame(d, None, &why),
+        Err(why) => {
+            blame(d, None, &why);
+        }
     }
 }
 
@@ -324,7 +328,9 @@ fn delete(app: &mut DesignApp, d: &mut Dialog, name: &str) {
             }
             say(d, with_warning(text(app, "Deleted {name}.").replace("{name}", name), &deleted));
         }
-        Err(why) => blame(d, None, &why),
+        Err(why) => {
+            blame(d, None, &why);
+        }
     }
 }
 
