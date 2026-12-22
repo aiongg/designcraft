@@ -1,0 +1,249 @@
+//! The small icons in the top right corner of a page thumbnail: what the page or its spread uses.
+//!
+//! An icon more is a [`StateIcon`] with its place in [`StateIcon::ALL`], the [`PageState`] field it reads and the
+//! [`PanelOptions`] field that turns it off; the matches below then ask for its words and its drawing.
+
+use std::collections::{HashMap, HashSet};
+use std::sync::{Arc, Mutex, PoisonError};
+
+use designcraft_doc::{Document, Item, LayerId, Page, Spread, SpreadId, SpreadRef};
+use egui::{Color32, Pos2, Rect, Shape, Stroke, StrokeKind, Vec2, pos2, vec2};
+
+use super::PanelOptions;
+
+/// What a page's icons tell.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) struct PageState {
+    /// An object on the page, or a parent object it shows, uses transparency.
+    pub transparency: bool,
+    /// The page's spread has a page transition.
+    pub transition: bool,
+    /// The page's spread is rotated on screen.
+    pub rotated: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum StateIcon {
+    Transparency,
+    Transition,
+    Rotated,
+}
+
+/// The icons a thumbnail shows, by slot.
+pub(super) type Slots = [bool; StateIcon::ALL.len()];
+
+impl StateIcon {
+    /// Every icon, in slot order: the first is at the thumbnail's right edge.
+    pub(super) const ALL: [StateIcon; 3] = [StateIcon::Transparency, StateIcon::Transition, StateIcon::Rotated];
+
+    fn applies(self, state: PageState) -> bool {
+        match self {
+            StateIcon::Transparency => state.transparency,
+            StateIcon::Transition => state.transition,
+            StateIcon::Rotated => state.rotated,
+        }
+    }
+
+    /// Whether Panel Options › Icons has it on.
+    fn wanted(self, opts: &PanelOptions) -> bool {
+        match self {
+            StateIcon::Transparency => opts.icon_transparency,
+            StateIcon::Transition => opts.icon_transition,
+            StateIcon::Rotated => opts.icon_rotated,
+        }
+    }
+
+    /// What it tells, in the thumbnail's accessible state.
+    pub(super) fn words(self) -> &'static str {
+        match self {
+            StateIcon::Transparency => "uses transparency",
+            StateIcon::Transition => "has a page transition",
+            StateIcon::Rotated => "rotated spread",
+        }
+    }
+
+    fn paint(self, painter: &egui::Painter, rect: Rect) {
+        let ink = Color32::BLACK;
+        let line = Stroke::new(1.0, ink);
+        let c = rect.center();
+        match self {
+            // A checkerboard.
+            StateIcon::Transparency => {
+                painter.rect_filled(Rect::from_min_max(rect.min, c), 0.0, ink);
+                painter.rect_filled(Rect::from_min_max(c, rect.max), 0.0, ink);
+                painter.rect_stroke(rect, 0.0, Stroke::new(0.5, ink), StrokeKind::Inside);
+            }
+            // A page half wiped along its diagonal.
+            StateIcon::Transition => {
+                painter.add(Shape::convex_polygon(vec![rect.left_top(), rect.right_bottom(), rect.left_bottom()], ink, Stroke::NONE));
+                painter.rect_stroke(rect, 0.0, Stroke::new(0.5, ink), StrokeKind::Inside);
+            }
+            // Three quarters of a turn, with an arrowhead at its end.
+            StateIcon::Rotated => {
+                let r = rect.width() * 0.36;
+                let on_circle = |turn: f32| c + r * Vec2::angled(turn * std::f32::consts::TAU);
+                painter.add(Shape::line((0..=9).map(|n| on_circle(n as f32 / 12.0)).collect(), line));
+                let tip = on_circle(0.75);
+                let head = rect.width() * 0.28;
+                let points = vec![tip + vec2(head, 0.0), tip + vec2(-head * 0.3, head), tip + vec2(-head * 0.3, -head)];
+                painter.add(Shape::convex_polygon(points, ink, Stroke::NONE));
+            }
+        }
+    }
+}
+
+/// The icons shown for `state` with the panel's options.
+fn slots(state: PageState, opts: &PanelOptions) -> Slots {
+    StateIcon::ALL.map(|icon| icon.applies(state) && icon.wanted(opts))
+}
+
+/// The icons any of `pages` shows: a parent's thumbnail is its whole spread.
+pub(super) fn any(pages: &[Slots]) -> Slots {
+    std::array::from_fn(|at| pages.iter().any(|slots| slots[at]))
+}
+
+/// Paints `slots` in the top right corner of the thumbnail `thumb`, under a badge `head` high. A slot's place depends on
+/// the thumbnail only, so an icon never moves when another comes or goes.
+pub(super) fn paint_slots(painter: &egui::Painter, thumb: Rect, head: f32, slots: Slots) {
+    let side = (thumb.width() / 4.0).clamp(5.0, 9.0);
+    let columns = ((thumb.width() / side).floor() as usize).max(1);
+    let rows = StateIcon::ALL.len().div_ceil(columns);
+    let top = thumb.min.y + head.min(thumb.height() - side * rows as f32).max(0.0);
+    for (at, icon) in StateIcon::ALL.into_iter().enumerate().filter(|(at, _)| slots[*at]) {
+        let (row, column) = (at / columns, at % columns);
+        let min: Pos2 = pos2(thumb.max.x - side * (column + 1) as f32, top + side * row as f32);
+        let slot = Rect::from_min_size(min, Vec2::splat(side));
+        // The page's own picture is under it, so it brings its ground along.
+        painter.rect_filled(slot, 0.0, Color32::WHITE);
+        icon.paint(painter, slot.shrink(1.0));
+    }
+}
+
+/// The state of each page of `sr`.
+///
+/// A document page uses transparency through its own items (those whose bounds have their centre in the page's width and
+/// reach the page) and the parent items it shows; a parent page through its own items only. A spread's transition and
+/// rotation are its first page's, and every page of the spread has them; parents have neither.
+pub(super) fn page_states(doc: &Document, sr: SpreadRef) -> Vec<PageState> {
+    let Some(sp) = doc.spread(sr) else { return Vec::new() };
+    let is_parent = matches!(sr, SpreadRef::Parent(_));
+    let lead = sp.pages.first().filter(|_| !is_parent);
+    let mut states = vec![
+        PageState {
+            transparency: false,
+            transition: lead.is_some_and(|p| p.transition.is_some()),
+            rotated: lead.is_some_and(|p| p.view_rotation != 0)
+        };
+        sp.pages.len()
+    ];
+    for item in sp.items.iter().filter(|item| shows_transparency(doc, item)) {
+        let bounds = item.bounds();
+        let x = bounds.center().x;
+        if let Some(at) = sp.pages.iter().position(|p| x >= p.x && x < p.x + p.width && reaches(p, bounds)) {
+            states[at].transparency = true;
+        }
+    }
+    if !is_parent {
+        for (at, page) in sp.pages.iter().enumerate().filter(|(_, p)| p.parent.is_some()) {
+            states[at].transparency |= doc.shown_parent_items(sr, at).iter().any(|shown| {
+                let bounds = shown.item.bounds();
+                shows_transparency(doc, shown.item)
+                    && reaches(page, designcraft_geom::Rect::new(bounds.x0 + shown.dx, bounds.y0, bounds.x1 + shown.dx, bounds.y1))
+            });
+        }
+    }
+    states
+}
+
+/// Whether `item`, at the top level of its spread, draws and involves transparency. The layer of a top-level item decides
+/// for everything grouped in it, as in rendering.
+fn shows_transparency(doc: &Document, item: &Item) -> bool {
+    !item.hidden && doc.layer(item.layer).is_some_and(|l| l.visible) && item.involves_transparency()
+}
+
+/// Whether a box touches the page: off it, on the pasteboard, an item is no page's.
+fn reaches(page: &Page, bounds: designcraft_geom::Rect) -> bool {
+    bounds.x1 >= page.x && bounds.x0 <= page.x + page.width && bounds.y1 >= 0.0 && bounds.y0 <= page.height
+}
+
+/// The states of the spreads the panel has drawn, of the document it shows. A spread's are computed again when the
+/// spread, a parent it draws from or the visible layers change.
+#[derive(Default)]
+struct Cache {
+    /// The document's uid and revision.
+    doc: (u64, u64),
+    visible: Vec<LayerId>,
+    spreads: HashMap<SpreadId, Held>,
+}
+
+struct Held {
+    /// The spread and every parent it draws from. Held, so that no other spread can take the address of one of them.
+    from: Vec<Arc<Spread>>,
+    states: Arc<[PageState]>,
+}
+
+impl Cache {
+    fn states(&mut self, doc: &Document, version: (u64, u64), sr: SpreadRef) -> Arc<[PageState]> {
+        let visible: Vec<LayerId> = doc.layers.iter().filter(|l| l.visible).map(|l| l.id).collect();
+        if self.doc.0 != version.0 || self.visible != visible {
+            self.spreads.clear();
+            self.visible = visible;
+        } else if self.doc != version {
+            let here: HashSet<SpreadId> = doc.spreads.iter().chain(&doc.parents).map(|s| s.id).collect();
+            self.spreads.retain(|id, _| here.contains(id));
+        }
+        self.doc = version;
+        let from = sources(doc, sr);
+        let Some(id) = from.first().map(|s| s.id) else { return Arc::default() };
+        if let Some(held) = self.spreads.get(&id)
+            && held.from.len() == from.len()
+            && held.from.iter().zip(&from).all(|(a, b)| Arc::ptr_eq(a, b))
+        {
+            return held.states.clone();
+        }
+        let states: Arc<[PageState]> = page_states(doc, sr).into();
+        self.spreads.insert(id, Held { from, states: states.clone() });
+        states
+    }
+}
+
+/// The spreads the states of `sr` are read from: itself, then, for a document spread, its pages' parents and their bases.
+fn sources(doc: &Document, sr: SpreadRef) -> Vec<Arc<Spread>> {
+    match sr {
+        SpreadRef::Parent(i) => doc.parents.get(i).cloned().into_iter().collect(),
+        SpreadRef::Doc(i) => {
+            let Some(sp) = doc.spreads.get(i) else { return Vec::new() };
+            let applied: HashSet<usize> = sp.pages.iter().filter_map(|p| doc.parent_index(p.parent?)).collect();
+            let mut parents: Vec<usize> = applied.into_iter().flat_map(|pi| doc.parent_chain(pi)).collect();
+            parents.sort_unstable();
+            parents.dedup();
+            std::iter::once(sp.clone()).chain(parents.into_iter().filter_map(|pi| doc.parents.get(pi).cloned())).collect()
+        }
+    }
+}
+
+type Shared = Arc<Mutex<Cache>>;
+
+fn cache_id() -> egui::Id {
+    egui::Id::unique("pages_state_icons")
+}
+
+/// [`page_states`] of `sr` in the document of `version` (its uid and revision), computed only when it can have changed.
+fn states(ctx: &egui::Context, doc: &Document, version: (u64, u64), sr: SpreadRef) -> Arc<[PageState]> {
+    let cache = ctx.data_mut(|d| d.get_temp_mut_or_default::<Shared>(cache_id()).clone());
+    let mut cache = cache.lock().unwrap_or_else(PoisonError::into_inner);
+    cache.states(doc, version, sr)
+}
+
+/// The icons to show on each page of `sr` with the panel's options; empty when every icon is off.
+pub(super) fn shown(ctx: &egui::Context, doc: &Document, version: (u64, u64), sr: SpreadRef, opts: &PanelOptions) -> Vec<Slots> {
+    if !StateIcon::ALL.iter().any(|icon| icon.wanted(opts)) {
+        return Vec::new();
+    }
+    states(ctx, doc, version, sr).iter().map(|state| slots(*state, opts)).collect()
+}
+
+/// Lets go of the states of a document that has closed.
+pub(super) fn forget(ctx: &egui::Context) {
+    ctx.data_mut(|d| d.remove_temp::<Shared>(cache_id()));
+}

@@ -238,7 +238,8 @@ impl ParentRow {
 
 /// What the Pages panel shows this frame and how its parts share the room.
 struct Plan {
-    uid: u64,
+    /// The document's uid and revision.
+    version: (u64, u64),
     editing_parents: bool,
     /// The [None] row, then each parent.
     rows: Vec<ParentRow>,
@@ -276,7 +277,7 @@ fn tile_width(icon_h: f32, unit_w: f32) -> f32 {
 }
 
 impl Plan {
-    fn new(app: &DesignApp, ui: &egui::Ui, doc: &designcraft_doc::Document, uid: u64, editing_parents: bool) -> Plan {
+    fn new(app: &DesignApp, ui: &egui::Ui, doc: &designcraft_doc::Document, version: (u64, u64), editing_parents: bool) -> Plan {
         let aspect = (doc.settings.page_width / doc.settings.page_height.max(1.0)) as f32;
         // While parents are edited, the row of the parent the canvas shows is selected.
         let cur_parent = if editing_parents {
@@ -344,7 +345,7 @@ impl Plan {
         let layouts = doc.layouts();
         let columns = layouts.len() > 1;
         Plan {
-            uid,
+            version,
             editing_parents,
             rows,
             opts,
@@ -432,14 +433,17 @@ fn apply_drop(app: &mut DesignApp, doc: &designcraft_doc::Document, drop: Option
 
 pub fn show(app: &mut DesignApp, ui: &mut egui::Ui) {
     reconcile_selection(app);
-    let Some(st) = app.session.active() else { return };
+    let Some(st) = app.session.active() else {
+        state_icons::forget(ui.ctx());
+        return;
+    };
     // Thumbnails the background thread finished since the last frame.
     #[cfg(not(target_arch = "wasm32"))]
     if !inline() {
         worker::poll(ui.ctx());
     }
     let doc = st.doc.clone();
-    let plan = Plan::new(app, ui, &doc, st.uid, st.editing_parents);
+    let plan = Plan::new(app, ui, &doc, (st.uid, st.revision), st.editing_parents);
     framework::show(app, ui, &doc, &plan);
 }
 
@@ -586,6 +590,7 @@ mod flow;
 mod framework;
 mod menu;
 mod selection;
+mod state_icons;
 mod thumbs;
 
 #[cfg(not(target_arch = "wasm32"))]
