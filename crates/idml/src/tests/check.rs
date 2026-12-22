@@ -81,7 +81,8 @@ fn damage_is_reported_by_kind_and_place() {
         (K::DanglingReference, spread, r#"FillColor="Tint/Brand 50%25""#, r#"FillColor="Tint/Gone""#),
         (K::EscapedId, spread, r#"FillColor="Tint/Brand 50%25""#, r#"FillColor="Tint/Brand 50%""#),
         (K::DanglingReference, spread, r#"NextTextFrame="t2""#, r#"NextTextFrame="t9""#),
-        (K::DanglingReference, spread, r#"<Page Self="p1""#, r#"<Page Self="p1" OverrideList="mr n mr u99""#),
+        (K::OverrideWithoutCopy, spread, r#"<Page Self="p1""#, r#"<Page Self="p1" OverrideList="mr n mr u99""#),
+        (K::DanglingReference, spread, r#"<Page Self="p1""#, r#"<Page Self="p1" OverrideList="u99 n""#),
         (K::DanglingReference, styles, "ParagraphStyle/$ID/NormalParagraphStyle</BasedOn>", "ParagraphStyle/Gone</BasedOn>"),
         (
             K::DanglingReference,
@@ -142,6 +143,21 @@ fn escapes_in_ids() {
     ] {
         assert_eq!(kinds(&with_graphic(&gradient(stop))), expected, "{stop}");
     }
+}
+
+/// What other applications write as a matter of course is no problem: a tagged element in the
+/// structure and around its text, and a condition's id escaped once more in a list.
+#[test]
+fn usual_forms_of_other_applications_pass() {
+    let bytes = edited(&fixture(), |name, text| match name {
+        "designmap.xml" => text.replace("<Layer ", r#"<XMLElement Self="di1" /><Condition Self="Condition/A%3ab" /><Layer "#),
+        "Stories/Story_s1.xml" => text.replace(
+            "<Content>bold</Content>",
+            r#"<XMLElement Self="di1"><Content>bold</Content></XMLElement><Br AppliedConditions="Condition/A%253ab Condition/A%3ab" />"#,
+        ),
+        _ => text,
+    });
+    assert!(kinds(&bytes).is_empty(), "{:?}", check(&bytes).problems);
 }
 
 /// Files built to take the checker down get an answer: on a thread's default stack, with a bounded
