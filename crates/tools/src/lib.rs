@@ -75,11 +75,16 @@ pub struct PointerEvent {
     /// second of a double click, 3 = a triple click…). 0 counts as 1.
     #[serde(default)]
     pub clicks: u8,
+    /// When it happened, in milliseconds on a clock that only its sender knows: gestures that wait
+    /// for a held press compare the times of two events. `None`: the sender keeps no time, and
+    /// no press counts as held.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub time: Option<f64>,
 }
 
 impl PointerEvent {
     pub fn new(kind: PointerKind, x: f64, y: f64) -> Self {
-        Self { kind, pos: Point::new(x, y), mods: Mods::default(), clicks: 1 }
+        Self { kind, pos: Point::new(x, y), mods: Mods::default(), clicks: 1, time: None }
     }
     pub fn with_mods(mut self, m: Mods) -> Self {
         self.mods = m;
@@ -88,6 +93,18 @@ impl PointerEvent {
     pub fn with_clicks(mut self, n: u8) -> Self {
         self.clicks = n;
         self
+    }
+    pub fn at_time(mut self, ms: f64) -> Self {
+        self.time = Some(ms);
+        self
+    }
+    /// The `t` (milliseconds) of a pointer event sent as JSON, by the control channel or to the
+    /// headless MCP server.
+    pub fn time_param(event: &Value) -> Result<Option<f64>, String> {
+        match event.get("t") {
+            None | Some(Value::Null) => Ok(None),
+            Some(t) => t.as_f64().map(Some).ok_or_else(|| "a pointer event's `t` must be a number of milliseconds".to_owned()),
+        }
     }
     /// Presses in a row: at least 2 for [`PointerKind::DoubleClick`], at least 1 otherwise.
     pub fn click_count(&self) -> u8 {
@@ -125,6 +142,9 @@ pub enum Action {
     SwitchTool(String),
     /// Ask the UI to pan/zoom: `{"pan":[dx,dy]}` (screen px) or `{"zoomAt":[x,y], "factor":f}` (canvas).
     View(Value),
+    /// Say this on the status line and in the live region: an English message (the UI translates
+    /// it) and the values of its `{name}` placeholders, `{}` for none.
+    Status(String, Value),
     /// The tool used the event for its own state; the engine has nothing to do.
     Handled,
 }

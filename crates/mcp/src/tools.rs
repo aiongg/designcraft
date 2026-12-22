@@ -309,6 +309,7 @@ pub fn tool_definitions() -> Vec<Value> {
                             "space": {"type": "string", "enum": ["doc", "screen"], "description": "Coordinate space (default doc)"},
                             "mods": mods_schema(),
                             "clicks": {"type": "integer", "minimum": 1, "description": "On a down: presses in a row it completes (2 double, 3 triple…; default 1)"},
+                            "t": num("Time of the event in milliseconds, on any clock: a gesture that waits for a held press compares two events (default: no press counts as held)"),
                         }), &["kind", "x", "y"]),
                     },
                     "mods": mods_schema(),

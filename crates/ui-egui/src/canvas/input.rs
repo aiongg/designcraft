@@ -441,6 +441,7 @@ pub(super) fn handle_input(app: &mut DesignApp, ui: &mut egui::Ui, resp: &egui::
     // A complete click can arrive in one pass: release clears egui's held origin.
     // Recover the actual primary press position, preserving the origin for held gestures.
     let origin = origin.or_else(|| recent_primary_press(ui));
+    let time = Some(now * 1000.0);
     let in_view = |o: Pos2| if xf.rot == 0 { rect.contains(o) } else { resp.rect.contains(o) };
     let push_drag = |events: &mut Vec<PointerEvent>, press: &mut Option<CanvasPress>, p: Pos2, egui_dragged: bool| {
         if !p.is_finite() {
@@ -451,7 +452,7 @@ pub(super) fn handle_input(app: &mut DesignApp, ui: &mut egui::Ui, resp: &egui::
             st.dragging = true;
         }
         if st.dragging && p != st.last {
-            events.push(PointerEvent { kind: PointerKind::Drag, pos: pos(p), mods: m, clicks: 1 });
+            events.push(PointerEvent { kind: PointerKind::Drag, pos: pos(p), mods: m, clicks: 1, time });
             st.last = p;
         }
     };
@@ -466,7 +467,7 @@ pub(super) fn handle_input(app: &mut DesignApp, ui: &mut egui::Ui, resp: &egui::
         let at = if at.is_finite() { at } else { latest.unwrap_or(rect.center()) };
         push_drag(&mut events, &mut press, at, false);
         note_release(ui, clicks_id, Some(at), now, press.is_some_and(|st| st.dragging));
-        events.push(PointerEvent { kind: PointerKind::Up, pos: pos(at), mods: m, clicks: 1 });
+        events.push(PointerEvent { kind: PointerKind::Up, pos: pos(at), mods: m, clicks: 1, time });
         down = false;
         press = None;
         released = after;
@@ -482,7 +483,7 @@ pub(super) fn handle_input(app: &mut DesignApp, ui: &mut egui::Ui, resp: &egui::
         let n = press_count(ui.data(|d| d.get_temp(clicks_id)), o, now, delay, dist);
         ui.data_mut(|d| d.insert_temp(clicks_id, Clicks { at: f64::NEG_INFINITY, pos: o, n }));
         caret::reset(ui.ctx());
-        events.push(PointerEvent { kind: PointerKind::Down, pos: pos(o), mods: m, clicks: n });
+        events.push(PointerEvent { kind: PointerKind::Down, pos: pos(o), mods: m, clicks: n, time });
         down = true;
         press = Some(CanvasPress { origin: o, last: o, dragging: false });
     }
@@ -494,24 +495,24 @@ pub(super) fn handle_input(app: &mut DesignApp, ui: &mut egui::Ui, resp: &egui::
         if press.is_some() {
             push_drag(&mut events, &mut press, p, resp.dragged());
         } else if resp.dragged() && resp.drag_delta() != egui::Vec2::ZERO {
-            events.push(PointerEvent { kind: PointerKind::Drag, pos: pos(p), mods: m, clicks: 1 });
+            events.push(PointerEvent { kind: PointerKind::Drag, pos: pos(p), mods: m, clicks: 1, time });
         }
     }
     // Power Zoom: holding the Hand tool still for half a second turns the press into one.
     let hold_id = egui::Id::unique(("canvas_hold", app.pane));
     if power_zoom_fires(ui, hold_id, down && !released && app.session.tool_id() == "hand" && !m.alt, latest) {
         let p = pos(latest.unwrap_or(rect.center()));
-        events.push(PointerEvent { kind: PointerKind::Up, pos: p, mods: m, clicks: 1 });
-        events.push(PointerEvent { kind: PointerKind::Down, pos: p, mods: Mods { alt: true, ..m }, clicks: 1 });
+        events.push(PointerEvent { kind: PointerKind::Up, pos: p, mods: m, clicks: 1, time });
+        events.push(PointerEvent { kind: PointerKind::Down, pos: p, mods: Mods { alt: true, ..m }, clicks: 1, time });
     }
     if down && released {
         note_release(ui, clicks_id, drag_pos, now, press.is_some_and(|st| st.dragging));
         let p = drag_pos.unwrap_or(rect.center());
-        events.push(PointerEvent { kind: PointerKind::Up, pos: pos(p), mods: m, clicks: 1 });
+        events.push(PointerEvent { kind: PointerKind::Up, pos: pos(p), mods: m, clicks: 1, time });
         down = false;
         press = None;
     } else if !down && let Some(p) = resp.hover_pos() {
-        events.push(PointerEvent { kind: PointerKind::Move, pos: pos(p), mods: m, clicks: 1 });
+        events.push(PointerEvent { kind: PointerKind::Move, pos: pos(p), mods: m, clicks: 1, time });
     }
     ui.data_mut(|d| {
         d.insert_temp(down_id, down);
