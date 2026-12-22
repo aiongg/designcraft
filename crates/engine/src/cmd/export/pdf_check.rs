@@ -1,17 +1,17 @@
 //! `file.exportCheck`: what to fix or know before an export, for the use its options fit: print, a
 //! screen, or a review. It reads the document and writes nothing, and it stops no export.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, mpsc};
 
 use designcraft_doc::presets::same_name;
 use designcraft_doc::{AssetId, Document, OutputKind};
-use designcraft_pdf::{Changes, Downsample, ImageCompression, PdfOptions, PlacedImage, Standard};
+use designcraft_pdf::{Changes, Downsample, ImageCompression, PdfOptions, Place, PlacedImage, Standard};
 
 use super::pdf::document_options;
 use super::pdf_job::Source;
-use super::pdf_options::PdfJob;
+use super::pdf_options::{OnStandardFailure, PdfJob};
 use super::{Result, Session, Stored, Value, bad, json, missing_links};
 use crate::cmd::{LinkListChecks, with_param};
 
@@ -63,7 +63,7 @@ impl Workflow {
 /// How much an item matters, the worst first.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Severity {
-    /// The export is refused, or its file isn't fit for the use.
+    /// The export is refused, or images are missing.
     Error,
     Warning,
     Info,
@@ -139,10 +139,24 @@ struct Checked<'a> {
     job: &'a PdfJob,
     /// The images it draws.
     images: &'a [PlacedImage],
+    /// Those without their linked file.
+    missing: &'a [missing_links::MissingLink],
+    stop: &'a dyn Fn() -> bool,
 }
 
+/// The file an estimate made.
+struct Made {
+    bytes: usize,
+    pages: usize,
+    /// What keeps it from meeting its standard.
+    standard_issues: Vec<String>,
+}
+
+/// The most misses of a standard a check lists.
+const MAX_ISSUES: usize = 20;
+
 /// `file.exportCheck` on a thread of its own, on the document as it is now: linked files can be on a slow
-/// share, and `estimate` makes the whole file. Dropped, it stops an estimate before its next page.
+/// share, and `estimate` makes the whole file. Dropped, it stops at the next page.
 /// In a browser it has run once [`ExportCheck::start`] returns.
 pub struct ExportCheck {
     end: mpsc::Receiver<ExportCheckEnd>,
@@ -199,7 +213,7 @@ impl ExportCheck {
         Ok(Self { end, stop })
     }
 
-    /// Stops an estimate before its next page. The check still ends with a result.
+    /// Stops the check at the next page or link. It still ends, with a refusal.
     pub fn stop(&self) {
         self.stop.store(true, Ordering::Relaxed);
     }
@@ -226,40 +240,40 @@ pub(super) fn check(s: &mut Session, p: &Value) -> Result<Value> {
     check_with(s, p, &|| false)
 }
 
-/// [`check`], whose estimate stops when `stop` says so.
+/// [`check`], which ends with an error once `stop` says so.
 fn check_with(s: &mut Session, p: &Value, stop: &dyn Fn() -> bool) -> Result<Value> {
     let asked = Workflow::param(p)?;
     let estimate = crate::cmd::print::bool_opt(ID, p, "estimate", false)?;
     let mut given = p.clone();
     if let Some(o) = given.as_object_mut() {
-        for key in ["workflow", "estimate", "path", "background", "dryRun", "onStandardFailure"] {
+        for key in ["workflow", "estimate", "path", "background", "dryRun"] {
             o.remove(key);
         }
     }
-    let st = s.doc()?;
-    let doc = Arc::clone(&st.doc);
+    let doc = Arc::clone(&s.doc()?.doc);
     let cache = Arc::clone(&s.cache);
     let resolved = super::effective_params_with(Stored::Document(s, &doc), ID, OutputKind::PdfExport, &given)?;
     let mut params = resolved.params;
 
-    let mut items = refused(s, &mut params)?;
-    let (mut opts, _) = document_options(&doc, &params)?;
-    let job = PdfJob::parse(ID, &params)?;
+    let mut items = refused(s, &doc, &mut params);
+    // Without options that can be read there are no pages to check: what is wrong with them is all there is to say.
+    let (Ok((mut opts, _)), Ok(job)) = (document_options(&doc, &params), PdfJob::parse(ID, &params)) else {
+        return Ok(answer(asked.unwrap_or(Workflow::Print), asked.is_none(), None, items));
+    };
     let workflow = asked.unwrap_or_else(|| Workflow::of(&opts, resolved.preset.as_ref().map(|p| p.name.as_str())));
     let prepared = super::include::prepare(&doc, &job.include, &mut opts);
-    let images = designcraft_pdf::placed_images(&prepared, &cache, &opts).map_err(super::pdf_job::failure)?;
-    let checked = Checked { doc: &prepared, cache: &cache, params: &params, opts: &opts, job: &job, images: &images };
+    let images = designcraft_pdf::placed_images(&prepared, &cache, &opts, stop).map_err(super::pdf_job::failure)?;
+    let missing = missing_links::among(&prepared, &images, &Default::default());
+    let checked = Checked { doc: &prepared, cache: &cache, params: &params, opts: &opts, job: &job, images: &images, missing: &missing, stop };
 
-    if let Err(e) = super::page_limit(ID, &prepared, &params) {
-        items.push(Item::new("pages.size", Severity::Error, message_of(&e)));
-    }
     items.extend(checked.missing_links());
+    items.extend(checked.newer_files(s)?);
     items.extend(job.warnings().into_iter().map(|w| Item::new("security", Severity::Warning, w)));
     match workflow {
         Workflow::Print => {
             items.extend(changed_links(s, &images)?);
             items.extend(checked.bleed());
-            items.extend(without_effect(&params)?);
+            items.extend(without_effect(&params));
             // An item `preflight`, its counts of errors and warnings on the exported pages, belongs here
             // once output can run a preflight profile.
         }
@@ -267,26 +281,39 @@ fn check_with(s: &mut Session, p: &Value, stop: &dyn Fn() -> bool) -> Result<Val
         Workflow::Review => items.extend(checked.review()),
     }
 
-    let mut out = json!({"workflow": workflow.id(), "inferred": asked.is_none()});
-    if estimate {
-        let refused = items.iter().any(|i| i.severity == Severity::Error && i.id != "links.missing");
-        let estimated = (!refused).then(|| checked.estimate(s, stop));
-        match estimated {
-            Some(Ok((bytes, pages))) => {
-                out["estimate"] = json!({"bytes": bytes, "pages": pages});
-                let text = format!("Estimated size: about {} for {}.", size(bytes), counted(pages, "{n} page", "{n} pages"));
-                items.push(Item::new("size.estimate", Severity::Info, text).count(pages));
+    let refused = items.iter().any(|i| i.severity == Severity::Error && i.id != "links.missing");
+    let mut made = None;
+    if estimate && refused {
+        items.push(Item::new("size.estimate", Severity::Info, "The size can't be estimated until the errors are fixed."));
+    } else if estimate {
+        match checked.estimate(s) {
+            Ok(file) => {
+                let text = format!("Estimated size: about {} for {}.", size(file.bytes), counted(file.pages, "{n} page", "{n} pages"));
+                items.push(Item::new("size.estimate", Severity::Info, text).count(file.pages));
+                items.extend(checked.missed_standard(&file.standard_issues));
+                made = Some(file);
             }
-            Some(Err(e)) => {
-                items.push(Item::new("size.estimate", Severity::Error, format!("The size can't be estimated: {}", message_of(&e))));
-            }
-            None => items.push(Item::new("size.estimate", Severity::Info, "The size can't be estimated until the errors are fixed.")),
+            Err(_) if stop() => return Err(super::pdf_job::failure(designcraft_pdf::PdfError::Cancelled)),
+            Err(e) => items.push(Item::new("size.estimate", Severity::Error, format!("The export fails: {}", message_of(&e)))),
         }
     }
+    if made.is_none() && !refused && opts.standard != Standard::None {
+        let text = format!("Whether the file meets {} is known only once it is made; estimating the size makes it.", opts.standard.label());
+        items.push(Item::new("standard.issues", Severity::Info, text));
+    }
+    Ok(answer(workflow, asked.is_none(), made, items))
+}
+
+/// The result of a check.
+fn answer(workflow: Workflow, inferred: bool, made: Option<Made>, mut items: Vec<Item>) -> Value {
     items.sort_by_key(|i| i.severity);
-    out["ready"] = json!(!items.iter().any(|i| i.severity == Severity::Error));
-    out["items"] = items.into_iter().map(Item::value).collect();
-    Ok(out)
+    let ready = !items.iter().any(|i| i.severity == Severity::Error);
+    let items: Value = items.into_iter().map(Item::value).collect();
+    let mut out = json!({"workflow": workflow.id(), "inferred": inferred, "ready": ready, "items": items});
+    if let Some(made) = made {
+        out["estimate"] = json!({"bytes": made.bytes, "pages": made.pages});
+    }
+    out
 }
 
 /// An error's text without the command it names.
@@ -297,35 +324,45 @@ fn message_of(e: &crate::EngineError) -> String {
     }
 }
 
-/// An item for each option of `p` the export refuses because of another, or because this computer
-/// lacks what it names. They are taken out of `p`, so that the rest can be checked.
-fn refused(s: &Session, p: &mut Value) -> Result<Vec<Item>> {
+/// An item for each thing the export refuses in `p`. Options that only go wrong with others, or because this computer lacks
+/// what they name, are taken out of `p`, so that the rest can be checked.
+fn refused(s: &Session, doc: &Document, p: &mut Value) -> Vec<Item> {
     let mut items = Vec::new();
     let missing = p.as_object().map(|m| super::presets::missing(s, m)).unwrap_or_default();
     for (object, key, name) in missing {
-        let pdfx = super::pdf_rules::state(ID, p)?.standard.is_pdfx();
-        let (id, text) = match (object, key) {
-            // Only PDF/X has an output intent.
-            (Some(_), "outputIntent") if !pdfx => continue,
-            (Some(_), _) => ("output.profile", format!("The color profile {name} isn't installed here, so the export is refused.")),
-            (None, _) => ("output.flattener", format!("The flattener preset {name} isn't saved here, so the export is refused.")),
-        };
-        items.push(Item::new(id, Severity::Error, text));
-        remove(p, &object.map_or_else(|| key.to_owned(), |object| format!("{object}.{key}")));
+        // The flattener's own refusal says it. Only PDF/X has an output intent.
+        let idle = key == "outputIntent" && !super::pdf_rules::state(ID, p).is_ok_and(|state| state.standard.is_pdfx());
+        let Some(object) = object.filter(|_| !idle) else { continue };
+        let text = format!("The color profile {name} isn't installed here, so the export is refused.");
+        items.push(Item::new("output.profile", Severity::Error, text));
+        remove(p, &format!("{object}.{key}"));
     }
-    let mut state = super::pdf_rules::state(ID, p)?;
-    if let Err(reason) = state.standard.check_version(state.version) {
-        items.push(Item::new("standard.issues", Severity::Error, reason));
-        remove(p, "compatibility");
-        state = super::pdf_rules::state(ID, p)?;
-    }
-    for rule in super::pdf_rules::unavailable(&state) {
-        if rule.refusal.is_some() && super::pdf_rules::asked(p, &rule) {
-            items.push(Item::new("standard.issues", Severity::Error, rule.reason));
-            remove(p, rule.key);
+    // What the state can't be read of is refused with the options below.
+    if let Ok(mut state) = super::pdf_rules::state(ID, p) {
+        if let Err(reason) = state.standard.check_version(state.version) {
+            items.push(Item::new("standard.issues", Severity::Error, reason));
+            remove(p, "compatibility");
+            state.version = state.standard.default_version();
+        }
+        for rule in super::pdf_rules::unavailable(&state) {
+            if rule.refusal.is_some() && super::pdf_rules::asked(p, &rule) {
+                items.push(Item::new("standard.issues", Severity::Error, rule.reason));
+                remove(p, rule.key);
+            }
         }
     }
-    Ok(items)
+    for (id, refusal) in super::pdf::REFUSALS {
+        let Err(e) = refusal(s, doc, p) else { continue };
+        let text = message_of(&e);
+        // Options that can't be read are what the size of the pages is refused for too.
+        if !items.iter().any(|i: &Item| i.message == text) {
+            items.push(Item::new(id, Severity::Error, text));
+        }
+        if id == "output.flattener" {
+            remove(p, "flatten");
+        }
+    }
+    items
 }
 
 /// Takes the option `key`, dotted inside an object, out of `p`.
@@ -340,10 +377,10 @@ fn remove(p: &mut Value, key: &str) {
 }
 
 /// An item for each option of `p` that has no effect with the standard, version and conversion chosen.
-fn without_effect(p: &Value) -> Result<Vec<Item>> {
-    let rules = super::pdf_rules::unavailable(&super::pdf_rules::state(ID, p)?);
+fn without_effect(p: &Value) -> Vec<Item> {
+    let rules = super::pdf_rules::state(ID, p).map(|state| super::pdf_rules::unavailable(&state)).unwrap_or_default();
     let idle = rules.into_iter().filter(|rule| rule.refusal.is_none() && super::pdf_rules::asked(p, rule));
-    Ok(idle.map(|rule| Item::new("standard.issues", Severity::Info, rule.reason)).collect())
+    idle.map(|rule| Item::new("standard.issues", Severity::Info, rule.reason)).collect()
 }
 
 /// The images whose files changed since they were placed, and how many are still being compared.
@@ -368,8 +405,8 @@ fn changed_links(s: &mut Session, images: &[PlacedImage]) -> Result<Vec<Item>> {
 
 impl Checked<'_> {
     fn missing_links(&self) -> Option<Item> {
-        let missing = missing_links::among(self.doc, self.images, &Default::default());
-        let count = missing_links::images(&missing);
+        let missing = self.missing;
+        let count = missing_links::images(missing);
         let text = counted(
             count,
             "{n} linked image is missing. The file will use its preview or leave it out.",
@@ -395,7 +432,7 @@ impl Checked<'_> {
     fn screen(&self) -> Result<Vec<Item>> {
         let mut items = Vec::new();
         items.extend(self.resolution());
-        let contents = designcraft_pdf::export_contents(self.doc, self.cache, self.opts).map_err(super::pdf_job::failure)?;
+        let contents = designcraft_pdf::export_contents(self.doc, self.cache, self.opts, self.stop).map_err(super::pdf_job::failure)?;
         items.push(match (contents.bookmarks, self.opts.bookmarks) {
             (0, _) => Item::new("bookmarks", Severity::Info, "The file will have no bookmarks: the exported pages have none."),
             (n, false) => Item::new("bookmarks", Severity::Warning, "The document has bookmarks but they are off.").count(n),
@@ -405,9 +442,11 @@ impl Checked<'_> {
         });
         items.push(match (contents.hyperlinks, contents.button_links, self.opts.hyperlinks) {
             // The writer leaves out every link, those of buttons too.
-            (n, buttons, _) if self.opts.standard.is_pdfx() && n.saturating_add(buttons) > 0 => {
+            (n, buttons, wanted) if self.opts.standard.is_pdfx() && n.saturating_add(buttons) > 0 => {
                 let text = "The document has links but PDF/X files can't have them.";
-                Item::new("hyperlinks", Severity::Warning, text).count(n.saturating_add(buttons))
+                // Turned off, their absence is what was asked for.
+                let severity = if wanted { Severity::Warning } else { Severity::Info };
+                Item::new("hyperlinks", severity, text).count(n.saturating_add(buttons))
             }
             (n, _, false) if n > 0 => Item::new("hyperlinks", Severity::Warning, "The document has hyperlinks but they are off.").count(n),
             (n, buttons, _) => {
@@ -424,7 +463,7 @@ impl Checked<'_> {
         let set = [(&security.open_password, "Open password: set"), (&security.permissions_password, "Permissions password: set")];
         let set: Vec<&str> = set.into_iter().filter(|(password, _)| !password.is_empty()).map(|(_, text)| text).collect();
         items.push(Item::new("security", Severity::Info, if set.is_empty() { "No password is set.".to_owned() } else { set.join(". ") }));
-        let spots = designcraft_pdf::spot_inks(self.doc, self.cache, self.opts).map_err(super::pdf_job::failure)?.len();
+        let spots = designcraft_pdf::spot_inks(self.doc, self.cache, self.opts, self.stop).map_err(super::pdf_job::failure)?.len();
         if spots > 0 {
             let text = counted(spots, "{n} spot color stays a spot color.", "{n} spot colors stay spot colors.");
             items.push(Item::new("spots", Severity::Info, text).count(spots).runs("Ink Manager…", "app.inkManager", json!({})));
@@ -454,7 +493,10 @@ impl Checked<'_> {
             .filter(|(_, width)| *width > 0.0)
             .filter_map(|(id, width)| {
                 let a = self.doc.assets.get(&id).filter(|a| a.mime != "application/pdf" && a.mime != "image/svg+xml")?;
-                Some(keeps(f64::from(a.pixels?.0) * 72.0 / width))
+                // A missing image goes in as its preview, or not at all.
+                let missing = self.missing.iter().find(|m| m.asset() == id);
+                let pixels = missing.map_or(a.pixels, missing_links::MissingLink::pixels)?;
+                Some(keeps(f64::from(pixels.0) * 72.0 / width))
             })
             .filter(|ppi| ppi.round() > SCREEN_PPI)
             .collect();
@@ -500,14 +542,67 @@ impl Checked<'_> {
         (a > 1).then(|| Item::new("pages.offset", Severity::Info, text))
     }
 
-    /// The size and page count of the file, or files, the export would write, made in memory.
-    fn estimate(&self, s: &Session, stop: &dyn Fn() -> bool) -> Result<(usize, usize)> {
+    /// Placed PDFs newer than the version of the file, for which the export is refused. Each is read, as its version is in
+    /// it. One that shows only where the export may draw a picture instead is a warning.
+    fn newer_files(&self, s: &Session) -> Result<Vec<Item>> {
+        // What is wrong with the options is said already.
+        let ignore = super::ignore_spread_overrides(ID, self.params).unwrap_or(false);
+        let preset = crate::flattener::resolve_preset(s, ID, self.params.get("flatten")).unwrap_or(None);
+        let job = crate::flattener::job(self.doc, preset.as_ref().map(|r| &r.settings), ignore).job;
+        // Exports that blend in RGB make pictures of the transparent areas of a flattened spread.
+        let in_rgb = !job.is_empty() && !designcraft_pdf::print_color(self.doc, self.opts);
+        let transparent = |sp: &designcraft_doc::Spread| sp.items.iter().any(|it| it.involves_transparency());
+        let on_parents = in_rgb && self.doc.parents.iter().any(|sp| transparent(sp));
+        let pictured = |place: Place| match place {
+            Place::Page(p) => self.doc.page_loc(p).is_some_and(|(si, _)| {
+                in_rgb && job.settings(si).is_some() && (on_parents || self.doc.spreads.get(si).is_some_and(|sp| transparent(sp)))
+            }),
+            Place::Parent(_) => in_rgb && (on_parents || self.doc.spreads.iter().any(|sp| transparent(sp))),
+        };
+        let mut embedded: BTreeMap<AssetId, bool> = BTreeMap::new();
+        for image in self.images {
+            *embedded.entry(image.asset).or_default() |= image.embedded && !pictured(image.place);
+        }
+        let mut items = Vec::new();
+        for (id, embedded) in embedded {
+            if (self.stop)() {
+                return Err(super::pdf_job::failure(designcraft_pdf::PdfError::Cancelled));
+            }
+            let Some(a) = self.doc.assets.get(&id).filter(|a| a.mime == "application/pdf") else { continue };
+            let Some(file) = a.output_bytes().ok().filter(|file| !file.proxied) else { continue };
+            let Some(version) = designcraft_pdf::too_new(&file.bytes, self.opts) else { continue };
+            let written = self.opts.version().id();
+            let text = format!("{} is {version} and the file is to be PDF {written}: ", a.name);
+            let then = if embedded { "the export is refused." } else { "the export is refused unless a picture is made of it." };
+            let severity = if embedded { Severity::Error } else { Severity::Warning };
+            items.push(Item::new("placed.version", severity, format!("{text}{then} Save it as PDF {written} or older and place it again.")));
+        }
+        Ok(items)
+    }
+
+    /// An item for each thing that keeps the file an estimate made from meeting its standard: errors when the export is to be
+    /// cancelled for it.
+    fn missed_standard(&self, issues: &[String]) -> Vec<Item> {
+        let severity = if self.job.on_failure == OnStandardFailure::Cancel { Severity::Error } else { Severity::Warning };
+        let label = self.opts.standard.label();
+        let mut items: Vec<Item> =
+            issues.iter().take(MAX_ISSUES).map(|issue| Item::new("standard.issues", severity, format!("{label}: {issue}"))).collect();
+        let more = issues.len().saturating_sub(MAX_ISSUES);
+        if more > 0 {
+            items.push(Item::new("standard.issues", severity, format!("{label}: {}.", counted(more, "{n} more problem", "{n} more problems"))));
+        }
+        items
+    }
+
+    /// The file, or files, the export would write, made in memory.
+    fn estimate(&self, s: &Session) -> Result<Made> {
         let flatten = crate::flattener::resolve_preset(s, ID, self.params.get("flatten"))?;
         let params = with_param(&with_param(self.params, "dryRun", json!(true)), "onStandardFailure", json!("warn"));
         // The document as it is: the run applies the layer and object choices itself.
         let source = Source { doc: &s.doc()?.doc, cache: self.cache, flatten: flatten.as_ref() };
-        let r = super::pdf_job::run(&source, &params, &mut |_| {}, stop)?;
+        let r = super::pdf_job::run(&source, &params, &mut |_| {}, self.stop)?;
         let number = |key: &str| r[key].as_u64().and_then(|n| usize::try_from(n).ok()).unwrap_or(0);
-        Ok((number("bytes"), number("pages")))
+        let standard_issues = r["standardIssues"].as_array().into_iter().flatten().filter_map(Value::as_str).map(str::to_owned).collect();
+        Ok(Made { bytes: number("bytes"), pages: number("pages"), standard_issues })
     }
 }

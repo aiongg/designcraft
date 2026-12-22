@@ -82,7 +82,7 @@ mod whole_fonts;
 pub use export::{
     BookletKind, BookletOptions, Contents, GrayPage, Place, PlacedImage, booklet_pairs, drawn_children, export_booklet, export_contents, export_pdf,
     export_pdf_with_report, export_pdf_with_report_progress, export_pdf_with_report_progress_cancel, gray_pdf, item_exported, layer_exported,
-    merge_pdfs, placed_images, print_color, sheet_areas, sheet_sizes, sheet_spreads, shown_parent_items, spot_inks,
+    merge_pdfs, placed_images, print_color, sheet_areas, sheet_sizes, sheet_spreads, shown_parent_items, spot_inks, too_new,
 };
 pub use finish::{Finish, Finished, Protection, Thumbnail, finish};
 pub use flatten::{PageFlattening, PageRegion, RasterReason, RegionKind, analyze_page, has_transparency, layers_flattened, spots_within, to_pdf13};

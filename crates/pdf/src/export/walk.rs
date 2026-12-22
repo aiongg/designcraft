@@ -713,7 +713,7 @@ impl Exporter<'_> {
             let at = index.and_then(|i| marks.get(i)).map(|&b| (story, b));
             let outer = std::mem::replace(&mut self.tag_anchor, at);
             // The clips of every clipping cell around it, outermost first: together they keep it inside each.
-            let clips: Vec<_> = clips.iter().filter_map(to_path).collect();
+            let clips: Vec<_> = clips.iter().filter_map(|(r, xf)| to_path(&(*xf * r.to_path(0.1)))).collect();
             for clip in &clips {
                 s.push_clip_path(clip, &krilla::paint::FillRule::NonZero);
             }
@@ -796,6 +796,9 @@ impl Exporter<'_> {
     }
 }
 
+/// A box that clips what is in it, with the transform of its space to the spread.
+pub(super) type Clip = (Rect, Affine);
+
 /// An item an export draws.
 pub(super) struct Drawn<'d> {
     pub item: &'d Item,
@@ -803,6 +806,10 @@ pub(super) struct Drawn<'d> {
     pub xf: Affine,
     /// The items it is drawn inside, outermost first.
     pub inside: &'d [ItemId],
+    /// The frames it is pasted into and the table cells around it, which clip it.
+    pub clips: &'d [Clip],
+    /// The outermost item involves transparency: all of it can go into the file as a picture.
+    pub transparent: bool,
     /// The page that shows it, for an item of a parent page and what is in one.
     pub page: Option<usize>,
     /// The text composed in it, for a text frame: its whole story, and what the frame shows of it.
@@ -815,16 +822,20 @@ pub(super) struct Walk<'a, C> {
     doc: &'a Document,
     composed: C,
     inside: Vec<ItemId>,
+    clips: Vec<Clip>,
+    /// The item on the spread or parent involves transparency.
+    transparent: bool,
 }
 
 impl<'a, C: FnMut(StoryId, Option<usize>) -> Arc<designcraft_compose::ComposedStory>> Walk<'a, C> {
     pub(super) fn new(doc: &'a Document, composed: C) -> Self {
-        Self { doc, composed, inside: Vec::new() }
+        Self { doc, composed, inside: Vec::new(), clips: Vec::new(), transparent: false }
     }
 
     /// Calls `f` for each item drawn on a sheet that shows the area `clip` of spread `si`.
     pub(super) fn sheet(&mut self, si: usize, clip: Rect, f: &mut dyn FnMut(Drawn)) {
         for (xf, it, page) in spread_items(self.doc, si) {
+            self.transparent = it.involves_transparency();
             self.item(it, xf, page, clip, f);
         }
     }
@@ -840,15 +851,20 @@ impl<'a, C: FnMut(StoryId, Option<usize>) -> Arc<designcraft_compose::ComposedSt
             _ => None,
         };
         let text = story.as_ref().and_then(|cs| Some((&**cs, cs.frame(it.id)?)));
-        f(Drawn { item: it, xf, inside: &self.inside, page, text });
+        f(Drawn { item: it, xf, inside: &self.inside, clips: &self.clips, transparent: self.transparent, page, text });
         self.inside.push(it.id);
+        let around = self.clips.len();
+        self.clips.extend(it.has_nested_items().then(|| (it.inner_bounds(), xf)));
         for child in drawn_children(it) {
             self.item(child, xf, page, clip, f);
         }
+        self.clips.truncate(around);
         if let Some((_, ft)) = text {
             for (object, transform, _, clips) in anchored_objects(ft, xf * self.doc.text_local(it)) {
                 if !hidden_by_cells(&clips) {
+                    self.clips.extend(clips);
                     self.item(object, transform, page, clip, f);
+                    self.clips.truncate(around);
                 }
             }
         }
@@ -857,18 +873,28 @@ impl<'a, C: FnMut(StoryId, Option<usize>) -> Arc<designcraft_compose::ComposedSt
 }
 
 /// The graphics that fill table cells in `ft`, in nested tables and in footnotes, each with the
-/// transform of its cell's content box and the cell's outline box (`xf`: `ft`'s text space → spread).
-pub(super) fn cell_graphics(ft: &designcraft_compose::FrameText, xf: Affine) -> Vec<(&designcraft_doc::Graphic, Affine, Rect)> {
+/// transform of its cell's content box to the spread and what clips it (`xf`: `ft`'s text space → spread).
+pub(super) fn cell_graphics(ft: &designcraft_compose::FrameText, xf: Affine) -> Vec<(&designcraft_doc::Graphic, Affine, Vec<Clip>)> {
     let mut out = Vec::new();
-    let mut pending = vec![(ft, xf)];
-    while let Some((frame, xf)) = pending.pop() {
+    let mut pending: Vec<(&designcraft_compose::FrameText, Affine, Vec<Clip>)> = vec![(ft, xf, Vec::new())];
+    while let Some((frame, xf, clips)) = pending.pop() {
         for note in &frame.notes {
-            pending.extend(note.text.frames.first().map(|f| (f, xf * Affine::translate(note.origin.to_vec2()))));
+            pending.extend(note.text.frames.first().map(|f| (f, xf * Affine::translate(note.origin.to_vec2()), clips.clone())));
         }
         for cell in frame.tables.iter().flat_map(|t| &t.cells) {
+            let mut clips = clips.clone();
             match &cell.graphic {
-                Some(g) => out.push((g, xf * Affine::translate((cell.clip.x0, cell.clip.y0)), xf.transform_rect_bbox(cell.rect))),
-                None => pending.extend(cell.text.frames.first().map(|f| (f, xf * cell.text_xf()))),
+                Some(g) => {
+                    clips.extend(cell.clip_contents.then_some((cell.rect, xf)));
+                    let crop = cell.clip_contents && g.auto_fit == designcraft_doc::Fitting::FillProportionally;
+                    clips.extend(crop.then_some((cell.clip, xf)));
+                    out.push((g, xf * Affine::translate((cell.clip.x0, cell.clip.y0)), clips));
+                }
+                // The tables in its text show only inside the cell.
+                None => {
+                    clips.push((cell.rect, xf));
+                    pending.extend(cell.text.frames.first().map(|f| (f, xf * cell.text_xf(), clips)));
+                }
             }
         }
     }
@@ -878,8 +904,8 @@ pub(super) fn cell_graphics(ft: &designcraft_compose::FrameText, xf: Affine) -> 
 /// Whether the cells that clip an anchored object (`clips`, from [`anchored_objects`]) hide it
 /// entirely, as they hide a nested table's object outside its container cell: the export leaves
 /// it out.
-fn hidden_by_cells(clips: &[BezPath]) -> bool {
-    clips.iter().map(|p| p.bounding_box()).reduce(|a, b| a.intersect(b)).is_some_and(|r| r.area() <= 0.0)
+fn hidden_by_cells(clips: &[Clip]) -> bool {
+    clips.iter().map(|(r, xf)| xf.transform_rect_bbox(*r)).reduce(|a, b| a.intersect(b)).is_some_and(|r| r.area() <= 0.0)
 }
 
 /// The top-level items the export draws on spread `si`, back to front, each with its parent's
@@ -921,12 +947,12 @@ pub(super) fn drawn_graphic(it: &Item, g: &designcraft_doc::Graphic, doc: &Docum
 /// index among the story's objects, and the outlines (spread space, outermost first) of the
 /// cells that clip it: the cells around it with Clip Contents to Cell, and the container cells of
 /// the nested tables it sits in, which clip those tables' text.
-fn anchored_objects(ft: &designcraft_compose::FrameText, xf: Affine) -> Vec<(&Item, Affine, Option<usize>, Vec<BezPath>)> {
+fn anchored_objects(ft: &designcraft_compose::FrameText, xf: Affine) -> Vec<(&Item, Affine, Option<usize>, Vec<Clip>)> {
     let mut out = Vec::new();
     // Each frame carries the outline of the cell it is the text of (`container`): the tables
     // nested in it, with what is anchored in their cells, show only inside that cell, as the
     // screen draws them.
-    let mut pending: Vec<(&designcraft_compose::FrameText, Affine, bool, Vec<BezPath>, Option<BezPath>)> = vec![(ft, xf, true, Vec::new(), None)];
+    let mut pending: Vec<(&designcraft_compose::FrameText, Affine, bool, Vec<Clip>, Option<Clip>)> = vec![(ft, xf, true, Vec::new(), None)];
     while let Some((frame, transform, own, clips, container)) = pending.pop() {
         for object in &frame.objects {
             out.push((&object.object.item, transform * Affine::translate(object.origin.to_vec2()), own.then_some(object.index), clips.clone()));
@@ -942,11 +968,9 @@ fn anchored_objects(ft: &designcraft_compose::FrameText, xf: Affine) -> Vec<(&It
             if let Some(frame) = cell.text.frames.first() {
                 // Clip Contents to Cell clips the cell's anchored objects as it clips its text,
                 // inside the clips of the cells around it.
-                let outline = transform * cell.rect.to_path(0.1);
+                let outline = (cell.rect, transform);
                 let mut clips = table_clips.clone();
-                if cell.clip_contents {
-                    clips.push(outline.clone());
-                }
+                clips.extend(cell.clip_contents.then_some(outline));
                 pending.push((frame, transform * cell.text_xf(), false, clips, Some(outline)));
             }
         }

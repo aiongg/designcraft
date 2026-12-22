@@ -2,7 +2,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use designcraft_doc::{Asset, AssetId, Document};
+use designcraft_doc::{Asset, AssetId, Document, Unavailable};
 use designcraft_pdf::{PdfOptions, Place, PlacedImage};
 use serde_json::{Value, json};
 
@@ -37,20 +37,26 @@ pub(crate) struct MissingLink {
 }
 
 impl MissingLink {
+    pub(crate) fn asset(&self) -> AssetId {
+        self.asset
+    }
+
+    /// The pixels of what is drawn in its place.
+    pub(super) fn pixels(&self) -> Option<(u32, u32)> {
+        match self.used {
+            Used::Skipped => None,
+            Used::Preview { pixels, .. } => Some(pixels),
+        }
+    }
+
     /// The page's name, or `parent A-Parent`.
     pub(super) fn page(&self) -> &str {
         &self.page
     }
 
-    fn shown_path(&self) -> String {
-        let Some(path) = &self.path else { return String::new() };
-        let long = path.chars().count().saturating_sub(MAX_SHOWN_PATH);
-        if long == 0 { format!(" ({path})") } else { format!(" (…{})", path.chars().skip(long).collect::<String>()) }
-    }
-
     /// What the export says of it.
     pub(crate) fn warning(&self) -> String {
-        let (name, place, path) = (&self.name, &self.place, self.shown_path());
+        let (name, place, path) = (&self.name, &self.place, shown_path(self.path.as_deref()));
         match self.used {
             Used::Skipped => format!("image `{name}` on {place} is missing{path} and was skipped."),
             Used::Preview { pixels: (w, h), ppi } => {
@@ -58,11 +64,6 @@ impl MissingLink {
                 format!("image `{name}` on {place}: the linked file was not found{path}; its preview was used ({w} x {h} px{ppi}).")
             }
         }
-    }
-
-    /// What a package without a PDF says of it.
-    pub(crate) fn package_warning(&self) -> String {
-        format!("image `{}` on {}: the linked file was not found{}, so it isn't in the package.", self.name, self.place, self.shown_path())
     }
 
     /// Its entry in a result's `missingLinks`: `{name, path, page, used, ppi?}`.
@@ -78,11 +79,18 @@ impl MissingLink {
     }
 }
 
-/// Whether `a`'s file isn't where its link says, or the document never had its bytes. Only asks
-/// the file system whether the file is there.
+/// ` (path)`, a long path cut to its end.
+fn shown_path(path: Option<&str>) -> String {
+    let Some(path) = path else { return String::new() };
+    let long = path.chars().count().saturating_sub(MAX_SHOWN_PATH);
+    if long == 0 { format!(" ({path})") } else { format!(" (…{})", path.chars().skip(long).collect::<String>()) }
+}
+
+/// Whether `a`'s file isn't where its link says or can't be opened, or the document never had its bytes. The file isn't
+/// read.
 fn not_found(a: &Asset) -> bool {
     match a.data.linked_source() {
-        Some(source) => !crate::asset_io::candidates(source).iter().any(crate::io::is_file),
+        Some(source) => !crate::asset_io::candidates(source).iter().any(|path| crate::io::is_file(path) && crate::io::open(path).is_ok()),
         None => a.data.is_empty(),
     }
 }
@@ -102,12 +110,18 @@ fn used(a: &Asset, image: &PlacedImage) -> Used {
 
 /// The images that an export of `d` with `opts` draws without their file, page by page.
 /// `known` are images found missing already; the files of the others it draws are looked for.
-pub(crate) fn find(d: &Document, cache: &designcraft_compose::Cache, opts: &PdfOptions, known: &HashSet<AssetId>) -> Result<Vec<MissingLink>> {
+pub(crate) fn find(
+    d: &Document,
+    cache: &designcraft_compose::Cache,
+    opts: &PdfOptions,
+    known: &HashSet<AssetId>,
+    stop: &dyn Fn() -> bool,
+) -> Result<Vec<MissingLink>> {
     // Embedded images need no file: most documents without links have nothing to walk for.
     if !d.assets.values().any(|a| known.contains(&a.id) || a.data.is_linked() || a.data.is_empty()) {
         return Ok(Vec::new());
     }
-    Ok(among(d, &designcraft_pdf::placed_images(d, cache, opts).map_err(super::pdf_job::failure)?, known))
+    Ok(among(d, &designcraft_pdf::placed_images(d, cache, opts, stop).map_err(super::pdf_job::failure)?, known))
 }
 
 /// Where an image is, as a message says it, and as a page's name.
@@ -143,9 +157,9 @@ pub(super) fn images(missing: &[MissingLink]) -> usize {
 /// Puts in `r`, made by an export of `d` with `opts`, its missing images, and in its warnings the
 /// pages they are on. The writer warns once per file, and not at all for an image in an area that was
 /// flattened or drawn as a picture.
-pub(super) fn report(d: &Document, cache: &designcraft_compose::Cache, opts: &PdfOptions, r: &mut PrintPdf) -> Result<()> {
+pub(super) fn report(d: &Document, cache: &designcraft_compose::Cache, opts: &PdfOptions, r: &mut PrintPdf, stop: &dyn Fn() -> bool) -> Result<()> {
     let known: HashSet<AssetId> = r.not_found.iter().map(|(id, _)| *id).collect();
-    let missing = find(d, cache, opts, &known)?;
+    let missing = find(d, cache, opts, &known, stop)?;
     if missing.is_empty() {
         return Ok(());
     }
@@ -166,7 +180,37 @@ pub(crate) fn values(missing: &[MissingLink]) -> Value {
     missing.iter().map(MissingLink::value).collect()
 }
 
-/// [`values`] of a package without a PDF, which draws nothing in their place.
-pub(crate) fn package_values(missing: &[MissingLink]) -> Value {
-    missing.iter().map(|m| json!({"name": m.name, "path": m.path, "page": m.page, "used": "none"})).collect()
+/// The used files `left_out`, which couldn't be copied out of `d`: one warning and `missingLinks` entry for every page an
+/// image is on, or one for a file no page shows (a hidden image, a video). `so`: what follows from it.
+pub(crate) fn not_copied(
+    d: &Document,
+    cache: &designcraft_compose::Cache,
+    left_out: &[(AssetId, Unavailable)],
+    so: &str,
+) -> Result<Vec<(AssetId, String, Value)>> {
+    if left_out.is_empty() {
+        return Ok(Vec::new());
+    }
+    let images = designcraft_pdf::placed_images(d, cache, &PdfOptions::default(), &|| false).map_err(super::pdf_job::failure)?;
+    let mut out = Vec::new();
+    for (id, why) in left_out {
+        let Some(a) = d.assets.get(id) else { continue };
+        let why = match why {
+            Unavailable::TooLarge => "the linked file is too large to read",
+            _ => "the linked file was not found",
+        };
+        let path = shown_path(a.link.as_deref());
+        let entry = |page: Option<&str>| json!({"name": a.name, "path": a.link, "page": page, "used": "none"});
+        let mut on: Vec<Place> = images.iter().filter(|i| i.asset == *id).map(|i| i.place).collect();
+        // One entry a page, whatever layers its placements there show.
+        on.dedup();
+        for at in &on {
+            let (place, page) = place(d, *at);
+            out.push((*id, format!("image `{}` on {place}: {why}{path}, so {so}.", a.name), entry(Some(&page))));
+        }
+        if on.is_empty() {
+            out.push((*id, format!("`{}`: {why}{path}, so {so}.", a.name), entry(None)));
+        }
+    }
+    Ok(out)
 }

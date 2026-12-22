@@ -652,3 +652,22 @@ fn a_package_whose_pdf_has_no_page_left_writes_nothing() {
     assert!(e.contains("hidden spread"), "{e}");
     assert!(names(dir.path()).is_empty());
 }
+
+#[test]
+fn an_estimate_says_that_the_file_misses_its_standard() {
+    let mut s = session(1);
+    let logo = designcraft_engine::cmd::base64_encode(&interpolating_pdf());
+    s.execute("file.place", &json!({"base64": logo, "name": "logo.pdf", "x": 72, "y": 300})).unwrap();
+    for (standard, choice) in [("x4", "cancel"), ("a2b", "warn")] {
+        let p = json!({"standard": standard, "onStandardFailure": choice});
+        assert!(s.execute("file.exportPdf", &p).is_err());
+        let r = s.execute("file.exportCheck", &json!({"standard": standard, "onStandardFailure": choice, "estimate": true})).unwrap();
+        assert_eq!(r["ready"], false, "{standard}: {r}");
+    }
+    // Asked to warn, it warns, and without an estimate the check says that it can't know.
+    let r = s.execute("file.exportCheck", &json!({"standard": "x4", "estimate": true})).unwrap();
+    let about = |r: &Value, severity: &str| r["items"].as_array().unwrap().iter().any(|i| i["id"] == "standard.issues" && i["severity"] == severity);
+    assert!(r["ready"] == true && about(&r, "warning"), "{r}");
+    let r = s.execute("file.exportCheck", &json!({"standard": "x4"})).unwrap();
+    assert!(r["ready"] == true && about(&r, "info") && !about(&r, "warning"), "{r}");
+}

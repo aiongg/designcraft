@@ -153,6 +153,79 @@ fn a_missing_image_is_a_warning_for_every_page_it_is_on() {
     assert!(warnings(&r).contains("on page 2") && warnings(&r).contains("skipped"), "{}", warnings(&r));
 }
 
+/// Page 3's image starts at the spine: page 2 shows nothing of it.
+#[test]
+fn a_missing_image_beside_a_page_is_not_on_it() {
+    let dir = Dir::new("beside");
+    let file = dir.0.join("art.png");
+    let (mut s, _) = linked_in(&json!({"pages": 3, "facingPages": true}), &file, &png(40, 20, false));
+    let mut art = placed(&s);
+    s.edit(|d, _| {
+        Arc::make_mut(&mut d.spreads[0]).items = Default::default();
+        Ok(())
+    })
+    .unwrap();
+    let right = s.doc().unwrap().doc.spreads[1].pages[1].x;
+    art.xf = designcraft_geom::Affine::translate((right - art.bounds().x0, 0.0)) * art.xf;
+    put(&mut s, &art, Some(1));
+    std::fs::remove_file(&file).unwrap();
+    let r = s.execute("file.exportPdf", &json!({"pages": "2"})).unwrap();
+    assert_eq!(places(&r), [], "{r}");
+    assert_eq!(s.execute("file.exportCheck", &json!({"pages": "2"})).unwrap()["ready"], true);
+    let r = s.execute("file.exportPdf", &json!({"pages": "2-3", "separateFiles": true, "dryRun": true})).unwrap();
+    assert_eq!(places(&r), [("3", "preview")], "{r}");
+}
+
+/// Both pages show some of it, in one file or two.
+#[test]
+fn a_missing_image_over_the_spine_is_on_both_pages() {
+    let dir = Dir::new("spine");
+    let file = dir.0.join("art.png");
+    let (mut s, _) = linked_in(&json!({"pages": 3, "facingPages": true}), &file, &png(40, 20, false));
+    let mut art = placed(&s);
+    s.edit(|d, _| {
+        Arc::make_mut(&mut d.spreads[0]).items = Default::default();
+        Ok(())
+    })
+    .unwrap();
+    let right = s.doc().unwrap().doc.spreads[1].pages[1].x;
+    art.xf = designcraft_geom::Affine::translate((right - 30.0 - art.bounds().x0, 0.0)) * art.xf;
+    put(&mut s, &art, Some(1));
+    std::fs::remove_file(&file).unwrap();
+    for separate in [false, true] {
+        let r = s.execute("file.exportPdf", &json!({"pages": "2-3", "separateFiles": separate, "dryRun": true})).unwrap();
+        assert_eq!(places(&r), [("2", "preview"), ("3", "preview")], "separate {separate}: {r}");
+    }
+}
+
+/// Whichever pages its PDF has.
+#[test]
+fn a_package_names_every_missing_file_whatever_its_pdf_shows() {
+    let dir = Dir::new("package-range");
+    let file = dir.0.join("art.png");
+    let (mut s, _) = linked_in(&json!({"pages": 2, "facingPages": false}), &file, &png(40, 20, false));
+    std::fs::remove_file(&file).unwrap();
+    let out = dir.0.join("out").to_string_lossy().into_owned();
+    let r = s.execute("file.package", &json!({"dir": out, "idml": false, "pdf": {"pages": "2"}})).unwrap();
+    assert!(r["missingLinks"].as_array().unwrap().iter().any(|m| m["name"] == "art.png"), "{r}");
+    assert!(warnings(&r).contains("art.png"), "{r}");
+}
+
+#[cfg(unix)]
+#[test]
+fn the_check_and_the_export_agree_on_a_file_that_cannot_be_read() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = Dir::new("unreadable");
+    let file = dir.0.join("art.png");
+    let (mut s, _) = linked_session(&file, &png(40, 20, false));
+    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0)).unwrap();
+    if std::fs::read(&file).is_ok() {
+        return;
+    } // root
+    let missing = !places(&s.execute("file.exportPdf", &json!({})).unwrap()).is_empty();
+    assert_eq!(s.execute("file.exportCheck", &json!({})).unwrap()["ready"], !missing);
+}
+
 /// An image that is hidden, set not to print or off the page isn't in the file.
 #[test]
 fn a_missing_image_the_export_leaves_out_is_no_warning() {
