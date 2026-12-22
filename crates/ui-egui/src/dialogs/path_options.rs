@@ -134,7 +134,7 @@ struct NoNumber(&'static str);
 
 impl NoNumber {
     fn message(&self, lang: &str) -> String {
-        let caption = NUMBERS.iter().find(|(key, _)| *key == self.0).map_or(self.0, |(_, caption)| tr(lang, *caption));
+        let caption = NUMBERS.iter().find(|(key, _)| *key == self.0).map_or(self.0, |(_, caption)| tr(lang, caption));
         tr(lang, "Enter a number in {field}.").replace("{field}", caption.trim_end_matches([':', '：', ' ']))
     }
 }

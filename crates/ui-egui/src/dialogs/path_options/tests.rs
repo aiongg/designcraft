@@ -4,7 +4,7 @@ use designcraft_doc::{ItemId, PathAlign, PathEffect, PathType};
 use egui::accesskit::Role;
 use egui::{Key, Modifiers};
 use egui_kittest::Harness;
-use egui_kittest::kittest::{NodeT as _, Queryable as _};
+use egui_kittest::kittest::Queryable as _;
 use serde_json::{Value, json};
 
 use super::super::table_layout_kit as kit;
