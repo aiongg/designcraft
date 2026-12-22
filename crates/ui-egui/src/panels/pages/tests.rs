@@ -975,7 +975,7 @@ mod framework_path {
     /// Numbering & Section Options from a page's menu is for the page that was right-clicked, not the page in view.
     #[test]
     fn the_page_menu_section_options_are_for_the_page_clicked() {
-        let mut h = open(app_with(4, false), vec2(300.0, 700.0));
+        let mut h = open(app_with(4, false), vec2(300.0, 1000.0));
         assert_eq!(crate::canvas::current_page(h.state()), Some(0), "the first page is in view");
         right_click(&mut h, "Page 3");
         click(&mut h, "Numbering & Section Options…");
