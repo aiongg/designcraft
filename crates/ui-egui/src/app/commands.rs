@@ -64,6 +64,7 @@ impl DesignApp {
         Self::ask_paste_profiles(id, &mut params, !self.in_control);
         let r = self.session.execute(id, &params).map_err(|e| e.to_string());
         self.after_engine();
+        self.announce_place_command(id, r.is_ok());
         if self.ask_paste_question(id, &params, &r, dropped) {
             return r;
         }
@@ -263,6 +264,12 @@ impl DesignApp {
             None => said.to_owned(),
         };
         self.status_announced(said);
+    }
+
+    fn announce_place_command(&self, id: &str, ok: bool) {
+        if ok && matches!(id, "place.cycle" | "place.skip" | "place.cancel") {
+            canvas::announce_loaded_cursor(self);
+        }
     }
 
     /// A Start Row change from a shortcut happens away from focus: say it in the status bar.

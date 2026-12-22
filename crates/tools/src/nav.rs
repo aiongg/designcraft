@@ -106,8 +106,9 @@ impl Tool for ZoomTool {
     }
 }
 
-/// The loaded place cursor: click places at actual size, drag draws the frame, click on an empty
-/// frame places into it, click on a table cell places into the cell.
+/// The loaded place cursor: click places at actual size (or a column-width text frame), drag draws
+/// the frame, click on an eligible frame places into it, click with an image on a table cell places
+/// into the cell.
 #[derive(Default)]
 pub struct PlaceGun {
     start: Option<Point>,
@@ -148,8 +149,11 @@ impl Tool for PlaceGun {
                 let Some(a) = self.start.take() else { return vec![] };
                 let click = (ev.pos - a).hypot() < cx.tol(3.0);
                 // A click on a table cell places into the cell; a drag from one draws a frame on
-                // the page as anywhere else.
-                if click && let Some(cell) = cell_drop_at(cx, a) {
+                // the page as anywhere else. A cell takes no loaded text.
+                if click
+                    && !matches!(cx.loaded, Some(crate::LoadedCursor::Text))
+                    && let Some(cell) = cell_drop_at(cx, a)
+                {
                     return vec![Action::Exec(
                         "place.drop".into(),
                         json!({"story": cell.story.0, "table": cell.table, "row": cell.row, "col": cell.col, "pos": cell.pos}),
@@ -157,18 +161,29 @@ impl Tool for PlaceGun {
                 }
                 let Some((sr, sa)) = cx.layout.spread_at(a) else { return vec![] };
                 let b = cx.layout.to_spread(sr, ev.pos);
-                if click
-                    && let Some((_, id)) = cx.hit(a)
-                    && cx.doc.item(id).is_some_and(|i| i.path.encloses_area() && i.takes_graphic())
-                {
-                    return vec![Action::Exec("place.drop".into(), json!({"frame": id.0}))];
-                }
-                // Under the drag threshold it's a click, as the overlay shows: actual size there
-                // (the next queued image, with several loaded).
                 if click {
-                    return vec![Action::Exec("place.drop".into(), json!({"spread": crate::spread_json(sr), "x": sa.x, "y": sa.y}))];
+                    let frame = match cx.loaded {
+                        Some(crate::LoadedCursor::Text) => cx.hit_text_frame(a).or_else(|| cx.hit(a)).map(|(_, id)| id),
+                        Some(crate::LoadedCursor::Graphic(_)) | None => {
+                            cx.hit(a).and_then(|(_, id)| cx.doc.item(id).is_some_and(|i| i.path.encloses_area() && i.takes_graphic()).then_some(id))
+                        }
+                    };
+                    let mut params = serde_json::Map::new();
+                    if let Some(id) = frame {
+                        params.insert("frame".into(), json!(id.0));
+                    } else {
+                        // Under the drag threshold it's a click, as the overlay shows: actual size or
+                        // column-width frame there.
+                        params.insert("spread".into(), crate::spread_json(sr));
+                        params.insert("x".into(), json!(sa.x));
+                        params.insert("y".into(), json!(sa.y));
+                    }
+                    if matches!(cx.loaded, Some(crate::LoadedCursor::Text)) && ev.mods.shift {
+                        params.insert("autoflow".into(), json!(true));
+                    }
+                    return vec![Action::Exec("place.drop".into(), serde_json::Value::Object(params))];
                 }
-                // Arrow keys during the drag set a grid: the queued images fill its cells. A drag
+                // Arrow keys during the drag set a grid: the queued items fill its cells. A drag
                 // too small for the grid's cells places one frame instead, as the overlay shows.
                 let r = designcraft_geom::Rect::from_points(sa, b);
                 if !grid_cells(r, self.columns, self.rows, self.column_gutter, self.row_gutter).is_empty() {
@@ -185,12 +200,36 @@ impl Tool for PlaceGun {
                     }
                     return vec![Action::Exec("place.grid".into(), params)];
                 }
-                // The frame the drag drew: at the graphic's proportions from where it started.
-                let r = cx.loaded.map_or_else(|| designcraft_geom::Rect::from_points(sa, b), |size| proportional(sa, b, size).0);
-                vec![Action::Exec(
-                    "place.drop".into(),
-                    json!({"spread": crate::spread_json(sr), "x": sa.x, "y": sa.y, "rect": [r.x0, r.y0, r.x1, r.y1]}),
-                )]
+                match cx.loaded {
+                    Some(crate::LoadedCursor::Text) => {
+                        let (sr, r) = crate::thread::drag_frame(cx, a, ev.pos).map_or((sr, r), |(sr, r, _)| (sr, r));
+                        let mut params = json!({"spread": crate::spread_json(sr), "x": sa.x, "y": sa.y});
+                        if r.width() > PLACE_DRAG_MIN
+                            && r.height() > PLACE_DRAG_MIN
+                            && let Some(o) = params.as_object_mut()
+                        {
+                            o.insert("rect".into(), json!([r.x0, r.y0, r.x1, r.y1]));
+                        }
+                        if ev.mods.shift
+                            && let Some(o) = params.as_object_mut()
+                        {
+                            o.insert("autoflow".into(), json!(true));
+                        }
+                        vec![Action::Exec("place.drop".into(), params)]
+                    }
+                    Some(crate::LoadedCursor::Graphic(size)) => {
+                        // The frame the drag drew: at the graphic's proportions from where it started.
+                        let r = proportional(sa, b, size).0;
+                        vec![Action::Exec(
+                            "place.drop".into(),
+                            json!({"spread": crate::spread_json(sr), "x": sa.x, "y": sa.y, "rect": [r.x0, r.y0, r.x1, r.y1]}),
+                        )]
+                    }
+                    None => vec![Action::Exec(
+                        "place.drop".into(),
+                        json!({"spread": crate::spread_json(sr), "x": sa.x, "y": sa.y, "rect": [r.x0, r.y0, r.x1, r.y1]}),
+                    )],
+                }
             }
             _ => vec![],
         }
@@ -200,7 +239,7 @@ impl Tool for PlaceGun {
     }
     fn key(&mut self, cx: &ToolContext, key: crate::ToolKey, mods: Mods) -> Vec<Action> {
         use crate::ToolKey;
-        // Escape drops the current image and loads the next; `place.cancel` clears them all. With
+        // Escape drops the current item and loads the next; `place.cancel` clears them all. With
         // nothing loaded there is nothing to drop: Escape only leaves the tool.
         if key == ToolKey::Escape {
             self.start = None;
@@ -233,7 +272,7 @@ impl Tool for PlaceGun {
             }
             return vec![Action::Handled];
         }
-        // Between drags the arrows cycle the loaded images, and don't nudge the selection.
+        // Between drags the arrows cycle the loaded items, and don't nudge the selection.
         let dir = match key {
             ToolKey::Right | ToolKey::Down => 1,
             ToolKey::Left | ToolKey::Up => -1,
@@ -248,13 +287,13 @@ impl Tool for PlaceGun {
         let Some(a) = self.start else {
             // Hovering with an image loaded: the dashed outline of the cell a click places into,
             // so the target shows by its outline as well as its colour.
-            let (Some(_), Some(h)) = (cx.loaded, self.hover) else { return vec![] };
+            let (Some(crate::LoadedCursor::Graphic(_)), Some(h)) = (cx.loaded, self.hover) else { return vec![] };
             return cell_drop_at(cx, h)
                 .map(|cell| vec![crate::Overlay::Path { path: cell.outline, role: crate::OverlayRole::PlaceTarget, dashed: true }])
                 .unwrap_or_default();
         };
-        // Under the drag threshold the release is a click (actual size where it was pressed):
-        // no frame is drawn yet, the loaded cursor shows what lands.
+        // Under the drag threshold the release is a click: no frame is drawn yet, the loaded cursor
+        // shows what lands.
         let click = (self.cur - a).hypot() < cx.tol(3.0);
         // A grid draws its cells; one too small for them falls back to the single frame, as the
         // release does. The cells are the release's, worked out on the spread: on a rotated spread
@@ -275,33 +314,69 @@ impl Tool for PlaceGun {
                     .collect();
             }
         }
-        let Some(size) = cx.loaded else {
+        let Some(loaded) = cx.loaded else {
             return vec![crate::Overlay::Marquee(designcraft_geom::Rect::from_points(a, self.cur))];
         };
         if click {
             return vec![];
         }
-        // As InDesign: the frame the graphic will fill, and its scale beside the pointer.
-        let (r, k) = drawn_frame(a, self.cur, size);
-        let pct = format!("{:.2}%", k * 100.0);
-        vec![
-            crate::Overlay::Marquee(r),
-            crate::Overlay::Measure {
-                p: self.cur,
-                text: format!(
-                    "X: {pct}
+        match loaded {
+            crate::LoadedCursor::Graphic(size) => {
+                // As InDesign: the frame the graphic will fill, and its scale beside the pointer.
+                let (r, k) = drawn_frame(a, self.cur, size);
+                let pct = format!("{:.2}%", k * 100.0);
+                vec![
+                    crate::Overlay::Marquee(r),
+                    crate::Overlay::Measure {
+                        p: self.cur,
+                        text: format!(
+                            "X: {pct}
 Y: {pct}"
-                ),
-            },
-        ]
+                        ),
+                    },
+                ]
+            }
+            crate::LoadedCursor::Text => {
+                let Some((sr, r, guides)) = crate::thread::drag_frame(cx, a, self.cur) else {
+                    return vec![crate::Overlay::Marquee(designcraft_geom::Rect::from_points(a, self.cur))];
+                };
+                let shown = if r.width() > PLACE_DRAG_MIN && r.height() > PLACE_DRAG_MIN {
+                    r
+                } else {
+                    crate::thread::click_frame_rect(cx.doc, sr, cx.layout.to_spread(sr, a)).unwrap_or(r)
+                };
+                let canvas_rect = designcraft_geom::Rect::from_points(
+                    cx.layout.to_canvas(sr, Point::new(shown.x0, shown.y0)),
+                    cx.layout.to_canvas(sr, Point::new(shown.x1, shown.y1)),
+                );
+                let mut out = Vec::with_capacity(guides.len() + 2);
+                out.push(crate::Overlay::Marquee(canvas_rect));
+                out.extend(guides);
+                out.push(crate::Overlay::Measure {
+                    p: self.cur,
+                    text: format!(
+                        "W: {}\nH: {}",
+                        designcraft_geom::format_measure(shown.width(), cx.doc.settings.horizontal_units),
+                        designcraft_geom::format_measure(shown.height(), cx.doc.settings.vertical_units)
+                    ),
+                });
+                out
+            }
+        }
     }
     fn cursor(&self, cx: &ToolContext, _p: Point, _m: Mods) -> Cursor {
-        // Drawing the frame: the crosshair (the loaded graphic's thumbnail would hide the frame).
+        // Drawing the frame: the crosshair (the loaded cursor preview would hide the frame).
         // Under the drag threshold no frame is drawn yet (the release is a click), so the
-        // thumbnail stays, as the overlay does. With no graphic loaded there's no thumbnail to
+        // loaded cursor stays, as the overlay does. With nothing loaded there's nothing to
         // show: the crosshair throughout.
         let drawing = cx.loaded.is_none() || self.start.is_some_and(|a| (self.cur - a).hypot() >= cx.tol(3.0));
-        if drawing { Cursor::Crosshair } else { Cursor::LoadedGraphic }
+        if drawing {
+            return Cursor::Crosshair;
+        }
+        match cx.loaded {
+            Some(crate::LoadedCursor::Text) => Cursor::LoadedText,
+            Some(crate::LoadedCursor::Graphic(_)) | None => Cursor::LoadedGraphic,
+        }
     }
 }
 
