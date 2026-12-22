@@ -115,8 +115,8 @@ pub(super) fn ungroup(app: &mut DesignApp, name: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// `swatch.renameColorGroup`: the group's row stays selected, and folded if it was, under the new name. The old name keeps
-/// its state too, for Undo.
+/// `swatch.renameColorGroup`: the group's row stays selected, with the keyboard on it, and folded if it was, under the new
+/// name. The old name keeps its state too, for Undo.
 pub(crate) fn rename(app: &mut DesignApp, name: &str, to: &str) -> Result<Value, String> {
     let done = app.run("swatch.renameColorGroup", json!({"name": name, "to": to}))?;
     let now = done["name"].as_str().unwrap_or(name);
@@ -128,15 +128,13 @@ pub(crate) fn rename(app: &mut DesignApp, name: &str, to: &str) -> Result<Value,
     }
     let (_, doc) = shown(app);
     let list = app.ui.lists.swatches.of(doc);
+    list.rename(&RowKey::Group(name.to_owned()), RowKey::Group(now.to_owned()));
     for key in list.keys().to_vec() {
-        let next = match &key {
-            RowKey::Group(held) if held == name => RowKey::Group(now.to_owned()),
-            RowKey::Swatch { group: Some(held), name: swatch } if held == name => {
-                RowKey::Swatch { group: Some(now.to_owned()), name: swatch.clone() }
-            }
-            _ => continue,
-        };
-        list.rename(&key, next);
+        if let RowKey::Swatch { group: Some(held), name: swatch } = &key
+            && held == name
+        {
+            list.rename(&key, RowKey::Swatch { group: Some(now.to_owned()), name: swatch.clone() });
+        }
     }
     let text = with_name(tr(&app.ui.language, "Renamed color group to {name}."), now);
     app.status_announced(text);

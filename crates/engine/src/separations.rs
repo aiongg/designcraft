@@ -423,11 +423,17 @@ mod tests {
         assert!(tint(&sheet, "Silver", 350.0, 450.0) > 250);
     }
 
-    /// The plates carry a mixed ink's own percentages, no plate is named after it, and what they
-    /// composite to is the colour the canvas shows.
+    /// The plates carry a mixed ink's own percentages and no plate is named after it. On screen and in
+    /// the composite it looks like its inks laid over each other, each as a box of that ink alone
+    /// looks there. (The two differ for a tint of any spot: the composite runs from paper to the solid
+    /// in a straight Lab line, the canvas scales the swatch's CMYK values.)
     #[test]
-    fn a_mixed_ink_is_on_its_inks_plates_and_composites_to_its_colour_on_screen() {
+    fn a_mixed_ink_is_on_its_inks_plates_and_looks_like_its_inks_laid_over_each_other() {
         let mut s = document();
+        let filled = |s: &mut Session, rect: [i32; 4], swatch: &str, tint: f64| {
+            let id = s.execute("frame.create", &json!({"rect": rect})).unwrap()["id"].clone();
+            s.execute("object.fill", &json!({"swatch": swatch, "tint": tint, "ids": [id]})).unwrap();
+        };
         s.execute("swatch.create", &json!({"name": "Navy", "spot": true, "color": {"c": 100, "m": 70, "y": 0, "k": 40}})).unwrap();
         for (cyan, black, gold, navy) in [(20, 0, 50, 0), (0, 0, 30, 60), (70, 10, 100, 5), (5, 40, 0, 25)] {
             let parts = json!([
@@ -438,8 +444,18 @@ mod tests {
             ]);
             let name =
                 s.execute("swatch.create", &json!({"name": "Mix", "mixedInk": {"parts": parts}})).unwrap()["name"].as_str().unwrap().to_string();
-            let id = s.execute("frame.create", &json!({"rect": [300, 400, 400, 500]})).unwrap()["id"].clone();
-            s.execute("object.fill", &json!({"swatch": name, "ids": [id]})).unwrap();
+            let process = s
+                .execute("swatch.create", &json!({"name": "Process", "color": {"c": cyan, "m": 0, "y": 0, "k": black}}))
+                .unwrap()["name"]
+                .as_str()
+                .unwrap()
+                .to_string();
+            // Each ink alone, on the right of the page.
+            let alone = [(process.as_str(), 1.0, 120.0), ("Gold", f64::from(gold) / 100.0, 270.0), ("Navy", f64::from(navy) / 100.0, 450.0)];
+            filled(&mut s, [300, 400, 400, 500], &name, 1.0);
+            for (swatch, tint, y) in alone {
+                filled(&mut s, [450, y as i32 - 50, 550, y as i32 + 50], swatch, tint);
+            }
             let sheet = sheet(&s);
             assert!(!sheet.inks().iter().any(|(n, _)| n.starts_with("Mix")), "{:?}", sheet.inks());
             for (ink, percent) in [("Cyan", cyan), ("Magenta", 0), ("Yellow", 0), ("Black", black), ("Gold", gold), ("Navy", navy)] {
@@ -448,9 +464,22 @@ mod tests {
             }
             let img = sheet.image(&[], None);
             let k = f64::from(sheet.plates.dpi) / 72.0;
-            let i = (((450.0 - sheet.area.y0) * k) as usize * sheet.plates.width as usize + ((350.0 - sheet.area.x0) * k) as usize) * 4;
-            let shown = s.doc().unwrap().doc.resolve_color(&name, 1.0).unwrap().to_rgba8(1.0);
-            assert!(shown.iter().zip(&img[i..i + 4]).all(|(a, b)| a.abs_diff(*b) <= 2), "on screen {shown:?}, as plates {:?}", &img[i..i + 4]);
+            let plates = |x: f64, y: f64| {
+                let i = (((y - sheet.area.y0) * k) as usize * sheet.plates.width as usize + ((x - sheet.area.x0) * k) as usize) * 4;
+                [img[i], img[i + 1], img[i + 2]]
+            };
+            let screen = |swatch: &str, tint: f64| {
+                let [r, g, b, _] = s.doc().unwrap().doc.resolve_color(swatch, tint as f32).unwrap().to_rgba8(1.0);
+                [r, g, b]
+            };
+            let laid_over = |inks: [[u8; 3]; 3]| {
+                inks.iter().fold([1.0; 3], |under: [f64; 3], ink| [0, 1, 2].map(|j| under[j] * f64::from(ink[j]) / 255.0)).map(|v| v * 255.0)
+            };
+            let near = |a: [u8; 3], b: [f64; 3]| a.iter().zip(b).all(|(a, b)| (f64::from(*a) - b).abs() <= 2.0);
+            let (mix, inks) = (screen(&name, 1.0), laid_over(alone.map(|(swatch, tint, _)| screen(swatch, tint))));
+            assert!(near(mix, inks), "on screen {mix:?}, its inks {inks:?}");
+            let (mix, inks) = (plates(350.0, 450.0), laid_over(alone.map(|(_, _, y)| plates(500.0, y))));
+            assert!(near(mix, inks), "as plates {mix:?}, its inks {inks:?}");
         }
     }
 

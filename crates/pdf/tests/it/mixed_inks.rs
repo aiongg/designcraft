@@ -1,7 +1,7 @@
 //! Mixed inks in an exported PDF: a fill and a gradient stop name the inks they print with.
 use craft_pdf::syntax::{
     Pdf,
-    object::{Array, Dict, Name},
+    object::{Array, Dict, Name, Object},
 };
 use designcraft_color::{Color, ColorType, Gradient, GradientKind, GradientStop, InkPart, InkRef, MixedInk, ProcessInk, Swatch, SwatchValue};
 use designcraft_compose::Cache;
@@ -47,29 +47,27 @@ fn fill_of(d: &Document, options: &PdfOptions) -> (Vec<String>, Vec<f32>) {
     let report = export_pdf_with_report(d, &Cache::new(), &PdfOptions { compress: false, ..options.clone() }).unwrap();
     let pdf = Pdf::new(report.bytes).unwrap();
     let page = &pdf.pages()[0];
-    let content = String::from_utf8_lossy(page.page_stream().unwrap()).into_owned();
-    let (mut names, mut numbers, mut found) = (Vec::new(), Vec::new(), None);
-    for token in content.split_ascii_whitespace() {
-        match token {
-            "k" | "rg" | "g" => found = Some((vec![token.to_string()], std::mem::take(&mut numbers))),
-            "cs" => {
-                let space_name: &String = names.last().expect("a color space's name");
-                let array = page.resources().color_spaces.get::<Array<'_>>(space_name.as_bytes());
+    let mut found = None;
+    let mut ops = page.operations();
+    while let Some(op) = ops.next() {
+        let operator: &[u8] = op.operator;
+        let numbers = || op.operands().cloned().filter_map(Object::into_f32).collect::<Vec<f32>>();
+        match operator {
+            b"k" | b"rg" | b"g" => found = Some((vec![String::from_utf8_lossy(operator).into_owned()], numbers())),
+            b"cs" => {
+                let name = op.operands().last().cloned().and_then(Object::into_name).expect("a color space's name");
+                let array = page.resources().color_spaces.get::<Array<'_>>(name.as_ref());
                 found = Some((array.map(|a| space(&a).1).unwrap_or_default(), Vec::new()));
             }
-            "scn" | "sc" => {
+            b"scn" | b"sc" => {
                 if let Some((_, values)) = &mut found {
-                    *values = std::mem::take(&mut numbers);
+                    *values = numbers();
                 }
             }
-            _ => match (token.parse::<f32>(), token.strip_prefix('/')) {
-                (Ok(v), _) => numbers.push(v),
-                (_, Some(name)) => names.push(name.to_string()),
-                _ => numbers.clear(),
-            },
+            _ => {}
         }
     }
-    found.unwrap_or_else(|| panic!("no fill in {content}"))
+    found.expect("the page has a fill")
 }
 
 fn near(got: &[f32], want: &[f32]) -> bool {
