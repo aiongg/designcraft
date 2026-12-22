@@ -12,8 +12,10 @@ pub(crate) use self::names::NamedList;
 use self::names::{ByName, Naming};
 pub(crate) use self::parent_acts::activate as activate_parent_command;
 #[cfg(test)]
-pub(crate) use self::selection::{select_parents, selected_parent, selected_parents};
-pub(crate) use self::selection::{explicit_selection, follow_parent, reconcile_selection, select_parent, select_parent_row, target_parent};
+pub(crate) use self::selection::{selected_parent, selected_parents};
+pub(crate) use self::selection::{
+    explicit_selection, follow_parent, reconcile_selection, select_parent, select_parent_row, select_parents, target_parent,
+};
 pub(super) use self::selection::{
     clear_page_selection, parent_selection, select_page_range, select_single_page, select_spread_pages, selected_pages, toggle_page_selection,
 };

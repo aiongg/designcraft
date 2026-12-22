@@ -73,13 +73,13 @@ pub(crate) fn explicit_selection(app: &DesignApp, doc: &designcraft_doc::Documen
     if indices.is_empty() { None } else { Some(indices) }
 }
 
-/// Selected 0-based page indices in the Pages panel; falls back to `[cur]` when no explicit
-/// selection is active (unless editing parents).
+/// Selected 0-based page indices in the Pages panel: the picked ones, else none while parents are selected or edited,
+/// else `[cur]`.
 pub(in crate::panels) fn selected_pages(app: &DesignApp, doc: &designcraft_doc::Document, cur: usize, editing_parents: bool) -> Vec<usize> {
     if let Some(indices) = explicit_selection(app, doc) {
         return indices;
     }
-    if !editing_parents && cur < doc.page_count() { vec![cur] } else { Vec::new() }
+    if !editing_parents && selected_parents(app).is_empty() && cur < doc.page_count() { vec![cur] } else { Vec::new() }
 }
 
 fn live_selection_ids(
@@ -321,8 +321,13 @@ fn store_parents(app: &mut DesignApp, picked: Selection<SpreadId>) {
 }
 
 /// Makes `picked` the selected parents of the active document. Picking any clears the page selection, and while parents
-/// are edited makes the lead the current parent.
+/// are edited makes the lead the current parent. Picking none leaves the current page unselected if it was, so that a
+/// click with Shift or Cmd goes on from what the panel showed.
 pub(in crate::panels) fn pick_parents(app: &mut DesignApp, picked: Selection<SpreadId>) {
+    let unset = app.session.active().is_some_and(|st| explicit_selection(app, &st.doc).is_none());
+    if unset && !selected_parents(app).is_empty() {
+        clear_page_selection(app);
+    }
     store_parents(app, picked);
     if let Some(lead) = picked_parents(app).lead {
         clear_page_selection(app);
@@ -335,9 +340,10 @@ pub(crate) fn select_parent(app: &mut DesignApp, id: Option<SpreadId>) {
     pick_parents(app, id.map_or_else(Selection::default, Selection::single));
 }
 
-/// Selects the parents `ids`, as a panel command does; the last is the lead.
+/// Selects the parents `ids`, as a panel command does; the last is the lead, and the focused row of the parents list.
 pub(crate) fn select_parents(app: &mut DesignApp, ids: Vec<SpreadId>) {
     let (lead, anchor) = (ids.last().copied(), ids.first().copied());
+    app.ui.pages_parent_focus = lead;
     pick_parents(app, Selection::new(ids, lead, anchor));
 }
 
@@ -371,7 +377,8 @@ pub(crate) fn select_parent_row(app: &mut DesignApp, id: SpreadId) {
 }
 
 /// Keeps the parents list in step with Edit Parents. While parents are edited and no pages are selected, the current
-/// parent's row is selected, so that it still is after they are left. Leaving them without a page picked leaves the page
+/// parent's row is selected, so that it still is after they are left, and the page selection is empty, not unset, so
+/// that no command falls back to the current page. Leaving them without a page picked leaves the page
 /// selection unset, so that the page commands act on the current page.
 pub(crate) fn follow_parent(app: &mut DesignApp) {
     let Some(st) = app.session.active() else { return };
@@ -386,13 +393,14 @@ pub(crate) fn follow_parent(app: &mut DesignApp) {
         }
         return;
     }
-    let row = edited_parent(app);
     app.ui.pages_parents_edited = Some(uid);
-    if picked.is_none_or(|pages| pages.is_empty())
-        && let Some(id) = row
-        && picked_parents(app).lead != Some(id)
-    {
-        select_parent_row(app, id);
+    if picked.as_ref().is_some_and(|pages| !pages.is_empty()) {
+        return;
+    }
+    match edited_parent(app) {
+        Some(id) if picked_parents(app).lead != Some(id) => select_parent_row(app, id),
+        _ if picked.is_none() => clear_page_selection(app),
+        _ => {}
     }
 }
 

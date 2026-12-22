@@ -509,6 +509,9 @@ pub struct UiState {
     /// The document (its uid) whose parents were being edited when it was last active, to notice that they are left.
     #[serde(skip)]
     pub pages_parents_edited: Option<u64>,
+    /// The parent a command selected, which the parents list makes its focused row in its next pass.
+    #[serde(skip)]
+    pub pages_parent_focus: Option<designcraft_doc::SpreadId>,
     /// Pages selected in the Pages panel for one document (session-only; never carries over to
     /// another document or session).
     #[serde(skip)]
@@ -848,6 +851,7 @@ impl Default for UiState {
             skip_delete_pages_warning: false,
             pages_parents_height: None,
             pages_parents_edited: None,
+            pages_parent_focus: None,
             pages_selection: None,
             pages_select_by_name: None,
             lists: Default::default(),

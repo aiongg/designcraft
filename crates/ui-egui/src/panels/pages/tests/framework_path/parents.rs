@@ -103,6 +103,52 @@ fn the_delete_key_deletes_the_selected_parents() {
     }
 }
 
+/// The Delete key deletes the parents that show as selected, also when the one with the focus was taken out of the
+/// selection or a command selected others. With none selected it deletes the focused one.
+#[test]
+fn the_delete_key_spares_a_focused_parent_that_is_not_selected() {
+    for vertical in [true, false] {
+        let mut h = panel(2, false, 4, vertical);
+        click(&mut h, "A-Parent");
+        click_mods(&mut h, "C-Parent", Modifiers::SHIFT);
+        click_mods(&mut h, "B-Parent", Modifiers::COMMAND);
+        assert_eq!(chosen(&h), "AC");
+        key(&mut h, Key::Delete);
+        assert_eq!(prefixes(&h), "BD", "list: {vertical}");
+
+        let mut h = panel(2, false, 3, vertical);
+        for (command, left) in [("layout.parents.selectUnused", "A"), ("layout.parents.duplicate", "ABC"), ("layout.parents.fromSpread", "ABC")] {
+            click(&mut h, "A-Parent");
+            crate::menus::activate(h.state_mut(), command, &serde_json::Value::Null);
+            steps(&mut h, 4);
+            assert_ne!(chosen(&h), "A", "{command}");
+            key(&mut h, Key::Delete);
+            assert_eq!((prefixes(&h).as_str(), applied(&h).as_str()), (left, "AA"), "{command}, list: {vertical}");
+            while prefixes(&h) != "ABC" {
+                undo(&mut h);
+            }
+        }
+
+        click(&mut h, "B-Parent");
+        click_mods(&mut h, "B-Parent", Modifiers::COMMAND);
+        assert_eq!(chosen(&h), "");
+        key(&mut h, Key::Delete);
+        assert_eq!(prefixes(&h), "AC", "the focused one, list: {vertical}");
+    }
+}
+
+/// The arrow keys go on from the parent a command selected.
+#[test]
+fn the_focused_row_follows_a_command_that_selects_parents() {
+    let mut h = panel(2, false, 3, true);
+    click(&mut h, "A-Parent");
+    crate::menus::activate(h.state_mut(), "layout.parents.duplicate", &serde_json::Value::Null);
+    steps(&mut h, 4);
+    assert_eq!(chosen(&h), "D");
+    key(&mut h, Key::ArrowUp);
+    assert_eq!(chosen(&h), "C");
+}
+
 /// Enter on the focused parent does what a click does with the same keys held: a range with Shift, a toggle with Cmd,
 /// and with Alt the selected parent is based on the focused one.
 #[test]
@@ -195,6 +241,92 @@ fn a_click_with_alt_bases_the_parent_left_selected_by_edit_parents() {
         assert_eq!(doc.parents[0].parent.as_ref().unwrap().based_on, Some(doc.parents[1].id), "list: {vertical}");
         assert_eq!(applied(&h), "AA", "list: {vertical}");
     }
+}
+
+/// While a parent is open, Save As Parent has no current page to fall back to: it asks for a picked one.
+#[test]
+fn save_as_parent_asks_for_a_page_while_a_parent_is_open() {
+    use crate::panels::pages::menu::MenuEntry;
+    fn enabled(entries: &[MenuEntry]) -> Option<bool> {
+        entries.iter().find_map(|entry| match entry {
+            MenuEntry::Sub { items, .. } => enabled(items),
+            MenuEntry::Item { label, enabled, .. } if label == "Save As Parent" => Some(*enabled),
+            _ => None,
+        })
+    }
+    let mut h = panel(3, false, 1, true);
+    h.state_mut().run("layout.parents.edit", json!({"on": true, "parent": "A"})).unwrap();
+    steps(&mut h, 3);
+    for (page, then) in [(None, "A"), (Some("Page 2"), "AB")] {
+        if let Some(page) = page {
+            click(&mut h, page);
+        }
+        let doc = document(&h);
+        let entries = crate::panels::pages::panel_entries(h.state(), &doc, &doc.layouts()).unwrap();
+        assert_eq!(enabled(&entries), Some(page.is_some()), "{page:?}");
+        crate::menus::activate(h.state_mut(), "layout.parents.fromSpread", &serde_json::Value::Null);
+        steps(&mut h, 4);
+        assert_eq!(prefixes(&h), then, "{page:?}: {}", status(&h));
+        assert_eq!(status(&h).contains("Select the pages"), page.is_none(), "{page:?}: {}", status(&h));
+    }
+}
+
+/// The second click of a double click with Alt applies nothing again and opens no parent.
+#[test]
+fn a_double_click_with_alt_is_one_click() {
+    for vertical in [true, false] {
+        let mut h = panel(3, false, 2, vertical);
+        click(&mut h, "Page 2");
+        let undo_steps = |h: &Installed| h.state().session.doc().unwrap().history.undo.len();
+        let before = undo_steps(&h);
+        let at = pos_of(&h, "B-Parent");
+        event(&mut h, Event::PointerMoved(at), Modifiers::ALT);
+        for pressed in [true, false, true, false] {
+            press(&mut h, at, PointerButton::Primary, pressed, Modifiers::ALT);
+        }
+        steps(&mut h, 4);
+        assert_eq!((applied(&h).as_str(), undo_steps(&h)), ("ABA", before + 1), "list: {vertical}");
+        assert!(!h.state().session.active().unwrap().editing_parents, "list: {vertical}");
+    }
+}
+
+/// A parent stays the only thing selected after another document was shown. The commands act on it, not on the current
+/// page, which a click with Cmd doesn't add either.
+#[test]
+fn a_selected_parent_survives_a_document_switch() {
+    let away_and_back = |h: &mut Installed| {
+        h.state_mut().run("file.new", json!({"pages": 2, "facingPages": false})).unwrap();
+        steps(h, 4);
+        h.state_mut().run("file.activate", json!({"index": 0})).unwrap();
+        steps(h, 4);
+    };
+    for vertical in [true, false] {
+        let mut h = panel(4, false, 2, vertical);
+        click(&mut h, "A-Parent");
+        away_and_back(&mut h);
+        assert_eq!((chosen(&h).as_str(), selected(&h, "Page 1")), ("A", false), "list: {vertical}");
+        click_mods(&mut h, "B-Parent", Modifiers::ALT);
+        let doc = document(&h);
+        assert_eq!(applied(&h), "AAAA", "list: {vertical}");
+        assert_eq!(doc.parents[0].parent.as_ref().unwrap().based_on, Some(doc.parents[1].id), "list: {vertical}");
+        click_mods(&mut h, "Page 3", Modifiers::COMMAND);
+        assert!(selected(&h, "Page 3") && !selected(&h, "Page 1"), "list: {vertical}");
+    }
+}
+
+/// While parents are edited and no page is picked, no page counts as selected, also after another document was shown.
+#[test]
+fn editing_parents_selects_no_page_after_a_document_switch() {
+    let mut h = panel(3, false, 2, true);
+    h.state_mut().run("layout.parents.edit", json!({"on": true, "parent": "B"})).unwrap();
+    steps(&mut h, 3);
+    for (id, params) in [("file.new", json!({"pages": 2})), ("file.activate", json!({"index": 0}))] {
+        h.state_mut().run(id, params).unwrap();
+        steps(&mut h, 4);
+    }
+    assert!(h.state().session.active().unwrap().editing_parents);
+    let picked = crate::panels::pages::explicit_selection(h.state(), &document(&h));
+    assert_eq!((chosen(&h).as_str(), picked), ("B", Some(Vec::new())));
 }
 
 /// A press with Alt that moves off the parent drags nothing onto the page it ends on.
@@ -350,6 +482,30 @@ fn the_layout_menu_acts_on_the_selection_of_the_panel() {
     click(&mut h, "Page 2");
     choose(&mut h, "layout.pages.parentItems");
     assert_eq!(pages(&h), [true; 4], "a page picked while a parent is edited goes before that parent");
+}
+
+/// Layout › Pages › Hide or Show Parent Items changes nothing where the panel's row is disabled, and says why.
+#[test]
+fn the_layout_row_hides_nothing_without_a_parent_behind() {
+    let mut h = panel(2, false, 2, true);
+    h.state_mut().run("layout.pages.applyParent", json!({"pages": [1], "parent": null})).unwrap();
+    steps(&mut h, 3);
+    let before = document(&h);
+    for (picked, why) in [(&["Page 2"][..], "has a parent"), (&["A-Parent"], "This parent"), (&["A-Parent", "B-Parent"], "None of these parents")] {
+        click(&mut h, picked[0]);
+        for more in &picked[1..] {
+            click_mods(&mut h, more, Modifiers::SHIFT);
+        }
+        crate::menus::activate(h.state_mut(), "layout.pages.parentItems", &serde_json::Value::Null);
+        steps(&mut h, 4);
+        assert_eq!(document(&h), before, "{picked:?}: {}", status(&h));
+        assert!(status(&h).contains(why), "{picked:?}: {}", status(&h));
+        let open = if picked[0] == "Page 2" { parent_pages_menu } else { right_click };
+        open(&mut h, picked[0]);
+        assert!(h.get_by_label("Hide Parent Items").accesskit_node().is_disabled(), "{picked:?}");
+        key(&mut h, Key::Escape);
+        key(&mut h, Key::Escape);
+    }
 }
 
 /// Color Label and Hide Parent Items act on every selected parent in one step, from the menu of one of them and from

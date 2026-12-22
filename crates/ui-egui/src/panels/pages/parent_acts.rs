@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 
 use craft_ui_widgets::contract::{DropMark, DropOperation, DropTarget};
 use craft_ui_widgets::runtime::drag::{self, DropZone};
-use designcraft_doc::{Document, SpreadId};
+use designcraft_doc::{Document, SpreadId, SpreadRef};
 use egui::{Pos2, Rect, Ui};
 use serde_json::{Value, json};
 
@@ -102,6 +102,14 @@ pub(super) fn delete(app: &mut DesignApp, ids: &[SpreadId]) {
     app.status_announced(text);
 }
 
+/// Delete in the parents list or on a parent's tile: deletes the selected parents, and `focused`, the one with the focus,
+/// only when none is selected.
+pub(super) fn delete_key(app: &mut DesignApp, focused: Option<SpreadId>) {
+    let selected = selected_parents(app);
+    let ids = if selected.is_empty() { focused.into_iter().collect() } else { selected };
+    delete(app, &ids);
+}
+
 /// Makes a parent of each spread that holds one of `pages`, and selects them.
 pub(super) fn from_pages(app: &mut DesignApp, pages: &[usize]) {
     let Ok(result) = app.run("layout.parents.fromSpread", json!({"pages": pages})) else { return };
@@ -158,29 +166,39 @@ pub(super) fn panel_target(app: &DesignApp, doc: &Document, current: usize) -> L
     if parents.is_empty() { LabelTarget::Pages(vec![current]) } else { LabelTarget::Parents(parents) }
 }
 
-/// Whether Hide Parent Items has something to act on (a page with a parent, a parent with a base), and whether it
-/// hides: some of the spreads show their parent items.
-pub(super) fn items_state(doc: &Document, target: &LabelTarget) -> (bool, bool) {
-    match target {
+/// The pages Save As Parent acts on outside the menu of one page: the ones picked in the panel, else the current page. Or why
+/// there are none: while parents are edited, no page is the current one.
+pub(super) fn pages_to_save(app: &DesignApp, doc: &Document) -> Result<Vec<usize>, &'static str> {
+    if let Some(pages) = super::explicit_selection(app, doc).filter(|pages| !pages.is_empty()) {
+        return Ok(pages);
+    }
+    if app.session.active().is_some_and(|st| st.editing_parents) {
+        return Err("Select the pages to save as a parent.");
+    }
+    Ok(vec![crate::canvas::current_page(app).unwrap_or(0)])
+}
+
+/// Why Hide Parent Items has nothing to act on, if so (no page with a parent, no parent with a base), and whether it
+/// hides: some of the spreads show their parent items. Every entry point asks this.
+pub(super) fn items_state(doc: &Document, target: &LabelTarget) -> (Option<&'static str>, bool) {
+    let (spreads, reason): (Vec<SpreadRef>, _) = match target {
         LabelTarget::Pages(pages) => {
             let spreads: BTreeSet<usize> = pages.iter().filter_map(|abs| doc.page_loc(*abs)).map(|(si, _)| si).collect();
-            let held =
-                |test: fn(&designcraft_doc::Page) -> bool| spreads.iter().filter_map(|si| doc.spreads.get(*si)).any(|sp| sp.pages.iter().any(test));
-            (held(|page| page.parent.is_some()), held(|page| page.show_parent_items))
+            (spreads.into_iter().map(SpreadRef::Doc).collect(), "None of these pages has a parent.")
         }
         LabelTarget::Parents(ids) => {
-            let parents = || ids.iter().filter_map(|id| doc.parent_index(*id)).filter_map(|i| doc.parents.get(i));
-            let based = parents().any(|sp| sp.parent.as_ref().is_some_and(|info| info.based_on.is_some()));
-            (based, parents().any(|sp| sp.pages.iter().any(|page| page.show_parent_items)))
+            let parents = ids.iter().filter_map(|id| doc.parent_index(*id)).map(SpreadRef::Parent).collect();
+            (parents, if ids.len() > 1 { "None of these parents is based on another one." } else { "This parent is not based on another one." })
         }
-    }
+    };
+    let shows = spreads.iter().filter_map(|r| doc.spread(*r)).any(|sp| sp.pages.iter().any(|page| page.show_parent_items));
+    let applies = spreads.iter().any(|r| doc.takes_parent_items(*r));
+    ((!applies).then_some(reason), shows)
 }
 
 /// A click on `pressed` with Alt (None: [None]): it applies to the selected `pages`, or, with none selected, the one
-/// selected parent is based on it. The current page stands for picked ones only while no parent is selected.
+/// selected parent is based on it.
 pub(super) fn alt_click(app: &mut DesignApp, doc: &Document, pages: &[usize], pressed: Option<SpreadId>) {
-    let picked = super::explicit_selection(app, doc).is_some_and(|pages| !pages.is_empty());
-    let pages = if picked || selected_parents(app).is_empty() { pages } else { &[] };
     let tr = |app: &DesignApp, text: &str| crate::i18n::tr(&app.ui.language, text).to_owned();
     let text = if !pages.is_empty() {
         let params = json!({"pages": pages, "parent": pressed.map(|id| id.0)});
@@ -256,22 +274,31 @@ pub(super) fn take_spreads(app: &mut DesignApp, ui: &Ui, doc: &Document, rect: R
     drag::zone_target::<PageDrag, _>(ui, ui.scope_id().with("pages_parents_drop"), zone, &ParentsSection { doc, rect })
 }
 
+/// Says why a command picked in a menu does nothing. True: the command was taken.
+fn say(app: &mut DesignApp, reason: &str) -> bool {
+    let text = crate::i18n::tr(&app.ui.language, reason).to_owned();
+    app.status_announced(text);
+    true
+}
+
 /// A parent command picked in Layout › Pages, Quick Apply or by its shortcut, without parameters: it acts on what the
 /// Pages panel has selected. False when `id` is no such command.
 pub(crate) fn activate(app: &mut DesignApp, id: &str) -> bool {
     let Some(doc) = app.session.active().map(|st| st.doc.clone()) else { return false };
-    let pages = || {
-        let explicit = super::explicit_selection(app, &doc).filter(|pages| !pages.is_empty());
-        explicit.unwrap_or_else(|| vec![crate::canvas::current_page(app).unwrap_or(0)])
-    };
     let act = match id {
         "layout.parents.duplicate" => ParentAct::Duplicate(selected_parents(app)),
         "layout.parents.delete" => ParentAct::Delete(selected_parents(app)),
-        "layout.parents.fromSpread" => ParentAct::FromPages(pages()),
+        "layout.parents.fromSpread" => match pages_to_save(app, &doc) {
+            Ok(pages) => ParentAct::FromPages(pages),
+            Err(reason) => return say(app, reason),
+        },
         "layout.parents.selectUnused" => ParentAct::SelectUnused,
         "layout.pages.parentItems" => {
             let target = panel_target(app, &doc, crate::canvas::current_page(app).unwrap_or(0));
-            let (_, shows) = items_state(&doc, &target);
+            let (refused, shows) = items_state(&doc, &target);
+            if let Some(reason) = refused {
+                return say(app, reason);
+            }
             ParentAct::Items { target, show: !shows }
         }
         _ => return false,
@@ -279,9 +306,7 @@ pub(crate) fn activate(app: &mut DesignApp, id: &str) -> bool {
     if let ParentAct::Duplicate(ids) | ParentAct::Delete(ids) = &act
         && ids.is_empty()
     {
-        let text = crate::i18n::tr(&app.ui.language, "Select a parent in the Pages panel.").to_owned();
-        app.status_announced(text);
-        return true;
+        return say(app, "Select a parent in the Pages panel.");
     }
     act.run(app, &doc);
     true

@@ -169,6 +169,28 @@ fn save_as_parent_keeps_the_overrides_of_its_base_chain_only() {
 }
 
 /// The new parent's pages are where the spread's are, and stay there when it is laid out again.
+/// A page rule taken from the parent page is resolved: on a parent page, "controlled by parent" means Off.
+#[test]
+fn save_as_parent_keeps_the_page_rule_in_effect() {
+    use designcraft_doc::LiquidRule::{ControlledByParent, Off, ReCenter, Scale};
+    // What the spread's pages say, what their parent pages say, and what the new parent's pages get.
+    for (own, of_parent, then) in [
+        ([ControlledByParent; 2], [Scale, ReCenter], [Scale, ReCenter]),
+        ([ReCenter, ControlledByParent], [Scale, Off], [ReCenter, Off]),
+        ([Off, ControlledByParent], [Scale, ControlledByParent], [Off, Off]),
+    ] {
+        let mut s = session(3);
+        let d = Arc::make_mut(&mut s.doc_mut().unwrap().doc);
+        for (sp, rules) in [(&mut d.parents[0], of_parent), (&mut d.spreads[1], own)] {
+            for (page, rule) in Arc::make_mut(sp).pages.iter_mut().zip(rules) {
+                page.liquid = rule;
+            }
+        }
+        run(&mut s, "layout.parents.fromSpread", json!({"pages": [1]}));
+        assert_eq!(doc(&s).parents[1].pages.iter().map(|page| page.liquid).collect::<Vec<_>>(), then, "{own:?} on {of_parent:?}");
+    }
+}
+
 #[test]
 fn save_as_parent_keeps_the_page_order_of_either_binding() {
     for binding in ["leftToRight", "rightToLeft"] {
@@ -340,7 +362,11 @@ fn parent_items_are_hidden_on_whole_spreads() {
     run(&mut s, "edit.undo", json!({}));
     assert_eq!(hidden(&s), [false, false, true, false]);
 
+    // With no parent items behind any of them there is nothing to hide.
+    run(&mut s, "layout.pages.applyParent", json!({"pages": [0], "parent": null}));
     for (params, why) in [
+        (json!({"pages": [0], "show": false}), "none of these pages has a parent"),
+        (json!({"parent": "A", "show": false}), "none of these parents is based on another one"),
         (json!({"pages": [0], "parent": "B", "show": true}), "not both"),
         (json!({"pages": [0], "parents": ["B"], "show": true}), "not both"),
         (json!({"parent": "B", "parents": ["C"], "show": true}), "not both"),

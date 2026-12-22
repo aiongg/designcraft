@@ -57,7 +57,7 @@ pub(super) fn specs() -> Vec<CommandSpec> {
             "Hide or Show Parent Items",
             ["Layout", "Pages"],
             None,
-            "{pages?: [0-based page indices] | 1-based range string (\"1-5, 8\", \"8-\", \"all\"), parent?: id|\"A-Parent\"|\"A\", parents?: [id|\"A-Parent\"|\"A\"] (one of the three), show: bool} — hide or show the parent's items on every page of the pages' spreads, or on the own pages of a parent, or of several, those of the parent it is based on; the pages keep their parent, margins and overrides → {changed: how many spreads changed}",
+            "{pages?: [0-based page indices] | 1-based range string (\"1-5, 8\", \"8-\", \"all\"), parent?: id|\"A-Parent\"|\"A\", parents?: [id|\"A-Parent\"|\"A\"] (one of the three), show: bool} — hide or show the parent's items on every page of the pages' spreads, or on the own pages of a parent, or of several, those of the parent it is based on; the pages keep their parent, margins and overrides; refused when none of the pages has a parent, or none of the parents a base → {changed: how many spreads changed}",
             has_doc,
             show_items
         ),

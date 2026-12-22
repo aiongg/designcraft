@@ -85,6 +85,10 @@ pub(super) fn show_items(s: &mut Session, p: &Value) -> Result<Value> {
     let show = p.get("show").and_then(Value::as_bool).ok_or_else(|| bad(ID, "`show` must be true or false"))?;
     let doc = &s.doc()?.doc;
     let mut spreads = shown_params(ID, doc, p)?;
+    if !spreads.iter().any(|r| doc.takes_parent_items(*r)) {
+        let of_pages = matches!(spreads.first(), Some(SpreadRef::Doc(_)));
+        return Err(bad(ID, if of_pages { "none of these pages has a parent" } else { "none of these parents is based on another one" }));
+    }
     spreads.retain(|r| doc.spread(*r).is_some_and(|sp| sp.pages.iter().any(|pg| pg.show_parent_items != show)));
     // Without an edit there is no undo step.
     if !spreads.is_empty() {
