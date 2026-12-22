@@ -676,6 +676,35 @@ fn black() -> designcraft_doc::Stroke {
     designcraft_doc::Stroke { swatch: "[Black]".into(), ..Default::default() }
 }
 
+/// A spread's own flattening comes back, with settings of its own; one that has none states none.
+/// Settings out of range are brought into it.
+#[test]
+fn spread_flattening_comes_back() {
+    use designcraft_doc::{FlattenerSettings, SpreadFlatten};
+    let settings = FlattenerSettings {
+        raster_vector_balance: 40,
+        line_art_ppi: 1200,
+        gradient_ppi: 200,
+        outline_text: true,
+        outline_strokes: false,
+        clip_complex_regions: false,
+    };
+    let mut d = small_doc();
+    let plain = d.clone();
+    assert!(d.spreads.len() >= 2 && !zip_text(&export_idml(&d), "Spreads/").contains("Flattener"));
+    std::sync::Arc::make_mut(&mut d.spreads[0]).flatten = Some(SpreadFlatten::Custom { settings });
+    std::sync::Arc::make_mut(&mut d.spreads[1]).flatten = Some(SpreadFlatten::None);
+    let bytes = export_idml(&d);
+    let back = import_idml(&bytes).unwrap();
+    assert_eq!(back.spreads.iter().map(|s| s.flatten).collect::<Vec<_>>(), d.spreads.iter().map(|s| s.flatten).collect::<Vec<_>>());
+    assert!(round_trip_diff(&d, &back).is_empty() && unwritten_kinds(&d).is_empty());
+    assert_eq!(round_trip_diff(&d, &plain).iter().filter(|f| f.property == "spread flattening").count(), 2);
+
+    let wild = edited(&bytes, |_, text| text.replace(r#"LineArtAndTextResolution="1200""#, r#"LineArtAndTextResolution="-5""#));
+    let Some(SpreadFlatten::Custom { settings: read }) = import_idml(&wild).unwrap().spreads[0].flatten else { panic!("not custom") };
+    assert!(read.check().is_ok() && read.gradient_ppi == 200);
+}
+
 /// The chapter number a document starts at, its style and where it comes from come back, and a
 /// document that lost them differs.
 #[test]
