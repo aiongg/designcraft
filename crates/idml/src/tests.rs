@@ -7216,6 +7216,7 @@ fn non_finite_number_lists_never_reach_the_model() {
                 Color::Rgb { r, g, b } => vec![r, g, b],
                 Color::Cmyk { c, m, y, k } => vec![c, m, y, k],
                 Color::Gray { k } => vec![k],
+                Color::Lab { l, a, b } => vec![l, a, b],
             };
             assert!(parts.iter().all(|v| v.is_finite()), "swatch {} is not finite: {color:?}", s.name);
         }

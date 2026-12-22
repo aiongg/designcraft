@@ -201,7 +201,8 @@ fn copy_text(s: &mut Session) -> Result<Option<String>> {
         .or_else(|| Some(plain(&slice)).filter(|t| !t.is_empty() || slice.text.is_empty()))
         .unwrap_or_else(|| '\u{FFFC}'.to_string());
     // Anchored text frames take their stories along, and graphics their files.
-    let source = text_source(&st.doc, &slice);
+    let source = Arc::new(text_source(&st.doc, &slice));
+    let origin = crate::clipboard::TextOrigin::new(&source, st);
     let slice = Arc::new(slice);
     s.copied_table = lone.filter(|_| t.cell.is_none()).map(|table| crate::clipboard::TableCopy {
         slice: slice.clone(),
@@ -211,8 +212,7 @@ fn copy_text(s: &mut Session) -> Result<Option<String>> {
         table,
         cut_out: false,
     });
-    let source = Arc::new(source);
-    s.text_origin = Some(crate::clipboard::TextOrigin::new(&source, st));
+    s.text_origin = Some(origin);
     s.text_clipboard = Some((slice, text.clone(), source));
     s.copied_tracks = None;
     Ok(Some(text))
