@@ -9,7 +9,7 @@
 use craft_theme::variant::Tone;
 use craft_ui_widgets::choice::Checkbox;
 use craft_ui_widgets::contract::{Bind, Politeness, Props as _, Show as _, ShowContainer as _, Sizing, announce};
-use craft_ui_widgets::display::{Shade, Text};
+use craft_ui_widgets::display::Text;
 use craft_ui_widgets::form::{Field, FieldGroup, Help, SliderField, SliderFieldLayout};
 use craft_ui_widgets::layout_components::Stack;
 use craft_ui_widgets::runtime::env::Label;
@@ -242,11 +242,7 @@ pub(crate) fn settings_fields(ui: &mut Ui, lang: &str, settings: &mut FlattenerS
         ppi(ui, lang, "Gradient and Mesh Resolution:", hint, &mut settings.gradient_ppi);
     });
     check(ui, lang, "Convert All Text to Outlines", &mut settings.outline_text);
-    if flattener::STROKES_OPTION {
-        check(ui, lang, "Convert All Strokes to Outlines", &mut settings.outline_strokes);
-    } else {
-        Text::new(tr(lang, flattener::STROKES_NOTE).to_owned()).shade(Shade::Muted).sizing(Sizing::FillWidth).show(ui);
-    }
+    check(ui, lang, "Convert All Strokes to Outlines", &mut settings.outline_strokes);
     check(ui, lang, "Clip Complex Regions", &mut settings.clip_complex_regions);
     *settings != before
 }

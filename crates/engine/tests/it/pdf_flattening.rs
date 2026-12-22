@@ -541,3 +541,84 @@ fn a_page_that_cannot_be_read_is_refused_or_kept_live() {
     let (pdf, warned) = export(&mut s, json!({"compatibility": "1.7", "flatten": "high"})).unwrap();
     assert!(designcraft_pdf::has_transparency(&pdf) && warned.contains("page 1 keeps its transparency"), "{warned}");
 }
+
+/// COL-T07-S11, S12: with the options off, a stroke and a text frame that nothing transparent
+/// overlaps stay a stroke and text on a flattened page; with them on, both become outlines.
+#[test]
+fn strokes_and_text_become_outlines_where_cut_or_when_asked() {
+    let mut s = page();
+    let [_, cyan, text] = glass(&mut s);
+    s.execute("object.stroke", &json!({"ids": [cyan], "swatch": "C=0 M=100 Y=0 K=0", "weight": 2})).unwrap();
+    let away = filled(&mut s, [190.0, 190.0, 230.0, 230.0], "[None]");
+    s.execute("object.stroke", &json!({"ids": [away], "swatch": "C=0 M=100 Y=0 K=0", "weight": 3})).unwrap();
+    let outlined = |s: &mut Session, settings: Value, key: &str| {
+        let (pdf, r) = flattening(s, json!({"compatibility": "1.3", "flatten": settings}));
+        let contents = String::from_utf8_lossy(&Read::new(pdf).contents(0)).into_owned();
+        let items = r["spreads"][0]["items"].as_array().unwrap().clone();
+        let ids: Vec<u64> = items.iter().filter(|i| i[key] == true).map(|i| i["id"].as_u64().unwrap()).collect();
+        (contents, ids)
+    };
+    let (contents, ids) = outlined(&mut s, json!({}), "outlinedStrokes");
+    assert!(contents.contains("3 w") && !contents.contains("2 w"), "{contents}");
+    assert_eq!(ids, [cyan]);
+    let (contents, ids) = outlined(&mut s, json!({"outlineStrokes": true}), "outlinedStrokes");
+    assert!(!contents.contains("3 w"), "{contents}");
+    assert_eq!(ids, [cyan, away]);
+
+    let (contents, ids) = outlined(&mut s, json!({}), "outlinedText");
+    assert!(contents.contains("BT") && ids.is_empty(), "{ids:?}: {contents}");
+    let (contents, ids) = outlined(&mut s, json!({"outlineText": true}), "outlinedText");
+    assert!(!contents.contains("BT"), "{contents}");
+    assert_eq!(ids, [text]);
+}
+
+/// COL-T07-S10: with Clip Complex Regions off, a picture fills its bounds and the report says so.
+#[test]
+fn unclipped_pictures_are_reported() {
+    let mut s = page();
+    filled(&mut s, [20.0, 20.0, 160.0, 160.0], "C=0 M=0 Y=100 K=0");
+    let soft = filled(&mut s, [60.0, 60.0, 140.0, 140.0], "C=100 M=0 Y=0 K=0");
+    s.execute("object.feather", &json!({"ids": [soft], "width": 8})).unwrap();
+    for clip in [true, false] {
+        let (_, r) = flattening(&mut s, json!({"compatibility": "1.3", "flatten": {"lineArtPpi": 72, "clipComplexRegions": clip}}));
+        let pictures: Vec<&Value> = r["spreads"][0]["regions"].as_array().unwrap().iter().filter(|r| r["kind"] == "raster").collect();
+        assert!(!pictures.is_empty() && pictures.iter().all(|p| (p["unclipped"] == true) != clip), "{r}");
+    }
+}
+
+/// `n` spot colors.
+fn spots(s: &mut Session, n: usize) -> Vec<String> {
+    let names: Vec<String> = (1..=n).map(|i| format!("Spot {i}")).collect();
+    for name in &names {
+        s.execute("swatch.create", &json!({"name": name, "spot": true, "color": {"c": 20, "m": 40, "y": 0, "k": 0}})).unwrap();
+    }
+    names
+}
+
+/// COL-T07-S13: a spot color under a transparent object stays a spot color, or becomes process
+/// color where they overlap when the export asks for it. PDF 1.4 takes 8 inks in one color, so
+/// there more become process color by themselves, with a warning; later versions keep them.
+#[test]
+fn spot_overlaps_stay_spot_or_become_process() {
+    let mut s = page();
+    let gold = spots(&mut s, 1).remove(0);
+    filled(&mut s, [20.0, 20.0, 120.0, 120.0], &gold);
+    let cyan = filled(&mut s, [70.0, 70.0, 170.0, 170.0], "C=100 M=0 Y=0 K=0");
+    s.execute("object.opacity", &json!({"ids": [cyan], "opacity": 0.5})).unwrap();
+    for ask in [false, true] {
+        let (_, r) = flattening(&mut s, json!({"compatibility": "1.3", "spotOverlapsToProcess": ask}));
+        let expected = if ask { (json!(1), json!([gold])) } else { (json!(0), json!([])) };
+        assert_eq!((&r["totals"]["spotOverlapsConverted"], &r["spots"]), (&expected.0, &expected.1), "{r}");
+    }
+
+    let mut s = page();
+    for name in spots(&mut s, 9) {
+        let id = filled(&mut s, [20.0, 20.0, 120.0, 120.0], &name);
+        s.execute("object.opacity", &json!({"ids": [id], "opacity": 0.5})).unwrap();
+    }
+    let out = s.execute("file.exportPdf", &json!({"compatibility": "1.3"})).unwrap();
+    assert_eq!(out["flattening"]["spots"].as_array().unwrap().len(), 9, "{}", out["flattening"]);
+    assert!(out["warnings"].to_string().contains("were converted to process colors"), "{}", out["warnings"]);
+    let (_, r) = flattening(&mut s, json!({"compatibility": "1.7", "flatten": "high"}));
+    assert_eq!(r["spots"], json!([]), "{r}");
+}

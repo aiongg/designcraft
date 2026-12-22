@@ -329,6 +329,8 @@ pub struct PdfExportSettings {
     /// Transparency Flattener › Ignore Spread Overrides: `flatten` applies to every spread, also
     /// those with a flattening of their own.
     pub ignore_spread_overrides: bool,
+    /// Convert spot color overlaps to process.
+    pub spot_overlaps_to_process: bool,
     pub spreads: bool,
     pub bleed: bool,
     pub marks_crop: bool,
@@ -366,6 +368,7 @@ impl Default for PdfExportSettings {
             flatten: "".into(),
             flatten_chosen: false,
             ignore_spread_overrides: false,
+            spot_overlaps_to_process: false,
             spreads: false,
             bleed: true,
             marks_crop: false,

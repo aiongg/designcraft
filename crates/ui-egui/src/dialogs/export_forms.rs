@@ -65,6 +65,11 @@ fn ignore_spread_overrides(ui: &mut Ui, d: &mut Dialog, lang: &str, overrides: b
     }
 }
 
+/// Convert spot color overlaps to process, under a flattener select.
+fn spot_overlaps_to_process(ui: &mut Ui, d: &mut Dialog, lang: &str) {
+    check(ui, d, "spotOverlapsToProcess", crate::i18n::tr(lang, "Convert spot color overlaps to process"), true);
+}
+
 /// Shared "Marks and Bleeds" group used by both Export PDF and Print.
 fn marks_and_bleeds_group(ui: &mut Ui, d: &mut Dialog, lang: &str, id_prefix: &str) {
     let tr = |s: &str| crate::i18n::tr(lang, s).to_string();
@@ -246,6 +251,7 @@ fn pdf_export(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bool> 
             let note = missing.or_else(|| crate::flattener_choice::note(&lang, &d.s("standard"), None, &d.s("flatten"), transparency));
             crate::flattener_choice::show_note(ui, "pdf_export", note);
             ignore_spread_overrides(ui, d, &lang, overrides);
+            spot_overlaps_to_process(ui, d, &lang);
             check(ui, d, "tagged", &tr("Tagged PDF"), !locked);
         });
         // Why OK did not go on to ask where to save (a book export the engine would refuse). The merge note above
@@ -550,6 +556,7 @@ fn print(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bool> {
             let note = crate::flattener_choice::note(&lang, &d.s("standard"), None, &d.s("flatten"), transparency);
             crate::flattener_choice::show_note(ui, "print", note);
             ignore_spread_overrides(ui, d, &lang, overrides);
+            spot_overlaps_to_process(ui, d, &lang);
             check(ui, d, "compressImages", &tr("Compress images"), true);
         });
         let status = d.s("status");
@@ -1381,6 +1388,28 @@ mod tests {
         h.state_mut().settle_dialogs();
         assert_eq!(kit::journal(&h, "file.exportPdf").last().expect("the export ran").1["ignoreSpreadOverrides"], true);
         assert!(h.state().ui.pdf_export.ignore_spread_overrides);
+    }
+
+    /// The check box reaches both commands, and Export PDF remembers it.
+    #[test]
+    fn spot_overlaps_to_process_reaches_export_and_print() {
+        const SPOTS: &str = "Convert spot color overlaps to process";
+        let size = egui::vec2(1000.0, 2400.0);
+        let (mut app, _writes) = app_with_files("/tmp/designcraft-spot-overlaps.pdf");
+        crate::dialogs::open_print(&mut app);
+        let mut h = kit::harness_sized(app, size);
+        assert_eq!(crate::dialogs::print_params(kit::draft(&h))["spotOverlapsToProcess"], false);
+        kit::click(&mut h, CHECK, SPOTS, 0);
+        assert_eq!(crate::dialogs::print_params(kit::draft(&h))["spotOverlapsToProcess"], true);
+
+        let mut app = h.into_state();
+        crate::dialogs::open_pdf_export(&mut app);
+        let mut h = kit::harness_sized(app, size);
+        kit::click(&mut h, CHECK, SPOTS, 0);
+        kit::click(&mut h, BUTTON, "OK", 0);
+        h.state_mut().settle_dialogs();
+        assert_eq!(kit::journal(&h, "file.exportPdf").last().expect("the export ran").1["spotOverlapsToProcess"], true);
+        assert!(h.state().ui.pdf_export.spot_overlaps_to_process);
     }
 
     /// Mark weight or offset text that is no measure keeps the Print dialog open with the reason.

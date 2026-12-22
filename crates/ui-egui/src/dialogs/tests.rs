@@ -1807,6 +1807,7 @@ fn pdf_export_defaults() {
         "monoDownsample",
         "monoPpi",
         "preset",
+        "spotOverlapsToProcess",
         "spreads",
         "standard",
         "tagged",

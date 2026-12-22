@@ -187,6 +187,10 @@ pub(crate) fn options_for(id: &str, p: &Value, page_count: usize) -> Result<PdfO
         None => Standard::None,
     };
     let compatibility = compatibility_param(id, p, standard)?;
+    let spot_overlaps_to_process = match p.get("spotOverlapsToProcess") {
+        None | Some(Value::Null) => false,
+        Some(v) => v.as_bool().ok_or_else(|| bad(id, "`spotOverlapsToProcess`: true or false"))?,
+    };
     super::settings::ignore_spread_overrides(id, p)?;
     let created = match p.get("created") {
         None | Some(Value::Null) => None,
@@ -201,6 +205,7 @@ pub(crate) fn options_for(id: &str, p: &Value, page_count: usize) -> Result<PdfO
         marks,
         standard,
         compatibility,
+        spot_overlaps_to_process,
         compress_images,
         compress: compression.compress_text,
         compression,
