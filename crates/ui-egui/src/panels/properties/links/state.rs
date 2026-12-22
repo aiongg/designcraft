@@ -2,6 +2,7 @@
 //! the row another part of the app asked it to show.
 
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
 use craft_ui_widgets::contract::ColumnSort;
 use designcraft_doc::{AssetId, Document, ItemId, StoryId};
@@ -89,6 +90,8 @@ pub struct LinksView {
     pub followed: Option<Vec<u64>>,
     /// A placement whose row the next pass selects and scrolls to ([`show_placement`]).
     pub show: Option<(AssetId, ItemId)>,
+    /// The `links.list` rows the panel last showed, for the panel menu, which the dock draws outside the panel.
+    pub listed: Arc<Vec<Value>>,
 }
 
 /// The Links panel of every open document. Session state, never saved.

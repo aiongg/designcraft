@@ -211,10 +211,12 @@ fn links_panel_distinguishes_same_named_sources_and_keeps_link_actions() {
     assert_eq!(link_rows(&h, "photo.svg").len(), 3);
     link_rows(&h, "photo.svg — studio-b")[0].click();
     h.run_steps(3);
-    h.get_by_label("Go To").click();
+    h.get_by_label("Go To Link").click();
     h.run_steps(3);
     assert_eq!(h.state().session.active().unwrap().selection.items, vec![items[1]]);
-    h.get_by_label("Embed").click();
+    link_rows(&h, "photo.svg — studio-b")[0].click_secondary();
+    h.run_steps(3);
+    h.get_by_label("Embed Link").click();
     h.run_steps(3);
     settle_links(&mut h);
     // Embedding keeps the link for Unembed.
@@ -226,7 +228,7 @@ fn links_panel_distinguishes_same_named_sources_and_keeps_link_actions() {
     assert_eq!(rows.iter().filter(|row| row.accesskit_node().label().is_some_and(|name| name.contains("Embedded"))).count(), 2);
     link_rows(&h, "photo.svg — studio-a")[0].click();
     h.run_steps(3);
-    h.get_by_label("Go To").click();
+    h.get_by_label("Go To Link").click();
     h.run_steps(3);
     assert_eq!(h.state().session.active().unwrap().selection.items, vec![items[0]]);
     let _ = std::fs::remove_dir_all(&dir);
@@ -244,7 +246,7 @@ fn links_panel_keeps_long_source_paths_inside_a_narrow_panel() {
     assert!(name.width() > 40.0 && name.right() <= 240.0, "the name stays readable inside the narrow panel: {name:?}");
     link_rows(&h, "photo.svg")[0].click();
     h.run_steps(3);
-    for label in ["Go To", "Relink to Folder…"] {
+    for label in ["Relink…", "Go To Link", "Update Link"] {
         assert!(h.get_by_label(label).rect().right() <= 240.0, "{label}");
     }
 }

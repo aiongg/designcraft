@@ -5,32 +5,35 @@ use std::sync::Arc;
 
 use craft_behavior::{ColumnWidth, IconId, Selection};
 use craft_theme::variant::Tone;
+use craft_ui_widgets::buttons::Button;
 use craft_ui_widgets::contract::{
-    Bind, CollectionEvent, ColumnEvent, ColumnSpec, Politeness, Props as _, Show as _, ShowCollection as _, Sizing, announce,
+    Bind, CollectionEvent, ColumnEvent, ColumnSpec, Politeness, Props as _, Show as _, ShowCollection as _, ShowContainer as _, Sizing, announce,
 };
 use craft_ui_widgets::display::{Badge, Divider, Icon, Shade, Spinner, Text};
 use craft_ui_widgets::list::{CellStatus, ListRow, RowEvent, ThumbAspect, ThumbPoints, ThumbSize};
+use craft_ui_widgets::menu::{Menu, MenuItem};
 use craft_ui_widgets::primitives::IconSpec;
 use craft_ui_widgets::runtime::focus;
 use craft_ui_widgets::style::{DataColor, TypeRole, Variant};
 use craft_ui_widgets::table::Table;
 use designcraft_doc::Document;
 use egui::{Color32, Rect, pos2};
-use serde_json::json;
+use serde_json::{Value, json};
 
 use super::columns::{self, Column, next_sort};
+use super::menu::{self, Actions, Run};
 use super::rows::{Line, LinkStatus, Model};
-use super::{LinkKey, RowSize, link_actions, link_button, link_rows, navigate, proxy_thumb};
+use super::{LinkKey, RowSize, footer, link_rows, navigate, proxy_thumb};
 use crate::DesignApp;
 use crate::i18n::{tr, tr_context};
-use crate::list_select::{DocKey, NameSelect, applies, multi_table};
+use crate::list_select::{DocKey, NameSelect, SELECT_BY_NAME, applies, multi_table};
 
 /// The room between a row's edges and its thumbnail, top and bottom together.
 const THUMB_PAD: f32 = 4.0;
 /// The least width of the Name column.
 const NAME_MIN: f32 = 90.0;
 
-/// The panel under its keyboard handling: the linked stories, the list, its summary and the actions.
+/// The panel under its keyboard handling: the linked stories, the list, its summary and the footer.
 pub(super) fn links_body(app: &mut DesignApp, ui: &mut egui::Ui) {
     let lang = app.ui.language.clone();
     linked_stories(app, ui, &lang);
@@ -43,19 +46,22 @@ pub(super) fn links_body(app: &mut DesignApp, ui: &mut egui::Ui) {
     if unavailable && !values.is_empty() {
         Text::new(tr(&lang, "Link status is unavailable.").to_owned()).role(TypeRole::Caption).shade(Shade::Muted).show(ui);
     }
-    let model = Model::new(&values, app.ui.links_views.of(doc).sort.as_ref(), &lang);
+    let view = app.ui.links_views.of(doc);
+    view.listed = Arc::clone(&values);
+    let model = Model::new(&values, view.sort.as_ref(), &lang);
     keep_selection(app, doc, &model);
     if model.rows.is_empty() {
         summary(ui, Some(doc), &model, &lang);
         return;
     }
-    let activated = list(app, ui, doc, &model);
+    let from_list = list(app, ui, doc, &values, &model);
     summary(ui, Some(doc), &model, &lang);
     ui.add_space(6.0);
-    let lead = app.ui.lists.links.of(doc).lead().and_then(|key| model.find(*key));
-    link_actions(app, ui, &values, lead);
-    if let Some(key) = activated {
-        navigate::go_to_link(app, key);
+    let lead = app.ui.lists.links.of(doc).lead().copied();
+    let actions = Actions::of(app, Some(doc), &values, &model);
+    let from_footer = footer::show(ui, doc, lead, &actions);
+    if let Some(run) = from_list.or(from_footer) {
+        menu::run(app, run);
     }
 }
 
@@ -73,7 +79,9 @@ fn linked_stories(app: &mut DesignApp, ui: &mut egui::Ui, lang: &str) {
             Text::new(label).show(ui);
             if l["outOfDate"].as_bool().unwrap_or(false) {
                 Badge::new(tr(lang, "⚠ out of date").to_owned()).variant(Variant::look(craft_theme::Emphasis::Soft, Tone::Warn)).show(ui);
-                if link_button(app, ui, ("linked_story", l["story"].as_u64().unwrap_or(0), "update"), "Update", None, true).clicked {
+                // The document and the story are in the id: a held press can't end on another story's button.
+                let id = ui.make_persistent_id(("links_linked_story", app.session.active().map(|st| st.uid), l["story"].as_u64()));
+                if Button::new(tr(lang, "Update").to_owned()).id(id).show(ui).clicked() {
                     let _ = app.run("story.updateLink", json!({"story": l["story"]}));
                 }
             }
@@ -133,8 +141,9 @@ struct Look<'a> {
     selected_ink: Color32,
 }
 
-/// Shows the list and applies what the user did in it. Returns the row a double click or Enter activated.
-fn list(app: &mut DesignApp, ui: &mut egui::Ui, doc: DocKey, model: &Model) -> Option<LinkKey> {
+/// Shows the list and applies what the user did in it. Returns what a row's menu runs, or Go To Link for the row a double
+/// click or Enter activated.
+fn list(app: &mut DesignApp, ui: &mut egui::Ui, doc: DocKey, values: &[Value], model: &Model) -> Option<Run> {
     let lang = app.ui.language.clone();
     let reveal = navigate::follow(app, ui.ctx(), doc, model);
     let look = Look {
@@ -180,15 +189,40 @@ fn list(app: &mut DesignApp, ui: &mut egui::Ui, doc: DocKey, model: &Model) -> O
         ui.scroll_to_rect(row.rect, None);
     }
     names.after(ui, held, before, &mut selection, &mut out.events);
-    names.keep(ui.ctx());
     if arranged != saved {
         app.ui.links_columns = Some(arranged);
     }
     let picked = app.ui.lists.links.of(doc);
     *picked.bound() = selection;
     picked.settle(|key| model.knows(*key));
-    let activated = apply(app, doc, model, out.events);
-    activated.filter(|_| applies(ui.ctx()))
+    // The row menu opens for a row's request alone: the header's columns have a menu of their own.
+    let menu_id = list_id.with("row-menu");
+    let mut open = ui.data(|d| d.get_temp::<bool>(menu_id)).unwrap_or_default();
+    for event in &out.events {
+        if let CollectionEvent::ContextMenu(request) = event {
+            let picked = app.ui.lists.links.of(doc);
+            if !picked.contains(&request.key) {
+                picked.set(vec![request.key]);
+            }
+            open = true;
+        }
+    }
+    let activated = apply(app, doc, model, std::mem::take(&mut out.events)).filter(|_| applies(ui.ctx())).map(Run::GoTo);
+    let parts = Actions::of(app, Some(doc), values, model).row_menu();
+    let row_menu = Menu::context(tr(&lang, "Links").to_owned(), &out.response).id(menu_id.with("menu")).open(Bind::bound(&mut open));
+    let shown = row_menu.show(ui, |ui, _| {
+        let chosen = menu::show(ui, &parts);
+        Divider::horizontal().show(ui);
+        let by_name = MenuItem::new(tr(&lang, SELECT_BY_NAME).to_owned()).id_salt(SELECT_BY_NAME).show(ui).ran;
+        (chosen, by_name)
+    });
+    ui.data_mut(|d| d.insert_temp(menu_id, open));
+    let (chosen, by_name) = shown.inner.unwrap_or_default();
+    if by_name {
+        names.arm(ui.ctx(), list_id);
+    }
+    names.keep(ui.ctx());
+    chosen.or(activated)
 }
 
 /// Applies what the list reported to the panel's view. Returns the activated row.

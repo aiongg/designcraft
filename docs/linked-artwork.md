@@ -64,7 +64,7 @@ Each row also has the file's `type`, its size in `bytes` and the time it was las
 
 ## Finding missing links
 
-In the Links panel, Link Options › Find Missing Links… lists one row per missing graphic, with the page of its first placement. For the selected row:
+In the Links panel's menu, Find Missing Links… lists one row per missing graphic, with the page of its first placement. For the selected row:
 
 - **Search** looks for the graphic's file by name in the folder tree typed under "Search in:". A file found holds the graphic's bytes when the graphic recorded them, and becomes the candidate.
 - **Link** relinks the graphic to the candidate; **Locate…** relinks it to a file you pick, the picker starting where Default Relink Folder says. With Relink others on (the same setting as Search for Missing Links in the Chosen Folder), the other missing graphics found from that file relink with it. Each relink is one undo step, and every graphic it relinked leaves the list.
