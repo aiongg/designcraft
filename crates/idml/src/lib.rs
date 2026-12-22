@@ -88,8 +88,8 @@ pub struct Unwritten {
     /// Output settings kinds stored with the document (`pdfExport`, `print`): not written at all.
     pub output_settings: usize,
     /// Ink Manager settings: those of inks without a spot swatch (a placed graphic's inks), which
-    /// have no ink definition to hold them, aliases that are turned off, and Use Standard Lab Values
-    /// For Spots.
+    /// have no ink definition to hold them, aliases that a switch leaves unused, and Use Standard Lab
+    /// Values For Spots.
     pub ink_settings: usize,
     /// Words the document's dictionary removes: not written, so they are spelled correctly again
     /// when the package is opened.
@@ -147,10 +147,11 @@ pub(crate) fn unwritten_trap_assignments(d: &designcraft_doc::Document) -> usize
     d.pages().filter(|(_, _, page)| page.assigned_trap_preset().is_some()).count()
 }
 
-/// How many ink aliases the IDML writer leaves out because they are turned off: a package has no
-/// switch for that, so written ones would take effect when it is opened.
+/// How many ink aliases the IDML writer leaves out: all of them while All Spots to Process, or Use Ink
+/// Aliases turned off, leaves them unused. A package has neither switch, so written ones would take
+/// effect when it is opened.
 pub(crate) fn unwritten_aliases(d: &designcraft_doc::Document) -> usize {
-    if d.inks.disable_aliases { d.inks.aliases.len() } else { 0 }
+    if d.inks.uses_aliases() { 0 } else { d.inks.aliases.len() }
 }
 
 /// The screen angle an ink definition carries for an ink nobody set one for, which is not the
