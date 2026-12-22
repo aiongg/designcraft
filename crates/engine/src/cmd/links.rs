@@ -1121,6 +1121,8 @@ fn shown<'a>(d: &'a Document, cache: &Cache, aid: AssetId) -> Vec<Shown<'a>> {
 pub struct LinkListChecks {
     text: TextChecks,
     images: ImageChecks,
+    /// What the files themselves say ([`LinkListChecks::facts`]), by the identity of their bytes.
+    facts: std::collections::HashMap<designcraft_doc::SourceKey, Arc<facts::FileFacts>>,
     /// Linked images the latest list read and found to hold the document's bytes, with the file's
     /// size and time then ([`LinkListChecks::take_verified`]).
     verified: Vec<(AssetId, Fingerprint)>,
@@ -1138,6 +1140,7 @@ impl LinkListChecks {
     pub fn absorb(&mut self, other: LinkListChecks) {
         self.text.extend(other.text);
         self.images.extend(other.images);
+        self.facts.extend(other.facts);
     }
 
     /// How many files are remembered.
@@ -2162,6 +2165,7 @@ fn update(s: &mut Session, p: &Value) -> Result<Value> {
     r
 }
 
+mod facts;
 mod others;
 mod search;
 mod size;

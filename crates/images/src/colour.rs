@@ -250,6 +250,57 @@ pub fn image_kind(bytes: &[u8]) -> Option<ImageKind> {
     }
 }
 
+/// The colour space a placed file is in, as Package lists it and preflight checks it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum PlacedSpace {
+    Rgb,
+    Cmyk,
+    /// Greyscale and one bit per pixel.
+    Gray,
+    Lab,
+    /// Multichannel and duotone images.
+    Other,
+    /// The file does not say, or can't be read.
+    #[default]
+    Unknown,
+}
+
+impl PlacedSpace {
+    pub fn id(self) -> &'static str {
+        match self {
+            PlacedSpace::Rgb => "rgb",
+            PlacedSpace::Cmyk => "cmyk",
+            PlacedSpace::Gray => "gray",
+            PlacedSpace::Lab => "lab",
+            PlacedSpace::Other => "other",
+            PlacedSpace::Unknown => "unknown",
+        }
+    }
+}
+
+/// The colour space of the raster image `bytes`, from its header; `None` for PDF, SVG, EPS and
+/// bytes that are no raster image. An image with a palette has the palette's, RGB.
+pub fn raster_space(bytes: &[u8]) -> Option<PlacedSpace> {
+    use craft_image_codecs::RasterColorType as C;
+    if crate::is_pdf(bytes) || crate::is_svg(bytes) || crate::is_eps(bytes) {
+        return None;
+    }
+    if crate::psd::is_duotone(bytes) {
+        return Some(PlacedSpace::Other);
+    }
+    match craft_image_codecs::inspect_raster(bytes) {
+        Ok(Some(info)) => Some(match info.color_type {
+            C::Bitmap | C::Gray | C::GrayAlpha => PlacedSpace::Gray,
+            C::Indexed | C::Rgb | C::Rgba => PlacedSpace::Rgb,
+            C::Cmyk | C::CmykAlpha => PlacedSpace::Cmyk,
+            C::Lab => PlacedSpace::Lab,
+            C::Other => PlacedSpace::Other,
+        }),
+        // A raster whose header isn't read: not known to be RGB.
+        _ => craft_image_codecs::detect(bytes).map(|_| PlacedSpace::Unknown),
+    }
+}
+
 /// The name of the profile embedded in the raster `bytes` of `kind` when it is usable for its
 /// pixels (it parses, is for the pixels' colour space and converts to sRGB); `None` otherwise,
 /// and for indexed and bitmap images, which take no profile.

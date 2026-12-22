@@ -135,6 +135,31 @@ pub fn has_rgb_groups(pdf: &[u8]) -> bool {
     })
 }
 
+/// The number of colour components the first page of `pdf` is composed in: 1 grey, 3 RGB, 4 CMYK.
+/// `None` when the page doesn't say, which most pages without transparency don't.
+pub fn first_page_components(pdf: &[u8]) -> Option<u8> {
+    let file = craft_pdf::syntax::Pdf::new(pdf.to_vec()).ok()?;
+    let page = file.pages().first()?;
+    let group = page.raw().get::<Dict<'_>>(b"Group")?;
+    if let Some(name) = group.get::<Name<'_>>(b"CS") {
+        return match name.as_ref() {
+            b"DeviceGray" | b"CalGray" => Some(1),
+            b"DeviceRGB" | b"CalRGB" => Some(3),
+            b"DeviceCMYK" => Some(4),
+            _ => None,
+        };
+    }
+    let mut space = group.get::<Array<'_>>(b"CS")?.flex_iter();
+    match space.next::<Name<'_>>()?.as_ref() {
+        b"CalGray" => Some(1),
+        b"CalRGB" => Some(3),
+        b"ICCBased" => {
+            u8::try_from(space.next::<Stream<'_>>()?.dict().get::<i32>(b"N")?).ok().filter(|n| matches!(n, 1 | 3 | 4))
+        }
+        _ => None,
+    }
+}
+
 /// PDF/X-4 checks on an exported file: what's missing or not allowed, device RGB under the CMYK
 /// output intent included (empty = passes these checks).
 pub fn check_pdfx4(pdf: &[u8]) -> Vec<String> {
