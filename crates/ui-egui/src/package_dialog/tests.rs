@@ -390,7 +390,8 @@ fn a_book_is_packaged_by_its_selected_documents() {
     for (at, name) in ["one", "two", "three"].into_iter().enumerate() {
         app.run("file.new", json!({})).unwrap();
         let img = dir.path().join(format!("{name}.png"));
-        std::fs::write(&img, png(4 + at)).unwrap();
+        // Too large to be kept in the document, so the file is missing once it goes.
+        std::fs::write(&img, crate::tests::past_auto_embed(&png(4 + at))).unwrap();
         app.run("file.place", json!({"path": img, "x": 40, "y": 40, "width": 40})).unwrap();
         documents.push(dir.path().join(format!("{name}.designcraft")));
         app.run("file.saveAs", json!({"path": documents[at]})).unwrap();

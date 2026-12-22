@@ -613,11 +613,10 @@ impl PackageJob {
             out.preset = out.preset.take().or_else(|| preset.clone());
             files.push(path);
         }
-        // Every file the package lacks, whatever its PDF shows: what the PDF drew instead says it for the images on its pages.
+        // Every file the package lacks, on every page it is on: what the PDF drew instead says it for the pages the PDF has.
         out.missing_links.extend(drawn.iter().map(missing_links::MissingLink::value));
-        lacking.retain(|(id, _)| !drawn.iter().any(|link| link.asset() == *id));
         let so = "it isn't in the package, and the packaged document keeps its old link";
-        for (_, warning, entry) in missing_links::not_copied(&m.doc, &m.cache, &lacking, so)? {
+        for (warning, entry) in missing_links::not_copied(&m.doc, &m.cache, &lacking, &drawn, so)? {
             out.warnings.push(warning);
             out.missing_links.push(entry);
         }

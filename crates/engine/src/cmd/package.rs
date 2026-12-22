@@ -171,8 +171,8 @@ fn copy_links(s: &mut Session, p: &Value) -> Result<Value> {
     let ids: Vec<AssetId> = d.used_assets().into_iter().filter(|id| only.as_ref().is_none_or(|only| only.contains(id))).collect();
     let mut copies = LinkCopies::new(dir, false);
     let mut linked = copies.copy(&root, &d, &ids, Relink::Absolute, &mut |_| Ok(()))?;
-    let not_copied = super::export::missing_links::not_copied(&d, &s.cache, &linked.unread, "it wasn't copied")?;
-    linked.warnings.extend(not_copied.into_iter().map(|(_, warning, _)| warning));
+    let not_copied = super::export::missing_links::not_copied(&d, &s.cache, &linked.unread, &[], "it wasn't copied")?;
+    linked.warnings.extend(not_copied.into_iter().map(|(warning, _)| warning));
     s.edit(|doc, _| {
         doc.assets = linked.doc.assets;
         Ok(())

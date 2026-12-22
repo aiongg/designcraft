@@ -768,6 +768,51 @@ fn hidden_and_nonprinting_content_can_be_left_out() {
     assert!(left.contains("hidden.svg") && left.contains("proof.svg") && left.contains("nonprinting.svg"), "{left}");
 }
 
+/// Every linked file the package lacks is named: for each page it is on, whether the package's PDF has that page or not,
+/// or once when no page shows it. None is named twice for one place.
+#[test]
+fn every_file_the_package_lacks_is_named_once_for_each_page() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = Session::new();
+    s.execute("file.new", &json!({"title": "Gone", "pages": 3, "facingPages": false})).unwrap();
+    let mut placed = Vec::new();
+    for (n, (name, spread, x)) in
+        [("paged.svg", 0, 20), ("paged.svg", 2, 20), ("later.svg", 1, 20), ("aside.svg", 0, -300), ("hidden.svg", 0, 80)].into_iter().enumerate()
+    {
+        let path = dir.path().join(name);
+        let width = 10 + name.len() + n % 3;
+        if !path.exists() {
+            let svg = format!(r##"<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="9"><rect width="{width}" height="9"/></svg>"##);
+            std::fs::write(&path, svg).unwrap();
+        }
+        placed.push(s.execute("file.place", &json!({"path": path, "spread": spread, "x": x, "y": 20})).unwrap()["id"].as_u64().unwrap());
+        s.execute("edit.deselectAll", &json!({})).unwrap();
+    }
+    crate::cmd::native_links::wait(&mut s);
+    s.edit(|d, _| {
+        d.item_mut(designcraft_doc::ItemId(placed[4])).unwrap().hidden = true;
+        Ok(())
+    })
+    .unwrap();
+    for name in ["paged.svg", "later.svg", "aside.svg", "hidden.svg"] {
+        std::fs::remove_file(dir.path().join(name)).unwrap();
+    }
+    for (n, pdf) in [json!(false), json!({"pages": "1"}), json!(true)].into_iter().enumerate() {
+        let r = s.execute("file.package", &json!({"dir": dir.path().join(format!("Out {n}")), "idml": false, "pdf": pdf})).unwrap();
+        let mut listed: Vec<(&str, Option<&str>)> =
+            r["missingLinks"].as_array().unwrap().iter().map(|l| (l["name"].as_str().unwrap(), l["page"].as_str())).collect();
+        listed.sort_unstable();
+        let expected = [("aside.svg", None), ("hidden.svg", None), ("later.svg", Some("2")), ("paged.svg", Some("1")), ("paged.svg", Some("3"))];
+        assert_eq!(listed, expected, "{pdf}: {r}");
+        for (name, times) in [("aside.svg", 1), ("hidden.svg", 1), ("later.svg", 1), ("paged.svg", 2)] {
+            let warnings = r["warnings"].as_array().unwrap().iter().map(|w| w.as_str().unwrap());
+            let about: Vec<&str> = warnings.filter(|w| w.contains(&format!("`{name}`"))).collect();
+            assert_eq!(about.len(), times, "{pdf}: {about:?}");
+            assert!(about.iter().all(|w| r["report"].as_str().unwrap().contains(w)), "{pdf}: {r}");
+        }
+    }
+}
+
 /// The report's sections are in the order a printer reads them, with the instructions as the form
 /// gave them.
 #[test]

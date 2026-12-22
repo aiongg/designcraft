@@ -180,36 +180,48 @@ pub(crate) fn values(missing: &[MissingLink]) -> Value {
     missing.iter().map(MissingLink::value).collect()
 }
 
-/// The used files `left_out`, which couldn't be copied out of `d`: one warning and `missingLinks` entry for every page an
-/// image is on, or one for a file no page shows (a hidden image, a video). `so`: what follows from it.
+/// The used files `left_out`, which couldn't be copied out of `d`: a warning and a `missingLinks` entry for every page an
+/// image is on, or one for a file no page shows (an image on the pasteboard or hidden, a video). What `drawn`, the
+/// missing images of a PDF made beside the copies, says already isn't said again. `so`: what follows from it.
 pub(crate) fn not_copied(
     d: &Document,
     cache: &designcraft_compose::Cache,
     left_out: &[(AssetId, Unavailable)],
+    drawn: &[MissingLink],
     so: &str,
-) -> Result<Vec<(AssetId, String, Value)>> {
+) -> Result<Vec<(String, Value)>> {
     if left_out.is_empty() {
         return Ok(Vec::new());
     }
     let images = designcraft_pdf::placed_images(d, cache, &PdfOptions::default(), &|| false).map_err(super::pdf_job::failure)?;
+    let left_out: Vec<(&Asset, &str)> = left_out
+        .iter()
+        .filter_map(|(id, why)| {
+            let why = match why {
+                Unavailable::TooLarge => "the linked file is too large to read",
+                _ => "the linked file was not found",
+            };
+            Some((&**d.assets.get(id)?, why))
+        })
+        .collect();
+    let entry = |a: &Asset, page: Option<&str>| json!({"name": a.name, "path": a.link, "page": page, "used": "none"});
+    // By file, as two assets can be of one (two pages of a PDF).
+    let mut told: HashSet<(&str, Option<&str>, String)> = drawn.iter().map(|m| (m.name.as_str(), m.path.as_deref(), m.place.clone())).collect();
     let mut out = Vec::new();
-    for (id, why) in left_out {
-        let Some(a) = d.assets.get(id) else { continue };
-        let why = match why {
-            Unavailable::TooLarge => "the linked file is too large to read",
-            _ => "the linked file was not found",
-        };
-        let path = shown_path(a.link.as_deref());
-        let entry = |page: Option<&str>| json!({"name": a.name, "path": a.link, "page": page, "used": "none"});
-        let mut on: Vec<Place> = images.iter().filter(|i| i.asset == *id).map(|i| i.place).collect();
-        // One entry a page, whatever layers its placements there show.
-        on.dedup();
-        for at in &on {
-            let (place, page) = place(d, *at);
-            out.push((*id, format!("image `{}` on {place}: {why}{path}, so {so}.", a.name), entry(Some(&page))));
+    for &(a, why) in &left_out {
+        for at in images.iter().filter(|i| i.asset == a.id).map(|i| i.place) {
+            let (place, page) = place(d, at);
+            if told.insert((a.name.as_str(), a.link.as_deref(), place.clone())) {
+                let path = shown_path(a.link.as_deref());
+                out.push((format!("image `{}` on {place}: {why}{path}, so {so}.", a.name), entry(a, Some(&page))));
+            }
         }
-        if on.is_empty() {
-            out.push((*id, format!("`{}`: {why}{path}, so {so}.", a.name), entry(None)));
+    }
+    for &(a, why) in &left_out {
+        let (name, link) = (a.name.as_str(), a.link.as_deref());
+        if !told.iter().any(|(n, l, _)| (*n, *l) == (name, link)) {
+            told.insert((name, link, String::new()));
+            out.push((format!("`{name}`: {why}{}, so {so}.", shown_path(link)), entry(a, None)));
         }
     }
     Ok(out)
