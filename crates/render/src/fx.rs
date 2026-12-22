@@ -513,6 +513,7 @@ impl Renderer {
                     let spread = (sigma * 3.0 + band) / fr.px + 2.0;
                     let Some(o) = mask_offscreen(fr.view.transform_rect_bbox(reach), spread, c.width(), c.height()) else { return };
                     let mut off = RenderContext::new_with(o.width, o.height, vello_cpu::RenderSettings { num_threads: 0, ..Default::default() });
+                    fr.opts.set_smoothing(&mut off);
                     let view = Affine::scale(1.0 / o.scale) * Affine::translate((-o.x0, -o.y0)) * fr.view;
                     me.draw_body(&mut off, &Frame { mt: false, view, px: fr.px * o.scale, ..*fr }, it, bp, xf, page);
                     off.flush();
@@ -587,6 +588,7 @@ impl Renderer {
                     let spread = (sigma * 3.0) / fr.px + shift.hypot() + 2.0;
                     let Some(o) = mask_offscreen(fr.view.transform_rect_bbox(reach), spread, c.width(), c.height()) else { return };
                     let mut off_ctx = RenderContext::new_with(o.width, o.height, vello_cpu::RenderSettings { num_threads: 0, ..Default::default() });
+                    fr.opts.set_smoothing(&mut off_ctx);
                     let view = Affine::scale(1.0 / o.scale) * Affine::translate((-o.x0, -o.y0)) * fr.view;
                     me.draw_body(&mut off_ctx, &Frame { mt: false, view, px: fr.px * o.scale, ..*fr }, it, bp, xf, page);
                     off_ctx.flush();
@@ -871,6 +873,7 @@ impl Renderer {
         draw: impl FnOnce(&mut Self, &mut RenderContext, &Frame),
     ) -> Pixmap {
         let mut off = RenderContext::new_with(o.width, o.height, vello_cpu::RenderSettings { num_threads: 0, ..Default::default() });
+        f.opts.set_smoothing(&mut off);
         let view = Affine::scale(1.0 / o.scale) * Affine::translate((-o.x0, -o.y0)) * f.view;
         let shifted = Frame { mt: false, view, px: f.px * o.scale, ..*f };
         push_clip(&mut off, &shifted, clip);
