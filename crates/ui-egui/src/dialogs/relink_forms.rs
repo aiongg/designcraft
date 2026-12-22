@@ -1,6 +1,6 @@
-//! Relink File Extension (`relinkExtension`) and the question before unlinking a missing graphic
-//! (`unlinkMissing`), both from the Links panel's menus, and the status lines of the
-//! relinks the Links panel starts.
+//! Relink File Extension (`relinkExtension`) and the questions before unlinking a missing graphic
+//! (`unlinkMissing`) and before Update Link replaces edited text (`updateLink`), all from the Links panel's
+//! menus, and the status lines of the relinks the Links panel starts.
 //!
 //! Relink File Extension relinks the chosen graphic, or every graphic whose file has the chosen
 //! one's extension, to the file of the same name with the new extension in its own folder
@@ -62,22 +62,36 @@ pub(crate) fn open_relink_extension(app: &mut DesignApp, p: &Value) -> Result<Va
     if !st.doc.assets.contains_key(&designcraft_doc::AssetId(asset)) {
         return Err(format!("{CMD}: no asset {asset}"));
     }
-    app.ui.dialog = Some(Dialog::new(EXTENSION, json!({"uid": st.uid, "asset": asset, "extension": "", "all": false})));
+    app.ui.dialog = Some(about_document(app, EXTENSION, json!({"asset": asset, "extension": "", "all": false})));
     Ok(json!({"asset": asset}))
 }
 
-/// The question before the graphic or placement `key` of document `uid`, whose file `name` is
-/// missing, is unlinked.
-pub(crate) fn unlink_question(uid: u64, key: LinkKey, name: &str) -> Dialog {
-    Dialog::new(UNLINK_MISSING, json!({"uid": uid, "target": key.selector(), "name": name}))
+/// Dialog `id` holding ids of the active document, which its answer must find active ([`same_document`]).
+fn about_document(app: &DesignApp, id: &str, fields: Value) -> Dialog {
+    let mut d = Dialog::new(id, fields);
+    d.document = app.session.active().map(|st| (st.uid, st.identity_epoch));
+    d
 }
 
-/// `Err` when another document than the one dialog `d` was opened over (its `uid`) is active:
-/// its graphic ids are another document's, so nothing is changed.
-fn same_document(app: &DesignApp, d: &Dialog) -> Result<(), String> {
-    let uid = d.fields.get("uid").and_then(Value::as_u64);
-    if uid.is_some() && app.session.active().map(|st| st.uid) != uid {
-        return Err(tr(app, "The document this dialog was opened for is no longer the active one; nothing was changed"));
+/// The question before the graphic or placement `key` of the active document, whose file `name` is
+/// missing, is unlinked.
+pub(crate) fn unlink_question(app: &DesignApp, key: LinkKey, name: &str) -> Dialog {
+    about_document(app, UNLINK_MISSING, json!({"target": key.selector(), "name": name}))
+}
+
+/// The question before `links.update target` replaces edits made in the layout to the text of `files`.
+pub(crate) fn update_question(app: &DesignApp, target: &Value, files: &str) -> Dialog {
+    about_document(app, "updateLink", json!({"target": target, "files": files}))
+}
+
+/// `Err`, also in the status line, when the document dialog `d` was opened over is no longer the active one, or was
+/// reverted since: the dialog's ids may name other things now, so nothing is changed.
+fn same_document(app: &mut DesignApp, d: &Dialog) -> Result<(), String> {
+    let active = app.session.active().map(|st| (st.uid, st.identity_epoch));
+    if d.document.is_some() && active != d.document {
+        let e = tr(app, "The document this dialog was opened for is no longer the active one; nothing was changed");
+        app.status_announced(e.clone());
+        return Err(e);
     }
     Ok(())
 }
@@ -169,10 +183,7 @@ pub(crate) fn confirm_extension(app: &mut DesignApp, d: Dialog) -> Result<Value,
     // The engine strips one leading `.` and refuses an empty or overlong extension.
     let extension = d.s("extension").trim().to_owned();
     let Some(asset) = d.fields.get("asset").and_then(Value::as_u64) else { return Ok(Value::Null) };
-    if let Err(e) = same_document(app, &d) {
-        app.status(e.clone());
-        return Err(e);
-    }
+    same_document(app, &d)?;
     let assets = if d.b("all") { same_extension(app, asset) } else { vec![asset] };
     match app.run("links.relinkFolder", json!({"extension": extension, "assets": assets, "missingOnly": false})) {
         Ok(v) => {
@@ -183,13 +194,16 @@ pub(crate) fn confirm_extension(app: &mut DesignApp, d: Dialog) -> Result<Value,
     }
 }
 
+/// The update question's Update: the files' text replaces the edits.
+pub(crate) fn confirm_update(app: &mut DesignApp, d: &Dialog) -> Result<Value, String> {
+    same_document(app, d)?;
+    crate::panels::properties::run_update_links(app, d.fields.get("target").cloned().unwrap_or_else(|| json!({})))
+}
+
 /// The unlink question's Unlink: the graphic keeps its preview in the document.
 pub(crate) fn confirm_unlink(app: &mut DesignApp, d: Dialog) -> Result<Value, String> {
     let Some(target) = d.fields.get("target").cloned() else { return Ok(Value::Null) };
-    if let Err(e) = same_document(app, &d) {
-        app.status(e.clone());
-        return Err(e);
-    }
+    same_document(app, &d)?;
     run_unlink(app, target)
 }
 

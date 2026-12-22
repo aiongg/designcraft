@@ -104,6 +104,51 @@ fn pdf_export_asks_about_a_modified_link_before_the_file() {
     assert!(pdf.exists(), "and goes on to the save step and the export: {:?}", app.ui.status);
 }
 
+/// What an update warns about would vanish under the output's own status: Update and Continue stops at the output dialog
+/// with it, and the next OK outputs.
+#[test]
+fn an_update_that_warns_is_read_before_anything_is_output() {
+    let page = |width: u32| {
+        let mut s = designcraft_engine::Session::new();
+        s.execute("file.new", &json!({"width": width, "height": 100, "facingPages": false})).unwrap();
+        let r = s.execute("file.exportPdf", &json!({})).unwrap();
+        designcraft_engine::cmd::base64_decode(r["base64"].as_str().unwrap())
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let art = dir.path().join("page.pdf");
+    std::fs::write(&art, page(200)).unwrap();
+    let mut app = DesignApp::new(designcraft_engine::Session::new(), crate::Services::default());
+    app.services.write = Some(Box::new(|path: &str, bytes: &[u8]| std::fs::write(path, bytes).map_err(|e| e.to_string())));
+    let out = dir.path().join("out.pdf");
+    let answer = out.clone();
+    app.answer_dialogs(move |request| match request {
+        craft_dialogs::Request::File(_) => craft_dialogs::Answer::Paths(vec![answer.clone()]),
+        craft_dialogs::Request::Message(_) => craft_dialogs::Answer::Cancelled,
+    });
+    app.run("file.new", json!({})).unwrap();
+    let placed = app.run("file.place", json!({"path": art.to_string_lossy()})).unwrap();
+    // A choice of layers that the new version, which has none, can't keep.
+    let item = designcraft_doc::ItemId(placed["id"].as_u64().unwrap());
+    let doc = std::sync::Arc::make_mut(&mut app.session.doc_mut().unwrap().doc);
+    doc.item_mut(item).unwrap().pdf_hidden_layers = vec!["Red".into()];
+    std::fs::write(&art, page(1000)).unwrap();
+
+    open_pdf_export(&mut app);
+    confirm(&mut app).unwrap();
+    let asked = app.ui.dialog.as_mut().unwrap();
+    assert_eq!(asked.id, link_forms::OUTPUT);
+    asked.fields.insert("action".into(), json!("update"));
+    let told = confirm(&mut app).unwrap_err();
+    app.settle_dialogs();
+    assert!(told.contains("page.pdf") && told.contains("layers"), "{told}");
+    assert_eq!((app.ui.status.as_str(), app.ui.dialog.as_ref().map(|d| d.id.as_str())), (told.as_str(), Some("pdfExport")));
+    assert!(!out.exists());
+
+    confirm(&mut app).unwrap();
+    app.settle_dialogs();
+    assert!(out.exists(), "{:?}", app.ui.status);
+}
+
 /// The check before output looks at the files as they are when OK is pressed: a file changed
 /// after the Links panel's rows were made still stops the export.
 #[test]
