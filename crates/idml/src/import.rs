@@ -501,6 +501,7 @@ impl<'r> Importer<'r> {
                     }
                 }
                 TopKind::GridPreference => self.grid_prefs(&e),
+                TopKind::Other if e.local() == "ChapterNumberPreference" => self.chapter_numbering(&e),
                 TopKind::PasteboardPreference => {
                     if let Some(v) = e.get("PasteboardMargins").map(nums)
                         && v.len() == 2

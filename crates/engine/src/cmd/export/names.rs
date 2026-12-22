@@ -3,6 +3,8 @@
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
+use unicode_normalization::UnicodeNormalization as _;
+
 /// What the tokens of a suffix pattern stand for in one file's name.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct NameParts {
@@ -17,9 +19,9 @@ pub struct NameParts {
 /// A name is the stem of `path`, then `pattern` with `^P` (page), `^#` (the file's number, padded
 /// to the width of the file count) and `^S` (size) filled in, then the extension of `path`. A
 /// single file keeps `path` as it is. A pattern without a token gets `-^#`, so the names differ.
-/// With `pad_pages`, page names made of digits are padded to the widest of them. Characters file
-/// systems refuse become `-` and control characters go away; names that are still equal, whatever
-/// their case, get `-2`, `-3`.
+/// With `pad_pages`, page names made of digits are padded to the widest of them. What a file name
+/// can't be on one of the systems files are shared between is changed ([`file_name`]); names that
+/// one of them takes for the same ([`same_name`]) get `-2`, `-3`.
 pub fn file_names(path: &str, pattern: &str, files: &[NameParts], pad_pages: bool) -> Vec<String> {
     if files.len() <= 1 {
         return files.iter().map(|_| path.to_owned()).collect();
@@ -38,36 +40,55 @@ pub fn file_names(path: &str, pattern: &str, files: &[NameParts], pad_pages: boo
         stem if stem.is_empty() => "export".to_owned(),
         stem => stem,
     };
-    let extension = file.extension().map(|e| format!(".{}", e.to_string_lossy())).unwrap_or_default();
+    let extension = match file.extension().map(|e| clean(&e.to_string_lossy())) {
+        Some(e) if !e.trim_end_matches(ENDINGS).is_empty() => format!(".{}", e.trim_end_matches(ENDINGS)),
+        _ => String::new(),
+    };
 
     let mut distinct = Distinct::default();
     files
         .iter()
         .enumerate()
         .map(|(at, parts)| {
-            let base = format!("{stem}{}", clean(&expand(&pattern, parts, at + 1, count_width, page_width)));
-            let name = distinct.name(base);
+            let base = format!("{stem}{}", expand(&pattern, parts, at + 1, count_width, page_width));
+            let name = distinct.name(file_name(&base));
             file.with_file_name(format!("{name}{extension}")).to_string_lossy().into_owned()
         })
         .collect()
 }
 
-/// The file in `folder` for each of `names`, with `extension`, under the rules of [`file_names`]:
-/// no character a file system refuses, and no two files of one name.
+/// The file in `folder` for each of `names`, with `extension`, under the rules of [`file_names`]
+/// and [`check_lengths`].
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) fn files_in(folder: &Path, names: &[String], extension: &str) -> Vec<std::path::PathBuf> {
+pub(crate) fn files_in(folder: &Path, names: &[String], extension: &str) -> Result<Vec<std::path::PathBuf>, String> {
     let mut distinct = Distinct::default();
-    names
-        .iter()
-        .map(|name| match clean(name) {
-            name if name.is_empty() => "export".to_owned(),
-            name => name,
-        })
-        .map(|name| folder.join(format!("{}.{extension}", distinct.name(name))))
-        .collect()
+    let files: Vec<_> = names.iter().map(|name| folder.join(format!("{}.{extension}", distinct.name(file_name(name))))).collect();
+    check_lengths(&files)?;
+    Ok(files)
 }
 
-/// Gives names that are equal, whatever their case, a number: `-2`, `-3`.
+/// The longest file name every common file system takes, in bytes of UTF-8.
+const MAX_NAME_BYTES: usize = 255;
+
+/// Refuses a file whose name is too long to be written: before the work of making it.
+pub(crate) fn check_lengths(files: &[impl AsRef<Path>]) -> Result<(), String> {
+    for file in files {
+        let name = file.as_ref().file_name().unwrap_or_default().to_string_lossy();
+        if name.len() > MAX_NAME_BYTES {
+            let start: String = name.chars().take(40).collect();
+            return Err(format!("the file name \"{start}…\" is too long: it can have {MAX_NAME_BYTES} bytes and has {}", name.len()));
+        }
+    }
+    Ok(())
+}
+
+/// What file systems take for the same name has the same text here: they ignore case, and whether
+/// an accented letter is one character or a letter and its accent.
+fn same_name(name: &str) -> String {
+    caseless::default_case_fold_str(&name.nfd().collect::<String>()).nfd().collect()
+}
+
+/// Gives names that are the same ([`same_name`]) a number: `-2`, `-3`.
 #[derive(Default)]
 struct Distinct {
     used: HashSet<String>,
@@ -77,8 +98,8 @@ struct Distinct {
 impl Distinct {
     fn name(&mut self, base: String) -> String {
         let mut name = base.clone();
-        while !self.used.insert(name.to_lowercase()) {
-            let n = self.next.entry(base.to_lowercase()).or_insert(1);
+        while !self.used.insert(same_name(&name)) {
+            let n = self.next.entry(same_name(&base)).or_insert(1);
             *n += 1;
             name = format!("{base}-{n}");
         }
@@ -119,7 +140,25 @@ fn expand(pattern: &str, parts: &NameParts, number: usize, count_width: usize, p
     out
 }
 
-/// `name` without what a file name can't hold on one of the systems files are shared between.
+/// What Windows drops from the end of a name, which would make it another file's.
+const ENDINGS: [char; 2] = ['.', ' '];
+
+/// `name`, to be followed by an extension, as a file name every system takes: only characters all
+/// of them allow, no dot or space at the end, and not the name of a Windows device (`CON`, `COM1`),
+/// which it is whatever follows its first dot.
+fn file_name(name: &str) -> String {
+    let name = clean(name);
+    let name = name.trim_end_matches(ENDINGS);
+    if name.is_empty() {
+        "export".to_owned()
+    } else if crate::cmd::package::is_reserved_windows_name(name) {
+        format!("_{name}")
+    } else {
+        name.to_owned()
+    }
+}
+
+/// `name` without the characters one of the systems files are shared between refuses.
 fn clean(name: &str) -> String {
     name.chars()
         .filter(|c| !c.is_control())
@@ -129,7 +168,8 @@ fn clean(name: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{NameParts, file_names};
+    use super::{NameParts, check_lengths, file_names, files_in};
+    use std::path::Path;
 
     fn names(pattern: &str, pages: &[&str], pad: bool) -> Vec<String> {
         let files: Vec<NameParts> = pages.iter().map(|p| NameParts { page: (*p).to_owned(), size: "210x297mm".to_owned() }).collect();
@@ -155,5 +195,48 @@ mod tests {
         assert_eq!(names("-^S", &["1", "2"], false), ["Report-210x297mm.pdf", "Report-210x297mm-2.pdf"]);
         // A page's name is text: no folders, and no tokens of its own.
         assert_eq!(names("-^P", &["../x\u{7}", "^#"], false), ["Report-..-x.pdf", "Report-^#.pdf"]);
+    }
+
+    /// Two names one file system takes for one file never go to two pages: the second would
+    /// replace the first.
+    #[test]
+    fn names_a_file_system_takes_for_the_same_are_told_apart() {
+        for [a, b] in
+            [["\u{e9}", "e\u{301}"], ["\u{c9}", "e\u{301}"], ["ΟΣ", "ος"], ["STRASSE", "straße"], ["a", "a."], ["a", "a ."], ["\u{212a}", "k"]]
+        {
+            let out = names("-^P", &[a, b], false);
+            assert!(!out[0].ends_with("-2.pdf") && out[1].ends_with("-2.pdf"), "{a:?} / {b:?}: {out:?}");
+        }
+    }
+
+    /// The name is the chosen one with the page before its extension, whatever the path looks like.
+    #[test]
+    fn a_path_without_an_extension_or_a_stem_still_gives_names() {
+        let two = |path: &str| {
+            let files = ["1", "2"].map(|p| NameParts { page: p.to_owned(), ..Default::default() });
+            file_names(path, "-^P", &files, false).remove(1)
+        };
+        assert_eq!(two("out"), "out-2");
+        assert_eq!(two("dir.v2/out"), Path::new("dir.v2").join("out-2").to_string_lossy());
+        assert_eq!(two("dir/.png"), Path::new("dir").join(".png-2").to_string_lossy(), "only an extension: it is the stem");
+        assert_eq!(two("out.png."), "out.png-2", "no dot at the end");
+        #[cfg(unix)]
+        assert_eq!(two("weird\\.png"), "weird--2.png", "a backslash is a character of the name on Unix, and none that is shared");
+    }
+
+    /// Book exports name their files by the documents: no device names, no endings Windows drops,
+    /// and a name no file system takes is refused.
+    #[test]
+    #[cfg(not(target_arch = "wasm32"))]
+    fn files_named_by_documents_can_be_written_everywhere() {
+        let dir = Path::new("out");
+        let named = |names: &[&str]| files_in(dir, &names.iter().map(|n| (*n).to_owned()).collect::<Vec<_>>(), "idml");
+        let files = named(&["nul", "Com1.draft", "COM10", "Part 1. ", "...", "a:b"]).unwrap();
+        let files: Vec<_> = files.iter().map(|f| f.file_name().unwrap().to_string_lossy().into_owned()).collect();
+        assert_eq!(files, ["_nul.idml", "_Com1.draft.idml", "COM10.idml", "Part 1.idml", "export.idml", "a-b.idml"]);
+        // The limit is in bytes: these are two each.
+        assert!(named(&[&"é".repeat(125)]).is_ok());
+        assert!(named(&[&"é".repeat(126)]).unwrap_err().contains("too long"));
+        assert!(check_lengths(&[Path::new(&"d".repeat(300)).join("a.idml")]).is_ok(), "the folder is not part of the name");
     }
 }
