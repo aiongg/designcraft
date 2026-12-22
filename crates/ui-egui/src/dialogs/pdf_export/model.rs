@@ -848,6 +848,10 @@ pub(in crate::dialogs) fn keep_merge_options_off(d: &mut Dialog) -> bool {
         d.fields.insert("preset".into(), json!(CUSTOM));
     }
     let off = defaults();
+    // Without PDF layers to hide them in, hidden layers would show on the pages.
+    if d.b("createLayers") && d.s("exportLayers") == "all" {
+        d.fields.insert("exportLayers".into(), off["exportLayers"].clone());
+    }
     for key in MERGE_OFF {
         d.fields.insert(key.into(), off[key].clone());
     }

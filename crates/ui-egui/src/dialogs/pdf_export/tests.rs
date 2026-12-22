@@ -608,6 +608,14 @@ fn book_export_of_several_documents_takes_a_preset_without_a_standard() {
     standard_preset.fields.insert("preset".into(), json!("PDF/X-4"));
     assert!(super::keep_merge_options_off(&mut standard_preset));
     assert_eq!(standard_preset.s("preset"), "Custom");
+    // Hidden layers asked for as PDF layers don't become visible ones; asked for as they are, they stay.
+    for (layers, exported) in [(true, "visibleAndPrintable"), (false, "all")] {
+        let mut d = d.clone();
+        d.fields.insert("createLayers".into(), json!(layers));
+        d.fields.insert("exportLayers".into(), json!("all"));
+        super::keep_merge_options_off(&mut d);
+        assert_eq!((d.b("createLayers"), d.s("exportLayers")), (false, exported.to_owned()));
+    }
     kit::click(&mut h, BUTTON, "Export", 0);
     h.state_mut().settle_dialogs();
     assert!(pdf.exists(), "the merge was exported");
