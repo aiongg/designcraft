@@ -631,6 +631,11 @@ impl DesignApp {
     /// Import Options, an alert): unlike File › Place with several chosen, nothing waits for a
     /// PDF's options to be confirmed.
     pub fn open_dropped_batch(&mut self, drops: Vec<(String, Option<egui::Pos2>)>) {
+        // The preset manager takes what is dropped while it is open.
+        let paths: Vec<String> = drops.iter().map(|(path, _)| path.clone()).collect();
+        if crate::presets_dialog::import_dropped(self, &paths) {
+            return;
+        }
         let several = drops.iter().filter(|(p, _)| is_cursor_image(p)).count() > 1;
         // Only the first graphic of a drop fills the frame under the pointer.
         let mut frame_free = true;
