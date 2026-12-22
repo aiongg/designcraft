@@ -172,7 +172,7 @@ pub(super) fn guard_idml_loss(
         let mut lost = app.run("file.idmlLosses", json!({}))?;
         let count = |k: &str| lost.get(k).and_then(Value::as_u64).unwrap_or(0);
         let flag = |k: &str| lost.get(k).and_then(Value::as_bool).unwrap_or(false);
-        if ["editorialNotes", "endnotes", "hyphenationExceptions", "outputSettings", "inkSettings", "removedWords", "trapPresets"]
+        if ["editorialNotes", "endnotes", "hyphenationExceptions", "outputSettings", "inkSettings", "removedWords", "trapPresets", "trapAssignments"]
             .into_iter()
             .any(|k| count(k) > 0)
             || flag("colorProfiles")

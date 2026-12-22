@@ -96,10 +96,10 @@ pub(super) fn to_bytes_with_preview(d: &Document, cache: &crate::Cache) -> Resul
 /// The bytes a save to `path` writes: an IDML package (images embedded) for a `.idml` name, else
 /// DesignCraft's own format with its first-page picture (Preferences › File Handling › Save
 /// documents as). An IDML save that would lose content IDML can't hold (editorial notes,
-/// endnotes, hyphenation exceptions, the document's colour profiles, stored output settings, settings of inks without a swatch, removed words, trap presets, Compose Using) is refused unless `allow_loss`: the save marks the document saved and drops its
+/// endnotes, hyphenation exceptions, the document's colour profiles, stored output settings, settings of inks without a swatch, removed words, trap presets and their assignments, Compose Using) is refused unless `allow_loss`: the save marks the document saved and drops its
 /// recovery copy, so the loss would be silent and for good. Also → the warnings an IDML export
 /// gives (images written as links past the embedded-image limit, Bounding Box crops of PDFs that
-/// can't be read, and hyphenation exceptions and trap presets that are not written).
+/// can't be read, and hyphenation exceptions, trap presets and trap preset assignments that are not written).
 pub fn bytes_for_path(d: &Document, path: &str, cache: &crate::Cache, allow_loss: bool) -> Result<(Vec<u8>, Vec<String>)> {
     match crate::SaveFormat::of_path(path) {
         crate::SaveFormat::Idml => {
@@ -112,6 +112,7 @@ pub fn bytes_for_path(d: &Document, path: &str, cache: &crate::Cache, allow_loss
                     (lost.ink_settings, "ink setting(s) of inks without a swatch"),
                     (lost.removed_words, "removed word(s)"),
                     (lost.trap_presets, "trap preset(s)"),
+                    (lost.trap_assignments, "page(s) with a trap preset assigned"),
                 ];
                 let mut kinds: Vec<String> = counted.iter().filter(|(n, _)| *n > 0).map(|(n, what)| format!("{n} {what}")).collect();
                 if lost.color_profiles {
