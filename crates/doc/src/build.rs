@@ -165,7 +165,7 @@ fn nearest_page_at_x(pages: &[Page], x: f64) -> Option<usize> {
 }
 
 /// Take the objects off `sp` into `out`, each with the page it is on and placed relative to it.
-fn lift_items(sp: &mut Spread, out: &mut Vec<(PageId, Arc<Item>)>) {
+pub(crate) fn lift_items(sp: &mut Spread, out: &mut Vec<(PageId, Arc<Item>)>) {
     for mut it in std::mem::take(&mut sp.items) {
         let x = it.bounds().center().x;
         // At a shared edge both distances are zero. Keep the page starting there.
@@ -574,7 +574,8 @@ impl Document {
     /// Items move with the page their centre is on. Spreads with `allow_shuffle == false` are kept.
     /// Facing pages take their side from their page number, as InDesign shuffles them: an odd
     /// number is a right page (a left page bound right to left), so a section that starts at 1 on
-    /// a left page moves it to the right and the pages after it follow.
+    /// a left page moves it to the right and the pages after it follow. Pages of hidden spreads stay
+    /// hidden, so they never share a spread with visible ones.
     pub fn repaginate(&mut self) {
         let odd: Vec<bool> = self.page_numbers(self.page_count()).into_iter().map(|n| n % 2 == 1).collect();
         // A layout starts a spread of its own.
@@ -585,6 +586,7 @@ impl Document {
         // Items keep their stacking order, whichever page of the rebuilt spread they are on.
         let mut order = 0;
         let mut parity: Vec<bool> = Vec::new();
+        let mut hidden: Vec<bool> = Vec::new();
         let mut kept: Vec<(usize, Arc<Spread>)> = Vec::new();
         // Whether each shuffled page was a left page, to mirror its dragged columns if it moves.
         let mut was_left: BTreeMap<PageId, bool> = BTreeMap::new();
@@ -604,6 +606,7 @@ impl Document {
             }
             for p in &sp.pages {
                 parity.push(odd.get(abs).copied().unwrap_or(abs % 2 == 0));
+                hidden.push(sp.hidden);
                 breaks.push(layout_starts.contains(&abs));
                 was_left.insert(p.id, p.side == PageSide::Left);
                 abs += 1;
@@ -628,11 +631,13 @@ impl Document {
         let mut spreads: Vec<Spread> = Vec::new();
         let mut cur: Vec<(Page, Vec<(usize, Arc<Item>)>)> = Vec::new();
         let total = pages.len();
-        let flush = |cur: &mut Vec<(Page, Vec<(usize, Arc<Item>)>)>, spreads: &mut Vec<Spread>, id: SpreadId| {
+        // Whether the pages of `cur` are hidden.
+        let mut cur_hidden = false;
+        let flush = |cur: &mut Vec<(Page, Vec<(usize, Arc<Item>)>)>, spreads: &mut Vec<Spread>, id: SpreadId, hidden: bool| {
             if cur.is_empty() {
                 return;
             }
-            let mut sp = Spread { id, pages: vec![], items: crate::ItemList::new(), parent: None, allow_shuffle: true, hidden: false };
+            let mut sp = Spread { id, pages: vec![], items: crate::ItemList::new(), parent: None, allow_shuffle: true, hidden };
             let n = cur.len();
             let mut all_items = Vec::new();
             for (i, (mut p, items)) in cur.drain(..).enumerate() {
@@ -668,10 +673,12 @@ impl Document {
         // share a spread.
         let boundaries: HashSet<usize> = kept.iter().map(|(at, _)| *at).collect();
         for (i, (mut p, items)) in pages.into_iter().enumerate() {
-            if facing && boundaries.contains(&i) && !cur.is_empty() {
+            let page_hidden = hidden.get(i).copied().unwrap_or(false);
+            if facing && (boundaries.contains(&i) || page_hidden != cur_hidden) && !cur.is_empty() {
                 let id = SpreadId(self.alloc());
-                flush(&mut cur, &mut spreads, id);
+                flush(&mut cur, &mut spreads, id, cur_hidden);
             }
+            cur_hidden = page_hidden;
             if facing {
                 // A page is a right page when its number is odd (1, 3, 5 …), counting each
                 // section from its start number (Document Setup › Start Page # included).
@@ -685,17 +692,17 @@ impl Document {
                 let forced = breaks.get(i).copied().unwrap_or(false);
                 if (p.side == starts || after_ending || forced) && !cur.is_empty() {
                     let id = SpreadId(self.alloc());
-                    flush(&mut cur, &mut spreads, id);
+                    flush(&mut cur, &mut spreads, id, cur_hidden);
                 }
                 cur.push((p, items));
                 if cur.len() == 2 || i + 1 == total {
                     let id = SpreadId(self.alloc());
-                    flush(&mut cur, &mut spreads, id);
+                    flush(&mut cur, &mut spreads, id, cur_hidden);
                 }
             } else {
                 cur.push((p, items));
                 let id = SpreadId(self.alloc());
-                flush(&mut cur, &mut spreads, id);
+                flush(&mut cur, &mut spreads, id, cur_hidden);
             }
         }
         if !guide_owners.is_empty() {
@@ -750,12 +757,41 @@ impl Document {
     }
 
     /// Insert `count` pages after absolute page `after` (None = at the start), using `parent`.
+    ///
+    /// Between two pages of a spread they go into that spread (after it, when it doesn't shuffle
+    /// and would pass [`MAX_SPREAD_PAGES`]). Between two spreads they get spreads of their own next
+    /// to one that doesn't shuffle or is hidden, or when the document's pages don't shuffle;
+    /// otherwise they shuffle with the pages around them.
     pub fn insert_pages(&mut self, after: Option<usize>, count: usize, parent: Option<SpreadId>) -> Result<Vec<PageId>> {
         if count == 0 {
             return Ok(vec![]);
         }
+        let mut at = after.map_or(0, |a| a.saturating_add(1).min(self.page_count()));
+        if let Some((si, pi)) = self.page_loc(at)
+            && pi > 0
+            && let Some(sp) = self.spreads.get(si)
+            && !sp.allow_shuffle
+            && sp.pages.len().saturating_add(count) > MAX_SPREAD_PAGES
+        {
+            at = at.saturating_sub(pi).saturating_add(sp.pages.len());
+        }
+        let loc = self.page_loc(at);
+        let pages = self.make_inserted_pages(at, count, parent);
+        let ids = pages.iter().map(|p| p.id).collect();
+        let flows = |si: usize| self.settings.shuffle_pages && self.spreads.get(si).is_some_and(|sp| sp.allow_shuffle && !sp.hidden);
+        match loc {
+            Some((si, pi)) if pi > 0 || flows(si) => self.put_pages(si, pi, pages),
+            Some((si, _)) => self.put_spreads(si, pages),
+            None => self.put_spreads(self.spreads.len(), pages),
+        }
+        self.repaginate();
+        Ok(ids)
+    }
+
+    /// `count` new pages for position `at`, like the page before it, and the sections after it
+    /// moved along. The caller puts them there.
+    pub(crate) fn make_inserted_pages(&mut self, at: usize, count: usize, parent: Option<SpreadId>) -> Vec<Page> {
         let n = self.page_count();
-        let at = after.map_or(0, |a| a.saturating_add(1).min(n));
         // Sections (and the layouts they start) stay with their first page: the ones after the
         // insertion point move along. Pages inserted after a layout's last page join that layout.
         for sec in &mut self.sections {
@@ -766,61 +802,20 @@ impl Document {
         let template = self.page(at.saturating_sub(1).min(n.saturating_sub(1))).cloned();
         let (cols, gutter, margins) =
             template.as_ref().map(|t| (t.columns.count, t.columns.gutter, t.margins)).unwrap_or((1, 12.0, Margins::uniform(36.0)));
-        let mut ids = Vec::new();
-        let new_pages: Vec<Page> = (0..count)
+        (0..count)
             .map(|_| {
                 let mut p = self.make_page(parent, cols, gutter, margins);
                 if let Some(t) = &template {
                     p.width = t.width;
                     p.height = t.height;
                     // Dragged column guides too: the same width and margins keep them valid.
-                    // They are taken as for this single page; repaginating mirrors them if the
-                    // page lands on a left page.
+                    // They are taken as for this single page; they are mirrored if the page lands
+                    // on a left page.
                     p.columns.positions = p.columns_from(t).positions;
                 }
-                ids.push(p.id);
                 p
             })
-            .collect();
-        // Splice into the spread holding page `at` (or append a new spread), then repaginate. At
-        // the start of a spread that doesn't shuffle, the pages go in before it instead.
-        let loc = match self.page_loc(at) {
-            Some((si, 0)) if !self.spreads[si].allow_shuffle => {
-                let id = SpreadId(self.alloc());
-                let mut sp = Spread { id, pages: new_pages, items: crate::ItemList::new(), parent: None, allow_shuffle: true, hidden: false };
-                sp.relayout();
-                self.spreads.insert(si, Arc::new(sp));
-                self.repaginate();
-                return Ok(ids);
-            }
-            l => l,
-        };
-        match loc {
-            Some((si, pi)) => {
-                let sp = Arc::make_mut(&mut self.spreads[si]);
-                let x = sp.pages[pi].x;
-                let w: f64 = new_pages.iter().map(|p| p.width).sum();
-                // Shift items right of the insertion point.
-                for it in &mut sp.items {
-                    if it.bounds().center().x >= x {
-                        let it = Arc::make_mut(it);
-                        it.xf = Affine::translate((w, 0.0)) * it.xf;
-                    }
-                }
-                for (k, p) in new_pages.into_iter().enumerate() {
-                    sp.pages.insert(pi + k, p);
-                }
-                sp.relayout();
-            }
-            None => {
-                let id = SpreadId(self.alloc());
-                let mut sp = Spread { id, pages: new_pages, items: crate::ItemList::new(), parent: None, allow_shuffle: true, hidden: false };
-                sp.relayout();
-                self.spreads.push(Arc::new(sp));
-            }
-        }
-        self.repaginate();
-        Ok(ids)
+            .collect()
     }
 
     /// Whether absolute page `abs` holds page items: the ones Delete Pages removes with it
@@ -840,6 +835,11 @@ impl Document {
         // pages removes three of them and leaves one, which is allowed.
         if doomed.len() >= self.page_count() {
             return Err(DocError::Invalid("a document needs at least one page".into()));
+        }
+        let stays = |si: usize, sp: &Spread| (0..sp.pages.len()).any(|pi| doomed.binary_search(&(si, pi)).is_err());
+        let visible = |any: &dyn Fn(usize, &Spread) -> bool| self.spreads.iter().enumerate().any(|(si, sp)| !sp.hidden && any(si, sp));
+        if visible(&|_, _| true) && !visible(&stays) {
+            return Err(DocError::Invalid(crate::page_moves::ONE_VISIBLE.into()));
         }
         let mut remove_items: Vec<ItemId> = Vec::new();
         for &(si, pi) in &doomed {
@@ -880,285 +880,6 @@ impl Document {
         }
         self.sections = settle_sections(sections, left);
         self.repaginate();
-        Ok(())
-    }
-
-    /// Move absolute page `from` so it ends up at index `to` (items travel with it).
-    pub fn move_page(&mut self, from: usize, to: usize) -> Result<()> {
-        let n = self.page_count();
-        if from >= n || to >= n {
-            return Err(DocError::NoPage(from.max(to)));
-        }
-        if from == to {
-            return Ok(());
-        }
-        // A page that lands between two pages of a spread that doesn't shuffle joins it.
-        let next = to.saturating_add(usize::from(from < to));
-        if let (Some((fs, _)), Some((ts, tp))) = (self.page_loc(from), self.page_loc(next))
-            && fs != ts
-            && tp > 0
-            && self.spreads.get(ts).is_some_and(|s| s.pages.len() >= 10)
-        {
-            return Err(DocError::Invalid("a spread holds at most 10 pages".into()));
-        }
-        // Flatten to single-page spreads, reorder, repaginate.
-        let facing = self.settings.facing_pages;
-        let old = self.page(from).map(|p| (p.side, p.columns.clone())).ok_or(DocError::NoPage(from))?;
-        self.settings.facing_pages = false;
-        self.repaginate();
-        // The order of the sides in a pair of pages: the binding's.
-        let pair = match (facing, self.settings.right_to_left_binding) {
-            (false, _) => (PageSide::Single, PageSide::Single),
-            (true, false) => (PageSide::Left, PageSide::Right),
-            (true, true) => (PageSide::Right, PageSide::Left),
-        };
-        self.reorder_page(from, to, old, pair)?;
-        // Sections (and the layouts they start) keep their first page wherever it moved; one whose
-        // first page moves away starts at its next page, as when that page is deleted.
-        let moved = |i: usize| {
-            if from < to && i > from && i <= to {
-                i.saturating_sub(1)
-            } else if to < from && i >= to && i < from {
-                i.saturating_add(1)
-            } else {
-                i
-            }
-        };
-        let mut sections = std::mem::take(&mut self.sections);
-        for sec in sections.iter_mut().filter(|s| s.start > 0) {
-            sec.start = if sec.start == from { moved(from.saturating_add(1)) } else { moved(sec.start) };
-        }
-        sections.sort_by_key(|s| s.start);
-        self.sections = settle_sections(sections, n);
-        self.settings.facing_pages = facing;
-        self.repaginate();
-        Ok(())
-    }
-
-    /// Whether [`Self::move_pages`] can reorder a multi-page selection in this document.
-    /// Multi-page moves flatten to single-page spreads and repaginate, which is unsupported when
-    /// any multi-page spread has `allow_shuffle == false`.
-    pub fn supports_multi_page_move(&self) -> bool {
-        !self.spreads.iter().any(|sp| !sp.allow_shuffle && sp.pages.len() > 1)
-    }
-
-    /// Move distinct absolute `pages` (preserving their order relative to one another) to the gap
-    /// before `insert_at` (`0..=page_count()`; items travel with their pages).
-    pub fn move_pages(&mut self, pages: &[usize], insert_at: usize) -> Result<()> {
-        let n = self.page_count();
-        if insert_at > n {
-            return Err(DocError::NoPage(insert_at));
-        }
-        let mut moving = Vec::with_capacity(pages.len());
-        for &p in pages {
-            if p >= n {
-                return Err(DocError::NoPage(p));
-            }
-            moving.push(p);
-        }
-        moving.sort_unstable();
-        moving.dedup();
-        let (Some(&first), Some(&last)) = (moving.first(), moving.last()) else {
-            return Ok(());
-        };
-        if last.saturating_sub(first).saturating_add(1) == moving.len() && (first..=last.saturating_add(1)).contains(&insert_at) {
-            return Ok(());
-        }
-        if !self.supports_multi_page_move() {
-            return Err(DocError::Invalid("moving pages with a non-shuffling multi-page spread is not supported".into()));
-        }
-        let dest = insert_at.saturating_sub(moving.partition_point(|&m| m < insert_at));
-        let facing = self.settings.facing_pages;
-        self.settings.facing_pages = false;
-        self.repaginate();
-        if self.spreads.len() != n {
-            self.settings.facing_pages = facing;
-            self.repaginate();
-            return Err(DocError::Invalid("cannot reorder spreads while page count differs from spread count".into()));
-        }
-        let mut taken = Vec::with_capacity(moving.len());
-        let mut remaining = Vec::with_capacity(n.saturating_sub(moving.len()));
-        for (i, sp) in self.spreads.drain(..).enumerate() {
-            if moving.binary_search(&i).is_ok() {
-                taken.push(sp);
-            } else {
-                remaining.push(sp);
-            }
-        }
-        let tail = remaining.split_off(dest.min(remaining.len()));
-        self.spreads = remaining;
-        self.spreads.extend(taken);
-        self.spreads.extend(tail);
-        let k = moving.len();
-        let new_pos_of = |i: usize| match moving.binary_search(&i) {
-            Ok(pos) => dest.saturating_add(pos),
-            Err(before) => {
-                let rem_idx = i.saturating_sub(before);
-                if rem_idx < dest { rem_idx } else { rem_idx.saturating_add(k) }
-            }
-        };
-        let mut sections = std::mem::take(&mut self.sections);
-        sections.sort_by_key(|s| s.start);
-        let had_zero = sections.first().is_some_and(|s| s.start == 0);
-        // Each section anchors within its own pre-move span `start..end`:
-        // - its original start if that page stays behind,
-        // - otherwise the first staying page still inside this section,
-        // - otherwise (all pages of the section moved) its moved start page.
-        // Disjoint spans mapped through the bijection `new_pos_of` yield distinct starts in `0..n`,
-        // so moving an entire numbered section preserves every section's numbering metadata.
-        let starts: Vec<usize> = sections.iter().map(|s| s.start).collect();
-        for (idx, sec) in sections.iter_mut().enumerate() {
-            let Some(&start) = starts.get(idx) else {
-                continue;
-            };
-            if start >= n {
-                continue;
-            }
-            let end = starts.get(idx.saturating_add(1)..).and_then(|rest| rest.iter().copied().find(|&next| next > start)).unwrap_or(n).min(n);
-            let anchor = if moving.binary_search(&start).is_err() {
-                start
-            } else if let Some(stay) = (start..end).find(|i| moving.binary_search(i).is_err()) {
-                stay
-            } else {
-                start
-            };
-            sec.start = new_pos_of(anchor);
-        }
-        if had_zero
-            && !sections.iter().any(|s| s.start == 0)
-            && let Some(first) = sections.first_mut()
-        {
-            first.start = 0;
-        }
-        sections.sort_by_key(|s| s.start);
-        self.sections = settle_sections(sections, n);
-        self.settings.facing_pages = facing;
-        self.repaginate();
-        Ok(())
-    }
-
-    /// Move page `from` and its objects to index `to` once only the spreads that don't shuffle
-    /// hold more than one page, so a spread index need not be a page index. `old` is the page's
-    /// side and columns before the spreads were flattened.
-    fn reorder_page(&mut self, from: usize, to: usize, old: (PageSide, Columns), pair: (PageSide, PageSide)) -> Result<()> {
-        let (si, pi) = self.page_loc(from).ok_or(DocError::NoPage(from))?;
-        // A split page keeps its whole spread unless dropped inside another spread.
-        if self.spreads.get(si).is_some_and(|sp| !sp.allow_shuffle && sp.pages.len() == 1) {
-            let next = to.saturating_add(usize::from(from < to));
-            if self.page_loc(next).is_none_or(|(_, pos)| pos == 0) {
-                let split = self.spreads.remove(si);
-                let di = self.page_loc(to).map_or(self.spreads.len(), |(di, _)| di);
-                self.spreads.insert(di, split);
-                return Ok(());
-            }
-        }
-        let first = from.saturating_sub(pi);
-        // Objects of the spreads that change, each with its page and placed relative to it.
-        let mut lifted = Vec::new();
-        let src = Arc::make_mut(self.spreads.get_mut(si).ok_or(DocError::NoPage(from))?);
-        let src_id = src.id;
-        let stays = to >= first && to < first.saturating_add(src.pages.len());
-        let mut guide_owners = Vec::new();
-        record_guides(src, &mut guide_owners);
-        lift_items(src, &mut lifted);
-        let mut page = src.pages.remove(pi);
-        (page.side, page.columns) = old;
-        let (di, dp) = if stays {
-            (si, to.saturating_sub(first))
-        } else {
-            if src.pages.is_empty() {
-                self.spreads.remove(si);
-            }
-            match self.page_loc(to) {
-                Some((di, dp)) if dp > 0 => {
-                    let dst = Arc::make_mut(self.spreads.get_mut(di).ok_or(DocError::NoPage(to))?);
-                    record_guides(dst, &mut guide_owners);
-                    let source_items = lifted.len();
-                    lift_items(dst, &mut lifted);
-                    // Preserve stacking in original document order, as in repaginate.
-                    if di < si {
-                        lifted.rotate_left(source_items);
-                    }
-                    (di, dp)
-                }
-                loc => {
-                    let di = loc.map_or(self.spreads.len(), |(di, _)| di);
-                    let id = SpreadId(self.alloc());
-                    let sp = Spread { id, pages: vec![], items: crate::ItemList::new(), parent: None, allow_shuffle: true };
-                    self.spreads.insert(di, Arc::new(sp));
-                    (di, 0)
-                }
-            }
-        };
-        let dst = Arc::make_mut(self.spreads.get_mut(di).ok_or(DocError::NoPage(to))?);
-        let dst_id = dst.id;
-        dst.pages.insert(dp.min(dst.pages.len()), page);
-        let changed = self.spreads.iter_mut().filter(|s| s.id == src_id || s.id == dst_id).map(Arc::make_mut);
-        let mut changed: Vec<_> = changed.collect();
-        for sp in &mut changed {
-            // A pair's sides decide which way it is laid out, so they go with the position.
-            if let [a, b] = sp.pages.as_mut_slice() {
-                // A page that crosses the spine takes its dragged column guides with its margins.
-                // A kept pair is skipped by `repaginate`, which does this for the others.
-                for (p, side) in [(a, pair.0), (b, pair.1)] {
-                    if (p.side == PageSide::Left) != (side == PageSide::Left) && p.columns.positions.is_some() {
-                        p.columns = p.columns.mirrored(p.margin_rect().width());
-                    }
-                    p.side = side;
-                }
-            }
-            sp.relayout();
-            for (id, it) in &lifted {
-                if let Some(x) = sp.pages.iter().find(|p| p.id == *id).map(|p| p.x) {
-                    let mut it = Arc::clone(it);
-                    let m = Arc::make_mut(&mut it);
-                    m.xf = Affine::translate((x, 0.0)) * m.xf;
-                    sp.items.push(it);
-                }
-            }
-        }
-        restore_guides(&mut changed, &guide_owners);
-        Ok(())
-    }
-
-    /// Move absolute page `abs` (with the objects on it) to the end of spread `to`, which stops
-    /// shuffling (Layout › Pages: spreads of up to 10 pages).
-    pub fn page_to_spread(&mut self, abs: usize, to: usize) -> Result<()> {
-        let (si, pi) = self.page_loc(abs).ok_or(DocError::NoPage(abs))?;
-        if to >= self.spreads.len() {
-            return Err(DocError::Invalid(format!("no spread {to}")));
-        }
-        if si == to {
-            return Ok(());
-        }
-        if self.spreads[to].pages.len() >= 10 {
-            return Err(DocError::Invalid("a spread holds at most 10 pages".into()));
-        }
-        // Take the page and its objects out of their spread.
-        let src = Arc::make_mut(&mut self.spreads[si]);
-        let page = src.pages.remove(pi);
-        let pb = page.bounds();
-        let (moving, staying): (Vec<_>, Vec<_>) = std::mem::take(&mut src.items).into_iter().partition(|it| {
-            let c = it.bounds().center();
-            c.x >= pb.x0 && c.x < pb.x1
-        });
-        src.items = staying.into();
-        src.relayout();
-        // Append to the target; objects keep their place on the page.
-        let dst = Arc::make_mut(&mut self.spreads[to]);
-        let x = dst.pages.last().map_or(0.0, |p| p.x + p.width);
-        let dx = x - page.x;
-        dst.pages.push(page);
-        dst.relayout();
-        dst.allow_shuffle = false;
-        for it in moving {
-            let mut it = Arc::unwrap_or_clone(it);
-            it.xf = Affine::translate((dx, 0.0)) * it.xf;
-            dst.items.push(Arc::new(it));
-        }
-        if self.spreads[si].pages.is_empty() {
-            self.spreads.remove(si);
-        }
         Ok(())
     }
 
@@ -1545,7 +1266,7 @@ pub const MAX_PARENT_DEPTH: usize = 64;
 
 /// A vertical spread guide of a spread being taken apart: where it was
 /// stored (page and guide index), the page it lay over, that page's old x and its own position.
-struct GuideOwner {
+pub(crate) struct GuideOwner {
     stored: PageId,
     index: usize,
     owner: PageId,
@@ -1553,7 +1274,7 @@ struct GuideOwner {
     position: f64,
 }
 
-fn record_guides(sp: &Spread, guide_owners: &mut Vec<GuideOwner>) {
+pub(crate) fn record_guides(sp: &Spread, guide_owners: &mut Vec<GuideOwner>) {
     // A spread guide goes with the page it lies over in this spread, which may not be
     // the page that stores it, nor stay in a spread with it.
     for (i, p) in sp.pages.iter().enumerate() {
@@ -1566,7 +1287,7 @@ fn record_guides(sp: &Spread, guide_owners: &mut Vec<GuideOwner>) {
     }
 }
 
-fn restore_guides(spreads: &mut [&mut Spread], guide_owners: &[GuideOwner]) {
+pub(crate) fn restore_guides(spreads: &mut [&mut Spread], guide_owners: &[GuideOwner]) {
     // `relayout` saw pages from different old spreads, so it cannot tell which page a spread
     // guide lay over: put each at its owner's shift (its position unchanged when the owner
     // did not move), and onto the owner's page when the two ended in different spreads.
@@ -1603,6 +1324,7 @@ fn same_layout(a: &[Arc<Spread>], b: &[Arc<Spread>]) -> bool {
             x.pages == y.pages
                 && x.parent == y.parent
                 && x.allow_shuffle == y.allow_shuffle
+                && x.hidden == y.hidden
                 && x.items.len() == y.items.len()
                 && x.items.iter().zip(y.items.iter()).all(|(p, q)| same_item(p, q))
         })
@@ -1611,7 +1333,7 @@ fn same_layout(a: &[Arc<Spread>], b: &[Arc<Spread>]) -> bool {
 /// Sections after their starts moved (pages deleted or moved), in page order: of sections that now
 /// share a start the last is kept, those past the last of `left` pages go, and when the first
 /// layout lost its pages the next one begins the document.
-fn settle_sections(sections: Vec<Section>, left: usize) -> Vec<Section> {
+pub(crate) fn settle_sections(sections: Vec<Section>, left: usize) -> Vec<Section> {
     let mut kept: Vec<Section> = Vec::with_capacity(sections.len());
     for sec in sections.into_iter().filter(|s| s.start < left) {
         if let Some(last) = kept.last_mut().filter(|l| l.start == sec.start) {
