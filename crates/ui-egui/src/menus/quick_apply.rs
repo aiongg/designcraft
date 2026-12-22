@@ -522,11 +522,14 @@ const NOT_SEARCHED: &[&str] = &[
     "help.app",
     "app.openRecent",
     "app.swatchOptionsDialog",
+    "app.deleteSwatchDialog",
     "app.colorGroupOptionsDialog",
     // Without a value these clear the flattener preset, go to Normal screen mode or 100% zoom.
     "app.flattener",
     "view.screenMode",
     "view.zoom",
+    // Without a size or a filter it changes nothing.
+    "swatches.view",
     // Where to pin the Contextual Task Bar.
     "window.taskBarPin",
     // Shared docking commands DesignCraft doesn't provide, those that need a panel or a name,

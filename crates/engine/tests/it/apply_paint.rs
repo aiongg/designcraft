@@ -185,3 +185,83 @@ fn only_a_greyscale_image_inside_its_frame_takes_a_colour() {
     s.execute("object.fill", &json!({"ids": [grey.0], "content": true, "swatch": "[None]"})).unwrap();
     assert!(image_fill(&s, grey).is_none(), "[None] takes the colour off");
 }
+
+/// A swatch named `from` another document means that document's swatch wherever the paint lands (an
+/// object, a gradient stop, the list): one defined differently here comes in as "<name> 2", one
+/// defined alike is used as it is. One undo step here, and the other document stays as it was.
+#[test]
+fn a_swatch_from_another_document_is_brought_in_with_the_paint() {
+    let mut s = session();
+    for (name, color) in [("Accent", "#1020c0"), ("Match", "#108040")] {
+        s.execute("swatch.create", &json!({"name": name, "color": color})).unwrap();
+    }
+    let from = s.doc().unwrap();
+    let (key, source) = (json!([from.uid, from.identity_epoch]), from.doc.clone());
+    s.execute("file.new", &json!({})).unwrap();
+    for (name, color) in [("Accent", "#c02010"), ("Match", "#108040")] {
+        s.execute("swatch.create", &json!({"name": name, "color": color})).unwrap();
+    }
+    let here = s.doc().unwrap();
+    let to = json!([here.uid, here.identity_epoch]);
+    let id = frame(&mut s, json!({"rect": [10, 10, 60, 60], "content": "unassigned"}));
+    let before = s.doc().unwrap().doc.clone();
+
+    for (name, named_here) in [("Accent", "Accent 2"), ("Match", "Match")] {
+        let stops = json!([{"location": 0, "swatch": "Accent"}, {"location": 100, "swatch": name, "from": key}]);
+        let routes = [
+            ("object.applyPaint", json!({"to": id, "slot": "fill", "paint": {"swatch": name, "from": key}})),
+            ("object.gradient", json!({"ids": [id], "stops": stops})),
+            ("swatch.copy", json!({"names": [name], "from": key, "to": to})),
+        ];
+        for (cmd, params) in routes {
+            let undo = undo_len(&s);
+            s.execute(cmd, &params).unwrap();
+            let d = s.doc().unwrap().doc.clone();
+            let brought = d.swatch(named_here).unwrap();
+            assert!(brought.same_definition(source.swatch(name).unwrap()), "{cmd} {name}");
+            assert_eq!(d.swatch("Accent"), before.swatch("Accent"), "{cmd} {name}: this document's own stays");
+            let fill = &d.item(ItemId(id)).unwrap().fill.swatch;
+            match cmd {
+                "object.applyPaint" => assert_eq!(fill, named_here),
+                "object.gradient" => {
+                    let gradient = designcraft_color::swatch::resolve_gradient(&d.swatches, fill).unwrap();
+                    let stops: Vec<_> = gradient.stops.iter().map(|stop| stop.swatch.as_deref()).collect();
+                    assert_eq!(stops, [Some("Accent"), Some(named_here)], "the other stop keeps this document's swatch");
+                }
+                _ => assert_eq!(d.swatches.len(), before.swatches.len() + usize::from(name != named_here)),
+            }
+            if d != before {
+                assert_eq!(undo_len(&s), undo + 1, "{cmd} {name}");
+                s.execute("edit.undo", &json!({})).unwrap();
+            }
+            assert_eq!(s.doc().unwrap().doc.swatches, before.swatches, "{cmd} {name}: undone in one step");
+        }
+    }
+    assert_eq!(s.documents()[0].doc, source);
+}
+
+/// Two stops of one gradient that name the same swatch of another document share it: it comes in once,
+/// though this document has a different one of that name.
+#[test]
+fn a_swatch_two_stops_bring_from_another_document_comes_in_once() {
+    let mut s = session();
+    s.execute("swatch.create", &json!({"name": "Brand", "color": "#1020c0"})).unwrap();
+    let from = s.doc().unwrap();
+    let key = json!([from.uid, from.identity_epoch]);
+    s.execute("file.new", &json!({})).unwrap();
+    s.execute("swatch.create", &json!({"name": "Brand", "color": "#c02010"})).unwrap();
+    let id = frame(&mut s, json!({"rect": [10, 10, 60, 60], "content": "unassigned"}));
+    let listed = |s: &Session| s.doc().unwrap().doc.swatches.iter().filter(|w| !w.hidden).count();
+    let before = listed(&s);
+
+    let brand = |at: u32| json!({"location": at, "swatch": "Brand", "from": key});
+    let stops = json!([brand(0), {"location": 50, "swatch": "Brand"}, brand(100)]);
+    s.execute("object.gradient", &json!({"ids": [id], "stops": stops})).unwrap();
+
+    let d = &s.doc().unwrap().doc;
+    let gradient = designcraft_color::swatch::resolve_gradient(&d.swatches, &d.item(ItemId(id)).unwrap().fill.swatch).unwrap();
+    let names: Vec<_> = gradient.stops.iter().map(|stop| stop.swatch.as_deref()).collect();
+    assert_eq!((names[0], names[1]), (names[2], Some("Brand")));
+    assert_ne!(names[0], names[1]);
+    assert_eq!(listed(&s), before + 1, "one swatch came in");
+}

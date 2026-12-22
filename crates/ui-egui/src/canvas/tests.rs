@@ -5813,20 +5813,22 @@ mod swatch_drop_tests {
     }
 
     /// The Swatches panel on the left and the canvas on the right, on the installed framework.
-    fn harness(mut app: DesignApp) -> Harness<'static, DesignApp> {
+    fn harness(app: DesignApp) -> Harness<'static, DesignApp> {
+        window(app, |ui, app| {
+            let full = ui.max_rect();
+            let (left, right) = full.split_left_right_at_x(full.left() + 320.0);
+            ui.scope_builder(egui::UiBuilder::new().max_rect(left), |ui| crate::panels::swatches::show(app, ui));
+            ui.scope_builder(egui::UiBuilder::new().max_rect(right), |ui| super::show(app, ui));
+        })
+    }
+
+    /// What `show` draws of `app`, on the installed framework.
+    fn window(mut app: DesignApp, show: impl FnMut(&mut egui::Ui, &mut DesignApp) + 'static) -> Harness<'static, DesignApp> {
         let ctx = egui::Context::default();
         crate::theme::install_fonts(&ctx, "");
         app.install_framework(&ctx);
         app.raw_input_hook(&ctx, &mut egui::RawInput::default());
-        let mut h = Harness::builder().with_context(ctx).with_size(vec2(1200.0, 800.0)).with_step_dt(0.05).build_ui_state(
-            |ui, app: &mut DesignApp| {
-                let full = ui.max_rect();
-                let (left, right) = full.split_left_right_at_x(full.left() + 320.0);
-                ui.scope_builder(egui::UiBuilder::new().max_rect(left), |ui| crate::panels::swatches::show(app, ui));
-                ui.scope_builder(egui::UiBuilder::new().max_rect(right), |ui| super::show(app, ui));
-            },
-            app,
-        );
+        let mut h = Harness::builder().with_context(ctx).with_size(vec2(1200.0, 800.0)).with_step_dt(0.05).build_ui_state(show, app);
         h.input_mut().max_texture_side = Some(8192);
         steps(&mut h, 4);
         h
@@ -5858,13 +5860,17 @@ mod swatch_drop_tests {
 
     /// A press at `from`, a drag in steps to `to` and the release there.
     fn drag(h: &mut Harness<'_, DesignApp>, from: Pos2, to: Pos2) {
+        press_and_move(h, from, to);
+        event(h, Event::PointerButton { pos: to, button: PointerButton::Primary, pressed: false, modifiers: Modifiers::NONE });
+        steps(h, 4);
+    }
+
+    fn press_and_move(h: &mut Harness<'_, DesignApp>, from: Pos2, to: Pos2) {
         event(h, Event::PointerMoved(from));
         event(h, Event::PointerButton { pos: from, button: PointerButton::Primary, pressed: true, modifiers: Modifiers::NONE });
         for i in 1..=12 {
             event(h, Event::PointerMoved(from + (to - from) * (i as f32 / 12.0)));
         }
-        event(h, Event::PointerButton { pos: to, button: PointerButton::Primary, pressed: false, modifiers: Modifiers::NONE });
-        steps(h, 4);
     }
 
     /// Where the spread point `p` of the first spread shows.
@@ -6298,6 +6304,51 @@ mod swatch_drop_tests {
         assert_eq!(item(&h, designcraft_doc::ItemId(hidden)).fill, before.fill, "not the hidden member");
     }
 
+    /// The selected swatches dragged from the Swatches list onto another document's tab are copied there and selected
+    /// there, a swatch it defines alike once. A rest on the tab doesn't bring that document to the front, and the
+    /// swatches' own document stays as it was.
+    #[test]
+    fn swatch_rows_dropped_on_another_documents_tab_are_copied_there() {
+        use crate::panels::swatches::RowKey;
+        let mut app = DesignApp::new(designcraft_engine::Session::new(), crate::Services::default());
+        app.run("file.new", json!({"title": "Target"})).unwrap();
+        app.run("swatch.create", json!({"name": "Match", "color": "#108040"})).unwrap();
+        app.run("file.new", json!({"title": "Source"})).unwrap();
+        app.run("swatch.create", json!({"name": "Match", "color": "#108040"})).unwrap();
+        app.run("swatch.create", json!({"name": "Accent", "color": "#1020c0"})).unwrap();
+        let key = |st: &designcraft_engine::DocState| (st.uid, st.identity_epoch);
+        let [target, source] = [0, 1].map(|i| key(&app.session.documents()[i]));
+        let row = |name: &str| RowKey::Swatch { group: None, name: name.to_owned() };
+        app.ui.lists.swatches.of(source).set(vec![row("Match"), row("Accent")]);
+        let mut h = window(app, |ui, app| {
+            crate::chrome::doc_tabs(app, ui);
+            crate::panels::swatches::show(app, ui);
+        });
+        let before = h.state().session.active().unwrap().doc.clone();
+        let undo = |h: &Harness<'_, DesignApp>| [0, 1].map(|i| h.state().session.documents()[i].history.undo.len());
+        let undo_before = undo(&h);
+
+        let from = h.query_by(|n| n.role() == Role::TreeItem && n.label().is_some_and(|l| crate::panels::swatches::names_swatch(&l, "Accent")));
+        let from = from.expect("the swatch's row").rect().left_center() + vec2(10.0, 0.0);
+        let to = h.query_by(|n| n.role() == Role::Tab && n.label().is_some_and(|l| l.contains("Target"))).expect("the tab").rect().center();
+        press_and_move(&mut h, from, to);
+        // Two seconds, longer than a drag the strip doesn't take has to rest on a tab to show its document.
+        steps(&mut h, 40);
+        event(&mut h, Event::PointerButton { pos: to, button: PointerButton::Primary, pressed: false, modifiers: Modifiers::NONE });
+        steps(&mut h, 4);
+
+        let app = h.state();
+        let there = &app.session.documents()[0].doc;
+        assert_eq!(there.swatch("Accent"), before.swatch("Accent"));
+        assert_eq!(there.swatches.iter().filter(|w| w.name.starts_with("Match")).count(), 1, "defined alike there: not added again");
+        let mut selected: Vec<&str> = app.ui.lists.swatches.keys_of(Some(target)).iter().filter_map(RowKey::swatch).collect();
+        selected.sort_unstable();
+        assert_eq!(selected, ["Accent", "Match"]);
+        assert_eq!(app.session.active().map(key), Some(source), "the source stays in front");
+        assert_eq!(app.session.active().unwrap().doc.as_ref(), before.as_ref());
+        assert_eq!(undo(&h), [undo_before[0] + 1, undo_before[1]], "one undo step, in the target");
+    }
+
     /// The Fill box dragged onto an object that is not selected gives it the box's swatch at the box's tint; the selection
     /// and the object the box shows stay as they were.
     #[test]
@@ -6315,6 +6366,46 @@ mod swatch_drop_tests {
         assert_eq!((fill.swatch.as_str(), fill.tint), (CYAN, 0.3), "the box's swatch and tint");
         assert_eq!(undo_len(&h), undo + 1, "one undo step");
         assert_eq!(h.state().session.active().unwrap().selection.items, [designcraft_doc::ItemId(source)], "the selection stays");
+    }
+
+    /// The Fill box dragged while another document comes to the front, as a rest on its tab does, gives the object there
+    /// the swatch of the document the drag started in, not that document's own of the same name. Once the first document
+    /// is closed, the drop changes nothing and says so.
+    #[test]
+    fn a_box_dropped_in_another_document_brings_its_own_swatch() {
+        for close in [false, true] {
+            let (mut app, target) = app();
+            app.run("swatch.create", json!({"name": "Accent", "color": "#c02010"})).unwrap();
+            app.run("file.new", json!({})).unwrap();
+            app.run("swatch.create", json!({"name": "Accent", "color": "#1020c0"})).unwrap();
+            app.run("object.fill", json!({"swatch": "Accent"})).unwrap();
+            let mut h = harness(app);
+            let accent = h.state().session.active().unwrap().doc.swatch("Accent").unwrap().clone();
+            let well = h.get_by_label("Fill").rect().center();
+            press_and_move(&mut h, well, well + vec2(200.0, 0.0));
+            h.state_mut().run("file.activate", json!({"index": 0})).unwrap();
+            if close {
+                h.state_mut().run("file.close", json!({"index": 1})).unwrap();
+            }
+            steps(&mut h, 2);
+            let (before, undo) = (h.state().session.active().unwrap().doc.clone(), undo_len(&h));
+            let to = on_screen(&h, before.item(target).unwrap().bounds().center());
+            event(&mut h, Event::PointerMoved(to));
+            event(&mut h, Event::PointerButton { pos: to, button: PointerButton::Primary, pressed: false, modifiers: Modifiers::NONE });
+            steps(&mut h, 4);
+            let doc = h.state().session.active().unwrap().doc.clone();
+            if close {
+                assert_eq!(doc.item(target), before.item(target));
+                assert_eq!(doc.swatches, before.swatches);
+                assert_eq!(undo_len(&h), undo, "no undo step");
+                assert!(h.state().ui.status.contains("no longer open"), "{:?}", h.state().ui.status);
+            } else {
+                let fill = doc.item(target).unwrap().fill.swatch.clone();
+                assert_ne!(fill, "Accent", "not the swatch of the same name here");
+                assert!(doc.swatch(&fill).is_some_and(|w| w.same_definition(&accent)));
+                assert_eq!(undo_len(&h), undo + 1, "one undo step");
+            }
+        }
     }
 
     /// Boxes of a selection whose fills differ show no one paint, so a drag from the Fill box carries nothing.

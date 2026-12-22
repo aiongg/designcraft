@@ -18,9 +18,10 @@ use designcraft_doc::{CellAddr, Document, Fill, Item, Story, StoryId};
 use egui::{Color32, Rect, Stroke, StrokeKind, Ui, Vec2};
 use serde_json::json;
 
-use super::color_drag::{ColorDrag, shown_angle};
+use super::color_drag::{ColorDrag, active_document, shown_angle};
 use crate::DesignApp;
 use crate::i18n::tr;
+use crate::list_select::DocKey;
 use crate::panels;
 
 /// Why the Stroke box is unavailable while a placed image is selected inside its frame.
@@ -44,8 +45,8 @@ impl WellPaint {
         WellPaint { swatch: swatch.to_owned(), tint, angle: None }
     }
 
-    fn drag(&self, doc: &Document) -> ColorDrag {
-        ColorDrag::of(doc, &self.swatch, self.tint, self.angle)
+    fn drag(&self, key: DocKey, doc: &Document) -> ColorDrag {
+        ColorDrag::of(key, doc, &self.swatch, self.tint, self.angle)
     }
 
     /// The box's face; a colour is shown at its tint.
@@ -253,6 +254,7 @@ impl ProxyAction {
 pub struct FillStrokeProxy {
     id: egui::Id,
     doc: Option<Arc<Document>>,
+    key: Option<DocKey>,
     wells: Wells,
     stroke_front: bool,
     lang: String,
@@ -267,6 +269,7 @@ impl FillStrokeProxy {
             id,
             wells: Wells::of(app),
             doc: app.session.active().map(|st| st.doc.clone()),
+            key: active_document(app),
             stroke_front: app.ui.stroke_front,
             lang: app.ui.language.clone(),
             toolbox: false,
@@ -329,7 +332,7 @@ impl FillStrokeProxy {
             }
             None => face(well),
         };
-        let drag = |well: &Mixed<WellPaint>| well.same().zip(self.doc.as_deref()).map(|(paint, doc)| paint.drag(doc));
+        let drag = |well: &Mixed<WellPaint>| Some(well.same()?.drag(self.key?, self.doc.as_deref()?));
         let boxes = [
             PairWell::paint(t(fill_name), shown(false, &self.wells.fill)).mixed_mark(MixedMark::Question),
             PairWell::paint(stroke_name, shown(true, &self.wells.stroke)).mixed_mark(MixedMark::Question).ring(true),
@@ -433,10 +436,10 @@ impl GradientFillBox {
     /// The box for the fill or stroke in front.
     pub fn of(app: &mut DesignApp) -> Self {
         let wells = Wells::of(app);
-        let doc = app.session.active().map(|st| st.doc.clone());
+        let (key, doc) = (active_document(app), app.session.active().map(|st| st.doc.clone()));
         let shown = wells.slot(app.ui.stroke_front).zip(doc.as_deref()).and_then(|(paint, doc)| {
             let gradient = resolve_gradient(&doc.swatches, &paint.swatch)?.clone();
-            Some((gradient, paint.drag(doc), doc.swatch(&paint.swatch).is_some_and(|w| !w.hidden).then(|| paint.swatch.clone())))
+            Some((gradient, paint.drag(key?, doc), doc.swatch(&paint.swatch).is_some_and(|w| !w.hidden).then(|| paint.swatch.clone())))
         });
         let label = tr(&app.ui.language, "Gradient Fill").to_owned();
         match shown {

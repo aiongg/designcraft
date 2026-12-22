@@ -92,10 +92,32 @@ fn gradient_stops(
     Ok(v)
 }
 
+/// [`gradient_stops`] of the active document, with the swatches of stops that name one `from` another
+/// document brought in: then the document's swatches with them too, for the edit to store.
+fn brought_stops(
+    s: &Session,
+    stops: &[Value],
+    cmd: &str,
+    had: &[&designcraft_color::Gradient],
+) -> Result<(Vec<designcraft_color::GradientStop>, Option<Vec<Swatch>>)> {
+    let doc = &s.doc()?.doc;
+    if stops.iter().all(|st| st.get("from").is_none_or(Value::is_null)) {
+        return Ok((gradient_stops(doc, stops, cmd, had)?, None));
+    }
+    let mut next = (**doc).clone();
+    let (mut named, mut brought) = (stops.to_vec(), super::Brought::new());
+    for st in &mut named {
+        if let Some(name) = super::bring_swatch(s, &mut next, st, cmd, &mut brought)? {
+            st["swatch"] = json!(name);
+        }
+    }
+    Ok((gradient_stops(&next, &named, cmd, had)?, Some(next.swatches)))
+}
+
 /// The gradient `{kind?, stops}` of `cmd`'s params.
 pub(crate) fn gradient_param(doc: &designcraft_doc::Document, p: &Value, cmd: &str) -> Result<designcraft_color::Gradient> {
     let stops = p.get("stops").and_then(Value::as_array).ok_or_else(|| bad(cmd, "a gradient needs stops"))?;
-    let edit = GradientEdit { kind: gradient_kind(p, cmd)?, stops: Some(gradient_stops(doc, stops, cmd, &[])?), reverse: false };
+    let edit = GradientEdit { kind: gradient_kind(p, cmd)?, stops: Some(gradient_stops(doc, stops, cmd, &[])?), reverse: false, swatches: None };
     Ok(edit.apply(None))
 }
 
@@ -113,7 +135,7 @@ pub(super) fn edited_gradient(
         }
         None => None,
     };
-    Ok(GradientEdit { kind: gradient_kind(p, cmd)?, stops, reverse: false }.apply(Some(cur)))
+    Ok(GradientEdit { kind: gradient_kind(p, cmd)?, stops, reverse: false, swatches: None }.apply(Some(cur)))
 }
 
 /// The gradient swatch equal to `g`, else a new unnamed one.
@@ -125,9 +147,15 @@ pub(super) fn apply_gradient(s: &mut Session, p: &Value) -> Result<Value> {
     const ID: &str = "object.gradient";
     let kind = gradient_kind(p, ID)?;
     let reverse = p.get("reverse").and_then(Value::as_bool).unwrap_or(false);
-    let edit = |d: &designcraft_doc::Document, had: &[&designcraft_color::Gradient]| {
-        let stops = p.get("stops").and_then(Value::as_array).map(|a| gradient_stops(d, a, ID, had)).transpose()?;
-        Ok::<_, crate::EngineError>(GradientEdit { kind, stops, reverse })
+    let edit = |had: &[&designcraft_color::Gradient]| {
+        let (stops, swatches) = match p.get("stops").and_then(Value::as_array) {
+            Some(a) => {
+                let (stops, swatches) = brought_stops(s, a, ID, had)?;
+                (Some(stops), swatches)
+            }
+            None => (None, None),
+        };
+        Ok::<_, crate::EngineError>(GradientEdit { kind, stops, reverse, swatches })
     };
     let angle = p.get("angle").and_then(Value::as_f64);
     let stroke = match str_param(p, "target") {
@@ -145,7 +173,7 @@ pub(super) fn apply_gradient(s: &mut Session, p: &Value) -> Result<Value> {
         }
         let d = &s.doc()?.doc;
         let had = cells_gradient(d, s.doc()?.selection.cells);
-        let edit = edit(d, had.as_slice())?;
+        let edit = edit(had.as_slice())?;
         return gradient_cells(s, &edit, angle);
     }
     let d = &s.doc()?.doc;
@@ -158,8 +186,9 @@ pub(super) fn apply_gradient(s: &mut Session, p: &Value) -> Result<Value> {
         .filter_map(|o| o.item(d))
         .filter_map(|it| designcraft_color::swatch::resolve_gradient(&d.swatches, if stroke { &it.stroke.swatch } else { &it.fill.swatch }))
         .collect();
-    let edit = edit(d, &had)?;
+    let edit = edit(&had)?;
     s.edit(|d, _| {
+        edit.bring(d);
         let mut out = Value::Null;
         for target in &objects {
             let Some(it) = target.item(d) else { continue };
@@ -200,9 +229,18 @@ struct GradientEdit {
     kind: Option<designcraft_color::GradientKind>,
     stops: Option<Vec<designcraft_color::GradientStop>>,
     reverse: bool,
+    /// The document's swatches with those the stops brought from another document.
+    swatches: Option<Vec<Swatch>>,
 }
 
 impl GradientEdit {
+    /// Stores the swatches the stops brought, before the edit names them.
+    fn bring(&self, d: &mut designcraft_doc::Document) {
+        if let Some(swatches) = &self.swatches {
+            d.swatches.clone_from(swatches);
+        }
+    }
+
     fn apply(&self, cur: Option<&designcraft_color::Gradient>) -> designcraft_color::Gradient {
         let mut g = cur.cloned().unwrap_or_default();
         if let Some(k) = self.kind {
@@ -272,6 +310,7 @@ fn gradient_cells(s: &mut Session, edit: &GradientEdit, angle: Option<f64>) -> R
         return Ok(out);
     }
     s.edit(|d, _| {
+        edit.bring(d);
         let (owners, cur_name, cur, g, _) = plan(d)?;
         let name = gradient_swatch(d, cur_name, cur.as_ref(), &g);
         let t = d.story_mut(sel.story).and_then(|x| x.find_table_mut(sel.table)).ok_or_else(|| bad(ID, "no table"))?;
