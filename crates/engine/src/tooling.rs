@@ -39,11 +39,13 @@ pub struct ViewInfo {
     pub unit: Unit,
     /// The toolbox's Stroke box is in front (X): colour tools apply to strokes.
     pub stroke_in_front: bool,
+    /// Formatting Affects Text (J): colour tools apply to the text of selected text frames.
+    pub affects_text: bool,
 }
 
 impl ViewInfo {
     pub const fn at_zoom(zoom: f64) -> Self {
-        Self { zoom, snap: SnapView::FACTORY, unit: Unit::Points, stroke_in_front: false }
+        Self { zoom, snap: SnapView::FACTORY, unit: Unit::Points, stroke_in_front: false, affects_text: false }
     }
 }
 
@@ -90,9 +92,9 @@ impl Session {
             self.loaded = None;
             self.loaded_queue.clear();
         }
-        // Leaving a Type tool keeps the text frame selected; the Eyedropper keeps the text
-        // selection so clicking text or an image applies formatting or colour to it.
-        if !matches!(self.tool.id(), "type" | "verticalType" | "eyedropper") {
+        // Leaving a Type tool keeps the text frame selected; the Eyedropper and the Gradient Swatch
+        // tool keep the text selection, which their clicks and drags format or colour.
+        if !matches!(self.tool.id(), "type" | "verticalType" | "eyedropper" | "gradientSwatch") {
             self.text_selection_to_frame();
         }
     }
@@ -208,6 +210,7 @@ impl Session {
             snap: view.snap,
             unit: view.unit,
             stroke_in_front: view.stroke_in_front,
+            affects_text: view.affects_text,
             loaded: self.loaded.map(|l| l.size),
             eyedropper: self.eyedropper_load(),
         };

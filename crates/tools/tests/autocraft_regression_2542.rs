@@ -22,6 +22,7 @@ fn hovering_a_port_shows_the_loaded_text_cursor() {
         snap: SnapView::OFF,
         unit: Unit::Points,
         stroke_in_front: false,
+        affects_text: false,
         loaded: None,
         eyedropper: None,
     };
