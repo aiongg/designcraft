@@ -360,7 +360,12 @@ pub fn export_pdf_with_report(doc: &Document, cache: &Cache, opts: &PdfOptions) 
         return export_pdf_with_report(&doc, &cache, &PdfOptions { text_black: None, ..opts.clone() });
     }
     let scoped = opts.scope.document(doc);
-    write::guard(|| export_pdf_with_report_inner(&scoped, cache, opts, &designcraft_color::cms::for_document(&doc.color_profiles)))
+    let mut cms = designcraft_color::cms::for_document(&doc.color_profiles);
+    if let Some(intent) = opts.conversion_intent {
+        let settings = designcraft_color::cms::ColorSettings { intent, image_intent: Some(intent), ..cms.settings().clone() };
+        cms = std::sync::Arc::new(designcraft_color::cms::Cms::new(&settings).map_err(|e| PdfError::Write(e.to_string()))?);
+    }
+    write::guard(|| export_pdf_with_report_inner(&scoped, cache, opts, &cms))
 }
 
 /// [`export_pdf_with_report`] with the colour settings of `cms` for the print output, rather than

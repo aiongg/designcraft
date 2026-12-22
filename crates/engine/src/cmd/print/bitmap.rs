@@ -39,6 +39,10 @@ pub(super) fn printer_resolution(job: &craft_print::Job) -> Option<f64> {
     value.split(|c: char| !c.is_ascii_digit()).filter_map(|n| n.parse::<f64>().ok()).reduce(f64::min).filter(|dpi| *dpi > 0.0)
 }
 
+/// The largest picture of a page.
+#[cfg(not(target_arch = "wasm32"))]
+pub(super) const LIMITS: craft_print::raster::RasterLimits = craft_print::raster::RasterLimits { max_pixels: 120.0e6, max_side: 16_384 };
+
 /// A job whose pages are pictures.
 #[cfg(not(target_arch = "wasm32"))]
 pub(super) struct Bitmaps {
@@ -60,10 +64,9 @@ pub(super) fn convert(
     budget: &designcraft_pdf::RasterBudget,
 ) -> std::result::Result<Bitmaps, String> {
     use super::grayscale::{add_page, luma, page_name};
-    use craft_print::raster::{RasterLimits, raster_grid};
+    use craft_print::raster::raster_grid;
     use designcraft_pdf::{Mirror, RasterPdf, RasterRows, RasterSpace};
 
-    const LIMITS: RasterLimits = RasterLimits { max_pixels: 120.0e6, max_side: 16_384 };
     let source = designcraft_render::PrintPages::open(pdf).map_err(|e| format!("cannot read print pages: {e}"))?;
     let mut out = RasterPdf::default();
     let mut drawn = Vec::new();

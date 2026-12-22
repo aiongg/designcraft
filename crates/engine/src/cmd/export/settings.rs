@@ -54,6 +54,7 @@ pub const PRINT_KEYS: &[&str] = &[
     "colorMode",
     "textAsBlack",
     "colorManagement",
+    "proofResolution",
     "grayscale",
     "sequence",
     "reverseOrder",
