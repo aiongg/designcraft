@@ -1160,8 +1160,8 @@ mod tests {
     }
 
     /// The plates of generated mixed inks under generated Ink Manager settings, against a model that
-    /// takes one ink at a time: follow its alias to the end, then add its share to that plate, or lay
-    /// that ink's CMYK over what the process plates have.
+    /// takes one ink at a time: follow its alias to the end, unless every spot is converted, then add its share
+    /// to that plate, or lay that ink's CMYK over what the process plates have.
     #[test]
     fn a_mixed_ink_prints_each_ink_where_the_ink_manager_sends_it() {
         const SPOTS: [(&str, [f32; 4]); 3] = [("Gold", [0.0, 0.2, 0.8, 0.1]), ("Navy", [1.0, 0.7, 0.0, 0.4]), ("Moss", [0.5, 0.0, 0.9, 0.3])];
@@ -1207,7 +1207,7 @@ mod tests {
                 let share = part.percent / 100.0 * tint;
                 let mut end = i;
                 let mut to_process = all || converted[i];
-                while let Some(to) = alias[end] {
+                while let Some(to) = alias[end].filter(|_| !all) {
                     end = to;
                     to_process = all || converted[end];
                     aliased += 1;

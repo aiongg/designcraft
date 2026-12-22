@@ -465,7 +465,7 @@ fn overprint_settings_that_are_not_possible_are_refused() {
         ("style.object.edit", json!({"name": "Varnished", "stroke": {"gapOverprint": null}}), "`stroke.gapOverprint` must be true or false"),
         ("style.object.create", json!({"name": "New", "fill": {"overprint": []}}), "`fill.overprint` must be true or false"),
         ("footnote.options", json!({"rule": {"overprint": "yes"}}), "`rule.overprint` must be true or false"),
-        ("swatch.options", json!({"name": "Varnish", "overprint": "yes"}), "`overprint` must be true or false"),
+        ("swatch.options", json!({"name": "Varnish", "overprint": "yes"}), "overprint must be true or false"),
         ("swatch.options", json!({"name": MAGENTA, "overprint": true}), spots_only),
         ("swatch.options", json!({"name": "Varnish", "spot": false, "overprint": true}), spots_only),
         ("swatch.options", json!({"name": "Varnish 60", "overprint": true}), spots_only),

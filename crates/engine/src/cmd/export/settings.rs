@@ -47,6 +47,7 @@ pub const PRINT_KEYS: &[&str] = &[
     "compressImages",
     "compression",
     "output",
+    "allSpotsToProcess",
     "flatten",
     "tagged",
     "copies",
