@@ -355,9 +355,14 @@ fn written_version(opts: &PdfOptions) -> PdfVersion {
     }
 }
 
+/// What each sheet is flattened with ([`PdfOptions::flatten`]).
+fn sheet_settings(opts: &PdfOptions, sheets: &[Sheet]) -> Vec<Option<designcraft_doc::FlattenerSettings>> {
+    sheets.iter().map(|sh| opts.flatten.get(&sh.spread).copied()).collect()
+}
+
 /// `bytes` with the pages of the spreads [`PdfOptions::flatten`] names flattened, and what was done
-/// to each page (nothing without such spreads). PDF/X-1a's own step flattens later: its pages are
-/// only looked at. `cmyk_icc`: the CMYK profile of print output.
+/// to each page (nothing without such spreads). PDF/X-1a's own step flattens later. `cmyk_icc`: the
+/// CMYK profile of print output.
 fn flatten_sheets(
     doc: &Document,
     opts: &PdfOptions,
@@ -366,16 +371,18 @@ fn flatten_sheets(
     cmyk_icc: Option<&[u8]>,
     warnings: &mut Vec<String>,
 ) -> Result<(Vec<u8>, Vec<crate::PageFlattening>)> {
-    if opts.flatten.is_empty() || !print_color(doc, opts) {
+    if opts.flatten.is_empty() || opts.standard == Standard::PdfX1a || !print_color(doc, opts) {
         return Ok((bytes, Vec::new()));
     }
-    let settings: Vec<_> = sheets.iter().map(|sh| opts.flatten.get(&sh.spread).copied()).collect();
-    if opts.standard == Standard::PdfX1a {
-        let pages = settings.iter().enumerate().map(|(i, s)| crate::flatten::analyze_x1a(&bytes, i, s.as_ref(), opts.flatten_dpi)).collect();
-        return Ok((bytes, pages));
-    }
+    let settings = sheet_settings(opts, sheets);
     let labels: Vec<String> = sheets.iter().map(|sh| sh.label.clone()).collect();
-    let run = crate::flatten::Run { version: written_version(opts), cmyk_icc, must: opts.version() == Compatibility::Pdf13, labels: &labels };
+    let run = crate::flatten::Run {
+        version: written_version(opts),
+        cmyk_icc,
+        spots_to_process: opts.spot_overlaps_to_process,
+        must: opts.version() == Compatibility::Pdf13,
+        labels: &labels,
+    };
     crate::flatten::flatten_pages(bytes, &settings, &run, warnings)
 }
 
@@ -580,7 +587,7 @@ fn export_with_form_fields(
     }
     // Before the CMYK profile is attached to the pages, so the flattener reads their CMYK numbers
     // as they are and the flattened pages get the profile too.
-    let flattened;
+    let mut flattened;
     (bytes, flattened) = flatten_sheets(doc, opts, bytes, &sheets, cmyk_icc.as_deref(), &mut warnings)?;
     if opts.standard == Standard::PdfX4 {
         // The XMP dates krilla doesn't write, then check the result after DefaultCMYK is attached.
@@ -596,7 +603,8 @@ fn export_with_form_fields(
         }
     }
     if opts.standard == Standard::PdfX1a {
-        bytes = crate::pdfx1a::flatten_x1a(&bytes, opts.flatten_dpi, &page_graphics(doc, &sheets), &mut warnings)?;
+        let flatten = crate::flatten::x1a_options(&sheet_settings(opts, &sheets), opts);
+        (bytes, flattened) = crate::pdfx1a::flatten_x1a(&bytes, &flatten, &page_graphics(doc, &sheets), &mut warnings)?;
     }
     if display_doc_title {
         // Apply after standard conversion too: PDF/X-1a writes a new catalog when flattening.

@@ -187,6 +187,10 @@ pub(crate) fn options_for(id: &str, p: &Value, page_count: usize) -> Result<PdfO
         None => Standard::None,
     };
     let compatibility = compatibility_param(id, p, standard)?;
+    let spot_overlaps_to_process = match p.get("spotOverlapsToProcess") {
+        None | Some(Value::Null) => false,
+        Some(v) => v.as_bool().ok_or_else(|| bad(id, "`spotOverlapsToProcess`: true or false"))?,
+    };
     super::settings::ignore_spread_overrides(id, p)?;
     let created = match p.get("created") {
         None | Some(Value::Null) => None,
@@ -201,6 +205,7 @@ pub(crate) fn options_for(id: &str, p: &Value, page_count: usize) -> Result<PdfO
         marks,
         standard,
         compatibility,
+        spot_overlaps_to_process,
         compress_images,
         compress: compression.compress_text,
         compression,
@@ -405,9 +410,6 @@ pub(crate) fn print_pdf_with(
     // Only the spreads exported.
     let per_spread = sheets.iter().filter_map(|(si, _)| Some((*si, job.settings(*si).copied().or(always)?))).collect();
     let job = FlattenJob { default: None, per_spread, originals: job.originals.clone() };
-    if x1a {
-        opts.flatten_dpi = job.per_spread.values().next().map_or(300.0, |s| s.gradient_ppi as f32);
-    }
     let in_inks = designcraft_pdf::print_color(d, &opts);
     let mut pictures = None;
     let mut r = if in_inks || job.is_empty() {
@@ -534,7 +536,7 @@ fn write_print_pdf(
     let base: &designcraft_doc::Document = flattened.map_or(d, |f| &f.doc);
     let (layered, layer_count) = if opts.standard == Standard::PdfA2b { rasterize_layered(base)? } else { (None, 0) };
     let base2: &designcraft_doc::Document = layered.as_ref().unwrap_or(base);
-    let shadows = if x1a { shadow_masks(base2, cache, f64::from(opts.flatten_dpi)) } else { Default::default() };
+    let shadows = if x1a { shadow_masks(base2, cache, |si| shadow_ppi(&opts, si)) } else { Default::default() };
     let (fx_doc, fx_count) = rasterize_effects(base2, cache, &shadows);
     let interactive_fx = interactive_effects_kept(base2, &shadows);
     let undecodable = if fx_count > 0 { undecodable_in_effects(base2, &shadows) } else { Vec::new() };
@@ -583,6 +585,12 @@ fn write_print_pdf(
         r.warnings.push(format!("{layer_count} placed PDF(s) with hidden layers exported as images"));
     }
     Ok(r)
+}
+
+/// The resolution of the shadows drawn through masks on spread `si`: that of the pictures its
+/// flattening makes of them.
+fn shadow_ppi(opts: &PdfOptions, si: usize) -> f64 {
+    opts.flatten.get(&si).map_or(f64::from(opts.flatten_dpi), |s| f64::from(s.gradient_ppi))
 }
 
 /// The file [`print_pdf`] makes of `opts`' pages before flattening, for a report without an

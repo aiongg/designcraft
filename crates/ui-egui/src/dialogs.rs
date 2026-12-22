@@ -189,6 +189,7 @@ impl Dialog {
                     "destination": "",
                     "flatten": "",
                     "ignoreSpreadOverrides": false,
+                    "spotOverlapsToProcess": false,
                     "spreads": false,
                     "bleed": true,
                     "marksCrop": false,
@@ -1845,6 +1846,7 @@ pub fn open_print(app: &mut DesignApp) {
             "standard": "none",
             "flatten": flatten,
             "ignoreSpreadOverrides": false,
+            "spotOverlapsToProcess": false,
             "compressImages": false,
         }),
     ));
@@ -2340,8 +2342,10 @@ fn pdf_export_params(d: &Dialog) -> Value {
     });
     params["flatten"] = print_choice(d, "flatten", json!(false));
     // Sent only when on: the presets don't name it, and a preset picked here exports what its name does.
-    if d.b("ignoreSpreadOverrides") {
-        params["ignoreSpreadOverrides"] = json!(true);
+    for key in ["ignoreSpreadOverrides", "spotOverlapsToProcess"] {
+        if d.b(key) {
+            params[key] = json!(true);
+        }
     }
     if let Some(output) = pdf_output_param(d) {
         params["output"] = output;
@@ -2411,6 +2415,7 @@ pub(crate) fn print_params(d: &Dialog) -> Value {
     params["standard"] = print_choice(d, "standard", json!("none"));
     params["flatten"] = print_choice(d, "flatten", json!(false));
     params["ignoreSpreadOverrides"] = json!(d.b("ignoreSpreadOverrides"));
+    params["spotOverlapsToProcess"] = json!(d.b("spotOverlapsToProcess"));
     params["compressImages"] = json!(d.b("compressImages"));
     params
 }
@@ -5150,6 +5155,7 @@ fn confirm_part3(app: &mut DesignApp, d: Dialog) -> Result<Value, String> {
                     app.ui.pdf_export.flatten_chosen = true;
                 }
                 app.ui.pdf_export.ignore_spread_overrides = d.b("ignoreSpreadOverrides");
+                app.ui.pdf_export.spot_overlaps_to_process = d.b("spotOverlapsToProcess");
                 app.ui.pdf_export.spreads = d.b("spreads");
                 app.ui.pdf_export.bleed = d.b("bleed");
                 app.ui.pdf_export.marks_crop = d.b("marksCrop");

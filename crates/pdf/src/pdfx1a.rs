@@ -39,10 +39,16 @@ impl ProcessConversion {
     }
 }
 
-pub(crate) fn flatten_x1a(pdf: &[u8], dpi: f32, pages: &[PageGraphics], warnings: &mut Vec<String>) -> crate::Result<Vec<u8>> {
-    let (bytes, findings) = craft_prepress::pdfx1a::flatten_x1a(pdf, dpi, pages).map_err(PdfError::Write)?;
-    warnings.extend(findings);
-    Ok(bytes)
+/// The PDF/X-1a file for print file `pdf`, flattened with `opts`, and what was done to each page.
+pub(crate) fn flatten_x1a(
+    pdf: &[u8],
+    opts: &craft_prepress::flatten::FlattenPagesOptions,
+    pages: &[PageGraphics],
+    warnings: &mut Vec<String>,
+) -> crate::Result<(Vec<u8>, Vec<crate::PageFlattening>)> {
+    let file = craft_prepress::pdfx1a::flatten_x1a_pages(pdf, opts, pages, &mut |_, _| {}).map_err(PdfError::Write)?;
+    warnings.extend(file.warnings);
+    Ok((file.bytes, crate::flatten::x1a_flattenings(&file.report)))
 }
 
 #[cfg(test)]

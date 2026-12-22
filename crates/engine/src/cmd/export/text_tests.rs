@@ -292,7 +292,9 @@ fn x1a_export_flattens_in_inks() {
     assert!(text.contains("/GTS_PDFXConformance(PDF/X-1a:2003)"), "the conformance level");
     let warnings = r["warnings"].to_string();
     assert!(!warnings.contains("soft effects"), "the shadow isn't an RGB image of the object: {warnings}");
-    assert!(warnings.contains("at 72 ppi"), "{warnings}");
+    // The shadow is a soft mask: a picture at the preset's gradient resolution.
+    let ppi = |r: &serde_json::Value| r["flattening"]["totals"]["lowestPpi"].clone();
+    assert_eq!(ppi(&r), json!(72.0), "{}", r["flattening"]);
     let spaces = image_spaces(&pdf);
     assert!(spaces.iter().all(|cs| !cs.contains("RGB") && !cs.contains("ICC")), "{spaces:?}");
     assert!(spaces.iter().any(|cs| cs.starts_with("DeviceN") && cs.contains("Black") && cs.contains("Gold")), "the shadow over the spot: {spaces:?}");
@@ -304,7 +306,7 @@ fn x1a_export_flattens_in_inks() {
     assert!(text.contains("/FontFile"), "the text is still text");
     // The default resolution.
     let r = s.execute("file.exportPdf", &json!({"standard": "x1a"})).unwrap();
-    assert!(r["warnings"].to_string().contains("at 300 ppi"), "{}", r["warnings"]);
+    assert_eq!(ppi(&r), json!(300.0), "{}", r["flattening"]);
 }
 
 #[test]
@@ -540,7 +542,7 @@ fn a_switched_off_level_effect_keeps_the_native_shadow() {
     let d = &s.doc().unwrap().doc;
     let it = d.item(designcraft_doc::ItemId(f)).unwrap();
     assert!(!it.levels.is_default() && !it.levels.any(), "the fill level keeps the glow's settings, switched off");
-    assert!(super::flatten::shadow_masks(d, &s.cache, 72.0).contains_key(&it.id), "the PDF draws the shadow itself");
+    assert!(super::flatten::shadow_masks(d, &s.cache, |_| 72.0).contains_key(&it.id), "the PDF draws the shadow itself");
 }
 
 /// The renderer moves and blurs a shadow in spread space, so a shadowed object scaled down inside

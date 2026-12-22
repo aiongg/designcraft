@@ -267,13 +267,15 @@ pub struct PdfOptions {
     pub tagged: bool,
     /// Interactive PDF: placed video and sound are embedded and play in Screen annotations.
     pub media: bool,
-    /// PDF/X-1a: the resolution (pixels per inch) craft-prepress's flattener rasterizes complex
-    /// transparent regions at.
+    /// PDF/X-1a: the resolution (pixels per inch) of the pictures the flattener makes on pages
+    /// without settings in [`Self::flatten`].
     pub flatten_dpi: f32,
     /// The settings each spread (its index in the document) is flattened with; the others keep
-    /// their transparency. For CMYK print output ([`print_color`]), whose pages this writer
-    /// flattens itself; PDF/X-1a flattens every page at [`Self::flatten_dpi`].
+    /// their transparency, except in PDF/X-1a. For CMYK print output ([`print_color`]), whose pages
+    /// this writer flattens itself.
     pub flatten: std::collections::BTreeMap<usize, designcraft_doc::FlattenerSettings>,
+    /// Where flattening mixes spot inks with other inks, they become process colour.
+    pub spot_overlaps_to_process: bool,
     /// Soft drop shadows drawn as their shadow color through a coverage mask, by item id (spread
     /// items only). Items without one draw the simple offset silhouette.
     pub shadows: std::sync::Arc<std::collections::HashMap<designcraft_doc::ItemId, ShadowMask>>,
@@ -309,6 +311,7 @@ impl Default for PdfOptions {
             media: false,
             flatten_dpi: 300.0,
             flatten: Default::default(),
+            spot_overlaps_to_process: false,
             shadows: Default::default(),
         }
     }

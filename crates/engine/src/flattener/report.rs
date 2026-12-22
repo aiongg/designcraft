@@ -60,13 +60,26 @@ pub struct FlatRegion {
     /// The object it is a picture of, in an export that blends in RGB; `None` there for a picture
     /// of the whole spread.
     pub source: Option<ItemId>,
+    /// The picture fills `rect`, instead of only the region's outline (Clip Complex Regions is off).
+    pub unclipped: bool,
+    /// Its spot inks became process color.
+    pub to_process: bool,
 }
 
 impl FlatRegion {
     /// A picture of `rect`, `asked` ppi by the settings, in an export that blends in RGB.
     pub(crate) fn picture(rect: Rect, asked: f64, source: Option<ItemId>) -> Self {
         let ppi = super::fitting_ppi(rect, asked);
-        Self { rect, kind: RegionKind::Raster, reason: Some(RasterReason::Rgb), ppi: Some(ppi), lowered: ppi < asked, source }
+        Self {
+            rect,
+            kind: RegionKind::Raster,
+            reason: Some(RasterReason::Rgb),
+            ppi: Some(ppi),
+            lowered: ppi < asked,
+            source,
+            unclipped: false,
+            to_process: false,
+        }
     }
 }
 
@@ -118,6 +131,8 @@ pub struct SpreadFlattening {
     pub regions: Vec<FlatRegion>,
     /// Bottom to top.
     pub affected: Vec<AffectedItem>,
+    /// The spot inks that became process color.
+    pub converted_spots: Vec<String>,
 }
 
 impl SpreadFlattening {
@@ -176,8 +191,10 @@ impl FlatRegion {
         if let Some(ppi) = self.ppi {
             out["ppi"] = json!(ppi);
         }
-        if self.lowered {
-            out["tooLarge"] = json!(true);
+        for (key, on) in [("tooLarge", self.lowered), ("unclipped", self.unclipped), ("toProcess", self.to_process)] {
+            if on {
+                out[key] = json!(true);
+            }
         }
         out
     }
@@ -219,6 +236,12 @@ pub struct FlattenerReport {
 }
 
 impl FlattenerReport {
+    /// The spot inks that became process color, each once.
+    fn converted_spots(&self) -> Vec<&str> {
+        let names: std::collections::BTreeSet<&str> = self.spreads.iter().flat_map(|s| &s.converted_spots).map(String::as_str).collect();
+        names.into_iter().collect()
+    }
+
     /// Names the objects by the ids they have in the user's document: `originals` has those of the
     /// objects that are copies in the document that was output.
     pub(crate) fn restore_ids(&mut self, originals: &HashMap<ItemId, ItemId>) {
@@ -245,17 +268,24 @@ impl FlattenerReport {
         }
         let raster: Vec<&FlatRegion> = flattened.iter().flat_map(|s| s.rasterized()).collect();
         let vector: usize = flattened.iter().map(|s| s.vector_pieces()).sum();
-        // craft-prepress says this of PDF/X-1a itself.
-        if self.reason != FlattenReason::Standard {
-            out.push(format!("transparency flattened: {} region(s) rasterised, {vector} overlap area(s) kept as vector", raster.len()));
-            let lowered: Vec<f64> = raster.iter().filter(|r| r.lowered).filter_map(|r| r.ppi).collect();
-            if let Some(ppi) = lowered.iter().copied().reduce(f64::min) {
-                out.push(format!("{} flattened region(s) are too large for the resolution asked for: the lowest is {ppi:.0} ppi", lowered.len()));
-            }
+        out.push(format!("transparency flattened: {} region(s) rasterised, {vector} overlap area(s) kept as vector", raster.len()));
+        let lowered: Vec<f64> = raster.iter().filter(|r| r.lowered).filter_map(|r| r.ppi).collect();
+        if let Some(ppi) = lowered.iter().copied().reduce(f64::min) {
+            out.push(format!("{} flattened region(s) are too large for the resolution asked for: the lowest is {ppi:.0} ppi", lowered.len()));
+        }
+        let converted = self.converted_spots();
+        if !converted.is_empty() {
+            let n = flattened.iter().flat_map(|s| &s.regions).filter(|r| r.to_process).count();
+            out.push(format!("{n} overlap area(s) over spot color(s) {} were converted to process colors", converted.join(", ")));
         }
         let of = |rgb: bool| flattened.iter().filter(move |s| s.pictures_only == rgb).flat_map(|s| &s.affected);
         let outlined = named(of(false).filter(|a| a.outlined_text));
-        if !outlined.is_empty() {
+        if flattened.iter().any(|s| s.settings.is_some_and(|x| x.outline_text) && !s.pictures_only) {
+            out.push(format!(
+                "all text on the flattened pages was converted to outlines (Convert All Text to Outlines): {} frame(s)",
+                outlined.len()
+            ));
+        } else if !outlined.is_empty() {
             out.push(format!(
                 "{} text frame(s) were converted to outlines because they overlap transparency: ids {}. Outlined text can look slightly heavier at small sizes; bring the frames in front of the transparent objects to keep live text",
                 outlined.len(),
@@ -293,31 +323,12 @@ impl FlattenerReport {
         out
     }
 
-    /// Which of the settings the flattened spreads ask for had no effect, or another one.
-    fn note(&self) -> Option<String> {
-        let in_inks: Vec<&SpreadFlattening> = self.spreads.iter().filter(|s| s.flattened && !s.pictures_only).collect();
-        let asked = |f: fn(&FlattenerSettings) -> bool| in_inks.iter().any(|s| s.settings.as_ref().is_some_and(f));
-        let mut out = Vec::new();
-        if self.spreads.iter().any(|s| s.flattened && s.pictures_only) {
-            out.push("This export blends in RGB: transparent areas are pictures at gradientPpi, and the other settings have no effect.");
-        }
-        if asked(|s| s.outline_text) {
-            out.push("outlineText has no effect yet: only text that overlaps transparency becomes outlines.");
-        }
-        if asked(|s| !s.clip_complex_regions) {
-            out.push("clipComplexRegions false has no effect yet: pictures are clipped to their regions.");
-        }
-        if !super::STROKES_OPTION && asked(|s| !s.outline_strokes) {
-            out.push("outlineStrokes false has no effect yet: every stroke on a flattened page becomes an outline.");
-        }
-        // Read from the regions: the settings differ in most presets, the pictures of a page don't.
-        let gradient = |r: &FlatRegion| r.reason == Some(RasterReason::Gradient);
-        if in_inks.iter().any(|s| {
-            s.settings.is_some_and(|x| x.line_art_ppi != x.gradient_ppi) && s.rasterized().any(gradient) && s.rasterized().any(|r| !gradient(r))
-        }) {
-            out.push("lineArtPpi has no effect yet on a page with a gradient in a picture: all its pictures are at gradientPpi.");
-        }
-        (!out.is_empty()).then(|| out.join(" "))
+    /// What of the settings had no effect.
+    fn note(&self) -> Option<&'static str> {
+        self.spreads
+            .iter()
+            .any(|s| s.flattened && s.pictures_only)
+            .then_some("This export blends in RGB: transparent areas are pictures at gradientPpi, and the other flattener settings have no effect.")
     }
 
     pub fn to_json(&self) -> Value {
@@ -329,12 +340,14 @@ impl FlattenerReport {
             "reason": self.reason.id(),
             "exact": self.exact,
             "note": self.note(),
+            "spots": self.converted_spots(),
             "spreads": self.spreads.iter().map(SpreadFlattening::to_json).collect::<Vec<_>>(),
             "totals": {
                 "regionsVector": self.spreads.iter().map(SpreadFlattening::vector_pieces).sum::<usize>(),
                 "regionsRaster": self.spreads.iter().map(|s| s.rasterized().count()).sum::<usize>(),
                 "outlinedText": count(|a| a.outlined_text),
                 "outlinedStrokes": count(|a| a.outlined_strokes),
+                "spotOverlapsConverted": self.spreads.iter().flat_map(|s| &s.regions).filter(|r| r.to_process).count(),
                 "lowestPpi": self.lowest_ppi(),
                 "pixels": pixels.round() as u64,
             },
@@ -405,7 +418,9 @@ pub(super) fn may_be_transparent(doc: &Document, it: &Item) -> bool {
 
 /// `spread` with what the PDF writer did to its exported `pages`: the area each shows, in spread
 /// coordinates, and its flattening.
-pub(crate) fn ink_flattening(doc: &Document, pages: &[(Rect, PageFlattening)], spread: SpreadFlattening) -> SpreadFlattening {
+pub(crate) fn ink_flattening(doc: &Document, pages: &[(Rect, PageFlattening)], mut spread: SpreadFlattening) -> SpreadFlattening {
+    let spots: std::collections::BTreeSet<&String> = pages.iter().flat_map(|(_, p)| &p.converted_spots).collect();
+    spread.converted_spots = spots.into_iter().cloned().collect();
     let stack = drawn(doc, spread.spread);
     let transparent = || pages.iter().filter(|(_, p)| p.transparent);
     let regions = transparent()
@@ -435,9 +450,7 @@ pub(crate) fn rgb_regions(doc: &Document, regions: Vec<FlatRegion>, mut spread: 
 
 /// `spread` with `regions` and the objects they change. `areas`: its flattened pages.
 fn with_regions(doc: &Document, stack: &[Drawn<'_>], regions: Vec<FlatRegion>, areas: &[Rect], mut spread: SpreadFlattening) -> SpreadFlattening {
-    if spread.settings.is_none() {
-        return spread;
-    }
+    let Some(settings) = spread.settings else { return spread };
     let page = doc.spreads.get(spread.spread).map_or(Rect::ZERO, |sp| sp.bounds());
     spread.flattened = !regions.is_empty() || !areas.is_empty();
     let inks = designcraft_pdf::inks::ink_set(doc);
@@ -464,7 +477,7 @@ fn with_regions(doc: &Document, stack: &[Drawn<'_>], regions: Vec<FlatRegion>, a
         .filter_map(|(s, regions)| {
             let on_flattened_page = areas.iter().any(|area| s.rect.intersect(*area).area() > 0.0);
             let listed = s.item.involves_transparency() && s.rect.intersect(page).area() > 0.0;
-            affected(doc, &inks, s, regions, on_flattened_page).filter(|_| listed || on_flattened_page || !regions.is_empty())
+            affected(doc, &inks, s, regions, on_flattened_page, &settings).filter(|_| listed || on_flattened_page || !regions.is_empty())
         })
         .collect();
     spread.regions = regions;
@@ -480,7 +493,7 @@ fn region_on_spread(doc: &Document, r: &PageRegion, origin: Vec2, stack: &[Drawn
     {
         reason = Some(RasterReason::Effect);
     }
-    FlatRegion { rect, kind: r.kind, reason, ppi: r.ppi, lowered: r.lowered, source: None }
+    FlatRegion { rect, kind: r.kind, reason, ppi: r.ppi, lowered: r.lowered, source: None, unclipped: r.unclipped, to_process: r.to_process }
 }
 
 /// An object the spread's export draws, and what it paints in spread coordinates.
@@ -513,15 +526,21 @@ fn any(it: &Item, f: &dyn Fn(&Item) -> bool) -> bool {
 
 /// The entry of an object drawn into `regions`, or transparent; `None` for another one that
 /// flattening leaves as it is.
-fn affected(doc: &Document, inks: &craft_prepress::InkSet, s: &Drawn<'_>, regions: &[&FlatRegion], on_flattened_page: bool) -> Option<AffectedItem> {
+fn affected(
+    doc: &Document,
+    inks: &craft_prepress::InkSet,
+    s: &Drawn<'_>,
+    regions: &[&FlatRegion],
+    on_flattened_page: bool,
+    settings: &FlattenerSettings,
+) -> Option<AffectedItem> {
     let it = s.item;
     let text = any(it, &|x| x.text_frame().is_some());
     let stroke = any(it, &|x| !x.stroke.is_none());
     // Drawn into pictures alone, they are no outlines.
     let cut = regions.iter().any(|r| r.kind == RegionKind::Vector);
-    let outlined_text = text && cut;
-    // The flattener outlines the strokes of every page it flattens.
-    let outlined_strokes = stroke && (cut || on_flattened_page);
+    let outlined_text = text && (cut || (settings.outline_text && on_flattened_page));
+    let outlined_strokes = stroke && (cut || (settings.outline_strokes && on_flattened_page));
     let transparent = it.involves_transparency();
     if regions.is_empty() && !outlined_text && !outlined_strokes && !transparent {
         return None;
