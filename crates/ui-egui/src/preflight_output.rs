@@ -10,12 +10,13 @@ use craft_ui_widgets::display::Text;
 use craft_ui_widgets::layout_components::Stack;
 use craft_ui_widgets::text::NumberField;
 use designcraft_engine::cmd::preflight::{DEFAULT_ROW_LIMIT, ROW_LIMITS, counts, resolved};
+use designcraft_engine::preflight_profile::{RULES, Severity};
 use egui::Ui;
 use serde_json::{Value, json};
 
 use crate::DesignApp;
 use crate::app::file_dialogs::Bound;
-use crate::dialogs::framework::Form;
+use crate::dialogs::framework::{AUTO_ANSWER, Form};
 use crate::dialogs::{Dialog, link_forms};
 use crate::effects_dialog::form::check;
 
@@ -39,7 +40,8 @@ pub(crate) fn hold_links_and_preflight(app: &mut DesignApp, d: Dialog) -> Result
 /// The preflight before output: with Check Before Export, Print And Package on and the document
 /// checked while it is edited, errors hold `d` and are asked about first. Warnings don't. While
 /// the document as it is now is still being checked, `d` is held too: the alert says so and goes
-/// on by itself when no error is found.
+/// on by itself when no error is found. A rule that is an error and isn't checked live holds `d` as
+/// well, unless File › Preflight… checked the document as it is.
 ///
 /// A pass through the check holds for this attempt only: `d` comes back without its mark.
 pub(crate) fn hold(app: &mut DesignApp, mut d: Dialog) -> Result<Dialog, Result<Value, String>> {
@@ -50,14 +52,24 @@ pub(crate) fn hold(app: &mut DesignApp, mut d: Dialog) -> Result<Dialog, Result<
         return Ok(d);
     }
     let Some(uid) = app.session.active().map(|st| st.uid) else { return Ok(d) };
-    let errors = crate::preflight_worker::current(app).map(|issues| counts(&issues).0);
-    if errors == Some(0) {
+    let used = resolved(&app.session);
+    let full = crate::panels::preflight::checked_now(app);
+    let unchecked: Vec<&str> = match full {
+        Some(_) => Vec::new(),
+        None => {
+            let missed = |d: &&designcraft_engine::preflight_profile::RuleDef| {
+                !d.live && used.profile.on(d.rule) && used.profile.severity(d.rule) == Severity::Error
+            };
+            RULES.iter().filter(missed).map(|d| d.label).collect()
+        }
+    };
+    let errors = full.or_else(|| crate::preflight_worker::current(app)).map(|issues| counts(&issues).0);
+    if errors == Some(0) && unchecked.is_empty() {
         return Ok(d);
     }
     app.link_open.held_output = Some(d);
-    let profile = resolved(&app.session).name;
     // No count: the check has yet to end.
-    app.ui.dialog = Some(Dialog::new(ALERT, json!({"uid": uid, "errors": errors, "profile": profile})));
+    app.ui.dialog = Some(Dialog::new(ALERT, json!({"uid": uid, "errors": errors, "profile": used.name, "unchecked": unchecked})));
     Err(Ok(Value::Null))
 }
 
@@ -66,6 +78,8 @@ fn alert(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bool> {
         d.fields.insert("action".into(), json!("continue"));
         Some(true)
     };
+    let unchecked: Vec<String> =
+        d.fields.get("unchecked").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).map(str::to_owned).collect();
     let unknown = d.fields.get("errors").is_none_or(Value::is_null);
     // Only the check of the document the alert is about counts: another one can be in front.
     let checking = crate::preflight_worker::live(app) && app.session.active().map(|st| st.uid) == d.fields.get("uid").and_then(Value::as_u64);
@@ -77,19 +91,23 @@ fn alert(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bool> {
             // A click or key in this frame may be Cancel, which goes first.
             let answered =
                 ui.input(|i| i.pointer.any_down() || i.pointer.any_released() || i.events.iter().any(|e| matches!(e, egui::Event::Key { .. })));
-            match errors {
-                0 if !answered => return go_on(d),
-                0 => ui.ctx().request_repaint(),
-                _ => {
-                    d.fields.insert("errors".into(), json!(errors));
-                }
+            if errors > 0 || !unchecked.is_empty() {
+                d.fields.insert("errors".into(), json!(errors));
+                d.fields.insert("profile".into(), json!(resolved(&app.session).name));
+            } else if answered {
+                ui.ctx().request_repaint();
+            } else {
+                // The dialog's own buttons and Escape, which this form doesn't see, go first too.
+                d.fields.insert(AUTO_ANSWER.into(), json!("continue"));
             }
         }
     }
     let tr = |s: &str| crate::i18n::tr(&app.ui.language, s).to_owned();
     let text = match d.fields.get("errors").and_then(Value::as_u64) {
         None if !checking => tr("The document isn't being checked now. Continue outputs it unchecked."),
+        None if !unchecked.is_empty() => tr("Preflight is still checking the document."),
         None => tr("Preflight is still checking the document. The output starts by itself if there are no errors."),
+        Some(0) => tr("Preflight found no errors in {profile}."),
         Some(1) => tr("Preflight found 1 error in {profile}."),
         Some(n) => tr("Preflight found {n} errors in {profile}.").replace("{n}", &n.to_string()),
     };
@@ -99,6 +117,11 @@ fn alert(app: &mut DesignApp, ui: &mut Ui, d: &mut Dialog) -> Option<bool> {
         let shown = Text::new(text.clone()).sizing(Sizing::FillWidth).show(ui);
         // The result is said when it comes.
         ui.ctx().accesskit_node_builder(shown.id, |b| b.set_live(egui::accesskit::Live::Polite));
+        if !unchecked.is_empty() {
+            let rules: Vec<String> = unchecked.iter().map(|rule| tr(rule)).collect();
+            let text = tr("Not checked while you edit: {rules}. Use File › Preflight… to check the document.").replace("{rules}", &rules.join(", "));
+            Text::new(text).sizing(Sizing::FillWidth).show(ui);
+        }
         clicked |= Button::new(tr("Continue")).id_salt("preflight_check_output_continue").show(ui).clicked();
     });
     if clicked { go_on(d) } else { None }

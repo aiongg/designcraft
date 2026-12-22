@@ -1,8 +1,8 @@
 //! [Registration] on objects of the page. It prints at full strength on every plate, which is
 //! meant for printer's marks.
 //!
-//! What counts is what the PDF export paints with it: the objects of [`drawn::walk`] that reach a
-//! page or its bleed, each with what the export draws of it. Text is looked at as composed: its
+//! What counts is what the PDF export paints with it: the objects of [`drawn::walk_where`] that reach
+//! a page that shows them or its bleed, each with what the export draws of it. Text is looked at as composed: its
 //! runs have the colours of the nested, GREP, bullet and table styles that apply, its rules,
 //! shading, borders and separators are there as drawn, and text no page shows is not there. The
 //! places a document names a swatch are those `Document::rename_swatch_refs` visits, and the
@@ -17,7 +17,7 @@ use designcraft_doc::{CellStroke, Content, Document, Effects, Graphic, Item, Ite
 use super::{Issue, drawn, rules, scope, white_overprint};
 use crate::preflight_profile::{PreflightProfile, Rule};
 
-const KIND: &str = "registrationUsed";
+pub(super) const KIND: &str = "registrationUsed";
 /// Tables and notes in one another, followed before giving up.
 const MAX_TEXT_DEPTH: usize = 16;
 
@@ -64,15 +64,19 @@ fn inks(tint: f32) -> bool {
     tint > 0.0 || tint.is_nan()
 }
 
-/// The glyphs `frame` draws. A glyph's `style` is its style's place in the story's styles.
+/// The character the glyphs of a tab's leader carry.
+const LEADER: char = '\t';
+
+/// The glyphs `frame` draws, those of tab leaders included. A glyph's `style` is its style's place in the
+/// story's styles.
 fn drawn_glyphs(frame: &FrameText) -> impl Iterator<Item = &PlacedGlyph> {
-    frame.lines.iter().flat_map(|l| &l.glyphs).filter(|g| g.visible && !g.rendered_char.is_whitespace())
+    frame.lines.iter().flat_map(|l| &l.glyphs).filter(|g| g.visible && (g.rendered_char == LEADER || !g.rendered_char.is_whitespace()))
 }
 
 /// Whether `g` is a ruby character: set for no text of its own, in a style made for it. The text it
 /// stands over has the ruby's paint in its style, and is what names it.
 fn is_ruby(g: &PlacedGlyph) -> bool {
-    g.len == 0 && !g.list_label && g.generated_text.is_none()
+    g.len == 0 && !g.list_label && g.generated_text.is_none() && g.rendered_char != LEADER
 }
 
 /// The names of the swatches that print on every plate: [Registration], its tints, and gradients
@@ -124,11 +128,11 @@ pub(super) fn check(d: &Document, cache: &Cache, profile: &PreflightProfile, out
         return;
     }
     let finder = Finder { d, swatches, lines_up_to: profile.number(Rule::Registration, "strokeAllowedUpTo") };
-    drawn::walk(d, cache, &mut |it, place| {
-        // The export draws no more of a spread than its pages with their bleed.
-        if place.sheet.and_then(|si| d.spreads.get(si)).is_some_and(|sp| !scope::reaches_output(d, sp, it, place.parent)) {
-            return;
-        }
+    // The export draws no more of a spread than its pages with their bleed.
+    let there = |it: &Item, place: &drawn::Place| {
+        place.sheet.and_then(|si| d.spreads.get(si)).is_none_or(|sp| scope::reaches_output(d, sp, it, place.parent))
+    };
+    drawn::walk_where(d, cache, &there, &mut |it, place| {
         // Under uneven scaling, the thickest lines count.
         let scale = rules::scales(place.parent * it.xf).1;
         let mut parts = finder.item(it, scale);
@@ -290,7 +294,8 @@ impl Finder<'_> {
     }
 
     /// What a glyph set in `s` draws, with its ruby and kenten; `styles` are its story's. Ruby and
-    /// kenten in the text's own colour are not named beside it.
+    /// kenten that take the text's own colour are not named beside it, only where the text itself
+    /// lays down no ink.
     fn glyph(&self, s: &RunStyle, styles: &[RunStyle], scale: f64) -> Parts {
         let mut parts = Parts::new();
         let paints = |fill: (&str, f32), stroke: (&str, f32), weight: f64| {
@@ -299,18 +304,23 @@ impl Finder<'_> {
         if paints((&s.fill, s.fill_tint), (&s.stroke, s.stroke_tint), s.stroke_weight) {
             parts.insert(Part::Text);
         }
+        let named = parts.contains(&Part::Text);
         if s.ruby.is_some()
             && let Some(ruby) = &s.ruby_spec
-            && paints(
-                (&ruby.fill, ruby.fill_tint.unwrap_or(1.0)),
-                (&ruby.stroke, ruby.stroke_tint.unwrap_or(1.0)),
-                ruby.stroke_weight.unwrap_or(s.stroke_weight),
-            )
         {
-            parts.insert(Part::Ruby);
+            // Ruby without a colour of its own takes the text's, in its own tint where it has one.
+            let of = |own: &str, tint: Option<f32>, text: (&str, f32)| {
+                if own.is_empty() { (text.0.to_owned(), tint.unwrap_or(text.1)) } else { (own.to_owned(), tint.unwrap_or(1.0)) }
+            };
+            let fill = of(&ruby.fill, ruby.fill_tint, (&s.fill, s.fill_tint));
+            let stroke = of(&ruby.stroke, ruby.stroke_tint, (&s.stroke, s.stroke_tint));
+            let own = !ruby.fill.is_empty() || !ruby.stroke.is_empty();
+            if (own || !named) && paints((&fill.0, fill.1), (&stroke.0, stroke.1), ruby.stroke_weight.unwrap_or(s.stroke_weight)) {
+                parts.insert(Part::Ruby);
+            }
         }
         if let Some(mark) = s.kenten_mark.as_ref().and_then(|mark| styles.get(mark.style as usize))
-            && (&mark.fill, &mark.stroke) != (&s.fill, &s.stroke)
+            && (!named || (&mark.fill, &mark.stroke) != (&s.fill, &s.stroke))
             && paints((&mark.fill, mark.fill_tint), (&mark.stroke, mark.stroke_tint), mark.stroke_weight)
         {
             parts.insert(Part::Kenten);

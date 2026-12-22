@@ -396,6 +396,16 @@ fn holds(app: &DesignApp, now: &CheckedNow, doc: DocKey, live: bool) -> bool {
     now.doc == doc && now.live == live && now.rules == rules(app) && (!live || Some(now.revision) == revision)
 }
 
+/// What File › Preflight… found in the active document, every rule of its profile included, when the document,
+/// the profile and the scope are still as they were.
+pub(crate) fn checked_now(app: &DesignApp) -> Option<Arc<Vec<Issue>>> {
+    let doc = doc_key(app)?;
+    let revision = app.session.active().map(|st| st.revision);
+    let now = app.ui.preflight_list.now.as_ref()?;
+    let same = now.doc == doc && Some(now.revision) == revision && now.rules == rules(app);
+    same.then(|| Arc::clone(&now.issues))
+}
+
 /// Says which kinds of issue are gone since the last check of the document under the same rules.
 fn say_fixed(app: &mut DesignApp, seen: &mut Option<Seen>, doc: DocKey, found: Option<&Arc<Vec<Issue>>>) {
     let Some(issues) = found else { return };

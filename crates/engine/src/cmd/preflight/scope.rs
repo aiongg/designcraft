@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 
 use super::objects::{Object, walk_objects};
 use super::rules::scales;
-use super::{Issue, drawn};
+use super::{Issue, drawn, registration};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -30,7 +30,8 @@ pub struct Scope {
     /// Objects that are nonprinting or hidden, states of a multi-state object that don't show, and
     /// parent page objects on pages that all hide them.
     pub non_printing: bool,
-    /// Objects that touch no page of their spread; one against the edge of a page touches it.
+    /// Objects that touch no page of their spread; one against the edge of a page touches it. An object
+    /// in [Registration] is reported wherever the export prints it, in the bleed and by its shadow too.
     pub pasteboard: bool,
 }
 
@@ -48,14 +49,16 @@ impl Scope {
     }
 }
 
-/// Drops the issues of objects outside `scope`. Issues that name no object stay.
+/// Drops the issues of objects outside `scope`. Issues that name no object stay, and so do those of
+/// [Registration]: they are of what the export draws, which its rule has tested as the export does.
 pub(super) fn retain(d: &Document, cache: &Cache, scope: Scope, issues: &mut Vec<Issue>) {
-    if scope == Scope::ALL || issues.iter().all(|i| i.item.is_none()) {
+    let stays = |i: &Issue| i.item.is_none() || i.kind == registration::KIND;
+    if scope == Scope::ALL || issues.iter().all(stays) {
         return;
     }
     let inside = objects(d, cache, scope);
     let unshown = if scope.non_printing { HashSet::new() } else { nonprinting_in_text(d) };
-    issues.retain(|i| i.item.map(ItemId).is_none_or(|id| inside.get(&id).copied().unwrap_or_else(|| !unshown.contains(&id))));
+    issues.retain(|i| stays(i) || i.item.map(ItemId).is_none_or(|id| inside.get(&id).copied().unwrap_or_else(|| !unshown.contains(&id))));
 }
 
 /// Every object a page or parent page holds or shows in its text, and whether it is in `scope`. One
@@ -91,11 +94,12 @@ fn on_hidden_parent(d: &Document, spread: SpreadRef, it: &Item, hidden: &BTreeSe
     hidden.contains(&(pi, page))
 }
 
+/// Points: transforms and unit conversions round.
+const SAME: f64 = 1e-6;
+
 /// Whether the object, its stroke included, reaches a page of its spread or lies against its edge:
 /// a line along the edge prints half its width.
 fn touches_page(sp: &Spread, it: &Item, parent: Affine) -> bool {
-    /// Points: transforms and unit conversions round.
-    const SAME: f64 = 1e-6;
     let b = with_stroke(it, parent).inflate(SAME, SAME);
     sp.pages.iter().map(designcraft_doc::Page::bounds).any(|p| b.x1 >= p.x0 && b.x0 <= p.x1 && b.y1 >= p.y0 && b.y0 <= p.y1)
 }
@@ -124,7 +128,7 @@ pub(super) fn reaches_output(d: &Document, sp: &Spread, it: &Item, parent: Affin
 /// Whether an object with bounds `a` is on `page`, one of a spread's pages side by side: against its top
 /// or bottom edge counts, against the side only does not, as that is the next page's edge too.
 pub(super) fn is_on(a: Rect, page: Rect) -> bool {
-    a.x1 > page.x0 && a.x0 < page.x1 && a.y1 >= page.y0 && a.y0 <= page.y1
+    a.x1 > page.x0 && a.x0 < page.x1 && a.y1 >= page.y0 - SAME && a.y0 <= page.y1 + SAME
 }
 
 /// Whether `a` reaches into `page`. A line, whose bounds have no height or no width, does too.

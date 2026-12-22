@@ -57,9 +57,10 @@ impl Overlay {
 
 /// An amount of ink as plates hold it, set against percentages as people enter them. A plate rounds
 /// a tint to one of 255 steps, so a byte between none and full stands for any tint half a step
-/// either way: 95% is held as 242 (94.9%) and 50% as 128 (50.2%). A percentage counts as reached,
-/// and as not passed, when the inks can have been entered at it. The preview, `ink.separations` and
-/// preflight's ink limit all compare through this.
+/// either way: 95% is held as 242 (94.9%) and 50% as 128 (50.2%). A percentage counts as reached when
+/// the inks can have been entered at it, and as passed when they are over it as whole percentages or
+/// however they were entered. The preview, `ink.separations` and preflight's ink limit all compare
+/// through this.
 #[derive(Clone, Copy, Debug, Default)]
 struct Amount {
     /// The sum of the inks' bytes.
@@ -86,10 +87,12 @@ impl Amount {
         f64::from(percent.max(0.0)) * 510.0 / 100.0
     }
 
-    /// Whether the inks are over `percent`, as the plates hold them and as whole percentages: whole ones
-    /// that add up to it aren't over it, however the plates rounded them.
+    /// Whether the inks are over `percent`: as the plates hold them and as whole percentages, or by more
+    /// than the plates' rounding. Whole percentages that add up to it aren't over it.
     fn passes(self, percent: f32) -> bool {
-        f64::from(2 * self.bytes) > Self::half_steps(percent) && f64::from(self.whole) > f64::from(percent.max(0.0))
+        let limit = Self::half_steps(percent);
+        let as_whole = f64::from(2 * self.bytes) > limit && f64::from(self.whole) > f64::from(percent.max(0.0));
+        as_whole || f64::from(2 * self.bytes - self.rounded) > limit
     }
 
     /// Whether the inks can have been entered at `percent` or more.
@@ -739,7 +742,8 @@ mod tests {
     /// The ink limit's reds, the rich black marks and the single-plate pictures against per-pixel
     /// integer arithmetic on generated plates: totals at, just over and far over the limit, Black at
     /// the start, traces of colour under it, hidden plates and one plate alone. Half a step of each
-    /// ink neither empty nor full is the plates' rounding, which marks nothing by itself.
+    /// ink neither empty nor full is the plates' rounding, which marks a total only when its whole
+    /// percentages are over the limit too.
     #[test]
     fn marks_and_single_plates_match_a_per_pixel_model() {
         let mut dice = Dice(0x9e37_79b9_7f4a_7c15);
@@ -772,7 +776,8 @@ mod tests {
                 let rounded = planes.iter().filter(|p| (1..255).contains(&p[at])).count() as i64;
                 let limit = limit as i64;
                 let excess = 100 * bytes - 255 * limit;
-                let over = 100 * (2 * bytes - rounded) > 510 * limit;
+                let whole = planes.iter().map(|p| (i64::from(p[at]) * 100 + 127) / 255).sum::<i64>();
+                let over = 100 * (2 * bytes - rounded) > 510 * limit || (excess > 0 && whole > limit);
                 let far = 100 * (2 * bytes + rounded) >= 510 * (limit + 50);
                 let black = usize::from(planes[3][at]);
                 let steps = 2 * black + usize::from((1..255).contains(&black));
