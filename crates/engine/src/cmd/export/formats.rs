@@ -334,8 +334,9 @@ pub(super) fn export_pptx(s: &mut Session, p: &Value) -> Result<Value> {
         Some("reflow") => designcraft_pptx::LineBreaks::Reflow,
         Some(x) => return Err(bad(ID, format!("unknown lineBreaks `{x}` (keep, reflow)"))),
     };
+    let (pages, skipped) = without_hidden(ID, &st.doc, pages_param(ID, p, st.doc.page_count())?)?;
     let opts = designcraft_pptx::PptxOptions {
-        pages: pages_param(ID, p, st.doc.page_count())?,
+        pages,
         line_breaks,
         title: str_param(p, "title").map(str::to_string),
         author: str_param(p, "author").map(str::to_string),
@@ -363,6 +364,7 @@ pub(super) fn export_pptx(s: &mut Session, p: &Value) -> Result<Value> {
         }
         None => Ok(json!({"base64": crate::cmd::file::base64_encode(&r.bytes), "bytes": r.bytes.len(), "slides": r.slides, "warnings": r.warnings})),
     }
+    .map(|r| with_skipped(r, skipped))
 }
 
 pub(super) fn has_story_target(s: &Session) -> std::result::Result<(), String> {

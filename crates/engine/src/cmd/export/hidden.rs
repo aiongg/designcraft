@@ -15,6 +15,13 @@ pub(super) fn without_hidden(id: &str, d: &designcraft_doc::Document, pages: Opt
     }
 }
 
+/// The page (0-based) that command `id` writes as one image: `page`, refused on a hidden spread;
+/// without one, the first page that is not on a hidden spread.
+pub fn image_page(id: &str, d: &designcraft_doc::Document, page: Option<usize>) -> Result<usize> {
+    let (pages, _) = without_hidden(id, d, page.map(|p| vec![p]))?;
+    Ok(pages.and_then(|v| v.first().copied()).unwrap_or(0))
+}
+
 /// `result` of an export, saying how many pages on hidden spreads were left out, if any.
 pub(crate) fn with_skipped(mut result: Value, skipped: usize) -> Value {
     if skipped > 0 {
