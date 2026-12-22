@@ -111,7 +111,7 @@ pub(in crate::cmd) fn specs() -> Vec<CommandSpec> {
             "Add Items on Page",
             [],
             None,
-            "{library?, page?: its name or its number from 0 (default: the page of the selected object, else the first), separate?: bool} — the objects whose centre is on the page, without hidden ones and those of its parent page, as one item, or with `separate` as one item each → {library, ids, count, note?}",
+            "{library?, page?: its name or its number from 0 (default: the selected page, else that of the selected object, else the first), separate?: bool} — the objects whose centre is on the page, without hidden ones and those of its parent page, as one item, or with `separate` as one item each → {library, ids, count, note?}",
             has_doc,
             edit::add_page
         ),

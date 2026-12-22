@@ -119,13 +119,13 @@ pub(super) fn add(s: &mut Session, p: &Value) -> Result<Value> {
     append_one(s, handle, item, ID)
 }
 
-/// The page (0-based) `page` names: a page name, or its number from 0. Without it the page of the selected object, else
-/// the first.
+/// The page (0-based) `page` names: a page name, or its number from 0. Without it the selected page, else the page of
+/// the selected object, else the first.
 fn page_param(s: &Session, p: &Value, command: &str) -> Result<usize> {
     let st = s.doc()?;
     let d = &st.doc;
     let page = match p.get("page").filter(|v| !v.is_null()) {
-        None => Some(st.selection.items.first().and_then(|id| d.page_of_item(*id)).unwrap_or(0)),
+        None => st.selection.page.or_else(|| d.page_of_item(*st.selection.items.first()?)).or(Some(0)),
         Some(Value::String(name)) => (0..d.page_count()).find(|page| d.page_name(*page) == *name),
         Some(value) => value.as_u64().and_then(|page| usize::try_from(page).ok()),
     };
