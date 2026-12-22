@@ -259,8 +259,8 @@ fn a_password_that_is_asked_for_has_to_be_typed() {
     assert!(!d.s("status").is_empty() && !pdf.exists());
 }
 
-/// The passwords are in the open dialog and the export's own parameters only: neither in the saved settings nor in the
-/// dialog a failed export brings back, which still asks for them.
+/// The passwords are in the open dialog and the export's own parameters only: not in what automation reads of the
+/// dialog, the saved settings or the dialog a failed export brings back, which still asks for them.
 #[test]
 fn passwords_are_kept_nowhere() {
     const SECRET: &str = "hunter2-hunter2";
@@ -272,7 +272,10 @@ fn passwords_are_kept_nowhere() {
         set(&mut app, key, json!(SECRET));
     }
     set(&mut app, "thumbnails", json!(true));
-    set(&mut app, CONFIRMED, json!([SECRET, ""]));
+    let typed = model::typed_passwords(draft(&app)).unwrap();
+    set(&mut app, CONFIRMED, typed);
+    let read = designcraft_engine::without_passwords(&serde_json::to_value(draft(&app)).unwrap());
+    assert!(!read.to_string().contains(SECRET), "what automation reads of the open dialog");
     set(&mut app, crate::export_jobs::EXPORT_PATH, json!(blocked.to_string_lossy()));
     let _ = confirm(&mut app);
     finish(&mut app);

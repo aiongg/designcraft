@@ -238,10 +238,11 @@ pub(super) fn password_missing(d: &Dialog) -> bool {
     PASSWORDS.iter().zip(PASSWORD_SWITCHES).any(|(key, switch)| d.b(switch) && d.s(key).is_empty())
 }
 
-/// The passwords typed, as [`CONFIRMED`] keeps them; `None` without one.
+/// The passwords typed, as [`CONFIRMED`] keeps them; `None` without one. One text, not a list: only text under a key
+/// named for a password is left out of what automation reads of an open dialog.
 pub(super) fn typed_passwords(d: &Dialog) -> Option<Value> {
     let typed = PASSWORDS.map(|key| d.s(key));
-    typed.iter().any(|password| !password.is_empty()).then(|| json!(typed))
+    typed.iter().any(|password| !password.is_empty()).then(|| json!(json!(typed).to_string()))
 }
 
 /// The number typed in `key`, or `default` where it doesn't read.
